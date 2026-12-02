@@ -25,6 +25,8 @@ self.onmessage = async function (event) {
   var data = event.data || {};
   var logs = [];
   var total = 0;
+  var baseUrl = String(data.baseUrl || '');
+  var token = String(data.token || '');
   function push(line) {
     if (total >= 64000) { return; }
     var text = String(line);
@@ -52,6 +54,35 @@ self.onmessage = async function (event) {
   function formatArgs(args) {
     return Array.prototype.map.call(args, fmt).join(' ');
   }
+
+  function endpoint(name, path) {
+    return baseUrl + name + '?token=' + encodeURIComponent(token)
+      + '&path=' + encodeURIComponent(String(path || ''));
+  }
+
+  async function readFile(path) {
+    var response = await fetch(endpoint('/input', path), { cache: 'no-store' });
+    if (!response.ok) {
+      var text = await response.text().catch(function () { return ''; });
+      throw new Error('readFile failed: HTTP ' + response.status + ' ' + text);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  async function writeFile(path, data) {
+    var response = await fetch(endpoint('/output', path), {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: data
+    });
+    var text = await response.text();
+    var parsed;
+    try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
+    if (!response.ok || parsed === null || parsed.ok !== true) {
+      throw new Error('writeFile failed: HTTP ' + response.status + ' ' + text);
+    }
+    return parsed;
+  }
   var consoleShim = {
     log: function () { push(formatArgs(arguments)); },
     info: function () { push(formatArgs(arguments)); },
@@ -59,8 +90,8 @@ self.onmessage = async function (event) {
     error: function () { push('ERROR ' + formatArgs(arguments)); }
   };
   try {
-    var fn = new AsyncFunction('console', String(data.code || ''));
-    var value = await fn(consoleShim);
+    var fn = new AsyncFunction('console', 'readFile', 'writeFile', String(data.code || ''));
+    var value = await fn(consoleShim, readFile, writeFile);
     self.postMessage({ id: data.id, ok: true, output: logs.join('\\n'), completion: fmt(value) });
   } catch (error) {
     self.postMessage({
@@ -171,7 +202,12 @@ ${WORKER_SOURCE}
       worker.onerror = function (event) {
         finish({ ok: false, error: String((event && event.message) || event) });
       };
-      worker.postMessage({ id: job.id, code: job.code });
+      worker.postMessage({
+        id: job.id,
+        code: job.code,
+        baseUrl: location.origin,
+        token: token
+      });
     });
   }
 

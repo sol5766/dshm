@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createReadStream, createWriteStream, mkdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { PAGE_CSP, PAGE_HTML } from './page.mjs';
 
 const OUTPUT_LIMIT = 64 * 1024;
@@ -10,6 +10,8 @@ const POLL_WAIT_MS = 20_000;
 const CLIENT_WAIT_MS = 5000;
 const CLIENT_STALE_MS = POLL_WAIT_MS + 5000;
 const BODY_LIMIT = 512 * 1024;
+/* 二进制文件通道上限：照片远小于此；超限直接 413，不把内存打爆。 */
+const FILE_LIMIT = 96 * 1024 * 1024;
 
 function clip(value, max) {
   const s = typeof value === 'string'
@@ -88,6 +90,103 @@ export function createWebComputeService(options = {}) {
 
   function authorized(url) {
     return url.searchParams.get('token') === token;
+  }
+
+  /*
+   * 二进制通道的路径白名单：只允许 DSHM_HOME、用户可见工作区、沙箱根。
+   * 计算页是 agent 代码，不能让它借 token 读写应用任意路径。
+   */
+  function allowedRoots() {
+    const roots = [homeDir, process.env.DSHM_PUBLIC_DOWNLOAD, process.env.DSHM_SANDBOX_HOME];
+    return roots
+      .filter((value) => typeof value === 'string' && value.length > 0)
+      .map((value) => resolve(value));
+  }
+
+  function safeFilePath(raw) {
+    if (typeof raw !== 'string' || raw.length === 0) {
+      throw new Error('path is required');
+    }
+    const path = resolve(raw);
+    const roots = allowedRoots();
+    if (!roots.some((root) => path === root || path.startsWith(root + sep))) {
+      throw new Error('path is outside the allowed workspace/home roots');
+    }
+    return path;
+  }
+
+  const MIME_TYPES = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+    '.bin': 'application/octet-stream',
+  };
+
+  async function handleInput(url, response) {
+    let path;
+    try {
+      path = safeFilePath(url.searchParams.get('path'));
+      const stat = statSync(path);
+      if (!stat.isFile()) {
+        throw new Error('not a regular file');
+      }
+      response.writeHead(200, {
+        'content-type': MIME_TYPES[extname(path).toLowerCase()] || 'application/octet-stream',
+        'content-length': stat.size,
+        'cache-control': 'no-store',
+      });
+      createReadStream(path)
+        .on('error', () => response.destroy())
+        .pipe(response);
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  async function handleOutput(request, url, response) {
+    const path = (() => {
+      try { return safeFilePath(url.searchParams.get('path')); } catch (error) {
+        sendJson(response, 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        return null;
+      }
+    })();
+    if (path === null) {
+      return;
+    }
+    const tmp = `${path}.tmp-${randomBytes(6).toString('hex')}`;
+    let size = 0;
+    try {
+      mkdirSync(dirname(path), { recursive: true });
+      await new Promise((resolvePromise, rejectPromise) => {
+        const out = createWriteStream(tmp, { flags: 'wx' });
+        let failed = false;
+        request.on('data', (chunk) => {
+          if (failed) return;
+          size += chunk.length;
+          if (size > FILE_LIMIT) {
+            failed = true;
+            request.destroy();
+            out.destroy();
+            rejectPromise(new Error('file too large'));
+          }
+        });
+        request.on('error', (error) => { if (!failed) { failed = true; out.destroy(); rejectPromise(error); } });
+        out.on('error', (error) => { if (!failed) { failed = true; rejectPromise(error); } });
+        out.on('finish', () => { if (!failed) resolvePromise(); });
+        request.pipe(out);
+      });
+      renameSync(tmp, path);
+      sendJson(response, 200, { ok: true, path, bytes: size });
+    } catch (error) {
+      try { unlinkSync(tmp); } catch { /* not created */ }
+      const message = error instanceof Error ? error.message : String(error);
+      if (!response.writableEnded) {
+        sendJson(response, message === 'file too large' ? 413 : 500, { ok: false, error: message });
+      }
+    }
   }
 
   function removeWaiter(waiter) {
@@ -192,6 +291,24 @@ export function createWebComputeService(options = {}) {
         'cache-control': 'no-store',
       });
       response.end(PAGE_HTML);
+      return;
+    }
+
+    if (url.pathname === '/input') {
+      if (!authorized(url)) {
+        sendJson(response, 403, { ok: false, error: 'forbidden' });
+        return;
+      }
+      await handleInput(url, response);
+      return;
+    }
+
+    if (url.pathname === '/output') {
+      if (!authorized(url)) {
+        sendJson(response, 403, { ok: false, error: 'forbidden' });
+        return;
+      }
+      await handleOutput(request, url, response);
       return;
     }
 

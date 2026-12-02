@@ -6,7 +6,7 @@
  * 先发一个 /next 长轮询，再 enqueue 任务，收到任务后 POST /result。
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createWebComputeService } from '../hostcore/plugins/dshm-webcompute/lib/server.mjs';
@@ -66,6 +66,29 @@ const late = await fetch(base + '/result' + tokenQuery, {
 });
 const lateBody = await late.json();
 assert.equal(lateBody.ok, false);
+
+// 4b) Binary file channel: same-origin page can read input bytes and write output bytes.
+const inputBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+writeFileSync(join(dir, 'sample.bin'), inputBytes);
+const inputResponse = await fetch(base + '/input' + tokenQuery + '&path=' + encodeURIComponent(join(dir, 'sample.bin')));
+assert.equal(inputResponse.status, 200);
+assert.deepEqual(Buffer.from(await inputResponse.arrayBuffer()), inputBytes);
+
+const outputBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 4, 5, 6]);
+const outputResponse = await fetch(base + '/output' + tokenQuery + '&path=' + encodeURIComponent(join(dir, 'out.jpg')), {
+  method: 'POST',
+  headers: { 'content-type': 'application/octet-stream' },
+  body: outputBytes,
+});
+assert.equal(outputResponse.status, 200);
+const outputBody = await outputResponse.json();
+assert.equal(outputBody.ok, true);
+assert.equal(outputBody.bytes, outputBytes.length);
+assert.deepEqual(readFileSync(join(dir, 'out.jpg')), outputBytes);
+
+// 4c) Path traversal outside the allowed roots is rejected.
+const outside = await fetch(base + '/input' + tokenQuery + '&path=' + encodeURIComponent('/etc/hostname'));
+assert.equal(outside.status, 400);
 
 // 5) Status reports a connected client and no active job.
 const status = await (await fetch(base + '/status')).json();

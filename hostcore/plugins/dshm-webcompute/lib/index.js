@@ -41,6 +41,7 @@ const DESCRIPTION = [
   'The page is an isolated loopback document with no network access and no cookies; this is a convenience boundary for trusted agent code, not a hostile-code sandbox.',
   '`code` is an async function body: top-level `await` works, `return` sets the completion value, and `console.log/info/warn/error` output is captured.',
   'Output is capped at 64K characters and the completion at 4K; typed arrays are summarized. A runaway synchronous loop is terminated at `timeout_ms` and fails the call.',
+  'For binary data use the provided `readFile(path)` and `writeFile(path, bytes)` helpers instead of console output: paths must be under the workspace (Download/<bundle>) or DSHM_HOME. Image decode/encode (for example PNG to JPEG with OffscreenCanvas) belongs in the worker and should return only sizes and metadata.',
 ].join(' ');
 
 function timeoutOf(value) {
