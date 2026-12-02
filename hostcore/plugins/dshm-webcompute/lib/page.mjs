@@ -127,9 +127,9 @@ export const PAGE_HTML = `<!doctype html>
     background: radial-gradient(circle at 35% 30%, #a8b8ff 0%, #4d6bfe 48%, #2942d8 100%);
     box-shadow: 0 0 8px rgba(77, 107, 254, .55);
     will-change: transform;
-    animation: patrol 2.4s cubic-bezier(.45, .05, .55, .95) infinite alternate;
+    animation: patrol 30s cubic-bezier(.45, .05, .55, .95) infinite alternate;
   }
-  #status[data-state="running"] #ball { animation-duration: .9s; }
+  #status[data-state="running"] #ball { animation-duration: 2.4s; }
   #status[data-state="error"] #ball {
     background: radial-gradient(circle at 35% 30%, #ffc1c1 0%, #ff6b6b 55%, #c02f2f 100%);
     box-shadow: 0 0 8px rgba(255, 107, 107, .5);
