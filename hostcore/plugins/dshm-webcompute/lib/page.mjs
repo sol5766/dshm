@@ -111,54 +111,42 @@ export const PAGE_HTML = `<!doctype html>
 <title>DSHM compute view</title>
 <meta http-equiv="Content-Security-Policy" content="${PAGE_CSP}">
 <style>
-  :root { --accent: #4d6bfe; --bg: #0b0d12; --muted: #7c8798; }
+  :root { --accent: #4d6bfe; --bg: #ffffff; }
   html, body {
     margin: 0; padding: 0; overflow: hidden;
-    background: var(--bg); color: var(--muted);
-    font: 9px/10px ui-sans-serif, system-ui, sans-serif;
+    background: var(--bg);
     user-select: none;
   }
   #status {
-    height: 10px; box-sizing: border-box;
-    display: flex; align-items: center; gap: 5px;
-    padding: 0 7px; white-space: nowrap;
+    position: relative; width: 100%; height: 10px;
+    overflow: hidden; background: var(--bg);
   }
-  #status[data-state="error"] { --accent: #ff6b6b; }
-  .wheel {
-    width: 6px; height: 6px; flex: none; border-radius: 50%;
-    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-    border-top-color: var(--accent);
-    opacity: 0; transition: opacity .18s;
+  #ball {
+    position: absolute; top: 0; left: 0;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #a8b8ff 0%, #4d6bfe 48%, #2942d8 100%);
+    box-shadow: 0 0 8px rgba(77, 107, 254, .55);
+    will-change: transform;
+    animation: patrol 2.4s cubic-bezier(.45, .05, .55, .95) infinite alternate;
   }
-  #status[data-state="running"] .wheel {
-    opacity: 1; animation: spin .8s linear infinite;
+  #status[data-state="running"] #ball { animation-duration: .9s; }
+  #status[data-state="error"] #ball {
+    background: radial-gradient(circle at 35% 30%, #ffc1c1 0%, #ff6b6b 55%, #c02f2f 100%);
+    box-shadow: 0 0 8px rgba(255, 107, 107, .5);
+    animation-duration: 3s;
   }
-  .dots { display: inline-flex; align-items: center; gap: 3px; height: 10px; }
-  .dots i {
-    width: 3px; height: 3px; border-radius: 50%;
-    background: var(--accent); opacity: .45;
-    animation: bounce 1.15s ease-in-out infinite;
+  @keyframes patrol {
+    from { transform: translateX(0); }
+    to { transform: translateX(calc(100vw - 10px)); }
   }
-  .dots i:nth-child(2) { animation-delay: .14s; }
-  .dots i:nth-child(3) { animation-delay: .28s; }
-  #status[data-state="running"] .dots i { animation-duration: .55s; }
-  #status[data-state="error"] .dots i { animation: none; opacity: .25; }
-  .label { color: var(--muted); font-size: 8px; letter-spacing: .3px; }
-  @keyframes bounce {
-    0%, 100% { transform: translateY(1px); opacity: .4; }
-    50% { transform: translateY(-2px); opacity: 1; }
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    .wheel, .dots i { animation: none !important; opacity: .7; }
+    #ball { animation: none; transform: translateX(calc(50vw - 5px)); }
   }
 </style>
 </head>
 <body>
 <div id="status" data-state="waiting" role="status" aria-label="compute ready">
-  <span class="wheel" aria-hidden="true"></span>
-  <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-  <span class="label">JIT</span>
+  <div id="ball" aria-hidden="true"></div>
 </div>
 <script id="workerSrc" type="text/plain">
 ${WORKER_SOURCE}
@@ -169,13 +157,11 @@ ${WORKER_SOURCE}
   var token = new URLSearchParams(location.search).get('token') || '';
   var workerSource = document.getElementById('workerSrc').textContent;
   var statusEl = document.getElementById('status');
-  var statusLabel = statusEl ? statusEl.querySelector('.label') : null;
 
   function setStatus(state, label) {
     if (!statusEl) { return; }
     statusEl.dataset.state = state;
     statusEl.setAttribute('aria-label', label || state);
-    if (statusLabel) { statusLabel.textContent = label || 'JIT'; }
   }
 
   function sleep(ms) {

@@ -115,11 +115,11 @@ export struct ComputeView {
 
   build() {
     Stack() {
-      /* 页面未绘制时的底色：与计算页 #0b0d12 一致，避免刺眼的红条。 */
+      /* 页面未绘制时的底色：与计算页白底一致，避免闪黑/闪红。 */
       Row()
         .width('100%')
         .height(10)
-        .backgroundColor('#0b0d12')
+        .backgroundColor('#ffffff')
       if (this.url.length > 0) {
         Web({ src: this.url, controller: this.controller })
           .width('100%')
