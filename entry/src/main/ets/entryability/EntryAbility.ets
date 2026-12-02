@@ -781,7 +781,11 @@ export default class EntryAbility extends UIAbility {
       this.pendingAuthReturnWant = want;
     }
     /*
-     * 2026-10-19 MatePad Edge 内存风暴的**第一道收口**：把 ArkWeb 切成单渲染进程.
+     * ArkWeb 渲染进程模式。2026-10-19 MatePad Edge 内存风暴时这里是 SINGLE
+     *（省内存）；2026-12-02 起改为 MULTIPLE：webview_run 的计算视图必须和
+     * DSH UI 分渲染进程，否则计算页的崩溃/死循环会把整个 Web UI 带走。
+     * 代价是每个 Web 一个渲染进程；内存压力由 onMemoryLevel 的
+     * trimMemoryByPressureLevel 兜底，真机读数记入 files/diag-mem。
      * 必须在任何 Web 组件创建之前调用（静态配置，后调不保证生效），故放在 onCreate 首行。
      * 失败只降级（打 diag-mem），不阻断启动。
      */
@@ -1372,9 +1376,20 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     try {
       const api: number = deviceInfo.sdkApiVersion;
       if (api >= 12) {
-        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.SINGLE);
-        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 单进程（sdkApi=%{public}d）', api);
-        writeMemDiag(this.context.filesDir, `web-render-mode=single api=${api}`);
+        /*
+         * 先 initializeWebEngine() 再 setRenderProcessMode()：探针实测
+         *（2026-12-02，OHOS 7 / ArkWeb 7.0.0.111）里没有前者时 set 静默不生效，
+         * getRenderProcessMode() 仍是 0。initialize 是全局一次，warmWebEngineOnce
+         * 会复用这个守卫，不重复装载。
+         */
+        if (!webEngineWarmed) {
+          webEngineWarmed = true;
+          webview.WebviewController.initializeWebEngine();
+        }
+        webview.WebviewController.setRenderProcessMode(webview.RenderProcessMode.MULTIPLE);
+        const mode: number = webview.WebviewController.getRenderProcessMode();
+        hilog.info(DOMAIN, TAG, 'Web 渲染进程模式 = 多进程（mode=%{public}d, sdkApi=%{public}d）', mode, api);
+        writeMemDiag(this.context.filesDir, `web-render-mode=multiple mode=${mode} api=${api}`);
       } else {
         writeMemDiag(this.context.filesDir, `web-render-mode=skip api=${api}`);
       }

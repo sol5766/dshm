@@ -43,6 +43,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BRAND_SHIM_JS } from 'dshcompat';
+import { ComputeView } from '../common/ComputeView';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
@@ -7329,6 +7330,7 @@ struct WebApp {
        *   · 浅色系统下要给浅色玻璃，必须由 `WithTheme` 定深浅（`ThemeColorMode.SYSTEM` 实测仍给深色）；
        *   · `colorInvert: true` 会把菜单**自身条目文字**糊掉 ⇒ 不要跟着开。
         */
+        ComputeView()
       }
       .layoutWeight(1)
       .width('100%')

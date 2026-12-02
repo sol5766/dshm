@@ -1,0 +1,23 @@
+{
+  "name": "@deepseek-ai/dshm-webcompute",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 端侧 ArkWeb 计算视图：把模型生成的 JavaScript 送进独立的、JIT 可用的 WebView 执行，并把 console / 完成值回传给 webview_run 工具。见 lib/index.js 头注。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/server.mjs",
+    "lib/page.mjs"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.2"
+  }
+}
