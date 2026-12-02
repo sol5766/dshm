@@ -115,11 +115,11 @@ export struct ComputeView {
 
   build() {
     Stack() {
-      /* 红色底条：页面未绘制时看到红色；页面一旦绘制，黑底计算页会盖住它。 */
+      /* 页面未绘制时的底色：与计算页 #0b0d12 一致，避免刺眼的红条。 */
       Row()
         .width('100%')
         .height(10)
-        .backgroundColor(Color.Red)
+        .backgroundColor('#0b0d12')
       if (this.url.length > 0) {
         Web({ src: this.url, controller: this.controller })
           .width('100%')
