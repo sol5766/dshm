@@ -4,6 +4,10 @@ Dshm 的 Node 是 `--jitless` 的（不申请 JIT 权限），所以纯 JS 数�
 本插件把 agent 代码送进应用内一个**独立的、JIT 可用的 ArkWeb 页面**执行，并把
 `console` 输出与完成值回传成 `webview_run` 工具结果。
 
+> **验证范围（先说清楚）**：只在**手机**真机上跑通过；用于真机的包来自**另一套
+> 构建环境**，不是本仓 `tools/node-runtime` 的产物；**2-in-1 未验证**。
+> 详见文末「验证状态」。
+
 ## 架构
 
 ```
@@ -65,6 +69,19 @@ node tools/check-webcompute-bridge.mjs
 ```
 
 无设备、无 DSH：模拟计算页的 `/next` → `/result`，断言工具结果、超时/未连接路径。
+
+## 验证状态（如实记录）
+
+- **手机真机：通过。** HarmonyOS 7 手机；`webview_run` 正常返回，8M `Float64Array`
+  求和 12.7 ms、sqrt-sum 15.5 ms。
+- **构建环境：不同，不能直接外推。** 上述真机包不是按本仓 `tools/node-runtime`
+  的口径构建的（版本矩阵与混合 clang 18 的说明见该目录的构建文档）。换用本仓
+  脚本重建后，同一批用例需要重跑，上列数字只代表那次构建。
+- **2-in-1：未验证。** 没有在 2-in-1（PC / 平板二合一）上跑过；
+  `RenderProcessMode.MULTIPLE` 与 1×1 常驻 Web 在该形态下的行为未知。
+- **自动化门禁只覆盖宿主侧。** `tools/check-webcompute-bridge.mjs` 断言的是
+  `/next` → `/result` 协议与超时/未连接路径，不覆盖 ArkWeb 真机行为；
+  真机结论只能由设备用例给出。
 
 ## 打包
 
