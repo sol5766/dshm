@@ -1,8 +1,8 @@
-# dshm-webcompute — ArkWeb 计算视图（webview_run）
+# dshm-webcompute — ArkWeb 计算视图（superfast_js）
 
 Dshm 的 Node 是 `--jitless` 的（不申请 JIT 权限），所以纯 JS 数值代码在宿主里很慢。
 本插件把 agent 代码送进应用内一个**独立的、JIT 可用的 ArkWeb 页面**执行，并把
-`console` 输出与完成值回传成 `webview_run` 工具结果。
+`console` 输出与完成值回传成 `superfast_js` 工具结果。
 
 > **验证范围（先说清楚）**：只在**手机**真机上跑通过；用于真机的包来自**另一套
 > 构建环境**，不是本仓 `tools/node-runtime` 的产物；**2-in-1 未验证**。
@@ -12,7 +12,7 @@ Dshm 的 Node 是 `--jitless` 的（不申请 JIT 权限），所以纯 JS 数�
 
 ```
 agent
-  └─ webview_run(code, timeout_ms)          [host plugin, lib/index.js]
+  └─ superfast_js(code, timeout_ms)          [host plugin, lib/index.js]
        └─ service.run()                     [lib/server.mjs]
             ├─ GET  /next?token=...         长轮询取任务（20s，204=无任务）
             └─ POST /result?token=...       页面回传结果
@@ -33,7 +33,7 @@ ArkTS (entry/src/main/ets/common/ComputeView.ets)
 ## 工具契约
 
 ```
-webview_run({
+superfast_js({
   code: string,          // async function body；允许 top-level await / return
   timeout_ms?: number    // 100..120000，默认 30000；超时 terminate worker
 }) -> {
@@ -72,7 +72,7 @@ node tools/check-webcompute-bridge.mjs
 
 ## 验证状态（如实记录）
 
-- **手机真机：通过。** HarmonyOS 7 手机；`webview_run` 正常返回，8M `Float64Array`
+- **手机真机：通过。** HarmonyOS 7 手机；`superfast_js` 正常返回，8M `Float64Array`
   求和 12.7 ms、sqrt-sum 15.5 ms。
 - **构建环境：不同，不能直接外推。** 上述真机包不是按本仓 `tools/node-runtime`
   的口径构建的（版本矩阵与混合 clang 18 的说明见该目录的构建文档）。换用本仓

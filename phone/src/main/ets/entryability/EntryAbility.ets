@@ -668,7 +668,7 @@ export default class EntryAbility extends UIAbility {
         return failed;
       });
     /*
-     * 2026-12-02：手机壳同时挂 Web UI 与 1×1 ComputeView（webview_run 的 ArkWeb 计算页），
+     * 2026-12-02：手机壳同时挂 Web UI 与 1×1 ComputeView（superfast_js 的 ArkWeb 计算页），
      * 必须切成多渲染进程（MULTIPLE），否则计算页死循环/崩溃会把 UI 一起带走。
      * 必须在任何 Web 组件创建之前调用（静态配置，后调不保证生效）；失败只降级，不阻断启动。
      */
@@ -1218,7 +1218,7 @@ export default class EntryAbility extends UIAbility {
    * 各起一个渲染子进程，常驻内存与 GPU 资源都翻倍。
    *
    * 【本档只做一件事】把 ArkWeb 切到**多渲染进程**（`RenderProcessMode.MULTIPLE`）。
-   * 手机壳现在同时挂 Web UI 与 1×1 的 ComputeView（webview_run 的 ArkWeb 计算页），
+   * 手机壳现在同时挂 Web UI 与 1×1 的 ComputeView（superfast_js 的 ArkWeb 计算页），
    * 计算页死循环/崩溃必须与 UI 隔离，否则会把整个会话界面一起带走；代价是每个 Web
    * 一个 :render 的内存。API 12 起可用，低版本直接跳过（不阻断启动）。
    *

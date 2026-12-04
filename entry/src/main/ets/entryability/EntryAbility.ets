@@ -782,7 +782,7 @@ export default class EntryAbility extends UIAbility {
     }
     /*
      * ArkWeb 渲染进程模式。2026-10-19 MatePad Edge 内存风暴时这里是 SINGLE
-     *（省内存）；2026-12-02 起改为 MULTIPLE：webview_run 的计算视图必须和
+     *（省内存）；2026-12-02 起改为 MULTIPLE：superfast_js 的计算视图必须和
      * DSH UI 分渲染进程，否则计算页的崩溃/死循环会把整个 Web UI 带走。
      * 代价是每个 Web 一个渲染进程；内存压力由 onMemoryLevel 的
      * trimMemoryByPressureLevel 兜底，真机读数记入 files/diag-mem。

@@ -22,7 +22,7 @@
  * · 每个任务在 Blob Worker 里执行；超时会 terminate。纯数值计算在 Worker 里
  *   没有问题；需要 DOM/Canvas 的媒体路径是后续独立入口。
  * · 一次只跑一个任务；页面崩溃/重载时任务超时失败，下一次轮询恢复。
- * · `webview_run` 的契约与 ohlab 的 `browser_run` 对齐：
+ * · `superfast_js` 的契约与 ohlab 的 `browser_run` 对齐：
  *   { output, completion, truncated, duration_ms, engine }。
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
@@ -36,12 +36,12 @@ const MIN_TIMEOUT_MS = 100;
 const MAX_TIMEOUT_MS = 120_000;
 
 const DESCRIPTION = [
-  'Run a JavaScript experiment in the app\'s ArkWeb compute view and return its console output and completion value.',
-  'That view is a separate WebView with JIT enabled, so loops and numeric code are much faster than in the jitless Node host.',
-  'The page is an isolated loopback document with no network access and no cookies; this is a convenience boundary for trusted agent code, not a hostile-code sandbox.',
+  'Run JavaScript in the app\'s JIT-enabled ArkWeb view and return its console output and completion value. Prefer it for compute-heavy code: loops and numeric work are much faster here than in the jitless Node host.',
+  'The page is an isolated loopback document with no external network access and no cookies; this is a convenience boundary for trusted agent code, not a hostile-code sandbox.',
   '`code` is an async function body: top-level `await` works, `return` sets the completion value, and `console.log/info/warn/error` output is captured.',
   'Output is capped at 64K characters and the completion at 4K; typed arrays are summarized. A runaway synchronous loop is terminated at `timeout_ms` and fails the call.',
   'For binary data use the provided `readFile(path)` and `writeFile(path, bytes)` helpers instead of console output: paths must be under the workspace (Download/<bundle>) or DSHM_HOME. Image decode/encode (for example PNG to JPEG with OffscreenCanvas) belongs in the worker and should return only sizes and metadata.',
+  'To use a library, do not ask the user to vendor it: download the minified bundle with the host-side `web_fetch` tool into the workspace, then `readFile()` it in `code` and evaluate it with `new AsyncFunction(...)` (or `eval`). Direct `fetch` and `importScripts` to a CDN fail because the page CSP is `connect-src \'self\'`. Pin the URL, verify a SHA-256 before running, and treat the bundle as untrusted — it executes with this page origin and token. For large or binary downloads prefer a host-side download path, since `web_fetch` is text-oriented and may cap the response.',
 ].join(' ');
 
 function timeoutOf(value) {
@@ -50,16 +50,16 @@ function timeoutOf(value) {
   }
   const n = Number(value);
   if (!Number.isFinite(n)) {
-    throw new Error('webview_run: `timeout_ms` must be a finite number');
+    throw new Error('superfast_js: `timeout_ms` must be a finite number');
   }
   return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, Math.trunc(n)));
 }
 
-/** 注册 webview_run；服务在激活时启动，随插件卸载关闭。 */
+/** 注册 superfast_js；服务在激活时启动，随插件卸载关闭。 */
 export function apply(ctx, config) {
   const home = String(process.env.DSHM_HOME ?? '').trim();
   if (home.length === 0) {
-    console.error(`[${name}] 未设置 DSHM_HOME，webview_run 不注册（宿主未按预期拉起？）`);
+    console.error(`[${name}] 未设置 DSHM_HOME，superfast_js 不注册（宿主未按预期拉起？）`);
     return;
   }
 
@@ -73,7 +73,7 @@ export function apply(ctx, config) {
   });
 
   ctx.tools.register(defineTool({
-    name: 'webview_run',
+    name: 'superfast_js',
     description: DESCRIPTION,
     parameters: {
       code: {
@@ -109,17 +109,17 @@ export function apply(ctx, config) {
         if (value.truncated) parts.push('[console output truncated]');
         return [{
           type: 'text',
-          text: `${parts.join('\n\n')}\n\n[webview_run: ${value.duration_ms} ms]`,
+          text: `${parts.join('\n\n')}\n\n[superfast_js: ${value.duration_ms} ms]`,
         }];
       },
     },
     async execute(args) {
       if (args === null || typeof args !== 'object') {
-        throw new Error('webview_run: arguments must be an object with a `code` string');
+        throw new Error('superfast_js: arguments must be an object with a `code` string');
       }
       const code = args.code;
       if (typeof code !== 'string' || code.trim().length === 0) {
-        throw new Error('webview_run: `code` must be a non-empty JavaScript string');
+        throw new Error('superfast_js: `code` must be a non-empty JavaScript string');
       }
       return await service.run(code, timeoutOf(args.timeout_ms));
     },

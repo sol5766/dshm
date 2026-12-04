@@ -1141,7 +1141,7 @@ const DSHM_PLUGIN_PACKAGES = [
   // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
   // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。
   { name: '@deepseek-ai/dshm-tool-browser', dir: 'dshm-tool-browser' },
-  // ArkWeb 计算视图（2026-12-02）：webview_run → 127.0.0.2 计算页（ArkWeb JIT）；
+  // ArkWeb 计算视图（2026-12-02）：superfast_js → 127.0.0.2 计算页（ArkWeb JIT）；
   // 与 UI WebView 分渲染进程（EntryAbility.applyWebMemoryProfile 的 MULTIPLE）。
   { name: '@deepseek-ai/dshm-webcompute', dir: 'dshm-webcompute' },
   // 默认工作区登记（见 cordis.patch.yml ⑧ 与插件头注）：把 ArkTS

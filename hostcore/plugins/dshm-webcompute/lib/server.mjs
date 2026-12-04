@@ -362,7 +362,7 @@ export function createWebComputeService(options = {}) {
         return;
       }
       if (body.ok === false) {
-        failJob(job, typeof body.error === 'string' && body.error.length > 0 ? body.error : 'webview_run failed');
+        failJob(job, typeof body.error === 'string' && body.error.length > 0 ? body.error : 'superfast_js failed');
       } else {
         finishJob(job, body);
       }
@@ -397,11 +397,11 @@ export function createWebComputeService(options = {}) {
 
   async function run(code, timeoutMs) {
     if (closed) {
-      throw new Error('webview_run: the compute service is closed');
+      throw new Error('superfast_js: the compute service is closed');
     }
     await waitForClient(clientWaitMs);
     if (!clientConnected()) {
-      throw new Error('webview_run: the ArkWeb compute view is not connected. '
+      throw new Error('superfast_js: the ArkWeb compute view is not connected. '
         + 'Keep the app in the foreground until the compute WebView has loaded, then retry.');
     }
     return await enqueue(code, timeoutMs);
@@ -450,7 +450,7 @@ export function createWebComputeService(options = {}) {
     closed = true;
     for (const job of [...jobs.values()]) {
       clearTimeout(job.timer);
-      job.reject(new Error('webview_run: the compute service closed'));
+      job.reject(new Error('superfast_js: the compute service closed'));
     }
     jobs.clear();
     queue.length = 0;
