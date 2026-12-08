@@ -1563,6 +1563,7 @@ struct Index {
   private exportDiagnostics(): void {
     const lines: string[] = [];
     lines.push(`# ${APP_NAME} 诊断报告（${new Date().toISOString()}）`);
+    lines.push('来源: DSHM 本应用诊断数据（不是整机系统日志）');
     lines.push(`Host: ${this.hubAuthority.length > 0 ? this.hubAuthority : '未配置'}`);
     lines.push(`阶段: ${this.hubPhase} · 连接=${this.hubConnected}`);
     lines.push('');
@@ -1586,7 +1587,7 @@ struct Index {
     const text: string = lines.join('\n');
     copyText(text).then((ok: boolean) => {
       this.hubError = ok
-        ? '诊断报告已复制到剪贴板（已剔除凭据与消息内容）。'
+        ? '本应用诊断报告已复制到剪贴板（已剔除凭据与消息内容）。'
         : '复制失败：剪贴板不可用。';
     });
   }

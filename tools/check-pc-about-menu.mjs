@@ -12,7 +12,7 @@ function method(text, name, next) {
     .replaceAll(': Array<MenuElement>', '').replaceAll(': void', '')
     .replaceAll(': MenuOptions | undefined', '').replaceAll(': MenuOptions', '');
 }
-function check(text) {
+function check(text, panelText) {
   const optionsCode = method(text, 'menuMaterialOptions', '\n  /**');
   for (const api of [23, 25, 26]) {
     for (const available of [false, true]) {
@@ -45,12 +45,25 @@ function check(text) {
     assert.equal(state.topBarBg, '#FFFFFF');
   }
   assert(text.includes("WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })"));
-  assert(!/CustomDialog|window\.blur|\.onBlur\(/.test(panel));
-  assert(panel.includes(".backgroundColor('#00000000')"));
-  assert(panel.includes(".backgroundColor('#F7FFFFFF')"));
+  /*
+   * 【2026-12-08 晚第五次收口】关于面板回退**实底卡**（原「版本声明」页样式）：
+   *   · 上午的 THICK systemMaterial 版真机反馈"太透、字看不清"（自绘 Column 无
+   *     AlertDialog 的系统底衬）⇒ 面板内**禁止**再出现 systemMaterial/材质构造；
+   *   · 实底双套（浅 96% 白 / 深 96% 深灰）+ backdropBlur + 描边 + 阴影，可读性优先；
+   *   · 深浅跟随应用外观（themeDark 入参由 WebApp 按 themeMode 传入）；
+   *   · 遮罩保持全透明（用户 2026-11-11「背景不要做其他变化」裁决）。
+   */
+  assert(!/CustomDialog|window\.blur|\.onBlur\(/.test(panelText));
+  assert(!/systemMaterial|dialogMaterial|immersiveMaterialOf|ImmersiveMaterial/.test(panelText),
+    '关于面板禁用 systemMaterial（2026-12-08 真机实测过透，字不可读，已裁决回退实底卡）');
+  assert(panelText.includes(".backgroundColor('#00000000')"), '遮罩必须保持全透明');
+  assert(panelText.includes('@Prop themeDark: boolean'), '面板必须有 themeDark 入参（深浅跟随应用外观）');
+  assert(panelText.includes("this.themeDark ? '#F71C1C1E' : '#F7FFFFFF'"), '实底卡必须双套（浅 96% 白 / 深 96% 深灰）');
+  assert(panelText.includes('.backdropBlur(12)'), '实底卡保留 backdropBlur(12) 轻透光');
 }
-check(source);
-console.log('PASS native menu options: API/capability fallback, THIN material, default subwindow policy; About actions/close preserve theme');
+check(source, panel);
+console.log('PASS native menu options: API/capability fallback, THIN material, default subwindow policy; About actions/close preserve theme; '
+  + 'About panel solid readable card (material reverted) with app-appearance theming');
 if (process.argv.includes('--self-test')) {
   const mutants = [
     text => text.replace('private menuMaterialOptions(): MenuOptions | undefined {\n    if (deviceInfo.sdkApiVersion < 26)', 'private menuMaterialOptions(): MenuOptions | undefined {\n    if (deviceInfo.sdkApiVersion < 23)'),
@@ -60,7 +73,18 @@ if (process.argv.includes('--self-test')) {
   for (const mutate of mutants) {
     const changed = mutate(source);
     assert.notEqual(changed, source);
-    assert.throws(() => check(changed));
+    assert.throws(() => check(changed, panel));
   }
-  console.log(`PASS self-test: ${mutants.length} native menu mutations rejected`);
+  const panelMutants = [
+    p => p.replace('.backdropBlur(12)\n      .border(', '.border('),
+    p => p.replace("this.themeDark ? '#F71C1C1E' : '#F7FFFFFF'", "'#F7FFFFFF'"),
+    p => p.replace(".backgroundColor('#00000000')", ".backgroundColor('#4D000000')"),
+    p => p.replace('@Prop themeDark: boolean = false;', '').concat('\n  .systemMaterial(undefined)\n')
+  ];
+  for (const mutate of panelMutants) {
+    const changed = mutate(panel);
+    assert.notEqual(changed, panel);
+    assert.throws(() => check(source, changed));
+  }
+  console.log(`PASS self-test: ${mutants.length} native menu + ${panelMutants.length} about panel mutations rejected`);
 }

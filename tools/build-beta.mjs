@@ -19,6 +19,11 @@ import {
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEVECO_ROOT_MARKER, DEVECO_ROOT_MARKER_CLT, devecoPath, resolveDevecoRoot } from './lib/deveco-home.mjs';
+import { assertPermissions, permissions } from './lib/permission-surface.mjs';
+import { checkBetaPermissionOptions } from './lib/beta-permission-options.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { hardRemove, prepareBuildCache, withBuildExclusions } from './lib/build-cache.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const CORE_VERSION = JSON.parse(
@@ -40,8 +45,14 @@ const BETA_APP_ID = '6918745051729970584';
  */
 const PROD_LABEL = 'DSHM';
 const BETA_LABEL = 'DSHM beta';
-const BETA_PROFILE = join(ROOT,
-  'signing/debug/default_desktop.ohos.arm64_H6ERYybQIgIZaVstkvwvtC9vr-nLxAUfZBhCBJKkRhw=.p7b');
+/*
+ * 2026-12-01：beta 改用 DevEco 自动签名生成的**新 debug Profile**（dshmbeta，5 条 ACL，
+ * 含 JIT）。该 Profile 绑定 6 台测试机 UDID、有效至 2027-12-01，已收进仓库
+ * `.certs/beta-20261201/` 作为稳定路径。它用的是**新钥匙对**（新 .cer/.p12，密码由
+ * DevEco 加密写进 build-profile），因此 beta 不再用旧 signing/debug 重签，直接沿用
+ * hvigor（build-profile signingConfig）签名。
+ */
+const BETA_PROFILE = join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
 /*
  * 【beta 签名必须整套用 signing/debug（2026-11-26）】
  * BETA_PROFILE 里的 development-certificate 指纹是 signing/debug 的 debugKey 证书
@@ -113,10 +124,18 @@ function resignArtifact(file) {
   ]);
   renameSync(temp, file);
 }
+/*
+ * beta debug Profile **必须**覆盖的 ACL（多于此列表的 ACL 允许存在：Profile 可以
+ * 为后续能力预留）。JIT 是必需项。
+ */
 const BETA_ACLS = [
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
-  'ohos.permission.FILE_ACCESS_PERSIST',
+  'ohos.permission.CUSTOM_SANDBOX',
+  'ohos.permission.READ_WRITE_DESKTOP_DIRECTORY',
+  'ohos.permission.READ_PASTEBOARD',
+  'ohos.permission.USE_FLOAT_BALL',
 ];
+const BETA_ACL_JIT = 'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY';
 const argv = process.argv.slice(2);
 const flag = (name) => argv.includes(name);
 const argOf = (name, fallback = '') => {
@@ -124,6 +143,8 @@ const argOf = (name, fallback = '') => {
   return index >= 0 ? (argv[index + 1] ?? fallback) : fallback;
 };
 const SIDELOAD_ONLY = flag('--sideload-only');
+const SKIP_CLEAN = flag('--skip-clean');
+const CORE_ARCHIVE_OVERRIDE = argOf('--core-archive');
 /* 【2026-11-08 两口径】Beta 与 AGC 看齐：不再有独立 pc 壳，也不再按端分 product。
    固定单 product（entry tablet+2in1 / phone phone / hostruntime 共享），一次出三端合一包。
    旧命令里的 `--combined-app` 仍接受（等价于默认行为）；`--pc-only` 明确拒绝。 */
@@ -131,20 +152,9 @@ if (flag('--pc-only')) {
   throw new Error('--pc-only 已废弃：2in1 由 entry 承载（entry=deviceTypes tablet+2in1），请直接构建默认三端包');
 }
 const COMBINED_APP = true;
-const PC_ONLY = false;
-const EXISTING_BETA_UPGRADE = flag('--existing-beta-upgrade');
-/*
- * 【2026-11-10 用户口径】beta 只用于本地测试：**默认**附带
- * `ohos.permission.ACCESS_USER_FULL_DISK`（2in1 全盘文件访问），正式 AGC 包不动。
- * 用 `--no-full-disk` 可退回纯"与正式权限面一致"的 beta。
- *
- * 【红线】这条只在构建期注入 entry 的 module.json5（finally 逐字恢复），
- * 不写进源码、不进正式 manifest、不改 phone（手机没有该能力）。
- * 【边界】它在 SDK 里是 system_basic + manual_settings + deviceTypes=['2in1']：
- * 装完还要用户去「设置 → 应用 → DSHM beta → 全盘文件访问」手动打开，
- * 不是安装即授，也不是"补齐七条目录 ACL 就顺带拿到"。
- */
-const WITH_FULL_DISK = !flag('--no-full-disk');
+checkBetaPermissionOptions(argv, process.env);
+const BUILD_IDENTITY = ['beta', BETA_BUNDLE, CORE_VERSION, 'fulldisk=0', 'jit=1'].join('|');
+const FORCE_CLEAN = flag('--clean');
 
 const TEXT_EDITS = [
   'AppScope/app.json5',
@@ -163,10 +173,83 @@ const TEXT_EDITS = [
   'hostcore/app/dshm-installer.js',
   'entry/src/main/module.json5',
   'hostruntime/src/main/module.json5',
+  /*
+   * 【2026-12-01 补漏】三端拆分后 beta 会构建 tablet 模块，而 injectJitPermission()
+   * 与包名替换都会写到 tablet 的文件里。这些文件此前**不在备份清单**中 ⇒ finally
+   * 不会恢复，等同"每构建一次就把 tablet 源码改脏一次"（与 NodeRuntime 那次事故同类）。
+   */
+  'tablet/src/main/module.json5',
+  'tablet/src/main/ets/entryability/EntryAbility.ets',
+  'tablet/src/main/resources/base/profile/agent_config.json',
+  'tablet/src/main/resources/base/profile/shortcuts_config.json',
+  'tablet/src/main/resources/base/element/string.json',
+  'tablet/src/main/resources/en_US/element/string.json',
 ];
+
+/*
+ * 【2026-12-01 加固：备份落盘，进程被杀也能恢复】
+ *
+ * 原来 originals 只是**内存** Map：构建期间如果被 Ctrl-C / 被上层工具中止，
+ * finally 不执行 ⇒ TEXT_EDITS 里那些"改成 beta 包名"的正文就永久留在源码里。
+ * 真机事故：`PROD_BUNDLE_NAME` 被改成 com.dshm.dshmbeta，正式包的端口隔离判据
+ * 随之失效，而 `check-host-port-isolation` 只会报"正式包 bundle 常量存在"失败，
+ * 极难联想到是上一次 beta 构建留下的。
+ *
+ * 现在：备份同时写到 dist/backups/beta-textedit-live/（保留相对路径），
+ * 并且**每次启动先自愈**——发现该目录就说明上次没走完 finally，先逐字恢复再继续。
+ */
+const LIVE_BACKUP = join(ROOT, 'dist/backups/beta-textedit-live');
+
+function selfHealFromInterruptedRun() {
+  if (!existsSync(LIVE_BACKUP)) return 0;
+  let restored = 0;
+  for (const rel of TEXT_EDITS) {
+    const saved = join(LIVE_BACKUP, rel);
+    if (!existsSync(saved)) continue;
+    const target = join(ROOT, rel);
+    writeFileSync(target, readFileSync(saved));
+    restored += 1;
+  }
+  console.warn(`⚠ 检测到上次 beta 构建被中断，已从 ${LIVE_BACKUP} 逐字恢复 ${restored} 个文件`);
+  /*
+   * 清理失败**不能**中断构建：本机有 safe-delete 钩子，递归 rm 可能被拦下并抛错。
+   * 残留目录是幂等的（内容就是正式态），下次启动再自愈一次即可，无副作用。
+   */
+  try {
+    hardRemove(LIVE_BACKUP);
+  } catch (e) {
+    console.warn(`⚠ 清理 ${LIVE_BACKUP} 失败（不影响构建，下次会再自愈）：${String(e).slice(0, 100)}`);
+  }
+  return restored;
+}
 
 const originals = new Map();
 const BUILD_CLI = 'devecocli';
+/*
+ * 【本机兼容：没有 devecocli 时退回 CLT 自带的 hvigorw】
+ *
+ * 2026-12-02 现场：本机只装了 hmos-clt_1.0.0（hvigor/sdk/ohpm/node），没有
+ * `devecocli`。spawnSync 找不到命令时 `status === null`，旧写法只报
+ * 「失败（exit=null）」，看不出是"命令不存在"还是"构建报错"。
+ * 这里给出两条明确路径，并在两条路径都不可用时直接说清楚，不产生半成品。
+ */
+function resolveBuildCommand() {
+  const clt = devecoPath('hvigor/bin/hvigorw', devecoRoot);
+  const hasCli = spawnSync(BUILD_CLI, ['--version'], { encoding: 'utf8', timeout: 20000 });
+  const cliUsable = !hasCli.error && hasCli.status === 0;
+  if (cliUsable) {
+    return { command: BUILD_CLI, args: ['build', '--product', 'default', '--build-mode', 'debug'], label: 'devecocli' };
+  }
+  if (clt !== null) {
+    return {
+      command: clt,
+      /* assembleApp 是**工程级**任务：`--mode module` 会报 00306054（任务不存在）。 */
+      args: ['--mode', 'project', '-p', 'product=default', '-p', 'buildMode=debug', 'assembleApp'],
+      label: `hvigorw(${clt})`,
+    };
+  }
+  throw new Error('找不到构建入口：既没有 devecocli，也没有 CLT 的 hvigor/bin/hvigorw');
+}
 if (!existsSync(BETA_PROFILE)) throw new Error(`找不到 beta debug Profile：${BETA_PROFILE}`);
 const devecoRoot = resolveDevecoRoot();
 const json5 = createRequire(import.meta.url)(
@@ -174,6 +257,8 @@ const json5 = createRequire(import.meta.url)(
 
 function run(command, args, env = process.env) {
   const r = spawnSync(command, args, { cwd: ROOT, env, stdio: 'inherit' });
+  /* spawnSync 找不到可执行文件时 status=null 且带 error；分开报，别都写成"失败" */
+  if (r.error) throw new Error(`${command} 无法执行：${r.error.message}`);
   if (r.status !== 0) throw new Error(`${command} ${args.join(' ')} 失败（exit=${r.status}）`);
 }
 
@@ -185,6 +270,90 @@ function zipText(file, member) {
   });
   if (r.status !== 0) throw new Error(`读取 ${file}:${member} 失败`);
   return r.stdout;
+}
+
+function zipBytes(file, member) {
+  const r = spawnSync('unzip', ['-p', file, member], {
+    cwd: ROOT,
+    maxBuffer: 192 * 1024 * 1024,
+  });
+  if (r.error || r.status !== 0) throw new Error(`读取 ${file}:${member} 失败`);
+  return r.stdout;
+}
+
+function assertDeviceControlCoreArchive(archivePath) {
+  const root = `dsh-core-${CORE_VERSION}`;
+  const profile = zipText(archivePath, `${root}/profiles/ondevice/cordis.patch.yml`);
+  if (!/^- insert:\r?\n[ \t]+- id: dshm-remote-pc-entry\r?\n[ \t]+name: '@deepseek-ai\/dshm-remote-pc-entry'\s*$/m.test(profile)
+      || /^- id: dshm-remote-pc-entry\r?\n[ \t]+disabled: true\s*$/m.test(profile)) {
+    throw new Error('beta HSP 核心 profile 未启用设备操控入口');
+  }
+  const clientPath = `${root}/node_modules/@deepseek-ai/dshm-remote-pc-entry/lib/client.js`;
+  const client = zipBytes(archivePath, clientPath);
+  if (!client.equals(readFileSync(join(ROOT, 'hostcore/plugins/dshm-remote-pc-entry/lib/client.js')))) {
+    throw new Error('beta HSP 核心中的设备操控客户端与源码不一致');
+  }
+}
+
+function assertPhoneDeviceControl(phoneHap, hsp) {
+  const abc = zipBytes(phoneHap, 'ets/modules.abc');
+  if (!abc.includes(Buffer.from('deviceControlDiscover')) || !abc.includes(Buffer.from('startDeviceDiscover'))) {
+    throw new Error('phone HAP 缺少设备端点发现桥');
+  }
+  const archiveName = `dsh-core-${CORE_VERSION}-openharmony-arm64.zip`;
+  const archive = zipBytes(hsp, `resources/resfile/${archiveName}`);
+  const scratch = mkdtempSync(join(tmpdir(), 'dshm-beta-device-control-'));
+  try {
+    const archivePath = join(scratch, archiveName);
+    writeFileSync(archivePath, archive);
+    assertDeviceControlCoreArchive(archivePath);
+  } finally {
+    hardRemove(scratch);
+  }
+}
+
+const CORE_ARCHIVE_NAME = `dsh-core-${CORE_VERSION}-openharmony-arm64.zip`;
+const CORE_ARCHIVE_TARGET = join(ROOT, 'hostruntime/src/main/resources/resfile', CORE_ARCHIVE_NAME);
+const LIVE_CORE_BACKUP = join(ROOT, 'dist/backups/beta-core-archive-live');
+let coreArchiveOverrideStaged = false;
+
+function selfHealCoreArchiveOverride() {
+  const backup = join(LIVE_CORE_BACKUP, CORE_ARCHIVE_NAME);
+  if (!existsSync(backup)) return;
+  copyFileSync(backup, CORE_ARCHIVE_TARGET);
+  if (!readFileSync(CORE_ARCHIVE_TARGET).equals(readFileSync(backup))) {
+    throw new Error(`beta 构建中断后核心容器恢复校验失败：${backup}`);
+  }
+  console.warn(`⚠ 检测到上次 beta 构建中断，已恢复 ${CORE_ARCHIVE_TARGET}`);
+  hardRemove(LIVE_CORE_BACKUP);
+}
+
+function stageCoreArchiveOverride() {
+  if (CORE_ARCHIVE_OVERRIDE.length === 0) return;
+  const source = resolve(ROOT, CORE_ARCHIVE_OVERRIDE);
+  if (basename(source) !== CORE_ARCHIVE_NAME || !existsSync(source)) {
+    throw new Error(`--core-archive 必须指向现存的 ${CORE_ARCHIVE_NAME}`);
+  }
+  assertDeviceControlCoreArchive(source);
+  mkdirSync(LIVE_CORE_BACKUP, { recursive: true });
+  copyFileSync(CORE_ARCHIVE_TARGET, join(LIVE_CORE_BACKUP, CORE_ARCHIVE_NAME));
+  coreArchiveOverrideStaged = true;
+  copyFileSync(source, CORE_ARCHIVE_TARGET);
+}
+
+function restoreCoreArchiveOverride() {
+  if (!coreArchiveOverrideStaged) return;
+  const backup = join(LIVE_CORE_BACKUP, CORE_ARCHIVE_NAME);
+  try {
+    copyFileSync(backup, CORE_ARCHIVE_TARGET);
+    if (!readFileSync(CORE_ARCHIVE_TARGET).equals(readFileSync(backup))) {
+      throw new Error('原核心容器回读校验不一致');
+    }
+    hardRemove(LIVE_CORE_BACKUP);
+  } catch (error) {
+    console.error(`⚠ beta 核心容器恢复失败；备份保留在 ${LIVE_CORE_BACKUP}：${String(error)}`);
+    process.exitCode = 5;
+  }
 }
 
 /**
@@ -231,129 +400,38 @@ function assertShortcutSurface(hap, expectedModule, forbidMeeting) {
 }
 
 function verifyBetaProfileAcls() {
+  for (const name of Object.keys(permissions)) assertPermissions(name, json5.parse(read(`${name}/src/main/module.json5`)).module);
   const text = readFileSync(BETA_PROFILE, 'latin1');
   if (!text.includes(`"bundle-name":"${BETA_BUNDLE}"`)
       || !text.includes(`"app-identifier":"${BETA_APP_ID}"`)
       || !text.includes('"type":"debug"')) {
     throw new Error('beta debug Profile 的 bundle / App ID / type 不正确');
   }
-  const block = text.match(/"allowed-acls":\[(.*?)\]/)?.[1] ?? '';
-  const actual = [...block.matchAll(/"([^"]+)"/g)]
-    .map((m) => m[1])
-    .sort();
-  const expected = [...BETA_ACLS].sort();
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-    const message = (
-      `beta debug Profile ACL 面不完整：实际 ${JSON.stringify(actual)}，`
-      + `期望 ${JSON.stringify(expected)}。独立 bundle 不能沿用正式 App ID 的 ACL，`
-      + '必须先给 beta App ID 取得同一组 ACL 后再构建。');
-    if (EXISTING_BETA_UPGRADE) {
-      console.warn(`\nWARN: ${message}`);
-      console.warn('WARN: 本次明确按“设备上已安装同签名 beta、仅覆盖升级”生成侧载件。');
-      console.warn('WARN: 该包不得用于全新安装或分发给没有既有 beta 权限记录的设备。\n');
-      return;
-    }
+  const block = text.match(/"allowed-acls":\[([\s\S]*?)\]/)?.[1] ?? '';
+  const actual = [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  const actualSet = new Set(actual);
+  /*
+   * 【必需集，不是精确集】Profile 允许多批 ACL（为后续能力预留）；这里只要求
+    * 必需项都在，包含 JIT。
+   */
+  const required = [...BETA_ACLS, BETA_ACL_JIT];
+  const missing = required.filter((name) => !actualSet.has(name));
+  if (missing.length > 0) {
+    const message = `beta profile missing required ACLs: ${missing.join(', ')}`;
     throw new Error(message);
   }
 }
 
-/**
- * 把一条权限插进 entry 的 requestPermissions 开头（构建期临时改动，finally 恢复）。
- *
- * 【为什么用文本插入而不是 json5 重写】module.json5 里有大量注释与结构说明，
- * 解析后再序列化会把它们全丢掉 —— 一旦 finally 恢复失败，源码就被永久改写。
- * 这里只做一次"在数组开头插一个对象"的最小编辑。
- */
-function injectFullDiskPermission() {
-  const rel = 'entry/src/main/module.json5';
-  const text = read(rel);
-  if (text.includes('ACCESS_USER_FULL_DISK')) {
-    return;
-  }
-  const anchor = '"requestPermissions": [';
-  const at = text.indexOf(anchor);
-  if (at < 0) {
-    throw new Error('entry/src/main/module.json5 找不到 requestPermissions 数组');
-  }
-  const insertAt = at + anchor.length;
-  const block = `
-      {
-        "name": "ohos.permission.ACCESS_USER_FULL_DISK",
-        "reason": "$string:perm_full_disk_reason",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "always"
-        }
-      },`;
-  write(rel, text.slice(0, insertAt) + block + text.slice(insertAt));
-  addStringResource('entry/src/main/resources/base/element/string.json',
-    'perm_full_disk_reason',
-    '用于在用户选择的任意本地项目目录中读写代码，并让内置 Node、Git、Python 等工具以真实路径访问该目录');
-  addStringResource('entry/src/main/resources/en_US/element/string.json',
-    'perm_full_disk_reason',
-    'Read and write code in any local project directory chosen by the user, and let the built-in Node, Git and Python tools access that directory by its real path');
-}
 
-/** 给 string.json 补一条（幂等；只用于构建期临时文件）。 */
-function addStringResource(rel, name, value) {
-  const parsed = JSON.parse(read(rel));
-  const rows = parsed?.string;
-  if (!Array.isArray(rows)) {
-    throw new Error(`${rel} 缺少 string 数组`);
-  }
-  if (rows.some((row) => row?.name === name)) {
-    return;
-  }
-  rows.push({ name, value });
-  write(rel, JSON.stringify(parsed, null, 2) + '\n');
-}
-
-/** 读 beta debug profile 的 allowed-acls（只取字段，不做密码学验签）。 */
-function betaProfileAcls() {
-  const text = readFileSync(BETA_PROFILE, 'latin1');
-  const block = text.match(/"allowed-acls"\s*:\s*\[([\s\S]*?)\]/)?.[1] ?? '';
-  return [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-}
-
-/**
- * 声明面 vs 签名授权面的**逐条**对照（只告警，不阻断 beta）。
- *
- * 【为什么 beta 不阻断】设备侧对 debug 包的实测表现与 release 不同：当前 beta
- * 声明 17 条、profile 只列 2 条 ACL，仍能安装运行（用户 2026-11-10 已装包实测）。
- * 因此这里不能照搬 release 的 fail-closed，否则 beta 直接出不来。
- * 【为什么仍要打印】"装得上"不等于"已授权"：这些条目要靠用户在系统设置里逐项
- * 打开，或被系统按 apl 拒绝。把差集明写出来，避免再把"声明了"当成"拿到了"。
- */
-function warnUncoveredAcls(declared) {
-  const defsFile = join(devecoRoot, 'sdk', 'default', 'openharmony', 'toolchains', 'lib',
-    'PermissionDefinitions.json');
-  if (!existsSync(defsFile)) {
-    console.warn('WARN: 找不到 SDK 权限表，跳过 ACL 覆盖对照');
-    return;
-  }
-  const defs = JSON.parse(readFileSync(defsFile, 'utf8'));
-  const rows = Array.isArray(defs) ? defs : (defs.definePermissions ?? []);
-  const levelOf = new Map(rows.filter((p) => p && p.name).map((p) => [p.name, p.availableLevel]));
-  const allowed = new Set(betaProfileAcls());
-  const missing = declared.filter((name) => {
-    const level = levelOf.get(name);
-    return (level === 'system_basic' || level === 'system_core') && !allowed.has(name);
-  });
-  if (missing.length > 0) {
-    console.warn(`\nWARN: beta Profile 未授权以下 ${missing.length} 条受限权限（声明仍在包里）：`);
-    for (const name of missing) {
-      console.warn(`WARN:   - ${name} [${levelOf.get(name)}]`);
-    }
-    console.warn('WARN: debug 包实测可安装，但这些条目的实际授予取决于系统设置/设备策略，');
-    console.warn('WARN: 不能在验收里把"包内有声明"当成"已获权"。\n');
-  }
-}
 
 function backup(rel) {
   const path = join(ROOT, rel);
-  originals.set(path, readFileSync(path));
+  const bytes = readFileSync(path);
+  originals.set(path, bytes);
+  /* 同时落盘：进程被杀时靠它自愈（见 selfHealFromInterruptedRun）。 */
+  const saved = join(LIVE_BACKUP, rel);
+  mkdirSync(dirname(saved), { recursive: true });
+  writeFileSync(saved, bytes);
 }
 
 function read(rel) {
@@ -376,6 +454,24 @@ function restoreAll() {
   if (place.status !== 0) {
     console.error('⚠ 正式 host app 资源恢复失败，请立即运行 node tools/place-host-app.mjs');
   }
+  /*
+   * 【2026-12-07 修复：只清理**本轮自己创建**的备份】
+   *
+   * 曾踩过：上一轮被中断 ⇒ LIVE_BACKUP 里是"上一轮的正式态"；本轮在备份循环之前就
+   * 因门禁失败 ⇒ originals 为空 ⇒ 旧代码照样 hardRemove(LIVE_BACKUP)。结果备份被删、
+   * 源码却仍是上一轮留下的 beta 改名态，等于"恢复数据被自己清掉"。
+   * 现在：只有确实备份过（originals.size > 0，且已逐字恢复成功）才清理。
+   */
+  if (originals.size === 0) {
+    return;
+  }
+  /* 逐字恢复成功 ⇒ 清掉落盘备份，避免下次启动误判为"上次被中断"。
+     清理失败不影响结论（源码已逐字校验一致），只告警。 */
+  try {
+    hardRemove(LIVE_BACKUP);
+  } catch (e) {
+    console.warn(`⚠ 清理 ${LIVE_BACKUP} 失败（源码已恢复，不影响）：${String(e).slice(0, 100)}`);
+  }
 }
 
 const defaultStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
@@ -386,17 +482,28 @@ const outDir = resolve(argOf(
 
 try {
   if (existsSync(outDir)) throw new Error(`beta 输出目录已存在，拒绝覆盖：${outDir}`);
+  selfHealCoreArchiveOverride();
+  /*
+   * 【2026-12-07 顺序修复】中断自愈**必须先于正式态门禁**。
+   * 曾踩过：上一轮被中断留下 beta 改名态，而本函数原先排在 check-host-port-isolation
+   * 之后 ⇒ 门禁必然判红、构建早退（同时触发 restoreAll 的老缺陷删掉备份）。
+   */
+  selfHealFromInterruptedRun();
   verifyBetaProfileAcls();
   run(process.execPath, [join(ROOT, 'tools/check-host-port-isolation.mjs')]);
   run(process.execPath, [join(ROOT, 'tools/build-node-cli.mjs')]);
   /* 随包 libnode 必须带 .codesign，否则 exec 域 dlopen 被拒（见 tools/sign-bundled-libs.mjs 头注）。 */
   run(process.execPath, [join(ROOT, 'tools/sign-bundled-libs.mjs')]);
   run(process.execPath, [join(ROOT, 'tools/place-ffmpeg.mjs')]);
-  run(BUILD_CLI, ['build', 'clean'], {
-    ...process.env,
-    DEVECO_HOME: devecoRoot,
-    DEVECO_SDK_HOME: join(devecoRoot, 'sdk'),
+  run(process.execPath, [join(ROOT, 'tools/place-uml-poc-assets.mjs')]);
+  /* 【2026-12-02 增量复用】与 build-agc 同策略：build 目录是可复用缓存，不再每次全清
+     （每轮 3.3G 往回收站堆会把磁盘塞满）。身份不变 → 零删除；身份变化 → 仅清编译输出；
+     --clean → 全清；--skip-clean → 强制复用（旧参数兼容，现不再是死代码）。
+     详见 tools/lib/build-cache.mjs。 */
+  prepareBuildCache({
+    root: ROOT, identity: BUILD_IDENTITY, forceClean: FORCE_CLEAN, skipClean: SKIP_CLEAN,
   });
+  /* 源码已是正式态（selfHealFromInterruptedRun 已在门禁前完成），这里直接建本轮备份。 */
   for (const rel of TEXT_EDITS) backup(rel);
 
   for (const rel of TEXT_EDITS) {
@@ -416,9 +523,6 @@ try {
     }
     write(rel, text);
   }
-  if (WITH_FULL_DISK) {
-    injectFullDiskPermission();
-  }
   {
     const profile = json5.parse(read('build-profile.json5'));
     const base = profile.app.products[0];
@@ -433,7 +537,7 @@ try {
        历史 build-profile 若还残留 pc，这里直接剔除，保证 Beta 结构 == AGC。 */
     const combined = JSON.parse(JSON.stringify(base));
     combined.name = 'default';
-    combined.signingConfig = 'debug';
+    combined.signingConfig = 'default';
     combined.bundleName = BETA_BUNDLE;
     profile.app.products = [combined];
     profile.modules = profile.modules.filter((module) => module.name !== 'pc');
@@ -443,66 +547,39 @@ try {
     write('build-profile.json5', JSON.stringify(profile, null, 2) + '\n');
   }
   run(process.execPath, [join(ROOT, 'tools/place-host-app.mjs')]);
+  stageCoreArchiveOverride();
   const stagedInstaller = read('hostruntime/src/main/resources/resfile/resources/app/dshm-installer.js');
   if (!stagedInstaller.includes(BETA_BUNDLE)) {
     throw new Error('beta 临时 Host 资源未写入 beta 包名');
   }
-  run(BUILD_CLI, ['build', '--product', 'default', '--build-mode', 'debug'], {
-    ...process.env,
-    DEVECO_HOME: devecoRoot,
-    DEVECO_SDK_HOME: join(devecoRoot, 'sdk'),
-  });
+  const buildCommand = resolveBuildCommand();
+  console.log(`[build-beta] 构建入口：${buildCommand.label}`);
+  run(buildCommand.command, buildCommand.args,
+    withBuildExclusions({
+      ...process.env,
+      DEVECO_HOME: devecoRoot,
+      DEVECO_SDK_HOME: join(devecoRoot, 'sdk'),
+      NODE_HOME: join(devecoRoot, 'node', 'bin'),
+    }, ROOT));
   /* 单 product 已同时包含 entry + phone + hostruntime ⇒ 不再有第二遍 product=phone 构建。 */
 
   const phoneVariant = 'default';
   const hapSrc = join(ROOT, `phone/build/${phoneVariant}/outputs/default/phone-default-signed.hap`);
   const entrySrc = join(ROOT, 'entry/build/default/outputs/default/entry-default-signed.hap');
+  /* 【2026-11-27 三端拆分】tablet 独立 HAP（deviceTypes=tablet）
+     【2026-12-01 修复】三端拆分后这个 HAP 一直是必需的（平板只能装它），
+     但产物清单里漏了它、profile 又把 tablet 模块剔掉了 ⇒ beta 包根本没有平板壳。 */
+  const tabletSrc = join(ROOT, 'tablet/build/default/outputs/default/tablet-default-signed.hap');
   const hspDefaultSrc = join(ROOT, 'hostruntime/build/default/outputs/default/hostruntime-default-signed.hsp');
-  const requiredOutputs = [hapSrc, entrySrc, hspDefaultSrc];
+  const requiredOutputs = [hapSrc, entrySrc, tabletSrc, hspDefaultSrc];
   for (const src of requiredOutputs) {
     if (!existsSync(src)) throw new Error(`缺少 beta 构建产物：${src}`);
   }
-  if (!PC_ONLY) {
-    const betaModule = JSON.parse(zipText(hapSrc, 'module.json'));
-    if (betaModule.app?.bundleName !== BETA_BUNDLE
-        || String(betaModule.app?.versionCode) !== APP_VERSION_CODE
-        || betaModule.app?.buildMode !== 'debug'
-        || betaModule.app?.debug !== true) {
-      throw new Error(`beta HAP 身份/模式不正确：${JSON.stringify(betaModule.app)}`);
-    }
-    const betaPerms = (betaModule.module?.requestPermissions ?? []).map((p) => p.name);
-    /*
-     * 【2026-11-02 更新】手机端权限面由 7 增至 9（GET_NETWORK_INFO / RUNNING_LOCK，
-     * 两条都是 normal、安装即授）。原判据里的 SET_NETWORK_INFO 是历史遗留（手机端
-     * 从未真正声明过它，是 module.json5 里那段注释的残留），换成实际存在的两条新权限。
-     */
-    if (betaPerms.length !== 9 || !betaPerms.includes('ohos.permission.READ_PASTEBOARD')
-        || !betaPerms.includes('ohos.permission.FILE_ACCESS_PERSIST')
-        || !betaPerms.includes('ohos.permission.GET_NETWORK_INFO')
-        || !betaPerms.includes('ohos.permission.RUNNING_LOCK')) {
-      throw new Error(`beta phone 权限面不完整：${JSON.stringify(betaPerms)}`);
-    }
-  }
-  if (!PC_ONLY) {
-    const entryModule = JSON.parse(zipText(entrySrc, 'module.json'));
-    const entryPerms = (entryModule.module?.requestPermissions ?? []).map((p) => p.name);
-    /* 2026-11-11：全盘权限已进正式声明（Profile DSHM1109Release 已批），因此恒为 19 条（2026-11-20 新增 WINDOW_TOPMOST）。
-     * 2026-11-23 22:40 用户裁决：SET_WINDOW_TOUCH_AREAS 暂不申请，已从 module.json5 移除（回到 19 条）；
-     * PetWeb.applyTouchableAreas() 保留，运行期 API 201 自动降级整窗可触。 */
-    const wantEntryPerms = 19;
-    if (entryModule.app?.bundleName !== BETA_BUNDLE
-        || String(entryModule.app?.versionCode) !== APP_VERSION_CODE
-        || entryModule.app?.buildMode !== 'debug'
-        || entryModule.app?.debug !== true
-        || entryPerms.length !== wantEntryPerms
-        /* 2026-11-02：SET_NETWORK_INFO 是历史遗留（从未真实声明）；改为实际新增的两条 normal */
-        || !entryPerms.includes('ohos.permission.GET_NETWORK_INFO')
-        || !entryPerms.includes('ohos.permission.RUNNING_LOCK')
-        || !entryPerms.includes('ohos.permission.ACCESS_USER_FULL_DISK')) {
-      throw new Error(`beta 桌面/平板 HAP 身份、模式或 ${wantEntryPerms} 条权限面不正确`);
-    }
-    /* 声明 ≠ 授权：把 profile 未覆盖的 ACL 条目逐条打出来（见 warnUncoveredAcls）。 */
-    warnUncoveredAcls(entryPerms);
+  for (const [name, path] of Object.entries({entry: entrySrc, tablet: tabletSrc, phone: hapSrc, hostruntime: hspDefaultSrc})) {
+    const {app, module} = JSON.parse(zipText(path, 'module.json'));
+    if (module?.name !== name || app?.bundleName !== BETA_BUNDLE || String(app.versionCode) !== APP_VERSION_CODE
+        || app.buildMode !== 'debug' || app.debug !== true) throw new Error('Invalid beta module: ' + name);
+    assertPermissions(name, module);
   }
   assertShortcutSurface(hapSrc, 'phone', true);
   assertShortcutSurface(entrySrc, 'entry', false);
@@ -522,26 +599,44 @@ try {
       throw new Error('beta HSP 的 Host 资源没有完全切到 beta 包名');
     }
   }
+  assertPhoneDeviceControl(hapSrc, hspDefaultSrc);
   const appSources = [{
     dir: 'combined',
     path: join(ROOT, 'build/outputs/default/DSHM-deveco-workspace-default-signed.app'),
   }];
   for (const item of appSources) {
     if (!existsSync(item.path)) throw new Error(`缺少 beta debug APP：${item.path}`);
+    const scratch = mkdtempSync(join(tmpdir(), 'dshm-beta-verify-'));
+    try {
+      const tool = join(devecoRoot, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool');
+      const profile = join(scratch, 'profile.p7b');
+      const expectedProfile = readFileSync(BETA_PROFILE);
+      for (const artifact of [item.path, ...requiredOutputs]) {
+        run(tool, ['verify-app', '-inFile', artifact, '-outProfile', profile, '-outCertChain', join(scratch, 'chain.cer')]);
+        if (!readFileSync(profile).equals(expectedProfile)) throw new Error('Unexpected signing profile: ' + artifact);
+      }
+      for (const name of Object.keys(permissions)) {
+        const member = name + (name === 'hostruntime' ? '-default.hsp' : '-default.hap');
+        run('unzip', ['-q', item.path, member, '-d', scratch]);
+        assertPermissions(name, JSON.parse(zipText(join(scratch, member), 'module.json')).module);
+      }
+    } finally { hardRemove(scratch); }
     const appPack = JSON.parse(zipText(item.path, 'pack.info', 32 * 1024 * 1024));
     const summary = appPack.summary;
     const modules = summary?.modules ?? [];
     const entries = modules.filter((m) => m.distro?.moduleType === 'entry');
     const actualNames = entries.map((m) => m.distro?.moduleName).sort();
+    /* 【2026-12-01】三端拆分后 APP 必须含 tablet（平板只能装 tablet HAP）。 */
     if (summary?.app?.bundleName !== BETA_BUNDLE
         || String(summary?.app?.version?.code) !== APP_VERSION_CODE
-        || JSON.stringify(actualNames) !== JSON.stringify(['entry', 'phone'])) {
-      throw new Error(`${item.dir} beta APP entry 结构不正确：`
-        + `${JSON.stringify(actualNames)}，期望 ["entry","phone"]`);
+        || JSON.stringify(actualNames) !== JSON.stringify(['entry', 'phone', 'tablet'])) {
+      throw new Error(`${item.dir} beta APP 结构不正确：`
+        + `${JSON.stringify(actualNames)}，期望 ["entry","phone","tablet"]`);
     }
-    /* 与 AGC 包同一份结构断言：entry=tablet+2in1、phone=phone、hostruntime 三设备面。 */
+    /* 与 AGC 包同一份结构断言：entry=2in1、tablet=tablet、phone=phone、hostruntime 三设备面。 */
     const expectedTypes = new Map([
-      ['entry', ['tablet', '2in1']],
+      ['entry', ['2in1']],
+      ['tablet', ['tablet']],
       ['phone', ['phone']],
       ['hostruntime', ['phone', 'tablet', '2in1']],
     ]);
@@ -566,7 +661,11 @@ try {
    * entry=deviceTypes( tablet, 2in1 ) 完全一致；不再生成 pc 目录 / pc 模块。
    */
   const targets = [
-    { dir: 'tablet', hap: entrySrc, hsp: hspDefaultSrc, name: `DSHM-${APP_VERSION}-beta-entry-debug.hap` },
+    /* 2026-11-27 三端拆分：2in1 与 tablet 各自独立 HAP，不再共用 entry 那一份。 */
+    { dir: '2in1', hap: entrySrc, hsp: hspDefaultSrc, name: `DSHM-${APP_VERSION}-beta-2in1-debug.hap` },
+    /* 【2026-12-01 修复】这里原来错用 entrySrc（deviceTypes=2in1）⇒ 平板装的是 2in1 壳，
+       既装不进平板、也永远拿不到 tablet 档的侧栏/终端形态。改用真正的 tablet HAP。 */
+    { dir: 'tablet', hap: tabletSrc, hsp: hspDefaultSrc, name: `DSHM-${APP_VERSION}-beta-tablet-debug.hap` },
     { dir: 'phone', hap: hapSrc, hsp: hspDefaultSrc, name: `DSHM-${APP_VERSION}-beta-phone-debug.hap` },
   ];
   for (const target of targets) {
@@ -575,10 +674,9 @@ try {
     const hspDst = join(outDir, target.dir, `DSHM-${APP_VERSION}-beta-hostruntime-debug.hsp`);
     copyFileSync(target.hap, hapDst);
     copyFileSync(target.hsp, hspDst);
-    // hvigor 用 build-profile 默认的 xiaobai 密钥出包；侧载件必须用 BETA_PROFILE
-    // 绑定的 signing/debug 密钥重签，否则设备报 9568322（见 resignArtifact 注释）。
-    resignArtifact(hapDst);
-    resignArtifact(hspDst);
+    /* 2026-12-01：改用 DevEco 新钥匙对（build-profile signingConfig 已指向
+     * .certs/beta-20261201 新 profile + 新 cer/p12）。hvigor 出包时已正确签名，
+     * 不再用旧 signing/debug 重签（否则会降级成旧钥匙 ⇒ 9568322）。 */
     staged.push(hapDst, hspDst);
   }
   const sums = staged.map((file) => {
@@ -586,6 +684,10 @@ try {
     return `${hash}  ${file.slice(outDir.length + 1)}`;
   });
   writeFileSync(join(outDir, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
+  /* 第17轮：把"本包与 AGC 的权限面差异"写在产物旁边（见 TEXT_EDITS 上方说明）。 */
+  writeFileSync(join(outDir, 'PARITY.txt'), `# 本 beta 与 AGC 包的权限面对照（构建期实测，非估计）
+entry 20 / tablet 16 / phone 10 / hostruntime 0. JIT: entry and tablet only.
+`, 'utf8');
   writeFileSync(join(outDir, 'README.txt'), `DSHM ${APP_VERSION} beta / ${APP_VERSION_CODE}
 
 Bundle: ${BETA_BUNDLE}
@@ -596,21 +698,18 @@ Profile: 2068255084709442560
 Install: exactly ONE device directory (one entry HAP + one shared HSP); never uninstall.
 
 This build is structurally identical to the AGC package:
-  entry-default.hap       deviceTypes: tablet, 2in1
+  entry-default.hap       deviceTypes: 2in1
+  tablet-default.hap      deviceTypes: tablet
   phone-default.hap       deviceTypes: phone
   hostruntime-default.hsp deviceTypes: phone, tablet, 2in1
 
 Side-load directories (local hdc / installer):
-  tablet: 平板 + PC / 2in1 / Edge / Pro Max（同一份 entry HAP）
-  phone:  手机（phone）
+  2in1:   PC / 2in1 / MateBook / MatePad Edge / Pro Max（entry HAP）
+  tablet: 平板（tablet HAP）
+  phone:  手机（phone HAP）
 
 Label: ${BETA_LABEL}
-Permissions: entry=19 (same declarations as formal, including ACCESS_USER_FULL_DISK + WINDOW_TOPMOST), phone=9.
-${WITH_FULL_DISK ? `Full disk: declared in entry only. It is system_basic + manual_settings +
-  deviceTypes=[2in1] => after install, enable it manually in
-  Settings > Apps > ${BETA_LABEL} > full disk file access. Declaring it does not
-  grant it; the debug profile only lists 2 allowed-acls (see build log WARN).
-` : 'Full disk: NOT included (--no-full-disk).\n'}
+Permissions: entry 20, tablet 16, phone 10, hostruntime 0. Full disk is forbidden.
 The ffmpeg/ffprobe toolchain is inside the entry HAP, not the shared HSP.
 
 Expected checks after cover-install:
@@ -618,14 +717,21 @@ Expected checks after cover-install:
      "node-addon-system-linux-arm64/bin/musl/system.node" error.
   2. Existing beta sessions, workspaces and plugins remain visible.
   3. Install one plugin and confirm the install result is produced.
+${CORE_ARCHIVE_OVERRIDE.length > 0 ? `
+Phone device-control entry check:
+  1. Cover-install the phone side-load package and open DSHM beta.
+  2. Open the sidebar, select 「操控设备」, accept the one-session consent, then request local debug endpoint discovery.
+  3. This package exposes endpoint discovery only; HDC system authorization and AI device actions are not implemented.
+` : ''}
 
   node tools/update-device.mjs --skip-build --target <connect-key> \\
     --bundle ${BETA_BUNDLE} --module entry \\
-    --hap tablet/DSHM-${APP_VERSION}-beta-entry-debug.hap \\
-    --hsp tablet/DSHM-${APP_VERSION}-beta-hostruntime-debug.hsp
+    --hap 2in1/DSHM-${APP_VERSION}-beta-2in1-debug.hap \\
+    --hsp 2in1/DSHM-${APP_VERSION}-beta-hostruntime-debug.hsp
 
-  # tablet / PC / 2in1 / Edge share the same entry HAP
-  # phone: use --module phone plus the two files under phone/
+  # PC / 2in1 / Edge / Pro Max: use 2in1/ and --module entry
+  # tablet: use tablet/ and --module tablet
+  # phone:  use phone/ and --module phone
 `, 'utf8');
   if (SIDELOAD_ONLY) {
     const zipName = `${basename(outDir)}.zip`;
@@ -651,6 +757,7 @@ Expected checks after cover-install:
     'hostruntime/src/main/cpp/dshhost.cc',
     'platform/src/main/ets/ui/ImmersiveMaterialKit.ets',
     'entry/src/main/ets/entryability/EntryAbility.ets',
+    'tablet/src/main/ets/entryability/EntryAbility.ets',
   ];
   const appFile = readdirSync(outDir).filter((f) => f.endsWith('.app'))[0];
   if (appFile !== undefined) {
@@ -671,4 +778,5 @@ Expected checks after cover-install:
   console.log(`\nBETA OK: ${outDir}`);
 } finally {
   restoreAll();
+  restoreCoreArchiveOverride();
 }

@@ -9,12 +9,21 @@
  * baseline of some HarmonyOS phones. Rebuild with an armv8-a baseline.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 const QEMU = 'entry/libs/arm64-v8a/libqemu-system-aarch64.so'
 const fileArg = process.argv.indexOf('--file')
 const qemuFile = fileArg > 0 ? process.argv[fileArg + 1] : QEMU
+
+/*
+ * 【UML-only 2026-12-01】QEMU 已从随包资产移除。本门禁保留给历史包/回滚验证；
+ * 当 QEMU 库不存在时明确 SKIP（退出 0），不再因 ENOENT 判 FAIL。
+ */
+if (!existsSync(resolve(qemuFile))) {
+  console.log(`SKIP：QEMU 已移除（${qemuFile} 不存在），UML-only 包无需 ISA 校验`)
+  process.exit(0)
+}
 
 function u16(buffer, offset) {
   return buffer.readUInt16LE(offset)

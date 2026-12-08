@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+
+// 已登记布局的上游核心版本。升级版本必须先复核上游 diff、登记新哈希对，否则
+// patchPostStartupImports 会显式拒绝（die on drift，不许静默跳过）。
+const KNOWN_CORE_VERSIONS = new Set(['0.2.3-alpha.2', '0.2.3-alpha.3']);
 
 const changes = new Map();
 
-function register(relative, original, patched, transform) {
-  changes.set(relative, { original, patched, transform });
+// versions: 上游版本 → { original, patched } sha256。transform(source, version, readSibling)。
+// 某版本布局里不存在的文件（如 0.2.3-alpha.3 已没有 dsh-tool-cordis providers.js）不登记该版本键。
+function register(relative, versions, transform) {
+  changes.set(relative, { versions, transform });
 }
 
 function edit(source, anchor, replacement) {
@@ -15,10 +21,20 @@ function edit(source, anchor, replacement) {
   return source.replace(anchor, () => replacement);
 }
 
+export function coreVersionOfStage(stage) {
+  const match = /^dsh-core-(.+)\+dshm\.\d+$/.exec(basename(stage));
+  if (!match) throw new Error('Cannot determine core version from stage: ' + stage);
+  return match[1];
+}
+
+// ── 0.2.3-alpha.2：cordis inspect 目录在 dsh-tool-cordis 里 ────────────────
 // Keep the Cordis providers registered and defer their read-only catalog.
-register('dsh-tool-cordis/lib/types/providers.js',
-  '91ee78df2502cf23cd5436c25ac74aa3ccbf07b2901e3945d3c3bdedb981ff75',
-  '86c5ec35959aaf4d0369a22c9eae312dabef593f275cd46fd17e5b4e4ec47224', source => {
+register('dsh-tool-cordis/lib/types/providers.js', {
+  '0.2.3-alpha.2': {
+    original: '91ee78df2502cf23cd5436c25ac74aa3ccbf07b2901e3945d3c3bdedb981ff75',
+    patched: '86c5ec35959aaf4d0369a22c9eae312dabef593f275cd46fd17e5b4e4ec47224',
+  },
+}, source => {
   source = edit(source, 'import { EVENT_API, queryEventApi, queryServiceApi } from "./api-catalog.js";',
     'const loadApiCatalog = () => import("./api-catalog.js");');
   source = edit(source, "const HOST_EVENTS = EVENT_API.filter(event => !event.name.startsWith('cordis/'));",
@@ -28,10 +44,91 @@ register('dsh-tool-cordis/lib/types/providers.js',
   return edit(source, "input => queryEventApi(readExact(input, 'event'), HOST_EVENTS)",
     "async input => {\n            const { EVENT_API, queryEventApi } = await loadApiCatalog();\n            hostEvents ??= EVENT_API.filter(event => !event.name.startsWith('cordis/'));\n            return queryEventApi(readExact(input, 'event'), hostEvents);\n        }");
 });
+
+// ── 0.2.3-alpha.3：上游把 inspect 目录整体内联进 dsh-cordis-host-runner 主包 ──
+// bundle 的 `//#region lib/types/api-catalog.js` 区段（约 1.05MB 生成产物）会被启动期
+// 整体解析。挖除该区段、把目录派生到独立 lib/types/api-catalog.js（上游随包发的独立
+// 文件是过期代际，运行时没有任何引用者），Service/Event 目录查询首次触发才懒加载。
+function hostRunnerCatalogRegion(bundle) {
+  const startMarker = '//#region lib/types/api-catalog.js\n';
+  const endMarker = '//#endregion\n//#region lib/types/inspect-registry.js\n';
+  const start = bundle.indexOf(startMarker);
+  if (start < 0 || bundle.split(startMarker).length !== 2) {
+    throw new Error('Review host-runner api-catalog region markers');
+  }
+  const end = bundle.indexOf(endMarker, start + startMarker.length);
+  if (end < 0) throw new Error('Review host-runner api-catalog region end');
+  return bundle.slice(start + startMarker.length, end);
+}
+
+register('dsh-cordis-host-runner/lib/index.js', {
+  '0.2.3-alpha.3': {
+    original: '472939ffd3b861cdf952035b1677016f82bce21042da9565e4bfd328f30a2099',
+    patched: '70374a4673fdc76c47bb67aa9ee2cae40c8917f93a68ca37281318bdf485c3ec',
+  },
+}, source => {
+  const regionBody = hostRunnerCatalogRegion(source);
+  for (const symbol of ['SERVICE_API', 'EVENT_API', 'queryServiceApi', 'queryEventApi']) {
+    if (!new RegExp('(?:const|let|function)\\s+' + symbol + '\\b').test(regionBody)) {
+      throw new Error('Review host-runner api-catalog region: ' + symbol + ' is no longer defined there');
+    }
+  }
+  const startMarker = '//#region lib/types/api-catalog.js\n';
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf('//#endregion\n//#region lib/types/inspect-registry.js\n', start);
+  source = source.slice(0, start)
+    + '/* DSHM_POST_STARTUP_CATALOG: the generated api-catalog moved to ./types/api-catalog.js; '
+    + 'loadApiCatalog() loads it on the first cordis_inspect Service/Event query. */\n'
+    + 'const loadApiCatalog = () => import("./types/api-catalog.js");\n'
+    + source.slice(end + '//#endregion\n'.length);
+  source = edit(source, 'const HOST_EVENTS = EVENT_API.filter((event) => !event.name.startsWith("cordis/"));',
+    'let hostEvents;');
+  source = edit(source, '(input) => queryServiceApi(readExact(input, "service"))',
+    'async (input) => (await loadApiCatalog()).queryServiceApi(readExact(input, "service"))');
+  return edit(source, '(input) => queryEventApi(readExact(input, "event"), HOST_EVENTS)',
+    'async (input) => {\n'
+    + '\t\t\tconst { EVENT_API, queryEventApi } = await loadApiCatalog();\n'
+    + '\t\t\thostEvents ??= EVENT_API.filter((event) => !event.name.startsWith("cordis/"));\n'
+    + '\t\t\treturn queryEventApi(readExact(input, "event"), hostEvents);\n'
+    + '\t\t}');
+});
+
+// 独立 api-catalog.js 的内容从 sibling bundle 的原始区段派生（transform 闭包读磁盘：
+// patchPostStartupImports 校验期 bundle 尚为 pristine；幂等重跑时本文件已 patched，
+// 提前返回不会触发 transform；混合态会因找不到区段 die，fail-loud 可接受）。
+register('dsh-cordis-host-runner/lib/types/api-catalog.js', {
+  '0.2.3-alpha.3': {
+    original: '9b34bbcc04447574a2e3d1d34085193b03aa93b5c4812fc9be8d01b70628538d',
+    patched: '0aecd84fdf72990b81bef4209d1f53c21be2ed5fb4cb60492759a2dff2039729',
+  },
+}, (source, version, readSibling) => {
+  if (!readSibling) throw new Error('Deriving the api-catalog module requires the pristine host-runner bundle');
+  const regionBody = hostRunnerCatalogRegion(readSibling('dsh-cordis-host-runner/lib/index.js'));
+  return 'import { brandString } from "@deepseek-ai/dsh-brand";\n'
+    + 'import z from "@deepseek-ai/schemastery";\n'
+    + 'import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";\n'
+    + 'import { Context, Service } from "@deepseek-ai/cordis";\n'
+    + 'import { scopeOf } from "@deepseek-ai/dsh-scope";\n'
+    + 'import { HarnessError } from "@deepseek-ai/dsh-error";\n'
+    + '\n'
+    + '/* DSHM_POST_STARTUP_CATALOG: derived from the sibling lib/index.js bundle\'s api-catalog region.\n'
+    + '   The shipped standalone file was a stale build artifact that nothing imported at runtime.\n'
+    + '   Loaded lazily via loadApiCatalog() in lib/index.js. */\n'
+    + regionBody
+    + 'export { EVENT_API, SERVICE_API, TYPE_API, queryEventApi, queryServiceApi };\n';
+});
+
 // Keep the synchronous formatter and initialize the converter on the first eligible HTML result.
-register('dsh-tool-web/lib/index.js',
-  '243e7f142e2ba81cbdbce4f24e9bf5f1b1fbd41f8fa34e75be63d2ff67697e48',
-  'c7aed7d01b094054c6b796958f4cad01f69261fe183ea1879693a7cb3da2ec0a', source => {
+register('dsh-tool-web/lib/index.js', {
+  '0.2.3-alpha.2': {
+    original: '243e7f142e2ba81cbdbce4f24e9bf5f1b1fbd41f8fa34e75be63d2ff67697e48',
+    patched: 'c7aed7d01b094054c6b796958f4cad01f69261fe183ea1879693a7cb3da2ec0a',
+  },
+  '0.2.3-alpha.3': {
+    original: 'a3b640bf280c6b94dfbdb1b285eabb33f768d5230badd921a4afa875cc2e24f4',
+    patched: '8de516f96b6bfd9c843665213f9f0d70b14651015a2cea9986ccae73db4e8bfe',
+  },
+}, source => {
   source = edit(source, 'import TurndownService from "turndown";\nimport { gfm } from "@joplin/turndown-plugin-gfm";',
     'import { createRequire as createConverterRequire } from "node:module";');
   const start = source.indexOf('const turndown = new TurndownService({');
@@ -52,9 +149,16 @@ function webConverter() {
   return edit(source, 'text: turndown.turndown(content),','text: webConverter().turndown(content),');
 });
 // Keep the route and its stream contract. The producer loads the ZIP implementation.
-register('dsh-session-log-export/lib/index.js',
-  'b1da2687811d4e8d696cf480ad5266ec43d0548091dcf50805ad577f6f5804cd',
-  'f9b48f8f1b364c9606cca8de17a8f82c8d659e97466e1eea1421e9c0243558f7', source => {
+register('dsh-session-log-export/lib/index.js', {
+  '0.2.3-alpha.2': {
+    original: 'b1da2687811d4e8d696cf480ad5266ec43d0548091dcf50805ad577f6f5804cd',
+    patched: 'f9b48f8f1b364c9606cca8de17a8f82c8d659e97466e1eea1421e9c0243558f7',
+  },
+  '0.2.3-alpha.3': {
+    original: '354fed90347954faec38550092427b79fb90ed83afa4e4654328cda3fba577bd',
+    patched: '12a5a2f5ae0c869f1c8c72c77d866e662bd426ca6d8a7956046c2cd73a25e3ee',
+  },
+}, source => {
   source = edit(source, 'import { Zip, ZipDeflate } from "fflate";\n','');
   const first = source.indexOf('\t\t\tconst archive = new Zip(');
   const last = source.indexOf('\t\t\t\t\tfor await (const entry of sessionLogZipEntries',first);
@@ -84,9 +188,17 @@ function calendarTemporal() {
 }`);
 }
 
-register('dsh-util-time/lib/index.js',
-  '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
-  '7fd08385b60c7a123b5a7d08bf976bc6152b687109f58be6297ba51145ac694d', source => {
+register('dsh-util-time/lib/index.js', {
+  // a2/a3 两个版本该文件逐字节相同。
+  '0.2.3-alpha.2': {
+    original: '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
+    patched: '7fd08385b60c7a123b5a7d08bf976bc6152b687109f58be6297ba51145ac694d',
+  },
+  '0.2.3-alpha.3': {
+    original: '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
+    patched: '7fd08385b60c7a123b5a7d08bf976bc6152b687109f58be6297ba51145ac694d',
+  },
+}, source => {
   source = deferTemporal(source, 12);
   source = edit(source, 'import rrulePackage from "rrule";', '');
   source = edit(source, 'const { Weekday, rrulestr } = rrulePackage;', `let recurrenceImplementation;
@@ -97,36 +209,52 @@ function recurrenceRules() {
   return edit(source, 'return rrulestr(', 'return recurrenceRules().rrulestr(');
 });
 
-register('dsh-schedule/lib/index.js',
-  'a90f4b095317b8e767d39e0da9acb131049977d4cc2c362d2ac8205a3cf89654',
-  '089b77f0c985adfe4be15ad300c00b27e82873c546849896eb2851afc0460e9d', source => deferTemporal(source, 5));
+register('dsh-schedule/lib/index.js', {
+  '0.2.3-alpha.2': {
+    original: 'a90f4b095317b8e767d39e0da9acb131049977d4cc2c362d2ac8205a3cf89654',
+    patched: '089b77f0c985adfe4be15ad300c00b27e82873c546849896eb2851afc0460e9d',
+  },
+  '0.2.3-alpha.3': {
+    original: '974452700ed01b390d14c20cb0aaeb24adfdfeae88312f9d22dbfdd77c865bb1',
+    patched: '66efd7db80d825c4c6fc7e7aad44daeb610554c5f4e255415ff3309919374055',
+  },
+}, source => deferTemporal(source, 5));
 
 function hash(source) {
   return createHash('sha256').update(source).digest('hex');
 }
 
-export function postStartupImportSource(relative, source) {
+export function postStartupImportSource(relative, source, version, readSibling) {
   const change = changes.get(relative);
   if (!change) throw new Error('Unknown post-startup import patch: ' + relative);
+  const pair = change.versions[version];
+  if (!pair) throw new Error('No startup import layout registered for core version ' + version + ': ' + relative);
   const digest = hash(source);
-  if (digest === change.patched) return source;
-  if (digest !== change.original) {
+  if (digest === pair.patched) return source;
+  if (digest !== pair.original) {
     throw new Error('Review upstream import and first-use behavior: ' + relative);
   }
-  const candidate = change.transform(source);
-  if (hash(candidate) !== change.patched) {
-    throw new Error('Post-startup import patch output changed: ' + relative);
+  const candidate = change.transform(source, version, readSibling);
+  if (hash(candidate) !== pair.patched) {
+    throw new Error('Post-startup import patch output changed (got ' + hash(candidate) + '): ' + relative);
   }
   return candidate;
 }
 
 export function patchPostStartupImports(stage) {
+  const version = coreVersionOfStage(stage);
+  if (!KNOWN_CORE_VERSIONS.has(version)) {
+    throw new Error('No post-startup import layout registered for core version ' + version
+      + '; review the upstream diff before repacking');
+  }
+  const readSibling = relative => readFileSync(join(stage, 'node_modules', '@deepseek-ai', relative), 'utf8');
   // Validate each input before writing so upstream drift leaves the stage untouched.
   const candidates = [];
-  for (const relative of changes.keys()) {
+  for (const [relative, change] of changes) {
+    if (!change.versions[version]) continue; // 该版本布局没有此文件（如 a3 的 dsh-tool-cordis）
     const file = join(stage, 'node_modules', '@deepseek-ai', relative);
     const source = readFileSync(file, 'utf8');
-    const candidate = postStartupImportSource(relative, source);
+    const candidate = postStartupImportSource(relative, source, version, readSibling);
     if (candidate !== source) candidates.push({ file, candidate });
   }
   for (const { file, candidate } of candidates) {

@@ -116,6 +116,17 @@ if (mod === null) {
 
 if (!selfTest) {
   runSuite(mod);
+  const planner = readFileSync(join(ROOT, 'platform/src/main/ets/sync/SyncPlanner.ets'), 'utf8');
+  const excluded = pick(planner, 'isExcludedPath');
+  const relative = Function('isSafeRelativePath', 'isExcludedPath', stripTypes(pick(src, 'globalImportRelative').replace('export ', '')) + ';return globalImportRelative;')(mod.isSafeRelativePath, (segment) => segment === 'node_modules');
+  check('导入沿用上传排除函数', !!excluded && src.includes("import { isExcludedPath } from './SyncPlanner'"));
+  for (const [kind, ws, id, expected] of [
+    ['attachment','global','attachment/global/ab/中文.png','attachments/ab/中文.png'],
+    ['skill','global','skill/global/demo/SKILL.md','skills/demo/SKILL.md'],
+    ['skill','global','attachment/global/demo/x',''], ['skill','ws-x','skill/global/a',''],
+    ['attachment','global','attachment/global/../x',''], ['skill','global','skill/global/a/node_modules/x',''],
+    ['plugin_manifest','global','plugin_manifest/global/current','']
+  ]) check(`全局导入边界 ${id}`, relative(kind, ws, id) === expected);
   console.log(`  ok    ${passed} 条判据通过`);
   if (failures.length > 0) {
     console.error(`\n❌ 导入路径规则不合格（${failures.length} 条）`);

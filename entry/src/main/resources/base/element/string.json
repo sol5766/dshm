@@ -1,5 +1,7 @@
 {
   "string": [
+    { "name": "perm_float_ball_reason", "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球" },
+    { "name": "perm_writable_code_memory_reason", "value": "用于加速内置脚本引擎的代码执行和工具调用" },
     {
       "name": "module_desc",
       "value": "DSHM"
@@ -275,10 +277,6 @@
     {
       "name": "perm_desktop_directory_reason",
       "value": "用户授权后，可将公共 Desktop 目录中的临时项目和脚本作为工作区进行浏览和编辑"
-    },
-    {
-      "name": "perm_full_disk_reason",
-      "value": "用户将本地文件夹选定为会话工作区后，该会话内的文件浏览与编辑、全文搜索、Python 及构建工具需对已授权目录及其全部子目录持续读写（含符号链接、新建/删除/重命名），并在会话恢复或应用重启后继续可用；系统的单次/单文件授权无法覆盖整段会话的完全访问，故需全盘文件权限。仅访问用户主动选择的工作区，不上传、不读取其他目录。"
     },
     {
       "name": "perm_get_network_info_reason",

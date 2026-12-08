@@ -22,9 +22,9 @@
  * ——用的是**系统 musl**（我们没随包带 libc）。重编要配一整套 Alpine musl 交叉工具链，
  * 且重编产物还要再过一次签名域；而这里只需要让**两个函数调用**别被判失败。
  *
- * 【垫片的正确性口径：透明优先】
- * 先调 libc 真身，**真身成功就原样成功**；只有真身缺失或返回非 0 时才改写成成功。
- * 于是在真 Linux 上本垫片完全透明（不会掩盖真实错误），只在平台判失败时才介入。
+ * 【垫片的正确性口径：只绕过已确认的 EPERM】
+ * 真身成功原样返回；只有本工单确认的 EPERM 才降级为成功。其他错误照常返回，
+ * 符号缺失返回 ENOSYS；其他错误原样返回。
  *
  * 【这两个调用被"当作成功"是否安全】git 拿它们的返回值只为过自检，并没有依赖
  * 取消/屏蔽真的生效：它自己的子进程管理是 fork + exec + waitpid + kill（见
@@ -67,15 +67,12 @@ static void resolve_real(void) {
   real_sigmask = (sigmask_fn)dlsym(RTLD_NEXT, "pthread_sigmask");
 }
 
-/* 真身缺失或判失败时，把出参填成 POSIX 默认值（取消默认为 ENABLE）。 */
+/* 只把已确认的 EPERM 映射为成功，其余错误保持原样。 */
 int pthread_setcancelstate(int state, int *oldstate) {
   resolve_real();
-  if (real_setcancelstate != NULL) {
-    int rc = real_setcancelstate(state, oldstate);
-    if (rc == 0) {
-      return 0; /* 真身成功：原样透传，不改任何东西 */
-    }
-  }
+  if (real_setcancelstate == NULL) { errno = ENOSYS; return ENOSYS; }
+  int rc = real_setcancelstate(state, oldstate);
+  if (rc != EPERM) return rc;
   if (oldstate != NULL) {
     *oldstate = PTHREAD_CANCEL_ENABLE;
   }
@@ -85,12 +82,9 @@ int pthread_setcancelstate(int state, int *oldstate) {
 
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *oldset) {
   resolve_real();
-  if (real_sigmask != NULL) {
-    int rc = real_sigmask(how, set, oldset);
-    if (rc == 0) {
-      return 0;
-    }
-  }
+  if (real_sigmask == NULL) { errno = ENOSYS; return ENOSYS; }
+  int rc = real_sigmask(how, set, oldset);
+  if (rc != EPERM) return rc;
   if (oldset != NULL) {
     /* 无从得知真实掩码；填空集（= "原来没有屏蔽任何信号"）。
      * 还原点同样被本垫片接管，故这个值只用于让 git 的读取有定义。 */

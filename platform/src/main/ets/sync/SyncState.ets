@@ -74,7 +74,9 @@ export function encodeCloudState(): string {
       + ',"note":' + JSON.stringify(prog.note)
       + ',"finished":' + prog.finished + '}';
     return '{'
-      + `"ready":true`
+      + `"ready":true,"supportsCancel":true`
+      + `,"retryAction":${JSON.stringify(SyncEngine.retryAction)}`
+      + `,"authExpired":${SyncEngine.authExpired},"restoreNote":${JSON.stringify(SyncEngine.restoreNote)}`
       + `,"signedIn":${st.signedIn}`
       + `,"maskedUnionId":${JSON.stringify(st.maskedUnionId)}`
       /* docs/378：UI 改读 accountLabel（昵称 / 匿名手机号 / 匿名邮箱），不再用 ****abcd */

@@ -113,10 +113,23 @@ must('hostcore/plugins/dshm-boot-extras/lib/index.js', 'function readDeferredMan
   'E 层：boot-extras 必须自动读清单（不是只吃 profile 里的静态空数组）');
 must('hostcore/plugins/dshm-boot-extras/lib/index.js', 'loader.create(options)',
   'E 层：延迟行必须走真实的 ctx.loader.create()');
-must('hostcore/profile/ondevice/cordis.patch.yml', 'autoDeferUserBundles: true',
-  'E 层：profile 种子必须默认开启自动延迟（关掉等于这轮优化白做）');
-must('hostcore/profile/ondevice/cordis.patch.yml', 'delayMs: 3000',
-  'E 层：延迟起点必须仍是 3000ms（太短会抢宿主/首屏 CPU）');
+/* 剥掉注释行后钉 autoDeferUserBundles（2026-11-30 用户裁决：插件启动跟随加载一律
+   不做限制；此前 'autoDeferUserBundles: true' 的子串断言被注释文字空洞通过过一次）。 */
+{
+  const profile = read('hostcore/profile/ondevice/cordis.patch.yml');
+  const code = profile.split('\n').filter(line => !line.trim().startsWith('#')).join('\n');
+  if (!code.includes('autoDeferUserBundles: false')) {
+    throw new Error('启动锁断裂：cordis.patch.yml 代码区必须显式 autoDeferUserBundles: false'
+      + '（2026-11-30 用户裁决：插件启动跟随加载不做限制，注释文字不算数）');
+  }
+  if (code.includes('autoDeferUserBundles: true')) {
+    throw new Error('启动锁断裂：cordis.patch.yml 代码区仍含 autoDeferUserBundles: true');
+  }
+  if (!code.includes('delayMs: 3000')) {
+    throw new Error('启动锁断裂：延迟起点必须仍是 3000ms（DSHM_DEFER_BUNDLES=1 对照实验用）');
+  }
+  results.push('hostcore/profile/ondevice/cordis.patch.yml  ✓ 代码区 autoDeferUserBundles: false（剥注释钉死）+ delayMs: 3000');
+}
 must('tools/place-host-app.mjs', "'dshm-deferred-bundles.js'",
   'E 层：新 Host 模块必须进 HSP 打包清单（漏了就是静默白修）');
 must('tools/assert-resfile-sync.mjs', "'dshm-deferred-bundles.js'",
@@ -144,8 +157,8 @@ must('tools/assert-resfile-sync.mjs', "'dshm-deferred-bundles.js'",
 /* ── F：移动端「在文件夹显示」桥（客户端补丁）─────────────────────────── */
 must('tools/lib/open-in-app-reveal.mjs', '__dshmRevealBridge',
   'F 层：客户端 reveal 必须识别壳层 openFileLocation 桥');
-must('tools/lib/open-in-app-reveal.mjs', "PATCHED = '",
-  'F 层：补丁后 sha256 必须钉死（上游漂移要 die）');
+must('tools/lib/open-in-app-reveal.mjs', "original: '",
+  'F 层：补丁前后 sha256 必须按版本钉死（上游漂移要 die）');
 must('tools/pack-core.mjs', 'patchOpenInAppReveal(STAGE)',
   'F 层：pack-core 必须在打包期应用 reveal 补丁');
 must('platform/src/main/ets/system/FilePreview.ets', 'com.huawei.hmos.files',

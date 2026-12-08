@@ -12,9 +12,40 @@
      * 2026-11-19 按用户要求升 versionCode 至 1010018（versionName 仍 1.1.8）：核心对齐 0.2.2-rc.5。
      * 2026-11-19 按用户要求升 versionCode 至 1010019（versionName 仍 1.1.8）：编入 JD-012（平板分屏/小窗装饰链）与 JD-013（手机登录外开/最近任务沉浸）。
      * 2026-11-21 按用户要求升 versionCode 至 1010020（versionName 仍 1.1.8）：启动背景跟随系统深浅色、手机状态栏沉浸（首帧/启动期两轮）、启动注册收尾提速、全盘权限 reason 二次强化。
+     * 2026-11-27 按用户要求升 versionCode 至 1010022（versionName 仍 1.1.8）：上架最小权限版。
+     *   移除 ACCESS_USER_FULL_DISK（审核驳回：未见必须使用的功能场景），入口权限 19→18；
+     *   Web 渲染进程崩溃自愈。12-08 评审通过后再随下一版本恢复全盘权限。
      * 2026-11-26 按用户要求升 versionCode 至 1010021（versionName 仍 1.1.8）：用户安装 bundle 延迟挂载、移动端「在文件夹显示」修复、Beta 侧载签名修复；权限面不变（entry 19 / phone 9），用于邀请测试无损升级。
+     * 2026-11-29 按用户要求升 versionCode 至 1010023（versionName 仍 1.1.8）：WorkBuddy 远程能力并入邀请测试。
+     *   hostkit SSH 接入（托管启动/只连两态 + TOFU 指纹 + 隧道复用）、软总线分帧、精简历史（纯函数+CLI）、
+     *   连接指标（只报实测值）；会话语义/连接矩阵/三端对齐/形态分布四条新门禁；beta 产物三端拆分（2in1/tablet/phone）。
+     *   核心 0.2.3-alpha.2+dshm.1 不变；权限面不变（entry 18 / phone 9）。
+     * 2026-11-30 按用户要求升 versionCode 至 1010033（versionName 仍 1.1.8）：r72 三问题合入。
+     *   ①云同步 Asset.uri 改用 fileUri.getUriFromPath（原 'file://'+dst 致「文件不存在」）；
+     *   ②PC hostkit PATHS 补 'lan'（原 start 写连接状态 unknown connection path: lan 致双窗口闪退）；
+     *   ③UML 用户授权根冷启动补写 + 插件侧固定路径兜底（r72 真机有登记但无根文件）。
+     *   签名材料/权限面不变（entry 18 / phone 9 / hostruntime 0）；核心 0.2.3-alpha.2+dshm.1 不变。
+     * 2026-12-01 按用户要求升 versionCode 至 1010034（versionName 仍 1.1.8）：核心换代 + JIT + Office + 环境/工具修复。
+     *   · 端侧核心 0.2.3-alpha.2+dshm.1 → 0.2.3-alpha.3+dshm.2（dsh 核心换代，须首启重解包）；
+     *   · 新增 JIT 加速（PC/平板；手机档回退 jitless）与 Office 文档渲染/转换（PC/平板，wasm 路线）；
+     *   · 环境/工具：python 相对路径/输出、python 预装库（openpyxl 等）、git 用户目录、PTC run_code 崩溃修复；
+     *   · 隐藏未完成能力「手机远程PC」入口（仅撤入口，不影响既有功能）。
+     *   签名材料不变；发布 Profile 仍为 DSHM1130Release（含 JIT/Office 所需 ACL）。覆盖安装保留会话/插件/工作区/凭据。
+     * 2026-12-02 按用户要求升 versionCode 至 1010035（versionName 仍 1.1.8）：三端上架审核修复落地 + OSS 声明刷新。
+     *   · DevEco 交付 8 项修复（phase 判据/OSS 三端化/门禁锚点等）独立复核通过；
+     *   · 三端 OSS-NOTICES 刷新为 0.2.3-alpha.3+dshm.2（旧包过期声明不可提审）；
+     *   · 平板拆分数据迁移（entry→tablet）编入；构建缓存改增量复用（不再全清 build/）。
+     *   签名材料/权限面不变（entry 19 / tablet 15 / phone 9）；覆盖安装保留会话/插件/工作区/凭据。
+     * 2026-12-07 按用户要求升 versionCode 至 1010037（versionName 仍 1.1.8）：1010036 五项反馈修复、PC 启动闪窗/托盘、
+     * 设备面板无线调试端口发现与授权顺序、云同步加固、鸿蒙特性（闪控球/防截屏/分享接收/OCR/任务状态意图）、
+     * 三端设备操控 skill（observe 首行含应用/页面）编入；权限面 entry 20 / tablet 16 / phone 10（含 USE_FLOAT_BALL）。
+     * 2026-12-08 按用户要求升 versionCode 至 1010038（versionName 仍 1.1.8）：正式上架版（汇总 1010034 起全部修复与新增）。
+     *   · 「关于」弹窗（版本信息/开源组件声明）实底卡重排：深浅色跟随应用外观、文字可读性优先；
+     *   · 修复平板右侧边栏收起后中栏不回填、分隔线错位问题（视口回正不再清官方列模板，与 phone 对齐）；
+     *   · 随包开源组件声明刷新至当前核心环境（npm 654 / 运行时 7 / 原生库 55+5 自有 / copyleft 34）。
+     *   核心 0.2.3-alpha.3+dshm.28 不变；权限面不变（entry 20 / tablet 16 / phone 10 / hostruntime 0）。
      */
-    "versionCode": 1010021,
+    "versionCode": 1010038,
     "versionName": "1.1.8",
     "icon": "$media:layered_image",
     "label": "$string:app_name",

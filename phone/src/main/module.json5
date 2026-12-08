@@ -40,6 +40,7 @@
     ],
     "requestPermissions": [
 
+
       {
         "name": "ohos.permission.INTERNET",
         "reason": "$string:perm_internet_reason",
@@ -159,7 +160,17 @@
         "name": "ohos.permission.RUNNING_LOCK",
         "reason": "$string:perm_running_lock_reason",
         "usedScene": { "abilities": ["EntryAbility"], "when": "always" }
-      }
+      },
+      {
+        "name": "ohos.permission.USE_FLOAT_BALL",
+        "reason": "$string:perm_float_ball_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
     ],
     "abilities": [
       {
@@ -240,6 +251,34 @@
       },
     ],
     "extensionAbilities": [
+      {
+        "name": "ShareReceiverAbility",
+        "srcEntry": "./ets/share/ShareReceiverAbility.ets",
+        "type": "share",
+        "description": "接收其他应用分享的文本、图片或文件",
+        "exported": true,
+        "label": "$string:EntryAbility_label",
+        "icon": "$media:layered_image",
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.sendData"
+            ],
+            "uris": [
+              {
+                "scheme": "file",
+                "utd": "general.text",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "utd": "general.image",
+                "maxFileSupported": 5
+              }
+            ]
+          }
+        ]
+      },
       {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",

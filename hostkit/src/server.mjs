@@ -26,7 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AuditLog } from './core/audit.mjs';
-import { constantTimeEqual, generateIdentityPrivate, identityPublicFromPrivate, randomToken } from './core/crypto.mjs';
+import { constantTimeEqual, generateIdentityPrivate, identityPublicFromPrivate, randomToken, openPairing } from './core/crypto.mjs';
 import { HostProxy } from './core/proxy.mjs';
 import { HostSupervisor } from './core/hostproc.mjs';
 import { PairingService } from './core/pairing.mjs';
@@ -35,6 +35,7 @@ import { WhitelistStore } from './core/whitelist.mjs';
 import { acceptUpgrade, isUpgrade } from './core/ws.mjs';
 import { DiscoveryService } from './discovery.mjs';
 import { assertLoopbackHost } from './config.mjs';
+import { isIP } from 'node:net';
 import { platform } from './platform/index.mjs';
 
 const VERSION = '0.1.0';
@@ -155,6 +156,13 @@ export class HostkitServer {
    */
   async start() {
     const tls = this.resolveTls();
+    const advertised = this.config.advertiseHost;
+    if (advertised !== undefined && advertised !== '') {
+      if (typeof advertised !== 'string' || !(isIP(advertised) || /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(advertised)) || ['::', '0.0.0.0'].includes(advertised)) {
+        throw new Error('Invalid advertised host');
+      }
+      if (!tls || this.config.tlsSelfSigned) throw new Error('Advertised endpoints require a trusted TLS certificate and key');
+    }
     const handler = (request, response) => this.handleRequest(request, response);
     if (tls !== undefined) {
       this.server = https.createServer({ cert: tls.cert, key: tls.key }, handler);
@@ -222,7 +230,7 @@ export class HostkitServer {
     return {
       port: this.port,
       tls: this.tls.enabled,
-      url: `${this.tls.enabled ? 'wss' : 'ws'}://${this.config.bindHost === '0.0.0.0' ? '127.0.0.1' : this.config.bindHost}:${this.port}/tunnel`,
+      url: `${this.tls.enabled ? 'wss' : 'ws'}://${isIP(this.advertiseHost()) === 6 ? '[' + this.advertiseHost() + ']' : this.advertiseHost()}:${this.port}/tunnel`,
     };
   }
 
@@ -232,6 +240,7 @@ export class HostkitServer {
    * @returns {string}
    */
   advertiseHost() {
+    if (this.config.advertiseHost) return this.config.advertiseHost;
     if (this.config.bindHost !== '0.0.0.0' && this.config.bindHost !== '::') return this.config.bindHost;
     const addresses = platformLanAddresses();
     return addresses[0] ?? '127.0.0.1';
@@ -283,6 +292,7 @@ export class HostkitServer {
   authorizeAdmin(token) {
     if (typeof token !== 'string' || token === '') return false;
     if (constantTimeEqual(token, this.adminToken)) return true;
+    if (this.config.advertiseHost) return false;
     // The pairing token is accepted too, so the QR/URI alone is enough for a phone to poll status.
     const window = this.pairing.activePairId === null ? undefined : this.pairing.windows.get(this.pairing.activePairId);
     return window !== undefined && constantTimeEqual(token, window.pairToken);
@@ -299,6 +309,7 @@ export class HostkitServer {
     let body;
     try {
       body = await readJsonBody(request, MAX_PAIR_BODY);
+      if (body?.v === 2) body = openPairing(body, this.identity.privateKey);
     } catch (error) {
       this.audit.append('pair.reject', { remote, reason: 'bad-body', message: error.message });
       sendJson(response, 400, { ok: false, code: 'bad-request' });
@@ -407,6 +418,9 @@ export class HostkitServer {
       pairToken: window.pairToken,
       expiresAt: window.expiresAt,
       tls: this.tls.enabled,
+      dshUrl: options.dshUrl ?? '',
+      dshToken: options.dshToken ?? '',
+      certFp: options.certFp ?? '',
     });
     this.audit.append('pair.window.open', { pairId: window.pairId, host, port: this.port, expiresAt: window.expiresAt });
     this.pairing.onEvent = (event) => {

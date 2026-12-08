@@ -12,7 +12,9 @@
         "strip": true,
         "exclude": [
           "**/libnode.so.147",
-          "**/libnode.so.137"
+          "**/libnode.so.137",
+          "**/libuml_kernel_image.so",
+          "**/libuml_shell_worker.so"
         ]
       }
     },

@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "perm_float_ball_reason", "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球" },
     {
       "name": "module_desc",
       "value": "DSHM"

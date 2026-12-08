@@ -119,11 +119,19 @@ export function readUserRows(profileDir: string): UserPluginRow[] {
 export function writeUserRows(profileDir: string, rows: UserPluginRow[]): OpResult {
   const path: string = userRowsPath(profileDir);
   try {
-    const f: fs.File = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+    if (!fs.accessSync(profileDir)) { fs.mkdirSync(profileDir, true); }
+    const staging: string = `${path}.${Date.now()}-${Math.floor(Math.random() * 1000000)}.tmp`;
+    const text: string = serializeUserRows(rows);
+    const f: fs.File = fs.openSync(staging, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
     try {
-      fs.writeSync(f.fd, serializeUserRows(rows));
+      try {
+        fs.writeSync(f.fd, text);
+        fs.fsyncSync(f.fd);
+      } finally { fs.closeSync(f); }
+      if (fs.readTextSync(staging) !== text) { throw new Error('写入不完整，保留原有配置'); }
+      fs.renameSync(staging, path);
     } finally {
-      fs.closeSync(f);
+      if (fs.accessSync(staging)) { fs.unlinkSync(staging); }
     }
     return { ok: true, message: `已保存 ${rows.length} 条插件启停` };
   } catch (e) {

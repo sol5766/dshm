@@ -11,6 +11,12 @@
 | `profile/ondevice/package.json` | 端侧 profile 的组合（`dsh.profile.bundles` = base + web-app，`patchReload: startup`） |
 | `profile/ondevice/cordis.patch.yml` | 端侧 profile 的**用户 patch 层**。阶段一故意为空（不覆盖任何 dsh 行），以便先回答"三个鸿蒙移植件能不能加载"；某行被实测证伪后才在此加 `{id, disabled: true}` 并附证据 |
 
+## PC 侧栏终端
+
+在 PC 入口打开侧栏终端，原生 PTY 默认启动 `/usr/bin/zsh -i`。需要 bash 时，展开「新建终端」旁的 shell 菜单并选择 `bash`。菜单通过当前会话的 PATH 查找随包 bash wrapper，并将解析出的绝对路径用于启动。进入会话后可运行 `echo "$BASH_VERSION"` 确认 GNU bash 版本。手机和平板入口使用 UML 内的 shell。
+
+已有对应版本的 `dist/core/work` 时，运行 `node tools/check-pc-shell-menu.mjs` 可回读侧栏菜单项并检查点击后的启动参数。
+
 ## 用法
 
 ```sh

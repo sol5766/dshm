@@ -1,0 +1,21 @@
+{
+  "name": "@deepseek-ai/dshm-device-control-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 手机端设备操控 Agent 工具：observe/tap/swipe/key/input/launch，调用宿主 /dshm-device-control/tool（HDC 授权会话 + uitest）。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3"
+  }
+}

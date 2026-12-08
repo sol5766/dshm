@@ -5,11 +5,18 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
-const scheduleHash = '5d0b03f6cf09332e07f4a7096647f75d991e0b6de82d9a9c881fe0061f95d10d';
+/*
+ * 指纹随 0.2.3-alpha.3 复核（2026-11-30）：
+ * - schedule 上游把 systemPrompt.section 改为 defineTool 的 guidance 选项（经 options 展开透传，
+ *   本补丁的 dshmDefineScheduleTool 包装不丢 guidance）；4 处 ctx.tools.register(defineTool({ 锚点不变。
+ * - dsh-tools 上游重构（候选/包含系统），shared chunk 换名 shared-B6s8-yfD.js。
+ * - valueSchemaSpecToJsonSchema 的四份输出投影与 a2 **逐字节一致** ⇒ projectionsHash 不变。
+ */
+const scheduleHash = '5ca838adcbc959c596243027c95f0ed20bbacb7e3b69c0f7d51f4dc5350c9d57';
 const toolsHashes = {
-  'package.json': '0546e1fefee5a5b17ad5a6cd6d64ddb742adcc84e724b9f398df99cff042c992',
-  'lib/index.js': '897369e25290642f98cb6598ecedb15769d6b0bb3ab6c4d849f6abebc61e47f3',
-  'lib/shared-DGx6D7zk.js': '1ab4302fb7f04957889d89217f6bbd269cc3fbaf3a1e9163502318b24b3db022',
+  'package.json': 'a85cdadfd02b259c2dbd5e8a4bd65cbafa959fa4fed5ea89ff73201adeaee3e8',
+  'lib/index.js': 'e380e48e4c7bf1a73a969b683dc37050f73522810b1a937bdf00c3bc1f2f1925',
+  'lib/shared-B6s8-yfD.js': '8aa197403002f68cae241195afcc70f189ce49aca51a2bd58f4620f5a237643d',
 };
 const projectionsHash = '1dacb3433a94e8d6942feb2a15137337588b6aac1e0b505248ac08a66c633479';
 const names = ['create', 'list', 'view', 'edit'];

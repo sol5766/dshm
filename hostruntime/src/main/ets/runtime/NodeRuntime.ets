@@ -14,12 +14,12 @@
  * ArkTS 的通道。回环端口能应答 HTTP，就说明 Host 真的在监听——这是可观测的事实。
  */
 import { BusinessError, runningLock } from '@kit.BasicServicesKit';
-import { common } from '@kit.AbilityKit';
+import { abilityAccessCtrl, bundleManager, common, Permissions } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { process } from '@kit.ArkTS';
 import { socket, connection } from '@kit.NetworkKit';
-import { claimPublicDownloadFolder, readBundleName, readDeviceFacts, readFamilyModel } from 'platform';
+import { FormFactor, claimPublicDownloadFolder, readBundleName, readDeviceFacts, readFamilyModel } from 'platform';
 import dshhost from 'libdshhost.so';
 import probe from 'libentryprobe.so';
 import {
@@ -203,7 +203,7 @@ export class NodeRuntime implements RuntimePort {
    * 【为什么是可选的】本类在单测/无 UI 的装配里也可能被构造；缺上下文时
    * `claimPublicDownload()` 如实返回空串（Host 走沙箱回退），而不是抛异常。
    */
-  private readonly abilityContext: common.Context | undefined;
+  private readonly abilityContext: common.UIAbilityContext | undefined;
   private readonly nativeLibsDir: string;
   private resolvedNativeLibsDir: string;
   private resolvedResourceDir: string;
@@ -216,7 +216,7 @@ export class NodeRuntime implements RuntimePort {
    */
   private readonly compileCacheDir: string;
 
-  constructor(entryScript: string, sandboxHome: string, abilityContext?: common.Context,
+  constructor(entryScript: string, sandboxHome: string, abilityContext?: common.UIAbilityContext,
     nativeLibsDir: string = '', pcResfileDir: string = '') {
     this.entryScript = entryScript;
     // 【为什么是 filesDir 而不是 cacheDir】实测：`hdc shell` 对 `…/el2/base/…` 下
@@ -310,6 +310,66 @@ export class NodeRuntime implements RuntimePort {
   }
 
   /**
+   * 是否开启原生 JIT（PC / 平板，且 JIT ACL 必须真的授予）。
+   *
+   * 【2026-12-01 三端 HAP 拆分后的真机修正】
+   *   旧判据"只看形态（DESKTOP/TABLET 就开 JIT，不看 ACL）"在合并口径下成立，因为
+   *   那时平板跑的是 entry 壳（构建期已注入 JIT 权限）。拆成独立 tablet HAP 后
+   *   平板没声明该权限 ⇒ V8 初始化申请可写可执行内存被拦 ⇒
+   *   `signo(5) SIGTRAP @ node-MainThread`，每次启动约 7 s 崩一次（手机端 form=PHONE
+   *   走 jitless 所以正常）。
+   *
+   * 【现行判据】形态 ∈ {DESKTOP, TABLET} **且** `ALLOW_WRITABLE_CODE_MEMORY` 已授予。
+   *   AGC ACL 清单里该权限的设备类型就是「平板 / PC·2in1」，所以平板按用户裁决
+   *   与 PC 同口径：构建期注入声明（tools/lib/jit-permission.mjs 同时注入 entry+tablet），
+   *   运行时看实际授予结果。denied（beta 的 Debug Profile 就没有这条）⇒ `--jitless`。
+   */
+  private jitAllowed(): boolean {
+    let form: string = 'unknown';
+    try {
+      const facts = readDeviceFacts();
+      form = facts.form;
+      if (facts.form !== FormFactor.DESKTOP && facts.form !== FormFactor.TABLET) {
+        hilog.info(DOMAIN, TAG, 'JIT 探测：form=%{public}s ⇒ 关闭（仅 PC/平板）', form);
+        return false;
+      }
+      /*
+       * 【2026-12-01 三端拆分修正 + 用户裁决平板开 JIT】
+       * AGC ACL 清单：`ALLOW_WRITABLE_CODE_MEMORY` 设备类型 = 平板 / PC·2in1，
+       * 所以平板与 PC 走同一判据——构建期把这条注入 entry + tablet，
+       * 运行时以"该 ACL 是否真的授予"为唯一闸门。
+       * 判定为 denied（如 beta 的 Debug Profile、或装载后未授）⇒ 回退 --jitless，
+       * 否则 V8 申请可写可执行内存被拦，直接 signo(5) SIGTRAP @ node-MainThread。
+       */
+      let acl: string = 'unknown';
+      try {
+        const info: bundleManager.BundleInfo = bundleManager.getBundleInfoForSelfSync(
+          bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+        const mgr = abilityAccessCtrl.createAtManager();
+        acl = mgr.checkAccessTokenSync(info.appInfo.accessTokenId,
+          'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY' as Permissions)
+          === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED ? 'granted' : 'denied';
+      } catch (e) {
+        const err = e as BusinessError;
+        acl = `probe-failed:${err.message}`;
+      }
+      if (acl !== 'granted') {
+        hilog.info(DOMAIN, TAG,
+          'JIT 探测：form=%{public}s acl=%{public}s ⇒ 关闭（回退 --jitless；缺 ACL 时开 JIT 会 SIGTRAP）',
+          form, acl);
+        return false;
+      }
+      hilog.info(DOMAIN, TAG, 'JIT 探测：form=%{public}s acl=%{public}s ⇒ 开启', form, acl);
+      return true;
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'JIT 探测失败（form=%{public}s，回退 jitless）：%{public}s',
+        form, err.message);
+      return false;
+    }
+  }
+
+  /**
    * 探测：向原生模块要"链接进来的 Node 是哪个版本"。
    *
    * 这一问就是运行时门的判据（D6 E31）：只要它返回非空，就同时证明
@@ -338,9 +398,11 @@ export class NodeRuntime implements RuntimePort {
         listenAddress: '',
       };
     }
-    // 当前 debug Profile 在 V8 申请可执行内存时会触发 native CHECK 崩溃，
-    // 因此 Host 仍以 --jitless 启动；exec / 原生库权限继续由动态沙箱提供。
-    // platform/zstd/natives/listenAddress 只有 Host 起来之后才知道，这里一律留空/null，不猜。
+    /*
+     * 【JIT 口径（2026-11-30）】`jitless` 不再是常量：PC/平板且 ACL 已授予时为 false，
+     * 其余形态（手机/读不到形态）与无 ACL 的包（debug/beta）为 true。
+     * platform/zstd/natives/listenAddress 只有 Host 起来之后才知道，这里不猜。
+     */
     return {
       kind: RuntimeKind.LIBNODE,
       available: true,
@@ -348,7 +410,7 @@ export class NodeRuntime implements RuntimePort {
       nodeVersion: version,
       platform: '',
       zstd: null,
-      jitless: true,
+      jitless: !this.jitAllowed(),
       natives: [],
       listenAddress: '',
     };
@@ -414,22 +476,45 @@ export class NodeRuntime implements RuntimePort {
      * 启动路径（首启/重启/切换核心）都必然经过它，不存在"某条路径忘了认领"。
      */
     const publicDownload: string = await this.claimPublicDownload();
-    const argv: string[] = buildHostArgv(this.entryScript, true);
+    /*
+     * JIT 开关：PC/平板 + ACL 已授予 ⇒ 不带 --jitless（原生 V8/WASM/undici）；
+     * 其余情况回退 jitless。判定在 spawn 前一次定死，env 与 argv 天然无竞态。
+     */
+    const jitless: boolean = !this.jitAllowed();
+    const argv: string[] = buildHostArgv(this.entryScript, jitless);
+    hilog.info(DOMAIN, TAG, 'startHost：JIT=%{public}s（%{public}s）',
+      jitless ? 'off' : 'on', jitless ? '回退 --jitless' : '原生执行');
     const facts = readDeviceFacts();
+    // The caller's HAP identifies the terminal backend even on desktop-form tablets.
+    const entryModule: string = this.abilityContext?.abilityInfo.moduleName ?? '';
+    /*
+     * 【2026-12-07：PC 兜底仍走原生 PTY】原先只认 `entryModule === 'entry'`；
+     * 一旦调用方拿不到 HAP 模块名（abilityInfo 缺失 / 上下文不完整），桌面形态的 PC
+     * 会静默回落到 UML 终端。用户口径：**只有平板和手机用 UML**，PC / 2in1 必须原生 PTY。
+     * 因此：手机 / 平板 HAP 一律 UML（它们没有原生 shell）；其余（entry / 模块名读不到
+     * 的桌面形态设备）一律原生。模块名读不到时按形态兜底，绝不让 PC 掉进 UML。
+     */
+    const handheldShell: boolean = entryModule === 'phone' || entryModule === 'tablet';
+    const nativeTerminalOnly: boolean = !handheldShell
+      && (entryModule === 'entry' || facts.form === FormFactor.DESKTOP);
     /*
      * 型号族（`deviceInfo.model`）单独读一次：它不参与 DeviceFacts 快照（那份是 UI 断点用的），
      * 只作为 Host 侧设备事实的兜底 —— `dshm-vm-bash` 拿它判「这条设备走原生 PTY、不该拉 QEMU」。
      * 读失败一律空串，绝不影响启动（docs/262）。
      */
     const familyModel: string = readFamilyModel();
+    // UML 授权根状态文件与 FolderGrants.setUmlWorkspaceRoot() 写的是同一个 `filesDir`。
+    // env 在 spawn 前定死，Host 读到的一定是本次进程已由 activatePermission 恢复的授权。
+    const umlRootFile: string = this.abilityContext !== undefined
+      ? `${this.abilityContext.filesDir}/dshm-uml-root.json` : '';
     const env: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
-      publicDownload, facts.form, facts.productModel, facts.nativeTerminalOnly,
+      publicDownload, facts.form, facts.productModel, nativeTerminalOnly,
       familyModel, this.resolvedNativeLibsDir, this.resolvedResourceDir, this.pcResfileDir,
-      this.compileCacheDir);
+      this.compileCacheDir, umlRootFile);
     hilog.info(DOMAIN, TAG,
       'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s nativeTerminalOnly=%{public}s',
       facts.form, facts.productModel, facts.model, familyModel.length > 0 ? familyModel : '(空)',
-      facts.nativeTerminalOnly ? 'true' : 'false');
+      nativeTerminalOnly ? 'true' : 'false');
     hilog.info(DOMAIN, TAG, 'startHost：入口=%{public}s 核心=%{public}s profile=%{public}s 端口=%{public}d',
       this.entryScript, coreDir, profile, port);
     hilog.info(DOMAIN, TAG, 'startHost：DSHM_PUBLIC_DOWNLOAD=%{public}s（空=Host 会回退沙箱工作区）',

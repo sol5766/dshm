@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext, Script } from 'node:vm';
 
-const source = readFileSync(new URL('../phone/src/main/ets/pages/WebApp.ets', import.meta.url), 'utf8');
+const MODULES = ['phone', 'entry', 'tablet'];
+const sources = new Map(MODULES.map(m => [m,
+  readFileSync(new URL(`../${m}/src/main/ets/pages/WebApp.ets`, import.meta.url), 'utf8')]));
+const source = sources.get('phone');
 const mark = 'const VIEWPORT_RECONCILE_SCRIPT: string = `';
 const templates = [
   '',
@@ -113,7 +116,7 @@ export function judge(src) {
   return problems;
 }
 
-function selfTest() {
+function selfTest(src, label) {
   const anchor = "frame.style.minWidth = '0';";
   const mutations = [
     ['restore-clear', anchor, anchor + "\nif (frame.style.gridTemplateColumns) { frame.style.gridTemplateColumns = ''; }"],
@@ -125,21 +128,22 @@ function selfTest() {
     ['remove-visual-resize', "window.visualViewport.dispatchEvent(new Event('resize'));", ''],
   ];
   for (const [name, before, after] of mutations) {
-    assert.equal(source.split(before).length, 2, `mutation anchor must be unique: ${name}`);
-    const mutant = source.replace(before, after);
+    assert.equal(src.split(before).length, 2, `mutation anchor must be unique: ${name}`);
+    const mutant = src.replace(before, after);
     new Script(extract(mutant));
     const problems = judge(mutant);
     assert.ok(problems.length > 0, `negative control escaped: ${name}`);
-    console.log(`PASS self-test ${name}: rejected (${problems.length} cases)`);
+    console.log(`PASS self-test ${label} ${name}: rejected (${problems.length} cases)`);
   }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const problems = judge(source);
-  for (const problem of problems) console.error(`FAIL ${problem}`);
-  if (problems.length) process.exitCode = 1;
-  else {
-    if (process.argv.includes('--self-test')) selfTest();
-    console.log(`PASS phone viewport grid: ${specs.length * templates.length} cases, two passes each (mock DOM only)`);
+  let failed = false;
+  for (const m of MODULES) {
+    const problems = judge(sources.get(m));
+    for (const problem of problems) { console.error(`FAIL ${m}: ${problem}`); failed = true; }
+    if (!problems.length) console.log(`PASS ${m} viewport grid: ${specs.length * templates.length} cases, two passes each (mock DOM only)`);
   }
+  if (process.argv.includes('--self-test')) for (const m of MODULES) selfTest(sources.get(m), m);
+  if (failed) process.exitCode = 1;
 }

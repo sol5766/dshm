@@ -41,20 +41,31 @@
  *     本插件只如实转述它的成败，不代它下结论。见 docs/155。
  *   · **失败一律 fail-open 到原实现**：不管哪一步失败，都退回原来的 `spawn`
  *     （也就是"本档跑不了"这一既有事实），绝不返回一个假的成功 handle。
- *   · **VM 起来之前不许伪装**：`ensureRunning()` 失败的情形（资产缺失/dlopen 失败/
- *     QGA 不就绪）会把原因写进 `done` 的失败里，报文是中文、可行动。
+ *   · **UML 起来之前不许伪装**：UML 会话启动失败的情形（资产缺失/dlopen 失败/内核不就绪）
+ *     会把原因写进 `done` 的失败里，报文是中文、可行动。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { createVmHandle, translateProgram } from './handle.js';
-import { assetsPresent } from './paths.js';
-import { createVmTerminal, terminalDiagnostics } from './terminal.js';
-import {
-  PREWARM_HEADROOM_MIB, diagnostics, ensureRunning, memBudget, prewarmPlan,
-  lifecycleGate, rememberPrewarmCwd, resolvePrewarmCwd, session, stop, vmMemoryMib,
-  vmMinAvailableMib, vmTierProfile,
-} from './vm.js';
+import { translateProgram } from './handle.js';
+import { umlAssetsPresent } from './paths.js';
+import { terminalDiagnostics } from './terminal.js';
+import { runUmlPoc, umlPocPlan } from './uml-poc.js';
+import umlExecModule from './uml-exec.cjs';
+const { startUmlExecution, stopUmlExecution, waitUmlSession } = umlExecModule;
+import umlHandleModule from './uml-handle.cjs';
+const { createUmlHandle } = umlHandleModule;
+import umlTerminalModule from './uml-terminal.cjs';
+const { createUmlTerminal } = umlTerminalModule;
+/* 【UML-only】不再从 ./vm.js 引入任何 QEMU 启动能力；仅保留只读 diagnostics 供自检。 */
+
+/**
+ * UML 延迟静默预热的默认延迟（秒）。
+ * 首屏通常 2~5 s 落地，留 20 s 足够避开抢占；预热本身 8~13 s，
+ * 用户在"重启后十几秒才第一次跑命令"这个最常见节奏里就正好赶上。
+ */
+const DEFAULT_UML_PREWARM_SEC = 20;
+import { diagnostics, readPrewarmCwd } from './vm.js';
 
 export const name = '@deepseek-ai/dshm-vm-bash';
 
@@ -67,11 +78,23 @@ const TAG = '[dshm-vm-bash]';
 const WRAPPED = Symbol.for('dshm.vmBash.wrapped');
 
 function log(message) {
+  const line = `${TAG} ${message}`;
   try {
-    console.log(`${TAG} ${message}`);
+    console.log(line);
   } catch {
     /* 日志通道异常不许影响功能 */
   }
+  /*
+   * 【2026-12-01 N2】同时写宿主诊断日志。
+   * 本插件的 console 输出只进 `node-output.log`，而那份文件会轮转 ——
+   * 真机复测时"终端到底有没有被接管"在 `dshm-host.log` 里查不到，只能靠人点一次终端
+   * 再猜。改成双投：宿主注入的 diag 出口存在时一并落 `dshm-host.log`。
+   * 这段是纯旁路：任何异常都吞掉，绝不影响 bash/终端本身。
+   */
+  try {
+    const sink = globalThis.__DSHM_HOST_DIAG__;
+    if (typeof sink === 'function') sink(line);
+  } catch { /* ignore */ }
 }
 
 /**
@@ -111,9 +134,9 @@ export function hostSpawnProbe() {
 
 /** 设备事实已选择宿主原生执行路线（2in1 / PC / Edge desktop）。 */
 export function nativeExecutionOnly(env = process.env) {
-  if (String(env.DSHM_NATIVE_TERMINAL_ONLY || '').trim() === '1') return true;
-  // 双保险：ArkTS 判据已经把 Edge 报成 desktop；这里再认 Host 收到的原始设备事实，
-  // 防止标记丢失、旧宿主壳或启动参数遗漏时回落到 guest VM（Edge 上有系统原生 PTY）。
+  const policy = String(env.DSHM_NATIVE_TERMINAL_ONLY ?? '').trim();
+  if (policy === '0' || policy === '1') return policy === '1';
+  // Older hosts did not always send a terminal policy.
   if (String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop') return true;
   const model = String(env.DSHM_DEVICE_MODEL || '').trim().toUpperCase();
   return model.includes('QXS-');
@@ -128,7 +151,7 @@ export function nativeExecutionOnly(env = process.env) {
  */
 export function enabled(env = process.env, deps = {}) {
   const probe = deps.probe ?? spawnProbeOk;
-  const assets = deps.assets ?? assetsPresent;
+  const assets = deps.assets ?? umlAssetsPresent;
   const mode = String(env.DSHM_VM_BASH || '').trim().toLowerCase();
   if (mode === 'off') return { enabled: false, reason: 'DSHM_VM_BASH=off（显式关闭）' };
   if (mode === 'force') return { enabled: true, reason: 'DSHM_VM_BASH=force（显式接管）' };
@@ -141,17 +164,21 @@ export function enabled(env = process.env, deps = {}) {
   }
   const present = assets();
   if (!present.ok) {
-    return { enabled: false, reason: `VM 资产未随包（缺 ${present.missing.join('、')}）` };
+    // 第16轮：区分"不存在/零字节"（真正挡接管）与"尺寸漂移"（构建期门禁处理，
+    // 运行期不挡）；否则日志会把文件明明在的情况也报成"未随包"，误导排查。
+    const detail = (present.missing || []).map((full) => `缺 ${full}`);
+    for (const m of present.mismatches || []) {
+      detail.push(`尺寸漂移 ${m.path}（期望 ${m.expected} 实际 ${m.actual}）`);
+    }
+    return { enabled: false, reason: `UML 资产未就位（${detail.join('、')}）` };
   }
-  return { enabled: true, reason: '鸿蒙端侧且 VM 资产齐备（三端同步走 guest VM）' };
+  return { enabled: true, reason: '鸿蒙端侧且 UML 资产齐备（bash/终端统一走 UML）' };
 }
 
 /**
  * 终端是否仍由 guest VM 接管。
  *
- * `DSHM_NATIVE_TERMINAL_ONLY=1` 由 ArkTS 设备事实层给出。MatePad Edge / QXS-*
- * 系列永久识别为 desktop 后走这条：bash 工具仍可使用 guest，但侧边栏终端
- * 必须交给系统原生 PTY，不再在 native / guest 两条路线之间切换。
+ * The PC entry keeps its native PTY. The phone and tablet entries use UML.
  */
 export function terminalTakeoverEnabled(env = process.env) {
   return !nativeExecutionOnly(env);
@@ -267,6 +294,47 @@ export function apply(ctx) {
     return;
   }
   runtime[WRAPPED] = true;
+  if (!nativeExecutionOnly() && ['phone', 'tablet'].includes(process.env.DSHM_DEVICE_FORM)) {
+    const acquire = async (root, signal) => {
+      const plan = umlExecModule.umlStartupDecision();
+      if (!plan.enabled || plan.source !== 'workspace-grant' || !umlExecModule.withinRoot(root, plan.root)) {
+        throw new Error('Python requires a granted UML workspace');
+      }
+      umlExecModule.syncRootChange();
+      let { session } = await startUmlExecution(log);
+      const check = () => {
+        signal.throwIfAborted();
+        const grant = umlExecModule.resolveUmlRoot();
+        if (grant.source !== 'workspace-grant' || grant.id !== plan.id || session.authorizedRoot !== grant.root ||
+            session.umlRootSource !== grant.source || session.umlRootId !== grant.id || session.retiring) throw new Error('UML workspace changed');
+        if (session.state === 'failed' || umlExecModule.getUmlSession() !== session) throw new Error('UML session closed');
+        if (!umlExecModule.umlExecutionDecision({ cwd: root }, session).take) throw new Error('UML workspace unavailable');
+        if (session.state !== 'ready') throw new Error('UML busy');
+      };
+      // Cold start schedules a toolchain inventory on the same console.
+      for (let attempt = 0; ; attempt++) {
+        while (session.state === 'busy' && !session.retiring) {
+          signal.throwIfAborted();
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        if (attempt || session.state !== 'failed') break;
+        signal.throwIfAborted();
+        const grant = umlExecModule.resolveUmlRoot();
+        if (grant.source !== plan.source || grant.id !== plan.id) throw new Error('UML workspace changed');
+        ({ session } = await startUmlExecution(log));
+      }
+      check();
+      return { check, session };
+    };
+    acquire.workspace = () => {
+      const grant = umlExecModule.resolveUmlRoot();
+      return grant.source === 'workspace-grant' ? grant.root : undefined;
+    };
+    globalThis.__DSHM_PYTHON_UML__ = acquire;
+    ctx.effect(() => () => {
+      if (globalThis.__DSHM_PYTHON_UML__ === acquire) delete globalThis.__DSHM_PYTHON_UML__;
+    });
+  }
   const originalSpawn = runtime.spawn.bind(runtime);
   let taken = 0;
   let delegated = 0;
@@ -277,30 +345,77 @@ export function apply(ctx) {
       return originalSpawn(spec);
     }
     taken += 1;
-    // 【同步返回 + 后台启动】spawn 必须是同步的（上游拿到 handle 立刻 await done），
-    // 而 VM 冷启动要 11.8 s ⇒ 这里只把"取会话"这件事包成 promise 交给 handle，
-    // 由 handle 的 done 去等（第一次命令的额外延迟就体现在这一次 done 上）。
-    return createVmHandle(spec, async () => {
-      // 【为什么把 cwd 传下去】沙箱之外的工作区要在**启动时**挂第二份 9p
-      // （一进程一 VM ⇒ 挂载只能在启动那一次决定），而"本次命令在哪个目录"
-      // 是这里唯一知道的事（vm.js 的 extraShareRoot）。
-      const cwd = typeof spec.cwd === 'string' ? spec.cwd : '';
-      // 记下这次真实请求的 cwd：下一轮冷启动的静默预热就按它去挂第二份 9p（见 vm.js 的预热一节）
-      rememberPrewarmCwd(cwd);
-      const outcome = await ensureRunning({ cwd });
-      if (!outcome.ok) {
-        throw new Error(`端侧 VM 不可用：${outcome.error}`);
+    /*
+     * 【2026-12-01：UML-only】QEMU 后端已移除。所有接管的 spawn 只走 UML：
+     *   · 已就绪的 UML 会话 → 直接改派；
+     *   · 未就绪但 hostfs 工件 + 授权根齐备 → 冷启动 UML；
+     *   · 其余 → 返回可行动错误（不再静默回落 QEMU，也不假装成功）。
+     * 命令尚未执行时的失败必须如实抛出，让上层把错误显示给用户。
+     */
+    const execOff = ['off', '0', 'false', 'no'].includes(String(process.env.DSHM_UML_EXEC ?? '').toLowerCase());
+    if (execOff) {
+      throw new Error('bash 工具不可用：DSHM_UML_EXEC=off（UML 是唯一执行后端）');
+    }
+    /*
+     * 【2026-12-01 手机真机修复】cwd 是授权根的祖先（如 .../Download 包含
+     * .../Download/com.dshm.dshclient）时，收缩到授权根再执行。只收不扩：
+     * 命令仍只在已授权目录内跑，不改变"不越权"的契约。
+     */
+    let execSpec = spec;
+    const execStartup = umlExecModule.umlStartupDecision();
+    if (execStartup.enabled && !execStartup.diagnostic && execStartup.root
+        && !umlExecModule.withinRoot(spec.cwd, execStartup.root)
+        && umlExecModule.withinRoot(execStartup.root, spec.cwd)) {
+      log(`bash cwd=${spec.cwd || '(空)'} 是授权根 ${execStartup.root} 的祖先，收缩到授权根`);
+      execSpec = { ...spec, cwd: execStartup.root };
+    }
+    const umlChoice = umlExecModule.umlExecutionDecision(execSpec);
+    if (umlChoice.take) {
+      const umlHandle = createUmlHandle(execSpec, async () => {
+        try {
+          const live = await waitUmlSession(8000);
+          if (live === null) throw new Error('UML 会话 8 s 内未就绪');
+          return live;
+        } catch (error) {
+          void stopUmlExecution();
+          throw error;
+        }
+      });
+      if (umlHandle !== null) {
+        log('execute 改派到 UML 会话');
+        return umlHandle;
       }
-      const live = session();
-      if (live === null) throw new Error('端侧 VM 会话在就绪后消失（请重启应用）');
-      return live;
-    });
+    }
+    const startup = execStartup;
+    const cwd = typeof execSpec.cwd === 'string' ? execSpec.cwd : '';
+    if (startup.enabled && !startup.diagnostic && umlExecModule.withinRoot(cwd, startup.root)) {
+      return createUmlHandle(execSpec, async () => {
+        let started;
+        try {
+          started = await startUmlExecution(log);
+          if (!umlExecModule.umlExecutionDecision(execSpec, started.session).take) {
+            throw new Error('cwd 不在本次 UML 授权共享内');
+          }
+          return started.session;
+        } catch (error) {
+          /* 【第14轮 P0 修复】acquire 失败（授权判定不过 / 启动异常）必须复位会话，
+             否则坏会话被后续每条命令复用，永久卡死（报告：失败后不自动重启）。 */
+          log(`UML 会话获取失败，复位后可由下条命令重新冷启动：${(error && error.message) || error}`);
+          void stopUmlExecution();
+          throw error;
+        }
+      });
+    }
+    const why = !startup.enabled
+      ? (startup.artifacts?.profile === 'boot-only'
+        ? 'UML 工件不具备 hostfs 能力'
+        : `UML 工件能力未核验（${startup.artifacts?.profile ?? '?'}）`)
+      : !umlExecModule.withinRoot(cwd, startup.root)
+        ? `cwd 不在授权工作区（${startup.root || '未知'}）内`
+        : (umlChoice.reason || 'UML 会话未就绪');
+    throw new Error(`bash 工具不可用：${why}。请在设置里选择并授权工作区后重试。`);
   };
-  log(`已接管 ctx.subprocess.spawn（${decision.reason}）`);
-  const memoryProfile = vmTierProfile();
-  log(`VM 内存档位：${memoryProfile.tier} total=${memoryProfile.totalMib ?? '?'}MiB `
-    + `guest=${vmMemoryMib(process.env, memoryProfile.totalMib)}MiB `
-    + `tcg=${memoryProfile.tcgBufferMib}MiB minAvail=${memoryProfile.minAvailableMib}MiB`);
+  log(`已接管 ctx.subprocess.spawn（${decision.reason}）；后端=UML（QEMU 已移除）`);
 
   // ── 侧边栏终端：`spawnTerminal` + 两个 shell 解析入口 ────────────────────────
   //
@@ -312,10 +427,18 @@ export function apply(ctx) {
   let takenTerminal = 0;
   let delegatedTerminal = 0;
   if (terminalTakeoverEnabled(process.env)) {
-    const acquire = async (cwd) => {
-      const value = typeof cwd === 'string' ? cwd : '';
-      rememberPrewarmCwd(value);
-      return ensureRunning({ cwd: value });
+    /* 【UML-only】终端 acquire 指向 UML 会话；不再拉 QEMU。已就绪直接复用，否则冷启动。 */
+    const acquireUml = async (cwd) => {
+      const startup = umlExecModule.umlStartupDecision();
+      if (!startup.enabled || startup.diagnostic || !umlExecModule.withinRoot(cwd, startup.root)) {
+        throw new Error(`UML 终端不可用：授权根=${startup.root || '无'}，cwd=${cwd || '(空)'}`);
+      }
+      /* 冷启动（8~13 s）：startUmlExecution 内部有并发闸门，重复调用共享同一次启动。 */
+      const started = await startUmlExecution(log);
+      if (!umlExecModule.umlExecutionDecision({ cwd }, started.session).take) {
+        throw new Error('终端 cwd 不在本次 UML 授权共享内');
+      }
+      return started.session;
     };
     if (typeof runtime.spawnTerminal === 'function') {
       const originalSpawnTerminal = runtime.spawnTerminal.bind(runtime);
@@ -327,14 +450,40 @@ export function apply(ctx) {
         }
         takenTerminal += 1;
         /*
+         * 【2026-12-01 手机真机修复】终端默认 cwd 常是工作区的父目录（如
+         * .../Download），而 UML 授权根是用户手选的子目录（.../Download/com.dshm.dshclient）。
+         * withinRoot 判据要求 cwd ⊆ 授权根，父目录会被拒 ⇒ "UML 终端不可用"。
+         * 这里把根外 cwd **收缩**到授权根（只收不扩，不越权），让终端在已授权目录内开。
+         */
+        let terminalSpec = spec;
+        const startupGate = umlExecModule.umlStartupDecision();
+        if (startupGate.enabled && !startupGate.diagnostic && startupGate.root
+            && !umlExecModule.withinRoot(spec?.cwd, startupGate.root)
+            && umlExecModule.withinRoot(startupGate.root, spec?.cwd)) {
+          log(`终端 cwd=${spec?.cwd || '(空)'} 是授权根 ${startupGate.root} 的祖先，收缩到授权根`);
+          terminalSpec = { ...spec, cwd: startupGate.root };
+        }
+        /*
+         * 【2026-12-01 真机修复：cwd 为空时兜底到授权根】
+         * 上游有时不给 cwd（或给了空串）。此前这种请求会一路带着空 cwd 进
+         * createUmlTerminal，命令就在 guest 的 `/` 下执行 —— 用户看到的是
+         * "设好了工作区，终端却不在工作区"。空 cwd 一律补成授权根：
+         * 那是用户显式选过、hostfs 也挂载过的目录，不会越权。
+         */
+        if (startupGate.enabled && !startupGate.diagnostic && startupGate.root
+            && (typeof terminalSpec?.cwd !== 'string' || terminalSpec.cwd.length === 0)) {
+          log(`终端 cwd 为空 ⇒ 兜底到授权根 ${startupGate.root}`);
+          terminalSpec = { ...terminalSpec, cwd: startupGate.root };
+        }
+        /*
          * 每次接管都留一行（含累计次数）：MatePad Edge 现场的"启动期连续建终端"只能靠
-         * 这行计数判出来；失败在 createVmTerminal 里已有熔断，这里只负责把错误原文
+         * 这行计数判出来；失败在 createUmlTerminal 里已如实抛出，这里只负责把错误原文
          * 带进宿主日志（此前错误只回到前端，宿主侧看不到重试风暴）。
          */
-        log(`终端接管请求 #${takenTerminal}：argv=${Array.isArray(spec && spec.argv) ? spec.argv.join(' ') : '(?)'}`);
+        log(`终端接管请求 #${takenTerminal}：argv=${Array.isArray(spec && spec.argv) ? spec.argv.join(' ') : '(?)'} cwd=${terminalSpec?.cwd || '(空)'}`);
         try {
-          const handle = await createVmTerminal(spec, acquire);
-          log(`终端接管请求 #${takenTerminal} 成功`);
+          const handle = await createUmlTerminal(terminalSpec, acquireUml);
+          log(`终端接管请求 #${takenTerminal} 成功（UML 命令式终端；无 PTY tty/作业控制）`);
           return handle;
         } catch (error) {
           const msg = error && error.message ? error.message : String(error);
@@ -366,49 +515,85 @@ export function apply(ctx) {
   } else {
     log('不接管终端：系统原生终端路线（DSHM_NATIVE_TERMINAL_ONLY=1）');
   }
+  /* 【UML-only】QEMU 延迟预热已删除。UML 是按需冷启动（首条命令/终端），不做后台预热。 */
   /*
-   * 【延迟静默预热（2026-10-16 用户拍板第 5 件）】
-   *
-   * 原口径是"启动阶段一根手指都不碰 VM"（见 docs/155）：理由是会和 App 冷启动抢资源，且
-   * "沙箱之外的工作区"要在**启动那一刻**由 cwd 定死第二份 9p（一进程一 VM，挂上就改不了）。
-   * 用户现在的诉求是把第一条命令 / 第一次开终端那 8~13 s 挪走（"进 APP 之后多久都行，
-   * 悄悄拉起来"）。三条约束一起满足：
-   *   ① **延迟**：性能档默认 12 s（`DSHM_VM_PREWARM_SEC` 可改，夹在 5..600），避开 App 冷启动窗口；
-   *   ② **更严的内存闸门**：`vmMinAvailableMib() + PREWARM_HEADROOM_MIB`（档位阈值 +512 MiB）——
-   *      预热是后台行为，不许贴着可用内存下限偷；
-   *   ③ **cwd 取真实记录**：`prewarm-cwd.txt` 存的是**上一次真实请求用过的目录**（spawn 与
-   *      终端两条链都记）；首次运行回退 `DSHM_PUBLIC_DOWNLOAD`（默认工作区），两者都不可用时 fail-closed。
-   * `DSHM_VM_PREWARM=off` 可整条关掉。
+   * 【UML PoC（A 线 P1，2026-11-29）】旁路测量：进程内起一台 UML（uml-ohos）量
+   * 「UmlAppShellRun 进入 → UML_SHELL_READY」的冷启动读数，与 QEMU TCG 基线
+   * （8~13 s / RSS +1.22 GB）对照。三级门控默认全关：DSHM_UML_POC=on / 运行目录标记
+   * 文件 UML_POC_ON / PoC 资产齐备，缺一即静默。QEMU 主路零改动。详见 uml-poc.js 头注。
    */
-  const plan = prewarmPlan();
-  if (!plan.enabled) {
-    log(`静默预热：已关闭（${plan.reason}）；首条 bash / 终端请求时才拉 guest VM`);
+  const poc = umlPocPlan();
+  const umlStartup = umlExecModule.umlStartupDecision();
+  if (poc.enabled) {
+    // 测量为显式旁路；生产模式缺少已验证共享能力时不安排 UML 启动。
+    const measurement = String(process.env.DSHM_UML_POC ?? '').toLowerCase() === 'poc';
+    if (measurement && !['off', '0', 'false', 'no'].includes(String(process.env.DSHM_UML_EXEC ?? '').trim().toLowerCase())) {
+      log(`UML PoC（显式请求）：插件装载后 1.5 s 旁路启动`);
+      const pocTimer = setTimeout(() => runUmlPoc(), 1500);
+      ctx.effect(() => () => clearTimeout(pocTimer));
+    } else if (!umlStartup.enabled) {
+      log(`UML 执行核心跳过：${umlStartup.reason}`);
+    } else if (!umlStartup.diagnostic && umlStartup.artifacts?.profile === 'hostfs') {
+      /*
+       * 【2026-12-01 恢复「延迟静默预热」（诊断报告 B-1）】
+       *
+       * QEMU 时代这里是 60s 预热；切成 UML-only 后改成了"完全按需"，代价是
+       * 用户重启后**第一次**让 agent 跑命令（或第一次点开终端）要干等 UML 冷启动
+       * 8~13 s，期间宿主还会出现 2~3.7 s 的事件循环停顿 —— 真机感受就是"卡住"。
+       *
+       * 现在把预热加回来，但用**更短的延迟**（首屏先落地，再在后台悄悄起）：
+       *   · DSHM_UML_PREWARM=off / 0 / false / no ⇒ 关闭（回到纯按需）
+       *   · DSHM_UML_PREWARM_SEC=<秒>            ⇒ 自定义延迟，默认 20
+       * 预热失败**静默**（只留一行日志）：它只是提速，不该影响任何功能路径；
+       * 真正要用的时候 acquireUml 还会再走一次 startUmlExecution（内部有并发闸门）。
+       */
+      log('UML hostfs 已注册；首个授权工作区命令按需启动');
+      const prewarmOff = ['off', '0', 'false', 'no']
+        .includes(String(process.env.DSHM_UML_PREWARM ?? '').trim().toLowerCase());
+      const prewarmRaw = Number.parseInt(String(process.env.DSHM_UML_PREWARM_SEC ?? ''), 10);
+      const prewarmSec = Number.isFinite(prewarmRaw) && prewarmRaw >= 0
+        ? prewarmRaw : DEFAULT_UML_PREWARM_SEC;
+      /*
+       * 【2026-12-04「不启动 UML 就休眠」】静默预热会在用户还没用过终端时就把 guest
+       * 拉起来（常驻 1.2 GB 级 RSS + 一个 UML 线程）。对"装了但不用命令"的用户，
+       * 这就是纯占用。改成：**只有本机确实用过 UML**（上一次真实请求留下过 cwd 记录）
+       * 才预热；首次安装/从未使用过的用户不预热，把资源留到第一条真实命令到来时再起。
+       * `DSHM_UML_PREWARM=on` 可强制恢复旧行为（对照臂/重度用户）。
+       */
+      const prewarmForced = ['on', '1', 'true', 'yes']
+        .includes(String(process.env.DSHM_UML_PREWARM ?? '').trim().toLowerCase());
+      // 旧 cwd 仅供已启动的 guest 选工作区，不作为本次启动意图。
+      if (!prewarmOff && prewarmSec > 0 && prewarmForced) {
+        log(`UML 延迟静默预热：${prewarmSec}s 后在后台拉起（消除首条命令 8~13s 冷启动等待）`);
+        const prewarmTimer = setTimeout(() => {
+          startUmlExecution(log).then(
+      () => log('UML 预热完成'),
+      /*
+       * 【2026-12-02 措辞纠正】原来写"不影响功能，用到时会再试" —— 真机上这句话是错的：
+       * 自检脚本一旦有语法错，重试也一样失败，bash 会 100% 不可用（第 11 轮现场）。
+       * 现在如实区分两种情形：预热失败可能是"前面还没有可用根目录"（正常，稍后会成功），
+       * 也可能是自检本身坏了（那就是真问题）。不再给一句误导性的安慰话。
+       */
+      (error) => log(`UML 预热未成功（若是根目录未就绪属正常，稍后会重试；若持续失败请查上面的自检原因）：${error.message}`));
+        }, prewarmSec * 1000);
+        ctx.effect(() => () => clearTimeout(prewarmTimer));
+      } else {
+        log(`UML 预热已关闭（${prewarmOff ? 'DSHM_UML_PREWARM' : prewarmSec === 0 ? 'sec=0'
+          : '本机还没用过 UML；不启动就不占用 guest 资源（DSHM_UML_PREWARM=on 可强制）'}）`);
+      }
+      ctx.effect(() => () => { void stopUmlExecution(); });
+    } else {
+      log(`UML 显式诊断：插件装载后 1.5 s 起 guest 根目录会话`);
+      const umlTimer = setTimeout(() => {
+        startUmlExecution(log).catch((error) => {
+          log(`UML 执行核心启动失败：${error.message}（QEMU 主路未改，终端暂时不可用 UML）`);
+        });
+      }, 1500);
+      ctx.effect(() => () => clearTimeout(umlTimer));
+      ctx.effect(() => () => { void stopUmlExecution(); });
+    }
   } else {
-    const timer = setTimeout(() => {
-      const lifecycle = lifecycleGate('prewarm');
-      if (!lifecycle.allow) {
-        log(`静默预热跳过：${lifecycle.reason}`);
-        return;
-      }
-      const budget = memBudget(vmMinAvailableMib() + PREWARM_HEADROOM_MIB);
-      if (!budget.ok) {
-        log(`静默预热跳过：${budget.reason}`);
-        return;
-      }
-      const cwd = resolvePrewarmCwd();
-      if (cwd.length === 0) {
-        log('静默预热跳过：历史 cwd 与 DSHM_PUBLIC_DOWNLOAD 都不可用（不猜路径，避免把 9p 绑错目录）');
-        return;
-      }
-      log(`静默预热开始：cwd=${cwd}（${budget.reason}）`);
-      ensureRunning({ cwd, kind: 'prewarm' }).then((r) => {
-        log(`静默预热结果：ok=${r.ok}${r.ok ? '' : ` err=${r.error}`}`);
-      }).catch((e) => {
-        log(`静默预热异常（不影响真实请求）：${e && e.message ? e.message : e}`);
-      });
-    }, plan.delayMs);
-    ctx.effect(() => () => clearTimeout(timer));
-    log(`静默预热已排程：${plan.reason}`);
+    log(`UML 执行核心：未启用（${poc.reason}）`);
   }
   ctx.effect(() => () => {
     log(`插件卸载：本进程累计接管 ${taken} 次、退回原实现 ${delegated} 次；终端接管 ${takenTerminal} 次、退回 ${delegatedTerminal} 次`);
@@ -426,6 +611,7 @@ export function vmDiagnostics() {
 }
 
 /** 宿主退出时的收尾（由宿主调用；幂等）。返回 Promise，宿主必须等它 settle。 */
-export function shutdown() {
-  return stop();
+export async function shutdown() {
+  /* 【UML-only】宿主退出只停 UML 会话；QEMU worker 已移除。 */
+  await stopUmlExecution();
 }

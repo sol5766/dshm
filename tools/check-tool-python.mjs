@@ -213,9 +213,9 @@ try {
   process.env.DSHM_HOME = home;
 
   const tool = await loadTool(staged);
-  check('注册形态：只有一个工具、名字是 python、带 code/file/path/args/timeoutSec 参数',
+  check('注册形态：只有一个工具、名字是 python、带 code/file/path/args/timeoutSec/cwd 参数',
     tool.name === 'python'
-      && Object.keys(tool.parameters ?? {}).join(',') === 'code,file,path,args,timeoutSec');
+      && Object.keys(tool.parameters ?? {}).join(',') === 'code,file,path,args,timeoutSec,cwd');
   /*
    * schema 形状：`dsh-tools` 编译时**每个字段都要显式 type**（2026-10-16 真机 `.54` 现场：
    * `unsupported JSON schema: schema.properties.exitCode.type must be …` ⇒ 整行 phase=failed）。
@@ -226,7 +226,8 @@ try {
 
   /* ① code 模式 happy path：rc "None" 必须归一成 0。 */
   canned = { ok: true, stdout: '42\n', errStderr: '', rc: 'None' };
-  let value = await tool.execute({ code: 'print(6*7)' });
+  let value = await tool.execute({ code: 'print(6*7)' }, { agent: { session: { header: { cwd: '/work/current' } } } });
+  check('default cwd follows the current session', new URL(lastUrl, bridgeBase).searchParams.get('workspace') === '/work/current');
   check('code 模式：stdout 原样带出、rc "None" ⇒ exitCode 0',
     value.stdout === '42\n' && value.stderr === '' && value.exitCode === 0 && value.mode === 'code',
     JSON.stringify({ stdout: value.stdout, exitCode: value.exitCode }));
@@ -243,6 +244,26 @@ try {
   value = await tool.execute({ code: 'raise SystemExit(124)' });
   check('code 模式：rc 124 ⇒ exitCode 124（超时/非零退出如实带出）',
     value.exitCode === 124 && value.stderr === 'boom\n');
+
+  /* ②b 第17轮：缺包 / 原生扩展装载失败要给出可行动提示，但退出码与原文不变。 */
+  canned = { ok: true, stdout: '', errStderr: "ModuleNotFoundError: No module named 'docx'\n", rc: '1' };
+  value = await tool.execute({ code: 'import docx' });
+  check('第17轮：缺包时补一行提示，exitCode 与原始 stderr 都保留',
+    value.exitCode === 1 && value.stderr.includes("No module named 'docx'")
+      && value.stderr.includes('[dshm] 缺少 Python 包 docx'));
+  canned = {
+    ok: true, stdout: '',
+    errStderr: 'Error loading shared library /x/py-site/lxml/etree.cpython-312-aarch64-linux-musl.so: '
+      + 'No such file or directory\n',
+    rc: '1',
+  };
+  value = await tool.execute({ code: 'import pptx' });
+  check('第17轮：原生扩展装载失败时明确说"能力不可用"，不冒充成功',
+    value.exitCode === 1 && value.stderr.includes('Error loading shared library')
+      && value.stderr.includes('[dshm] Python 原生扩展'));
+  canned = { ok: true, stdout: 'ok\n', errStderr: '', rc: 'None' };
+  value = await tool.execute({ code: 'print(\"ok\")' });
+  check('第17轮：正常输出不加任何提示（对照臂）', value.stderr === '' && value.exitCode === 0);
 
   /* ③ file 模式：argv 用 \x1f 分隔、参数按序带上。 */
   canned = { ok: true, stdout: 'argv-ok\n', errStderr: '', rc: 'None' };

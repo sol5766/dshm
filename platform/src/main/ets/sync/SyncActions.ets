@@ -72,6 +72,10 @@ export function decideCloudAction(action: string, facts: CloudActionFacts): Clou
   const enabled: boolean = facts.enabled === true;
   const running: boolean = facts.running === true;
 
+  if (a === 'cancel') {
+    return running ? { ok: true, code: CloudActionCode.ACCEPTED, message: '正在取消当前同步任务' }
+      : { ok: false, code: CloudActionCode.UNKNOWN, message: '当前没有正在执行的同步任务' };
+  }
   if (a === CLOUD_ACTION_LOGIN) {
     /*
      * 【2026-10-31 修复（docs/323）】**登录不再打开任何面板**。
@@ -132,5 +136,5 @@ export function decideCloudAction(action: string, facts: CloudActionFacts): Clou
 
 /** 判定结果序列化成桥的返回值（`{"ok":…,"message":"…"}`）。 */
 export function encodeCloudActionReply(d: CloudActionDecision): string {
-  return JSON.stringify({ ok: d.ok, message: d.message });
+  return JSON.stringify(d);
 }

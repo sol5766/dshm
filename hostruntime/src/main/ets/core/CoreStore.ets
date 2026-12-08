@@ -380,7 +380,7 @@ export class CoreStore {
         return fail(`容器内缺少元数据 ${TREE_INFO_FILE}`);
       }
       // 关键件哨兵：解压"成功"不等于树是完整的（E87）
-      const sentinels: OpResult = this.verifyStagedTree(inner);
+      const sentinels: OpResult = this.verifyStagedTree(inner, version);
       if (!sentinels.ok) {
         await this.dropStaging(staging);
         return sentinels;
@@ -442,7 +442,7 @@ export class CoreStore {
    * （E45/E47 都是"同步大目录操作把 ArkUI 主线程锁死"）。哨兵只做几次 accessSync，
    * 代价可忽略，而它拦下的正是"树不完整"这一类。
    */
-  private verifyStagedTree(inner: string): OpResult {
+  private verifyStagedTree(inner: string, version: string): OpResult {
     let info: CoreTreeInfo;
     try {
       info = JSON.parse(fs.readTextSync(`${inner}/${TREE_INFO_FILE}`)) as CoreTreeInfo;
@@ -450,8 +450,8 @@ export class CoreStore {
       return fail(`树内元数据 ${TREE_INFO_FILE} 无法解析（容器不完整或不是我们的树）`);
     }
     if (info === null || info === undefined
-      || typeof info.coreVersion !== 'string' || info.coreVersion.length === 0) {
-      return fail(`树内元数据缺少 coreVersion`);
+      || info.coreVersion !== version || info.profile !== ON_DEVICE_PROFILE) {
+      return fail(`树内元数据与容器身份不符，期望 ${version} / ${ON_DEVICE_PROFILE}`);
     }
     // 哨兵 1：宿主本体（profile-boot / dsh CLI 都在这个包里）
     if (!fs.accessSync(`${inner}/node_modules/@deepseek-ai/dsh/package.json`)) {

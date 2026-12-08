@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "perm_float_ball_reason", "value": "Shows DSHM task status as a floating ball above other apps" },
     {
       "name": "module_desc",
       "value": "DSHM"

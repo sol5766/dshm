@@ -161,6 +161,8 @@ function readState() {
 	return {
 		ready: true,
 		signedIn: parsed.signedIn === true,
+		authExpired: parsed.authExpired === true,
+		restoreNote: typeof parsed.restoreNote === 'string' ? parsed.restoreNote : '',
 		maskedUnionId: String(pick('maskedUnionId')),
 		accountLabel: String(pick('accountLabel')),
 		displayName: String(pick('displayName')),
@@ -175,6 +177,8 @@ function readState() {
 		plugins: plugins,
 		units: units,
 		busy: parsed.busy === true,
+		supportsCancel: parsed.supportsCancel === true,
+		retryAction: ['upload', 'pull'].includes(parsed.retryAction) ? parsed.retryAction : '',
 		progress: progress
 	};
 }
@@ -201,7 +205,7 @@ function sendAction(action) {
 	}
 	try {
 		const r = JSON.parse(raw);
-		return { ok: r.ok === true, message: typeof r.message === 'string' ? r.message : '' };
+		return { ok: r.ok === true, code: typeof r.code === 'string' ? r.code : '', message: typeof r.message === 'string' ? r.message : '' };
 	} catch (e) {
 		return { ok: false, message: '回执格式不可读' };
 	}
@@ -231,7 +235,7 @@ function unitText(units, kind) {
 	if (u.count === 0) {
 		return '尚未同步';
 	}
-	return '已同步 ' + u.count + ' 项 · ' + bytesText(Number(u.bytes) || 0);
+	return '同步表 ' + u.count + ' 项 · ' + bytesText(Number(u.bytes) || 0);
 }
 
 /** 阶段码 → 用户能懂的词（与原生 `SyncProgressCard.stageText` 同一口径）。 */
@@ -249,7 +253,8 @@ const STAGE_TEXT = {
 	stage: '暂存',
 	commit: '落位',
 	verify_usable: '可用性验收',
-	done: '完成'
+	done: '完成',
+	failed: '失败，可重试'
 };
 
 /** 任务码 → 进度条标题。 */
@@ -382,7 +387,7 @@ function ProgressBlock(props) {
 	}
 	const pct = Math.round(ratio(p) * 100);
 	const stage = STAGE_TEXT[p.stage] || p.stage || '';
-	const title = TASK_TEXT[p.task] || '同步进度';
+	const title = p.task === 'upload' && p.stage !== 'done' ? '本地处理进度（云端结果见下方）' : (TASK_TEXT[p.task] || '同步进度');
 	return jsx('div', {
 		className: 'dshmCloud_rowMain',
 		children: [
@@ -407,7 +412,7 @@ function ProgressBlock(props) {
 				key: 'counts',
 				className: 'dshmCloud_counts',
 				children: [
-					jsx('span', { key: 'ok', children: '成功 ' + p.succeeded }),
+					jsx('span', { key: 'ok', children: (p.task === 'upload' && p.stage !== 'done' ? '本地已准备 ' : '成功 ') + p.succeeded }),
 					p.failed > 0 ? jsx('span', { key: 'fail', children: '失败 ' + p.failed }) : null,
 					p.skipped > 0 ? jsx('span', { key: 'skip', children: '跳过 ' + p.skipped }) : null,
 					jsx('span', { key: 'all', children: (p.succeeded + p.failed + p.skipped) + '/' + p.total })
@@ -509,7 +514,7 @@ function CloudSyncSection(ownerProps) {
 			setNotice({ text: r.message || '操作未受理', error: true });
 			return;
 		}
-		setNotice({ text: okText || r.message, error: false });
+		setNotice({ text: r.message || okText, error: false });
 		setState(readState());
 	};
 
@@ -523,13 +528,13 @@ function CloudSyncSection(ownerProps) {
 			children: [
 				jsx(Row, {
 					key: 'r',
-					title: '未登录',
-					hint: '登录后，换到另一台设备用同一个华为账号即可拉取并导入，继续之前的工作。'
+					title: state.authExpired ? '需重新登录' : '未登录',
+					hint: state.restoreNote || '登录后，换到另一台设备用同一个华为账号即可拉取并导入，继续之前的工作。'
 				}),
 				jsx('div', {
 					key: 'a',
 					className: 'dshmCloud_actions',
-					children: [jsx(Button, { label: '登录华为账号', primary: true, onClick: () => act('login', '已打开登录面板') })]
+					children: [jsx(Button, { label: '登录华为账号', primary: true, onClick: () => act('login', '正在登录华为账号…') })]
 				})
 			]
 		}));
@@ -592,7 +597,9 @@ function CloudSyncSection(ownerProps) {
 				className: 'dshmCloud_actions',
 				children: [
 					jsx(Button, { key: 'up', label: busy ? '进行中…' : '上传本机数据', primary: true, disabled: busy || !state.enabled, onClick: () => act('upload') }),
-					jsx(Button, { key: 'pull', label: busy ? '进行中…' : '拉取并导入', disabled: busy, onClick: () => act('pull') })
+					jsx(Button, { key: 'pull', label: busy ? '进行中…' : '拉取并导入', disabled: busy, onClick: () => act('pull') }),
+					!busy && state.retryAction ? jsx(Button, { key: 'retry', label: '重试上次任务', disabled: state.retryAction === 'upload' && !state.enabled, onClick: () => act(state.retryAction) }) : null,
+					busy && state.supportsCancel && !state.progress?.finished ? jsx(Button, { key: 'cancel', label: '取消当前任务', onClick: () => act('cancel') }) : null
 				]
 			}),
 			jsx('p', {
@@ -600,7 +607,7 @@ function CloudSyncSection(ownerProps) {
 				className: 'dshmCloud_hint',
 				children: state.lastSyncText.length > 0 ? '最近一次：' + state.lastSyncText : '还没有同步过'
 			}),
-			busy ? jsx(ProgressBlock, { key: 'prog', p: state.progress }) : null
+			(busy || (state.progress && state.progress.finished && state.progress.note)) ? jsx(ProgressBlock, { key: 'prog', p: state.progress }) : null
 		];
 		groups.push(jsx(Group, { key: 'sync', title: '云同步', children: children }));
 	}

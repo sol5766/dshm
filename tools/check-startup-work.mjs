@@ -36,11 +36,19 @@ export async function verifyStartupWork(text = main, implementation = production
     // 与 WorkBuddy「窗口先行、重活后置」同构）。这里补桩，使门禁能验证它确实被排入队列
     // （闭包引用了 resRoot/binDir，必须一并提供，否则会走 onError 变成第三个错误）。
     scheduleToolchainExtraction: () => calls.push('toolchain-extract'),
+    /* 2026-12-02 D3：READY 后的启动摘要（只写文件，不参与排程断言）。 */
+    readyElapsedMs: 1234,
+    writeBootSummaryAfterReady: (ms) => { assert.equal(ms, 1234); calls.push('boot-summary'); },
     resRoot: '/res',
     binDir: '/bin',
   });
   const requests = text.split('\n').filter((line) => /^\s*startupWork\.request\(/.test(line));
-  assert.equal(requests.length, 7);
+  /* 2026-12-02 D3：新增 `boot-summary` 一条（READY 后落阶段耗时摘要）。
+     它属于"延后诊断"，不参与重活排程断言；这里把它排除，剩余 7 条仍按原顺序校验。 */
+  const scheduleRequests = requests.filter((line) => !line.includes("'boot-summary'"));
+  assert.equal(scheduleRequests.length, 7);
+  assert.equal(requests.length, 8);
+  assert.match(requests.join('\n'), /startupWork\.request\('boot-summary', \(\) => writeBootSummaryAfterReady\(readyElapsedMs\)/);
   // 2026-11-25：工具链解包从「BOOT_10 前直接调用」改为 `startupWork.request('toolchain', …)`
   // 包裹（READY 后 3s 再跑）。锚点随之从裸调用改为这条 request，切片仍覆盖 boot 段内的
   // exec / python 两条请求。
@@ -49,13 +57,21 @@ export async function verifyStartupWork(text = main, implementation = production
   const finish = text.slice(text.indexOf('  finalizeToolchain();\n  const pyOk'), text.indexOf('\n{\n', text.indexOf('  finalizeToolchain();\n  const pyOk')));
   assert.match(boot, /startupWork\.request\('exec', ensureExecutables\)/);
   assert.match(boot, /startupWork\.request\('python', ensurePythonBridge, pythonReady\)/);
-  assert.match(finish, /if \(pyOk\) \{\s*startupWork\.request\('exec', ensureExecutables\)/);
+  assert.match(finish, /if \(pyOk \|\| gitState === 'OK'\) \{\s*startupWork\.request\('exec', ensureExecutables\)/);
   assert.match(finish, /if \(pyOk\) \{\s*startupWork\.request\('python', ensurePythonBridge, pythonReady\)/);
   const code = text.split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line)).join('\n');
   assert.equal((code.match(/\bensureExecutables\(/g) || []).length, 1);
-  // 2026-11-25：两个挂载点 —— boot 顶层（经 startupWork.request）与「工具链解包收尾后补挂」
-  // （解包延后到 READY 后，首轮 python 任务可能因 pythonReady=false 被跳过，收尾必须补一次）。
-  assert.equal((code.match(/\bensurePythonBridge\(/g) || []).length, 2);
+  const directProbe = /\bensurePythonBridge\s*\(/g;
+  let remaining = code;
+  for (const site of [
+    /async function ensurePythonBridge\(\)/,
+    /ensurePythonSitePreset\(\);\s*try \{\s*ensurePythonBridge\(\);/,
+    /if \(!pythonStatus\.ready && globalThis\.__DSHM_PYTHON_UML__\?\.workspace\?\.\(\)\) await ensurePythonBridge\(\);/,
+  ]) {
+    assert.match(remaining, site);
+    remaining = remaining.replace(site, '');
+  }
+  assert.doesNotMatch(remaining, directProbe, 'unexpected direct Python probe');
   assert.equal((code.match(/\bwriteToolchainSelfTest\(/g) || []).length, 1);
   assert.equal((code.match(/\bwriteEnvProbe\(/g) || []).length, 1);
   const ready = text.indexOf('  startupWork.markReady();');
@@ -63,10 +79,13 @@ export async function verifyStartupWork(text = main, implementation = production
   assert(ready > text.indexOf('  registerPythonHttpBridge(ctx);'));
   assert(ready > text.indexOf("  console.log('DSHM_READY '"));
   assert.match(text, /stopRequested = true;\s*startupWork\.stop\(\);/);
-  assert.match(text, /const ready = await bridge.status\(\);\s*if \(startupWork.stopped \|\| !pyBridgeSelftestActive\) return;/);
+  assert.match(text, /if \(startupWork.stopped \|\| controller.signal.aborted\) return;/);
   assert.match(text, /res\.once\('finish',/);
   assert.match(text, /includes\('remote.mux'\)\) startupWork\.activity\(\)/);
-  assert.match(text, /runtimeFacts\(\);\s*stage\('BOOT_42_NATIVE_READY'\);\s*globalThis\.__dshmUpdateTransaction/);
+  assert.match(text, /runtimeFacts\(\);\s*stage\('BOOT_42_NATIVE_READY'\);/);
+  assert.match(code, /scheduleNativeRuntimeFacts\(startupWork\);\s*startupWork\.markReady\(\);/);
+  const transaction = text.indexOf('  globalThis.__dshmUpdateTransaction =');
+  assert(transaction >= 0 && transaction < text.indexOf('const result = await profileBoot.runProfile('));
   vm.runInContext(requests.join('\n'), context);
   await flush();
   assert.deepEqual(calls, []);
@@ -82,11 +101,12 @@ export async function verifyStartupWork(text = main, implementation = production
   for (const timer of timers) timer.run();
   timers.clear();
   await flush();
-  assert.deepEqual([...calls].sort(), ['exec', 'python', 'runtime', 'toolchain', 'toolchain-extract']);
+  /* 2026-12-02 D3：READY 后多跑一条 boot-summary（诊断落盘），其余 5 条重活顺序不变。 */
+  assert.deepEqual([...calls].sort(), ['boot-summary', 'exec', 'python', 'runtime', 'toolchain', 'toolchain-extract']);
   vm.runInContext(requests.join('\n'), context);
   work.markReady();
   await flush();
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 6);
   assert.equal(timers.size, 0);
   work.request('failure', () => { throw new Error('expected'); });
   work.request('rejection', async () => { throw new Error('expected async'); });
@@ -218,58 +238,45 @@ export async function verifyStartupWork(text = main, implementation = production
   assert.equal(clockTimers.size, 0);
   clockWork.stop();
 
-  const selftestStart = text.indexOf('async function pyBridgeSelftestAsync()');
+  const selftestStart = text.indexOf('async function ensurePythonBridge()');
   const selftestBody = text.slice(selftestStart, text.indexOf('\n}\n', selftestStart) + 2);
-  for (const outcome of ['stopped', 'preempted', 'cancelled', 'stopped-rejection', 'preempted-rejection', 'failed', 'error', 'success']) {
+  for (const outcome of ['stopped', 'preempted', 'failed', 'success']) {
     const probes = [];
     let finishRun;
-    let rejectRun;
     const selftestContext = vm.createContext({
       startupWork: { stopped: false },
-      pyBridgeSelftestActive: true,
-      getPyWorkerBridge: () => ({
-        status: async () => ({ bridge: true, ready: true, initialized: true }),
-        run: () => new Promise((resolve, reject) => { finishRun = resolve; rejectRun = reject; }),
-      }),
+      AbortController, pyBridgeSelftestDone: false, pythonReady: () => true,
+      pythonProbe: null, pythonStatus: {},
+      pythonProcess: { run: () => new Promise(resolve => { finishRun = resolve; }) },
       diag: () => {},
       log: () => {},
       recordRuntimeProbe: (key, probe) => probes.push(probe),
     });
     vm.runInContext(selftestBody, selftestContext);
-    const runningSelftest = vm.runInContext('pyBridgeSelftestAsync()', selftestContext);
+    const runningSelftest = vm.runInContext('ensurePythonBridge()', selftestContext);
     await flush();
     if (outcome.startsWith('stopped')) vm.runInContext('startupWork.stopped = true', selftestContext);
-    if (outcome.startsWith('preempted')) vm.runInContext('pyBridgeSelftestActive = false', selftestContext);
-    if (outcome.endsWith('rejection') || outcome === 'error') rejectRun(new Error('worker rejected'));
-    else finishRun({ ok: outcome === 'success', stdout: outcome === 'success' ? '2' : '', cancelled: outcome === 'cancelled' });
+    if (outcome === 'preempted') selftestContext.pythonProbe.controller.abort();
+    finishRun({ ok: outcome === 'success', rc: '0', stdout: '2' });
     await runningSelftest;
     if (outcome === 'failed' || outcome === 'success' || outcome === 'error') {
       assert.equal(probes.length, 1);
-      assert.equal(probes[0].selftest, outcome === 'failed' ? 'fail' : (outcome === 'error' ? 'error' : 'ok'));
+      assert.equal(probes[0].selftest, outcome === 'success' ? 'ok' : 'unavailable');
     } else assert.equal(probes.length, 0);
   }
 
-  const pyRun = text.slice(text.indexOf('async function pyBridgeRun('), text.indexOf('\nfunction ', text.indexOf('async function pyBridgeRun(')));
+  const pyRun = text.slice(text.indexOf('async function pyBridgeRequest('), text.indexOf('function pyBridgeSendJson('));
   let userRuns = 0;
   const pyContext = vm.createContext({
-    pythonReady: () => true,
-    pyBridgeInlineEnabled: () => false,
-    pyBridgeArtifacts: () => ({}),
-    getPyWorkerBridge: () => ({ run: async () => { userRuns++; return { ok: true, stdout: '2' }; } }),
-    pyBridgePrelude: () => '',
-    processVmHwmKb: () => 0,
-    diag: () => {},
-    process,
+    pythonProcess: { run: async () => { userRuns++; return { ok: true }; } },
+    AbortController, URL, pyBridgeTimeoutSec: () => 1, pyBridgeSendJson() {}, pythonStatus: {},
     startupWork: implementation.create(),
-    pyBridgeSelftestActive: true,
-    pyWorkerBridge: { cancel: () => { calls.push('preempt-selftest'); } },
+    pythonProbe: { controller: { abort: () => calls.push('preempt-selftest') }, promise: Promise.resolve() },
   });
   vm.runInContext(pyRun, pyContext);
-  const result = await vm.runInContext('pyBridgeRun("print(1+1)", 1)', pyContext);
+  await vm.runInContext('pyBridgeRequest({once(){},off(){}}, new URL("http://localhost"), ["-V"])', pyContext);
   assert.equal(userRuns, 1);
-  assert.equal(result.ok, true);
   assert(calls.includes('preempt-selftest'));
-  assert.equal(vm.runInContext('pyBridgeSelftestActive', pyContext), false);
   return { preReadyDiagnostics: 0, readyDelayMs: 3000, uniqueDiagnostics: 4, lateStdlibSelftests: latePython, userRuns };
 }
 
@@ -291,7 +298,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await assert.rejects(() => verifyStartupWork(main, sandbox.module.exports), `scheduler mutant ${mutants.indexOf(mutant) + 1}`);
     }
     for (const mutant of [
-      main.replace('    if (startupWork.stopped || !pyBridgeSelftestActive || r.cancelled) return;', ''),
+      main.replace('  if (startupWork.stopped || controller.signal.aborted) return;', ''),
       main.replace("startupWork.request('python', ensurePythonBridge, pythonReady);", 'ensurePythonBridge();'),
       main.replace('    startupWork.stop();', ''),
     ]) await assert.rejects(() => verifyStartupWork(mutant));

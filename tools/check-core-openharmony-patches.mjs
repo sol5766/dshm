@@ -220,7 +220,7 @@ const DSH_MARKET_LIB = 'dsh/lib';
 const DSH_MARKET_MARKER = 'DSHM_MARKET_BRIDGE_BOOT';
 /** 注入必须落在这一行之后（上游 boot 回调里 provide profileContext 的那句）。 */
 const DSH_MARKET_ANCHOR = '\t\t\thostCtx.provide("profileContext", profileContext);';
-const DSH_MARKET_PATCHED = 'mkt.provideMarketBridge(hostCtx, profileContext);';
+const DSH_MARKET_PATCHED = 'await mkt.provideMarketBridgeAtBoot(hostCtx, profileContext);';
 
 /*
  * ⑬ profile 包通道（2026-10-06，+dshm.10）：`dsh-plugin-manager` 的 `runProfilePnpm()`
@@ -480,13 +480,15 @@ function presetWorkflowStructural(text) {
 }
 
 /**
- * `ptc.patch.yml` 的反向判据（`patchPtcPresetWorkflowEnabled()`，2026-10-16 用户拍板第 2 件）：
- * 这两行**必须已摘掉 `disabled: true`、并且带上启用标记**。
+ * `ptc.patch.yml` 的结构判据（`patchPtcPresetWorkflowDisabled()`，2026-11-27 取代旧的"恢复启用"）：
+ * 这两行**必须保持 `disabled: true`、并且带上禁用标记**。
  *
- * 与 `presetWorkflowStructural()` 正好相反 —— 那一份管 standard/cordis（必须禁用），
- * 这一份只管 ptc（必须启用）。两组判据互不代管，谁把方向搞反都会当场红。
+ * 回退理由（真机读数）：`workflow-ptc` 的 config 是 `provider: spawn` —— 端侧 spawn 被拒
+ * （EACCES），即使 `ptcRuntime` 就绪也必然失败；`tool-workflow` 依赖的 `workflowEngine`
+ * 不在 preset 作用域内。继续启用只会把「PTC 模式」页整个预设染成"加载失败"。
+ * `run_code` 由 `tool-executor-ptc` 提供，与这两行无关 ⇒ 禁用它们不损失 PTC 能力。
  */
-function ptcWorkflowEnabledStructural(text) {
+function ptcWorkflowDisabledStructural(text) {
   const fails = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i += 1) {
@@ -497,7 +499,7 @@ function ptcWorkflowEnabledStructural(text) {
       continue;
     }
     const nameIndent = lines[i + 1].match(/^\s*/)[0].length;
-    let disabled = false;
+    let disabled = 0;
     let marker = false;
     for (let k = i + 2; k < lines.length; k += 1) {
       const l = lines[k];
@@ -505,14 +507,22 @@ function ptcWorkflowEnabledStructural(text) {
       const ind = l.match(/^\s*/)[0].length;
       if (ind < nameIndent) break;                        // 离开该条目
       if (ind === nameIndent && /^\s*- /.test(l)) break;  // 同级的另一行
-      if (l.includes('DSHM_PTC_WORKFLOW_ENABLED')) { marker = true; }
-      if (ind === nameIndent && /^\s+disabled:\s*true/.test(l)) { disabled = true; }
+      if (l.includes('DSHM_PTC_WORKFLOW_DISABLED')) { marker = true; }
+      if (ind === nameIndent && /^\s+disabled:\s*true/.test(l)) { disabled += 1; }
     }
-    if (disabled) {
-      fails.push(`第 ${i + 1} 行的 ${m[2]} 仍带 disabled: true（PTC 模式的 run_code 会被整条摘掉）`);
+    if (disabled === 0) {
+      fails.push(`第 ${i + 1} 行的 ${m[2]} 未带 disabled: true（端侧 spawn 被拒 / workflowEngine 不在 preset 作用域，启用只会把预设染成加载失败）`);
+    }
+    /*
+     * 【2026-11-30 真机回归】0.2.3-alpha.3 上游自己就有 `disabled: true`，旧补丁又插了一行
+     * ⇒ 同一 mapping 重复键，YAML 报「Map keys must be unique」把整个预设跳过（启动失败）。
+     * 结构判据必须拦住这种"看起来禁用、实际整包解析失败"的产物。
+     */
+    if (disabled > 1) {
+      fails.push(`第 ${i + 1} 行的 ${m[2]} 出现 ${disabled} 条 disabled: true（YAML 重复键会整包解析失败）`);
     }
     if (!marker) {
-      fails.push(`第 ${i + 1} 行的 ${m[2]} 缺少启用标记 DSHM_PTC_WORKFLOW_ENABLED（补丁没跑到？）`);
+      fails.push(`第 ${i + 1} 行的 ${m[2]} 缺少禁用标记 DSHM_PTC_WORKFLOW_DISABLED（补丁没跑到？）`);
     }
   }
   return fails;
@@ -1011,8 +1021,14 @@ const INJECTED_PATCHES = [
         ["- id: dshm-workspace-claim\n      name: '@deepseek-ai/dshm-workspace-claim'", '⑧ 默认工作区登记的自带插件 insert 行'],
         ["- id: optional-persistent-terminals\n  config:", '整组覆盖持久终端 group，避免 PowerShell 占位开关'],
         ["- id: optional-terminal-registry\n      name: '@deepseek-ai/dsh-terminal'\n    - id: optional-terminal-panel\n      name: '@deepseek-ai/dsh-terminal-panel'\n      config:\n        preferredShells: []\n    - id: optional-tool-terminal\n      name: '@deepseek-ai/dsh-tool-terminal'", 'rc.2 profile 三行必须与 bundle 新布局一致，不可复活旧 shell backend'],
-        ["- id: terminal-controller\n  config:\n    shellCandidates: ['sh', 'zsh', 'bash']", '原生 sh/zsh/bash 候选保留，默认 shell 由 subprocess 原生或 guest 执行环境决定'],
-        ["- id: terminal-bash\n  config:\n    shellPath: /usr/bin/zsh\n    shellArgs: ['-i']", '独立 SDK bash 链仍保留，不因 panel 迁移盲删'],
+        /*
+         * 【2026-12-01 诊断报告 T-1/T-3】UML-only 之后判据全在 guest：
+         * guest 只有 /bin/sh 与 /bin/bash（无 zsh），且 handle.js 的 translateProgram
+         * 只认 /bin/ 前缀、index.js 的 guestShellPath 只有 sh/ash/bash。
+         * 原值 /usr/bin/zsh 与 ['sh','zsh','bash'] 是死配置（终端永远打不开）。
+         */
+        ["- id: terminal-controller\n  config:\n    shellCandidates: ['bash', 'sh']", 'shell 候选只留 guest 真实存在的 bash/sh，bash 优先（GNU bash 能力 > busybox ash）'],
+        ["- id: terminal-bash\n  config:\n    shellPath: /bin/bash\n    shellArgs: ['-i']", '终端 shellPath 必须是 guest 可达的 /bin/bash（2026-12-01 诊断 T-1）'],
       ],
       reverse: [
         ['\n    - id: optional-terminal-bash', 'rc.2 持久终端不得覆盖回旧 bash backend'],
@@ -1063,9 +1079,9 @@ const INJECTED_PATCHES = [
       markers: [
         ['ctx.tools.register(defineTool({', 1],
         ["name: 'python'", 1],
-        ['/dshm-python/run-get?', 2],   // 头注 1 + 代码路径 1
-        ['/dshm-python/exec?', 2],      // 同上
-        ['host-ready.json', 5],         // token/端口口径与随包 python3 垫片同源
+        ['path = `/dshm-python/run-get?token=${encodeURIComponent(token)}`', 1],
+        ['path = `/dshm-python/exec?token=${encodeURIComponent(token)}`', 1],
+        ["readFile(join(home, 'host-ready.json'), 'utf8')", 1],
       ],
       forward: [
         ["from '@deepseek-ai/dsh-tools'", '工具注册走官方 defineTool（与 publish/remove 同法）'],
@@ -1135,14 +1151,14 @@ const INJECTED_PATCHES = [
       {
         rel: `${PRESET_DIR}/standard.patch.yml`,
         markers: [['DSHM_WORKFLOW_DISABLED', 2]],
-        forward: [['# DSHM_WORKFLOW_DISABLED: jitless 无 WASM ⇒ PTC/工具必崩（见 tools/pack-core.mjs）', '注入的注释行（workflow-ptc + tool-workflow 各一条）']],
+        forward: [['# DSHM_WORKFLOW_DISABLED: 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用（见 tools/pack-core.mjs）', '注入的注释行（workflow-ptc + tool-workflow 各一条）']],
         reverse: [],
         structural: presetWorkflowStructural,
       },
       {
         rel: `${PRESET_DIR}/cordis.patch.yml`,
         markers: [['DSHM_WORKFLOW_DISABLED', 2]],
-        forward: [['# DSHM_WORKFLOW_DISABLED: jitless 无 WASM ⇒ PTC/工具必崩（见 tools/pack-core.mjs）', '同上']],
+        forward: [['# DSHM_WORKFLOW_DISABLED: 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用（见 tools/pack-core.mjs）', '同上']],
         reverse: [],
         structural: presetWorkflowStructural,
       },
@@ -1156,22 +1172,22 @@ const INJECTED_PATCHES = [
     ],
   },
 
-  /* ── ⑧b ptc 预设里**恢复启用** workflow-ptc / tool-workflow（移出 disabled + 标记，只这一份） ── */
+  /* ── ⑧b ptc 预设里**保持禁用** workflow-ptc / tool-workflow（2026-11-27 取代旧的"恢复启用"） ── */
   {
-    key: 'PTC 预设恢复启用',
-    fn: 'patchPtcPresetWorkflowEnabled()',
-    note: '2026-10-16 用户拍板「1 2 3 都做」第 2 件。上游 alpha.4 把这两行在 ptc 预设里写成 `disabled: true`'
-      + '（bundle 级 cordis.patch.yml 那份是**根 plane**，预设之下不生效 —— 真机 `agentPresets/read(\'ptc\')` 的'
-      + '合成结果里这两行就是 disabled）⇒ "PTC 模式"没有 `run_code`。端侧已有同进程 PTC 运行时'
-      + '（`dshm-ptc-runtime-inproc`，`language === \'typescript\'` 正是 dsh-workflow-ptc 的硬要求），'
-      + '所以只对**这一份预设**摘掉 disabled；standard/cordis 仍由 ⑧ 停用。',
+    key: 'PTC 预设保持禁用',
+    fn: 'patchPtcPresetWorkflowDisabled()',
+    note: '2026-11-27 回退 2026-10-16 的"恢复启用"。真机读数：`workflow-ptc` 的 config 是'
+      + ' `provider: spawn` —— 端侧 spawn 被拒（EACCES），即使 `ptcRuntime` 就绪也必然失败；'
+      + ' `tool-workflow` 依赖的 `workflowEngine` 不在 preset 作用域内。继续启用只会把「PTC 模式」页'
+      + ' 整个预设染成"加载失败"。`run_code` 由 `tool-executor-ptc` 提供，与这两行无关。'
+      + ' 旧的 patchPtcPresetWorkflowEnabled() 已不再被 pack-core 调用。',
     sites: [{
       rel: `${PRESET_DIR}/ptc.patch.yml`,
-      markers: [['DSHM_PTC_WORKFLOW_ENABLED', 2], ['DSHM_WORKFLOW_DISABLED', 0]],
-      forward: [['# DSHM_PTC_WORKFLOW_ENABLED: 端侧有同进程 PTC 运行时（dshm-ptc-runtime-inproc）⇒ 这条恢复启用',
-        '注入的注释行（workflow-ptc + tool-workflow 各一条，缩进与原 disabled 行一致）']],
+      markers: [['DSHM_PTC_WORKFLOW_DISABLED', 2], ['DSHM_PTC_WORKFLOW_ENABLED', 0]],
+      forward: [['# DSHM_PTC_WORKFLOW_DISABLED: 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用',
+        '注入的注释行（workflow-ptc + tool-workflow 各一条，缩进与 disabled 行一致）']],
       reverse: [],
-      structural: ptcWorkflowEnabledStructural,
+      structural: ptcWorkflowDisabledStructural,
     }],
   },
 
@@ -1220,11 +1236,11 @@ const INJECTED_PATCHES = [
       + '反向 4 条（逐字，含 tab 缩进）：stat 那条旧 v8 注、readFileAbortable 的三参函数头、两个三参调用点'
       + ' —— 少翻一处，真机就还会看到裸 EPERM（本组就是 docs/108→109 那次缺口的守卫）。'
       + '**不许**泛化成「树里不得出现 EPERM」：同一文件里 EPERM 到处都有（link 回退、chmod 分支）。',
-    sites: ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [{
+    sites: ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [{
       rel: FS_LOCAL_LIB,
       markers: [[FS_LOCAL_PERM_MARK, 0]],
       forward: [
-        [RECIPE.coreVersion.split('+')[0] === '0.2.3-alpha.2'
+        [['0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0])
           ? 'import { FileSystem, FsError, fsErrorFromErrno } from "@deepseek-ai/dsh-fs";'
           : 'import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from "@deepseek-ai/dsh-fs";',
           '原生 errno 归一化来自共享 fs 服务（0.2.3-alpha.2 起上游裁掉未用的 FsTargetKey/FsVersion 导入，pack-core 同款双形态）'],
@@ -1528,9 +1544,9 @@ const INJECTED_PATCHES = [
       ],
       forward: [
         ['- id: optional-terminal-registry', '该 group 的第一条子项（保留）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ["- id: optional-terminal-panel\n          name: '@deepseek-ai/dsh-terminal-panel'\n          config:\n            preferredShells: !!js \"process.platform === 'win32' ? ['pwsh', 'powershell'] : []\"",
-            'terminal-panel 行逐字保留，PowerShell 偏好仅限 Windows（0.2.3-alpha.2 实测与 rc.5 布局逐字一致，pack-core wantsPanel 同款白名单）'],
+             'terminal-panel 行逐字保留，PowerShell 偏好仅限 Windows（0.2.3-alpha.2/3 实测与 rc.5 布局逐字一致，pack-core wantsPanel 同款白名单）'],
         ] : [
           ["- id: optional-terminal-bash\n          name: '@deepseek-ai/dsh-terminal-bash'\n          disabled: !!js process.platform === 'win32'",
             '真正的 bash 行逐字未动（仍按平台二选一）'],
@@ -1548,7 +1564,7 @@ const INJECTED_PATCHES = [
       reverse: [
         ["          name: '@deepseek-ai/dsh-terminal-bash'\n          disabled: !!js process.platform !== 'win32'\n          config:\n            shellDialect: pwsh",
           '被摘掉的 pwsh 占位行的 name/disabled/config/shellDialect 四行逐字（`- id:` 行由上面那条 ×0 标记管）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ['        - id: optional-terminal-bash\n', '新布局不得复活旧 shell 后端行'],
         ] : []),
       ],
@@ -1688,6 +1704,43 @@ const INJECTED_PATCHES = [
         reverse: [
           ['\t\t\t"accept": "text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8"\n\t\t};',
             '上游只含 user-agent/accept 的 headers 原文已消失'],
+        ],
+      },
+    ],
+  },
+  {
+    key: '终端字体',
+    fn: 'patchTerminalFont()',
+    note: '手机 UML 终端中文文件名显示为 `?`（ArkWeb 的 `monospace` 缺中文字形，用户 2026-12-07 实拍）'
+      + ' ⇒ 把 xterm 默认 fontFamily 换成含中文字形的兜底链。'
+      + ' 反向判据 = 裸 fontFamily:`monospace` 原文必须消失。',
+    sites: [
+      {
+        rel: 'node_modules/@deepseek-ai/dsh-client-ui-sidebar-terminal/lib/client.terminal.js',
+        markers: [['DSHM_TERMINAL_FONT', 1]],
+        forward: [
+          ['fontFamily:`"HarmonyOS Sans SC", "Noto Sans CJK SC", monospace`', '字体族已换成含中文字形的兜底链'],
+        ],
+        reverse: [
+          ['fontFamily:`monospace`', '裸 monospace 原文已消失'],
+        ],
+      },
+    ],
+  },
+  {
+    key: '设置页',
+    fn: 'patchSettingsNoDocumentAction()',
+    note: '鸿蒙没有可用的外部打开通道 ⇒ 设置顶部「打开配置文件」按钮不再渲染（用户 2026-12-07 要求）。'
+      + ' 反向判据 = 原「ready 才渲染」短路语句必须消失。',
+    sites: [
+      {
+        rel: 'node_modules/@deepseek-ai/dsh-client-ui-settings-general/lib/client.js',
+        markers: [['DSHM_SETTINGS_NO_DOC', 1]],
+        forward: [
+          ['return null; /* DSHM_SETTINGS_NO_DOC */', 'SettingsDocumentAction 已短路为 null'],
+        ],
+        reverse: [
+          ['if(state.status!==`ready`)return null;', '原「ready 才渲染」分支已消失'],
         ],
       },
     ],
@@ -2258,7 +2311,7 @@ function runGuard() {
     process.exit(3);
   }
   const { notes, fails } = audit(CORE);
-  console.log('════════ 核心树端侧补丁门禁（30 处注入 + 1 处撤除守卫：资源地址装甲 · PDF Map · 终端 openharmony · 语音原生采集 · 录音约束 · HMS provider · profile/自带插件 · session link · 凭据 660 · preset workflow · app-boot 只读 stack · 市场宿主桥 · profile 包通道 · 安装地址归一化 · 项目根探测容忍 · fs-local link · fs-local 权限文案 · attachment link · attachment 失败 cause · Origin 列表 · sharp 调度器 · system 平台包 · 端侧 preset · 平台别名 · 树内清单 · 宿主稳健性[node-pty socket 守卫 / client-hmr 轮询关闭] · 终端键盘 resize 守卫[xterm 键盘期不 fit/resize] · web 深嵌套兜底[tool-web 不再整页丢弃] · web 请求头[Accept-Language/Referer] · 撤除守卫[DSHM_DOC_LOAD_DEDUP 不得复活]） ════════');
+  console.log('════════ 核心树端侧补丁门禁（32 处注入 + 1 处撤除守卫：资源地址装甲 · PDF Map · 终端 openharmony · 语音原生采集 · 录音约束 · HMS provider · profile/自带插件 · session link · 凭据 660 · preset workflow · app-boot 只读 stack · 市场宿主桥 · profile 包通道 · 安装地址归一化 · 项目根探测容忍 · fs-local link · fs-local 权限文案 · attachment link · attachment 失败 cause · Origin 列表 · sharp 调度器 · system 平台包 · 端侧 preset · 平台别名 · 树内清单 · 宿主稳健性[node-pty socket 守卫 / client-hmr 轮询关闭] · 终端键盘 resize 守卫[xterm 键盘期不 fit/resize] · web 深嵌套兜底[tool-web 不再整页丢弃] · web 请求头[Accept-Language/Referer] · 撤除守卫[DSHM_DOC_LOAD_DEDUP 不得复活]） ════════');
   console.log(`核心树：${CORE}`);
   for (const n of notes) console.log(n);
   if (fails.length > 0) {
@@ -2267,7 +2320,7 @@ function runGuard() {
     console.log(`\nRESULT: ${notes.length} passed, ${fails.length} failed`);
     process.exit(1);
   }
-  console.log(`\nRESULT: ${notes.length} passed, 0 failed —— 30 处端侧注入补丁都在树里，且上游原文/未注入形态均已消失`
+  console.log(`\nRESULT: ${notes.length} passed, 0 failed —— 32 处端侧注入补丁都在树里，且上游原文/未注入形态均已消失`
     + '；另有 1 处**撤除守卫**（`DSHM_DOC_LOAD_DEDUP` 已于 coreVersion +dshm.6 撤除 ⇒ 标记必须 0 处、上游原文形态必须已恢复）。'
     + '（树内清单 dshm-core.json 是生成物，只按形状判：存在 + 字段/类型 + 配方一致 + 内部一致）。');
 }
@@ -2477,14 +2530,25 @@ function selfTest() {
       },
       {
         /*
-         * M7b：⑧b「PTC 预设恢复启用」的反向判据必须自己也有牙 —— 只把 `disabled: true`
-         * 塞回标记注释后面（标记与正向片段一个都没动）⇒ 结构判据要单独红。
+         * M7b：⑧b「PTC 预设保持禁用」的结构判据必须自己也有牙 —— 只把标记后面的
+         * `disabled: true` 行摘掉（标记与正向片段一个都没动）⇒ 结构判据要单独红。
          */
-        name: 'M7b ptc 预设里的启用标记被"重新禁用"（标记与片段全在）→ 结构反向单独红',
+        name: 'M7b ptc 预设里的 workflow 行被"重新启用"（标记与片段全在）→ 结构反向单独红',
         run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
-          (t) => t.replace(/(# DSHM_PTC_WORKFLOW_ENABLED:[^\n]*\n)/g, '$1                disabled: true\n')),
-        expect: /仍带 disabled: true/,
-        only: /仍带 disabled: true/,
+          (t) => t.replace(/^[ \t]*disabled: true\r?\n/gm, '')),
+        expect: /未带 disabled: true/,
+        only: /未带 disabled: true/,
+      },
+      {
+        /*
+         * M7c：0.2.3-alpha.3 真机回归 —— 上游已有 disabled 时再插一行 ⇒ YAML 重复键，
+         * 整个 web-app 预设被跳过。结构判据必须对这种"禁用看着还在"的产物单独红。
+         */
+        name: 'M7c ptc 预设条目出现重复 disabled 键 → 结构判据单独红',
+        run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
+          (t) => t.replace(/(\n(\s*)disabled: true)/, '\n$2disabled: true$1')),
+        expect: /出现 2 条 disabled: true/,
+        only: /出现 2 条 disabled: true/,
       },
       {
         name: 'M8 app-boot 多出一处裸赋值（3 处标记一个没少）→ 结构反向单独红',
@@ -2870,8 +2934,16 @@ function selfTest() {
       },
       {
         name: '自检·client-hmr 的 /plugins/events SSE effect 被误删 ⇒ 红（关轮询不该碰端侧在用的通道）',
-        run: () => mutateTree(CLIENT_HMR_LIB,
-          (t) => t.replace('\t}, "client-hmr: /plugins/events channel");', '\t}, "client-hmr: ???");')),
+        run: () => mutateTree(CLIENT_HMR_LIB, (t) => {
+          /*
+           * 0.2.3-alpha.3 把这条 effect 的标签重写成 `plugin event followers`；
+           * 自检变异必须按树内实际标签下手，否则替换落空 ⇒ 用例变成恒真的摆设。
+           */
+          const legacy = '\t}, "client-hmr: /plugins/events channel");';
+          const current = '\t}, "client-hmr: plugin event followers");';
+          if (t.includes(current)) return t.replace(current, '\t}, "client-hmr: ???");');
+          return t.replace(legacy, '\t}, "client-hmr: ???");');
+        }),
         expect: /条 effect 不见了/,
         only: /条 effect 不见了/,
       },

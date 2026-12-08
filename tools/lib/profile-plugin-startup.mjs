@@ -76,9 +76,16 @@ function hash(source) {
   return createHash('sha256').update(source).digest('hex');
 }
 
-const otelOriginal = '80f8b49c28623edeb57e3248c419b2f93142ee3ec8ff965589d511ef879f08a3';
+/*
+ * 指纹对（2026-11-30 随 0.2.3-alpha.3 复核）：
+ * - a2/a3 的 entry（Service 区）逐字一致 ⇒ otelEntry 跨版本不变；
+ * - a3 在 SessionLogReporter 上新增 reportSessionLogBatch()（批量上报、幂等键、不确认送达），
+ *   落在 implementation 区 ⇒ 只进 dshm-reporters.js（懒加载件），懒加载语义不受影响。
+ * 复核方式：deferOtelHttpClient + useOtelLogTransformers + 区切分逐字节复刻 a2 三指纹吻合后重算 a3。
+ */
+const otelOriginal = 'db89b7bbfbb58b19ea7135ae640c5c8ef28b0a6264102a5e3a6f98d79967c2d4';
 const otelEntry = '2fec92881f20ebc3d76effc47a3f9dc052319e46fb3d9eb947af324426997637';
-const otelReporters = 'adbe3fda48966b43777ca7a045bdd716bd282929b9682ce416aa871e6b6b9565';
+const otelReporters = 'f5ed5d7f2d2ca89dd9fdf93ea65d0001fc37f668f99f36a9394357f2ef1a96c3';
 const transportName = 'dshm-reporters.js';
 
 export function postStartupReportersSource(source, transport) {

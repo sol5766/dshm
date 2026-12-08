@@ -1,6 +1,10 @@
 /*
  * jitless 下的 fetch 垫片（D6 E52）
  *
+ * 【2026-11-30 口径变更】JIT 权限已获 AGC 批准（PC / 平板）。JIT 形态下 WASM 可用，
+ * `installFetchShim()` 里 `typeof WebAssembly !== 'undefined'` 早退 ⇒ **不覆盖原生 fetch**。
+ * 本文件保留为手机端与无 ACL 的 debug/beta 回退路径，别当死代码删。
+ *
  * 【为什么必须自己垫】`--jitless` 隐含 `--no-expose-wasm` ⇒ `WebAssembly === undefined`。
  * Node 自带的 undici 用 **WASM 版 llhttp** 解析响应，所以它一初始化就抛
  * `WebAssembly is not defined`（触发点是 `node:http` 的惰性 getter → `lazyUndici`，见 E38）。

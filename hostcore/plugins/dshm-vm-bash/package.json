@@ -19,6 +19,8 @@
     "lib/vm-worker.cjs",
     "lib/handle.js",
     "lib/terminal.js",
+    "lib/uml-poc.js",
+    "lib/uml-worker.cjs",
     "NOTICE.md",
     "licenses/GPL-2.0.txt",
     "licenses/HiSH-MIT.txt"

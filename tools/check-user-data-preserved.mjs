@@ -87,6 +87,13 @@ const ALLOW = [
     argOk: /rmSync\(\s*(rowsPath|full|markerPath)/,
   },
   {
+    file: 'hostruntime/src/main/resources/resfile/resources/app/dshm-user-rows.js',
+    what: '与 hostcore/app/dshm-user-rows.js 同一份代码的构建副本',
+    why: 'place-host-app.mjs 逐字拷贝宿主文件；删除目标同宿主版：'
+      + 'rowsPath / 隔离副本 / markerPath（BOOT_FAIL_MARKER），均非 home/ 用户数据。',
+    argOk: /rmSync\(\s*(rowsPath|full|markerPath)/,
+  },
+  {
     file: 'hostcore/plugins/dshm-boot-rescue/lib/index.js',
     what: '原子重写的临时文件',
     why: '`mutateTextFile()` 先写 `<file>.tmp-<uuid>`，复核未被外部修改后 rename 到目标；'
@@ -94,6 +101,15 @@ const ALLOW = [
       + '用户行文件 / profile patch 本体只做 read / write / copyFile / rename，从不 unlink；'
       + '备份是 `.dshm-boot-rescue.bak`，同样只复制不删除。',
     argOk: /unlink\(\s*temporary\s*\)/,
+  },
+  {
+    file: 'hostcore/plugins/dshm-vm-bash/test/uml-exec.test.cjs',
+    what: 'r70 测试自建的临时目录（os.tmpdir() 下 mkdtempSync）',
+    why: '`t.after(() => fs.rmSync(base, …))` 清理的是本测试第 402 行自己 `mkdtempSync` '
+      + '出来的 `os.tmpdir()/uml-root-*` 目录（授权根 FD 的开取用例），跑完即删，'
+      + '与 `home/`、`DSH_HOME`、真实 workspace 毫无关系；上下文里的 `workspace` '
+      + '只是临时目录里的子目录名。测试不清理反而会泄漏 tmp。',
+    argOk: /rmSync\(\s*base\s*,\s*\{\s*recursive/,
   },
 ];
 

@@ -88,7 +88,7 @@ function makeSupervisor(t, options = {}) {
 }
 
 test('parseAnnounce reads the upstream `dsh web:` line, with and without a LAN suffix', () => {
-  const plain = parseAnnounce('dsh web: http://127.0.0.1:3111/?token=<示例 token>');
+  const plain = parseAnnounce('dsh web: http://127.0.0.1:3111/?token=%3C%E7%A4%BA%E4%BE%8B%20token%3E');
   assert.equal(plain.host, '127.0.0.1');
   assert.equal(plain.port, 3111);
   assert.equal(plain.token, '<示例 token>');

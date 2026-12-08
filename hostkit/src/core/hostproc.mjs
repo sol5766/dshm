@@ -184,7 +184,8 @@ export class HostSupervisor extends EventEmitter {
       const announcement = parseAnnounce(line);
       if (announcement !== undefined) {
         this.announcement = announcement;
-        this.logger?.info?.(`host supervision: upstream announced ${announcement.url}`);
+        this.emit('announcement', announcement);
+        this.logger?.info?.('host supervision: upstream announced (startup credentials redacted)');
       } else if (line.trim() !== '') {
         this.logger?.debug?.(`[dsh] ${line}`);
       }

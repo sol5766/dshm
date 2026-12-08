@@ -7,7 +7,7 @@
  * 缺失 ⇒ dsh loader import 抛错 ⇒ Host fatal ⇒ 无 HTTP/python 桥，files/dsh/home
  * 700 hdc 不可写 ⇒ 无外部恢复通道。本断言锁住两层防线：
  *   1. 预检：坏行不拼（且 diag 留取证）；
- *   2. 自愈：启动失败标记 ⇒ 下次启动把用户行文件隔离改名（保数据不删）。
+ *   2. 自愈：启动失败标记 ⇒ 保留用户配置，由逐项预检跳过坏引用。
  * 端侧 Node 与本机 node:fs 同构，此处通过即端侧问题面缩小到文件系统差异。
  * 输出刻意用 ASCII（PS 5.1 控制台 GBK 兼容）。
  * 用法：node tools/check-user-rows-preflight.cjs
@@ -146,6 +146,22 @@ function makePkg(profileDir, name, pkgJson, files) {
     check('log 提示跳过数量', logs.some((l) => l.includes('1 行')), JSON.stringify(logs));
   }
 
+  {
+    const { profileDir } = makeProfileDir();
+    makePkg(profileDir, '@example/good', { main: 'index.js' }, ['index.js']);
+    const rowsPath = path.join(profileDir, '.dshm-plugin-rows.yml');
+    const patchPath = path.join(profileDir, 'cordis.patch.yml');
+    const intent = '- id: @example/good\n  disabled: false\n- id: missing-addon\n  disabled: false\n';
+    fs.writeFileSync(rowsPath, intent);
+    for (let boot = 1; boot <= 2; boot++) {
+      fs.writeFileSync(patchPath, '# seed\n');
+      mod.composeUserRows(profileDir, { log() {}, diag() {} });
+      check(`第 ${boot} 次启动完整保留启停原件`, fs.readFileSync(rowsPath, 'utf8') === intent);
+      const patch = fs.readFileSync(patchPath, 'utf8');
+      check(`第 ${boot} 次启动只加载可用插件且保留显式启用`, patch.includes("- id: '@example/good'\n  disabled: false") && !patch.includes('missing-addon'), patch);
+    }
+  }
+
   // ── 6. composeUserRows：全坏 → patch 不写入（保持纯种子） ──
   {
     const { profileDir } = makeProfileDir();
@@ -159,6 +175,19 @@ function makePkg(profileDir, name, pkgJson, files) {
   }
 
   // ── 7. composeUserRows：无 rows 文件 → 原样返回（不炸） ──
+  {
+    const { profileDir } = makeProfileDir();
+    const patchPath = path.join(profileDir, 'cordis.patch.yml');
+    const seed = '# seed\n';
+    const rows = '- id: known\n  name: known\n  name: duplicate\n';
+    makePkg(profileDir, 'known', { main: 'index.js' }, ['index.js']);
+    const rowsPath = path.join(profileDir, '.dshm-plugin-rows.yml');
+    fs.writeFileSync(patchPath, seed);
+    fs.writeFileSync(rowsPath, rows);
+    let checked = false;
+    mod.composeUserRows(profileDir, { validatePatch(text) { checked = text.includes('name: duplicate'); return false; } });
+    check('无效合成配置未覆盖种子及用户原件', checked && fs.readFileSync(patchPath, 'utf8') === seed && fs.readFileSync(rowsPath, 'utf8') === rows);
+  }
   {
     const { profileDir } = makeProfileDir();
     fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), '# seed\n');
@@ -193,25 +222,24 @@ function makePkg(profileDir, name, pkgJson, files) {
     }
     check('homeDir 空串不抛错', !threw);
 
-    // 写标记 → 隔离 → rows 改名保留 + 标记删除 + diag 取证
+    // 写标记 → 保留 rows 原件与内容 + 清标记 + diag 取证
     mod.writeBootFailMarker(home, 'BOOT_40_PROFILE_BOOT', 'loader import failed');
     const markerPath = path.join(home, '.dshm-boot-failed');
     check('标记已写入', fs.existsSync(markerPath));
     const diags2 = [];
     mod.quarantineAfterBootFailure(profileDir, home, { log: () => {}, diag: (m) => diags2.push(m) });
-    check('隔离后原 rows 文件不存在', !fs.existsSync(rowsPath));
+    check('自愈后原 rows 文件仍在', fs.existsSync(rowsPath));
+    check('rows 内容逐字保留', fs.readFileSync(rowsPath, 'utf8') === '- id: pkg-a\n');
     const leftovers = fs.readdirSync(profileDir).filter((n) => n.startsWith('.dshm-plugin-rows.yml.quarantine-'));
-    check('rows 改名为 .quarantine-*（保数据不删）', leftovers.length === 1,
-      JSON.stringify(fs.readdirSync(profileDir)));
+    check('不生成 rows 隔离副本', leftovers.length === 0, JSON.stringify(leftovers));
     check('标记已删除（自愈只触发一次）', !fs.existsSync(markerPath));
-    check('diag 说明失败原因与隔离动作', diags2.length === 1
-      && diags2[0].includes('BOOT_40_PROFILE_BOOT') && diags2[0].includes('启动自愈'),
-      JSON.stringify(diags2));
+    check('diag 说明失败原因与配置保留', diags2.length === 1
+      && diags2[0].includes('BOOT_40_PROFILE_BOOT') && diags2[0].includes('启动自愈')
+      && diags2[0].includes('均保留'), JSON.stringify(diags2));
 
-    // 二次调用（标记已清）→ no-op，quarantine 不叠加
+    // 二次调用（标记已清）→ no-op，内容保持不变
     mod.quarantineAfterBootFailure(profileDir, home, { log: () => {}, diag: () => {} });
-    const leftovers2 = fs.readdirSync(profileDir).filter((n) => n.startsWith('.dshm-plugin-rows.yml.quarantine-'));
-    check('自愈幂等（不叠加隔离副本）', leftovers2.length === 1, JSON.stringify(leftovers2));
+    check('自愈幂等（rows 内容不变）', fs.readFileSync(rowsPath, 'utf8') === '- id: pkg-a\n');
   }
 
   // ── 9. sanitizeDependencies：profile package.json 的坏依赖行移除 ──
@@ -260,27 +288,33 @@ function makePkg(profileDir, name, pkgJson, files) {
     check('sanitize 无 package.json 不抛错', !threw);
   }
 
-  // ── 10. quarantine 扩展：package.json 备份 + dependencies 清空 ──
+  // ── 10. quarantine：任何启动失败都必须保留 package.json 与全部用户依赖 ──
   {
     const { home, profileDir } = makeProfileDir();
     const pkgPath = path.join(profileDir, 'package.json');
-    fs.writeFileSync(pkgPath, JSON.stringify({
+    const pkgText = JSON.stringify({
       name: 'ondevice',
       dependencies: { stale: '^1.0.0' },
+      peerDependencies: { peer: '^2.0.0' },
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
-    }, null, 2));
+    }, null, 2) + '\n';
+    fs.writeFileSync(pkgPath, pkgText);
     fs.writeFileSync(path.join(profileDir, '.dshm-plugin-rows.yml'), '- id: pkg-a\n');
-    mod.writeBootFailMarker(home, 'BOOT_40_PROFILE_BOOT', 'boom');
+    fs.writeFileSync(path.join(home, 'cordis.patch.yml'), '- id: user-home-row\n');
+    const invalidOverlay = '- id: first\n  name: first\n  name: second\n';
+    const overlayPath = path.join(profileDir, 'cordis.patch.yml');
+    fs.writeFileSync(overlayPath, invalidOverlay);
+    mod.writeBootFailMarker(home, 'BOOT_45_PROFILE_START', 'YAMLParseError: Map keys must be unique at line 3, column 3');
     const diags = [];
     mod.quarantineAfterBootFailure(profileDir, home, { log: () => {}, diag: (m) => diags.push(m) });
-    const after = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-    check('quarantine 后 dependencies 清空', Object.keys(after.dependencies).length === 0, JSON.stringify(after.dependencies));
-    check('quarantine 后其他字段保留', after.dsh.profile.bundles[0] === '@deepseek-ai/dsh-base' && after.name === 'ondevice');
-    const pkgBackups = fs.readdirSync(profileDir).filter((n) => n.startsWith('package.json.quarantine-'));
-    check('package.json 已备份（保数据不删）', pkgBackups.length === 1, JSON.stringify(fs.readdirSync(profileDir)));
-    const backup = JSON.parse(fs.readFileSync(path.join(profileDir, pkgBackups[0]), 'utf8'));
-    check('备份里保留原 dependencies（可手工恢复）', backup.dependencies.stale === '^1.0.0');
-    check('diag 说明 package.json 动作', diags.some((d) => d.includes('dependencies') || d.includes('package.json')), JSON.stringify(diags));
+    check('quarantine 后 package.json 字节保持', fs.readFileSync(pkgPath, 'utf8') === pkgText);
+    check('重复键启动失败时保留原 overlay 取证', fs.readFileSync(overlayPath, 'utf8') === invalidOverlay);
+    const rowsPath = path.join(profileDir, '.dshm-plugin-rows.yml');
+    check('quarantine 后 rows 保留', fs.readFileSync(rowsPath, 'utf8') === '- id: pkg-a\n');
+    const homePatch = path.join(home, 'cordis.patch.yml');
+    check('quarantine 后 home patch 保留', fs.readFileSync(homePatch, 'utf8') === '- id: user-home-row\n');
+    check('不生成 package.json 隔离副本', !fs.readdirSync(profileDir).some((n) => n.startsWith('package.json.quarantine-')));
+    check('diag 明确说明用户配置保留', diags.some((d) => d.includes('均保留')));
   }
 
   // ── 11. sanitizeHomePatch：home 层 cordis.patch.yml 的坏行隔离 ──
@@ -320,6 +354,15 @@ function makePkg(profileDir, name, pkgJson, files) {
       fs.writeFileSync(homePatch, '- id: goodmarket\n  name: goodmarket\n- id: other\n  disabled: true\n');
       const out = mod.sanitizeHomePatch(profileDir, home, { log: () => {}, diag: () => {} });
       check('好包与纯禁用行不动 home patch', out.quarantined === false && fs.existsSync(homePatch), JSON.stringify(out));
+    }
+    {
+      const { home, profileDir } = makeProfileDir();
+      makePkg(profileDir, '@scope/changed', { main: 'entry.js' }, ['entry.js']);
+      fs.writeFileSync(path.join(home, 'cordis.patch.yml'), '# @scope/changed\n');
+      check('scoped text reference starts healthy', !mod.sanitizeHomePatch(profileDir, home).quarantined);
+      fs.unlinkSync(path.join(profileDir, 'node_modules/@scope/changed/entry.js'));
+      const out = mod.sanitizeHomePatch(profileDir, home);
+      check('changed entry detected even in a comment', out.hits?.join() === '@scope/changed');
     }
     // 无 home patch → no-op 不炸
     {
@@ -366,21 +409,22 @@ function makePkg(profileDir, name, pkgJson, files) {
     }
   }
 
-  // ── 13. quarantine 扩展：home patch 无条件隔离 + 半残目录 ──
-  // 自愈语义=回到纯种子：home 层不属于种子（种子只覆盖 profile 目录），
-  // 上次失败时它可能就是肇事层——无条件隔离，干净与否不逐行判定。
+  // ── 13. quarantine 不应因普通启动失败而隔离 home patch ──
   {
     const { home, profileDir } = makeProfileDir();
     makePkg(profileDir, 'halfmarket', { main: 'lib/missing.js' }, []);
-    fs.writeFileSync(path.join(home, 'cordis.patch.yml'), '- id: any\n  disabled: true\n');
+    const patchPath = path.join(home, 'cordis.patch.yml');
+    const patchText = '- id: any\n  disabled: true\n';
+    fs.writeFileSync(patchPath, patchText);
     mod.writeBootFailMarker(home, 'BOOT_40_PROFILE_BOOT', 'boom');
     const diags = [];
     mod.quarantineAfterBootFailure(profileDir, home, { log: () => {}, diag: (m) => diags.push(m) });
+    check('自愈时 home patch 原样保留', fs.readFileSync(patchPath, 'utf8') === patchText);
     const homeQ = fs.readdirSync(home).filter((n) => n.startsWith('cordis.patch.yml.quarantine-'));
-    check('自愈时 home patch 无条件隔离', homeQ.length === 1 && !fs.existsSync(path.join(home, 'cordis.patch.yml')), JSON.stringify(fs.readdirSync(home)));
+    check('不生成 home patch 隔离副本', homeQ.length === 0, JSON.stringify(homeQ));
     const pkgQ = fs.readdirSync(path.join(profileDir, 'node_modules')).filter((n) => n.startsWith('halfmarket.dshm-broken-'));
-    check('自愈时半残包目录也隔离', pkgQ.length === 1, JSON.stringify(fs.readdirSync(path.join(profileDir, 'node_modules'))));
-    check('自愈 diag 覆盖 home 层动作', diags.some((d) => d.includes('home')), JSON.stringify(diags));
+    check('半残包目录仍隔离', pkgQ.length === 1, JSON.stringify(fs.readdirSync(path.join(profileDir, 'node_modules'))));
+    check('自愈 diag 明确保留配置', diags.some((d) => d.includes('均保留')), JSON.stringify(diags));
   }
 
   // ── 14. sanitizeDependencies 洗 bundles：dsh.profile.bundles 的坏行移除 ──
@@ -538,6 +582,24 @@ function makePkg(profileDir, name, pkgJson, files) {
     check('carry 丢弃种子没有的守卫行 bash', !carried.includes('optional-terminal-bash'), carried);
     // 负控制臂：非守卫的普通外国行仍必须被 carry（守卫不能把一切都吞掉）
     check('负控制：普通外国行仍被 carry', carried.includes('some-third-party-plugin'), carried);
+  }
+
+  {
+    const seed = [
+      '- insert:',
+      '    - id: dshm-remote-pc-entry',
+      "      name: '@deepseek-ai/dshm-remote-pc-entry'",
+    ].join('\n');
+    const previous = [
+      '- id: dshm-remote-pc-entry',
+      '  disabled: true',
+      '- id: regular-user-plugin',
+      '  config:',
+      '    enabled: true',
+    ].join('\n');
+    const carried = mod.carryForeignTopLevelEntries(seed, previous, { log: () => {} });
+    check('insert 种子的嵌套 id 阻止携带旧顶层禁用行', !carried.includes('dshm-remote-pc-entry'), carried);
+    check('insert 种子回归的负控制：普通用户插件仍被携带', carried.includes('regular-user-plugin'), carried);
   }
 
   console.log(`\ncheck-user-rows-preflight：${pass} 项通过，${fail} 项失败`);

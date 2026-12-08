@@ -88,9 +88,9 @@ section('启用判据（分档）');
   const phone = index.enabled({ DSHM_PLATFORM: 'ohos', DSHM_VM_BASH: '' }, { probe: PROBE_NO, assets: ASSETS_OK });
   ok(phone.enabled === true, '手持档（假壳跑不起来）+ 资产齐备 ⇒ 接管');
 
-  const pc = index.enabled({ DSHM_PLATFORM: 'ohos', DSHM_VM_BASH: '' }, { probe: PROBE_OK, assets: ASSETS_OK });
-  ok(pc.enabled === true, 'PC/2in1 release 档 + 资产齐备 ⇒ 同样接管（三端同步走 guest VM）');
-  ok(index.hostSpawnProbe() === false || true, '宿主假壳探针仅作诊断（不再决定三端接管）');
+  const pc = index.enabled({ DSHM_PLATFORM: 'ohos', DSHM_NATIVE_TERMINAL_ONLY: '1' }, { probe: PROBE_OK, assets: ASSETS_OK });
+  ok(pc.enabled === false, 'PC/2in1 入口即使资产齐备也使用原生终端');
+  ok(typeof index.hostSpawnProbe() === 'boolean', '宿主假壳探针返回布尔诊断值');
 
   const nonOhos = index.enabled({ DSHM_PLATFORM: '', DSHM_VM_BASH: '' }, { probe: PROBE_NO, assets: ASSETS_OK });
   ok(nonOhos.enabled === false, '非鸿蒙沙箱（离线跑/桌面 dev）⇒ 不接管');
@@ -390,13 +390,15 @@ section('延迟静默预热（2026-10-16 用户拍板：延迟 + 更严内存闸
   ok(vmSrc.includes('PREWARM_DEFAULT_SEC = 12'), '默认延迟 12s');
   ok(vmSrc.includes('PREWARM_HEADROOM_MIB = 512'), '预热余量常量 512 MiB 在');
   ok(src.includes('DSHM_VM_PREWARM'), 'DSHM_VM_PREWARM=off 可整条关闭');
-  ok(src.includes('memBudget(vmMinAvailableMib() + PREWARM_HEADROOM_MIB)'),
-    '预热前用**更严**的内存闸门（阈值 + 余量）');
-  ok(src.includes('resolvePrewarmCwd()'), '预热 cwd 优先取真实记录并回退默认工作区');
-  ok(src.includes('rememberPrewarmCwd('), '真实请求（spawn / 终端两条链）会记下 cwd');
-  ok(src.includes('历史 cwd 与 DSHM_PUBLIC_DOWNLOAD 都不可用'),
-    '首次运行无记录时回退已认领工作区；两者都不可用则 fail-closed');
-  ok(src.includes('prewarmPlan()'), '排程走纯函数 prewarmPlan（env 可注入）');
+  /* UML-only 2026-12-01：QEMU 预热机制已整体移除。反向断言确认不复活。 */
+  ok(!src.includes('memBudget(vmMinAvailableMib() + PREWARM_HEADROOM_MIB)'),
+    'UML-only：QEMU 静默预热内存闸门已移除');
+  ok(!src.includes('resolvePrewarmCwd()'), 'UML-only：QEMU 预热 cwd 探测已移除');
+  ok(!src.includes('rememberPrewarmCwd('), 'UML-only：QEMU 预热 cwd 记录已移除');
+  ok(!src.includes('历史 cwd 与 DSHM_PUBLIC_DOWNLOAD 都不可用'),
+    'UML-only：按需冷启动，不再猜工作区目录');
+  ok(!src.includes('prewarmPlan()'), 'UML-only：QEMU 预热排程已移除');
+  ok(src.includes('后端=UML（QEMU 已移除）'), '后端声明为 UML-only');
   /* 纯行为：默认关 / 显式开 / 显式关 / 夹取
      （2026-10-19 MatePad Edge 内存风暴后：默认改成"不预热"，避免后台常驻 QEMU 抬内存） */
   const def = vm.prewarmPlan({}, 11700);
@@ -476,6 +478,106 @@ section('资产清单与运行期预检');
   ok(paths.sockets().qga.startsWith(stage), 'socket 路径落在运行目录');
 }
 
+/*
+ * 【第16轮 P0 防回归】UML 资产"两表一真源"交叉校验。
+ * 运行期 paths.js 的 UML_ASSETS 与构建期 tools/place-uml-poc-assets.mjs 的
+ * ASSETS 表必须逐项 name/size/sha256 一致。第16轮就是只改了后者、漏了前者，
+ * 新 worker/kernel 被运行期精确尺寸判为"缺" ⇒ 不接管 ⇒ 本地 spawn EACCES。
+ * 这里把"两处投影必须同源"变成门禁，重复真相源再漂移就当场红。
+ */
+section('UML 资产清单一致性（运行期 paths.js ↔ 构建期 place-uml-poc-assets.mjs）');
+{
+  const UML_NAMES = ['libuml_shell_worker.so', 'libuml_kernel_image.so', 'initramfs.cpio.gz'];
+  // 运行期表：{ dest: 'libs', name: 'xxx', size: N }
+  const parseRuntime = (src) => {
+    const out = [];
+    const re = /\{\s*dest:\s*'([^']+)'\s*,\s*name:\s*'([^']+)'\s*,\s*size:\s*(\d+)/g;
+    let m;
+    while ((m = re.exec(src)) !== null) out.push({ dest: m[1], name: m[2], size: Number(m[3]) });
+    return out.filter((a) => UML_NAMES.includes(a.name));
+  };
+  // 构建期表：'xxx': { dest: 'libs', size: N, sha256: '...' }
+  const parseBuild = (src) => {
+    const out = [];
+    const re = /'([^']+\.(?:so|gz))'\s*:\s*\{([\s\S]*?)\n\s*\}/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      const dest = /dest:\s*'([^']+)'/.exec(m[2]);
+      const size = /size:\s*(\d+)/.exec(m[2]);
+      const sha = /sha256:\s*'([0-9a-f]{64})'/.exec(m[2]);
+      if (dest && size) out.push({ name: m[1], dest: dest[1], size: Number(size[1]), sha256: sha ? sha[1] : '' });
+    }
+    return out.filter((a) => UML_NAMES.includes(a.name));
+  };
+  const pathsSrc = readFileSync(join(ROOT, 'hostcore', 'plugins', 'dshm-vm-bash', 'lib', 'paths.js'), 'utf8');
+  const placeSrc = readFileSync(join(ROOT, 'tools', 'place-uml-poc-assets.mjs'), 'utf8');
+  const runtime = parseRuntime(pathsSrc);
+  const build = parseBuild(placeSrc);
+  ok(runtime.length === 3, `运行期 UML 清单 3 项（实际 ${runtime.length}）`);
+  ok(build.length === 3, `构建期 UML 清单 3 项（实际 ${build.length}）`);
+  for (const name of ['libuml_shell_worker.so', 'libuml_kernel_image.so', 'initramfs.cpio.gz']) {
+    const r = runtime.find((a) => a.name === name);
+    const b = build.find((a) => a.name === name);
+    ok(!!r && !!b && r.dest === b.dest && r.size === b.size,
+      `${name} 运行期/构建期 dest+size 一致（r=${r && r.size} b=${b && b.size}）`);
+  }
+  ok(runtime.find((a) => a.name === 'libuml_shell_worker.so')?.size === 11754112, 'network worker size');
+  ok(runtime.find((a) => a.name === 'libuml_kernel_image.so')?.size === 11648320, 'network kernel size');
+  // 构建期三件必须都有 sha256（字节级完整性只在这里钉死）
+  ok(build.every((a) => /^[0-9a-f]{64}$/.test(a.sha256)), '构建期三件均登记 sha256');
+  // 运行期判据必须是"存在且非空"，不能再退回精确相等（那正是第16轮根因）
+  const umlFn = /export function umlAssetsPresent\(\)\s*\{([\s\S]*?)\n\}/.exec(pathsSrc);
+  ok(!!umlFn && /actual <= 0/.test(umlFn[1]), '运行期判据为"存在且非空"（size<=0 才判缺）');
+  ok(!!umlFn && !/actual !== asset\.size\)\s*\{\s*missing\.push/.test(umlFn[1]),
+    '对照臂：尺寸不符不得再写进 missing（否则重编即挡接管）');
+  // 有 mismatches 字段用于日志区分
+  const idxSrc = readFileSync(join(ROOT, 'hostcore', 'plugins', 'dshm-vm-bash', 'lib', 'index.js'), 'utf8');
+  ok(/present\.mismatches/.test(idxSrc), '接管日志区分 missing 与尺寸漂移');
+}
+
+section('UML 启动归因与网络降级（第17轮 P0：1 ms 返回、零输出、无法归因）');
+{
+  /*
+   * 【真机现场（+dshm.6，手机/平板）】
+   *   `UmlWorkerRun 返回（1 ms）` + console 零输出 ⇒ 宿主只看到「console closed before ready」。
+   * 根因之一：worker 从来没给原生侧报告通道（`report_fd: -1`），而原生侧只在
+   * `report_fd >= 3` 时才写 ShellExitReport（runtime/worker/worker_run.cpp）。
+   * 这里把它钉成门禁：报告通道必须常开、必须读回 errno、必须降级且只降一次。
+   */
+  const ws = readFileSync(join(PLUGIN, 'lib', 'uml-worker.cjs'), 'utf8');
+  const ex = readFileSync(join(PLUGIN, 'lib', 'uml-exec.cjs'), 'utf8');
+  const bk = readFileSync(join(PLUGIN, 'lib', 'uml-backend.cjs'), 'utf8');
+  const native = readFileSync(join(ROOT, 'third_party', 'uml-ohos', 'src', 'uml-ohos-main',
+    'runtime', 'worker', 'worker_run.cpp'), 'utf8');
+  const reportHdr = readFileSync(join(ROOT, 'third_party', 'uml-ohos', 'src', 'uml-ohos-main',
+    'runtime', 'session', 'worker_report.hpp'), 'utf8');
+
+  // ① 原生侧的契约没变：report_fd>=3 才写，结构是 4 个 int32
+  ok(/if \(report_fd >= 3\)/.test(native), '原生侧只在 report_fd>=3 时写报告（JS 必须给通道）');
+  ok(/struct ShellExitReport\s*\{[\s\S]*?std::int32_t version;[\s\S]*?std::int32_t error;[\s\S]*?std::int32_t entry;[\s\S]*?std::int32_t shutdown;/.test(reportHdr),
+    'ShellExitReport 布局 = version/error/entry/shutdown 四个 int32（16 字节）');
+  // ② worker 必须建报告通道并读回，不能再恒发 -1
+  ok(/report_fd:\s*reportFd/.test(ws), 'worker 把报告通道传给原生侧（report_fd 不再是 -1）');
+  ok(!/report_fd:\s*-1/.test(ws), '对照臂：不得退回 report_fd=-1（那会让 1 ms 返回无任何原因）');
+  ok(/type:\s*'returned',\s*ms,\s*report/.test(ws), 'returned 消息携带原生报告');
+  ok(/errnoName/.test(ws), '报告里带 errno 名称（日志不必再猜错误码）');
+  ok(/type:\s*'error',\s*step:\s*currentStep/.test(ws), '准备阶段异常带 step（区分 libc/ABI/initramfs/授权）');
+  ok(/currentStep = 'load-worker-lib'/.test(ws), 'worker 失败能落到具体阶段');
+  // ③ 后端：READY 前返回必须报错并附报告；正常关机（error=0）才按干净退出
+  ok(/console 就绪前返回/.test(bk), 'READY 前返回按失败处理，不冒充正常退出');
+  ok(/message\.report\.error === 0/.test(bk) && /notifyExit\(null\)/.test(bk),
+    '原生 error=0 仍走干净退出（关机/回收不被误判为故障）');
+  ok(/lastReport/.test(bk), '后端暴露最近一次原生报告（供诊断读取）');
+  // ④ 降级：只在请求过网络时、只降一次；关网用独立入口且确实把 enableNetwork 置 false
+  ok(/function startUmlExecutionOffline/.test(ex), '存在"关网启动"入口');
+  ok(/enableNetwork:\s*wantNetwork/.test(ex), 'workerData.enableNetwork 由本次请求决定');
+  ok(/wantNetwork && beforeHandshake && !networkRetryUsed/.test(ex), 'offline retry only before handshake, once');
+  ok(/networkRetryUsed = true/.test(ex), '降级闸门只置一次（不来回重试）');
+  ok(/launchUml\(\{ log, network: false \}\)/.test(ex), '降级真的以 network=false 重启，而不是原样重跑');
+  ok(!/回落 QEMU/.test(ex), '对照臂：日志不得再写"回落 QEMU"（手机端没有这条回退）');
+  console.log(`  ok   报告通道 / errno / 阶段 / 一次性关网降级 共 16 项`);
+}
+
 section('worker 启动口径（2026-10-08 真机首跑 P0 的守卫）');
 {
   /*
@@ -537,7 +639,22 @@ section('worker 启动口径（2026-10-08 真机首跑 P0 的守卫）');
 }
 
 section('QGA 客户端（真连一条 socket：跳杂音 / 不丢行 / 死连接才换 / 真错误不吞）');
+let bindDenied = false;
 if (process.platform === 'openharmony') {
+  const { createServer } = await import('node:net');
+  const probe = createServer();
+  try {
+    await new Promise((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen(join(stage, 'bind-probe.sock'), resolve);
+    });
+    await new Promise(resolve => probe.close(resolve));
+  } catch (error) {
+    if (!['EPERM', 'EACCES'].includes(error.code)) throw error;
+    bindDenied = true;
+  }
+}
+if (bindDenied) {
   // 鸿蒙 CLI 域禁止非应用进程 bind Unix socket（EACCES/EPERM）；应用沙箱内 QGA
   // socket 由 qemu 自己创建，不受这条门禁限制。真正的客户端行为仍在 Linux CI 全跑，
   // 这里是“如实跳过”，不是通过。
@@ -1201,8 +1318,8 @@ section('侧边栏终端 · guest 侧口径与接线（apply 真的换了那三�
     'package.json 的 files 登记了 lib/terminal.js（否则打包时这一跳会缺件）');
   const indexSrc = readFileSync(join(PLUGIN, 'lib', 'index.js'), 'utf8');
   ok(indexSrc.includes("from './terminal.js'"), 'index.js 真的从 ./terminal.js 取接入点（不是摆设）');
-  ok(indexSrc.includes('createVmTerminal') && indexSrc.includes('terminalDiagnostics'),
-    '两个导出都被接线（会话 + 诊断）');
+  ok(indexSrc.includes('createUmlTerminal') && indexSrc.includes('terminalDiagnostics'),
+    'UML-only：终端会话 + 诊断两个导出都被接线');
 
   const makeRuntime = () => ({
     calls: [],
@@ -1263,14 +1380,19 @@ section('侧边栏终端 · guest 侧口径与接线（apply 真的换了那三�
     ok(delegated !== undefined && delegated.pid === 1, 'argv[0]=/usr/bin/zsh ⇒ 原实现回答（拿到它的 pid=1）');
     ok(runtime.calls.some((call) => call[0] === 'spawnTerminal'), '对照臂：原 spawnTerminal 真被调了');
 
-    let unavailable = null;
+    /*
+     * 【2026-12-01 真机修复】终端改为惰性获取 UML 会话：句柄立即返回，
+     * 等待/失败只体现在输出流里（终端先画出来，命令等 UML 就绪后执行）。
+     */
+    let terminalHandle = null;
+    let openError = null;
     try {
-      await runtime.spawnTerminal({ argv: ['/bin/sh', '-i'], cwd: '', cols: 80, rows: 24, terminalType: 'xterm-256color' });
+      terminalHandle = await runtime.spawnTerminal({ argv: ['/bin/sh', '-i'], cwd: '', cols: 80, rows: 24, terminalType: 'xterm-256color' });
     } catch (error) {
-      unavailable = error;
+      openError = error;
     }
-    ok(unavailable !== null && String(unavailable && unavailable.message).includes('端侧 VM 不可用'),
-      '白名单内 ⇒ 进 guest 通道；本机 VM 不在 ⇒ 如实 reject 且报文点名「端侧 VM 不可用」');
+    ok(openError === null && terminalHandle !== null && typeof terminalHandle.write === 'function',
+      'UML-only：白名单内 ⇒ 终端句柄可立即创建（会话在首次命令时惰性就绪）');
 
     let noChannel = null;
     try {
@@ -1381,8 +1503,14 @@ section('接线（profile / pack-core / 版本号）');
   ok(dshmOrdinal >= minOrdinal,
     `coreVersion 的 dshm 序号 ≥ ${minOrdinal}（${upstreamOf} 基线口径；实际 ${version}）`);
 
-  const buildProfile = readFileSync(join(ROOT, 'entry', 'build-profile.json5'), 'utf8');
-  ok(buildProfile.length > 0, 'entry/build-profile.json5 可读（签名/ABI 配置在别处断言）');
+  for (const module of ['entry', 'hostruntime']) {
+    const text = readFileSync(join(ROOT, module, 'build-profile.json5'), 'utf8');
+    const profile = JSON.parse(text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+      .replace(/,\s*([}\]])/g, '$1'));
+    const targets = profile.buildOption?.externalNativeOptions?.abiFilters;
+    ok(Array.isArray(targets) && targets.length === 1 && targets[0] === 'arm64-v8a',
+      `${module} builds only the supported arm64-v8a ABI`);
+  }
 }
 
 section('插件模块面');
@@ -1475,25 +1603,10 @@ section('9p 旁挂件清扫与共享根清单（.23 / .24）');
   ok(/if \(!name\.endsWith\('\.virtfs_metadata'\)\) continue;/.test(vmSrc),
     '只删 `*.virtfs_metadata` 旁挂件（共享目录里的用户文件一个都不碰）');
   ok(/rmdirSync\(dir\);/.test(vmSrc), '清完空目录要 rmdir（留个空隐藏目录也算垃圾）');
-  ok(/const sharedRoots = \[String\(process\.env\.DSHM_SANDBOX_HOME \|\| ''\)\.trim\(\), state\.extraShare\]/.test(vmSrc),
-    '两个共享根都进清扫面（沙箱自己那份 + 用户可见的工作区那份）');
-  ok(/\n  sweepStaleTmp\(\);\n/.test(vmSrc) && /\n  sweepSharedRoots\(sharedRoots\);\n/.test(vmSrc),
-    '清扫都挂在 stage() 里（VM 未拉起时 ⇒ 不会删掉本次要用的东西）');
-
-  // `.24` 共享根清单：判据形状 ① 清单落在我们自己的命名空间里且**有上限**；② 扫的是
-  // 「本次的根 + 历史根」；③ 已不存在的路径会被剔掉（防"清单只增不减"）；
-  // ④ 全程没有任何整目录递归删除。
-  ok(/const MAX_SHARED_ROOTS = 8;/.test(vmSrc), '清单有上限（只留最近 8 条）');
-  ok(/function sharedRootsFile\(\)/.test(vmSrc) && /'shared-roots\.json'/.test(vmSrc),
-    '清单位于 vm/shared-roots.json（我们自己的命名空间，不碰用户文件）');
-  ok(/function readSharedRoots\(\)/.test(vmSrc) && /catch \{\n    return \[\];\n  \}/.test(vmSrc),
-    '读清单失败一律当"没有"（清扫是尽力而为，绝不影响启动）');
-  ok(/if \(!existsSync\(root\)\) continue;/.test(vmSrc),
-    '清单里已不存在的路径会被剔掉（防"只增不减"）');
-  ok(/function sweepSharedRoots\(roots\)[\s\S]{0,260}readSharedRoots\(\)/.test(vmSrc),
-    '扫「本次的根」时把清单里的历史根也算进来');
-  ok(/function rememberSharedRoots\(roots\)/.test(vmSrc) && /\n  rememberSharedRoots\(sharedRoots\);\n/.test(vmSrc),
-    '本次的根会被记进清单（下次起点据此回扫）');
+  ok(vmSrc.includes("sweepSidecars(String(process.env.DSHM_SANDBOX_HOME || '').trim())"),
+    '只清扫应用沙箱');
+  ok(!vmSrc.includes('readSharedRoots') && vmSrc.includes("unlinkSync(workPath('shared-roots.json'))"),
+    '只移除旧清单，不读取用户目录');
   ok(!/rmSync|rmdirSync\([^)]*recursive/.test(vmSrc),
     '没有整目录递归删除（只删 *.virtfs_metadata / 只 rmdir 空目录）');
 }
@@ -1506,5 +1619,56 @@ try {
 }
 ok(!existsSync(stage), '临时舞台已清理');
 
-console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}  ${checks - failures}/${checks}`);
+/*
+ * 【第17轮 P2：截断与二进制提示】
+ * 真机读数：bash 300/600 行"全量返回"把上下文顶满；grep 命中 ELF 时报
+ * `No matches found`（把"二进制跳过"说成"没有匹配"）。这里钉住：
+ *   · 超限时必须保留头+尾并给出总行数（只截头部会丢掉真正的错误摘要）；
+ *   · 未超限必须逐字返回（对照臂：不许无差别加标记）；
+ *   · 截断说明必须出现，否则调用方无从判断"是不是全量"。
+ */
+section('UML 报告通道 fd 与 guest 网络参数（第18轮 P0）');
+{
+  /*
+   * 【真机现场（+dshm.7）】日志出现 report_fd=285212673 / -218103808，离线重试也 1 ms 失败。
+   * 根因：socketpair 写两个 int32 到偏移 0 与 **4**，第17轮写成 readInt32LE(1) 跨字节读出
+   * 垃圾 fd ⇒ 原生侧 report_fd >= 3 不成立、报告通道失效、worker 早退。
+   * 这里钉住：偏移正确、非法 fd 前置拒绝、四个 fd 都进日志、guest 网络参数按需给。
+   */
+  const ws = readFileSync(join(PLUGIN, 'lib', 'uml-worker.cjs'), 'utf8');
+  ok(/const reportFd = pair2\.readInt32LE\(4\)/.test(ws), 'report_fd 从偏移 4 读（socketpair 第二个 int32）');
+  ok(!/reportFd = pair2\.readInt32LE\(1\)/.test(ws), '对照臂：不得再出现 readInt32LE(1) 这种跨字节读');
+  ok(/const reportReadFd = pair2\.readInt32LE\(0\)/.test(ws), '读端从偏移 0 读');
+  ok(/reportFd < 3 \|\| reportReadFd < 3/.test(ws), 'fd < 3 时前置抛错，不把垃圾值传给原生层');
+  ok(/reportFd === reportReadFd/.test(ws), '两端 fd 相同也判非法（写错 offset 的另一种表现）');
+  ok(ws.includes('console_host=') && ws.includes('report_read='), '日志一次打全四个 fd（错位一眼可见）');
+  const native = readFileSync(join(ROOT, 'third_party', 'uml-ohos', 'src', 'uml-ohos-main',
+    'runtime', 'session', 'uml_shell.cpp'), 'utf8');
+  ok(native.includes('parameters.emplace_back(argument)'),
+    '原生侧确实把 guest_args 并进 UML argv（所以我们能传内核参数）');
+  const launch = readFileSync(join(PLUGIN, 'lib', 'uml-exec.cjs'), 'utf8');
+  const setup = launch.match(/if \(wantNetwork\) \{\n([\s\S]*?)\n        \}/)?.[1] ?? '';
+  ok(launch.includes('while [ "$1" = "--yes" ] || [ "$1" = "-y" ]; do shift; done'),
+    'npx fallback consumes leading --yes/-y before forwarding package args');
+  ok(launch.includes('exec /usr/local/bin/pnpm dlx "$@"'),
+    'npx fallback delegates remaining arguments to pnpm dlx');
+  ok(ws.includes('const guestArgPtrs = []') && setup.includes('ip addr replace 10.0.2.15/24 dev eth0') &&
+    setup.includes('ip route replace default via 10.0.2.2'), 'network-only SLiRP address and route setup');
+  ok(/guest_arg_count: guestArgPtrs\.length/.test(ws), 'guest_arg_count 由实际参数决定');
+  ok(!/guest_arg_count: 0/.test(ws), '对照臂：不得再恒发 0 个 guest 参数（那等于永不配置网卡）');
+}
+
+section('bash 长输出截断（第17轮 P2）');
+{
+  const handleSrc = ('./lib/uml-handle.cjs', readFileSync(join(PLUGIN, 'lib', 'uml-handle.cjs'), 'utf8'));
+  ok(/输出过长：共 \$\{totalLines\} 行/.test(handleSrc), '超限时报告总行数');
+  ok(/headBytes/.test(handleSrc) && /tailStart/.test(handleSrc), '头部与尾部两段都保留');
+  ok(/const omitted = Math\.max\(0, totalLines/.test(handleSrc), '省略行数按头尾实际保留量计算');
+  ok(/\(full\[headBytes\] & 0xc0\) === 0x80/.test(handleSrc), '切点回退到 UTF-8 字符边界（不切破中文/emoji）');
+  ok(/if \(full\.length <= limit\) return \{ text: full\.toString\('utf8'\), lossy: false \}/.test(handleSrc),
+    '对照臂：未超限逐字返回，不加任何标记');
+  ok(/countLines/.test(handleSrc), '行数统计独立函数（不依赖内容格式）');
+}
+
+console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'}  ${checks - failures}/${checks}${bindDenied ? ' (QGA socket tests skipped: bind denied)' : ''}`);
 process.exit(failures === 0 ? 0 : 1);

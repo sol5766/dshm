@@ -1,34 +1,4 @@
-/**
- * Store-readiness guard: the few invariants that must never silently regress.
- *
- * ---------------------------------------------------------------------------
- * WHY THIS EXISTS
- * ---------------------------------------------------------------------------
- * This project's distribution constraint is a hard one, stated as a product rule:
- * run dsh on device WITHOUT requesting any privileged/ACL permission, so the app
- * can be listed. Concretely that means:
- *
- *   1. No `ohos.permission.kernel.*` permission - above all
- *      `ALLOW_WRITABLE_CODE_MEMORY`, which V8 needs only if JIT is enabled.
- *      Our whole runtime story (self-built libnode + `--jitless`) exists to avoid it.
- *   2. No XML/manifest declaration of it "just in case": the moment it appears in a
- *      `requestPermissions`/`definePermissions` entry, install on a phone fails with
- *      `grant request permissions failed` and listing is off the table.
- *   3. The app must still claim the form factors the objective names: phone,
- *      foldable/tablet, 2in1.
- *   4. `--jitless` must stay in the host argv: it is the *reason* (1) holds.
- *
- * Every one of those can regress in a one-line commit that builds fine and only
- * fails much later, on a device, at install time. So this guard reads the sources
- * and fails loudly instead.
- *
- * Comments are stripped before scanning, because our sources legitimately *talk
- * about* the forbidden permission (explaining why we do not use it). The guard
- * only cares about real declarations.
- *
- * Usage:  node tools/check-store-readiness.mjs
- * Exit 0 = ready, 1 = a blocking invariant is broken.
- */
+import { JIT_PERMISSION } from './lib/permission-surface.mjs';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
@@ -36,16 +6,15 @@ const ROOT = process.cwd();
 // 2026-09-20 起正式包名为 com.dshm.dshclient（vendor: dshm，与签名配置同批变更）；
 // E89 时代红线写的是 com.hnmrxz.hdsh，此处随正式包名同步——红线语义（可上架）不变。
 const BUNDLE_NAME = 'com.dshm.dshclient';
-const FORBIDDEN = 'ALLOW_WRITABLE_CODE_MEMORY';
 const REQUIRED_DEVICE_TYPES = ['phone', 'tablet', '2in1'];
 const EXPECTED_DELIVERY_DEVICE_TYPES = new Map([
-  /* 【2026-11-08】entry 同时声明 tablet + 2in1：双形态平板（Edge/Pro Max）按 PC 应用分发，
-     单形态平板运行时仍判 TABLET。原独立 pc 壳已并入 entry。 */
-  ['entry', ['tablet', '2in1']],
+  ['tablet', ['tablet']],
+  ['entry', ['2in1']],
   ['phone', ['phone']],
   ['hostruntime', ['phone', 'tablet', '2in1']],
 ]);
 const APPROVED_KERNEL_PERMISSIONS = new Set([
+  JIT_PERMISSION,
   'ohos.permission.kernel.IGNORE_LIBRARY_VALIDATION',
   'ohos.permission.kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY',
 ]);
@@ -84,6 +53,61 @@ function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
+export function jitWiringFailures(sources) {
+  const fails = [];
+  for (const [name, required] of Object.entries({entry: true, tablet: true, phone: false, hsp: false})) {
+    const declared = looseJson(sources[name + 'Module']).module.requestPermissions ?? [];
+    if (declared.some(p => p.name === JIT_PERMISSION) !== required) fails.push(name + '/module.json5 JIT mismatch');
+  }
+  const node = String(sources.nodeRuntime);
+  if (!node.includes('checkAccessTokenSync')) {
+    fails.push('NodeRuntime 未用 checkAccessTokenSync 探测 JIT ACL（无授权必须回退 jitless）');
+  }
+  if (!/FormFactor\.(DESKTOP|TABLET)/.test(node)) {
+    fails.push('NodeRuntime 未按桌面/平板形态限定 JIT（手机端不得启用）');
+  }
+  if (!node.includes('jitAllowed')) {
+    fails.push('NodeRuntime 缺少 jitAllowed() 双闸实现');
+  }
+  if (/buildHostArgv\([^)]*,\s*true\s*\)/.test(node)) {
+    fails.push('NodeRuntime 仍硬编码 buildHostArgv(..., true)：JIT 开关必须由 jitAllowed() 决定');
+  }
+  return fails;
+}
+
+/*
+ * 变异自检：正例必须全绿、反例必须红。
+ * 用内存夹具，不落盘、不碰真实源码。
+ */
+if (process.argv.includes('--self-test')) {
+  const GOOD = {
+    entryModule: JSON.stringify({module:{requestPermissions:[{name:JIT_PERMISSION}]}}),
+    tabletModule: JSON.stringify({module:{requestPermissions:[{name:JIT_PERMISSION}]}}),
+    phoneModule: '{"module":{}}', hspModule: '{"module":{}}',
+    nodeRuntime: 'jitAllowed(){ return FormFactor.DESKTOP && checkAccessTokenSync(t, p); }'
+      + ' const argv = buildHostArgv(this.entryScript, jitless);',
+  };
+  const good = jitWiringFailures(GOOD);
+  const bad = jitWiringFailures({
+    ...GOOD,
+    phoneModule: GOOD.entryModule, tabletModule: GOOD.phoneModule,
+    nodeRuntime: 'const argv = buildHostArgv(this.entryScript, true);',
+  });
+  const badHas = (needle) => bad.some((m) => m.includes(needle));
+  const ok = good.length === 0
+    && badHas('phone/module.json5')
+    && badHas('tablet/module.json5')
+    && badHas('硬编码');
+  if (ok) {
+    console.log('RESULT: self-test PASS（正例 0 红；反例命中 phone 声明 / tablet 缺声明 / 硬编码 true）');
+    process.exit(0);
+  }
+  console.error('RESULT: self-test FAIL');
+  console.error(`  正例误报：${JSON.stringify(good)}`);
+  console.error(`  反例命中：${JSON.stringify(bad)}`);
+  process.exit(1);
+}
+
 /** Parse JSON5 well enough for the few keys we read (BOM + comments + trailing commas). */
 function looseJson(text) {
   const cleaned = text
@@ -112,8 +136,8 @@ for (const path of findFiles(ROOT, 'module.json5').concat(findFiles(ROOT, 'app.j
   const raw = readFileSync(path, 'utf8');
   const code = stripComments(raw);
   const rel = relative(ROOT, path).replaceAll('\\', '/');
-  if (code.includes(FORBIDDEN)) {
-    fail(`${rel}: 在**声明**里出现了 ${FORBIDDEN}（注释里提到是可以的，声明里绝对不行）`);
+  if (code.includes(JIT_PERMISSION) && !['entry/src/main/module.json5','tablet/src/main/module.json5'].includes(rel)) {
+    fail(rel + ': JIT is limited to desktop and tablet');
   }
   for (const match of code.matchAll(/"(ohos\.permission\.kernel\.[A-Z_]+)"/g)) {
     if (!APPROVED_KERNEL_PERMISSIONS.has(match[1])) {
@@ -123,6 +147,10 @@ for (const path of findFiles(ROOT, 'module.json5').concat(findFiles(ROOT, 'app.j
   // `definePermissions` is how a HAR smuggles the restricted permission into its host
   if (/"definePermissions"\s*:\s*\[/.test(code) && /kernel\./.test(code)) {
     fail(`${rel}: definePermissions 里出现了 kernel.* 权限`);
+  }
+  // 2026-11-28 用户裁决：全盘权限不声明（工作区改由 picker + FILE_ACCESS_PERSIST 承担）
+  if (/ohos\.permission\.ACCESS_USER_FULL_DISK/.test(code)) {
+    fail(`${rel}: 声明了全盘文件权限（用户裁决维持不声明）`);
   }
 }
 
@@ -167,24 +195,39 @@ if (!existsSync(profilePath)) {
   if (modules.length === 0) fail('build-profile.json5 没有任何模块');
 }
 
-// ── 4. the runtime must stay jitless (the reason section 2 holds) ─────────
+// ── 4. JIT 接线（2026-11-30）：回退分支在、硬编码不在 ──────────────────────
 const argvPath = join(ROOT, 'hostruntime', 'src', 'main', 'ets', 'runtime', 'RuntimePort.ets');
 if (!existsSync(argvPath)) {
-  fail('hostruntime/.../RuntimePort.ets 不存在（无法核对 --jitless）');
+  fail('hostruntime/.../RuntimePort.ets 不存在（无法核对 --jitless 分支）');
 } else {
   const argv = readFileSync(argvPath, 'utf8');
-  if (!argv.includes("'--jitless'") && !argv.includes('"--jitless"')) {
-    fail('buildHostArgv 里没有 --jitless：这正是"不申请可写代码内存权限"的前提');
+  if (!argv.includes("'--jitless'")) {
+    fail('buildHostArgv 里没有 --jitless 回退分支：手机/无 ACL 的包必须还能回退');
+  }
+  if (/jitless:\s*boolean\s*=\s*true/.test(argv)) {
+    fail('buildHostArgv 的 jitless 默认值不得为 true（必须由调用方按形态 + ACL 显式决定）');
   }
   if (/--experimental-fetch\b/.test(argv) && !/--no-experimental-fetch/.test(argv)) {
-    fail('argv 里出现了 --experimental-fetch（本项目必须 --no-experimental-fetch，端侧 fetch 由垫片提供）');
+    fail('argv 里出现了 --experimental-fetch（Node 24 起该否定形态会让进程死在 CLI 解析）');
   }
+}
+
+// ── 5. JIT 权限只允许构建期注入到 entry，运行时按形态 + ACL 双闸 ──────────
+const jitWiring = jitWiringFailures({
+  entryModule: readFileSync(join(ROOT, 'entry', 'src', 'main', 'module.json5'), 'utf8'),
+  phoneModule: readFileSync(join(ROOT, 'phone', 'src', 'main', 'module.json5'), 'utf8'),
+  hspModule: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'module.json5'), 'utf8'),
+  tabletModule: readFileSync(join(ROOT, 'tablet/src/main/module.json5'), 'utf8'),
+  nodeRuntime: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'ets', 'runtime', 'NodeRuntime.ets'), 'utf8'),
+});
+for (const message of jitWiring) fail(message);
+if (jitWiring.length === 0) {
+  note('JIT: entry/tablet, runtime grant required');
 }
 
 // ── report ────────────────────────────────────────────────────────────────
 console.log('store-readiness guard');
 console.log(`  bundleName   ${BUNDLE_NAME}`);
-console.log(`  forbidden    ${FORBIDDEN} / 任何 ohos.permission.kernel.*`);
 console.log(`  deviceTypes  必须覆盖 ${REQUIRED_DEVICE_TYPES.join(' / ')}`);
 for (const n of notes) console.log(`  note         ${n}`);
 console.log('');

@@ -1,5 +1,7 @@
 {
   "string": [
+    { "name": "perm_float_ball_reason", "value": "Shows DSHM task status as a floating ball above other apps" },
+    { "name": "perm_writable_code_memory_reason", "value": "Accelerates code execution and tool calls in the built-in script engine" },
     {
       "name": "module_desc",
       "value": "DSHM"
@@ -259,10 +261,6 @@
     {
       "name": "perm_desktop_directory_reason",
       "value": "After user approval, use temporary projects and scripts in the public Desktop directory as a browsable and editable workspace"
-    },
-    {
-      "name": "perm_full_disk_reason",
-      "value": "User-picked session workspace: in-session editing, search, Python/build need continuous read/write on it and all subfolders (incl. symlinks, create/delete/rename) and after restart; per-use grants can't cover one session. Only that workspace; no upload."
     },
     {
       "name": "perm_get_network_info_reason",

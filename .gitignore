@@ -174,3 +174,21 @@ JD/**/*-evidence/
 /docs/19[0-9]-*.md
 /docs/2[0-9][0-9]-*.md
 /docs/HarmonyOS生态能力接入/
+
+# ── 公开仓库边界补充（2026-12-08）：内部运营物与本机探针 ──────────────────
+# 【output/】生态报告的 feishu/bili 采集原文与 PDF 产物（可重跑 pipeline 重建）。
+# 【agent.md】本机 AI 助手工作指令（与 /AGENTS.md 同性质）。
+# 【闪退分析报告】针对本机 DevEco Studio 的一次性诊断，设备绑定，不可复用。
+# 【libkoffi-smoke-test.node】koffi 冒烟二进制，5.5MB 过程产物。
+# 【.hst-probe】宿主探针输出。docs/plans、docs/uml-network-round23 为内部规划调研。
+# 【tablet resfile/toolchain】place-toolchain 放置件，与 entry 同口径可再生。
+# 【client.js】由 build-official-brand-plugin.mjs 从 client.src.js+图标生成。
+/output/
+/agent.md
+/DevEcoStudio闪退问题分析报告_20261204.md
+/libkoffi-smoke-test.node
+/.hst-probe
+/docs/plans/
+/docs/uml-network-round23.md
+/tablet/src/main/resources/resfile/toolchain/
+/plugins-external/dsh-official-brand/lib/client.js

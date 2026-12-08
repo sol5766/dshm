@@ -22,7 +22,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { process } from '@kit.ArkTS';
 import { ActivationDecision, ActivationAction, CoreHealth, CoreState, CoreVersionRecord } from '../core/Types';
 import { CoreStore, CorePluginRow, CorePluginTotals, CoreTreeInfo, OpResult } from '../core/CoreStore';
-import { newestVersion } from '../core/Naming';
+import { compareVersions, newestVersion } from '../core/Naming';
 import { BundledCoreVerification, BundledInstallResult, installBundledCores, scheduleRetiredCoreCleanup } from '../core/BundledCore';
 import { UserPluginRow, clearUserRows, readUserRows, writeUserRows } from '../core/PluginRows';
 import { HostHandle, NativeFact, RuntimePort, RuntimeProbe, RuntimeKind } from '../runtime/RuntimePort';
@@ -53,7 +53,16 @@ interface HostReadyRuntime {
   natives: HostReadyNative[];
 }
 
+interface BootIdentity {
+  coreVersion: string;
+  coreDir: string;
+  profileDir: string;
+  profile: string;
+  archiveStamp: string;
+}
+
 interface HostReadyFile {
+  bootIdentity?: BootIdentity;
   /** 入口脚本写下的本机启动链接（含 token） */
   url?: string;
   /** 写文件的那个进程 pid（用于拒绝上一次进程遗留的旧 token，见 readCurrentPidReadyUrl） */
@@ -128,6 +137,7 @@ export class DshHost {
   private handle: HostHandle | null = null;
   private transient: HostState | null = null;
   private lastFailureNote: string = '';
+  private bundledUpgrade: string = '';
 
   constructor(filesDir: string, port: RuntimePort, profile?: string, portOverride?: number) {
     this.store = new CoreStore(filesDir);
@@ -396,6 +406,14 @@ export class DshHost {
       if (this.handle === null) {
         this.handle = this.handleFromReadyFile();
       }
+      if (this.handle !== null && this.bundledUpgrade.length > 0) {
+        try {
+          this.finishBundledUpgrade();
+        } catch (e) {
+          this.lastFailureNote = String(e);
+          return { ok: false, note: this.lastFailureNote, handle: null };
+        }
+      }
       return {
         ok: true,
         note: this.handle === null
@@ -436,15 +454,17 @@ export class DshHost {
         state.current, target);
     }
 
+    const launchVersion: string = this.bundledUpgrade || target;
     this.transient = HostState.STARTING;
     this.lastFailureNote = '';
     this.clearStaleStopRequest();
     try {
       const handle: HostHandle = await this.port.start(
-        this.store.coreDir(target), this.store.homeDir(), this.profile, this.portOverride);
+        this.store.coreDir(launchVersion), this.store.homeDir(), this.profile, this.portOverride);
       this.handle = handle;
+      this.finishBundledUpgrade();
       this.transient = null;
-      return { ok: true, note: `核心 ${target} 已启动`, handle: handle };
+      return { ok: true, note: `核心 ${launchVersion} 已启动`, handle: handle };
     } catch (e) {
       const err = e as Error;
       const note: string = `启动失败：${err.message}`;
@@ -453,6 +473,26 @@ export class DshHost {
       this.lastFailureNote = note;
       return { ok: false, note: note, handle: null };
     }
+  }
+
+  private finishBundledUpgrade(): void {
+    if (this.bundledUpgrade.length === 0) return;
+    const coreDir: string = this.store.coreDir(this.bundledUpgrade);
+    try {
+      const ready = JSON.parse(fs.readTextSync(`${this.store.homeDir()}/host-ready.json`)) as HostReadyFile;
+      const id = ready.bootIdentity;
+      if (ready.pid !== process.pid || id === undefined || id.coreVersion !== this.bundledUpgrade ||
+        id.coreDir !== coreDir || id.profile !== this.profile || id.profileDir !== this.profileDir() ||
+        !new RegExp('^sha256:[0-9a-f]{64}$').test(id.archiveStamp) ||
+        id.archiveStamp !== fs.readTextSync(`${coreDir}/.dshm-bundled-stamp`).trim()) {
+        throw new Error('启动身份与内置升级目标不一致');
+      }
+    } catch (e) {
+      throw new Error(`内置核心激活核验失败：${String(e)}`);
+    }
+    const decision = this.store.activate(this.bundledUpgrade, CoreHealth.PASS, '内置升级版本已启动');
+    if (decision.action === ActivationAction.REFUSE) throw new Error(decision.reason);
+    this.bundledUpgrade = '';
   }
 
   /**
@@ -822,6 +862,12 @@ fs.writeSync(f.fd, `${Date.now()} ${reason}\n`);
     this.lastFailureNote = '';
     try {
       const result: BundledInstallResult = await installBundledCores(resourceDir, workDir, this.store, verification, deferEviction);
+      const candidate: string = newestVersion(result.installed);
+      const current: string = this.store.readState().current;
+      if (this.profile === DshHost.PROFILE && !this.port.isRunning() && result.failed.length === 0 && current.length > 0 &&
+        candidate.length > 0 && compareVersions(candidate, current) > 0) {
+        this.bundledUpgrade = candidate;
+      }
       if (result.failed.length > 0) {
         this.lastFailureNote = result.note;
       }

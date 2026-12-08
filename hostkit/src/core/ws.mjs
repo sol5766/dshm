@@ -19,6 +19,7 @@
 import { EventEmitter } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
 import http from 'node:http';
+import https from 'node:https';
 import { Buffer } from 'node:buffer';
 
 /** RFC 6455 §1.3 magic GUID. */
@@ -475,7 +476,7 @@ export function acceptUpgrade(request, socket, head, options = {}) {
   socket.write(headers.join('\r\n'));
   socket.setNoDelay(true);
   const connection = new WsConnection(socket, { isServer: true, ...options });
-  if (head !== undefined && head.length > 0) connection.onData(head);
+  if (head !== undefined && head.length > 0) queueMicrotask(() => connection.onData(head));
   return connection;
 }
 
@@ -511,13 +512,15 @@ export function connect(url, options = {}) {
     // Resolve exactly once; later events (an `error` after the upgrade detached the HTTP layer) are
     // ignored by the already-settled promise.
     const succeed = (connection) => resolve(connection);
-    const request = http.request({
-      host: target.hostname,
+    const request = (secure ? https : http).request({
+      host: target.hostname.replace(/^\[|\]$/g, ''),
       port,
       path,
       method: 'GET',
       headers,
       protocol: secure ? 'https:' : 'http:',
+      ...(secure && options.checkServerIdentity ? { checkServerIdentity: options.checkServerIdentity } : {}),
+      ...(secure && options.ca ? { ca: options.ca } : {}),
       agent: false,
     });
     const timer = setTimeout(() => {
@@ -533,7 +536,9 @@ export function connect(url, options = {}) {
         return;
       }
       socket.setNoDelay(true);
-      succeed(new WsConnection(socket, { isServer: false, ...options }));
+      const connection = new WsConnection(socket, { isServer: false, ...options });
+      succeed(connection);
+      if (head.length > 0) queueMicrotask(() => connection.onData(head));
     });
     request.on('response', (response) => {
       clearTimeout(timer);

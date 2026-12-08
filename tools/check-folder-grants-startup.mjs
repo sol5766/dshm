@@ -24,6 +24,9 @@ function load(text, list = grants(), behavior = () => 'hang') {
   const timers = new Map();
   const calls = [];
   const logs = [];
+  const rootWrites = [];
+  let pendingWrite = null;
+  let lastOpenedPath = '';
   const schedule = (callback, delay) => {
     const id = ++sequence;
     timers.set(id, { at: now + delay, callback });
@@ -59,14 +62,25 @@ function load(text, list = grants(), behavior = () => 'hang') {
       }
     },
     fileIo: {
-      OpenMode: { CREATE: 1, READ_WRITE: 2, APPEND: 4 },
-      openSync() { return { fd: 1 }; },
-      writeSync(fd, line) { logs.push(line); }, closeSync() {}
+      OpenMode: { CREATE: 1, READ_WRITE: 2, APPEND: 4, TRUNC: 8, WRITE_ONLY: 16, READ_ONLY: 32 },
+      openSync(path, mode) { lastOpenedPath = String(path); return { fd: 1, path, mode }; },
+      writeSync(fd, line) {
+        // setUmlWorkspaceRoot 传的是 f.fd（数字），故按最近一次 openSync 的路径判定。
+        if (lastOpenedPath.endsWith('.tmp')) pendingWrite = { path: lastOpenedPath, body: line };
+        else logs.push(line);
+      },
+      fsyncSync() {}, unlinkSync() {}, closeSync() {},
+      renameSync(temp, target) {
+        if (String(target).endsWith('dshm-uml-root.json') && pendingWrite !== null) {
+          rootWrites.push({ target, body: pendingWrite.body });
+          pendingWrite = null;
+        }
+      }
     },
     hilog: { info() {}, warn() { if (diagnosticFailure) throw new Error('diagnostic'); } }
   });
   return {
-    ...api, calls, logs, timers,
+    ...api, calls, logs, timers, rootWrites,
     get now() { return now; }, get peak() { return peak; }, get reads() { return reads; },
     failRestore(value) { preferenceFailure = value; diagnosticFailure = value; },
     async tick(ms) {
@@ -104,8 +118,16 @@ async function suite(text, report = false) {
   assert.equal(all.restoresInFlight.size, 0);
   assert.deepEqual(all.calls.map(c => c.at), Array.from({ length: 16 }, (_, i) => Math.floor(i / 4) * 3000));
 
+  // r72：全部 activate 超时 ⇒ 没有任何有效授权，冷启动不得猜根、不得写 uml-root。
+  assert.equal(all.rootWrites.length, 0, '无有效授权时不得写 UML 根');
+
   const fast = load(text, grants(), () => 'ok');
   assert.match(await fast.restoreFolderGrants(context()), /^16\/16 /);
+  // r72：冷启动按 activate 成功的登记补写 uml-root（最新一条 = storedGrants 首条）。
+  assert.equal(fast.rootWrites.length, 1, '冷启动必须补写一次 UML 根');
+  assert.equal(fast.rootWrites[0].target, '/app/files/dshm-uml-root.json');
+  assert.equal(JSON.parse(fast.rootWrites[0].body).path, '/folder/0');
+  assert.equal(JSON.parse(fast.rootWrites[0].body).uri, 'file://docs/0');
   assert.equal(fast.now, 0);
   assert.equal(fast.peak <= 4, true);
   assert.equal(fast.timers.size, 0);
@@ -144,6 +166,9 @@ async function suite(text, report = false) {
   const summary = await mixedResult;
   assert.match(summary, /^14\/16 /);
   assert.match(summary, /\/folder\/0=超时 \| \/folder\/1=失败\(13900001 denied\) \| \/folder\/2=ok/);
+  // r72：最新两条失活时，补写必须落到第一条 activate 成功的登记（/folder/2），不是猜首条登记。
+  assert.equal(mixed.rootWrites.length, 1);
+  assert.equal(JSON.parse(mixed.rootWrites[0].body).path, '/folder/2');
   assert.equal(mixed.timers.size, 0);
   const logCount = mixed.logs.length;
   mixed.calls[0].resolve();
@@ -207,7 +232,7 @@ async function suite(text, report = false) {
   await flush();
   assert.equal(settlements, 2);
   assert.equal(watchdog.timers.size, 0);
-  if (report) console.log('PASS production restore/activate: 4 watchdog slots; 16 hangs=12000ms, underlying API peak=16 (not cancelled); immediate success=0ms; mixed 14 ok/1 failure/1 timeout=3000ms; getter rejection, API synchronous throw, single-flight, identity isolation, retry, duplicates, timer cleanup, late callbacks');
+  if (report) console.log('PASS production restore/activate: 4 watchdog slots; 16 hangs=12000ms, underlying API peak=16 (not cancelled); immediate success=0ms; mixed 14 ok/1 failure/1 timeout=3000ms; r72 cold-start uml-root rewrite (newest activated only, none when all fail); getter rejection, API synchronous throw, single-flight, identity isolation, retry, duplicates, timer cleanup, late callbacks');
 }
 
 await suite(source, true);

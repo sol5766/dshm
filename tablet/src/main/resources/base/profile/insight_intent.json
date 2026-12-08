@@ -1,0 +1,10 @@
+{
+  "insightIntentsSrcEntry": [
+    {
+      "srcEntry": "./ets/insightintents/StartNewSessionImpl.ets"
+    },
+    {
+      "srcEntry": "./ets/insightintents/QueryTaskStatusImpl.ets"
+    }
+  ]
+}

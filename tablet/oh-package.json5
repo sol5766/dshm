@@ -1,0 +1,16 @@
+{
+  "name": "tablet",
+  "version": "1.0.0",
+  "description": "DSHM 平板入口模块（tablet / DeepSeek Harness 鸿蒙客户端）",
+  "main": "",
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "libdshmpicker.so": "file:./src/main/cpp/types/libdshmpicker",
+    "connection": "file:../connection",
+    "appstate": "file:../appstate",
+    "dshcompat": "file:../dshcompat",
+    "platform": "file:../platform",
+    "hostruntime": "file:../hostruntime"
+  }
+}

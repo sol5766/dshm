@@ -193,18 +193,30 @@ function replaceFile(file, source) {
   renameSync(temp, file);
 }
 
+function isSupportedZod(root) {
+  const manifest = join(root, 'package.json');
+  if (!existsSync(manifest)) return false;
+  const metadata = JSON.parse(readFileSync(manifest, 'utf8'));
+  return metadata.name === 'zod' && metadata.version === supportedVersion;
+}
+
 function planZodFactories(stage) {
   const scope = join(stage, 'node_modules', '@deepseek-ai');
-  const roots = readdirSync(scope, { withFileTypes: true }).filter(entry => entry.isDirectory())
+  const nested = readdirSync(scope, { withFileTypes: true }).filter(entry => entry.isDirectory())
     .map(entry => join(scope, entry.name, 'node_modules', 'zod'))
-    .filter(root => existsSync(join(root, 'package.json')))
-    .filter(root => {
-      const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-      return metadata.name === 'zod' && metadata.version === supportedVersion;
-    });
-  if (!roots.length) throw new Error('Review bundled Zod version before sharing ESM implementations');
-
-  return { plans: factoryBundles.map(bundle => planZodBundle(stage, roots, bundle)), copies: roots.length };
+    .filter(root => isSupportedZod(root));
+  if (nested.length) {
+    return { plans: factoryBundles.map(bundle => planZodBundle(stage, nested, bundle)), copies: nested.length };
+  }
+  /*
+   * 0.2.3-alpha.3 起上游把 zod 依赖去重成顶层单份 4.6.6（alpha.2 是 77 份嵌套 4.6.6 + 顶层
+   * 4.6.7）。跨副本共享本来就是为了摊平 78 份副本的 V8 编译；单份副本没有可共享的对象，
+   * 保持原样即终态。指纹 schema（wrapperHash 按嵌套深度算）不为此扩形。
+   */
+  if (isSupportedZod(join(stage, 'node_modules', 'zod'))) {
+    return { plans: [], copies: 1, deduped: true };
+  }
+  throw new Error('Review bundled Zod version before sharing ESM implementations');
 }
 
 function planZodBundle(stage, roots, bundle) {
@@ -251,11 +263,13 @@ export function verifyZodFactories(stage) {
 }
 
 export function prepareZodFactories(stage, log = console.log) {
-  const { plans, copies } = planZodFactories(stage);
+  const { plans, copies, deduped } = planZodFactories(stage);
   for (const { factoryPath, implementation, wrappers } of plans) {
     if (implementation !== undefined) replaceFile(factoryPath, implementation);
     for (const { modulePath, wrapper } of wrappers) replaceFile(modulePath, wrapper);
   }
-  log('[pack-core] Shared audited Zod ESM implementations across ' + copies + ' bundled copies');
+  log(deduped
+    ? '[pack-core] Zod 已被上游去重为顶层单份 ' + supportedVersion + '，跨副本 ESM 共享无事可做（保持原样）'
+    : '[pack-core] Shared audited Zod ESM implementations across ' + copies + ' bundled copies');
   return copies;
 }

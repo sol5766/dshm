@@ -35,7 +35,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 // 形态事实（手机/平板 vs 2in1）：判据只对前者收口，见 isHandheldForm() 的长注释。
 import { FormFactor, readDeviceFacts, isFoldableDevice } from './DeviceFacts';
 // 目录授权的持久化与跨启动恢复：手持档"选完能读、重启也能读"的唯一开关，见 docs/105。
-import { GrantOutcome, rememberFolderGrant } from './FolderGrants';
+import { GrantOutcome, rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from './FolderGrants';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/filepicker';
@@ -350,6 +350,8 @@ export async function pickFolder(context: common.Context): Promise<PickedFolder>
       realPath, handheld ? 'true' : 'false', granted.note);
     const fallback: PickedFolder = claimed !== undefined ? claimed : await publicDownloadFolder(context);
     if (fallback.outcome === PickOutcome.PICKED && fallback.path.length > 0) {
+      // 只有新选目录与已记录 UML 根冲突才清；新选目录仍在已授权根内时保留正常授权。
+      await clearUmlWorkspaceRootOnConflict(context, realPath);
       return {
         outcome: PickOutcome.PICKED, uri: fallback.uri, path: fallback.path,
         name: fallback.name,

@@ -120,7 +120,7 @@ const zh = {
 	"location.context": "当前页面没有可用的窗口上下文。",
 	"location.threw": "调用文件管理时出错：{message}",
 	"body.hint": "这个文件由系统的文档预览窗打开，侧边栏不内嵌渲染。",
-	"body.done": "已交给系统预览窗。若没看到窗口，请再点一次。",
+	"body.done": "已请求系统预览。",
 	"error.noPath": "还没拿到这个文件的绝对路径，稍后再试。",
 	"error.noBridge": "当前不在 DSHM 客户端里，无法调用系统预览。",
 	"error.empty": "文件路径为空，系统预览未受理。",
@@ -141,7 +141,7 @@ const en = {
 	"location.context": "The current page has no usable window context.",
 	"location.threw": "Opening Files failed: {message}",
 	"body.hint": "This file opens in the system document preview window; the sidebar does not render it inline.",
-	"body.done": "Handed to the system preview window. If no window appeared, press again.",
+	"body.done": "System preview requested.",
 	"error.noPath": "The file's absolute path is not available yet. Try again in a moment.",
 	"error.noBridge": "Not running inside the DSHM client, so the system preview cannot be invoked.",
 	"error.empty": "The file path was empty; the system preview declined it.",
@@ -323,7 +323,11 @@ function EmptyAction(props) {
 function OfficeBody(props) {
 	const t = props.t;
 	const content = props.content;
-	const absolutePath = props.useResource(props.resourceAddress).value?.absolutePath;
+	const resource = props.useResource(props.resourceAddress).value;
+	const absolutePath = resource?.absolutePath;
+	react.useEffect(() => {
+		if (absolutePath && content.kind === "renderer") content.loaded(resource.version);
+	}, [content, absolutePath, resource?.version]);
 	const [banner, setBanner] = react.useState(null);
 	const seq = react.useRef(0);
 	const name = basenameOf(typeof absolutePath === "string" ? absolutePath : "");
@@ -423,25 +427,8 @@ function apply(ctx) {
 			// 非 "builtin" ⇒ 排序 rank 1，一定排在 rank 0 的内置 office 实现之前。
 			priority: "extension",
 			title: () => titleText,
-			// 【2026-10-05 改：bytes-complete → text-pages】
-			// 原为 "bytes-complete"（由宿主整读文件后把 content 交给正文）。真机实测：
-			// `workspaceFiles/readBytes` 从 10/05 起**每次都被客户端立刻取消**
-			// ——宿主日志（dshm-host.log，不轮转）里 10/04 是 3 请求 / 3 成功 / 0 取消，
-			// 10/05 变成 78 请求 / 78 取消 / 0 成功，取消耗时只有 3–13 ms；同期
-			// `workspaceFiles/stat`、`workspaceFiles/read` 一直 200。取消 ⇒ 宿主的
-			// `bridge()`（dsh-client-connection/lib/index.js:36-38）见连接关闭就 abort，
-			// 响应流里每个 chunk 被 `continue` 跳过、最后 `res.end()` 什么都不写 ⇒
-			// ArkWeb 记 ERR_EMPTY_RESPONSE ⇒ 前端显示 "读取失败：… Failed to fetch"。
-			// 结果：正文永远拿不到 content，一直停在空态，工具栏入口也不出现。
-			//
-			// 本插件的正文**不渲染文件内容**（只显示文件名 + 「系统预览」按钮），
-			// 所以根本不需要整读。改用 "text-pages" ⇒ 走的是**正常可用**的
-			// `workspaceFiles/read`（10/05 实测 200）；二进制文件会被判为不支持 ⇒
-			// 落到侧栏的 "unsupported" 分支，而**那个分支会渲染 `.actions` 槽**
-			// （上游 `lib/client.js:798` 的 `renderSlot("sidebar.right.tab.document.actions", fileOwner)`）
-			// ⇒ 我们的「系统预览」按钮得以出现并可用。
-			// ⚠️ 若哪天 readBytes 恢复（宿主侧那 78/78 的取消消失），可以再评估换回 bytes-complete。
-			loading: "text-pages",
+			// System preview opens the original file using its resource metadata.
+			loading: "renderer",
 			wrap: false
 		}), "dshm-office-system-preview: metadata");
 	} catch (error) {

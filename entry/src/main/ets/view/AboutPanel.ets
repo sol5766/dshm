@@ -1,5 +1,5 @@
 /**
- * 「关于」面板（顶栏「关于」菜单 → 版本信息 / 开源组件声明）。
+ * 「关于」面板（顶栏三点菜单 → 版本信息 / 开源组件声明）。
  *
  * ── 它显示什么（上架规范口径）──────────────────────────────────────────────
  *   入口一「版本信息」：应用版本 / 包名 / 构建模式 / dsh 核心版本、上游归属、技术支持；
@@ -21,18 +21,16 @@
  * 单独成组、默认收起（可展开、可逐条核对），其余第三方仍平铺。
  * 合规口径不变：**所有**第三方库仍完整列出，只是默认收起一组。
  *
- * ── 视觉口径（2026-11-11 第三次收口：两个入口必须"是同一个面板"）──────
- * 宽度 / 高度 / 圆角 / 阴影 / 底色两页完全一致（92% × 72%，最宽 560vp）。
- * 底色 = `#F7FFFFFF`（96% 白）+ `backdropBlur(12)`：
- *   · **不用** `backgroundBlurStyle` —— 它按系统 colorMode 取材质色，深色系统下会把
- *     整面板染成深灰（用户两次反馈的"黑黑的"就是这个）；
- *   · **不用** `sys.color.*` —— 本应用 `setColorMode(COLOR_MODE_NOT_SET)` 跟随系统，
- *     深色系统下 `background_primary` 就是深灰，同样会变黑。
- *   `backdropBlur` 只做纯高斯模糊、不掺主题色，卡片颜色由这里的常量决定
- *   ⇒ 深浅系统下都是同一张与 Web 白底一致的浅色卡片。
- *   模糊半径取 12：面板外面那层"点空白关闭"的遮罩已改为**全透明**（用户 2026-11-11
- *   要求"背景不要做其他的变化"），不再有 30% 黑可吸，圆角暗角问题从根上消失；
- *   12px 仍保留一点透光，配 1px 白描边压住边缘。
+ * ── 视觉口径（2026-12-08 晚第五次收口：实底卡，可读性优先）─────────────────
+ * 【当天两轮】上午曾按"沉浸光感"给面板挂 THICK 材质（uiMaterial），真机反馈**太透、
+ * 字看不清**（自绘 Column 没有 AlertDialog 那层系统底衬，材质透出 Web 内容压不住字）；
+ * 按用户裁决回退为**实底卡**——即原「版本声明」页样式：96% 白（深色外观给 96% 深灰
+ * `#F71C1C1E`）+ `backdropBlur(12)` + 1px 描边 + 阴影，底实字清。
+ * 保留当天的两项改进：①深浅**跟随应用外观**（`themeDark` 由父组件按 `themeMode`
+ * 传入，深色外观给深色卡与深色文字；不走系统 colorMode）；②鸿蒙化排版（圆角 24、
+ * 圆形「×」关闭钮、版本信息五项归组圆角卡）。
+ * 仍然**不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
+ * 与"跟随应用外观"口径不一致。
  * 内容一律靠左上：`Scroll.align(Alignment.TopStart)`（默认是 Center，内容短时会居中）
  * + `Column.alignItems(Start)`；版本页内容少，下方留白，不单独缩小整卡。
  *
@@ -60,6 +58,8 @@ export struct AboutPanel {
   @Prop coreVersion: string = '';
   /** 打开时定位的页签：`version`（版本信息）/ `oss`（开源组件声明）。 */
   @Prop initialTab: string = 'version';
+  /** 应用当前是否深色外观（父组件按 `themeMode` 传入）——决定材质深浅与回退底色。 */
+  @Prop themeDark: boolean = false;
   /** 关闭回调（父组件把 `aboutOpen` 置假）。 */
   onClose: () => void = (): void => {
   };
@@ -86,6 +86,38 @@ export struct AboutPanel {
   @State private copyleftRows: string[] = [];
   @State private selfLibsLine: string = '';
   @State private supportRows: string[] = [];
+
+  /*
+   * ── 深浅两套文字/底色常量（2026-12-08 引入）────────────────────────────
+   * 实底卡配色：浅色沿用 2026-11-11 的固定浅色卡配色，深色按鸿蒙深色面板惯例
+   * （主文字 #F1F1F1、次文字 #9C9C9C、分组底 8% 白）。
+   * 走取色函数而非 `sys.color.*`：应用 `setColorMode(COLOR_MODE_NOT_SET)` 跟随系统，
+   * 而**本面板要跟随应用外观**（themeMode，来自 Web 外观桥）——两者可能不同步。
+   */
+  /** 主文字色（标题、取值、清单正文）。 */
+  private txtPrimary(): string {
+    return this.themeDark ? '#FFF1F1F1' : '#FF1A1A1A';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+  }
+
+  /** 次文字色（标签、说明、脚注）。 */
+  private txtSecondary(): string {
+    return this.themeDark ? '#FF9C9C9C' : '#FF666666';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+  }
+
+  /** 弱文字色（生成时间等末位脚注）。 */
+  private txtFaint(): string {
+    return this.themeDark ? '#FF7A7A7A' : '#FF999999';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+  }
+
+  /** 分组卡底色（版本信息归组 / 关闭钮底衬，类系统设置列表分组）。 */
+  private groupBg(): string {
+    return this.themeDark ? '#14FFFFFF' : '#0D000000';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+  }
+
+  /** 分隔线颜色。 */
+  private dividerColor(): string {
+    return this.themeDark ? '#26FFFFFF' : '#FFE6E6E6';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+  }
 
   aboutToAppear(): void {
     this.loadNotices();
@@ -258,17 +290,17 @@ export struct AboutPanel {
       Text(title)
         .fontSize(Fs.TITLE_S) /* was 15 */
         .fontWeight(FontWeight.Bold)
-        .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+        .fontColor(this.txtPrimary())
         .width('100%')
       if (subtitle.length > 0) {
         Text(subtitle)
-          .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-          .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+          .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          .fontColor(this.txtSecondary())
           .width('100%')
       }
     }
     .width('100%')
-    .padding({ top: 14, bottom: 6 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
+    .padding({ top: 14, bottom: 6 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
   }
 
   @Builder
@@ -276,15 +308,15 @@ export struct AboutPanel {
     Row({ space: 10 }) {
       Text(label)
         .fontSize(Fs.CAPTION) /* was 12 */
-        .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+        .fontColor(this.txtSecondary())
         .width(96)
       Text(value.length > 0 ? value : '—')
         .fontSize(Fs.CAPTION) /* was 12 */
-        .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+        .fontColor(this.txtPrimary())
         .layoutWeight(1)
     }
     .width('100%')
-    .padding({ top: 3, bottom: 3 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
+    .padding({ top: 6, bottom: 6 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
   }
 
   @Builder
@@ -292,8 +324,8 @@ export struct AboutPanel {
     Column({ space: 2 }) {
       ForEach(rows, (row: string, index: number) => {
         Text(`${index + 1}. ${row}`)
-          .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-          .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+          .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          .fontColor(this.txtPrimary())
           .width('100%')
           .textAlign(TextAlign.Start)
       }, (row: string, index: number) => `${index}-${row}`)
@@ -306,13 +338,214 @@ export struct AboutPanel {
     Column({ space: 4 }) {
       ForEach(rows, (row: string, index: number) => {
         Text(row)
-          .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-          .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+          .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          .fontColor(this.txtPrimary())
           .width('100%')
           .textAlign(TextAlign.Start)
       }, (row: string, index: number) => `${index}-${row}`)
     }
     .width('100%')
+  }
+
+  /** 面板内容（标题栏 + 滚动正文）——材质分支与纯色回退分支共用，保证两页"是同一个面板"。 */
+  @Builder
+  private PanelBody() {
+    // 顶栏：标题 + 圆形关闭钮
+    Row() {
+      Text('关于')
+        .fontSize(17)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.txtPrimary())
+        .layoutWeight(1)
+      /* 鸿蒙化（2026-12-08）：文字「关闭」钮改系统弹窗惯例的圆形「×」，占位更小。 */
+      Button('×')
+        .fontSize(14)  // token-exempt: 关闭钮符号字号（系统弹窗关闭态符号，无对应 token）
+        .fontWeight(FontWeight.Medium)
+        .width(30)
+        .height(30)
+        .borderRadius(15)  // token-exempt: 圆形关闭钮几何（宽高 30 的正圆）
+        .backgroundColor(this.groupBg())
+        .fontColor(this.txtPrimary())
+        .onClick((): void => {
+          this.onClose();
+        })
+    }
+    .width('100%')
+    .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: 10 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+
+    Divider().color(this.dividerColor())
+
+    if (this.loadError.length > 0) {
+      Text(this.loadError)
+        .fontSize(Fs.CAPTION) /* was 12 */
+        .fontColor('#FFCC3333')  // token-exempt: 错误提示色（浅深两底均可读，固定红）
+        .width('100%')
+        .padding(12)
+    }
+
+    Scroll() {
+      Column() {
+        if (this.initialTab === 'version') {
+          this.SectionTitle('版本信息', '')
+          /*
+           * 鸿蒙化（2026-12-08）：五项版本信息归组为圆角分组卡（类系统设置列表），
+           * 行距同步放宽（6vp），替代原先的裸平铺。
+           */
+          Column() {
+            this.KeyValueRow('应用', 'DSHM（HarmonyOS 客户端）')
+            this.KeyValueRow('应用版本', this.appVersion)
+            this.KeyValueRow('包名', this.bundleName)
+            this.KeyValueRow('构建模式', this.buildMode)
+            this.KeyValueRow('dsh 核心版本', this.coreVersion)
+          }
+          .width('100%')
+          .borderRadius(12)  // token-exempt: 分组卡圆角（类系统设置列表分组）
+          .backgroundColor(this.groupBg())
+          .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
+          if (this.upstreamLine.length > 0) {
+            Text(this.upstreamLine)
+              .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+              .fontColor(this.txtSecondary())
+              .width('100%')
+              .padding({ top: Sp.S })
+          }
+
+          this.SectionTitle('技术支持', '')
+          Column() {
+            this.PlainList(this.supportRows)
+          }
+          .width('100%')
+          .borderRadius(12)  // token-exempt: 分组卡圆角（类系统设置列表分组）
+          .backgroundColor(this.groupBg())
+          .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
+
+          /*
+           * 【措辞必须避让品牌红线】本仓 `check-brand-surface` 规定**用户可见文案**不得出现
+           * 上游产品名（那属于上游，不是我们的品牌面）。商标归属声明
+           * **照旧成立**，只是改为"相关名称与标识"来引述，法务含义不减。
+           */
+          Text('上游相关名称与标识归其权利人所有；MIT 许可只授予版权权利，'
+            + '不授予商标、服务标记、标识、背书或官方隶属关系。DSHM与 DeepSeek 不存在隶属、授权、代理、'
+            + '背书或其他特定关系。')
+            .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+            .fontColor(this.txtSecondary())
+            .width('100%')
+            .padding({ top: 10, bottom: 18 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+        } else {
+          this.SectionTitle('开源组件声明',
+            '逐条列出随包第三方开源库与其许可证；本页清单由构建期脚本从实际随包内容生成')
+          if (this.summaryRows.length > 0) {
+            Text('许可证分布（核心树 npm 依赖）')
+              .fontSize(Fs.CAPTION) /* was 12 */
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.txtPrimary())
+              .width('100%')
+              .padding({ top: Sp.XS, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+            this.PlainList(this.summaryRows)
+          }
+          Text(`随包运行时与工具（${this.runtimeRows.length} 项）`)
+            .fontSize(Fs.CAPTION) /* was 12 */
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.txtPrimary())
+            .width('100%')
+            .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          this.NumberedList(this.runtimeRows)
+          Text(`随包原生共享库（${this.nativeRows.length} 个第三方库）`)
+            .fontSize(Fs.CAPTION) /* was 12 */
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.txtPrimary())
+            .width('100%')
+            .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          this.NumberedList(this.nativeRows)
+          if (this.selfLibsLine.length > 0) {
+            Text(this.selfLibsLine)
+              .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+              .fontColor(this.txtSecondary())
+              .width('100%')
+              .padding({ top: Sp.XS })
+          }
+          Text(`HarmonyOS 侧依赖（ohpm，${this.ohpmRows.length} 项）`)
+            .fontSize(Fs.CAPTION) /* was 12 */
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.txtPrimary())
+            .width('100%')
+            .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          this.NumberedList(this.ohpmRows)
+
+          /*
+           * 【上游核心组件默认收起（2026-11-11）】`@deepseek-ai/*` 占 npm 清单 340 条，
+           * 全部随 dsh 核心分发；平铺会把它下面 322 条真正的第三方库淹掉。
+           * 收起只是降噪，点开仍逐条可核对，信息没有删除。
+           */
+          Row() {
+            Text(`上游核心组件（${this.upstreamRows.length} 项，随 dsh 核心分发）`)
+              .fontSize(Fs.CAPTION) /* was 12 */
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.txtPrimary())
+            Blank()
+            Text(this.upstreamExpanded ? '收起' : '展开')
+              .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+              .fontColor(this.txtSecondary())
+          }
+          .width('100%')
+          .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          .onClick((): void => {
+            this.upstreamExpanded = !this.upstreamExpanded;
+          })
+          if (this.upstreamExpanded) {
+            this.NumberedList(this.upstreamRows)
+          }
+
+          Text(`其余第三方 npm 依赖（${this.npmRows.length} 个包）`)
+            .fontSize(Fs.CAPTION) /* was 12 */
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.txtPrimary())
+            .width('100%')
+            .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          this.NumberedList(this.npmRows)
+          Text('以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。')
+            .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+            .fontColor(this.txtSecondary())
+            .width('100%')
+            .padding({ top: Sp.S })
+
+          this.SectionTitle('源码与版权信息',
+            '采用 GPL / LGPL / MPL 等需要提供源码的组件，逐一列明上游获取地址')
+          /*
+           * 【必须同时保留上游版权与本地修改版权（2026-10-29 审核补）】漏掉上游那句等于
+           * 抹掉 MIT 要求的版权归属（`check-brand-surface` 的「关于页保留上游版权归属」正是守这条）。
+           */
+          Text('上游项目：MIT License，Copyright (c) 2026 DeepSeek')
+            .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+            .fontColor(this.txtPrimary())
+            .width('100%')
+          Text('DSHM应用与鸿蒙适配：MIT License，Copyright (c) 2026 sol')
+            .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+            .fontColor(this.txtPrimary())
+            .width('100%')
+          this.PlainList(this.copyleftRows)
+
+          if (this.generatedAt.length > 0) {
+            Text(`声明生成时间：${this.generatedAt}`)
+              .fontSize(10)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+              .fontColor(this.txtFaint())
+              .width('100%')
+              .padding({ top: Sp.S, bottom: 20 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+          }
+        }
+      }
+      .width('100%')
+      .padding({ left: Sp.L, right: Sp.L, top: Sp.S })
+      .alignItems(HorizontalAlign.Start)
+    }
+    /*
+     * 【必须显式 TopStart】Scroll 的 align 默认是 Center —— 内容比面板短时（版本页
+     * 就是这样）整块内容会垂直居中，看起来"没有左上对齐"。用户 2026-11-11 反馈
+     * 的正是这个。强制顶部 + 左侧对齐后，内容少就贴左上，下方留白。
+     */
+    .align(Alignment.TopStart)
+    .layoutWeight(1)
+    .scrollBar(BarState.Auto)
   }
 
   build() {
@@ -321,7 +554,7 @@ export struct AboutPanel {
        * 遮罩：**完全透明**，只用来接"点外面关闭"。
        * 【2026-11-11 用户反馈「子菜单呼出后 web 背景就有点黑，背景不要做其他的变化」】
        * 原来是 30% 黑（#4D000000），整块 Web 被压暗一档；现在不压暗、不加模糊，
-       * 背景保持原样，面板靠自身 96% 白 + 1px 描边 + 阴影区分层级。
+       * 背景保持原样，面板靠自身实底 + 描边 + 阴影区分层级。
        */
       Column()
         .width('100%')
@@ -330,197 +563,31 @@ export struct AboutPanel {
         .onClick((): void => {
           this.onClose();
         })
-      Column() {
-        // 顶栏：标题 + 关闭
-        Row() {
-          Text('关于')
-            .fontSize(17)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-            .fontWeight(FontWeight.Bold)
-            .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-            .layoutWeight(1)
-          Button('关闭')
-            .fontSize(13)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-            .height(30)
-            .backgroundColor('#FFF0F0F0')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-            .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-            .onClick((): void => {
-              this.onClose();
-            })
-        }
-        .width('100%')
-        .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: 10 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-
-        Divider().color('#FFE6E6E6')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-
-        if (this.loadError.length > 0) {
-          Text(this.loadError)
-            .fontSize(Fs.CAPTION) /* was 12 */
-            .fontColor('#FFCC3333')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-            .width('100%')
-            .padding(12)
-        }
-
-        Scroll() {
-          Column() {
-            if (this.initialTab === 'version') {
-              this.SectionTitle('版本信息', '')
-              this.KeyValueRow('应用', 'DSHM（HarmonyOS 客户端）')
-              this.KeyValueRow('应用版本', this.appVersion)
-              this.KeyValueRow('包名', this.bundleName)
-              this.KeyValueRow('构建模式', this.buildMode)
-              this.KeyValueRow('dsh 核心版本', this.coreVersion)
-              if (this.upstreamLine.length > 0) {
-                Text(this.upstreamLine)
-                  .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                  .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-                  .width('100%')
-                  .padding({ top: Sp.XS })
-              }
-
-              this.SectionTitle('技术支持', '')
-              this.PlainList(this.supportRows)
-
-              /*
-               * 【措辞必须避让品牌红线】本仓 `check-brand-surface` 规定**用户可见文案**不得出现
-               * 上游产品名（那属于上游，不是我们的品牌面）。商标归属声明
-               * **照旧成立**，只是改为"相关名称与标识"来引述，法务含义不减。
-               */
-              Text('上游相关名称与标识归其权利人所有；MIT 许可只授予版权权利，'
-                + '不授予商标、服务标记、标识、背书或官方隶属关系。DSHM与 DeepSeek 不存在隶属、授权、代理、'
-                + '背书或其他特定关系。')
-                .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-                .width('100%')
-                .padding({ top: 10, bottom: 18 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-            } else {
-              this.SectionTitle('开源组件声明',
-                '逐条列出随包第三方开源库与其许可证；本页清单由构建期脚本从实际随包内容生成')
-              if (this.summaryRows.length > 0) {
-                Text('许可证分布（核心树 npm 依赖）')
-                  .fontSize(Fs.CAPTION) /* was 12 */
-                  .fontWeight(FontWeight.Medium)
-                  .width('100%')
-                  .padding({ top: Sp.XS, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                this.PlainList(this.summaryRows)
-              }
-              Text(`随包运行时与工具（${this.runtimeRows.length} 项）`)
-                .fontSize(Fs.CAPTION) /* was 12 */
-                .fontWeight(FontWeight.Medium)
-                .width('100%')
-                .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-              this.NumberedList(this.runtimeRows)
-              Text(`随包原生共享库（${this.nativeRows.length} 个第三方库）`)
-                .fontSize(Fs.CAPTION) /* was 12 */
-                .fontWeight(FontWeight.Medium)
-                .width('100%')
-                .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-              this.NumberedList(this.nativeRows)
-              if (this.selfLibsLine.length > 0) {
-                Text(this.selfLibsLine)
-                  .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                  .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-                  .width('100%')
-                  .padding({ top: Sp.XS })
-              }
-              Text(`HarmonyOS 侧依赖（ohpm，${this.ohpmRows.length} 项）`)
-                .fontSize(Fs.CAPTION) /* was 12 */
-                .fontWeight(FontWeight.Medium)
-                .width('100%')
-                .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-              this.NumberedList(this.ohpmRows)
-
-              /*
-               * 【上游核心组件默认收起（2026-11-11）】`@deepseek-ai/*` 占 npm 清单 340 条，
-               * 全部随 dsh 核心分发；平铺会把它下面 322 条真正的第三方库淹掉。
-               * 收起只是降噪，点开仍逐条可核对，信息没有删除。
-               */
-              Row() {
-                Text(`上游核心组件（${this.upstreamRows.length} 项，随 dsh 核心分发）`)
-                  .fontSize(Fs.CAPTION) /* was 12 */
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor('#FF1A1A1A')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-                Blank()
-                Text(this.upstreamExpanded ? '收起' : '展开')
-                  .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                  .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-              }
-              .width('100%')
-              .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-              .onClick((): void => {
-                this.upstreamExpanded = !this.upstreamExpanded;
-              })
-              if (this.upstreamExpanded) {
-                this.NumberedList(this.upstreamRows)
-              }
-
-              Text(`其余第三方 npm 依赖（${this.npmRows.length} 个包）`)
-                .fontSize(Fs.CAPTION) /* was 12 */
-                .fontWeight(FontWeight.Medium)
-                .width('100%')
-                .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-              this.NumberedList(this.npmRows)
-              Text('以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。')
-                .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                .fontColor('#FF666666')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-                .width('100%')
-                .padding({ top: Sp.S })
-
-              this.SectionTitle('源码与版权信息',
-                '采用 GPL / LGPL / MPL 等需要提供源码的组件，逐一列明上游获取地址')
-              /*
-               * 【必须同时保留上游版权与本地修改版权（2026-10-29 审核补）】漏掉上游那句等于
-               * 抹掉 MIT 要求的版权归属（`check-brand-surface` 的「关于页保留上游版权归属」正是守这条）。
-               */
-              Text('上游项目：MIT License，Copyright (c) 2026 DeepSeek')
-                .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                .width('100%')
-              Text('DSHM应用与鸿蒙适配：MIT License，Copyright (c) 2026 sol')
-                .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                .width('100%')
-              this.PlainList(this.copyleftRows)
-
-              if (this.generatedAt.length > 0) {
-                Text(`声明生成时间：${this.generatedAt}`)
-                  .fontSize(10)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-                  .fontColor('#FF999999')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
-                  .width('100%')
-                  .padding({ top: Sp.S, bottom: 20 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-              }
-            }
-          }
-          .width('100%')
-          .padding({ left: Sp.L, right: Sp.L, top: Sp.S })
-          .alignItems(HorizontalAlign.Start)
-        }
-        /*
-         * 【必须显式 TopStart】Scroll 的 align 默认是 Center —— 内容比面板短时（版本页
-         * 就是这样）整块内容会垂直居中，看起来"没有左上对齐"。用户 2026-11-11 反馈
-         * 的正是这个。强制顶部 + 左侧对齐后，内容少就贴左上，下方留白。
-         */
-        .align(Alignment.TopStart)
-        .layoutWeight(1)
-        .scrollBar(BarState.Auto)
-      }
       /*
-       * 【2026-11-11 用户裁决（第二次）：两个入口必须"看起来是同一个面板"】
-       * 宽度、高度、圆角、阴影、底色全部统一 —— 不再按页签给不同尺寸；版本页内容少，
-       * 内容靠左上排，下方留白即可。
-       *
-       * 底色 = 96% 白 + 轻模糊（`backdropBlur(12)`），**不用** `backgroundBlurStyle`：
-       * 后者的材质色由系统 colorMode 决定，深色系统下会把整面板染成深灰（真机就是
-       * 这个"黑黑的"）。`backdropBlur` 只做模糊、不掺主题色。
-       *
-       * 【为什么模糊半径是 12】面板外的"点空白关闭"遮罩已改为全透明，不再有 30% 黑
-       * 可被圆角采样（那正是旧版"左右上角发黑"的成因）；12px 只留轻透光。
+       * 【2026-12-08 晚第五次收口：材质实测过透 → 回退实底卡，可读性优先】
+       * 上午的沉浸光感版（THICK 材质）真机反馈"太透了，字都看不清"——
+       * 材质在自绘 Column 上没有 AlertDialog 那层系统底衬，透出 Web 内容压不住字。
+       * 按用户裁决回退为**实底卡**（即原「版本声明」页样式）：96% 白（深色外观给
+       * 96% 深灰 `#F71C1C1E`）+ `backdropBlur(12)` + 1px 描边 + 阴影——底实字清。
+       * 保留：深浅跟随应用外观（`themeDark`，来自 Web 外观桥）、鸿蒙化排版
+       * （圆角 24、圆形「×」关闭钮、版本信息归组卡）。
+       * **不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
+       * 与本面板"跟随应用外观"的口径不一致。
        */
+      Column() {
+        this.PanelBody()
+      }
       .width('92%')
       .height('72%')
       .constraintSize({ maxWidth: 560 })
-      .borderRadius(22)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
-      .backgroundColor('#F7FFFFFF')  // token-exempt: 关于面板固定浅色（与 Web 白底统一，不跟系统深浅）
+      .borderRadius(24)  // token-exempt: 鸿蒙弹窗圆角（两页统一的容器圆角）
+      .backgroundColor(this.themeDark ? '#F71C1C1E' : '#F7FFFFFF')  // token-exempt: 实底卡——可读性优先（96% 白/深灰），随应用外观双套
       .backdropBlur(12)
-      .border({ width: 1, color: '#80FFFFFF' })  // token-exempt: 压住模糊在圆角处的暗边
-      .shadow({ radius: 28, color: '#33000000', offsetY: 10 })
+      .border({
+        width: 1,
+        color: this.themeDark ? '#26FFFFFF' : '#80FFFFFF'
+      })  // token-exempt: 压住模糊在圆角处的暗边，随应用外观双套
+      .shadow({ radius: 28, color: '#33000000', offsetY: 10 })  // token-exempt: 层级投影（实底卡无材质自带投影，须显式给）
       .clip(true)
     }
     .width('100%')

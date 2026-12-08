@@ -255,7 +255,7 @@ function nativeBehavior(src, code, ability) {
   let tick = 0;
   const abilityBack = runInNewContext('(function() { ' + method(ability, 'onBackPressed').replace(/^\s*onBackPressed\(\)\s*\{/, '').replace(/\}\s*$/, '')
     .replace(/AppStorage.get<number>/g, 'AppStorage.get').replace(/AppStorage.setOrCreate<number>/g, 'AppStorage.setOrCreate') + ' })', {
-    isHandheldForm: () => host.handheld, KEY_BACK_TICK: 'dshBackTick',
+    isHandheldForm: () => host.handheld, KEY_BACK_TICK: 'dshBackTick', WindowKind: { MAIN: 'main' },
     AppStorage: { get: () => tick, setOrCreate: (key, value) => { tick = value; host.onBackTickRequest(); } }
   });
   const reply = (index = calls.length - 1, error = null, result = calls[index].result) => calls[index].callback(error, result);
@@ -291,7 +291,21 @@ function nativeBehavior(src, code, ability) {
   f.model.editor = false; page(); reply(); advance(0); assert.equal(f.model.exits, 2);
   host.handheld = false;
   const count = calls.length;
-  assert.equal(abilityBack(), !method(ability, 'onBackPressed').includes('if (!isHandheldForm())'));
+  const trayCalls = [];
+  const desktop = { launchParams: { kind: 'main' }, exiting: false,
+    handleWindowWillClose: () => Promise.resolve(true),
+    removeTrayIfLastWindow: source => trayCalls.push(source) };
+  const desktopHandled = method(ability, 'onBackPressed').includes("handleWindowWillClose('Back')");
+  assert.equal(abilityBack.call(desktop), desktopHandled || !method(ability, 'onBackPressed').includes('if (!isHandheldForm())'));
+  assert.equal(trayCalls.length, 0, 'consumed desktop Back must not touch the tray');
+  if (desktopHandled) {
+    assert.equal(abilityBack.call({ launchParams: { kind: 'session' }, exiting: false,
+      removeTrayIfLastWindow: source => trayCalls.push(source) }), false);
+    assert.equal(abilityBack.call({ launchParams: { kind: 'main' }, exiting: true,
+      removeTrayIfLastWindow: source => trayCalls.push(source) }), false);
+    assert.deepEqual(trayCalls, ['Back', 'Back'],
+      'system-default Back paths drop the tray while the window still lives');
+  }
   host.onBackTickRequest(); host.requestWebRootBack();
   assert.equal(host.onBackPress(), false); assert.equal(calls.length, count);
   let backwards = 0;

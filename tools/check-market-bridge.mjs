@@ -120,6 +120,26 @@ process.env.DSHM_SANDBOX_HOME = sandbox;
 
 const mod = await import(pathToFileURL(join(ROOT, ...PLUGIN_REL.split('/'))).href);
 
+// Exercise the embedded host default even when the version shim would succeed.
+{
+  const bootSource = readFileSync(join(ROOT, 'hostcore/app/main.js'), 'utf8');
+  const assignment = bootSource.match(/^process\.env\.DSHM_MARKET_BRIDGE \?\?= 'force';$/m);
+  const oldMode = process.env.DSHM_MARKET_BRIDGE;
+  delete process.env.DSHM_MARKET_BRIDGE;
+  try {
+    if (assignment) Function('process', assignment[0])(process);
+    const services = new Map();
+    let probes = 0;
+    const attached = mod.provideMarketBridge({ provide: (key, value) => services.set(key, value) },
+      { name: 'ondevice', dir: profileDir }, () => { probes++; return true; });
+    check('端侧默认走安装队列，即使版本命令可用', Boolean(assignment) && attached && probes === 0
+      && typeof services.get('desktopPnpm')?.installPlugin === 'function');
+  } finally {
+    if (oldMode === undefined) delete process.env.DSHM_MARKET_BRIDGE;
+    else process.env.DSHM_MARKET_BRIDGE = oldMode;
+  }
+}
+
 /* ── 上游 `dsh-skin-market@0.1.57` 的形状（`lib/index.js` 的蒸馏：只留本桥关心的两处锚点 + 上下文） ──
  * 两处锚点（`officialDesktop` 判据 / desktop 分支的 `desktopHost.effect(…)`）与真机
  * `<profileDir>/node_modules/dsh-skin-market/lib/index.js` **逐字一致**（缩进属于上游源码）。
@@ -231,14 +251,18 @@ const DSHMARKET_CLIENT_TARGET = DSHMARKET_CLIENT_HEAD + DSHMARKET_THUMB_TARGET +
     // 【为什么这两件事必须分开】接管（provide `desktopProfiles`/`desktopPnpm`）是把市场包操作
     // 从假壳链路改道到进程内队列 —— PC/2in1 档**不能**这么做（会把 `dshmarket` 插件市场一起改道）。
     // 而「把皮肤的官方 Desktop 判据收窄」是另一件事：不收窄，PC 档皮肤市场仍显示「需手动安装」。
-    writeFileSync(join(binDir, 'pnpm'), '#!/bin/sh\necho "10.0.0 (dshm install-queue shim)"\nexit 0\n', 'utf8');
+    writeFileSync(join(binDir, 'pnpm'), '#!/bin/sh\nsleep 0.2\necho "10.0.0 (dshm install-queue shim)"\nexit 0\n', 'utf8');
     chmodSync(join(binDir, 'pnpm'), 0o755);
     const a3Profile = join(sandbox, 'a3-profile');
     const a3File = join(a3Profile, 'node_modules', 'dsh-skin-market', 'lib', 'index.js');
     mkdirSync(dirname(a3File), { recursive: true });
     writeFileSync(a3File, UPSTREAM_SHAPE, 'utf8');
     const ctx3 = fakeCtx();
-    const attached3 = mod.provideMarketBridge(ctx3, { name: 'ondevice', dir: a3Profile });
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 10);
+    const attached3 = await mod.provideMarketBridgeAtBoot(ctx3, { name: 'ondevice', dir: a3Profile });
+    clearInterval(timer);
+    check('A3c event loop serviced during pnpm probe', ticks > 0, `ticks=${ticks}`);
     const a3After = readFileSync(a3File, 'utf8');
     check('A3 假壳真能跑 ⇒ 不接管（attached=false，且一个服务都不 provide）',
       attached3 === false && ctx3.provided.size === 0,
@@ -276,7 +300,7 @@ const DSHMARKET_CLIENT_TARGET = DSHMARKET_CLIENT_HEAD + DSHMARKET_THUMB_TARGET +
   //     （只有非 Windows 能构造），所以在源码层把这条口径钉住。
   {
     const src = readFileSync(join(ROOT, ...PLUGIN_REL.split('/')), 'utf8');
-    const shimAt = src.indexOf('if (!forced && shimRunnable()) {');
+    const shimAt = src.indexOf('if (!forced && runnable()) {');
     const patchAt = src.indexOf('patchMarketCliBranch(profileDir).reason');
     const firstProvideAt = src.indexOf('hostCtx.provide(');
     check('A7 假壳分支里先贴挂载契约补丁再早退（补丁在 provide 之前；早退分支自身不 provide）',
@@ -540,7 +564,7 @@ const DSHMARKET_CLIENT_TARGET = DSHMARKET_CLIENT_HEAD + DSHMARKET_THUMB_TARGET +
   check('H2 pack-core 真的调用它（不是只定义）', /\n\s*patchMarketDesktopRuntime\(\);/.test(packCore));
   check('H3 注入标记与门禁一致', packCore.includes("const MARK = 'DSHM_MARKET_BRIDGE_BOOT';"));
   check('H4 注入串里确实调用了插件本体（两个 provide 由插件做，注入串只负责调用）',
-    packCore.includes('mkt.provideMarketBridge(hostCtx, profileContext);'));
+    packCore.includes('await mkt.provideMarketBridgeAtBoot(hostCtx, profileContext);'));
   check('H5 插件在 pack-core 的自带插件清单里',
     packCore.includes("{ name: '@deepseek-ai/dshm-market-bridge', dir: 'dshm-market-bridge' }"));
   const pkg = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'plugins', 'dshm-market-bridge', 'package.json'), 'utf8'));

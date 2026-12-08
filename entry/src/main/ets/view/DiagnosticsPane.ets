@@ -365,6 +365,11 @@ export struct DiagnosticsPane {
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
+
+      Text('bm、aa、hilog、hidumper 或 hdc 不可用时，不模拟系统命令结果。本页与导出的本应用报告是 DSHM 的诊断出口；报告不是整机系统日志。')
+        .fontSize(Fs.CAPTION)
+        .fontColor($r('sys.color.font_tertiary'))
+        .width('100%')
     }
     .width('100%')
     .padding(Sp.M)

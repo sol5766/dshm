@@ -34,7 +34,7 @@ import {
 } from 'node:crypto';
 
 /** Wire version of the tunnel protocol. */
-export const TUNNEL_VERSION = 1;
+export const TUNNEL_VERSION = 2;
 /** HKDF info strings — changing either one is a wire break. */
 export const INFO_ENC = 'dshkit-tunnel-v1-enc';
 export const INFO_MAC = 'dshkit-tunnel-v1-mac';
@@ -161,6 +161,39 @@ export function deriveSessionKeys(shared, hostPubB64u, devicePubB64u) {
   const saltHash = sha256(Buffer.concat([unb64u(hostPubB64u), unb64u(devicePubB64u)]));
   const kEnc = Buffer.from(hkdfSync('sha256', shared, saltHash, `${INFO_ENC}|${AAD_PREFIX.toString('utf8')}`, 32));
   const kMac = Buffer.from(hkdfSync('sha256', shared, saltHash, `${INFO_MAC}|${AAD_PREFIX.toString('utf8')}`, 32));
+  return { kEnc, kMac, saltHash };
+}
+
+// 配对票据不得在无TLS的局域网中明文传输；二维码固定公钥作为加密接收方。
+export function sealPairing(body, devicePrivate, hostPub) {
+  const nonce = randomBytes(12);
+  const shared = agree(devicePrivate, hostPub);
+  const key = Buffer.from(hkdfSync('sha256', shared, nonce, 'dshkit-pair-v2', 32));
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(body.devicePub));
+  const data = Buffer.concat([cipher.update(JSON.stringify(body)), cipher.final(), cipher.getAuthTag()]);
+  return { v: 2, devicePub: body.devicePub, nonce: b64u(nonce), sealed: b64u(data) };
+}
+
+export function openPairing(packet, hostPrivate) {
+  const nonce = unb64u(packet.nonce);
+  const data = unb64u(packet.sealed);
+  if (packet.v !== 2 || nonce.length !== 12 || data.length < 17) throw new Error('invalid sealed pairing');
+  const key = Buffer.from(hkdfSync('sha256', agree(hostPrivate, packet.devicePub), nonce, 'dshkit-pair-v2', 32));
+  const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+  decipher.setAAD(Buffer.from(packet.devicePub));
+  decipher.setAuthTag(data.subarray(-16));
+  const body = JSON.parse(Buffer.concat([decipher.update(data.subarray(0, -16)), decipher.final()]).toString());
+  if (body.devicePub !== packet.devicePub) throw new Error('pairing identity mismatch');
+  return body;
+}
+
+// v2将完整双方随机数纳入密钥派生，避免静态身份重连复用AES-GCM密钥/短nonce前缀。
+export function deriveTunnelKeys(shared, hostPub, devicePub, clientNonce, serverNonce) {
+  if (clientNonce.length !== 16 || serverNonce.length !== 16) throw new Error('invalid handshake nonce');
+  const saltHash = sha256(Buffer.concat([Buffer.from('dshkit-tunnel-v2'), unb64u(hostPub), unb64u(devicePub), clientNonce, serverNonce]));
+  const kEnc = Buffer.from(hkdfSync('sha256', shared, saltHash, INFO_ENC, 32));
+  const kMac = Buffer.from(hkdfSync('sha256', shared, saltHash, INFO_MAC, 32));
   return { kEnc, kMac, saltHash };
 }
 

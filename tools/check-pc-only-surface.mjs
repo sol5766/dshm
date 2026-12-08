@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const MODULE_FILES = new Map([
-  ['entry/src/main/module.json5', ['tablet', '2in1']],
+  ['entry/src/main/module.json5', ['2in1']],
   ['phone/src/main/module.json5', ['phone']],
   ['hostruntime/src/main/module.json5', ['phone', 'tablet', '2in1']],
 ]);
@@ -47,7 +47,7 @@ function sourceFiles(dir, out = []) {
 
 function selfTest() {
   const problems = [];
-  if (JSON.stringify(MODULE_FILES.get('entry/src/main/module.json5')) !== JSON.stringify(['tablet', '2in1'])) {
+  if (JSON.stringify(MODULE_FILES.get('entry/src/main/module.json5')) !== JSON.stringify(['2in1'])) {
     problems.push('desktop/tablet entry mapping drifted');
   }
   if (JSON.stringify(MODULE_FILES.get('hostruntime/src/main/module.json5')) !== JSON.stringify(['phone', 'tablet', '2in1'])) {

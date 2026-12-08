@@ -9,7 +9,7 @@
  *
  * 【用法】place-host-app 之后、build 之前跑：node tools/assert-resfile-sync.mjs
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,8 +18,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = [
   'dshm-update-transaction.cjs',
   'dshm-profile-writer.cjs',
+  'dshm-device-control.cjs',
+  'dshm-floating.cjs',
+  'dshm-remote.cjs',
   'main.js',
   'startup-work.cjs',
+  'dshm-plugin-state.js',
   'tar-gz.cjs',
   'jitless-env.cjs',
   'worker-bootstrap.cjs',
@@ -52,7 +56,9 @@ const FILES = [
   //   · python-worker.cjs 是 worker 入口 ⇒ 漏掉它只会让**首个 python 请求**失败
   //     （MODULE_NOT_FOUND 被端点吞成一行 diag），启动日志毫无异常 —— 正是本门禁存在的理由。
   'python-bridge-async.cjs',
-  'python-worker.cjs',
+  'python-site-preset.cjs',
+  'dshm-pet-host.cjs',
+  'dshm-pet-shim.js',
   // 插件独立 Node CLI（2026-10-25）：main.js 顶层 require；漏掉它 Host 直接
   // MODULE_NOT_FOUND。随包 nodecli 本体由 tools/build-node-cli.mjs 生成。
   'node-runtime-provision.cjs',
@@ -93,6 +99,21 @@ for (const name of FILES) {
   } else {
     console.error(`FAIL：${name} 不一致（hostcore ${src.length}B vs resfile ${dst.length}B）——重跑 place-host-app.mjs`);
     failed += 1;
+  }
+}
+
+const REMOTE_FILES = ['phone-client.mjs', 'core/crypto.mjs', 'core/frames.mjs', 'core/pairing.mjs', 'core/tunnel.mjs', 'core/ws.mjs'];
+for (const name of REMOTE_FILES) {
+  const srcPath = join(SRC_DIR, 'remote', name);
+  const dstPath = join(DST_DIR, 'remote', name);
+  if (!existsSync(srcPath) || !existsSync(dstPath)) {
+    console.error(`FAIL：远程连接文件缺失：${name}`);
+    failed += 1;
+  } else if (!readFileSync(srcPath).equals(readFileSync(dstPath))) {
+    console.error(`FAIL：远程连接文件不一致：${name}`);
+    failed += 1;
+  } else {
+    console.log(`ok  ：remote/${name} 一致`);
   }
 }
 

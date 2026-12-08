@@ -16,10 +16,9 @@
  *      每次启动截断——取证必须走 diag）。行本身不删：仍在
  *      .dshm-plugin-rows.yml 里，包修好（重装）后下次启动自动恢复。
  *   2. 自愈（writeBootFailMarker / quarantineAfterBootFailure）：fail() 时往
- *      $DSH_HOME 写启动失败标记；下次启动在拼行之前发现标记 ⇒ 把整个用户行
- *      文件**改名**隔离（.quarantine-<ts>，保数据不删）再清标记。兜住
- *      「文件都在但 import 崩」这类预检拦不住的死锁。宁可误隔离（用户行被
- *      隔离后插件全下线，但 Host 活着、UI 可用），不可让 Host 起不来。
+ *      $DSH_HOME 写启动失败标记；下次启动先保留所有用户配置与依赖清单，
+ *      只按失败类别定位坏包并由逐行预检跳过坏引用。源文件不改名、不清空，
+ *      避免一次无关启动故障让插件列表归零；坏行和坏包仍由既有预检留痕。
  *
  * 【入口判据为什么是"exports 优先，候选任一缺失即判坏"】
  *   · Node 语义：package.json 有 exports 时 require/import 都走 exports，
@@ -330,7 +329,7 @@ function entryFileResolves(pkgDir, rel) {
  * 「插件页关掉核心行」整个功能废掉（真机实证：启停写进行文件后全部不生效）。
  * 启用行的 id 对安装插件而言就是 profile/node_modules 下的包名，预检路径成立（D27 本意）。
  */
-function prefilterUserRows(rowsText, profileDir) {
+function prefilterUserRows(rowsText, profileDir, knownSeedIds = new Set()) {
   const lines = rowsText.split('\n');
   const kept = [];
   const dropped = [];
@@ -367,7 +366,8 @@ function prefilterUserRows(rowsText, profileDir) {
       continue;
     }
     const disabled = block.some((b) => /^\s+disabled:\s*true\b/.test(b));
-    const reason = disabled ? '' : userRowLoadable(profileDir, id);
+    const intentOnly = block.slice(1).length === 1 && /^\s+disabled:\s*(?:true|false)\s*$/.test(block[1]);
+    const reason = disabled || (intentOnly && knownSeedIds.has(id)) ? '' : userRowLoadable(profileDir, id);
     if (reason.length === 0) {
       for (const b of block) {
         kept.push(b);
@@ -518,7 +518,19 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
     return out.map((ls) => ls.join('\n').replace(/\s+$/, ''));
   };
 
-  const seedKeys = new Set(splitEntries(withoutManaged(seedText)).map(keyOf).filter((k) => k.length > 0));
+  const seedEntries = splitEntries(withoutManaged(seedText));
+  const seedKeys = new Set(seedEntries.map(keyOf).filter((k) => k.length > 0));
+  for (const entry of seedEntries) {
+    if (!/^-\s+insert:\s*$/.test(entry.split('\n')[0])) {
+      continue;
+    }
+    for (const line of entry.split('\n').slice(1)) {
+      const match = /^\s+-\s+id:\s*(.+)$/.exec(line);
+      if (match !== null) {
+        seedKeys.add(match[1].trim().replace(/^['"]|['"]$/g, ''));
+      }
+    }
+  }
   const kept = [];
   for (const entry of splitEntries(withoutManaged(prevText))) {
     const key = keyOf(entry);
@@ -527,6 +539,24 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
       continue;
     }
     if (seedKeys.has(key)) {
+      // Settings saves can reserialize the entire seed, including its arrays.
+      // Carry edited PC terminal rows, but let shipped rows migrate on upgrade.
+      if (process.env.DSHM_NATIVE_TERMINAL_ONLY === '1' && ['terminal-controller', 'terminal-bash'].includes(key)) {
+        try {
+          const yaml = require(require.resolve('js-yaml', { paths: [process.env.DSHM_CORE_DIR || __dirname] }));
+          const [row] = yaml.load(entry);
+          const cfg = row.config || {};
+          const known = key === 'terminal-bash'
+            ? ['/usr/bin/zsh', '/bin/bash'].includes(cfg.shellPath) && JSON.stringify(cfg.shellArgs) === '["-i"]'
+              && Object.keys(cfg).length === 2
+            : [['bash', 'sh'], ['sh', 'zsh', 'bash'], ['/usr/bin/zsh', 'sh'], ['/usr/bin/zsh', 'bash', 'sh']]
+              .some(list => JSON.stringify(list) === JSON.stringify(cfg.shellCandidates))
+              && Object.keys(cfg).every(field => field === 'shellCandidates' || field === 'shell')
+              && (!cfg.shell || (cfg.shell.path === '/usr/bin/zsh' && cfg.shell.name === 'zsh'
+                && JSON.stringify(cfg.shell.args) === '["-i"]' && Object.keys(cfg.shell).length === 3));
+          if (!known || Object.keys(row).some(field => field !== 'id' && field !== 'config')) kept.push(entry);
+        } catch (error) { iLog(`Could not classify previous ${key} configuration: ${error.message}`); }
+      }
       continue;                            // 种子已定义：以种子为准（升级要能流入）
     }
     /*
@@ -701,6 +731,29 @@ function migrateRescueRows(rowsPath, hasExternal, io) {
 }
 
 /**
+ * 确保用户行账本文件存在（2026-12-04 端侧报告 P1-4 / E1）。
+ *
+ * 【为什么必须落一个文件】「设置 → 插件」的启停、网页分支的镜像写入、以及下次启动的
+ * 合成都以这份账本为准。过去"没有用户行"就完全不建文件，结果是：
+ *   · 端侧取证只能看到"文件缺失"，无法区分"用户没改过"和"写入链断了"；
+ *   · 网页端第一次拨开关时才懒创建，写失败也没有可对照的原件。
+ * 建一个只含注释头的空账本既能表达"当前没有任何用户行"，也让首写有明确目标。
+ * 注释行不参与合成（见 composeUserRows 的读入过滤），不会凭空产生插件行。
+ */
+function ensureUserRowsLedger(rowsPath, iLog) {
+  try {
+    fs.writeFileSync(rowsPath,
+      '# DSHM 用户插件行账本：「设置 → 插件」写入，一行一个 - id / disabled\n', { encoding: 'utf8', flag: 'wx' });
+    if (typeof iLog === 'function') { iLog(`用户插件行账本已创建：${rowsPath}`); }
+    return true;
+  } catch (e) {
+    if (e.code === 'EEXIST') { return false; }
+    if (typeof iLog === 'function') { iLog('用户插件行账本创建失败（本次不落盘）：' + e.message); }
+    return false;
+  }
+}
+
+/**
  * 把用户行拼到 profile 的 patch 文件末尾（E91 原逻辑）+ 预处理（D27 新增）。
  * io 注入 log/diag（与 dshm-installer.installSpec 的注入模式一致）：
  *   · log  → node-output.log（每次启动截断，流程性信息）
@@ -718,6 +771,7 @@ function composeUserRows(profileDir, io) {
     iLog(`用户插件行：已从旧名 ${USER_ROWS_FILENAME.replace('.dshm-', '.hdsh-')} 迁移`);
   }
   const rowsPath = path.join(profileDir, USER_ROWS_FILENAME);
+  ensureUserRowsLedger(rowsPath, iLog);
   /*
    * ── 内置救援插件让位（2026-11-12，docs/410）─────────────────────────────
    *
@@ -742,7 +796,13 @@ function composeUserRows(profileDir, io) {
   const hasMarket = ensureMarketRows(profileDir, profileName, opts);
   let rows = '';
   try {
-    rows = fs.readFileSync(rowsPath, 'utf8').trim();
+    /*
+     * 账本可能带注释头（ensureUserRowsLedger 新建时写的那一行，或用户手写说明）。
+     * 注释不是插件行：先剔除整行注释再判空/合成，避免把说明文字拼进运行 patch。
+     */
+    const rawRows = fs.readFileSync(rowsPath, 'utf8');
+    // 只有整个文档都是注释/空白才忽略；标量内部缩进的 # 是数据。
+    rows = rawRows.split('\n').every((line) => /^\s*(?:#.*)?$/.test(line)) ? '' : rawRows.trim();
   } catch (e) {
     rows = ''; // 用户行文件可能不存在（全新安装）：只有市场行也要拼
   }
@@ -755,16 +815,6 @@ function composeUserRows(profileDir, io) {
    * 所以提前返回的条件里必须加上"也没有非种子条目要保留"。
    */
   const prevPatchText = typeof opts.prevPatchText === 'string' ? opts.prevPatchText : '';
-  let pendingCarried = '';
-  try {
-    const seedRaw = fs.readFileSync(patchPath, 'utf8');
-    pendingCarried = carryForeignTopLevelEntries(seedRaw, prevPatchText, opts);
-  } catch (e) {
-    pendingCarried = '';
-  }
-  if (rows.length === 0 && !hasMarket && pendingCarried.length === 0 && rescue.text.length === 0) {
-    return;
-  }
   let seed = '';
   try {
     seed = fs.readFileSync(patchPath, 'utf8');
@@ -772,9 +822,33 @@ function composeUserRows(profileDir, io) {
     iLog('读 profile patch 失败（忽略用户行）：' + e.message);
     return;
   }
+  // Normalize only the known shipped seed values, before merging user rows.
+  const policy = process.env.DSHM_NATIVE_TERMINAL_ONLY;
+  if (policy === '1' || policy === '0') {
+    const shell = policy === '1' ? '/usr/bin/zsh' : '/bin/bash';
+    const guestCandidates = "['bash', 'sh']";
+    const nativeShell = "    shell: { path: /usr/bin/zsh, name: zsh, args: ['-i'] }";
+    const nativeCandidates = "['/usr/bin/zsh', 'bash', 'sh']";
+    const controller = '- id: terminal-controller\n  config:\n    shellCandidates: ';
+    const shipped = [guestCandidates, "['sh', 'zsh', 'bash']", "['/usr/bin/zsh', 'sh']", nativeCandidates + '\n' + nativeShell];
+    const selected = seed.replace(/^(- id: terminal-bash\n  config:\n    shellPath: )(?:\/bin\/bash|\/usr\/bin\/zsh)$/m, `$1${shell}`)
+      .replace(/^- id: terminal-controller\n(?: +[^\n]+\n?)+/m, (entry) => {
+        if (!shipped.some(value => entry.trimEnd() === controller + value)) return entry;
+        return controller + (policy === '1' ? nativeCandidates + '\n' + nativeShell : guestCandidates)
+          + (entry.endsWith('\n') ? '\n' : '');
+      });
+    if (selected !== seed) {
+      fs.writeFileSync(patchPath, selected, 'utf8');
+      seed = selected;
+    }
+  }
+  const pendingCarried = carryForeignTopLevelEntries(seed, prevPatchText, opts);
+  if (rows.length === 0 && !hasMarket && pendingCarried.length === 0 && rescue.text.length === 0) {
+    return;
+  }
 
   const { keptText, dropped } = rows.length > 0
-    ? prefilterUserRows(rows, profileDir)
+    ? prefilterUserRows(rows, profileDir, new Set(Array.from(seed.matchAll(/^-\s+id:\s*['"]?([^'"\s#]+)['"]?/gm), m => m[1])))
     : { keptText: '', dropped: [] };
   if (dropped.length > 0) {
     const list = dropped.map((d) => `  - ${d.id}：${d.reason}`).join('\n');
@@ -830,19 +904,21 @@ function composeUserRows(profileDir, io) {
    * 而设置页写的配置排在种子之后、不会被种子压掉。
    */
   const composed = `${seed.replace(/\s*$/, '')}\n\n${carried}${carried.length > 0 ? '\n' : ''}`
-    + `${USER_ROWS_BEGIN}\n${bodyParts.join('\n')}\n${USER_ROWS_END}\n`;
-  fs.writeFileSync(patchPath, composed, 'utf8');
-  // 同步回写 .dshm-plugin-rows.yml，后续启动不再依赖本次运行时变换。
+    + (bodyParts.length ? `${USER_ROWS_BEGIN}\n${bodyParts.join('\n')}\n${USER_ROWS_END}\n` : '');
+  if (typeof opts.validatePatch === 'function' && !opts.validatePatch(composed)) return;
+  // 同目录原子替换：不因写入中断把运行配置留成半份。
+  const tmpPatch = `${patchPath}.compose-${process.pid}-${require('node:crypto').randomUUID()}`;
   try {
-    if (sanitized !== keptText) {
-      fs.writeFileSync(rowsPath, sanitized + '\n', 'utf8');
-    }
-  } catch (e) {
-    iLog('回写用户插件行（补引号）失败（忽略）：' + e.message);
+    fs.writeFileSync(tmpPatch, composed, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    if (fs.readFileSync(tmpPatch, 'utf8') !== composed) { throw new Error('合成运行配置读回不一致'); }
+    fs.renameSync(tmpPatch, patchPath);
+  } finally {
+    try { fs.unlinkSync(tmpPatch); } catch (e) { if (e.code !== 'ENOENT') { iLog('暂存文件清理失败：' + e.message); } }
   }
-  iLog(`已应用用户插件行：${rowsPath}${dropped.length > 0 ? `（跳过 ${dropped.length} 行坏行）` : ''}`
+  // 过滤与补引号只用于本次运行时 patch。用户启停原件不得被筛后的内容覆盖。
+  iLog(`已合成用户插件行：${rowsPath}${rows.length === 0 ? '（用户行文件缺失或为空）' : ''}${dropped.length > 0 ? `（跳过 ${dropped.length} 行坏行）` : ''}`
     + `${marketText.length > 0 ? `；含市场配置 profile=${profileName}` : ''}`
-    + `${carried.length > 0 ? `；保留非种子条目 ${carried.split('\n').filter((l) => /^-\s/.test(l)).length} 个` : ''}`);
+    + `${carried.length > 0 ? `；已写入 cordis.patch.yml 的非种子配置 ${carried.split('\n').filter((l) => /^-\s/.test(l)).length} 项（不是显式插件启停，不写入启停账本）` : ''}`);
 }
 
 /**
@@ -938,6 +1014,25 @@ function sanitizeDependencies(profileDir, io) {
     && Array.isArray(pkg.dsh.profile.bundles) ? pkg.dsh.profile.bundles : null;
   if (bundles !== null) {
     const keptBundles = [];
+    /*
+     * 【2026-12-04 PC 报告 P1：profile package.json 里 10 个 bundle 仍在】
+     * 这 10 条**不是**残留垃圾：`dsh.profile.bundles` 是 loader 的立即挂载层，
+     * 也是插件页"s 装了哪些插件"的账本；种子 bundle 与用户装的 bundle 混在一起。
+     * 过去只在"移除坏行"时留日志，正常启动时没有任何可核对的清单，于是报告只能
+     * 数到 10 条、无法判断哪几条是种子、哪几条是用户装的。这里补一条常驻清单：
+     * 种子 / 用户 / 不可解析三类分开写，便于端侧自检直接对照。
+     * **不删任何 bundle**：删用户 bundle 等于替用户卸载插件。
+     */
+    let seedCount = 0;
+    let userCount = 0;
+    for (const name of bundles) {
+      if (typeof name === 'string' && seedBundles.includes(name)) { seedCount += 1; }
+      else if (typeof name === 'string') { userCount += 1; }
+    }
+    if (bundles.length > 0) {
+      iDiag(`【bundle 清单】dsh.profile.bundles 共 ${bundles.length} 条：种子 ${seedCount}、用户安装 ${userCount}`
+        + `（保留是设计：它同时是插件页账本；只在不可解析时才移除）`);
+    }
     for (const name of bundles) {
       if (typeof name !== 'string' || seedBundles.includes(name)) {
         keptBundles.push(name);
@@ -961,12 +1056,30 @@ function sanitizeDependencies(profileDir, io) {
           const declared = manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest)
             && manifest.dsh !== null && typeof manifest.dsh === 'object' && !Array.isArray(manifest.dsh)
             && manifest.dsh.bundle !== null && typeof manifest.dsh.bundle === 'object' && !Array.isArray(manifest.dsh.bundle)
-            && typeof manifest.dsh.bundle.patch === 'string' ? manifest.dsh.bundle.patch : '';
-          if (declared.length === 0) {
+            ? manifest.dsh.bundle.patch : undefined;
+          const patches = typeof declared === 'string' ? [declared] : declared;
+          if (!Array.isArray(patches) || patches.length === 0
+            || !patches.every((file) => typeof file === 'string' && file.trim().length > 0)) {
             reason = `${name}/package.json 未声明 dsh.bundle.patch`;
-          } else if (!fs.existsSync(path.join(resolvedDir, declared))) {
-            reason = `${name}/${declared} 不存在`;
           } else {
+            const root = fs.realpathSync(resolvedDir);
+            for (const file of patches) {
+              const target = path.resolve(resolvedDir, file);
+              const relative = path.relative(path.resolve(resolvedDir), target);
+              if (path.isAbsolute(file) || relative === '..' || relative.startsWith('..' + path.sep)) {
+                reason = `${name}/${file} 超出包目录`;
+                break;
+              }
+              if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+                reason = `${name}/${file} 不存在`;
+                break;
+              }
+              const realRelative = path.relative(root, fs.realpathSync(target));
+              if (path.isAbsolute(realRelative) || realRelative === '..' || realRelative.startsWith('..' + path.sep)) {
+                reason = `${name}/${file} 超出包目录`;
+                break;
+              }
+            }
             // 【补入口判据（2026-09-24）】半残包（package.json 在、入口缺）此前能通过
             // bundle 预检（只查 package.json + dsh.bundle.patch），随后被半残包隔离改名
             // ⇒ bundles 悬空引用，setBundleEnabled 恒报 cannot resolve profile bundle
@@ -985,7 +1098,7 @@ function sanitizeDependencies(profileDir, io) {
              * 真机可复现的形态：`main: 'index'`（无扩展名，靠 require 补 .js/目录
              * index 回退）或 `main` 指向多个候选链的包，在 bundle 预检里被误杀。
              */
-            if (candidates.length > 0 && !candidates.some((rel) => entryFileResolves(resolvedDir, rel))) {
+            if (reason.length === 0 && candidates.length > 0 && !candidates.some((rel) => entryFileResolves(resolvedDir, rel))) {
               reason = `入口文件缺失：${name}/${candidates[0]}（候选 ${candidates.join('、')}）`;
             }
           }
@@ -1016,12 +1129,9 @@ function sanitizeDependencies(profileDir, io) {
  * 名单是 rows/dependencies/home patch 三处预检共用的磁盘事实来源。
  * 已隔离的目录（名字含 .dshm-broken-）跳过——幂等，不叠加改名。
  */
-function brokenPackageNames(profileDir) {
+function brokenPackageNames(profileDir, referencedText) {
   const nmDir = path.join(profileDir, 'node_modules');
   const names = [];
-  if (!fs.existsSync(nmDir)) {
-    return names;
-  }
   const visit = (dir, scope) => {
     let entries = [];
     try {
@@ -1033,16 +1143,10 @@ function brokenPackageNames(profileDir) {
       if (entry.includes('.dshm-broken-')) {
         continue;
       }
+      // Scope directories are prefixes of every package name below them.
+      if (referencedText !== undefined && !referencedText.includes(scope + entry)) continue;
       const full = path.join(dir, entry);
-      let stat = null;
-      try {
-        stat = fs.statSync(full);
-      } catch (e) {
-        continue;
-      }
-      if (!stat.isDirectory()) {
-        continue;
-      }
+      // Reading a scope or probing its manifest also rejects non-directories.
       if (scope === '' && entry.startsWith('@')) {
         visit(full, `${entry}/`);
         continue;
@@ -1088,8 +1192,7 @@ function sanitizeHomePatch(profileDir, homeDir, io) {
     return { quarantined: false };
   }
   // 路 1：文本包含半残包名
-  const broken = brokenPackageNames(profileDir);
-  const hitByName = broken.filter((name) => text.includes(name));
+  const hitByName = brokenPackageNames(profileDir, text);
   // 路 2：name 字段提取（YAML 裸标量或引号形态，含 @scope/pkg）
   const hitFromRows = [];
   const re = /^\s*name:\s*(?:['"]([^'"\n]+)['"]|(\S+))\s*$/gm;
@@ -1160,14 +1263,40 @@ function quarantineBrokenPackages(profileDir, io) {
  * 回收：只删"改名时间超过 KEEP_MS"的残留（默认 7 天），近期保留以便取证。
  * 【为什么是年龄而不是"全删"】取证窗口：用户报告问题到我们拿到日志通常几小时内，
  * 7 天足够宽松；而一旦超过，现场价值<占用成本。
+ * 【2026-12-04 补充：原件健康时缩短到 24h】PC 报告 P1-5 的
+ * `package.json.quarantine-1796041898676` 是 11-30 的旧改名：原件早已恢复且能解析，
+ * 这类"原件健康 + 只是历史副本"再留 7 天只会在取证里被误认成当前自愈产物。
+ * 判据必须同时满足，缺一不可：
+ *   ① 是 `*.quarantine-<ts>` 单文件（不动 `.dshm-broken-*` 目录，那是坏包现场）；
+ *   ② 同名原件存在且可解析（JSON 能 parse，YAML/文本非空）；
+ *   ③ 超过 24h。
+ * 原件缺失/损坏时仍按 7 天保留 —— 那时它是唯一的恢复来源。
  * 【为什么只限量扫两层】隔离物只出现在 `profile/node_modules/*` 与 `profile/*`；
  * 深递归会在大目录拖慢启动（与 recoverOrphanLocks 同一顾虑）。
  * @returns 删除的条目数
  */
+/**
+ * 判断 `name` 的原件是否健康（存在、非空、JSON 能解析）。
+ * 只用于决定历史 `.quarantine-<ts>` 副本能否按 24h 回收；判不准就返回 false（退回 7 天）。
+ */
+function healthyLiveCounterpart(root, name) {
+  const live = path.join(root, name);
+  try {
+    if (!fs.statSync(live).isFile()) { return false; }
+    const text = fs.readFileSync(live, 'utf8');
+    if (text.trim().length === 0) { return false; }
+    if (name.endsWith('.json')) { JSON.parse(text); }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function cleanupQuarantineResidue(profileDir, homeDir, io) {
   const opts = io || {};
   const iLog = typeof opts.log === 'function' ? opts.log : () => {};
   const KEEP_MS = 7 * 24 * 3600 * 1000;
+  const HEALTHY_COPY_MS = 24 * 3600 * 1000;
   const MARKERS = ['.dshm-broken-', '.quarantine-'];
   const roots = [];
   if (typeof profileDir === 'string' && profileDir.length > 0) {
@@ -1202,7 +1331,19 @@ function cleanupQuarantineResidue(profileDir, homeDir, io) {
       if (!Number.isFinite(stamp) || stamp <= 0) {
         try { stamp = fs.statSync(full).mtimeMs; } catch (e) { continue; }
       }
-      if (now - stamp < KEEP_MS) {
+      /* 原件健康的历史副本：24h 即可回收（判据见函数头注；缺一条就回到 7 天） */
+      let k = KEEP_MS;
+      const cut = entry.name.lastIndexOf('.quarantine-');
+      if (cut > 0) {
+        const live = path.join(root, entry.name.slice(0, cut));
+        try {
+          if (!entry.isFile() || !fs.lstatSync(live).isFile() ||
+              !healthyLiveCounterpart(root, entry.name.slice(0, cut)) ||
+              !fs.readFileSync(live).equals(fs.readFileSync(full))) { continue; }
+        } catch { continue; }
+        k = HEALTHY_COPY_MS;
+      }
+      if (now - stamp < k) {
         continue; // 仍在取证窗口内：保留
       }
       try {
@@ -1214,23 +1355,18 @@ function cleanupQuarantineResidue(profileDir, homeDir, io) {
     }
   }
   if (removed > 0) {
-    iLog(`隔离残留清理：已回收 ${removed} 项超过 7 天的 .dshm-broken-*/.quarantine-*`);
+    iLog(`隔离残留清理：已回收 ${removed} 项（坏包现场保留 7 天；原件健康的历史 .quarantine-* 副本按 24 小时回收）`);
   }
   return removed;
 }
 
 /**
- * 启动早期自愈：上次启动失败（标记在）⇒ 隔离用户行文件 + 清空 dependencies
- * 并清标记。改名/备份而非删除：quarantine 副本保留全部现场（取证 + 可手工恢复）。
+ * 启动早期自愈：上次启动失败（标记在）⇒ 保留用户行、依赖清单与 home patch，
+ * 仅按逐项预检识别并隔离坏包目录，再清标记。无关失败不得清空插件配置。
  *
- * 【为什么要连 dependencies 一起清】"回到纯种子"才叫自愈——脏 dependencies
- * （loader 的 include 源）不清掉，光隔离 rows 文件救不了 package.json 引发的
- * 死锁（真机实证：批次十一第一次修复只隔离了 rows，BOOT_ERR 原样复现）。
- *
- * 【为什么要连 home 层一起隔离】home 层 patch（$DSH_HOME/cordis.patch.yml）同样
- * 每次 startup 进 patch 栈（dsh-app-boot readProfilePatches:1010），且不在 profile
- * 目录里、种子够不着——真机实证（批次十一第三轮）：rows+dependencies 清干净后
- * BOOT_ERR 仍复现。自愈语义=回到纯种子：home 层无条件隔离，不逐行判定。
+ * 【保留用户配置的原因】启动失败可能来自网络、存储或系统 API 等无关原因；无差别清空
+ * rows、dependencies 或 home patch 会让插件列表与用户配置丢失。坏引用由
+ * composeUserRows / sanitizeDependencies 的逐项预检处理，只有确知半残的包目录才隔离。
  */
 function quarantineAfterBootFailure(profileDir, homeDir, io) {
   const opts = io || {};
@@ -1246,49 +1382,9 @@ function quarantineAfterBootFailure(profileDir, homeDir, io) {
   try {
     detail = fs.readFileSync(markerPath, 'utf8').trim();
   } catch (e) {
-    // 详情读不到也继续隔离：标记存在本身就说明上次没起来
+    // 标记详情读不到也继续启动；保留用户数据。
   }
   const acts = [];
-  const rowsPath = path.join(profileDir, USER_ROWS_FILENAME);
-  try {
-    if (fs.existsSync(rowsPath)) {
-      const quarantinePath = `${rowsPath}.quarantine-${Date.now()}`;
-      fs.renameSync(rowsPath, quarantinePath);
-      acts.push(`已把用户插件行隔离为 ${path.basename(quarantinePath)}（原样保留，可手工恢复）`);
-    }
-  } catch (e) {
-    acts.push(`隔离用户插件行失败：${e.message}`);
-  }
-  try {
-    const pkgPath = path.join(profileDir, 'package.json');
-    if (fs.existsSync(pkgPath)) {
-      const backup = `${pkgPath}.quarantine-${Date.now()}`;
-      fs.copyFileSync(pkgPath, backup);
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-      let cleared = 0;
-      for (const field of ['dependencies', 'peerDependencies']) {
-        const deps = pkg[field];
-        if (deps !== null && typeof deps === 'object' && !Array.isArray(deps)) {
-          cleared += Object.keys(deps).length;
-          pkg[field] = {};
-        }
-      }
-      fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
-      acts.push(`package.json 的 dependencies/peerDependencies 已清空（共 ${cleared} 行，原文件备份为 ${path.basename(backup)}）`);
-    }
-  } catch (e) {
-    acts.push(`清空 package.json 依赖失败：${e.message}`);
-  }
-  try {
-    const homePatch = path.join(homeDir, 'cordis.patch.yml');
-    if (fs.existsSync(homePatch)) {
-      const quarantinePath = `${homePatch}.quarantine-${Date.now()}`;
-      fs.renameSync(homePatch, quarantinePath);
-      acts.push(`home 层 patch 已隔离为 ${path.basename(quarantinePath)}（原样保留，可手工恢复）`);
-    }
-  } catch (e) {
-    acts.push(`隔离 home 层 patch 失败：${e.message}`);
-  }
   try {
     const broken = quarantineBrokenPackages(profileDir, opts);
     if (broken.quarantined.length > 0) {
@@ -1297,13 +1393,33 @@ function quarantineAfterBootFailure(profileDir, homeDir, io) {
   } catch (e) {
     acts.push(`隔离半残包目录失败：${e.message}`);
   }
+  // 启动失败可能来自无关原因（网络、存储、系统 API 等），不能据此清空插件清单。
+  // rows/package.json/home patch 保持原样；composeUserRows 与 sanitizeDependencies
+  // 会在启动时逐项检查并跳过确知不可加载的引用。
+  acts.push('用户插件行、dependencies/peerDependencies 与 home patch 均保留；坏引用由逐项预检处理');
   try {
     fs.rmSync(markerPath, { force: true });
   } catch (e) {
-    // 删不掉：下次启动会再走一遍（幂等，备份/隔离副本带时间戳不叠加）
+    // 删不掉：下次启动会再检查坏包，操作幂等。
   }
-  const note = acts.length > 0 ? acts.join('；') : 'profile 下没有用户插件行，无需隔离';
-  iDiag(`【启动自愈】上次启动失败（${detail}）。${note}。本次以纯种子 profile 启动。`);
+  const note = acts.join('；');
+  iDiag(`【启动自愈】上次启动失败（${detail}）。${note}。本次保留用户配置并由预检跳过坏引用。`);
+  /*
+   * 自愈结论追加到 $DSH_HOME/profile-quarantine.log，说明失败原因及保留/隔离动作。
+   * 写失败只 diag，绝不影响启动。
+   */
+  try {
+    const logDir = typeof homeDir === 'string' && homeDir.length > 0 ? homeDir : '';
+    if (logDir.length > 0) {
+      fs.mkdirSync(logDir, { recursive: true });
+      const line = `[${new Date().toISOString()}] 上次启动失败：${detail}\n`
+        + (acts.length > 0
+          ? acts.map((a) => `  - ${a}`).join('\n')
+          : '  - profile 下没有用户插件行，无需隔离')
+        + '\n';
+      fs.appendFileSync(path.join(logDir, 'profile-quarantine.log'), line, 'utf8');
+    }
+  } catch { /* 留痕失败不影响自愈结果 */ }
 }
 
 module.exports = {

@@ -6,7 +6,7 @@
  *
  * 临时构建配置：
  *   - product `release` → signingConfig `release`
- *   - entry + phone + hostruntime 都加入该 product
+ *   - entry + phone + tablet + hostruntime 都加入该 product
  *   - bundleName 固定为正式包 com.dshm.dshclient
  *
  * 构建结束由 finally 逐字恢复 build-profile.json5，并重放正式 Host 资源。
@@ -14,7 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -24,6 +24,8 @@ import { fileURLToPath } from 'node:url';
 import {
   DEVECO_ROOT_MARKER, DEVECO_ROOT_MARKER_CLT, devecoPath, resolveDevecoRoot, resolveDevecoSdkHome,
 } from './lib/deveco-home.mjs';
+import { assertPermissions, permissions } from './lib/permission-surface.mjs';
+import { hardRemove, prepareBuildCache, withBuildExclusions } from './lib/build-cache.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const APP_SCOPE_TEXT = readFileSync(join(ROOT, 'AppScope', 'app.json5'), 'utf8');
@@ -34,6 +36,15 @@ const CORE_VERSION = JSON.parse(
 const BUNDLE = 'com.dshm.dshclient';
 const APP_ID = '6917614360926110054';
 const DEVICE_SIDELOAD = process.argv.includes('--device-sideload');
+const coreArg = process.argv.indexOf('--core-archive');
+const coreName = `dsh-core-${CORE_VERSION}-openharmony-arm64.zip`;
+const coreTarget = join(ROOT, 'hostruntime/src/main/resources/resfile', coreName);
+const coreOverride = coreArg < 0 ? null : resolve(process.argv[coreArg + 1] ?? '');
+const coreBackup = join(ROOT, 'dist/backups/agc-core-archive-live');
+let coreStaged = false;
+/* 构建身份：bundle + 核心版本决定 build 缓存能否复用。源码/配置改动由 hvigor 增量自行识别。 */
+const BUILD_IDENTITY = `agc|${BUNDLE}|release|release|${CORE_VERSION}`;
+const FORCE_CLEAN = process.argv.includes('--clean');
 // 指定设备侧载 Profile：1.1.6 轮次文件，仅 --device-sideload 使用；与当前 1.1.8/1010015 版本不联动（待核是否仍配套）。
 const DEVICE_PROFILE = './.certs/multihap-20261024/'
   + 'DSHM-prod-1.1.6-1010007-specified-device-20261024.p7b';
@@ -51,8 +62,9 @@ const ACL_SENSITIVE = new Set([
   'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY',
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
   'ohos.permission.ACCESS_USER_FULL_DISK',
+  'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
+  'ohos.permission.USE_FLOAT_BALL',
 ]);
-
 function fail(message) {
   throw new Error(message);
 }
@@ -177,16 +189,12 @@ function checkReleaseMaterials(profileText) {
    * 硬约束只有一条：entry 声明的受控权限必须全部被 Profile 批准（否则装上=拿不到）。
    * Profile 多批的 ACL 不强制声明（允许为后续能力预留）。
    */
-  const entryModuleText = readFileSync(join(ROOT, 'entry/src/main/module.json5'), 'utf8');
-  const declared = [...entryModuleText.matchAll(/"name"\s*:\s*"(ohos\.permission\.[^"]+)"/g)]
-    .map((m) => m[1]);
-  const declaredAcls = [...new Set(declared)].filter((p) => ACL_SENSITIVE.has(p)).sort();
-  const missing = declaredAcls.filter((p) => !acls.includes(p));
-  if (missing.length > 0) {
-    fail(`entry 声明了 Profile 未批准的受控权限：${missing.join(', ')}`
-      + `（Profile 现有：${acls.join(', ')}）`);
+  for (const name of Object.keys(permissions)) {
+    const { module } = json5.parse(readFileSync(join(ROOT, name, 'src/main/module.json5'), 'utf8'));
+    assertPermissions(name, module);
+    const missing = permissions[name].filter(p => ACL_SENSITIVE.has(p) && !acls.includes(p));
+    if (missing.length) fail(name + ' missing release ACLs: ' + missing.join(', '));
   }
-  console.log(`ACL：Profile ${acls.length} 条；entry 受控声明 ${declaredAcls.length} 条，全部在 Profile 内`);
   const notAfter = Number(provision.validity?.['not-after'] ?? 0);
   if (notAfter > 0 && notAfter * 1000 <= Date.now()) {
     fail(`release Profile 已过期：${new Date(notAfter * 1000).toISOString()}`);
@@ -225,7 +233,6 @@ const finalApp = join(releaseDir,
   `dshm-${APP_VERSION}-${APP_VERSION_CODE}-${CORE_TAG}-`
   + `${DEVICE_SIDELOAD ? 'internaltesting-device' : 'AGC-invite'}-${stamp}.app`);
 let restored = false;
-
 function restoreBuildProfile() {
   if (restored) return;
   writeFileSync(buildProfilePath, originalBuildProfile);
@@ -252,18 +259,23 @@ function configureCombinedRelease(profile) {
   product.signingConfig = 'release';
   product.bundleName = BUNDLE;
   profile.app.products = [placeholder, product];
-  for (const name of ['entry', 'phone', 'hostruntime']) {
+  /* 【2026-12-01 三端 HAP】三端 + 共享 HSP 全部只加入 release product。 */
+  for (const name of ['entry', 'phone', 'tablet', 'hostruntime']) {
     const target = profile.modules.find((item) => item.name === name)?.targets?.[0];
     if (!target) fail(`build-profile 缺少 ${name} 模块 target`);
     target.applyToProducts = ['release'];
   }
   /*
    * 【2026-11-08】`pc` 是 PC 侧载专用壳（moduleName=pc，保住旧安装的覆盖升级）。
-   * AGC 统一包只放 entry(tablet+2in1)+phone：若再带 pc(2in1)，同一 2in1 设备会命中
+   * AGC 统一包放 entry(2in1)+tablet+phone：若再带 pc(2in1)，同一 2in1 设备会命中
    * 两个 entry HAP（9568287/9568267）。因此在 release 组合里直接移除 pc 模块，
    * 而不是把它挂到不存在的 product 上。
    */
-  profile.modules = profile.modules.filter((item) => item.name !== 'pc');
+  /* 【2026-12-01 恢复三端 HAP】用户与华为工程师确认：7014 根因是 tablet 声明了
+     CUSTOM_SANDBOX（AGC 仅支持 2in1）。已从 tablet 移除该权限，三端可各自独立 HAP。
+     这里只过滤 pc（PC 侧载专用壳）；tablet 保留进构建图。 */
+  profile.modules = profile.modules.filter(
+    (item) => item.name !== 'pc');
   writeFileSync(buildProfilePath, JSON.stringify(profile, null, 2) + '\n');
 }
 
@@ -288,20 +300,18 @@ function validateApp(app) {
       || String(summary.app?.version?.code) !== APP_VERSION_CODE) {
     fail(`APP 版本/包名不正确：${JSON.stringify(summary.app)}`);
   }
-  if (JSON.stringify(entries) !== JSON.stringify(['entry', 'phone'])) {
+  if (JSON.stringify(entries) !== JSON.stringify(['entry', 'phone', 'tablet'])) {
     fail(`APP entry 模块不正确：${JSON.stringify(entries)}`);
   }
   const expectedTypes = new Map([
-    /* 【2026-11-08 用户裁决】entry 同一声明 tablet + 2in1：
-       - Edge / Pro Max 等双形态平板按 PC 兼容应用分发，运行时走 PC 形态；
-       - 单形态平板仍由 DeviceFacts 判为 TABLET，布局与运行结果不变；
-       - PC/2in1 也由 entry 承载（原独立 pc 壳已并入，避免同设备类型两个 entry）。
-       phone=phone；hostruntime 三设备面。 */
-    ['entry', ['tablet', '2in1']],
+    /* 【2026-12-01 三端 HAP 恢复】tablet 已移除 CUSTOM_SANDBOX（AGC 仅支持 2in1），
+       三端各自独立 HAP：entry=2in1 / tablet=tablet / phone=phone。 */
+    ['entry', ['2in1']],
+    ['tablet', ['tablet']],
     ['phone', ['phone']],
     ['hostruntime', ['phone', 'tablet', '2in1']],
   ]);
-  for (const name of ['entry', 'phone', 'hostruntime']) {
+  for (const name of ['entry', 'phone', 'tablet', 'hostruntime']) {
     const item = modules.find((module) => module.distro?.moduleName === name);
     if (!item || JSON.stringify(item.deviceType) !== JSON.stringify(expectedTypes.get(name))) {
       fail(`APP 模块 ${name} 的 deviceType 不正确：${JSON.stringify(item?.deviceType)}`);
@@ -311,55 +321,30 @@ function validateApp(app) {
   const scratch = mkdtempSync(join(tmpdir(), 'dshm-agc-check-'));
   try {
     run('unzip', ['-q', app,
-      'entry-default.hap', 'phone-default.hap', 'hostruntime-default.hsp', '-d', scratch]);
+      'entry-default.hap', 'phone-default.hap', 'tablet-default.hap',
+      'hostruntime-default.hsp', '-d', scratch]);
     const entryHap = join(scratch, 'entry-default.hap');
     const phoneHap = join(scratch, 'phone-default.hap');
+    const tabletHap = join(scratch, 'tablet-default.hap');
     const hsp = join(scratch, 'hostruntime-default.hsp');
     const entry = JSON.parse(zipText(entryHap, 'module.json'));
     const phone = JSON.parse(zipText(phoneHap, 'module.json'));
+    const tablet = JSON.parse(zipText(tabletHap, 'module.json'));
     const shared = JSON.parse(zipText(hsp, 'module.json'));
     assertModule(entry, 'entry', 'entry-default.hap');
     assertModule(phone, 'phone', 'phone-default.hap');
+    assertModule(tablet, 'tablet', 'tablet-default.hap');
     assertModule(shared, 'hostruntime', 'hostruntime-default.hsp');
     if (entry.module?.name !== 'entry' || phone.module?.name !== 'phone'
-        || shared.module?.name !== 'hostruntime') {
+        || tablet.module?.name !== 'tablet' || shared.module?.name !== 'hostruntime') {
       fail('APP 内模块名不符合预期');
     }
     const entryPerms = (entry.module?.requestPermissions ?? []).map((item) => item.name);
     const phonePerms = (phone.module?.requestPermissions ?? []).map((item) => item.name);
-    /*
-     * 【条数从门禁判据里取，不在这里抄一遍】写死的 17/9 会在每次收口权限时假红
-     * （2026-10-31 docs/328 删 GET/SET_NETWORK_INFO ⇒ 17/9 → 15/7，本行当场报错）。
-     * 权限面的**唯一裁判**是 tools/check-permission-surface.mjs 的 EXPECTED / PHONE_EXPECTED，
-     * 这里只做"出包前再确认一次"。
-     */
-    /*
-     * 【条数从门禁判据里取，不在这里抄一遍】写死的 17/9 会在每次收口权限时假红
-     * （2026-10-31 docs/328 删 GET/SET_NETWORK_INFO ⇒ 17/9 → 15/7，本行当场报错）。
-     * 权限面的**唯一裁判**是 tools/check-permission-surface.mjs，
-     * 这里只按"数组块内 'ohos.permission.' 出现次数"再确认一次 ——
-     * 不用正则配对括号：那对注释里的示例数组也会命中，脆得很。
-     */
-    const permGate = readFileSync(join(ROOT, 'tools', 'check-permission-surface.mjs'), 'utf8');
-    const countIn = (name) => {
-      const at = permGate.indexOf('const ' + name + ' = [');
-      if (at < 0) fail('无法从 check-permission-surface.mjs 找到 ' + name);
-      /* 从数组起点扫到与之配对的 ']'（只数方括号，注释里的方括号在这两个数组里不存在） */
-      let depth = 0;
-      let end = at;
-      for (let k = permGate.indexOf('[', at); k < permGate.length; k += 1) {
-        if (permGate[k] === '[') depth += 1;
-        else if (permGate[k] === ']') {
-          depth -= 1;
-          if (depth === 0) { end = k; break; }
-        }
-      }
-      return (permGate.slice(at, end).match(/'ohos\.permission\./g) ?? []).length;
-    };
-    const wantEntry = countIn('EXPECTED');
-    const wantPhone = countIn('PHONE_EXPECTED');
-    if (entryPerms.length !== wantEntry) fail('entry 权限数是 ' + entryPerms.length + '，期望 ' + wantEntry + '（见 check-permission-surface）');
-    if (phonePerms.length !== wantPhone) fail('phone 权限数是 ' + phonePerms.length + '，期望 ' + wantPhone + '（见 check-permission-surface）');
+    const tabletPerms = (tablet.module?.requestPermissions ?? []).map((item) => item.name);
+    for (const [name, manifest] of Object.entries({entry, phone, tablet, hostruntime: shared})) {
+      assertPermissions(name, manifest.module);
+    }
 
     /*
      * 【2026-11-10 用户口径】"AGC 包声明的权限要与 profile 有的权限对齐"。
@@ -374,8 +359,9 @@ function validateApp(app) {
     const defJson = JSON.parse(readFileSync(defFile, 'utf8'));
     const defRows = Array.isArray(defJson) ? defJson : (defJson.definePermissions ?? []);
     const levelOf = new Map(defRows.filter((p) => p && p.name).map((p) => [p.name, p.availableLevel]));
+    const devTypesOf = new Map(defRows.filter((p) => p && p.name).map((p) => [p.name, p.deviceTypes]));
     const allowedAcls = new Set(materialInfo.acls);
-    for (const [label, perms] of [['entry', entryPerms], ['phone', phonePerms]]) {
+    for (const [label, perms] of [['entry', entryPerms], ['phone', phonePerms], ['tablet', tabletPerms]]) {
       for (const name of perms) {
         const level = levelOf.get(name);
         if (level === undefined) continue;
@@ -421,16 +407,23 @@ function validateApp(app) {
         '-outCertChain', join(verifyDir, 'verify.cer'),
         '-outProfile', join(verifyDir, 'verify.p7b'),
       ], { capture: true });
+      if (!readFileSync(join(verifyDir, 'verify.p7b')).equals(readFileSync(materialInfo.provisionFile))) {
+        fail('Unexpected signing profile: ' + app);
+      }
     } finally {
-      rmSync(verifyDir, { recursive: true, force: true });
+      hardRemove(verifyDir);
     }
   } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    hardRemove(scratch);
   }
 }
 
 try {
   if (existsSync(finalApp)) fail(`输出已存在，拒绝覆盖：${finalApp}`);
+  if (existsSync(coreBackup)) fail(`发现未恢复的核心备份：${coreBackup}`);
+  if (coreOverride !== null && (coreOverride === coreTarget || basename(coreOverride) !== coreName || !existsSync(coreOverride))) {
+    fail(`--core-archive 必须指向独立的 ${coreName}`);
+  }
   mkdirSync(releaseDir, { recursive: true });
 
   run(process.execPath, [join(ROOT, 'tools/build-node-cli.mjs')]);
@@ -442,15 +435,23 @@ try {
    */
   run(process.execPath, [join(ROOT, 'tools/place-ffmpeg.mjs')]);
   run(process.execPath, [join(ROOT, 'tools/place-host-app.mjs')]);
-  run('devecocli', ['build', 'clean'], {
-    env: { ...process.env, DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME },
-  });
+  /* 【2026-12-02 增量复用】build 目录是可复用缓存，不再每次全量删除（避免每次往回收站
+     堆 3.3G 把磁盘塞满）。身份不变 → 零删除走增量；身份变化 → 仅清编译输出；
+     --clean → 全清逃生舱。详见 tools/lib/build-cache.mjs。 */
+  prepareBuildCache({ root: ROOT, identity: BUILD_IDENTITY, forceClean: FORCE_CLEAN });
 
+  if (coreOverride !== null) {
+    mkdirSync(join(ROOT, 'dist/backups'), { recursive: true });
+    copyFileSync(coreTarget, coreBackup);
+    coreStaged = true;
+    copyFileSync(coreOverride, coreTarget);
+  }
   configureCombinedRelease(materialInfo.config);
   run('devecocli', [
     'build', '--product', 'release', '--build-mode', 'release',
   ], {
-    env: { ...process.env, DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME },
+    env: withBuildExclusions(
+      { ...process.env, DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME }, ROOT),
   });
 
   const appSrc = join(ROOT, 'build', 'outputs', 'release',
@@ -469,5 +470,12 @@ try {
   console.log(`sha256=${digest}`);
   console.log(`profile_acls=${materialInfo.acls.length}`);
 } finally {
-  restoreBuildProfile();
+  try {
+    if (coreStaged) {
+      copyFileSync(coreBackup, coreTarget);
+      hardRemove(coreBackup);
+    }
+  } finally {
+    restoreBuildProfile();
+  }
 }

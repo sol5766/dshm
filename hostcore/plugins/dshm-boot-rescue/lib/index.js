@@ -750,7 +750,12 @@ async function readInstalledPluginEntries(profileDir) {
   return value;
 }
 
-async function scanInstalledPluginEntries(profileDir) {
+/*
+ * 【2026-12-07，反馈 1010036】导出供 tools/check-1010036-regressions.mjs 做行为测试
+ * （数组 patch 必须全量读取，不得退化成 installed-fallback）；运行时消费仍走
+ * readInstalledPluginEntries()（带 8s 缓存），不经过本导出。
+ */
+export async function scanInstalledPluginEntries(profileDir) {
   const output = [];
   const seen = new Set();
   let profileManifest = null;
@@ -828,23 +833,38 @@ async function scanInstalledPluginEntries(profileDir) {
     if (!hasBundle && !dependencyNames.has(name)) {
       continue;
     }
-    let patchRelative = "cordis.patch.yml";
-    if (dsh && dsh.bundle && typeof dsh.bundle === "object" && typeof dsh.bundle.patch === "string" && dsh.bundle.patch) {
-      patchRelative = dsh.bundle.patch;
-    }
-    let patchPath = "";
-    try {
-      patchPath = resolve(packageDir, patchRelative);
-    } catch (_) {
-      patchPath = "";
+    /*
+     * bundle patch 文件清单与上游 loader 同口径（dsh-app-boot 的 bundlePatchFiles()）：
+     * `dsh.bundle.patch` 认**字符串或字符串数组**（数组按声明顺序全读）。
+     * 【2026-12-07，反馈 1010036】旧实现只认字符串 ⇒ 数组 patch 的包被误按缺省
+     * `cordis.patch.yml` 扫描（多半不存在）⇒ 退化成 installed-fallback 行（id=包名），
+     * 而真实 insert 行（数组各文件里的行 id）在救援中心不可见、停用写错 id 不生效。
+     * 声明非法（非字符串/含空串）时保持缺省文件，与 loader 的容错降级一致。
+     */
+    let patchFiles = ["cordis.patch.yml"];
+    if (dsh && dsh.bundle && typeof dsh.bundle === "object") {
+      const declared = typeof dsh.bundle.patch === "string" ? [dsh.bundle.patch] : dsh.bundle.patch;
+      if (Array.isArray(declared) && declared.length > 0
+        && declared.every((file) => typeof file === "string" && file.length > 0)) {
+        patchFiles = declared;
+      }
     }
     let bundleRows = [];
-    if (patchPath && isInside(packageDir, patchPath)) {
+    for (const patchRelative of patchFiles) {
+      let patchPath = "";
+      try {
+        patchPath = resolve(packageDir, patchRelative);
+      } catch (_) {
+        patchPath = "";
+      }
+      if (!patchPath || !isInside(packageDir, patchPath)) {
+        continue;
+      }
       try {
         const bundleText = await readFile(patchPath, "utf8");
-        bundleRows = parsePatchRows(bundleText);
+        bundleRows = bundleRows.concat(parsePatchRows(bundleText));
       } catch (_) {
-        bundleRows = [];
+        /* 单个文件读失败不拖累其余文件：loader 对缺失文件有自己的报错口径。 */
       }
     }
     if (bundleRows.length > 0) {

@@ -30,10 +30,15 @@
  * 与关于对话框同改为 DSHM，关于版本直接显示当前运行的 dsh 核心版本。
  */
 
+import pickerProbe from 'libdshmpicker.so';
+import type { PickerResult } from '../../cpp/types/libdshmpicker/index';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { webview } from '@kit.ArkWeb';
+import { inputDevice } from '@kit.InputKit';
+import { connection } from '@kit.NetworkKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { common, ConfigurationConstant, bundleManager } from '@kit.AbilityKit';
 // `PermissionRequestResult` / `Permissions` 是 AbilityKit 的**顶层**导出，
@@ -63,6 +68,7 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks } from 'platform';
+import { FloatingBallService, OcrService } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
@@ -238,6 +244,7 @@ function WebContextMenuPanel(params: WebContextMenuPanelParams) {
     }
   }
 }
+
 
 /*
  * 【2026-11-11 移除 `MEETING_MODE_VISIBLE`】这个常量原来只被 `appMenu()` 用来摘掉
@@ -1054,6 +1061,22 @@ const SIDEBAR_SHIM_JS: string = `(function () {
   var HANDHELD_CLASS = 'dshm-handheld';
   var DESKTOP_CLASS = 'dshm-desktop';
   var TABLET_CLASS = 'dshm-tablet';
+  /*
+   * 【2026-12-01 平板窄屏档（修 MatePad MINI 竖屏左栏只显示一半）】
+   *
+   * 平板原先只用**纯 CSS 媒体查询**判宽窄（max-width:767.98 / 1023.98px）。
+   * 真机反复证伪：ArkWeb 的 CSS 视口宽与原生 vp 宽在**高 DPI 平板**上并不一致
+   * （MatePad MINI 物理 2800×1840、density≈2.5 ⇒ 原生约 736–1120vp，而 CSS 侧
+   * 读数可能整档落在另一侧），于是每轮改断点都像在赌：改了 767→1024 仍然一半。
+   *
+   * 现在照**手机端的成熟做法**：宽窄由原生桥 platformViewWidth()（读
+   * lastWebAreaWidth，单位 vp）判定，< 1024 给平板挂 dshm-compact，
+   * 几何直接复用手机/折叠屏那套**覆盖式抽屉**规则（已被真机验证过）。
+   * 媒体查询只保留 ≥1024 的常驻几何，不再承担宽窄判定。
+   */
+  var COMPACT_CLASS = 'dshm-compact';
+  /** 平板窄屏阈值（vp）：与官方 narrow 边界一致（<1024 走抽屉）。 */
+  var TABLET_COMPACT_MAX_VP = 1024;
   /* 【2026-10-18 PC 模式】手持形态跑在自由窗口（电脑模式）时的肯定式标记：
      桌面档布局 + 保留官方侧栏按钮 + 收起态补浮动按钮。见 EntryAbility 的 KEY_PC_MODE。 */
   var PC_CLASS = 'dshm-pc';
@@ -1126,6 +1149,39 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     if (cur === null) { cur = ''; }
     if (cur.indexOf(cls) >= 0) { return; }
     el.setAttribute('class', cur === '' ? cls : cur + ' ' + cls);
+  }
+  /*
+   * 平板窄屏档判定（2026-12-01）。宽度**只认原生桥**的 vp 读数：
+   *   · 拿到 ≥1024 ⇒ 摘掉 dshm-compact，走 ≥1024 的常驻几何；
+   *   · 拿到 <1024  ⇒ 挂 dshm-compact，几何复用手机抽屉；
+   *   · 桥还没答（-1）⇒ 按窄屏保守处理，并安排一次 600ms 后的补判。
+   * 每拍留一行日志（console.info → 宿主日志），真机排查不用再猜宽窄。
+   */
+  var tabletCompactRetry = 0;
+  /* 上一次判定结果（vp 宽 + 是否窄屏），只在变化时打日志，避免 300ms 巡检刷屏。 */
+  var lastCompactVp = -999;
+  var lastCompactNarrow = null;
+  function applyTabletCompact(htmlEl) {
+    if (htmlEl === null || htmlEl === undefined) { return; }
+    var b = bridges();
+    var w = -1;
+    try {
+      if (b !== null && typeof b.platformViewWidth === 'function') { w = b.platformViewWidth(); }
+    } catch (e) { w = -1; }
+    var narrow = (w < 0) ? true : (w < TABLET_COMPACT_MAX_VP);
+    if (narrow) { addClass(htmlEl, COMPACT_CLASS); }
+    else { removeClass(htmlEl, COMPACT_CLASS); }
+    if (w !== lastCompactVp || narrow !== lastCompactNarrow) {
+      lastCompactVp = w;
+      lastCompactNarrow = narrow;
+      log('tablet-compact: vpW=' + w + ' narrow=' + narrow
+        + ' (cssW=' + Math.round(window.innerWidth || 0) + ')');
+    }
+    /* 桥未就绪时补判（原生 onWebAreaChanged 通常几百毫秒内到）；巡检本身也会再调。 */
+    if (w < 0 && tabletCompactRetry < 3) {
+      tabletCompactRetry += 1;
+      setTimeout(function () { applyTabletCompact(document.documentElement); }, 600);
+    }
   }
   /* 折叠屏在单屏/双屏之间切换时要能摘掉形态类（平板档 / 直板机档）。
      【2026-11-12 用户裁决】判据只用原生桥 form / platformSingleScreen，不看视口宽度。 */
@@ -1387,6 +1443,13 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       + 'html[' + STATE_ATTR + '="collapsed"] button[data-sidebar-opener]{display:inline-flex !important;opacity:1 !important;visibility:visible !important;pointer-events:auto !important}'
       + 'html[' + STATE_ATTR + '="collapsed"][' + PANEL_ATTR + '="open"] button[data-sidebar-opener]{opacity:0 !important;pointer-events:none !important}'
       + 'html[' + RIGHT_ATTR + '="open"] button[data-sidebar-opener]{opacity:0 !important;pointer-events:none !important}'
+      + 'html.' + TABLET_CLASS + '[' + RAIL_OPENER_ATTR + '="1"] button[data-sidebar-opener]{display:none !important}'
+      /* Paint the glyph on the official control even when ArkWeb cannot paint the SVG sprite. */
+      + 'html.' + TABLET_CLASS + ' button:is([data-sidebar-toggle],[data-sidebar-opener])::before'
+      + '{content:"";box-sizing:border-box;width:17px;height:14px;flex:none;border:1.5px solid currentColor;border-radius:3px;'
+      + 'background:linear-gradient(currentColor,currentColor) 4px center/1.5px 100% no-repeat;pointer-events:none}'
+      + 'html.' + TABLET_CLASS + ' button:is([data-sidebar-toggle],[data-sidebar-opener]) > svg[data-icon],'
+      + 'html.' + TABLET_CLASS + ' button[data-sidebar-toggle] > [class*="_railMark"]{display:none !important}'
       /* 【2026-11-07 第八次收敛：平板左栏"真常驻"】
          18:05 真机日志 + 截图证明官方在这台平板上仍按 **narrow / drawer** 渲染：侧栏是
          覆盖式浮层（position:absolute）、点会话区空白处就收、收起后列被压到 0。
@@ -1435,7 +1498,32 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ')[' + STATE_ATTR + '="expanded"] .' + COL_CLASS + '{position:relative;z-index:80;width:280px;max-width:82vw;box-shadow:0 6px 28px rgba(0,0,0,0.4)}'
       + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ')[' + STATE_ATTR + '="expanded"] .' + NODRAG_CLASS + '{display:none !important}'
       + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ')[' + STATE_ATTR + '="expanded"] #' + BACKDROP_ID + '{display:block}'
-      + '}';
+      + '}'
+      /*
+       * 【2026-11-28 MatePad Mini 竖屏侧栏消失】
+       * 【2026-12-01 改为「原生桥判宽 + 类名驱动」，不再靠媒体查询断点】
+       * 之前两轮都用媒体查询（767.98 → 1023.98px）去赌平板视口宽度，真机反复证伪：
+       * ArkWeb 的 CSS 视口与原生 vp 在高 DPI 平板上不一致，断点改来改去都可能落在
+       * 另一侧 ⇒ 表现为「左栏只显示一半」。现在窄宽判定移到 JS：applyTabletCompact()
+       * 用原生桥 platformViewWidth()（vp）判 <1024 就挂 dshm-compact，几何**直接复用
+       * 手机端已验证的覆盖式抽屉规则**。媒体查询只剩 ≥1024 的常驻几何。
+       */
+      + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="expanded"] .' + FRAME_CLASS
+      + '{grid-template-columns:0 minmax(0,1fr) 0 !important}'
+      + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="expanded"] .' + COL_CLASS
+      + '{position:absolute !important;left:0 !important;top:0 !important;right:auto !important;bottom:auto !important;'
+      + 'transform:none !important;visibility:visible !important;display:flex !important;z-index:80 !important;'
+      + 'width:280px !important;max-width:82vw !important;box-shadow:0 6px 28px rgba(0,0,0,0.4) !important}'
+      + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="collapsed"] .' + COL_CLASS
+      + '{display:flex !important;visibility:visible !important}'
+      /* 窄屏平板：收起态整列 0 宽（与手机一致，避免残留半条被裁的栏）。 */
+      + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="collapsed"] .' + FRAME_CLASS + ':not([data-sidebar-drawer])'
+      + '{grid-template-columns:0 minmax(0,1fr) 0 !important}'
+      /* 【与手机壳逐条对齐】抽屉展开时藏掉拖拽条、显示"点空白收起"底座。 */
+      + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="expanded"] .' + NODRAG_CLASS
+      + '{display:none !important}'
+      + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="expanded"] #' + BACKDROP_ID
+      + '{display:block}';
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = css;
@@ -1446,7 +1534,12 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     /* 只在手机 / 折叠屏手持档创建：桌面档与平板独立档都不该存在任何
        "点空白收起"的遮罩与它那颗点击监听（平板左栏常驻、用官方按钮收起）。 */
     var cls = document.documentElement.getAttribute('class') || '';
-    if (cls.indexOf(HANDHELD_CLASS) < 0 || cls.indexOf(TABLET_CLASS) >= 0) { return; }
+    /*
+     * 【2026-12-01】窄屏平板（dshm-compact）现在也走覆盖式抽屉 ⇒ 同样需要
+     * "点空白处收起"的底座；宽平板（常驻 280 / 56px 轨）仍然不需要。
+     */
+    if (cls.indexOf(HANDHELD_CLASS) < 0) { return; }
+    if (cls.indexOf(TABLET_CLASS) >= 0 && cls.indexOf(COMPACT_CLASS) < 0) { return; }
     if (document.getElementById(BACKDROP_ID) !== null || document.body === null) { return; }
     var bd = document.createElement('div');
     bd.id = BACKDROP_ID;
@@ -1511,9 +1604,21 @@ const SIDEBAR_SHIM_JS: string = `(function () {
        也没有侧栏入口"的手持档。同一结论只应用一次（300ms 巡检每拍都会进来）。 */
     var key = form + (pcm ? '|pc' : '');
     if (key === appliedFormKey) {
-      /* 官方/React 偶尔重写 <html> 的 class：只补平板独立档标记，不重跑整套形态切换。
-         折叠屏双屏/三屏走桌面档，不补平板档。 */
-      if (form === 'tablet') { addClass(document.documentElement, TABLET_CLASS); }
+      /*
+       * 官方/React 偶尔重写 <html> 的 class：把我们的档位标记补回去，不重跑整套形态切换。
+       *
+       * 【2026-12-01 关键修复：dshm-compact 必须每拍自愈】
+       * 之前这里只补 TABLET_CLASS。而 applyTabletCompact()（决定窄屏平板走抽屉）
+       * 只在上面的首次分支里调过一次 —— 只要 React 重写过一次 class 把
+       * dshm-compact 抹掉，这个 early-return 就会让它**永远补不回来**，
+       * 于是平板竖屏既没有 compact 抽屉、也没命中 ≥1024 常驻几何，
+       * 只剩官方 narrow 的"挤窄"⇒ 左栏只显示一半（真机反复复现）。
+       * 现在每拍（300ms）都重算一次，桥读数变了也能跟上（旋转/分屏）。
+       */
+      if (form === 'tablet') {
+        addClass(document.documentElement, TABLET_CLASS);
+        applyTabletCompact(document.documentElement);
+      }
       return;
     }
     var first = !handheldAsked;
@@ -1530,6 +1635,9 @@ const SIDEBAR_SHIM_JS: string = `(function () {
          （那套被判定为「不伦不类」）。平板档保持原样，不因折叠屏改动。 */
       if (form === 'tablet') { addClass(htmlEl, TABLET_CLASS); }
       else { removeClass(htmlEl, TABLET_CLASS); }
+      /* 平板窄屏档：宽度由原生桥给（vp），<1024 挂 dshm-compact ⇒ 复用手机抽屉几何。 */
+      if (form === 'tablet') { applyTabletCompact(htmlEl); }
+      else { removeClass(htmlEl, COMPACT_CLASS); }
       isDesktop = false;
     }
     /* 非手持档 = PC / 2in1，挂一个**肯定式**标记（dshm-desktop）。为什么不能反过来
@@ -2193,6 +2301,12 @@ const MOBILE_ENTER_SHIM_JS: string = `(function () {
     if (ev.key !== 'Enter' && ev.code !== 'Enter' && ev.keyCode !== 13) { stats.reason = 'not-enter'; return; }
     if (ev.isComposing === true || ev.keyCode === 229) { stats.reason = 'composing'; return; }
     if (ev.shiftKey === true || ev.ctrlKey === true || ev.altKey === true || ev.metaKey === true) { stats.reason = 'modifier'; return; }
+    try {
+      var bridge = globalThis.__DSHM_BRIDGES__;
+      if (bridge && typeof bridge.platformPhysicalKeyboard === 'function' && bridge.platformPhysicalKeyboard() === true) {
+        stats.reason = 'physical-keyboard'; return;
+      }
+    } catch (e) {}
     if (!mobileForm()) { stats.reason = 'not-handheld'; return; }
     if (menuOpen(ev.target)) { stats.reason = 'menu-open'; return; }
     if (!inComposer(ev.target)) { stats.reason = 'outside-composer'; return; }
@@ -2214,6 +2328,186 @@ const MOBILE_ENTER_SHIM_JS: string = `(function () {
   }
   window.addEventListener('keydown', onKeyDown, true);
 })();`
+
+/*
+ * 【2026-12-02 从 phone 端移植：市场宽布局 + 附件按钮垫片】
+ *
+ * 平板此前缺这两个垫片（tablet 的 shim 列表承自 PC 端，PC 屏幕宽、不需要 681px
+ * 分桶闸）。平板窄屏（<1024vp 挂 dshm-compact）与 phone 同属手持档，市场在真实
+ * 窄宽下会退化布局 —— 卡片不分桶、安装入口不可达，即用户报的「插件无法安装」。
+ * phone 端这两个垫片长期验证可用，内容逐字搬过来。
+ */
+const MARKET_WIDE_SHIM_JS: string = `(function () {
+  if (globalThis.__DSHM_MARKET_WIDE__) { return; }
+  globalThis.__DSHM_MARKET_WIDE__ = true;
+  var GATE_QUERY = '(min-width:681px)';
+  function log(msg) {
+    try { console.info('[dshm-market-wide] ' + msg); } catch (e) { /* 无 console：忽略 */ }
+  }
+  function compact() {
+    var cur = document.documentElement.getAttribute('class');
+    return cur !== null && cur !== undefined && cur.indexOf('dshm-compact') >= 0;
+  }
+  function norm(q) {
+    return String(q === null || q === undefined ? '' : q).replace(/\\s+/g, '').toLowerCase();
+  }
+  var queryReads = [];
+  function FakeMediaQueryList(query) {
+    this.media = query;
+    this.matches = true;
+    this.onchange = null;
+  }
+  /* 保持原有不派 change 的行为，避免混合原生事件与覆写值后相互矛盾。 */
+  FakeMediaQueryList.prototype.addListener = function () { };
+  FakeMediaQueryList.prototype.removeListener = function () { };
+  FakeMediaQueryList.prototype.addEventListener = function () { };
+  FakeMediaQueryList.prototype.removeEventListener = function () { };
+  FakeMediaQueryList.prototype.dispatchEvent = function () { return false; };
+  function patch() {
+    if (typeof window.matchMedia !== 'function' || window.__DSHM_MARKET_WIDE_PATCHED__ === true) { return; }
+    var orig = window.matchMedia;
+    var wrapped = function (q) {
+      var forced = false;
+      try { forced = norm(q) === GATE_QUERY && compact(); } catch (e) { /* 判定失败走原实现。 */ }
+      var mql = forced ? new FakeMediaQueryList(q) : orig.call(window, q);
+      if (queryReads.length < 8 || norm(q) === GATE_QUERY) {
+        if (queryReads.length >= 8) { queryReads.shift(); }
+        queryReads.push({ query: String(q).slice(0, 160), matches: mql.matches, forced: forced });
+      }
+      return mql;
+    };
+    window.matchMedia = wrapped;
+    window.__DSHM_MARKET_WIDE_PATCHED__ = true;
+    log('installed gate=' + GATE_QUERY);
+  }
+  patch();
+  var diagTimer = 0;
+  var diagTotal = 0;
+  var diagRoot = null;
+  var diagPerOpen = 0;
+  function geometry(el) {
+    if (!el) { return null; }
+    var r = el.getBoundingClientRect();
+    var cs = window.getComputedStyle(el);
+    return { tag: el.tagName, cls: String(el.getAttribute('class') || '').slice(0, 240),
+      width: r.width, height: r.height, x: r.x, y: r.y,
+      clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,
+      display: cs.display, position: cs.position, overflow: cs.overflow,
+      grid: cs.gridTemplateColumns, transform: cs.transform };
+  }
+  function diagnose() {
+    if (document.visibilityState === 'hidden') { return; }
+    try {
+      var roots = document.querySelectorAll('[data-dsh-market-root]');
+      var root = null;
+      for (var i = 0; i < roots.length; i++) {
+        var r = roots[i].getBoundingClientRect();
+        if (r.width > 0 && r.height > 0 && window.getComputedStyle(roots[i]).visibility !== 'hidden') {
+          root = roots[i]; break;
+        }
+      }
+      if (root !== diagRoot) { diagRoot = root; diagPerOpen = 0; }
+      if (!root || diagPerOpen >= 3) { return; }
+      diagPerOpen += 1;
+      diagTotal += 1;
+      var chain = [];
+      var p = root;
+      for (var depth = 0; p && depth < 10; depth++, p = p.parentElement) { chain.push(geometry(p)); }
+      var viewport = window.visualViewport;
+      var html = document.documentElement;
+      log('layout ' + JSON.stringify({ sample: diagTotal, innerWidth: window.innerWidth,
+        clientWidth: html.clientWidth, scrollWidth: html.scrollWidth, htmlClass: html.getAttribute('class'),
+        viewportWidth: viewport ? viewport.width : null, scale: viewport ? viewport.scale : null,
+        queries: queryReads, gateMatches: window.matchMedia('(min-width: 681px)').matches,
+        frame: geometry(document.querySelector('[class*="_frame"]:has([data-rightbar-col])')),
+        center: geometry(document.querySelector('[class*="_centerCol"]')),
+        rightbar: geometry(document.querySelector('[data-rightbar-col]')),
+        dialog: geometry(root.closest('[role="dialog"]')), chain: chain }));
+      if (diagTotal >= 12) { clearInterval(diagTimer); diagTimer = 0; }
+    } catch (e) { /* 诊断不干预官方页面。 */ }
+  }
+  /* 每次打开最多三次、每文档最多十二次；不记录正文、URL 或认证信息。 */
+  diagTimer = setInterval(diagnose, 2000);
+})();`;
+
+const SCAN_SHIM_JS: string = `
+(function () {
+  function findPlus() {
+    var buttons = document.querySelectorAll('button,[role=button]');
+    for (var i = 0; i < buttons.length; i++) {
+      var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
+      if (label.indexOf('添加文件') >= 0 || label.indexOf('input.commands') >= 0 ||
+          label.indexOf('attach') >= 0 || label.indexOf('附件') >= 0) {
+        return buttons[i];
+      }
+    }
+    return null;
+  }
+  /* 文档 / 表格的线性图标，currentColor 跟随网页主题 */
+  function iconSvg(kind) {
+    if (kind === 1) {
+      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+        + '<rect x="3" y="3" width="18" height="18" rx="2"/>'
+        + '<line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/>'
+        + '<line x1="9" y1="3" x2="9" y2="21"/></svg>';
+    }
+    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+      + '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+      + '<polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/>'
+      + '<line x1="8" y1="17" x2="16" y2="17"/></svg>';
+  }
+  function makeButton(id, title, mode) {
+    var btn = document.createElement('button');
+    btn.id = id;
+    btn.type = 'button';
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.innerHTML = iconSvg(mode);
+    /* 无边框、无背景，由 16px 图标本身决定视觉尺寸，与输入区其他工具图标统一 */
+    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.addEventListener('click', function () {
+      try {
+        var bridges = window.__DSHM_BRIDGES__;
+        if (bridges && typeof bridges.startScan === 'function') { bridges.startScan(mode); }
+        var input = document.querySelector('input[type=file]');
+        if (!input) {
+          input = document.createElement('input');
+          input.type = 'file';
+          input.style.display = 'none';
+          document.body.appendChild(input);
+        }
+        input.value = '';
+        input.click();
+      } catch (e) { /* 垫片失败不影响网页自身交互 */ }
+    });
+    return btn;
+  }
+  /*
+   * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
+   * 用 MutationObserver 监听 DOM 变化，按钮不在就重新插入；再配一个低频定时轮询兜底。
+   */
+  function ensureButtons() {
+    var plus = findPlus();
+    if (!plus || !plus.parentElement) { return; }
+    var host = plus.parentElement;
+    if (host.querySelector('#dshm-scan-doc')) { return; }
+    host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
+    host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
+  }
+  function start() {
+    ensureButtons();
+    var observer = new MutationObserver(function () { ensureButtons(); });
+    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
+    setInterval(ensureButtons, 1500);
+  }
+  if (document.readyState !== 'loading') { start(); }
+  else { document.addEventListener('DOMContentLoaded', start); }
+})();
+`;
 
 const SETTINGS_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_SETTINGS__) { return; }
@@ -2372,7 +2666,7 @@ const SETTINGS_SHIM_JS: string = `(function () {
  *   ② 覆盖层根下的 `[data-window-drag="true"]`（body portal 内那颗拖拽带，字面量）。
  * 结构对不上就不挂 ready，CSS 一条都不生效（fail-closed ⇒ 页面退回官方桌面版式）。
  *
- * 【只在直板手机档启用】判据 `html.dshm-phone`（与设置面板垫片同源，唯一真源是原生桥）：
+ * 【只在直板手机档启用】判据 html.dshm-phone（与设置面板垫片同源，唯一真源是原生桥）：
  * 平板 / 折叠屏 / PC / 2in1 一个字节都不改（平板宽度够，本轮不碰）。
  *
  * 【验收读数】`globalThis.__DSHM_ONB__.state()` ⇒ 'none'（没开着）| 'raw'（开着但结构没认全）
@@ -2873,19 +3167,16 @@ const VIEWPORT_RECONCILE_SCRIPT: string = `(function () {
       frame.style.maxWidth = '100%';
       frame.style.minWidth = '0';
       /*
-       * 【2026-11-10 侧栏被压成 0 的写入源就是这里，已删】
-       * 原来这里无条件把 gridTemplateColumns 写成三列 0 宽：只要平板挂
-       * dshm-handheld（平板恒挂）、且键盘收起 / 页面 settle / 面积变化任一触发回正，
-       * 用户展开着的 280px 侧栏就被压成 0 —— 与用户报告里 frame inline 的
-       * 三列 0 宽完全吻合。
-       *
-       * 列宽只有一个所有者：官方 AppFrame（dist/core/.../dsh-client-ui-layout 的
-       * computeColumns）。本脚本只负责"视口尺寸回正 + 补发 resize"，不再碰布局；
-       * 历史上残留在 inline 上的列宽在这里清掉，让官方/CSS 重新接管。
+       * 【2026-12-08 平板右栏收起后中栏不回填：这里不许清 gridTemplateColumns】
+       * 官方 AppFrame 的列模板**只存在于 React inline style**（CSS 类里没有
+       * grid-template-columns，只有 transition），而 React 只在样式值变化时才回写
+       * DOM —— 一旦在这里清掉，到下一次官方布局状态变化之前 frame 一直处于
+       * grid-template-columns:none 的隐式列状态：中栏按内容收缩、右侧留白、
+       * 右栏分隔线错位且不可拖。平板右栏打开时（dshm-sbr=open）本壳的平板列规则
+       * 按约定让路（:not([data-dshm-sbr="open"])），没有任何 CSS 兜底 ⇒ 唯一
+       * 模板源就是官方 inline，清不得。phone 端已先删（check-phone-viewport-grid
+       * 钉死），本脚本与 phone 对齐：只锚宽度 + 补发 resize，不碰列模板。
        */
-      if (frame.style.gridTemplateColumns) {
-        frame.style.gridTemplateColumns = '';
-      }
     }
     try { window.dispatchEvent(new Event('resize')); } catch (e) { /* 无 Event：忽略 */ }
     if (window.visualViewport) {
@@ -4398,6 +4689,46 @@ struct WebApp {
   private lastWindowHeight: number = -1;
   /** 软键盘是否占用底部区域；键盘期间禁止补发 resize，避免 xterm 反复重排 */
   private keyboardVisible: boolean = false;
+  private physicalKeyboard: boolean = false;
+  /*
+   * 当前默认网络承载（wifi / cellular / ethernet / other / none / unknown）。
+   * 供「设备与连接」的无线调试提示用：**无线调试只能在 Wi-Fi 下开启**，
+   * 移动数据下查不到端口时必须能告诉用户因果，而不是只报“失败”。
+   */
+  private networkType: string = 'unknown';
+  private networkChanged: (data: connection.NetCapabilityInfo) => void = (_data: connection.NetCapabilityInfo): void => { void this.refreshNetworkType(); };
+  private netConnection: connection.NetConnection | undefined = undefined;
+  private async refreshNetworkType(): Promise<void> {
+    try {
+      const net: connection.NetHandle = await connection.getDefaultNet();
+      if (net === undefined || net === null || net.netId === 0) { this.networkType = 'none'; return; }
+      const caps: connection.NetCapabilities = await connection.getNetCapabilities(net);
+      const bearers: connection.NetBearType[] = caps.bearerTypes ?? [];
+      this.networkType = bearers.includes(connection.NetBearType.BEARER_WIFI) ? 'wifi'
+        : bearers.includes(connection.NetBearType.BEARER_CELLULAR) ? 'cellular'
+          : bearers.includes(connection.NetBearType.BEARER_ETHERNET) ? 'ethernet' : 'other';
+    } catch (e) {
+      this.networkType = 'unknown';
+    }
+  }
+  private keyboardMonitoring: boolean = false;
+  private keyboardRevision: number = 0;
+  private keyboardChanged: (event: inputDevice.DeviceListener) => void = (_event: inputDevice.DeviceListener): void => {
+    this.refreshPhysicalKeyboard();
+  };
+
+  private refreshPhysicalKeyboard(): void {
+    const revision: number = ++this.keyboardRevision;
+    inputDevice.getDeviceList().then(async (ids: number[]): Promise<void> => {
+      let found: boolean = false;
+      for (const id of ids) {
+        const kind: inputDevice.KeyboardType = await inputDevice.getKeyboardType(id);
+        if (kind === inputDevice.KeyboardType.ALPHABETIC_KEYBOARD) { found = true; }
+      }
+      if (this.keyboardMonitoring && revision === this.keyboardRevision) { this.physicalKeyboard = found; }
+    }).catch((): void => {});
+  }
+
   /** 主窗几何变化：与 EntryAbility 的几何记忆监听并存，只负责页面视口回正 */
   private onWindowGeometryChanged: () => void = (): void => {
     this.updateOrientationFromWindow(this.decorWin);
@@ -4635,6 +4966,15 @@ struct WebApp {
      */
     ,'platformHandheld': (): boolean => this.handheld
     ,'platformForm': (): string => this.phone ? 'phone' : (!this.handheld ? 'desktop' : (this.foldable ? (isFoldableSingleScreenNow() ? 'phone' : 'foldable') : 'tablet'))
+    /*
+     * 【2026-11-27 按宽窄自适应】向页面垫片提供 Web 可视区宽度（vp），让侧栏档位
+     * 能按屏幕宽窄决定（阔直板横屏显示常驻侧栏、小平板竖屏走抽屉）。
+     * 【为什么是原生桥而非 window.innerWidth】手持档判据的唯一真源是原生侧；
+     * 页面内宽度读数在窗口几何落定前可能滞后（真机 NWeb 尺寸早于窗口几何），
+     * 由原生读 lastWebAreaWidth（vp，已随 onWebAreaChanged/onWindowGeometryChanged 更新）
+     * 更稳。读不到（启动早期 -1）时返回 -1 ⇒ 垫片按窄屏保守处理，不改变既有形态。
+     */
+    ,'platformViewWidth': (): number => this.lastWebAreaWidth > 0 ? this.lastWebAreaWidth : -1
   ,'platformPcMode': (): boolean => this.pcMode === true
     ,'requestSystemBack': (): void => this.requestWebRootBack()
     /*
@@ -4686,6 +5026,12 @@ struct WebApp {
      * 面板形态交给系统（手机模态 / 2in1 悬浮窗），不自绘。
      */
     ,'shareText': (text: string): string => this.sharePlainText(text)
+    ,'deviceControlDiscover': (id: number, page: string): string => this.startDeviceDiscover(id, page)
+    ,'deviceControlProbe': (id: number, page: string, port: number): string => this.startDeviceProbe(id, page, port)
+    ,'platformPhysicalKeyboard': (): boolean => this.physicalKeyboard
+    ,'platformOcrStart': (id: number, page: string): string => this.startOcr(id, page)
+    ,'platformNetworkType': (): string => this.networkType
+    ,'deviceControlScanQr': (): string => this.startScanQr()
   };
 
   /**
@@ -4738,6 +5084,9 @@ struct WebApp {
            * 与用户「直接在设置 UI 里面完成」的要求相悖。
            */
           this.confirmCloudLogin();
+          break;
+        case 'cancel':
+          SyncEngine.cancelCurrent();
           break;
         case CLOUD_ACTION_SIGNOUT:
           SyncEngine.signOut();
@@ -4850,12 +5199,15 @@ struct WebApp {
 
   private runSilentLogin(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const request: number = SyncEngine.beginLogin();
     silentSignIn(ctx).then((result): void => {
+      if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.CANCELED) {
         return;
       }
       if (result.kind === SilentSignInKind.OK) {
         SyncEngine.adoptLogin(result.unionId);
+        const generation: number = SyncEngine.currentGeneration();
         this.cloudToast('已登录华为账号');
         /*
          * docs/378：登录成功后**尽力**读取账号展示名（昵称 / 匿名手机号 / 匿名邮箱）。
@@ -4863,7 +5215,7 @@ struct WebApp {
          * 账号卡会退回「已登录」，绝不退回显示 `****abcd`。
          */
         fetchAccountDisplayName(ctx).then((profile): void => {
-          if (profile.ok) {
+          if (profile.ok && generation === SyncEngine.currentGeneration()) {
             SyncEngine.adoptAccountLabel(profile.label);
           }
         }).catch((): void => {
@@ -4873,8 +5225,8 @@ struct WebApp {
         this.cloudToast(result.reason);
       }
     }).catch((): void => {
-      this.cloudToast('登录失败');
-    });
+      if (request === SyncEngine.currentGeneration()) { this.cloudToast('登录失败'); }
+    }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
   /** 云同步用的轻量提示（本壳没有通用 toast，单独一个，避免与其它提示语义混用）。 */
@@ -5084,6 +5436,7 @@ struct WebApp {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       /* 路径口径在 platform 的 SyncRoot 里只写一次（与手机壳共用，docs/320） */
       SyncRoot.attach(ctx === undefined || ctx === null ? '' : ctx.filesDir);
+      if (ctx !== undefined && ctx !== null) { SyncEngine.attachAccount(ctx); }
     } catch (e) {
       /* 读不到就留空：设置页会显示"尚未统计"，不伪造数字 */
     }
@@ -5600,7 +5953,7 @@ struct WebApp {
    * 只共用**同一个**同步桥对象
    * `__DSHM_BRIDGES__`（该对象由 `.javaScriptProxy` 注册，与注入顺序无先后依赖）。
    *
-   * 【设置垫片为什么排在侧栏垫片后面】它**只读** `html.dshm-phone`（由侧栏垫片从原生桥
+   * 【设置垫片为什么排在侧栏垫片后面】它**只读** html.dshm-phone（由侧栏垫片从原生桥
    * 问到后挂上；平板答 tablet ⇒ 不挂），自己不向原生桥要形态；排在后面只是让这个先后
    * 关系在清单里一眼可见 —— 实际不构成依赖：侧栏垫片的巡检会持续补挂该类，设置垫片
    * 每一拍都重读。
@@ -5629,6 +5982,10 @@ struct WebApp {
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
+    /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
+    { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
+    /* 输入区附件按钮（phone 同款）。 */
+    { script: SCAN_SHIM_JS, scriptRules: ['*'] },
     { script: SETTINGS_SHIM_JS, scriptRules: ['*'] },
     { script: ONBOARDING_SHIM_JS, scriptRules: ['*'] },
       { script: BACK_SHIM_JS, scriptRules: ['*'] },
@@ -5677,6 +6034,17 @@ struct WebApp {
   private hmsE2eDetail: string = '';
 
   aboutToAppear(): void {
+    this.keyboardMonitoring = true;
+    this.refreshPhysicalKeyboard();
+    try { inputDevice.on('change', this.keyboardChanged); } catch (e) {}
+    void this.refreshNetworkType();
+    try {
+      this.netConnection = connection.createNetConnection();
+      this.netConnection.on('netCapabilitiesChange', this.networkChanged);
+      this.netConnection.register((): void => {});
+    } catch (e) {
+      this.netConnection = undefined;
+    }
     this.startupPageActive = true;
     this.nativeCaptureDisposed = false;
     // 启动页首帧就要定深浅：web 主题还没上报，只能读系统 colorMode（见 systemAppearance）。
@@ -5741,6 +6109,7 @@ struct WebApp {
    * 不被信任）；"应用被快捷方式从后台拉起"这个时刻正是 onPageShow。
    */
   onPageShow(): void {
+    this.startFloatingBallService();
     this.applyLaunchAction();
     this.applyLaunchRoute();
   }
@@ -5974,6 +6343,17 @@ struct WebApp {
   }
 
   aboutToDisappear(): void {
+    FloatingBallService.stopPolling();
+    this.keyboardMonitoring = false;
+    this.keyboardRevision++;
+    this.physicalKeyboard = false;
+    try { inputDevice.off('change', this.keyboardChanged); } catch (e) {}
+    try {
+      if (this.netConnection !== undefined) {
+        this.netConnection.unregister((): void => {});
+      }
+    } catch (e) { /* 注销失败不影响页面 */ }
+    this.netConnection = undefined;
     this.nativeCaptureDisposed = true;
     this.cancelNativeCapture();
     this.closeWebAccountMenu();
@@ -6720,7 +7100,39 @@ struct WebApp {
   }
 
   /** 预挂载的 Web 已经加载空页，宿主发布新地址时用已附着的控制器导航。 */
+  /** 启动闪控球状态轮询（launchUrl 就绪后由宿主开关驱动，3s 一次）。 */
+  /** 图片文字识别（2026-12-07）：异步 OCR → runJavaScript 回传面板。 */
+  private startOcr(id: number, page: string): string {
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof page !== 'string' || !new RegExp('^[0-9a-f]{32}$').test(page)) { return 'error'; }
+    this.runOcr(id, page);
+    return 'ok';
+  }
+  private async runOcr(id: number, page: string): Promise<void> {
+    let text: string = '';
+    let error: string = '';
+    try {
+      text = await OcrService.pickAndRecognize();
+    } catch (e) {
+      error = (e as BusinessError).message ?? String(e);
+    }
+    const js: string = `(() => { const cb = globalThis.__DSHM_OCR__; if (typeof cb === 'function' && cb.page === ${JSON.stringify(page)}) cb(${id}, {ok:${text.length > 0}, text:${JSON.stringify(text)}, error:${JSON.stringify(error)}}); })()`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, 'OCR 回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'OCR 回传异常');
+    }
+  }
+  private startFloatingBallService(): void {
+    if (this.launchUrl.length === 0) return;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (ctx === undefined) return;
+    FloatingBallService.startPolling(ctx, this.launchUrl);
+  }
+
   private onLaunchUrlChanged(): void {
+    this.startFloatingBallService();
     if (this.launchUrl.length > 0) {
       this.enterLoading();
       this.loadPreparedHostPage();
@@ -8314,6 +8726,80 @@ struct WebApp {
     .backgroundColor('#66000000') // token-exempt: 原生模态遮罩
   }
 
+  private async runScanQr(): Promise<void> {
+    let text: string = '';
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const result = await scanBarcode.startScanForResult(ctx, { scanTypes: [scanCore.ScanType.QR_CODE] });
+      text = result !== undefined && result !== null && typeof result.originalValue === 'string' ? result.originalValue : '';
+    } catch (e) {
+      text = '';
+    }
+    const js: string = `if (typeof globalThis.__DSHM_SCAN_QR__ === 'function') { globalThis.__DSHM_SCAN_QR__(${JSON.stringify(text)}); }`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, '扫码回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '扫码回传异常');
+    }
+  }
+  /** 本机调试端点发现代次：新请求会让旧回调失效。 */
+  private discoverGeneration: number = 0;
+  private async runDeviceDiscover(id: number, page: string, generation: number): Promise<void> {
+    let stage: number = 33;
+    let port: number = 0;
+    try {
+      const r: PickerResult = await pickerProbe.discoverLocalDebug();
+      stage = r.stage;
+      port = r.sdkError;
+    } catch (_) { /* stage 33: discovery failed */ }
+    if (generation !== this.discoverGeneration) { return; }
+    hilog.info(DOMAIN, TAG, '本机发现阶段 %{public}d 代码 %{public}d', stage, port);
+    const js: string = `(() => { const cb = globalThis.__DSHM_DEVICE_DISCOVER__; if (typeof cb === 'function' && cb.page === ${JSON.stringify(page)}) cb(${id}, {stage:${stage}, port:${port}}); })()`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, '调试端点回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '调试端点回传异常');
+    }
+  }
+  private startDeviceDiscover(id: number, page: string): string {
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof page !== 'string' || !new RegExp('^[0-9a-f]{32}$').test(page)) { return 'error'; }
+    hilog.info(DOMAIN, TAG, '收到本机发现请求');
+    this.runDeviceDiscover(id, page, ++this.discoverGeneration);
+    return 'ok';
+  }
+  private async runDeviceProbe(id: number, page: string, port: number, generation: number): Promise<void> {
+    let stage: number = 36;
+    try {
+      const r: PickerResult = await pickerProbe.testLocalPort(port);
+      stage = r.stage === 20 ? 35 : 36;
+    } catch (_) { stage = 36; }
+    if (generation !== this.discoverGeneration) { return; }
+    hilog.info(DOMAIN, TAG, '本机端口探测阶段 %{public}d 端口 %{public}d', stage, port);
+    const js: string = `(() => { const cb = globalThis.__DSHM_DEVICE_DISCOVER__; if (typeof cb === 'function' && cb.page === ${JSON.stringify(page)}) cb(${id}, {stage:${stage}, port:${port}}); })()`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, '调试端口回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '调试端口回传异常');
+    }
+  }
+  private startDeviceProbe(id: number, page: string, port: number): string {
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof page !== 'string' || !new RegExp('^[0-9a-f]{32}$').test(page)) { return 'error'; }
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) { return 'error'; }
+    hilog.info(DOMAIN, TAG, '收到本机端口探测请求');
+    this.runDeviceProbe(id, page, port, ++this.discoverGeneration);
+    return 'ok';
+  }
+  private startScanQr(): string {
+    this.runScanQr();
+    return 'ok';
+  }
+
   build() {
     Column() {
       /*
@@ -8392,7 +8878,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'platformHandheld', 'platformForm', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText'],
+            methodList: ['startPick', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)
@@ -8630,6 +9116,29 @@ struct WebApp {
             }
             this.fail(`主资源加载失败：${event.error.getErrorInfo()}`);
           })
+          /*
+           * 【2026-11-27 崩溃自愈】ArkWeb 渲染进程可能因引擎缺陷异常退出：
+           * 上架自检里 MatePad Pro 在 blink::PAC_TransitionInterpolation::Apply
+           * 处 SIGSEGV（引擎侧 PAC 指针异常，非本应用代码直接崩溃）。
+           * 进程退出后 Web 组件不会自动重建 ⇒ 用户看到白屏，表现为「会话连不上」。
+           * 这里复用启动期的重试链：按「时序性失败」处理，保持启动页并自动重载。
+           */
+          .onRenderExited((event: OnRenderExitedEvent) => {
+            hilog.error(DOMAIN, TAG, 'render 进程异常退出：reason=%{public}d',
+              event.renderExitReason);
+            /*
+             * 【2026-11-27 崩溃恢复加固】render 进程被内核杀掉后，其 JS 上下文、
+             * 注入垫片（登录 waiting-browser 轮询 / 侧栏状态机）与 javaScriptProxy 桥
+             * 全部随之消失。此时必须走**完整文档加载**才能由 javaScriptOnDocumentStart
+             * 重建全部垫片与桥；若沿用 preparedLaunchUrl 去重而走 controller.refresh()，
+             * 可能复用已死的旧上下文 ⇒ 表现为"插件安装 / 登录跳转点了没反应"。
+             * 清掉去重锚点，强制后续 retry() 用 loadUrl 重新加载 launchUrl。
+             */
+            this.preparedLaunchUrl = '';
+            this.dirPickerBridge.writeDiagMarkerPublic('diag-web-render-exit',
+              `reason=${event.renderExitReason}（清 preparedLaunchUrl，强制完整重载）`);
+            this.fail(`页面渲染进程异常退出（${event.renderExitReason}）`);
+          })
           .onHttpErrorReceive((event?: OnHttpErrorReceiveEvent) => {
             if (event === undefined || !event.request.isMainFrame() ||
               this.isStartupBlankNavigation(event.request.getRequestUrl())) {
@@ -8799,6 +9308,7 @@ struct WebApp {
         AboutPanel({
           coreVersion: this.dshCoreVersion(),
           initialTab: this.aboutTab,
+          themeDark: this.themeMode === 'dark',
           onClose: (): void => {
             this.aboutOpen = false;
           }

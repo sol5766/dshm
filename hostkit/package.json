@@ -15,7 +15,8 @@
     ".": "./src/server.mjs",
     "./crypto": "./src/core/crypto.mjs",
     "./ws": "./src/core/ws.mjs",
-    "./config": "./src/config.mjs"
+    "./config": "./src/config.mjs",
+    "./ssh": "./src/core/ssh.mjs"
   },
   "scripts": {
     "start": "node bin/hostkit.mjs start",

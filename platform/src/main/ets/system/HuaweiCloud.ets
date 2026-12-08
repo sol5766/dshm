@@ -264,7 +264,7 @@ const ERR_NOT_SIGNED_IN: number = 1001502001;
  * @param context 壳层的 UIAbilityContext（缺省时仍会尝试，但可能 401，属如实降级）
  * @returns 结果对象（**永不抛异常**，调用方按 `kind` 分派）
  */
-export async function silentSignIn(context?: common.UIAbilityContext): Promise<SilentSignInResult> {
+export async function silentSignIn(context?: common.UIAbilityContext, interactive: boolean = true): Promise<SilentSignInResult> {
   const unsupported: SilentSignInResult = {
     kind: SilentSignInKind.UNSUPPORTED,
     unionId: '',
@@ -277,7 +277,11 @@ export async function silentSignIn(context?: common.UIAbilityContext): Promise<S
     }
     const request: authentication.LoginWithHuaweiIDRequest =
       new authentication.HuaweiIDProvider().createLoginWithHuaweiIDRequest();
-    request.forceLogin = true;
+    if (interactive) {
+      request.forceLogin = true;
+    } else {
+      request.forceLogin = false;
+    }
     request.state = util.generateRandomUUID();
     const controller: authentication.AuthenticationController =
       context === undefined || context === null

@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 /**
- * MatePad Edge family must use one permanent desktop route.
+ * Desktop UI facts and entry-module terminal routing are independent.
  *
  * Contract:
  *   A. DeviceFacts recognizes the whole Edge family (QXS-* product models and
  *      market name "MatePad Edge") and reports form=desktop everywhere.
  *   B. The ArkTS -> Host env carries the product model and an explicit
  *      native-terminal-only policy.
- *   C. dshm-vm-bash may still provide the guest bash tool, but it must not wrap
- *      spawnTerminal / terminalEnvironment / resolveExecutable for this family.
+ *   C. The tablet HAP uses UML even when the model reports desktop.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import userRows from '../hostcore/app/dshm-user-rows.js';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -82,9 +83,34 @@ ok(RUNTIME_PORT.includes('DSHM_VM_BASH=off') && RUNTIME_PORT.includes('DSHM_BASH
   'B2 native desktop disables guest VM and selects the native shell');
 ok(RUNTIME_PORT.includes('DSHM_DEVICE_FAMILY=') && RUNTIME_PORT.includes('DSHM_NATIVE_LIBS='),
   'B2 product family and shared HSP native libs are forwarded');
-ok(NODE_RUNTIME.includes('facts.productModel') &&
-  NODE_RUNTIME.includes('facts.nativeTerminalOnly'),
-  'B3 NodeRuntime forwards the two new facts');
+/*
+ * B3（2026-12-07）：入口模块决定终端后端，且模块名读不到时桌面形态必须兜底到原生。
+ *
+ * 用户口径：**只有平板和手机用 UML**，PC / 2in1 必须原生 PTY。旧实现只认
+ * `entryModule === 'entry'`，一旦 abilityInfo 缺失（模块名空串）PC 会静默回落 UML
+ * ——这里把「手机/平板 HAP 一律 UML + 其余（含读不到模块名的桌面形态）一律原生」
+ * 钉成源码契约，任何一半丢了都判红。
+ */
+function judgeRuntimeRouting(text) {
+  const out = [];
+  if (!text.includes('abilityInfo.moduleName')) {
+    out.push('B3 NodeRuntime 不再读取 HAP 模块名');
+  }
+  if (!text.includes("entryModule === 'entry'")) {
+    out.push('B3 entry HAP（PC / 2in1）的原生终端判据丢了');
+  }
+  if (!text.includes("entryModule === 'phone' || entryModule === 'tablet'")) {
+    out.push('B3 手机 / 平板 HAP 一律 UML 的判据丢了');
+  }
+  if (!text.includes('facts.form === FormFactor.DESKTOP')) {
+    out.push('B3 模块名读不到时的桌面形态原生兜底丢了（PC 会回落 UML）');
+  }
+  if (!text.includes('facts.form, facts.productModel, nativeTerminalOnly')) {
+    out.push('B3 NodeRuntime 未把原始形态与终端策略分开转交 Host');
+  }
+  return out;
+}
+for (const item of judgeRuntimeRouting(NODE_RUNTIME)) fails.push(item);
 
 /* C. Terminal route */
 ok(VM_INDEX.includes('terminalTakeoverEnabled'),
@@ -110,12 +136,41 @@ if (vm !== null && typeof vm.terminalTakeoverEnabled === 'function') {
     'C3 native terminal policy disables terminal takeover');
   ok(vm.terminalTakeoverEnabled({ DSHM_NATIVE_TERMINAL_ONLY: '0' }) === true,
     'C3 ordinary devices keep the guest terminal route');
+  const tablet = { DSHM_PLATFORM: 'ohos', DSHM_DEVICE_FORM: 'desktop', DSHM_DEVICE_MODEL: 'QXS-W00', DSHM_NATIVE_TERMINAL_ONLY: '0' };
+  ok(vm.terminalTakeoverEnabled(tablet) && vm.enabled(tablet, { assets: () => ({ ok: true }) }).enabled,
+    'C3 desktop-form tablet gets both UML terminal and command routes');
   ok(vm.terminalTakeoverEnabled({}) === true,
     'C3 missing policy keeps backward-compatible guest terminal route');
   ok(vm.terminalTakeoverEnabled({ DSHM_DEVICE_FORM: 'desktop' }) === false,
     'C3 desktop form blocks terminal takeover even without the semantic flag');
   ok(vm.enabled({ DSHM_NATIVE_TERMINAL_ONLY: '1' }).enabled === false,
     'C3 native execution also blocks the guest command/prewarm route');
+}
+
+const profileDir = mkdtempSync(join(tmpdir(), 'entry-terminal-'));
+const profileFile = join(profileDir, 'cordis.patch.yml');
+const previousPolicy = process.env.DSHM_NATIVE_TERMINAL_ONLY;
+try {
+  const seed = read('hostcore/profile/ondevice/cordis.patch.yml');
+  const custom = '- id: custom-provider\n  config:\n    shellPath: /bin/bash';
+  writeFileSync(profileFile, seed);
+  for (const policy of ['1', '0', '0']) {
+    process.env.DSHM_NATIVE_TERMINAL_ONLY = policy;
+    userRows.composeUserRows(profileDir, { prevPatchText: custom });
+    const text = readFileSync(profileFile, 'utf8');
+    const native = policy === '1';
+    ok(text.includes('- id: terminal-bash\n  config:\n    shellPath: ' + (native ? '/usr/bin/zsh' : '/bin/bash')),
+      `profile ${policy} selects the backend shell`);
+    ok(text.includes('    shellCandidates: ' + (native ? "['/usr/bin/zsh', 'bash', 'sh']" : "['bash', 'sh']")),
+      `profile ${policy} selects controller candidates`);
+    ok(text.includes(custom), `profile ${policy} preserves custom settings`);
+    // Each launch copies the seed before carrying the previous user's rows.
+    writeFileSync(profileFile, text.split(custom)[0]);
+  }
+} finally {
+  rmSync(profileDir, { recursive: true, force: true });
+  if (previousPolicy === undefined) delete process.env.DSHM_NATIVE_TERMINAL_ONLY;
+  else process.env.DSHM_NATIVE_TERMINAL_ONLY = previousPolicy;
 }
 
 if (process.argv.includes('--self-test')) {
@@ -138,16 +193,29 @@ if (process.argv.includes('--self-test')) {
     console.log(`  ${good ? 'ok  ' : 'FAIL'}  ${name}（问题数 ${got.length}）`);
     if (!good) bad += 1;
   }
+  /* B3 对照臂：终端分流的两半都必须被钉住，去掉任一半都要判红。 */
+  const routeArms = [
+    ['去掉桌面形态原生兜底（PC 模块名缺失时会回落 UML，必须判红）',
+      NODE_RUNTIME.replace(' || facts.form === FormFactor.DESKTOP', '')],
+    ['去掉手机/平板 UML 判据（平板/手机会误走原生，必须判红）',
+      NODE_RUNTIME.replace("entryModule === 'phone' || entryModule === 'tablet'", 'false')],
+  ];
+  for (const [name, mutated] of routeArms) {
+    const got = judgeRuntimeRouting(mutated);
+    const good = got.length > 0 && mutated !== NODE_RUNTIME;
+    console.log(`  ${good ? 'ok  ' : 'FAIL'}  ${name}（问题数 ${got.length}）`);
+    if (!good) bad += 1;
+  }
   if (fails.length > 0 || bad > 0) {
     console.error(`\nFAIL  主检 ${fails.length} 条 / 对照臂 ${bad} 条未判红`);
     process.exit(1);
   }
-  console.log('\nPASS  自检通过：主检 0 问题，3 个变异体全部判红。');
+  console.log('\nPASS  自检通过：主检 0 问题，5 个变异体全部判红。');
   process.exit(0);
 }
 
 if (fails.length === 0) {
-  console.log('PASS  桌面档只含 PC / 2in1 / MateBook / Edge / Pro Max；其余平板与手机走 guest VM');
+  console.log('PASS  PC entry uses native PTY; phone and tablet entries use UML, including desktop-form tablets');
   process.exit(0);
 }
 

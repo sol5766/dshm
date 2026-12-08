@@ -1,5 +1,7 @@
 # hostkit
 
+> 2026-11-30 beta 1010031 配套说明：以下历史协议章节中的 v1 握手/明文配对示例已不适用于新手机客户端。当前使用握手 v2、完整双方 nonce 参与 HKDF、固定公钥和密封配对票据；必须使用本次配套源码，不接受静默降级。手机入口需粘贴完整 URI 与核心 token，尚无扫码界面或持久连接记录；PC 必须持续运行 `node bin/hostkit.mjs start --pair --dsh-port <实际端口>`。TLS 仍严格验证证书和主机名，不能用 `--tls-selfsigned` 绕过。实际跨设备与 ArkWeb 验收尚未完成。
+
 `@dsh-harmony/hostkit` — the **optional** PC-side bridge service for the DeepSeek Harness HarmonyOS
 client (D1 §6.5, "Host 侧搭桥服务").
 
@@ -28,6 +30,120 @@ hostkit entirely absent, and nothing else in this repository depends on it.
 
 ---
 
+## SSH 接入（A 线之外的远端 Host）
+
+有些机器的现实是"只有 sshd 和 `dsh`，装不了别的东西"。`hostkit ssh` 用本机 `ssh` 开一条
+**只绑定回环**的转发，把远端 `127.0.0.1:<port>` 变成 `127.0.0.1:<local>`，再交给现有隧道。
+
+```bash
+# 1) 只读查看对端主机密钥（不做任何信任决定）
+hostkit ssh scan alice@build-box:22
+
+# 2) 核对后显式 pin（TOFU）。之后 ssh 用私有 known_hosts 严格校验，密钥变化即失败
+hostkit ssh trust alice@build-box:22
+
+# 3) 托管模式：远端没在跑就起一个 dsh web，然后开转发并保持前台
+hostkit ssh start alice@build-box:22 --remote-port 3111
+#   → forward ready: 127.0.0.1:41234 -> alice@build-box:22 127.0.0.1:3111
+#   → next: hostkit start --dsh-port 41234
+
+# 只在远端已有实例时用：不查、不启、不重启
+hostkit ssh start alice@build-box:22 --remote-port 3111 --mode connect
+
+hostkit ssh list        # 已 pin 的主机
+hostkit ssh forget alice@build-box:22
+```
+
+三条不可协商的约束（都有测试兜着）：
+
+1. 转发只出 `127.0.0.1`，与本地模式的红线一致；
+2. `scan` 只报告、`trust` 才写 pin，pin 不一致时拒绝覆盖；
+3. 只 kill 自己 spawn 的那个 ssh 进程，远端进程从不代为终止。
+
+---
+
+## 连接可视化（`connection.json` + `hostkit status`）
+
+每次连接成功后，hostkit 把**实测**事实写到 `<state-dir>/connection.json`（0600），`status` 会显示：
+
+```
+last connection : connection: path=ssh connect=875ms rtt=2.3ms/3 samples
+```
+
+规则只有一条：**没量到的一律是 `null`，并列出 `unknown`**，绝不写 0。
+
+| 字段 | 含义 | 取不到时 |
+|---|---|---|
+| `path` | `loopback` / `ssh` | `null`（不猜 LAN/中继） |
+| `connectMs` | 发起连接到出口可接受 | `null`（两个时间戳缺一即 null） |
+| `rttMs` | TCP 连接往返，取样本中位数 | `null` + `rttReason` |
+| `fallbackReason` | 降级原因（如 `managed-bypassed`） | `null`（不等于"没有降级"） |
+| `verified` | `path` 与 `rttMs` 都是实测 | `false` |
+
+---
+
+## 精简历史（`hostkit history compact`）
+
+把一段 `session/follow` 快照或 `session/page` 响应里的**工具流量**压掉，正文与审批原样保留：
+
+```bash
+hostkit history compact snapshot.json --out compact.json
+# history 309439B → 22039B (−92.9%) records=64 compacted=60 protected=4 fields=60 arrays=0
+```
+
+规则：
+
+1. **只压 `tool/call` / `tool/result`**；`user/message`、`assistant/message`、`system/message`、
+   `approval/request`、`user-questions/request` 逐字节拷贝（有测试断言）；
+2. 被压缩的字段替换成 `{__dshmHistorySummary:true, bytes, head}`，**不静默丢内容**，读的人能看出这不是原文；
+3. 保留 `seq`/`time`/`id`/顺序；二次压缩是 no-op（幂等），重试安全；
+4. 阈值默认 512 字节/字段，`--max-field-bytes` 可调。
+
+运行时接线（把压缩挂到 snapshot/page 上）需要 A 线确认，登记在
+`JD/DSHM-双线并行边界与接口-20261129.md` §7。
+
+---
+
+## 手机远程 PC：三步与自检
+
+PC-side 落地评估（2026-11-29）的结论是"协议在、网络暴露没配"。hostkit 的答案**不是**把 dsh 绑到
+LAN（dsh 会拒绝 `0.0.0.0`，而且那等于把远程代码执行暴露到网络），而是：
+
+```bash
+# 1) dsh 留在回环（这是唯一正确的姿势）
+dsh web --host 127.0.0.1 --port 3121 --no-open
+
+# 2) hostkit 起在 LAN 上，隧道出口固定回环
+hostkit start --dsh-port 3121 --pair
+#   → 打印配对二维码 + dshkit:// URI + 6 位短码（120 秒有效）
+
+# 3) 手机与 PC 同网段，在手机「手机远程PC」页面粘贴完整配对 URI 和 PC 核心 token
+#    当前手机尚无扫码 UI；不要把配对 URI 或 token 截图外发
+```
+
+**先自检，别猜**：
+
+```bash
+hostkit doctor
+```
+
+它会逐条给出：dsh 回环是否可达、hostkit 监听是否起来、本机有没有私有 LAN 地址、
+是否已配对设备、以及**为什么不该把 dsh 绑到 LAN**。每条失败都带一句可执行的修法。
+
+```
+remote access: blocked (dsh-reachable,listener)
+  [FAIL] dsh Host 在回环端口上没有响应 — 127.0.0.1:3121 连不上
+         fix: 先启动 Host ……
+  [OK  ] 本机有局域网地址 — 192.168.2.43:8798
+  [WARN] 还没有配对设备
+         fix: 运行 hostkit pair 打开配对窗口（120 秒），手机扫码或输入短码
+```
+
+`hostkit start` 成功后会把这次 LAN 连接的实测事实写进 `connection.json`（`path=lan`），
+`hostkit status` 可看到 `connect` / `rtt`；量不到就是 `unknown`，不写 0。
+
+---
+
 ## Quick start
 
 ```bash
@@ -42,7 +158,8 @@ node bin/hostkit.mjs start \
 node bin/hostkit.mjs start --pair --dsh-cmd "dsh web --no-open --host 127.0.0.1 --port 3111"
 
 # 2. Pair a phone (opens a 120 s window, prints a QR + a dshkit:// URI + a 6-digit manual code)
-node bin/hostkit.mjs pair
+node bin/hostkit.mjs start --pair --dsh-port 3111
+# 保持该进程运行；独立 pair 命令结束后不会保留远程通道。
 
 # 3. Inspect and manage devices
 node bin/hostkit.mjs devices

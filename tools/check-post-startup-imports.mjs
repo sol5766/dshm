@@ -3,29 +3,52 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { postStartupImportSource } from './lib/post-startup-imports.mjs';
+import { coreVersionOfStage, postStartupImportSource } from './lib/post-startup-imports.mjs';
 import { postStartupReportersSource } from './lib/profile-plugin-startup.mjs';
 
 const stageIndex = process.argv.indexOf('--stage');
 const stage = stageIndex < 0 ? '' : process.argv[stageIndex + 1];
 if (!stage) throw new Error('Usage: node --jitless tools/check-post-startup-imports.mjs --stage <core-tree> [--self-test]');
-const paths = [
-  'dsh-tool-cordis/lib/types/providers.js',
+const version = coreVersionOfStage(stage);
+if (version !== '0.2.3-alpha.2' && version !== '0.2.3-alpha.3') {
+  throw new Error('No post-startup import checker layout registered for core version ' + version);
+}
+// 两个版本布局共享 4 个懒加载文件；cordis 目录的位置不同：
+// a2 在 dsh-tool-cordis/providers.js；a3 内联在 dsh-cordis-host-runner 主包（挖除后懒加载）。
+const a2 = version === '0.2.3-alpha.2';
+const sharedPaths = [
   'dsh-tool-web/lib/index.js',
   'dsh-session-log-export/lib/index.js',
   'dsh-util-time/lib/index.js',
   'dsh-schedule/lib/index.js',
 ];
+const paths = a2
+  ? [...sharedPaths, 'dsh-tool-cordis/lib/types/providers.js']
+  : [...sharedPaths, 'dsh-cordis-host-runner/lib/index.js', 'dsh-cordis-host-runner/lib/types/api-catalog.js'];
+const selfTests = (a2 ? [
+  ['requireConverter("turndown")', 'TurndownService'],
+  ['await import("fflate")', 'zipModule'],
+  ['requireCalendar("rrule")', 'rrulePackage'],
+  ['calendarTemporal().PlainTime', 'Temporal.PlainTime'],
+  ['import("./api-catalog.js")', 'apiCatalog'],
+] : [
+  ['requireConverter("turndown")', 'TurndownService'],
+  ['await import("fflate")', 'zipModule'],
+  ['requireCalendar("rrule")', 'rrulePackage'],
+  ['calendarTemporal().PlainTime', 'Temporal.PlainTime'],
+  ['const loadApiCatalog = () => import("./types/api-catalog.js");', 'const loadApiCatalog = apiCatalog();'],
+  ['export { EVENT_API, SERVICE_API, TYPE_API, queryEventApi, queryServiceApi };', 'export { EVENT_API };'],
+]);
+const readSibling = relative => readFileSync(join(stage, 'node_modules', '@deepseek-ai', relative), 'utf8');
 const urls = paths.map(relative => pathToFileURL(realpathSync(join(stage, 'node_modules', '@deepseek-ai', relative))));
 for (const [index, relative] of paths.entries()) {
   const text = readFileSync(urls[index], 'utf8');
-  assert.equal(postStartupImportSource(relative, text), text, 'Startup import patch must already be applied');
+  assert.equal(postStartupImportSource(relative, text, version, readSibling), text, 'Startup import patch must already be applied');
   if (process.argv.includes('--self-test')) {
-    const anchors = ['import("./api-catalog.js")', 'requireConverter("turndown")', 'await import("fflate")', 'requireCalendar("rrule")', 'calendarTemporal().PlainTime'];
-    const eager = ['apiCatalog', 'TurndownService', 'zipModule', 'rrulePackage', 'Temporal.PlainTime'];
-    assert(text.includes(anchors[index]));
-    const changed = text.replace(anchors[index], () => eager[index]);
-    assert.throws(() => postStartupImportSource(relative, changed), /Review upstream import/);
+    const [anchor, eager] = selfTests[index];
+    assert(text.includes(anchor));
+    const changed = text.replace(anchor, () => eager);
+    assert.throws(() => postStartupImportSource(relative, changed, version, readSibling), /Review upstream import/);
   }
 }
 
@@ -58,23 +81,48 @@ const hook = registerHooks({ load(url, context, next) {
   return next(url, context);
 } });
 try {
-  const [cordis, web, zip, calendar, schedule] = await Promise.all(urls.map(url => import(url.href)));
+  const [web, zip, calendar, schedule] = await Promise.all(urls.slice(0, 4).map(url => import(url.href)));
   assert.deepEqual([...modules], []);
 
-  const providers = cordis.hostInspectProviders({ tools: { schemas: () => [{ name: 'fixture' }] } });
-  assert.deepEqual(providers.map(provider => provider.manifest.id), ['Service', 'Event', 'Config', 'Runtime', 'Tool']);
-  assert.deepEqual(await providers[4].query('listTools', {}, { agent: 'fixture' }), { tools: [{ name: 'fixture' }] });
-  assert.deepEqual([...modules], []);
-  const [service, events] = await Promise.all([
-    providers[0].query('listService', {}),
-    providers[1].query('listEvents', {}),
-  ]);
-  assert.equal(service.mode, 'catalog');
-  assert(service.services.length >= 10 && service.services.every(entry => typeof entry.key === 'string'));
-  assert.equal(events.mode, 'catalog');
-  assert(events.events.length >= 10 && events.events.every(entry => !entry.name.startsWith('cordis/')));
-  await assert.rejects(providers[0].query('listService', { service: 'missing-gate-fixture' }), /no catalogued Service/);
-  assert.deepEqual([...modules], ['catalog']);
+  if (a2) {
+    const cordis = await import(urls[4].href);
+    assert.deepEqual([...modules], []);
+    const providers = cordis.hostInspectProviders({ tools: { schemas: () => [{ name: 'fixture' }] } });
+    assert.deepEqual(providers.map(provider => provider.manifest.id), ['Service', 'Event', 'Config', 'Runtime', 'Tool']);
+    assert.deepEqual(await providers[4].query('listTools', {}, { agent: 'fixture' }), { tools: [{ name: 'fixture' }] });
+    assert.deepEqual([...modules], []);
+    const [service, events] = await Promise.all([
+      providers[0].query('listService', {}),
+      providers[1].query('listEvents', {}),
+    ]);
+    assert.equal(service.mode, 'catalog');
+    assert(service.services.length >= 10 && service.services.every(entry => typeof entry.key === 'string'));
+    assert.equal(events.mode, 'catalog');
+    assert(events.events.length >= 10 && events.events.every(entry => !entry.name.startsWith('cordis/')));
+    await assert.rejects(providers[0].query('listService', { service: 'missing-gate-fixture' }), /no catalogued Service/);
+    assert.deepEqual([...modules], ['catalog']);
+  } else {
+    // a3：hostInspectProviders 不在 bundle 导出表里（构造器内部消费），改为
+    // bundle 导入零目录加载 + 直接行为测试派生出的 api-catalog 模块。
+    const bundle = await import(urls[4].href);
+    assert.deepEqual([...modules], [], 'host-runner bundle must not parse the api-catalog at startup');
+    assert.equal(typeof bundle.default, 'function');
+    assert.equal(typeof bundle.CordisInspectRegistryService, 'function');
+    const catalog = await import(urls[5].href);
+    const hostEvents = catalog.EVENT_API.filter((event) => !event.name.startsWith('cordis/'));
+    const service = catalog.queryServiceApi();
+    assert.equal(service.mode, 'catalog');
+    assert(service.services.length >= 10 && service.services.every(entry => typeof entry.key === 'string'));
+    const events = catalog.queryEventApi(undefined, hostEvents);
+    assert.equal(events.mode, 'catalog');
+    assert(events.events.length >= 10 && events.events.every(entry => !entry.name.startsWith('cordis/')));
+    assert.throws(() => catalog.queryServiceApi('missing-gate-fixture'), /no catalogued Service/);
+    const exact = catalog.queryServiceApi(service.services[0].key);
+    assert.equal(exact.mode, 'service');
+    assert.equal(exact.service.key, service.services[0].key);
+    assert(Array.isArray(exact.referencedTypes));
+    assert.deepEqual([...modules], ['catalog']);
+  }
 
   const result = (kind, content) => ({
     url: 'https://example.org/',
@@ -99,7 +147,7 @@ try {
   const stream = zip.streamSessionLogZip({}, payload, 'startup-fixture', false, 6, new AbortController().signal);
   const archive = new Uint8Array(await new Response(stream).arrayBuffer());
   assert(modules.has('zip'));
-  const entries = createRequire(urls[2])('fflate').unzipSync(archive);
+  const entries = createRequire(urls[1])('fflate').unzipSync(archive);
   assert.deepEqual(Object.keys(entries), [zip.SESSION_LOG_FILENAME]);
   assert.equal(new TextDecoder().decode(entries[zip.SESSION_LOG_FILENAME]), payload);
   assert(!modules.has('temporal') && !modules.has('rrule'));
@@ -137,7 +185,7 @@ try {
   assert(modules.has('reporters') && modules.has('otel'));
   assert.throws(() => OTel.prototype.createSessionLogReporter({ ...options, maxRequestBytes: 0 }), /maxRequestBytes/);
   await Promise.all([eventReporter.shutdown(), sessionReporter.shutdown()]);
-  console.log('PASS lazy catalogs, HTML conversion, ZIP cancellation, calendar recurrence and OTel reporters');
+  console.log(`PASS (${version}) lazy catalogs, HTML conversion, ZIP cancellation, calendar recurrence and OTel reporters`);
 } finally {
   hook.deregister();
 }

@@ -1,0 +1,9 @@
+{
+  "src": [
+    "pages/WebApp",
+    "pages/Index",
+    "pages/Poc1",
+    "pages/PetHost",
+    "pages/PetWeb"
+  ]
+}

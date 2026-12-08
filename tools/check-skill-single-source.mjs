@@ -21,6 +21,7 @@ const ENTRY_DIR = join(ROOT, 'entry/src/main/resources/resfile/ohos-skills');
 const HSP_DIR = join(ROOT, 'hostruntime/src/main/resources/resfile/ohos-skills');
 const EXPECTED = [
   'ohos-pc.md',
+  'ohos-device-control.md',
   'ohos-plugin-install.md',
   'ohos-python.md',
   'ohos-shell.md',
@@ -35,7 +36,7 @@ function evaluate({ entryExists, hspNames, hspTexts, bridgeSrc, mainSrc }) {
 
   need(entryExists === false, 'D1 entry 侧仍存在 ohos-skills 副本（双份入包 + 误导源）');
   need(hspNames.length === EXPECTED.length && EXPECTED.every((n) => hspNames.includes(n)),
-    'D2 HSP 侧技能文档不齐（应为 5 篇）');
+    'D2 HSP 侧技能文档不齐' + EXPECTED.length + '');
   for (const n of EXPECTED) {
     const text = hspTexts[n] || '';
     need(text.length > 0, `D3 ${n} 内容为空`);
@@ -102,4 +103,4 @@ if (fails.length > 0) {
   console.error('FAIL：' + fails.join('；'));
   process.exit(1);
 }
-console.log('OK：内置技能文档单源（HSP 5 篇新版，entry 无副本，门禁校验真源）');
+console.log('OK：内置技能文档单源（HSP ' + EXPECTED.length + ' 篇新版，entry 无副本，门禁校验真源）');

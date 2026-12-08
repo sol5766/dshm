@@ -361,6 +361,7 @@ export function startProgram(options) {
 
 	const sandbox = Object.create(null);
 	sandbox.console = makeConsoleShim(ledger, state);
+	sandbox.inspect = sandbox.console.log;
 	sandbox.setTimeout = timers.api.setTimeout;
 	sandbox.clearTimeout = timers.api.clearTimeout;
 	sandbox.setInterval = timers.api.setInterval;

@@ -45,10 +45,12 @@ const tarGz = require('./tar-gz.cjs');
 const marketPatch = require('./dshm-market-patch.cjs');
 // dsh-pet 桌面宿主伴生层：静态路由 + DSH_PET_IN_PROCESS（见 dshm-pet-host.cjs 头注）。
 const petHost = require('./dshm-pet-host.cjs');
-// 主线程侧的**异步 Python 桥**（2026-10-19，LOOP-GAP 根因二）：Python 的**执行**搬到
-// ./python-worker.cjs 的 worker 线程里，主线程只负责排队与调度 —— 内测日志里
-// `pip install` 那几处 800711ms / 522814ms / 33277ms 的停顿就是"端点里同步跑 Python"造成的。
-// 单列文件同样是为了让门禁能直接 require（main.js 不可 require，理由同上）。
+// 设备操控：HDC 授权认证连接与受控操作（见 dshm-device-control.cjs 头注）。
+const deviceControl = require('./dshm-device-control.cjs');
+const floatingBall = require('./dshm-floating.cjs');
+// 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
+const remotePc = require('./dshm-remote.cjs');
+// The interpreter runs in its own process group.
 const pythonBridgeAsync = require('./python-bridge-async.cjs');
 // 需要独立 Node CLI 的插件（如 dsh-bili-whale）由启动期准备受控副本。
 // 只登记已确认会 spawn node 的插件，避免所有用户无端复制 100+ MB 运行时。
@@ -69,6 +71,7 @@ const startupWork = require('./startup-work.cjs').create({
  * 仍可用于现场只开某一项。业务路径不受这个开关影响。
  */
 const RUNTIME_DIAG_ENABLED = process.env.DSHM_RUNTIME_DIAG === '1';
+let bundledNodeCliStatus = null;
 let NODE_CLI_STATUS = {
   requested: false,
   ready: false,
@@ -145,6 +148,23 @@ function diag(line) {
   // 同时也往 stdout 打：PC 侧离线跑时能直接看见
   try { process.stdout.write(text); } catch (e) { /* ignore */ }
 }
+
+/*
+ * 【2026-12-01 N2：把 diag 出口暴露给插件层】
+ *
+ * 起因（真机复测）：`dshm-vm-bash` 的「已接管 spawnTerminal」「终端接管请求 #N」
+ * 「UML 预热完成」这些**决定终端/VM 是否真的工作**的关键事件，此前只走 console，
+ * 落在 `node-output.log` —— 那份文件会轮转（当前 0.16 MB，前几份已丢），
+ * 于是排障时在 `dshm-host.log` 里根本查不到终端到底有没有接管。
+ *
+ * 这里给出一个**只写不收**的最小出口：插件拿到的就是 diag 本身，行为与宿主内部
+ * 完全一致（同样落 dshm-host.log + stdout）。名字带双下划线前缀，明确是内部约定。
+ */
+try {
+  globalThis.__DSHM_HOST_DIAG__ = (line) => {
+    try { diag(String(line)); } catch { /* ignore */ }
+  };
+} catch { /* ignore */ }
 
 /*
  * 【诊断（E88）】`diagSync`：**同步**落盘，专给「进程即将结束」这一类读数用。
@@ -723,13 +743,35 @@ try {
 }
 
 try {
+  /*
+   * 【2026-12-01 D14 修复：区分「事件循环卡死」与「系统挂起/息屏」】
+   *
+   * 旧实现只用墙钟 `Date.now()` 算间隔。息屏时系统挂起，进程根本没参与调度，
+   * 醒来后墙钟一跳就是几十分钟 ⇒ 被记成 `LOOP-GAP 1880392ms`（31 分钟），
+   * 把真实停顿的统计彻底污染（p50/p90 全是假的）。
+   *
+   * 现在同时取两个时钟：
+   *   · `process.hrtime.bigint()` —— CLOCK_MONOTONIC，**不含**系统挂起时间；
+   *   · `Date.now()` —— 墙钟，含挂起。
+   * 判定规则：
+   *   · 墙钟比单调多出 > 30 s 时记录疑似挂起，系统校时也可能产生同样的差值。
+   *   · 独立使用单调时钟差判断事件循环延迟。
+   */
   let dshmLastTick = Date.now();
+  let dshmLastMono = process.hrtime.bigint();
   let dshmTickNo = 0;
   const dshmWatchdog = setInterval(() => {
     const now = Date.now();
-    const gap = now - dshmLastTick;
+    const mono = process.hrtime.bigint();
+    const wallGap = now - dshmLastTick;
+    const monoGap = Number(mono - dshmLastMono) / 1e6;
     dshmLastTick = now;
+    dshmLastMono = mono;
     dshmTickNo += 1;
+    if (wallGap - monoGap > 30000) {
+      diag(`SUSPEND ${Math.round((wallGap - monoGap) / 1000)}s（疑似系统挂起或校时，墙钟 ${wallGap}ms，单调 ${Math.round(monoGap)}ms）`);
+    }
+    const gap = Math.round(monoGap);
     if (gap >= 1500) {
       diag(`LOOP-GAP ${gap}ms（事件循环停顿；第 ${dshmTickNo} 拍；js-tid=${dshmJsTid || '?'}）`);
       dshmRingDump(`LOOP-GAP-${gap}ms`);
@@ -741,7 +783,7 @@ try {
     }
   }, 1000);
   if (typeof dshmWatchdog.unref === 'function') { dshmWatchdog.unref(); }
-  diag('事件循环看门狗已安装（1s 一拍；停顿 >=1.5s 记 LOOP-GAP，每 20 拍记 LOOP-ALIVE）');
+  diag('事件循环看门狗已安装（1s 一拍，延迟 >=1.5s 记 LOOP-GAP，每 20 拍记 LOOP-ALIVE。挂起记录为 0 行表示采样期间未观察到超过 30s 的正向钟差）');
 } catch (e) {
   diag(`事件循环看门狗安装失败：${String(e)}`);
 }
@@ -771,6 +813,13 @@ try {
  * `NATIVE_LIBS` 这个名字保留：下面 python 桥 / gitcompat / sharp 等 5 处仍用它拼 libs/ 路径。
  */
 const NATIVE_LIBS = jitlessEnv.resolveNativeLibsDir(__dirname);
+const bindingEvidence = new Map();
+require('node:diagnostics_channel').subscribe('dshm.native-binding', event => {
+  if (!event || !['/data/storage/el1/bundle/libs/arm64/libkoffi.so',
+    '/data/storage/el1/bundle/libs/arm64/libpty.so'].includes(event.file)) return;
+  bindingEvidence.set(event.file, { path: event.file, ok: event.ok, error: event.error });
+  diag(`native-binding ${event.file} ok=${event.ok}${event.error ? ` ${event.error}` : ''}`);
+});
 
 /*
  * 实现已抽到 ./jitless-env.cjs 的 `installNativeRedirect()`（同一份也装进 worker 线程：
@@ -1100,6 +1149,15 @@ jitlessEnv.installInternalUndiciShim(diag);
  * 本机调试（有 WASM）时用的仍是原生实现。
  */
 jitlessEnv.installJitlessFetch(diag);
+/*
+ * 【2026-11-30 JIT 口径】PC/平板在 ACL 授予时 Host 不带 `--jitless`，WASM 可用 ⇒
+ * 上面三处垫片（sealHttpLazyUndici / installInternalUndiciShim / installJitlessFetch）
+ * 与下面的 undici 解析钩子都会按 `typeof WebAssembly !== 'undefined'` 自动 no-op。
+ * 打一行明确的运行模式，真机核对时不用再从零散日志反推。
+ */
+diag(`运行模式：${typeof WebAssembly === 'undefined'
+  ? 'jitless（回退：无 WASM，垫片接管 fetch/undici）'
+  : 'JIT（WASM 可用，原生 fetch/undici 生效）'}`);
 
 /*
  * jitless 下的 `undici` **模块名**解析钩子（与上面的 fetch 垫片是同一件事的另一半）。
@@ -1633,6 +1691,101 @@ const PORT = process.env.DSHM_PORT || '3120';
 const PROFILE = process.env.DSHM_PROFILE || 'ondevice';
 
 /*
+ * 【2026-12-02 定案：GIT_CONFIG_* 这套机制在本项目**根本不可用**，全部撤掉】
+ *
+ * 两天内三轮真机复测都是同一个现象：`GIT_CONFIG_COUNT=2`、`VALUE_0/VALUE_1` 都在，
+ * 就是没有 `KEY_0/KEY_1` ⇒ git 报 `missing config key GIT_CONFIG_KEY_0`。
+ * 代码是裸语句、无条件执行，值也对，为什么偏偏 KEY 丢？
+ *
+ * 根因（`@deepseek-ai/dsh-subprocess` 的 scrubbedParentEnv）：
+ *     const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i;
+ * 子进程 env 会先经过安全清洗，**名字命中 KEY/PASSWORD/SECRET/TOKEN 的一律丢弃**
+ * （防凭据隐式外泄）。`GIT_CONFIG_KEY_0` 里就有 "KEY" ⇒ 被当成凭据清掉了；
+ * 而 `GIT_CONFIG_COUNT` / `GIT_CONFIG_VALUE_0` 不含敏感词 ⇒ 原样保留。
+ *
+ * 更要命的是：git 只要看到 `GIT_CONFIG_COUNT` 就会去解析 `KEY_0`，缺失即**在读取
+ * 任何配置文件之前**直接 fatal。所以之前"改写 $HOME/.gitconfig"也无效 —— 根本走不到
+ * 读配置那一步。
+ *
+ * 结论与正文修法：
+ *   ① **不要设 GIT_CONFIG_COUNT**（设了必炸，且 KEY 永远送不到子进程）；
+ *   ② 配置改走文件 `$HOME/.gitconfig`（见下），git 自然会读。
+ * 安全清洗是上游的正当设计，不去绕它，只把自己的写法改对。
+ */
+
+/* 兼容旧行为：若历史版本留下过这些变量（或平台注入），一律清掉，避免 COUNT 残留。 */
+delete process.env.GIT_CONFIG_COUNT;
+delete process.env.GIT_CONFIG_KEY_0;
+delete process.env.GIT_CONFIG_VALUE_0;
+delete process.env.GIT_CONFIG_KEY_1;
+delete process.env.GIT_CONFIG_VALUE_1;
+
+/*
+ * 【2026-12-01 21:xx 二修：环境变量这条路在真机上不成立，改写配置文件】
+ *
+ * 现象（PC 端两次复测都复现）：宿主进程里这 5 行明明执行了，落到工具执行环境却只剩
+ * `GIT_CONFIG_COUNT=2` + 两个 `VALUE_*`，**`KEY_0/KEY_1` 不见了** ⇒ git 报
+ * `missing config key GIT_CONFIG_KEY_0`，所有 git 命令直接失败；而手动补上 KEY 后
+ * 立刻正常（证明 git 本身没问题，就是 env 没传全）。
+ *
+ * 原因方向：工具子进程拿到的是**启动时快照的 env**（ArkTS 侧传入的 baseEnv），
+ * 不是 Node 进程内后来改过的 process.env。这类"改了不生效"最难查，索性绕开：
+ * 直接把这两项写进 `$HOME/.gitconfig` —— git 读文件，与 env 传递链完全无关。
+ *
+ * 边界：只写这两个键（safe.directory / core.filemode），不碰用户已有内容；
+ * 内容相同则不写（避免每次启动都改 mtime）。写入失败只记诊断，不影响启动。
+ */
+try {
+  /*
+   * 目标路径必须是 **SANDBOX_HOME**，不是 HOME_DIR。
+   * 本文件稍后（约 2500 行）会执行 `process.env.HOME = SANDBOX_HOME;`，
+   * 所以 git 眼里的 `~` 是 SANDBOX_HOME（真机上就是 `.../haps/<mod>/files`）。
+   * 写到 HOME_DIR（`files/dsh/home`）会被 git 完全忽略 —— 这正是第一版写错的地方。
+   *
+   * 【为什么两处都写】尚未确证工具子进程拿到的 HOME 是"沙箱值"还是"启动前原始值"
+   * （真机原始 HOME = /storage/Users/currentUser）。两处各写一份（幂等、失败静默），
+   * 无论 git 落在哪个 $HOME 都能读到；同时把实际路径打进 diag，下次看日志即可定论。
+   */
+  const want = '[safe]\n\tdirectory = *\n[core]\n\tfilemode = false\n';
+  const writeGitconfig = (dir, tag) => {
+    if (!dir || dir.length === 0) return;
+    const gitcfg = path.join(dir, '.gitconfig');
+    let cur = '';
+    try {
+      cur = fs.readFileSync(gitcfg, 'utf8');
+    } catch {
+      cur = '';
+    }
+    /* 只有缺失或不含这两项时才写，避免覆盖用户在 $HOME 里自建的 gitconfig。 */
+    const hasSafe = /\[safe\][\s\S]*?directory\s*=\s*\*/.test(cur);
+    const hasFilemode = /\[core\][\s\S]*?filemode\s*=\s*false/.test(cur);
+    if (hasSafe && hasFilemode) {
+      diag(`git[${tag}]：${gitcfg} 已含所需配置，跳过`);
+      return;
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(gitcfg, cur.length > 0 ? `${cur.trimEnd()}\n\n${want}` : want, 'utf8');
+    diag(`git[${tag}]：已写 ${gitcfg}（safe.directory=* / core.filemode=false）`);
+  };
+  try {
+    writeGitconfig(SANDBOX_HOME || HOME_DIR, 'sandbox');
+  } catch (e) {
+    diag(`git[sandbox]：写入失败（不影响启动）：${String(e).slice(0, 100)}`);
+  }
+  /* 原始 HOME 可能不可写（用户可见根），失败完全静默，只留一行 diag。 */
+  try {
+    const original = String(process.env.HOME || '').trim();
+    if (original && original !== (SANDBOX_HOME || HOME_DIR)) {
+      writeGitconfig(original, 'original');
+    }
+  } catch (e) {
+    diag(`git[original]：写入失败（预期，只读用户根）：${String(e).slice(0, 100)}`);
+  }
+} catch (e) {
+  diag(`git：gitconfig 初始化异常（不影响启动）：${String(e).slice(0, 120)}`);
+}
+
+/*
  * ── 冷启动种子（2026-11-16，首启提速）──────────────────────────────────────
  *
  * 全新安装后的第一次启动：解析缓存是空表（A2 首启装 0 条），编译缓存在端侧
@@ -1805,10 +1958,14 @@ keepAliveWithoutWindows();
  */
 const BOOT_T0 = Date.now();
 let bootStage = 'BOOT_00_NODE_START';
+/** 第17轮：阶段耗时表（只进启动摘要，不参与任何判据）。 */
+const BOOT_STAGES = {};
 function stage(name, extra) {
   bootStage = name;
+  const at = Date.now() - BOOT_T0;
+  if (name !== 'BOOT_ERR') BOOT_STAGES[name] = at;
   const suffix = extra === undefined || extra === '' ? '' : ' ' + extra;
-  console.log(`[dshm-host] ${name}${suffix} (+${Date.now() - BOOT_T0}ms)`);
+  console.log(`[dshm-host] ${name}${suffix} (+${at}ms)`);
 }
 stage('BOOT_00_NODE_START',
   `pid=${process.pid} node=${process.version} platform=${process.platform}/${process.arch} jitless=${process.execArgv.includes('--jitless')}`);
@@ -1914,6 +2071,7 @@ function watchdogAuthUrl() {
  */
 let RUNTIME_FACTS_CACHE = null;
 let RUNTIME_FACTS_COMPLETE = false;
+let bootIdentity = null;
 /**
  * exec / 终端探针读数的**内存暂存**（键 = `runtime.<key>`，值 = 该段的对象）。
  *
@@ -1923,67 +2081,49 @@ let RUNTIME_FACTS_COMPLETE = false;
  * 上一次进程"（pid 守卫）⇒ 读数就丢了。故一律先暂存，`writeHostReady()` 首次落盘时并进去。
  */
 const PENDING_RUNTIME_PROBES = {};
-/**
- * `pty.node` dlopen 探针结论的缓存（docs/322）。
- *
- * 【缓存什么】只缓存**稳定的坏结论**（"仍被系统拦，权限未生效"）与成功结论；
- * E44 模式（闭包缺）不缓存 —— 那种情况会随依赖闭包装配而变，值得每次重探。
- * 【存在哪】`<HOME_DIR>/runtime-facts.json`（沙箱内，随应用数据走，不涉隐私）。
- * 【核心换树即失效（2026-11-25，r51 R8）】缓存记录带 `corePath`（= CORE_DIR）；
- * 应用内升级核心后 CORE_DIR 变了，旧记录（含没有 corePath 的老格式）一律判失效，
- * 本 boot 重探一次并回写 —— note 恒指**当前**核心树，不再拿 0.2.2 时代的结论
- * 指认 0.2.3 的 pty.node。
- * 【失败态】读写异常一律静默：这是一条**纯降噪**的旁路，不能因为它挡住启动。
- */
-const PTY_DLOPEN_CACHE_FILE = 'runtime-facts.json';
-
-function ptyDlopenCachePath() {
-  return path.join(HOME_DIR, PTY_DLOPEN_CACHE_FILE);
-}
-
-/** 读缓存；`'on'` 表示环境变量要求强制重探。corePath 与当前核心不符即失效。返回探针记录或 null。 */
-function readPtyDlopenCache() {
+function probeBundlePty() {
+  const file = '/data/storage/el1/bundle/libs/arm64/libpty.so';
   try {
-    if (String(process.env.DSHM_PTY_DLOPEN_PROBE || '') === 'on') {
-      return 'on';
-    }
-    const raw = JSON.parse(fs.readFileSync(ptyDlopenCachePath(), 'utf8'));
-    const rec = raw && raw['sandbox-dlopen'];
-    if (rec && typeof rec.name === 'string' && typeof rec.note === 'string'
-        && typeof rec.ok === 'boolean') {
-      if (rec.corePath !== CORE_DIR) {
-        return null;
-      }
-      return { name: rec.name, ok: rec.ok, note: `${rec.note}（缓存）` };
-    }
-    return null;
+    require(file); // The native redirect registers .so and caches this exact path.
+    return { name: 'bundle-dlopen', path: file, ok: true, note: `随包绑定可加载 ${file}` };
   } catch (e) {
-    return null;
+    return { name: 'bundle-dlopen', path: file, ok: false, note: `随包绑定加载失败 ${file} (${String(e).slice(0, 200)})` };
   }
 }
 
-/** 写缓存（只写这一项，保留文件里其它字段；corePath 供换核心后判失效）。 */
-function writePtyDlopenCache(record) {
+/*
+ * 【P0 探针恢复（复测 dshm.14，2026-12-03）】可写目录 dlopen 的读数此前整段缩成
+ * "未探测"（ok:null），端侧复测只能靠手工 `node -e 'process.dlopen(...)'` 取证
+ * （dshm.14 报告的 P0 证据正是这么来的）。现按 ohos-pc.md 的既有口径恢复实测：
+ * `DSHM_PTY_DLOPEN_PROBE=on` 时用 `process.dlopen` **直测**数据目录里的 pty.node。
+ *
+ * 【为什么是 process.dlopen 直调，而不是 require】宿主进程里装着"原生库重定向"
+ * （jitless-env.cjs 的 installNativeRedirect）：require 一条 .node 路径会被改写成
+ * HAP libs/ 的平铺件，测出来的就不是"可写目录"而是包内路径（那是 probeBundlePty
+ * 的读数）。直调 process.dlopen 绕开 Module 钩子，量的才是平台对可写目录的原始态度。
+ *
+ * 【预期读数】设备上 EACCES（平台策略：可写目录不放行 dlopen，见 main.js 顶部
+ * D6 E39 的注释）。这是**事实记录**，不是受支持的加载方式：正式加载恒走包内
+ * libs/arm64（bundle-dlopen 那条），白名单也一并写进 note，端侧不必再猜。
+ */
+function probeSandboxPty() {
+  const file = path.join(CORE_DIR, 'node_modules/node-pty/prebuilds/openharmony-arm64/pty.node');
+  const desktopDefault = process.env.DSHM_DEVICE_FORM === 'desktop' && process.env.DSHM_PTY_DLOPEN_PROBE !== 'off';
+  if (!desktopDefault && process.env.DSHM_PTY_DLOPEN_PROBE !== 'on') {
+    return { name: 'sandbox-dlopen', path: file, ok: null, note: '未探测可写目录绑定（DSHM_PTY_DLOPEN_PROBE=on 后启动 Host 实测）' };
+  }
   try {
-    let next = {};
-    try {
-      next = JSON.parse(fs.readFileSync(ptyDlopenCachePath(), 'utf8')) || {};
-    } catch (e) {
-      next = {};
-    }
-    next['sandbox-dlopen'] = { name: record.name, ok: record.ok, note: record.note, corePath: CORE_DIR };
-    next.updatedAt = new Date().toISOString();
-    fs.writeFileSync(ptyDlopenCachePath(), JSON.stringify(next, null, 2));
+    process.dlopen({ exports: {} }, file);
+    return { name: 'sandbox-dlopen', path: file, ok: true, note: `可写目录绑定可 dlopen（诊断读数，非受支持加载方式；可 dlopen 白名单=包内 /data/storage/el1/bundle/libs/arm64）` };
   } catch (e) {
-    /* 写不进去就下次再探：不影响功能 */
+    return { name: 'sandbox-dlopen', path: file, ok: false, note: `可写目录绑定被拒：${String(e && e.message ? e.message : e).slice(0, 160)}（可 dlopen 白名单=包内 /data/storage/el1/bundle/libs/arm64）` };
   }
 }
 
 function deferNativeRuntimeFacts() {
   return process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice'
-    && process.env.DSHM_DEFER_NATIVE_RUNTIME_FACTS === '1'
-    && process.env.DSHM_PTY_DLOPEN_PROBE !== 'on';
+    && process.env.DSHM_DEFER_NATIVE_RUNTIME_FACTS === '1';
 }
 
 function basicRuntimeFacts() {
@@ -2064,12 +2204,18 @@ function runtimeFacts(complete = !deferNativeRuntimeFacts()) {
     try {
       require.resolve(path.join(CORE_DIR, 'node_modules', '@deepseek-ai',
         'libreoffice-kit-wasm', 'package.json'));
-      facts.natives.push({ name: 'office-kit-wasm', ok: true, note: 'libreoffice-kit-wasm 随核心在包' });
+      for (const file of ['dsoffice.cjs', 'dsoffice.data', 'dsoffice.data.js.metadata', 'dsoffice.wasm', 'manifest.json']) {
+        const stat = fs.statSync(path.join(CORE_DIR, 'node_modules/@deepseek-ai/libreoffice-kit-wasm/assets', file));
+        if (!stat.isFile() || !stat.size) throw new Error(`无有效资产 ${file}`);
+      }
+      if (typeof WebAssembly === 'undefined') throw new Error('当前 Host 无 WebAssembly，无法运行 Office WASM 转换');
+      new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)));
+      facts.natives.push({ name: 'office-kit-wasm', ok: null, note: '资产存在且 WASM 可实例化；Office 转换未经实测' });
     } catch (e) {
       facts.natives.push({
         name: 'office-kit-wasm',
         ok: false,
-        note: '缺 @deepseek-ai/libreoffice-kit-wasm：office_render/convert 不可用（核心打包回归）',
+        note: String(e.message || e).slice(0, 200),
       });
     }
   }
@@ -2077,76 +2223,47 @@ function runtimeFacts(complete = !deferNativeRuntimeFacts()) {
     RUNTIME_FACTS_CACHE = facts;
     return facts;
   }
-  // ── ACL 权限专项探针（ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE 生效性实测）──
-  // E39 之前的结论是"沙箱解包出来的 .node，dlopen 被系统拦"——整个 HAP libs
-  // 重定向体系都是为绕它而生。若 ACL 权限真的生效，这里应该出现以下之一：
-  //   ① dlopen 成功（闭包都齐了）→ 沙箱 .node 直接可用，重定向变冗余兜底；
-  //   ② 报 napi 符号找不到（E44 模式）→ noexec 拦截已解除，只差 NEEDED 闭包；
-  //   ③ 报 not accessible / operation not permitted → 权限没生效（E39 原样）。
-  // 直连 process.dlopen，绕开本文件的 require hook，测的就是"系统层"。
-  /*
-   * 【2026-10-31 性能/日志收口（docs/322）】这段探针**每次冷启动**都做一次注定失败的
-   * `process.dlopen(pty.node)`：真机日志里每次启动固定刷 3 组 `MUSL-LDSO: load ...
-   * pty.node failed, namespace=moduleNs_default/ndk, errno=22`。
-   * 这些告警来自 **musl 动态加载器**（框架层打印，应用无法关闭），而结论早在 E39 就定了：
-   * "沙箱 `.node` 的 dlopen 被系统拦"。⇒ 结论稳定后就不必每次再撞一次：
-   *   · `DSHM_PTY_DLOPEN_PROBE=on`  强制重探（排障用）；
-   *   · 默认只在**首次**启动时探测一次，结果写进 `<HOME>/runtime-facts.json` 缓存，
-   *     之后直接读缓存（日志噪音与一次必然失败的 dlopen 都省掉）。
-   */
-  const ptyProbeCached = readPtyDlopenCache();
-  /*
-   * 写法说明：`else try { … } catch (e) { … }` 在语法上合法，但可读性差、
-   * 后续裁剪时容易被误当成"if 里还有别的语句"而改坏。这里改成显式的
-   * `if (cached) { … } else { probe + catch }`，控制流一眼可见。
-   */
-  if (ptyProbeCached !== null && ptyProbeCached !== 'on') {
-    facts.natives.push(ptyProbeCached);
-  } else {
-  try {
-    const probeMod = { exports: {} };
-    process.dlopen(probeMod, path.join(CORE_DIR, 'node_modules', 'node-pty',
-      'prebuilds', 'openharmony-arm64', 'pty.node'));
-    facts.natives.push({
-      name: 'sandbox-dlopen',
-      ok: true,
-      note: '沙箱 .node 可直接 dlopen（E39 拦截已解除；HAP libs 重定向成冗余兜底）',
-    });
-  } catch (e) {
-    const message = e && e.message ? String(e.message) : String(e);
-    const noexecLifted = /symbol|relocat/i.test(message);
-    const record = {
-      name: 'sandbox-dlopen',
-      ok: false,
-      note: (noexecLifted
-        ? `noexec 已解除但闭包缺（E44 模式，符合预期）：${message.slice(0, 140)}`
-        : `仍被系统拦（E39 原样，权限未生效）：${message.slice(0, 140)}`),
-    };
-    facts.natives.push(record);
-    /* 只缓存"仍被系统拦"这一稳定结论（E44 可能因闭包修复而变 ⇒ 下次重探） */
-    if (!noexecLifted) {
-      writePtyDlopenCache(record);
-    }
-  }
-  }
   // E15 之前的结论是"平台级进程创建限制"。ALLOW_EXTERNAL_NATIVE_CODE 声称
   // 允许"运行外部 Native 二进制代码（含 bin）"——node-pty 的完整链正是试金石：
   // pty.spawn = fork + execve(spawn-helper) + 子进程 exec(/system/bin/sh)。
-  // 只测"调用是否同步抛错"（fork/exec 被拦会当场 throw），不等输出——
-  // runtimeFacts 在引导关键路径上，不能阻塞。
+  if (process.env.DSHM_DEVICE_FORM === 'desktop') {
+    facts.natives.push(probeSandboxPty(), probeBundlePty());
+    probeDesktopPty().then(record => {
+      facts.natives.push(record);
+      recordRuntimeProbe('natives', facts.natives);
+    });
+  }
+  /* Mobile terminal capabilities are provided by the guest runtime. */
+  RUNTIME_FACTS_CACHE = facts;
+  RUNTIME_FACTS_COMPLETE = true;
+  return facts;
+}
+
+async function probeDesktopPty() {
+  let term, timer, dataListener, exitListener;
+  let exited = false;
   try {
     const pty = require(path.join(CORE_DIR, 'node_modules', 'node-pty'));
-    const term = pty.spawn('/system/bin/sh', ['-c', 'echo DSHM_PTY_OK'],
+    term = pty.spawn('/system/bin/sh', ['-c', 'echo DSHM_PTY_OK'],
       { name: 'xterm-256color', cols: 80, rows: 24, cwd: HOME_DIR, env: {} });
-    const note = `fork+exec 全链通过（pid=${term.pid}）——E15 进程创建解锁，终端链可用`;
-    try { term.kill(); } catch { /* 子进程可能已自行退出 */ }
-    facts.natives.push({ name: 'pty-spawn', ok: true, note: note });
-  } catch (e) {
-    facts.natives.push({
-      name: 'pty-spawn',
-      ok: false,
-      note: `进程创建仍被拦（E15 原样）：${(e && e.message ? String(e.message) : String(e)).slice(0, 140)}`,
+    let output = '';
+    return await new Promise((resolve) => {
+      timer = setTimeout(() => resolve({ name: 'pty-spawn', ok: false, note: 'PTY exit timeout' }), 3000);
+      dataListener = term.onData(chunk => { output = (output + chunk).slice(-256); });
+      exitListener = term.onExit(({ exitCode, signal }) => {
+        exited = true;
+        const marker = output.trim() === 'DSHM_PTY_OK';
+        resolve({ name: 'pty-spawn', ok: marker && exitCode === 0 && !signal,
+          note: `marker=${marker} exit=${exitCode} signal=${signal || 0}` });
+      });
     });
+  } catch (e) {
+    return { name: 'pty-spawn', ok: false, note: String(e).slice(0, 140) };
+  } finally {
+    clearTimeout(timer);
+    if (term && !exited) { try { term.kill('SIGKILL'); } catch { /* already exited */ } }
+    dataListener?.dispose();
+    exitListener?.dispose();
   }
   // ── fork-errno / child-proc 探针：已移除（2026-09-21 真机结论）──
   // 这两个探针在真机上把 Host 进程直接打崩（AnalyticsKit 两次 cppcrash 记录：
@@ -2158,9 +2275,6 @@ function runtimeFacts(complete = !deferNativeRuntimeFacts()) {
   // 会掩盖一切其他验证（权限、目录桥、插件回归），故整体移除。
   // 缓存：这三个 require 是**一次性的重活**，而 `runtimeFacts()` 会在
   // "拦截 stdout 写"的路径上被调用——那条路径上绝不能每次都重新加载原生件。
-  RUNTIME_FACTS_CACHE = facts;
-  RUNTIME_FACTS_COMPLETE = true;
-  return facts;
 }
 
 function scheduleNativeRuntimeFacts(work) {
@@ -2195,6 +2309,7 @@ function writeHostReady(authUrl) {
       token: token,
       port: Number(parsed.port),
       profile: PROFILE,
+      bootIdentity,
       pid: process.pid,
       startedAt: new Date().toISOString(),
       // E98：客户端建会话时要显式带上它（默认工作区不能是 `/`）
@@ -2207,7 +2322,11 @@ function writeHostReady(authUrl) {
         zstd: facts.zstd,
         listenAddress: facts.listenAddress,
         natives: RUNTIME_FACTS_COMPLETE ? facts.natives : [],
-        nodeCli: NODE_CLI_STATUS,
+        nodeCli: {
+          ...NODE_CLI_STATUS, scope: 'profile', bundled: bundledNodeCliStatus,
+          profileProvisionRequested: NODE_CLI_STATUS.requested === true,
+          readySource: NODE_CLI_STATUS.ready ? 'profile' : bundledNodeCliStatus?.ready ? 'bundled' : 'none',
+        },
       },
     };
     // 【探针读数先于本次落盘】见 PENDING_RUNTIME_PROBES：exec / 终端两批探针若已经跑完，
@@ -2230,7 +2349,7 @@ function writeHostReady(authUrl) {
         parts.push(`exec=${rt.exec.summary}`);
       }
       if (rt.terminal !== undefined && rt.terminal !== null) {
-        parts.push(`realShell=${rt.terminal.realShell}，shStat=${rt.terminal.shStat}`
+        parts.push(`hostRelay.realShell=${rt.terminal.realShell}，shStat=${rt.terminal.shStat}`
           + `，relaySh=${rt.terminal.relaySh}，relayAsh=${rt.terminal.relayAsh}`
           + `，libsExec=${rt.terminal.libsExec}，hostDomain=${rt.terminal.hostDomain}`);
       }
@@ -2239,7 +2358,9 @@ function writeHostReady(authUrl) {
       }
       diag(`探针读数（日志副本）：runtime={${probeKeys.join(',')}} ${parts.join(' | ')}`);
     }
+    payload.runtimeUpdatedAt = payload.startedAt;
     fs.writeFileSync(hostReadyPath(), JSON.stringify(payload, null, 2) + '\n', 'utf8');
+    writeRuntimeFactsSnapshot(payload);
     /*
      * 【可核查副本（2026-10-09）】`dsh/home` 是 0700 ⇒ 外部核查（`hdc shell` 是另一个 uid）读不到
      * host-ready.json；而 token 是 Python 桥端点唯一的凭据源 ⇒ 核查脚本会陷进「有 token 才读得到
@@ -2292,9 +2413,22 @@ function writeHostReady(authUrl) {
  * 【与暂存的关系】本函数先把读数写进 PENDING_RUNTIME_PROBES，再尝试补写文件：探针跑在
  * 首次落盘之前时补写必然落空，但读数不会丢 —— `writeHostReady()` 会把它一并落盘。
  */
+function writeRuntimeFactsSnapshot(payload) {
+  const name = PROFILE === 'ondevice' ? 'runtime-facts.json' : `runtime-facts.${PROFILE}.json`;
+  const file = path.join(HOME_DIR, name);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    const snapshot = { source: hostReadyPath(), startedAt: payload.startedAt, pid: payload.pid,
+      updatedAt: payload.runtimeUpdatedAt, runtime: { ...payload.runtime,
+        bindings: Array.from(bindingEvidence.values()) } };
+    fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, file);
+  } catch (e) { diag(`runtime facts snapshot: ${String(e)}`); }
+}
+
 function recordRuntimeProbe(key, value) {
   PENDING_RUNTIME_PROBES[key] = value;
-  const file = path.join(HOME_DIR, `host-ready.json`);
+  const file = hostReadyPath();
   try {
     const payload = JSON.parse(fs.readFileSync(file, `utf8`));
     if (payload === null || typeof payload !== `object` || payload.pid !== process.pid) {
@@ -2309,9 +2443,11 @@ function recordRuntimeProbe(key, value) {
       payload.runtime = {};
     }
     payload.runtime[key] = value;
+    payload.runtimeUpdatedAt = new Date().toISOString();
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', `utf8`);
     fs.renameSync(tmp, file);
+    writeRuntimeFactsSnapshot(payload);
     diag(`探针读数已补进 host-ready.json：runtime.${key}`);
   } catch (e) {
     // 【"文件还不存在"是预期路径】首次落盘尚未发生（或刚被上一次进程的残留挡住），
@@ -2357,6 +2493,10 @@ function readHostToken() {
 }
 
 function fail(msg) {
+  throw new Error('DSHM host fatal: ' + msg);
+}
+
+function recordBootFailure(msg) {
   // 【绝不能调 process.exit()】libelectron.so 是**同进程**跑的：
   // 这里的 exit 会连同宿主 ArkUI 应用一起杀掉。
   // 真机实测症状：启动后窗口被销毁、进程消失、hilog 里既没有 JS 异常也没有崩溃记录——
@@ -2364,11 +2504,111 @@ function fail(msg) {
   // 正确做法：把原因打出来、把失败状态留在全局，让进程活着（上层/诊断页据此如实展示）。
   console.error(`[dshm-host] BOOT_ERR after=${bootStage} reason=${msg}`);
   globalThis.__dshmHostError = `${msg}（停在 ${bootStage}）`;
+  /*
+   * 【2026-12-02 D3：致命启动失败前先 dump Loader 明细】
+   *
+   * 真机两次启动致命退出（11-30 08:19 / 12:18），日志里只有一句
+   * `runProfile 返回了但没有 webServer`，之后 45 s 内 3121 无应答、进程自己没了。
+   * 到底哪个插件没激活、缺哪个 service，**完全没有留下**，只能靠猜。
+   *
+   * 这里在抛错前把 loader 里每个条目的 id / 阶段 / disabled / error 落成
+   * `boot-fail-<ts>.json`。loader 的枚举 API 没有稳定契约，所以写成防御式：
+   * 兼容 Map / 数组 / 对象三种形态，任何一步失败都只记 diag，**不允许**让 dump
+   * 本身再抛一次（那会把唯一的现场也弄没）。
+   */
+  dumpBootFailure(bootStage, msg);
   // 【启动失败标记（D27 死锁自愈）】下次启动在拼用户插件行之前发现此标记，
   // 会把 .dshm-plugin-rows.yml 隔离改名（保数据不删）——兜住"文件都在但
   // import 崩"这类预检拦不住的死锁。事故背景见 dshm-user-rows.js 头注释。
   userRows.writeBootFailMarker(HOME_DIR, bootStage, msg);
-  throw new Error('DSHM host fatal: ' + msg);
+}
+
+/**
+ * 启动失败快照（D3）。只写文件，不抛错。
+ * @param {string} stage 停在的启动阶段
+ * @param {string} reason 致命原因原文
+ */
+function dumpBootFailure(stage, reason) {
+  try {
+    const dir = HOME_DIR || SANDBOX_HOME || '';
+    if (!dir) return;
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[:.]/g, '-');
+    const out = { at: now.toISOString(), stage, reason, pid: process.pid, entries: [] };
+    try {
+      const loader = globalThis.__dshmHostCtx && globalThis.__dshmHostCtx.loader;
+      if (loader) {
+        const raw = loader.entries ?? loader.store ?? loader._entries ?? loader.items ?? [];
+        const list = raw instanceof Map ? [...raw.values()]
+          : Array.isArray(raw) ? raw
+            : Object.values(raw || {});
+        for (const e of list.slice(0, 800)) {
+          const fiber = e && (e.fiber ?? e);
+          out.entries.push({
+            id: e?.id ?? e?.options?.id ?? e?.name ?? null,
+            phase: fiber?.phase ?? e?.fiberPhase ?? null,
+            disabled: e?.disabled ?? null,
+            error: fiber?.error ? String(fiber.error.message || fiber.error).slice(0, 400) : null,
+          });
+        }
+      } else {
+        out.entriesError = 'ctx.loader 不可用（可能在 runProfile 返回前就失败）';
+      }
+    } catch (e) {
+      out.entriesError = String((e && e.message) || e).slice(0, 300);
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `boot-fail-${stamp}.json`);
+    fs.writeFileSync(file, JSON.stringify(out, null, 2), 'utf8');
+    diag(`启动失败快照：${file}（entries=${out.entries.length}）`);
+  } catch (e) {
+    diag(`启动失败快照写入失败（不影响退出路径）：${String(e).slice(0, 120)}`);
+  }
+}
+
+/**
+ * 【第17轮 D3：普通启动摘要】
+ *
+ * 复测把「无 boot-fail-*.json、无 profile-quarantine.log」记成"启动诊断坏了"，
+ * 但那两份只在**致命**失败时才写；宿主正常 READY 时本来就没有。
+ * 这里在 READY 之后落一份轻量摘要，回答"慢在哪、有没有降级"：
+ * 阶段耗时、loader 失败/禁用条目、python 与工具链就绪、UML 是否降级。
+ * 只写文件 + diag，任何失败都不影响运行。
+ */
+/**
+ * 【第17轮 D3】READY 之后普通启动摘要的入口（供延后队列调用）。
+ * 单独成函数是为了让门禁能锚定"排入队列"与"写入内容"两件事，而不是解析内联闭包。
+ */
+function writeBootSummaryAfterReady(readyElapsedMs) {
+  return writeBootSummary({
+    totalMs: readyElapsedMs,
+    stages: { ...BOOT_STAGES },
+    uml: { requested: false, note: 'UML 由 dshm-vm-bash 插件按需启动；其状态见插件日志' },
+  });
+}
+
+function writeBootSummary(info = {}) {
+  try {
+    const dir = HOME_DIR || SANDBOX_HOME || '';
+    if (!dir) return '';
+    const stages = typeof info.stages === 'object' && info.stages !== null ? info.stages : {};
+    const summary = {
+      at: new Date().toISOString(),
+      pid: process.pid,
+      totalMs: typeof info.totalMs === 'number' ? info.totalMs : null,
+      stages,
+      uml: info.uml ?? { requested: false },
+      note: '普通启动只写本文件；boot-fail-<ts>.json 只在致命启动失败时出现。',
+    };
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'boot-summary.json');
+    fs.writeFileSync(file, JSON.stringify(summary, null, 2), 'utf8');
+    diag(`启动摘要：${file}（totalMs=${summary.totalMs}）`);
+    return file;
+  } catch (e) {
+    diag(`启动摘要写入失败（不影响运行）：${String(e).slice(0, 120)}`);
+    return '';
+  }
 }
 
 // 【为什么这里不校验、也不 throw】顶层抛异常同样会掀掉整个宿主应用
@@ -2404,6 +2644,37 @@ const ORIGINAL_HOME = (process.env.HOME || '').trim();
 process.env.HOME = SANDBOX_HOME;
 process.env.USERPROFILE = SANDBOX_HOME;
 process.env.DSH_HOME = HOME_DIR;
+// A successful pnpm --version probe does not guarantee that the market can
+// spawn dsh for installation. Use the host install queue on all device forms.
+process.env.DSHM_MARKET_BRIDGE ??= 'force';
+/*
+ * 【2026-12-02 P1-8：USER/LOGNAME 是裸 uid（真机看到 USER=100）】
+ *
+ * 沙箱里 `id` 报的是 `sol`，而 env 里的 USER/LOGNAME 是数字 uid。凡是靠用户名分支的
+ * 工具/脚本（git 的 author 推断、部分 Python 包的家目录解析、shell 的 `~` 展开）都会走偏。
+ * 这里统一成 `id` 的答案：能读到 passwd 就用真名，否则退到 `sol`（OHOS 沙箱的固定用户）。
+ * 只在"当前值缺失或纯数字"时覆盖 —— 用户/平台显式设过的名字不动。
+ */
+try {
+  const looksNumeric = (v) => v === undefined || v === '' || /^\d+$/.test(String(v).trim());
+  if (looksNumeric(process.env.USER) || looksNumeric(process.env.LOGNAME)) {
+    let name = 'sol';
+    try {
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+      const passwd = fs.readFileSync('/etc/passwd', 'utf8');
+      for (const line of passwd.split('\n')) {
+        const parts = line.split(':');
+        if (parts.length >= 3 && Number(parts[2]) === uid && parts[0]) {
+          name = parts[0];
+          break;
+        }
+      }
+    } catch { /* 读不到就用默认 */ }
+    if (looksNumeric(process.env.USER)) process.env.USER = name;
+    if (looksNumeric(process.env.LOGNAME)) process.env.LOGNAME = name;
+    diag(`env：USER/LOGNAME 原为数字 uid，已置为 ${name}`);
+  }
+} catch { /* 纯外观修正，失败不影响启动 */ }
 // 端侧不需要的开关：HMR 的文件监听在沙箱里不可靠，显式禁用（它依赖的
 // --expose-internals 本身已开——现在是为 profile resolution 服务，见
 // RuntimePort.buildHostArgv 与上面的 installRequireBuiltinShim）；遥测默认关。
@@ -4180,7 +4451,7 @@ async function readGitCoreSymlinks(pkgPath) {
  */
 function pythonBridgeShimLines(label, usage, pipMode) {
   const lines = [
-    '# ── 桥模式：execve 被系统策略拒绝，转发宿主进程内嵌 CPython（/dshm-python/exec）──',
+    '# Forward to the authenticated subprocess bridge.',
     'TOKEN="${DSHM_PYTHON_TOKEN:-}"',
     'if [ -z "$TOKEN" ]; then',
     `  TOKEN=$(sed -n 's/.*"token"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' "${HOME_DIR}/host-ready.json" 2>/dev/null)`,
@@ -4195,8 +4466,7 @@ function pythonBridgeShimLines(label, usage, pipMode) {
     'case "${1:-}" in',
     ...(pipMode ? [] : [
       '  -V|--version)',
-      '    echo "Python 3.12.14 (DSHM embedded CPython, in-process bridge)"',
-      '    exit 0',
+      '    set -- -V',
       '    ;;',
     ]),
     '  -h|--help)',
@@ -4241,7 +4511,7 @@ function pythonBridgeShimLines(label, usage, pipMode) {
     );
   }
   lines.push(
-    `  OUT=$(wget -O - "http://127.0.0.1:${PORT}/dshm-python/exec?token=$TOKEN&argv=$ARGQ" 2>/dev/null)`,
+    `  OUT=$(wget -O - "http://127.0.0.1:${PORT}/dshm-python/exec?token=$TOKEN&argv=$ARGQ&workspace=$(enc "$(pwd -P)")" 2>/dev/null)`,
     'if [ -z "$OUT" ]; then',
     `  echo "${label}：桥调用失败（端点不可达或 token 失效；详见 dshm-host.log）" >&2`,
     '  exit 1',
@@ -4252,7 +4522,8 @@ function pythonBridgeShimLines(label, usage, pipMode) {
     '  [ -n "$STDOUT" ] && printf "%s\\n" "$STDOUT"',
     '  [ -n "$ERRS" ] && printf "%s\\n" "$ERRS" >&2',
     '  case "$RC" in',
-    '    ""|None|0|"0") exit 0;;',
+    '    "") printf "%s\\n" "$OUT" >&2; exit 1;;',
+    '    None|0) exit 0;;',
     '    *[!0-9]*) exit 1;;',
     '    *) exit "$RC";;',
     '  esac',
@@ -4455,7 +4726,7 @@ function toolchainWrapperScript(name) {
       ),
     ];
   }
-  if (name === 'pip3') {
+  if (name === 'pip3' || name === 'pip3.12') {
     return [
       '#!/system/bin/sh',
       '# DSHM pip wrapper：能 exec 真身就 -m pip（行为不变），否则桥模式（-m pip 走 exec 端点）',
@@ -4493,7 +4764,7 @@ function toolchainWrapperScript(name) {
       '    if [ -f "$P/selfsign.js" ]; then',
       '      NB=$(command -v node 2>/dev/null)',
       '      if [ -n "$NB" ]; then',
-      '        find "$PY_SITE" -type f \( -name "*.so" -o -name "*.so.*" -o -name "*.node" \) -print | while IFS= read -r f; do "$NB" "$P/selfsign.js" "$f" --force >/dev/null 2>&1; done',
+      '        find "$PY_SITE" -type f "(" -name "*.so" -o -name "*.so.*" -o -name "*.node" ")" -print | while IFS= read -r f; do "$NB" "$P/selfsign.js" "$f" --force >/dev/null 2>&1; done',
       '      else',
       '        echo "pip3：未找到 node，跳过 .so 签名；带 C 扩展的包可能 import 失败" >&2',
       '      fi',
@@ -4542,6 +4813,7 @@ function toolchainWrapperScript(name) {
     'export LD_LIBRARY_PATH="$G/usr/lib"',
     'export GIT_EXEC_PATH="$G/usr/libexec/git-core"',
     'export GIT_SSL_CAINFO="$G/etc/ssl/certs/ca-certificates.crt"',
+    'unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1',
     // 【顺带（报告 §2.3 末）】git init 的 "templates not found" 警告：随包的
     // templates 目录不存在（git 包里没带），显式指向包内路径，找不到也不报错。
     'if [ -d "$G/usr/share/git-core/templates" ]; then',
@@ -4558,28 +4830,28 @@ function toolchainWrapperScript(name) {
     '  exit 126',
     'fi',
     // 子命令分流：先摘出子命令名（跳过 -c key=val / --flags）。
-    'sub=""',
     'skipnext=0',
+    'needshim=0',
     'for a in "$@"; do',
     '  if [ $skipnext -eq 1 ]; then skipnext=0; continue; fi',
     '  case "$a" in',
-    '    -c) skipnext=1 ;;',
+    '    -c|-C|--config-env) skipnext=1 ;;',
+    `    ${SUBPROC_CMDS}) needshim=1; break ;;`,
     '    -*) ;;',
-    '    *) sub="$a"; break ;;',
+    '    *) break ;;',
     '  esac',
     'done',
-    'case "$sub" in',
-    `  ${SUBPROC_CMDS})`,
-    // ① 有垫片就先试垫片：它把平台判失败的 pthread_setcancelstate/sigmask 改判成功
-    `    P="${gitCompatLib}"`,
-    '    if [ -n "$P" ] && [ -f "$P" ]; then',
-    '      LD_PRELOAD="$P" exec "$G/usr/bin/git" "$@"',
-    '    fi',
-    '    echo "git：该子命令在端侧不可用——它需要 git 起子进程，而平台 libc 不支持" >&2',
-    '    echo "     取消点控制（pthread_setcancelstate 返回 EPERM ⇒ git abort，rc=134）" >&2',
-    '    echo "     本地命令（init/add/commit/log/status/diff）正常，远端操作请在 PC 侧执行。" >&2',
-    '    exit 126 ;;',
-    'esac',
+    'if [ "$needshim" -eq 1 ]; then',
+    // 子进程类命令无论位于选项之前还是之后都必须经过垫片。
+    `  P="${gitCompatLib}"`,
+    '  if [ -n "$P" ] && [ -f "$P" ]; then',
+    '    LD_PRELOAD="$P" exec "$G/usr/bin/git" "$@"',
+    '  fi',
+    '  echo "git：该子命令在端侧不可用——它需要 git 起子进程，而平台 libc 不支持" >&2',
+    '  echo "     取消点控制（pthread_setcancelstate 返回 EPERM ⇒ git abort，rc=134）" >&2',
+    '  echo "     本地命令（init/add/commit/log/status/diff）正常，远端操作请在 PC 侧执行。" >&2',
+    '  exit 126',
+    'fi',
     'exec "$G/usr/bin/git" "$@"',
   ];
 }
@@ -4596,7 +4868,7 @@ function ensureToolchainWrappers(binDir, resRoot) {
     diag('工具链：resfile 无 toolchain/，跳过 wrapper 布置（PC 侧离线跑属正常）');
     return;
   }
-  const names = ['python', 'python3', 'pip3', 'git'];
+  const names = ['python', 'python3', 'pip3', 'pip3.12', 'git'];
   /* tmux / gh：归档在就布置 wrapper（缺归档的旧包不该凭空多出两个坏命令） */
   for (const spec of EXTRA_TOOLCHAINS) {
     try {
@@ -4780,385 +5052,61 @@ function needsReextractForSign(archiveDir, extractedDir) {
   return readExtractedSignMarker(extractedDir) !== want;
 }
 
-/*
- * ── 内嵌 Python 桥（execve 白名单的进程内替代通道）──────────────────────
- *
- * 【背景】exec 管控定案（E1-E19 + DSHM/WorkBuddy 交叉验证）：沙箱内第三方
- * ELF 的 execve 一律被签名域策略拒绝（python3.12/git/rg 全部 126），但 dlopen
- * 只放行 HAP 安装的 libs/<abi>/（koffi/sharp 同一通道，E16/E17b 证 resfile 与
- * el2 files/ 都不行）。于是 python 走 DSHM 同设备已实证的形态：libpython 由
- * tools/place-toolchain.mjs 放进 el1 libs，NAPI addon libpython_runner.so
- * （entry/src/main/cpp/python_runner.cpp，hvigor CMake 编译）在本进程内
- * dlopen libpython + dlsym CPython embedding API——bin/python3.12 永远起不
- * 来，但解释器本体已经在我们进程里。
- *
- * 【自检时机】与 ensureExecutables 同款双挂载：稳态 boot 顶层块 + 首次解包
- * 收尾（finishToolchainExtraction）。stdlib 解包齐（pythonReady）才有意义：
- * Py_Initialize 找不到 os.py 会直接 fatal 整个进程（CPython 行为），绝不能
- * 在半成品上试。失败只 diag 不抛——桥是增量能力，任何失败都不许影响
- * 已验证链路。
- */
 let pyBridgeSelftestDone = false;
-let pyBridgeSelftestActive = false;
-let pyBridge = null;           // addon exports（**只在 DSHM_PY_INLINE=1 的降级分支里**才非 null）
-let pyBridgeLoadTried = false; // addon 加载只试一次（dlopen 失败属硬错误，不重试）
-let pyBridgeMainThreadRefuseLogged = false; // "主线程拒绝加载"只记一行，避免刷屏
-let pyWorkerBridge = null;     // python-bridge-async.cjs 的实例（默认执行通道；懒建）
-
-/**
- * 降级开关：`DSHM_PY_INLINE=1` 时退回旧的**同步**桥（Python 在主线程执行）。
- *
- * 【为什么留这个开关】异步桥要真机验收；一旦端侧出现"worker 起不来 / 消息通道不通"
- * 这类环境性故障，一条 env 就能回到已验证的旧行为，不必重编 HAP 去排障。
- * **默认异步**（不读 env 就是 worker 线程执行 Python）。
- *
- * 【为什么逐次读 env】`process.env` 是活对象；而且日志 / 探针要如实反映"这一次走的是哪条路"，
- * 做进程级缓存会让"运行期改 env 排查"这件事失效。
- */
-function pyBridgeInlineEnabled() {
-  return String(process.env.DSHM_PY_INLINE || '').trim() === '1';
-}
-
 function startupDiagnosticCompanion(key) {
   if (key === 'exec' && process.env.DSHM_PLATFORM === 'ohos' && PROFILE === 'ondevice' &&
-      process.env.DSHM_PYTHON_IDLE_OVERLAP === '1' && !pyBridgeInlineEnabled()) return 'python';
+      process.env.DSHM_PYTHON_IDLE_OVERLAP === '1') return 'python';
   return undefined;
 }
 
-/*
- * 【启动读数（一行）】真机验收就 grep 这一行：默认必须是 `执行线程=worker`。
- * 有它才能一眼区分"这版到底跑在 worker 里、还是被某个 env 降级回主线程了"。
- */
-try {
-  diag(pyBridgeInlineEnabled()
-    ? 'python 桥：执行线程=主线程（DSHM_PY_INLINE=1 降级：长任务会挡事件循环）'
-    : 'python 桥：执行线程=worker（DSHM_PY_INLINE=1 可回退）');
-} catch (e) {
-  // 日志失败不影响启动
-}
+let pythonStatus = { ready: false, initialized: false, bridge: false };
+let pythonProbe = null;
+const pythonProcess = pythonBridgeAsync.create({
+  executable: path.join(PYTHON_PREFIX, 'bin/python3.12'),
+  workspace: WORKSPACE_DIR, roots: [WORKSPACE_DIR, ORIGINAL_HOME, SANDBOX_HOME].filter(Boolean),
+  env: { ...process.env, PYTHONHOME: PYTHON_PREFIX, PYTHONPATH: path.join(SANDBOX_HOME, 'py-site'),
+    LD_LIBRARY_PATH: [path.join(PYTHON_PREFIX, 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') },
+});
 
-/**
- * 解析 addon 与 libpython 的**位置**（只探测、不加载）。返回 null 表示这套 libs 不可用
- * （PC 侧离线跑属正常；端侧则是 place-toolchain / CMake 没出件）。
- *
- * 【为什么要单独一层】异步桥要把这两个路径作为 workerData 传给 worker，主线程的降级分支
- * 也要用同一套判据拼环境变量。两处各拼一次路径 = "垫片按 A 找库、桥按 B 拼路径"那种隐性
- * 漂移（见 NATIVE_LIBS 的注释），所以只在这里拼。
- */
-function pyBridgeArtifacts() {
-  if (NATIVE_LIBS.length === 0 || !fs.existsSync(NATIVE_LIBS)) {
-    diag('python 桥：NATIVE_LIBS 不可用（PC 侧离线跑属正常），跳过');
-    return null;
-  }
-  const libPy = path.join(NATIVE_LIBS, 'libpython3.12.so.1.0');
-  const addon = path.join(NATIVE_LIBS, 'libpython_runner.so');
-  if (statSize(libPy) <= 0) {
-    diag('python 桥：el1 libs 缺 libpython3.12.so.1.0（place-toolchain 未跑新段？），跳过');
-    return null;
-  }
-  if (statSize(addon) <= 0) {
-    diag('python 桥：el1 libs 缺 libpython_runner.so（CMake 未编 python_runner？），跳过');
-    return null;
-  }
-  return { libPy, addon };
-}
-
-/**
- * 取异步桥实例（懒建、进程级单例）。
- *
- * worker 脚本与会话同目录（端侧 = resfile/resources/app/python-worker.cjs，见
- * tools/place-host-app.mjs 的 FILES 清单）。**漏了那个清单项不会在启动时报错** ——
- * 它是首个请求才走到，只会表现为"python 工具/垫片调用失败"，所以清单必须两处一起改
- * （place-host-app.mjs 与 assert-resfile-sync.mjs 各一份，后者有同源断言）。
- */
-function getPyWorkerBridge() {
-  if (pyWorkerBridge === null) {
-    const artifacts = pyBridgeArtifacts();
-    /*
-     * 【必须在主线程、创建 worker 之前设】worker_threads 的 `process.env` 是 JS 层
-     * 环境副本；worker 内再写 `process.env` 不能可靠地把值同步进进程的 native
-     * `environ`，而 `libpython_runner.so` 的 `EnsurePythonInit()` 正是用 `getenv()`
-     * 读这两个键。真机读数：worker 已 bridge=true，但自检报
-     * `DSHM_PYTHON_LIB 未设置`。主线程先写一次才能让 dlopen 后的 C 层可见。
-     */
-    if (artifacts !== null) {
-      process.env.DSHM_PYTHON_LIB = artifacts.libPy;
-      process.env.DSHM_PYTHON_HOME = PYTHON_PREFIX;
-    }
-    pyWorkerBridge = pythonBridgeAsync.create({
-      workerScript: path.join(__dirname, 'python-worker.cjs'),
-      workerData: {
-        addonPath: artifacts === null ? '' : artifacts.addon,
-        libPath: artifacts === null ? '' : artifacts.libPy,
-        homePath: PYTHON_PREFIX,
-      },
-      diag: diag,
-    });
-  }
-  return pyWorkerBridge;
-}
-
-/**
- * 加载 python_runner addon（dlopen libpython + dlsym embedding API 的 JS 侧入口）。
- * 成功后缓存到 pyBridge；失败永久放弃（DSHM 硬错误缓存模式）。env 必须在
- * dlopen 前设好：addon 的 EnsurePythonInit 读 DSHM_PYTHON_LIB/HOME。
- *
- * 【只在降级分支里被调用】默认（异步桥）下 addon 的唯一加载点是 ./python-worker.cjs。
- * 主线程这里**主动拒绝**：一个误调用就会把 Python 拽回主线程执行，正是内测日志里
- * 33s / 522s / 800s 那几处 LOOP-GAP 的成因。
- */
-function getPyBridge() {
-  if (pyBridge) {
-    return pyBridge;
-  }
-  if (!pyBridgeInlineEnabled()) {
-    if (!pyBridgeMainThreadRefuseLogged) {
-      pyBridgeMainThreadRefuseLogged = true;
-      diag('python 桥：主线程拒绝加载 addon（执行线程=worker；只有 DSHM_PY_INLINE=1 才允许内联）');
-    }
-    return null;
-  }
-  if (pyBridgeLoadTried) {
-    return null;
-  }
-  pyBridgeLoadTried = true;
-  const artifacts = pyBridgeArtifacts();
-  if (artifacts === null) {
-    return null;
-  }
-  const libPy = artifacts.libPy;
-  const addon = artifacts.addon;
-  process.env.DSHM_PYTHON_LIB = libPy;
-  process.env.DSHM_PYTHON_HOME = PYTHON_PREFIX;
-  try {
-    const mod = { exports: {} };
-    process.dlopen(mod, addon);
-    pyBridge = mod.exports;
-    return pyBridge;
-  } catch (e) {
-    diag(`python 桥：addon 加载异常：${String(e).slice(0, 200).replace(/\s+/g, ' ')}`);
-    return null;
-  }
-}
-
-/**
- * 自检入口（两个挂载点都调它）。
- *
- * 【为什么是同步函数 + 内部派发】两个挂载点都是「try 里直接调 `ensurePythonBridge()`、紧跟
- * catch」的同步形态（boot 顶层块 + 解包收尾），改成 async 会引入"没人 await 的 Promise"，而
- * Node 24 对未处理的 rejection 默认是**致命**的。所以：同步做前置判据，真正执行自检的部分在
- * 异步桥内部（失败自己在里面落 diag / probe，绝不外抛）。
- */
-function ensurePythonBridge() {
-  if (pyBridgeSelftestDone) {
-    return;
-  }
-  if (!pyBridgeSelftestPreconditions()) {
-    return;
-  }
+async function ensurePythonBridge() {
+  if (pythonProbe) return pythonProbe.promise;
+  const grant = globalThis.__DSHM_PYTHON_UML__?.workspace?.();
+  if (pythonStatus.ready || (!grant && (pyBridgeSelftestDone || !pythonReady()))) return;
   pyBridgeSelftestDone = true;
-  if (!pyBridgeInlineEnabled()) {
-    // 【默认】worker 线程执行自检；同步返回，结果异步落 diag / runtime probe
-    pyBridgeSelftestActive = true;
-    return pyBridgeSelftestAsync().finally(() => { pyBridgeSelftestActive = false; });
-  }
-  ensurePythonBridgeInline();
+  const controller = new AbortController();
+  const promise = pythonProcess.run({ argv: ['-c', 'print(2)'], probeOnly: true, sessionRoot: grant, timeoutMs: grant ? 30000 : 5000, signal: controller.signal });
+  pythonProbe = { controller, promise };
+  const r = await promise;
+  pythonProbe = null;
+  if (startupWork.stopped || controller.signal.aborted) return;
+  const ready = r.ok && r.rc === '0' && r.stdout.trim() === '2';
+  pythonStatus = { bridge: ready, ready, initialized: false, backend: r.backend || 'subprocess',
+    ...(ready ? {} : { error: r.error || r.errStderr || `Python probe exited ${r.rc}` }) };
+  recordRuntimeProbe('python', { ...pythonStatus, stdlib: ready, selftest: ready ? 'ok' : 'unavailable',
+    note: r.error || r.errStderr || 'isolated Python subprocess', measuredAt: new Date().toISOString() });
 }
 
-/**
- * 自检的**共享前置判据**（两种执行线程共用）。返回 false = 本轮不做，且**不标 done**
- * （stdlib 未解包就位时要让第二个挂载点补跑）。
- *
- * 判据顺序与原文一致：先 libs 缺件（硬错误，标 done），再 stdlib 未解包（软等待，不标 done）。
- * 顺序不能反：`Py_Initialize` 在 stdlib 半成品上会直接 fatal 整个进程（CPython 行为）。
- */
-function pyBridgeSelftestPreconditions() {
-  if (pyBridgeArtifacts() === null) {
-    // 加载失败细节 pyBridgeArtifacts 已 diag；标 done 不再重试
-    pyBridgeSelftestDone = true;
-    // 【机器可读读数】直接回答端侧自检报告里"python3 到底能不能跑"（docs/106 §2）：
-    // 本档 Python 不是靠 execve（手机 / 平板档的 execve 被系统拒绝），而是靠进程内桥。
-    recordRuntimeProbe(`python`, {
-      bridge: false,
-      stdlib: false,
-      selftest: `unavailable`,
-      note: `addon 未加载（el1 libs 缺件或被 dlopen 策略拒绝）⇒ 本档 python3 命令不可用`,
-      measuredAt: new Date().toISOString(),
-    });
-    return false;
-  }
-  if (!pythonReady()) {
-    // 不标 done：首次解包收尾后由第二个挂载点补跑
-    diag('python 桥：stdlib 尚未解包就位，本轮跳过（解包收尾后自检）');
-    recordRuntimeProbe(`python`, {
-      bridge: true,
-      stdlib: false,
-      selftest: `pending`,
-      note: `桥已加载但 stdlib 未解包 ⇒ 本次启动暂不可执行（解包收尾后会补跑自检）`,
-      measuredAt: new Date().toISOString(),
-    });
-    return false;
-  }
-  return true;
-}
-
-/**
- * 降级分支（`DSHM_PY_INLINE=1`）：旧的**同步**自检 —— 主线程 dlopen + `captureRun`。
- * 这一段与搬出主线程之前的实现逐字一致，保留它是为了"一条 env 回退到已验证行为"。
- * 门禁 `tools/check-python-async-worker.mjs` 的 C 段就按这个形状断言：主线程的
- * `bridge.captureRun(` 必须落在这个函数与 `pyBridgeRun` 的 inline 分支里（都被 DSHM_PY_INLINE 判定包住）。
- */
-function ensurePythonBridgeInline() {
-  /*
-   * 【二次判定（护栏）】本函数只允许在降级分支里被调用；这里再判一次是**给未来的人**的护栏 ——
-   * 万一有人把它接到默认路径上（比如为了"多复跑一次自检"），Python 就又回到主线程执行，
-   * 而这正是内测日志里 800711ms / 522814ms / 33277ms 那几处 LOOP-GAP 的成因。
-   * 门禁 `tools/check-python-async-worker.mjs` 的 B2 就按"函数体里必须有这个判定"断言。
-   */
-  if (!pyBridgeInlineEnabled()) {
-    return;
-  }
-  const bridge = getPyBridge();
-  if (bridge === null) {
-    // 加载失败细节 getPyBridge 已 diag（这里只剩"降级分支里 dlopen 真的失败"这一种可能）
-    pyBridgeSelftestDone = true;
-    // 【机器可读读数】直接回答端侧自检报告里"python3 到底能不能跑"（docs/106 §2）：
-    // 本档 Python 不是靠 execve（手机 / 平板档的 execve 被系统拒绝），而是靠进程内桥。
-    recordRuntimeProbe(`python`, {
-      bridge: false,
-      stdlib: false,
-      selftest: `unavailable`,
-      note: `addon 未加载（el1 libs 缺件或被 dlopen 策略拒绝）⇒ 本档 python3 命令不可用`,
-      measuredAt: new Date().toISOString(),
-    });
-    return;
-  }
+async function pyBridgeRequest(response, url, argv) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  response.once('close', abort);
   try {
-    const ready = bridge.isReady();
-    diag(`python 桥：addon 已加载 ready=${ready.ready} initialized=${ready.initialized}`);
-    const t0 = Date.now();
-    const r = bridge.captureRun('print(1+1)');
-    const out = String(r.stdout || '').trim();
-    const selftestOk = r.ok === true && out === '2';
-    if (selftestOk) {
-      log(`python 桥自检通过：print(1+1)=2（${Date.now() - t0}ms），内嵌 CPython 可用`);
-    } else {
-      diag(`python 桥自检失败：ok=${r.ok} stdout=${JSON.stringify(out)} rc=${r.rc}`
-        + ` error=${r.error || ''} stderr=${String(r.errStderr || '').slice(0, 200).replace(/\s+/g, ' ')}`);
+    startupWork.discard('python');
+    if (pythonProbe) {
+      pythonProbe.controller.abort();
+      await pythonProbe.promise;
     }
-    recordRuntimeProbe(`python`, {
-      bridge: true,
-      stdlib: true,
-      ready: ready.ready === true,
-      initialized: ready.initialized === true,
-      selftest: selftestOk ? `ok` : `fail`,
-      stdout: out,
-      rc: r.rc === undefined || r.rc === null ? null : String(r.rc),
-      elapsedMs: Date.now() - t0,
-      note: selftestOk
-        ? `内嵌 CPython 在宿主进程内可用（不 execve）⇒ 手机 / 平板档同样能跑 python3`
-        : `桥已加载但自检未通过，细节见 dshm-host.log 的"python 桥自检失败"行`,
-      measuredAt: new Date().toISOString(),
-    });
-  } catch (e) {
-    diag(`python 桥自检异常（调用失败）：${String(e).slice(0, 200).replace(/\s+/g, ' ')}`);
-    recordRuntimeProbe(`python`, {
-      bridge: true,
-      stdlib: true,
-      selftest: `error`,
-      error: String(e).slice(0, 140),
-      note: `桥自检抛出异常（宿主进程内调用失败）`,
-      measuredAt: new Date().toISOString(),
-    });
-  }
+    const result = await pythonProcess.run({ argv, cwd: url.searchParams.get('cwd'),
+      sessionRoot: url.searchParams.get('workspace'), timeoutMs: pyBridgeTimeoutSec(url) * 1000,
+      signal: controller.signal });
+    if (result.ok && result.rc !== '124') pythonStatus = { bridge: true, ready: true, initialized: false, backend: result.backend || 'subprocess' };
+    else if (result.spawnCode || result.backend === 'uml') {
+      pythonStatus = { bridge: false, ready: false, initialized: false, backend: result.backend || 'subprocess', error: result.error || result.errStderr };
+    }
+    if (!response.destroyed) pyBridgeSendJson(response, 200, result);
+  } finally { response.off('close', abort); }
 }
 
-/**
- * 【默认】worker 线程里的自检。
- *
- * 与降级分支同一套判据、同一套 probe 字段与日志文案（`python 桥自检通过` /
- * `python 桥自检失败`）—— 端侧验收脚本与文档都按这两行 grep，换执行线程不该换文案。
- * 唯一差别：`print(1+1)` 不带 prelude（自检不需要 SIGALRM 超时），且真正执行发生在
- * worker 线程（主线程只 await 结果）。
- */
-async function pyBridgeSelftestAsync() {
-  const t0 = Date.now();
-  try {
-    const bridge = getPyWorkerBridge();
-    const ready = await bridge.status();
-    if (startupWork.stopped || !pyBridgeSelftestActive) return;
-    diag(`python 桥：worker 已加载 bridge=${ready.bridge === true} ready=${ready.ready} initialized=${ready.initialized}`
-      + (ready.error ? ` error=${String(ready.error).slice(0, 200)}` : ''));
-    const r = await bridge.run({ code: 'print(1+1)', timeoutMs: 60000, label: 'selftest' });
-    if (startupWork.stopped || !pyBridgeSelftestActive || r.cancelled) return;
-    const out = String(r.stdout || '').trim();
-    const selftestOk = r.ok === true && out === '2';
-    if (selftestOk) {
-      log(`python 桥自检通过：print(1+1)=2（${Date.now() - t0}ms），内嵌 CPython 可用（执行线程=worker）`);
-    } else {
-      diag(`python 桥自检失败：ok=${r.ok} stdout=${JSON.stringify(out)} rc=${r.rc}`
-        + ` error=${r.error || ''} stderr=${String(r.errStderr || '').slice(0, 200).replace(/\s+/g, ' ')}`);
-    }
-    recordRuntimeProbe(`python`, {
-      bridge: true,
-      stdlib: true,
-      ready: ready.ready === true,
-      initialized: ready.initialized === true,
-      selftest: selftestOk ? `ok` : `fail`,
-      stdout: out,
-      rc: r.rc === undefined || r.rc === null ? null : String(r.rc),
-      elapsedMs: Date.now() - t0,
-      note: selftestOk
-        ? `内嵌 CPython 在宿主进程内可用（不 execve，执行线程=worker）⇒ 手机 / 平板档同样能跑 python3`
-        : `桥已加载但自检未通过，细节见 dshm-host.log 的"python 桥自检失败"行`,
-      measuredAt: new Date().toISOString(),
-    });
-  } catch (e) {
-    if (startupWork.stopped || !pyBridgeSelftestActive) return;
-    diag(`python 桥自检异常（调用失败）：${String(e).slice(0, 200).replace(/\s+/g, ' ')}`);
-    recordRuntimeProbe(`python`, {
-      bridge: true,
-      stdlib: true,
-      selftest: `error`,
-      error: String(e).slice(0, 140),
-      note: `桥自检抛出异常（worker 线程调用失败）`,
-      measuredAt: new Date().toISOString(),
-    });
-  }
-}
-
-/*
- * ── Python HTTP 桥端点（/dshm-python/*，Phase 2）────────────────────────
- *
- * 【动机】execve 白名单设备上，python3/pip3 垫片（toolchainWrapperScript
- * 桥模式分支）需要一个"从 shell 会话调进本进程内嵌解释器"的通道。
- * 沙箱 shell 里 toybox wget 只能 GET（DSHM 实证），执行语义全走 GET：
- *   GET /dshm-python/status                    -> 只读探测（无需 token）
- *   GET /dshm-python/run-get?token&code        -> captureRun(code)，≤64KB
- *   GET /dshm-python/exec?token&argv           -> argv 以 \x1f 分隔，支持
- *      -c <code> | <script.py> [args...] | -m <module> [args...]；
- *      sys.argv 对齐真 python3；脚本路径须在 SANDBOX_HOME/HOME_DIR 树内。
- *   两者均可带 &timeout=<秒>（默认 120，clamp 1..300），超时 rc="124"。
- *
- * 【鉴权】与 DSHM 的差异（修其 30-90s token 窗口期缺陷）：token 主通道是
- * host-ready.json（writeHostReady 落盘的进程 token，垫片每次调用现读，
- * 永不过期失效），env DSHM_PYTHON_TOKEN 只作垫片侧快路径；比对用常数
- * 时间风格（长度不等/逐字符异或，loopback 威胁模型弱但成本为零）。
- *
- * 【守卫】每次执行前 pythonReady() 检查：Py_Initialize 在 stdlib 半成品
- * 上会 fatal 整个进程（CPython 行为），而桥是惰性初始化（captureRun
- * 首调触发 EnsurePythonInit），绝不能在 stdlib 缺失时放行执行端点。
- *
- * 【超时（真机 2026-09-22 教训）】captureRun 是同步 NAPI 调用：Python 跑
- * 多久，node 事件循环就卡多久（期间 dsh web 的 UI/terminal 全部无响应）。
- * 实测曾出现一次 exec -m pip 冷路径卡死整进程（CPU 停滞、status 挂 4 分钟，
- * 只能 force-stop）。因此每个执行请求注入 SIGALRM：超时触发 SystemExit(124)
- * → captureRun 正常捕获返回。默认 120s，query timeout 可调 1..300s。
- * 局限：alarm 只能打断 Python 字节码执行（PEP 475 下被中断的短系统调用
- * 会重试，但检查点频繁，纯 Python 死循环/慢任务可被可靠打断）；若卡在
- * 单次超长 C 层阻塞调用（如无超时的 DNS 解析），alarm handler 要等其
- * 返回才能执行——该残余风险在 ohos-python.md 边界标注。
- */
 function pyBridgeSendJson(response, status, payload) {
   response.writeHead(status, {
     'cache-control': 'no-store',
@@ -5185,180 +5133,11 @@ function pyBridgeTokenOk(url) {
 
 /** query timeout 参数解析：默认 120s，clamp 到 1..300s。 */
 function pyBridgeTimeoutSec(url) {
-  const raw = Number(url.searchParams.get('timeout') || '');
+  const raw = Number(url.searchParams.get('timeout') || '120');
   if (!Number.isFinite(raw)) {
     return 120;
   }
   return Math.min(300, Math.max(1, Math.floor(raw)));
-}
-
-/** /proc/self/status 里的 VmHWM（峰值 RSS，kB）；读不到返回 -1（不抛）。 */
-function processVmHwmKb() {
-  try {
-    const text = fs.readFileSync('/proc/self/status', 'utf8');
-    const match = /VmHWM:\s+(\d+)\s+kB/.exec(text);
-    return match ? Number(match[1]) : -1;
-  } catch (e) {
-    return -1;
-  }
-}
-
-/**
- * 请求的**执行体**：执行守卫 + 结构化错误（任何失败都不许抛到 HTTP 层之外）。
- *
- * 【执行线程】默认走 `./python-bridge-async.cjs`（Python 跑在 worker 线程里，主线程只 await）；
- * `DSHM_PY_INLINE=1` 时退回旧的**同步** `bridge.captureRun(...)`（会挡事件循环，仅排障用）。
- * 两条路的返回体字段与 rc/超时口径**逐字一致**（`ok` / `stdout` / `errStderr` / `rc` / `error`）。
- *
- * 【为什么是 async 函数】端点 handler 本来就是 async；把 await 放在这里，主线程在 Python
- * 跑 pip 的几分钟里照常处理 Web 请求、心跳、会话 —— 那正是内测日志里 800711ms LOOP-GAP 的修法。
- */
-async function pyBridgeRun(code, timeoutSec) {
-  startupWork.discard('python');
-  if (pyBridgeSelftestActive) {
-    pyBridgeSelftestActive = false;
-    if (pyWorkerBridge !== null) pyWorkerBridge.cancel('user-python-priority');
-  }
-  if (!pythonReady()) {
-    return { ok: false, error: 'stdlib not ready (extraction in progress?)', stdlibReady: false };
-  }
-  const inlineMode = pyBridgeInlineEnabled();
-  let bridge = null;
-  if (inlineMode) {
-    /* 【降级分支 DSHM_PY_INLINE=1】旧行为：主线程 dlopen + 同步 captureRun（整段在 inline 判定内） */
-    bridge = getPyBridge();
-    if (bridge === null) {
-      return { ok: false, error: 'python bridge addon unavailable' };
-    }
-  } else if (pyBridgeArtifacts() === null) {
-    // 默认通道：只探测 libs 是否齐备（**不在主线程 dlopen**），真正加载发生在 worker 里
-    return { ok: false, error: 'python bridge addon unavailable' };
-  }
-  /*
-   * 【2026-10-18 内测闪退报告的诊断落点】python 工具与 Host 同进程：一段用户级
-   * ctypes 代码（例如手写 libzstd 流式解压）在 native 层出事后会把整个进程带走，
-   * 而崩溃前「到底执行了什么」此前一个字都没留下。这里补三样**只记不改**的读数：
-   *   ① 本次 code 长度、耗时、返回体大小、峰值 RSS（VmHWM）——事后能对上内存假设；
-   *   ② code 是否出现 `ctypes`（只记布尔，不落源码）；
-   *   ③ Python 侧 audit hook：首次出现 `ctypes.dlopen/dlsym` 时打印到 stdout
-   *      （node-output.log 现在会跨启动轮转保留，见 dshhost.cc 的 RotateNodeOutput）。
-   * 全部失败都静默——诊断绝不能影响执行通道本身。
-   */
-  const runT0 = Date.now();
-  const codeLen = code.length;
-  const ctypesHint = /ctypes/.test(code);
-  const prelude = pyBridgePrelude(timeoutSec);
-  let r;
-  if (inlineMode) {
-    // 【降级分支】同步执行：Linux/PC 上排障用，端侧长任务会挡事件循环（已知代价）
-    try {
-      r = bridge.captureRun(prelude + code);
-    } catch (e) {
-      r = { ok: false, error: String(e && e.message ? e.message : e) };
-    }
-  } else {
-    /*
-     * 【默认】交给 worker：主线程在这里 await，事件循环继续转。
-     * prelude（SIGALRM 超时 + ctypes audit）随 code 一起进去 —— 它必须在**执行的那个
-     * 解释器线程**里生效，而不是在主线程拼字符串时。
-     * timeoutMs 与 query 的 timeout（秒）同值：Python 侧 alarm 先到，主线程看门狗再多等
-     * 一个余量（见 python-bridge-async.cjs 的 WATCHDOG_MARGIN_MS 注释）。
-     */
-    try {
-      r = await getPyWorkerBridge().run({ code: prelude + code, timeoutMs: timeoutSec * 1000, label: 'run' });
-    } catch (e) {
-      r = { ok: false, error: String(e && e.message ? e.message : e) };
-    }
-  }
-  try {
-    const outBytes = JSON.stringify(r).length;
-    /* `thread=` 是给真机验收看的：确认这一跑到底在 worker 还是被降级回主线程 */
-    diag(`PY-RUN ok=${r && r.ok === true ? 'true' : 'false'} codeLen=${codeLen}`
-      + ` ms=${Date.now() - runT0} outBytes=${outBytes} VmHWMkB=${processVmHwmKb()}`
-      + ` ctypes=${ctypesHint ? 'yes' : 'no'} thread=${inlineMode ? 'main' : 'worker'}`
-      + (r && r.timedOut === true ? ' timedOut=yes' : ''));
-  } catch (e3) {
-    // 诊断失败不影响返回
-  }
-  /*
-   * 统一清 itimer：正常路径代码尾部不拼取消（异常路径跑不到），改由这里
-   * 幂等清零。不清的后果是真机实测过的坑——pending alarm 会在下一个请求
-   * 的字节码检查点立即引爆 SystemExit(124)，误杀无辜请求。
-   * 同 prelude 防御式：signal 不可用时静默跳过（上一请求已自带降级语义）。
-   *
-   * 【2026-10-19 迁移】默认通道里这段**不再需要**：itimer 与它守护的执行在同一个
-   * worker 线程里，清理由 python-worker.cjs 的 epilogue 做；而"取消"也不再是
-   * 跑一段 Python（清定时器停不掉正在跑的任务），改成 `worker.terminate()` + 重建
-   * （见 python-bridge-async.cjs 的 cancel() / 超时分支）。降级分支仍走这段旧逻辑。
-   */
-  if (inlineMode) {
-    try {
-      bridge.runString('try:\n    import signal\n    signal.setitimer(signal.ITIMER_REAL, 0)\nexcept BaseException:\n    pass');
-    } catch (e2) {
-      // 忽略：清理失败不影响本次结果（下个请求 prelude 会重置 timer）
-    }
-  }
-  return r;
-}
-
-/**
- * 拼 Python 侧的 prelude：SIGALRM 超时注入 + ctypes audit 钩子。
- *
- * SIGALRM：超时 handler 抛 `SystemExit(124)`，`captureRun` 的 `except SystemExit`
- * 分支捕获后以 `rc="124"` 返回（不逃逸成进程退出）。
- * 【防御式 try + 全限定（2026-09-23 真机教训）】`import signal as _dshm_sig`
- * 在真机嵌入 CPython（dlopen libpython3.12 + exec 注入）里 NameError——
- * as 绑定不落 globals，后续引用即炸；import 失败时降级为无超时（桥仍可用，
- * 长任务靠调用方 timeout query 自律 + worker 看门狗兜底），绝不让 prelude 挡死执行通道。
- * 【在 worker 线程里】`signal.signal` 可能报 "signal only works in main thread of the
- * main interpreter"（取决于 CPython 如何认定主线程）—— 那条路正是上面这个 except 分支
- * 兜住的：退化为无 Python 侧超时，超时由主线程看门狗 terminate 收口（rc 仍是 "124"）。
- */
-function pyBridgePrelude(timeoutSec) {
-  const prelude = 'try:\n'
-    + '    import signal\n'
-    + '    def _dshm_alarm(*_a):\n'
-    + '        raise SystemExit(124)\n'
-    + '    signal.signal(signal.SIGALRM, _dshm_alarm)\n'
-    + `    signal.setitimer(signal.ITIMER_REAL, ${timeoutSec})\n`
-    + 'except BaseException as _e:\n'
-    + '    print("[dshm] prelude: signal timeout unavailable:", _e)\n'
-    // ctypes audit 钩子：只观察 dlopen/dlsym（不挂 call_function，避免逐调用刷屏），
-    // 每次进程最多打 20 行；失败静默。
-    + 'try:\n'
-    + '    import sys, builtins\n'
-    + '    if not getattr(builtins, "_dshm_ctypes_audit", False):\n'
-    + '        _dshm_seen = [0]\n'
-    + '        def _dshm_audit(_ev, _args):\n'
-    + '            try:\n'
-    + '                if _ev in ("ctypes.dlopen", "ctypes.dlsym") and _dshm_seen[0] < 20:\n'
-    + '                    _dshm_seen[0] += 1\n'
-    + '                    print("[dshm] ctypes", _ev, _args)\n'
-    + '            except BaseException:\n'
-    + '                pass\n'
-    + '        sys.addaudithook(_dshm_audit)\n'
-    + '        builtins._dshm_ctypes_audit = True\n'
-    + 'except BaseException as _e:\n'
-    + '    print("[dshm] ctypes audit unavailable:", _e)\n';
-  return prelude;
-}
-
-function pyBridgeAllowedRoots() {
-  /*
-   * 第四个根是用户的真实 HOME。只放 SANDBOX_HOME / HOME_DIR / process.cwd()
-   * 时，默认工作区在 Download/<bundle> 可以跑，但用户随后切到
-   * `/storage/Users/currentUser/harness` 这类工作区后，`.py` 文件会被
-   * `script path outside allowed roots` 拒绝。该范围与 DSHM 文件闸门一致：
-   * 应用沙箱 + 用户目录；不放宽到系统区。
-   */
-  const roots = [SANDBOX_HOME, HOME_DIR, process.cwd(), ORIGINAL_HOME]
-    .filter((root) => typeof root === 'string' && root.length > 0)
-    .map((root) => path.resolve(root));
-  return [...new Set(roots)].filter((root) => root !== path.parse(root).root);
-}
-
-function pyBridgePathInsideSandbox(abs) {
-  return pyBridgeAllowedRoots().some((root) => abs === root || abs.startsWith(root + path.sep));
 }
 
 /** 在 ctx.webServer 上注册三个桥端点；任何异常只 diag（桥是增量能力）。 */
@@ -5379,35 +5158,12 @@ function registerPythonHttpBridge(ctx) {
             response.end();
             return;
           }
-          /*
-           * 【默认】worker 线程：`status()` 只探测 addon 是否可加载 / isReady（**不初始化 Python**），
-           * 与旧的 `getPyBridge().isReady()` 语义对齐 —— 字段名与取值口径逐字不变
-           * （bridge / ready / initialized），只是探测发生在 worker 里。
-           * 【降级分支】DSHM_PY_INLINE=1 时仍走主线程那份 addon（旧行为）。
-           */
-          if (pyBridgeInlineEnabled()) {
-            const bridge = getPyBridge();
-            const info = bridge ? bridge.isReady() : { ready: false, initialized: false };
-            pyBridgeSendJson(response, 200, {
-              ok: true,
-              bridge: bridge !== null,
-              stdlib: pythonReady(),
-              ready: info.ready === true,
-              initialized: info.initialized === true,
-              home: PYTHON_PREFIX,
-            });
-            return;
-          }
-          const info = pyBridgeArtifacts() === null
-            ? { bridge: false, ready: false, initialized: false }
-            : await getPyWorkerBridge().status();
+          if (!pythonStatus.ready && globalThis.__DSHM_PYTHON_UML__?.workspace?.()) await ensurePythonBridge();
           pyBridgeSendJson(response, 200, {
             ok: true,
-            bridge: info.bridge === true,
-            stdlib: pythonReady(),
-            ready: info.ready === true,
-            initialized: info.initialized === true,
-            home: PYTHON_PREFIX,
+            ...pythonStatus,
+            stdlib: pythonStatus.backend === 'uml' ? pythonStatus.ready : pythonReady(),
+            home: pythonStatus.backend === 'uml' ? '/usr/local' : PYTHON_PREFIX,
           });
         } catch (e) {
           pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
@@ -5438,7 +5194,7 @@ function registerPythonHttpBridge(ctx) {
           pyBridgeSendJson(response, 413, { error: 'code too long (>64KB); write to a .py file and use exec endpoint' });
           return;
         }
-        pyBridgeSendJson(response, 200, await pyBridgeRun(code, pyBridgeTimeoutSec(url)));
+        await pyBridgeRequest(response, url, ['-c', code]);
       },
     });
     ctx.webServer.register({
@@ -5462,55 +5218,7 @@ function registerPythonHttpBridge(ctx) {
           pyBridgeSendJson(response, 400, { error: 'argv required (\\x1f-separated)' });
           return;
         }
-        let code = '';
-        let argvHead = [];
-        if (argv[0] === '-c') {
-          if (argv.length < 2) {
-            pyBridgeSendJson(response, 400, { error: '-c requires code argument' });
-            return;
-          }
-          code = argv[1];
-          argvHead = ['python3', '-c'].concat(argv.slice(2));
-        } else if (argv[0] === '-m') {
-          if (argv.length < 2) {
-            pyBridgeSendJson(response, 400, { error: '-m requires module name' });
-            return;
-          }
-          // python3 -m MOD ARGS：runpy._run_module_as_main 把 sys.argv[0] 改成
-          // 模块入口路径、argv[1:] 原样保留（真 python3 -m 的 sys.argv 语义），
-          // 所以 argvHead 不含 MOD 名，否则 pip 会看到多余的 'pip' 参数。
-          code = 'import runpy\nrunpy._run_module_as_main(' + JSON.stringify(argv[1]) + ')';
-          argvHead = ['python3'].concat(argv.slice(2));
-        } else {
-          const scriptPath = argv[0];
-          const abs = path.isAbsolute(scriptPath) ? scriptPath : path.resolve(process.cwd(), scriptPath);
-          if (!pyBridgePathInsideSandbox(abs)) {
-            pyBridgeSendJson(response, 400, {
-              ok: false,
-              error: 'script path outside allowed roots',
-              got: abs,
-              allowedRoots: pyBridgeAllowedRoots(),
-            });
-            return;
-          }
-          let text = '';
-          try {
-            text = fs.readFileSync(abs, 'utf8');
-          } catch (e) {
-            pyBridgeSendJson(response, 404, { ok: false, error: 'read failed: ' + String(e && e.message ? e.message : e) });
-            return;
-          }
-          if (text.length === 0) {
-            pyBridgeSendJson(response, 400, { error: 'script is empty' });
-            return;
-          }
-          code = text;
-          argvHead = ['python3', abs].concat(argv.slice(1));
-        }
-        // sys.argv 对齐真 python3：['python3', <-c 或脚本路径>, ...args]
-        const setArgv = '__dshm_argv = ' + JSON.stringify(argvHead)
-          + '\nimport sys\nsys.argv = __dshm_argv\n';
-        pyBridgeSendJson(response, 200, await pyBridgeRun(setArgv + code, pyBridgeTimeoutSec(url)));
+        await pyBridgeRequest(response, url, argv);
       },
     });
     stage('BOOT_62_PY_BRIDGE_HTTP', '/dshm-python/status|run-get|exec 已注册');
@@ -6659,6 +6367,67 @@ function splitRegistrySpec(raw) {
 }
 
 /** 在 ctx.webServer 上注册 registry 查询端点；任何异常只 diag（view 是增量能力）。 */
+/**
+ * 插件状态单一真源端点（邀测 #93/#94/#97）。
+ *
+ * 返回 enabled（从用户行/市场行的 disabled 语义读出）与 declared（是否有行），
+ * **不猜 mounted**：loader 的实际挂载态只有上游 plugin-manager 知道，
+ * 这里如实返回 null + reason，避免再次出现"显示开、实际没挂"的误判。
+ */
+function registerPluginStateEndpoint(ctx) {
+  try {
+    if (!ctx || !ctx.webServer || typeof ctx.webServer.register !== 'function') {
+      diag('plugin state 端点：ctx.webServer 不可用，跳过注册');
+      return;
+    }
+    const { pluginState, parseRowDisabled } = require('./dshm-plugin-state.js');
+    const fs = require('node:fs');
+    const path = require('node:path');
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/dshm-plugins/state',
+      auth: 'anonymous',
+      handler: async (request, response) => {
+        const sendJson = (status, body) => {
+          response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+          response.end(JSON.stringify(body));
+        };
+        try {
+          if (request.method !== 'GET') {
+            response.writeHead(405, { allow: 'GET' });
+            response.end();
+            return;
+          }
+          const url = new URL(request.url, 'http://localhost');
+          if (!pyBridgeTokenOk(url)) {
+            sendJson(401, { ok: false, error: 'token required' });
+            return;
+          }
+          const profileDir = path.join(HOME_DIR, 'profiles', PROFILE);
+          const read = (name) => {
+            try { return fs.readFileSync(path.join(profileDir, name), 'utf8'); } catch { return ''; }
+          };
+          const rows = parseRowDisabled(read('.dshm-plugin-rows.yml'));
+          const markets = parseRowDisabled(read('.dshm-market-rows.yml'));
+          const ids = new Set([...rows.keys(), ...markets.keys()]);
+          const items = Array.from(ids).map((id) => pluginState({
+            id,
+            declared: true,
+            enabled: rows.has(id) ? !rows.get(id) : !markets.get(id),
+            mounted: null,
+            loadError: 'mounted-state needs upstream plugin-manager; not guessed',
+          }));
+          sendJson(200, { ok: true, items, note: 'mounted 为 null 时不得推断为已挂载' });
+        } catch (error) {
+          sendJson(500, { ok: false, error: String((error && error.message) || error) });
+        }
+      },
+    });
+  } catch (error) {
+    diag('plugin state 端点注册失败：' + String((error && error.message) || error));
+  }
+}
+
 function registerRegistryViewEndpoint(ctx) {
   try {
     // eslint-disable-next-line global-require
@@ -6703,6 +6472,13 @@ function registerRegistryViewEndpoint(ctx) {
           // 双 registry 探测：先 npmmirror（大陆镜像，默认），404/失败再试官方 npmjs。
           // 皮肤市场的 `@dsh-external/dsh-*` scoped 包部分只在官网发布，镜像未同步
           // → 若死绑 npmmirror，市场"下载并检查安装包"这步就 exit 1（真机实证 2026-09-24）。
+          /*
+           * 【2026-12-01 真机取证】每次 view 都把「每个 registry 的 HTTP 状态 / 异常」
+           * 落一行日志。真机上 `dshmarket` 明明在 npmmirror 与 npmjs 都存在（本机实测
+           * 200），UI 却报 "not found: dshmarket" —— 只有把逐个 registry 的结果打出来，
+           * 才能区分「网络被拦 / DNS 失败 / token 401 / 解析异常」，不用再猜。
+           */
+          const regAttempts = [];
           let manifest = null;
           for (const regBase of ['https://registry.npmmirror.com', 'https://registry.npmjs.org']) {
             const base = regBase + '/' + encodeURIComponent(parsed.name);
@@ -6710,25 +6486,32 @@ function registerRegistryViewEndpoint(ctx) {
             try {
               const res = await dshmFetch(target, { headers: { accept: 'application/json' } });
               if (res.status === 404) {
+                regAttempts.push(regBase + ':404');
                 continue; // 该 registry 无此包 → 换下一个
               }
               if (!res.ok) {
+                regAttempts.push(regBase + ':' + res.status);
                 continue;
               }
               const body = await res.text();
               const parsedJson = JSON.parse(body);
               if (parsedJson && typeof parsedJson === 'object') {
+                regAttempts.push(regBase + ':200');
                 manifest = parsedJson;
                 break;
               }
+              regAttempts.push(regBase + ':nonjson');
             } catch (e) {
               // 该 registry 请求失败 → 试下一个
+              regAttempts.push(regBase + ':err(' + String(e && e.message ? e.message : e).slice(0, 60) + ')');
             }
           }
           if (manifest === null) {
+            log('[registry-view] miss spec=' + rawSpec + ' attempts=' + regAttempts.join(' | '));
             sendJson(404, { ok: false, error: 'not found: ' + parsed.name });
             return;
           }
+          log('[registry-view] hit spec=' + rawSpec + ' via ' + regAttempts.join(' | '));
           const requestedFields = String(url.searchParams.get('fields') || '').split(',').map(s => s.trim()).filter(Boolean);
           const isVersionList = requestedFields.includes('versions');
           if (isVersionList && parsed.range.length === 0 && manifest && typeof manifest === 'object') {
@@ -7265,12 +7048,12 @@ async function finalizeToolchain() {
  * @returns 'ok' execve 成功且无 loader 报错 | 'denied' EACCES | 'so-fail'
  *          execve 成功但 so 加载失败 | 'fail' 其它
  */
-function probeExec(p, args, env) {
+function probeExec(p, args, env, strict = false, expectedOutput = '') {
   return new Promise((resolve) => {
     const { spawn } = require('child_process');
     let c;
     try {
-      c = spawn(p, args, { stdio: ['ignore', 'ignore', 'pipe'], env });
+      c = spawn(p, args, { stdio: ['ignore', strict ? 'pipe' : 'ignore', 'pipe'], env });
     } catch (e) {
       // uv_spawn 同步失败（fork/open 阶段，E14 组实测）：非零追加 busybox 后
       // 不走异步 error 事件而走这里——errno 是区分"open 层拦截 vs execve 层
@@ -7279,6 +7062,7 @@ function probeExec(p, args, env) {
       return;
     }
     let errTail = '';
+    let outTail = '';
     let settled = false;
     const done = (r) => {
       if (settled) {
@@ -7299,10 +7083,15 @@ function probeExec(p, args, env) {
         }
       });
     }
+    if (strict && c.stdout) {
+      c.stdout.on('data', (d) => {
+        if (outTail.length < 4096) outTail += d.toString().slice(0, 4096 - outTail.length);
+      });
+    }
     c.on('error', (e) => {
       done(e && e.code === 'EACCES' ? 'denied' : `fail(${e && e.code})`);
     });
-    c.on('exit', () => {
+    c.on('close', (code, signal) => {
       // musl loader："Error loading shared library …"；glibc："error while loading"
       if (/Error loading shared librar|error while loading shared librar/.test(errTail)) {
         done('so-fail');
@@ -7311,7 +7100,13 @@ function probeExec(p, args, env) {
       if (errTail.length > 0) {
         diag(`exec 探测 ${path.basename(p)} stderr：${errTail.slice(0, 200).replace(/\s+/g, ' ')}`);
       }
-      done('ok');
+      if (strict && (code !== 0 || signal !== null)) {
+        done(`fail(${code ?? 'null'}${signal ? `/sig${signal}` : ''})`);
+      } else if (strict && expectedOutput && !outTail.includes(expectedOutput)) {
+        done('fail(unexpected-output)');
+      } else {
+        done('ok');
+      }
     });
   });
 }
@@ -7463,13 +7258,16 @@ function installElfLaunchers(binDir, resRoot) {
 
 function execProbeTargets() {
   const gitEnv = { ...process.env, LD_LIBRARY_PATH: path.join(GIT_ROOT, 'usr', 'lib') };
+  gitEnv.GIT_EXEC_PATH = path.join(GIT_ROOT, 'usr', 'libexec', 'git-core');
+  const gitCompat = NATIVE_LIBS.length > 0 ? path.join(NATIVE_LIBS, 'libdshm-gitcompat.so') : '';
+  if (gitCompat && statSize(gitCompat) > 0) gitEnv.LD_PRELOAD = gitCompat;
   const pyEnv = { ...process.env, PYTHONHOME: PYTHON_PREFIX };
   return [
     { label: 'python3.12', p: path.join(PYTHON_PREFIX, 'bin', 'python3.12'), args: ['-c', 'pass'], env: pyEnv,
        },
-    { label: 'git', p: path.join(GIT_ROOT, 'usr', 'bin', 'git'), args: ['--version'], env: gitEnv,
+     { label: 'git', p: path.join(GIT_ROOT, 'usr', 'bin', 'git'), args: ['--version'], env: gitEnv, strict: true,
        },
-    { label: 'git-core/git', p: path.join(GIT_ROOT, 'usr', 'libexec', 'git-core', 'git'), args: ['--version'], env: gitEnv,
+     { label: 'git-core/git', p: path.join(GIT_ROOT, 'usr', 'libexec', 'git-core', 'git'), args: ['--version'], env: gitEnv, strict: true,
        },
     { label: 'git-remote-http', p: path.join(GIT_ROOT, 'usr', 'libexec', 'git-core', 'git-remote-http'), args: [], env: gitEnv,
        },
@@ -7528,22 +7326,17 @@ function execProbeTargets() {
       label: 'git-ls-remote',
       p: path.join(GIT_ROOT, 'usr', 'bin', 'git'),
       args: ['ls-remote', 'file://' + path.join(TOOLCHAIN_DIR, '.probe-repo')],
-      env: (() => {
-        // 与 wrapper 同款环境 + LD_PRELOAD 垫片；垫片缺失时不加（探测会如实反映"未装"）。
-        // 【必须带 GIT_EXEC_PATH】git 靠它找 git-core 下的辅助程序（upload-pack 等）——
-        // 少了它，即便垫片让子进程起得来，也会 `git-upload-pack: inaccessible or not found`。
-        const compat = NATIVE_LIBS.length > 0
-          ? path.join(NATIVE_LIBS, 'libdshm-gitcompat.so') : '';
-        const env = {
-          ...process.env,
-          LD_LIBRARY_PATH: path.join(GIT_ROOT, 'usr', 'lib'),
-          GIT_EXEC_PATH: path.join(GIT_ROOT, 'usr', 'libexec', 'git-core'),
-        };
-        if (compat.length > 0 && statSize(compat) > 0) {
-          env.LD_PRELOAD = compat;
-        }
-        return env;
-      })(),
+      env: gitEnv,
+      strict: true,
+      expectedOutput: 'refs/heads/dshm-probe',
+    },
+    {
+      label: 'git-ls-remote-C',
+      p: path.join(process.env.PATH ? process.env.PATH.split(':')[0] : '', 'git'),
+      args: ['-C', TOOLCHAIN_DIR, 'ls-remote', 'file://' + path.join(TOOLCHAIN_DIR, '.probe-repo')],
+      env: process.env,
+      strict: true,
+      expectedOutput: 'refs/heads/dshm-probe',
     },
   ];
 }
@@ -7655,10 +7448,11 @@ function probeShellCapability() {
     relaySh: byLabel['toybox-exec-sh'] === undefined ? 'n/a' : byLabel['toybox-exec-sh'].status,
     relayAsh: byLabel['toybox-exec-ash'] === undefined ? 'n/a' : byLabel['toybox-exec-ash'].status,
     libsExec: byLabel['libs-exec'] === undefined ? 'n/a' : byLabel['libs-exec'].status,
+    scope: 'host-toybox-relay',
     realShell: shOk || ashOk ? 'yes' : 'no',
     note: shOk || ashOk
-      ? 'toybox 当启动器已能起真 shell（本档终端可做真 shell）'
-      : '两条路径都被拒（toybox 中继 / 随包 ELF 都起不来）⇒ 本档没有真 shell，见 docs/104',
+      ? '宿主 toybox 中继成功执行 shell'
+      : '宿主 toybox 中继未取得 shell 回显；guest 能力由 UML 会话实测',
     measuredAt: new Date().toISOString(),
   });
 }
@@ -7690,19 +7484,20 @@ async function ensureExecutables() {
    * 判据"未执行 ⇒ 不算通过"由门禁 `tools/assert-exec-fix.mjs` 兜底：它现在断言
    * 本函数**不存在**任何早退守卫，且汇总 diag 无条件执行。
    */
-  // 【探测前置】ls-remote 需要一个已存在的仓库（哪怕空的）——用本地命令 git init
-  // 就地造一个（init 走的是**本地**路径，本来就可用，不受 §2.3 的子进程问题影响）。
-  // 已经存在就跳过（幂等）；造失败也不阻断（探测那一项会如实报 fail）。
+  // 为严格 ls-remote 探针准备固定 ref；检查退出码，失败就让 Git 探针如实失败。
   try {
     const probeRepo = path.join(TOOLCHAIN_DIR, '.probe-repo');
     const gitExe = path.join(GIT_ROOT, 'usr', 'bin', 'git');
-    if (!fs.existsSync(path.join(probeRepo, 'HEAD')) && statSize(gitExe) > 0) {
+    if (statSize(gitExe) > 0 && !fs.existsSync(path.join(probeRepo, '.git', 'refs', 'heads', 'dshm-probe'))) {
+      const { spawnSync } = require('node:child_process');
       fs.mkdirSync(probeRepo, { recursive: true });
-      require('node:child_process').spawnSync(gitExe, ['init', '--bare', probeRepo], {
-        env: { ...process.env, LD_LIBRARY_PATH: path.join(GIT_ROOT, 'usr', 'lib') },
-        stdio: 'ignore',
-        timeout: 20000,
+      const gitEnv = { ...process.env, LD_LIBRARY_PATH: path.join(GIT_ROOT, 'usr', 'lib'), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+      const init = spawnSync(gitExe, ['init', '--initial-branch=dshm-probe', '--template=', probeRepo], { env: gitEnv, stdio: 'ignore', timeout: 5000 });
+      if (init.status !== 0 || init.signal) throw new Error(`git init status=${init.status} signal=${init.signal}`);
+      const commit = spawnSync(gitExe, ['-C', probeRepo, '-c', 'user.name=DSHM Probe', '-c', 'user.email=dshm-probe@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'probe'], {
+        env: gitEnv, stdio: 'ignore', timeout: 5000,
       });
+      if (commit.status !== 0 || commit.signal) throw new Error(`git probe commit status=${commit.status} signal=${commit.signal}`);
     }
   } catch (e) {
     diag(`git 探测仓库创建失败（不阻塞）：${String(e).slice(0, 140)}`);
@@ -7718,7 +7513,7 @@ async function ensureExecutables() {
       execResults[t.label] = `缺`;
       continue;
     }
-    const r = await probeExec(t.p, t.args, t.env);
+    const r = await probeExec(t.p, t.args, t.env, t.strict === true, t.expectedOutput);
     summary.push(`${t.label}=${r}`);
     execResults[t.label] = r;
   }
@@ -8197,11 +7992,13 @@ async function inProcessToolchainFallback(tarball, needPy, needGit, why, resRoot
  * 解到 `$DSHM_SANDBOX_HOME/py-site`，让不能 exec / 不想等 pip 的设备开箱可用。
  *
  * 规则：
- *  - 只在 py-site **不存在或为空** 时解，避免覆盖用户 pip 装的版本；
+ *  - 首装解全部，升级只补缺失的文档包，已有用户包优先；
  *  - 解包失败只记日志，不影响 Python 本体（用户仍可 pip 安装）；
  *  - 预设内的 .so 在构建时已自签名（端侧 dlopen 要求）。
  */
+let pythonSitePending;
 function ensurePythonSitePreset() {
+  if (pythonSitePending) return pythonSitePending;
   const home = process.env.DSHM_SANDBOX_HOME || process.env.HOME || '';
   if (!home) {
     return;
@@ -8212,43 +8009,10 @@ function ensurePythonSitePreset() {
   if (!fs.existsSync(preset)) {
     return;
   }
-  let existing = [];
-  try {
-    existing = fs.existsSync(site) ? fs.readdirSync(site).filter((n) => n !== '.dshm-preset.json') : [];
-  } catch (e) {
-    existing = [];
-  }
-  if (existing.length > 0) {
-    return;
-  }
-  const stage = site + '.preset-' + Date.now();
-  try {
-    fs.mkdirSync(stage, { recursive: true });
-  } catch (e) {
-    diag(`python 预设：创建暂存目录失败：${String(e)}`);
-    return;
-  }
-  tarGz.extractTarGzFile(preset, stage, {
-    stripPrefixes: ['site'],
-    yieldEvery: 16,
-    maxOutputLength: 512 * 1024 * 1024,
-  }).then(() => {
-    try {
-      if (fs.existsSync(site)) {
-        fs.rmdirSync(site);
-      }
-      fs.renameSync(stage, site);
-      fs.writeFileSync(marker, JSON.stringify({ preset: 'dshm-pysite', at: new Date().toISOString() }));
-      diag('python 预设：已解包到 py-site');
-    } catch (e) {
-      diag(`python 预设：归位失败：${String(e)}`);
-    }
-  }).catch((e) => {
-    diag(`python 预设：解包失败：${String(e).slice(0, 200)}`);
-    try {
-      fs.rmSync(stage, { recursive: true, force: true });
-    } catch (_e) { /* 清理失败忽略 */ }
-  });
+  pythonSitePending = require('./python-site-preset.cjs')(site, marker, preset, NATIVE_LIBS, tarGz)
+    .catch((e) => diag(`python 预设：${String(e).slice(0, 200)}`))
+    .finally(() => { pythonSitePending = undefined; });
+  return pythonSitePending;
 }
 
 function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = true, extrasOk = childOk) {
@@ -8366,7 +8130,7 @@ function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = 
    * 挡住 **python** 的 chmod / 探测兜底：这两件事本来就互不相干，旧条件让手持档连 python
    * 的兜底都不跑（分诊 S-15 的第二半）。
    */
-  if (pyOk) {
+  if (pyOk || gitState === 'OK') {
     startupWork.request('exec', ensureExecutables);
   }
   // stdlib 刚就位：补跑 python 桥自检（只依赖 python，git 解包失败不影响桥）
@@ -8441,7 +8205,7 @@ function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = 
     log,
     diag,
   });
-  NODE_CLI_STATUS = bundledNodeCli;
+  bundledNodeCliStatus = bundledNodeCli;
   if (bundledNodeCli.ready) {
     process.env.DSH_NODE = bundledNodeCli.file;
     process.env.DSH_DESKTOP_NODE_EXECUTABLE = bundledNodeCli.file;
@@ -8861,11 +8625,27 @@ function ensureProfile() {
    *
    * 读失败（首次安装没有该文件）不报错——那时本来也没有东西要保。
    */
+  const yaml = require(path.join(CORE_DIR, 'node_modules', 'yaml'));
+  const validatePatch = (text, source = '合成配置') => {
+    const document = yaml.parseDocument(text, { uniqueKeys: true });
+    if (document.errors.length === 0) return true;
+    const error = document.errors[0];
+    let evidence = '取证备份未写入';
+    try {
+      const backup = path.join(dest, `cordis.patch.invalid-${crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)}.yml`);
+      if (!fs.existsSync(backup)) fs.writeFileSync(backup, text, { flag: 'wx', mode: 0o600 });
+      evidence = path.basename(backup);
+    } catch {}
+    const position = error.linePos?.[0];
+    diag(`profile overlay：${source}无效（${error.code || 'YAML'} ${position?.line ?? '?'}:${position?.col ?? '?'}），未并入运行配置；${evidence}`);
+    return false;
+  };
   let prevPatchText = '';
   try {
     const p = path.join(dest, 'cordis.patch.yml');
     if (fs.existsSync(p)) {
-      prevPatchText = fs.readFileSync(p, 'utf8');
+      const original = fs.readFileSync(p, 'utf8');
+      if (validatePatch(original, '上次运行配置')) prevPatchText = deferredBundles.stripDeferredText(original);
     }
   } catch (e) {
     prevPatchText = '';
@@ -8876,7 +8656,7 @@ function ensureProfile() {
     }
     fs.copyFileSync(path.join(src, name), path.join(dest, name));
   }
-  userRows.composeUserRows(dest, { log, diag, profile: PROFILE, prevPatchText });
+  userRows.composeUserRows(dest, { log, diag, profile: PROFILE, prevPatchText, validatePatch });
   // 【依赖预检（D27 根因第二落点）】profile package.json 的 dependencies 是
   // dsh loader 的 include 源（dsh-app-boot 的 resolveModuleFallbackEntries），
   // 且 package.json 刻意不被种子覆盖 ⇒ 脏行（旧版 mergeDependencies 写入的
@@ -9146,18 +8926,34 @@ async function start() {
    * bundlePatchPaths / loadOverlayPatches），不自己猜 YAML；解析失败/非 pure-insert
    * 的 bundle 一律保持原样（宁可少延迟，不能改语义）。失败不阻断启动。
    */
-  try {
-    deferredBundles.deferUserBundles(profileInfo.dir, {
-      appBoot: appBootMod,
-      // resolveBundleDir 的 installAnchor = dsh 应用包里的 package.json 路径
-      installAnchor: path.join(CORE_DIR, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
-      seedBundles: profileInfo.seedBundles,
-      log,
-      diag,
-    });
-  } catch (e) {
-    diag('用户插件延迟挂载：生成清单失败（不影响启动，保持同步加载）：'
-      + String((e && e.message) || e));
+  /*
+   * 【2026-11-27 中间结论（已被下一段推翻，保留作时间线）】当日对照实验证明
+   * "延迟挂载与 PTC 故障无关"，因此曾把延迟恢复默认开启；真正根因是
+   * 0.2.3-alpha.2 的 `@deepseek-ai/dsh-ptc-runtime` 删除了 `DUNDER_MEMBER` /
+   * `PORTABLE_RESERVED_WORDS`，导致 `dshm-ptc-runtime-inproc` 入口 import 抛
+   * SyntaxError、`ctx.ptcRuntime` 不存在（修的是那个 import，不是延迟）。
+   */
+  /* 【2026-11-30 邀测 #93/#94/#97 · 最终口径】默认**不延迟**用户 bundle。
+   * 真机证据（BUG-REPORT.md）：延迟清单里的插件重启后 enabled:false/fiberPhase:null，
+   * 必须逐个手动开；关闭 autoDefer 后冷启动 21.0s→9.6s 且加载结果不变。
+   * 因此延迟既慢又不可靠；仅在显式 DSHM_DEFER_BUNDLES=1 时启用做对照。 */
+  const deferUserBundlesEnabled = process.env.DSHM_DEFER_BUNDLES === '1';
+  if (deferUserBundlesEnabled) {
+    try {
+      deferredBundles.deferUserBundles(profileInfo.dir, {
+        appBoot: appBootMod,
+        // resolveBundleDir 的 installAnchor = dsh 应用包里的 package.json 路径
+        installAnchor: path.join(CORE_DIR, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'),
+        seedBundles: profileInfo.seedBundles,
+        log,
+        diag,
+      });
+    } catch (e) {
+      diag('用户插件延迟挂载：生成清单失败（不影响启动，保持同步加载）：'
+        + String((e && e.message) || e));
+    }
+  } else {
+    diag('用户插件延迟挂载：已关闭（默认同步挂载；DSHM_DEFER_BUNDLES=1 可开对照）');
   }
 
   /*
@@ -9200,8 +8996,6 @@ async function start() {
   stage('BOOT_41_LOCKS_READY');
   // 在认证 URL 落盘前准备事实缓存。端侧可以保留 koffi 预热，将仅用于
   // 诊断的图片和 PTY 探测交给工作区加载之后的空闲队列。
-  runtimeFacts();
-  stage('BOOT_42_NATIVE_READY');
   globalThis.__dshmUpdateTransaction = require('./dshm-update-transaction.cjs').withUpdateTransaction;
   globalThis.__dshmProfileWriter = require('./dshm-profile-writer.cjs').withProfileWriter;
   globalThis.__dshmProfileWriterToken = require('./dshm-profile-writer.cjs').currentToken;
@@ -9209,6 +9003,32 @@ async function start() {
   process.env.DSH_PET_IN_PROCESS = '1';
   process.env.DSH_PET_OPEN_TARGET = process.env.DSH_PET_OPEN_TARGET || 'web';
   const environment = appBootMod.loadLayeredEnv('dsh');
+  const meta = JSON.parse(fs.readFileSync(path.join(CORE_DIR, 'dshm-core.json'), 'utf8'));
+  /*
+   * 【2026-12-03】目录名与 dshm-core.json 的 coreVersion 必须一致，否则按
+   * "目录名 ≠ 实际版本"fatal（防 bin/dsh glob/cores/.current 指错核心）。
+   * 但**两种合法目录名都要放行**：端侧安装布局 `<filesDir>/dsh/cores/<coreVersion>`
+   * （basename == coreVersion），以及 pack-core 的本地暂存名
+   * `dist/core/work/dsh-core-<coreVersion>`（tools/pack-core.mjs 的 STAGE_NAME，
+   * check-custom-api-* / check-cot-translation-live 等本地引导门禁直接指向它）。
+   * 只剥这一个已知前缀，目录名指向**别的版本**仍然 fatal。
+   */
+  const dirCoreVersion = path.basename(CORE_DIR).replace(/^dsh-core-/, '');
+  if (meta.coreVersion !== dirCoreVersion) fail('核心目录与树内 coreVersion 不一致');
+  let archiveStamp = '';
+  try {
+    const stamp = fs.readFileSync(path.join(CORE_DIR, '.dshm-bundled-stamp'), 'utf8').trim();
+    if (/^sha256:[a-f0-9]{64}$/.test(stamp)) archiveStamp = stamp;
+  } catch { /* separately installed core */ }
+  const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  bootIdentity = { coreDir: CORE_DIR, coreVersion: meta.coreVersion, builtAt: meta.builtAt, archiveStamp,
+    hostEntry: __filename, hostEntrySha256: digest(__filename), profileBootEntry: entry,
+    profileBootSha256: digest(entry), profile: PROFILE, profileDir: profileInfo.dir,
+    manifestSha256: digest(path.join(profileInfo.dir, 'package.json')),
+    patchSha256: digest(path.join(profileInfo.dir, 'cordis.patch.yml')) };
+  diag(`bootIdentity=${JSON.stringify(bootIdentity)}`);
+  runtimeFacts();
+  stage('BOOT_42_NATIVE_READY');
   const refreshSettingsRevisionsOnly = process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice' && process.env.DSHM_WORKBENCH_STARTUP === '1'
     && process.env.DSHM_DEVICE_FORM === 'desktop';
@@ -9227,8 +9047,75 @@ async function start() {
     }
   });
   stage('BOOT_50_DSH_INIT', 'runProfile 已返回');
-
+  /*
+   * 【2026-12-01 P1-7b TDZ 修复】`ctx` 必须在这里就取出：下方 PTC 诊断与兜底
+   * （探测/兜底挂载 ptcRuntime）原先在 `const ctx` 声明之前就引用了它，触发
+   * "Cannot access 'ctx' before initialization"（真机日志 26 次），使
+   * ptcRuntime 永远注册不上、run_code 不可用。把声明前移到所有使用点之前。
+   */
   const ctx = result && result.ctx;
+  /* 供 fail() 在致命错误时 dump Loader 明细（D3；ctx 是局部变量，fail 拿不到）。 */
+  try { globalThis.__dshmHostCtx = ctx; } catch { /* ignore */ }
+  /*
+   * 【PTC 诊断（2026-11-27）】三行即可定位「waiting for ptcRuntime」：
+   *   ① profile 的 patch 是否含 `dshm-ptc-runtime-inproc` 的 insert 行；
+   *   ② 含不含官方 `- id: ptc-runtime` 的禁用覆盖；
+   *   ③ 根 ctx 上 `ptcRuntime` 是否真的注册成功。
+   * ① 缺 ⇒ profile 合成问题；①在③缺 ⇒ 插件加载/注册失败（看 BOOT_ERR 与 node 输出）；
+   * ①③都在 ⇒ 问题在 agent preset 层（子条目作用域），与本文件无关。
+   */
+  try {
+    const patchFile = path.join(profileInfo.dir, 'cordis.patch.yml');
+    const patchText = fs.readFileSync(patchFile, 'utf8');
+    diag('[PTC] profile patch：含 ptc-runtime-inproc='
+      + String(patchText.includes('dshm-ptc-runtime-inproc'))
+      + '；含 ptc-runtime 禁用行=' + String(/-\s*id:\s*ptc-runtime\b/.test(patchText)));
+  } catch (e) {
+    diag('[PTC] 读 profile patch 失败：' + String((e && e.message) || e));
+  }
+  try {
+    const runtimeService = typeof ctx.get === 'function' ? ctx.get('ptcRuntime') : undefined;
+    diag('[PTC] ctx.ptcRuntime=' + (runtimeService ? 'registered' : 'MISSING'));
+  } catch (e) {
+    diag('[PTC] 探测 ctx.ptcRuntime 失败：' + String((e && e.message) || e));
+  }
+  /*
+   * 【PTC 兜底挂载（2026-11-27）】
+   * 0.2.2-rc.5（cordis 4.1）能用、0.2.3-alpha.2（cordis 4.2）坏，而 profile 的
+   * insert 行、插件 inject、preset 配置两版**逐字一致** ⇒ 只能是 profile boot 阶段
+   * 这行没被应用（或应用后被 recompose 丢掉）。这里在 runProfile 之后主动探测：
+   * 服务缺失就自己挂一份，保证 `tool-executor-ptc` / `workflow-ptc` 不再 waiting。
+   * 已存在则完全不动（避免重复注册）。
+   */
+  try {
+    const missing = typeof ctx.get === 'function' && !ctx.get('ptcRuntime');
+    const loader = ctx.loader;
+    if (missing && loader && typeof loader.create === 'function') {
+      await loader.create({
+        id: 'ptc-runtime-inproc',
+        name: '@deepseek-ai/dshm-ptc-runtime-inproc',
+        config: {},
+        disabled: false,
+      });
+      diag('[PTC] profile 未提供 ptcRuntime，已兜底挂载 dshm-ptc-runtime-inproc');
+    }
+  } catch (e) {
+    diag('[PTC] 兜底挂载失败：' + String((e && e.message) || e));
+  }
+  /*
+   * 【2026-11-27 架构回退：不再写回 dsh.profile.bundles】
+   *
+   * 原先这里调 `restoreDeferredBundles()`，借写盘触发 dsh-hmr 的 reconcile 作为
+   * 「延迟加载扳机」。代价：`recomposeProfile()` 会按新 patch 列表重算活条目、
+   * drop 掉不在列表里的条目 —— `ptc-runtime-inproc` 注册的 `ctx.ptcRuntime`
+   * 因此被卸载，tool-executor-ptc / workflow-ptc / tool-workflow 全部
+   * `waiting for ptcRuntime`。
+   *
+   * 现在延迟改在 patch 层完成（`dshm-deferred-bundles.js` 给行标 disabled），
+   * `dsh.profile.bundles` 自始至终不动 ⇒ 插件页账本正确、HMR 不触发、
+   * PTC 服务不被卸载。壳就绪后由 `dshm-boot-extras` 按清单 create 并显式启用。
+   */
+
   if (!ctx || !ctx.webServer) {
     fail('runProfile 返回了但没有 webServer');
   }
@@ -9236,6 +9123,24 @@ async function start() {
   // python 桥 HTTP 端点（/dshm-python/*）：垫片与诊断工具的进程内执行通道。
   // 注册失败只 diag（桥是增量能力，不许影响已验证的 web 服务链路）。
   registerPythonHttpBridge(ctx);
+  // 设备操控授权认证（/dshm-device-control/auth）：按需连接本机 hdcd，失败只 diag。
+  try {
+    deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  /* 悬浮球（闪控球）状态服务（2026-12-07）：/dshm-floating/api/*。 */
+  try {
+    floatingBall.registerFloatingBall(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('悬浮球：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    const remotePcBridge = remotePc.registerRemote(ctx, { home: HOME_DIR });
+    process.once('exit', () => remotePcBridge.close());
+  } catch (e) {
+    diag('远程连接：注册异常 ' + String(e && e.message ? e.message : e));
+  }
   const browserBridge = browserAutomationEnabled() ? registerBrowserBridge(ctx) : null;
   // 外开桥端点（/dshm-open-link）：browser 工具在"浏览器还没起来"时经它请求 ArkTS 壳层
   // 用 openLink 拉起浏览器（文件队列 → entry/.../system/OpenLinkBridge.ets）。
@@ -9268,6 +9173,7 @@ async function start() {
     }
   };
   deferRegister('card-state', () => registerCardState(ctx));
+  deferRegister('plugin-state', () => registerPluginStateEndpoint(ctx));
   deferRegister('registry-view', () => registerRegistryViewEndpoint(ctx));
   deferRegister('packages-list', () => registerPackageListViewEndpoint(ctx));
   deferRegister('shot-proxy', () => registerShotProxyEndpoint(ctx));
@@ -9293,6 +9199,10 @@ async function start() {
     authUrl: readHostReadyUrl(),
   }));
   log('Host 已就绪，端口 ' + ctx.webServer.port);
+  /* 【第17轮 D3】READY 之后补一份普通启动摘要（阶段耗时 / loader 失败条目 / UML 降级）。
+     放在 markReady 之后、延后队列里：不占首屏临界路径，也绝不影响 READY 语义。 */
+  const readyElapsedMs = Date.now() - BOOT_T0;
+  startupWork.request('boot-summary', () => writeBootSummaryAfterReady(readyElapsedMs), () => true);
   scheduleNativeRuntimeFacts(startupWork);
   startupWork.markReady();
   /*
@@ -9374,12 +9284,7 @@ async function start() {
      * 这里不 await：停止链不能被它拖住（1.5s 后本来就要 process.exit）。
      */
     try {
-      if (pyWorkerBridge !== null) {
-        const cancelled = pyWorkerBridge.shutdown(`host-stop：${reason}`);
-        if (cancelled > 0) {
-          diag(`python worker：停止时取消了 ${cancelled} 个在飞/排队任务（terminate）`);
-        }
-      }
+      pythonProcess.shutdown();
     } catch (e) {
       diag(`python worker：停止时 terminate 失败（不影响关闭链）：${String(e).slice(0, 160)}`);
     }
@@ -9758,5 +9663,5 @@ requestStop(`host-stop-request 文件${dshmStopWhy.length > 0 ? '：' + dshmStop
 
 start().catch((e) => {
   startupWork.stop();
-  fail('启动失败：' + (e && e.stack ? e.stack : String(e)));
+  recordBootFailure('启动失败：' + (e && e.stack ? e.stack : String(e)));
 });

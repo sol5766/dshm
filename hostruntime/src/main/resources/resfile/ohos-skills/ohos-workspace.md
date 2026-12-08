@@ -8,7 +8,7 @@ whenToUse: 模型需要读写工作区/用户目录，或用户提到"工作区�
 
 ## 链路
 1. 每次启动 DSHM 用系统目录选择器的 DOWNLOAD 模式**无 UI 认领**本应用自己的用户可见目录
-   `Download/<包名>/`（例：`~/Download/com.dshm.dshclient`），
+   `Download/<包名>/`（PC 示例：`/storage/Users/currentUser/Download/com.dshm.dshclient`），
    并把它的**绝对路径**经 `DSHM_PUBLIC_DOWNLOAD` 交给 Host。
 2. Host 会校验：`lstat` 判为目录 **且** 能创建/写入/删除一个探测文件；
    两条都过 ⇒ 它就是默认工作区，新会话的 cwd 就是它。
@@ -33,7 +33,7 @@ whenToUse: 模型需要读写工作区/用户目录，或用户提到"工作区�
   **本体**，以及 `.Trash`、`.Recent`、`appdata`。这是**系统目录策略**而不是权限位问题
   ⇒ 改 PATH、换解释器、`chmod`、反复重试**都不会生效**，不要试。
 - **可写**：本应用按包名归属的 `Download/<包名>/`（公共目录里唯一可写的位置），
-  以及 `harness`、`data`、`WorkBuddy`、`Images`、`Music`、`Videos`、`.cache`、`.config`、
+  以及 `data`、`WorkBuddy`、`Images`、`Music`、`Videos`、`.cache`、`.config`、
   `.dsh`、`Huawei Share` 等。
 - **只读 / 越界**：`/data/storage/el1/bundle`（只读）、`/system/bin`、`/tmp`。
 - 工具层已修（2026-10-06 起，核心树 `+dshm.8`）：对**被拒**的目录，`glob` / `grep`
@@ -68,4 +68,4 @@ whenToUse: 模型需要读写工作区/用户目录，或用户提到"工作区�
 - 在沙箱工作区里做完的成品，**必须**再走上面第 3 步 `publish`，否则用户永远看不到它。
 
 ## 只读探查
-- `ls /storage/media /storage/cloud` 等只读探查受权限限制可能报错——此时直接提示"无权限"，不要反复强试。
+- 在 PC 宿主上用 `pwd` 确认会话工作区。在授权范围内按 `/storage/Users/currentUser/` 下的实际子目录访问个人文件，不假设存在单独的媒体或云盘挂载点。

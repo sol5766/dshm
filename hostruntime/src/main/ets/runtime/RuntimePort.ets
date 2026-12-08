@@ -114,22 +114,26 @@ export const BROWSER_BRIDGE_DEFAULT_PORT: number = 19390;
  * 核心树是可切换/回滚的，而入口脚本随应用发版，两者生命周期不同，混在一起会导致
  * "回滚核心版本把入口脚本也换掉了"。
  */
-export function buildHostArgv(entryScript: string, jitless: boolean = true): string[] {
+export function buildHostArgv(entryScript: string, jitless: boolean = false): string[] {
   const argv: string[] = [];
   if (jitless) {
-    // **必须**：这是"不申请 ALLOW_WRITABLE_CODE_MEMORY"能成立的前提。
-    // 少了它，V8 会在初始化时申请可写可执行内存而被系统拦（D6 §4.4）。
-    // 它必须排在脚本路径**之前**：Node 把第一个非选项参数当脚本。
-    //
-    // 【它是真实选项，不是碰运气透传】D6 E19：Node 自己在
-    // `src/node_options.cc` 注册了 `--jitless`（一等 CLI 选项）；V8 侧
-    // `flag-definitions.h` 用 `DEFINE_NEG_IMPLICATION(jitless, …)` 关掉
-    // turbofan / sparkplug / always_sparkplug / maglev —— 整条 JIT 链。
-    //
-    // 【代价要写清，别当成免费】同处还隐含 `--no-expose-wasm`：**WebAssembly 会是
-    // `undefined`**。因此任何依赖 WASM 的 npm 依赖（纯 JS 包里并不罕见）在端侧会直接
-    // 不可用，而且报错形式往往是"某个东西是 undefined"而不是"缺了 WASM"。
-    // 这是 jitless 路线已知且接受的代价（换的是不申请特殊权限、可正常上架）。
+    /*
+     * 【回退路径，不再是产品铁律】2026-11-30 起 `kernel.ALLOW_WRITABLE_CODE_MEMORY`
+     * 已获 AGC 批准（PC / 平板），因此默认走原生 JIT；只有「形态不是 PC/平板」或
+     * 「ACL 未授予」（手机、debug/beta、读不到设备事实）时才由调用方传 true 回退。
+     *
+     * 传 true 时本行是**必须**：V8 会申请可写可执行内存，无 ACL 时被系统拦（D6 §4.4）。
+     * 它必须排在脚本路径**之前**：Node 把第一个非选项参数当脚本。
+     *
+     * 【它是真实选项，不是碰运气透传】D6 E19：Node 自己在
+     * `src/node_options.cc` 注册了 `--jitless`（一等 CLI 选项）；V8 侧
+     * `flag-definitions.h` 用 `DEFINE_NEG_IMPLICATION(jitless, …)` 关掉
+     * turbofan / sparkplug / always_sparkplug / maglev —— 整条 JIT 链。
+     *
+     * 【代价要写清，别当成免费】同处还隐含 `--no-expose-wasm`：**WebAssembly 会是
+     * `undefined`**。因此依赖 WASM 的 npm 依赖在该模式下不可用，运行期垫片
+     * （jitless-env.cjs / fetch-shim.js）正是为这条回退路径准备的。
+     */
     argv.push('--jitless');
   }
   argv.push(
@@ -190,7 +194,7 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   port: number, profile: string, publicDownload: string = '', deviceForm: string = 'unknown',
   deviceModel: string = '', nativeTerminalOnly: boolean = false, deviceFamily: string = '',
   nativeLibsDir: string = '', hostResourceDir: string = '',
-  pcResfileDir: string = '', compileCacheDir: string = ''): string[] {
+  pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = ''): string[] {
   const env: string[] = [
     `DSHM_CORE_DIR=${coreDir}`,
     `DSHM_HOME=${homeDir}`,
@@ -219,10 +223,17 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   if (nativeTerminalOnly) {
     env.push('DSHM_VM_BASH=off');
     env.push('DSHM_BASH_EXECUTABLE=/usr/bin/zsh');
+    env.push('SHELL=/usr/bin/zsh');
   }
   // 【为什么只在非空时追加】见上方说明：空值绝不写进去（Host 靠"这一项不存在"来判定回退）。
   if (publicDownload.length > 0) {
     env.push(`DSHM_PUBLIC_DOWNLOAD=${publicDownload}`);
+  }
+  // UML hostfs 当前授权根状态文件（Platform 的 FolderGrants 写、spawn 前定死）。
+  // 它只在"用户已选目录且系统授权查证通过"时才指向有效根；空串 = Host 回退到
+  // DSHM_PUBLIC_DOWNLOAD / QEMU。绝不从任意 cwd 或会话登记路径推导授权。
+  if (umlRootFile.length > 0) {
+    env.push(`DSHM_UML_ROOT_FILE=${umlRootFile}`);
   }
   if (nativeLibsDir.length > 0) {
     env.push(`DSHM_NATIVE_LIBS=${nativeLibsDir}`);

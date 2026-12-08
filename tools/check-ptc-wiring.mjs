@@ -25,6 +25,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -61,6 +62,52 @@ if (!existsSync(YAML_PATH) || !existsSync(CORE_DIR)) {
   process.exit(3);
 }
 const YAML = require(YAML_PATH);
+const web = join(CORE_DIR, 'node_modules/@deepseek-ai/dsh-web-app');
+const presetPath = './presets/ptc.patch.yml';
+try {
+  const manifest = JSON.parse(readFileSync(join(web, 'package.json'), 'utf8'));
+  const preset = YAML.parse(readFileSync(join(web, presetPath), 'utf8'), { logLevel: 'silent' })
+    .flatMap(row => row.insert ?? []).find(row => row.id === 'preset-ptc');
+  const registry = preset?.config?.plugins?.find(row => row.id === 'tool-registry-ptc');
+  if (manifest.dsh.bundle.patch.includes(presetPath) && preset.config.id === 'ptc' && !preset.disabled
+    && registry?.name === '@deepseek-ai/dsh-tool-registry-ptc' && !registry.disabled) {
+    ok('Web bundle 加载 ptc preset，其中启用了 run_code registry');
+  } else bad('Web bundle 缺少可选择的 ptc preset 或其 run_code registry');
+} catch (e) { bad(`PTC preset 校验失败：${e.message}`); }
+
+try {
+  const packages = join(CORE_DIR, 'node_modules/@deepseek-ai');
+  const load = name => import(new URL(`../dist/core/work/dsh-core-${recipe.coreVersion}/node_modules/@deepseek-ai/${name}/lib/index.js`, import.meta.url));
+  const standard = YAML.parse(readFileSync(join(web, 'presets/standard.patch.yml'), 'utf8'), { logLevel: 'silent' })[0].insert[0];
+  assert.equal(standard.config.id, 'standard');
+  assert(standard.config.plugins.some(row => row.id === 'tool-fs'));
+  assert(!standard.config.plugins.some(row => row.name === '@deepseek-ai/dsh-tool-registry-ptc' && !row.disabled));
+  const base = YAML.parse(readFileSync(join(packages, 'dsh-base/cordis.patch.yml'), 'utf8'), { logLevel: 'silent' });
+  const nativeRow = base.flatMap(row => row.insert ?? []).find(row => row.id === 'tool-registry-native');
+  assert.equal(nativeRow.name, '@deepseek-ai/dsh-tool-registry-native');
+  const { NativeToolRegistry } = await load('dsh-tool-registry-native');
+  const { PtcToolRegistry } = await load('dsh-tool-registry-ptc');
+  const { Context } = await load('cordis');
+  const ctx = new Context();
+  await ctx.plugin((await load('dshm-ptc-runtime-inproc')).default);
+  const direct = new NativeToolRegistry();
+  const { defineTool } = await load('dsh-tools');
+  const read = defineTool({ name: 'read', description: 'Read fixture', parameters: {},
+    output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] }, execute: () => 'fixture' });
+  direct.register(read);
+  assert.equal(direct.get('read'), read);
+  assert.equal(direct.get('run_code'), undefined);
+  const ptc = new PtcToolRegistry(ctx, { name: 'run_code' });
+  assert.deepEqual(ptc.getAll().map(tool => tool.name), ['run_code']);
+  const entry = ptc.get('run_code');
+  assert(!Object.hasOwn(entry.parameters.properties, 'sandbox_permissions'));
+  const value = await entry.execute({ code: 'inspect(6 * 7)', description: 'Check arithmetic' }, { signal: new AbortController().signal });
+  assert.match(value.logs.join(''), /42/);
+  ptc.register(read);
+  assert.equal(ptc.get('read'), undefined);
+  assert.deepEqual(ptc.bindings(), [read]);
+  ok('standard native registry exposes direct tools; ptc exposes run_code and executes with the shipped runtime');
+} catch (error) { bad(`Registry behavior: ${error.stack}`); }
 
 /* ── ① profile：官方行停用 + insert 我们的实现 ── */
 const profileText = readFileSync(PROFILE, 'utf8');

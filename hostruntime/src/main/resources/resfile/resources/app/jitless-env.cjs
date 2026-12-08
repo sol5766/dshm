@@ -2,6 +2,12 @@
 /*
  * jitless 运行期的端侧补齐层（**单份实现**，主线程与 worker 线程共用）。
  *
+ * 【2026-11-30 口径变更】JIT 权限 `kernel.ALLOW_WRITABLE_CODE_MEMORY` 已获 AGC 批准
+ * （PC / 平板）。`NodeRuntime.jitAllowed()` 在 ACL 授予时不再带 `--jitless`，此时
+ * WASM 可用、原生 fetch/undici 生效；本文件各安装点都自带
+ * `typeof WebAssembly !== 'undefined'` 早退 ⇒ 在 JIT 形态下**自动 no-op**。
+ * 保留本文件是给手机端与无 ACL 的 debug/beta 做**回退路径**，不是死代码，勿删。
+ *
  * ---------------------------------------------------------------------------
  * 为什么要抽成一份
  * ---------------------------------------------------------------------------
@@ -88,6 +94,9 @@ function sealHttpLazyUndici(log = NOOP) {
  * 原生库在 `<bundle>/libs/arm64/`（真机崩溃日志里的 libelectron.so 路径可证）。
  */
 function resolveNativeLibsDir(appDir) {
+  if (process.platform === 'openharmony' && process.env.DSHM_DEVICE_FORM === 'desktop') {
+    return '/data/storage/el1/bundle/libs/arm64';
+  }
   if (process.env.DSHM_NATIVE_LIBS && process.env.DSHM_NATIVE_LIBS.length > 0) {
     return process.env.DSHM_NATIVE_LIBS;
   }
@@ -130,7 +139,8 @@ function flatNativeName(basename) {
  */
 function installNativeRedirect(options = {}) {
   const log = options.log === undefined ? NOOP : options.log;
-  const libsDir = options.libsDir === undefined ? resolveNativeLibsDir(options.appDir) : options.libsDir;
+  const signedPc = process.platform === 'openharmony' && process.env.DSHM_DEVICE_FORM === 'desktop';
+  const libsDir = signedPc || options.libsDir === undefined ? resolveNativeLibsDir(options.appDir) : options.libsDir;
   try {
     if (String(libsDir).length === 0 || !fs.existsSync(libsDir)) {
       log(`原生库重定向未启用（NATIVE_LIBS=${libsDir}）`);
@@ -147,6 +157,26 @@ function installNativeRedirect(options = {}) {
     if (process.env.DSHM_NATIVE_LIBS !== libsDir) {
       process.env.DSHM_NATIVE_LIBS = libsDir;
     }
+    // Some profile loaders call process.dlopen directly rather than require().
+    // Only substitute the shipped Koffi ABI for the identical package/version/target.
+    if (signedPc && !Module.__dshmProfileDlopen) {
+      const originalDlopen = process.dlopen;
+      process.dlopen = function (mod, filename, ...rest) {
+        const profileRoot = process.env.DSHM_HOME && path.join(process.env.DSHM_HOME, 'profiles', process.env.DSHM_PROFILE || 'ondevice', 'node_modules');
+        if (profileRoot && typeof filename === 'string' && path.isAbsolute(filename)) {
+          try {
+            const real = fs.realpathSync(filename);
+            const suffix = '/node_modules/koffi/build/koffi/openharmony_arm64/koffi.node';
+            if (real.startsWith(fs.realpathSync(profileRoot) + '/') && real.endsWith(suffix)) {
+              const manifest = JSON.parse(fs.readFileSync(path.join(real.slice(0, -'/build/koffi/openharmony_arm64/koffi.node'.length), 'package.json'), 'utf8'));
+              if (manifest.name === 'koffi' && manifest.version === '3.2.1') filename = path.join(libsDir, 'libkoffi.so');
+            }
+          } catch { /* Unknown package or incompatible version: retain system denial. */ }
+        }
+        return originalDlopen.call(process, mod, filename, ...rest);
+      };
+      Module.__dshmProfileDlopen = true;
+    }
     const realExists = fs.existsSync.bind(fs);
     const redirect = (p) => {
       try {
@@ -161,9 +191,15 @@ function installNativeRedirect(options = {}) {
       return redirect(p) !== null ? true : realExists(p);
     };
     const loader = Module._extensions['.node'];
+    const loadBinding = (mod, filename) => {
+      if (signedPc && path.dirname(fs.realpathSync(filename)) !== libsDir) {
+        throw new Error(`Native binding outside signed bundle: ${filename}`);
+      }
+      return loader(mod, filename);
+    };
     Module._extensions['.node'] = function (mod, filename) {
       const flat = redirect(filename);
-      return loader.call(this, mod, flat !== null ? flat : filename);
+      return loadBinding(mod, flat !== null ? flat : filename);
     };
     const realResolve = Module._resolveFilename;
     Module._resolveFilename = function (request, parent, isMain, opts) {
@@ -179,7 +215,7 @@ function installNativeRedirect(options = {}) {
     };
     if (!Module._extensions['.so']) {
       Module._extensions['.so'] = function (mod, filename) {
-        return loader.call(this, mod, filename);
+        return loadBinding(mod, filename);
       };
     }
     log(`原生库重定向已启用：libs=${libsDir}（含 _resolveFilename/.so 处理器）`);

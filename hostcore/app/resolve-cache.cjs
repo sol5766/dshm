@@ -90,6 +90,18 @@ function installResolveCache(opts) {
   let dirty = false;
 
   function flush(reason) {
+    if (reason === 'ready' && stats.enabled) {
+      try {
+        // Keep the active namespace and two recent rollback caches, even on clean warm boots.
+        const previous = fs.readdirSync(homeDir, { withFileTypes: true })
+          .filter(item => item.isFile() && item.name !== path.basename(stats.cacheFile)
+            && /^resolve-cache-[\w.+=-]+_\d+\.\d+\.\d+_\d+_\d+\.json$/.test(item.name))
+          .map(item => path.join(homeDir, item.name))
+          .map(file => ({ file, mtime: fs.statSync(file).mtimeMs }))
+          .sort((a, b) => b.mtime - a.mtime);
+        for (const item of previous.slice(2)) fs.unlinkSync(item.file);
+      } catch (e) { /* Best effort, retry next boot. */ }
+    }
     if (!stats.enabled || !dirty) {
       return false;
     }

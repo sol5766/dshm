@@ -5,7 +5,6 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "tablet",
       "2in1"
     ],
     "deliveryWithInstall": true,
@@ -40,6 +39,15 @@
       }
     ],
     "requestPermissions": [
+
+      {
+        "name": "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY",
+        "reason": "$string:perm_writable_code_memory_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "always" }
+      },
+      /* 【JIT 构建期注入】内核可写代码段权限由 tools/lib/jit-permission.mjs
+         在 release/beta 构建时临时注入（源码保持 18 条，避免无 ACL 的包装不上）。
+         2026-11-30 曾源码化，现按 check-store-readiness 口径恢复为构建期注入。 */
       {
         "name": "ohos.permission.INTERNET",
         "reason": "$string:perm_internet_reason",
@@ -181,29 +189,6 @@
         }
       },
       {
-        /*
-         * 【2026-11-19 AGC 驳回项①】审核意见要求：按最小化原则，reason 必须填写
-         * 该权限实际使用的功能场景。本条 reason 已改为「用户选择本地任意文件夹作为
-         * 项目工作区后直接读写」；usedScene.when 由 always 收紧为 inuse（仅功能使用时）。
-         *
-         * 【2026-11-21 二次驳回：仍判「应用内未见必须使用此权限的功能场景」】
-         * 补上**会话级授权的完全控制**这一强需求（评审工程师口径）：
-         *   用户选定工作区后，**整段会话**内的编辑/搜索/随包 Python 与构建工具都要持续
-         *   访问该目录**及其全部子目录**（含符号链接、新建/删除/重命名），并且会话恢复或
-         *   应用重启后仍要可用。系统的 picker 只给「单次 / 单文件」授权，覆盖不了目录树、
-         *   覆盖不了多次工具调用、也覆盖不了重启恢复 ⇒ 全盘权限是唯一可行实现。
-         * reason 文案已按此改写（base / en_US 同步）；供 AGC 上传的说明与截图口径见 docs/200。
-         */
-        "name": "ohos.permission.ACCESS_USER_FULL_DISK",
-        "reason": "$string:perm_full_disk_reason",
-        "usedScene": {
-          "abilities": [
-            "EntryAbility"
-          ],
-          "when": "inuse"
-        }
-      },
-      {
         "name": "ohos.permission.MICROPHONE",
         "reason": "$string:perm_microphone_reason",
         "usedScene": {
@@ -236,6 +221,16 @@
       {
         "name": "ohos.permission.WINDOW_TOPMOST",
         "reason": "$string:pet_topmost_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.USE_FLOAT_BALL",
+        "reason": "$string:perm_float_ball_reason",
         "usedScene": {
           "abilities": [
             "EntryAbility"
@@ -407,6 +402,34 @@
       },
     ],
     "extensionAbilities": [
+      {
+        "name": "ShareReceiverAbility",
+        "srcEntry": "./ets/share/ShareReceiverAbility.ets",
+        "type": "share",
+        "description": "接收其他应用分享的文本、图片或文件",
+        "exported": true,
+        "label": "$string:EntryAbility_label",
+        "icon": "$media:layered_image",
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.sendData"
+            ],
+            "uris": [
+              {
+                "scheme": "file",
+                "utd": "general.text",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "utd": "general.image",
+                "maxFileSupported": 5
+              }
+            ]
+          }
+        ]
+      },
       {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",

@@ -1,0 +1,463 @@
+{
+  "module": {
+    "name": "tablet",
+    "type": "entry",
+    "description": "$string:module_desc",
+    "mainElement": "EntryAbility",
+    "deviceTypes": [
+      "tablet"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "srcEntry": "./ets/abilitystage/AppAbilityStage.ets",
+    /*
+     * 【应用级沉浸材质开关（API 26）—— 2026-10-11 接入】
+     *
+     * `ohos.arkui.UIMaterial.state` 是官方给的**应用级**沉浸光感（空间化材质：内容相关毛玻璃 /
+     * 按压弹性光效 / 滑动透明度渐变）总闸。仅**对本 entry 类型 module 生效**（官方原文）。
+     *
+     * 三档（`disable` / `default` / `enable`）：
+     *   · 不配 = `default`：Dialog / Toast / AlphabetIndexer / 文本选择菜单**默认开**材质；
+     *   · `enable`：在 `default` 之上**额外**给 Chip / Select / Menu / Toggle / Slider / bindSheet /
+     *     SelectionMenu 默认开，且**材质优先于组件自设的背景色 / 模糊 / 阴影 / 边框**；
+     *   · `disable`：全关 —— ⚠️ 它**会连带封死**主动调 `systemMaterial()`（并非"只是默认不开"）。
+     *
+     * 本仓取 `enable`（用户 2026-10-11 拍板"接入"）。两点须知：
+     *   ① 生效条件 = 设备 API ≥ 26；`compatibleSdkVersion` 为 `6.1.0(23)` ⇒ API 24 的平板上
+     *      这条 metadata **被平台忽略**，界面退回阴影层级那套（`HarmonyMaterial` 注释同义）；
+     *   ② 材质强弱**不是应用定的** —— 官方原文「同一材质的效果，会受到系统设置应用中**沉浸光感**配置项
+     *      的影响」⇒ 用户可在系统设置里调弱或关掉。
+     *   ③ ⚠ 只翻总闸**不够**：真机实测 2in1 的顶栏菜单（子窗渲染）**不会**因此自动变材质，
+     *      仍须在**声明点**显式挂 `systemMaterial`（见 `WebApp.ets` 的 `@Builder MenuTitle`）。
+     * 要改档位只动下面这一行 `value`。决策背景与取舍见 `docs/147`（菜单落地见 §13.5）。
+     */
+    "metadata": [
+      {
+        "name": "ohos.arkui.UIMaterial.state",
+        "value": "enable"
+      }
+    ],
+    "requestPermissions": [
+
+      {
+        "name": "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY",
+        "reason": "$string:perm_writable_code_memory_reason",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "always" }
+      },
+      {
+        "name": "ohos.permission.INTERNET",
+        "reason": "$string:perm_internet_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.KEEP_BACKGROUND_RUNNING",
+        "reason": "$string:perm_keep_background_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.PREPARE_APP_TERMINATE",
+        "reason": "$string:perm_prepare_terminate_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+
+      {
+        "name": "ohos.permission.FILE_ACCESS_PERSIST",
+        "reason": "$string:perm_file_access_persist_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      /* 【2026-12-01 三端拆分】CUSTOM_SANDBOX 在 AGC 服务端仅支持 2in1，
+         平板设备声明会触发包解析失败（7014）。UML-only 后 bash/终端在 guest 内核执行，
+         不再需要宿主沙箱；宿主 Python/ffmpeg 走各自受限路径。故平板不声明此权限。 */
+      {
+        "name": "ohos.permission.STORE_PERSISTENT_DATA",
+        "reason": "$string:perm_store_persist_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.VIBRATE",
+        "reason": "$string:perm_vibrate_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.READ_PASTEBOARD",
+        "reason": "$string:perm_read_pasteboard_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY",
+        "reason": "$string:perm_documents_directory_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY",
+        "reason": "$string:perm_download_directory_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.READ_WRITE_DESKTOP_DIRECTORY",
+        "reason": "$string:perm_desktop_directory_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+
+
+
+      /*
+       * 【2026-11-27 暂不声明 ACCESS_USER_FULL_DISK（上架最小版本）】
+       * 2026-11-26 正式上架审核驳回：「应用申请了 ACCESS_USER_FULL_DISK，但应用内未见
+       * 必须使用此权限的功能场景，不符合最小化原则」。
+       * 处理：本版本移除声明，先以最小权限面上架；12-08 华为应用市场评审完成后，
+       * 随下一版本恢复本条声明（原块见 git tag `backup/pre-1010021-acl-removal-20261127`
+       * 的 entry/src/main/module.json5）。
+       *
+       * 功能影响：PC / 2in1 的「全盘工作区」读写不可用，回退为系统 picker 单次/目录
+       * 授权 + FILE_ACCESS_PERSIST；会话、插件、终端、Python 等其余能力不受影响。
+       */
+      {
+        "name": "ohos.permission.MICROPHONE",
+        "reason": "$string:perm_microphone_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.GET_NETWORK_INFO",
+        "reason": "$string:perm_get_network_info_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.RUNNING_LOCK",
+        "reason": "$string:perm_running_lock_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.WINDOW_TOPMOST",
+        "reason": "$string:pet_topmost_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+
+      {
+        "name": "ohos.permission.USE_FLOAT_BALL",
+        "reason": "$string:perm_float_ball_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
+    ],
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "launchType": "specified",
+        "description": "$string:EntryAbility_desc",
+        /* 2026-11-03：托盘常驻图标 = ability icon；分层图标会被当单色模板 ⇒ 换单张彩色 PNG。
+         * 只改这一项：startWindowIcon / logo_dark（启动画面）、侧边栏按钮一律不动。 */
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        /*
+         * 【长时任务类型声明 —— 这是 `startBackgroundRunning` 能成功的前提】
+         *
+         * 实测（2026-09-29，2in1 / MateBook 14）：不声明本字段时
+         * `backgroundTaskManager.startBackgroundRunning` 直接失败
+         * （`platform/keepalive: startBackgroundRunning failed`），
+         * 光有 `ohos.permission.KEEP_BACKGROUND_RUNNING` **不够**。
+         *
+         * 取值取自 SDK 的 module schema（`toolchains/modulecheck/module.json`）：
+         * `enum: [dataTransfer, audioPlayback, audioRecording, location,
+         *         bluetoothInteraction, multiDeviceConnection, wifiInteraction, ...]`
+         *
+         * 为什么选 `dataTransfer`：本应用在后台做的是维持与 Host 的长连接、
+         * 收发会话数据 —— 语义上就是数据传输。用 audioPlayback 之类去骗保活
+         * 属于滥用系统能力（通知栏会显示"正在播放"），会被审核拒绝。
+         *
+         * 为什么它是必须的：没有它，PC 档三键「关闭」把窗口收进后台后，
+         * 进程随即被挂起 —— 连接断、任务停，与"关了窗口别停任务"的诉求相反。
+         */
+        /*
+         * 【2026-12-02 对齐 phone：只声明 dataTransfer】
+         *
+         * 此前这里是 `dataTransfer + audioRecording + taskKeeping`，其中 taskKeeping 的
+         * 注释原文是"**PC / 2in1 的计算型后台任务**"，依据是 MatePad **Edge**（QXS 系列，
+         * 被判为 desktop）的实测：dataTransfer 首次进度超 10 分钟未更新会被系统取消长时任务。
+         *
+         * 问题在于：普通平板（如 MatePad MINI）不是 Edge，走的是 tablet 手持档，
+         * 与 phone 同一类。phone 只声明 `dataTransfer` 且长期稳定；tablet 多带的
+         * `audioRecording` / `taskKeeping` 是**从 PC 端照搬**过来的，在普通平板上
+         * 未必被支持 —— 一旦 `startBackgroundRunning` 因不支持的 mode 失败，进程进后台
+         * 即被挂起，表现为连接中断 / 请求失败（与"登录、市场装不上"的现场吻合）。
+         *
+         * 手持档的口径与 phone 完全一致：只保留 dataTransfer，由
+         * platform/notify/MeetingKeepAlive 需要时另行降级处理。
+         */
+        "backgroundModes": [
+          "dataTransfer"
+        ],
+        "exported": true,
+        "skills": [
+          {
+            "entities": [
+              "entity.system.home"
+            ],
+            "actions": [
+              "ohos.want.action.home"
+            ]
+          },
+          {
+            "entities": [
+              "entity.system.browsable"
+            ],
+            "actions": [
+              "ohos.want.action.viewData"
+            ],
+            "uris": [
+              {
+                "scheme": "dsh",
+                "host": "open"
+              }
+            ]
+          }
+        ],
+        /*
+         * 桌面快捷方式（长按图标 → 快捷方式列表 → 点击直达）。
+         *
+         * 目标动作经 wants.parameters 的 `dshAction` 传给 EntryAbility，由页面侧白名单
+         * 分发（`Index.ets` 的 `applyLaunchAction`；文档见 `docs/172` §5.2）。
+         * ⚠ 该 profile 里 `wants.bundleName` 必须与当前包名一致（正式为 com.dshm.dshclient）；
+         * Beta 出包脚本会在构建期临时改成 Beta 身份并在 `finally` 里逐字还原。
+         */
+        "metadata": [
+          {
+            "name": "ohos.ability.shortcuts",
+            "resource": "$profile:shortcuts_config"
+          }
+        ]
+      },
+      {
+        /*
+         * 托盘常驻后台 Ability（无窗口、无界面）。
+         *
+         * 【它是什么】由 EntryAbility 用
+         *   processMode        = NEW_PROCESS_ATTACH_TO_STATUS_BAR_ITEM
+         *   startupVisibility  = STARTUP_HIDE
+         * 拉起的独立进程，唯一职责是把本进程挂到系统托盘的图标上 —— 这是
+         * HarmonyOS PC 允许应用在窗口隐藏后继续后台运行的官方做法
+         * （官方《PC应用通过系统托盘后台保活》第 2 步）。
+         *
+         * 【不写 launchType】保持默认 singleton：本 Ability 只该有一个实例，
+         * 每多一个就多一个挂在托盘上的进程。specified 会按 key 造实例，正相反。
+         *
+         * 【不写 skills】它不能出现在桌面图标/启动器里 —— 那是 EntryAbility 的角色。
+         * STARTUP_HIDE 只管「启动时不显示窗口、不进 Dock」，管不住启动器条目。
+         *
+         * 【不写 backgroundModes】它的保活方式就是「贴住托盘图标」本身，
+         * 不申请长时任务（长时任务由 EntryAbility 侧统一申请，见 KeepAlive）。
+         */
+        "name": "BackGroundAbility",
+        "srcEntry": "./ets/backgroundability/BackGroundAbility.ets",
+        "description": "$string:BackgroundAbility_desc",
+        /* 2026-11-03：托盘常驻图标 = ability icon；分层图标会被当单色模板 ⇒ 换单张彩色 PNG。
+         * 只改这一项：startWindowIcon / logo_dark（启动画面）、侧边栏按钮一律不动。 */
+        "icon": "$media:app_icon",
+        "label": "$string:BackgroundAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true
+      },
+      {
+        /* 2026-11-03（第二进程接线；背景见 docs/348 / docs/349）：注册第二进程 ability。
+         * 之前只有 ArkTS 类、清单没注册 ⇒ `startAbility` 返回 10104001（ability not exist），
+         * 且失败被静默吞掉，现场表现为"标记被消费但什么都没发生"。
+         * `launchType: multiton` —— 必须允许与主实例并存的独立实例；
+         * 用默认 singleton 的话第二次启动只会走 onNewWant，拿不到第二进程。
+         *
+         * 【2026-11-08 并入 entry】entry 改为 tablet+2in1 双形态壳后，PC 也由本模块承载；
+         * SuperagentAbility 必须随 entry 声明，否则合并后 PC 侧超管入口会丢。 */
+        "name": "SuperagentAbility",
+        "srcEntry": "./ets/superagent/SuperagentAbility.ets",
+        "launchType": "multiton",
+        "process": ":superagent",
+        "exported": false,
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "backgroundModes": ["taskKeeping"]
+      },
+      {
+        "name": "PetAbility",
+        "srcEntry": "./ets/entryability/PetAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:startIcon",
+        "startWindowBackground": "$color:start_window_background",
+        "launchType": "specified",
+        "exported": false,
+        /*
+         * 2026-11-23 Alt+Tab 修复：桌宠宿主是纯浮层，不应出现在最近任务/切换器里。
+         * 配合窗口侧 setWindowFocusable(false)，避免切换器出现一张没有画面的 PetAbility 卡片。
+         */
+        "excludeFromMissions": true,
+        "supportWindowMode": [
+          "floating"
+        ]
+      },
+    ],
+    "extensionAbilities": [
+      {
+        "name": "ShareReceiverAbility",
+        "srcEntry": "./ets/share/ShareReceiverAbility.ets",
+        "type": "share",
+        "description": "接收其他应用分享的文本、图片或文件",
+        "exported": true,
+        "label": "$string:EntryAbility_label",
+        "icon": "$media:layered_image",
+        "skills": [
+          {
+            "actions": [
+              "ohos.want.action.sendData"
+            ],
+            "uris": [
+              {
+                "scheme": "file",
+                "utd": "general.text",
+                "maxFileSupported": 1
+              },
+              {
+                "scheme": "file",
+                "utd": "general.image",
+                "maxFileSupported": 5
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "EntryBackupAbility",
+        "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",
+        "type": "backup",
+        "exported": false,
+        "metadata": [
+          {
+            "name": "ohos.extension.backup",
+            "resource": "$profile:backup_config"
+          }
+        ],
+      },
+      {
+        /*
+         * 端侧 A2A 智能体服务（docs/172 §5.4）。
+         *
+         * `type: "agent"` + metadata `ohos.extension.agent` 是官方接入三件套的两处；
+         * 第三处是 `resources/base/profile/agent_config.json`（AgentCard）。
+         * ⚠ 本项 `name`（AgentExtAbility）= 小艺开放平台"应用服务名称"，两边必须逐字一致。
+         * ⚠ 平台侧另需关联 AGC 已发布应用并导入 agent_config.json（用户操作，见 docs/172 §5.4）。
+         */
+        "name": "AgentExtAbility",
+        "description": "$string:agent_ext_desc",
+        /* 2026-11-03：与其它 ability 统一用彩色 app_icon（原为 startIcon = 旧鲸鱼图） */
+        "icon": "$media:app_icon",
+        "type": "agent",
+        "exported": true,
+        "srcEntry": "./ets/agentextability/AgentExtAbility.ets",
+        "metadata": [
+          {
+            "name": "ohos.extension.agent",
+            "resource": "$profile:agent_config"
+          }
+        ]
+      },
+      {
+        /*
+         * 桌面服务卡片（Form Kit，docs/178）：会话进度 + 余额/ token 用量。
+         * 标准桌面卡片不走实况窗那套 AGC 权益审批；锁屏/待机卡片才需要另申请。
+         * 五元组（bundle/module/ability/formName/dimension）一旦上线不要改：改了系统会删掉已添加卡片。
+         */
+        "name": "UsageFormAbility",
+        "srcEntry": "./ets/form/UsageFormAbility.ets",
+        "label": "$string:UsageFormAbility_label",
+        "description": "$string:UsageFormAbility_desc",
+        "type": "form",
+        "metadata": [
+          {
+            "name": "ohos.extension.form",
+            "resource": "$profile:form_config"
+          }
+        ]
+      }
+    ]
+  }
+}

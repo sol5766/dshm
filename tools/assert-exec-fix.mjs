@@ -4,11 +4,12 @@
 import { readFileSync } from 'node:fs';
 import { verifyStartupWork } from './check-startup-work.mjs';
 const c = readFileSync(new URL('../hostcore/app/main.js', import.meta.url), 'utf8');
+const shim = readFileSync(new URL('../hostruntime/src/main/cpp/gitcompat.c', import.meta.url), 'utf8');
 let n = 0;
 function ok(cond, msg) { n++; if (!cond) { console.error(`FAIL ${n}: ${msg}`); process.exit(1); } }
 
 // ── probeExec：探测分类（保留原样）────────────────────────────────────────
-ok(/function probeExec\(p, args, env\)/.test(c), 'probeExec 定义');
+ok(/function probeExec\(p, args, env, strict = false, expectedOutput = ''\)/.test(c), 'probeExec 定义');
 ok(c.includes("e.code === 'EACCES' ? 'denied' : `fail(${e && e.code})`"), 'denied 只映射 EACCES，fail 带 errno');
 ok(/Error loading shared librar\|error while loading shared librar/.test(c), 'so-fail 正则覆盖 musl+glibc');
 ok(/setTimeout\(\(\) => \{[\s\S]{0,200}SIGKILL/.test(c), '探测超时 kill 存在');
@@ -24,10 +25,19 @@ ok(!/hmfs 的执行许可与"文件创建者"绑定[\s\S]{0,200}修复=Node 重�
 ok(/function execProbeTargets\(\)/.test(c), 'execProbeTargets 定义');
 // 【2026-10-03 新增 'ash'】它是本机 bash 垫片的**首行解释器**，也是"探针静默失效"
 // 的主角：清单里没有它 ⇒ 有人删掉探针本门禁也发现不了。
-for (const label of ['python3.12', "'git'", 'git-core/git', 'git-remote-http', "'rg'", "'ash'"]) {
+for (const label of ['python3.12', "'git'", 'git-core/git', 'git-remote-http', "'rg'", "'ash'", "'git-ls-remote'", "'git-ls-remote-C'"]) {
   ok(c.includes(`label: ${label.startsWith("'") ? label : `'${label}'`}`), `目标 ${label} 在清单`);
 }
 ok(/async function ensureExecutables\(\)/.test(c), 'ensureExecutables 定义');
+ok(/function probeExec\(p, args, env, strict = false, expectedOutput = ''\)/.test(c), 'Git 关键探针严格检查退出码');
+ok(/strict && \(code !== 0 \|\| signal !== null\)/.test(c), 'Git abort/非零退出不得记作 ok');
+ok(/args: \['-C', TOOLCHAIN_DIR, 'ls-remote'/.test(c), 'Git -C 子进程路径有实际探针');
+ok(/expectedOutput: 'refs\/heads\/dshm-probe'/.test(c), 'ls-remote 探针检查确定 ref 输出');
+ok(/args: \['-C', TOOLCHAIN_DIR, 'ls-remote'/.test(c), 'Git wrapper option-order probe is installed');
+ok(/unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0/.test(c), 'Git wrapper clears incomplete inherited config tuple');
+ok((shim.match(/if \(rc != EPERM\) return rc;/g) || []).length === 2, 'gitcompat preserves every non-EPERM result');
+ok(!shim.includes('GLIBC_') && shim.includes('return ENOSYS;'), 'gitcompat does not assume glibc symbols');
+ok(/probeExec\(t\.p, t\.args, t\.env, t\.strict === true, t\.expectedOutput\)/.test(c), 'required ref reaches the actual probe');
 /*
  * 【门禁修复：从"存在性锚点"改成"可观测性锚点"】原第 28 条断言的**是"早退守卫存在"**：
  *   ok(/if \(!pythonReady\(\) \|\| !gitReady\(\)\) \{[\s\S]{0,80}return;/.test(c), 'ensureExecutables 锚点守卫')
@@ -60,8 +70,8 @@ ok((c.match(/startupWork\.request\('exec', ensureExecutables\)/g) || []).length 
  * 才跑 exec 探测。但手持档**结构性不解 git**（execve 被拒），于是 python 的 chmod / 探测兜底
  * 连一次都没跑过（11/11 个 boot 全 `git=FAIL`）。两件事本来就互不相干 ⇒ 条件只看 pyOk。
  */
-ok(/if \(pyOk\) \{\s*startupWork\.request\('exec', ensureExecutables\)/.test(c),
-  '解包收尾只要 python 就绪就触发探测（git 跳过不再挡住 python 的兜底）');
+ok(/if \(pyOk \|\| gitState === 'OK'\) \{\s*startupWork\.request\('exec', ensureExecutables\)/.test(c),
+  '解包收尾由 python 就绪或 PC Git 就绪触发探测（手持 git 跳过仍不挡 Python）');
 ok(/hmfs 的执行许可与"文件创建者"绑定/.test(c), '根因证据注释在位');
 /*
  * 【2026-11-02 从 4 改到 6】新增 tmux / gh 两个 wrapper（docs/342），各带一条

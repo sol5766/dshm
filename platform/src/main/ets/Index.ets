@@ -24,7 +24,7 @@ export type { KeepAliveFacts } from './notify/KeepAlive';
 // ── 系统能力 ──
 export { clearClipboard, copyText, readText } from './system/Clipboard';
 export { hapticTap } from './system/Haptic';
-export { isOpenableUrl, openExternalUrl } from './system/OpenLink';
+export { isOpenableUrl, openExternalUrl, OPEN_LINK_CTX_KEY } from './system/OpenLink';
 // ArkWeb 网页下载落地（Session 日志 / 工作区文件）：见 system/WebDownloads.ets
 export { installWebDownloadDelegate, safeDownloadName } from './system/WebDownloads';
 // 原生朗读（TextReader 优先，textToSpeech 兜底）：见 system/ReadAloud.ets
@@ -66,6 +66,11 @@ export {
 export type { FoldLayoutTier, FoldSnapshot } from './system/DeviceFacts';
 export { WindowChrome, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG } from './system/WindowChrome';
 export type { DeviceFacts } from './system/DeviceFacts';
+
+// ── 闪控球（悬浮球）壳层服务（2026-12-07）──
+export { FloatingBallService } from './system/FloatingBall';
+export { OcrService } from './system/OcrService';
+export type { FloatingStatus } from './system/FloatingBall';
 
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
 export { immersiveMaterialOf, dialogMaterial, shellMaterial, controlMaterial } from './ui/ImmersiveMaterialKit';
@@ -120,7 +125,7 @@ export type { PickedFile, PickedFolder } from './system/FilePicker';
 // 【2026-10-06】目录授权的**持久化与跨启动恢复**（`persistPermission` 记下来 +
 // 启动 `activatePermission` 启用回来）。手持档"侧边栏工作区文件"选完当场能读、重启后也能读
 // 靠的就是这一对；判据与真机原始读数见 docs/105。
-export { rememberFolderGrant, restoreFolderGrants, storedGrants } from './system/FolderGrants';
+export { rememberFolderGrant, restoreFolderGrants, storedGrants, setUmlWorkspaceRoot, clearUmlWorkspaceRootOnConflict } from './system/FolderGrants';
 export type { FolderGrant, GrantOutcome } from './system/FolderGrants';
 // 【2026-10-29，docs/298 P0】华为账号（Account Kit）与云盘（Drive Kit / CloudFoundationKit）
 // 的**能力封装**。只给机制：能力探测、缓存暂存、上传/下载/列目录/删除、登录按钮参数。

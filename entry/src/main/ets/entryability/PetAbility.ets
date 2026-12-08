@@ -3,6 +3,7 @@ import { window, display } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { http } from '@kit.NetworkKit';
+import fs from '@ohos.file.fs';
 import { PetWindowHolder } from '../pages/PetWindowHolder';
 
 const DOMAIN: number = 0xD004;
@@ -57,10 +58,47 @@ export default class PetAbility extends UIAbility {
       + (token.length > 0 ? '?token=' + encodeURIComponent(token) : '');
   }
 
-  /** 是否存在 display=desktop|both 的宠物；插件未装/接口 404 时返回 false。 */
+  /**
+   * 本地 dsh-pet 配置文本（`$DSH_HOME/dsh-pet/main-config.jsonc`）。
+   *
+   * 【2026-11-27 为什么先读文件】0.2.3-alpha.2 把鉴权收紧成"Cookie，或仅在 `GET /`
+   * 上用 `?token=` 换 Cookie"（`dsh-host-authentication-token` 的 `authorizeIndex`）。
+   * 本 Ability 的 `petHttp` 不在 WebView 里、没有那份 Cookie，于是
+   * `GET /dsh-pet-7340/config?token=…` 一律 404 ⇒ `hasDesktopPet` 永远为假 ⇒
+   * PetAbility 起不来。改为直接读同沙箱里的配置文件，绕开鉴权。
+   * 文件不存在时返回空串，调用方回退到原 HTTP 路径。
+   */
+  private localPetConfigText(): string {
+    try {
+      const home: string = this.context.filesDir + '/dsh/home';
+      const paths: string[] = [
+        home + '/dsh-pet/main-config.jsonc',
+        home + '/dsh-pet/main-config.json',
+      ];
+      for (const path of paths) {
+        try {
+          const text: string = fs.readTextSync(path);
+          if (text.length > 0) {
+            return text;
+          }
+        } catch (e) {
+          // 该候选不存在：继续下一个
+        }
+      }
+    } catch (e) {
+      // 拿不到 filesDir：交给 HTTP 回退
+    }
+    return '';
+  }
+
+  /** 是否存在 display=desktop|both 的宠物；优先本地配置，插件未装/接口 404 时返回 false。 */
   private async hasDesktopPet(): Promise<boolean> {
     if (this.checkBusy) {
       return true; // 上一次查询未回：按"仍在显示"处理，避免误杀
+    }
+    const local: string = this.localPetConfigText();
+    if (local.length > 0) {
+      return /"display"\s*:\s*"(desktop|both)"/.test(local);
     }
     const url: string = this.configUrl();
     if (url.length === 0) {
@@ -224,8 +262,16 @@ export default class PetAbility extends UIAbility {
         const err = e as BusinessError;
         hilog.warn(DOMAIN, TAG, 'sub setWindowFocusable(false) failed: %{public}d', err.code);
       }
+      /*
+       * 【2026-12-07 启动闪双窗修复】宿主主窗由 startPetAbility 以 STARTUP_HIDE 启动
+       * （起即隐藏，系统不再按默认尺寸先亮一个整窗）。到这里宿主已缩成 24×24、
+       * 子窗已就位：先把宿主摆到宠物中心再显示，最后才亮子窗 —— 三个动作的顺序
+       * 保证任何时刻都不会出现「错位的小框」或「第二个可见整窗」。
+       */
+      await host.moveWindowTo(petX + Math.round((petSize - 24) / 2), petY + Math.round((petSize - 24) / 2));
+      await host.showWindow();
       await sub.showWindow();
-      hilog.info(DOMAIN, TAG, 'pet subwindow ready: %{public}s', url);
+      hilog.info(DOMAIN, TAG, 'pet subwindow ready: %{public}s', url.split('?')[0]);
       this.syncHostUnderPet();
       this.syncTimer = setInterval((): void => {
         this.syncHostUnderPet();

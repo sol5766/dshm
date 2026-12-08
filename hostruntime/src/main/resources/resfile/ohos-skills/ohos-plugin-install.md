@@ -8,8 +8,8 @@ whenToUse: 用户要求安装插件（"装个插件" / dsh plugin add / pnpm add
 
 ## 首选姿势：直接跑 pnpm/npm 命令
 
-本机（DSHM 端侧）的 PATH 里有一个 **pnpm/npm 假壳**（Host 布置）：真包管理器不存在，
-但 `pnpm add <spec>` / `npm install <spec>` 会被假壳改写为安装队列投递，**同步等待
+在宿主终端确认 PATH 命中 Host 布置的 **pnpm/npm 假壳** 后使用下列命令。手机 guest 里的同名命令操作 guest 包；安装 DSHM 插件可直接使用设置页。
+`pnpm add <spec>` / `npm install <spec>` 会被假壳改写为安装队列投递，**同步等待
 Host 进程内安装器（dshm-installer.js）完成并返回 JSON 结果**。
 
 ```bash
@@ -32,12 +32,12 @@ pnpm add github.com/owner/repo   # GitHub 仓库（可加 #branch）
 
 ## 后备姿势：手动写队列（假壳不可用时）
 
-假壳的本质是往 `$HOME/dsh/home/install-queue/` 写 `.req` 文件（一行 spec）。
+假壳的本质是往宿主 `$DSHM_HOME/install-queue/` 写 `.req` 文件（一行 spec）。缺少宿主环境变量时使用设置页。
 如果 `pnpm -v` 都失败了（假壳尚未就位），手动走同样协议：
 
 ```bash
 SPEC='要装的包名或仓库地址'
-Q="$HOME/dsh/home/install-queue"
+Q="${DSHM_HOME:?}/install-queue"
 B="model-$(date +%s)"
 printf '%s' "$SPEC" > "$Q/$B.req"
 for i in $(seq 1 90); do
@@ -58,8 +58,8 @@ echo "超时：Host 未回报结果（180s）"
 ## 边界（如实告知用户，不给会失败的承诺）
 
 - 含原生模块（`.node`）的插件装不了：预编译产物是 win/mac/linux 平台的，鸿蒙需要专门的
-  `openharmony-arm64` 移植版；且沙箱内的 ELF 受**代码签名**管辖，未经构建期自签名的 `.node`
-  即便装上也 `dlopen` 失败。**注意不要把这条归因于"沙箱禁 symlink"** —— 2026-10-05 真机实测：
+  `openharmony-arm64` 移植版。可写目录中的 `.node` 或 `.so` 禁止 `dlopen`；签名也不能把插件安装目录变成库加载目录。
+  正式加载必须走随包签名的 HAP `libs/`。**注意不要把这条归因于"沙箱禁 symlink"** —— 2026-10-05 真机实测：
   PC/2in1 档 symlink/hardlink **允许**（`ln -s` 成功、hardlink inode 相同），tar 里的链接条目
   在该档不会因权限被拒；手机档才被拒。跨档位脚本仍按"可能禁止"兜底（复制本体而非建链）。
 - 声明 `dsh.bundle` 的插件：主包会装上，但 bundle 里的子插件组需按其 README 逐个安装/启用

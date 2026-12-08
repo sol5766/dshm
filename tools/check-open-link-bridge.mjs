@@ -220,8 +220,13 @@ arms.push(
       "        if (anchor.getAttribute('target') !== '_blank') { return; }") },
   },
   {
-    name: 'H：摘掉 onLoadIntercept（外部页会加载进应用自己的 WebView）',
-    files: { ...files, webapp: files.webapp.replace('.onLoadIntercept((event: OnLoadInterceptEvent)',
+    /*
+     * 【2026-12-02 审核修复：这臂曾是恒真】WebApp.ets 里 onLoadIntercept 有**两处**
+     * （entry/tablet 主 + 折叠档各一），`.replace()` 只摘掉第一处 ⇒ G4 的 includes 断言
+     * 仍能在第二处命中 ⇒ 变异体全绿、对照臂失效。必须 replaceAll 摘干净才能真红。
+     */
+    name: 'H：摘掉全部 onLoadIntercept（外部页会加载进应用自己的 WebView）',
+    files: { ...files, webapp: files.webapp.replaceAll('.onLoadIntercept((event: OnLoadInterceptEvent)',
       '// removed onLoadIntercept(') },
   },
   {

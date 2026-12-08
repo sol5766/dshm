@@ -74,6 +74,54 @@ export const VM_ASSETS = [
 ];
 
 /**
+ * 【UML-only 2026-12-01】UML 三件资产清单（与 tools/place-uml-poc-assets.mjs 的
+ * ASSETS 表同一真源）。QEMU 资产移除后，插件按这份清单判"资产齐备"。
+ *
+ * 【第16轮 P0 教训：尺寸只做"非空"判据，别做精确相等】R73 换上带 SLiRP 的
+ * worker/kernel（11754112 / 11648320 B），这里若仍按旧尺寸精确相等 ⇒ 文件明明
+ * 在却被判"缺" ⇒ 插件不接管 ⇒ 落回本地 spawn 报 EACCES（宿主没有可执行 bash）。
+ * 运行期判据与 assetsPresent() 同口径：只判"存在且非空"（毫秒级、能跑在设备上），
+ * 字节级一致性交给构建期 `tools/place-uml-poc-assets.mjs --check` 的 sha256。
+ * `size` 保留为**登记基准**，由门禁 check-uml-asset-manifest 交叉比对两表，
+ * 不再参与运行期接管判定。
+ */
+export const UML_ASSETS = [
+  { dest: 'libs', name: 'libuml_shell_worker.so', size: 11754112 },
+  { dest: 'libs', name: 'libuml_kernel_image.so', size: 11648320 },
+  { dest: 'resfile', name: 'initramfs.cpio.gz', size: 99663342 }
+];
+
+/**
+ * UML 三件资产是否随包齐备（UML-only 的接管判据）。
+ *
+ * 返回 `{ok, missing, mismatches}`：
+ *   · missing     —— 文件不存在或零字节（真正挡住接管）；
+ *   · mismatches  —— 文件在且非空，但尺寸与登记基准不同（只记录、不挡接管，
+ *                    供日志区分"缺"与"尺寸漂移"，构建期门禁负责一致性）。
+ */
+export function umlAssetsPresent() {
+  const missing = [];
+  const mismatches = [];
+  for (const asset of UML_ASSETS) {
+    const dir = asset.dest === 'libs' ? libsDir() : resfileVmDir();
+    const full = join(dir, asset.name);
+    let actual;
+    try {
+      actual = statSync(full).size;
+    } catch {
+      missing.push(full);
+      continue;
+    }
+    if (actual <= 0) {
+      missing.push(full);
+    } else if (actual !== asset.size) {
+      mismatches.push({ path: full, expected: asset.size, actual });
+    }
+  }
+  return { ok: missing.length === 0, missing, mismatches };
+}
+
+/**
  * 终端端口的数量（`0` 号留给控制台 `serial.log`；终端从 1 号开始）。
  *
  * 【通道口径（2026-10-09 换过一次，两版都上过真机）】

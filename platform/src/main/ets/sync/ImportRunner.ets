@@ -29,7 +29,8 @@ import { relationalStore } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { ImportStage, TaskProgress, UnitOutcome, initialProgress, isValidSha256, SyncUnit } from './SyncModel';
-import { SYNC_TABLE, sleep } from './SyncStore';
+import { SYNC_TABLE } from './SyncStore';
+import { isExcludedPath } from './SyncPlanner';
 
 /** 一条待导入记录（来自云端同步表）。 */
 export interface ImportCandidate {
@@ -142,12 +143,33 @@ export function isSafeRelativePath(rel: string): boolean {
  * 【为什么只取 kind=session】附件/技能是内容寻址的，落位规则更简单；
  * 首版先把会话导入做对（它是用户最不可再生的资产），其余随批次 E 扩展。
  */
+export function globalImportRelative(kind: string, workspace: string, id: string): string {
+  if (workspace !== 'global' || (kind !== 'attachment' && kind !== 'skill')) { return ''; }
+  const prefix: string = `${kind}/global/`;
+  if (!id.startsWith(prefix)) { return ''; }
+  const key: string = id.slice(prefix.length);
+  if (!isSafeRelativePath(key) || key.includes('\u0000') || key.split('/').some((s: string) => isExcludedPath(s))) { return ''; }
+  return (kind === 'attachment' ? 'attachments/' : 'skills/') + key;
+}
+
+function safeImportAncestors(home: string, rel: string): boolean {
+  let path: string = home;
+  try {
+    for (const part of rel.split('/')) {
+      if (!fs.listFileSync(path).includes(part)) { return true; }
+      path += '/' + part;
+      if (fs.lstatSync(path).isSymbolicLink()) { return false; }
+    }
+    return true;
+  } catch (e) { return false; }
+}
+
 export async function discoverImportCandidates(store: relationalStore.RdbStore,
   knownWorkspaces: WorkspaceMapping[]): Promise<ImportCandidate[]> {
   const out: ImportCandidate[] = [];
   const rs = await store.querySql(
     `SELECT unit_id, kind, workspace_id, session_id, version, sha256, bytes, payload `
-    + `FROM ${SYNC_TABLE} WHERE kind = 'session'`);
+    + `FROM ${SYNC_TABLE} WHERE kind IN ('session', 'attachment', 'skill') ORDER BY kind, unit_id`);
   try {
     while (await rs.goToNextRow()) {
       const ws: string = rs.getString(rs.getColumnIndex('workspace_id'));
@@ -164,7 +186,7 @@ export async function discoverImportCandidates(store: relationalStore.RdbStore,
       }
       out.push({
         unitId: rs.getString(rs.getColumnIndex('unit_id')),
-        kind: 'session',
+        kind: rs.getString(rs.getColumnIndex('kind')),
         workspaceId: ws,
         sessionId: rs.getString(rs.getColumnIndex('session_id')),
         version: rs.getLong(rs.getColumnIndex('version')),
@@ -222,14 +244,16 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
 
     /* ① 映射：没确认过的工作区一律不落盘 */
     const pk: string | undefined = byWs.get(c.workspaceId);
-    if (pk === undefined || pk.length === 0) {
+    const session: boolean = c.kind === 'session';
+    if (session && (pk === undefined || pk.length === 0)) {
       outcomes.push(derive(base, UnitOutcome.FAILED, '工作区未映射（需先确认）', ''));
       unmapped++;
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
     }
-    if (!isSafeRelativePath(pk) || !isSafeRelativePath(c.sessionId)) {
+    const rel: string = session ? `${pk}/${c.sessionId}/${canonicalSessionFileName(c.version)}` : globalImportRelative(c.kind, c.workspaceId, c.unitId);
+    if (!root.endsWith('/sessions') || !isSafeRelativePath(rel) || (session && (c.sessionId.includes('/') || (pk ?? '').includes('/')))) {
       outcomes.push(derive(base, UnitOutcome.FAILED, '路径不安全（含非法段）', ''));
       progress.failed += 1;
       sink(copyOf(progress));
@@ -266,9 +290,17 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     }
 
     /* ③ 目标路径与活跃保护 */
-    const dir: string = `${root}/${pk}/${c.sessionId}`;
-    const fileName: string = canonicalSessionFileName(c.version);
-    const target: string = `${dir}/${fileName}`;
+    const home: string = root.slice(0, -'/sessions'.length);
+    const relativeTarget: string = session ? `sessions/${rel}` : rel;
+    const target: string = `${home}/${relativeTarget}`;
+    const dir: string = target.slice(0, target.lastIndexOf('/'));
+    const fileName: string = target.slice(target.lastIndexOf('/') + 1);
+    if (!safeImportAncestors(home, relativeTarget)) {
+      outcomes.push(derive(base, UnitOutcome.FAILED, '目标路径含符号链接或不可检查', ''));
+      progress.failed += 1;
+      sink(copyOf(progress));
+      continue;
+    }
     if (fs.accessSync(target)) {
       /* 已存在：同内容幂等跳过，不同内容绝不覆盖 */
       let same: boolean = false;
@@ -304,7 +336,7 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       if (!fs.accessSync(dir)) {
         fs.mkdirSync(dir, true);
       }
-      tmpPath = `${staging}/${c.sessionId}-v${c.version}-${Date.now()}-${Math.floor(Math.random() * 1000000)}.tmp`;
+      tmpPath = `${staging}/unit-${Date.now()}-${Math.floor(Math.random() * 1000000)}.tmp`;
       if (fs.accessSync(tmpPath)) {
         fs.unlinkSync(tmpPath);
       }
@@ -317,8 +349,8 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         throw new Error('暂存副本SHA256不符');
       }
       task.check();
-      if (fs.accessSync(target)) {
-        throw new Error('校验期间本机出现目标文件（不覆盖）');
+      if (!safeImportAncestors(home, relativeTarget) || fs.accessSync(target)) {
+        throw new Error('校验期间目标路径发生变化（不覆盖）');
       }
       progress.stage = ImportStage.COMMIT;
       fs.renameSync(tmpPath, target);
@@ -389,9 +421,11 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
   progress.finished = true;
   progress.currentUnitId = '';
   const failedCount: number = progress.failed;
-  progress.note = failedCount === 0
-    ? `导入完成：${progress.succeeded} 项可用`
-    : `导入完成：成功 ${progress.succeeded}、失败 ${failedCount}（其中 ${unmapped} 项工作区未映射，未写入未知目录）`;
+  const firstFailure: ImportOutcome | undefined = outcomes.find((item: ImportOutcome) => item.outcome === UnitOutcome.FAILED);
+  progress.note = candidates.length === 0 ? '云端没有可拉取的会话、附件或技能文件' :
+    `导入完成：新增 ${progress.succeeded}、已存在并跳过 ${progress.skipped}、失败 ${failedCount}`;
+  if (firstFailure !== undefined) { progress.note += `；首项失败原因：${firstFailure.reason}`; }
+  if (unmapped > 0) { progress.note += `；${unmapped} 项未映射，请先选择或创建对应工作区后再拉取`; }
   sink(copyOf(progress));
 
   return {

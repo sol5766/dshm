@@ -116,15 +116,29 @@ import { assertFsScope, fsScopeEnabled, fsScopeRoots } from "./fs-fence.js";
 
 /** Stable Loader identity. */
 const name = "tool-fs-remove";
-/** Services required: the tool registry, the fs seam (path resolution), prompt sections. */
-const inject = ["tools", "fs", "systemPrompt"];
+/** Services required: the tool registry, the fs seam (path resolution), the session working directory (same cwd source as read/grep), prompt sections. */
+const inject = ["tools", "fs", "workingDirectory", "systemPrompt"];
 
 /**
  * The session workspace cwd for this call, or `undefined` when none applies.
- * 与 `@deepseek-ai/dsh-tool-fs/lib/index.js` 的 `sessionCwd()` 逐字同源。
+ *
+ * 【2026-12-07，反馈 1010036】与 `@deepseek-ai/dsh-tool-fs` 的
+ * `sessionResolveOptions()` 同一来源：cwd 取 `ctx.workingDirectory.ensure()`
+ * （跟随 `workspace-root/change` 的**当前**工作目录），**不是**
+ * `exec.agent.session.header.cwd`（会话创建时的原始目录，工作区搬迁后是陈旧值）。
+ * 旧实现照抄了上游已删除的 `sessionCwd()` ⇒ read/grep/glob/write/edit 都按当前
+ * 工作目录解析、而本插件三工具按原始目录解析：同一份相对路径 read 报 not found、
+ * publish 却复制成功（真机反馈：同文件 351 字节）。三者必须同源。
+ * @param ctx - 插件上下文（用它的 `workingDirectory` 服务解析当前工作目录）。
+ * @param exec - 本次工具执行（取 agent 与取消信号）。
+ * @returns 文件系统解析选项（`{ cwd, signal }`；无 agent 时不含 `cwd`）。
  */
-function sessionCwd(exec) {
-	return exec.agent?.session.header.cwd;
+async function sessionResolveOptions(ctx, exec) {
+	const cwd = exec.agent === void 0 ? void 0 : await ctx.workingDirectory.ensure(exec.agent, exec.signal);
+	return {
+		...cwd !== void 0 ? { cwd } : {},
+		signal: exec.signal
+	};
 }
 
 /**
@@ -144,24 +158,27 @@ function sessionCwd(exec) {
  * @returns `{ target, path, info }`；`info` 在路径不存在时为 `undefined`。
  */
 async function resolveTarget(ctx, exec, requestedPath, tool) {
-	const cwd = sessionCwd(exec);
+	/* cwd 与 read/grep/write/edit 同源（workingDirectory.ensure），见 sessionResolveOptions 头注。 */
+	const opts = await sessionResolveOptions(ctx, exec);
+	const cwd = opts.cwd;
 	const hasCwd = cwd !== undefined && cwd.length > 0;
 	// 唯一的失败情形：相对路径 + 会话无 cwd ⇒ 无法解析。**不因"路径不在工作区"报错。**
 	if (!hasCwd && !isAbsolute(requestedPath)) {
 		throw new Error(`${tool}: cannot resolve the relative path "${requestedPath}" — this session has no workspace cwd, so there is no base directory for a relative path. Pass an absolute path instead.`);
 	}
 	// resolve() 只用来拿 displayPath（词法绝对路径）；它的 targetKey（realpath）不参与删除/移动。
-	const target = await ctx.fs.resolve(requestedPath, { cwd, signal: exec.signal });
+	// 传参形态与上游 read 的 `ctx.fs.resolve(requestedPath, sessionResolveOptions(...))` 一致。
+	const target = await ctx.fs.resolve(requestedPath, opts);
 	// 【范围闸门就在这里】本进程的 `ctx.fs`（dshm-fs-write-nonchmod）在 `resolve()` 里
 	// 判允许面 ⇒ 面外路径**已经**在上面那一句抛 FS_PERMISSION_DENIED（带允许面文案），
 	// 不会走到下面的 lstat / rm / rename。判据与文案见 ./fs-fence.js（docs/137）。
-	const opts = hasCwd ? { cwd } : {};
+	const lstatOpts = hasCwd ? { cwd } : {};
 	// 不跟随末段符号链接 —— 软链按"链接文件"处理，悬空链也可见。
 	// 解析这一步本身也可能被平台拒（策略更严的设备会连 stat 都不放行）⇒ 同样翻成人话，
 	// 否则 remove / move / publish 会把「没权限」报成裸 EPERM（真机 P1-2，见 docs/109）。
 	let info;
 	try {
-		info = await ctx.fs.lstat(requestedPath, opts, exec.signal);
+		info = await ctx.fs.lstat(requestedPath, lstatOpts, exec.signal);
 	} catch (error) {
 		throw describeWriteFailure(error, target.displayPath, "路径");
 	}
@@ -588,7 +605,7 @@ function apply(ctx) {
 		text: ({ scope }) => {
 			const lines = [];
 			if (ctx.tools.get("remove", scope) !== void 0) lines.push("Use remove to delete files or directories, and move to rename or relocate them.");
-			if (ctx.tools.get("publish", scope) !== void 0) lines.push("Use publish to copy a file out of the sandbox into the user-visible download directory (Download/<bundle>/): when the session workspace is inside the sandbox, write the file there first and then publish it, and tell the user the final path publish returns.");
+			if (ctx.tools.get("publish", scope) !== void 0) lines.push("For user files on phone or tablet, work relative to the current picker-authorized workspace. If an input is elsewhere, ask the user to select its folder. A previous session path does not grant access. To deliver a file to Downloads, use publish with a relative target under the app's claimed Download/<bundle>/ directory and report the final path it returns. If the claim is unavailable, report the failure.");
 			if (lines.length === 0) return "";
 			return `${lines.join(" ")} Relative paths resolve against the session cwd and absolute paths are used as given; every path is checked against this app's path scope first (this app's own sandbox and the user's home directory /storage/Users/currentUser/ are allowed; the system data area, other apps' sandboxes and mount points are refused for reading and writing alike).`;
 		}

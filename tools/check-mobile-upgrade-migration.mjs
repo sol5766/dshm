@@ -19,6 +19,8 @@ import {
   chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { checkBetaPermissionOptions } from './lib/beta-permission-options.mjs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -154,7 +156,10 @@ mustContain(stager, 'Do NOT pass the .app or a combined directory',
 mustContain(betaBuilder, "const BETA_BUNDLE = 'com.dshm.dshmbeta'", 'beta 构建固定使用独立包名');
 mustContain(betaBuilder, '} finally {\n  restoreAll();', 'beta 构建无论成败都恢复正式包名/签名/权限面');
 mustContain(betaBuilder, "flag('--sideload-only')", 'beta 构建提供只产出单 entry 侧载目录的模式');
-mustContain(betaBuilder, "flag('--existing-beta-upgrade')", '既有 beta 覆盖升级必须显式开关');
+// The empty-ACL exception below belongs only to the archived 1.1.6 artifacts.
+assert.throws(() => checkBetaPermissionOptions(['--existing-beta-upgrade'], {}), /empty-ACL/);
+assert.throws(() => checkBetaPermissionOptions([], { DSHM_BETA_EXISTING_UPGRADE: '1' }), /empty-ACL/);
+mustContain(betaBuilder, 'checkBetaPermissionOptions(argv, process.env);', '当前 beta 拒绝旧空 ACL 升级模式（CLI 和环境变量）');
 mustNotContain(betaBuilder, 'blankPermissionObject', 'beta debug 侧载不裁剪任何权限声明');
 check(readFileSync(join(ROOT, 'AppScope/app.json5'), 'utf8').includes('"bundleName": "com.dshm.dshclient"'),
   'beta 构建结束后源码已恢复正式 bundleName');
@@ -171,6 +176,7 @@ if (existsSync(BETA_PROFILE) && hasBetaArtifact) {
   const expectedAcls = [
     'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
     'ohos.permission.CUSTOM_SANDBOX',
+    'ohos.permission.USE_FLOAT_BALL',
     'ohos.permission.FILE_ACCESS_PERSIST',
     'ohos.permission.READ_PASTEBOARD',
     'ohos.permission.READ_WRITE_DESKTOP_DIRECTORY',

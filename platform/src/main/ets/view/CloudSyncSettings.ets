@@ -78,8 +78,8 @@ struct SettingGroup {
  */
 @Component
 struct SettingLine {
-  title: string = '';
-  subtitle: string = '';
+  @Prop title: string = '';
+  @Prop subtitle: string = '';
   @BuilderParam trailing: () => void;
   showDivider: boolean = true;
 
@@ -131,16 +131,16 @@ struct SettingLine {
  */
 @Component
 struct SyncProgressCard {
-  progress: TaskProgress = {
+  @Prop progress: TaskProgress = {
     task: '', stage: '', total: 0, succeeded: 0, failed: 0, skipped: 0,
     currentUnitId: '', note: '', preparedBytes: 0, finished: false
   };
-  taskTitle: string = '';
+  @Prop taskTitle: string = '';
 
   build() {
     Column({ space: Sp.S }) {
       Row({ space: Sp.S }) {
-        Text(this.taskTitle)
+        Text(this.progress.task === 'upload' && this.progress.stage !== 'done' ? '本地处理进度（等待云端确认）' : this.taskTitle)
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
@@ -166,7 +166,7 @@ struct SyncProgressCard {
         .width('100%')
 
       Row({ space: Sp.L }) {
-        Text(`成功 ${this.progress.succeeded}`)
+        Text(`${this.progress.task === 'upload' && this.progress.stage !== 'done' ? '本地已准备' : '成功'} ${this.progress.succeeded}`)
           .fontSize(Fs.CAPTION_XS)
           .fontColor($r('sys.color.confirm'))
         if (this.progress.failed > 0) {
@@ -211,6 +211,7 @@ struct SyncProgressCard {
       case 'commit': return '落位';
       case 'verify_usable': return '可用性验收';
       case 'done': return '完成';
+      case 'failed': return '失败';
       default: return st;
     }
   }
@@ -366,6 +367,8 @@ export struct CloudSyncSettings {
   /** 最近一次操作的提示（成功/失败都显示，不静默）。 */
   @State private notice: string = '';
   @State private noticeIsError: boolean = false;
+  @State private restoreNote: string = '';
+  private refreshTimer: number = -1;
   /**
    * 插件清单是否参与同步（docs/310）。
    *
@@ -412,6 +415,7 @@ export struct CloudSyncSettings {
       return;
     }
     this.loginBusy = true;
+    const request: number = SyncEngine.beginLogin();
     try {
       /*
        * 【2026-11-05 / docs/378】补传 context：docs/322 早已实证不传会在需要拉起
@@ -419,9 +423,11 @@ export struct CloudSyncSettings {
        */
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       const result: SilentSignInResult = await silentSignIn(ctx);
+      if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.OK) {
         /* 只把 UnionID 交给引擎；授权码 / idToken 本函数根本没读，也就无从泄漏 */
         SyncEngine.adoptLogin(result.unionId);
+        const generation: number = SyncEngine.currentGeneration();
         this.refresh();
         this.setNotice('已登录华为账号', false);
         /*
@@ -429,7 +435,7 @@ export struct CloudSyncSettings {
          * `loginBusy` 立即释放；失败/拒绝授权一律降级为「已登录」。
          */
         fetchAccountDisplayName(ctx).then((profile: AccountDisplayNameResult): void => {
-          if (profile.ok) {
+          if (profile.ok && generation === SyncEngine.currentGeneration()) {
             SyncEngine.adoptAccountLabel(profile.label);
             this.refresh();
           }
@@ -439,8 +445,11 @@ export struct CloudSyncSettings {
       } else if (result.kind !== SilentSignInKind.CANCELED) {
         this.setNotice(result.reason, true);
       }
+    } catch (e) {
+      if (request === SyncEngine.currentGeneration()) { this.setNotice('登录失败，请稍后重试', true); }
     } finally {
       this.loginBusy = false;
+      SyncEngine.endLogin(request);
     }
   }
 
@@ -450,15 +459,41 @@ export struct CloudSyncSettings {
   }
 
   private refresh(): void {
-    this.engineState = SyncEngine.state();
+    this.refreshState();
     this.summary = SyncEngine.scopeSummary();
   }
 
+  private refreshState(): void {
+    this.engineState = SyncEngine.state();
+    this.restoreNote = SyncEngine.restoreNote;
+    const current: TaskProgress = SyncEngine.currentProgress();
+    this.progress = current.task.length === 0 || current.note.length === 0 ? null : {
+      task: current.task,
+      stage: current.stage,
+      total: current.total,
+      succeeded: current.succeeded,
+      failed: current.failed,
+      skipped: current.skipped,
+      currentUnitId: current.currentUnitId,
+      note: current.note,
+      preparedBytes: current.preparedBytes,
+      finished: current.finished
+    };
+  }
+
   aboutToAppear(): void {
+    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    SyncEngine.attachAccount(ctx);
     this.refresh();
+    if (this.refreshTimer === -1) {
+      this.refreshTimer = setInterval((): void => {
+        SyncEngine.attachAccount(ctx);
+        this.refreshState();
+      }, 1000);
+    }
     /* 量一次视口高度（官方设置面板的高度是相对视口算的，见 panelHeight） */
     try {
-      const win = window.getLastWindow(getContext(this) as common.UIAbilityContext);
+      const win = window.getLastWindow(ctx);
       win.then((w: window.Window): void => {
         const rect = w.getWindowProperties().windowRect;
         this.viewportHeightVp = px2vp(rect.height);
@@ -468,7 +503,6 @@ export struct CloudSyncSettings {
       /* 量不到就保持 0，panelHeight 退回 800 */
     }
     /* 读一次本机同步表的真实统计（清单分组显示"已同步 N 项"） */
-    const ctx: common.Context = getContext(this) as common.Context;
     SyncEngine.refreshStat(ctx).then((): void => {
       this.refresh();
     }).catch((): void => {
@@ -479,6 +513,13 @@ export struct CloudSyncSettings {
       if (!this.engineState.signedIn) {
         this.confirmSignIn();
       }
+    }
+  }
+
+  aboutToDisappear(): void {
+    if (this.refreshTimer !== -1) {
+      clearInterval(this.refreshTimer);
+      this.refreshTimer = -1;
     }
   }
 
@@ -519,7 +560,6 @@ export struct CloudSyncSettings {
       const ctx: common.Context = getContext(this) as common.Context;
       const result: string = await SyncEngine.pullAndImport(ctx);
       if (generation !== SyncEngine.currentGeneration()) { return; }
-      this.progress = SyncEngine.currentProgress();
       this.refresh();
       this.setNotice(result.length > 0 ? result : '拉取并导入完成', result.length > 0);
     } finally {
@@ -591,7 +631,6 @@ export struct CloudSyncSettings {
       const ctx: common.Context = getContext(this) as common.Context;
       const report: PluginRestoreReport = await SyncEngine.restorePlugins(ctx, picked);
       if (generation !== SyncEngine.currentGeneration()) { return; }
-      this.progress = SyncEngine.currentProgress();
       /*
        * 【必须提示重启】bundle 型插件写进 dsh.profile.bundles 后要重启才挂载；
        * 说"已可用"就是撒谎（docs/313 §7.3）。
@@ -625,7 +664,7 @@ export struct CloudSyncSettings {
     const st: KindStat[] = SyncEngine.stats();
     for (let i: number = 0; i < st.length; i++) {
       if (st[i].kind === kind) {
-        return `${st[i].count} 项 · ${this.bytesText(st[i].bytes)}`;
+        return `同步表 ${st[i].count} 项 · ${this.bytesText(st[i].bytes)}`;
       }
     }
     return '尚未同步';
@@ -648,7 +687,6 @@ export struct CloudSyncSettings {
       const result: string = await SyncEngine.syncNow(ctx);
       if (generation !== SyncEngine.currentGeneration()) { return; }
       /* 任务结束后把最终进度交给页面显示（含失败计数与原因） */
-      this.progress = SyncEngine.currentProgress();
       this.refresh();
       this.setNotice(result.length > 0 ? result : '同步完成', result.length > 0);
     } finally {
@@ -703,6 +741,13 @@ export struct CloudSyncSettings {
 
         Scroll() {
           Column({ space: Sp.XL }) {
+
+            if (this.restoreNote.length > 0) {
+              Text(this.restoreNote)
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_secondary'))
+                .width('100%')
+            }
 
             /* ── 提示条（有话说时才出现）─────────────────────────── */
             if (this.notice.length > 0) {

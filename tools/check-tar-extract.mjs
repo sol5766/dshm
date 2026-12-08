@@ -316,8 +316,8 @@ const truncated = longPath.slice(0, 100); // ustar 名字字段的极限；超�
       check('对照臂: 「失败也洗成 SKIPPED」的写法让真失败用例判红（三态判据有牙）',
         washed(false, false, false) !== 'FAIL');
     }
-    check('接线: ensureExecutables 的触发条件只看 pyOk（git 缺失不再挡住 python 的 chmod 兜底）',
-      /if \(pyOk\) \{\s*startupWork\.request\('exec', ensureExecutables\)/.test(main)
+    check('接线: ensureExecutables 由 python 就绪或 PC Git 就绪触发，手持 Git 跳过不阻挡',
+      /if \(pyOk \|\| gitState === 'OK'\) \{\s*startupWork\.request\('exec', ensureExecutables\)/.test(main)
         && !!(await (await import('./check-startup-work.mjs')).verifyStartupWork(main)));
     check('接线: 插件安装器复用同一份 walker（不是第二份私有 ustar）',
       /require\('\.\/tar-gz\.cjs'\)/.test(installer) && /tarGz\.extractTar\(/.test(installer));

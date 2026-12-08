@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const appRequire = createRequire(new URL('../hostcore/app/dshm-installer.js', import.meta.url));
-const root = fs.mkdtempSync('/data/storage/el2/base/files/tmp/deveco/review-production-');
+const root = fs.mkdtempSync(join(tmpdir(), 'review-production-'));
 const read = p => fs.readFileSync(p, 'utf8');
 function ets(text, result, deps) {
   const code = text.replace(/^import[\s\S]*?from '[^']+';\n/gm, '')
@@ -152,6 +154,7 @@ try {
     unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync
   };
   const assetDeps = {
+    fileUri: { getUriFromPath: p => require('node:url').pathToFileURL(p).href },
     fs: io, SyncTask: Task, relationalStore: { AssetStatus: {}, ConflictResolution: {} },
     sha256OfFile: async p => require('node:crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex')
   };
@@ -169,6 +172,14 @@ try {
     getString: () => registered.sha256, getAsset: () => registered.payload, close: async () => {}
   }) }, 'unit', registered.sha256, new Task());
   assert.equal(reusable.path, second.value.path);
+  const binary = Buffer.from([0, 255, 13, 10, 128]);
+  fs.writeFileSync(input, binary);
+  const staged = assets.stageAsset(ctx, input, 'attachment.bin');
+  assert.equal(staged.ok, true);
+  assert.deepEqual(fs.readFileSync(staged.value.path), binary);
+  assert.equal(staged.value.size, String(binary.length));
+  assert.equal(require('node:url').fileURLToPath(staged.value.uri), staged.value.path);
+  assets.discardUnregisteredAsset(staged.value);
   const big = root + '/large'; fs.truncateSync(input, 513 * 1024 * 1024);
   const refused = assets.stageAsset(ctx, input, 'large'); assert.equal(refused.ok, false);
   assert.match(refused.error, /512 MiB/);
@@ -189,7 +200,7 @@ try {
       fs: { ...io, copyFileSync: () => { throw new Error('MUTANT_REACHED_COPY'); } } });
     assert.match(safeBudget(ctx, input, 'large').error, /512 MiB/);
     const badReuse = ets(storeText.replace('digest === sha && fs.statSync(asset.path).size === Number(asset.size)', 'true'), 'reusableAsset', assetDeps);
-    fs.writeFileSync(second.value.path, 'CHANGED');
+    fs.writeFileSync(second.value.path, 'EDIT');
     const rows = { querySql: async () => ({ goToFirstRow: async () => true, getColumnIndex: p => p,
       getString: () => registered.sha256, getAsset: () => registered.payload, close: async () => {} }) };
     assert.equal(await assets.reusableAsset(rows, 'unit', registered.sha256, new Task()), undefined);

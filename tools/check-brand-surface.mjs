@@ -30,31 +30,45 @@ const FILES = {
   entryWeb: 'entry/src/main/ets/pages/WebApp.ets',
   phoneWeb: 'phone/src/main/ets/pages/WebApp.ets',
   entryNotice: 'entry/src/main/resources/rawfile/licenses/LICENSES.txt',
+  tabletNotice: 'tablet/src/main/resources/rawfile/licenses/LICENSES.txt',
   phoneNotice: 'phone/src/main/resources/rawfile/licenses/LICENSES.txt',
   rootNotice: 'THIRD_PARTY_NOTICES.md',
 };
 
+/*
+ * 【2026-12-02 上架审核】三端拆分后 tablet 的品牌面（图标 / 随包声明 / 可见字符串）
+ * 一度漏出本门禁的守护范围 —— 实测资产与 entry/phone 逐字节一致，但"没看"不等于"没问题"。
+ * 表里逐条补上，让"tablet 品牌面分叉"从此会红，而不是静默漂移。
+ */
 const ICON_FILES = [
   'AppScope/resources/base/media/background.png',
   'AppScope/resources/base/media/foreground.png',
   'entry/src/main/resources/base/media/background.png',
   'entry/src/main/resources/base/media/foreground.png',
+  'tablet/src/main/resources/base/media/background.png',
+  'tablet/src/main/resources/base/media/foreground.png',
   'phone/src/main/resources/base/media/background.png',
   'phone/src/main/resources/base/media/foreground.png',
   'entry/src/main/resources/base/media/logo_dark.png',
+  'tablet/src/main/resources/base/media/logo_dark.png',
   'phone/src/main/resources/base/media/logo_dark.png',
   'entry/src/main/resources/base/media/startIcon.png',
+  'tablet/src/main/resources/base/media/startIcon.png',
   'phone/src/main/resources/base/media/startIcon.png',
   'entry/src/main/resources/rawfile/common/dshm_agent_icon.png',
+  'tablet/src/main/resources/rawfile/common/dshm_agent_icon.png',
   'phone/src/main/resources/rawfile/common/dshm_agent_icon.png',
 ];
 
 const VISIBLE_STRING_FILES = [
   'entry/src/main/resources/base/element/string.json',
   'entry/src/main/resources/en_US/element/string.json',
+  'tablet/src/main/resources/base/element/string.json',
+  'tablet/src/main/resources/en_US/element/string.json',
   'phone/src/main/resources/base/element/string.json',
   'phone/src/main/resources/en_US/element/string.json',
   'entry/src/main/resources/base/profile/agent_config.json',
+  'tablet/src/main/resources/base/profile/agent_config.json',
   'phone/src/main/resources/base/profile/agent_config.json',
   'entry/src/main/ets/insightintents/StartNewSessionImpl.ets',
   'phone/src/main/ets/insightintents/StartNewSessionImpl.ets',
@@ -407,19 +421,21 @@ function testSources() {
   }
 
   /*
-   * 【两个模块的 OSS 声明都必须存在、且核心版本与配方一致】（docs/328 复核发现的真问题）
+   * 【每个 HAP 模块的 OSS 声明都必须存在、且核心版本与配方一致】（docs/328 复核发现的真问题）
    *
    * `gen-oss-notices.mjs` 曾把输出目录**硬编码成只有 entry** ⇒ phone 那份永远停在
    * 生成它的那一天，而 `--check` 也只校验 entry。实测 phone 那时仍是 `+dshm.97`、
    * 还列着已被剥离的 `@deepseek-ai/dshm-meeting-ai` —— 而它**会随 phone HAP 上架**。
+   * 【2026-12-02 上架审核】三端拆分后 tablet 同理漏出（生成与校验都不含 tablet，
+   * 声明停在拆分当天版本）⇒ 模块列表补 tablet，与 entry/phone 同口径。
    *
-   * 这里钉三件事：① 两份都在；② 两份的 coreVersion 都等于配方；③ 两份的组件集合一致
+   * 这里钉三件事：① 每份都在；② 每份的 coreVersion 都等于配方；③ 各份的组件集合一致
    * （模板相同，内容不该分叉）。
    */
   {
     const wantCore = JSON.parse(read('hostcore/core-recipe.json')).coreVersion;
     const ossOf = {};
-    for (const mod of ['entry', 'phone']) {
+    for (const mod of ['entry', 'tablet', 'phone']) {
       const rel = `${mod}/src/main/resources/rawfile/licenses/OSS-NOTICES.json`;
       /*
        * 本门禁的 read() 按 cwd 相对路径读（全文件同一惯例），没有 ROOT/join。
@@ -441,10 +457,14 @@ function testSources() {
       ok(!JSON.stringify(oss).includes('dshm-meeting-ai'),
         `${mod} 的 OSS 声明不含已剥离的会议插件`);
     }
-    if (ossOf.entry !== undefined && ossOf.phone !== undefined) {
+    /* 组件集合一致性：以 entry 为基准逐模块比对（三端同一模板，不该分叉）。 */
+    if (ossOf.entry !== undefined) {
       const keys = ['upstream', 'npm', 'ohpm', 'runtimes', 'nativeLibs', 'copyleft'];
-      const same = keys.every((k) => JSON.stringify(ossOf.entry[k] ?? null) === JSON.stringify(ossOf.phone[k] ?? null));
-      ok(same, 'entry 与 phone 的 OSS 组件集合一致（同一份模板，不该分叉）');
+      for (const mod of ['tablet', 'phone']) {
+        if (ossOf[mod] === undefined) continue;
+        const same = keys.every((k) => JSON.stringify(ossOf.entry[k] ?? null) === JSON.stringify(ossOf[mod][k] ?? null));
+        ok(same, `entry 与 ${mod} 的 OSS 组件集合一致（同一份模板，不该分叉）`);
+      }
     }
   }
 
@@ -454,28 +474,41 @@ function testSources() {
   }
 
   ok(!existsSync('entry/src/main/resources/base/media/fish_logo.svg'), 'entry 源资源已移除鲸鱼 SVG');
+  ok(!existsSync('tablet/src/main/resources/base/media/fish_logo.svg'), 'tablet 源资源已移除鲸鱼 SVG');
   ok(!existsSync('phone/src/main/resources/base/media/fish_logo.svg'), 'phone 源资源已移除鲸鱼 SVG');
 
+  /* 四处 = AppScope + 三端各一份；tablet 与 entry/phone 实测逐字节一致（2026-12-02 核验）。 */
   ok(sha('AppScope/resources/base/media/background.png')
     === sha('entry/src/main/resources/base/media/background.png')
     && sha('entry/src/main/resources/base/media/background.png')
-    === sha('phone/src/main/resources/base/media/background.png'), '三处应用图标背景逐字节一致');
+    === sha('tablet/src/main/resources/base/media/background.png')
+    && sha('tablet/src/main/resources/base/media/background.png')
+    === sha('phone/src/main/resources/base/media/background.png'), '四处应用图标背景逐字节一致');
   ok(sha('AppScope/resources/base/media/foreground.png')
     === sha('entry/src/main/resources/base/media/foreground.png')
     && sha('entry/src/main/resources/base/media/foreground.png')
-    === sha('phone/src/main/resources/base/media/foreground.png'), '三处应用图标前景逐字节一致');
+    === sha('tablet/src/main/resources/base/media/foreground.png')
+    && sha('tablet/src/main/resources/base/media/foreground.png')
+    === sha('phone/src/main/resources/base/media/foreground.png'), '四处应用图标前景逐字节一致');
   ok(sha('entry/src/main/resources/base/media/logo_dark.png')
-    === sha('phone/src/main/resources/base/media/logo_dark.png'), 'entry / phone 启动标识一致');
+    === sha('tablet/src/main/resources/base/media/logo_dark.png')
+    && sha('tablet/src/main/resources/base/media/logo_dark.png')
+    === sha('phone/src/main/resources/base/media/logo_dark.png'), '三端启动标识一致');
   ok(sha('entry/src/main/resources/base/media/startIcon.png')
-    === sha('phone/src/main/resources/base/media/startIcon.png'), 'entry / phone 快捷方式图标一致');
+    === sha('tablet/src/main/resources/base/media/startIcon.png')
+    && sha('tablet/src/main/resources/base/media/startIcon.png')
+    === sha('phone/src/main/resources/base/media/startIcon.png'), '三端快捷方式图标一致');
   ok(sha('entry/src/main/resources/rawfile/common/dshm_agent_icon.png')
-    === sha('phone/src/main/resources/rawfile/common/dshm_agent_icon.png'), 'entry / phone Agent 图标一致');
+    === sha('tablet/src/main/resources/rawfile/common/dshm_agent_icon.png')
+    && sha('tablet/src/main/resources/rawfile/common/dshm_agent_icon.png')
+    === sha('phone/src/main/resources/rawfile/common/dshm_agent_icon.png'), '三端 Agent 图标一致');
 
   const entryNotice = read(FILES.entryNotice);
+  const tabletNotice = read(FILES.tabletNotice);
   const phoneNotice = read(FILES.phoneNotice);
   const rootNotice = read(FILES.rootNotice);
-  ok(entryNotice === phoneNotice, 'entry / phone 随包许可声明逐字一致');
-  for (const [label, text] of [['root', rootNotice], ['entry', entryNotice], ['phone', phoneNotice]]) {
+  ok(entryNotice === tabletNotice && tabletNotice === phoneNotice, '三端随包许可声明逐字一致');
+  for (const [label, text] of [['root', rootNotice], ['entry', entryNotice], ['tablet', tabletNotice], ['phone', phoneNotice]]) {
     ok(text.includes('Copyright (c) 2026 DeepSeek'), `${label} 声明保留 DeepSeek Harness 上游版权`);
     ok(text.includes('Copyright (c) 2026 sol'), `${label} 声明保留 DSHM 修改版权`);
     ok(text.includes('MIT License'), `${label} 声明包含 MIT License`);

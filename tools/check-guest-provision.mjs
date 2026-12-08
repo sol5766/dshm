@@ -5,6 +5,14 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
+
+/* 【UML-only 2026-12-01】本门禁测的是 QEMU guest 内工具供给（QGA 链路）；
+   QEMU 库已从随包资产移除 ⇒ 明确 SKIP，不再 import QEMU-only 模块。 */
+if (!existsSync('hostruntime/libs/arm64-v8a/libqemu-system-aarch64.so')) {
+  console.log('SKIP：QEMU 已移除，guest 工具供给门禁（QGA 链路）不适用');
+  process.exit(0);
+}
+
 import { guestExtraToolBootstrapScript, stageGuestPackages } from '../hostcore/plugins/dshm-vm-bash/lib/vm.js';
 import { QgaSession } from '../hostcore/plugins/dshm-vm-bash/lib/qga.js';
 

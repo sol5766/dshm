@@ -205,9 +205,16 @@ export class DiscoveryService extends EventEmitter {
     this.announceTick = send;
     this.timer = setInterval(send, this.announceIntervalMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
-    // Announce once immediately so a listener started afterwards does not wait a full interval.
-    setImmediate(send);
-    return Promise.resolve();
+    // 广播发送socket也必须开启SO_BROADCAST；接收socket上的选项不会传递给它。
+    return new Promise((resolve, reject) => {
+      socket.once('error', reject);
+      socket.bind(0, () => {
+        try { socket.setBroadcast(true); } catch (error) { reject(error); return; }
+        socket.off('error', reject);
+        send();
+        resolve();
+      });
+    });
   }
 
   /** @returns {Promise<void>} */
@@ -321,6 +328,6 @@ export function listenForHosts(options) {
       if (options.count !== undefined && found.size >= options.count) finish();
     });
     const timer = setTimeout(finish, options.durationMs ?? 5000);
-    service.startListener().then(finish, finish);
+    service.startListener().catch(finish);
   });
 }

@@ -489,7 +489,16 @@ async function runProgram(runtime, program, options = {}) {
     ...(options.signal === undefined ? {} : { signal: options.signal })
   });
   const result = await runtime.run(spec);
-  return { result, elapsedMs: Date.now() - started, spec };
+  // These fixtures either return a value as their last text block or fail with logs.
+  const logs = result.output.map(block => {
+    if (block.type !== 'text' || typeof block.text !== 'string') throw new Error('Expected text output');
+    return block.text;
+  });
+  let value = result.error ? undefined : logs.pop();
+  if (value !== undefined) {
+    try { value = JSON.parse(value); } catch { /* String completions are emitted verbatim. */ }
+  }
+  return { result: { ...result, value, logs }, elapsedMs: Date.now() - started, spec };
 }
 
 /** 内层：全部断言。 */
@@ -790,8 +799,8 @@ async function innerMain() {
     suite.throws("C13 保留 global（console）被拒", () => runtime.resolve({ ...base, bindings: [reserved] }), /reserved binding global/);
     const bad = namespaceOf("my-tools", [["x", async () => null]]);
     suite.throws("C13 非法标识符被拒", () => runtime.resolve({ ...base, bindings: [bad] }), /not a usable identifier/);
-    const pyWord = namespaceOf("lambda", [["x", async () => null]]);
-    suite.throws("C13 便携保留字（Python 的 lambda）也被拒", () => runtime.resolve({ ...base, bindings: [pyWord] }), /not a usable identifier/);
+    const reservedWord = namespaceOf("class", [["x", async () => null]]);
+    suite.throws("C13 JavaScript reserved word rejected", () => runtime.resolve({ ...base, bindings: [reservedWord] }), /not a usable identifier/);
     const dup = namespaceOf("tools", [["x", async () => null]]);
     suite.throws("C13 重复 global 被拒", () => runtime.resolve({ ...base, bindings: [dup, dup] }), /duplicate binding global/);
     const classClash = [namespaceOf("tools", [["x", async () => null]], { name: "dup2", memberNameProperty: "toolName" }), namespaceOf("dup2", [["y", async () => null]])];
@@ -895,8 +904,7 @@ async function innerMain() {
   // 故障形态是"挂载没成功 ⇒ `ctx.ptcRuntime` 缺席 ⇒ run_code 照旧不可用"，只看描述符不够。
   {
     const minimal = await runtime.run(runtime.resolve({ program: "return 1;", bindings: [] }));
-    suite.eq("H1 生产挂载实例上跑 `return 1;` ⇒ value 1", minimal.value, 1);
-    suite.eq("H1 logs 为空", minimal.logs, []);
+    suite.eq("H1 production return block", minimal.output, [{ type: 'text', text: '1' }]);
     suite.check("H1 无 error、且不带 sandbox 字段", minimal.error === undefined && !("sandbox" in minimal), JSON.stringify(Object.keys(minimal)));
 
     const tools = namespaceOf("tools", [["echo", async (args) => ({ n: args.n })]]);
@@ -904,8 +912,7 @@ async function innerMain() {
       program: "const r = await tools.echo({ n: 1 });\nconsole.log('sum', r.n + 5);\nreturn r.n + 2;",
       bindings: [tools]
     }));
-    suite.eq("H2 binding + console（同一条生产路径）⇒ value 3", withTools.value, 3);
-    suite.eq("H2 logs", withTools.logs, ["sum 6"]);
+    suite.eq("H2 production log and return blocks", withTools.output, [{ type: 'text', text: 'sum 6' }, { type: 'text', text: '3' }]);
     suite.check("H2 无 error", withTools.error === undefined, JSON.stringify(withTools.error));
   }
 

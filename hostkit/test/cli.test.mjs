@@ -5,12 +5,15 @@
  * child process and assert what a user (or the ArkTS client) actually sees: the pairing URI, the
  * manual code, the exit codes, and the advisories that keep hostkit optional.
  *
- * Only the short-lived commands are exercised here; `start` is covered by the tunnel e2e tests, which
- * drive the same server object directly.
+ * `start` deliberately never exits on its own, so it is exercised by the two dedicated tests below:
+ * they wait for the LAN connection report / pairing URI, then stop the child. That gap is exactly why
+ * a `path: 'lan'` validation error once went unnoticed while every short-lived command stayed green.
+ * The tunnel e2e tests additionally drive the same server object directly.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -49,6 +52,75 @@ function runCli(args, options = {}) {
     });
   });
 }
+
+/**
+ * Spawn a `start` command and wait until `needle` appears on stdout, then stop the child.
+ * Waiting for exit would hang: `commandStart` ends with `await new Promise(() => {})` on purpose.
+ * @param {string[]} args
+ * @param {string} needle
+ * @returns {Promise<{stdout: string, stderr: string}>}
+ */
+function runStartUntil(args, needle, timeoutMs = 15_000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [BIN, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let done = false;
+    const timer = setTimeout(
+      () => finish(new Error(`start did not print ${needle}; stdout=${stdout} stderr=${stderr}`)),
+      timeoutMs,
+    );
+    function finish(error) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    }
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk.toString('utf8');
+      if (stdout.includes(needle)) finish();
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+    child.on('error', finish);
+    child.on('exit', () => {
+      clearTimeout(timer);
+      if (!done) finish(new Error(`start exited before ${needle}; stdout=${stdout} stderr=${stderr}`));
+    });
+  });
+}
+
+test('`start` writes the LAN connection report (path=lan) and stays up', async (t) => {
+  const stateDir = tempDir(t, 'hostkit-cli-');
+  const { stdout, stderr } = await runStartUntil(
+    ['start', '--state-dir', stateDir, '--port', '0', '--dsh-port', '3199', '--no-discovery', '--no-audit'],
+    'connection: path=lan',
+  );
+  assert.doesNotMatch(stderr, /unknown connection path/);
+  assert.doesNotMatch(stdout, /unknown connection path/);
+  const report = JSON.parse(fs.readFileSync(path.join(stateDir, 'connection.json'), 'utf8'));
+  assert.equal(report.path, 'lan');
+  // dsh is absent here: RTT must be unknown, never a fabricated 0.
+  assert.equal(report.rttMs, null);
+  assert.equal(report.verified, false);
+});
+
+test('`start --pair` opens the pairing window on the LAN path', async (t) => {
+  const stateDir = tempDir(t, 'hostkit-cli-');
+  const { stdout, stderr } = await runStartUntil(
+    ['start', '--pair', '--state-dir', stateDir, '--port', '0', '--dsh-port', '3199', '--no-discovery', '--no-audit'],
+    'dshkit://pair?v=2',
+  );
+  assert.doesNotMatch(stderr, /unknown connection path/);
+  assert.doesNotMatch(stdout, /unknown connection path/);
+  assert.match(stdout, /connection: path=lan/);
+  assert.match(stdout, /manual code: \d{6}/);
+  const report = JSON.parse(fs.readFileSync(path.join(stateDir, 'connection.json'), 'utf8'));
+  assert.equal(report.path, 'lan');
+});
 
 test('no arguments prints usage and exits non-zero', async () => {
   const result = await runCli([]);
@@ -178,7 +250,7 @@ test('`pair --json` opens a window, prints a scannable URI, and closes on expiry
   const window = JSON.parse(line);
   assert.match(window.uri, /^dshkit:\/\/pair\?/);
   assert.match(window.manualCode, /^\d{6}$/);
-  assert.equal(window.payload.v, 1);
+  assert.equal(window.payload.v, 2);
   assert.equal(window.payload.tls, false);
   assert.equal(window.payload.hostkitPub.length > 20, true);
   assert.equal(typeof window.expiresAt, 'number');

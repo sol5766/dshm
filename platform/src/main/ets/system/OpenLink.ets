@@ -20,6 +20,12 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/openlink';
 
+/**
+ * EntryAbility 在 onCreate 时把自己的 UIAbilityContext 存进 AppStorage 的键。
+ * 网页侧（ArkWeb 同步桥回调）拿不到可靠的 UIAbilityContext，靠这个兜底。
+ */
+export const OPEN_LINK_CTX_KEY: string = 'dshm.ability.context';
+
 /** 只放行 http/https：其它 scheme（file:、want:、javascript:…）一律拒绝 */
 export function isOpenableUrl(url: string): boolean {
   const lower: string = url.trim().toLowerCase();
@@ -40,13 +46,38 @@ export async function openExternalUrl(url: string, context?: common.UIAbilityCon
     hilog.warn(DOMAIN, TAG, 'rejected non-http url');
     return false;
   }
+  /*
+   * 【2026-12-01 真机修复：平板/手机上「登录不跳浏览器」】
+   * 原来只用 `context ?? getContext()`。从 ArkWeb 的同步桥回调里调进来时，
+   * `getContext()` 拿到的**不一定是 UIAbilityContext**（可能是应用级 context），
+   * `openLink` 于是抛错，而这里只打一条 warn ⇒ 用户侧只看到"点了没反应"。
+   * 现在按「显式传入 → AppStorage 里由 EntryAbility 存的 ctx → getContext()」三路取，
+   * 并在拿不到 UIAbilityContext 时把原因说清楚（失败不再静默）。
+   */
   try {
-    const abilityCtx: common.UIAbilityContext = context ?? (getContext() as common.UIAbilityContext);
+    let abilityCtx: common.UIAbilityContext | undefined = context;
+    if (abilityCtx === undefined) {
+      const stored = AppStorage.get<common.UIAbilityContext>(OPEN_LINK_CTX_KEY);
+      if (stored !== undefined) {
+        abilityCtx = stored;
+      }
+    }
+    if (abilityCtx === undefined) {
+      const fallback = getContext() as common.UIAbilityContext;
+      abilityCtx = fallback;
+    }
+    if (abilityCtx === undefined) {
+      hilog.error(DOMAIN, TAG, 'openLink 没有可用的 UIAbilityContext：url=%{public}s', url);
+      return false;
+    }
     await abilityCtx.openLink(url.trim(), { appLinkingOnly: false });
+    hilog.info(DOMAIN, TAG, 'openLink ok: %{public}s', url);
     return true;
   } catch (err) {
     const e = err as BusinessError;
-    hilog.warn(DOMAIN, TAG, 'openLink failed: %{public}s', e.message);
+    /* 失败必须可见：以前这里只有 warn，真机上表现为"点了没反应、日志也找不到"。 */
+    hilog.error(DOMAIN, TAG, 'openLink failed: code=%{public}d msg=%{public}s url=%{public}s',
+      e.code, e.message, url);
     return false;
   }
 }

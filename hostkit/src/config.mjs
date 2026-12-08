@@ -79,6 +79,8 @@ export const BOOLEAN_FLAGS = Object.freeze({
   '--pair': { key: 'pair', value: true, help: 'open a pairing window right after `start`' },
   '--json': { key: 'json', value: true, help: 'machine-readable output' },
   '--quiet': { key: 'quiet', value: true, help: 'only print errors' },
+  /* 扫码即连：把 dsh 的一次性 token 放进配对 URI。默认关闭（token 会出现在终端与二维码里）。 */
+  '--with-dsh-token': { key: 'withDshToken', value: true, help: 'include the dsh startup token in the pairing URI' },
 });
 
 /**
@@ -88,6 +90,7 @@ export const BOOLEAN_FLAGS = Object.freeze({
 export const VALUE_FLAGS = Object.freeze({
   '--port': { key: 'port', help: 'hostkit listener port', number: true },
   '--bind': { key: 'bindHost', help: 'hostkit listener bind address' },
+  '--advertise-host': { key: 'advertiseHost', help: 'DNS name or IPv6 address published in TLS pairing links' },
   '--discovery-port': { key: 'discoveryPort', help: 'UDP discovery port', number: true },
   '--dsh-port': { key: 'dshPort', help: 'loopback port of the dsh Host', number: true },
   '--dsh-cmd': { key: 'dshCmd', help: 'command that starts the dsh Host' },
@@ -102,6 +105,13 @@ export const VALUE_FLAGS = Object.freeze({
   '--ping-interval': { key: 'pingIntervalMs', help: 'tunnel heartbeat interval in ms', number: true },
   '--max-body': { key: 'maxBodyBytes', help: 'max tunnel HTTP body size in bytes', number: true },
   '--tail': { key: 'tail', help: 'number of audit records to print', number: true },
+  /* `history compact` 与 `ssh` 子命令用到的旗标；不在这里登记会被 parseArgv 判为未知。 */
+  '--out': { key: 'out', help: 'output file for `history compact`' },
+  '--max-field-bytes': { key: 'maxFieldBytes', help: 'per-field threshold for `history compact`', number: true },
+  '--remote-port': { key: 'remotePort', help: 'remote dsh port for `ssh start`', number: true },
+  '--local-port': { key: 'localPort', help: 'local forward port for `ssh start`', number: true },
+  '--identity': { key: 'identity', help: 'ssh identity file for `ssh start`' },
+  '--mode': { key: 'mode', help: 'managed|connect for `ssh start`' },
 });
 
 /**

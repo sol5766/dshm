@@ -1,3 +1,6 @@
+import pickerProbe from 'libdshmpicker.so';
+import type { PickerResult } from '../../cpp/types/libdshmpicker/index';
+
 /**
  * Web 壳页：官方 apps/desktop 的鸿蒙等价物。
  *
@@ -33,6 +36,9 @@ import { webview } from '@kit.ArkWeb';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { inputDevice } from '@kit.InputKit';
+import { connection } from '@kit.NetworkKit';
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 // `PermissionRequestResult` / `Permissions` 是 AbilityKit 的**顶层**导出，
@@ -54,6 +60,7 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import { FloatingBallService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
@@ -64,7 +71,7 @@ import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@ki
 import { PickOutcome, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
-import { rememberFolderGrant } from 'platform';
+import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
 import type { GrantOutcome } from 'platform';
 import { EVENT_PICKER_SUBSTITUTED, EVENT_KEY_PICKER_REASON, EVENT_KEY_PICKER_PATH } from 'platform';
 import type { PickedFolder } from 'platform';
@@ -1440,8 +1447,20 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     if (typeof form !== 'string' || form.length === 0) { return; }
     var phone = form === 'phone';
     var foldable = form === 'foldable';
-    var compact = phone;
-    if (!compact) {
+    /*
+     * 【2026-11-27 用户裁决：侧栏按屏幕宽窄自适应】直板机（form=phone）不再恒 compact：
+     *   · 宽屏（可视区 ≥768vp，阔直板横屏 / 手机横屏）⇒ 不挂 dshm-compact，交官方
+     *     常驻侧栏，用户可见左侧边栏（此前 compact 抽屉默认收起 ⇒ 横屏看不到侧栏）；
+     *   · 窄屏（竖屏 / 读不到宽度）⇒ 仍 compact，走抽屉（既有行为不变）。
+     * 宽度来自原生桥 platformViewWidth（读不到返回 -1 ⇒ 按窄屏保守处理）；
+     * 折叠屏判据完全不变：foldable 的 compact 仍只由 platformSingleScreen 决定，
+     * 故 desktop 判据里的 (foldable && !compact) 双屏/三屏归桌面档口径原样保留。
+     */
+    var viewW = -1;
+    try { viewW = typeof b.platformViewWidth === 'function' ? b.platformViewWidth() : -1; } catch (evw) { viewW = -1; }
+    var wideScreen = viewW >= 768;
+    var compact = phone ? !wideScreen : false;
+    if (!phone) {
       try { compact = typeof b.platformSingleScreen === 'function' ? b.platformSingleScreen() === true : false; } catch (e3) { compact = false; }
     }
     var pcm = false;
@@ -1483,7 +1502,7 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     lastCompact = compact;
     isDesktop = desktop;
     log('platform form = ' + form + ' compact=' + compact + ' phone=' + phone
-      + ' desktop=' + desktop
+      + ' desktop=' + desktop + ' viewW=' + viewW
       + (first ? '' : ' (reclassified)'));
   }
   /* 【为什么是 300ms 巡检而不是 MutationObserver】状态只有一个来源（按钮的 aria-label），
@@ -1860,6 +1879,14 @@ const MOBILE_ENTER_SHIM_JS: string = `(function () {
     if (ev.key !== 'Enter' && ev.code !== 'Enter' && ev.keyCode !== 13) { stats.reason = 'not-enter'; return; }
     if (ev.isComposing === true || ev.keyCode === 229) { stats.reason = 'composing'; return; }
     if (ev.shiftKey === true || ev.ctrlKey === true || ev.altKey === true || ev.metaKey === true) { stats.reason = 'modifier'; return; }
+    /* 物理键盘旁路（反馈 1010036，与 tablet/PC 壳同源）：蓝牙/外接键盘的 Enter
+       是「发送」语义，不吃软键盘的换行改写；桥不在/读失败按无键盘处理。 */
+    try {
+      var bridge = globalThis.__DSHM_BRIDGES__;
+      if (bridge && typeof bridge.platformPhysicalKeyboard === 'function' && bridge.platformPhysicalKeyboard() === true) {
+        stats.reason = 'physical-keyboard'; return;
+      }
+    } catch (e) {}
     if (!mobileForm()) { stats.reason = 'not-handheld'; return; }
     if (menuOpen(ev.target)) { stats.reason = 'menu-open'; return; }
     if (!inComposer(ev.target)) { stats.reason = 'outside-composer'; return; }
@@ -3517,6 +3544,8 @@ class DshDirectoryPickerBridge {
         `from=${path} handheld=${handheld ? 'true' : 'false'} granted=${granted.note}`);
       const pub: PickedFolder = claimed !== undefined ? claimed : await publicDownloadFolder(ctx);
       if (pub.outcome === PickOutcome.PICKED && pub.path.length > 0) {
+        // 仅当新选目录与已记录 UML 根冲突才清；仍在已授权根内则保留正常授权。
+        await clearUmlWorkspaceRootOnConflict(ctx, path);
         hilog.warn(DOMAIN, TAG, '所选目录不可写，已改用应用公共目录 path=%{public}s', pub.path);
         this.writeDiagMarker('diag-picker-public-path', `to=${pub.path}`);
         // 【GitHub #3 的 R3：换路径必须让用户知道】"用户选了 A、实际工作区是 B" 这件事
@@ -3665,6 +3694,16 @@ const TOP_BAR_HEIGHT: number = 38;
    * `tools/check-decor-button-mode.mjs` 直接求值断言（含「桌面形态必须恒为 0」与常量的上下限）。
    */
 const HANDHELD_DECOR_INSET_VP: number = 36;
+
+/**
+ * 手持档 Web 内容框底部的"呼吸位"（vp）。
+ *
+ * 【为什么需要（2026-12-07 用户反馈）】安全区读数只保证内容不压进系统手势区，但会话
+ * 输入框（composer）的固定底栏视觉上仍贴着小白条 ⇒ 用户要求"底部往上收一点"。
+ * 手持档在 Web 内容框底部再让这一小段，整页（含固定底栏）随之上移；桌面形态恒 0
+ * ⇒ 与改动前逐像素相同（padding 0 = 无效果）。
+ */
+const WEB_BOTTOM_BREATH_VP: number = 8;
 
 function decorTopInsetVp(decorPresent: boolean): number {
   return decorPresent ? HANDHELD_DECOR_INSET_VP : 0;
@@ -3963,6 +4002,106 @@ struct WebApp {
   /** 壳页创建时刻 + 是否已写过成功摘要（与 entry 壳同一口径，见那边 R10 注释）。 */
   private bootStartedAt: number = Date.now();
   private bootSummaryWritten: boolean = false;
+  @State private windowProbeBeta: boolean = false;
+  @State private windowProbeResult: string = '';
+  @State private pickerBusy: boolean = false;
+  @State private debugPortText: string = '';
+  private discoverGeneration: number = 0;
+  /**
+   * 本机调试端点发现（只发现，不认证）。
+   *
+   * 【为什么走「同步受理 + 异步回传」】桥是 javaScriptProxy，只能同步返回；而原生
+   * 发现要做一次带超时的 UDP 往返，不能阻塞 UI 线程。于是照 startPick 的三段式：
+   * 同步返回 'ok' 表示已受理，结果经 `__DSHM_DEVICE_DISCOVER__(id, json)` 送回请求页面。
+   *
+   * 【口径】stage 30 只代表循环回环上有人应答并报出了端口；**不代表已获得系统调试
+   * 授权**。页面必须据此显示「已发现端点（未认证）」，不得显示「已连接」。
+   */
+  private async runDeviceDiscover(id: number, page: string, generation: number): Promise<void> {
+    let stage: number = 33;
+    let port: number = 0;
+    try {
+      const r: PickerResult = await pickerProbe.discoverLocalDebug();
+      stage = r.stage;
+      port = r.sdkError;
+    } catch (_) { /* stage 33: discovery failed */ }
+    if (generation !== this.discoverGeneration) { return; }
+    hilog.info(DOMAIN, TAG, '本机发现阶段 %{public}d 代码 %{public}d', stage, port);
+    const js: string = `(() => { const cb = globalThis.__DSHM_DEVICE_DISCOVER__; if (typeof cb === 'function' && cb.page === ${JSON.stringify(page)}) cb(${id}, {stage:${stage}, port:${port}}); })()`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, '调试端点回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '调试端点回传异常');
+    }
+  }
+  private startDeviceDiscover(id: number, page: string): string {
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof page !== 'string' || !new RegExp('^[0-9a-f]{32}$').test(page)) { return 'error'; }
+    hilog.info(DOMAIN, TAG, '收到本机发现请求');
+    this.runDeviceDiscover(id, page, ++this.discoverGeneration);
+    return 'ok';
+  }
+  /**
+   * 手动端口的 TCP 连通性测试（用户从“设置 → 无线调试”读取端口）。
+   * 这不是认证，只回答“本机该端口此刻是否可连”。
+   */
+  private async runDeviceProbe(id: number, page: string, port: number, generation: number): Promise<void> {
+    let stage: number = 36;
+    try {
+      const r: PickerResult = await pickerProbe.testLocalPort(port);
+      stage = r.stage === 20 ? 35 : 36;
+    } catch (_) { stage = 36; }
+    if (generation !== this.discoverGeneration) { return; }
+    hilog.info(DOMAIN, TAG, '本机端口探测阶段 %{public}d 端口 %{public}d', stage, port);
+    const js: string = `(() => { const cb = globalThis.__DSHM_DEVICE_DISCOVER__; if (typeof cb === 'function' && cb.page === ${JSON.stringify(page)}) cb(${id}, {stage:${stage}, port:${port}}); })()`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, '调试端口回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '调试端口回传异常');
+    }
+  }
+  private startDeviceProbe(id: number, page: string, port: number): string {
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof page !== 'string' || !new RegExp('^[0-9a-f]{32}$').test(page)) { return 'error'; }
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65535) { return 'error'; }
+    hilog.info(DOMAIN, TAG, '收到本机端口探测请求');
+    this.runDeviceProbe(id, page, port, ++this.discoverGeneration);
+    return 'ok';
+  }
+  private async testDebugPort(): Promise<void> {
+    if (!this.windowProbeBeta || this.pickerBusy) { return; }
+    const port: number = Number(this.debugPortText);
+    if (!/^[0-9]{1,5}$/.test(this.debugPortText) || port < 1 || port > 65535) { this.windowProbeResult = '请输入本机无线调试页显示的端口'; return; }
+    this.pickerBusy = true;
+    try {
+      const r: PickerResult = await pickerProbe.testLocalPort(port);
+      this.windowProbeResult = r.stage === 20 ? `本机端口 ${port} TCP 可达；未进行 HDC 认证，连接已关闭` : `本机端口 ${port} 未连通，errno ${r.sdkError}`;
+    } catch (_) { this.windowProbeResult = '本机端口探测失败'; } finally { this.pickerBusy = false; }
+  }
+  private async testPhonePicker(): Promise<void> {
+    if (!this.windowProbeBeta || this.pickerBusy) { return; }
+    this.pickerBusy = true;
+    try {
+      if (!this.decorWin || !this.decorWin.isFocused()) { this.windowProbeResult = '手机窗口未获焦，未请求选窗'; return; }
+      const result: PickerResult = await pickerProbe.testPicker();
+      const labels: string[] = ['选中了窗口（身份未核验）', '非窗口选择，已拒绝', '用户取消', '20 秒未收到选择或取消回调', '已有请求或上次释放失败', '创建实例失败', '注册选择回调失败', '注册状态回调失败', '设置只选窗口失败', '初始化成功（码 0），系统未接受启动前选窗', '读取选择类型失败', '释放失败', '指定窗口无音频初始化失败，未请求选窗'];
+      this.windowProbeResult = `${labels[result.stage] || '未知状态'}；阶段 ${result.stage}，系统码 ${result.sdkError}。未启动录屏。`;
+    } catch (_) { this.windowProbeResult = '手机原生探针调用失败；未获取窗口内容'; }
+    finally { this.pickerBusy = false; }
+  }
+  private readOwnWindowOnce(): void {
+    this.windowProbeResult = '';
+    if (!this.windowProbeBeta) { return; }
+    try {
+      const win = this.decorWin;
+      if (!win || !win.isFocused()) { this.windowProbeResult = '未获焦或窗口未就绪：未读取'; return; }
+      const props = win.getWindowProperties();
+      this.windowProbeResult = `本应用窗口 ${props.id}，${props.windowRect.width} × ${props.windowRect.height} px；本次读取已结束`;
+    } catch (_) { this.windowProbeResult = '当前系统未提供窗口读数；已停止'; }
+  }
+  onPageHide(): void { this.windowProbeResult = ''; }
   private decorWin: window.Window | undefined = undefined;
   /**
    * 本机是否手持形态（手机 / 平板）。判据即 platform 的 isHandheldForm()
@@ -4252,6 +4391,15 @@ struct WebApp {
     ,'platformForm': (): string => this.pcMode || !this.handheld
       ? 'desktop'
       : (this.phone ? 'phone' : (this.foldable ? 'foldable' : 'tablet'))
+    /*
+     * 【2026-11-27 按宽窄自适应】向页面垫片提供 Web 可视区宽度（vp），让侧栏档位
+     * 能按屏幕宽窄决定（阔直板横屏显示常驻侧栏、小平板竖屏走抽屉）。
+     * 由原生读 lastWebAreaWidth（vp，随窗口/Web 面积事件更新），比页面内 window.innerWidth
+     * 在几何落定前更稳；读不到（启动早期 -1）返回 -1 ⇒ 垫片按窄屏保守处理。
+     */
+    ,'platformViewWidth': (): number => this.lastWebAreaWidth > 0 ? this.lastWebAreaWidth : -1
+    ,'deviceControlDiscover': (id: number, page: string): string => this.startDeviceDiscover(id, page)
+    ,'deviceControlProbe': (id: number, page: string, port: number): string => this.startDeviceProbe(id, page, port)
     ,'platformPcMode': (): boolean => this.pcMode === true
     /* 设置横置 / 登录引导共用的“当前只有一块可用屏”判据。 */
     ,'platformSingleScreen': (): boolean => this.phone || isFoldableSingleScreen()
@@ -4271,6 +4419,11 @@ struct WebApp {
     ,'stopReadAloud': (): void => this.readAloud.stop()
     /* 系统分享（Share Kit）：面板形态交给系统，不自绘。 */
     ,'shareText': (text: string): string => this.sharePlainText(text)
+    ,'deviceControlScanQr': (): string => this.startScanQr()
+    /* 物理键盘在否（反馈 1010036）：Enter 垫片旁路判据，与 tablet/PC 壳同源。 */
+    ,'platformPhysicalKeyboard': (): boolean => this.physicalKeyboard
+    ,'platformOcrStart': (id: number, page: string): string => this.startOcr(id, page)
+    ,'platformNetworkType': (): string => this.networkType
   };
 
   /**
@@ -4283,6 +4436,7 @@ struct WebApp {
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       SyncRoot.attach(ctx === undefined || ctx === null ? '' : ctx.filesDir);
+      if (ctx !== undefined && ctx !== null) { SyncEngine.attachAccount(ctx); }
     } catch (e) {
       /* 读不到就留空：分区会显示"尚未统计"，不伪造数字 */
     }
@@ -4325,6 +4479,9 @@ struct WebApp {
            * 静默授权本来就**不需要界面**：直接调、成功后由状态回流驱动分区刷新。
            */
           this.confirmCloudLogin();
+          break;
+        case 'cancel':
+          SyncEngine.cancelCurrent();
           break;
         case CLOUD_ACTION_SIGNOUT:
           SyncEngine.signOut();
@@ -4429,12 +4586,15 @@ struct WebApp {
 
   private runSilentLogin(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    const request: number = SyncEngine.beginLogin();
     silentSignIn(ctx).then((result): void => {
+      if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.CANCELED) {
         return;
       }
       if (result.kind === SilentSignInKind.OK) {
         SyncEngine.adoptLogin(result.unionId);
+        const generation: number = SyncEngine.currentGeneration();
         this.toast('已登录华为账号');
         /*
          * docs/378：登录成功后**尽力**读取账号展示名（昵称 / 匿名手机号 / 匿名邮箱）。
@@ -4442,7 +4602,7 @@ struct WebApp {
          * 账号卡会退回「已登录」，绝不退回显示 `****abcd`。
          */
         fetchAccountDisplayName(ctx).then((profile): void => {
-          if (profile.ok) {
+          if (profile.ok && generation === SyncEngine.currentGeneration()) {
             SyncEngine.adoptAccountLabel(profile.label);
           }
         }).catch((): void => {
@@ -4452,8 +4612,8 @@ struct WebApp {
         this.toast(result.reason);
       }
     }).catch((): void => {
-      this.toast('登录失败');
-    });
+      if (request === SyncEngine.currentGeneration()) { this.toast('登录失败'); }
+    }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
   /** 轻量提示（失败原因不能只写进状态：用户此刻可能没盯着面板）。 */
@@ -5147,7 +5307,58 @@ struct WebApp {
 
   private glassCapabilityDeclared: boolean = false;
 
+  /*
+   * 蓝牙/外接物理键盘探测（反馈 1010036，与平板/PC 壳同源）。
+   * 【为什么 phone 也要】MOBILE_ENTER_SHIM_JS 把裸 Enter 换成 Shift+Enter（软键盘
+   * 「换行=换行」）；接上蓝牙键盘后这条拦截会吃掉硬件 Enter ⇒ 发不出去。
+   * 垫片经 __DSHM_BRIDGES__.platformPhysicalKeyboard() 读这里：有物理键盘时旁路，
+   * 裸 Enter 原样交回官方（=发送）。实现逐字搬自 tablet 壳（inputDevice 无需权限）。
+   */
+  private physicalKeyboard: boolean = false;
+  /*
+   * 当前默认网络承载（wifi / cellular / ethernet / other / none / unknown）。
+   * 供「设备与连接」的无线调试提示用：**无线调试只能在 Wi-Fi 下开启**，
+   * 移动数据下查不到端口时必须能告诉用户因果，而不是只报“失败”。
+   */
+  private networkType: string = 'unknown';
+  private networkChanged: (data: connection.NetCapabilityInfo) => void = (_data: connection.NetCapabilityInfo): void => { void this.refreshNetworkType(); };
+  private netConnection: connection.NetConnection | undefined = undefined;
+  private async refreshNetworkType(): Promise<void> {
+    try {
+      const net: connection.NetHandle = await connection.getDefaultNet();
+      if (net === undefined || net === null || net.netId === 0) { this.networkType = 'none'; return; }
+      const caps: connection.NetCapabilities = await connection.getNetCapabilities(net);
+      const bearers: connection.NetBearType[] = caps.bearerTypes ?? [];
+      this.networkType = bearers.includes(connection.NetBearType.BEARER_WIFI) ? 'wifi'
+        : bearers.includes(connection.NetBearType.BEARER_CELLULAR) ? 'cellular'
+          : bearers.includes(connection.NetBearType.BEARER_ETHERNET) ? 'ethernet' : 'other';
+    } catch (e) {
+      this.networkType = 'unknown';
+    }
+  }
+  private keyboardMonitoring: boolean = false;
+  private keyboardRevision: number = 0;
+  private keyboardChanged: (event: inputDevice.DeviceListener) => void = (_event: inputDevice.DeviceListener): void => {
+    this.refreshPhysicalKeyboard();
+  };
+
+  private refreshPhysicalKeyboard(): void {
+    const revision: number = ++this.keyboardRevision;
+    inputDevice.getDeviceList().then(async (ids: number[]): Promise<void> => {
+      let found: boolean = false;
+      for (const id of ids) {
+        const kind: inputDevice.KeyboardType = await inputDevice.getKeyboardType(id);
+        if (kind === inputDevice.KeyboardType.ALPHABETIC_KEYBOARD) { found = true; }
+      }
+      if (this.keyboardMonitoring && revision === this.keyboardRevision) { this.physicalKeyboard = found; }
+    }).catch((): void => {});
+  }
+
   aboutToAppear(): void {
+    try {
+      const probeCtx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.windowProbeBeta = probeCtx.abilityInfo.bundleName === 'com.dshm.dshmbeta';
+    } catch (_) { this.windowProbeBeta = false; }
     this.startupPageActive = true;
     this.nativeCaptureDisposed = false;
     // 启动页首帧就要定深浅：web 主题还没上报，只能读系统 colorMode（见 systemAppearance）。
@@ -5181,6 +5392,18 @@ struct WebApp {
       this.onHostBootErrorChanged();
     }
     this.setupDecorAvoidance();
+    /* 物理键盘探测（反馈 1010036）：监听设备增删，首拍即查一次。 */
+    this.keyboardMonitoring = true;
+    this.refreshPhysicalKeyboard();
+    try { inputDevice.on('change', this.keyboardChanged); } catch (e) {}
+    void this.refreshNetworkType();
+    try {
+      this.netConnection = connection.createNetConnection();
+      this.netConnection.on('netCapabilitiesChange', this.networkChanged);
+      this.netConnection.register((): void => {});
+    } catch (e) {
+      this.netConnection = undefined;
+    }
     /*
      * 底部手势区沉浸（docs/130）：只在手持档接管，且必须在**首帧布局之前**定下来 ——
      * bottomInsetVp 是 build() 里那几处 expandSafeArea 的入参，读到 0 就整条不生效。
@@ -5197,6 +5420,7 @@ struct WebApp {
   }
 
   onPageShow(): void {
+    this.startFloatingBallService();
     this.applyLaunchAction();
     this.applyLaunchRoute();
   }
@@ -5329,6 +5553,19 @@ struct WebApp {
   }
 
   aboutToDisappear(): void {
+    FloatingBallService.stopPolling();
+    /* 物理键盘探测收尾（反馈 1010036）：摘监听、废掉在途异步拍，与 tablet 壳同源。 */
+    this.keyboardMonitoring = false;
+    this.keyboardRevision++;
+    this.physicalKeyboard = false;
+    try { inputDevice.off('change', this.keyboardChanged); } catch (e) {}
+    try {
+      if (this.netConnection !== undefined) {
+        this.netConnection.unregister((): void => {});
+      }
+    } catch (e) { /* 注销失败不影响页面 */ }
+    this.netConnection = undefined;
+    this.discoverGeneration++;
     this.nativeCaptureDisposed = true;
     this.cancelNativeCapture();
     this.startupPageActive = false;
@@ -5732,7 +5969,39 @@ struct WebApp {
   }
 
   /** 宿主重启后会带新 token 再次发布：Web 的 src 变化即触发重新加载 */
+  /** 启动闪控球状态轮询（launchUrl 就绪后由宿主开关驱动，3s 一次）。 */
+  /** 图片文字识别（2026-12-07）：异步 OCR → runJavaScript 回传面板。 */
+  private startOcr(id: number, page: string): string {
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof page !== 'string' || !new RegExp('^[0-9a-f]{32}$').test(page)) { return 'error'; }
+    this.runOcr(id, page);
+    return 'ok';
+  }
+  private async runOcr(id: number, page: string): Promise<void> {
+    let text: string = '';
+    let error: string = '';
+    try {
+      text = await OcrService.pickAndRecognize();
+    } catch (e) {
+      error = (e as BusinessError).message ?? String(e);
+    }
+    const js: string = `(() => { const cb = globalThis.__DSHM_OCR__; if (typeof cb === 'function' && cb.page === ${JSON.stringify(page)}) cb(${id}, {ok:${text.length > 0}, text:${JSON.stringify(text)}, error:${JSON.stringify(error)}}); })()`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, 'OCR 回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'OCR 回传异常');
+    }
+  }
+  private startFloatingBallService(): void {
+    if (this.launchUrl.length === 0) return;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    if (ctx === undefined) return;
+    FloatingBallService.startPolling(ctx, this.launchUrl);
+  }
+
   private onLaunchUrlChanged(): void {
+    this.startFloatingBallService();
     if (this.launchUrl.length > 0) {
       this.enterLoading();
       this.loadPreparedHostPage();
@@ -6910,6 +7179,29 @@ struct WebApp {
     event.result.handleFileList(scanUris(files));
   }
 
+  private async runScanQr(): Promise<void> {
+    let text: string = '';
+    try {
+      const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const result = await scanBarcode.startScanForResult(ctx, { scanTypes: [scanCore.ScanType.QR_CODE] });
+      text = result !== undefined && result !== null && typeof result.originalValue === 'string' ? result.originalValue : '';
+    } catch (e) {
+      text = '';
+    }
+    const js: string = `if (typeof globalThis.__DSHM_SCAN_QR__ === 'function') { globalThis.__DSHM_SCAN_QR__(${JSON.stringify(text)}); }`;
+    try {
+      this.controller.runJavaScript(js, (err: BusinessError, _r: string) => {
+        if (err) { hilog.warn(DOMAIN, TAG, '扫码回传失败'); }
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '扫码回传异常');
+    }
+  }
+  private startScanQr(): string {
+    this.runScanQr();
+    return 'ok';
+  }
+
   build() {
     Column() {
       Stack() {
@@ -6961,7 +7253,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText'],
+            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -6975,6 +7267,7 @@ struct WebApp {
             this.loadPreparedHostPage();
           })
           .onPageBegin((event: OnPageBeginEvent) => {
+            this.discoverGeneration++;
             this.cancelNativeCapture();
             // 【Web 预挂】about:blank 的导航不进阶段机（不算加载开始）
             if (this.isStartupBlankNavigation(event.url)) {
@@ -7159,6 +7452,29 @@ struct WebApp {
             }
             this.fail(`主资源加载失败：${event.error.getErrorInfo()}`);
           })
+          /*
+           * 【2026-11-27 崩溃自愈】ArkWeb 渲染进程可能因引擎缺陷异常退出：
+           * 上架自检里 MatePad Pro 在 blink::PAC_TransitionInterpolation::Apply
+           * 处 SIGSEGV（引擎侧 PAC 指针异常，非本应用代码直接崩溃）。
+           * 进程退出后 Web 组件不会自动重建 ⇒ 用户看到白屏，表现为「会话连不上」。
+           * 这里复用启动期的重试链：按「时序性失败」处理，保持启动页并自动重载。
+           */
+          .onRenderExited((event: OnRenderExitedEvent) => {
+            hilog.error(DOMAIN, TAG, 'render 进程异常退出：reason=%{public}d',
+              event.renderExitReason);
+            /*
+             * 【2026-11-27 崩溃恢复加固】render 进程被内核杀掉后，其 JS 上下文、
+             * 注入垫片（登录 waiting-browser 轮询 / 侧栏状态机）与 javaScriptProxy 桥
+             * 全部随之消失。此时必须走**完整文档加载**才能由 javaScriptOnDocumentStart
+             * 重建全部垫片与桥；若沿用 preparedLaunchUrl 去重而走 controller.refresh()，
+             * 可能复用已死的旧上下文 ⇒ 表现为"插件安装 / 登录跳转点了没反应"。
+             * 清掉去重锚点，强制后续 retry() 用 loadUrl 重新加载 launchUrl。
+             */
+            this.preparedLaunchUrl = '';
+            this.dirPickerBridge.writeDiagMarkerPublic('diag-web-render-exit',
+              `reason=${event.renderExitReason}（清 preparedLaunchUrl，强制完整重载）`);
+            this.fail(`页面渲染进程异常退出（${event.renderExitReason}）`);
+          })
           .onHttpErrorReceive((event?: OnHttpErrorReceiveEvent) => {
             if (event === undefined || !event.request.isMainFrame()) {
               return;
@@ -7175,6 +7491,12 @@ struct WebApp {
           })
           .width('100%')
           .height('100%')
+          /*
+           * 【2026-12-07 用户反馈：composer 底边贴住小白条】安全区只挡"压进手势区"，
+           * 输入框底栏视觉上仍贴边 ⇒ 手持档再留 WEB_BOTTOM_BREATH_VP 呼吸位，把 Web 内容框
+           * （含页面内固定底栏）整体上移一小段；桌面形态为 0，与改动前逐字相同。
+           */
+          .padding({ bottom: this.handheld ? WEB_BOTTOM_BREATH_VP : 0 })
           /*
            * 底部手势区（docs/130 → docs/187）：Web **不再**向下扩进系统安全区。
            * 根容器与 Stack 仍各自 expandSafeArea 并画满主题底色；Web 止于安全区上沿，

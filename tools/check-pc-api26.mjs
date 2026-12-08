@@ -64,9 +64,11 @@ export function collectProblems(sources = Object.fromEntries(
   }
 
   const expectedDevices = new Map([
-    /* 【2026-11-08】entry 同时声明 tablet + 2in1（Edge/Pro Max 按 PC 应用分发）；
-       hostruntime 仍三面齐全。原独立 pc 壳已并入 entry。 */
-    ['moduleEntry', ['tablet', '2in1']],
+    /* 【2026-11-28 死规定】三端各自 HAP，按设备**当前形态**命中：
+       PC 形态 → entry(2in1)；平板形态 → tablet(tablet)；手机 → phone(phone)。
+       一个设备类型只能有一个 HAP，不允许"双形态统一按 2in1"。
+       hostruntime 三面齐全。原独立 pc 壳已并入 entry。 */
+    ['moduleEntry', ['2in1']],
     ['modulePhone', ['phone']],
     ['moduleShared', ['phone', 'tablet', '2in1']],
   ])
@@ -135,7 +137,7 @@ if (process.argv.includes('--self-test')) {
       name: '双形态 entry 丢掉 tablet deviceType',
       sources: {
         ...sources,
-        moduleEntry: sources.moduleEntry.replace('"tablet"', '"2in1"')
+        moduleEntry: sources.moduleEntry.replace('"tablet",', '')
       }
     },
     {
@@ -165,7 +167,7 @@ if (process.argv.includes('--self-test')) {
 console.log('# 多 HAP 工程最低 API 23 / 目标 API 26 门禁')
 const problems = collectProblems(sources)
 if (problems.length === 0) {
-  console.log('✅ 最低兼容 API 为 23、target 为 26.0.0；双形态 entry、phone 与公共 HSP 设备面符合基线。')
+  console.log('✅ 最低兼容 API 为 23、target 为 26.0.0；entry(tablet+2in1) / phone(phone) 与公共 HSP 设备面符合基线。')
   process.exit(0)
 }
 for (const problem of problems) console.log(`  ✗ ${problem}`)

@@ -248,6 +248,56 @@ test('destroy() aborts in-flight requests and closes every stream', async (t) =>
   await assert.rejects(pending);
 });
 
+test('同一会话重复打开流不会覆盖现有连接', async (t) => {
+  const host = await startFakeHost(t);
+  const proxy = new HostProxy({ dshPort: host.port });
+  t.after(() => proxy.destroy());
+  const hooks = { onData: () => {}, onClose: () => {} };
+  const pending = proxy.openStream('same', '/api/remote.mux', hooks);
+  await assert.rejects(proxy.openStream('same', '/api/remote.mux', hooks), { code: 'duplicate-stream' });
+  await pending;
+  assert.equal(host.seen.filter((entry) => entry.upgrade).length, 1);
+});
+
+test('会话关闭后才完成的上游握手会被回收', { timeout: 3000 }, async (t) => {
+  let completeUpgrade;
+  let markRequested;
+  const requested = new Promise((resolve) => { markRequested = resolve; });
+  const server = http.createServer();
+  const sockets = [];
+  server.on('upgrade', (request, socket, head) => {
+    sockets.push(socket);
+    completeUpgrade = () => acceptUpgrade(request, socket, head);
+    markRequested();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  const proxy = new HostProxy({ dshPort: server.address().port });
+  t.after(() => proxy.destroy());
+  const session = { closed: false };
+  const pending = proxy.openStream('late', '/api/remote.mux', {
+    session, onData: () => assert.fail('关闭后不能收到数据'), onClose: () => {},
+  });
+  await requested;
+  session.closed = true;
+  proxy.destroySession(session);
+  assert.equal(proxy.streams.size, 0);
+  const upstream = completeUpgrade();
+  // HTTP 升级测试套接字允许半关闭，观测 FIN 后由对端结束连接。
+  const ended = once(upstream.socket, 'end');
+  await assert.rejects(pending, { code: 'session-closed' });
+  await ended;
+  upstream.destroy();
+  assert.equal(proxy.streams.size, 0);
+  await assert.rejects(proxy.openStream('new', '/api/remote.mux', {
+    session, onData: () => {}, onClose: () => {},
+  }), { code: 'session-closed' });
+});
+
 test('baseUrl documents the loopback exit', () => {
   const proxy = new HostProxy({ dshPort: 3111 });
   assert.equal(proxy.baseUrl, 'http://127.0.0.1:3111');

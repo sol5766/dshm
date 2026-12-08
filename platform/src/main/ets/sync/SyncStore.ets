@@ -22,7 +22,7 @@
  */
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
+import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { SyncUnit, UnitKind, setDeviceId } from './SyncModel';
 import { SyncTask } from './SyncTask';
@@ -72,6 +72,7 @@ export async function reusableAsset(store: relationalStore.RdbStore, unitId: str
     const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
     // Only this implementation's immutable snapshot namespaces qualify for reuse.
     if (asset.path.indexOf(`/${ASSET_DIR}/snapshot-`) < 0) { return undefined; }
+    if (asset.status !== relationalStore.AssetStatus.ASSET_NORMAL || !fs.accessSync(asset.path)) { return undefined; }
     const digest: string = await sha256OfFile(asset.path);
     task.check();
     return digest === sha && fs.statSync(asset.path).size === Number(asset.size) ? asset : undefined;
@@ -272,9 +273,23 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     if (retainedAssetBytes(dir) > ASSET_BUDGET_BYTES) {
       throw new Error('复制期间源文件增长，资产超过512 MiB预算；本次未登记副本已拒绝');
     }
+    /* 云同步 Asset.uri 必须是系统 file URI（file://docs/...），不能用 'file://' + 裸路径拼：
+     * 拼出来的 URI 在云端/端侧都解析不到真实文件，表现为「文件不存在」。
+     * getUriFromPath 对非法路径/无权限会抛 401；这里不猜、不拼字符串兜底，
+     * 拿不到 URI 就按失败处理（走下方 catch 清理已复制的快照），避免登记坏资产。 */
+    let assetUri: string = '';
+    try {
+      assetUri = fileUri.getUriFromPath(dst);
+    } catch (err) {
+      const e = err as BusinessError;
+      throw new Error(`资产路径转 file URI 失败（code=${e.code}）：${e.message}`);
+    }
+    if (assetUri.length === 0) {
+      throw new Error('资产路径转 file URI 返回空值，拒绝登记');
+    }
     const asset: relationalStore.Asset = {
       name: name,
-      uri: 'file://' + dst,
+      uri: assetUri,
       path: dst,
       createTime: String(Math.floor(stat.atime * 1000)),
       modifyTime: String(Math.floor(stat.mtime * 1000)),
@@ -383,26 +398,38 @@ export async function enableCloudSync(store: relationalStore.RdbStore): Promise<
  */
 export async function runCloudSync(store: relationalStore.RdbStore,
   mode: relationalStore.SyncMode, onProgress: (schedule: number, code: number) => void,
-  waitMs: number): Promise<StoreResult<boolean>> {
+  idleTimeoutMs: number, isCurrent: () => boolean): Promise<StoreResult<boolean>> {
   let lastCode: number = -1;
   let lastSchedule: number = -1;
+  let lastEvent: number = Date.now();
+  let closed: boolean = false;
+  let accepted: boolean = false;
+  let rejected: string = '';
   try {
-    await store.cloudSync(mode, [SYNC_TABLE], (p: relationalStore.ProgressDetails) => {
+    store.cloudSync(mode, [SYNC_TABLE], (p: relationalStore.ProgressDetails) => {
+      if (closed || !isCurrent() || lastSchedule === relationalStore.Progress.SYNC_FINISH) { return; }
       lastCode = p.code;
       lastSchedule = p.schedule;
+      lastEvent = Date.now();
       onProgress(lastSchedule, lastCode);
+    }).then(() => { accepted = true; }).catch((e: BusinessError) => {
+      rejected = `cloudSync 调用失败：${errText(e as Object)}`;
     });
+    while (isCurrent() && rejected.length === 0 && Date.now() - lastEvent < idleTimeoutMs) {
+      if (accepted && lastSchedule === relationalStore.Progress.SYNC_FINISH) { break; }
+      await sleep(200);
+    }
   } catch (e) {
     return fail<boolean>(`cloudSync 调用失败：${errText(e as Object)}`);
+  } finally {
+    closed = true;
   }
-  /* 给进度回调留出到达余量（Promise resolve 不保证回调已全部到齐） */
-  await sleep(waitMs);
-  if (lastCode === 0) {
-    return okOf(true);
+  if (!isCurrent()) { return fail<boolean>('同步任务已取消'); }
+  if (rejected.length > 0) { return fail<boolean>(rejected); }
+  if (!accepted || lastSchedule !== relationalStore.Progress.SYNC_FINISH) {
+    return fail<boolean>('等待云端确认超时；未确认数据已同步');
   }
-  if (lastCode < 0) {
-    return fail<boolean>('未收到同步进度回调（无法确认结果）');
-  }
+  if (lastCode === 0) { return okOf(true); }
   /*
    * 【CLOUD_DISABLED 的可操作提示（2026-11-06 按正式包口径重写）】
    * code=3 官方原文 "The cloud is unavailable."。这段只会出现在 AGC 正式/邀请测试包里，
@@ -434,6 +461,7 @@ export function syncCodeName(code: number): string {
     case 6: return 'NO_SPACE_FOR_ASSET';
     case 7: return 'BLOCKED_BY_NETWORK_STRATEGY';
     case 8: return 'STOP_CLOUD_SYNC';
+    case 1027: return '云端创建文件失败（1027），请检查网络及文件可访问性后重试';
     default: return `code-${code}`;
   }
 }

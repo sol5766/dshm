@@ -108,7 +108,21 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import z from "@deepseek-ai/schemastery";
-import { DUNDER_MEMBER, PORTABLE_RESERVED_WORDS, PtcRuntime, RESERVED_BINDING_GLOBALS, RESERVED_ERROR_MEMBERS } from "@deepseek-ai/dsh-ptc-runtime";
+/*
+ * 【2026-11-27 适配 0.2.3-alpha.2 的导出变更（PTC 起不来的根因）】
+ * 0.2.3 的 `@deepseek-ai/dsh-ptc-runtime`：
+ *   · 删除了 `DUNDER_MEMBER`（0.2.2 里就是 `/^__.+__$/`）与 `PORTABLE_RESERVED_WORDS`；
+ *   · 新增 `RESERVED_BINDING_WORDS`，并把三个集合**收窄成 JS-only**
+ *     （71→48，去掉的全是 Python 关键字；`RESERVED_ERROR_MEMBERS` 去掉 args/add_note/with_traceback；
+ *      `RESERVED_BINDING_GLOBALS` 去掉 __builtins__/__debug__/__dsh_main__/__name__）。
+ * 我们的 runtime 是 `language = 'typescript'`，JS-only 集合是**更准确**的判据，
+ * 因此直接别名复用，并在本地补回同名正则常量。
+ * 不改这一行 ⇒ 入口 import 抛 `SyntaxError: does not provide an export named 'DUNDER_MEMBER'`
+ * ⇒ 插件永远挂不上 ⇒ `ctx.ptcRuntime` 不存在 ⇒ run_code 起不来。
+ */
+import { PtcRuntime, RESERVED_BINDING_GLOBALS, RESERVED_BINDING_WORDS as PORTABLE_RESERVED_WORDS, RESERVED_ERROR_MEMBERS } from "@deepseek-ai/dsh-ptc-runtime";
+/* 与 0.2.2 的 `DUNDER_MEMBER` 逐字一致（0.2.3 不再导出，本地补回）。 */
+const DUNDER_MEMBER = /^__.+__$/;
 import { MAX_TIMER_DELAY_MS, clampTimeout } from "@deepseek-ai/dsh-timeout";
 import { OutputLedger, jsonValueBytes, startProgram } from "./vm-run.js";
 
@@ -265,6 +279,36 @@ function fitFailure(failure, ledger, limitFailure) {
  * 同进程 PTC 运行时：`ctx.ptcRuntime` 的实现，注册在**根层**（profile ⑦ 把它
  * `insert` 在根层，而 cordis 服务注册在根 ctx ⇒ `ctx.ptcRuntime` 即本实现）。
  */
+/**
+ * 【2026-12-01 PTC run_code flatMap 修复】上游 `@deepseek-ai/dsh-tool-registry-ptc`
+ * 读取 `result.output`（内容块数组）做 `output.flatMap(...)` / `output.some(...)`。
+ * 本运行时早期返回的是 `{ logs, value?, error? }`（无 `output`）——新核心下
+ * `result.output` 为 undefined ⇒ **任何程序**（含 `return "ok"`）都在返回前抛
+ * `Cannot read properties of undefined (reading 'flatMap')`。这里把内部结果装配成
+ * 上游契约 `{ output, error?, outputTruncated? }`：
+ *   - logs（字符串数组）→ 每条一个 `{ type:'text', text }` 块；
+ *   - 程序返回值 `value` → 追加一个 text 块（字符串原样 / 其它 JSON），使其可见；
+ *   - `error` 原样透传（kind=abort/timeout/output-limit 上游按名识别）；
+ *   - `output-limit` 时置 `outputTruncated`。
+ */
+function toRuntimeOutput(result) {
+	const logs = Array.isArray(result?.logs) ? result.logs : [];
+	const output = logs.map((t) => ({ type: "text", text: typeof t === "string" ? t : String(t) }));
+	if (result && result.value !== undefined) {
+		let text;
+		try {
+			text = typeof result.value === "string" ? result.value : JSON.stringify(result.value);
+		} catch {
+			text = String(result.value);
+		}
+		if (text !== undefined) output.push({ type: "text", text });
+	}
+	const out = { output };
+	if (result && result.error !== undefined) out.error = result.error;
+	if (result && result.error && result.error.kind === "output-limit") out.outputTruncated = true;
+	return out;
+}
+
 export class DshmPtcRuntime extends PtcRuntime {
 	/**
 	 * 配置 schema。三个默认值来源：官方 `dsh-ptc-runtime-node/lib/index.js:771-781`
@@ -490,7 +534,7 @@ export class DshmPtcRuntime extends PtcRuntime {
 		const entry = { controller: new AbortController(), finished: finished.promise };
 		this.live.add(entry);
 		try {
-			return await this.execute(spec, bindings, entry.controller, ledger);
+			return toRuntimeOutput(await this.execute(spec, bindings, entry.controller, ledger));
 		} finally {
 			this.live.delete(entry);
 			finished.resolve();

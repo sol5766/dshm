@@ -1,6 +1,9 @@
 {
   "$comment": "DSHM 端侧 dsh 核心树的配方（唯一事实来源）。tools/pack-core.mjs 读它来物化、裁剪、校验、打包。改版本/换移植件都只改这里。",
-  "coreVersion": "0.2.3-alpha.2+dshm.1",
+  "coreVersion": "0.2.3-alpha.3+dshm.28",
+  "dependencies": {
+    "@deepseek-ai/libreoffice-kit-wasm": "0.2.4"
+  },
   "platform": {
     "os": "openharmony",
     "cpu": "arm64"
@@ -19,7 +22,8 @@
       "why": "keepGlobs：**运行期资源豁免**，优先级高于所有 removeGlobs，命中即不删。代价实测 0.107 MB / 245 个文件，换来的是不删「被代码真正读取的包内资源」。本轮实证两处：① `@deepseek-ai/dsh-skill-badge/lib/index.js` 用 `new URL(\"../assets/dsh-badge.md\", import.meta.url)` + `readFile(...)` 读 `assets/dsh-badge.md`（删了 ⇒ 该内置技能的 provider 直接抛错）；② `@deepseek-ai/dsh-experimental-inspector/lib/devtools/` 下 240 个 .md 是 DevTools 面板内容（Issues 描述 / What''s New），由同目录的 resource-manifest.json 登记。已核：assets/ 与 devtools/ 下没有任何 *.exe/*.dll/*.pdb（否则也会被这条豁免留住）。见 docs/112 §5",
       "keepGlobs": [
         "**/assets/**",
-        "**/devtools/**"
+        "**/devtools/**",
+        "**/skills/**/*.md"
       ]
     },
     {

@@ -28,6 +28,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { util } from '@kit.ArkTS';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/foldergrants';
@@ -39,6 +40,19 @@ const MAX_GRANTS: number = 16;
 const STEP_TIMEOUT_MS: number = 3000;
 /** 诊断文件名（在 `filesDir` 下，追加写；与 FilePicker/WebApp 的 diag 同一套口径）。 */
 const DIAG_FILE: string = 'diag-folder-grants';
+/**
+ * UML hostfs 的**当前授权根**状态文件（在 `filesDir` 下）。
+ *
+ * 这里只记「用户已经过系统授权选中的目录」的 {uri,path,at}，供 Host 侧 uml-exec
+ * 在本进程内按路径持目录 FD、挂 hostfs。它不是业务工作区登记（那是 SessionHub 的事），
+ * 也不扩展权限面：只有 `rememberFolderGrant()` 查证 `persisted=true` 才写；
+ * 路径级访问仍来自 picker URI 的 persist/activate + 本进程 open 目录 FD。
+ *
+ * 冷启动：授权由 `restoreFolderGrants()` 的 activatePermission 重新启用，并以"启用成功"
+ * 为准把最新一条有效登记**补写**回本文件（r72：首次 persist/check 没回 true 也会漏写）；
+ * Host 启动时由 `DSHM_UML_ROOT_FILE` 指向本文件（插件侧另有固定路径兜底），无竞态。
+ */
+const UML_ROOT_FILE: string = 'dshm-uml-root.json';
 /** 偏好库与键（与 `LocalPrefs`/`WindowMemory` 同一个库、不同键）。 */
 const STORE: string = 'dsh_folder_grants';
 const KEY_GRANTS: string = 'grants';
@@ -185,6 +199,96 @@ async function addStoredGrant(context: common.Context, uri: string, path: string
   }
 }
 
+/* 状态文件位于本应用 filesDir 私有沙箱：其他应用无法访问，等价于 0600。
+ * fileIo.openSync(path, mode?) 仅接受 2 个参数（SDK 无 chmod/三参重载），
+ * 因此不传权限参数；路径本身仍要过系统授权与本进程 open FD 双重校验。 */
+
+/**
+ * 写入 / 清理 UML hostfs 的当前授权根状态文件。
+ *
+ * · `path` 非空：原子写 `{uri,path,at}`（tmp → fsync → rename）；**只有**
+ *   `rememberFolderGrant()` 查证 `persisted=true` 时才应用非空 path 调用它，
+ *   `uri` 为空一律拒绝（不把公共下载兜底路径写进来）。
+ * · `path` 空串：删掉状态文件与临时文件。
+ *
+ * 失败只落 diag、不抛：目录授权本身已由系统确认，状态文件只是给 Host 的通道，
+ * 写不进去最多让 UML 继续用旧根 / `DSHM_PUBLIC_DOWNLOAD` / 回退 QEMU，绝不扩大授权面。
+ */
+export async function setUmlWorkspaceRoot(context: common.Context, uri: string, path: string): Promise<boolean> {
+  const target: string = `${context.filesDir}/${UML_ROOT_FILE}`;
+  const temp: string = `${target}.tmp`;
+  try {
+    if (path.length === 0) {
+      try { fileIo.unlinkSync(target); } catch (e) { /* 不存在即视为已清理 */ }
+      try { fileIo.unlinkSync(temp); } catch (e) { /* 临时文件同理 */ }
+      diag(context, `uml-root cleared uri=${uri}`);
+      return true;
+    }
+    if (uri.length === 0) {
+      diag(context, 'uml-root 拒绝空 uri（公共下载兜底不得写入）');
+      return false;
+    }
+    // 先删残留 tmp：原子写每次都新建文件，避免半截内容被 rename 命中。
+    try { fileIo.unlinkSync(temp); } catch (e) { /* 无残留 */ }
+    const body: string = JSON.stringify({ uri: uri, path: path, at: Date.now() });
+    const f: fileIo.File = fileIo.openSync(temp,
+      fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC | fileIo.OpenMode.WRITE_ONLY);
+    try {
+      fileIo.writeSync(f.fd, body);
+      fileIo.fsyncSync(f.fd);
+    } finally {
+      fileIo.closeSync(f);
+    }
+    // 原子替换：要么整份换掉，要么保留旧文件，Host 永远读不到半截 JSON。
+    fileIo.renameSync(temp, target);
+    diag(context, `uml-root set path=${path} uri=${uri} atomic(private dir)`);
+    return true;
+  } catch (e) {
+    try { fileIo.unlinkSync(temp); } catch (e2) { /* 尽力清理临时文件 */ }
+    diag(context, `uml-root 原子写失败（保留旧状态）：${codeOf(e as Object)}`);
+    return false;
+  }
+}
+
+/** 路径包含关系（纯字符串，归一尾斜杠；与 FilePicker.isPathWithin 同口径）。 */
+function pathWithin(child: string, parent: string): boolean {
+  const c: string = child.replace(/\/+$/, '');
+  const p: string = parent.replace(/\/+$/, '');
+  if (c.length === 0 || p.length === 0) return false;
+  return c === p || c.startsWith(`${p}/`);
+}
+
+/**
+ * 兜底分支专用：**仅当新选目录与已记录根冲突**才清 UML 授权根。
+ * 新选目录仍在已授权根内（例如子目录临时探写失败）⇒ 保留正常授权，不无谓清掉。
+ */
+export async function clearUmlWorkspaceRootOnConflict(context: common.Context, newDir: string): Promise<boolean> {
+  const target: string = `${context.filesDir}/${UML_ROOT_FILE}`;
+  let recorded: string = '';
+  try {
+    const f: fileIo.File = fileIo.openSync(target, fileIo.OpenMode.READ_ONLY);
+    let raw: string = '';
+    try {
+      const buffer: ArrayBuffer = new ArrayBuffer(4096);
+      const read: number = fileIo.readSync(f.fd, buffer);
+      raw = new util.TextDecoder('utf-8').decode(new Uint8Array(buffer, 0, Math.max(read, 0)));
+    } finally {
+      fileIo.closeSync(f);
+    }
+    const value: Object | undefined = (JSON.parse(raw) as Record<string, Object>)['path'];
+    recorded = typeof value === 'string' ? value : '';
+  } catch (e) {
+    return false; // 无状态文件 = 本来就没有 UML 授权根，无需清理
+  }
+  if (recorded.length === 0) return false;
+  if (newDir.length > 0 && pathWithin(newDir, recorded)) {
+    diag(context, `uml-root 保留（新选目录仍在已授权根内）：new=${newDir} recorded=${recorded}`);
+    return false;
+  }
+  diag(context, `uml-root 冲突清理：new=${newDir} recorded=${recorded}`);
+  return setUmlWorkspaceRoot(context, '', '');
+}
+
 /**
  * 记住"用户选了哪个目录"：① 登记（跨启动的名单）→ ② `persistPermission` → ③ 查证。
  *
@@ -227,6 +331,10 @@ export async function rememberFolderGrant(context: common.Context,
   }
   const note: string = notes.join(' ');
   diag(context, `remember persisted=${persisted ? 'true' : 'false'} path=${path} uri=${uri} ${note}`);
+  // 查证通过才把这条授权根交给 UML（唯一通道，冷启动由 DSHM_UML_ROOT_FILE 指回这里）。
+  if (persisted) {
+    await setUmlWorkspaceRoot(context, uri, path);
+  }
   hilog.info(DOMAIN, TAG, '目录授权：persisted=%{public}s %{public}s', persisted ? 'true' : 'false', note);
   return { persisted: persisted, note: note };
 }
@@ -270,6 +378,7 @@ async function runFolderGrantRestore(context: common.Context): Promise<string> {
   }
   let ok: number = 0;
   const details: string[] = [];
+  const activated: boolean[] = new Array<boolean>(list.length).fill(false);
   let next: number = 0;
   const worker: RestoreWorker = async (): Promise<void> => {
     while (next < list.length) {
@@ -284,6 +393,7 @@ async function runFolderGrantRestore(context: common.Context): Promise<string> {
         } else {
           line = 'ok';
           ok += 1;
+          activated[index] = true;
         }
       } catch (e) {
         line = `失败(${codeOf(e as Object)})`;
@@ -296,7 +406,37 @@ async function runFolderGrantRestore(context: common.Context): Promise<string> {
     workers.push(worker());
   }
   await Promise.all<void>(workers);
-  const summary: string = `${ok}/${list.length} 已启用`;
+  /*
+   * r72 冷启动补写 UML 授权根（真因收口）。
+   *
+   * 写根文件的唯一入口原本是 rememberFolderGrant()，且只在 checkPersistentPermission
+   * 当次返回 true 时写。真机上那一步有超时/误判前科（本模块处处带看门狗）：登记已落
+   * dsh_folder_grants、目录其实已持久化，但当次 check 没回 true ⇒ 根文件从未写成。
+   * 冷启动这里以 activatePermission 成功为准（系统对"这条授权现在有效"的正面回答），
+   * 把**最新一条**已重新启用的登记补写为 UML 根 —— filesDir 里的状态文件随包保留，
+   * Host 启动前（EntryAbility 在 spawn 前 await folderGrantsReady）文件已就绪。
+   *
+   * 绝不扩大授权面：只写 activate 成功、uri/path 齐全的登记；全部失败则不写（保留
+   * 旧状态或让它走 DSHM_PUBLIC_DOWNLOAD / QEMU），绝不拿登记名单里的任意路径猜授权。
+   * storedGrants() 按 at 倒序（新的在前），取第一条命中的即当前工作区。
+   */
+  let newest: FolderGrant | undefined = undefined;
+  for (let i: number = 0; i < list.length; i++) {
+    if (activated[i] && list[i].uri.length > 0 && list[i].path.length > 0) {
+      newest = list[i];
+      break;
+    }
+  }
+  let rootNote: string = '保持';
+  if (newest !== undefined) {
+    const written: boolean = await setUmlWorkspaceRoot(context, newest.uri, newest.path);
+    rootNote = written ? `补写=${newest.path}` : '补写失败';
+    diag(context, `restore 补写 uml-root：${newest.path} 结果=${written}`);
+  } else {
+    diag(context, 'restore 无已启用授权：uml-root 保持原状（不猜根）');
+  }
+  // rootNote 进启动日志：`DSHM-GRANT 目录授权启动恢复` 一行即可确认根文件有没有落。
+  const summary: string = `${ok}/${list.length} 已启用；uml-root=${rootNote}`;
   diag(context, `restore ${summary}：${details.join(' | ')}`);
   hilog.info(DOMAIN, TAG, '目录授权：启动恢复 %{public}s', summary);
   return `${summary}（${details.join(' | ')}）`;

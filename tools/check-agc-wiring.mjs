@@ -65,7 +65,7 @@ const EXPECTED_APP_ID = '6917614360926110054';
 /** 当前正式包名。 */
 const EXPECTED_BUNDLE = 'com.dshm.dshclient';
 
-/** 发布 Profile 必须覆盖的 8 条 ACL（AGENTS.md §4.3：ACL 以发布 Profile 为准；2026-11-11 起 ACCESS_USER_FULL_DISK 获批入 Profile）。 */
+/** 发布 Profile 必须覆盖的 10 条 ACL（AGENTS.md §4.3：ACL 以发布 Profile 为准；2026-11-11 ACCESS_USER_FULL_DISK 获批；2026-11-30 JIT 获批；2026-12-07 USE_FLOAT_BALL 获批）。 */
 const EXPECTED_RELEASE_ACLS = [
   'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
@@ -75,6 +75,8 @@ const EXPECTED_RELEASE_ACLS = [
   'ohos.permission.READ_WRITE_DESKTOP_DIRECTORY',
   'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY',
   'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
+  'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
+  'ohos.permission.USE_FLOAT_BALL',
 ];
 
 /* ───────────── P7B 解析（纯函数，供自检注入） ───────────── */

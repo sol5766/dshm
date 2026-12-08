@@ -63,8 +63,8 @@ ok(SOURCE.includes('tcgBufferMib()'), 'boot argv consumes the tiered TCG buffer'
 ok(/memoryTier:\s*profile\.tier/.test(SOURCE), 'diagnostics expose the selected tier');
 ok(/totalMemoryMib:\s*profile\.totalMib/.test(SOURCE),
   'diagnostics expose total physical memory');
-ok(INDEX_SOURCE.includes('vmTierProfile') && INDEX_SOURCE.includes('VM 内存档位：'),
-  'Host startup log exposes the selected memory profile');
+ok(!INDEX_SOURCE.includes('vmTierProfile') && !INDEX_SOURCE.includes('VM 内存档位：'),
+  'UML-only：宿主不再记录 QEMU TCG 内存档位');
 
 if (fails.length === 0) {
   console.log('PASS  VM memory tiers: 12G economy / 16G+ performance');

@@ -17,7 +17,7 @@ whenToUse: 需要运行 shell 命令、安装工具、解释 .zshrc/.bashrc 或 
 - 本包额外内置 busybox，按需落位常用 applet：`ash`、`bzip2`、`xz`、`hexdump`、`less`、`nc`、`unzip`、`vi`。
 - 交互式 shell 由随包 `bash` **垫片**提供，转发到 busybox 的 `ash`（toybox/busybox 语义，非 GNU bash 全功能）；**busybox 未编入 `bash`/`hush` applet**。该垫片只在 **PC/2in1 档**能起来（手机 / 平板档见下一条）。
 - 沙箱内能否**执行**上述工具，**分三种情形**（判决性真机读数与 MAC 标签表见 `docs/104`）：
-  - **PC/2in1 档**：沙箱内 ELF 可以执行（同批 exec 探针 10/10 全通），`bash` 垫片、`rg`、`git`、python 真身都能起。
+  - **PC/2in1 档**：沙箱工具目录中的已签名可执行文件可以启动。不要直接 `exec` HAP `libs/` 下的 ELF：该目录供加载原生库，不是命令目录。
   - **手机 / 平板档 · 随包 ELF**：一律被系统拒绝（`EACCES`）—— busybox、`bash`/`hush` 垫片、`rg`、`git`、python 真身都**起不来**；连 `/system/bin/sh` 都读不到（MAC 标签 `sh_exec`，`stat` 即 Permission denied）。**不要反复重试，也不要试图改 PATH、换 shebang 或绕过系统限制**：实测"用能执行的程序当启动器"（`toybox env <elf>`）**同判**——execve 只看调用进程当时的域，本机不做域转换（`docs/104` §3）。
   - **手机 / 平板档 · 系统 toybox**：`/system/bin/toybox <applet>` **能真跑**（约 149 个 applet：`ls/cat/grep/sed/find/xargs/sort/uniq/cut/head/tail/wc/cp/mv/rm/mkdir/chmod/tar/gzip/…`），但它**不带 `sh`/`bash`/`ash`** ⇒ 本档**没有真 shell 进程**，有的是**真 userland 命令**；只读检索类工作可以走它。
 - **关于 Python 的例外澄清（别把"命令"和"运行时"混为一谈）**：手机 / 平板档下 `python3`/`pip3` 这两个**命令行入口同样起不来**（垫片本身就是脚本，解释器被拒）；但**内嵌 CPython 运行时本身与档位无关** —— 它是宿主进程内的 NAPI addon（不 `execve`），入口是 `/dshm-python/*` 端点。细节与判据见 `docs/106` §4 与 `ohos-python`。
@@ -36,6 +36,7 @@ Agent 运行 Python 应优先用 **`python` 工具**，它直接调用宿主进�
 前请先读 `ohos-python` 技能。
 
 ## 规划时的正确姿势
+- UML 命令式终端按行执行命令，没有 PTY 或 shell 作业控制（job control）。不要依赖 `Ctrl-Z` 暂停或用 `fg`、`bg` 切换作业；普通前台命令仍可执行。
 - 沙箱内 `command -v` 探测不到命令时，不代表系统未安装：先区分「沙箱隔离」与「系统缺失」。
 - 需确认系统是否真实存在该工具时，通过 root/开发者终端核实（如 `ls /usr/local/bin`）。
 - 需要 zsh/brew 的能力时，走系统终端，或把产物复制进沙箱工作区再加工，而不是在沙箱里重新发明。

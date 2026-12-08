@@ -358,6 +358,15 @@ scenarios.push(['未登录', () => buildRuntime({ state: { ready: true, signedIn
   ok(`${label}未登录时不显示上传/拉取`, !acts.some((a) => a.label.includes('上传') || a.label.includes('拉取')));
 }]);
 
+for (const [task, stage, note] of [['pull', 'discover', '云端拉取失败：网络不可用'], ['import', 'done', '导入完成：新增 1、已存在并跳过 2、失败 1']]) {
+  scenarios.push([task + '终态', () => buildRuntime({ state: signedInState({ busy: false, progress: { task, stage, finished: true, note } }) }), (rt, label) => {
+    rt.cloud.apply(rt.ctx);
+    const sec = rt.entries.find((e) => e.id === 'dshm-cloud-sync');
+    const node = { type: sec.Component, props: { close() {}, renderSlot: () => [], t: (k) => k }, children: [] };
+    ok(`${label}解除忙态后仍显示真实结果`, rt.render.text(node).includes(note));
+  }]);
+}
+
 /* 场景 B：已登录、空闲 */
 scenarios.push(['已登录', () => buildRuntime({ state: signedInState() }), (rt, label) => {
   const { cloud, entries, render, calls } = rt;
@@ -375,7 +384,7 @@ scenarios.push(['已登录', () => buildRuntime({ state: signedInState() }), (rt
   ok(`${label}显示云服务徽标`, text.includes('已连接'));
   ok(`${label}显示待同步会话数`, text.includes('13 个'), text.slice(0, 200));
   ok(`${label}显示插件清单名`, text.includes('dsh-skin-market'));
-  ok(`${label}显示已同步条数`, text.includes('已同步 12 项'));
+  ok(`${label}显示同步表条数`, text.includes('同步表 12 项'));
   ok(`${label}显示最近一次结果`, text.includes('最近一次'));
 
   const acts = render.clickables(node);
@@ -415,9 +424,9 @@ scenarios.push(['同步中', () => buildRuntime({ state: signedInState({ busy: t
   const sec = entries.find((e) => e.name === 'settings.section' && e.id === 'dshm-cloud-sync');
   const node = { type: sec.Component, props: { close() {}, renderSlot: () => [], t: (k) => k }, children: [] };
   const text = render.text(node);
-  ok(`${label}显示上传进度标题`, text.includes('上传进度'), text.slice(0, 200));
+  ok(`${label}显示本地处理进度标题`, text.includes('本地处理进度（云端结果见下方）'), text.slice(0, 200));
   ok(`${label}显示阶段中文名`, text.includes('云端同步'));
-  ok(`${label}显示成功计数`, text.includes('成功 9'));
+  ok(`${label}显示本地已准备计数`, text.includes('本地已准备 9'));
   ok(`${label}失败为 0 时不显示失败`, !text.includes('失败 '));
   const acts = render.clickables(node);
   ok(`${label}上传按钮进行中禁用`, acts.filter((a) => a.label.includes('进行中')).every((a) => a.disabled === true));

@@ -7,6 +7,8 @@ const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8'
 const common = read('entry/src/main/ets/common/DesktopStartup.ets');
 const progressView = read('entry/src/main/ets/common/DesktopStartupProgress.ets');
 const web = read('entry/src/main/ets/pages/WebApp.ets');
+const entryAbility = read('entry/src/main/ets/entryability/EntryAbility.ets');
+const tabletAbility = read('tablet/src/main/ets/entryability/EntryAbility.ets');
 const node = read('hostruntime/src/main/ets/runtime/NodeRuntime.ets');
 const between = (source, start, end) => {
   const from = source.indexOf(start);
@@ -14,6 +16,21 @@ const between = (source, start, end) => {
   assert.ok(from >= 0 && until > from, 'startup implementation anchor missing');
   return source.slice(from, until);
 };
+/*
+ * Node 26 的 stripTypeScriptTypes 只剩 mode:'strip'（'transform' 已移除），而
+ * enum 不可擦除 ⇒ 先把纯数字枚举改写成 const 对象再走默认 strip。
+ * 片段里其余构造（const/接口/类/函数）都可擦除，不需要 transform。
+ */
+function deEnum(source, name) {
+  const pattern = new RegExp('enum ' + name + ' \\{([\\s\\S]*?)\\n\\}');
+  const match = pattern.exec(source);
+  assert.ok(match, 'enum anchor missing: ' + name);
+  for (const member of match[1].split(',')) {
+    const text = member.trim();
+    if (text.length > 0) assert.match(text, /^\w+\s*=\s*\d+$/, 'enum members must stay numeric: ' + name);
+  }
+  return source.replace(pattern, (_all, body) => 'const ' + name + ' = {' + body.replaceAll('=', ':') + '\n};');
+}
 
 
 function checkWorkbenchScript(source) {
@@ -404,7 +421,14 @@ function checkWebPreparation(source) {
   assert.equal(timers[0].ms, 1100);
   timers.shift().run();
   assert.equal(tablet.startupWebPrepared, true);
-  assert.deepEqual(Array.from(tablet.webDocumentStartScripts(), item => item.script), ['observer', 'handoff']);
+  /* 2026-11-26 应用帧守卫：document-start 脚本必须经 appFrameGuard 包裹
+     （回环域名才执行 —— 侧栏浏览器 iframe 放行后垫片不得注入外部页面）。 */
+  const tabletScripts = Array.from(tablet.webDocumentStartScripts(), item => item.script);
+  assert.equal(tabletScripts.length, 2);
+  assert.ok(tabletScripts.every(s => s.startsWith('(function () {\n') && s.includes("hn !== '127.0.0.1'")),
+    'document-start 脚本都带应用帧守卫（回环域名才执行）');
+  assert.ok(tabletScripts.some(s => s.includes('observer')));
+  assert.ok(tabletScripts.some(s => s.includes('handoff')));
 
   const fastHost = makePage();
   fastHost.rawDeviceType = 'tablet';
@@ -413,23 +437,28 @@ function checkWebPreparation(source) {
   fastHost.launchUrl = 'http://127.0.0.1:3120/';
   timers.shift().run();
   assert.equal(fastHost.startupWebPrepared, false, 'an authenticated URL takes precedence over the queued blank Web');
-  assert.deepEqual(Array.from(fastHost.webDocumentStartScripts(), item => item.script), ['handoff']);
+  const fastHostScripts = Array.from(fastHost.webDocumentStartScripts(), item => item.script);
+  assert.equal(fastHostScripts.length, 1);
+  assert.ok(fastHostScripts.every(s => s.startsWith('(function () {\n') && s.includes("hn !== '127.0.0.1'")));
+  assert.ok(fastHostScripts[0].includes('handoff'));
 
   const desktop = makePage();
   desktop.rawDeviceType = '2in1';
   desktop.prepareDesktopWebAfterFrame();
   frames.shift().run();
   assert.equal(desktop.startupWebPrepared, true);
-  assert.deepEqual(Array.from(desktop.webDocumentStartScripts(), item => item.script), ['observer']);
+  const desktopScripts = Array.from(desktop.webDocumentStartScripts(), item => item.script);
+  assert.equal(desktopScripts.length, 1);
+  assert.ok(desktopScripts.every(s => s.startsWith('(function () {\n') && s.includes("hn !== '127.0.0.1'")));
+  assert.ok(desktopScripts[0].includes('observer'));
   assert.equal(timers.length, 0);
 }
 
 function checkProgressMotion(source) {
-  const shared = between(source, 'export enum DesktopHostStartupStage', 'export const DESKTOP_WORKBENCH_PAINT_PREFIX')
-    .replaceAll('export ', '');
+  const shared = deEnum(between(source, 'export enum DesktopHostStartupStage', 'export const DESKTOP_WORKBENCH_PAINT_PREFIX')
+    .replaceAll('export ', ''), 'DesktopHostStartupStage');
   const { motion, timeline, tablet } = runInNewContext(stripTypeScriptTypes(
-    shared + '\n({ motion: desktopStartupMotion, timeline: new DesktopProgressTimeline(), tablet: new DesktopProgressTimeline() })',
-    { mode: 'transform' }));
+    shared + '\n({ motion: desktopStartupMotion, timeline: new DesktopProgressTimeline(), tablet: new DesktopProgressTimeline() })'));
   const milestones = [0, 8, 16, 64, 70, 96, 98, 100];
   let last = 0;
   for (let i = 0; i < milestones.length - 1; i++) {
@@ -464,8 +493,8 @@ function checkProgressMotion(source) {
 }
 
 function checkProgressView(source) {
-  const shared = between(common, 'export enum DesktopHostStartupStage', 'export const DESKTOP_WORKBENCH_PAINT_PREFIX')
-    .replaceAll('export ', '');
+  const shared = deEnum(between(common, 'export enum DesktopHostStartupStage', 'export const DESKTOP_WORKBENCH_PAINT_PREFIX')
+    .replaceAll('export ', ''), 'DesktopHostStartupStage');
   const methods = between(source, '  private scheduleMotion()', '  build()').replaceAll('private ', '');
   const frames = [];
   const animations = [];
@@ -476,7 +505,7 @@ function checkProgressView(source) {
   };
   const view = runInNewContext(stripTypeScriptTypes(
     shared + '\nclass View { timeline = new DesktopProgressTimeline(); getUIContext() { return ui; }\n' +
-      methods + '\n}\nnew View()', { mode: 'transform' }), {
+      methods + '\n}\nnew View()'), {
     ui, Date: { now: () => now }, curves: { cubicBezierCurve: (...control) => control },
     StartupFrameCallback: class { constructor(callback) { this.run = callback; } },
   });
@@ -620,6 +649,13 @@ async function checkAuthRetry(source) {
   }
 }
 
+function checkPetAbilityLaunch(source, moduleName) {
+  const method = between(source, '  private startPetAbility(): void {', '  private ensureWindowShown(): void {');
+  assert.ok(method.includes(`moduleName: ${moduleName}`), 'PetAbility must target its own module');
+  assert.match(method, /\.catch\(\(e: BusinessError\): void => \{\s*this\.petStarted = false;/);
+  assert.match(method, /catch \(e\) \{\s*this\.petStarted = false;/);
+}
+
 checkProgress(web);
 checkWebPreparation(web);
 checkProgressMotion(common);
@@ -630,6 +666,8 @@ checkEarlyWorkbenchPaint(common);
 await checkConsoleSink(web);
 await checkPolling(node);
 await checkAuthRetry(node);
+checkPetAbilityLaunch(entryAbility, "'entry'");
+checkPetAbilityLaunch(tabletAbility, 'this.context.abilityInfo.moduleName');
 if (process.argv.includes('--self-test')) {
   assert.throws(() => checkWebPreparation(web.replace("this.rawDeviceType === 'tablet'", 'false')));
   assert.throws(() => checkProgressMotion(common.replace('limit: 63.8', 'limit: 64')));
@@ -650,5 +688,7 @@ if (process.argv.includes('--self-test')) {
   await assert.rejects(() => checkConsoleSink(web.replace('first ? fileIo.OpenMode.TRUNC', 'first ? fileIo.OpenMode.APPEND')));
   await assert.rejects(() => checkPolling(node.replace('foreground ? FOREGROUND_READY_POLL_INTERVAL_MS : READY_POLL_INTERVAL_MS', 'FOREGROUND_READY_POLL_INTERVAL_MS')));
   await assert.rejects(() => checkAuthRetry(node.replace('[12, 12, 16, 16, 20, 20, 24]', '[16, 24, 40]')));
+  assert.throws(() => checkPetAbilityLaunch(tabletAbility.replace('moduleName: this.context.abilityInfo.moduleName', "moduleName: 'entry'"), 'this.context.abilityInfo.moduleName'));
+  assert.throws(() => checkPetAbilityLaunch(entryAbility.replace('this.petStarted = false;\n        hilog.warn(DOMAIN, TAG, \'dsh-pet 桌面宿主启动失败', 'hilog.warn(DOMAIN, TAG, \'dsh-pet 桌面宿主启动失败'), "'entry'"));
 }
 console.log('PASS desktop startup progress, paint fallback, retries and bounded foreground polling');

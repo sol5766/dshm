@@ -16,8 +16,11 @@
  *      并把它们的行（id/name/config/disabled）原样记下来；
  *   ③ 把这些 bundle 从 `dsh.profile.bundles` 里移出（**保留 dependencies**，
  *      插件页/卸载逻辑仍能识别"已安装"）。
- * 随后宿主照常 runProfile（核心 bundle 全量加载，首屏立即可用），
- * `@deepseek-ai/dshm-boot-extras` 在壳就绪后按清单用 `ctx.loader.create()` 挂载。
+ * 随后宿主照常 runProfile（核心 bundle 全量加载，首屏立即可用）。
+ * runProfile 返回后 `restoreDeferredBundles` 把 bundle 写回 manifest——
+ * `dsh-hmr` 监视着这个文件，写回触发 `reconcileProfile()`：用户 bundle 的
+ * patch 行由此（重）应用（`include:` 入口），这是延迟加载的第一路径；
+ * `@deepseek-ai/dshm-boot-extras` 只做兜底（等孪生、让位、碰撞撤重）。
  *
  * ── 为什么只处理 pure insert ──────────────────────────────────────────────
  * 上游把 bundle patch 当作"整个 patch 层"应用：除了 `{insert: [...]}`，还可能
@@ -154,7 +157,18 @@ function resolveBundleLayer(appBoot, packageName, installAnchor, profileDir) {
  */
 function readPatchOverrides(appBoot, profileDir) {
   const out = new Map();
-  const patchPath = path.join(profileDir, 'cordis.patch.yml');
+  /*
+   * 【2026-11-27 修正：优先读用户行文件】
+   * `.dshm-plugin-rows.yml` 只放用户行（由端侧「插件」页维护），是"用户是否禁用"
+   * 的唯一干净来源。`cordis.patch.yml` 是"核心种子 + 用户行"，其中大量
+   * `- id: … disabled: true` 是**种子的平台禁用项**（鸿蒙不支持的行），
+   * 直接当成用户意图会把用户之前启用的插件误判成"用户禁用"。
+   * 用户行文件不存在（从未拨过开关）时回退到 cordis.patch.yml，保持旧行为。
+   */
+  const userRowsPath = path.join(profileDir, '.dshm-plugin-rows.yml');
+  const patchPath = fs.existsSync(userRowsPath)
+    ? userRowsPath
+    : path.join(profileDir, 'cordis.patch.yml');
   if (!fs.existsSync(patchPath)) {
     return out;
   }
@@ -187,6 +201,39 @@ function readPatchOverrides(appBoot, profileDir) {
  * @param opts `{ appBoot, installAnchor, seedBundles, log, diag }`
  * @returns `{ bundles: string[], rows: object[] }`
  */
+/**
+ * 延迟块标记与「只删生成器写出内容」的剥离器（2026-12-04 端侧报告 E/第 4 条）。
+ *
+ * 旧块只有起始标记、没有结束标记。没有任何延迟行要写时，起始标记会作为一条孤儿
+ * 注释永久留在 patch 末尾（报告里 963 行那一条），看起来像"用户块被截断"。
+ * 现在成对写、成对删；历史遗留的孤儿起始标记同样清掉。
+ */
+const DEFERRED_BEGIN = '# >>> dshm-deferred-rows（启动后由 dshm-boot-extras 挂载；请勿手改）';
+const DEFERRED_END = '# <<< dshm-deferred-rows';
+const reEscape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const DEFERRED_BLOCK_RE = new RegExp(
+  '^' + reEscape(DEFERRED_BEGIN) + '\\r?\\n'
+  + '(?:- id: \'(?:[^\'\\r\\n]|\'\')*\'\\r?\\n  disabled: true(?:\\r?\\n|$))*'
+  + '(?:' + reEscape(DEFERRED_END) + '\\r?\\n?)?', 'gm');
+
+/** 从 patch 文本里剥掉延迟块（保留其后的用户块与普通配置）。 */
+function stripDeferredText(text) {
+  return text.replace(DEFERRED_BLOCK_RE, '');
+}
+
+/** 原地剥掉 patch 里的延迟块；返回是否真的改过文件。 */
+function stripDeferredBlock(patchPath) {
+  try {
+    const original = fs.readFileSync(patchPath, 'utf8');
+    const next = stripDeferredText(original);
+    if (next === original) { return false; }
+    fs.writeFileSync(patchPath, next, 'utf8');
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 function deferUserBundles(profileDir, opts) {
   const o = opts || {};
   const log = typeof o.log === 'function' ? o.log : () => {};
@@ -194,6 +241,13 @@ function deferUserBundles(profileDir, opts) {
   const appBoot = o.appBoot;
   const installAnchor = typeof o.installAnchor === 'string' ? o.installAnchor : '';
   const empty = { bundles: [], rows: [] };
+  /*
+   * 【标记清理先于能力判定】孤儿起始标记是上一次启动留下的，与本次能否解析 bundle
+   * 无关；解析 API 不可用时也要清，否则报告里那条标记会一直"看起来像用户块被截断"。
+   */
+  if (stripDeferredBlock(path.join(profileDir, 'cordis.patch.yml'))) {
+    log('用户插件延迟挂载：已清掉上一轮的延迟块标记');
+  }
   if (!appBoot || typeof appBoot.resolveBundleDir !== 'function'
     || typeof appBoot.loadOverlayPatches !== 'function') {
     diag('用户插件延迟挂载：dsh-app-boot 解析 API 不可用，跳过（保持原样）');
@@ -264,6 +318,10 @@ function deferUserBundles(profileDir, opts) {
     } catch (e) {
       // 清理失败不影响启动
     }
+    // 旧版会在这里留下只有起始标记的空块；一并清掉（见 stripDeferredBlock 注释）
+    if (stripDeferredBlock(path.join(profileDir, 'cordis.patch.yml'))) {
+      log('用户插件延迟挂载：无可延迟行，已清掉旧的延迟块标记');
+    }
     log('用户插件延迟挂载：无可延迟的用户 bundle（清单已清空）');
     return empty;
   }
@@ -297,22 +355,73 @@ function deferUserBundles(profileDir, opts) {
     return empty;
   }
 
-  // 从 dsh.profile.bundles 移出（保留 dependencies）。写失败时清单已在，
-  // 下次启动会再试；本次就算 bundle 仍被同步加载，boot-extras 也会因"行已存在"跳过。
+  /*
+   * 【2026-11-27 架构回退：不再移出 dsh.profile.bundles】
+   *
+   * 旧实现：把用户 bundle 从 `dsh.profile.bundles` 移出，壳就绪后再由
+   * `restoreDeferredBundles()` 写回。两个后果（真机实证）：
+   *   ① 插件页以该数组为账本 ⇒ 移出期间列表为空、开关无效；
+   *   ② 写回会触发 dsh-hmr 的 `reconcileProfile()` → `recomposeProfile()`，
+   *      后者按"新 patch 列表"重算活条目，把不在列表里的条目 **drop** 掉
+   *      —— `ptc-runtime-inproc` 注册的 `ctx.ptcRuntime` 因此被卸载，
+   *      所有 inject 它的插件（tool-executor-ptc / workflow-ptc / tool-workflow）
+   *      永远 `waiting for ptcRuntime`。
+   *
+   * 现在：**bundles 原样保留**（账本正确、不触发 HMR），改为在 profile 的
+   * `cordis.patch.yml` 末尾追加 `- id: <行id> / disabled: true`。
+   * profile boot 因此不挂载这些行（启动仍快），壳就绪后由 `dshm-boot-extras`
+   * 按清单 `create`（带用户原意 disabled/config）。下次启动由种子重拼 patch，
+   * 本函数再追加一次 —— 幂等。
+   */
+  const patchPath = path.join(profileDir, 'cordis.patch.yml');
+  const MARKER = DEFERRED_BEGIN;
+  const MARKER_END = DEFERRED_END;
   try {
-    const remove = new Set(deferred);
-    const kept = bundlesNow.filter((b) => !remove.has(b));
-    if (kept.length !== bundlesNow.length) {
-      profileManifest.dsh.profile.bundles = kept;
-      writeJsonAtomic(pkgPath, profileManifest);
-      log('用户插件延迟挂载：' + deferred.join('、')
-        + ' 已移出 dsh.profile.bundles（保留 dependencies），改由 dshm-boot-extras 在壳就绪后挂载；行数=' + rows.length);
+    const original = fs.readFileSync(patchPath, 'utf8');
+    // 旧块没有结束标记，只消费生成器确实写出的二行记录；保留后续用户块和普通配置。
+    const text = stripDeferredText(original);
+    /* YAML 的 plain scalar 不能以 `@` 开头（scoped 包名全是这样）⇒ 一律加单引号。 */
+    const quote = (value) => "'" + String(value).replace(/'/g, "''") + "'";
+    const block = [MARKER];
+    /*
+     * 【2026-11-27 修：不得覆盖用户的启用意图】
+     *
+     * 旧实现对本函数收集到的**每一行**都硬编码 `disabled: true`，而这个块追加在
+     * patch **末尾**（`composeUserRows` 之后）⇒ YAML 后写覆盖前写 ⇒ 用户在
+     * 「设置 → 插件」里显式启用的行（`.dshm-plugin-rows.yml` 写 `disabled: false`）
+     * 启动时依旧被禁用，表现为"开关拨了没反应 / 服务没起来"。
+     *
+     * 现在的语义：
+     *   · 用户**显式启用**（override.disabled === false）⇒ 不写延迟块，同步加载，
+     *     开关立即生效（代价：这一行不参与延迟提速）；
+     *   · 用户未表态或显式禁用 ⇒ 照旧延迟，由 boot-extras 在壳就绪后按清单挂载
+     *     （清单里的 disabled 就是用户意图，禁用行不会被挂载）。
+     */
+    for (const row of rows) {
+      const override = overrides.get(row.id);
+      if (override !== undefined && override.disabled === false) {
+        continue;
+      }
+      block.push('- id: ' + quote(row.id));
+      block.push('  disabled: true');
+    }
+    if (block.length === 1) {
+      /*
+       * 没有要延迟的行：不要留下空块（成对标记＋零行同样会被误读成"丢配置"）。
+       * 只在确实清掉了历史块/孤儿标记时才回写，避免每次启动都改 patch（会惊动 HMR）。
+       */
+      if (text !== original) {
+        fs.writeFileSync(patchPath, text, 'utf8');
+        log('用户插件延迟挂载：无可延迟行，已清掉旧的延迟块标记');
+      }
     } else {
+      fs.writeFileSync(patchPath, text + '\n' + block.join('\n') + '\n' + MARKER_END + '\n', 'utf8');
       log('用户插件延迟挂载：' + deferred.join('、')
-        + ' 已在延迟清单中（dsh.profile.bundles 无需改动）；行数=' + rows.length);
+        + ' 保留在 dsh.profile.bundles（插件页可见），其 ' + String(rows.length)
+        + ' 行在 patch 层标 disabled，壳就绪后由 dshm-boot-extras 挂载');
     }
   } catch (e) {
-    diag('用户插件延迟挂载：写 profile package.json 失败（本次仍会同步加载，清单留给下次）：'
+    diag('用户插件延迟挂载：写 profile patch 失败（本次仍会同步加载，不影响正确性）：'
       + String(e && e.message));
   }
 
@@ -322,8 +431,85 @@ function deferUserBundles(profileDir, opts) {
   return { bundles: deferred, rows };
 }
 
+
+/**
+ * 把延迟清单里的 bundle 写回 `dsh.profile.bundles`（账本恢复 + HMR 扳机，2026-11-27 修订）。
+ *
+ * ── 为什么必须写回 ─────────────────────────────────────────────────────
+ * 端侧「设置 → 插件」页把 `dsh.profile.bundles` 当作"装了哪些插件"的账本：
+ *   · 读：列表来自这个数组 ⇒ 被移出后页面显示为空、开关拨了没反应；
+ *   · 写：用户拨开关写 `.dshm-plugin-rows.yml`（行级 disabled），但页面仍按
+ *     空账本渲染 ⇒ 用户感知为"所有插件都被停用了"。
+ *
+ * ── 写回的双重身份（修订）───────────────────────────────────────────────
+ * 本次启动里它**就是**延迟加载路径的一环：`dsh-hmr` 在 runProfile 期间开始
+ * 监视 profile 的 `package.json`，这次写盘触发其 `reconcileProfile()`——
+ * 重读 manifest（已含用户 bundle），把 bundle patch 行重新应用（入口挂成
+ * `include:<行id>`），服务/工具/路由由此先注册。`dshm-boot-extras` 的自动清单
+ * 行等这些孪生出现即让位，等不到才兜底 `loader.create()`（撞"已注册"会撤
+ * 重复入口）。下次启动它修正候选集（用户 bundle 仍会被 deferUserBundles
+ * 重新移出，循环如常）。
+ *
+ * ── 为什么只加回"仍可解析"的 ───────────────────────────────────────────
+ * 用户可能在本次会话里卸载了某个插件；直接按清单加回会写进一个不存在的包，
+ * 下次 `loadProfileDirectory` 会因 resolveBundleDir 失败而抛错。因此逐个
+ * `resolveBundleDir` 预检，失败即跳过（与 dshm-user-rows 的 bundle 预检同判据）。
+ *
+ * @param profileDir `$DSH_HOME/profiles/<name>`
+ * @param opts `{ appBoot, installAnchor, log, diag }`
+ * @returns `{ restored: string[] }`
+ */
+function restoreDeferredBundles(profileDir, opts) {
+  const o = opts || {};
+  const log = typeof o.log === 'function' ? o.log : () => {};
+  const diag = typeof o.diag === 'function' ? o.diag : log;
+  const appBoot = o.appBoot;
+  const installAnchor = typeof o.installAnchor === 'string' ? o.installAnchor : '';
+  const manifest = readJson(path.join(profileDir, DEFERRED_FILENAME));
+  if (!isPlainObject(manifest) || !Array.isArray(manifest.bundles) || manifest.bundles.length === 0) {
+    return { restored: [] };
+  }
+  const pkgPath = path.join(profileDir, 'package.json');
+  const pkg = readJson(pkgPath);
+  if (!isPlainObject(pkg) || !isPlainObject(pkg.dsh) || !isPlainObject(pkg.dsh.profile)) {
+    return { restored: [] };
+  }
+  const bundles = Array.isArray(pkg.dsh.profile.bundles) ? pkg.dsh.profile.bundles.slice() : [];
+  const present = new Set(bundles);
+  const restored = [];
+  for (const name of manifest.bundles) {
+    if (typeof name !== 'string' || name.length === 0 || present.has(name)) {
+      continue;
+    }
+    if (appBoot && typeof appBoot.resolveBundleDir === 'function' && installAnchor.length > 0) {
+      try {
+        appBoot.resolveBundleDir(BIN_NAME, name, installAnchor, profileDir);
+      } catch (e) {
+        continue; // 包已卸载/残缺：不加回，避免下次启动抛错
+      }
+    }
+    bundles.push(name);
+    present.add(name);
+    restored.push(name);
+  }
+  if (restored.length === 0) {
+    return { restored };
+  }
+  try {
+    pkg.dsh.profile.bundles = bundles;
+    writeJsonAtomic(pkgPath, pkg);
+    log('用户插件账本已恢复：' + restored.join('、') + ' 写回 dsh.profile.bundles（插件页可见）');
+  } catch (e) {
+    diag('用户插件账本恢复失败（不影响运行）：' + String(e && e.message));
+    return { restored: [] };
+  }
+  return { restored };
+}
+
 module.exports = {
   DEFERRED_FILENAME,
+  stripDeferredText,
   collectInsertRows,
   deferUserBundles,
+  restoreDeferredBundles,
 };

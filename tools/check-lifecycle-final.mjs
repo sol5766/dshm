@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { patchManagerLifecycle } from './lib/manager-lifecycle.mjs';
 const require = createRequire(import.meta.url);
-const work = fs.readFileSync('dist/core/work/dsh-core-0.2.2-rc.2+dshm.1/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js', 'utf8');
+/* 【2026-12-03】目录名跟随配方（旧版写死 dsh-core-0.2.2-rc.2+dshm.1，每次升核心必假红）。 */
+const RECIPE = JSON.parse(fs.readFileSync('hostcore/core-recipe.json', 'utf8'));
+const work = fs.readFileSync(`dist/core/work/dsh-core-${RECIPE.coreVersion}/node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js`, 'utf8');
 const clean = `class Manager {
 async updateBundle(name, version, options) { return this.original(name); }
 installBundle(spec, options) { return this.change(() => spec); }

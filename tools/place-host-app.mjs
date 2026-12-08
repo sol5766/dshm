@@ -15,7 +15,7 @@
  * 产物目录已 gitignore（生成物：字节不进库、方法进库）。
  * 用法：node tools/place-host-app.mjs
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyPlans, backupDirFor, planWrite } from './lib/safe-apply.mjs';
@@ -100,7 +100,9 @@ const DEST = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile', 'r
 //       resfile/boot-seed/ 里的解析表 JSON + V8 code cache blob 拷进可写目录。
 //       漏掉它**不会崩**（安装点自带 try/catch），但全新安装后的第一次启动
 //       全冷（解析空表 + 冷编译），种子整段不生效 —— 又一处"静默白修"，必须进清单。
-const FILES = ['main.js', 'tar-gz.cjs', 'jitless-env.cjs', 'worker-bootstrap.cjs', 'fetch-shim.js', 'undici-shim.mjs', 'undici-loader.mjs', 'require-builtin-shim.cjs', 'internal-undici-shim.cjs', 'dshm-installer.js', 'dshm-install-command.js', 'dshm-market-patch.cjs', 'dshm-user-rows.js', 'dshm-deferred-bundles.js', 'dshm-skills.js', 'dshm-compat.js', 'fs-probe-cache.cjs', 'module-path-guard.cjs', 'python-worker.cjs', 'python-bridge-async.cjs', 'node-runtime-provision.cjs', 'ffmpeg-runtime-provision.cjs', 'resolve-cache.cjs', 'boot-seed.cjs'];
+const FILES = ['main.js', 'tar-gz.cjs', 'jitless-env.cjs', 'worker-bootstrap.cjs', 'fetch-shim.js', 'undici-shim.mjs', 'undici-loader.mjs', 'require-builtin-shim.cjs', 'internal-undici-shim.cjs', 'dshm-installer.js', 'dshm-install-command.js', 'dshm-market-patch.cjs', 'dshm-user-rows.js', 'dshm-deferred-bundles.js', 'dshm-skills.js', 'dshm-compat.js', 'fs-probe-cache.cjs', 'module-path-guard.cjs', 'python-bridge-async.cjs', 'node-runtime-provision.cjs', 'ffmpeg-runtime-provision.cjs', 'resolve-cache.cjs', 'boot-seed.cjs'];
+
+FILES.push('python-site-preset.cjs');
 
 /*
  * 【2026-11-16 工具纪律】默认行为不变；新增两个可选开关：
@@ -120,6 +122,12 @@ FILES.push('dshm-pet-host.cjs');
 FILES.push('dshm-pet-shim.js');
 FILES.push('dshm-profile-writer.cjs');
 FILES.push('startup-work.cjs');
+FILES.push('dshm-plugin-state.js');
+FILES.push('dshm-device-control.cjs');
+FILES.push('dshm-floating.cjs');
+FILES.push('dshm-remote.cjs');
+// 远程连接客户端（Hostkit 隧道）：与 phone-client.mjs 的 ./core 相对导入保持一致。
+const REMOTE_FILES = ['phone-client.mjs', 'core/crypto.mjs', 'core/frames.mjs', 'core/pairing.mjs', 'core/tunnel.mjs', 'core/ws.mjs'];
 const missing = FILES.filter((name) => !existsSync(join(SRC_DIR, name)));
 if (missing.length > 0) {
   console.error(`place-host-app: 源文件缺失：${missing.join('、')}（在 ${SRC_DIR}）`);
@@ -140,6 +148,33 @@ for (const name of [...FILES, 'package.json']) {
   const src = name === 'package.json' ? null : join(SRC_DIR, name);
   const content = src === null ? Buffer.from(JSON.stringify(pkg, null, 2) + '\n') : readFileSync(src);
   const dst = join(DEST, name);
+  contents.set(dst, content);
+  plans.push(planWrite(dst, content));
+}
+const listFiles = (base) => {
+  const out = [];
+  const walk = (dir, prefix) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(join(dir, entry.name), prefix + entry.name + '/');
+      else out.push(prefix + entry.name);
+    }
+  };
+  walk(join(SRC_DIR, base), '');
+  return out;
+};
+for (const name of REMOTE_FILES) {
+  const src = join(SRC_DIR, 'remote', name);
+  const content = readFileSync(src);
+  const dst = join(DEST, 'remote', name);
+  if (!dryRun) mkdirSync(dirname(dst), { recursive: true });
+  contents.set(dst, content);
+  plans.push(planWrite(dst, content));
+}
+for (const name of listFiles('remote-host')) {
+  const src = join(SRC_DIR, 'remote-host', name);
+  const content = readFileSync(src);
+  const dst = join(DEST, 'remote-host', name);
+  if (!dryRun) mkdirSync(dirname(dst), { recursive: true });
   contents.set(dst, content);
   plans.push(planWrite(dst, content));
 }

@@ -49,7 +49,7 @@ export class HostProxy {
     this.logger = options.logger;
     /** in-flight upstream requests, keyed by tunnel call id — aborted when the session ends */
     this.inflight = new Map();
-    /** @type {Map<string, import('./ws.mjs').WsConnection>} */
+    /** @type {Map<object, Map<string, {connection: import('./ws.mjs').WsConnection|null}>>} 按隧道会话隔离流，包括尚未完成握手的流。 */
     this.streams = new Map();
   }
 
@@ -139,56 +139,91 @@ export class HostProxy {
    * Open a logical stream against the Host and bridge it to the tunnel.
    * @param {string} id tunnel stream id
    * @param {string} path e.g. `/api/remote.mux`
-   * @param {{headers?: Record<string,string|string[]>, onData: (id: string, dataB64: string, binary: boolean) => void, onClose: (frame: object) => void}} hooks
+   * @param {{session?: object, headers?: Record<string,string|string[]>, onData: (id: string, dataB64: string, binary: boolean) => void, onClose: (frame: object) => void}} hooks
    * @returns {Promise<{subprotocol: string|null, headers: Record<string,string|string[]>}>}
    */
   async openStream(id, path, hooks) {
     if (typeof path !== 'string' || !path.startsWith('/')) {
       throw new ProxyError('bad-path', `stream path must be absolute, got ${JSON.stringify(path)}`);
     }
-    const url = new URL(`ws://${this.dshHost}:${this.dshPort}${path}`);
-    const connection = await wsConnect(url, { headers: stripHopByHop(hooks.headers ?? {}) });
-    this.streams.set(id, connection);
-    connection.on('message', (payload, isBinary) => hooks.onData(id, payload.toString('base64'), isBinary));
-    connection.on('close', (info) => {
-      this.streams.delete(id);
-      hooks.onClose(wsClose(id, info.code, info.reason));
-    });
-    connection.on('error', (error) => {
-      // The close event always follows, so the tunnel is told exactly once.
-      this.logger?.debug?.(`proxy: stream ${id} error: ${error.message}`);
-    });
-    return { subprotocol: null, headers: {} };
+    const session = hooks.session ?? this;
+    if (session.closed) throw new ProxyError('session-closed', 'tunnel session is closed');
+    let streams = this.streams.get(session);
+    if (streams === undefined) {
+      streams = new Map();
+      this.streams.set(session, streams);
+    }
+    if (streams.has(id)) throw new ProxyError('duplicate-stream', `stream ${id} is already open`);
+    const entry = { connection: null };
+    streams.set(id, entry);
+    try {
+      const url = new URL(`ws://${this.dshHost}:${this.dshPort}${path}`);
+      const connection = await wsConnect(url, { headers: stripHopByHop(hooks.headers ?? {}) });
+      // 断线或主动关闭可能早于上游握手完成，晚到的连接不能重新注册。
+      if (this.streams.get(session) !== streams || streams.get(id) !== entry || session.closed) {
+        connection.destroy();
+        throw new ProxyError('session-closed', 'tunnel stream was closed while connecting');
+      }
+      entry.connection = connection;
+      connection.on('message', (payload, isBinary) => hooks.onData(id, payload.toString('base64'), isBinary));
+      connection.on('close', (info) => {
+        if (streams.get(id) === entry) {
+          streams.delete(id);
+          if (streams.size === 0) this.streams.delete(session);
+        }
+        hooks.onClose(wsClose(id, info.code, info.reason));
+      });
+      connection.on('error', (error) => {
+        this.logger?.debug?.(`proxy: stream ${id} error: ${error.message}`);
+      });
+      return { subprotocol: null, headers: {} };
+    } catch (error) {
+      if (streams.get(id) === entry) {
+        streams.delete(id);
+        if (streams.size === 0) this.streams.delete(session);
+      }
+      throw error;
+    }
   }
 
   /**
-   * @param {string} id @param {Buffer|Uint8Array} data @param {boolean} [binary]
+   * @param {string} id @param {Buffer|Uint8Array} data @param {boolean} [binary] @param {object} [session]
    * @returns {boolean} whether the stream existed
    */
-  sendStreamData(id, data, binary = true) {
-    const stream = this.streams.get(id);
-    if (stream === undefined) return false;
-    stream.send(Buffer.from(data), { binary });
-    return true;
+  sendStreamData(id, data, binary = true, session = this) {
+    const stream = this.streams.get(session)?.get(id)?.connection;
+    if (stream == null) return false;
+    return stream.send(Buffer.from(data), { binary });
   }
 
   /**
-   * @param {string} id @param {number} code @param {string} reason
+   * @param {string} id @param {number} code @param {string} reason @param {object} [session]
    * @returns {void}
    */
-  closeStream(id, code, reason) {
-    const stream = this.streams.get(id);
-    if (stream === undefined) return;
-    this.streams.delete(id);
-    stream.close(code, reason);
+  closeStream(id, code, reason, session = this) {
+    const streams = this.streams.get(session);
+    const entry = streams?.get(id);
+    if (entry === undefined) return;
+    streams.delete(id);
+    if (streams.size === 0) this.streams.delete(session);
+    entry.connection?.close(code, reason);
   }
 
-  /** Abort everything (tunnel session ended or hostkit is shutting down). */
+  /** 只回收指定隧道会话的流，不影响其他会话。 */
+  destroySession(session) {
+    const streams = this.streams.get(session);
+    if (streams === undefined) return;
+    this.streams.delete(session);
+    const entries = [...streams.values()];
+    streams.clear();
+    for (const entry of entries) entry.connection?.destroy();
+  }
+
+  /** Abort everything (hostkit is shutting down). */
   destroy() {
     for (const request of this.inflight.values()) request.destroy();
     this.inflight.clear();
-    for (const stream of this.streams.values()) stream.destroy();
-    this.streams.clear();
+    for (const session of this.streams.keys()) this.destroySession(session);
   }
 
   /**

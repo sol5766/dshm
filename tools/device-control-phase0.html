@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSHM 自有页面操控验证</title><style>body{font:18px/1.6 system-ui;max-width:46rem;margin:2rem auto;padding:0 1rem}button{padding:.7rem;margin:.3rem}output{display:block;padding:1rem;border:1px solid}</style><h1>自有页面操控验证</h1><p>只操作下方测试计数器。不连接设备，不读取屏幕，不申请权限。授权后可观察或安排一次延时操作；在执行前停止、切换页面或改变窗口尺寸，操作应失效。</p><button id="grant">授权本页</button><button id="see">观察计数器</button><button id="act">2 秒后加一</button><button id="stop">立即停止</button><output id="result" aria-live="polite">未授权</output><script id="policy">
+function pageSession(foreground, geometry, clock) {
+ let generation=0, lease=null, count=0;
+ function stop(){generation++;lease=null;}
+ function grant(){stop();if(!foreground())return false;lease={shape:geometry(),until:clock()+60000};return true;}
+ function valid(){if(!lease)return false;if(!foreground()||lease.shape!==geometry()||clock()>=lease.until){stop();return false;}return true;}
+ function observe(){return valid()?Object.freeze({generation,count}):null;}
+ function schedule(){const snapshot=observe();if(!snapshot)return null;let used=false;return ()=>{if(used||!valid()||snapshot.generation!==generation)return false;used=true;count++;return true;};}
+ return {stop,grant,observe,schedule};
+}
+</script><script>
+const by=id=>document.getElementById(id), display=t=>{by('result').textContent=t;};
+const session=pageSession(()=>!document.hidden&&document.hasFocus(),()=>[innerWidth,innerHeight,devicePixelRatio].join(':'),()=>performance.now());
+let pending=null;function halt(){clearTimeout(pending);pending=null;session.stop();display('已停止，后续操作需要重新授权');}
+by('grant').onclick=()=>{halt();display(session.grant()?'已授权本页，60 秒后失效':'未获焦，未授权');};by('see').onclick=()=>{const s=session.observe();display(s?'本页计数：'+s.count:'未授权或窗口已变化');};by('stop').onclick=halt;
+by('act').onclick=()=>{const run=session.schedule();if(!run){display('拒绝：请先授权');return;}clearTimeout(pending);display('等待执行，可立即停止');pending=setTimeout(()=>display(run()?'已执行，本页计数：'+session.observe().count:'已取消'),2000);};
+for(const event of ['blur','resize','pagehide'])window.addEventListener(event,halt);document.addEventListener('visibilitychange',()=>{if(document.hidden)halt();});
+</script></html>

@@ -44,7 +44,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +56,7 @@ const SESSION_MARK = 'session.v4.jsonl.zstd';
 /** 错误关键字：既能捞到宿主的 enoent，也能捞到我们自己的诊断词。 */
 const ERROR_RE = /(error|fail|fatal|denied|EACCES|EPERM|ENOENT|timeout|timed out|aborted|abort\b|PI_AI|context overflow|crash|unhandled|rejected)/i;
 const MIB = 1024 * 1024;
+const PC_REPORT = '本应用的诊断以目标 PC 的诊断页为准，点击「导出日志」可复制报告。';
 
 function log(message) {
   console.log(`[dshm-logs] ${message}`);
@@ -247,8 +248,7 @@ function adviceFor(summary) {
   return tips;
 }
 
-function collectLocal(filesDir, outDir, tailMb) {
-  const home = join(filesDir, 'dsh', 'home');
+function collectLocal(filesDir, outDir, tailMb, home = join(filesDir, 'dsh', 'home')) {
   const tailBytes = Math.max(1, tailMb) * MIB;
   const copied = [];
 
@@ -303,6 +303,7 @@ function collectLocal(filesDir, outDir, tailMb) {
         port: parsed.port,
         pid: parsed.pid,
         startedAt: parsed.startedAt,
+        runtimeUpdatedAt: parsed.runtimeUpdatedAt,
         profile: parsed.profile,
         runtime: parsed.runtime,
         workspace: parsed.workspace,
@@ -312,8 +313,13 @@ function collectLocal(filesDir, outDir, tailMb) {
     } catch { /* 坏 JSON 不影响取证 */ }
   }
 
-  const stateFiles = ['task-state.json', 'workload.json', 'runtime-facts.json', 'card-state.json'];
+  const stateFiles = ['task-state.json', 'workload.json', 'card-state.json'];
   const states = {};
+  if (hostInfo?.runtime) {
+    states['runtime-facts.json'] = { source: hostReady, startedAt: hostInfo.startedAt,
+      pid: hostInfo.pid, updatedAt: hostInfo.runtimeUpdatedAt ?? null, runtime: hostInfo.runtime };
+    writeFileSync(join(outDir, 'runtime-facts.json'), JSON.stringify(states['runtime-facts.json'], null, 2));
+  }
   for (const name of stateFiles) {
     const src = join(home, name);
     if (!existsSync(src) || statSync(src).size > 2 * MIB) continue;
@@ -459,11 +465,28 @@ function runSelfTest() {
   ok(sum.samples.get('PI_AI_ERROR').message === 'aborted', '失败样本丢失');
   ok(adviceFor({ sessions: [ { errors: sum.errors } ] }).join('\n').includes('PI_AI_ERROR'), '建议未覆盖 PI_AI_ERROR');
 
+  const dir = mkdtempSync(join(tmpdir(), 'dshm-facts-'));
+  try {
+    const home = join(dir, 'custom-home');
+    const out = join(dir, 'out');
+    mkdirSync(home);
+    mkdirSync(out);
+    writeFileSync(join(home, 'runtime-facts.json'), '{"stale":true}');
+    const ready = { startedAt: '2026-12-01T00:00:00Z', runtimeUpdatedAt: '2026-12-01T00:01:00Z',
+      pid: 42, runtime: { jitless: true } };
+    writeFileSync(join(home, 'host-ready.json'), JSON.stringify(ready));
+    const cli = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--files-dir', dir,
+      '--home', home, '--out', out], { encoding: 'utf8' });
+    if (cli.status !== 0) throw new Error(`local export failed: ${cli.stderr}`);
+    const facts = JSON.parse(readFileSync(join(out, 'runtime-facts.json')));
+    ok(facts.updatedAt === ready.runtimeUpdatedAt && facts.runtime.jitless && !facts.stale
+      && facts.source === join(home, 'host-ready.json'), '运行事实来源或时间错误');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
   const hits = pickHits('ok\nERROR boom\nERROR boom\nEACCES denied\n');
   ok(hits.length === 2, `命中行去重失败（${hits.length}）`);
 
   if (problems.length === 0) {
-    console.log('--self-test: PASS（脱敏 / 会话直方图 / 命中行 / 建议）');
+    console.log('--self-test: PASS（脱敏 / 会话直方图 / 命中行 / 本机导出路径与快照时间）');
     process.exit(0);
   }
   console.error('--self-test: FAIL');
@@ -500,10 +523,13 @@ function remoteCollect(hdc, target, filesDir, outDir, tailMb) {
 
   const hilog = run(hdc, [...baseArgs, 'shell', 'hilog -x'], 120000);
   let hits = [];
-  if (hilog.ok) {
+  if (hilog.ok && hilog.out.length > 0) {
     const kept = hilog.out.split('\n').filter((l) => /dshm|DSHM|entry|node|error|EACCES/i.test(l)).slice(-2000).join('\n');
     writeFileSync(join(outDir, 'hdc', 'hilog.log'), redact(kept), 'utf8');
     hits = pickHits(kept, 40);
+    log('已取得远程 hilog 输出（已降采样）');
+  } else {
+    log(`未取得远程 hilog 输出。${PC_REPORT}`);
   }
   return { filesDir, home, hostInfo: null, states: {}, sessions: [], copied, hits };
 }
@@ -515,16 +541,19 @@ function main() {
   const tailMb = Number(arg('--tail', '6')) || 6;
   const explicitOut = arg('--out');
   const filesDir = arg('--files-dir', process.env.DSHM_FILES_DIR || DEFAULT_FILES);
+  const home = arg('--home', flag('--files-dir') ? undefined : process.env.DSHM_HOME) || join(filesDir, 'dsh', 'home');
 
   if (flag('--list')) {
+    console.log(`bm/aa/hilog/hidumper/hdc 不可用时不模拟命令或输出。${PC_REPORT}`);
     const hdc = resolveHdc();
     console.log(`本机文件根：${filesDir}（${existsSync(filesDir) ? '可读' : '不存在'}）`);
     console.log(`hdc：${hdc || '未找到'}`);
     if (hdc) {
       const list = run(hdc, ['list', 'targets']);
-      const targets = String(list.out || '').trim().split('\n').filter(Boolean);
-      console.log(`hdc targets：${targets.join(', ') || '（无）'}`);
-      if (targets.length === 0) {
+      const targets = list.ok ? String(list.out || '').trim().split('\n').filter(Boolean)
+        .filter((target) => target !== '[Empty]') : [];
+      console.log(`hdc targets：${list.ok && targets.length ? targets.join(', ') : '未取得可用目标'}`);
+      if (!list.ok || targets.length === 0) {
         const hdcLog = join(homedir(), '.hdc', 'hdc.log');
         if (existsSync(hdcLog) && /bind uds addr fail/i.test(readTail(hdcLog, 64 * 1024))) {
           console.log('说明：本应用沙箱内 hdc 服务端起不来（bind uds ret:-13 / 目录 /data/hdc 不存在，docs/352）'
@@ -542,9 +571,10 @@ function main() {
   mkdirSync(join(outDir, 'hdc'), { recursive: true });
 
   let info;
+  let mode = 'local';
   if (wantHdc) {
     const hdc = resolveHdc();
-    if (!hdc) fail('找不到 hdc：设置 DSHM_HDC 或安装 DevEco/CLT');
+    if (!hdc) fail(`找不到 hdc。${PC_REPORT}`);
     const tconn = arg('--tconn');
     if (tconn) {
       const c = run(hdc, ['tconn', tconn]);
@@ -553,7 +583,8 @@ function main() {
     let target = arg('--target', '');
     if (!target) {
       const list = run(hdc, ['list', 'targets']);
-      target = String(list.out || '').trim().split('\n').filter(Boolean)[0] || '';
+      target = list.ok ? String(list.out || '').trim().split('\n').filter(Boolean)[0] || '' : '';
+      if (target === '[Empty]') target = '';
     }
     if (!target) {
       /*
@@ -569,29 +600,28 @@ function main() {
         else if (/libusb_init failed/i.test(tail) && why.length === 0) why = 'USB 栈不可用';
       }
       if (why.length > 0 && existsSync(filesDir)) {
-        log(`hdc 在本应用沙箱内不可用：${why}（docs/352）。`);
+        log(`hdc 在本应用沙箱内不可用：${why}。${PC_REPORT}`);
         log('⇒ 自动回退本机直读通道（同一台设备，不需要 hdc）。要连别的设备请在 DevEco 终端跑本工具 --hdc。');
-        info = collectLocal(filesDir, outDir, tailMb);
-        const combined = readFileSync(join(outDir, 'node-output.log'), 'utf8').slice(-1 * MIB)
-          + '\n' + readFileSync(join(outDir, 'dshm-host.log'), 'utf8').slice(-512 * 1024);
-        info.hits = pickHits(combined, 40);
+        info = collectLocal(filesDir, outDir, tailMb, home);
       } else {
-        fail('没有可用的 hdc 目标：目标设备需开启无线调试；USB 直连请在 DevEco 终端执行');
+        fail(`没有可用的 hdc 目标。${PC_REPORT}`);
       }
     } else {
       log(`目标：${target}`);
       info = remoteCollect(hdc, target, filesDir, outDir, tailMb);
-      log('远程抓取完成（hilog 已降采样）');
+      mode = 'hdc';
     }
   } else {
     if (!existsSync(filesDir)) fail(`本机文件根不存在：${filesDir}（可用 --files-dir 指定）`);
-    info = collectLocal(filesDir, outDir, tailMb);
-    const combined = readFileSync(join(outDir, 'node-output.log'), 'utf8').slice(-1 * MIB)
-      + '\n' + readFileSync(join(outDir, 'dshm-host.log'), 'utf8').slice(-512 * 1024);
-    info.hits = pickHits(combined, 40);
+    info = collectLocal(filesDir, outDir, tailMb, home);
   }
 
-  const summary = writeSummary(outDir, info, wantHdc ? 'hdc' : 'local');
+  if (!info.hits) {
+    const combined = info.copied.filter(c => ['node-output.log', 'dshm-host.log'].includes(c.name))
+      .map(c => readTail(join(outDir, c.name), MIB)).join('\n');
+    info.hits = pickHits(combined, 40);
+  }
+  const summary = writeSummary(outDir, info, mode);
   const firstError = (summary.split('## 会话轮次与失败码')[1] || '').split('##')[0].trim();
   console.log('');
   console.log(`✔ 日志包：${outDir}`);

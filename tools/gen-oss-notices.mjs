@@ -48,9 +48,12 @@ const RESFILE_HOST = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resf
  *   ② `--check` 也只校验 entry ⇒ **phone 的过期永远不会被发现**。
  * 而 phone 那份**会随 phone HAP 打进上架包** —— AGC 审核看第三方开源声明时看到的就是它。
  *
- * ⇒ 改成按模块列表生成/校验，两个模块逐份比对（含"多一份/少一份"）。
+ * ⇒ 改成按模块列表生成/校验，逐份比对（含"多一份/少一份"）。
+ * 【2026-12-02 上架审核】三端拆分后 `tablet` 独立成 HAP，但其 OSS 声明既不在生成范围
+ * 也不在校验范围 ⇒ tablet 那份停在三端拆分当天的核心版本，AGC 审核看到的是过期声明。
+ * 加入列表，与 entry/phone 同源生成、同口径校验。
  */
-const OUT_MODULES = ['entry', 'phone'];
+const OUT_MODULES = ['entry', 'tablet', 'phone'];
 const outDirOf = (mod) => join(ROOT, mod, 'src', 'main', 'resources', 'rawfile', 'licenses');
 const outJsonOf = (mod) => join(outDirOf(mod), 'OSS-NOTICES.json');
 const outTxtOf = (mod) => join(outDirOf(mod), 'OSS-NOTICES.txt');
@@ -96,6 +99,21 @@ const NATIVE_LIBS = {
   'libbz2.so': { project: 'bzip2', license: 'bzip2-1.0.6' },
   'libc++_shared.so': { project: 'LLVM libc++', license: 'Apache-2.0 WITH LLVM-exception' },
   'libcairo.so': { project: 'cairo', license: 'LGPL-2.1-or-later OR MPL-1.1' },
+  /*
+   * lxml C 扩展（etree / _elementpath）：取自 PyPI 钉版 wheel（lxml 6.1.3,
+   * musllinux aarch64, cp312），提取、改名、自签后放入 libs；
+   * 来源 URL 与 SHA-256 见 tools/place-document-preset.py。
+   */
+  'libdshm_lxml__elementpath.so': {
+    project: 'lxml（_elementpath 扩展）',
+    license: 'BSD-3-Clause',
+    note: '取自 PyPI lxml 6.1.3 wheel，钉版与校验见 tools/place-document-preset.py',
+  },
+  'libdshm_lxml_etree.so': {
+    project: 'lxml（etree 扩展）',
+    license: 'BSD-3-Clause',
+    note: '取自 PyPI lxml 6.1.3 wheel，钉版与校验见 tools/place-document-preset.py',
+  },
   'libexpat.so': { project: 'Expat', license: 'MIT' },
   'libffi.so': { project: 'libffi', license: 'MIT' },
   'libfontconfig.so': { project: 'fontconfig', license: 'MIT 风格（fontconfig 许可）', note: '以随包 LICENSE 为准' },
@@ -127,6 +145,22 @@ const NATIVE_LIBS = {
   'libsharp-openharmony-arm64.so': { project: 'sharp（@ohos-ports 移植件）', license: 'Apache-2.0' },
   'libslirp.so.0': { project: 'libslirp', license: 'BSD-3-Clause' },
   'libtiff.so': { project: 'libtiff', license: 'libtiff（BSD 风格）' },
+  /*
+   * UML hostfs 件（2026-11-30 r69/r70 落地；指纹与来源见 third_party/uml-ohos/NOTICE.md）：
+   * 内核镜像 = Linux 6.18.60（Kernarium 538de0dd + uml-ohos 补丁），worker = 同源运行时。
+   * GPL 系列：随包为可执行件/镜像，源码与复建步骤在 third_party/uml-ohos/ 与
+   * dist/acceptance/uml-hostfs-r69-20261130/（provenance.json、reproduce.sh、补丁）。
+   */
+  'libuml_kernel_image.so': {
+    project: 'Linux 内核（User-Mode Linux 镜像，含 uml-ohos hostfs 补丁）',
+    license: 'GPL-2.0-or-later',
+    note: 'GPL 系列：随包为内核镜像件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md',
+  },
+  'libuml_shell_worker.so': {
+    project: 'UML hostfs worker 运行件（uml-ohos）',
+    license: 'GPL-2.0-or-later',
+    note: 'GPL 系列：随包为可执行件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md',
+  },
   'libvips.so': { project: 'libvips', license: 'LGPL-2.1-or-later' },
   'libvips-cpp.so': { project: 'libvips (C++ API)', license: 'LGPL-2.1-or-later' },
   'libxml2.so': { project: 'libxml2', license: 'MIT' },

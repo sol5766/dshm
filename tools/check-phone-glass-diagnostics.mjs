@@ -11,8 +11,25 @@ function check(shell, tool) {
   assert(!shell.includes("'writeGlassDiag'"));
   assert(!shell.includes('const GLASS_SKIN_JS'));
   assert(shell.includes('private glassCapabilityDeclared: boolean = false;'));
-  const block = /aboutToAppear\(\): void \{\s*([\s\S]*?)\n    \/\//.exec(shell)?.[1];
-  assert(block, 'native declaration at appearance');
+  /*
+   * 【2026-12-03 稳健化】旧做法"从 aboutToAppear 截到第一条 4 空格缩进注释"会被方法体内
+   * 前面的普通注释提前截断（11-30 起玻璃自检块之前已有注释）⇒ 抽不到自检块、调用数 0 假红。
+   * 改为按块抽取：定位 diag-glass 调用，回溯最近的 `if (`，花括号配平截取守卫块。
+   * 断言等价（声明只写一次），但对无关注释免疫。
+   */
+  assert(shell.includes('aboutToAppear(): void {'), 'appearance entry exists');
+  const callAt = shell.indexOf("writeDiagMarkerPublic('diag-glass'");
+  assert(callAt >= 0, 'native declaration at appearance');
+  const guardAt = shell.lastIndexOf('if (', callAt);
+  assert(guardAt >= 0, 'guard around glass declaration');
+  let depth = 0;
+  let endAt = -1;
+  for (let i = shell.indexOf('{', guardAt); i < shell.length; i++) {
+    if (shell[i] === '{') depth++;
+    else if (shell[i] === '}') { depth--; if (depth === 0) { endAt = i + 1; break; } }
+  }
+  assert(endAt > guardAt, 'balanced guard block');
+  const block = shell.slice(guardAt, endAt);
   const calls = [];
   const owner = { glassCapabilityDeclared: false,
     dirPickerBridge: { writeDiagMarkerPublic(name, detail) { calls.push([name, JSON.parse(detail)]); } } };

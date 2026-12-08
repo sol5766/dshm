@@ -23,6 +23,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { patchManagerLifecycle } from './lib/manager-lifecycle.mjs';
+import { wireBundledNodeBindings } from './lib/bundled-node-bindings.mjs';
 import { prepareZodLocales } from './lib/zod-locales.mjs';
 import { isBundledZodBenchmarks, prepareZodFactories } from './lib/zod-factories-startup.mjs';
 import { bundledDevelopmentFiles, bundledEmptyDevelopmentDirectories } from './lib/bundled-development-files.mjs';
@@ -40,19 +41,22 @@ import { patchSettingsController } from './lib/settings-controller.mjs';
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
 import { patchPostStartupImports } from './lib/post-startup-imports.mjs';
 import { patchOpenInAppReveal } from './lib/open-in-app-reveal.mjs';
+import { patchTerminalFont } from './lib/terminal-font.mjs';
+import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
+import { patchWebCancellation } from './lib/web-cancellation.mjs';
 /*
- * 【语法检查子进程的启动标志（2026-10-31）】检测用的 `node --check` 是**子进程**，
- * 不继承父进程的 `--jitless`。而本机（HarmonyOS 端侧）内核拒绝 JIT 所需的
- * `mmap(RWX)`/`mprotect(RX)` ⇒ V8 默认启动直接 `Fatal error ... 12 == (*__errno_location())`
- * （12 = ENOMEM），于是**语法校验全部假红**，报错内容还是 V8 崩溃文本，极易被误判为
- * "补丁注入坏了"（2026-10-31 实测就误判过一次）。这里统一带上 --jitless；
- * `--check` 只做解析、不需要 JIT，结果与带 JIT 时逐字一致。
+ * 【语法检查子进程的启动标志（2026-10-31，2026-11-30 复核）】检测用的 `node --check`
+ * 是**子进程**，不继承父进程的标志。纯解析不需要 JIT，固定带 `--jitless` 的结果与带
+ * JIT 时逐字一致，且能避开"跑校验的工具进程本身没有 JIT ACL"这一类环境差异
+ * （端侧内核在无 ACL 时拒绝 `mmap(RWX)`，V8 默认启动会 ENOMEM 崩掉）。
+ * 注意：这只影响**本机构建期语法检查**，与设备上 Host 是否走 JIT（由
+ * `NodeRuntime.jitAllowed()` 决定）无关。
  */
 const SYNTAX_CHECK_FLAGS = ['--jitless'];
 import { createHash } from 'node:crypto';
 import {
   closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
-  unlinkSync, writeFileSync, writeSync,
+  readlinkSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 
@@ -79,6 +83,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inventoryOf } from './lib/core-inventory.mjs';
+import { patchBashDisplay, patchBashTerminalDisplay, patchPersistentBashDisplay } from './lib/bash-display.mjs';
+import { patchStandardRunCode } from './lib/standard-run-code.mjs';
 import { devecoPath, devecoSdkHomeCandidates } from './lib/deveco-home.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -168,7 +174,7 @@ function writeBundlePackageJson() {
     version: '0.0.0',
     private: true,
     description: `DSHM 端侧 dsh 核心树（${recipe.platform.os}/${recipe.platform.cpu}），由 tools/pack-core.mjs 生成。`,
-    dependencies: { '@deepseek-ai/dsh': recipe.coreVersion },
+    dependencies: { ...recipe.dependencies, '@deepseek-ai/dsh': recipe.coreVersion },
     overrides: recipe.overrides,
   };
   writeFileSync(join(STAGE, 'package.json'), JSON.stringify(pkg, null, 2) + '\n', 'utf8');
@@ -231,7 +237,12 @@ function materialize() {
    * 见 `writeManifest` 调用点。
    */
   const stagedCorePkg = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
-  const canReuse = !FORCE_INSTALL && existsSync(stagedCorePkg) && existsSync(join(STAGE, 'package-lock.json'));
+  const pinsReady = Object.entries(recipe.dependencies ?? {}).every(([name, version]) => {
+    const pkg = join(STAGE, 'node_modules', name, 'package.json');
+    return existsSync(pkg) && JSON.parse(readFileSync(pkg, 'utf8')).version === version;
+  });
+  if (SKIP_INSTALL && !pinsReady) die('Pinned recipe dependency missing or mismatched; rerun without --skip-install');
+  const canReuse = !FORCE_INSTALL && pinsReady && existsSync(stagedCorePkg) && existsSync(join(STAGE, 'package-lock.json'));
   if (canReuse) {
     let installed = '';
     try {
@@ -586,6 +597,16 @@ function verify() {
   log('\n[pack-core] ③ 校验原生产物与签名');
 
   const missing = (recipe.requiredNative ?? []).filter((r) => !existsSync(join(nm, r)));
+  if (recipe.dependencies?.['@deepseek-ai/libreoffice-kit-wasm']) {
+    for (const asset of ['dsoffice.cjs', 'dsoffice.data', 'dsoffice.data.js.metadata', 'dsoffice.wasm', 'manifest.json']) {
+      const path = `@deepseek-ai/libreoffice-kit-wasm/assets/${asset}`;
+      if (!statSync(join(nm, path), { throwIfNoEntry: false })?.size) missing.push(path);
+    }
+  }
+  const officialSkill = '@deepseek-ai/dsh-plugin-recommendations/skills/official-plugins.md';
+  if (!existsSync(join(nm, officialSkill)) || !readFileSync(join(nm, officialSkill), 'utf8').trim()) {
+    die(`缺少官方技能正文 ${officialSkill}，请从原始依赖恢复后再打包`);
+  }
   if (missing.length > 0) die(`必需原生产物缺失：\n    ${missing.join('\n    ')}`);
   for (const r of recipe.requiredNative ?? []) log(`[pack-core]   ✓ 必需 ${r}`);
 
@@ -1127,6 +1148,7 @@ function embedProfile() {
  * `assertDshmBelongingsConsistent()` 对 ①② 做集合断言，不等即 `die` 并打印两边差集。
  */
 const DSHM_PLUGIN_PACKAGES = [
+  { name: '@deepseek-ai/dshm-standard-run-code', dir: 'dshm-standard-run-code' },
   // 模型可见的"文件改动"工具（remove / move / publish）：`ctx.fs` 契约里没有删除/
   // 移动/复制方法，端侧又没有可用的 shell（连 `cp` 都没有）⇒ 这三件事只能由自带工具
   // 提供。publish 的目标根取自 `DSHM_PUBLIC_DOWNLOAD`（ArkTS 认领到的用户可见目录），
@@ -1137,6 +1159,9 @@ const DSHM_PLUGIN_PACKAGES = [
   // `/dshm-python/*` 是回环端点而 web_fetch 按 SSRF 策略拒回环；run_code 上游停用）
   // ⇒ 新增本插件把 `python` 工具接到主进程内的桥（见插件头注与 docs/165）。
   { name: '@deepseek-ai/dshm-tool-python', dir: 'dshm-tool-python' },
+  // 设备操控 Agent 工具（2026-12-05）：observe/tap/swipe/key/input/launch。
+  // 只在 phone/foldable 注册；宿主侧 DSHM /dshm-device-control/tool 提供 HDC 授权会话与 uitest。
+  { name: '@deepseek-ai/dshm-device-control-tools', dir: 'dshm-device-control-tools' },
   // 模型可见的浏览器自动化工具（2026-10-16，docs/173/174）：browser_* 工具 → 宿主进程内
   // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
   // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。
@@ -1178,6 +1203,13 @@ const DSHM_PLUGIN_PACKAGES = [
    * `dsh.profile.bundles` 的每个条目都会被 `resolveBundleDir` 解析，任一失败启动即抛。
    */
   { name: '@deepseek-ai/dshm-cloud-sync', dir: 'dshm-cloud-sync' },
+  /*
+   * 手机远程PC 侧栏入口（2026-11-30）——【2026-12-01 暂时隐藏：功能未做完】
+   * 隐藏手段在 profile：保留 insert + 紧随 `disabled: true` 关掉该条目（见 cordis.patch.yml
+   * ⑬c2）。故本插件**仍随包**（保证 id 可解析、carried insert 不炸启动），只是被禁用。
+   * 功能完成后再删 profile 那条 disabled 行即恢复。
+   */
+  { name: '@deepseek-ai/dshm-remote-pc-entry', dir: 'dshm-remote-pc-entry' },
   // 原生朗读/分享动作条（2026-11-15）：纯客户端插件，注册官方
   // `conversation.chat.assistant-actions`；能力在 ArkTS 桥（ReadAloud/ShareBoard）。
   // 见 hostcore/profile/ondevice/cordis.patch.yml ⑬d 与插件头注。
@@ -1636,12 +1668,24 @@ function patchFsSearchFallback() {
   }
   if (!reusedPristine) {
     mkdirSync(pristineDir, { recursive: true });
+    if (base.includes('function buildFallbackArgv')) {
+      const recovered = base.slice(0, base.indexOf('// ── 鸿蒙适配（pack-core 注入）'));
+      if (!recovered.includes('function buildFallbackArgv')) {
+        base = recovered;
+      }
+    }
     writeFileSync(pristineFile, base);
   }
   t = base;
   if (t.includes('function buildFallbackArgv')) {
-    die('fs-search 降级 patch：pristine 原文里竟然已有注入块 —— pristine 记录不自洽，人工核对');
+    const injectedAt = t.indexOf('// ── 鸿蒙适配（pack-core 注入）');
+    if (injectedAt >= 0) {
+      t = t.slice(0, injectedAt);
+    } else {
+      die('fs-search 降级 patch：pristine 原文里已有未知注入块');
+    }
   }
+  t = t.replace(/^import \{ existsSync \} from "node:fs";\nimport \{ parse \} from "node:path";\n/, '');
   t = 'import { existsSync } from "node:fs";\nimport { parse } from "node:path";\n' + t;
 
   const helpers = `// ── 鸿蒙适配（pack-core 注入）：rg 不可 exec 时的 find/grep 降级 ──
@@ -1897,14 +1941,8 @@ function accessibilityDenial(toolName, stderrText) {
   // 2) spawn 段：rg 解析失败或 exec 探测失败 → find/grep argv
   const oldSpawn = t.includes('handle = await spawnRipgrep(ctx.subprocess, {\n\t\t\targv,')
     ? '\tlet handle;\n\ttry {\n\t\thandle = await spawnRipgrep(ctx.subprocess, {\n\t\t\targv,'
-    : `\tlet handle;
-\ttry {
-\t\thandle = ctx.subprocess.spawn({
-\t\t\targv: [
-\t\t\t\tawait resolveRgPath(),
-\t\t\t\t"--no-config",
-\t\t\t\t...argv
-\t\t\t],`;
+    : t.includes('\tlet handle;\n\ttry {\n\t\thandle = ctx.subprocess.spawn({\n\t\t\targv: spawnArgv,')
+      ? '\tlet handle;\n\ttry {\n\t\thandle = ctx.subprocess.spawn({\n\t\t\targv: spawnArgv,' : '';
   const newSpawn = `\t// 鸿蒙适配：rg 解析失败（平台包缺失）或 exec 探测失败（execve 被拒）→ 系统 find/grep
 \tlet rgPath;
 \ttry {
@@ -1931,9 +1969,13 @@ function accessibilityDenial(toolName, stderrText) {
   t = t.replace(oldSpawn, newSpawn);
 
   // 3) 输出段：grep 降级文本 → NDJSON（保持 {text, lossy} 收集器形状，只换 text）
-  const oldOut = `\tconst stdout = handle.collected.stdout?.readFrom(0);
+  const oldOut = t.includes('\tconst stdout = handle.collected.stdout?.readFrom(0);')
+    ? `\tconst stdout = handle.collected.stdout?.readFrom(0);
 \tconst stderr = handle.collected.stderr?.readFrom(0);
-\tif (stdout === void 0 || stderr === void 0) throw new SearchError(\`\${toolName} search command produced no collected output streams\`, "SEARCH_FAILED");`;
+\tif (stdout === void 0 || stderr === void 0) throw new SearchError(\`\${toolName} search command produced no collected output streams\`, "SEARCH_FAILED");`
+    : `\tconst stdoutRaw = handle.collected.stdout?.readFrom(0);
+\tconst stderr = handle.collected.stderr?.readFrom(0);
+\tif (stdoutRaw === void 0 || stderr === void 0) throw new SearchError(\`\${toolName} search command produced no collected output streams\`, "SEARCH_FAILED");`;
   const newOut = `\tconst stdoutRaw = handle.collected.stdout?.readFrom(0);
 \tconst stderr = handle.collected.stderr?.readFrom(0);
 \tif (stdoutRaw === void 0 || stderr === void 0) throw new SearchError(\`\${toolName} search command produced no collected output streams\`, "SEARCH_FAILED");
@@ -1981,6 +2023,11 @@ function accessibilityDenial(toolName, stderrText) {
 \t\t\tconst run = await runRipgrep(ctx, exec, "grep", buildGrepCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes);`;
   if (!t.includes(oldGrepExec)) die('fs-search 访问范围闸门：grep execute 锚点未命中（形态变了）');
   t = t.replace(oldGrepExec, newGrepExec);
+
+  // Both engines search text. An empty result cannot establish absence in a binary.
+  const emptyGrep = 'if (retained.seen === 0) return "No matches found";';
+  if (!t.includes(emptyGrep)) die('fs-search: empty grep result anchor missing');
+  t = t.replace(emptyGrep, 'if (retained.seen === 0) return "No text matches found (binary content may be skipped)";');
 
   // 【为什么在这里自检（2026-10-05 一天内连踩两次）】上面三段注入都是**模板串**，而模板串有三条暗礁：
   //   ① 反斜杠要写两个（正则里的 `\/` 会被吃成一个裸 `/`，注入后是语法错的 `//+$/`）；
@@ -2741,6 +2788,63 @@ function patchCredentialsOwnerCheck() {
  * 上游若改了 preset 结构（行改名/换文件），这里**报错退出**而不是静默跳过——
  * 静默跳过的后果是模型拿到一个必崩工具，比打包失败难查得多。
  */
+/**
+ * 【2026-11-27】清掉插件 `locale/<lang>.json` 里的 `meta.detail` 声明。
+ *
+ * ── 现象 ─────────────────────────────────────────────────────────────────
+ * 「设置 → 插件 → 试验性」里每一行都红字：**插件声明的详细介绍文件无效**。
+ *
+ * ── 根因 ─────────────────────────────────────────────────────────────────
+ * 上游 12 个插件在 `locale/*.json` 的 `meta.detail` 里声明 `docs/DETAIL*.md`，
+ * 而本仓的 core-recipe 裁剪把 `docs/DETAIL*.md` 与 `README.md` 都删了
+ * （只留 `docs/preview*.svg` 与 `README.i18n.yaml`）⇒ `dsh-plugin-detail` 的
+ * `detailPath()` 校验通过、但读文件 404 ⇒ 页面判「无效」。
+ *
+ * ── 处置 ─────────────────────────────────────────────────────────────────
+ * 删除 `meta.detail` 键：`readPackageDocument` 找不到声明会返回 `none`
+ * （"无详细介绍"），页面不再报红。要真正显示详情，需要把 `docs/DETAIL*.md`
+ * 从裁剪白名单里放回来（包体 +~120 KB），另行决定。
+ */
+function patchPluginLocaleDetail() {
+  const dir = join(STAGE, 'node_modules', '@deepseek-ai');
+  if (!existsSync(dir)) {
+    die(`插件详情补丁：找不到 ${dir}`);
+  }
+  let touched = 0;
+  let removed = 0;
+  for (const name of readdirSync(dir)) {
+    const localeDir = join(dir, name, 'locale');
+    if (!existsSync(localeDir)) {
+      continue;
+    }
+    for (const file of readdirSync(localeDir)) {
+      if (!file.endsWith('.json')) {
+        continue;
+      }
+      const full = join(localeDir, file);
+      let doc;
+      try {
+        doc = JSON.parse(readFileSync(full, 'utf8'));
+      } catch (e) {
+        continue;
+      }
+      const meta = doc && typeof doc.meta === 'object' && doc.meta !== null ? doc.meta : undefined;
+      if (meta === undefined || meta.detail === undefined) {
+        continue;
+      }
+      delete meta.detail;
+      writeFileSync(full, JSON.stringify(doc, null, 2) + '\n', 'utf8');
+      removed += 1;
+      touched += 1;
+    }
+  }
+  if (touched === 0) {
+    log('[pack-core]   插件详情声明：无需清理（已全部移除）');
+    return;
+  }
+  log(`[pack-core]   插件详情声明：已移除 ${removed} 处 meta.detail（裁剪未携带 DETAIL.md，留着会判"无效"）`);
+}
+
 function patchAgentPresetWorkflow() {
   const dir = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets');
   if (!existsSync(dir)) {
@@ -2809,7 +2913,7 @@ function patchAgentPresetWorkflow() {
       }
       out.push(lines[i + 1]);
       const indent = `${m[1]}  `;
-      out.push(`${indent}# ${MARK}: jitless 无 WASM ⇒ PTC/工具必崩（见 tools/pack-core.mjs）`);
+      out.push(`${indent}# ${MARK}: 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用（见 tools/pack-core.mjs）`);
       out.push(`${indent}disabled: true`);
       i += 1; // name 行已消费
       changed = true;
@@ -2908,6 +3012,100 @@ function patchPtcPresetWorkflowEnabled() {
  *
  * 上游若给该 group 改名/加行，这里**报错退出**而不是静默跳过。
  */
+/**
+ * 【2026-11-27】把端侧 PTC 运行时**注册进 ptc preset 自己的作用域**。
+ *
+ * ── 为什么必须放在 preset 里 ─────────────────────────────────────────────
+ * 真机（1.1.8-1010022，cordis 4.2.0-alpha.1）反复报：
+ *     tool-executor-ptc: waiting for ptcRuntime
+ *     workflow-ptc     : waiting for ptcRuntime
+ *     tool-workflow    : waiting for workflowEngine
+ * 而 profile 的 `- insert: ptc-runtime-inproc` 位于**根 ctx**；对比 0.2.2-rc.5（cordis
+ * 4.1.0）同配置可用 ⇒ 4.2 下 EntryGroup（agent preset）与根 ctx 的服务可见性变了，
+ * 根层实例对 preset 内的插件不可见。
+ * 修法：在 preset 的 `config.plugins` 里也插一份同进程运行时，服务在**同一作用域**
+ * 注册，注入方立刻可见。根层那份保留（`run_code` 经由 `ctx.ptcRuntime` 仍需它）。
+ */
+function patchPtcPresetRuntime() {
+  const file = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets', 'ptc.patch.yml');
+  if (!existsSync(file)) {
+    die(`PTC preset 运行时补丁：找不到 ${file}`);
+  }
+  const MARK = 'DSHM_PTC_RUNTIME_IN_PRESET';
+  let text = readFileSync(file, 'utf8');
+  if (text.includes(MARK)) {
+    log('[pack-core]   PTC preset 运行时补丁已存在（幂等跳过）');
+    return;
+  }
+  const anchor = '          - id: persona';
+  const at = text.indexOf(anchor);
+  if (at < 0) {
+    die('PTC preset 运行时补丁：找不到 `- id: persona` 锚点（上游结构变化）');
+  }
+  const block = '          # ' + MARK + ': 端侧同进程 PTC 运行时必须在 preset 作用域内也注册一份\n'
+    + '          - id: ptc-runtime-inproc\n'
+    + "            name: '@deepseek-ai/dshm-ptc-runtime-inproc'\n"
+    + '            config: {}\n';
+  text = text.slice(0, at) + block + text.slice(at);
+  writeFileSync(file, text, 'utf8');
+  log('[pack-core]   PTC preset 运行时补丁：ptc.patch.yml 的 plugins 已插入 dshm-ptc-runtime-inproc');
+}
+
+/**
+ * 【2026-11-27】把 `workflow-ptc` / `tool-workflow` **保持禁用**（取代旧的"恢复启用"）。
+ *
+ * ── 为什么回退 ───────────────────────────────────────────────────────────
+ * 旧补丁（`patchPtcPresetWorkflowEnabled`，2026-10-16）把这两行从 `disabled: true`
+ * 摘成启用，理由是"端侧有同进程 PTC 运行时"。但真机读数表明：
+ *   · `workflow-ptc` 的 config 是 `provider: spawn` —— 端侧 spawn 被拒（EACCES），
+ *     即使 `ptcRuntime` 就绪也必然失败；
+ *   · `tool-workflow` 依赖 `workflowEngine`（`dsh-workflow`），preset 作用域内未注册。
+ * 两者继续启用只会在「PTC 模式」页把整个预设染成"加载失败"。
+ * `run_code` 由 `tool-executor-ptc` 提供，与这两行无关 ⇒ 禁用它们不损失 PTC 能力。
+ */
+function patchPtcPresetWorkflowDisabled() {
+  const file = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-web-app', 'presets', 'ptc.patch.yml');
+  if (!existsSync(file)) {
+    die(`PTC preset workflow 补丁：找不到 ${file}`);
+  }
+  const MARK = 'DSHM_PTC_WORKFLOW_DISABLED';
+  let text = readFileSync(file, 'utf8');
+  if (text.includes(MARK)) {
+    log('[pack-core]   PTC preset workflow 禁用补丁已存在（幂等跳过）');
+    return;
+  }
+  let hits = 0;
+  /*
+   * 【2026-11-30 真机回归】0.2.3-alpha.3 的上游 preset 自己已经给这两条加了
+   * `disabled: true`；旧实现无条件再插一行 ⇒ 同一个 mapping 出现重复键，
+   * YAML 直接报 `Map keys must be unique`，整个 @deepseek-ai/dsh-web-app 预设被跳过，
+   * runProfile 返回但没有 webServer ⇒ 宿主启动失败（PC/手机同款）。
+   * 因此先把条目名之后紧邻的注释行 / disabled 行一起吃掉，已有禁用就不再插键。
+   */
+  const next = text.replace(
+    /^([ \t]*)- id: (workflow-ptc|tool-workflow)\n([ \t]*)name: ([^\n]*)\n((?:[ \t]*#[^\n]*\n|[ \t]*disabled:[^\n]*\n)*)/gm,
+    (whole, dashIndent, id, nameIndent, name, tail) => {
+      hits += 1;
+      const alreadyDisabled = /^[ \t]*disabled:[ \t]*true[ \t]*$/m.test(tail);
+      return dashIndent + '- id: ' + id + '\n'
+        + nameIndent + 'name: ' + name + '\n'
+        + tail
+        + (alreadyDisabled ? '' : nameIndent + 'disabled: true\n')
+        + nameIndent + '# ' + MARK + ': 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用\n';
+    });
+  if (hits !== 2) {
+    die(`PTC preset workflow 补丁：只命中 ${hits}/2 行（上游结构变化），拒绝静默跳过`);
+  }
+  if (next === text) {
+    die('PTC preset workflow 补丁：替换后文本未变化（正则可能与实现不符）');
+  }
+  if (/disabled:[^\n]*\n[ \t]*(?:#[^\n]*\n[ \t]*)*disabled:/.test(next)) {
+    die('PTC preset workflow 补丁：条目内出现重复 disabled 键（YAML 会整包拒绝），拒绝写出');
+  }
+  writeFileSync(file, next, 'utf8');
+  log('[pack-core]   PTC preset workflow 补丁：workflow-ptc / tool-workflow 已保持禁用');
+}
+
 function patchTerminalBundleRows() {
   const file = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-experimental-terminal-bundle', 'cordis.patch.yml');
   if (!existsSync(file)) {
@@ -2925,7 +3123,7 @@ function patchTerminalBundleRows() {
    * 其余 5 处新/旧布局分支同样按此处理；若上游 0.2.3 的锚点与 rc.5 不符，
    * 下面的严格核对会显式 die，不会静默跳过。
    */
-  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(recipe.coreVersion.split('+')[0]);
+  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0]);
   if (hasPanel !== wantsPanel) die('终端 bundle 行补丁：配方版本与新旧终端布局不符');
   // rc.2 把两个 shell 后端合并为 terminal-panel；只接受已确认的新布局，未知变更仍判死。
   if (hasPanel) {
@@ -2961,8 +3159,13 @@ function patchTerminalBundleRows() {
     if (!profile.includes(panelGroup) || /\n    - id: optional-terminal-(?:bash|pwsh)\b/.test(profile)) {
       die('终端 bundle 行补丁：rc.2 profile 未严格同步 panel 三行，禁止旧 shell backend 覆盖新布局');
     }
-    if (!profile.includes("- id: terminal-controller\n  config:\n    shellCandidates: ['sh', 'zsh', 'bash']")) {
-      die('终端 bundle 行补丁：profile 必须保留 sh/zsh/bash 候选且由设备执行环境决定默认 shell');
+    /*
+     * 【2026-12-01 诊断 T-3】候选表只留 guest 真实存在的 sh/bash。
+     * 原 ['sh','zsh','bash'] 里的 zsh 在 UML guest 中不存在（也没有 /usr/bin/zsh），
+     * 留着只会在"逐个候选试错"时多一次必然失败。
+     */
+    if (!profile.includes("- id: terminal-controller\n  config:\n    shellCandidates: ['bash', 'sh']")) {
+      die("终端 bundle 行补丁：profile 必须保留 ['sh','bash'] 候选（zsh 在 UML guest 中不存在，见诊断 T-3）");
     }
     writeFileSync(file, clean + `\n# ${MARK}: 上游已合并为 terminal-panel，PowerShell 偏好仅限 win32，无独立占位开关。\n`, 'utf8');
     log('[pack-core]   终端 bundle 行补丁：已核实 rc.2 terminal-panel 布局（无独立 pwsh 占位行）');
@@ -3152,7 +3355,7 @@ function patchMarketDesktopRuntime() {
     '\t\t\t   实现见 hostcore/plugins/dshm-market-bridge/（源码）；失败只记一行，不阻断启动。 */',
     '\t\t\ttry {',
     '\t\t\t\tconst mkt = await import("@deepseek-ai/dshm-market-bridge");',
-    '\t\t\t\tmkt.provideMarketBridge(hostCtx, profileContext);',
+    '\t\t\t\tawait mkt.provideMarketBridgeAtBoot(hostCtx, profileContext);',
     '\t\t\t} catch (error) {',
     '\t\t\t\tconsole.error("dsh: 市场宿主桥未挂载（不影响启动）："',
     '\t\t\t\t\t+ (error && error.message ? error.message : error));',
@@ -3168,6 +3371,12 @@ function patchMarketDesktopRuntime() {
   for (const fileName of impls) {
     const target = join(libDir, fileName);
     const text = readFileSync(target, 'utf8');
+    if (text.includes(MARK) && text.includes('mkt.provideMarketBridge(hostCtx, profileContext);')) {
+      writeFileSync(target, text.replace('mkt.provideMarketBridge(hostCtx, profileContext);',
+        'await mkt.provideMarketBridgeAtBoot(hostCtx, profileContext);'));
+      injected += 1;
+      continue;
+    }
     if (text.includes(MARK) || !text.includes(anchor)) {
       continue;
     }
@@ -3905,14 +4114,15 @@ function patchFsLocalPermissionHint() {
    * 模板串会在这里被就地求值（实测炸过），单引号串才是"逐字写进树里"。
    */
   const MARK = 'DSHM_FS_LOCAL_PERMISSION_HINT';
-  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(recipe.coreVersion.split('+')[0])) {
+  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])) {
     const text = readFileSync(target, 'utf8');
     /*
      * 0.2.3-alpha.2 upstream trimmed dsh-fs-local import (removed unused FsTargetKey /
-     * FsVersion). All other errno-normalization anchors are byte-identical. Accept exactly
-     * two verified import shapes; anything else still dies below.
+     * FsVersion); alpha.3 kept the trimmed import（已对 fl3 核实）. All other
+     * errno-normalization anchors are byte-identical. Accept exactly the two verified
+     * import shapes; anything else still dies below.
      */
-    const importAnchor = recipe.coreVersion.split('+')[0] === '0.2.3-alpha.2'
+    const importAnchor = ['0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
       ? 'import { FileSystem, FsError, fsErrorFromErrno } from "@deepseek-ai/dsh-fs";'
       : 'import { FileSystem, FsError, FsTargetKey, FsVersion, fsErrorFromErrno } from "@deepseek-ai/dsh-fs";';
     const nativeSites = [
@@ -4365,7 +4575,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PROTOCOL')) {
       log('[pack-core]   资源地址补丁（client-resources.protocolOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
         ? 'if(parsed.protocol!==`${`dsh-resource`}:`)return void 0;return parsed.hostname===``?void 0:parsed.hostname.toLowerCase()'
         : '\t\t\tif (parsed.protocol !== `dsh-resource:`) return void 0;\n'
         + '\t\t\treturn parsed.hostname === "" ? void 0 : parsed.hostname.toLowerCase();\n';
@@ -4395,7 +4605,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PATH')) {
       log('[pack-core]   资源地址补丁（sidebar-right.pathOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
         ? 'function pathOf(address){try{return new URL(address).pathname}catch{return}}'
         : '\t\tfunction pathOf(address) {\n'
         + '\t\t\ttry {\n'
@@ -4445,7 +4655,7 @@ function patchResourceAddressArmor() {
        * The patch below preserves upstream's decode step and only redirects the query source
        * to the armor-extracted value.
        */
-      const isV3 = recipe.coreVersion.split('+')[0] === '0.2.3-alpha.2';
+      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0]);
       const before = isV3
         ? 'if(url.protocol!==`dsh-resource:`||url.hostname.toLowerCase()!==`subagentchat`)return void 0;const parts=url.pathname.split(`/`).filter(Boolean);if(parts.length!==2||parts[0]!==`session`)return void 0;let sessionId;try{sessionId=decodeURIComponent(parts[1])}catch(_invalidEncoding){return}if(url.search===``)return sessionId;const parentSessionId=url.searchParams.get(`parent`);const mode=url.searchParams.get(`mode`);'
         : ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5'].includes(recipe.coreVersion.split('+')[0])
@@ -4653,8 +4863,14 @@ function patchPdfMapCompat() {
   log('[pack-core]   pdf 兼容补丁：Map/WeakMap.getOrInsert(Computed) 缺失兜底（主线程 + 内联 worker 各一处）');
 }
 
+import { patchPcOutput } from './lib/patch-pc-output.mjs';
+
 function patchSubprocessOpenharmony() {
   const dir = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-subprocess-local', 'lib');
+  const output = join(dir, 'output.js');
+  const source = readFileSync(output, 'utf8');
+  const patched = patchPcOutput(source);
+  if (patched !== source) writeFileSync(output, patched);
 
   // ① 终端巡检器的平台判定（真机报错原文：terminal inspection is unsupported on platform openharmony）。
   const runners = existsSync(dir) ? readdirSync(dir).filter((n) => /^runner-launch-.*\.js$/.test(n)) : [];
@@ -4942,7 +5158,7 @@ function patchTerminalKeyboardResizeGuard() {
     log('[pack-core]   终端键盘 resize 守卫已存在（跳过）');
     return;
   }
-  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2'].includes(recipe.coreVersion.split('+')[0])
+  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
     ? 'const measure=()=>{if(!current.current.visible'
     : 'const measure = () => {\n\t\t\t\t\tif (!current.current.visible';
   const count = src.split(anchor).length - 1;
@@ -5267,7 +5483,7 @@ function writeZip(zipPath, baseDir, topName) {
     return Buffer.concat([h, nameBuf]);
   };
 
-  const addEntry = (name, data, isDir) => {
+  const addEntry = (name, data, isDir, executable = false) => {
     const comp = isDir ? Buffer.alloc(0) : deflateRawSync(data, { level: 6 });
     const crc = isDir ? 0 : crc32(data);
     const uncomp = isDir ? 0 : data.length;
@@ -5281,7 +5497,8 @@ function writeZip(zipPath, baseDir, topName) {
     if (!isDir) put(comp);
     central.push({
       name, method, crc, comp: comp.length, uncomp, offset: start,
-      external: isDir ? 0x10 : 0,
+      external: executable ? 0o100755 * 65536 : isDir ? 0x10 : 0,
+      madeBy: executable ? 0x0314 : 20,
     });
     count++;
   };
@@ -5289,7 +5506,7 @@ function writeZip(zipPath, baseDir, topName) {
   const walk = (dir, rel) => {
     if (isBundledZodBenchmarks(baseDir, rel)) return;
     const entries = readdirSync(dir, { withFileTypes: true })
-      .filter(e => e.isDirectory() || e.isFile())
+      .filter(e => e.isDirectory() || e.isFile() || (rel === 'node_modules/.bin' && e.isSymbolicLink()))
       .sort((a, b) => (a.name < b.name ? -1 : 1));
     // ZIP extraction creates parent directories from file paths. Keep a
     // directory entry for an empty leaf so the extracted tree still matches.
@@ -5299,6 +5516,14 @@ function writeZip(zipPath, baseDir, topName) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) {
         walk(full, r);
+      } else if (e.isSymbolicLink()) {
+        const target = readlinkSync(full).split(sep).join('/');
+        if (!resolve(dir, target).startsWith(join(baseDir, 'node_modules') + sep) || !statSync(full).isFile()) {
+          die(`Invalid CLI target: ${r} -> ${target}`);
+        }
+        const shim = '#!/usr/bin/env node\nprocess.argv[1] = require("node:path").resolve(__dirname, '
+          + JSON.stringify(target) + ');\nrequire("node:module").runMain();\n';
+        addEntry(`${topName}/${r}`, Buffer.from(shim), false, true);
       } else if (!omissions.has(r)) {
         addEntry(`${topName}/${r}`, readFileSync(full), false);
       }
@@ -5314,7 +5539,7 @@ function writeZip(zipPath, baseDir, topName) {
     const nameBuf = Buffer.from(c.name, 'utf8');
     const h = Buffer.alloc(46);
     h.writeUInt32LE(0x02014b50, 0);
-    h.writeUInt16LE(20, 4);          // version made by
+    h.writeUInt16LE(c.madeBy, 4);
     h.writeUInt16LE(20, 6);          // version needed
     h.writeUInt16LE(0, 8);
     h.writeUInt16LE(c.method, 10);
@@ -5473,6 +5698,38 @@ function writeManifest(extra) {
   return manifest;
 }
 
+/**
+ * 允许 DSHM 面板内嵌远程工作区（手机/平板/2in1 的「设备与连接 → 远程连接」）。
+ * 上游 app 页 CSP 是 default-src 'none'，没有 frame-src ⇒ iframe 被父页 CSP 拦截，
+ * 表现就是扫码配对成功后 iframe 全白。这里只放行回环地址的帧：
+ *   frame-src 'self' http://127.0.0.1:*
+ * 远程 iframe 自身的 CSP 由隧道代理另行改写（见 hostcore/app/remote/phone-client.mjs）。
+ */
+function patchRemoteFrameSrc() {
+  const file = join(STAGE, 'node_modules/@deepseek-ai/dsh-client-remote-connection/lib/index.js');
+  if (!existsSync(file)) die('remote frame patch：找不到 dsh-client-remote-connection/lib/index.js');
+  const original = readFileSync(file, 'utf8');
+  const pairs = [
+    ["connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+     "connect-src 'self'; frame-src 'self' http://127.0.0.1:*; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"],
+    ["connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'",
+     "connect-src 'self'; frame-src 'self' http://127.0.0.1:*; form-action 'self'; base-uri 'self'; frame-ancestors 'none'"],
+  ];
+  let text = original;
+  for (const [before, after] of pairs) {
+    text = text.replaceAll(before, after);
+  }
+  if (!pairs.every(([, after]) => text.includes(after))) {
+    die('remote frame patch：CSP 锚点未命中或部分状态不一致');
+  }
+  if (text === original) {
+    log('[pack-core]   remote frame patch：回环 frame-src 已在位（跳过）');
+    return;
+  }
+  writeFileSync(file, text);
+  log('[pack-core]   remote frame patch：已允许回环 iframe 工作区');
+}
+
 // ── 主流程 ──────────────────────────────────────────────────────────────
 log(`[pack-core] 配方 ${RECIPE_PATH}`);
 log(`[pack-core] 核心 ${recipe.coreVersion} @ ${recipe.platform.os}/${recipe.platform.cpu}`);
@@ -5484,6 +5741,7 @@ prepareZodLocales(STAGE, join(WORK_ROOT, '.pack-core-pristine'), log);
 prepareZodFactories(STAGE, log);
 replaceKoffiJs();
 const sig = verify();
+wireBundledNodeBindings(STAGE);
 addPlatformAliases();
 allowOriginList();
 wrapSharp();
@@ -5496,7 +5754,16 @@ patchProfilePnpmBridge();
 patchPluginManagerInspectBridge();
 patchInstallSpecNormalize();
 patchAgentPresetWorkflow();
-patchPtcPresetWorkflowEnabled();
+{
+  const file = join(STAGE, 'node_modules/@deepseek-ai/dsh-agent-preset-registry/lib/index.js');
+  const original = readFileSync(file, 'utf8');
+  const patched = patchStandardRunCode(original);
+  if (patched !== original) writeFileSync(file, patched);
+}
+patchPluginLocaleDetail();
+/* 2026-11-27：preset 内的插件由 agent 使用时才启动，插 runtime 只会得到
+   `never started` 条目（真机实证）。运行时应只由 profile 根层提供。 */
+patchPtcPresetWorkflowDisabled();
 patchTerminalBundleRows();
 patchTerminalKeyboardResizeGuard();
 patchFsLocalLink();
@@ -5517,6 +5784,7 @@ patchPdfMapCompat();
 patchSubprocessOpenharmony();
 patchNodePtySocketGuard();
 patchClientHmrPoll();
+patchRemoteFrameSrc();
 patchWebToolDeepHtmlFallback();
 patchWebFetchHeaders();
 patchSidebarTabIdLeak();
@@ -5620,6 +5888,80 @@ patchLoopbackNetworkBypass();
 
 patchRemoteStreamSelfHeal();
 addOnDevicePreset();
+const bashToolFile = join(STAGE, 'node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js');
+const toggleManager = join(STAGE, 'node_modules/@deepseek-ai/dsh-plugin-manager/lib/index.js');
+let toggleSource = readFileSync(toggleManager, 'utf8');
+const toggleAnchor = 'await writePluginEnabled(this.profile, row.patchId, row.moduleName, enabled);';
+/*
+ * 【幂等升级（2026-12-04）】工作树是从上一版核心复制来的，里面已经是旧版补丁：
+ * 旧版把"只有注释头"的账本当格式错误拒绝，第一次网页启停就会被自己的注释头挡住。
+ * 这里先把旧判据换成支持空文档的版本，再走下面的首插分支。
+ */
+const legacyToggleCheck = "if (doc.errors.length || !isSeq(doc.contents)) throw new Error('用户行格式不可读，未覆盖原文件');";
+const emptyDocSupport = `if (doc.errors.length) throw new Error('用户行格式不可读，未覆盖原文件');
+        /*
+         * 账本可能只有注释头（boot 新建的空账本 + 用户手写说明）：yaml 把这种文档
+         * 解析成 contents=null。这不是"格式坏"，而是"还没有任何行"——
+         * 必须当成空序列继续追加，否则第一次网页启停就会被自己的注释头挡住。
+         */
+        if (doc.contents === null) doc.contents = doc.createNode([]);
+        if (!isSeq(doc.contents)) throw new Error('用户行格式不可读，未覆盖原文件');`;
+if (toggleSource.includes(legacyToggleCheck)) {
+  toggleSource = toggleSource.replace(legacyToggleCheck, () => emptyDocSupport);
+  writeFileSync(toggleManager, toggleSource, 'utf8');
+}
+if (!toggleSource.includes('/* DSHM_WEB_TOGGLE_LEDGER */')) {
+  if (toggleSource.split(toggleAnchor).length !== 2) throw new Error('Unexpected plugin toggle call site');
+  const mirror = `/* DSHM_WEB_TOGGLE_LEDGER */
+      if (process.env.DSHM_PLATFORM === 'ohos' && this.profile.patchPath) {
+        const ledger = join(dirname(this.profile.patchPath), '.dshm-plugin-rows.yml');
+        let original = '';
+        try { original = await readFile(ledger, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        const doc = parseDocument(original.trim() ? original : '[]');
+        if (doc.errors.length) throw new Error('用户行格式不可读，未覆盖原文件');
+        /*
+         * 账本可能只有注释头（boot 新建的空账本 + 用户手写说明）：yaml 把这种文档
+         * 解析成 contents=null。这不是"格式坏"，而是"还没有任何行"——
+         * 必须当成空序列继续追加，否则第一次网页启停就会被自己的注释头挡住。
+         */
+        if (doc.contents === null) doc.contents = doc.createNode([]);
+        if (!isSeq(doc.contents)) throw new Error('用户行格式不可读，未覆盖原文件');
+        doc.contents.flow = false; // The boot-time row composer reads block sequences.
+        const index = doc.contents.items.findLastIndex((v, i) => isMap(v) && doc.getIn([i,'id']) === row.patchId);
+        if (index === -1) doc.add({id:row.patchId, disabled:!enabled});
+        else doc.setIn([index,'disabled'], !enabled);
+        const before = await readFile(this.profile.patchPath, 'utf8').catch(e => { if (e.code !== 'ENOENT') throw e; return null; });
+        const changed = ${toggleAnchor.slice(0, -1)};
+        try { await writeFileAtomic(ledger, String(doc), {mode:384}); }
+        catch (e) {
+          if (changed) {
+            if (before === null) await rm(this.profile.patchPath, {force:true});
+            else await writeFileAtomic(this.profile.patchPath, before, {mode:384});
+          }
+          throw e;
+        }
+      } else { ${toggleAnchor} }`;
+  writeFileSync(toggleManager, toggleSource.replace(toggleAnchor, () => mirror));
+}
+const persistentFile = join(STAGE, 'node_modules/@deepseek-ai/dsh-tool-bash-persistent/lib/index.js');
+const persistentSource = readFileSync(persistentFile, 'utf8');
+const persistentPatched = patchPersistentBashDisplay(persistentSource);
+if (persistentPatched !== persistentSource) writeFileSync(persistentFile, persistentPatched);
+const bashToolSource = readFileSync(bashToolFile, 'utf8');
+const bashToolPatched = patchBashDisplay(bashToolSource);
+if (bashToolPatched !== bashToolSource) writeFileSync(bashToolFile, bashToolPatched);
+/*
+ * 【P2-1 最终展示链（2026-12-03）】上面工具级的 200 行预算只约束进入会话的文本；
+ * Web UI 的聊天工具行（ToolRow）与 Bash 行（bash-sample）把 TerminalBlock 的
+ * maxLines 传成 Infinity，展开即全量渲染 300/600 行输出（spill 写失败时工具级
+ * 还会保留全文，展示链需要自己的截断兜底）。这里把两处收敛为同一 200 行预算：
+ * 前 100 行 + “其余 {n} 行”省略提示 + 后 100 行，完整输出仍由展开按钮 / 溢出
+ * 文件路径给出（数据零丢失）。门禁：tools/check-bash-display.mjs。
+ */
+const terminalUiFile = join(STAGE, 'node_modules/@deepseek-ai/dsh-client-ui-tool/lib/client.js');
+const terminalUiSource = readFileSync(terminalUiFile, 'utf8');
+const terminalUiPatched = patchBashTerminalDisplay(terminalUiSource);
+if (terminalUiPatched !== terminalUiSource) writeFileSync(terminalUiFile, terminalUiPatched);
 /*
  * 【顺序：先落树，再写树内清单】注意**不要把这两步的因果说反**。
  * `dshm-core.json` 的 plugins 数组由 `inventoryOf(node_modules)` 现算，而
@@ -5636,6 +5978,19 @@ embedDshmToolPackages();
 embedTreeInfo();
 verifyTreeInfoContract();
 patchSensevoiceForHms();
+{
+  const file = join(STAGE, 'node_modules/@deepseek-ai/dsh-office-kit/lib/index.js');
+  const text = readFileSync(file, 'utf8');
+  const anchor = 'if (operation.kind === "images" && operation.renderer === "poppler") return this.runPoppler(bytes, operation, signal);';
+  const guard = 'if (process.platform === "openharmony" && typeof WebAssembly === "undefined") throw new OfficeKitError("unavailable", "当前 Host 无 WebAssembly，无法执行 LibreOffice 转换。系统预览可用于查看原件。");';
+  if (text.split(anchor).length !== 2) die('Office Kit runOperation 入口变化');
+  const fontAnchor = '...fontDirectories === void 0 ? {} : { fontDirectories },';
+  const fontDefault = '...fontDirectories === void 0 && process.platform === "openharmony" ? { fontDirectories: ["/system/fonts"] } : fontDirectories === void 0 ? {} : { fontDirectories },';
+  if (!text.includes(fontDefault) && text.split(fontAnchor).length !== 2) die('Office Kit fontDirectories 入口变化');
+  let patched = text.includes(guard) ? text : text.replace(anchor, `${anchor}\n\t\t\t${guard}`);
+  if (!patched.includes(fontDefault)) patched = patched.replace(fontAnchor, fontDefault);
+  if (patched !== text) writeFileSync(file, patched);
+}
 patchVoiceInputNoiseSuppression();
 patchVoiceInputNativeCapture();
 embedProfile();
@@ -5655,6 +6010,11 @@ patchPostStartupImports(STAGE);
 // 「在文件夹显示」移动端可用性（2026-11-26）：客户端菜单在 desktop=false 时
 // 改走壳层 __DSHM_BRIDGES__.openFileLocation；纯客户端补丁，不进启动路径。
 patchOpenInAppReveal(STAGE);
+/* 终端 UI 字体兜底（2026-12-07）：monospace 无中文字形 ⇒ 中文文件名显示为 ?。 */
+patchTerminalFont(STAGE);
+/* 设置页隐藏「打开配置文件」（2026-12-07）：鸿蒙没有可用的外部打开通道。 */
+patchSettingsNoDocumentAction(STAGE);
+patchWebCancellation(STAGE);
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的

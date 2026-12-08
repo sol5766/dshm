@@ -72,7 +72,7 @@
  * @module dshm-market-bridge
  */
 import { EventEmitter } from "node:events";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -791,6 +791,43 @@ function patchDshmarketThumbs(profileDir) {
 		return { ok: false, reason: `未安装（${messageOf(error)}）` };
 	}
 	// ── 判据 ㈠：thumbUrl 那段
+	if (source.includes("function thumbUrl(src, height, options = {})")) {
+		const thumbHeader = '\t\tfunction thumbUrl(src, height, options = {}) {\n';
+		const policyGate = source.includes(thumbHeader + '\t\t\tif (!orgPolicy().externalImages ||') ? 'orgPolicy().externalImages' : '';
+		const thumbGuard = thumbHeader + `\t\t\tif (${policyGate ? '!' + policyGate + ' || ' : ''}!isPublicImageHost(src)) return src;\n`;
+		const thumbnail = '\t\t\treturn `/dshm-shot?url=${encodeURIComponent(src)}&h=${encodeURIComponent(height)}`;\n';
+		const component = 'function LightboxImage({ src, className, onClick })';
+		const start = source.indexOf(component);
+		const end = source.indexOf('function ScreenshotLightbox(', start);
+		const image = source.slice(start, end);
+		const routes = 'const candidates = githubRouteCandidates("raw", src);';
+		const localFirst = routes.replace('const candidates', 'const upstream') + '\n\t\t\tconst candidates = ' + (policyGate ? policyGate + ' && ' : '') + 'isPublicImageHost(src) ? [{ url: `/dshm-shot?url=${encodeURIComponent(src)}`, proxy: null }, ...upstream] : upstream;';
+		const advance = 'if (routeIndex + 1 < candidates.length) setRouteIndex((current) => current + 1);';
+		const retry = 'if (routeIndex >= candidates.length) return (0, react_jsx_runtime.jsx)("button", { type: "button", onClick: (event) => { event.stopPropagation(); setRouteIndex(0); }, children: retryLabel });';
+		const props = 'className: Market_module_css_default.lightboxImg,\n';
+		const withLabel = props + '\t\t\t\t\t\tretryLabel: t("loadRetry"),\n';
+		if (source.includes(thumbGuard + thumbnail) && source.includes(retry) && source.includes(withLabel)) {
+			return { ok: true, reason: "已是目标形态（跳过）" };
+		}
+		const thumbEnd = source.indexOf('\n\t\t}\n', source.indexOf(thumbGuard));
+		if ([thumbGuard, component, props].some(anchor => countOccurrences(source, anchor) !== 1) ||
+			end <= start || thumbEnd < 0 || !source.slice(source.indexOf(thumbGuard), thumbEnd).endsWith('return url;') ||
+			[routes, advance, 'const candidate =', 'onLoad: () => rememberGithubRoute'].some(anchor => countOccurrences(image, anchor) !== 1)) {
+			return { ok: false, reason: "上游形状变了（新版预览组件）⇒ 不改" };
+		}
+		const nextImage = image.replace(component, component.replace('onClick }', 'onClick, retryLabel }'))
+			.replace(routes, localFirst).replace('const candidate =', retry + '\n\t\t\tconst candidate =')
+			.replace(advance, 'setRouteIndex(routeIndex + 1);')
+			.replace('onLoad: () => rememberGithubRoute', 'onLoad: () => upstream.includes(candidate) && rememberGithubRoute');
+		const next = (source.slice(0, source.indexOf(thumbGuard)) + thumbGuard + thumbnail + source.slice(thumbEnd + 1))
+			.replace(image, () => nextImage).replace(props, withLabel);
+		try {
+			writeFileSync(file, next, "utf8");
+			return { ok: true, reason: "新版市场预览图已适配宿主代理和重试" };
+		} catch (error) {
+			return { ok: false, reason: `写失败（${messageOf(error)}）` };
+		}
+	}
 	const thumbUpstream = countOccurrences(source, DSHMARKET_THUMB_UPSTREAM);
 	const thumbTarget = countOccurrences(source, DSHMARKET_THUMB_TARGET);
 	let thumbState;
@@ -857,7 +894,7 @@ function patchDshmarketThumbs(profileDir) {
  * @param profileContext 核心树构造的 profile 上下文（取 `name` / `dir`）
  * @returns 是否真的接管了（真机核查用；false 表示市场仍走假壳/CLI 链路）
  */
-function provideMarketBridge(hostCtx, profileContext) {
+function provideMarketBridge(hostCtx, profileContext, runnable = shimRunnable) {
 	try {
 		const mode = String(process.env.DSHM_MARKET_BRIDGE || "").trim().toLowerCase();
 		if (mode === "off") {
@@ -871,7 +908,7 @@ function provideMarketBridge(hostCtx, profileContext) {
 		const profileDir = profileContext && typeof profileContext.dir === "string"
 			? profileContext.dir.trim()
 			: "";
-		if (!forced && shimRunnable()) {
+		if (!forced && runnable()) {
 			// **只贴补丁、不接管**：假壳能 spawn ⇒ 市场包操作仍走已验收的假壳链路
 			// （**不 provide**，否则会把 dshmarket 从假壳链路改道到进程内队列）。但「挂载
 			// 契约的就地改写」与「接管包操作」是两件独立的事：PC/2in1 档同样要把官方
@@ -903,6 +940,19 @@ function provideMarketBridge(hostCtx, profileContext) {
 		log(`未挂载（不影响启动）：${messageOf(error)}`);
 		return false;
 	}
+}
+
+// The boot callback is already async. Keep registration ordered while allowing
+// the event loop to service requests during the PC launcher's version check.
+export async function provideMarketBridgeAtBoot(hostCtx, profileContext) {
+	const mode = String(process.env.DSHM_MARKET_BRIDGE || '').trim().toLowerCase();
+	const sandbox = String(process.env.DSHM_SANDBOX_HOME || '').trim();
+	if (mode === 'force' || mode === 'off' || !sandbox) {
+		return provideMarketBridge(hostCtx, profileContext, () => false);
+	}
+	const ok = await new Promise(resolve => execFile(join(sandbox, 'bin', 'pnpm'), ['--version'],
+		{ timeout: 5000 }, error => resolve(!error)));
+	return provideMarketBridge(hostCtx, profileContext, () => ok);
 }
 
 export { marketTargets, name, patchDshmarketThumbs, patchMarketCliBranch, provideMarketBridge, targetDirFromArgv };

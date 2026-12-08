@@ -16,6 +16,7 @@ DSHM 端侧功能测试（定稿版）。
   插件详情页    → 「返回插件列表」可回
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -183,7 +184,11 @@ def t2():
     nodes = front()
     blob = ''.join(txts(nodes))
     R.check('T2.1', '侧栏渲染工作区', '工作区' in blob)
-    R.check('T2.2', '工作区列表有条目', 'harness' in blob or 'test' in blob)
+    workspace_label = os.environ.get('DSHM_TEST_WORKSPACE_LABEL', '').strip()
+    if workspace_label:
+        R.check('T2.2', '显示本轮选择的工作区', workspace_label in txts(nodes), workspace_label)
+    else:
+        manual('T2.2', '工作区列表有条目', '核对本轮选择器中的目录名，自动验收可设置 DSHM_TEST_WORKSPACE_LABEL')
     R.check('T2.3', '存在「新建会话」', bool(T.find(nodes, '新建会话')))
     # 【2026-09-30 修正】原断言写死四个会话名（'Simple Math' / 'Run echo' / 'Bash echo' /
     # '列出当前目录'）—— 那是早期测试轮次的残留，设备上早已不存在，于是**列表明明渲染了**
@@ -268,8 +273,18 @@ def t4():
 def t5():
     print('\n=== T5 运行期关键机制 ===')
     log = T.host_log_tail(500)
-    R.check('T5.1', 'jitless fetch 垫片已安装', 'jitless fetch 垫片已安装' in log)
-    R.check('T5.2', 'undici 解析钩子已注册', 'undici 解析钩子已注册' in log)
+    # 2026-11-30：PC/平板 + ACL 授予时走原生 JIT（WASM 可用），垫片按设计自动不安装；
+    # 手机 / 无 ACL 的包（debug/beta）仍走 jitless，垫片必须装。两种形态各自成立。
+    jit_on = ('JIT=on' in log) or ('WASM 可用' in log)
+    if jit_on:
+        R.check('T5.1', 'JIT 模式：原生 fetch 生效（未安装 jitless 垫片）',
+                ('原生 fetch 可用，未安装 jitless 垫片' in log)
+                or ('WASM 可用' in log))
+        R.check('T5.2', 'JIT 模式：原生 undici 保留（未注册解析钩子）',
+                'WASM 可用，保留原生 undici' in log)
+    else:
+        R.check('T5.1', 'jitless fetch 垫片已安装', 'jitless fetch 垫片已安装' in log)
+        R.check('T5.2', 'undici 解析钩子已注册', 'undici 解析钩子已注册' in log)
     R.check('T5.3', '原生库重定向启用', '原生库重定向已启用' in log)
     R.check('T5.4', 'execPath spawn 兜底启用', 'execPath spawn 兜底已安装' in log)
     R.check('T5.5', '平台标识已设 DSHM_PLATFORM=ohos', 'DSHM_PLATFORM=ohos' in log)

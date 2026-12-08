@@ -31,14 +31,14 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, ConfigurationConstant, contextConstant, StartOptions, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
 import { appRecovery } from '@kit.AbilityKit';
 import { process } from '@kit.ArkTS';
-import { http } from '@kit.NetworkKit';
+import { http, connection } from '@kit.NetworkKit';
 import fs from '@ohos.file.fs';
 
 import { DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveHostModulePaths } from 'hostruntime';
@@ -90,6 +90,7 @@ import {
   SYSTEM_BAR_HANDOFF_BG,
   StartupPhase,
   startupMarks,
+  OPEN_LINK_CTX_KEY,
 } from 'platform';
 import type { NotificationDraft, RememberedHost, RememberedToken } from 'platform';
 import { assertNoSensitiveContent, notificationFor, SessionHub } from 'appstate';
@@ -767,13 +768,83 @@ export default class EntryAbility extends UIAbility {
     }
   };
 
+  /**
+   * 【2026-12-02 网络自愈：应用主动绑定默认网络】
+   *
+   * 现场（平板 / AGC 云调试）：进程 netId=0、`NetsysNativeService: get Config error: -2`
+   * 持续存在，chromium 的 DNS 全部 `out_os_error -2` ⇒ 登录、市场、插件安装全废。
+   *
+   * 关键事实：本壳**从未**调用过任何网络绑定 API（全仓检索 `connection.` 零命中，
+   * 只有 http 请求）。phone 端没有绑定也能跑，是因为它启动时系统网络已就绪、由系统
+   * 自动分配；而本设备启动后一直停在 netId 0（无默认网络绑定），系统也不会替应用补绑。
+   *
+   * 这里做两件事，失败都只记日志、不影响启动：
+   *   ① 启动即 `getDefaultNet` + `setAppNet`，把**本进程**绑到可用网络；
+   *   ② 监听 `netAvailable`，网络恢复时重新绑定（断网重连后自愈）。
+   */
+  /** 网络状态监听句柄（见 bindDefaultNetwork；需常驻，避免被回收）。 */
+  private netConn: connection.NetConnection | undefined = undefined;
+
+  private bindDefaultNetwork(): void {
+    try {
+      connection.getDefaultNet().then((net: connection.NetHandle) => {
+        const id: number = net !== null && net !== undefined && typeof net.netId === 'number' ? net.netId : 0;
+        if (id === 0) {
+          hilog.warn(DOMAIN, TAG, 'net: 当前无默认网络（netId=0），等待 netAvailable');
+          return;
+        }
+        connection.setAppNet(net).then(() => {
+          hilog.info(DOMAIN, TAG, 'net: 已绑定默认网络 netId=%{public}d', id);
+        }).catch((e: BusinessError) => {
+          hilog.warn(DOMAIN, TAG, 'net: setAppNet 失败 %{public}s', JSON.stringify(e));
+        });
+      }).catch((e: BusinessError) => {
+        hilog.warn(DOMAIN, TAG, 'net: getDefaultNet 失败 %{public}s', JSON.stringify(e));
+      });
+      /*
+       * 监听网络恢复：OHOS 的网络监听必须经 `createNetConnection()` 拿到句柄再
+       * `on(...)` + `register(...)`（`connection.on` 不存在，编译期就会拦）。
+       * 句柄存成员变量，避免被回收后监听失效。
+       */
+      try {
+        if (this.netConn === undefined) {
+          this.netConn = connection.createNetConnection();
+          this.netConn.on('netAvailable', (net: connection.NetHandle) => {
+            const nid: number = net !== null && net !== undefined && typeof net.netId === 'number' ? net.netId : 0;
+            if (nid === 0) { return; }
+            connection.setAppNet(net).then(() => {
+              hilog.info(DOMAIN, TAG, 'net: 网络可用，已重新绑定 netId=%{public}d', nid);
+            }).catch(() => { /* 忽略：下一次 netAvailable 会再试 */ });
+          });
+          this.netConn.register((err: BusinessError) => {
+            if (err) {
+              hilog.warn(DOMAIN, TAG, 'net: NetConnection 注册失败 code=%{public}d', err.code);
+            }
+          });
+        }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'net: netAvailable 监听注册失败');
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'net: 网络自愈初始化异常');
+    }
+  }
+
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    /* 网络自愈要尽早：见 bindDefaultNetwork 头注。 */
+    this.bindDefaultNetwork();
     /*
      * 启动分段标记 S0（docs/201 §3-P2 / §6-A1）。
      * 【为什么是第一行】这里是"能力入口"，之后的每一段都要相对它计时；
      * 埋点自身只做一次 mkdir + 一次拼路径，失败静默，不会影响启动。
      */
     startupMarks.init(this.context.filesDir);
+    /*
+     * 【2026-12-01】把本 Ability 的 UIAbilityContext 交给平台层：网页侧的同步桥
+     * （openExternal / 登录跳转）在 ArkWeb 回调里调 `getContext()` 拿不到可靠的
+     * UIAbilityContext，`openLink` 会静默失败 ⇒ 用户看到"点登录没反应"。
+     */
+    AppStorage.setOrCreate(OPEN_LINK_CTX_KEY, this.context);
     startupMarks.mark('S0', StartupPhase.PROCESS, 'onCreate_enter',
       `kind=${launchParam.launchReason}`);
     this.context.eventHub.on(DESKTOP_WORKBENCH_PAINTED_EVENT, this.onDesktopWorkbenchPainted);
@@ -1138,7 +1209,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       return this.startHostWithRecovery(host, runtime);
     }).then((s: HostStartResult) => {
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 启动 Host：ok=%{public}s url=%{public}s note=%{public}s',
-        s.ok ? 'true' : 'false', s.handle === null ? '' : s.handle.url, s.note);
+        s.ok ? 'true' : 'false', s.handle === null ? '' : s.handle.url.split('?')[0].split('#')[0], s.note);
       if (s.ok && s.handle !== null) {
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, '');
         this.adoptLocalHost(s.handle.url);
@@ -1841,6 +1912,19 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       hilog.info(DOMAIN, TAG, '窗口已注销 id=%{public}s', this.windowId);
       this.windowId = '';
     }
+    /*
+     * 【最小窗口生命周期诊断，2026-12-07】本机 hilog 读不到本应用的 ArkTS 输出，
+     * 「scene 销毁后台账里还剩几个窗口」只能落文件回答（只记 kind/remaining，
+     * 不含 URL/token/会话内容）。顺带兜底：注销后台账清零且非手持档时再摘一次
+     * 托盘图标（onBackPressed 里那次才是主路径；这里窗口已在销毁，remove 失败
+     * 由 StatusBarTray 自己落 diag 并把 installed 归零）。
+     */
+    const remaining: number = windowCount();
+    writeWindowCloseDiag(this.context.filesDir,
+      `scene destroy：kind=${this.launchParams.kind} remaining=${remaining}`);
+    if (remaining === 0 && !isHandheldForm()) {
+      StatusBarTray.remove(this.context);
+    }
   }
 
   /**
@@ -1901,15 +1985,52 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    * 这里对**手持档**一律接住（返回 true），把"这一记返回该关掉什么"交给页面：
    * 页面收到 `dshBackTick` 后执行 BACK_SHIM 的逐级消费（浮层 → 右栏 → 抽屉 → 面板首页），
    * 真的没有可关的层时才由页面调 `minimizeToBackground()` 补上系统默认。
-   * PC / 2in1（`!isHandheldForm()`）不接，逐字保持原行为。
+   * PC / 2in1（`!isHandheldForm()`）不接（返回 false 走系统默认销毁 scene）；若这是
+   * 台账里最后一个窗口，先趁窗口还活着摘掉托盘图标（2026-12-07，见 removeTrayIfLastWindow）。
    */
   onBackPressed(): boolean {
     if (!isHandheldForm()) {
-      return false;
+      if (this.launchParams.kind !== WindowKind.MAIN || this.exiting) {
+        this.removeTrayIfLastWindow('Back');
+        return false;
+      }
+      this.handleWindowWillClose('Back').then((handled: boolean): void => {
+        if (!handled && !this.exiting) {
+          this.context.moveAbilityToBackground().catch((): void => {
+            writeWindowCloseDiag(this.context.filesDir, 'Back 收后台失败，保留当前窗口');
+          });
+        }
+      });
+      return true;
     }
     const tick: number = AppStorage.get<number>(KEY_BACK_TICK) ?? 0;
     AppStorage.setOrCreate<number>(KEY_BACK_TICK, tick + 1);
     return true;
+  }
+
+  /**
+   * 趁窗口还活着摘托盘图标（2026-12-07，PC/2in1 档 Back 触发系统销毁 scene 的收尾）。
+   *
+   * 【为什么在 onBackPressed 的 return false 之前做】PC 档对非 MAIN / 退出中的实例
+   * 返回 false ⇒ 系统按默认销毁该窗口 scene。若它是台账里**最后一个**窗口，进程会因
+   * KeepAlive / 托盘后台 Ability 继续存活，而托盘图标（闭包绑着可能已死的主窗实例）
+   * 从此成了点不动的死按钮残留。`removeFromStatusBar` 的 SDK 前置是「有前台窗口」
+   * （无则 1010710004），所以必须**在窗口销毁之前**摘；onWindowStageDestroy 里那次
+   * 只是兜底。
+   *
+   * 【只认最后一个窗口】还有别的窗口活着时应用没退，托盘图标要留着当回程入口。
+   */
+  private removeTrayIfLastWindow(source: string): void {
+    try {
+      if (windowCount() !== 1) {
+        return;
+      }
+      writeWindowCloseDiag(this.context.filesDir,
+        `${source} 按系统默认关窗（最后一个窗口）：先摘托盘图标再交还系统`);
+      StatusBarTray.remove(this.context);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '%{public}s 摘托盘图标异常（继续按系统默认关窗）', source);
+    }
   }
 
   onForeground(): void {
@@ -2431,8 +2552,54 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     }, 2000);
   }
 
+  /**
+   * 本地 dsh-pet 配置文本（`$DSH_HOME/dsh-pet/main-config.jsonc`）。
+   *
+   * 【2026-11-27】0.2.3-alpha.2 的鉴权只在 `GET /` 上用 `?token=` 换 Cookie，
+   * 其它路径只认 Cookie。本方法所在的原生 HTTP 客户端没有 Cookie ⇒
+   * `GET /dsh-pet-7340/config?token=…` 恒 404 ⇒ 桌面宠物永远起不来。
+   * 改为先读同沙箱配置文件，读不到再走原 HTTP。
+   */
+  private localPetConfigText(): string {
+    try {
+      const home: string = this.context.filesDir + '/dsh/home';
+      const paths: string[] = [
+        home + '/dsh-pet/main-config.jsonc',
+        home + '/dsh-pet/main-config.json',
+      ];
+      for (const path of paths) {
+        try {
+          const text: string = fs.readTextSync(path);
+          if (text.length > 0) {
+            return text;
+          }
+        } catch (e) {
+          // 该候选不存在：继续下一个
+        }
+      }
+    } catch (e) {
+      // 拿不到 filesDir：交给 HTTP 回退
+    }
+    return '';
+  }
+
   private pollPetConfig(): void {
     if (this.petQueryBusy) {
+      return;
+    }
+    /*
+     * 【2026-11-27 启动门改读本地配置】见 localPetConfigText 头注：
+     * 0.2.3 的鉴权语义变了，原生侧带 `?token=` 请求恒 404。
+     */
+    const localConfig: string = this.localPetConfigText();
+    if (localConfig.length > 0) {
+      const localHasDesktop: boolean =
+        /"display"\s*:\s*"(desktop|both)"/.test(localConfig);
+      if (localHasDesktop && !this.petStarted) {
+        this.startPetAbility();
+      } else if (!localHasDesktop && this.petStarted) {
+        this.petStarted = false;
+      }
       return;
     }
     const base: string = AppStorage.get<string>('dshLastHostUrl') ?? '';
@@ -2479,12 +2646,23 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         abilityName: 'PetAbility',
         moduleName: 'entry'
       };
-      this.context.startAbility(want).then((): void => {
+      /*
+       * 【2026-12-07 启动闪双窗修复】裸 startAbility 会让 PetAbility 的宿主主窗按系统
+       * 默认尺寸先显示出来（直到 setup() 才缩成 24×24），启动期闪出第二个整窗。
+       * STARTUP_HIDE 让宿主窗起即隐藏，由 PetAbility.setup() 在缩窗、摆位完成后自行
+       * showWindow（与 StatusBarTray.hold 拉托盘后台 Ability 的既有写法同一模式）。
+       */
+      const options: StartOptions = {
+        startupVisibility: contextConstant.StartupVisibility.STARTUP_HIDE
+      };
+      this.context.startAbility(want, options).then((): void => {
         hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
       }).catch((e: BusinessError): void => {
+        this.petStarted = false;
         hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动失败：%{public}d %{public}s', e.code, e.message);
       });
     } catch (e) {
+      this.petStarted = false;
       hilog.warn(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常');
     }
   }

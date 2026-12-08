@@ -112,7 +112,12 @@ export function prepareZodLocales(stage, pristineDir, log = console.log) {
   let implementationReady = false;
   for (const root of roots) {
     const isRoot = root === rootPackage;
-    const expectedVersion = isRoot ? '4.6.7' : '4.6.6';
+    /*
+     * 0.2.3-alpha.3 起上游把整棵 zod 依赖去重成**顶层单份 4.6.6**（alpha.2 是顶层 4.6.7 +
+     * 77 份嵌套 4.6.6）。两版的 v4/locales ESM 逐字一致（文件头注释），根副本按同一套
+     * ESM_HASH/ROOT_SHARED_HASH 指纹走既有的根处理路径，无需新布局分支。
+     */
+    const expectedVersion = isRoot ? ['4.6.6', '4.6.7'] : ['4.6.6'];
     const layout = isRoot ? ROOT_FACTORY_IMPORT : FACTORY_IMPORT;
     const dir = join(root, 'v4', 'locales');
     if (!existsSync(dir)) { log('[pack-core] ⚠ Zod locales missing, kept ' + root); continue; }
@@ -120,7 +125,7 @@ export function prepareZodLocales(stage, pristineDir, log = console.log) {
     let matchesVersion = false;
     try {
       const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-      matchesVersion = pkg.name === 'zod' && pkg.version === expectedVersion;
+      matchesVersion = pkg.name === 'zod' && expectedVersion.includes(pkg.version);
     }
     catch (error) { log('[pack-core] ⚠ Zod metadata unavailable: ' + error.message); }
     if (!upstream && matchesVersion && digest(actual) === ESM_HASH) {

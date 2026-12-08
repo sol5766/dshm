@@ -10,11 +10,17 @@
 
 DSHM 把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（dsh）的**运行本体**装进一个鸿蒙应用：HAP 内自带 Node 运行时与 dsh 核心树，核心在本机 `127.0.0.1` 上起 Host，应用内的原生 ArkUI 页面就是这个本地 Host 的客户端。
 
+**PC 排障**：若当前环境无法使用 `bm`、`aa`、`hilog`、`hidumper` 或 `hdc`，本应用的状态以 PC「连接诊断」页为准。点「导出日志」可复制应用诊断报告；报告不模拟系统命令，也不代表整机日志。定位工作区请看当前会话的 `pwd`，PC 默认的用户可见目录是 `/storage/Users/currentUser/Download/<包名>/`。
+
+HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原生库禁止 `dlopen`；正式加载必须使用随包签名的 HAP `libs/` 库。
+
 **它不是 PC 上 dsh 的遥控器**，也不需要在电脑上常驻任何服务：装上即用，数据只在本机应用沙箱内。
 
 **当前版本**：`1.1.8 / 1010020`，端侧核心 `0.2.2-rc.5+dshm.1`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
 
-支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。交付面只有两个：**`entry` = 平板 + 2in1**（PC / Edge / Pro Max 共用）、**`phone` = 手机**；折叠屏按系统上报的形态进入对应档。
+支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。交付面两个：**`entry` = 平板 + 2in1**（同一份 HAP 同时承载平板形态与 PC/2in1 形态）、**`phone` = 手机**，共享 `hostruntime` HSP。
+
+> 平板为什么不能单独出 HAP：AGC 包解析（服务端）实测 `entry(2in1) + tablet(tablet)` 必被判失败（successStatus=2），而 `entry(tablet+2in1)` 通过（=0）；与权限条数、全盘权限均无关。详见 `tools/check-pc-tablet-parity.mjs` 头注。
 
 > **这是一次平台移植**：把官方面向桌面（Electron）的运行时，搬到 OpenHarmony arm64 上自足运行。
 > **两条根本约束**决定了后面几乎所有设计：`jitless ⇒ WebAssembly === undefined`，
@@ -44,13 +50,13 @@ DSHM 把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（d
 - **运行时不依赖系统，随包分发。** HAP 内自带 Node 运行时与全部原生库，构建期完成自签名以进入应用签名域。当前 AGC 合并 .app 约 566 MB（2026-11-06 瘦身后；旧读数 417 MiB 已作废），换来"装上就能跑，不必先配环境"。
 - **核心树可切换、可回滚。** dsh 核心树以归档形式随包分发，首次启动解包进应用数据目录下的版本仓库（`dsh/cores/<version>`），通过激活事务切换版本，失败可回滚 ⇒ **升级上游 = 换一个核心归档**，App 代码不动。
 - **宿主重写，界面不重写。** 界面内容仍是官方 Web 前端；ArkUI 侧只承担平台宿主职责，设计令牌从官方 `--dsw-*` 映射到鸿蒙语义色与系统符号，不做 Web CSS 的像素级翻译——官方主题更新时不需要重做整套界面。
-- **上架友好、数据保全优先。** 权限面固定为 **entry 19 条 / phone 9 条**（含 8 条已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD`、`ACCESS_USER_FULL_DISK` 与三个目录读写；2026-11-11 全盘权限获批），逐项见 `entry/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目（旧的「恒 8 条」口径已作废，按它删条目会删掉 `CUSTOM_SANDBOX` 导致工具/终端/工作区全废）。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
+- **上架友好、数据保全优先。** 权限面为 **entry 18 条 / phone 9 条**（含已审批 ACL：`ALLOW_EXTERNAL_NATIVE_CODE`、`FILE_ACCESS_PERSIST`、`CUSTOM_SANDBOX`、`READ_PASTEBOARD` 与三个目录读写；2026-11-30 起新 Profile 另批 `kernel.ALLOW_WRITABLE_CODE_MEMORY`（JIT，AGC 说明仅 PC / 平板可用）——该条**不进源码**，由 `build-agc` / `build-beta` 构建期只注入 entry、打完包逐字节恢复；2026-11-27 起为过应用市场最小化审核，entry 暂不声明 `ACCESS_USER_FULL_DISK`），逐项见 `entry/src/main/module.json5` 与 `phone/src/main/module.json5`；**不接受**任何未获批的受限条目。装机一律 `hdc install -r` 覆盖安装，应用数据原地保留（详见下文「真机数据保全」）。
 
 端侧与官方的逐项对照（哪些对齐、哪些存在边界）由 `tools/check-parity.mjs` 强制维护。
 
 ### 已知边界
 
-- **WASM 缺席是全局前提。** 凡是上游直接 `import('undici')` 的功能都必须走垫片；新接入的上游功能若未覆盖，在端侧会直接失败。垫片覆盖由门禁守住，不靠自觉。
+- **WASM 缺席是可回退的形态，不是全局前提（2026-11-30 起）。** PC / 平板在 ACL `kernel.ALLOW_WRITABLE_CODE_MEMORY` 已授予时走原生 JIT（WASM 可用、原生 fetch/undici）；手机与无 ACL 的 debug/beta 仍以 `--jitless` 启动，此时凡是上游直接 `import('undici')` 的功能都必须走垫片。垫片覆盖由门禁守住，不靠自觉。
 - **API 23 手持档不能选择任意系统目录。** HarmonyOS 6.1.0 没有 `FolderSelection`，应用会退到 `Download/<包名>` 专属工作区；2in1 和 API 26 手持档不受影响。
 - **浏览器自动化只在 PC / 2in1 提供。** 移动端没有海泰扩展能力，不注册 `browser_*` 工具。
 - **平板与 API 23 仍需真机复验。** 手机和 PC 已覆盖安装验证，不能把两端读数替代缺失设备。
@@ -68,7 +74,7 @@ DSHM 把 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（d
 | **插件** | 查看随包插件清单与运行阶段；按行启用/禁用，并可恢复部署默认 |
 | **核心版本** | 同时安装多个核心版本，一键**切换 / 回滚**（停旧起新，逐版本校验后激活） |
 | **多语言** | 界面文案跟随系统语言，默认中文 |
-| **上架友好** | 全部按 `jitless` 运行；权限面 **entry 19 / phone 9**（8 条已审批 ACL + 免申请条目），由 `node tools/check-permission-surface.mjs` **两侧逐条**强制（含顺序与 reason 字符串） |
+| **上架友好** | 全部按 `jitless` 运行；权限面 **entry 18 / phone 9**（8 条已审批 ACL + 免申请条目；全盘条目暂不声明，12-08 评审后恢复），由 `node tools/check-permission-surface.mjs` **两侧逐条**强制（含顺序与 reason 字符串） |
 
 ## 架构
 
@@ -200,7 +206,7 @@ hdc install -r <hap>（仅 Windows 开发端；本机不可执行）
 ## 设计原则
 
 1. **不 fork、不魔改 dsh**：端侧差异只通过 dsh 自己的组合面（profile / `cordis.patch.yml` / bundle）表达。
-2. **不申请 JIT**：需要它作前提的方案一律不进入选型（这是 `--jitless` 的由来）。当前权限面 entry 19 / phone 9，其中 8 条是已审批 ACL；**不新增未获批的受限条目**（声明了也拿不到，反而让整包按 `PERMISSION_ACL_RULE` 拒装）。
+2. **不申请 JIT**：需要它作前提的方案一律不进入选型（这是 `--jitless` 的由来）。当前权限面 entry 18 / phone 9，其中 8 条是已审批 ACL（全盘条目暂不声明，12-08 评审后恢复）；**不新增未获批的受限条目**（声明了也拿不到，反而让整包按 `PERMISSION_ACL_RULE` 拒装）。
 3. **界面不撒谎**：失败必须给出下一步；空态说明"可以做什么"；不可用的动作把原因写在旁边，而不是给一个点了没反应的入口。
 4. **上游知识只出现在 `dshcompat`**：字段名、端点形状、事件类型集中一处，升级上游时改一个地方。
 5. **产品语义跟 Web，视觉与交互用鸿蒙原生**：信息架构与行为对齐官方 Web（对等矩阵逐行登记），

@@ -47,16 +47,14 @@ function evaluate({ mainSrc, indexSrc, vmSrc }) {
   need(indexSrc.includes('hooks.add(shutdown)'), 'B1 插件未注册 shutdown 钩子');
   need(indexSrc.includes('hooks.delete(shutdown)'), 'B2 插件卸载未移除钩子');
   need(indexSrc.includes('globalThis.__DSHM_HOST_SHUTDOWN_HOOKS__'), 'B3 插件未使用同一注册表');
-  need(/export function shutdown\(\)\s*\{\s*return stop\(\);\s*\}/.test(indexSrc), 'B4 shutdown() 未返回 stop() 的 Promise');
+  need(/export async function shutdown\(\)\s*\{[\s\S]*?await stopUmlExecution\(\);[\s\S]*?\}/.test(indexSrc), 'B4 shutdown() 未等待 UML 会话结算');
+  need(!/await Promise\.all\(\[stop\(\), stopUmlExecution\(\)\]\)/.test(indexSrc), 'B4b UML-only：shutdown 不得再等 QEMU stop()');
 
-  // C. VM：stop() 可等待、发 quit、等 worker 退出、无 VM 立即返回、有超时
-  need(vmSrc.includes('export const VM_STOP_GRACE_MS = 8000;'), 'C1 缺 VM 关机等待上限常量');
-  need(vmSrc.includes('if (worker === null && socket === null) return Promise.resolve();'), 'C2 无 VM 时 stop() 未立即 resolve');
-  need(vmSrc.includes('stopping = new Promise(') && vmSrc.includes('return stopping;'), 'C3 stop() 未返回共享Promise');
-  need(vmSrc.includes("worker.once('exit', finish)"), 'C4 stop() 未等 QEMU worker 线程退出');
-  need(vmSrc.includes("execute: 'qmp_capabilities'") && vmSrc.includes("execute: 'quit'"), 'C5 stop() 未发 QMP quit');
-  need(!vmSrc.includes("qmp.on('close', finish)") && !vmSrc.includes("qmp.on('end', finish)") && vmSrc.includes("qmp.on('error'"), 'C6 QMP不能冒充worker退出');
-  need(vmSrc.includes('}, VM_STOP_GRACE_MS)') && vmSrc.includes('worker exit unconfirmed'), 'C7 stop() 缺未确认退出的超时兜底');
+  /* 【UML-only 2026-12-01】QEMU 关机链（QMP quit / worker exit）已整体移除。
+     保留反向断言，确保它不复活；不再要求 vm.js 的 QEMU 关机常量存在。 */
+  need(!indexSrc.includes('createVmTerminal') && !indexSrc.includes('createVmHandle'), 'C1 UML-only：不得再创建 QEMU handle');
+  need(!indexSrc.includes('ensureRunning('), 'C2 UML-only：不得再拉 QEMU VM');
+  need(!indexSrc.includes("execute: 'quit'"), 'C3 UML-only：不得再发 QMP quit');
 
   return fails;
 }
@@ -80,13 +78,9 @@ if (SELF_TEST) {
     ['M4 删等待钩子', (s) => ({ ...s, mainSrc: without(s.mainSrc, 'Promise.allSettled(jobs).then(done, done);') })],
     ['M5 钩子挪到关 Host 之后', (s) => ({ ...s, mainSrc: without(s.mainSrc, 'globalThis.__DSHM_HOST_SHUTDOWN_HOOKS__') + '\nconst __late = globalThis.__DSHM_HOST_SHUTDOWN_HOOKS__;\n' })],
     ['M6 插件不注册', (s) => ({ ...s, indexSrc: without(s.indexSrc, 'hooks.add(shutdown);') })],
-    ['M7 shutdown 不返回 Promise', (s) => ({ ...s, indexSrc: s.indexSrc.replace('return stop();', 'stop();') })],
-    ['M8 stop 不返回 Promise', (s) => ({ ...s, vmSrc: without(s.vmSrc, 'return stopping;') })],
-    ['M9 不等 worker 退出', (s) => ({ ...s, vmSrc: without(s.vmSrc, "worker.once('exit', finish);") })],
-    ['M10 不发 quit', (s) => ({ ...s, vmSrc: s.vmSrc.replace("execute: 'quit'", "execute: 'query-status'") })],
-    ['M11 删 VM 超时', (s) => ({ ...s, vmSrc: without(s.vmSrc, '}, VM_STOP_GRACE_MS)') })],
-    ['M13 QMP greeting关闭提前结束', (s) => ({ ...s, vmSrc: s.vmSrc + "\nqmp.on('close', finish)" })],
-    ['M12 删无 VM 早退', (s) => ({ ...s, vmSrc: without(s.vmSrc, 'if (worker === null && socket === null) return Promise.resolve();') })],
+    ['M7 shutdown 不等待 UML', (s) => ({ ...s, indexSrc: without(s.indexSrc, 'await stopUmlExecution();') })],
+    ['M8 UML-only 不得复活 QEMU handle', (s) => ({ ...s, indexSrc: s.indexSrc + '\ncreateVmHandle(spec, acquire);' })],
+    ['M9 UML-only 不得复活 ensureRunning', (s) => ({ ...s, indexSrc: s.indexSrc + '\nensureRunning({ cwd });' })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {
@@ -103,10 +97,10 @@ if (SELF_TEST) {
 
 const fails = evaluate(sources());
 
-// 真跑：没有 VM 时 stop() 必须返回 thenable 且立即 resolve（否则宿主会被拖到超时）。
-const url = new URL(`file:///${join(ROOT, VM).split('\\').join('/')}`).href;
-const vm = await import(url);
-const job = vm.stop();
+/* 【UML-only】真跑改为验证 UML 会话的停止入口可等待（无会话时立即返回）。 */
+const url = new URL(`file:///${join(ROOT, 'hostcore/plugins/dshm-vm-bash/lib/uml-exec.cjs').split('\\').join('/')}`).href;
+const umlExec = await import(url);
+const job = Promise.resolve(umlExec.stopUmlExecution());
 if (!job || typeof job.then !== 'function') {
   fails.push('D1 真跑：stop() 没有返回 Promise');
 } else {

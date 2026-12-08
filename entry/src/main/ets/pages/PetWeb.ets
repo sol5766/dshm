@@ -20,29 +20,90 @@ class PetBridge {
   private lastArea: number[] = [];
   private lastAreaAt: number = 0;
 
+  /**
+   * 【2026-11-27 跟手度修复】
+   *
+   * 原实现每帧都同时调 `moveWindowTo` + `resize`，且不合并：
+   *   · 拖动时尺寸根本不变，`resize` 是纯浪费（窗口系统一次矩形变更 ≈ 一次合成）；
+   *   · 逐帧串行下发会让窗口系统排队，JS 已经移到新位置了，窗口还在补旧帧 ⇒
+   *     "手感发飘 / 追不上手指"。
+   *
+   * 现在三件事：
+   *   ① **合并帧**：上一次 move/resize 未 settle 时只记录最新参数，settle 后再应用
+   *      最后一帧（中间帧直接丢弃，视觉上等价，窗口系统少排一队）；
+   *   ② **尺寸/位置未变不发调用**（`Math.round` 后比较，避免亚像素抖动产生空操作）；
+   *   ③ 触摸区域仍在 settle 后重设（SDK 要求，见原注释）。
+   */
+  private boundsBusy: boolean = false;
+  private pendingBounds: number[] | undefined = undefined;
+  private lastWinX: number = Number.NaN;
+  private lastWinY: number = Number.NaN;
+  private lastWinW: number = Number.NaN;
+  private lastWinH: number = Number.NaN;
+
   setBounds(x: number, y: number, w: number, h: number, boxX: number, boxY: number,
     size: number, bottomPad: number, vx: number, vy: number, marginL: number, marginT: number): void {
     const sub: window.Window | undefined = PetWindowHolder.sub;
     if (sub === undefined) {
       return;
     }
+    /* 包围盒必须每帧更新：setTouchableAreas 依赖它，且与窗口矩形解耦。 */
     PetWindowHolder.boxX = boxX;
     PetWindowHolder.boxY = boxY;
     PetWindowHolder.boxSize = size;
-    /*
-     * 【透明区穿透】窗口矩形变化会让 setTouchableAreas 的设置失效（SDK 明文），
-     * 所以每次 move/resize 落地后都要按新的宠物包围盒重设一次。两个 Promise 都
-     * settle 后再算，避免拿到旧 rect。
-     */
-    const moved: Promise<void> = sub.moveWindowTo(Math.round(x), Math.round(y)).catch((e: BusinessError): void => {
-      hilog.info(DOMAIN, TAG, 'setBounds move rejected: %{public}d', e.code);
-    });
-    const resized: Promise<void> = sub.resize(Math.round(w), Math.round(h)).catch((e: BusinessError): void => {
-      hilog.info(DOMAIN, TAG, 'setBounds resize rejected: %{public}d', e.code);
-    });
+    if (this.boundsBusy) {
+      this.pendingBounds = [x, y, w, h];
+      return;
+    }
+    this.applyBounds(x, y, w, h);
+  }
+
+  /** 应用一帧窗口矩形；完成后取合并期间的最新一帧继续。 */
+  private applyBounds(x: number, y: number, w: number, h: number): void {
+    const sub: window.Window | undefined = PetWindowHolder.sub;
+    if (sub === undefined) {
+      return;
+    }
+    const nx: number = Math.round(x);
+    const ny: number = Math.round(y);
+    const nw: number = Math.round(w);
+    const nh: number = Math.round(h);
+    const needMove: boolean = nx !== this.lastWinX || ny !== this.lastWinY;
+    const needResize: boolean = nw !== this.lastWinW || nh !== this.lastWinH;
+    if (!needMove && !needResize) {
+      this.applyTouchableAreas();
+      return;
+    }
+    this.lastWinX = nx;
+    this.lastWinY = ny;
+    this.lastWinW = nw;
+    this.lastWinH = nh;
+    this.boundsBusy = true;
+    const moved: Promise<void> = needMove
+      ? sub.moveWindowTo(nx, ny).catch((e: BusinessError): void => {
+        hilog.info(DOMAIN, TAG, 'setBounds move rejected: %{public}d', e.code);
+      })
+      : Promise.resolve();
+    const resized: Promise<void> = needResize
+      ? sub.resize(nw, nh).catch((e: BusinessError): void => {
+        hilog.info(DOMAIN, TAG, 'setBounds resize rejected: %{public}d', e.code);
+      })
+      : Promise.resolve();
     Promise.all([moved, resized]).then((): void => {
       this.applyTouchableAreas();
-    }).catch((_e: Error): void => {});
+      this.finishBounds();
+    }).catch((_e: Error): void => {
+      this.finishBounds();
+    });
+  }
+
+  private finishBounds(): void {
+    this.boundsBusy = false;
+    const pending: number[] | undefined = this.pendingBounds;
+    if (pending !== undefined) {
+      this.pendingBounds = undefined;
+      this.applyBounds(pending[0], pending[1], pending[2], pending[3]);
+    }
   }
 
   setInteractive(v: boolean): void {

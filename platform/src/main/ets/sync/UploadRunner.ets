@@ -209,7 +209,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
           if (!task.isCurrent()) { return; }
           progress.note = `云端同步中（schedule=${schedule} code=${code}）`;
           sink(copyOf(progress));
-        }, 1500);
+        }, 120000, () => task.isCurrent());
       task.check();
       if (!syncRes.ok) {
         cloudError = syncRes.error;

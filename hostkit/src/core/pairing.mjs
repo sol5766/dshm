@@ -162,8 +162,16 @@ export class PairingService {
    * @returns {{v: number, name: string, host: string, port: number, hostkitPub: string, pairId: string, pairToken: string, expiresAt: number, tls: boolean}}
    */
   static payload(input) {
+    /*
+     * v2 增加三个可选字段，目标是「扫一次 = 地址 + token + 指纹」，端侧不用再手抄：
+     *   dshUrl     —— Host 的 base URL（去掉 query）。诊所用，不参与连接。
+     *   dshToken   —— dsh 启动时的一次性 token。**只有显式要求才带**（见 toUri 的说明）。
+     *   certFp     —— hostkit TLS 证书指纹（sha256 十六进制前 32 位）。仅 tls=true 时有意义。
+     * v1 客户端不认识这三个字段，因此 v 保持字段但值升为 2；fromUri 仍接受 v1。
+     */
+    const v = input.v ?? 2;
     return {
-      v: 1,
+      v,
       name: input.name ?? 'hostkit',
       host: input.host,
       port: input.port,
@@ -172,6 +180,9 @@ export class PairingService {
       pairToken: input.pairToken ?? '',
       expiresAt: input.expiresAt ?? 0,
       tls: input.tls === true,
+      dshUrl: input.dshUrl ?? '',
+      dshToken: input.dshToken ?? '',
+      certFp: input.certFp ?? '',
     };
   }
 
@@ -183,7 +194,7 @@ export class PairingService {
    */
   static toUri(payload) {
     const params = new URLSearchParams();
-    params.set('v', String(payload.v));
+    params.set('v', String(payload.v ?? 2));
     params.set('name', payload.name);
     params.set('host', payload.host);
     params.set('port', String(payload.port));
@@ -192,7 +203,37 @@ export class PairingService {
     params.set('token', payload.pairToken);
     params.set('exp', String(payload.expiresAt));
     params.set('tls', payload.tls ? '1' : '0');
+    /*
+     * dshToken 进不进入 URI 是一个**显式决定**，不是默认行为：
+     *   · 带：扫码一次即可连（体验最好），但 token 会出现在终端回滚区与二维码里；
+     *   · 不带：端侧仍需粘贴一次启动 URL（现状）。
+     * 调用方必须自己决定，这里不替它做主；空字符串等价于不带。
+     */
+    if (typeof payload.dshUrl === 'string' && payload.dshUrl !== '') params.set('dsh', payload.dshUrl);
+    if (typeof payload.dshToken === 'string' && payload.dshToken !== '') params.set('dshToken', payload.dshToken);
+    if (typeof payload.certFp === 'string' && payload.certFp !== '') params.set('fp', payload.certFp);
     return `dshkit://pair?${params.toString()}`;
+  }
+
+  /**
+   * 打日志/落盘前必须过这一层：把 token 换成固定长度占位，避免"调试时顺手 print 了 URI"变成泄露。
+   * @param {string} uri @returns {string}
+   */
+  static redactUri(uri) {
+    return String(uri)
+      .replace(/([?&]token=)[^&]*/g, '$1***')
+      .replace(/([?&]dshToken=)[^&]*/g, '$1***');
+  }
+
+  /** 判断一条 URI 是否携带 dsh token（供 doctor/CLI 提示用，不暴露值）。 */
+  static uriCarriesDshToken(uri) {
+    try {
+      const value = new URL(String(uri)).searchParams.get('dshToken') ?? '';
+      /* 脱敏后的占位不算"携带"：否则日志里那份会被误判成敏感件。 */
+      return value.length > 0 && value !== '***';
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -209,8 +250,12 @@ export class PairingService {
       if (value === null) throw new Error(`dshkit URI is missing ${key}`);
       return value;
     };
+    const version = Number(get('v'));
+    if (!Number.isInteger(version) || version < 1 || version > 2) {
+      throw new Error(`unsupported dshkit URI version: ${version}`);
+    }
     return PairingService.payload({
-      v: Number(get('v')),
+      v: version,
       name: get('name'),
       host: get('host'),
       port: Number(get('port')),
@@ -219,6 +264,10 @@ export class PairingService {
       pairToken: get('token'),
       expiresAt: Number(get('exp')),
       tls: get('tls') === '1',
+      /* v1 没有这三个字段：缺省为空，不报错。 */
+      dshUrl: url.searchParams.get('dsh') ?? '',
+      dshToken: url.searchParams.get('dshToken') ?? '',
+      certFp: url.searchParams.get('fp') ?? '',
     });
   }
 

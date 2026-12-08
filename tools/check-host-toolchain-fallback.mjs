@@ -16,6 +16,10 @@ async function judge(text) {
     extraReady: () => false, needsReextractForSign: () => false,
     fs: { existsSync: () => true, readdirSync: () => ['a.tar.gz', 'b.tar.gz'], appendFileSync: () => {}, renameSync: () => {}, statSync: () => ({ size: 1 }) },
     diag: () => {}, ensureDir: () => {},
+    /* 【2026-12-03】publishExtras 会调 pruneEmptyPreviousSiblings（main.js:4331 的模块级 const，
+       在切片范围之外，被 vm 提取的代码看不到它）。本门禁验证的是回退调用的**顺序与参数**，
+       空备份壳清理与断言无关 ⇒ 以桩替代，避免切片外的引用把整条异步链打断成"未到 finish"。 */
+    pruneEmptyPreviousSiblings: () => {},
     finishToolchainExtraction: (...args) => finishes.push(args),
     tarGz: { extractTarGzFile: async (archive, root, options) => {
       assert.ok(options.yieldEvery <= 64);
@@ -45,6 +49,14 @@ async function judge(text) {
     fs: { existsSync: () => false, renameSync: () => {}, rmSync: () => {}, writeFileSync: p => markers.push(p) },
     readArchiveSignMarker: () => 'new', statSize: () => 1, extraReady: () => true,
     finalizeToolchain: () => {}, pythonReady: () => false, gitReady: () => false,
+    /*
+     * 【2026-12-03】python 收尾链在切片外还引用了这些模块级助手（main.js:4331 的
+     * pruneEmptyPreviousSiblings、python-site 预置、Python 桥、启动工作队列）。
+     * 本门禁只验证"非 0 不写标记 / 成功按 root 写标记 / 失败归位"，
+     * 把它们桩掉，避免切片外引用把收尾链打断在半途（此前正是这样导致 markers 恒空）。
+     */
+    pruneEmptyPreviousSiblings: () => {}, ensurePythonSitePreset: () => {}, ensurePythonBridge: () => {},
+    startupWork: { activity: () => {}, request: () => {} },
     diag: () => {}, log: () => {},
   };
   vm.createContext(finishSandbox);

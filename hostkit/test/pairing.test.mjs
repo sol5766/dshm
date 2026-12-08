@@ -168,3 +168,53 @@ test('the manual code is a stable 6-digit derivation of the token', () => {
   assert.equal(manualCodeFrom(window.pairToken), code);
   assert.notEqual(manualCodeFrom(`${window.pairToken}x`), code);
 });
+
+/* ── v2：扫码即连的字段契约（2026-11-29） ─────────────────────────── */
+
+test('v2 URI carries dshUrl / dshToken / certFp only when provided', () => {
+  const base = {
+    name: 'pc', host: '192.168.1.20', port: 8798, hostkitPub: 'PUB',
+    pairId: 'p1', pairToken: 'PT', expiresAt: 1_800_000_000_000, tls: true,
+  };
+  const plain = PairingService.toUri(PairingService.payload(base));
+  assert.ok(!plain.includes('dshToken='), 'default payload must not carry a token');
+  assert.ok(!plain.includes('&dsh='), 'default payload must not carry dshUrl');
+
+  const rich = PairingService.toUri(PairingService.payload({
+    ...base, dshUrl: 'http://127.0.0.1:3121/', dshToken: 'SECRET-TOKEN', certFp: 'ab12cd34',
+  }));
+  assert.match(rich, /dshToken=SECRET-TOKEN/);
+  assert.match(rich, /dsh=http%3A%2F%2F127\.0\.0\.1%3A3121%2F/);
+  assert.match(rich, /fp=ab12cd34/);
+  assert.ok(rich.length < 1200, `URI must stay QR-sized, got ${rich.length}`);
+
+  const back = PairingService.fromUri(rich);
+  assert.equal(back.v, 2);
+  assert.equal(back.dshToken, 'SECRET-TOKEN');
+  assert.equal(back.dshUrl, 'http://127.0.0.1:3121/');
+  assert.equal(back.certFp, 'ab12cd34');
+});
+
+test('v1 URIs still parse (forward compatibility is not free, so pin it)', () => {
+  const v1 = 'dshkit://pair?v=1&name=pc&host=10.0.0.2&port=8798&pub=PUB&pairId=p&token=PT&exp=1800000000000&tls=0';
+  const parsed = PairingService.fromUri(v1);
+  assert.equal(parsed.v, 1);
+  assert.equal(parsed.dshToken, '');
+  assert.equal(parsed.dshUrl, '');
+});
+
+test('an unknown future version is rejected instead of half-parsed', () => {
+  const v3 = 'dshkit://pair?v=3&name=pc&host=h&port=1&pub=P&pairId=x&token=y&exp=0&tls=0';
+  assert.throws(() => PairingService.fromUri(v3), /unsupported dshkit URI version/);
+});
+
+test('redactUri hides both tokens but keeps the URI shape readable', () => {
+  const uri = 'dshkit://pair?v=2&pairId=p&token=PAIRTOKEN&dshToken=DSHTOKEN&exp=1';
+  const red = PairingService.redactUri(uri);
+  assert.ok(!red.includes('PAIRTOKEN'));
+  assert.ok(!red.includes('DSHTOKEN'));
+  assert.match(red, /token=\*\*\*/);
+  assert.match(red, /dshToken=\*\*\*/);
+  assert.equal(PairingService.uriCarriesDshToken(uri), true);
+  assert.equal(PairingService.uriCarriesDshToken(red), false);
+});

@@ -2,8 +2,9 @@
 
 > 目的：产出**能被 HAP 加载的 Node 运行时**（`libnode.so`），它就是 D6 §4.2 说的"阶段二目标形态"。
 > 之所以要自己做：华为侧 Electron-on-鸿蒙 的产物在 DevCloud CodeHub、需账号登录、无公开 URL；
-> 而 Node 官方已支持 OpenHarmony，源在自己手里最可靠，**并且是唯一能天然满足"不申请 JIT 特殊权限"的形态**
-> （自建时可用 jitless 构建；Electron 运行时的 V8 带 JIT，且其子进程方案依赖 JIT）。
+> 而 Node 官方已支持 OpenHarmony，源在自己手里最可靠；自建同时保留了 JIT 与 jitless 两种能力
+> （2026-11-30 起 PC/平板走 ACL 授权的原生 JIT，手机与无 ACL 构建回退 `--jitless`；
+> Electron-on-鸿蒙 的产物依赖 JIT 且不可控，仍是排除项）。
 
 ## 已核实的前提（不要凭记忆改）
 
@@ -196,8 +197,9 @@ ArkTS 侧是**可单测的纯函数**（`hostruntime/.../RuntimePort.ets` 的 `b
    而它还在监听回环端口，那比报错更糟。
 2. `node::Start` 会走 `uv_setup_args` 并尝试确定 `process.execPath`；鸿蒙沙箱下
    `/proc/self/exe` 未必可用，`process.execPath` 可能为空。**必须上设备验证**。
-3. 本项目统一 jitless，因此 `argv` 里必须带 `--jitless`；否则 V8 初始化时会申请
-   可写可执行内存而被系统拦（这也是不申请 `ALLOW_WRITABLE_CODE_MEMORY` 的前提）。
+3. `--jitless` 是**回退路径**：PC/平板且在 `NodeRuntime.jitAllowed()` 探测到
+   `kernel.ALLOW_WRITABLE_CODE_MEMORY` 已授予时不带它；手机与无 ACL 的包必须带，
+   否则 V8 初始化时会申请可写可执行内存而被系统拦。
 4. `libnode.so` 与 `libdshhost.so` 都必须随 HAP 打包且已签名（D6 E14），
    热更新的 `.so` 会被系统拦截。
 

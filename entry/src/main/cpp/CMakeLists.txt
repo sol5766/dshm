@@ -280,3 +280,12 @@ if(EXISTS ${NATIVE_ROOT}/gitcompat.c)
 else()
   message(WARNING "未找到 gitcompat.c ⇒ git clone/fetch/pull/push 将退化为明确不可用提示")
 endif()
+
+# ── 本机调试端点发现/探测（entry / 2in1）────────────────────────────────────
+# 与 phone 共用同一份 picker 源码；不包含屏幕采集探针，只编发现与 TCP 探测。
+add_library(dshmpicker SHARED
+    ${NATIVE_ROOT}/picker/bridge.cpp
+    ${NATIVE_ROOT}/picker/debug_discovery.cpp
+    ${NATIVE_ROOT}/picker/picker_status_stub.cpp)
+target_compile_features(dshmpicker PRIVATE cxx_std_17)
+target_link_libraries(dshmpicker PRIVATE libace_napi.z.so)

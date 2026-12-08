@@ -23,7 +23,8 @@ import { SyncTask } from './SyncTask';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { buildManifest, SyncManifest } from '../system/SessionSyncScope';
-import { maskUnionId } from '../system/HuaweiCloud';
+import { maskUnionId, silentSignIn, SilentSignInKind, SilentSignInResult } from '../system/HuaweiCloud';
+import { preferences } from '@kit.ArkData';
 import { initialProgress, TaskProgress } from './SyncModel';
 import { mergePlans, planAttachments, planSessions, planSkills, PlanResult, workspaceIdOf } from './SyncPlanner';
 import { runUpload, UploadReport, sha256OfFile } from './UploadRunner';
@@ -237,9 +238,159 @@ export class SyncEngine {
    *
    * @param unionId 官方登录回调里的 UnionID
    */
+  private static accountPrefs: preferences.Preferences | undefined = undefined;
+  private static accountDirty: boolean = false;
+  private static accountRevision: number = 0;
+  private static accountFlushing: boolean = false;
+  private static accountSaveError: string = '';
+  private static restoring: boolean = false;
+  private static loginRequest: number = -1;
+
+  static beginLogin(): number {
+    SyncEngine.loginRequest = ++SyncEngine.generation;
+    return SyncEngine.loginRequest;
+  }
+
+  static endLogin(request: number): void {
+    if (request === SyncEngine.loginRequest) { SyncEngine.loginRequest = -1; }
+  }
+  private static restoreAfter: number = 0;
+  static authExpired: boolean = false;
+  static restoreNote: string = '';
+
+  private static setAccountSaveError(note: string): void {
+    const previous: string = SyncEngine.accountSaveError;
+    SyncEngine.accountSaveError = note;
+    if (SyncEngine.restoreNote.length === 0 || SyncEngine.restoreNote === previous) {
+      SyncEngine.restoreNote = note;
+    }
+  }
+
+  private static saveAccount(): void {
+    SyncEngine.accountDirty = true;
+    SyncEngine.accountRevision++;
+    SyncEngine.flushAccount();
+  }
+
+  private static flushAccount(): void {
+    const store: preferences.Preferences | undefined = SyncEngine.accountPrefs;
+    if (store === undefined || !SyncEngine.accountDirty || SyncEngine.accountFlushing) { return; }
+    const revision: number = SyncEngine.accountRevision;
+    SyncEngine.accountFlushing = true;
+    try {
+      store.putSync('account', SyncEngine.unionId);
+      store.putSync('label', SyncEngine.accountLabel);
+      store.putSync('enabled', SyncEngine.enabled);
+      store.putSync('pendingAction', SyncEngine.retryAction);
+      store.flush().then((): void => {
+        SyncEngine.accountFlushing = false;
+        if (revision === SyncEngine.accountRevision) {
+          SyncEngine.accountDirty = false;
+          SyncEngine.setAccountSaveError('');
+        } else {
+          SyncEngine.flushAccount();
+        }
+      }).catch((): void => {
+        SyncEngine.accountFlushing = false;
+        SyncEngine.setAccountSaveError('账号设置保存失败，稍后自动重试');
+        if (revision !== SyncEngine.accountRevision) { SyncEngine.flushAccount(); }
+      });
+    } catch (e) {
+      SyncEngine.accountFlushing = false;
+      SyncEngine.setAccountSaveError('账号设置保存失败，稍后自动重试');
+    }
+  }
+
+  static attachAccount(ctx: common.UIAbilityContext): void {
+    try {
+      if (SyncEngine.accountPrefs === undefined) {
+        SyncEngine.accountPrefs = preferences.getPreferencesSync(ctx, { name: 'dshm_sync_account' });
+      }
+    } catch (e) {
+      SyncEngine.setAccountSaveError('账号设置暂时不可用，稍后自动重试');
+      return;
+    }
+    if (SyncEngine.accountDirty) {
+      SyncEngine.flushAccount();
+      return;
+    }
+    SyncEngine.setAccountSaveError('');
+    if (SyncEngine.loginRequest === SyncEngine.generation || SyncEngine.restoring || SyncEngine.unionId.length > 0 || Date.now() < SyncEngine.restoreAfter || SyncEngine.authExpired) { return; }
+    try {
+      const store: preferences.Preferences = SyncEngine.accountPrefs;
+      const expected: string = String(store.getSync('account', ''));
+      if (expected.length === 0) { SyncEngine.restoreAfter = Number.MAX_SAFE_INTEGER; return; }
+      const generation: number = SyncEngine.generation;
+      const label: string = String(store.getSync('label', ''));
+      const enabled: boolean = store.getSync('enabled', false) === true;
+      const previous: string = String(store.getSync('pendingAction', ''));
+      SyncEngine.restoring = true;
+      SyncEngine.restoreNote = '正在恢复华为账号授权…';
+      silentSignIn(ctx, false).then((r: SilentSignInResult): void => {
+        if (generation !== SyncEngine.generation) { return; }
+        if (r.kind === SilentSignInKind.OK && r.unionId === expected) {
+          SyncEngine.applyLogin(r.unionId);
+          SyncEngine.restoreSettings(label, enabled, previous);
+          SyncEngine.saveAccount();
+        } else {
+          SyncEngine.authExpired = r.kind === SilentSignInKind.NOT_SIGNED_IN || r.kind === SilentSignInKind.OK;
+          SyncEngine.restoreNote = SyncEngine.authExpired ? '原账号授权失效或已切换，请重新登录' : r.reason;
+          SyncEngine.restoreAfter = Date.now() + 30000;
+        }
+      }).catch((): void => {
+        if (generation === SyncEngine.generation) { SyncEngine.restoreNote = '暂时无法恢复账号，稍后自动重试'; SyncEngine.restoreAfter = Date.now() + 30000; }
+      }).finally((): void => { SyncEngine.restoring = false; });
+    } catch (e) {
+      SyncEngine.restoreNote = '暂时无法读取账号设置，稍后自动重试';
+      SyncEngine.restoreAfter = Date.now() + 30000;
+    }
+  }
+
   static adoptLogin(unionId: string): void {
+    if (unionId.length > 0 && unionId === SyncEngine.unionId) { return; }
+    const store = SyncEngine.accountPrefs;
+    const restore = !SyncEngine.accountDirty && SyncEngine.unionId.length === 0 && store !== undefined;
+    let label: string = '';
+    let enabled: boolean = false;
+    let previous: string = '';
+    if (restore && store !== undefined && unionId.length > 0 && store.getSync('account', '') === unionId) {
+      label = String(store.getSync('label', ''));
+      enabled = store.getSync('enabled', false) === true;
+      previous = String(store.getSync('pendingAction', ''));
+    }
+    SyncEngine.applyLogin(unionId);
+    SyncEngine.restoreSettings(label, enabled, previous);
+    SyncEngine.saveAccount();
+  }
+
+  private static restoreSettings(label: string, enabled: boolean, previous: string): void {
+    SyncEngine.accountLabel = label;
+    SyncEngine.enabled = enabled;
+    if (enabled) { SyncEngine.setCloudService(false, '已开启，等待云端确认', '待确认'); }
+    if (previous === 'upload' || previous === 'pull') {
+      SyncEngine.retryAction = previous;
+      SyncEngine.progress = initialProgress(previous);
+      SyncEngine.finishProgress('上次同步未确认完成，可重试', true);
+    }
+  }
+
+  private static applyLogin(unionId: string): void {
     SyncEngine.invalidateTask();
-    SyncEngine.unionId = String(unionId === undefined || unionId === null ? '' : unionId).trim();
+    const next: string = String(unionId === undefined || unionId === null ? '' : unionId).trim();
+    let prior: string = SyncEngine.unionId;
+    if (prior.length === 0) {
+      try {
+        prior = String(SyncEngine.accountPrefs?.getSync('account', '') ?? '');
+      } catch (e) {
+        prior = '';
+      }
+    }
+    if (prior !== next) {
+      SyncEngine.retryAction = '';
+      SyncEngine.lastSync = '';
+      SyncEngine.progress = initialProgress('');
+    }
+    SyncEngine.unionId = next;
     /*
      * 【docs/378】换账号时旧账号的展示名必须立即作废，否则会短暂串号显示。
      * 展示名由登录后的独立异步调用回填，不在这里猜。
@@ -253,6 +404,9 @@ export class SyncEngine {
     SyncEngine.cloudOk = false;
     SyncEngine.cloudText = '登录成功，云同步尚未开启';
     SyncEngine.cloudBadge = '待开启';
+    SyncEngine.authExpired = false;
+    SyncEngine.restoreNote = SyncEngine.accountSaveError;
+    SyncEngine.enabled = false;
   }
 
   /**
@@ -272,7 +426,9 @@ export class SyncEngine {
    * 失败时传空串 ⇒ `state()` 退回「已登录」，不会退回 `****abcd`。
    */
   static adoptAccountLabel(label: string): void {
+    if (SyncEngine.unionId.length === 0) { return; }
     SyncEngine.accountLabel = String(label === undefined || label === null ? '' : label).trim().slice(0, 40);
+    SyncEngine.saveAccount();
   }
 
   /**
@@ -300,6 +456,10 @@ export class SyncEngine {
     SyncEngine.cloudOk = false;
     SyncEngine.cloudText = '';
     SyncEngine.cloudBadge = '';
+    SyncEngine.authExpired = false;
+    SyncEngine.restoreNote = SyncEngine.accountSaveError;
+    SyncEngine.restoreAfter = Number.MAX_SAFE_INTEGER;
+    SyncEngine.journal('');
   }
 
   /**
@@ -312,6 +472,8 @@ export class SyncEngine {
       return '请先登录华为账号';
     }
     SyncEngine.enabled = on;
+    SyncEngine.setCloudService(false, on ? '已开启，等待云端确认' : '云同步已关闭', on ? '待确认' : '已关闭');
+    SyncEngine.saveAccount();
     if (!on) {
       SyncEngine.invalidateTask();
       SyncEngine.lastSync = '已关闭';
@@ -359,8 +521,10 @@ export class SyncEngine {
     SyncEngine.running = true;
     const task: SyncTask = new SyncTask();
     SyncEngine.task = task;
+    SyncEngine.journal('upload');
     SyncEngine.progress = initialProgress('upload');
     SyncEngine.progress.note = '正在扫描本机数据…';
+    SyncEngine.progress.stage = 'scan';
     SyncEngine.lastSync = '正在同步…';
     try {
       /*
@@ -389,18 +553,22 @@ export class SyncEngine {
       /* 云服务状态按真实结果更新（不是"登录了就可用"） */
       if (report.cloudError.length > 0) {
         SyncEngine.setCloudService(false, report.cloudError, '异常');
-      } else if (report.ok) {
+      } else if (report.ok && pluginNote.length === 0) {
         SyncEngine.setCloudService(true, '已连接，数据可同步到云端', '已连接');
       } else {
         SyncEngine.setCloudService(false, '部分项目未同步成功', '部分失败');
       }
-      return report.ok ? '' : report.summary;
+      if (report.ok && pluginNote.length === 0) {
+        SyncEngine.finishProgress(SyncEngine.lastSync, false);
+        SyncEngine.journal('');
+        return '';
+      }
+      return SyncEngine.failSync('upload', SyncEngine.lastSync);
     } catch (e) {
       if (!task.isCurrent()) { return '同步任务已取消'; }
       const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
-      SyncEngine.lastSync = `同步失败：${msg}`;
       SyncEngine.setCloudService(false, msg, '异常');
-      return `同步失败：${msg}`;
+      return SyncEngine.failSync('upload', `同步失败：${msg}`);
     } finally {
       if (SyncEngine.task === task) {
         SyncEngine.running = false;
@@ -422,6 +590,29 @@ export class SyncEngine {
    * @param ctx 应用上下文
    * @param templates 可选：用户为云端工作区指定的本机 projectKey（未给则用同 ID 候选）
    */
+  private static finishProgress(note: string, failed: boolean): void {
+    const progress: TaskProgress = SyncEngine.progress;
+    progress.stage = failed ? 'failed' : 'done';
+    progress.finished = true;
+    progress.currentUnitId = '';
+    progress.note = note;
+    SyncEngine.lastSync = note;
+  }
+
+  private static failSync(action: string, reason: string): string {
+    SyncEngine.finishProgress(reason, true);
+    SyncEngine.journal(action);
+    return reason;
+  }
+
+  private static failPullOrImport(detail: string): string {
+    const progress: TaskProgress = SyncEngine.progress;
+    const prefix: string = progress.task === 'import' ? '本地导入失败' : '云端拉取失败';
+    const reason: string = `${prefix}：${detail}`;
+    if (progress.task === 'pull') { SyncEngine.setCloudService(false, detail, '异常'); }
+    return SyncEngine.failSync('pull', reason);
+  }
+
   static async pullAndImport(ctx: common.Context): Promise<string> {
     if (SyncEngine.unionId.length === 0) {
       return '请先登录华为账号';
@@ -435,12 +626,13 @@ export class SyncEngine {
     SyncEngine.running = true;
     const task: SyncTask = new SyncTask();
     SyncEngine.task = task;
+    SyncEngine.journal('pull');
     SyncEngine.progress = initialProgress('pull');
     try {
       const storeRes = await openStore(ctx);
       task.check();
       if (!storeRes.ok || storeRes.value === null) {
-        return storeRes.error;
+        return SyncEngine.failPullOrImport(storeRes.error);
       }
       const store: relationalStore.RdbStore = storeRes.value;
 
@@ -450,18 +642,16 @@ export class SyncEngine {
       const enable = await enableCloudSync(store);
       task.check();
       if (!enable.ok) {
-        SyncEngine.setCloudService(false, enable.error, '异常');
-        return enable.error;
+        return SyncEngine.failPullOrImport(enable.error);
       }
       const pullRes = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_CLOUD_FIRST,
         (schedule: number, code: number) => {
           if (!task.isCurrent()) { return; }
           SyncEngine.progress.note = `云端拉取中（schedule=${schedule} code=${code}）`;
-        }, 2500);
+        }, 120000, () => task.isCurrent());
       task.check();
       if (!pullRes.ok) {
-        SyncEngine.setCloudService(false, pullRes.error, '异常');
-        return pullRes.error;
+        return SyncEngine.failPullOrImport(pullRes.error);
       }
 
       /* ── ② 导入 ─────────────────────────────────────────────── */
@@ -475,14 +665,15 @@ export class SyncEngine {
           if (task.isCurrent()) { SyncEngine.progress = p; }
         }, task);
       task.check();
-      SyncEngine.lastSync = report.summary;
       SyncEngine.setCloudService(report.ok, report.summary, report.ok ? '已连接' : '存在遗漏/失败');
-      return report.ok ? '' : report.summary;
+      if (!report.ok) { return SyncEngine.failSync('pull', report.summary); }
+      SyncEngine.finishProgress(report.summary, false);
+      SyncEngine.journal('');
+      return '';
     } catch (e) {
       if (!task.isCurrent()) { return '同步任务已取消'; }
       const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
-      SyncEngine.lastSync = `拉取/导入失败：${msg}`;
-      return `拉取/导入失败：${msg}`;
+      return SyncEngine.failPullOrImport(msg);
     } finally {
       if (SyncEngine.task === task) {
         SyncEngine.running = false;
@@ -586,7 +777,8 @@ export class SyncEngine {
       const previous: relationalStore.Asset | undefined = await reusableAsset(storeRes.value,
         makeUnitId(UnitKind.PLUGIN_MANIFEST, 'global', 'current'), sourceSha, task);
       task.check();
-      if (previous !== undefined) { return ''; }
+      // Only staging can be skipped: a reusable local row is not a cloud receipt.
+      if (previous === undefined) {
       const assetRes = stageAsset(ctx, tmp, 'plugin-manifest.json');
       if (!assetRes.ok || assetRes.value === null) {
         return '插件清单未上传';
@@ -614,7 +806,16 @@ export class SyncEngine {
       };
       const up = await upsertUnit(storeRes.value, unit, assetRes.value, task);
       task.check();
-      return up.ok ? '' : '插件清单未上传';
+      if (!up.ok) { return `插件清单未上传：${up.error}`; }
+      }
+      const enabled = await enableCloudSync(storeRes.value);
+      task.check();
+      if (!enabled.ok) { return `插件清单未确认：${enabled.error}`; }
+      const result = await runCloudSync(storeRes.value, relationalStore.SyncMode.SYNC_MODE_NATIVE_FIRST,
+        (schedule: number, code: number): void => {
+          if (task.isCurrent()) { SyncEngine.progress.note = `正在确认插件清单（${schedule}/${code}）`; }
+        }, 120000, () => task.isCurrent());
+      return result.ok ? '' : `插件清单未确认：${result.error}`;
     } catch (e) {
       return '插件清单未上传';
     } finally {
@@ -696,11 +897,10 @@ export class SyncEngine {
           ? `正在安装 ${done + 1}/${total}：${current}` : '安装完成';
       }, task);
     task.check();
-    SyncEngine.progress.finished = true;
-    SyncEngine.progress.note = report.summary;
-    SyncEngine.lastSync = report.summary;
+    SyncEngine.finishProgress(report.summary, !report.ok);
     return report;
     } catch (e) {
+      if (task.isCurrent()) { SyncEngine.finishProgress('插件恢复失败', true); }
       return { ok: false, summary: task.isCurrent() ? '插件恢复失败' : '同步任务已取消', outcomes: [], needsRestart: false };
     } finally {
       if (SyncEngine.task === task) {
@@ -730,6 +930,18 @@ export class SyncEngine {
   /** 当前同步任务的进度快照（UI 读它显示进度条）。 */
   static currentProgress(): TaskProgress {
     return SyncEngine.progress;
+  }
+
+  static retryAction: string = '';
+  private static journal(action: string): void {
+    SyncEngine.retryAction = action;
+    SyncEngine.saveAccount();
+  }
+
+  static cancelCurrent(): void {
+    if (!SyncEngine.running || SyncEngine.task === undefined) { return; }
+    SyncEngine.task.cancel();
+    SyncEngine.finishProgress('已请求取消；已经提交给系统的操作无法撤回', true);
   }
 
   /** 是否正在同步。 */

@@ -62,7 +62,7 @@ function extractWeb(source) {
     { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText };
 }
 
-function inspect(source, webSource) {
+function inspect(source, webSource, moduleName) {
   const production = extract(source);
    const writes = [];
    const storage = new Map();
@@ -78,6 +78,8 @@ function inspect(source, webSource) {
      },
     KEY_PC_MODE: 'pc', KEY_DECOR_KEYS_VISIBLE: 'inset',
     KEY_DECOR_STYLE_WRITABLE: 'styleWritable', KEY_DECOR_STYLE_WINDOW_ID: 'styleWindowId',
+    /* 源码 2026-12-03 起 afterWindowStageReady 通过该常量发布主窗 id（EntryAbility.ets:194）。 */
+    KEY_MAIN_WINDOW_ID: 'dshMainWindowId',
     writeDecorCapsDiag: (_dir, line) => diagnostics.push(line),
     readWindowStatusOf: win => { try { return win.getWindowStatus(); } catch { return undefined; } },
     windowStatusName: value => String(value),
@@ -116,7 +118,9 @@ function inspect(source, webSource) {
       launchParams: { kind: 'MAIN' }, context: { filesDir: '' }, appearanceMode: () => 'light',
       reassertWindowChrome() { this.reassertDecorButtons(win); },
       onGeometryChanged() {}, mainWindowOf: () => win, ledgerLabel: () => '',
-      enterTabletImmersive() {}, memoryReady: Promise.resolve(), memory: { restoreMainGeometry: () => false }
+      enterTabletImmersive() {}, startPetWatcher() {},
+      enterHandheldImmersive() {},
+      memoryReady: Promise.resolve(), memory: { restoreMainGeometry: () => false }
     });
      ability.reassertWindowChrome = function() {
        this.reassertDecorButtons(win);
@@ -368,8 +372,17 @@ function inspect(source, webSource) {
   handheld = true;
   const startup = make();
   startup.win.free = false;
+  /* 【2026-12-03 同步源码】手持档行为分两种形态：
+     · phone：afterWindowStageReady 保留 `if (isHandheldForm()) { …; return; }` 早分支 ⇒ 无装饰调用；
+     · entry：2026-11-19 裁决取消早分支，全屏走完整链（隐藏装饰 + 隐藏三键 + 三键区高度偏好）。 */
+  startup.win.status = status.FULL_SCREEN;
   startup.ability.afterWindowStageReady({});
-  assert.deepEqual(startup.calls, [], 'handheld startup does not hide/height/style');
+  if (moduleName === 'phone') {
+    assert.deepEqual(startup.calls, [], 'phone handheld startup returns before decor chain');
+  } else {
+    assert.deepEqual(startup.calls, [['decor', false], ['buttons', false, false, false], ['height', 38]],
+      'handheld fullscreen hides decor+buttons, keeps height preference');
+  }
   const destroy = production.methods.get('onWindowStageDestroy');
   assert.ok(destroy.indexOf('this.decorContentReady = false;') < destroy.indexOf('this.unbindGeometry('));
   assert.ok(destroy.includes('this.decorStage = undefined;'));
@@ -422,20 +435,20 @@ let killed = 0;
 for (const path of paths) {
   const source = readFileSync(resolve(root, path), 'utf8');
   const webSource = readFileSync(resolve(root, `${modules[paths.indexOf(path)]}/src/main/ets/pages/WebApp.ets`), 'utf8');
-  const count = inspect(source, webSource);
+  const count = inspect(source, webSource, modules[paths.indexOf(path)]);
   total += count;
   console.log(`PASS ${path}: ${count} production behavior cases`);
   if (process.argv.includes('--self-test')) {
     for (const [name, mutate] of mutations) {
       const mutant = mutate(source);
       assert.notEqual(mutant, source, `mutation anchor: ${name}`);
-      assert.throws(() => inspect(mutant, webSource), undefined, `surviving mutant: ${name}`);
+      assert.throws(() => inspect(mutant, webSource, modules[paths.indexOf(path)]), undefined, `surviving mutant: ${name}`);
       killed++;
     }
     for (const [name, mutate] of webMutations) {
       const mutant = mutate(webSource);
       assert.notEqual(mutant, webSource, `web mutation anchor: ${name}`);
-      assert.throws(() => inspect(source, mutant), undefined, `surviving WebApp mutant: ${name}`);
+      assert.throws(() => inspect(source, mutant, modules[paths.indexOf(path)]), undefined, `surviving WebApp mutant: ${name}`);
       killed++;
     }
   }

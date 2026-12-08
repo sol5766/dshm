@@ -95,6 +95,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-boot-rescue-id.mjs
 
+      - name: 门禁 · check-uml-verify-script（UML 自检脚本语法/交付链/降级）
+        if: ${{ !cancelled() }}
+        run: node tools/check-uml-verify-script.mjs
+
+      - name: 门禁 · check-beta-agc-parity（beta 与 AGC 权限面必须逐项一致）
+        if: ${{ !cancelled() }}
+        run: node tools/check-beta-agc-parity.mjs
+
       - name: 门禁 · check-ai-disclosure-scope
         if: ${{ !cancelled() }}
         run: node tools/check-ai-disclosure-scope.mjs --self-test || { result=$?; if [ "$result" -eq 2 ]; then printf '%s\n' 'SKIP / UNVERIFIED: AI production core contract unavailable'; else exit "$result"; fi; }
@@ -168,6 +176,10 @@ jobs:
       - name: 门禁 · check-user-data-preserved（升级不得动 home/ 用户数据；带 4 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-user-data-preserved.mjs
+
+      - name: 门禁 · check-tablet-upgrade-migration（entry→tablet 拆分无损升级 · 带 7 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-upgrade-migration.mjs && node tools/check-tablet-upgrade-migration.mjs --self-test
 
       - name: 门禁 · check-ffmpeg-provision（随包 ffmpeg 升级失败必须保留旧版本；带对照臂）
         if: ${{ !cancelled() }}

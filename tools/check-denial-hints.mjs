@@ -167,6 +167,9 @@ try {
       resolve: async (requestedPath) => ({ displayPath: requestedPath, targetKey: `k:${requestedPath}` }),
       lstat: (requestedPath) => lstatImpl(requestedPath),
     },
+    /* 2026-12-07（反馈 1010036）：插件的 cwd 来源与上游 read 同源
+     * （workingDirectory.ensure）——桩只回一个固定目录，绝对路径用例不受影响。 */
+    workingDirectory: { ensure: async () => '/ws' },
     systemPrompt: { section: () => {} },
     emit: () => {},
   };

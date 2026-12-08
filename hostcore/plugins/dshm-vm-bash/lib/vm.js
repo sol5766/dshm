@@ -30,7 +30,7 @@
  * 于是"装过 bash"这件事跨启动保留）。
  */
 import { createConnection } from 'node:net';
-import { copyFileSync, existsSync, mkdirSync, opendirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, opendirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -742,12 +742,13 @@ function stage() {
     }
   }
   sweepStaleTmp();
-  // 共享根 = 本次要挂的两份（沙箱自己 + 授权工作区那份）；**外加清单里记着的历史根** ——
-  // 换过工作区的用户，上一个工作区里那坨旁挂件只靠"本次的根"是扫不到的（见 sweepSharedRoots）。
-  const sharedRoots = [String(process.env.DSHM_SANDBOX_HOME || '').trim(), state.extraShare]
-    .filter((root) => typeof root === 'string' && root.length > 0);
-  sweepSharedRoots(sharedRoots);
-  rememberSharedRoots(sharedRoots);
+  // User workspaces may have moved or been revoked. Only tidy our private sandbox.
+  sweepSidecars(String(process.env.DSHM_SANDBOX_HOME || '').trim());
+  try {
+    unlinkSync(workPath('shared-roots.json'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') log(`shared-roots cleanup: ${error.code}`);
+  }
 }
 
 export function stageGuestPackages(resourceVmDir = resfileVmDir(), vmDir = vmWorkDir()) {
@@ -829,14 +830,14 @@ function sweepStaleTmp() {
  *
  * 失败一律只记日志：清不干净顶多留个隐藏目录，绝不影响能不能读写。
  *
- * 【扫描面】调用方是 `sweepSharedRoots()` —— 除本次要挂的两份，还会把**上一进程挂过**的根
- * 也扫一遍（清单 `vm/shared-roots.json`，理由见下一段注释）。
+ * 清扫仅限应用自己的目录。
  */
 function sweepSidecars(root) {
   if (typeof root !== 'string' || root.length === 0) return;
   const dir = join(root, '.virtfs_metadata');
   let names = [];
   try {
+    if (!lstatSync(dir).isDirectory()) return;
     names = readdirSync(dir);
   } catch {
     return;
@@ -858,73 +859,6 @@ function sweepSidecars(root) {
   }
   if (removed > 0) {
     log(`已清掉 ${dir} 里上一轮留下的 ${removed} 个 9p 旁挂件（security_model=mapped-file 的副产物）`);
-  }
-}
-
-/*
- * 共享根清单：**上一进程**挂过哪些目录，记在 `vm/shared-roots.json`。
- *
- * 【为什么需要一份清单】旁挂件只长在**被 9p 导出过**的目录里，而导出的目录一进程一 VM
- * ⇒ 只在 `stage()` 那一刻由"首个拿到 cwd 的调用"定死（`state.extraShare`）。于是
- * 「换一个工作区再重启」时，**上一个工作区**里那坨 `.virtfs_metadata/` 谁都不会去扫 ——
- * 它长在用户可见目录里、且 QEMU 删原文件时**不**连带删 ⇒ 就这么留着
- * （r43 真机在用户工作区里清出过 6 个孤儿）。清单只放**我们挂过的根**（纯路径字符串），
- * 不含任何用户数据；读不到 / 写不进都只记日志。
- *
- * 【为什么敢整目录扫】判据与 `sweepSidecars()` 同一套：只删 `*.virtfs_metadata`、
- * 清空才 `rmdir`、只发生在 VM 未拉起时。清单里的路径**可能**早就不是工作区了
- * （用户换过目录、删过目录）⇒ 扫之前先 `existsSync` 过滤，扫不到就是 `readdirSync` 直接返回。
- *
- * 【为什么要有上限】清单不能只增不减（迁移过很多次的用户）⇒ 只留最近 `MAX_SHARED_ROOTS` 条，
- * 并在每次记录时把**已不存在**的路径剔掉。
- */
-const MAX_SHARED_ROOTS = 8;
-
-/** 清单文件（`vm/shared-roots.json`）；运行目录拿不到时返回空串（整段随即空转）。 */
-function sharedRootsFile() {
-  const dir = vmWorkDir();
-  return dir.length > 0 ? join(dir, 'shared-roots.json') : '';
-}
-
-/** 读清单。任何异常都当"没有"—— 清扫是尽力而为，绝不允许影响 VM 启动。 */
-function readSharedRoots() {
-  const file = sharedRootsFile();
-  if (file.length === 0) return [];
-  let list = [];
-  try {
-    list = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return [];
-  }
-  return Array.isArray(list) ? list.filter((root) => typeof root === 'string' && root.length > 0) : [];
-}
-
-/** 把本次要挂的根并进清单（去重 + 剔掉已不存在的 + 只留最近 MAX_SHARED_ROOTS 条）。 */
-function rememberSharedRoots(roots) {
-  const file = sharedRootsFile();
-  if (file.length === 0) return;
-  const keep = [];
-  for (const root of [...roots, ...readSharedRoots()]) {
-    if (typeof root !== 'string' || root.length === 0 || keep.includes(root)) continue;
-    if (!existsSync(root)) continue;
-    keep.push(root);
-    if (keep.length >= MAX_SHARED_ROOTS) break;
-  }
-  try {
-    mkdirSync(vmWorkDir(), { recursive: true });
-    writeFileSync(file, JSON.stringify(keep));
-  } catch {
-    /* 写不进去只意味着"下一次少扫一个目录"，不值得打断启动 */
-  }
-}
-
-/** 扫「本次要挂的根」+「清单里记着的历史根」（同一根只扫一次）。 */
-function sweepSharedRoots(roots) {
-  const seen = new Set();
-  for (const root of [...roots, ...readSharedRoots()]) {
-    if (typeof root !== 'string' || root.length === 0 || seen.has(root)) continue;
-    seen.add(root);
-    sweepSidecars(root);
   }
 }
 

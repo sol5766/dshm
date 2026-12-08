@@ -27,7 +27,7 @@
  */
 import { readFileSync } from 'node:fs';
 
-const FILE = 'entry/src/main/ets/pages/WebApp.ets';
+const FILE = 'tablet/src/main/ets/pages/WebApp.ets';
 const SHIM = 'SIDEBAR_SHIM_JS';
 const INTERP = [
   ['${SIDEBAR_STATE_ATTR}', 'data-dshm-sidebar'],
@@ -166,6 +166,12 @@ function run(src) {
   ok(s.minDepth >= 0, '括号深度从不为负（min depth=' + s.minDepth + '）');
 
   const all = rules(css);
+  const tabletGlyph = 'html.dshm-tablet button:is([data-sidebar-toggle],[data-sidebar-opener])::before';
+  ok(css.includes('html.dshm-tablet[data-dshm-rail-opener="1"] button[data-sidebar-opener]{display:none !important}'),
+    '平板轨内入口可点时，去重规则优先于收起态常显规则');
+  ok(all.some(r => r.sel === tabletGlyph && r.depth === 0) &&
+    css.includes(tabletGlyph + '{content:"";') && css.includes('border:1.5px solid currentColor'),
+    '平板宽屏和窄屏的两个官方入口均绘制随主题前景色变化的图标');
   const desktop = all.filter((r) => r.sel.includes('dshm-desktop'));
   const desktopTop = desktop.filter((r) => r.depth === 0);
   ok(desktop.length === 0,
@@ -267,10 +273,16 @@ const src = readFileSync(FILE, 'utf8');
 const selfTest = process.argv.includes('--self-test');
 
 const MUTATIONS = [
+  { name: '平板图标丢失主题描边', apply: t => t.replace('border:1.5px solid currentColor', 'border:0') },
+  /*
+   * 【2026-12-02 锚点跟版】@media 收尾行原是表达式末尾（`+ '}';` 带分号）；后来垫片在
+   * 1024px 块之后继续拼接手持档规则，收尾变成中段（`+ '}'` 无分号）⇒ 旧锚点静默失配、
+   * 变异没生效。改为无分号锚点（首个命中 = 1024px 块收尾），变异后 JS 仍合法可跑。
+   */
   { name: 'M1 删掉 @media 的收尾大括号',
-    apply: (t) => t.replace("      + '}';", '      ;') },
+    apply: (t) => t.replace("      + '}'", '      + ""') },
   { name: 'M2 收尾多补一个大括号（深度变负）',
-    apply: (t) => t.replace("      + '}';", "      + '}}';") },
+    apply: (t) => t.replace("      + '}'", "      + '}}'") },
   { name: 'M3 桌面档类名改成手持档',
     apply: (t) => t.replace("var DESKTOP_CLASS = 'dshm-desktop';", "var DESKTOP_CLASS = 'dshm-handheld';") },
   { name: 'M4 又把官方按钮内联藏起来',

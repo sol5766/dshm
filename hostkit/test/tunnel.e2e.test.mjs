@@ -92,6 +92,7 @@ async function startFakeDshHost(t) {
     seenHeaders.push({ path: request.url, host: request.headers.host, cookie: request.headers.cookie, upgrade: true });
     const connection = acceptUpgrade(request, socket, head);
     muxSockets.push(connection);
+    connection.socket.on('end', () => connection.destroy());
     connection.on('message', (payload) => {
       // Echo the mux frame back verbatim, which is enough to prove the round trip.
       connection.send(payload, { binary: true });
@@ -271,6 +272,50 @@ test('e2e: pairing, unary HTTP and WebSocket round trip through the tunnel', asy
   assert.equal((await closeReply).code, 1000);
 });
 
+test('e2e: 同设备不同会话的相同流ID互相隔离，断线仅回收所属流', { timeout: 10000 }, async (t) => {
+  const host = await startFakeDshHost(t);
+  const { server } = await startHostkit(t, host.port);
+  const device = await pairDevice(server);
+  const first = await openTunnel(server, device);
+  const second = await openTunnel(server, device);
+  t.after(() => { first.close(); second.close(); });
+
+  for (const client of [first, second]) {
+    const reply = waitForEnvelope(client, (message) => message.kind === 'ws-open-res' ? message : undefined);
+    client.send({ kind: 'ws-open', id: 'same', path: '/api/remote.mux', headers: {} });
+    assert.equal((await reply).ok, true);
+  }
+  assert.equal(server.proxy.streams.size, 2);
+  for (const [client, text] of [[first, 'first-only'], [second, 'second-only']]) {
+    const reply = waitForEnvelope(client, (message) => message.kind === 'ws-data' ? message : undefined);
+    client.send({ kind: 'ws-data', id: 'same', dataB64: Buffer.from(text).toString('base64'), t: 'b' });
+    assert.equal(Buffer.from((await reply).dataB64, 'base64').toString(), text);
+  }
+
+  const firstClosed = once(host.muxSockets[0], 'close');
+  const closeReply = waitForEnvelope(first, (message) => message.kind === 'ws-close' ? message : undefined);
+  first.send({ kind: 'ws-close', id: 'same', code: 1000, reason: 'done' });
+  await closeReply;
+  await firstClosed;
+  assert.equal(host.muxSockets[1].closed, false);
+  const reopened = waitForEnvelope(first, (message) => message.kind === 'ws-open-res' ? message : undefined);
+  first.send({ kind: 'ws-open', id: 'same', path: '/api/remote.mux', headers: {} });
+  assert.equal((await reopened).ok, true);
+  const disconnected = once(host.muxSockets[2], 'close');
+  first.ws.destroy();
+  await disconnected;
+  assert.equal(server.proxy.streams.size, 1);
+  assert.equal(host.muxSockets[1].closed, false);
+
+  const reply = waitForEnvelope(second, (message) => message.kind === 'ws-data' ? message : undefined);
+  second.send({ kind: 'ws-data', id: 'same', dataB64: Buffer.from('still-alive').toString('base64'), t: 'b' });
+  assert.equal(Buffer.from((await reply).dataB64, 'base64').toString(), 'still-alive');
+  const secondClosed = once(host.muxSockets[1], 'close');
+  second.close();
+  await secondClosed;
+  assert.equal(server.proxy.streams.size, 0);
+});
+
 test('e2e: an oversized upstream response is reported as too-large, not relayed', async (t) => {
   const host = await startFakeDshHost(t);
   const { server } = await startHostkit(t, host.port);
@@ -325,7 +370,7 @@ test('e2e: an unpaired device is refused with `unauthorized` and the attempt is 
       clearTimeout(timer);
       resolve(payload.toString('utf8'));
     });
-    ws.send(JSON.stringify({ v: 1, deviceId: 'never-paired', nonce: Buffer.from(randomToken(16), 'base64').toString('base64') }), { binary: false });
+    ws.send(JSON.stringify({ v: 2, deviceId: 'never-paired', nonce: Buffer.from(randomToken(16), 'base64').toString('base64') }), { binary: false });
   });
   const parsed = JSON.parse(reply);
   assert.equal(parsed.ok, false);
@@ -347,10 +392,16 @@ test('e2e: a revoked device is refused, and revoke closes its live session', asy
 
   const client = await openTunnel(server, device);
   assert.equal(server.sessions.size, 1);
+  const openReply = waitForEnvelope(client, (message) => message.kind === 'ws-open-res' ? message : undefined);
+  client.send({ kind: 'ws-open', id: 'revoke-stream', path: '/api/remote.mux', headers: {} });
+  assert.equal((await openReply).ok, true);
+  const upstreamClosed = once(host.muxSockets[0], 'close');
 
   const result = server.revoke(device.deviceId);
   assert.equal(result.revoked, true);
   assert.equal(result.sessionsClosed, 1, 'revoke must tear down the live session immediately');
+  await upstreamClosed;
+  assert.equal(server.proxy.streams.size, 0);
   await delay(100);
   assert.equal(client.closed, true, 'the client must observe the closed session');
   assert.equal(server.sessions.size, 0);

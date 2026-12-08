@@ -19,7 +19,7 @@
 import { EventEmitter } from 'node:events';
 import {
   agree,
-  deriveSessionKeys,
+  deriveTunnelKeys,
   randomToken,
   unb64u,
   SealedChannel,
@@ -41,7 +41,7 @@ import {
 } from './frames.mjs';
 
 /** Hello/first-frame protocol version. */
-export const TUNNEL_V1 = 1;
+export const TUNNEL_V2 = 2;
 
 /** Session states. */
 export const STATE = Object.freeze({ HELLO: 'hello', OPEN: 'open', CLOSED: 'closed' });
@@ -54,7 +54,7 @@ export const DEFAULT_HELLO_TIMEOUT_MS = 10_000;
  * @param {string} deviceId @param {Buffer} nonce @returns {string}
  */
 export function buildHello(deviceId, nonce) {
-  return JSON.stringify({ v: TUNNEL_V1, deviceId, nonce: nonce.toString('base64') });
+  return JSON.stringify({ v: TUNNEL_V2, deviceId, nonce: nonce.toString('base64') });
 }
 
 /**
@@ -171,7 +171,7 @@ export class TunnelSession extends EventEmitter {
     }
     const deviceId = hello?.deviceId;
     const nonceText = hello?.nonce;
-    if (hello?.v !== TUNNEL_V1 || typeof deviceId !== 'string' || typeof nonceText !== 'string') {
+    if (hello?.v !== TUNNEL_V2 || typeof deviceId !== 'string' || typeof nonceText !== 'string') {
       this.reject('bad-hello');
       return;
     }
@@ -193,7 +193,7 @@ export class TunnelSession extends EventEmitter {
       this.reject('bad-hello');
       return;
     }
-    if (deviceNonce.length !== 16) {
+    if (deviceNonce.length !== 16 || deviceNonce.toString('base64') !== nonceText) {
       this.reject('bad-hello');
       return;
     }
@@ -208,11 +208,9 @@ export class TunnelSession extends EventEmitter {
     }
 
     const serverNonce = randomToken(16);
-    const { kEnc, kMac, saltHash } = deriveSessionKeys(shared, this.hostkitPublic, record.devicePub);
+    const { kEnc, kMac, saltHash } = deriveTunnelKeys(shared, this.hostkitPublic, record.devicePub, deviceNonce, unb64u(serverNonce));
     const channel = new SealedChannel(kEnc, kMac, saltHash, 's2c');
-    // Server's own nonce prefix is the first 3 bytes of its nonce; so is the peer's. The nonces are
-    // exchanged in the clear, but they are inputs to the AAD and to the session id, so both ends
-    // commit to the same transcript before any ciphertext exists.
+    // 双方完整随机数已绑定到v2会话密钥；短前缀只负责帧内nonce布局，不承担跨会话隔离。
     const serverPrefix = Buffer.from(serverNonce, 'base64').subarray(0, 3);
     const devicePrefix = deviceNonce.subarray(0, 3);
     channel.setOwnNoncePrefix(serverPrefix);
@@ -226,7 +224,7 @@ export class TunnelSession extends EventEmitter {
     this.lastActivity = Date.now();
 
     this.ws.send(
-      JSON.stringify({ v: TUNNEL_V1, ok: true, hostkitPub: this.hostkitPublic, serverNonce }),
+      JSON.stringify({ v: TUNNEL_V2, ok: true, hostkitPub: this.hostkitPublic, serverNonce }),
       { binary: false },
     );
     this.whitelist.touch(deviceId);
@@ -287,7 +285,7 @@ export class TunnelSession extends EventEmitter {
         this.onWsData(envelope);
         return;
       case KIND.WS_CLOSE:
-        this.proxy.closeStream(String(envelope.id), Number(envelope.code ?? 1000), String(envelope.reason ?? ''));
+        this.proxy.closeStream(String(envelope.id), Number(envelope.code ?? 1000), String(envelope.reason ?? ''), this);
         this.emit('ws-close', envelope);
         return;
       case KIND.ERROR:
@@ -344,6 +342,7 @@ export class TunnelSession extends EventEmitter {
     const id = String(envelope.id ?? '');
     try {
       await this.proxy.openStream(id, String(envelope.path ?? ''), {
+        session: this,
         headers: normalizeHeaders(envelope.headers),
         onData: (streamId, dataB64, binary) => {
           this.send({ kind: KIND.WS_DATA, id: streamId, dataB64, t: binary ? 'b' : 't' });
@@ -366,7 +365,7 @@ export class TunnelSession extends EventEmitter {
       this.send({ kind: KIND.ERROR, id, code: 'bad-data', message: error.message });
       return;
     }
-    if (!this.proxy.sendStreamData(id, data, isBinaryData(envelope))) {
+    if (!this.proxy.sendStreamData(id, data, isBinaryData(envelope), this)) {
       this.send({ kind: KIND.ERROR, id, code: 'no-such-stream', message: `stream ${id} is not open` });
     }
   }
@@ -402,7 +401,7 @@ export class TunnelSession extends EventEmitter {
   reject(code) {
     if (this.closed) return;
     try {
-      this.ws.send(JSON.stringify({ v: TUNNEL_V1, ok: false, code }), { binary: false });
+      this.ws.send(JSON.stringify({ v: TUNNEL_V2, ok: false, code }), { binary: false });
     } catch {
       /* the socket may already be gone; closing is what matters */
     }
@@ -419,8 +418,8 @@ export class TunnelSession extends EventEmitter {
     this.state = STATE.CLOSED;
     if (this.helloTimer !== undefined) clearTimeout(this.helloTimer);
     if (this.pingTimer !== undefined) clearInterval(this.pingTimer);
-    // Upstream resources belong to the proxy's owner (server.mjs); it is shared across sessions and
-    // must outlive any single one of them.
+    // 共享代理继续服务其他会话；当前会话拥有的流必须立即释放。
+    this.proxy.destroySession(this);
     if (this.deviceId !== null) {
       this.audit?.append('tunnel.close', {
         deviceId: this.deviceId,
@@ -462,7 +461,7 @@ export async function clientHandshake(ws, options) {
   const deviceNonce = Buffer.from(randomToken(16), 'base64');
   ws.send(buildHello(options.deviceId, deviceNonce), { binary: false });
   const reply = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('handshake timeout')), 10_000);
+    const timer = setTimeout(() => { ws.destroy(); reject(new Error('handshake timeout')); }, 10_000);
     ws.once('message', (payload) => {
       clearTimeout(timer);
       resolve(payload);
@@ -477,8 +476,16 @@ export async function clientHandshake(ws, options) {
   if (typeof parsed.hostkitPub !== 'string' || typeof parsed.serverNonce !== 'string') {
     throw new Error('handshake reply is malformed');
   }
-  const shared = agree(options.devicePrivate, parsed.hostkitPub);
-  const { kEnc, kMac, saltHash } = deriveSessionKeys(shared, parsed.hostkitPub, options.devicePublic);
+  if (parsed.v !== TUNNEL_V2 || parsed.hostkitPub !== options.hostkitPublic) {
+    ws.destroy();
+    throw new Error('hostkit identity mismatch');
+  }
+  if (unb64u(parsed.serverNonce).length !== 16 || unb64u(parsed.serverNonce).toString('base64url') !== parsed.serverNonce) {
+    ws.destroy();
+    throw new Error('invalid server nonce');
+  }
+  const shared = agree(options.devicePrivate, options.hostkitPublic);
+  const { kEnc, kMac, saltHash } = deriveTunnelKeys(shared, parsed.hostkitPub, options.devicePublic, deviceNonce, unb64u(parsed.serverNonce));
   const channel = new SealedChannel(kEnc, kMac, saltHash, 'c2s');
   const serverNonce = Buffer.from(parsed.serverNonce, 'base64');
   channel.setOwnNoncePrefix(deviceNonce.subarray(0, 3));

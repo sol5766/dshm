@@ -696,6 +696,24 @@ export class SessionHub {
    * 也不该能凭一个陈旧 id 去取消一条已经属于别人的流。闭包天然「只能取消自己开的那条」。
    */
   private followCancel: (() => void) | undefined;
+  /**
+   * 轨迹流的**世代 + 序号连续性**（2026-11-29，P0-2）。
+   *
+   * 【要解决什么】`session/follow` 的契约是「每世代先发 snapshot，再发严格递增 seq 的 event」。
+   * 原实现只按 `ev-${seq}` 生成条目 id 做去重，**不做连续性判断**：
+   * 一旦中间丢了一帧（载体抖动、mux 换世代），轨迹会静默缺一段，用户看到的是
+   * "回答跳到一半"，而日志里没有任何异常。
+   *
+   * 【判据】三个计数器，各自回答一个问题：
+   *   - `followEpoch`：重开一次流就 +1，用来丢弃**上一世代**迟到帧（否则旧帧会把新轨迹写脏）；
+   *   - `followLastSeq`：本世代已接受的最大 seq，`seq <= last` 视为重复（幂等丢弃），
+   *     `seq > last + 1` 视为**断层**（要求重新快照）；
+   *   - `followResyncs`：断层次数上限，防止对端持续坏帧时把"重新快照"变成死循环。
+   */
+  private followEpoch: number = 0;
+  private followLastSeq: number = -1;
+  private followAwaitingSnapshot: boolean = true;
+  private followResyncs: number = 0;
   private controlCancel: (() => void) | undefined;
   /**
    * 控制流的有界重连（2026-11-10）。
@@ -2283,6 +2301,10 @@ export class SessionHub {
     // 重连重开流时清空会把用户刚加好的附件悄悄丢掉。
     const changed: boolean = this.selectedSessionId !== sessionId;
     this.cancelFollow();
+    // 新世代：上一世代迟到的 event 一律丢弃（见 followEpoch 注释）。
+    this.followEpoch += 1;
+    this.followLastSeq = -1;
+    this.followAwaitingSnapshot = true;
     this.selectedSessionId = sessionId;
     this.trajectoryList = [];
     this.running = false;
@@ -2321,8 +2343,14 @@ export class SessionHub {
       return;
     }
 
+    // 把开流那一刻的世代号钉进闭包：旧世代迟到的帧到这里就被挡住，不会写脏新轨迹。
+    const epoch: number = this.followEpoch;
     const sink: StreamSink = {
       onItem: (value: Object) => {
+        if (epoch !== this.followEpoch) {
+          this.record(`follow 丢弃旧世代帧 epoch=${epoch}（当前 ${this.followEpoch}）`);
+          return;
+        }
         this.handleFollowFrame(value);
       },
       onError: (code: string, message: string) => {
@@ -2793,10 +2821,40 @@ export class SessionHub {
     this.notify();
   }
 
+  /**
+   * 契约被破坏时重新快照（P0-2）。
+   *
+   * 为什么不是"补一条 ACK 继续跑"：轨迹是 append-only 的呈现层，一旦中间缺帧，唯一的
+   * 正确答案是**重新要一份快照**（Host 的快照永远是自洽的），自己拼补丁只会把错误固化。
+   *
+   * 为什么要限流：对端持续发坏帧时，"发现断层 → 重开流 → 又断层"会形成死循环，
+   * 把本来还能用的界面刷成空白。三次为限，之后停在当前轨迹并记录，等人看一眼。
+   */
+  private requestFollowResync(reason: string): void {
+    if (this.followResyncs >= 3) {
+      this.record(`follow resync 放弃（已 ${this.followResyncs} 次）：${reason}`);
+      this.lastError = `轨迹流反复失序（${reason}），已停止自动重试`;
+      this.notify();
+      return;
+    }
+    this.followResyncs += 1;
+    const sessionId: string = this.selectedSessionId;
+    this.record(`follow resync #${this.followResyncs}：${reason}`);
+    this.cancelFollow();
+    // 主动重开：先把 selectedSessionId 清掉，否则 selectSession 的同 id 守卫会直接 return。
+    this.selectedSessionId = '';
+    setTimeout(() => {
+      if (this.selectedSessionId.length === 0 && sessionId.length > 0) {
+        this.selectSession(sessionId);
+      }
+    }, 300);
+  }
+
   /** 处理 `session/follow` 的一帧：snapshot / event / assistant-stream */
   private handleFollowFrame(value: Object): void {
     const type: string = getString(value, 'type') ?? '';
     if (type === 'snapshot') {
+      this.followAwaitingSnapshot = false;
       const records: Object[] | undefined = getArray(value, 'records');
       const items: TrajectoryItem[] = [];
       if (records !== undefined) {
@@ -2809,11 +2867,38 @@ export class SessionHub {
       }
       this.trajectoryList = items;
       this.applySessionProjections(value);
-      this.record(`follow snapshot records=${records === undefined ? 0 : records.length}`);
+      this.followLastSeq = maxSeqOfRecords(records);
+      this.record(`follow snapshot records=${records === undefined ? 0 : records.length} lastSeq=${this.followLastSeq}`);
       this.notify();
       return;
     }
     if (type === 'event') {
+      const frameEvent: Object | undefined = getRecord(value, 'event');
+      const frameSeq: number = frameEvent === undefined ? -1 : (getNumber(frameEvent, 'seq') ?? -1);
+      /*
+       * 【契约守卫】三道判断，任何一道不满足都不许把这一帧写进轨迹：
+       *   ① 世代内必须先有 snapshot（否则 append 出来的轨迹没有基线，等于拼半张图）；
+       *   ② seq 必须严格递增（`<=` 是重复投递，幂等丢弃）；
+       *   ③ 允许的间隔只有 1（`>` 就是丢了帧，必须重新快照）。
+       * 重新快照走 `requestFollowResync()`：取消当前流并重开，而不是自己拼 ACK。
+       */
+      if (this.followAwaitingSnapshot) {
+        this.record(`follow 契约违例：snapshot 之前收到 event seq=${frameSeq} ⇒ 重新快照`);
+        this.requestFollowResync('event-before-snapshot');
+        return;
+      }
+      if (frameSeq >= 0) {
+        if (frameSeq <= this.followLastSeq) {
+          this.record(`follow 重复帧 seq=${frameSeq}（已到 ${this.followLastSeq}）⇒ 丢弃`);
+          return;
+        }
+        if (this.followLastSeq >= 0 && frameSeq > this.followLastSeq + 1) {
+          this.record(`follow 断层 seq=${this.followLastSeq}→${frameSeq} ⇒ 重新快照`);
+          this.requestFollowResync('seq-gap');
+          return;
+        }
+        this.followLastSeq = frameSeq;
+      }
       // E112：一条事件可能展开成多条（消息 + 夹带的工具调用）
       const projected: TrajectoryItem[] = projectWireRecords(value);
       if (projected.length > 0) {
@@ -4803,6 +4888,36 @@ export function projectWireRecord(record: Object): TrajectoryItem | undefined {
  * 用户看到的是「没有名字的工具卡 + 不知出处的输出」。
  * 合并策略与到达顺序无关（见 `mergeTrajectoryItem`）。
  */
+/**
+ * 快照里的最大 `seq`，用它的下一帧作为 continuity 基线。
+ *
+ * 为什么不在快照后把 lastSeq 归零：快照本身就带 `asOfSeq`，归零会把"快照已覆盖到的历史"
+ * 当成"还没见过"，随后第一条实时事件看起来像断层，触发一次无意义的重新快照。
+ * 取不到任何 seq 时返回 -1，表示"从下一帧开始接受任意正数"（首帧不做断层判断）。
+ */
+function maxSeqOfRecords(records: Object[] | undefined): number {
+  if (records === undefined) {
+    return -1;
+  }
+  let max: number = -1;
+  for (let i = 0; i < records.length; i++) {
+    const record: Object = records[i];
+    const type: string = getString(record, 'type') ?? '';
+    if (type !== 'event') {
+      continue;
+    }
+    const event: Object | undefined = getRecord(record, 'event');
+    if (event === undefined) {
+      continue;
+    }
+    const seq: number = getNumber(event, 'seq') ?? -1;
+    if (seq > max) {
+      max = seq;
+    }
+  }
+  return max;
+}
+
 function appendOrMerge(items: TrajectoryItem[], incoming: TrajectoryItem): void {
   const at: number = indexOfItem(items, incoming.id);
   if (at < 0) {

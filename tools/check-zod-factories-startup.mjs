@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,20 +10,28 @@ const { values } = parseArgs({ options: { stage: { type: 'string' }, 'self-test'
 assert(values.stage, 'Use --stage with a packed core working tree');
 const stage = resolve(values.stage);
 const copies = verifyZodFactories(stage);
-const packageRoot = owner => join(stage, 'node_modules/@deepseek-ai', owner, 'node_modules/zod');
-const load = (owner, file) => import(pathToFileURL(join(packageRoot(owner), file)));
+const nestedRoot = owner => join(stage, 'node_modules/@deepseek-ai', owner, 'node_modules/zod');
+const topLevel = join(stage, 'node_modules/zod');
 const owners = ['dsh-cua', 'dsh-goal'];
-const [primary, secondary] = await Promise.all(owners.map(owner => load(owner, 'index.js')));
+/*
+ * 0.2.3-alpha.3 起上游把 zod 去重成顶层单份：两个宿主包解析到**同一个** zod 实例，
+ * 「每副本隔离」断言退化为「同一实例」断言；alpha.2 的嵌套多副本布局仍走原断言。
+ */
+const roots = owners.map(owner => existsSync(join(nestedRoot(owner), 'package.json')) ? nestedRoot(owner) : topLevel);
+const deduped = roots.every(root => root === topLevel);
+const load = (root, file) => import(pathToFileURL(join(root, file)));
+const [primary, secondary] = await Promise.all(roots.map(root => load(root, 'index.js')));
 const a = primary.z;
 const b = secondary.z;
 
-assert.notEqual(a.ZodString, b.ZodString);
-assert.notEqual(a.core.$ZodString, b.core.$ZodString);
-assert.notEqual(a.core.$ZodString.prototype, b.core.$ZodString.prototype);
-assert.notEqual(a.core.compile, b.core.compile);
-assert.notEqual(a.core.parse, b.core.parse);
-assert.notEqual(a.core.$ZodError, b.core.$ZodError);
-assert.notEqual(a.core.regexes.email, b.core.regexes.email);
+const identity = (left, right) => deduped ? assert.equal(left, right) : assert.notEqual(left, right);
+identity(a.ZodString, b.ZodString);
+identity(a.core.$ZodString, b.core.$ZodString);
+identity(a.core.$ZodString.prototype, b.core.$ZodString.prototype);
+identity(a.core.compile, b.core.compile);
+identity(a.core.parse, b.core.parse);
+identity(a.core.$ZodError, b.core.$ZodError);
+identity(a.core.regexes.email, b.core.regexes.email);
 assert.equal(a.globalRegistry, b.globalRegistry);
 assert.equal(a.config(), b.config());
 
@@ -50,8 +58,8 @@ assert.equal(restored.safeParse(valid).success, true);
 assert.equal(restored.safeParse(invalid).success, false);
 
 const [core, classic, compiler, mini] = await Promise.all([
-  load(owners[0], 'v4/core/schemas.js'), load(owners[0], 'v4/classic/schemas.js'),
-  load(owners[0], 'v4/core/compile.js'), load(owners[0], 'v4/mini/index.js'),
+  load(roots[0], 'v4/core/schemas.js'), load(roots[0], 'v4/classic/schemas.js'),
+  load(roots[0], 'v4/core/compile.js'), load(roots[0], 'v4/mini/index.js'),
 ]);
 assert.equal(a.core.$ZodString, core.$ZodString);
 assert.equal(a.ZodString, classic.ZodString);
@@ -60,27 +68,30 @@ assert.equal(mini.string().safeParse('small').success, true);
 assert.equal(mini.string().safeParse(3).success, false);
 
 if (values['self-test']) {
-  const benchmarkPath = 'node_modules/@deepseek-ai/dsh-cua/node_modules/zod/src/v3/benchmarks';
-  const zodPath = 'node_modules/@deepseek-ai/dsh-cua/node_modules/zod';
-  assert.equal(isBundledZodBenchmarks(stage, benchmarkPath), true);
-  assert.equal(isBundledZodBenchmarks(stage, zodPath + '/src/v3'), false);
-  const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'dshm-zod-benchmarks-')));
-  assert.equal(dirname(fixture), realpathSync(tmpdir()));
-  try {
-    mkdirSync(join(fixture, zodPath), { recursive: true });
-    cpSync(join(stage, zodPath, 'package.json'), join(fixture, zodPath, 'package.json'));
-    cpSync(join(stage, benchmarkPath), join(fixture, benchmarkPath), { recursive: true });
-    assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), true);
-    writeFileSync(join(fixture, benchmarkPath, 'index.ts'), 'export const changed = true;');
-    assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), false);
-    cpSync(join(stage, benchmarkPath, 'index.ts'), join(fixture, benchmarkPath, 'index.ts'));
-    writeFileSync(join(fixture, benchmarkPath, 'NOTICE'), 'Keep this notice.');
-    assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), false);
-    rmSync(join(fixture, benchmarkPath, 'NOTICE'));
-    writeFileSync(join(fixture, zodPath, 'package.json'), '{}');
-    assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), false);
-  } finally {
-    rmSync(fixture, { recursive: true, force: true });
+  // 嵌套多副本布局（alpha.2）才带 v3 benchmarks 语料；去重布局（alpha.3+）无嵌套副本可验。
+  if (!deduped) {
+    const benchmarkPath = 'node_modules/@deepseek-ai/dsh-cua/node_modules/zod/src/v3/benchmarks';
+    const zodPath = 'node_modules/@deepseek-ai/dsh-cua/node_modules/zod';
+    assert.equal(isBundledZodBenchmarks(stage, benchmarkPath), true);
+    assert.equal(isBundledZodBenchmarks(stage, zodPath + '/src/v3'), false);
+    const fixture = realpathSync(mkdtempSync(join(tmpdir(), 'dshm-zod-benchmarks-')));
+    assert.equal(dirname(fixture), realpathSync(tmpdir()));
+    try {
+      mkdirSync(join(fixture, zodPath), { recursive: true });
+      cpSync(join(stage, zodPath, 'package.json'), join(fixture, zodPath, 'package.json'));
+      cpSync(join(stage, benchmarkPath), join(fixture, benchmarkPath), { recursive: true });
+      assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), true);
+      writeFileSync(join(fixture, benchmarkPath, 'index.ts'), 'export const changed = true;');
+      assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), false);
+      cpSync(join(stage, benchmarkPath, 'index.ts'), join(fixture, benchmarkPath, 'index.ts'));
+      writeFileSync(join(fixture, benchmarkPath, 'NOTICE'), 'Keep this notice.');
+      assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), false);
+      rmSync(join(fixture, benchmarkPath, 'NOTICE'));
+      writeFileSync(join(fixture, zodPath, 'package.json'), '{}');
+      assert.equal(isBundledZodBenchmarks(fixture, benchmarkPath), false);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   }
 
 

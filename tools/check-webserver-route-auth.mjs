@@ -105,8 +105,7 @@ function selfTest(mainText, petText) {
       mainText.replaceAll("      auth: 'anonymous',\n", ''),
       petText.replaceAll("      auth: 'anonymous',\n", ''))],
     ['新增一条未声明 auth 的路由', () => judgeText(
-      mainText.replace('function pyBridgePathInsideSandbox(abs) {',
-        "function pyBridgePathInsideSandbox(abs) {\n  ctx.webServer.register({ kind: 'exact', path: '/dshm-new-thing', handler: () => {} });"),
+      mainText + "\nctx.webServer.register({ kind: 'exact', path: '/dshm-new-thing', handler: () => {} });",
       petText)],
     ['整段删除 python 注册（路由缺失）', () => judgeText(
       mainText.replace("      path: '/dshm-python/exec',\n      auth: 'anonymous',\n", ''),

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { frontendFile, workbenchEntryHtml, workbenchHtmlFile, workbenchSource } from './lib/workbench-startup.mjs';
+import { frontendAssetOf, workbenchEntryHtml, workbenchHtmlFile, workbenchSource } from './lib/workbench-startup.mjs';
 
 const stageFlag = process.argv.indexOf('--stage');
 assert(stageFlag >= 0 && process.argv[stageFlag + 1], 'Use --stage <packed core tree>');
@@ -12,30 +12,36 @@ const packed = readFileSync(join(root, file), 'utf8');
 const baseline = workbenchSource(file, packed, false);
 assert.notEqual(packed, baseline);
 assert.equal(workbenchSource(file, baseline), packed, 'Verify the workbench patch round trip');
-const shell = readFileSync(join(root, frontendFile), 'utf8');
 const html = readFileSync(join(root, workbenchHtmlFile), 'utf8');
+const frontendFile = 'dsh-web-frontend/dist/assets/' + frontendAssetOf(html);
+const shell = readFileSync(join(root, frontendFile), 'utf8');
 assert.equal(workbenchSource(frontendFile, shell), shell, 'Patched frontend must be the startup entry');
 assert.equal(workbenchEntryHtml(html, shell), html, 'Entry URL must identify the patched frontend bytes');
 
+/*
+ * 语法预热延迟断言只适用于 0.2.3-alpha.2 的前端布局（主包内仍有 eager 预热）；
+ * alpha.3 起上游已把预热移出主包，壳里没有 dshmLazyWorkbenchSyntax 可断言。
+ */
 const mode = shell.match(/const dshmLazyWorkbenchSyntax = [^;]+;/)?.[0];
-assert(mode);
-const window = {};
-window.top = window;
-const loopback = { protocol: 'http:', hostname: '127.0.0.1', pathname: '/' };
-function defersSyntax(overrides = {}) {
-  return runInNewContext(mode + 'dshmLazyWorkbenchSyntax;', {
-    __DSHM_TABLET_WORKBENCH_STARTUP__: true,
-    window,
-    location: loopback,
-    document: { querySelector: () => ({ content: '1' }) },
-    ...overrides,
-  });
+if (mode !== undefined) {
+  const window = {};
+  window.top = window;
+  const loopback = { protocol: 'http:', hostname: '127.0.0.1', pathname: '/' };
+  function defersSyntax(overrides = {}) {
+    return runInNewContext(mode + 'dshmLazyWorkbenchSyntax;', {
+      __DSHM_TABLET_WORKBENCH_STARTUP__: true,
+      window,
+      location: loopback,
+      document: { querySelector: () => ({ content: '1' }) },
+      ...overrides,
+    });
+  }
+  assert.equal(defersSyntax(), true);
+  assert.equal(defersSyntax({ __DSHM_TABLET_WORKBENCH_STARTUP__: false }), false);
+  assert.equal(defersSyntax({ location: { ...loopback, pathname: '/secondary' } }), false);
+  assert.equal(defersSyntax({ window: { top: window } }), false);
+  assert.equal(defersSyntax({ document: { querySelector: () => null } }), false);
 }
-assert.equal(defersSyntax(), true);
-assert.equal(defersSyntax({ __DSHM_TABLET_WORKBENCH_STARTUP__: false }), false);
-assert.equal(defersSyntax({ location: { ...loopback, pathname: '/secondary' } }), false);
-assert.equal(defersSyntax({ window: { top: window } }), false);
-assert.equal(defersSyntax({ document: { querySelector: () => null } }), false);
 
 function prepare(source) {
   const start = source.indexOf('function prepareSource(');
@@ -92,9 +98,12 @@ if (process.argv.includes('--self-test')) {
   const broken = packed.replace('source.charCodeAt(end - 1) === 13 ? end - 1 : end', 'end');
   assert.notEqual(broken, packed);
   assert.throws(() => verify(broken));
-  const eagerSyntax = shell.replace('if(!dshmLazyWorkbenchSyntax)setTimeout', 'setTimeout');
-  assert.notEqual(eagerSyntax, shell);
-  assert.throws(() => workbenchSource(frontendFile, eagerSyntax));
+  if (mode !== undefined) {
+    const eagerSyntax = shell.replace('if(!dshmLazyWorkbenchSyntax)setTimeout', 'setTimeout');
+    assert.notEqual(eagerSyntax, shell);
+    assert.throws(() => workbenchSource(frontendFile, eagerSyntax));
+  }
   assert.notEqual(workbenchEntryHtml(html, shell + '\n'), html);
 }
-console.log('PASS: workbench asset version, scoped syntax warmup and equivalent combo source for ' + matched + ' bundled clients');
+console.log('PASS: workbench asset version, ' + (mode === undefined ? 'lazy-upstream' : 'scoped syntax warmup')
+  + ' and equivalent combo source for ' + matched + ' bundled clients');

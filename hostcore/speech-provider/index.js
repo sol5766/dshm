@@ -168,14 +168,14 @@ export function hmsApply(ctx, config) {
          */
         location: 'host-local',
         /*
-         * 【只声明 zh-CN】Core Speech Kit 当前只支持中文（真机
+         * auto 是注册器必需的默认提示，送桥前映射到 zh-CN。Core Speech Kit 当前只支持中文（真机
          * `listLanguages()` 只返回 `["zh-CN"]`）；而上游服务端
          * `selectedProvider()`（`dsh-experimental-speech-to-text/lib/index.js:135`）
          * 会校验 `provider.info.languages.includes(language)`，profile 的
          * `language` 已钉成 zh-CN（见 hostcore/profile/ondevice/cordis.patch.yml）。
-         * 这里多写 en/ja/ko/yue/auto 只会让设置页给出**用不了**的选项。
+         * 这里多写 en/ja/ko/yue 只会让设置页给出**用不了**的选项。
          */
-        languages: ['zh-CN'],
+        languages: ['auto', 'zh-CN'],
       },
       /*
        * 【关键】**刻意不提供 preparation** ⇒ 服务报 phase=ready ⇒ 按钮可用。
@@ -209,7 +209,7 @@ export function hmsApply(ctx, config) {
         const reqPath = join(queueDir, `${id}.req`);
         const payload = JSON.stringify({
           audio: audioBuf.toString('base64'),
-          language: input.language ?? 'zh-CN',
+          language: input.language === 'auto' ? 'zh-CN' : input.language ?? 'zh-CN',
         });
         /*
          * 【先写 .tmp 再改名为 .req】ArkTS 侧一旦看到 .req 就会读取全文；

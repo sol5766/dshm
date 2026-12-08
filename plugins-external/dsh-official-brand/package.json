@@ -1,0 +1,40 @@
+{
+  "name": "dsh-official-brand",
+  "version": "1.0.0",
+  "description": "还原上游 dsh 官方品牌面：把 DSHM 品牌垫片替换掉的品牌标、字标、会话 Hero、文档标题与页面图标恢复为官方原版。仅限 DSHM 用户安装；其他 dsh 端形态效果未知，请勿安装。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json",
+    "./assets/*": "./assets/*"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "assets",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "brand",
+    "restore"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sol5766/origin_dshm.git"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": []
+    }
+  }
+}

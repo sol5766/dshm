@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.5)
+project(dshmpicker)
+add_library(dshmpicker SHARED bridge.cpp debug_discovery.cpp wlan_snapshot.cpp ../picker_status_probe.cpp)
+target_compile_features(dshmpicker PRIVATE cxx_std_17)
+target_link_libraries(dshmpicker PRIVATE libace_napi.z.so libnative_avscreen_capture.so libnet_connection.so)

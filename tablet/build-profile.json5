@@ -1,0 +1,42 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    "externalNativeOptions": {
+      "path": "./src/main/cpp/picker/CMakeLists.txt",
+      "abiFilters": ["arm64-v8a"]
+    },
+    "resOptions": {
+      "copyCodeResource": {
+        "enable": false
+      }
+    },
+    /*
+     * 只编本机调试端点发现/探测模块（libdshmpicker.so，源码与 phone 共用）。
+     * libdshhost.so / libentryprobe.so 仍由 hostruntime HSP 统一提供，tablet 不重复编译；
+     * 这里刻意不指向 entry 的 CMakeLists，避免与 HSP 出现两套原生句柄。
+     */
+  },
+  "buildOptionSet": [
+    {
+      "name": "release",
+      "arkOptions": {
+        "obfuscation": {
+          "ruleOptions": {
+            "enable": false,
+            "files": [
+              "./obfuscation-rules.txt"
+            ]
+          }
+        }
+      }
+    },
+  ],
+  "targets": [
+    {
+      "name": "default"
+    },
+    {
+      "name": "ohosTest",
+    }
+  ]
+}

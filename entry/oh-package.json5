@@ -6,6 +6,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "libdshmpicker.so": "file:./src/main/cpp/types/libdshmpicker",
     "connection": "file:../connection",
     "appstate": "file:../appstate",
     "dshcompat": "file:../dshcompat",

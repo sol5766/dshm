@@ -1,33 +1,5 @@
 /**
- * `python` 工具：Agent 侧稳定的进程内 Python 结构化入口。
- *
- * 【为什么需要（2026-10-16，r47 自检报告的缺口）】宿主侧内嵌 CPython 早已就绪
- * （`/dshm-python/status` → `ready:true / stdlib:true`，`print(6*7)` 实测回 `42`），
- * 但 `/dshm-python/*` 是 loopback 端点，而 `web_fetch` 按 SSRF 策略拒回环；
- * `run_code`（PTC）在上游 alpha.4 是停用状态。本插件把 `python` 工具直接接到
- * **主进程内**的桥（与随包 `python3` 垫片同一条通道、同一份鉴权），让模型不依赖
- * shell 也能稳定运行真实 Python；PC 原生 shell 仍是另一条独立可用路径。
- *
- * 【通道选型：为什么走 HTTP 环回，而不是 require 宿主模块】
- * 桥的实现住在宿主入口 `hostcore/app/*.js`（**不在核心树里**），而插件加载器只解析核心树
- * 内的包 ⇒ 插件够不到那些模块；桥本来就是 HTTP 端点（`python3` 垫片走同一条路），
- * 因此这里也走 `http://127.0.0.1:<port>/dshm-python/*`：
- *   · 端口 / token / baseUrl 取 `$DSHM_HOME/host-ready.json`（**当前进程**写出的权威值，
- *     与垫片"主通道"逐字同源；`env.DSHM_PYTHON_TOKEN` 只作垫片侧快路径，这里不依赖它）；
- *   · 鉴权用常数时间风格的 token 比对（宿主侧实现），插件只负责带上。
- *
- * 【契约（与宿主端点逐条对齐，见 hostcore/app/main.js 的「Python HTTP 桥端点」一节）】
- *   · `code` 模式：`GET /dshm-python/run-get?token&code&timeout` → `{ok, stdout, errStderr, rc}`
- *   · `file` 模式：`GET /dshm-python/exec?token&argv&timeout` → `argv` 以 \x1f 分隔，
- *     `sys.argv` 对齐真 python3（`['python3', <脚本路径>, ...args]`）；脚本路径必须落在
- *     应用沙箱 / `$DSHM_HOME` 树内（**宿主自己会校验**，插件不重复实现路径闸门）。
- *   · 超时 1..300 秒（默认 120）：宿主侧注入 SIGALRM，超时以 `rc="124"` 返回（不炸进程）。
- *
- * 【边界（如实写进工具描述，不承诺没有的东西）】
- *   · 工具本身不创建 shell 或子进程；需要 shell 时显式使用 PC 原生 `bash` 工具。
- *   · 内嵌解释器是**进程内**的：长任务会卡住宿主事件循环（桥用 SIGALRM 限时，默认 120 s）。
- *   · 标准库来自随包解包（`stdlib=true` 才放行）；未就绪 / 桥不可用时工具**如实报错**，
- *     绝不返回空输出冒充成功。
+ * Workspace-aware client of the authenticated loopback Python subprocess bridge.
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -59,6 +31,32 @@ const MAX_REQUEST_TARGET_BYTES = 8192;
 
 /** argv 分隔符：与宿主 `exec` 端点约定一致（\x1f = unit separator）。 */
 const ARGV_SEPARATOR = '\u001f';
+
+/**
+ * 把 Python 侧"缺包/扩展装载失败"翻译成可行动的提示（第17轮）。
+ *
+ * 【为什么在插件侧做】真机上 `docx` / `pypdf` 缺失、`pptx`/`lxml` 报
+ * `Error loading shared library ...etree.cpython-312-...so`，错误本身是对的，
+ * 但读起来像"应用坏了"。这里只**加一行提示**，不改 exitCode、不吞 stderr、
+ * 不把失败说成成功；真正的修复（原生扩展装载）不在本层。
+ */
+function annotateStderr(stderr) {
+  if (typeof stderr !== 'string' || stderr.length === 0) return stderr;
+  const hints = [];
+  const missing = stderr.match(/ModuleNotFoundError: No module named '([A-Za-z0-9_.]+)'/);
+  if (missing !== null) {
+    hints.push(`[dshm] 缺少 Python 包 ${missing[1]}：宿主内嵌解释器只带随包预设`
+      + '（openpyxl/pypdf/python-docx/pptx/Pillow）。需要其它包时，'
+      + 'PC 上可用 bash 里的 python3 执行，或先 pip 安装到沙箱 py-site。');
+  }
+  const ext = stderr.match(/Error loading shared library[^\n]*?\.so/);
+  if (ext !== null) {
+    hints.push('[dshm] Python 原生扩展（如 lxml/Pillow 的 .so）在宿主进程里装载失败：'
+      + '该能力当前不可用。纯 Python 包不受影响；本提示不改变原始错误。');
+  }
+  if (hints.length === 0) return stderr;
+  return `${stderr.replace(/\n*$/, '\n')}${hints.join('\n')}\n`;
+}
 
 /** 从 host-ready.json 取桥的 baseUrl 与 token；读不到就抛出可行动的错误。 */
 async function bridgeEndpoint() {
@@ -97,7 +95,7 @@ function clampTimeoutSec(value) {
 }
 
 /** GET 一个 JSON 端点；只在**传输层**失败 / 状态码非 2xx / 响应不是 JSON 时抛错。 */
-function getJson(urlString, timeoutMs) {
+function getJson(urlString, timeoutMs, signal) {
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
     let request = null;
@@ -124,13 +122,18 @@ function getJson(urlString, timeoutMs) {
         // 已结束：忽略
       }
     }, timeoutMs);
-    request = http.get(urlString, (response) => {
+    request = http.get(urlString, { signal }, (response) => {
       if (settled) {
         response.resume();
         return;
       }
       const chunks = [];
-      response.on('data', (chunk) => chunks.push(chunk));
+      let bytes = 0;
+      response.on('data', (chunk) => {
+        bytes += chunk.length;
+        if (bytes > 2 * 1024 * 1024) request.destroy(new Error('Python bridge response too large'));
+        else chunks.push(chunk);
+      });
       response.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         if (response.statusCode !== undefined && (response.statusCode < 200 || response.statusCode > 299)) {
@@ -177,11 +180,11 @@ function normalizeRun(raw) {
   const note = rcRaw === undefined || rcRaw === null || rcRaw === 'None' || Number.isFinite(rcNumber)
     ? ''
     : `[dshm] 桥返回了非数字 rc：${String(rcRaw)}\n`;
-  return { stdout, stderr: note + stderr, exitCode: numeric };
+  return { stdout, stderr: note + annotateStderr(stderr), exitCode: numeric };
 }
 
 /** 工具执行主体：解析参数 → 打桥 → 归一结果。 */
-async function runPython(args) {
+async function runPython(args, exec) {
   const code = typeof args.code === 'string' ? args.code : '';
   const file = typeof args.file === 'string' ? args.file
     : (typeof args.path === 'string' ? args.path : '');
@@ -198,6 +201,10 @@ async function runPython(args) {
       + '；长脚本请先 write 成 .py 文件再用 `file` 模式执行');
   }
   const timeoutSec = clampTimeoutSec(args.timeoutSec);
+  const cwd = typeof args.cwd === 'string' ? args.cwd : '';
+  const workspace = exec?.agent?.session?.header?.cwd;
+  const cwdQ = (cwd.length > 0 ? `&cwd=${encodeURIComponent(cwd)}` : '')
+    + (workspace ? `&workspace=${encodeURIComponent(workspace)}` : '');
   const { baseUrl, token } = await bridgeEndpoint();
   let path;
   let mode;
@@ -205,14 +212,19 @@ async function runPython(args) {
     mode = 'code';
     path = `/dshm-python/run-get?token=${encodeURIComponent(token)}`
       + `&timeout=${encodeURIComponent(String(timeoutSec))}`
-      + `&code=${encodeURIComponent(code)}`;
+      + `&code=${encodeURIComponent(code)}`
+      + cwdQ;
   } else {
     mode = 'file';
     const extra = Array.isArray(args.args) ? args.args.filter((one) => typeof one === 'string') : [];
     const argv = [file, ...extra];
+    if (argv.some(item => item.includes(ARGV_SEPARATOR)) || file.startsWith('-')) {
+      throw new Error('Invalid script path or argument separator');
+    }
     path = `/dshm-python/exec?token=${encodeURIComponent(token)}`
       + `&timeout=${encodeURIComponent(String(timeoutSec))}`
-      + `&argv=${encodeURIComponent(argv.join(ARGV_SEPARATOR))}`;
+      + `&argv=${encodeURIComponent(argv.join(ARGV_SEPARATOR))}`
+      + cwdQ;
   }
   const url = new URL(`${baseUrl}${path}`);
   if (Buffer.byteLength(url.pathname + url.search, 'utf8') > MAX_REQUEST_TARGET_BYTES) {
@@ -220,7 +232,7 @@ async function runPython(args) {
       + '；请先将脚本写成 .py 文件再用 `file` 模式执行；file/path 模式请缩短路径和参数，将大段参数写入文件读取');
   }
   /* 客户端超时必须**大于**桥侧的执行超时，否则会先把自己的连接掐掉、把结果丢掉。 */
-  const raw = await getJson(url.href, (timeoutSec + 15) * 1000);
+  const raw = await getJson(url.href, (timeoutSec + 15) * 1000, exec?.signal);
   if (raw.ok !== true) {
     const reason = typeof raw.error === 'string' ? raw.error : JSON.stringify(raw);
     throw new Error(`python 桥拒绝执行：${reason}`);
@@ -232,8 +244,8 @@ async function runPython(args) {
 /** 渲染：与 bash 类工具同风格的结构化文本（stdout / stderr / exit code 分开）。 */
 function renderRun(args, value) {
   const head = value.mode === 'file'
-    ? `Ran ${args.file} with the embedded CPython (timeout ${value.timeoutSec}s, in-process)`
-    : `Ran the snippet with the embedded CPython (timeout ${value.timeoutSec}s, in-process)`;
+    ? `Ran ${args.file ?? args.path} in a Python subprocess (timeout ${value.timeoutSec}s)`
+    : `Ran the snippet in a Python subprocess (timeout ${value.timeoutSec}s)`;
   return [{
     type: 'text',
     text: `${head}\n<exit-code>${String(value.exitCode)}</exit-code>\n`
@@ -248,24 +260,12 @@ function renderRun(args, value) {
 function apply(ctx) {
   ctx.tools.register(defineTool({
     name: 'python',
-    description: 'Run Python 3.12 in this app\'s embedded interpreter, inside the host process — '
-      + 'without a shell or subprocess. Use it for parsing, calculation, and transforming files '
+    description: 'Run Python in a separate process where supported. Use it for parsing, calculation, and transforming files '
       + 'in the workspace when a shell is unavailable or too heavy. Give either `code` (a short inline '
       + `snippet, <= ${MAX_INLINE_CODE_CHARS} characters) or \`file\` (a .py path inside this app's sandbox / home tree) `
       + `plus optional \`args\`. The encoded GET request target (including token, path, timeout and code/argv) is limited to ${MAX_REQUEST_TARGET_BYTES} bytes. `
       + 'Write longer scripts to a .py file and use `file`; keep paths/args short and read bulk input from files. '
-      + 'The interpreter starts already initialized; output (stdout/stderr) and the exit code are captured and returned. '
-      + 'There is no subprocess inside Python (fork/exec is denied by '
-      + 'the tool boundary), network access follows the device policy, and a long-running program blocks the '
-      + 'host event loop until the timeout fires (default 120s, max 300s, rc 124 on timeout). '
-      // 【2026-10-18 内测闪退】ctypes 手工调用 native 库（例如 libzstd 流式解压）一旦崩在 native 层，
-      // 会把整个 Host 进程带走（Python 层来不及抛异常，日志也可能只剩心跳断档）。工具描述里必须
-      // 把这条边界说清：能用内置工具读的东西不要用 ctypes 硬解。
-      + 'IMPORTANT: this interpreter shares the host process — a crash inside a native library you load '
-      + 'through `ctypes` kills the whole host (no Python traceback). Do NOT use `ctypes` to hand-decompress '
-      + 'DSHM session files (`.jsonl.zstd`) or to load arbitrary `.so` libraries; use the built-in session '
-      + 'tools (`session_search` / `session_event_read`) or a supported parser instead. If `ctypes` is '
-      + 'unavoidable, always declare `argtypes`/`restype` for every function you call.',
+      + 'Combined stdout/stderr limit 256 KiB. Timeout returns exit code 124.',
     parameters: {
       code: {
         type: 'string',
@@ -289,6 +289,11 @@ function apply(ctx) {
         type: 'number',
         description: `Execution timeout in seconds (default ${DEFAULT_TIMEOUT_SEC}, clamped to ${MIN_TIMEOUT_SEC}..${MAX_TIMEOUT_SEC}).`,
       },
+      cwd: {
+        type: 'string',
+        description: 'Optional absolute directory to run the interpreter in. When omitted, the session '
+          + 'workspace (the user-visible working folder) is used, not the app sandbox root.',
+      },
     },
     output: {
       schema: {
@@ -304,8 +309,8 @@ function apply(ctx) {
       },
       render: renderRun,
     },
-    async execute(args) {
-      return runPython(args);
+    async execute(args, exec) {
+      return runPython(args, exec);
     },
   }));
 }

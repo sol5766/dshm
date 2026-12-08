@@ -286,6 +286,87 @@ static void AppendLifecycle(const std::string& homeDir, const std::string& line)
   ::close(fd);
 }
 
+static off_t NodeOutputEnd(const std::string& outputPath) {
+  if (outputPath.empty()) return 0;
+  struct stat st {};
+  if (::stat(outputPath.c_str(), &st) != 0) return 0;
+  return st.st_size;
+}
+
+/*
+ * 【宿主退出取证（2026-11-30）】node::Start 返回即宿主已退出（健康运行时它不返回）。
+ * 此时 stdout 已全部落进 node-output.log，但该文件在应用沙箱里，排障时宿主侧读不到，
+ * 只能靠重装加导出。这里在退出现场把**本次会话的输出窗口**直接带出来，双通道：
+ *   窗口 = [sessionStart, sessionEnd)：起点是 node::Start 之前的文件末尾，终点是
+ *   node::Start 返回后的文件大小——**错误页 WebView 的 ArkWeb 噪音在终点之后**，
+ *   不进窗口；宿主自身输出的末尾正是致命报错所在。
+ *   ① $DSHM_PUBLIC_DOWNLOAD/node-exit-tail.txt（原子改名，0644）—— 整窗 ≤1MB，
+ *      宿主/用户可直接读；
+ *   ② hilog（tag DSHM-SHIM，前缀 NODE-EXIT-TAIL，分块 ≤896B，最多 64 块 ≈57KB）
+ *      —— 只出窗口**尾部**，不依赖任何导出路径，aa 冷启动 + hilog -x 即可取证。
+ * 只读、防御式：任何一步失败都静默跳过，绝不影响退出路径。
+ */
+static void DumpNodeExitTail(const std::string& outputPath, off_t start, off_t end) {
+  if (outputPath.empty() || end <= start) return;
+  struct stat st;
+  if (::stat(outputPath.c_str(), &st) != 0 || st.st_size <= start) return;
+  if (end > st.st_size) end = st.st_size;
+  const size_t kMaxWindow = 1024 * 1024;
+  off_t winStart = start;
+  if (end - start > static_cast<off_t>(kMaxWindow)) {
+    winStart = end - static_cast<off_t>(kMaxWindow);
+  }
+  int fd = ::open(outputPath.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return;
+  std::string buf(static_cast<size_t>(end - winStart), '\0');
+  const ssize_t got = ::pread(fd, &buf[0], buf.size(), winStart);
+  ::close(fd);
+  if (got <= 0) return;
+  buf.resize(static_cast<size_t>(got));
+  if (winStart > start) {
+    const size_t nl = buf.find('\n');
+    if (nl != std::string::npos) {
+      buf = buf.substr(nl + 1);
+    }
+  }
+  const char* pub = ::getenv("DSHM_PUBLIC_DOWNLOAD");
+  if (pub != nullptr && pub[0] != '\0') {
+    const std::string dst = std::string(pub) + "/node-exit-tail.txt";
+    const std::string tmp = dst + ".part";
+    const int ofd = ::open(tmp.c_str(), O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
+    if (ofd >= 0) {
+      const ssize_t ignored2 = ::write(ofd, buf.data(), buf.size());
+      (void)ignored2;
+      ::close(ofd);
+      ::rename(tmp.c_str(), dst.c_str());
+    }
+  }
+  const size_t kHilogMax = 64 * 896;
+  size_t pos = 0;
+  if (buf.size() > kHilogMax) {
+    pos = buf.size() - kHilogMax;
+    const size_t nl = buf.find('\n', pos);
+    if (nl != std::string::npos && nl + 1 < buf.size()) {
+      pos = nl + 1;
+    }
+  }
+  int chunk = 0;
+  while (pos < buf.size() && chunk < 64) {
+    size_t end2 = pos + 896;
+    if (end2 > buf.size()) end2 = buf.size();
+    const size_t nl = buf.find('\n', pos);
+    if (nl != std::string::npos && nl + 1 <= end2) end2 = nl + 1;
+    std::string piece = buf.substr(pos, end2 - pos);
+    while (!piece.empty() && (piece.back() == '\n' || piece.back() == '\r')) piece.pop_back();
+    if (!piece.empty()) {
+      OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0000, "DSHM-SHIM",
+                   "NODE-EXIT-TAIL[%{public}d] %{public}s", chunk, piece.c_str());
+    }
+    pos = end2;
+    chunk++;
+  }
+}
+
 napi_value StartHost(napi_env env, napi_callback_info info) {
   size_t argc = 2;
   napi_value args[2] = {nullptr, nullptr};
@@ -395,6 +476,12 @@ napi_value StartHost(napi_env env, napi_callback_info info) {
       g_started.store(false);
       return;
     }
+    // 会话窗口起点：node::Start 之前的输出末尾（CaptureNodeOutput 已轮转，通常为 0）
+    off_t sessionStart = 0;
+    if (!outputPath.empty()) {
+      struct stat st {};
+      if (::stat(outputPath.c_str(), &st) == 0 && st.st_size > 0) sessionStart = st.st_size;
+    }
     int rc = g_nodeStart(static_cast<int>(g_argv.size()), g_argv.data());
     {
       char line[192];
@@ -420,6 +507,12 @@ napi_value StartHost(napi_env env, napi_callback_info info) {
     // 原始内容只留文件，避免 ArkWeb 输出经 hilog 二次放大；退出状态仍立即可见。
     ::fflush(stdout);
     ::fflush(stderr);
+    /*
+     * 【宿主退出取证（2026-11-30）】任何 node::Start 返回都是异常退出（健康时它不返回）。
+     * 在打总结日志前先把 node-output 尾部双通道带出（hilog + 公共下载目录），
+     * 排障不再依赖"沙箱里的 node-output.log 读不到"这一死结。
+     */
+    DumpNodeExitTail(outputPath, sessionStart, NodeOutputEnd(outputPath));
     OH_LOG_Print(LOG_APP, LOG_ERROR, 0x0000, "DSHM-SHIM",
                  "node::Start returned rc=%{public}d, output=%{public}s", rc,
                  outputPath.empty() ? "(not captured)" : outputPath.c_str());
