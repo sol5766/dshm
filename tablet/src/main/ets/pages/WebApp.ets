@@ -5203,6 +5203,9 @@ struct WebApp {
     silentSignIn(ctx).then((result): void => {
       if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.CANCELED) {
+        /* 取消也要给用户一句回执：否则分区停在"正在登录…"直到下一次动作 */
+        SyncEngine.noteLoginResult(result.reason);
+        this.cloudToast(result.reason);
         return;
       }
       if (result.kind === SilentSignInKind.OK) {
@@ -5222,10 +5225,18 @@ struct WebApp {
           /* 资料读取失败不弹提示、不阻断同步：保持「已登录」即可 */
         });
       } else {
+        /*
+         * 失败（含新增的 TIMEOUT）：把原因写进状态，分区下一拍就显示，
+         * 不再出现"系统已返回、应用侧无限转圈"的悬空态。
+         */
+        SyncEngine.noteLoginResult(result.reason);
         this.cloudToast(result.reason);
       }
     }).catch((): void => {
-      if (request === SyncEngine.currentGeneration()) { this.cloudToast('登录失败'); }
+      if (request === SyncEngine.currentGeneration()) {
+        SyncEngine.noteLoginResult('登录失败');
+        this.cloudToast('登录失败');
+      }
     }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
