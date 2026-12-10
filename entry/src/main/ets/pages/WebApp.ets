@@ -55,6 +55,7 @@ import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LO
   StartupFrameCallback,
   buildDesktopWorkbenchPaintScript, desktopWorkbenchPaintPage } from '../common/DesktopStartup';
 import { DesktopStartupProgress } from '../common/DesktopStartupProgress';
+import { ComputeView } from '../common/ComputeView';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
@@ -9352,6 +9353,7 @@ struct WebApp {
        *     `immersiveMaterialOf`、`WithTheme` 定深浅、锚点 Stack 内 1×1 透明块（`position(0,0)`）；
        *   · Kit 包装函数在实参求值前先判 API≥26（`ImmersiveStyle` 在未实现设备上是 undefined）。
         */
+        ComputeView()
       }
       .layoutWeight(1)
       .width('100%')

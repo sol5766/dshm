@@ -932,3 +932,18 @@
         autoDeferUserBundles: false
         deferredBundles: []
         delayMs: 3000
+
+# ⑰ ArkWeb 计算视图（2026-12-02）
+#
+#    superfast_js：把模型生成的 JavaScript 送进 127.0.0.2 上的独立计算页执行。
+#    计算页由宿主插件自己起 loopback HTTP 服务，页面里是 ArkWeb 的 JIT；DSH 的
+#    Node 仍是 --jitless。渲染进程隔离由 EntryAbility.applyWebMemoryProfile()
+#    的 RenderProcessMode.MULTIPLE 保证（计算页崩溃不带走 DSH UI）。
+#    ArkTS 容器见 entry/src/main/ets/common/ComputeView.ets；实现与边界见
+#    hostcore/plugins/dshm-webcompute/lib/index.js 头注。
+#
+#    【恢复条件】不需要计算视图时删掉本行 + pack-core 清单里那一项 +
+#    WebApp 里的 ComputeView() 与 EntryAbility 的 MULTIPLE。
+- insert:
+    - id: webcompute
+      name: '@deepseek-ai/dshm-webcompute'
