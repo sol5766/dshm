@@ -1,6 +1,9 @@
 {
   "string": [
-    { "name": "perm_float_ball_reason", "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球" },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球"
+    },
     {
       "name": "module_desc",
       "value": "DSHM"
@@ -244,6 +247,10 @@
     {
       "name": "perm_running_lock_reason",
       "value": "解包核心、启动宿主、安装插件等长任务执行期间保持 CPU 不休眠，避免中途被系统降频或挂起"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "开启会话防截屏，防止会话内容被截屏或录屏"
     }
   ]
 }

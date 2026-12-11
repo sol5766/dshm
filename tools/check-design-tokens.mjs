@@ -40,7 +40,12 @@ const PATTERNS = [
   // 【覆盖面的教训】首版只匹配 `'#hex'` 与 `Color.X`，于是 **`'rgba(0,0,0,0.35)'` 这类函数式颜色被漏掉**——
   // 实测手写浮层里就有一个硬编码遮罩。门禁"通过"不等于"覆盖到了"，所以这里把 rgb/rgba/hsl 一并纳入，
   // 并加了对应的自检样例。颜色**资源**（`$r('sys.color.*')`）不是字面量，仍然不命中。
-  { id: 'colorLiteral', re: /\.(?:backgroundColor|fontColor|borderColor)\(\s*(?:'#[0-9a-fA-F]{3,8}'|'rgba?\([^']*\)'|'hsla?\([^']*\)'|Color\.(?!Transparent)[A-Z]\w*)/ }
+  // 【2026-12-09 二次补洞】`[^)]*` 让字面量可以出现在调用的**任意位置**——三元
+  // `.backgroundColor(this.dark ? '#FFFFFF' : '#1c2430')` 首版漏检（字面量不在 `(` 紧后），
+  // 启动进度条因此带着 5 处硬编码 hex 长期"门禁绿"。属性表补入 `color`（Progress 组件）。
+  // `Color.X` 前加负向后顾 `(?<![\w.])`：`HarmonyColor.TEXT_PRIMARY` 的**子串** `Color.XXX`
+  // 不是枚举引用，不得命中（自检暴露过）。
+  { id: 'colorLiteral', re: /\.(?:backgroundColor|fontColor|borderColor|color)\([^)]*(?:'#[0-9a-fA-F]{3,8}'|'rgba?\([^']*\)'|'hsla?\([^']*\)'|(?<![\w.])Color\.(?!Transparent)[A-Z]\w*)/ }
 ];
 
 const EXEMPT = /\/\/\s*token-exempt:\s*\S+/;
@@ -108,6 +113,9 @@ function selfTest() {
     { why: 'Color.Red 必须命中', text: '.fontColor(Color.Red)', want: 1 },
     { why: 'rgba() 字面量必须命中（首版漏检过）', text: ".backgroundColor('rgba(0,0,0,0.35)')", want: 1 },
     { why: 'rgb()/hsl() 同理', text: ".backgroundColor('hsl(0,0%,0%)')", want: 1 },
+    { why: '三元里的颜色字面量必须命中（2026-12-09 二次补洞：启动条漏检过）', text: ".backgroundColor(this.dark ? '#FFFFFF' : '#1c2430')", want: 1 },
+    { why: 'Progress 的 .color() 字面量必须命中', text: ".color(this.dark ? '#2A2A2E' : '#e4e7ec')", want: 1 },
+    { why: '颜色调用里的 token 引用不得命中', text: '.color(HarmonyColor.TEXT_PRIMARY)', want: 0 },
     { why: '语义资源不得命中', text: ".fontColor($r('sys.color.alert'))", want: 0 },
     { why: '整行注释不得命中', text: '// Text(x).fontSize(15)', want: 0 },
     { why: '块注释行不得命中', text: ' * Text(x).fontSize(15)', want: 0 },

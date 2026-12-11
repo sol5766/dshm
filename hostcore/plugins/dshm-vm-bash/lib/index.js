@@ -297,6 +297,14 @@ export function apply(ctx) {
   if (!nativeExecutionOnly() && ['phone', 'tablet'].includes(process.env.DSHM_DEVICE_FORM)) {
     const acquire = async (root, signal) => {
       const plan = umlExecModule.umlStartupDecision();
+      /*
+       * 【2026-12-09 修复（复测 P0-1）】会话沿用了旧工作区目录时，cwd 落在当前授权根之外；
+       * 直接拒绝会让 python 工具整体不可用。按 bash 同一口径收缩到授权根（只收不扩）。
+       */
+      if (plan.enabled && plan.source === 'workspace-grant' && !umlExecModule.withinRoot(root, plan.root)) {
+        log(`python cwd=${root || '(空)'} 不在授权根 ${plan.root} 内（会话沿用了旧目录），改在授权根执行`);
+        root = plan.root;
+      }
       if (!plan.enabled || plan.source !== 'workspace-grant' || !umlExecModule.withinRoot(root, plan.root)) {
         throw new Error('Python requires a granted UML workspace');
       }
@@ -364,9 +372,14 @@ export function apply(ctx) {
     let execSpec = spec;
     const execStartup = umlExecModule.umlStartupDecision();
     if (execStartup.enabled && !execStartup.diagnostic && execStartup.root
-        && !umlExecModule.withinRoot(spec.cwd, execStartup.root)
-        && umlExecModule.withinRoot(execStartup.root, spec.cwd)) {
-      log(`bash cwd=${spec.cwd || '(空)'} 是授权根 ${execStartup.root} 的祖先，收缩到授权根`);
+        && !umlExecModule.withinRoot(spec.cwd, execStartup.root)) {
+      /*
+       * 2026-12-09：此前只处理「cwd 是授权根祖先」；会话沿用旧目录时双向都不包含，
+       * 直接报「cwd 不在授权工作区」导致 bash 整体不可用 —— 一并收缩到授权根。
+       */
+      log(umlExecModule.withinRoot(execStartup.root, spec.cwd)
+        ? `bash cwd=${spec.cwd || '(空)'} 是授权根 ${execStartup.root} 的祖先，收缩到授权根`
+        : `bash cwd=${spec.cwd || '(空)'} 不在授权根 ${execStartup.root} 内（会话沿用了旧目录），改在授权根执行`);
       execSpec = { ...spec, cwd: execStartup.root };
     }
     const umlChoice = umlExecModule.umlExecutionDecision(execSpec);
@@ -458,9 +471,11 @@ export function apply(ctx) {
         let terminalSpec = spec;
         const startupGate = umlExecModule.umlStartupDecision();
         if (startupGate.enabled && !startupGate.diagnostic && startupGate.root
-            && !umlExecModule.withinRoot(spec?.cwd, startupGate.root)
-            && umlExecModule.withinRoot(startupGate.root, spec?.cwd)) {
-          log(`终端 cwd=${spec?.cwd || '(空)'} 是授权根 ${startupGate.root} 的祖先，收缩到授权根`);
+            && !umlExecModule.withinRoot(spec?.cwd, startupGate.root)) {
+          /* 2026-12-09：同 bash —— 会话沿用旧目录时也收缩到授权根。 */
+          log(umlExecModule.withinRoot(startupGate.root, spec?.cwd)
+            ? `终端 cwd=${spec?.cwd || '(空)'} 是授权根 ${startupGate.root} 的祖先，收缩到授权根`
+            : `终端 cwd=${spec?.cwd || '(空)'} 不在授权根 ${startupGate.root} 内（会话沿用了旧目录），改在授权根执行`);
           terminalSpec = { ...spec, cwd: startupGate.root };
         }
         /*

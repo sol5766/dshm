@@ -253,10 +253,16 @@
 #         实测链路一致；approval escalation 流照常生效（见 sandbox-policy 行）。
 #    实测：include:permission → active，permissionPresets/catalog → 200
 #    （workspace-write / danger-full-access 两预设），通用设置权限行不再 404。
+# 【2026-12-09 用户裁决】会话默认权限改为「工作区内修改」（workspace-write），
+#   完全权限交给用户自己在 设置 → 通用设置 → 会话偏好 → 会话默认权限 里选
+#   （官方 PermissionRow 已提供切换 + 启用完全权限的风险确认弹窗）。
+#   注意：端侧 sandbox-policy 仍是 danger-full-access（上面那段的原因未变），
+#   这里的 defaultPreset 只决定新会话的「默认档」；若 workspace-write 在真机上
+#   导致 bash 不可用，按用户裁决仍以"用户自选"为准，并在 beta 实测记录现象。
 - id: permission
   disabled: false
   config:
-    defaultPreset: danger-full-access
+    defaultPreset: workspace-write
 # 【P1-2（2026-09-26）】原 file-upload / session-controller / ui-deliverables 三条
 # `disabled: false` 已删：同 attachment-local 一样是 bring-up 期的临时覆盖，
 # 官方 bundle 默认即启用（dsh-web-app 注册这三行且不带 disabled）。留着只是冗余；
@@ -932,3 +938,22 @@
         autoDeferUserBundles: false
         deferredBundles: []
         delayMs: 3000
+
+
+# ⑭ 开源远程协议栈：ds-harness-remote（MIT；2026-12-09 第二次裁决：开源/原生双档并存）
+#   role=host：本机作为可被远程的 Host（配对二维码由官方界面生成，免登录）。
+#   控制端为自研客户端（进行中）；本行只负责宿主能力与官方 Web 端加载。
+- insert:
+    - id: ds-harness-remote
+      name: 'ds-harness-remote'
+      inject:
+        - webServer
+      config:
+        enabled: true
+        role: both
+        # B 路验证：宿主控制连接由自研宿主接管（插件 host 若同时连会互踢 CONNECTION_REPLACED）
+        hostControl:
+          enabled: false
+        serverUrl: https://dsh.r2049.cn
+        codex:
+          enabled: false

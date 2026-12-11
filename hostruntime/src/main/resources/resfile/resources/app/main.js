@@ -50,6 +50,12 @@ const deviceControl = require('./dshm-device-control.cjs');
 const floatingBall = require('./dshm-floating.cjs');
 // 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
 const remotePc = require('./dshm-remote.cjs');
+// 开源方案（ds-harness-remote）· 自研配对链路（免登录扫码配对；见模块头注）。
+const ossPair = require('./dshm-oss-pair.cjs');
+// 开源方案 S3：远程会话连接（上游 @dsh-remote 客户端栈装配）。
+const ossConnect = require('./dshm-oss-connect.cjs');
+// 开源方案 S3：受控端 host 侧（配对完成后自动连 relay 上线，无需用户操作）。
+const ossHost = require('./dshm-oss-host.cjs');
 // The interpreter runs in its own process group.
 const pythonBridgeAsync = require('./python-bridge-async.cjs');
 // 需要独立 Node CLI 的插件（如 dsh-bili-whale）由启动期准备受控副本。
@@ -1691,6 +1697,157 @@ const PORT = process.env.DSHM_PORT || '3120';
 const PROFILE = process.env.DSHM_PROFILE || 'ondevice';
 
 /*
+ * 【会话日志落点自愈（2026-12-08，应用接续事故现场）】
+ * 会话日志的存储目录必须等于 `projectKey(header.cwd)`。不一致时核心持久化会抛
+ * `corrupt session log`，sessionPersistence.list() 整表失败 ⇒ 会话列表为空、
+ * workspaceController 不可用。真机事故：接续导入把会话放到了手机自己的工作区目录名
+ * （--…Documents-Test--）下，而 header.cwd 仍是 PC 路径（--…test--）。
+ * 宿主启动前扫一遍：解出首帧 header.cwd，重算 projectKey，对不上的整个会话目录
+ * 移进 <home>/dshm-continue-quarantine/sessions/（只 rename，不删数据）。
+ */
+function healMismatchedSessionLogs() {
+  try {
+    if (!HOME_DIR) return;
+    const root = path.join(HOME_DIR, 'sessions');
+    if (!fs.existsSync(root)) return;
+    const zstd = require('node:zlib');
+    const quarantineRoot = path.join(HOME_DIR, 'dshm-continue-quarantine', 'sessions');
+    const keyOf = (cwd) => {
+      let readable = '';
+      let separatorRun = false;
+      for (let i = 0; i < cwd.length; i += 1) {
+        const code = cwd.charCodeAt(i);
+        const ch = String.fromCharCode(code);
+        if (ch === '/' || ch === '\\' || ch === ':') {
+          if (!separatorRun) readable += '-';
+          separatorRun = true;
+        } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+          readable += ch;
+          separatorRun = false;
+        } else {
+          readable += '~' + code.toString(16).toUpperCase().padStart(4, '0');
+          separatorRun = false;
+        }
+      }
+      return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`;
+    };
+    const isSessionFile = (name) => /^session(\.[A-Za-z0-9]+)?\.jsonl(\.zstd)?$/.test(name);
+    const readHeaderCwd = (file) => {
+      const buf = fs.readFileSync(file);
+      let text;
+      if (buf.length >= 4 && buf.readUInt32LE(0) === 0xfd2fb528) {
+        text = zstd.zstdDecompressSync(buf).toString('utf8'); /* 只解首帧：header 单独一帧 */
+      } else {
+        text = buf.toString('utf8');
+      }
+      const line = text.split('\n')[0].trim();
+      if (line.length === 0) return '';
+      const header = JSON.parse(line);
+      return typeof header.cwd === 'string' ? header.cwd : '';
+    };
+    let moved = 0;
+    for (const project of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!project.isDirectory()) continue;
+      const projectDir = path.join(root, project.name);
+      let sessions;
+      try { sessions = fs.readdirSync(projectDir, { withFileTypes: true }); } catch (e) { continue; }
+      for (const session of sessions) {
+        if (!session.isDirectory()) continue;
+        const sessionDir = path.join(projectDir, session.name);
+        let files;
+        try { files = fs.readdirSync(sessionDir); } catch (e) { continue; }
+        const candidates = files.filter(isSessionFile);
+        if (candidates.length === 0) continue;
+        candidates.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+        let cwd = '';
+        try { cwd = readHeaderCwd(path.join(sessionDir, candidates[0])); } catch (e) { continue; }
+        if (cwd.length === 0) continue;
+        const expected = keyOf(cwd);
+        if (expected === project.name) continue;
+        try {
+          fs.mkdirSync(quarantineRoot, { recursive: true });
+          const dest = path.join(quarantineRoot, `${project.name}-${session.name}-${Date.now()}`);
+          fs.renameSync(sessionDir, dest);
+          moved += 1;
+          diag(`[heal] 会话落点不一致，已隔离：${project.name}/${session.name}（header.cwd=${cwd}）`);
+        } catch (e) {
+          diag(`[heal] 隔离失败：${sessionDir} ${String(e).slice(0, 120)}`);
+        }
+      }
+    }
+    if (moved > 0) diag(`[heal] 共隔离 ${moved} 个落点错误的会话目录（数据保留在 dshm-continue-quarantine/sessions）`);
+  } catch (e) {
+    diag(`[heal] 扫描失败（忽略）：${String(e).slice(0, 160)}`);
+  }
+}
+
+healMismatchedSessionLogs();
+
+/*
+ * 【open-in-app reveal 升级（2026-12-08）】pack-core 里的补丁只在 desktop=false 时走桥；
+ * PC/2in1 的 desktop=true ⇒ 仍走上游 open(...,"reveal")，在 HarmonyOS 上是静默失败，
+ * 用户看到「右键 → 在文件管理器显示」没反应。这里在核心装载前把补丁升级为**桥优先**：
+ * 有 __DSHM_BRIDGES__.openFileLocation 就交给原生（手机=Files、PC=文件管理），否则回退上游。
+ * 幂等：已升级的直接跳过；锚点缺失时保持原样并留日志（fail-open，不阻断宿主）。
+ */
+function patchOpenInAppRevealRuntime() {
+  try {
+    if (!CORE_DIR) return;
+    const file = path.join(CORE_DIR, 'node_modules', '@deepseek-ai', 'dsh-client-ui-open-in-app', 'lib', 'client.js');
+    if (!fs.existsSync(file)) return;
+    let source = fs.readFileSync(file, 'utf8');
+    if (!source.includes('__dshmRevealBridge')) {
+      diag('[patch] reveal：未找到已知补丁锚点，跳过');
+      return;
+    }
+    if (source.includes('__dshmRevealBridge()?report(__dshmRevealBridgeRun(absolutePath))')) {
+      return;
+    }
+    const pairs = [
+      [
+        'run:()=>paths.desktop.getSnapshot()===true?open(absolutePath,`reveal`):report(__dshmRevealBridgeRun(absolutePath))',
+        'run:()=>__dshmRevealBridge()?report(__dshmRevealBridgeRun(absolutePath)):open(absolutePath,`reveal`)'
+      ],
+      [
+        'run:()=>desktop?open(absolutePath,`reveal`):report(__dshmRevealBridgeRun(absolutePath))',
+        'run:()=>__dshmRevealBridge()?report(__dshmRevealBridgeRun(absolutePath)):open(absolutePath,`reveal`)'
+      ],
+      [
+        'run:()=>paths.desktop.getSnapshot()===true?open(local,`reveal`):report(__dshmRevealBridgeRun(local))',
+        'run:()=>__dshmRevealBridge()?report(__dshmRevealBridgeRun(local)):open(local,`reveal`)'
+      ],
+    ];
+    let changed = 0;
+    for (const pair of pairs) {
+      const count = source.split(pair[0]).length - 1;
+      if (count === 1) {
+        source = source.replace(pair[0], () => pair[1]);
+        changed += 1;
+      } else if (count > 1) {
+        diag('[patch] reveal：锚点重复 ' + count + '，保持原样');
+        return;
+      }
+    }
+    if (changed === 0) {
+      diag('[patch] reveal：锚点未命中，保持原样');
+      return;
+    }
+    const tmp = file + '.dshm-runtime.tmp';
+    fs.writeFileSync(tmp, source);
+    fs.renameSync(tmp, file);
+    diag('[patch] reveal 已升级为桥优先：' + changed + ' 处（PC 右键显示修复）');
+  } catch (e) {
+    diag('[patch] reveal 运行时补丁失败（忽略）：' + String(e).slice(0, 160));
+  }
+}
+
+patchOpenInAppRevealRuntime();
+/* 核心树运行时补丁（2026-12-09 复测 P0）：apply_patch 覆盖回退 + bash/python 授权根收缩。 */
+require('./dshm-runtime-fixes.cjs').patchCoreRuntimeFixes({ coreDir: CORE_DIR, diag });
+
+
+
+/*
  * 【2026-12-02 定案：GIT_CONFIG_* 这套机制在本项目**根本不可用**，全部撤掉】
  *
  * 两天内三轮真机复测都是同一个现象：`GIT_CONFIG_COUNT=2`、`VALUE_0/VALUE_1` 都在，
@@ -2647,6 +2804,61 @@ process.env.DSH_HOME = HOME_DIR;
 // A successful pnpm --version probe does not guarantee that the market can
 // spawn dsh for installation. Use the host install queue on all device forms.
 process.env.DSHM_MARKET_BRIDGE ??= 'force';
+/*
+ * A 路（2026-12-10 裁决）：把自研配对产物同步到上游 ds-harness-remote 插件存储。
+ * 必须**先于** profile/插件加载——插件 Runtime.start() 只读一次身份与凭据并缓存在内存，
+ * 晚于它同步会让插件带着旧身份运行（"永远不上线"）。
+ */
+/* B 路（2026-12-10 用户裁决）：配对交还官方 UI；开机把插件 host 身份/凭据采纳为自研宿主凭据（反向桥接）。 */
+try { require('./dshm-oss-plugin-bridge.cjs').adoptHostFromPlugin({ home: HOME_DIR }).catch(() => undefined); } catch (e) { /* 桥接失败不影响启动 */ }
+/*
+ * A 路（2026-12-10 真机读数）：手机沙箱文件系统不支持硬链接——上游插件的凭据刷新锁
+ * （publishExclusive → fs.promises.link）报 EPERM/ENOTSUP，抛
+ * SERVER_CREDENTIALS_LOCK_UNSUPPORTED，官方 Remote 客户端在手机端直接不可用。
+ * 只读安全回落：仅在「硬链接不受支持/无权限」时改用 copyFile(COPYFILE_EXCL)
+ * （同样是原子独占创建，语义等价）；其余错误原样抛。必须早于插件 import：
+ * 插件以 ESM 具名导入 { link }，故补丁后 syncBuiltinESMExports() 刷新绑定。
+ */
+try {
+  const fsMod = require('node:fs');
+  const fspMod = require('node:fs/promises');
+  /* 与插件 HARD_LINK_UNSUPPORTED_CODES{EXDEV,EOPNOTSUPP,ENOTSUP,ENOSYS} 和
+   * HARD_LINK_PERMISSION_CODES{EPERM,EACCES} 完全对齐（漏掉任一 → 插件仍判不支持）。 */
+  const linkUnsupported = (code) => code === 'EXDEV' || code === 'EOPNOTSUPP' || code === 'ENOTSUP'
+    || code === 'ENOSYS' || code === 'EPERM' || code === 'EACCES';
+  const origPromiseLink = fspMod.link.bind(fspMod);
+  fspMod.link = async (existingPath, newPath) => {
+    try { return await origPromiseLink(existingPath, newPath); }
+    catch (error) {
+      if (error && linkUnsupported(String(error.code || ''))) {
+        await fspMod.copyFile(existingPath, newPath, fsMod.constants.COPYFILE_EXCL);
+        return undefined;
+      }
+      throw error;
+    }
+  };
+  const origLink = fsMod.link;
+  fsMod.link = (existingPath, newPath, callback) => {
+    origLink(existingPath, newPath, (error) => {
+      if (error === null || error === undefined) { callback(null); return; }
+      if (linkUnsupported(String(error.code || ''))) {
+        fsMod.copyFile(existingPath, newPath, fsMod.constants.COPYFILE_EXCL, (copyError) => callback(copyError ?? null));
+        return;
+      }
+      callback(error);
+    });
+  };
+  const origLinkSync = fsMod.linkSync;
+  fsMod.linkSync = (existingPath, newPath) => {
+    try { return origLinkSync(existingPath, newPath); }
+    catch (error) {
+      if (error && linkUnsupported(String(error.code || ''))) return fsMod.copyFileSync(existingPath, newPath, fsMod.constants.COPYFILE_EXCL);
+      throw error;
+    }
+  };
+  require('node:module').syncBuiltinESMExports();
+} catch (e) { diag('fs.link 回落补丁安装失败（不影响启动）：' + String(e && e.message ? e.message : e)); }
+
 /*
  * 【2026-12-02 P1-8：USER/LOGNAME 是裸 uid（真机看到 USER=100）】
  *
@@ -8641,11 +8853,72 @@ function ensureProfile() {
     return false;
   };
   let prevPatchText = '';
+  /*
+   * 【抢救"上次运行配置"（2026-12-09）】validatePatch 用 uniqueKeys:true 判重，
+   * 条目内 mapping 的重复键（DUPLICATE_KEY，上游设置页读改写竞态的产物）会让
+   * 整份 prev 被判无效 ⇒ carry 无从捞回 ⇒ ui-settings-account 等用户设置整体
+   * 丢光（用户看到的就是「每次启动都要重新设置」）。这里放宽到 uniqueKeys:false
+   * 解析，按「同键后者覆盖前者」（与上游 applyEntryPatches 的同 id 语义一致）
+   * 剪掉重复键后再验一次；仍不过（语法真坏）由调用方维持旧行为（整份丢弃）。
+   */
+  const salvagePrevPatch = (text) => {
+    try {
+      const doc = yaml.parseDocument(text, { uniqueKeys: false });
+      if (doc.errors.length > 0 || doc.contents === null || doc.contents === undefined) {
+        return '';
+      }
+      const dedup = (node) => {
+        if (node === null || node === undefined || typeof node !== 'object' || !Array.isArray(node.items)) {
+          return;
+        }
+        const items = node.items;
+        /* YAMLMap 的 items 是 Pair（key+value 都有）；YAMLSeq 的 items 是节点。 */
+        const isMap = items.length === 0
+          || (items[0].key !== undefined && items[0].value !== undefined);
+        if (isMap && items.length > 1) {
+          const seen = new Set();
+          const kept = [];
+          for (let i = items.length - 1; i >= 0; i -= 1) {
+            const keyNode = items[i].key;
+            const key = keyNode === null || keyNode === undefined
+              ? String(i) : String(keyNode.value !== undefined ? keyNode.value : keyNode);
+            if (seen.has(key)) {
+              continue;                     // 后面还有同键 ⇒ 本条已被覆盖，剪掉
+            }
+            seen.add(key);
+            kept.push(items[i]);
+          }
+          kept.reverse();                   // 保留"最后一次出现"的原位置
+          node.items = kept;
+        }
+        for (const item of node.items) {
+          if (isMap) {
+            dedup(item.key);
+            dedup(item.value);
+          } else {
+            dedup(item);
+          }
+        }
+      };
+      dedup(doc.contents);
+      const fixed = doc.toString({ lineWidth: 0 });
+      return fixed === text ? '' : fixed;
+    } catch (e) {
+      return '';
+    }
+  };
   try {
     const p = path.join(dest, 'cordis.patch.yml');
     if (fs.existsSync(p)) {
       const original = fs.readFileSync(p, 'utf8');
-      if (validatePatch(original, '上次运行配置')) prevPatchText = deferredBundles.stripDeferredText(original);
+      if (validatePatch(original, '上次运行配置')) {
+        prevPatchText = deferredBundles.stripDeferredText(original);
+      } else {
+        const salvaged = salvagePrevPatch(original);
+        if (salvaged.length > 0 && validatePatch(salvaged, '上次运行配置（去重后）')) {
+          prevPatchText = deferredBundles.stripDeferredText(salvaged);
+        }
+      }
     }
   } catch (e) {
     prevPatchText = '';
@@ -9140,6 +9413,26 @@ async function start() {
     process.once('exit', () => remotePcBridge.close());
   } catch (e) {
     diag('远程连接：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    const ossPairBridge = ossPair.registerOssPair(ctx, { home: HOME_DIR });
+    if (ossPairBridge !== null) process.once('exit', () => ossPairBridge.close());
+  } catch (e) {
+    diag('开源配对：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    const ossConnectBridge = ossConnect.registerOssConnect(ctx, { home: HOME_DIR, coreDir: CORE_DIR });
+    if (ossConnectBridge !== null) process.once('exit', () => ossConnectBridge.close());
+  } catch (e) {
+    diag('开源连接：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    const ossHostBridge = ossHost.registerOssHost(ctx, { home: HOME_DIR, coreDir: CORE_DIR });
+    if (ossHostBridge !== null && typeof ossHostBridge.close === 'function') {
+      process.once('exit', () => ossHostBridge.close());
+    }
+  } catch (e) {
+    diag('开源受控：注册异常 ' + String(e && e.message ? e.message : e));
   }
   const browserBridge = browserAutomationEnabled() ? registerBrowserBridge(ctx) : null;
   // 外开桥端点（/dshm-open-link）：browser 工具在"浏览器还没起来"时经它请求 ArkTS 壳层

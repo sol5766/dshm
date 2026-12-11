@@ -31,12 +31,16 @@
  * 圆形「×」关闭钮、版本信息五项归组圆角卡）。
  * 仍然**不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
  * 与"跟随应用外观"口径不一致。
+ * 【2026-12-09 机制化】双套色板已上移 HarmonyTheme 的 appearance 色层
+ * （`HarmonyAppColor`，随 themeDark 取色）——例外成为机制，文件内自建色板与
+ * 38 处 token-exempt 豁免清零；视觉与 2026-12-08 收口版完全一致
+ * （见《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-3）。
  * 内容一律靠左上：`Scroll.align(Alignment.TopStart)`（默认是 Center，内容短时会居中）
  * + `Column.alignItems(Start)`；版本页内容少，下方留白，不单独缩小整卡。
  *
  * @module AboutPanel
  */
-import { Sp, Fs } from 'appstate';
+import { Fs, HarmonyAppColor, Sp } from 'appstate';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -88,35 +92,35 @@ export struct AboutPanel {
   @State private supportRows: string[] = [];
 
   /*
-   * ── 深浅两套文字/底色常量（2026-12-08 引入）────────────────────────────
+   * ── 深浅两套文字/底色（2026-12-08 引入；2026-12-09 上移机制化）────────────
    * 实底卡配色：浅色沿用 2026-11-11 的固定浅色卡配色，深色按鸿蒙深色面板惯例
    * （主文字 #F1F1F1、次文字 #9C9C9C、分组底 8% 白）。
-   * 走取色函数而非 `sys.color.*`：应用 `setColorMode(COLOR_MODE_NOT_SET)` 跟随系统，
-   * 而**本面板要跟随应用外观**（themeMode，来自 Web 外观桥）——两者可能不同步。
+   * 真源在 HarmonyTheme 的 `HarmonyAppColor`（随**应用外观** themeDark 取色，
+   * 而非系统 colorMode）——本文件只做角色命名，不再自建色板。
    */
   /** 主文字色（标题、取值、清单正文）。 */
   private txtPrimary(): string {
-    return this.themeDark ? '#FFF1F1F1' : '#FF1A1A1A';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+    return HarmonyAppColor.textPrimary(this.themeDark);
   }
 
   /** 次文字色（标签、说明、脚注）。 */
   private txtSecondary(): string {
-    return this.themeDark ? '#FF9C9C9C' : '#FF666666';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+    return HarmonyAppColor.textSecondary(this.themeDark);
   }
 
   /** 弱文字色（生成时间等末位脚注）。 */
   private txtFaint(): string {
-    return this.themeDark ? '#FF7A7A7A' : '#FF999999';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+    return HarmonyAppColor.textFaint(this.themeDark);
   }
 
   /** 分组卡底色（版本信息归组 / 关闭钮底衬，类系统设置列表分组）。 */
   private groupBg(): string {
-    return this.themeDark ? '#14FFFFFF' : '#0D000000';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+    return HarmonyAppColor.groupSurface(this.themeDark);
   }
 
   /** 分隔线颜色。 */
   private dividerColor(): string {
-    return this.themeDark ? '#26FFFFFF' : '#FFE6E6E6';  // token-exempt: 关于面板随应用外观的双套配色，须与 themeMode 联动而非系统 token
+    return HarmonyAppColor.divider(this.themeDark);
   }
 
   aboutToAppear(): void {
@@ -378,7 +382,7 @@ export struct AboutPanel {
     if (this.loadError.length > 0) {
       Text(this.loadError)
         .fontSize(Fs.CAPTION) /* was 12 */
-        .fontColor('#FFCC3333')  // token-exempt: 错误提示色（浅深两底均可读，固定红）
+        .fontColor(HarmonyAppColor.error())
         .width('100%')
         .padding(12)
     }
@@ -559,7 +563,7 @@ export struct AboutPanel {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#00000000')  // token-exempt: 遮罩透明 —— 只接点击，不改变背景观感
+        .backgroundColor(Color.Transparent)  // 遮罩完全透明——只接点击，不改变背景观感
         .onClick((): void => {
           this.onClose();
         })
@@ -581,13 +585,13 @@ export struct AboutPanel {
       .height('72%')
       .constraintSize({ maxWidth: 560 })
       .borderRadius(24)  // token-exempt: 鸿蒙弹窗圆角（两页统一的容器圆角）
-      .backgroundColor(this.themeDark ? '#F71C1C1E' : '#F7FFFFFF')  // token-exempt: 实底卡——可读性优先（96% 白/深灰），随应用外观双套
+      .backgroundColor(HarmonyAppColor.surface(this.themeDark))
       .backdropBlur(12)
       .border({
         width: 1,
-        color: this.themeDark ? '#26FFFFFF' : '#80FFFFFF'
-      })  // token-exempt: 压住模糊在圆角处的暗边，随应用外观双套
-      .shadow({ radius: 28, color: '#33000000', offsetY: 10 })  // token-exempt: 层级投影（实底卡无材质自带投影，须显式给）
+        color: HarmonyAppColor.surfaceBorder(this.themeDark)
+      })  // 压住模糊在圆角处的暗边
+      .shadow({ radius: 28, color: HarmonyAppColor.shadow(), offsetY: 10 })  // 层级投影（实底卡无材质自带投影，须显式给）
       .clip(true)
     }
     .width('100%')

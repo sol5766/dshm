@@ -614,7 +614,7 @@ function parseListenPorts(text) {
 }
 
 /** 对一个候选端口做最小 hdc 握手：回帧头必须是 "HW"。 */
-function probeHdcPort(port, timeoutMs) {
+function probeHdcPort(port, timeoutMs, host) {
   return new Promise((resolve) => {
     let settled = false;
     let socket = null;
@@ -628,7 +628,7 @@ function probeHdcPort(port, timeoutMs) {
     const sessionId = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
     const timer = setTimeout(() => finish(false), timeoutMs);
     try {
-      socket = net.connect({ host: '127.0.0.1', port }, () => {
+      socket = net.connect({ host: host || '127.0.0.1', port }, () => {
         const handshake = encodeHandshake({
           banner: 'OHOS HDC',
           authType: AUTH_NONE,
@@ -654,7 +654,7 @@ function probeHdcPort(port, timeoutMs) {
  *   stage 30 = 找到；31 = 无监听候选或全部未通过握手。
  */
 /** 回环连通探测（50ms 超时）：只判定端口是否开着，不做任何握手。 */
-function probeLoopbackPort(port, timeoutMs) {
+function probeLoopbackPort(port, timeoutMs, host) {
   return new Promise((resolve) => {
     let settled = false;
     let socket = null;
@@ -667,7 +667,7 @@ function probeLoopbackPort(port, timeoutMs) {
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
     try {
-      socket = net.connect({ host: '127.0.0.1', port });
+      socket = net.connect({ host: host || '127.0.0.1', port });
       socket.on('connect', () => finish(true));
       socket.on('error', () => finish(false));
     } catch (e) {
@@ -683,8 +683,9 @@ function probeLoopbackPort(port, timeoutMs) {
  * 端口按 **65535 → 1024 倒序**扫描（无线调试端口是随机高端口），一旦某个端口
  * 连上并完成最小 hdc 握手就立即结束，不再扫剩下的。总预算 9s；失败返回 port=0。
  */
-function scanAndIdentifyHdc(options) {
+function scanAndIdentifyHdc(options, hostList) {
   const opts = options || {};
+  const hosts = Array.isArray(hostList) && hostList.length > 0 ? hostList : ['127.0.0.1'];
   const concurrency = Number.isFinite(opts.concurrency) ? opts.concurrency : 256;
   const connectTimeoutMs = Number.isFinite(opts.connectTimeoutMs) ? opts.connectTimeoutMs : 120;
   const probeTimeoutMs = Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 600;
@@ -708,11 +709,11 @@ function scanAndIdentifyHdc(options) {
         const port = next--;
         active += 1;
         scanned += 1;
-        probeLoopbackPort(port, connectTimeoutMs).then((ok) => {
+        probeLoopbackPort(port, connectTimeoutMs, hosts[0]).then((ok) => {
           active -= 1;
           if (ok) {
             candidates += 1;
-            void probeHdcPort(port, probeTimeoutMs).then((hit) => { if (hit) finish(port); });
+            void probeHdcPort(port, probeTimeoutMs, hosts[0]).then((hit) => { if (hit) finish(port); });
           }
           if (!finished) {
             if (next < minPort && active === 0) finish(0);
@@ -723,6 +724,22 @@ function scanAndIdentifyHdc(options) {
     };
     pump();
   });
+}
+
+/** 本机非回环 IPv4 地址（最多 3 个）：用于 hdcd 只绑定 Wi-Fi 网卡时的兜底扫描。 */
+function localIpv4Addresses() {
+  const list = [];
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const name of Object.keys(ifaces)) {
+      const entries = ifaces[name] || [];
+      for (const info of entries) {
+        if (!info || info.internal) continue;
+        if (info.family === 'IPv4' || info.family === 4) list.push(info.address);
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  return Array.from(new Set(list)).slice(0, 3);
 }
 
 async function discoverDebugPort(options) {
@@ -739,6 +756,16 @@ async function discoverDebugPort(options) {
   const scan = await scanAndIdentifyHdc(opts);
   if (scan.port > 0) {
     return { ok: true, port: scan.port, stage: 30, candidates: scan.candidates };
+  }
+  /* 3) 兜底：部分设备/版本的 hdcd 只绑定 Wi-Fi 网卡地址而非 0.0.0.0，
+   * 回环扫不到 ⇒ 再用本机各非回环 IPv4 地址重扫一遍。 */
+  const localIps = localIpv4Addresses();
+  if (localIps.length > 0) {
+    const scanLocal = await scanAndIdentifyHdc(opts, localIps);
+    if (scanLocal.port > 0) {
+      return { ok: true, port: scanLocal.port, stage: 30, candidates: scanLocal.candidates, via: 'local-ip' };
+    }
+    return { ok: false, stage: 31, candidates: scan.candidates + scanLocal.candidates, triedLocalIps: localIps.length };
   }
   return { ok: false, stage: 31, candidates: scan.candidates };
 }

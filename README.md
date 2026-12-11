@@ -18,9 +18,9 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 **当前版本**：`1.1.8 / 1010020`，端侧核心 `0.2.2-rc.5+dshm.1`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
 
-支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。交付面两个：**`entry` = 平板 + 2in1**（同一份 HAP 同时承载平板形态与 PC/2in1 形态）、**`phone` = 手机**，共享 `hostruntime` HSP。
+支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。三端各自独立 HAP（2026-12-01 起，经 AGC 包解析实测）：**`entry` = 2in1**、**`tablet` = 平板**、**`phone` = 手机**，共享 `hostruntime` HSP。三端各自改各自的：平板与手机（移动端）ArkTS 壳保持一致，entry（PC/2in1）不向移动端同步；共性功能三端同步落地。
 
-> 平板为什么不能单独出 HAP：AGC 包解析（服务端）实测 `entry(2in1) + tablet(tablet)` 必被判失败（successStatus=2），而 `entry(tablet+2in1)` 通过（=0）；与权限条数、全盘权限均无关。详见 `tools/check-pc-tablet-parity.mjs` 头注。
+> 旧"平板不能单独出 HAP（AGC 包解析拒绝拆分）"的口径已作废：2026-11-28 的合并口径（entry=[tablet,2in1]）已被 2026-12-01 三端分离取代并通过 AGC 包解析（successStatus=0）。结构判据见 `tools/check-pc-tablet-parity.mjs` 头注。
 
 > **这是一次平台移植**：把官方面向桌面（Electron）的运行时，搬到 OpenHarmony arm64 上自足运行。
 > **两条根本约束**决定了后面几乎所有设计：`jitless ⇒ WebAssembly === undefined`，

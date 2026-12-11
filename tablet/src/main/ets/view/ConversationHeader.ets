@@ -26,7 +26,7 @@
  */
 
 import {
-  Fs, JobDot, Radius, SemanticColor, Sp, Sz,
+  Fs, HarmonyColor, JobDot, Radius, SemanticColor, Sp, Sz,
   jobCountLabel, jobDotState, jobDurationText, jobDurationTitle, jobElapsedMs,
   jobListA11y, jobListVisible, jobRowStatusText, matchCounterText, orderedJobs,
   relativeTime, sessionContextLine
@@ -210,7 +210,7 @@ export struct ConversationHeader {
   viewChip(value: string, label: ResourceStr) {
     Text(label)
       .fontSize(Fs.SECONDARY)
-      .fontColor(this.view === value ? Color.White : $r('sys.color.font_secondary'))
+      .fontColor(this.view === value ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))
       .padding({ left: Sp.M, right: Sp.M, top: Sp.XS, bottom: Sp.XS })
       .borderRadius(Radius.L)
       .backgroundColor(this.view === value

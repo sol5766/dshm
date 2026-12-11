@@ -1,102 +1,256 @@
 /**
- * 端侧 A2A：AgentExtensionAbility 服务端（docs/172 §5.4）。
+ * 端侧 A2A：AgentExtensionAbility 服务端 · 标准 A2A 协议栈（docs/172 §5.4）。
  *
  * ## 这是什么
  *
  * 端侧 A2A 框架（API 24+）的服务端载体：**系统侧客户端**（小艺 Client Agent）连接本组件后，
- * 通过 `onAuth` 握手、`onData`/`sendData` 双向通道与本应用内的智能体能力交互。
- * 它让 DSHM 的"会话能力"以标准 A2A 形态暴露给系统入口，而**不必重写已有 Agent**。
+ * 走标准 A2A 协议（`@kit.AgentFrameworkKit` 的 `createA2AServer`，API 26）交互：
+ *
+ *   onCreate    → createA2AServer(agentCard, agentOnData, want) 创建协议 Server
+ *   onConnect   → server.start()          启动服务端
+ *   onData      → server.onMessage(...)   客户端请求交给协议栈，响应经 proxy.sendData 回传
+ *   onDisconnect/onDestroy → server.stop()
+ *
+ * `agentOnData(method, context)` 按 A2A 消息指令分发：
+ *   - Execute            → 白名单匹配「新建会话」→ 复用已验证通道
+ *                          （AppStorage 'dshLaunchAction' → WebApp 消费 → 注入点击前端按钮），
+ *                          产物 application/json；未命中 → REJECTED（fail-closed，不自作主张执行）
+ *   - Cancel             → 当前无长任务可取消，仅记日志
+ *   - PerceptionSuggest  → 感知建议 chips（小艺初始化期间询问推荐词）
+ *   - GetOpening         → 应用开场白（与 agent_config.json 的 extension.opening 保持一致）
  *
  * ## 接入三件套（官方口径）
  *
  * 1. 本文件（AgentExtensionAbility 生命周期实现）；
  * 2. `module.json5` 的 `extensionAbilities` 项：`type: "agent"` + `exported: true` +
  *    metadata `ohos.extension.agent` → `$profile:agent_config`；
- * 3. `resources/base/profile/agent_config.json`（AgentCard：agentId/name/description/skills/...）。
+ * 3. `resources/base/profile/agent_config.json`（AgentCard：agentId/name/skills/appInfo...）。
  *
  * ## 平台侧（不在本文件范围）
  *
  * 小艺开放平台"端 A2A 模式"需关联 AGC 已发布应用、填写**应用服务名称**（= module.json5 里
- * `type:"agent"` 那一项的 `name`，即本类名 `AgentExtAbility`，**写错即无法通信**）、
- * 导入本仓 `agent_config.json`。平台联调阶段如需认证/协议对齐，改 `onAuth` 与 `onData` 的
- * 报文格式即可，接入骨架不动。
+ * `type:"agent"` 那一项的 `name`，即 `AgentExtAbility`，**写错即无法通信**）、导入本模块
+ * `agent_config.json`。
  *
- * ## 首版范围（2026-10-16）
+ * ## 认证口径（首版）
  *
- * - **最小指令协议**：`onData` 收到含 `new-session` / `新建会话` 的报文 → 复用已验证通道
- *   （`AppStorage 'dshLaunchAction'` → WebApp 三层消费 → DOM 注入点击前端「新建会话」按钮）
- *   → 回 `{"code":0,...}`；其余报文一律回 `{"code":1,"msg":"unsupported"}`（fail-closed，
- *   不自作主张执行）。
- * - **认证**：首版 `onAuth` 直接放行（本地联调）；真正的 A2A 握手格式待平台联调对齐 ——
- *   在此之前，本组件"最多被外部触发一次新建会话"，无更高破坏面。
- * - 真机判据：hilog 搜 `DSHM-A2A`（本组件）与 `DSHM-ACTION`（页面侧，被触发时）。
+ * `onAuth` 直接放行（本地联调）；真正的 A2A 握手校验待平台联调阶段在 onAuth 内对齐 ——
+ * 在此之前，本组件可被执行的只有 new-session 一个白名单动作，无更高破坏面。
+ *
+ * 真机判据：hilog 搜 `DSHM-A2A`（本组件）与 `DSHM-ACTION`（页面侧，被触发时）。
  */
 import { AgentExtensionAbility, common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import {
+  createA2AServer,
+  Message,
+  OnDataCallback,
+  Part,
+  RequestContext,
+  Role,
+  Server,
+  TaskArtifactParam,
+  TaskState,
+  TaskStatus
+} from '@kit.AgentFrameworkKit';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-A2A';
+/** 应用开场白 —— ⚠ 与 agent_config.json 的 extension.opening 逐字一致（两处手工同步） */
+const OPENING: string = '你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。';
+
+/** Execute 产物负载（application/json） */
+interface ExecuteResult {
+  code: number;
+  msg: string;
+}
+
+/** PerceptionSuggest chips 候选（小艺 AgentChips 报文格式） */
+interface SuggestionCandidate {
+  text: string;
+  reply: string;
+}
+
+interface ChipsData {
+  suggestionCandidates: SuggestionCandidate[];
+}
 
 export default class AgentExtAbility extends AgentExtensionAbility {
   /** 连接代理（onConnect 保存、onDisconnect 清理；供将来主动推送用） */
   private hostProxy: common.AgentHostProxy | null = null;
+  /** A2A 协议 Server（onCreate 创建；协议栈处理请求/状态/产物） */
+  private server: Server | null = null;
+  /** 消息序号（messageId 生成用） */
+  private msgSeq: number = 0;
 
-  onCreate(want: Want): void {
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A onCreate');
+  /**
+   * A2A 指令分发（协议栈回调）：按 method 分发到各 handler。
+   * 真正的业务动作只有 new-session 一个白名单（见 handleExecute）。
+   */
+  private agentOnData: OnDataCallback = (method: string, context: RequestContext): void => {
+    switch (method) {
+      case 'Execute': {
+        this.handleExecute(context);
+        break;
+      }
+      case 'Cancel': {
+        hilog.info(DOMAIN, TAG, 'Cancel：当前无长任务可取消');
+        break;
+      }
+      case 'PerceptionSuggest': {
+        this.handleChips(context);
+        break;
+      }
+      case 'GetOpening': {
+        this.handleOpening(context);
+        break;
+      }
+      default: {
+        hilog.info(DOMAIN, TAG, '未处理的 A2A method=%{public}s', method);
+        break;
+      }
+    }
+  };
+
+  async onCreate(want: Want): Promise<void> {
+    hilog.info(DOMAIN, TAG, 'onCreate');
+    try {
+      this.server = createA2AServer(this.context.agentCard, this.agentOnData, want);
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.error(DOMAIN, TAG, 'createA2AServer 失败 code=%{public}d msg=%{public}s', e.code, e.message);
+    }
   }
 
   onConnect(want: Want, proxy: common.AgentHostProxy): void {
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A onConnect');
+    hilog.info(DOMAIN, TAG, 'onConnect');
     this.hostProxy = proxy;
+    this.server?.start();
   }
 
   onAuth(proxy: common.AgentHostProxy, handshakeData: string): void {
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A onAuth len=%{public}d', handshakeData.length);
+    hilog.info(DOMAIN, TAG, 'onAuth len=%{public}d', handshakeData.length);
     try {
       // 首版放行（本地联调）；平台联调阶段按 A2A 握手规范校验后回 authorize
       proxy.authorize('{"code":0,"msg":"accepted"}');
     } catch (err) {
       const e = err as BusinessError;
-      hilog.warn(DOMAIN, TAG, 'DSHM-A2A authorize 失败 code=%{public}d msg=%{public}s', e.code, e.message);
+      hilog.warn(DOMAIN, TAG, 'authorize 失败 code=%{public}d msg=%{public}s', e.code, e.message);
     }
   }
 
   onData(proxy: common.AgentHostProxy, data: string): void {
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A onData len=%{public}d', data.length);
-    const reply: string = this.handleInstruction(data);
-    try {
-      proxy.sendData(reply);
-    } catch (err) {
-      const e = err as BusinessError;
-      hilog.warn(DOMAIN, TAG, 'DSHM-A2A sendData 失败 code=%{public}d msg=%{public}s', e.code, e.message);
-    }
+    hilog.info(DOMAIN, TAG, 'onData len=%{public}d', data.length);
+    this.server?.onMessage(data, (response: string): void => {
+      try {
+        proxy.sendData(response);
+      } catch (err) {
+        const e = err as BusinessError;
+        hilog.warn(DOMAIN, TAG, 'sendData 失败 code=%{public}d msg=%{public}s', e.code, e.message);
+      }
+    });
   }
 
   onDisconnect(want: Want, proxy: common.AgentHostProxy): void {
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A onDisconnect');
+    hilog.info(DOMAIN, TAG, 'onDisconnect');
     this.hostProxy = null;
+    this.server?.stop();
   }
 
   onDestroy(): void {
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A onDestroy');
+    hilog.info(DOMAIN, TAG, 'onDestroy');
     this.hostProxy = null;
+    this.server?.stop();
   }
 
-  /**
-   * 最小指令协议（首版）：命中"新建会话"→ 发布 dshLaunchAction；否则 fail-closed。
-   *
-   * 【为什么用 contains 而不是 JSON 解析】首版尚无与客户端约定的报文格式（平台联调时对齐），
-   * 用最宽进严出的做法：识别即执行白名单里唯一允许的动作，识别不出就什么都不做。
-   */
-  private handleInstruction(data: string): string {
-    const hit: boolean = data.indexOf('new-session') >= 0 || data.indexOf('新建会话') >= 0;
-    if (!hit) {
-      return '{"code":1,"msg":"unsupported instruction"}';
+  /** Execute：白名单唯一动作 = 新建会话（fail-closed，识别不出就 REJECTED） */
+  private handleExecute(context: RequestContext): void {
+    const taskId: string = context.getTaskId() ?? '';
+    if (taskId.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'Execute 无 taskId，忽略');
+      return;
     }
-    // 复用桌面快捷方式/意图框架验证过的通道：页面侧三层消费点接住后注入点击
+    const userInput: string = context.getUserInput();
+    const hit: boolean = userInput.indexOf('新建会话') >= 0 || userInput.indexOf('new-session') >= 0 ||
+      userInput.indexOf('新建') >= 0;
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.WORKING, 'DSHM 收到指令，正在处理…'));
+    if (!hit) {
+      this.server?.updateStatus(taskId,
+        this.buildStatus(TaskState.REJECTED, '暂不支持该指令，当前仅支持「新建会话」。'));
+      hilog.info(DOMAIN, TAG, 'Execute 未命中白名单，已 REJECTED');
+      return;
+    }
+    // 复用桌面快捷方式/意图框架验证过的通道：页面侧消费点接住后注入点击
     AppStorage.setOrCreate<string>('dshLaunchAction', 'new-session');
-    hilog.info(DOMAIN, TAG, 'DSHM-A2A 命中新建会话，已发布 dshLaunchAction');
-    return '{"code":0,"msg":"session creation started"}';
+    hilog.info(DOMAIN, TAG, '命中新建会话，已发布 dshLaunchAction');
+    const payload: ExecuteResult = { code: 0, msg: 'session creation started' };
+    const part: Part = { mediaType: 'application/json', data: payload };
+    const artifact: TaskArtifactParam = {
+      artifactId: 'new-session-result',
+      parts: [part],
+      append: false,
+      lastChunk: true
+    };
+    this.server?.addArtifact(taskId, artifact);
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '已在 DSHM 中新建会话。'));
+  }
+
+  /** PerceptionSuggest：小艺初始化期间来询推荐 chips（AgentChips 报文格式） */
+  private handleChips(context: RequestContext): void {
+    const taskId: string = context.getTaskId() ?? '';
+    if (taskId.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'PerceptionSuggest 无 taskId，忽略');
+      return;
+    }
+    const candidate: SuggestionCandidate = {
+      text: '新建 DSHM 会话',
+      reply: '打开 DSHM 新建会话'
+    };
+    const chips: ChipsData = { suggestionCandidates: [candidate] };
+    const part: Part = { mediaType: 'application/json', data: chips };
+    const artifact: TaskArtifactParam = {
+      artifactId: 'agent-chips',
+      parts: [part],
+      append: false,
+      lastChunk: true
+    };
+    this.server?.addArtifact(taskId, artifact);
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '推荐已生成'));
+  }
+
+  /** GetOpening：小艺初始化期间来询开场白（与 AgentCard extension.opening 一致） */
+  private handleOpening(context: RequestContext): void {
+    const taskId: string = context.getTaskId() ?? '';
+    if (taskId.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'GetOpening 无 taskId，忽略');
+      return;
+    }
+    const part: Part = { mediaType: 'text/plain', text: OPENING };
+    const artifact: TaskArtifactParam = {
+      artifactId: 'opening',
+      parts: [part],
+      append: false,
+      lastChunk: true
+    };
+    this.server?.addArtifact(taskId, artifact);
+    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '开场白已返回'));
+  }
+
+  /** 构造状态更新（AGENT 角色 + 单文本 part） */
+  private buildStatus(state: TaskState, text: string): TaskStatus {
+    const part: Part = { mediaType: 'text/plain', text: text };
+    const msg: Message = {
+      messageId: this.nextMsgId(),
+      role: Role.AGENT,
+      parts: [part]
+    };
+    const status: TaskStatus = { state: state, message: msg };
+    return status;
+  }
+
+  private nextMsgId(): string {
+    this.msgSeq += 1;
+    return `a2a-msg-${this.msgSeq}`;
   }
 }
