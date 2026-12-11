@@ -360,7 +360,7 @@ function shellHandshake(be, timeoutMs = 3000) {
     }
     offExit = be.onExit((err) => finish(err ?? new Error('UML console closed during handshake')));
     // 显式脚本文件模式避免 ash 的 tty 自动交互；拆分标记，输入回显不能伪造握手。
-    be.write("exec /bin/sh -c 'PS1=; PS2=; LANG=${LANG:-C.UTF-8}; LC_CTYPE=${LC_CTYPE:-C.UTF-8}; export PS1 PS2 LANG LC_CTYPE; [ -r /proc/self/fd/0 ] || /bin/busybox mount -t proc proc /proc; /bin/busybox stty -echo -onlcr 2>/dev/null; printf \"%s%s\\n\" __DSHM_READY_ ECHO__; exec /bin/sh /proc/self/fd/0'\n");
+    be.write("exec /bin/sh -c 'PS1=; PS2=; LANG=${LANG:-C.UTF-8}; LC_ALL=C.UTF-8; LC_CTYPE=${LC_CTYPE:-C.UTF-8}; export PS1 PS2 LANG LC_ALL LC_CTYPE; [ -r /proc/self/fd/0 ] || /bin/busybox mount -t proc proc /proc; /bin/busybox stty -echo -onlcr 2>/dev/null; printf \"%s%s\\n\" __DSHM_READY_ ECHO__; exec /bin/sh /proc/self/fd/0'\n");
   });
 }
 
