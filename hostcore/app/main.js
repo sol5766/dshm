@@ -5062,7 +5062,9 @@ function toolchainWrapperScript(name) {
     // 在 $G/usr/lib 补 soname 软链；DSHM_GIT_DEBUG=1 时打印垫片/软链与预加载自检。
     '    mkdir -p "$G/usr/lib" 2>/dev/null || true',
     '    if [ ! -e "$G/usr/lib/libc.so" ]; then',
-    '      ln -s libc.musl-aarch64.so.1 "$G/usr/lib/libc.so" 2>/dev/null || true',
+    '      ln -s libc.musl-aarch64.so.1 "$G/usr/lib/libc.so" 2>/dev/null',
+    '      LNR=$?',
+    '      if [ -n "$DSHM_GIT_DEBUG" ] && [ "$LNR" != "0" ]; then echo "git-wrapper: ln libc.so failed rc=$LNR (dir=$( [ -d "$G/usr/lib" ] && echo yes || echo no ))" >&2; fi',
     '    fi',
     '    if [ -n "$DSHM_GIT_DEBUG" ]; then',
     '      echo "git-wrapper: shim=$P" >&2',
