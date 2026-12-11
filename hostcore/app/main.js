@@ -5060,6 +5060,7 @@ function toolchainWrapperScript(name) {
     // 【Issue #24】垫片 DT_NEEDED 是 libc.so（鸿蒙 musl 名），Alpine git 只有
     // libc.musl-aarch64.so.1；缺 libc.so 时加载器会跳过这次 LD_PRELOAD ⇒ 134 依旧。
     // 在 $G/usr/lib 补 soname 软链；DSHM_GIT_DEBUG=1 时打印垫片/软链与预加载自检。
+    '    mkdir -p "$G/usr/lib" 2>/dev/null || true',
     '    if [ ! -e "$G/usr/lib/libc.so" ]; then',
     '      ln -s libc.musl-aarch64.so.1 "$G/usr/lib/libc.so" 2>/dev/null || true',
     '    fi',
