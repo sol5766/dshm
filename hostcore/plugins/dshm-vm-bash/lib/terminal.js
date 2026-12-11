@@ -82,7 +82,9 @@ const CONNECT_TIMEOUT_MS = 8000;
 /** guest 侧认领 tty 的最长等待（真机实测 spawn 到认领 < 300 ms）。 */
 const CLAIM_TIMEOUT_MS = 8000;
 /** /proc 探测的缓存窗口（见头注 ②）。 */
-const FOREGROUND_TTL_MS = 1000;
+/* 前台探测要走 QGA，而 guest 是 TCI 解释执行：1s 一轮会明显抢 CPU、拖慢交互。
+ * 提到 3s；终端交互期间足够及时，又显著减少探测次数（Issue：回车慢）。 */
+const FOREGROUND_TTL_MS = 3000;
 /** 调用方没给 terminalType 时的默认 TERM。 */
 const DEFAULT_TERM = 'xterm-256color';
 /** guest 侧 PATH：与 handle.js 的 guest 脚本逐字一致（本档刻意不给宿主假壳目录）。 */
@@ -238,6 +240,11 @@ function spawnScript(index, spec, cols, rows, owner = '') {
   if (cwd.length > 0) lines.push('cd ' + shq(cwd) + ' 2>/dev/null || echo DSHM_TERM_CWD_MISS');
   lines.push('export PATH=' + shq(GUEST_PATH));
   lines.push('export HOME=/root');
+  /* Issue：中文文件名显示为 ? —— guest 默认 C/POSIX locale 下 GNU/busybox ls 会把非 ASCII
+   * 字节转义/替换成 ?。musl 内置 UTF-8 字符集，C.UTF-8 即可让工具按 UTF-8 原样输出。 */
+  lines.push('export LANG=C.UTF-8');
+  lines.push('export LC_ALL=C.UTF-8');
+  lines.push('export LC_CTYPE=C.UTF-8');
   const env = spec.env && typeof spec.env === 'object' ? spec.env : {};
   for (const [key, value] of Object.entries(env)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
@@ -268,7 +275,9 @@ function spawnScript(index, spec, cols, rows, owner = '') {
    */
   // rc 落在 guest 的 /tmp（tmpfs，不碰镜像）：**先** source /etc/profile 保住镜像的
   // umask / PAGER 等，**后**覆盖 PS1 —— 这样 /etc/profile 里那条无条件赋值也盖不掉我们。
-  const rcText = ['[ -r /etc/profile ] && . /etc/profile', "PS1='\\W# '", 'umask 022'].join('\n') + '\n';
+  const rcText = ['[ -r /etc/profile ] && . /etc/profile', "PS1='\\W# '", 'umask 022',
+    // 交互式 shell 同样落 UTF-8 locale：/etc/profile 可能把 LANG 设成 C，这里在它之后覆盖。
+    'export LANG=C.UTF-8', 'export LC_ALL=C.UTF-8', 'export LC_CTYPE=C.UTF-8'].join('\n') + '\n';
   lines.push('printf %s ' + shq(rcText) + ' > ' + RC_PATH);
   lines.push('export ENV=' + RC_PATH);
   // 提示符里若用了 \h，别让 hostname 缺失时把它留空（镜像里有 `hostname`，这句只是兜底）。
@@ -277,6 +286,8 @@ function spawnScript(index, spec, cols, rows, owner = '') {
   // 死的：端口 2 对应的 tty 在 guest 里根本不存在），`exec < <tty>` 失败、
   // shell 当场退出，而宿主只看到"脚本跑过了"的假象 ⇒ 这里先判一次字符设备，问题当场暴露。
   lines.push('[ -c ' + shq(tty) + ' ] || { echo DSHM_TERM_NO_TTY; exit 3; }');
+  // 8 位透传：若 tty 被置了 istrip，UTF-8 高位会被剥掉（中文变乱码/?）。
+  lines.push('stty -F ' + shq(tty) + ' -istrip 2>/dev/null || true');
   if (owner) lines.push('export DSHM_TERM_OWNER=' + shq(owner));
   lines.push('setsid /bin/busybox sh -c ' + shq('exec ' + argv + ' < ' + tty + ' > ' + tty + ' 2>&1') + ' </dev/null >/dev/null 2>&1 &');
   lines.push('child=$!');
@@ -429,6 +440,8 @@ export async function createVmTerminal(spec, acquire) {
   const channelAt = Date.now();
   try {
     socket = await connect(termSocket(index), CONNECT_TIMEOUT_MS);
+    // 关掉小包延迟（AF_UNIX 上多为空操作，但 QEMU chardev 转发路径上也保持一致）。
+    if (typeof socket.setNoDelay === 'function') socket.setNoDelay(true);
   } catch (error) {
     releasePort(index);
     state.failed += 1;
