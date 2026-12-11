@@ -878,6 +878,9 @@ window.__ModuleLoader__.load({
 				const [fgColor, setFgColor] = React.useState('#ffffff');
 				const [opacity, setOpacity] = React.useState(100);
 				const [privacy, setPrivacy] = React.useState(false);
+				/* 实况窗开关（2026-12-11，issue #32）：与悬浮球同面板同口径，写宿主 settings。 */
+				const [liveView, setLiveView] = React.useState(false);
+				const [lvBusy, setLvBusy] = React.useState(false);
 				const [ocrBusy, setOcrBusy] = React.useState(false);
 				const [ocrText, setOcrText] = React.useState('');
 				const ocrPage = React.useRef('');
@@ -908,6 +911,7 @@ window.__ModuleLoader__.load({
 					if (typeof s.fgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.fgColor)) setFgColor(s.fgColor);
 					if (typeof s.opacity === 'number' && Number.isFinite(s.opacity)) setOpacity(Math.min(100, Math.max(10, Math.round(s.opacity))));
 					setPrivacy(s.privacy === true);
+					setLiveView(s.liveViewEnabled === true);
 				};
 				const load = async () => {
 					try {
@@ -997,6 +1001,23 @@ window.__ModuleLoader__.load({
 						setText('防截屏设置保存失败：' + String(error && error.message ? error.message : error));
 					}
 				};
+				const saveLiveView = async (value) => {
+					setLvBusy(true);
+					try {
+						const response = await fetch('/dshm-floating/api/settings', {
+							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ liveViewEnabled: value === true })
+						});
+						let result = null;
+						try { result = await response.json(); } catch (_) { result = null; }
+						if (!response.ok || !result || result.ok !== true) throw new Error(String((result && result.error) || ('HTTP ' + response.status)));
+						setLiveView(result.liveViewEnabled === true);
+						setText(result.liveViewEnabled === true ? '已开启：任务执行时系统状态栏胶囊/通知中心会显示进度（需系统实况窗开关与权益）。' : '已关闭实况窗。');
+					} catch (error) {
+						setText('实况窗设置保存失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setLvBusy(false);
+					}
+				};
 				const runOcr = () => {
 					const bridge = globalThis.__DSHM_BRIDGES__;
 					if (bridge === null || typeof bridge !== 'object' || typeof bridge.platformOcrStart !== 'function') {
@@ -1068,6 +1089,13 @@ window.__ModuleLoader__.load({
 								jsx('span', { style: styles.rowDesc }, '在其他应用上方显示 DSHM 任务状态；点击闪控球回到 DSHM')
 							),
 							jsx('span', { style: styles.track }, jsx('span', { style: styles.knob }))
+						),
+						jsx('button', { type: 'button', onClick: () => { void saveLiveView(!liveView); }, disabled: lvBusy, style: { ...styles.row, opacity: lvBusy ? 0.6 : 1 } },
+							jsx('span', { style: { flex: 1, minWidth: 0 } },
+								jsx('span', { style: styles.rowTitle }, '开启实况窗'),
+								jsx('span', { style: styles.rowDesc }, '任务执行时在系统状态栏胶囊/锁屏/通知中心显示进度；点击回到 DSHM。需系统实况窗开关打开（部分设备需 AGC 权益，未获批时自动隐藏）')
+							),
+							jsx('span', { style: { ...styles.track, background: liveView ? '#1769df' : '#c7ccd4' } }, jsx('span', { style: { ...styles.knob, left: liveView ? 21 : 3 } }))
 						),
 						jsx('div', { style: { ...styles.row, flexDirection: 'column', alignItems: 'stretch' } },
 							jsx('span', { style: styles.rowTitle }, '配色'),

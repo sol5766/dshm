@@ -60,7 +60,7 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
+import { FloatingBallService, LiveViewService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
@@ -5554,6 +5554,7 @@ struct WebApp {
 
   aboutToDisappear(): void {
     FloatingBallService.stopPolling();
+    LiveViewService.stopPolling();
     /* 物理键盘探测收尾（反馈 1010036）：摘监听、废掉在途异步拍，与 tablet 壳同源。 */
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
@@ -5998,6 +5999,8 @@ struct WebApp {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
     FloatingBallService.startPolling(ctx, this.launchUrl);
+    /* 实况窗（issue #32）：与闪控球同接线点、同数据源；开关默认关、未获 AGC 权益时静默。 */
+    LiveViewService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {

@@ -68,7 +68,7 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
+import { FloatingBallService, LiveViewService, OcrService } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
@@ -6344,6 +6344,7 @@ struct WebApp {
 
   aboutToDisappear(): void {
     FloatingBallService.stopPolling();
+    LiveViewService.stopPolling();
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
     this.physicalKeyboard = false;
@@ -7129,6 +7130,8 @@ struct WebApp {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
     FloatingBallService.startPolling(ctx, this.launchUrl);
+    /* 实况窗（issue #32）：与闪控球同接线点、同数据源；开关默认关、未获 AGC 权益时静默。 */
+    LiveViewService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {

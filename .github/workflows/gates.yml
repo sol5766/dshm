@@ -686,3 +686,12 @@ jobs:
       - name: 自检 · check-knock-share-wiring（8 个变异体覆盖档位、能力、销毁和垫片接线）
         if: ${{ !cancelled() }}
         run: node tools/check-knock-share-wiring.mjs --self-test
+
+      # ── 2026-12-11 实况窗（issue #32）：降级纪律 + 三壳接线 + 宿主开关/计时往返
+      - name: 门禁 · check-live-view（实况窗降级纪律 · 三壳接线一致 · 宿主开关/计时 VM 往返）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-view.mjs
+
+      - name: 自检 · check-live-view（8 个变异体覆盖纪律、接线、双壳一致与宿主行为）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-view.mjs --self-test
