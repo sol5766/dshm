@@ -1365,7 +1365,6 @@ window.__ModuleLoader__.load({
 							),
 							jsx('span', { style: { ...styles.track, background: privacy ? '#1769df' : '#c7ccd4' } }, jsx('span', { style: { ...styles.knob, left: privacy ? 21 : 3 } }))
 						),
-						jsx('span', { style: styles.rowDesc }, '防截屏是系统级能力，需要安装包含 ACL 授权（ohos.permission.PRIVACY_WINDOW）才会生效；当前安装包未授予时开关只记录偏好。'),
 						jsx('div', { style: { ...styles.row, flexDirection: 'column', alignItems: 'stretch' } },
 							jsx('span', { style: styles.rowTitle }, '图片文字识别'),
 							jsx('span', { style: styles.rowDesc }, '从相册选一张图，识别其中文字（端侧识别，不上传）'),
