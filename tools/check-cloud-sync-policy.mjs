@@ -49,10 +49,11 @@ const STATE = 'platform/src/main/ets/sync/SyncState.ets';
 const ACCOUNT = 'platform/src/main/ets/system/HuaweiCloud.ets';
 const PANEL = 'platform/src/main/ets/view/CloudSyncSettings.ets';
 const STORE = 'platform/src/main/ets/sync/SyncStore.ets';
+const CONTRACT = 'platform/src/main/ets/sync/SyncContract.ets';
 const PLUGIN_SRC = 'hostcore/plugins/dshm-cloud-sync/src/client.src.js';
 const PLUGIN_LIB = 'hostcore/plugins/dshm-cloud-sync/lib/client.js';
 const UI_FILES = [PANEL, PLUGIN_SRC, PLUGIN_LIB];
-const ALL = [...SHELLS, IMPORT, ENGINE, STATE, ACCOUNT, STORE, ...UI_FILES];
+const ALL = [...SHELLS, IMPORT, ENGINE, STATE, ACCOUNT, STORE, CONTRACT, ...UI_FILES];
 
 function judgeShell(rel, src) {
   const out = [];
@@ -191,19 +192,54 @@ function judgeAccount(src) {
 /** ⑦ 正式包的 CLOUD_DISABLED 提示：不带 beta 身份，且给出正确的云侧契约。 */
 function judgeStore(src) {
   const out = [];
-  const at = src.indexOf('const hint: string = lastCode === 3');
-  if (at < 0) { out.push('[SyncStore] 找不到 CLOUD_DISABLED 可操作提示'); return out; }
-  const body = src.slice(at, at + 1200);
+  const at = src.indexOf('function syncHint(');
+  if (at < 0) { out.push('[SyncStore] 找不到 CLOUD_DISABLED 可操作提示（syncHint）'); return out; }
+  const body = src.slice(at, at + 2000);
   if (/dshmbeta|beta\s*包|Beta\s*包/.test(body)) {
     out.push('[SyncStore] 正式包报错里出现 beta 包名/身份（用户会误判装错包）');
   }
   if (!/本地表名称/.test(body)) {
     out.push('[SyncStore] 提示没有区分「本地表名称」与「数据类型名称」——数据类产品名有字符校验，会误导用户去改本地表名');
   }
-  if (!/sync_units/.test(body)) out.push('[SyncStore] 提示里没有「本地表名称 = sync_units」');
-  if (!/workspace_id/.test(body)) out.push('[SyncStore] 提示里没有 workspace_id 字段差异');
+  /*
+   * 云侧配置必须**同源于 SyncContract**（2026-12-09 起）：提示里若再写一份字面量，
+   * 换自建 AGC 项目 / 换容器后提示就会指向一个不存在的配置，把人带偏。
+   */
+  for (const sym of ['SYNC_CONTAINER', 'SYNC_CLOUD_OBJECT_TYPE', 'SYNC_TABLE_NAME', 'SYNC_COLUMNS']) {
+    if (!new RegExp(`\\b${sym}\\b`).test(body)) {
+      out.push(`[SyncStore] 提示没有引用契约常量 ${sym}（云侧配置必须与 SyncContract 同源，不许另写一份）`);
+    }
+  }
   if (!/实施变更到生产环境|重新部署/.test(body)) {
     out.push('[SyncStore] 提示里没有「实施变更到生产环境」（正式 release 包连生产环境，不实施不生效）');
+  }
+  return out;
+}
+
+/**
+ * 契约本身（`SyncContract.ets`）：12 列 / 主键 unit_id / payload=Asset / 无 NOT NULL /
+ * 云侧数据类型名合法。它是云侧配置的唯一事实源，错了就是"同步失败但编译通过"。
+ */
+function judgeContract(src) {
+  const out = [];
+  if (!/SYNC_CONTAINER: string = 'DSHM'/.test(src)) out.push('[SyncContract] 容器名不是 DSHM');
+  if (!/SYNC_TABLE_NAME: string = 'sync_units'/.test(src)) out.push('[SyncContract] 本地表名不是 sync_units');
+  if (!/SYNC_COLUMN_COUNT: number = 12/.test(src)) out.push('[SyncContract] 列数不是 12');
+  if (!/name: 'workspace_id'/.test(src)) out.push('[SyncContract] 缺 workspace_id 列');
+  if (!/name: 'payload', type: SyncColumnType\.ASSET/.test(src)) out.push('[SyncContract] payload 必须是 Asset');
+  if (!/name: 'unit_id'[\s\S]{0,80}primaryKey: true/.test(src)) out.push('[SyncContract] unit_id 必须是端侧去重主键');
+  if (!/SYNC_CLOUD_OBJECT_TYPE: string = '[A-Za-z0-9]+'/.test(src)) {
+    out.push('[SyncContract] 云侧数据类型名不是纯字母数字（含下划线会让 AnalysisSchema 报 -1003）');
+  }
+  const defAt = src.indexOf('function columnDef(');
+  const defBody = defAt < 0 ? '' : src.slice(defAt, defAt + 400);
+  if (defAt < 0) {
+    out.push('[SyncContract] 找不到 columnDef()（列定义必须由契约统一生成）');
+  } else if (/NOT NULL/.test(defBody)) {
+    out.push('[SyncContract] 列定义里出现 NOT NULL（官方明文：端云同步不接受）');
+  }
+  if (!/export function contractProblems\s*\(/.test(src)) {
+    out.push('[SyncContract] 缺 contractProblems() 自检（契约漂移必须在开库前拦住）');
   }
   return out;
 }
@@ -216,6 +252,7 @@ function judgeFile(rel, src) {
   if (rel === STATE) return judgeState(src);
   if (rel === ACCOUNT) return judgeAccount(src);
   if (rel === STORE) return judgeStore(src);
+  if (rel === CONTRACT) return judgeContract(src);
   if (UI_FILES.includes(rel)) return judgeUi(rel, src);
   return [];
 }
@@ -283,10 +320,20 @@ const arms = [
   ['SyncState 停止序列化 accountLabel', STATE,
     (s) => s.replace('+ `,"accountLabel":${JSON.stringify(st.accountLabel)}`', '+ ``')],
   ['SyncStore 把 beta 包名写回正式包报错', STORE,
-    (s) => s.replace('②AGC 已为 com.dshm.dshclient 开启云空间服务并启用端云同步；',
-      '②使用 AGC 正式包 com.dshm.dshclient —— beta 包 com.dshm.dshmbeta 未在 AGC 注册，必然禁用；')],
-  ['SyncStore 把提示退回「数据类型名称 = sync_units」旧错误口径', STORE,
-    (s) => s.replace('「本地表名称」必须填 sync_units；', '数据类型名称必须为 sync_units；')],
+    (s) => s.replace('②AGC 已为 ${pkg} 开启云空间服务并启用端云同步，且已配置本应用签名证书指纹；',
+      () => '②使用 AGC 正式包 ${pkg} —— beta 包 com.dshm.dshmbeta 未在 AGC 注册，必然禁用；')],
+  ['SyncStore 把提示退回「数据类型名称 = 本地表名」旧错误口径', STORE,
+    (s) => s.replace('「本地表名称」必须填 ${SYNC_TABLE_NAME}；',
+      () => '数据类型名称必须为 ${SYNC_TABLE_NAME}；')],
+  ['SyncStore 提示脱离契约另写一份云侧配置', STORE,
+    (s) => s.replace('容器 ${SYNC_CONTAINER}；', () => '容器 DSHM；')],
+  ['SyncContract 把 payload 从 Asset 降级成 TEXT', CONTRACT,
+    (s) => s.replace("name: 'payload', type: SyncColumnType.ASSET", "name: 'payload', type: SyncColumnType.TEXT")],
+  ['SyncContract 偷偷给列加 NOT NULL', CONTRACT,
+    (s) => s.replace('return `${c.name} ${c.type}${c.primaryKey ? \' PRIMARY KEY\' : \'\'}`;',
+      () => 'return `${c.name} ${c.type} NOT NULL${c.primaryKey ? \' PRIMARY KEY\' : \'\'}`;')],
+  ['SyncContract 云侧数据类型名带下划线', CONTRACT,
+    (s) => s.replace("SYNC_CLOUD_OBJECT_TYPE: string = 'dshmsyncunits'", "SYNC_CLOUD_OBJECT_TYPE: string = 'dshm_sync_units'")],
 ];
 for (const [label, rel, mutate] of arms) {
   const mutated = mutate(texts[rel]);

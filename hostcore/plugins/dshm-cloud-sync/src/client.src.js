@@ -94,6 +94,12 @@ function emptyState() {
 		maskedUnionId: '',
 		/* docs/378：账号展示名（昵称 / 匿名手机号 / 匿名邮箱）；老壳无此字段时回退「已登录」 */
 		accountLabel: '',
+		/*
+		 * 登录进行中 / 最近一次失败原因（2026-12-09 新增）。
+		 * 老壳没有这两个字段时按"未在登录、无失败原因"处理（只增不改）。
+		 */
+		loggingIn: false,
+		loginNote: '',
 		displayName: '华为账号用户',
 		cloudText: '尚未检测',
 		cloudOk: false,
@@ -163,6 +169,12 @@ function readState() {
 		signedIn: parsed.signedIn === true,
 		authExpired: parsed.authExpired === true,
 		restoreNote: typeof parsed.restoreNote === 'string' ? parsed.restoreNote : '',
+		/*
+		 * 登录进行中 / 失败原因（2026-12-09）。**缺字段按 false / 空串**：
+		 * 老壳配新插件不会因此把"正在登录"永远显示下去。
+		 */
+		loggingIn: parsed.loggingIn === true,
+		loginNote: typeof parsed.loginNote === 'string' ? parsed.loginNote : '',
 		maskedUnionId: String(pick('maskedUnionId')),
 		accountLabel: String(pick('accountLabel')),
 		displayName: String(pick('displayName')),
@@ -437,6 +449,22 @@ function ScopeList() {
 }
 
 /**
+ * 登录动作已发出、尚未收敛（2026-12-09）。
+ *
+ * 【为什么需要它】`act('login')` 的回执是「正在登录华为账号…」，而这条提示**不会自己消失**。
+ * 旧行为在系统授权不落地时（自签证书 / AGC 未登记本应用签名指纹）会让分区永远转圈，
+ * 用户看不到任何原因。现在由原生侧给出有终态的 `loggingIn` / `loginNote`，这里负责收敛提示。
+ *
+ * 【为什么放模块级】同一时刻只有一个设置分区实例；组件体内的局部变量每次重渲染都会重置，
+ * 用它记"待收敛"会丢。模块级变量既不受重渲染影响，也不依赖 React 的 useRef
+ * （门禁的 React 桩只实现 useState/useEffect）。
+ *
+ * `saw` 记录"是否亲眼见过 loggingIn=true"：确认框还没点「登录」时原生侧尚未开始登录，
+ * 不能把"还没开始"误判成"登录失败"。
+ */
+let loginPending = null;
+
+/**
  * 云同步设置分区。
  *
  * 【刷新策略】桥是同步的，但状态会变（长任务在原生侧跑）。**1500ms** 轮询，
@@ -514,9 +542,61 @@ function CloudSyncSection(ownerProps) {
 			setNotice({ text: r.message || '操作未受理', error: true });
 			return;
 		}
+		if (action === 'login') {
+			/* 记下发起时刻；收敛由下面那个 effect 负责（见 loginPending 注释） */
+			loginPending = { at: Date.now(), saw: false };
+		}
 		setNotice({ text: r.message || okText, error: false });
 		setState(readState());
 	};
+
+	/*
+	 * 登录提示收敛（2026-12-09）：保证「正在登录华为账号…」**一定会结束**。
+	 *
+	 * 四条出口：
+	 *   ① 已登录                                   → 「已登录华为账号」
+	 *   ② 原生侧已给出失败原因（loginNote 非空）     → 立即显示该原因
+	 *   ③ 见过 loggingIn=true 后又变回 false        → 「登录未完成，请重试」
+	 *   ④ 一直没开始或一直没结束（用户取消了确认框 / 系统无响应）→ 90 秒后按超时收口
+	 *
+	 * 【为什么依赖整个 state 而不是三个字段】出口 ④ 是**时间**触发的，而 effect 只在依赖变化时重跑。
+	 * 依赖写成 [signedIn, loggingIn, loginNote] 时，若这段时间三个字段都没变（正是"系统无响应"的
+	 * 典型形状），effect 一次都不会重跑，90 秒那条出口**永远不会触发** —— 真机实测复现过：
+	 * 提示从 20:27:44 一直挂到 20:29:38 仍未收敛，而未登录行已经显示出了失败原因。
+	 * `readState()` 每次轮询都返回**新对象**，依赖整个 state 即可让 effect 跟着 1.5s 的轮询重跑。
+	 *
+	 * 【为什么 ② 要排在 ③ 前面】`silentSignIn()` 失败得很快时（实测「Invalid clientId or profile」
+	 * 在一个轮询周期内就返回），插件可能**一次都没亲眼见过 loggingIn=true**，此时 `saw` 仍是 false，
+	 * 若不先看 loginNote 就会掉进 ④ 白等 90 秒。loginNote 非空本身就是"原生侧已收敛"的终态信号。
+	 */
+	React.useEffect(() => {
+		if (loginPending === null) {
+			return;
+		}
+		if (state.signedIn) {
+			loginPending = null;
+			setNotice({ text: '已登录华为账号', error: false });
+			return;
+		}
+		if (state.loggingIn) {
+			loginPending.saw = true;
+			return;
+		}
+		if (state.loginNote) {
+			loginPending = null;
+			setNotice({ text: state.loginNote, error: true });
+			return;
+		}
+		if (loginPending.saw) {
+			loginPending = null;
+			setNotice({ text: '登录未完成，请重试', error: true });
+			return;
+		}
+		if (Date.now() - loginPending.at > 90000) {
+			loginPending = null;
+			setNotice({ text: '登录未完成：等待系统授权超时，请重试', error: true });
+		}
+	}, [state]);
 
 	const groups = [];
 
@@ -529,7 +609,8 @@ function CloudSyncSection(ownerProps) {
 				jsx(Row, {
 					key: 'r',
 					title: state.authExpired ? '需重新登录' : '未登录',
-					hint: state.restoreNote || '登录后，换到另一台设备用同一个华为账号即可拉取并导入，继续之前的工作。'
+					/* 最近一次登录失败原因优先（2026-12-09）：否则用户点完登录只看到"未登录"，不知道发生了什么 */
+					hint: state.loginNote || state.restoreNote || '登录后，换到另一台设备用同一个华为账号即可拉取并导入，继续之前的工作。'
 				}),
 				jsx('div', {
 					key: 'a',

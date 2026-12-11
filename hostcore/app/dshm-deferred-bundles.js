@@ -40,6 +40,7 @@
  */
 
 const fs = require('node:fs');
+const { writeOverlaySync } = require('./dshm-yaml-guard.cjs');
 const path = require('node:path');
 
 /** 延迟清单文件名（profile 目录下；种子覆盖不会碰 `.dshm-*`）。 */
@@ -227,7 +228,8 @@ function stripDeferredBlock(patchPath) {
     const original = fs.readFileSync(patchPath, 'utf8');
     const next = stripDeferredText(original);
     if (next === original) { return false; }
-    fs.writeFileSync(patchPath, next, 'utf8');
+    const guarded = writeOverlaySync(patchPath, next);
+    if (!guarded.ok) { return false; }
     return true;
   } catch (e) {
     return false;
@@ -411,11 +413,16 @@ function deferUserBundles(profileDir, opts) {
        * 只在确实清掉了历史块/孤儿标记时才回写，避免每次启动都改 patch（会惊动 HMR）。
        */
       if (text !== original) {
-        fs.writeFileSync(patchPath, text, 'utf8');
-        log('用户插件延迟挂载：无可延迟行，已清掉旧的延迟块标记');
+        const guardedEmpty = writeOverlaySync(patchPath, text);
+        if (guardedEmpty.ok) log('用户插件延迟挂载：无可延迟行，已清掉旧的延迟块标记');
+        else diag('用户插件延迟挂载：清块写盘校验失败（保留旧文件）：' + String(guardedEmpty.reason));
       }
     } else {
-      fs.writeFileSync(patchPath, text + '\n' + block.join('\n') + '\n' + MARKER_END + '\n', 'utf8');
+      const guardedBlock = writeOverlaySync(patchPath, text + '\n' + block.join('\n') + '\n' + MARKER_END + '\n');
+      if (!guardedBlock.ok) {
+        diag('用户插件延迟挂载：延迟块写盘校验失败（保留旧文件）：' + String(guardedBlock.reason));
+        return;
+      }
       log('用户插件延迟挂载：' + deferred.join('、')
         + ' 保留在 dsh.profile.bundles（插件页可见），其 ' + String(rows.length)
         + ' 行在 patch 层标 disabled，壳就绪后由 dshm-boot-extras 挂载');

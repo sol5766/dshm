@@ -38,6 +38,16 @@ import { makeUnitId } from './SyncModel';
 import { PluginManifest, PluginSpec, readPluginManifest, toInstallPayload } from './PluginManifest';
 import { diffPlugins, PluginDiff, PluginRestoreReport, runPluginRestore } from './PluginRestore';
 
+/**
+ * 登录"进行中"状态的硬上限（毫秒）。
+ *
+ * 【为什么需要它】`silentSignIn()` 自身已有 30 秒超时（`SILENT_SIGN_IN_TIMEOUT_MS`），
+ * 但状态机不能只靠调用方守约：任何一条漏掉 `endLogin()` 的路径都会让设置分区永远停在
+ * 「正在登录华为账号…」（2026-12-09 真机实测：自签包登录挂了 60 秒以上仍无终态）。
+ * 这里比调用层超时多留 15 秒余量，超过即强制收敛并留下原因。
+ */
+const LOGIN_HARD_LIMIT_MS: number = 45000;
+
 /** 待同步范围的概况（给 UI 显示，不暴露绝对路径）。 */
 export interface SyncScopeSummary {
   sessionCount: number;
@@ -245,14 +255,55 @@ export class SyncEngine {
   private static accountSaveError: string = '';
   private static restoring: boolean = false;
   private static loginRequest: number = -1;
+  /** 本次登录发起时刻（毫秒）；用于给"系统永不返回"兜一个硬上限。 */
+  private static loginStartedAt: number = 0;
+  /** 最近一次登录失败的原因（成功登录即清空）；供分区显示，不再让 UI 无限转圈。 */
+  private static loginNote: string = '';
 
   static beginLogin(): number {
     SyncEngine.loginRequest = ++SyncEngine.generation;
+    SyncEngine.loginStartedAt = Date.now();
+    SyncEngine.loginNote = '';
     return SyncEngine.loginRequest;
   }
 
   static endLogin(request: number): void {
-    if (request === SyncEngine.loginRequest) { SyncEngine.loginRequest = -1; }
+    if (request === SyncEngine.loginRequest) {
+      SyncEngine.loginRequest = -1;
+      SyncEngine.loginStartedAt = 0;
+    }
+  }
+
+  /**
+   * 登录是否仍在进行（分区据此显示"正在登录"，**且保证一定会结束**）。
+   *
+   * 【为什么要有硬上限】`silentSignIn()` 已经加了超时，但状态机不能只依赖调用方守约：
+   * 若某条路径漏了 `endLogin()`，分区会永远停在"正在登录…"。这里再加一道保险：
+   * 超过 {@link LOGIN_HARD_LIMIT_MS} 一律视为已结束，并留下一句可读的原因。
+   */
+  static isLoggingIn(): boolean {
+    if (SyncEngine.loginRequest === -1) {
+      return false;
+    }
+    if (SyncEngine.loginStartedAt > 0 && Date.now() - SyncEngine.loginStartedAt > LOGIN_HARD_LIMIT_MS) {
+      SyncEngine.loginRequest = -1;
+      SyncEngine.loginStartedAt = 0;
+      if (SyncEngine.loginNote.length === 0) {
+        SyncEngine.loginNote = '登录超时：系统未返回授权结果（常见于 AGC 未登记本应用签名证书指纹）';
+      }
+      return false;
+    }
+    return true;
+  }
+
+  /** 最近一次登录失败原因（空串 = 没有失败或已成功登录）。 */
+  static loginFailureNote(): string {
+    return SyncEngine.loginNote;
+  }
+
+  /** 记录一次登录失败原因（成功登录时传空串清空）。 */
+  static noteLoginResult(note: string): void {
+    SyncEngine.loginNote = note === undefined || note === null ? '' : String(note);
   }
   private static restoreAfter: number = 0;
   static authExpired: boolean = false;
@@ -348,6 +399,8 @@ export class SyncEngine {
 
   static adoptLogin(unionId: string): void {
     if (unionId.length > 0 && unionId === SyncEngine.unionId) { return; }
+    /* 登录成功：清掉上一次的失败原因，否则分区会一直显示旧原因 */
+    SyncEngine.loginNote = '';
     const store = SyncEngine.accountPrefs;
     const restore = !SyncEngine.accountDirty && SyncEngine.unionId.length === 0 && store !== undefined;
     let label: string = '';

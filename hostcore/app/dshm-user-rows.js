@@ -31,6 +31,7 @@
  */
 
 const fs = require('node:fs');
+const { checkOverlayText } = require('./dshm-yaml-guard.cjs');
 const path = require('node:path');
 
 const USER_ROWS_FILENAME = '.dshm-plugin-rows.yml';
@@ -838,7 +839,9 @@ function composeUserRows(profileDir, io) {
           + (entry.endsWith('\n') ? '\n' : '');
       });
     if (selected !== seed) {
-      fs.writeFileSync(patchPath, selected, 'utf8');
+      const selectedVerdict = checkOverlayText(selected);
+      if (selectedVerdict.ok) fs.writeFileSync(patchPath, selected, 'utf8');
+      else iLog('cordis.patch.yml 写入被护栏拦下（保留旧文件）：' + String(selectedVerdict.reason));
       seed = selected;
     }
   }
@@ -909,6 +912,8 @@ function composeUserRows(profileDir, io) {
   // 同目录原子替换：不因写入中断把运行配置留成半份。
   const tmpPatch = `${patchPath}.compose-${process.pid}-${require('node:crypto').randomUUID()}`;
   try {
+    const composedVerdict = checkOverlayText(composed);
+    if (!composedVerdict.ok) { iLog('cordis.patch.yml 合成结果校验失败（保留旧文件）：' + String(composedVerdict.reason)); return; }
     fs.writeFileSync(tmpPatch, composed, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     if (fs.readFileSync(tmpPatch, 'utf8') !== composed) { throw new Error('合成运行配置读回不一致'); }
     fs.renameSync(tmpPatch, patchPath);

@@ -5057,6 +5057,17 @@ function toolchainWrapperScript(name) {
     // 子进程类命令无论位于选项之前还是之后都必须经过垫片。
     `  P="${gitCompatLib}"`,
     '  if [ -n "$P" ] && [ -f "$P" ]; then',
+    // 【Issue #24】垫片 DT_NEEDED 是 libc.so（鸿蒙 musl 名），Alpine git 只有
+    // libc.musl-aarch64.so.1；缺 libc.so 时加载器会跳过这次 LD_PRELOAD ⇒ 134 依旧。
+    // 在 $G/usr/lib 补 soname 软链；DSHM_GIT_DEBUG=1 时打印垫片/软链与预加载自检。
+    '    if [ ! -e "$G/usr/lib/libc.so" ]; then',
+    '      ln -s libc.musl-aarch64.so.1 "$G/usr/lib/libc.so" 2>/dev/null || true',
+    '    fi',
+    '    if [ -n "$DSHM_GIT_DEBUG" ]; then',
+    '      echo "git-wrapper: shim=$P" >&2',
+    '      echo "git-wrapper: libc.so=$( [ -e "$G/usr/lib/libc.so" ] && echo yes || echo no )" >&2',
+    '      LD_PRELOAD="$P" "$G/usr/bin/git" --version >&2 || true',
+    '    fi',
     '    LD_PRELOAD="$P" exec "$G/usr/bin/git" "$@"',
     '  fi',
     '  echo "git：该子命令在端侧不可用——它需要 git 起子进程，而平台 libc 不支持" >&2',

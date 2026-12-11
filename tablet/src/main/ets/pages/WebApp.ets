@@ -2995,6 +2995,45 @@ const COMPOSER_PIN_SHIM_JS: string = `(function () {
   log('installed');
 })();`
 
+/**
+ * 触摸按压高亮去除（2026-12-09，用户手机复现：点按钮背后闪一块灰色矩形）。
+ *
+ * 【根因】ArkWeb 内核（Blink）对**触摸**点击会在被点元素背后涂一层默认
+ * tap highlight（半透明灰矩形）；鼠标点击不触发 —— 与 Web 开发里
+ * 「鼠标没事、手指一点就一块高亮」是同一机制。官方前端面向桌面 Electron，
+ * 没有写 `-webkit-tap-highlight-color`，端侧就吃到内核默认值：
+ * 圆角按钮背后露出直角灰块，即用户看到的「很丑的按压高亮」。
+ *
+ * 【修法】documentStart 注入一条继承性 CSS：html 上置 transparent，
+ * 全树继承 ⇒ 内核不再涂高亮。`!important` 保证晚于垫片注入的官方样式
+ * （同属性若写 :root，特异度更高）也压不过它。**不改上游源码、不改核心树**；
+ * 官方自己的 :active 按压反馈原样保留（那是设计语义，不是平台伪影）。
+ *
+ * 【为什么挂 documentElement 兜底】documentStart 时 head 可能为空
+ * （同 COMPOSER_PIN_SHIM_JS 头注）；documentElement 此刻已在，样式挂在
+ * html 下同样生效。DOMContentLoaded 再幂等补一次，防早期结构变动。
+ * 不挂常驻定时器：静态样式每份文档加载挂一次即可，SPA 路由切换不卸载。
+ *
+ * 【验收信号】DOM 里存在 style#dshm-tap-highlight-style；手指点按任意
+ * 按钮不再出现灰色矩形；鼠标点击行为不变。需真机复验。
+ */
+const TAP_HIGHLIGHT_SHIM_JS: string = `(function () {
+  if (globalThis.__DSHM_TAP_HL__) { return; }
+  globalThis.__DSHM_TAP_HL__ = true;
+  var STYLE_ID = 'dshm-tap-highlight-style';
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID) !== null) { return; }
+    var host = document.head || document.documentElement;
+    if (!host) { return; }
+    var style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = 'html{-webkit-tap-highlight-color:transparent !important}';
+    host.appendChild(style);
+  }
+  ensureStyle();
+  document.addEventListener('DOMContentLoaded', function () { ensureStyle(); });
+})();`
+
 const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_AI_DISCLOSURE__) { return; }
   var ID = 'dshm-ai-disclosure';
@@ -5346,6 +5385,9 @@ struct WebApp {
     silentSignIn(ctx).then((result): void => {
       if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.CANCELED) {
+        /* 取消也要给用户一句回执：否则分区停在"正在登录…"直到下一次动作 */
+        SyncEngine.noteLoginResult(result.reason);
+        this.cloudToast(result.reason);
         return;
       }
       if (result.kind === SilentSignInKind.OK) {
@@ -5365,10 +5407,18 @@ struct WebApp {
           /* 资料读取失败不弹提示、不阻断同步：保持「已登录」即可 */
         });
       } else {
+        /*
+         * 失败（含新增的 TIMEOUT）：把原因写进状态，分区下一拍就显示，
+         * 不再出现"系统已返回、应用侧无限转圈"的悬空态。
+         */
+        SyncEngine.noteLoginResult(result.reason);
         this.cloudToast(result.reason);
       }
     }).catch((): void => {
-      if (request === SyncEngine.currentGeneration()) { this.cloudToast('登录失败'); }
+      if (request === SyncEngine.currentGeneration()) {
+        SyncEngine.noteLoginResult('登录失败');
+        this.cloudToast('登录失败');
+      }
     }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
@@ -6125,6 +6175,8 @@ struct WebApp {
     /* AI 生成标识：同样认 .dshm-frame 的主列；排在侧栏/玻璃之后即可。 */
     { script: AI_DISCLOSURE_SHIM_JS, scriptRules: ['*'] },
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
+    /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
+    { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */

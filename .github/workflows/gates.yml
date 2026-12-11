@@ -117,6 +117,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-composer-pin.mjs --self-test
 
+      # 2026-12-09：触摸按压高亮去除（tap highlight 是平台伪影；官方 :active 保留）。
+      - name: 门禁 · check-tap-highlight（三壳声明 + 注入登记 / transparent !important / head 兜底 / 幂等 / 三壳一致 · 带 9 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tap-highlight.mjs && node tools/check-tap-highlight.mjs --self-test
+
       - name: 门禁 · check-phone-viewport-grid
         if: ${{ !cancelled() }}
         run: node tools/check-phone-viewport-grid.mjs --self-test

@@ -130,6 +130,7 @@ FILES.push('dshm-oss-pair.cjs');
 FILES.push('dshm-oss-connect.cjs');
 FILES.push('dshm-oss-host.cjs');
 FILES.push('dshm-oss-plugin-bridge.cjs');
+FILES.push('dshm-yaml-guard.cjs');
 FILES.push('oss-secure-transport.mjs');
 FILES.push('vendor-qrcode.cjs');
 // 远程连接客户端（Hostkit 隧道）：与 phone-client.mjs 的 ./core 相对导入保持一致。

@@ -31,7 +31,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { sha256OfFile } from '../system/FileDigest';
 import { TaskProgress, UnitMetadata, UNIT_METADATA_SCHEMA } from './SyncModel';
 import { UploadStage, UnitOutcome, initialProgress, SyncUnit } from './SyncModel';
-import { discardUnregisteredAsset, enableCloudSync, openStore, reusableAsset, runCloudSync, stageAsset, statByKind, StoreResult, upsertUnit } from './SyncStore';
+import { discardUnregisteredAsset, enableCloudSync, openStore, reusableAsset, runCloudSync, stageAsset, statByKind, StoreResult, takeSyncNotice, upsertUnit } from './SyncStore';
 import { PlanResult, UnitPlan } from './SyncPlanner';
 import { encodeMetadata, UnitKind, deviceIdNow } from './SyncModel';
 
@@ -193,6 +193,8 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   /* ── CLOUD_SYNC：声明 + 触发，等云端给结论 ─────────────────────── */
   task.check();
   let cloudError: string = '';
+  /* 云端返回成功但走了 -1108 复核时的一句话说明（见 SyncStore.takeSyncNotice） */
+  let cloudNotice: string = '';
   if (progress.succeeded > 0 || progress.skipped > 0) {
     progress.stage = UploadStage.CLOUD_SYNC;
     progress.note = '正在同步到云端…';
@@ -213,6 +215,9 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
       task.check();
       if (!syncRes.ok) {
         cloudError = syncRes.error;
+      } else {
+        /* 云端说"成功"但背后可能走了 -1108 复核（见 SyncStore.runCloudSync 注释） */
+        cloudNotice = takeSyncNotice();
       }
     }
   }
@@ -245,7 +250,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   sink(copyOf(progress));
 
   const summary: string = okAll
-    ? `已同步 ${progress.succeeded} 项（${verified}）`
+    ? `已同步 ${progress.succeeded} 项（${verified}）${cloudNotice.length > 0 ? '；' + cloudNotice : ''}`
     : (failedCount > 0
       ? `${progress.succeeded} 项成功、${failedCount} 项失败`
       : `本地已写入 ${progress.succeeded} 项，但云端同步未成功：${cloudError}`);
