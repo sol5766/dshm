@@ -1782,7 +1782,10 @@ struct DesktopWorkspace {
     }
     const data = this.data;
     data.onPluginManagerChanged = (): void => {
-      if (this.pageActive && this.data === data) { this.skinPluginManagerEpoch += 1; }
+      if (this.pageActive && this.data === data) {
+        this.skinPluginManagerEpoch += 1;
+        hilog.info(0x0D5A, 'DshPluginEpoch', 'manager changed epoch=%{public}d', this.skinPluginManagerEpoch);
+      }
     };
     // 与排程面板共用同一份目录；投影成「会话 id → 条数」，等值时不重建 Map。
     /* 目录实例与 data 同寿命：data.stop() 会释放它，这里不必另存退订句柄。 */
@@ -11044,6 +11047,7 @@ struct DesktopWorkspace {
               this.workbenchSessionId() : '',
             onSessionPanelBackChanged: (dismiss: (() => void) | undefined): void => { this.sessionPanelBack = dismiss; },
             developerTools: this.codingTools.enabled,
+            pluginEpoch: this.skinPluginManagerEpoch,
             host: this.data?.actions, replyMedia: this.replyMedia,
             cordis: this.data?.cordis,
             scheduleCatalog: this.data?.scheduleCatalog,
@@ -12746,6 +12750,7 @@ struct DesktopWorkspace {
                 // 侧栏、顶栏与右坞仍由原生工作台承担（保持非会话面板的既有行为）。
                 DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL,
                   cordisPlugin: this.cordisPanelPlugin,
+                  pluginEpoch: this.skinPluginManagerEpoch,
                   compact: this.workbenchWidth < 768,
                   onClose: (): void => { this.panel = 'session'; } })
               } else if (this.panel === 'conversation-views' && this.ready && this.data !== undefined &&

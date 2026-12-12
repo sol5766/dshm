@@ -216,6 +216,8 @@ const MAX_COMMAND_DRAFT_KIND_CHARS: number = 64;
 const POLL_MS: number = 900;
 /** 文档已加载但桥一直不就绪的容忍上限：超时落到失败卡，给出重试。 */
 const BRIDGE_TIMEOUT_MS: number = 12000;
+/** 插件清单变化后的重载防抖：装机 / 启停会连发多条事件，抖动期内只重载一次。 */
+const PLUGIN_RELOAD_DEBOUNCE_MS: number = 600;
 /** generalInline 内容高度上限：测量值按严格整数、0..上限归一化，异常页面不能把设置轨道撑爆。 */
 const MAX_INLINE_CONTENT_HEIGHT: number = 20000;
 /** generalInline 探测期保留的最小有效视口（vp）：高度为 0 时 ArkWeb 无法保持 controller 存活。 */
@@ -1098,6 +1100,14 @@ export struct DesktopNativePluginSurface {
    */
   @Prop @Watch('cordisChanged') cordisPlugin: string = '';
   /**
+   * 插件清单变化代号（宿主在 `onPluginManagerChanged` 时自增）。
+   *
+   * 原版页面的模块与槽位注册在文档加载时就固定了：插件被停用 / 启用 / 升级后，已挂载的
+   * 原版面不会自己换，会继续显示旧 DOM。这里在代号变化后**防抖重载一次**，让停用真正生效、
+   * 启用真正回来。只在页面已就绪时重载，装机过程里的连续事件不会把面刷成白屏。
+   */
+  @Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;
+  /**
    * 行内投影卡的悬停回执：指针进了 / 离开了这张卡。宿主据此把目标行留一小段宽容期，
    * 否则指针从行挪到卡上会先丢行悬停、卡当场自己消失（点不到卡里的插件控件）。
    * 其它模式不回调。
@@ -1248,6 +1258,7 @@ export struct DesktopNativePluginSurface {
   /** 最近一次交接给父级的原版行（仅用于变化比较）。 */
   private inlineMenuRowsEmitted: DesktopNativePluginMenuItem[] = [];
   private bridgeDeadline: number = 0;
+  private pluginReloadTimer: number = -1;
 
   aboutToAppear(): void {
     this.alive = true;
@@ -1268,6 +1279,10 @@ export struct DesktopNativePluginSurface {
     this.downloadDelegate = undefined;
     this.cancelInputOverlayRecovery(true);
     this.stop();
+    if (this.pluginReloadTimer !== -1) {
+      clearTimeout(this.pluginReloadTimer);
+      this.pluginReloadTimer = -1;
+    }
     // 双世代同时作废：此刻可能还有一次 runJavaScript 在飞。
     this.documentEpoch++;
     this.revision++;
@@ -1289,6 +1304,20 @@ export struct DesktopNativePluginSurface {
   /** 换 cordis 目标插件 = 换一页：整轮作废重载，别拿上一个插件的面板继续显示。 */
   private cordisChanged(): void {
     this.restart();
+  }
+
+  /** 插件清单变了：就绪后防抖重载一次，停用 / 启用 / 升级才会在原版面里真正生效。 */
+  private pluginEpochChanged(): void {
+    hilog.info(0x0D5A, 'DshPluginEpoch', 'watch epoch=%{public}d ready=%{public}s alive=%{public}s',
+      this.pluginEpoch, String(this.readyDoc), String(this.alive));
+    if (!this.alive || !this.readyDoc) { return; }
+    if (this.pluginReloadTimer !== -1) { clearTimeout(this.pluginReloadTimer); }
+    this.pluginReloadTimer = setTimeout((): void => {
+      this.pluginReloadTimer = -1;
+      if (!this.alive || !this.readyDoc) { return; }
+      hilog.info(0x0D5A, 'DshPluginEpoch', 'reload mode=%{public}s epoch=%{public}d', this.mode, this.pluginEpoch);
+      this.restart();
+    }, PLUGIN_RELOAD_DEBOUNCE_MS);
   }
 
   private menuTargetChanged(): void {

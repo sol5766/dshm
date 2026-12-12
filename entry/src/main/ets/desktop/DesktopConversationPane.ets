@@ -237,6 +237,8 @@ export struct DesktopConversationPane {
   @Prop settledLinkFocusOccurrence: string = '';
   onSettledKeyboardLink?: (href: string) => void;
   @Prop @Watch('codingToolsChanged') developerTools: boolean = true;
+  /** 插件清单变化代号：透传给原版输入浮层，让它在停用 / 启用后重载、右槽跟着来去。 */
+  @Prop pluginEpoch: number = 0;
   onTimelineReceipt: (session: string, tree: string, task: string) => void = (): void => {};
   onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
   onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
@@ -6162,6 +6164,8 @@ export struct DesktopConversationPane {
         this.composerControlsVisible() && !this.pluginToolsOpen) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY, sessionId: this.sessionId,
+          // 插件清单变化（停用/启用/升级）时让这块原版输入浮层重载一次，右槽才会跟着来去。
+          pluginEpoch: this.pluginEpoch,
           inputOverlayAnchor: this.inputOverlayAnchor,
           inputOverlayState: this.inputOverlayState,
           inputOverlayRightAnchor: this.inputRightAnchor,

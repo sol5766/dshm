@@ -2461,6 +2461,34 @@ function checkSurfaceWindowOpen(source) {
     'the accepted link must go through the system open bridge');
 }
 
+/*
+ * 插件清单变化 → 已挂载的原版面重载：
+ *   · 原版页面的模块与槽位注册在文档加载时就固定，停用 / 启用 / 升级后不重载就会继续
+ *     显示旧 DOM（右槽药丸、原版面板都属于这一类）；
+ *   · 只在页面已就绪时重载，并且走防抖——装机过程会连发多条插件事件；
+ *   · 组件卸载必须把待定的重载计时器清掉，否则会对着已销毁的宿主再 restart 一次。
+ */
+function checkPluginEpochReload(source) {
+  assert.ok(source.includes("@Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;"),
+    'surfaces must watch the plugin-manager epoch');
+  assert.ok(source.includes("const PLUGIN_RELOAD_DEBOUNCE_MS: number = 600;"),
+    'the plugin reload must keep a named debounce');
+  assert.ok(source.includes('private pluginEpochChanged(): void {'),
+    'surfaces must implement the plugin-manager reload hook');
+  assert.ok(source.includes("    if (!this.alive || !this.readyDoc) { return; }\n    if (this.pluginReloadTimer !== -1)"),
+    'a plugin change may only reload a mounted, ready document');
+  assert.ok(source.includes('clearTimeout(this.pluginReloadTimer);') &&
+    source.includes('this.pluginReloadTimer = setTimeout((): void => {'),
+  'plugin changes must be debounced through the reload timer');
+  const reloadBody = source.slice(source.indexOf('this.pluginReloadTimer = setTimeout((): void => {'));
+  assert.ok(reloadBody.includes('if (!this.alive || !this.readyDoc) { return; }') &&
+    reloadBody.includes('this.restart();'),
+  'the debounced reload must re-check the surface before restarting');
+  assert.ok(source.includes('if (this.pluginReloadTimer !== -1) {\n      clearTimeout(this.pluginReloadTimer);\n' +
+    '      this.pluginReloadTimer = -1;\n    }'),
+  'an unmounted surface must drop its pending reload');
+}
+
 function checkCordisPanelTarget(source, nativeSource) {
   assert.ok(source.includes("const CORDIS_PLUGIN_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_CORDIS_PLUGIN__';"),
     'the cordis target global must stay a named constant');
@@ -4050,6 +4078,7 @@ checkSidebarSessionRow(original);
 checkSidebarSessionRowSurface(nativeSurface);
 checkCordisPanelTarget(original, nativeSurface);
 checkSurfaceWindowOpen(nativeSurface);
+checkPluginEpochReload(nativeSurface);
 checkComposerDock(original);
 checkNativeMenuCapturedTargets(original);
 checkShellOverlayCapturedTargets(original);
@@ -4433,6 +4462,22 @@ if (process.argv.includes('--self-test')) {
   const windowOpenDropped = nativeSurface.replace('.multiWindowAccess(true)', '.multiWindowAccess(false)');
   assert.ok(windowOpenDropped !== nativeSurface, 'expected window-open drop mutation anchor was not found');
   assert.throws(() => checkSurfaceWindowOpen(windowOpenDropped));
+
+  // 插件清单重载：就绪前也重载、去掉防抖、卸载不清计时器，都必须红。
+  const epochNoReadyGate = nativeSurface.replace(
+    '    if (!this.alive || !this.readyDoc) { return; }\n    if (this.pluginReloadTimer !== -1)',
+    '    if (!this.alive) { return; }\n    if (this.pluginReloadTimer !== -1)');
+  assert.ok(epochNoReadyGate !== nativeSurface, 'expected plugin epoch ready-gate mutation anchor was not found');
+  assert.throws(() => checkPluginEpochReload(epochNoReadyGate));
+  const epochNoDebounce = nativeSurface.replace(
+    'this.pluginReloadTimer = setTimeout((): void => {', 'const run = ((): void => {');
+  assert.ok(epochNoDebounce !== nativeSurface, 'expected plugin epoch debounce mutation anchor was not found');
+  assert.throws(() => checkPluginEpochReload(epochNoDebounce));
+  const epochKeepsTimer = nativeSurface.replace(
+    'if (this.pluginReloadTimer !== -1) {\n      clearTimeout(this.pluginReloadTimer);\n' +
+    '      this.pluginReloadTimer = -1;\n    }', '');
+  assert.ok(epochKeepsTimer !== nativeSurface, 'expected plugin epoch cleanup mutation anchor was not found');
+  assert.throws(() => checkPluginEpochReload(epochKeepsTimer));
   // 投影卡回到 incognito ⇒ 公告每挂一次重弹，行骨架拿不到，必须红。
   const rowIncognito = nativeSurface.replace(
     'incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() ||',
