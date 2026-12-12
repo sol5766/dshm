@@ -380,6 +380,8 @@ compact 用量胶囊原先把点击降级为提示，现改为可点击打开同
 
 **当前构建冷启基线（2026-12-12，本机 2in1，QA 应用，14 个已装 bundle 含 `dsh-cost-meter` / `dsh-workflow-canvas` / `dsh-pet` 0.4.14）**：三次交错冷启，`DSHM-TRACE loadContent 回调到达` → `DSHM-TRACE ArkUI 工作区和会话列表可见` 分别是 3381 / 3358 / 3369 ms，中位 **3369 ms**（跨度 23 ms）。这是本机当前基线，后续改输入浮层/插件面时用它比回归；`dist/acceptance/20261212-coldstart-baseline/traces.txt` 存原始时间戳。
 
+`400 轮 / 20,000 步` 长会话（`synthetic-perf-400t-20000s-framed`）在一连串插件安装、升级、被拒安装与多次冷启之后，`session/state` 仍报 `cursor = 61203`、`active:false`、`queue:null`、`pendingInput:[]` ⇒ 数据没被这些写操作破坏。注意：该会话当前不在可见工作区的侧栏列表里，**UI 打开/滚动读数本轮没取到**，长会话 UI 回归仍需先定位它再验（证据 `dist/acceptance/20261212-long-session-integrity/`）。
+
 分段计时（真机 hilog，三次冷启动）：客户端 `desktopTranscriptRows` 为 0–1ms（只有 6 个可见行），
 打开会话时出现两次相同的投影 RPC（冷 147ms + 32ms，约 180ms 的宿主往返）。`DesktopConversation.loadSelection`
 增加按 endpoint+args 的并发单飞后，两次调用合并到同一 Promise，真机日志显示 `shared=1`、两者同一时刻完成，
