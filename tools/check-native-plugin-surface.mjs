@@ -2440,6 +2440,27 @@ function checkSidebarSessionRowSurface(source) {
  *     否则会把别的插件的面板当成它的客户端页；
  *   · 原生侧只在 `main-panel` 形态注入这个键，等待期保持加载态并顺延桥接期限，不落失败卡。
  */
+/*
+ * 插件面 `window.open` / `target="_blank"`：
+ *   · 宿主没有浏览器标签页 ⇒ 不建 ArkWeb 子窗，但**必须**把 handler 的控制器显式置空，
+ *     否则新窗口的渲染进程会被卡住（SDK web.d.ts 原文）；
+ *   · 只把 http(s) 交给系统外开桥，`about:` / `javascript:` / `data:` / `file:` 一律丢弃，
+ *     否则插件可以借 `window.open` 把内部页塞给系统或执行脚本类协议。
+ */
+function checkSurfaceWindowOpen(source) {
+  assert.ok(source.includes('.allowWindowOpenMethod(true)') && source.includes('.multiWindowAccess(true)'),
+    'plugin surfaces must let window.open and target=_blank reach the native handler');
+  assert.ok(source.includes('.onWindowNew((event: OnWindowNewEvent): void => {'),
+    'plugin surfaces must handle the new-window event themselves');
+  assert.ok(source.includes('event.handler.setWebController(null);'),
+    'the rejected child window must be closed explicitly or its renderer blocks');
+  assert.ok(source.includes('const href: string = '), 'the new-window target must be read once');
+  assert.ok(source.includes("if (!lower.startsWith('http://') && !lower.startsWith('https://')) { return; }"),
+    'only http(s) may leave the app');
+  assert.ok(source.includes('openExternalUrl(value).catch((): void => {});'),
+    'the accepted link must go through the system open bridge');
+}
+
 function checkCordisPanelTarget(source, nativeSource) {
   assert.ok(source.includes("const CORDIS_PLUGIN_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_CORDIS_PLUGIN__';"),
     'the cordis target global must stay a named constant');
@@ -4028,6 +4049,7 @@ checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
 checkSidebarSessionRowSurface(nativeSurface);
 checkCordisPanelTarget(original, nativeSurface);
+checkSurfaceWindowOpen(nativeSurface);
 checkComposerDock(original);
 checkNativeMenuCapturedTargets(original);
 checkShellOverlayCapturedTargets(original);
@@ -4399,6 +4421,18 @@ if (process.argv.includes('--self-test')) {
   assert.ok(cordisNoTimestampReload !== nativeSurface,
     'expected cordis watch mutation anchor was not found');
   assert.throws(() => checkCordisPanelTarget(original, cordisNoTimestampReload));
+
+  // 插件面新开窗：放行任意协议、或不显式关掉子窗、或退回丢弃新窗，都必须红。
+  const windowOpenAnyScheme = nativeSurface.replace(
+    "if (!lower.startsWith('http://') && !lower.startsWith('https://')) { return; }", '');
+  assert.ok(windowOpenAnyScheme !== nativeSurface, 'expected window-open scheme mutation anchor was not found');
+  assert.throws(() => checkSurfaceWindowOpen(windowOpenAnyScheme));
+  const windowOpenNoReject = nativeSurface.replace('event.handler.setWebController(null);', '');
+  assert.ok(windowOpenNoReject !== nativeSurface, 'expected window-open reject mutation anchor was not found');
+  assert.throws(() => checkSurfaceWindowOpen(windowOpenNoReject));
+  const windowOpenDropped = nativeSurface.replace('.multiWindowAccess(true)', '.multiWindowAccess(false)');
+  assert.ok(windowOpenDropped !== nativeSurface, 'expected window-open drop mutation anchor was not found');
+  assert.throws(() => checkSurfaceWindowOpen(windowOpenDropped));
   // 投影卡回到 incognito ⇒ 公告每挂一次重弹，行骨架拿不到，必须红。
   const rowIncognito = nativeSurface.replace(
     'incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() ||',

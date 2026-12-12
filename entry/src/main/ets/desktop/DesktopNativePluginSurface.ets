@@ -6,7 +6,7 @@ import { emitter } from '@kit.BasicServicesKit';
 import { getArray, getBoolean, getNumber, getRecord, getString, parseJson } from 'connection';
 import { INPUT_OVERLAY_PROXY_METHODS } from 'dshcompat';
 import type { InputOverlayProxy } from 'dshcompat';
-import { installScopedWebDownloadDelegate } from 'platform';
+import { installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
 import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT,
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
@@ -589,6 +589,22 @@ export function desktopNativePluginOrigin(launchUrl: string): string {
   } catch (_) {
     return '';
   }
+}
+
+/**
+ * 插件面 `window.open` / `target="_blank"` 的落点：交给系统外开桥（`openExternalUrl`）。
+ *
+ * 约定：只认 `http(s)`，其余协议（`about:` / `javascript:` / `data:` / `file:` / 空串）一律丢弃；
+ * 超长地址同样丢弃。宿主不建 ArkWeb 子窗，所以这里**没有**"新页面"语义——这一步只把
+ * 用户点到的外链交给系统，和原版 WebUI 里"新标签页打开外链"的效果对齐。
+ * @param href - 新窗口目标地址（来自 `OnWindowNewEvent.targetUrl`）。
+ */
+function desktopSurfaceOpenExternal(href: string): void {
+  const value: string = typeof href === 'string' ? href.trim() : '';
+  if (value.length === 0 || value.length > 2048) { return; }
+  const lower: string = value.toLowerCase();
+  if (!lower.startsWith('http://') && !lower.startsWith('https://')) { return; }
+  openExternalUrl(value).catch((): void => {});
 }
 
 /** 菜单目标字段上限：目标来自原生行，仍按外部输入对待。 */
@@ -3958,8 +3974,17 @@ export struct DesktopNativePluginSurface {
       .fileAccess(false)
       .geolocationAccess(false)
       .mixedMode(MixedMode.None)
-      .allowWindowOpenMethod(false)
-      .multiWindowAccess(false)
+      // 插件面里的 `window.open` / `target="_blank"`：宿主没有浏览器标签页，交给系统外开桥。
+      // 不建 ArkWeb 子窗——必须显式把 handler 的控制器置空，否则新窗口的渲染进程会被卡住；
+      // 只有 http(s) 放行，`about:` / `javascript:` / `data:` / `file:` 一律丢弃。
+      .allowWindowOpenMethod(true)
+      .multiWindowAccess(true)
+      .onWindowNew((event: OnWindowNewEvent): void => {
+        let href: string = '';
+        try { href = event.targetUrl; } catch (_) { href = ''; }
+        event.handler.setWebController(null);
+        desktopSurfaceOpenExternal(href);
+      })
       .runJavaScriptOnDocumentStart(this.startScripts())
       .onControllerAttached((): void => {
         this.controllerAttached = true;
