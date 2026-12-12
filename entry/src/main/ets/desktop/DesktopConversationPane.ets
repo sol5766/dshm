@@ -1756,8 +1756,15 @@ export struct DesktopConversationPane {
     this.pendingTranscriptInput = pending;
     const projected = snapshot === undefined ? [] : desktopTranscriptRows(snapshot.transcript, snapshot.transcriptTurns,
       snapshot.transcriptPolicy, this.transcriptOverrides, pending);
+    /*
+     * 【2026-12-13】非开发者工具档不再过滤"只有改动、没有交付文件"的 artifacts 行。
+     * 原版 WebUI 在同机 A/B 里（开发者工具**关**）照样显示
+     * 「查看 …的改动 / 已编辑 … +1 −0」，所以这行本身就是通用界面，不是开发者专属；
+     * 之前这里只放行 `files.length > 0`，纯改动轮会在原生被整行滤掉。
+     */
     const rows = this.developerTools ? projected : projected.filter((row: DesktopTranscriptRow): boolean =>
-      row.item?.artifacts === undefined || row.item.artifacts.files.length > 0);
+      row.item?.artifacts === undefined || row.item.artifacts.files.length > 0 ||
+      row.item.artifacts.changeSequence >= 0);
     const visible: DesktopTranscriptItem[] = [];
     const rowIndices: number[] = [];
     const itemIndices: number[] = [];
@@ -4540,7 +4547,7 @@ export struct DesktopConversationPane {
       DesktopArtifactsPane({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
         directory: this.snapshot?.workingDirectory ?? this.sessionDirectory,
         canAddReference: this.subagentCanSend() && this.acceptsAttachments() && this.composerControlsVisible(),
-        contentMaxWidth: this.transcriptContentWidth(), artifacts: item.artifacts, showCodeDiff: this.developerTools,
+        contentMaxWidth: this.transcriptContentWidth(), artifacts: item.artifacts,
         locale: this.sessionLocale, codeFamily: this.typography.codeFamily,
         onFile: this.onArtifactFile, onFileAction: this.onArtifactAction,
         onReferenceAction: (owner: string, action: DesktopReferenceAction, path: string, name: string): void => {

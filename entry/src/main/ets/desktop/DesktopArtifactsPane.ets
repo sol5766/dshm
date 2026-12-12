@@ -150,7 +150,13 @@ export struct DesktopArtifactsPane {
   @Prop locale: string = 'en';
   @Prop codeFamily: string = 'monospace';
   @Prop @Watch('reload') artifacts: DesktopTurnArtifacts | undefined = undefined;
-  @Prop @Watch('reload') showCodeDiff: boolean = true;
+  /*
+   * 【2026-12-13 与原版对齐后去掉 `showCodeDiff` 闸门】
+   * 原版 WebUI 在同一台 Host 上做 A/B（同一会话、同一轮合成 apply_patch，只有
+   * `ui-settings.enabled` 不同）读数一致：开发者工具**关**时照样显示
+   * 「查看 qa-webui-off.txt 的改动 / 已编辑 … +1 −0 / 在侧边栏预览」，**开**时同样。
+   * 因此"卡片是否出现"不该由开发者工具决定；该设置只影响更重的 diff 详情感官。
+   */
   onFile: (path: string, name: string) => void = (_path: string, _name: string): void => {};
   onFileAction: (path: string, name: string, reveal: boolean) => void =
     (_path: string, _name: string, _reveal: boolean): void => {};
@@ -294,7 +300,7 @@ export struct DesktopArtifactsPane {
     const revision = ++this.revision;
     this.summary = undefined;
     const artifacts = this.artifacts;
-    if (!this.showCodeDiff || artifacts === undefined) {
+    if (artifacts === undefined) {
       return;
     }
     const summary = artifacts.changeSequence >= 0 ? await this.host?.changeSummary(this.sessionId, artifacts.changeSequence) : undefined;
@@ -325,7 +331,7 @@ export struct DesktopArtifactsPane {
   private openReview(index: number): void {
     const summary = this.summary;
     const sequence = this.artifacts?.changeSequence ?? -1;
-    if (this.showCodeDiff && summary !== undefined) {
+    if (summary !== undefined) {
       this.onReview({ sessionId: this.sessionId, sequence: sequence, summary: summary, index: index });
     }
   }
@@ -504,7 +510,7 @@ export struct DesktopArtifactsPane {
 
   build() {
     Column({ space: 6 }) {
-      if (this.showCodeDiff && this.summary !== undefined && this.summary.files.length > 0) {
+      if (this.summary !== undefined && this.summary.files.length > 0) {
         this.Changes(this.summary)
       }
       ForEach(this.expandedFiles ? this.artifacts?.files ?? [] : this.artifacts?.files.slice(0, COLLAPSED_FILES) ?? [],
