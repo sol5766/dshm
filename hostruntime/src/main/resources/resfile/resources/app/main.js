@@ -267,6 +267,15 @@ const realExit = process.exit.bind(process);
  * **显式**的放行开关：只有停止路径会把它置真，其它任何 `process.exit` 仍被拦住并记录。
  */
 let ALLOW_EXIT = false;
+/**
+ * 整机冷启动待处理（2026-12-13，0.3.0-rc.1 实测回归）。
+ *
+ * 【为什么要这个旗】ArkTS 侧靠**轮询** `$DSH_HOME/host-exit-mode` 发现重启请求（1.5 s 一次），
+ * 而停止链的兜底是"1.5 s 后 ALLOW_EXIT=true; process.exit(0)"。两者同周期 ⇒ 谁先谁后取决于
+ * 调度：进程先退，ArkTS 的计时器就再也没机会跑，用户看到的是"点重启，App 直接没了"。
+ * 置了这个旗 ⇒ Host 只把服务停干净、**不**在进程内退出，把"重启整个 App"交给 ArkTS。
+ */
+let dshmAppRestartPending = false;
 process.exit = (code) => {
   if (ALLOW_EXIT) {
     diagSync(`!! process.exit(${code})：停止路径放行，真正退出`);
@@ -9647,6 +9656,10 @@ async function start() {
       // 说明仍有句柄（例如我们自己的拦截器/定时器）撑着，那就显式退出——
       // 走到这里已经没有"还没落盘的诊断"需要保护了。
       const t = setTimeout(() => {
+        if (dshmAppRestartPending) {
+          log('整机冷启动待处理：本进程不退出，等 ArkTS 侧 restartApp 接管');
+          return;
+        }
         ALLOW_EXIT = true;
         process.exit(0);
       }, 1500);
@@ -9726,7 +9739,8 @@ requestStop(`host-stop-request 文件${dshmStopWhy.length > 0 ? '：' + dshmStop
    */
   const exitModeFile = HOME_DIR.length > 0 ? path.join(HOME_DIR, 'host-exit-mode') : '';
   requestAppRestart = (reason) => {
-    log(`收到应用重启请求（${reason}）：写入 host-exit-mode=app-restart 后关闭 Host`);
+    dshmAppRestartPending = true;
+    log(`收到应用重启请求（${reason}）：写入 host-exit-mode=app-restart 后关闭 Host（进程留给 ArkTS 重启）`);
     try {
       if (exitModeFile.length > 0) {
         fs.writeFileSync(exitModeFile, 'app-restart\n', 'utf8');

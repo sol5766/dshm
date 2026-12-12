@@ -13,10 +13,12 @@ import { join } from 'node:path';
 
 const RELATIVE = 'node_modules/@deepseek-ai/dsh-client-ui-settings-general/lib/client.js';
 const ANCHOR = 'function SettingsDocumentAction({controller,useSnapshot,t}){const state=useSnapshot(snapshot=>snapshot);'
-  + '(0,react.useEffect)(()=>{controller.load()},[controller]);if(state.status!==`ready`)return null;';
+  + '(0,react.useEffect)(()=>{controller.load()},[controller]);const openDocument=(0,react.useCallback)(()=>{controller.open()},[controller]);'
+  + 'if(state.status!==`ready`)return null;';
 const MARKER = '/* DSHM_SETTINGS_NO_DOC */';
 const PATCHED = 'function SettingsDocumentAction({controller,useSnapshot,t}){const state=useSnapshot(snapshot=>snapshot);'
-  + '(0,react.useEffect)(()=>{controller.load()},[controller]);return null; ' + MARKER;
+  + '(0,react.useEffect)(()=>{controller.load()},[controller]);const openDocument=(0,react.useCallback)(()=>{controller.open()},[controller]);'
+  + 'return null; ' + MARKER;
 
 /**
  * @param stage pack-core 的暂存树根（`<tree>`）

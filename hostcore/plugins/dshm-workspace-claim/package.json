@@ -16,6 +16,6 @@
   ],
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/dsh-workspace": "0.2.3-alpha.3"
+    "@deepseek-ai/dsh-workspace": "0.3.0-rc.1"
   }
 }

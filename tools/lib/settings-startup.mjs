@@ -3,7 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const settingsFile = 'node_modules/@deepseek-ai/dsh-settings/lib/index.js';
-const upstreamHash = '411ae83e6ce9c082ba965f04f9104b42bc3400f98ff4f5546af49c0c54ad7747';
+const upstreamHash = 'a5a49667701ca1d82ac6ec735b897d4ae85fc721c47033be8ef07ef458c6851b';
 const marker = 'const dshmDescribeForms = Symbol("dshmDescribeForms");';
 const describe = '\tdescribe(options) {\n\t\tconst active';
 const listForms = '\t\tconst descriptors = this.ownerContext.configEditor.configuration().flatMap(({ entry, inherited, override }) => {';

@@ -12,11 +12,11 @@ import { runInNewContext } from 'node:vm';
  * - dsh-tools 上游重构（候选/包含系统），shared chunk 换名 shared-B6s8-yfD.js。
  * - valueSchemaSpecToJsonSchema 的四份输出投影与 a2 **逐字节一致** ⇒ projectionsHash 不变。
  */
-const scheduleHash = '5ca838adcbc959c596243027c95f0ed20bbacb7e3b69c0f7d51f4dc5350c9d57';
+const scheduleHash = '250dd597be2c9c0e4b948d3261e691030ef2dea4f2611f30bccd3d46c5282a77';
 const toolsHashes = {
-  'package.json': 'a85cdadfd02b259c2dbd5e8a4bd65cbafa959fa4fed5ea89ff73201adeaee3e8',
-  'lib/index.js': 'e380e48e4c7bf1a73a969b683dc37050f73522810b1a937bdf00c3bc1f2f1925',
-  'lib/shared-B6s8-yfD.js': '8aa197403002f68cae241195afcc70f189ce49aca51a2bd58f4620f5a237643d',
+  'package.json': '4c93d34fb0bc4a8b56d44259c1dc88305402ef008247c3f7bea49f7de044b5a1',
+  'lib/index.js': '836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2',
+  'lib/shared-DQyaYz78.js': '163e5775bcdec353b2a5065e8adcb2f2fdcc24cb9b1c65c852693f2c73fe77a8',
 };
 const projectionsHash = '1dacb3433a94e8d6942feb2a15137337588b6aac1e0b505248ac08a66c633479';
 const names = ['create', 'list', 'view', 'edit'];
