@@ -92,8 +92,12 @@ const FAMILIES = [
     '消息操作条按原版注册项投影为原生按钮'],
   [/^conversation\.chat\.turnTail$/, 'native', 'assistant-actions',
     '轮次尾部扩展与消息动作同卡：原版 TurnTailNodeView 的根本来就装这两段，只投影动作会丢 turnTail'],
-  [/^conversation\.approval\.card$/, 'native', 'action-card',
-    '审批卡片按原版卡片渲染；审批详情面仍未覆盖'],
+  [/^sidebar\.chat\.conversation$/, 'native', 'right-dock',
+    '子智能体的侧栏会话页签挂在 sidebar.right.pane.tab 下，随该页签在右坞里渲染', 'sidebar.right.pane.tab'],
+  [/^conversation\.approval\.card$/, 'webui-fallback', undefined,
+    '原生审批界面是 ArkUI 自绘（独立按钮/状态样式），没有承载原版审批卡与详情的面'],
+  [/^conversation\.approval\.detail$/, 'webui-fallback', undefined,
+    '审批详情由原版审批卡内部渲染；原生审批是自绘面，未承载它'],
   [/^conversation\.chat\.node$/, 'native', 'assistant-render',
     '正文节点渲染扩展按节点投影；逐槽未单独核验'],
   [/^conversation\.chat\.user\.before$/, 'native', 'user-before',
@@ -105,6 +109,31 @@ const FAMILIES = [
 ];
 
 const FALLBACK_NOTE = '原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染';
+
+/**
+ * 回退项的**逐条理由**：命中就先于通用文案使用。
+ * 每条都要说清"为什么原生这边确实没有原样承载面"，避免 100 多条回退共用一句空话。
+ */
+const FALLBACK_NOTES = [
+  [/^(plugins\.|main\.conversation$)/,
+    '属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看'],
+  [/^settings\./,
+    '原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载'],
+  [/^conversation\.chat\.(flow|commandview|message\.images|reasoning\.body|markdown\.fence|text-interaction)$/,
+    '原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效'],
+  [/^(conversation\.trajectory\.images|conversation\.user\.text\.node|conversation\.chat\.user\.images)$/,
+    '原生消息与轨迹用自己的渲染器，原版图片/文本节点渲染器不在原生正文链上'],
+  [/^(tool\.call\.toolview|tool\.view\.cordis)$/,
+    '工具结果视图在原生是自绘（含 cordis 面板另走主区定向），原版 toolview 渲染器只在整段渲染或原版 WebUI 里生效'],
+  [/^conversation\.input\.(attachments|left|model|model\.label|model\.options|model\.pane|permission|plan|placeholder|activity)$/,
+    '原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上'],
+  [/^(shell\.quota-notice|workspace\.toast)$/,
+    '原生有自己的额度提示与 toast 呈现，原版 overlay toast 不原样复用'],
+  [/^contextMenu\.icon$/,
+    '原生上下文菜单按原版注册项压平成菜单项，不画原版图标'],
+  [/^(shell\.(leading|bottom)|sidebar|sidebar\.brand\.(mark|name)|sidebar\.footer\.action|conversation\.header|conversation\.header\.leading|conversation\.session)$/,
+    '属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载']
+];
 
 /** 从宿主插件面与 ArkUI 侧各取一遍模式常量，返回交集。 */
 export function readModes() {
@@ -126,6 +155,9 @@ function classify(id) {
       if (via !== undefined) { out.via = via; }
       return out;
     }
+  }
+  for (const [pattern, note] of FALLBACK_NOTES) {
+    if (pattern.test(id)) { return { surface: 'webui-fallback', note }; }
   }
   return { surface: 'webui-fallback', note: FALLBACK_NOTE };
 }
@@ -234,7 +266,7 @@ function rebuild(contract, coreScan) {
       if (previous.note !== undefined) { out.note = previous.note; }
       return out;
     }
-    const guess = previous === undefined ? classify(row.id) : { surface: 'webui-fallback', note: FALLBACK_NOTE };
+    const guess = classify(row.id);
     const out = { ...base, surface: guess.surface };
     if (guess.mode !== undefined) { out.mode = guess.mode; }
     if (guess.via !== undefined) { out.via = guess.via; }

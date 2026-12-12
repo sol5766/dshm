@@ -19,6 +19,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  braceBody,
   coreVersionOf,
   findCoreTrees,
   listSourceFiles,
@@ -83,6 +84,47 @@ export function scanRenderSites(coreRoot) {
   return { root: coreRoot, sites };
 }
 
+/**
+ * 扫**注册树**：`children: { 'slot.id': ... }` 的父槽是谁。
+ *
+ * 父槽取同一个 `slots.register({ … })` 调用里的 `name: '<slot>'`（向前回溯 1200 字内的最近一处）。
+ * 这不是 TS 语法分析，而是"注册调用都长这样"的窄锚点；回溯不到名字的边记 `parent: ''`，
+ * 由调用方当成"未定父槽"处理，**不猜**。
+ */
+export function scanRegistrationEdges(coreRoot) {
+  const scoped = join(coreRoot, 'node_modules', '@deepseek-ai');
+  const files = listSourceFiles(scoped).filter((file) => file.includes('\\src\\') || file.includes('/src/'));
+  const edges = new Map();
+  for (const file of files) {
+    let text = '';
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch (_) {
+      continue;
+    }
+    if (!text.includes('children:')) { continue; }
+    const source = stripComments(text);
+    const relative = file.slice(scoped.length + 1).split('\\').join('/');
+    const childrenHead = /children\s*:\s*\{/g;
+    let hit = childrenHead.exec(source);
+    while (hit !== null) {
+      const open = source.indexOf('{', hit.index);
+      const body = braceBody(source, open) ?? '';
+      const before = source.slice(Math.max(0, hit.index - 1200), hit.index);
+      let parent = '';
+      const names = [...before.matchAll(/name\s*:\s*(['"`])([^'"`]+)\1/g)];
+      if (names.length > 0) { parent = names[names.length - 1][2]; }
+      for (const key of body.matchAll(/(['"`])([^'"`]+)\1\s*:/g)) {
+        const child = key[2];
+        if (!edges.has(child)) { edges.set(child, []); }
+        edges.get(child).push({ parent, file: relative });
+      }
+      hit = childrenHead.exec(source);
+    }
+  }
+  return { root: coreRoot, edges };
+}
+
 function main() {
   const args = process.argv.slice(2);
   const trees = findCoreTrees(ROOT);
@@ -91,6 +133,36 @@ function main() {
   const contract = JSON.parse(readFileSync(CONTRACT, 'utf8'));
   const rows = [...contract.slots, ...contract.factories];
   const onlyFallback = !args.includes('--all');
+
+  // --edges：按注册树报"父槽 → 子槽"，并挑出"父槽已转正、子槽还在回退"的可疑项。
+  if (args.includes('--edges')) {
+    const tree = trees[trees.length - 1];
+    const { edges } = scanRegistrationEdges(tree);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const candidates = [];
+    const pairs = [];
+    for (const [child, parents] of [...edges.entries()].sort((left, right) => (left[0] < right[0] ? -1 : 1))) {
+      const childRow = byId.get(child);
+      if (childRow === undefined) { continue; }
+      for (const edge of parents) {
+        const parentRow = byId.get(edge.parent);
+        if (parentRow === undefined) { continue; }
+        pairs.push({ parent: edge.parent, parentSurface: parentRow.surface, child, childSurface: childRow.surface });
+        if (parentRow.surface === 'native' && childRow.surface === 'webui-fallback') {
+          candidates.push({ parent: edge.parent, parentMode: parentRow.mode, child, file: edge.file });
+        }
+      }
+    }
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ core: coreVersionOf(tree), pairs, candidates }, null, 1));
+      return;
+    }
+    console.log(`核心 ${coreVersionOf(tree)}：注册边 ${pairs.length} 条`);
+    console.log(`父槽已 native、子槽仍回退：${candidates.length} 条`);
+    for (const row of candidates) { console.log(`  ${row.parent} (${row.parentMode}) → ${row.child}   ${row.file}`); }
+    return;
+  }
+
   const chosen = onlyFallback ? rows.filter((row) => row.surface === 'webui-fallback') : rows;
   const report = chosen.map((row) => {
     const sites = core.sites.get(row.id) ?? [];

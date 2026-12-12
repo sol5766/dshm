@@ -86,6 +86,9 @@
 
 - **渲染点扫描** [`webui-slot-usage.mjs`](../tools/lib/webui-slot-usage.mjs)：扫核心树里 `renderSlot('id'` / `renderSlotChain('id'` / `renderFactorySlot('id'` 的字面量调用，回溯所属组件，回答"这个槽由哪个原版组件画出来"。`--audit` 按契约里的回退项输出；本轮据此把 Forge 的 5 个槽按注册树转正（见下条），其余仍判回退——它们的渲染点都在原生没有承载的原版区域（设置页 chrome、插件管理器页、评审整页、聊天内部渲染器等）。
 - **Forge 转正明细**：`forge.changes.toolbar` / `forge.changes.file.menu` / `forge.diff.line.annotation` / `forge.diff.comment.actions` 是 Forge 自注册的 `sidebar.right.pane.tab` 页签的 children ⇒ `native:right-dock` + `via: sidebar.right.pane.tab`；`forge.change-request.card.actions` 是会话面板 `change-requests` 分区的 children ⇒ `native:session-panel` + `via: conversation.session.panel.section`。`forge.review.conversation` 仍是回退：那是 main 面板 key `forge-review`，在宿主保留集里（原生只列第三方面板），没有承载面。
+- **注册树边审计**（同一工具的 `--edges`）：扫 `children: { … }` 的父槽，输出"父槽已 native、子槽仍回退"的候选。当前 131 条边里有 28 条候选，逐条判过后只有 1 条成立（`sidebar.chat.conversation`：子智能体侧栏会话页签挂在 `sidebar.right.pane.tab` 下 ⇒ `native:right-dock`）。其余候选**故意保持回退**，因为父槽的"原生承载"是**重绘**而不是原版子树：`main` 的 `conversation` / `plugins` / `forge-review` 三个 key 在宿主保留集里，`settings` 分区正文与 `conversation.chat.*` 节点渲染器都由 ArkUI 自绘，`shell.overlay` 的 toast / 额度提示也有原生自己的呈现。
+- **逐条回退理由**：契约里 102 个回退项不再共用一句空话，按族落 13 组理由（设置页 chrome、输入区子槽、main 保留页、整壳品牌位、正文渲染器、消息图片、工具视图、额度提示/toast、菜单图标、审批、评审页…）。同时**纠正一处旧误标**：`conversation.approval.card` 原先记成 `native:action-card`，但原生审批界面是 ArkUI 自绘（独立按钮与状态样式），没有承载原版审批卡的面，已改回 `webui-fallback`。
+
 - **圆角对齐** [`check-radius-scale.mjs`](../tools/check-radius-scale.mjs)：判据是**随包 WebUI 真正用过的圆角集合**——`--dsw-radius-*` token 与各模块 CSS 的 `border-radius: Npx` 并集（当前 `0/1/2/3/4/5/6/7/8/10/12/16/20/24/28/32/100/999`），不是只有 4/8/12/16 那四档。只看 token 会把"照原版写 10px 快捷键键帽"判错。按此集合清掉 5 处刻度外取值：移除附件的 18×18 圆形按钮（`9`→`999`）、PDF 预览的小徽标（`9`→`999`）、账号通知卡的两条 17 高骨架条（`15`→`999`）、WebUI 壳的返回原生胶囊（`15`→`999`）——都是"半径=高度一半"的圆形/胶囊，改成 WebUI 同样使用的 `999` 表述。门禁带 9 类判定自检。
 
 **边界**：通过的是**静态口径**（圆角取值、注册树可达性），不是真机验收；本轮改的 5 处圆角只影响圆形/胶囊的表述，肉眼应无差别，但仍未逐屏对照截图。
