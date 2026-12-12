@@ -606,7 +606,7 @@ export default class EntryAbility extends UIAbility {
   /** acquire 竞态代次：申请尚未返回时若已回前台，晚到结果必须立即回收。 */
   private keepAliveGeneration: number = 0;
   /** 失败节流，避免状态轮询导致反复申请。 */
-  private lastKeepAliveAttemptMs: number = 0;
+  private keepAliveRetryAfterMs: number = 0;
   /** 宿主启动链是否已经排过（多窗口 / 多 stage 只会走到一次，见 `scheduleHostStartAfterFirstFrame()`）。 */
   private hostStartScheduled: boolean = false;
   /**
@@ -2485,20 +2485,22 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, TAG, '长时任务已被用户停止，本后台周期不重复申请');
       return;
     }
-    const now: number = Date.now();
-    if (now - this.lastKeepAliveAttemptMs < 30000) {
+    if (Date.now() < this.keepAliveRetryAfterMs) {
       return;
     }
-    this.lastKeepAliveAttemptMs = now;
     this.handheldKeepAliveHeld = true;
     const generation: number = this.keepAliveGeneration;
     this.keepAlive.acquire().then((active: boolean) => {
+      // 旧代已由 releaseHandheldKeepAlive 作废并释放。不能再释放新代的引用。
+      if (generation !== this.keepAliveGeneration) { return; }
       if (!active) {
         this.handheldKeepAliveHeld = false;
+        this.keepAliveRetryAfterMs = Date.now() + 30000;
         hilog.warn(DOMAIN, TAG, '手持档后台保活未授予（降级：任务可能被冻结，回前台补拉）');
         return;
       }
-      if (!this.appBackgrounded || generation !== this.keepAliveGeneration) {
+      this.keepAliveRetryAfterMs = 0;
+      if (!this.appBackgrounded) {
         this.handheldKeepAliveHeld = false;
         this.keepAlive.release().catch((err: BusinessError) => {
           hilog.warn(DOMAIN, TAG, '晚到长时任务回收失败：%{public}s', err.message);
@@ -2507,6 +2509,8 @@ export default class EntryAbility extends UIAbility {
       }
       hilog.info(DOMAIN, TAG, '手持档后台保活已就绪（有在跑的任务 / 待决事项）');
     }).catch((err: BusinessError) => {
+      if (generation !== this.keepAliveGeneration) { return; }
+      this.keepAliveRetryAfterMs = Date.now() + 30000;
       this.handheldKeepAliveHeld = false;
       hilog.warn(DOMAIN, TAG, '手持档后台保活申请异常（降级运行）：%{public}s', err.message);
     });
@@ -2590,22 +2594,7 @@ export default class EntryAbility extends UIAbility {
     } catch (e) {
       // 读不到会话状态时按"有事"申请，不能让在途任务被冻死。
       hilog.warn(DOMAIN, TAG, '读取后台任务状态失败，按有事申请保活：%{public}s', (e as Error).message);
-      if (!this.handheldKeepAliveHeld && !this.keepAlive.facts().userStopped
-        && Date.now() - this.lastKeepAliveAttemptMs >= 30000) {
-        this.lastKeepAliveAttemptMs = Date.now();
-        this.handheldKeepAliveHeld = true;
-        const generation: number = this.keepAliveGeneration;
-        this.keepAlive.acquire().then((active: boolean) => {
-          if (!active || !this.appBackgrounded || generation !== this.keepAliveGeneration) {
-            this.handheldKeepAliveHeld = false;
-            if (active) {
-              this.keepAlive.release().catch((_e: BusinessError) => {});
-            }
-          }
-        }).catch((_e: BusinessError) => {
-          this.handheldKeepAliveHeld = false;
-        });
-      }
+      this.reconcileHandheldKeepAlive(true);
     }
   }
 
