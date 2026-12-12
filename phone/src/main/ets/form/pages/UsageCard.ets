@@ -5,10 +5,21 @@
  * （今天 / 近5小时 / 近7天 / 近30天）。数据由 FormExtensionAbility 从 card-state.json 读取
  * 并通过 formBindingData 注入（key 与下方 @LocalStorageProp 一一对应，见 ../CardState.ets）。
  *
- * 视觉：白底（浅绿→白的极淡渐变）+ 青绿强调色 + 深色文字；不再用纯黑背景。
+ * 视觉（2026-12-09 P0-1 全量令牌化）：表面/文字/状态色走 `sys.color.*`
+ * （随**系统**深浅自适应——卡片在桌面上，跟随系统 colorMode，与主应用外观无关）；
+ * 品牌绿单点引用 `HarmonyColor.APP_ACCENT`（`#2FB98A` 散落引用就此终结）；
+ * 字阶/圆角/间距走 HarmonyType 卡片档 / HarmonyRadius / HarmonySpacing。
+ * 原 25 处裸值清零（见《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-1）。
  * 更新：form_config 关闭系统定时刷新（updateEnabled=false）——**只在 DSHM 主应用运行时**
  * 由 CardStateWatcher 推送更新；应用不运行 ⇒ 卡片保持最后一次数据、完全停止更新。
  */
+import { HarmonyColor, HarmonyRadius, HarmonySpacing, HarmonyType } from 'appstate';
+
+/** 用量条高度（药圆 = 高度一半，几何推导而非设计档位） */
+const CARD_BAR_H: number = 6;
+/** 字标色条宽度（药圆帽 = 宽度一半） */
+const WORDMARK_BAR_W: number = 4;
+
 let storage: LocalStorage = new LocalStorage();
 
 @Entry(storage)
@@ -66,27 +77,27 @@ struct UsageCard {
     Row({ space: 6 }) {
       Text(label)
         .width(28)
-        .fontSize(9)
-        .fontColor('#6B7280')
+        .fontSize(HarmonyType.CARD_MICRO.size)
+        .fontColor(HarmonyColor.TEXT_SECONDARY)
       Stack({ alignContent: Alignment.Start }) {
         Row()
           .width('100%')
-          .height(6)
-          .borderRadius(3)
-          .backgroundColor('#EEF2F1')
+          .height(CARD_BAR_H)
+          .borderRadius(CARD_BAR_H / 2)
+          .backgroundColor(HarmonyColor.SURFACE_TERTIARY)
         Row()
           .width(this.barWidth(value))
-          .height(6)
-          .borderRadius(3)
-          .backgroundColor('#2FB98A')
+          .height(CARD_BAR_H)
+          .borderRadius(CARD_BAR_H / 2)
+          .backgroundColor(HarmonyColor.APP_ACCENT)
       }
       .layoutWeight(1)
-      .height(6)
+      .height(CARD_BAR_H)
       Text(this.fmt(value))
         .width(40)
         .textAlign(TextAlign.End)
-        .fontSize(9)
-        .fontColor('#111827')
+        .fontSize(HarmonyType.CARD_MICRO.size)
+        .fontColor(HarmonyColor.TEXT_PRIMARY)
     }
     .width('100%')
     .height(14)
@@ -96,51 +107,52 @@ struct UsageCard {
     Column({ space: 4 }) {
       Row() {
         Row()
-          .width(4)
+          .width(WORDMARK_BAR_W)
           .height(14)
-          .borderRadius(2)
-          .backgroundColor('#2FB98A')
+          .borderRadius(WORDMARK_BAR_W / 2)
+          .backgroundColor(HarmonyColor.APP_ACCENT)
         Text('DSHM')
-          .fontSize(13)
+          .fontSize(HarmonyType.CARD_TITLE.size)
           .fontWeight(FontWeight.Bold)
-          .fontColor('#111827')
+          .fontColor(HarmonyColor.TEXT_PRIMARY)
           .margin({ left: 6 })
         Blank()
         Text(this.sessionStateText)
-          .fontSize(10)
-          .fontColor(this.sessionStateText === '执行中' ? '#0E9F6E' : '#6B7280')
-          .backgroundColor(this.sessionStateText === '执行中' ? '#E6F7F0' : '#F2F4F7')
-          .borderRadius(8)
+          .fontSize(HarmonyType.CARD_CAPTION.size)
+          .fontColor(this.sessionStateText === '执行中' ? HarmonyColor.CONFIRM : HarmonyColor.TEXT_SECONDARY)
+          .backgroundColor(this.sessionStateText === '执行中'
+            ? HarmonyColor.APP_ACCENT_TINT : HarmonyColor.SURFACE_TERTIARY)
+          .borderRadius(HarmonyRadius.CONTROL)
           .padding({ left: 6, right: 6, top: 1, bottom: 1 })
       }
       .width('100%')
 
       Row({ space: 6 }) {
         Text(this.sessionTitle)
-          .fontSize(12)
-          .fontColor('#1F2937')
+          .fontSize(HarmonyType.CARD_BODY.size)
+          .fontColor(HarmonyColor.TEXT_PRIMARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         if (this.sessionProgress.length > 0) {
           Text(this.sessionProgress)
-            .fontSize(9)
-            .fontColor('#0E9F6E')
+            .fontSize(HarmonyType.CARD_MICRO.size)
+            .fontColor(HarmonyColor.CONFIRM)
         }
       }
       .width('100%')
 
       if (this.useBalance) {
         Text(this.balanceText)
-          .fontSize(12)
+          .fontSize(HarmonyType.CARD_BODY.size)
           .fontWeight(FontWeight.Medium)
-          .fontColor('#111827')
+          .fontColor(HarmonyColor.TEXT_PRIMARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
 
-      Divider().color('#E5E7EB')
+      Divider().color(HarmonyColor.DIVIDER)
 
       this.usageBar('今日', this.usageNumber(this.usageToday))
       this.usageBar('5h', this.usageNumber(this.usage5h))
@@ -148,19 +160,15 @@ struct UsageCard {
       this.usageBar('30天', this.usageNumber(this.usage30d))
 
       Text(this.updatedText)
-        .fontSize(9)
-        .fontColor('#9CA3AF')
+        .fontSize(HarmonyType.CARD_MICRO.size)
+        .fontColor(HarmonyColor.TEXT_TERTIARY)
         .width('100%')
     }
     .width('100%')
     .height('100%')
-    .padding(12)
-    .borderRadius(16)
-    .backgroundColor('#FFFFFF')
-    .linearGradient({
-      angle: 160,
-      colors: [['#FFFFFF', 0.0], ['#F4FAF7', 1.0]]
-    })
+    .padding(HarmonySpacing.CONTAINER)
+    .borderRadius(HarmonyRadius.PANEL)
+    .backgroundColor(HarmonyColor.SURFACE_RAISED)
     .onClick(() => {
       postCardAction(this, {
         action: 'router',

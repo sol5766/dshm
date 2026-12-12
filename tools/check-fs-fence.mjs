@@ -137,6 +137,8 @@ for (const path of ALLOW) {
   try { fence.assertFsScopeLexical(path); } catch (error) {
     ok(false, `B4 词法应放行却拒绝：${path}（${error.code}）`);
   }
+  /* 干净克隆/非 OHOS 环境没有这些路径：身份校验只对真实存在的路径有意义。 */
+  if (!existsSync(path)) continue;
   try { await fence.assertFsScope(path); } catch (error) {
     ok(false, `B5 身份应放行却拒绝：${path}（${String(error.message).split('\n')[0]}）`);
   }

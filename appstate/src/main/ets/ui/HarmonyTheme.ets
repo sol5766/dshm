@@ -68,6 +68,80 @@ export class HarmonyColor {
    */
   static readonly ON_BRAND_TEXT: Resource = $r('sys.color.font_on_primary');
   static readonly ON_BRAND_ICON: Resource = $r('sys.color.icon_on_primary');
+
+  /**
+   * DSHM 品牌绿（应用自有品牌色，单点定义）。
+   *
+   * 【为什么不用 sys.color.brand】系统品牌色跟随**系统主题**（用户可换主题色），
+   * 表达不了 DSHM 自有品牌；按 D1「应用自有品牌色收敛为一个令牌」落在这里，
+   * 终结 UsageCard 等 `#2FB98A` 散落引用。
+   * 【对比度】对深底 ≈8:1；对白底 ≈2.5:1 —— 只用于**图形条/色块/大徽标**，
+   * 不作小字文字色（与收编前 UsageCard 的既有用法一致，无回归）。
+   */
+  static readonly APP_ACCENT: string = '#FF2FB98A';
+  /** 品牌绿低透明度衬底（状态徽标等的浅衬）；深浅底上都成立，不需分支 */
+  static readonly APP_ACCENT_TINT: string = '#262FB98A';
+}
+
+// ───────────────────────── ①b 应用外观色层（appearance-scoped） ─────────────────────────
+
+/**
+ * 「跟随**应用** themeMode（而非系统 colorMode）」的取色层（2026-12-09 机制化）。
+ *
+ * 【为什么需要它】`sys.color.*` 按**系统** colorMode 取值；而 AboutPanel 等界面的
+ * 深浅要跟**应用外观**（Web 外观桥传入的 `themeDark`）——「应用浅色、系统深色」
+ * 这类组合系统语义色表达不了。2026-12-08 第五次收口时该诉求只落在 AboutPanel
+ * 一个文件里（38 处 token-exempt 自建色板）；本层把它变成机制：色值**单点**定义
+ * 于此，界面文件不再自建色板，文件内豁免清零。
+ *
+ * 【口径】跟随系统 colorMode 的界面一律用 HarmonyColor（sys.color.*）；
+ * 只有跟随应用外观的界面才从这里取。色值与 2026-12-08 收口版完全一致（视觉不变）。
+ */
+export class HarmonyAppColor {
+  /** 主文字（标题、取值、清单正文） */
+  static textPrimary(dark: boolean): string {
+    return dark ? '#FFF1F1F1' : '#FF1A1A1A';
+  }
+
+  /** 次文字（标签、说明、脚注） */
+  static textSecondary(dark: boolean): string {
+    return dark ? '#FF9C9C9C' : '#FF666666';
+  }
+
+  /** 弱文字（生成时间等末位脚注） */
+  static textFaint(dark: boolean): string {
+    return dark ? '#FF7A7A7A' : '#FF999999';
+  }
+
+  /** 分组卡底（版本信息归组、关闭钮底衬；类系统设置列表分组） */
+  static groupSurface(dark: boolean): string {
+    return dark ? '#14FFFFFF' : '#0D000000';
+  }
+
+  /** 分隔线 */
+  static divider(dark: boolean): string {
+    return dark ? '#26FFFFFF' : '#FFE6E6E6';
+  }
+
+  /** 面板实底（96% 白 / 深灰，可读性优先——2026-12-08 第五次收口裁决） */
+  static surface(dark: boolean): string {
+    return dark ? '#F71C1C1E' : '#F7FFFFFF';
+  }
+
+  /** 面板描边（压住模糊在圆角处的暗边） */
+  static surfaceBorder(dark: boolean): string {
+    return dark ? '#26FFFFFF' : '#80FFFFFF';
+  }
+
+  /** 面板投影（实底卡无材质自带投影，须显式给） */
+  static shadow(): string {
+    return '#33000000';
+  }
+
+  /** 错误提示文字（浅深两底均可读，固定红） */
+  static error(): string {
+    return '#FFCC3333';
+  }
 }
 
 // ───────────────────────── ② 排版角色 ─────────────────────────
@@ -100,6 +174,17 @@ export class HarmonyType {
   static readonly LABEL: TypeRole = { size: Fs.CAPTION, lineHeight: Fs.CAPTION * Lh.TIGHT, weight: 500 };
   /** 最小可读档（徽标计数、等宽日志行） */
   static readonly OVERLINE: TypeRole = { size: Fs.CAPTION_XS, lineHeight: Fs.CAPTION_XS * Lh.TIGHT, weight: 400 };
+
+  // ── 桌面卡片档（2026-12-09 P0-1）──卡片信息密度高于页面，字阶整体低一档；
+  // 首个使用者 form/pages/UsageCard（原 9/10/12/13 四档裸值收敛于此）。
+  /** 卡片最小档：条形图标签/数值、脚注（原写死 9） */
+  static readonly CARD_MICRO: TypeRole = { size: 9, lineHeight: 9 * Lh.TIGHT, weight: 400 };
+  /** 卡片状态徽标（原写死 10） */
+  static readonly CARD_CAPTION: TypeRole = { size: 10, lineHeight: 10 * Lh.TIGHT, weight: 500 };
+  /** 卡片正文：会话标题、余额（原写死 12） */
+  static readonly CARD_BODY: TypeRole = { size: 12, lineHeight: 12 * Lh.BODY, weight: 400 };
+  /** 卡片字标：品牌名（原写死 13） */
+  static readonly CARD_TITLE: TypeRole = { size: 13, lineHeight: 13 * Lh.TIGHT, weight: 600 };
 }
 
 // ───────────────────────── ③ 空间 / 圆角 / 描边 ─────────────────────────

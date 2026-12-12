@@ -1436,6 +1436,63 @@ function assertDshmPeerPinsMatchRuntime() {
   log(`[pack-core]   回归锁 ✓ 自带插件的 dsh peer 精确钉法均等于运行版本 ${runtimeVersion}`);
 }
 
+/**
+ * 第三方开源插件：ds-harness-remote（MIT，远程协议栈）。
+ *
+ * 【为什么走 npm 包原样内置】2026-12-09 用户裁决接入该 MIT 协议栈。它本来就是标准 DSH 插件
+ * （package.json 带 dsh.client / dsh.bundle.patch，cordis.patch.yml 自带 insert 行），
+ * 内置后宿主侧（host 角色）与 Web 客户端（设置 → 远程连接）都由上游实现，我们不做改写。
+ *
+ * 【依赖面】dist/index.js 已把 ws/qrcode/zod/schemastery/xterm 打进 bundle，唯一外部
+ * bare import 是 @noble/curves（→ @noble/hashes），因此把这两个包一并落进 node_modules；
+ * @roamhq/wrtc 是 optional（RTC helper 子进程用，端侧 spawn 不可用时自动回落 Relay）。
+ *
+ * 【来源与校验】vendor 在 hostcore/thirdparty/：包名/版本/MIT 在落树前逐项断言。
+ */
+function embedOssRemotePlugin() {
+  /* 2026-12-09（第二次裁决）：恢复开源方案——上游 MIT 插件原样内置（宿主侧 + 官方 Web 客户端）。
+     自研完整客户端进行中；本期先落地配对链路。vendor 在 hostcore/thirdparty/。 */
+  const OSS_REMOTE_DIR = join(ROOT, 'hostcore', 'thirdparty', 'ds-harness-remote');
+  const OSS_REMOTE_VERSION = '0.6.9';
+  log('\n[pack-core] ④c 第三方协议栈 ds-harness-remote（MIT）');
+  const manifestPath = join(OSS_REMOTE_DIR, 'package.json');
+  if (!existsSync(manifestPath)) die('ds-harness-remote vendor 缺失：' + manifestPath);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (manifest.name !== 'ds-harness-remote') die('vendor 包名不是 ds-harness-remote');
+  if (manifest.version !== OSS_REMOTE_VERSION) die('vendor 版本不是 ' + OSS_REMOTE_VERSION + '，实为 ' + manifest.version);
+  if (manifest.license !== 'MIT') die('ds-harness-remote 必须是 MIT 许可，实为 ' + manifest.license);
+  const nobleRoot = join(ROOT, 'hostcore', 'thirdparty', 'npm', '@noble');
+  for (const dir of ['curves', 'hashes']) {
+    if (!existsSync(join(nobleRoot, dir, 'package.json'))) die('@noble/' + dir + ' vendor 缺失');
+  }
+  const nm = join(STAGE, 'node_modules');
+  cpSync(OSS_REMOTE_DIR, join(nm, 'ds-harness-remote'), { recursive: true, force: true });
+  mkdirSync(join(nm, '@noble'), { recursive: true });
+  for (const dir of ['curves', 'hashes']) {
+    cpSync(join(nobleRoot, dir), join(nm, '@noble', dir), { recursive: true, force: true });
+  }
+  /* 2026-12-09 S3：上游 MIT 客户端栈（@dsh-remote/*，已本地构建；crypto 依赖嵌套隔离）。 */
+  const dshRemoteSrc = join(ROOT, 'hostcore', 'thirdparty', 'npm', '@dsh-remote');
+  if (existsSync(dshRemoteSrc)) {
+    for (const name of ['protocol', 'crypto', 'webrtc', 'client-core']) {
+      const srcDir = join(dshRemoteSrc, name);
+      if (!existsSync(join(srcDir, 'package.json'))) die('@dsh-remote/' + name + ' vendor 缺失');
+      mkdirSync(join(nm, '@dsh-remote', name), { recursive: true });
+      cpSync(srcDir, join(nm, '@dsh-remote', name), { recursive: true, force: true });
+    }
+    log('[pack-core]   @dsh-remote/{protocol,crypto,webrtc,client-core} → node_modules（S3 客户端栈）');
+  }
+  const declarerPath = join(nm, DSHM_PLUGIN_DECLARER, 'package.json');
+  if (!existsSync(declarerPath)) die('ds-harness-remote 的声明处不存在：' + declarerPath);
+  const declarerText = readFileSync(declarerPath, 'utf8');
+  const declarer = JSON.parse(declarerText);
+  declarer.dependencies = declarer.dependencies ?? {};
+  declarer.dependencies['ds-harness-remote'] = OSS_REMOTE_VERSION;
+  const next = JSON.stringify(declarer, null, 2) + '\n';
+  if (next !== declarerText) writeFileSync(declarerPath, next);
+  log('[pack-core]   ds-harness-remote@' + OSS_REMOTE_VERSION + ' + @noble/curves|hashes → node_modules');
+}
+
 /** 把自带插件放进核心树，并让 loader 能按名字解析到它（见上方长注释）。 */
 function embedDshmToolPackages() {
   log('\n[pack-core] ④b DSHM 自带插件包');
@@ -5975,6 +6032,7 @@ if (terminalUiPatched !== terminalUiSource) writeFileSync(terminalUiFile, termin
  * 本步声明）；只是这与 plugins 数组无关。
  */
 embedDshmToolPackages();
+embedOssRemotePlugin();
 embedTreeInfo();
 verifyTreeInfoContract();
 patchSensevoiceForHms();

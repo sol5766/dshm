@@ -1,7 +1,7 @@
 /**
  * UML 执行核心：生产启动须通过工件与共享能力核验。
  * 已核验 hostfs 工件按需启动，Boot-only 仅允许显式 diagnostic，不预热闲置会话。
- * console 交给 UmlSession；交互终端仍使用既有 QEMU。
+ * console 交给 UmlSession；交互终端同样走 UML（端侧已无 QEMU 后端）。
  * 授权根来自用户所选、系统 picker 已 persist/check 并冷启动 activate 的目录
  * （DSHM_UML_ROOT_FILE；无该根时才用启动前认领的应用专属目录 DSHM_PUBLIC_DOWNLOAD），
  * 不按任意 cwd 或会话登记路径推断权限；切换工作区即停旧会话换新 FD。
@@ -32,7 +32,8 @@ const HOSTFS_PAIRS = new Map([
 ]);
 const HOSTFS_INITRAMFS = new Set(['26e07b28fd118310c3c982f9826c49106bbf70abab44e03b2a9df85c4c191d4d',
   '52f853d371629ef51ae0866e5d37d32a1a6a22c3884c1efa2eb7d3e1639110f2',
-  'dcbe4d9706ebdff333a3c93fd478fb85d3a14197515882082c556da272465cfa']);
+  'dcbe4d9706ebdff333a3c93fd478fb85d3a14197515882082c556da272465cfa',
+  '3474b0e8bf2de70b811ea575f66817a96bd9793e6c1e890e7a39d6dd21e5f184']);
 let ownedShareFd = -1;
 let ownedDownloadFd = -1;
 let idleTimer = null;
@@ -107,19 +108,53 @@ function authorizedRoot(env = process.env) {
   return path.normalize(value);
 }
 
+/**
+ * 会话当前工作区偏好（绝对路径）。2026-12-11 起「会话工作区 = UML 授权根」：
+ * 每次 bash/终端/python 带 cwd 启动 UML 时把它记下来，授权根取这个目录（rw 槽），
+ * 而不是让陈旧 dshm-uml-root.json / 注册表里的旧目录继续当根。
+ * 仅在显式传入绝对路径时更新；预热/探针（无 cwd）必须沿用已选偏好，不能清空。
+ */
+let preferredCwd = '';
+
+function isUsableWorkspaceDir(candidate) {
+  if (typeof candidate !== 'string' || !path.isAbsolute(candidate) || isForbiddenRoot(candidate)) return false;
+  try {
+    return fs.statSync(candidate).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** 本次进程「当前授权根」及其身份；id 变化即视为切换工作区。 */
-function resolveUmlRoot(env = process.env) {
+function resolveUmlRoot(env = process.env, cwd = preferredCwd) {
   const granted = readUmlRoot(env);
   const fromFile = granted && !isForbiddenRoot(granted.path) ? granted.path : '';
-  const root = fromFile || authorizedRoot(env);
+  const base = fromFile || authorizedRoot(env);
   // The platform sets this claim from the current bundle's DOWNLOAD picker.
   const claim = env.DSHM_PUBLIC_DOWNLOAD || '';
-  const download = fromFile && ['phone', 'tablet'].includes(env.DSHM_DEVICE_FORM) &&
-    /^\/storage\/Users\/currentUser\/Download\/[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(claim) &&
-    !withinRoot(claim, root) ? claim : '';
+  const claimValid = ['phone', 'tablet'].includes(env.DSHM_DEVICE_FORM) &&
+    /^\/storage\/Users\/currentUser\/Download\/[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+$/.test(claim);
+  /*
+   * 【2026-12-11 会话工作区 = 授权根】优先用本次命令/终端/脚本的 cwd 当根：
+   *   · 它在用户授权根内（只收不扩）⇒ 直接把它（子目录）挂成 rw 根；
+   *   · 它在应用自己的 Download/<包名> 认领目录内 ⇒ 同样视为已授权，挂成 rw 根；
+   *   · 其余不可信路径（如会话沿用的旧 Documents/Test）不采用，回退 base。
+   * 这样 bash 的 cwd、python 的 workspace、guest 的 hostfs 根三者是同一个目录，
+   * 不会出现"宿主能写、guest 只读"或"python cd 不到"的错位。
+   */
+  const preferred = isUsableWorkspaceDir(cwd) && (
+    (fromFile.length > 0 && withinRoot(cwd, fromFile)) ||
+    (claimValid && withinRoot(cwd, claim)));
+  /*
+   * 回退顺序：会话 cwd 不可忍（如历史 Documents/Test）时，优先用应用自己的
+   * Download/<包名> 认领目录当 rw 根 —— 那是产品默认工作区，也是用户实际在用的
+   * 目录；只有它也不可用时才退回授权文件里的旧根。
+   */
+  const root = preferred ? path.normalize(cwd) : (claimValid ? path.normalize(claim) : base);
+  const download = root.length > 0 && claimValid && !withinRoot(claim, root) ? claim : '';
   return {
     root, download,
-    source: fromFile ? 'workspace-grant' : (root ? 'app-download' : 'none'),
+    source: (preferred || claimValid || fromFile.length > 0) && root.length > 0 ? 'workspace-grant' : (root ? 'app-download' : 'none'),
     // 根路径即身份：同一目录即使被重新选择（at 变化）也不无谓重启 UML。
     id: download ? JSON.stringify([root, download]) : root,
   };
@@ -179,20 +214,21 @@ function inspectUmlArtifacts(digest = (file) => require('node:crypto').createHas
     const networkReady = kernelSha256 === '7fd555e99d21013e4fc254ab0a3836f46e5e3706c4a09bd9d06becd0755d09a6' &&
       workerSha256 === 'e6bd3cfd7aef4c41fbd690615d5983c75a26d12d575fa8c4c18f21e61dfa7241' &&
       ['52f853d371629ef51ae0866e5d37d32a1a6a22c3884c1efa2eb7d3e1639110f2',
-        'dcbe4d9706ebdff333a3c93fd478fb85d3a14197515882082c556da272465cfa'].includes(initramfsSha256);
+        'dcbe4d9706ebdff333a3c93fd478fb85d3a14197515882082c556da272465cfa',
+      '3474b0e8bf2de70b811ea575f66817a96bd9793e6c1e890e7a39d6dd21e5f184'].includes(initramfsSha256);
     return { profile: networkReady ? 'hostfs' : profile, networkReady, kernelSha256, workerSha256, initramfsSha256 };
   } catch (error) {
     return { profile: 'missing', error: error.message };
   }
 }
 
-function umlStartupDecision(env = process.env) {
+function umlStartupDecision(env = process.env, cwd = preferredCwd) {
   const mode = String(env.DSHM_UML_EXEC ?? '').trim().toLowerCase();
   if (['off', '0', 'false', 'no'].includes(mode)) return { enabled: false, reason: 'DSHM_UML_EXEC=off' };
   if (mode === 'diagnostic') return { enabled: true, diagnostic: true, reason: '显式 guest 根目录诊断（不提供 hostfs）' };
   const artifacts = inspectUmlArtifacts();
   if (artifacts.profile === 'hostfs') {
-    const plan = resolveUmlRoot(env);
+    const plan = resolveUmlRoot(env, cwd);
     return {
       enabled: plan.root !== '', artifacts, root: plan.root, download: plan.download, source: plan.source, id: plan.id,
       reason: plan.root
@@ -203,7 +239,7 @@ function umlStartupDecision(env = process.env) {
     };
   }
   return { enabled: false, artifacts, reason: artifacts.profile === 'boot-only'
-    ? '已核验 Boot 工件不提供授权工作区 hostfs；不启动闲置 UML，保留 QEMU'
+    ? '已核验 Boot 工件不提供授权工作区 hostfs；不启动闲置 UML'
     : `UML 工件能力未核验（${artifacts.profile}）；不启动生产会话` };
 }
 
@@ -270,7 +306,7 @@ function syncRootChange(env = process.env) {
   return true;
 }
 
-// 当前 Boot 工件无可用 hostfs。仅保留显式 guest 根目录诊断，其他请求走既有 QEMU。
+// 当前 Boot 工件无可用 hostfs。仅保留显式 guest 根目录诊断；端侧没有第二后端可回落。
 function umlExecutionDecision(spec, live) {
   const switched = syncRootChange();
   if (retiringPromise !== null) {
@@ -293,8 +329,8 @@ function umlExecutionDecision(spec, live) {
     return {
       take: false,
       reason: live.profile === 'hostfs'
-        ? `cwd 不在本次授权根（${live.authorizedRoot || '未知'}）内；回退 QEMU，不静默改用下载目录`
-        : 'UML Boot 未具备授权工作区共享（hostfs）；回退 QEMU',
+        ? `cwd 不在本次授权根（${live.authorizedRoot || '未知'}）内；不静默改用下载目录`
+        : 'UML Boot 未具备授权工作区共享（hostfs）',
     };
   }
   return { take: true, reason: '仅 guest 根目录验证；无宿主工作区共享' };
@@ -360,7 +396,7 @@ function shellHandshake(be, timeoutMs = 3000) {
     }
     offExit = be.onExit((err) => finish(err ?? new Error('UML console closed during handshake')));
     // 显式脚本文件模式避免 ash 的 tty 自动交互；拆分标记，输入回显不能伪造握手。
-    be.write("exec /bin/sh -c 'PS1=; PS2=; LANG=${LANG:-C.UTF-8}; LC_CTYPE=${LC_CTYPE:-C.UTF-8}; export PS1 PS2 LANG LC_CTYPE; [ -r /proc/self/fd/0 ] || /bin/busybox mount -t proc proc /proc; /bin/busybox stty -echo -onlcr 2>/dev/null; printf \"%s%s\\n\" __DSHM_READY_ ECHO__; exec /bin/sh /proc/self/fd/0'\n");
+    be.write("exec /bin/sh -c 'PS1=; PS2=; LANG=${LANG:-C.UTF-8}; LC_ALL=C.UTF-8; LC_CTYPE=${LC_CTYPE:-C.UTF-8}; export PS1 PS2 LANG LC_ALL LC_CTYPE; [ -r /proc/self/fd/0 ] || /bin/busybox mount -t proc proc /proc; /bin/busybox stty -echo -onlcr 2>/dev/null; printf \"%s%s\\n\" __DSHM_READY_ ECHO__; exec /bin/sh /proc/self/fd/0'\n");
   });
 }
 
@@ -465,13 +501,13 @@ async function verifyWorkspace(sess, network, inventory = true) {
        * `git ls-remote`/`clone` 挂起不返回：UML 会话是串行的，一条命令挂住就把整条
        * bash 通道堵死（报告里 25 s / 90 s 两次挂起，最后 guest 被回收）。
        * 这里给网络子命令加两层护栏：
-       *   ① 低速阈值（20 s 内 <1 KB/s 就失败）—— 让"半死"连接尽快报错而不是挂着；
+       *   ① 低速阈值（默认 1 KB/s × 60 s，env 可调）—— 让"半死"连接尽快报错而不是挂着；
        *   ② `timeout 90s` 硬上限 —— 连低速判据都不触发时也能收尾（124 单独提示）。
        * 本地命令（status/log/init…）不套 timeout，行为不变。
        */
       'export GIT_TERMINAL_PROMPT=0',
       // 不覆盖调用方设定；小响应和弱网不以 1 KB/s 强行判死。
-      'export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-1}',
+      'export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-1000}',
       'export GIT_HTTP_LOW_SPEED_TIME=${GIT_HTTP_LOW_SPEED_TIME:-60}',
       'net=0; skip=0; sub=',
       'for a in "$@"; do',
@@ -479,9 +515,11 @@ async function verifyWorkspace(sess, network, inventory = true) {
       '  case "$a" in -C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix) skip=1 ;; -*) ;; *) sub=$a; break ;; esac',
       'done',
       'case "$sub" in clone|fetch|pull|push|ls-remote) net=1 ;; esac',
+      'if [ -n "$DSHM_GIT_DEBUG" ]; then printf "%s\\n" "[git] sub=${sub:-none} net=$net low=${GIT_HTTP_LOW_SPEED_LIMIT}B/s x${GIT_HTTP_LOW_SPEED_TIME}s" >&2; fi',
       'if [ "$net" = "1" ] && command -v timeout >/dev/null 2>&1; then',
       '  budget=${DSHM_GIT_TIMEOUT:-90}',
       '  case "$sub" in clone|fetch|pull|push) budget=${DSHM_GIT_TIMEOUT:-1800} ;; esac',
+      '  if [ -n "$DSHM_GIT_DEBUG" ]; then printf "%s\\n" "[git] timeout budget=${budget}s" >&2; fi',
       '  timeout "$budget" /usr/bin/git "$@"',
       '  rc=$?',
       '  if [ "$rc" = "124" ] || [ "$rc" = "143" ]; then',
@@ -575,7 +613,8 @@ function releaseShare() {
 }
 
 
-function startUmlExecution(log = () => {}) {
+function startUmlExecution(log = () => {}, cwd = '') {
+  if (typeof cwd === 'string' && path.isAbsolute(cwd)) preferredCwd = path.normalize(cwd);
   syncRootChange();
   return launchUml({ log, network: true });
 }
@@ -590,12 +629,13 @@ function startUmlExecution(log = () => {}) {
  *   · 已无网络可言（工件非 R73）⇒ 不重试，避免把同一故障跑两遍。
  * 由 `startUmlExecution` 的 `networkRetry` 闸门保证全局只降级一次。
  */
-function startUmlExecutionOffline(log = () => {}) {
+function startUmlExecutionOffline(log = () => {}, cwd = '') {
+  if (typeof cwd === 'string' && path.isAbsolute(cwd)) preferredCwd = path.normalize(cwd);
   return launchUml({ log, network: false });
 }
 
 function launchUml({ log = () => {}, network = true }) {
-  const plan = umlStartupDecision();
+  const plan = umlStartupDecision(process.env, preferredCwd);
   if (!plan.enabled) return Promise.reject(new Error(plan.reason));
   // 切根时先等退役流程（旧 FD 命令结算 + 停后端）完成，再用新根启动。保留同步互斥：
   // 未结束时重试本函数，由下面的 readyPromise 闸门保证只创建一个后端。

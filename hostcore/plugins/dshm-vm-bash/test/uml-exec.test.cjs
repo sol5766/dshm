@@ -407,7 +407,7 @@ test('r68: 工作区能力门控只放行显式 guest 根目录诊断', () => {
   assert.match(index, /umlExecutionDecision\(execSpec\)/);
   /* UML-only 2026-12-01：QEMU 回落分支已移除，源码必须不再含旧判据 */
   assert.doesNotMatch(index, /!execOff && umlChoice\.take/);
-  assert.match(index, /后端=UML（QEMU 已移除）/);
+  assert.match(index, /后端=UML-only/);
 });
 
 test('r70: hostfs仅接管授权根内cwd，不信任任意路径和相似前缀', () => {

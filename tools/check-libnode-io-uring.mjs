@@ -51,6 +51,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /* 随包件按"谁在 libs 里"选：147（Node 26）优先，137 仅作回滚基线。 */
 const SO_147 = join(ROOT, 'hostruntime/libs/arm64-v8a/libnode.so.147');
 const SO_137 = join(ROOT, 'hostruntime/libs/arm64-v8a/libnode.so.137');
+if (!existsSync(SO_137)) {
+  console.log('SKIP：干净克隆无随包 libnode.so.137（二进制资产不入库）');
+  process.exit(0);
+}
 const VER = existsSync(SO_147) ? '147' : '137';
 const SO = VER === '147' ? SO_147 : SO_137;
 const ORIG = join(ROOT, `dist/node/libnode.so.${VER}.orig`);

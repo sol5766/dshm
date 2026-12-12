@@ -8,6 +8,10 @@
  *        GET  /dshm-floating/api/status    当前状态 + 球的标题/内容
  *        POST /dshm-floating/api/settings  { enabled: boolean } 开关（持久化）
  *
+ * 实况窗（2026-12-11，issue #32）复用同一数据链：settings 多一个 liveViewEnabled
+ * 开关（默认关），status 多一个 runningSince（最早运行任务的起点毫秒时间戳，
+ * 供壳层 LiveViewService 的系统计时胶囊起算）。不新增路由、不新增数据通道。
+ *
  * 数据源（core 的 SessionEventMap）：
  *   · turn/start  { turn }                 → 该会话进入执行中
  *   · turn/end    { turn, reason }         → 执行结束（记录“刚完成”，供球面闪一下）
@@ -62,6 +66,15 @@ function isLoopbackRequest(request) {
  */
 function snapshot(state, enabled, now = Date.now()) {
   const running = state.running.size;
+  /* 最早运行任务的起点（实况窗计时胶囊用）；没有运行任务时为 0。
+   * startedAt 与 running 同生命周期：turn/start 记、turn/end 删。 */
+  let runningSince = 0;
+  if (state.startedAt) {
+    for (const id of state.running.keys()) {
+      const at = state.startedAt.get(id);
+      if (typeof at === 'number' && at > 0 && (runningSince === 0 || at < runningSince)) runningSince = at;
+    }
+  }
   const waitingSessions = new Set();
   for (const item of state.approvals.values()) waitingSessions.add(item.sessionId);
   const waiting = waitingSessions.size;
@@ -111,6 +124,9 @@ function snapshot(state, enabled, now = Date.now()) {
     sessionTitle: clampText(activeTitle),
     title: clampText(title),
     content: clampText(content),
+    runningSince,
+    /* 完成帧是否失败（供壳层文案判定，避免用字符串“失败”猜）。 */
+    failed: phase === 'done' ? state.lastDone.failed === true : false,
     updatedAt: now,
   };
 }
@@ -133,7 +149,7 @@ function registerFloatingBall(ctx, options) {
   const HEX_RE = /^#[0-9a-fA-F]{6}$/;
   const DEFAULT_COLORS = { bgColor: '#1769df', fgColor: '#ffffff' };
   const clampOpacity = (value) => (Number.isFinite(value) ? Math.min(100, Math.max(10, Math.round(value))) : 100);
-  let settings = { enabled: false, ...DEFAULT_COLORS, opacity: 100, privacy: false };
+  let settings = { enabled: false, ...DEFAULT_COLORS, opacity: 100, privacy: false, liveViewEnabled: false };
   try {
     const saved = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
     settings = {
@@ -142,6 +158,7 @@ function registerFloatingBall(ctx, options) {
       fgColor: HEX_RE.test(saved.fgColor) ? saved.fgColor : DEFAULT_COLORS.fgColor,
       opacity: clampOpacity(Number(saved.opacity)),
       privacy: saved.privacy === true,
+      liveViewEnabled: saved.liveViewEnabled === true,
     };
   } catch { /* 首次运行：默认关闭、默认配色 */ }
   const saveSettings = () => {
@@ -152,6 +169,7 @@ function registerFloatingBall(ctx, options) {
 
   const state = {
     running: new Map(),
+    startedAt: new Map(),
     approvals: new Map(),
     titles: new Map(),
     lastDone: { sessionId: '', at: 0, failed: false },
@@ -172,10 +190,12 @@ function registerFloatingBall(ctx, options) {
         }
         if (event.type === 'turn/start') {
           state.running.set(session.id, Number(event.data && event.data.turn) || 0);
+          if (!state.startedAt.has(session.id)) state.startedAt.set(session.id, Date.now());
           return;
         }
         if (event.type === 'turn/end') {
           state.running.delete(session.id);
+          state.startedAt.delete(session.id);
           const reason = event.data && event.data.reason;
           state.lastDone = {
             sessionId: session.id,
@@ -211,7 +231,7 @@ function registerFloatingBall(ctx, options) {
       handler: async (request, response) => {
         if (!isLoopbackRequest(request)) { sendJson(response, 403, { ok: false }); return; }
         if (request.method !== 'GET') { sendJson(response, 405, { ok: false }); return; }
-        const current = { ...snapshot(state, settings.enabled), bgColor: settings.bgColor, fgColor: settings.fgColor, opacity: settings.opacity, privacy: settings.privacy };
+        const current = { ...snapshot(state, settings.enabled), bgColor: settings.bgColor, fgColor: settings.fgColor, opacity: settings.opacity, privacy: settings.privacy, liveViewEnabled: settings.liveViewEnabled };
         /* 供意图框架（小艺查任务状态）读取：宿主状态落一份到 HOME。 */
         try { fs.writeFileSync(path.join(home, 'task-status.json'), JSON.stringify(current)); } catch { /* 落盘失败不影响接口 */ }
         sendJson(response, 200, current);
@@ -248,6 +268,7 @@ function registerFloatingBall(ctx, options) {
             next.fgColor = parsed.fgColor;
           }
           if (typeof parsed.privacy === 'boolean') next.privacy = parsed.privacy;
+          if (typeof parsed.liveViewEnabled === 'boolean') next.liveViewEnabled = parsed.liveViewEnabled;
           if (parsed.opacity !== undefined) {
             const opacity = Number(parsed.opacity);
             if (!Number.isFinite(opacity) || opacity < 0 || opacity > 100) { sendJson(response, 400, { ok: false, error: 'bad opacity' }); return; }
@@ -264,7 +285,7 @@ function registerFloatingBall(ctx, options) {
         } else if (request.method !== 'GET') {
           sendJson(response, 405, { ok: false }); return;
         }
-        sendJson(response, 200, { ok: true, enabled: settings.enabled, bgColor: settings.bgColor, fgColor: settings.fgColor, opacity: settings.opacity, privacy: settings.privacy });
+        sendJson(response, 200, { ok: true, enabled: settings.enabled, bgColor: settings.bgColor, fgColor: settings.fgColor, opacity: settings.opacity, privacy: settings.privacy, liveViewEnabled: settings.liveViewEnabled });
       },
     });
   } catch (error) {

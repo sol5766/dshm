@@ -68,9 +68,11 @@ export { WindowChrome, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_
 export type { DeviceFacts } from './system/DeviceFacts';
 
 // ── 闪控球（悬浮球）壳层服务（2026-12-07）──
-export { FloatingBallService } from './system/FloatingBall';
+export { FloatingBallService, fetchFloatingStatus } from './system/FloatingBall';
 export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
+// ── 实况窗壳层服务（2026-12-11，issue #32）：与闪控球同数据源的聚合单卡 ──
+export { LiveViewService } from './system/LiveView';
 
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
 export { immersiveMaterialOf, dialogMaterial, shellMaterial, controlMaterial } from './ui/ImmersiveMaterialKit';

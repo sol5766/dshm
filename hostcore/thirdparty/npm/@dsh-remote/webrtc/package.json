@@ -1,0 +1,16 @@
+{
+  "name": "@dsh-remote/webrtc",
+  "version": "0.5.21",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@dsh-remote/protocol": "file:../protocol"
+  }
+}

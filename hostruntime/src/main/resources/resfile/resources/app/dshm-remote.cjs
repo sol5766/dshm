@@ -57,13 +57,13 @@ function registerRemote(ctx, options = {}) {
   const page = (message = '', kind = 'error') => {
     const active = current && !current.closed ? current : null;
     const status = active
-      ? `<div class="status">已连接PC：<strong>${safe(active.name || '未命名PC')}</strong>（端到端加密隧道工作中）。粘贴新配对URI会先断开当前连接。</div>`
-      : '<div class="status idle">当前未连接PC。按下面四步拿到配对URI后粘贴连接。</div>';
+      ? `<div class="status">已连接设备：<strong>${safe(active.name || '未命名设备')}</strong>（端到端加密隧道工作中）。粘贴新配对URI会先断开当前连接。</div>`
+      : '<div class="status idle">当前未连接设备。按下面步骤拿到对方鸿蒙设备的配对URI后粘贴连接。</div>';
     const notice = message ? `<div class="msg${kind === 'info' ? ' info' : ''}" role="alert">${safe(message)}</div>` : '';
-    const steps = '<ol><li>在PC上启动DSH核心（已启动可跳过）。</li><li>在PC上生成配对URI：<br><code>node hostkit/bin/hostkit.mjs start --pair --dsh-port 3121</code><br>（<code>--dsh-port</code> 以PC上DSH核心实际端口为准，PC终端会打印 <code>dshkit://pair?…</code> 与二维码）。</li><li>把PC终端打印的配对URI完整复制，粘贴到下方输入框。</li><li>点「配对并连接PC」，成功后自动进入PC工作区。配对窗口默认120秒，过期请回PC重新生成。</li></ol>';
-    const connectForm = `<form method="post" action="/dshm-remote/connect"><input type="hidden" name="csrf" value="${csrf}"><label>配对URI<textarea name="uri" autocomplete="off" required placeholder="dshkit://pair?..."></textarea></label><label>DSH启动token（URI已含dshToken时可留空）<input type="password" name="token" autocomplete="off"></label><button>配对并连接PC</button></form>`;
-    const disconnectForm = active ? `<form method="post" action="/dshm-remote/disconnect"><input type="hidden" name="csrf" value="${csrf}"><button>断开当前PC连接</button></form>` : '';
-    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>远程连接</title><style>${STYLE}</style><h1>远程连接</h1><section>${status}${notice}${steps}${connectForm}${disconnectForm}<p class="note">PC核心仍只监听127.0.0.1，本机经端到端加密隧道访问。配对票据及DSH token不落盘、不写日志。连接中断后回此页重新配对。不要分享配对URI或截图。</p></section><script>${SUBMIT_SCRIPT}</script></html>`;
+    const steps = '<ol><li>本页原生方案用于<strong>鸿蒙设备之间</strong>（DSHM ↔ DSHM）。让对方在其「被远程连接」生成配对码/二维码。</li><li>扫码，或把对方设备终端/面板上的 <code>dshkit://pair?…</code> 配对URI完整复制，粘贴到下方输入框。</li><li>点「配对并连接」，成功后自动进入对方工作区。配对窗口默认120秒，过期请让对方重新生成。</li></ol>';
+    const connectForm = `<form method="post" action="/dshm-remote/connect"><input type="hidden" name="csrf" value="${csrf}"><label>配对URI<textarea name="uri" autocomplete="off" required placeholder="dshkit://pair?..."></textarea></label><label>DSH启动token（URI已含dshToken时可留空）<input type="password" name="token" autocomplete="off"></label><button>配对并连接</button></form>`;
+    const disconnectForm = active ? `<form method="post" action="/dshm-remote/disconnect"><input type="hidden" name="csrf" value="${csrf}"><button>断开当前设备连接</button></form>` : '';
+    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>远程连接</title><style>${STYLE}</style><h1>远程连接（鸿蒙设备间）</h1><section>${status}${notice}${steps}${connectForm}${disconnectForm}<p class="note">对方核心仍只监听127.0.0.1，本机经端到端加密隧道访问。配对票据及DSH token不落盘、不写日志。连接中断后回此页重新配对。不要分享配对URI或截图。</p></section><script>${SUBMIT_SCRIPT}</script></html>`;
   };
   const html = (res, status, message, kind = 'error') => {
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'` });

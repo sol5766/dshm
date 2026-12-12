@@ -11,6 +11,19 @@ window.__ModuleLoader__.load({
 		const REQUEST_TIMEOUT_MS = 10000;
 		const jsx = React.createElement;
 		let nextRequestId = 0;
+		/*
+		 * 开源方案（ds-harness-remote）风险告知——用户裁决 2026-12-09（恢复开源/原生双档）。
+		 * 五条为硬文案；扫码配对链路为自研（免登录），远程会话连接仍在自研中。
+		 */
+		const OSS_RISK_NOTICE = [
+			'开源协议栈 ds-harness-remote 为第三方 MIT 项目，非本应用代码，其缺陷、漏洞与演进由上游项目与使用者自行承担。',
+			'跨网连接需要你自行部署的第三方服务器（会合点）：本应用本地及云端均不设置、不运营任何服务器。',
+			'连接信令与可能的中继/TURN 转发经过该服务器；路径暴露程度与可用性取决于你选择的服务器。',
+			'同意后为双向开放：本设备可远程其他设备，其他设备也可远程本设备。',
+			'因使用开源方案造成的任何损失与本应用无关。',
+		];
+		const OSS_DISCLAIMER = '本地及云端均不设置服务器；因开源方案造成的损失与本应用无关。';
+
 		function validPort(value) {
 			return Number.isInteger(value) && value >= 1 && value <= 65535;
 		}
@@ -113,6 +126,18 @@ window.__ModuleLoader__.load({
 				const [hostText, setHostText] = React.useState('');
 				const [autoReconnect, setAutoReconnect] = React.useState(false);
 				const [history, setHistory] = React.useState([]);
+				const [activePlan, setActivePlan] = React.useState('native');
+				const [ossConsent, setOssConsent] = React.useState(false);
+				const [ossModalOpen, setOssModalOpen] = React.useState(false);
+				const [ossBusy, setOssBusy] = React.useState(false);
+				const [ossText, setOssText] = React.useState('');
+				const [ossQrText, setOssQrText] = React.useState('');
+				const [ossVerificationCode, setOssVerificationCode] = React.useState('');
+				const [ossState, setOssState] = React.useState('idle');
+				const [ossStack, setOssStack] = React.useState(null);
+				const [ossClientReady, setOssClientReady] = React.useState(false);
+				const [ossHostBound, setOssHostBound] = React.useState(false);
+				const [ossHostOnline, setOssHostOnline] = React.useState(null);
 				const editedPort = React.useRef(false);
 				const editedPublicPort = React.useRef(false);
 				const draft = React.useRef({});
@@ -339,6 +364,20 @@ window.__ModuleLoader__.load({
 						setRemoteText('连接请求失败：' + String(error && error.message ? error.message : error));
 					} finally { setRemoteBusy(false); }
 				};
+				const ossScanPending = React.useRef(false);
+				const scanningTimer = React.useRef(0);
+				/* 扫码兜底：部分设备扫码界面打不开（如 2in1 无扫码 syscap 时桥挂起），
+				   25s 未回结果就复位并提示粘贴，避免永远停在「正在扫码…」。 */
+				const scanGuard = (onTimeout) => {
+					if (scanningTimer.current !== 0) clearTimeout(scanningTimer.current);
+					scanningTimer.current = setTimeout(() => {
+						scanningTimer.current = 0;
+						onTimeout();
+					}, 25000);
+				};
+				const clearScanGuard = () => {
+					if (scanningTimer.current !== 0) { clearTimeout(scanningTimer.current); scanningTimer.current = 0; }
+				};
 				const scanRemote = () => {
 					if (scanning || remoteBusy) return;
 					const bridge = globalThis.__DSHM_BRIDGES__;
@@ -348,10 +387,12 @@ window.__ModuleLoader__.load({
 					}
 					setScanning(true);
 					setRemoteText('正在打开扫码…');
+					scanGuard(() => { setScanning(false); setRemoteText('扫码界面未打开（该设备可能不支持扫码），请粘贴配对 URL。'); });
 					try {
 						const accepted = bridge.deviceControlScanQr();
-						if (accepted !== 'ok') { setScanning(false); setRemoteText('扫码未启动，可粘贴配对 URL'); }
+						if (accepted !== 'ok') { clearScanGuard(); setScanning(false); setRemoteText('扫码未启动，可粘贴配对 URL'); }
 					} catch (error) {
+						clearScanGuard();
 						setScanning(false);
 						setRemoteText('扫码失败：' + String(error && error.message ? error.message : error) + '；可粘贴配对 URL');
 					}
@@ -441,6 +482,85 @@ window.__ModuleLoader__.load({
 					const ok = await copyText(hostInfo.uri);
 					setHostText(ok ? '链接已复制。' : '复制失败，请长按链接手动选择。');
 				};
+				/* ── 开源方案（自研配对链路，免登录）────────────────────────── */
+				const ossPost = async (pathName, body) => {
+					const response = await fetch(pathName, {
+						method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {})
+					});
+					const result = await response.json();
+					if (!response.ok || !result.ok) throw new Error(String((result && result.error) || ('HTTP ' + response.status)));
+					return result;
+				};
+				/* 远程端扫码：使用原生扫码桥 → 服务器 device-pairing 协议（与官方同一协议），
+				 * 完成后把客户端凭据同步给官方 Remote 插件（bridge），再由官方 UI 连接对方。 */
+				const ossPair = async (qrText) => {
+					if (ossBusy) return;
+					setOssBusy(true);
+					setOssText('正在配对…');
+					try {
+						const result = await ossPost('/dshm-oss/api/pair', { qrText });
+						setOssVerificationCode(String(result.verificationCode || ''));
+						setOssState('claimed');
+						setOssText('已读取配对码。请把 8 位验证码告诉对方，并在其设备上确认绑定。');
+					} catch (error) { setOssText('配对失败：' + String(error && error.message ? error.message : error)); }
+					finally { setOssBusy(false); }
+				};
+				const ossScan = () => {
+					if (scanning || ossBusy) return;
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					if (bridge === null || typeof bridge !== 'object' || typeof bridge.deviceControlScanQr !== 'function') {
+						setOssText('当前设备不支持扫码，请粘贴配对二维码内容。');
+						return;
+					}
+					setScanning(true);
+					ossScanPending.current = true;
+					setOssText('正在打开扫码…');
+					scanGuard(() => { ossScanPending.current = false; setScanning(false); setOssText('扫码界面未打开（该设备可能不支持扫码），请粘贴配对链接。'); });
+					try {
+						const accepted = bridge.deviceControlScanQr();
+						if (accepted !== 'ok') { ossScanPending.current = false; clearScanGuard(); setScanning(false); setOssText('扫码未启动，可粘贴配对码。'); }
+					} catch (error) {
+						ossScanPending.current = false;
+						clearScanGuard();
+						setScanning(false);
+						setOssText('扫码失败：' + String(error && error.message ? error.message : error) + '；可粘贴配对码。');
+					}
+				};
+				React.useEffect(() => {
+					if (!ossConsent || ossState !== 'claimed') return undefined;
+					let active = true;
+					const timer = setInterval(async () => {
+						try {
+							const response = await fetch('/dshm-oss/api/pair/status', { cache: 'no-store' });
+							const result = response.ok ? await response.json() : null;
+							if (!active || !result || !result.ok) return;
+							if (result.state === 'completed') {
+								setOssState('completed');
+								setOssText('配对完成。请打开官方「Remote」界面连接对方设备。');
+							} else if (['failed', 'expired', 'cancelled'].includes(result.state)) {
+								setOssState(String(result.state));
+								setOssText('配对结束：' + String(result.state) + (result.failureReason ? '（' + result.failureReason + '）' : '') + '，可重新扫码。');
+							}
+						} catch (_) { /* 忽略 */ }
+					}, 2500);
+					return () => { active = false; clearInterval(timer); };
+				}, [ossConsent, ossState]);
+				/* 状态轮询：consent 开启即每 8s 拉 /dshm-oss/api/host/state（插件存储诊断随响应体落 hilog）。 */
+				React.useEffect(() => {
+					if (!ossConsent) return undefined;
+					let active = true;
+					let timer = 0;
+					const load = async () => {
+						try { await fetch("/dshm-oss/api/host/state", { cache: "no-store" }); } catch (_) { /* 忽略 */ }
+						if (active) timer = setTimeout(load, 8000);
+					};
+					void load();
+					return () => { active = false; clearTimeout(timer); };
+				}, [ossConsent]);
+				React.useEffect(() => {
+					/* 风险同意：本地持久化（撤回即清除），未同意时开源档只显示风险入口。 */
+					try { setOssConsent(globalThis.localStorage && globalThis.localStorage.getItem('dshm-oss-consent') === '1'); } catch (_) {}
+				}, []);
 				React.useEffect(() => {
 					let active = true;
 					const refreshDevice = async () => {
@@ -475,13 +595,23 @@ window.__ModuleLoader__.load({
 				React.useEffect(() => {
 					const receive = (text) => {
 						setScanning(false);
-						if (typeof text === 'string' && text.length > 0) {
-							setRemoteUri(text);
-							setRemoteToken('');
-							connectRemote(text);
-						} else {
-							setRemoteText('扫码已取消，可重试或粘贴配对 URL');
+						clearScanGuard();
+						if (typeof text !== 'string' || text.length === 0) {
+							if (ossScanPending.current) { ossScanPending.current = false; setOssText('扫码已取消。'); }
+							else setRemoteText('扫码已取消，可重试或粘贴配对 URL');
+							return;
 						}
+						/* 开源档扫码：结果交给配对流程（原生档继续走 connectRemote）。 */
+						if (ossScanPending.current) {
+							ossScanPending.current = false;
+							setScanning(false);
+							clearScanGuard();
+							void ossPair(text);
+							return;
+						}
+						setRemoteUri(text);
+						setRemoteToken('');
+						connectRemote(text);
 					};
 					globalThis.__DSHM_SCAN_QR__ = receive;
 					return () => { if (globalThis.__DSHM_SCAN_QR__ === receive) delete globalThis.__DSHM_SCAN_QR__; };
@@ -662,7 +792,7 @@ window.__ModuleLoader__.load({
 					)
 				);
 				const localSection = localSupported ? jsx('div', null,
-					jsx('div', { style: sectionLabel }, '本机操控'),
+					jsx('div', { style: sectionLabel }, '设备控制'),
 					jsx('p', { style: endpointTextStyle }, endpointSummary),
 					jsx('div', { style: { display: 'flex', gap: 8, marginTop: 8 } },
 						jsx('div', { style: { position: 'relative', flex: 1, minWidth: 0 } },
@@ -724,14 +854,19 @@ window.__ModuleLoader__.load({
 						'启动时尝试重连上次已授权的本机设备'),
 					jsx('p', { style: { ...rowDesc, color: T.text, whiteSpace: 'pre-line' } }, authText)
 				) : jsx('p', { style: rowDesc }, '当前设备不支持本机操控，可直接使用远程连接。');
-				const remoteSection = jsx('div', null,
-					jsx('div', { style: sectionLabel }, '远程连接'),
-					jsx('p', { style: rowDesc }, canScan ? '扫码对方「被远程连接」里的二维码，或粘贴配对 URI；扫码失败时可直接粘贴 URL。' : '粘贴电脑上的配对 URI。'),
-					jsx('p', { style: rowDesc }, '对方使用 DSHM 时，请在其「被远程连接」生成配对码。普通 DSH 请在对方设备运行配套 Hostkit，生成 dshkit://pair 链接，无需安装额外 DSH 插件。'),
-					jsx('p', { style: rowDesc }, '普通 DSH 启动后，在对方设备的 Hostkit 目录运行 node bin/hostkit.mjs start --pair --dsh-port <DSH 端口>，并保持 Hostkit 运行。'),
+				const foldedGuide = (summaryText, paragraphs) => jsx('details', { style: { margin: '4px 0 8px', padding: '4px 0', color: T.text } },
+					jsx('summary', { style: { cursor: 'pointer', fontWeight: 600, fontSize: 13 } }, summaryText),
+					...paragraphs.map((text, index) => jsx('p', { key: index, style: rowDesc }, text)));
+				const remoteInner = jsx('div', null,
+					jsx('div', { style: sectionLabel }, '远程其他鸿蒙设备'),
+					foldedGuide('说明与操作指引', [
+						canScan ? '扫码对方「被远程连接」里的二维码，或粘贴配对 URI；扫码失败时可直接粘贴 URL。' : '粘贴对方设备生成的配对 URI。',
+						'本方案用于鸿蒙设备之间（DSHM ↔ DSHM）：让对方在其「被远程连接」生成配对码即可，一次配对、端到端加密。',
+						'扫码或粘贴对方的配对链接即可，一次配对、端到端加密。'
+					]),
 					canScan ? jsx('button', {
 						type: 'button', onClick: scanRemote,
-						style: { ...hostPrimaryStyle, marginTop: 10 }
+						style: { ...hostPrimaryStyle, marginTop: 6 }
 					}, scanning ? '正在扫码…' : '扫码连接') : null,
 					jsx('input', {
 						type: 'text', value: remoteUri, placeholder: 'dshkit://pair?...',
@@ -753,9 +888,12 @@ window.__ModuleLoader__.load({
 						...history.map((device) => jsx('p', { key: device.id }, String(device.name || device.host) + ' · ' + String(device.host) + ':' + String(device.port)))) : null
 				);
 				const hostDevices = hostInfo && Array.isArray(hostInfo.devices) ? hostInfo.devices : [];
-				const hostSection = jsx('div', null,
-					jsx('div', { style: sectionLabel }, '被远程连接'),
-					jsx('p', { style: rowDesc }, '让对方扫码或将链接粘贴到「远程连接」。'),
+				const hostInner = jsx('div', null,
+					jsx('div', { style: sectionLabel }, '被其他鸿蒙设备远程'),
+					foldedGuide('说明与操作指引', [
+						'让对方保持打开本面板，用其设备扫码，或将链接粘贴到其「远程连接」。',
+						'公网直连不提供穿透或中继；无法入站时继续使用局域网，或让两端接入同一组网 VPN。'
+					]),
 					hostInfo === null ? jsx('label', { style: { ...rowDesc, display: 'block', color: T.text } },
 						jsx('input', { type: 'checkbox', checked: publicMode, disabled: hostBusy, onChange: (event) => setPublicMode(event.target.checked) }),
 						'使用公网直连')
@@ -766,8 +904,7 @@ window.__ModuleLoader__.load({
 							jsx('li', null, '在被连接设备上准备可入站的公网域名或 IPv6 地址。手机有 IPv6，不代表被连接设备能从公网访问。'),
 							jsx('li', null, '准备与该地址匹配的可信 TLS 证书和私钥。勾选「使用公网直连」，填写地址、Hostkit 端口和本机 PEM 文件路径。'),
 							jsx('li', null, '只开放 Hostkit 的 TLS 监听端口，不开放 DSH 工作区或无线调试端口。生成新二维码后，用手机切换到移动数据，在「远程连接」扫码或粘贴配对链接。')
-						),
-						jsx('p', { style: rowDesc }, '公网直连不提供穿透或中继。若无法入站，继续使用局域网，或让两端接入同一组网 VPN。')
+						)
 					),
 					publicMode && hostInfo === null ? jsx('div', null,
 						jsx('p', { style: rowDesc }, '填写对方可访问的公网域名或 IPv6 地址，以及本机可信 TLS 证书和私钥的 PEM 文件路径。证书必须匹配地址。'),
@@ -789,7 +926,7 @@ window.__ModuleLoader__.load({
 						'下次生成时包含启动令牌（仅分享给可信设备）'),
 					hostInfo === null ? jsx('button', {
 						type: 'button', disabled: hostBusy, onClick: startHost,
-						style: { ...hostPrimaryStyle, marginTop: 10 }
+						style: { ...hostPrimaryStyle, marginTop: 6 }
 					}, hostBusy ? '正在生成…' : '生成配对二维码')
 					: jsx('div', null,
 						hostInfo.uri ? jsx('div', null, jsx('div', {
@@ -828,6 +965,137 @@ window.__ModuleLoader__.load({
 					),
 					jsx('p', { style: { ...rowDesc, color: T.text } }, hostText)
 				);
+				const remoteGroup = jsx('div', null,
+					remoteInner,
+					jsx('div', { style: { height: 1, background: T.border, margin: '12px 0' } }),
+					hostInner
+				);
+				/* 打开官方 Remote 界面（完整会话 UI 由 ds-harness-remote 客户端提供）；
+				 * 本区只负责配对与被远程状态。DOM 点击为 best-effort：入口在侧栏底部。 */
+				const openRemoteUi = () => {
+					const candidates = ['remote', '远程'];
+					try {
+						const nodes = Array.from(document.querySelectorAll('button,a,[role="button"]'));
+						for (const node of nodes) {
+							const text = String((node.textContent || '')).trim().toLowerCase();
+							if (candidates.includes(text)) { node.click(); setOssText('已尝试打开官方 Remote 界面'); return; }
+						}
+					} catch (e) { /* 忽略 */ }
+					setOssText('请点击左侧边栏的「Remote」入口打开完整界面（本区只负责配对）');
+				};
+				/* 重置 Remote 状态：清空插件存储（含身份/凭据/配对）与自研配对产物，
+				 * 并用旧凭据在服务器撤销本设备；之后重启应用即可用官方 UI 重新配对。 */
+				const ossCopyPairLink = async () => {
+					if (ossBusy) return;
+					setOssBusy(true);
+					try {
+						const result = await ossPost('/dshm-oss/api/pair-link', {});
+						if (typeof result.link !== 'string' || result.link.length === 0) {
+							setOssText('没有可用的配对链接：请先在官方「Remote」里点「生成配对二维码」，再来复制。');
+						} else {
+							const copied = await copyText(result.link);
+							setOssText((copied ? '配对链接已复制，发给对方（无摄像头的电脑）粘贴：' : '复制失败，请手动选择：') + result.link);
+						}
+					} catch (error) { setOssText('获取配对链接失败：' + String(error && error.message ? error.message : error)); }
+					finally { setOssBusy(false); }
+				};
+				const ossReset = async () => {
+					if (ossBusy) return;
+					setOssBusy(true);
+					setOssText('正在重置 Remote 状态…');
+					try {
+						await ossPost('/dshm-oss/api/reset', {});
+						setOssText('已重置。请完全退出并重开应用，然后在官方「Remote」中重新配对。');
+					} catch (error) { setOssText('重置失败：' + String(error && error.message ? error.message : error)); }
+					finally { setOssBusy(false); }
+				};
+				/* ── 开源方案（ds-harness-remote）：配对 + 受控端自动上线 + 控制端自动连接 ── */
+				const ossSection = jsx('div', null,
+					jsx('p', { style: { ...rowDesc, color: T.text } }, OSS_DISCLAIMER),
+					ossConsent ? jsx('div', null,
+						jsx('div', { style: sectionLabel }, '远程端（扫码连接其他设备）'),
+						jsx('p', { style: rowDesc }, '让对方在官方「Remote」中生成配对二维码：有摄像头用「扫码配对」，电脑/无摄像头请让对方点「复制配对链接」后把链接发来，粘贴到下面输入框。配对成功后，打开官方「Remote」即可看到该主机，点选进入完整会话界面。'),
+						canScan ? jsx('button', {
+							type: 'button', disabled: ossBusy || scanning, onClick: ossScan,
+							style: { ...hostPrimaryStyle, marginTop: 6 }
+						}, scanning ? '正在扫码…' : '扫码配对') : null,
+						jsx('input', {
+							type: 'text', autoComplete: 'off', value: ossQrText,
+							placeholder: '粘贴配对二维码内容（https://…/pair#v1.…）',
+							onChange: (event) => setOssQrText(String(event && event.target ? event.target.value : '')),
+							style: inputStyle
+						}),
+						jsx('button', {
+							type: 'button', disabled: ossBusy || ossQrText.trim().length === 0,
+							onClick: () => { void ossPair(ossQrText.trim()); },
+							style: { ...secondaryStyle, width: '100%', flex: 'none' }
+						}, '配对'),
+						ossVerificationCode.length > 0 ? jsx('div', { style: { textAlign: 'center', marginTop: 8 } },
+							jsx('p', { style: rowDesc }, '把此验证码告诉对方，并在其设备上确认：'),
+							jsx('p', { style: { fontSize: 28, letterSpacing: 6, fontWeight: 700, color: T.text } }, ossVerificationCode)
+						) : null,
+						jsx('div', { style: { height: 1, background: T.border, margin: '12px 0' } }),
+						jsx('div', { style: sectionLabel }, '被远程端（本机被其他设备远程）'),
+						jsx('p', { style: rowDesc }, '在本机官方「Remote」中生成配对二维码，让对方设备扫码，并在本机确认其显示的 8 位验证码。配对后对方即可远程本机。'),
+						jsx('button', { type: 'button', onClick: openRemoteUi, style: { ...hostPrimaryStyle, marginTop: 6 } }, '打开 Remote 界面'),
+						jsx('button', {
+							type: 'button', disabled: ossBusy, onClick: () => { void ossCopyPairLink(); },
+							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 6 }
+						}, '复制配对链接（给电脑粘贴）'),
+						jsx('div', { style: { height: 1, background: T.border, margin: '12px 0' } }),
+						jsx('button', {
+							type: 'button', disabled: ossBusy, onClick: () => { void ossReset(); },
+							style: { ...secondaryStyle, width: '100%', flex: 'none' }
+						}, '重置 Remote 状态（清空配对与凭据）'),
+						jsx('p', { style: rowDesc }, '重置会清空本机在 Remote 插件中的身份、凭据与配对记录，并在服务器撤销本设备；重置后需重启应用并重新配对。'),
+						jsx('p', { style: { ...rowDesc, color: T.text } }, ossText),
+						jsx('button', {
+							type: 'button',
+							onClick: () => { try { globalThis.localStorage && globalThis.localStorage.removeItem('dshm-oss-consent'); } catch (_) {} setOssConsent(false); },
+							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
+						}, '撤回同意')
+					) : jsx('div', null,
+						jsx('button', {
+							type: 'button', onClick: () => setOssModalOpen(true),
+							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
+						}, '查看风险并启用')
+					)
+				);
+				const ossModal = ossModalOpen ? jsx('section', {
+					'aria-label': '开源方案风险告知',
+					style: { position: 'fixed', inset: 0, zIndex: 10010, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.45)', padding: 16 }
+				},
+					jsx('div', { style: { width: '100%', maxWidth: 560, maxHeight: '85%', overflowY: 'auto', background: T.bg, color: T.text, borderRadius: 14, padding: 18, boxSizing: 'border-box' } },
+						jsx('h3', { style: { margin: '0 0 10px', fontSize: 16, fontWeight: 700 } }, '启用开源方案（ds-harness-remote）—— 风险告知'),
+						jsx('ol', { style: { paddingLeft: 20, margin: '8px 0', fontSize: 13, lineHeight: '20px' } },
+							...OSS_RISK_NOTICE.map((text, index) => jsx('li', { key: index, style: { margin: '6px 0' } }, text))
+						),
+						jsx('button', {
+							type: 'button',
+							onClick: () => { try { globalThis.localStorage && globalThis.localStorage.setItem('dshm-oss-consent', '1'); } catch (_) {} setOssConsent(true); setOssModalOpen(false); },
+							style: { ...hostPrimaryStyle, marginTop: 12 }
+						}, '我已知晓并同意'),
+						jsx('button', {
+							type: 'button', onClick: () => setOssModalOpen(false),
+							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 8 }
+						}, '取消')
+					)
+				) : null;
+				const planTabs = jsx('div', { style: { display: 'flex', gap: 8, margin: '4px 0 10px' } },
+					...[
+						['native', '鸿蒙设备间（原生）'],
+						['oss', '开源方案（扫码配对）']
+					].map((pair) => jsx('button', {
+						key: pair[0], type: 'button',
+						onClick: () => setActivePlan(pair[0] === 'oss' ? 'oss' : 'native'),
+						style: {
+							flex: 1, padding: '9px 10px', borderRadius: 10, fontSize: 13, fontWeight: 600, cursor: 'pointer',
+							border: '1px solid ' + (activePlan === pair[0] ? '#1769df' : T.border),
+							background: activePlan === pair[0] ? '#1769df' : 'transparent',
+							color: activePlan === pair[0] ? '#ffffff' : T.text
+						}
+					}, pair[1]))
+				);
 				if (remoteUrl) return jsx('section', {
 					'aria-label': '远程工作区',
 					style: { position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', flexDirection: 'column', background: T.bg, color: T.text }
@@ -850,14 +1118,14 @@ window.__ModuleLoader__.load({
 						statusRow,
 						localSection,
 						jsx('div', { style: { height: 1, background: T.border, margin: '16px 0' } }),
-						remoteSection,
-						jsx('div', { style: { height: 1, background: T.border, margin: '16px 0' } }),
-						hostSection,
+						planTabs,
+						activePlan === 'native' ? remoteGroup : ossSection,
 						jsx('button', {
 							type: 'button', onClick: closePanel,
 							style: { ...secondaryStyle, width: '100%', flex: 'none', marginTop: 10 }
 						}, '完成')
-					)
+					),
+					ossModal
 				);
 			}
 
@@ -878,6 +1146,9 @@ window.__ModuleLoader__.load({
 				const [fgColor, setFgColor] = React.useState('#ffffff');
 				const [opacity, setOpacity] = React.useState(100);
 				const [privacy, setPrivacy] = React.useState(false);
+				/* 实况窗开关（2026-12-11，issue #32）：与悬浮球同面板同口径，写宿主 settings。 */
+				const [liveView, setLiveView] = React.useState(false);
+				const [lvBusy, setLvBusy] = React.useState(false);
 				const [ocrBusy, setOcrBusy] = React.useState(false);
 				const [ocrText, setOcrText] = React.useState('');
 				const ocrPage = React.useRef('');
@@ -908,6 +1179,7 @@ window.__ModuleLoader__.load({
 					if (typeof s.fgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.fgColor)) setFgColor(s.fgColor);
 					if (typeof s.opacity === 'number' && Number.isFinite(s.opacity)) setOpacity(Math.min(100, Math.max(10, Math.round(s.opacity))));
 					setPrivacy(s.privacy === true);
+					setLiveView(s.liveViewEnabled === true);
 				};
 				const load = async () => {
 					try {
@@ -997,6 +1269,23 @@ window.__ModuleLoader__.load({
 						setText('防截屏设置保存失败：' + String(error && error.message ? error.message : error));
 					}
 				};
+				const saveLiveView = async (value) => {
+					setLvBusy(true);
+					try {
+						const response = await fetch('/dshm-floating/api/settings', {
+							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ liveViewEnabled: value === true })
+						});
+						let result = null;
+						try { result = await response.json(); } catch (_) { result = null; }
+						if (!response.ok || !result || result.ok !== true) throw new Error(String((result && result.error) || ('HTTP ' + response.status)));
+						setLiveView(result.liveViewEnabled === true);
+						setText(result.liveViewEnabled === true ? '已开启：任务执行时系统状态栏胶囊/通知中心会显示进度（需系统实况窗开关与权益）。' : '已关闭实况窗。');
+					} catch (error) {
+						setText('实况窗设置保存失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setLvBusy(false);
+					}
+				};
 				const runOcr = () => {
 					const bridge = globalThis.__DSHM_BRIDGES__;
 					if (bridge === null || typeof bridge !== 'object' || typeof bridge.platformOcrStart !== 'function') {
@@ -1068,6 +1357,13 @@ window.__ModuleLoader__.load({
 								jsx('span', { style: styles.rowDesc }, '在其他应用上方显示 DSHM 任务状态；点击闪控球回到 DSHM')
 							),
 							jsx('span', { style: styles.track }, jsx('span', { style: styles.knob }))
+						),
+						jsx('button', { type: 'button', onClick: () => { void saveLiveView(!liveView); }, disabled: lvBusy, style: { ...styles.row, opacity: lvBusy ? 0.6 : 1 } },
+							jsx('span', { style: { flex: 1, minWidth: 0 } },
+								jsx('span', { style: styles.rowTitle }, '开启实况窗'),
+								jsx('span', { style: styles.rowDesc }, '任务执行时在系统状态栏胶囊/锁屏/通知中心显示进度；点击回到 DSHM。需系统实况窗开关打开（部分设备需 AGC 权益，未获批时自动隐藏）')
+							),
+							jsx('span', { style: { ...styles.track, background: liveView ? '#1769df' : '#c7ccd4' } }, jsx('span', { style: { ...styles.knob, left: liveView ? 21 : 3 } }))
 						),
 						jsx('div', { style: { ...styles.row, flexDirection: 'column', alignItems: 'stretch' } },
 							jsx('span', { style: styles.rowTitle }, '配色'),

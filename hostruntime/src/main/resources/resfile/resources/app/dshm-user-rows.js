@@ -31,6 +31,7 @@
  */
 
 const fs = require('node:fs');
+const { checkOverlayText } = require('./dshm-yaml-guard.cjs');
 const path = require('node:path');
 
 const USER_ROWS_FILENAME = '.dshm-plugin-rows.yml';
@@ -838,7 +839,9 @@ function composeUserRows(profileDir, io) {
           + (entry.endsWith('\n') ? '\n' : '');
       });
     if (selected !== seed) {
-      fs.writeFileSync(patchPath, selected, 'utf8');
+      const selectedVerdict = checkOverlayText(selected);
+      if (selectedVerdict.ok) fs.writeFileSync(patchPath, selected, 'utf8');
+      else iLog('cordis.patch.yml 写入被护栏拦下（保留旧文件）：' + String(selectedVerdict.reason));
       seed = selected;
     }
   }
@@ -909,6 +912,8 @@ function composeUserRows(profileDir, io) {
   // 同目录原子替换：不因写入中断把运行配置留成半份。
   const tmpPatch = `${patchPath}.compose-${process.pid}-${require('node:crypto').randomUUID()}`;
   try {
+    const composedVerdict = checkOverlayText(composed);
+    if (!composedVerdict.ok) { iLog('cordis.patch.yml 合成结果校验失败（保留旧文件）：' + String(composedVerdict.reason)); return; }
     fs.writeFileSync(tmpPatch, composed, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     if (fs.readFileSync(tmpPatch, 'utf8') !== composed) { throw new Error('合成运行配置读回不一致'); }
     fs.renameSync(tmpPatch, patchPath);
@@ -916,9 +921,23 @@ function composeUserRows(profileDir, io) {
     try { fs.unlinkSync(tmpPatch); } catch (e) { if (e.code !== 'ENOENT') { iLog('暂存文件清理失败：' + e.message); } }
   }
   // 过滤与补引号只用于本次运行时 patch。用户启停原件不得被筛后的内容覆盖。
+  /*
+   * 2026-12-11：合成结果要能自证。旧日志只说"写了 4 项"，升级/排障时无法核对到底
+   * 写了哪些、写的是不是磁盘上那份。这里补三项事实：条目 id 列表、sha256 前缀、行数。
+   */
+  const carriedLines = carried.split('\n').filter((l) => /^-\s/.test(l));
+  const carriedIds = carriedLines.map((l) => {
+    const m = /^-\s*id:\s*([^\s#]+)/.exec(l);
+    return m === null ? l.trim().slice(0, 24) : m[1];
+  });
+  let composedSha = '';
+  try {
+    composedSha = require('node:crypto').createHash('sha256').update(composed).digest('hex').slice(0, 12);
+  } catch (e) { /* 摘要失败不影响写盘 */ }
   iLog(`已合成用户插件行：${rowsPath}${rows.length === 0 ? '（用户行文件缺失或为空）' : ''}${dropped.length > 0 ? `（跳过 ${dropped.length} 行坏行）` : ''}`
     + `${marketText.length > 0 ? `；含市场配置 profile=${profileName}` : ''}`
-    + `${carried.length > 0 ? `；已写入 cordis.patch.yml 的非种子配置 ${carried.split('\n').filter((l) => /^-\s/.test(l)).length} 项（不是显式插件启停，不写入启停账本）` : ''}`);
+    + `${carried.length > 0 ? `；已写入 cordis.patch.yml 的非种子配置 ${carriedLines.length} 项（不是显式插件启停，不写入启停账本；ids=${carriedIds.join(',')}；sha256=${composedSha}）` : ''}`
+    + `；落盘 sha256=${composedSha}`);
 }
 
 /**

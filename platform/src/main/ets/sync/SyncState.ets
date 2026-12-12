@@ -77,6 +77,16 @@ export function encodeCloudState(): string {
       + `"ready":true,"supportsCancel":true`
       + `,"retryAction":${JSON.stringify(SyncEngine.retryAction)}`
       + `,"authExpired":${SyncEngine.authExpired},"restoreNote":${JSON.stringify(SyncEngine.restoreNote)}`
+      /*
+       * 登录进行中 / 最近一次失败原因（2026-12-09 新增，**只增不改**）。
+       *
+       * 【为什么必须有】此前分区只能显示动作回执里的「正在登录华为账号…」，而回执不会自己消失：
+       * 系统授权不落地时（自签证书 / AGC 未登记指纹）Promise 永不 settle，
+       * 分区就永远转圈、没有任何原因。现在由原生侧给出**有终态**的两个字段，
+       * 插件据此在登录结束时收敛提示。
+       */
+      + `,"loggingIn":${SyncEngine.isLoggingIn()}`
+      + `,"loginNote":${JSON.stringify(SyncEngine.loginFailureNote())}`
       + `,"signedIn":${st.signedIn}`
       + `,"maskedUnionId":${JSON.stringify(st.maskedUnionId)}`
       /* docs/378：UI 改读 accountLabel（昵称 / 匿名手机号 / 匿名邮箱），不再用 ****abcd */

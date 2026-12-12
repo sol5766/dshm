@@ -37,7 +37,7 @@ import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { commonEventManager } from '@kit.BasicServicesKit';
 import { appRecovery } from '@kit.AbilityKit';
-import { process } from '@kit.ArkTS';
+import { process, util } from '@kit.ArkTS';
 import { http, connection } from '@kit.NetworkKit';
 import fs from '@ohos.file.fs';
 
@@ -58,6 +58,9 @@ import { StatusBarTray } from '../system/StatusBarTray';
 import { KnockShareReceiver } from '../system/KnockShareReceiver';
 import { emitter } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
+import { wantConstant } from '@kit.AbilityKit';
+import { distributedDataObject, commonType } from '@kit.ArkData';
+import { fileUri } from '@kit.CoreFileKit';
 import {
   applyThemeMode,
   EVENT_HOST_CONNECTED,
@@ -74,6 +77,8 @@ import {
   LocalPrefs,
   NotificationCenter,
   parseWindowParams,
+  PARAM_SESSION_ID,
+  PARAM_TITLE,
   readDeviceFacts,
   registerWindow,
   relabelWindow,
@@ -377,7 +382,7 @@ function writeWindowCloseDiag(filesDir: string, line: string): void {
 /**
  * 给 Host 侧 VM 生命周期闸门写一份**同 pid**的前后台状态。
  *
- * 【为什么需要落文件】QEMU 在 worker 线程里做原生 abort 时，JS 完全 catch 不到；
+ * 【为什么需要落文件】UML/原生线程做原生 abort 时，JS 完全 catch 不到；
  * 2026-10-17 APMS 1.1.3 的首例 `tcg_region_init` 崩溃发生在 `foreground=false`，
  * 与延迟静默预热的时间窗重合。Host 是同一进程里的 Node 线程，但拿不到 UIAbility
  * 生命周期，所以主窗只在这里覆写一行 JSON，vm.js 在冷启动前读取并 fail-closed。
@@ -523,6 +528,85 @@ function readWindowStatusOf(win: window.Window): number | undefined {
  *
  * 事件 id 与载荷键来自 `platform`（唯一的契约定义处，见那里为何不能各写一份）。
  */
+
+/** 工作区注册表（$DSH_HOME/storages/workspace.json）的最小投影。 */
+interface ContinueWorkspaceRecord {
+  path?: string;
+  title?: string;
+  sessionIds?: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface ContinueWorkspaceGlobal {
+  workspaceIds?: string[];
+  archivedSessionIds?: string[];
+  pinnedSessionIds?: string[];
+}
+
+interface ContinueWorkspaceTables {
+  workspaces?: Record<string, ContinueWorkspaceRecord>;
+}
+
+interface ContinueWorkspaceUnit {
+  name?: string;
+  version?: number;
+}
+
+interface ContinueWorkspaceState {
+  unit?: ContinueWorkspaceUnit;
+  global?: ContinueWorkspaceGlobal;
+  tables?: ContinueWorkspaceTables;
+}
+
+/** 应用接续·会话文件定位结果 */
+interface ContinueSessionFile {
+  projectKey: string;
+  path: string;
+  fileName: string;
+  size: number;
+}
+
+/** 应用接续·会话迁移元数据（随分布式对象跨端传输） */
+interface ContinueSessionMeta {
+  sid?: string;
+  title?: string;
+  projectKey?: string;
+  fileName?: string;
+  size?: number;
+}
+
+/**
+ * 应用接续·会话数据载体（分布式数据对象根属性）。
+ * 【为什么是类】源端/对端必须用**同一组根属性名**建网：对端先以 undefined 属性建空对象
+ * 加入组网，restored 后回填；属性名即跨端契约（官方「分布式对象迁移」流程）。
+ */
+class ContinuePayload {
+  dshmContinueMeta: string | undefined = undefined;
+  dshmSessionFile: commonType.Asset | undefined = undefined;
+  /** 会话文件字节（base64）。主通道：会话日志通常几十 KB~几 MB，字符串属性同步最可靠。 */
+  dshmSessionData: string | undefined = undefined;
+}
+
+/** 应用接续：落位完成后发给页面侧的直达通知（JSON 形态） */
+class ContinueOpenNotice {
+  sid: string;
+  title: string;
+
+  constructor(sid: string, title: string) {
+    this.sid = sid;
+    this.title = title;
+  }
+}
+
+const CONTINUE_SESSION_FILE_RE: RegExp = new RegExp('^session(\\.[A-Za-z0-9]+)?\\.jsonl(\\.zstd)?$');
+const CONTINUE_SANE_KEY_RE: RegExp = new RegExp('^[A-Za-z0-9._~-]{1,200}$');
+/** 单会话文件迁移上限（超过就只迁移会话标识；会话日志极少到 64MB） */
+const CONTINUE_MAX_FILE_BYTES: number = 64 * 1024 * 1024;
+/** 对端等待分布式数据 restored 的上限（超时降级，不阻塞启动/打开） */
+const CONTINUE_RESTORE_TIMEOUT_MS: number = 8000;
+/** 会话字节内联上限：该尺寸内主通道走 DataObject 字符串（base64），绕开 hmdfs 资产可读性差异 */
+const CONTINUE_MAX_INLINE_BYTES: number = 8 * 1024 * 1024;
 
 export default class EntryAbility extends UIAbility {
   /**
@@ -715,6 +799,12 @@ export default class EntryAbility extends UIAbility {
   private decorStyleWindowId: string = '';
   private decorForeground: boolean = false;
   private decorStage: window.WindowStage | undefined = undefined;
+  /** 是否已完成窗口阶段初始化（应用接续目的端只建一次 UI；见 onWindowStageRestore）。 */
+  private windowStageReady: boolean = false;
+  /** 应用接续·会话数据迁移：分布式对象（源端保持引用至 save 完成；对端接收 restored） */
+  private continueDataObject: distributedDataObject.DataObject | undefined = undefined;
+  /** 应用接续·会话数据落位（宿主启动前等待，超时降级不阻塞） */
+  private continueImport: Promise<void> | null = null;
   private freeWindowMode: boolean | undefined = undefined;
   private freeWindowStatus: window.WindowStatusType | undefined = undefined;
   private freeDecorShown: boolean = false;
@@ -965,6 +1055,33 @@ export default class EntryAbility extends UIAbility {
     if (this.launchParams.kind === WindowKind.MAIN) {
       startCardStateWatcher(this.context.filesDir);
     }
+    /*
+     * 应用接续（跨端迁移）·目的端标记（2026-12-08）。
+     * 接续启动时声明「继续态」，并把恢复动作交给下面的 applyLaunchParams ——
+     * 源端 onContinue 写入的 dshSessionId 会经既有通道发布到 AppStorage。
+     * 注意：接续启动系统**不调 onWindowStageCreate**，改调 onWindowStageRestore（见下）。
+     */
+    if (launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION) {
+      hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 接续启动（目的端）');
+      try {
+        this.context.setMissionContinueState(AbilityConstant.ContinueState.ACTIVE, (err: BusinessError): void => {
+          if (err) {
+            hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE setMissionContinueState 回调错误 code=%{public}d', err.code);
+          }
+        });
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE setMissionContinueState 调用失败（降级）');
+      }
+    }
+    this.setupContinueImport(want);
+    /*
+     * 启动期自愈（幂等，宿主启动前执行）：
+     * ① 隔离上一版遗留的非法落点 sessions/workspace；
+     * ② 校验工作区注册表结构，损坏则旁路备份（不改、不删任何会话日志）。
+     */
+    const startupHome: string = resolveHostDataDir(this.context.filesDir, !isHandheldForm()) + '/dsh/home';
+    this.quarantineStaleContinueDir(startupHome);
+    this.healWorkspaceRegistry(startupHome);
     // 先于 onWindowStageCreate 发布：窗口标签与「是否主窗」的判断都依赖它
     this.applyLaunchParams(want);
     if (this.launchParams.kind === WindowKind.MAIN) {
@@ -1087,7 +1204,7 @@ export default class EntryAbility extends UIAbility {
    *
    * 【为什么必须整机冷启动，不能「同进程重起 Host」】原生引导层确实会在 node::Start 返回后
    * 复位 g_started（E119），所以"停掉再起"在原生层是允许的；但手持档还有一条更硬的约束：
-   * **同一进程只能初始化一次 QEMU**（docs/119）⇒ 同进程重起的 Host 起不回 guest 虚拟机
+   * **同一进程只保留一台 UML 会话**（docs/119）⇒ 同进程重起的 Host 不能并行再起 guest
    * bash 通道；再加上 WebView 侧的端口/令牌也要重新落地。整机冷启动是这里唯一正确的语义。
    *
    * 【平台口径（SDK @ohos.app.ability.appRecovery.d.ts）】restartApp() 重启当前进程并拉起
@@ -1501,6 +1618,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onNewWant（复用已有实例）');
     this.applyLaunchParams(want);
+    this.setupContinueImport(want);
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
     if (this.windowId.length > 0) {
@@ -1554,6 +1672,473 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    this.setupWindowStage(windowStage);
+  }
+
+  /**
+   * 应用接续（目的端）：系统在接续启动时**不调 onWindowStageCreate**，改调本回调。
+   * 首次建 UI 必须在这里完成与 onWindowStageCreate 相同的初始化（官方：迁移后需执行
+   * 同样的初始化，否则页面/宿主链缺失）；热启动时窗口已就绪，只确保可见。
+   */
+  onWindowStageRestore(windowStage: window.WindowStage): void {
+    hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE onWindowStageRestore（接续目的端）');
+    if (this.windowStageReady) {
+      this.ensureWindowShown();
+      return;
+    }
+    this.setupWindowStage(windowStage);
+  }
+
+  /**
+   * 应用接续（源端）：把「当前会话」交给对端 —— 两层数据。
+   *
+   * ① 小数据：sid/title 放 wantParam（键位与卡片直达会话同构）；
+   * ② 会话日志文件：>100KB 场景，按官方「文件资产迁移」路线 —— 会话文件拷进
+   *    `distributedFilesDir`（hmdfs），包成 commonType.Asset 塞进分布式数据对象，
+   *    经 save(targetDevice) 持久化；组网 id 经 wantParam 传对端。
+   *
+   * 【源端不退出】显式关闭系统默认的"接续后退出源端"：hmdfs 资产依赖源端在线可读，
+   * 且正在跑的一轮任务在源端宿主进程里继续，接续不应把它杀掉。
+   * 【失败不阻塞】任何一步失败都 AGREE —— 宁可只带应用过去，也不让接续失败。
+   */
+  async onContinue(wantParam: Record<string, Object>): Promise<AbilityConstant.OnContinueResult> {
+    /*
+     * 【时序（22:5x 二轮修正）】参数必须在本函数**任何 await 之前**写进 want（R2：
+     * 返回时才序列化的实现会把 await 之后写的键丢掉）；但资产 save 又必须在返回前完成
+     * （否则对端先 setSessionId、源端数据未落盘 ⇒ restored 不来 ⇒ 8s 超时）。
+     * 两者同时满足的唯一写法：参数同步写完 → await 导出（setSessionId+save）→ 再返回。
+     * API 18+ 的 onContinue 支持返回 Promise，本工程 targetSdk 26。
+     */
+    wantParam[wantConstant.Params.SUPPORT_CONTINUE_SOURCE_EXIT_KEY] = false;
+    const sid: string = AppStorage.get<string>('dshActiveSessionId') ?? '';
+    const title: string = AppStorage.get<string>('dshActiveSessionTitle') ?? '';
+    if (sid.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE onContinue：本端未上报当前会话，仅迁移应用');
+      return AbilityConstant.OnContinueResult.AGREE;
+    }
+    wantParam[PARAM_SESSION_ID] = sid;
+    wantParam[PARAM_TITLE] = title;
+    const targetDevice: string = typeof wantParam['targetDevice'] === 'string'
+      ? wantParam['targetDevice'] as string : '';
+    if (targetDevice.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 无 targetDevice，跳过文件迁移');
+      return AbilityConstant.OnContinueResult.AGREE;
+    }
+    const distId: string = distributedDataObject.genSessionId();
+    wantParam['dshmContinueDist'] = distId;
+    try {
+      await this.exportSessionForContinue(sid, title, targetDevice, distId);
+      hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据导出完成（dist=%{public}s）', distId.slice(0, 6));
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据导出失败（降级：只迁移会话标识）');
+    }
+    return AbilityConstant.OnContinueResult.AGREE;
+  }
+
+  /**
+   * 源端：定位当前会话日志 → 拷入分布式目录 → 以分布式对象+资产导出。
+   * 文件位置：`<files>/dsh/home/sessions/<projectKey>/<sid>/session.v*.jsonl[.zstd]`。
+   */
+  private async exportSessionForContinue(sid: string, title: string,
+    targetDevice: string, distId: string): Promise<void> {
+    if (targetDevice.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 无 targetDevice，跳过文件迁移');
+      return;
+    }
+    const home: string = resolveHostDataDir(this.context.filesDir, !isHandheldForm()) + '/dsh/home';
+    const located: ContinueSessionFile | undefined = this.locateSessionFile(home + '/sessions', sid);
+    if (located === undefined) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 本端找不到会话日志文件 sid=%{public}s', sid);
+      return;
+    }
+    if (located.size > CONTINUE_MAX_FILE_BYTES) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话文件过大（%{public}d 字节），跳过文件迁移', located.size);
+      return;
+    }
+    const distDir: string = this.context.distributedFilesDir + '/dshm-continue';
+    try {
+      fs.mkdirSync(distDir);
+    } catch (e) {
+      /* 目录已存在 */
+    }
+    const distPath: string = distDir + '/' + sid + '-' + located.fileName;
+    fs.copyFileSync(located.path, distPath);
+    const stat: fs.Stat = fs.statSync(distPath);
+    const asset: commonType.Asset = {
+      name: located.fileName,
+      uri: fileUri.getUriFromPath(distPath),
+      path: distPath,
+      createTime: String(stat.ctime),
+      modifyTime: String(stat.mtime),
+      size: String(stat.size)
+    };
+    const meta: ContinueSessionMeta = {
+      sid: sid,
+      title: title,
+      projectKey: located.projectKey,
+      fileName: located.fileName,
+      size: located.size
+    };
+    const payload: ContinuePayload = new ContinuePayload();
+    payload.dshmContinueMeta = JSON.stringify(meta);
+    payload.dshmSessionFile = asset;
+    /*
+     * 【内联数据主通道（22:5x）】hmdfs 资产在第三方沙箱的跨机可读性依赖系统实现；
+     * 现场存在「meta 到了、资产 path 读不到」的风险。会话日志通常几十 KB~几 MB，
+     * 直接 base64 进对象字符串属性最稳；Asset 保留给超过内联上限的大文件。
+     */
+    if (located.size > 0 && located.size <= CONTINUE_MAX_INLINE_BYTES) {
+      try {
+        const rf: fs.File = fs.openSync(located.path, fs.OpenMode.READ_ONLY);
+        const buf: ArrayBuffer = new ArrayBuffer(located.size);
+        fs.readSync(rf.fd, buf);
+        fs.closeSync(rf);
+        payload.dshmSessionData = new util.Base64Helper().encodeToStringSync(new Uint8Array(buf));
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话内联编码失败（降级走 Asset 通道）');
+      }
+    }
+    this.continueDataObject = distributedDataObject.create(this.context, payload);
+    await this.continueDataObject.setSessionId(distId);
+    await this.continueDataObject.save(targetDevice);
+    hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话文件已导出（%{public}d 字节），组网 id 已随参数传递',
+      located.size);
+  }
+
+  /** 在 sessions/<projectKey>/<sid>/ 下定位会话日志（格式名有版本，用正则匹配）。 */
+  private locateSessionFile(sessionsRoot: string, sid: string): ContinueSessionFile | undefined {
+    if (sid.length === 0 || sid.indexOf('/') >= 0) {
+      return undefined;
+    }
+    let keys: string[] = [];
+    try {
+      keys = fs.listFileSync(sessionsRoot);
+    } catch (e) {
+      return undefined;
+    }
+    for (let i: number = 0; i < keys.length; i++) {
+      const dir: string = sessionsRoot + '/' + keys[i] + '/' + sid;
+      let names: string[] = [];
+      try {
+        names = fs.listFileSync(dir);
+      } catch (e) {
+        continue;
+      }
+      let chosen: string = '';
+      for (let j: number = 0; j < names.length; j++) {
+        if (!CONTINUE_SESSION_FILE_RE.test(names[j])) {
+          continue;
+        }
+        if (names[j].endsWith('.zstd')) {
+          chosen = names[j];
+          break;
+        }
+        if (chosen.length === 0) {
+          chosen = names[j];
+        }
+      }
+      if (chosen.length === 0) {
+        continue;
+      }
+      const p: string = dir + '/' + chosen;
+      try {
+        const st: fs.Stat = fs.statSync(p);
+        const out: ContinueSessionFile = {
+          projectKey: keys[i], path: p, fileName: chosen, size: st.size
+        };
+        return out;
+      } catch (e) {
+        continue;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * 目的端：加入组网接收会话文件（官方「分布式对象迁移」流程）。
+   * 必须：先 on('status') 监听再 setSessionId；空对象属性保持 undefined，避免覆盖源端。
+   * 落位完成后发布 dshContinueOpenJson，由页面直达该会话（页面侧处理首载/热载时序）。
+   */
+  private setupContinueImport(want: Want): void {
+    const params: Record<string, Object> | undefined = want.parameters;
+    if (params === undefined) {
+      return;
+    }
+    const distRaw: Object | undefined = params['dshmContinueDist'];
+    const distId: string = typeof distRaw === 'string' ? distRaw as string : '';
+    if (distId.length === 0) {
+      hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 非接续启动或缺少 dshmContinueDist，跳过导入');
+      return;
+    }
+    const sidRaw: Object | undefined = params[PARAM_SESSION_ID];
+    const titleRaw: Object | undefined = params[PARAM_TITLE];
+    const sid: string = typeof sidRaw === 'string' ? sidRaw as string : '';
+    const title: string = typeof titleRaw === 'string' ? titleRaw as string : '';
+    hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 目的端开始接收会话数据 sid=%{public}s', sid.length > 0 ? sid : '(无)');
+    this.continueImport = this.receiveSessionForContinue(distId, sid, title);
+  }
+
+  private async receiveSessionForContinue(distId: string, sid: string, title: string): Promise<void> {
+    /*
+     * 【对端根属性必须用「各字段为空的 Asset」】
+     * 官方《应用接续开发指导·文件资产迁移》：对端创建分布式数据对象时，资产根属性不能为
+     * undefined，必须给一个各字段为空串的 Asset，否则资产不会随 restored 同步过来
+     * （现场表现：restored 到达后 asset 仍是 undefined → importContinueSession 直接返回）。
+     */
+    const emptyAsset: commonType.Asset = {
+      name: '', uri: '', path: '', createTime: '', modifyTime: '', size: ''
+    };
+    const payload: ContinuePayload = new ContinuePayload();
+    payload.dshmContinueMeta = undefined;
+    payload.dshmSessionFile = emptyAsset;
+    payload.dshmSessionData = undefined;
+    const object: distributedDataObject.DataObject = distributedDataObject.create(this.context, payload);
+    this.continueDataObject = object;
+    const restored: Promise<void> = new Promise<void>((resolve): void => {
+      const timer: number = setTimeout((): void => {
+        hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 等待分布式数据 8s 超时（降级：只打开应用/本地会话）');
+        resolve();
+      }, CONTINUE_RESTORE_TIMEOUT_MS);
+      object.on('status', (_sessionId: string, _networkId: string,
+        status: 'online' | 'offline' | 'restored'): void => {
+        if (status !== 'restored') {
+          return;
+        }
+        clearTimeout(timer);
+        this.importContinueSession(object, sid, title).then((): void => {
+          resolve();
+        }).catch((): void => {
+          resolve();
+        });
+      });
+    });
+    try {
+      await object.setSessionId(distId);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 加入组网失败（降级）');
+      return;
+    }
+    await restored;
+  }
+
+  /** 目的端：把收到的会话文件写进本地 home/sessions（原子落位，不覆盖已有内容）。 */
+  private async importContinueSession(object: distributedDataObject.DataObject,
+    sid: string, title: string): Promise<void> {
+    const typed: ContinuePayload = object as Object as ContinuePayload;
+    const metaRaw: string | undefined = typed.dshmContinueMeta;
+    const asset: commonType.Asset | undefined = typed.dshmSessionFile;
+    const inline: string | undefined = typed.dshmSessionData;
+    const hasInline: boolean = inline !== undefined && inline.length > 0;
+    if (metaRaw === undefined || (!hasInline && (asset === undefined ||
+      asset.path === undefined || asset.path.length === 0))) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 收到的接续数据不完整（meta=%{public}s inline=%{public}s asset=%{public}s）',
+        metaRaw === undefined ? '无' : '有', hasInline ? '有' : '无',
+        (asset !== undefined && asset.path !== undefined && asset.path.length > 0) ? '有' : '无');
+      return;
+    }
+    let meta: ContinueSessionMeta;
+    try {
+      meta = JSON.parse(metaRaw) as ContinueSessionMeta;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 接续 meta 解析失败');
+      return;
+    }
+    const metaSid: string = meta.sid ?? '';
+    const realSid: string = metaSid.length > 0 ? metaSid : sid;
+    const fileName: string = meta.fileName ?? '';
+    if (realSid.length === 0 || realSid.indexOf('/') >= 0 ||
+      fileName.length === 0 || !CONTINUE_SESSION_FILE_RE.test(fileName)) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 接续数据字段不合法，放弃落位');
+      return;
+    }
+    const home: string = resolveHostDataDir(this.context.filesDir, !isHandheldForm()) + '/dsh/home';
+    const sessionsRoot: string = home + '/sessions';
+    /*
+     * 【L1 清理（23:2x）】上一版回退逻辑可能把会话写进 `sessions/workspace/` 这类
+     * 非法目录：核心 listArtifacts 的身份校验失败会**整表抛错** ⇒ 会话列表为空 +
+     * workspaceController 不可用。宿主启动前先整体挪进隔离区（保留数据、可回滚）。
+     */
+    this.quarantineStaleContinueDir(home);
+    /*
+     * 【2026-12-08 撤回：不再直接写 workspace.json（事故复盘）】
+     * 上一版在热启动路径直接改写注册表，与宿主内存态竞态后结构不一致 ⇒ 核心
+     * validateStoredState 抛错 ⇒ 整张注册表加载失败、workspaceController 不可用。
+     * 正确方案是 docs/plans 第二轮的 B1（宿主内导入：解码/改 cwd/入册都由宿主完成），
+     * 在它落地前这里只做「身份校验安全的落盘」，不碰注册表。
+     *
+     * 【必须用会话自己的 projectKey（22:5x 修复三）】
+     * 官方 JSONL 持久化用 header.cwd 推导存储路径（encodeProjectKey(cwd)/<sid>/session.v4.jsonl.zstd）
+     * 并做身份校验：日志不在「header 自己指的路径」上 ⇒ 判 corrupt ⇒ listArtifacts 抛错
+     * ⇒ 整个会话列表为空、工作区服务不可用（现场：手机「暂无会话」+ workspace/create unavailable）。
+     * 源端目录名就是 encodeProjectKey(cwd)，原样沿用即可；**绝不回退到别的工作区目录**。
+     */
+    const sourceKey: string = meta.projectKey ?? '';
+    if (sourceKey.length === 0 || !CONTINUE_SANE_KEY_RE.test(sourceKey)) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 源会话 projectKey 不合法（%{public}s），放弃落位', sourceKey);
+      return;
+    }
+    const projectKey: string = sourceKey;
+    const dir: string = sessionsRoot + '/' + projectKey + '/' + realSid;
+    const target: string = dir + '/' + fileName;
+    try {
+      if (fs.accessSync(target)) {
+        hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 目标会话文件已存在（保留本机内容）');
+      } else {
+        try {
+          fs.mkdirSync(dir, true);
+        } catch (e) {
+          /* 目录已存在 */
+        }
+        const staging: string = target + '.continue-tmp';
+        let wrote: boolean = false;
+        if (hasInline) {
+          try {
+            const bytes: Uint8Array = new util.Base64Helper().decodeSync(inline as string);
+            const wf: fs.File = fs.openSync(staging,
+              fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+            fs.writeSync(wf.fd, bytes.buffer as ArrayBuffer);
+            fs.closeSync(wf);
+            wrote = true;
+            hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话文件已内联落位（%{public}d 字节）', bytes.length);
+          } catch (e) {
+            hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 内联落位失败（尝试 Asset 通道）');
+          }
+        }
+        if (!wrote && asset !== undefined && asset.path !== undefined && asset.path.length > 0) {
+          try {
+            fs.copyFileSync(asset.path, staging);
+            wrote = true;
+            hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话文件已经 Asset 通道落位');
+          } catch (e) {
+            hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE Asset 通道不可读（path 跨机不可达）');
+          }
+        }
+        if (!wrote) {
+          hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 落位失败：无可用数据通道（降级只打开应用）');
+          return;
+        }
+        fs.renameSync(staging, target);
+        hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话文件已落位 %{public}s', target);
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话文件落位失败（降级）');
+      return;
+    }
+    const metaTitle: string = meta.title ?? '';
+    const openTitle: string = metaTitle.length > 0 ? metaTitle : title;
+    AppStorage.setOrCreate<string>('dshContinueOpenJson',
+      JSON.stringify(new ContinueOpenNotice(realSid, openTitle)));
+  }
+
+  /**
+   * 把上一版可能留下的非法落点目录挪进隔离区。
+   * 【为什么】`sessions/workspace/` 里的会话 header.cwd 与目录名不一致，核心持久化
+   * 身份校验会抛 corrupt ⇒ 会话列表整表失败 ⇒ workspaceController 不可用（现场截图）。
+   * 只 rename、不删数据，名字带时间戳可回滚。
+   */
+  private quarantineStaleContinueDir(home: string): void {
+    const staleDir: string = home + '/sessions/workspace';
+    if (!fs.accessSync(staleDir)) {
+      return;
+    }
+    const quarantine: string = home + '/dshm-continue-quarantine';
+    try {
+      try {
+        fs.mkdirSync(quarantine, true);
+      } catch (e) {
+        /* 已存在 */
+      }
+      fs.renameSync(staleDir, quarantine + '/workspace-' + Date.now());
+      hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 已隔离旧落点目录 sessions/workspace（修复列表/工作区服务）');
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 隔离旧落点失败（继续）');
+    }
+  }
+
+  /**
+   * 自愈：启动时校验工作区注册表结构，损坏即旁路备份（不改、不删任何会话日志）。
+   *
+   * 【为什么需要】事故复盘：上一版在热启动路径直接改写 workspace.json，与宿主内存态
+   * 竞态后结构不一致 ⇒ 核心 validateStoredState 抛错 ⇒ 注册表整表加载失败 ⇒
+   * workspaceController 不可用、会话列表全空。自愈包把坏文件改名旁路，核心随后以
+   * 空注册表启动；用户在手机上重新"选择工作区"即可，会话日志与文件原样还在。
+   */
+  private healWorkspaceRegistry(home: string): void {
+    const file: string = home + '/storages/workspace.json';
+    if (!fs.accessSync(file)) {
+      return;
+    }
+    let text: string = '';
+    try {
+      text = fs.readTextSync(file);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：workspace.json 不可读');
+      return;
+    }
+    let broken: string = '';
+    let state: ContinueWorkspaceState | undefined = undefined;
+    try {
+      state = JSON.parse(text) as ContinueWorkspaceState;
+    } catch (e) {
+      broken = '无法解析';
+    }
+    if (broken.length === 0 && state !== undefined) {
+      const unitName: string = state.unit?.name ?? '';
+      const ids: string[] = state.global?.workspaceIds ?? [];
+      const table: Record<string, ContinueWorkspaceRecord> | undefined = state.tables?.workspaces;
+      if (unitName !== 'workspace') {
+        broken = 'unit.name 异常';
+      } else if (table === undefined) {
+        broken = 'tables.workspaces 缺失';
+      } else {
+        const paths: Set<string> = new Set<string>();
+        const accounted: Set<string> = new Set<string>();
+        for (let i: number = 0; i < ids.length; i++) {
+          const rec: ContinueWorkspaceRecord | undefined = table[ids[i]];
+          if (rec === undefined) {
+            broken = 'workspaceIds 引用缺失工作区';
+            break;
+          }
+          const p: string = rec.path ?? '';
+          if (p.length === 0) {
+            broken = '工作区 path 为空';
+            break;
+          }
+          if (paths.has(p)) {
+            broken = '工作区 path 重复';
+            break;
+          }
+          paths.add(p);
+          const sids: string[] = rec.sessionIds ?? [];
+          for (let j: number = 0; j < sids.length; j++) {
+            if (accounted.has(sids[j])) {
+              broken = '会话重复归属';
+              break;
+            }
+            accounted.add(sids[j]);
+          }
+          if (broken.length > 0) {
+            break;
+          }
+        }
+      }
+    }
+    if (broken.length === 0) {
+      return;
+    }
+    const backup: string = file + '.broken-' + Date.now();
+    try {
+      fs.renameSync(file, backup);
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：workspace.json 结构异常（%{public}s），已旁路备份 %{public}s',
+        broken, backup);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：旁路失败（%{public}s）', broken);
+    }
+  }
+
+  /** onWindowStageCreate / onWindowStageRestore 共用的窗口阶段初始化（接续目的端不重复建 UI）。 */
+  private setupWindowStage(windowStage: window.WindowStage): void {
+    this.windowStageReady = true;
     // S2：窗口阶段建立（此后 loadContent → 首帧 → 宿主链，三段可分别计时）
     startupMarks.mark('S2', StartupPhase.WINDOW, 'window_stage_create');
     // Main window is created, set main page for this ability
@@ -1833,6 +2418,15 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         hilog.warn(DOMAIN, TAG, '宿主启动前确认目录授权：%{public}s', grants);
       } finally {
         clearInterval(ticker);
+      }
+      /* 应用接续：会话文件落位完成后再起宿主，保证首载会话列表已包含接续会话。 */
+      if (this.continueImport !== null) {
+        try {
+          await this.continueImport;
+          hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据落位完成，继续启动宿主');
+        } catch (e) {
+          hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据落位异常（继续启动宿主）');
+        }
       }
       this.autoStartHostForDiagnosis();
       // 桌面主窗由预挂 Web 初始化引擎。其他窗口先让宿主启动链继续，再同步预热。

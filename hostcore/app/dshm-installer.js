@@ -55,6 +55,7 @@
  */
 
 const fs = require('node:fs');
+const { checkOverlayText } = require('./dshm-yaml-guard.cjs');
 const path = require('node:path');
 const https = require('node:https');
 const zlib = require('node:zlib');
@@ -2101,8 +2102,12 @@ async function removeSpecInner(spec, opts) {
       };
       const next = patch.split('\n').filter((l) => !isTargetLine(l)).join('\n');
       if (next !== patch) {
-        fs.writeFileSync(patchPath, next, 'utf8');
-        removed.push('cordis.patch.yml');
+        if (checkOverlayText(next).ok) {
+          fs.writeFileSync(patchPath, next, 'utf8');
+          removed.push('cordis.patch.yml');
+        } else {
+          log('cordis.patch.yml 移除行后校验失败（保留旧文件）');
+        }
       }
     } catch (e) {
       log('更新 cordis.patch.yml 失败（忽略）：' + e.message);

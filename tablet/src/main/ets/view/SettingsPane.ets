@@ -16,6 +16,7 @@ import {
   CredentialItem,
   emptyCoreView,
   Fs,
+  HarmonyColor,
   HostRecord,
   ModelOption,
   ModelSelection,
@@ -352,7 +353,7 @@ export struct SettingsPane {
   tabChip(key: string, label: ResourceStr) {
     Text(label)
       .fontSize(Fs.SECONDARY)
-      .fontColor(this.section === key ? Color.White : $r('sys.color.font_secondary'))
+      .fontColor(this.section === key ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .borderRadius(Radius.L)
       .backgroundColor(this.section === key ? $r('sys.color.brand') : $r('sys.color.background_secondary'))

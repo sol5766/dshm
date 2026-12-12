@@ -1,21 +1,20 @@
 /**
- * 门禁：入口壳结构（2026-11-28 合并口径，经 AGC 包解析实测确认）。
+ * 门禁：入口壳结构（2026-12-01 三端分离口径，经 AGC 包解析实测确认）。
  *
- * 【结构】平板与 2in1 由**同一个** entry HAP 承载，手机独立：
- *   · `entry`  → deviceTypes: ["tablet","2in1"]   （平板形态 + PC/2in1 形态）
- *   · `phone`  → deviceTypes: ["phone"]
+ * 【结构】三端各自独立 HAP，共享 hostruntime HSP：
+ *   · `entry`  → deviceTypes: ["2in1"]   （PC/2in1 形态）
+ *   · `tablet` → deviceTypes: ["tablet"] （平板形态）
+ *   · `phone`  → deviceTypes: ["phone"]  （手机形态）
  *   · `hostruntime` 共享 HSP，三设备面
  *
- * 【为什么不能拆】AGC 包解析是服务端判定，实测四组：
- *   entry(2in1)+tablet+phone → successStatus 2（失败）
- *   entry(2in1)+tablet（无 phone）→ 2
- *   entry(2in1)+tablet（12 条最小权限）→ 2
- *   entry(tablet+2in1)+phone → 0（通过）
- *   即：tablet 与 2in1 拆成两个 entry HAP 必被拒，与权限条数 / 全盘权限无关。
+ * 【历史】2026-11-28 曾按"合并口径"发布（entry=[tablet,2in1]、`tablet/` 仅作镜像不进包），
+ * 该口径已于 2026-12-01 作废：tablet 移除 CUSTOM_SANDBOX 后，三端各自独立 HAP 通过
+ * AGC 包解析（三 HAP 结构 successStatus=0）。旧"AGC 拒绝拆分 tablet（successStatus=2）"
+ * 的实测结论只对合并口径时代有效，不得再引用（见 agent.md §1.2）。
  *
- * 【代价（用户已知悉并接受）】HAP 声明 2in1 后系统按 PC 应用登记；页面层
- * `platformForm` 仍恒答 'tablet'，平板 UI 不受影响。`tablet/` 源码目录保留，
- * 只作 entry 业务代码镜像，不进包。
+ * 【三端纪律（2026-12-09 用户裁决）】三端各自改各自的：entry（PC/2in1，原生 PTY）不向
+ * 移动端同步；平板（tablet）与手机（phone）同属移动端（终端走 UML、权限与系统限制
+ * 更多），两端 ArkTS 壳保持一致；共性功能三端同步落地。
  *
  * 用法：`node tools/check-pc-tablet-parity.mjs`（退出码 0 = 结构正确）
  */
@@ -37,6 +36,7 @@ const problems = [];
 
 const SHELLS = [
   ['entry', 'entry/src/main/module.json5', ['2in1']],
+  ['tablet', 'tablet/src/main/module.json5', ['tablet']],
   ['phone', 'phone/src/main/module.json5', ['phone']],
   ['hostruntime', 'hostruntime/src/main/module.json5', ['phone', 'tablet', '2in1']],
 ];
@@ -87,7 +87,7 @@ if (!existsSync(ffmpeg)) {
   problems.push('entry 缺少随包 ffmpeg（PC/2in1 档原生媒体能力会缺）');
 }
 
-console.log('# 入口壳结构门禁（合并口径）');
+console.log('# 入口壳结构门禁（三端分离口径）');
 if (problems.length === 0) {
   console.log('PASS 三端各自独立 HAP：entry=2in1 / tablet=tablet / phone=phone；pc 模块不在构建图；ffmpeg / SuperagentAbility 就位。');
   process.exit(0);

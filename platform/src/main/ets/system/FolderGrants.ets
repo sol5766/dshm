@@ -212,7 +212,7 @@ async function addStoredGrant(context: common.Context, uri: string, path: string
  * · `path` 空串：删掉状态文件与临时文件。
  *
  * 失败只落 diag、不抛：目录授权本身已由系统确认，状态文件只是给 Host 的通道，
- * 写不进去最多让 UML 继续用旧根 / `DSHM_PUBLIC_DOWNLOAD` / 回退 QEMU，绝不扩大授权面。
+ * 写不进去最多让 UML 继续用旧根或 `DSHM_PUBLIC_DOWNLOAD`，绝不扩大授权面。
  */
 export async function setUmlWorkspaceRoot(context: common.Context, uri: string, path: string): Promise<boolean> {
   const target: string = `${context.filesDir}/${UML_ROOT_FILE}`;
@@ -417,7 +417,7 @@ async function runFolderGrantRestore(context: common.Context): Promise<string> {
    * Host 启动前（EntryAbility 在 spawn 前 await folderGrantsReady）文件已就绪。
    *
    * 绝不扩大授权面：只写 activate 成功、uri/path 齐全的登记；全部失败则不写（保留
-   * 旧状态或让它走 DSHM_PUBLIC_DOWNLOAD / QEMU），绝不拿登记名单里的任意路径猜授权。
+   * 旧状态或让它走 DSHM_PUBLIC_DOWNLOAD），绝不拿登记名单里的任意路径猜授权。
    * storedGrants() 按 at 倒序（新的在前），取第一条命中的即当前工作区。
    */
   let newest: FolderGrant | undefined = undefined;

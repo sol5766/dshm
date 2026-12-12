@@ -1,7 +1,13 @@
 {
   "string": [
-    { "name": "perm_float_ball_reason", "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球" },
-    { "name": "perm_writable_code_memory_reason", "value": "用于加速内置脚本引擎的代码执行和工具调用" },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球"
+    },
+    {
+      "name": "perm_writable_code_memory_reason",
+      "value": "用于加速内置脚本引擎的代码执行和工具调用"
+    },
     {
       "name": "module_desc",
       "value": "DSHM"
@@ -289,6 +295,10 @@
     {
       "name": "pet_topmost_reason",
       "value": "用于让 dsh-pet 桌面宠物窗口保持在其他应用窗口之上"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "开启会话防截屏，防止会话内容被截屏或录屏"
     }
   ]
 }

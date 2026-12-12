@@ -1,16 +1,23 @@
 import { curves } from '@kit.ArkUI';
+import { HarmonyColor } from 'appstate';
 import { DesktopProgressMotion, DesktopProgressSegment, DesktopProgressTimeline, StartupFrameCallback,
   desktopStartupMotion } from './DesktopStartup';
 
 const DESKTOP_PROGRESS_HEIGHT: number = 6;
-const DESKTOP_PROGRESS_FILL: string = '#1c2430';
 
+/*
+ * 视觉（2026-12-09 P0-2 令牌化）：填充/轨道/扫描高光全部走系统语义色，随系统
+ * colorMode 自适应——零手写深色分支（原 5 处硬编码 hex 清零，见
+ * 《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-2）。`dark` 入参随之移除：
+ * 启动场景属中性 UI，跟随系统而非应用外观，与 WebApp 启动页（splashDark）口径解耦。
+ * 扫描高光：浅色下为白掠过深底（与原一致）；深色下为深掠过浅底（原为白上白、
+ * 近乎不可见——令牌化后两模式对称可见，属有意修正）。
+ */
 @Component
 export struct DesktopStartupProgress {
   @Prop @Watch('scheduleMotion') confirmed: number = 0;
   @Prop scan: boolean = false;
   @Prop fasterWebProgress: boolean = false;
-  @Prop dark: boolean = false;
   onFullPaint: () => void = (): void => {};
   @State private fill: number = 0;
   @State private full: boolean = false;
@@ -86,7 +93,7 @@ export struct DesktopStartupProgress {
         Row()
           .width('100%')
           .height('100%')
-          .backgroundColor(this.dark ? '#FFFFFF' : DESKTOP_PROGRESS_FILL)
+          .backgroundColor(HarmonyColor.TEXT_PRIMARY)
       } else {
         Stack({ alignContent: Alignment.Start }) {
           if (this.scan) {
@@ -98,7 +105,7 @@ export struct DesktopStartupProgress {
         .height('100%')
         .borderRadius(DESKTOP_PROGRESS_HEIGHT / 2)
         .clip(true)
-        .backgroundColor(this.dark ? '#FFFFFF' : DESKTOP_PROGRESS_FILL)
+        .backgroundColor(HarmonyColor.TEXT_PRIMARY)
         .scale({ x: this.fill / 100, centerX: 0 })
       }
     }
@@ -106,7 +113,7 @@ export struct DesktopStartupProgress {
     .height(DESKTOP_PROGRESS_HEIGHT)
     .borderRadius(DESKTOP_PROGRESS_HEIGHT / 2)
     .clip(true)
-    .backgroundColor(this.dark ? '#2A2A2E' : '#e4e7ec')
+    .backgroundColor(HarmonyColor.SURFACE_TERTIARY)
     .accessibilityRole(AccessibilityRoleType.PROGRESS)
     .onAppear((): void => {
       this.visible = true;
@@ -127,10 +134,16 @@ struct DesktopStartupScan {
     Row()
       .width(52)
       .height('100%')
+      /*
+       * 扫描高光：Color.Transparent → 表面 → Color.Transparent 的软边光带，
+       * 峰值不透明度由 .opacity(0.5) 压到与原 #80FFFFFF 一致（50%）。
+       * 颜色随系统深浅翻转（见文件头注释），不再手写白。
+       */
       .linearGradient({
         direction: GradientDirection.Right,
-        colors: [['#00FFFFFF', 0], ['#80FFFFFF', 0.5], ['#00FFFFFF', 1]]
+        colors: [[Color.Transparent, 0], [HarmonyColor.SURFACE, 0.5], [Color.Transparent, 1]]
       })
+      .opacity(0.5)
       .translate({ x: this.sweepX })
       .accessibilityLevel('no')
       .onAppear((): void => {

@@ -218,7 +218,7 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   ];
   /*
    * 原生终端档同时用语义开关和插件强制关闭口关门。任一设备事实漏判时，
-   * `DSHM_VM_BASH=off` 仍能阻止 PC / Edge 预热 QEMU；bash 工具改用系统 zsh。
+   * `DSHM_VM_BASH=off` 仍能阻止 PC / Edge 自启 UML；bash 工具改用系统 shell。
    */
   if (nativeTerminalOnly) {
     env.push('DSHM_VM_BASH=off');
@@ -231,7 +231,7 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   }
   // UML hostfs 当前授权根状态文件（Platform 的 FolderGrants 写、spawn 前定死）。
   // 它只在"用户已选目录且系统授权查证通过"时才指向有效根；空串 = Host 回退到
-  // DSHM_PUBLIC_DOWNLOAD / QEMU。绝不从任意 cwd 或会话登记路径推导授权。
+  // DSHM_PUBLIC_DOWNLOAD / UML。绝不从任意 cwd 或会话登记路径推导授权。
   if (umlRootFile.length > 0) {
     env.push(`DSHM_UML_ROOT_FILE=${umlRootFile}`);
   }
