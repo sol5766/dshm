@@ -90,7 +90,8 @@
 - **同一轮的下一次 bash**：`approval/asked(162)` 重新出现，再拒绝得 `SANDBOX_ESCALATION_REJECTED`（164），turn（170）正常收尾 ⇒ 「允许一次」不会变成常驻授权。
 - **键盘语义（本轮取到读数）**：`uitest uiInput keyEvent` 的 Tab（2049）在本窗口是按真实焦点链走的——`desktopSidebarNewSession → … → 会话行 → desktopComposerFocus-1-title → 会话头开关 → 逐条消息与回复动作 → 工具行组 → desktopApprovalCard → desktopApprovalActions → desktopApprovalReject → desktopApprovalAllow`；焦点落在 `desktopApprovalAllow` 时按 Enter（2054）得到 `outcome:"allowed-once"` 并真的执行（turn 10，seq 180/183）。焦点不在卡内时按 Esc（2070）不产生任何 `approval/decided`，说明 Esc 只在卡内生效、不是全局快捷键。**修正上一轮「`uitest keyEvent` 打到系统层」的说法**：那不是通道问题，是当时**别的窗口持有键盘焦点**；焦点在本窗口时按键就是进应用的。
 - **代价与边界**：会话侧栏有几十条会话时，Tab 到审批卡约需 95 次（侧栏每行 4 个焦点位），卡片按设计不自动抢焦点也没有直达快捷键；Esc 在卡内触发的 `decide('reject')` 分支本轮只有代码口径——第二次补测 110 次 Tab 没再命中（焦点游走到右坞插件面，卡片又被列表滚出渲染窗、既不在 dump 也不在焦点链里），要验它得先把会话滚回底部再重走整条链。
-- 证据 [`approval-gate`](../dist/acceptance/20261213-approval-gate/)（`round.json`、`gates.txt`、`gates-static.txt`、`build-default.log`、`screen-card.jpeg`、`screen-done.jpeg`、`layout-card.json`、`mock-appr2.log`）。
+- **启停**：`aa force-stop` 后 `aa start` 冷启，先「正在加载设置…」、约 30s 后侧栏回到 `新会话 / 设置 / 工作区` 与会话列表，宿主持久化无回归、也没有残留审批卡。
+- 证据 [`approval-gate`](../dist/acceptance/20261213-approval-gate/)（`round.json`、`gates.txt`、`gates-static.txt`、`build-default.log`、`screen-card.jpeg`、`screen-done.jpeg`、`screen-restart.jpeg`、`layout-card.json`、`layout-restart.json`、`tab-chain.txt`、`mock-appr2.log`）。
 
 
 
