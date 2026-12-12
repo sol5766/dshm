@@ -88,6 +88,8 @@ MatePad Edge 同一隔离 QA 应用、同一 Host 验收未经修改的 `@homily
 
 Stock WebUI 基线保留两种插入判据：B 在光标处插入 `synthetic-alpha`，得到 `L synthetic-alpha\nR`；A 的草稿为 `AXZ`，选中 `X` 后插入得到 `A synthetic-alpha\nZ`。Quick Launcher 启停、停用态挂载、重新启用及重启后的 A/B 回访均使用合成会话和草稿；原版控件在 composer 对应位置显示，原生 RichEditor 的选区与插入点保留。
 
+两会话隔离在**当前构建**上复跑（含插件清单重载、`dsh-pet` 0.4.14 升级、新装未适配样本 `dsh-cost-meter` 1.9.111）：会话 A 的 `QA-RIGHT` 草稿带「已恢复上次草稿」提示，会话 B 输入框为空、只有占位提示，切回 A 草稿恢复且消息条数不变；右槽 `继续` / `QA-TAB2` 两个会话都在位。三张截图都没有新增用户消息（零发送）。证据 [`session-ab-isolation`](../dist/acceptance/20261212-session-ab-isolation/)。
+
 长会话 Context Orb 在 400 轮、20,000 步合成会话中，两次停用态冷启分别在 24.565 秒与 24.260 秒仅显示 Orb；点击可打开约 `717K` 的原版估算详情并由外部点击关闭，尾部内容保持。启用 Quick Launcher 后冷启 24.813 秒两控件均在位。A/B 插入与会话回访均精确匹配且无发送，三个合成会话的压缩历史 SHA-256 前后相同。此前“隐藏期间 Web 首次加载超时会误销毁”的问题已修正；按当前 Host/session 读取状态，文档缺失时有界恢复。workflow 为 127/152 通过、25 项既有非零、0 变化。Input History、通用 submit、命令、附件或任意 React overlay 尚未覆盖。
 
 证据见 [`native-input-overlay`](../dist/acceptance/20261212-native-input-overlay/)；stock WebUI 基线为 `baseline-stock-A-selection.json`、`baseline-stock-prompt-insert.json`，原包完整性为 `before-toggle-npm-files.json` / `after-toggle-npm-files.json`。最终真机证据：停用态重启与 Orb 详情 `l-disabled-{restart,repeat-restart,solo-orb,repeat-solo-orb}.json`；重新启用与控件 `l-enable-enable.json`、`l-enabled-{mounted,restart,long-orb}.json`、`l-enabled-profile-config-markers.txt`；A/B 原生结果与回访 `l-{A,B}-{result,revisit}.json`、`l-cold-{A,B}-revisit.json`；历史完整性与门禁 `l-{before,after}-session-sha.json`、`l-workflow.json`。原版设置页 `currentTarget.value` 错误仍记录于 `baseline-stock-host-and-published-settings.log`。
