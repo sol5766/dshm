@@ -73,7 +73,7 @@
 | `@smalltailqwq/…-deep-whale-manager` | `settings.section` | `sidebar.panellist` |
 | `@smalltailqwq/…-maid-atelier` | — | `sidebar.settings`、`settings.trigger`、`settings.launcher`、`sidebar.footer.action`、`conversation.session.header`、`sidebar.session.action`、`conversation.input.model`、`conversation.input.attachments`、`conversation.composer.dock`、`conversation.input.left/right`、`tool.call.toolview`、`conversation.chat.node` |
 | `@hucj/dsh-file-mention` / `dsh-editable-send` / `dsh-continue-button` / `dsh-cost-meter` | —（分别走 `@` 候选桥、右槽纯 DOM、右槽纯 DOM、纯配置页） | — |
-| 审批面 `conversation.approval.card` / `.detail` | 原生 `desktopApprovalCard` 自绘（标题 / 说明 / 命令文本 / 拒绝 / 允许一次；`applicationApproval` 分支另有应用详情、应用错误与「始终允许」） | 真机（MatePad Edge，2026-12-13）：回环 mock 返回 `sandbox_permissions=danger-full-access` 的 `bash` 调用后原生卡立即出现，文案与 stock `ApprovalCard` 对应；点「拒绝」后 Host 立刻再取一轮模型（mock 日志与点击一一对应）、且没有命令执行结果行，说明决定已送达且工具未执行。**「允许一次」的正向执行 2026-12-13 已用副作用验证**：mock 返回 `touch qa-allow-probe-9182.txt` 时点「允许一次」→ 原生坞「文件」页签里工作区真的出现该文件；同一形式的 `touch qa-deny-probe-9182.txt` 被「拒绝」两次后文件始终不存在 ⇒ 允许执行、拒绝拦截都成立。注意 transcript 在审批挂起时不渲染待定工具详情、且两种决定都会让 Host 立刻再来一轮（mock 恒回工具调用），所以"卡又出现了"不能当判据，必须看副作用或 Host 状态。「始终允许」与卡片 Enter/Esc 语义仍按未验记（`uitest keyEvent` 落到系统层）；该 Host 下发的 12 个第三方模块里 `conversation.approval.detail` 仍零注册 | [`approval-face`](../dist/acceptance/20261213-approval-face/) |
+| 审批面 `conversation.approval.card` / `.detail` | 原生 `desktopApprovalCard` 自绘（标题 / 说明 / 命令文本 / 拒绝 / 允许一次；`applicationApproval` 分支另有应用详情、应用错误与「始终允许」） | 真机（MatePad Edge，2026-12-13）：回环 mock 返回 `sandbox_permissions=danger-full-access` 的 `bash` 调用后原生卡立即出现，文案与 stock `ApprovalCard` 对应；点「拒绝」后 Host 立刻再取一轮模型（mock 日志与点击一一对应）、且没有命令执行结果行，说明决定已送达且工具未执行。**「允许一次」的正向执行 2026-12-13 已用副作用验证**：mock 返回 `touch qa-allow-probe-9182.txt` 时点「允许一次」→ 原生坞「文件」页签里工作区真的出现该文件；同一形式的 `touch qa-deny-probe-9182.txt` 被「拒绝」两次后文件始终不存在 ⇒ 允许执行、拒绝拦截都成立。注意 transcript 在审批挂起时不渲染待定工具详情、且两种决定都会让 Host 立刻再来一轮（mock 恒回工具调用），所以"卡又出现了"不能当判据，必须看副作用或 Host 状态。「始终允许」与卡片 Enter/Esc 语义仍按未验记（`uitest keyEvent` 落到系统层）；该 Host 下发的 12 个第三方模块里 `conversation.approval.detail` 仍零注册。**2026-12-13 补一条口径**：工具审批卡上**没有**「始终允许」——它只在 `this.application?.always` 为真时出现（CUA / 应用级审批，key `desktopCuaApprovalAlways`），工具审批只有 `desktopApprovalReject` / `desktopApprovalAllow` 两键；同一轮里点「允许一次」后 mock 收到第二个 `/chat/completions`，说明工具真的执行并回灌结果。所以「始终允许未验」应读作「工具审批没有这一支」，要验它得构造 CUA 应用级审批 | [`approval-face`](../dist/acceptance/20261213-approval-face/) · [`deliverable-dock`](../dist/acceptance/20261213-deliverable-dock/) |
 
 结论：**仍有第三方注册、且契约还标 `webui-fallback` 的只剩 `conversation.composer.dock` 一个**，而它唯一的注册者 Input History 只拿它当活动会话探针（组件返回 `null`），原生输入历史已承接同一按键行为——契约 note 已按此改写。其余回退槽的第三方命中全部是 CSS（主题类），属于"原生壳不在插件 DOM 里、不吃任意皮肤 CSS"的既有边界，不是漏挂。
 
@@ -105,6 +105,8 @@
 门禁口径也跟着收紧：`native` 项可以写 `via` 声明"我由哪个已转正的父槽一起渲染"，门禁要求父槽在契约里、也是 `native`、且两边 `mode` 一致——"借父槽白拿 native"与"父槽还没转正就报子槽原生"都会判红（新增两条变异体，自检 7 类全红）。
 
 **边界（不按已验收记）**：这三条都是代码可达性结论，本轮没有新增真机正向读数——交付面需要真的产生交付物的会话，右坞页签的窄窗读数上一轮已降级，旁栏只影响浮层位置。契约把它们标成 `native` 指的是"有一个原生入口承载它的原版 UI"，不等于这些入口都做过真机验收。注册树逐条出处见 [`slot-reachability`](../dist/acceptance/20261213-slot-reachability/)。
+
+**2026-12-13 补一次尝试（仍未成）**：用回环 mock 让一轮里真的跑一次 `bash`（`printf qa-delta-1 > qa-delta-1.txt`，经原生审批卡「允许一次」放行、mock 收到第二个 `/chat/completions` 证明工具执行），turn 正常 `完成`——但原生会话里**没有出现交付面卡片**，右坞页签条也没有新增 `changes-review` 行。所以「已开改动审查页用真实标题上条」这条仍然只有门禁读数（`checkDock` 第二分支），要真机复现得先让交付物真的登记成"改动文件"（大概率要 `apply_patch` 这类会回传改动清单的工具，而不是裸 `bash` 写文件）。证据 [`deliverable-dock`](../dist/acceptance/20261213-deliverable-dock/)。
 
 ### 槽位渲染点审计与圆角对齐（2026-12-13）
 
