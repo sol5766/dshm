@@ -102,7 +102,7 @@ export struct DesktopChatReturnToTail {
     .width(34).height(34).padding(0)
     .backgroundColor(this.returnMaterial === undefined ? $r('app.color.workspace_panel') : Color.Transparent)
     .systemMaterial(this.returnMaterial)
-    .border({ width: 1, radius: 17, color: $r('app.color.workspace_border') })
+    .border({ width: 1, radius: 999, color: $r('app.color.workspace_border') })
     .shadow(this.returnMaterial === undefined ? { radius: 8, color: '#20000000', offsetY: 2 } : undefined)
     .focusOnTouch(false)
     .key('desktopChatReturnToTail')

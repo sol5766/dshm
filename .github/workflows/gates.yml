@@ -392,7 +392,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/lib/native-plugin-assistant-actions.mjs --self-test
 
-      - name: 门禁 · check-radius-scale（原生圆角必须落在随包 WebUI 用过的集合里：token ∪ 模块 CSS · 带 9 类变异自检）
+      - name: 门禁 · check-radius-scale（原生圆角必须落在随包 WebUI 用过的集合里：token ∪ 模块 CSS；覆盖单值/对象/border 三种写法 · 13 类自检）
         if: ${{ !cancelled() }}
         run: node tools/check-radius-scale.mjs --self-test
 
