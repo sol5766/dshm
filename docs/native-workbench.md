@@ -183,6 +183,21 @@ Stock WebUI 基线保留两种插入判据：B 在光标处插入 `synthetic-alp
 - **未覆盖**：左槽在窄窗 / 折行、插件条目随主题换宽后的二次重排；圆角与 turnTail 卡本轮未复跑（与本轮改动无交集）。
 - 证据见 [`input-left`](../dist/acceptance/20261213-input-left/)：`device-round.json`（读数与命令）、`device-lifecycle.json`（启停与重启四个布局快照与 RPC 回执）、`device-mock-reply.json`（回环 mock 配方、回复读数与清理结果）、`device-before-install.json` / `device-after-install.json`（覆盖安装前后数据目录指纹）、`layout-02-session.json`（a11y 树）、`screen-01-cold.jpeg` ~ `screen-04-reply-card.jpeg`、`host-bundle-42.js` 与 `host-bundle-scan.json` / `host-slot-registry.json`（设备下发的模块与槽位注册面）。
 
+### 第三方插件的配置界面仍只在原版插件页（2026-12-13 定位）
+
+原生「插件」页能装、能升、能启停，但**插件自己贡献的配置表单没有承接面**。原版 `PluginManagerPage` 的详情页把两段渲染在同一个 `<section data-plugin-config>` 里：
+
+```js
+// dsh-client-ui-plugin-manager/lib/client.js（详情页）
+<sec data-plugin-config>{renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey: pkg.name })}</sec>
+{sections.map(s => <sec data-plugin-config>{renderFactory('settings.section.view', { id: s.id, close })}</sec>)}
+```
+
+- 第一段是 bundle 级配置（`plugins.bundle.config`，按包名 keyed）；第二段是**该包注册的每个 `settings.section` 内联在详情页里**（`plugins.detail.section`）。两段都只在原版插件页出现，而原生插件页是 ArkUI 自绘，代码里对 `plugins.bundle.config` / `plugins.detail.section` **零引用**。
+- 影响面：任何带配置的第三方包（桌宠的 memes/animations、朗读音色、费用计量显示项…）在原生侧只能看到「已启用」，看不到也改不了它的配置；`settings.section` 虽然能绕到原生「设置 → 插件界面」，但那是设置分区，不是插件详情里的那段内联。
+- 下一步（未做）：新增 `plugin-config` 形态，按 bundle 名把这两段挂进同一份插件页 ArkWeb（bundle 配置走 `plugins.bundle.config` + `entryKey`，内联分区走 `settings.section.view`），原生插件详情加一个「原版配置」入口；验收样本用已装的 `dsh-cost-meter`（有真实配置项，且不依赖模型）。
+- 契约同步：`plugins.bundle.config` 与 `plugins.detail.section` 的回退理由改成写清这两个原版锚点，其余 `plugins.*` 仍按「main 保留页」口径。
+
 ### 原版输入历史 `@sunshaobei/dsh-input-history@3.0.4`（2026-12-12）
 
 该原包没有可见控件：浏览器侧只注入一段 `style`，在 `document` 捕获阶段听 `keydown`，并包装 `ConversationController.prototype.sendSession` 记录已发提示。ArkUI 的原生输入框是 `RichEditor`，按键不进入 Web 文档，所以它的 `ArrowUp`/`ArrowDown` 由原生提示历史承接（`DesktopPromptHistory` + `DesktopConversationPane.recallComposerPrompt`）：草稿为空（或正处在回填序列里）才切换，会话内隔离，`ArrowDown` 越过最新一条回到空草稿。

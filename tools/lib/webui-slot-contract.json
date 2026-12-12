@@ -592,7 +592,7 @@
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "note": "原版插件详情页用 `<section data-plugin-config>` 调 `renderSlot('plugins.bundle.config',{view:'page'},{entryKey:pkg})`；原生插件页是自绘，没有承接这一段"
     },
     {
       "id": "plugins.detail.actions",
@@ -616,7 +616,7 @@
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "note": "原版插件详情页把该包注册的每个 `settings.section` 用 `renderFactory('settings.section.view',{id,close})` 内联成 `<section data-plugin-config>`；原生插件页没有对应渲染点"
     },
     {
       "id": "plugins.item",
