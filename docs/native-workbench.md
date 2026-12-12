@@ -95,6 +95,9 @@
 
 
 
+**`terminalFamily` 设备补测（2026-12-13 同机）**：原生坞终端（`DesktopTerminalPane`，Canvas `desktopTerminalScreen`）里键入 10 个 W，内容不动、只改 `ui-theme.terminalFontFamily`：空串（→ `monospace`）时同一串占 1 行（`y=[379,413]` 亮墨 `x=[1733,2350]` w=618），写 `sans-serif` 后同一串折成 3 行（`w=649 / 651 / 531`），写回空串又逐像素回到 1 行 w=618 ⇒ **terminalFamily 被原生终端消费且 live**。机制是 `resolveCanvasFontFamily` → `canvas.font` → `measureText('M')` 重算 `charWidth` → `fit()` 改列数。同轮顺带量了输入区：`fontSize` 14↔20 时原生转录 46 个节点变化（气泡/时间/回复动作/披露行），原生输入卡占位符也变大并折行，但插件右槽 `desktopComposerInputRight` 两档都是 `[1133,1615][1435,1668]`（303×53）——槽宽来自页面实测而不是内容字号，这一条只记读数、不判 parity（宿主下发的原版 CSS 里只有输入卡本身用 `var(--dsh-content-font-size)`，没有证据表明槽内按钮也吃它）。证据 [`theme-terminal-font`](../dist/acceptance/20261213-theme-terminal-font/)（`round.json`、`screen-term-mono/sans/restored.jpeg`、`screen-composer-14/20.jpeg`、`layout-composer-14/20.json`）。
+**未判定的一条（草稿切换）**：同机把 `QA-KBD-5` 键入输入区（`uinput -K -t`，不是 a11y 注入）后点侧栏会话再点回来，切走时没有「草稿切换」提示、切回是占位符 ⇒ 文字没恢复；同样的现象在 a11y 注入与 `fontSize` 变化后都出现。合成注入是否进了 `DesktopWorkspace` 的 draft 状态无法直读（`draftStore` 没有 RPC），所以**不判定为切会话丢草稿**，需要真人键盘复现才能定性。记录见同目录 `screen-draft-typed.jpeg` / `screen-draft-after-switch.jpeg`。
+
 ### 原版轮次尾部扩展 `conversation.chat.turnTail`（2026-12-12）
 
 原版 `TurnTailNodeView` 的根 `[data-turn-tail]` 里同时装两段：`renderSlot('conversation.chat.turnTail', {turn, seq, openFile})` 与消息操作条（`conversation.chat.assistant-actions`）。原生此前只投影了后者，于是轮次尾部扩展整类隐性缺失——而注册它的都是随包插件（`dsh-client-ui-action-cards`、`dsh-client-ui-schedule`，见 `qa-plugin-slots.json` 的注册面），不是边缘用法。
