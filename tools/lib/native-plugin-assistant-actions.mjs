@@ -45,8 +45,12 @@ import assert from 'node:assert/strict';
  *      再在 closing 空值守卫**之前**插入单模式分支：仅当页面会话与注入会话逐字相等、
  *      `data.closing.finalNode.messageId` 命中目标时，返回
  *      `<div data-dshm-native-assistant-actions={messageId}
- *        data-dshm-assistant-session-id={sessionId}>{renderSlot(
- *        `conversation.chat.assistant-actions`, { messageId })}</div>`。
+ *        data-dshm-assistant-session-id={sessionId}>
+ *        [tail, renderSlot(`conversation.chat.assistant-actions`, { messageId })]</div>`。
+ *      `tail` 是 stock 在同一函数里**已经算好**的 `renderSlot('conversation.chat.turnTail', owner)`；
+ *      原版 `[data-turn-tail]` 根本来就同时装这两段，只投影动作会让轮次尾部扩展
+ *      （`dsh-client-ui-action-cards`、`dsh-client-ui-schedule` 等注册的 turnTail）在原生侧静默缺失，
+ *      所以一并放进同一张卡，不重算 owner、不改 stock 语义。
  *      `data-dshm-native-assistant-actions` 是真实目标的正向证据；
  *      `data-dshm-assistant-session-id` 是目标会话的正向证据；slot 内容为空由
  *      伴生侧自行判定（本垫片不伪造 `assistant-actions-empty`）。
@@ -355,7 +359,7 @@ const NAV_PATCHED = NAV_MARKER
   + 'const turnNavigationItems=useChat(s=>dshmAssistant!==null?__DSHM_NATIVE_ASSISTANT_EMPTY_NAV:s.navigation.items());';
 
 // 单模式分支：先过会话门，再只输出原版已绑定的 assistantActions ReactNode 容器。
-const TAIL_HOOK = TAIL_MARKER
+const TAIL_HOOK_V2 = TAIL_MARKER
   + 'const dshmMode=__dshmNativeAssistantSurfaceMode();'
   + 'const dshmTarget=globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;'
   + 'if(dshmMode===' + q('action-card')
@@ -388,6 +392,45 @@ const TAIL_HOOK = TAIL_MARKER
   + '"data-dshm-assistant-session-id":sessionId,'
   + 'children:renderSlot(' + q('conversation.chat.assistant-actions')
   + ',{messageId:dshmId})})'
+  + '}';
+
+const TAIL_HOOK = TAIL_MARKER
+  + 'const dshmMode=__dshmNativeAssistantSurfaceMode();'
+  + 'const dshmTarget=globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;'
+  + 'if(dshmMode===' + q('action-card')
+  + '&&dshmTarget!==null&&typeof dshmTarget===' + q('object')
+  + '&&typeof sessionId===' + q('string') + '&&sessionId.length>0'
+  + '&&sessionId===globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__'
+  + '&&data.closing!==null&&data.closing!==void 0'
+  + '&&data.closing.finalNode!==null&&data.closing.finalNode!==void 0'
+  + '&&data.closing.finalNode.messageId===dshmTarget.messageId'
+  + '&&data.turn===dshmTarget.turn'
+  + '&&data.seq===dshmTarget.seq){'
+  + 'const dshmCardId=globalThis.__DSHM_NATIVE_PLUGIN_ACTION_CARD_ID__;'
+  + 'if(typeof dshmCardId!==' + q('string') + '||dshmCardId.length===0)return null;'
+  + 'return (0,react_jsx_runtime.jsx)(' + q('section')
+  + ',{"data-dshm-native-action-card-turn":dshmCardId,'
+  + '"data-dshm-native-plugin-session":sessionId,'
+  + 'children:tail})'
+  + '}'
+  + 'if(dshmMode===' + q('action-card') + ')return null;'
+  + 'if(dshmMode===' + q('assistant-actions')
+  + '&&dshmTarget!==null&&typeof dshmTarget===' + q('object')
+  + '&&typeof sessionId===' + q('string') + '&&sessionId.length>0'
+  + '&&sessionId===globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__'
+  + '&&data.closing!==null&&data.closing!==void 0'
+  + '&&data.closing.finalNode!==null&&data.closing.finalNode!==void 0'
+  + '&&data.closing.finalNode.messageId===dshmTarget.messageId){'
+  + 'const dshmId=data.closing.finalNode.messageId;'
+  // 原版 TurnTailNodeView 的根 `[data-turn-tail]` 同时装 `conversation.chat.turnTail`
+  // 与 `conversation.chat.assistant-actions`。只投影动作会让轮次尾部扩展（action-cards /
+  // schedule 等注册的 turnTail）在原生侧静默缺失，所以卡里两段都放：tail 是 stock 已经
+  // 算好的 `renderSlot('conversation.chat.turnTail', owner)`，不重算、不改语义。
+  + 'return (0,react_jsx_runtime.jsx)(' + q('div')
+  + ',{"data-dshm-native-assistant-actions":dshmId,'
+  + '"data-dshm-assistant-session-id":sessionId,'
+  + 'children:[tail,renderSlot(' + q('conversation.chat.assistant-actions')
+  + ',{messageId:dshmId})]})'
   + '}';
 
 // ── ④ ChatView 的 flow div：只加两个 data 属性，不换渲染器 ─────────────────
@@ -549,6 +592,11 @@ function migrateTailContainer(source) {
   }
   const span = source.slice(markerIndex, guardIndex);
   if (span === TAIL_HOOK) return source;
+  // V2（只投影 assistant-actions）→ V3（同一张卡里补上 turnTail）：整段等长替换，
+  // 位置、标记、与 stock closing 守卫的相对顺序都不变。
+  if (span === TAIL_HOOK_V2) {
+    return source.slice(0, markerIndex) + TAIL_HOOK + source.slice(guardIndex);
+  }
   const legacy = LEGACY_TAIL_PREFIXES.some((prefix) => span.startsWith(prefix))
     && countHits(span, 'action-card') === 0
     && countHits(span, q('assistant-actions')) === 1
@@ -762,6 +810,17 @@ function selfTest() {
   assert.ok(tailOnce.indexOf(TAIL_MARKER) < tailOnce.indexOf(TURNTAIL_GUARD_ANCHOR), 'mode branch must run before the stock guard');
   assert.equal(nativePluginAssistantActionsTailSource(tailOnce), tailOnce, 'tail patch must be idempotent');
 
+  // 轮次尾部与消息动作同一张卡：`tail` 是 stock 已经算好的 turnTail 节点，必须一起投影。
+  assert.ok(
+    tailOnce.includes('children:[tail,renderSlot(' + q('conversation.chat.assistant-actions') + ',{messageId:dshmId})]'),
+    'the turn tail must share the original card with the message actions',
+  );
+  const v2TailFixture = tailFixture.replace(
+    TURNTAIL_GUARD_ANCHOR, () => TAIL_HOOK_V2 + TURNTAIL_GUARD_ANCHOR,
+  );
+  assert.equal(nativePluginAssistantActionsTailSource(v2TailFixture), tailOnce,
+    'an actions-only card must upgrade in place to include the turn tail');
+
   // 上一版 tail 只认 assistant-actions、直接读全局模式；仍须原位升级到当前 TAIL_HOOK。
   const legacyTailHook = TAIL_MARKER + 'const dshmMode=' + SURFACE_MODE_GLOBAL + ';'
     + 'if(dshmMode===' + q('assistant-actions')
@@ -967,7 +1026,7 @@ function selfTest() {
     else globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = savedFlowMode;
   }
 
-  // ── ⑤ TurnTail 运行分支：只输出一个容器，session 与 slot 参数逐字精确 ──────
+  // ── ⑤ TurnTail 运行分支：一个容器里同时装 stock 的 tail 与消息动作 ──────────
   const savedMode = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__;
   const savedTarget = globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
   const savedSession = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__;
@@ -977,7 +1036,7 @@ function selfTest() {
     const jsx = (tag, props) => ({ tag, props });
     const renderSlot = (...args) => { calls.push(args); return 'stock-actions'; };
     const run = new Function('data', 'sessionId', 'renderSlot', 'react_jsx_runtime',
-      `${MODE_BODY}return ()=>{${TAIL_HOOK}return 'fallthrough'};`);
+      `${MODE_BODY}return ()=>{const tail='stock-tail';${TAIL_HOOK}return 'fallthrough'};`);
 
     globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'assistant-actions';
     globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__ = target;
@@ -989,11 +1048,13 @@ function selfTest() {
       props: {
         'data-dshm-native-assistant-actions': 'msg-1',
         'data-dshm-assistant-session-id': 'session-1',
-        children: 'stock-actions',
+        children: ['stock-tail', 'stock-actions'],
       },
-    }, 'mode must output only the stock-bound actions container');
+    }, 'mode must output the stock turn tail next to the stock-bound actions');
     assert.deepEqual(calls, [['conversation.chat.assistant-actions', { messageId: 'msg-1' }]],
       'stock slot must receive the exact name and messageId');
+    assert.equal(rendered.props.children[0], 'stock-tail',
+      'the turn tail must be the stock-rendered node, not a second slot call');
 
     globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'settings';
     assert.equal(run(node.data, 'session-1', renderSlot, { jsx })(), 'fallthrough', 'ordinary mode must keep the stock subtree');

@@ -75,6 +75,8 @@ const FAMILIES = [
     '会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）'],
   [/^conversation\.chat\.assistant-actions$/, 'native', 'assistant-actions',
     '消息操作条按原版注册项投影为原生按钮'],
+  [/^conversation\.chat\.turnTail$/, 'native', 'assistant-actions',
+    '轮次尾部扩展与消息动作同卡：原版 TurnTailNodeView 的根本来就装这两段，只投影动作会丢 turnTail'],
   [/^conversation\.approval\.card$/, 'native', 'action-card',
     '审批卡片按原版卡片渲染；审批详情面仍未覆盖'],
   [/^conversation\.chat\.node$/, 'native', 'assistant-render',

@@ -129,8 +129,9 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "assistant-actions",
+      "note": "轮次尾部扩展与消息动作同卡：原版 TurnTailNodeView 的根本来就装这两段，只投影动作会丢 turnTail"
     },
     {
       "id": "conversation.chat.user.before",
