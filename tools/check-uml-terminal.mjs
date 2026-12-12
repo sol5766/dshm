@@ -125,7 +125,7 @@ if (process.argv.includes('--self-test')) {
     }],
     ['M2 index 引用 QEMU 回潮', (root) => {
       const file = join(root, 'lib', 'index.js');
-      writeFileSync(file, readFileSync(file, 'utf8') + '\n// qemu legacy\n');
+      writeFileSync(file, readFileSync(file, 'utf8') + '\nconst qemuLegacy = 1;\n');
     }],
     ['M3 paths 恢复 TERM_PORTS', (root) => {
       const file = join(root, 'lib', 'paths.js');
