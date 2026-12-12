@@ -1,5 +1,5 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
-import { DiffLineKind, presentTool, ToolKind, ToolState, toolSummaryOf } from 'appstate';
+import { DiffLineKind, patchTargetPath, presentTool, ToolKind, ToolState, toolSummaryOf } from 'appstate';
 import type { DiffLine } from 'appstate';
 import { getString, parseJson } from 'connection';
 import { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
@@ -81,9 +81,42 @@ export struct DesktopProcessPane {
   }
 
   private titleText(row: DesktopToolStep): string {
-    if (!this.structuredQuestion(row)) { return row.item.toolName; }
+    if (!this.structuredQuestion(row)) {
+      /*
+       * 原版 WebUI 的编辑行是「编辑 <文件名>」（对照读数：`编辑 qa-patch-webui.txt`）。
+       * `apply_patch` 的参数里没有文件路径，路径只能从补丁头解析，所以这里与摘要
+       * 共用同一份解析（`patchTargetPath`）；解析不到就退回工具名。
+       */
+      const target: string = patchTargetPath(row.item.toolArgs);
+      if (target.length > 0 && (this.kind(row) === ToolKind.EDIT || this.kind(row) === ToolKind.WRITE)) {
+        const label: string = this.kindLabel(ToolKind.EDIT);
+        return label.length > 0 ? label + ' ' + desktopFileName(target) : desktopFileName(target);
+      }
+      return row.item.toolName;
+    }
     const manager = this.getUIContext().getHostContext()?.resourceManager;
     return manager === undefined ? '' : manager.getStringSync($r('app.string.desktop_question_tool_title').id);
+  }
+
+  /** 类别名（与 ToolCard 的徽标同一个资源键，语言随系统）。 */
+  private kindLabel(kind: ToolKind): string {
+    const manager = this.getUIContext().getHostContext()?.resourceManager;
+    if (manager === undefined) { return ''; }
+    if (kind === ToolKind.WRITE) { return manager.getStringSync($r('app.string.model_tool_kind_write').id); }
+    if (kind === ToolKind.EDIT) { return manager.getStringSync($r('app.string.model_tool_kind_edit').id); }
+    if (kind === ToolKind.READ) { return manager.getStringSync($r('app.string.model_tool_kind_read').id); }
+    return '';
+  }
+
+  /** 整组都是写/编辑类工具 ⇒ 组头按原版 WebUI 显示「修改了文件」而不是「执行了 N 个工具」。 */
+  private editedGroup(): boolean {
+    const steps: DesktopToolStep[] = this.group?.steps ?? [];
+    if (steps.length === 0) { return false; }
+    for (let i = 0; i < steps.length; i++) {
+      const kind: ToolKind = this.kind(steps[i]);
+      if (kind !== ToolKind.EDIT && kind !== ToolKind.WRITE) { return false; }
+    }
+    return true;
   }
 
   private runningStep(): DesktopToolStep | undefined {
@@ -118,6 +151,21 @@ export struct DesktopProcessPane {
       $r('app.string.desktop_question_tool_cancelled');
   }
 
+  /**
+   * 行内摘要：文件编辑行的标题已经是「编辑 <文件名>」，摘要再写一遍文件名只是重复。
+   * 原版 WebUI 的编辑行就是**单段**「编辑 qa-patch-webui.txt」，所以这里在重复时留空。
+   */
+  private stepSummaryOrBlank(row: DesktopToolStep): ResourceStr {
+    const target: string = patchTargetPath(row.item.toolArgs);
+    if (target.length > 0) {
+      const summary: ResourceStr = this.stepSummary(row);
+      if (typeof summary === 'string' && summary === desktopFileName(target)) {
+        return '';
+      }
+    }
+    return this.stepSummary(row);
+  }
+
   private structuredQuestion(row: DesktopToolStep): boolean {
     return row.questionExit !== undefined || this.questionPanels?.get(row.id)?.queued !== undefined;
   }
@@ -136,7 +184,9 @@ export struct DesktopProcessPane {
     const kind = this.kind(row);
     if (kind !== ToolKind.READ && kind !== ToolKind.WRITE && kind !== ToolKind.EDIT) { return ''; }
     const args = parseJson(row.item.toolArgs);
-    return getString(args, 'file_path') ?? getString(args, 'path') ?? '';
+    const direct: string = getString(args, 'file_path') ?? getString(args, 'path') ?? '';
+    // apply_patch 的路径只存在于补丁头里（没有 file_path/path 参数）。
+    return direct.length > 0 ? direct : patchTargetPath(row.item.toolArgs);
   }
 
   private open(row: DesktopToolStep): void {
@@ -508,12 +558,12 @@ export struct DesktopProcessPane {
                   .draggable(false).accessibilityLevel('no')
               }
             }.width(16).height(16).accessibilityLevel('no')
-            Text(this.structuredQuestion(row) ? $r('app.string.desktop_question_tool_title') : row.item.toolName)
+            Text(this.structuredQuestion(row) ? $r('app.string.desktop_question_tool_title') : this.titleText(row))
               .fontSize(13).fontColor(this.rowInk(row)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8。
             Circle().width(2).height(2).fill($r('sys.color.font_tertiary'))
               .margin({ left: 2, right: 2 }).accessibilityLevel('no')
-            Text(this.stepSummary(row)).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.stepSummaryOrBlank(row)).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1).fontColor(this.summaryInk(row))
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(9).height(9).supportSvg2(true)
               .rotate({ angle: this.inspected === row.id ? 90 : 0 })
@@ -551,7 +601,8 @@ export struct DesktopProcessPane {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
             if (this.runningStep() !== undefined) { LoadingProgress().width(15).height(15) }
-            Text(this.runningStep() !== undefined ? '工具执行中' : `执行了 ${this.group?.steps.length ?? 0} 个工具`)
+            Text(this.runningStep() !== undefined ? '工具执行中' : (this.editedGroup() ?
+              $r('app.string.desktop_process_group_edited') : `执行了 ${this.group?.steps.length ?? 0} 个工具`))
               .fontSize(14).lineHeight(24).fontColor($r('sys.color.font_tertiary'))
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')

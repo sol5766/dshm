@@ -602,6 +602,8 @@ console.log('\n## 工具呈现（§11：按工具类别区分，而不是一视�
   t.eq('read → 读取', toolKindOf('read'), ToolKind.READ);
   t.eq('write → 写入', toolKindOf('write'), ToolKind.WRITE);
   t.eq('str_replace → 编辑', toolKindOf('str_replace'), ToolKind.EDIT);
+  // apply_patch（2026-12-13）：原版 WebUI 把它算编辑组；此前落进 generic，原生因此把整段补丁当摘要显示。
+  t.eq('apply_patch → 编辑', toolKindOf('apply_patch'), ToolKind.EDIT);
   t.eq('grep → 搜索', toolKindOf('grep'), ToolKind.SEARCH);
   t.eq('glob → 搜索', toolKindOf('glob'), ToolKind.SEARCH);
   t.eq('web_search → 网络', toolKindOf('web_search'), ToolKind.WEB);
@@ -614,12 +616,18 @@ console.log('\n## 工具呈现（§11：按工具类别区分，而不是一视�
   t.eq('失败默认展开（§11 的展开规则）', toolDefaultExpanded('failed'), true);
   t.eq('被拒默认展开', toolDefaultExpanded('rejected'), true);
   t.eq('成功默认折叠（长会话不刷屏）', toolDefaultExpanded('success'), false);
-  console.log('  ok    17 条断言：10 个真实工具名归类 + 语气 + 展开规则');
+  console.log('  ok    18 条断言：11 个真实工具名归类 + 语气 + 展开规则');
 
   // 摘要提炼（§11 的 path summary）：要点从参数里挖出来，而不是整段糊上去
   t.eq('终端：取 command', toolSummaryOf(ToolKind.TERMINAL, '{"command":"npm run build"}'), 'npm run build');
   t.eq('终端：忽略其它键', toolSummaryOf(ToolKind.TERMINAL, '{"command":"ls -la","timeout":60000}'), 'ls -la');
   t.eq('读取：取 file_path', toolSummaryOf(ToolKind.READ, '{"file_path":"/a/b.ts"}'), '/a/b.ts');
+  // apply_patch 的参数只有补丁文本：摘要要取补丁头里的目标文件，不能把整段补丁糊上来。
+  t.eq('apply_patch：取补丁头里的目标文件',
+    toolSummaryOf(ToolKind.EDIT, '{"input":"*** Begin Patch\\n*** Add File: qa/a.txt\\n+x\\n*** End Patch"}'), 'qa/a.txt');
+  // 真机投影形态：键名是 `patch`（工具声明里叫 `input`，投影存的是 `patch`）
+  t.eq('apply_patch：投影键名 patch 也能取到文件',
+    toolSummaryOf(ToolKind.EDIT, '{"patch":"*** Begin Patch\\n*** Add File: qa/c.txt\\n+z\\n*** End Patch"}'), 'qa/c.txt');
   t.eq('搜索：模式 + 范围', toolSummaryOf(ToolKind.SEARCH, '{"pattern":"foo","path":"src"}'), 'foo · src');
   t.eq('搜索：无范围时不加分隔符', toolSummaryOf(ToolKind.SEARCH, '{"pattern":"foo"}'), 'foo');
   t.eq('网络：取 url', toolSummaryOf(ToolKind.WEB, '{"url":"https://example.com/a"}'), 'https://example.com/a');

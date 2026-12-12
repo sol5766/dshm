@@ -5019,6 +5019,10 @@
       "value": "在侧边栏打开文件"
     },
     {
+      "name": "desktop_process_group_edited",
+      "value": "修改了文件"
+    },
+    {
       "name": "desktop_reference_show_in_folder",
       "value": "在文件夹中显示"
     },

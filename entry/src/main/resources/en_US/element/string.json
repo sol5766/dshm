@@ -4887,6 +4887,10 @@
       "value": "Open the file in the sidebar"
     },
     {
+      "name": "desktop_process_group_edited",
+      "value": "Edited files"
+    },
+    {
       "name": "desktop_reference_show_in_folder",
       "value": "Show in folder"
     },
