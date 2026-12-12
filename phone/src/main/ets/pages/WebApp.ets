@@ -1839,25 +1839,25 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       log('flick: open right sidebar');
       return true;
     }
-    document.addEventListener('touchstart', function (e) {
-      if (!handheldOnly() || e.touches.length !== 1) { start = null; return; }
+    document.addEventListener('pointerdown', function (e) {
+      if (!handheldOnly() || e.pointerType !== 'touch') { start = null; return; }
       var target = e.target;
       start = {
-        x: e.touches[0].clientX,
-        y: e.touches[0].clientY,
+        x: e.clientX,
+        y: e.clientY,
         at: Date.now(),
         editable: target !== null && target.closest !== undefined
           && target.closest('input,textarea,[contenteditable="true"]') !== null
       };
     }, { capture: true, passive: true });
-    document.addEventListener('touchcancel', function () { start = null; }, { capture: true, passive: true });
-    document.addEventListener('touchend', function (e) {
+    document.addEventListener('pointercancel', function () { start = null; }, { capture: true, passive: true });
+    document.addEventListener('pointerup', function (e) {
       var origin = start;
       start = null;
       if (origin === null || !handheldOnly() || origin.editable) { return; }
       if (Date.now() - origin.at > FLICK_MAX_MS) { return; }
-      var touch = e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : null;
-      if (touch === null) { return; }
+      if (e.pointerType !== 'touch') { return; }
+      var touch = e;
       var dx = touch.clientX - origin.x;
       var dy = touch.clientY - origin.y;
       if (Math.abs(dx) < FLICK_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) { return; }
@@ -5574,10 +5574,10 @@ struct WebApp {
    * 且只在"用户划了返回"那一刻才读 —— 排在最后同样只是把依赖关系写清楚，不构成时序依赖。
    */
   private pickerShimScripts: Array<ScriptItem> = [
-    /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
-    { script: ACTIVE_SESSION_REPORTER_JS, scriptRules: ['*'] },
     /* 桥接契约层（2026-11-16）：必须最先注入，供后续垫片/页面统一调用。 */
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
+    /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
+    { script: ACTIVE_SESSION_REPORTER_JS, scriptRules: ['*'] },
     { script: PICKER_SHIM_JS, scriptRules: ['*'] },
     { script: DESKTOP_CARRIER_JS, scriptRules: ['*'] },
     { script: BRAND_SHIM_JS, scriptRules: ['*'] },
@@ -6020,6 +6020,8 @@ struct WebApp {
   }
 
   aboutToDisappear(): void {
+    this.nativeCaptureDisposed = true;
+    this.cancelNativeCapture();
     FloatingBallService.stopPolling();
     LiveViewService.stopPolling();
     /* 物理键盘探测收尾（反馈 1010036）：摘监听、废掉在途异步拍，与 tablet 壳同源。 */
@@ -6034,8 +6036,6 @@ struct WebApp {
     } catch (e) { /* 注销失败不影响页面 */ }
     this.netConnection = undefined;
     this.discoverGeneration++;
-    this.nativeCaptureDisposed = true;
-    this.cancelNativeCapture();
     this.startupPageActive = false;
     this.readAloud.release();
     this.stopLoadTicker();
@@ -7760,8 +7760,8 @@ struct WebApp {
             this.loadPreparedHostPage();
           })
           .onPageBegin((event: OnPageBeginEvent) => {
-            this.discoverGeneration++;
             this.cancelNativeCapture();
+            this.discoverGeneration++;
             // 【Web 预挂】about:blank 的导航不进阶段机（不算加载开始）
             if (this.isStartupBlankNavigation(event.url)) {
               return;
