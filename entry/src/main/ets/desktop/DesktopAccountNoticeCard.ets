@@ -27,11 +27,11 @@ export struct DesktopAccountNoticeCard {
   build() {
     Stack({ alignContent: Alignment.Top }) {
       if (this.behind >= 2) {
-        Row().width('94%').height(17).borderRadius(15).backgroundColor($r('app.color.workspace_selection'))
+        Row().width('94%').height(17).borderRadius(999).backgroundColor($r('app.color.workspace_selection'))
           .accessibilityLevel('no')
       }
       if (this.behind >= 1) {
-        Row().width('97%').height(17).borderRadius(15).margin({ top: this.behind >= 2 ? 4 : 0 })
+        Row().width('97%').height(17).borderRadius(999).margin({ top: this.behind >= 2 ? 4 : 0 })
           .backgroundColor($r('app.color.workspace_panel')).accessibilityLevel('no')
       }
       Column({ space: 8 }) {

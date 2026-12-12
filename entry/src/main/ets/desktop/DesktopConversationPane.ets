@@ -5244,7 +5244,7 @@ export struct DesktopConversationPane {
                   Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Image($r('app.media.dsh_dock_close_inverse')).width(10).height(10).supportSvg2(true)
                       .accessibilityLevel('no')
-                  }.key('desktopRemoveAttachment-' + item.receiptId).width(18).height(18).padding(0).borderRadius(9)
+                  }.key('desktopRemoveAttachment-' + item.receiptId).width(18).height(18).padding(0).borderRadius(999)
                     .margin({ top: 4, right: 4 }).backgroundColor($r('app.color.desktop_attachment_remove_fill'))
                     .opacity(this.hoverPointer && this.draftAttachmentHover !== item.receiptId ? 0 : 1)
                     .enabled(!this.busy)

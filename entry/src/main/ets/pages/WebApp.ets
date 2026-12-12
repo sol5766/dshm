@@ -10077,7 +10077,7 @@ struct WebApp {
             }
           }
           .padding({ left: 12, right: 14, top: 7, bottom: 7 })
-          .borderRadius(15)
+          .borderRadius(999)
           .backgroundColor('#99000000')
           // 只有 Button 带按钮语义，读屏才会把整颗胶囊念成可点区域。
           .accessibilityText($r('app.string.desktop_back_to_native'))

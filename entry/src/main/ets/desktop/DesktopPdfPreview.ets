@@ -217,7 +217,7 @@ struct DesktopPdfReader {
         }.key('desktopPdfNextPage').size({ width: 29, height: 30 }).borderRadius(7)
           .enabled(this.page < this.pages).focusOnTouch(false).accessibilityText($r('app.string.desktop_pdf_next_page'))
           .onClick((): void => this.jump(this.page + 1))
-      }.backgroundColor($r('app.color.workspace_panel')).borderRadius(9).padding({ left: 3, right: 3 })
+      }.backgroundColor($r('app.color.workspace_panel')).borderRadius(999).padding({ left: 3, right: 3 })
       DesktopDocumentZoomControls({ zoomScale: this.previewScale, fitWidth: this.fitWidth, keyPrefix: 'desktopPdfZoom',
         onZoom: (scale: number): void => this.changeZoom(scale), onFit: (): void => this.fit() })
     }.margin({ right: 12, bottom: 12 }).key('desktopPdfToolbar')

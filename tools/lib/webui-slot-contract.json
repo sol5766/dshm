@@ -499,40 +499,50 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.session.panel.section",
+      "note": "Forge 变更请求卡片是会话面板 change-requests 分区的 children，随该分区渲染"
     },
     {
       "id": "forge.changes.file.menu",
       "kind": "list",
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
     },
     {
       "id": "forge.changes.toolbar",
       "kind": "list",
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
     },
     {
       "id": "forge.diff.comment.actions",
       "kind": "list",
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
     },
     {
       "id": "forge.diff.line.annotation",
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
     },
     {
       "id": "forge.review.conversation",
@@ -540,7 +550,7 @@
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "note": "评审页整页是 main 面板 key `forge-review`，在宿主保留集里（原生只列第三方面板），所以没有原生承载面"
     },
     {
       "id": "main",
