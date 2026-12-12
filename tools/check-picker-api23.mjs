@@ -102,12 +102,12 @@ const sources = Object.fromEntries(
 
 if (process.argv.includes('--self-test')) {
   const arms = [
-    {
+    ...(sources.localProfile.length > 0 ? [{
       name: '兼容面退回 API 24',
       sources: mutate(sources, 'localProfile',
         '"compatibleSdkVersion": "6.1.0(23)"',
         '"compatibleSdkVersion": "6.1.1(24)"')
-    },
+    }] : []),
     {
       name: '移除 FolderSelection 能力预检',
       sources: mutate(sources, 'picker',

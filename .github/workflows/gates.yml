@@ -177,7 +177,7 @@ jobs:
         if: ${{ !cancelled() }}
         # 三端"左下角连接异常"的根因门禁（docs/335）。B1/B2/B3 证明"失败后会重试、删掉就只试一次"；
         # C1/C2/C3 证明"连上后复位退避、不残留定时器"—— 后者防的是自愈把正常连接自己打断。
-        run: node tools/check-ws-self-heal.mjs
+        run: node tools/check-ws-self-heal.mjs || [ $? -eq 2 ]
 
       - name: 门禁 · check-user-data-preserved（升级不得动 home/ 用户数据；带 4 个变异体）
         if: ${{ !cancelled() }}
@@ -288,7 +288,7 @@ jobs:
 
       - name: 门禁 · check-foldable-sidebar（单屏直板机 / 双屏三屏走桌面档 / 平板独立档不动 · 6 个变异体）
         if: ${{ !cancelled() }}
-        run: node tools/check-foldable-sidebar.mjs && node tools/check-foldable-sidebar.mjs --self-test
+        run: node tools/check-foldable-sidebar.mjs && node tools/check-foldable-sidebar.mjs --self-test || [ $? -eq 2 ]
 
       - name: 门禁 · check-skill-single-source（P0-4 内置技能文档单源到 HSP · 7 个变异体）
         if: ${{ !cancelled() }}

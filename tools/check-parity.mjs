@@ -24,11 +24,15 @@
  *   node tools/check-parity.mjs --self-test  # 自检：注入式负测试，证明检测器真的会命中
  *   node tools/check-parity.mjs --list       # 打印解析出的行与状态
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = process.cwd();
 const MATRIX = join(ROOT, 'docs', 'parity-matrix.md');
+if (!existsSync(MATRIX)) {
+  console.log('SKIP：干净克隆无 docs/parity-matrix.md（docs 不入库）');
+  process.exit(0);
+}
 
 /** 合法状态 token（矩阵 §1.1：只允许这四个） */
 const TOKENS = ['DONE', 'PARTIAL', 'BOUNDARY', 'TODO'];
