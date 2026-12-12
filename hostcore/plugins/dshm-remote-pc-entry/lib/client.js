@@ -1130,11 +1130,40 @@ window.__ModuleLoader__.load({
 			}
 
 			let controlRegistered = false;
-			/*
-			 * 悬浮球面板（2026-12-07）：开关写入宿主 /dshm-floating/api/settings，
-			 * 壳层轮询 /dshm-floating/api/status 启停并更新闪控球。面板本身只做展示与开关。
-			 */
+			// 后台传输偏好仅在手机端原生确认后写入，不依赖悬浮球或实况窗开关。
+			function transferSnapshot(action) {
+				try {
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					if (!bridge || typeof bridge.platformBackgroundTransfer !== 'function') return '';
+					const raw = bridge.platformBackgroundTransfer(action);
+					return typeof raw === 'string' ? raw : '';
+				} catch (_) { return ''; }
+			}
+			function transferRow(raw, styles) {
+				if (!raw) return null;
+				let state;
+				try { state = JSON.parse(raw); } catch (_) { return null; }
+				if (!state || typeof state.enabled !== 'boolean') return null;
+				const labels = new Map([['granted', '系统已批准'], ['denied', '申请未成功'],
+					['stopped', '用户已停止'], ['cancelled', '系统已取消']]);
+				const event = labels.get(state.event);
+				const recent = event && Number.isFinite(state.at) && state.at > 0
+					? '最近一次后台事件 · ' + new Date(state.at).toLocaleTimeString() + ' · ' + event : '';
+				return jsx('button', { type: 'button', role: 'switch', 'aria-checked': state.enabled,
+					onClick: () => { transferSnapshot('change'); }, style: styles.row },
+					jsx('span', { style: { flex: 1, minWidth: 0 } },
+						jsx('span', { style: styles.rowTitle }, '后台继续任务'),
+						jsx('span', { style: styles.rowDesc }, state.enabled
+							? '切到后台时，为运行中的会话申请数据传输任务。实际运行受系统调度影响。'
+							: '已关闭。切到后台后，回复可能暂停或中断。'),
+						recent ? jsx('span', { style: styles.rowDesc }, recent) : null
+					),
+					jsx('span', { style: { ...styles.track, background: state.enabled ? '#1769df' : '#c7ccd4' } },
+						jsx('span', { style: { ...styles.knob, left: state.enabled ? 21 : 3 } }))
+				);
+			}
 			function FloatingPanel() {
+				const [transfer, setTransfer] = React.useState('');
 				const [enabled, setEnabled] = React.useState(false);
 				const [phase, setPhase] = React.useState('idle');
 				const [running, setRunning] = React.useState(0);
@@ -1182,6 +1211,7 @@ window.__ModuleLoader__.load({
 					setLiveView(s.liveViewEnabled === true);
 				};
 				const load = async () => {
+					setTransfer(transferSnapshot('read'));
 					try {
 						const response = await fetch('/dshm-floating/api/status', { cache: 'no-store' });
 						if (response.ok) applyStatus(await response.json());
@@ -1207,8 +1237,13 @@ window.__ModuleLoader__.load({
 				}, []);
 				React.useEffect(() => {
 					void load();
+					const refreshTransfer = () => setTransfer(transferSnapshot('read'));
+					window.addEventListener('dshm-transfer-change', refreshTransfer);
 					const timer = setInterval(() => { void load(); }, 3000);
-					return () => clearInterval(timer);
+					return () => {
+						window.removeEventListener('dshm-transfer-change', refreshTransfer);
+						clearInterval(timer);
+					};
 				}, []);
 				/* 2026-12-07：ArkWeb 不弹 <input type=color> 系统色盘 ⇒ 自带色板（点击即应用）+ 自定义 hex 输入。 */
 				const BG_SWATCHES = ['#1769df', '#2eb872', '#f59e0b', '#8b5cf6', '#ef4444', '#1f2328', '#6b7280', '#ffffff'];
@@ -1351,6 +1386,7 @@ window.__ModuleLoader__.load({
 						jsx('div', { style: styles.title }, title),
 						jsx('div', { style: styles.line }, content.length > 0 ? content : '当前没有执行中的任务'),
 						jsx('div', { style: styles.line }, '状态：' + phaseText + ' · 执行中 ' + running + ' 个会话 · 待授权 ' + waiting + ' 个'),
+						transferRow(transfer, styles),
 						jsx('button', { type: 'button', onClick: toggle, disabled: busy, style: styles.row },
 							jsx('span', { style: { flex: 1, minWidth: 0 } },
 								jsx('span', { style: styles.rowTitle }, '开启悬浮球'),

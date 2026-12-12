@@ -54,6 +54,7 @@ import {
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
+import { BackgroundTransfer } from '../system/BackgroundTransfer';
 import { startCardStateWatcher } from '../system/CardStateWatcher';
 import {
   ensureLegacyEntryStorageMigration,
@@ -603,6 +604,7 @@ export default class EntryAbility extends UIAbility {
   private appBackgrounded: boolean = false;
   /** 后台期间读取 Host 写出的真实会话状态；-1 = 未启动。 */
   private cardStateTimer: number = -1;
+  private earlyStateTimer: number = -1;
   /** acquire 竞态代次：申请尚未返回时若已回前台，晚到结果必须立即回收。 */
   private keepAliveGeneration: number = 0;
   /** 失败节流，避免状态轮询导致反复申请。 */
@@ -1968,6 +1970,8 @@ export default class EntryAbility extends UIAbility {
        * 只在主窗申请：与会话窗共享同一进程，一个长时任务就够；
        * 每个实例各申请一次会让引用计数虚高、且系统侧重复登记。
        */
+      BackgroundTransfer.init();
+      this.keepAlive.onTransferEvent = (event: string): void => BackgroundTransfer.record(event);
       this.keepAlive.attach(this.context);
       hilog.info(DOMAIN, TAG, '移动端：长时任务只在 onBackground 且有在途任务时按需申请');
     }
@@ -2405,7 +2409,17 @@ export default class EntryAbility extends UIAbility {
    */
   private maybeAcquireHandheldKeepAlive(): void {
     this.startCardStateWatch();
-    this.reconcileHandheldKeepAlive(this.readCardStateRunning());
+    const running: boolean | undefined = this.readCardStateRunning();
+    this.reconcileHandheldKeepAlive(running);
+    // 发出消息立即切走时，Host 的卡片写入会合并 500ms。只在首读尚未运行时提前复查一次。
+    if (running !== true && this.cardStateTimer >= 0 && this.earlyStateTimer < 0) {
+      this.earlyStateTimer = setTimeout((): void => {
+        this.earlyStateTimer = -1;
+        if (this.appBackgrounded) {
+          this.reconcileHandheldKeepAlive(this.readCardStateRunning());
+        }
+      }, 650);
+    }
   }
 
   private startCardStateWatch(): void {
@@ -2418,6 +2432,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   private stopCardStateWatch(): void {
+    if (this.earlyStateTimer >= 0) {
+      clearTimeout(this.earlyStateTimer);
+      this.earlyStateTimer = -1;
+    }
     if (this.cardStateTimer < 0) {
       return;
     }
@@ -2585,6 +2603,13 @@ export default class EntryAbility extends UIAbility {
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
     this.reassertWindowChrome('background', false);
+    // 只在进入后台时读取本机选择；关闭后也不启动轮询或走异常补申请。
+    if (!BackgroundTransfer.enabled()) {
+      this.stopCardStateWatch();
+      this.keepAlive.noteBackground(false);
+      this.releaseHandheldKeepAlive();
+      return;
+    }
     try {
       this.maybeAcquireHandheldKeepAlive();
     } catch (e) {

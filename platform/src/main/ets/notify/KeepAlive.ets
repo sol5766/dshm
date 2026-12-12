@@ -50,6 +50,8 @@ export interface KeepAliveFacts {
 }
 
 export class KeepAlive {
+  // 可选的本机状态展示，只传固定事件名，不暴露系统错误、任务 ID 或会话信息。
+  onTransferEvent?: (event: string) => void;
   private context?: common.UIAbilityContext;
   private refs: number = 0;
   private active: boolean = false;
@@ -168,6 +170,7 @@ export class KeepAlive {
          * 官方接入规范只禁止"**用户主动停止**后立即再次申请"，系统侧取消不受此限。
          */
         const userInitiated: boolean = this.userStopped;
+        this.onTransferEvent?.(userInitiated ? 'stopped' : 'cancelled');
         if (!userInitiated && this.backgroundWanted && this.refs > 0) {
           this.scheduleRenew();
         } else {
@@ -467,6 +470,9 @@ export class KeepAlive {
       this.writeDiag(`写入 mode=${modeLabel} active=false error=${this.lastError}`);
       hilog.warn(DOMAIN, TAG, 'startBackgroundRunning(%{public}s) failed: %{public}s',
         modeLabel, this.lastError);
+    }
+    if (generation === this.releaseGeneration && mode === backgroundTaskManager.BackgroundMode.DATA_TRANSFER) {
+      this.onTransferEvent?.(this.active ? 'granted' : 'denied');
     }
     return this.active;
   }
