@@ -96,7 +96,13 @@
 
 
 **`terminalFamily` 设备补测（2026-12-13 同机）**：原生坞终端（`DesktopTerminalPane`，Canvas `desktopTerminalScreen`）里键入 10 个 W，内容不动、只改 `ui-theme.terminalFontFamily`：空串（→ `monospace`）时同一串占 1 行（`y=[379,413]` 亮墨 `x=[1733,2350]` w=618），写 `sans-serif` 后同一串折成 3 行（`w=649 / 651 / 531`），写回空串又逐像素回到 1 行 w=618 ⇒ **terminalFamily 被原生终端消费且 live**。机制是 `resolveCanvasFontFamily` → `canvas.font` → `measureText('M')` 重算 `charWidth` → `fit()` 改列数。同轮顺带量了输入区：`fontSize` 14↔20 时原生转录 46 个节点变化（气泡/时间/回复动作/披露行），原生输入卡占位符也变大并折行，但插件右槽 `desktopComposerInputRight` 两档都是 `[1133,1615][1435,1668]`（303×53）——槽宽来自页面实测而不是内容字号，这一条只记读数、不判 parity（宿主下发的原版 CSS 里只有输入卡本身用 `var(--dsh-content-font-size)`，没有证据表明槽内按钮也吃它）。证据 [`theme-terminal-font`](../dist/acceptance/20261213-theme-terminal-font/)（`round.json`、`screen-term-mono/sans/restored.jpeg`、`screen-composer-14/20.jpeg`、`layout-composer-14/20.json`）。
-**未判定的一条（草稿切换）**：同机把 `QA-KBD-5` 键入输入区（`uinput -K -t`，不是 a11y 注入）后点侧栏会话再点回来，切走时没有「草稿切换」提示、切回是占位符 ⇒ 文字没恢复；同样的现象在 a11y 注入与 `fontSize` 变化后都出现。合成注入是否进了 `DesktopWorkspace` 的 draft 状态无法直读（`draftStore` 没有 RPC），所以**不判定为切会话丢草稿**，需要真人键盘复现才能定性。记录见同目录 `screen-draft-typed.jpeg` / `screen-draft-after-switch.jpeg`。
+**草稿切换那条已收口：是注入伪影，不是丢草稿**（2026-12-13 同机）。复现步骤：点输入框 → `uinput -K -t 'QA-KBD-6'`（内核级按键，不是 a11y 注入）→ 同读 a11y 与像素：`RichEditor desktopSlashComposer` 的 text 是 `QA-KBD-6`，但 `desktopComposerSubmit` 是 `enabled=false`，发送键前后两张 6× 裁图逐像素一致（都是禁用态暗箭头）。⇒ 合成按键把文字写进了 RichEditor 的文本层，却没进 ArkTS 的草稿状态；上一轮「切会话后文字没恢复」因此**不能算丢草稿**。要真验草稿持久化，得用真人键盘或给草稿状态加可观测点。证据 `dist/acceptance/20261213-cross-plugin-coexist/` 的 `layout-draft-injected.json`、`crop-editor-typed.png`、`crop-submit-empty.png`、`crop-submit-after-typing.png`。
+
+### 同区多插件并存（2026-12-13 设备）
+
+同一会话、同一时刻输入区四个原版插件贡献同时在场（QA-LONG-400，隔离 QA 包）：`@homily/dsh-quick-launcher` 的「Quick Launcher」`[860,1423][918,1481]`（`conversation.input.overlay`）、`@xiaozou-wine/context-orb` 的悬浮球 `[1595,1466][1684,1554]`（同 overlay）、`dsh-continue-button` 的「继续」`[1137,1614][1208,1668]` + 铅笔（`conversation.input.right`）、`dsh-editable-send` 的「QA-TAB2」`[1255,1614][1381,1668]` + 铅笔（同右槽）；`desktopComposerInputRight` 仍是 `[1133,1614][1435,1667]`（303×53）把两个插件并排。`@sunshaobei/dsh-input-history` 的 `conversation.composer.dock` 组件按设计返回 `null`，没有可见节点。
+
+互不挤占：点 Quick Launcher 后它自己的面板在 `[860,738][1545,1409]` 展开，其余贡献的 bounds 一位不变；Esc 收起后点悬浮球，弹出「上下文窗口」`[1158,1084][1684,1448]`（含「压缩」`[1573,1380][1656,1426]`），右槽与 Quick Launcher 同样不变。冷启（`force-stop` → `aa start`）后四个控件按同一坐标回来，右坞「桌宠对话」`[1760,1409][2390,1516]` 也在。证据 `dist/acceptance/20261213-cross-plugin-coexist/`（`round.json`、四次 layout dump、三张截图、三张放大裁图）。
 
 ### 原版轮次尾部扩展 `conversation.chat.turnTail`（2026-12-12）
 
