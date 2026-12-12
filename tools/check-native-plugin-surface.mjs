@@ -217,11 +217,19 @@ function checkNativeMenuOwners(source) {
   assert.deepEqual(selections, ['child']);
 }
 
-function checkDock(source) {
+/** 右坞 fixture：`openTabs` 是本会话布局里已开的 `TabRecord`（决定标签取哪一路）。 */
+function dockFixture(openTabs) {
   let attempts = 0;
   let open = false;
   const timers = [];
   const tab = { id: 'third-party-files', kind: 'files', title: () => 'Original files' };
+  // 与上游 `dsh-client-ui-deliverables` 同形：标题与 canOpen 都按地址解析，
+  // 合成地址 `sidebar://changes-review` 既解析不出标题、也不被 canOpen 接受。
+  const review = {
+    id: 'deliverables', kind: 'changes-review', patterns: ['dsh-resource://changes-review/**'],
+    canOpen: (address) => address.startsWith('dsh-resource://changes-review/'),
+    title: (address) => address.startsWith('dsh-resource://changes-review/') ? 'Review turn 3' : address,
+  };
   let mounted = 'fixture-session';
   const record = { id: 'genuine-7', kind: 'files' };
   const calls = [];
@@ -237,16 +245,19 @@ function checkDock(source) {
       clearTimeout: () => {},
     },
     ctx: {
-      sidebarRightTabs: { entries: () => [tab], get: kind => kind === 'files' ? tab : undefined },
+      sidebarRightTabs: {
+        entries: () => [tab, review],
+        get: kind => kind === 'files' ? tab : (kind === 'changes-review' ? review : undefined),
+      },
       sidebarRight: {
         mounted: { getSnapshot: () => mounted },
         isExpanded: () => true,
         active: () => record,
         commandTarget: () => ({ sessionId: mounted, host: 'dock', paneId: 'pane-1', tabId: record.id }),
         actionsFor: id => attempts > 1 && id === 'fixture-session' ? { setExpanded() {} } : undefined,
+        tabsIn: (id) => id === 'fixture-session' ? openTabs : [],
         openTabIn: (id, kind) => {
           assert.equal(id, 'fixture-session');
-          assert.equal(kind, 'files');
           open = true;
         },
       },
@@ -254,25 +265,47 @@ function checkDock(source) {
     },
     querySelector: selector => open && selector.includes('data-sidebar-right-session="fixture-session"') ? {} : null,
   };
-  const state = boot(source, 'right-dock', fixture);
-  assert.equal(state.panel, undefined);
-  assert.equal(state.api.snapshot().ready, false);
-  for (let i = 0; i < 8 && i < timers.length && !state.api.snapshot().ready; i++) timers[i]();
-  const snapshot = state.api.snapshot();
-  assert.equal(attempts, 2);
+  return { fixture, timers, calls, record, attempts: () => attempts, setMounted: (value) => { mounted = value; } };
+}
+
+function checkDock(source) {
+  // ① 本会话没有已开页签：`changes-review` 这类“只能按真实地址开”的类型不进页签条
+  //    （上游页签条里也没有“按 kind 打开改动审查”的入口；硬塞进去点开是空面板 + 地址当标题）。
+  const closed = dockFixture([]);
+  const closedBoot = boot(source, 'right-dock', closed.fixture);
+  assert.equal(closedBoot.panel, undefined);
+  for (let i = 0; i < 8 && i < closed.timers.length && !closedBoot.api.snapshot().ready; i++) closed.timers[i]();
+  const snapshot = closedBoot.api.snapshot();
+  assert.equal(closed.attempts(), 2);
   assert.equal(snapshot.ready, true);
+  assert.deepEqual([...snapshot.sections].map((row) => row.id), ['files']);
   assert.equal(snapshot.sections[0].label, 'Original files');
   assert.equal(snapshot.selected, 'files');
-  assert.equal(state.api.select('unregistered'), false);
-  assert.equal(snapshot.dockTabMenuId, record.id);
-  assert.equal(state.api.openTabMenu('fixture-session','wrong'),false);
-  assert.equal(state.api.openTabMenu('fixture-session',record.id),true);
-  assert.equal(calls.length,1);
-  assert.equal(calls[0].kind,'tab');
-  assert.equal(calls[0].value.tab,record);
-  assert.equal(calls[0].value.paneId,'pane-1');
-  mounted='other';
-  assert.equal(state.api.openTabMenu('fixture-session',record.id),false);
+  assert.equal(closedBoot.api.select('unregistered'), false);
+  assert.equal(closedBoot.api.select('changes-review'), false);
+  assert.equal(snapshot.dockTabMenuId, closed.record.id);
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', 'wrong'), false);
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), true);
+  assert.equal(closed.calls.length, 1);
+  assert.equal(closed.calls[0].kind, 'tab');
+  assert.equal(closed.calls[0].value.tab, closed.record);
+  assert.equal(closed.calls[0].value.paneId, 'pane-1');
+  closed.setMounted('other');
+  assert.equal(closedBoot.api.openTabMenu('fixture-session', closed.record.id), false);
+
+  // ② 会话里已开着一张真实地址的改动审查页：标签取 `TabRecord.title`（不是合成地址），
+  //    并且原生按 kind 能选中它。
+  const opened = dockFixture([{
+    id: 'review-1', kind: 'changes-review',
+    contentId: 'dsh-resource://changes-review/session/fixture-session/3', title: 'Review turn 3',
+  }]);
+  const openedBoot = boot(source, 'right-dock', opened.fixture);
+  for (let i = 0; i < 8 && i < opened.timers.length && !openedBoot.api.snapshot().ready; i++) opened.timers[i]();
+  const openedSnapshot = openedBoot.api.snapshot();
+  assert.equal(openedSnapshot.ready, true);
+  assert.deepEqual([...openedSnapshot.sections].map((row) => row.id), ['files', 'changes-review']);
+  assert.deepEqual([...openedSnapshot.sections].map((row) => row.label), ['Original files', 'Review turn 3']);
+  assert.equal(openedBoot.api.select('changes-review'), true);
 }
 
 function checkMainPanel(source) {

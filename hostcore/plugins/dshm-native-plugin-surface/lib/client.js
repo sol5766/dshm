@@ -1051,7 +1051,7 @@ function resolveTabLabel(definition, kind) {
 	const title = definition !== null && definition !== undefined ? definition.title : undefined;
 	if (typeof title === 'function') {
 		try {
-			const value = title('sidebar://' + kind);
+			const value = title(pageAddressOf(kind));
 			return typeof value === 'string' && value.length > 0 ? value : kind;
 		} catch (error) {
 			return kind;
@@ -1060,16 +1060,80 @@ function resolveTabLabel(definition, kind) {
 	return typeof title === 'string' && title.length > 0 ? title : kind;
 }
 
+/** 合成页地址，与上游 `pageAddress(kind)` 同形：类型标题回调拿到的入参。 */
+function pageAddressOf(kind) {
+	return 'sidebar://' + kind;
+}
+
+/**
+ * 该类型能否只凭 kind 打开（＝上游 `canOpen` 不否决合成页地址）。
+ *
+ * 有些类型（如 `changes-review`）的标题与 `canOpen` 都**按地址解析**：地址不是
+ * 自己的 `dsh-resource://…` 形态时，标题原样回吐地址、`canOpen` 也否掉。原版 WebUI
+ * 只在用户点了改动卡片（带真实地址）时才开这张页签，页签条里从来没有“按 kind 打开”
+ * 的入口；照抄该判据，坏入口（点开是空面板、标签是 `sidebar://…`）就不会进原生页签条。
+ *
+ * @param definition - 注册表定义。
+ * @param kind - 该定义的 kind。
+ * @returns 缺省视为可按 kind 打开；`canOpen` 明确否决时为 false。
+ */
+function opensByKind(definition, kind) {
+	const canOpen = definition !== null && definition !== undefined ? definition.canOpen : undefined;
+	if (typeof canOpen !== 'function') return true;
+	try {
+		return canOpen(pageAddressOf(kind)) !== false;
+	} catch (error) {
+		return true;
+	}
+}
+
+/**
+ * 本会话**已开**页签的真实标题（按 kind 索引）。
+ *
+ * `tabsIn(sessionId)` 给的是布局里的 `TabRecord`，其中的 `title` 是**开页时用真实地址**
+ * 捕获的（改动审查那张就叫“第 N 轮改动”），比分发 `title('sidebar://<kind>')` 可靠；
+ * 与合成地址逐字相同的标题视为无效（那是上游“解析不了就回吐地址”的分支）。
+ *
+ * @param ctx - 客户端根上下文。
+ * @param sessionId - 目标会话；空串时返回空表。
+ * @returns `Map<kind, title>`。
+ */
+function dockOpenTitles(ctx, sessionId) {
+	const titles = new Map();
+	const controller = ctx.sidebarRight;
+	if (controller === null || controller === undefined || typeof controller.tabsIn !== 'function') return titles;
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return titles;
+	let tabs = [];
+	try {
+		tabs = controller.tabsIn(sessionId) || [];
+	} catch (error) {
+		return titles;
+	}
+	for (const tab of tabs) {
+		const kind = tab !== null && tab !== undefined && typeof tab.kind === 'string' ? tab.kind : '';
+		const title = tab !== null && tab !== undefined && typeof tab.title === 'string' ? tab.title : '';
+		if (kind.length === 0 || title.length === 0 || titles.has(kind)) continue;
+		if (title === pageAddressOf(kind)) continue;
+		titles.set(kind, title);
+	}
+	return titles;
+}
+
 /**
  * 从 `ctx.sidebarRightTabs` 现读 in-force 页签目录。
  *
  * 只认注册表已经裁定过的 in-force 项（`entries()` 的产物），因此 Better Sidebar 用
  * `extension` 接管 `files` 之后，这里给出的就是**接管者**的 `kind`，不需要包名白名单。
  *
+ * 每行的标签按优先级取：① 本会话已开页签的真实标题（`TabRecord.title`）；
+ * ② 分发 `title('sidebar://<kind>')`；③ 若标题回吐的正是合成地址且 `canOpen` 否决它，
+ * 该行**不出**（上游同样不会给这种类型一个“按 kind 打开”的入口）；④ 兜底用 kind。
+ *
  * @param ctx - 客户端根上下文。
+ * @param sessionId - 目标会话（用于取已开页签标题）。
  * @returns `[{id:kind,label}]`。
  */
-function readDockTabs(ctx) {
+function readDockTabs(ctx, sessionId) {
 	const registry = ctx.sidebarRightTabs;
 	if (registry === null || registry === undefined || typeof registry.entries !== 'function') return [];
 	let entries = [];
@@ -1078,6 +1142,7 @@ function readDockTabs(ctx) {
 	} catch (error) {
 		return [];
 	}
+	const openTitles = dockOpenTitles(ctx, sessionId);
 	const rows = [];
 	const seen = new Set();
 	for (const entry of entries) {
@@ -1090,14 +1155,37 @@ function readDockTabs(ctx) {
 			: '';
 		if (kind.length === 0 || seen.has(kind)) continue;
 		seen.add(kind);
-		rows.push({ id: kind, label: resolveTabLabel(definition, kind) });
+		const openTitle = openTitles.get(kind);
+		if (typeof openTitle === 'string' && openTitle.length > 0) {
+			rows.push({ id: kind, label: openTitle });
+			continue;
+		}
+		const label = resolveTabLabel(definition, kind);
+		if (label === pageAddressOf(kind)) {
+			if (!opensByKind(definition, kind)) continue;
+			rows.push({ id: kind, label: kind });
+			continue;
+		}
+		rows.push({ id: kind, label: label });
 	}
+	/*
+	 * 不在这里追加“已开但注册表里没有的类型”：那种页签的正文已经不可用
+	 * （stock 只显示“这里内容还没有可用的查看方式”），多给一颗点了没反应的药丸
+	 * 反而是坏入口；注册表回来（bundle 重新启用）时它自然跟着定义一起回来。
+	 */
 	return rows;
 }
 
-/** 重扫右坞页签目录；选中的 kind 消失时回落到第一条（与设置模式同语义）。 */
-function syncDock(ctx) {
-	const next = readDockTabs(ctx);
+/**
+ * 重扫右坞页签目录；选中的 kind 消失时回落到第一条（与设置模式同语义）。
+ *
+ * `quiet` 供 `snapshot()` 调用：原生按轮询取快照，这里只把目录与选择对齐，
+ * **不**再 `notify()` —— 否则一次快照会连锁触发下一次通知。
+ * @param ctx - 客户端根上下文。
+ * @param quiet - true 时只更新状态，不发通知。
+ */
+function syncDock(ctx, quiet) {
+	const next = readDockTabs(ctx, dock.sessionId);
 	let changed = !sameCatalog(dock.tabs, next);
 	if (changed) dock.tabs = next;
 	const first = next.length > 0 ? next[0].id : '';
@@ -1107,7 +1195,7 @@ function syncDock(ctx) {
 			changed = true;
 		}
 	}
-	if (changed) notify();
+	if (changed && quiet !== true) notify();
 }
 
 /** 目标会话是否已被本页 adopt（`actionsFor` 只在 adopted 里有值时返回）。 */
@@ -1297,6 +1385,9 @@ function openOriginalDockTabMenu(ctx, expectedSessionId, expectedTabId) {
 
 /** 右坞快照：与设置模式同字段（`sections` = 页签目录），另加会话/绑定诊断字段。 */
 function dockSnapshot(ctx) {
+	// 先静默对齐一次：原生只按快照重画页签条，所以「刚被 Chat 打开的改动审查页」
+	// 这类目录外变化必须在这里被看到（不发通知，避免与轮询互相触发）。
+	syncDock(ctx, true);
 	return {
 		mode: MODE_RIGHT_DOCK,
 		ready: dock.ready === true,
