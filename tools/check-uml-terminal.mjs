@@ -63,17 +63,27 @@ async function evaluate(pluginRoot) {
   need(!/VM_ASSETS|qemuLibraryPath|TERM_PORTS|termSocket|termTty/.test(pathsSrc),
     'paths.js 不得残留 QEMU 资产/终端端口出口');
   const vmDir = join(ROOT, 'hostruntime/src/main/resources/resfile/vm');
-  need(existsSync(join(vmDir, 'initramfs.cpio.gz')), 'UML 资产缺失：resfile/vm/initramfs.cpio.gz');
   const libsDir = join(ROOT, 'hostruntime/libs/arm64-v8a');
-  for (const name of ['libuml_kernel_image.so', 'libuml_shell_worker.so']) {
-    need(existsSync(join(libsDir, name)), `UML 资产缺失：libs/${name}`);
-  }
-  need(existsSync(join(vmDir, 'guestpkgs')), 'UML guest 包闭包目录缺失：resfile/vm/guestpkgs');
-  for (const name of ['kernel_aarch64', 'rootfs_aarch64.qcow2', 'efi-virtio.rom']) {
-    need(!existsSync(join(vmDir, name)), `QEMU 资产不得回潮：resfile/vm/${name}`);
-  }
-  for (const name of ['libqemu-system-aarch64.so', 'libslirp.so.0']) {
-    need(!existsSync(join(libsDir, name)), `QEMU 库不得回潮：libs/${name}`);
+  /*
+   * 二进制资产不入库（.gitignore：third_party/、resfile/vm/、libs/），干净克隆里没有。
+   * CI 只跑代码面；本地/构建机有资产时才做“在位 + QEMU 不回潮”的字节面判定。
+   */
+  const haveUmlAssets = existsSync(join(vmDir, 'initramfs.cpio.gz'))
+    || existsSync(join(libsDir, 'libuml_kernel_image.so'));
+  if (haveUmlAssets) {
+    need(existsSync(join(vmDir, 'initramfs.cpio.gz')), 'UML 资产缺失：resfile/vm/initramfs.cpio.gz');
+    for (const name of ['libuml_kernel_image.so', 'libuml_shell_worker.so']) {
+      need(existsSync(join(libsDir, name)), `UML 资产缺失：libs/${name}`);
+    }
+    need(existsSync(join(vmDir, 'guestpkgs')), 'UML guest 包闭包目录缺失：resfile/vm/guestpkgs');
+    for (const name of ['kernel_aarch64', 'rootfs_aarch64.qcow2', 'efi-virtio.rom']) {
+      need(!existsSync(join(vmDir, name)), `QEMU 资产不得回潮：resfile/vm/${name}`);
+    }
+    for (const name of ['libqemu-system-aarch64.so', 'libslirp.so.0']) {
+      need(!existsSync(join(libsDir, name)), `QEMU 库不得回潮：libs/${name}`);
+    }
+  } else {
+    console.log('SKIP 资产面：干净克隆未带 UML 二进制资产（只校验代码/行为面）');
   }
 
   /* ── ③ 行为面：UML 命令脚本显式 UTF-8 locale ──────────────────────── */
@@ -145,4 +155,4 @@ if (fails.length > 0) {
   for (const item of fails) console.error('  - ' + item);
   process.exit(1);
 }
-console.log('✅ 通过：UML-only 后端（QEMU 已移除）+ UML 资产在位 + 命令脚本 UTF-8 locale + 资源分档。');
+console.log('✅ 通过：UML-only 后端（QEMU 已移除）+ 资产面（有资产时校验）+ 命令脚本 UTF-8 locale + 资源分档。');
