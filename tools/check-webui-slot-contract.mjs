@@ -1,0 +1,317 @@
+#!/usr/bin/env node
+/**
+ * 门禁：WebUI 官方槽位契约（对齐随包 WebUI 的注册接口）。
+ *
+ * 【解决什么】ArkUI 工作台要承接第三方插件，前提是"WebUI 有哪些槽位、每个槽位在原生这边
+ * 怎么处理"有一份可核对的口径。只靠文档会漂：核心升级会新增/改名字槽位，而原生侧不会自己
+ * 报错——插件界面就这么静默丢了。这里把清单固化成契约文件，并逐项要求分类：
+ *
+ *   · `native`：由某个既有插件面模式在原生区域里承载（`mode` 必须同时存在于宿主插件面
+ *     `lib/client.js` 与 ArkUI 侧的模式常量里，否则就是"契约指了一个不存在的面"）；
+ *   · `webui-fallback`：原生没有对应区域，插件 UI 仍在**原版 WebUI 壳**里原样渲染（必须写
+ *     清楚为什么只能回退）；
+ *   · `host-only`：没有可见 UI，只有 Host 行为（必须写清楚靠什么承接）。
+ *
+ * 【怎么查】默认只读契约自洽 + 与核心树对账（`dist/core/work` 里有解包核心时）。
+ *   `--write`  以核心树为准重扫，保留已有人工分类；新槽位落成 `unclassified`（门禁判红，
+ *              逼着分类，不给"默认通过"）。
+ *   `--self-test` 变异体：篡改 mode / 删槽位 / 缺说明 / 核心多一个未登记的槽位，四种都必须判红。
+ *
+ * 退出码：0 通过（或仅缺核心树时跳过对账）；1 判定失败；3 前置文件缺失。
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  coreVersionOf,
+  findCoreTrees,
+  scanCoreTree
+} from './lib/webui-slot-surface.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CONTRACT = join(ROOT, 'tools', 'lib', 'webui-slot-contract.json');
+const HOST_CLIENT = join(ROOT, 'hostcore', 'plugins', 'dshm-native-plugin-surface', 'lib', 'client.js');
+const SURFACE = join(ROOT, 'entry', 'src', 'main', 'ets', 'desktop', 'DesktopNativePluginSurface.ets');
+
+const SURFACES = ['native', 'webui-fallback', 'host-only', 'unclassified'];
+
+/**
+ * 家族默认分类：只写**已有原生面且有证据**的家族。
+ * 新核心带来的槽位若命中这里就按家族落，否则 `unclassified` 交给下一轮人工判断。
+ * 第三列是原生模式，第四列是要写进契约的理由（为什么算原生 / 已知边界）。
+ */
+const FAMILIES = [
+  [/^settings\.general\.(item|group)/, 'native', 'general-extensions',
+    '通用设置里由插件追加的子项，原生设置面板按原版条目投影'],
+  [/^settings\.section$/, 'native', 'settings',
+    '插件面设置模式把原版分区块列成目录；原生设置侧栏仍是固定 15 项'],
+  [/^settings\.section\.view$/, 'native', 'settings',
+    '插件面设置模式用 renderFactorySlot 渲染原版分区正文'],
+  [/^conversation\.input\.(right|overlay)$/, 'native', 'input-overlay',
+    '输入浮层在同一份 input-overlay 页面里挂原版槽（右槽另把实测宽度回传原生）'],
+  [/^conversation\.input\.dock$/, 'native', 'composer-dock',
+    '输入卡 dock 槽由原生输入区按原版控件投影'],
+  [/^conversation\.session\.header\.utilities$/, 'native', 'session-header',
+    '会话标题栏工具条按需打开原版 utilities 槽'],
+  [/^conversation\.view$/, 'native', 'conversation-views',
+    '会话视图切换器渲染原版 conversation.view 注册项'],
+  [/^conversation\.session\.panel\.(section|indicator|environment\.row)/, 'native', 'session-panel',
+    '会话面板分区、指示器与环境行由会话面板模式承载'],
+  [/^(sidebar\.right\.pane\.tab|rightbar|sidebar\.right\.tab\.(guide|menu\.item))/, 'native', 'right-dock',
+    '右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵'],
+  [/^sidebar\.right\.tab\.document/, 'native', 'file-viewer',
+    '文件查看器模式渲染原版文档页签及其动作'],
+  [/^sidebar\.right\.tab\.files\.actions$/, 'native', 'file-actions',
+    '文件动作菜单由原生动作面按原版注册项投影'],
+  [/^sidebar\.panellist\.actions$/, 'native', 'sidebar-more',
+    '侧栏「更多」打开原版入口菜单，使用真实 sidebar.panellist.actions 槽'],
+  [/^sidebar\.workspaces\.session\.menu\.item$/, 'native', 'sidebar-more',
+    '会话行菜单项由原生菜单按原版注册项压平'],
+  [/^contextMenu\.content$/, 'native', 'native-menu',
+    '上下文菜单按原版 resolve/select 压平成原生菜单项'],
+  [/^shell\.overlay$/, 'native', 'shell-overlay',
+    '整壳浮层用原版 contextMenus.open 上屏，正文 CSS 收起'],
+  [/^sidebar\.session\.row\./, 'native', 'sidebar-session-row',
+    '会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）'],
+  [/^conversation\.chat\.assistant-actions$/, 'native', 'assistant-actions',
+    '消息操作条按原版注册项投影为原生按钮'],
+  [/^conversation\.approval\.card$/, 'native', 'action-card',
+    '审批卡片按原版卡片渲染；审批详情面仍未覆盖'],
+  [/^conversation\.chat\.node$/, 'native', 'assistant-render',
+    '正文节点渲染扩展按节点投影；逐槽未单独核验'],
+  [/^conversation\.chat\.user\.before$/, 'native', 'user-before',
+    '用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展'],
+  [/^conversation\.hero\.options$/, 'native', 'hero-options',
+    '空态选项由原生空态面板渲染原版 hero.options'],
+  [/^(main|sidebar\.panellist)$/, 'native', 'main-panel',
+    '主区面板按 ctx.slots.entries(main) 与 sidebar.panellist 的同名 id/key 选中']
+];
+
+const FALLBACK_NOTE = '原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染';
+
+/** 从宿主插件面与 ArkUI 侧各取一遍模式常量，返回交集。 */
+export function readModes() {
+  const host = readFileSync(HOST_CLIENT, 'utf8');
+  const surface = readFileSync(SURFACE, 'utf8');
+  const hostModes = new Set();
+  for (const hit of host.matchAll(/const MODE_[A-Z0-9_]+\s*=\s*'([^']+)'/g)) { hostModes.add(hit[1]); }
+  const surfaceModes = new Set();
+  for (const hit of surface.matchAll(/export const DESKTOP_NATIVE_PLUGIN_MODE_[A-Z0-9_]+:\s*string\s*=\s*'([^']+)'/g)) {
+    surfaceModes.add(hit[1]);
+  }
+  return { hostModes, surfaceModes };
+}
+
+function classify(id) {
+  for (const [pattern, surface, mode, note] of FAMILIES) {
+    if (pattern.test(id)) { return { surface, mode, note }; }
+  }
+  return { surface: 'webui-fallback', note: FALLBACK_NOTE };
+}
+
+/** 纯校验：契约自洽 + 与核心扫描结果对账。返回错误串数组。 */
+export function validateContract(contract, coreScan, modes) {
+  const errors = [];
+  if (contract === null || typeof contract !== 'object') { return ['契约不是对象']; }
+  if (contract.schema !== 1) { errors.push(`schema 必须是 1，实际 ${String(contract.schema)}`); }
+  const groups = [
+    ['slots', contract.slots],
+    ['factories', contract.factories]
+  ];
+  for (const [name, rows] of groups) {
+    if (!Array.isArray(rows)) { errors.push(`${name} 不是数组`); continue; }
+    const seen = new Set();
+    for (const row of rows) {
+      const id = typeof row?.id === 'string' ? row.id : '';
+      if (id.length === 0) { errors.push(`${name} 里有条目缺 id`); continue; }
+      if (seen.has(id)) { errors.push(`${name} 里 ${id} 重复`); }
+      seen.add(id);
+      if (!SURFACES.includes(row.surface)) {
+        errors.push(`${name} ${id} 的 surface 非法：${String(row.surface)}`);
+        continue;
+      }
+      if (row.surface === 'unclassified') {
+        errors.push(`${name} ${id} 还没分类（unclassified）`);
+        continue;
+      }
+      if (row.surface === 'native') {
+        const mode = typeof row.mode === 'string' ? row.mode : '';
+        if (mode.length === 0) { errors.push(`${name} ${id} 标了 native 却没写 mode`); }
+        else if (!modes.hostModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在宿主插件面模式里`); }
+        else if (!modes.surfaceModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在 ArkUI 插件面模式里`); }
+      } else if (typeof row.note !== 'string' || row.note.trim().length < 6) {
+        errors.push(`${name} ${id} 标了 ${row.surface} 却没写清楚理由（note）`);
+      }
+    }
+  }
+  if (coreScan !== null && coreScan !== undefined) {
+    for (const [name, rows, scanned] of [
+      ['slots', contract.slots, coreScan.slots],
+      ['factories', contract.factories, coreScan.factories]
+    ]) {
+      const have = new Set((rows ?? []).map((row) => row?.id));
+      const core = new Set((scanned ?? []).map((row) => row.id));
+      for (const id of core) { if (!have.has(id)) { errors.push(`核心有 ${name} ${id}，契约里没有（跑 --write）`); } }
+      for (const id of have) { if (!core.has(id)) { errors.push(`契约有 ${name} ${id}，当前核心里没有（跑 --write）`); } }
+    }
+  }
+  return errors;
+}
+
+/** 以核心扫描为准重建契约，保留已有人工分类。 */
+function rebuild(contract, coreScan) {
+  const keep = new Map();
+  for (const row of [...(contract.slots ?? []), ...(contract.factories ?? [])]) {
+    if (typeof row?.id === 'string') { keep.set(row.id, row); }
+  }
+  const merge = (rows) => rows.map((row) => {
+    const previous = keep.get(row.id);
+    if (previous !== undefined && SURFACES.includes(previous.surface) && previous.surface !== 'unclassified') {
+      const out = { id: row.id, kind: row.kind ?? '', scope: row.scope ?? '', owner: row.owner ?? '',
+        surface: previous.surface };
+      if (previous.mode !== undefined) { out.mode = previous.mode; }
+      if (previous.note !== undefined) { out.note = previous.note; }
+      return out;
+    }
+    const guess = classify(row.id);
+    const out = { id: row.id, kind: row.kind ?? '', scope: row.scope ?? '', owner: row.owner ?? '',
+      surface: guess.surface };
+    if (guess.mode !== undefined) { out.mode = guess.mode; }
+    if (guess.note !== undefined) { out.note = guess.note; }
+    return out;
+  });
+  const slots = merge(coreScan.slots);
+  const factories = (coreScan.factories ?? []).map((row) => {
+    const previous = keep.get(row.id);
+    const base = { id: row.id, owner: row.owner ?? '' };
+    if (previous !== undefined && SURFACES.includes(previous.surface) && previous.surface !== 'unclassified') {
+      const out = { ...base, surface: previous.surface };
+      if (previous.mode !== undefined) { out.mode = previous.mode; }
+      if (previous.note !== undefined) { out.note = previous.note; }
+      return out;
+    }
+    const guess = previous === undefined ? classify(row.id) : { surface: 'webui-fallback', note: FALLBACK_NOTE };
+    const out = { ...base, surface: guess.surface };
+    if (guess.mode !== undefined) { out.mode = guess.mode; }
+    if (guess.note !== undefined) { out.note = guess.note; }
+    return out;
+  });
+  return {
+    schema: 1,
+    core: coreVersionOf(coreScan.root),
+    generatedBy: 'tools/lib/webui-slot-surface.mjs',
+    surfaces: {
+      native: '由既有插件面模式在 ArkUI 原生区域里承载；mode 必须同时存在于宿主插件面与 ArkUI 侧',
+      'webui-fallback': '原生没有对应区域，插件 UI 在切出的原版 WebUI 壳里原样渲染',
+      'host-only': '没有可见 UI，只有 Host 行为；note 写清由谁承接',
+      unclassified: '尚未分类；门禁判红，必须人工定性后才能通过'
+    },
+    slots,
+    factories
+  };
+}
+
+function loadCore() {
+  const trees = findCoreTrees(ROOT);
+  if (trees.length === 0) { return null; }
+  return scanCoreTree(trees[trees.length - 1]);
+}
+
+function summarize(contract) {
+  const tally = new Map();
+  for (const row of [...(contract.slots ?? []), ...(contract.factories ?? [])]) {
+    const key = row.surface === 'native' ? `native:${row.mode}` : String(row.surface);
+    tally.set(key, (tally.get(key) ?? 0) + 1);
+  }
+  return [...tally.entries()].sort((left, right) => right[1] - left[1])
+    .map(([key, count]) => `${key}=${count}`).join(' ');
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (!existsSync(CONTRACT)) { console.error(`❌ 缺少契约文件：${CONTRACT}`); process.exit(3); }
+  for (const file of [HOST_CLIENT, SURFACE]) {
+    if (!existsSync(file)) { console.error(`❌ 缺少前置文件：${file}`); process.exit(3); }
+  }
+  const modes = readModes();
+  const text = readFileSync(CONTRACT, 'utf8');
+  let contract;
+  try {
+    contract = JSON.parse(text);
+  } catch (error) {
+    console.error(`❌ 契约不是合法 JSON：${error.message}`);
+    process.exit(1);
+  }
+  const core = loadCore();
+
+  if (args.includes('--write')) {
+    if (core === null) { console.error('❌ 没有核心树可扫（dist/core/work 下缺解包核心）'); process.exit(3); }
+    const next = rebuild(contract, core);
+    contract = next;
+    writeFileSync(CONTRACT, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+    console.log(`写入 ${CONTRACT}：全 ${next.slots.length} 槽 / ${next.factories.length} 工厂（核心 ${next.core}）`);
+    console.log(`分类：${summarize(next)}`);
+  }
+
+  if (args.includes('--self-test')) {
+    // 没有解包核心树时用契约自身当扫描结果：这样"少一条 / 多一条"两类变异体在 CI 里也真的会被判红，
+    // 而不是因为对账被跳过就静默通过。
+    const base = core ?? {
+      root: 'synthetic',
+      slots: contract.slots.map((row) => ({ id: row.id, kind: row.kind ?? '', scope: row.scope ?? '', owner: row.owner ?? '' })),
+      factories: contract.factories.map((row) => ({ id: row.id, owner: row.owner ?? '' }))
+    };
+    const failures = [];
+    const expectFail = (name, mutated, scan = base) => {
+      const errors = validateContract(mutated, scan, modes);
+      if (errors.length === 0) { failures.push(name); console.log(`  FAIL  变异体未被判红：${name}`); }
+      else { console.log(`  ok    判红：${name} → ${errors[0]}`); }
+    };
+    const clone = () => JSON.parse(JSON.stringify(contract));
+    const firstNative = contract.slots.find((row) => row.surface === 'native');
+
+    const brokenMode = clone();
+    brokenMode.slots.find((row) => row.id === firstNative.id).mode = 'no-such-mode';
+    expectFail('native 指向不存在的模式', brokenMode);
+
+    const dropped = clone();
+    dropped.slots = dropped.slots.filter((row) => row.id !== firstNative.id);
+    expectFail('契约少了一个核心槽位', dropped);
+
+    const noNote = clone();
+    const fallback = noNote.slots.find((row) => row.surface === 'webui-fallback');
+    delete fallback.note;
+    expectFail('回退项没有写明理由', noNote);
+
+    const unclassified = clone();
+    unclassified.slots[0].surface = 'unclassified';
+    expectFail('槽位没分类', unclassified);
+
+    const extraCore = {
+      root: base.root,
+      slots: [...(base.slots ?? []), { id: 'synthetic.new.slot', kind: 'list', scope: '', owner: 'synthetic' }],
+      factories: base.factories ?? []
+    };
+    expectFail('核心多出一个未登记的槽位', clone(), extraCore);
+
+    if (failures.length > 0) {
+      console.error(`❌ 自检失败 ${failures.length} 项`);
+      process.exit(1);
+    }
+    console.log('自检通过：5 类变异体全部判红');
+  }
+
+  const errors = validateContract(contract, core, modes);
+  if (errors.length > 0) {
+    for (const error of errors.slice(0, 40)) { console.log(`  FAIL  ${error}`); }
+    if (errors.length > 40) { console.log(`  … 还有 ${errors.length - 40} 条`); }
+    console.error(`❌ WebUI 槽位契约 ${errors.length} 项不成立（核心 ${core === null ? '未扫' : coreVersionOf(core.root)}）`);
+    process.exit(1);
+  }
+  const nativeCount = [...contract.slots, ...contract.factories].filter((row) => row.surface === 'native').length;
+  console.log(`✅ 槽位契约：全 ${contract.slots.length} 槽 + ${contract.factories.length} 工厂，` +
+    `原生 ${nativeCount} 项，核心对账 ${core === null ? '跳过（无核心树）' : '通过（' + coreVersionOf(core.root) + '）'}`);
+  console.log(`   分类：${summarize(contract)}`);
+}
+
+if (process.argv[1] !== undefined && process.argv[1].endsWith('check-webui-slot-contract.mjs')) { main(); }

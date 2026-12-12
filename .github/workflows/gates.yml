@@ -384,6 +384,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-document-text.mjs --self-test
 
+      - name: 门禁 · check-webui-slot-contract（WebUI 官方槽位契约：分类自洽 + 模式必须存在于宿主与 ArkUI + 有核心树时对账 · 带 5 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-webui-slot-contract.mjs --self-test
+
       - name: 门禁 · check-open-link-bridge（外开桥三侧接线：Host 端点 / ArkTS 队列 / 插件拉起调用逐字一致 · 带 4 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-open-link-bridge.mjs

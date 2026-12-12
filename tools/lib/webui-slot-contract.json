@@ -1,0 +1,1308 @@
+{
+  "schema": 1,
+  "core": "0.2.3-alpha.3+dshm.28",
+  "generatedBy": "tools/lib/webui-slot-surface.mjs",
+  "surfaces": {
+    "native": "由既有插件面模式在 ArkUI 原生区域里承载；mode 必须同时存在于宿主插件面与 ArkUI 侧",
+    "webui-fallback": "原生没有对应区域，插件 UI 在切出的原版 WebUI 壳里原样渲染",
+    "host-only": "没有可见 UI，只有 Host 行为；note 写清由谁承接",
+    "unclassified": "尚未分类；门禁判红，必须人工定性后才能通过"
+  },
+  "slots": [
+    {
+      "id": "connectors.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-connectors",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "connectors.custom",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-connectors",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "contextMenu.content",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-context-menu",
+      "surface": "native",
+      "mode": "native-menu",
+      "note": "上下文菜单按原版 resolve/select 压平成原生菜单项"
+    },
+    {
+      "id": "contextMenu.icon",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-context-menu",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.approval.detail",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-approval",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.aside",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.assistant-actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-actions",
+      "note": "消息操作条按原版注册项投影为原生按钮"
+    },
+    {
+      "id": "conversation.chat.commandview",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.flow",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.markdown.fence",
+      "kind": "hoc",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.message.images",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.node",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "note": "正文节点渲染扩展按节点投影；逐槽未单独核验"
+    },
+    {
+      "id": "conversation.chat.reasoning.body",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.text-interaction",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.turnTail",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.user.before",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "user-before",
+      "note": "用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展"
+    },
+    {
+      "id": "conversation.chat.user.images",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.composer",
+      "kind": "chain",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.composer.bar",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.composer.dock",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.header",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.header.leading",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.hero.agentPreset",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.hero.brand.mark",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.hero.frame",
+      "kind": "hoc",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.hero.options",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "hero-options",
+      "note": "空态选项由原生空态面板渲染原版 hero.options"
+    },
+    {
+      "id": "conversation.hero.workspace",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.hero.workspace.directoryFlow",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.activity",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.attachments",
+      "kind": "single",
+      "scope": "session-maybe",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.dock",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-dock",
+      "note": "输入卡 dock 槽由原生输入区按原版控件投影"
+    },
+    {
+      "id": "conversation.input.left",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.model",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.model.label",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-model-selection",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.model.options",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-model-selection",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.model.pane",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-model-selection",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.overlay",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "input-overlay",
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（右槽另把实测宽度回传原生）"
+    },
+    {
+      "id": "conversation.input.permission",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.placeholder",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.plan",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.input.right",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "input-overlay",
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（右槽另把实测宽度回传原生）"
+    },
+    {
+      "id": "conversation.plan-review.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-user-questions",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.header",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.header.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.header.corner",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.header.lineage",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.header.utilities",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "session-header",
+      "note": "会话标题栏工具条按需打开原版 utilities 槽"
+    },
+    {
+      "id": "conversation.session.header.views.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.panel.environment.row",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.session.panel.indicator",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.session.panel.section",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.session.panel.section.actions",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.trajectory.images",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-trajectory",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.user.text.node",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.view",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-views",
+      "note": "会话视图切换器渲染原版 conversation.view 注册项"
+    },
+    {
+      "id": "deliverables.file.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-deliverables",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "deliverables.review.file.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-deliverables",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "forge.change-request.card.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "forge.changes.file.menu",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "forge.changes.toolbar",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "forge.diff.comment.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "forge.diff.line.annotation",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "forge.review.conversation",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "main",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "main-panel",
+      "note": "主区面板按 ctx.slots.entries(main) 与 sidebar.panellist 的同名 id/key 选中"
+    },
+    {
+      "id": "main.conversation",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.add.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.bundle.activation",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.bundle.config",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.detail.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.detail.badge",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.detail.section",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.row.config",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "plugins.tab",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "rightbar",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "rightbar.session",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "root",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-renderer",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.action",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.close",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.general.group",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.data.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.display.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.interaction.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.notifications.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.updates.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.header",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.launcher",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.launcher.notifications",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings-account",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.models.footer",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings-models",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.models.provider-card",
+      "kind": "keyed",
+      "scope": "",
+      "owner": "dsh-client-ui-settings-models",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.models.sign-in",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings-models",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.notice",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.onboarding",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.remoteConnection.content",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-remote-connection",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.remoteConnection.extensions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-remote-connection",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.section",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings",
+      "note": "插件面设置模式把原版分区块列成目录；原生设置侧栏仍是固定 15 项"
+    },
+    {
+      "id": "settings.section.icon",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.trigger",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-settings",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "shell.bottom",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-layout",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "shell.leading",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-layout",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "shell.overlay",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "shell-overlay",
+      "note": "整壳浮层用原版 contextMenus.open 上屏，正文 CSS 收起"
+    },
+    {
+      "id": "shell.quota-notice",
+      "kind": "chain",
+      "scope": "",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-layout",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.brand.mark",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.brand.name",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.chat.conversation",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-subagent",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.footer.action",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.panellist",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "main-panel",
+      "note": "主区面板按 ctx.slots.entries(main) 与 sidebar.panellist 的同名 id/key 选中"
+    },
+    {
+      "id": "sidebar.panellist.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-more",
+      "note": "侧栏「更多」打开原版入口菜单，使用真实 sidebar.panellist.actions 槽"
+    },
+    {
+      "id": "sidebar.panellist.trailing",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.right.pane.tab",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.pane.tab.title",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.document",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.action",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.native",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.native.action",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.pdf",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.spreadsheet",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.unpreviewable",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.files.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "native",
+      "mode": "file-actions",
+      "note": "文件动作菜单由原生动作面按原版注册项投影"
+    },
+    {
+      "id": "sidebar.right.tab.guide",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.guide.actions",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.guide.entry",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.menu.item",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.session.action",
+      "kind": "hoc",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.session.row.hover",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-session-row",
+      "note": "会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）"
+    },
+    {
+      "id": "sidebar.session.row.leading",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-session-row",
+      "note": "会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）"
+    },
+    {
+      "id": "sidebar.session.row.trailing",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-session-row",
+      "note": "会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）"
+    },
+    {
+      "id": "sidebar.settings",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.toggle.badge",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.workspaces",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.workspaces.directoryFlow",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.workspaces.session.menu.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-more",
+      "note": "会话行菜单项由原生菜单按原版注册项压平"
+    },
+    {
+      "id": "sidebar.workspaces.session.row.action",
+      "kind": "list",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "tool.call.images",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-tool",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "tool.call.toolview",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-tool",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "tool.view.cordis",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-cordis",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "workspace.picker.directoryFlow",
+      "kind": "single",
+      "scope": "",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "workspace.toast",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    }
+  ],
+  "factories": [
+    {
+      "id": "connector.account",
+      "owner": "dsh-client-ui-connector-account",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "contextMenu.button",
+      "owner": "dsh-client-ui-context-menu",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.approval.card",
+      "owner": "dsh-client-ui-approval",
+      "surface": "native",
+      "mode": "action-card",
+      "note": "审批卡片按原版卡片渲染；审批详情面仍未覆盖"
+    },
+    {
+      "id": "conversation.chat.reasoning.content",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.chat.user.content",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.content",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.images.content",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.panel.details",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.session.panel.fold",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "conversation.user.text",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "settings.section.view",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings",
+      "note": "插件面设置模式用 renderFactorySlot 渲染原版分区正文"
+    },
+    {
+      "id": "sidebar.files.navigator",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.files.navigator.toggle",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.files.tree",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.panel.icon",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "sidebar.panel.trailing",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "workspace.picker",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    },
+    {
+      "id": "workspace.toast.content",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "webui-fallback",
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+    }
+  ]
+}
