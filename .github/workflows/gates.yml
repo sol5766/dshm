@@ -380,6 +380,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-render-arity.mjs
 
+      - name: 门禁 · check-plugin-document-text（插件详情 README 的 HTML→Markdown 归一化：行为样本 + 详情页接线 · 带 4 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-document-text.mjs --self-test
+
       - name: 门禁 · check-open-link-bridge（外开桥三侧接线：Host 端点 / ArkTS 队列 / 插件拉起调用逐字一致 · 带 4 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-open-link-bridge.mjs

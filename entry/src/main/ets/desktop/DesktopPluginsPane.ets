@@ -66,6 +66,7 @@ import type { DesktopConnectorAccount, DesktopConnectorAction, DesktopConnectorP
 import { DesktopConnectorAccountView, DesktopConnectorBadge, DesktopConnectorDialog } from './DesktopConnectorAccountView';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
+import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
@@ -3389,7 +3390,7 @@ export struct DesktopPluginsPane {
               })
           }.width('100%')
         } else {
-          MarkdownRenderer({ text: this.bundleDocument.markdown,
+          MarkdownRenderer({ text: desktopPluginDocumentText(this.bundleDocument.markdown),
             detailDocumentId: this.bundleDetailImageId(), detailImageLoader: this.bundleDetailImageLoader })
         }
       }.key('desktopPluginBundleDocument').width('100%').alignItems(HorizontalAlign.Start)
