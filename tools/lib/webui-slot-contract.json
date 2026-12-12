@@ -174,7 +174,7 @@
       "scope": "",
       "owner": "dsh-client-ui-conversation",
       "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染。已核该槽唯一的第三方注册者 `@sunshaobei/dsh-input-history` 把它当“活动会话探针”用（组件 return null，只靠 `inject(sessionId)` 记当前会话），原生输入卡不挂 stock 输入卡 ⇒ 探针不运行；它的 ArrowUp/Down 历史回填由原生提示历史承接（见 docs/native-workbench.md 的输入历史小节）"
     },
     {
       "id": "conversation.header",
