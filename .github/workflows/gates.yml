@@ -694,3 +694,6 @@ jobs:
       - name: 自检 · check-live-view（11 个变异体覆盖纪律、隐私、layoutData、接线、双壳一致与宿主行为）
         if: ${{ !cancelled() }}
         run: node tools/check-live-view.mjs --self-test
+
+      - name: OCR 图片资源释放顺序
+        run: node tools/check-ocr-release.mjs
