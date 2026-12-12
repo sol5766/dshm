@@ -54,6 +54,7 @@ import {
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
+import { BackgroundTransfer } from 'platform';
 import { startCardStateWatcher } from '../system/CardStateWatcher';
 import {
   ensureLegacyEntryStorageMigration,
@@ -272,6 +273,14 @@ const KEY_PC_MODE: string = 'dshPcMode';
 
 /** 后台长时任务的真实会话状态来自 Host 写出的 card-state.json，轮询间隔取 1.5 s。 */
 const HANDHELD_CARD_STATE_POLL_MS: number = 1500;
+
+// 手机宿主随进程启动，忽略上次运行留下的聚合快照。
+const PHONE_BOOT_MS: number = Date.now();
+
+interface HandheldTaskProbe {
+  anyActive?: boolean;
+  updatedAt?: number;
+}
 
 interface HandheldCardSessionProbe {
   state?: string;
@@ -603,10 +612,11 @@ export default class EntryAbility extends UIAbility {
   private appBackgrounded: boolean = false;
   /** 后台期间读取 Host 写出的真实会话状态；-1 = 未启动。 */
   private cardStateTimer: number = -1;
+  private earlyStateTimer: number = -1;
   /** acquire 竞态代次：申请尚未返回时若已回前台，晚到结果必须立即回收。 */
   private keepAliveGeneration: number = 0;
   /** 失败节流，避免状态轮询导致反复申请。 */
-  private lastKeepAliveAttemptMs: number = 0;
+  private keepAliveRetryAfterMs: number = 0;
   /** 宿主启动链是否已经排过（多窗口 / 多 stage 只会走到一次，见 `scheduleHostStartAfterFirstFrame()`）。 */
   private hostStartScheduled: boolean = false;
   /**
@@ -1968,6 +1978,8 @@ export default class EntryAbility extends UIAbility {
        * 只在主窗申请：与会话窗共享同一进程，一个长时任务就够；
        * 每个实例各申请一次会让引用计数虚高、且系统侧重复登记。
        */
+      BackgroundTransfer.init();
+      this.keepAlive.onTransferEvent = (event: string): void => BackgroundTransfer.record(event);
       this.keepAlive.attach(this.context);
       hilog.info(DOMAIN, TAG, '移动端：长时任务只在 onBackground 且有在途任务时按需申请');
     }
@@ -2395,17 +2407,25 @@ export default class EntryAbility extends UIAbility {
   /**
    * 手持档进后台：**只有真有活干**才申请长时任务（没有就不申请 ⇒ 不弹那条通知）。
    *
-   * 【判据取哪】Host 的 `card-state.json` 的 `session.state`。当前 Web UI 使用官方前端自己的
-   * 连接，并不经过 ArkTS 的 SessionHub；Host 在每个 turn/start 与 turn/end 原子更新该文件，
-   * 因此它才是这轮 Web 任务是否仍在运行的真实状态源。running 之外的 idle/done 都表示不需要
-   * 为后台计算保活；真正等待审批时仍处于 running，不会被提前释放。
+   * 新版 Host 的 task-state.json 用 anyActive 表示所有会话的在途状态。
+   * card-state 仅展示最近会话，不能用它的 done 判定其它会话也已结束。
    *
    * 【为什么放在 onBackground 而不是 onCreate】官方明文建议；且用户在 2026-10-16 明确反馈
    * 常驻通知"很吓人"。
    */
   private maybeAcquireHandheldKeepAlive(): void {
     this.startCardStateWatch();
-    this.reconcileHandheldKeepAlive(this.readCardStateRunning());
+    const running: boolean | undefined = this.readCardStateRunning();
+    this.reconcileHandheldKeepAlive(running);
+    // 发出消息立即切走时，Host 的卡片写入会合并 500ms。只在首读尚未运行时提前复查一次。
+    if (running !== true && this.cardStateTimer >= 0 && this.earlyStateTimer < 0) {
+      this.earlyStateTimer = setTimeout((): void => {
+        this.earlyStateTimer = -1;
+        if (this.appBackgrounded) {
+          this.reconcileHandheldKeepAlive(this.readCardStateRunning());
+        }
+      }, 650);
+    }
   }
 
   private startCardStateWatch(): void {
@@ -2418,6 +2438,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   private stopCardStateWatch(): void {
+    if (this.earlyStateTimer >= 0) {
+      clearTimeout(this.earlyStateTimer);
+      this.earlyStateTimer = -1;
+    }
     if (this.cardStateTimer < 0) {
       return;
     }
@@ -2426,11 +2450,20 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
-   * 读取 Host 原子写出的会话状态。读不到或形状未知时返回 undefined，保持当前保活状态；
+   * task-state 直接覆写，遇到半写入等待下次轮询。读不到或形状未知时返回 undefined，保持当前保活状态；
    * 下一次轮询会继续尝试，避免一次临时读失败把仍在运行的任务提前释放。
    */
   private readCardStateRunning(): boolean | undefined {
     try {
+      const taskPath: string = `${this.context.filesDir}/dsh/home/task-state.json`;
+      if (fs.accessSync(taskPath)) {
+        const task = JSON.parse(fs.readTextSync(taskPath)) as HandheldTaskProbe;
+        if (task && typeof task.anyActive === 'boolean' && typeof task.updatedAt === 'number'
+          && task.updatedAt >= PHONE_BOOT_MS && task.updatedAt <= Date.now()) {
+          return task.anyActive;
+        }
+      }
+      // 兼容未生成聚合状态的旧宿主。
       const path: string = `${this.context.filesDir}/dsh/home/card-state.json`;
       if (!fs.accessSync(path)) {
         return undefined;
@@ -2443,7 +2476,7 @@ export default class EntryAbility extends UIAbility {
       return parsed.session.state === 'running';
     } catch (err) {
       const e = err as BusinessError;
-      hilog.warn(DOMAIN, TAG, '读取 card-state.json 失败（保持当前保活状态）：%{public}s', e.message);
+      hilog.warn(DOMAIN, TAG, '读取后台任务快照失败（保持当前保活状态）：%{public}s', e.message);
       return undefined;
     }
   }
@@ -2485,20 +2518,22 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, TAG, '长时任务已被用户停止，本后台周期不重复申请');
       return;
     }
-    const now: number = Date.now();
-    if (now - this.lastKeepAliveAttemptMs < 30000) {
+    if (Date.now() < this.keepAliveRetryAfterMs) {
       return;
     }
-    this.lastKeepAliveAttemptMs = now;
     this.handheldKeepAliveHeld = true;
     const generation: number = this.keepAliveGeneration;
     this.keepAlive.acquire().then((active: boolean) => {
+      // 旧代已由 releaseHandheldKeepAlive 作废并释放。不能再释放新代的引用。
+      if (generation !== this.keepAliveGeneration) { return; }
       if (!active) {
         this.handheldKeepAliveHeld = false;
+        this.keepAliveRetryAfterMs = Date.now() + 30000;
         hilog.warn(DOMAIN, TAG, '手持档后台保活未授予（降级：任务可能被冻结，回前台补拉）');
         return;
       }
-      if (!this.appBackgrounded || generation !== this.keepAliveGeneration) {
+      this.keepAliveRetryAfterMs = 0;
+      if (!this.appBackgrounded) {
         this.handheldKeepAliveHeld = false;
         this.keepAlive.release().catch((err: BusinessError) => {
           hilog.warn(DOMAIN, TAG, '晚到长时任务回收失败：%{public}s', err.message);
@@ -2507,6 +2542,8 @@ export default class EntryAbility extends UIAbility {
       }
       hilog.info(DOMAIN, TAG, '手持档后台保活已就绪（有在跑的任务 / 待决事项）');
     }).catch((err: BusinessError) => {
+      if (generation !== this.keepAliveGeneration) { return; }
+      this.keepAliveRetryAfterMs = Date.now() + 30000;
       this.handheldKeepAliveHeld = false;
       hilog.warn(DOMAIN, TAG, '手持档后台保活申请异常（降级运行）：%{public}s', err.message);
     });
@@ -2585,27 +2622,19 @@ export default class EntryAbility extends UIAbility {
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
     this.reassertWindowChrome('background', false);
+    // 只在进入后台时读取本机选择；关闭后也不启动轮询或走异常补申请。
+    if (!BackgroundTransfer.enabled()) {
+      this.stopCardStateWatch();
+      this.keepAlive.noteBackground(false);
+      this.releaseHandheldKeepAlive();
+      return;
+    }
     try {
       this.maybeAcquireHandheldKeepAlive();
     } catch (e) {
       // 读不到会话状态时按"有事"申请，不能让在途任务被冻死。
       hilog.warn(DOMAIN, TAG, '读取后台任务状态失败，按有事申请保活：%{public}s', (e as Error).message);
-      if (!this.handheldKeepAliveHeld && !this.keepAlive.facts().userStopped
-        && Date.now() - this.lastKeepAliveAttemptMs >= 30000) {
-        this.lastKeepAliveAttemptMs = Date.now();
-        this.handheldKeepAliveHeld = true;
-        const generation: number = this.keepAliveGeneration;
-        this.keepAlive.acquire().then((active: boolean) => {
-          if (!active || !this.appBackgrounded || generation !== this.keepAliveGeneration) {
-            this.handheldKeepAliveHeld = false;
-            if (active) {
-              this.keepAlive.release().catch((_e: BusinessError) => {});
-            }
-          }
-        }).catch((_e: BusinessError) => {
-          this.handheldKeepAliveHeld = false;
-        });
-      }
+      this.reconcileHandheldKeepAlive(true);
     }
   }
 

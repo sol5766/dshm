@@ -18,6 +18,7 @@ export { NotifyPriority, NotifySlot } from './notify/NotifyTypes';
 export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/NotifyTypes';
 
 // ── 后台保活 ──
+export { BackgroundTransfer } from './notify/BackgroundTransfer';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
 
@@ -48,8 +49,6 @@ export {
   readDeviceFacts,
   readFamilyModel,
   isFoldableDevice,
-  isDesktopPcSeries,
-  isDesktopPcSeriesFull,
   // 【2026-10-28】折叠屏适配：宽度断点（单列/双列/多列）+ 单屏形态判定 + 现场快照。
   // 判据用"物理折叠态 + 宽度"，**不**用 FoldDisplayMode（SDK 注释写明内外屏对应哪个 mode
   // 随机型不同）。调用点：WebApp 的 platformForm()（单屏 ⇒ 答 phone ⇒ 设置面板手机化）、
