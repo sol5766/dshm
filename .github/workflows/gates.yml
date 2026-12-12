@@ -105,7 +105,8 @@ jobs:
 
       - name: 门禁 · check-ai-disclosure-scope
         if: ${{ !cancelled() }}
-        run: node tools/check-ai-disclosure-scope.mjs --self-test || { result=$?; if [ "$result" -eq 2 ]; then printf '%s\n' 'SKIP / UNVERIFIED: AI production core contract unavailable'; else exit "$result"; fi; }
+        run: |
+          node tools/check-ai-disclosure-scope.mjs --self-test || { result=$?; if [ "$result" -eq 2 ]; then printf '%s\n' 'SKIP / UNVERIFIED: AI production core contract unavailable'; else exit "$result"; fi; }
 
       # 2026-11-12：验证市场脚本求值后的真实查询行为，不将其等同于整页缩窄已修复。
       - name: 门禁 · check-market-panel-width
