@@ -48,6 +48,7 @@ import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback } from '@kit.ArkUI';
 import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
+import { BackgroundTransfer } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
@@ -4760,6 +4761,7 @@ struct WebApp {
     /* 物理键盘在否（反馈 1010036）：Enter 垫片旁路判据，与 tablet/PC 壳同源。 */
     ,'platformPhysicalKeyboard': (): boolean => this.physicalKeyboard
     ,'platformOcrStart': (id: number, page: string): string => this.startOcr(id, page)
+    ,'platformBackgroundTransfer': (action: string): string => this.backgroundTransfer(action)
     ,'platformNetworkType': (): string => this.networkType
   };
 
@@ -6436,6 +6438,44 @@ struct WebApp {
       rounded, this.bottomInsetVp > 0 ? '沉浸扩展' : '不接管');
   }
 
+  private transferDialogOpen: boolean = false;
+
+  // 网页只能请求打开系统确认框。写偏好必须由用户在原生侧确认。
+  private backgroundTransfer(action: string): string {
+    const snapshot: string = BackgroundTransfer.snapshot();
+    if (snapshot.length === 0 || action !== 'change' || this.transferDialogOpen) { return snapshot; }
+    const enable: boolean = !BackgroundTransfer.enabled();
+    this.transferDialogOpen = true;
+    try {
+      this.getUIContext().showAlertDialog({
+        title: enable ? '开启后台继续任务？' : '关闭后台继续任务？',
+        message: enable ? '下次切到后台时，运行中的会话可申请系统数据传输任务。系统可能显示通知。'
+          : '下次切到后台时将不再申请系统数据传输任务，回复可能暂停或中断。',
+        autoCancel: true,
+        cancel: (): void => { this.transferDialogOpen = false; },
+        primaryButton: {
+          value: '取消',
+          action: (): void => { this.transferDialogOpen = false; }
+        },
+        secondaryButton: {
+          value: enable ? '开启' : '关闭',
+          action: (): void => {
+            this.transferDialogOpen = false;
+            BackgroundTransfer.confirm(enable);
+            // 只通知重读；Web 侧无法通过事件写入开关。页面已切换时下次打开会重读。
+            try {
+              this.controller.runJavaScript("window.dispatchEvent(new Event('dshm-transfer-change'))",
+                (_err: BusinessError, _result: string): void => {});
+            } catch (e) { /* 面板原有刷新兜底 */ }
+          }
+        }
+      });
+    } catch (e) {
+      this.transferDialogOpen = false;
+    }
+    return snapshot;
+  }
+
   /** 宿主重启后会带新 token 再次发布：Web 的 src 变化即触发重新加载 */
   /** 启动闪控球状态轮询（launchUrl 就绪后由宿主开关驱动，3s 一次）。 */
   /** 图片文字识别（2026-12-07）：异步 OCR → runJavaScript 回传面板。 */
@@ -7742,7 +7782,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)

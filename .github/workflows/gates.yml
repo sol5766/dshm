@@ -396,6 +396,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-bridge-methodlist.mjs
 
+      - name: 手机后台继续任务（偏好、回调、首读复查与设置面板）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-background-transfer.mjs
+
       # 2026-11-16：工具落盘纪律（dry-run 不落盘 / 覆盖前备份）。
       - name: 门禁 · check-tool-dryrun（safe-apply 行为 + place-host-app 接线）
         if: ${{ !cancelled() }}
