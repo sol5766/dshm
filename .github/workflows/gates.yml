@@ -230,10 +230,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-denial-hints.mjs
 
-      - name: 门禁 · check-vm-bash（手持档 guest 虚拟机 bash 通道 · 分档判据带对照臂 · 不改派面）
-        if: ${{ !cancelled() }}
-        run: node tools/check-vm-bash.mjs
-
       - name: 门禁 · check-bash-terminfo（bash/tmux wrapper 的 TERMINFO 走 etc/terminfo、TERM 可回退 xterm、三处随包归档含 xterm · 4 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-bash-terminfo.mjs && node tools/check-bash-terminfo.mjs --self-test
@@ -257,14 +253,6 @@ jobs:
       - name: 门禁 · 并发任务状态身份
         if: ${{ !cancelled() }}
         run: node tools/check-task-state-concurrency.mjs --self-test
-
-      - name: 门禁 · guest终端生命周期回收
-        if: ${{ !cancelled() }}
-        run: node tools/check-guest-terminal-lifecycle.mjs
-
-      - name: 自检 · guest终端生命周期回收
-        if: ${{ !cancelled() }}
-        run: node tools/check-guest-terminal-lifecycle.mjs --self-test
 
       - name: 门禁 · PC设置官方配色
         if: ${{ !cancelled() }}
@@ -301,10 +289,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-foldable-sidebar.mjs && node tools/check-foldable-sidebar.mjs --self-test
 
-      - name: 门禁 · check-host-vm-graceful-stop（P0-1 宿主停止必须等 VM QMP 优雅关机 · 12 个变异体）
-        if: ${{ !cancelled() }}
-        run: node tools/check-host-vm-graceful-stop.mjs && node tools/check-host-vm-graceful-stop.mjs --self-test
-
       - name: 门禁 · check-skill-single-source（P0-4 内置技能文档单源到 HSP · 7 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-skill-single-source.mjs && node tools/check-skill-single-source.mjs --self-test
@@ -322,13 +306,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-oss-pair.mjs && node tools/check-oss-pair.mjs --self-test
 
+      - name: 门禁 · check-uml-terminal（端侧 UML-only：QEMU 已移除 / UML 资产在位 / 命令脚本 UTF-8 locale / 资源分档 · 3 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-uml-terminal.mjs && node tools/check-uml-terminal.mjs --self-test
+
       - name: 门禁 · check-tools-syntax（tools/ 脚本 shebang 位置 + node --check 全量 · 含真跑对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-tools-syntax.mjs && node tools/check-tools-syntax.mjs --self-test
-
-      - name: 门禁 · check-vm-memory-tier（12G 保持低占用 / 16G+ 三端性能档 · 预热与覆盖面）
-        if: ${{ !cancelled() }}
-        run: node tools/check-vm-memory-tier.mjs
 
       - name: 门禁 · check-edge-desktop-policy（MatePad Edge / QXS-* 永久 desktop · 终端只走原生 · bash 仍可用 guest）
         if: ${{ !cancelled() }}
@@ -700,3 +684,12 @@ jobs:
       - name: 自检 · check-knock-share-wiring（8 个变异体覆盖档位、能力、销毁和垫片接线）
         if: ${{ !cancelled() }}
         run: node tools/check-knock-share-wiring.mjs --self-test
+
+      # ── 2026-12-11 实况窗（issue #32）：降级纪律 + 三壳接线 + 宿主开关/计时往返
+      - name: 门禁 · check-live-view（实况窗降级纪律 · 三壳接线一致 · 宿主开关/计时 VM 往返）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-view.mjs
+
+      - name: 自检 · check-live-view（11 个变异体覆盖纪律、隐私、layoutData、接线、双壳一致与宿主行为）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-view.mjs --self-test

@@ -60,7 +60,7 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
+import { FloatingBallService, LiveViewService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
@@ -1406,7 +1406,12 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       + 'html.' + COMPACT_CLASS + ':not(.' + TABLET_CLASS + ')[' + STATE_ATTR + '="expanded"] .' + COL_CLASS + '{position:relative;z-index:80;width:280px;max-width:82vw;box-shadow:0 6px 28px rgba(0,0,0,0.4)}'
       + 'html.' + COMPACT_CLASS + ':not(.' + TABLET_CLASS + ')[' + STATE_ATTR + '="expanded"] .' + NODRAG_CLASS + '{display:none !important}'
       + 'html.' + COMPACT_CLASS + ':not(.' + TABLET_CLASS + ')[' + STATE_ATTR + '="expanded"] #' + BACKDROP_ID + '{display:block}'
-      + '}';
+      + '}'
+      /* 2026-12-11（用户报"按住左右滑误开侧栏"）：手机档取消官方 8px 拖拽条的指针交互，
+         改由下面的"快滑"手势（<300ms、横向 >60px）打开；按住慢拖不再触发。 */
+      + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ') [data-side="sidebar"],'
+      + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ') [data-side="rightbar"]'
+      + '{display:none !important;pointer-events:none !important}';
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = css;
@@ -1781,6 +1786,86 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     /* 验收 / 诊断读数：'collapsed' | 'expanded' | 'unknown' */
     state: function () { return state(); }
   };
+  /*
+   * 手机档"点滑开侧栏、按住拖拽不触发"（2026-12-11 用户裁决）。
+   *
+   * 【为什么不用官方拖拽条】官方 layout 的 DragHandle 是边缘 8px 指针区，按下即开始
+   * 调宽/开抽屉；长输出横向滚动时手指贴边按住拖动就会误开侧栏。手机档已在 CSS 里
+   * 隐藏这两条（见 ensureStyle），这里补"快滑"入口：
+   *   · 单指、总时长 ≤ 300ms、横向位移 ≥ 60px 且明显大于纵向；
+   *   · 右滑开左栏、左滑开右栏（点官方 aria-label 按钮，走官方 toggle）；
+   *   · 超过 300ms 的一律视为"按住滑"，不动作（交给内容自己滚动/选择）。
+   */
+  (function () {
+    if (globalThis.__DSHM_FLICK__) { return; }
+    globalThis.__DSHM_FLICK__ = true;
+    var FLICK_MAX_MS = 300;
+    var FLICK_MIN_PX = 60;
+    var start = null;
+    function handheldOnly() {
+      var cls = document.documentElement.getAttribute('class') || '';
+      return cls.indexOf(HANDHELD_CLASS) >= 0 && cls.indexOf(TABLET_CLASS) < 0;
+    }
+    function isVisible(el) {
+      if (el === null || el === undefined) { return false; }
+      var box = el.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) { return false; }
+      var st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity || '1') > 0.05;
+    }
+    function findButton(labels) {
+      var list = document.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < list.length; i += 1) {
+        var el = list[i];
+        var aria = el.getAttribute('aria-label') || '';
+        var text = (el.textContent || '').replace(/^\\s+|\\s+$/g, '');
+        for (var k = 0; k < labels.length; k += 1) {
+          if (aria === labels[k] || text === labels[k]) { return el; }
+        }
+      }
+      return null;
+    }
+    function openLeft() {
+      var btn = findButton(['打开侧边栏', 'Open sidebar']);
+      if (!isVisible(btn)) { return false; }
+      try { btn.click(); } catch (e) { return false; }
+      log('flick: open left sidebar');
+      return true;
+    }
+    function openRight() {
+      var btn = findButton(['打开右侧边栏', 'Open right sidebar']);
+      if (!isVisible(btn)) { return false; }
+      try { btn.click(); } catch (e) { return false; }
+      log('flick: open right sidebar');
+      return true;
+    }
+    document.addEventListener('touchstart', function (e) {
+      if (!handheldOnly() || e.touches.length !== 1) { start = null; return; }
+      var target = e.target;
+      start = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        at: Date.now(),
+        editable: target !== null && target.closest !== undefined
+          && target.closest('input,textarea,[contenteditable="true"]') !== null
+      };
+    }, { capture: true, passive: true });
+    document.addEventListener('touchcancel', function () { start = null; }, { capture: true, passive: true });
+    document.addEventListener('touchend', function (e) {
+      var origin = start;
+      start = null;
+      if (origin === null || !handheldOnly() || origin.editable) { return; }
+      if (Date.now() - origin.at > FLICK_MAX_MS) { return; }
+      var touch = e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0] : null;
+      if (touch === null) { return; }
+      var dx = touch.clientX - origin.x;
+      var dy = touch.clientY - origin.y;
+      if (Math.abs(dx) < FLICK_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) { return; }
+      /* 有浮层/弹窗时不开侧栏，避免"滑一下把面板顶掉"。 */
+      if (document.querySelector('[role="dialog"]') !== null) { return; }
+      if (dx > 0) { openLeft(); } else { openRight(); }
+    }, { capture: true, passive: true });
+  })();
   tick();
   armTick();
   log('shim installed');
@@ -4842,6 +4927,9 @@ struct WebApp {
     silentSignIn(ctx).then((result): void => {
       if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.CANCELED) {
+        /* 取消也要给用户一句回执：否则分区停在"正在登录…"直到下一次动作 */
+        SyncEngine.noteLoginResult(result.reason);
+        this.toast(result.reason);
         return;
       }
       if (result.kind === SilentSignInKind.OK) {
@@ -4861,10 +4949,18 @@ struct WebApp {
           /* 资料读取失败不弹提示、不阻断同步：保持「已登录」即可 */
         });
       } else {
+        /*
+         * 失败（含新增的 TIMEOUT）：把原因写进状态，分区下一拍就显示，
+         * 不再出现"系统已返回、应用侧无限转圈"的悬空态。
+         */
+        SyncEngine.noteLoginResult(result.reason);
         this.toast(result.reason);
       }
     }).catch((): void => {
-      if (request === SyncEngine.currentGeneration()) { this.toast('登录失败'); }
+      if (request === SyncEngine.currentGeneration()) {
+        SyncEngine.noteLoginResult('登录失败');
+        this.toast('登录失败');
+      }
     }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
@@ -5925,6 +6021,7 @@ struct WebApp {
 
   aboutToDisappear(): void {
     FloatingBallService.stopPolling();
+    LiveViewService.stopPolling();
     /* 物理键盘探测收尾（反馈 1010036）：摘监听、废掉在途异步拍，与 tablet 壳同源。 */
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
@@ -6369,6 +6466,8 @@ struct WebApp {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
     FloatingBallService.startPolling(ctx, this.launchUrl);
+    /* 实况窗（issue #32）：与闪控球同接线点、同数据源；开关默认关、未获 AGC 权益时静默。 */
+    LiveViewService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {

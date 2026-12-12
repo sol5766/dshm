@@ -1,7 +1,7 @@
 /**
  * UML handle（P2 接线）：把一次 subprocess spawn 变成 UmlSession 上的一条命令。
  *
- * 与 QEMU handle 的关键差别：
+ * 与原生 spawn 的关键差别：
  *   · 没有 guest PID、没有 QGA ⇒ 不提供 stdin/kill(pid)；取消分两态：还在排队的命令
  *     只从队列摘除（会话无伤），已在途的命令只能停共享会话（console 无单命令中断手段）；
  *   · console 是合并流 ⇒ stdout/stderr 都写同一份输出（如实标注，不假装能分离）；

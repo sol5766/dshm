@@ -382,7 +382,7 @@ function writeWindowCloseDiag(filesDir: string, line: string): void {
 /**
  * 给 Host 侧 VM 生命周期闸门写一份**同 pid**的前后台状态。
  *
- * 【为什么需要落文件】QEMU 在 worker 线程里做原生 abort 时，JS 完全 catch 不到；
+ * 【为什么需要落文件】UML/原生线程做原生 abort 时，JS 完全 catch 不到；
  * 2026-10-17 APMS 1.1.3 的首例 `tcg_region_init` 崩溃发生在 `foreground=false`，
  * 与延迟静默预热的时间窗重合。Host 是同一进程里的 Node 线程，但拿不到 UIAbility
  * 生命周期，所以主窗只在这里覆写一行 JSON，vm.js 在冷启动前读取并 fail-closed。
@@ -1204,7 +1204,7 @@ export default class EntryAbility extends UIAbility {
    *
    * 【为什么必须整机冷启动，不能「同进程重起 Host」】原生引导层确实会在 node::Start 返回后
    * 复位 g_started（E119），所以"停掉再起"在原生层是允许的；但手持档还有一条更硬的约束：
-   * **同一进程只能初始化一次 QEMU**（docs/119）⇒ 同进程重起的 Host 起不回 guest 虚拟机
+   * **同一进程只保留一台 UML 会话**（docs/119）⇒ 同进程重起的 Host 不能并行再起 guest
    * bash 通道；再加上 WebView 侧的端口/令牌也要重新落地。整机冷启动是这里唯一正确的语义。
    *
    * 【平台口径（SDK @ohos.app.ability.appRecovery.d.ts）】restartApp() 重启当前进程并拉起

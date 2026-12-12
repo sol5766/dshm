@@ -71,74 +71,44 @@ function patchFsLocal(coreDir, diag) {
       '\t\t}',
     ].join('\n'),
   ]]), diag);
-}
-
-/** ② vm-bash：python acquire / bash spawn / terminal 三处 cwd 收缩。 */
-function patchVmBash(coreDir, diag) {
-  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dshm-vm-bash', 'lib', 'index.js');
-  applyOnce(file, '会话沿用了旧目录', (source) => swapAll(source, [
+  /*
+   * 2026-12-11 hostfs 写回退补全：apply_patch 走 patchText → writeFileAtomic，
+   * 失败点通常不是 rename，而是 chmod（hostfs 不支持改元数据；guest git 的
+   * "hostfs no-chmod compat mode" 就是同一限制）。旧补丁只兜 rename，真机仍报
+   * permission denied。这里把 staging 目录与临时文件的 chmod 失败降级为忽略。
+   */
+  applyOnce(file, 'hostfs 拒绝 chmod', (source) => swapAll(source, [
     [
+      '\t\tawait chmod(stagingDir, 448);',
       [
-        '      const plan = umlExecModule.umlStartupDecision();',
-        "      if (!plan.enabled || plan.source !== 'workspace-grant' || !umlExecModule.withinRoot(root, plan.root)) {",
-        "        throw new Error('Python requires a granted UML workspace');",
-        '      }',
-      ].join('\n'),
-      [
-        '      const plan = umlExecModule.umlStartupDecision();',
-        '      /* 2026-12-09：会话沿用旧工作区目录时 cwd 在授权根外，收缩到授权根执行（只收不扩）。 */',
-        "      if (plan.enabled && plan.source === 'workspace-grant' && !umlExecModule.withinRoot(root, plan.root)) {",
-        "        log('python cwd 不在授权根内（会话沿用了旧目录），改在授权根执行');",
-        '        root = plan.root;',
-        '      }',
-        "      if (!plan.enabled || plan.source !== 'workspace-grant' || !umlExecModule.withinRoot(root, plan.root)) {",
-        "        throw new Error('Python requires a granted UML workspace');",
-        '      }',
+        '\t\ttry { await chmod(stagingDir, 448); } catch (error) {',
+        '\t\t\tconst code = error && error.code;',
+        '\t\t\tif (code !== "EACCES" && code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;',
+        '\t\t\t/* DSHM 端侧补丁 2026-12-11：hostfs 拒绝 chmod，继续写临时文件。 */',
+        '\t\t}',
       ].join('\n'),
     ],
     [
+      '\t\tawait handle.chmod(384);',
       [
-        '    if (execStartup.enabled && !execStartup.diagnostic && execStartup.root',
-        '        && !umlExecModule.withinRoot(spec.cwd, execStartup.root)',
-        '        && umlExecModule.withinRoot(execStartup.root, spec.cwd)) {',
-        "      log(`bash cwd=${spec.cwd || '(空)'} 是授权根 ${execStartup.root} 的祖先，收缩到授权根`);",
-        '      execSpec = { ...spec, cwd: execStartup.root };',
-        '    }',
-      ].join('\n'),
-      [
-        '    if (execStartup.enabled && !execStartup.diagnostic && execStartup.root',
-        '        && !umlExecModule.withinRoot(spec.cwd, execStartup.root)) {',
-        '      /* 2026-12-09：此前只处理"cwd 是授权根祖先"；会话沿用旧目录时双向都不包含，',
-        '       * 直接报"cwd 不在授权工作区"导致 bash 整体不可用 —— 一并收缩到授权根。 */',
-        '      log(umlExecModule.withinRoot(execStartup.root, spec.cwd)',
-        "        ? ('bash cwd=' + spec.cwd + ' 是授权根 ' + execStartup.root + ' 的祖先，收缩到授权根')",
-        "        : ('bash cwd=' + spec.cwd + ' 不在授权根 ' + execStartup.root + ' 内（会话沿用了旧目录），改在授权根执行'));",
-        '      execSpec = { ...spec, cwd: execStartup.root };',
-        '    }',
+        '\t\ttry { await handle.chmod(384); } catch (error) {',
+        '\t\t\tconst code = error && error.code;',
+        '\t\t\tif (code !== "EACCES" && code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;',
+        '\t\t}',
       ].join('\n'),
     ],
     [
+      '\t\tif (mode !== void 0) await handle.chmod(mode);',
       [
-        '        if (startupGate.enabled && !startupGate.diagnostic && startupGate.root',
-        '            && !umlExecModule.withinRoot(spec?.cwd, startupGate.root)',
-        '            && umlExecModule.withinRoot(startupGate.root, spec?.cwd)) {',
-        "          log(`终端 cwd=${spec?.cwd || '(空)'} 是授权根 ${startupGate.root} 的祖先，收缩到授权根`);",
-        '          terminalSpec = { ...spec, cwd: startupGate.root };',
-        '        }',
-      ].join('\n'),
-      [
-        '        if (startupGate.enabled && !startupGate.diagnostic && startupGate.root',
-        '            && !umlExecModule.withinRoot(spec?.cwd, startupGate.root)) {',
-        '          /* 2026-12-09：同 bash —— 会话沿用旧目录时也收缩到授权根。 */',
-        '          log(umlExecModule.withinRoot(startupGate.root, spec?.cwd)',
-        "            ? ('终端 cwd=' + spec?.cwd + ' 是授权根 ' + startupGate.root + ' 的祖先，收缩到授权根')",
-        "            : ('终端 cwd=' + spec?.cwd + ' 不在授权根 ' + startupGate.root + ' 内（会话沿用了旧目录），改在授权根执行'));",
-        '          terminalSpec = { ...spec, cwd: startupGate.root };',
-        '        }',
+        '\t\tif (mode !== void 0) try { await handle.chmod(mode); } catch (error) {',
+        '\t\t\tconst code = error && error.code;',
+        '\t\t\tif (code !== "EACCES" && code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") throw error;',
+        '\t\t}',
       ].join('\n'),
     ],
   ]), diag);
 }
+
 
 /**
  * @param {{ coreDir: string, diag: (line: string) => void }} options
@@ -148,7 +118,6 @@ function patchCoreRuntimeFixes(options) {
   const diag = options && typeof options.diag === 'function' ? options.diag : () => {};
   if (!coreDir) return;
   patchFsLocal(coreDir, diag);
-  patchVmBash(coreDir, diag);
 }
 
 module.exports = { patchCoreRuntimeFixes };

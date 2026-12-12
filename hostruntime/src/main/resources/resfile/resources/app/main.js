@@ -1004,8 +1004,18 @@ try {
       const rss = rssMiB();
       const avail = availMiB();
       if (rss === null && avail === null) return;
+      /*
+       * 2026-12-11 内存观测：只记 RSS 分不清"真泄漏"与"堆外/ArrayBuffer 缓存"。
+       * 同一行补 heap/external/arrayBuffers（MiB），长会话缓升可按类拆账。
+       */
+      let usage = null;
+      try { usage = process.memoryUsage(); } catch (e) { /* 取不到就只记 rss */ }
+      const mib = (bytes) => (typeof bytes === 'number' && Number.isFinite(bytes) ? (bytes / 1048576).toFixed(0) : '?');
       appendMem('rss=' + (rss === null ? '?' : rss.toFixed(1)) + 'MiB avail='
-        + (avail === null ? '?' : avail.toFixed(0)) + 'MiB');
+        + (avail === null ? '?' : avail.toFixed(0)) + 'MiB'
+        + ' heap=' + (usage === null ? '?' : mib(usage.heapUsed))
+        + ' ext=' + (usage === null ? '?' : mib(usage.external))
+        + ' ab=' + (usage === null ? '?' : mib(usage.arrayBuffers)));
       /*
        * ── 工作负载快照（2026-11-03，平板后台任务修复）────────────────────────
        *
@@ -2121,6 +2131,21 @@ function stage(name, extra) {
   bootStage = name;
   const at = Date.now() - BOOT_T0;
   if (name !== 'BOOT_ERR') BOOT_STAGES[name] = at;
+  /*
+   * 2026-12-11 启动耗时可见化：逐段 stage 行本来就有，但"这一轮到底慢在哪"要翻很多行。
+   * 在 host-ready 落盘那一跳打一行汇总（总耗时 + 最慢三段），与 host-ready.json 的
+   * stages 字段同源，便于对比 6.7 s ~ 29.9 s 的波动。
+   */
+  if (name === 'BOOT_65_AUTH_URL') {
+    try {
+      const top = Object.entries(BOOT_STAGES)
+        .sort((left, right) => right[1] - left[1])
+        .slice(0, 3)
+        .map(([key, ms]) => key.replace(/^BOOT_\d+_/, '') + '=' + ms + 'ms')
+        .join(' ');
+      console.log('[dshm-host] 启动分段汇总 total=' + at + 'ms 最慢: ' + top);
+    } catch (e) { /* 汇总失败不影响启动 */ }
+  }
   const suffix = extra === undefined || extra === '' ? '' : ' ' + extra;
   console.log(`[dshm-host] ${name}${suffix} (+${at}ms)`);
 }
@@ -9595,9 +9620,8 @@ async function start() {
     } catch (e) {
       diag(`python worker：停止时 terminate 失败（不影响关闭链）：${String(e).slice(0, 160)}`);
     }
-    // 【P0-1 / docs/388】关 Host **之前**先让 guest VM 走 QMP `quit` 优雅关机。
-    // QEMU 是同进程 worker 线程，直接 `process.exit(0)` 会在 guest 刷盘完成前把它杀掉，
-    // 留下半写的 rootfs.qcow2（stage() 只在镜像不存在时重拷 ⇒ 坏镜像跨启动持久化）。
+    // 【P0-1 / docs/388】关 Host **之前**先停 UML 会话（等其 worker 退出）。
+    // UML 是宿主进程内的原生线程，直接 `process.exit(0)` 会让 guest 在刷盘/收尾前消失。
     // 宿主（CommonJS）与插件（ESM）之间没有 import 关系，用进程级 Set 当唯一接线点：
     // 插件在 apply() 里注册 `shutdown()`，宿主在这里取出并**等它 settle**。
     const HOST_STOP_HOOK_TIMEOUT_MS = 10000;

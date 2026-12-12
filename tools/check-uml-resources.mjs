@@ -72,7 +72,7 @@ const end = exec.indexOf(endMark, begin) + endMark.length;
 assert.ok(begin > 0 && end > begin, 'guest git 包装必须存在');
 const script = Function(`return [${exec.slice(begin, end)}]`)().slice(1).join('\n');
 for (const token of ['GIT_HTTP_LOW_SPEED_TIME', 'GIT_HTTP_LOW_SPEED_LIMIT', 'timeout "$budget"',
-  'ls-remote', 'rc" = "124"']) {
+  'ls-remote', 'rc" = "124"', 'DSHM_GIT_DEBUG']) {
   assert.ok(script.includes(token), `guest git 包装缺少护栏：${token}`);
 }
 const dir = mkdtempSync(join(tmpdir(), 'dshm-git-wrapper-'));
@@ -85,7 +85,7 @@ const probe = script.replaceAll('/usr/bin/git', 'fakegit');
 const harness = 'fakegit() { printf "%s|%s|%s\\n" "$GIT_HTTP_LOW_SPEED_LIMIT" "$GIT_HTTP_LOW_SPEED_TIME" "$*"; return "${PROBE_RC:-0}"; }; timeout() { printf "budget=%s\\n" "$1"; shift; "$@"; };\n';
 for (const [args, budget] of [[['ls-remote', 'origin', 'HEAD'], 90], [['-C', '/workspace', 'fetch', 'origin'], 1800]]) {
   const run = spawnSync('sh', ['-c', harness + probe, 'git', ...args], { encoding: 'utf8', env: { PATH: process.env.PATH } });
-  assert.equal(run.status, 0); assert.ok(run.stdout.includes(`budget=${budget}\n1|60|${args.join(' ')}`));
+  assert.equal(run.status, 0); assert.ok(run.stdout.includes(`budget=${budget}\n1000|60|${args.join(' ')}`));
 }
 const fail = spawnSync('sh', ['-c', harness + probe, 'git', 'push', 'origin'], { encoding: 'utf8', env: { PATH: process.env.PATH, PROBE_RC: '128', DSHM_GIT_TIMEOUT: '120', GIT_HTTP_LOW_SPEED_LIMIT: '10', GIT_HTTP_LOW_SPEED_TIME: '80' } });
 assert.equal(fail.status, 128); assert.ok(fail.stdout.includes('budget=120\n10|80|push origin')); assert.ok(fail.stderr.includes('原始错误'));

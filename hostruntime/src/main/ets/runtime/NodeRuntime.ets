@@ -499,7 +499,7 @@ export class NodeRuntime implements RuntimePort {
       && (entryModule === 'entry' || facts.form === FormFactor.DESKTOP);
     /*
      * 型号族（`deviceInfo.model`）单独读一次：它不参与 DeviceFacts 快照（那份是 UI 断点用的），
-     * 只作为 Host 侧设备事实的兜底 —— `dshm-vm-bash` 拿它判「这条设备走原生 PTY、不该拉 QEMU」。
+     * 只作为 Host 侧设备事实的兜底 —— `dshm-vm-bash` 拿它判「这条设备走原生 PTY、不该拉起 UML」。
      * 读失败一律空串，绝不影响启动（docs/262）。
      */
     const familyModel: string = readFamilyModel();

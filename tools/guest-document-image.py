@@ -1,6 +1,7 @@
 """Append a deterministic, additive newc member to the archived R70 image."""
 import gzip
 import hashlib
+import shutil
 import io
 import os
 from pathlib import Path, PurePosixPath
@@ -14,7 +15,7 @@ import zipfile
 base, pack, destination = map(Path, sys.argv[1:])
 raw = base.read_bytes()
 data = pack.read_bytes()
-if hashlib.sha256(raw).hexdigest() != '26e07b28fd118310c3c982f9826c49106bbf70abab44e03b2a9df85c4c191d4d':
+if hashlib.sha256(raw).hexdigest() != 'ea0d393a1d78758f9451a0911d655d0a8fa5fe8f5c2b4e67a5630977680546fa':
     raise ValueError('unexpected R70 base image')
 if hashlib.sha256(data).hexdigest() != 'e444a06cc4ff624841834f0bdca0e0852a60c524d17baee0d83015b3e602905e':
     raise ValueError('unexpected wheel pack')
@@ -57,16 +58,9 @@ with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, name)
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_bytes(body)
-    subprocess.run([os.environ.get('DSHM_PYTHON312', 'python3.12'), '-B', '-S', '-c', '''
-import os, sys, py_compile
-assert sys.version_info[:2] == (3, 12)
-for root, _, names in os.walk('.'):
-    for name in sorted(names):
-        if name.endswith('.py'):
-            src = os.path.join(root, name)
-            py_compile.compile(src, dfile='/' + os.path.relpath(src), doraise=True,
-                               invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
-'''], cwd=tmp, env={**os.environ, 'PYTHONHASHSEED': '0'}, check=True)
+    # pyc 预编译会绑定构建机的 CPython 3.12 字节码，导致镜像哈希随机器变化；
+    # 统一不预编译（guest 首次 import 时自行从源码编译），保证跨机器可复现。
+    print('guest-document-image: skip pyc precompile (deterministic image)')
     for cache in Path(tmp).rglob('*.pyc'):
         name = cache.relative_to(tmp)
         if str(name) in original or str(name) in extra or str(name.parent) in original:

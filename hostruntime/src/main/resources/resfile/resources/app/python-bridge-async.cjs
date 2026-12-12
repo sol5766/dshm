@@ -16,7 +16,15 @@ function create({ executable, env, roots, workspace }) {
       if (stopped) throw Error('Python host stopped');
       if (signal?.aborted) throw Error('Python request cancelled');
       if (active) throw Error('Python busy');
-      const rootPath = sessionRoot || globalThis.__DSHM_PYTHON_UML__?.workspace?.() || workspace;
+      /*
+       * 【2026-12-11 P0-1】端侧 UML 是唯一后端时，root 必须取 UML 授权根：
+       * 会话沿用的旧工作区（如 Documents/Test）在宿主侧"存在且位于 ORIGINAL_HOME"，
+       * 旧逻辑因此放行，但 guest 只挂了授权根 ⇒ `cd` 在 guest 内失败，python 全不可用。
+       * 以 UML 授权根为准，并把 cwd 收缩到根内（只收不扩）。
+       */
+      const uml = globalThis.__DSHM_PYTHON_UML__;
+      const umlRoot = uml && typeof uml.workspace === 'function' ? uml.workspace() : undefined;
+      const rootPath = umlRoot || sessionRoot || workspace;
       if (!rootPath || !path.isAbsolute(rootPath)) throw Error('absolute workspace required');
       const root = fs.realpathSync(rootPath);
       if (!roots.some(value => {
@@ -24,15 +32,22 @@ function create({ executable, env, roots, workspace }) {
         catch { return false; }
       })) throw Error('workspace outside allowed roots');
       if (cwd && !path.isAbsolute(cwd)) throw Error('absolute cwd required');
-      cwd = fs.realpathSync(cwd || root);
+      let resolvedCwd;
+      try {
+        resolvedCwd = fs.realpathSync(cwd || root);
+      } catch {
+        console.warn(`[dshm-python] cwd ${cwd} 不存在或不可达，改在授权根 ${root} 执行`);
+        resolvedCwd = root;
+      }
       /*
        * 【2026-12-09 修复（复测 P0-1）】会话沿用了旧工作区目录时 cwd 不在授权根内；
        * 直接拒绝会让 python 工具整体不可用 ⇒ 收缩到授权根执行（只收不扩）。
        */
-      if (!inside(root, cwd)) {
+      if (!inside(root, resolvedCwd)) {
         console.warn(`[dshm-python] cwd ${cwd} 不在授权根 ${root} 内（会话沿用了旧目录），改在授权根执行`);
-        cwd = root;
+        resolvedCwd = root;
       }
+      cwd = resolvedCwd;
       if (!fs.statSync(cwd).isDirectory()) throw Error('cwd outside workspace or not a directory');
       if (!['-c', '-m', '-V', '--version'].includes(argv[0])) {
         const file = fs.realpathSync(path.resolve(cwd, argv[0]));
