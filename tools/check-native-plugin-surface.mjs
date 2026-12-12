@@ -3158,6 +3158,16 @@ function checkInputOverlayProxyMethods(source) {
   surface.publishInputOverlayRightWidth(120);
   surface.publishInputOverlayRightWidth(0);
   assert.deepEqual(widths, [120, 0], 'only real right-slot width changes may reach the native composer');
+
+  // 左槽宽度同一口径：只上报变化值。
+  const leftWidths = [];
+  surface.inputOverlayLeftWidth = 0;
+  surface.onInputOverlayLeftSize = (width) => { leftWidths.push(width); };
+  surface.publishInputOverlayLeftWidth(0);
+  surface.publishInputOverlayLeftWidth(96);
+  surface.publishInputOverlayLeftWidth(96);
+  surface.publishInputOverlayLeftWidth(0);
+  assert.deepEqual(leftWidths, [96, 0], 'only real left-slot width changes may reach the native composer');
 }
 
 function checkInputOverlaySnapshotScript(source) {
@@ -3228,8 +3238,85 @@ function checkInputOverlaySnapshotScript(source) {
   const badRight = evaluate('input-overlay', { ...sourceSnapshot, right: { width: 'wide', height: null, controls: [] } });
   assert.deepEqual(JSON.parse(JSON.stringify(badRight.right)), { width: 0, height: 0, controls: [] },
     'a malformed right slot measurement must collapse to zero');
+  /*
+   * 左槽（`conversation.input.left`）与右槽同一口径：默认零尺寸、实测值原样透传、坏值收零。
+   * 这三条挡住"页面挂了左槽、脚本没带出去 ⇒ 原生永远读到 0 宽、左槽不预留"的退化。
+   */
+  assert.deepEqual(JSON.parse(JSON.stringify(result.left)), { width: 0, height: 0, controls: [] },
+    'a page without a left slot must report a zero-sized left slot');
+  const leftSnapshot = {
+    ...sourceSnapshot,
+    left: { width: 96, height: 28,
+      controls: [{ id: 'left-dshCbLeft', rect: { x: 240, y: 700, width: 96, height: 28 } }] },
+  };
+  const withLeft = evaluate('input-overlay', leftSnapshot);
+  assert.deepEqual(JSON.parse(JSON.stringify(withLeft.left)), leftSnapshot.left,
+    'the generated snapshot script must pass the measured left slot through unchanged');
+  const badLeft = evaluate('input-overlay', { ...sourceSnapshot, left: { width: 'wide', height: null, controls: [] } });
+  assert.deepEqual(JSON.parse(JSON.stringify(badLeft.left)), { width: 0, height: 0, controls: [] },
+    'a malformed left slot measurement must collapse to zero');
   const rejected = evaluate('settings', sourceSnapshot);
   assert.equal(rejected.ready, false, 'the real mode gate must reject a page that reports another mode');
+}
+
+/**
+ * 侧槽（右 / 左）预留矩形推给页面这一步：两侧走同一个 push，只换桥方法名；
+ * 空串 / 坏 JSON 一律推 `null`（页面据此收回内容，原生同时撤掉预留位）。
+ * 判据跑在真实源码片段上，挡住"左槽忘了接线 / 坏矩形照发 / 守卫丢了"的退化。
+ * @param source - `DesktopNativePluginSurface.ets` 源文本。
+ */
+function checkInputOverlaySideAnchors(source) {
+  const start = source.indexOf('  private pushInputOverlaySideAnchor(');
+  const end = source.indexOf('\n  private inputOverlayStateChanged(): void {', start);
+  assert.ok(start >= 0 && end > start, 'input-overlay side anchors must stay extractable');
+  const code = source.slice(start, end);
+  const Surface = runInNewContext(stripTypeScriptTypes(
+    `class SideAnchorSurface {\n${code}\n}\nSideAnchorSurface`, { mode: 'strip' }), {
+      ...modeConstants,
+      desktopNativePluginSurfaceMode: nativeModeFunction(source),
+      parseJson: (value) => {
+        if (typeof value !== 'string' || value.length === 0) return undefined;
+        try { return JSON.parse(value); } catch (_) { return undefined; }
+      },
+      getNumber: (record, key) => (record === null || record === undefined ? undefined : record[key]),
+    }, { timeout: 1000 });
+  const surface = new Surface();
+  const scripts = [];
+  surface.alive = true;
+  surface.readyDoc = true;
+  surface.mode = 'input-overlay';
+  surface.origin = 'https://client.example';
+  surface.sessionId = 'session-A';
+  surface.revision = 4;
+  surface.documentEpoch = 2;
+  surface.acceptDocument = (href) => typeof href === 'string' && href.startsWith('https://client.example');
+  surface.current = () => true;
+  // 生产形态判定由真实 `inputOverlayMode()` 提供；这里只让被测片段用它，不重写它的语义。
+  surface.inputOverlayMode = () => surface.mode === 'input-overlay';
+  surface.controller = {
+    getUrl: () => 'https://client.example/conversation',
+    runJavaScript: (script) => { scripts.push(script); return Promise.resolve(''); },
+  };
+  surface.inputOverlayLeftAnchor = '';
+  surface.inputOverlayLeftAnchorChanged();
+  surface.inputOverlayRightAnchor = JSON.stringify({ x: 10, y: 20, width: 40, height: 28 });
+  surface.inputOverlayRightAnchorChanged();
+  assert.equal(scripts.length, 2, 'both side anchors must reach the page through one shared push');
+  assert.match(scripts[0], /api\.setInputLeftAnchor\(null\)/,
+    'an empty left anchor must be pushed as null so the page retracts the left slot');
+  assert.match(scripts[1], /api\.setInputRightAnchor\(\{/,
+    'the right wrapper must push through setInputRightAnchor');
+  assert.match(scripts[1], /api\.sessionId==="session-A"/, 'side anchors must stay bound to the exact session');
+  scripts.length = 0;
+  surface.inputOverlayLeftAnchor = '{oops';
+  surface.inputOverlayLeftAnchorChanged();
+  assert.match(scripts[0], /api\.setInputLeftAnchor\(null\)/,
+    'a malformed left anchor must degrade to null instead of a broken rectangle');
+  scripts.length = 0;
+  surface.readyDoc = false;
+  surface.inputOverlayRightAnchor = JSON.stringify({ x: 1, y: 2, width: 3, height: 4 });
+  surface.inputOverlayRightAnchorChanged();
+  assert.equal(scripts.length, 0, 'side anchors must not be pushed before the document is ready');
 }
 
 function checkConversationInputOverlay(source, draftSource = draftReferences) {
@@ -3989,7 +4076,7 @@ function checkInputOverlayRightSnapshot(source) {
   const end = source.indexOf('/** `snapshot()` 的归一化结果', start);
   assert.ok(start >= 0 && end > start, 'input-overlay right-slot parsing must stay extractable');
   const parse = runInNewContext(stripTypeScriptTypes(
-    `${source.slice(start, end)}\n({ parseInputOverlayRegions, parseInputOverlayRightSize })`, { mode: 'strip' }), {
+    `${source.slice(start, end)}\n({ parseInputOverlayRegions, parseInputOverlaySideSize })`, { mode: 'strip' }), {
     getArray: (holder, key) => (holder !== null && typeof holder === 'object' && Array.isArray(holder[key])
       ? holder[key] : undefined),
     getRecord: (holder, key) => {
@@ -4014,12 +4101,17 @@ function checkInputOverlayRightSnapshot(source) {
     rect: { x: 0, y: 0, width: 0, height: 28 } }] } }))), [],
     'a zero-width right-slot rectangle must never reach responseRegion');
 
-  assert.equal(parse.parseInputOverlayRightSize({ right: { width: 121.5, height: 28 } }, 'width'), 121.5);
-  assert.equal(parse.parseInputOverlayRightSize({ right: { width: 0, height: 28 } }, 'width'), 0);
-  assert.equal(parse.parseInputOverlayRightSize({ right: { width: 5000, height: 28 } }, 'width'), 0,
+  assert.equal(parse.parseInputOverlaySideSize({ right: { width: 121.5, height: 28 } }, 'right', 'width'), 121.5);
+  assert.equal(parse.parseInputOverlaySideSize({ right: { width: 0, height: 28 } }, 'right', 'width'), 0);
+  assert.equal(parse.parseInputOverlaySideSize({ right: { width: 5000, height: 28 } }, 'right', 'width'), 0,
     'an implausible right-slot width must collapse to zero instead of reserving toolbar space');
-  assert.equal(parse.parseInputOverlayRightSize({ right: { height: 28 } }, 'width'), 0);
-  assert.equal(parse.parseInputOverlayRightSize({}, 'width'), 0);
+  assert.equal(parse.parseInputOverlaySideSize({ right: { height: 28 } }, 'right', 'width'), 0);
+  assert.equal(parse.parseInputOverlaySideSize({}, 'right', 'width'), 0);
+  // 左槽走同一个解析：换了 side 就只读 `left`，绝不把右槽的宽当左槽。
+  assert.equal(parse.parseInputOverlaySideSize({ left: { width: 96, height: 28 } }, 'left', 'width'), 96);
+  assert.equal(parse.parseInputOverlaySideSize({ right: { width: 120, height: 28 } }, 'left', 'width'), 0,
+    'the left slot must never inherit the right slot measurement');
+  assert.equal(parse.parseInputOverlaySideSize({ left: { width: -1, height: 28 } }, 'left', 'width'), 0);
 }
 
 function nativeModeFunction(source) {
@@ -4091,6 +4183,7 @@ checkInputTriggerSurfaceStartup(nativeSurface);
 checkInputOverlayProxyScope(nativeSurface);
 checkInputOverlayProxyMethods(nativeSurface);
 checkInputOverlaySnapshotScript(nativeSurface);
+checkInputOverlaySideAnchors(nativeSurface);
 checkInputOverlayRightSnapshot(nativeSurface);
 checkInputOverlaySurfaceMount(conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
@@ -4299,6 +4392,24 @@ if (process.argv.includes('--self-test')) {
     'portals: Array.isArray(value.portals) ? value.portals.slice(0, 32) : [],', 'portals: [],');
   assert.ok(inputOverlaySnapshotDropsPortals !== nativeSurface, 'expected input-overlay portals passthrough mutation anchor was not found');
   assert.throws(() => checkInputOverlaySnapshotScript(inputOverlaySnapshotDropsPortals));
+  const inputOverlaySnapshotDropsLeft = nativeSurface.replace(
+    'left: (function () {\n            const left = value.left;',
+    'left: (function () {\n            return { width: 0, height: 0, controls: [] };\n            const left = value.left;');
+  assert.ok(inputOverlaySnapshotDropsLeft !== nativeSurface,
+    'expected input-overlay left-slot passthrough mutation anchor was not found');
+  assert.throws(() => checkInputOverlaySnapshotScript(inputOverlaySnapshotDropsLeft));
+  const inputOverlayLeftAnchorMiswired = nativeSurface.replace(
+    "this.pushInputOverlaySideAnchor(this.inputOverlayLeftAnchor, 'setInputLeftAnchor');",
+    "this.pushInputOverlaySideAnchor(this.inputOverlayLeftAnchor, 'setInputRightAnchor');");
+  assert.ok(inputOverlayLeftAnchorMiswired !== nativeSurface,
+    'expected input-overlay left-slot anchor wiring mutation anchor was not found');
+  assert.throws(() => checkInputOverlaySideAnchors(inputOverlayLeftAnchorMiswired));
+  const inputOverlayLeftAnchorUnguarded = nativeSurface.replace(
+    "private pushInputOverlaySideAnchor(anchorJson: string, method: string): void {\n    if (!this.alive || !this.readyDoc || !this.inputOverlayMode()) { return; }",
+    "private pushInputOverlaySideAnchor(anchorJson: string, method: string): void {");
+  assert.ok(inputOverlayLeftAnchorUnguarded !== nativeSurface,
+    'expected input-overlay side-anchor guard mutation anchor was not found');
+  assert.throws(() => checkInputOverlaySideAnchors(inputOverlayLeftAnchorUnguarded));
   const paneInputOverlayNoRevision = conversationPane.replace(
     'this.inputOverlayNativeRevision !== this.inputOverlayCaptureRevision ||', 'false ||');
   assert.ok(paneInputOverlayNoRevision !== conversationPane, 'expected composer revision guard mutation anchor was not found');

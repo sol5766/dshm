@@ -457,6 +457,16 @@ export struct DesktopConversationPane {
   private inputRightCaptureDraft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   private inputRightCaptureRevision: number = -1;
   private inputRightCaptureSerial: number = 0;
+  /**
+   * `conversation.input.left` 的原生预留位，与右槽同构：宽度由页面报告的左槽固有宽度决定
+   * （0 = 不预留），`inputLeftAnchor` 是这块预留位在页面坐标里的矩形。
+   */
+  @State private inputLeftWidth: number = 0;
+  @State private inputLeftAnchor: string = '';
+  private inputLeftNativeX: number = 0;
+  private inputLeftNativeY: number = 0;
+  private inputLeftNativeWidth: number = 0;
+  private inputLeftNativeHeight: number = 0;
   private readonly composerSystemMaterial = composerMaterial();
   private readonly composerBarModifier: CommonModifier = new CommonModifier();
   private readonly composerAddMaterial = composerButtonMaterial($r('app.color.composer_selector_fill'));
@@ -2605,12 +2615,17 @@ export struct DesktopConversationPane {
     }
   }
 
-  /** 覆盖层不在时撤销右槽预留位：没有页面内容就不该在原生输入区留一块点不到的空白。 */
+  /** 覆盖层不在时撤销侧槽预留位：没有页面内容就不该在原生输入区留一块点不到的空白。 */
   private resetInputRightPlaceholder(): void {
     this.inputRightCaptureJson = '';
-    if (this.inputRightWidth === 0 && this.inputRightAnchor.length === 0) { return; }
-    this.inputRightWidth = 0;
-    this.inputRightAnchor = '';
+    if (this.inputRightWidth !== 0 || this.inputRightAnchor.length !== 0) {
+      this.inputRightWidth = 0;
+      this.inputRightAnchor = '';
+    }
+    if (this.inputLeftWidth !== 0 || this.inputLeftAnchor.length !== 0) {
+      this.inputLeftWidth = 0;
+      this.inputLeftAnchor = '';
+    }
   }
 
   private completeComposerHydrationIfApplied(): boolean {
@@ -2831,6 +2846,19 @@ export struct DesktopConversationPane {
     }
     this.inputRightAnchor = JSON.stringify({ x: x, y: y, width: this.inputRightNativeWidth,
       height: this.inputRightNativeHeight });
+  }
+
+  /** 左槽预留位在页面坐标里的矩形（与右槽同一换算：原生全局位置减覆盖层视口原点）。 */
+  private updateInputLeftAnchor(): void {
+    const x: number = this.inputLeftNativeX - this.inputOverlayViewportX;
+    const y: number = this.inputLeftNativeY - this.inputOverlayViewportY;
+    if (this.inputLeftWidth <= 0 || this.inputLeftNativeWidth <= 0 || this.inputLeftNativeHeight <= 0 ||
+      x < 0 || y < 0) {
+      this.inputLeftAnchor = '';
+      return;
+    }
+    this.inputLeftAnchor = JSON.stringify({ x: x, y: y, width: this.inputLeftNativeWidth,
+      height: this.inputLeftNativeHeight });
   }
 
   private insertVoice(text: string, insertion?: DesktopVoiceInsertion): boolean {
@@ -5016,6 +5044,8 @@ export struct DesktopConversationPane {
     let width: number = COMPOSER_TOOLBAR_BUTTON;
     if (this.composerHasPermission()) { width += gap + this.composerPermissionWidth; }
     if (this.composerPlanActive()) { width += gap + this.composerPlanWidth; }
+    // 左槽宽度来自页面实测快照，不需要等原生量：有内容就整块计入 leading 组。
+    if (this.inputLeftWidth > 0) { width += gap + this.inputLeftWidth; }
     return width;
   }
 
@@ -5151,6 +5181,18 @@ export struct DesktopConversationPane {
             if (width > 0 && width !== this.composerPlanWidth) { this.composerPlanWidth = width; }
           })
       }, (owner: string): string => owner)
+      // 左侧插件控件（`conversation.input.left`）的原生预留位：原版把它排在权限 / 计划药丸之后，
+      // 也就是 leading 组的末尾。宽度为 0 时整块不出现，输入区外观与没有该插槽时逐像素一致。
+      if (this.inputLeftWidth > 0) {
+        Row().key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28)
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.inputLeftNativeX = Number(area.globalPosition.x);
+            this.inputLeftNativeY = Number(area.globalPosition.y);
+            this.inputLeftNativeWidth = Number(area.width);
+            this.inputLeftNativeHeight = Number(area.height);
+            this.updateInputLeftAnchor();
+          })
+      }
     }.width(this.composerLeadingWidth()).flexShrink(0)
   }
 
@@ -6169,6 +6211,7 @@ export struct DesktopConversationPane {
           inputOverlayAnchor: this.inputOverlayAnchor,
           inputOverlayState: this.inputOverlayState,
           inputOverlayRightAnchor: this.inputRightAnchor,
+          inputOverlayLeftAnchor: this.inputLeftAnchor,
           inputOverlayDismissRequest: this.inputOverlayDismissRequest,
           onInputOverlayCapture: (): string => this.inputOverlayCapture(),
           onInputOverlayInsert: (snapshot: string, text: string): boolean => this.inputOverlayInsert(snapshot, text),
@@ -6178,6 +6221,14 @@ export struct DesktopConversationPane {
             if (next !== this.inputRightWidth) {
               this.inputRightWidth = next;
               this.updateInputRightAnchor();
+            }
+          },
+          // 左槽同口径：内容宽度 + 间距，0 即收回原生预留位。
+          onInputOverlayLeftSize: (width: number): void => {
+            const next: number = Math.max(0, Math.min(320, Math.ceil(width) + (width > 0 ? 6 : 0)));
+            if (next !== this.inputLeftWidth) {
+              this.inputLeftWidth = next;
+              this.updateInputLeftAnchor();
             }
           },
           onInputRightCapture: (): string => this.inputRightCapture(),

@@ -6912,6 +6912,9 @@ const INPUT_OVERLAY_ANCHOR_GLOBAL = '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_ANCHOR__
 /** 右槽（conversation.input.right）容器；属性值就是会话 id，与浮层卡片同源。 */
 const INPUT_RIGHT_ATTR = 'data-dshm-native-input-right';
 const INPUT_RIGHT_CONTENT_ATTR = 'data-dshm-native-input-right-content';
+/** 左槽（conversation.input.left）容器；口径与右槽完全一致，只是贴左边。 */
+const INPUT_LEFT_ATTR = 'data-dshm-native-input-left';
+const INPUT_LEFT_CONTENT_ATTR = 'data-dshm-native-input-left-content';
 /** 右槽内联编辑器被“窗口失焦”误伤后要回焦点的重试间隔，以及坚持多久（覆盖宿主焦点交接与键盘弹出）。 */
 const INPUT_RIGHT_FOCUS_RETRY_MS = 50;
 const INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS = 4000;
@@ -6919,6 +6922,8 @@ const INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS = 4000;
 const INPUT_RIGHT_BEND_WINDOW_MS = 300;
 /** 原生写入的右槽预留矩形（与浮层锚点同一 viewport CSS px 坐标系）。 */
 const INPUT_OVERLAY_ANCHOR_GLOBAL_RIGHT = '__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__';
+/** 左槽预留矩形，坐标系与右槽相同。 */
+const INPUT_OVERLAY_ANCHOR_GLOBAL_LEFT = '__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__';
 const INPUT_OVERLAY_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_INPUT_OVERLAY + '"]';
 const INPUT_OVERLAY_CSS = [
 	INPUT_OVERLAY_SCOPE + '{background:transparent!important}',
@@ -6956,7 +6961,18 @@ const INPUT_OVERLAY_CSS = [
 		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] select,'
 		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] textarea,'
 		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] [role="button"],'
-		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_RIGHT_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}',
+	// 左槽容器：与右槽同一套露出纪律（容器不吃事件、真实控件吃事件）。
+	INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + ']{visibility:visible!important;box-sizing:border-box!important;pointer-events:none!important}',
+	INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '],'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_CONTENT_ATTR + ']{opacity:1!important;filter:none!important;background:none!important;border:0!important;box-shadow:none!important}',
+	INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] button,'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] a,'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] input,'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] select,'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] textarea,'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] [role="button"],'
+		+ INPUT_OVERLAY_SCOPE + ' [' + INPUT_LEFT_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}'
 ].join('');
 
 function inputOverlaySnapshot(state) {
@@ -6975,17 +6991,18 @@ function inputOverlaySnapshot(state) {
 		rootRect: state.anchor,
 		controls: [],
 		portals: [],
-		right: { width: 0, height: 0, controls: [] }
+		right: { width: 0, height: 0, controls: [] },
+		left: { width: 0, height: 0, controls: [] }
 	};
 }
 
 /**
- * 右槽预留矩形的校验。`null` 与非有限 / 负值 / 越界一律归为“不预留空间”，
+ * 侧槽（右 / 左）预留矩形的校验。`null` 与非有限 / 负值 / 越界一律归为“不预留空间”，
  * 由 web 侧把容器切到隐藏态（fail closed：宁可少画，也不给错位留口子）。
  * @param value - 原生下发的 `{x,y,width?,height?}` 或 `null`。
  * @returns 规范化矩形，或 `null`。
  */
-function inputRightAnchorValue(value) {
+function inputSideAnchorValue(value) {
 	if (value === null) return null;
 	if (!isRecord(value) || !Number.isFinite(value.x) || !Number.isFinite(value.y)) return null;
 	const width = value.width === undefined || value.width === null ? 0 : value.width;
@@ -6996,6 +7013,9 @@ function inputRightAnchorValue(value) {
 	return { x: value.x, y: value.y, width, height };
 }
 
+/** 右槽预留矩形（保留旧名：调用点与门禁都按这个入口读）。 */
+function inputRightAnchorValue(value) { return inputSideAnchorValue(value); }
+
 function applyInputOverlayMode(ctx) {
 	activeMode = MODE_INPUT_OVERLAY;
 	const sessionId = readSessionId();
@@ -7004,7 +7024,8 @@ function applyInputOverlayMode(ctx) {
 		opened: false,
 		error: sessionId.length > 0 ? '' : 'input-overlay-missing-session',
 		anchor: null,
-		rightAnchor: null
+		rightAnchor: null,
+		leftAnchor: null
 	};
 	const bridge = {
 		mode: MODE_INPUT_OVERLAY,
@@ -7015,10 +7036,12 @@ function applyInputOverlayMode(ctx) {
 			const snapshot = inputOverlaySnapshot(state);
 			if (snapshot.sessionId !== state.sessionId || !Array.isArray(snapshot.portals)
 				|| !Array.isArray(snapshot.controls)) return false;
-			// 右槽控件也算“里面”：否则按插件按钮会先把浮层关掉再触发按钮，动作丢失。
+			// 两侧槽的控件都算“里面”：否则按插件按钮会先把浮层关掉再触发按钮，动作丢失。
 			const rightControls = isRecord(snapshot.right) && Array.isArray(snapshot.right.controls)
 				? snapshot.right.controls : [];
-			const regions = snapshot.portals.concat(snapshot.controls, rightControls);
+			const leftControls = isRecord(snapshot.left) && Array.isArray(snapshot.left.controls)
+				? snapshot.left.controls : [];
+			const regions = snapshot.portals.concat(snapshot.controls, rightControls, leftControls);
 			for (let i = 0; i < regions.length; i++) {
 				const rect = regions[i].rect;
 				if (rect && x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height) return false;
@@ -7051,13 +7074,24 @@ function applyInputOverlayMode(ctx) {
 		},
 		setInputRightAnchor(value) {
 			// 契约：`null` / 非法输入 ⇒ 隐藏右槽；合法则发布给 web 侧并转发。
-			const anchor = inputRightAnchorValue(value);
+			const anchor = inputSideAnchorValue(value);
 			state.rightAnchor = anchor;
 			if (anchor === null) delete globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_RIGHT];
 			else globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_RIGHT] = anchor;
 			const child = globalThis[INPUT_OVERLAY_CLIENT_GLOBAL];
 			const applied = child !== null && typeof child === 'object' && child.sessionId === sessionId
 				&& typeof child.setRightAnchor === 'function' ? child.setRightAnchor(anchor) === true : true;
+			return anchor !== null && applied;
+		},
+		setInputLeftAnchor(value) {
+			// 左槽与右槽同一契约；两侧互不影响（各自只写自己的全局与容器）。
+			const anchor = inputSideAnchorValue(value);
+			state.leftAnchor = anchor;
+			if (anchor === null) delete globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_LEFT];
+			else globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_LEFT] = anchor;
+			const child = globalThis[INPUT_OVERLAY_CLIENT_GLOBAL];
+			const applied = child !== null && typeof child === 'object' && child.sessionId === sessionId
+				&& typeof child.setLeftAnchor === 'function' ? child.setLeftAnchor(anchor) === true : true;
 			return anchor !== null && applied;
 		},
 		captureInputOverlay() {
@@ -7197,6 +7231,9 @@ function applyInputOverlayMode(ctx) {
 			if (globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_RIGHT] === state.rightAnchor) {
 				delete globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_RIGHT];
 			}
+			if (globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_LEFT] === state.leftAnchor) {
+				delete globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL_LEFT];
+			}
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
 			state.sessionId = '';
@@ -7204,6 +7241,7 @@ function applyInputOverlayMode(ctx) {
 			state.error = '';
 			state.anchor = null;
 			state.rightAnchor = null;
+			state.leftAnchor = null;
 		};
 	}, PKG + ': native input overlay entry');
 }

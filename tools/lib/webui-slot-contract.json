@@ -271,8 +271,9 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "input-overlay",
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽；左槽内容宽度回传原生，在权限 / 计划药丸之后预留位"
     },
     {
       "id": "conversation.input.model",
@@ -313,7 +314,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "input-overlay",
-      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（右槽另把实测宽度回传原生）"
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（左右侧槽各把实测宽度回传原生）"
     },
     {
       "id": "conversation.input.permission",
@@ -346,7 +347,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "input-overlay",
-      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（右槽另把实测宽度回传原生）"
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（左右侧槽各把实测宽度回传原生）"
     },
     {
       "id": "conversation.plan-review.actions",
