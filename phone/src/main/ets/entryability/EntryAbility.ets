@@ -54,7 +54,7 @@ import {
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
-import { BackgroundTransfer } from '../system/BackgroundTransfer';
+import { BackgroundTransfer } from 'platform';
 import { startCardStateWatcher } from '../system/CardStateWatcher';
 import {
   ensureLegacyEntryStorageMigration,

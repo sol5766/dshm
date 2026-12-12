@@ -8,7 +8,7 @@ const read = p => readFileSync(p, 'utf8');
 const phone = p => read('phone/src/main/ets/' + p + '.ets');
 const entry = phone('entryability/EntryAbility');
 const web = phone('pages/WebApp');
-const service = phone('system/BackgroundTransfer');
+const service = read('platform/src/main/ets/notify/BackgroundTransfer.ets');
 const keeper = read('platform/src/main/ets/notify/KeepAlive.ets');
 const panel = read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js');
 const ts = s => stripTypeScriptTypes(s.replaceAll('export ', ''));

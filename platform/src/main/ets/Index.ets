@@ -18,6 +18,7 @@ export { NotifyPriority, NotifySlot } from './notify/NotifyTypes';
 export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/NotifyTypes';
 
 // ── 后台保活 ──
+export { BackgroundTransfer } from './notify/BackgroundTransfer';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
 
