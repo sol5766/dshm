@@ -390,6 +390,8 @@ ArkUI 会话主区支持 Maid Atelier 原版的背景图和顶部装饰，展开
 
 原生输入卡也使用同一次读取的 Maid Atelier 原版蕾丝图。输入卡保留原生材质和输入控件，蕾丝限制在顶部并随卡片宽度平铺。浏览器对照原版输入卡的素材哈希，验证蕾丝资源缺失时背景和侧栏素材仍可用。MatePad Edge 在 400 轮合成会话中验证了滚动、打开右坞后输入卡缩窄、输入并清空临时草稿。对应截图和真机记录见 `dist/acceptance/20261211-native-composer-skin/`。
 
+**宿主主题（`ui-theme.preference`）实测（2026-12-13，MatePad Edge）**：这个设置是 `applies: live` 的 `light | dark | system`。用 `settings/mutate` 从 `dark` 切到 `light` 后，原生壳（侧栏、会话、气泡、输入区、坞启动页、原生页签条）立即变浅，坞里的原版右坞面板与第三方画布面也一起变浅——插件面靠 Host 下发的 CSS 变量跟随，而不是原生逐像素重绘；切回 `dark` 同样全部复原，未出现半明半暗或残留浅色块。**代价**：切主题会触发整面重载（约 15–20 秒「正在加载设置…」，期间坞先空一次），且重载会轮换宿主 token（切完再拿旧 `token=…` 一定 401，要重新从 hilog 取）。因此「原生壳不复刻第三方皮肤 CSS」这条边界仍然成立——插件自带品牌色只作用于它自己的 WebView 面，原生 chrome 用系统设计令牌。证据 `dist/acceptance/20261213-theme-boundary/`（`round.json`、`screen-th01..th08.jpeg`）；同轮未测 `system` 档与字号/字体族四项。
+
 首次挂载与 Host ready 时读取实际插件状态。同一 Host、外观不变时，收到 `plugin-manager/changed` 后重新读取实际插件清单；只有 Maid Atelier 启用位变化时才清除原有图或重新采样。MatePad Edge 使用原版 Maid Atelier 0.2.0-alpha.1 和 400 轮、20,000 步合成会话，在另一窗口通过同一真实 Host 停用、启用时，已打开的子窗即时撤下并恢复会话背景、标题装饰、侧栏角饰、底部挂饰和输入蕾丝。子窗中的会话保持不变，没有发送消息；覆盖安装后的冷启动也恢复已启用皮肤。证据见 `dist/acceptance/20261211-native-skin-lifecycle/`，包括 `expanded-before.png`、`expanded-off.png`、`expanded-restored.png` 和 Host Toggle 回执。
 
 前轮验证 Maid Atelier 启停引起的素材撤下与重采；蕾丝偏好的有限映射与跨视图变化见下节。任意站点 CSS 仍只影响原版 ArkWeb 渲染区域，没有映射到任意 ArkUI 原生区域。
