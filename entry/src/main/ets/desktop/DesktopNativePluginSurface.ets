@@ -58,6 +58,12 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS: string = 'file-actions';
 /** 主区插件面板：插件独立注册的 WebUI 主面板，嵌在原生工作台的内容区。 */
 export const DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL: string = 'main-panel';
 /**
+ * 插件配置：把**某一个 bundle 的原版配置界面**（`plugins.bundle.config` + 该包注册的
+ * `settings.section`）挂进原生插件详情。页面驱动 stock 插件管理器进该包详情，只露出
+ * `[data-plugin-config]` 区块；目标包名由 `pluginConfigBundle` 注入，缺失即报错不猜。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG: string = 'plugin-config';
+/**
  * 会话视图：当前会话的原版会话视图页，与 `main-panel` 共用同一套原生外壳
  * （标题 / 分区选择器 / 原生返回 / 失败与重试），正文按页面 `snapshot()` 的
  * `sections` 由既有 `select(id)` 切换。会话归属必须**非空**且精确注入。
@@ -439,6 +445,9 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL) {
     return DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG;
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS) {
     return DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS;
@@ -1119,6 +1128,11 @@ export struct DesktopNativePluginSurface {
    */
   @Prop @Watch('cordisChanged') cordisPlugin: string = '';
   /**
+   * 插件配置面（`plugin-config`）的目标包名。空串 = 没有目标：页面直接报
+   * `plugin-config-bundle-missing`，绝不退到"某个包"的配置。变化即重载一次。
+   */
+  @Prop @Watch('pluginConfigChanged') pluginConfigBundle: string = '';
+  /**
    * 插件清单变化代号（宿主在 `onPluginManagerChanged` 时自增）。
    *
    * 原版页面的模块与槽位注册在文档加载时就固定了：插件被停用 / 启用 / 升级后，已挂载的
@@ -1181,6 +1195,8 @@ export struct DesktopNativePluginSurface {
   @State private optionsEmpty: boolean = false;
   /** 通用扩展页的原生空态（页面 ready 且报告 `general-extensions-empty`）。 */
   @State private generalExtensionsEmpty: boolean = false;
+  /** 插件配置面：目标包详情已在屏但没有配置区块（可显示结论，不是失败）。 */
+  @State private pluginConfigEmpty: boolean = false;
   /**
    * generalInline 的原版通用内容自然高度（vp，严格整数）。0 = 未就绪 / 空态 / 无测量标记：
    * 外层与 ArkWeb 都收成 0，只有探测期给 1vp 让 controller 保持存活。
@@ -1324,6 +1340,11 @@ export struct DesktopNativePluginSurface {
 
   /** 换 cordis 目标插件 = 换一页：整轮作废重载，别拿上一个插件的面板继续显示。 */
   private cordisChanged(): void {
+    this.restart();
+  }
+
+  /** 目标包变了：配置面必须换一个包重新进详情，直接重载一次最稳。 */
+  private pluginConfigChanged(): void {
     this.restart();
   }
 
@@ -1612,6 +1633,7 @@ export struct DesktopNativePluginSurface {
     this.assistantStale = false;
     this.optionsEmpty = false;
     this.generalExtensionsEmpty = false;
+    this.pluginConfigEmpty = false;
     this.generalInlineHeight = 0;
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上。
@@ -1738,6 +1760,7 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER || mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_OVERLAY ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU || mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER || this.inputOverlayMode() ||
+      this.pluginConfigMode() ||
       this.assistantActionsMode() || this.optionsOverlayMode() || this.sidebarMoreMode() ||
       this.sessionPanelMode();
   }
@@ -1844,6 +1867,11 @@ export struct DesktopNativePluginSurface {
 
   private inputOverlayMode(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY;
+  }
+
+  /** 插件配置面：只承接**一个**目标包的原版配置区块。 */
+  private pluginConfigMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG;
   }
 
   private fileActionsMode(): boolean {
@@ -2093,6 +2121,10 @@ export struct DesktopNativePluginSurface {
       `globalThis.__DSHM_NATIVE_PLUGIN_FILE_ACTION_TARGET__ = ${this.fileActionJson};` : '';
     const storageSignal: string = this.shareOriginalWebStorage && hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS
       ? desktopWorkspaceSkinStorageSignalScript(this.origin, String(this.revision)) : '';
+    // 插件配置面：只在该形态且包名非空时把目标包写给页面；页面缺目标报错、不猜。
+    const pluginConfigAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG &&
+      this.pluginConfigBundle.trim().length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__ = ${JSON.stringify(this.pluginConfigBundle.trim())};` : '';
     const script: string = `if (window === window.top) { try {
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};
       ${thirdPartyMenu}
@@ -2102,6 +2134,7 @@ export struct DesktopNativePluginSurface {
       ${actionCardId}
       ${commandLeading}
       ${cordisAssignment}
+      ${pluginConfigAssignment}
       ${inputOverlayAnchor}
       ${inputOverlayState}
       ${fileTarget}
@@ -2479,6 +2512,30 @@ export struct DesktopNativePluginSurface {
         this.inputOverlayCaptureToken = '';
         this.inputOverlayRightCaptureToken = '';
       }
+      return;
+    }
+    /*
+     * 插件配置面：页面要先把 stock 插件管理器点进目标包详情，包卡片 / 详情都可能晚于本页加载，
+     * 所以两个 pending 原因保持加载态并顺延桥接期限；`plugin-config-empty` 是"该包没有配置项"
+     * 的可显示结论，不落失败卡；其余（bundle 缺失）交给通用超时兜底。
+     */
+    if (this.pluginConfigMode()) {
+      if (snapshot.error === 'plugin-config-detail-pending' ||
+        snapshot.error === 'plugin-config-package-missing') {
+        this.bridgeDeadline = Date.now() + this.navigationTimeout();
+        this.surfaceState = STATE_LOADING;
+        return;
+      }
+      if (snapshot.error === 'plugin-config-bundle-missing') {
+        this.pluginConfigEmpty = false;
+        this.bodyReady = false;
+        this.surfaceState = STATE_FAILED;
+        return;
+      }
+      // `plugin-config-empty`：详情在屏但该包没有注册任何配置区块（原版 `configured=false`）。
+      this.pluginConfigEmpty = snapshot.error === 'plugin-config-empty';
+      this.bodyReady = snapshot.ready && !this.pluginConfigEmpty;
+      this.surfaceState = STATE_READY;
       return;
     }
     if (this.nativeMenuMode() && this.inlineActionMenuMode() && snapshot.sessionId !== this.sessionId) {
@@ -3485,6 +3542,9 @@ export struct DesktopNativePluginSurface {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER) {
       return $r('app.string.desktop_native_plugin_session_title');
     }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {
+      return $r('app.string.desktop_plugin_detail_stock_config');
+    }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU) {
       return $r('app.string.desktop_native_plugin_commands_title');
     }
@@ -3765,6 +3825,14 @@ export struct DesktopNativePluginSurface {
           .padding({ left: 24, right: 24 })
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .hitTestBehavior(HitTestMode.None)
+    } else if (this.pluginConfigMode() && this.pluginConfigEmpty) {
+      // 目标包已定位到 stock 详情，但原版没为它渲染配置区块：给可显示结论，不当失败卡。
+      Column() {
+        Text($r('app.string.desktop_plugin_stock_config_empty'))
+          .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .padding({ left: 24, right: 24 })
+      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+      .hitTestBehavior(HitTestMode.None)
     } else if (this.surfaceState === STATE_LOADING) {
       Column({ space: 10 }) {
         Progress({ value: 25, total: 100, type: ProgressType.Linear }).width(160)
@@ -3801,6 +3869,7 @@ export struct DesktopNativePluginSurface {
     return mode === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;
   }
 
@@ -3808,6 +3877,9 @@ export struct DesktopNativePluginSurface {
     const mode: string = desktopNativePluginSurfaceMode(this.mode);
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS) {
       return 'desktopGeneralExtensionsClose';
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {
+      return 'desktopPluginStockConfigClose';
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER) {
       return 'desktopNativePluginSessionClose';
@@ -3864,7 +3936,7 @@ export struct DesktopNativePluginSurface {
         }.width('100%')
       } else if (this.catalogReady &&
         desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER &&
-        !this.generalExtensionsMode()) {
+        !this.generalExtensionsMode() && !this.pluginConfigMode()) {
         // 会话工具页的可切换分区是可选项：页面 ready 而没有分区就只是"没有可切换项"，
         // 不能把一句"尚未提供分区"盖在原版工具页上（会话头部浮层因此不显示这行）。
         Text(this.emptyRes())
@@ -3896,7 +3968,9 @@ export struct DesktopNativePluginSurface {
       return this.overlayVisible ? 1 : 0;
     }
     // 助手消息操作面只在"这条消息的目标 + 会话"都对上时露出；否则等超时。
-    if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode()) {
+    // 插件配置面同理：只有 stock 详情里的原版配置区块真的在屏上（ready）才露出页面。
+    if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() ||
+      this.sessionPanelMode() || this.pluginConfigMode()) {
       return this.bodyReady ? 1 : 0;
     }
     // 会话视图只看正文快照：禁用后页面回落到原版普通聊天，绝不能再露出这一层。
@@ -3922,7 +3996,8 @@ export struct DesktopNativePluginSurface {
     if (this.inputOverlayMode()) {
       return this.bodyReady && this.inputOverlayRegions.length > 0 ? HitTestMode.Default : HitTestMode.None;
     }
-    if (this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode()) {
+    if (this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode() ||
+      this.pluginConfigMode()) {
       return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
     }
     if (this.conversationViewsMode()) {
@@ -3941,7 +4016,8 @@ export struct DesktopNativePluginSurface {
     if (this.nativeMenuMode() || this.commandMenuMode()) {
       return this.overlayVisible;
     }
-    if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode()) {
+    if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() ||
+      this.sessionPanelMode() || this.pluginConfigMode()) {
       return this.bodyReady;
     }
     if (this.conversationViewsMode()) {
@@ -3970,7 +4046,8 @@ export struct DesktopNativePluginSurface {
     if (this.inputOverlayMode()) {
       return this.bodyReady && this.inputOverlayRegions.length > 0;
     }
-    if (this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode()) {
+    if (this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode() ||
+      this.pluginConfigMode()) {
       return this.bodyReady;
     }
     if (this.conversationViewsMode()) {

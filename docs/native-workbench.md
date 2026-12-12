@@ -183,20 +183,27 @@ Stock WebUI 基线保留两种插入判据：B 在光标处插入 `synthetic-alp
 - **未覆盖**：左槽在窄窗 / 折行、插件条目随主题换宽后的二次重排；圆角与 turnTail 卡本轮未复跑（与本轮改动无交集）。
 - 证据见 [`input-left`](../dist/acceptance/20261213-input-left/)：`device-round.json`（读数与命令）、`device-lifecycle.json`（启停与重启四个布局快照与 RPC 回执）、`device-mock-reply.json`（回环 mock 配方、回复读数与清理结果）、`device-before-install.json` / `device-after-install.json`（覆盖安装前后数据目录指纹）、`layout-02-session.json`（a11y 树）、`screen-01-cold.jpeg` ~ `screen-04-reply-card.jpeg`、`host-bundle-42.js` 与 `host-bundle-scan.json` / `host-slot-registry.json`（设备下发的模块与槽位注册面）。
 
-### 第三方插件的配置界面仍只在原版插件页（2026-12-13 定位）
+### 第三方插件配置面 `plugins.bundle.config`（`plugin-config`，2026-12-13 落地）
 
-原生「插件」页能装、能升、能启停，但**插件自己贡献的配置表单没有承接面**。原版 `PluginManagerPage` 的详情页把两段渲染在同一个 `<section data-plugin-config>` 里：
+原生「插件」页能装、能升、能启停，但**插件自己贡献的配置表单没有承接面**。原版 `PluginManagerPage` 的详情页把两段渲染在同一个 `[data-plugin-config]` 里：
 
 ```js
 // dsh-client-ui-plugin-manager/lib/client.js（详情页）
-<sec data-plugin-config>{renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey: pkg.name })}</sec>
-{sections.map(s => <sec data-plugin-config>{renderFactory('settings.section.view', { id: s.id, close })}</sec>)}
+<div className={css.detail} data-plugin-detail={pkg.name}>
+  <sec data-plugin-config>{renderSlot('plugins.bundle.config', { view: 'page' }, { entryKey: pkg.name })}</sec>
+  {sections.map(s => <sec data-plugin-config>{renderFactory('settings.section.view', { id: s.id, close })}</sec>)}
+</div>
 ```
 
-- 第一段是 bundle 级配置（`plugins.bundle.config`，按包名 keyed）；第二段是**该包注册的每个 `settings.section` 内联在详情页里**（`plugins.detail.section`）。两段都只在原版插件页出现，而原生插件页是 ArkUI 自绘，代码里对 `plugins.bundle.config` / `plugins.detail.section` **零引用**。
-- 影响面：任何带配置的第三方包（桌宠的 memes/animations、朗读音色、费用计量显示项…）在原生侧只能看到「已启用」，看不到也改不了它的配置；`settings.section` 虽然能绕到原生「设置 → 插件界面」，但那是设置分区，不是插件详情里的那段内联。
-- 下一步（未做）：新增 `plugin-config` 形态，按 bundle 名把这两段挂进同一份插件页 ArkWeb（bundle 配置走 `plugins.bundle.config` + `entryKey`，内联分区走 `settings.section.view`），原生插件详情加一个「原版配置」入口；验收样本用已装的 `dsh-cost-meter`（有真实配置项，且不依赖模型）。
-- 契约同步：`plugins.bundle.config` 与 `plugins.detail.section` 的回退理由改成写清这两个原版锚点，其余 `plugins.*` 仍按「main 保留页」口径。
+- **为什么不能自己画**：`renderSlot` 只允许**注册者声明 children 的 entry** 渲染，第三方配置项只有原版插件管理器拿得到（自建容器会撞 `SlotOwnershipError`）。所以这一面无自绘表单，只有"把原版那段露出来"。
+- **页面侧（`mode: 'plugin-config'`）**：读 `__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__`（trim 后 1..256，空/超长报 `plugin-config-bundle-missing`）→ 选中 stock `plugins` 主面板（没注册就报 `plugin-config-package-missing`）→ 在 `li[data-plugin-package="<包名>"]` 的标题按钮上**点一次**进详情（`state.opened` 去重，避免观察器每拍重复点与原版导航互抢）→ 按 `data-plugin-detail="<包名>"` 精确匹配详情根 → 给 `[data-plugin-config]` 打标并判 ready；详情在屏但没有配置区块时报 `plugin-config-empty`（可显示结论，不是失败）。
+- **只露配置区块，不露详情外壳**：详情根 `position:fixed;inset:0` 铺满视口，`[data-plugin-detail]>*` 全部 `display:none`，再沿"区块 → 详情根"的祖先链打 `data-dshm-native-plugin-config-path` 逐级放行。这里踩过一次：配置区块是详情根的**孙子**（`.detail > .detailSections > section[data-plugin-config]`），只按"详情直接子节点"过滤会把 `.detailSections` 整块藏掉。表单自己弹出的 `dialog/menu/listbox/alert` 仍按 z-index 放行。
+- **原生入口与外壳**：`DesktopPluginsPane` 的插件详情动作行多一颗「原版配置」（`row.installed` 才出现），把包名交给 `DesktopWorkspace`；主区在同一内容列上叠一层 `DesktopNativePluginSurface`（`pluginConfigBundle` 是带 `@Watch` 的 `@Prop`，换包即 restart）。外壳沿用设置页口径：标题「原版配置」、`重新载入`、原生 `返回会话` 收回浮层；加载中顺延桥接期限（详情 / 卡片都可能晚于本页），包名缺失落失败卡，空态由原生画「当前插件没有原版配置项」。可见性/命中/可访问性/键盘焦点都只看 `bodyReady`，与助手消息面同一口径。
+- **未覆盖**：详情页里**不带** `[data-plugin-config]` 包裹的 `plugins.detail.section` 仍只在原版 WebUI 渲染（契约里继续标 `webui-fallback` 并写明原因）；`plugins.detail.actions` / `plugins.detail.badge` 属原生自绘动作行，不复刻。
+- **门禁**：`check-native-plugin-surface` 新增 `checkPluginConfig`——页面侧六个原因（bundle-missing / package-missing / detail-pending / ready / empty / 异包详情不认）、"只点一次"、祖先链打标、卸载清理（bridge / observer / timer / 根属性）；原生侧模式常量与允许表、`@Watch` 重启、document-start 注入、空态判定读 `error` 而不是 `ready`、可见性 / 命中 / 返回键 / 标题、以及面板入口与资源键；自检带 6 个变异体（只按包名文字认详情、每次扫描都点卡片、不标祖先链、空态当 ready、可见性漏判、返回键漏判）。`check-webui-slot-contract` 把 `plugins.bundle.config` 转为 `native / plugin-config`（原生 59 → 60）。
+- **真机（2026-12-13，MatePad Edge / `com.dshm.dshmstartupqa` / 核心 `0.2.3-alpha.3+dshm.28`）**：QA 身份签名构建、HSP→HAP 覆盖安装（未卸载、未清数据）。正样本 `dsh-cost-meter@1.9.111`：详情动作行出现「原版配置」，点开后在内容列 `[515,178][3120,2070]` 原样呈现原版配置页（概要 / 计费统计 / 额度 / 用量 / 价格 / 显示），页内可滚动、横幅关闭生效、点「用量」标签切页成功（命中与焦点都交给原版页面）；原生「返回会话」收回并回到插件详情。负样本 `dsh-pet@0.4.14`（没有注册配置区块）：原生空态「当前插件没有原版配置项」，不落失败卡。`aa force-stop` 冷启后重进详情，两个样本都可再次打开（冷启首次绘制时插件目录未到、详情动作行暂缺，重进详情即恢复，与本次改动无关）。
+- **契约同步**：`plugins.bundle.config` 的 note 改成写清这条入口与"只露配置区块"的口径，`plugins.detail.section` 的回退理由写清"内联分区随 `plugin-config` 露出，未包裹的那段仍在原版 WebUI"。
+- 证据见 [`plugin-config`](../dist/acceptance/20261213-plugin-config/)：`round.json`（步骤与读数索引）、`layout-10.json`（详情动作行的「原版配置」）、`layout-11.json`（配置页与原生外壳的 a11y 树）、`screen-11/12/19.jpeg`（配置页、页内交互、切标签）、`screen-23.jpeg` + `layout-23.json`（空态）、`screen-24~31.jpeg`（冷启后重进与两个样本）。
 
 ### 原版输入历史 `@sunshaobei/dsh-input-history@3.0.4`（2026-12-12）
 

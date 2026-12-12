@@ -6051,6 +6051,205 @@ function applyMainPanelMode(ctx) {
 	}, PKG + ': native main panel entry');
 }
 
+/**
+ * plugin-config：把**某个 bundle 的原版配置界面**挂进原生插件详情。
+ *
+ * 原版 `PluginManagerPage` 的详情页把两段渲染在同一个 `[data-plugin-detail]` 里：
+ *   · bundle 级配置 `plugins.bundle.config`（按包名 keyed）
+ *   · 该包注册的每个 `settings.section`（`settings.section.view` 工厂，内联成 `[data-plugin-config]`）
+ * 两个槽都只有插件管理器自己能渲染（槽位授权按“注册者声明 children”判定），所以这里**不自己画**，
+ * 只做三件事：选中 stock `plugins` 主面板 → 在包卡片上点一次「打开」进详情 → 只露出详情里的
+ * `[data-plugin-config]` 区块。原生据此把第三方插件的配置表单原样呈现，不改插件、不重画控件。
+ */
+const MODE_PLUGIN_CONFIG = 'plugin-config';
+const PLUGIN_CONFIG_GLOBAL = '__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__';
+const PLUGIN_CONFIG_ATTR = 'data-dshm-native-plugin-config';
+// 配置区块在原版详情里是**孙子辈**（`.detail > .detailSections > section[data-plugin-config]`），
+// 只按"隐藏详情直接子节点"过滤会把详情区整块藏掉。故把区块到详情之间的祖先也打标成"路径"，
+// 只放行路径上的节点。
+const PLUGIN_CONFIG_PATH_ATTR = 'data-dshm-native-plugin-config-path';
+const PLUGIN_CONFIG_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_PLUGIN_CONFIG + '"]';
+const PLUGIN_CONFIG_STYLE_TAG = CSS_TAG + '/plugin-config';
+const PLUGIN_CONFIG_CSS = [
+	PLUGIN_CONFIG_SCOPE + '{background:transparent!important}',
+	PLUGIN_CONFIG_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
+	// 详情容器整块铺满视口：祖先（侧栏 / 主区分栏）即便不可见也不再挤占布局。
+	PLUGIN_CONFIG_SCOPE + ' [data-plugin-detail]{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;overflow-x:hidden!important;overflow-y:auto!important;overscroll-behavior:contain;visibility:visible!important;z-index:80!important;box-sizing:border-box;padding:12px 12px 24px;background:var(--dsw-alias-bg-base,#f5f6f8);color:var(--dsw-alias-label-primary,#1f2328)}',
+	// 详情里的头部 / 动作 / 版本 / 来源都不属于"配置"：默认全藏，只沿路径放行到配置区块。
+	PLUGIN_CONFIG_SCOPE + ' [data-plugin-detail]>*{display:none!important}',
+	PLUGIN_CONFIG_SCOPE + ' [data-plugin-detail]>[' + PLUGIN_CONFIG_PATH_ATTR + '],'
+		+ PLUGIN_CONFIG_SCOPE + ' [data-plugin-detail]>[' + PLUGIN_CONFIG_ATTR + ']{display:block!important;visibility:visible!important}',
+	PLUGIN_CONFIG_SCOPE + ' [' + PLUGIN_CONFIG_PATH_ATTR + ']>*{display:none!important}',
+	PLUGIN_CONFIG_SCOPE + ' [' + PLUGIN_CONFIG_PATH_ATTR + ']>[' + PLUGIN_CONFIG_PATH_ATTR + '],'
+		+ PLUGIN_CONFIG_SCOPE + ' [' + PLUGIN_CONFIG_PATH_ATTR + ']>[' + PLUGIN_CONFIG_ATTR + ']{display:block!important;visibility:visible!important}',
+	PLUGIN_CONFIG_SCOPE + ' [' + PLUGIN_CONFIG_ATTR + ']{display:block!important;visibility:visible!important;margin:0 0 12px}',
+	// 配置表单自己弹的模态 / 菜单 / 提示都是 body portal：显式放行。
+	PLUGIN_CONFIG_SCOPE + ' [role="dialog"][aria-modal="true"],'
+		+ PLUGIN_CONFIG_SCOPE + ' [role="menu"],'
+		+ PLUGIN_CONFIG_SCOPE + ' [role="listbox"],'
+		+ PLUGIN_CONFIG_SCOPE + ' [role="alert"]{visibility:visible!important;z-index:100!important}'
+].join('');
+
+/** 原生注入的目标包名（空串 / 超长一律视为没给）。 */
+function pluginConfigBundle() {
+	const value = globalThis[PLUGIN_CONFIG_GLOBAL];
+	if (typeof value !== 'string') return '';
+	const trimmed = value.trim();
+	return trimmed.length > 0 && trimmed.length <= 256 ? trimmed : '';
+}
+
+/** plugin-config 快照：没有可选目录（展示的就是唯一目标包的配置）。 */
+function pluginConfigSnapshot(state) {
+	return {
+		mode: MODE_PLUGIN_CONFIG,
+		ready: state.ready === true,
+		sections: [],
+		selected: '',
+		closeRequested: false,
+		error: state.error
+	};
+}
+
+/** 目标包的详情容器：原版给详情根写了 `data-plugin-detail="<包名>"`，精确比对即可。 */
+function pluginConfigDetail(bundle) {
+	if (typeof document === 'undefined' || document === null) return null;
+	let details = [];
+	try { details = Array.from(document.querySelectorAll('[data-plugin-detail]')); } catch (error) { return null; }
+	for (let i = 0; i < details.length; i++) {
+		if (details[i].getAttribute('data-plugin-detail') === bundle) return details[i];
+	}
+	// 兼容 item / row 详情：它们的 `data-plugin-detail` 是 id，只能靠详情里的包名文字认。
+	for (let i = 0; i < details.length; i++) {
+		const name = details[i].querySelector('[data-plugin-name]');
+		if (name === null || typeof name.textContent !== 'string') continue;
+		if (name.textContent.trim() === bundle) return details[i];
+	}
+	return null;
+}
+
+/**
+ * 在包卡片上点一次「打开」。卡片是 `li[data-plugin-package="<name>"]`，打开控件是卡内的
+ * 按钮 / role=button / 链接；没有控件时退回点卡片本身。只点一次（由 state.opened 记住），
+ * 避免观察器每拍重复触发导航。
+ * @param bundle - 目标包名。
+ * @returns 是否成功发起一次点击。
+ */
+function openPluginConfigPackage(bundle) {
+	if (typeof document === 'undefined' || document === null) return false;
+	let card = null;
+	try { card = document.querySelector('[data-plugin-package="' + bundle.split('"').join('\\"') + '"]'); } catch (error) { return false; }
+	if (card === null) return false;
+	const control = card.querySelector('button,[role="button"],a');
+	const target = control !== null ? control : card;
+	if (typeof target.click !== 'function') return false;
+	try { target.click(); } catch (error) { return false; }
+	return true;
+}
+
+/** 给详情里的配置区块打标（值 = 包名，便于原生与诊断对齐），并把祖先链标成可见路径。 */
+function tagPluginConfigSections(detail, bundle) {
+	let sections = [];
+	try { sections = Array.from(detail.querySelectorAll('[data-plugin-config]')); } catch (error) { return 0; }
+	for (let i = 0; i < sections.length; i++) {
+		if (sections[i].getAttribute(PLUGIN_CONFIG_ATTR) !== bundle) sections[i].setAttribute(PLUGIN_CONFIG_ATTR, bundle);
+		let node = sections[i].parentElement;
+		while (node !== null && node !== detail) {
+			if (node.getAttribute(PLUGIN_CONFIG_PATH_ATTR) !== bundle) node.setAttribute(PLUGIN_CONFIG_PATH_ATTR, bundle);
+			node = node.parentElement;
+		}
+	}
+	return sections.length;
+}
+
+/**
+ * 一次扫描：目标详情在屏 ⇒ 给配置区块打标并判 ready；不在屏 ⇒ 点一次包卡片进详情。
+ * 包卡片 / 详情都可能晚于本页加载（管理器数据还没到），所以调用方要有界重试。
+ * @param state - `{bundle, opened, ready, error}`（就地更新）。
+ * @returns 是否有状态变化（调用方据此 notify）。
+ */
+function scanPluginConfig(state) {
+	let ready = false;
+	let error = '';
+	if (state.bundle.length === 0) {
+		error = 'plugin-config-bundle-missing';
+	} else {
+		const detail = pluginConfigDetail(state.bundle);
+		if (detail !== null) {
+			const count = tagPluginConfigSections(detail, state.bundle);
+			ready = count > 0;
+			if (!ready) error = 'plugin-config-empty';
+		} else if (!state.opened && openPluginConfigPackage(state.bundle)) {
+			// 只点一次：观察器每拍都会进这里，重复点会跟原版导航互相抢。
+			state.opened = true;
+			error = 'plugin-config-detail-pending';
+		} else {
+			error = 'plugin-config-package-missing';
+		}
+	}
+	const changed = state.ready !== ready || state.error !== error;
+	state.ready = ready;
+	state.error = error;
+	return changed;
+}
+
+/** 包卡片 / 详情的加载宽限：250ms × 40 ≈ 10s，足够管理器首屏取数。 */
+const PLUGIN_CONFIG_RETRY_MS = 250;
+const PLUGIN_CONFIG_RETRY_BUDGET = 40;
+
+function applyPluginConfigMode(ctx) {
+	activeMode = MODE_PLUGIN_CONFIG;
+	const bundle = pluginConfigBundle();
+	const state = { bundle, opened: false, ready: false, error: bundle.length > 0 ? 'plugin-config-package-missing' : 'plugin-config-bundle-missing' };
+	const bridge = {
+		mode: MODE_PLUGIN_CONFIG,
+		snapshot() { return pluginConfigSnapshot(state); }
+	};
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_PLUGIN_CONFIG);
+		globalThis[SURFACE_GLOBAL] = bridge;
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = PLUGIN_CONFIG_STYLE_TAG;
+			cssTag.textContent = PLUGIN_CONFIG_CSS;
+			document.head.appendChild(cssTag);
+		}
+		// stock 插件管理器面板：只在这里选一次；没注册（管理器被停用）由 error 表达。
+		if (bundle.length > 0 && activePanelId(ctx) !== 'plugins') selectMainPanel(ctx, 'plugins');
+		let retryTimer = -1;
+		let retryLeft = PLUGIN_CONFIG_RETRY_BUDGET;
+		const stopRetry = () => { if (retryTimer !== -1) { clearTimeout(retryTimer); retryTimer = -1; } };
+		const step = () => {
+			retryTimer = -1;
+			if (scanPluginConfig(state)) notify();
+			if (state.ready || retryLeft <= 0) return;
+			retryLeft -= 1;
+			retryTimer = setTimeout(step, PLUGIN_CONFIG_RETRY_MS);
+		};
+		let observer = null;
+		try {
+			if (typeof MutationObserver === 'function' && document !== null && document.body) {
+				observer = new MutationObserver(() => { if (scanPluginConfig(state)) notify(); });
+				observer.observe(document.body, { childList: true, subtree: true });
+			}
+		} catch (error) { /* 观察器失败：有界重试仍然会收敛 */ }
+		if (scanPluginConfig(state)) notify();
+		retryTimer = setTimeout(step, PLUGIN_CONFIG_RETRY_MS);
+		return () => {
+			stopRetry();
+			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			state.opened = false;
+			state.ready = false;
+			state.error = '';
+		};
+	}, PKG + ': native plugin config entry');
+}
+
 const MODE_ASSISTANT_ACTIONS = 'assistant-actions';
 // action-card：同一套会话打开 / 状态回传骨架，只是把"唯一动作容器"换成"唯一动作卡片"。
 const MODE_ACTION_CARD = 'action-card';
@@ -7778,6 +7977,10 @@ function apply(ctx) {
 	}
 	if (mode === MODE_USER_BEFORE) {
 		applyAssistantActionsMode(ctx, MODE_USER_BEFORE);
+		return;
+	}
+	if (mode === MODE_PLUGIN_CONFIG) {
+		applyPluginConfigMode(ctx);
 		return;
 	}
 	if (mode === MODE_HERO_OPTIONS) {

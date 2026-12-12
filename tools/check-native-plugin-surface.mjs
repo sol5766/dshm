@@ -14,6 +14,12 @@ const nativeSurface = readFileSync(new URL('../entry/src/main/ets/desktop/Deskto
 const conversationPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopConversationPane.ets', import.meta.url), 'utf8');
 const draftReferences = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopDraftReferences.ets', import.meta.url), 'utf8');
 const inputOverlayProxy = readFileSync(new URL('../dshcompat/src/main/ets/InputOverlayProxy.ets', import.meta.url), 'utf8');
+const workspacePage = readFileSync(new URL('../entry/src/main/ets/pages/DesktopWorkspace.ets', import.meta.url), 'utf8');
+const pluginsPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopPluginsPane.ets', import.meta.url), 'utf8');
+const pluginDetailStringsBase = readFileSync(
+  new URL('../entry/src/main/resources/base/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
+const pluginDetailStringsEn = readFileSync(
+  new URL('../entry/src/main/resources/en_US/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
 const modeConstants = Object.fromEntries([...nativeSurface.matchAll(
   /export const (DESKTOP_NATIVE_PLUGIN_MODE_[A-Z_]+): string = '([^']+)';/g,
 )].map((match) => [match[1], match[2]]));
@@ -4132,6 +4138,226 @@ function runNextTimer(timers) {
   return true;
 }
 
+/*
+ * 第三方插件配置面（mode `plugin-config`）：
+ *   · 配置项注册在 stock 的 `plugins.bundle.config` / `settings.section.view` 上，槽位授权只认注册者，
+ *     所以这一面**不自己画表单**：选中 stock `plugins` 主面板 → 点一次目标包卡片进详情 → 只露出
+ *     详情里的 `[data-plugin-config]` 区块（连同它到详情根之间的祖先链）。
+ *   · 详情根 `[data-plugin-detail]` 的值就是包名，必须按**属性值**精确匹配；用详情里的包名文字兜底时
+ *     也不能把别的包当成目标。
+ *   · 没有可显示配置时报 `plugin-config-empty`（不是失败），包卡片还没渲染出来报 pending，包名没注入报 missing。
+ *   · 原生侧：只在该形态注入包名全局、只在该形态给页面命中 / 聚焦、空态有原生文案、返回键在位。
+ */
+function pluginConfigDetailFixture(bundle) {
+  const sections = [];
+  const wrap = {
+    attrs: new Map(),
+    parentElement: null,
+    getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
+    setAttribute(name, value) { this.attrs.set(name, value); },
+    querySelectorAll: (selector) => (selector === '[data-plugin-config]' ? sections : []),
+  };
+  const detail = {
+    attrs: new Map([['data-plugin-detail', '']]),
+    parentElement: null,
+    getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
+    setAttribute(name, value) { this.attrs.set(name, value); },
+    querySelector: () => null,
+    querySelectorAll: (selector) => (selector === '[data-plugin-config]' ? sections : []),
+  };
+  wrap.parentElement = detail;
+  const section = () => {
+    const node = {
+      attrs: new Map(),
+      parentElement: wrap,
+      getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
+      setAttribute(name, value) { this.attrs.set(name, value); },
+      querySelectorAll: () => [],
+    };
+    sections.push(node);
+    return node;
+  };
+  return { detail, wrap, sections, section, reset() { sections.length = 0; } };
+}
+
+function checkPluginConfig(source, nativeSource = nativeSurface) {
+  assert.ok(source.includes("const MODE_PLUGIN_CONFIG = 'plugin-config';"),
+    'the plugin config surface must keep a named mode');
+  assert.ok(source.includes("const PLUGIN_CONFIG_GLOBAL = '__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__';"),
+    'the plugin config target must stay a named global');
+  assert.ok(source.includes('function pluginConfigBundle()') &&
+    source.includes('trimmed.length > 0 && trimmed.length <= 256'),
+  'an empty or oversized bundle name must never become a config target');
+  assert.ok(source.includes("if (mode === MODE_PLUGIN_CONFIG) {\n\t\tapplyPluginConfigMode(ctx);"),
+    'the plugin config mode must be dispatched from apply()');
+  assert.ok(source.includes("if (bundle.length > 0 && activePanelId(ctx) !== 'plugins') selectMainPanel(ctx, 'plugins');"),
+    'the plugin config surface must show the stock plugins panel before it looks for the package');
+
+  const bundle = 'dshm-qa-plugin';
+  const timers = [];
+  let nextTimer = 1;
+  let observer = null;
+  let clicked = 0;
+  const details = [];
+  const fixture = pluginConfigDetailFixture(bundle);
+  const card = {
+    querySelector: (selector) => (selector === 'button,[role="button"],a' ? {
+      click: () => {
+        clicked += 1;
+        fixture.detail.attrs.set('data-plugin-detail', bundle);
+      },
+    } : null),
+  };
+  let cards = [];
+  const state = boot(source, 'plugin-config', {
+    globals: {
+      __DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__: bundle,
+      setTimeout: (run) => { const id = nextTimer++; timers.push({ id, run, done: false }); return id; },
+      clearTimeout: (id) => { for (const timer of timers) if (timer.id === id) timer.done = true; },
+      MutationObserver: class {
+        constructor(run) { this.run = run; observer = this; }
+        observe() {}
+        disconnect() { observer = null; }
+      },
+    },
+    querySelectorAll: (selector) => (selector === '[data-plugin-detail]' ? details : []),
+    querySelector: (selector) => (selector === '[data-plugin-package="' + bundle + '"]' && cards.length > 0
+      ? cards[0] : null),
+    documentBody: {},
+  });
+  const api = state.api;
+  const fire = () => { if (observer !== null) observer.run(); };
+
+  assert.equal(state.active, 'plugins', 'plugin-config must select the stock plugins panel');
+  let snapshot = api.snapshot();
+  assert.deepEqual(Object.keys(snapshot).sort(),
+    ['closeRequested', 'error', 'mode', 'ready', 'sections', 'selected'],
+    'the snapshot must stay the strict read-only plugin-config shape');
+  assert.equal(snapshot.mode, 'plugin-config');
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'plugin-config-package-missing',
+    'without the package card the surface must report the card as missing, not an empty config');
+
+  // 卡片出现 ⇒ 点一次进详情；详情还没上屏时报 pending（不是失败）。
+  fixture.section();
+  cards = [card];
+  assert.equal(runNextTimer(timers), true, 'a bounded retry must be pending while the card is absent');
+  assert.equal(clicked, 1, 'the target package must be opened exactly once');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'plugin-config-detail-pending');
+  // 详情上屏后由观察器现读；未上屏期间的重试**不得再点一次**（重复点会跟原版导航互相抢）。
+  assert.equal(runNextTimer(timers), true, 'the pending detail must keep a bounded retry');
+  assert.equal(clicked, 1, 'a pending detail must never reopen the package');
+  details.push(fixture.detail);
+  fire();
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true, 'the opened package detail must become ready once it carries a config block');
+  assert.equal(snapshot.error, '');
+  assert.equal(clicked, 1, 'DOM growth must never reopen the package');
+
+  // 配置区块与它的祖先链都要打标，否则原生侧只能看到一块被藏掉的详情。
+  assert.equal(fixture.sections.length, 1);
+  assert.equal(fixture.sections[0].getAttribute('data-dshm-native-plugin-config'), bundle,
+    'the config block must carry the target package name');
+  assert.equal(fixture.wrap.getAttribute('data-dshm-native-plugin-config-path'), bundle,
+    'the ancestors between the block and the detail root must stay visible');
+
+  // 详情在屏但没有配置区块 ⇒ empty（可显示结论）。
+  fixture.reset();
+  fire();
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'plugin-config-empty');
+
+  // 别的包的详情不能当成目标：属性值不符且没有同名包名文字 ⇒ 仍 pending。
+  fixture.detail.attrs.set('data-plugin-detail', 'another-bundle');
+  details.length = 0;
+  details.push(fixture.detail);
+  fixture.section();
+  fire();
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'a different package detail must never satisfy the config surface');
+
+  // 卸载：摘 bridge、断观察器、清计时器、撤根属性。
+  for (const stop of state.cleanups) stop();
+  assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined, 'the bridge must be removed on unload');
+  assert.equal(observer, null, 'the observer must disconnect on unload');
+  assert.equal(timers.filter((timer) => !timer.done).length, 0, 'no timer may survive unload');
+  assert.equal(state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
+    'the mode attribute must be removed on unload');
+
+  // 包名没注入 ⇒ 明确报 missing，而不是悄悄显示别人的配置。
+  const noBundle = boot(source, 'plugin-config', {
+    globals: {
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+    },
+  });
+  assert.equal(noBundle.api.snapshot().error, 'plugin-config-bundle-missing');
+
+  // ArkUI 半边。
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG: string = 'plugin-config';"),
+    'the plugin config mode must stay a named constant');
+  assert.ok(nativeSource.includes('  if (value === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {\n' +
+    '    return DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG;\n  }'),
+  'the plugin config mode must stay in the surface mode allowlist');
+  assert.ok(nativeSource.includes("@Prop @Watch('pluginConfigChanged') pluginConfigBundle: string = '';"),
+    'the surface must take the target package as a watched prop');
+  assert.ok(nativeSource.includes('private pluginConfigChanged(): void {\n    this.restart();\n  }'),
+    'a new target package must restart the surface');
+  assert.ok(nativeSource.includes('__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__'),
+    'the native document-start script must inject the target package');
+  assert.ok(nativeSource.includes("this.generalExtensionsEmpty = false;\n      this.pluginConfigEmpty = false;") ||
+    nativeSource.includes('this.pluginConfigEmpty = false;'),
+  'the empty flag must be reset when the surface restarts');
+  assert.ok(nativeSource.includes("if (snapshot.error === 'plugin-config-detail-pending' ||\n" +
+    "        snapshot.error === 'plugin-config-package-missing') {\n" +
+    '        this.bridgeDeadline = Date.now() + this.navigationTimeout();'),
+  'a late plugin page must stretch the bridge deadline instead of failing');
+  assert.ok(nativeSource.includes("if (snapshot.error === 'plugin-config-bundle-missing') {"),
+    'a missing target package must land on the failure card');
+  assert.ok(nativeSource.includes("this.pluginConfigEmpty = snapshot.error === 'plugin-config-empty';"),
+    'the empty conclusion must come from the page error, not from a ready flag that is false by definition');
+  assert.ok(nativeSource.includes("this.sessionPanelMode() || this.pluginConfigMode()) {\n" +
+    '      return this.bodyReady ? 1 : 0;\n    }'),
+  'the plugin config web may only become visible once the page reports the block');
+  assert.ok(nativeSource.includes("    if (this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode() ||\n" +
+    '      this.pluginConfigMode()) {\n' +
+    '      return this.bodyReady ? HitTestMode.Default : HitTestMode.None;\n    }'),
+  'the plugin config web may only take hits once the page reports the block');
+  assert.ok(nativeSource.includes('} else if (this.pluginConfigMode() && this.pluginConfigEmpty) {'),
+    'the empty state must paint a native conclusion');
+  assert.ok(nativeSource.includes('desktop_plugin_stock_config_empty'),
+    'the empty state must use the plugin stock-config string');
+  assert.ok(nativeSource.includes('mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG ||\n' +
+    '      mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;'),
+  'the plugin config surface must keep a native back button');
+  assert.ok(nativeSource.includes("if (mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {\n" +
+    "      return $r('app.string.desktop_plugin_detail_stock_config');"),
+  'the plugin config surface must title itself as the stock config');
+  assert.ok(nativeSource.includes('!this.generalExtensionsMode() && !this.pluginConfigMode()) {'),
+    'the plugin config surface must not paint the section-directory empty line');
+
+  // 入口：原生插件详情给一颗「原版配置」，主区把包名交给同一份宿主。
+  assert.ok(pluginsPane.includes('onStockConfig: (name: string) => void = (_name: string): void => {};'),
+    'the plugin pane must expose the stock-config handoff');
+  assert.ok(pluginsPane.includes(".key('desktopPluginStockConfig-' + row.id)"),
+  'the plugin detail must paint the stock-config button');
+  assert.ok(workspacePage.includes('onStockConfig: (name: string): void => { this.pluginStockConfigBundle = name; }'),
+    'the workbench must hold the requested package');
+  assert.ok(workspacePage.includes('pluginConfigBundle: this.pluginStockConfigBundle,'),
+    'the config surface must receive the requested package');
+  assert.ok(workspacePage.includes('DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG'),
+    'the workbench must mount the plugin config mode');
+  assert.ok(pluginDetailStringsBase.includes('"desktop_plugin_detail_stock_config"') &&
+    pluginDetailStringsBase.includes('"desktop_plugin_stock_config_empty"'),
+  'the base strings must define the stock-config labels');
+  assert.ok(pluginDetailStringsEn.includes('"desktop_plugin_detail_stock_config"') &&
+    pluginDetailStringsEn.includes('"desktop_plugin_stock_config_empty"'),
+  'the en_US strings must define the stock-config labels');
+}
+
 const picker = 'const onboardingActive=useSessions(state=>{return true;}); onboardingActive';
 const adapted = settingsEmbedOnboardingSource(picker);
 assert.equal(settingsEmbedOnboardingSource(adapted), adapted);
@@ -4188,6 +4414,7 @@ checkInputOverlayRightSnapshot(nativeSurface);
 checkInputOverlaySurfaceMount(conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
 checkConversationInputOverlay(conversationPane);
+checkPluginConfig(original);
 if (process.argv.includes('--self-test')) {
   const mutants = [
     original.replace('if (mode === MODE_SETTINGS || mode === MODE_GENERAL_EXTENSIONS) {', 'if (true) {'),
@@ -4607,6 +4834,39 @@ if (process.argv.includes('--self-test')) {
     'if (false) return;');
   assert.ok(staleCleanupClears !== original, 'expected conversation views ownership mutation anchor was not found');
   assert.throws(() => checkConversationViews(staleCleanupClears));
+  // 插件配置面：只按包名文字认详情、重复点开卡片、不标祖先链，fixture 都必须红。
+  const configMatchesByNameOnly = original.replace(
+    "\t\tif (details[i].getAttribute('data-plugin-detail') === bundle) return details[i];\n", '');
+  assert.ok(configMatchesByNameOnly !== original, 'expected plugin config detail match mutation anchor was not found');
+  assert.throws(() => checkPluginConfig(configMatchesByNameOnly));
+  const configClicksEveryScan = original.replace(
+    '} else if (!state.opened && openPluginConfigPackage(state.bundle)) {',
+    '} else if (openPluginConfigPackage(state.bundle)) {');
+  assert.ok(configClicksEveryScan !== original, 'expected plugin config click-once mutation anchor was not found');
+  assert.throws(() => checkPluginConfig(configClicksEveryScan));
+  const configNoAncestors = original.replace(
+    "\t\tlet node = sections[i].parentElement;\n" +
+    '\t\twhile (node !== null && node !== detail) {\n' +
+    "\t\t\tif (node.getAttribute(PLUGIN_CONFIG_PATH_ATTR) !== bundle) node.setAttribute(PLUGIN_CONFIG_PATH_ATTR, bundle);\n" +
+    '\t\t\tnode = node.parentElement;\n\t\t}\n', '');
+  assert.ok(configNoAncestors !== original, 'expected plugin config ancestor mutation anchor was not found');
+  assert.throws(() => checkPluginConfig(configNoAncestors));
+  const configEmptyAsReady = nativeSurface.replace(
+    "this.pluginConfigEmpty = snapshot.error === 'plugin-config-empty';",
+    "this.pluginConfigEmpty = snapshot.ready && snapshot.error === 'plugin-config-empty';");
+  assert.ok(configEmptyAsReady !== nativeSurface, 'expected plugin config empty mutation anchor was not found');
+  assert.throws(() => checkPluginConfig(original, configEmptyAsReady));
+  const configHidesWeb = nativeSurface.replace(
+    "    if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() ||\n" +
+    '      this.sessionPanelMode() || this.pluginConfigMode()) {\n      return this.bodyReady ? 1 : 0;\n    }',
+    "    if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() ||\n" +
+    '      this.sessionPanelMode()) {\n      return this.bodyReady ? 1 : 0;\n    }');
+  assert.ok(configHidesWeb !== nativeSurface, 'expected plugin config opacity mutation anchor was not found');
+  assert.throws(() => checkPluginConfig(original, configHidesWeb));
+  const configNoBackButton = nativeSurface.replace(
+    '      mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG ||\n', '');
+  assert.ok(configNoBackButton !== nativeSurface, 'expected plugin config back mutation anchor was not found');
+  assert.throws(() => checkPluginConfig(original, configNoBackButton));
   mutants.forEach((source) => {
     assert.ok(source !== original, 'expected mutation anchor was not found');
     assert.throws(() => check(source));

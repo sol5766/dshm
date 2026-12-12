@@ -343,6 +343,8 @@ export struct DesktopPluginsPane {
   @Prop requestedDescription: string = '';
   @Prop codeFamily: string = 'monospace';
   onWeb: (location: DesktopPluginLocation) => void = (_location: DesktopPluginLocation): void => {};
+  /** 「原版配置」：把该包交给原版插件管理器自己的 `plugins.bundle.config` 区块渲染。 */
+  onStockConfig: (name: string) => void = (_name: string): void => {};
   onRouteChange: (location: DesktopPluginLocation) => void = (_location: DesktopPluginLocation): void => {};
   private routeTimer: number = -1;
   onCreatePlugin: () => void = (): void => {};
@@ -2787,6 +2789,15 @@ export struct DesktopPluginsPane {
   private BundleDetailActions(row: DesktopPluginRow) {
     Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.End,
       space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+      // 原版配置：第三方插件把自己的配置项注册在 `plugins.bundle.config` 上，只有原版插件管理器
+      // 能渲染它（槽位授权按注册者判定）。这里只负责把"哪个包"交出去。
+      if (row.installed) {
+        Button($r('app.string.desktop_plugin_detail_stock_config'), { buttonStyle: ButtonStyleMode.NORMAL })
+          .key('desktopPluginStockConfig-' + row.id).height(32).fontSize(13).borderRadius(8)
+          .enabled(!this.busy)
+          .accessibilityText($r('app.string.desktop_plugin_detail_stock_config'))
+          .onClick((): void => { this.onStockConfig(row.id); })
+      }
       this.PluginManageMenu(row)
       if (this.hasCatalogUpdate(row)) {
         Button($r('app.string.desktop_plugin_maintenance_update_action'), { buttonStyle: ButtonStyleMode.EMPHASIZED })

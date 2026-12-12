@@ -156,6 +156,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAI
   DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW,
   DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS,
+  DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG,
   DesktopNativePluginSurface, desktopNativePluginTarget,
   desktopNativePluginAssistantTargetJson } from '../desktop/DesktopNativePluginSurface';
 import { DesktopBrowserHistory } from '../desktop/DesktopBrowserHistory';
@@ -765,6 +766,8 @@ struct DesktopWorkspace {
   @State private pluginCommandLeading: boolean = true;
   private pluginCommandDraftApply?: (kind: string, text: string, keepOpen: boolean) => boolean;
   @State private pluginName: string = '';
+  /** 非空时在主区插件面板之上叠一层"原版配置"（stock `plugins.bundle.config` 区块）。 */
+  @State private pluginStockConfigBundle: string = '';
   @State private pluginLocation: DesktopPluginLocation = { kind: 'list', name: '', rowId: '' };
   private pluginTitle: string = '';
   private pluginDescription: string = '';
@@ -12710,18 +12713,30 @@ struct DesktopWorkspace {
             // 圆角缺口露出下条 Row 的外壳底色（:27-32 整窗外壳是 sidebar-fill）。
             Column() {
               if (this.panel === 'plugins' && this.ready && this.data !== undefined) {
-                DesktopPluginsPane({
-                  host: this.data.actions, installer: this.data.pluginInstall, maintenance: this.data.pluginMaintenance,
-                  connectorAccounts: this.data.connectorAccounts, localePreference: this.data.accountLanguagePreference(),
-                  requestedBundle: this.pluginName, requestedLocation: this.pluginLocation, requestedTitle: this.pluginTitle,
-                  requestedDescription: this.pluginDescription, codeFamily: this.typography.codeFamily,
-                  onRouteChange: (location: DesktopPluginLocation): void => {
-                    this.rememberedPlugin = location;
-                    this.rememberLocalPage();
-                  },
-                  onCreatePlugin: (): void => { this.startPresetCreator(); },
-                  onWeb: (location: DesktopPluginLocation): void => { this.openWeb(false, 'plugins', this.sessionId, location); }
-                })
+                Stack({ alignContent: Alignment.TopStart }) {
+                  DesktopPluginsPane({
+                    host: this.data.actions, installer: this.data.pluginInstall, maintenance: this.data.pluginMaintenance,
+                    connectorAccounts: this.data.connectorAccounts, localePreference: this.data.accountLanguagePreference(),
+                    requestedBundle: this.pluginName, requestedLocation: this.pluginLocation, requestedTitle: this.pluginTitle,
+                    requestedDescription: this.pluginDescription, codeFamily: this.typography.codeFamily,
+                    onRouteChange: (location: DesktopPluginLocation): void => {
+                      this.rememberedPlugin = location;
+                      this.rememberLocalPage();
+                    },
+                    onCreatePlugin: (): void => { this.startPresetCreator(); },
+                    onWeb: (location: DesktopPluginLocation): void => { this.openWeb(false, 'plugins', this.sessionId, location); },
+                    onStockConfig: (name: string): void => { this.pluginStockConfigBundle = name; }
+                  })
+                  // 原版配置：第三方配置项只注册在 stock 的 `plugins.bundle.config` 上，槽位授权只认
+                  // 注册者本人，所以必须让原版插件管理器自己渲染，这一层只是把它露出来。
+                  if (this.pluginStockConfigBundle.length > 0 && this.hostUrl.length > 0) {
+                    DesktopNativePluginSurface({ launchUrl: this.hostUrl,
+                      mode: DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG,
+                      pluginConfigBundle: this.pluginStockConfigBundle,
+                      compact: this.workbenchWidth < 768,
+                      onClose: (): void => { this.pluginStockConfigBundle = ''; } })
+                  }
+                }.width('100%').height('100%')
               } else if (this.panel === 'schedule' && this.ready && this.data !== undefined) {
                 DesktopSchedulePane({
                   host: this.data.actions, catalog: this.data.scheduleCatalog,

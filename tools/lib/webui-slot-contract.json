@@ -591,8 +591,9 @@
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "原版插件详情页用 `<section data-plugin-config>` 调 `renderSlot('plugins.bundle.config',{view:'page'},{entryKey:pkg})`；原生插件页是自绘，没有承接这一段"
+      "surface": "native",
+      "mode": "plugin-config",
+      "note": "原版插件详情页用 `<section data-plugin-config>` 调 `renderSlot('plugins.bundle.config',{view:'page'},{entryKey:pkg})`；`plugin-config` 面选中 stock `plugins` 面板、点开目标包详情，只露出该 section（连同到详情根的祖先链），原生插件详情的「原版配置」入口进入"
     },
     {
       "id": "plugins.detail.actions",
@@ -616,7 +617,7 @@
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "webui-fallback",
-      "note": "原版插件详情页把该包注册的每个 `settings.section` 用 `renderFactory('settings.section.view',{id,close})` 内联成 `<section data-plugin-config>`；原生插件页没有对应渲染点"
+      "note": "原版插件详情页把该包注册的每个 `settings.section` 用 `renderFactory('settings.section.view',{id,close})` 内联成 `<section data-plugin-config>`，这些随 `plugin-config` 面一起露出；但同一详情页里**不带**该 section 包裹的 `plugins.detail.section` 仍只在原版 WebUI 渲染"
     },
     {
       "id": "plugins.item",
