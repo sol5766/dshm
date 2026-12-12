@@ -273,6 +273,14 @@ const KEY_PC_MODE: string = 'dshPcMode';
 /** 后台长时任务的真实会话状态来自 Host 写出的 card-state.json，轮询间隔取 1.5 s。 */
 const HANDHELD_CARD_STATE_POLL_MS: number = 1500;
 
+// 手机宿主随进程启动，忽略上次运行留下的聚合快照。
+const PHONE_BOOT_MS: number = Date.now();
+
+interface HandheldTaskProbe {
+  anyActive?: boolean;
+  updatedAt?: number;
+}
+
 interface HandheldCardSessionProbe {
   state?: string;
 }
@@ -2395,10 +2403,8 @@ export default class EntryAbility extends UIAbility {
   /**
    * 手持档进后台：**只有真有活干**才申请长时任务（没有就不申请 ⇒ 不弹那条通知）。
    *
-   * 【判据取哪】Host 的 `card-state.json` 的 `session.state`。当前 Web UI 使用官方前端自己的
-   * 连接，并不经过 ArkTS 的 SessionHub；Host 在每个 turn/start 与 turn/end 原子更新该文件，
-   * 因此它才是这轮 Web 任务是否仍在运行的真实状态源。running 之外的 idle/done 都表示不需要
-   * 为后台计算保活；真正等待审批时仍处于 running，不会被提前释放。
+   * 新版 Host 的 task-state.json 用 anyActive 表示所有会话的在途状态。
+   * card-state 仅展示最近会话，不能用它的 done 判定其它会话也已结束。
    *
    * 【为什么放在 onBackground 而不是 onCreate】官方明文建议；且用户在 2026-10-16 明确反馈
    * 常驻通知"很吓人"。
@@ -2426,11 +2432,20 @@ export default class EntryAbility extends UIAbility {
   }
 
   /**
-   * 读取 Host 原子写出的会话状态。读不到或形状未知时返回 undefined，保持当前保活状态；
+   * task-state 直接覆写，遇到半写入等待下次轮询。读不到或形状未知时返回 undefined，保持当前保活状态；
    * 下一次轮询会继续尝试，避免一次临时读失败把仍在运行的任务提前释放。
    */
   private readCardStateRunning(): boolean | undefined {
     try {
+      const taskPath: string = `${this.context.filesDir}/dsh/home/task-state.json`;
+      if (fs.accessSync(taskPath)) {
+        const task = JSON.parse(fs.readTextSync(taskPath)) as HandheldTaskProbe;
+        if (task && typeof task.anyActive === 'boolean' && typeof task.updatedAt === 'number'
+          && task.updatedAt >= PHONE_BOOT_MS && task.updatedAt <= Date.now()) {
+          return task.anyActive;
+        }
+      }
+      // 兼容未生成聚合状态的旧宿主。
       const path: string = `${this.context.filesDir}/dsh/home/card-state.json`;
       if (!fs.accessSync(path)) {
         return undefined;
@@ -2443,7 +2458,7 @@ export default class EntryAbility extends UIAbility {
       return parsed.session.state === 'running';
     } catch (err) {
       const e = err as BusinessError;
-      hilog.warn(DOMAIN, TAG, '读取 card-state.json 失败（保持当前保活状态）：%{public}s', e.message);
+      hilog.warn(DOMAIN, TAG, '读取后台任务快照失败（保持当前保活状态）：%{public}s', e.message);
       return undefined;
     }
   }
