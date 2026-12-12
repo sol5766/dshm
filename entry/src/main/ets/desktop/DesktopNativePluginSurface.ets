@@ -3605,7 +3605,7 @@ export struct DesktopNativePluginSurface {
           .fontColor($r('sys.color.font_primary')).onClick((): void => { this.onClose(); })
       }
       .width('86%').constraintSize({ minWidth: 220, maxWidth: 320 })
-      .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(16)
+      .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(20)
       .backgroundColor($r('app.color.workspace_panel'))
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
       .shadow({ radius: 20, offsetX: 0, offsetY: 3, color: '#17000000' })
@@ -3654,7 +3654,7 @@ export struct DesktopNativePluginSurface {
           }
         }
         .width('86%').constraintSize({ minWidth: 220, maxWidth: 320 })
-        .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(16)
+        .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(20)
         .backgroundColor($r('app.color.workspace_panel'))
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .shadow({ radius: 20, offsetX: 0, offsetY: 3, color: '#17000000' })
