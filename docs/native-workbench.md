@@ -392,6 +392,8 @@ ArkUI 会话主区支持 Maid Atelier 原版的背景图和顶部装饰，展开
 
 **宿主主题（`ui-theme.preference`）实测（2026-12-13，MatePad Edge）**：这个设置是 `applies: live` 的 `light | dark | system`。用 `settings/mutate` 从 `dark` 切到 `light` 后，原生壳（侧栏、会话、气泡、输入区、坞启动页、原生页签条）立即变浅，坞里的原版右坞面板与第三方画布面也一起变浅——插件面靠 Host 下发的 CSS 变量跟随，而不是原生逐像素重绘；切回 `dark` 同样全部复原，未出现半明半暗或残留浅色块。**代价**：切主题会触发整面重载（约 15–20 秒「正在加载设置…」，期间坞先空一次），且重载会轮换宿主 token（切完再拿旧 `token=…` 一定 401，要重新从 hilog 取）。因此「原生壳不复刻第三方皮肤 CSS」这条边界仍然成立——插件自带品牌色只作用于它自己的 WebView 面，原生 chrome 用系统设计令牌。证据 `dist/acceptance/20261213-theme-boundary/`（`round.json`、`screen-th01..th08.jpeg`）；同轮未测 `system` 档与字号/字体族四项。
 
+**同一 ns 的字号是另一条链，目前没有消费点（2026-12-13 同一台设备）**：`ui-theme.fontSize` 从 14 改到 20，原生侧栏 / 会话 / 输入区与坞内 stock 插件面文字大小都不变，**重启后也不变**，也没有任何提示；改回 14 后照旧。也就是说 `preference`（颜色）已经贯通原生壳与插件面，字号这一层只是 schema 里存在（10–22、默认 14），当前构建面里没有消费点。要在原生壳侧真正支持，需要给会话正文、侧栏、输入区与坞内面各做一套字号令牌映射（会改变现有排版），得单独决策后再落。`codeFontSize` / `terminalFontSize` / 三个字体族同链，按未验记。证据 `dist/acceptance/20261213-theme-boundary/round2.json` + `screen-tf01..tf04.jpeg`。
+
 首次挂载与 Host ready 时读取实际插件状态。同一 Host、外观不变时，收到 `plugin-manager/changed` 后重新读取实际插件清单；只有 Maid Atelier 启用位变化时才清除原有图或重新采样。MatePad Edge 使用原版 Maid Atelier 0.2.0-alpha.1 和 400 轮、20,000 步合成会话，在另一窗口通过同一真实 Host 停用、启用时，已打开的子窗即时撤下并恢复会话背景、标题装饰、侧栏角饰、底部挂饰和输入蕾丝。子窗中的会话保持不变，没有发送消息；覆盖安装后的冷启动也恢复已启用皮肤。证据见 `dist/acceptance/20261211-native-skin-lifecycle/`，包括 `expanded-before.png`、`expanded-off.png`、`expanded-restored.png` 和 Host Toggle 回执。
 
 前轮验证 Maid Atelier 启停引起的素材撤下与重采；蕾丝偏好的有限映射与跨视图变化见下节。任意站点 CSS 仍只影响原版 ArkWeb 渲染区域，没有映射到任意 ArkUI 原生区域。
