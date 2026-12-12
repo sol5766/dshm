@@ -8,6 +8,8 @@
  *
  *   · `native`：由某个既有插件面模式在原生区域里承载（`mode` 必须同时存在于宿主插件面
  *     `lib/client.js` 与 ArkUI 侧的模式常量里，否则就是"契约指了一个不存在的面"）；
+ *     父槽已经转正、子槽只是挂在它里面被一起渲染的，可以写 `via: <父槽 id>`——门禁要求
+ *     父槽也在契约里、也是 `native`、且两边 `mode` 一致，"借父槽白拿 native"这条路直接堵死；
  *   · `webui-fallback`：原生没有对应区域，插件 UI 仍在**原版 WebUI 壳**里原样渲染（必须写
  *     清楚为什么只能回退）；
  *   · `host-only`：没有可见 UI，只有 Host 行为（必须写清楚靠什么承接）。
@@ -15,7 +17,8 @@
  * 【怎么查】默认只读契约自洽 + 与核心树对账（`dist/core/work` 里有解包核心时）。
  *   `--write`  以核心树为准重扫，保留已有人工分类；新槽位落成 `unclassified`（门禁判红，
  *              逼着分类，不给"默认通过"）。
- *   `--self-test` 变异体：篡改 mode / 删槽位 / 缺说明 / 核心多一个未登记的槽位，四种都必须判红。
+ *   `--self-test` 变异体：篡改 mode / 删槽位 / 缺说明 / 核心多一个未登记的槽位 / `via`
+ *              指向未转正或不存在 / 置未分类，七类都必须判红。
  *
  * 退出码：0 通过（或仅缺核心树时跳过对账）；1 判定失败；3 前置文件缺失。
  */
@@ -41,6 +44,12 @@ const SURFACES = ['native', 'webui-fallback', 'host-only', 'unclassified'];
  * 第三列是原生模式，第四列是要写进契约的理由（为什么算原生 / 已知边界）。
  */
 const FAMILIES = [
+  [/^deliverables\.file\.actions$/, 'native', 'assistant-actions',
+    '交付面尾部（DeliverablesTail）注册在 turnTail 槽里，经轮次尾部同卡进入原生', 'conversation.chat.turnTail'],
+  [/^deliverables\.review\.file\.actions$/, 'native', 'right-dock',
+    '变更评审页签（ReviewTab）注册在 sidebar.right.pane.tab 里，随该页签在右坞里渲染', 'sidebar.right.pane.tab'],
+  [/^conversation\.chat\.aside$/, 'native', 'session-panel',
+    '旁栏与会话面板是同一个原版 SessionPanel 的两个挂载点：原生按会话面板呈现，浮层位置不复刻'],
   [/^settings\.general\.(item|group)/, 'native', 'general-extensions',
     '通用设置里由插件追加的子项，原生设置面板按原版条目投影'],
   [/^settings\.section$/, 'native', 'settings',
@@ -105,8 +114,12 @@ export function readModes() {
 }
 
 function classify(id) {
-  for (const [pattern, surface, mode, note] of FAMILIES) {
-    if (pattern.test(id)) { return { surface, mode, note }; }
+  for (const [pattern, surface, mode, note, via] of FAMILIES) {
+    if (pattern.test(id)) {
+      const out = { surface, mode, note };
+      if (via !== undefined) { out.via = via; }
+      return out;
+    }
   }
   return { surface: 'webui-fallback', note: FALLBACK_NOTE };
 }
@@ -120,6 +133,13 @@ export function validateContract(contract, coreScan, modes) {
     ['slots', contract.slots],
     ['factories', contract.factories]
   ];
+  // 父槽索引：`via` 声明"我由哪个已转正的槽承载"，父子必须同模式且父已 native。
+  const nativeIndex = new Map();
+  for (const [, rows] of groups) {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (typeof row?.id === 'string') { nativeIndex.set(row.id, row); }
+    }
+  }
   for (const [name, rows] of groups) {
     if (!Array.isArray(rows)) { errors.push(`${name} 不是数组`); continue; }
     const seen = new Set();
@@ -141,6 +161,19 @@ export function validateContract(contract, coreScan, modes) {
         if (mode.length === 0) { errors.push(`${name} ${id} 标了 native 却没写 mode`); }
         else if (!modes.hostModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在宿主插件面模式里`); }
         else if (!modes.surfaceModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在 ArkUI 插件面模式里`); }
+        if (row.via !== undefined) {
+          const via = typeof row.via === 'string' ? row.via : '';
+          const owner = nativeIndex.get(via);
+          if (via.length === 0) { errors.push(`${name} ${id} 的 via 是空的`); }
+          else if (via === id) { errors.push(`${name} ${id} 的 via 指向自己`); }
+          else if (owner === undefined) {
+            errors.push(`${name} ${id} 的 via ${via} 不在契约里（父槽必须先登记）`);
+          } else if (owner.surface !== 'native') {
+            errors.push(`${name} ${id} 的 via ${via} 还不是 native（父槽没转正就不能拿它当承载）`);
+          } else if (owner.mode !== mode) {
+            errors.push(`${name} ${id} 的 mode ${mode} 与 via ${via} 的 ${String(owner.mode)} 不一致`);
+          }
+        }
       } else if (typeof row.note !== 'string' || row.note.trim().length < 6) {
         errors.push(`${name} ${id} 标了 ${row.surface} 却没写清楚理由（note）`);
       }
@@ -172,6 +205,7 @@ function rebuild(contract, coreScan) {
       const out = { id: row.id, kind: row.kind ?? '', scope: row.scope ?? '', owner: row.owner ?? '',
         surface: previous.surface };
       if (previous.mode !== undefined) { out.mode = previous.mode; }
+      if (previous.via !== undefined) { out.via = previous.via; }
       if (previous.note !== undefined) { out.note = previous.note; }
       return out;
     }
@@ -179,6 +213,7 @@ function rebuild(contract, coreScan) {
     const out = { id: row.id, kind: row.kind ?? '', scope: row.scope ?? '', owner: row.owner ?? '',
       surface: guess.surface };
     if (guess.mode !== undefined) { out.mode = guess.mode; }
+    if (guess.via !== undefined) { out.via = guess.via; }
     if (guess.note !== undefined) { out.note = guess.note; }
     return out;
   });
@@ -189,12 +224,14 @@ function rebuild(contract, coreScan) {
     if (previous !== undefined && SURFACES.includes(previous.surface) && previous.surface !== 'unclassified') {
       const out = { ...base, surface: previous.surface };
       if (previous.mode !== undefined) { out.mode = previous.mode; }
+      if (previous.via !== undefined) { out.via = previous.via; }
       if (previous.note !== undefined) { out.note = previous.note; }
       return out;
     }
     const guess = previous === undefined ? classify(row.id) : { surface: 'webui-fallback', note: FALLBACK_NOTE };
     const out = { ...base, surface: guess.surface };
     if (guess.mode !== undefined) { out.mode = guess.mode; }
+    if (guess.via !== undefined) { out.via = guess.via; }
     if (guess.note !== undefined) { out.note = guess.note; }
     return out;
   });
@@ -206,7 +243,8 @@ function rebuild(contract, coreScan) {
       native: '由既有插件面模式在 ArkUI 原生区域里承载；mode 必须同时存在于宿主插件面与 ArkUI 侧',
       'webui-fallback': '原生没有对应区域，插件 UI 在切出的原版 WebUI 壳里原样渲染',
       'host-only': '没有可见 UI，只有 Host 行为；note 写清由谁承接',
-      unclassified: '尚未分类；门禁判红，必须人工定性后才能通过'
+      unclassified: '尚未分类；门禁判红，必须人工定性后才能通过',
+      via: '可选：声明该槽由哪个已转正的父槽一起渲染；父槽必须也是 native 且 mode 相同'
     },
     slots,
     factories
@@ -289,6 +327,16 @@ function main() {
     unclassified.slots[0].surface = 'unclassified';
     expectFail('槽位没分类', unclassified);
 
+    // `via`（经父槽承载）必须指向已转正、同模式的父槽；两条都要能判红。
+    const viaFallback = clone();
+    const viaRow = viaFallback.slots.find((row) => row.surface === 'native');
+    viaRow.via = viaFallback.slots.find((row) => row.surface === 'webui-fallback').id;
+    expectFail('via 指向还没转正的父槽', viaFallback);
+
+    const viaMissing = clone();
+    viaMissing.slots.find((row) => row.surface === 'native').via = 'synthetic.no.such.slot';
+    expectFail('via 指向不存在的父槽', viaMissing);
+
     const extraCore = {
       root: base.root,
       slots: [...(base.slots ?? []), { id: 'synthetic.new.slot', kind: 'list', scope: '', owner: 'synthetic' }],
@@ -300,7 +348,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log('自检通过：5 类变异体全部判红');
+    console.log('自检通过：7 类变异体全部判红');
   }
 
   const errors = validateContract(contract, core, modes);

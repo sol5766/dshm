@@ -43,7 +43,7 @@
 | 开发期未适配原版样本 `dsh-cost-meter@1.9.111` | 从未参与适配的第三方插件（manifest 自述兼容 dsh 0.2.3-alpha.3） | `installBundle` 直装原包（连带 `acorn`）→ 冷启。**三项读数**：能加载 ✔（`include:cost-meter` enabled、fiber Running）；能显示原版 UI ✔（首启弹出它自己的「按需设置费用显示…」浮层 + 「知道了」，ArkUI 没为它写过一行代码）；能改变原生区域 ✔ 部分（原生「已安装插件」列表多出「费用计量 (dsh-cost-meter)」一行且开关为开）。**它的 `settings.section`（插件文案里的「设置 → 费用」）可达**：原生设置导航里不列（固定 15 分区，映射表 `DESKTOP_SETTINGS_SECTIONS` 只认 7 个已知 id），但用设置面板右上「在 WebUI 打开」进原版设置页，导航里就有「费用」，点进去原版分区完整渲染（概览 / 计费统计 / 额度 / 用量 / 价格 / 显示 六个页签、今日 ¥0 / 本月 ¥0.0341 / 累计 ¥0.0341、渠道计费方式 `deepseek-account`）；余额挂件也出现在 WebUI 侧栏（余额 / 今日 / 峰谷时段）。⇒ 缺口是「原生导航不镜像第三方分区」，不是「没有入口」。**第二款样本 `dsh-manage-session@2.1.4` 直接被宿主拒绝安装**（`ok:true` 但 `application:"failed"`，`dsh: installation rejected: … incompatible with dsh 0.2.3-alpha.3`，因为它的 peer 把 `@deepseek-ai/dsh-session` 钉在不含 0.2.3-alpha.3 的具体版本集里）——选样本前必须先读 `engines.dsh` / `peerDependencies`，否则会把上游不兼容误判成宿主缺陷 | [`unadapted-sample`](../dist/acceptance/20261212-unadapted-sample/) · [`plugin-install-guard`](../dist/acceptance/20261212-plugin-install-guard/) |
 | 插件详情 README（raw HTML） | 插件页详情里「详细介绍」的渲染 | 社区包 README 普遍是带 raw HTML 的 Markdown（`<h1 align="center">`、`<a href><img>` badge）。本机 `MarkdownRenderer` 不吃原始 HTML，修复前详情页把标签当正文吐出来（真机基线可见 `<h1 align="center">dsh-cost-meter</h1>` 与五条 `<a href=…><img …>` 原文）。现在渲染前先过 `desktopPluginDocumentText`：h1–h6 → `#` 标题、badge 链接 → Markdown 图片语法（alt 取原 alt、地址取原 src）、`strong/em/code/br` → Markdown 记号、`li` → `- `、`summary` → 加粗、其余标签剥掉；空输入原样返回。真机复跑（QA 身份构建 + 覆盖安装 + 冷启）后详情页不再出现标签原文，badge 变成图片块（远程图不加载，属渲染器既有边界） | [`plugin-doc-markdown`](../dist/acceptance/20261212-plugin-doc-markdown/) |
 | 插件启停 / 升级生命周期 | 已挂载的原版面（输入浮层右槽、主区面板、设置分区）在插件清单变化后的表现 | 宿主 `onPluginManagerChanged` 的代号透传到插件面，面在**就绪后防抖 600ms 重载一次**，所以停用会真正收起、启用会回来。真机（2in1，`dsh-continue-button` bundle 停用）：右槽预留矩形 `303px → 132px`、亮像素 `1485 → 639`，日志三连 `manager changed` / `watch` / `reload mode=input-overlay` 齐全；重新启用后回到 `303px` / 1449。**开关口径要点**：UI 贡献由 **bundle** 级开关（`pluginManager/setBundleEnabled`，参数 `name`）决定；`setPluginEnabled`（参数 `id`）只影响插件条目，用它测 UI 收起会得到"没反应"的假负例。**升级路径已验**（第十三轮，`dsh-pet` 0.4.13 → 0.4.14）：原生详情页点「更新到 0.4.14」→ 确认 → 「已保存，重启核心后生效」；冷启后详情页与 `listBundles` 都变 0.4.14、bundle 仍启用、组件 `Running`，用插件公开路由把 `pets[main].display` 设为 `desktop` 后原版桌宠独立窗照常出像素（改回 `none` 即销窗），配置里的 memes 27 项 / animations 10 项未被写入覆盖。`pluginManager/updateBundle` 只接受**更高**版本（回退返回 `invalid-spec`），回退要走 `installBundle`。多窗 / 多会话隔离未验 | [`plugin-epoch`](../dist/acceptance/20261212-plugin-epoch/) · [`plugin-upgrade`](../dist/acceptance/20261212-plugin-upgrade/) |
-| WebUI 槽位契约 | 随包 WebUI 的全部官方槽位（`SlotMap` / `SlotFactoryMap`）→ 原生处理方式 | 契约文件 [`webui-slot-contract.json`](../tools/lib/webui-slot-contract.json) 由 [槽位扫描器](../tools/lib/webui-slot-surface.mjs) 从解包核心树生成，逐项分类为 `native`（写清原生模式）/ `webui-fallback`（写清为什么只能回退）/ `host-only`；未分类项门禁判红。当前核心 `0.2.3-alpha.3+dshm.28`：142 槽 + 18 工厂，原生 50 项、回退 110 项。门禁 [`check-webui-slot-contract`](../tools/check-webui-slot-contract.mjs) 还要求 `mode` 同时存在于宿主插件面与 ArkUI 侧；有核心树时与实时扫描结果全量对账（核心升级新增槽位会当场判红） | [`slot-contract`](../dist/acceptance/20261212-slot-contract/) |
+| WebUI 槽位契约 | 随包 WebUI 的全部官方槽位（`SlotMap` / `SlotFactoryMap`）→ 原生处理方式 | 契约文件 [`webui-slot-contract.json`](../tools/lib/webui-slot-contract.json) 由 [槽位扫描器](../tools/lib/webui-slot-surface.mjs) 从解包核心树生成，逐项分类为 `native`（写清原生模式）/ `webui-fallback`（写清为什么只能回退）/ `host-only`；未分类项门禁判红。当前核心 `0.2.3-alpha.3+dshm.28`：142 槽 + 18 工厂，原生 53 项、回退 107 项。门禁 [`check-webui-slot-contract`](../tools/check-webui-slot-contract.mjs) 还要求 `mode` 同时存在于宿主插件面与 ArkUI 侧；有核心树时与实时扫描结果全量对账（核心升级新增槽位会当场判红） | [`slot-contract`](../dist/acceptance/20261212-slot-contract/) |
 
 ### WebUI 槽位契约（2026-12-12）
 
@@ -68,8 +68,19 @@
 - **边界**：仍在**按需卡**里呈现（点消息的原版扩展入口），不是逐条消息常驻内联；尾部内容较长时由卡自身滚动承担。契约把该槽从 `webui-fallback` 转成 `native:assistant-actions`，`native` 计数 49 → 50。
 - **真机状态（2026-12-12，2in1 / 隔离 QA）**：新核心已重打、签名构建并覆盖安装（HSP→HAP），冷启后原生工作台与会话正常；回复动作行能露出（8 个按钮 key 都在，含 `desktopReplyOriginalActions`），但按该按钮的 a11y 矩形点击**没命中图标**——dump 报的矩形与同排时间戳重叠，截图里图标在更左侧，所以插件扩展卡没打开。因此本轮**没有** turnTail 的正向真机读数，也没有同机的回退对照（该会话没有 action-card 入口样本）；这一条按未验记，不按已验。证据见 [`turn-tail-card`](../dist/acceptance/20261212-turn-tail-card/)。
 
-### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
+### 交付面与聊天旁栏（2026-12-13）
 
+契约里这三个槽的"原生可达"来自**注册树**，不是新增面：它们本来就被挂在已经转正的父槽里渲染。
+
+- **`deliverables.file.actions`**：`dsh-client-ui-deliverables` 把 `DeliverablesTail` 注册进 `conversation.chat.turnTail`，并把 `deliverables.file.actions` 声明成它的 children。上一轮 turnTail 进同一张原版卡后，交付面尾部（含每个交付文件的操作）随之在原生出现。契约写 `native:assistant-actions` + `via: conversation.chat.turnTail`。
+- **`deliverables.review.file.actions`**：同一包的 `ReviewTab` 是 `sidebar.right.pane.tab` 的一个页签（`changesReviewDefinition`，children 即该槽）。原生右坞按 kind 选中原版页签，所以评审页签里的文件操作也随页签渲染。契约写 `native:right-dock` + `via: sidebar.right.pane.tab`。
+- **`conversation.chat.aside`**：原版 `ChatAside` 在 ChatView 里挂的是**与右侧会话面板同一个** `SessionPanel`（`dsh-client-ui-session-panel` 往 aside 注册，children 是 `conversation.session.panel.section` / `section.actions`）。内容由原生既有的会话面板面承载，契约写 `native:session-panel`。差别在**位置**：原版 aside 是 `position:absolute` 覆盖在聊天上的浮层，原生按常规会话面板呈现，不复刻这个浮层位置。
+
+门禁口径也跟着收紧：`native` 项可以写 `via` 声明"我由哪个已转正的父槽一起渲染"，门禁要求父槽在契约里、也是 `native`、且两边 `mode` 一致——"借父槽白拿 native"与"父槽还没转正就报子槽原生"都会判红（新增两条变异体，自检 7 类全红）。
+
+**边界（不按已验收记）**：这三条都是代码可达性结论，本轮没有新增真机正向读数——交付面需要真的产生交付物的会话，右坞页签的窄窗读数上一轮已降级，旁栏只影响浮层位置。契约把它们标成 `native` 指的是"有一个原生入口承载它的原版 UI"，不等于这些入口都做过真机验收。注册树逐条出处见 [`slot-reachability`](../dist/acceptance/20261213-slot-reachability/)。
+
+### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
 
 原生侧栏行过去只在**按需详情**里承接这三个内联扩展：要用户先在行菜单里点「原版详情」，才有一块整页 ArkWeb 把三个槽画成居中卡。本轮补的是**行内投影**：哪一条行处于「悬停 / 真实键盘焦点 / 该行菜单展开」之一，就在侧栏右缘之外、与它同高处挂一张原生卡，卡内是同一个精确会话的 `leading`、`trailing`、`hover` 三个槽。
 

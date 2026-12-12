@@ -6,7 +6,8 @@
     "native": "由既有插件面模式在 ArkUI 原生区域里承载；mode 必须同时存在于宿主插件面与 ArkUI 侧",
     "webui-fallback": "原生没有对应区域，插件 UI 在切出的原版 WebUI 壳里原样渲染",
     "host-only": "没有可见 UI，只有 Host 行为；note 写清由谁承接",
-    "unclassified": "尚未分类；门禁判红，必须人工定性后才能通过"
+    "unclassified": "尚未分类；门禁判红，必须人工定性后才能通过",
+    "via": "可选：声明该槽由哪个已转正的父槽一起渲染；父槽必须也是 native 且 mode 相同"
   },
   "slots": [
     {
@@ -55,8 +56,9 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "旁栏与会话面板是同一个原版 SessionPanel 的两个挂载点：原生按会话面板呈现，浮层位置不复刻"
     },
     {
       "id": "conversation.chat.assistant-actions",
@@ -477,16 +479,20 @@
       "kind": "list",
       "scope": "session",
       "owner": "dsh-client-ui-deliverables",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "assistant-actions",
+      "via": "conversation.chat.turnTail",
+      "note": "交付面尾部（DeliverablesTail）注册在 turnTail 槽里，经轮次尾部同卡进入原生"
     },
     {
       "id": "deliverables.review.file.actions",
       "kind": "list",
       "scope": "session",
       "owner": "dsh-client-ui-deliverables",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "变更评审页签（ReviewTab）注册在 sidebar.right.pane.tab 里，随该页签在右坞里渲染"
     },
     {
       "id": "forge.change-request.card.actions",
