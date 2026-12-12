@@ -81,7 +81,18 @@
 
 通道通了之后审批面取得了正向真机读数（MatePad Edge / `com.dshm.dshmstartupqa`）：回环 mock 对 `session/prompt` 返回一个带 `sandbox_permissions=danger-full-access` 与 `justification` 的 `bash` 调用，原生立刻在会话底部画出 `desktopApprovalCard`——标题「等待审批」、说明「允许本次操作使用 danger-full-access 权限：QA-APPROVAL 需要一次审批读数」、命令 `echo QA-APPROVAL`、按钮「拒绝」「允许一次」，上方工具行同时出现「执行了 1 个工具 / bash · echo QA-APPROVAL」。点「拒绝」后 Host 立即再来一轮模型请求（mock 日志 18:34:47 / 18:34:48 / 18:34:59 / 18:35:48 / 18:37:49 / 18:39:24 与点击数一一对应），说明决定已送达 Host、且被拒的工具没有产出任何执行结果行；因为 mock 恒定返回工具调用，每次拒绝都会再弹一张内容相同、`callId` 不同的卡，这正是卡片"每次都是新的"而不是点击没生效。**坐标口径**：多窗口同时在场时 `uitest dumpLayout` 的 `bounds` 与实际渲染有 100px 级偏移（同一张卡在同一轮里 x 相差约 180px），判据要用截图裁剪量取，不能直接拿 a11y 坐标点击。
 
-未覆盖：①「允许一次 / 始终允许」的正向执行没取读数（`workspace-write` 在 HarmonyOS 没有沙箱后端，命令会被拒；本轮也只用了合成 `echo`）；② 卡片 Enter/Esc 语义在本机取不到读数——`uitest keyEvent` 打到系统层（Esc=2070 会把前台应用切走），窗口未持有键盘焦点时按键不进卡片；③ `conversation.approval.detail` 在该 Host 下发的 12 个第三方模块里仍零注册，所以"第三方审批内容"这一类只能等有注册者的原包；④ 窄窗下动作行换行未复跑。收尾：会话模型回 `deepseek-account/deepseek-flash`、会话权限回 `danger-full-access`、provider 回 `{}`、凭据 `unset`、默认预设回 `danger-full-access`，`aa force-stop` 清掉挂起审批，`hdc fport ls` 为空、mock 停止。证据见 [`slot-contributors`](../dist/acceptance/20261213-slot-contributors/)（`contributors.json`、`scan.mjs`、三个模块原文、`skill-mcp-panel-main-panel.jpeg`）与 [`approval-face`](../dist/acceptance/20261213-approval-face/)（`round.json`、`round2.json`、`screen-b0..b24.jpeg`、`layout-b0..b24.json`、`rpc-b*.json`、`mock-b.log`、`crop-actions*.png`）。
+未覆盖：①「允许一次 / 始终允许」的正向执行没取读数（`workspace-write` 在 HarmonyOS 没有沙箱后端，命令会被拒；本轮也只用了合成 `echo`）；② 卡片键盘语义当时取不到读数（`uitest keyEvent` 落到了另一个窗口）；**这一条已被 2026-12-13 的读数推翻**，见下条「审批链设备读数」；③ `conversation.approval.detail` 在该 Host 下发的 12 个第三方模块里仍零注册，所以"第三方审批内容"这一类只能等有注册者的原包；④ 窄窗下动作行换行未复跑。收尾：会话模型回 `deepseek-account/deepseek-flash`、会话权限回 `danger-full-access`、provider 回 `{}`、凭据 `unset`、默认预设回 `danger-full-access`，`aa force-stop` 清掉挂起审批，`hdc fport ls` 为空、mock 停止。证据见 [`slot-contributors`](../dist/acceptance/20261213-slot-contributors/)（`contributors.json`、`scan.mjs`、三个模块原文、`skill-mcp-panel-main-panel.jpeg`）与 [`approval-face`](../dist/acceptance/20261213-approval-face/)（`round.json`、`round2.json`、`screen-b0..b24.jpeg`、`layout-b0..b24.json`、`rpc-b*.json`、`mock-b.log`、`crop-actions*.png`）。
+
+**2026-12-13 审批链设备读数（三种结果 + 键盘语义，同一隔离 QA 机、回环 mock）**：把「拒绝 → 允许一次 → 同一轮再要一次审批 → 再拒绝」压进一条链里跑通，判据都取 Host 事件而不是界面观感：
+
+- **拒绝**：`approval/asked(138) → approval/decided(139){outcome:"rejected"} → tool/result(140){error:SANDBOX_ESCALATION_REJECTED}`，随后 mock 收到的那轮请求里末条工具消息就是 `Error: the user rejected escalating this command to "danger-full-access"…`，turn 正常 `completed`。
+- **允许一次**：`approval/decided(154){outcome:"allowed-once"} → job/registered(155) → job/settled(156) → tool/result(157)`，结果文本是 `git status --porcelain` 的真实输出并含 `?? qa-approval-allow.txt` ⇒ 命令真的在设备上跑了。
+- **同一轮的下一次 bash**：`approval/asked(162)` 重新出现，再拒绝得 `SANDBOX_ESCALATION_REJECTED`（164），turn（170）正常收尾 ⇒ 「允许一次」不会变成常驻授权。
+- **键盘语义（本轮取到读数）**：`uitest uiInput keyEvent` 的 Tab（2049）在本窗口是按真实焦点链走的——`desktopSidebarNewSession → … → 会话行 → desktopComposerFocus-1-title → 会话头开关 → 逐条消息与回复动作 → 工具行组 → desktopApprovalCard → desktopApprovalActions → desktopApprovalReject → desktopApprovalAllow`；焦点落在 `desktopApprovalAllow` 时按 Enter（2054）得到 `outcome:"allowed-once"` 并真的执行（turn 10，seq 180/183）。焦点不在卡内时按 Esc（2070）不产生任何 `approval/decided`，说明 Esc 只在卡内生效、不是全局快捷键。**修正上一轮「`uitest keyEvent` 打到系统层」的说法**：那不是通道问题，是当时**别的窗口持有键盘焦点**；焦点在本窗口时按键就是进应用的。
+- **代价与边界**：会话侧栏有几十条会话时，Tab 到审批卡约需 95 次（侧栏每行 4 个焦点位），卡片按设计不自动抢焦点也没有直达快捷键；Esc 在卡内触发的 `decide('reject')` 分支本轮只有代码口径——第二次补测 110 次 Tab 没再命中（焦点游走到右坞插件面，卡片又被列表滚出渲染窗、既不在 dump 也不在焦点链里），要验它得先把会话滚回底部再重走整条链。
+- 证据 [`approval-gate`](../dist/acceptance/20261213-approval-gate/)（`round.json`、`gates.txt`、`gates-static.txt`、`build-default.log`、`screen-card.jpeg`、`screen-done.jpeg`、`layout-card.json`、`mock-appr2.log`）。
+
+
 
 ### 原版轮次尾部扩展 `conversation.chat.turnTail`（2026-12-12）
 
