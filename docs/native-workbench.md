@@ -672,6 +672,24 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 证据 [`perf-latency`](../dist/acceptance/20261213-perf-latency/)（`summary.json`、`firstscreen.mjs` + `fs-20k.json` / `fs-400.json`、`stream-mock.mjs` / `stream-latency.mjs` / `prompt-only.mjs`、`round2/3/4/5.json`、`mock*.log`、`stream-frames.mjs` / `offsets.mjs` / `frames.json` / `gaps.json`、`stream3.trace` 小缓冲丢样本反例）。
 
+### 2 万步会话的进程级内存（2026-12-13）
+
+判据取 `hidumper --mem <pid>` 的 `Pss Total`，把主进程、`:entry:BackGroundAbility` 与每个 `:render` 分别累加（PSS 已按进程分摊共享页，四进程之和可当整包近似）。同一个 2 万步会话（`QA-LONG-400`，`asOfSeq 20033`）三种状态：
+
+| 状态 | 进程（kB） | 合计 |
+|---|---|---|
+| 冷启 35 s 后，主窗恢复该会话 | 主 568,013 · 后台 96,714 · render 192,611 · render 35,165 | **892,503** |
+| 同一会话再开一个会话窗（首绘 2,560 ms） | 主 833,013 · 后台 96,469 · render 252,864 · render 214,615 | **1,396,961**（+504,458） |
+| 点关闭键 5 s 后 | 主 619,497 · 后台 96,455 · render 214,400（第二个 render 进程退出） | **930,352**（比冷启 +37,849） |
+
+- **多开一个 2 万步会话窗约 +492 MB**，关窗后回收 **466,609 kB**（约 92.5%），残留 ~37 MB 落在主进程与存活 render 上（含历史投影缓存），不随窗销毁完全归还。
+- **render 进程数由 WebView 数量决定**：冷启时就有 2 个（主窗插件面 + 另一处 ArkWeb），所以跨轮比较必须同时报进程数，不能只比主进程。
+- 同一时刻 20k 会话的插件面仍在位：`desktopComposerInputRight` 会话窗 `[1466,1464][1768,1517]`、主窗 `[1440,1614][1742,1667]`，`QA-TAB2` / `继续` 都在，尾部 `QA-LONG-2100` 可见 ⇒ 内存读数对应的不是空壳页面。
+- **未覆盖**：GPU 显存与系统可用内存；6 万步以上的样本（「更长历史」仍只有这一档）。
+
+证据 [`memory-long-session`](../dist/acceptance/20261213-memory-long-session/)（`summary.json`、`mem-state-a-cold.txt` / `mem-state-b-two-windows.txt` / `mem-state-c-after-close.txt`、`state-a-cold.jpeg` / `state-b-two-windows.jpeg`、`layout-20k.json`、`firstpaint.mjs`）。
+
+
 ## 全量门禁与基线对照（2026-12-13）
 
 原生兼容每轮的判据不能只看「这一轮改的那几条门禁绿了」。本轮把 `.github/workflows/gates.yml` 里的 **116 条**门禁在当前工作台（`72e8667f`）与基线工作树（`da9b3ef5`，独立 `git worktree`）各跑一遍，按门禁逐条对账：
