@@ -225,6 +225,8 @@ Stock WebUI 基线保留两种插入判据：B 在光标处插入 `synthetic-alp
 
 证据见 [`slot-ab`](../dist/acceptance/20261213-slot-ab/)（当前构建的 302→131→302 A/B）与 [`right-guard`](../dist/acceptance/20261213-right-guard/)（两款全停的存在性 A/B、引用/附件守卫尝试、热启动读数）。
 
+**主题切换后的右槽（2026-12-13）**：宿主 `ui-theme.preference` 切到 `light` 后 `input-overlay` 整面重载——8 秒时右槽按「覆盖层不在」收回并显示「正在加载设置…」，30 秒后按实测宽度回到 `[1440,1614][1742,1667]`（302×53），`QA-TAB2`/`继续` 都在，原生壳与输入区已是浅色；再切回 `dark` 30 秒后同一位回来。切换不清草稿（`QA-RIGHT-GUARD@` 仍在），全程 `session/prompt`=0。每次切换约 20 秒不可用，且会轮换宿主 token（旧 token 直接 `unauthorized`，要重新取）。证据 [`theme-slot`](../dist/acceptance/20261213-theme-slot/)。
+
 ### 原版输入区左侧槽 `conversation.input.left`（2026-12-13）
 
 右槽之外的第二个输入区插件位。原版 `InputBar` 的 leading 组顺序是「加号 → 权限药丸 → 计划药丸 → `renderSlot('conversation.input.left')`」，原生此前只投影了前三个，`input.left` 的贡献者（`dsh-cordis-client-runner` 把 cordis 动态插件挂到这里）在原生输入区无处可去。
