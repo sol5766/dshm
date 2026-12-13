@@ -26,6 +26,7 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 const TAG: string = 'DSHM-FIXTURE';
 /** 回环上的约定清单地址（端口与 `hdc rport` 的反向映射一致）。 */
@@ -90,32 +91,51 @@ function manifestUsable(manifest: FixtureManifest): boolean {
 }
 
 /** 拉一次清单；拿不到就回空串（不抛）。 */
-async function fetchManifest(): Promise<string> {
+async function fetchManifestOnce(): Promise<string> {
   const request: http.HttpRequest = http.createHttp();
+  let text: string = '';
   try {
-    const response: http.HttpResponse = await request.request(MANIFEST_URL, {
+    /*
+     * 用 then/catch 而不是 try/catch：`@ohos.net.http` 失败时给的是 `BusinessError`
+     * （不是 `Error` 实例），只有 typed catch 才读得到 `code` —— 排障要靠这个码。
+     */
+    await request.request(MANIFEST_URL, {
       method: http.RequestMethod.GET,
-      connectTimeout: 1500,
-      readTimeout: 4000,
+      connectTimeout: 5000,
+      readTimeout: 8000,
       usingCache: false,
       expectDataType: http.HttpDataType.STRING,
+    }).then((response: http.HttpResponse) => {
+      if (response.responseCode !== 200) {
+        logInfo(`manifest status=${response.responseCode}（没有 QA 夹具服务，跳过）`);
+        return;
+      }
+      const body: string | Object | ArrayBuffer = response.result;
+      if (typeof body !== 'string') {
+        logWarn(`manifest 不是文本（${typeof body}），跳过`);
+        return;
+      }
+      text = body;
+    }).catch((err: BusinessError) => {
+      logWarn(`manifest 请求失败 code=${err.code} msg=${err.message}`);
     });
-    if (response.responseCode !== 200) {
-      logInfo(`manifest status=${response.responseCode}（没有 QA 夹具服务，跳过）`);
-      return '';
-    }
-    const body: string | Object | ArrayBuffer = response.result;
-    if (typeof body !== 'string') {
-      logWarn('manifest 不是文本，跳过');
-      return '';
-    }
-    return body;
-  } catch (error) {
-    logInfo(`manifest unavailable: ${error instanceof Error ? error.message : 'request failed'}`);
-    return '';
   } finally {
     try { request.destroy(); } catch (ignored) { /* 清理失败不影响结论 */ }
   }
+  return text;
+}
+
+/** 拉清单：给五次重试，覆盖"启动瞬间应用网络还没绑好 / 冷启太慢"这类瞬时失败。 */
+async function fetchManifest(): Promise<string> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 1200); });
+    }
+    const text: string = await fetchManifestOnce();
+    if (text.length > 0) { return text; }
+  }
+  logInfo('manifest unavailable：五个回合都没拿到（没有 QA 夹具服务时这是正常路径）');
+  return '';
 }
 
 /** 流式下载到 `<dest>`；返回写入的字节数，失败返回 -1。 */
@@ -142,19 +162,20 @@ async function downloadTo(url: string, dest: string): Promise<number> {
     }
   });
   try {
-    const status: number = await request.requestInStream(url, {
+    await request.requestInStream(url, {
       method: http.RequestMethod.GET,
       connectTimeout: 3000,
       readTimeout: 120000,
       usingCache: false,
-    });
-    if (status !== 200) {
+    }).then((status: number) => {
+      if (status !== 200) {
+        failed = true;
+        logWarn(`fixture status=${status}`);
+      }
+    }).catch((err: BusinessError) => {
       failed = true;
-      logWarn(`fixture status=${status}`);
-    }
-  } catch (error) {
-    failed = true;
-    logWarn(`fixture 下载中断：${error instanceof Error ? error.message : 'stream failed'}`);
+      logWarn(`fixture 下载失败 code=${err.code} msg=${err.message}`);
+    });
   } finally {
     try { request.destroy(); } catch (ignored) { /* 已关闭 */ }
     if (file !== undefined) {
