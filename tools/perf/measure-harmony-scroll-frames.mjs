@@ -40,7 +40,7 @@ function parseTrace(text) {
   const sends = [];
   const touches = [];
   const comms = new Map(); // tgid -> render_service line count
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const m = LINE.exec(line);
     if (!m) continue;
     const [, comm, pidText, tgidText, tsText, payload] = m;
@@ -234,6 +234,13 @@ function selfTest() {
 
   const pidded = analyze(fixture(), { pid: 300 });
   assert.equal(pidded.frames, 6);
+
+  // Windows 上 `hdc shell hitrace > file` 落盘是 CRLF；`\r` 是行终止符，
+  // 不吞掉它会让整份 trace 一行都匹配不上（2026-12-14 真机 28.9 MB 单测踩到）。
+  const crlf = analyze(fixture().replace(/\n/g, '\r\n'));
+  assert.equal(crlf.frames, 6, 'CRLF trace must parse identically to LF');
+  assert.equal(crlf.gestures, 1);
+  assert.equal(crlf.screenPresentFps, 15);
 
   assert.throws(() => analyze(fixture({ moves: 1 })), /no scroll gesture/);
   assert.throws(() => analyze(fixture(), { pid: 999 }), /no scroll gesture/);
