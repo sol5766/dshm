@@ -4981,6 +4981,14 @@ if (process.argv.includes('--self-test')) {
     'expected explicit destination guard mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: startupSettingsStealsDestination }));
+  // 会话子窗也渲染账号引导 ⇒ 整窗被账号级加载态盖住（真机 8 秒时只有这层）。
+  const sessionWindowShowsOnboarding = workspacePage.replace(
+    '    if (!this.startupMainWindow) { return; }\n    const previous = this.accountOnboarding.visible;',
+    '    const previous = this.accountOnboarding.visible;');
+  assert.ok(sessionWindowShowsOnboarding !== workspacePage,
+    'expected session window onboarding guard mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: sessionWindowShowsOnboarding }));
   // 冷启诊断页：退回「ready 同拍就开」⇒ 壳被启动收尾关掉，诊断页打不开。
   const diagnosticsIgnoresStartup = workspacePage.replace(
     '    if (!fromStartup) {\n      this.openSettings();\n      return;\n    }\n', '');
@@ -5210,6 +5218,9 @@ function checkSettingsSectionMirror(input) {
     'the explicit-destination flag is missing');
   assert.ok(page.includes('    if (this.startupHadExplicitDestination) { return; }'),
     'the startup settings restore must yield to an explicit destination');
+  // 账号引导是主窗的账号级流程：会话子窗不渲染也不占位（否则整窗被这层加载态盖住）。
+  assert.ok(page.includes('    if (!this.startupMainWindow) { return; }\n    const previous = this.accountOnboarding.visible;'),
+    'a session window must not render the account onboarding layer');
   assert.ok(page.includes('    if (returned !== undefined) { this.startupHadExplicitDestination = true; }'),
     'a web handoff destination must mark the launch as explicit');
   assert.ok(page.includes('      this.startupHadExplicitDestination = true;\n      this.newSession();'),

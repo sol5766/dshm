@@ -9415,6 +9415,12 @@ struct DesktopWorkspace {
 
   private showAccountOnboarding(view: DesktopOnboardingView): void {
     if (!this.pageActive) { return; }
+    /*
+     * 账号引导是主窗的账号级流程：会话子窗只负责自己的会话，不渲染这层，也不让它占位
+     * （`accountOnboarding.visible` 会把会话正文隐藏、并在翻转时关掉设置壳）。
+     * 真机实测：子窗起来 8 秒时整窗只有这层加载态，约一分钟后才落回会话。
+     */
+    if (!this.startupMainWindow) { return; }
     const previous = this.accountOnboarding.visible;
     if (view.visible && !previous) {
       this.closeAccount();

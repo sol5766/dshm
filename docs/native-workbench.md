@@ -321,7 +321,7 @@ MatePad Edge 同一 Host、保留原版 `dsh-pet@0.4.13` 的「仅桌面」配�
 - **插件面在子窗也挂上**：会话窗右槽 `desktopComposerInputRight` 矩形 `[1466,1464][1768,1517]`（302×53），与主窗上一轮 303×53 一致；`dsh-continue-button` / `dsh-editable-send` 的控件长在里面。
 - **三个窗口并存**：主窗 + 两个会话窗（QA-LONG-400、QA-W3）各自标题独立，互不改写对方选中项。
 - **路由不串窗**：两窗同开时向主窗发 `dshRoute={"page":"diagnostics"}`，诊断面板落在主窗（本机核心诊断 / 协议旁路日志 / 导出日志），会话窗没有抢走路由。
-- **观察（未定性，不改行为）**：新开的会话窗在 15 秒时整窗只有标题与「正在加载设置…」（资源 `desktop_account_onboarding_loading`，账号引导的加载态），45 秒时落回会话正文；同一机制上一轮在冷启主窗把刚开的设置壳关掉（open 后 554ms）。账号引导是否该只在主窗显示没有对照口径，按现状记录。
+- **账号引导只在主窗（2026-12-13 修正）**：新开会话窗此前也会渲染账号级的引导层（`desktopAccountOnboarding*`，加载态文案是「正在加载设置…」），并把会话正文隐掉、翻转时还会关设置壳；真机实测子窗 8 秒时整窗只有这层，约一分钟后才落回会话。现在 `showAccountOnboarding` 先判 `startupMainWindow`，子窗直接跳过：修复后同一条件开会话窗 8 秒时没有 `desktopAccountOnboarding` 节点、会话正文可见（`session-8s-after.*`），主窗 7 秒时仍有引导层（`main-7s-after.json`）。门禁加了对应断言与变异体。证据 [`onboarding-window`](../dist/acceptance/20261213-onboarding-window/)。
 - **量具提醒**：设置导航是滚动列表，`uitest dumpLayout` 只给视口内的条目。本轮多次把「导航只剩 1 个第三方分区」当成目录缺项，实际上滑两次后同一次冷启能看到 16 项、尾部四个第三方分区齐全（目录面 `sections=4`、持久化值 `v2|` 四项）。判断目录完整性前必须滚到尾部，或直接读目录面上报与持久化值。
 - 证据 `dist/acceptance/20261213-multi-window/`：`round.json`、`layout-two-windows(.jpeg)`、`fix-session-settled(.jpeg)`、`final-session-window-45s(.jpeg)`、`final-route-two-windows(.jpeg)`、`final-nav-scrolled-tail(.jpeg)`、`rpc-listBundles.json`，以及 `reread-*` / `nav-after-session-window*`（视口截断误判的原始读数，留作对照）。
 
