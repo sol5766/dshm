@@ -124,7 +124,7 @@ import { DesktopDraftEditor } from './DesktopDraftEditor';
 import type { DesktopDraftQuoteMarker } from './DesktopDraftEditor';
 import { desktopMessageQuotes, desktopQuoteWire } from './DesktopMessageQuotes';
 import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu } from '../view/DesktopTranscriptQuoteSelection';
-import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopSecondaryFontSize } from './DesktopTheme';
+import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import type { DesktopTypography } from './DesktopTheme';
 import lazy { DesktopReasoningBody } from './DesktopReasoningBody';
 import { desktopDraftCommandDeletion, desktopDraftEditorOffset, desktopDraftTriggerText, desktopDraftWireOffset,
@@ -4586,14 +4586,18 @@ export struct DesktopConversationPane {
           .onAction((): void => { this.touchedActionRow = item.id; }))
     } else if (item.inheritedHistory === true) {
       // WebUI 的 MessageItem.module.css：.inheritedHistoryRow 是 gap 12、padding 2 0 20 的
-      // 分隔行；.inheritedHistoryLabel 为 13/24 tertiary，图标 14。底部 20 让分隔行不贴住下一条消息。
+      // 分隔行；.inheritedHistoryLabel 为 secondary/`24+delta` tertiary，图标 `14+delta`。底部 20 让分隔行不贴住下一条消息。
       Row({ space: 12 }) {
         // 发丝线 .5px（MessageItem.module.css:44 border-top 0.5px）；ArkUI 的 Divider 默认 1vp，须显式给值。
         Divider().layoutWeight(1).strokeWidth(0.5).color($r('app.color.workspace_border'))
-        Image($r('app.media.dsh_session_branch_outline')).width(14).height(14)
+        Image($r('app.media.dsh_session_branch_outline'))
+          .width(14 + desktopContentFontDelta(this.typography.textSize))
+          .height(14 + desktopContentFontDelta(this.typography.textSize))
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
         Text(this.conversationCopy.inheritedHistory).key('desktopInheritedHistory')
-          .fontSize(13).lineHeight(24).fontColor($r('sys.color.font_tertiary'))
+          .fontSize(desktopSecondaryFontSize(this.typography.textSize))
+          .lineHeight(24 + desktopContentFontDelta(this.typography.textSize))
+          .fontColor($r('sys.color.font_tertiary'))
         // 发丝线 .5px（MessageItem.module.css:44 border-top 0.5px）；ArkUI 的 Divider 默认 1vp，须显式给值。
         Divider().layoutWeight(1).strokeWidth(0.5).color($r('app.color.workspace_border'))
       }.width('100%').padding({ top: 2, bottom: 20 })
