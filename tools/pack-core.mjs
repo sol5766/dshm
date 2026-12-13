@@ -173,6 +173,43 @@ const die = (msg) => { console.error(`\n[pack-core] ✗ ${msg}`); process.exit(1
  */
 if (process.argv.includes('--self-test-place')) runPlaceSelfTest();
 
+/*
+ * `--place-only <zip>`：把**已经打好**的容器重新放进 resfile，不重跑打包。
+ *
+ * 两个用途：①放置失败（锁超时 / 目标被占用）后不必再等 5–10 分钟的 npm install 与打包；
+ * ②给放置路径一个真实 118 MB 的验证入口（`--self-test-place` 用的是几百 KB 的假容器）。
+ * 只做放置，不写 storage authority（那份要本次打包的 writers 清单，这里没有）。
+ */
+const PLACE_ONLY = arg('--place-only', null);
+if (PLACE_ONLY) {
+  const src = resolve(ROOT, PLACE_ONLY);
+  /*
+   * 【版本闸（2026-12-14，本轮自己踩了一次）】`dist/core/` 里按交付件红线保留着历史容器
+   * （`0.2.3-alpha.2+dshm.1` 那份 188 MB），而放置器会"清掉其它 `dsh-core-*.zip`"——
+   * 传错一个文件名就会把配方当前版本的好容器删掉、换成历史版本（`check-resfile-core-zip`
+   * 立刻判红）。所以这里先按配方核对文件名，不合就当错参数退出，一个字节都不动。
+   */
+  const recipeForName = JSON.parse(readFileSync(RECIPE_PATH, 'utf8'));
+  const expectedBase = `dsh-core-${recipeForName.coreVersion}-${recipeForName.platform.os}-${recipeForName.platform.cpu}.zip`;
+  if (basename(src) !== expectedBase) {
+    die(`--place-only 只接受配方当前版本的容器：期望 ${expectedBase}，传入 ${basename(src)}`
+      + '（dist/core 里的历史版本按红线保留，不要拿它覆盖 resfile）');
+  }
+  const expected = sha256File(src);
+  const entryResDir = resolve(ROOT, 'entry/src/main/resources/resfile');
+  const placed = placeCoreArchive({
+    dir: RESFILE_DIR,
+    src,
+    expectedSha: expected,
+    staleDirs: [entryResDir],
+    waitMs: PLACE_LOCK_WAIT_MS,
+  });
+  log(`  放置       → hostruntime/src/main/resources/resfile/${placed.base}`
+    + `（${(placed.bytes / 1048576).toFixed(1)} MB，sha256 ${placed.sha256.slice(0, 16)}… 复核一致）`);
+  log('  放置       注意：该文件已在 .gitignore 中（体积大，不进版本库）');
+  process.exit(0);
+}
+
 const recipe = JSON.parse(readFileSync(RECIPE_PATH, 'utf8'));
 const STAGE_NAME = `dsh-core-${recipe.coreVersion}`;
 const STAGE = join(WORK_ROOT, STAGE_NAME);
