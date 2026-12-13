@@ -36,6 +36,7 @@ import { dialogMaterial } from 'platform';
 import {
   AgentPresetRow,
   Fs,
+  HarmonyColor,
   Radius,
   SessionHub,
   SettingGroup,
@@ -317,8 +318,8 @@ export struct SettingsPresets {
   private GuideAction(row: AgentPresetRow, usage: boolean) {
     Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(13)
-      .padding({ left: 8, right: 8 }).height(28).borderRadius(8).fontColor($r('sys.color.font_secondary'))
+      .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(Fs.COMPACT)
+      .padding({ left: 8, right: 8 }).height(28).borderRadius(Radius.S).fontColor($r('sys.color.font_secondary'))
       .onClick((): void => { this.viewPresetGuide(row, usage); })
   }
 
@@ -335,7 +336,8 @@ export struct SettingsPresets {
       }) {
         GridCol({ span: { xs: 1, sm: 2 } }) {
           Text(builtIn ? $r('app.string.desktop_preset_group_built_in') : $r('app.string.desktop_preset_group_custom'))
-            .fontSize(12).lineHeight(16).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).lineHeight(16) // token-exempt: WebUI 分组标签 12/16（W:AgentPresetSection.module.css:32-34），行高随字号成对写出
+            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_tertiary'))
             .width('100%')
         }
         ForEach(this.desktopPresetRows(builtIn), (row: AgentPresetRow): void => {
@@ -349,10 +351,10 @@ export struct SettingsPresets {
               Row({ space: 6 }) {
                 Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
                   .draggable(false).accessibilityLevel('no')
-                Text($r('app.string.desktop_preset_create')).fontSize(14).lineHeight(22)
+                Text($r('app.string.desktop_preset_create')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 新建卡 14/22，行高与字号成对
                   .fontColor($r('sys.color.font_primary')).flexShrink(1)
               }
-            }.key('desktopPresetCreateInCreator').width('100%').height(44).borderRadius(16)
+            }.key('desktopPresetCreateInCreator').width('100%').height(44).borderRadius(Radius.L)
               .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.workspace_border') })
               .enabled(!this.savingDefault && !this.correctingDefault)
               .onClick((): void => { this.startCreator?.(); })
@@ -369,15 +371,15 @@ export struct SettingsPresets {
   build() {
     Column({ space: Sp.M }) {
       if (this.viewerProblem.length > 0) {
-        Text(this.viewerProblem).key('desktopPresetViewerError').fontSize(12).width('100%')
+        Text(this.viewerProblem).key('desktopPresetViewerError').fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       if (this.defaultProblem !== '') {
-        Text(this.defaultProblem).key('desktopPresetDefaultError').fontSize(12).width('100%')
+        Text(this.defaultProblem).key('desktopPresetDefaultError').fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       if (this.desktopViewer && this.presetProblem !== '') {
-        Text(this.presetProblem).key('desktopPresetReconciliationError').fontSize(12).width('100%')
+        Text(this.presetProblem).key('desktopPresetReconciliationError').fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       if (this.note.length > 0) {
@@ -394,9 +396,9 @@ export struct SettingsPresets {
           // WebUI 的分区标题是 16/24、字重 500（dsh-client-ui-agent-preset/src/client/
           // AgentPresetSection.module.css:9 的 .title）；此前 20 号，比内容里的卡片名还大，
           // 和「引言 14/22」并列时层级过重。
-          Text($r('app.string.desktop_preset_section_title')).fontSize(16).lineHeight(24)
+          Text($r('app.string.desktop_preset_section_title')).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 分区标题 16/24（W:AgentPresetSection.module.css:9 的 .title）
             .fontWeight(FontWeight.Medium)
-          Text($r('app.string.desktop_preset_section_intro')).fontSize(14).lineHeight(22)
+          Text($r('app.string.desktop_preset_section_intro')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 分区引言 14/22，行高与字号成对
             .fontColor($r('sys.color.font_secondary'))
         }.width('100%').alignItems(HorizontalAlign.Start)
         this.DesktopPresetGroup(true)
@@ -442,7 +444,7 @@ export struct SettingsPresets {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.PresetCardDetails(p)
         }.key('desktopPresetMakeDefault-' + p.id).width('100%').height(LayoutPolicy.wrapContent)
-          .padding({ left: 2, right: 2, top: 6, bottom: 6 }).borderRadius(12)
+          .padding({ left: 2, right: 2, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor(Color.Transparent)
           // WebUI `.cardMain` 是 appearance:none 的裸按钮，hover 只由卡片背景表达；
           // 不关掉 ArkUI Button 内建高亮，会和下面 8% 白的 hover 底叠成两层。
@@ -513,7 +515,7 @@ export struct SettingsPresets {
             Image($r('app.media.dsh_preset_browse')).width(16).height(16).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
           }.key('desktopPresetView-' + p.id).id('desktopPresetView-' + p.id)
-            .width(28).height(28).borderRadius(8).padding(6)
+            .width(28).height(28).borderRadius(Radius.S).padding(6)
             .accessibilityText($r('app.string.desktop_preset_view_action', this.presetLabel(p)))
             .onClick((): void => { this.viewPresetComposition(p); })
         }
@@ -537,7 +539,7 @@ export struct SettingsPresets {
     // WebUI 的卡片正文是 padding 14px 16px 12px（AgentPresetSection.module.css:178 的 .cardMain）、
     // 外框恒为 radius-xl(20)（同文件 :53 的 .card）；此前是 12 全边 + 随 viewer 在 20/12 之间变。
     .padding({ left: 16, right: 16, top: 14, bottom: 12 })
-    .borderRadius(20)
+    .borderRadius(Radius.XL)
     .border(this.desktopViewer ? { width: 0.5, color: p.broken !== undefined ? $r('app.color.workspace_status_error') :
       p.isDefault ? $r('sys.color.brand') : $r('app.color.workspace_border') } : { width: 0 })
     .backgroundColor(this.presetCardFill(p))
@@ -552,7 +554,8 @@ export struct SettingsPresets {
         // WebUI 的卡片名是 15 / 600 / 1.4（AgentPresetSection.module.css:222 的 .cardName），
         // 换算行高 15×1.4 = 21；此前 16/Medium（500），与分区标题、正文都拉不开差距。
         Text(this.desktopViewer ? desktopAgentPresetName(p.id, p.name || undefined) : p.name || p.id)
-          .fontSize(15).lineHeight(21).fontWeight(600).layoutWeight(1)
+          .fontSize(Fs.SUBHEAD).lineHeight(21) // token-exempt: WebUI 卡片名 15×1.4=21（W:AgentPresetSection.module.css:222 的 .cardName）
+          .fontWeight(600).layoutWeight(1)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.desktopViewer && p.broken !== undefined) {
           // A2-R6（D:/Temp/dshm-alignment/a2-settings.md:179-183）：WebUI 的 `.brokenBadge`
@@ -563,12 +566,12 @@ export struct SettingsPresets {
           // 这里直接复用 SettingRow.ets:537-557 那套 Tag 药丸的数值（11/17/500、1/8、999），
           // 只把底色/字色换成错误态，不再新造第三种徽标样式。
           Text($r('app.string.desktop_preset_default_broken'))
-            .fontSize(11)
-            .lineHeight(17)
+            .fontSize(Fs.MICRO)
+            .lineHeight(17) // token-exempt: Tag 药丸行高 17（W:Tag.module.css:4 的通用药丸度量，与 11 号成对）
             .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
+            .fontColor(HarmonyColor.ON_BRAND_TEXT)
             .padding({ left: 8, right: 8, top: 1, bottom: 1 })
-            .borderRadius(999)
+            .borderRadius(Radius.PILL)
             .backgroundColor($r('app.color.workspace_status_error'))
         }
         if (p.isDefault) {
@@ -589,14 +592,16 @@ export struct SettingsPresets {
          * WebUI 的卡片描述是 13 / 1.55（AgentPresetSection.module.css:237 的 .cardDesc，
          * line-clamp 4）；换算行高 13×1.55 ≈ 20。此前 12 号且不限行，长描述会把卡片撑得很高。
          */
-        Text(p.description).fontSize(13).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text(p.description).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI 卡片描述 13×1.55≈20（W:AgentPresetSection.module.css:237 的 .cardDesc）
+          .fontColor($r('sys.color.font_secondary')).width('100%')
           .maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       /*
        * 预设 id：WebUI 是 11 / 21 / 等宽 / 最宽 35%（AgentPresetSection.module.css:256 的 .cardId），
        * 文字用三级色；此前 12 号、比例字体，与上面 13 号正文几乎同宽，看不出它是标识符。
        */
-      Text(p.id).fontSize(11).lineHeight(21).fontFamily('monospace')
+      Text(p.id).fontSize(Fs.MICRO).lineHeight(21) // token-exempt: WebUI 预设 id 11/21 等宽（W:AgentPresetSection.module.css:256 的 .cardId）
+        .fontFamily('monospace')
         .fontColor($r('sys.color.font_tertiary')).constraintSize({ maxWidth: '35%' })
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.desktopViewer && p.broken) {
