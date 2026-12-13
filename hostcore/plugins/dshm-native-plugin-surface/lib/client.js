@@ -6409,6 +6409,12 @@ const ASSISTANT_ACTIONS_ROOT_SELECTOR = '[' + ASSISTANT_ACTIONS_ROOT_ATTR + ']';
 const ASSISTANT_ACTIONS_TOAST_OWNER_ATTR = 'data-dshm-native-message-toast-owner';
 const ASSISTANT_ACTIONS_TOAST_OWNER_SELECTOR = '[' + ASSISTANT_ACTIONS_TOAST_OWNER_ATTR + ']';
 const ASSISTANT_ACTIONS_SESSION_ATTR = 'data-dshm-assistant-session-id';
+// 有界居中卡只在**内容真的超过视口**时临时变成滚动容器（`applyCardScrollGuard` 现测现设）。
+// 正常卡片保持 `overflow:visible`：卡内由插件交互出来的绝对定位浮层不会被裁；
+// 内容超长（轮次尾部 turnTail 里的交付面 / 日程 / 动作卡）才落到 `max-height + overflow:auto`，
+// 避免整张卡越过屏幕上下沿且滚不动。用 scrollHeight 而不是 rect 高度，属性一旦置上
+// 内容高度不随之变化，不会出现「设上→变矮→撤掉→变高」的抖动。
+const CARD_SCROLL_ATTR = 'data-dshm-native-card-scroll';
 const ASSISTANT_ACTIONS_ERRORS = new Set([
 	'assistant-actions-target-invalid',
 	'assistant-actions-target-mismatch',
@@ -6427,6 +6433,9 @@ const ASSISTANT_ACTIONS_ERRORS = new Set([
 // 是**整段渲染**面，仍由派生规则自己接管有界纵向滚动——派生时 base 的 `max-height` 已被去掉，
 // 所以这两条必须在追加规则里**同时补回** `max-height`，否则 `overflow:auto` 没有高度约束，
 // 长消息会直接溢出屏幕且滚不动。
+// 【长尾部兜底】这张卡同时承载 `conversation.chat.turnTail`（交付面 / 日程 / 动作卡），
+// 内容长度不保证在一屏内：`applyCardScrollGuard` 现测 `scrollHeight`，只有真的超过视口时
+// 才置 `data-dshm-native-card-scroll` 落到有界滚动；正常卡片仍是 `overflow:visible`。
 const ASSISTANT_ACTIONS_CSS = [
 	// 原生宿主透明：整页 chrome 用 visibility 收起（不用 display:none，避免破坏 composer 的真实 slot dialog）。
 	'html[data-dshm-native-plugin-surface="assistant-actions"]{background:transparent!important}',
@@ -6437,6 +6446,7 @@ const ASSISTANT_ACTIONS_CSS = [
 	'html[data-dshm-native-plugin-surface="assistant-actions"] [data-shell-overlay]:has([role="dialog"]){visibility:visible!important;z-index:100!important}',
 	// 原版模态本体：保留可见与交互层级；父级 overlay 由上面的 :has 规则放行。
 	'html[data-dshm-native-plugin-surface="assistant-actions"] [role="dialog"][aria-modal="true"]{visibility:visible!important;z-index:100!important}',
+	'html[data-dshm-native-plugin-surface="assistant-actions"] [' + ASSISTANT_ACTIONS_ROOT_ATTR + '][' + CARD_SCROLL_ATTR + ']{max-height:calc(100vh - 32px)!important;overflow:auto!important;overscroll-behavior:contain}',
 	'html[data-dshm-native-plugin-surface="assistant-actions"]:has(' + ASSISTANT_ACTIONS_TOAST_OWNER_SELECTOR + ')>body>' + OVERLAY_TOAST_SELECTOR + '{visibility:visible}'
 ].join('');
 // action-card 只替换模式名与根定位属性：定位规则与透明宿主复用；模态 / overlay 放行
@@ -6527,6 +6537,43 @@ function readAssistantActionsTarget(raw, sessionId) {
 }
 
 /**
+ * 有界居中卡的长内容兜底：内容高度真的超过视口（留 32px 边）才把卡片临时切到
+ * `max-height + overflow:auto`（CSS 由 `data-dshm-native-card-scroll` 触发），
+ * 其余情况移除该属性，卡片保持 `overflow:visible` —— 插件在卡内交互出来的绝对定位
+ * 浮层照旧画到卡外。用 `scrollHeight`（内容高度）而不是 rect 高度判据：属性置上后
+ * 内容高度不变，不会出现「置上→变矮→撤掉→变高」的抖动。
+ * 任何一步测不到（老 WebView / 假 DOM / 隐藏）都静默不动，绝不影响快照。
+ * @param marker - 已经通过精确校验的卡片根节点。
+ */
+function applyCardScrollGuard(marker) {
+	if (marker === null || marker === undefined) return;
+	let content = 0;
+	try {
+		content = Number(marker.scrollHeight);
+	} catch (error) {
+		return;
+	}
+	if (!Number.isFinite(content) || content <= 0) return;
+	let viewport = 0;
+	try {
+		viewport = Number(globalThis.innerHeight);
+	} catch (error) {
+		return;
+	}
+	if (!Number.isFinite(viewport) || viewport <= 0) return;
+	const capped = content > viewport - 32;
+	try {
+		if (capped) {
+			if (typeof marker.setAttribute === 'function') marker.setAttribute(CARD_SCROLL_ATTR, 'true');
+		} else if (typeof marker.removeAttribute === 'function') {
+			marker.removeAttribute(CARD_SCROLL_ATTR);
+		}
+	} catch (error) {
+		// 属性写不进去只影响兜底滚动，不影响卡片本身。
+	}
+}
+
+/**
  * 同步扫描唯一真实标记：标记属性本身就是 messageId，另读代理写入的
  * `data-dshm-assistant-session-id` 做运行时会话精确校验；两者都必须完全匹配。
  * 多个标记 / 跨目标一律拒绝；标记存在但零元素孩子归为 `assistant-actions-empty`。
@@ -6552,6 +6599,7 @@ function scanAssistantActions(target) {
 	}
 	const children = marker.children !== undefined && marker.children !== null ? marker.children.length : 0;
 	if (children <= 0) return { status: 'assistant-actions-empty', children: 0 };
+	applyCardScrollGuard(marker);
 	return { status: 'ready', children, marker };
 }
 
@@ -7787,6 +7835,8 @@ const SIDEBAR_SESSION_DETAILS_CSS = [
 	// （`overflow:visible`），插件交互出来的菜单 / 列表浮层才能画到卡外；长内容由内层原版
 	// 结构自己承担，不靠裁这张卡。
 	SIDEBAR_SESSION_DETAILS_SCOPE + ' [' + SIDEBAR_SESSION_DETAILS_ATTR + ']{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;overflow:visible;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
+	// 长内容兜底：与 assistant-actions 同一口径（`applyCardScrollGuard` 现测 scrollHeight）。
+	SIDEBAR_SESSION_DETAILS_SCOPE + ' [' + SIDEBAR_SESSION_DETAILS_ATTR + '][' + CARD_SCROLL_ATTR + ']{max-height:calc(100vh - 32px)!important;overflow:auto!important;overscroll-behavior:contain}',
 	// 正常 Web 主区 / 输入区：这是未选中侧栏上下文，原生外壳已有自己的 chrome。
 	SIDEBAR_SESSION_DETAILS_SCOPE + ' [data-conversation-region],'
 		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [data-composer-seat],'
@@ -7833,7 +7883,8 @@ function scanSidebarSessionDetails(sessionId) {
 	if (heroOptionsUsableContent(marker) <= 0) {
 		return { ready: false, error: 'sidebar-session-details-empty' };
 	}
-	return { ready: true, error: '' };
+	applyCardScrollGuard(marker);
+	return { ready: true, error: '', marker };
 }
 
 /** 伴生快照：严格只有 `{sessionId, ready, error}` 三项（每次现读真实 DOM）。 */

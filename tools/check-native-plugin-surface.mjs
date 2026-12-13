@@ -2019,7 +2019,7 @@ function checkAssistantActions(source) {
   const timers = [];
   let opened = 0;
   const toastOwner = 'data-dshm-native-message-toast-owner';
-  const marker = (messageId = 'reply', sessionId = 's', children = 2) => {
+  const marker = (messageId = 'reply', sessionId = 's', children = 2, contentHeight = 0) => {
     const attrs = new Map([
       ['data-dshm-native-assistant-actions', messageId],
       ['data-dshm-assistant-session-id', sessionId],
@@ -2029,6 +2029,8 @@ function checkAssistantActions(source) {
       setAttribute: (name, value) => attrs.set(name, value),
       removeAttribute: (name) => attrs.delete(name),
       children: { length: children },
+      // `applyCardScrollGuard` 现测的真实内容高度；0 表示测不到 / 空卡。
+      scrollHeight: contentHeight,
     };
   };
   const state = boot(source, 'assistant-actions', {
@@ -2042,6 +2044,8 @@ function checkAssistantActions(source) {
       },
       setTimeout: (run) => { timers.push(run); return timers.length; },
       clearTimeout: () => {},
+      // `applyCardScrollGuard` 的视口判据（真实 ArkWeb 里由 innerHeight 给出）。
+      innerHeight: 800,
     },
     querySelectorAll: (selector) => selector === '[data-dshm-native-assistant-actions]' ? markers : [],
   });
@@ -2112,6 +2116,22 @@ function checkAssistantActions(source) {
   assert.equal(status('s', 'reply', ''), true);
   assert.equal(api.snapshot().error, 'assistant-actions-missing');
 
+  // 长内容兜底（innerHeight=800，留 32px 边）：短卡保持 visible，超视口才切有界滚动。
+  const shortCard = marker('reply', 's', 2, 700);
+  markers = [shortCard];
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(shortCard.getAttribute('data-dshm-native-card-scroll'), null,
+    'a card that fits the viewport must stay overflow:visible');
+  const tallCard = marker('reply', 's', 2, 900);
+  markers = [tallCard];
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(tallCard.getAttribute('data-dshm-native-card-scroll'), 'true',
+    'a card taller than the viewport must fall back to a bounded scroll body');
+  tallCard.scrollHeight = 600;
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(tallCard.getAttribute('data-dshm-native-card-scroll'), null,
+    'shrinking content must release the bounded scroll body again');
+
   // 卸载：状态钩子撤掉；成功打开过就不该留下任何重试节拍。
   markers = [verifiedToastOwner];
   assert.equal(api.snapshot().ready, true);
@@ -2124,16 +2144,23 @@ function checkAssistantActions(source) {
   // 同类 marker 卡的裁剪纪律（2026-12-14）：消息动作条与单张 action-card 都是**有界居中卡**，
   // 与 hero 面同一形态——插件在卡里交互出来的浮层是绝对定位子节点，卡片一旦是滚动容器
   // （`overflow:auto` + `max-height`）就被裁成一条，a11y 有节点、屏上看不到也点不到。
+  // 【2026-12-14 长尾部兜底】但这张卡同时承载 `conversation.chat.turnTail`（交付面 / 日程 /
+  // 动作卡），内容不保证在一屏内：常态仍是 `overflow:visible`，只有 `applyCardScrollGuard`
+  // 现测 `scrollHeight` 超过视口时才置 `data-dshm-native-card-scroll` 落到有界滚动。
   const cssStart = source.indexOf('const ASSISTANT_ACTIONS_CSS = [');
   const cssEnd = source.indexOf("].join('');", cssStart);
   assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the assistant actions css block must stay extractable');
   const actionsCss = source.slice(cssStart, cssEnd);
   assert.ok(actionsCss.includes('max-width:calc(100vw - 32px)!important;overflow:visible'),
-    'the assistant actions card must not clip absolutely positioned plugin popups');
-  assert.equal(actionsCss.includes('overflow:auto'), false,
-    'the assistant actions card must never become a scroll container (it would crop plugin popups)');
-  assert.equal(actionsCss.includes('max-height:calc(100vh - 32px)'), false,
-    'the assistant actions card must not cap its height without a scroll body (popups would still be cropped)');
+    'the assistant actions card must keep overflow:visible so inline plugin popups are not clipped');
+  assert.ok(actionsCss.includes('CARD_SCROLL_ATTR + \']{max-height:calc(100vh - 32px)!important;overflow:auto!important;overscroll-behavior:contain}\''),
+    'the assistant actions card must gain a bounded scroll body for content that exceeds the viewport');
+  assert.ok(source.includes('function applyCardScrollGuard(marker)'),
+    'the card scroll guard must stay a named function');
+  assert.ok(source.includes('content = Number(marker.scrollHeight)'),
+    'the guard must measure real content height (scrollHeight), not the capped rect');
+  assert.ok(source.includes('applyCardScrollGuard(marker);'),
+    'the assistant actions scan must apply the scroll guard after the target is verified');
   // 整段渲染面（assistant-render / user-before）是另一类：必须由派生规则自己保持**有界**纵向滚动。
   // base 卡已改成 `overflow:visible` 且不再带 `max-height`，派生规则只补 `overflow:auto`
   // 会得到"没有高度约束的自动高度"——长消息直接溢出屏幕且滚不动，必须同时补回 `max-height`。
@@ -2299,10 +2326,17 @@ function checkSidebarSessionDetails(source) {
     querySelectorAll: (selector) => selector === '*' ? slotContent : [],
   };
   const contentButton = () => ({ tagName: 'BUTTON', textContent: '', getAttribute: () => null });
-  const marker = (sessionId = 's') => ({
-    getAttribute: (name) => name === 'data-dshm-native-sidebar-session-details' ? sessionId : null,
-    querySelectorAll: (selector) => selector === '[data-slot-item]' ? [slotItem] : [],
-  });
+  const marker = (sessionId = 's', contentHeight = 0) => {
+    const attrs = new Map([['data-dshm-native-sidebar-session-details', sessionId]]);
+    return {
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, value),
+      removeAttribute: (name) => attrs.delete(name),
+      querySelectorAll: (selector) => selector === '[data-slot-item]' ? [slotItem] : [],
+      // `applyCardScrollGuard` 现测的真实内容高度；0 表示测不到 / 空卡。
+      scrollHeight: contentHeight,
+    };
+  };
   const state = boot(source, 'sidebar-session-details', {
     globals: {
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
@@ -2312,6 +2346,8 @@ function checkSidebarSessionDetails(source) {
       },
       setTimeout: () => { throw new Error('sidebar-session-details must not schedule a retry'); },
       clearTimeout() {},
+      // `applyCardScrollGuard` 的视口判据。
+      innerHeight: 800,
     },
     querySelectorAll: (selector) => selector === '[data-dshm-native-sidebar-session-details]' ? markers : [],
     documentBody: {},
@@ -2364,6 +2400,24 @@ function checkSidebarSessionDetails(source) {
   assert.equal(snapshot.error, 'sidebar-session-details-empty');
   assert.equal(opened, 0, 'content shrink must never adopt a session');
 
+  // 长内容兜底（innerHeight=800，留 32px 边）：短卡保持 visible，超视口才切有界滚动。
+  slotContent.push(contentButton());
+  const shortDetails = marker('s', 700);
+  markers = [shortDetails];
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(shortDetails.getAttribute('data-dshm-native-card-scroll'), null,
+    'a details card that fits the viewport must stay overflow:visible');
+  const tallDetails = marker('s', 900);
+  markers = [tallDetails];
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(tallDetails.getAttribute('data-dshm-native-card-scroll'), 'true',
+    'a details card taller than the viewport must fall back to a bounded scroll body');
+  tallDetails.scrollHeight = 600;
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(tallDetails.getAttribute('data-dshm-native-card-scroll'), null,
+    'shrinking details content must release the bounded scroll body again');
+  slotContent.length = 0;
+
   // 卸载：摘 bridge、撤根标记，且全程没有排过任何定时器。
   for (const stop of state.cleanups) stop();
   assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined, 'the probe bridge must be removed on unload');
@@ -2373,16 +2427,17 @@ function checkSidebarSessionDetails(source) {
 
   // 同类 marker 卡的裁剪纪律（2026-12-14）：详情卡与 hero / assistant-actions 同一形态，
   // 一旦是滚动容器，卡里交互出来的菜单 / 列表浮层就被裁成一条。
+  // 长内容兜底同 assistant-actions：常态 visible，超视口才由 `applyCardScrollGuard` 切滚动。
   const cssStart = source.indexOf('const SIDEBAR_SESSION_DETAILS_CSS = [');
   const cssEnd = source.indexOf("].join('');", cssStart);
   assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the sidebar session details css block must stay extractable');
   const detailsCss = source.slice(cssStart, cssEnd);
   assert.ok(detailsCss.includes('max-width:calc(100vw - 32px)!important;overflow:visible'),
-    'the sidebar session details card must not clip absolutely positioned plugin popups');
-  assert.equal(detailsCss.includes('overflow:auto'), false,
-    'the sidebar session details card must never become a scroll container');
-  assert.equal(detailsCss.includes('max-height:calc(100vh - 32px)'), false,
-    'the sidebar session details card must not cap its height without a scroll body');
+    'the sidebar session details card must keep overflow:visible so inline plugin popups are not clipped');
+  assert.ok(detailsCss.includes('CARD_SCROLL_ATTR + \']{max-height:calc(100vh - 32px)!important;overflow:auto!important;overscroll-behavior:contain}\''),
+    'the sidebar session details card must gain a bounded scroll body for content that exceeds the viewport');
+  assert.ok(source.includes('applyCardScrollGuard(marker);'),
+    'the sidebar session details scan must apply the scroll guard after the target is verified');
 }
 
 /*
@@ -4753,6 +4808,21 @@ if (process.argv.includes('--self-test')) {
   assert.ok(sidebarDetailsClipsPopup !== original,
     'expected sidebar session details clip mutation anchor was not found');
   assert.throws(() => checkSidebarSessionDetails(sidebarDetailsClipsPopup));
+  // 长内容兜底被删（卡片回到"永远 visible"）⇒ 长尾部会越过屏幕且滚不动，fixture 必须红。
+  const TALL_RULE = "CARD_SCROLL_ATTR + ']{max-height:calc(100vh - 32px)!important;overflow:auto!important;"
+    + 'overscroll-behavior:contain}';
+  const actionsLoseTallScroll = original.replace(TALL_RULE, "CARD_SCROLL_ATTR + ']{}'");
+  assert.ok(actionsLoseTallScroll !== original, 'expected assistant actions tall-scroll mutation anchor was not found');
+  assert.throws(() => checkAssistantActions(actionsLoseTallScroll));
+  const detailsTallRule = "SIDEBAR_SESSION_DETAILS_ATTR + '][' + CARD_SCROLL_ATTR + ']{max-height:calc(100vh - 32px)"
+    + '!important;overflow:auto!important;overscroll-behavior:contain}';
+  const detailsLoseTallScroll = original.replace(detailsTallRule, "SIDEBAR_SESSION_DETAILS_ATTR + '][]{}'");
+  assert.ok(detailsLoseTallScroll !== original, 'expected sidebar details tall-scroll mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionDetails(detailsLoseTallScroll));
+  // 兜底不再真测内容高度（拿不到 scrollHeight 就永远不置位）⇒ fixture 必须红。
+  const guardNeverMeasures = original.replace('content = Number(marker.scrollHeight)', 'content = 0');
+  assert.ok(guardNeverMeasures !== original, 'expected card scroll guard mutation anchor was not found');
+  assert.throws(() => checkAssistantActions(guardNeverMeasures));
   // 整段渲染面丢了自己的滚动区 ⇒ 必须判红（这条不能被 marker 卡纪律误伤）。
   const renderLosesScroll = original.replace(
     'max-height:calc(100vh - 32px)!important;overflow:auto!important}',
