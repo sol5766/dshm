@@ -142,9 +142,25 @@ function resolveUmlRoot(env = process.env, cwd = preferredCwd) {
    * 这样 bash 的 cwd、python 的 workspace、guest 的 hostfs 根三者是同一个目录，
    * 不会出现"宿主能写、guest 只读"或"python cd 不到"的错位。
    */
-  const preferred = isUsableWorkspaceDir(cwd) && (
+  /*
+   * 【2026-12-13 C 方案：会话工作区一律挂成 rw 根】真机复测（0.3.0-rc.1+dshm.34）：
+   * 会话 cwd 是 /storage/Users/currentUser/Documents/Test，但它既不在旧授权根也不在
+   * Download 认领目录内 ⇒ 原来回退到 Download/<包名>，guest 只看到那一条 hostfs，
+   * bash/python 与 fs 工具变成两套文件系统（P1）。
+   *
+   * 现在把用户目录范围内的会话工作区也当作可挂根：guest 的 hostfs 槽 0 直接指向它，
+   * 于是 pwd、python cwd、fs 工具的根三者一致（P2 随之不再报假路径）。
+   *
+   * 为什么可以放宽：本应用的 fs 闸门本来就允许读写整个 /storage/Users/currentUser
+   * （docs/137），会话 cwd 不可能超出这个面；guest 拿到的是同一面内的一个子目录，
+   * 不是新增权限。禁挂名单（/storage、/data、用户主目录本身、Download 根）仍然生效。
+   */
+  const userScoped = isUsableWorkspaceDir(cwd)
+    && withinRoot(cwd, '/storage/Users/currentUser')
+    && path.normalize(cwd) !== '/storage/Users/currentUser';
+  const preferred = userScoped || (isUsableWorkspaceDir(cwd) && (
     (fromFile.length > 0 && withinRoot(cwd, fromFile)) ||
-    (claimValid && withinRoot(cwd, claim)));
+    (claimValid && withinRoot(cwd, claim))));
   /*
    * 回退顺序：会话 cwd 不可忍（如历史 Documents/Test）时，优先用应用自己的
    * Download/<包名> 认领目录当 rw 根 —— 那是产品默认工作区，也是用户实际在用的

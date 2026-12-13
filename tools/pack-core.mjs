@@ -4278,6 +4278,67 @@ function patchAgentInstructionsExecHostScopeWalk() {
   log('[pack-core]   项目根探测容忍补丁（exec-host）：向上找根不再因面外探测炸 pre-step');
 }
 
+/**
+ * `dsh-util-file-operations` 的发布路径 **chmod 失败可容忍**（2026-12-13，真机 P0-2）。
+ *
+ * 【根因】apply_patch 的 update hunk 走 `fs.patchText()`，本包没覆盖它 ⇒ 落到上游
+ * `publish()` 的临时件发布：`chmod(stagingDir, 448)` / `handle.chmod(384)` /
+ * `handle.chmod(mode)` 在 hmdfs 公共目录上被拒（EPERM/EACCES），上游把它折成
+ * `FS_PERMISSION_DENIED` ⇒ "`cannot write "…": permission denied`"，而 write/edit
+ * 因为走了本包的 no-chmod 路径一直正常。
+ *
+ * 【为什么改上游而不是再 vendor 一份 patchText】三处 chmod 只是"加固"：权限位已由
+ * `mkdir(mode)` / `open(mode)` 给到位。改成失败可容忍后，patchText / writeBytes /
+ * 任何继承此发布路径的调用一次修好，本包的 `dshm-fs-write-nonchmod` 将来也能整包退役。
+ *
+ * 【边界】只吞 EPERM / EACCES；其它错误照旧上抛（磁盘满、只读文件系统不在此列）。
+ */
+function patchUtilFileOperationsChmodBestEffort() {
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-util-file-operations', 'lib', 'index.js');
+  if (!existsSync(target)) {
+    die(`文件发布 chmod 容错补丁：找不到 ${target}`);
+  }
+  const MARK = 'DSHM_CHMOD_BESTEFFORT';
+  let text = readFileSync(target, 'utf8');
+  if (text.includes(MARK)) {
+    log('[pack-core]   文件发布 chmod 容错已存在（跳过）');
+    return;
+  }
+  const anchor = '	const publish = async (path, display, content, mode, options = {}) => {';
+  if (!text.includes(anchor)) {
+    die('文件发布 chmod 容错补丁：publish 锚点未命中（上游结构变化）');
+  }
+  const helper = [
+    '	/*',
+    '\t * 【DSHM 端侧补丁 2026-12-13（' + MARK + '）】hostfs（hmdfs 公共目录）不支持改元数据：',
+    '\t * mkdir/open 的 mode 已经把权限位给到位，随后的 chmod 只是加固；被拒时继续写临时文件。',
+    '\t * 覆盖 patchText / writeBytes 等所有继承本发布路径的调用（apply_patch update 就是这条）。',
+    '\t */',
+    '\tconst dshmBestEffortChmod = async (run) => {',
+    '\t\ttry {',
+    '\t\t\tawait run();',
+    '\t\t} catch (error) {',
+    '\t\t\tconst code = error && error.code;',
+    '\t\t\tif (code !== "EPERM" && code !== "EACCES") throw error;',
+    '\t\t}',
+    '\t};',
+    '',
+  ].join('\n');
+  text = text.replace(anchor, () => helper + anchor);
+  const swaps = [
+    ['\t\tawait fs.chmod(stagingDir, 448);', '\t\tawait dshmBestEffortChmod(() => fs.chmod(stagingDir, 448));'],
+    ['\t\t\tawait handle.chmod(384);', '\t\t\tawait dshmBestEffortChmod(() => handle.chmod(384));'],
+    ['\t\t\tif (mode !== void 0) await handle.chmod(mode);', '\t\t\tif (mode !== void 0) await dshmBestEffortChmod(() => handle.chmod(mode));'],
+  ];
+  for (const [before, after] of swaps) {
+    const times = text.split(before).length - 1;
+    if (times !== 1) die(`文件发布 chmod 容错补丁：${JSON.stringify(before)} 命中 ${times} 次（期望 1）`);
+    text = text.replace(before, () => after);
+  }
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   文件发布 chmod 容错：patchText / writeBytes 的临时件发布在 hostfs 上可继续');
+}
+
 function patchFsLocalPermissionHint() {
   const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-fs-local', 'lib', 'index.js');
   if (!existsSync(target)) {
@@ -5987,6 +6048,7 @@ patchDefaultWorkspaceToast();
 ensureRipgrepPlatformPackage();
 patchFsSearchFallback();
 patchAgentInstructionsScopeWalk();
+patchUtilFileOperationsChmodBestEffort();
 patchAgentInstructionsExecHostScopeWalk();
 /*
  * 【WS 自愈，2026-10-31】必须排在 `patchClientHmrPoll` 之类**同目录不同文件**的补丁之外、
