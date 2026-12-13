@@ -141,6 +141,12 @@ const MODE_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_MODE__';
 const SESSION_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__';
 
 /**
+ * 原生在 document start 写入「要直达的原版设置分区 id」的全局名（仅 settings 模式）。
+ * 用于把第三方 `settings.section` 镜像成原生导航后的直达；空串 = 不指定。
+ */
+const SETTINGS_SECTION_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__';
+
+/**
  * 原生在 document start 写入的“被点对象”全局名（native-menu 与 shell-overlay 共用）。
  * 形状必须是 `{kind,value}`；缺省时才回退到 `SESSION_GLOBAL` 的旧会话头语义。
  */
@@ -905,7 +911,34 @@ function syncCatalog(ctx) {
 			selectionChanged = true;
 		}
 	}
+	if (applyRequestedSection()) selectionChanged = true;
 	if (catalogChanged || selectionChanged) notify();
+}
+
+/**
+ * 宿主指定的原版设置分区（document start 写成
+ * `globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__`；空 / 非字符串一律忽略）。
+ *
+ * 原生设置壳把第三方 `settings.section` 镜像成外层导航条目，点进去时用这个值直达；
+ * 页面目录里还没有它（插件刚卸载 / 还没注册）时什么都不做，保持"第一条"的既有行为。
+ * @returns 请求的分区 id（已裁剪，空串 = 没指定）。
+ */
+function requestedSettingsSection() {
+	if (activeMode !== MODE_SETTINGS) return '';
+	const value = globalThis[SETTINGS_SECTION_GLOBAL];
+	return typeof value === 'string' ? value.trim().slice(0, 120) : '';
+}
+
+/**
+ * 把宿主要求的分区落到 `state.selected`。
+ * @returns 是否真的改了选择。
+ */
+function applyRequestedSection() {
+	const target = requestedSettingsSection();
+	if (target.length === 0 || state.selected === target) return false;
+	if (!state.catalog.some((row) => row.id === target)) return false;
+	state.selected = target;
+	return true;
 }
 
 /**

@@ -29,7 +29,7 @@
 
 | 扩展家族 | 当前覆盖与代表样本 | 状态 / 待验边界 | 证据 |
 |---|---|---|---|
-| 设置分区与配置字段 | `settings.section.view`、General 子项与 Host schema；Better Sidebar 0.33.0 原版设置写入/复位 | 代表性分区和字段已验；未声称覆盖所有自定义设置页、字段类型和持久化后端。**第三方 `settings.section` 不进原生外层导航（2026-12-13 设备确认）**：原生导航固定 16 项（`desktopSettingsSection-*`），`dsh-cost-meter@1.9.111` 的原版「费用」只在「插件接口 → 原版 Web UI」那一面里由插件自己注册、由插件面自带选择器切换。宿主侧没有分区清单可枚举——`settings/describe` 只有 33 个配置命名空间，`pluginManager/listBundles` 的 row meta 只有 title/description；唯一真源是客户端槽位注册表 `settings.section`（`entriesOfSlot` + 外部模块过滤），只有挂载 `mode=settings` 的面才读得到，因此外层导航镜像需要先定「清单从哪来」的取舍（首次进入后持久化，或设置面板生命周期内常挂一个面） | [`third-party-settings-sections`](../dist/acceptance/20261211-third-party-settings-sections/) · [`native-plugin-settings-refresh`](../dist/acceptance/20261211-native-plugin-settings-refresh/) · [`settings-sections`](../dist/acceptance/20261213-settings-sections/) |
+| 设置分区与配置字段 | `settings.section.view`、General 子项与 Host schema；Better Sidebar 0.33.0 原版设置写入/复位；第三方 `settings.section` 镜像进原生导航 | 代表性分区和字段已验；未声称覆盖所有自定义设置页、字段类型和持久化后端。**第三方 `settings.section` 已进原生外层导航（2026-12-13）**：插件面（`mode=settings`）把原版分区目录（只收外部模块）报给宿主，宿主按 host origin 持久化，设置壳镜像成 `plugin-section:<id>` 条目，点进去用 document-start 的 `presetSection` 直达原版分区。真机读数：本 Host 目录 1 项 `command-launcher`，导航从 15 项变 16 项，点开直达「命令与技能」（原版正文与保存/添加命令齐全），`force-stop` 冷启后仍直达。代价：首次进入插件设置面之前没有条目（清单只有插件面读得到）。宿主侧确实没有分区清单可枚举——`settings/describe` 只有配置命名空间，`pluginManager/listBundles` 的 row meta 只有 title/description | [`third-party-settings-sections`](../dist/acceptance/20261211-third-party-settings-sections/) · [`native-plugin-settings-refresh`](../dist/acceptance/20261211-native-plugin-settings-refresh/) · [`settings-sections`](../dist/acceptance/20261213-settings-sections/) |
 | 插件自带配置页 `plugins.bundle.config` | 原生插件详情动作行「原版配置」→ `plugin-config` 面（stock 插件管理器渲染该包的配置区块） | 正样本 `dsh-cost-meter@1.9.111` 原版配置页整块可交互（切标签、滚动、关闭横幅），负样本 `dsh-pet@0.4.14` 报原生空态；Host 停用该 bundle 后同一入口转空态、重新启用即恢复；冷启后两个样本都能再次打开。不带 `[data-plugin-config]` 包裹的 `plugins.detail.section` 仍只在原版 WebUI | [`plugin-config`](../dist/acceptance/20261213-plugin-config/) |
 | 主区与侧栏导航页 | `sidebar.panellist` / `main`；`@dr-co/dsh-skills` 0.1.2 与 `dsh-skill-mcp-panel` 2.4.0 原版页面；cordis 插件的自定义客户端页（`dyn/<pluginId>` 半包） | 两款原版分别在 ArkUI 显示；2.4.0 在同一真机 Host 对照普通 WebUI，导入、停用、冷启动恢复和读回通过。cordis 自定义客户端页已按 `dyn/<pluginId>` 定向接入主区：目录只留该半包注册的面板，没匹配只报等待、**不回退**到别的插件面板；审批态（带 `requestId`）仍走 WebUI。真机正向待宿主上有 cordis 动态包（当前 `dynamicCordisRunner/inventory` 为空），本轮只验了常规插件面板无回归 | [`original-skill-mcp-panel`](../dist/acceptance/20261211-original-skill-mcp-panel/) · [`native-cordis-client`](../dist/acceptance/20261212-native-cordis-client/) |
 | 右坞与会话视图 | `sidebar.right.pane.tab`、`conversation.view`、SessionPanel、会话标题栏工具；Better Sidebar 0.33.0、Stats 0.2.3-alpha.3、Forge | 代表性页签、会话视图和面板已验；并非每个页签控制器或多窗格动作都由一个样本覆盖。**第三方右坞页签 2026-12-13 取得正向读数**：原生坞的「原始插件面板」页签里，**页签条本身是原生的**（`sections` 投影，key `desktopNativePluginSurfaceSection-*`），正文由 `right-dock` 模式把 stock 右坞面板铺满；第三方页签（`dsh-workflow-canvas` 的 `workflow`、`dsh-pet` 的 `pet-chat`）与 stock 页签同列，可显示、可切换、冷启恢复，入口严格跟随 bundle 启停。**标签来源同日收口**：优先取本会话已开页签的 `TabRecord.title`，再取定义标题；只认真实地址的类型（`changes-review`）不再以 `sidebar://<kind>` 形式混进页签条，也不再留下点了没反应的坏入口（详见下节）。该类型的“已开页用真实标题”设备样例目前被端侧 git 工具链阻断（`dsh-workspace-changes` 只对 git 仓库快照，端侧 `git=缺`），只有门禁读数 | [`native-dock-tab-menu`](../dist/acceptance/20261211-native-dock-tab-menu/) · [`native-conversation-views`](../dist/acceptance/20261211-native-conversation-views/) · [`native-session-panel`](../dist/acceptance/20261211-native-session-panel/) · [`cross-plugin`](../dist/acceptance/20261213-cross-plugin/) · [`dock-labels`](../dist/acceptance/20261213-dock-labels/) |
@@ -514,6 +514,17 @@ ArkUI 原生「通用设置」由 DSHM 实现官方控件，并在同一滚动�
 从侧栏 / 菜单 / 快捷键无显式分区打开设置时，一律落在第一项「账号与余额」；账号状态未确认或未登录时先显示「通用设置」，确认已登录后再切到账号页。显式入口（账号通知、模型、插件详情等）仍然直达对应分区。
 
 每次打开设置浮层都会在打开动作开始时预取第一项「账号与余额」（`account/getProfile` 与 `account/getBalance` 并发），与弹窗动画并行，不排在弹层完全展开之后，打开失败也不丢这次加载。飞行中的请求会复用；结果与当前快照一致时不再发布，设置卡片与侧栏账号入口不会因此重绘。开设置不再强制立刻读一次账号通知，通知沿用宿主给出的 `nextPollAfterSeconds` 调度，只在轮询链未运行时补启动。
+
+### 第三方设置分区进原生导航（2026-12-13）
+
+原版设置导航里的第三方 `settings.section` 现在也是原生导航条目，点开就是该分区的原版面。
+
+- **清单来源**：只有插件面（`mode=settings`）读得到——`ctx.slots.entriesOfSlot('settings.section')` 且只留外部模块。宿主侧没有等价查询口（`settings/describe` 只有配置命名空间，`pluginManager/listBundles` 的 row meta 只有 title/description）。
+- **链路**：插件面把 `{id,label}` 目录经 `onSections` 交给宿主 → `DesktopWorkspace` 按 host origin 写进 Preferences（本机直连回落到 selectionHost / 本机 origin）并镜像到 AppStorage → `SettingsPane` 画成 `plugin-section:<id>` 条目 → 点进去用 document-start 的 `__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__` 让页面在首次渲染前选中它（运行期再补一次 `select`，覆盖同一次打开内切分区）。
+- **落盘格式**：`encodeURIComponent(id)=encodeURIComponent(label)` 以 `&` 连接的单行 ASCII。Preferences 把值当纯文本，换行 / 控制字符会把存储写坏（真机出现过 `.broken`，保存被静默吞掉）。
+- **代价**：首次进入插件设置面之前导航没有第三方条目；进入一次后持久化，之后冷启第一拍就有。
+- **真机读数**（本机 2in1，隔离 QA 包）：本 Host 目录 1 项 `command-launcher`；导航 15 → 16 项，末项 `plugin-section:command-launcher`；点开标题行「原始插件设置」、正文「命令与技能 / 编辑 Quick Launcher 的命令、Pr… / 保存 / 命令 / 添加命令」；`force-stop` 冷启后仍然直达。
+- **证据**：`dist/acceptance/20261213-settings-sections/`（`round.json`、`layout-nav-with-plugin-section.json`、`layout-plugin-section-opened.json`、`screen-plugin-section-opened.jpeg`）。
 
 ## 原生控件材质
 

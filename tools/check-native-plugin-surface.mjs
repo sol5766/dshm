@@ -15,6 +15,9 @@ const conversationPane = readFileSync(new URL('../entry/src/main/ets/desktop/Des
 const draftReferences = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopDraftReferences.ets', import.meta.url), 'utf8');
 const inputOverlayProxy = readFileSync(new URL('../dshcompat/src/main/ets/InputOverlayProxy.ets', import.meta.url), 'utf8');
 const workspacePage = readFileSync(new URL('../entry/src/main/ets/pages/DesktopWorkspace.ets', import.meta.url), 'utf8');
+const settingsPane = readFileSync(new URL('../entry/src/main/ets/view/SettingsPane.ets', import.meta.url), 'utf8');
+const pluginSectionsModule = readFileSync(
+  new URL('../entry/src/main/ets/desktop/DesktopPluginSections.ets', import.meta.url), 'utf8');
 const pluginsPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopPluginsPane.ets', import.meta.url), 'utf8');
 const pluginDetailStringsBase = readFileSync(
   new URL('../entry/src/main/resources/base/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
@@ -4448,6 +4451,7 @@ checkInputOverlaySurfaceMount(conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
 checkConversationInputOverlay(conversationPane);
 checkPluginConfig(original);
+checkSettingsSectionMirror({ nativeSurface, settingsPane, pluginSectionsModule, workspacePage });
 if (process.argv.includes('--self-test')) {
   const mutants = [
     original.replace('if (mode === MODE_SETTINGS || mode === MODE_GENERAL_EXTENSIONS) {', 'if (true) {'),
@@ -4900,9 +4904,108 @@ if (process.argv.includes('--self-test')) {
     '      mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG ||\n', '');
   assert.ok(configNoBackButton !== nativeSurface, 'expected plugin config back mutation anchor was not found');
   assert.throws(() => checkPluginConfig(original, configNoBackButton));
+  // 设置分区镜像：任一环被"顺手简化"都必须判红（目录来源 / 导航入口 / 选择态 / 冷启读回）。
+  const mirrorNoModeReport = nativeSurface.replace(
+    '    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }\n    this.onSections(this.sections);',
+    '    this.onSections(this.sections);');
+  assert.ok(mirrorNoModeReport !== nativeSurface, 'expected settings mirror report guard mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface: mirrorNoModeReport, settingsPane, pluginSectionsModule, workspacePage }));
+  const mirrorSelectAnyMode = nativeSurface.replace('api.mode!=="settings"', 'api.mode!=="settings-x"');
+  assert.ok(mirrorSelectAnyMode !== nativeSurface, 'expected settings mirror select mode mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface: mirrorSelectAnyMode, settingsPane, pluginSectionsModule, workspacePage }));
+  const mirrorNoNavRow = settingsPane.split(
+    "ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }").join('');
+  assert.ok(mirrorNoNavRow !== settingsPane, 'expected settings mirror navigation mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: mirrorNoNavRow, pluginSectionsModule, workspacePage }));
+  const mirrorNoRestore = workspacePage.replace('    this.restorePluginSettingsSections();\n', '');
+  assert.ok(mirrorNoRestore !== workspacePage, 'expected settings mirror restore mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: mirrorNoRestore }));
+  const mirrorNoPersist = workspacePage.replace(
+    'saveDesktopPluginSections(context, key, this.pluginSectionsJson);', '');
+  assert.ok(mirrorNoPersist !== workspacePage, 'expected settings mirror persist mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: mirrorNoPersist }));
   mutants.forEach((source) => {
     assert.ok(source !== original, 'expected mutation anchor was not found');
     assert.throws(() => check(source));
-  });
+  });}
+/**
+ * 第三方原版设置分区：目录从插件面来、经宿主持久化、由设置壳镜像成导航条目。
+ *
+ * 这条链每一段都可能被"看起来还能跑"的改动破坏：
+ * · 去掉 `mode=settings` 守卫 ⇒ 右坞 / 会话视图的目录被当成设置分区塞进导航；
+ * · 去掉 `api.mode!=="settings"` ⇒ 在别的形态里调 `select`，页面直接拒绝或选错分区；
+ * · 去掉 origin 校验 ⇒ 跨源调用被拒（同源桥的既有约束）；
+ * · 导航不画 `plugin-section:` 条目 ⇒ 目录到了也没入口（本轮修复的正是这个缺口）。
+ */
+function checkSettingsSectionMirror(input) {
+  const surface = input.nativeSurface;
+  assert.ok(surface.includes("@Prop @Watch('presetSectionChanged') presetSection: string = ''"),
+    'presetSection prop with watcher is missing');
+  assert.ok(surface.includes('private applyPresetSection(): void {'), 'applyPresetSection is missing');
+  assert.ok(surface.includes('if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || target.length === 0 || target === this.presetSectionSent) {'),
+    'applyPresetSection mode/target guard is missing');
+  assert.ok(surface.includes('if (!this.alive || !this.readyDoc || !this.controllerAttached || this.sections.length === 0) { return; }'),
+    'applyPresetSection readiness guard is missing');
+  assert.ok(surface.includes('if (!this.sections.some((row: DesktopNativePluginSection): boolean => row.id === target)) { return; }'),
+    'applyPresetSection catalog guard is missing');
+  assert.ok(surface.includes('if(window.location.origin!==${JSON.stringify(this.origin)})return false;'),
+    'applyPresetSection origin guard is missing');
+  assert.ok(surface.includes('api.mode!=="settings"'), 'applyPresetSection mode check is missing');
+  assert.ok(surface.includes('return api.select(${JSON.stringify(target)})===true}'),
+    'applyPresetSection must delegate to the page select()');
+  assert.ok(surface.includes('if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }\n    this.onSections(this.sections);'),
+    'reportSettingsSections must only report in settings mode');
+  assert.ok(surface.includes('this.applyPresetSection();\n  }\n\n  private presetSectionChanged'),
+    'a new catalog must retry the pending preset section');
+  assert.ok(surface.includes('this.presetSectionSent = \'\';\n    this.selected = \'\';'),
+    'restart must clear the preset marker');
+
+  const pane = input.settingsPane;
+  assert.ok(pane.includes("@StorageProp('dshPluginSettingsSections') private pluginSectionsJson: string = '[]';"),
+    'settings pane must read the mirrored catalog from AppStorage');
+  assert.ok(pane.includes("const prefix: string = 'plugin-section:';"), 'plugin section prefix is missing');
+  assert.ok(pane.includes("ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }"),
+    'settings navigation must render the third-party sections');
+  assert.equal((pane.match(/pluginSectionRows\(\)/g) ?? []).length >= 2, true,
+    'both navigation shapes (rail and strip) must mirror the catalog');
+  assert.ok(pane.includes('} else if (this.pluginSectionIdOf(this.section).length > 0) {'),
+    'the shell must route plugin sections to the original surface');
+  assert.ok(pane.includes('presetSection: this.pluginSectionIdOf(this.section),'),
+    'the original surface must receive the selected section');
+  assert.ok(pane.includes('onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },'),
+    'the surface must publish its catalog back to the host');
+  assert.ok(pane.includes("AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, pairs.join('&'));"),
+    'publishing must write the AppStorage mirror');
+  assert.ok(pane.includes("pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));"),
+    'the mirror must stay ASCII (Preferences corrupts on control characters)');
+  assert.ok(pane.includes('const pairs: string[] = this.pluginSectionsJson.split(\'&\');'),
+    'the mirror must be parsed back from the encoded pairs');
+
+  const module = input.pluginSectionsModule;
+  assert.ok(module.includes("const PLUGIN_SECTIONS_STORE: string = 'dshm_desktop_plugin_nav_sections';"),
+    'the catalog store name is missing');
+  assert.ok(module.includes('readDesktopPluginSections(context: common.Context, origin: string): string'),
+    'the catalog must be read per host origin');
+  assert.ok(module.includes('value.length > PLUGIN_SECTIONS_MAX'), 'the catalog must stay bounded');
+  assert.ok(module.includes("export const PLUGIN_SECTIONS_KEY: string = 'dshPluginSettingsSections';"),
+    'the AppStorage key must be shared');
+
+  const page = input.workspacePage;
+  assert.ok(page.includes("@StorageProp('dshPluginSettingsSections') @Watch('onPluginSectionsMirrored')"),
+    'the page must watch the mirrored catalog');
+  assert.ok(page.includes('this.restorePluginSettingsSections();'),
+    'the page must restore the catalog for the current host');
+  assert.ok(page.includes('private pluginSectionsHostKey(): string {'),
+    'the catalog needs a stable ownership key even without an authenticated host');
+  assert.ok(page.includes('if (this.selectionHost.length > 0) { return this.selectionHost; }'),
+    'the ownership key must fall back to the selection host');
+  assert.ok(page.includes('saveDesktopPluginSections(context, key, this.pluginSectionsJson);'),
+    'the page must persist catalog changes');
 }
+
 console.log('Native plugin settings, right-dock, main panels, session header, shell overlay, native menu, command menu, sidebar-more, conversation views and assistant actions passed.');

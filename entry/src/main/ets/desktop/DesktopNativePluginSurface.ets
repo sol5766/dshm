@@ -1035,6 +1035,21 @@ export struct DesktopNativePluginSurface {
   @Prop @Watch('modeChanged') mode: string = DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
   /** Only the explicit original-plugin settings surface opts into the regular WebUI storage profile. */
   @Prop shareOriginalWebStorage: boolean = false;
+  /**
+   * 设置模式：直达的原版分区 id（第三方 `settings.section`）。
+   *
+   * 空串 = 由页面自己选第一条。只在 `mode=settings`、该 id 已出现在页面目录里时生效；
+   * 页面还没报目录时先记着，等目录到达那一拍再下发，不抢在页面注册之前。
+   */
+  @Prop @Watch('presetSectionChanged') presetSection: string = '';
+  /**
+   * 设置模式：页面给出的原版分区目录（`{id,label}`）。
+   *
+   * 宿主持久化后镜像进设置导航；只有外部模块贡献的分区才会出现在这里
+   * （页面的 `readCatalog` 已按 `isExternalWebModule` 过滤）。
+   */
+  onSections: (sections: DesktopNativePluginSection[]) => void =
+    (_sections: DesktopNativePluginSection[]): void => {};
   /** 右侧坞形态归属的原生会话；由宿主按**当前**会话传入，切会话即重载，不沿用旧值。 */
   @Prop @Watch('sessionChanged') sessionId: string = '';
   /**
@@ -1171,6 +1186,8 @@ export struct DesktopNativePluginSurface {
 
   @State private surfaceState: string = STATE_UNAVAILABLE;
   @State private sections: DesktopNativePluginSection[] = [];
+  /** 已经下发过的 `presetSection`：同一拍只发一次，文档重载时清空。 */
+  private presetSectionSent: string = '';
   @State private selected: string = '';
   /**
    * 右侧坞页面报告的**当前活跃 Web 页签** id；只在受验证的同源快照里同步，
@@ -1650,6 +1667,7 @@ export struct DesktopNativePluginSurface {
     this.inlineMenuRowsEmitted = [];
     this.bridgeDeadline = 0;
     this.sections = [];
+    this.presetSectionSent = '';
     this.selected = '';
     this.dockTabMenuId = '';
     this.notice = '';
@@ -2125,6 +2143,11 @@ export struct DesktopNativePluginSurface {
     const pluginConfigAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG &&
       this.pluginConfigBundle.trim().length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__ = ${JSON.stringify(this.pluginConfigBundle.trim())};` : '';
+    // 设置模式：宿主指定的原版分区 id（第三方 `settings.section`）。
+    // 文档开始就写给页面，页面在首次渲染前就能选中它，不会"先落第一条再被切"。
+    const settingsSectionAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS &&
+      this.presetSection.trim().length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__ = ${JSON.stringify(this.presetSection.trim())};` : '';
     const script: string = `if (window === window.top) { try {
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};
       ${thirdPartyMenu}
@@ -2135,6 +2158,7 @@ export struct DesktopNativePluginSurface {
       ${commandLeading}
       ${cordisAssignment}
       ${pluginConfigAssignment}
+      ${settingsSectionAssignment}
       ${inputOverlayAnchor}
       ${inputOverlayState}
       ${fileTarget}
@@ -2671,6 +2695,7 @@ export struct DesktopNativePluginSurface {
         this.surfaceState = STATE_READY;
         if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
           this.sections = snapshot.sections;
+          this.reportSettingsSections();
         }
         if (this.selected !== snapshot.selected) {
           this.selected = snapshot.selected;
@@ -2699,6 +2724,7 @@ export struct DesktopNativePluginSurface {
     }
     if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
       this.sections = snapshot.sections;
+      this.reportSettingsSections();
     }
     const moved: boolean = this.selected !== snapshot.selected;
     if (moved) {
@@ -2709,6 +2735,52 @@ export struct DesktopNativePluginSurface {
     if (this.nativeMenuMode() && this.inlineActionMenuMode() && !this.inlineMenuActionConsumed) {
       this.emitInlineMenuRows(snapshot.menuItems);
     }
+  }
+
+  /**
+   * 设置模式把页面目录交给宿主：宿主据此把第三方 `settings.section` 镜像进设置导航。
+   *
+   * 只在本形态上报——其它载体里的 `sections` 是页签 / 视图目录，语义不同。
+   * 目录变化同时是「presetSection 现在可否下发」的时机，所以这里顺带重试一次选择。
+   */
+  private reportSettingsSections(): void {
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return; }
+    this.onSections(this.sections);
+    this.applyPresetSection();
+  }
+
+  private presetSectionChanged(): void {
+    this.presetSectionSent = '';
+    this.applyPresetSection();
+  }
+
+  /**
+   * 设置模式：把选择落到宿主指定的原版分区。
+   *
+   * 用同源 `runJavaScript` 调页面自己的 `select(id)`（与右侧坞页签、命令菜单同一套桥），
+   * 不点 DOM、不合成事件。页面目录里还没有这个 id 时什么都不发——等目录到达那一拍再来。
+   */
+  private applyPresetSection(): void {
+    const target: string = this.presetSection;
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || target.length === 0 || target === this.presetSectionSent) {
+      return;
+    }
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || this.sections.length === 0) { return; }
+    if (!this.sections.some((row: DesktopNativePluginSection): boolean => row.id === target)) { return; }
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    this.presetSectionSent = target;
+    const script = `(function(){try{if(window.location.origin!==${JSON.stringify(this.origin)})return false;` +
+      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;if(!api||api.mode!=="settings"||` +
+      `typeof api.select!=="function")return false;return api.select(${JSON.stringify(target)})===true}` +
+      `catch(err){return false}})()`;
+    this.controller.runJavaScript(script).then((result: string): void => {
+      if (!this.current(run, epoch) || result === 'true') { return; }
+      // 页面明确拒绝（分区刚好被卸载）：放开标记，下次目录变化再对一次。
+      if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
+    }).catch((): void => {
+      if (this.presetSectionSent === target) { this.presetSectionSent = ''; }
+    });
   }
 
   private consumeInputTrigger(snapshot: DesktopNativePluginSnapshot): void {

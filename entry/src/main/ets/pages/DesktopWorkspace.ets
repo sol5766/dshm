@@ -203,6 +203,7 @@ import { DesktopDirectWorkspaceLease, DesktopDirectWorkspaceEpoch,
   DesktopDirectWorkspaceData, DesktopDirectWorkspaceGroup, DesktopDirectWorkspaceMessage, DesktopDirectWorkspacePublication, DesktopDirectWorkspaceSession,
   desktopDirectHasSession, getDesktopDirectWorkspaceLease } from '../desktop/DesktopDirectWorkspaceSeed';
 import { readDesktopLastPage, saveDesktopLastPage } from '../desktop/DesktopLastPage';
+import { readDesktopPluginSections, saveDesktopPluginSections } from '../desktop/DesktopPluginSections';
 import { DESKTOP_RESUME_GROUP_LIMIT, DESKTOP_RESUME_MESSAGE_CHARS, DESKTOP_RESUME_MESSAGE_LIMIT,
   DESKTOP_RESUME_SESSION_LIMIT, DESKTOP_RESUME_TITLE_CHARS, desktopWorkspaceResumeSession,
   desktopWorkspaceResumeText } from '../desktop/DesktopWorkspaceResumeModel';
@@ -484,6 +485,14 @@ function desktopWorkspaceMenuLanguage(preference: string): string {
 @Component
 struct DesktopWorkspace {
   @StorageProp('dshHostLaunchUrl') @Watch('onHostChanged') private hostUrl: string = '';
+  /**
+   * 第三方原版设置分区目录（`id\u0001label` 的行格式）。
+   *
+   * 【为什么走 AppStorage】清单只有设置里的插件面（`mode=settings`）读得到，而导航在
+   * `SettingsPane` 里画；用 AppStorage 一处写、两处读，避免把目录穿四层 props。
+   * 本页负责按宿主 origin 持久化，冷启时先读回来让导航直接有条目。
+   */
+  @StorageProp('dshPluginSettingsSections') @Watch('onPluginSectionsMirrored') private pluginSectionsJson: string = '';
   @StorageProp('dshHostBootError') @Watch('onDirectWorkspaceHostError') private hostError: string = '';
   @LocalStorageLink('dshDesktopWorkspaceActive') private active: boolean = false;
   @LocalStorageLink('dshDesktopWorkspaceId') private workspaceId: string = '';
@@ -1479,6 +1488,41 @@ struct DesktopWorkspace {
     return false;
   }
 
+  /**
+   * 目录归属键：优先当前已认证宿主，没有宿主（本机直连 / 冷启早期）时退回本机 origin。
+   *
+   * 不能用空串当键：本机直连模式的 `hostUrl` 就是空的，那样保存会被静默跳过，
+   * 表现为"这次打开有、重启就没了"。
+   */
+  private pluginSectionsHostKey(): string {
+    const host: string = desktopWorkspaceSelectionHost(this.hostUrl);
+    if (host.length > 0) { return host; }
+    if (this.selectionHost.length > 0) { return this.selectionHost; }
+    return this.startupLocalOrigin;
+  }
+
+  /**
+   * 冷启 / 换宿主时把上次记住的第三方设置分区目录放回 AppStorage。
+   *
+   * 只在当前还没有目录时填：插件面刚报上来的那一份更新，不能被旧的持久化值盖掉。
+   */
+  private restorePluginSettingsSections(): void {
+    const key: string = this.pluginSectionsHostKey();
+    if (key.length === 0 || this.pluginSectionsJson.length > 0) { return; }
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    const stored: string = readDesktopPluginSections(context, key);
+    if (stored.length > 0) { AppStorage.setOrCreate<string>('dshPluginSettingsSections', stored); }
+  }
+
+  /** 插件面报来新目录（或清空）：按归属键持久化，下次打开设置直接有条目。 */
+  private onPluginSectionsMirrored(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    const key: string = this.pluginSectionsHostKey();
+    if (context === undefined || key.length === 0) { return; }
+    saveDesktopPluginSections(context, key, this.pluginSectionsJson);
+  }
+
   private onHostChanged(): void {
     // 换宿主 / 宿主失联：浮层宿主必须立刻销毁，不能把旧宿主的菜单留在新宿主上。
     this.closePluginShellOverlay();
@@ -1493,6 +1537,7 @@ struct DesktopWorkspace {
     this.settingsWebSection = '';
     this.settingsWebIntent = '';
     const host = desktopWorkspaceSelectionHost(this.hostUrl);
+    this.restorePluginSettingsSections();
     const coldHostBinding: boolean = this.composerDraftHost.length === 0 && host.length > 0;
     this.clearDirectWorkspaceBodyHandoff();
     const directLease = getDesktopDirectWorkspaceLease(this.directWorkspaceTicket);

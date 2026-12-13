@@ -53,8 +53,18 @@ import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProvider
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
+import { PLUGIN_SECTIONS_KEY } from '../desktop/DesktopPluginSections';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
+
+/** 第三方原版设置分区的一条目录项（导航镜像用）。 */
+interface PluginSectionRow {
+  id: string;
+  label: string;
+}
+
+
 
 /** 设置面板（E108/E110/E114/E120） */
 @Component
@@ -202,6 +212,14 @@ export struct SettingsPane {
   capturePresetDefaultSync?: () => DesktopPresetDefaultSync | undefined;
   /** 可用分区清单（注册表给；切换器按它画，顺序也由它定） */
   @Prop sections: PanelDescriptor[] = [];
+  /**
+   * 第三方原版设置分区目录（`[{id,label}]` 的 JSON）。
+   *
+   * 来源是插件面（`mode=settings`）读到的原版 `settings.section` 注册：原生侧没有其它
+   * 查询口（宿主 `settings/describe` 只有配置命名空间）。宿主把它持久化后写进 AppStorage，
+   * 这里镜像成导航条目，选中即用 `presetSection` 让原版面直接落到该分区。
+   */
+  @StorageProp('dshPluginSettingsSections') private pluginSectionsJson: string = '[]';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
@@ -216,6 +234,8 @@ export struct SettingsPane {
               // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
               // 两个分支互斥（if/else），任何时刻只挂载一个。
               this.pluginInterfaceSection()
+            } else if (this.pluginSectionIdOf(this.section).length > 0) {
+              this.pluginOriginalSection()
             } else {
               this.options()
             }
@@ -486,7 +506,9 @@ export struct SettingsPane {
     return this.coreView.versions.some((row: CoreVersionRow): boolean => row.version === selected) ? selected : '';
   }
 
-  private sectionLabel(id: string): Resource {
+  private sectionLabel(id: string): ResourceStr {
+    const plugin: string = this.pluginSectionLabel(id);
+    if (plugin.length > 0) { return plugin; }
     if (id === 'account') { return $r('app.string.desktop_account_settings_title'); }
     if (id === DESKTOP_REMOTE_CONNECTION) { return $r('app.string.desktop_remote_connection_title'); }
     if (id === DESKTOP_NATIVE_PLUGIN_SECTION) { return $r('app.string.desktop_native_plugin_surface_section'); }
@@ -495,6 +517,69 @@ export struct SettingsPane {
 
   private resText(res: Resource): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  /**
+   * 第三方原版设置分区：`plugin-section:<原版 id>`。
+   *
+   * 用前缀而不是把 id 直接塞进 `settingsSection`：导航状态是宿主的导航真值，
+   * 前缀让"这是插件贡献的分区"与官方 id 一眼可分，也避免和固定映射表撞名。
+   */
+  private pluginSectionIdOf(sectionId: string): string {
+    const prefix: string = 'plugin-section:';
+    return sectionId.indexOf(prefix) === 0 ? sectionId.substring(prefix.length) : '';
+  }
+
+  /** 目录行的显示名；不是插件分区或目录里没有时返回空串（调用方回落到官方文案）。 */
+  private pluginSectionLabel(sectionId: string): string {
+    const id: string = this.pluginSectionIdOf(sectionId);
+    if (id.length === 0) { return ''; }
+    const rows: PluginSectionRow[] = this.pluginSectionRows();
+    for (let index = 0; index < rows.length; index++) {
+      if (rows[index].id === id) { return rows[index].label.length > 0 ? rows[index].label : id; }
+    }
+    return id;
+  }
+
+  /**
+   * 解析宿主镜像的目录。
+   *
+   * 存成 `encodeURIComponent(id)=encodeURIComponent(label)` 以 `&` 相连的单行串：
+   * ArkTS 严格子集里 `JSON.parse` 出来是 `Object`，逐字段取要绕一层；而换行 / 控制字符
+   * 会让 Preferences 落盘写坏（真机出现过 `.broken`），所以只写 ASCII、读时再解码。
+   */
+  private pluginSectionRows(): PluginSectionRow[] {
+    const rows: PluginSectionRow[] = [];
+    if (this.pluginSectionsJson.length === 0) { return rows; }
+    const pairs: string[] = this.pluginSectionsJson.split('&');
+    for (let index = 0; index < pairs.length; index++) {
+      const pair: string = pairs[index];
+      const cut: number = pair.indexOf('=');
+      if (cut <= 0) { continue; }
+      const id: string = this.decodePluginSectionPart(pair.substring(0, cut));
+      if (id.length === 0) { continue; }
+      rows.push({ id: id, label: this.decodePluginSectionPart(pair.substring(cut + 1)) });
+    }
+    return rows;
+  }
+
+  private decodePluginSectionPart(value: string): string {
+    try {
+      return decodeURIComponent(value);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /** 把页面报上来的原版分区目录写回 AppStorage（宿主负责持久化）。 */
+  private publishPluginSections(rows: DesktopNativePluginSection[]): void {
+    const pairs: string[] = [];
+    for (let index = 0; index < rows.length; index++) {
+      const row: DesktopNativePluginSection = rows[index];
+      if (row.id.length === 0) { continue; }
+      pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));
+    }
+    AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, pairs.join('&'));
   }
 
   /**
@@ -587,6 +672,10 @@ export struct SettingsPane {
       ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
       }, (descriptor: PanelDescriptor): string => descriptor.id)
+      // 第三方原版分区排在官方导航之后：它们由插件注册，顺序取页面给出的顺序。
+      ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
+        ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }
+      }, (row: PluginSectionRow): string => 'plugin-section:' + row.id)
     }.key('desktopSettingsNavRail')
     .fadingEdge(true)
       .listDirection(Axis.Vertical)
@@ -615,6 +704,9 @@ export struct SettingsPane {
       ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
       }, (descriptor: PanelDescriptor): string => descriptor.id)
+      ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
+        ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }
+      }, (row: PluginSectionRow): string => 'plugin-section:' + row.id)
     }.key('desktopSettingsNavStrip')
     .fadingEdge(true)
       .listDirection(Axis.Horizontal)
@@ -817,6 +909,24 @@ export struct SettingsPane {
 
   // ───────────── 通用 · 插件设置扩展（原位内嵌） ─────────────
 
+  /**
+   * 第三方原版设置分区：在原生设置外壳里直接铺开原版面，并让页面落到该分区。
+   *
+   * 正文不重画——stock `settings.section.view` 的 Factory 渲染仍由插件面承担，
+   * 宿主只提供外壳（标题 / 导航 / 返回）。`presetSection` 是这次的选择，
+   * 页面目录到达后再下发一次（见 `DesktopNativePluginSurface.applyPresetSection`）。
+   */
+  @Builder
+  private pluginOriginalSection() {
+    DesktopNativePluginSurface({
+      launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
+      shareOriginalWebStorage: true,
+      presetSection: this.pluginSectionIdOf(this.section),
+      onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },
+      onClose: (): void => { this.onSelectSection('settings.general'); }
+    }).layoutWeight(1)
+  }
+
   @Builder
   private pluginInterfaceSection() {
     Column() {
@@ -884,6 +994,8 @@ export struct SettingsPane {
       } else {
         DesktopNativePluginSurface({ launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
           shareOriginalWebStorage: true,
+          // 这一面就是目录的来源：用户在这里看到的原版分区，宿主记下来镜像进导航。
+          onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },
           onClose: (): void => { this.onSelectSection('settings.general'); } }).layoutWeight(1)
       }
     }
