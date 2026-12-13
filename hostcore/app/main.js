@@ -7108,7 +7108,14 @@ function writeToolchainSelfTest() {
     const binDir = path.join(SANDBOX_HOME, 'bin');
     const tmuxRoot = path.join(SANDBOX_HOME, 'toolchain', 'tmuxroot');
     const ghRoot = path.join(SANDBOX_HOME, 'toolchain', 'ghroot');
-    const signTool = '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/sdk/default/openharmony/toolchains/lib/binary-sign-tool';
+    /*
+     * 2026-12-13：CLT 根不再写死（目录名带版本号，换机/升级即失效）。诊断探针只
+     * 报"当前部署里能否找到签名工具"：有 DEVECO_SDK_HOME 就按它拼，没有就留空，
+     * 不伪装成某个固定路径。
+     */
+    const signTool = (process.env.DEVECO_SDK_HOME || '') === ''
+      ? ''
+      : path.join(process.env.DEVECO_SDK_HOME, 'default', 'openharmony', 'toolchains', 'lib', 'binary-sign-tool');
     const script = [
       `echo "time=$(date)"`,
       `echo "sandbox=${SANDBOX_HOME}"`,

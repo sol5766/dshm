@@ -28,11 +28,15 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { resolveDevecoRoot } from './lib/deveco-home.mjs';
 
 const require = createRequire(import.meta.url);
 let ts;
-for (const candidate of ['typescript',
-  '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/codelinter/node_modules/typescript']) {
+/* DevEco 根交给统一解析口（hnp 目录带版本号，写死会在升级后失效）。 */
+const devecoRoot = resolveDevecoRoot();
+const tsCandidates = ['typescript'];
+if (devecoRoot !== null) tsCandidates.push(join(devecoRoot, 'codelinter', 'node_modules', 'typescript'));
+for (const candidate of tsCandidates) {
   try { ts = require(candidate); break; } catch {}
 }
 assert.ok(ts, 'TypeScript parser is required (project or HarmonyOS SDK)');

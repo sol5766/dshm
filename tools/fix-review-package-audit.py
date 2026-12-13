@@ -13,7 +13,19 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / os.environ.get('DSHM_EVIDENCE_DIR', 'dist/acceptance/fix-review-dual-release')
 BATCH = ROOT / os.environ.get('DSHM_BETA_BATCH', 'dist/beta/DSHM-beta-1.1.8-1010016-20261113T074043')
 AGC = ROOT / os.environ.get('DSHM_AGC_APP', 'dist/release-test/dshm-1.1.8-1010016-dshm.1-AGC-invite-20261113T075635.app')
-TOOL = '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/sdk/default/openharmony/toolchains/lib/hap-sign-tool'
+def _resolve_sign_tool():
+    """hap-sign-tool 的路径由 tools/deveco（DevEco 发现入口）给出，不写死 CLT 根。
+
+    该入口自己会找一个可用 node（CLT 自带 node 未进 PATH 是常态），因此这里不依赖 PATH。
+    """
+    out = subprocess.run([str(ROOT / 'tools' / 'deveco'), 'which', 'sdk'],
+                         capture_output=True, text=True)
+    sdk = out.stdout.strip()
+    if out.returncode != 0 or sdk == '':
+        raise SystemExit('无法解析 DevEco SDK：' + (out.stderr or '').strip())
+    return pathlib.Path(sdk) / 'default' / 'openharmony' / 'toolchains' / 'lib' / 'hap-sign-tool'
+
+TOOL = _resolve_sign_tool()
 sha = lambda b: hashlib.sha256(b).hexdigest()
 report = {'artifacts': [], 'signatures': [], 'checks': {}}
 suffix = sys.argv[1] if len(sys.argv) > 1 else ''

@@ -1,0 +1,37 @@
+#!/bin/sh
+# DSHM 的 DevEco CLI 引导入口（POSIX）。只做一件事：**找到一个 node**，然后把参数
+# 原样交给 tools/deveco.mjs。环境中 node 不在 PATH 是常态（CLT 自带 node 但未入 PATH），
+# 所以这里不假设任何 PATH；找不到 node 时 exit 3 并给出可执行的修法。
+#
+# 候选顺序与 tools/deveco.mjs 的 resolveNode() 保持一致（规则写一处注释、两处实现，
+# tools/check-deveco-cli.mjs 断言两边不漂移）：
+#   1) $DEVECO_NODE
+#   2) <DEVECO_HOME>/node/bin/node（CLT）或 <DEVECO_HOME>/tools/node/bin/node（IDE）
+#   3) /data/service/hnp/hmos-clt.org/hmos-clt_*/node/bin/node（取版本最大者）
+#   4) PATH 里的 node
+set -u
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+find_node() {
+  if [ -n "${DEVECO_NODE:-}" ] && [ -x "${DEVECO_NODE}" ]; then
+    printf '%s\n' "$DEVECO_NODE"; return 0
+  fi
+  if [ -n "${DEVECO_HOME:-}" ]; then
+    for candidate in "$DEVECO_HOME/node/bin/node" "$DEVECO_HOME/tools/node/bin/node"; do
+      [ -x "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+    done
+  fi
+  for candidate in $(ls -d /data/service/hnp/hmos-clt.org/hmos-clt_*/node/bin/node 2>/dev/null | sort -rV); do
+    [ -x "$candidate" ] && { printf '%s\n' "$candidate"; return 0; }
+  done
+  command -v node 2>/dev/null && return 0
+  return 1
+}
+
+NODE_BIN=$(find_node) || {
+  echo "[deveco] 找不到可用的 node。" >&2
+  echo "  修法：export DEVECO_NODE=/path/to/node   （或安装 DevEco CLT / 把 node 加进 PATH）" >&2
+  exit 3
+}
+
+exec "$NODE_BIN" "$SELF_DIR/deveco.mjs" "$@"

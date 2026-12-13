@@ -25,7 +25,7 @@
  * Windows 上 existsSync 恒 false，零干扰；Windows 候选顺序与原版逐字一致。
  * 找不到返回 `null`：调用方自己决定 exit 3（没跑成）还是抛错，**不返回假路径**。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -58,6 +58,25 @@ function driveOrder() {
   return out
 }
 
+/**
+ * 鸿蒙 PC 上 hnp 安装的 CLT 根（`/data/service/hnp/hmos-clt.org/hmos-clt_*`）。
+ *
+ * 目录名带版本号，CLT 升级后旧常量会失效；这里读目录并按版本倒序返回。
+ * 读不到（权限/非该平台）返回空数组——调用方仍走后面的候选，不抛错。
+ */
+function hmosCltDirs() {
+  const base = '/data/service/hnp/hmos-clt.org'
+  const out = []
+  try {
+    for (const name of readdirSync(base)) {
+      if (!name.startsWith('hmos-clt_')) continue
+      out.push(join(base, name))
+    }
+  } catch { /* 非鸿蒙 PC / 无权限：忽略 */ }
+  out.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+  return out
+}
+
 /** 候选安装根（顺序即优先级；**不保证存在**，也**不保证可用**）。 */
 export function devecoRootCandidates() {
   const out = []
@@ -70,7 +89,14 @@ export function devecoRootCandidates() {
   // 免链接的兜底（符号链接被删也能解析）。两条都是既定豁免位置——本仓其它工具
   // 一律经本解析口取路径，不许各自写死（check-deveco-paths 门禁守着）。
   push(join(homedir(), 'devecostudio', 'Contents'))
-  push('/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0')
+  /*
+   * 【2026-12-13 规划 §3.2.1】hnp 目录带版本号（当前 hmos-clt_1.0.0），写死会在 CLT
+   * 升级后静默失效。这里按目录名倒序取（版本号字符串比较对 1.x/2.x 单调），
+   * 只把**真的含 hvigorw.js** 的候选放进去由 resolveDevecoRoot 复核。
+   */
+  for (const dir of hmosCltDirs()) push(dir)
+  // macOS（官方 .app 布局）；POSIX 候选在 Windows 上 existsSync 恒 false，零干扰。
+  push('/Applications/DevEco-Studio.app/Contents')
   for (const key of ['ProgramFiles', 'ProgramFiles(x86)', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'ProgramW6432']) {
     const base = process.env[key]
     if (base !== undefined && base.length > 0) push(join(base, 'Huawei', 'DevEco Studio'))

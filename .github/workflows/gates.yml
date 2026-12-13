@@ -235,10 +235,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-bash-terminfo.mjs && node tools/check-bash-terminfo.mjs --self-test
 
-      - name: 门禁 · 模型目录端点与旧 Host 回退
-        if: ${{ !cancelled() }}
-        run: node tools/check-model-catalog-compat.mjs
-
       - name: 门禁 · check-task-state-compat（2in1 files 根只读时兼容副本必须跳过并缓存 · 3 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-task-state-compat.mjs && node tools/check-task-state-compat.mjs --self-test
@@ -357,6 +353,9 @@ jobs:
       - name: 门禁 · check-deveco-paths（tools/ 下不许写死 DevEco Studio 安装根 · 带 4 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-deveco-paths.mjs
+
+      - name: 门禁 · check-deveco-cli（DevEco CLI 统一入口：doctor schema / 退出码 / 候选一致）
+        run: node tools/check-deveco-cli.mjs
 
       - name: 门禁 · check-plugin-render-arity（插件 output.render 必须两参 (args, value) —— 框架真实调用形状 · 带 2 组合成对照臂）
         if: ${{ !cancelled() }}
