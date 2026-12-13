@@ -1,4 +1,5 @@
 import type { DesktopCompactionRow as DesktopCompactionRowData } from './DesktopCompactionModel';
+import { desktopSecondaryFontSize } from './DesktopTheme';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 
 const PREVIEW_TOOLTIP_DELAY_MS: number = 200;
@@ -155,11 +156,12 @@ export struct DesktopCompactionRow {
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.width(this.bodySize + 2).justifyContent(FlexAlign.Center).margin({ right: 6 })
-      Text(this.title()).fontSize(this.bodySize - 1).fontFamily(this.fontFamily)
+      Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
         .fontColor(this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
       Circle({ width: 2, height: 2 }).fill($r('sys.color.font_tertiary')).margin({ left: 8, right: 8 })
         .accessibilityLevel('no')
-      Text(this.summary()).key('desktopCompactionSummary-' + this.row.id).fontSize(this.bodySize - 1)
+      Text(this.summary()).key('desktopCompactionSummary-' + this.row.id)
+        .fontSize(desktopSecondaryFontSize(this.bodySize))
         .fontFamily(this.fontFamily).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         .fontColor(this.failed() ? $r('app.color.workspace_status_error')
           : this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))

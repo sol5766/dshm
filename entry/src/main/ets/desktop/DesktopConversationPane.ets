@@ -124,7 +124,7 @@ import { DesktopDraftEditor } from './DesktopDraftEditor';
 import type { DesktopDraftQuoteMarker } from './DesktopDraftEditor';
 import { desktopMessageQuotes, desktopQuoteWire } from './DesktopMessageQuotes';
 import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu } from '../view/DesktopTranscriptQuoteSelection';
-import { DEFAULT_DESKTOP_TYPOGRAPHY } from './DesktopTheme';
+import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopSecondaryFontSize } from './DesktopTheme';
 import type { DesktopTypography } from './DesktopTheme';
 import lazy { DesktopReasoningBody } from './DesktopReasoningBody';
 import { desktopDraftCommandDeletion, desktopDraftEditorOffset, desktopDraftTriggerText, desktopDraftWireOffset,
@@ -4470,6 +4470,7 @@ export struct DesktopConversationPane {
     } else if (item.notice !== undefined) {
       DesktopTranscriptNoticeRow({ notice: this.transcriptStatusRows.get(item.id)?.notice ?? item.notice,
         contentMaxWidth: this.transcriptContentWidth(), fontSize: this.typography.textSize,
+        secondaryFontSize: desktopSecondaryFontSize(this.typography.textSize),
         codeFamily: this.typography.codeFamily })
     } else if (item.compaction !== undefined) {
       DesktopCompactionRow({ row: this.transcriptStatusRows.get(item.id)?.compaction ?? item.compaction,

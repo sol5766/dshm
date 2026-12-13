@@ -5,7 +5,10 @@ import type { DesktopTranscriptFailure, DesktopTranscriptNotice } from './Deskto
 export struct DesktopTranscriptNoticeRow {
   @Prop contentMaxWidth: number = 712;
   @Prop @Watch('updateCountdown') notice: DesktopTranscriptNotice | undefined = undefined;
+  /** body 档：只用于行高（`24+delta` = body+10）与图标，不直接排字。 */
   @Prop fontSize: number = 13;
+  /** 原版 `--dsh-content-font-size-secondary`：重试行 / 轮次错误行的标题与正文都用这一档。 */
+  @Prop secondaryFontSize: number = 13;
   @Prop codeFamily: string = 'monospace';
   @State private detailsOpen: boolean = false;
   @State private seconds: number = 1;
@@ -97,7 +100,7 @@ export struct DesktopTranscriptNoticeRow {
     Column({ space: 3 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 7 }) {
-          Text(this.retrySummary()).fontSize(this.fontSize)
+          Text(this.retrySummary()).fontSize(this.secondaryFontSize)
             .fontColor(this.notice?.retryState === 'scheduled' ? $r('sys.color.font_secondary') :
               $r('sys.color.font_tertiary'))
           Image(this.detailsOpen ? $r('app.media.dsh_queue_chevron_down_outline') :
@@ -112,11 +115,11 @@ export struct DesktopTranscriptNoticeRow {
       if (this.detailsOpen) {
         Column({ space: 2 }) {
           Text($r('app.string.desktop_transcript_retry_delay', Math.round(this.notice?.retry?.delayMs ?? 0)))
-            .fontSize(this.fontSize).fontColor($r('sys.color.font_secondary'))
+            .fontSize(this.secondaryFontSize).fontColor($r('sys.color.font_secondary'))
           Text() {
             Span($r('app.string.desktop_transcript_retry_failure')).fontColor($r('sys.color.font_secondary'))
             Span(this.reason(this.notice?.retry?.failure)).fontColor($r('sys.color.font_tertiary'))
-          }.fontSize(this.fontSize).copyOption(CopyOptions.LocalDevice)
+          }.fontSize(this.secondaryFontSize).copyOption(CopyOptions.LocalDevice)
         }.key(`desktopTranscriptRetryDetail-${this.notice?.id ?? ''}`)
           .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 14 })
       }
@@ -132,9 +135,9 @@ export struct DesktopTranscriptNoticeRow {
       }.width(10).height(10).margin({ top: 5 }).accessibilityLevel('no')
       Row() {
         // :285-293 标题独立成段：error-primary / 600 / 右 6，消息 label-secondary。
-        Text(this.statusTitle()).fontSize(this.fontSize).fontWeight(600).fontColor(this.statusColor())
+        Text(this.statusTitle()).fontSize(this.secondaryFontSize).fontWeight(600).fontColor(this.statusColor())
           .margin({ right: 6 }).copyOption(CopyOptions.LocalDevice)
-        Text(this.statusMessage()).fontSize(this.fontSize).layoutWeight(1)
+        Text(this.statusMessage()).fontSize(this.secondaryFontSize).layoutWeight(1)
           .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
       }.layoutWeight(1).alignItems(VerticalAlign.Top)
       if (this.statusCode().length > 0) {
