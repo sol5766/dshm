@@ -2235,6 +2235,22 @@ function checkHeroOptions(source) {
   assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined, 'the probe bridge must be removed on unload');
   assert.equal(observer, null, 'the observer must disconnect on unload');
   assert.equal(timers.filter((timer) => !timer.done).length, 0, 'no timer may survive unload');
+
+  // 裁剪只看 `#root`：插件控件自带的下拉就挂在 hero 槽位里（2026-12-13 样本 #5 的助手/用户
+  // 选择器实测），藏 body 会连它一起藏掉；卡片还不能自裁剪——浮层是绝对定位子节点，
+  // 卡片一旦 `overflow:auto` 就只剩一条、必须在小卡里滚动才看得到。
+  const cssStart = source.indexOf('const HERO_OPTIONS_CSS = [');
+  const cssEnd = source.indexOf("].join('');", cssStart);
+  assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the hero options css block must stay extractable');
+  const heroCss = source.slice(cssStart, cssEnd);
+  assert.ok(heroCss.includes(' #root{visibility:hidden!important}'),
+    'the hero options crop must hide the app root shell');
+  assert.equal(heroCss.includes('body{visibility:hidden'), false,
+    'the hero options crop must not hide plugin dropdowns that live inside the hero row');
+  assert.ok(heroCss.includes('max-width:calc(100vw - 32px)!important;overflow:visible'),
+    'the hero options card must not clip absolutely positioned plugin popups');
+  assert.equal(heroCss.includes('overflow:auto'), false,
+    'the hero options card must never become a scroll container (it would crop plugin popups)');
 }
 
 /*
@@ -4657,6 +4673,18 @@ if (process.argv.includes('--self-test')) {
     'return !this.sidebarCollapsed &&');
   assert.ok(footerMountsEarly !== workspacePage, 'expected sidebar footer mount gate anchor was not found');
   assert.throws(() => checkSidebarFooterSurface(nativeSurface, footerMountsEarly));
+  // hero 面回到"藏 body" ⇒ 原版下拉 portal 又被藏掉，fixture 必须红。
+  const heroHidesBody = original.replace(
+    "'html[data-dshm-native-plugin-surface=\"hero-options\"] #root{visibility:hidden!important}',",
+    "'html[data-dshm-native-plugin-surface=\"hero-options\"] body{visibility:hidden!important}',");
+  assert.ok(heroHidesBody !== original, 'expected hero options css mutation anchor was not found');
+  assert.throws(() => checkHeroOptions(heroHidesBody));
+  // hero 卡自裁剪（回到 overflow:auto）⇒ 插件浮层被裁成一条，fixture 必须红。
+  const heroClipsPopup = original.replace(
+    'max-width:calc(100vw - 32px)!important;overflow:visible',
+    'max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto');
+  assert.ok(heroClipsPopup !== original, 'expected hero options clip mutation anchor was not found');
+  assert.throws(() => checkHeroOptions(heroClipsPopup));
   const noRetry = original.replace('dock.opened = openSessionOnce(dock.sessionId);', 'dock.opened = true;');
   assert.ok(noRetry !== original, 'expected dock retry mutation anchor was not found');
   assert.throws(() => checkDock(noRetry));

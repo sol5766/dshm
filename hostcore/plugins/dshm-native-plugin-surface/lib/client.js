@@ -6956,13 +6956,17 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 
 const MODE_HERO_OPTIONS = 'hero-options';
 const HERO_OPTIONS_ATTR = 'data-dshm-native-hero-options';
-// hero 面沿用 assistant-actions 的 body visibility 方案：整页只隐藏可见性、不卸载，
-// 原版内联控件（Forge branch tool 等）与 body 直挂的 portal 对话框因此保留自己的
-// 绑定、焦点与主题 token；CSS 只放行 hero 容器本身与它交互出来的原版弹层。
+// hero 面沿用 assistant-actions 的可见性方案：整页只隐藏可见性、不卸载，原版内联控件
+// （Forge branch tool 等）与 body 直挂的 portal 对话框因此保留自己的绑定、焦点与主题 token。
+// 【2026-12-13 样本 #5 修正】只藏应用外壳 `#root`，**不**藏 body：插件控件自带的下拉就挂在
+// hero 槽位里（`@dr-co/dsh-assistants` 的助手/用户选择器实测），藏 body 会连它一起藏掉。
+// 同一实测还证明 marker 卡**不能裁剪**：选择器的浮层是绝对定位子节点，卡片一旦 `overflow:auto`
+// 就被裁成一条，屏上只剩 a11y 节点、必须在小卡里滚动才看得到。CSS 仍放行交互出来的原版弹层。
 const HERO_OPTIONS_CSS = [
 	'html[data-dshm-native-plugin-surface="hero-options"]{background:transparent!important}',
-	'html[data-dshm-native-plugin-surface="hero-options"] body{visibility:hidden!important;background:transparent!important}',
-	'html[data-dshm-native-plugin-surface="hero-options"] [data-dshm-native-hero-options]{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
+	'html[data-dshm-native-plugin-surface="hero-options"] body{background:transparent!important}',
+	'html[data-dshm-native-plugin-surface="hero-options"] #root{visibility:hidden!important}',
+	'html[data-dshm-native-plugin-surface="hero-options"] [data-dshm-native-hero-options]{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;overflow:visible;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
 	// stock overlay 层只在真的承载模态/选择弹层时放行，避免把同层无关 portal 一起点亮。
 	'html[data-dshm-native-plugin-surface="hero-options"] [data-shell-overlay]:has([role="dialog"],[role="listbox"]){visibility:visible!important;z-index:100!important}',
 	// 原版 WorktreeNameDialog（role=dialog + aria-modal）与 branch 选择弹层（listbox）本体。
