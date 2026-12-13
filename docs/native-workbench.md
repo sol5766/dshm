@@ -227,7 +227,9 @@ Stock WebUI 基线保留两种插入判据：B 在光标处插入 `synthetic-alp
 
 **量具坑仍在：ArkWeb 右槽的 a11y 矩形 ≠ 命中矩形**。窗口几何一变（主窗/会话窗叠放、附件卡片把输入区顶高、多窗并存）偏差就明显：点『继续』的 a11y 矩形有时落到原生「搜索工作区」菜单（`menuItem B/A…`，`Esc` 关不掉），点『改要发送的文本』有时把环打到 `QA-TAB2`。做法是**先用同一行里会立刻改变外观的控件（铅笔打开内联编辑）证明坐标可信**，再点要验的那颗；直接信 a11y 矩形会把「守卫拒绝」和「点歪了」混为一谈——前两轮就卡在这里。
 
-**attachments 守卫补到判别性读数（2026-12-13 收口）**：还是那份带 1 个附件、正文只有两个空格的草稿，单窗、设置面板已关的会话子窗里，先点左铅笔 `改要发送的文本`(1676,1180)——药丸立刻变成 `textField QA-TAB2`（内联编辑打开）⇒ **这一行的命中坐标是可信的**；`Esc` 退出后点同一行的 `继续`(1737,1180) 两次（先聚焦再激活），两次都零发送：`asOfSeq` 仍 2、`blank=true`、`lastPromptAt=null`，附件卡片 `desktopRemoveAttachment-…` 与正文原样保留。配合上一轮「无附件时同一颗按钮真的发出『继续』」的对照臂，attachments 非空分支在真机确实把插件提交挡在捕获阶段。证据 [`attach-guard`](../dist/acceptance/20261213-attach-guard/)（`inline-edit-proof.json`、`attach-guarded-final.json/.jpeg`）。
+**attachments 守卫补到判别性读数（2026-12-13 收口）**：还是那份带 1 个附件、正文只有两个空格的草稿，单窗、设置面板已关的会话子窗里，先点左铅笔 `改要发送的文本`(1676,1180)——药丸立刻变成 `textField QA-TAB2`（内联编辑打开）⇒ **这一行的命中坐标是可信的**；`Esc` 退出后点同一行的 `继续`(1737,1180) 两次（先聚焦再激活），两次都零发送：`asOfSeq` 仍 2、`blank=true`、`lastPromptAt=null`，附件卡片 `desktopRemoveAttachment-…` 与正文原样保留。配合上一轮「无附件时同一颗按钮真的发出『继续』」的对照臂，attachments 非空分支在真机确实把插件提交挡在捕获阶段；本轮又用**单次点击**复验一遍（既没弹「搜索工作区」菜单、也没进内联编辑，只是没有任何反应、附件与正文原样保留），排除「点偏」的解释。证据 [`attach-guard`](../dist/acceptance/20261213-attach-guard/)（`inline-edit-proof.json`、`attach-guarded-final.json/.jpeg`）与 [`slot-persist`](../dist/acceptance/20261213-slot-persist/)（`v5.json` 单次点击）。
+
+**右槽行内编辑：取消 / 保存 / 重启持久（2026-12-13 补）**：点左侧铅笔药丸变 `textField`，`uitest uiInput text` 能直接改写；输入 `QA-CANCEL-2` 后按 `Esc` ⇒ 编辑丢弃、标签回到已保存值，页面里再找不到那段文字；输入 `QA-SAVE-1` 后按 `Enter` ⇒ 药丸标签变成 `QA-SAVE-1`，全程零发送（`asOfSeq` 仍 2）；`force-stop → aa start → --ps dshWindow session` 重开同一会话窗后标签仍是 `QA-SAVE-1`，药丸顺序不变（`QA-SAVE-1 / 铅笔 / 继续 / 铅笔`）。点正文空白处**不会**退出编辑态（覆盖层吃掉那次点击），保存只能靠 `Enter`。证据 [`slot-persist`](../dist/acceptance/20261213-slot-persist/)。
 
 **热启动的右槽**：重装后第一次 `aa start` 出现过 3 秒时槽不在、约 12 秒后回到 302×53；随后两次 `aa start` 5 秒时就已经在位，不可复现，按一次性观察记（实现上 `updateInputOverlaySurfaceMount` 在 snapshot 未到时主动撤销预留位，避免留点不到的空白）。
 
