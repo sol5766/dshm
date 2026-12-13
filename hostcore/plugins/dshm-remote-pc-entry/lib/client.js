@@ -830,7 +830,7 @@ window.__ModuleLoader__.load({
 							}, '*'.repeat(portText.length)) : null
 						),
 						jsx('button', {
-							type: 'button', disabled: pending, onClick: probe,
+							type: 'button', disabled: pending, onClick: discover,
 							style: { ...secondaryStyle, flex: 'none', width: 112 }
 						}, pending ? '正在查找…' : '查找端口')
 					),

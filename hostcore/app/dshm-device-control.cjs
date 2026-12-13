@@ -926,6 +926,8 @@ function registerDeviceControl(ctx, options) {
       handler: async (request, response) => {
         try {
           const host = request.headers.host || '';
+          /* 诊断（2026-12-13）：面板点「查找端口」后请求到底有没有到、被哪条判据挡住。 */
+          diag(`设备操控：discover 请求 host=${host} origin=${request.headers.origin || '-'} sfs=${request.headers['sec-fetch-site'] || '-'} ra=${request.socket && request.socket.remoteAddress} method=${request.method}`);
           if (!/^127\.0\.0\.1:\d+$/.test(host)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
           if (!['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) {
             sendJson(response, 403, { ok: false, error: 'forbidden' });
