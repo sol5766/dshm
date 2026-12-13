@@ -575,6 +575,19 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 2026-12-11，工具步骤分组复用改为按需重建。以 400 轮、20,000 个执行步骤、40,400 条合成协议事件的会话为输入，在 Node 中直接运行实际的 `DesktopToolLog.groups`，20 页历史的尾部页中位 11.62→4.77 ms，分组重建总计 164.03→65.51 ms，实时变更中位 12.48→4.53 ms，108 组结果与旧实现一致，覆盖嵌套步骤、回填与 Cordis 替代状态。MatePad Edge 的隔离 startupqa 包在真机确认旧页滚动命中合成尾部与上一轮事件，可见事件序号由 61176 追溯到 60990 且无历史错误，全程零模型调用。以上均为模型侧耗时，不对整页绘制或逐帧表现作断言。证据见 `dist/acceptance/20261211-tool-log-perf/benchmark.json` 与同目录 `device-paging.json`。
 
+### 冷启预览与旧页可达（2026-12-13 本机 2in1）
+
+冷启动恢复长会话时，原生先用启动快照里的缓存末页（6 行）首绘，等宿主投影到达后再对账。此前对账只在末条消息变化、新提交或流式输出时才丢预览：真投影已经带来更早历史、而这 6 行填不满高窗口视口时，列表 `scrollable=false`，换回真投影又只挂在滚动事件上（`yieldTailToReader`），于是旧页没有任何可达路径，历史行（`desktopChatHistoryEdge`）也不出现。
+
+现在 `reconcileStartupHistory` 在真投影 `hasEarlier=true` 而预览没有更早历史时丢弃预览；历史行的渲染条件改为 `@State historyRowVisible`（`refreshTranscript` 每次对账后同步），因为 `startupHistory` 是普通字段，清掉它不会让条件分支重算。
+
+- 读数（QA `com.dshm.dshmstartupqa`，窗口 `[315,146,2133,1610]`）：`QA-LONG-400`（`asOfSeq` 20025）冷启后正文列表 `scroll=true`；连续 fling 触发 `session/page`（08:16:54–08:17:47 共五次），可见事件序号由 20006 追到 19732，越过真投影首页最老 19851。两页会话 `QA-W3`（`asOfSeq` 425，首页 `hasMore=true`、次页 `false`）读到开头后出现历史行 `desktopChatHistoryEdge` `[1175,343][1356,392]`、文案「已到会话开头」，`force-stop` 冷启后同样成立；首页 `hasMore=false` 的会话不出现该行、行数与滚动同改动前一致。
+- 宿主翻页：一次 `GET /?token=` 换 cookie 后顺序 10 页（`maxMessages=20`、每页 70 条记录）5.6–11.6 ms，P50 7.9 / P95 11.6 ms、总计 81 ms、22 KB/页。
+- 旧页滚动帧（`hitrace graphic ace window` 栅栏样本、4 次快速 fling）：screenPresent 71.63 FPS、活跃段 101.85 FPS，帧间隔 P95 16.67 ms，≥33.33 ms 的间隔 0，应用提交 137.61 次/秒。本机 `RenderService` 的 fps 子命令返回 `screenId:4294967295` 空表，慢速 drag 又会触发文本选择，只有快速 fling 有足够样本，因此本机读数走栅栏样本，不能与 MatePad Edge 的 113–115 FPS 直接对比。
+- 冷启标记（`DSHM-TRACE loadContent 回调到达` → `ArkUI 工作区和会话列表可见`）改动前 122/113/120 ms、改动后 128/118/119 ms，同量级；换投影发生在正文投影到达之后。
+- 未覆盖：长会话贴顶时 `trackChatScroll` 会立刻拉上一页，历史行的「加载更早 / 正在加载」态几乎不可见（与 WebUI 贴顶自动加载同口径），只在两页会话上取到终态；帧率只覆盖旧页滚动手势窗口，不含流式生成与首屏。
+- 证据 `dist/acceptance/20261213-coldpreview-history/`（`round.json`、`layout-before-fix.json`、`layout-after-coldstart.json`、`layout-history-row-visible.json`、`layout-restart-qaw3.json`、`layout-single-page-session.json`、`screen-history-row-visible.jpeg`）与 `dist/acceptance/20261213-perf-paging/`（`paging.json`、`frames-older-page.json`、`qascroll.trace`）。
+
 ## 切换与草稿（当前行为）
 
 - 从工作台切到 WebUI 时，若当前会话有草稿文字、引用、附件或正在等待的发送，先弹确认「切换到 WebUI？」：草稿不会带入 WebUI；已保存的草稿可回原生工作台继续；未保存的内容可能丢失，附件可能需要重新添加；仍在等待的发送会在切换后取消。

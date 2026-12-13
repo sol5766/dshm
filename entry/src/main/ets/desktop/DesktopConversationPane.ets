@@ -531,6 +531,11 @@ export struct DesktopConversationPane {
   @State private transcriptTop: number = 0;
   private sessionPanelFocusTimer: number = -1;
   @State private historyProcessing: boolean = false;
+  /**
+   * 历史行是否参与渲染。`startupHistory` 是普通字段，清掉它不会让条件分支重算，
+   * 所以这里把"历史行该不该在"落成 @State，由 refreshTranscript 每次对账后同步。
+   */
+  @State private historyRowVisible: boolean = false;
   private historyPaging: boolean = false;
   private historyCommitTimer: number = -1;
   private historyProbeTimer: number = -1;
@@ -889,8 +894,9 @@ export struct DesktopConversationPane {
   /**
    * The first visible history remains the same projection while the Host loads
    * the same settled tail. The live snapshot still drives commands, composer
-   * permissions and new output. Reading older history or receiving new text
-   * opts into the full live projection.
+   * permissions and new output. Reading older history, receiving new text, or
+   * the live projection knowing about earlier pages opts into the full live
+   * projection.
    */
   private reconcileStartupHistory(newSubmission: boolean): void {
     const snapshot = this.snapshot;
@@ -910,6 +916,12 @@ export struct DesktopConversationPane {
       const live = this.lastHistoryMessage(snapshot);
       if (previous?.message?.body.trim() !== live?.message?.body.trim() ||
         previous?.message?.speaker !== live?.message?.speaker) {
+        this.startupHistory = undefined;
+      }
+      // 预览只是缓存末页：真投影一旦带来更早的历史，预览就把会话伪装成已经完整。
+      // 高窗口下这几行填不满视口、列表不可滚，滚动换投影（yieldTailToReader）永不触发，
+      // 旧页与「加载更早」都没有可达路径；这时换回真投影，由它自己提供滚动翻页与历史行。
+      if (snapshot.hasEarlier === true && painted.hasEarlier !== true) {
         this.startupHistory = undefined;
       }
     }
@@ -1805,6 +1817,7 @@ export struct DesktopConversationPane {
     this.transcriptListSession = this.sessionId;
     this.transcriptList.replace(cells, resetList);
     this.transcriptEmpty = cells.length === 0;
+    this.historyRowVisible = this.historyRowOffset() > 0;
     this.refreshMessageReveal();
   }
 
@@ -5851,7 +5864,7 @@ export struct DesktopConversationPane {
         // 原生此前统一 12 并在过程行上额外补 4，导致过程行之间 20、其余 16，比 WebUI 松 8~16vp；
         // 这里取默认 4，响应行再单向下补 8（4 + 8 = 12）还原 WebUI 的节距。
         List({ space: 4, scroller: this.scroller }) {
-          if (this.historyRowOffset() > 0) {
+          if (this.historyRowVisible) {
             ListItem() {
               DesktopChatHistoryEdge({
                 status: desktopChatHistoryState(this.snapshot?.trajectoryHasEarlier === true,
@@ -5859,7 +5872,7 @@ export struct DesktopConversationPane {
                   this.historyProcessing, (this.snapshot?.historyError ?? '').length > 0),
                 onLoad: (): void => { this.loadOlderMessages(); }
               })
-            }
+            }.key('desktopChatHistoryRow')
           }
           LazyForEach(this.transcriptList, (cell: DesktopTranscriptListItem): void => {
             ListItem() {
