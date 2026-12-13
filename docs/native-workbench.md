@@ -177,6 +177,17 @@
 - **边界 / 未覆盖**：①真机像素读数**未取**——本轮并行会话一直占着平板且正在同一工作树上落 `dist/acceptance/20261214-*`，没有安全的安装窗口；`hoverEffect` 的系统高亮与 WebUI 的 `interactive-bg-hover` 只是近似；②`blur(40px) saturate(150%)` 在 ArkUI 没有 saturate 档，取 `backdropBlur(12)`（与本工程 `AboutPanel` 同档）；③插件设置卡的底从灰改白后，"卡与面板同色、只靠 0.5px 描边分层"与原版一致，但深色下是否与面板糊在一起还没有截图；④圆角基准档 `Radius.XS = 6` 与 WebUI 的 4 仍不一致（本文件只钉了插件槽承载面用到的档，全壳口径另记）。
 
 
+### 插件槽三张浮层卡的玻璃材料（2026-12-14）
+
+上一节把会话头浮层、插件设置卡、Hero 徽章收到了令牌；这一节补的是**插件槽自己的三张浮层卡**——原生菜单卡（`nativeMenuCard`）、助手空态卡（`assistantEmptyCard`）、加载/失败卡（`shellStateCard`），外加行投影卡的阴影。它们此前是 `workspace_panel` 实底 + 裸黑阴影，深色下发死、亮色下挡不住底下内容。
+
+- **WebUI 真源**：`dsh-client-ui-primitives/src/client/MenuSurface.module.css:21-23` 的 `.material`（`background: var(--dsw-menu-surface-fill)` + `backdrop-filter: var(--dsw-menu-backdrop-filter)`）；`Menu.module.css:7-15` 的 `.list`（`padding: 4px` + `border: 0.5px solid var(--dsw-alias-border-l1)`，外沿描边由 prominent elevation 的 stroke 提供）；`gradient-shadow-text.css:20`（`blur(40px) saturate(150%)`）与 `:36-37`（prominent elevation 两层投影）。
+- **改动**（只改承载面，不动插件包 / 注册接口 / Host 行为）：三张卡的底从 `workspace_panel` 换 `desktop_surface_menu_fill`，各叠 `.backdropBlur(DESKTOP_MENU_BLUR)`；描边统一 `DESKTOP_HAIRLINE_BORDER`（菜单卡取 `desktop_hairline_l1`，两张状态卡取 `l4`）；阴影色统一 `desktop_surface_shadow_prominent`、`offsetY` 取 `DESKTOP_ELEVATION_PANEL_OFFSET_Y`；菜单卡内边距 6 → 4、圆角 16 → `DESKTOP_RADIUS_LG`，两张状态卡 20 → `DESKTOP_RADIUS_XL`。
+- **hover 档纠正**：菜单行与命令卡关闭行原来取实色 `desktop_hover_fill`（亮 `#F2F3F4` / 暗 `#28282A`），而 WebUI 菜单行的 hover 是半透明的 `--dsw-alias-interactive-bg-hover` ⇒ 换 `desktop_surface_hover`（亮 `#0F263148` / 暗 `#14FFFFFF`）。行投影卡阴影 `#1A000000` 也一并换成令牌。
+- **门禁扩展**（`tools/check-native-surface-tokens.mjs`）：新增第 9 条判据把 `DesktopNativePluginSurface.ets` 纳入受检——必须 import 令牌、`desktop_surface_menu_fill` ≥3、`.backdropBlur(DESKTOP_MENU_BLUR)` ≥3、禁 `#17000000`/`#1A000000` 裸黑、必须引用 `desktop_surface_shadow_prominent`/`desktop_surface_hover`/`desktop_hairline_l1`，且不得再出现实色 `desktop_hover_fill`。`--self-test` 由 10 个变异体扩到 **15** 个（新增：菜单卡底色回 `workspace_panel`、去掉 backdropBlur、hover 回实色、阴影回裸黑；另补时间线绿回旧值）。
+- **口径更正**：上一节记的「八条判据 / 六个变异体 / 17 项数值档」是当时的读数，**现在是九条判据 / 15 个变异体 / 18 项数值档**（7 个圆角 + 描边 + 模糊 + 7 档字号 + 2 个 elevation 参数）。
+- **边界**：①ArkUI 只能画一层描边，菜单卡的「内沿 l1 + 外沿 l4」只实现内沿，外沿由阴影近似（记平台能力限制）；②`backdropBlur` 没有 `saturate` 档；③三张卡现在都会模糊背后的内容——空态卡背后是插件页面（页面本身透明）、菜单卡背后是工作台，与 WebUI 的材料语义一致，但**深浅两档的对比度真机读数仍未取**（本轮被并行线的设备占用挡住）。
+
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
 
 原生侧栏行过去只在**按需详情**里承接这三个内联扩展：要用户先在行菜单里点「原版详情」，才有一块整页 ArkWeb 把三个槽画成居中卡。本轮补的是**行内投影**：哪一条行处于「悬停 / 真实键盘焦点 / 该行菜单展开」之一，就在侧栏右缘之外、与它同高处挂一张原生卡，卡内是同一个精确会话的 `leading`、`trailing`、`hover` 三个槽。
@@ -575,6 +586,10 @@ MatePad Edge 的隔离合成空白会话在 Standard 预设下显示原版 `/goa
 关闭面板或切换会话会释放 ArkWeb。插件没有为该消息渲染内容时，面板显示原生空态。 MatePad Edge 同版隔离 QA 验证从原生用户消息打开扩展，插件修改合成会话标题后回到同一条消息，标题已恢复，草稿保留。真机证据见 dist/acceptance/20261211-native-user-before/device-candidate.json。
 
 消息扩展面板会显示原版 Toast。合成插件在所选消息的原版扩展面内显示真实 Toast 门户，原版按钮写入宿主合成标题后复位，通知正文允许指针穿过，原版操作按钮仍可点击。无关提示保持隐藏，普通 WebUI 的通知通过回归，验收全程零模型调用。四种消息扩展模式共用显示规则。本轮浏览器使用用户消息扩展验证。证据见 `dist/acceptance/20261211-native-message-toast/browser-candidate.json` 与同目录 `browser-baseline.json`。 MatePad Edge 同版隔离 QA 验证原版通知可见，点击通知按钮能写回真实 Host。合成标题已恢复，关闭后回到原生消息，原生草稿保留。真机证据见 `dist/acceptance/20261211-native-message-toast/device-candidate.json`。
+
+**同槽位的崩溃面（2026-12-14 修，未取设备读数）**：冷启时 ArkWeb 控制台反复报 `slot entry crashed in 'conversation.chat.node': TypeError: renderSlotChain is not a function`。根因在两侧：`dsh-client-ui-chat` 的 `conversation.chat.node` **key=`user`** 条目声明了 `children:{"conversation.chat.user.before":{kind:'chain',scope:'session'}}`，却没有像 key=`steering` 那条那样在 `inject` 里兜底；`dsh-client-ui-renderer` 组装 kit 时只在「路由到的那条条目」的 children 里出现 `kind:'chain'` 才注入 `renderSlotChain`（`Object.values(entry.children).some(spec=>spec.kind==='chain')`）。第三方若用另一条目路由用户节点，kit 里就没有这个函数 ⇒ 原生补丁里那次调用直接 TypeError，整条槽条目被判 crashed。修法是**补丁侧容错**：没有渲染器就交空链（`typeof renderSlotChain==='function'?...:null`），与 steering 的 stub 同语义；`data-dshm-native-user-before` 标记段保留，页面仍能据此走自己的空态，而不是退化成「隐藏 + 等超时」。已打过标记的暂存树走 `upgradeExact`（整段「旧无守卫 → 新守卫」替换），否则重打包会把上一版原样带上。
+
+**边界**：本条只有**补丁层**证据——`node tools/lib/native-plugin-assistant-actions.mjs --self-test` rc=0（新增用例：无渲染器返回 `children:null` 不抛、有渲染器仍按原样调用、旧无守卫片段必须重演 TypeError），并对钉住的暂存树实跑「守卫在场 / 无守卫片段为 0 / 标记 1 次 / 转换幂等」四项。**核心容器还没重打、没有签名构建、没有真机读数**：设备上仍是旧的无守卫钩子，触发条件（第三方把 `user-before` 链路由到不带链的家条目）也还没有样本。
 
 ## 窗口三键
 
