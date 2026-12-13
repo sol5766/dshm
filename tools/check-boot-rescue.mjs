@@ -44,15 +44,15 @@ ok(manifest.type === 'module' && manifest.main === 'lib/index.js', 'ESM 入口�
 ok(manifest.exports?.['.']?.default === './lib/index.js', 'exports 默认入口与 main 一致');
 
 const entryPath = join(PLUGIN, 'lib', 'index.js');
-const clientPath = join(PLUGIN, 'lib', 'rescue-client.js');
+const clientPath = join(PLUGIN, 'lib', 'client.js');
 ok(existsSync(entryPath), '宿主入口 lib/index.js 存在');
-ok(existsSync(clientPath), '失败页注入脚本 lib/rescue-client.js 存在');
+ok(existsSync(clientPath), '失败页注入脚本 lib/client.js 存在');
 
 const entry = existsSync(entryPath) ? readFileSync(entryPath, 'utf8') : '';
 ok(/export function apply\s*\(/.test(entry), '导出 cordis apply()');
 ok(!/export const inject|export\s*{[^}]*\binject\b/.test(entry),
   '不声明 static inject（缺服务时不会 pending，才能救失败页）');
-ok(entry.includes('tapIndex') && entry.includes('rescue-client'),
+ok(entry.includes('tapIndex') && (entry.includes('client.js') || entry.includes('rescue-client')),
   '通过 webServer.tapIndex 注入救援脚本');
 ok(entry.includes('node:fs') && !entry.includes('node:child_process'),
   '只用 Node 内置模块且不创建子进程（端侧 --jitless / 禁 execve）');

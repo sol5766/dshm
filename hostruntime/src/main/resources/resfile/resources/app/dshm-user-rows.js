@@ -637,7 +637,7 @@ const RESCUE_ID_EXTERNAL = 'dshm-boot-rescue';
  * 内置救援插件版本。**必须与 `hostcore/plugins/dshm-boot-rescue/package.json` 的 version 一致**，
  * 由 `tools/check-boot-rescue-id.mjs` 断言 —— 两处漂移会让"谁让位给谁"判错。
  */
-const RESCUE_BUILTIN_VERSION = '1.0.0';
+const RESCUE_BUILTIN_VERSION = '1.2.0';
 
 /** 读外部救援插件版本（未安装 / 包半残 ⇒ 空串，不抛）。 */
 function readExternalRescueVersion(profileDir) {

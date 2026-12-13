@@ -1,7 +1,7 @@
 DSHM 关于 —— 版本、开源组件声明与版权信息
 
-核心版本：0.3.0-rc.1+dshm.38
-生成时间：2026-12-13T05:25:06.836Z
+核心版本：0.3.0-rc.1+dshm.39
+生成时间：2026-12-13T05:58:44.416Z
 
 一、版本信息
   应用：DSHM（HarmonyOS 客户端）
@@ -490,7 +490,7 @@ DSHM 关于 —— 版本、开源组件声明与版权信息
   471. @deepseek-ai/dsh-workspace 0.3.0-rc.1 - MIT
   472. @deepseek-ai/dsh-workspace-changes 0.3.0-rc.1 - MIT
   473. @deepseek-ai/dshm-boot-extras 0.0.0 - MIT
-  474. @deepseek-ai/dshm-boot-rescue 1.0.0 - MIT
+  474. @deepseek-ai/dshm-boot-rescue 1.2.0 - MIT
   475. @deepseek-ai/dshm-cloud-sync 0.0.0 - MIT
   476. @deepseek-ai/dshm-device-control-tools 0.0.0 - MIT
   477. @deepseek-ai/dshm-fs-write-nonchmod 0.0.0 - MIT

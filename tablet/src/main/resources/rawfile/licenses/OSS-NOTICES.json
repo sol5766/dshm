@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-13T05:25:06.836Z",
-  "coreVersion": "0.3.0-rc.1+dshm.38",
+  "generatedAt": "2026-12-13T05:58:44.416Z",
+  "coreVersion": "0.3.0-rc.1+dshm.39",
   "app": {
     "name": "DSHM",
     "license": "MIT License",
@@ -2116,7 +2116,7 @@
     },
     {
       "name": "@deepseek-ai/dshm-boot-rescue",
-      "version": "1.0.0",
+      "version": "1.2.0",
       "license": "MIT"
     },
     {
@@ -3923,7 +3923,7 @@
   ],
   "nativeLibsSource": {
     "dirCount": 53,
-    "builtApp": "DSHM-beta-1.1.9-1010039-20261213T051440/DSHM-beta-1.1.9-1010039-combined-debug.app",
+    "builtApp": "DSHM-beta-1.1.9-1010039-20261213T052530/DSHM-beta-1.1.9-1010039-combined-debug.app",
     "builtCount": 60
   },
   "selfLibs": [
