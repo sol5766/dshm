@@ -217,6 +217,14 @@ Stock WebUI 基线保留两种插入判据：B 在光标处插入 `synthetic-alp
 
 证据见 [`native-input-right`](../dist/acceptance/20261212-native-input-right/)，其中 `device-round-summary.json` 为第一轮真机读数，`right-slot-device-round2.json` 为第二轮（挂载与提交链）读数，`right-slot-device-round3.json` 为本轮铅笔焦点修复的结论、逐项读数与截图清单，`tab-enter-round4.json` 为 Tab / Enter 提交补验；临时页面探针已逐字还原，核心 `client.js` 与构建产物一致。
 
+**右槽存在性 A/B（2026-12-13，两款右槽插件全停）**：同时停用 `dsh-continue-button` 与 `dsh-editable-send` 后 10 秒，`desktopComposerInputRight` 整块从 a11y 树消失（不是留 0 宽空位），左槽同样不出现、镜面上零 `继续`/`QA-TAB2` 文本；两条 `enabled:true` 后 12 秒回到 `[1440,1614][1742,1667]`（302×53）两个控件齐。三步期间 `session/prompt` 计数为 0 ⇒ 零贡献者时不留点不到的空白，与「覆盖层不在时撤销侧槽预留位」同一口径。也就是说：**停用只影响自己那颗控件，不会把整块槽留成幻影**；反向（全部停用）也不会把槽撑住。
+
+**references / attachments 守卫仍无设备读数（同日尝试，记缺口）**：`uitest uiInput text` 能把字写进草稿（`dshm_desktop_composer_drafts` 里可见 `QA-RIGHT-GUARD@`），但注入的 `@` / `@a` / `/` 都不弹原版引用候选或命令菜单（dump 零 mention / 命令节点），也清不掉草稿（`keyEvent 2055` ×18 无效），因此造不出非空 `references`/`attachments`。门禁侧已有对应变异体（去掉这两条条件即判红）。**量具提醒**：注入前必须 `aa start` 把 QA 应用提到前台并截图确认——本轮前几次点击与按键落在前台的用户 WPS 文档里，QA 应用没有收到任何输入。
+
+**热启动的右槽**：重装后第一次 `aa start` 出现过 3 秒时槽不在、约 12 秒后回到 302×53；随后两次 `aa start` 5 秒时就已经在位，不可复现，按一次性观察记（实现上 `updateInputOverlaySurfaceMount` 在 snapshot 未到时主动撤销预留位，避免留点不到的空白）。
+
+证据见 [`slot-ab`](../dist/acceptance/20261213-slot-ab/)（当前构建的 302→131→302 A/B）与 [`right-guard`](../dist/acceptance/20261213-right-guard/)（两款全停的存在性 A/B、引用/附件守卫尝试、热启动读数）。
+
 ### 原版输入区左侧槽 `conversation.input.left`（2026-12-13）
 
 右槽之外的第二个输入区插件位。原版 `InputBar` 的 leading 组顺序是「加号 → 权限药丸 → 计划药丸 → `renderSlot('conversation.input.left')`」，原生此前只投影了前三个，`input.left` 的贡献者（`dsh-cordis-client-runner` 把 cordis 动态插件挂到这里）在原生输入区无处可去。
