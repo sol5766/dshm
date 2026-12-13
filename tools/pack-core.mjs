@@ -154,7 +154,11 @@ const FORCE_INSTALL = process.argv.includes("--force-install");
  * 放置锁的等待上限（默认 180 s）：同一工作树上常有两条构建线，另一条正在放置时排队，
  * 而不是两个进程同时截断对方的容器（事故见 docs/HANDOFF.md 续五十七）。
  */
-const PLACE_LOCK_WAIT_MS = Number.parseInt(arg('--place-lock-wait', '180000'), 10);
+const PLACE_LOCK_WAIT_MS = (() => {
+  const raw = Number.parseInt(arg('--place-lock-wait', '180000'), 10);
+  /* 参数写错时退回默认：NaN 会让等待期限变 NaN，锁永远等不到超时 */
+  return Number.isFinite(raw) && raw >= 0 ? raw : 180000;
+})();
 /** 放置锁的文件名（与核心容器同目录，`wx` 独占创建）。 */
 const PLACE_LOCK_NAME = '.dsh-core-place.lock';
 /** 锁的僵尸判定窗口：持有者 pid 已不在、或锁龄超过这个值，就接管。 */
