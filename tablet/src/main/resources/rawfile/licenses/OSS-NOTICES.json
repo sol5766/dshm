@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-13T03:57:05.625Z",
-  "coreVersion": "0.3.0-rc.1+dshm.34",
+  "generatedAt": "2026-12-13T05:18:51.120Z",
+  "coreVersion": "0.3.0-rc.1+dshm.37",
   "app": {
     "name": "DSHM",
     "license": "MIT License",
@@ -3923,7 +3923,7 @@
   ],
   "nativeLibsSource": {
     "dirCount": 53,
-    "builtApp": "DSHM-beta-1.1.8-1010036-20261207T155054/DSHM-beta-1.1.8-1010036-combined-debug.app",
+    "builtApp": "DSHM-beta-1.1.9-1010039-20261213T051440/DSHM-beta-1.1.9-1010039-combined-debug.app",
     "builtCount": 60
   },
   "selfLibs": [
