@@ -22,147 +22,28 @@
  * **构建、签名、安装、发布**不做任何隐式动作，参数原样转发，由调用方与用户确认。
  * 本脚本不打印任何 env 中的密钥/token；doctor 只报路径与版本。
  */
-import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   devecoCandidatesHint,
   resolveDevecoRoot,
   resolveDevecoSdkHome,
 } from './lib/deveco-home.mjs'
+import {
+  commandVersion,
+  firstExisting,
+  nodeVersion,
+  resolveDevecocli,
+  resolveHvigor,
+  resolveNode,
+  resolveOhpm,
+  toolEnv,
+  versionOf,
+} from './lib/deveco-components.mjs'
 
 const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
-
-/** Windows 引导用：本项目为 POSIX 优先，Windows 侧由 deveco.ps1 调到这里。 */
-const isWindows = process.platform === 'win32'
-
-function firstExisting(paths) {
-  for (const p of paths) {
-    if (typeof p !== 'string' || p.length === 0) continue
-    try {
-      if (existsSync(p)) return p
-    } catch { /* 忽略不可读路径 */ }
-  }
-  return null
-}
-
-/** 候选 node：环境显式指定 → 安装根自带的 node → PATH（以本进程为最后兜底）。 */
-function resolveNode(root) {
-  const candidates = []
-  if (process.env.DEVECO_NODE) candidates.push(process.env.DEVECO_NODE)
-  if (root) {
-    candidates.push(join(root, 'node', 'bin', 'node')) // CLT
-    candidates.push(join(root, 'tools', 'node', 'bin', 'node')) // IDE
-    candidates.push(join(root, 'node', 'node.exe'))
-  }
-  const hit = firstExisting(candidates)
-  if (hit !== null) return { path: hit, source: candidates[0] === process.env.DEVECO_NODE ? 'env' : 'deveco' }
-  // PATH 里没有 node 时，本进程自己就是一个可用的 node（wrapper 由 node 启动）。
-  return { path: process.execPath, source: 'self' }
-}
-
-function resolveHvigor(root) {
-  if (!root) return null
-  return firstExisting([
-    join(root, 'hvigor', 'bin', 'hvigorw.js'), // CLT / 鸿蒙 PC
-    join(root, 'tools', 'hvigor', 'bin', 'hvigorw.js'), // Windows IDE
-  ])
-}
-
-/**
- * devecocli 的真实 js 入口。
- *
- * 顺序（规划 §3.2.2）：`DEVECO_CLI` → `<root>/bin/devecocli` → `~/.deveco/bin/devecocli`
- * → npm 全局根下的 `@deveco/deveco-cli-<ver>/dist/cli.js`。
- * 前面几个通常是**软链或 sh 壳**：必须 realpath 到 js，再用 node 显式执行，
- * 绕开 `#!/usr/bin/env node` 的 shebang 依赖。
- */
-function resolveDevecocli(root) {
-  const candidates = []
-  if (process.env.DEVECO_CLI) candidates.push(process.env.DEVECO_CLI)
-  if (root) candidates.push(join(root, 'bin', 'devecocli'))
-  candidates.push(join(homedir(), '.deveco', 'bin', 'devecocli'))
-  const wrapper = firstExisting(candidates)
-  if (wrapper !== null) {
-    let real = wrapper
-    try { real = realpathSync(wrapper) } catch { /* 保留原路径 */ }
-    if (real.endsWith('.js')) return { wrapper, realPath: real }
-    // 有些安装把 cli.js 路径写在 sh 壳里：读出来兜底（只认绝对路径的 .js）。
-    try {
-      const text = readFileSync(wrapper, 'utf8')
-      const match = /(\/[^\s'"]+\.js)/.exec(text)
-      if (match !== null && existsSync(match[1])) return { wrapper, realPath: match[1] }
-    } catch { /* 忽略 */ }
-  }
-  for (const base of npmGlobalRoots().concat([join(homedir(), '.npm-global', 'lib', 'node_modules')])) {
-    const packages = join(base, '@deveco')
-    try {
-      for (const name of readdirSync(packages)) {
-        if (!name.startsWith('deveco-cli-')) continue
-        const cli = join(packages, name, 'dist', 'cli.js')
-        if (existsSync(cli)) return { wrapper: null, realPath: cli }
-      }
-    } catch { /* 该根不存在 */ }
-  }
-  return null
-}
-
-function npmGlobalRoots() {
-  const out = []
-  const npm = spawnSync(isWindows ? 'npm.cmd' : 'npm', ['root', '-g'], { encoding: 'utf8', timeout: 8000 })
-  const line = String(npm.stdout || '').trim().split('\n').pop()
-  if (line && isAbsolute(line)) out.push(line)
-  return out
-}
-
-function resolveOhpm(root) {
-  if (!root) return null
-  return firstExisting([
-    join(root, 'ohpm', 'bin', 'ohpm'),
-    join(root, 'ohpm', 'bin', 'ohpm.bat'),
-    join(root, 'ohpm', 'bin', 'ohpm.cmd'),
-  ])
-}
-
-/** 直接执行一个可执行文件取版本（ohpm 是 sh 壳，不能交给 node 解析）。 */
-function commandVersion(cmd, args, nodePath) {
-  try {
-    /*
-     * ohpm 是 sh 壳，内部用 PATH 里的 node（CLT 的 node 通常不在 PATH）⇒ 这里必须
-     * 把解析出的 node 目录临时前置，否则 doctor 会把「环境差异」误报成 ohpm 坏了。
-     */
-    const env = { ...process.env }
-    const dir = nodePath ? dirname(nodePath) : ''
-    env.PATH = dir === '' ? (env.PATH || '') : dir + ':' + (env.PATH || '')
-    const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 20000, env })
-    const text = String(r.stdout || r.stderr || '').trim().split('\n').find((l) => /\d+\.\d+/.test(l))
-    return text === undefined ? null : text.trim()
-  } catch {
-    return null
-  }
-}
-
-function versionOf(node, jsOrCmd, args) {
-  try {
-    const r = spawnSync(node, [jsOrCmd, ...args], { encoding: 'utf8', timeout: 20000, env: process.env })
-    const text = String(r.stdout || r.stderr || '').trim().split('\n').find((l) => /\d+\.\d+/.test(l))
-    return text === undefined ? null : text.trim()
-  } catch {
-    return null
-  }
-}
-
-function nodeVersion(node) {
-  try {
-    const r = spawnSync(node, ['--version'], { encoding: 'utf8', timeout: 10000 })
-    const text = String(r.stdout || r.stderr || '').trim()
-    return text === '' ? null : text
-  } catch {
-    return null
-  }
-}
 
 /** 项目声明的 targetSdkVersion（容忍 json5 注释：只做宽松正则）。 */
 function projectTargetSdk() {
@@ -230,24 +111,9 @@ function collect() {
   }
 }
 
-/** 子进程环境：注入 node/SDK/JAVA，并按既有实测经验摘掉 CodeBuddy 的 safe-delete 变量。 */
+/** 子进程环境：统一走 lib/deveco-components 的 toolEnv（与构建脚本同源）。 */
 function childEnv(report, extra = {}) {
-  const env = { ...process.env, ...extra }
-  const nodeDir = dirname(report.node.path)
-  const parts = [nodeDir]
-  if (report.root !== null) {
-    parts.push(join(report.root, 'bin'), join(report.root, 'hvigor', 'bin'), join(report.root, 'ohpm', 'bin'))
-  }
-  parts.push(env.PATH || env.Path || '')
-  env.PATH = parts.filter((p) => p.length > 0).join(isWindows ? ';' : ':')
-  env.NODE_HOME = nodeDir
-  if (report.sdk && report.sdk.root && !env.DEVECO_SDK_HOME) env.DEVECO_SDK_HOME = report.sdk.root
-  if (report.sdk && report.sdk.root && !env.OHOS_BASE_SDK_HOME) env.OHOS_BASE_SDK_HOME = report.sdk.root
-  if (report.java && report.java.path && !env.JAVA_HOME) env.JAVA_HOME = report.java.path
-  // 构建被 safe-delete 阈值打断是既有实测结论（agent.md §构建）：只做 env 隔离。
-  delete env.CODEBUDDY_TOOL_CALL_ID
-  delete env.CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR
-  return env
+  return toolEnv(report.root, extra)
 }
 
 function run(execPath, args, env, label) {

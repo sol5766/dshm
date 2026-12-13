@@ -350,12 +350,20 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-brand-surface.mjs
 
-      - name: 门禁 · check-deveco-paths（tools/ 下不许写死 DevEco Studio 安装根 · 带 4 个变异体）
+      - name: 门禁 · check-deveco-paths（tools/+hostcore 不许写死 DevEco 安装根 · Windows 与 hnp 各 2 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-deveco-paths.mjs
 
       - name: 门禁 · check-deveco-cli（DevEco CLI 统一入口：doctor schema / 退出码 / 候选一致）
         run: node tools/check-deveco-cli.mjs
+
+      - name: 门禁 · check-deveco-skill（deveco-cli 技能单源 + 各 Agent 副本一致 · 带 6 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-deveco-skill.mjs
+
+      - name: 门禁 · check-skill-single-source（内置 ohos-skills 单源 · 带 7 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-skill-single-source.mjs
 
       - name: 门禁 · check-plugin-render-arity（插件 output.render 必须两参 (args, value) —— 框架真实调用形状 · 带 2 组合成对照臂）
         if: ${{ !cancelled() }}

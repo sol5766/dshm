@@ -149,6 +149,16 @@ function selfTest() {
       body: "const java = devecoPath(join('jbr', 'bin', 'java.exe'))\n",
       want: 0,
     },
+    {
+      name: '写死 hnp 的 CLT 版本目录（必须判红）',
+      body: "const root = '/data/service/hnp/hmos-clt.org/" + 'hmos-clt_' + "1.0.0'\n",
+      want: 1,
+    },
+    {
+      name: '把 hnp 当基目录再前缀过滤（必须判绿）',
+      body: "for (const n of readdirSync('/data/service/hnp/hmos-clt.org')) { if (!n.startsWith('hmos-clt_')) continue }\n",
+      want: 0,
+    },
   ]
   let failed = 0
   for (const c of cases) {

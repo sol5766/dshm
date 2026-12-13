@@ -26,6 +26,8 @@ import {
 } from './lib/deveco-home.mjs';
 import { assertPermissions, permissions } from './lib/permission-surface.mjs';
 import { hardRemove, prepareBuildCache, withBuildExclusions } from './lib/build-cache.mjs';
+import { runTool } from './lib/deveco-exec.mjs';
+import { toolEnv } from './lib/deveco-components.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const APP_SCOPE_TEXT = readFileSync(join(ROOT, 'AppScope', 'app.json5'), 'utf8');
@@ -447,11 +449,16 @@ try {
     copyFileSync(coreOverride, coreTarget);
   }
   configureCombinedRelease(materialInfo.config);
-  run('devecocli', [
+  /*
+   * 【2026-12-13 M3】不再 spawnSync('devecocli')：那要求 PATH 里有 devecocli 与 node，
+   * 而 CLT 的 node 不在 PATH、devecocli 只装在 ~/.deveco/bin。runTool 内部用显式
+   * node + realpath 后的 cli.js 起进程，调用方只关心"跑什么参数"。
+   */
+  runTool('devecocli', [
     'build', '--product', 'release', '--build-mode', 'release',
   ], {
     env: withBuildExclusions(
-      { ...process.env, DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME }, ROOT),
+      toolEnv(DEVECO_ROOT, { DEVECO_HOME: DEVECO_ROOT, DEVECO_SDK_HOME: SDK_HOME }), ROOT),
   });
 
   const appSrc = join(ROOT, 'build', 'outputs', 'release',

@@ -2311,6 +2311,80 @@ function probeSandboxPty() {
   }
 }
 
+/**
+ * DevEco 工具链端侧**可见性**探针（规划 M4）。
+ *
+ * 【为什么需要】端侧技能 `ohos-skills/ohos-deveco.md` 要告诉模型"这一档到底能不能
+ * 跑 hvigor"，而这件事只能在运行期由本进程观测：手机/平板档系统不支持端侧工具链，
+ * PC 档则取决于这台机器有没有装 DevEco Studio / CLT、以及应用沙箱能不能读到那个目录。
+ * 让模型去猜（或去 `ls /data/service/hnp`）既不可靠也不安全 —— 这里一次性探完，
+ * 结论落进 `host-ready.json` 的 `runtime.natives`（name=`deveco-cli`）。
+ *
+ * 【只做只读观测】existsSync/readdirSync 而已：不执行任何工具、不改目录、不读 token。
+ * 探不到就 `ok:false` 并写清原因，"没探到"绝不写成"支持"。
+ */
+function probeDevecoCli() {
+  const form = process.env.DSHM_DEVICE_FORM === 'desktop' ? 'desktop' : (process.env.DSHM_DEVICE_FORM || 'unknown');
+  const formLabel = form === 'unknown' ? '形态未上报（按非 desktop 处理），' : form + ' 档';
+  const base = '/data/service/hnp/hmos-clt.org';
+  const hvigorMarkers = [
+    ['hvigor', 'bin', 'hvigorw.js'],
+    ['tools', 'hvigor', 'bin', 'hvigorw.js'],
+  ];
+  const seen = [];
+  let root = null;
+  try {
+    for (const name of fs.readdirSync(base)) {
+      if (!name.startsWith('hmos-clt_')) continue;
+      const dir = path.join(base, name);
+      for (const marker of hvigorMarkers) {
+        try {
+          if (fs.existsSync(path.join(dir, ...marker))) {
+            root = dir;
+            seen.push(`hvigorw:${path.join(dir, ...marker)}`);
+          }
+        } catch (e) { /* 单条不可读不影响其它候选 */ }
+      }
+    }
+  } catch (e) {
+    seen.push(`hnp 不可读:${String(e && e.code ? e.code : e).slice(0, 40)}`);
+  }
+  if (process.env.DEVECO_HOME) {
+    try {
+      if (fs.existsSync(process.env.DEVECO_HOME)) seen.push(`DEVECO_HOME:${process.env.DEVECO_HOME}`);
+    } catch (e) { /* 忽略 */ }
+  }
+  if (form !== 'desktop') {
+    /*
+     * 【只在 desktop 档报 ok:true】手机/平板档即便目录恰好可读也不能构建：随包与系统
+     * ELF 在 `exec` 域一律被拒（docs/104 实测），"看得见"不等于"跑得起来"。
+     * 这里把可见性一并写进 note，避免模型把"路径存在"当成"工具可用"。
+     */
+    return {
+      name: 'deveco-cli',
+      path: null,
+      ok: false,
+      note: `${formLabel}不支持端侧 DevEco 工具链（系统级 hvigor/devecocli 不随应用分发，且 exec 域一律拒绝）`
+        + `${root !== null ? '；安装根虽可见但不代表可执行' : ''}；构建请放到 PC 侧`,
+    };
+  }
+  if (root !== null) {
+    return {
+      name: 'deveco-cli',
+      path: root,
+      ok: true,
+      note: `安装根可见（desktop）：${root}；构建请走仓库入口 tools/deveco（自带 node 解析）`,
+    };
+  }
+  return {
+    name: 'deveco-cli',
+    path: null,
+    ok: false,
+    note: `PC 档但未探到 DevEco 安装根（${seen.length > 0 ? seen.join('；') : '无候选可读'}）；`
+      + '请确认已安装 DevEco Studio / CLT，或应用沙箱对其目录有可见性',
+  };
+}
+
 function deferNativeRuntimeFacts() {
   return process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice'
@@ -2417,6 +2491,8 @@ function runtimeFacts(complete = !deferNativeRuntimeFacts()) {
   // E15 之前的结论是"平台级进程创建限制"。ALLOW_EXTERNAL_NATIVE_CODE 声称
   // 允许"运行外部 Native 二进制代码（含 bin）"——node-pty 的完整链正是试金石：
   // pty.spawn = fork + execve(spawn-helper) + 子进程 exec(/system/bin/sh)。
+  /* 端侧 DevEco 可见性（M4）：三档都要留读数，模型据此决定"能不能在本机构建"。 */
+  facts.natives.push(probeDevecoCli());
   if (process.env.DSHM_DEVICE_FORM === 'desktop') {
     facts.natives.push(probeSandboxPty(), probeBundlePty());
     probeDesktopPty().then(record => {

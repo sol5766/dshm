@@ -27,6 +27,7 @@ const EXPECTED = [
   'ohos-shell.md',
   'ohos-workspace.md',
   'ohos-office.md',
+  'ohos-deveco.md',
 ];
 const STALE_LINE = '本工程不再包含 guest VM';
 
