@@ -736,6 +736,7 @@ export struct SettingsPane {
     }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)
       .constraintSize({ minWidth: this.settingsCompact ? 108 : 0 })
       .padding({ left: this.settingsCompact ? 14 : 12, right: this.settingsCompact ? 14 : 16 }).borderRadius(12)
+      .hoverEffect(HoverEffect.Highlight)
       .key('desktopSettingsSection-' + id).accessibilitySelected(this.section === id).defaultFocus(this.section === id)
       .backgroundColor(this.section === id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
       .onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })
@@ -771,6 +772,7 @@ export struct SettingsPane {
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .borderRadius(Radius.L)
       .backgroundColor(this.section === key ? $r('sys.color.brand') : $r('sys.color.background_secondary'))
+      .hoverEffect(HoverEffect.Highlight)
       .onClick(() => {
         this.onSelectSection(key);
       })

@@ -20,6 +20,7 @@ import { AGENT_LOOP_SETTINGS, BASH_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_I
 import type { DesktopPluginConfiguration, DesktopPluginDocument, DesktopPluginEdit, DesktopSubagentAuthorization,
   DesktopSubagentModel, DesktopSubagentModelGroup, DesktopSubagentRoute, DesktopWebProvider } from './DesktopPluginSettingsModel';
 import { desktopLanguageResolved } from './DesktopLanguagePreferenceModel';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
 const WEB_SCOPE: string[] = [WEB_API_SETTINGS, WEB_LEGACY_SETTINGS, WEB_SETTINGS];
 const SUBAGENT_SCOPE: string[] = [SUBAGENT_SETTINGS, SUBAGENT_MODEL_SETTINGS];
@@ -883,6 +884,7 @@ export struct DesktopPluginSettings {
         .key(key).enabled(this.canEdit() && this.hasDraft(namespaces) &&
         (!namespaces.includes(WEB_SETTINGS) || !this.invalidWebLimits()) &&
         !this.invalidIntegerFields(namespaces))
+        .hoverEffect(HoverEffect.Highlight)
         .onClick((): void => { this.save(namespaces); })
     }.width('100%').alignItems(VerticalAlign.Center)
   }
@@ -1024,8 +1026,9 @@ export struct DesktopPluginSettings {
         this.Billing('fetch')
       }
       this.Save(WEB_SCOPE, 'pluginSettingsSave-web', this.webFailure)
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(12)
-      .backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -1041,8 +1044,9 @@ export struct DesktopPluginSettings {
       this.Field(namespace, 'maxOutputBytes', $r('app.string.desktop_shell_settings_output'), true, true,
         $r('app.string.desktop_shell_settings_output_hint'))
       this.Save([namespace], 'pluginSettingsSave-shell', false)
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(12)
-      .backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -1173,8 +1177,9 @@ export struct DesktopPluginSettings {
             (!this.subagentAuthorization().enabled || this.subagentAuthorization().routes.length > 0))
           .onClick((): void => { this.save(SUBAGENT_SCOPE); })
       }.width('100%')
-    }.width('100%').padding(16).borderRadius(12).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL).alignItems(HorizontalAlign.Start)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   private retainOnArchive(): boolean {
@@ -1264,7 +1269,9 @@ export struct DesktopPluginSettings {
           .key('pluginSettingsSave-worktree').enabled(this.canEdit() && this.hasDraft([WORKTREE_SETTINGS]))
           .onClick((): void => { this.save([WORKTREE_SETTINGS]); })
       }.width('100%')
-    }.width('100%').padding(16).borderRadius(12).backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
       .alignItems(HorizontalAlign.Start)
       .onVisibleAreaChange([0], (visible: boolean): void => { this.worktreeCardVisible = visible; })
   }
@@ -1301,7 +1308,9 @@ export struct DesktopPluginSettings {
             $r('app.string.desktop_plugin_settings_parallel_tool_calls'), true, false,
             $r('app.string.desktop_plugin_settings_parallel_tool_calls_hint'))
           this.Save([AGENT_LOOP_SETTINGS], 'pluginSettingsSave-agent-loop', false)
-        }.width('100%').padding(16).borderRadius(12).backgroundColor($r('app.color.workspace_panel'))
+        }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       if (this.document(PWSH_SETTINGS) !== undefined) { this.ShellCard(PWSH_SETTINGS) }
       else if (this.document(BASH_SETTINGS) !== undefined) { this.ShellCard(BASH_SETTINGS) }

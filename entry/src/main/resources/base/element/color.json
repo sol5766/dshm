@@ -2,7 +2,7 @@
   "color": [
     { "name": "workspace_timeline_flow_clear", "value": "#00FFFFFF" },
     { "name": "workspace_timeline_flow_highlight", "value": "#59FFFFFF" },
-    { "name": "workspace_timeline_done", "value": "#28A568" },
+    { "name": "workspace_timeline_done", "value": "#22C55E" },
     { "name": "desktop_dock_guide_fill", "value": "#FFFFFF" },
     { "name": "desktop_workspace_landing_fill", "value": "#FFFFFF" },
     { "name": "desktop_workspace_landing_border", "value": "#29000000" },
@@ -141,6 +141,7 @@
     { "name": "desktop_attachment_remove_fill", "value": "#61666B" },
     { "name": "desktop_attachment_remove_ink", "value": "#FFFFFF" },
     { "name": "desktop_question_recommend_fill", "value": "#E4EDFD" },
+    { "name": "desktop_preview_badge_fill", "value": "#E4EDFD" },
     { "name": "desktop_process_diff_add_ink", "value": "#22C55E" },
     { "name": "desktop_process_diff_del_ink", "value": "#EC1313" },
     { "name": "desktop_process_diff_add_fill", "value": "#1422C55E" },

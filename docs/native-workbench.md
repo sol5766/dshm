@@ -159,6 +159,23 @@
 
 **边界**：通过的是**静态口径**（圆角取值、注册树可达性），不是真机验收；本轮改的 5 处圆角只影响圆形/胶囊的表述，肉眼应无差别，但仍未逐屏对照截图。
 
+### 表面令牌与插件槽承载面对齐（2026-12-14）
+
+插件槽承载面过去各写各的：浮层底色是 `#FFFFFF`/`#232324` 三元判断、阴影是 `#17000000`/`#0D000000` 字面量、设置卡片 12 圆角无描边。这一轮把「WebUI 用什么值」查成了一张可核对的表，再把承载面收敛到令牌上。
+
+- **WebUI 侧的取值来源**：随包核心树 `dsh-client-ui-theme/src/styles/`——`design-platform.css` 的 `--dsw-alias-*`（背景四阶、文字四阶、边框 l1–l4、`state-business-primary`）、`base.css` 的 `--dsw-radius-xs/sm/md/lg/xl/panel`（4/8/12/16/20/28）、`gradient-shadow-text.css` 的 `--dsw-menu-backdrop-filter`（`blur(40px) saturate(150%)`）、`--dsw-menu-surface-fill`（`rgba(252,253,254,0.7)` / `rgba(48,49,54,0.64)`）与 elevation 三件套、`--dsw-alias-interactive-bg-hover/-active`。槽位承载层的样式另有专表：`settings.section` 是**实底卡片**（`settings-card-fill` + `0.5px border-l4` + `xl 20`，不是玻璃），`input.dock` 的默认条目是**玻璃坞**，`input.left` / `composer.dock` / `hero.options` / `turnTail` / `chat.node` / `chat.user.before` 是**透明弹性列**（外观归注册条目）。
+- **令牌落点**：资源 `entry/src/main/resources/{base,dark}/element/desktop_surface_tokens.json`（13 个名字：`layer2/layer3/menu_fill/hover/hover_accent/active/hover_solid/shadow_prominent/label_primary/secondary/tertiary` + `question_recommend_ink/stroke`，亮暗各一套，值按 `--dsw-*` 换算成 `#AARRGGBB`）；数值档 `entry/src/main/ets/desktop/DesktopSurfaceTokens.ets`（圆角六档 + 胶囊 999、0.5 描边、玻璃模糊 12、字号 12/13/14 与行高、elevation 参数）。取值出处写在两个文件的注释里，可逐条回查 CSS。
+- **插件槽承载面的改动**（只改承载面，不改插件包、不改注册接口、不改 Host）：
+  1. 会话头「原版会话工具」浮层与原生会话环境面板：底色换成 `desktop_surface_menu_fill` + `.backdropBlur(12)`，描边 `0.5px desktop_hairline_l4`，阴影 `desktop_surface_shadow_prominent`；两张面板在页面侧本来就是透明（`client.js` 的 shell-overlay / session 段 `background:transparent!important`），所以模糊落在原生壳上可见 ⇒ 玻璃浮层保留且与菜单同档。
+  2. Hero 预览徽章三档色从三元裸值换成 `desktop_question_recommend_fill/ink/stroke` 资源（亮暗由资源限定词切换），胶囊半径改 `DESKTOP_RADIUS_PILL`。
+  3. 草稿引用移除钮：hover 底从 `#ECEDF0`/`#33343A` 换成 `desktop_surface_hover_solid`（= WebUI hover-solid `rgb(241,243,245)` / `rgb(53,54,56)`），半径 5 → `DESKTOP_RADIUS_XS`（4）。
+  4. 插件设置区五张原生卡（Web / Shell / AgentLoop / Subagent / Worktree）与 WebUI `.card` 同档：`padding 16` + `DESKTOP_RADIUS_XL`（20）+ `0.5px desktop_hairline_l4` 描边 + `desktop_surface_layer2` 底；原来的 `workspace_panel` 灰底（`#F4F5F6`）在亮色下比 WebUI 的卡片重一档。
+  5. 六个此前没有任何 hover 反馈的控件补 `.hoverEffect(HoverEffect.Highlight)`：hero「原版新会话选项」、权限药丸、输入卡加号、发送/继续/停止键、设置导航格与分区 chip、坞页签、侧栏收展钮、插件设置保存键。WebUI 对应的铺底是 `interactive-bg-hover`；ArkUI 的系统高亮没有同色档，这里是**近似**而不是同色（记作边界）。
+- **深色缺口补齐**：`workspace_timeline_done` 只有 base（`#28A568`）没有 dark，深色下时间线完成段会沿用亮色值 → 补 `#22C55E`（= WebUI `state-success-primary`）；`desktop_hairline_l2` 的 dark 值原为 `#0FFFFFFF`（0.06），WebUI `--dsw-alias-border-l2` dark 是 `rgba(255,255,255,0.12)` → 改 `#1FFFFFFF`（深色分割线原来比原版淡一半）。
+- **门禁** [`check-native-surface-tokens.mjs`](../tools/check-native-surface-tokens.mjs)：八条判据——两组令牌 JSON 名字集合对称、13 条色值逐档比对、`DesktopSurfaceTokens` 17 项数值、dark 缺口两项、`DesktopConversationPane` 十个裸色（含注释）全文禁入 + 五个表面资源引用、插件设置卡片 `DESKTOP_RADIUS_XL` ≥3 且无 `.padding(16).borderRadius(12)`、四文件 `.hoverEffect(HoverEffect.Highlight)` 合计 ≥8。`--self-test` 六个变异体（改令牌值 / 删暗色名 / RADIUS_XL 回 12 / 裸色回流 / hairline_l2 回旧值 / 设置卡回 12）逐个判红。
+- **读数**：`check-native-surface-tokens` rc=0（主跑），`--self-test` 6/6 判红后 rc=0；`check-arkts-entry` **0 error**；`devecocli build --product default --build-mode debug` 产出 `entry-default-signed.hap`（该次构建与并行会话共用工作树，构建里同时含两边的改动）。
+- **边界 / 未覆盖**：①真机像素读数**未取**——本轮并行会话一直占着平板且正在同一工作树上落 `dist/acceptance/20261214-*`，没有安全的安装窗口；`hoverEffect` 的系统高亮与 WebUI 的 `interactive-bg-hover` 只是近似；②`blur(40px) saturate(150%)` 在 ArkUI 没有 saturate 档，取 `backdropBlur(12)`（与本工程 `AboutPanel` 同档）；③插件设置卡的底从灰改白后，"卡与面板同色、只靠 0.5px 描边分层"与原版一致，但深色下是否与面板糊在一起还没有截图；④圆角基准档 `Radius.XS = 6` 与 WebUI 的 4 仍不一致（本文件只钉了插件槽承载面用到的档，全壳口径另记）。
+
 
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
 

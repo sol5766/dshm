@@ -1,0 +1,600 @@
+#!/usr/bin/env node
+/**
+ * 门禁：原生壳表面令牌与随包 WebUI 的 `--dsw-*` 取值一致 + 插件槽承载面不再写死色值。
+ *
+ * 【为什么需要】插件槽承载面、浮层和环境面板过去各写各的底色/hover/描边/墨色，
+ *   与随包 WebUI 的主题变量对不上：深浅模式一切换，原生侧要么发灰、要么浮层挡不住
+ *   底下的内容。颜色真源收敛到两组资源
+ *   `entry/src/main/resources/{base,dark}/element/desktop_surface_tokens.json`，
+ *   不随深浅变化的数值档收敛到 `DesktopSurfaceTokens.ets`；本门禁把"取值一致、
+ *   承载面走 token、旧裸色不得回流"变成可判红的断言，而不是靠人眼对照。
+ *
+ * 【钉什么】
+ *   1. 两组令牌 JSON 合法、`color` 数组，base/dark 名字集合完全一致；
+ *   2. 每条令牌取值等于下表终值（允许 #AARRGGBB 八位十六进制，大小写不敏感）；
+ *   3. `DesktopSurfaceTokens.ets` 的数值档与上表逐项相等，抽不到名字也判红；
+ *   4. 深色缺口：`dark/element/color.json` 保留 `workspace_timeline_done`，
+ *      `desktop_hairline_l2` 必须是 `#1FFFFFFF`（旧值 `#0FFFFFFF` 判红）；
+ *   4b. 预览徽章独立底色 `desktop_preview_badge_fill` 必须在两档颜色资源里登记
+ *      （亮 `#E4EDFD` / 暗 `#34415B`，WebUI `state-business-tertiary` 的 deepseek-100/800），
+ *      且会话承载面不得再借问题推荐卡令牌（那是 bluish-800，暗档发灰）；
+ *   5. `DesktopConversationPane.ets` 不得残留十个写死浮层色（注释里也不行），
+ *      必须 import 令牌文件并引用六个表面资源；
+ *   5b. 菜单材料浮层的描边取 `desktop_hairline_l3`（`[data-menu-material]` 把描边降档）；
+ *   6. `DesktopPluginSettings.ets` 三张原生卡与 WebUI `.card` 同档：import 令牌、
+ *      `DESKTOP_RADIUS_XL` ≥ 3 处、含 `desktop_hairline_l4`，不得回到 `.padding(16).borderRadius(12)`；
+ *   7. 四个页面合计 `.hoverEffect(HoverEffect.Highlight)` ≥ 8 处；
+ *   8. `--root <目录>` 指定受检根目录（默认脚本所在目录的上级）；`--self-test`
+ *      在临时目录复制受检文件、逐个变异并断言判红，用完自清。
+ *
+ * 退出码：0 通过；1 判红；3 自检有变异体没判红（门禁没牙）。
+ *
+ * 用法：
+ *   node tools/check-native-surface-tokens.mjs
+ *   node tools/check-native-surface-tokens.mjs --root <仓库根目录>
+ *   node tools/check-native-surface-tokens.mjs --self-test
+ */
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  copyFileSync,
+  rmSync,
+  writeFileSync,
+  mkdtempSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_ROOT = resolve(SCRIPT_DIR, '..');
+
+/** 受检文件相对根目录的路径。 */
+const FILES = {
+  baseTokens: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
+  darkTokens: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+  tokensEts: 'entry/src/main/ets/desktop/DesktopSurfaceTokens.ets',
+  baseColor: 'entry/src/main/resources/base/element/color.json',
+  darkColor: 'entry/src/main/resources/dark/element/color.json',
+  pane: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
+  pluginSettings: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
+  settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+};
+
+/**
+ * 颜色令牌真源表：name / base 终值 / dark 终值 / WebUI 出处注释。
+ *
+ * WebUI 出处（随包主题 `dsh-client-ui-theme`）：
+ *   · layer2/layer3  → `--dsw-alias-bg-layer-2` / `--dsw-alias-bg-layer-3`（承载面底色层级）
+ *   · menu_fill      → `--dsw-menu-surface-fill`：base rgba(252,253,254,0.7)，
+ *                       dark rgba(48,49,54,0.64)
+ *   · hover          → `--dsw-alias-interactive-bg-hover`：base rgba(38,49,72,0.06)，
+ *                       dark rgba(255,255,255,0.08)
+ *   · hover_accent   → `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）
+ *   · active         → `--dsw-alias-interactive-bg-active`（按压档）
+ *   · hover_solid    → `--dsw-alias-interactive-bg-solid`（无透明度的实色 hover 底）
+ *   · shadow_prominent→ elevation 投影色（WebUI `box-shadow` prominent 档）
+ *   · label_*        → `--dsw-alias-label-primary/secondary/tertiary`
+ *   · question_recommend_* → 问题推荐卡墨色 / 描边（描边与 hover 同组变量）
+ */
+const TOKENS = [
+  { name: 'desktop_surface_layer2', base: '#FFFFFF', dark: '#2C2C2E',
+    webui: 'WebUI `--dsw-alias-bg-layer-2`（卡片/浮层承载面底色）' },
+  { name: 'desktop_surface_layer3', base: '#FFFFFF', dark: '#353638',
+    webui: 'WebUI `--dsw-alias-bg-layer-3`（上浮层底色）' },
+  { name: 'desktop_surface_menu_fill', base: '#B3FCFDFE', dark: '#A3303136',
+    webui: 'WebUI `--dsw-menu-surface-fill`：base rgba(252,253,254,0.7) / dark rgba(48,49,54,0.64)' },
+  { name: 'desktop_surface_hover', base: '#0F263148', dark: '#14FFFFFF',
+    webui: 'WebUI `--dsw-alias-interactive-bg-hover`：base rgba(38,49,72,0.06) / dark rgba(255,255,255,0.08)' },
+  { name: 'desktop_surface_hover_accent', base: '#24263148', dark: '#3DFFFFFF',
+    webui: 'WebUI `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）' },
+  { name: 'desktop_surface_active', base: '#1A263148', dark: '#24FFFFFF',
+    webui: 'WebUI `--dsw-alias-interactive-bg-active`（按压档）' },
+  { name: 'desktop_surface_hover_solid', base: '#F1F3F5', dark: '#353638',
+    webui: 'WebUI `--dsw-alias-interactive-bg-solid`（无透明度实色 hover 底）' },
+  { name: 'desktop_surface_shadow_prominent', base: '#0D000000', dark: '#0D000000',
+    webui: 'WebUI elevation prominent 投影色（`box-shadow` 浮层阴影）' },
+  { name: 'desktop_surface_label_primary', base: '#0F1115', dark: '#F9FAFB',
+    webui: 'WebUI `--dsw-alias-label-primary`' },
+  { name: 'desktop_surface_label_secondary', base: '#61666B', dark: '#CFD3D6',
+    webui: 'WebUI `--dsw-alias-label-secondary`' },
+  { name: 'desktop_surface_label_tertiary', base: '#81858C', dark: '#ADB2B8',
+    webui: 'WebUI `--dsw-alias-label-tertiary`' },
+  { name: 'desktop_question_recommend_ink', base: '#0E3074', dark: '#F9FAFB',
+    webui: 'WebUI 问题推荐卡墨色（主文字/按钮墨色）' },
+  { name: 'desktop_question_recommend_stroke', base: '#0F263148', dark: '#14FFFFFF',
+    webui: 'WebUI 问题推荐描边，与 `--dsw-alias-interactive-bg-hover` 同组' },
+];
+
+/**
+ * 数值档真源（不随深浅变化，落在 DesktopSurfaceTokens.ets）。
+ * 圆角六档 + 胶囊见 WebUI `--dsw-radius-xs/sm/md/lg/xl/panel`；
+ * 字号档见 `--dsw-font-*`；描边 0.5px 见 `border: 0.5px solid --dsw-alias-border-l*`。
+ */
+const NUMERIC_TOKENS = [
+  { name: 'DESKTOP_RADIUS_XS', expect: 4, webui: 'WebUI `--dsw-radius-xs`（4px）' },
+  { name: 'DESKTOP_RADIUS_SM', expect: 8, webui: 'WebUI `--dsw-radius-sm`（8px）' },
+  { name: 'DESKTOP_RADIUS_MD', expect: 12, webui: 'WebUI `--dsw-radius-md`（12px）' },
+  { name: 'DESKTOP_RADIUS_LG', expect: 16, webui: 'WebUI `--dsw-radius-lg`（16px）' },
+  { name: 'DESKTOP_RADIUS_XL', expect: 20, webui: 'WebUI `--dsw-radius-xl`（20px）' },
+  { name: 'DESKTOP_RADIUS_PANEL', expect: 28, webui: 'WebUI `--dsw-radius-panel`（28px）' },
+  { name: 'DESKTOP_RADIUS_PILL', expect: 999, webui: 'WebUI 胶囊控件（`border-radius: 999px`）' },
+  { name: 'DESKTOP_HAIRLINE_BORDER', expect: 0.5, webui: 'WebUI 描边常见宽度 0.5px' },
+  { name: 'DESKTOP_MENU_BLUR', expect: 12, webui: '菜单玻璃模糊半径（对齐 `--dsw-menu-backdrop-filter`）' },
+  { name: 'DESKTOP_TYPE_TABLE', expect: 13, webui: 'WebUI `--dsw-font-xs-13`' },
+  { name: 'DESKTOP_TYPE_TABLE_LINE', expect: 22, webui: 'WebUI 表格行高 22px' },
+  { name: 'DESKTOP_TYPE_SMALL', expect: 12, webui: 'WebUI `--dsw-font-xxs-12`' },
+  { name: 'DESKTOP_TYPE_SMALL_LINE', expect: 20, webui: 'WebUI 小字行高 20px' },
+  { name: 'DESKTOP_TYPE_BADGE_LINE', expect: 18, webui: 'WebUI `--dsw-font-xxs-line-height`（18px，徽章专用）' },
+  { name: 'DESKTOP_TYPE_BODY', expect: 14, webui: 'WebUI `--dsw-font-s-14`' },
+  { name: 'DESKTOP_TYPE_BODY_LINE', expect: 24, webui: 'WebUI 正文行高 24px' },
+  { name: 'DESKTOP_ELEVATION_PANEL_RADIUS', expect: 8, webui: 'WebUI elevation 面板内圆角 8px' },
+  { name: 'DESKTOP_ELEVATION_PANEL_OFFSET_Y', expect: 3, webui: 'WebUI elevation 面板 Y 偏移 3px' },
+];
+
+/** 插件槽承载面不得再出现的写死浮层色（注释里也不行，会误导下一次改动）。 */
+const FORBIDDEN_PANE_COLORS = [
+  '#FFFFFF', '#232324', '#17000000', '#0D000000', '#E4EDFD',
+  '#34415B', '#0E3074', '#F9FAFB', '#ECEDF0', '#33343A',
+];
+
+/** 会话承载面必须引用的六个表面资源。 */
+const REQUIRED_PANE_RESOURCES = [
+  'app.color.desktop_surface_layer2',
+  'app.color.desktop_surface_shadow_prominent',
+  'app.color.desktop_question_recommend_ink',
+  'app.color.desktop_question_recommend_stroke',
+  'app.color.desktop_surface_hover_solid',
+  'app.color.desktop_preview_badge_fill',
+];
+
+/** 预览徽章底：亮/暗两档终值（WebUI `state-business-tertiary` = deepseek-100 / deepseek-800）。 */
+const BADGE_FILL = { base: '#E4EDFD', dark: '#34415B' };
+
+/** 四个需要补系统高亮的控件所在文件。 */
+const HOVER_FILES = ['pane', 'pluginSettings', 'settingsPane', 'workspace'];
+
+function normHex(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^#[0-9a-fA-F]{8}$/.test(trimmed)) return trimmed.toLowerCase();
+  return trimmed.toLowerCase();
+}
+
+/** 读取受检文件；缺文件记一条问题并给空串，后续判定不会抛栈。 */
+function loadSources(root) {
+  const texts = {};
+  const problems = [];
+  for (const [key, rel] of Object.entries(FILES)) {
+    const abs = join(root, rel);
+    if (!existsSync(abs)) {
+      problems.push(`✗ 缺少受检文件：${rel}`);
+      texts[key] = '';
+      continue;
+    }
+    texts[key] = readFileSync(abs, 'utf8');
+  }
+  return { texts, problems };
+}
+
+/** 解析令牌/颜色 JSON，返回 name→value 映射；解析失败记问题并返回 null。 */
+function parseColorEntries(text, rel, problems) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    problems.push(`✗ ${rel}：不是合法 JSON（${err.message}）`);
+    return null;
+  }
+  if (parsed === null || typeof parsed !== 'object' || !Array.isArray(parsed.color)) {
+    problems.push(`✗ ${rel}：顶层必须是含 \`color\` 数组的对象`);
+    return null;
+  }
+  const map = {};
+  for (const entry of parsed.color) {
+    if (entry === null || typeof entry !== 'object'
+      || typeof entry.name !== 'string' || typeof entry.value !== 'string') {
+      problems.push(`✗ ${rel}：存在格式非法的颜色条目（需要 { name, value } 字符串）`);
+      continue;
+    }
+    map[entry.name] = entry.value;
+  }
+  return map;
+}
+
+/** 判据 1 + 2：令牌 JSON 合法、名字集合一致、取值逐档比对。 */
+function checkTokens(texts, problems) {
+  const baseRel = FILES.baseTokens;
+  const darkRel = FILES.darkTokens;
+  const baseMap = parseColorEntries(texts.baseTokens, baseRel, problems);
+  const darkMap = parseColorEntries(texts.darkTokens, darkRel, problems);
+
+  const expectedNames = TOKENS.map((t) => t.name);
+
+  if (baseMap) checkNameSet(baseMap, expectedNames, baseRel, problems);
+  if (darkMap) checkNameSet(darkMap, expectedNames, darkRel, problems);
+
+  // base/dark 名字集合必须一一对应（少一个或多一个都判红）。
+  if (baseMap && darkMap) {
+    const baseNames = new Set(Object.keys(baseMap));
+    const darkNames = new Set(Object.keys(darkMap));
+    const onlyBase = [...baseNames].filter((n) => !darkNames.has(n));
+    const onlyDark = [...darkNames].filter((n) => !baseNames.has(n));
+    if (onlyBase.length) {
+      problems.push(`✗ ${baseRel} 相对 ${darkRel} 多出令牌：${onlyBase.join('、')}`);
+    }
+    if (onlyDark.length) {
+      problems.push(`✗ ${darkRel} 相对 ${baseRel} 多出令牌：${onlyDark.join('、')}`);
+    }
+  }
+
+  // 取值比对：缺名已在上面报过，这里只报能取到值的条目。
+  for (const token of TOKENS) {
+    for (const [scheme, rel, map, field] of [
+      ['base', baseRel, baseMap, 'base'],
+      ['dark', darkRel, darkMap, 'dark'],
+    ]) {
+      if (!map || !(token.name in map)) continue;
+      const actual = normHex(map[token.name]);
+      const expect = normHex(token[field]);
+      if (actual !== expect) {
+        problems.push(`✗ ${rel}：令牌 ${token.name} 取值 ${map[token.name]}，期望 ${token[field]}`
+          + `（${token.webui}；${scheme} 档）`);
+      }
+    }
+  }
+}
+
+function checkNameSet(map, expectedNames, rel, problems) {
+  const names = new Set(Object.keys(map));
+  const missing = expectedNames.filter((n) => !names.has(n));
+  const extra = [...names].filter((n) => !expectedNames.includes(n));
+  if (missing.length) {
+    problems.push(`✗ ${rel}：缺少令牌 ${missing.join('、')}`);
+  }
+  if (extra.length) {
+    problems.push(`✗ ${rel}：多出未登记令牌 ${extra.join('、')}（真源表里没有这一项）`);
+  }
+}
+
+/** 判据 3：DesktopSurfaceTokens.ets 数值档逐项相等。 */
+function checkNumericTokens(texts, problems) {
+  const text = texts.tokensEts;
+  const rel = FILES.tokensEts;
+  for (const token of NUMERIC_TOKENS) {
+    const re = new RegExp(`export\\s+const\\s+${token.name}\\s*:\\s*number\\s*=\\s*`
+      + `([0-9]+(?:\\.[0-9]+)?)`);
+    const match = text.match(re);
+    if (!match) {
+      problems.push(`✗ ${rel}：抽不到 \`${token.name}\` 的 number 常量（${token.webui}）`);
+      continue;
+    }
+    const actual = Number(match[1]);
+    if (actual !== token.expect) {
+      problems.push(`✗ ${rel}：\`${token.name}\` = ${match[1]}，期望 ${token.expect}`
+        + `（${token.webui}）`);
+    }
+  }
+}
+
+/** 判据 4：深色缺口补齐登记。 */
+function checkDarkColor(texts, problems) {
+  const rel = FILES.darkColor;
+  const map = parseColorEntries(texts.darkColor, rel, problems);
+  if (!map) return;
+
+  if (!('workspace_timeline_done' in map)) {
+    problems.push(`✗ ${rel}：缺少 \`workspace_timeline_done\`（深色时间线完成态底色）`);
+  }
+  const hairline = map.desktop_hairline_l2;
+  if (hairline === undefined) {
+    problems.push(`✗ ${rel}：缺少 \`desktop_hairline_l2\``);
+  } else if (normHex(hairline) !== normHex('#1FFFFFFF')) {
+    problems.push(`✗ ${rel}：\`desktop_hairline_l2\` = ${hairline}，期望 #1FFFFFFF`
+      + '（WebUI `--dsw-alias-border-l2` dark rgba(255,255,255,0.12)；旧值 #0FFFFFFF 偏淡）');
+  }
+}
+
+/** 判断 ets 文件是否 import 了 DesktopSurfaceTokens（允许单行/多行 import 语句）。 */
+function importsTokens(text) {
+  const statements = text.split(';');
+  return statements.some((stmt) => /\bimport\b/.test(stmt) && /DesktopSurfaceTokens/.test(stmt));
+}
+
+/** 判据 4b：预览徽章独立底色两档登记，且不再借用问题推荐卡令牌。 */
+function checkBadgeFill(texts, problems) {
+  for (const [key, rel, field] of [
+    ['baseColor', FILES.baseColor, 'base'],
+    ['darkColor', FILES.darkColor, 'dark'],
+  ]) {
+    const map = parseColorEntries(texts[key], rel, problems);
+    if (!map) continue;
+    const value = map.desktop_preview_badge_fill;
+    if (value === undefined) {
+      problems.push(`✗ ${rel}：缺少 \`desktop_preview_badge_fill\`（预览徽章的独立底色，`
+        + `WebUI state-business-tertiary 的 ${field} 档应为 ${BADGE_FILL[field]}）`);
+      continue;
+    }
+    if (normHex(value) !== normHex(BADGE_FILL[field])) {
+      problems.push(`✗ ${rel}：\`desktop_preview_badge_fill\` = ${value}，期望 ${BADGE_FILL[field]}`
+        + '（WebUI `--dsw-alias-state-business-tertiary`：亮 deepseek-100 / 暗 deepseek-800；'
+        + '借问题推荐卡的令牌会拿到 bluish-800，暗档发灰）');
+    }
+  }
+
+  const text = texts.pane;
+  if (text.includes('app.color.desktop_question_recommend_fill')) {
+    problems.push(`✗ ${FILES.pane}：预览徽章又借回 \`desktop_question_recommend_fill\``
+      + '（该令牌暗档是 bluish-800，徽章要用 desktop_preview_badge_fill）');
+  }
+}
+
+/** 判据 5b：菜单材料浮层描边取 l3（`[data-menu-material]` 把 elevation-stroke-color 降档）。 */
+function checkMenuStroke(texts, problems) {
+  const text = texts.pane;
+  if (!text.includes("app.color.desktop_hairline_l3")) {
+    problems.push(`✗ ${FILES.pane}：菜单材料浮层描边必须取 \`app.color.desktop_hairline_l3\``
+      + '（gradient-shadow-text.css:23-25 把菜单材料的描边降到 l3，比 l4 淡）');
+  }
+}
+
+/** 判据 4c：时间线完成态两档都取 WebUI green-500（`state-success-primary`）。 */
+function checkTimelineDone(texts, problems) {
+  for (const [key, rel] of [['baseColor', FILES.baseColor], ['darkColor', FILES.darkColor]]) {
+    const map = parseColorEntries(texts[key], rel, problems);
+    if (!map) continue;
+    const value = map.workspace_timeline_done;
+    if (value === undefined) {
+      problems.push(`✗ ${rel}：缺少 \`workspace_timeline_done\``);
+      continue;
+    }
+    if (normHex(value) !== normHex('#22C55E')) {
+      problems.push(`✗ ${rel}：\`workspace_timeline_done\` = ${value}，期望 #22C55E`
+        + '（WebUI `--dsw-alias-state-success-primary` = green-500，两档同值）');
+    }
+  }
+}
+
+/** 判据 5：会话承载面禁裸色 + 走表面资源。 */
+function checkConversationPane(texts, problems) {
+  const text = texts.pane;
+  const rel = FILES.pane;
+
+  for (const color of FORBIDDEN_PANE_COLORS) {
+    const count = text.match(new RegExp(color.replace(/[#]/g, '\\#'), 'gi'))?.length ?? 0;
+    if (count > 0) {
+      problems.push(`✗ ${rel}：残留写死浮层色 \`${color}\`（${count} 处，注释里也不许留，会误导下次改动）`);
+    }
+  }
+
+  if (!importsTokens(text)) {
+    problems.push(`✗ ${rel}：必须 import DesktopSurfaceTokens（圆角/模糊/描边数值档走单源）`);
+  }
+
+  for (const resource of REQUIRED_PANE_RESOURCES) {
+    if (!text.includes(resource)) {
+      problems.push(`✗ ${rel}：缺少表面资源引用 \`$r('${resource}')\``);
+    }
+  }
+}
+
+/** 判据 6：插件设置三张卡与 WebUI `.card` 同档。 */
+function checkPluginSettings(texts, problems) {
+  const text = texts.pluginSettings;
+  const rel = FILES.pluginSettings;
+
+  if (!importsTokens(text)) {
+    problems.push(`✗ ${rel}：必须 import DesktopSurfaceTokens（卡片圆角走 `
+      + '`DESKTOP_RADIUS_XL` 单源）');
+  }
+
+  const radiusXlCount = text.match(/\bDESKTOP_RADIUS_XL\b/g)?.length ?? 0;
+  if (radiusXlCount < 3) {
+    problems.push(`✗ ${rel}：\`DESKTOP_RADIUS_XL\` 仅 ${radiusXlCount} 处，至少 3 处`
+      + '（三张原生卡对齐 WebUI `.card` 的 `--dsw-radius-xl`）');
+  }
+
+  if (!text.includes('desktop_hairline_l4')) {
+    problems.push(`✗ ${rel}：缺少 \`desktop_hairline_l4\`（0.5px 描边，对齐 WebUI \`.card\` 边框）`);
+  }
+
+  // 卡片的旧形态是「四周 16 内边距 + 12 圆角」；字段里的 TextInput 仍可以是 12 档（WebUI 输入框就是 md），
+  // 所以这里只钉卡片那一串，不搞全文件禁用。
+  const oldBorder = text.match(/\.padding\(\s*16\s*\)\.borderRadius\(\s*12\s*\)/g)?.length ?? 0;
+  if (oldBorder > 0) {
+    problems.push(`✗ ${rel}：回到旧的 12 档卡片圆角 \`.padding(16).borderRadius(12)\`（${oldBorder} 处），`
+      + '应换 `DESKTOP_RADIUS_XL` + `desktop_hairline_l4` 描边');
+  }
+}
+
+/** 判据 7：四个页面合计系统高亮 ≥ 8 处。 */
+function checkHoverEffect(texts, problems) {
+  const counts = {};
+  let total = 0;
+  for (const key of HOVER_FILES) {
+    const count = texts[key].match(/\.hoverEffect\(HoverEffect\.Highlight\)/g)?.length ?? 0;
+    counts[FILES[key]] = count;
+    total += count;
+  }
+  if (total < 8) {
+    const breakdown = Object.entries(counts)
+      .map(([rel, n]) => `${rel} ${n} 处`)
+      .join('，');
+    problems.push(`✗ 系统高亮合计 ${total} 处，至少 8 处（${breakdown}）；`
+      + '无 hover 反馈的控件要补 `.hoverEffect(HoverEffect.Highlight)`');
+  }
+}
+
+/** 跑全部判据，返回问题字符串数组；空数组即通过。 */
+function judge(root) {
+  const { texts, problems } = loadSources(root);
+  checkTokens(texts, problems);
+  checkNumericTokens(texts, problems);
+  checkDarkColor(texts, problems);
+  checkBadgeFill(texts, problems);
+  checkTimelineDone(texts, problems);
+  checkMenuStroke(texts, problems);
+  checkConversationPane(texts, problems);
+  checkPluginSettings(texts, problems);
+  checkHoverEffect(texts, problems);
+  return problems;
+}
+
+/* ── 命令行入口 ─────────────────────────────────────────────────── */
+
+function parseArgv(argv) {
+  const result = { root: null, selfTest: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--root') {
+      result.root = argv[i + 1];
+      i += 1;
+    } else if (argv[i] === '--self-test') {
+      result.selfTest = true;
+    }
+  }
+  return result;
+}
+
+/** 自检：把受检文件复制到临时目录，逐个变异后必须判红，用完自清。 */
+function selfTest(sourceRoot) {
+  const mutants = [
+    {
+      name: '① 改一个令牌色值（base layer2 写成 #EEEEEE）',
+      fileKey: 'baseTokens',
+      mutate: (text) => text.replace(
+        /("name":\s*"desktop_surface_layer2",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
+        '$1"#EEEEEE"'),
+    },
+    {
+      name: '② 删 dark 里一个令牌名（label_tertiary 整条移除）',
+      fileKey: 'darkTokens',
+      mutate: (text) => text.replace(
+        /\s*\{\s*"name":\s*"desktop_surface_label_tertiary",\s*"value":\s*"[^"]+"\s*,?\}/, ''),
+    },
+    {
+      name: '③ DesktopSurfaceTokens 的 RADIUS_XL 改回 12',
+      fileKey: 'tokensEts',
+      mutate: (text) => text.replace(
+        /(DESKTOP_RADIUS_XL:\s*number\s*=\s*)20/, '$112'),
+    },
+    {
+      name: '④ 会话承载面塞回旧裸色 #232324（注释里回流也算）',
+      fileKey: 'pane',
+      mutate: (text) => `${text}\n// 回归：旧浮层底色 '#232324'\n`,
+    },
+    {
+      name: '⑤ dark 的 desktop_hairline_l2 改回旧值 #0FFFFFFF',
+      fileKey: 'darkColor',
+      mutate: (text) => text.replace(
+        /("name":\s*"desktop_hairline_l2",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
+        '$1"#0FFFFFFF"'),
+    },
+    {
+      name: '⑥ 设置卡回到旧的 .padding(16).borderRadius(12)',
+      fileKey: 'pluginSettings',
+      mutate: (text) => `${text}\n.padding(16).borderRadius(12)\n`,
+    },
+    {
+      name: '⑦ 预览徽章又借回问题推荐卡令牌',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /app\.color\.desktop_preview_badge_fill/g, 'app.color.desktop_question_recommend_fill'),
+    },
+    {
+      name: '⑧ 菜单材料浮层描边回 l4',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(/app\.color\.desktop_hairline_l3/g, 'app.color.desktop_hairline_l4'),
+    },
+    {
+      name: '⑨ dark 的预览徽章底写成 bluish-800',
+      fileKey: 'darkColor',
+      mutate: (text) => text.replace(
+        /("name":\s*"desktop_preview_badge_fill",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
+        '$1"#353638"'),
+    },
+    {
+      name: '⑩ 徽章行高常量改回 20（与 SMALL_LINE 混档）',
+      fileKey: 'tokensEts',
+      mutate: (text) => text.replace(
+        /(DESKTOP_TYPE_BADGE_LINE:\s*number\s*=\s*)18/, '$120'),
+    },
+    {
+      name: '⑪ 时间线完成态亮档回到旧绿 #28A568',
+      fileKey: 'baseColor',
+      mutate: (text) => text.replace(
+        /("name":\s*"workspace_timeline_done",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
+        '$1"#28A568"'),
+    },
+  ];
+
+  let passed = 0;
+  let failed = 0;
+  console.log('--self-test：变异体必须判红（临时目录用完自清）--\n');
+
+  for (const mutant of mutants) {
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-surface-tokens-'));
+    try {
+      for (const rel of Object.values(FILES)) {
+        const dst = join(dir, rel);
+        mkdirSync(dirname(dst), { recursive: true });
+        const src = join(sourceRoot, rel);
+        if (existsSync(src)) copyFileSync(src, dst);
+        else writeFileSync(dst, '', 'utf8');
+      }
+      const targetRel = FILES[mutant.fileKey];
+      const targetAbs = join(dir, targetRel);
+      const original = readFileSync(targetAbs, 'utf8');
+      const mutated = mutant.mutate(original);
+      if (mutated === original) {
+        // 锚点没命中：不能算"判红"，更不能靠文件缺失侥幸通过。
+        console.log(`  ❌ ${mutant.name} ⇒ 变异锚点未命中（门禁没牙）`);
+        failed += 1;
+        continue;
+      }
+      writeFileSync(targetAbs, mutated, 'utf8');
+      const problems = judge(dir);
+      const red = problems.length > 0;
+      if (red) {
+        console.log(`  ✅ ${mutant.name} ⇒ 判红（${problems.length} 处）`);
+        passed += 1;
+      } else {
+        console.log(`  ❌ ${mutant.name} ⇒ 未判红（变异没被任何断言抓住）`);
+        failed += 1;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  console.log(`\n自检结果：通过 ${passed}/${mutants.length} 条变异体。`);
+  if (failed === 0) {
+    console.log('✅ 自检通过：每个变异都能被门禁判红。');
+    process.exit(0);
+  }
+  console.log('❌ 自检失败：有变异体没被判红，门禁不可信。');
+  process.exit(3);
+}
+
+const { root: cliRoot, selfTest: runSelfTest } = parseArgv(process.argv.slice(2));
+const root = resolve(cliRoot ?? DEFAULT_ROOT);
+
+if (runSelfTest) {
+  selfTest(root);
+}
+
+console.log('# 原生壳表面令牌门禁');
+console.log(`根目录：${root}\n`);
+
+const problems = judge(root);
+if (problems.length === 0) {
+  console.log('✅ 通过：表面令牌与 WebUI `--dsw-*` 同档，承载面未残留写死浮层色。');
+  process.exit(0);
+}
+
+console.error(`❌ 判红 ${problems.length} 条：\n`);
+for (const problem of problems) console.error(`  ${problem}`);
+console.error('\n处置：对齐令牌真源表取值；承载面换 `$r(...)` 表面资源；'
+  + '卡片圆角换 `DESKTOP_RADIUS_XL`；补系统高亮 `.hoverEffect(HoverEffect.Highlight)`。');
+process.exit(1);

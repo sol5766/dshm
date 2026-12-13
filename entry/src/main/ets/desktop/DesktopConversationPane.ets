@@ -126,6 +126,9 @@ import { desktopMessageQuotes, desktopQuoteWire } from './DesktopMessageQuotes';
 import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu } from '../view/DesktopTranscriptQuoteSelection';
 import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import type { DesktopTypography } from './DesktopTheme';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG,
+  DESKTOP_RADIUS_PILL, DESKTOP_RADIUS_SM, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL,
+  DESKTOP_TYPE_TABLE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import lazy { DesktopReasoningBody } from './DesktopReasoningBody';
 import { desktopDraftCommandDeletion, desktopDraftEditorOffset, desktopDraftTriggerText, desktopDraftWireOffset,
   desktopNormalizeDraftCommand, EMPTY_DESKTOP_DRAFT, desktopDraftQuoteReplacement, desktopRecalledQuoteReferences,
@@ -1509,10 +1512,17 @@ export struct DesktopConversationPane {
     // 原版 SessionPanel 由 build() 后绘制，同层没有 zIndex 会盖住浮层；两个全页模式都抬到 2 让关闭钮可点。
     .zIndex(this.pluginToolsMode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL ||
       this.pluginToolsMode === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK ? 2 : 0)
-    .borderRadius(16).clip(true)
-    .backgroundColor(this.sessionPanelDark() ? '#232324' : '#FFFFFF')
-    .border({ width: 0.5, color: $r('app.color.workspace_border') })
-    .shadow({ radius: 20, offsetX: 0, offsetY: 3, color: '#17000000' })
+    .borderRadius(DESKTOP_RADIUS_LG).clip(true)
+    // 插件工具浮层对齐 WebUI 的玻璃浮层：填充 --dsw-menu-surface-fill、描边取菜单材料档
+    // --dsw-alias-border-l3（`[data-menu-material]` 把 elevation-stroke-color 降到 l3，
+    // gradient-shadow-text.css:23-25；亮 l3 #1F000000 / 暗 l3 #29FFFFFF，比 l4 的 #29000000 / #33FFFFFF 淡）、
+    // 阴影取 elevation-prominent 的色档；页面自身对这些模式是透明的（client.js 的 shell-overlay /
+    // session 段 `background:transparent!important`），所以模糊落在原生壳上就能看见。
+    .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+    .backdropBlur(DESKTOP_MENU_BLUR)
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+    .shadow({ radius: 20, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+      color: $r('app.color.desktop_surface_shadow_prominent') })
     .accessibilityDescription(this.pluginToolsMode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL
       ? $r('app.string.desktop_native_plugin_session_panel_title')
       : this.pluginToolsMode === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK
@@ -1558,11 +1568,12 @@ export struct DesktopConversationPane {
     }.key(this.sessionPanelFloating() ? 'desktopSessionEnvironmentOverlay' : 'desktopSessionEnvironmentDocked')
       .fadingEdge(true)
       .width(this.sessionPanelWidth()).constraintSize({ maxHeight: Math.max(0, this.outlineHeight - 2 * SESSION_PANEL_TOP) })
-      .align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).borderRadius(16)
-      .backgroundColor(this.sessionPanelDark() ? '#232324' : '#FFFFFF')
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .shadow({ radius: this.sessionPanelFloating() ? 20 : 16, offsetX: 0, offsetY: 3,
-        color: this.sessionPanelFloating() ? '#17000000' : '#0D000000' })
+      .align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).borderRadius(DESKTOP_RADIUS_LG)
+      .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+      .backdropBlur(DESKTOP_MENU_BLUR)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .shadow({ radius: this.sessionPanelFloating() ? 20 : 16, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+        color: $r('app.color.desktop_surface_shadow_prominent') })
       .accessibilityDescription($r('app.string.desktop_session_environment_panel'))
       .onAreaChange((_previous: Area, area: Area): void => { this.sessionPanelViewport = area; })
       .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 8, y: 0 }))
@@ -1590,7 +1601,7 @@ export struct DesktopConversationPane {
         // 角标 6px 落在 28 按钮的 (5,5)：28 钮里居中一个 24 盒，盒内偏移 = 5 - 2 = 3
         // （SessionPanelToggle.module.css:51-60）。
         Circle().width(6).height(6).fill($r('sys.color.brand'))
-          .stroke(this.sessionPanelDark() ? '#232324' : '#FFFFFF').strokeWidth(1.5)
+          .stroke($r('app.color.desktop_surface_layer2')).strokeWidth(1.5)
           .key(this.sessionPanelSubagentCounts.active > 0 ? 'desktopSessionSubagentsRunningIndicator' :
             'desktopSessionJobsRunningIndicator').accessibilityLevel('no')
           .position({ top: 3, right: 3 }).hitTestBehavior(HitTestMode.None)
@@ -4273,17 +4284,20 @@ export struct DesktopConversationPane {
             .fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
             .accessibilityText($r('app.string.desktop_new_session_hero_headline'))
           // WebUI 的 .previewBadge 是「淡业务底 + 淡描边 + 蓝墨」（HeroShell.module.css:62-76）；
-          // 三档 color 原生没有同名 token，按 design-platform.css 原值取（亮/暗）：
-          // state-business-tertiary = deepseek-100 #E4EDFD / deepseek-800 #34415B（:22/:278、:32/:430），
-          // label-primary-bluish = blue-900 #0E3074 / neutral-bluish-50 #F9FAFB（:20/:255、:65/:407），
-          // interactive-bg-hover = rgba(38,49,72,.06) / rgba(255,255,255,.08)（:242/:394）。
+          // 三档取值按 design-platform.css 落成资源（亮/暗由资源限定词切换）：
+          // 底 = state-business-tertiary（desktop_preview_badge_fill：亮档 deepseek-100、
+          //      暗档 deepseek-800，design-platform.css:281/:32 与 :436/:22），
+          // 墨 = label-primary-bluish（desktop_question_recommend_ink），
+          // 描边 = interactive-bg-hover（desktop_question_recommend_stroke）。
+          // 底不复用问题推荐卡的 desktop_question_recommend_fill：那张卡暗档取的是 bluish-800
+          // （QuestionComposer 的 active-accent），与徽章要的 deepseek-800 不是同一档。
           Text($r('app.string.desktop_new_session_hero_preview'))
-            .fontSize(12).lineHeight(18).fontWeight(FontWeight.Medium)
+            .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontWeight(FontWeight.Medium)
             .fontFamily(this.typography.codeFamily)
-            .fontColor(this.sessionPanelDark() ? '#F9FAFB' : '#0E3074')
-            .padding({ left: 7, right: 7, top: 1 }).borderRadius(999)
-            .backgroundColor(this.sessionPanelDark() ? '#34415B' : '#E4EDFD')
-            .border({ width: 0.5, color: this.sessionPanelDark() ? '#14FFFFFF' : '#0F263148' })
+            .fontColor($r('app.color.desktop_question_recommend_ink'))
+            .padding({ left: 7, right: 7, top: 1 }).borderRadius(DESKTOP_RADIUS_PILL)
+            .backgroundColor($r('app.color.desktop_preview_badge_fill'))
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_question_recommend_stroke') })
             .margin({ top: 2 })
         }
       }.alignItems(VerticalAlign.Top)
@@ -4311,8 +4325,10 @@ export struct DesktopConversationPane {
       if (this.heroOptionsAvailable && this.snapshot?.sessionId === this.sessionId && this.sessionId.length > 0) {
         Button($r('app.string.desktop_native_plugin_hero_options_title'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopHeroOriginalOptions')
-          .fontSize(12)
+          .fontSize(DESKTOP_TYPE_SMALL)
           .height(30)
+          // WebUI 的按钮在 hover 时有一层淡铺底（interactive-bg-hover）；这颗钮之前是纯文字无反馈。
+          .hoverEffect(HoverEffect.Highlight)
           .onClick((): void => { this.onHeroOptions(this.sessionId); })
       }
       this.Composer(false)
@@ -5202,6 +5218,7 @@ export struct DesktopConversationPane {
       // WebUI 的加号用 `.add { background: var(--dsw-specific-selector) }`（InputBar.module.css:333-345）：
       // 亮色 bluish-60 #F5F6F7、暗色 bluish-800 #353638。卡片底色是 workspace_panel，用它会让按钮消失。
       .width(32).height(32).flexShrink(0).focusOnTouch(false)
+      .hoverEffect(HoverEffect.Highlight)
       .backgroundColor(inTabBar && this.composerAddMaterial !== undefined ?
         Color.Transparent : $r('app.color.composer_selector_fill'))
       .systemMaterial(inTabBar ? this.composerAddMaterial : undefined)
@@ -5221,7 +5238,7 @@ export struct DesktopConversationPane {
           // 文字用 label-secondary；此前原生只有标签且用强调色，看起来像链接而不是下拉。
           Row({ space: 4 }) {
             Text(this.permissionPillLabel())
-              .fontSize(13).lineHeight(20).fontWeight(FontWeight.Medium)
+              .fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_secondary'))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
@@ -5229,7 +5246,8 @@ export struct DesktopConversationPane {
           }
           .constraintSize({ minWidth: 0 })
         }
-          .height(28).flexShrink(0).borderRadius(8).enabled(!this.busy).focusOnTouch(false)
+          .height(28).flexShrink(0).borderRadius(DESKTOP_RADIUS_SM).enabled(!this.busy).focusOnTouch(false)
+          .hoverEffect(HoverEffect.Highlight)
           .padding(this.composerPermissionPadding()).constraintSize({ maxWidth: this.composerPermissionMaxWidth() })
           .key('desktopComposerPermission')
           .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
@@ -5452,9 +5470,9 @@ export struct DesktopConversationPane {
               Blank().width(1).height(1).accessibilityLevel('no')
             }
           }.key('desktopDraftQuoteRemove-' + marker.offset).position({ x: marker.x, y: marker.y })
-            .width(marker.width).height(marker.height).padding(0).borderRadius(5)
+            .width(marker.width).height(marker.height).padding(0).borderRadius(DESKTOP_RADIUS_XS)
             .backgroundColor(this.hoveredComposerQuote === marker.offset ?
-              (this.composerDark ? '#33343A' : '#ECEDF0') : Color.Transparent)
+              $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
             .focusOnTouch(false).enabled(!this.busy)
             .accessibilityText($r('app.string.desktop_transcript_quote_remove'))
             .onHover((hovered: boolean): void => {
@@ -5531,6 +5549,7 @@ export struct DesktopConversationPane {
                   }
                 }
                 .key('desktopComposerSubmit').width(32).height(32)
+                .hoverEffect(HoverEffect.Highlight)
                 .backgroundColor(this.primaryShowsDisabledStyle() ? $r('app.color.composer_selector_fill') :
                   (inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent : $r('sys.color.brand')))
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)

@@ -1,0 +1,17 @@
+{
+  "color": [
+    { "name": "desktop_surface_layer2", "value": "#FFFFFF" },
+    { "name": "desktop_surface_layer3", "value": "#FFFFFF" },
+    { "name": "desktop_surface_menu_fill", "value": "#B3FCFDFE" },
+    { "name": "desktop_surface_hover", "value": "#0F263148" },
+    { "name": "desktop_surface_hover_accent", "value": "#24263148" },
+    { "name": "desktop_surface_active", "value": "#1A263148" },
+    { "name": "desktop_surface_hover_solid", "value": "#F1F3F5" },
+    { "name": "desktop_surface_shadow_prominent", "value": "#0D000000" },
+    { "name": "desktop_surface_label_primary", "value": "#0F1115" },
+    { "name": "desktop_surface_label_secondary", "value": "#61666B" },
+    { "name": "desktop_surface_label_tertiary", "value": "#81858C" },
+    { "name": "desktop_question_recommend_ink", "value": "#0E3074" },
+    { "name": "desktop_question_recommend_stroke", "value": "#0F263148" }
+  ]
+}

@@ -11174,6 +11174,7 @@ struct DesktopWorkspace {
           }
           .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
           .borderRadius(this.sidebarCollapsed ? 12 : 8).backgroundColor(Color.Transparent).focusOnTouch(false)
+          .hoverEffect(HoverEffect.Highlight)
           .accessibilityText(this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
             $r('app.string.desktop_experiment_collapse_sidebar'))
           .onClick((): void => { this.toggleSidebar(); })
@@ -12511,6 +12512,9 @@ struct DesktopWorkspace {
             }
           })
           .onKeyEvent((event: KeyEvent): boolean => this.dockTabKey(event, index, tab.id))
+          // WebUI 的坞页签在 hover 时有一层淡铺底（dockkit `.tab` 的 interactive-bg-hover）；
+          // 原生此前 hover 只清按压态，非活动页签看起来"没有反馈"。
+          .hoverEffect(HoverEffect.Highlight)
           .bindMenu(this.isDockTabContext(index, tab.id), this.dockTabMenu(index, tab),
             this.dockTabContextOptions(index, tab.id))
           .priorityGesture(GestureGroup(GestureMode.Parallel,
