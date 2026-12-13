@@ -61,7 +61,6 @@ function findPetRoot(home) {
   const queue = [{ dir: home, depth: 0 }];
   while (queue.length > 0) {
     const cur = queue.shift();
-    if (cur.depth > 4) continue;
     let names = [];
     try {
       names = fs.readdirSync(cur.dir, { withFileTypes: true });
@@ -74,7 +73,10 @@ function findPetRoot(home) {
         const cand = path.join(cur.dir, ent.name, 'dsh-pet');
         if (hasPackage(cand)) return cand;
       }
-      if (ent.name.startsWith('.')) continue;
+      // 就绪前同步查找。只排除 home 根下的会话数据和接续隔离区，
+      // 不误伤 profiles 下同名的安装目录。最深一层仍检查候选，但不再入队。
+      if (cur.depth === 0 && (ent.name === 'sessions' || ent.name === 'dshm-continue-quarantine')) continue;
+      if (cur.depth >= 4 || ent.name.startsWith('.')) continue;
       queue.push({ dir: path.join(cur.dir, ent.name), depth: cur.depth + 1 });
     }
   }
