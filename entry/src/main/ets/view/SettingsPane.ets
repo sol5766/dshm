@@ -54,7 +54,8 @@ import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
-import { PLUGIN_SECTIONS_KEY } from '../desktop/DesktopPluginSections';
+import { PLUGIN_SECTIONS_KEY, PLUGIN_SECTIONS_VERSION_PREFIX, encodeDesktopPluginSections }
+  from '../desktop/DesktopPluginSections';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
 
@@ -551,7 +552,10 @@ export struct SettingsPane {
   private pluginSectionRows(): PluginSectionRow[] {
     const rows: PluginSectionRow[] = [];
     if (this.pluginSectionsJson.length === 0) { return rows; }
-    const pairs: string[] = this.pluginSectionsJson.split('&');
+    // 值带版本前缀；旧格式（没有前缀）按空目录处理，等自举或插件面重新上报。
+    if (this.pluginSectionsJson.indexOf(PLUGIN_SECTIONS_VERSION_PREFIX) !== 0) { return rows; }
+    const body: string = this.pluginSectionsJson.substring(PLUGIN_SECTIONS_VERSION_PREFIX.length);
+    const pairs: string[] = body.split('&');
     for (let index = 0; index < pairs.length; index++) {
       const pair: string = pairs[index];
       const cut: number = pair.indexOf('=');
@@ -573,13 +577,7 @@ export struct SettingsPane {
 
   /** 把页面报上来的原版分区目录写回 AppStorage（宿主负责持久化）。 */
   private publishPluginSections(rows: DesktopNativePluginSection[]): void {
-    const pairs: string[] = [];
-    for (let index = 0; index < rows.length; index++) {
-      const row: DesktopNativePluginSection = rows[index];
-      if (row.id.length === 0) { continue; }
-      pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));
-    }
-    AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, pairs.join('&'));
+    AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, encodeDesktopPluginSections(rows));
   }
 
   /**

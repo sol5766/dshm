@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import type { DesktopNativePluginSection } from './DesktopNativePluginSurface';
 
 /**
  * 第三方原版设置分区目录的镜像与持久化。
@@ -17,16 +18,38 @@ import { preferences } from '@kit.ArkData';
 const PLUGIN_SECTIONS_STORE: string = 'dshm_desktop_plugin_nav_sections';
 const PLUGIN_SECTIONS_MAX: number = 8192;
 
+/**
+ * 值的版本前缀。
+ *
+ * 目录只是缓存：换了读法 / 加了"首次运行自举"之后，旧值格式要能一次性作废，
+ * 否则老设备会拿旧串去解析。带前缀的值才算有效，缺前缀按"没有目录"处理。
+ */
+const PLUGIN_SECTIONS_VERSION: string = 'v2|';
+/** 值前缀：设置壳解析前要先摘掉它。 */
+export const PLUGIN_SECTIONS_VERSION_PREFIX: string = 'v2|';
+
 /** AppStorage 键：设置壳按它镜像导航；宿主按同一键读写与持久化。 */
 export const PLUGIN_SECTIONS_KEY: string = 'dshPluginSettingsSections';
 
-/** 读回某个宿主上次记住的分区目录；没有 / 损坏 / 超长都按空串处理。 */
+/** 把目录编码成落盘 / 镜像用的单行串（带版本前缀；空目录返回空串）。 */
+export function encodeDesktopPluginSections(rows: DesktopNativePluginSection[]): string {
+  const pairs: string[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    const row: DesktopNativePluginSection = rows[index];
+    if (row.id.length === 0) { continue; }
+    pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));
+  }
+  if (pairs.length === 0) { return ''; }
+  return PLUGIN_SECTIONS_VERSION + pairs.join('&');
+}
+
+/** 读回某个宿主上次记住的分区目录；没有 / 损坏 / 旧格式 / 超长都按空串处理。 */
 export function readDesktopPluginSections(context: common.Context, origin: string): string {
   if (!origin) { return ''; }
   try {
     const text = preferences.getPreferencesSync(context, { name: PLUGIN_SECTIONS_STORE }).getSync(origin, '');
     if (typeof text !== 'string' || text.length === 0 || text.length > PLUGIN_SECTIONS_MAX) { return ''; }
-    return text;
+    return text.indexOf(PLUGIN_SECTIONS_VERSION) === 0 ? text : '';
   } catch (_) { return ''; }
 }
 

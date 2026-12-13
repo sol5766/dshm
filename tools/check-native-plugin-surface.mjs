@@ -4929,6 +4929,33 @@ if (process.argv.includes('--self-test')) {
   assert.ok(mirrorNoPersist !== workspacePage, 'expected settings mirror persist mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: mirrorNoPersist }));
+  // 首次运行自举：挂载条件 / 唯一读取 / 超时兜底，任一缺失都判红。
+  const bootstrapNoMount = workspacePage.replace(
+    '      if (this.pluginCatalogBootstrapNeeded()) {\n        this.PluginCatalogBootstrap()\n      }\n', '');
+  assert.ok(bootstrapNoMount !== workspacePage, 'expected bootstrap mount mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNoMount }));
+  const bootstrapNoTimeout = workspacePage.replace(
+    'setTimeout((): void => { this.pluginCatalogBootstrapDone = true; }, 25000);', '');
+  assert.ok(bootstrapNoTimeout !== workspacePage, 'expected bootstrap timeout mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNoTimeout }));
+  // 只收第一次报到（慢插件还没注册完）会把目录截断成半份：真机实测 3 个只拿到 2 个。
+  const bootstrapFirstReportOnly = workspacePage.replace(
+    '    return this.ready && !this.pluginCatalogBootstrapDone && this.hostUrl.length > 0;',
+    '    return this.ready && !this.pluginCatalogBootstrapDone && this.pluginSectionsJson.length === 0 &&\n      this.hostUrl.length > 0;');
+  assert.ok(bootstrapFirstReportOnly !== workspacePage, 'expected bootstrap settle mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapFirstReportOnly }));
+  const bootstrapNoSettleRearm = workspacePage.replace(
+    '    this.armPluginBootstrapSettle();\n', '');
+  assert.ok(bootstrapNoSettleRearm !== workspacePage, 'expected bootstrap settle rearm mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNoSettleRearm }));
+  const mirrorNoVersion = pluginSectionsModule.replace("const PLUGIN_SECTIONS_VERSION: string = 'v2|';", '');
+  assert.ok(mirrorNoVersion !== pluginSectionsModule, 'expected mirror version mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule: mirrorNoVersion, workspacePage }));
   mutants.forEach((source) => {
     assert.ok(source !== original, 'expected mutation anchor was not found');
     assert.throws(() => check(source));
@@ -4979,12 +5006,10 @@ function checkSettingsSectionMirror(input) {
     'the original surface must receive the selected section');
   assert.ok(pane.includes('onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },'),
     'the surface must publish its catalog back to the host');
-  assert.ok(pane.includes("AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, pairs.join('&'));"),
-    'publishing must write the AppStorage mirror');
-  assert.ok(pane.includes("pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));"),
-    'the mirror must stay ASCII (Preferences corrupts on control characters)');
-  assert.ok(pane.includes('const pairs: string[] = this.pluginSectionsJson.split(\'&\');'),
-    'the mirror must be parsed back from the encoded pairs');
+  assert.ok(pane.includes('AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, encodeDesktopPluginSections(rows));'),
+    'publishing must write the versioned AppStorage mirror through the shared encoder');
+  assert.ok(pane.includes('this.pluginSectionsJson.indexOf(PLUGIN_SECTIONS_VERSION_PREFIX) !== 0'),
+    'the mirror must reject values without the version prefix');
 
   const module = input.pluginSectionsModule;
   assert.ok(module.includes("const PLUGIN_SECTIONS_STORE: string = 'dshm_desktop_plugin_nav_sections';"),
@@ -4994,6 +5019,12 @@ function checkSettingsSectionMirror(input) {
   assert.ok(module.includes('value.length > PLUGIN_SECTIONS_MAX'), 'the catalog must stay bounded');
   assert.ok(module.includes("export const PLUGIN_SECTIONS_KEY: string = 'dshPluginSettingsSections';"),
     'the AppStorage key must be shared');
+  assert.ok(module.includes('export function encodeDesktopPluginSections(rows: DesktopNativePluginSection[]): string {'),
+    'the shared encoder is missing');
+  assert.ok(module.includes("pairs.push(encodeURIComponent(row.id) + '=' + encodeURIComponent(row.label));"),
+    'the mirror must stay ASCII (Preferences corrupts on control characters)');
+  assert.ok(module.includes("const PLUGIN_SECTIONS_VERSION: string = 'v2|';"),
+    'the mirror needs a version prefix so old values are dropped once');
 
   const page = input.workspacePage;
   assert.ok(page.includes("@StorageProp('dshPluginSettingsSections') @Watch('onPluginSectionsMirrored')"),
@@ -5006,6 +5037,24 @@ function checkSettingsSectionMirror(input) {
     'the ownership key must fall back to the selection host');
   assert.ok(page.includes('saveDesktopPluginSections(context, key, this.pluginSectionsJson);'),
     'the page must persist catalog changes');
+  assert.ok(page.includes('private PluginCatalogBootstrap() {'),
+    'the first-run bootstrap surface is missing');
+  assert.ok(page.includes('if (this.pluginCatalogBootstrapNeeded()) {'),
+    'the bootstrap surface must be conditional');
+  assert.ok(page.includes('private pluginCatalogBootstrapNeeded(): boolean {\n    return this.ready && !this.pluginCatalogBootstrapDone && this.hostUrl.length > 0;'),
+    'the bootstrap must stay mounted until it settles, not until the first report');
+  assert.ok(!page.includes('this.pluginSectionsJson.length === 0 &&\n      this.hostUrl.length > 0;'),
+    'the bootstrap must not unmount on the first report (late plugins register later)');
+  assert.ok(page.includes('private armPluginBootstrapSettle(): void {'),
+    'the bootstrap needs a settle timer before it unmounts');
+  assert.ok(page.includes('    this.armPluginBootstrapSettle();'),
+    'every catalog report must push the settle timer back');
+  assert.ok(page.includes('if (this.pluginBootstrapSettleTimer !== -1) { clearTimeout(this.pluginBootstrapSettleTimer); }'),
+    'the settle timer must be replaced instead of stacked');
+  assert.ok(page.includes('this.acceptBootstrapPluginSections(rows);'),
+    'the bootstrap catalog must be accepted into the mirror');
+  assert.ok(page.includes('setTimeout((): void => { this.pluginCatalogBootstrapDone = true; }, 25000);'),
+    'the bootstrap needs a timeout so a dead page cannot stay mounted');
 }
 
 console.log('Native plugin settings, right-dock, main panels, session header, shell overlay, native menu, command menu, sidebar-more, conversation views and assistant actions passed.');

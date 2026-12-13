@@ -61,6 +61,7 @@ import { DESKTOP_FEEDBACK_FADE_MS, DESKTOP_FEEDBACK_FAILURE_HOLD_MS, DESKTOP_FEE
 import type { DesktopSessionFeedbackNotice } from '../desktop/DesktopSessionFeedbackToast';
 import { desktopHostItems, desktopHostProblem } from '../desktop/DesktopHostActions';
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
 import { DesktopWorkspaceSearchResults } from '../desktop/DesktopWorkspaceSearch';
 import { desktopWorkspaceSearchQuery } from '../desktop/DesktopWorkspaceSearchModel';
 import { desktopSessionMenuExplicit, desktopSessionMenuLocale } from '../desktop/DesktopSessionMenu';
@@ -203,7 +204,8 @@ import { DesktopDirectWorkspaceLease, DesktopDirectWorkspaceEpoch,
   DesktopDirectWorkspaceData, DesktopDirectWorkspaceGroup, DesktopDirectWorkspaceMessage, DesktopDirectWorkspacePublication, DesktopDirectWorkspaceSession,
   desktopDirectHasSession, getDesktopDirectWorkspaceLease } from '../desktop/DesktopDirectWorkspaceSeed';
 import { readDesktopLastPage, saveDesktopLastPage } from '../desktop/DesktopLastPage';
-import { readDesktopPluginSections, saveDesktopPluginSections } from '../desktop/DesktopPluginSections';
+import { readDesktopPluginSections, saveDesktopPluginSections, encodeDesktopPluginSections }
+  from '../desktop/DesktopPluginSections';
 import { DESKTOP_RESUME_GROUP_LIMIT, DESKTOP_RESUME_MESSAGE_CHARS, DESKTOP_RESUME_MESSAGE_LIMIT,
   DESKTOP_RESUME_SESSION_LIMIT, DESKTOP_RESUME_TITLE_CHARS, desktopWorkspaceResumeSession,
   desktopWorkspaceResumeText } from '../desktop/DesktopWorkspaceResumeModel';
@@ -493,6 +495,17 @@ struct DesktopWorkspace {
    * 本页负责按宿主 origin 持久化，冷启时先读回来让导航直接有条目。
    */
   @StorageProp('dshPluginSettingsSections') @Watch('onPluginSectionsMirrored') private pluginSectionsJson: string = '';
+  /**
+   * 冷启目录自举是否收尾。
+   *
+   * 目录只有插件面读得到；新装 / 换宿主时本地还没有目录，就在角落里挂一个 1×1 的
+   * 原版设置面读一份，避免"第一次打开设置看不到第三方分区、得先进插件接口"。
+   * 收尾不是"报到一次"：插件客户端的 settings.section 陆续注册，慢插件晚到，
+   * 第一次报到的是半份目录（真机实测 3 个只拿到 2 个）。
+   */
+  @State private pluginCatalogBootstrapDone: boolean = false;
+  /** 自举面收尾计时器：每报到一次就往后推，静默满 4 秒才算读完。 */
+  private pluginBootstrapSettleTimer: number = -1;
   @StorageProp('dshHostBootError') @Watch('onDirectWorkspaceHostError') private hostError: string = '';
   @LocalStorageLink('dshDesktopWorkspaceActive') private active: boolean = false;
   @LocalStorageLink('dshDesktopWorkspaceId') private workspaceId: string = '';
@@ -1143,6 +1156,8 @@ struct DesktopWorkspace {
       }
     }
     this.restoreLocalWorkspacePreview(this.localWorkspaceResumePage);
+    // 自举兜底：插件面 25 秒还没收尾就放弃，别把一个 1×1 的页面永远挂着。
+    setTimeout((): void => { this.pluginCatalogBootstrapDone = true; }, 25000);
     this.onHostChanged();
     this.beginDirectWorkspaceRead();
     this.startKnockReceiver();
@@ -1235,6 +1250,10 @@ struct DesktopWorkspace {
   aboutToDisappear(): void {
     this.cancelSidebarAnimation();
     this.cancelRowProjectionHold();
+    if (this.pluginBootstrapSettleTimer !== -1) {
+      clearTimeout(this.pluginBootstrapSettleTimer);
+      this.pluginBootstrapSettleTimer = -1;
+    }
     // 外观订阅与切色快照都属于本页面生命周期，销毁前必须收回，避免页面走掉后回调仍改状态。
     if (this.appearanceUnsubscribe !== undefined) {
       this.appearanceUnsubscribe();
@@ -1521,6 +1540,31 @@ struct DesktopWorkspace {
     const key: string = this.pluginSectionsHostKey();
     if (context === undefined || key.length === 0) { return; }
     saveDesktopPluginSections(context, key, this.pluginSectionsJson);
+  }
+
+  /**
+   * 自举面报到目录：写最新一份，并把收尾计时器往后推。
+   *
+   * 后到的报到更全：拿它覆盖前一份，而不是只认第一次。
+   */
+  private acceptBootstrapPluginSections(rows: DesktopNativePluginSection[]): void {
+    const value: string = encodeDesktopPluginSections(rows);
+    if (value.length > 0) { AppStorage.setOrCreate<string>('dshPluginSettingsSections', value); }
+    this.armPluginBootstrapSettle();
+  }
+
+  /** 静默 4 秒没收尾就卸掉自举面；25 秒硬上限在 aboutToAppear 里兜底。 */
+  private armPluginBootstrapSettle(): void {
+    if (this.pluginBootstrapSettleTimer !== -1) { clearTimeout(this.pluginBootstrapSettleTimer); }
+    this.pluginBootstrapSettleTimer = setTimeout((): void => {
+      this.pluginBootstrapSettleTimer = -1;
+      this.pluginCatalogBootstrapDone = true;
+    }, 4000);
+  }
+
+  /** 要不要挂自举面：已连上宿主、这次运行的目录还没读完。 */
+  private pluginCatalogBootstrapNeeded(): boolean {
+    return this.ready && !this.pluginCatalogBootstrapDone && this.hostUrl.length > 0;
   }
 
   private onHostChanged(): void {
@@ -13084,12 +13128,34 @@ struct DesktopWorkspace {
     }
   }
 
+  /**
+   * 冷启自举：角落里的 1×1 原版设置面，只为读一份第三方 `settings.section` 目录。
+   *
+   * 不可见、不进命中测试、不参与无障碍；报到后还要静默 4 秒（每次报到重新计时）才卸，
+   * 慢插件晚注册的分区才收得进来，另有 25 秒硬上限兜底。
+   * 没有它时"第一次打开设置"看不到任何第三方分区，必须先手动进一次「插件接口 → 原版 Web UI」。
+   */
+  @Builder
+  private PluginCatalogBootstrap() {
+    Stack() {
+      DesktopNativePluginSurface({
+        launchUrl: this.hostUrl, compact: true, shareOriginalWebStorage: true,
+        onSections: (rows: DesktopNativePluginSection[]): void => { this.acceptBootstrapPluginSections(rows); }
+      })
+    }
+    .width(1).height(1).position({ x: 0, y: 0 })
+    .opacity(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+  }
+
   build() {
     // The ability color mode drives the workspace and its native material surfaces.
     Stack() {
       this.WorkbenchContent()
       // 侧栏行内投影：只跟当前悬停 / 聚焦 / 展开菜单的那一行，位置与高度都由原生给。
       this.SidebarRowProjectionLayer()
+      if (this.pluginCatalogBootstrapNeeded()) {
+        this.PluginCatalogBootstrap()
+      }
       if (this.pluginShellVisible()) {
         this.PluginShellOverlay(this.pluginShellSerial, this.pluginShellTarget, this.pluginShellTargetKind,
           this.pluginShellSourceOwner, this.pluginShellSourceHost, this.sidebarInlineMenuSerial)
