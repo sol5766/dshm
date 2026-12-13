@@ -150,13 +150,28 @@ const PLACE_IN_APP = process.argv.includes('--place-in-app');
  */
 const RESFILE_DIR = resolve(ROOT, 'hostruntime/src/main/resources/resfile');
 const FORCE_INSTALL = process.argv.includes("--force-install");
+/*
+ * 放置锁的等待上限（默认 180 s）：同一工作树上常有两条构建线，另一条正在放置时排队，
+ * 而不是两个进程同时截断对方的容器（事故见 docs/HANDOFF.md 续五十七）。
+ */
+const PLACE_LOCK_WAIT_MS = Number.parseInt(arg('--place-lock-wait', '180000'), 10);
+/** 放置锁的文件名（与核心容器同目录，`wx` 独占创建）。 */
+const PLACE_LOCK_NAME = '.dsh-core-place.lock';
+/** 锁的僵尸判定窗口：持有者 pid 已不在、或锁龄超过这个值，就接管。 */
+const PLACE_LOCK_STALE_MS = 10 * 60 * 1000;
+
+const log = (...a) => console.log(...a);
+const die = (msg) => { console.error(`\n[pack-core] ✗ ${msg}`); process.exit(1); };
+
+/*
+ * `--self-test-place`：不进打包流程，只验证放置器（原子发布 / 校验先于发布 / 单写者 /
+ * 僵尸锁接管）。放在这里（`log`/`die` 之后）是因为自检本身要用它们。
+ */
+if (process.argv.includes('--self-test-place')) runPlaceSelfTest();
 
 const recipe = JSON.parse(readFileSync(RECIPE_PATH, 'utf8'));
 const STAGE_NAME = `dsh-core-${recipe.coreVersion}`;
 const STAGE = join(WORK_ROOT, STAGE_NAME);
-
-const log = (...a) => console.log(...a);
-const die = (msg) => { console.error(`\n[pack-core] ✗ ${msg}`); process.exit(1); };
 
 /** 在 PATH 或给定目录里找一个可执行文件（Windows 上带 .exe 也认）。 */
 function which(cmd) {
@@ -5897,42 +5912,17 @@ function pack() {
     }
   }
 
-  // 随应用分发：放进 HAP/HSP common 的 resfile（见 hostruntime/core/BundledCore.ets：
-  // resfile 安装后解压到沙箱，可按真实路径只读访问）。
-  // 2026-10-28 双端分离后，core 只放在共享 HSP；entry/phone HAP 各自放一份会让
-  // 合并 APP 体积翻倍。以下沿用旧的单份清理判据，补上 HSP 目录。
-  if (process.argv.includes('--place-in-app')) {
-    const resDir = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile');
-    mkdirSync(resDir, { recursive: true });
-    const entryResDir = join(ROOT, 'entry', 'src', 'main', 'resources', 'resfile');
-    for (const stale of existsSync(entryResDir) ? readdirSync(entryResDir) : []) {
-      if (stale.startsWith('dsh-core-') && stale.endsWith('.zip')) {
-        rmSync(join(entryResDir, stale), { force: true });
-        log(`[pack-core]   清掉 entry 重复容器：${stale}`);
-      }
-    }
-    /*
-     * 【2026-10-05 加：放新的之前，把**其它**核心容器删掉】
-     * 真机复测实测：三份 core 共存把 HAP 从 406 MB 顶到 491 MB（每份 ~85 MB）。
-     * 判据 `tools/check-resfile-core-zip.mjs` 已能报错，但**报错不等于不会带上**——
-     * 出包这一步自己清干净，才不会依赖"人记得删"。
-     */
-    for (const stale of readdirSync(resDir)) {
-      if (stale.startsWith('dsh-core-') && stale.endsWith('.zip') && stale !== `${base}.zip`) {
-        try {
-          rmSync(join(resDir, stale), { force: true });
-          log(`[pack-core]   清掉旧容器：${stale}（避免多份 core 撑大 HAP）`);
-        } catch (e) {
-          log(`[pack-core]   ⚠ 旧容器删除失败（不阻断）：${stale}`);
-        }
-      }
-    }
-    const dest = join(resDir, `${base}.zip`);
-    cpSync(zipPath, dest, { force: true });
-    log(`[pack-core]   已放入共享 HSP 资源：hostruntime/src/main/resources/resfile/${base}.zip`);
-    log('[pack-core]   注意：该文件已在 .gitignore 中（体积大，不进版本库）');
-  }
-
+  /*
+   * 【2026-12-14 改：放置只在 `placeIntoApp()` 里做一次，且是原子发布】
+   *
+   * 这里原本还有一段 `cpSync(zipPath, dest)` —— 于是同一个容器被拷两遍（118 MB ×2），
+   * 而这一遍是**直接写到可见的最终名**：拷贝期间任何读者（包括下一条构建线、以及
+   * 紧随其后的 `placeIntoApp` 回读）都会读到半截文件。续五十七记的 01:41:33 判红
+   * （期望 `1186d33b…`、回读 `185a3dc5…`，placed 当时只有 172,844 B）就是这一形态。
+   *
+   * 现在统一由 `placeIntoApp()`（写临时名 → 校验 → rename 发布 → 回读，且持有放置锁）
+   * 负责 HSP/entry 两处 resfile 的清理与落位，见该函数注释。
+   */
   return { zipPath, bytes: z.bytes, entries: z.count, tarPath };
 }
 
@@ -6411,30 +6401,264 @@ if (PLACE_IN_APP) {
 }
 
 /**
- * 把本次产出的核心容器放进 entry 的 resfile（`--place-in-app`）。
+ * 把本次产出的核心容器放进 resfile（`--place-in-app`，唯一的放置入口）。
  *
- * 三条纪律（都来自实测事故，见 AGENTS.md）：
+ * 四条纪律（都来自实测事故）：
  *   1. 目标文件名**必须**与配方 `coreVersion` 一致 —— 端侧按目录名/文件名认版本；
  *   2. 先清掉 resfile 里**其它**核心容器 —— 只增不删会让 HAP 从 306 MiB 顶到 491 MiB；
- *   3. 拷完立刻回读 sha256 并与本次产出一致，不一致就判错退出（不写"看起来成功了"）。
+ *   3. **不许直接写最终名**：写同目录临时名 → 校验临时文件 → `rename` 原子发布 →
+ *      再回读。直接 `copyFileSync` 到最终名时，拷贝窗口里的任何读者都会读到半截容器
+ *      （续五十七 记的 172,844 B / sha 不符就是这么来的）；
+ *   4. **单写者**：整段放置（清理 + 拷贝 + 发布 + 回读）在一把目录锁里完成，另一条构建
+ *      线同时放置时排队等待，而不是两个进程互相截断对方的文件。
  */
 function placeIntoApp() {
   const src = resolve(ROOT, manifest.package.file);
-  const base = basename(src);
-  if (!existsSync(RESFILE_DIR)) {
-    mkdirSync(RESFILE_DIR, { recursive: true });
-  }
-  const stale = readdirSync(RESFILE_DIR)
-    .filter((n) => /^dsh-core-.+\.zip$/.test(n) && n !== base);
-  for (const n of stale) {
-    rmSync(join(RESFILE_DIR, n), { force: true });
-    log(`  放置       清掉旧容器 ${n}`);
-  }
-  const dst = join(RESFILE_DIR, base);
-  copyFileSync(src, dst);
-  const back = createHash('sha256').update(readFileSync(dst)).digest('hex');
-  if (back !== manifest.package.sha256) {
-    die(`放置后回读 sha256 不一致：期望 ${manifest.package.sha256}，实际 ${back}`);
-  }
-  log(`  放置       → hostruntime/src/main/resources/resfile/${base}（sha256 复核一致）`);
+  const entryResDir = resolve(ROOT, 'entry/src/main/resources/resfile');
+  const placed = placeCoreArchive({
+    dir: RESFILE_DIR,
+    src,
+    expectedSha: manifest.package.sha256,
+    staleDirs: [entryResDir],
+    waitMs: PLACE_LOCK_WAIT_MS,
+  });
+  log(`  放置       → hostruntime/src/main/resources/resfile/${placed.base}`
+    + `（${(placed.bytes / 1048576).toFixed(1)} MB，sha256 复核一致）`);
+  log('  放置       注意：该文件已在 .gitignore 中（体积大，不进版本库）');
 }
+
+/* ── 放置的原子性与单写者（2026-12-14，见 docs/HANDOFF.md 续五十七/续五十八） ───── */
+
+/** 同步睡眠。放置是构建末尾的一次性动作，用 Atomics.wait 比 setTimeout 省事且不占事件循环。 */
+function sleepSync(ms) {
+  const view = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(view, 0, 0, Math.max(1, ms));
+}
+
+function pidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    /* EPERM = 进程在、只是没权限发信号（Windows 上常见）⇒ 仍算活着 */
+    return err && err.code === 'EPERM';
+  }
+}
+
+/**
+ * 取得放置锁（目录锁文件，`wx` 独占创建）。
+ *
+ * 为什么不用 flock：本机是 Windows，Node 没有跨平台 flock；`open(path,'wx')` 在同一
+ * 台机器的同一工作树上足够（放置本来就是"同一棵树里的单写者"，不是分布式锁）。
+ *
+ * 返回 release()。**只在锁仍是自己写的那份时删除**，避免把别人的锁误删。
+ */
+function acquirePlaceLock(dir, waitMs) {
+  const path = join(dir, PLACE_LOCK_NAME);
+  const mine = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
+  const deadline = Date.now() + Math.max(0, waitMs);
+  let announced = false;
+  for (;;) {
+    try {
+      const fd = openSync(path, 'wx');
+      writeSync(fd, mine);
+      closeSync(fd);
+      return () => {
+        try {
+          const cur = JSON.parse(readFileSync(path, 'utf8'));
+          if (cur && cur.pid === process.pid) rmSync(path, { force: true });
+        } catch { /* 锁已不在或被接管：不动它 */ }
+      };
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+      let holder = null;
+      try { holder = JSON.parse(readFileSync(path, 'utf8')); } catch { holder = null; }
+      const holderPid = holder ? Number(holder.pid) : NaN;
+      const age = holder && holder.startedAt ? Date.now() - Date.parse(holder.startedAt) : Infinity;
+      /*
+       * 判僵尸：payload 读不出（写 payload 时崩了）且文件很新 ⇒ 先等一会儿，别抢；
+       * 读不出且已经旧了 / pid 不在 / 锁龄超窗 ⇒ 接管。
+       */
+      let stale = holder ? (!pidAlive(holderPid) || !(age < PLACE_LOCK_STALE_MS)) : false;
+      if (!holder) {
+        let mtime = Infinity;
+        try { mtime = Date.now() - statSync(path).mtimeMs; } catch { mtime = 0; }
+        stale = !(mtime < 5000);
+      }
+      if (stale) {
+        log(`  放置       接管僵尸锁（pid ${Number.isFinite(holderPid) ? holderPid : '?'}`
+          + `${Number.isFinite(age) ? `，${Math.round(age / 1000)} s 前` : ''}）`);
+        rmSync(path, { force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`resfile 正被另一个进程放置（持有者 pid ${holderPid}），已等 ${Math.round(waitMs / 1000)} s。`
+          + '同一工作树上有多条构建线在跑时先等它收尾，或用 --place-lock-wait <ms> 调大等待');
+      }
+      if (!announced) {
+        log(`  放置       等另一条线放完（持有者 pid ${Number.isFinite(holderPid) ? holderPid : '?'}）`);
+        announced = true;
+      }
+      sleepSync(250);
+    }
+  }
+}
+
+/** `rename` 在 Windows 上可能因目标正被别的进程打开而 EPERM/EBUSY ⇒ 短暂重试后给可操作的判据。 */
+function publishAtomically(tmp, dst) {
+  let last = null;
+  for (let i = 0; i < 8; i += 1) {
+    try {
+      renameSync(tmp, dst);
+      return;
+    } catch (err) {
+      last = err;
+      if (!err || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+      sleepSync(250);
+    }
+  }
+  throw new Error(`原子发布失败（${last && last.code}）：${dst} 可能正被另一进程（构建/杀软扫描）打开。`
+    + '停掉那条构建再重跑放置；本次没有把半成品发布到最终名');
+}
+
+/**
+ * 放置一个核心容器：锁内「清旧 → 拷临时名 → 校验 → rename → 回读」。
+ *
+ * 校验在 **rename 之前**：坏字节永远到不了最终名，失败时目标目录保留上一份好容器，
+ * 而不是把 resfile 变成半截文件（那会让后续构建静默带上错容器）。
+ *
+ * @param {{dir: string, src: string, expectedSha?: string, staleDirs?: string[], waitMs?: number}} opts
+ * @returns {{base: string, bytes: number, sha256: string}}
+ */
+function placeCoreArchive(opts) {
+  const dir = opts.dir;
+  const src = opts.src;
+  const expectedSha = opts.expectedSha ?? null;
+  const waitMs = opts.waitMs ?? 0;
+  if (!existsSync(src)) throw new Error(`没有本次产出：${src}`);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const base = basename(src);
+  const dst = join(dir, base);
+  const release = acquirePlaceLock(dir, waitMs);
+  const tmp = join(dir, `${base}.placing-${process.pid}`);
+  try {
+    const srcSha = sha256File(src);
+    if (expectedSha && srcSha !== expectedSha) {
+      throw new Error(`源容器与清单不一致：清单 ${expectedSha}，实读 ${srcSha}`
+        + '（dist/core 里的 zip 在写清单之后被另一条线重打过？本次不发布）');
+    }
+    for (const staleDir of [dir].concat(opts.staleDirs ?? [])) {
+      if (!existsSync(staleDir)) continue;
+      for (const n of readdirSync(staleDir)) {
+        const isOtherCore = /^dsh-core-.+\.zip$/.test(n) && n !== base;
+        const isLeftover = /^dsh-core-.+\.zip\.placing-\d+$/.test(n);
+        if (!isOtherCore && !isLeftover) continue;
+        try {
+          rmSync(join(staleDir, n), { force: true });
+          log(`  放置       清掉${isOtherCore ? '旧容器' : '残留临时文件'} ${n}`);
+        } catch (e) {
+          /* 旧版本对删除失败是"不阻断"；保留这条口径，但只在非最终发布失败时日志 */
+          log(`  放置       ⚠ 清理失败（不阻断）：${n}`);
+        }
+      }
+    }
+    copyFileSync(src, tmp);
+    const tmpSha = sha256File(tmp);
+    if (tmpSha !== srcSha) {
+      throw new Error(`临时文件校验失败：拷贝得到 ${tmpSha}，源是 ${srcSha}（未发布，最终名仍是上一份）`);
+    }
+    publishAtomically(tmp, dst);
+    const back = sha256File(dst);
+    if (back !== srcSha) {
+      throw new Error(`发布后回读 sha256 不一致：期望 ${srcSha}，实际 ${back}（最终名被外部改写）`);
+    }
+    return { base, bytes: statSync(dst).size, sha256: back };
+  } finally {
+    try { if (existsSync(tmp)) rmSync(tmp, { force: true }); } catch { /* 残留由下次放置清理 */ }
+    release();
+  }
+}
+
+function sha256File(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+/**
+ * `--self-test-place`：不起打包流程，直接在一份临时目录里验证放置器。
+ *
+ * 为什么单独开一个开关：`pack-core` 一次要 5–10 分钟（npm install + 118 MB 打包），
+ * 门禁跑不动。放置器的四条纪律（原子发布 / 校验先于发布 / 单写者 / 僵尸锁接管）都是
+ * 纯文件语义，用几百 KB 的假容器就能逐条判死。
+ */
+function runPlaceSelfTest() {
+  const cases = [];
+  const run = (name, fn) => {
+    try { fn(); cases.push({ name, ok: true, why: '' }); }
+    catch (e) { cases.push({ name, ok: false, why: (e && e.message) || String(e) }); }
+  };
+  const root = mkdtempSync(join(tmpdir(), 'dshm-place-selftest-'));
+  const resDir = join(root, 'resfile');
+  const entryDir = join(root, 'entry-resfile');
+  mkdirSync(resDir, { recursive: true });
+  mkdirSync(entryDir, { recursive: true });
+  const fake = join(root, 'dsh-core-9.9.9-test-os-cpu.zip');
+  const body = 'PK\u0003\u0004 selftest payload '.repeat(4096);
+  writeFileSync(fake, body);
+  const sha = sha256File(fake);
+  const placedName = 'dsh-core-9.9.9-test-os-cpu.zip';
+
+  run('正常放置：发布后 sha 一致、无临时残留', () => {
+    writeFileSync(join(resDir, 'dsh-core-1.0.0-old-os-cpu.zip'), 'old');
+    writeFileSync(join(entryDir, 'dsh-core-1.0.0-old-os-cpu.zip'), 'old');
+    const out = placeCoreArchive({ dir: resDir, src: fake, expectedSha: sha, staleDirs: [entryDir] });
+    assert(out.base === placedName, `文件名应保持 ${placedName}，实得 ${out.base}`);
+    assert(sha256File(join(resDir, placedName)) === sha, '发布后的 sha 应等于源 sha');
+    assert(!readdirSync(resDir).some((n) => n.includes('.placing-')), '不应残留临时文件');
+    assert(!existsSync(join(resDir, 'dsh-core-1.0.0-old-os-cpu.zip')), '旧容器应被清掉');
+    assert(!existsSync(join(entryDir, 'dsh-core-1.0.0-old-os-cpu.zip')), 'entry 的重复容器也应被清掉');
+  });
+
+  run('校验先于发布：清单 sha 不符时不发布、上一份仍在', () => {
+    const before = sha256File(join(resDir, placedName));
+    let threw = false;
+    try { placeCoreArchive({ dir: resDir, src: fake, expectedSha: 'f'.repeat(64) }); }
+    catch { threw = true; }
+    assert(threw, '清单 sha 不符应当报错');
+    assert(sha256File(join(resDir, placedName)) === before, '失败时最终名应保持上一份内容');
+    assert(!readdirSync(resDir).some((n) => n.includes('.placing-')), '失败后不应残留临时文件');
+  });
+
+  run('单写者：锁被活着的外来进程持有时不抢写', () => {
+    const lockPath = join(resDir, PLACE_LOCK_NAME);
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+    let threw = false;
+    try { placeCoreArchive({ dir: resDir, src: fake, expectedSha: sha, waitMs: 0 }); }
+    catch (e) { threw = String(e && e.message).includes('正被另一个进程放置'); }
+    rmSync(lockPath, { force: true });
+    assert(threw, '锁被占且等到期应报"正被另一个进程放置"');
+  });
+
+  run('僵尸锁接管：持有者 pid 已不在时继续', () => {
+    const lockPath = join(resDir, PLACE_LOCK_NAME);
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, startedAt: new Date(Date.now() - 3600_000).toISOString() }));
+    const out = placeCoreArchive({ dir: resDir, src: fake, expectedSha: sha, waitMs: 1000 });
+    assert(out.sha256 === sha, '接管僵尸锁后应正常发布');
+    assert(!existsSync(lockPath), '放完应释放锁');
+  });
+
+  try { rmSync(root, { recursive: true, force: true }); } catch { /* 临时目录残留无碍 */ }
+  const failed = cases.filter((c) => !c.ok);
+  for (const c of cases) log(`  ${c.ok ? '✓' : '✗'} ${c.name}${c.ok ? '' : ` —— ${c.why}`}`);
+  if (failed.length > 0) {
+    console.error(`\n[pack-core] ✗ 放置器自检 ${cases.length - failed.length}/${cases.length} 通过`);
+    process.exit(1);
+  }
+  log(`\n[pack-core] ✓ 放置器自检 ${cases.length}/${cases.length} 通过`);
+  process.exit(0);
+}
+
+function assert(cond, why) {
+  if (!cond) throw new Error(why);
+}
+
