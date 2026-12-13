@@ -161,6 +161,26 @@ export class NonChmodFileSystem extends SandboxedFileSystem {
 	}
 
 	/**
+	 * 写入后的版本号。
+	 *
+	 * 【为什么必须自己算】上游把"写后版本"折在原生 op 的 outcome 里
+	 * （dsh-util-file-operations 的 writeText 返回 version: FsVersion(outcome.version)），
+	 * 本包自己落盘 ⇒ 只能从写后的 probe() 取。格式与上游一致：
+	 * dev:ino:size:mtimeNs:ctimeNs（见 fsio-nochmod.js）。
+	 *
+	 * 写后探测不到 = 文件在发布之后被别人删了 ⇒ 如实报 FS_NOT_FOUND，不编造版本。
+	 * @param after - 写后 probe() 的结果（可能为 null）。
+	 * @param checked - 本次写入的已解析目标（取 displayPath 做文案）。
+	 * @returns 版本字符串（FsVersion）。
+	 */
+	versionAfterWrite(after, checked) {
+		if (after === null || after === undefined) {
+			throw new FsError(`cannot write "${checked.displayPath}": file vanished after publish`, "FS_NOT_FOUND");
+		}
+		return after.version;
+	}
+
+	/**
 	 * 原子创建/覆写 UTF-8 文本——与 `LocalFileSystem.writeText` 逐项同形，
 	 * 只把 `writeFileAtomic()` 换成 `writeFileAtomicNoChmod()`。
 	 * @param target - 已解析的目标。
