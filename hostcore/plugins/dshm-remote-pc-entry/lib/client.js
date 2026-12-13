@@ -91,6 +91,10 @@ window.__ModuleLoader__.load({
 					opacity: disabled ? 0.4 : 1,
 				},
 			};
+			if (clickable && typeof props.checked === 'boolean') {
+				common.role = 'switch';
+				common['aria-checked'] = props.checked;
+			}
 			return clickable
 				? jsx('button', Object.assign({ type: 'button', onClick: props.onClick }, common), body)
 				: jsx('div', common, body);
@@ -1014,6 +1018,7 @@ window.__ModuleLoader__.load({
 					? '最近一次：' + new Date(state.at).toLocaleTimeString() + ' · ' + event : '';
 				return HRow({
 					title: '后台继续任务',
+					checked: state.enabled,
 					desc: state.enabled
 						? (recent || '切到后台时为运行中的会话申请传输任务')
 						: '已关闭：切到后台后回复可能中断',

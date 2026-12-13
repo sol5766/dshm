@@ -235,6 +235,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-bash-terminfo.mjs && node tools/check-bash-terminfo.mjs --self-test
 
+      - name: 门禁 · 模型目录端点与旧 Host 回退
+        if: ${{ !cancelled() }}
+        run: node tools/check-model-catalog-compat.mjs
+
       - name: 门禁 · check-task-state-compat（2in1 files 根只读时兼容副本必须跳过并缓存 · 3 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-task-state-compat.mjs && node tools/check-task-state-compat.mjs --self-test
