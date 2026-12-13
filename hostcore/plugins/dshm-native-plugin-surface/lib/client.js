@@ -6639,6 +6639,11 @@ function scanActionCard(target) {
 	if (readAssistantActionsAttrText(marker, ACTION_CARD_MARKER_ATTR) !== target.cardId) {
 		return fail('assistant-actions-target-mismatch');
 	}
+	// 第三张有界居中卡：与 assistant-actions / sidebar-session-details 同一形态，
+	// 长内容兜底必须一起挂（action-card 的 CSS 由 `ASSISTANT_ACTIONS_CSS` 派生，
+	// `[visible][data-dshm-native-card-scroll]` 那条有界滚动规则本来就在，
+	// 此前只是没有地方置位 ⇒ 单张长动作卡会越过屏幕上下沿且滚不动）。
+	applyCardScrollGuard(marker);
 	return { status: 'ready', children: cards.length, marker };
 }
 

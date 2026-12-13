@@ -2176,6 +2176,108 @@ function checkAssistantActions(source) {
 }
 
 /*
+ * 原生动作卡弹层（mode `action-card`）：
+ *   · 与 assistant-actions 共用同一套宿主与 `open once` 纪律，差别只在目标是**卡 id**
+ *     （`__DSHM_NATIVE_PLUGIN_ACTION_CARD_ID__`）而不是消息动作目标；
+ *   · fake runtime：唯一 `[data-dshm-native-action-card-turn]` root 必须 turn 与会话双匹配，
+ *     root 内必须恰好一张 `[data-action-card=<cardId>]`；
+ *   · 这是**第三张有界居中卡**，长内容兜底必须落在这张卡上——action-card 的 CSS 由
+ *     `ASSISTANT_ACTIONS_CSS` 派生，`[visible][card-scroll]` 有界滚动规则本来就在，
+ *     此前没有调用点 ⇒ 单张长动作卡越过屏幕上下沿且滚不动。
+ */
+function checkActionCard(source) {
+  const timers = [];
+  let opened = 0;
+  const card = (cardId = 'card-1', contentHeight = 0, children = 2) => {
+    const attrs = new Map([['data-action-card', cardId]]);
+    return {
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, value),
+      removeAttribute: (name) => attrs.delete(name),
+      children: { length: children },
+      scrollHeight: contentHeight,
+    };
+  };
+  const root = (turn = 'card-1', sessionId = 's', cards = []) => {
+    const attrs = new Map([
+      ['data-dshm-native-action-card-turn', turn],
+      ['data-dshm-native-plugin-session', sessionId],
+    ]);
+    return {
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, value),
+      removeAttribute: (name) => attrs.delete(name),
+      querySelectorAll: (selector) => selector === '[data-action-card]' ? cards : [],
+    };
+  };
+  // 可见专用属性只在绑定时挂一次（真实页面由 MutationObserver 增量重扫），
+  // 所以首帧就要有唯一精确卡片，先验「挂上」，再用后续快照验「判定」。
+  const shortCard = card('card-1', 700);
+  let roots = [root('card-1', 's', [shortCard])];
+  const state = boot(source, 'action-card', {
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'reply', turn: 4, seq: 20 },
+      __DSHM_NATIVE_PLUGIN_ACTION_CARD_ID__: 'card-1',
+      __DSHM_OPEN_WORKSPACE_SESSION__: (id) => {
+        assert.equal(id, 's');
+        opened += 1;
+        return true;
+      },
+      setTimeout: (run) => { timers.push(run); return timers.length; },
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: (selector) => selector === '[data-dshm-native-action-card-turn]' ? roots : [],
+  });
+  const api = state.api;
+  assert.equal(typeof api, 'object', 'the action-card mode must publish its surface api');
+  assert.equal(opened, 1, 'the exact action-card session must be opened exactly once');
+
+  // 首帧：唯一精确卡片 ⇒ ready；可见专用属性挂到这张卡上，short 卡保持 visible。
+  let snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.selected, 'reply');
+  assert.equal(snapshot.turn, 4);
+  assert.equal(shortCard.getAttribute('data-dshm-native-action-card-visible'), 'card-1');
+  assert.equal(shortCard.getAttribute('data-dshm-native-card-scroll'), null,
+    'an action card that fits the viewport must stay overflow:visible');
+
+  // 无 root ⇒ missing；多 root ⇒ ambiguous；turn / 会话不符 ⇒ target-mismatch（两侧同时匹配）。
+  roots = [];
+  assert.equal(api.snapshot().status, 'assistant-actions-missing');
+  roots = [root('card-1', 's', [card()]), root('card-1', 's', [])];
+  assert.equal(api.snapshot().status, 'assistant-actions-ambiguous');
+  roots = [root('card-2', 's', [card()])];
+  assert.equal(api.snapshot().status, 'assistant-actions-target-mismatch');
+  roots = [root('card-1', 'other', [card()])];
+  assert.equal(api.snapshot().status, 'assistant-actions-target-mismatch');
+
+  // 唯一 root 但零卡片 ⇒ empty；两张卡 / 卡 id 不符 ⇒ 不挑选。
+  roots = [root('card-1', 's', [])];
+  assert.equal(api.snapshot().status, 'assistant-actions-empty');
+  roots = [root('card-1', 's', [card(), card()])];
+  assert.equal(api.snapshot().status, 'assistant-actions-ambiguous');
+  roots = [root('card-1', 's', [card('card-2')])];
+  assert.equal(api.snapshot().status, 'assistant-actions-target-mismatch');
+
+  // 长内容（innerHeight=800，留 32px 边）：同一张卡必须落到有界滚动；变短后释放。
+  const tallCard = card('card-1', 900);
+  roots = [root('card-1', 's', [tallCard])];
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(tallCard.getAttribute('data-dshm-native-card-scroll'), 'true',
+    'an action card taller than the viewport must fall back to a bounded scroll body');
+  tallCard.scrollHeight = 600;
+  assert.equal(api.snapshot().ready, true);
+  assert.equal(tallCard.getAttribute('data-dshm-native-card-scroll'), null,
+    'shrinking content must release the bounded scroll body again');
+
+  for (const stop of state.cleanups) stop();
+  assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
+    'unmount must withdraw the surface bridge');
+}
+
+/*
  * 原生 hero 选项面（mode `hero-options`）：
  *   · 只按精确注入会话打开一次原版会话（`__DSHM_OPEN_WORKSPACE_SESSION__`），
  *     有界重试也只复用这一次，绝不重开；
@@ -4714,6 +4816,7 @@ checkCommandMenuFilePick(original);
 checkSidebarMore(original);
 checkConversationViews(original);
 checkAssistantActions(original);
+checkActionCard(original);
 checkHeroOptions(original);
 checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
@@ -4823,6 +4926,18 @@ if (process.argv.includes('--self-test')) {
   const guardNeverMeasures = original.replace('content = Number(marker.scrollHeight)', 'content = 0');
   assert.ok(guardNeverMeasures !== original, 'expected card scroll guard mutation anchor was not found');
   assert.throws(() => checkAssistantActions(guardNeverMeasures));
+  assert.throws(() => checkActionCard(guardNeverMeasures));
+  // 第三张有界居中卡（action-card）丢掉兜底调用点 ⇒ 长卡越过屏幕且滚不动，fixture 必须红。
+  const actionCardStart = original.indexOf('function scanActionCard(target) {');
+  const actionCardEnd = original.indexOf('function scanAssistantRender(', actionCardStart);
+  const actionCardGuardCall = 'applyCardScrollGuard(marker);';
+  const actionCardGuardAt = original.indexOf(actionCardGuardCall, actionCardStart);
+  assert.ok(actionCardStart >= 0 && actionCardEnd > actionCardStart
+    && actionCardGuardAt > actionCardStart && actionCardGuardAt < actionCardEnd,
+    'expected action card scroll guard anchor was not found');
+  const actionCardGuardMissing = original.slice(0, actionCardGuardAt)
+    + original.slice(actionCardGuardAt + actionCardGuardCall.length);
+  assert.throws(() => checkActionCard(actionCardGuardMissing));
   // 整段渲染面丢了自己的滚动区 ⇒ 必须判红（这条不能被 marker 卡纪律误伤）。
   const renderLosesScroll = original.replace(
     'max-height:calc(100vh - 32px)!important;overflow:auto!important}',
