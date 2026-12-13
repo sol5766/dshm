@@ -175,6 +175,7 @@
 - **门禁** [`check-native-surface-tokens.mjs`](../tools/check-native-surface-tokens.mjs)：八条判据——两组令牌 JSON 名字集合对称、13 条色值逐档比对、`DesktopSurfaceTokens` 17 项数值、dark 缺口两项、`DesktopConversationPane` 十个裸色（含注释）全文禁入 + 五个表面资源引用、插件设置卡片 `DESKTOP_RADIUS_XL` ≥3 且无 `.padding(16).borderRadius(12)`、四文件 `.hoverEffect(HoverEffect.Highlight)` 合计 ≥8。`--self-test` 六个变异体（改令牌值 / 删暗色名 / RADIUS_XL 回 12 / 裸色回流 / hairline_l2 回旧值 / 设置卡回 12）逐个判红。
 - **读数**：`check-native-surface-tokens` rc=0（主跑），`--self-test` 6/6 判红后 rc=0；`check-arkts-entry` **0 error**；`devecocli build --product default --build-mode debug` 产出 `entry-default-signed.hap`（该次构建与并行会话共用工作树，构建里同时含两边的改动）。
 - **边界 / 未覆盖**：①真机像素读数**未取**——本轮并行会话一直占着平板且正在同一工作树上落 `dist/acceptance/20261214-*`，没有安全的安装窗口；`hoverEffect` 的系统高亮与 WebUI 的 `interactive-bg-hover` 只是近似；②`blur(40px) saturate(150%)` 在 ArkUI 没有 saturate 档，取 `backdropBlur(12)`（与本工程 `AboutPanel` 同档）；③插件设置卡的底从灰改白后，"卡与面板同色、只靠 0.5px 描边分层"与原版一致，但深色下是否与面板糊在一起还没有截图；④圆角基准档 `Radius.XS = 6` 与 WebUI 的 4 仍不一致（本文件只钉了插件槽承载面用到的档，全壳口径另记）。
+- **续七十纠偏（改的是取值，不是风格）**：四条真值修正已进库 —— ①预览徽章底拆出独立资源 `desktop_preview_badge_fill`（亮 deepseek-100 / 暗 deepseek-800），不再借问题推荐卡的令牌（那张卡的暗档是 bluish-800，徽章会发灰）；②插件工具浮层（菜单材料面）描边降 `l3`（`[data-menu-material]` 把 `--dsw-elevation-stroke-color` 降到 l3），会话环境面板仍 `l4`；③徽章 12/18（新增 `DESKTOP_TYPE_BADGE_LINE`）与权限药丸 13/20 入令牌；④`workspace_timeline_done` 亮档改 `green-500` 与暗档同值。门禁 [`check-native-surface-tokens.mjs`](../tools/check-native-surface-tokens.mjs) 相应对了三处：徽章独立底色两档、时间线完成态两档、菜单材料描边必须 l3，并配五个新变异体（`--self-test` 现 17/17 判红）。真机深色档读数：设置 → 插件 → 「内置插件配置」四张卡，卡内像素 `#2C2C2E`、卡外 `#252527` ⇒ 卡比面板亮一档 = `--dsw-alias-bg-layer-2` 的深色值（[`settings-plugin.jpeg`](../dist/acceptance/20261214-ui-parity-align/settings-plugin.jpeg)）。边界：徽章像素仍未取到（样本是带字符串标题的 hero，徽章按 `EmptyHero` 契约收起）；亮色档未取（设备停深色）。
 
 
 ### 插件槽三张浮层卡的玻璃材料（2026-12-14）
@@ -185,8 +186,21 @@
 - **改动**（只改承载面，不动插件包 / 注册接口 / Host 行为）：三张卡的底从 `workspace_panel` 换 `desktop_surface_menu_fill`，各叠 `.backdropBlur(DESKTOP_MENU_BLUR)`；描边统一 `DESKTOP_HAIRLINE_BORDER`（菜单卡取 `desktop_hairline_l1`，两张状态卡取 `l4`）；阴影色统一 `desktop_surface_shadow_prominent`、`offsetY` 取 `DESKTOP_ELEVATION_PANEL_OFFSET_Y`；菜单卡内边距 6 → 4、圆角 16 → `DESKTOP_RADIUS_LG`，两张状态卡 20 → `DESKTOP_RADIUS_XL`。
 - **hover 档纠正**：菜单行与命令卡关闭行原来取实色 `desktop_hover_fill`（亮 `#F2F3F4` / 暗 `#28282A`），而 WebUI 菜单行的 hover 是半透明的 `--dsw-alias-interactive-bg-hover` ⇒ 换 `desktop_surface_hover`（亮 `#0F263148` / 暗 `#14FFFFFF`）。行投影卡阴影 `#1A000000` 也一并换成令牌。
 - **门禁扩展**（`tools/check-native-surface-tokens.mjs`）：新增第 9 条判据把 `DesktopNativePluginSurface.ets` 纳入受检——必须 import 令牌、`desktop_surface_menu_fill` ≥3、`.backdropBlur(DESKTOP_MENU_BLUR)` ≥3、禁 `#17000000`/`#1A000000` 裸黑、必须引用 `desktop_surface_shadow_prominent`/`desktop_surface_hover`/`desktop_hairline_l1`，且不得再出现实色 `desktop_hover_fill`。`--self-test` 由 10 个变异体扩到 **15** 个（新增：菜单卡底色回 `workspace_panel`、去掉 backdropBlur、hover 回实色、阴影回裸黑；另补时间线绿回旧值）。
-- **口径更正**：上一节记的「八条判据 / 六个变异体 / 17 项数值档」是当时的读数，**现在是九条判据 / 15 个变异体 / 18 项数值档**（7 个圆角 + 描边 + 模糊 + 7 档字号 + 2 个 elevation 参数）。
+- **口径更正**：上一节记的「八条判据 / 六个变异体 / 17 项数值档」是当时的读数，**现在是十条判据 / 17 个变异体 / 18 项数值档**（7 个圆角 + 描边 + 模糊 + 7 档字号 + 2 个 elevation 参数）。
 - **边界**：①ArkUI 只能画一层描边，菜单卡的「内沿 l1 + 外沿 l4」只实现内沿，外沿由阴影近似（记平台能力限制）；②`backdropBlur` 没有 `saturate` 档；③三张卡现在都会模糊背后的内容——空态卡背后是插件页面（页面本身透明）、菜单卡背后是工作台，与 WebUI 的材料语义一致，但**深浅两档的对比度真机读数仍未取**（本轮被并行线的设备占用挡住）。
+
+### 桌面 chrome 的 hover 铺底（2026-12-14）
+
+上一节把插件槽自己的浮层收进了令牌；这一节补的是**工作台 chrome 的 hover 铺底**——覆盖面最广的一处，此前整条侧栏与坞的 hover 都是不透明实色。
+
+- **WebUI 真源**：`--dsw-alias-interactive-bg-hover`（亮 `rgba(38,49,72,0.06)` / 暗 `rgba(255,255,255,0.08)`，`design-platform.css:245,400`）。用它的是 `SidebarRoot.module.css:377-380,792-796`（`.panelRow` / `.iconButton:hover`）与 `dockkit.module.css:475-477,531-533`（`.tab:hover` / `.iconButton:hover:not(:disabled)`）。
+- **原生旧形态**：`chromeHoverFill()` 统一返回不透明的 `workspace_selection`（亮 `#ECEEF0` / 暗 `#2D2D2E`）。深色下原版是一层薄纱、原生却把底下内容盖成实色；亮色下也比原版重一档。
+- **改动**（`DesktopWorkspace.ets`，只换 hover 臂，不动选中/激活臂）：
+  1. `chromeHoverFill()` —— 一次改动覆盖标题菜单钮、侧栏搜索/筛选、导航钮（日程/更多/账号/插件/插件面板）、坞关闭/更多/加号/拆分/全屏/收起；
+  2. `newSessionFill()` 的收起态轨道分支；
+  3. `SidebarResizeHandle` 的 `sidebarGripHover`、`DockResizeHandle` 的 `dockGripHover`（两条分隔条）。
+- **有意保留的两臂**：会话行**选中**仍用 `workspace_selection` 实底（整行要「看得出选中」；原版 selected 与 hover 共用同一档，这里只把 hover 臂换成 wash，记作取舍）；坞页签**激活**态仍用 `workspace_selection`（原版 `.tabActive` 是 `--dsw-alias-markdown-tag`，base `#F1F3F5` / dark `#2C2C2E`，与现有 `hover_solid` 的 dark 值并不相等，等设计口径定了再动）。
+- **门禁**（`tools/check-native-surface-tokens.mjs` 第 10 条判据）：`chromeHoverFill` 函数体必须引用 `desktop_surface_hover`，`DesktopWorkspace` 里该令牌 ≥4 处；`--self-test` 扩到 **17** 个变异体，新增「`chromeHoverFill` 回实色」与「wash 档整体回退成 `workspace_selection`」两条。
 
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
 

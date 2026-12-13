@@ -6410,9 +6410,15 @@ struct DesktopWorkspace {
     this.hoveredChromeButton = hovered ? id : '';
   }
 
-  /** hover 底色统一用会话行已有的 workspace_selection（8% 白，WebUI interactive-bg-hover）。 */
+  /**
+   * hover 底色统一取 WebUI 的 `--dsw-alias-interactive-bg-hover`（半透明 wash：
+   * 亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)）。此前用的是不透明的
+   * `workspace_selection`（亮 #ECEEF0 / 暗 #2D2D2E），深色下比原版发灰、且压在
+   * 卡片上会把底下的内容盖掉——两档观感都对不上（缺口见
+   * dist/acceptance/20261214-align-gap-audit 的 CONF-05）。
+   */
   private chromeHoverFill(id: string): ResourceColor {
-    return this.hoveredChromeButton === id ? $r('app.color.workspace_selection') : Color.Transparent;
+    return this.hoveredChromeButton === id ? $r('app.color.desktop_surface_hover') : Color.Transparent;
   }
 
   /**
@@ -6422,7 +6428,8 @@ struct DesktopWorkspace {
   private newSessionFill(): ResourceColor {
     const hovered: boolean = this.hoveredChromeButton === 'newSession';
     if (this.sidebarCollapsed) {
-      return hovered ? $r('app.color.workspace_selection') : Color.Transparent;
+      // 收起态轨道按钮的 hover 就是 interactive-bg-hover 本身（没有 button-elevated 底可降档）。
+      return hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent;
     }
     return hovered ? $r('app.color.desktop_sidebar_new_session_hover') :
       $r('app.color.desktop_sidebar_new_session_fill');
@@ -10768,10 +10775,11 @@ struct DesktopWorkspace {
     .border({ width: { top: this.sessionInsertion?.id === session.id && !this.sessionInsertion?.after ? 2 : 0,
       bottom: this.sessionInsertion?.id === session.id && this.sessionInsertion?.after ? 2 : 0 },
       color: $r('sys.color.ohos_id_color_activated') })
-    // WebUI `.sessionRow.selected` 与 hover 共用 interactive-bg-hover，不再叠系统 Button 的 20% 白。
-    .backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ||
-      this.sessionRowHighlighted(session.id) ?
-      $r('app.color.workspace_selection') : Color.Transparent)
+    // 选中态仍用 workspace_selection（会话行要"整行实底"才看得出选中，原版 selected 与 hover
+    // 共用 interactive-bg-hover；这里只把 hover 臂换成半透明 wash，选中臂保持实底，记作有意取舍）。
+    .backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ?
+      $r('app.color.workspace_selection') : this.sessionRowHighlighted(session.id) ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { if (!session.blank) { this.sessionRowHover(session.id, hovered); } })
     // 按下铺满整行：左（标题）与右（置顶 / 归档 / 更多）同一块底色，和工作区行一致。
@@ -11138,7 +11146,7 @@ struct DesktopWorkspace {
       .width(this.sidebarHandleWidth).height('100%')
       .enabled(this.sidebarHandleWidth > 0)
       .hitTestBehavior(this.sidebarHandleWidth > 0 ? HitTestMode.Default : HitTestMode.None)
-      .backgroundColor(this.sidebarGripHover ? $r('app.color.workspace_selection') : Color.Transparent)
+      .backgroundColor(this.sidebarGripHover ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilityText($r('app.string.desktop_sidebar_resize'))
       .onHover((hover: boolean): void => {
         this.hoverTransition((): void => { this.sidebarGripHover = hover; });
@@ -12045,7 +12053,7 @@ struct DesktopWorkspace {
       Divider().vertical(true).height('100%').color($r('app.color.workspace_border'))
     }.key(split ? 'desktopDockSplitResize' : 'desktopDockOuterResize')
       .width(DOCK_HANDLE_WIDTH).height('100%')
-      .backgroundColor(this.dockGripHover === (split ? 2 : 1) ? $r('app.color.workspace_selection') : Color.Transparent)
+      .backgroundColor(this.dockGripHover === (split ? 2 : 1) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilityText(split ? $r('app.string.desktop_dock_split_width') : $r('app.string.desktop_dock_resize_width'))
       .onHover((hover: boolean): void => {
         this.hoverTransition((): void => { this.dockGripHover = hover ? (split ? 2 : 1) : 0; });

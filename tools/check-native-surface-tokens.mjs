@@ -463,6 +463,52 @@ function checkPluginSurface(texts, problems) {
   }
 }
 
+/** 判据 9：桌面 chrome 的 hover wash 取半透明 hover 令牌，不是实色 `workspace_selection`。
+ *
+ * WebUI 的 `--dsw-alias-interactive-bg-hover` 是「亮 rgba(38,49,72,0.06) / 暗
+ * rgba(255,255,255,0.08)」的薄纱（SidebarRoot.module.css:377-380,792-796、
+ * dockkit.module.css:475-477,531-533）。原生侧此前把标题菜单钮、侧栏搜索/筛选、
+ * 导航钮、坞关闭/更多/加号/拆分/全屏/收起、两条分隔条的 hover 全铺成不透明的
+ * `workspace_selection`（亮 #ECEEF0 / 暗 #2D2D2E），深色下把底下内容盖住。
+ */
+function bodyOfFunction(text, signature) {
+  const at = text.indexOf(signature);
+  if (at < 0) return '';
+  const start = text.indexOf('{', at);
+  if (start < 0) return '';
+  let depth = 0;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return '';
+}
+
+function checkChromeHover(texts, problems) {
+  const text = texts.workspace;
+  const rel = FILES.workspace;
+  if (text.length === 0) return;
+
+  const chromeHover = bodyOfFunction(text, 'private chromeHoverFill(id: string): ResourceColor {');
+  if (chromeHover.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`chromeHoverFill\`（hover 铺底的单源函数）`);
+  } else if (!chromeHover.includes('app.color.desktop_surface_hover')) {
+    problems.push(`✗ ${rel}：\`chromeHoverFill\` 未取 \`desktop_surface_hover\`（WebUI `
+      + '`--dsw-alias-interactive-bg-hover` 的半透明 wash）');
+  }
+
+  // 阈值 4 = chromeHoverFill + newSessionFill 收起臂 + 侧栏分隔条 + 坞分隔条。
+  const hoverCount = text.match(/app\.color\.desktop_surface_hover/g)?.length ?? 0;
+  if (hoverCount < 4) {
+    problems.push(`✗ ${rel}：\`desktop_surface_hover\` 仅 ${hoverCount} 处，至少 4 处`
+      + '（chromeHoverFill / newSessionFill 收起臂 / 侧栏分隔条 / 坞分隔条）');
+  }
+}
+
 /** 判据 7：四个页面合计系统高亮 ≥ 8 处。 */
 function checkHoverEffect(texts, problems) {
   const counts = {};
@@ -493,6 +539,7 @@ function judge(root) {
   checkConversationPane(texts, problems);
   checkPluginSettings(texts, problems);
   checkPluginSurface(texts, problems);
+  checkChromeHover(texts, problems);
   checkHoverEffect(texts, problems);
   return problems;
 }
@@ -605,6 +652,22 @@ function selfTest(sourceRoot) {
       fileKey: 'pluginSurface',
       mutate: (text) => text.replace(
         /app\.color\.desktop_surface_shadow_prominent/g, "'#17000000'"),
+    },
+    {
+      name: '⑯ chromeHoverFill 回实色 workspace_selection',
+      fileKey: 'workspace',
+      mutate: (text) => {
+        const body = bodyOfFunction(text, 'private chromeHoverFill(id: string): ResourceColor {');
+        if (body.length === 0) return text;
+        return text.replace(body,
+          body.replace('app.color.desktop_surface_hover', 'app.color.workspace_selection'));
+      },
+    },
+    {
+      name: '⑰ 分隔条 hover 回实色 workspace_selection（wash 档整体回退）',
+      fileKey: 'workspace',
+      mutate: (text) => text.replace(
+        /app\.color\.desktop_surface_hover/g, 'app.color.workspace_selection'),
     },
   ];
 
