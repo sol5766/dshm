@@ -43,6 +43,46 @@ function decompressZstd(buffer) {
   return HAS_ZLIB_ZSTD ? zlib.zstdDecompressSync(buffer) : zstdCli(['-q', '-d', '--stdout'], buffer);
 }
 
+/* 会话文件是**多帧** zstd：首帧只有 header，之后每帧一到多轮事件。设备侧持久化读取器
+ * 逐帧解压；而 node:zlib 的 `zstdDecompressSync` 对拼接流只回第一帧（Node 22.23 实测），
+ * 于是"写完之后再用官方 restore 复核"这道自检会读成 `0 events`（60k/20k 都复现）。
+ * 自检必须和设备同一个走法——按帧边界解压，再整体喂给 restore。 */
+const ZSTD_FRAME_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+
+function zstdFrameStarts(buffer) {
+  const starts = [];
+  let at = buffer.indexOf(ZSTD_FRAME_MAGIC, 0);
+  while (at >= 0) {
+    starts.push(at);
+    at = buffer.indexOf(ZSTD_FRAME_MAGIC, at + 4);
+  }
+  return starts;
+}
+
+/**
+ * 解压拼接的多帧 zstd。
+ *
+ * 帧边界靠 magic 数定位；压缩体里恰好出现同一串字节时会切错，因此结果必须与
+ * 写入时的原始字节数对齐（调用方比对 `rawBytes`），对不齐就回退到整段解压。
+ */
+function decompressZstdFrames(buffer) {
+  const starts = zstdFrameStarts(buffer);
+  if (starts.length <= 1) {
+    return decompressZstd(buffer);
+  }
+  try {
+    const parts = [];
+    for (let index = 0; index < starts.length; ++index) {
+      const from = starts[index];
+      const to = index + 1 < starts.length ? starts[index + 1] : buffer.length;
+      parts.push(decompressZstd(buffer.subarray(from, to)));
+    }
+    return Buffer.concat(parts);
+  } catch (error) {
+    return decompressZstd(buffer);
+  }
+}
+
 const TURNS = 400;
 const STEPS = 50;
 const SEED = 20261210;
@@ -198,7 +238,11 @@ async function main() {
   writeFileSync(outPath, bytes);
 
   /* Official restore validation over the bytes actually written. */
-  const decoded = decompressZstd(readFileSync(outPath)).toString('utf8');
+  const decoded = decompressZstdFrames(readFileSync(outPath)).toString('utf8');
+  if (Buffer.byteLength(decoded) !== rawBytes) {
+    fail(`restore input is ${Buffer.byteLength(decoded)} bytes, writer laid down ${rawBytes} `
+      + `(frames=${frames.length}); the multi-frame decode lost data`);
+  }
   const lines = decoded.split('\n');
   if (lines.at(-1) === '') lines.pop();
   const storedHeader = JSON.parse(lines[0]);
