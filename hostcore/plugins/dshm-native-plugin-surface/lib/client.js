@@ -6420,12 +6420,19 @@ const ASSISTANT_ACTIONS_ERRORS = new Set([
 	'assistant-actions-history-failed'
 ]);
 // 只保留必要 CSS：根定位 + 原版会话区（沿用 conversation-views 的同一组选择器）。
+// 【2026-12-14 同类卡纪律】marker 卡**不能自裁剪**：它与 hero 面是同一形态（有界居中卡），
+// 插件在这张卡里交互出来的浮层是绝对定位子节点，卡片一旦 `overflow:auto` + `max-height`
+// 就被裁成一条（a11y 有节点、屏上不可见也点不到）。消息动作条与单张 action-card 内容均在一屏内，
+// 因此与 hero 面统一取 `overflow:visible`；整段助手消息（assistant-render）与 user-before
+// 是**整段渲染**面，仍由派生规则自己接管有界纵向滚动——派生时 base 的 `max-height` 已被去掉，
+// 所以这两条必须在追加规则里**同时补回** `max-height`，否则 `overflow:auto` 没有高度约束，
+// 长消息会直接溢出屏幕且滚不动。
 const ASSISTANT_ACTIONS_CSS = [
 	// 原生宿主透明：整页 chrome 用 visibility 收起（不用 display:none，避免破坏 composer 的真实 slot dialog）。
 	'html[data-dshm-native-plugin-surface="assistant-actions"]{background:transparent!important}',
 	'html[data-dshm-native-plugin-surface="assistant-actions"] body{visibility:hidden!important;background:transparent!important}',
 	// 目标消息动作：有界居中卡片，透明宿主上只画这一块。
-	'html[data-dshm-native-plugin-surface="assistant-actions"] [data-dshm-native-assistant-actions]{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
+	'html[data-dshm-native-plugin-surface="assistant-actions"] [data-dshm-native-assistant-actions]{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;overflow:visible;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
 	// stock overlay 层只在真的承载模态时放行，避免把同层无关 portal 一起点亮。
 	'html[data-dshm-native-plugin-surface="assistant-actions"] [data-shell-overlay]:has([role="dialog"]){visibility:visible!important;z-index:100!important}',
 	// 原版模态本体：保留可见与交互层级；父级 overlay 由上面的 :has 规则放行。
@@ -6455,7 +6462,7 @@ const ASSISTANT_RENDER_CSS = ASSISTANT_ACTIONS_CSS
 	.split(ASSISTANT_RENDER_MODE_PREFIX + ' [role="dialog"]')
 	.join(ASSISTANT_RENDER_MODE_PREFIX + ':has(' + ASSISTANT_RENDER_VISIBLE_SELECTOR + ') [role="dialog"]')
 	+ ASSISTANT_RENDER_MODE_PREFIX + ' ' + ASSISTANT_RENDER_VISIBLE_SELECTOR
-	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;overflow:auto!important}';
+	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
 
 // user-before：与 assistant-render 同构派生，但只命中通过快照验证的专用可见属性；
 // CSS 不直接命中原始 user-before marker，错误 / 重复 / 空内容在判定前不会被点亮。
@@ -6468,7 +6475,7 @@ const USER_BEFORE_CSS = ASSISTANT_ACTIONS_CSS
 	.split(USER_BEFORE_MODE_PREFIX + ' [role="dialog"]')
 	.join(USER_BEFORE_MODE_PREFIX + ':has(' + USER_BEFORE_VISIBLE_SELECTOR + ') [role="dialog"]')
 	+ USER_BEFORE_MODE_PREFIX + ' ' + USER_BEFORE_VISIBLE_SELECTOR
-	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;overflow:auto!important}';
+	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
 
 function readAssistantActionsAttrText(node, name) {
 	try {
@@ -7776,7 +7783,10 @@ const SIDEBAR_SESSION_DETAILS_CSS = [
 	SIDEBAR_SESSION_DETAILS_SCOPE + '{background:transparent!important}',
 	SIDEBAR_SESSION_DETAILS_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
 	// 目标卡：原版根 renderer 产出的唯一 section（属性值 = 会话 id），有界居中覆盖。
-	SIDEBAR_SESSION_DETAILS_SCOPE + ' [' + SIDEBAR_SESSION_DETAILS_ATTR + ']{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
+	// 【2026-12-14 同类卡纪律】与 hero-options / assistant-actions 统一：详情卡不是滚动容器
+	// （`overflow:visible`），插件交互出来的菜单 / 列表浮层才能画到卡外；长内容由内层原版
+	// 结构自己承担，不靠裁这张卡。
+	SIDEBAR_SESSION_DETAILS_SCOPE + ' [' + SIDEBAR_SESSION_DETAILS_ATTR + ']{position:fixed!important;inset:auto!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:calc(100vw - 32px)!important;overflow:visible;box-sizing:border-box;padding:8px;border-radius:var(--dsw-radius-xl,16px);background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-label-primary,#1f2328);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));box-shadow:0 8px 32px rgba(0,0,0,.18);visibility:visible!important}',
 	// 正常 Web 主区 / 输入区：这是未选中侧栏上下文，原生外壳已有自己的 chrome。
 	SIDEBAR_SESSION_DETAILS_SCOPE + ' [data-conversation-region],'
 		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [data-composer-seat],'

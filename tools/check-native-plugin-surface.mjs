@@ -2120,6 +2120,32 @@ function checkAssistantActions(source) {
   assert.equal(verifiedToastOwner.getAttribute(toastOwner), null);
   assert.equal(state.sandbox.__DSHM_NATIVE_ASSISTANT_ACTIONS_STATUS__, undefined);
   assert.equal(timers.length, 0, 'a successful open must not schedule retries');
+
+  // 同类 marker 卡的裁剪纪律（2026-12-14）：消息动作条与单张 action-card 都是**有界居中卡**，
+  // 与 hero 面同一形态——插件在卡里交互出来的浮层是绝对定位子节点，卡片一旦是滚动容器
+  // （`overflow:auto` + `max-height`）就被裁成一条，a11y 有节点、屏上看不到也点不到。
+  const cssStart = source.indexOf('const ASSISTANT_ACTIONS_CSS = [');
+  const cssEnd = source.indexOf("].join('');", cssStart);
+  assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the assistant actions css block must stay extractable');
+  const actionsCss = source.slice(cssStart, cssEnd);
+  assert.ok(actionsCss.includes('max-width:calc(100vw - 32px)!important;overflow:visible'),
+    'the assistant actions card must not clip absolutely positioned plugin popups');
+  assert.equal(actionsCss.includes('overflow:auto'), false,
+    'the assistant actions card must never become a scroll container (it would crop plugin popups)');
+  assert.equal(actionsCss.includes('max-height:calc(100vh - 32px)'), false,
+    'the assistant actions card must not cap its height without a scroll body (popups would still be cropped)');
+  // 整段渲染面（assistant-render / user-before）是另一类：必须由派生规则自己保持**有界**纵向滚动。
+  // base 卡已改成 `overflow:visible` 且不再带 `max-height`，派生规则只补 `overflow:auto`
+  // 会得到"没有高度约束的自动高度"——长消息直接溢出屏幕且滚不动，必须同时补回 `max-height`。
+  for (const name of ['ASSISTANT_RENDER_CSS', 'USER_BEFORE_CSS']) {
+    const start = source.indexOf('const ' + name + ' = ASSISTANT_ACTIONS_CSS');
+    assert.ok(start >= 0, name + ' must stay derived from the assistant actions css');
+    const tail = source.slice(start, start + 1400);
+    assert.ok(tail.includes('overflow:auto!important'),
+      name + ' must keep its own scroll region for full-message rendering');
+    assert.ok(tail.includes('max-height:calc(100vh - 32px)!important'),
+      name + ' must restore the viewport height cap lost from the shared base rule');
+  }
 }
 
 /*
@@ -2344,6 +2370,19 @@ function checkSidebarSessionDetails(source) {
   assert.equal(state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
     'the root mode attribute must be removed on unload');
   assert.equal(opened, 0);
+
+  // 同类 marker 卡的裁剪纪律（2026-12-14）：详情卡与 hero / assistant-actions 同一形态，
+  // 一旦是滚动容器，卡里交互出来的菜单 / 列表浮层就被裁成一条。
+  const cssStart = source.indexOf('const SIDEBAR_SESSION_DETAILS_CSS = [');
+  const cssEnd = source.indexOf("].join('');", cssStart);
+  assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the sidebar session details css block must stay extractable');
+  const detailsCss = source.slice(cssStart, cssEnd);
+  assert.ok(detailsCss.includes('max-width:calc(100vw - 32px)!important;overflow:visible'),
+    'the sidebar session details card must not clip absolutely positioned plugin popups');
+  assert.equal(detailsCss.includes('overflow:auto'), false,
+    'the sidebar session details card must never become a scroll container');
+  assert.equal(detailsCss.includes('max-height:calc(100vh - 32px)'), false,
+    'the sidebar session details card must not cap its height without a scroll body');
 }
 
 /*
@@ -4680,11 +4719,53 @@ if (process.argv.includes('--self-test')) {
   assert.ok(heroHidesBody !== original, 'expected hero options css mutation anchor was not found');
   assert.throws(() => checkHeroOptions(heroHidesBody));
   // hero 卡自裁剪（回到 overflow:auto）⇒ 插件浮层被裁成一条，fixture 必须红。
+  // 锚点必须带 hero 专属的 marker 属性：assistant-actions / sidebar-session-details 现在
+  // 也是 `...max-width:calc(100vw - 32px)!important;overflow:visible`，只用尾串会误改同类卡。
+  const heroRuleStart = 'html[data-dshm-native-plugin-surface="hero-options"] [data-dshm-native-hero-options]{';
+  const heroRuleFrom = original.indexOf(heroRuleStart);
+  const heroRuleTo = original.indexOf(';box-sizing', heroRuleFrom);
+  assert.ok(heroRuleFrom >= 0 && heroRuleTo > heroRuleFrom,
+    'expected hero options card rule anchor was not found');
+  const heroRule = original.slice(heroRuleFrom, heroRuleTo);
   const heroClipsPopup = original.replace(
-    'max-width:calc(100vw - 32px)!important;overflow:visible',
-    'max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto');
+    heroRule,
+    heroRule.replace('overflow:visible', 'max-height:calc(100vh - 32px)!important;overflow:auto'));
   assert.ok(heroClipsPopup !== original, 'expected hero options clip mutation anchor was not found');
   assert.throws(() => checkHeroOptions(heroClipsPopup));
+  // 同类 marker 卡回到滚动容器（max-height + overflow:auto）⇒ 卡内插件浮层被裁，fixture 必须红。
+  const ACTIONS_CARD_RULE = '[data-dshm-native-assistant-actions]{position:fixed!important;inset:auto!important;'
+    + 'left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;'
+    + 'width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;'
+    + "max-width:calc(100vw - 32px)!important;overflow:visible";
+  const assistantActionsClipsPopup = original.replace(
+    ACTIONS_CARD_RULE,
+    ACTIONS_CARD_RULE.replace('overflow:visible', 'max-height:calc(100vh - 32px)!important;overflow:auto'));
+  assert.ok(assistantActionsClipsPopup !== original,
+    'expected assistant actions clip mutation anchor was not found');
+  assert.throws(() => checkAssistantActions(assistantActionsClipsPopup));
+  const DETAILS_CARD_RULE = "SIDEBAR_SESSION_DETAILS_ATTR + ']{position:fixed!important;inset:auto!important;"
+    + 'left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;'
+    + 'width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;'
+    + "max-width:calc(100vw - 32px)!important;overflow:visible";
+  const sidebarDetailsClipsPopup = original.replace(
+    DETAILS_CARD_RULE,
+    DETAILS_CARD_RULE.replace('overflow:visible', 'max-height:calc(100vh - 32px)!important;overflow:auto'));
+  assert.ok(sidebarDetailsClipsPopup !== original,
+    'expected sidebar session details clip mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionDetails(sidebarDetailsClipsPopup));
+  // 整段渲染面丢了自己的滚动区 ⇒ 必须判红（这条不能被 marker 卡纪律误伤）。
+  const renderLosesScroll = original.replace(
+    'max-height:calc(100vh - 32px)!important;overflow:auto!important}',
+    'max-height:calc(100vh - 32px)!important}');
+  assert.ok(renderLosesScroll !== original, 'expected assistant render scroll mutation anchor was not found');
+  assert.throws(() => checkAssistantActions(renderLosesScroll));
+  // 只留 `overflow:auto`、不补 `max-height` ⇒ 自动高度下滚不动，同样必须判红。
+  const renderLosesHeightCap = original.replace(
+    'max-height:calc(100vh - 32px)!important;overflow:auto!important}',
+    'overflow:auto!important}');
+  assert.ok(renderLosesHeightCap !== original,
+    'expected assistant render height cap mutation anchor was not found');
+  assert.throws(() => checkAssistantActions(renderLosesHeightCap));
   const noRetry = original.replace('dock.opened = openSessionOnce(dock.sessionId);', 'dock.opened = true;');
   assert.ok(noRetry !== original, 'expected dock retry mutation anchor was not found');
   assert.throws(() => checkDock(noRetry));
