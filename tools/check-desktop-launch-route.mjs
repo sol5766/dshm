@@ -269,7 +269,7 @@ export function collectProblems(sources = readAll()) {
   if (!pending.includes('this.pendingDesktopLaunch = undefined;')) {
     problems.push('启动目标已消费后仍阻断正常会话恢复');
   }
-  const dispatch = methodBody(workspace, 'private dispatchDesktopLaunch(request: DesktopLaunchRequest): void');
+  const dispatch = methodBody(workspace, 'private dispatchDesktopLaunch(request: DesktopLaunchRequest, fromStartup: boolean = false): void');
   if (!dispatch.includes('this.openSessionById(request.sessionId)')) {
     problems.push('open-session 未复用既有会话打开流程');
   }
@@ -277,7 +277,7 @@ export function collectProblems(sources = readAll()) {
     problems.push('new-session 未复用既有新建会话流程');
   }
   if (!dispatch.includes("request.action === 'open-diagnostics'") ||
-    !dispatch.includes('this.openDiagnosticsSurface();')) {
+    !dispatch.includes('this.openDiagnosticsSurface(fromStartup);')) {
     problems.push('原生工作台未承接诊断类通知');
   }
   if (!dispatch.includes("request.action !== 'open-session' && request.action !== 'open-pending'")) {
@@ -403,7 +403,7 @@ if (process.argv.includes('--self-test')) {
     },
     {
       name: '原生工作台不承接诊断路由',
-      mutate: (s) => ({ ...s, workspace: s.workspace.replace('this.openDiagnosticsSurface();', '') }),
+      mutate: (s) => ({ ...s, workspace: s.workspace.replace('this.openDiagnosticsSurface(fromStartup);', '') }),
     },
     {
       name: '待处理事项退化为普通开会话',

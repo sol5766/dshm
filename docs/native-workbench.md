@@ -633,6 +633,16 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - 未覆盖：长会话贴顶时 `trackChatScroll` 会立刻拉上一页，历史行的「加载更早 / 正在加载」态几乎不可见（与 WebUI 贴顶自动加载同口径），只在两页会话上取到终态；帧率只覆盖旧页滚动手势窗口，不含流式生成与首屏。
 - 证据 `dist/acceptance/20261213-coldpreview-history/`（`round.json`、`layout-before-fix.json`、`layout-after-coldstart.json`、`layout-history-row-visible.json`、`layout-restart-qaw3.json`、`layout-single-page-session.json`、`screen-history-row-visible.jpeg`）与 `dist/acceptance/20261213-perf-paging/`（`paging.json`、`frames-older-page.json`、`qascroll.trace`）。
 
+## 全量门禁与基线对照（2026-12-13）
+
+原生兼容每轮的判据不能只看「这一轮改的那几条门禁绿了」。本轮把 `.github/workflows/gates.yml` 里的 **116 条**门禁在当前工作台（`72e8667f`）与基线工作树（`da9b3ef5`，独立 `git worktree`）各跑一遍，按门禁逐条对账：
+
+- 当前 28 条 `rc≠0`，基线 34 条；**「现在红、基线绿」为 0 条**（没有新增回归），「基线红、现在绿」6 条。
+- 6 条里 1 条是真修复：[`check-desktop-launch-route`](../tools/check-desktop-launch-route.mjs) 仍按旧串匹配（`dispatchDesktopLaunch` 已加 `fromStartup` 形参、诊断路由已改成 `openDiagnosticsSurface(fromStartup)`），基线同样判红 ⇒ 长期红，不是本轮引入。另 1 条 [`check-picker-api23`](../tools/check-picker-api23.mjs) 把 `compatibleSdkVersion` 归一后再比，免得判据取决于本机 `build-profile.json5` 的引号写法（签名工具会改写成单引号）。
+- 其余 4 条（`check-cot-translation-live`、`check-foldable-sidebar`、`check-ws-self-heal`、`gen-oss-notices`）在基线是 `rc=2`「没跑成」：干净 worktree 没有 gitignore 的 `dist/core` 核心树。`check-doc-refs` 同样如此——它按 `../dist/acceptance/<批次>/` 找证据目录，基线工作树没有这些目录，本树有 ⇒ 绿；这条的绿同时依赖本地证据目录存在，属既有口径而非本轮结论。
+- 随包声明同轮收口：三份 `OSS-NOTICES` 停在上一次随包内容（还写着 koffi / lxml 扩展 / UML 内核镜像，缺 QEMU 与 guest 内核），按当前 `hostruntime/libs/arm64-v8a`（52 个第三方 `.so`）重生成，`gen-oss-notices --check` 通过。
+- 28 条红全部在基线也红，与 ArkUI 兼容面无关（核心树/本地物料缺失、实现已漂移的既有欠账），本轮不动。证据：[`full-regression`](../dist/acceptance/20261213-full-regression/)（116 条清单、两树结果、六条差异门禁双跑原文、`round.json`）。
+
 ## 切换与草稿（当前行为）
 
 - 从工作台切到 WebUI 时，若当前会话有草稿文字、引用、附件或正在等待的发送，先弹确认「切换到 WebUI？」：草稿不会带入 WebUI；已保存的草稿可回原生工作台继续；未保存的内容可能丢失，附件可能需要重新添加；仍在等待的发送会在切换后取消。
