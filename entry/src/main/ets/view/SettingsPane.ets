@@ -53,9 +53,8 @@ import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProvider
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
-import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
-import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_KEY, PLUGIN_SECTIONS_VERSION_PREFIX,
-  desktopPluginSectionId, encodeDesktopPluginSections } from '../desktop/DesktopPluginSections';
+import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
+  from '../desktop/DesktopPluginSections';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
 
@@ -220,7 +219,7 @@ export struct SettingsPane {
    * 查询口（宿主 `settings/describe` 只有配置命名空间）。宿主把它持久化后写进 AppStorage，
    * 这里镜像成导航条目，选中即用 `presetSection` 让原版面直接落到该分区。
    */
-  @StorageProp('dshPluginSettingsSections') private pluginSectionsJson: string = '[]';
+  @StorageProp('dshPluginSettingsSections') @Watch('onCatalogChanged') private pluginSectionsJson: string = '[]';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
@@ -574,9 +573,21 @@ export struct SettingsPane {
     }
   }
 
-  /** 把页面报上来的原版分区目录写回 AppStorage（宿主负责持久化）。 */
-  private publishPluginSections(rows: DesktopNativePluginSection[]): void {
-    AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, encodeDesktopPluginSections(rows));
+  /**
+   * 目录变了：正在看的第三方分区被停用（已不在目录里）就退回「插件接口」。
+   *
+   * 原版面自己会回落到第一条分区，但原生导航的选中项还停在已经不存在的 id 上；
+   * 目录为空（还没读到）时不动，避免首次打开设置时误跳。
+   */
+  private onCatalogChanged(): void {
+    const id: string = this.pluginSectionIdOf(this.section);
+    if (id.length === 0) { return; }
+    const rows: PluginSectionRow[] = this.pluginSectionRows();
+    if (rows.length === 0) { return; }
+    for (let index = 0; index < rows.length; index++) {
+      if (rows[index].id === id) { return; }
+    }
+    this.onSelectSection('settings.native-plugin-interfaces');
   }
 
   /**
@@ -919,7 +930,6 @@ export struct SettingsPane {
       launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
       shareOriginalWebStorage: true,
       presetSection: this.pluginSectionIdOf(this.section),
-      onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },
       onClose: (): void => { this.onSelectSection('settings.general'); }
     }).layoutWeight(1)
   }
@@ -991,8 +1001,6 @@ export struct SettingsPane {
       } else {
         DesktopNativePluginSurface({ launchUrl: this.desktopPluginSurfaceUrl, compact: this.settingsCompact,
           shareOriginalWebStorage: true,
-          // 这一面就是目录的来源：用户在这里看到的原版分区，宿主记下来镜像进导航。
-          onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },
           onClose: (): void => { this.onSelectSection('settings.general'); } }).layoutWeight(1)
       }
     }

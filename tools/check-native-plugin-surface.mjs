@@ -4994,6 +4994,26 @@ if (process.argv.includes('--self-test')) {
   assert.ok(panePrivatePrefix !== settingsPane, 'expected pane prefix mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane: panePrivatePrefix, pluginSectionsModule, workspacePage }));
+  // 停用正在看的第三方分区：不回退 ⇒ 导航选中项停在已不存在的 id 上。
+  const paneNoSectionFallback = settingsPane.replace(
+    "    this.onSelectSection('settings.native-plugin-interfaces');\n", '');
+  assert.ok(paneNoSectionFallback !== settingsPane, 'expected section fallback mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: paneNoSectionFallback, pluginSectionsModule, workspacePage }));
+  const paneFallbackBeforeCatalog = settingsPane.replace(
+    '    const rows: PluginSectionRow[] = this.pluginSectionRows();\n    if (rows.length === 0) { return; }',
+    '    const rows: PluginSectionRow[] = this.pluginSectionRows();');
+  assert.ok(paneFallbackBeforeCatalog !== settingsPane,
+    'expected catalog guard mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: paneFallbackBeforeCatalog, pluginSectionsModule, workspacePage }));
+  // 设置壳里的原版面重新变成写者 ⇒ 半份目录可能把完整目录覆盖掉（真机丢过「费用」）。
+  const paneWritesCatalog = settingsPane.replace(
+    '      presetSection: this.pluginSectionIdOf(this.section),',
+    '      presetSection: this.pluginSectionIdOf(this.section),\n      onSections: (rows: DesktopNativePluginSection[]): void => { },');
+  assert.ok(paneWritesCatalog !== settingsPane, 'expected pane catalog writer mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: paneWritesCatalog, pluginSectionsModule, workspacePage }));
   const mirrorNoVersion = pluginSectionsModule.replace("const PLUGIN_SECTIONS_VERSION: string = 'v2|';", '');
   assert.ok(mirrorNoVersion !== pluginSectionsModule, 'expected mirror version mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
@@ -5035,8 +5055,8 @@ function checkSettingsSectionMirror(input) {
     'restart must clear the preset marker');
 
   const pane = input.settingsPane;
-  assert.ok(pane.includes("@StorageProp('dshPluginSettingsSections') private pluginSectionsJson: string = '[]';"),
-    'settings pane must read the mirrored catalog from AppStorage');
+  assert.ok(pane.includes("@StorageProp('dshPluginSettingsSections') @Watch('onCatalogChanged') private pluginSectionsJson: string = '[]';"),
+    'settings pane must read the mirrored catalog from AppStorage and react to changes');
   assert.ok(pane.includes('this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length)'),
     'settings navigation must render the third-party sections through the shared prefix');
   assert.equal((pane.match(/pluginSectionRows\(\)/g) ?? []).length >= 2, true,
@@ -5045,12 +5065,20 @@ function checkSettingsSectionMirror(input) {
     'the shell must route plugin sections to the original surface');
   assert.ok(pane.includes('presetSection: this.pluginSectionIdOf(this.section),'),
     'the original surface must receive the selected section');
-  assert.ok(pane.includes('onSections: (rows: DesktopNativePluginSection[]): void => { this.publishPluginSections(rows); },'),
-    'the surface must publish its catalog back to the host');
-  assert.ok(pane.includes('AppStorage.setOrCreate<string>(PLUGIN_SECTIONS_KEY, encodeDesktopPluginSections(rows));'),
-    'publishing must write the versioned AppStorage mirror through the shared encoder');
+  // 目录只有一个写者（宿主侧那块静默收尾的目录面）：设置壳里的原版面只读不写，
+  // 否则同一份 AppStorage 会被"刚打开、还没注册全"的页面用半份目录覆盖（真机丢过「费用」）。
+  assert.ok(!pane.includes('onSections'),
+    'the settings pane must not write the catalog: one settle-based surface owns it');
+  assert.ok(pane.includes("import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }"),
+    'the pane must share the section id prefix and version prefix instead of a private copy');
   assert.ok(pane.includes('this.pluginSectionsJson.indexOf(PLUGIN_SECTIONS_VERSION_PREFIX) !== 0'),
     'the mirror must reject values without the version prefix');
+  assert.ok(pane.includes('private onCatalogChanged(): void {'),
+    'the pane must react when a plugin section disappears from the catalog');
+  assert.ok(pane.includes("    this.onSelectSection('settings.native-plugin-interfaces');"),
+    'a vanished plugin section must fall back to the plugin interfaces page');
+  assert.ok(pane.includes('    const rows: PluginSectionRow[] = this.pluginSectionRows();\n    if (rows.length === 0) { return; }'),
+    'the fallback must not run before the catalog arrived');
 
   const module = input.pluginSectionsModule;
   assert.ok(module.includes("const PLUGIN_SECTIONS_STORE: string = 'dshm_desktop_plugin_nav_sections';"),
@@ -5092,6 +5120,8 @@ function checkSettingsSectionMirror(input) {
     'the ownership key must fall back to the selection host');
   assert.ok(page.includes('saveDesktopPluginSections(context, key, this.pluginSectionsJson);'),
     'the page must persist catalog changes');
+  assert.ok(page.includes("AppStorage.setOrCreate<string>('dshPluginSettingsSections', value);"),
+    'the workspace must be the only catalog writer');
   assert.ok(page.includes('private PluginCatalogBootstrap() {'),
     'the first-run bootstrap surface is missing');
   assert.ok(page.includes('if (this.pluginCatalogBootstrapNeeded()) {'),
