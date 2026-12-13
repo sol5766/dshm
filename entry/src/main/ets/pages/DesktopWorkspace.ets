@@ -735,6 +735,13 @@ struct DesktopWorkspace {
   private startupPage?: DesktopNativeDestination;
   private startupPageScope: string = '';
   private startupPageSelection: number = 0;
+  /**
+   * 冷启要回到的设置分区（空串表示不回到设置）。
+   *
+   * 启动接管流程会先开工作区，设置页的恢复因此要自己在 ready 之后再补一拍：
+   * 只认本次启动读到的那一页，消费即清空，用户先点过别处（版本变了）就不抢。
+   */
+  private startupSettingsSection: string = '';
   private earlyGeneralPage?: DesktopNativeDestination;
   private settingsClosingByUser: boolean = false;
   private settingsRestoreVersion: number = 0;
@@ -1143,6 +1150,7 @@ struct DesktopWorkspace {
       this.startupPageSelection = this.nativeSelectionVersion;
       const page = this.startupPage;
       if (page !== undefined) {
+        this.startupSettingsSection = page.settings ?? '';
         this.localWorkspaceResumePage = page.settings ? 'settings' : page.schedule ? 'schedule' : 'plugins';
         if (page.settings === 'settings.general') {
           this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
@@ -1803,6 +1811,7 @@ struct DesktopWorkspace {
       else { this.openLiveLocalResumeIntent(); }
       this.requestWorkspaceApplications();
       this.resumeWorkspaceOpen();
+      this.openStartupSettingsPage();
       this.scheduleLocalWorkspaceResume();
       this.localResumeLiveFrame(false);
       this.syncDraftSend();
@@ -4254,6 +4263,27 @@ struct DesktopWorkspace {
         this.openSettings(section);
       }
     }));
+  }
+
+  /**
+   * 冷启回到上次的设置页（含第三方 `plugin-section:<id>`）。
+   *
+   * 启动接管流程会先开工作区，设置页要自己补开一次；只在本次启动读到的那一页、
+   * 且用户还没有别的选中目标时开。打开后由 `rememberLocalPage` 继续记住这个分区。
+   */
+  private openStartupSettingsPage(): void {
+    const section: string = this.startupSettingsSection;
+    if (section.length === 0) { return; }
+    this.startupSettingsSection = '';
+    /*
+     * 不能和 ready 同一拍开：启动这几拍里会先自动选中会话，选中过程会把刚打开的设置关掉。
+     * 等它落定再补开；这期间用户自己点过别处（切换 / 新建 / 已开设置）就不抢。
+     */
+    setTimeout((): void => {
+      if (!this.pageActive || this.settingsOpen || this.switching || this.creating ||
+        this.panel !== 'session' || this.nativeHandoff.length > 0) { return; }
+      this.openSettingsAfterFrame(section);
+    }, 1200);
   }
 
   private restoreSavedChild(saved: DesktopSavedChildSelection): boolean {

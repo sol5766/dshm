@@ -4956,6 +4956,17 @@ if (process.argv.includes('--self-test')) {
   assert.ok(bootstrapNotLive !== workspacePage, 'expected live catalog mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNotLive }));
+  // 冷启回到上次设置页：漏掉这一拍 ⇒ 冷启永远落回工作区。
+  const startupSettingsNotConsumed = workspacePage.replace('      this.openStartupSettingsPage();\n', '');
+  assert.ok(startupSettingsNotConsumed !== workspacePage, 'expected startup settings mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: startupSettingsNotConsumed }));
+  const startupSettingsNotCaptured = workspacePage.replace(
+    '        this.startupSettingsSection = page.settings ?? \'\';\n', '');
+  assert.ok(startupSettingsNotCaptured !== workspacePage,
+    'expected startup settings capture mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: startupSettingsNotCaptured }));
   const bootstrapNoSettleRearm = workspacePage.replace(
     '    this.armPluginBootstrapSettle();\n', '');
   assert.ok(bootstrapNoSettleRearm !== workspacePage, 'expected bootstrap settle rearm mutation anchor was not found');
@@ -5092,6 +5103,21 @@ function checkSettingsSectionMirror(input) {
     'the bootstrap catalog must be accepted into the mirror');
   assert.ok(page.includes('setTimeout((): void => { this.pluginCatalogBootstrapDone = true; }, 25000);'),
     'the bootstrap needs a timeout so a dead page cannot stay mounted');
+  // 冷启恢复：启动接管流程会先开工作区，设置页必须自己补一拍（原版 WebUI 刷新后仍在原分区）。
+  assert.ok(page.includes("  private startupSettingsSection: string = '';"),
+    'the startup settings section slot is missing');
+  assert.ok(page.includes("        this.startupSettingsSection = page.settings ?? '';"),
+    'the startup settings section must be captured when the last page is read');
+  assert.ok(page.includes('      this.openStartupSettingsPage();\n'),
+    'the ready path must consume the startup settings section');
+  assert.ok(page.includes('private openStartupSettingsPage(): void {'),
+    'the startup settings restore step is missing');
+  assert.ok(page.includes('if (!this.pageActive || this.settingsOpen || this.switching || this.creating ||'),
+    'the startup settings restore must not steal an explicit destination');
+  assert.ok(page.includes("    this.startupSettingsSection = '';"),
+    'the startup settings section must be consumed once');
+  assert.ok(page.includes('      this.openSettingsAfterFrame(section);\n    }, 1200);'),
+    'the startup settings restore must wait for the startup session selection to settle');
 }
 
 console.log('Native plugin settings, right-dock, main panels, session header, shell overlay, native menu, command menu, sidebar-more, conversation views and assistant actions passed.');
