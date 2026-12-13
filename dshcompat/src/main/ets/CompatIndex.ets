@@ -167,6 +167,7 @@ export interface VersionCheck {
  *                 证据：.research/protocol/drift-0.2.2-rc.1-to-rc.2.json 与两版 authoritative 契约。
  */
 const SUPPORTED_VERSIONS: string[] = [
+  '0.3.0-rc.1', // 326 个端点、43 个流式，已离线核对调用契约
   '0.2.2-rc.4',
   '0.2.2-rc.3',
   '0.2.2-rc.2',
@@ -339,13 +340,13 @@ export function evaluateCapability(id: string, probes: ProbeTable): CapabilitySt
   for (let i = 0; i < cap.requires.length; i++) {
     classify(cap.requires[i], probes, present, missing, unknown);
   }
-  // 可选端点只统计，不影响可用性
+  // 旧 Host 缺少 models/catalog 等可选端点时，仍可使用会话和设置。
+  const available: boolean = missing.length === 0;
   const optionalUnknown: string[] = [];
   for (let i = 0; i < cap.optional.length; i++) {
     classify(cap.optional[i], probes, present, missing, optionalUnknown);
   }
 
-  const available: boolean = missing.length === 0;
   const hint: string = available
     ? ''
     : `${cap.missingHint}（缺少端点：${missing.join('、')}）`;

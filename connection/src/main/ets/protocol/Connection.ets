@@ -549,7 +549,7 @@ export class Connection {
         // "HTTP 400（session/list）"，下一步仍要猜。这与 E71 的教训同源：**先让错误自己说话**。
         `传输失败：HTTP ${outcome.status}（${endpoint}）`
           + (outcome.body.length > 0 ? `：${outcome.body.substring(0, 300)}` : ''),
-        outcome.body.substring(0, 200)));
+        outcome.body.substring(0, 200), outcome.status));
     }
     if (outcome.body.length === 0) {
       return rpcFail(RemoteFailure.parse(`空响应体（${endpoint}）`));

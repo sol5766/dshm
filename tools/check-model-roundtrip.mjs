@@ -285,7 +285,8 @@ try {
    * 服务的 provider；`failures` 是加载失败的 provider 及其原因。三者合起来回答：
    * 端侧这份 profile 到底有没有可用的模型路由。
    */
-  const catalog = await rpc('session/modelCatalog', {}, cookie);
+  let catalog = await rpc('models/catalog', {}, cookie);
+  if (catalog.status === 404) catalog = await rpc('session/modelCatalog', {}, cookie);
   const catalogValue = catalog.parsed?.result?.value ?? catalog.parsed?.result?.error;
   console.log(`catalog  ${JSON.stringify(catalogValue).slice(0, 500)}`);
   if (args.includes('--catalog-only')) {
