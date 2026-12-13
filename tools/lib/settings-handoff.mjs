@@ -267,3 +267,56 @@ export function patchSessionHeaderCollapsedPanel(stage) {
   writeFileSync(pending, next);
   renameSync(pending, file);
 }
+
+/*
+ * 【2026-12-13 侧栏页脚】stock `.footerActions` 是 `sidebar.footer.action` 的挂载点，但 CSS module
+ * 类名带哈希，原生侧选不中，插件自己也不给稳定标识。这里给块加一个稳定属性供
+ * `sidebar-footer` companion 定位；同时**只在该模式下**把槽位 `wide` 强制为真 ——
+ * 原生侧栏一直是展开态，页脚块宽度由原生给，窄档只会画一个无文本图标（见
+ * `@kt11/dsh-deepseek-balance` 的 `RailButton` 分支）。普通 WebUI（无 mode）逐字节不变。
+ */
+export const sidebarFooterFile = 'node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js';
+
+const sidebarFooterMarker = '/* DSHM_SIDEBAR_FOOTER */';
+const sidebarFooterAnchor =
+  'className:SidebarRoot_module_css_default.footerActions,children:renderSlot(`sidebar.footer.action`,{wide})';
+const sidebarFooterLegacyAttr = '/* DSHM_SIDEBAR_FOOTER_ATTR */"data-dshm-native-sidebar-footer":"",';
+const sidebarFooterBody = () =>
+  'className:SidebarRoot_module_css_default.footerActions,'
+  + sidebarFooterMarker
+  + '"data-dshm-native-sidebar-footer":"",'
+  + 'children:renderSlot(`sidebar.footer.action`,'
+  + '{wide:wide||globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__===`sidebar-footer`})';
+
+/**
+ * 给侧栏页脚动作块打稳定属性（幂等：新标记在就跳过）。
+ * 兼容上一轮试做留下的两种旧形态（属性插在 `{` 之后 / 只有属性没有 wide 强制）：
+ * 先把旧属性片段整体摘掉再重打，避免同一属性出现两次。
+ * @param source - 编译产物体内文本。
+ * @param enabled - 关掉时仍做锚点校验（fail loudly），但不改文本。
+ * @returns 打补丁后的文本。
+ */
+export function sidebarFooterSource(source, enabled = true) {
+  const legacyCount = source.split(sidebarFooterLegacyAttr).length - 1;
+  const base = legacyCount > 0 ? source.split(sidebarFooterLegacyAttr).join('') : source;
+  if (base.includes(sidebarFooterMarker)) {
+    if (!enabled) return source;
+    return base;
+  }
+  if (base.split(sidebarFooterAnchor).length !== 2) {
+    throw new Error('Review WebUI sidebar footer anchor: ' + sidebarFooterAnchor.slice(0, 90));
+  }
+  if (!enabled) return source;
+  return base.replace(sidebarFooterAnchor, () => sidebarFooterBody());
+}
+
+/** 把侧栏页脚补丁落到 stage 树上。 */
+export function patchSidebarFooter(stage) {
+  const file = join(stage, sidebarFooterFile);
+  const current = readFileSync(file, 'utf8');
+  const next = sidebarFooterSource(current);
+  if (current === next) return;
+  const pending = file + '.dshm-' + process.pid + '.tmp';
+  writeFileSync(pending, next);
+  renameSync(pending, file);
+}

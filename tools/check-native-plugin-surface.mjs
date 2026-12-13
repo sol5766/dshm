@@ -6,6 +6,7 @@ import {
   settingsEmbedOnboardingSource,
   sessionHeaderCollapsedPanelSource,
   sessionHeaderUtilitiesSource,
+  sidebarFooterSource,
 } from './lib/settings-handoff.mjs';
 
 const client = new URL('../hostcore/plugins/dshm-native-plugin-surface/lib/client.js', import.meta.url);
@@ -2451,11 +2452,13 @@ function checkSidebarSessionRowSurface(source) {
     'the row projection must report its own hover so the host can hold the anchor');
   assert.ok(source.includes('if (this.rowProjectionMode()) { return false; }'),
     'the row projection must never take keyboard focus away from the native rows');
-  assert.ok(source.includes('!this.inlineActionMenuMode() && !this.rowProjectionMode()) { this.statusOverlay() }'),
+  assert.ok(source.includes('!this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode()) { this.statusOverlay() }'),
     'the row projection must never paint the loading / failure card');
+  assert.ok(source.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||'),
+    'the row projection must share the workspace storage or first-run dialogs replay forever');
 
   const start = source.indexOf('    // 行内投影只认精确会话');
-  const end = source.indexOf('    // 命令草稿写回要先于关窗与附件消费', start);
+  const end = source.indexOf('    // 页脚投影：没有会话闸门', start);
   assert.ok(start >= 0 && end > start, 'the row projection snapshot branch must stay extractable');
   const block = source.slice(start, end);
   assert.ok(block.includes('snapshot.sessionId === this.sessionId'),
@@ -2474,6 +2477,179 @@ function checkSidebarSessionRowSurface(source) {
   // 页面必须共享主工作台存储：incognito 会丢掉「公告已读」，每挂一次就再弹一次首启公告。
   assert.ok(source.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() ||'),
     'the row projection must share the workspace storage or first-run dialogs replay forever');
+}
+
+/**
+ * 侧栏页脚投影（`sidebar.footer.action`）：
+ *   · pack 补丁给 stock `.footerActions` 打稳定属性，且**只**在该 companion 模式里把槽位
+ *     `wide` 强制为真 —— 原生侧栏始终展开，窄档只会画一个无文本图标（`RailButton`）；
+ *   · 裁剪只藏 `#root`，**不**藏 body：原版详情弹层是 body 级 portal，藏了就连弹层一起没；
+ *   · 快照严格只有 `{ready, error, contentHeight}`，高度来自真实 DOM 量测。
+ */
+function checkSidebarFooter(source) {
+  const fixture = 'const a=(0,react_jsx_runtime.jsxs)(`div`,{className:SidebarRoot_module_css_default.footArea,children:['
+    + '(0,react_jsx_runtime.jsx)(`div`,{className:SidebarRoot_module_css_default.footerActions,'
+    + 'children:renderSlot(`sidebar.footer.action`,{wide})}),'
+    + '(0,react_jsx_runtime.jsx)(`div`,{className:SidebarRoot_module_css_default.settingsArea,'
+    + 'children:renderSlot(`sidebar.settings`,{wide})})]});';
+  const adapted = sidebarFooterSource(fixture);
+  assert.notEqual(adapted, fixture);
+  assert.equal(adapted.split('data-dshm-native-sidebar-footer').length, 2,
+    'the footer attribute must be inserted exactly once');
+  assert.equal(sidebarFooterSource(adapted), adapted, 'the footer patch must be idempotent');
+  assert.equal(sidebarFooterSource(fixture, false), fixture, 'a disabled footer patch must not modify the source');
+  assert.throws(() => sidebarFooterSource('changed upstream selector'), /anchor|Review/);
+  const wideExpr = '{wide:wide||globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__===`sidebar-footer`})';
+  assert.ok(adapted.includes(wideExpr), 'the footer slot must force wide in the companion mode');
+  const wideOf = (mode) => runInNewContext(
+    'var wide=false;({wide:wide||globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__===`sidebar-footer`}).wide',
+    { __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode });
+  assert.equal(wideOf('sidebar-footer'), true, 'the companion must always take the wide card branch');
+  for (const mode of [undefined, 'settings', 'right-dock', 'session-header']) {
+    assert.equal(wideOf(mode), false, 'normal WebUI and other companions must keep the stock wide flag');
+  }
+  // 上一轮试做产物（只有属性、没有 wide 强制）也要被就地补齐，而不是当成"已完成"跳过。
+  const legacy = fixture.replace('children:renderSlot(`sidebar.footer.action`,{wide})',
+    '/* DSHM_SIDEBAR_FOOTER_ATTR */"data-dshm-native-sidebar-footer":"",children:renderSlot(`sidebar.footer.action`,{wide})');
+  const repaired = sidebarFooterSource(legacy);
+  assert.ok(repaired.includes(wideExpr), 'a legacy attribute-only patch must be upgraded to force wide');
+  assert.equal(repaired.split('data-dshm-native-sidebar-footer').length, 2,
+    'the legacy upgrade must not insert the attribute twice');
+
+  let markers = [];
+  const slotContent = [];
+  assert.ok(source.includes("style.setProperty('width', width + 'px', 'important');"),
+    'the page must pin the footer block to the injected strip width');
+  assert.ok(source.includes('globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__'),
+    'the page must read the injected sidebar strip width');
+  const slotItem = {
+    tagName: 'DIV',
+    textContent: '',
+    getAttribute: () => null,
+    querySelectorAll: (selector) => selector === '*' ? slotContent : [],
+  };
+  const contentButton = () => ({ tagName: 'BUTTON', textContent: '', getAttribute: () => null });
+  const marker = () => ({
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 240, bottom: 64, width: 240, height: 64 }),
+    querySelectorAll: (selector) => selector === '[data-slot-item]' ? [slotItem] : [],
+  });
+  const state = boot(source, 'sidebar-footer', {
+    querySelectorAll: (selector) => selector === '[data-dshm-native-sidebar-footer]' ? markers : [],
+    documentBody: {},
+  });
+  const api = state.api;
+  assert.equal(api.mode, 'sidebar-footer', 'the bridge must declare the exact mode');
+
+  let snapshot = api.snapshot();
+  assert.deepEqual(Object.keys(snapshot).sort(), ['contentHeight', 'error', 'ready'],
+    'the snapshot must stay the strict footer shape');
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-footer-missing');
+  assert.equal(snapshot.contentHeight, 0);
+
+  markers = [marker(), marker()];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.error, 'sidebar-footer-ambiguous');
+
+  slotContent.length = 0;
+  markers = [marker()];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.error, 'sidebar-footer-empty');
+
+  slotContent.push(contentButton());
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.error, '');
+  assert.equal(snapshot.contentHeight, 64, 'the footer height must come from the real marker rect');
+
+  const cssStart = source.indexOf('const SIDEBAR_FOOTER_CSS = [');
+  const cssEnd = source.indexOf("].join('');", cssStart);
+  assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the sidebar footer css block must stay extractable');
+  const css = source.slice(cssStart, cssEnd);
+  assert.ok(css.includes("' #root{visibility:hidden!important}'"),
+    'the footer crop must hide the app root shell');
+  assert.equal(css.includes('body{visibility:hidden'), false,
+    'the footer crop must not hide body-level portals (the original details popup lives there)');
+  assert.ok(css.includes('position:fixed!important;left:0!important;'),
+    'the footer block must be pinned to the top-left of the host');
+  assert.ok(css.includes("' [data-shell-overlay]{visibility:hidden!important}'"),
+    'the footer crop must keep full-page shell overlays out');
+
+  for (const stop of state.cleanups) stop();
+  assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
+    'the footer bridge must be removed on unload');
+  assert.equal(state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
+    'the root mode attribute must be removed on unload');
+}
+
+/**
+ * 侧栏页脚投影的 ArkUI 半边：模式白名单、无会话闸门、按实测高度就绪、就绪后才接命中、
+ * 不画加载 / 失败状态卡；宿主只在**宿主地址就绪且侧栏展开**时挂载（上一轮就是挂早了停在
+ * `about:blank` 的 fallback），宽度取侧栏实际宽度（上一轮取成整窗）。
+ */
+function checkSidebarFooterSurface(source, page = workspacePage) {
+  assert.ok(source.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER: string = 'sidebar-footer';"),
+    'the footer projection mode must stay a named constant');
+  assert.ok(source.includes('  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER) {\n' +
+    '    return DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER;\n  }'),
+    'the footer projection mode must stay in the surface mode allowlist');
+  assert.ok(source.includes('const SIDEBAR_FOOTER_PROBE_HEIGHT: number = 32;'),
+    'the footer projection must keep a probe height so the document can lay out');
+  assert.ok(source.includes('const MAX_SIDEBAR_FOOTER_HEIGHT: number = 320;'),
+    'the footer projection must cap its height');
+  assert.ok(source.includes('(${measureFooter} && api.mode !== "sidebar-footer")'),
+    'the snapshot script must reject a page that is not in footer mode');
+  assert.ok(source.includes("var footerMarker = document.querySelector('[data-dshm-native-sidebar-footer]');"),
+    'the snapshot script must measure the real footer marker');
+  // 页脚与会话无关：没有会话时**不能**像行内投影那样拒载。
+  const sessionGate = source.indexOf('this.rowProjectionMode()) && this.sessionId.trim().length === 0');
+  assert.ok(sessionGate >= 0, 'the row projection session gate must stay extractable');
+  assert.equal(source.slice(sessionGate, sessionGate + 220).includes('sidebarFooterMode'), false,
+    'the footer projection must not require a session');
+
+  const start = source.indexOf('    // 页脚投影：没有会话闸门');
+  const end = source.indexOf('    // 命令草稿写回要先于关窗与附件消费', start);
+  assert.ok(start >= 0 && end > start, 'the footer projection snapshot branch must stay extractable');
+  const block = source.slice(start, end);
+  assert.ok(block.includes('snapshot.contentHeight'),
+    'the footer projection must size itself from the page-measured height');
+  assert.ok(block.includes('this.onFooterHeight(next);'),
+    'the footer projection must report its height to the host so the sidebar can make room');
+  assert.ok(block.includes('this.bodyReady = next > 0;'),
+    'the footer projection must stay hidden until the page reports a real height');
+  assert.equal(block.includes('this.sessionId'), false,
+    'the footer projection must not gate on a session');
+  assert.ok(source.includes('this.sidebarFooterMode() ?\n' +
+    '      (this.sidebarFooterHeight > 0 ? this.sidebarFooterHeight : SIDEBAR_FOOTER_PROBE_HEIGHT) :'),
+    'the footer host must grow from the measured height and fall back to the probe strip');
+  assert.ok(source.includes('if (this.sidebarFooterMode()) { return this.bodyReady; }'),
+    'the footer web may only take keyboard focus once the page is ready');
+  // 宿主侧：挂载条件与宽度来源。
+  assert.ok(page.includes('private sidebarFooterVisible(): boolean {'),
+    'the workspace must gate the footer host behind an explicit predicate');
+  assert.ok(page.includes('return this.hostUrl.length > 0 && !this.sidebarCollapsed &&'),
+    'the footer host must not mount before the host url is ready, nor while the sidebar is collapsed');
+  assert.ok(page.includes('if (this.sidebarFooterVisible()) {\n        this.SidebarFooterLayer()\n      }'),
+    'the footer host must be mounted at the workbench top level');
+  assert.ok(page.includes('if (!this.sidebarCollapsed && this.sidebarFooterHeight > 0) {\n          Blank().height(this.sidebarFooterHeight)\n        }'),
+    'the sidebar must reserve the measured footer height above the account row');
+  const layerStart = page.indexOf('private SidebarFooterLayer() {');
+  const layerEnd = page.indexOf('\n  @Builder', layerStart);
+  assert.ok(layerStart >= 0 && layerEnd > layerStart, 'the footer layer builder must stay extractable');
+  const layer = page.slice(layerStart, layerEnd);
+  assert.ok(layer.includes('onFooterHeight:'), 'the footer layer must consume the measured height');
+  assert.ok(layer.includes('sidebarFooterWidth: this.sidebarFooterLayerWidth()'),
+    'the footer layer must hand the sidebar strip width to the surface');
+  assert.ok(page.includes('const width: number = track - this.sidebarFooterInset() * 2;'),
+    'the footer width must be the sidebar track minus both insets');
+  // 宿主页保持整窗宽（宽档布局），只有命中区与页脚块宽度跟着侧栏走。
+  assert.ok(source.includes('globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__ = ${Math.round(this.sidebarFooterWidth)};'),
+    'the footer surface must inject the sidebar strip width into the page');
+  assert.ok(source.includes('return { x: 0, y: 0, width: this.sidebarFooterWidth, height: this.sidebarFooterHeight };'),
+    'the footer surface must only take hits inside the sidebar strip');
+  assert.ok(layer.includes('.padding({ left: this.sidebarFooterInset(), right: this.sidebarFooterInset(),'),
+    'the footer layer must inset itself to the sidebar track');
 }
 
 /*
@@ -4432,6 +4608,8 @@ checkHeroOptions(original);
 checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
 checkSidebarSessionRowSurface(nativeSurface);
+checkSidebarFooter(original);
+checkSidebarFooterSurface(nativeSurface);
 checkCordisPanelTarget(original, nativeSurface);
 checkSurfaceWindowOpen(nativeSurface);
 checkPluginEpochReload(nativeSurface);
@@ -4460,6 +4638,25 @@ if (process.argv.includes('--self-test')) {
     original.replace("const SECTION_VIEW_FACTORY = 'settings.section.view';",
       "const SECTION_VIEW_FACTORY = 'settings.invalid.view';"),
   ];
+  // 侧栏页脚：空槽位当就绪 / 裁剪切回 body 隐藏 / 高度不回填 / 挂载不等宿主地址 ⇒ 逐一判红。
+  const footerEmptyReady = original.replace(
+    "return { ready: false, error: 'sidebar-footer-empty', height: 0 };",
+    "return { ready: true, error: '', height: 0 };");
+  assert.ok(footerEmptyReady !== original, 'expected sidebar footer empty mutation anchor was not found');
+  assert.throws(() => checkSidebarFooter(footerEmptyReady));
+  const footerHidesBody = original.replace(
+    "SIDEBAR_FOOTER_SCOPE + ' #root{visibility:hidden!important}'",
+    "SIDEBAR_FOOTER_SCOPE + ' body{visibility:hidden!important}'");
+  assert.ok(footerHidesBody !== original, 'expected sidebar footer css mutation anchor was not found');
+  assert.throws(() => checkSidebarFooter(footerHidesBody));
+  const footerNoReport = nativeSurface.replace('this.onFooterHeight(next);', '');
+  assert.ok(footerNoReport !== nativeSurface, 'expected sidebar footer height report anchor was not found');
+  assert.throws(() => checkSidebarFooterSurface(footerNoReport));
+  const footerMountsEarly = workspacePage.replace(
+    'return this.hostUrl.length > 0 && !this.sidebarCollapsed &&',
+    'return !this.sidebarCollapsed &&');
+  assert.ok(footerMountsEarly !== workspacePage, 'expected sidebar footer mount gate anchor was not found');
+  assert.throws(() => checkSidebarFooterSurface(nativeSurface, footerMountsEarly));
   const noRetry = original.replace('dock.opened = openSessionOnce(dock.sessionId);', 'dock.opened = true;');
   assert.ok(noRetry !== original, 'expected dock retry mutation anchor was not found');
   assert.throws(() => checkDock(noRetry));
@@ -4790,8 +4987,8 @@ if (process.argv.includes('--self-test')) {
   assert.ok(rowReadyWithoutHeight !== nativeSurface, 'expected row projection height gate mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowReadyWithoutHeight));
   const rowStatusCard = nativeSurface.replace(
-    '!this.inlineActionMenuMode() && !this.rowProjectionMode()) { this.statusOverlay() }',
-    '!this.inlineActionMenuMode()) { this.statusOverlay() }');
+    '!this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode()) { this.statusOverlay() }',
+    '!this.inlineActionMenuMode() && !this.sidebarFooterMode()) { this.statusOverlay() }');
   assert.ok(rowStatusCard !== nativeSurface, 'expected row projection status card mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowStatusCard));
   // 卡内命中区被换成输入浮层的零面积表 ⇒ 卡内控件点不到，必须红。

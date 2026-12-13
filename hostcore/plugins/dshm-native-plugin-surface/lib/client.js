@@ -7988,6 +7988,157 @@ function applySidebarSessionRowMode(ctx) {
 	}, PKG + ': native sidebar session row entry');
 }
 
+const MODE_SIDEBAR_FOOTER = 'sidebar-footer';
+const SIDEBAR_FOOTER_ATTR = 'data-dshm-native-sidebar-footer';
+const SIDEBAR_FOOTER_SCOPE =
+	'html[data-dshm-native-plugin-surface="' + MODE_SIDEBAR_FOOTER + '"]';
+/**
+ * 页脚投影的露出纪律：只藏应用外壳 `#root`，**不**用 `body{visibility:hidden}` ——
+ * 原版余额卡的详情弹层是 `createPortal(..., document.body)`，把 body 藏掉会连弹层一起消失
+ * （2026-12-13 试做的第一版就是这么丢掉内容的）。marker 固定到视口左上，宽度由原生宿主给。
+ * 透明底：页面根壳自带底色，不压掉会在原生侧栏上留一块暗罩。
+ */
+const SIDEBAR_FOOTER_CSS = [
+	SIDEBAR_FOOTER_SCOPE + '{background:transparent!important}',
+	SIDEBAR_FOOTER_SCOPE + ' body{background:transparent!important}',
+	SIDEBAR_FOOTER_SCOPE + ' #root{visibility:hidden!important}',
+	SIDEBAR_FOOTER_SCOPE + ' [' + SIDEBAR_FOOTER_ATTR + ']{position:fixed!important;left:0!important;'
+		+ 'top:0!important;right:0!important;bottom:auto!important;margin:0!important;z-index:85!important;'
+		+ 'width:auto!important;min-width:0!important;max-width:none!important;max-height:none!important;'
+		+ 'display:flex;flex-direction:column;align-items:stretch;gap:6px;overflow:visible;box-sizing:border-box;'
+		+ 'padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;'
+		+ 'visibility:visible!important}',
+	// body 级 portal 保持可见（详情弹层就在那里），只把整页接管层挡在外面。
+	SIDEBAR_FOOTER_SCOPE + ' [data-shell-overlay]{visibility:hidden!important}'
+].join('');
+
+/** 原生侧栏这一条的宽度（vp，与页面 CSS px 同刻度）；0 = 未注入。 */
+function sidebarFooterWidth() {
+	const value = Number(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__);
+	return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+
+/**
+ * 把页脚块钉到原生侧栏宽度。宿主页按**整窗宽**布局（窄档侧栏会退成抽屉、页脚块被移出屏），
+ * 所以页脚块的宽度不能跟着页面侧栏走，必须由原生这一条的宽度决定。
+ * @param marker - 唯一的页脚 marker。
+ */
+function pinSidebarFooterWidth(marker) {
+	const width = sidebarFooterWidth();
+	const style = marker !== null && marker !== undefined ? marker.style : null;
+	if (width <= 0 || style === undefined || style === null) return;
+	style.setProperty('width', width + 'px', 'important');
+	style.setProperty('right', 'auto', 'important');
+}
+
+/**
+ * 页脚块可能被祖先（窄栏时的侧栏抽屉）整体平移到屏外：CSS 只能把 marker 自己钉到
+ * `left/top:0`，祖先的 `transform` 仍会把它带出去。这里按"布局位置 = 当前 rect 减去
+ * 我们上一步施加的位移"算出反向 translate，把块拉回宿主左上角。
+ * 用 `dataset` 记住施加量，避免"量到位移 → 抵消 → 再好量到 0 → 撤销"来回抖。
+ * @param marker - 唯一的页脚 marker。
+ */
+function alignSidebarFooter(marker) {
+	const style = marker !== null && marker !== undefined ? marker.style : null;
+	if (style === undefined || style === null || typeof marker.getBoundingClientRect !== 'function') return;
+	let rect = null;
+	try {
+		rect = marker.getBoundingClientRect();
+	} catch (error) {
+		return;
+	}
+	if (rect === null || !Number.isFinite(rect.left) || !Number.isFinite(rect.top)) return;
+	const appliedX = Number(marker.dataset === undefined ? NaN : marker.dataset.dshmFooterX);
+	const appliedY = Number(marker.dataset === undefined ? NaN : marker.dataset.dshmFooterY);
+	const baseLeft = rect.left - (Number.isFinite(appliedX) ? appliedX : 0);
+	const baseTop = rect.top - (Number.isFinite(appliedY) ? appliedY : 0);
+	const dx = Math.abs(baseLeft) > 1 ? -Math.round(baseLeft) : 0;
+	const dy = Math.abs(baseTop) > 1 ? -Math.round(baseTop) : 0;
+	if (marker.dataset !== undefined) {
+		marker.dataset.dshmFooterX = String(dx);
+		marker.dataset.dshmFooterY = String(dy);
+	}
+	const next = dx === 0 && dy === 0 ? '' : 'translate(' + dx + 'px,' + dy + 'px)';
+	if (next.length > 0) style.setProperty('transform', next, 'important');
+	else style.removeProperty('transform');
+}
+
+/**
+ * 同步扫描页脚投影骨架：marker **全页唯一**、块内至少一项真正语义内容、且能量到自然高度，
+ * 三者同时成立才 ready。
+ * @returns `{ready, error, height}`。
+ */
+function scanSidebarFooter() {
+	if (typeof document === 'undefined' || document === null) {
+		return { ready: false, error: 'sidebar-footer-missing', height: 0 };
+	}
+	let list = [];
+	try {
+		list = document.querySelectorAll('[' + SIDEBAR_FOOTER_ATTR + ']');
+	} catch (error) {
+		return { ready: false, error: 'sidebar-footer-missing', height: 0 };
+	}
+	if (list.length === 0) return { ready: false, error: 'sidebar-footer-missing', height: 0 };
+	if (list.length > 1) return { ready: false, error: 'sidebar-footer-ambiguous', height: 0 };
+	const marker = list[0];
+	pinSidebarFooterWidth(marker);
+	alignSidebarFooter(marker);
+	if (heroOptionsUsableContent(marker) <= 0) {
+		return { ready: false, error: 'sidebar-footer-empty', height: 0 };
+	}
+	let height = 0;
+	try {
+		height = Math.ceil(marker.getBoundingClientRect().height);
+	} catch (error) {
+		height = 0;
+	}
+	if (!Number.isFinite(height) || height <= 0) {
+		return { ready: false, error: 'sidebar-footer-unmeasured', height: 0 };
+	}
+	return { ready: true, error: '', height };
+}
+
+/** 页脚投影快照：`{ready, error, contentHeight}`（每次现读真实 DOM）。 */
+function sidebarFooterSnapshot() {
+	const scan = scanSidebarFooter();
+	return { ready: scan.ready, error: scan.ready ? '' : scan.error, contentHeight: scan.height };
+}
+
+/**
+ * 侧栏页脚 companion：原生在**账号行之上**起一块与侧栏同宽的透明 ArkWeb，把原版
+ * `sidebar.footer.action` 槽位画出来。pack 补丁给 stock `.footerActions` 打了稳定属性，
+ * 这里只做露出与测量；内容、主题、点击语义全部留在原版 DOM。
+ * @param ctx - 客户端根上下文。
+ */
+function applySidebarFooterMode(ctx) {
+	activeMode = MODE_SIDEBAR_FOOTER;
+	const bridge = {
+		mode: MODE_SIDEBAR_FOOTER,
+		snapshot() { return sidebarFooterSnapshot(); }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_SIDEBAR_FOOTER);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/sidebar-footer';
+			cssTag.textContent = SIDEBAR_FOOTER_CSS;
+			document.head.appendChild(cssTag);
+		}
+
+		return () => {
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+		};
+	}, PKG + ': native sidebar footer entry');
+}
+
 /**
  * 插件入口（浏览器半边）。
  *
@@ -8029,6 +8180,10 @@ function applySidebarSessionRowMode(ctx) {
  *                       `data-dshm-native-sidebar-session-row=<sessionId>` 钉住的行内骨架
  *                       （`leading / trailing / hover` 三个内联扩展），宿主是挂在侧栏右侧、
  *                       与目标行同高的原版卡片；**不打开会话**，快照由 ArkUI 轮询。
+ *   · `"sidebar-footer"` → 侧栏页脚 companion：只读唯一 `data-dshm-native-sidebar-footer`
+ *                       钉住的原版 `sidebar.footer.action` 槽位（pack 补丁给 stock
+ *                       `.footerActions` 打的属性），并把槽位 `wide` 强制为真。
+ *                       **不打开会话**，快照是 `{ready, error, contentHeight}`，高度由 ArkUI 轮询。
  * 其它情况（含桌面网页）立即 return —— 零注册、零副作用。
  *
  * @param ctx - 客户端根上下文。
@@ -8125,6 +8280,10 @@ function apply(ctx) {
 	}
 	if (mode === MODE_SIDEBAR_SESSION_ROW) {
 		applySidebarSessionRowMode(ctx);
+		return;
+	}
+	if (mode === MODE_SIDEBAR_FOOTER) {
+		applySidebarFooterMode(ctx);
 		return;
 	}
 	if (mode === MODE_CONVERSATION_VIEWS) {

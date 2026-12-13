@@ -172,6 +172,14 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS: string = 'sideb
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW: string = 'sidebar-session-row';
 /**
+ * 侧栏页脚投影：账号行之上、与侧栏同宽的一条原版 `sidebar.footer.action` 槽位。
+ *
+ * 与 `sidebar-session-row` 同 kind：同一份同源透明 ArkWeb、轮询与就地露出的裁剪纪律。
+ * 差别是**没有会话绑定**（页脚与当前会话无关）、高度由内容决定（快照给 `contentHeight`），
+ * 且宿主宽度取侧栏实际宽度而不是整窗。块内没有第三方内容时高度为 0，宿主整块不出现。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER: string = 'sidebar-footer';
+/**
  * 原版会话面板：宿主在**嵌入小窗**里挂载当前会话的原版面板页。
  *
  * 与 `hero-options` / `sidebar-session-details` 同 kind：同一份同源透明 ArkWeb、轮询、
@@ -235,6 +243,12 @@ const INLINE_PROBE_HEIGHT: number = 1;
 const ROW_PROJECTION_PROBE_HEIGHT: number = 48;
 /** 行内投影卡的高度上限（vp）：第三方内容再高也不能盖住大半侧栏。 */
 const MAX_ROW_PROJECTION_HEIGHT: number = 420;
+/**
+ * 侧栏页脚投影的测量期探测高度（vp）与上限。页脚块本身通常只有一到两张卡高，
+ * 上限留 320vp（多张卡 + 弹层占位都不至于撑爆侧栏）。
+ */
+const SIDEBAR_FOOTER_PROBE_HEIGHT: number = 32;
+const MAX_SIDEBAR_FOOTER_HEIGHT: number = 320;
 
 /** 插件设置页的分区快照；`sections` 的顺序即页面给出的顺序。 */
 export interface DesktopNativePluginSection {
@@ -496,6 +510,9 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW) {
     return DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER;
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL) {
     return DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
@@ -1226,6 +1243,19 @@ export struct DesktopNativePluginSurface {
   @State private rowProjectionHeight: number = 0;
   /** 行内投影最近一次的页面结论（只用于"结论变化才打一行日志"）。 */
   private rowProjectionLastError: string = '';
+  /**
+   * 侧栏页脚投影的自然高度（vp，严格整数）。0 = 未就绪 / 槽位没有第三方内容：
+   * 宿主收成探测条（透明、不接命中），有内容后按实测高度撑开。
+   */
+  @State private sidebarFooterHeight: number = 0;
+  private sidebarFooterLastError: string = '';
+  /** 页脚高度变化回调：宿主据此在账号行之上让位（0 表示不需要让位）。 */
+  onFooterHeight: (height: number) => void = (height: number): void => {};
+  /**
+   * 页脚投影的目标宽度（vp）：宿主页是按宽档布局的（窄档侧栏会退成抽屉、页脚块被移出屏），
+   * 所以 Web 视口保持整窗宽，再由页面把这个宽度钉到页脚块上，命中区也只留这一条。
+   */
+  @Prop sidebarFooterWidth: number = 0;
   /** 本次浮层锁定的助手消息（文档开始注入与快照比对都用这一份）。 */
   private assistantTargetId: string = '';
   private assistantTargetJson: string = '';
@@ -1656,6 +1686,10 @@ export struct DesktopNativePluginSurface {
     // 避免用旧表把点击导到新内容上。
     this.rowProjectionHeight = 0;
     this.rowProjectionLastError = '';
+    // 页脚投影同理：换宿主 / 重载时先收回上一轮的高度与命中，避免拿旧高度占位。
+    this.sidebarFooterHeight = 0;
+    this.sidebarFooterLastError = '';
+    this.onFooterHeight(0);
     this.inputOverlayRegions = [];
     this.assistantTargetId = '';
     this.assistantTargetJson = '';
@@ -1812,6 +1846,11 @@ export struct DesktopNativePluginSurface {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW;
   }
 
+  /** 侧栏页脚投影：账号行之上、与侧栏同宽的原版页脚槽位（无会话绑定，高度由内容决定）。 */
+  private sidebarFooterMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER;
+  }
+
   /** 原版会话输入区扩展：与 hero-options 同 kind 的会话级透明浮层。 */
   private composerDockMode(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK;
@@ -1906,7 +1945,7 @@ export struct DesktopNativePluginSurface {
     return this.shellOverlayMode() || this.nativeMenuMode() || this.commandMenuMode() ||
       this.inputTriggerMode() || this.inputOverlayMode() ||
       this.assistantActionsMode() || this.optionsOverlayMode() || this.sidebarMoreMode() || this.fileViewerMode() ||
-      this.sessionPanelMode() || this.rowProjectionMode();
+      this.sessionPanelMode() || this.rowProjectionMode() || this.sidebarFooterMode();
   }
 
   private fileViewerMode(): boolean {
@@ -2148,6 +2187,11 @@ export struct DesktopNativePluginSurface {
     const settingsSectionAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS &&
       this.presetSection.trim().length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__ = ${JSON.stringify(this.presetSection.trim())};` : '';
+    // 页脚投影：把原生侧栏这一条的宽度（vp，等于页面 CSS px）写给页面，由页面钉到页脚块上。
+    // 宿主页仍按整窗宽布局（窄档侧栏会退成抽屉、页脚块被移出屏），只有这一条的宽度跟着侧栏走。
+    const sidebarWidthAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER &&
+      this.sidebarFooterWidth > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__ = ${Math.round(this.sidebarFooterWidth)};` : '';
     const script: string = `if (window === window.top) { try {
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};
       ${thirdPartyMenu}
@@ -2159,6 +2203,7 @@ export struct DesktopNativePluginSurface {
       ${cordisAssignment}
       ${pluginConfigAssignment}
       ${settingsSectionAssignment}
+      ${sidebarWidthAssignment}
       ${inputOverlayAnchor}
       ${inputOverlayState}
       ${fileTarget}
@@ -2194,6 +2239,8 @@ export struct DesktopNativePluginSurface {
     const measureInline: string = this.inlineMode() ? 'true' : 'false';
     // 行内投影卡同样要实测：页面给出骨架的自然高度，原生据此决定卡高。
     const measureRow: string = this.rowProjectionMode() ? 'true' : 'false';
+    // 页脚投影同一套：内容自然高度由页面实测，原生据此决定宿主高度（0 = 槽位没有内容）。
+    const measureFooter: string = this.sidebarFooterMode() ? 'true' : 'false';
     const empty: string = JSON.stringify({ ready: false, sections: [], selected: "", closeRequested: false,
       menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, error: "",
       attachmentRequested: false, commandDraftKind: "", commandDraftText: "", commandDraftContinue: false,
@@ -2208,6 +2255,7 @@ export struct DesktopNativePluginSurface {
         if (!api || typeof api.snapshot !== "function" || (${requireFileViewer} && api.mode !== "file-viewer") ||
             (${this.inputTriggerMode() ? 'true' : 'false'} && api.mode !== "input-trigger-menu") ||
             (${requireInputOverlay} && api.mode !== "input-overlay") ||
+            (${measureFooter} && api.mode !== "sidebar-footer") ||
             (${requireFileActions} && api.mode !== "file-actions")) {
           return ${JSON.stringify(empty)};
         }
@@ -2311,6 +2359,16 @@ export struct DesktopNativePluginSurface {
             var rowHeight = Math.ceil(rowRect.height);
             if (isFinite(rowHeight) && rowHeight > 0) {
               contentHeight = Math.min(rowHeight, ${MAX_INLINE_CONTENT_HEIGHT});
+            }
+          }
+        }
+        if (${measureFooter} && value.ready === true) {
+          var footerMarker = document.querySelector('[data-dshm-native-sidebar-footer]');
+          if (footerMarker) {
+            var footerRect = footerMarker.getBoundingClientRect();
+            var footerHeight = Math.ceil(footerRect.height);
+            if (isFinite(footerHeight) && footerHeight > 0) {
+              contentHeight = Math.min(footerHeight, ${MAX_INLINE_CONTENT_HEIGHT});
             }
           }
         }
@@ -2622,6 +2680,24 @@ export struct DesktopNativePluginSurface {
         this.rowProjectionLastError = snapshot.error;
         hilog.debug(0x0D5A, 'DshNativePlugin', 'row projection state=%{public}s err=%{public}s',
           this.bodyReady ? 'ready' : 'idle', snapshot.error);
+      }
+      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      return;
+    }
+    // 页脚投影：没有会话闸门，只认"槽位在、有内容、量到高度"；否则收成 0（宿主整块不出现）。
+    if (this.sidebarFooterMode()) {
+      const measured: number = snapshot.ready ? snapshot.contentHeight : 0;
+      const next: number = measured > 0 ?
+        (measured < MAX_SIDEBAR_FOOTER_HEIGHT ? measured : MAX_SIDEBAR_FOOTER_HEIGHT) : 0;
+      if (this.sidebarFooterHeight !== next) {
+        this.sidebarFooterHeight = next;
+        this.onFooterHeight(next);
+      }
+      this.bodyReady = next > 0;
+      if (snapshot.error !== this.sidebarFooterLastError) {
+        this.sidebarFooterLastError = snapshot.error;
+        hilog.debug(0x0D5A, 'DshNativePlugin', 'sidebar footer state=%{public}s err=%{public}s h=%{public}d',
+          this.bodyReady ? 'ready' : 'idle', snapshot.error, next);
       }
       if (this.bodyReady) { this.surfaceState = STATE_READY; }
       return;
@@ -4111,6 +4187,8 @@ export struct DesktopNativePluginSurface {
     if (this.fileViewerMode()) { return this.bodyReady; }
     // 行内投影永远不抢键盘焦点：它挂在侧栏行上，焦点必须还能在原生行之间走。
     if (this.rowProjectionMode()) { return false; }
+    // 页脚投影里有原版控件（刷新 / 充值），就绪后允许焦点进入；未就绪时不进 Tab 序。
+    if (this.sidebarFooterMode()) { return this.bodyReady; }
     if (this.inlineMode()) { return this.inlineInteractive(); }
     if (this.nativeMenuMode() || this.commandMenuMode()) {
       return this.overlayVisible && (this.overlayInteractive || this.toastHasActionRegions());
@@ -4150,6 +4228,13 @@ export struct DesktopNativePluginSurface {
   }
 
   private overlayResponseRegion(): Rectangle | Rectangle[] {
+    if (this.sidebarFooterMode()) {
+      // 宿主页按整窗宽布局（宽档），但只有侧栏这一条属于页脚投影：其余区域一律不接命中。
+      if (this.sidebarFooterHeight <= 0 || this.sidebarFooterWidth <= 0) {
+        return { x: 0, y: 0, width: 0, height: 0 };
+      }
+      return { x: 0, y: 0, width: this.sidebarFooterWidth, height: this.sidebarFooterHeight };
+    }
     if (this.inputOverlayMode()) {
       if (this.inputOverlayRegions.length === 0) {
         // 空数组在 ArkUI 里语义不清；显式给一块零面积区域，等于整层不接命中。
@@ -4175,7 +4260,7 @@ export struct DesktopNativePluginSurface {
     Web({ src: 'about:blank', controller: this.controller,
       // 行内投影和输入浮层一样**共享**主工作台的存储：投影卡是同一件应用的第二个文档，
       // 用 incognito 会丢掉「公告已读」等状态，每挂一次就再弹一次首启公告，行骨架因此拿不到。
-      incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() ||
+      incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||
         (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS)) })
       .key('desktopNativePluginSurfacePage')
       .darkMode(WebDarkMode.Auto)
@@ -4554,14 +4639,18 @@ export struct DesktopNativePluginSurface {
           this.pageWeb()
         }
         if (!this.inputOverlayMode() && !this.fileViewerMode() && !this.inlineMode() &&
-          !this.inlineActionMenuMode() && !this.rowProjectionMode()) { this.statusOverlay() }
+          !this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode()) { this.statusOverlay() }
       }
       .width('100%').layoutWeight(1)
-      .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() : this.inputOverlayMode() ? HitTestMode.Transparent :
+      .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
+        this.sidebarFooterMode() ? this.rowProjectionHitMode() :
+        this.inputOverlayMode() ? HitTestMode.Transparent :
         (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None : HitTestMode.Default))
     }
     .width('100%').height(this.rowProjectionMode() ?
       (this.rowProjectionHeight > 0 ? this.rowProjectionHeight : ROW_PROJECTION_PROBE_HEIGHT) :
+      this.sidebarFooterMode() ?
+      (this.sidebarFooterHeight > 0 ? this.sidebarFooterHeight : SIDEBAR_FOOTER_PROBE_HEIGHT) :
       this.inlineMode() ? this.inlineLayoutHeight() : '100%')
     .backgroundColor(this.rowProjectionMode() ?
       (this.bodyReady ? $r('app.color.workspace_panel') : Color.Transparent) : this.pageBackground())
@@ -4572,7 +4661,9 @@ export struct DesktopNativePluginSurface {
     // 被动提示的容器不参与命中，ArkWeb 仍能接收按钮区域内的点击。
     // 行内投影：卡浮在侧栏右侧，有内容时整张卡可交互；指针进出卡片都回报宿主，
     // 用来把目标行留一小段宽容期（否则指针从行挪到卡上，卡会先自己收起）。
-    .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() : this.inputOverlayMode() ? HitTestMode.Transparent :
+    .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
+      this.sidebarFooterMode() ? this.rowProjectionHitMode() :
+      this.inputOverlayMode() ? HitTestMode.Transparent :
       (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
         (this.overlayMode() && this.surfaceState !== STATE_READY ? HitTestMode.Transparent : HitTestMode.Default)))
     .onHover((hovered: boolean): void => {

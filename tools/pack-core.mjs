@@ -40,7 +40,8 @@ import { patchWorkbenchStartupMode } from './lib/workbench-startup-mode.mjs';
 import { patchWorkbenchStartup } from './lib/workbench-startup.mjs';
 import { patchSettingsStartup } from './lib/settings-startup.mjs';
 import { patchSettingsController } from './lib/settings-controller.mjs';
-import { patchSettingsHandoff, patchSessionHeaderUtilities, patchSessionHeaderCollapsedPanel } from './lib/settings-handoff.mjs';
+import { patchSettingsHandoff, patchSessionHeaderUtilities, patchSessionHeaderCollapsedPanel,
+  patchSidebarFooter } from './lib/settings-handoff.mjs';
 import { patchNativeMenuOwnership } from './lib/native-menu-ownership.mjs';
 import { patchAccountContactDocument } from './lib/account-contact-document.mjs';
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
@@ -6133,6 +6134,8 @@ patchNativePluginSessionPanel(STAGE, log);
 /* 会话头弹窗里右侧栏收起时，把 stock 的 `data-sidebar-right-panel="fullscreen"` 降为 `push`
    （原版 Better Sidebar 的 CSS 见 fullscreen 就隐藏底部工作台）；展开态与普通 WebUI 不变。 */
 patchSessionHeaderCollapsedPanel(STAGE);
+/* 侧栏页脚动作块（`sidebar.footer.action`）的稳定属性；只在该 companion 模式里把 `wide` 强制为真。 */
+patchSidebarFooter(STAGE);
 patchDefaultWorkspaceToast();
 patchNativeWebPickers(STAGE, log);
 patchNativePluginFilePick(STAGE, log);

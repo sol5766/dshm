@@ -155,6 +155,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAI
   DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE,
   DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS,
   DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW,
+  DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER,
   DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG,
@@ -644,6 +645,11 @@ struct DesktopWorkspace {
   @State private sidebarTrackWidth: number = 280;
   @State private sidebarHandleWidth: number = SIDEBAR_HANDLE_WIDTH;
   @State private sidebarWidth: number = 280;
+  /**
+   * 侧栏页脚投影的实测高度（vp，0 = 槽位没有第三方内容）。由 `DesktopNativePluginSurface`
+   * 的 `onFooterHeight` 回填：侧栏在账号行之上让出同高空间，投影层本身绝对定位在这一段里。
+   */
+  @State private sidebarFooterHeight: number = 0;
   @State private defaultDockWidth: number = 340;
   @State private rightDock: DesktopDockLayout = emptyDesktopDock();
   @State private dockDragWidth: number = 0;
@@ -11236,6 +11242,10 @@ struct DesktopWorkspace {
         if (!this.sidebarCollapsed && !this.sidebarFading && this.originalSkinArtwork.swag.length > 0) {
           this.SidebarSkinSwag()
         }
+        // 页脚投影占位：给账号行之上让出实测高度，投影层本身绝对定位在这一段里。
+        if (!this.sidebarCollapsed && this.sidebarFooterHeight > 0) {
+          Blank().height(this.sidebarFooterHeight)
+        }
         this.SidebarAccountMenu()
       }
       .width('100%')
@@ -12916,6 +12926,63 @@ struct DesktopWorkspace {
     return choices;
   }
 
+  /** 页脚投影的左右内缩：与侧栏 Column 的左右内边距一致（展开 8 / 收起 10）。 */
+  private sidebarFooterInset(): number {
+    return this.sidebarCollapsed ? 10 : 8;
+  }
+
+  /** 页脚投影的底边内缩：侧栏 6vp 底距 + Column 间距 2vp + 账号行高度。 */
+  private sidebarFooterBottomInset(): number {
+    const account: number = this.sidebarCollapsed ? 36 : this.accountLauncherSignedIn ? 44 : 32;
+    return 8 + account;
+  }
+
+  /** 页脚投影的高度回填：只在变化时写状态，避免子组件每轮轮询把整页标脏。 */
+  private applySidebarFooterHeight(height: number): void {
+    const next: number = height > 0 ? Math.floor(height) : 0;
+    if (this.sidebarFooterHeight !== next) { this.sidebarFooterHeight = next; }
+  }
+
+  /** 页脚投影的宽度：侧栏轨道宽度减去左右内缩（绝不能取整窗宽）。 */
+  private sidebarFooterLayerWidth(): number {
+    const track: number = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
+    const width: number = track - this.sidebarFooterInset() * 2;
+    return width > 1 ? width : 1;
+  }
+
+  /** 页脚投影是否上屏：宿主地址就绪、侧栏展开、且侧栏真的在布局里。 */
+  private sidebarFooterVisible(): boolean {
+    return this.hostUrl.length > 0 && !this.sidebarCollapsed &&
+      !(this.panel === 'session' && this.dockFullscreen());
+  }
+
+  /**
+   * 侧栏页脚投影：账号行之上的一条原版 `sidebar.footer.action`。
+   *
+   * 宿主挂在工作台顶层 Stack 里：侧栏 Column 会随 hover / 收展重建，把 ArkWeb 嵌进去会
+   * 每轮重建都重载一次页面（2026-12-13 试做实测）。这层是一个全屏透明容器，只用内边距
+   * 把投影摆到侧栏底部，宽度取侧栏轨道实际宽度 —— 上一轮把宽度取成 `'100%'`（整窗 2129 px）
+   * 就是这么错的。
+   */
+  @Builder
+  private SidebarFooterLayer() {
+    Column() {
+      DesktopNativePluginSurface({
+        launchUrl: this.hostUrl,
+        mode: DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER,
+        compact: true,
+        onFooterHeight: (height: number): void => { this.applySidebarFooterHeight(height); },
+        sidebarFooterWidth: this.sidebarFooterLayerWidth()
+      }).width('100%')
+    }
+    .width('100%').height('100%')
+    .padding({ left: this.sidebarFooterInset(), right: this.sidebarFooterInset(),
+      bottom: this.sidebarFooterBottomInset() })
+    .justifyContent(FlexAlign.End).alignItems(HorizontalAlign.Start)
+    // 透明容器不吃命中：只有页脚投影自身（有内容时）接收点击。
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
   @Builder
   private WorkbenchContent() {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -13282,6 +13349,10 @@ struct DesktopWorkspace {
       this.WorkbenchContent()
       // 侧栏行内投影：只跟当前悬停 / 聚焦 / 展开菜单的那一行，位置与高度都由原生给。
       this.SidebarRowProjectionLayer()
+      // 侧栏页脚投影：账号行之上、与侧栏同宽；高度由原版槽位实测回填（0 = 没有第三方内容）。
+      if (this.sidebarFooterVisible()) {
+        this.SidebarFooterLayer()
+      }
       if (this.pluginCatalogBootstrapNeeded()) {
         this.PluginCatalogBootstrap()
       }
