@@ -26,7 +26,10 @@ console.log('原生输出契约通过：追加写、同 fd 治理、单监控、
 const sdkRoot = process.env.DEVECO_SDK_HOME || (resolveDevecoRoot() === null ? '' : join(resolveDevecoRoot(), 'sdk'));
 const nativeRoot = sdkRoot === '' ? '' : join(sdkRoot, 'default', 'openharmony', 'native');
 const cxx = process.env.CXX || (existsSync(join(nativeRoot, 'llvm/bin/clang++')) ? join(nativeRoot, 'llvm/bin/clang++') : 'c++');
-const flags = cxx.startsWith(nativeRoot) ? [`--sysroot=${nativeRoot}/sysroot`, '--target=aarch64-linux-ohos'] : [];
+/* nativeRoot 为空（CI/无 CLT）时不能走端侧 sysroot 分支：空串 startsWith 恒真，会误加 --target。 */
+const flags = nativeRoot !== '' && cxx.startsWith(nativeRoot)
+  ? [`--sysroot=${nativeRoot}/sysroot`, '--target=aarch64-linux-ohos']
+  : [];
 const dir = mkdtempSync(join(tmpdir(), 'dshm-node-output-'));
 try {
   const start = source.indexOf('constexpr off_t kNodeOutputLimit');
