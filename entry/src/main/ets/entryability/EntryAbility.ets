@@ -48,6 +48,7 @@ import fs from '@ohos.file.fs';
 import BuildProfile from 'BuildProfile';
 import { runTornTailProbeOnce } from './TornTailProbe';
 import { runSessionFixtureImporterOnce } from './SessionFixtureImporter';
+import { resumeDesktopFrameSampler, startDesktopFrameSampler, stopDesktopFrameSampler } from '../common/DesktopFrameSampler';
 import { applyDesktopAppLanguage, readDesktopAppLanguage } from '../desktop/DesktopAppLanguage';
 import { CoreStore, DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveHostModulePaths } from 'hostruntime';
 import { matchesBundledIdentity, parseArchiveName, preverifyBundledCore } from 'hostruntime';
@@ -2532,6 +2533,10 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (this.launchParams.kind === WindowKind.MAIN) {
       AppStorage.setOrCreate<boolean>('dshDesktopVoiceForeground', true);
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
+      /* 【DEBUG】回前台恢复帧采样（复用武装时记下的主窗引用，见 DesktopFrameSampler.resume）。 */
+      if (BuildProfile.DEBUG) {
+        resumeDesktopFrameSampler(this.context.filesDir);
+      }
     }
 
     /*
@@ -3012,6 +3017,9 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (this.launchParams.kind === WindowKind.MAIN) {
       AppStorage.setOrCreate<boolean>('dshDesktopVoiceForeground', false);
       writeAppLifecycle(this.context.filesDir, false, 'onBackground');
+      /* 进后台先停帧采样：不停的话 `frameMetricsMeasured` 订阅跨前后台泄漏，
+       * 回前台再订阅一次会变成双份样本（读数直接翻倍）。残窗会补落一行。 */
+      stopDesktopFrameSampler();
     }
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）
     /* 第二个参数 false = "正在离开前台"：手持档在这条链上一律不碰系统状态栏（见函数头注）。 */
@@ -3773,6 +3781,15 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     this.startPetWatcher();
     /* 【2026-11-07】主窗已就绪：平板沉浸式状态栏在这之后才真正能设（见 onWindowStageCreate 的时序注）。 */
     this.enterTabletImmersive();
+    /*
+     * 【DEBUG】帧节奏采样（口径见 `common/DesktopFrameSampler` 头注）：
+     * `displaySync` 给帧间隔、`frameMetricsMeasured` 给输入/布局分段，5 s 一行落
+     * `<filesDir>/perf-frame-sampler.jsonl`。只在主窗武装：会话窗重复武装会把两套样本
+     * 写进同一份产物；release 不执行（正式包不背常驻回调）。
+     */
+    if (BuildProfile.DEBUG) {
+      startDesktopFrameSampler(this.context.filesDir, win);
+    }
     // ── 自由窗口标题栏沉浸（2026-09-21 品牌对齐）──────────────────────────
     // 官方文档（窗口沉浸式·自由窗口标题栏沉浸案例）：setWindowDecorVisible(false)
     // 隐藏系统标题栏的应用图标+应用名（也就消除了与新应用图标不同步的旧图），
