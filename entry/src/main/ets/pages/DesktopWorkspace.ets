@@ -750,6 +750,19 @@ struct DesktopWorkspace {
    * 只认本次启动读到的那一页，消费即清空，用户先点过别处（版本变了）就不抢。
    */
   private startupSettingsSection: string = '';
+  /**
+   * 本次启动是否带显式目标（深链 / 快捷方式 / 卡片 / Web 交接）。
+   *
+   * 有显式目标时设置页恢复要让路：那是用户明确要打开的页面，不能拿上次的设置页去抢。
+   */
+  private startupHadExplicitDestination: boolean = false;
+  /**
+   * 用户主动关设置壳的次数。
+   *
+   * 启动收尾（账号引导到达）会关掉设置壳，时刻还不固定；补开时要靠这个计数分清
+   * 「是启动流程关的」还是「用户自己关的」，后者绝不补开。
+   */
+  private settingsUserCloseEpoch: number = 0;
   private earlyGeneralPage?: DesktopNativeDestination;
   private settingsClosingByUser: boolean = false;
   private settingsRestoreVersion: number = 0;
@@ -1210,21 +1223,24 @@ struct DesktopWorkspace {
       return;
     }
     this.pendingDesktopLaunch = undefined;
-    this.dispatchDesktopLaunch(request);
+    this.dispatchDesktopLaunch(request, true);
   }
 
-  private dispatchDesktopLaunch(request: DesktopLaunchRequest): void {
+  private dispatchDesktopLaunch(request: DesktopLaunchRequest, fromStartup: boolean = false): void {
     if (request.action === 'new-session') {
+      this.startupHadExplicitDestination = true;
       this.newSession();
       return;
     }
     if (request.action === 'open-diagnostics') {
-      this.openDiagnosticsSurface();
+      this.startupHadExplicitDestination = true;
+      this.openDiagnosticsSurface(fromStartup);
       return;
     }
     if (request.action !== 'open-session' && request.action !== 'open-pending') {
       return;
     }
+    this.startupHadExplicitDestination = true;
     if (request.sessionId.length === 0) {
       // 有动作但没有目标：权威数据已就绪仍无会话，沿用既有用户反馈。
       this.getUIContext().getPromptAction().showToast({ message: $r('app.string.desktop_frame_session_unavailable') });
@@ -1244,9 +1260,37 @@ struct DesktopWorkspace {
    * 里再写一份诊断导航。发布后再开设置，保证壳挂载时能看到这条路由（设置已开着时由
    * IndexContent 的 @Watch 消费）。
    */
-  private openDiagnosticsSurface(): void {
-    AppStorage.setOrCreate<string>('dshLaunchRouteJson', '{"page":"diagnostics"}');
+  private openDiagnosticsSurface(fromStartup: boolean): void {
+    const userCloseEpoch: number = this.settingsUserCloseEpoch;
+    this.publishDiagnosticsRoute();
+    /*
+     * 冷启时启动接管还没收尾：工作区首帧之后的那几百毫秒里账号引导会把刚打开的设置壳关掉
+     * （showAccountOnboarding），诊断页开在 ready 同拍就必然被吃掉。这里和「冷启回到上次
+     * 设置页」用同一口径：等启动那几拍落定再开，开完再看一眼，不是用户关的就补开一次。
+     */
+    if (!fromStartup) {
+      this.openSettings();
+      return;
+    }
+    setTimeout((): void => {
+      if (!this.pageActive || this.settingsOpen) { return; }
+      this.openSettingsDiagnostics(userCloseEpoch);
+    }, 1200);
+  }
+
+  private openSettingsDiagnostics(userCloseEpoch: number): void {
+    this.publishDiagnosticsRoute();
     this.openSettings();
+    setTimeout((): void => {
+      if (!this.pageActive || this.settingsOpen || this.userClosedSettingsSince(userCloseEpoch)) { return; }
+      this.publishDiagnosticsRoute();
+      this.openSettings();
+    }, 1600);
+  }
+
+  /** 索引壳只消费一次路由（消费即清空）：每次开壳前都重发，补开才不会落到别的分区。 */
+  private publishDiagnosticsRoute(): void {
+    AppStorage.setOrCreate<string>('dshLaunchRouteJson', '{"page":"diagnostics"}');
   }
 
   private attachReadingWindow(): void {
@@ -4063,6 +4107,8 @@ struct DesktopWorkspace {
       this.panel === 'session' ? this.startupPage : undefined;
     this.startupPage = undefined;
     const destination = returned?.host === this.hostUrl ? returned : savedPage;
+    // Web 交接带回来的目标也是显式目标：设置页恢复不抢它。
+    if (returned !== undefined) { this.startupHadExplicitDestination = true; }
     if (destination?.terminalShell !== undefined) {
       const preference = new DesktopTerminalShellPreference(this.getUIContext().getHostContext(), this.browserOrigin());
       preference.remember(destination.terminalShell);
@@ -4291,15 +4337,35 @@ struct DesktopWorkspace {
     const section: string = this.startupSettingsSection;
     if (section.length === 0) { return; }
     this.startupSettingsSection = '';
+    // 本次启动带显式目标（深链 / 快捷方式 / 卡片）：设置页恢复必须让路，不能抢用户的目标。
+    if (this.startupHadExplicitDestination) { return; }
     /*
      * 不能和 ready 同一拍开：启动这几拍里会先自动选中会话，选中过程会把刚打开的设置关掉。
      * 等它落定再补开；这期间用户自己点过别处（切换 / 新建 / 已开设置）就不抢。
      */
+    const userCloseEpoch: number = this.settingsUserCloseEpoch;
     setTimeout((): void => {
       if (!this.pageActive || this.settingsOpen || this.switching || this.creating ||
         this.panel !== 'session' || this.nativeHandoff.length > 0) { return; }
       this.openSettingsAfterFrame(section);
+      this.reopenStartupSettingsIfStolen(section, userCloseEpoch);
     }, 1200);
+  }
+
+  /**
+   * 启动收尾会关掉刚开的设置壳（账号引导到达时 `showAccountOnboarding` 收面板），
+   * 而它到达的时刻不固定：新装后第一次启动实测落在 ready 之后 0.5～1.5 秒，
+   * 1200ms 那次补开可能正好被它吃掉。开完再看一眼：不是用户自己关的就补开一次。
+   */
+  private reopenStartupSettingsIfStolen(section: string, userCloseEpoch: number): void {
+    setTimeout((): void => {
+      if (!this.pageActive || this.settingsOpen || this.userClosedSettingsSince(userCloseEpoch)) { return; }
+      this.openSettingsAfterFrame(section);
+    }, 1600);
+  }
+
+  private userClosedSettingsSince(epoch: number): boolean {
+    return this.settingsUserCloseEpoch !== epoch;
   }
 
   private restoreSavedChild(saved: DesktopSavedChildSelection): boolean {
@@ -9011,6 +9077,7 @@ struct DesktopWorkspace {
     if (content === undefined || this.settingsClosing) { return; }
     this.settingsClosing = true;
     this.settingsClosingByUser = byUser;
+    if (byUser) { this.settingsUserCloseEpoch += 1; }
     this.settingsRestoreVersion++;
     if (this.settingsSurfaceReady) { this.dismissSettingsSurface(content); }
   }

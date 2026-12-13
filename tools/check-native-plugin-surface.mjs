@@ -4974,6 +4974,49 @@ if (process.argv.includes('--self-test')) {
     'expected startup settings capture mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: startupSettingsNotCaptured }));
+  // 显式目标（深链 / 快捷方式 / Web 交接）优先：拿掉这条守卫 ⇒ 设置页抢掉用户要打开的页面。
+  const startupSettingsStealsDestination = workspacePage.replace(
+    '    if (this.startupHadExplicitDestination) { return; }\n', '');
+  assert.ok(startupSettingsStealsDestination !== workspacePage,
+    'expected explicit destination guard mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: startupSettingsStealsDestination }));
+  // 冷启诊断页：退回「ready 同拍就开」⇒ 壳被启动收尾关掉，诊断页打不开。
+  const diagnosticsIgnoresStartup = workspacePage.replace(
+    '    if (!fromStartup) {\n      this.openSettings();\n      return;\n    }\n', '');
+  assert.ok(diagnosticsIgnoresStartup !== workspacePage,
+    'expected diagnostics startup settle mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: diagnosticsIgnoresStartup }));
+  // 挂起目标丢掉了启动标记 ⇒ 冷启深链会被当成热路径，诊断页在启动收尾前开壳、随即被吃掉。
+  const pendingLaunchLosesStartup = workspacePage.replace(
+    '    this.dispatchDesktopLaunch(request, true);\n', '    this.dispatchDesktopLaunch(request);\n');
+  assert.ok(pendingLaunchLosesStartup !== workspacePage,
+    'expected pending startup dispatch mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: pendingLaunchLosesStartup }));
+  // 诊断动作不打显式目标标记 ⇒ 设置页恢复会把用户要的诊断页抢掉。
+  const diagnosticsNotExplicit = workspacePage.replace(
+    '      this.startupHadExplicitDestination = true;\n      this.openDiagnosticsSurface(fromStartup);\n',
+    '      this.openDiagnosticsSurface(fromStartup);\n');
+  assert.ok(diagnosticsNotExplicit !== workspacePage,
+    'expected diagnostics explicit destination mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: diagnosticsNotExplicit }));
+  // 启动收尾把设置壳吃掉后不补开 ⇒ 新装后第一次冷启恢复失败（实测 1/6）。
+  const restoreNeverReopens = workspacePage.replace(
+    '      this.reopenStartupSettingsIfStolen(section, userCloseEpoch);\n', '');
+  assert.ok(restoreNeverReopens !== workspacePage,
+    'expected startup settings reopen mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: restoreNeverReopens }));
+  // 用户关设置也计入补开 ⇒ 用户关掉的面板会被启动恢复强行弹回来。
+  const reopenIgnoresUserClose = workspacePage.replace(
+    '    if (byUser) { this.settingsUserCloseEpoch += 1; }\n', '');
+  assert.ok(reopenIgnoresUserClose !== workspacePage,
+    'expected user close epoch mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: reopenIgnoresUserClose }));
   const bootstrapNoSettleRearm = workspacePage.replace(
     '    this.armPluginBootstrapSettle();\n', '');
   assert.ok(bootstrapNoSettleRearm !== workspacePage, 'expected bootstrap settle rearm mutation anchor was not found');
@@ -5160,8 +5203,35 @@ function checkSettingsSectionMirror(input) {
     'the startup settings restore must not steal an explicit destination');
   assert.ok(page.includes("    this.startupSettingsSection = '';"),
     'the startup settings section must be consumed once');
-  assert.ok(page.includes('      this.openSettingsAfterFrame(section);\n    }, 1200);'),
+  assert.ok(page.includes('      this.openSettingsAfterFrame(section);\n      this.reopenStartupSettingsIfStolen(section, userCloseEpoch);\n    }, 1200);'),
     'the startup settings restore must wait for the startup session selection to settle');
+  // 显式目标（深链 / 快捷方式 / 卡片 / Web 交接）优先：设置页恢复不能抢。
+  assert.ok(page.includes('private startupHadExplicitDestination: boolean = false;'),
+    'the explicit-destination flag is missing');
+  assert.ok(page.includes('    if (this.startupHadExplicitDestination) { return; }'),
+    'the startup settings restore must yield to an explicit destination');
+  assert.ok(page.includes('    if (returned !== undefined) { this.startupHadExplicitDestination = true; }'),
+    'a web handoff destination must mark the launch as explicit');
+  assert.ok(page.includes('      this.startupHadExplicitDestination = true;\n      this.newSession();'),
+    'a new-session launch must mark the startup as explicit');
+  assert.ok(page.includes('      this.startupHadExplicitDestination = true;\n      this.openDiagnosticsSurface(fromStartup);'),
+    'an open-diagnostics launch must mark the startup as explicit');
+  assert.ok(page.includes('    this.dispatchDesktopLaunch(request, true);'),
+    'the pending startup launch must be dispatched as a startup destination');
+  // 诊断页冷启：ready 同拍开壳会被启动收尾（账号引导）关掉，必须等落定后再开。
+  assert.ok(page.includes('    if (!fromStartup) {\n      this.openSettings();\n      return;\n    }'),
+    'a warm diagnostics launch must open settings without waiting');
+  assert.ok(page.includes('      this.openSettingsDiagnostics(userCloseEpoch);\n    }, 1200);'),
+    'a cold diagnostics launch must wait for the startup flow to settle');
+  assert.ok(page.includes('  private publishDiagnosticsRoute(): void {'),
+    'the diagnostics route must be republished before every open attempt');
+  // 启动收尾把设置壳关掉时要补开一次；用户自己关的绝不能补开。
+  assert.ok(page.includes('  private settingsUserCloseEpoch: number = 0;'),
+    'the user close epoch is missing');
+  assert.ok(page.includes('    if (byUser) { this.settingsUserCloseEpoch += 1; }'),
+    'a user close must bump the close epoch');
+  assert.ok(page.includes('      this.reopenStartupSettingsIfStolen(section, userCloseEpoch);'),
+    'the startup settings restore must be reopened when the startup flow steals it');
 }
 
 console.log('Native plugin settings, right-dock, main panels, session header, shell overlay, native menu, command menu, sidebar-more, conversation views and assistant actions passed.');
