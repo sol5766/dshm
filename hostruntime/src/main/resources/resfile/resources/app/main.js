@@ -6048,6 +6048,7 @@ function registerCardState(ctx) {
 
     const writeState = () => {
       writeTimer = null;
+      if (usageLoading) return; // 恢复结束后补发，避免用半份账本覆盖上次统计。
       try {
         const payload = { updatedAt: Date.now(), session: current, balance, usage: usageSummary() };
         const tmp = stateFile + '.tmp';
@@ -6094,10 +6095,12 @@ function registerCardState(ctx) {
       diag('card-state: 余额刷新（' + why + '）' + (balance.available ? balance.display : '不可用'));
     };
 
+    let usageLoading = true;
     let usageReadable = true;
     let usageAppends = 0;
     let usageLastCompactAt = Date.now();
     const compactUsage = () => {
+      if (usageLoading) return;
       if (!usageReadable || !fs.existsSync(usageFile)) return;
       try {
         const cutoff = Date.now() - 35 * DAY_MS;
@@ -6114,30 +6117,42 @@ function registerCardState(ctx) {
       }
     };
 
-    // 历史用量账本
-    try {
-      if (fs.existsSync(usageFile)) {
+    // 注册时只固定账本末尾。后续按块让出事件循环，首屏请求与 session/event
+    // 无需等两万条历史解析完。新用量仍立即追加到文件和 records，不进入本次快照。
+    const restoreUsage = async () => {
+      const history = [];
+      let needsCompact = false;
+      try {
+        if (!fs.existsSync(usageFile)) return;
         const cutoff = Date.now() - 35 * DAY_MS;
         const fd = fs.openSync(usageFile, 'r');
         try {
           let position = fs.fstatSync(fd).size;
-          const chunk = Buffer.alloc(65536);
+          const chunk = Buffer.alloc(16384);
           let parts = [];
           let lineBytes = 0;
+          const parseLine = (line) => {
+            try {
+              const r = JSON.parse(line);
+              if (r && typeof r.t === 'number' && r.t >= cutoff
+                && Number.isFinite(r.in) && Number.isFinite(r.out)) {
+                const record = { t: r.t, in: r.in, out: r.out };
+                history.push(record);
+                if (!needsCompact && JSON.stringify(record) !== line) needsCompact = true;
+                return;
+              }
+            } catch {}
+            needsCompact = true;
+          };
           const acceptLine = () => {
             if (lineBytes > 0 && lineBytes <= 65536) {
-              try {
-                const r = JSON.parse(Buffer.concat(parts.reverse()).toString('utf8'));
-                if (r && typeof r.t === 'number' && r.t >= cutoff
-                  && Number.isFinite(r.in) && Number.isFinite(r.out)) {
-                  records.push({ t: r.t, in: r.in, out: r.out });
-                }
-              } catch {}
+              parseLine(Buffer.concat(parts.reverse()).toString('utf8'));
             }
             parts = [];
             lineBytes = 0;
           };
-          while (position > 0 && records.length < MAX_RECORDS) {
+          while (position > 0 && history.length < MAX_RECORDS) {
+            await new Promise(resolve => setImmediate(resolve));
             const length = Math.min(chunk.length, position);
             position -= length;
             let read = 0;
@@ -6149,37 +6164,55 @@ function registerCardState(ctx) {
             let end = length;
             for (let i = length - 1; i >= -1; i -= 1) {
               if (i !== -1 && chunk[i] !== 10) continue;
-              const segment = chunk.subarray(i + 1, end);
-              lineBytes += segment.length;
-              if (lineBytes <= 65536) parts.push(Buffer.from(segment));
-              else {
-                parts = [];
-                if (usageReadable) diag('card-state: usage ledger read incomplete: line exceeds 65536 bytes; compaction disabled');
-                usageReadable = false;
+              // 整行在同一块内时直接解码，只有跨块的行才复制保存。
+              if (i >= 0 && lineBytes === 0) {
+                if (i + 1 < end) parseLine(chunk.toString('utf8', i + 1, end));
+              } else {
+                const segment = chunk.subarray(i + 1, end);
+                if (!segment.length && !lineBytes) continue;
+                lineBytes += segment.length;
+                if (lineBytes <= 65536) parts.push(Buffer.from(segment));
+                else {
+                  parts = [];
+                  if (usageReadable) diag('card-state: usage ledger read incomplete: line exceeds 65536 bytes; compaction disabled');
+                  usageReadable = false;
+                }
+                if (i >= 0) acceptLine();
               }
-              if (i >= 0) acceptLine();
               end = i;
-              if (records.length >= MAX_RECORDS) break;
+              if (history.length >= MAX_RECORDS) {
+                needsCompact = true;
+                break;
+              }
             }
           }
-          if (position === 0 && records.length < MAX_RECORDS) acceptLine();
-          records.reverse();
+          if (position === 0 && history.length < MAX_RECORDS) acceptLine();
         } finally {
           fs.closeSync(fd);
         }
-        compactUsage();
+      } catch (e) {
+        usageReadable = false;
+        diag('card-state: 读用量历史失败：' + String(e && e.message ? e.message : e));
+      } finally {
+        usageLoading = false;
+        history.reverse();
+        records = records.length ? history.concat(records) : history;
+        if (records.length > MAX_RECORDS) {
+          records = records.slice(-MAX_RECORDS);
+          needsCompact = true;
+        }
+        if (needsCompact || usageAppends >= 256) compactUsage();
+        scheduleWrite();
       }
-    } catch (e) {
-      usageReadable = false;
-      diag('card-state: 读用量历史失败：' + String(e && e.message ? e.message : e));
-    }
+    };
+    void restoreUsage();
 
     /**
      * 首次（没有账本）异步回填现有会话日志：结构扫描 zstd 帧 → 逐帧解压 → 抽
      * assistant/message 的 usage。只回填一次；失败只记日志（卡片随后从新事件累计）。
      */
     const backfillUsage = () => {
-      if (fs.existsSync(usageFile)) return;
+      if (usageLoading || fs.existsSync(usageFile)) return;
       try {
         const root = path.join(HOME_DIR, 'sessions');
         if (!fs.existsSync(root)) return;
@@ -6560,7 +6593,6 @@ function registerCardState(ctx) {
       diag('card-state: ctx.on 不可用');
     }
 
-    scheduleWrite();
     setTimeout(() => { void refreshBalance('boot'); }, 5000);
     const balanceTimer = setInterval(() => {
       void refreshBalance('interval');
@@ -9494,7 +9526,7 @@ async function start() {
   petHost.registerPetHost(ctx, HOME_DIR, diag);
   /*
    * 【启动提速 2026-11-21】以下四项不属于首屏关键路径，统一延后到 DSHM_READY 之后的下一 tick：
-   *   · card-state 注册时会**同步读**最多 2 万条 card-usage.jsonl（还可能 compact 写回）；
+   *   · card-state 先注册实时事件，历史用量在后续 tick 分块读取；
    *   · registry / packages / shot 各自 require 子模块后注册路由，供插件市场 / 桌面卡片使用。
    * 端口绑定与 READY 先发，ArkTS 先加载 Web；页面真正用到这些端点之前（毫秒级）已注册。
    * 失败只 diag，不影响已验证的 web 服务链路。
