@@ -61,6 +61,7 @@ const FILES = {
   pluginSettings: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  pluginSurface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
 };
 
 /**
@@ -409,6 +410,59 @@ function checkPluginSettings(texts, problems) {
   }
 }
 
+/** 判据 8：插件槽承载面（原生菜单卡 / 空态卡 / 状态卡）走同一套浮层材料。
+ *
+ * WebUI 的菜单浮层是「半透明填充 + backdrop blur + 0.5px 描边 + prominent 阴影」
+ * （MenuSurface.module.css:21-23、Menu.module.css:7-15、gradient-shadow-text.css:20/36-37）。
+ * 插件槽承载面此前是 `workspace_panel` 实底 + 裸黑阴影，深色下发死、亮色下挡不住底下内容。
+ */
+function checkPluginSurface(texts, problems) {
+  const text = texts.pluginSurface;
+  const rel = FILES.pluginSurface;
+  if (text.length === 0) return;
+
+  if (!importsTokens(text)) {
+    problems.push(`✗ ${rel}：必须 import DesktopSurfaceTokens（圆角/模糊/描边单源）`);
+  }
+
+  const menuFill = text.match(/app\.color\.desktop_surface_menu_fill/g)?.length ?? 0;
+  if (menuFill < 3) {
+    problems.push(`✗ ${rel}：\`desktop_surface_menu_fill\` 仅 ${menuFill} 处，至少 3 处`
+      + '（菜单卡 + 空态卡 + 加载/失败卡都要玻璃底，WebUI `--dsw-menu-surface-fill`）');
+  }
+
+  const blur = text.match(/\.backdropBlur\(DESKTOP_MENU_BLUR\)/g)?.length ?? 0;
+  if (blur < 3) {
+    problems.push(`✗ ${rel}：\`.backdropBlur(DESKTOP_MENU_BLUR)\` 仅 ${blur} 处，至少 3 处`
+      + '（三张浮层卡都要模糊，WebUI `--dsw-menu-backdrop-filter`）');
+  }
+
+  for (const dead of ['#17000000', '#1A000000']) {
+    const count = text.match(new RegExp(`'${dead}'`, 'gi'))?.length ?? 0;
+    if (count > 0) {
+      problems.push(`✗ ${rel}：残留裸黑阴影 \`${dead}\`（${count} 处），`
+        + '应取 `desktop_surface_shadow_prominent`');
+    }
+  }
+
+  if (!text.includes('app.color.desktop_surface_shadow_prominent')) {
+    problems.push(`✗ ${rel}：缺少 \`desktop_surface_shadow_prominent\`（prominent elevation 色档）`);
+  }
+
+  // 菜单行 hover/focus 必须是半透明的 interactive-bg-hover，不是旧的实色 desktop_hover_fill。
+  if (text.includes('app.color.desktop_hover_fill')) {
+    problems.push(`✗ ${rel}：菜单行 hover 仍取实色 \`desktop_hover_fill\`，`
+      + 'WebUI `--dsw-alias-interactive-bg-hover` 是半透明档（desktop_surface_hover）');
+  }
+  if (!text.includes('app.color.desktop_surface_hover')) {
+    problems.push(`✗ ${rel}：缺少 \`desktop_surface_hover\`（菜单行 hover/focus 铺底）`);
+  }
+
+  if (!text.includes('app.color.desktop_hairline_l1')) {
+    problems.push(`✗ ${rel}：菜单卡描边应取 \`desktop_hairline_l1\`（Menu.module.css:15 的 border-l1）`);
+  }
+}
+
 /** 判据 7：四个页面合计系统高亮 ≥ 8 处。 */
 function checkHoverEffect(texts, problems) {
   const counts = {};
@@ -438,6 +492,7 @@ function judge(root) {
   checkMenuStroke(texts, problems);
   checkConversationPane(texts, problems);
   checkPluginSettings(texts, problems);
+  checkPluginSurface(texts, problems);
   checkHoverEffect(texts, problems);
   return problems;
 }
@@ -526,6 +581,30 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /("name":\s*"workspace_timeline_done",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
         '$1"#28A568"'),
+    },
+    {
+      name: '⑫ 插件槽菜单卡底色回旧的 workspace_panel 实底',
+      fileKey: 'pluginSurface',
+      mutate: (text) => text.replace(
+        /app\.color\.desktop_surface_menu_fill/g, 'app.color.workspace_panel'),
+    },
+    {
+      name: '⑬ 插件槽浮层去掉 backdropBlur（玻璃取消）',
+      fileKey: 'pluginSurface',
+      mutate: (text) => text.replace(
+        /\.backdropBlur\(DESKTOP_MENU_BLUR\)/g, ''),
+    },
+    {
+      name: '⑭ 菜单行 hover 回实色 desktop_hover_fill',
+      fileKey: 'pluginSurface',
+      mutate: (text) => text.replace(
+        /app\.color\.desktop_surface_hover'/g, "app.color.desktop_hover_fill'"),
+    },
+    {
+      name: '⑮ 插件槽浮层阴影回裸黑 #17000000',
+      fileKey: 'pluginSurface',
+      mutate: (text) => text.replace(
+        /app\.color\.desktop_surface_shadow_prominent/g, "'#17000000'"),
     },
   ];
 

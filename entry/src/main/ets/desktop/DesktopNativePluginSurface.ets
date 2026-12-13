@@ -10,6 +10,8 @@ import { installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
 import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT,
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR,
+  DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -3867,10 +3869,14 @@ export struct DesktopNativePluginSurface {
           .fontColor($r('sys.color.font_primary')).onClick((): void => { this.onClose(); })
       }
       .width('86%').constraintSize({ minWidth: 220, maxWidth: 320 })
-      .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(20)
-      .backgroundColor($r('app.color.workspace_panel'))
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .shadow({ radius: 20, offsetX: 0, offsetY: 3, color: '#17000000' })
+      .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(DESKTOP_RADIUS_XL)
+      // 空态卡与菜单同档：WebUI 的浮层材料是 --dsw-menu-surface-fill（半透明）叠
+      // --dsw-menu-backdrop-filter 的模糊，描边 0.5px、阴影取 elevation-prominent 色档。
+      .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+      .backdropBlur(DESKTOP_MENU_BLUR)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .shadow({ radius: 20, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+        color: $r('app.color.desktop_surface_shadow_prominent') })
       .accessibilityDescription(this.headerRes())
     }
     .width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -3916,10 +3922,12 @@ export struct DesktopNativePluginSurface {
           }
         }
         .width('86%').constraintSize({ minWidth: 220, maxWidth: 320 })
-        .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(20)
-        .backgroundColor($r('app.color.workspace_panel'))
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
-        .shadow({ radius: 20, offsetX: 0, offsetY: 3, color: '#17000000' })
+        .padding({ left: 16, right: 16, top: 16, bottom: 16 }).borderRadius(DESKTOP_RADIUS_XL)
+        .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+        .backdropBlur(DESKTOP_MENU_BLUR)
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .shadow({ radius: 20, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+          color: $r('app.color.desktop_surface_shadow_prominent') })
         .accessibilityDescription(this.headerRes())
       }
       .width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
@@ -4442,7 +4450,7 @@ export struct DesktopNativePluginSurface {
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
       .borderRadius(12)
       .backgroundColor(this.menuHover === item.id || this.menuFocus === item.id ?
-        $r('app.color.desktop_hover_fill') : Color.Transparent)
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
     }
     .width('100%')
     .id(this.menuRowId(item.id))
@@ -4526,7 +4534,7 @@ export struct DesktopNativePluginSurface {
     .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(12)
     .backgroundColor(this.menuHover === 'desktopNativePluginCommandClose' ||
       this.menuFocus === 'desktopNativePluginCommandClose' ?
-      $r('app.color.desktop_hover_fill') : Color.Transparent)
+      $r('app.color.desktop_surface_hover') : Color.Transparent)
     .focusable(true)
     .accessibilityText($r('app.string.desktop_native_plugin_shell_close'))
     .onHover((hovered: boolean): void => {
@@ -4586,11 +4594,16 @@ export struct DesktopNativePluginSurface {
       }
     }
     .width(this.compact ? 208 : 232)
-    .padding(6)
-    .backgroundColor($r('app.color.workspace_panel'))
-    .border({ width: 0.5, color: $r('app.color.workspace_border') })
-    .borderRadius(16)
-    .shadow({ radius: 20, offsetX: 0, offsetY: 3, color: '#17000000' })
+    // WebUI 的 `.list` 是 `padding: 4px` + `border: 0.5px solid border-l1`
+    // （Menu.module.css:7-11,15），外沿那圈 l4 描边由 prominent elevation 的 stroke
+    // 承担——ArkUI 只能画一层描边，这里保留内沿 l1，外沿记作平台限制。
+    .padding(4)
+    .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+    .backdropBlur(DESKTOP_MENU_BLUR)
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
+    .borderRadius(DESKTOP_RADIUS_LG)
+    .shadow({ radius: 20, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+      color: $r('app.color.desktop_surface_shadow_prominent') })
     .accessibilityDescription(this.commandMenuMode() && !this.fileActionsMode() ?
       $r('app.string.desktop_native_plugin_commands_title') : $r('app.string.desktop_native_plugin_shell_title'))
   }
@@ -4657,7 +4670,8 @@ export struct DesktopNativePluginSurface {
     .borderRadius(this.rowProjectionMode() ? 12 : 0)
     .clip(this.rowProjectionMode())
     .shadow({ radius: this.rowProjectionMode() && this.bodyReady ? 16 : 0, offsetX: 0,
-      offsetY: this.rowProjectionMode() && this.bodyReady ? 4 : 0, color: '#1A000000' })
+      offsetY: this.rowProjectionMode() && this.bodyReady ? 4 : 0,
+      color: $r('app.color.desktop_surface_shadow_prominent') })
     // 被动提示的容器不参与命中，ArkWeb 仍能接收按钮区域内的点击。
     // 行内投影：卡浮在侧栏右侧，有内容时整张卡可交互；指针进出卡片都回报宿主，
     // 用来把目标行留一小段宽容期（否则指针从行挪到卡上，卡会先自己收起）。
