@@ -47,6 +47,7 @@ import fs from '@ohos.file.fs';
 
 import BuildProfile from 'BuildProfile';
 import { runTornTailProbeOnce } from './TornTailProbe';
+import { runSessionFixtureImporterOnce } from './SessionFixtureImporter';
 import { applyDesktopAppLanguage, readDesktopAppLanguage } from '../desktop/DesktopAppLanguage';
 import { CoreStore, DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveHostModulePaths } from 'hostruntime';
 import { matchesBundledIdentity, parseArchiveName, preverifyBundledCore } from 'hostruntime';
@@ -964,6 +965,15 @@ export default class EntryAbility extends UIAbility {
     if (BuildProfile.DEBUG) {
       try {
         runTornTailProbeOnce(this.context.filesDir);
+      } catch (error) {
+      }
+      /*
+       * 【仅 DEBUG】长会话夹具导入：本机回环上有 QA 夹具服务时，把 2 万 / 6 万步的
+       * `session.v4.jsonl.zstd` 落进应用会话根（shell 是 uid 2000，写不进 0700 沙箱）。
+       * 没有服务时探一次就返回；release 构建该分支不执行。
+       */
+      try {
+        runSessionFixtureImporterOnce(this.context.filesDir);
       } catch (error) {
       }
     }
