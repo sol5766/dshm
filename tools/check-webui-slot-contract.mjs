@@ -80,6 +80,8 @@ const FAMILIES = [
     '文件动作菜单由原生动作面按原版注册项投影'],
   [/^sidebar\.panellist\.actions$/, 'native', 'sidebar-more',
     '侧栏「更多」打开原版入口菜单，使用真实 sidebar.panellist.actions 槽'],
+  [/^sidebar\.footer\.action$/, 'native', 'sidebar-footer',
+    '侧栏页脚动作卡由 footer 模式投影成账号行上方的原生卡（宽高由原生回传），页面只露出该槽'],
   [/^sidebar\.workspaces\.session\.menu\.item$/, 'native', 'sidebar-more',
     '会话行菜单项由原生菜单按原版注册项压平'],
   [/^contextMenu\.content$/, 'native', 'native-menu',
@@ -131,7 +133,7 @@ const FALLBACK_NOTES = [
     '原生有自己的额度提示与 toast 呈现，原版 overlay toast 不原样复用'],
   [/^contextMenu\.icon$/,
     '原生上下文菜单按原版注册项压平成菜单项，不画原版图标'],
-  [/^(shell\.(leading|bottom)|sidebar|sidebar\.brand\.(mark|name)|sidebar\.footer\.action|conversation\.header|conversation\.header\.leading|conversation\.session)$/,
+  [/^(shell\.(leading|bottom)|sidebar|sidebar\.brand\.(mark|name)|conversation\.header|conversation\.header\.leading|conversation\.session)$/,
     '属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载']
 ];
 
@@ -214,6 +216,17 @@ export function validateContract(contract, coreScan, modes) {
         }
       } else if (typeof row.note !== 'string' || row.note.trim().length < 6) {
         errors.push(`${name} ${id} 标了 ${row.surface} 却没写清楚理由（note）`);
+      }
+      /*
+       * 台账漂移闸：家族表（FAMILIES）判"已有原生承载面"的槽，台账不许再写 webui-fallback。
+       * 2026-12-14 发现 `sidebar.footer.action` 就是这种形态：footer 模式两侧都实现、真机样本也在，
+       * 台账却还写着"整壳布局不承载"。只靠人工复核会反复漂，这里让"表与台账不一致"直接判红。
+       */
+      if (row.surface === 'webui-fallback') {
+        const verdict = classify(id);
+        if (verdict.surface === 'native') {
+          errors.push(`${name} ${id} 家族表判为原生（mode ${String(verdict.mode)}），台账却写 webui-fallback`);
+        }
       }
     }
   }
@@ -375,6 +388,14 @@ function main() {
     viaMissing.slots.find((row) => row.surface === 'native').via = 'synthetic.no.such.slot';
     expectFail('via 指向不存在的父槽', viaMissing);
 
+    // 台账漂移：家族表已判原生的槽退回 webui-fallback，必须判红（2026-12-14 footer 的真实形态）。
+    const footerDrift = clone();
+    const footerRow = footerDrift.slots.find((row) => row.id === 'sidebar.footer.action');
+    footerRow.surface = 'webui-fallback';
+    delete footerRow.mode;
+    footerRow.note = '属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载';
+    expectFail('家族表判原生的槽在台账里退回 webui-fallback', footerDrift);
+
     const extraCore = {
       root: base.root,
       slots: [...(base.slots ?? []), { id: 'synthetic.new.slot', kind: 'list', scope: '', owner: 'synthetic' }],
@@ -386,7 +407,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log('自检通过：7 类变异体全部判红');
+    console.log('自检通过：8 类变异体全部判红');
   }
 
   const errors = validateContract(contract, core, modes);

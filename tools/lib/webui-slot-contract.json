@@ -925,8 +925,9 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "sidebar-footer",
+      "note": "侧栏页脚动作卡由宿主插件面 footer 模式投影：账号行上方一条与侧栏同宽的原生卡，宽度与高度由原生回传，页面只露出该槽（#root 收起、body 级弹层保留）；样本 @kt11/dsh-deepseek-balance@0.2.1，读数见 dist/acceptance/20261213-sidebar-footer-*"
     },
     {
       "id": "sidebar.panellist",
