@@ -193,7 +193,7 @@
 
 上一节把插件槽自己的浮层收进了令牌；这一节补的是**工作台 chrome 的 hover 铺底**——覆盖面最广的一处，此前整条侧栏与坞的 hover 都是不透明实色。
 
-- **WebUI 真源**：`--dsw-alias-interactive-bg-hover`（亮 `rgba(38,49,72,0.06)` / 暗 `rgba(255,255,255,0.08)`，`design-platform.css:245,400`）。用它的是 `SidebarRoot.module.css:377-380,792-796`（`.panelRow` / `.iconButton:hover`）与 `dockkit.module.css:475-477,531-533`（`.tab:hover` / `.iconButton:hover:not(:disabled)`）。
+- **WebUI 真源**：`--dsw-alias-interactive-bg-hover`（亮 `rgba(38,49,72,0.06)` / 暗 `rgba(255,255,255,0.08)`，`dsh-client-ui-theme/src/styles/design-platform.css:245` 与 `:400`）。用到它的是 `dsh-client-ui-sidebar/src/client/SidebarRoot.module.css:379,522,694,742,794,810`（`.panelRow` / `.panelEntry:hover` / 图标钮）与 `dsh-client-ui-dockkit/src/client/components/dockkit.module.css:467,473,476`（`.addTab:hover` / `.tabClose:hover` / `.tab:hover`）；坞页签**激活**态另走 `.tabActive`（同文件 `:481-484`）的 `--dsw-alias-markdown-tag`。危险 hover 另有一档 `--dsw-alias-interactive-bg-hover-danger`（亮 `rgba(236,19,19,0.05)` / 暗 `rgba(242,90,90,0.15)`，同文件 `:243` / `:398`），原生侧还没有对应令牌（CONF-04）。
 - **原生旧形态**：`chromeHoverFill()` 统一返回不透明的 `workspace_selection`（亮 `#ECEEF0` / 暗 `#2D2D2E`）。深色下原版是一层薄纱、原生却把底下内容盖成实色；亮色下也比原版重一档。
 - **改动**（`DesktopWorkspace.ets`，只换 hover 臂，不动选中/激活臂）：
   1. `chromeHoverFill()` —— 一次改动覆盖标题菜单钮、侧栏搜索/筛选、导航钮（日程/更多/账号/插件/插件面板）、坞关闭/更多/加号/拆分/全屏/收起；
