@@ -529,7 +529,8 @@ ArkUI 原生「通用设置」由 DSHM 实现官方控件，并在同一滚动�
 - **首次运行**：新装（store 里没有 `v2|` 值）冷启一次、全程不进「插件接口」，打开设置时导航尾部四项已经齐全；点 `费用` 直达原版分区。
 - **A/B 精确隔离**：Host RPC 停用 `@homily/dsh-quick-launcher` 后它的「命令与技能」从目录与导航里消失（剩 3 项），重新启用后回到 4 项；停用期间其余分区照旧可开。条目多到导航列溢出时要滚一下才能看到尾部几项（不是缺失）。
 - **紧凑形态**：窗口压到 792 宽（`[315,146][1107,1756]`）后走 `desktopSettingsNavStrip`，横向滚到尾部能看到 `plugin-section:dsh-skins` 与 命令与技能 / 桌宠配置 / 费用 文案。
-- **证据**：`dist/acceptance/20261213-settings-sections/`（`round.json`、`layout-nav-with-plugin-section.json`、`layout-plugin-section-opened.json`、`layout-ab-*.json`、`layout-compact-strip-sections.json`、`layout-cold-bootstrap-four-sections.json`、`layout-settings-settled-scrolled.json`、`layout-live-*.json`、`layout-restore-section-delayed.json`、`restore-delayed-20s.jpeg`、`restore-general-20s.jpeg`、`screen-cold-bootstrap-four-sections.jpeg`、`screen-settled-cost-meter-opened.jpeg`、`screen-cold-settle-9s.jpeg`、`screen-cold-settle-21s.jpeg`）。
+- **启动开销与放行闸**（2026-12-13）：目录面是第二个 Web 页面，冷启时和首帧抢渲染线程。同机 4 次冷启的「工作区可见」中位数：不挂目录面 3796ms、挂但不放行闸 4268ms、**ready 后 800ms 才放行 3903ms**（只比不挂多 107ms，且远小于单次 ±500ms 的抖动）。付出的另一面是「首段对话帧」trace 从 5713ms 推到 6719ms（目录面在 800ms 起跑、和会话拉取重叠），首屏不受影响。设置壳打开时目录面不受闸限制。
+- **证据**：`dist/acceptance/20261213-settings-sections/`（`round.json`、`layout-nav-with-plugin-section.json`、`layout-plugin-section-opened.json`、`layout-ab-*.json`、`layout-compact-strip-sections.json`、`layout-cold-bootstrap-four-sections.json`、`layout-settings-settled-scrolled.json`、`layout-live-*.json`、`layout-restore-section-delayed.json`、`layout-gated-nav-four.json`、`restore-delayed-20s.jpeg`、`restore-general-20s.jpeg`、`gated-restore-16s.jpeg`、`startup-comparison.json`、`screen-cold-bootstrap-four-sections.jpeg`、`screen-settled-cost-meter-opened.jpeg`）。
 
 ## 原生控件材质
 

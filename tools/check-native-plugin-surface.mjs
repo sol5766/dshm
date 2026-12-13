@@ -4944,18 +4944,25 @@ if (process.argv.includes('--self-test')) {
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNoTimeout }));
   // 只收第一次报到（慢插件还没注册完）会把目录截断成半份：真机实测 3 个只拿到 2 个。
   const bootstrapFirstReportOnly = workspacePage.replace(
-    'return this.settingsOpen || !this.pluginCatalogBootstrapDone;',
-    'return !this.pluginCatalogBootstrapDone && this.pluginSectionsJson.length === 0;');
+    'return this.settingsOpen || (this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone);',
+    'return this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone &&\n      this.pluginSectionsJson.length === 0;');
   assert.ok(bootstrapFirstReportOnly !== workspacePage, 'expected bootstrap settle mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapFirstReportOnly }));
   // 设置壳开着时不常驻目录面 ⇒ 插件启停后导航要关掉再开才刷新。
   const bootstrapNotLive = workspacePage.replace(
-    'return this.settingsOpen || !this.pluginCatalogBootstrapDone;',
-    'return !this.pluginCatalogBootstrapDone;');
+    'return this.settingsOpen || (this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone);',
+    'return this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone;');
   assert.ok(bootstrapNotLive !== workspacePage, 'expected live catalog mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNotLive }));
+  // 启动闸：拿掉放行闸 ⇒ 目录面和首帧抢线程（实测首屏 +0.5 秒）。
+  const bootstrapUngated = workspacePage.replace(
+    'return this.settingsOpen || (this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone);',
+    'return this.settingsOpen || !this.pluginCatalogBootstrapDone;');
+  assert.ok(bootstrapUngated !== workspacePage, 'expected bootstrap gate mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapUngated }));
   // 冷启回到上次设置页：漏掉这一拍 ⇒ 冷启永远落回工作区。
   const startupSettingsNotConsumed = workspacePage.replace('      this.openStartupSettingsPage();\n', '');
   assert.ok(startupSettingsNotConsumed !== workspacePage, 'expected startup settings mutation anchor was not found');
@@ -5089,8 +5096,15 @@ function checkSettingsSectionMirror(input) {
     'the first-run bootstrap surface is missing');
   assert.ok(page.includes('if (this.pluginCatalogBootstrapNeeded()) {'),
     'the bootstrap surface must be conditional');
-  assert.ok(page.includes('if (!this.ready || this.hostUrl.length === 0) { return false; }\n    return this.settingsOpen || !this.pluginCatalogBootstrapDone;'),
+  assert.ok(page.includes('if (!this.ready || this.hostUrl.length === 0) { return false; }\n    return this.settingsOpen || (this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone);'),
     'the bootstrap must stay mounted until it settles and while settings is open');
+  // 启动闸：目录面是第二个 Web 页面，和首帧抢线程会拖慢冷启（实测首屏 +0.5 秒）。
+  assert.ok(page.includes('private armPluginCatalogBootstrap(): void {'),
+    'the bootstrap needs a start gate so it cannot compete with the first paint');
+  assert.ok(page.includes('    setTimeout((): void => { this.pluginCatalogBootstrapArmed = true; }, 800);'),
+    'the start gate must release after the first frame settled');
+  assert.ok(page.includes('      this.armPluginCatalogBootstrap();\n'),
+    'the ready path must arm the bootstrap start gate');
   assert.ok(!page.includes('this.pluginSectionsJson.length === 0 &&\n      this.hostUrl.length > 0;'),
     'the bootstrap must not unmount on the first report (late plugins register later)');
   assert.ok(page.includes('private armPluginBootstrapSettle(): void {'),

@@ -504,6 +504,14 @@ struct DesktopWorkspace {
    * 第一次报到的是半份目录（真机实测 3 个只拿到 2 个）。
    */
   @State private pluginCatalogBootstrapDone: boolean = false;
+  /**
+   * 冷启自举的放行闸。
+   *
+   * 目录面是第二个 Web 页面，和首帧抢线程会拖慢启动（实测首屏 +0.5 秒）；
+   * 所以 ready 之后先让首帧与首段对话落定，再把自举面放出来。设置壳开着时不受此闸限制。
+   */
+  @State private pluginCatalogBootstrapArmed: boolean = false;
+  private pluginBootstrapArmedOnce: boolean = false;
   /** 自举面收尾计时器：每报到一次就往后推，静默满 4 秒才算读完。 */
   private pluginBootstrapSettleTimer: number = -1;
   @StorageProp('dshHostBootError') @Watch('onDirectWorkspaceHostError') private hostError: string = '';
@@ -1570,6 +1578,13 @@ struct DesktopWorkspace {
     }, 4000);
   }
 
+  /** 放行冷启自举面：等首帧与首段对话落定 800ms，别和它们抢渲染线程。 */
+  private armPluginCatalogBootstrap(): void {
+    if (this.pluginBootstrapArmedOnce) { return; }
+    this.pluginBootstrapArmedOnce = true;
+    setTimeout((): void => { this.pluginCatalogBootstrapArmed = true; }, 800);
+  }
+
   /**
    * 要不要挂目录面：冷启读一份，以及设置壳开着的时候常驻。
    *
@@ -1578,7 +1593,7 @@ struct DesktopWorkspace {
    */
   private pluginCatalogBootstrapNeeded(): boolean {
     if (!this.ready || this.hostUrl.length === 0) { return false; }
-    return this.settingsOpen || !this.pluginCatalogBootstrapDone;
+    return this.settingsOpen || (this.pluginCatalogBootstrapArmed && !this.pluginCatalogBootstrapDone);
   }
 
   private onHostChanged(): void {
@@ -1812,6 +1827,7 @@ struct DesktopWorkspace {
       this.requestWorkspaceApplications();
       this.resumeWorkspaceOpen();
       this.openStartupSettingsPage();
+      this.armPluginCatalogBootstrap();
       this.scheduleLocalWorkspaceResume();
       this.localResumeLiveFrame(false);
       this.syncDraftSend();
