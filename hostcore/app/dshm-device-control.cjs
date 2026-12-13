@@ -686,11 +686,18 @@ function probeLoopbackPort(port, timeoutMs, host) {
 function scanAndIdentifyHdc(options, hostList) {
   const opts = options || {};
   const hosts = Array.isArray(hostList) && hostList.length > 0 ? hostList : ['127.0.0.1'];
-  const concurrency = Number.isFinite(opts.concurrency) ? opts.concurrency : 256;
-  const connectTimeoutMs = Number.isFinite(opts.connectTimeoutMs) ? opts.connectTimeoutMs : 120;
-  const probeTimeoutMs = Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 600;
-  const budgetMs = Number.isFinite(opts.budgetMs) ? opts.budgetMs : 9000;
+  /*
+   * 【2026-12-13 真机口径】原值 256/120ms/9s 在端侧扫不完：从 65535 递减到无线调试端口
+   * （常见 30000–50000）本应几秒，但应用沙箱里每次 connect 都要过一遍网络策略，实测
+   * 稀疏时接近 1ms/个 ⇒ 9 s 只走完两万多个端口，随机落在 30000 以下就必然错过。
+   * 现在：并发 512、单次 80 ms、总预算 22 s，并把「探到的开放端口」带回去做诊断。
+   */
+  const concurrency = Number.isFinite(opts.concurrency) ? opts.concurrency : 512;
+  const connectTimeoutMs = Number.isFinite(opts.connectTimeoutMs) ? opts.connectTimeoutMs : 80;
+  const probeTimeoutMs = Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 900;
+  const budgetMs = Number.isFinite(opts.budgetMs) ? opts.budgetMs : 22000;
   const minPort = 1024;
+  const openPorts = [];
   return new Promise((resolve) => {
     let finished = false;
     let next = 65535;
@@ -701,7 +708,7 @@ function scanAndIdentifyHdc(options, hostList) {
       if (finished) return;
       finished = true;
       clearTimeout(budget);
-      resolve({ port, scanned, candidates });
+      resolve({ port, scanned, candidates, openPorts });
     };
     const budget = setTimeout(() => finish(0), budgetMs);
     const pump = () => {
@@ -713,6 +720,7 @@ function scanAndIdentifyHdc(options, hostList) {
           active -= 1;
           if (ok) {
             candidates += 1;
+            if (openPorts.length < 8) openPorts.push(port);
             void probeHdcPort(port, probeTimeoutMs, hosts[0]).then((hit) => { if (hit) finish(port); });
           }
           if (!finished) {
@@ -723,6 +731,56 @@ function scanAndIdentifyHdc(options, hostList) {
       }
     };
     pump();
+  });
+}
+
+/**
+ * 从系统参数取无线调试端口（2026-12-13）。
+ *
+ * 端侧 hdcd 把自己监听的端口写进 `persist.hdc.port`（真机 `param get` 可读），
+ * 这是**唯一不需要扫描**的权威来源；读不到（权限/参数未设）才退回扫描。
+ */
+function readSystemHdcPort(timeoutMs) {
+  const candidates = [
+    { file: '/system/bin/param', args: ['get', 'persist.hdc.port'] },
+    { file: '/bin/param', args: ['get', 'persist.hdc.port'] },
+    { file: 'param', args: ['get', 'persist.hdc.port'] },
+  ];
+  return new Promise((resolve) => {
+    let index = 0;
+    const attempt = () => {
+      if (index >= candidates.length) { resolve(0); return; }
+      const item = candidates[index++];
+      let output = '';
+      let settled = false;
+      let child = null;
+      try {
+        child = spawn(item.file, item.args, { stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch (e) { attempt(); return; }
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+        attempt();
+      }, timeoutMs);
+      child.stdout.on('data', (chunk) => { if (output.length < 4096) output += chunk.toString('utf8'); });
+      child.on('error', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        attempt();
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const match = /(?:^|\s)(\d{1,5})(?:\s|$)/.exec(output.trim());
+        const value = match === null ? 0 : Number(match[1]);
+        if (code === 0 && Number.isInteger(value) && value >= 1 && value <= 65535) resolve(value);
+        else attempt();
+      });
+    };
+    attempt();
   });
 }
 
@@ -744,6 +802,14 @@ function localIpv4Addresses() {
 
 async function discoverDebugPort(options) {
   const opts = options || {};
+  /*
+   * 0) 系统参数优先（2026-12-13）：`persist.hdc.port` 就是无线调试端口的权威值。
+   *    读得到就用一次 hdc 握手确认它还活着（关闭无线调试后参数可能残留）。
+   */
+  const declared = await readSystemHdcPort(Number.isFinite(opts.paramTimeoutMs) ? opts.paramTimeoutMs : 1200);
+  if (declared > 0 && await probeHdcPort(declared, Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 900)) {
+    return { ok: true, port: declared, stage: 30, via: 'param' };
+  }
   /* 1) 快路径：能跑 netstat 时直接按表定位（PC 等权限较宽的场合）。 */
   const table = await readListenTable(Number.isFinite(opts.tableTimeoutMs) ? opts.tableTimeoutMs : 1500);
   const ports = parseListenPorts(table);
@@ -767,7 +833,7 @@ async function discoverDebugPort(options) {
     }
     return { ok: false, stage: 31, candidates: scan.candidates + scanLocal.candidates, triedLocalIps: localIps.length };
   }
-  return { ok: false, stage: 31, candidates: scan.candidates };
+  return { ok: false, stage: 31, candidates: scan.candidates, scanned: scan.scanned, openPorts: scan.openPorts };
 }
 
 /**
@@ -916,7 +982,7 @@ function registerDeviceControl(ctx, options) {
           }
           if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
           const result = await discoverDebugPort({});
-          diag(`设备操控：端口发现 ok=${result.ok} stage=${result.stage} candidates=${result.candidates === undefined ? '?' : result.candidates} port=${result.ok ? result.port : 0}`);
+          diag(`设备操控：端口发现 ok=${result.ok} stage=${result.stage} via=${result.via || '-'} candidates=${result.candidates === undefined ? '?' : result.candidates} scanned=${result.scanned === undefined ? '?' : result.scanned} open=${(result.openPorts || []).join(',') || '-'} port=${result.ok ? result.port : 0}`);
           sendJson(response, 200, result);
         } catch (error) {
           sendJson(response, 500, { ok: false, stage: 31, error: String(error && error.message ? error.message : error) });
