@@ -11641,6 +11641,10 @@ struct DesktopWorkspace {
   private openConversationLink(href: string, pane?: number): void {
     const page = desktopBrowserAddress(href, this.browserOrigin(), false);
     if (!page.href) {
+      // 拒绝要留痕：toast 是瞬时的，抓不到像素时以这一行判断「是拒绝还是没点到」。
+      // 只记问题码与截断后的地址，不记 cookie 之类的整串。
+      hilog.warn(DOMAIN, TAG, 'open link refused problem=%{public}s href=%{public}s',
+        page.problem, href.slice(0, 120));
       this.getUIContext().getPromptAction().showToast({ message: page.problem });
       return;
     }
