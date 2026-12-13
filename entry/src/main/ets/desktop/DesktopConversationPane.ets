@@ -457,6 +457,8 @@ export struct DesktopConversationPane {
   private inputRightCaptureDraft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   private inputRightCaptureRevision: number = -1;
   private inputRightCaptureSerial: number = 0;
+  /** 最近一次捕获被拒的守卫代号（空串 = 上次捕获通过），只用于诊断输出。 */
+  private inputRightRefusalCode: string = '';
   /**
    * `conversation.input.left` 的原生预留位，与右槽同构：宽度由页面报告的左槽固有宽度决定
    * （0 = 不预留），`inputLeftAnchor` 是这块预留位在页面坐标里的矩形。
@@ -2805,15 +2807,35 @@ export struct DesktopConversationPane {
    * 右槽动作的共同前置：与输入覆盖层捕获同一批守卫。少任何一项都不签发、也不提交，
    * 因为插件动作是"另一路"发送入口，它只能在原生输入区确实可用且草稿/附件都干净时介入，
    * 否则会把用户正在编辑的内容或待发附件混进这次发送。
+   * 拒绝原因走 {@link inputRightRefusal}，只用于诊断输出，不改变判定。
    */
   private inputRightActionAllowed(): boolean {
-    return this.inputOverlaySurfaceMounted && this.sessionId.length > 0 && this.composerControlsVisible() &&
-      this.composerReady && this.composerSession === this.sessionId && this.draftSessionId === this.sessionId &&
-      this.inputOverlayStateSessionReady && this.composerHydratingSession !== this.sessionId &&
-      this.snapshot?.sessionId === this.sessionId && this.snapshot?.loading === false && !this.busy &&
-      !this.promptSending() && !this.stopping && !this.composerArgumentPreedit &&
-      !this.composer.controller.getPreviewText()?.value && this.attachments.length === 0 &&
-      this.composerDraft.references.length === 0;
+    return this.inputRightRefusal().length === 0;
+  }
+
+  /**
+   * 返回第一条不成立的守卫代号（空串 = 全部通过）。顺序与 {@link inputRightActionAllowed}
+   * 的历史判据一致，便于在真机日志里区分「忙 / 输入法预览 / 附件 / 引用」等拒绝原因。
+   */
+  private inputRightRefusal(): string {
+    if (!this.inputOverlaySurfaceMounted) { return 'surface'; }
+    if (this.sessionId.length === 0) { return 'session'; }
+    if (!this.composerControlsVisible()) { return 'controls'; }
+    if (!this.composerReady) { return 'ready'; }
+    if (this.composerSession !== this.sessionId) { return 'composerSession'; }
+    if (this.draftSessionId !== this.sessionId) { return 'draftSession'; }
+    if (!this.inputOverlayStateSessionReady) { return 'stateSession'; }
+    if (this.composerHydratingSession === this.sessionId) { return 'hydrating'; }
+    if (this.snapshot?.sessionId !== this.sessionId) { return 'snapshotSession'; }
+    if (this.snapshot?.loading !== false) { return 'loading'; }
+    if (this.busy) { return 'busy'; }
+    if (this.promptSending()) { return 'sending'; }
+    if (this.stopping) { return 'stopping'; }
+    if (this.composerArgumentPreedit) { return 'argumentPreedit'; }
+    if (this.composer.controller.getPreviewText()?.value) { return 'imePreview'; }
+    if (this.attachments.length > 0) { return 'attachments'; }
+    if (this.composerDraft.references.length > 0) { return 'references'; }
+    return '';
   }
 
   /**
@@ -2822,7 +2844,9 @@ export struct DesktopConversationPane {
    */
   inputRightCapture(): string {
     this.inputRightCaptureJson = '';
-    if (!this.inputRightActionAllowed()) { return ''; }
+    const refusal: string = this.inputRightRefusal();
+    this.inputRightRefusalCode = refusal;
+    if (refusal.length > 0) { return ''; }
     const serial: number = ++this.inputRightCaptureSerial;
     const capture: DesktopInputRightActionCapture = {
       serial: serial,
@@ -2853,6 +2877,27 @@ export struct DesktopConversationPane {
       return false;
     }
     return this.onInputRightSubmit(text);
+  }
+
+  /**
+   * 右槽捕获的页面入口：只在外面加一条只读诊断日志，方便真机区分「忙 / 输入法预览 / 附件 / 引用」。
+   * 判定与返回值完全沿用 {@link inputRightCapture}。
+   */
+  private captureInputRightForPage(): string {
+    const captured: string = this.inputRightCapture();
+    if (captured.length > 0) {
+      console.info('[dshm-input-right] capture ok');
+    } else {
+      console.info(`[dshm-input-right] capture refused: ${this.inputRightRefusalCode}`);
+    }
+    return captured;
+  }
+
+  /** 右槽提交的页面入口：同样只加一条只读诊断日志。 */
+  private submitInputRightFromPage(snapshot: string, text: string): boolean {
+    const accepted: boolean = this.inputRightSubmit(snapshot, text);
+    console.info(`[dshm-input-right] submit ${accepted ? 'accepted' : 'refused'}`);
+    return accepted;
   }
 
   /** 预留位矩形：与输入卡锚点同一算法（减视口原点），无效时推空串让页面收回右槽内容。 */
@@ -6251,8 +6296,9 @@ export struct DesktopConversationPane {
               this.updateInputLeftAnchor();
             }
           },
-          onInputRightCapture: (): string => this.inputRightCapture(),
-          onInputRightSubmit: (snapshot: string, text: string): boolean => this.inputRightSubmit(snapshot, text) })
+          onInputRightCapture: (): string => this.captureInputRightForPage(),
+          onInputRightSubmit: (snapshot: string, text: string): boolean =>
+            this.submitInputRightFromPage(snapshot, text) })
           .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
           .zIndex(2)
       }

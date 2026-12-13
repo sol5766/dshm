@@ -3393,7 +3393,7 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
      * 输入区右侧插件控件（`conversation.input.right`）：令牌签发 / 消费与原生预留位锚点。
      * 这段与 `inputOverlayInsert` 同批抽取，保证"提交不碰原生草稿"这条判据跑在真实源码上。
      */
-    fragment(source, '  private inputRightActionAllowed(): boolean {', '\n  private insertVoice(',
+    fragment(source, '  private inputRightRefusal(): string {', '\n  private insertVoice(',
       'right-slot composer action guards'),
     fragment(source, '  private composerSelectionChanged(range: RichEditorRange): void {',
       '\n  private copyComposerSelection(', 'composer selection events'),
@@ -4713,9 +4713,9 @@ if (process.argv.includes('--self-test')) {
   assert.ok(paneInputRightReplayable !== conversationPane, 'expected right-slot one-shot mutation anchor was not found');
   assert.throws(() => checkConversationInputOverlay(paneInputRightReplayable));
   const paneInputRightIgnoresAttachments = conversationPane.replace(
-    '      !this.composer.controller.getPreviewText()?.value && this.attachments.length === 0 &&\n' +
-      '      this.composerDraft.references.length === 0;',
-    '      !this.composer.controller.getPreviewText()?.value;');
+    "    if (this.attachments.length > 0) { return 'attachments'; }\n" +
+      "    if (this.composerDraft.references.length > 0) { return 'references'; }\n",
+    '');
   assert.ok(paneInputRightIgnoresAttachments !== conversationPane,
     'expected right-slot attachment guard mutation anchor was not found');
   assert.throws(() => checkConversationInputOverlay(paneInputRightIgnoresAttachments));
