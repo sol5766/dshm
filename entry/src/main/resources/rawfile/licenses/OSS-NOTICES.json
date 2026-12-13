@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T01:21:26.043Z",
+  "generatedAt": "2026-12-13T04:50:59.437Z",
   "coreVersion": "0.2.3-alpha.3+dshm.28",
   "app": {
     "name": "DSHM",
@@ -39,8 +39,8 @@
       "count": 2
     },
     {
-      "license": "BSD-2-Clause",
-      "count": 2
+      "license": "(BSD-2-Clause AND MIT)",
+      "count": 1
     },
     {
       "license": "LGPL-3.0-or-later",
@@ -51,7 +51,7 @@
       "count": 1
     },
     {
-      "license": "Unlicense",
+      "license": "BSD-2-Clause",
       "count": 1
     },
     {
@@ -81,27 +81,27 @@
     },
     {
       "name": "@aws-sdk/core",
-      "version": "3.981.2",
+      "version": "3.981.3",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/credential-provider-env",
-      "version": "3.972.86",
+      "version": "3.972.87",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/credential-provider-http",
-      "version": "3.972.88",
+      "version": "3.972.90",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/credential-provider-ini",
-      "version": "3.973.32",
+      "version": "3.973.34",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/credential-provider-login",
-      "version": "3.972.94",
+      "version": "3.972.95",
       "license": "Apache-2.0"
     },
     {
@@ -111,47 +111,47 @@
     },
     {
       "name": "@aws-sdk/credential-provider-process",
-      "version": "3.972.86",
+      "version": "3.972.87",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/credential-provider-sso",
-      "version": "3.973.30",
+      "version": "3.973.31",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/credential-provider-web-identity",
-      "version": "3.972.92",
+      "version": "3.972.93",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/eventstream-handler-node",
-      "version": "3.972.43",
+      "version": "3.972.44",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/middleware-eventstream",
-      "version": "3.972.39",
+      "version": "3.972.40",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/middleware-websocket",
-      "version": "3.972.68",
+      "version": "3.972.69",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/nested-clients",
-      "version": "3.998.5",
+      "version": "3.998.6",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/signature-v4-multi-region",
-      "version": "3.996.52",
+      "version": "3.996.53",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/token-providers",
-      "version": "3.1177.0",
+      "version": "3.1185.0",
       "license": "Apache-2.0"
     },
     {
@@ -161,12 +161,12 @@
     },
     {
       "name": "@aws-sdk/types",
-      "version": "3.975.1",
+      "version": "3.975.2",
       "license": "Apache-2.0"
     },
     {
       "name": "@aws-sdk/xml-builder",
-      "version": "3.972.43",
+      "version": "3.972.44",
       "license": "Apache-2.0"
     },
     {
@@ -176,47 +176,47 @@
     },
     {
       "name": "@babel/code-frame",
-      "version": "7.29.7",
+      "version": "7.29.17",
       "license": "MIT"
     },
     {
       "name": "@babel/helper-validator-identifier",
-      "version": "7.29.7",
+      "version": "7.29.17",
       "license": "MIT"
     },
     {
       "name": "@babel/runtime",
-      "version": "7.29.16",
+      "version": "7.29.17",
       "license": "MIT"
     },
     {
       "name": "@deepseek-ai/cordis",
-      "version": "4.2.0-alpha.2",
+      "version": "4.2.0-alpha.3",
       "license": "MIT"
     },
     {
       "name": "@deepseek-ai/cordis-plugin-group",
-      "version": "1.2.0-alpha.2",
+      "version": "1.2.0-alpha.3",
       "license": "MIT"
     },
     {
       "name": "@deepseek-ai/cordis-plugin-include",
-      "version": "1.2.0-alpha.2",
+      "version": "1.2.0-alpha.3",
       "license": "MIT"
     },
     {
       "name": "@deepseek-ai/cordis-plugin-loader",
-      "version": "1.2.0-alpha.2",
+      "version": "1.2.0-alpha.3",
       "license": "MIT"
     },
     {
       "name": "@deepseek-ai/cordis-plugin-timer",
-      "version": "1.3.0-alpha.2",
+      "version": "1.3.0-alpha.3",
       "license": "MIT"
     },
     {
       "name": "@deepseek-ai/cosmokit",
-      "version": "1.10.0-alpha.2",
+      "version": "1.10.0-alpha.3",
       "license": "MIT"
     },
     {
@@ -2030,6 +2030,11 @@
       "license": "MIT"
     },
     {
+      "name": "@deepseek-ai/dshm-native-plugin-surface",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "@deepseek-ai/dshm-office-system-preview",
       "version": "0.0.0",
       "license": "MIT"
@@ -2096,22 +2101,22 @@
     },
     {
       "name": "@deepseek-ai/schemastery",
-      "version": "3.20.0-alpha.2",
+      "version": "3.20.0-alpha.3",
       "license": "MIT"
     },
     {
       "name": "@earendil-works/pi-ai",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "license": "MIT"
     },
     {
       "name": "@earendil-works/pi-schema",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "license": "MIT"
     },
     {
       "name": "@earendil-works/pi-telemetry",
-      "version": "1.7.0",
+      "version": "1.8.0",
       "license": "MIT"
     },
     {
@@ -2146,8 +2151,8 @@
     },
     {
       "name": "@mixmark-io/domino",
-      "version": "2.2.0",
-      "license": "BSD-2-Clause"
+      "version": "2.3.0",
+      "license": "(BSD-2-Clause AND MIT)"
     },
     {
       "name": "@modelcontextprotocol/client",
@@ -2306,12 +2311,12 @@
     },
     {
       "name": "@smithy/core",
-      "version": "3.41.1",
+      "version": "3.42.0",
       "license": "Apache-2.0"
     },
     {
       "name": "@smithy/credential-provider-imds",
-      "version": "4.5.2",
+      "version": "4.6.0",
       "license": "Apache-2.0"
     },
     {
@@ -2336,18 +2341,13 @@
     },
     {
       "name": "@smithy/signature-v4",
-      "version": "5.7.5",
+      "version": "5.7.6",
       "license": "Apache-2.0"
     },
     {
       "name": "@smithy/types",
-      "version": "4.20.0",
+      "version": "4.21.0",
       "license": "Apache-2.0"
-    },
-    {
-      "name": "@stablelib/base64",
-      "version": "1.0.1",
-      "license": "MIT"
     },
     {
       "name": "@standard-schema/spec",
@@ -2645,11 +2645,6 @@
       "license": "MIT"
     },
     {
-      "name": "fast-sha256",
-      "version": "1.3.0",
-      "license": "Unlicense"
-    },
-    {
       "name": "fast-uri",
       "version": "3.1.9",
       "license": "BSD-3-Clause"
@@ -2666,7 +2661,7 @@
     },
     {
       "name": "fflate",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "license": "MIT"
     },
     {
@@ -2821,7 +2816,7 @@
     },
     {
       "name": "jose",
-      "version": "6.2.18",
+      "version": "6.3.1",
       "license": "MIT"
     },
     {
@@ -2946,7 +2941,7 @@
     },
     {
       "name": "negotiator",
-      "version": "0.6.4",
+      "version": "0.6.5",
       "license": "MIT"
     },
     {
@@ -3201,7 +3196,7 @@
     },
     {
       "name": "standardwebhooks",
-      "version": "1.3.0",
+      "version": "1.4.2",
       "license": "MIT"
     },
     {
@@ -3392,6 +3387,30 @@
       "copyright": "Copyright (c) 2025 hackeris",
       "source": "随包 NOTICE：resfile/vm/NOTICE.md",
       "note": ""
+    },
+    {
+      "name": "Linux kernel（guest 内核）",
+      "version": "6.12.60",
+      "license": "GPL-2.0",
+      "copyright": "Copyright (c) Linus Torvalds and the Linux kernel contributors",
+      "source": "https://www.kernel.org/",
+      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
+    },
+    {
+      "name": "Alpine Linux root filesystem",
+      "version": "3.22 (aarch64)",
+      "license": "集合许可（含 BusyBox GPL-2.0、musl MIT 等）",
+      "copyright": "Copyright (c) Alpine Linux contributors",
+      "source": "https://alpinelinux.org/",
+      "note": ""
+    },
+    {
+      "name": "QEMU virtio option ROM (efi-virtio.rom)",
+      "version": "",
+      "license": "GPL-2.0",
+      "copyright": "Copyright (c) QEMU contributors",
+      "source": "https://www.qemu.org/",
+      "note": ""
     }
   ],
   "nativeLibs": [
@@ -3438,28 +3457,10 @@
       "note": ""
     },
     {
-      "file": "libc++_shared.so",
-      "project": "LLVM libc++",
-      "license": "Apache-2.0 WITH LLVM-exception",
-      "note": ""
-    },
-    {
       "file": "libcairo.so",
       "project": "cairo",
       "license": "LGPL-2.1-or-later OR MPL-1.1",
       "note": ""
-    },
-    {
-      "file": "libdshm_lxml__elementpath.so",
-      "project": "lxml（_elementpath 扩展）",
-      "license": "BSD-3-Clause",
-      "note": "取自 PyPI lxml 6.1.3 wheel，钉版与校验见 tools/place-document-preset.py"
-    },
-    {
-      "file": "libdshm_lxml_etree.so",
-      "project": "lxml（etree 扩展）",
-      "license": "BSD-3-Clause",
-      "note": "取自 PyPI lxml 6.1.3 wheel，钉版与校验见 tools/place-document-preset.py"
     },
     {
       "file": "libexpat.so",
@@ -3546,12 +3547,6 @@
       "note": ""
     },
     {
-      "file": "libkoffi.so",
-      "project": "koffi（@ohos-ports 移植件）",
-      "license": "MIT",
-      "note": ""
-    },
-    {
       "file": "liblcms2.so",
       "project": "Little CMS 2",
       "license": "MIT",
@@ -3600,6 +3595,12 @@
       "note": ""
     },
     {
+      "file": "libpcre2-8.so.0",
+      "project": "PCRE2",
+      "license": "BSD-3-Clause",
+      "note": ""
+    },
+    {
       "file": "libpixman-1.so",
       "project": "Pixman",
       "license": "MIT",
@@ -3624,6 +3625,12 @@
       "note": ""
     },
     {
+      "file": "libqemu-system-aarch64.so",
+      "project": "QEMU",
+      "license": "GPL-2.0",
+      "note": ""
+    },
+    {
       "file": "librsvg-2.so",
       "project": "librsvg",
       "license": "LGPL-2.1-or-later",
@@ -3642,22 +3649,16 @@
       "note": ""
     },
     {
+      "file": "libslirp.so.0",
+      "project": "libslirp",
+      "license": "BSD-3-Clause",
+      "note": ""
+    },
+    {
       "file": "libtiff.so",
       "project": "libtiff",
       "license": "libtiff（BSD 风格）",
       "note": ""
-    },
-    {
-      "file": "libuml_kernel_image.so",
-      "project": "Linux 内核（User-Mode Linux 镜像，含 uml-ohos hostfs 补丁）",
-      "license": "GPL-2.0-or-later",
-      "note": "GPL 系列：随包为内核镜像件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
-    },
-    {
-      "file": "libuml_shell_worker.so",
-      "project": "UML hostfs worker 运行件（uml-ohos）",
-      "license": "GPL-2.0-or-later",
-      "note": "GPL 系列：随包为可执行件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
     },
     {
       "file": "libvips-cpp.so",
@@ -3727,17 +3728,11 @@
     }
   ],
   "nativeLibsSource": {
-    "dirCount": 53,
-    "builtApp": "DSHM-beta-1.1.8-1010036-20261207T155054/DSHM-beta-1.1.8-1010036-combined-debug.app",
-    "builtCount": 60
+    "dirCount": 52,
+    "builtApp": "",
+    "builtCount": 0
   },
-  "selfLibs": [
-    "libdshhost.so",
-    "libdshm-gitcompat.so",
-    "libentryprobe.so",
-    "libpython_runner.so",
-    "libsystem.so"
-  ],
+  "selfLibs": [],
   "copyleft": [
     {
       "name": "Git",
@@ -3764,9 +3759,33 @@
       "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
     },
     {
+      "name": "Linux kernel（guest 内核）",
+      "license": "GPL-2.0",
+      "source": "https://www.kernel.org/",
+      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
+    },
+    {
+      "name": "Alpine Linux root filesystem",
+      "license": "集合许可（含 BusyBox GPL-2.0、musl MIT 等）",
+      "source": "https://alpinelinux.org/",
+      "note": ""
+    },
+    {
+      "name": "QEMU virtio option ROM (efi-virtio.rom)",
+      "license": "GPL-2.0",
+      "source": "https://www.qemu.org/",
+      "note": ""
+    },
+    {
       "name": "bash (Alpine guest)",
       "license": "GPL-3.0-or-later",
       "source": "https://www.gnu.org/software/bash/",
+      "note": ""
+    },
+    {
+      "name": "ca-certificates-bundle (Alpine guest)",
+      "license": "MPL-2.0",
+      "source": "https://www.mozilla.org/en-US/about/governance/policies/security-group/certs/",
       "note": ""
     },
     {
@@ -3896,22 +3915,16 @@
       "note": ""
     },
     {
-      "name": "librsvg",
-      "license": "LGPL-2.1-or-later",
+      "name": "QEMU",
+      "license": "GPL-2.0",
       "source": "",
       "note": ""
     },
     {
-      "name": "Linux 内核（User-Mode Linux 镜像，含 uml-ohos hostfs 补丁）",
-      "license": "GPL-2.0-or-later",
+      "name": "librsvg",
+      "license": "LGPL-2.1-or-later",
       "source": "",
-      "note": "GPL 系列：随包为内核镜像件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
-    },
-    {
-      "name": "UML hostfs worker 运行件（uml-ohos）",
-      "license": "GPL-2.0-or-later",
-      "source": "",
-      "note": "GPL 系列：随包为可执行件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
+      "note": ""
     },
     {
       "name": "libvips (C++ API)",
@@ -3949,10 +3962,6 @@
     "docs": "https://github.com/sol5766/dshm",
     "privacy": "https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2058241561019327424"
   },
-  "droppedRuntimes": [
-    "Linux kernel（guest 内核）",
-    "Alpine Linux root filesystem",
-    "QEMU virtio option ROM (efi-virtio.rom)"
-  ],
+  "droppedRuntimes": [],
   "selfLibsNote": "DSHM 自有原生件，不属于第三方开源组件"
 }
