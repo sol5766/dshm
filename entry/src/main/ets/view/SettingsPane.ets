@@ -54,8 +54,8 @@ import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
-import { PLUGIN_SECTIONS_KEY, PLUGIN_SECTIONS_VERSION_PREFIX, encodeDesktopPluginSections }
-  from '../desktop/DesktopPluginSections';
+import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_KEY, PLUGIN_SECTIONS_VERSION_PREFIX,
+  desktopPluginSectionId, encodeDesktopPluginSections } from '../desktop/DesktopPluginSections';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
 
@@ -527,8 +527,7 @@ export struct SettingsPane {
    * 前缀让"这是插件贡献的分区"与官方 id 一眼可分，也避免和固定映射表撞名。
    */
   private pluginSectionIdOf(sectionId: string): string {
-    const prefix: string = 'plugin-section:';
-    return sectionId.indexOf(prefix) === 0 ? sectionId.substring(prefix.length) : '';
+    return desktopPluginSectionId(sectionId);
   }
 
   /** 目录行的显示名；不是插件分区或目录里没有时返回空串（调用方回落到官方文案）。 */
@@ -672,8 +671,8 @@ export struct SettingsPane {
       }, (descriptor: PanelDescriptor): string => descriptor.id)
       // 第三方原版分区排在官方导航之后：它们由插件注册，顺序取页面给出的顺序。
       ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
-        ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }
-      }, (row: PluginSectionRow): string => 'plugin-section:' + row.id)
+        ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }
+      }, (row: PluginSectionRow): string => PLUGIN_SECTION_ID_PREFIX + row.id)
     }.key('desktopSettingsNavRail')
     .fadingEdge(true)
       .listDirection(Axis.Vertical)
@@ -703,8 +702,8 @@ export struct SettingsPane {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
       }, (descriptor: PanelDescriptor): string => descriptor.id)
       ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
-        ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }
-      }, (row: PluginSectionRow): string => 'plugin-section:' + row.id)
+        ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }
+      }, (row: PluginSectionRow): string => PLUGIN_SECTION_ID_PREFIX + row.id)
     }.key('desktopSettingsNavStrip')
     .fadingEdge(true)
       .listDirection(Axis.Horizontal)

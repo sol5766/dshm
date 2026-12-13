@@ -18,6 +18,8 @@ const workspacePage = readFileSync(new URL('../entry/src/main/ets/pages/DesktopW
 const settingsPane = readFileSync(new URL('../entry/src/main/ets/view/SettingsPane.ets', import.meta.url), 'utf8');
 const pluginSectionsModule = readFileSync(
   new URL('../entry/src/main/ets/desktop/DesktopPluginSections.ets', import.meta.url), 'utf8');
+const handoffModule = readFileSync(
+  new URL('../entry/src/main/ets/desktop/DesktopWorkspaceHandoff.ets', import.meta.url), 'utf8');
 const pluginsPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopPluginsPane.ets', import.meta.url), 'utf8');
 const pluginDetailStringsBase = readFileSync(
   new URL('../entry/src/main/resources/base/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
@@ -4916,7 +4918,7 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface: mirrorSelectAnyMode, settingsPane, pluginSectionsModule, workspacePage }));
   const mirrorNoNavRow = settingsPane.split(
-    "ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }").join('');
+    'ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }').join('');
   assert.ok(mirrorNoNavRow !== settingsPane, 'expected settings mirror navigation mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane: mirrorNoNavRow, pluginSectionsModule, workspacePage }));
@@ -4942,16 +4944,38 @@ if (process.argv.includes('--self-test')) {
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNoTimeout }));
   // 只收第一次报到（慢插件还没注册完）会把目录截断成半份：真机实测 3 个只拿到 2 个。
   const bootstrapFirstReportOnly = workspacePage.replace(
-    '    return this.ready && !this.pluginCatalogBootstrapDone && this.hostUrl.length > 0;',
-    '    return this.ready && !this.pluginCatalogBootstrapDone && this.pluginSectionsJson.length === 0 &&\n      this.hostUrl.length > 0;');
+    'return this.settingsOpen || !this.pluginCatalogBootstrapDone;',
+    'return !this.pluginCatalogBootstrapDone && this.pluginSectionsJson.length === 0;');
   assert.ok(bootstrapFirstReportOnly !== workspacePage, 'expected bootstrap settle mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapFirstReportOnly }));
+  // 设置壳开着时不常驻目录面 ⇒ 插件启停后导航要关掉再开才刷新。
+  const bootstrapNotLive = workspacePage.replace(
+    'return this.settingsOpen || !this.pluginCatalogBootstrapDone;',
+    'return !this.pluginCatalogBootstrapDone;');
+  assert.ok(bootstrapNotLive !== workspacePage, 'expected live catalog mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNotLive }));
   const bootstrapNoSettleRearm = workspacePage.replace(
     '    this.armPluginBootstrapSettle();\n', '');
   assert.ok(bootstrapNoSettleRearm !== workspacePage, 'expected bootstrap settle rearm mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: bootstrapNoSettleRearm }));
+  // 冷启回读：第三方分区被固定映射表丢掉时会静默退回工作台（本轮修的就是这条）。
+  const restoreDropsPluginSection = handoffModule.replace(
+    'desktopWebSettingsSection(settings) || desktopPluginSectionId(settings).length > 0',
+    'desktopWebSettingsSection(settings)');
+  assert.ok(restoreDropsPluginSection !== handoffModule,
+    'expected plugin section restore mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane, pluginSectionsModule, workspacePage,
+      handoffModule: restoreDropsPluginSection }));
+  const panePrivatePrefix = settingsPane.replace(
+    'return desktopPluginSectionId(sectionId);',
+    "const prefix: string = 'plugin-section:';\n    return sectionId.indexOf(prefix) === 0 ? sectionId.substring(prefix.length) : '';");
+  assert.ok(panePrivatePrefix !== settingsPane, 'expected pane prefix mutation anchor was not found');
+  assert.throws(() => checkSettingsSectionMirror(
+    { nativeSurface, settingsPane: panePrivatePrefix, pluginSectionsModule, workspacePage }));
   const mirrorNoVersion = pluginSectionsModule.replace("const PLUGIN_SECTIONS_VERSION: string = 'v2|';", '');
   assert.ok(mirrorNoVersion !== pluginSectionsModule, 'expected mirror version mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
@@ -4995,9 +5019,8 @@ function checkSettingsSectionMirror(input) {
   const pane = input.settingsPane;
   assert.ok(pane.includes("@StorageProp('dshPluginSettingsSections') private pluginSectionsJson: string = '[]';"),
     'settings pane must read the mirrored catalog from AppStorage');
-  assert.ok(pane.includes("const prefix: string = 'plugin-section:';"), 'plugin section prefix is missing');
-  assert.ok(pane.includes("ListItem() { this.desktopNavCell('plugin-section:' + row.id, this.sections.length) }"),
-    'settings navigation must render the third-party sections');
+  assert.ok(pane.includes('this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length)'),
+    'settings navigation must render the third-party sections through the shared prefix');
   assert.equal((pane.match(/pluginSectionRows\(\)/g) ?? []).length >= 2, true,
     'both navigation shapes (rail and strip) must mirror the catalog');
   assert.ok(pane.includes('} else if (this.pluginSectionIdOf(this.section).length > 0) {'),
@@ -5025,6 +5048,20 @@ function checkSettingsSectionMirror(input) {
     'the mirror must stay ASCII (Preferences corrupts on control characters)');
   assert.ok(module.includes("const PLUGIN_SECTIONS_VERSION: string = 'v2|';"),
     'the mirror needs a version prefix so old values are dropped once');
+  assert.ok(module.includes("export const PLUGIN_SECTION_ID_PREFIX: string = 'plugin-section:';"),
+    'the settings section id prefix must be shared between the pane and the host');
+  assert.ok(module.includes('export function desktopPluginSectionId(section: string): string {'),
+    'the shared section id parser is missing');
+  assert.ok(pane.includes('return desktopPluginSectionId(sectionId);'),
+    'the pane must parse settings section ids through the shared parser');
+  assert.ok(!pane.includes("const prefix: string = 'plugin-section:';"),
+    'the pane must not keep a private copy of the section id prefix');
+  // 冷启 / 深链接回读：只认固定映射表会把第三方分区静默丢掉，退回工作台。
+  const handoff = input.handoffModule ?? handoffModule;
+  assert.ok(handoff.includes("import { desktopPluginSectionId } from './DesktopPluginSections';"),
+    'the host must parse restored settings sections through the shared parser');
+  assert.ok(handoff.includes('desktopWebSettingsSection(settings) || desktopPluginSectionId(settings).length > 0'),
+    'a restored plugin section must survive the last-page round trip');
 
   const page = input.workspacePage;
   assert.ok(page.includes("@StorageProp('dshPluginSettingsSections') @Watch('onPluginSectionsMirrored')"),
@@ -5041,8 +5078,8 @@ function checkSettingsSectionMirror(input) {
     'the first-run bootstrap surface is missing');
   assert.ok(page.includes('if (this.pluginCatalogBootstrapNeeded()) {'),
     'the bootstrap surface must be conditional');
-  assert.ok(page.includes('private pluginCatalogBootstrapNeeded(): boolean {\n    return this.ready && !this.pluginCatalogBootstrapDone && this.hostUrl.length > 0;'),
-    'the bootstrap must stay mounted until it settles, not until the first report');
+  assert.ok(page.includes('if (!this.ready || this.hostUrl.length === 0) { return false; }\n    return this.settingsOpen || !this.pluginCatalogBootstrapDone;'),
+    'the bootstrap must stay mounted until it settles and while settings is open');
   assert.ok(!page.includes('this.pluginSectionsJson.length === 0 &&\n      this.hostUrl.length > 0;'),
     'the bootstrap must not unmount on the first report (late plugins register later)');
   assert.ok(page.includes('private armPluginBootstrapSettle(): void {'),

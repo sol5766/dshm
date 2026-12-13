@@ -1,4 +1,5 @@
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, parseJson } from 'connection';
+import { desktopPluginSectionId } from './DesktopPluginSections';
 
 export interface DesktopHandoffSubagent {
   parentSessionId: string;
@@ -265,7 +266,11 @@ export function readDesktopNativeDestination(value: string): DesktopNativeDestin
   const cordis = readCordisLocation(getRecord(raw, 'cordis'));
   if (cordis !== undefined) { destination.cordis = cordis; }
   const settings = getString(raw, 'settings') ?? '';
-  if (desktopWebSettingsSection(settings)) { destination.settings = settings; }
+  // 第三方原版分区（`plugin-section:<id>`）也要能读回来：上次停在「费用」这类分区，
+  // 冷启/深链接才会回到同一页；只认固定映射表会把这一页静默丢掉、退回工作台。
+  if (desktopWebSettingsSection(settings) || desktopPluginSectionId(settings).length > 0) {
+    destination.settings = settings;
+  }
   const schedule = readScheduleLocation(getRecord(raw, 'schedule'));
   if (schedule !== undefined) { destination.schedule = schedule; }
   if (getBoolean(raw, 'preserveSession') === true) { destination.preserveSession = true; }

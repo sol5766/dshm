@@ -31,6 +31,19 @@ export const PLUGIN_SECTIONS_VERSION_PREFIX: string = 'v2|';
 /** AppStorage 键：设置壳按它镜像导航；宿主按同一键读写与持久化。 */
 export const PLUGIN_SECTIONS_KEY: string = 'dshPluginSettingsSections';
 
+/**
+ * 第三方分区在设置导航里的 id 前缀：`plugin-section:<原版分区 id>`。
+ *
+ * 设置壳画导航、宿主解析「上次停在哪个分区」都用这一个口径，别在两处各写一份字面量。
+ */
+export const PLUGIN_SECTION_ID_PREFIX: string = 'plugin-section:';
+
+/** 从导航 id 里取出原版分区 id；不是第三方分区就返回空串。 */
+export function desktopPluginSectionId(section: string): string {
+  if (section.indexOf(PLUGIN_SECTION_ID_PREFIX) !== 0) { return ''; }
+  return section.substring(PLUGIN_SECTION_ID_PREFIX.length);
+}
+
 /** 把目录编码成落盘 / 镜像用的单行串（带版本前缀；空目录返回空串）。 */
 export function encodeDesktopPluginSections(rows: DesktopNativePluginSection[]): string {
   const pairs: string[] = [];

@@ -1562,9 +1562,15 @@ struct DesktopWorkspace {
     }, 4000);
   }
 
-  /** 要不要挂自举面：已连上宿主、这次运行的目录还没读完。 */
+  /**
+   * 要不要挂目录面：冷启读一份，以及设置壳开着的时候常驻。
+   *
+   * 设置壳开着要常驻：插件启停会让宿主重新注册 `settings.section`，目录面重载后回报，
+   * 原生导航当场跟着变（不用关掉设置再开）。壳关掉后自举已收尾，面自然卸掉。
+   */
   private pluginCatalogBootstrapNeeded(): boolean {
-    return this.ready && !this.pluginCatalogBootstrapDone && this.hostUrl.length > 0;
+    if (!this.ready || this.hostUrl.length === 0) { return false; }
+    return this.settingsOpen || !this.pluginCatalogBootstrapDone;
   }
 
   private onHostChanged(): void {
