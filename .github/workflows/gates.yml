@@ -132,6 +132,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-node-output-bounds.mjs --self-test
 
+      - name: 门禁 · 会话头限量读取与错位隔离
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-header.mjs
+
       - name: 门禁 · check-memory-host-lifecycle
         if: ${{ !cancelled() }}
         run: node tools/check-memory-host-lifecycle.mjs --self-test
