@@ -1,6 +1,7 @@
 import { settings } from '@kit.BasicServicesKit';
 import { desktopPreparingSkillTool } from './DesktopSkillToolModel';
 import type { DesktopSkillToolView } from './DesktopSkillToolModel';
+import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 
 @Component
 export struct DesktopSkillToolRow {
@@ -61,16 +62,19 @@ export struct DesktopSkillToolRow {
       Stack({ alignContent: Alignment.Center }) {
         Image(this.view.output && (this.open || this.hovered) ? $r('app.media.dsh_queue_chevron_down_outline') :
           $r('app.media.dsh_skill_outline'))
-          .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      }.width(16).height(16).accessibilityLevel('no')
-      Text($r('app.string.desktop_skill_tool_title')).fontSize(Math.max(10, this.bodySize - 1)).lineHeight(this.bodySize + 10)
+          .width(14 + desktopContentFontDelta(this.bodySize)).height(14 + desktopContentFontDelta(this.bodySize))
+          .supportSvg2(true).draggable(false).accessibilityLevel('no')
+      }.width(16 + desktopContentFontDelta(this.bodySize))
+      .height(16 + desktopContentFontDelta(this.bodySize)).accessibilityLevel('no')
+      Text($r('app.string.desktop_skill_tool_title')).fontSize(desktopSecondaryFontSize(this.bodySize))
+        .lineHeight(this.bodySize + 10)
         .fontFamily(this.bodyFamily)
         .fontColor(this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).opacity(this.intensity)
       if (this.view.state !== 'preparing') {
         Circle().width(2).height(2).fill($r('sys.color.font_tertiary')).margin({ left: 2, right: 2 })
           .accessibilityLevel('no')
         Text(this.view.state === 'stopped' ? $r('app.string.desktop_skill_tool_stopped') : this.view.summary)
-          .fontSize(Math.max(10, this.bodySize - 1)).lineHeight(this.bodySize + 10).fontFamily(this.bodyFamily)
+          .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(this.bodySize + 10).fontFamily(this.bodyFamily)
           .fontColor(this.summaryColor())
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).opacity(this.intensity)
       }

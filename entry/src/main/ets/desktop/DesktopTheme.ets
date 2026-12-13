@@ -72,6 +72,22 @@ export function desktopFontSize(value: number | undefined, spec: DesktopFontSize
     value : spec.defaultValue;
 }
 
+/**
+ * 原版 body 轴上的 px 增量（`--dsh-content-font-delta` = 内容字号 − 14）。
+ * 披露行（DisclosureRow / ToolRow 组头 / SkillRow）的行高、图标盒与图标边都按它缩放。
+ */
+export function desktopContentFontDelta(bodySize: number): number {
+  return bodySize - 14;
+}
+
+/**
+ * 原版 `--dsh-content-font-size-secondary`：正文下一档，
+ * 公式 `min(body − 1, max(13, body − 2))`（≤14 减 1，>14 减 2 且不低于 13）。
+ */
+export function desktopSecondaryFontSize(bodySize: number): number {
+  return bodySize <= 14 ? bodySize - 1 : Math.max(13, bodySize - 2);
+}
+
 export function desktopAppearance(value: string | undefined): string {
   return value === 'light' || value === 'dark' ? value : 'system';
 }

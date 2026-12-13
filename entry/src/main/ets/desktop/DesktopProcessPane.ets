@@ -10,6 +10,7 @@ import type { DesktopTimelineReceipt, DesktopTimelineReceiptTask } from './Deskt
 import { desktopProcessDiff } from './DesktopProcessDiffModel';
 import type { DesktopProcessDiffFile, DesktopProcessDiffPreview, DesktopProcessDiffStage } from './DesktopProcessDiffModel';
 import { DesktopSkillToolRow } from './DesktopSkillToolRow';
+import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import type { DesktopExitedQuestion, DesktopQuestionExit } from './DesktopQuestionExit';
 import type { DesktopQuestionHistoryAnswer, DesktopQuestionHistoryQuestion, DesktopQuestionHistoryRow } from './DesktopQuestionHistory';
 
@@ -548,28 +549,35 @@ export struct DesktopProcessPane {
     Column({ space: 3 }) {
       Row({ space: 4 }) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          // DisclosureRow：24 行高、16px 图标槽内 14px 图形、6 槽后距、标题/摘要同属 secondary 层（13）。
+          // DisclosureRow：24+delta 行高、16+delta 图标槽内 14+delta 图形、6 槽后距、
+          // 标题/摘要吃 secondary 档（min(body−1, max(13, body−2))）。
           Row({ space: 6 }) {
             Stack({ alignContent: Alignment.Center }) {
               if (!this.structuredQuestion(row)) {
-                Image(this.icon(this.kind(row))).width(14).height(14).supportSvg2(true)
+                Image(this.icon(this.kind(row))).width(14 + desktopContentFontDelta(this.bodySize))
+                  .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
               } else {
-                Image($r('app.media.dsh_question_outline')).width(14).height(14).supportSvg2(true)
+                Image($r('app.media.dsh_question_outline')).width(14 + desktopContentFontDelta(this.bodySize))
+                  .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
                   .draggable(false).accessibilityLevel('no')
               }
-            }.width(16).height(16).accessibilityLevel('no')
+            }.width(16 + desktopContentFontDelta(this.bodySize))
+            .height(16 + desktopContentFontDelta(this.bodySize)).accessibilityLevel('no')
             Text(this.structuredQuestion(row) ? $r('app.string.desktop_question_tool_title') : this.titleText(row))
-              .fontSize(13).fontColor(this.rowInk(row)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(24 + desktopContentFontDelta(this.bodySize))
+              .fontColor(this.rowInk(row)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8。
             Circle().width(2).height(2).fill($r('sys.color.font_tertiary'))
               .margin({ left: 2, right: 2 }).accessibilityLevel('no')
-            Text(this.stepSummaryOrBlank(row)).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.stepSummaryOrBlank(row)).fontSize(desktopSecondaryFontSize(this.bodySize))
+              .lineHeight(24 + desktopContentFontDelta(this.bodySize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1).fontColor(this.summaryInk(row))
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(9).height(9).supportSvg2(true)
               .rotate({ angle: this.inspected === row.id ? 90 : 0 })
               .accessibilityLevel('no')
           }.width('100%')
-        }.key('desktopProcessStep-' + row.id).padding(0).layoutWeight(1).height(24).borderRadius(8)
+        }.key('desktopProcessStep-' + row.id).padding(0).layoutWeight(1).height(24 + desktopContentFontDelta(this.bodySize))
+        .borderRadius(8)
         .accessibilityText(this.titleText(row) + (this.structuredQuestion(row) ? '' : ' ' + this.statusText(row)))
         .accessibilityDescription(this.inspected === row.id ?
           $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand'))
@@ -603,7 +611,7 @@ export struct DesktopProcessPane {
             if (this.runningStep() !== undefined) { LoadingProgress().width(15).height(15) }
             Text(this.runningStep() !== undefined ? '工具执行中' : (this.editedGroup() ?
               $r('app.string.desktop_process_group_edited') : `执行了 ${this.group?.steps.length ?? 0} 个工具`))
-              .fontSize(14).lineHeight(24).fontColor($r('sys.color.font_tertiary'))
+              .fontSize(this.bodySize).lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontColor($r('sys.color.font_tertiary'))
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
               .rotate({ angle: this.expanded ? 90 : 0 })
@@ -613,7 +621,7 @@ export struct DesktopProcessPane {
             } else { Blank() }
           }.width('100%')
         }.key('desktopProcessGroup-' + (this.group?.id ?? '')).padding({ left: 0, right: 0, bottom: 8 })
-          .width('100%').height(33).borderRadius(8)
+          .width('100%').height(33 + desktopContentFontDelta(this.bodySize)).borderRadius(8)
           .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') }).onClick(this.onToggle)
       }
       if (this.expanded || !this.grouped) {
