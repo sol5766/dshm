@@ -30,14 +30,24 @@ let dialog;
 const page = vm.runInNewContext(ts('new class {\n' + method(web, 'private backgroundTransfer') + '\n}'), { BackgroundTransfer });
 page.getUIContext = () => ({ showAlertDialog(d) { dialog = d; } });
 const ui = { jsx: (tag, props, ...children) => ({ tag, props, children }) };
-vm.runInNewContext(panel.slice(panel.indexOf('function transferSnapshot('), panel.indexOf('function FloatingPanel(')), ui);
-const row = () => ui.transferRow(ui.transferSnapshot('read'), {});
+// 使用面板实际的设置行和开关，连同按钮上的无障碍状态一起验证。
+function panelSection(start, end) {
+  const from = panel.indexOf(start);
+  const to = panel.indexOf(end, from);
+  assert.ok(from >= 0 && to > from, 'missing panel section: ' + start);
+  return panel.slice(from, to);
+}
+vm.runInNewContext(panelSection('const HS =', 'function HCard(')
+  + panelSection('function transferSnapshot(', 'function FloatingPanel('), ui);
+const row = () => ui.transferRow(ui.transferSnapshot('read'));
 assert.equal(row(), null, 'no phone bridge: hide switch');
 ui.__DSHM_BRIDGES__ = { platformBackgroundTransfer: action => page.backgroundTransfer(action) };
+assert.equal(row().props.role, 'switch');
 assert.equal(row().props['aria-checked'], true);
 row().props.onClick();
 assert.equal(BackgroundTransfer.enabled(), true, 'JS cannot silently change the setting');
 dialog.cancel();
+assert.equal(row().props['aria-checked'], true, 'cancel keeps the switch on');
 row().props.onClick();
 dialog.secondaryButton.action();
 assert.equal(row().props['aria-checked'], false);
