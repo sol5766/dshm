@@ -4919,7 +4919,7 @@ export struct DesktopConversationPane {
               skills: this.snapshot?.skills, skillLookupEnabled: !pendingInbox && this.snapshot?.subagent === undefined,
               onSkillsNeeded: (): void => { this.requestSkillCatalog(); },
               bodySize: this.typography.textSize, bodyFamily: this.typography.textFamily,
-              codeFamily: this.typography.codeFamily,
+              codeFamily: this.typography.codeFamily, locale: this.sessionLocale,
               // 引用气泡与纯文本气泡同宽：min(0.702W, 82%)（MessageItem.module.css:20 的 userStack）。
               bubbleMaxWidth: this.userBubbleMaxWidth(),
               sessionId: this.sessionId, host: pendingInbox ? undefined : this.host,

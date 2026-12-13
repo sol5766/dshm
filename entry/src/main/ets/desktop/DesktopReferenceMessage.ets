@@ -8,6 +8,7 @@ import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu } from 
 import { DesktopSecretRange, desktopSecretRanges } from './DesktopSecretMask';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillReferences } from './DesktopSkills';
 import { desktopQueueCollapseWhitespace } from './DesktopPromptQueue';
+import { desktopSecondaryFontSize } from './DesktopTheme';
 
 export interface DesktopReferenceRun {
   kind: string;
@@ -144,6 +145,8 @@ export struct DesktopReferenceMessage {
   @Prop bodySize: number = 14;
   @Prop bodyFamily: string = '';
   @Prop codeFamily: string = 'monospace';
+  /** 引用摘要的连接符按会话语言取（中文 `、`，其余 `, `），与原版 `message.referenceSeparator` 一致。 */
+  @Prop locale: string = 'en';
   /** 气泡宽度上限（数值，与纯文本气泡的 min(0.702W,82%) 同值）；0 表示回落到 82%（MessageItem.module.css:20）。 */
   @Prop bubbleMaxWidth: number = 0;
   host?: DesktopHostActions;
@@ -522,7 +525,13 @@ export struct DesktopReferenceMessage {
         // （UserMessageBubble.module.css:3-5 对含 @/chip/quote 的引用气泡同样生效）。
         .backgroundColor($r('app.color.user_bubble_fill'))
       if (this.referenceLabels.length > 0) {
-        Text($r('app.string.desktop_reference_sessions', this.referenceLabels.join(', '))).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        // MessageItem.module.css:22-26 .referenceSummary：secondary 档、行高 18+delta-secondary、
+        // label-tertiary；连接符随语言（zh `、`，其余 `, `）。
+        Text($r('app.string.desktop_reference_sessions',
+          this.referenceLabels.join(this.locale.startsWith('zh') ? '、' : ', ')))
+          .fontSize(desktopSecondaryFontSize(this.bodySize))
+          .lineHeight(desktopSecondaryFontSize(this.bodySize) + 5)
+          .fontColor($r('sys.color.font_tertiary'))
           .padding({ left: 4, right: 4 })
       }
     }.constraintSize({ maxWidth: this.bubbleMaxWidth > 0 ? this.bubbleMaxWidth : '82%' }).alignItems(HorizontalAlign.End)
