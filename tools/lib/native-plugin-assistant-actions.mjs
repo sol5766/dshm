@@ -448,6 +448,20 @@ const FLOW_SPREAD = '...' + FLOW_VALUE;
 const FLOW_TAG = FLOW_MARKER + FLOW_ANCHOR + FLOW_SPREAD + ',';
 
 const USER_BEFORE_ANCHOR = 'function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,t}){const data=node.data;';
+const USER_BEFORE_CHAIN_CALL = "renderSlotChain('conversation.chat.user.before',"
+  + '{source:data.source,kind:node.kind},{fallback:null})';
+/*
+ * 链渲染必须容错：`renderSlotChain` 由槽运行时按注册条目的 `children`（kind:'chain'）
+ * 注进 kit（`dsh-client-ui-renderer` 的 kit 组装：`Object.values(entry.children).some(
+ * spec=>spec.kind==='chain')` 才会给），而 `conversation.chat.node` 的 key=`user`
+ * 条目**声明了 children 却不像 key=`steering` 那样在 `inject` 里兜底**
+ * （steering 给的是 `renderSlotChain:()=>null`）。第三方若用别的条目路由 user 节点，
+ * kit 里就没有这个函数 ⇒ 直接调用是 TypeError，整条槽条目判 crashed（被外层
+ * error boundary 兜住，页面只看到空面）。这里取「没有渲染器就交空链」，与 steering
+ * 的 stub 同语义；渲染器在场时行为完全不变。
+ */
+const USER_BEFORE_CHAIN_GUARD = "typeof renderSlotChain==='function'";
+const USER_BEFORE_CHAIN_VALUE = `${USER_BEFORE_CHAIN_GUARD}?${USER_BEFORE_CHAIN_CALL}:null`;
 const USER_BEFORE_HOOK = USER_BEFORE_MARKER
   + `function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,sessionId,t}){const data=node.data;
 if(__dshmNativeAssistantSurfaceMode()==='user-before'){
@@ -457,9 +471,11 @@ if(__dshmNativeAssistantSurfaceMode()==='user-before'){
   return (0,react_jsx_runtime.jsx)('section',{
     'data-dshm-native-user-before':data.messageId,
     'data-dshm-native-plugin-session':sessionId,
-    children:renderSlotChain('conversation.chat.user.before',{source:data.source,kind:node.kind},{fallback:null})
+    children:${USER_BEFORE_CHAIN_VALUE}
   });
 }`;
+/** 上一版（无守卫，2026-12-14 02:28 之前打进暂存树的那一份）：暂存树里在场时必须整段升级。 */
+const USER_BEFORE_HOOK_UNGUARDED = USER_BEFORE_HOOK.replace(USER_BEFORE_CHAIN_VALUE, USER_BEFORE_CHAIN_CALL);
 
 // 上一版 tail 注入以「直接读全局模式」开头；没有 action-card 分支。
 const LEGACY_TAIL_PREFIXES = [
@@ -647,9 +663,23 @@ export function nativePluginAssistantActionsTailSource(source) {
   );
 }
 
+/**
+ * user-before 节点的链渲染守卫：新树走 patchOnce，已打过标记的暂存树走 upgradeExact
+ * （否则整个容器会把上一版「无守卫」原样带上，重打包也不会升级）。
+ */
+function migrateUserBefore(source) {
+  const upgraded = upgradeExact(
+    source, USER_BEFORE_MARKER, USER_BEFORE_HOOK, [USER_BEFORE_HOOK_UNGUARDED],
+    'UserMessageNodeView chain',
+  );
+  return upgraded ?? patchOnce(
+    source, USER_BEFORE_MARKER, USER_BEFORE_ANCHOR, USER_BEFORE_HOOK, 'UserMessageNodeView chain',
+  );
+}
+
 export function nativePluginAssistantActionsSource(source) {
   const withTail = nativePluginAssistantActionsTailSource(nativePluginAssistantActionsViewSource(source));
-  return patchOnce(withTail, USER_BEFORE_MARKER, USER_BEFORE_ANCHOR, USER_BEFORE_HOOK, 'UserMessageNodeView');
+  return migrateUserBefore(withTail);
 }
 
 export function patchNativePluginAssistantActions(stage, log = () => {}) {
@@ -1196,7 +1226,64 @@ function selfTest() {
     restore('__DSHM_NATIVE_ASSISTANT_ACTIONS_STATUS__', savedLoadStatus);
   }
 
-  // ── ⑧ 钉住的树在场时只读核对（dist 被 gitignore，缺失即跳过）──────────────
+  // ── ⑧ user-before 的链渲染容错（上游 key=`user` 没在 inject 里兜底）────────
+  {
+    const savedMode = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__;
+    const savedTarget = globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
+    const savedSession = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__;
+    const restore = (key, value) => {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    };
+    try {
+      globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__ = { messageId: 'u1', seq: 7 };
+      globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = 's1';
+      const runtime = { jsx: (type, props) => ({ type, props }) };
+      /*
+       * 注入片段只到 `if` 块收尾为止：它替换的锚点只是 stock 函数的**前缀**，
+       * 函数体的右花括号由 stock 余下代码提供。单测里要自己补一个右花括号才能成函数。
+       */
+      const viewFor = (hook) => new Function(
+        '__dshmNativeAssistantSurfaceMode', 'react_jsx_runtime',
+        hook.slice(USER_BEFORE_MARKER.length) + '\n}\nreturn UserMessageNodeView;',
+      )(() => 'user-before', runtime);
+      const node = { kind: 'user', data: { messageId: 'u1', seq: 7, source: 'qa' } };
+
+      /* 没有渲染器（第三方条目路由进来的常见形态）⇒ 空链，不抛。 */
+      const degraded = viewFor(USER_BEFORE_HOOK)({ node, sessionId: 's1' });
+      assert.equal(degraded.props.children, null,
+        'user-before must degrade to an empty chain when the kit carries no renderSlotChain');
+      assert.equal(degraded.props['data-dshm-native-user-before'], 'u1',
+        'the marker section must stay so the page can render its own empty state');
+
+      /* 有渲染器 ⇒ 仍按原样把链交出去（守卫不能把正常路径打掉）。 */
+      const calls = [];
+      const rendered = viewFor(USER_BEFORE_HOOK)({
+        node,
+        sessionId: 's1',
+        renderSlotChain: (key, owner, opts) => {
+          calls.push({ key, owner, opts });
+          return 'chain';
+        },
+      });
+      assert.deepEqual(calls.map((call) => call.key), ['conversation.chat.user.before']);
+      assert.equal(calls[0].opts.fallback, null);
+      assert.equal(rendered.props.children, 'chain');
+
+      /* 变异体：上一版无守卫的整段单调用 ⇒ 必须重演 TypeError。 */
+      assert.throws(
+        () => viewFor(USER_BEFORE_HOOK_UNGUARDED)({ node, sessionId: 's1' }),
+        /renderSlotChain is not a function/,
+        'the pre-guard hook must be the mutant that fails',
+      );
+    } finally {
+      restore('__DSHM_NATIVE_PLUGIN_SURFACE_MODE__', savedMode);
+      restore('__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__', savedTarget);
+      restore('__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__', savedSession);
+    }
+  }
+
+  // ── ⑨ 钉住的树在场时只读核对（dist 被 gitignore，缺失即跳过）──────────────
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const recipe = join(root, 'hostcore', 'core-recipe.json');
   if (existsSync(recipe)) {
@@ -1227,11 +1314,13 @@ function selfTest() {
         assert.equal(patched.split(marker).length - 1, 1, `pinned assistant-actions: ${marker} must appear once`);
       }
       assert.equal(nativePluginAssistantActionsSource(patched), patched, 'pinned transform must be idempotent');
+      assert.ok(patched.includes(USER_BEFORE_CHAIN_VALUE),
+        'pinned user-before hook must carry the renderSlotChain guard');
       console.log('pinned assistant-actions: anchors unique, old tree upgraded, transform idempotent');
     }
   }
 
-  console.log('self-test: view selection + assistant-render single entry + flow tag + navigation + stock container + status protocol passed');
+  console.log('self-test: view selection + assistant-render single entry + flow tag + navigation + stock container + status protocol + user-before chain guard passed');
 }
 
 const invokedDirectly = process.argv[1] !== undefined
