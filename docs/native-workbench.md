@@ -658,7 +658,7 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - 宿主翻页：一次 `GET /?token=` 换 cookie 后顺序 10 页（`maxMessages=20`、每页 70 条记录）5.6–11.6 ms，P50 7.9 / P95 11.6 ms、总计 81 ms、22 KB/页。
 - 旧页滚动帧（`hitrace graphic ace window` 栅栏样本、4 次快速 fling）：screenPresent 71.63 FPS、活跃段 101.85 FPS，帧间隔 P95 16.67 ms，≥33.33 ms 的间隔 0，应用提交 137.61 次/秒。本机 `RenderService` 的 fps 子命令返回 `screenId:4294967295` 空表，慢速 drag 又会触发文本选择，只有快速 fling 有足够样本，因此本机读数走栅栏样本，不能与 MatePad Edge 的 113–115 FPS 直接对比。
 - 冷启标记（`DSHM-TRACE loadContent 回调到达` → `ArkUI 工作区和会话列表可见`）改动前 122/113/120 ms、改动后 128/118/119 ms，同量级；换投影发生在正文投影到达之后。
-- 未覆盖：长会话贴顶时 `trackChatScroll` 会立刻拉上一页，历史行的「加载更早 / 正在加载」态几乎不可见（与 WebUI 贴顶自动加载同口径），只在两页会话上取到终态；帧率只覆盖旧页滚动手势窗口，不含流式生成与首屏（**2026-12-13 补了首屏与流式两段读数，见下节；流式期间逐帧分位数仍未做**）。
+- 未覆盖：长会话贴顶时 `trackChatScroll` 会立刻拉上一页，历史行的「加载更早 / 正在加载」态几乎不可见（与 WebUI 贴顶自动加载同口径），只在两页会话上取到终态；帧率只覆盖旧页滚动手势窗口，不含流式生成与首屏（**2026-12-13 补了首屏、流式延迟与流式逐帧分位数，见下节**）。
 - 证据 `dist/acceptance/20261213-coldpreview-history/`（`round.json`、`layout-before-fix.json`、`layout-after-coldstart.json`、`layout-history-row-visible.json`、`layout-restart-qaw3.json`、`layout-single-page-session.json`、`screen-history-row-visible.jpeg`）与 `dist/acceptance/20261213-perf-paging/`（`paging.json`、`frames-older-page.json`、`qascroll.trace`）。
 
 ### 首屏与流式生成的两段性能读数（2026-12-13）
@@ -667,9 +667,9 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 **流式生成**：回环流式 mock 分块下发（30 块 × 100 ms / 60 块 × 200 ms / 60 块 × 100 ms），`session/prompt` 走 RPC。发送受理稳定在 **98–127 ms**；结束标记上屏 6520 ms（3.28 s 流）、回合结束 **12615 ms（12.28 s 流，开销 340 ms）** 与 **7085 ms（6.54 s 流，开销 541 ms）**；每轮 mock 只收到 **1 次** `chat/completions`（会话已有标题，无标题请求），块数与下发一致。首字可见记到 2122 ms，但受 a11y 探测周期限制，只能当上限。
 
-**流式期间的帧节奏**：`hitrace -t N -b 16384 graphic ace window` 抓 RenderService 栅栏完成事件，按秒分桶。空闲基线约 **3 帧/秒**（输入框光标闪烁）；5 块每秒那一轮，流式窗口内上屏 **3–11 帧/秒**、提交同量级，即增量渲染按 chunk 节奏走，没有整段停帧。**量具限制两条**：①trace 时间戳与墙钟有约 3 秒偏差（抓取期间把 `ui-theme.fontSize` 改 22 再改回 14，重排落在 trace 的 +6 s / +9 s，而实际动作在 +3 s / +6 s，故 `firstTs ≈ 抓取开始 − 3 s`），跨窗口对齐按这个偏移；②`-b 2048` 时 20 秒抓取只剩 4 秒样本（环形缓冲被冲掉），量流式必须 16 MB 缓冲。逐帧分位数（是否出现 >33 ms 间隔）本轮没做。
+**流式期间的帧节奏**：`hitrace -t 25 -b 16384 graphic ace window` 抓 RenderService 栅栏完成事件，按秒分桶；窗口不走墙钟对齐，直接取「应用提交 ≥ 6 次/秒」的秒自动圈出 sustained 段（本轮圈出 6 秒，正好等于下发的 60 块），脚本是 [流式帧分析工具](../tools/perf/measure-harmony-stream-frames.mjs)（与滚动的 `measure-harmony-scroll-frames.mjs` 分工：那个按触摸窗口切，流式没有手势）。60 块 / 100 ms（10 块每秒）那一轮：**141 帧 / 6 秒 = 23.5 帧/秒**、提交 **251 次（41.8 次/秒）**，帧间隔 **P50 33.33 ms、P95 99.98 ms、最大 166.65 ms**，其中 **71 个间隔 > 33.33 ms**；空闲基线 **3.77 帧/秒**（输入框光标闪烁）。⇒ 上屏节奏跟着 chunk 走、没有超过 200 ms 的停顿，但也不是满帧刷新（帧只在内容变化时出现，这是「上屏节奏」而不是「掉帧率」）。**量具限制**：①trace 时间戳与墙钟有约 3 秒偏差（抓取期间把 `ui-theme.fontSize` 改 22 再改回 14，重排落在 trace 的 +6 s / +9 s，而实际动作在 +3 s / +6 s，故 `firstTs ≈ 抓取开始 − 3 s`），跨窗口对齐按这个偏移；②`-b 2048` 时 20 秒抓取只剩 4 秒样本（环形缓冲被冲掉），量流式必须 16 MB 缓冲。
 
-证据 [`perf-latency`](../dist/acceptance/20261213-perf-latency/)（`summary.json`、`firstscreen.mjs` + `fs-20k.json` / `fs-400.json`、`stream-mock.mjs` / `stream-latency.mjs` / `prompt-only.mjs`、`round2/3/4.json`、`mock*.log`、`stream-frames.mjs` / `offsets.mjs` / `frames.json`、`stream3.trace` 小缓冲丢样本反例）。
+证据 [`perf-latency`](../dist/acceptance/20261213-perf-latency/)（`summary.json`、`firstscreen.mjs` + `fs-20k.json` / `fs-400.json`、`stream-mock.mjs` / `stream-latency.mjs` / `prompt-only.mjs`、`round2/3/4/5.json`、`mock*.log`、`stream-frames.mjs` / `offsets.mjs` / `frames.json` / `gaps.json`、`stream3.trace` 小缓冲丢样本反例）。
 
 ## 全量门禁与基线对照（2026-12-13）
 
