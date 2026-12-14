@@ -47,7 +47,7 @@
      *   · 随包开源组件声明刷新至当前核心环境（npm 654 / 运行时 7 / 原生库 55+5 自有 / copyleft 34）。
      *   核心 0.2.3-alpha.3+dshm.28 不变；权限面不变（entry 20 / tablet 16 / phone 10 / hostruntime 0）。
      */
-    "versionCode": 1010039,
+    "versionCode": 1010040,
     "versionName": "1.1.9",
     "icon": "$media:layered_image",
     "label": "$string:app_name",

@@ -14,7 +14,8 @@ import { runInNewContext } from 'node:vm';
  */
 const scheduleHash = '250dd597be2c9c0e4b948d3261e691030ef2dea4f2611f30bccd3d46c5282a77';
 const toolsHashes = {
-  'package.json': '4c93d34fb0bc4a8b56d44259c1dc88305402ef008247c3f7bea49f7de044b5a1',
+  /* 0.3.0-rc.2：仅 package.json 的 version 随发布递增；lib 编译器与 shared chunk 逐字节不变。 */
+  'package.json': '1ac1d8ef93eb69c04f04de01dc692eb0d52db4173d5a7fca6f6fe4725f75704c',
   'lib/index.js': '836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2',
   'lib/shared-DQyaYz78.js': '163e5775bcdec353b2a5065e8adcb2f2fdcc24cb9b1c65c852693f2c73fe77a8',
 };

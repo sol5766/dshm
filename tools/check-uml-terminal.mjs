@@ -105,13 +105,11 @@ async function evaluate(pluginRoot) {
   const resources = require(join(LIB, 'uml-resources.cjs'));
   need(typeof resources.planUmlResources === 'function', 'planUmlResources 必须存在');
   if (typeof resources.planUmlResources === 'function') {
-    const plan = (totalMib) => resources.planUmlResources({ totalMib, availableMib: totalMib, parallel: 8, env: {} });
     const small = resources.planUmlResources({ totalMib: 4096, availableMib: 4096, parallel: 2, env: {} });
     const big = resources.planUmlResources({ totalMib: 11700, availableMib: 11700, parallel: 8, env: {} });
-    need(small.tier === 'economy', '低配档必须是 economy');
-    need(small.memoryMib >= 512 && small.memoryMib <= 2048, '低配档内存必须夹在 512..2048 MiB');
-    need(big.tier === 'performance', '高配档必须是 performance');
-    need(big.cpus === 6 && big.memoryMib === 3072, '高配档必须 vCPU=6 / 内存 3072 MiB');
+    need(small.cpus === 4 && small.memoryMib === 1024, '移动端 UML 默认必须 vCPU=4 / 内存 1024 MiB');
+    need(big.cpus === 4 && big.memoryMib === 1024, '不同宿主读数下仍保持 4 vCPU / 1024 MiB');
+    need(small.tier === 'performance' && big.tier === 'performance', '固定配额档位必须是 performance');
   }
   return fails;
 }

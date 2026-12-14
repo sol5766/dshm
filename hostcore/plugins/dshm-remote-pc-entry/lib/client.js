@@ -1266,7 +1266,7 @@ html[data-dshm-hs-theme="dark"] {
 			}
 
 			let controlRegistered = false;
-			// 后台传输偏好仅在手机端原生确认后写入，不依赖悬浮球或实况窗开关。
+			// 后台传输偏好仅在手机端原生确认后写入，不依赖悬浮球开关。
 			function transferSnapshot(action) {
 				try {
 					const bridge = globalThis.__DSHM_BRIDGES__;

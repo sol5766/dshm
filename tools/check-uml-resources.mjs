@@ -21,37 +21,43 @@ import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
 const ROOT = process.cwd();
-const { planUmlResources, MIN_CPUS, MAX_CPUS, MIN_MEMORY_MIB, MAX_MEMORY_MIB } =
+const { planUmlResources, MIN_CPUS, MAX_CPUS, MIN_MEMORY_MIB, MAX_MEMORY_MIB, DEFAULT_CPUS, DEFAULT_MEMORY_MIB } =
   require(join(ROOT, 'hostcore/plugins/dshm-vm-bash/lib/uml-resources.cjs'));
 
 let passed = 0;
 const ok = (label) => { passed += 1; console.log(`  ok   ${label}`); };
 
-/* ── ① 动态取值 ───────────────────────────────────────────────────────── */
+/* ── ① 移动端固定配额 ─────────────────────────────────────────────────── */
 const high = planUmlResources({ env: {}, parallel: 8, totalMib: 16000, availableMib: 4000 });
-assert.ok(high.cpus > 1, '高配机必须多于 1 个 vCPU');
-assert.ok(high.memoryMib > 512, '高配机 guest 内存必须高于旧的写死 512 MiB');
-assert.ok(high.cpus <= MAX_CPUS && high.memoryMib <= MAX_MEMORY_MIB);
-ok(`高配机（8 核 / 可用 4 GiB）→ ${high.cpus} vCPU / ${high.memoryMib} MiB`);
+assert.equal(high.cpus, DEFAULT_CPUS, '移动端 UML 默认 vCPU 必须为 4');
+assert.equal(high.memoryMib, DEFAULT_MEMORY_MIB, '移动端 UML 默认内存必须为 1024 MiB');
+assert.equal(high.bytes, 1024 * 1024 * 1024);
+assert.equal(high.tier, 'performance');
+ok(`默认 → ${high.cpus} vCPU / ${high.memoryMib} MiB`);
 
 const low = planUmlResources({ env: {}, parallel: 8, totalMib: 12000, availableMib: 1600 });
-assert.ok(low.cpus <= 2, '可用内存不足时必须压 vCPU');
-assert.equal(low.memoryMib, MIN_MEMORY_MIB, '低内存机落到内存下限');
-ok(`低内存机（8 核 / 可用 1.6 GiB）→ ${low.cpus} vCPU / ${low.memoryMib} MiB`);
+assert.equal(low.cpus, DEFAULT_CPUS);
+assert.equal(low.memoryMib, DEFAULT_MEMORY_MIB);
+ok(`低内存读数下仍保持 ${low.cpus} vCPU / ${low.memoryMib} MiB`);
 
 const single = planUmlResources({ env: {}, parallel: 1, totalMib: 16000, availableMib: 6000 });
-assert.equal(single.cpus, MIN_CPUS, '单核机不得算出 0 或负的 vCPU');
-ok('单核机 → 至少 1 个 vCPU');
+assert.equal(single.cpus, DEFAULT_CPUS, '单核读数不改变默认 4 vCPU');
+ok('单核读数 → 仍为默认 4 vCPU');
 
 const override = planUmlResources({
   env: { DSHM_UML_CPUS: '99', DSHM_UML_MEMORY_MIB: '99999' }, parallel: 8, totalMib: 16000, availableMib: 6000 });
 assert.equal(override.cpus, MAX_CPUS, '越界覆盖必须夹到上限');
-assert.ok(override.memoryMib <= Math.min(MAX_MEMORY_MIB, 8000));
-ok('越界覆盖被夹取，不会把 VM 送进不可启动状态');
+assert.equal(override.memoryMib, MAX_MEMORY_MIB, '越界内存覆盖必须夹到上限');
+const custom = planUmlResources({
+  env: { DSHM_UML_CPUS: '2', DSHM_UML_MEMORY_MIB: '2048' }, parallel: 8, totalMib: 16000, availableMib: 6000 });
+assert.equal(custom.cpus, 2);
+assert.equal(custom.memoryMib, 2048);
+ok('显式覆盖仍受夹取，不把 VM 送进不可启动状态');
 
 const unknown = planUmlResources({ env: {}, parallel: 4, totalMib: null, availableMib: null });
-assert.ok(unknown.cpus >= 1 && unknown.memoryMib >= MIN_MEMORY_MIB);
-ok('读不到内存读数时仍给出可用值');
+assert.equal(unknown.cpus, DEFAULT_CPUS);
+assert.equal(unknown.memoryMib, DEFAULT_MEMORY_MIB);
+ok('读不到内存读数时仍给出默认 4 vCPU / 1024 MiB');
 
 /* ── ② 参数确实下发（不是只算了不用）────────────────────────────────── */
 const worker = readFileSync(join(ROOT, 'hostcore/plugins/dshm-vm-bash/lib/uml-worker.cjs'), 'utf8');
@@ -98,4 +104,4 @@ assert.ok(!index.includes('usedBefore || prewarmForced'), '历史使用不能启
 assert.ok(index.includes('DSHM_UML_PREWARM=on 可强制'), '必须留下强制开启的口子并在日志里说明');
 ok('未使用过 UML 的设备不预热（不启动不占用），仍可强制开启');
 
-console.log(`\nPASS ${passed} 项：UML 动态配额 / 下发 / git 护栏 / 预热闸门`);
+console.log(`\nPASS ${passed} 项：UML 固定配额（4 vCPU / 1024 MiB）/ 下发 / git 护栏 / 预热闸门`);

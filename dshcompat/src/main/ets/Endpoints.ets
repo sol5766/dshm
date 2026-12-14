@@ -6,14 +6,14 @@
  *   node tools/gen-compat-endpoints.mjs
  * 漂移检测：node tools/compat-drift.mjs（对当前安装/checkout 的上游重新提取并比对）
  *
- * 采集对象：@deepseek-ai/dsh 0.3.0-rc.1 · 326 个 endpoint
+ * 采集对象：@deepseek-ai/dsh 0.3.0-rc.2 · 326 个 endpoint
  */
 
 import { ArgsShape, DshCapability, DshEndpoint, UpstreamIdentity } from './CompatTypes';
 
 export const UPSTREAM_IDENTITY: UpstreamIdentity = {
-  corePackage: '0.3.0-rc.1',
-  capturedAt: '2026-12-13T03:34:58.205Z',
+  corePackage: '0.3.0-rc.2',
+  capturedAt: '2026-12-14T16:11:05.478Z',
   endpointCount: 326
 };
 
@@ -243,7 +243,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/app-cast/src/index.ts:318',
+    source: 'packages/computer-use/app-cast/src/index.ts:318',
     capability: '',
     capabilities: []
   },
@@ -255,7 +255,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/app-cast/src/index.ts:360',
+    source: 'packages/computer-use/app-cast/src/index.ts:360',
     capability: '',
     capabilities: []
   },
@@ -267,7 +267,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/app-cast/src/index.ts:306',
+    source: 'packages/computer-use/app-cast/src/index.ts:306',
     capability: '',
     capabilities: []
   },
@@ -471,7 +471,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:212',
+    source: 'packages/computer-use/cua/src/access.ts:210',
     capability: '',
     capabilities: []
   },
@@ -483,7 +483,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:259',
+    source: 'packages/computer-use/cua/src/access.ts:257',
     capability: '',
     capabilities: []
   },
@@ -495,7 +495,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:243',
+    source: 'packages/computer-use/cua/src/access.ts:241',
     capability: '',
     capabilities: []
   },
@@ -507,7 +507,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:230',
+    source: 'packages/computer-use/cua/src/access.ts:228',
     capability: '',
     capabilities: []
   },
@@ -519,7 +519,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['permission', 'locale'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:285',
+    source: 'packages/computer-use/cua/src/access.ts:283',
     capability: '',
     capabilities: []
   },
@@ -531,7 +531,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:206',
+    source: 'packages/computer-use/cua/src/access.ts:204',
     capability: '',
     capabilities: []
   },
@@ -543,7 +543,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:218',
+    source: 'packages/computer-use/cua/src/access.ts:216',
     capability: '',
     capabilities: []
   },
@@ -555,7 +555,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['permission', 'locale'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:273',
+    source: 'packages/computer-use/cua/src/access.ts:271',
     capability: '',
     capabilities: []
   },
@@ -567,7 +567,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:366',
+    source: 'packages/computer-use/cua/src/access.ts:353',
     capability: '',
     capabilities: []
   },
@@ -579,7 +579,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:296',
+    source: 'packages/computer-use/cua/src/access.ts:294',
     capability: '',
     capabilities: []
   },
@@ -591,7 +591,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'id'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:307',
+    source: 'packages/computer-use/cua/src/access.ts:303',
     capability: '',
     capabilities: []
   },
@@ -603,7 +603,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/cua/src/access.ts:334',
+    source: 'packages/computer-use/cua/src/access.ts:321',
     capability: '',
     capabilities: []
   },
@@ -615,7 +615,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['blocked'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:195',
+    source: 'packages/computer-use/cua/src/access.ts:193',
     capability: '',
     capabilities: []
   },
@@ -627,7 +627,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:184',
+    source: 'packages/computer-use/cua/src/access.ts:182',
     capability: '',
     capabilities: []
   },
@@ -639,7 +639,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/cua/src/access.ts:250',
+    source: 'packages/computer-use/cua/src/access.ts:248',
     capability: '',
     capabilities: []
   },
@@ -1791,7 +1791,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/frame-forwarding/src/index.ts:219',
+    source: 'packages/shared-texture/frame-forwarding/src/index.ts:219',
     capability: '',
     capabilities: []
   },
@@ -1803,7 +1803,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['rx', 'viewport'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/frame-forwarding/src/index.ts:208',
+    source: 'packages/shared-texture/frame-forwarding/src/index.ts:208',
     capability: '',
     capabilities: []
   },

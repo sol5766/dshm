@@ -18,13 +18,14 @@ const appEdits = [
   ['function loadOptionalPatches(binName, file) {', 'function loadOptionalPatches(binName, file, capture) {'],
   ['\treturn parsePatchList(binName, file, content, "patches");',
     '\tconst patches = parsePatchList(binName, file, content, "patches");\n\tcapture?.(content);\n\treturn patches;'],
-  ['\tconst bundles = dropRetiredBundles(dir, readProfileManifest(binName, dir)).dsh?.profile?.bundles ?? [];', [
+  // 0.3.0-rc.2：上游在 dropRetiredBundles 外再包了一层 migrateCuaBundle(dir, …)。
+  ['\tconst bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];', [
     '\t// DSHM_HMR_STARTUP_SNAPSHOT: keep the exact inputs used by the first composition.',
     '\tconst snapshot = options.userLayer !== false && process.env.DSHM_WORKBENCH_STARTUP === "1"',
     '\t\t&& process.env.DSHM_HMR_STARTUP_SNAPSHOT !== "0" && basename(dir) === "ondevice"',
     '\t\t? { manifest: undefined, profilePatch: null } : undefined;',
     '\tconst captureManifest = snapshot && ((text) => { snapshot.manifest = text; });',
-    '\tconst bundles = dropRetiredBundles(dir, readProfileManifest(binName, dir, captureManifest)).dsh?.profile?.bundles ?? [];',
+    '\tconst bundles = dropRetiredBundles(dir, migrateCuaBundle(dir, readProfileManifest(binName, dir, captureManifest), () => resolveBundleDir(binName, "@deepseek-ai/dsh-web-app", installAnchor, dir))).dsh?.profile?.bundles ?? [];',
   ].join('\n')],
   ['\tconst patches = options.userLayer !== false && existsSync(patchPath) ? loadOverlayPatches(binName, patchPath) : [];',
     '\tconst capturePatch = snapshot && ((text) => { snapshot.profilePatch = text; });\n'

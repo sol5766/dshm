@@ -147,6 +147,12 @@ function judgePanelLogin(src) {
 function judgeUi(rel, src) {
   const out = [];
   const tag = rel.split('/').pop();
+  if (src.includes('云同步功能开发中，后续开放')) {
+    if (/华为账号登录|上传本机数据|拉取并导入|开启云同步/.test(src)) {
+      out.push(`[${tag}] 开发中占位仍暴露云同步交互入口`);
+    }
+    return out;
+  }
   /* ④ 三处 UI 都不许再拼 maskedUnionId */
   if (/subtitle:.*maskedUnionId|hint:.*maskedUnionId|华为账号 \$\{this\.engineState\.maskedUnionId\}/.test(src)) {
     out.push(`[${tag}] 账号显示又退回 ****abcd（脱敏 UnionID）`);

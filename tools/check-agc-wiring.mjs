@@ -65,9 +65,8 @@ const EXPECTED_APP_ID = '6917614360926110054';
 /** 当前正式包名。 */
 const EXPECTED_BUNDLE = 'com.dshm.dshclient';
 
-/** 发布 Profile 必须覆盖的 10 条 ACL（AGENTS.md §4.3：ACL 以发布 Profile 为准；2026-11-11 ACCESS_USER_FULL_DISK 获批；2026-11-30 JIT 获批；2026-12-07 USE_FLOAT_BALL 获批）。 */
+/** 发布 Profile 必须覆盖的 9 条 ACL（全盘 ACCESS_USER_FULL_DISK 按用户裁决不声明、不纳入口径；2026-11-30 JIT 获批；2026-12-07 USE_FLOAT_BALL 获批）。 */
 const EXPECTED_RELEASE_ACLS = [
-  'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
   'ohos.permission.CUSTOM_SANDBOX',
   'ohos.permission.FILE_ACCESS_PERSIST',
@@ -78,6 +77,9 @@ const EXPECTED_RELEASE_ACLS = [
   'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
   'ohos.permission.USE_FLOAT_BALL',
 ];
+
+/** AGC 侧历史已授予、但本仓三端均不声明的 Profile 残留 ACL；模块未声明则不会生效。 */
+const KNOWN_PROFILE_RESIDUAL_ACLS = new Set(['ohos.permission.ACCESS_USER_FULL_DISK']);
 
 /* ───────────── P7B 解析（纯函数，供自检注入） ───────────── */
 
@@ -197,9 +199,12 @@ function runOffline() {
         if (s.notAfter > 0 && s.notAfter * 1000 < Date.now()) problems.push(`profile 已过期（not-after=${new Date(s.notAfter * 1000).toISOString()}）`);
         const d = diffAcls(s.acls, EXPECTED_RELEASE_ACLS);
         if (d.missing.length > 0) problems.push(`profile 缺 ACL：${d.missing.map((x) => x.replace('ohos.permission.', '')).join(', ')}`);
-        if (d.extra.length > 0) warn(`profile 多出未登记 ACL：${d.extra.join(', ')}（表外权限 = 会被拒装，见 AGENTS.md）`);
+        const unexpected = d.extra.filter((x) => !KNOWN_PROFILE_RESIDUAL_ACLS.has(x));
+        const residual = d.extra.filter((x) => KNOWN_PROFILE_RESIDUAL_ACLS.has(x));
+        if (unexpected.length > 0) warn(`profile 多出未登记 ACL：${unexpected.join(', ')}（表外权限 = 会被拒装，见 AGENTS.md）`);
+        if (residual.length > 0) info(`profile 保留 AGC 历史 ACL 残留：${residual.join(', ')}（三端 module 不声明，不生效；AGC 新建 Profile 仍会自动带入）`);
         if (s.acls.length === 0) problems.push('profile 的 allowed-acls 是 0 条');
-        else ok(`  ACL ${s.acls.length} 条，与 AGENTS.md 的 ${EXPECTED_RELEASE_ACLS.length} 条口径一致`);
+        else ok(`  ACL 共 ${s.acls.length} 条，覆盖本仓口径的 ${EXPECTED_RELEASE_ACLS.length} 条（不含全盘声明）`);
         console.log(`  sha256 = ${sha}`);
       }
     }

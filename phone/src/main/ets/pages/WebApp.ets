@@ -4784,9 +4784,7 @@ struct WebApp {
 
   /** 同步状态 JSON（桥 `cloudSyncState`）。 */
   private cloudSyncStateJson(): string {
-    this.attachSyncRoot();
-    this.refreshCloudStats();
-    return encodeCloudState();
+    return '{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}';
   }
 
   /**
@@ -4800,54 +4798,7 @@ struct WebApp {
    * @returns `{"ok":…,"message":"…"}`
    */
   private cloudSyncAction(action: string): string {
-    try {
-      this.attachSyncRoot();
-      const st: SyncEngineState = SyncEngine.state();
-      const decision: CloudActionDecision = decideCloudAction(action,
-        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
-      if (!decision.ok) {
-        return encodeCloudActionReply(decision);
-      }
-      switch (action) {
-        case CLOUD_ACTION_LOGIN:
-          /*
-           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
-           *
-           * 旧实现在这里置 `cloudSyncOpen = true`，于是点一下登录就整屏盖上
-           * `CloudSyncSettings`（800×min(800,vh-48) + 遮罩），再在面板里静默登录 ——
-           * 用户看到的仍是"跳了个二级菜单"，正是他明确要求去掉的割裂（docs/322 §7）。
-           * 静默授权本来就**不需要界面**：直接调、成功后由状态回流驱动分区刷新。
-           */
-          this.confirmCloudLogin();
-          break;
-        case 'cancel':
-          SyncEngine.cancelCurrent();
-          break;
-        case CLOUD_ACTION_SIGNOUT:
-          SyncEngine.signOut();
-          this.cloudSyncAutoLogin = false;
-          break;
-        case CLOUD_ACTION_ENABLE:
-        case CLOUD_ACTION_DISABLE:
-          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
-          break;
-        case CLOUD_ACTION_UPLOAD:
-        case CLOUD_ACTION_PULL:
-          this.runCloudTask(action);
-          break;
-        case CLOUD_ACTION_RESTORE:
-          /* 逐项勾选在原生面板里做（官方分区没有多选控件） */
-          this.cloudSyncAutoLogin = false;
-          this.cloudSyncOpen = true;
-          break;
-        default:
-          break;
-      }
-      return encodeCloudActionReply(decision);
-    } catch (e) {
-      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
-      return JSON.stringify({ ok: false, message: '执行失败：' + msg });
-    }
+    return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
   }
 
   /** 原生朗读入口（2026-11-15）：Web 侧已剥掉 Markdown，ArkTS 只做合成/播放。 */
@@ -5767,7 +5718,6 @@ struct WebApp {
      * attachAccount 内部有完整护栏（没登录过直接返回、失败 30s 退避、authExpired
      * 熔断），重复调用无副作用。
      */
-    this.attachSyncRoot();
     if (!this.glassCapabilityDeclared) {
       this.glassCapabilityDeclared = true;
       this.dirPickerBridge.writeDiagMarkerPublic('diag-glass',

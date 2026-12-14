@@ -274,14 +274,13 @@ async function armB() {
     peerDependencies: { '@deepseek-ai/dsh': '^0.1.7' },
   };
   const before = appBoot.evaluatePluginCompatibility(manifest, {});
-  // 上游 `peers` 是**以 peer 名为键的对象**（`{"@deepseek-ai/dsh":"^0.1.7"}`），不是数组。
-  // 断言写成 `.peers.length > 0` 会永远为假（undefined > 0）——那正是"判据错了但看起来
-  // 像在测东西"的典型：基线红着，后面 B8 的翻转就成了无意义对比（未被阻断的东西
-  // 当然也"被豁免"）。
-  check('B2基线：未经豁免 ⇒ exempted=false 且 peers 非空',
+  // 上游结果的字段名是 `requirements`（以 peer 名为键的对象，不是数组）。
+  // 断言写成 `.requirements.length > 0` 会永远为假（undefined > 0）——那正是"判据错了
+  // 但看起来像在测东西"的典型：基线红着，后面 B8 的翻转就成了无意义对比。
+  check('B2基线：未经豁免 ⇒ exempted=false 且 requirements 非空',
     before !== undefined && before.exempted === false
-      && before.peers !== null && typeof before.peers === 'object'
-      && Object.keys(before.peers).length > 0,
+      && before.requirements !== null && typeof before.requirements === 'object'
+      && Object.keys(before.requirements).length > 0,
     JSON.stringify(before || null));
 
   // B3 授予（走端侧的整条路径：applyRequest，与队列/假壳/UI 用的是同一个入口）

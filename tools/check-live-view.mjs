@@ -54,7 +54,9 @@ function checkWorld(w) {
   need(w.panel.includes('权限申请中，后续开放'), '鸿蒙特性设置需显示权限申请中文案');
   need(!w.panel.includes('saveLiveView'), '权限未获批前不得保留实况窗开关写入逻辑');
   need(!w.panel.includes('liveViewEnabled'), '权限未获批前面板不得声明/操作 liveViewEnabled');
-  need(/liveViewEnabled:\s*false/.test(w.host), '宿主实况窗设置默认关闭');
+  need(!w.host.includes('liveViewEnabled'), '宿主不得保留 liveViewEnabled 字段');
+  need(!w.host.includes('LiveViewService'), '宿主不得引用 LiveViewService');
+  need(!w.host.includes('实况窗'), '宿主不得保留实况窗相关实现');
   return bad;
 }
 
@@ -72,6 +74,7 @@ if (SELF_TEST) {
     ['恢复 LiveView.ets', (w) => { w.lvPath = w.lvDisabled; }],
     ['恢复 Index 导出', (w) => { w.index += '\nexport { LiveViewService } from "./system/LiveView";'; }],
     ['恢复面板切换开关', (w) => { w.panel += '\nsaveLiveView liveViewEnabled'; }],
+    ['恢复宿主实况窗字段', (w) => { w.host += '\nconst liveViewEnabled = false;'; }],
     ['移除权限申请文案', (w) => { w.panel = w.panel.replace('权限申请中，后续开放', '已开放'); }],
     ['恢复活动图标', (w) => { w.activeIcons = [w.icons[0]]; }],
     ['恢复三端 LiveViewKit 接线', (w) => { w.activeSources.push({ file: 'shell', text: "import { LiveViewService } from 'platform';" }); }],

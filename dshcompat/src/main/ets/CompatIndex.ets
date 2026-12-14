@@ -165,8 +165,13 @@ export interface VersionCheck {
  *                 · 移除端点在 ArkTS 调用层零命中；子代理能力映射更新为 interruptByUser。
  *                 验证：采集器 35 项自检、生成器 6 项自检、compat-drift 零漂移；仅离线契约验证。
  *                 证据：.research/protocol/drift-0.2.2-rc.1-to-rc.2.json 与两版 authoritative 契约。
+ *   0.3.0-rc.2 —— **协议零漂移**：326 个端点、43 个流式、参数形状与可取消性逐条一致；
+ *                 仅 computer-use 系列包的源码路径随上游目录迁移而变化（experimental → computer-use），
+ *                 因此只需重生成上表并纳入矩阵，调用代码无需改动。
+ *                 证据：.research/protocol/contracts-0.3.0-rc.2.json（compat-drift 零漂移）。
  */
 const SUPPORTED_VERSIONS: string[] = [
+  '0.3.0-rc.2', // 326 个端点、43 个流式，与 rc.1 调用契约逐条一致
   '0.3.0-rc.1', // 326 个端点、43 个流式，已离线核对调用契约
   '0.2.2-rc.4',
   '0.2.2-rc.3',

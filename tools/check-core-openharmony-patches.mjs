@@ -155,7 +155,7 @@ const ROOT = join(HERE, '..');
  */
 const RECIPE = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'core-recipe.json'), 'utf8'));
 /** 0.3.0 线：fs-local 的 link/errno 补丁已由上游重构吸收（见 pack-core 同名分支）。 */
-const CORE_030 = RECIPE.coreVersion.split('+')[0] === '0.3.0-rc.1';
+const CORE_030 = ['0.3.0-rc.1', '0.3.0-rc.2'].includes(RECIPE.coreVersion.split('+')[0]);
 const CORE = join(ROOT, 'dist', 'core', 'work', `dsh-core-${RECIPE.coreVersion}`,
   'node_modules', '@deepseek-ai');
 
@@ -1585,7 +1585,7 @@ const INJECTED_PATCHES = [
       ],
       forward: [
         ['- id: optional-terminal-registry', '该 group 的第一条子项（保留）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ["- id: optional-terminal-panel\n          name: '@deepseek-ai/dsh-terminal-panel'\n          config:\n            preferredShells: !!js \"process.platform === 'win32' ? ['pwsh', 'powershell'] : []\"",
              'terminal-panel 行逐字保留，PowerShell 偏好仅限 Windows（0.2.3-alpha.2/3 实测与 rc.5 布局逐字一致，pack-core wantsPanel 同款白名单）'],
         ] : [
@@ -1605,7 +1605,7 @@ const INJECTED_PATCHES = [
       reverse: [
         ["          name: '@deepseek-ai/dsh-terminal-bash'\n          disabled: !!js process.platform !== 'win32'\n          config:\n            shellDialect: pwsh",
           '被摘掉的 pwsh 占位行的 name/disabled/config/shellDialect 四行逐字（`- id:` 行由上面那条 ×0 标记管）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ['        - id: optional-terminal-bash\n', '新布局不得复活旧 shell 后端行'],
         ] : []),
       ],

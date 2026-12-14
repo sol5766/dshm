@@ -5347,10 +5347,7 @@ struct WebApp {
    * 赋值，重复调用无副作用，所以干脆每次取状态都挂一遍。
    */
   private cloudSyncStateJson(): string {
-    this.attachSyncRoot();
-    /* 清单统计（会话/附件/技能/插件）由同步表聚合，缓存在 SyncEngine；这里顺手刷一次 */
-    this.refreshCloudStats();
-    return encodeCloudState();
+    return '{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}';
   }
 
   /**
@@ -5363,54 +5360,7 @@ struct WebApp {
    * @returns `{"ok":true|false,"message":"…"}`；被拒时 message 是给用户看的原因
    */
   private cloudSyncAction(action: string): string {
-    try {
-      this.attachSyncRoot();
-      const st: SyncEngineState = SyncEngine.state();
-      const decision: CloudActionDecision = decideCloudAction(action,
-        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
-      if (!decision.ok) {
-        return encodeCloudActionReply(decision);
-      }
-      switch (action) {
-        case CLOUD_ACTION_LOGIN:
-          /*
-           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
-           * 与手机壳同一口径：静默授权不需要界面，旧写法（置 cloudSyncOpen）会整屏盖面板，
-           * 与用户「直接在设置 UI 里面完成」的要求相悖。
-           */
-          this.confirmCloudLogin();
-          break;
-        case 'cancel':
-          SyncEngine.cancelCurrent();
-          break;
-        case CLOUD_ACTION_SIGNOUT:
-          SyncEngine.signOut();
-          this.cloudSyncAutoLogin = false;
-          break;
-        case CLOUD_ACTION_ENABLE:
-        case CLOUD_ACTION_DISABLE:
-          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
-          break;
-        case CLOUD_ACTION_UPLOAD:
-        case CLOUD_ACTION_PULL:
-          this.runCloudTask(action);
-          break;
-        case CLOUD_ACTION_RESTORE:
-          /*
-           * 插件恢复要逐项勾选，官方 React 分区里没有现成的多选控件 ⇒
-           * 落到原生面板的「插件」分组（那里有完整闭环）；登录已在手，不必再点登录。
-           */
-          this.cloudSyncAutoLogin = false;
-          this.cloudSyncOpen = true;
-          break;
-        default:
-          break;
-      }
-      return encodeCloudActionReply(decision);
-    } catch (e) {
-      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
-      return JSON.stringify({ ok: false, message: '执行失败：' + msg });
-    }
+    return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
   }
 
   /**
@@ -5629,13 +5579,7 @@ struct WebApp {
   }
 
   private openCloudSyncPanel(): string {
-    try {
-      this.attachSyncRoot();
-      this.cloudSyncOpen = true;
-      return 'ok';
-    } catch (e) {
-      return `fail:${e}`;
-    }
+    return 'disabled';
   }
   /**
    * 把会话根目录注入同步中枢，让设置页能显示"待同步 N 个会话"。
@@ -6401,7 +6345,6 @@ struct WebApp {
      * attachAccount 内部有完整护栏（没登录过直接返回、失败 30s 退避、authExpired
      * 熔断），重复调用无副作用。
      */
-    this.attachSyncRoot();
     // 覆盖「页面创建前 Host 已就绪」的时序：@StorageProp 初始化时就会拿到已发布的值
     if (this.launchUrl.length > 0) {
       this.enterLoading();
