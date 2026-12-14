@@ -512,32 +512,29 @@ function checkChromeHover(texts, problems) {
   }
 }
 
-/** 判据 7：核心按钮的系统高亮保留下限，以及「改走受控 wash」的两处必须清零。
+/** 判据 7：系统高亮只允许留在「实底主按钮」上，其余一律受控 wash。
  *
- * 2026-12-14 起：会话区 4 颗图标钮（原版选项 / 加号 / 队列箭头 / 提交）与插件设置保存钮
- * 仍用系统高亮（提交钮还带 `systemMaterial`，保存钮是品牌实底，wash 会把它洗淡）；
- * 设置页与桌面 chrome 这两处已改成受控 wash，**不得再回系统灰**。
+ * 2026-12-14 定稿：会话区的加号 / 锁权药丸 / hero 原版选项钮已改受控 wash（各自的
+ * `interactive-bg-hover(-solid)` 档），桌面 chrome 与设置页也是 wash。留在系统高亮上的
+ * 只有两颗**品牌实底钮**——提交（`desktopComposerSubmit`，tabBar 内还带 `systemMaterial`）
+ * 与插件设置保存：wash 是半透明白/黑，压在品牌底上只会把它洗淡，系统高亮才是"加深"。
+ * 所以这里按文件逐个钉死（数量为 1 / 1 / 0 / 0），避免某次大扫除把反馈删干净或把
+ * 实底钮也 wash 掉。
  */
+const HIGHLIGHT_BUDGET = {
+  pane: 1,
+  pluginSettings: 1,
+  settingsPane: 0,
+  workspace: 0,
+};
+
 function checkHoverEffect(texts, problems) {
-  const counts = {};
-  let total = 0;
   for (const key of HOVER_FILES) {
     const count = texts[key].match(/\.hoverEffect\(HoverEffect\.Highlight\)/g)?.length ?? 0;
-    counts[FILES[key]] = count;
-    total += count;
-  }
-  if (total < 5) {
-    const breakdown = Object.entries(counts)
-      .map(([rel, n]) => `${rel} ${n} 处`)
-      .join('，');
-    problems.push(`✗ 系统高亮合计 ${total} 处，至少 5 处（${breakdown}）；`
-      + '无 hover 反馈的图标钮要补 `.hoverEffect(HoverEffect.Highlight)`');
-  }
-  for (const key of ['settingsPane', 'workspace']) {
-    const count = counts[FILES[key]] ?? 0;
-    if (count > 0) {
-      problems.push(`✗ ${FILES[key]}：仍有 ${count} 处 \`.hoverEffect(HoverEffect.Highlight)\`；`
-        + '这两处已改受控 wash（`desktop_surface_hover`），系统灰两档都对不上 WebUI');
+    const budget = HIGHLIGHT_BUDGET[key] ?? 0;
+    if (count !== budget) {
+      problems.push(`✗ ${FILES[key]}：系统高亮 ${count} 处，应为 ${budget} 处`
+        + '（只有品牌实底钮可留系统高亮，其余走 `desktop_surface_hover` wash）');
     }
   }
 }
@@ -765,6 +762,18 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.hoveredChipId = key; \}/g,
         '.hoverEffect(HoverEffect.Highlight)'),
+    },
+    {
+      name: '㉒ 提交钮的系统高亮被删（实底钮失去加深反馈）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.hoverEffect\(HoverEffect\.Highlight\)/g, '.hoverEffect(HoverEffect.None)'),
+    },
+    {
+      name: '㉓ 插件设置保存钮的高亮被 wash 掉（品牌实底被洗淡）',
+      fileKey: 'pluginSettings',
+      mutate: (text) => text.replace(
+        /\.hoverEffect\(HoverEffect\.Highlight\)/g, '.hoverEffect(HoverEffect.None)'),
     },
   ];
 
