@@ -893,3 +893,13 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - 读数：底面 `#FFFFFF`（亮档 layer2；旧 `workspace_canvas` 同为 `#FFFFFF`，所以这一项亮档下不可分）；标题行是玻璃档（`controlMaterial` 生效时 `backgroundColor` 不生效），两点采样 `#F8F9FE` / `#FFFFFF`；外侧阴影贴边 8px `(241.9,242.9,244.9)` vs 40px `(244.0,245.0,247.0)`，Δ≈2–3/255，符合 prominent 5% 档，旧 22px/25% 黑会重得多。
 - 未覆盖：圆角只到「截图上是 28 档」，像素级半径没取到（玻璃标题行半透明，顶边首条纯白像素落在 x=1570，圆角与玻璃混色分不开）；暗档浮板未取（10:42 后 WPS 与官方包同时 FOREGROUND，按坐标点击会落到别人窗口）。
 - 证据：`dist/acceptance/20261214-float-shell/`（`float0.jpeg`、`float-crop.png`、`float-corner-zoom.png`、`probe.py`、`summary.json`）。
+
+### 危险菜单行的 danger wash（CONF-04，2026-12-14，`681491e4`）
+
+- **WebUI 真源**：`dsh-client-ui-primitives/src/client/Menu.module.css:357-358` `.danger:hover:not(:disabled):not([aria-disabled='true']){background:var(--dsw-alias-interactive-bg-hover-danger)}`；取值 `dsh-client-ui-theme/src/styles/design-platform.css:243`（亮 `rgba(236,19,19,0.05)`）/ `:398`（暗 `rgba(242,90,90,0.15)`）。
+- **原生落点**：新令牌 `desktop_surface_hover_danger`（亮 `#0DEC1313` / 暗 `#26F25A5A`）。插件槽菜单行（`DesktopNativePluginSurface` 的 `menuRow`，`item.danger` 分支）与原生右键菜单行（`DesktopMenuList` 的 `DesktopMenuRow`，新增 `@State hovered` 后按 `this.danger` 分两档）各自吃这档 wash；危险行仍是**行底半透明 wash**，不改实底，墨色仍走 `workspace_status_error`。
+- **门禁**：`check-native-surface-tokens` 新增判据 10（危险行必须取 `app.color.desktop_surface_hover_danger`，两文件各一条）+ 变异体 ㉗/㉘；判据总数 11，自检 28/28 判红（`681491e4` 干净检出复跑）。
+- **真机**：危险行在原生菜单里可达（`uitest dumpLayout` 实读工作区行菜单 `desktopSidebarMenuItem-6-2` = 删除工作区，`[827,1010][1269,1075]`）。
+- **未覆盖（不记通过）**：hover 像素没取到——该 2in1 没有物理鼠标，`uinput -M -q` 报 `Mouse is invisible`，注入的指针移动不产生 HoverEvent（三次 dump 行底仍是 `#00000000`）⇒ `#0DEC1313` / `#26F25A5A` 只有源码 + 门禁 + 编译证据，没有机上读数。
+- 证据：`dist/acceptance/20261214-danger-float/`（`summary.json`、`l9.json`、`l10.json`、`hilog-coldstart.txt`）。
+
