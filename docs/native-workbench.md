@@ -713,12 +713,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 - **6 小时空载基线**：4,221 窗 / 2,526,202 个间隔，**4,216 窗 `p50 8.33 ms`（120 Hz）**、5 窗 `33.33 ms`（30 Hz，全部落在两次启动梯），全段 `>200 ms` 2 次。
 - **冷启档位梯**：09:08:43 冷启后先是 3 个 30 Hz 窗（`frames=149/150/150`），约 10–15 s 后回到 120 Hz；随后九窗 `600/600/600/599/599/599`、`p95 ≤8.37 ms`、`overFrame 0`。
-- **60k 会话（`synthetic-60k-cwd-1200t-60000s`，`ev-1835xx`）在主窗滚动**：12 次下滑的干净段 4 窗 / 2,396 帧 / `p50 8.32–8.33` / `p95 8.38` / `overBlock 0`；页边界「正在加载」那一窗 271 帧 / `p95 74.93` / `max 233.25` / `overBlock 1`（唯一一次，单样本未归因）；40 次下滑 86 s 共 **18 窗 / 10,798 帧 / `p50 8.32–8.33` / `p95 8.38` / `>66.67 ms` 0 帧 / `overBlock 0`**，18/18 窗都是 120 Hz 档。
+- **60k 会话（`synthetic-60k-cwd-1200t-60000s`，`ev-1835xx`）在主窗滚动**：12 次下滑的干净段 4 窗 / 2,396 帧 / `p50 8.32–8.33` / `p95 8.38` / `overBlock 0`；页边界「正在加载」是**连续两窗**：271 帧 / `p95 74.93` / `max 233.25` 与 255 帧 / `p95 91.62` / `max 225.11`，两窗 `overBlock` 各 1、`layoutP95` 65.5 / 83.4 ms 而 `inputP95` 0.65 / 0.51 ms ⇒ 卡在历史页插入（截屏同刻读到「正在加载」与 turn 1159 正文），不是手势；40 次下滑 86 s 共 **18 窗 / 10,798 帧 / `p50 8.32–8.33` / `p95 8.38` / `>66.67 ms` 0 帧 / `overBlock 0`**，18/18 窗都是 120 Hz 档。
 - **常规会话同手势对照（QA-W3）**：滚动 6 窗 / 3,593 帧 / `p50 8.33` / `p95 8.38` / `max 33.33` / `overBlock 0`；切会话加载窗 `max 125.19`。⇒ 60k 与常规在主线程帧面上无法区分，外部 hitrace 的「60k 滚动 30 fps」是上屏档位而非主线程能力。
 - **请求次数（`DSHM-REQ`，`HttpClient.ets:107`）**：60k 短滚 15 s = 4 条、长滚 90 s = 22 条，全部 `session/state`（≈0.27–0.38 req/s）；**页内滚动 0 条 `session/page`**，切会话/换页才各 1 条。mux 流内 RPC 仍是盲区。
 - **C++ 复核**：滚动 `p95 8.38 ms`、`>66.67 ms` 0 帧、事件量 18.36 万（<40 万）、暖读 `session/page` 37–46 ms（<120 ms）、RSS 881 MB（<1.8 GB）⇒ 续六十九写死的四条红线一条未命中，**现阶段不把会话读/渲染搬到 C++**。口径边界：`displaySync` 是 vsync 到达时刻，`frameMetricsMeasured` 只在重绘帧触发（此处 `metrics` 与 `frames` 同步 ≈600/5 s），与 ArkWeb rAF、hitrace 上屏栅栏是三个量具。
 
-证据 [`20261214-frame-main`](../dist/acceptance/20261214-frame-main/README.md)。仍未覆盖：手机壳（不在 `hdc list targets`）、页边界 233 ms 的单样本拆分、marker 卡展开态浮层与长 `turnTail`、mux 帧级计数、>40 万事件档。
+证据 [`20261214-frame-main`](../dist/acceptance/20261214-frame-main/README.md)。仍未覆盖：手机壳（不在 `hdc list targets`）、页边界两窗（233/225 ms）里「换页 RPC 等待 vs 渲染插入」未拆、marker 卡展开态浮层与长 `turnTail`、mux 帧级计数、>40 万事件档。原始证据（5 份快照前缀、hilog、5 张设备截屏、uitest dump、手势与请求明细）另见 [`20261214-frame-device/notes-frame-device.md`](../dist/acceptance/20261214-frame-device/notes-frame-device.md)。
 
 ### 冷启预览与旧页可达（2026-12-13 本机 2in1）
 
