@@ -11181,8 +11181,11 @@ struct DesktopWorkspace {
               .accessibilityLevel('no')
           }
           .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
-          .borderRadius(this.sidebarCollapsed ? 12 : 8).backgroundColor(Color.Transparent).focusOnTouch(false)
-          .hoverEffect(HoverEffect.Highlight)
+          .borderRadius(this.sidebarCollapsed ? 12 : 8)
+          // WebUI 侧栏折叠钮的 hover 是 `interactive-bg-hover` 的薄纱（SidebarRoot.module.css:367-371），
+          // 不是系统灰高亮；收起/展开两档同一套 wash。
+          .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false)
+          .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
           .accessibilityText(this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
             $r('app.string.desktop_experiment_collapse_sidebar'))
           .onClick((): void => { this.toggleSidebar(); })
@@ -12511,7 +12514,12 @@ struct DesktopWorkspace {
           .accessibilitySelected(this.rightDock.panes[index]?.active === tab.id)
           .onClick((): void => { this.selectDockTab(index, tab.id); })
           .onMouse((event: MouseEvent): void => { this.dockTabMouse(event, index, tab.id); })
+          .backgroundColor(this.rightDock.panes[index]?.active === tab.id ? Color.Transparent :
+            this.chromeHoverFill('dockTab-' + index + '-' + tab.id))
           .onHover((hovered: boolean): void => {
+            // 非活动 chip 的 hover 铺 WebUI `interactive-bg-hover` 的半透明 wash；活动 chip 由外层
+            // Row 画 `desktop_dock_tab_active`（dockkit `.tabActive` 覆盖 hover，激活态不叠 wash）。
+            this.chromeHover('dockTab-' + index + '-' + tab.id, hovered);
             if (!hovered && this.dockMiddlePress?.pane === index && this.dockMiddlePress?.tab === tab.id) {
               this.dockMiddlePress = undefined;
             }
@@ -12520,9 +12528,6 @@ struct DesktopWorkspace {
             }
           })
           .onKeyEvent((event: KeyEvent): boolean => this.dockTabKey(event, index, tab.id))
-          // WebUI 的坞页签在 hover 时有一层淡铺底（dockkit `.tab` 的 interactive-bg-hover）；
-          // 原生此前 hover 只清按压态，非活动页签看起来"没有反馈"。
-          .hoverEffect(HoverEffect.Highlight)
           .bindMenu(this.isDockTabContext(index, tab.id), this.dockTabMenu(index, tab),
             this.dockTabContextOptions(index, tab.id))
           .priorityGesture(GestureGroup(GestureMode.Parallel,
@@ -12566,7 +12571,7 @@ struct DesktopWorkspace {
       }
     }.height(30).borderRadius(8)
       .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('sys.color.ohos_id_color_activated') : Color.Transparent })
-      .backgroundColor(this.rightDock.panes[index]?.active === tab.id ? $r('app.color.workspace_selection') : Color.Transparent)
+      .backgroundColor(this.rightDock.panes[index]?.active === tab.id ? $r('app.color.desktop_dock_tab_active') : Color.Transparent)
       .onAreaChange((_, area: Area): void => { this.observeDockTabArea(index, tab.id, area); })
   }
 

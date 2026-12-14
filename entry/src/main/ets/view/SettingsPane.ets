@@ -186,6 +186,23 @@ export struct SettingsPane {
    */
   @State private bodyReady: boolean = false;
   /**
+   * 设置轨道上当前 hover 的分区 id（空串 = 无）。
+   *
+   * 【为什么不用系统高亮】WebUI 的设置导航格 hover 取
+   * `--dsw-alias-interactive-bg-hover`（SettingsRoot.module.css:193 `.navCell:hover`），
+   * 是「亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)」的薄纱；ArkUI 的
+   * `HoverEffect.Highlight` 是系统灰、深浅两档都不等于这个值。
+   */
+  @State private hoveredNavId: string = '';
+  /**
+   * 紧凑页签 chip 上当前 hover 的分区 key（空串 = 无）。
+   *
+   * WebUI 页签 chip 的 hover 同属 `--dsw-alias-interactive-bg-hover` 薄纱；ArkUI 系统高亮是
+   * 灰、两档都对不上，所以与左栏导航格一样走这个状态 + `desktop_surface_hover`。
+   * 选中态的实底是 `sys.color.brand`，激活后不再叠 wash。
+   */
+  @State private hoveredChipId: string = '';
+  /**
    * 插件接口分区的视图选择：`true` = 原生字段，`false` = 原版 Web UI。
    *
    * 只是**用户选择**，真正的分支还要看当前是否能投影出可呈现字段：
@@ -736,9 +753,17 @@ export struct SettingsPane {
     }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)
       .constraintSize({ minWidth: this.settingsCompact ? 108 : 0 })
       .padding({ left: this.settingsCompact ? 14 : 12, right: this.settingsCompact ? 14 : 16 }).borderRadius(12)
-      .hoverEffect(HoverEffect.Highlight)
+      // WebUI `SettingsRoot.module.css:193` `.navCell:hover{background-color:var(--dsw-alias-interactive-bg-hover)}`。
+      // 底色走精确 wash（`desktop_surface_hover` = 亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)），
+      // 并关掉 ArkUI 自带的 20% 系统灰高亮——两档取值都对不上 WebUI。
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => {
+        if (hovered) { this.hoveredNavId = id; }
+        else if (this.hoveredNavId === id) { this.hoveredNavId = ''; }
+      })
       .key('desktopSettingsSection-' + id).accessibilitySelected(this.section === id).defaultFocus(this.section === id)
-      .backgroundColor(this.section === id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
+      .backgroundColor(this.section === id ? $r('app.color.desktop_settings_nav_selected') :
+        (this.hoveredNavId === id ? $r('app.color.desktop_surface_hover') : Color.Transparent))
       .onFocus((): void => { this.desktopNavScroller.scrollToIndex(index, false, ScrollAlign.AUTO); })
       .onClick((): void => { this.onSelectSection(id); })
   }
@@ -771,8 +796,14 @@ export struct SettingsPane {
       .fontColor(this.section === key ? Color.White : $r('sys.color.font_secondary'))
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .borderRadius(Radius.L)
-      .backgroundColor(this.section === key ? $r('sys.color.brand') : $r('sys.color.background_secondary'))
-      .hoverEffect(HoverEffect.Highlight)
+      // 选中态是品牌实底（不叠 wash）；其余走 WebUI `interactive-bg-hover` 的半透明档。
+      .backgroundColor(this.section === key ? $r('sys.color.brand') :
+        (this.hoveredChipId === key ? $r('app.color.desktop_surface_hover') : $r('sys.color.background_secondary')))
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => {
+        if (hovered) { this.hoveredChipId = key; }
+        else if (this.hoveredChipId === key) { this.hoveredChipId = ''; }
+      })
       .onClick(() => {
         this.onSelectSection(key);
       })

@@ -93,6 +93,9 @@ const TOKENS = [
     webui: 'WebUI `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）' },
   { name: 'desktop_surface_active', base: '#1A263148', dark: '#24FFFFFF',
     webui: 'WebUI `--dsw-alias-interactive-bg-active`（按压档）' },
+  { name: 'desktop_dock_tab_active', base: '#F1F3F5', dark: '#2C2C2E',
+    webui: 'WebUI dockkit `.tabActive` 的 `--dsw-alias-markdown-tag`'
+      + '（base bluish-75 rgb(241,243,245) / dark bluish-850 rgb(44,44,46)）' },
   { name: 'desktop_surface_hover_solid', base: '#F1F3F5', dark: '#353638',
     webui: 'WebUI `--dsw-alias-interactive-bg-solid`（无透明度实色 hover 底）' },
   { name: 'desktop_surface_shadow_prominent', base: '#0D000000', dark: '#0D000000',
@@ -509,7 +512,12 @@ function checkChromeHover(texts, problems) {
   }
 }
 
-/** 判据 7：四个页面合计系统高亮 ≥ 8 处。 */
+/** 判据 7：核心按钮的系统高亮保留下限，以及「改走受控 wash」的两处必须清零。
+ *
+ * 2026-12-14 起：会话区 4 颗图标钮（原版选项 / 加号 / 队列箭头 / 提交）与插件设置保存钮
+ * 仍用系统高亮（提交钮还带 `systemMaterial`，保存钮是品牌实底，wash 会把它洗淡）；
+ * 设置页与桌面 chrome 这两处已改成受控 wash，**不得再回系统灰**。
+ */
 function checkHoverEffect(texts, problems) {
   const counts = {};
   let total = 0;
@@ -518,12 +526,71 @@ function checkHoverEffect(texts, problems) {
     counts[FILES[key]] = count;
     total += count;
   }
-  if (total < 8) {
+  if (total < 5) {
     const breakdown = Object.entries(counts)
       .map(([rel, n]) => `${rel} ${n} 处`)
       .join('，');
-    problems.push(`✗ 系统高亮合计 ${total} 处，至少 8 处（${breakdown}）；`
-      + '无 hover 反馈的控件要补 `.hoverEffect(HoverEffect.Highlight)`');
+    problems.push(`✗ 系统高亮合计 ${total} 处，至少 5 处（${breakdown}）；`
+      + '无 hover 反馈的图标钮要补 `.hoverEffect(HoverEffect.Highlight)`');
+  }
+  for (const key of ['settingsPane', 'workspace']) {
+    const count = counts[FILES[key]] ?? 0;
+    if (count > 0) {
+      problems.push(`✗ ${FILES[key]}：仍有 ${count} 处 \`.hoverEffect(HoverEffect.Highlight)\`；`
+        + '这两处已改受控 wash（`desktop_surface_hover`），系统灰两档都对不上 WebUI');
+    }
+  }
+}
+
+/** 判据 7b：坞页签的激活底与 hover 面。
+ *
+ * WebUI dockkit `.tabActive{background:var(--dsw-alias-markdown-tag)}`（markdown-tag =
+ * bluish-75/850），`.tab:hover{background:var(--dsw-alias-interactive-bg-hover)}` 且被
+ * `.tabActive` 覆盖 ⇒ 激活 chip 不叠 wash、非激活 chip 才铺半透明档。原生原先两者同用
+ * `workspace_selection`（亮 #ECEEF0 / 暗 #2D2D2E）+ 系统高亮，两档都对不上。
+ */
+function checkDockTab(texts, problems) {
+  const text = texts.workspace;
+  const rel = FILES.workspace;
+  if (text.length === 0) return;
+
+  if (!text.includes('app.color.desktop_dock_tab_active')) {
+    problems.push(`✗ ${rel}：坞页签激活底未取 \`desktop_dock_tab_active\`（WebUI dockkit `
+      + '`.tabActive` 的 `--dsw-alias-markdown-tag`）');
+  }
+  const washKey = text.match(/chromeHoverFill\('dockTab-'/g)?.length ?? 0;
+  if (washKey < 1) {
+    problems.push(`✗ ${rel}：坞页签未接 \`chromeHoverFill('dockTab-…')\`（非激活 chip 的 hover 铺底）`);
+  }
+  if (!/chromeHover\('dockTab-'/g.test(text)) {
+    problems.push(`✗ ${rel}：坞页签 hover 未写回 \`chromeHover('dockTab-…')\`（铺底不会生效）`);
+  }
+  if (!text.includes("chromeHoverFill('sidebarToggle')")) {
+    problems.push(`✗ ${rel}：侧栏折叠钮未接 \`chromeHoverFill('sidebarToggle')\`（WebUI 用同一档 wash）`);
+  }
+  // 激活 chip 不允许再借选中态实底（那是会话行的口径，不是坞页签的）。
+  const legacy = text.match(/rightDock\.panes\[index\]\?\.active === tab\.id \? \$r\('app\.color\.workspace_selection'\)/g)
+    ?.length ?? 0;
+  if (legacy > 0) {
+    problems.push(`✗ ${rel}：坞页签激活底回到 \`workspace_selection\`（${legacy} 处）`);
+  }
+}
+
+/** 判据 7c：设置页的 wash 单源（导航格 + 紧凑页签 chip）。 */
+function checkSettingsHover(texts, problems) {
+  const text = texts.settingsPane;
+  const rel = FILES.settingsPane;
+  if (text.length === 0) return;
+  if (!text.includes('@State private hoveredNavId: string')) {
+    problems.push(`✗ ${rel}：缺少 \`hoveredNavId\` 状态（导航格 hover 归属）`);
+  }
+  if (!text.includes('@State private hoveredChipId: string')) {
+    problems.push(`✗ ${rel}：缺少 \`hoveredChipId\` 状态（紧凑页签 chip hover 归属）`);
+  }
+  const hover = text.match(/app\.color\.desktop_surface_hover/g)?.length ?? 0;
+  if (hover < 2) {
+    problems.push(`✗ ${rel}：\`desktop_surface_hover\` 仅 ${hover} 处，至少 2 处`
+      + '（导航格 + 紧凑页签 chip）');
   }
 }
 
@@ -541,6 +608,8 @@ function judge(root) {
   checkPluginSurface(texts, problems);
   checkChromeHover(texts, problems);
   checkHoverEffect(texts, problems);
+  checkDockTab(texts, problems);
+  checkSettingsHover(texts, problems);
   return problems;
 }
 
@@ -668,6 +737,34 @@ function selfTest(sourceRoot) {
       fileKey: 'workspace',
       mutate: (text) => text.replace(
         /app\.color\.desktop_surface_hover/g, 'app.color.workspace_selection'),
+    },
+    {
+      name: '⑱ 坞页签激活底回 workspace_selection',
+      fileKey: 'workspace',
+      mutate: (text) => text.replace(
+        /app\.color\.desktop_dock_tab_active/g, 'app.color.workspace_selection'),
+    },
+    {
+      name: '⑲ 坞页签 hover 回系统高亮（wash 撤掉）',
+      fileKey: 'workspace',
+      mutate: (text) => text.replace(
+        /\.backgroundColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \? Color\.Transparent :\s*\n?\s*this\.chromeHoverFill\('dockTab-' \+ index \+ '-' \+ tab\.id\)\)/g,
+        '.hoverEffect(HoverEffect.Highlight)'),
+    },
+    {
+      name: '⑳ 侧栏折叠钮 hover 回系统高亮',
+      fileKey: 'workspace',
+      mutate: (text) => text.replace(
+        /this\.chromeHoverFill\('sidebarToggle'\)/g, 'Color.Transparent')
+        .replace(".onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })",
+          '.hoverEffect(HoverEffect.Highlight)'),
+    },
+    {
+      name: '㉑ 设置页紧凑页签 chip 回系统高亮',
+      fileKey: 'settingsPane',
+      mutate: (text) => text.replace(
+        /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.hoveredChipId = key; \}/g,
+        '.hoverEffect(HoverEffect.Highlight)'),
     },
   ];
 

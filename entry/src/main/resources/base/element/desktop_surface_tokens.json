@@ -6,6 +6,7 @@
     { "name": "desktop_surface_hover", "value": "#0F263148" },
     { "name": "desktop_surface_hover_accent", "value": "#24263148" },
     { "name": "desktop_surface_active", "value": "#1A263148" },
+    { "name": "desktop_dock_tab_active", "value": "#F1F3F5" },
     { "name": "desktop_surface_hover_solid", "value": "#F1F3F5" },
     { "name": "desktop_surface_shadow_prominent", "value": "#0D000000" },
     { "name": "desktop_surface_label_primary", "value": "#0F1115" },
