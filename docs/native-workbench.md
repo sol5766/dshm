@@ -884,7 +884,7 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **门禁（本线实跑）**：`check-native-plugin-surface` 主跑 + `--self-test` rc=0（新增第 10 个变异体，临时副本实读抛错文案 = `the action card derivation must not cap the card height`）；`check-color-refs` rc=0（749 处引用全命中）、`check-radius-scale` rc=0、`check-design-tokens` rc=0（537→526，其中 10 处为本线、1 处并线）；材质相关（`check-immersive-material`）与 `check-import-path` / `check-dual-shell-parity` / `check-permission-surface`（entry 20 / tablet 16 / phone 10）/ `check-bridge-methodlist` / `check-tools-syntax`（292 脚本）全 rc=0；`check-arkts-entry` 0 error；phone 模块 `default@CompileArkTS -p module=phone@default -p product=phone` `BUILD SUCCESSFUL in 46 s 680 ms`（47 tasks / 0 error）。
 - **构建与装机**：`devecocli build --product default --build-mode debug` 产物 `entry-default-signed.hap` 93,878,887 B（10:32:09）、`hostruntime-default-signed.hsp` 443,958,354 B（10:33:11）；HSP→HAP `install -r` 均成功；QA 包 1.1.8、`updateTime` 1797215684324、冷启 pid 41179。该包与并线未提交改动共用工作树，只算「合并树编译通过」，不是本线独立出包；M-11 的两文件写在 10:32:51/55，**晚于该 HAP**，故材质改动只有编译证据、没有上机像素。
 - **并发与提交（如实记）**：本线的 S-01、DISC-01、23 处颜色替换在 10:37 被并线 `681491e4` 一并卷走（该提交同时含并线的 danger wash / 右坞浮板 / 阴影令牌）；并线 `4574749a` 随即在本文档补记 S-01/DISC-01。本线只把剩下两处材质声明单独提交为 `6f9cae59`（2 文件 6+/1-），`git push gh443 codex/arkts-ui` → `4574749a..6f9cae59`，`ls-remote` 实读同点。
-- **未覆盖**：`ready with empty registration` 无真机样本；23 处颜色替换无像素读数（等值 + 编译 + 引用门禁，不记真机通过）；手机壳合成通道仍等设备；S-10 marker 卡 `--dsw-radius-xl` 真值（20 vs 16）未复核。
+- **未覆盖**：`ready with empty registration` 无真机样本；23 处颜色替换无像素读数（等值 + 编译 + 引用门禁，不记真机通过）；手机壳合成通道仍等设备；S-10 的 token 真值已核（`dsh-client-ui-theme/src/styles/base.css:21-22`：`--dsw-radius-lg`=16、`--dsw-radius-xl`=20；现用 `var(--dsw-radius-xl,16px)` 实际取 20，回退 16 是死代码），仍缺的是三张 marker 卡各自对应的 WebUI 组件原始圆角，未改。
 
 
 ### 右坞浮板外壳的真机读数（2026-12-14，`681491e4`）
