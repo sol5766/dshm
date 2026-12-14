@@ -80,6 +80,7 @@ const FILES = {
   queueDock: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
   contextMeter: 'entry/src/main/ets/desktop/DesktopContextMeter.ets',
   fileCard: 'entry/src/main/ets/desktop/DesktopMessageFileCard.ets',
+  markdownRenderer: 'entry/src/main/ets/view/MarkdownRenderer.ets',
 };
 
 /**
@@ -1009,6 +1010,105 @@ function checkSettingsNavCell(texts, problems) {
   }
 }
 
+/** 判据 22：嵌入坞主机（非浮板）外壳对齐 WebUI `.tabHost:not(.float)`。
+ *
+ * dockkit.module.css:170-173 `.tabHost:not(.float), .emptyTabHost { background: var(--dsw-alias-bg-base) }`；
+ * SidebarRight.module.css:37-55 `.panel` 无背景 / 描边 / 圆角 / 投影。原生此前把嵌入坞也套成浮动卡：
+ * radius 16 + workspace_panel 底 + shadow r8/#0A000000/offsetY3 + 顶 12/右 8 内边距；浮动卡外壳只属于
+ * `.float`（判据 11 FloatingDockPane），嵌入坞不应当有。
+ */
+function checkDockedHostShell(texts, problems) {
+  const rel = FILES.workspace;
+  if (texts.workspace.length === 0) return;
+  const body = bodyOfFunction(texts.workspace, 'private RightDock() {');
+  if (body.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`RightDock\`（嵌入坞主机外壳）`);
+    return;
+  }
+  if (!body.includes('app.color.start_window_background')) {
+    problems.push(`✗ ${rel}：嵌入坞主机底色未取 bg-base（start_window_background；dockkit.module.css:170-173）`);
+  }
+  if (body.includes('app.color.workspace_panel')) {
+    problems.push(`✗ ${rel}：嵌入坞主机仍套卡片底 \`workspace_panel\`（WebUI 非浮板 tabHost 取 bg-base）`);
+  }
+  if (/\.shadow\(/.test(body)) {
+    problems.push(`✗ ${rel}：嵌入坞主机仍带投影（WebUI 非浮板 tabHost 无 elevation 阴影）`);
+  }
+  if (/\.borderRadius\(/.test(body)) {
+    problems.push(`✗ ${rel}：嵌入坞主机仍带卡片圆角（WebUI 非浮板 tabHost 无独立圆角）`);
+  }
+  if (/\.padding\(\{\s*top:\s*12/.test(body)) {
+    problems.push(`✗ ${rel}：嵌入坞主机仍保留浮动卡内边距（顶 12 / 右 8；WebUI \`.panel\` 边缘对齐）`);
+  }
+  if (body.includes('#0A000000')) {
+    problems.push(`✗ ${rel}：嵌入坞主机残留裸黑投影 \`#0A000000\``);
+  }
+}
+
+/** 判据 23：坞页签字号取正文下一档 secondary（13px 基线）。
+ *
+ * dockkit.module.css:367 `.tab { font-size: var(--dsh-content-font-size-secondary, 13px) }`；
+ * 二级字号公式 min(body − 1, max(13, body − 2))（design-platform.css:58），由
+ * `desktopSecondaryFontSize` 单源给出。原生此前写死 12，既不是 13 基线也不随字号设置缩放。
+ */
+function checkDockTabTypography(texts, problems) {
+  const rel = FILES.workspace;
+  if (texts.workspace.length === 0) return;
+  const body = bodyOfFunction(texts.workspace, 'private DockTab(index: number, tab: DesktopDockTab) {');
+  if (body.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`DockTab\`（坞页签）`);
+    return;
+  }
+  if (!/\.fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)/.test(body)) {
+    problems.push(`✗ ${rel}：坞页签字号未取 \`desktopSecondaryFontSize\`（WebUI \`.tab\` secondary 13px）`);
+  }
+  if (/\.fontSize\(12\)/.test(body)) {
+    problems.push(`✗ ${rel}：坞页签字号仍写死 12（WebUI secondary 基线是 13，且要随字号设置缩放）`);
+  }
+}
+
+/** 判据 24：行内 code 回退档字号对齐 WebUI 12px（+code 增量）。
+ *
+ * gradient-shadow-text.css:163/167 `--dsw-font-markdown-code: calc(12px + code-delta)`；胶囊用法
+ * MarkdownText.module.css:177-188；代码块 11px（gradient-shadow-text.css:170）。
+ * 原生已配 typography 时走 codeSize + 1；未配 typography 的回退档此前沿用正文字号 size，
+ * 应为 12 = CODE_BASE_SIZE + 1。
+ */
+function checkMarkdownInlineCode(texts, problems) {
+  const rel = FILES.markdownRenderer;
+  const text = texts.markdownRenderer;
+  if (text.length === 0) return;
+  if (!/\(this\.typography === undefined \? CODE_BASE_SIZE : this\.typography\.codeSize\) \+ 1/.test(text)) {
+    problems.push(`✗ ${rel}：行内 code 回退档未取 12（CODE_BASE_SIZE + 1；WebUI inline code 12px）`);
+  }
+  if (/this\.typography === undefined \?\s*size\s*:\s*this\.typography\.codeSize \+ 1/.test(text)) {
+    problems.push(`✗ ${rel}：行内 code 回退档仍沿用正文字号（未配 typography 时应为 12px）`);
+  }
+}
+
+/** 判据 25：表格正文行线色取 border-l2（表头 l3）。
+ *
+ * MarkdownText.module.css:263 th `border-bottom: 0.5px solid border-l3`；:273 td `border-bottom:
+ * 0.5px solid border-l2`。原生正文行此前用 `workspace_border`（亮 0.10 暖灰 / 暗 0.20），
+ * 应回 `desktop_hairline_l2`（亮 #1A000000 / 暗 #1FFFFFFF）。
+ */
+function checkMarkdownTableBorder(texts, problems) {
+  const rel = FILES.markdownRenderer;
+  const text = texts.markdownRenderer;
+  if (text.length === 0) return;
+  const rowLine = text.match(/color: header \? \$r\('app\.color\.([a-z0-9_]+)'\) : \$r\('app\.color\.([a-z0-9_]+)'\)/);
+  if (rowLine === null) {
+    problems.push(`✗ ${rel}：找不到表格行线块（th/td border-bottom 0.5px）`);
+    return;
+  }
+  if (rowLine[1] !== 'markdown_table_header_border') {
+    problems.push(`✗ ${rel}：表头行线取的是 \`${rowLine[1]}\`，应为 \`markdown_table_header_border\`（border-l3）`);
+  }
+  if (rowLine[2] !== 'desktop_hairline_l2') {
+    problems.push(`✗ ${rel}：表格正文行线取的是 \`${rowLine[2]}\`，应为 \`desktop_hairline_l2\`（border-l2）`);
+  }
+}
+
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
 function judge(root) {
   const { texts, problems } = loadSources(root);
@@ -1036,6 +1136,10 @@ function judge(root) {
   checkRound5ChatBodySlots(texts, problems);
   checkDialogFallbackContract(texts, problems);
   checkSettingsNavCell(texts, problems);
+  checkDockedHostShell(texts, problems);
+  checkDockTabTypography(texts, problems);
+  checkMarkdownInlineCode(texts, problems);
+  checkMarkdownTableBorder(texts, problems);
   return problems;
 }
 
@@ -1407,6 +1511,45 @@ function selfTest(sourceRoot) {
       name: '53 Workspace 不再把 chatBodySlotCount 透传给 pane（prop 断链）',
       fileKey: 'workspace',
       mutate: (text) => text.replace(/\s*chatBodySlotCount:\s*this\.chatBodySlotCount,/, ''),
+    },
+    {
+      name: '54 嵌入坞主机又套回浮动卡（workspace_panel 底 + 圆角 + 投影 + 12/8 内边距）',
+      fileKey: 'workspace',
+      mutate: (text) => {
+        const body = bodyOfFunction(text, 'private RightDock() {');
+        if (body.length === 0) return text;
+        const bad = body.slice(0, -1)
+          + '\n      .borderRadius(16).clip(true)\n'
+          + '      .padding({ top: 12, right: 8, bottom: 0, left: 0 })\n'
+          + "      .shadow({ radius: 8, color: '#0A000000', offsetY: 3 })\n"
+          + "      .backgroundColor($r('app.color.workspace_panel'))\n"
+          + '}';
+        return text.replace(body, bad);
+      },
+    },
+    {
+      name: '55 坞页签字号回写死 12（WebUI .tab 是 secondary 13px）',
+      fileKey: 'workspace',
+      mutate: (text) => {
+        const body = bodyOfFunction(text, 'private DockTab(index: number, tab: DesktopDockTab) {');
+        if (body.length === 0) return text;
+        return text.replace(body,
+          body.replace(/\.fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)/, '.fontSize(12)'));
+      },
+    },
+    {
+      name: '56 行内 code 回退档沿用正文字号（WebUI 回退应是 12px）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        /\(this\.typography === undefined \? CODE_BASE_SIZE : this\.typography\.codeSize\) \+ 1/,
+        'this.typography === undefined ? size : this.typography.codeSize + 1'),
+    },
+    {
+      name: '57 表格正文行线回 workspace_border（WebUI td 是 border-l2）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        /color: header \? \$r\('app\.color\.markdown_table_header_border'\) : \$r\('app\.color\.desktop_hairline_l2'\)/,
+        "color: header ? $r('app.color.markdown_table_header_border') : $r('app.color.workspace_border')"),
     },
   ];
 

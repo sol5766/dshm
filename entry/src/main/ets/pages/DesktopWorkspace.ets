@@ -223,7 +223,7 @@ import { DESKTOP_DRAFT_SEND_RESTORED, DESKTOP_DRAFT_SEND_UNCONFIRMED, DESKTOP_DR
   from '../desktop/DesktopDraftSendCoordinator';
 import type { DesktopDraftSendCapability, DesktopDraftSendTarget, DesktopDraftSendView }
   from '../desktop/DesktopDraftSendCoordinator';
-import { DEFAULT_DESKTOP_TYPOGRAPHY, sameDesktopTypography } from '../desktop/DesktopTheme';
+import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopSecondaryFontSize, sameDesktopTypography } from '../desktop/DesktopTheme';
 import type { DesktopTheme, DesktopTypography } from '../desktop/DesktopTheme';
 import { applyDesktopColorMode, publishDesktopAppearance, subscribeDesktopAppearance }
   from '../desktop/DesktopAppearance';
@@ -12512,7 +12512,8 @@ struct DesktopWorkspace {
               this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title)
               Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN ?
                 this.dockStoredTab(index, tab.id) ?? tab : tab))
-                .fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                // 页签字取正文下一档 secondary（dockkit.module.css:367 `--dsh-content-font-size-secondary`，13px 基线）。
+                .fontSize(desktopSecondaryFontSize(this.typography.textSize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor($r('sys.color.font_primary'))
             }
           }
@@ -12763,24 +12764,16 @@ struct DesktopWorkspace {
   private RightDock() {
     Row() {
       Column() {
-        Column() {
-          this.DockPane(0)
-          if (this.rightDock.panes.length === 2) {
-            this.DockResizeHandle(true)
-            this.DockPane(1)
-          }
+        this.DockPane(0)
+        if (this.rightDock.panes.length === 2) {
+          this.DockResizeHandle(true)
+          this.DockPane(1)
         }
-        .width('100%').height('100%')
-        .borderRadius(this.dockFullscreen() ? 0 : 16).clip(!this.dockFullscreen())
-        .backgroundColor($r('app.color.workspace_panel'))
-      }
-      .width('100%').height('100%')
-      .borderRadius(this.dockFullscreen() ? 0 : 16)
-      .shadow({ radius: this.dockFullscreen() ? 0 : 8,
-        color: this.dockFullscreen() ? Color.Transparent : '#0A000000', offsetX: 0,
-        offsetY: this.dockFullscreen() ? 0 : 3 })
+      }.width('100%').height('100%')
+        // 嵌入坞主机（非浮板）对齐 WebUI dockkit.module.css:170-173 `.tabHost:not(.float)`：
+        // 底取 bg-base、无内边距 / 圆角 / 投影；浮动卡外壳只属于 `.float`（见 FloatingDockPane）。
+        .backgroundColor($r('app.color.start_window_background'))
     }.key('desktopRightDock').width('100%').height('100%')
-      .padding({ top: this.dockFullscreen() ? 0 : 12, right: this.dockFullscreen() ? 0 : 8, bottom: 0, left: 0 })
       .backgroundColor($r('app.color.start_window_background'))
       .onAreaChange((_, area: Area): void => { this.dockBounds = area; })
   }

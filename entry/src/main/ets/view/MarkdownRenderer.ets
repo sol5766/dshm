@@ -2313,7 +2313,8 @@ export struct MarkdownRenderer {
       .size({ width: 14, height: 14 }).margin({ right: 4 }).verticalAlign(ImageSpanAlignment.CENTER)
       .accessibilityLevel('no').onClick((): void => { this.activateMention(span, path); })
     Span(span.text).key('desktopMarkdownFileMention-' + key)
-      .fontSize(tableCell ? this.typography?.codeSize ?? 11 : this.typography === undefined ? size : this.typography.codeSize + 1)
+      .fontSize(tableCell ? this.typography?.codeSize ?? CODE_BASE_SIZE :
+        (this.typography === undefined ? CODE_BASE_SIZE : this.typography.codeSize) + 1)
       .fontWeight(span.bold ? STRONG_WEIGHT : weight)
       .fontStyle(span.italic ? FontStyle.Italic : FontStyle.Normal)
       .fontColor(SemanticColor.BRAND)
@@ -2475,8 +2476,10 @@ export struct MarkdownRenderer {
   @Builder
   private standardSpan(span: MdSpan, weight: MarkdownTextWeight, size: number, tableCell: boolean, href: string) {
     Span(span.text)
-      .fontSize(span.code ? (tableCell ? this.typography?.codeSize ?? CODE_BASE_SIZE : this.typography === undefined ?
-        size : this.typography.codeSize + 1) : size)
+      // 行内 code 取 12px + code 增量（gradient-shadow-text.css:163/167 --dsw-font-markdown-code 12px；
+      // 胶囊用法 MarkdownText.module.css:177-188）；未配 typography 的回退档 = 12（CODE_BASE_SIZE + 1），不再沿用正文字号。
+      .fontSize(span.code ? (tableCell ? this.typography?.codeSize ?? CODE_BASE_SIZE :
+        (this.typography === undefined ? CODE_BASE_SIZE : this.typography.codeSize) + 1) : size)
       // 链接字重 500（MarkdownText.module.css:66 `a{font-weight:500}`），粗体仍 600（:12-14）。
       .fontWeight(span.bold ? STRONG_WEIGHT : (href.length > 0 ? LINK_WEIGHT : weight))
       .fontStyle(span.italic ? FontStyle.Italic : FontStyle.Normal)
@@ -2680,7 +2683,7 @@ export struct MarkdownRenderer {
     }.alignItems(VerticalAlign.Center)
       // 行线 0.5vp（MarkdownText.module.css:263/273 th,td border-bottom:0.5px）；表头线色 border-l3（:263），正文 border-l2（:273）。
       .border({ width: { bottom: LengthMetrics.vp(0.5) },
-        color: header ? $r('app.color.markdown_table_header_border') : $r('app.color.workspace_border') })
+        color: header ? $r('app.color.markdown_table_header_border') : $r('app.color.desktop_hairline_l2') })
   }
 
   @Builder
