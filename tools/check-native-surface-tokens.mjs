@@ -28,7 +28,12 @@
  *   9. 桌面 chrome 的 hover wash 取 `desktop_surface_hover`，不回实色 `workspace_selection`；
  *   10. 危险菜单行（插件槽菜单 + 原生右键菜单）取 `desktop_surface_hover_danger`；
  *   11. 右坞浮板外壳对齐 WebUI `.float`（28 圆角 / bg-layer-2 / 0.5 l2 描边 / prominent 阴影）；
- *   12. `--root <目录>` 指定受检根目录（默认脚本所在目录的上级）；`--self-test`
+ *   12. 会话 `.header` 的底部分隔线取 border-l3（desktop_chrome_divider）；
+ *   13. PEND-01：API<26 自定义弹窗回退卡片面口径（layer2 + l4 发丝描边 + prominent
+ *       阴影 + panel 28 圆角）在 platform Kit 与表面令牌单源里成对登记；
+ *   14. 设置导航格（`.navCell`，含窄窗紧凑页签）几何对齐 WebUI：高 40 / r12 / gap8 /
+ *       14-22 / 选中底 / 紧凑 minWidth 108；
+ *   15. `--root <目录>` 指定受检根目录（默认脚本所在目录的上级）；`--self-test`
  *      在临时目录复制受检文件、逐个变异并断言判红，用完自清。
  *
  * 退出码：0 通过；1 判红；3 自检有变异体没判红（门禁没牙）。
@@ -67,6 +72,7 @@ const FILES = {
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   pluginSurface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   menuList: 'entry/src/main/ets/desktop/DesktopMenuList.ets',
+  materialKit: 'platform/src/main/ets/ui/ImmersiveMaterialKit.ets',
 };
 
 /**
@@ -661,6 +667,99 @@ function checkFloatPane(texts, problems) {
   }
 }
 
+/** 判据 12：会话 `.header` 的底部分隔线取 border-l3。
+ *
+ * WebUI `ConversationRoot.module.css:30`：`.header{border-bottom:0.5px solid var(--dsw-alias-border-l3)}`；
+ * 原生页签行已用 `desktop_chrome_divider`（#1F000000 / #29FFFFFF = 0.12 / 0.16），
+ * 无页签分支却还用 `workspace_border`（#1A191C20 / #33FFFFFF = 0.10 / 0.20）。
+ */
+function checkHeaderHairline(texts, problems) {
+  const rel = FILES.pane;
+  if (texts.pane.length === 0) return;
+  const block = texts.pane.match(
+    /width: \{ bottom: this\.blankHeaderChrome\(\)[\s\S]{0,800}color: \$r\('app\.color\.([a-z_]+)'\)/);
+  if (block === null) {
+    problems.push(`✗ ${rel}：找不到会话头的底部分隔线块（blankHeaderChrome 分支）`);
+  } else if (block[1] !== 'desktop_chrome_divider') {
+    problems.push(`✗ ${rel}：会话头分隔线取的是 \`${block[1]}\`，应为 \`desktop_chrome_divider\`（border-l3）`);
+  }
+}
+
+/**
+ * 判据 13：PEND-01 API<26 弹窗回退卡片面口径在单源里成对登记。
+ *
+ * WebUI `dsh-client-ui-primitives/src/client/Modal.module.css:33-48` `.dialog`：
+ * `background: --dsw-alias-bg-layer-2`、描边由 elevation-prominent 的 l4 发丝承担、
+ * `box-shadow: --dsw-elevation-prominent`、`border-radius: --dsw-radius-panel`（28）。
+ * platform Kit 定回退口径（三端共用），entry 表面令牌文件登记同款配方引用；
+ * 回退不许再落不透明 `workspace_panel`。
+ */
+function checkDialogFallbackContract(texts, problems) {
+  const kit = texts.materialKit;
+  const kitRel = FILES.materialKit;
+  const kitAnchors = [
+    'desktop_surface_layer2',
+    'desktop_hairline_l4',
+    'desktop_surface_shadow_prominent',
+    'DESKTOP_RADIUS_PANEL',
+    'DESKTOP_HAIRLINE_BORDER',
+  ];
+  if (kit.length > 0) {
+    for (const anchor of kitAnchors) {
+      if (!kit.includes(anchor)) {
+        problems.push(`✗ ${kitRel}：回退卡片口径缺 \`${anchor}\`（PEND-01：layer2 底 + l4 描边 + `
+          + 'prominent 阴影 + panel 28 圆角）');
+      }
+    }
+    if (!kit.includes('Modal.module.css')) {
+      problems.push(`✗ ${kitRel}：回退口径未挂 WebUI 真源锚点 \`Modal.module.css\``);
+    }
+  }
+
+  const tokens = texts.tokensEts;
+  const tokensRel = FILES.tokensEts;
+  const recipeAnchors = [
+    'desktop_surface_layer2',
+    'desktop_hairline_l4',
+    'desktop_surface_shadow_prominent',
+    'DESKTOP_RADIUS_PANEL',
+  ];
+  if (tokens.length > 0) {
+    for (const anchor of recipeAnchors) {
+      if (!tokens.includes(anchor)) {
+        problems.push(`✗ ${tokensRel}：回退配方登记缺 \`${anchor}\`（PEND-01 卡片面口径）`);
+      }
+    }
+  }
+}
+
+/**
+ * 判据 14：设置导航格几何对齐 WebUI `.navCell`（含窄窗紧凑页签）。
+ *
+ * WebUI `SettingsRoot.module.css:173-190`：高 40、gap 8、`--dsw-radius-md`（12）、
+ * 14/22、选中 `--dsw-specific-sidebar-nav-item-active`；紧凑档 `:327-331`：
+ * min-width 108、padding 0 14px。
+ */
+function checkSettingsNavCell(texts, problems) {
+  const text = texts.settingsPane;
+  const rel = FILES.settingsPane;
+  if (text.length === 0) return;
+
+  const anchors = [
+    [/\.height\(40\)/, '高度 40px'],
+    [/\.borderRadius\(12\)/, '圆角 md=12'],
+    [/Row\(\{ space: 8 \}\)/, '格内 gap 8'],
+    [/fontSize\(14\)\.lineHeight\(22\)/, '字号 14 / 行高 22'],
+    [/app\.color\.desktop_settings_nav_selected/, '选中底 nav_selected'],
+    [/minWidth: this\.settingsCompact \? 108 : 0/, '紧凑档 minWidth 108'],
+  ];
+  for (const [re, label] of anchors) {
+    if (!re.test(text)) {
+      problems.push(`✗ ${rel}：导航格缺 ${label}（WebUI \`.navCell\` 对齐锚点）`);
+    }
+  }
+}
+
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
 function judge(root) {
   const { texts, problems } = loadSources(root);
@@ -679,6 +778,9 @@ function judge(root) {
   checkSettingsHover(texts, problems);
   checkMenuDanger(texts, problems);
   checkFloatPane(texts, problems);
+  checkHeaderHairline(texts, problems);
+  checkDialogFallbackContract(texts, problems);
+  checkSettingsNavCell(texts, problems);
   return problems;
 }
 
@@ -890,6 +992,37 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /this\.danger \? \$r\('app\.color\.desktop_surface_hover_danger'\) : \$r\('app\.color\.desktop_surface_hover'\)/,
         "$r('app.color.desktop_surface_hover')"),
+    },
+    {
+      name: '㉙ 会话头分隔线回 workspace_border（不是 border-l3）',
+      fileKey: 'pane',
+      mutate: (text) => {
+        const block = text.match(
+          /width: \{ bottom: this\.blankHeaderChrome\(\)[\s\S]{0,800}?color: \$r\('app\.color\.desktop_chrome_divider'\)/);
+        if (block === null) return text;
+        return text.replace(block[0],
+          block[0].replace("$r('app.color.desktop_chrome_divider')", "$r('app.color.workspace_border')"));
+      },
+    },
+    {
+      name: '㉚ 回退卡片底色锚点从 layer2 撤下（落回不透明实底口径）',
+      fileKey: 'materialKit',
+      mutate: (text) => text.replace('desktop_surface_layer2', 'desktop_surface_layer3'),
+    },
+    {
+      name: '㉛ 表面令牌单源里回退投影锚点换成 panel 阴影（prominent 漏登记）',
+      fileKey: 'tokensEts',
+      mutate: (text) => text.replace('desktop_surface_shadow_prominent', 'desktop_surface_shadow_panel'),
+    },
+    {
+      name: '㉜ 设置导航格高度回 44（WebUI .navCell 是 40）',
+      fileKey: 'settingsPane',
+      mutate: (text) => text.replace('.height(40)', '.height(44)'),
+    },
+    {
+      name: '㉝ 紧凑页签 minWidth 回 96（WebUI 紧凑档是 108）',
+      fileKey: 'settingsPane',
+      mutate: (text) => text.replace('? 108 : 0', '? 96 : 0'),
     },
   ];
 

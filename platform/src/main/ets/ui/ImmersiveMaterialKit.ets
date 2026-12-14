@@ -58,6 +58,19 @@ export function immersiveMaterialOf(style: uiMaterial.ImmersiveStyle,
  * 弹窗/半模态 options 用的材质（THICK + 非交互）。
  * `AlertDialogParam.systemMaterial` 等字段直接吃这个函数的返回值；
  * undefined 时该字段**省略**（options 里传 undefined 等于不设置）。
+ *
+ * 【PEND-01：API<26 / 能力缺席时的回退面口径】本函数在 SDK<26 或 try/catch
+ * 失败时返回 `undefined`。此时**自定义弹窗**（`prompt.openCustomDialog` 的 builder）
+ * 不许再落不透明的 `workspace_panel` 实底，改贴随包 WebUI 模态卡片
+ * `dsh-client-ui-primitives/src/client/Modal.module.css:33-48` 的 `.dialog` 配方：
+ *   · 底色 `--dsw-alias-bg-layer-2` → 原生 `app.color.desktop_surface_layer2`；
+ *   · 0.5px `--dsw-alias-border-l4` 发丝描边 → `app.color.desktop_hairline_l4`
+ *     （宽度 `DESKTOP_HAIRLINE_BORDER`）；
+ *   · `--dsw-elevation-prominent` 投影 → `app.color.desktop_surface_shadow_prominent`；
+ *   · 圆角 `--dsw-radius-panel` = 28 → `DESKTOP_RADIUS_PANEL`。
+ * 系统 `showAlertDialog` 仍走系统默认面，不套这张回退卡；API≥26 继续走上面的
+ * 沉浸光感路径，行为不变。三端（entry / tablet 镜像 / phone 薄壳）共用本文件，
+ * 口径只在此处定一份。
  */
 export function dialogMaterial(): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {

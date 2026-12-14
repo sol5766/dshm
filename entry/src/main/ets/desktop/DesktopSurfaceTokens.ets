@@ -57,3 +57,13 @@ export const DESKTOP_TYPE_BODY_LINE: number = 24;
 /** WebUI elevation 三件套在原生侧的固定参数（描边由 `desktop_hairline_l4` 承担）。 */
 export const DESKTOP_ELEVATION_PANEL_RADIUS: number = 8;
 export const DESKTOP_ELEVATION_PANEL_OFFSET_Y: number = 3;
+
+/**
+ * 【PEND-01：API<26 弹窗回退卡片面】配方全部复用上面既有档位，不单列新数值：
+ *   · 底色 `app.color.desktop_surface_layer2`（= `--dsw-alias-bg-layer-2`）；
+ *   · 描边 0.5px `app.color.desktop_hairline_l4`（宽度 `DESKTOP_HAIRLINE_BORDER`）；
+ *   · 投影 `app.color.desktop_surface_shadow_prominent`（offsetY `DESKTOP_ELEVATION_PANEL_OFFSET_Y`、
+ *     模糊 `DESKTOP_ELEVATION_PANEL_RADIUS`）；
+ *   · 圆角 `DESKTOP_RADIUS_PANEL`（28，= `--dsw-radius-panel`）。
+ * 真源：`dsh-client-ui-primitives/src/client/Modal.module.css:33-48` `.dialog`。
+ */
