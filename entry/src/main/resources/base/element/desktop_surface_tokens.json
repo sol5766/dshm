@@ -1,5 +1,6 @@
 {
   "color": [
+    { "name": "desktop_surface_layer1", "value": "#FFFFFF" },
     { "name": "desktop_surface_layer2", "value": "#FFFFFF" },
     { "name": "desktop_surface_layer3", "value": "#FFFFFF" },
     { "name": "desktop_surface_menu_fill", "value": "#B3FCFDFE" },
@@ -10,6 +11,7 @@
     { "name": "desktop_dock_tab_active", "value": "#F1F3F5" },
     { "name": "desktop_surface_hover_solid", "value": "#F1F3F5" },
     { "name": "desktop_surface_shadow_prominent", "value": "#0D000000" },
+    { "name": "desktop_surface_shadow_panel", "value": "#08000000" },
     { "name": "desktop_surface_label_primary", "value": "#0F1115" },
     { "name": "desktop_surface_label_secondary", "value": "#61666B" },
     { "name": "desktop_surface_label_tertiary", "value": "#81858C" },
@@ -18,6 +20,8 @@
     { "name": "desktop_surface_focus_ring", "value": "#FF4176E6" },
     { "name": "desktop_surface_caret", "value": "#FF4176E6" },
     { "name": "desktop_scrollbar_thumb", "value": "#FFE5E5E5" },
-    { "name": "desktop_scrollbar_thumb_hover", "value": "#FFD4D4D4" }
+    { "name": "desktop_scrollbar_thumb_hover", "value": "#FFD4D4D4" },
+    { "name": "desktop_composer_submit_hover", "value": "#FF7AAAFF" },
+    { "name": "desktop_markdown_inline_code", "value": "#FFFAFAFA" }
   ]
 }

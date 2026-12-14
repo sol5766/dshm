@@ -53,6 +53,9 @@ import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProvider
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
+import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, desktopDomainSlotHas }
+  from '../desktop/DesktopSettingsDomainSlot';
+import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
   from '../desktop/DesktopPluginSections';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
@@ -161,7 +164,7 @@ export struct SettingsPane {
    * 空串 = 手机 / 设置其他分区 / 隐藏 ⇒ 语言行沿用随包八语。
    */
   @Prop localeSourceUrl: string = '';
-  @Prop desktopPluginSurfaceUrl: string = '';
+  @Prop @Watch('onPluginSurfaceUrlChanged') desktopPluginSurfaceUrl: string = '';
   /** 插件扩展页的紧凑形态，与 `settingsCompact` 同源，原样透传给通用段。 */
   @Prop settingsCompact: boolean = false;
   desktopAccountHost?: DesktopHostActions;
@@ -237,12 +240,67 @@ export struct SettingsPane {
    * 这里镜像成导航条目，选中即用 `presetSection` 让原版面直接落到该分区。
    */
   @StorageProp('dshPluginSettingsSections') @Watch('onCatalogChanged') private pluginSectionsJson: string = '[]';
+  /** 真实槽位注册表（预检页现读 `ctx.slots.entriesOfSlot`；空 = 尚未到达 / 无注册项）。 */
+  @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
 
+  /**
+   * 设置窗口 chrome 的原生承接条（settings-domain）。
+   *
+   * 原版 `SettingsRoot` 的 header / action / close / notice / trigger 与导航图标在原生壳里
+   * 没有对应容器。这里在面板顶部补一条**实际存在的原生区域**：先由 1vp 预检页现读真实
+   * 注册表，只有确有内容的槽位才挂同源 ArkWeb，空槽不创建 WebView、不占高度、不参与命中。
+   */
+  @Builder
+  private settingsDomainChrome() {
+    if (this.desktopPluginSurfaceUrl.length > 0) {
+      Column({ space: 4 }) {
+        Row({ space: 8 }) {
+          // 预检页始终只有一块 1vp 透明 ArkWeb；没有第三方注册项时下面一块内容 WebView 都不建。
+          DesktopSettingsDomainRegistry({ launchUrl: this.desktopPluginSurfaceUrl,
+            onRegistrations: (rows: DesktopSettingsDomainRegistration[]): void => {
+              this.domainRegistrations = rows;
+            } })
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.section.icon', this.section)) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.section.icon', domainSection: this.section,
+              slotWidth: 16, slotHeight: 16, interactive: false })
+          }
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.header')) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.header', slotHeight: 32, interactive: false })
+          }
+          Blank()
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger')) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.trigger', slotHeight: 32 })
+          }
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.action')) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.action', slotHeight: 32 })
+          }
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.close')) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.close', slotHeight: 32 })
+          }
+        }.width('100%')
+        if (desktopDomainSlotHas(this.domainRegistrations, 'settings.notice')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+            domainSlot: 'settings.notice' })
+        }
+        if (desktopDomainSlotHas(this.domainRegistrations, 'settings.onboarding')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+            domainSlot: 'settings.onboarding' })
+        }
+      }.width('100%').padding({ left: 16, right: 16 })
+    }
+  }
+
   build() {
     Column() {
+      this.settingsDomainChrome()
       if (this.desktopShortcuts) {
         Flex({ direction: this.settingsCompact ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
           this.desktopNavigation()
@@ -396,7 +454,8 @@ export struct SettingsPane {
               }
             })
           } else if (this.desktopShortcuts && this.section === DESKTOP_REMOTE_CONNECTION) {
-            DesktopRemoteConnection({ host: this.desktopAccountHost, feedback: this.desktopRemoteFeedback })
+            DesktopRemoteConnection({ host: this.desktopAccountHost, feedback: this.desktopRemoteFeedback,
+              launchUrl: this.desktopPluginSurfaceUrl, domainRegistrations: this.domainRegistrations })
           } else if (this.section === 'settings.models') {
             // 模型域归 SettingsModels（P4-3b 拆出的域组件）
             SettingsModels({
@@ -407,6 +466,8 @@ export struct SettingsPane {
               piAiProviders: this.piAiProviders,
               nativeProviderAdd: this.desktopShortcuts,
               settingsHost: this.desktopAccountHost,
+              launchUrl: this.desktopPluginSurfaceUrl,
+              domainRegistrations: this.domainRegistrations,
               modelProviderAccess: this.desktopModelProviders,
               modelViewport: this.modelViewport,
               modelScroller: this.settingsBodyScroller,
@@ -439,7 +500,8 @@ export struct SettingsPane {
               }
             })
           } else if (this.section === 'account' && this.desktopShortcuts && this.desktopAccountIdentity !== undefined) {
-            DesktopAccountSettings({ details: this.desktopAccountDetails, identity: this.desktopAccountIdentity })
+            DesktopAccountSettings({ details: this.desktopAccountDetails, identity: this.desktopAccountIdentity,
+              launchUrl: this.desktopPluginSurfaceUrl, domainRegistrations: this.domainRegistrations })
           } else if (this.section === 'dshm-cloud-sync' && this.desktopShortcuts) {
             DesktopCloudSyncSettings()
           } else if (this.section === 'settings.plugins') {
@@ -596,6 +658,12 @@ export struct SettingsPane {
    * 原版面自己会回落到第一条分区，但原生导航的选中项还停在已经不存在的 id 上；
    * 目录为空（还没读到）时不动，避免首次打开设置时误跳。
    */
+  private onPluginSurfaceUrlChanged(): void {
+    // 换了宿主 / 设置入口时旧注册表不能沿用：先清空，等新预检页回报。
+    const empty: DesktopSettingsDomainRegistration[] = [];
+    this.domainRegistrations = empty;
+  }
+
   private onCatalogChanged(): void {
     const id: string = this.pluginSectionIdOf(this.section);
     if (id.length === 0) { return; }
@@ -674,9 +742,17 @@ export struct SettingsPane {
       this.desktopNavStrip()
     } else {
       Column() {
-        // 弹窗顶部已经有「设置」标题；这里不再重复一遍（用户要求删掉下面这处），
-        // 只留一点上间距给左栏列表。
         this.desktopNavRail()
+        if (this.desktopPluginSurfaceUrl.length > 0) {
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher')) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.launcher' })
+          }
+          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher.notifications')) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainSlot: 'settings.launcher.notifications' })
+          }
+        }
       }
       .width(212)
       .height('100%')
@@ -1057,7 +1133,8 @@ export struct SettingsPane {
      * 【顺带修掉的一处重复】此前这里画了一行摘要、组件里又画了一行（同一句话出现两次）——
      * 抽取组件时才发现：**"这段内容到底归谁"写清楚之后，重复自己就露出来了**。
      */
-    SettingsPlugins({ plugins: this.plugins })
+    SettingsPlugins({ plugins: this.plugins, launchUrl: this.desktopPluginSurfaceUrl,
+      domainRegistrations: this.domainRegistrations })
   }
 
   /** 只读清单 + 关键词过滤（官方"插件列表"标签页的语义） */

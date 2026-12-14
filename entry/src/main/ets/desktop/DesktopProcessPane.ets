@@ -41,6 +41,12 @@ export struct DesktopProcessPane {
   onInspect: (id: string) => void = (_id: string): void => {};
   onSkillToggle: (id: string) => void = (_id: string): void => {};
   onSkillInspect: (id: string) => void = (_id: string): void => {};
+  /**
+   * 步骤级几何透传（wave7）：每个**具体 tool call** 的根节点用 `onAreaChange` 上报屏幕矩形，
+   * 宿主据此在正文原位通道里只定位这一条 tool seat。折叠 / 卸载时回调零尺寸把该条收回。
+   */
+  onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number) => void =
+    (_callId: string, _x: number, _y: number, _width: number, _height: number): void => {};
   onFile: (path: string, name: string) => void = (_path: string, _name: string): void => {};
   onOpenQuestion: (id: string) => boolean = (_id: string): boolean => false;
   @State private hoveredRow: string = '';
@@ -474,6 +480,13 @@ export struct DesktopProcessPane {
         this.GenericStep(row)
       }
     }.width('100%').padding({ left: 8 + Math.min(4, row.depth) * 12 })
+    // 每个具体 tool call 自己上报矩形：命令 / 工具 seat 因此落在这一条而不是过程分组上。
+    // 行被复用 / 折叠 / 卸载时 `.onDisAppear` 带零尺寸，让宿主把该调用的旧矩形收回。
+    .onAreaChange((_oldArea: Area, area: Area): void => {
+      this.onStepAreaChange(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),
+        Number(area.width), Number(area.height));
+    })
+    .onDisAppear((): void => { this.onStepAreaChange(row.id, 0, 0, 0, 0); })
   }
 
   @Builder

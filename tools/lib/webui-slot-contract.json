@@ -15,16 +15,20 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-connectors",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 的 Connectors 页签路由：原生插件页顶部按原版槽隔离出动作条"
     },
     {
       "id": "connectors.custom",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-connectors",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 的 Connectors 页签路由：自定义服务器正文按原版槽隔离在原生插件页"
     },
     {
       "id": "contextMenu.content",
@@ -50,8 +54,10 @@
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-approval",
-      "surface": "webui-fallback",
-      "note": "审批详情由原版审批卡内部渲染；原生审批是自绘面，未承载它"
+      "surface": "native",
+      "mode": "approval-card",
+      "via": "conversation.approval.card",
+      "note": "审批详情随原版审批卡一起承载：approval-card 载体只在该 detail 子槽有第三方真实注册时，把同一请求的原版卡按实测高度嵌进原生审批位；待处理请求 key / callId / 会话三重绑定，过期整卡不可点击，未注册保留原生自绘卡"
     },
     {
       "id": "conversation.chat.aside",
@@ -74,28 +80,34 @@
     {
       "id": "conversation.chat.commandview",
       "kind": "keyed",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
-      "mode": "command-view",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:163",
-      "note": "command 独立节点族：选座器按 data-chat-flow-kind=command 分派到 command-view 挂载点；核心锚点 CommandNodeView.tsx:19（seat :14）；pack 侧命令节点 marker 注入为后续接线项"
+      "mode": "node-lane",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS command-view 选座 + scanConversationNodeSeat；与 tool-node / node-lane 同走 applyAssistantActionsMode（node-lane 原位几何 applySeatGeometry）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE / nodeGeometry / parseDesktopNativeNodeGeometry；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "命令节点族在会话正文原位承载（wave6 校正）：ArkUI 侧真实挂载模式是 node-lane——command-view 只是宿主 CHAT_NODE_SEAT_KINDS 的座位 kind；宿主按 data-chat-flow-kind=command 精确选座并按真实节点 key 回传矩形，页面只把命中矩形的 seat 固定到原位，未注册 / 无矩形时不显示也不遮挡"
     },
     {
       "id": "conversation.chat.flow",
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "整列容器槽（ChatView.tsx:287），挂在 chat flow 列根而不是任一节点 seat 子树内；当前多 kind 选座器只认节点 seat，列祖先面未接入。下一步：pack 补丁给 flow 列祖先打选座属性，conversation-node 模式增加列祖先扫描后转正"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
+      "note": "整列容器槽（ChatView.tsx:287）落在 assistant-render 已承载的同一份原版消息列里：宿主按 ctx.slots 真实台账只认第三方 flow 注册，并在已验证的唯一消息根列锚点上打专用标记后由 assistant-render 原样渲染；空注册不打标、不遮挡原生正文，会话隔离由精确 message root 闸门保证"
     },
     {
       "id": "conversation.chat.markdown.fence",
       "kind": "hoc",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "代码围栏是视图级委托（ChatView.tsx:118 useMarkdownDelegateFence），渲染决定发生在 ChatView 视图层而不在 assistant-step seat 子树内。下一步：随 flow 列祖先选座面一起把围栏委托挂进 conversation-node"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
+      "note": "代码围栏是视图级 HOC 委托（ChatView.tsx:118），但围栏正文就在 assistant-render 已渲染的原版消息列内：宿主按第三方 markdown.fence 真实注册给唯一原版围栏锚点打标，assistant-render 原样渲染；官方 math/diff 层不计入第三方信号"
     },
     {
       "id": "conversation.chat.message.images",
@@ -131,8 +143,11 @@
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "列级浮层（ChatView.tsx:292-294 textInteraction 表面），与节点 seat 平级挂在列上，不在任一 seat 子树内。下一步：列祖先选座面接入后按列浮层位置单独投影"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
+      "note": "列级文本交互浮层（ChatView.tsx:292-294）与原版消息列同级：宿主只认第三方 text-interaction 注册，在精确消息根所在列的 [data-text-interaction-surface] 唯一锚点上打标，assistant-render 原样渲染；空注册不打标"
     },
     {
       "id": "conversation.chat.turnTail",
@@ -157,72 +172,88 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "USER_BEFORE_HOOK（tools/lib/native-plugin-assistant-actions.mjs:465-476）命中 user-before 目标时整段替换 UserMessageNodeView，只投影 before 链，user.images 子节点被丢弃。下一步：扩展 hook 在 before 段之外保留/投影 user-node seat 的 images children"
+      "surface": "native",
+      "mode": "user-images",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "note": "UserMessageNodeView 在 user-images 模式只把每个图片附件交给原版 renderSlot('conversation.chat.user.images')；宿主按槽名做第三方注册检测，未注册不点亮、原生气泡照常显示"
     },
     {
       "id": "conversation.composer",
       "kind": "chain",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "composer 链按精确注入会话在 stock [data-slot=conversation.composer] 锚点定位；仅当 data-plugin 是非官方外部模块（真实接管）才钉到原生输入卡几何，否则保持原生 composer"
     },
     {
       "id": "conversation.composer.bar",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "输入 bar 槽按同一锚点定位；外部接管且整卡 composer 未接管时钉到原生输入卡几何，composer 已接管时由整卡承载（bar 槽让位）"
     },
     {
       "id": "conversation.composer.dock",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染。已核该槽唯一的第三方注册者 `@sunshaobei/dsh-input-history` 把它当“活动会话探针”用（组件 return null，只靠 `inject(sessionId)` 记当前会话），原生输入卡不挂 stock 输入卡 ⇒ 探针不运行；它的 ArrowUp/Down 历史回填由原生提示历史承接（见 docs/native-workbench.md 的输入历史小节）"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.composer",
+      "note": "dock 槽在 stock InputBar 的 .dock 行内；composer 链被外部插件接管时随整卡原版内容在原位置渲染。它是 list：stock 自己注册 activity / usage 两颗官方药丸，第三方注册（Input History return null、maid-atelier 仅 CSS）没有可见控件；按 scoped-slots.tsx 的 [data-slot-item] children 判定，空包装不算注册。因此不单独定位，没有接管时原生继续用自己的 dock 投影（Todo / 队列 / 目标 / 时间线），不重复加载"
     },
     {
       "id": "conversation.header",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "conversation-header",
+      "note": "整域回退面（第五轮）：有第三方注册时原生在会话头同一位置挂原版整条头（标题行 / 工具 / 角标），只让命中槽子树可见；无第三方注册页面报 region-native-fallback，原生标题行照常可见（无插件原生兜底）"
     },
     {
       "id": "conversation.header.leading",
       "kind": "single",
       "scope": "root",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.header",
+      "note": "会话头前导段：整条原版头（`headerLeading` 子树）随 conversation.header 的整域回退面一起渲染，不单独开面"
     },
     {
       "id": "conversation.hero.agentPreset",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "hero 预设槽只有真实原版内容时钉到原生预设选择器几何；未就绪即隐藏原生让位取消、回退原生选择器"
     },
     {
       "id": "conversation.hero.brand.mark",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "hero 品牌标由原版 brand.mark 槽在原生品牌位钉住，原生 logo 仅在槽就绪时让位；空槽回退原生 logo"
     },
     {
       "id": "conversation.hero.frame",
       "kind": "hoc",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "hero-frame",
+      "note": "HOC 包裹层由 hero-frame 模式独立隔离：只按精确会话（或唯一 hero 锚点）定位正文根，隐藏官方滚动正文、露出第三方包裹层自身装饰；官方正文与输入区保持原生，未注册 / 无真实包裹层时整层透明不接命中"
     },
     {
       "id": "conversation.hero.options",
@@ -238,32 +269,40 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "hero 工作区槽按精确会话锚点钉到原生 hero 行几何；只有真实原版内容时露出，空槽回退原生 hero"
     },
     {
       "id": "conversation.hero.workspace.directoryFlow",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.hero.workspace",
+      "note": "目录流是工作区选择器内部 hole，随原版 hero.workspace 面在 portal 里原样渲染；不单独定位"
     },
     {
       "id": "conversation.input.activity",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "输入活动槽按精确会话锚点钉到原生语音活动位；就绪时隐藏原生语音控件，空槽回退原生"
     },
     {
       "id": "conversation.input.attachments",
       "kind": "single",
       "scope": "session-maybe",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "附件条槽按精确会话锚点钉到原生附件条几何；就绪时隐藏原生附件条，空槽回退原生"
     },
     {
       "id": "conversation.input.dock",
@@ -288,32 +327,40 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "模型座槽按精确会话锚点钉到原生模型药丸几何；就绪时隐藏原生模型选择器（原版含其两级菜单），未就绪回退原生"
     },
     {
       "id": "conversation.input.model.label",
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-model-selection",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.input.model",
+      "note": "模型标签子槽在原版模型座的两级菜单 / 触发器内渲染，随模型座面露出；不单独定位"
     },
     {
       "id": "conversation.input.model.options",
       "kind": "list",
       "scope": "session",
       "owner": "dsh-client-ui-model-selection",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.input.model",
+      "note": "模型菜单选项与原版菜单 portal 一起渲染（body 级 portal 保持可见），随模型座面露出"
     },
     {
       "id": "conversation.input.model.pane",
       "kind": "keyed",
       "scope": "session",
       "owner": "dsh-client-ui-model-selection",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.input.model",
+      "note": "模型详情 pane 由原版菜单的 detail 视图承载，随模型座面露出；不单独定位"
     },
     {
       "id": "conversation.input.overlay",
@@ -329,24 +376,30 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "权限药丸槽按精确会话锚点钉到原生权限药丸几何；就绪时隐藏原生药丸，未就绪回退原生"
     },
     {
       "id": "conversation.input.placeholder",
       "kind": "chain",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "占位链在原版编辑器内联渲染；有真实内容时钉到原生编辑器正文几何，未就绪（或原版草稿非空）回退原生占位"
     },
     {
       "id": "conversation.input.plan",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上"
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "note": "计划药丸槽按精确会话锚点钉到原生计划药丸几何；就绪时隐藏原生药丸，未就绪回退原生"
     },
     {
       "id": "conversation.input.right",
@@ -362,48 +415,58 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-user-questions",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "plan-review-actions",
+      "note": "计划评审动作条由 plan-review-actions 载体承接：只在该槽有第三方真实注册时露出原版 renderSlot 输出，按待处理计划评审的 requestKey / callId 与会话绑定；未注册保留原生「讨论 / 批准」动作"
     },
     {
       "id": "conversation.session",
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "conversation-body",
+      "via": "conversation.content",
+      "note": "会话正文整域回退面：第三方注册时原版正文按原位挂进标题区与输入区之间，只让命中槽子树可见；无第三方注册页面报 region-native-fallback，原生正文照常可见"
     },
     {
       "id": "conversation.session.header",
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "conversation-header",
+      "note": "会话标题行整段：与 conversation.header 共用同一条原版标题行回退面（选座按第三方注册的槽位）"
     },
     {
       "id": "conversation.session.header.actions",
       "kind": "list",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "标题行右侧动作段随整条原版标题行一起渲染，不单独开面"
     },
     {
       "id": "conversation.session.header.corner",
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "标题行角标段随整条原版标题行一起渲染，不单独开面"
     },
     {
       "id": "conversation.session.header.lineage",
       "kind": "single",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "面包屑血缘段随整条原版标题行一起渲染，不单独开面"
     },
     {
       "id": "conversation.session.header.utilities",
@@ -419,8 +482,10 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "视图页签「更多」菜单项随整条原版标题行（含 tab 行）一起渲染，不单独开面"
     },
     {
       "id": "conversation.session.panel.environment.row",
@@ -465,16 +530,18 @@
       "owner": "dsh-client-ui-trajectory",
       "surface": "native",
       "mode": "trajectory-node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:165",
-      "note": "trajectory 独立视图族：选座器按 trajectory-node 分派到独立挂载点；核心锚点 TrajectoryTable.tsx:1339/:1693、视图登记 trajectory/index.ts:80-86；DesktopTrajectoryPane 自绘拦截的「插件优先 + 原生托盘兜底」接线由主入口在 DesktopConversationPane.ets:6166-6174 落地"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6467;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:165;entry/src/main/ets/desktop/DesktopConversationPane.ets:6173",
+      "note": "trajectory 独立视图族：原生轨迹视图打开时，会话面板挂透明宿主（插件优先）并把原生 DesktopTrajectoryPane 留在下层兜底；宿主把页面切到原版轨迹视图（view id trajectory，pack 的会话头钩子对 trajectory-node 放行），再把每行 tr[data-trajectory-row-key] 做可重入标记（data-chat-flow-kind=trajectory + data-chat-node-key），且只给首个已核验 seat 挂可见属性，卸载时只摘自己写过的属性。核心锚点 TrajectoryTable.tsx:1339/:1693"
     },
     {
       "id": "conversation.user.text.node",
       "kind": "keyed",
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "user-node seat 的文本节点子槽，同样被 USER_BEFORE_HOOK 的整段替换覆盖（hook 只投影 before 链）。下一步：hook 保留 user-node seat children 后随 user 族一并转正"
+      "surface": "native",
+      "mode": "user-text-node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "note": "user-text-node 模式用原版 conversation.user.text 工厂渲染目标消息文本，节点分派仍由原版 renderSlot('conversation.user.text.node') 完成；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
     },
     {
       "id": "conversation.view",
@@ -560,8 +627,9 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "评审页整页是 main 面板 key `forge-review`，在宿主保留集里（原生只列第三方面板），所以没有原生承载面"
+      "surface": "native",
+      "mode": "forge-review",
+      "note": "评审页是 main 面板 key `forge-review`；forge-review 载体只在 `forge.review.conversation` 有真实注册且 `main` 里有该 key 时用原版 selectPanel 选中它，并只露出 `[data-forge-review-page]` 原版评审页根，不换整页 WebUI、不重画评审内容"
     },
     {
       "id": "main",
@@ -577,24 +645,27 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "conversation-body",
+      "note": "会话主面板整页：第三方注册时原版整页在原位正文区承载，只让命中槽子树可见；不盖原生会话头与输入区，无第三方注册页面报 region-native-fallback，原生会话页照常可见"
     },
     {
       "id": "plugins.add.actions",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生「添加插件」弹层在自带两项之后按 `plugin-manager-slot` 内嵌：页面打开 stock 添加菜单（`role=menu`），只露出首个 stock `role=menuitem` 之后的贡献项；没有贡献则 0 高不占位"
     },
     {
       "id": "plugins.bundle.activation",
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生插件列表页顶部内嵌 stock 页面根的启用引导：核心 `scoped-slots.tsx` 的 SlotOutlet 给每次 renderSlot 输出 `[data-slot=\"plugins.bundle.activation\"]`、list 逐项 `[data-slot-item]`，页面据此只放行出口内的贡献项；目标钉到 `bundle:<包名>`，未注册或用户已关闭引导时 0 高不占位。原生 voice / cua / connector 引导仍是 ArkUI 弹层，官方能力不降级"
     },
     {
       "id": "plugins.bundle.config",
@@ -610,48 +681,54 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生官方插件 / 行详情 / 包详情页头按 `plugin-manager-slot` 内嵌：核心出口 `[data-slot=\"plugins.detail.actions\"]` 精确切出贡献项，bundle 详情动作行里的 stock 更新 / 卸载 / 开关不再混入；出口缺失时报 `plugin-manager-slot-unisolated` 由原生退兜底"
     },
     {
       "id": "plugins.detail.badge",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生详情标题区按 `plugin-manager-slot` 内嵌：stock 标题行混有版本 / beta / 状态标签，页面按 `[data-slot=\"plugins.detail.badge\"]` 出口只放行贡献项；出口缺失时报不可隔离并退兜底"
     },
     {
       "id": "plugins.detail.section",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "原版插件详情页把该包注册的每个 `settings.section` 用 `renderFactory('settings.section.view',{id,close})` 内联成 `<section data-plugin-config>`，这些随 `plugin-config` 面一起露出；但同一详情页里**不带**该 section 包裹的 `plugins.detail.section` 仍只在原版 WebUI 渲染"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生详情正文之后按 `plugin-manager-slot` 内嵌：stock 版本 / 来源段之后接 `[data-slot=\"plugins.detail.section\"]` 出口，只放行第三方分区；bundle 详情同样精确，不再整块混排"
     },
     {
       "id": "plugins.item",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生官方插件详情正文按 `plugin-manager-slot` 内嵌 stock page 区块（`[data-plugin-item-detail]` 的 `[data-plugin-config]`，无 page 时退回概要 p）；目标必须精确到 `item:<官方插件 id>`。列表卡片的概要仍是原生文案（逐卡挂一份 ArkWeb 代价过高），该视图只在原版 WebUI 里渲染"
     },
     {
       "id": "plugins.row.config",
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生组件（行）配置页原位内嵌：stock `[data-plugin-row-detail=\"<包名>#<行 id>\"]` 的 `[data-plugin-config]` 首个直接子节点就是该行配置 page 视图，页面精确放行；目标缺失报 `plugin-manager-slot-detail-missing` 并由原生保留自己的表单"
     },
     {
       "id": "plugins.tab",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看"
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生市场页按 `plugin-manager-slot` 内嵌 stock `discover` 页签正文：页面按 `role=tab` 的 id / aria-controls 后缀精确定位并点选该页签，只放行对应 `role=tabpanel`；页签未注册或面板缺失时退回原生市场页"
     },
     {
       "id": "rightbar",
@@ -676,24 +753,29 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-renderer",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "root-slot",
+      "note": "渲染树根槽按原版 `#root` 落点投影：只有在 `root` 台账读到第三方真实注册（原版 AppFrame 被遮蔽）且根节点上屏时露出，未注册时原生工作台照常"
     },
     {
       "id": "settings.action",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.close",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.general.group",
@@ -763,80 +845,100 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.launcher",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.launcher.notifications",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings-account",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.models.footer",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-settings-models",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.models.provider-card",
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-settings-models",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.models.sign-in",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings-models",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.notice",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.onboarding",
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.remoteConnection.content",
       "kind": "single",
       "scope": "root",
       "owner": "dsh-client-remote-connection",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.remoteConnection.extensions",
       "kind": "list",
       "scope": "root",
       "owner": "dsh-client-remote-connection",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.section",
@@ -852,32 +954,38 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "settings.trigger",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-settings",
-      "surface": "webui-fallback",
-      "note": "原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
     },
     {
       "id": "shell.bottom",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-layout",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "shell-bottom",
+      "note": "整壳底栏按原版 `[data-shell-bottom]` 落点投影：页面只在 `shell.bottom` 台账读到第三方真实注册且原版容器上屏、量到尺寸时才露出，未注册时原生宿主保持透明不遮挡"
     },
     {
       "id": "shell.leading",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-layout",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "shell-leading",
+      "note": "整壳 leading 座按原版 `[data-shell-leading]` 落点投影：只在 `shell.leading` 台账有第三方真实注册且原版容器上屏、量到尺寸时露出，未注册不遮挡"
     },
     {
       "id": "shell.overlay",
@@ -893,32 +1001,36 @@
       "kind": "chain",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原生有自己的额度提示与 toast 呈现，原版 overlay toast 不原样复用"
+      "surface": "native",
+      "mode": "shell-quota-notice",
+      "note": "原版额度提示链按 `[data-shell-overlay]` 里的真实 toast/status 锚点投影：只在 `shell.quota-notice` 链上有第三方条目且原版提示上屏时露出，未注册不遮挡"
     },
     {
       "id": "sidebar",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-layout",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "整条侧栏容器槽：原生侧栏按 sidebar 槽的真实第三方注册渲染原版扩展，0 注册不占位"
     },
     {
       "id": "sidebar.brand.mark",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "品牌行内的原版标记槽：原生侧栏品牌行按真实注册渲染，未注册不遮挡品牌"
     },
     {
       "id": "sidebar.brand.name",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "品牌行内的原版名称槽：原生侧栏品牌行按真实注册渲染，未注册时仅保留原生品牌名"
     },
     {
       "id": "sidebar.chat.conversation",
@@ -962,8 +1074,9 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "面板清单尾部扩展：原生在面板清单尾部挂原版槽，未注册时 0 高度不占位"
     },
     {
       "id": "sidebar.right.pane.tab",
@@ -1105,8 +1218,9 @@
       "kind": "hoc",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "会话动作 HOC：原生侧栏在会话动作语义位置渲染原版注册内容"
     },
     {
       "id": "sidebar.session.row.hover",
@@ -1140,32 +1254,36 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "设置入口区的原版扩展槽：原生在侧栏沉底设置组渲染真实注册内容"
     },
     {
       "id": "sidebar.toggle.badge",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "侧栏开关徽标槽：原生在品牌行开关旁渲染真实注册内容，未注册不显示"
     },
     {
       "id": "sidebar.workspaces",
       "kind": "single",
       "scope": "root",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "工作区容器槽：原生在侧栏工作区段渲染原版注册内容，0 注册不占位"
     },
     {
       "id": "sidebar.workspaces.directoryFlow",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "工作区目录流槽：原生在工作区段渲染原版目录流注册内容"
     },
     {
       "id": "sidebar.workspaces.session.menu.item",
@@ -1181,19 +1299,20 @@
       "kind": "list",
       "scope": "",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "会话行动作槽：原生在工作区会话行语义位置渲染原版注册动作"
     },
     {
       "id": "tool.call.images",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-tool",
       "surface": "native",
-      "mode": "tool-node",
+      "mode": "node-lane",
       "via": "tool.call.toolview",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:164",
-      "note": "tool-call 族图片槽：挂在 tool-node 挂载点下，与 toolview 同族同 mode；核心锚点 ToolCallTree.tsx:49"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS tool-node 选座内的 tool.call.images 注册槽（随工具卡 seat 一起统计）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "工具调用图片子槽随同模式父槽 tool.call.toolview 一起在 node-lane 原位承载：宿主按 data-chat-flow-kind=tool-call 选座并统计 tool.call.images 注册，命中矩形才固定到原位"
     },
     {
       "id": "tool.call.toolview",
@@ -1201,95 +1320,120 @@
       "scope": "session",
       "owner": "dsh-client-ui-tool",
       "surface": "native",
-      "mode": "tool-node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:164",
-      "note": "tool-call 独立节点族：选座器按 data-chat-flow-kind=tool-call 分派到 tool-node 挂载点；核心锚点 ToolCallTree.tsx:49（seat :23）；pack 侧工具节点 marker 注入为后续接线项"
+      "mode": "node-lane",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS tool-node 选座 + scanConversationNodeSeat；与 command-view / node-lane 同走 applyAssistantActionsMode（node-lane 原位几何 applySeatGeometry）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE / nodeGeometry / parseDesktopNativeNodeGeometry；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "工具调用节点族在会话正文原位承载（wave6 校正）：与命令族共用同一条 node-lane 挂载（tool-node 只是座位 kind），按 data-chat-flow-kind=tool-call 选座并回传矩形；只把命中矩形的 seat 固定到原位，命中范围外的指针继续落到正文，未注册 / 无矩形时不显示也不遮挡"
     },
     {
       "id": "tool.view.cordis",
       "kind": "keyed",
       "scope": "session",
       "owner": "dsh-client-ui-cordis",
-      "surface": "webui-fallback",
-      "note": "cordis 面板走主区定向，不在 tool-node seat 子树内，tool-node 分派面接不到它。下一步：为 cordis 主区定向面板单独登记一个 native 挂载 mode 后转正"
+      "surface": "native",
+      "mode": "node-lane",
+      "via": "tool.call.toolview",
+      "anchor": "dsh-client-ui-cordis/src/client/CordisRunRow.tsx 的 renderSlot('tool.view.cordis')（工具卡 = tool-node 座位子树）；hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS tool-node 选座统计该槽注册 + node-lane 原位几何 applySeatGeometry；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "cordis 工具结果视图由 CordisRunRow.tsx:121 在工具卡行内 renderSlot('tool.view.cordis') 渲染，属 tool-node 座位子树，随工具卡在 node-lane 原位承载；此前按 main-panel 定向登记与源码不符（工具卡内不是主区面板），本轮纠正"
     },
     {
       "id": "workspace.picker.directoryFlow",
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "workspace-picker-directory-flow",
+      "note": "工作区选择器的目录流洞按原版浮层锚点投影：只在 `workspace.picker.directoryFlow` 有第三方真实注册且原版 dialog/listbox 上屏时露出，未注册不遮挡"
     },
     {
       "id": "workspace.toast",
       "kind": "keyed",
       "scope": "root",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生有自己的额度提示与 toast 呈现，原版 overlay toast 不原样复用"
+      "surface": "native",
+      "mode": "workspace-toast",
+      "note": "工作区 keyed toast 按原版 `role=alert` toast 锚点投影：只在 `workspace.toast` 台账有第三方真实注册且原版 toast 上屏时露出，未注册不遮挡"
     }
   ],
   "factories": [
     {
       "id": "connector.account",
       "owner": "dsh-client-ui-connector-account",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets / entry/src/main/ets/desktop/DesktopConnectorAccountView.ets",
+      "note": "原生插件详情的 DesktopConnectorAccountView 已是该工厂的原生投影；不再另开 ArkWeb"
     },
     {
       "id": "contextMenu.button",
       "owner": "dsh-client-ui-context-menu",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "context-menu-button",
+      "note": "工厂按钮按原版 `[data-context-menu-trigger]` 落点投影：只在 `contextMenu.content` / `contextMenu.icon` 台账有第三方 target 贡献且原版按钮上屏时露出，未注册不遮挡"
     },
     {
       "id": "conversation.approval.card",
       "owner": "dsh-client-ui-approval",
-      "surface": "webui-fallback",
-      "note": "原生审批界面是 ArkUI 自绘（独立按钮/状态样式），没有承载原版审批卡与详情的面"
+      "surface": "native",
+      "mode": "approval-card",
+      "note": "审批卡工厂由 approval-card 载体承载：仅当第三方真实注册了 `conversation.approval.detail` 子槽时，按同一请求把原版 ApprovalCard 嵌进原生审批位（实测高度、过期不可点击）；未注册 / 目标不符时卸载原版面，原生 ArkUI 自绘卡继续承接"
     },
     {
       "id": "conversation.chat.reasoning.content",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "factory 槽（ReasoningContent.tsx:59），第二消费者 TranslationBody.tsx:59 不在 assistant-step seat 子树内；单挂 assistant-render 会漏翻译体。下一步：确认两消费者各自的 seat 归属后按族分别投影"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6481;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
+      "note": "Factory 槽（ReasoningContent.tsx:59）：宿主按 ctx.slots.factory 的定义来源判定第三方（核心默认 Body 被剔除），命中后在 assistant-render 已渲染的原版推理正文里给唯一 content 锚点打标；会话隔离沿用精确 message root 闸门"
     },
     {
       "id": "conversation.chat.user.content",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "factory 槽（UserContent.tsx:47-48），随 USER_BEFORE_HOOK 整段替换路径被截断；hook 扩展保留 user-node children 后可随 user 族转正"
+      "surface": "native",
+      "mode": "user-content",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "note": "user-content 模式只对目标用户消息调原版 renderFactorySlot('conversation.chat.user.content')；原版工厂内部的图片 / 文本 / 引用子槽照旧分派，宿主按本槽的第三方注册决定是否点亮"
     },
     {
       "id": "conversation.content",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "conversation-body",
+      "via": "main.conversation",
+      "note": "会话正文工厂：第三方注册时由正文回退面在原位正文区渲染原版 content，随 main.conversation 同一份原版页一起露出（不盖头与输入区）"
     },
     {
       "id": "conversation.images.content",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "factory 槽被消息/用户/轨迹三种表面共用，单族挂节点会漏掉其他表面的消费者。下一步：按三表面各自的 seat 归属分别登记投影点后再转正"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6481;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
+      "note": "Factory 槽被消息 / 用户 / 轨迹三种表面共用：assistant-render 原版整段渲染本身覆盖这些表面，宿主只按第三方 factory 定义点亮并在唯一图片 content 锚点打标；官方 ui-attachment 默认图库不计入第三方信号，未注册不遮挡"
     },
     {
       "id": "conversation.session.panel.details",
       "owner": "dsh-client-ui-session-panel",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.session.panel.section",
+      "note": "会话面板模式确认第三方分区真实注册后，放行 PanelDetails 的 HoverCard body portal（data-session-panel-details）；原版卡片随同 id 真面板原样渲染"
     },
     {
       "id": "conversation.session.panel.fold",
       "owner": "dsh-client-ui-session-panel",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.session.panel.section",
+      "note": "会话面板模式在第三方分区真实注册后，放行 PanelFold 的真实折叠行（data-session-panel-row=fold）；原版行随同 id 真面板原样渲染"
     },
     {
       "id": "conversation.user.text",
       "owner": "dsh-client-ui-conversation",
-      "surface": "webui-fallback",
-      "note": "factory 槽（UserContent.tsx:47-48），同 user-content 一起被 USER_BEFORE_HOOK 截断；hook 扩展后随 user 族转正"
+      "surface": "native",
+      "mode": "user-text",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "note": "user-text 模式对目标用户消息调原版 renderFactorySlot('conversation.user.text')，文本解析保持原版；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
     },
     {
       "id": "settings.section.view",
@@ -1301,44 +1445,56 @@
     {
       "id": "sidebar.files.navigator",
       "owner": "dsh-client-ui-sidebar-files",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "文件导航工厂：FilesBody.tsx:72 与 PreviewFrame.tsx:29 在 sidebar.right.pane.tab 页签正文里 renderFactorySlot，父槽就是右坞页签（files 页签由 index.ts:174 注册在同名槽下），工厂随右坞在 right-dock 原位承载"
     },
     {
       "id": "sidebar.files.navigator.toggle",
       "owner": "dsh-client-ui-sidebar-files",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "文件导航开关工厂：PreviewFrame.tsx:34 的 NavigatorToggleSeat 在页签头尾 renderFactorySlot，同一父槽 sidebar.right.pane.tab；FilesBody 整页态不画开关，故只认右坞页签链"
     },
     {
       "id": "sidebar.files.tree",
       "owner": "dsh-client-ui-sidebar-files",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.files.navigator",
+      "note": "文件树工厂：FileNavigator.tsx:414/421 在导航工厂内部 renderFactorySlot，真实父是工厂 sidebar.files.navigator，再经它落到右坞页签；未注册时 0 高度"
     },
     {
       "id": "sidebar.panel.icon",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "via": "sidebar",
+      "note": "面板行图标工厂：SidebarRoot.tsx:87 的 PanelRow 在面板清单 nav 内 renderFactorySlot，父槽是整条侧栏 sidebar；sidebar.panellist 是面板图标 list（main-panel 选中机制），不是本工厂的父槽"
     },
     {
       "id": "sidebar.panel.trailing",
       "owner": "dsh-client-ui-sidebar",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "via": "sidebar",
+      "note": "面板行尾部工厂：SidebarRoot.tsx:94 的 PanelRow 行尾 renderFactorySlot，父槽同为 sidebar；sidebar.panellist.trailing 是按面板 id only 过滤的注册表内联 list，属兄弟机制，不能当父槽"
     },
     {
       "id": "workspace.picker",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "workspace-picker",
+      "note": "工作区选择器工厂按原版 listbox/menu 锚点投影：只在它的 `workspace.picker.directoryFlow` 子槽有第三方真实注册且原版列表上屏时露出，未注册不遮挡"
     },
     {
       "id": "workspace.toast.content",
       "owner": "dsh-client-ui-workspace",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "workspace-toast-content",
+      "note": "工作区 toast 内容工厂按原版 toast 锚点投影：只在 `workspace.toast` keyed 台账有第三方条目且原版 toast 上屏时露出，未注册不遮挡"
     }
   ]
 }

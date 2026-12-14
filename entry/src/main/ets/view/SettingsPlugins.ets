@@ -47,6 +47,8 @@ import type { PluginRow } from 'appstate';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { controlMaterial } from 'platform';
+import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
+import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 
 /** 安装结果轮询间隔（ms），与 Host 队列轮询同拍。 */
 const INSTALL_POLL_MS = 2000;
@@ -57,6 +59,10 @@ const INSTALL_TIMEOUT_MS = 180000;
 export struct SettingsPlugins {
   /** 插件清单（随包发版 + 用户行叠加，宿主投影后传入） */
   @Prop plugins: PluginItem[] = [];
+  /** 宿主启动链接：Connectors 页签的动作条与自定义服务器区由同源沙箱页承载。 */
+  @Prop launchUrl: string = '';
+  /** 真实槽位注册表：只有动作条 / 自定义正文确实有注册项时才挂 WebView。 */
+  @Prop domainRegistrations: DesktopSettingsDomainRegistration[] = [];
 
   // ── 安装区块状态（D26 运行时通道）──────────────────────────────────
   /** spec 输入草稿（npm 包名 / 包名@版本 / GitHub 仓库地址） */
@@ -92,6 +98,21 @@ export struct SettingsPlugins {
   build() {
     // 【ArkUI 约束】组件的 build() 只能有一个根节点 ⇒ 多段内容包进 Column
     Column({ space: Sp.S }) {
+      /*
+       * 原版 Connectors 页签的两个槽位：动作条（connectors.actions）与自定义服务器正文
+       * （connectors.custom）。原生插件管理页没有这条页签容器的第二份 DOM，这里在插件页
+       * 顶部补出实际区域；`connector.account` 由 custom 卡片内部原样渲染，不另开槽。
+       */
+      if (this.launchUrl.length > 0) {
+        if (desktopDomainSlotHas(this.domainRegistrations, 'connectors.actions')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+            domainSlot: 'connectors.actions' })
+        }
+        if (desktopDomainSlotHas(this.domainRegistrations, 'connectors.custom')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+            domainSlot: 'connectors.custom' })
+        }
+      }
       Row({ space: Sp.S }) {
         Text(pluginSummary(this.plugins))
           .fontSize(Fs.CAPTION)

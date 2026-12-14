@@ -32,10 +32,17 @@ import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopArtifactsPane } from './DesktopArtifactsPane';
 import { desktopFileTypeIcon } from './DesktopFileType';
 import { DesktopAgentPresetPicker } from './DesktopAgentPresetPicker';
-import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER,
+import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS,
+  DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME,
+  DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER,
   DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY, DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER,
-  DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL,
+  DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL, DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER,
+  DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY, DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,
+  DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE, DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES, DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT, DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE,
   DesktopNativePluginSurface, desktopNativePluginTarget } from './DesktopNativePluginSurface';
+import { DesktopConversationRegionSurface } from './DesktopConversationRegionSurface';
 import type { DesktopNativePluginMenuItem } from './DesktopNativePluginSurface';
 import { desktopFileName, DesktopChangeTarget } from './DesktopArtifacts';
 import { DesktopReplyFileVocabulary } from './DesktopReplyFileMentions';
@@ -48,7 +55,7 @@ import type { DesktopSubagentEntry } from './DesktopSubagents';
 import type { SessionListItem } from 'appstate';
 import { DesktopProcessPane } from './DesktopProcessPane';
 import type { DesktopProcessQuestionPanel } from './DesktopProcessPane';
-import type { DesktopProcessGroup } from './DesktopToolLog';
+import type { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
 import { DesktopTranscriptDisclosureRow } from './DesktopTranscriptDisclosureRow';
 import { DesktopTranscriptNoticeRow } from './DesktopTranscriptNotices';
 import { DesktopCompactionRow } from './DesktopCompactionRow';
@@ -60,7 +67,8 @@ import { DesktopTurnTriggerRow } from './DesktopTurnTriggerRow';
 import { DesktopChatRunningStatus } from './DesktopChatRunningStatus';
 import { DesktopReasoningStickyHeader, DesktopReasoningStickyScroll } from './DesktopReasoningStickyHeader';
 import type { DesktopCompactionRow as DesktopCompactionInfo } from './DesktopCompactionModel';
-import { DesktopUserMessageActions } from './DesktopUserMessageActions';
+import { DesktopUserMessageActions, desktopUserSlotBubbleNodeId,
+  desktopUserSlotImagesNodeId } from './DesktopUserMessageActions';
 import { desktopMessageReveal } from './DesktopMessageReveal';
 import type { DesktopMessageReveal } from './DesktopMessageReveal';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
@@ -126,8 +134,9 @@ import { desktopMessageQuotes, desktopQuoteWire } from './DesktopMessageQuotes';
 import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu } from '../view/DesktopTranscriptQuoteSelection';
 import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import type { DesktopTypography } from './DesktopTheme';
-import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG,
-  DESKTOP_RADIUS_PILL, DESKTOP_RADIUS_SM, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL,
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
+  DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG,
+  DESKTOP_RADIUS_PILL, DESKTOP_RADIUS_SM, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL,
   DESKTOP_TYPE_TABLE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import lazy { DesktopReasoningBody } from './DesktopReasoningBody';
 import { desktopDraftCommandDeletion, desktopDraftEditorOffset, desktopDraftTriggerText, desktopDraftWireOffset,
@@ -227,6 +236,20 @@ interface DesktopInputRightActionCapture {
   draftRev: number;
 }
 
+/**
+ * 原位通道的一条节点矩形（vp，相对承载正文的 Stack）。
+ * key 是**核心 chat 节点 key**（`${kind.length}:${kind}${id}`，命令 `7:command<id>`、
+ * 工具 `9:tool-call<callId>`），与插件 seat 的 `data-chat-node-key` 逐字对位；
+ * 禁止末段 / 前缀变体，会话唯一性由载荷 `sessionId` 与精确 key 双闸门保证。
+ */
+interface DesktopNodeLaneRect {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 @Component
 export struct DesktopConversationPane {
   private readonly stopSequence = new DesktopStopSequence();
@@ -241,7 +264,7 @@ export struct DesktopConversationPane {
   onSettledKeyboardLink?: (href: string) => void;
   @Prop @Watch('codingToolsChanged') developerTools: boolean = true;
   /** 插件清单变化代号：透传给原版输入浮层，让它在停用 / 启用后重载、右槽跟着来去。 */
-  @Prop pluginEpoch: number = 0;
+  @Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;
   onTimelineReceipt: (session: string, tree: string, task: string) => void = (): void => {};
   onSubagent: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
   onSubagentAside: (entry: DesktopSubagentEntry, parents: DesktopSubagentEntry[]) => void = (): void => {};
@@ -368,6 +391,18 @@ export struct DesktopConversationPane {
   /** 打开用户消息之前的原版插件扩展；messageId 必须是消息事件里的真实 id（不是合成行 id）。 */
   onOriginalUserBefore: (sessionId: string, messageId: string, turn: number, seq: number) => void =
     (_sessionId: string, _messageId: string, _turn: number, _seq: number): void => {};
+  /**
+   * 用户消息子槽（images / content / text / text-node）：同一权威 user 消息 id 与
+   * turn / seq，只多一个精确模式；由 Workspace 挂到对应的原生浮层挂载点。
+   */
+  onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number,
+    seq: number) => void =
+    (_sessionId: string, _mode: string, _messageId: string, _turn: number, _seq: number): void => {};
+  /**
+   * 正文滚动：用户子槽浮层贴着真实气泡，滚动时由 Workspace 重读同一节点 key 的矩形；
+   * 气泡移出会话视口 / 被虚拟化回收时立即关掉浮层，不让 ArkWeb 留在原地。
+   */
+  onTranscriptScroll: () => void = (): void => {};
   onOriginalActionCard: (sessionId: string, messageId: string, turn: number, endSeq: number, cardId: string) => void =
     (_sessionId: string, _messageId: string, _turn: number, _endSeq: number, _cardId: string): void => {};
   onTerminal: () => void = () => {};
@@ -431,6 +466,40 @@ export struct DesktopConversationPane {
   @State private inputOverlayState: string = '';
   private inputOverlayStateSessionReady: boolean = false;
   @State private inputOverlaySurfaceMounted: boolean = false;
+  /**
+   * 轨迹族的插件面是否已接管（wave5）：由 `DesktopNativePluginSurface` 的 `onNodeBody`
+   * 上报。未接管时透明宿主不拦指针，原生 `DesktopTrajectoryPane` 继续兜底。
+   */
+  @State private trajectoryPluginReady: boolean = false;
+  /**
+   * 命令 / 工具共用原位通道（wave6）的状态：
+   * · `nodeGeometryJson` —— 推给宿主的逐节点矩形（空串 = 没有可定位节点，通道不显示也不拦指针）；
+   * · `nodeLaneRegistered` / `nodeLaneBlocked` —— 页面真实注册信号的结论（两族都未注册即撤通道）；
+   * · `nodeSeatRects` —— 本会话已实测的节点矩形，按 `kind|key` 存，会话切换整表作废；
+   * · `nodePaneX/Y` / `nodeScrollOffset` —— 正文 Stack 的屏幕原点与最近一次滚动偏移（用于换算与平移）。
+   */
+  @State private nodeGeometryJson: string = '';
+  @State private nodeLaneBlocked: boolean = false;
+  /**
+   * 用户节点族（`user-node`）在**当前会话**真实注册的**逐槽槽名**：只由本面板那块
+   * `conversation-node` 注册探针上报（`onNodeSlots` 给族、`onSeatSlotNames` 给逐槽槽名）。
+   * 空表 = 该族没有可用子槽 ⇒ 四个入口整行不出现；`known` 没拿到之前同样一律视为"未注册"。
+   *
+   * 逐槽而不是族级：族里只注册了 `user-text` 时，images / content / text-node 三行都不许出现，
+   * 否则点下去只会得到 `user-slot-unregistered` 的空浮层。只保留四个真实槽名，其余槽一律丢弃。
+   */
+  @State private userNodeSlotNames: string[] = [];
+  private userNodeSlotsKnown: boolean = false;
+  private userNodeSlotsSession: string = '';
+  /** 上次受理的注册结论（只用于判断"这次是否真的变了"）；上屏的只有 nodeLaneBlocked。 */
+  private nodeLaneRegistered: boolean = true;
+  private nodeSeatRects: Map<string, DesktopNodeLaneRect> = new Map<string, DesktopNodeLaneRect>();
+  private nodeSeatSession: string = '';
+  private nodePaneX: number = 0;
+  private nodePaneY: number = 0;
+  private nodeScrollOffset: number = 0;
+  /** 正文 Stack 的屏幕原点是否已量到：没量到之前不记矩形，避免用 (0,0) 把 seat 放歪。 */
+  private nodePaneMeasured: boolean = false;
   private inputOverlaySurfaceSession: string = '';
   @State private inputOverlayDismissRequest: string = '';
   private inputOverlayDismissSerial: number = 0;
@@ -443,6 +512,173 @@ export struct DesktopConversationPane {
   private inputOverlayCardY: number = 0;
   private inputOverlayCardWidth: number = 0;
   private inputOverlayCardHeight: number = 0;
+  /**
+   * composer / input / hero 族原版原位面：逐槽把原版 `[data-slot]` 锚点钉到原生对应控件的
+   * 实测矩形上，并用逐槽 ready 清单决定隐藏哪个原生等价控件（未就绪即回退原生）。
+   * 矩形表是 JSON、ready 清单是换行分隔的槽 id —— 都只含槽名与几何，不含任何用户数据。
+   */
+  @State private composerSeatRects: string = '';
+  @State private composerSeatReadyIds: string[] = [];
+  @State private composerSeatSurfaceMounted: boolean = false;
+  /** 输入浮层同页探测到的第三方槽贡献；为真才允许再起 composer-seats 全页面。 */
+  @State private composerSeatProbe: boolean = false;
+  /** 输入浮层同页探测到第三方 conversation.hero.frame HOC；为真才允许再起隔离承载面。 */
+  @State private heroFrameProbe: boolean = false;
+  private composerSeatBox: Map<string, number[]> = new Map<string, number[]>();
+
+  /**
+   * 逐槽矩形上报：面积非正（控件被原版接管后隐藏、或首帧未测量）时**保留上一次有效几何**，
+   * 不删除 —— 否则"原版就绪→隐藏原生→量到 0→撤矩形→原版回退→显示原生"会来回抖。
+   * 换会话时整表清空（见覆盖层挂载判定）。
+   */
+  private takeComposerSeatRect(id: string, area: Area): void {
+    const width: number = Number(area.width);
+    const height: number = Number(area.height);
+    if (width <= 0 || height <= 0) { return; }
+    // 存窗口全局坐标；发布时统一减去当前窗格原点（父级 onAreaChange 可能更晚才报到）。
+    this.composerSeatBox.set(id, [Math.round(Number(area.globalPosition.x)), Math.round(Number(area.globalPosition.y)),
+      Math.round(width), Math.round(height)]);
+    this.publishComposerSeatRects();
+  }
+
+  /** 把逐槽几何拼成页面注入表；键与契约槽 id 同源，页面只认白名单。 */
+  private publishComposerSeatRects(): void {
+    const parts: string[] = [];
+    this.composerSeatBox.forEach((value: number[], key: string): void => {
+      const x: number = value[0] - this.inputOverlayViewportX;
+      const y: number = value[1] - this.inputOverlayViewportY;
+      parts.push(JSON.stringify(key) + ':{"x":' + x + ',"y":' + y
+        + ',"width":' + value[2] + ',"height":' + value[3] + '}');
+    });
+    const next: string = '{' + parts.join(',') + '}';
+    if (next !== this.composerSeatRects) { this.composerSeatRects = next; }
+  }
+
+  /** 原版该槽已就绪 ⇒ 原生等价控件让位；未就绪 / 换会话即回退。 */
+  private composerSeatReady(id: string): boolean {
+    return this.composerSeatReadyIds.includes(id);
+  }
+
+  /** 整卡接管：composer 链接管或 bar 接管任一生效时，原生输入卡整段让位给原版。 */
+  private composerSeatTakeover(): boolean {
+    return this.composerSeatReady('conversation.composer') || this.composerSeatReady('conversation.composer.bar');
+  }
+
+  /** 页面逐槽读数（换行分隔的 ready 槽 id）：跨会话 / 空读数一律清空，全部回退原生。 */
+  private onComposerSeatSnapshot(session: string, ids: string): void {
+    if (session !== this.sessionId || this.sessionId.length === 0) {
+      if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
+      return;
+    }
+    const next: string[] = ids.length > 0 ? ids.split('\n') : [];
+    if (next.join('\n') !== this.composerSeatReadyIds.join('\n')) { this.composerSeatReadyIds = next; }
+  }
+
+  /**
+   * 插件清单一变就立刻收回逐槽 ready 清单：原生控件先回退，页面防抖重载后再按新注册恢复。
+   * 同时把上一轮「命令 / 工具两族都没注册」的结论作废，重新允许挂载一次
+   * （下一次 onNodeSlots 会再定性）。
+   */
+  private pluginEpochChanged(): void {
+    if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
+    if (this.composerSeatProbe) { this.composerSeatProbe = false; }
+    if (this.heroFrameProbe) { this.heroFrameProbe = false; }
+    if (this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = false; }
+    if (this.nodeLaneBlocked) {
+      this.nodeLaneBlocked = false;
+      this.nodeLaneRegistered = true;
+    }
+    // 插件清单变化：上一轮的"用户族逐槽注册"结论立即作废，等探针按新台账重新上报。
+    // 停用 / 卸载后不会留下失效入口，重新启用则由探针恢复。
+    this.resetUserNodeSlots();
+  }
+
+  /** 用户族注册结论作废（换会话 / 插件清单变化 / 探针卸载）：入口随之消失，等真实读数。 */
+  private resetUserNodeSlots(): void {
+    this.userNodeSlotsKnown = false;
+    this.userNodeSlotsSession = '';
+    if (this.userNodeSlotNames.length > 0) { this.userNodeSlotNames = []; }
+  }
+
+  /**
+   * 用户族注册探针的挂载前提：主区真实会话、非嵌入、非新会话 hero、宿主启动地址可加载，
+   * 且宿主在线。缺一条就不建这块 1vp 的透明页面（无插件不付页面成本）。
+   */
+  private userNodeProbeAvailable(): boolean {
+    return !this.embedded && this.sessionId.length > 0 &&
+      (this.snapshot?.sessionId ?? '') === this.sessionId && this.pluginCommandEntryAvailable();
+  }
+
+  /**
+   * 探针上报的族槽注册（真实注册信号，来自 `DesktopNativePluginSurface.onNodeSlots`）。
+   * 会话必须与当前面板逐字一致：别的会话 / 空会话的读数一律丢弃，不带旧清单。
+   */
+  private onUserNodeSlotKinds(session: string, kinds: string[]): void {
+    if (session.length === 0 || session !== this.sessionId) { return; }
+    this.userNodeSlotsSession = session;
+    this.userNodeSlotsKnown = true;
+    // 族级读数只做"整族撤掉"的兜底：族未注册时逐槽表必须一起清空，绝不留上一轮的槽名。
+    const registered: boolean = kinds.some((kind: string): boolean => kind === 'user-node');
+    if (!registered && this.userNodeSlotNames.length > 0) { this.userNodeSlotNames = []; }
+  }
+
+  /**
+   * 逐槽槽名上报（真实注册信号，`onSeatSlotNames`）：只留 user-node 那四个真实槽名，
+   * 会话必须与当前面板逐字一致；别的会话 / 空会话读数一律丢弃，不带旧清单。
+   */
+  private onUserNodeSeatSlotNames(session: string, names: string[]): void {
+    if (session.length === 0 || session !== this.sessionId) { return; }
+    this.userNodeSlotsSession = session;
+    this.userNodeSlotsKnown = true;
+    const next: string[] = [];
+    for (let i = 0; i < names.length; i++) {
+      const name: string = names[i];
+      if (!this.isUserNodeSlotName(name)) { continue; }
+      if (next.some((entry: string): boolean => entry === name)) { continue; }
+      next.push(name);
+    }
+    if (this.sameUserNodeSlotNames(next)) { return; }
+    this.userNodeSlotNames = next;
+  }
+
+  /** 槽名白名单：只有 user-node 的四个真实槽算数，其余族 / 别名 / 伪造槽名一律丢弃。 */
+  private isUserNodeSlotName(name: string): boolean {
+    return name === 'conversation.chat.user.images' || name === 'conversation.chat.user.content' ||
+      name === 'conversation.user.text' || name === 'conversation.user.text.node';
+  }
+
+  /** 顺序无关比较：页面重排槽清单不算变化，不重绘整棵子树。 */
+  private sameUserNodeSlotNames(next: string[]): boolean {
+    if (next.length !== this.userNodeSlotNames.length) { return false; }
+    return next.every((name: string): boolean => this.userNodeSlotNames.includes(name));
+  }
+
+  /** 模式 → 真实 WebUI 槽名（与宿主 `user-node` 四项同口径）；未知模式返回空串（fail closed）。 */
+  private userSlotSourceName(mode: string): string {
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) { return 'conversation.chat.user.images'; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) { return 'conversation.chat.user.content'; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) { return 'conversation.user.text'; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) { return 'conversation.user.text.node'; }
+    return '';
+  }
+
+  /** 当前会话的用户族是否有真实外部注册；会话不符 / 尚未拿到读数 / 空槽表都算 false。 */
+  private userNodeSlotsExact(): boolean {
+    return this.userNodeSlotsKnown && this.userNodeSlotNames.length > 0 &&
+      this.userNodeSlotsSession.length > 0 && this.userNodeSlotsSession === this.sessionId &&
+      (this.snapshot?.sessionId ?? '') === this.sessionId && !this.embedded;
+  }
+
+  /**
+   * 单个子槽的精确门禁：族级成立之外，还要求**该模式对应的真实槽名**在逐槽表里。
+   * 空态 / 只注册别的子槽都不放行，因此不会凭空多出一行点了没反应的入口。
+   */
+  private userSlotRegistered(mode: string): boolean {
+    const slot: string = this.userSlotSourceName(mode);
+    if (slot.length === 0 || !this.userNodeSlotsExact()) { return false; }
+    return this.userNodeSlotNames.some((name: string): boolean => name === slot);
+  }
+
   /**
    * `conversation.input.right` 的原生预留位：宽度由页面报告的右槽固有宽度决定（0 = 不预留），
    * `inputRightAnchor` 是这块预留位在页面坐标里的矩形，推给页面让它把右槽内容摆进去。
@@ -586,6 +822,28 @@ export struct DesktopConversationPane {
   @State private pluginToolsSession: string = '';
   /** 浮层当前模式：默认会话头部；从环境面板可切到原版会话面板。 */
   @State private pluginToolsMode: string = DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER;
+  /**
+   * 会话头整域回退面是否已露出**真实原版**区域（第五轮）。
+   *
+   * `conversation.header` / `conversation.header.leading` / `conversation.session.header*`
+   * 有第三方注册时，原生把原版整条会话头挂到同一位置并置真——此时原生标题行仍在下面，
+   * 但被不透明的原版层整条盖住（顶层替换）；没有第三方注册时页面报 `region-native-fallback`，
+   * 这里恒为 false，原生标题行照常可见（无插件原生兜底）。
+   */
+  @State private regionHeaderReady: boolean = false;
+  /** 会话正文整域回退面是否已露出（`main.conversation` / `conversation.content` / `conversation.session`）。 */
+  @State private regionBodyReady: boolean = false;
+  /**
+   * 会话正文面是否按需挂载：由头部探针页快照的 `regionBody` 置真。
+   * 空注册 / 只有头部注册时这里恒为 false ⇒ 不常驻第二块完整 WebView。
+   */
+  @State private regionBodyMounted: boolean = false;
+  /** 正文面当前挂载的目标会话；与 `sessionId` 不符即视为已销毁（切换目标后隔离）。 */
+  @State private regionBodySession: string = '';
+  /** 原生标题行 + 页签 + 载入提示的真实高度（vp）：两段整域面按原位对齐，不用固定 44。 */
+  @State private conversationBodyTop: number = 0;
+  /** 正文 / 底部栈的真实高度（vp）；正文面高度 = 它减去底部输入区实测高度。 */
+  @State private conversationBodyHeight: number = 0;
   @State private expandedProcesses: string[] = [];
   @State private expandedSkills: string[] = [];
   @State private workflowViews: Map<string, DesktopWorkflowView> = new Map();
@@ -801,12 +1059,21 @@ export struct DesktopConversationPane {
     if (this.scheduleCatalog !== this.scheduleCatalogOwner) { this.bindScheduleCatalog(); }
     const id = this.snapshot?.sessionId ?? '';
     const sameSession = id === this.sessionId;
+    // 原位通道的几何跟着会话走：快照换了会话 / 会话没了 / 不可挂载，先收回旧矩形，
+    // 不让上一个会话的坐标留在命中表里。
+    if ((this.nodeSeatSession.length > 0 && id !== this.nodeSeatSession) || id.length === 0 ||
+      !this.nodeLaneAvailable()) {
+      this.clearNodeLaneRects();
+    }
     if (!sameSession) {
       this.inputOverlayNativeRevision++;
       this.inputOverlayCaptureJson = '';
       this.inputOverlaySelectionStart = -1;
       this.inputOverlaySelectionEnd = -1;
       this.inputOverlaySelectionRevision = -1;
+      // 换会话 / 会话关闭：用户子槽的逐槽读数立即作废。回到旧会话时让探针重新上报，
+      // 绝不拿上一个文档的槽名点亮入口（切换清理的唯一入口，与节点矩形同时机）。
+      this.resetUserNodeSlots();
     }
     // 换会话 / 会话关闭（快照消失）/ 重新打开中：插件工具浮层连同宿主一起收起，不跨会话残留。
     if (this.pluginToolsOpen && (!sameSession || id.length === 0 || this.snapshot?.loading === true)) {
@@ -843,6 +1110,11 @@ export struct DesktopConversationPane {
       this.teamSaving = false;
       this.teamProblem = '';
       this.sessionId = id;
+      // 换目标会话：两段整域面一律先销毁（含正文面），旧文档的 ready / 注册读数作废。
+      this.regionHeaderReady = false;
+      this.regionBodyReady = false;
+      this.regionBodyMounted = false;
+      this.regionBodySession = '';
       this.inputOverlayStateSessionReady = false;
       this.publishInputOverlayState();
       this.applyScheduleSessionTasks();
@@ -1521,6 +1793,11 @@ export struct DesktopConversationPane {
    * 上下文诊断，看完还要接着聊——所以只盖住正文一角，原生会话本身不动。
    * 【为什么要 `if` 包住】宿主是一份带 WebView 的沙箱页：只有浮层打开时才构建，
    * 关闭 / 换会话即整棵销毁，避免常驻一份 WebView。
+   *
+   * 【会话面板两个官方工厂的挂载位】`mode=session-panel` 时，这份浮层就是实际会话面板位置：
+   * 原版 `conversation.session.panel.details`（PanelDetails 的 HoverCard body portal）与
+   * `conversation.session.panel.fold`（PanelFold 的真实折叠行）都在这里由原版组件原样渲染，
+   * 原生只消费 `DesktopNativePluginSurface` 上报的 `details` / `fold` 事实，不另起整页。
    */
   @Builder
   private PluginToolsOverlay() {
@@ -1591,11 +1868,19 @@ export struct DesktopConversationPane {
       .fadingEdge(true)
       .width(this.sessionPanelWidth()).constraintSize({ maxHeight: Math.max(0, this.outlineHeight - 2 * SESSION_PANEL_TOP) })
       .align(Alignment.TopStart).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).borderRadius(DESKTOP_RADIUS_LG)
-      .backgroundColor($r('app.color.desktop_surface_menu_fill'))
-      .backdropBlur(DESKTOP_MENU_BLUR)
+      // WebUI 的会话面板 `.panel` 是**不透明** `--dsw-alias-bg-layer-1` 且没有 backdrop-filter
+      // （SessionPanel.module.css:83、:55-86）；菜单玻璃（menu_fill + blur）只属于插件 WebView 浮层
+      // （本文件 PluginToolsOverlay）。此前这里误套了菜单玻璃，透出正文底导致面板行叠色偏灰。
+      .backgroundColor($r('app.color.desktop_surface_layer1'))
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-      .shadow({ radius: this.sessionPanelFloating() ? 20 : 16, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
-        color: $r('app.color.desktop_surface_shadow_prominent') })
+      // 阴影两档：dock 取 elevation-panel 近层（0 3px 8px rgba(0,0,0,.03)），overlay 取
+      // elevation-prominent（0 0 20px rgba(0,0,0,.05)）——SessionPanel.module.css:84/:114。
+      // ArkUI 单 shadow 只能表达一层，近层的 8px 模糊由 DESKTOP_ELEVATION_PANEL_RADIUS 承担，
+      // 远层柔光记为平台限制（P-2），不再用 prominent 色冒充 panel 档。
+      .shadow({ radius: this.sessionPanelFloating() ? 20 : DESKTOP_ELEVATION_PANEL_RADIUS,
+        offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+        color: this.sessionPanelFloating() ? $r('app.color.desktop_surface_shadow_prominent') :
+          $r('app.color.desktop_surface_shadow_panel') })
       .accessibilityDescription($r('app.string.desktop_session_environment_panel'))
       .onAreaChange((_previous: Area, area: Area): void => { this.sessionPanelViewport = area; })
       .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 8, y: 0 }))
@@ -2655,10 +2940,20 @@ export struct DesktopConversationPane {
     if (snapshotSession !== this.inputOverlaySurfaceSession) {
       this.inputOverlaySurfaceSession = snapshotSession;
       this.inputOverlaySurfaceMounted = false;
+      this.composerSeatSurfaceMounted = false;
+      this.composerSeatProbe = false;
+      this.heroFrameProbe = false;
+      this.composerSeatReadyIds = [];
+      this.composerSeatBox.clear();
+      this.composerSeatRects = '';
       this.resetInputRightPlaceholder();
     }
     if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0) {
       this.inputOverlaySurfaceMounted = false;
+      this.composerSeatSurfaceMounted = false;
+      this.composerSeatProbe = false;
+      this.heroFrameProbe = false;
+      this.composerSeatReadyIds = [];
       this.resetInputRightPlaceholder();
       return;
     }
@@ -2668,6 +2963,33 @@ export struct DesktopConversationPane {
       this.snapshot?.loading === false) {
       this.inputOverlaySurfaceMounted = true;
     }
+    this.updateComposerSeatSurfaceMount();
+  }
+
+  /**
+   * composer-seats 全页面只在输入浮层同页探测到第三方真实槽贡献后才挂：
+   * 未注册时保持原生模型 / 权限 / hero，不为官方 stock 内容多起一块全页 WebView。
+   */
+  private updateComposerSeatSurfaceMount(): void {
+    const snapshotSession: string = this.snapshot?.sessionId ?? '';
+    const mounted: boolean = this.composerSeatProbe && this.inputOverlaySurfaceMounted &&
+      snapshotSession.length > 0 && snapshotSession === this.sessionId && this.pluginLaunchUrl.length > 0 &&
+      this.composerControlsVisible() && this.composerReady && this.composerSession === snapshotSession &&
+      this.draftSessionId === snapshotSession && this.inputOverlayStateSessionReady &&
+      this.composerHydratingSession !== snapshotSession && this.snapshot?.loading === false;
+    if (mounted !== this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = mounted; }
+  }
+
+  /**
+   * hero-frame 承载面挂载条件：
+   *   · 有会话：只认输入浮层同页探测到的第三方 HOC 贡献，绝不按"会话存在"就多起一块 WebView；
+   *   · 无会话（新会话首屏）：只在没有目标（非嵌入、非轨迹视图）、唯一 hero 首屏真的在屏时挂载；
+   *     是否有第三方贡献由页面快照（唯一 hero 锚点 + 台账）再判，未命中整层透明不接命中。
+   */
+  private showsHeroFrameSurface(): boolean {
+    if (this.pluginLaunchUrl.length === 0 || this.pluginToolsOpen || this.showTrajectory) { return false; }
+    if (this.sessionId.length > 0) { return this.heroFrameProbe && this.composerControlsVisible(); }
+    return this.showsNewSessionHero();
   }
 
   /** 覆盖层不在时撤销侧槽预留位：没有页面内容就不该在原生输入区留一块点不到的空白。 */
@@ -4229,6 +4551,8 @@ export struct DesktopConversationPane {
     this.stopSequence.reset();
     if (!this.developerTools) { return; }
     if (trajectory) { this.cancelConversationWidth(); this.closeSessionPanelOverlay(false); }
+    // 切换轨迹视图先收回上一轮的插件接管态：新视图的 seat 还没核验，原生托盘先兜底。
+    this.trajectoryPluginReady = false;
     this.showTrajectory = trajectory;
     this.updateConversationWidth();
     this.rememberTrajectory(this.sessionId, trajectory);
@@ -4294,6 +4618,10 @@ export struct DesktopConversationPane {
   private NewSessionHero() {
     Row({ space: 10 }) {
       Image($r('app.media.logo_dark')).width(34).height(25).objectFit(ImageFit.Contain).accessibilityLevel('no')
+        .visibility(this.composerSeatReady('conversation.hero.brand.mark') ? Visibility.Hidden : Visibility.Visible)
+        .onAreaChange((_previous: Area, area: Area): void => {
+          this.takeComposerSeatRect('conversation.hero.brand.mark', area);
+        })
       Row({ space: 7 }) {
         if (this.heroHeadline() !== '') {
           Text(this.heroHeadline())
@@ -4327,6 +4655,9 @@ export struct DesktopConversationPane {
     }
     .key('desktopNewSessionHero')
     .alignItems(VerticalAlign.Center)
+    .onAreaChange((_previous: Area, area: Area): void => {
+      this.takeComposerSeatRect('conversation.hero.workspace', area);
+    })
   }
 
   // WebUI 的空会话把「品牌标 + 输入卡」当成一个整体在列里垂直居中（ConversationRoot.module.css 的
@@ -4344,6 +4675,10 @@ export struct DesktopConversationPane {
             developerTools: this.developerTools })
             .constraintSize({ maxWidth: 180 })
         }.width('100%').justifyContent(FlexAlign.Center)
+          .visibility(this.composerSeatReady('conversation.hero.agentPreset') ? Visibility.Hidden : Visibility.Visible)
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect('conversation.hero.agentPreset', area);
+          })
       }
       if (this.heroOptionsAvailable && this.snapshot?.sessionId === this.sessionId && this.sessionId.length > 0) {
         // 徽章口径：WebUI `.workspace`（HeroShell.module.css:152-167）min-height 28 / padding 0 8 /
@@ -4412,6 +4747,8 @@ export struct DesktopConversationPane {
     .key('desktopConversationTabs').height(25).width('100%').padding({ left: this.compactHeader ? 8 : 28 })
       // 唯一的那条 hairline：只在页签行渲染时由它画（.header 的 border-bottom，:30）。
       .border({ width: { bottom: this.showsViewTabs() ? 0.5 : 0 }, color: $r('app.color.desktop_chrome_divider') })
+      // 页签行同属头部整域：让位时一并隐藏（占位保留），分隔线也不会多出一层。
+      .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
   }
 
   private transcriptRowKey(row: DesktopTranscriptRow): string {
@@ -4476,6 +4813,46 @@ export struct DesktopConversationPane {
     const seq: number = originalUser.sequence;
     if (session.length === 0 || session !== this.sessionId || id.length === 0 || turn < 0 || seq < 0) { return; }
     this.onOriginalUserBefore(session, id, turn, seq);
+  }
+
+  /**
+   * 用户节点子槽点击：与 `openOriginalUserBefore` 同一套会话 / 权威 id / turn / seq 复核，
+   * 只多带一个精确模式；模式合法性由 Workspace 侧再收一次。
+   */
+  private openOriginalUserSlot(mode: string, originalUser: DesktopTranscriptItem | undefined,
+    pendingInbox: boolean): void {
+    if (!this.showsOriginalUserBefore(originalUser, pendingInbox) || originalUser === undefined) { return; }
+    // 点击时复核**该模式自己的**真实注册：族级读数作废（换会话 / 插件停用）或这个子槽没注册，
+    // 都不打开失效浮层，气泡保持原样。
+    if (!this.userSlotRegistered(mode)) { return; }
+    const session: string = this.snapshot?.sessionId ?? '';
+    const id: string = originalUser.originalUserMessageId ?? '';
+    const turn: number = originalUser.turn ?? -1;
+    const seq: number = originalUser.sequence;
+    if (session.length === 0 || session !== this.sessionId || id.length === 0 || turn < 0 || seq < 0) { return; }
+    this.onOriginalUserSlot(session, mode, id, turn, seq);
+  }
+
+  /**
+   * 用户节点子槽入口的**逐行**判定：族级真实注册（`conversation-node` 探针上报的
+   * `user-node`）+ 该条消息自身内容匹配，两条同时成立才出现这一行。
+   *
+   * 内容口径与原版 `UserMessageNodeView` 一致：图片子槽只对真实图片附件、内容栈对整段
+   * 用户内容（附件或正文）、文本 / 文本节点只对文本正文；没有对应内容时原版也渲染不出
+   * 这块槽位。未注册 / 换会话 / 插件停用一律 false，入口不保留。
+   */
+  private showsOriginalUserSlot(mode: string, originalUser: DesktopTranscriptItem | undefined,
+    attachments: DesktopMediaAttachment[], body: string, pendingInbox: boolean): boolean {
+    if (!this.showsOriginalUserBefore(originalUser, pendingInbox)) { return false; }
+    // 逐槽精确匹配：只注册了别的子槽时，这一行依然不出现（空态不增加入口）。
+    if (!this.userSlotRegistered(mode)) { return false; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
+      return attachments.some((row: DesktopMediaAttachment): boolean => row.image);
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) {
+      return attachments.length > 0 || body.length > 0;
+    }
+    return body.length > 0;
   }
 
   /**
@@ -4697,7 +5074,11 @@ export struct DesktopConversationPane {
           this.expandedProcesses = this.expandedProcesses.includes(item.id) ?
             this.expandedProcesses.filter((id: string): boolean => id !== item.id) : [...this.expandedProcesses, item.id];
         },
-        onInspect: (id: string): void => { this.inspectedTool = this.inspectedTool === id ? '' : id; } })
+        onInspect: (id: string): void => { this.inspectedTool = this.inspectedTool === id ? '' : id; },
+        // 工具族按**具体 tool call** 的步骤级 onAreaChange 记录矩形（折叠 / 展开 / 复用都收敛到这里）。
+        onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number): void => {
+          this.recordNodeLaneStepRect(callId, x, y, width, height);
+        } })
     }
   }
 
@@ -4965,6 +5346,8 @@ export struct DesktopConversationPane {
                 }.margin({ left: row.image ? 10 : 8, top: row.image ? 10 : 8 })
               }, (row: DesktopMediaAttachment, index: number): string => row.id + ':' + index)
             }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth() })
+              // 图片族锚点：与文本气泡分开登记，user-images 只覆盖真实图片网格。
+              .id(desktopUserSlotImagesNodeId(item.id))
           }
           if (item.body.includes('@') || referenceLabels.length > 0 || desktopSecretRanges(item.body).length > 0 ||
             desktopMessageQuotes(item.body).length > 0 ||
@@ -4983,6 +5366,8 @@ export struct DesktopConversationPane {
               canQuote: (owner: string): boolean => !pendingInbox && this.canInsertTranscriptQuote(owner),
               onQuote: (owner: string, excerpt: string): boolean => !pendingInbox && this.insertTranscriptQuote(owner, excerpt),
               canAddReference: !pendingInbox && this.acceptsAttachments(), onFile: this.onArtifactFile, onAction: this.onReferenceFileAction })
+              // 引用气泡同样登记文本族锚点：子槽按这个气泡矩形就地投影。
+              .id(desktopUserSlotBubbleNodeId(item.id))
           } else if (item.body) {
             this.PlainUserMessage(item, pendingInbox ? '' : this.snapshot?.sessionId ?? '', new TextController())
           }
@@ -4993,7 +5378,17 @@ export struct DesktopConversationPane {
           revealOnHover: this.hoverPointer && this.messageReveal.latestInputId !== item.id,
           messageHovered: this.hoveredRow === item.id || this.touchedActionRow === item.id,
           showOriginalUserBefore: this.showsOriginalUserBefore(originalUser, pendingInbox),
-          onOriginalUserBefore: (): void => this.openOriginalUserBefore(originalUser, pendingInbox) })
+          // 四个子槽入口逐行按「当前会话真实注册 + 该消息内容」点亮，未注册时整行不存在。
+          showUserSlotImages: this.showsOriginalUserSlot(DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
+            originalUser, attachments, item.body, pendingInbox),
+          showUserSlotContent: this.showsOriginalUserSlot(DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT,
+            originalUser, attachments, item.body, pendingInbox),
+          showUserSlotText: this.showsOriginalUserSlot(DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT,
+            originalUser, attachments, item.body, pendingInbox),
+          showUserSlotTextNode: this.showsOriginalUserSlot(DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE,
+            originalUser, attachments, item.body, pendingInbox),
+          onOriginalUserBefore: (): void => this.openOriginalUserBefore(originalUser, pendingInbox),
+          onOriginalUserSlot: (mode: string): void => this.openOriginalUserSlot(mode, originalUser, pendingInbox) })
       } else {
         if (assistantBlocks !== undefined) {
           if (((this.assistantReasoningFlags.get(item.id) ?? 0) & 1) !== 0) {
@@ -5078,6 +5473,8 @@ export struct DesktopConversationPane {
   @Builder
   private PlainUserMessage(item: TrajectoryItem, owner: string, controller: TextController) {
     Text(item.body, { controller: controller }).key('desktopUserMessage-' + item.id)
+      // 用户子槽浮层的宿主锚点：文本族按这个真实气泡节点测量，而不是整行 / 整窗。
+      .id(desktopUserSlotBubbleNodeId(item.id))
       .fontSize(this.typography.textSize).fontFamily(this.typography.textFamily)
       .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
       // 长 URL / 长串断行：对齐 UserMessageBubble.module.css:9-10 的 word-break: break-word。
@@ -5315,6 +5712,10 @@ export struct DesktopConversationPane {
           })
           .onClick((): void => { this.permissionMenuOpen = !this.permissionMenuOpen; })
           .bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())
+          .visibility(this.composerSeatReady('conversation.input.permission') ? Visibility.Hidden : Visibility.Visible)
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect('conversation.input.permission', area);
+          })
       }
       ForEach([this.sessionId], (owner: string): void => {
         Row() {
@@ -5322,10 +5723,14 @@ export struct DesktopConversationPane {
             active: this.snapshot?.sessionId === owner && this.snapshot?.planMode === true,
             locked: (this.busy && !this.promptSending()) || this.snapshot?.loading !== false ||
               !this.composerControlsVisible(), onExit: this.onExitPlanMode })
-        }.flexShrink(0).visibility(this.composerPlanActive() ? Visibility.Visible : Visibility.None)
+        }.flexShrink(0).visibility(!this.composerPlanActive() ? Visibility.None :
+          (this.composerSeatReady('conversation.input.plan') ? Visibility.Hidden : Visibility.Visible))
           .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
             const width = Math.ceil(Number(size.width));
             if (width > 0 && width !== this.composerPlanWidth) { this.composerPlanWidth = width; }
+          })
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect('conversation.input.plan', area);
           })
       }, (owner: string): string => owner)
       // 左侧插件控件（`conversation.input.left`）的原生预留位：原版把它排在权限 / 计划药丸之后，
@@ -5461,6 +5866,10 @@ export struct DesktopConversationPane {
         // WebUI `.rail` padding `2px 10px 0`（ComposerAttachments.module.css:3）；`margin-bottom: -6px`（:6）
         // 负向收拢原生 ArkUI 无等价表达，记平台限制，不在此硬凑负 margin。
         .scrollable(ScrollDirection.Horizontal).width('100%').padding({ left: 10, right: 10, top: 2 })
+        .visibility(this.composerSeatReady('conversation.input.attachments') ? Visibility.Hidden : Visibility.Visible)
+        .onAreaChange((_previous: Area, area: Area): void => {
+          this.takeComposerSeatRect('conversation.input.attachments', area);
+        })
       }
       Stack({ alignContent: Alignment.TopStart }) {
         RichEditor({ controller: this.composer.controller })
@@ -5488,6 +5897,7 @@ export struct DesktopConversationPane {
         .onAreaChange((previous: Area, area: Area): void => {
           this.composerEditorWidth = Number(area.width);
           this.composerEditorHeight = Number(area.height);
+          this.takeComposerSeatRect('conversation.input.placeholder', area);
           this.scheduleComposerQuoteMarkers();
           if (Number(previous.height) > 0 && this.composerEditorHeight !== Number(previous.height) &&
             !this.showTrajectory && this.composerControlsVisible()) { this.scheduleTailFollow(); }
@@ -5533,9 +5943,10 @@ export struct DesktopConversationPane {
               Blank().width(1).height(1).accessibilityLevel('no')
             }
           }.key('desktopDraftQuoteRemove-' + marker.offset).position({ x: marker.x, y: marker.y })
-            .width(marker.width).height(marker.height).padding(0).borderRadius(DESKTOP_RADIUS_XS)
-            .backgroundColor(this.hoveredComposerQuote === marker.offset ?
-              $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+            .width(marker.width).height(marker.height).padding(0).borderRadius(DESKTOP_RADIUS_PILL)
+            // WebUI 的引用删除钮是 16×16 圆形、透明底，hover 只让叉号淡入、不铺底色
+            // （QuotePreview.module.css:83-84、:94-100、:120-128）。此前是 4px 方块 + 实色 hover 底。
+            .backgroundColor(Color.Transparent)
             .focusOnTouch(false).enabled(!this.busy)
             .accessibilityText($r('app.string.desktop_transcript_quote_remove'))
             .onHover((hovered: boolean): void => {
@@ -5578,6 +5989,10 @@ export struct DesktopConversationPane {
               onSettings: this.onModelsSettings, onSelect: this.onSelectModel,
               onTeamMode: (enabled: boolean): void => { this.chooseTeamMode(enabled); } })
           }.flexShrink(0)
+          .visibility(this.composerSeatReady('conversation.input.model') ? Visibility.Hidden : Visibility.Visible)
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect('conversation.input.model', area);
+          })
           Row() {
             DesktopVoiceInput({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
               locked: this.busy || this.snapshot?.loading !== false,
@@ -5589,6 +6004,10 @@ export struct DesktopConversationPane {
                   this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.desktop_voice_start').id) ?? '', '');
               } })
           }.flexShrink(0)
+          .visibility(this.composerSeatReady('conversation.input.activity') ? Visibility.Hidden : Visibility.Visible)
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect('conversation.input.activity', area);
+          })
           if (this.composerShowsStop() || this.composerShowsPrimary()) {
             Row({ space: this.composerToolbarGap() }) {
               if (this.composerShowsStop()) {
@@ -5612,9 +6031,16 @@ export struct DesktopConversationPane {
                   }
                 }
                 .key('desktopComposerSubmit').width(32).height(32)
-                .hoverEffect(HoverEffect.Highlight)
+                // WebUI 的发送钮 hover 是 `--dsw-alias-button-info-hover`（InputBar.module.css:415-419）：
+                // 亮档 deepseek-400 #7AAAFF / 暗档 deepseek-500 #4176E6。系统 Highlight 是灰档，
+                // 会把品牌蓝压灰，所以与加号/权限/hero 一样在**非沉浸分支**改成受控铺底；
+                // tabBar 形态的沉浸材质（品牌 tint）保持原样，不随 hover 换材质。
+                .hoverEffect(HoverEffect.None)
                 .backgroundColor(this.primaryShowsDisabledStyle() ? $r('app.color.composer_selector_fill') :
-                  (inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent : $r('sys.color.brand')))
+                  (inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent :
+                    (this.hoverPointer && this.hoveredControl === 'composerSubmit' ?
+                      $r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand'))))
+                .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)
                 .focusOnTouch(false)
                 .accessibilityText(this.primaryStops() ? $r('app.string.desktop_chat_stop') :
@@ -5653,6 +6079,8 @@ export struct DesktopConversationPane {
       })
     }
     .key(this.hasConversationWidthAxis() ? 'desktopConversationWidthComposer' : 'desktopConversationComposerCard')
+    // composer / composer.bar 由外部插件整段接管时，原生输入卡让位给原版控件（未接管即原生）。
+    .visibility(this.composerSeatTakeover() ? Visibility.None : Visibility.Visible)
     .width('100%').constraintSize({ maxWidth: this.composerContentWidth() })
     // WebUI 的输入卡（InputBar.module.css 的 .card）有 8px 顶部内边距，正文区自己再留 4px（.input 的 padding-top），
     // 合计 12；原生此前只有正文区 10。
@@ -5665,6 +6093,8 @@ export struct DesktopConversationPane {
       this.inputOverlayCardWidth = Number(area.width);
       this.inputOverlayCardHeight = Number(area.height);
       this.updateInputOverlayAnchor();
+      this.takeComposerSeatRect('conversation.composer', area);
+      this.takeComposerSeatRect('conversation.composer.bar', area);
     })
     // WebUI `.card` 本身 `border: 0`，描边走 elevation-soft 的 0.5px l2 发丝（InputBar.module.css:68-69；
     // gradient-shadow-text.css:33,38-39）；悬浮拖入时改品牌色。ArkUI 只能叠一层投影，第二层柔光记平台限制。
@@ -5896,6 +6326,10 @@ export struct DesktopConversationPane {
         this.paneWidth = Number(area.width);
         this.compactHeader = this.paneWidth < 500;
       })
+      // 整域替换（第五轮）：头部整域出现真实第三方注册、且这一层确实挂着时，原生标题行让位。
+      // 用 Hidden 而不是 None —— 头部占位保留，量到的 conversationBodyTop 才不会塌，
+      // 正文面 / 原生正文的位置不会因为让位而跳动；未命中即立刻回到 Visible。
+      .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
       // WebUI 只在存在第二个视图时才渲染这行页签（ConversationSession 的 showTabs = tabs.length > 1，
       // 且空白会话的 hideChrome 会把它整行去掉，:119）；原生此前只要打开了插件入口就常驻一行
       // 只有「对话」的页签，与随包 WebUI 的行数不一致。
@@ -5911,11 +6345,21 @@ export struct DesktopConversationPane {
           Text($r('app.string.desktop_chat_open_loading')).fontSize(Fs.COMPACT).lineHeight(18)
             .fontColor($r('sys.color.font_tertiary'))
         }.width('100%').justifyContent(FlexAlign.Center).padding({ top: TRANSCRIPT_VERTICAL_INSET })
+          // 载入提示也在头部整域的覆盖范围内，让位时同样隐藏（占位保留，正文起点不跳）。
+          .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
       }
       Stack({ alignContent: Alignment.Bottom }) {
         this.ConversationBody()
         this.ConversationFooter()
       }.width('100%').layoutWeight(1)
+      // 正文 / 底部栈的**原位几何**：`position.y` 就是标题行 + 页签 + 载入提示后的起点，
+      // 高度减去底部输入区实测高度即正文区。两段整域面据此对齐，不用 100% 盖住输入。
+      .onAreaChange((_previous: Area, area: Area): void => {
+        const top: number = Math.round(Number(area.position.y));
+        const height: number = Math.round(Number(area.height));
+        if (top !== this.conversationBodyTop) { this.conversationBodyTop = top; }
+        if (height !== this.conversationBodyHeight) { this.conversationBodyHeight = height; }
+      })
     }.width('100%').height('100%')
   }
 
@@ -5988,7 +6432,13 @@ export struct DesktopConversationPane {
 
   @Builder
   private ConversationBody() {
-    Column() {
+    // 叠加承载（寄生占位修复）：正文面只有一个参与布局的根 Stack。插件面 / 族注册探针一律是这层
+    // Stack 里的叠加子项，不得再作为 Column 的直接兄弟占位。
+    // 历史 bug：1vp 族注册探针在 Column 里实占 1vp，把新会话 hero、输入卡与发送钮整体从基线上顶 1px；
+    // 全高 node-lane WebView 同样是 Column 兄弟，把正文 layoutWeight(1) 挤成 0。
+    // 叠进 Stack 后：不占布局、不改文字区高度，正文测量原点（transcript Stack）与 node-lane 视口原点
+    // 仍然重合，逐节点矩形（nodePaneX/Y）与宿主 responseRegion 的参考系一字不改。
+    Stack({ alignContent: Alignment.TopStart }) {
       // 顺序要紧：空会话的 hero 栈必须排在 transcript 列表【之后】，才能压在列表上层拿到点击。
       // 早前 hero 在前、列表在后，列表是 height 100% 的滚动容器，即使没有一行也会吃掉整块内容区的
       // 触摸测试（点模型选择器 / 输入框 / 发送全无反应，侧栏不受影响）。
@@ -6023,6 +6473,11 @@ export struct DesktopConversationPane {
               }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() })
                 .key((this.embedded ? 'desktopEmbeddedConversationBody-' : 'desktopConversationWidthBody-') + cell.key)
                 .justifyContent(FlexAlign.Center)
+                // 原位通道（wave6）：按**真实行 key**记录这一行在屏幕上的矩形。
+                // 命令行 / 过程行之外的行走空实现，不参与节点表；复用 / 出屏 / 重新布局都由这一处收敛。
+                .onAreaChange((_oldArea: Area, area: Area): void => {
+                  this.recordNodeLaneRect(cell, area);
+                })
             }
             // WebUI 只有响应节点带 12px 节距：列表 space 4 之上给响应行上下各补 8 即可对齐；
             // 进程头行自身 16（：140-143），tail 行不吃下距（ChatView.module.css:82-98）。
@@ -6108,9 +6563,12 @@ export struct DesktopConversationPane {
         .onWillScroll((offset: number, _state: ScrollState, source: ScrollSource): void => {
           this.yieldTailToReader(offset, source);
         })
-        .onDidScroll((_offset: number, _state: ScrollState): void => {
+        .onDidScroll((offset: number, _state: ScrollState): void => {
           this.reasoningStickyScroll.refresh(this.getUIContext());
           this.trackChatScroll();
+          this.onTranscriptScroll();
+          // 滚动清理：逐节点矩形按滚动增量平移，出屏条目立刻从命中表里摘掉。
+          this.shiftNodeLaneRects(offset);
         })
         .onAreaChange((_previous: Area, _current: Area): void => {
           this.reasoningStickyScroll.refresh(this.getUIContext());
@@ -6150,11 +6608,19 @@ export struct DesktopConversationPane {
               this.transcriptWidth - this.widthGeometry.contentRight : (this.transcriptWidth - this.transcriptContentWidth()) / 2),
               bottom: 16 + this.composerTranscriptOverlap() })
         }
-      }.width('100%').layoutWeight(1)
+      }
+      // 正文测量原点：这块 Stack 是 nodePaneX/Y 的唯一来源，高度必须撑满整块叠加面。
+      // 这里绝不能再挂 layoutWeight / 任何固定高度兄弟 —— 它一旦被挤，正文与命中矩形同时归零。
+        .width('100%').height('100%')
         .visibility(this.showTrajectory ? Visibility.None : Visibility.Visible)
         .onAreaChange((_old: Area, area: Area): void => {
           const width = Number(area.width);
           this.transcriptTop = Number(area.position.y);
+          // 原位通道的坐标原点：正文 Stack 的屏幕位置。逐节点矩形都换算到它上面，
+          // 与宿主 `responseRegion` 的参考系严格一致（同一块 Stack，vp = CSS px）。
+          this.nodePaneX = Number(area.globalPosition.x);
+          this.nodePaneY = Number(area.globalPosition.y);
+          this.nodePaneMeasured = Number(area.width) > 0 && Number(area.height) > 0;
           if (width > 0 && width !== this.transcriptWidth) {
             this.transcriptWidth = width;
             this.updateConversationWidth();
@@ -6164,17 +6630,82 @@ export struct DesktopConversationPane {
           this.refreshTurnOutline();
         })
       if (this.showTrajectory) {
-        DesktopTrajectoryPane({ host: this.host, readRecords: this.snapshot?.readTrajectory,
-          inspectCall: this.inspectTrajectoryCall,
-          revision: this.snapshot?.trajectoryRevision ?? 0,
-          sessionId: this.snapshot?.sessionId ?? '', hasEarlier: this.snapshot?.hasEarlier ?? false,
-          historyIncomplete: this.snapshot?.trajectoryHasEarlier ?? false,
-          loading: this.snapshot?.loading ?? false, codeFamily: this.typography.codeFamily,
-          codeSize: this.typography.codeSize, onEarlier: this.onEarlier })
+        // 轨迹承载：原生托盘与插件面是同一块 Stack 上的两层。插件未 ready 时原生表就是最终形态，
+        // 插件层透明、不接命中、不进无障碍树 —— 永远不挡原生托盘；两层同尺寸，切换不改任何几何。
+        Stack({ alignContent: Alignment.TopStart }) {
+          // 原生托盘兜底：轨迹表由 ArkUI 自绘；插件面未就绪时这块就是最终形态。
+          DesktopTrajectoryPane({ host: this.host, readRecords: this.snapshot?.readTrajectory,
+            inspectCall: this.inspectTrajectoryCall,
+            revision: this.snapshot?.trajectoryRevision ?? 0,
+            sessionId: this.snapshot?.sessionId ?? '', hasEarlier: this.snapshot?.hasEarlier ?? false,
+            historyIncomplete: this.snapshot?.trajectoryHasEarlier ?? false,
+            loading: this.snapshot?.loading ?? false, codeFamily: this.typography.codeFamily,
+            codeSize: this.typography.codeSize, onEarlier: this.onEarlier })
+            .width('100%').height('100%')
+            // 整面替换（wave6）：原版轨迹表就绪后铺满承载面，原生表让位（保留节点与滚动位置，
+            // 只是不再绘制），避免两张表叠在一起；未就绪 / 未注册时原生表照常是最终形态。
+            .visibility(this.trajectoryPluginReady ? Visibility.Hidden : Visibility.Visible)
+          // 插件优先（wave5）：同一会话的原版轨迹视图行由宿主打成规范 seat（可重入标记），
+          // 这里只把已核验 seat 投影到原生托盘之上；未就绪时透明、不拦指针，原生表照常可用。
+          if (this.trajectoryPluginAvailable()) {
+            DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+              mode: DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE,
+              sessionId: this.snapshot?.sessionId ?? '',
+              onNodeBody: (ready: boolean, _seats: number): void => {
+                if (this.trajectoryPluginReady !== ready) { this.trajectoryPluginReady = ready; }
+              } })
+              .width('100%').height('100%')
+              .opacity(this.trajectoryPluginReady ? 1 : 0)
+              .hitTestBehavior(this.trajectoryPluginReady ? HitTestMode.Default : HitTestMode.None)
+              .accessibilityLevel(this.trajectoryPluginReady ? 'auto' : 'no-hide-descendants')
+              .zIndex(1)
+          }
+        }.width('100%').height('100%')
+      }
+      // 命令 / 工具**共用一条原位通道**（wave6）：一条透明 ArkWeb 顶替 wave5 的两块整页宿主。
+      // 逐节点几何由本侧实测（真实节点 key + onAreaChange）后随 `nodeGeometry` 下发；宿主的
+      // responseRegion 收敛到这些矩形，因此只有匹配区域接收交互，正文滚动 / 原生行不受影响。
+      // 两族都未注册 ⇒ `onNodeSlots` 判定后 `nodeLaneBlocked` 撤掉整块，无插件不建、不留空 Web。
+      // 用户族注册探针：1vp 透明、不接命中、不可访问，只读页面台账里的族槽注册
+      // （`onNodeSlots` 的 `user-node`）。它是"这条菜单行该不该存在"的唯一真实依据；
+      // 未注册时四个子槽入口整行不出现，原版也从未注册过这些槽。
+      if (this.userNodeProbeAvailable()) {
+        DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
+          sessionId: this.snapshot?.sessionId ?? '',
+          pluginEpoch: this.pluginEpoch,
+          onNodeSlots: (kinds: string[]): void => {
+            this.onUserNodeSlotKinds(this.sessionId, kinds);
+          },
+          // 逐槽槽名（同一份台账的精确读数）：四个入口各认自己的真实槽名，空态不增加入口。
+          onSeatSlotNames: (session: string, names: string[]): void => {
+            this.onUserNodeSeatSlotNames(session, names);
+          } })
+          // 1vp 而不是 0：0 高会让 ArkWeb 失去有效视口、页面台账读不出来（同其它探针）。
+          // 绝对定位到父 Stack 左上角：探针在布局流里不占任何空间，hero / 输入卡 / 发送钮的基线
+          // 一像素不动（历史 bug：Column 里的 1vp 子项把整块底栏顶高 1px）。不接命中、不进无障碍树。
+          .position({ x: 0, y: 0 })
+          .width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no-hide-descendants')
+      }
+      if (this.nodeLaneAvailable()) {
+        DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,
+          sessionId: this.snapshot?.sessionId ?? '',
+          pluginEpoch: this.pluginEpoch,
+          nodeGeometry: this.nodeGeometryJson,
+          onNodeSlots: (kinds: string[]): void => { this.onNodeLaneSlots(kinds); } })
+          // 叠加在全高正文之上：宿主按逐节点矩形收敛 responseRegion，未命中处不拦正文滚动。
+          // 它不再作为 Column 兄弟，所以不会把正文 layoutWeight 挤成 0。
+          .width('100%').height('100%')
+          .zIndex(2)
       }
     }.width('100%').height('100%').padding({
       bottom: this.conversationFooterHeight - this.composerTranscriptOverlap()
     })
+    // 整域替换（第五轮）：正文面就绪且属于当前会话时，原生正文让位（Hidden 保留占位，
+    // Stack 高度与底部输入区位置不变）；输入区 / 底部栈不在此列，永远保持原生可见可点。
+    .visibility(this.regionBodyReplacesNative() ? Visibility.Hidden : Visibility.Visible)
   }
 
   @Builder
@@ -6230,6 +6761,7 @@ export struct DesktopConversationPane {
             DesktopInteractionPane({
               request: this.liveInteraction(row.id),
               contentMaxWidth: this.transcriptContentWidth(),
+              pluginLaunchUrl: this.pluginLaunchUrl,
               approvalCommand: row.kind === 'approval' ? this.approvalCommand(row.id) : '',
               onAnswer: this.onAnswer,
               onDecision: (id: string, allow: boolean): void => { this.decideApproval(id, allow); },
@@ -6358,9 +6890,279 @@ export struct DesktopConversationPane {
     })
   }
 
+  /** 原生标题行 + 页签 + 载入提示的真实高度；尚未量到时退回 stock 头部 50，避免 0 高页不加载。 */
+  private conversationHeaderExtent(): number {
+    return this.conversationBodyTop > 0 ? this.conversationBodyTop : 50;
+  }
+
+  /** 正文区实测高度：正文 / 底部栈高度减去输入区实测高度；任一未量到即 0（不挂正文面）。 */
+  private conversationBodyExtent(): number {
+    if (this.conversationBodyTop <= 0 || this.conversationBodyHeight <= 0 || this.conversationFooterHeight <= 0) {
+      return 0;
+    }
+    return Math.max(0, this.conversationBodyHeight - this.conversationFooterHeight);
+  }
+
+  /**
+   * 头部整域「已被真实原版替代」的门禁：页面报 ready 只是必要条件，还必须**本层此刻确实挂着**
+   * （非嵌入、会话头工具浮层未开、启动地址与目标会话非空）。任一条不成立立即退回未命中，
+   * 原生标题行 / 页签 / 载入提示重新可见 —— 换页面、开浮层、撤掉宿主时不会留下一块盖住原生的空层。
+   */
+  private regionHeaderReplacesNative(): boolean {
+    return this.regionHeaderReady && !this.embedded && !this.pluginToolsOpen &&
+      this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0;
+  }
+
+  /**
+   * 正文整域「已被真实原版替代」的门禁：除 ready 与挂载前提外，还要求正文面属于**当前会话**
+   * 且实测正文高度大于零。会话一换（regionBodySession 落后）即整段失效，原生正文立刻回来。
+   */
+  private regionBodyReplacesNative(): boolean {
+    return this.regionBodyReady && this.regionBodyMounted &&
+      this.regionBodySession === this.sessionId && !this.embedded && !this.pluginToolsOpen &&
+      this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
+      this.conversationBodyExtent() > 0;
+  }
+
+  /**
+   * 会话整域回退面（第五轮）：真实原版会话头 / 会话正文挂到原生同一位置。
+   *
+   * 只有**一块探针页**常驻：`conversation-header` 形态的宿主同时报 `regionHeader` /
+   * `regionBody`（同一文档里两段各有第三方注册与否）。头部有注册就露出头部面；正文有
+   * 注册才按需挂第二块 WebView —— 未注册会话不会常驻两块完整 WebView。
+   *
+   * 几何按原位量：头部面高度取标题行 + 页签 + 载入提示的实测值（不再固定 44 裁切）；
+   * 正文面从标题区下方开始、到输入区上沿结束（不再 100% 盖住头和输入区）。
+   * 换会话先销毁正文面（`regionBodySession !== sessionId` 即不构建），旧文档读数作废。
+   *
+   * 插件工具浮层打开时两层都不挂：那是一次性诊断浮层，避免第二份文档抢会话。
+   * 未命中 / 未就绪时整层不可见也不接命中，原生照常可见、可点（无插件原生兜底）。
+   */
+  @Builder
+  private ConversationRegionLayers() {
+    if (!this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&
+      this.sessionId.length > 0) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        DesktopConversationRegionSurface({ launchUrl: this.pluginLaunchUrl,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER, sessionId: this.sessionId,
+          onRegionReady: (ready: boolean, _slot: string, _plugin: string): void => {
+            if (ready !== this.regionHeaderReady) { this.regionHeaderReady = ready; }
+          },
+          onRegionBodyRegistered: (registered: boolean): void => {
+            if (registered) {
+              if (!this.regionBodyMounted || this.regionBodySession !== this.sessionId) {
+                this.regionBodySession = this.sessionId;
+                this.regionBodyMounted = true;
+              }
+            } else if (this.regionBodyMounted && this.regionBodySession === this.sessionId) {
+              this.regionBodyMounted = false;
+              this.regionBodySession = '';
+              if (this.regionBodyReady) { this.regionBodyReady = false; }
+            }
+          } })
+          .width('100%').height(this.conversationHeaderExtent())
+          .hitTestBehavior(this.regionHeaderReady ? HitTestMode.Default : HitTestMode.None)
+          .zIndex(3)
+        if (this.regionBodyMounted && this.regionBodySession === this.sessionId &&
+          this.conversationBodyExtent() > 0) {
+          DesktopConversationRegionSurface({ launchUrl: this.pluginLaunchUrl,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY, sessionId: this.sessionId,
+            onRegionReady: (ready: boolean, _slot: string, _plugin: string): void => {
+              if (ready !== this.regionBodyReady) { this.regionBodyReady = ready; }
+            } })
+            .width('100%').height(this.conversationBodyExtent())
+            .position({ x: 0, y: this.conversationBodyTop })
+            .hitTestBehavior(this.regionBodyReady ? HitTestMode.Default : HitTestMode.None)
+            .zIndex(3)
+        }
+      }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
+    }
+  }
+
+  /**
+   * 轨迹族插件面的挂载前提（wave5）：轨迹视图已开、会话精确、宿主启动地址可加载。
+   * 三条同时成立才挂透明宿主；缺一条就完全不加载，避免为隐藏页付一次 ArkWeb 成本。
+   */
+  private trajectoryPluginAvailable(): boolean {
+    return this.showTrajectory && this.sessionId.length > 0 &&
+      (this.snapshot?.sessionId ?? '') === this.sessionId &&
+      desktopNativePluginTarget(this.pluginLaunchUrl).length > 0;
+  }
+
+  /**
+   * 命令 / 工具原位通道（wave6）的挂载前提：**非**轨迹视图、**非**新会话 hero、会话精确、
+   * 注入地址可加载，且真实注册信号未判定「两族都没注册」。
+   *
+   * 一条通道顶替 wave5 的两块整页宿主（`command-view` + `tool-node`），无插件用户不再付两份
+   * 页面成本；`nodeLaneBlocked` 来自页面台账读数（`onNodeSlots`），一旦确认两族都未注册就整块撤掉，
+   * 原生命令 / 工具行照常可读、可滚动、可点。插件清单变化（`pluginEpoch`）会重新放行一次。
+   */
+  private nodeLaneAvailable(): boolean {
+    return !this.showTrajectory && !this.showsNewSessionHero() && !this.nodeLaneBlocked &&
+      this.sessionId.length > 0 && (this.snapshot?.sessionId ?? '') === this.sessionId &&
+      desktopNativePluginTarget(this.pluginLaunchUrl).length > 0;
+  }
+
+  /**
+   * 页面上报的族槽注册（真实注册信号）：命令 / 工具任一注册才保留这条通道；
+   * 两族都没有 ⇒ 记下阻塞位并清空几何，整块 ArkWeb 下一拍从树里消失。
+   */
+  private onNodeLaneSlots(kinds: string[]): void {
+    const registered: boolean = kinds.some((kind: string): boolean =>
+      kind === 'command-view' || kind === 'tool-node');
+    if (registered === this.nodeLaneRegistered) {
+      if (!registered && !this.nodeLaneBlocked) {
+        this.nodeLaneBlocked = true;
+        this.clearNodeLaneRects();
+      }
+      return;
+    }
+    this.nodeLaneRegistered = registered;
+    if (!registered) {
+      this.nodeLaneBlocked = true;
+      this.clearNodeLaneRects();
+    }
+  }
+
+  /** 清空原位几何：换会话 / 撤通道 / 视图切换都走这里，绝不留旧坐标。 */
+  private clearNodeLaneRects(): void {
+    this.nodeSeatRects.clear();
+    this.nodeSeatSession = '';
+    this.nodeScrollOffset = 0;
+    if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
+  }
+
+  /**
+   * 核心 chat 节点 key（与原仓 `conversationContextKey(kind,id)` 逐字一致）：
+   * `${kind.length}:${kind}${id}`。命令 `7:command<id>`、工具 `9:tool-call<callId>`。
+   * 不再拼 `command:<会话>:<id>` 这类宿主私有 key，也不做末段 / 前缀变体。
+   */
+  private chatNodeKey(kind: string, id: string): string {
+    return kind.length.toString() + ':' + kind + id;
+  }
+
+  /**
+   * 命令行矩形（命令节点 key + `onAreaChange`）。
+   *
+   * 过程 / 工具行**不在这里**记分组矩形：工具族按 `DesktopProcessPane` 的步骤级回调逐调用记录，
+   * seat 因此命中具体 tool call，而不是整个过程分组。过程分组收起 / 被回收时，
+   * 该组每个调用已登记的旧矩形一并收回。
+   */
+  private recordNodeLaneRect(cell: DesktopTranscriptListItem, area: Area): void {
+    if (!this.nodePaneMeasured || this.showTrajectory || this.nodeLaneBlocked) { return; }
+    if (this.nodeSeatSession !== this.sessionId) {
+      this.nodeSeatRects.clear();
+      this.nodeSeatSession = this.sessionId;
+    }
+    const command: DesktopCommandRecord | undefined = cell.row.item?.command;
+    if (command !== undefined && command.id.length > 0) {
+      this.writeNodeLaneRect(this.chatNodeKey('command', command.id),
+        Number(area.globalPosition.x), Number(area.globalPosition.y), Number(area.width), Number(area.height));
+      return;
+    }
+    // 步骤挂在过程行的 `item.process`（DesktopProcessGroup.steps）上；披露头行本身只有 turn 读数。
+    const process: DesktopProcessGroup | undefined = cell.row.item?.process;
+    if (process !== undefined && (!(Number(area.width) > 0) || !(Number(area.height) > 0))) {
+      this.clearStepNodeRects(process.steps);
+      this.publishNodeLaneRects();
+    }
+  }
+
+  /**
+   * 步骤级矩形：`DesktopProcessPane` 的 `desktopProcessStep-<callId>` 用 `onAreaChange` 透传。
+   * 每个具体 tool call 独立一条；折叠时步骤卸载，回调带零尺寸把这条收回。
+   */
+  private recordNodeLaneStepRect(callId: string, globalX: number, globalY: number,
+    width: number, height: number): void {
+    if (callId.length === 0 || !this.nodePaneMeasured || this.showTrajectory || this.nodeLaneBlocked) { return; }
+    if (this.nodeSeatSession !== this.sessionId) {
+      this.nodeSeatRects.clear();
+      this.nodeSeatSession = this.sessionId;
+    }
+    this.writeNodeLaneRect(this.chatNodeKey('tool-call', callId), globalX, globalY, width, height);
+  }
+
+  private clearStepNodeRects(steps: DesktopToolStep[]): void {
+    for (let i = 0; i < steps.length; i++) {
+      this.nodeSeatRects.delete(this.chatNodeKey('tool-call', steps[i].id));
+    }
+  }
+
+  /**
+   * 把一条实测矩形换算到承载正文的 Stack 并写入表：非正尺寸 / 完全出屏的条目直接删除
+   * （滚动出屏、行复用、分组折叠共用这条回收路径）；同一 key 几何未变则不重发载荷。
+   */
+  private writeNodeLaneRect(key: string, globalX: number, globalY: number,
+    width: number, height: number): void {
+    if (key.length === 0) { return; }
+    const x: number = Math.round(globalX - this.nodePaneX);
+    const y: number = Math.round(globalY - this.nodePaneY);
+    const w: number = Math.round(width);
+    const h: number = Math.round(height);
+    // `outlineHeight` 尚未量到（0）时不做下界判断，否则首个布局拍会把所有行都当成出屏。
+    if (!(w > 0) || !(h > 0) || y + h <= 0 || (this.outlineHeight > 0 && y >= this.outlineHeight) ||
+      x + w <= 0 || w > 16384) {
+      if (this.nodeSeatRects.delete(key)) { this.publishNodeLaneRects(); }
+      return;
+    }
+    const previous: DesktopNodeLaneRect | undefined = this.nodeSeatRects.get(key);
+    if (previous !== undefined && previous.x === x && previous.y === y &&
+      previous.width === w && previous.height === h) {
+      return;
+    }
+    this.nodeSeatRects.set(key, { key: key, x: x, y: y, width: w, height: h });
+    this.publishNodeLaneRects();
+  }
+
+  /**
+   * 滚动位移：`onDidScroll` 只给累计偏移，按增量平移所有矩形并剪掉出屏条目。
+   * 这是「滚动清理」的主路径；复用 / 卸载 / 会话切换分别由 onAreaChange 与 clear 兜住。
+   */
+  private shiftNodeLaneRects(offset: number): void {
+    const delta: number = offset - this.nodeScrollOffset;
+    if (delta === 0) { return; }
+    this.nodeScrollOffset = offset;
+    const stale: string[] = [];
+    this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect, id: string): void => {
+      const y: number = rect.y - delta;
+      if (y + rect.height <= 0 || (this.outlineHeight > 0 && y >= this.outlineHeight)) {
+        stale.push(id);
+        return;
+      }
+      this.nodeSeatRects.set(id, {
+        key: rect.key, x: rect.x, y: y, width: rect.width, height: rect.height
+      });
+    });
+    for (let i = 0; i < stale.length; i++) { this.nodeSeatRects.delete(stale[i]); }
+    this.publishNodeLaneRects();
+  }
+
+  /**
+   * 把当前矩形整理成宿主载荷：会话 + 形态双匹配由接收侧再校验一次；
+   * 只在内容变化时写 @State，避免每拍滚动都重绘子树。
+   */
+  private publishNodeLaneRects(): void {
+    // 会话切换的保护：表里若是上一个会话的矩形，宁可推空也不把它挂到新会话上。
+    if (this.nodeSeatSession !== this.sessionId) {
+      if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
+      return;
+    }
+    const rows: Record<string, Object>[] = [];
+    this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect): void => {
+      if (rows.length >= 32) { return; }
+      rows.push({ 'key': rect.key, 'x': rect.x, 'y': rect.y, 'width': rect.width, 'height': rect.height });
+    });
+    const payload: Record<string, Object> = {
+      'sessionId': this.sessionId, 'mode': DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE, 'rects': rows
+    };
+    const next: string = rows.length > 0 ? JSON.stringify(payload) : '';
+    if (next !== this.nodeGeometryJson) { this.nodeGeometryJson = next; }
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.ConversationContents()
+      this.ConversationRegionLayers()
       if (this.inputOverlaySurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
         this.composerControlsVisible() && !this.pluginToolsOpen) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
@@ -6392,9 +7194,42 @@ export struct DesktopConversationPane {
           },
           onInputRightCapture: (): string => this.captureInputRightForPage(),
           onInputRightSubmit: (snapshot: string, text: string): boolean =>
-            this.submitInputRightFromPage(snapshot, text) })
+            this.submitInputRightFromPage(snapshot, text),
+          onComposerSeatProbe: (contribution: boolean): void => {
+            if (contribution !== this.composerSeatProbe) { this.composerSeatProbe = contribution; }
+            this.updateComposerSeatSurfaceMount();
+          },
+          onHeroFrameProbe: (contribution: boolean): void => {
+            if (contribution !== this.heroFrameProbe) { this.heroFrameProbe = contribution; }
+          } })
           .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
           .zIndex(2)
+      }
+      // composer / input / hero 族原版原位面：与输入浮层同源同窗，逐槽把真实原版控件钉到原生控件几何。
+      if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
+        this.composerControlsVisible()) {
+        DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS, sessionId: this.sessionId,
+          pluginEpoch: this.pluginEpoch,
+          composerSeatRects: this.composerSeatRects,
+          onComposerSeats: (session: string, ids: string): void => { this.onComposerSeatSnapshot(session, ids); } })
+          .width('100%').height('100%')
+          // 只有输入浮层探测到第三方贡献才挂本页；挂上后若某拍零 ready，保持页面但透明不接命中，
+          // 后续热启注册可自动恢复；探测归零时则由 updateComposerSeatSurfaceMount 卸载。
+          .opacity(this.composerSeatReadyIds.length > 0 ? 1 : 0)
+          .hitTestBehavior(this.composerSeatReadyIds.length > 0 ? HitTestMode.Transparent : HitTestMode.None)
+          .zIndex(1)
+      }
+      // conversation.hero.frame HOC：只隔离第三方包裹层，官方正文与输入区保持原生绘制。
+      // 页面快照同时校验"目标会话 / 唯一 hero 锚点 + 第三方注册"，未命中整层透明且永不接命中。
+      if (this.showsHeroFrameSurface()) {
+        DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+          mode: DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME, sessionId: this.sessionId,
+          pluginEpoch: this.pluginEpoch })
+          .width('100%').height('100%')
+          .hitTestBehavior(HitTestMode.None)
+          .zIndex(0)
+          .accessibilityLevel('no-hide-descendants')
       }
       // 会话头部「插件工具」浮层：盖住正文但不动会话本身；点空白处或 Esc 收起，关闭即销毁宿主。
       if (this.pluginToolsOpen) {
@@ -6431,6 +7266,7 @@ export struct DesktopConversationPane {
       this.inputOverlayViewportX = Number(area.globalPosition.x);
       this.inputOverlayViewportY = Number(area.globalPosition.y);
       this.updateInputOverlayAnchor();
+      this.publishComposerSeatRects();
     }).onTouch((event: TouchEvent): void => {
       if (event.type !== TouchType.Down) { return; }
       const point = event.changedTouches[0];

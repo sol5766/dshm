@@ -2467,9 +2467,16 @@ export struct MarkdownRenderer {
     }.width(216)
   }
 
-  /** 行内 code 药丸：背景 + 圆角 8（MarkdownText.module.css:180-182 `:not(pre) > code` background-color / border-radius sm）。 */
+  /**
+   * 行内 code 药丸：背景 + 圆角（MarkdownText.module.css:177-188 `:not(pre) > code`）。
+   *
+   * 底色取 `--dsw-alias-markdown-inline-code`：亮档 neutral-50 rgb(250,250,250)（design-platform.css:273/49）、
+   * 暗档 neutral-800 rgb(41,41,41)（:428/53）。此前借 `desktop_card_fill`（暗档 neutral-850 #212123），
+   * 暗档比 WebUI 每通道深 8，胶囊在深色正文上对比不足；卡面令牌仍归卡片，不能改它的值。
+   * 圆角 sm=8（base.css:19）。CSS 的 0.5px border-l1 与 0 5px 内距属 Span 表达不了的平台限制（P-6）。
+   */
   private inlineCodeStyle(span: MdSpan): TextBackgroundStyle {
-    return span.code ? { color: $r('app.color.desktop_card_fill'), radius: Radius.S } :
+    return span.code ? { color: $r('app.color.desktop_markdown_inline_code'), radius: Radius.S } :
       { color: Color.Transparent, radius: 0 };
   }
 

@@ -7,6 +7,8 @@ import {
 } from './DesktopAccountSettingsModel';
 import type { DesktopAccountDetailsAccess, DesktopAccountDetailsSnapshot } from './DesktopAccountDetails';
 import { Fs, Radius } from 'appstate';
+import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from './DesktopSettingsDomainSlot';
+import type { DesktopSettingsDomainRegistration } from './DesktopSettingsDomainSlot';
 
 interface DesktopAccountTopUpReturn {
   opened: boolean;
@@ -17,6 +19,10 @@ interface DesktopAccountTopUpReturn {
 export struct DesktopAccountSettings {
   details?: DesktopAccountDetailsAccess;
   @Prop @Watch('identityChanged') identity: DesktopAccountSettingsIdentity = emptyDesktopAccountSettingsIdentity();
+  /** 宿主启动链接：原版首启登录槽（settings.models.sign-in）由同源沙箱页承载。 */
+  @Prop launchUrl: string = '';
+  /** 真实槽位注册表：只有登录槽确实有注册项时才挂 WebView。 */
+  @Prop domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   @StorageProp('dshDesktopVoiceForeground') @Watch('foregroundChanged') private foreground: boolean = true;
   @State private profile?: DesktopAccountSettingsProfile = undefined;
   @State private balances?: DesktopAccountSettingsBalances = undefined;
@@ -288,6 +294,15 @@ export struct DesktopAccountSettings {
             .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
         }
       } else {
+        /*
+         * 原版登录槽只在 `settings.onboarding` 的首启步骤里渲染。原生未登录时把它挂在
+         * 账号分区顶部：原版步骤处于活动态时整段显示，非活动态高度为 0，原生登录块照旧。
+         */
+        if (this.launchUrl.length > 0
+          && desktopDomainSlotHas(this.domainRegistrations, 'settings.models.sign-in')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+            domainSlot: 'settings.models.sign-in' })
+        }
         this.SignedOut()
       }
     }.key('desktopAccountSettings').width('100%').padding({ top: 8, bottom: 8 }).alignItems(HorizontalAlign.Start)

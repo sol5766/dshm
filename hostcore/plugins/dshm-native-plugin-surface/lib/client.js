@@ -54,6 +54,10 @@ window.__ModuleLoader__.load({
  *   再用 pack 写在正文上的 `data-dshm-conversation-view=<id>` 独立确认可见后才放行 CSS。
  *   内置聊天按 id 排除（原生会话页仍承载聊天）；空态不动布局，原生返回/重新挂载照常。
  *
+ * · `hero-frame`（conversation.hero.frame HOC）：不注册槽位、不复制正文。只在第三方
+ *   `conversation.hero.frame` 层真实注册时，按精确会话（或唯一 hero 锚点）把正文根钉到
+ *   原生正文几何，隐藏官方滚动正文、露出包裹层自己的装饰；官方正文与输入区保持原生。
+ *
  * 所有模式都只在原生于 document start 写入 `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__`
  * 时才生效；其它环境（桌面网页、普通壳）`apply()` 立即 return，零注册、零副作用。
  *
@@ -198,6 +202,96 @@ const SECTION_VIEW_FACTORY = 'settings.section.view';
 /** 载体一：原生设置页。 */
 const MODE_SETTINGS = 'settings';
 const MODE_GENERAL_EXTENSIONS = 'general-extensions';
+/**
+ * 设置域槽位的真实宿主（settings-domain）。
+ *
+ * 与 `settings` 的差别：`settings` 把**整个分区正文**搬进原生；本模式只搬**一个槽位**
+ * ——设置窗口 chrome（header/close/action/notice/launcher/…）、Models 的逐提供方卡片与
+ * 尾部、远程连接的正文与扩展、插件管理器的 Connectors 页签，以及首启弹窗里的登录槽。
+ *
+ * 三种路由（`slot` 决定，客户端只认白名单，未知值直接报错）：
+ *   · 分区正文：注册专用 main 面板，用原版 `settings.section.view` 渲染 models /
+ *     remote-connection，再在 DOM 里精确选中该槽；
+ *   · 设置壳：不换页，用原版 `settings.trigger` 自己打开设置窗口，选中 chrome 槽
+ *     （`settings.section.icon` 还会按 `section` 切到对应导航行）；
+ *   · 插件页签：`layout.selectPanel('plugins')` 后点原版 Connectors 页签，选中
+ *     `connectors.actions` / `connectors.custom` / `connector.account`。
+ *
+ * 页面只把**被选中槽的 DOM 子树**置为可见（其余 `visibility:hidden`），并把实测高度
+ * 经 `__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN__.snapshot()` 交给原生，由原生按高度裁剪
+ * ArkWeb；槽里没有可露出内容时高度为 0，原生整块不出现。
+ */
+const MODE_SETTINGS_DOMAIN = 'settings-domain';
+/** 原生在 document start 写入的目标槽 id / 键 / 分区 / 标签（本模式专用）。 */
+const DOMAIN_SLOT_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT__';
+const DOMAIN_KEY_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_KEY__';
+const DOMAIN_LABEL_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_LABEL__';
+const DOMAIN_SECTION_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_SECTION__';
+/** 原生轮询的快照桥名。 */
+const DOMAIN_BRIDGE_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN__';
+/** 分区正文路由：槽 → 原版 settings 分区 id。 */
+const DOMAIN_SECTION_ROUTES = {
+	'settings.models.provider-card': 'models',
+	'settings.models.footer': 'models',
+	'settings.remoteConnection.content': 'remote-connection',
+	'settings.remoteConnection.extensions': 'remote-connection'
+};
+/** 插件管理器页签路由。 */
+const DOMAIN_CONNECTOR_SLOTS = new Set(['connectors.actions', 'connectors.custom', 'connector.account']);
+/** 本域 17 槽：页面只接受这些值，其它字符串按显式非法处理。 */
+const DOMAIN_SLOTS = new Set([
+	'settings.header', 'settings.close', 'settings.action', 'settings.notice',
+	'settings.launcher', 'settings.launcher.notifications', 'settings.trigger',
+	'settings.onboarding', 'settings.section.icon',
+	'settings.models.sign-in', 'settings.models.provider-card', 'settings.models.footer',
+	'settings.remoteConnection.content', 'settings.remoteConnection.extensions',
+	'connectors.actions', 'connectors.custom', 'connector.account'
+]);
+
+/**
+ * 每个槽位需要排除的**原生已复刻**注册模块；其余注册项（包括 stock 功能包注册的
+ * launcher / onboarding / connectors 等原版内容）都应当按原槽露出。
+ */
+/**
+ * 每个槽位需要排除的**原生已复刻**注册模块。
+ *
+ * 这里不是“排除所有 stock”：settings-account / settings-models / connectors 这些
+ * 功能包注册的正是原版真实内容，应当按原槽露出；只有设置壳自己已经画过的
+ * header / close / trigger（避免在原生 chrome 上再画第二份）和原生已重写的
+ * remote-connection 正文（避免地址 / 邀请 / 配对卡重复）需要排除。
+ */
+const DOMAIN_SLOT_EXCLUDED_MODULE = {
+	'settings.header': 'dsh-client-ui-settings-general',
+	'settings.close': 'dsh-client-ui-settings-general',
+	'settings.trigger': 'dsh-client-ui-settings-general',
+	// 通知行的 stock 内容其实只是 launcher.notifications 子槽；通知由下方
+	// 独立挂载点承接，父行再放一份就会重复。
+	'settings.notice': 'dsh-client-ui-settings-account',
+	'settings.remoteConnection.content': 'dsh-client-remote-connection'
+};
+
+/**
+ * settings-domain 的**注册表预检**模式。
+ *
+ * 原生在设置面板打开时只挂一块 1vp 的透明 ArkWeb（不是每槽一块），页面在
+ * document start 后现读 `ctx.slots.entriesOfSlot(...)`，按上表的 stock 模块过滤，
+ * 只上报"确实有可露出注册项"的槽与 key。原生据此才为对应槽挂真正的内容 WebView；
+ * 一个槽都没注册时，连一块内容 WebView 都不起。
+ */
+const MODE_SETTINGS_DOMAIN_REGISTRY = 'settings-domain-registry';
+const DOMAIN_REGISTRY_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN_REGISTRY__';
+const DOMAIN_REGISTRY_MAX_KEYS = 64;
+const DOMAIN_REGISTRY_MAX_KEY_CHARS = 256;
+
+/** 探针上限：设置壳与插件页都要等原版自己挂载，不能立刻判空。 */
+const DOMAIN_PROBE_TIMEOUT_MS = 12000;
+const DOMAIN_PROBE_INTERVAL_MS = 250;
+const DOMAIN_MAX_HEIGHT = 2400;
+/** 分区正文面板的 main key（与固定 MAIN_KEY 分开，避免和 settings 模式互抢）。 */
+const DOMAIN_MAIN_KEY = 'dshm-settings-domain';
+const DOMAIN_CSS_ID = PKG + '/SettingsDomainSlot.css';
+/** 当前分区面板要渲染的分区 id（同一页面只有一个实例，模块变量足够）。 */
+let domainSectionId = '';
 
 /** 载体二：原生右侧坞页签（只显示上游 `rightbar`）。 */
 const MODE_RIGHT_DOCK = 'right-dock';
@@ -459,6 +553,15 @@ const SETTLE_BUDGET = 12;
 let activeMode = '';
 
 /**
+ * 本次 apply 拿到的槽注册台账（`ctx.slots`）。
+ *
+ * 只用于**只读**判定「第三方是否真的注册了某个根作用域槽」：
+ *   · `conversation.hero.frame` 是 HOC 层，没有自己的 DOM 标记，只能从注册台账确认贡献；
+ *   · 不注册、不注入、不改上游台账，读不到就按"无贡献"回退原生。
+ */
+let slotLedger = null;
+
+/**
  * 设置面的可见状态。原生拿到的 `snapshot()` 就是它的结构化投影。
  * `catalog` 只存 `{id,label}`（原生只认这两个字段）。
  */
@@ -657,7 +760,11 @@ const conversationViews = {
 	ready: false,
 	error: '',
 	facts: null,
-	tagged: null
+	tagged: null,
+	// 本次会话里 assistant-render 承载的正文槽第三方注册清单（原生入口信号）。
+	chatBodySlots: [],
+	// effect 作用域内的现读函数；快照轮询时再读一次，覆盖 factory 没有订阅通道的晚注册。
+	readChatBodySlots: null
 };
 
 /** 会话视图 effect 内的有界复查调度器（hook 登记与 `select()` 都借它收敛）。 */
@@ -964,7 +1071,7 @@ function ensurePanel(ctx) {
  * 设置模式：`{ready, sections:[{id,label}], selected, closeRequested}`。
  * @returns 快照对象。
  */
-function snapshot() {
+function snapshot(ctx) {
 	return {
 		mode: activeMode,
 		ready: state.ready === true,
@@ -972,7 +1079,20 @@ function snapshot() {
 			&& globalThis[GENERAL_EXTENSIONS_GLOBAL]?.groupIds().length === 0 ? 'general-extensions-empty' : '',
 		sections: state.catalog.map((row) => ({ id: row.id, label: row.label })),
 		selected: state.selected,
-		closeRequested: state.closeRequested === true
+		closeRequested: state.closeRequested === true,
+		/*
+		 * 侧栏槽位预检：常驻的设置自举面顺带把"哪些 sidebar.* 真有第三方注册"一次带回。
+		 * 原生据此只给命中的槽位挂投影 WebView；没有命中的槽位不创建任何 ArkWeb。
+		 */
+		sidebarSlots: readSidebarSlotHits(ctx),
+		/*
+		 * 原生面板逐行投影：`sidebar.panel.icon` / `sidebar.panel.trailing` 的第三方子内容
+		 * 按**真实面板 id** 逐行带回（`{panelId, icon, trailing, label}`），原生据此只为真有
+		 * 子内容的行挂投影，并按 label 精确锚定那一行；无第三方时为空，不动官方面板行。
+		 */
+		sidebarPanelSlots: readSidebarPanelSlots(ctx),
+		/* Forge 评审入口预检：真实注册 + main key 双闸门；原生据此决定菜单入口是否露出。 */
+		forgeReview: readForgeReviewHit(ctx)
 	};
 }
 
@@ -985,7 +1105,7 @@ function snapshot() {
  */
 function makeBridge(ctx) {
 	return {
-		snapshot,
+		snapshot() { return snapshot(ctx); },
 		select(id) {
 			const target = typeof id === 'string' ? id : '';
 			if (target.length === 0) return false;
@@ -1417,6 +1537,77 @@ function openOriginalDockTabMenu(ctx, expectedSessionId, expectedTabId) {
 }
 
 /** 右坞快照：与设置模式同字段（`sections` = 页签目录），另加会话/绑定诊断字段。 */
+/**
+ * 右侧坞里三块**原版右坞工厂**的真实事实（`sidebar.files.navigator`、
+ * `sidebar.files.navigator.toggle`、`sidebar.files.tree`）。
+ *
+ * 它们由原版 `FilesBody` / `PreviewFrame` / `FileNavigator` 在右侧坞页签里用
+ * `renderFactorySlot` 渲染，DOM 包装是 `[data-slot-factory="<槽名>"]`；
+ * `entriesOfSlot` 对它们永远为空，所以只能读 DOM 事实 + factory 定义来源。
+ * 这里只测量、不重画、不改可见性。
+ * @param ctx - 客户端根上下文。
+ * @returns 每个工厂的 `{id, defined, present, width, height}`。
+ */
+function rightDockFactoryFacts(ctx) {
+	const rows = [];
+	for (const id of SIDEBAR_RIGHT_DOCK_FACTORY_IDS) {
+		const definition = readSidebarFactoryDefinition(ctx, id);
+		let present = 0;
+		let width = 0;
+		let height = 0;
+		if (typeof document !== 'undefined' && document !== null) {
+			let nodes = [];
+			try { nodes = document.querySelectorAll('[' + SIDEBAR_FACTORY_ATTR + '="' + id + '"]'); } catch (error) { nodes = []; }
+			present = nodes.length;
+			for (const node of nodes) {
+				try {
+					const rect = node.getBoundingClientRect();
+					const w = Number.isFinite(rect.width) ? Math.ceil(rect.width) : 0;
+					const h = Number.isFinite(rect.height) ? Math.ceil(rect.height) : 0;
+					if (w > width) width = w;
+					if (h > height) height = h;
+				} catch (error) { /* 节点已换：下一拍再量 */ }
+			}
+		}
+		rows.push({
+			id,
+			defined: definition !== null,
+			thirdParty: definition !== null && sidebarFactoryThirdParty(definition),
+			module: sidebarFactoryModule(definition),
+			present,
+			width,
+			height
+		});
+	}
+	return rows;
+}
+
+/**
+ * 侧栏根槽接管事实：`sidebar`（整列被第三方替换）或 `root`（整树被替换）台账里
+ * 有第三方真实注册时，原生**不再**自带官方侧栏，交给第三方原版侧栏自己渲染；
+ * 没有第三方注册时原生保留官方原生侧栏（绝不因为"读过一次"就永久让位）。
+ * @param ctx - 客户端根上下文。
+ * @returns 是否被真实接管。
+ */
+function sidebarTakeover(ctx) {
+	// 只认 `sidebar` 槽：整树 `root` 被接管是**根接管**，不是侧栏接管（否则会把 root 第三方
+	// 误判成 sidebar）。两条事实分开回报，原生按名字各自的语义消费。
+	try {
+		return hasThirdPartySlotRegistration(ctx, 'sidebar');
+	} catch (error) {
+		return false;
+	}
+}
+
+/** 根槽 `root` 被第三方整树接管的事实（与 sidebar 接管严格分开）。 */
+function rootTakeover(ctx) {
+	try {
+		return hasThirdPartySlotRegistration(ctx, 'root');
+	} catch (error) {
+		return false;
+	}
+}
+
 function dockSnapshot(ctx) {
 	// 先静默对齐一次：原生只按快照重画页签条，所以「刚被 Chat 打开的改动审查页」
 	// 这类目录外变化必须在这里被看到（不发通知，避免与轮询互相触发）。
@@ -1430,6 +1621,12 @@ function dockSnapshot(ctx) {
 		sessionId: dock.sessionId,
 		bound: dock.bound === true,
 		dockTabMenuId: currentDockMenuTarget(ctx)?.tab.id ?? '',
+		// 三块原版右坞工厂的真实事实（工厂槽不能按 entriesOfSlot 查，只能报定义 + DOM 几何）。
+		factories: rightDockFactoryFacts(ctx),
+		// 侧栏根槽：第三方真正替换侧栏时原生让位，无贡献保留官方原生。
+		sidebarTakeover: sidebarTakeover(ctx),
+		// 整树 `root` 接管是另一条事实：不能算进 sidebar。
+		rootTakeover: rootTakeover(ctx),
 		error: dock.error
 	};
 }
@@ -1479,19 +1676,66 @@ function liveEntries(ctx, name) {
 }
 
 /**
- * 会话正文站注册信号：统计 assistant-step seat 白名单槽里当前有插件注册的条目。
- * 只认台账真实读数（`entriesOfSlot` / `entries`）；读不到一律返回空清单，不造假信号，
- * 也不把「回复含 Markdown 围栏」这类内容启发式当成有注册者。
+ * 会话正文站注册信号：统计 assistant-render 承载的正文槽里当前有**第三方**注册的条目。
+ * 只认台账真实读数（`entriesOfSlot` / `entries`）；官方随包模块（`BUNDLED_WEB_MODULES`）
+ * 自己的注册不算，读数缺失一律返回空清单，不造假信号，也不把「回复含 Markdown 围栏」
+ * 这类内容启发式当成有注册者。
  * @param ctx - 客户端根上下文。
- * @returns 白名单内当前有注册条目的槽位名清单（按白名单顺序，永不为 null）。
+ * @returns 白名单内当前有第三方注册条目的槽位名清单（按白名单顺序，永不为 null）。
  */
 function readRegisteredChatBodySlots(ctx) {
 	const registered = [];
 	for (const name of ASSISTANT_RENDER_CHAT_BODY_SLOTS) {
-		const entries = liveEntries(ctx, name);
-		if (entries !== null && entries !== undefined && entries.length > 0) registered.push(name);
+		if (hasThirdPartySlotRegistration(ctx, name)) registered.push(name);
+	}
+	for (const name of ASSISTANT_RENDER_CHAT_FACTORY_SLOTS) {
+		if (hasThirdPartyFactoryRegistration(ctx, name)) registered.push(name);
 	}
 	return registered;
+}
+
+/**
+ * 槽位真实注册判定：只认台账里当前 in-force 的条目，且其 `module` 不是随包官方模块。
+ * 槽位条目由注册者的模块载入器写入 `module`（与 settings 扩展同一口径），因此这里不按
+ * 包名白名单猜，只看台账来源。
+ * @param ctx - 客户端根上下文。
+ * @param name - 槽位名。
+ * @returns 是否有第三方注册（读数缺失 / 无 module 视为没有）。
+ */
+function hasThirdPartySlotRegistration(ctx, name) {
+	const entries = liveEntries(ctx, name);
+	if (!Array.isArray(entries) || entries.length === 0) return false;
+	for (const entry of entries) {
+		const moduleId = entry !== null && entry !== undefined && typeof entry.module === 'string'
+			? entry.module
+			: '';
+		if (isExternalWebModule(moduleId)) return true;
+	}
+	return false;
+}
+
+/**
+ * Factory 真实注册判定：Factory 每个名字只有一个 definition，来源看 `registrant` / `module`。
+ * 官方 ui-attachment 注册的 `conversation.images.content` 会被剔除；缺少来源字段时按
+ * “未注册”处理（fail closed），避免核心默认实现把空插件会话点亮。
+ * @param ctx - 客户端根上下文。
+ * @param name - Factory 名。
+ * @returns 是否有第三方定义。
+ */
+function hasThirdPartyFactoryRegistration(ctx, name) {
+	const slots = ctx.slots;
+	if (slots === null || slots === undefined || typeof slots.factory !== 'function') return false;
+	let definition;
+	try {
+		definition = slots.factory(name);
+	} catch (error) {
+		return false;
+	}
+	if (definition === null || definition === undefined) return false;
+	const owner = typeof definition.registrant === 'string'
+		? definition.registrant
+		: (typeof definition.module === 'string' ? definition.module : '');
+	return isExternalWebModule(owner);
 }
 
 /** 当前 main 槽位里真实存在的 keyed key 集合（`selectPanel` 的准入集合，取自 `entries()`）。 */
@@ -1866,6 +2110,23 @@ const SESSION_PANEL_PREFIX = 'dsh-session-panel-';
 const SESSION_PANEL_TOGGLE_ATTR = 'data-session-panel-toggle';
 const SESSION_PANEL_ATTR = 'data-session-panel';
 
+/**
+ * 会话面板里的两个**官方 Component Factory** 在真实 DOM 上留下的稳定属性：
+ * · `conversation.session.panel.fold`   —— `PanelFold.tsx:22` 的 `data-session-panel-row="fold"`；
+ * · `conversation.session.panel.details` —— `PanelDetails.tsx:29` 的 `data-session-panel-details`
+ *   （内容经 HoverCard `createPortal` 直挂 `document.body`，所以要在文档根上找，而不是面板子树）。
+ * 这两个属性是第三方插件**真的调了** `renderFactorySlot(...)` 之后的产物，本页只按它们
+ * 判定"这个工厂确实注册并渲染了"，不按包名/文案猜。
+ */
+const SESSION_PANEL_ROW_ATTR = 'data-session-panel-row';
+const SESSION_PANEL_FOLD_ROW = 'fold';
+const SESSION_PANEL_DETAILS_ATTR = 'data-session-panel-details';
+const SESSION_PANEL_FOLD_SELECTOR = '[' + SESSION_PANEL_ROW_ATTR + '="' + SESSION_PANEL_FOLD_ROW + '"]';
+const SESSION_PANEL_DETAILS_SELECTOR = '[' + SESSION_PANEL_DETAILS_ATTR + ']';
+
+/** 会话面板分区槽位名（官方契约；第三方分区真的注册后才会出现 fold/details 工厂产物）。 */
+const SESSION_PANEL_SECTION_SLOT = 'conversation.session.panel.section';
+
 /** 本页给“已确认同 id 的真实 panel”戴的轻量 tag（只在运行期存在，卸载即摘）。 */
 const SESSION_PANEL_TAG_ATTR = 'data-dshm-native-session-panel';
 
@@ -1900,6 +2161,16 @@ const SESSION_PANEL_CSS = [
 	 */
 	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_DOCK_ATTR + ']{position:fixed!important;inset:0!important;z-index:90!important;width:100vw!important;max-width:100vw!important;height:100%!important;max-height:100%!important;margin:0!important;transform:none!important;visibility:visible!important;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:transparent!important;color:var(--dsw-alias-label-primary,#1f2328);box-sizing:border-box}',
 	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_DOCK_ATTR + ']>*{min-width:0}',
+	/*
+	 * 工厂产物（`conversation.session.panel.fold` / `.details`）的**原版 UI 放行**：
+	 * · fold 行本来就在真实 panel 子树里，这里只补一条 visibility，防止 React 换代时
+	 *   被上层 `body{visibility:hidden}` 继承成不可见；
+	 * · details 是 HoverCard 的 body 直挂 portal（`PanelDetails.tsx` → `HoverCard.tsx`
+	 *   `createPortal`），不改写组件、不重画卡片，只让这颗真实卡片重新可见。
+	 * 两者都只命中官方 factory 自己写出的属性，不碰任何其它浮层。
+	 */
+	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_ROW_ATTR + '="' + SESSION_PANEL_FOLD_ROW + '"]{visibility:visible!important}',
+	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_DETAILS_ATTR + ']{visibility:visible!important;z-index:110!important}',
 	SESSION_PANEL_SCOPE + ' [data-shell-overlay]:has([role="dialog"],[role="listbox"],[role="menu"],[data-menu-material]){visibility:visible!important;z-index:100!important}',
 	SESSION_PANEL_SCOPE + ' [role="dialog"][aria-modal="true"],'
 		+ SESSION_PANEL_SCOPE + ' [role="listbox"],'
@@ -1922,6 +2193,11 @@ const sessionPanel = {
 	startDockKey: '',
 	dockNode: null,
 	missingAt: 0,
+	/** 当前会话面板分区里**真实注册**的第三方分区 id（工厂调用的前提）。 */
+	externalSections: [],
+	/** 两个官方工厂的真实产物是否在屏（每次 refresh 现读 DOM）。 */
+	details: false,
+	fold: false,
 	error: ''
 };
 
@@ -2030,6 +2306,91 @@ function sessionPanelDockPresent(node, key) {
 		&& sessionPanelAttr(node, SESSION_PANEL_DOCK_ATTR) === key;
 }
 
+/**
+ * 真实工厂产物是否**在屏**：必须仍连接在文档里、没有被 `aria-hidden` / `hidden`
+ * 标记、且几何非零。HoverCard 的 portal 会被 `body{visibility:hidden}` 继承成不可见，
+ * 所以这里不看 computed visibility（本页 CSS 会把它重新放行），只看结构与几何。
+ */
+function sessionPanelFactoryVisible(node) {
+	if (node === null || node === undefined) return false;
+	try {
+		if (node.isConnected === false) return false;
+		if (typeof node.getAttribute === 'function'
+			&& (node.getAttribute('aria-hidden') === 'true' || node.hasAttribute('hidden'))) return false;
+		if (typeof node.getClientRects === 'function' && node.getClientRects().length === 0) return false;
+		if (typeof node.getBoundingClientRect === 'function') {
+			const rect = node.getBoundingClientRect();
+			if (rect.width <= 0 || rect.height <= 0) return false;
+		}
+	} catch (error) {
+		return false;
+	}
+	return true;
+}
+
+/** 在给定根里找唯一可见的工厂产物；>1 或 0 都不算（不做"随便挑一个"的猜测）。 */
+function sessionPanelFactoryNode(root, selector) {
+	if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return null;
+	let list = [];
+	try {
+		list = root.querySelectorAll(selector);
+	} catch (error) {
+		return null;
+	}
+	let found = null;
+	for (const node of list) {
+		if (!sessionPanelFactoryVisible(node)) continue;
+		if (found !== null) return null;
+		found = node;
+	}
+	return found;
+}
+
+/**
+ * 第三方会话面板分区**真实注册**清单：只认 `conversation.session.panel.section` 的
+ * in-force 项，且模块来自随包之外的第三方（`isExternalWebModule`）。没有第三方分区
+ * 就没有任何插件会调这两个工厂，本页也就绝不把工厂标成 ready。
+ */
+function externalSessionPanelSectionIds(ctx) {
+	let entries = [];
+	try {
+		entries = ctx.slots.entriesOfSlot(SESSION_PANEL_SECTION_SLOT);
+	} catch (error) {
+		return [];
+	}
+	if (!Array.isArray(entries)) return [];
+	const ids = [];
+	const seen = new Set();
+	for (const entry of entries) {
+		if (entry === null || entry === undefined) continue;
+		const options = entry.options;
+		const id = options !== undefined && typeof options.id === 'string' ? options.id : '';
+		if (id.length === 0 || seen.has(id)) continue;
+		seen.add(id);
+		if (!isExternalWebModule(entry.module)) continue;
+		ids.push(id);
+	}
+	return ids;
+}
+
+/**
+ * 两个工厂的**真实注册 + 原版渲染**事实：
+ * · 必须已有第三方分区注册（否则工厂不可能被调用）；
+ * · fold 只在同 id 真 panel 子树里找 `data-session-panel-row="fold"`；
+ * · details 是 HoverCard 的 body portal，在文档根上找 `data-session-panel-details`，
+ *   但同样要求精确会话的真 panel 已在屏（调用方先确认 `present`），避免把别的页面的残卡算进来。
+ * @returns `{details, fold}`；任一环节不成立即为 false，绝不猜。
+ */
+function sessionPanelFactoryFacts(sessionId, panelNode, externalSections) {
+	const facts = { details: false, fold: false };
+	if (sessionId.length === 0 || panelNode === null || externalSections.length === 0) return facts;
+	facts.fold = sessionPanelFactoryNode(panelNode, SESSION_PANEL_FOLD_SELECTOR) !== null;
+	if (typeof document !== 'undefined' && document !== null) {
+		facts.details = sessionPanelFactoryNode(document, SESSION_PANEL_DETAILS_SELECTOR) !== null;
+	}
+	return facts;
+}
+
 /** ready 的独立证据：同 id 真 panel 在 DOM 里，且本页 tag 读回逐字等于会话 id。 */
 function sessionPanelPresent(sessionId) {
 	if (typeof document === 'undefined' || document === null || sessionId.length === 0) return false;
@@ -2067,6 +2428,18 @@ function refreshSessionPanel(state) {
 	if (state.sessionId.length === 0) return false;
 
 	const present = sessionPanelPresent(state.sessionId);
+	const panelNode = present === true ? sessionPanelNode(state.sessionId) : null;
+	// 工厂事实只在"同 id 真 panel 已确认 + 第三方分区真的注册"时才现读；
+	// 否则一律归 false，避免把上一会话 / 别的页面的残卡当成这次的原版 UI。
+	const factories = sessionPanelFactoryFacts(state.sessionId, panelNode, state.externalSections);
+	if (state.details !== factories.details) {
+		state.details = factories.details;
+		changed = true;
+	}
+	if (state.fold !== factories.fold) {
+		state.fold = factories.fold;
+		changed = true;
+	}
 	const dock = sessionPanelDockNode(state.sessionId);
 	const dockKey = sessionPanelDockKey(dock);
 	if (present === true && state.shown !== true) {
@@ -2127,8 +2500,10 @@ function refreshSessionPanel(state) {
 }
 
 /**
- * 伴生快照：严格只有 `{sessionId, ready, closeRequested, error}` 四项（每次现读真实 DOM）。
- * `ready` 只认同 id 真 panel + 本页 tag；正常收起后 `error` 保持空串。
+ * 伴生快照：`{sessionId, ready, closeRequested, error}` 是原生关闭/就绪判定的老字段；
+ * 另带 `details` / `fold` 两个**工厂事实**（同 id 真 panel + 第三方分区注册 + 原版
+ * factory 产物真的在屏），供原生在会话面板位置核对这两个原生工厂是否已经挂上。
+ * 每次现读真实 DOM。
  */
 function sessionPanelSnapshot(state) {
 	refreshSessionPanel(state);
@@ -2136,6 +2511,8 @@ function sessionPanelSnapshot(state) {
 		sessionId: state.sessionId,
 		ready: state.ready === true,
 		closeRequested: state.closeRequested === true,
+		details: state.details === true,
+		fold: state.fold === true,
 		error: state.closeRequested === true ? '' : (state.ready === true ? '' : state.error)
 	};
 }
@@ -2166,6 +2543,10 @@ function applySessionPanelMode(ctx) {
 	sessionPanel.startDockKey = '';
 	sessionPanel.dockNode = null;
 	sessionPanel.missingAt = 0;
+	// 第三方分区真实注册清单：两个官方工厂只有在其消费者（第三方分区）真的注册后才可能被调用。
+	sessionPanel.externalSections = externalSessionPanelSectionIds(ctx);
+	sessionPanel.details = false;
+	sessionPanel.fold = false;
 	sessionPanel.error = sessionPanel.sessionId.length === 0 ? 'session-panel-missing-session' : '';
 
 	const bridge = {
@@ -2206,6 +2587,8 @@ function applySessionPanelMode(ctx) {
 		};
 		// 快照与观察器都走这里；一旦判定结束就收掉所有计时器与观察，关完不轮询。
 		const publish = () => {
+			// 第三方分区可能在 apply 之后才注册：每拍现读一次，工厂事实才不会永久停在 false。
+			sessionPanel.externalSections = externalSessionPanelSectionIds(ctx);
 			const changed = refreshSessionPanel(sessionPanel);
 			if (changed === true) notify();
 			if (sessionPanel.closeRequested === true) {
@@ -2306,6 +2689,9 @@ function applySessionPanelMode(ctx) {
 			sessionPanel.startDockKey = '';
 			sessionPanel.dockNode = null;
 			sessionPanel.missingAt = 0;
+			sessionPanel.externalSections = [];
+			sessionPanel.details = false;
+			sessionPanel.fold = false;
 			sessionPanel.error = '';
 		};
 	}, PKG + ': native session panel entry');
@@ -4778,6 +5164,13 @@ function refreshConversationViews(settleFailed) {
 function conversationViewsSnapshot() {
 	// 原生轮询即视为一次现读：视图正文被换掉/隐藏时 ready 会立刻转 false。
 	if (conversationViews.registered === true) refreshConversationViews(false);
+	// 正文槽注册再次现读：factory 没有变更订阅，晚注册只能靠轮询收敛。
+	if (typeof conversationViews.readChatBodySlots === 'function') {
+		conversationViews.chatBodySlots = conversationViews.readChatBodySlots();
+	}
+	// 正文子槽注册信号随精确会话隔离：未注入会话时绝不带出上一会话的清单。
+	const chatBodySlotNames = conversationViews.sessionId.length > 0
+		&& Array.isArray(conversationViews.chatBodySlots) ? conversationViews.chatBodySlots : [];
 	return {
 		mode: MODE_CONVERSATION_VIEWS,
 		ready: conversationViews.ready,
@@ -4786,6 +5179,9 @@ function conversationViewsSnapshot() {
 		closeRequested: false,
 		sessionId: conversationViews.sessionId,
 		viewId: conversationViews.selected,
+		// 原生入口信号：只有第三方真实注册的正文槽才点亮 assistant-render 入口。
+		chatBodySlotCount: chatBodySlotNames.length,
+		chatBodySlotNames,
 		error: conversationViews.error
 	};
 }
@@ -4885,6 +5281,8 @@ function applyConversationViewsMode(ctx) {
 	conversationViews.error = conversationViews.sessionId.length === 0 ? 'missing-session' : '';
 	conversationViews.facts = null;
 	conversationViews.tagged = null;
+	conversationViews.chatBodySlots = [];
+	conversationViews.readChatBodySlots = null;
 
 	installStyles();
 	const bridge = {
@@ -4901,6 +5299,23 @@ function applyConversationViewsMode(ctx) {
 		} catch (error) { /* 没有文档根：功能降级为 no-op */ }
 		globalThis[SURFACE_GLOBAL] = bridge;
 		globalThis[CONVERSATION_VIEWS_GLOBAL] = registerConversationViews;
+
+		// 正文槽第三方注册信号：这是原生「原版助手渲染」入口的驱动事实。首帧现读台账，
+		// 之后随槽位 / factory 生命周期订阅刷新；官方随包注册不计，读数缺失即空。
+		const refreshChatBodySlots = () => { conversationViews.chatBodySlots = readRegisteredChatBodySlots(ctx); };
+		refreshChatBodySlots();
+		conversationViews.readChatBodySlots = () => readRegisteredChatBodySlots(ctx);
+		const subscribeSlots = (names, handler) => names.map((name) => {
+			try {
+				if (typeof ctx.slots.subscribe !== 'function') return () => {};
+				const off = ctx.slots.subscribe(name, handler);
+				return typeof off === 'function' ? off : () => {};
+			} catch (error) { return () => {}; }
+		});
+		const offChatBodySubs = subscribeSlots(ASSISTANT_RENDER_CHAT_BODY_SLOTS, refreshChatBodySlots);
+		// Factory 槽没有独立的变更订阅（registry 只对槽位 key 发通知）；首帧读数已覆盖
+		// 启动期注册，后续随任一正文槽变更 / 页面重新挂载再刷新，避免伪造 `factory:` 槽记录。
+		const offFactorySubs = [];
 
 		let tickTimer = -1;
 		let settleTimer = -1;
@@ -4971,6 +5386,8 @@ function applyConversationViewsMode(ctx) {
 			stopped = true;
 			stopTick();
 			stopSettle();
+			for (const off of offChatBodySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
+			for (const off of offFactorySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
 			if (scheduleConversationViewsSettle === settle) scheduleConversationViewsSettle = null;
 			if (globalThis[CONVERSATION_VIEWS_GLOBAL] === registerConversationViews) delete globalThis[CONVERSATION_VIEWS_GLOBAL];
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
@@ -4988,6 +5405,8 @@ function applyConversationViewsMode(ctx) {
 			conversationViews.ready = false;
 			conversationViews.error = '';
 			conversationViews.facts = null;
+			conversationViews.chatBodySlots = [];
+			conversationViews.readChatBodySlots = null;
 			removeStyles();
 		};
 	}, PKG + ': native conversation views entry');
@@ -5348,9 +5767,44 @@ function moreSurfaceRule(suffix) {
 	return MORE_SIDEBAR_SCOPE + suffix + ',' + MORE_RIGHT_GUIDE_SCOPE + suffix;
 }
 
+/*
+ * 会话整域回退面（第五轮载体）：会话头 / 会话正文两段。
+ *
+ * 原生工作台的会话头 / 会话正文都是 ArkUI 自绘，原版这两段的槽位此前只能退回整页 WebUI。
+ * 这两个形态把**真实原版**的整段区域搬进原生。审批卡 / 计划评审动作条不在本域接通，
+ * 由对应的领域组负责，这里不留模式预留，避免与它们的实现抢同名形态。
+ *
+ * 这些常量必须先于 `CSS` 求值：`regionRule()` 在 `CSS` 组装时就要读 `REGION_MODES`，
+ * 放到文件后半段会撞上 const 的暂时性死区（整包页面在模块初始化时就抛 ReferenceError）。
+ */
+const MODE_CONVERSATION_HEADER = 'conversation-header';
+const MODE_CONVERSATION_BODY = 'conversation-body';
+
+/** 会话整域回退面：槽位名 → 选座规范（slots 按"整段 → 子段"排列）。 */
+const REGION_SPECS = Object.freeze({
+	[MODE_CONVERSATION_HEADER]: Object.freeze({
+		slots: Object.freeze(['conversation.header', 'conversation.header.leading', 'conversation.session.header',
+			'conversation.session.header.actions', 'conversation.session.header.corner',
+			'conversation.session.header.lineage', 'conversation.session.header.views.actions']),
+		missing: 'conversation-header-not-visible'
+	}),
+	[MODE_CONVERSATION_BODY]: Object.freeze({
+		slots: Object.freeze(['main.conversation', 'conversation.content', 'conversation.session']),
+		missing: 'conversation-body-not-visible'
+	})
+});
+
+const REGION_MODES = Object.freeze(Object.keys(REGION_SPECS));
+/** `html[mode]<suffix>` 的联合选择器；suffix 自带花括号，逐模式展开。 */
+function regionRule(suffix) {
+	return REGION_MODES.map((mode) => 'html[' + MODE_ATTR + '="' + mode + '"]' + suffix).join(',');
+}
+
 const CSS = [
 	'.dshmNativeSurface_root{position:fixed;inset:0;z-index:80;box-sizing:border-box;display:flex;flex-direction:column;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:var(--dsw-alias-bg-base,#f5f6f8);color:var(--dsw-alias-label-primary,#1f2328);font-family:var(--dsw-font-family)}',
 	'.dshmNativeSurface_root>*{flex:none;min-width:0}',
+	// 侧栏槽位投影：内容单层不撑满固定根，原生量到的才是内容自然高度。
+	'.dshmNativeSurface_root>[data-dshm-native-slot-content]{flex:none;min-width:0;width:100%}',
 	'.dshmNativeSurface_empty{display:flex;flex:1 1 auto;min-height:0;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;color:var(--dsw-alias-label-secondary,#6b7280);font-size:13px;line-height:20px;text-align:center}',
 	'.dshmNativeSurface_emptyText{margin:0;max-width:32em}',
 	'html[data-dshm-native-plugin-surface]{background:var(--dsw-alias-bg-base,#f5f6f8)}',
@@ -5444,8 +5898,305 @@ const CSS = [
 	moreSurfaceRule(' .dshm-sidebar-more-menu{position-visibility:always!important}'),
 	// 原版 modal / toast 都是 body 上的真实 portal：它们出现时仍必须是可交互的一层。
 	moreSurfaceRule(' [role="dialog"][aria-modal="true"]') + ',' + moreSurfaceRule(' [role="dialog"][aria-modal="true"] *') + '{visibility:visible!important}',
-	moreSurfaceRule(' [role="alert"][style*="--dsh-toast-hold"]') + ',' + moreSurfaceRule(' [role="alert"][style*="--dsh-toast-hold"] *') + '{visibility:visible!important}'
+	moreSurfaceRule(' [role="alert"][style*="--dsh-toast-hold"]') + ',' + moreSurfaceRule(' [role="alert"][style*="--dsh-toast-hold"] *') + '{visibility:visible!important}',
+	// ── 会话整域回退面：只让命中槽的真原版子树可见，并把它固定到视口 ──────────
+	// 与 session-header / sidebar-more 同一条纪律：用 visibility 而不是 display，
+	// stock 的布局与测量一并不变；命中子树自身恢复可见后整块落在视口里。
+	regionRule('{background:transparent!important}'),
+	regionRule(' body{background:transparent!important;visibility:hidden!important;margin:0!important;overflow:hidden!important}'),
+	regionRule(' [data-dshm-native-region-target]{display:block!important;position:fixed!important;' +
+		'top:0!important;left:0!important;right:0!important;bottom:0!important;margin:0!important;padding:0!important;' +
+		'transform:none!important;width:auto!important;height:auto!important;max-width:none!important;' +
+		'max-height:none!important;overflow:auto!important;visibility:visible!important;' +
+		'background:var(--dsw-alias-bg-base,#fff)!important;z-index:2147483000!important}'),
+	regionRule(' [data-dshm-native-region-target] *{visibility:visible!important}')
 ].join('');
+
+/* ── 会话整域回退面：选座、标记与快照 ─────────────────────────────────────── */
+
+/** stock 包模块名（这些不是第三方注册；其余非空 `data-plugin` 一律按插件处理）。 */
+const STOCK_MODULE_PREFIXES = Object.freeze([
+	'dsh-client-', 'dsh-experimental-client-ui-', 'dsh-api-', 'dsh-cordis-', '@deepseek-ai/'
+]);
+
+/** 就绪后的慢轮询：插件停用 / 启用后区域要能自己退回原生或重新长出内容。 */
+const REGION_SETTLE_INTERVAL_MS = 2000;
+/** 已落"原生兜底"结论后的复查周期：不抢会话首屏，但要能接住插件热启用。 */
+const REGION_FALLBACK_INTERVAL_MS = 1200;
+
+const region = {
+	mode: '',
+	sessionId: '',
+	slot: '',
+	plugin: '',
+	ready: false,
+	error: '',
+	opened: false,
+	deadline: 0,
+	target: null
+};
+
+/**
+ * `data-plugin` 是否表示第三方注册。
+ *
+ * stock 每个槽位包装都写 `data-plugin`（未注册时写的是渲染方自己的模块名，如
+ * `dsh-client-ui-conversation`），所以"是否第三方"只能按模块名判定，不能按属性有无。
+ */
+function isThirdPartyModule(module) {
+	if (typeof module !== 'string' || module.length === 0) return false;
+	for (const prefix of STOCK_MODULE_PREFIXES) {
+		if (module.lastIndexOf(prefix, 0) === 0) return false;
+	}
+	return true;
+}
+
+/** 选座标记：命中包装（或其后代注册项）的唯一稳定属性。 */
+const REGION_TARGET_ATTR = 'data-dshm-native-region-target';
+
+/**
+ * 多项注册的条目包装：stock scoped-slots 除了 `[data-slot]` / `[data-slot-factory]`
+ * 外，还会给 list 的每一项、hoc 的每一层、factory 的每个 local 各包一层
+ * `[data-slot-item]` / `[data-slot-children]` / `[data-slot-factory-children]`，
+ * 条目自己带 `data-plugin`。第三方可能排在官方项之后，必须逐项扫。
+ */
+const REGION_SLOT_ITEM_SELECTOR =
+	'[data-slot-item][data-plugin], [data-slot-children][data-plugin], [data-slot-factory-children][data-plugin]';
+
+/** 一个槽名的全部包装节点（单值 / keyed 用 `data-slot`，工厂用 `data-slot-factory`）。 */
+function regionSlotNodes(slot) {
+	if (typeof document === 'undefined' || document === null) return [];
+	let nodes = [];
+	try {
+		nodes = document.querySelectorAll('[data-slot="' + slot + '"], [data-slot-factory="' + slot + '"]');
+	} catch (error) {
+		return [];
+	}
+	if (nodes === null || nodes === undefined) return [];
+	return Array.from(nodes);
+}
+
+/**
+ * 包装自身或其后代注册项里的第三方模块 id。
+ *
+ * 只读真实 DOM 属性，不按包装数量或顺序臆造注册：单值槽看包装自己的 `data-plugin`；
+ * list / hoc / factory 还要看 `data-slot-item` / `data-slot-children` /
+ * `data-slot-factory-children` 各条目的 `data-plugin`（官方项在前时尤其会漏）。
+ * @param node - `[data-slot]` / `[data-slot-factory]` 包装。
+ * @returns 第一个第三方模块 id；没有则空串。
+ */
+function regionSlotPlugin(node) {
+	if (node === null || node === undefined) return '';
+	let own = '';
+	try {
+		own = typeof node.getAttribute === 'function' ? node.getAttribute('data-plugin') ?? '' : '';
+	} catch (error) {
+		own = '';
+	}
+	if (isThirdPartyModule(own)) return own;
+	let items = [];
+	try {
+		items = typeof node.querySelectorAll === 'function' ? node.querySelectorAll(REGION_SLOT_ITEM_SELECTOR) : [];
+	} catch (error) {
+		items = [];
+	}
+	if (items === null || items === undefined) return '';
+	for (const item of items) {
+		let module = '';
+		try {
+			module = typeof item.getAttribute === 'function' ? item.getAttribute('data-plugin') ?? '' : '';
+		} catch (error) {
+			module = '';
+		}
+		if (isThirdPartyModule(module)) return module;
+	}
+	return '';
+}
+
+/** 一个槽名在文档里的**第一个**第三方注册包装（按真实 DOM 顺序，官方项之后也扫到）。 */
+function regionSlotOf(slot) {
+	for (const node of regionSlotNodes(slot)) {
+		const plugin = regionSlotPlugin(node);
+		if (plugin.length === 0) continue;
+		let children = 0;
+		try {
+			children = typeof node.childElementCount === 'number' ? node.childElementCount : 0;
+		} catch (error) {
+			children = 0;
+		}
+		if (children < 1) continue;
+		return { node, plugin };
+	}
+	return null;
+}
+
+/** 槽位是否有第三方注册（纯扫描，不打标记；供整域快照一次读两段）。 */
+function regionHasThirdParty(spec) {
+	if (spec === undefined || spec === null) return false;
+	for (const slot of spec.slots) {
+		if (regionSlotOf(slot) !== null) return true;
+	}
+	return false;
+}
+
+/** 命中：第一个带**第三方**注册且确有内容的槽位（按 spec.slots 的优先级）。 */
+function regionTargetFor(spec) {
+	for (const slot of spec.slots) {
+		const found = regionSlotOf(slot);
+		if (found === null) continue;
+		return { node: found.node, slot, plugin: found.plugin };
+	}
+	return null;
+}
+
+/** 任一槽位包装是否存在（用于"无插件原生兜底"与"会话还没上屏"两种结论的分流）。 */
+function firstRegionSlot(spec) {
+	for (const slot of spec.slots) {
+		const nodes = regionSlotNodes(slot);
+		if (nodes.length > 0) return { node: nodes[0], plugin: regionSlotPlugin(nodes[0]) };
+	}
+	return null;
+}
+
+/** 摘掉选座标记（只动自己打的属性）。 */
+function untagRegionTarget() {
+	const node = region.target;
+	region.target = null;
+	if (node === null || node === undefined) return;
+	try {
+		node.removeAttribute(REGION_TARGET_ATTR);
+	} catch (error) { /* 节点已销毁：属性随之消失 */ }
+}
+
+/** 给命中节点打选座标记；值用模块 id，便于门禁与日志区分是谁的内容。 */
+function tagRegionTarget(node, plugin) {
+	if (region.target !== null && region.target !== node) untagRegionTarget();
+	region.target = node;
+	try {
+		node.setAttribute(REGION_TARGET_ATTR, plugin);
+	} catch (error) { /* 只读节点：CSS 退化为整页不可见，原生仍兜底 */ }
+}
+
+/** 整域回退面快照：字段与既有 `snapshot()` 同形，另带 `regionSlot` / `regionPlugin`。 */
+function regionSnapshot() {
+	return {
+		mode: region.mode,
+		ready: region.ready === true,
+		sections: [],
+		selected: '',
+		closeRequested: false,
+		sessionId: region.sessionId,
+		error: region.error,
+		regionSlot: region.slot,
+		regionPlugin: region.plugin,
+		// 同一份文档里两段整域有无第三方注册：ArkUI 只用一块探针页面就能决定
+		// 是否按需再挂正文面（未注册会话因此不会常驻两块完整 WebView）。
+		regionHeader: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_HEADER]),
+		regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY])
+	};
+}
+
+/** 整域回退面桥：没有可选页，`select()` 恒 false（原生只读 `snapshot()`）。 */
+function makeRegionBridge() {
+	return {
+		snapshot: regionSnapshot,
+		select() {
+			return false;
+		}
+	};
+}
+
+/**
+ * 会话整域回退面（第五轮载体）。
+ *
+ * 顺序：注入会话 id → 用既有交接口 `__DSHM_OPEN_WORKSPACE_SESSION__` 让目标会话上屏（只调一次）
+ * → 有界等待目标槽位的**第三方**注册出现 → 命中才打标记并置 `ready`。
+ * 槽包装存在但仍是 stock 注册 ⇒ `region-native-fallback`（原生继续画自己的 UI）；
+ * 槽包装一直不出现 ⇒ `spec.missing`。两种结论都不算失败，只是"该由原生兜底"。
+ *
+ * @param ctx - 客户端根上下文。
+ * @param mode - 两个整域形态之一（会话头 / 会话正文）。
+ */
+function applyConversationRegionMode(ctx, mode) {
+	const spec = REGION_SPECS[mode];
+	if (spec === undefined) return;
+	activeMode = mode;
+	region.mode = mode;
+	region.sessionId = readSessionId();
+	region.deadline = Date.now() + BIND_TIMEOUT_MS;
+
+	installStyles();
+	const bridge = makeRegionBridge();
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, mode);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let timer = -1;
+
+		const check = () => {
+			const found = regionTargetFor(spec);
+			if (found === null) {
+				untagRegionTarget();
+				const hadSlot = region.slot.length > 0 || region.ready === true;
+				region.ready = false;
+				region.slot = '';
+				region.plugin = '';
+				if (firstRegionSlot(spec) !== null) {
+					// 槽在屏、注册方仍是 stock：明确的"无插件原生兜底"结论。
+					region.error = 'region-native-fallback';
+				} else if (Date.now() >= region.deadline && region.error.length === 0) {
+					region.error = spec.missing;
+				}
+				if (hadSlot) notify();
+				return false;
+			}
+			tagRegionTarget(found.node, found.plugin);
+			const changed = region.ready !== true || region.slot !== found.slot || region.plugin !== found.plugin;
+			region.ready = true;
+			region.slot = found.slot;
+			region.plugin = found.plugin;
+			region.error = '';
+			if (changed) notify();
+			return true;
+		};
+
+		const bind = () => {
+			timer = -1;
+			if (region.sessionId.length === 0) {
+				// 会话归属非空是宿主保证；空串只可能来自注入缺失，不进入等待。
+				region.error = 'missing-session';
+				notify();
+				return;
+			}
+			// 上屏接口成功一次就停，不重复打开用户已经选中的会话。
+			if (!region.opened) region.opened = openSessionOnce(region.sessionId);
+			check();
+			if (!region.ready && region.error.length === 0 && Date.now() >= region.deadline) {
+				region.error = spec.missing;
+				notify();
+			}
+			timer = setTimeout(bind, region.ready ? REGION_SETTLE_INTERVAL_MS :
+				region.error.length > 0 ? REGION_FALLBACK_INTERVAL_MS : BIND_INTERVAL_MS);
+		};
+
+		bind();
+
+		return () => {
+			if (timer !== -1) { clearTimeout(timer); timer = -1; }
+			untagRegionTarget();
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			region.sessionId = '';
+			region.slot = '';
+			region.plugin = '';
+			region.ready = false;
+			region.error = '';
+			region.opened = false;
+			removeStyles();
+		};
+	}, PKG + ': native conversation region ' + mode);
+}
 
 /** 注入样式标签；已有同 id 标签就跳过（热重载/重复求值都安全）。 */
 function installStyles() {
@@ -5667,6 +6418,611 @@ function applySettingsMode(ctx, mode = MODE_SETTINGS) {
 		ensurePanel(ctx);
 		return () => { dispose(); };
 	}), PKG + ': native surface main panel');
+}
+
+/**
+ * 读原生注入的设置域目标；未知槽一律返回 null（不猜、不回退到第一条）。
+ * @returns {{slot:string,key:string,label:string,section:string}|null} 目标。
+ */
+function readDomainRequest() {
+	const slot = typeof globalThis[DOMAIN_SLOT_GLOBAL] === 'string' ? globalThis[DOMAIN_SLOT_GLOBAL] : '';
+	if (!DOMAIN_SLOTS.has(slot)) return null;
+	return {
+		slot,
+		key: typeof globalThis[DOMAIN_KEY_GLOBAL] === 'string' ? globalThis[DOMAIN_KEY_GLOBAL] : '',
+		label: typeof globalThis[DOMAIN_LABEL_GLOBAL] === 'string' ? globalThis[DOMAIN_LABEL_GLOBAL] : '',
+		section: typeof globalThis[DOMAIN_SECTION_GLOBAL] === 'string' ? globalThis[DOMAIN_SECTION_GLOBAL] : ''
+	};
+}
+
+/** 本模式的样式：除选中的槽之外全部不可见，选中槽钉到页面左上角。 */
+const DOMAIN_CSS = `
+html[data-dshm-native-plugin-surface="settings-domain"],
+html[data-dshm-native-plugin-surface="settings-domain"] body {
+	margin: 0 !important;
+	padding: 0 !important;
+	overflow: hidden !important;
+	background: transparent !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain"] body * {
+	visibility: hidden !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target],
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] * {
+	visibility: visible !important;
+}
+/*
+ * 槽的外层 outlet 是调用方（stock）节点，真正的注册项是它下面的
+ * [data-slot-item]（每个项自己的 data-plugin 才是注册模块）。只露出
+ * data-dshm-domain-item 标中的可露出项，未标记的项继续 display:none，
+ * 既不靠肉眼猜节点，也不让隐藏项继续占高度。
+ */
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] > [data-slot-item]:not([data-dshm-domain-item]) {
+	display: none !important;
+	visibility: hidden !important;
+}
+/*
+ * 嵌套的独立槽不能再跟着父槽画一遍：notice 里嵌着 launcher.notifications，
+ * onboarding 步骤里嵌着 models.sign-in，二者都有各自的 WebView。父槽目标子树里
+ * 把它们收掉，避免同一份通知 / 登录内容出现两次。
+ */
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] [data-slot="settings.launcher.notifications"],
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] [data-slot="settings.models.sign-in"] {
+	display: none !important;
+	visibility: hidden !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] {
+	display: block !important;
+	position: fixed !important;
+	top: 0 !important;
+	left: 0 !important;
+	right: auto !important;
+	bottom: auto !important;
+	width: 100% !important;
+	max-width: 100% !important;
+	height: auto !important;
+	max-height: none !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	z-index: 2147483647 !important;
+	box-sizing: border-box !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain"]::-webkit-scrollbar,
+html[data-dshm-native-plugin-surface="settings-domain"] body::-webkit-scrollbar {
+	display: none !important;
+}
+`;
+
+/** 登记本模式的样式表（按 id 幂等；页面卸载时摘掉）。 */
+function installDomainStyles() {
+	if (typeof document === 'undefined' || document === null || document.head === null) return;
+	if (document.getElementById(DOMAIN_CSS_ID) !== null) return;
+	const style = document.createElement('style');
+	style.id = DOMAIN_CSS_ID;
+	style.setAttribute('data-plugin', PKG);
+	style.textContent = DOMAIN_CSS;
+	document.head.appendChild(style);
+}
+
+/** 摘除本模式的样式表。 */
+function removeDomainStyles() {
+	if (typeof document === 'undefined' || document === null) return;
+	const style = document.getElementById(DOMAIN_CSS_ID);
+	if (style !== null) style.remove();
+}
+
+/**
+ * 预检模式的样式：整页不可见、透明底即可。预检页只读注册表，不渲染任何槽内容，
+ * 因此不需要也不应该把某个 DOM 子树放出来。
+ */
+const DOMAIN_REGISTRY_CSS_ID = PKG + '/SettingsDomainRegistry.css';
+const DOMAIN_REGISTRY_CSS = `
+html[data-dshm-native-plugin-surface="settings-domain-registry"],
+html[data-dshm-native-plugin-surface="settings-domain-registry"] body {
+	margin: 0 !important;
+	padding: 0 !important;
+	overflow: hidden !important;
+	background: transparent !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain-registry"] body * {
+	visibility: hidden !important;
+}
+`;
+
+/** 登记预检样式（按 id 幂等；卸载时摘掉）。 */
+function installDomainRegistryStyles() {
+	if (typeof document === 'undefined' || document === null || document.head === null) return;
+	if (document.getElementById(DOMAIN_REGISTRY_CSS_ID) !== null) return;
+	const style = document.createElement('style');
+	style.id = DOMAIN_REGISTRY_CSS_ID;
+	style.setAttribute('data-plugin', PKG);
+	style.textContent = DOMAIN_REGISTRY_CSS;
+	document.head.appendChild(style);
+}
+
+/** 摘除预检样式。 */
+function removeDomainRegistryStyles() {
+	if (typeof document === 'undefined' || document === null) return;
+	const style = document.getElementById(DOMAIN_REGISTRY_CSS_ID);
+	if (style !== null) style.remove();
+}
+
+/**
+ * 模块名归一化：stock 台账用 `dsh-client-*`（不带 scope），注册表里的
+ * `entry.module` 通常带 `@deepseek-ai/`。两处只在比较时归一，不改 DOM 上的原值。
+ * @param module - 注册项的模块名。
+ * @returns 去掉第一方 scope 的模块名。
+ */
+function normalizeDomainModule(module) {
+	const text = typeof module === 'string' ? module : '';
+	return text.startsWith('@deepseek-ai/') ? text.slice('@deepseek-ai/'.length) : text;
+}
+
+/**
+ * 该注册项是否由**原生已经复刻**的模块提供（例如设置壳自己的 header / close /
+ * trigger，或原生远程连接已重写的正文）。这些项再画一遍会与原生控件重复。
+ * @param slot - 槽位 id。
+ * @param module - 注册项模块名。
+ * @returns 应排除时为 true。
+ */
+function isDomainExcludedEntry(slot, module) {
+	const owner = DOMAIN_SLOT_EXCLUDED_MODULE[slot];
+	if (typeof owner !== 'string' || owner.length === 0) return false;
+	const normalized = normalizeDomainModule(module);
+	return normalized === owner || normalized.startsWith(owner + '/');
+}
+
+/**
+ * 一个槽位当前**真实生效且应当露出**的注册项（`entriesOfSlot` 是每格赢家）。
+ * 只排除原生已复刻的模块；stock 功能包（account / models / connectors 等）注册的
+ * 原版内容照常保留，不能因为“不是第三方包名”就把原版 UI 砍掉。
+ * @param ctx - 客户端根上下文。
+ * @param slot - 槽位 id。
+ * @returns StoredEntry 数组（永不 null）。
+ */
+function domainRegisteredEntries(ctx, slot) {
+	let entries = [];
+	try {
+		entries = typeof ctx.slots.entriesOfSlot === 'function' ? (ctx.slots.entriesOfSlot(slot) || []) : [];
+	} catch (error) {
+		entries = [];
+	}
+	const rows = [];
+	for (const entry of entries) {
+		const module = entry !== null && entry !== undefined && typeof entry.module === 'string' ? entry.module : '';
+		if (module.length === 0 || isDomainExcludedEntry(slot, module)) continue;
+		rows.push(entry);
+	}
+	return rows;
+}
+
+/** 一个注册项的稳定键：keyed 槽取 `options.key`，list 槽取 `options.id`。 */
+function domainEntryKey(entry, preferId = false) {
+	const options = entry !== null && entry !== undefined ? entry.options : undefined;
+	if (options === null || options === undefined) return '';
+	if (preferId !== true && typeof options.key === 'string' && options.key.length > 0) return options.key;
+	return typeof options.id === 'string' ? options.id : '';
+}
+
+/**
+ * 本槽位在当前请求下要展示的真实注册项。
+ * · `settings.section.icon` 按原版分区 id（`options.id`）选行；
+ * · keyed 槽优先按 `options.key` 精确匹配，匹配不到时保留全部（DOM 再按卡内文本选）；
+ * · 其它 list / single 槽保留所有未被原生复刻的注册项。
+ * @param ctx - 客户端根上下文。
+ * @param request - 原生目标（slot/key/label/section）。
+ * @returns StoredEntry 数组。
+ */
+function domainRequestEntries(ctx, request) {
+	const rows = domainRegisteredEntries(ctx, request.slot);
+	if (request.slot === 'settings.section.icon') {
+		if (request.section.length === 0) return rows;
+		return rows.filter((entry) => domainEntryKey(entry, true) === request.section);
+	}
+	if (request.key.length === 0) return rows;
+	const wanted = request.key.toLowerCase();
+	const exact = rows.filter((entry) => domainEntryKey(entry).toLowerCase() === wanted);
+	return exact.length > 0 ? exact : rows;
+}
+
+/**
+ * 注册表预检快照：只报槽 id、可露出项数与 key（不含内容、资源和用户数据）。
+ * @param ctx - 客户端根上下文。
+ * @returns `{ready, slots:[{slot,count,keys}], error}`。
+ */
+function domainRegistrySnapshot(ctx) {
+	const slots = [];
+	for (const slot of DOMAIN_SLOTS) {
+		// 工厂槽不是 `entriesOfSlot` 的注册项；它的原生投影由 DesktopConnectorAccountView 承担。
+		if (slot === 'connector.account') continue;
+		const entries = domainRegisteredEntries(ctx, slot);
+		const keys = [];
+		for (const entry of entries) {
+			const key = domainEntryKey(entry, slot === 'settings.section.icon').trim();
+			if (key.length === 0 || key.length > DOMAIN_REGISTRY_MAX_KEY_CHARS) continue;
+			if (keys.indexOf(key) >= 0) continue;
+			keys.push(key);
+			if (keys.length >= DOMAIN_REGISTRY_MAX_KEYS) break;
+		}
+		// count 是**真实注册项数**，不是 key 数：single / list 槽的注册项可以没有
+		// id/key（例如 stock launcher / custom section），它们仍然必须让原生挂载。
+		slots.push({ slot, count: entries.length, keys });
+	}
+	return { ready: true, slots, error: '' };
+}
+
+/**
+ * 预检模式入口：不注册任何槽位、不切面板、不打开设置窗口，只读真实注册表。
+ * 原生侧看到 `ready` 后才按槽挂内容 ArkWeb；预检页自己永远 1vp 透明。
+ * @param ctx - 客户端根上下文。
+ */
+function applySettingsDomainRegistryMode(ctx) {
+	activeMode = MODE_SETTINGS_DOMAIN_REGISTRY;
+	installDomainRegistryStyles();
+	const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+	if (root !== null) root.setAttribute(MODE_ATTR, MODE_SETTINGS_DOMAIN_REGISTRY);
+	globalThis[DOMAIN_REGISTRY_GLOBAL] = { snapshot: () => domainRegistrySnapshot(ctx) };
+	ctx.effect(() => () => {
+		if (globalThis[DOMAIN_REGISTRY_GLOBAL] !== undefined) delete globalThis[DOMAIN_REGISTRY_GLOBAL];
+		if (root !== null) root.removeAttribute(MODE_ATTR);
+		removeDomainRegistryStyles();
+	}, PKG + ': settings domain registry entry');
+}
+
+/** 一个 DOM 节点是否有可露出的语义内容（空 `[data-slot]` / `[data-slot-item]` 包装不算）。 */
+function domainNodeHasContent(node) {
+	if (node === null || node === undefined) return false;
+	if ((node.textContent || '').trim().length > 0) return true;
+	let elements = [];
+	try {
+		elements = Array.from(node.querySelectorAll('*'));
+	} catch (error) {
+		return false;
+	}
+	for (const element of elements) {
+		const tag = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : '';
+		if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'TEMPLATE') continue;
+		if (element.getAttribute('hidden') !== null) continue;
+		if (element.getAttribute('data-slot') !== null || element.getAttribute('data-slot-item') !== null) continue;
+		if (element.getAttribute('aria-hidden') === 'true') continue;
+		return true;
+	}
+	return false;
+}
+
+
+/**
+ * 分区正文：只把原版 `settings.section.view` 的一个分区挂进专用 main 面板。
+ * 分区内部的 `renderSlot(...)` 仍由原版组件按自己的 DOM 结构分发。
+ * @param props - `{renderFactorySlot}`。
+ * @returns 分区正文节点；缺渲染器或渲染抛错时为 null。
+ */
+function SettingsDomainSectionBody(props) {
+	try {
+		if (typeof props.renderFactorySlot !== 'function' || domainSectionId.length === 0) return null;
+		return props.renderFactorySlot(SECTION_VIEW_FACTORY, { id: domainSectionId, close: () => {} }, { fallback: null });
+	} catch (error) {
+		return null;
+	}
+}
+
+/**
+ * 选中原版设置壳里的分区导航行。
+ * @param ctx - 客户端根上下文（读 `settings.section` 注册顺序）。
+ * @param id - 原版分区 id。
+ */
+function selectDomainSection(ctx, id) {
+	const rows = Array.from(document.querySelectorAll('nav button'));
+	if (rows.length === 0) return;
+	let index = -1;
+	try {
+		const entries = typeof ctx.slots.entries === 'function' ? (ctx.slots.entries(SECTION_SLOT) || []) : [];
+		index = entries.findIndex((entry) => {
+			const options = entry !== null && entry !== undefined ? entry.options : undefined;
+			const candidate = options !== null && options !== undefined ? options.id : undefined;
+			return typeof candidate === 'string' ? candidate === id : false;
+		});
+	} catch (error) { index = -1; }
+	if (index < 0 || rows[index] === undefined) return;
+	rows[index].click();
+}
+
+/** 用原版设置触发钮打开设置窗口；已打开时不动（避免反复点击把面板关掉）。 */
+function openSettingsSurface() {
+	if (typeof document === 'undefined' || document === null) return;
+	if (document.querySelector('[data-slot="settings.header"]') !== null) return;
+	const slot = document.querySelector('[data-slot="settings.trigger"]');
+	const button = slot !== null ? slot.closest('button') : document.querySelector('button[aria-haspopup="dialog"]');
+	if (button !== null && button !== undefined) button.click();
+}
+
+/** 原版 Connectors 页签的本地化标题（由原版字典给，不在这里写死中文）。 */
+function connectorTabLabel(ctx) {
+	try {
+		if (ctx.locale === null || ctx.locale === undefined || typeof ctx.locale.bind !== 'function') return '';
+		const text = ctx.locale.bind('connectors')('title');
+		return typeof text === 'string' ? text : '';
+	} catch (error) {
+		return '';
+	}
+}
+
+/** 切到原版插件管理器的 Connectors 页签（按精确标题，其次按已知词根兜底）。 */
+function openConnectorTab(ctx) {
+	if (typeof document === 'undefined' || document === null) return;
+	const host = document.querySelector('[data-plugin-header-part="tabs"]');
+	const tabs = host !== null ? Array.from(host.querySelectorAll('button, [role="tab"]')) : [];
+	const wanted = connectorTabLabel(ctx).trim().toLowerCase();
+	for (const tab of tabs) {
+		const text = (tab.textContent || '').trim().toLowerCase();
+		if (text.length === 0) continue;
+		if ((wanted.length > 0 && (text === wanted || text.includes(wanted)))
+			|| /connector|连接器|コネクタ|커넥터/.test(text)) {
+			tab.click();
+			return;
+		}
+	}
+}
+
+/**
+ * 精确选中目标槽的 DOM 节点（返回 outlet 与被选中的第三方 item）。
+ *
+ * 依据是**真实注册表 + scoped-slots 的 DOM 合同**：
+ *   · `single` / `keyed`：`[data-slot="<id>"]` 自己的 `data-plugin` 就是注册模块；
+ *     只有该模块在当前可露出注册项集合里才命中，调用方兜底/空态一律不算；
+ *   · `list`：outer outlet 属于调用方（stock），真正的注册项是它下面的
+ *     `[data-slot-item]`，逐项按 `data-plugin` 过滤，绝不把 stock 内建项一起露出；
+ *   · `settings.section.icon`：先在原版导航行里定位该分区，再用同一套 item 过滤。
+ *
+ * @param ctx - 客户端根上下文。
+ * @param request - 原生目标。
+ * @returns `{node, items}`；没有真实第三方内容时为 null。
+ */
+function domainTargetNode(ctx, request) {
+	const entries = domainRequestEntries(ctx, request);
+	if (entries.length === 0) return null;
+	const modules = new Set();
+	for (const entry of entries) {
+		if (typeof entry.module === 'string' && entry.module.length > 0) modules.add(entry.module);
+	}
+	if (modules.size === 0) return null;
+	const selector = '[data-slot="' + request.slot + '"]';
+	const itemsOf = (node) => {
+		if (node === null) return [];
+		const children = Array.from(node.children || []);
+		return children.filter((child) => child.getAttribute('data-slot-item') !== null
+			&& modules.has(child.getAttribute('data-plugin') || ''));
+	};
+	const matchesText = (node) => {
+		if (request.key.length === 0 && request.label.length === 0) return true;
+		const text = (node.textContent || '').toLowerCase();
+		if (text.length === 0) return false;
+		const wanted = [request.key.toLowerCase(), request.label.toLowerCase()].filter((value) => value.length > 0);
+		return wanted.some((value) => text.indexOf(value) >= 0);
+	};
+	if (request.slot === 'settings.section.icon') {
+		const rows = Array.from(document.querySelectorAll('nav button'));
+		if (rows.length === 0) return null;
+		let index = -1;
+		try {
+			const sections = typeof ctx.slots.entries === 'function' ? (ctx.slots.entries(SECTION_SLOT) || []) : [];
+			index = sections.findIndex((entry) => {
+				const options = entry !== null && entry !== undefined ? entry.options : undefined;
+				const candidate = options !== null && options !== undefined ? options.id : undefined;
+				return typeof candidate === 'string' ? candidate === request.section : false;
+			});
+		} catch (error) { index = -1; }
+		if (index < 0 || rows[index] === undefined) return null;
+		const outlet = rows[index].querySelector(selector);
+		if (outlet === null) return null;
+		const items = itemsOf(outlet);
+		return items.length > 0 ? { node: items[0], items } : null;
+	}
+	const nodes = Array.from(document.querySelectorAll(selector));
+	if (nodes.length === 0) return null;
+	if (request.key.length > 0 || request.label.length > 0) {
+		// keyed 槽（provider-card）每个卡片各有一个 outlet；先按卡内文本选，再退回模块匹配。
+		const byText = nodes.find((node) => {
+			const card = node.closest('li, [data-connector-account], [data-settings-provider]');
+			return card !== null && matchesText(card) && (modules.has(node.getAttribute('data-plugin') || '')
+				|| itemsOf(node).length > 0);
+		});
+		if (byText !== undefined) {
+			const items = itemsOf(byText);
+			return items.length > 0 ? { node: byText, items } : { node: byText, items: [] };
+		}
+	}
+	for (const node of nodes) {
+		const items = itemsOf(node);
+		if (items.length > 0) return { node, items };
+		const owner = node.getAttribute('data-plugin') || '';
+		if (owner.length > 0 && modules.has(owner)) return { node, items: [] };
+	}
+	return null;
+}
+
+/**
+ * 给命中节点打标记（同一时刻只保留一个目标）。
+ * list 槽额外给可露出的 `[data-slot-item]` 打 item 标记，CSS 只放行这些项。
+ * 最后把目标视口左上角钉到页面原点。
+ * @param target - `{node, items}`。
+ */
+function markDomainTarget(target) {
+	const previous = document.querySelectorAll('[data-dshm-domain-target]');
+	for (const row of previous) {
+		row.removeAttribute('data-dshm-domain-target');
+		// 只撤销本模式自己施加的位移，原版节点自己的 transform 不动。
+		if (row.getAttribute('data-dshm-domain-moved') === '1') {
+			row.style.removeProperty('transform');
+			row.removeAttribute('data-dshm-domain-moved');
+		}
+	}
+	const previousItems = document.querySelectorAll('[data-dshm-domain-item]');
+	for (const row of previousItems) row.removeAttribute('data-dshm-domain-item');
+	const node = target.node;
+	for (const item of target.items) item.setAttribute('data-dshm-domain-item', '');
+	if (node.getAttribute('data-dshm-domain-moved') === '1') {
+		node.style.removeProperty('transform');
+		node.removeAttribute('data-dshm-domain-moved');
+	}
+	node.setAttribute('data-dshm-domain-target', '');
+	const box = node.getBoundingClientRect();
+	// 祖先若带 transform / 居中布局，fixed 会相对该祖先定位；用实测视口坐标把它移回原点。
+	node.style.setProperty('transform', 'translate(' + (-box.left) + 'px,' + (-box.top) + 'px)', 'important');
+	node.setAttribute('data-dshm-domain-moved', '1');
+}
+
+
+/**
+ * 周期探针：驱动原版页面就位、选中目标、测量高度并发布快照。
+ * @param ctx - 客户端根上下文。
+ * @param request - 原生目标。
+ * @param domain - 本页状态（直接写快照）。
+ */
+function startDomainProbe(ctx, request, domain) {
+	const started = Date.now();
+	let timer = 0;
+	let observer = null;
+	const stop = () => { if (timer !== 0) { window.clearInterval(timer); timer = 0; } };
+	const publish = (target) => {
+		const node = target.node;
+		const items = target.items;
+		const contentNodes = items.length > 0 ? items : [node];
+		const empty = contentNodes.every((item) => !domainNodeHasContent(item));
+		const rect = node.getBoundingClientRect();
+		const measured = Math.ceil(Math.max(rect.height, node.scrollHeight));
+		domain.ready = true;
+		domain.empty = empty;
+		domain.height = empty ? 0 : Math.min(Math.max(measured, 0), DOMAIN_MAX_HEIGHT);
+		domain.error = '';
+	};
+	const refresh = () => {
+		const next = domainTargetNode(ctx, request);
+		if (next === null) {
+			domain.ready = true;
+			domain.empty = true;
+			domain.height = 0;
+			domain.error = 'slot-not-rendered';
+			return;
+		}
+		markDomainTarget(next);
+		publish(next);
+	};
+	const watch = (target) => {
+		if (typeof ResizeObserver !== 'function') return;
+		try {
+			// 内容尺寸变化时重选一次：list 槽新增 / 移除 action 后，新 item 也能被精确标记，
+			// 而不是继续用第一次的 item 集合。
+			observer = new ResizeObserver(() => { try { refresh(); } catch (error) { /* 节点已卸载 */ } });
+			observer.observe(target.node);
+		} catch (error) { observer = null; }
+	};
+	const tick = () => {
+		try {
+			if (domainRequestEntries(ctx, request).length === 0) {
+				// 内容页的插件注册可能晚于模式入口；有界等待，超时再如实报空。
+				if (Date.now() - started > DOMAIN_PROBE_TIMEOUT_MS) {
+					domain.ready = true;
+					domain.empty = true;
+					domain.height = 0;
+					domain.error = 'slot-unregistered';
+					stop();
+				}
+				return;
+			}
+			if (request.slot !== 'settings.trigger') {
+				if (DOMAIN_CONNECTOR_SLOTS.has(request.slot)) openConnectorTab(ctx);
+				else if (DOMAIN_SECTION_ROUTES[request.slot] === undefined) openSettingsSurface();
+			}
+			if (request.slot === 'settings.section.icon' && request.section.length > 0) {
+				selectDomainSection(ctx, request.section);
+			}
+			const target = domainTargetNode(ctx, request);
+			if (target !== null) {
+				markDomainTarget(target);
+				publish(target);
+				watch(target);
+				stop();
+				return;
+			}
+			if (Date.now() - started > DOMAIN_PROBE_TIMEOUT_MS) {
+				domain.ready = true;
+				domain.empty = true;
+				domain.height = 0;
+				domain.error = request.slot === 'settings.models.sign-in' ? 'sign-in-not-active' : 'slot-not-rendered';
+				stop();
+			}
+		} catch (error) {
+			domain.ready = true;
+			domain.empty = true;
+			domain.height = 0;
+			domain.error = 'probe-failed';
+			stop();
+		}
+	};
+	timer = window.setInterval(tick, DOMAIN_PROBE_INTERVAL_MS);
+	tick();
+	ctx.effect(() => () => {
+		stop();
+		if (observer !== null) { try { observer.disconnect(); } catch (error) { /* 已卸载 */ } }
+	}, PKG + ': settings domain probe');
+}
+
+/**
+ * 设置域槽位模式入口。
+ * @param ctx - 客户端根上下文。
+ */
+function applySettingsDomainMode(ctx) {
+	activeMode = MODE_SETTINGS_DOMAIN;
+	installStyles();
+	installDomainStyles();
+	const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+	if (root !== null) root.setAttribute(MODE_ATTR, MODE_SETTINGS_DOMAIN);
+	const request = readDomainRequest();
+	const domain = {
+		slot: request !== null ? request.slot : '',
+		key: request !== null ? request.key : '',
+		ready: request === null,
+		empty: true,
+		height: 0,
+		error: request === null ? 'invalid-slot' : ''
+	};
+	globalThis[DOMAIN_BRIDGE_GLOBAL] = { snapshot: () => ({
+		slot: domain.slot,
+		key: domain.key,
+		ready: domain.ready === true,
+		empty: domain.empty === true,
+		height: domain.height,
+		error: domain.error
+	}) };
+	ctx.effect(() => () => {
+		if (globalThis[DOMAIN_BRIDGE_GLOBAL] !== undefined) delete globalThis[DOMAIN_BRIDGE_GLOBAL];
+		if (root !== null) root.removeAttribute(MODE_ATTR);
+		removeDomainStyles();
+		removeStyles();
+	}, PKG + ': settings domain mode entry');
+	if (request === null) return;
+
+	const section = DOMAIN_SECTION_ROUTES[request.slot];
+	if (section !== undefined) {
+		domainSectionId = section;
+		ctx.effect(() => ctx.slots.inject('main', () => {
+			const dispose = ctx.slots.register({ name: 'main', key: DOMAIN_MAIN_KEY }, SettingsDomainSectionBody);
+			try {
+				if (ctx.layout !== null && ctx.layout !== undefined && typeof ctx.layout.selectPanel === 'function') {
+					ctx.layout.selectPanel(DOMAIN_MAIN_KEY);
+				}
+			} catch (error) { /* 选择失败由探针超时如实报空，不阻断页面 */ }
+			return () => { dispose(); };
+		}), PKG + ': settings domain section panel');
+	} else if (DOMAIN_CONNECTOR_SLOTS.has(request.slot)) {
+		try {
+			if (ctx.layout !== null && ctx.layout !== undefined && typeof ctx.layout.selectPanel === 'function') {
+				ctx.layout.selectPanel('plugins');
+			}
+		} catch (error) { /* 同上：保留探针的明确失败出口 */ }
+	}
+	startDomainProbe(ctx, request, domain);
 }
 
 /**
@@ -6202,6 +7558,8 @@ function applyMainPanelMode(ctx) {
  * `[data-plugin-config]` 区块。原生据此把第三方插件的配置表单原样呈现，不改插件、不重画控件。
  */
 const MODE_PLUGIN_CONFIG = 'plugin-config';
+/** 插件管理器槽位：按 slot + target 把 stock 插件页里的原版贡献块单独露出。 */
+const MODE_PLUGIN_MANAGER_SLOT = 'plugin-manager-slot';
 const PLUGIN_CONFIG_GLOBAL = '__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__';
 const PLUGIN_CONFIG_ATTR = 'data-dshm-native-plugin-config';
 // 配置区块在原版详情里是**孙子辈**（`.detail > .detailSections > section[data-plugin-config]`），
@@ -6410,17 +7768,80 @@ const MODE_CONVERSATION_NODE = 'conversation-node';
 const MODE_COMMAND_VIEW = 'command-view';
 const MODE_TOOL_NODE = 'tool-node';
 const MODE_TRAJECTORY_NODE = 'trajectory-node';
+/*
+ * 正文节点族共用「同一条原位通道」（wave6）：命令 / 工具两族以前各自挂一块整页 ArkWeb
+ * （`command-view` / `tool-node`），无插件时也要付两份页面成本，而且两块整页浮层互相
+ * 争指针。这里把它们并到**一条** `node-lane` 文档里：一次加载同时承载两族的已核验 seat，
+ * 按原生实测矩形逐节点定位；没有注册 / 没有矩形就什么都不画。
+ * 轨迹族保持独立 mode（它要切原版轨迹视图），但共用同一套矩形契约与 CSS。
+ */
+const MODE_NODE_LANE = 'node-lane';
+/** 原位通道承载的 kind：与 CHAT_NODE_SEAT_KINDS 里的规范 kind 同名。 */
+const NODE_LANE_KINDS = ['command-view', 'tool-node'];
+/**
+ * 原生实测的节点矩形（wave6）：`{ sessionId, mode, rects: [{ key, x, y, width, height }] }`。
+ * 由 ArkUI 侧按**真实节点 key + onAreaChange**逐条写入，滚动 / 复用 / 卸载时整份替换。
+ * 坐标单位是 CSS px（= ArkUI vp），相对承载正文的那块 Stack；页面只做逐条精确命中。
+ */
+const SEAT_GEOMETRY_GLOBAL = '__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__';
+/** 已按原生矩形定位的 seat 标记：只有带这个属性的 seat 会改写成原位，其余一律不显示。 */
+const SEAT_GEOMETRY_ATTR = 'data-dshm-native-seat-geometry';
+/** 单次几何载荷的条目上限：异常界面不能让矩形清单无限增长。 */
+const MAX_SEAT_RECTS = 32;
+/** 单条坐标的合理上界（px）：越界一律视为坏值，按未命中处理。 */
+const MAX_SEAT_RECT_COORD = 32768;
+/**
+ * 本拍锚定账本（模块级，单文档单实例）：只有 applySeatGeometry 真的写成功的 seat 才入账。
+ * 宿主只认这份账本回报的 key + 坐标 + 会话 + 版本，命中区因此不可能靠"还记得的旧矩形"存在。
+ */
+let seatAnchorLedger = { mode: '', sessionId: '', version: '', anchors: [] };
+/** 空账本：占位常量，读侧只比较字段，不做原地修改。 */
+const EMPTY_ANCHOR_LEDGER = { mode: '', sessionId: '', version: '', anchors: [] };
 const ASSISTANT_RENDER_ROOT_ATTR = 'data-dshm-native-assistant-render';
 const ASSISTANT_RENDER_VISIBLE_ATTR = 'data-dshm-native-assistant-render-visible';
 const ASSISTANT_RENDER_ROOT_SELECTOR = '[' + ASSISTANT_RENDER_ROOT_ATTR + ']';
 const ASSISTANT_RENDER_VISIBLE_SELECTOR = '[' + ASSISTANT_RENDER_VISIBLE_ATTR + ']';
+/**
+ * 正文子槽的原版渲染锚点：assistant-render 已验证唯一 message root 之后，只给**真实注册**
+ * 的槽位在其原版 DOM 上打专用标记，CSS 仅放行这些标记。未注册 / 找不到锚点一律不打标，
+ * 原版消息面照旧由 assistant-render 整体渲染，不重画、不遮挡。
+ *
+ * `scope: 'column'` 的槽位（flow / text-interaction）是列级兄弟，不在 seat 子树内，
+ * 从已验证 root 的 `[data-chat-flow]` 列祖先里找；其余从 root 内找。
+ */
+const CHAT_BODY_SLOT_ANCHORS = [
+	{ slot: 'conversation.chat.flow', scope: 'column', selector: '[data-slot="conversation.chat.flow"]' },
+	{ slot: 'conversation.chat.markdown.fence', scope: 'message',
+		selector: '[data-slot="conversation.chat.markdown.fence"]' },
+	{ slot: 'conversation.chat.text-interaction', scope: 'column',
+		selector: '[data-text-interaction-surface]' },
+	{ slot: 'conversation.chat.reasoning.content', scope: 'message',
+		selector: '[data-slot="conversation.chat.reasoning.content"]' },
+	{ slot: 'conversation.images.content', scope: 'message',
+		selector: '[data-slot="conversation.images.content"]' }
+];
+const CHAT_SLOT_ATTR = 'data-dshm-native-chat-slot';
+const CHAT_SLOT_VISIBLE_ATTR = 'data-dshm-native-chat-slot-visible';
 // assistant-step 单 kind 选座器：旧 assistant-render 路径仍只认这一类 seat，保持唯一性守卫。
 const ASSISTANT_RENDER_SEAT_SELECTOR = '[data-chat-flow-kind="assistant-step"]';
-// assistant-step 注册树声明的正文子槽（核心 register-node-renderers.ts 的 assistant-step
-// children）：注册信号只统计这些真正落在助手消息 seat 内的槽位；视图级 / 独立节点 kind 不纳入。
+// assistant-render 正文注册面：assistant-step 注册树子槽 + 视图级正文槽。
+// 前两条仍来自 register-node-renderers.ts 的 assistant-step children；后三条是 ChatView
+// 自己在同一列上渲染的 flow / markdown.fence / text-interaction。它们不在 seat 子树内，
+// 但都落在 assistant-render 已承载的**同一份原版消息列**里，所以按真实注册信号统一投影。
+// 只统计第三方注册：核心 ui-chat / ui-attachment 自己也会注册 flow / fence / images.content，
+// 若把官方条目算进来，空插件会话也会点亮原版入口（违反“未注册不遮挡”）。
 const ASSISTANT_RENDER_CHAT_BODY_SLOTS = [
 	'conversation.chat.reasoning.body',
-	'conversation.chat.message.images'
+	'conversation.chat.message.images',
+	'conversation.chat.flow',
+	'conversation.chat.markdown.fence',
+	'conversation.chat.text-interaction'
+];
+// Factory 槽：没有可数的 register() 条目（工厂只保留唯一 definition），按 factory 定义来源
+// 判定第三方。conversation.images.content 的核心 ui-attachment 定义会被剔除。
+const ASSISTANT_RENDER_CHAT_FACTORY_SLOTS = [
+	'conversation.chat.reasoning.content',
+	'conversation.images.content'
 ];
 // user-before：与助手消息面共用会话 / 目标 / 状态骨架；页面侧独立产出一个
 // `data-dshm-native-user-before=<messageId>` 标记，值必须逐字命中目标消息，并写共享
@@ -6448,16 +7869,48 @@ function chatNodeSeatSelector(entry) {
 }
 const CHAT_NODE_SEAT_SELECTOR = CHAT_NODE_SEAT_KINDS.map(chatNodeSeatSelector).join(',');
 // 各 kind 族内统计注册信号的槽名白名单；assistant-step 仍沿用旧白名单，互不串账。
+/**
+ * 动态 Cordis 包在 `cordis_run` 卡内的真实业务子槽（原版 `CordisRunRow.tsx:121`
+ * `renderSlot('tool.view.cordis', {pluginId, packageId, pluginRunId})`）。
+ * 它是**工具 call 行内部**的 keyed 会话子槽，不是 `main-panel` 的 cordis 客户端页
+ * （后者由 `panel.cordis` / `CORDIS_MODULE_PREFIX` 定向，互不混用）。因此它只进
+ * `tool-node` 族的注册白名单，不新增 seat / kind：可见性、命中与实测矩形都沿父
+ * 工具 call 的规范节点 key `${'tool-call'.length}:tool-call${callId}` 走。
+ * 动态包按 `dyn/<pluginId>` 注册，本族按真实外部来源计入；这与 `shellSlotThirdParty`
+ * 对 `dyn/` 的排除是两套口径（那个只服务于整壳侧栏槽），勿混用。
+ */
+const TOOL_VIEW_CORDIS_SLOT = 'tool.view.cordis';
 const CHAT_NODE_SEAT_SLOTS = {
 	'assistant-step': ASSISTANT_RENDER_CHAT_BODY_SLOTS,
 	'command-view': ['conversation.chat.commandview'],
-	'tool-node': ['tool.call.toolview', 'tool.call.images'],
+	'tool-node': ['tool.call.toolview', 'tool.call.images', TOOL_VIEW_CORDIS_SLOT],
 	'user-node': ['conversation.chat.user.images', 'conversation.chat.user.content',
 		'conversation.user.text.node', 'conversation.user.text'],
 	'trajectory-node': ['conversation.trajectory.images']
 };
 /** 快照带出的 seat 节点上限：异常页面不能让清单无限增长。 */
 const MAX_SEAT_NODES = 64;
+/**
+ * 节点族可视化（wave5）：wave4 的选座扫描只把 seat 带进快照，页面 CSS 却仍按
+ * assistant-actions 的根标记派生 —— command / tool-call / trajectory 三类 seat 上
+ * 根本没有那个根标记，结果是「整页被藏起来、屏上什么都没有」。这里给**同一次判定**
+ * 命中的 seat 打一个专用可见属性，CSS 只放行这个属性，不再借别的族的根。
+ */
+const SEAT_VISIBLE_ATTR = 'data-dshm-native-seat-visible';
+const SEAT_VISIBLE_SELECTOR = '[' + SEAT_VISIBLE_ATTR + ']';
+/**
+ * 轨迹行可重入锚点（wave5）：轨迹包编译产物里 `data-chat-flow-kind` / `data-chat-node-key`
+ * 都是 0 命中（已 grep 核对），但每个视图行 `<tr>` 都带稳定的 `data-trajectory-row-key`。
+ * 这里做**可重入**标记：只给还没有 kind 的行补 kind / node-key，卸载时只摘掉自己写过的那
+ * 一份；不改第三方包文件，也不伪造行内容。行出现 / 复用 / 卸载都由同一个观察器收敛。
+ */
+const TRAJECTORY_ROW_SELECTOR = 'tr[data-trajectory-row-key]';
+const TRAJECTORY_ROW_KEY_ATTR = 'data-trajectory-row-key';
+const TRAJECTORY_ROW_KIND = 'trajectory';
+/** 原版轨迹视图的注册 id（轨迹包 index.ts 的 `id: 'trajectory'`）。 */
+const TRAJECTORY_VIEW_ID = 'trajectory';
+const CHAT_FLOW_KIND_ATTR = 'data-chat-flow-kind';
+const CHAT_NODE_KEY_ATTR = 'data-chat-node-key';
 const ASSISTANT_ACTIONS_TARGET_GLOBAL = '__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__';
 const ASSISTANT_ACTIONS_STATUS_GLOBAL = '__DSHM_NATIVE_ASSISTANT_ACTIONS_STATUS__';
 const ASSISTANT_ACTIONS_ROOT_ATTR = 'data-dshm-native-assistant-actions';
@@ -6528,7 +7981,11 @@ const ASSISTANT_RENDER_CSS = ASSISTANT_ACTIONS_CSS
 	.split(ASSISTANT_RENDER_MODE_PREFIX + ' [role="dialog"]')
 	.join(ASSISTANT_RENDER_MODE_PREFIX + ':has(' + ASSISTANT_RENDER_VISIBLE_SELECTOR + ') [role="dialog"]')
 	+ ASSISTANT_RENDER_MODE_PREFIX + ' ' + ASSISTANT_RENDER_VISIBLE_SELECTOR
-	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
+	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}'
+	// 正文子槽：只放行已由 syncChatBodySlotAnchors() 在唯一精确消息根里验证过、且当前
+	// 确有第三方注册的锚点。没有标记的节点不受影响，空注册时整页与没有本插件时一致。
+	+ ASSISTANT_RENDER_MODE_PREFIX + ' [' + CHAT_SLOT_ATTR + ']{visibility:visible!important}'
+	+ ASSISTANT_RENDER_MODE_PREFIX + ' [' + CHAT_SLOT_VISIBLE_ATTR + ']{visibility:visible!important}';
 
 // user-before：与 assistant-render 同构派生，但只命中通过快照验证的专用可见属性；
 // CSS 不直接命中原始 user-before marker，错误 / 重复 / 空内容在判定前不会被点亮。
@@ -6540,13 +7997,189 @@ const USER_BEFORE_CSS = ASSISTANT_ACTIONS_CSS
 	.join(USER_BEFORE_MODE_PREFIX + ':has(' + USER_BEFORE_VISIBLE_SELECTOR + ') [data-shell-overlay]')
 	.split(USER_BEFORE_MODE_PREFIX + ' [role="dialog"]')
 	.join(USER_BEFORE_MODE_PREFIX + ':has(' + USER_BEFORE_VISIBLE_SELECTOR + ') [role="dialog"]')
-	+ USER_BEFORE_MODE_PREFIX + ' ' + USER_BEFORE_VISIBLE_SELECTOR
-	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
++ USER_BEFORE_MODE_PREFIX + ' ' + USER_BEFORE_VISIBLE_SELECTOR
++ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
 
-// 节点族（conversation-node / command-view / tool-node / trajectory-node）：复用助手卡
-// 基底 CSS，只把模式名换成本族 mode；可见性门由快照 bodyReady 承担，CSS 不直接命中原始 seat。
+/**
+ * 用户节点子槽面（第三轮）：`user-images` / `user-content` / `user-text` /
+ * `user-text-node`。
+ *
+ * 每个槽一条**独立 mode**，页面侧在 `UserMessageNodeView` 里只渲染该槽的**原版注册内容**
+ * （`renderSlot` / `renderFactorySlot` 真渲染，不重画控件），宿主侧按「槽名 + 精确消息
+ * 目标」扫描唯一标记。槽没有第三方注册时快照报 `user-slot-unregistered` 且不点亮任何
+ * 可见属性，原生气泡保持原样、不被遮挡；注册了就只在目标消息的对应位置露出一块。
+ *
+ * 四个 mode 与 `user-before` 共用会话绑定 / 状态 RPC / 有界卡片，只是扫描器与可见
+ * 属性不同，因此都走同一份 `applyAssistantActionsMode`，不新开一条会话链。
+ */
+const MODE_USER_IMAGES = 'user-images';
+const MODE_USER_CONTENT = 'user-content';
+const MODE_USER_TEXT = 'user-text';
+const MODE_USER_TEXT_NODE = 'user-text-node';
+const USER_SLOT_SURFACES = [
+	{ mode: MODE_USER_IMAGES, slot: 'conversation.chat.user.images', attr: 'data-dshm-native-user-images' },
+	{ mode: MODE_USER_CONTENT, slot: 'conversation.chat.user.content', attr: 'data-dshm-native-user-content' },
+	{ mode: MODE_USER_TEXT, slot: 'conversation.user.text', attr: 'data-dshm-native-user-text' },
+	{ mode: MODE_USER_TEXT_NODE, slot: 'conversation.user.text.node', attr: 'data-dshm-native-user-text-node' }
+];
+/** 子槽面可见属性：四槽共用，值是被验证过的消息 id（CSS 只放行它）。 */
+const USER_SLOT_VISIBLE_ATTR = 'data-dshm-native-user-slot-visible';
+const USER_SLOT_VISIBLE_SELECTOR = '[' + USER_SLOT_VISIBLE_ATTR + ']';
+/** 子槽未注册：原生据此关掉浮层，保留原生用户气泡。 */
+const USER_SLOT_UNREGISTERED = 'user-slot-unregistered';
+
+/** 按 mode 找子槽条目；不属于子槽族返回 null。 */
+function userSlotSurfaceForMode(mode) {
+	for (const entry of USER_SLOT_SURFACES) {
+		if (entry.mode === mode) return entry;
+	}
+	return null;
+}
+
+/**
+ * 子槽 CSS：与 `user-before` 同构派生，只把根属性换成共用可见属性、模式名换成该槽 mode。
+ * 原始页面标记永不直接展示，必须先通过 `scanUserSlot` 才由可见属性点亮。
+ */
+function userSlotSurfaceCss(mode) {
+	const prefix = 'html[data-dshm-native-plugin-surface="' + mode + '"]';
+	return ASSISTANT_ACTIONS_CSS
+		.split(ASSISTANT_ACTIONS_ROOT_ATTR).join(USER_SLOT_VISIBLE_ATTR)
+		.split(MODE_ASSISTANT_ACTIONS).join(mode)
+		.split(prefix + ' [data-shell-overlay]')
+		.join(prefix + ':has(' + USER_SLOT_VISIBLE_SELECTOR + ') [data-shell-overlay]')
+		.split(prefix + ' [role="dialog"]')
+		.join(prefix + ':has(' + USER_SLOT_VISIBLE_SELECTOR + ') [role="dialog"]')
+		+ prefix + ' ' + USER_SLOT_VISIBLE_SELECTOR
+		+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
+}
+
+/**
+ * 子槽的**第三方真实注册检测**：只看台账里该槽的生效项，且只认外部 Web 模块
+ * （随包官方注册不算第三方，否则原生气泡会被官方默认内容顶掉）。读数缺失即未注册，
+ * 不臆造注册事实。
+ * @param ctx - 客户端根上下文。
+ * @param slot - 槽名。
+ * @returns 是否存在外部模块的生效注册。
+ */
+function userSlotRegistered(ctx, slot) {
+	let entries = [];
+	try {
+		entries = liveEntries(ctx, slot) ?? [];
+	} catch (error) {
+		return false;
+	}
+	if (!Array.isArray(entries)) return false;
+	for (const entry of entries) {
+		if (entry !== null && entry !== undefined && isExternalWebModule(entry.module)) return true;
+	}
+	return false;
+}
+
+/**
+ * 子槽精确扫描：唯一标记上的消息 id 与会话都必须逐字命中目标；内容按直接子元素计数
+ * （没有元素子节点时非空文本记 1）。零内容即 empty，多标记 / 跨目标一律拒绝。
+ */
+function scanUserSlot(target, surface) {
+	const fail = (status) => ({ status, children: 0, marker: null });
+	if (target === null || typeof document === 'undefined' || document === null) {
+		return fail('assistant-actions-missing');
+	}
+	let list = [];
+	try {
+		list = document.querySelectorAll('[' + surface.attr + ']');
+	} catch (error) {
+		return fail('assistant-actions-missing');
+	}
+	if (list.length === 0) return fail('assistant-actions-missing');
+	if (list.length > 1) return fail('assistant-actions-ambiguous');
+	const marker = list[0];
+	if (readAssistantActionsAttrText(marker, surface.attr) !== target.messageId
+		|| readAssistantActionsAttrText(marker, USER_BEFORE_SESSION_ATTR) !== target.sessionId) {
+		return fail('assistant-actions-target-mismatch');
+	}
+	let count = 0;
+	try {
+		if (typeof marker.childElementCount === 'number') {
+			count = marker.childElementCount;
+		} else if (marker.children !== null && typeof marker.children === 'object'
+			&& typeof marker.children.length === 'number') {
+			count = marker.children.length;
+		}
+	} catch (error) {
+		count = 0;
+	}
+	if (count <= 0) {
+		let text = '';
+		try {
+			text = typeof marker.textContent === 'string' ? marker.textContent : '';
+		} catch (error) {
+			text = '';
+		}
+		count = text.trim().length > 0 ? 1 : 0;
+	}
+	if (count <= 0) return { status: 'assistant-actions-empty', children: 0, marker: null };
+	return { status: 'ready', children: count, marker };
+}
+
+/** 子槽可见标记：只在已验证的唯一 marker 上挂共用可见属性，新旧不同才摘旧挂新。 */
+function syncUserSlotVisible(previous, next, surface) {
+	if (previous === next) return next;
+	if (previous !== null) {
+		try {
+			previous.removeAttribute(USER_SLOT_VISIBLE_ATTR);
+		} catch (error) { /* 非元素节点 */ }
+	}
+	if (next === null) return null;
+	try {
+		next.setAttribute(USER_SLOT_VISIBLE_ATTR, readAssistantActionsAttrText(next, surface.attr));
+	} catch (error) { /* 非元素节点 */ }
+	return next;
+}
+
+// 节点族（node-lane / conversation-node / command-view / tool-node / trajectory-node）：不再从
+// assistant-actions 的根标记派生（那三族根本没有那个根，会整页空白），而是按本轮
+// 「已核验 seat」专用可见属性放行：
+//   · 只藏 `body` 的 visibility，不卸载：原版控件绑定 / 焦点 / 主题 token 都保留；
+//   · 已核验 seat **不再收成顶部浮卡**：矩形由原生按真实节点 key + onAreaChange 实测后
+//     逐条推来，页面把 seat 直接固定在原位（inline 几何），插件原 UI / 交互 / 命中全保留；
+//   · 没有原生矩形的 seat 一律不显示 —— 空态不占位、不挡正文、不冒充原行；
+//   · 原版交互出来的模态 / portal 仍按同一套 :has 门放行，避免把无关 portal 点亮。
 function nodeFamilySurfaceCss(mode) {
-	return ASSISTANT_ACTIONS_CSS.split(MODE_ASSISTANT_ACTIONS).join(mode);
+	const prefix = 'html[data-dshm-native-plugin-surface="' + mode + '"]';
+	if (mode === MODE_TRAJECTORY_NODE) {
+		/*
+		 * 轨迹族是**整面替换**：原生轨迹表与插件轨迹表是同一件东西的两种画法，
+		 * 不该叠在一起、也不该收成顶部浮卡。页面切到原版轨迹视图后，已核验的行
+		 * 直接铺满承载面（`inset:0`），滚动与交互都交给原版表；未核验时 body 仍隐藏。
+		 */
+		return [
+			prefix + '{background:transparent!important}',
+			prefix + ' body{visibility:hidden!important;background:transparent!important}',
+			prefix + ' ' + SEAT_VISIBLE_SELECTOR + '{visibility:visible!important;position:fixed!important;' +
+				'inset:0!important;width:100%!important;height:100%!important;transform:none!important;' +
+				'z-index:85!important;margin:0!important;padding:0!important;overflow:auto!important;' +
+				'overscroll-behavior:contain;box-sizing:border-box;background:transparent!important;' +
+				'border:0!important;border-radius:0!important;box-shadow:none!important;' +
+				'color:var(--dsw-alias-label-primary,#1f2328)}',
+			prefix + ' [data-shell-overlay]:has([role="dialog"]){visibility:visible!important;z-index:100!important}',
+			prefix + ' [role="dialog"][aria-modal="true"]{visibility:visible!important;z-index:100!important}'
+		].join('');
+	}
+	return [
+		prefix + '{background:transparent!important}',
+		prefix + ' body{visibility:hidden!important;background:transparent!important}',
+		// 只给“反隐藏”与命中所需的骨架：位置 / 尺寸全部来自原生实测的内联几何。
+		prefix + ' ' + SEAT_VISIBLE_SELECTOR + '{visibility:visible!important;position:fixed!important;' +
+			'inset:auto!important;left:0!important;top:0!important;transform:none!important;' +
+			'z-index:85!important;margin:0!important;padding:0!important;' +
+			'overflow:hidden!important;overscroll-behavior:contain;box-sizing:border-box;' +
+			'background:transparent!important;border:0!important;border-radius:0!important;' +
+			'box-shadow:none!important;color:var(--dsw-alias-label-primary,#1f2328)}',
+		// 关键纪律：没有原生矩形 ⇒ 不显示。顶部浮卡 / 居中兜底一律不再出现。
+		prefix + ' ' + SEAT_VISIBLE_SELECTOR + ':not([' + SEAT_GEOMETRY_ATTR + ']){display:none!important}',
+		prefix + ' [data-shell-overlay]:has([role="dialog"]){visibility:visible!important;z-index:100!important}',
+		prefix + ' [role="dialog"][aria-modal="true"]{visibility:visible!important;z-index:100!important}'
+	].join('');
 }
 
 function readAssistantActionsAttrText(node, name) {
@@ -6786,6 +8419,62 @@ function syncAssistantRenderVisible(previous, next) {
 }
 
 /**
+ * 正文子槽原版渲染锚点同步：只对**当前有第三方注册**的槽位，在已验证的唯一精确消息
+ * root（或它在同一列上的列级兄弟）里找唯一真实锚点，并挂 `CHAT_SLOT_ATTR` /
+ * `CHAT_SLOT_VISIBLE_ATTR`。找不到锚点、重复锚点、未注册时都不打标 —— CSS 因此不可能
+ * 放行未经确认的节点；空注册时整页与没有本插件时一致。
+ *
+ * 每个槽独立记忆上一次标记的元素：注册消失 / root 变化 / 槽位注销时只摘该槽自己的标记，
+ * 不触碰原版节点上的其它属性。
+ * @param previous - 上次标记表 `Map<slot, element>`。
+ * @param marker - 已通过扫描的唯一 assistant-render 根；null 表示当前不可见。
+ * @param names - 当前确有第三方注册的槽位名清单。
+ * @param sessionId - 已通过目标校验的会话 id（写进可见属性，便于原生侧会话隔离核对）。
+ * @returns 本次标记表。
+ */
+function syncChatBodySlotAnchors(previous, marker, names, sessionId) {
+	const next = new Map();
+	const wanted = new Set(Array.isArray(names) ? names : []);
+	let column = null;
+	if (marker !== null && marker !== undefined && typeof marker.closest === 'function') {
+		try {
+			column = marker.closest('[data-chat-flow]');
+		} catch (error) {
+			column = null;
+		}
+	}
+	for (const entry of CHAT_BODY_SLOT_ANCHORS) {
+		if (!wanted.has(entry.slot)) continue;
+		const scope = entry.scope === 'column' ? (column !== null ? column : marker) : marker;
+		if (scope === null || scope === undefined) continue;
+		let list = [];
+		try {
+			list = typeof scope.querySelectorAll === 'function' ? scope.querySelectorAll(entry.selector) : [];
+		} catch (error) {
+			continue;
+		}
+		if (list === null || list === undefined || list.length !== 1) continue;
+		const node = list[0];
+		if (node === null || node === undefined) continue;
+		try {
+			node.setAttribute(CHAT_SLOT_ATTR, entry.slot);
+			node.setAttribute(CHAT_SLOT_VISIBLE_ATTR, typeof sessionId === 'string' ? sessionId : '');
+		} catch (error) {
+			continue;
+		}
+		next.set(entry.slot, node);
+	}
+	for (const [slot, node] of previous) {
+		if (next.get(slot) === node) continue;
+		try {
+			node.removeAttribute(CHAT_SLOT_ATTR);
+			node.removeAttribute(CHAT_SLOT_VISIBLE_ATTR);
+		} catch (error) { /* 非元素节点 */ }
+	}
+	return next;
+}
+
+/**
  * user-before 精确扫描：唯一标记的两个属性必须逐字命中目标 messageId 与会话；
  * 内容按直接子元素计数（无元素子节点时非空 textContent 记 1），零内容即 empty（复用既有空态卡），多标记 / 跨目标一律拒绝。
  */
@@ -6888,16 +8577,401 @@ function scanConversationNodeSeat(target, mode) {
 	return { status: 'ready', children: list.length, marker: list[0] };
 }
 
+/**
+ * 原位通道的扫描：命令 / 工具两族的 seat 合起来算一族结论。
+ * 一条都没命中 ⇒ empty（宿主据此保持透明、不拦指针）；命中至少一条 ⇒ ready。
+ * 不判 ambiguous：两族并列多条本来就是通道的正常形态，逐节点投影。
+ * @param target - 精确会话目标（空会话在入口就被挡掉，这里只认非 null）。
+ * @returns `{ status, children, marker }`，与其它节点族扫描同形。
+ */
+function scanNodeLaneSeats(target) {
+	if (target === null || typeof document === 'undefined' || document === null) {
+		return { status: 'assistant-actions-missing', children: 0, marker: null };
+	}
+	let total = 0;
+	let marker = null;
+	for (const selector of nodeSeatSelectorsForMode(MODE_NODE_LANE)) {
+		let list = [];
+		try { list = document.querySelectorAll(selector); } catch (error) { continue; }
+		total += list.length;
+		if (marker === null && list.length > 0) marker = list[0];
+	}
+	if (total === 0) return { status: 'assistant-actions-empty', children: 0, marker: null };
+	return { status: 'ready', children: total, marker };
+}
+
+/**
+ * 节点族可见标记（wave5）：只认该族 DOM 里**第一个**已核验 seat，给它挂
+ * `data-dshm-native-seat-visible`，旧的自动摘掉。与快照同一套「精确会话 + 至少一个 seat」
+ * 判定，其它情况一律不高亮；一族并列多个 seat 时只投影首个（多 seat 并列容器留后续）。
+ * @param previous - 上一轮挂过属性的节点（可能已卸载）。
+ * @param mode - 本族 mode。
+ * @returns 本轮挂上属性的节点（无则 null）。
+ */
+function syncSeatFamilyVisible(previous, mode) {
+	const entry = chatNodeSeatEntryForMode(mode);
+	if (entry === null) return previous;
+	let next = null;
+	try {
+		const list = document.querySelectorAll(chatNodeSeatSelector(entry));
+		next = list.length > 0 ? list[0] : null;
+	} catch (error) {
+		next = null;
+	}
+	if (previous === next) return next;
+	if (previous !== null) {
+		try {
+			if (typeof previous.removeAttribute === 'function') previous.removeAttribute(SEAT_VISIBLE_ATTR);
+		} catch (error) { /* 非元素节点 */ }
+	}
+	if (next !== null) {
+		try {
+			if (typeof next.setAttribute === 'function') next.setAttribute(SEAT_VISIBLE_ATTR, entry.kind);
+		} catch (error) { /* 非元素节点 */ }
+	}
+	return next;
+}
+
+/**
+ * 摘掉本族可见属性（无节点 / 未注册 / 卸载）：只动我们自己写的那个属性。
+ * @param previous - 上一轮挂过属性的节点（可能已卸载）。
+ * @returns 恒为 null，便于调用点直接回写状态。
+ */
+function clearSeatFamilyVisible(previous) {
+	if (previous === null || previous === undefined) return null;
+	// 原位通道一轮会命中多条 seat：数组按条回收，单条按原行为回收。
+	if (Array.isArray(previous)) {
+		for (const node of previous) {
+			try {
+				if (typeof node.removeAttribute === 'function') node.removeAttribute(SEAT_VISIBLE_ATTR);
+			} catch (error) { /* 非元素节点 */ }
+		}
+		return null;
+	}
+	try {
+		if (typeof previous.removeAttribute === 'function') previous.removeAttribute(SEAT_VISIBLE_ATTR);
+	} catch (error) { /* 非元素节点 */ }
+	return null;
+}
+
+/**
+ * 原位通道的可见标记：命令 / 工具两族的**所有**已核验 seat 都挂同一套属性。
+ * 与 `syncSeatFamilyVisible` 同一判定口径（注册 + 会话已在宿主的注入闸门里），
+ * 差异只在"一族并列多条时不止投影首个"—— 原位几何本来就是逐节点定位。
+ * @param previous - 上一轮挂过属性的节点或节点数组（可能已卸载）。
+ * @returns 本轮挂上属性的节点数组（无则空数组）。
+ */
+function syncNodeLaneSeats(previous) {
+	const next = [];
+	if (typeof document === 'undefined' || document === null) return next;
+	for (const entry of CHAT_NODE_SEAT_KINDS) {
+		if (!NODE_LANE_KINDS.includes(entry.kind)) continue;
+		let list = [];
+		try { list = document.querySelectorAll(chatNodeSeatSelector(entry)); } catch (error) { continue; }
+		for (let i = 0; i < list.length && next.length < MAX_SEAT_NODES; i++) {
+			const node = list[i];
+			if (!node || typeof node !== 'object') continue;
+			next.push(node);
+			try {
+				if (typeof node.setAttribute === 'function') node.setAttribute(SEAT_VISIBLE_ATTR, entry.kind);
+			} catch (error) { /* 非元素节点 */ }
+		}
+	}
+	const stale = Array.isArray(previous) ? previous : (previous === null || previous === undefined ? [] : [previous]);
+	for (const node of stale) {
+		if (next.includes(node)) continue;
+		try {
+			if (typeof node.removeAttribute === 'function') node.removeAttribute(SEAT_VISIBLE_ATTR);
+		} catch (error) { /* 非元素节点 */ }
+	}
+	return next;
+}
+
+/**
+ * 本 mode 承载的规范 kind 集合：`node-lane` 一条文档同时承载命令 / 工具两族，
+ * 其余节点族按注册表单 kind（轨迹族仍是独立 view）。
+ * @param mode - 生效模式。
+ * @returns 规范 kind 数组；非节点族返回空数组。
+ */
+function nodeSeatKindsForMode(mode) {
+	if (mode === MODE_NODE_LANE) return NODE_LANE_KINDS.slice();
+	const entry = chatNodeSeatEntryForMode(mode);
+	return entry === null ? [] : [entry.kind];
+}
+
+/**
+ * 本 mode 要扫的 seat 选择器：与 `nodeSeatKindsForMode` 同源，一族可对应多个规范 kind。
+ * @param mode - 生效模式。
+ * @returns DOM 选择器数组（去重）。
+ */
+function nodeSeatSelectorsForMode(mode) {
+	const selectors = [];
+	for (const entry of CHAT_NODE_SEAT_KINDS) {
+		if (nodeSeatKindsForMode(mode).includes(entry.kind) && !selectors.includes(chatNodeSeatSelector(entry))) {
+			selectors.push(chatNodeSeatSelector(entry));
+		}
+	}
+	return selectors;
+}
+
+/**
+ * 原位通道是否真有插件注册：命令 / 工具任一族的族槽出现在台账读数里才算注册。
+ * 未注册 ⇒ 没有要投影的插件 UI，宿主不建这份文档、原生行照常可读。
+ * @param state - 客户端根状态（seatSlotNames 随台账订阅刷新）。
+ * @returns 是否有任一被承载的族完成注册。
+ */
+function nodeLaneRegistered(state) {
+	if (!Array.isArray(state.seatSlotNames)) return false;
+	return state.seatSlotNames.some((entry) => entry && NODE_LANE_KINDS.includes(entry.kind));
+}
+
+/**
+ * 读取原生实测的节点矩形。
+ *
+ * **双匹配**：载荷的 `sessionId` 必须与注入的精确会话逐字相等，`mode` 必须是本模式；
+ * 每条矩形的 `key` 还要与 seat 的核心节点 key 逐字相等（`${kind.length}:${kind}${id}`），
+ * 不做末段 / 前缀变体。任一不符、坏 JSON、越界坐标、非正尺寸都按「没有矩形」处理 ——
+ * 宁可这条 seat 不显示，也不把别的会话 / 别的节点 / 坏几何画到当前正文上。
+ * @param mode - 生效模式。
+ * @returns Map<节点 key, {x,y,width,height}>；无可用几何返回 null。
+ */
+function readSeatGeometryPayload(mode) {
+	let raw = null;
+	try { raw = globalThis[SEAT_GEOMETRY_GLOBAL]; } catch (error) { return null; }
+	if (!raw || typeof raw !== 'object') return null;
+	const sessionId = readSessionId();
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	if (raw.sessionId !== sessionId || raw.mode !== mode) return null;
+	const version = typeof raw.version === 'string' && raw.version.length <= 64 ? raw.version : '';
+	const list = Array.isArray(raw.rects) ? raw.rects : [];
+	const rects = new Map();
+	for (let i = 0; i < list.length && rects.size < MAX_SEAT_RECTS; i++) {
+		const row = list[i];
+		if (!row || typeof row !== 'object') continue;
+		if (typeof row.key !== 'string' || row.key.length === 0 || row.key.length > 512) continue;
+		const x = Number(row.x);
+		const y = Number(row.y);
+		const width = Number(row.width);
+		const height = Number(row.height);
+		if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) continue;
+		if (Math.abs(x) > MAX_SEAT_RECT_COORD || Math.abs(y) > MAX_SEAT_RECT_COORD) continue;
+		if (!(width > 0) || !(height > 0) || width > MAX_SEAT_RECT_COORD || height > MAX_SEAT_RECT_COORD) continue;
+		// 只按核心节点 key **逐字**入表：核心 `conversationContextKey(kind,id)` 是
+		// `${kind.length}:${kind}${id}`（命令 `7:command<id>`、工具 `9:tool-call<callId>`），
+		// 宿主按同一编码下发。禁止再按 `:` / `/` 末段做模糊变体，否则不同会话 / 不同节点的
+		// 同尾 key 会互相串目标（坐标碰撞）。会话唯一性由整份载荷的 `sessionId` 闸门保证。
+		rects.set(row.key, { x, y, width, height });
+	}
+	// 版本：宿主每次推几何都会带一个新序号；页面把**应用过的那个**原样回报，
+	// 宿主只认与"最后一次推出去"相同的版本，滚动后旧的锚定不再有资格接管命中。
+	return { sessionId, version, rects };
+}
+
+/** 兼容旧的只读矩形入口：没有可用几何时仍是 null。 */
+function readSeatGeometry(mode) {
+	const payload = readSeatGeometryPayload(mode);
+	return payload === null || payload.rects.size === 0 ? null : payload.rects;
+}
+
+/** 一条 seat 的所有可用 key：核心节点 key 优先，退回 flow key（同一套精确读数）。 */
+function seatGeometryKeys(node) {
+	const keys = [];
+	const nodeKey = readSeatNodeKey(node);
+	if (nodeKey.length > 0) keys.push(nodeKey);
+	const flowKey = readAssistantActionsAttrText(node, 'data-chat-flow-key');
+	if (flowKey.length > 0 && flowKey !== nodeKey) keys.push(flowKey);
+	return keys;
+}
+
+/** 逐条把矩形写成 inline 几何（`!important` 才压得住样式表里的本族规则）。 */
+function writeSeatGeometry(node, rect) {
+	const style = node && node.style;
+	if (!style || typeof style.setProperty !== 'function') return false;
+	const px = (value) => Math.round(value * 100) / 100 + 'px';
+	style.setProperty('position', 'fixed', 'important');
+	style.setProperty('left', px(rect.x), 'important');
+	style.setProperty('top', px(rect.y), 'important');
+	style.setProperty('width', px(rect.width), 'important');
+	style.setProperty('height', px(rect.height), 'important');
+	style.setProperty('margin', '0', 'important');
+	style.setProperty('padding', '0', 'important');
+	style.setProperty('transform', 'none', 'important');
+	style.setProperty('inset', 'auto', 'important');
+	style.setProperty('z-index', '85', 'important');
+	style.setProperty('overflow', 'hidden', 'important');
+	style.setProperty('box-sizing', 'border-box', 'important');
+	style.setProperty('background', 'transparent', 'important');
+	style.setProperty('border', '0', 'important');
+	style.setProperty('box-shadow', 'none', 'important');
+	style.setProperty('border-radius', '0', 'important');
+	style.setProperty('visibility', 'visible', 'important');
+	if (typeof node.setAttribute === 'function') node.setAttribute(SEAT_GEOMETRY_ATTR, '1');
+	return true;
+}
+
+/** 收回一条 seat 的原位几何：滚动出屏 / 行被复用 / 会话切换都走这里，不留旧坐标。 */
+function clearSeatGeometry(node) {
+	const style = node && node.style;
+	if (typeof node?.removeAttribute === 'function') {
+		try { node.removeAttribute(SEAT_GEOMETRY_ATTR); } catch (error) { /* 非元素节点 */ }
+	}
+	if (!style || typeof style.removeProperty !== 'function') return;
+	for (const name of ['position', 'left', 'top', 'width', 'height', 'margin', 'padding', 'transform',
+		'inset', 'z-index', 'overflow', 'box-sizing', 'background', 'border', 'box-shadow', 'border-radius',
+		'visibility']) {
+		try { style.removeProperty(name); } catch (error) { /* 属性缺失 */ }
+	}
+}
+
+/**
+ * 全量对位：把本 mode 的每条 seat 按 key 精确映射到原生矩形。
+ * 只有命中矩形的 seat 才在原位显示并可交互；其余收回内联样式（CSS 之后一律不显示）。
+ * 每次快照 / 观察器回调 / 原生推几何都跑一遍 —— 滚动、复用、卸载都收敛到同一条路径。
+ * @param mode - 生效模式。
+ * @returns 命中并完成定位的 seat 条数（0 = 空态，整层不占位、不拦指针）。
+ */
+function applySeatGeometry(mode) {
+	const selectors = nodeSeatSelectorsForMode(mode);
+	if (selectors.length === 0 || typeof document === 'undefined' || document === null) {
+		seatAnchorLedger = EMPTY_ANCHOR_LEDGER;
+		return 0;
+	}
+	// 读取失败（会话 / 形态不符、坏 JSON、空载荷）⇒ 本拍没有任何锚定，账本必须一起清空：
+	// 否则上一拍的旧坐标会继续被当成已锚定上报给宿主。
+	const payload = readSeatGeometryPayload(mode);
+	const rects = payload === null || payload.rects.size === 0 ? null : payload.rects;
+	const anchored = [];
+	let matched = 0;
+	for (const selector of selectors) {
+		let list = [];
+		try { list = document.querySelectorAll(selector); } catch (error) { continue; }
+		for (let i = 0; i < list.length; i++) {
+			const node = list[i];
+			if (!node || typeof node !== 'object') continue;
+			let rect = null;
+			let usedKey = '';
+			if (rects !== null) {
+				for (const key of seatGeometryKeys(node)) {
+					if (rects.has(key)) { rect = rects.get(key); usedKey = key; break; }
+				}
+			}
+			if (rect === null) { clearSeatGeometry(node); continue; }
+			if (!writeSeatGeometry(node, rect)) continue;
+			matched += 1;
+			if (anchored.length < MAX_SEAT_RECTS) {
+				anchored.push({ key: usedKey, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
+			}
+		}
+	}
+	seatAnchorLedger = payload === null ? EMPTY_ANCHOR_LEDGER
+		: { mode, sessionId: payload.sessionId, version: payload.version, anchors: anchored };
+	return matched;
+}
+
+/**
+ * 本拍真实锚定的 seat 清单（快照回报宿主的唯一来源）。
+ *
+ * 每条形如 {key,x,y,width,height}，只包含这一拍 applySeatGeometry 真的写进 DOM 的
+ * 精确节点 key 与坐标；sessionId / version 是页面实际应用的那份载荷的归属与版本。
+ * 未注册、无载荷、会话不符、空载荷一律返回空清单 —— 宿主据此关闭整层命中，
+ * 绝不拿上一拍还记得的矩形继续拦截指针。
+ * @param mode - 生效模式。
+ * @returns sessionId / version / anchors 三元读数。
+ */
+function readAnchoredSeatAnchors(mode) {
+	const empty = { sessionId: '', version: '', anchors: [] };
+	if (seatAnchorLedger.mode !== mode || seatAnchorLedger.anchors.length === 0) return empty;
+	const sessionId = readSessionId();
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return empty;
+	if (seatAnchorLedger.sessionId !== sessionId) return empty;
+	return { sessionId: seatAnchorLedger.sessionId, version: seatAnchorLedger.version,
+		anchors: seatAnchorLedger.anchors };
+}
+
+/**
+ * 已按原生矩形定位的 seat 条数（快照上报用）。
+ * 只数带几何标记的元素，不重新读原生载荷 —— 与 `applySeatGeometry` 的结论严格同源。
+ * @param mode - 生效模式。
+ * @returns 当前在屏、已定位的 seat 条数。
+ */
+function readAnchoredSeatCount(mode) {
+	const selectors = nodeSeatSelectorsForMode(mode);
+	if (selectors.length === 0 || typeof document === 'undefined' || document === null) return 0;
+	let count = 0;
+	for (const selector of selectors) {
+		let list = [];
+		try { list = document.querySelectorAll(selector + '[' + SEAT_GEOMETRY_ATTR + ']'); } catch (error) { continue; }
+		count += list.length;
+	}
+	return count;
+}
+
+/**
+ * 轨迹行可重入标记：把每个 `tr[data-trajectory-row-key]` 补成规范 seat
+ * （`data-chat-flow-kind="trajectory"` + `data-chat-node-key=<行 key>`）。
+ * 只补缺的字段；已有别的 kind 的行一律跳过（别的族不能串账）。返回本轮命中的行清单，
+ * 上一轮写过而这一轮不在清单里的行，属性会被摘掉 —— 幂等且可回退。
+ * @param tagged - 上一轮命中的行。
+ * @returns 本轮命中的行。
+ */
+function tagTrajectoryRows(tagged) {
+	const next = [];
+	if (typeof document === 'undefined' || document === null) return next;
+	let rows = [];
+	try {
+		rows = document.querySelectorAll(TRAJECTORY_ROW_SELECTOR);
+	} catch (error) {
+		return next;
+	}
+	for (let i = 0; i < rows.length && next.length < MAX_SEAT_NODES; i++) {
+		const row = rows[i];
+		const key = readAssistantActionsAttrText(row, TRAJECTORY_ROW_KEY_ATTR);
+		if (key.length === 0) continue;
+		const kind = readAssistantActionsAttrText(row, CHAT_FLOW_KIND_ATTR);
+		if (kind.length > 0 && kind !== TRAJECTORY_ROW_KIND) continue;
+		try {
+			if (kind !== TRAJECTORY_ROW_KIND) row.setAttribute(CHAT_FLOW_KIND_ATTR, TRAJECTORY_ROW_KIND);
+			if (readAssistantActionsAttrText(row, CHAT_NODE_KEY_ATTR) !== key) {
+				row.setAttribute(CHAT_NODE_KEY_ATTR, key);
+			}
+		} catch (error) {
+			continue;
+		}
+		next.push(row);
+	}
+	untagTrajectoryRows(tagged.filter((row) => next.indexOf(row) === -1));
+	return next;
+}
+
+/** 只摘掉本补丁写过的轨迹标记（kind 仍是 trajectory 才动），不改行本身。 */
+function untagTrajectoryRows(tagged) {
+	for (const row of tagged) {
+		try {
+			if (readAssistantActionsAttrText(row, CHAT_FLOW_KIND_ATTR) === TRAJECTORY_ROW_KIND) {
+				row.removeAttribute(CHAT_FLOW_KIND_ATTR);
+			}
+			const key = readAssistantActionsAttrText(row, TRAJECTORY_ROW_KEY_ATTR);
+			if (key.length > 0 && readAssistantActionsAttrText(row, CHAT_NODE_KEY_ATTR) === key) {
+				row.removeAttribute(CHAT_NODE_KEY_ATTR);
+			}
+		} catch (error) { /* 行已卸载 */ }
+	}
+}
+
+/** 某族是否有插件注册：只有注册了才允许切视图 / 打标记，绝不用 Web 版重画原生已有内容。 */
+function seatFamilyRegistered(state, kind) {
+	const rows = Array.isArray(state.seatSlotNames) ? state.seatSlotNames : [];
+	return rows.some((entry) => entry !== null && typeof entry === 'object' && entry.kind === kind);
+}
+
 /** 各 kind 族白名单槽的当前注册清单：返回 `[{ kind, name }]`；读数缺失即空，不臆造。 */
 function readRegisteredSeatSlots(ctx) {
 	const out = [];
 	for (const entry of CHAT_NODE_SEAT_KINDS) {
 		const names = CHAT_NODE_SEAT_SLOTS[entry.kind] ?? [];
 		for (const name of names) {
-			const entries = liveEntries(ctx, name);
-			if (entries !== null && entries !== undefined && entries.length > 0) {
-				out.push({ kind: entry.kind, name });
-			}
+			if (!hasThirdPartySlotRegistration(ctx, name)) continue;
+			out.push({ kind: entry.kind, name });
 		}
 	}
 	return out;
@@ -6936,35 +9010,61 @@ function syncAssistantActionsToastOwner(previous, next) {
 }
 
 function assistantActionsSnapshot(state) {
-	const scan = state.mode === MODE_ACTION_CARD
-		? scanActionCard(state.target)
-		: (state.mode === MODE_ASSISTANT_RENDER
-			? scanAssistantRender(state.target)
-			: (state.mode === MODE_USER_BEFORE ? scanUserBefore(state.target)
-				: (chatNodeSeatEntryForMode(state.mode) !== null
-					? scanConversationNodeSeat(state.target, state.mode)
-					: scanAssistantActions(state.target))));
+	const userSurface = userSlotSurfaceForMode(state.mode);
+	const seatEntry = chatNodeSeatEntryForMode(state.mode);
+	const emptySeatScan = { status: 'assistant-actions-empty', children: 0, marker: null };
+	let scan;
+	if (userSurface !== null) {
+		scan = scanUserSlot(state.target, userSurface);
+	} else if (seatEntry !== null && !seatFamilyRegistered(state, seatEntry.kind)) {
+		// 节点族注册门（wave5）：没有插件注册就没有要投影的插件 UI，绝不能拿 Web 版
+		// 重画原生已经自绘好的内容（命令行 / 工具行 / 轨迹表）。未注册统一归空态。
+		scan = emptySeatScan;
+	} else if (state.mode === MODE_NODE_LANE) {
+		scan = nodeLaneRegistered(state) ? scanNodeLaneSeats(state.target) : emptySeatScan;
+	} else if (state.mode === MODE_ACTION_CARD) {
+		scan = scanActionCard(state.target);
+	} else if (state.mode === MODE_ASSISTANT_RENDER) {
+		scan = scanAssistantRender(state.target);
+	} else if (state.mode === MODE_USER_BEFORE) {
+		scan = scanUserBefore(state.target);
+	} else if (seatEntry !== null) {
+		scan = scanConversationNodeSeat(state.target, state.mode);
+	} else {
+		scan = scanAssistantActions(state.target);
+	}
+	const registered = userSurface !== null && state.ctx !== undefined
+		? userSlotRegistered(state.ctx, userSurface.slot)
+		: (userSurface !== null && state.registered === true);
+	if (userSurface !== null) state.registered = registered;
 	state.toastOwner = syncAssistantActionsToastOwner(
 		state.toastOwner,
 		scan.status === 'ready' && scan.marker !== undefined ? scan.marker : null
 	);
 	// scan 的 ready/empty/missing 只作为本次快照结论，不写回 state.error；
-	// 非 ready 时优先保留上游明确上报的 terminal error。
-	const error = scan.status === 'ready'
-		? ''
-		: (state.error.length > 0 ? state.error : scan.status);
+	// 非 ready 时优先保留上游明确上报的 terminal error。子槽未注册是最高优先级结论：
+	// 页面不得点亮浮层，原生气泡保持原样。
+	const error = userSurface !== null && !registered
+		? USER_SLOT_UNREGISTERED
+		: (scan.status === 'ready'
+			? ''
+			: (state.error.length > 0 ? state.error : scan.status));
 	const target = state.target;
-	const chatBodySlotNames = Array.isArray(state.chatBodySlots) ? state.chatBodySlots : [];
+	// 注册信号随精确目标隔离：目标未通过（无目标 / 会话不符）时绝不带出任何槽名或 seat。
+	const sessionBound = target !== null;
+	const chatBodySlotNames = sessionBound && Array.isArray(state.chatBodySlots) ? state.chatBodySlots : [];
 	// 多 kind 选座清单：seat 节点现扫（带 kind + 节点 id + 族槽名），族槽注册名随台账读数。
-	const seatNodes = scanChatNodeSeats();
-	const seatSlotNames = Array.isArray(state.seatSlotNames) ? state.seatSlotNames : [];
+	const seatNodes = sessionBound ? scanChatNodeSeats() : [];
+	const seatSlotNames = sessionBound && Array.isArray(state.seatSlotNames) ? state.seatSlotNames : [];
 	const seatKindCounts = {};
 	for (const node of seatNodes) {
 		seatKindCounts[node.kind] = (seatKindCounts[node.kind] ?? 0) + 1;
 	}
 	return {
 		mode: state.mode,
-		ready: scan.status === 'ready',
+		ready: scan.status === 'ready' && (userSurface === null || registered),
+		// 子槽面额外带「槽名 + 第三方是否真实注册」；非子槽面不带这两个字段。
+		...(userSurface === null ? {} : { slot: userSurface.slot, registered }),
 		sessionId: target !== null ? target.sessionId : '',
 		messageId: target !== null ? target.messageId : '',
 		selected: target !== null ? target.messageId : '',
@@ -6984,6 +9084,17 @@ function assistantActionsSnapshot(state) {
 }
 
 /**
+ * 节点族的注入目标：只绑**精确会话**，不绑单条消息。命令 / 工具 / 轨迹三族本来就按
+ * 族内全部 seat 投影（一族可并列多条），要求 messageId 反而会把真页面挡在
+ * `assistant-actions-target-invalid`。空会话仍返回 null（不加载）。
+ * @param sessionId - 原生注入的会话 id。
+ */
+function readNodeFamilyTarget(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	return { sessionId, messageId: '', turn: -1, seq: -1 };
+}
+
+/**
  * assistant-actions / action-card / assistant-render / user-before 模式：只按精确目标
  * 打开一次会话，等待唯一真实标记上屏。后三者复用同一套绑定、CSS 与状态 RPC，
  * 只把扫描、可见标记和页面载荷换成各自版本（user-before 认标记自身的元素子节点或非空文本）。
@@ -6996,16 +9107,25 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		: (mode === MODE_ASSISTANT_RENDER
 			? MODE_ASSISTANT_RENDER
 			: (mode === MODE_USER_BEFORE ? MODE_USER_BEFORE
-				: (chatNodeSeatEntryForMode(mode) !== null ? mode : MODE_ASSISTANT_ACTIONS)));
+				: (userSlotSurfaceForMode(mode) !== null
+					? mode
+					: (chatNodeSeatEntryForMode(mode) !== null || mode === MODE_NODE_LANE
+						? mode : MODE_ASSISTANT_ACTIONS))));
 	activeMode = effective;
+	const userSurface = userSlotSurfaceForMode(effective);
 	const sessionId = readSessionId();
+	const nodeFamily = chatNodeSeatEntryForMode(effective) !== null || effective === MODE_NODE_LANE;
 	const target = effective === MODE_ACTION_CARD
 		? readActionCardTarget(sessionId)
-		: readAssistantActionsTarget(globalThis[ASSISTANT_ACTIONS_TARGET_GLOBAL], sessionId);
+		: (nodeFamily ? readNodeFamilyTarget(sessionId)
+			: readAssistantActionsTarget(globalThis[ASSISTANT_ACTIONS_TARGET_GLOBAL], sessionId));
 	const state = {
 		mode: effective,
 		target,
 		toastOwner: null,
+		// 子槽面：该槽当前是否存在第三方生效注册；快照每次现读台账，订阅只用于跟手隐藏。
+		ctx,
+		registered: userSurface !== null ? userSlotRegistered(ctx, userSurface.slot) : false,
 		error: target !== null ? '' : 'assistant-actions-target-invalid',
 		// assistant-step seat 白名单槽的当前注册清单；effect 内现读并随台账订阅刷新。
 		chatBodySlots: [],
@@ -7016,7 +9136,44 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		mode: effective,
 		sessionId: target !== null ? target.sessionId : '',
 		selected: target !== null ? target.messageId : '',
-		snapshot() { return assistantActionsSnapshot(state); }
+		/*
+		 * 每拍把原生矩形重新对一次位：滚动 / 复用 / 几何变化都靠这一拍收敛，
+		 * 页面渲染导致的 seat 重建也能立刻回到原位。非节点族零开销。
+		 */
+		snapshot() {
+			// 先对位再出快照：锚定账本必须是**这一拍**的真实结论，宿主不会读到上一拍的残留。
+			if (nodeFamily) { try { applySeatGeometry(effective); } catch (error) { /* 无 DOM */ } }
+			const value = assistantActionsSnapshot(state);
+			value.seatAnchored = nodeFamily ? readAnchoredSeatCount(effective) : 0;
+			// 原位通道的命中凭据：族未注册时一并清空，绝不带出任何 seat 或矩形。
+			const laneRegistered = effective === MODE_NODE_LANE ? nodeLaneRegistered(state) : true;
+			const anchors = nodeFamily && laneRegistered
+				? readAnchoredSeatAnchors(effective) : { sessionId: '', version: '', anchors: [] };
+			value.nodeAnchors = anchors.anchors;
+			value.nodeAnchorSessionId = anchors.sessionId;
+			value.nodeGeometryVersion = anchors.version;
+			return value;
+		},
+		/*
+		 * 原生实测几何的入口（wave6）：宿主按真实节点 key + onAreaChange 收集矩形，
+		 * 滚动 / 复用 / 卸载后整份推来。这里只做逐条精确对位，不合成事件、不改插件 DOM 内容，
+		 * 也不接管插件自己的点击 —— 命中区域由宿主 responseRegion 限定到这些矩形。
+		 */
+		setNodeGeometry(payload, version) {
+			if (!nodeFamily || !payload || typeof payload !== 'object') return false;
+			if (payload.sessionId !== readSessionId() || payload.mode !== effective) return false;
+			const tag = typeof version === 'string' && version.length > 0 && version.length <= 64 ? version : '';
+			// 没有宿主版本的载荷一律不认：旧文档 / 旧推送不能靠"坐标碰巧相同"继续生效。
+			if (tag.length === 0) return false;
+			let composed = null;
+			try {
+				composed = { sessionId: payload.sessionId, mode: payload.mode, version: tag,
+					rects: Array.isArray(payload.rects) ? payload.rects : [] };
+			} catch (error) { return false; }
+			try { globalThis[SEAT_GEOMETRY_GLOBAL] = composed; } catch (error) { return false; }
+			try { applySeatGeometry(effective); } catch (error) { return false; }
+			return true;
+		}
 	};
 
 	ctx.effect(() => {
@@ -7025,7 +9182,13 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		globalThis[SURFACE_GLOBAL] = bridge;
 
 		// 注册驱动的正文入口：首帧现读白名单注册清单，之后随台账订阅刷新；读数缺失即空，不臆造。
-		const refreshChatBodySlots = () => { state.chatBodySlots = readRegisteredChatBodySlots(ctx); };
+		// `syncChatBodyVisuals` 在 assistant-render 分支定义后接管已上屏锚点的重打标；
+		// 首帧读取发生时它还是空实现，等分支同步时再统一跑一次。
+		let syncChatBodyVisuals = () => {};
+		const refreshChatBodySlots = () => {
+			state.chatBodySlots = readRegisteredChatBodySlots(ctx);
+			syncChatBodyVisuals();
+		};
 		refreshChatBodySlots();
 		const offChatBodySubs = ASSISTANT_RENDER_CHAT_BODY_SLOTS.map((name) => {
 			try {
@@ -7034,6 +9197,8 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 				return typeof off === 'function' ? off : () => {};
 			} catch (error) { return () => {}; }
 		});
+		// Factory 槽无独立订阅：首帧读数覆盖启动期注册，后续随正文槽变更刷新。
+		const offFactorySubs = [];
 
 		// 多 kind 族槽注册清单：同口径首帧现读 + 订阅刷新；族名归并去重后逐条退订。
 		const refreshSeatSlots = () => { state.seatSlotNames = readRegisteredSeatSlots(ctx); };
@@ -7047,6 +9212,26 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 			} catch (error) { return () => {}; }
 		});
 
+		// 子槽面的第三方注册信号：只订它自己的槽；首帧已现读，这里保证注册/卸载后跟手。
+		let offUserSlotSub = () => {};
+		let syncUserSlotVisibility = () => {};
+		if (userSurface !== null) {
+			const refreshUserSlot = () => {
+				const next = userSlotRegistered(ctx, userSurface.slot);
+				if (state.registered !== next) {
+					state.registered = next;
+					syncUserSlotVisibility();
+				}
+			};
+			refreshUserSlot();
+			try {
+				if (typeof ctx.slots.subscribe === 'function') {
+					const off = ctx.slots.subscribe(userSurface.slot, refreshUserSlot);
+					if (typeof off === 'function') offUserSlotSub = off;
+				}
+			} catch (error) { /* 订阅缺失：首帧读数仍是唯一事实 */ }
+		}
+
 		let cssTag = null;
 		if (typeof document !== 'undefined' && document !== null && document.head) {
 			cssTag = document.createElement('style');
@@ -7057,9 +9242,10 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 				: (effective === MODE_ASSISTANT_RENDER
 					? ASSISTANT_RENDER_CSS
 					: (effective === MODE_USER_BEFORE ? USER_BEFORE_CSS
-						: (chatNodeSeatEntryForMode(effective) !== null
-							? nodeFamilySurfaceCss(effective)
-							: ASSISTANT_ACTIONS_CSS)));
+						: (userSurface !== null ? userSlotSurfaceCss(effective)
+							: (chatNodeSeatEntryForMode(effective) !== null || effective === MODE_NODE_LANE
+								? nodeFamilySurfaceCss(effective)
+								: ASSISTANT_ACTIONS_CSS))));
 			document.head.appendChild(cssTag);
 		}
 
@@ -7127,10 +9313,19 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		// CSS 不直接命中原始 marker，因此错误 marker 在快照判定前绝不会被点亮。
 		let renderObserver = null;
 		let visibleRender = null;
+		let bodySlotAnchors = new Map();
 		const syncAssistantRenderMarker = () => {
 			const scan = scanAssistantRender(state.target);
 			visibleRender = syncAssistantRenderVisible(visibleRender, scan.status === 'ready' ? scan.marker : null);
+			// 正文子槽只跟随已验证 root + 真实第三方注册；扫描失败时立即摘掉全部旧标记。
+			bodySlotAnchors = syncChatBodySlotAnchors(
+				bodySlotAnchors,
+				scan.status === 'ready' ? scan.marker : null,
+				state.chatBodySlots,
+				target !== null ? target.sessionId : ''
+			);
 		};
+		syncChatBodyVisuals = syncAssistantRenderMarker;
 		if (effective === MODE_ASSISTANT_RENDER) {
 			syncAssistantRenderMarker();
 			if (root !== null && typeof MutationObserver !== 'undefined') {
@@ -7174,19 +9369,145 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 			}
 		}
 
+		// 用户节点子槽面：同一套「先验证、后可见」门；只在唯一精确标记上挂共用可见属性，
+		// 槽未注册时一个属性都不挂，原生气泡因此不会被这块透明宿主遮住。
+		let userSlotObserver = null;
+		let visibleUserSlot = null;
+		const syncUserSlotMarker = () => {
+			if (state.registered !== true) {
+				visibleUserSlot = syncUserSlotVisible(visibleUserSlot, null, userSurface ?? USER_SLOT_SURFACES[0]);
+				return;
+			}
+			const scan = scanUserSlot(state.target, userSurface ?? USER_SLOT_SURFACES[0]);
+			visibleUserSlot = syncUserSlotVisible(
+				visibleUserSlot, scan.status === 'ready' ? scan.marker : null, userSurface ?? USER_SLOT_SURFACES[0]);
+		};
+		syncUserSlotVisibility = syncUserSlotMarker;
+		if (userSurface !== null) {
+			syncUserSlotMarker();
+			if (root !== null && typeof MutationObserver !== 'undefined') {
+				try {
+					userSlotObserver = new MutationObserver(syncUserSlotMarker);
+					userSlotObserver.observe(root, {
+						childList: true,
+						subtree: true,
+						characterData: true,
+						attributes: true,
+						attributeFilter: [userSurface.attr, USER_BEFORE_SESSION_ATTR]
+					});
+				} catch (error) {
+					userSlotObserver = null;
+				}
+			}
+		}
+
+		// 轨迹族可视化（wave5）：选座扫描命中的 seat 必须真的上屏。轨迹族每拍先做一次
+		// 可重入的行标记（行出现 / 复用 / 卸载都收敛到同一处），再按族挂可见属性；
+		// 其它三族只做可见属性。观察器只在节点族 mode 下建立，别的模式零开销。
+		let seatObserver = null;
+		let visibleSeat = null;
+		let taggedTrajectoryRows = [];
+		// 轨迹族还得先让页面切到**同一条原版轨迹视图**（view id `trajectory`）：原生轨迹表
+		// 打开时 WebUI 仍在默认聊天视图，行根本不存在。钩子由 pack 的会话头注入
+		// （同一全局名），只在本模式安装；不碰别的模式的全局。
+		let trajectoryViewRequested = false;
+		let trajectoryViewRetries = 0;
+		let trajectorySelectView = null;
+		const trySelectTrajectoryView = () => {
+			if (effective !== MODE_TRAJECTORY_NODE || trajectoryViewRequested) return;
+			if (typeof trajectorySelectView !== 'function') return;
+			if (!seatFamilyRegistered(state, 'trajectory-node')) {
+				// 台账读数可能晚于会话头首帧：有界重试（250ms × 20 ≈ 5s），超时即原生兜底。
+				if (trajectoryViewRetries < 20) {
+					trajectoryViewRetries += 1;
+					setTimeout(trySelectTrajectoryView, 250);
+				}
+				return;
+			}
+			trajectoryViewRequested = true;
+			try { trajectorySelectView(TRAJECTORY_VIEW_ID); } catch (error) { /* 视图不可用：原生托盘兜底 */ }
+		};
+		const trajectoryViewHook = (viewSessionId, tabs, activeViewId, selectView) => {
+			if (typeof selectView !== 'function') return undefined;
+			if (typeof viewSessionId !== 'string' || viewSessionId !== sessionId) return undefined;
+			trajectorySelectView = selectView;
+			if (activeViewId !== TRAJECTORY_VIEW_ID) {
+				setTimeout(trySelectTrajectoryView, 0);
+			}
+			return undefined;
+		};
+		if (effective === MODE_TRAJECTORY_NODE) {
+			globalThis[CONVERSATION_VIEWS_GLOBAL] = trajectoryViewHook;
+		}
+		const syncNodeSeats = () => {
+			const entry = chatNodeSeatEntryForMode(effective);
+			const lane = effective === MODE_NODE_LANE;
+			if (entry === null && !lane) return;
+			// 没有插件注册 = 没有要投影的插件 UI：不打标记、不切视图、不定位，原生自绘面原样保留。
+			// 原位通道要求**任一被承载的族**注册（命令 / 工具），两族都未注册即整条通道空转。
+			const registered = lane ? nodeLaneRegistered(state) : seatFamilyRegistered(state, entry.kind);
+			if (!registered) {
+				if (taggedTrajectoryRows.length > 0) {
+					untagTrajectoryRows(taggedTrajectoryRows);
+					taggedTrajectoryRows = [];
+				}
+				visibleSeat = clearSeatFamilyVisible(visibleSeat);
+				applySeatGeometry(effective);
+				return;
+			}
+			if (effective === MODE_TRAJECTORY_NODE) {
+				taggedTrajectoryRows = tagTrajectoryRows(taggedTrajectoryRows);
+			}
+			// 通道：两族 seat 全部挂可见属性（一族可并列多条），其余节点族仍只认首个。
+			visibleSeat = lane ? syncNodeLaneSeats(visibleSeat) : syncSeatFamilyVisible(visibleSeat, effective);
+			// 标记落定后立刻对位：原地显示 / 越界收回都在这一处收敛。
+			applySeatGeometry(effective);
+		};
+		if (chatNodeSeatEntryForMode(effective) !== null || effective === MODE_NODE_LANE) {
+			syncNodeSeats();
+			if (root !== null && typeof MutationObserver !== 'undefined') {
+				try {
+					seatObserver = new MutationObserver(syncNodeSeats);
+					seatObserver.observe(root, { childList: true, subtree: true });
+				} catch (error) {
+					seatObserver = null;
+				}
+			}
+		}
+
 		bind();
 		assistantActionsSnapshot(state);
 
 		return () => {
 			stopBind();
+			syncChatBodyVisuals = () => {};
 			for (const off of offChatBodySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
+			for (const off of offFactorySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
 			for (const off of offSeatSlotSubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
+			try { offUserSlotSub(); } catch (error) { /* 退订缺失 */ }
 			if (cardObserver !== null) cardObserver.disconnect();
 			if (renderObserver !== null) renderObserver.disconnect();
 			if (userBeforeObserver !== null) userBeforeObserver.disconnect();
+			if (userSlotObserver !== null) userSlotObserver.disconnect();
+			if (seatObserver !== null) seatObserver.disconnect();
+			if (effective === MODE_TRAJECTORY_NODE &&
+				globalThis[CONVERSATION_VIEWS_GLOBAL] === trajectoryViewHook) {
+				delete globalThis[CONVERSATION_VIEWS_GLOBAL];
+			}
+			if (taggedTrajectoryRows.length > 0) {
+				untagTrajectoryRows(taggedTrajectoryRows);
+				taggedTrajectoryRows = [];
+			}
+			if (visibleSeat !== null) {
+				visibleSeat = clearSeatFamilyVisible(visibleSeat);
+			}
 			if (effective === MODE_ACTION_CARD) visibleCard = syncActionCardVisible(visibleCard, null);
-			if (effective === MODE_ASSISTANT_RENDER) visibleRender = syncAssistantRenderVisible(visibleRender, null);
+			if (effective === MODE_ASSISTANT_RENDER) {
+				visibleRender = syncAssistantRenderVisible(visibleRender, null);
+				bodySlotAnchors = syncChatBodySlotAnchors(bodySlotAnchors, null, [], '');
+			}
 			if (effective === MODE_USER_BEFORE) visibleUserBefore = syncUserBeforeVisible(visibleUserBefore, null);
+			if (userSurface !== null) visibleUserSlot = syncUserSlotVisible(visibleUserSlot, null, userSurface);
 			state.toastOwner = syncAssistantActionsToastOwner(state.toastOwner, null);
 			if (globalThis[ASSISTANT_ACTIONS_STATUS_GLOBAL] === statusHandler) {
 				delete globalThis[ASSISTANT_ACTIONS_STATUS_GLOBAL];
@@ -7352,6 +9673,563 @@ function heroOptionsSnapshot(state) {
  * （无 marker / 多个 marker / 别的会话）一律不展示，且不改任何原版工作区类。
  * @param ctx - 客户端根上下文。
  */
+/* ────────────────────────── plugin-manager-slot ────────────────────────── */
+/*
+ * `plugins.*` 槽位的原生内嵌面。原版 `PluginManagerPage` 把每个贡献渲染在固定
+ * 位置，但只有部分位置有稳定标记：
+ *   · 页签：`role=tab` / `role=tabpanel`，id 以 `-<tabId>` / `-<tabId>-panel` 结尾；
+ *   · 官方插件卡：`[data-plugin-item]`，详情 `[data-plugin-item-detail]`；
+ *   · 行详情：`[data-plugin-row-detail]`（值 = `<包名>#<行 id>`）；
+ *   · 包详情：`[data-plugin-detail]`，配置块 `[data-plugin-config]`；
+ *   · 添加菜单：`role=menu` + `role=menuitem`。
+ * 本面只认这些锚点与它们的**直接子序**（贡献项在 stock 渲染顺序里的固定位置），
+ * 不做类名 / 文案匹配。
+ *
+ * 2026-12-14：核心 `scoped-slots.tsx` 的 `SlotOutlet` 对每一次 `renderSlot` 都输出
+ * `[data-slot="<key>"]`（`display:contents`），list 逐项另有 `[data-slot-item]`。这给
+ * 每个槽一个**由核心保证的贡献边界**，于是原先把"bundle 级详情头 / 启用引导"判成
+ * 不可隔离的两处可以精确转正：动作 / 标签 / 分区只切出口内的子项，stock 的更新、
+ * 卸载、版本、来源标签一个都不带。出口不存在或为空 ⇒ 明确的空态（未注册），
+ * 不再退成"整块不可隔离"，也绝不把"没贡献"伪装成"已挂载"。
+ * 需要精确定位包名的槽（`plugins.bundle.activation`）仍由原生把 target 钉到
+ * `bundle:<包名>`；stock 同时只保留一个 activation 状态，当前出口即该包的贡献。
+ */
+const PLUGIN_MANAGER_SLOT_GLOBAL = '__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__';
+const PLUGIN_MANAGER_SLOT_ATTR = 'data-dshm-native-plugin-manager-slot';
+const PLUGIN_MANAGER_SLOT_PATH_ATTR = 'data-dshm-native-plugin-manager-slot-path';
+const PLUGIN_MANAGER_SLOT_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_PLUGIN_MANAGER_SLOT + '"]';
+const PLUGIN_MANAGER_SLOT_STYLE_TAG = CSS_TAG + '/plugin-manager-slot';
+const PLUGIN_MANAGER_SLOT_IDS = [
+	'plugins.tab',
+	'plugins.item',
+	'plugins.bundle.config',
+	'plugins.row.config',
+	'plugins.detail.actions',
+	'plugins.detail.badge',
+	'plugins.detail.section',
+	'plugins.add.actions',
+	'plugins.bundle.activation'
+];
+/** 管理器数据首读宽限：250ms × 40 ≈ 10s。 */
+const PLUGIN_MANAGER_SLOT_RETRY_MS = 250;
+const PLUGIN_MANAGER_SLOT_RETRY_BUDGET = 40;
+const PLUGIN_MANAGER_SLOT_MAX_HEIGHT = 4000;
+const PLUGIN_MANAGER_SLOT_CSS = [
+	PLUGIN_MANAGER_SLOT_SCOPE + '{background:transparent!important}',
+	PLUGIN_MANAGER_SLOT_SCOPE + ' body{visibility:hidden!important;background:transparent!important;margin:0!important;padding:0!important}',
+	// 只保留目标祖先链：body 下不在链上的块整块不参与布局。
+	PLUGIN_MANAGER_SLOT_SCOPE + ' body>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']){display:none!important}',
+	// 祖先链保持各自原 display（改成 block 会把 flex/grid 布局压坏，量到的宽高都不对）。
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']{visibility:visible!important}',
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']):not([' + PLUGIN_MANAGER_SLOT_ATTR + ']){display:none!important}',
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_ATTR + ']{visibility:visible!important;margin:0!important;min-width:0!important;max-width:none!important}',
+	// 原版控件自己的菜单 / 对话框 / 提示 portal 到 body：显式放行，否则打开下拉就被藏掉。
+	PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="menu"],' + PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="dialog"],' +
+		PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="alert"]{display:block!important;visibility:visible!important;z-index:100!important}'
+].join('');
+
+function pluginManagerSlotRequest() {
+	const value = globalThis[PLUGIN_MANAGER_SLOT_GLOBAL];
+	if (!isRecord(value)) return null;
+	const slot = typeof value.slot === 'string' ? value.slot.trim() : '';
+	const target = typeof value.target === 'string' ? value.target.trim() : '';
+	if (PLUGIN_MANAGER_SLOT_IDS.indexOf(slot) < 0) {
+		return { slot, target, error: 'plugin-manager-slot-request-invalid' };
+	}
+	if (target.length === 0 || target.length > 256 || /[\u0000-\u001f\u007f]/.test(target)) {
+		return { slot, target, error: 'plugin-manager-slot-request-invalid' };
+	}
+	return { slot, target, probe: value.probe === true, error: '' };
+}
+
+function pluginManagerSlotEsc(value) {
+	return String(value).split('"').join('\\"').split('\\').join('\\\\');
+}
+
+/** 清掉上一轮打的所有标记（换目标 / 卸载时不留 DOM 残留）。 */
+function clearPluginManagerSlotTags() {
+	if (typeof document === 'undefined' || document === null) return;
+	let marked = [];
+	try { marked = Array.from(document.querySelectorAll('[' + PLUGIN_MANAGER_SLOT_ATTR + '],[' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']')); } catch (error) { return; }
+	for (let i = 0; i < marked.length; i++) {
+		try {
+			marked[i].removeAttribute(PLUGIN_MANAGER_SLOT_ATTR);
+			marked[i].removeAttribute(PLUGIN_MANAGER_SLOT_PATH_ATTR);
+		} catch (error) { /* detached */ }
+	}
+}
+
+/** 给目标块与它的祖先链打标；其余兄弟块由 CSS 收起。 */
+function tagPluginManagerSlot(elements, slot, target) {
+	const value = slot + '|' + target;
+	for (let i = 0; i < elements.length; i++) {
+		const element = elements[i];
+		if (element === null || element === undefined || typeof element.setAttribute !== 'function') continue;
+		element.setAttribute(PLUGIN_MANAGER_SLOT_ATTR, value);
+		let node = element.parentElement;
+		while (node !== null && node !== undefined && node !== document.body && node !== document.documentElement) {
+			node.setAttribute(PLUGIN_MANAGER_SLOT_PATH_ATTR, value);
+			node = node.parentElement;
+		}
+	}
+}
+
+/** 贡献块的自然高度（多块取和 + 2px 间距）。 */
+function measurePluginManagerSlot(elements) {
+	let height = 0;
+	for (let i = 0; i < elements.length; i++) {
+		let rect = null;
+		try { rect = elements[i].getBoundingClientRect(); } catch (error) { rect = null; }
+		if (rect === null || !Number.isFinite(rect.height)) continue;
+		height += Math.ceil(rect.height);
+		if (i > 0) height += 2;
+	}
+	if (height < 0) return 0;
+	return height < PLUGIN_MANAGER_SLOT_MAX_HEIGHT ? height : PLUGIN_MANAGER_SLOT_MAX_HEIGHT;
+}
+
+/**
+ * 原版槽位出口锚点。
+ *
+ * `@deepseek-ai/dsh-client-ui-renderer` 的 `scoped-slots.tsx` 给**每一次** `renderSlot`
+ * 都包一层 `[data-slot="<key>"]`（`style={display:contents}`，布局中性）；list 的每一项
+ * 另有 `[data-slot-item]`，hoc 的子内容另有 `[data-slot-children]`。这是唯一由核心保证、
+ * 不随类名哈希漂移的贡献边界 —— bundle 详情的动作行 / 标签行里混有 stock 更新、卸载、
+ * 开关，只有这个出口能把贡献项整段切出来，不必伪造"相邻节点就是贡献"。
+ * @param root - 搜索起点（详情根 / 页面文档）。
+ * @param slot - 原版槽位名。
+ * @returns 出口锚点；缺锚点 / 抛错时为 null。
+ */
+function pluginManagerSlotOutlet(root, slot) {
+	if (root === null || root === undefined || typeof slot !== 'string' || slot.length === 0) return null;
+	try { return root.querySelector('[data-slot="' + slot + '"]'); } catch (error) { return null; }
+}
+
+/**
+ * 出口里的真实贡献项。
+ *
+ * list 逐项读 `[data-slot-item]`；single / keyed / hoc 退到出口的直接子元素。空包装
+ * （原版无注册时仍保留的 `div[data-slot] > div[data-slot-item]`）不算贡献 —— 与 hero
+ * 面同一套内容判定，未注册时返回空数组，原生按"可选贡献"保持 0 高不占位。
+ *
+ * 所有出口锚点都是 `display:contents`（核心约定，布局中性），自身没有盒子、
+ * `getBoundingClientRect()` 恒为 0。所以 list 项要落到它的元素子节点上量高，
+ * 否则贡献永远量不到、槽位永远不 ready。
+ * @param outlet - `pluginManagerSlotOutlet` 的结果。
+ * @returns 有真实内容、可量测的贡献项（可能为空）。
+ */
+function pluginManagerSlotOutletItems(outlet) {
+	if (outlet === null || outlet === undefined) return [];
+	let items = [];
+	try { items = Array.from(outlet.querySelectorAll('[data-slot-item]')); } catch (error) { items = []; }
+	const out = [];
+	if (items.length > 0) {
+		for (let i = 0; i < items.length; i++) {
+			const item = items[i];
+			if (!heroOptionsHasContent(item)) continue;
+			const children = item.children === undefined || item.children === null ? [] : item.children;
+			if (children.length === 0) { out.push(item); continue; }
+			for (let j = 0; j < children.length; j++) out.push(children[j]);
+		}
+		return out;
+	}
+	const children = outlet.children === undefined || outlet.children === null ? [] : outlet.children;
+	for (let i = 0; i < children.length; i++) {
+		if (heroOptionsHasContent(children[i])) out.push(children[i]);
+	}
+	return out;
+}
+
+/** `[data-plugin-item-detail]` / `[data-plugin-row-detail]` / `[data-plugin-detail]` 的精确详情根。 */
+function pluginManagerSlotDetail(target) {
+	if (typeof document === 'undefined' || document === null) return null;
+	let detail = null;
+	try {
+		if (target.startsWith('item:')) {
+			detail = document.querySelector('[data-plugin-item-detail="' + pluginManagerSlotEsc(target.slice(5)) + '"]');
+		} else if (target.startsWith('row:') && target.indexOf('#') > 4) {
+			detail = document.querySelector('[data-plugin-row-detail="' + pluginManagerSlotEsc(target.slice(4)) + '"]');
+		} else if (target.startsWith('bundle:')) {
+			detail = document.querySelector('[data-plugin-detail="' + pluginManagerSlotEsc(target.slice(7)) + '"]');
+		}
+	} catch (error) { return null; }
+	return detail;
+}
+
+/**
+ * 详情头里的贡献动作：优先原版出口锚点。
+ * `allowFallback` 只对 item / row 详情打开 —— 那里的 `.detailActions` 只装该槽，退化安全；
+ * bundle 详情的动作行混有 stock 更新 / 卸载 / 开关，出口缺失时绝不退化（报不可隔离）。
+ */
+function pluginManagerSlotActions(detail, allowFallback) {
+	const outlet = pluginManagerSlotOutlet(detail, 'plugins.detail.actions');
+	if (outlet !== null) return pluginManagerSlotOutletItems(outlet);
+	if (allowFallback !== true) return null;
+	const top = detail === null ? null : detail.firstElementChild;
+	const head = top === null ? null : top.querySelector('div');
+	if (head === null) return null;
+	const divs = Array.from(head.children).filter((node) => node.tagName === 'DIV');
+	return divs.length === 0 ? null : Array.from(divs[divs.length - 1].children);
+}
+
+/** 详情标题行的贡献标签：优先原版出口锚点；bundle 标题行混有 stock 标签，出口缺失即不可隔离。 */
+function pluginManagerSlotBadges(detail, allowFallback) {
+	const outlet = pluginManagerSlotOutlet(detail, 'plugins.detail.badge');
+	if (outlet !== null) return pluginManagerSlotOutletItems(outlet);
+	if (allowFallback !== true) return null;
+	const title = detail === null ? null : detail.querySelector('h3');
+	if (title === null || title.parentElement === null) return null;
+	return Array.from(title.parentElement.children).filter((node) => node !== title);
+}
+
+/** 详情正文尾部的贡献分区：优先原版出口锚点；bundle 正文混有版本 / 来源，出口缺失即不可隔离。 */
+function pluginManagerSlotSections(detail, allowFallback) {
+	const outlet = pluginManagerSlotOutlet(detail, 'plugins.detail.section');
+	if (outlet !== null) return pluginManagerSlotOutletItems(outlet);
+	if (allowFallback !== true) return null;
+	const sections = detail === null ? null : detail.lastElementChild;
+	const config = sections === null ? null : sections.querySelector('[data-plugin-config]');
+	if (config === null) return null;
+	const out = [];
+	let node = config.nextElementSibling;
+	while (node !== null) { out.push(node); node = node.nextElementSibling; }
+	return out;
+}
+
+/**
+ * 探针口径：当前详情**四个贡献槽合并判定**。
+ *
+ * 上一版探针只认 `plugins.detail.section`：只注册 actions / badge / item 的第三方包
+ * 明明渲染了贡献，探针却报空，原生永远停在 stock 层级。这里在**同一次真实 DOM 读取**
+ * 里把四个出口都取一遍再合并 —— 探针仍是一条 1vp 页面，不新增任何常驻 WebView：
+ *   · `plugins.item`：详情配置容器 `[data-plugin-config]` 内的 page 出口；
+ *   · `plugins.detail.actions`：详情头动作出口；
+ *   · `plugins.detail.badge`：标题行标签出口；
+ *   · `plugins.detail.section`：正文尾部区块出口。
+ * 任一出口有真实内容即视为"本页有第三方贡献"；四个都空才是真的没有贡献。
+ * @param target - 已经归一化的详情目标（`item:` / `row:` / `bundle:`）。
+ * @returns 合并后的贡献项（可能为空）。
+ */
+function pluginManagerSlotProbeElements(target) {
+	const detail = pluginManagerSlotDetail(target);
+	if (detail === null) return [];
+	let config = null;
+	try { config = detail.querySelector('[data-plugin-config]'); } catch (error) { config = null; }
+	const outlets = [
+		config === null ? null : pluginManagerSlotOutlet(config, 'plugins.item'),
+		pluginManagerSlotOutlet(detail, 'plugins.detail.actions'),
+		pluginManagerSlotOutlet(detail, 'plugins.detail.badge'),
+		pluginManagerSlotOutlet(detail, 'plugins.detail.section')
+	];
+	const out = [];
+	for (let i = 0; i < outlets.length; i++) {
+		const items = pluginManagerSlotOutletItems(outlets[i]);
+		for (let j = 0; j < items.length; j++) out.push(items[j]);
+	}
+	return out;
+}
+
+/**
+ * 按槽位语义定位贡献块。返回 `{ elements }` / `{ pending: true }` / `{ error }`。
+ * 点击导航（打开卡 / 页签 / 菜单）每次目标只做一次，避免观察器每拍互相抢。
+ */
+function locatePluginManagerSlot(state) {
+	const slot = state.slot;
+	const target = state.target;
+	if (typeof document === 'undefined' || document === null) return { error: 'plugin-manager-slot-document-missing' };
+	if (state.probe === true) {
+		// 探针：四个详情槽合并判定（见 pluginManagerSlotProbeElements）。导航与展示面同口径，
+		// 目标详情不在屏上时先点一次入口，下一拍再量；不新增页面、不改任何库存控件。
+		const detail = pluginManagerSlotDetail(target);
+		if (detail === null) {
+			if (target.startsWith('item:') && !state.clicked.has('item')) {
+				let card = null;
+				try { card = document.querySelector('li[data-plugin-item="' + pluginManagerSlotEsc(target.slice(5)) + '"]'); } catch (error) { card = null; }
+				const open = card === null ? null : card.querySelector('button');
+				if (open !== null) {
+					state.clicked.add('item');
+					try { open.click(); } catch (error) { return { error: 'plugin-manager-slot-item-click-failed' }; }
+					return { pending: true };
+				}
+			}
+			if (target.startsWith('bundle:') && !state.clicked.has('bundle') && typeof openPluginConfigPackage === 'function') {
+				state.clicked.add('bundle');
+				if (openPluginConfigPackage(target.slice(7))) return { pending: true };
+			}
+			return { error: 'plugin-manager-slot-detail-missing' };
+		}
+		return { elements: pluginManagerSlotProbeElements(target) };
+	}
+	if (slot === 'plugins.tab') {
+		let tabs = [];
+		try { tabs = Array.from(document.querySelectorAll('[role="tab"]')); } catch (error) { return { error: 'plugin-manager-slot-tab-missing' }; }
+		for (let i = 0; i < tabs.length; i++) {
+			const id = tabs[i].getAttribute('id') || '';
+			const controls = tabs[i].getAttribute('aria-controls') || '';
+			if (!id.endsWith('-' + target) && !controls.endsWith('-' + target + '-panel')) continue;
+			if (tabs[i].getAttribute('aria-selected') !== 'true') {
+				if (!state.clicked.has('tab')) {
+					state.clicked.add('tab');
+					try { tabs[i].click(); } catch (error) { return { error: 'plugin-manager-slot-tab-click-failed' }; }
+				}
+				return { pending: true };
+			}
+			const panel = controls.length > 0 ? document.getElementById(controls) : null;
+			return panel === null ? { error: 'plugin-manager-slot-tab-panel-missing' } : { elements: [panel] };
+		}
+		return { error: 'plugin-manager-slot-tab-missing' };
+	}
+	if (slot === 'plugins.item') {
+		const id = target.startsWith('item:') ? target.slice(5) : '';
+		if (id.length === 0) return { error: 'plugin-manager-slot-target-invalid' };
+		const detail = pluginManagerSlotDetail(target);
+		if (detail !== null) {
+			// 详情里 `plugins.item` 有两个出口：概要（`p.detailDesc` 内）与 page
+			// （`[data-plugin-config]` 内）。原生要的是 page，只能在配置容器里找，
+			// 否则 `querySelector` 会先命中概要，把详情正文换成一行摘要。
+			const config = detail.querySelector('[data-plugin-config]');
+			const outletItems = pluginManagerSlotOutletItems(
+				config === null ? null : pluginManagerSlotOutlet(config, 'plugins.item'));
+			if (outletItems.length > 0) return { elements: outletItems };
+			if (config !== null) return { elements: [config] };
+			const main = detail.children.length > 1 ? detail.children[1] : null;
+			const desc = main === null ? null : main.querySelector('p');
+			return desc === null ? { error: 'plugin-manager-slot-item-empty' } : { elements: [desc] };
+		}
+		let card = null;
+		try { card = document.querySelector('li[data-plugin-item="' + pluginManagerSlotEsc(id) + '"]'); } catch (error) { return { error: 'plugin-manager-slot-item-missing' }; }
+		if (card === null) return { error: 'plugin-manager-slot-item-missing' };
+		const cardMain = card.querySelector('div > div');
+		const desc = cardMain === null ? null : Array.from(cardMain.children).find((node) => node.tagName === 'SPAN');
+		if (desc !== null && desc !== undefined) return { elements: [desc] };
+		if (!state.clicked.has('item')) {
+			state.clicked.add('item');
+			const open = card.querySelector('button');
+			if (open !== null) { try { open.click(); } catch (error) { return { error: 'plugin-manager-slot-item-click-failed' }; } }
+		}
+		return { pending: true };
+	}
+	if (slot === 'plugins.detail.actions' || slot === 'plugins.detail.badge' || slot === 'plugins.detail.section') {
+		const detail = pluginManagerSlotDetail(target);
+		if (detail === null) {
+			if (slot === 'plugins.detail.actions' && target.startsWith('item:') && !state.clicked.has('item')) {
+				state.clicked.add('item');
+				let card = null;
+				try { card = document.querySelector('li[data-plugin-item="' + pluginManagerSlotEsc(target.slice(5)) + '"]'); } catch (error) { card = null; }
+				const open = card === null ? null : card.querySelector('button');
+				if (open !== null) { try { open.click(); } catch (error) { return { error: 'plugin-manager-slot-item-click-failed' }; } }
+				return { pending: true };
+			}
+			// bundle 详情不在屏上：与 bundle.config 同一入口点一次包卡片，下一拍再量。
+			if (slot === 'plugins.detail.actions' && target.startsWith('bundle:') && !state.clicked.has('bundle')) {
+				state.clicked.add('bundle');
+				const bundle = target.slice(7);
+				if (typeof openPluginConfigPackage === 'function' && openPluginConfigPackage(bundle)) return { pending: true };
+			}
+			return { error: 'plugin-manager-slot-detail-missing' };
+		}
+		const exactOnly = !target.startsWith('bundle:');
+		if (slot === 'plugins.detail.actions') {
+			const actions = pluginManagerSlotActions(detail, exactOnly);
+			return actions === null ? { error: 'plugin-manager-slot-unisolated' } : { elements: actions };
+		}
+		if (slot === 'plugins.detail.badge') {
+			const badges = pluginManagerSlotBadges(detail, exactOnly);
+			return badges === null ? { error: 'plugin-manager-slot-badge-missing' } : { elements: badges };
+		}
+		const sections = pluginManagerSlotSections(detail, exactOnly);
+		return sections === null ? { error: 'plugin-manager-slot-section-missing' } : { elements: sections };
+	}
+	if (slot === 'plugins.row.config') {
+		const detail = pluginManagerSlotDetail('row:' + target);
+		if (detail === null) return { error: 'plugin-manager-slot-detail-missing' };
+		// 同 `plugins.item`：概要出口与 page 出口同名，只在配置容器里取 page。
+		const config = detail.querySelector('[data-plugin-config]');
+		const items = pluginManagerSlotOutletItems(
+			config === null ? null : pluginManagerSlotOutlet(config, 'plugins.row.config'));
+		if (items.length > 0) return { elements: items };
+		const page = config === null ? null : config.firstElementChild;
+		return page === null ? { error: 'plugin-manager-slot-row-config-empty' } : { elements: [page] };
+	}
+	if (slot === 'plugins.bundle.config') {
+		const bundle = target.startsWith('bundle:') ? target.slice(7) : '';
+		if (bundle.length === 0) return { error: 'plugin-manager-slot-target-invalid' };
+		let detail = null;
+		try { detail = document.querySelector('[data-plugin-detail="' + pluginManagerSlotEsc(bundle) + '"]'); } catch (error) { detail = null; }
+		if (detail === null) {
+			// 目标包详情不在屏上：点一次包卡片（与 plugin-config 同一入口），下一拍再量。
+			if (!state.clicked.has('bundle') && typeof openPluginConfigPackage === 'function') {
+				state.clicked.add('bundle');
+				if (openPluginConfigPackage(bundle)) return { pending: true };
+			}
+			return { error: 'plugin-manager-slot-bundle-missing' };
+		}
+		const items = pluginManagerSlotOutletItems(pluginManagerSlotOutlet(detail, 'plugins.bundle.config'));
+		if (items.length > 0) return { elements: items };
+		const section = detail.querySelector('[data-plugin-config]');
+		return section === null ? { error: 'plugin-manager-slot-bundle-config-empty' } : { elements: [section] };
+	}
+	if (slot === 'plugins.add.actions') {
+		// 添加菜单里的贡献项有自己的出口锚点（首个 stock 自有项之后），优先精确切出。
+		let menu = null;
+		try { menu = document.querySelector('[role="menu"]'); } catch (error) { menu = null; }
+		if (menu === null) {
+			const now = Date.now();
+			if (now - state.menuClickedAt > 1000) {
+				state.menuClickedAt = now;
+				const trigger = document.querySelector('button[aria-haspopup="menu"]');
+				if (trigger !== null) { try { trigger.click(); } catch (error) { return { error: 'plugin-manager-slot-add-click-failed' }; } }
+			}
+			return { pending: true };
+		}
+		const outlet = pluginManagerSlotOutlet(menu, 'plugins.add.actions');
+		const outletItems = pluginManagerSlotOutletItems(outlet);
+		if (outletItems.length > 0) return { elements: outletItems };
+		const items = Array.from(menu.children).filter((node) => node.getAttribute('role') === 'menuitem');
+		return items.length <= 1 ? { elements: [] } : { elements: items.slice(1) };
+	}
+	if (slot === 'plugins.bundle.activation') {
+		const bundle = target.startsWith('bundle:') ? target.slice(7) : '';
+		if (bundle.length === 0) return { error: 'plugin-manager-slot-target-invalid' };
+		// 原版把启用引导渲染在页面根的子层，但 `renderSlot` 的出口仍带 `[data-slot]`；
+		// stock 同时只保留一个 activation 状态，所以当前出口就是刚启用那个包的贡献。
+		// 未触发（用户已关掉引导 / 该包没有注册者）时出口不存在或为空 ⇒ 明确空态，
+		// 由原生按可选贡献保持 0 高，绝不把"没注册"伪装成"已挂载"。
+		const outlet = pluginManagerSlotOutlet(typeof document === 'undefined' ? null : document, 'plugins.bundle.activation');
+		return { elements: pluginManagerSlotOutletItems(outlet) };
+	}
+	return { error: 'plugin-manager-slot-target-invalid' };
+}
+
+/** 一次扫描：导航未完成 ⇒ pending；命中 ⇒ 打标并量高；不可隔离 ⇒ 明确错误。 */
+function scanPluginManagerSlot(state) {
+	let ready = false;
+	let error = '';
+	let height = 0;
+	if (state.slot.length === 0 || state.target.length === 0) {
+		error = 'plugin-manager-slot-request-missing';
+	} else {
+		let located = null;
+		try { located = locatePluginManagerSlot(state); } catch (cause) { located = { error: 'plugin-manager-slot-scan-failed' }; }
+		if (located.error !== undefined) {
+			error = located.error;
+		} else if (located.pending === true) {
+			error = 'plugin-manager-slot-pending';
+		} else {
+			const elements = (located.elements || []).filter((node) => node !== null && node !== undefined);
+			if (elements.length === 0) {
+				error = 'plugin-manager-slot-empty';
+			} else {
+				clearPluginManagerSlotTags();
+				tagPluginManagerSlot(elements, state.slot, state.target);
+				// 目标可能在原版页的滚动容器里：先滚到可见处，量到的才是完整块（页面本身隐藏，滚动无观感）。
+				try {
+					if (typeof elements[0].scrollIntoView === 'function') {
+						elements[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+					}
+				} catch (error) { /* 没有 scrollIntoView：几何仍可量 */ }
+				height = measurePluginManagerSlot(elements);
+				ready = height > 0;
+				if (!ready) error = 'plugin-manager-slot-empty';
+			}
+		}
+	}
+	const changed = state.ready !== ready || state.error !== error || state.height !== height;
+	state.ready = ready;
+	state.error = error;
+	state.height = height;
+	return changed;
+}
+
+function pluginManagerSlotSnapshot(state) {
+	return {
+		mode: MODE_PLUGIN_MANAGER_SLOT,
+		ready: state.ready === true,
+		sections: [],
+		selected: '',
+		closeRequested: false,
+		contentHeight: state.height,
+		error: state.error
+	};
+}
+
+/**
+ * 原生插件管理器的槽位内嵌面。
+ *
+ * 页面只做三件事：选中 stock 插件页 → 按 slot + target 精确导航到贡献位置 →
+ * 给贡献块与祖先链打标，把自然高度写进快照。不注册任何槽位、不重画控件、
+ * 不读插件数据；目标不在屏 / 无法隔离时保留明确错误串，由原生退兜底。
+ */
+function applyPluginManagerSlotMode(ctx) {
+	activeMode = MODE_PLUGIN_MANAGER_SLOT;
+	const request = pluginManagerSlotRequest();
+	const state = {
+		slot: request === null ? '' : request.slot,
+		target: request === null ? '' : request.target,
+		ready: false,
+		height: 0,
+		error: request === null ? 'plugin-manager-slot-request-missing' : request.error,
+		// 探针请求：一次真实 DOM 读取合并四个详情槽，避免只认 section 时漏掉 actions / badge。
+		probe: request !== null && request.probe === true,
+		clicked: new Set(),
+		menuClickedAt: 0
+	};
+	const bridge = {
+		mode: MODE_PLUGIN_MANAGER_SLOT,
+		snapshot() { return pluginManagerSlotSnapshot(state); }
+	};
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_PLUGIN_MANAGER_SLOT);
+		globalThis[SURFACE_GLOBAL] = bridge;
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = PLUGIN_MANAGER_SLOT_STYLE_TAG;
+			cssTag.textContent = PLUGIN_MANAGER_SLOT_CSS;
+			document.head.appendChild(cssTag);
+		}
+		// stock 插件主面板：与 plugin-config 同一入口；管理器被停用时 selectMainPanel 会抛，落到错误串。
+		if (state.slot.length > 0 && state.target.length > 0 && activePanelId(ctx) !== 'plugins') {
+			try { selectMainPanel(ctx, 'plugins'); } catch (error) { /* 面板未注册：快照保留 pending */ }
+		}
+		let retryTimer = -1;
+		let retryLeft = PLUGIN_MANAGER_SLOT_RETRY_BUDGET;
+		const stopRetry = () => { if (retryTimer !== -1) { clearTimeout(retryTimer); retryTimer = -1; } };
+		const step = () => {
+			retryTimer = -1;
+			if (scanPluginManagerSlot(state)) notify();
+			if (state.ready || retryLeft <= 0) return;
+			retryLeft -= 1;
+			retryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);
+		};
+		let observer = null;
+		try {
+			if (typeof MutationObserver === 'function' && document !== null && document.body) {
+				observer = new MutationObserver(() => { if (scanPluginManagerSlot(state)) notify(); });
+				observer.observe(document.body, { childList: true, subtree: true, attributes: true,
+					attributeFilter: ['role', 'aria-selected', 'data-plugin-item', 'data-plugin-item-detail',
+						'data-plugin-row-detail', 'data-plugin-detail', 'data-plugin-config'] });
+			}
+		} catch (error) { /* 观察器失败：有界重试仍然会收敛 */ }
+		if (scanPluginManagerSlot(state)) notify();
+		retryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);
+		return () => {
+			stopRetry();
+			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
+			clearPluginManagerSlotTags();
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			state.clicked.clear();
+			state.ready = false;
+			state.height = 0;
+			state.error = '';
+		};
+	}, PKG + ': native plugin manager slot mode');
+}
+
 function applyHeroOptionsMode(ctx) {
 	activeMode = MODE_HERO_OPTIONS;
 	const sessionId = readSessionId();
@@ -7548,12 +10426,22 @@ const INPUT_OVERLAY_CSS = [
 ].join('');
 
 function inputOverlaySnapshot(state) {
+	// 同一份输入浮层快照顺带探测 composer / input / hero 槽是否真有第三方贡献；
+	// 原生据此决定要不要再起 composer-seats 全页面，未注册时保持原生控件、零额外 WebView。
+	const composerSeatContribution = state.sessionId.length > 0
+		? composerSeatContributionProbe(state.sessionId) : false;
+	// 同一份探测顺带报告 hero.frame 的第三方 HOC 注册：原生据此才决定是否再起一块
+	// 全页 hero-frame 承载面。只有注册台账、没有 DOM 标记，所以必须在这里读。
+	const heroFrameContribution = state.sessionId.length > 0
+		? heroFrameContributionProbe() : false;
 	const bridge = globalThis[INPUT_OVERLAY_CLIENT_GLOBAL];
 	if (bridge !== null && typeof bridge === 'object' && bridge.sessionId === state.sessionId
 		&& typeof bridge.snapshot === 'function') {
 		try {
 			const value = bridge.snapshot();
-			if (value !== null && typeof value === 'object' && value.sessionId === state.sessionId) return value;
+			if (value !== null && typeof value === 'object' && value.sessionId === state.sessionId) {
+				return { ...value, composerSeatContribution, heroFrameContribution };
+			}
 		} catch (error) { /* snapshot polls retry against the live DOM */ }
 	}
 	return {
@@ -7564,7 +10452,9 @@ function inputOverlaySnapshot(state) {
 		controls: [],
 		portals: [],
 		right: { width: 0, height: 0, controls: [] },
-		left: { width: 0, height: 0, controls: [] }
+		left: { width: 0, height: 0, controls: [] },
+		composerSeatContribution,
+		heroFrameContribution
 	};
 }
 
@@ -8244,6 +11134,12 @@ function applySidebarSessionRowMode(ctx) {
 }
 
 const MODE_SIDEBAR_FOOTER = 'sidebar-footer';
+
+/*
+ * 载体八：会话整域回退面（第五轮）的**选座实现**见本文件前半段
+ * `MODE_CONVERSATION_*` / `REGION_SPECS` / `regionRule`。它们必须先于 `CSS` 求值，
+ * 已提前声明；这里只保留侧栏页脚常量，不再重复定义，避免 const 重复 / 暂时性死区。
+ */
 const SIDEBAR_FOOTER_ATTR = 'data-dshm-native-sidebar-footer';
 const SIDEBAR_FOOTER_SCOPE =
 	'html[data-dshm-native-plugin-surface="' + MODE_SIDEBAR_FOOTER + '"]';
@@ -8394,6 +11290,2558 @@ function applySidebarFooterMode(ctx) {
 	}, PKG + ': native sidebar footer entry');
 }
 
+/*
+ * ── 整壳槽位原生面（本轮转正的九个槽） ─────────────────────────────────────
+ *
+ * shell.leading / shell.bottom / shell.quota-notice / root /
+ * workspace.picker.directoryFlow / workspace.toast / contextMenu.button /
+ * workspace.picker / workspace.toast.content 此前都按 `webui-fallback` 处理。
+ * 这一组不再回退到原版整页：每个槽各自起一个显式原生模式，**只**在本页读到
+ * 第三方真实注册时才把该槽自己的原版 DOM 露出来，未注册时快照 `ready=false`，
+ * 原生宿主保持透明、不遮挡任何东西。
+ *
+ * 纪律与既有载体一致：
+ *   · 只读 `ctx.slots.entriesOfSlot` / `ctx.slots.subscribe` 的台账事实，不猜
+ *     页面内容、不合成点击、不新增桥；
+ *   · 原版 UI 仍由原版组件渲染，这里只给该槽的根节点戴一个本模式独占的标记并
+ *     在 CSS 里放行它（连同原版 portal），绝不重画；
+ *   · 第三方判定只看条目的 `module` / `registrant`：`@deepseek-ai/` 的随包核心与
+ *     `dyn/` 的 cordis 半包都不算第三方；
+ *   · 快照每次现读真实 DOM，卸载一定摘标记、删样式与全局桥。
+ */
+
+const MODE_SHELL_LEADING = 'shell-leading';
+const MODE_SHELL_BOTTOM = 'shell-bottom';
+const MODE_SHELL_QUOTA_NOTICE = 'shell-quota-notice';
+const MODE_ROOT_SLOT = 'root-slot';
+const MODE_WORKSPACE_PICKER_DIRECTORY_FLOW = 'workspace-picker-directory-flow';
+const MODE_WORKSPACE_TOAST = 'workspace-toast';
+const MODE_CONTEXT_MENU_BUTTON = 'context-menu-button';
+const MODE_WORKSPACE_PICKER = 'workspace-picker';
+const MODE_WORKSPACE_TOAST_CONTENT = 'workspace-toast-content';
+
+/**
+ * 整壳槽位注册聚合探针：一张隐藏宿主页，只汇总九个槽里第三方真实注册的模式名。
+ * 原生据此决定挂哪几块槽位宿主，未注册的槽不再各起一份完整 ArkWeb。
+ */
+const MODE_SHELL_SLOTS = 'shell-slots';
+
+/** 本族独占的属性：值就是模式名，CSS 与清理都只认这个精确值。 */
+const SHELL_SLOT_MARKER_ATTR = 'data-dshm-native-shell-slot';
+
+/**
+ * 槽位 → 原生模式描述。
+ *
+ * `inspect` 是判定"第三方真实注册"的槽位清单：普通槽就是自己；工厂槽看它真正
+ * 承载内容的子槽（`contextMenu.button` 看原版上下文菜单贡献，`workspace.picker`
+ * 看目录流洞，`workspace.toast.content` 看 keyed toast 台账）。
+ * `anchors` 是原版 DOM 的稳定落点，按顺序取第一个唯一命中。
+ */
+const SHELL_SLOT_SURFACES = Object.freeze({
+	[MODE_SHELL_LEADING]: Object.freeze({
+		slot: 'shell.leading',
+		inspect: ['shell.leading'],
+		anchors: ['[data-shell-leading]']
+	}),
+	[MODE_SHELL_BOTTOM]: Object.freeze({
+		slot: 'shell.bottom',
+		inspect: ['shell.bottom'],
+		anchors: ['[data-shell-bottom]']
+	}),
+	[MODE_SHELL_QUOTA_NOTICE]: Object.freeze({
+		slot: 'shell.quota-notice',
+		inspect: ['shell.quota-notice'],
+		anchors: ['[data-shell-overlay] [role="alert"][style*="--dsh-toast-hold"]',
+			'[data-shell-overlay] [role="status"]']
+	}),
+	[MODE_ROOT_SLOT]: Object.freeze({
+		slot: 'root',
+		inspect: ['root'],
+		anchors: ['#root']
+	}),
+	[MODE_WORKSPACE_PICKER_DIRECTORY_FLOW]: Object.freeze({
+		slot: 'workspace.picker.directoryFlow',
+		inspect: ['workspace.picker.directoryFlow'],
+		anchors: ['[data-shell-overlay] [role="dialog"][aria-modal="true"]',
+			'[data-shell-overlay] [role="listbox"]']
+	}),
+	[MODE_WORKSPACE_TOAST]: Object.freeze({
+		slot: 'workspace.toast',
+		inspect: ['workspace.toast'],
+		anchors: ['body > [role="alert"][style*="--dsh-toast-hold"]',
+			'[role="alert"][style*="--dsh-toast-hold"]']
+	}),
+	[MODE_CONTEXT_MENU_BUTTON]: Object.freeze({
+		slot: 'contextMenu.button',
+		inspect: ['contextMenu.content', 'contextMenu.icon'],
+		anchors: ['[data-context-menu-trigger]']
+	}),
+	[MODE_WORKSPACE_PICKER]: Object.freeze({
+		slot: 'workspace.picker',
+		inspect: ['workspace.picker.directoryFlow'],
+		anchors: ['[data-shell-overlay] [role="listbox"]',
+			'[data-shell-overlay] [data-menu-material]']
+	}),
+	[MODE_WORKSPACE_TOAST_CONTENT]: Object.freeze({
+		slot: 'workspace.toast.content',
+		inspect: ['workspace.toast'],
+		anchors: ['body > [role="alert"][style*="--dsh-toast-hold"]',
+			'[role="alert"][style*="--dsh-toast-hold"]']
+	})
+});
+
+/**
+ * 第三方条目判定：只按台账字段，`@deepseek-ai/` 随包核心与 `dyn/` cordis 半包排除。
+ * @param entry - 槽位台账条目。
+ * @returns 非随包注册时为 true。
+ */
+function shellSlotThirdParty(entry) {
+	const moduleId = entry !== null && entry !== undefined && typeof entry.module === 'string'
+		? entry.module : '';
+	const registrant = entry !== null && entry !== undefined && typeof entry.registrant === 'string'
+		? entry.registrant : '';
+	const value = moduleId.length > 0 ? moduleId : registrant;
+	if (value.length === 0) return false;
+	if (value.startsWith('dyn/')) return false;
+	if (value.startsWith('@deepseek-ai/')) return false;
+	return true;
+}
+
+/**
+ * 现读一个描述里的第三方注册条目数（不缓存，随台账变化即变）。
+ * @param ctx - 客户端根上下文。
+ * @param descriptor - 槽位描述。
+ * @returns 第三方条目数。
+ */
+function shellSlotRegistrationCount(ctx, descriptor) {
+	let count = 0;
+	for (const name of descriptor.inspect) {
+		for (const entry of liveEntries(ctx, name)) {
+			if (shellSlotThirdParty(entry)) count += 1;
+		}
+	}
+	return count;
+}
+
+/**
+ * 找到该槽唯一的原版根节点。多个命中时只取第一个（同一槽在同一文档里只应有一处
+ * 渲染实例）；没有文档 / 选择器抛错都返回 null。
+ * @param descriptor - 槽位描述。
+ * @returns 原版节点或 null。
+ */
+function shellSlotAnchor(descriptor) {
+	if (typeof document === 'undefined' || document === null) return null;
+	for (const selector of descriptor.anchors) {
+		try {
+			const nodes = document.querySelectorAll(selector);
+			if (nodes.length > 0) return nodes[0];
+		} catch (error) { /* 选择器非法 / 文档换代：继续下一个候选 */ }
+	}
+	return null;
+}
+
+/**
+ * 本模式独占的 CSS：藏掉整页，只让带标记的那个原版槽位与它自己的 portal 可见。
+ * @param mode - 原生模式名。
+ * @returns CSS 文本。
+ */
+function shellSlotCss(mode) {
+	const scope = 'html[' + MODE_ATTR + '="' + mode + '"]';
+	const marker = '[' + SHELL_SLOT_MARKER_ATTR + '="' + mode + '"]';
+	return [
+		scope + '{background:transparent!important}',
+		scope + ' body{visibility:hidden!important;background:transparent!important;overflow:hidden!important}',
+		scope + ' ' + marker + '{position:fixed!important;left:0!important;top:0!important;right:auto!important;'
+			+ 'bottom:auto!important;margin:0!important;z-index:95!important;transform:none!important;'
+			+ 'visibility:visible!important;max-width:none!important;max-height:none!important;'
+			+ 'box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;'
+			+ 'gap:4px;width:max-content;max-width:100vw;overflow:visible}',
+		scope + ' ' + marker + '>*{min-width:0}',
+		// 原版 portal 直挂 body：只放行真正的浮层锚点，避免把整页其它东西一起点亮。
+		scope + ' [role="alert"][style*="--dsh-toast-hold"],'
+			+ scope + ' [role="dialog"][aria-modal="true"],'
+			+ scope + ' [role="listbox"],'
+			+ scope + ' [role="menu"],'
+			+ scope + ' [data-menu-material]{visibility:visible!important;z-index:100!important}'
+	].join('');
+}
+
+const MODE_SIDEBAR_SLOT = 'sidebar-slot';
+/** 原版 renderer 给每个 slot 渲染点打的稳定锚点：`[data-slot="<slotId>"]`。 */
+const SIDEBAR_SLOT_ATTR = 'data-slot';
+const SIDEBAR_SLOT_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_SIDEBAR_SLOT + '"]';
+
+/**
+ * 原生在 document start 写入「要投影的侧栏槽位 id」的全局名（仅 sidebar-slot 模式读）。
+ * 只接受本插件负责转正的侧栏槽位白名单；其它字符串一律视为未知槽位，不初始化投影。
+ */
+const SIDEBAR_SLOT_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__';
+/**
+ * 逐会话行槽位的真实会话绑定（仅 sidebar-slot 模式读）。
+ *
+ * 【为什么需要】`sidebar.workspaces.session.row.action` / `sidebar.session.row.*` 是
+ * **每行一份**的 list 槽位：页面上有 N 个同名锚点，只按槽名扫描永远"歧义"。原版把它们
+ * 渲染在 `[data-row-key="session:<id>"]` 这一行里，因此宿主必须给出本行的真实 sessionId，
+ * 页面才能取到唯一锚点；没有绑定就不猜。
+ */
+const SIDEBAR_SLOT_SESSION_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_SESSION__';
+/** 必须按会话行绑定的四个 row 槽位（与 ArkTS 侧 DESKTOP_SIDEBAR_SESSION_SLOT_IDS 同源）。 */
+const SIDEBAR_SESSION_SLOT_IDS = ['sidebar.workspaces.session.row.action','sidebar.session.row.leading','sidebar.session.row.trailing','sidebar.session.row.hover'];
+/** 原版会话行的稳定身份锚点：`data-row-key="session:<sessionId>"`。 */
+const SIDEBAR_ROW_KEY_ATTR = 'data-row-key';
+const SIDEBAR_SESSION_ROW_PREFIX = 'session:';
+
+/**
+ * 本插件负责转正的 15 个**真实**侧栏槽位 → 该槽位的**内置 owner 包名**（去掉 `@deepseek-ai/` 前缀）。
+ *
+ * 【为什么不是 `sidebar.files.*` / `sidebar.panel.*`】那些名字在原版核心是
+ * `SlotFactoryMap` 的 **Factory 定义**（`registerFactory`，同一名字只允许一个定义），
+ * 不是 `SlotMap` 的可注册槽位；`ctx.slots.entriesOfSlot(name)` 对它们永远为空。
+ * 第三方真正能注册的是 Factory **声明出来的子槽位**：
+ *   · `sidebar.panel.icon`  → `sidebar.panellist`
+ *   · `sidebar.panel.trailing` → `sidebar.panellist.trailing`
+ * 以及 `ui-workspace` 声明在 `sidebar.workspaces` 下的三个 row 槽位。
+ *
+ * 判「第三方真实注册」时不看包名白名单，只看条目的 `module` 是否属于**原版核心包**：
+ * `@deepseek-ai/...`、`dsh-client-ui-*`、`dsh-experimental-*` 都是随包官方内容（含与槽位
+ * 内置 owner 不同的其它官方包：`sidebar.workspaces` 由 ui-workspace 注册、
+ * `sidebar.settings` / `sidebar.toggle.badge` 由 settings-general 注册、侧栏面板行由多个
+ * 官方面板包注册），不算第三方；`dyn/<pluginId>` 的 cordis 客户端半包与其它模块都算
+ * 真实第三方注册。条目没有 `module` 时视为真实注册（槽位台账里确实存在这一条），不造空信号。
+ */
+/** 根 `sidebar` 槽：第三方接管时锚点里是整棵第三方侧栏组件，没有 `[data-slot-item]` 可数。 */
+const SIDEBAR_ROOT_SLOT = 'sidebar';
+
+const SIDEBAR_SLOT_OWNERS = {
+	// 根 `sidebar` 槽（single / scope root）：第三方可以**整体接管整列侧栏**。ui-sidebar 自己
+	// 的注册永远是原版侧栏，不算接管；只有台账里出现真实第三方条目时才算（旁边的 root 槽是
+	// 整树接管，不能混算成 sidebar）。
+	'sidebar': 'dsh-client-ui-sidebar',
+	'sidebar.brand.mark': 'dsh-client-ui-sidebar',
+	'sidebar.brand.name': 'dsh-client-ui-sidebar',
+	'sidebar.toggle.badge': 'dsh-client-ui-sidebar',
+	'sidebar.panellist': 'dsh-client-ui-sidebar',
+	'sidebar.panellist.trailing': 'dsh-client-ui-sidebar',
+	'sidebar.panellist.actions': 'dsh-client-ui-sidebar',
+	'sidebar.session.action': 'dsh-client-ui-sidebar',
+	'sidebar.workspaces': 'dsh-client-ui-sidebar',
+	'sidebar.workspaces.directoryFlow': 'dsh-client-ui-workspace',
+	'sidebar.workspaces.session.row.action': 'dsh-client-ui-workspace',
+	'sidebar.settings': 'dsh-client-ui-sidebar',
+	'sidebar.footer.action': 'dsh-client-ui-sidebar',
+	'sidebar.session.row.leading': 'dsh-client-ui-workspace',
+	'sidebar.session.row.trailing': 'dsh-client-ui-workspace',
+	'sidebar.session.row.hover': 'dsh-client-ui-workspace'
+};
+
+/**
+ * 五个**工厂槽**（原版 `SlotFactoryMap` 里由 `registerFactory` 声明的定义，不是
+ * `SlotMap` 可注册槽位）：`ctx.slots.entriesOfSlot(name)` 对它们永远为空，只能按
+ * **factory 定义来源**判定第三方，绝不能按槽位台账去查（查了必然空，会被误判成
+ * "没有贡献"从而把原版右坞整块丢掉）。
+ *
+ *   · `sidebar.files.navigator` / `sidebar.files.navigator.toggle` / `sidebar.files.tree`
+ *     —— 原版 `FilesBody`（`FilesBody.tsx:72`）、`PreviewFrame`（`PreviewFrame.tsx:29/34`）、
+ *     `FileNavigator`（`FileNavigator.tsx:414/421`）的**真实右坞工厂**：它们就是右侧坞
+ *     "文件"页签自己的渲染点，所以原生在 right-dock 区按原版 DOM 露出即可，不重画。
+ *   · `sidebar.panel.icon` / `sidebar.panel.trailing` —— 原版 `SidebarRoot` 面板行
+ *     （`SidebarRoot.tsx:87/94`）里 `renderFactorySlot('sidebar.panel.icon', { id, ... })`
+ *     的真实落点：**每个面板行一份**，必须按面板 id 逐行区分，不能整列当成一个锚点。
+ */
+const SIDEBAR_FACTORY_SLOT_IDS = [
+	'sidebar.files.navigator',
+	'sidebar.files.navigator.toggle',
+	'sidebar.files.tree',
+	'sidebar.panel.icon',
+	'sidebar.panel.trailing'
+];
+
+/**
+ * 面板行工厂槽：原版把它们渲染在 `sidebar.panellist` 的**每个第三方面板行**里，
+ * 因此投影时必须按面板锁定到唯一一行（见 `sidebarPanelRowAnchor`）。
+ */
+const SIDEBAR_PANEL_ROW_FACTORY_IDS = ['sidebar.panel.icon', 'sidebar.panel.trailing'];
+
+/**
+ * 面板行工厂槽 → 它真正的**注册来源 list 槽**（原版 `PanelRow` 用 `renderFactorySlot`
+ * 渲染，工厂 `children` 声明的就是这两个 list 槽：`contract/slots.ts:29/36`）。
+ *
+ * 判「真实贡献」只看来源 list 里**这个面板 id** 的第三方条目：官方 factory 定义
+ * （ui-sidebar `index.ts:88-99` 的 `registerFactory`）永远是原版默认实现，**不要求**第三方
+ * 替换它；官方工厂里第三方声明的子项照原样保留在锚点里，不裁剪、不重画。
+ */
+const SIDEBAR_PANEL_FACTORY_SOURCES = {
+	'sidebar.panel.icon': 'sidebar.panellist',
+	'sidebar.panel.trailing': 'sidebar.panellist.trailing'
+};
+
+/** 面板行工厂槽的来源 list 槽名（不在表里时为空串）。 */
+function sidebarPanelFactorySource(slotId) {
+	return Object.prototype.hasOwnProperty.call(SIDEBAR_PANEL_FACTORY_SOURCES, slotId)
+		? SIDEBAR_PANEL_FACTORY_SOURCES[slotId] : '';
+}
+
+/** 右坞工厂槽：原版右侧坞页签自己渲染，legacy `right-dock` 面只读它们的真实几何。 */
+const SIDEBAR_RIGHT_DOCK_FACTORY_IDS = [
+	'sidebar.files.navigator',
+	'sidebar.files.navigator.toggle',
+	'sidebar.files.tree'
+];
+
+/** 某个槽名是不是本插件识别的**工厂槽**（工厂槽不能进 `entriesOfSlot` 分支）。 */
+function isSidebarFactorySlot(name) {
+	return SIDEBAR_FACTORY_SLOT_IDS.indexOf(name) >= 0;
+}
+
+/** 本页给**选中的那一份**工厂锚点打的专用标记（工厂槽每处渲染一份，不能整列放行）。 */
+const SIDEBAR_SLOT_TARGET_ATTR = 'data-dshm-native-sidebar-slot';
+/** 工厂槽在真实 DOM 里的包装锚点属性：`<Anchor data-plugin data-slot-factory="<槽名>">`。 */
+const SIDEBAR_FACTORY_ATTR = 'data-slot-factory';
+/** 工厂槽里第三方条目自己的包装：`<Anchor data-plugin data-slot-factory-children="...">`。 */
+const SIDEBAR_FACTORY_CHILD_ATTR = 'data-slot-factory-children';
+/** 工厂包装里第三方子项可能落在的三处原版出口锚点（子项 / 工厂子项 / 分组子项）。 */
+const SIDEBAR_FACTORY_CHILD_ATTRS = [SIDEBAR_FACTORY_CHILD_ATTR, 'data-slot-item', 'data-slot-children'];
+/** 原版面板行的按钮锚点：`<button class="panelRow" aria-label={面板名}>`。 */
+const SIDEBAR_PANEL_ROW_SELECTOR = 'button[aria-label]';
+
+/**
+ * 工厂定义的模块 id（`module` / `registrant` / `owner`，取第一个非空串）。
+ * @param definition - factory 定义或台账条目。
+ * @returns 模块 id（缺失为空串）。
+ */
+function sidebarFactoryModule(definition) {
+	if (definition === null || definition === undefined || typeof definition !== 'object') return '';
+	for (const field of ['module', 'registrant', 'owner']) {
+		const value = definition[field];
+		if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+	}
+	return '';
+}
+
+/**
+ * 现读一个**工厂槽**的真实定义（只读 `ctx.slots.factory(name)`，绝不用
+ * `entriesOfSlot` / `entries`：那两条对工厂名永远为空，用它们判定就等于宣称
+ * "原版右坞没有贡献"）。
+ * @param ctx - 客户端根上下文。
+ * @param name - 工厂槽名（必须在白名单内）。
+ * @returns 定义对象（无定义 / 读数缺失为 null）。
+ */
+function readSidebarFactoryDefinition(ctx, name) {
+	if (!isSidebarFactorySlot(name)) return null;
+	const slots = ctx !== null && ctx !== undefined ? ctx.slots : null;
+	if (slots === null || slots === undefined) return null;
+	const read = slots.factory;
+	if (typeof read !== 'function') return null;
+	try {
+		const value = read.call(slots, name);
+		if (value !== null && value !== undefined && typeof value === 'object') return value;
+	} catch (error) { /* 定义尚未登记者：交给下一拍 */ }
+	return null;
+}
+
+/**
+ * 工厂槽第三方判定：定义来源模块不是随包官方内容才算真实第三方贡献。
+ * 官方 factory 定义（`@deepseek-ai/` / `dsh-client-ui-*` / `dsh-experimental-*`）永远
+ * 是原版自己的默认实现，不算第三方 —— 没有第三方时原生保留官方原生。
+ * @param definition - factory 定义。
+ * @returns 非随包定义时为 true。
+ */
+function sidebarFactoryThirdParty(definition) {
+	const moduleId = sidebarFactoryModule(definition);
+	if (moduleId.length === 0) return false;
+	if (moduleId.startsWith('dyn/')) return true;
+	const name = sidebarSlotModuleName({ module: moduleId });
+	if (moduleId.startsWith('@deepseek-ai/')) return false;
+	if (name.startsWith('dsh-client-ui-') || name.startsWith('dsh-experimental-')) return false;
+	return true;
+}
+
+/** 预检顺序：固定为上面的注册顺序，页面只回报真实命中的槽位。 */
+// 预检清单：15 个真实槽 + 两个面板行工厂；右坞文件工厂只作右坞证明，不进侧栏槽位预检。
+const SIDEBAR_SLOT_HIT_IDS = Object.keys(SIDEBAR_SLOT_OWNERS).concat(SIDEBAR_PANEL_ROW_FACTORY_IDS);
+
+/** 侧栏槽位投影状态（每次 `apply()` 重建；不跨模式复用）。 */
+const sidebarSlot = {
+	ctx: null,
+	slotId: '',
+	session: '',
+	panel: '',
+	registrations: [],
+	/** 当前打了专用标记的那一份工厂锚点（换面板 / 换页时要摘干净）。 */
+	target: null
+};
+
+/** 读取原生要投影的侧栏槽位 id；不在白名单里的值一律返回空串。 */
+function readSidebarSlotId() {
+	const value = globalThis[SIDEBAR_SLOT_GLOBAL];
+	if (typeof value !== 'string') return '';
+	const id = value.trim();
+	// 侧栏槽位面只投影真实 SlotMap 槽与面板行工厂；右坞文件工厂只作右坞证明，这里一律拒绝。
+	if (SIDEBAR_PANEL_ROW_FACTORY_IDS.indexOf(id) >= 0) return id;
+	return Object.prototype.hasOwnProperty.call(SIDEBAR_SLOT_OWNERS, id) ? id : '';
+}
+
+/**
+ * 读取原生要投影的会话行槽位的真实 sessionId。
+ * 只在槽位本身是 row 槽位时返回非空；面板级槽位 / 非法字符 / 超长一律返回空串。
+ * @returns 已裁剪的 sessionId（空串 = 不按会话绑定）。
+ */
+function readSidebarSlotSession(slotId) {
+	if (SIDEBAR_SESSION_SLOT_IDS.indexOf(slotId) < 0) return '';
+	const value = globalThis[SIDEBAR_SLOT_SESSION_GLOBAL];
+	if (typeof value !== 'string') return '';
+	const id = value.trim();
+	if (id.length === 0 || id.length > 128) return '';
+	for (let i = 0; i < id.length; i++) {
+		const code = id.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return '';
+	}
+	return id;
+}
+
+/** 条目 module → 可比较的裸包名（`@deepseek-ai/x` / `@deepseek-ai/x/sub` → `x`）。 */
+function sidebarSlotModuleName(entry) {
+	const moduleId = entry !== null && entry !== undefined && typeof entry.module === 'string'
+		? entry.module.trim() : '';
+	if (moduleId.length === 0) return '';
+	if (moduleId.startsWith('@deepseek-ai/')) {
+		const rest = moduleId.slice('@deepseek-ai/'.length);
+		const slash = rest.indexOf('/');
+		return slash >= 0 ? rest.slice(0, slash) : rest;
+	}
+	return moduleId;
+}
+
+/**
+ * 现读某个侧栏槽位的**真实注册**（只读 `ctx.slots` 台账，不抓 DOM 文本）。
+ *
+ * 每条给 `{id, owner, module}`：`id` 取条目声明里的 id/key/kind（只用于原生诊断与去重），
+ * `owner` 是该槽位的内置 owner，`module` 是注册模块 id。只保留第三方条目：
+ * `module` 非空且等于内置 owner 的条目是原生侧栏自己的内容，不算「第三方真实注册」。
+ *
+ * @param ctx - 客户端根上下文。
+ * @param slotId - 已校验的侧栏槽位 id。
+ * @returns 第三方注册行（按台账顺序，永不为 null）。
+ */
+function readSidebarSlotRegistrations(ctx, slotId) {
+	if (slotId.length === 0 || !ctx || !ctx.slots) return [];
+	// 面板行工厂槽：贡献来自**来源 list 槽**里对应面板的第三方条目（官方 factory 定义本身
+	// 不是第三方，也不要求第三方替换它）。预检阶段还没有目标面板 id：来源 list 里只要真有
+	// 第三方条目就算命中；挂载阶段再按注入的面板 id 精确过滤。
+	if (SIDEBAR_PANEL_ROW_FACTORY_IDS.indexOf(slotId) >= 0) {
+		const rows = readSidebarListRegistrations(ctx, sidebarPanelFactorySource(slotId));
+		const panelId = readSidebarSlotPanel(slotId);
+		return panelId.length === 0 ? rows : rows.filter((row) => row.id === panelId);
+	}
+	// 右坞工厂槽：走 factory 定义（`entriesOfSlot` 对工厂名永远为空，不能查）。
+	if (isSidebarFactorySlot(slotId)) {
+		const definition = readSidebarFactoryDefinition(ctx, slotId);
+		if (definition === null || !sidebarFactoryThirdParty(definition)) return [];
+		const moduleId = sidebarFactoryModule(definition);
+		return [{ id: slotId, owner: moduleId, module: moduleId }];
+	}
+	return readSidebarListRegistrations(ctx, slotId);
+}
+
+/**
+ * 台账条目是不是**随包官方内容**（不是第三方贡献）。
+ *
+ * 判定口径与槽位预检完全同一把尺：`@deepseek-ai/...`、`dsh-client-ui-*`、
+ * `dsh-experimental-*` 以及槽位内置 owner 自己的注册都是原版（官方工厂 / 官方面板行）；
+ * `dyn/<pluginId>` 客户端半包与其它模块都算真实第三方。`module` 缺失时不当作官方抹掉
+ * （台账里确实有这一条注册，不能造空信号）。
+ *
+ * @param entry - 台账条目。
+ * @param owner - 该槽位的内置 owner 包名（可缺省）。
+ * @returns 随包官方内容时为 true。
+ */
+function sidebarListEntryStock(entry, owner) {
+	const moduleId = entry !== null && entry !== undefined && typeof entry.module === 'string'
+		? entry.module : '';
+	const moduleName = sidebarSlotModuleName(entry);
+	return moduleName.length > 0 && (moduleId.startsWith('@deepseek-ai/')
+		|| moduleName.startsWith('dsh-client-ui-') || moduleName.startsWith('dsh-experimental-')
+		|| moduleName === owner);
+}
+
+/**
+ * 一个真实 `SlotMap` 槽位的第三方注册行（面板行工厂槽也复用这里读来源 list）。
+ * @param ctx - 客户端根上下文。
+ * @param slotId - 已校验的槽位 id。
+ * @returns 第三方注册行（按台账顺序，永不为 null）。
+ */
+function readSidebarListRegistrations(ctx, slotId) {
+	if (slotId.length === 0 || !ctx || !ctx.slots) return [];
+	const owner = SIDEBAR_SLOT_OWNERS[slotId];
+	const rows = [];
+	const seen = new Set();
+	for (const entry of liveEntries(ctx, slotId)) {
+		if (entry === null || entry === undefined) continue;
+		const options = entry.options !== undefined ? entry.options : undefined;
+		let id = '';
+		if (options !== undefined) {
+			if (typeof options.id === 'string') id = options.id;
+			else if (typeof options.key === 'string') id = options.key;
+			else if (typeof options.kind === 'string') id = options.kind;
+		}
+		const moduleId = typeof entry.module === 'string' ? entry.module : '';
+		// 官方内容（可能来自与槽位 owner 不同的另一个核心包）不算第三方；
+		// 空 module 的条目仍按"台账里确实有这一条"算真实注册。
+		if (sidebarListEntryStock(entry, owner)) continue;
+		const key = id.length > 0 ? id : (moduleId.length > 0 ? moduleId + ':' + rows.length : 'row:' + rows.length);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		rows.push({ id: key, owner: owner, module: moduleId });
+	}
+	return rows;
+}
+
+/**
+ * 一次预检：只读 `ctx.slots` 台账，把**确实有第三方注册**的侧栏槽位 id 一次带回原生。
+ *
+ * 这是"禁止默认起 15 个 WebView"的入口：常驻设置自举面（已有的一块同源 ArkWeb）在
+ * 快照里带上这份清单，原生只给命中的槽位挂 `DesktopSidebarSlotMount`；没有命中的槽位
+ * 连 WebView 都不创建。
+ * @param ctx - 客户端根上下文。
+ * @returns 命中槽位 id 清单（固定顺序，无重复）。
+ */
+function readSidebarSlotHits(ctx) {
+	const hits = [];
+	for (const slotId of SIDEBAR_SLOT_HIT_IDS) {
+		if (readSidebarSlotRegistrations(ctx, slotId).length > 0) hits.push(slotId);
+	}
+	return hits;
+}
+
+/**
+ * 面板 id 是否可作**原版面板行**的真实身份（与 `readSidebarSlotPanel` 读注入面板 id 的
+ * 边界同界：非空、≤96、无控制字符）。台账里既无 `id` 也无 `key` 的条目没有可锚定的面板
+ * 身份，不能拿来当行键。
+ * @param panelId - 候选面板 id（原样，不裁剪：下游按 aria-label 精确比对台账 id）。
+ * @returns 可用时为 true。
+ */
+function sidebarPanelIdUsable(panelId) {
+	if (typeof panelId !== 'string') return false;
+	if (panelId.length === 0 || panelId.length > 96) return false;
+	for (let i = 0; i < panelId.length; i++) {
+		const code = panelId.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return false;
+	}
+	return true;
+}
+
+/**
+ * 现读一个面板行来源 list 槽里**真有第三方工厂子内容**的面板 id 集合。
+ *
+ * `sidebar.panel.icon` / `sidebar.panel.trailing` 是**工厂槽**（`registerFactory` 定义），
+ * 工厂 `children` 声明的才是这两个 list 槽；因此"这一行有没有第三方图标/尾部内容"只能
+ * 从来源 list 里**该面板 id 的第三方条目**读，绝不能去 `entriesOfSlot('sidebar.panel.icon')`
+ * 查（那永远为空，会把真有内容的行误判成空）。
+ *
+ * @param ctx - 客户端根上下文。
+ * @param slotId - 来源 list 槽名（必须在 `SIDEBAR_SLOT_OWNERS` 里）。
+ * @returns 面板 id 集合（按台账顺序，去重；无第三方时为空集）。
+ */
+function sidebarPanelThirdPartyIds(ctx, slotId) {
+	const ids = new Set();
+	if (slotId.length === 0 || ctx === null || ctx === undefined || !ctx.slots) return ids;
+	const owner = SIDEBAR_SLOT_OWNERS[slotId];
+	for (const entry of liveEntries(ctx, slotId)) {
+		if (entry === null || entry === undefined) continue;
+		if (sidebarListEntryStock(entry, owner)) continue;
+		const options = entry.options !== undefined ? entry.options : undefined;
+		const raw = options !== undefined && typeof options.id === 'string' ? options.id
+			: (options !== undefined && typeof options.key === 'string' ? options.key : '');
+		if (!sidebarPanelIdUsable(raw)) continue;
+		ids.add(raw);
+	}
+	return ids;
+}
+
+/**
+ * 原生面板**逐行投影**清单：`sidebarPanelSlots: [{panelId, icon, trailing, label}]`。
+ *
+ * 原版 `SidebarRoot`（`SidebarRoot.tsx:87/94`）在**每个**面板行里各调一次
+ * `renderFactorySlot('sidebar.panel.icon', { id })` / `('sidebar.panel.trailing', { id })`，
+ * 页面上因此有 N 份同名工厂锚点（官方面板行也各有一份）。所以投影只能**按真实面板 id
+ * 逐行**带回，不能整列当一个锚点：
+ *   · `icon`     —— 该面板 id 在 `sidebar.panellist` 里有第三方子内容；
+ *   · `trailing` —— 该面板 id 在 `sidebar.panellist.trailing` 里有第三方子内容；
+ *   · `label`    —— 该面板在原版台账里的真实行标签（`sidebarPanelLabelOf` 现读，locale
+ *     thunk 现解一次），原生用它按 `button[aria-label]` 精确锁行。
+ *
+ * 【限有效项】面板 id 必须真实可用；label 取不到的面板永远锚不上行，宁可不报也不造空标签。
+ * 【按 id 去重】同一面板在两个来源都有内容时只出一行，`icon`/`trailing` 同时为 true。
+ * 【无第三方不替换】两个来源都没有第三方子内容 ⇒ 空数组，原生不挂任何面板行投影，原版
+ * `SidebarRoot` 的官方面板行原样保留，绝不做"官方替换"。
+ * 【根 sidebar 接管】第三方整体接管根 `sidebar` 槽时整列是第三方组件、原版面板行不存在，
+ * 此时只回传 `sidebarSlots`（含 `sidebar`），不回传面板行清单，免得按行锚定到别人的 DOM。
+ *
+ * @param ctx - 客户端根上下文。
+ * @returns 面板行投影清单（按台账顺序，按 panelId 去重，永不为 null）。
+ */
+function readSidebarPanelSlots(ctx) {
+	const panels = [];
+	if (ctx === null || ctx === undefined || !ctx.slots) return panels;
+	if (readSidebarSlotRegistrations(ctx, SIDEBAR_ROOT_SLOT).length > 0) return panels;
+	const iconIds = sidebarPanelThirdPartyIds(ctx, sidebarPanelFactorySource('sidebar.panel.icon'));
+	const trailingIds = sidebarPanelThirdPartyIds(ctx, sidebarPanelFactorySource('sidebar.panel.trailing'));
+	const seen = new Set();
+	for (const panelId of iconIds) {
+		if (seen.has(panelId)) continue;
+		seen.add(panelId);
+		const label = sidebarPanelLabelOf(ctx, panelId);
+		if (label.length === 0) continue;
+		panels.push({ panelId: panelId, icon: true, trailing: trailingIds.has(panelId), label: label });
+	}
+	for (const panelId of trailingIds) {
+		if (seen.has(panelId)) continue;
+		seen.add(panelId);
+		const label = sidebarPanelLabelOf(ctx, panelId);
+		if (label.length === 0) continue;
+		panels.push({ panelId: panelId, icon: false, trailing: true, label: label });
+	}
+	return panels;
+}
+
+/**
+ * Forge 评审页预检：与 `evaluateForgeReview` 同一把双闸门（槽位真实注册 + `main` 有
+ * `forge-review` key）。常驻设置自举面在快照里带回它，原生据此决定会话标题菜单里
+ * 是否露出 Forge 入口；未注册时入口不出现，也不创建任何评审页 ArkWeb。
+ * @param ctx - 客户端根上下文。
+ * @returns 是否具备真实注册与 main key。
+ */
+function readForgeReviewHit(ctx) {
+	try {
+		return liveEntries(ctx, FORGE_REVIEW_SLOT).length > 0
+			&& readMainKeys(ctx).has(FORGE_REVIEW_PANEL);
+	} catch (error) {
+		return false;
+	}
+}
+
+/**
+ * 把原版槽位锚点固定到宿主左上角、宽度取原生侧栏条宽。
+ * 锚点内容由原版 renderer 在**真实侧栏位置**渲染，这里只做"露出"，不重画、不换 props。
+ * @param marker - 唯一的 `[data-slot="<id>"]` 锚点。
+ */
+function pinSidebarSlotWidth(marker) {
+	const width = Number(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__);
+	const style = marker !== null && marker !== undefined ? marker.style : null;
+	if (!Number.isFinite(width) || width <= 0 || style === undefined || style === null) return;
+	style.setProperty('width', Math.round(width) + 'px', 'important');
+	style.setProperty('right', 'auto', 'important');
+}
+
+/**
+ * 侧栏槽位投影 CSS：只隐藏应用外壳的可见性（保留布局与 React 绑定），
+ * 再把原版 renderer 打出的 `[data-slot="<slotId>"]` 锚点放行并固定到左上角。
+ *
+ * 与页脚同一条纪律：**不** `body{visibility:hidden}` —— 第三方内容可能把菜单 / 弹层
+ * portal 到 body；藏掉 body 会连原版浮层一起丢失。锚点自身仍是原版 DOM，主题、交互、
+ * Host 语义全部照旧。
+ * @param slotId - 已校验的槽位 id。
+ * @returns 一段只作用于该模式的 CSS 文本。
+ */
+function sidebarSlotCss(slotId, sessionId) {
+	// 工厂槽在页面上有 N 份（每个面板行一份 / 右坞每个页签一份），必须只放行本页选中的那一份。
+	const target = isSidebarFactorySlot(slotId)
+		? SIDEBAR_SLOT_SCOPE + ' #root [' + SIDEBAR_SLOT_TARGET_ATTR + '="' + slotId + '"]'
+		: SIDEBAR_SLOT_SCOPE + ' #root [' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]';
+	const boundSession = typeof sessionId === 'string' ? sessionId : '';
+	// 会话行槽位：动作条是行内小件，按内容宽度、不换行、可命中（面板级槽位不加这条）。
+	const sessionRule = boundSession.length > 0
+		? target + '{width:auto!important;max-width:100%!important;white-space:nowrap!important;'
+			+ 'pointer-events:auto!important;}'
+		: '';
+	return [
+		SIDEBAR_SLOT_SCOPE + '{background:transparent!important}',
+		SIDEBAR_SLOT_SCOPE + ' body{background:transparent!important;margin:0!important;overflow:hidden!important}',
+		SIDEBAR_SLOT_SCOPE + ' #root{visibility:hidden!important}',
+		target + '{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;'
+			+ 'margin:0!important;padding:0!important;display:block!important;min-width:0!important;'
+			+ 'max-width:none!important;max-height:none!important;overflow:visible!important;z-index:85!important;'
+			+ 'visibility:visible!important;background:transparent!important;border:0!important;'
+			+ 'box-shadow:none!important;box-sizing:border-box;}',
+		sessionRule
+	].join('');
+}
+
+/**
+ * 对齐一次真实状态：注册数、原版锚点、标记与实测尺寸。
+ * 未注册 / 锚点不在 / 量不到尺寸都保持 `ready=false`（原生据此不遮挡）。
+ * @param state - 本模式的可见状态。
+ * @param descriptor - 槽位描述。
+ * @returns 是否有可见字段变化。
+ */
+function refreshShellSlot(state, descriptor) {
+	let changed = false;
+	const count = shellSlotRegistrationCount(state.ctx, descriptor);
+	if (state.registered !== count) {
+		state.registered = count;
+		changed = true;
+	}
+	if (count === 0) {
+		if (state.marker !== null) clearShellSlotMarker(state);
+		if (state.ready !== false) { state.ready = false; changed = true; }
+		if (state.width !== 0) { state.width = 0; changed = true; }
+		if (state.height !== 0) { state.height = 0; changed = true; }
+		if (state.error !== 'shell-slot-unregistered') {
+			state.error = 'shell-slot-unregistered';
+			changed = true;
+		}
+		return changed;
+	}
+	const marker = shellSlotAnchor(descriptor);
+	if (marker === null) {
+		if (state.marker !== null) clearShellSlotMarker(state);
+		if (state.ready !== false) { state.ready = false; changed = true; }
+		if (state.width !== 0) { state.width = 0; changed = true; }
+		if (state.height !== 0) { state.height = 0; changed = true; }
+		if (state.error !== 'shell-slot-not-visible') {
+			state.error = 'shell-slot-not-visible';
+			changed = true;
+		}
+		return changed;
+	}
+	if (state.marker !== marker) {
+		if (state.marker !== null) clearShellSlotMarker(state);
+		state.marker = marker;
+		try {
+			marker.setAttribute(SHELL_SLOT_MARKER_ATTR, state.mode);
+		} catch (error) { /* 节点已换：下一拍再对 */ }
+		changed = true;
+	} else {
+		// React 重渲染可能抹掉属性：现读时补回，不依赖观察器。
+		try {
+			if (marker.getAttribute(SHELL_SLOT_MARKER_ATTR) !== state.mode) {
+				marker.setAttribute(SHELL_SLOT_MARKER_ATTR, state.mode);
+			}
+		} catch (error) { /* 同上 */ }
+	}
+	let width = 0;
+	let height = 0;
+	try {
+		const rect = marker.getBoundingClientRect();
+		width = Number.isFinite(rect.width) ? Math.ceil(rect.width) : 0;
+		height = Number.isFinite(rect.height) ? Math.ceil(rect.height) : 0;
+	} catch (error) {
+		width = 0;
+		height = 0;
+	}
+	if (state.width !== width) { state.width = width; changed = true; }
+	if (state.height !== height) { state.height = height; changed = true; }
+	const ready = width > 0 && height > 0;
+	if (state.ready !== ready) { state.ready = ready; changed = true; }
+	const nextError = ready ? '' : 'shell-slot-unmeasured';
+	if (state.error !== nextError) { state.error = nextError; changed = true; }
+	return changed;
+}
+
+/** 摘掉本模式戴在节点上的标记（只摘值精确等于本模式的那一个）。 */
+function clearShellSlotMarker(state) {
+	const marker = state.marker;
+	state.marker = null;
+	if (marker === null || marker === undefined) return;
+	try {
+		if (marker.getAttribute(SHELL_SLOT_MARKER_ATTR) === state.mode) {
+			marker.removeAttribute(SHELL_SLOT_MARKER_ATTR);
+		}
+	} catch (error) { /* 节点已随换代移除 */ }
+}
+
+/** 本模式的快照：每次轮询现读，原生只依赖 `ready` 与尺寸。 */
+function shellSlotSnapshot(state, descriptor) {
+	refreshShellSlot(state, descriptor);
+	return {
+		mode: state.mode,
+		slot: state.slot,
+		registered: state.registered,
+		ready: state.ready === true,
+		error: state.ready === true ? '' : state.error,
+		width: state.width,
+		height: state.height
+	};
+}
+
+/**
+ * 整壳槽位注册聚合探针入口。
+ *
+ * 页面只读九个槽的 `ctx.slots` 台账事实，把「有第三方真实注册」的模式名放进
+ * 快照的 `sections`（`id` = 模式名）回报原生；不标记 DOM、不改原版 UI、不新增桥。
+ * 原生只在收到清单后才挂对应槽位宿主，未注册时不启动九份完整 ArkWeb。
+ * @param ctx - 客户端根上下文。
+ */
+function applyShellSlotsProbeMode(ctx) {
+	activeMode = MODE_SHELL_SLOTS;
+	const bridge = {
+		mode: MODE_SHELL_SLOTS,
+		snapshot() {
+			const sections = [];
+			for (const mode of Object.keys(SHELL_SLOT_SURFACES)) {
+				if (shellSlotRegistrationCount(ctx, SHELL_SLOT_SURFACES[mode]) > 0) {
+					sections.push({ id: mode, label: mode });
+				}
+			}
+			return {
+				mode: MODE_SHELL_SLOTS,
+				ready: true,
+				error: '',
+				sections,
+				selected: '',
+				closeRequested: false
+			};
+		},
+		select() { return false; }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_SHELL_SLOTS);
+		globalThis[SURFACE_GLOBAL] = bridge;
+		return () => {
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+		};
+	}, PKG + ': native shell slot registry probe');
+}
+
+/**
+ * 扫描真实槽位锚点：`[data-slot="<id>"]` 必须**全页唯一**、锚点内至少一项可用内容、
+ * 且能量到自然高度；三者同时成立它才可被原生撑开。
+ * @param slotId - 已校验的槽位 id。
+ * @returns `{ready, error, height}`。
+ */
+/**
+ * 会话行锚点的“露骨”处理：原版会话行的行尾动作容器平时是 `display:none`（悬停才出现），
+ * 被藏起来的祖先不会给子节点布局 ⇒ 锚点量不到尺寸。这里只对**从锚点向上到 #root** 的
+ * 祖先里 `display:none` 的那几层补内联样式，副作用面严格限定在这一个锚点的祖先链上，
+ * 不改原版任何全局类或样式表（也不动别的行）。
+ * @param marker - 已按 sessionId 选中的唯一锚点。
+ */
+function revealSidebarSessionAnchor(marker) {
+	let node = marker !== null && marker !== undefined ? marker.parentElement : null;
+	let guard = 0;
+	while (node !== null && node !== undefined && guard < 32) {
+		let display = '';
+		try { display = globalThis.getComputedStyle(node).display; } catch (error) { display = ''; }
+		if (display === 'none') {
+			try { node.style.setProperty('display', 'inline-flex', 'important'); } catch (error) { /* 下一拍再试 */ }
+		}
+		if (node.id === 'root') break;
+		node = node.parentElement;
+		guard += 1;
+	}
+}
+
+/**
+ * 会话行槽位的唯一锚点：只在 `[data-row-key="session:<sessionId>"]` 这一行里找。
+ * 行本身必须唯一（同一会话在页面上只出现一次）；找不到 / 多个都判未就绪，不猜。
+ * @param slotId - 已校验的 row 槽位 id。
+ * @param sessionId - 已裁剪的真实 sessionId。
+ * @returns `{ marker, error }`，`marker` 为空表示不可投影。
+ */
+function sessionRowSlotAnchor(slotId, sessionId) {
+	const rowSelector = '[' + SIDEBAR_ROW_KEY_ATTR + '="' + SIDEBAR_SESSION_ROW_PREFIX + sessionId + '"]';
+	let rows = [];
+	try { rows = document.querySelectorAll(rowSelector); } catch (error) { rows = []; }
+	if (rows.length === 0) return { marker: null, error: 'sidebar-slot-row-missing' };
+	if (rows.length > 1) return { marker: null, error: 'sidebar-slot-row-ambiguous' };
+	let list = [];
+	try { list = rows[0].querySelectorAll('[' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]'); } catch (error) { list = []; }
+	if (list.length === 0) return { marker: null, error: 'sidebar-slot-missing' };
+	if (list.length > 1) return { marker: null, error: 'sidebar-slot-ambiguous' };
+	return { marker: list[0], error: '' };
+}
+
+/**
+ * 原生注入的**面板 id**（仅 `sidebar.panel.icon` / `sidebar.panel.trailing` 读）。
+ *
+ * 【为什么必须有】原版 `SidebarRoot` 在**每个**面板行里都调
+ * `renderFactorySlot('sidebar.panel.icon', { id, ... })`，页面上因此有 N 个同名
+ * `[data-slot-factory]` 包装（官方面板行也有一份）。只按槽名扫描必然"歧义"，
+ * 必须用真实面板 id 锁定那一行 —— 面板 id 也**不能**当成常量写死。
+ */
+const SIDEBAR_SLOT_PANEL_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__';
+
+/** 读取原生要给哪个面板行投影工厂槽；非面板行工厂槽 / 非法串一律返回空串。 */
+function readSidebarSlotPanel(slotId) {
+	if (SIDEBAR_PANEL_ROW_FACTORY_IDS.indexOf(slotId) < 0) return '';
+	const value = globalThis[SIDEBAR_SLOT_PANEL_GLOBAL];
+	if (typeof value !== 'string') return '';
+	const id = value.trim();
+	if (id.length === 0 || id.length > 96) return '';
+	for (let i = 0; i < id.length; i++) {
+		const code = id.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return '';
+	}
+	return id;
+}
+
+/** 台账条目的面板名（`label` / `title` 可能是 locale thunk，现解一次）。 */
+function sidebarPanelRowLabel(entry) {
+	if (entry === null || entry === undefined) return '';
+	const options = entry.options !== undefined ? entry.options : entry;
+	for (const field of ['label', 'title', 'name']) {
+		let value = options !== null && options !== undefined ? options[field] : undefined;
+		try { if (typeof value === 'function') value = value(); } catch (error) { value = undefined; }
+		if (typeof value === 'string' && value.trim().length > 0) return value.trim();
+	}
+	return '';
+}
+
+/** 面板 id 在原版 `sidebar.panellist` 台账里的真实标签（找不到为空串，不猜）。 */
+function sidebarPanelLabelOf(ctx, panelId) {
+	if (panelId.length === 0 || ctx === null || ctx === undefined) return '';
+	let rows = [];
+	try { rows = liveEntries(ctx, 'sidebar.panellist') || []; } catch (error) { rows = []; }
+	for (const entry of rows) {
+		const options = entry !== null && entry !== undefined ? entry.options : undefined;
+		const id = options !== undefined && typeof options.id === 'string' ? options.id
+			: (options !== undefined && typeof options.key === 'string' ? options.key : '');
+		if (id !== panelId) continue;
+		const label = sidebarPanelRowLabel(entry);
+		if (label.length > 0) return label;
+	}
+	return '';
+}
+
+/**
+ * 一个工厂包装里是否真有第三方贡献。
+ *
+ * 原版 scoped-slots 把工厂贡献写在两处，任何一处是第三方都算贡献：
+ *   · 包装自身的 `data-plugin` —— 第三方**替换了整个工厂定义**（factory 根就是第三方）；
+ *   · 后代子项锚点 `[data-slot-factory-children]` / `[data-slot-item]` /
+ *     `[data-slot-children]` 的 `data-plugin` —— **官方工厂被包裹、第三方只贡献子项**
+ *     （面板行就是这种：官方 `@deepseek-ai/` 工厂 + 第三方面板子项）。
+ * 两处都没有第三方 ⇒ 纯官方默认实现，不算贡献。
+ * @param wrapper - `[data-slot-factory="<槽名>"]` 包装节点。
+ * @returns 真有第三方贡献时为 true。
+ */
+function sidebarFactoryWrapperThirdParty(wrapper) {
+	if (wrapper === null || wrapper === undefined) return false;
+	const own = sidebarFactoryThirdParty({ module: sidebarFactoryModuleOf(wrapper) });
+	if (own) return true;
+	for (const attr of SIDEBAR_FACTORY_CHILD_ATTRS) {
+		let items = [];
+		try { items = wrapper.querySelectorAll('[' + attr + ']'); } catch (error) { items = []; }
+		if (items === null || items === undefined) continue;
+		for (const item of items) {
+			if (sidebarFactoryThirdParty({ module: sidebarFactoryModuleOf(item) })) return true;
+		}
+	}
+	return false;
+}
+
+/** 节点上的 `data-plugin`（原版 scoped-slots 写的注册者模块；缺失为空串）。 */
+function sidebarFactoryModuleOf(node) {
+	try {
+		const value = typeof node.getAttribute === 'function' ? node.getAttribute('data-plugin') : null;
+		return typeof value === 'string' ? value : '';
+	} catch (error) {
+		return '';
+	}
+}
+
+/**
+ * 面板行工厂槽的唯一锚点：先按原生注入的面板 id 找到对应行的真实标签，再只在
+ * **那一行**的 `button[aria-label]` 里取该工厂包装；行必须唯一、包装必须唯一、
+ * 包装里必须真有第三方贡献。任一条不成立就报精确错误，绝不整列放行。
+ * @param slotId - 面板行工厂槽名。
+ * @param panelId - 已裁剪的真实面板 id。
+ * @returns `{ marker, error }`。
+ */
+function sidebarPanelRowAnchor(slotId, panelId) {
+	if (typeof document === 'undefined' || document === null) {
+		return { marker: null, error: 'sidebar-slot-missing' };
+	}
+	if (panelId.length === 0) return { marker: null, error: 'sidebar-slot-panel-unknown' };
+	const label = sidebarPanelLabelOf(sidebarSlot.ctx, panelId);
+	if (label.length === 0) return { marker: null, error: 'sidebar-slot-panel-label-missing' };
+	let rows = [];
+	try { rows = document.querySelectorAll(SIDEBAR_PANEL_ROW_SELECTOR); } catch (error) { rows = []; }
+	const matched = [];
+	for (const row of rows) {
+		const aria = typeof row.getAttribute === 'function' ? row.getAttribute('aria-label') : '';
+		if (typeof aria !== 'string' || aria.trim() !== label) continue;
+		matched.push(row);
+	}
+	if (matched.length === 0) return { marker: null, error: 'sidebar-slot-panel-row-missing' };
+	if (matched.length > 1) return { marker: null, error: 'sidebar-slot-panel-row-ambiguous' };
+	let wrappers = [];
+	try { wrappers = matched[0].querySelectorAll('[' + SIDEBAR_FACTORY_ATTR + '="' + slotId + '"]'); } catch (error) { wrappers = []; }
+	if (wrappers.length === 0) return { marker: null, error: 'sidebar-slot-missing' };
+	if (wrappers.length > 1) return { marker: null, error: 'sidebar-slot-ambiguous' };
+	// 判据一（真实 DOM）：这一行的工厂包装里必须真有第三方贡献。官方 factory 定义是原版
+	// 默认实现、不要求第三方替换它，所以**根 `data-plugin` 是官方**也放行 —— 只要包装里
+	// 有第三方子项锚点（`[data-slot-factory-children]` / `[data-slot-item]`）；反过来，
+	// 官方默认行既没有第三方根也没有第三方子项（纯官方）⇒ 这里必须拦住，不能只看台账。
+	if (!sidebarFactoryWrapperThirdParty(wrappers[0])) {
+		return { marker: null, error: 'sidebar-slot-official-only' };
+	}
+	// 判据二（台账）：来源 list 里这个面板 id 还得有第三方注册行（没有注册就不是本槽的内容）。
+	if (sidebarPanelFactoryContribution(sidebarSlot.ctx, slotId, panelId) === null) {
+		return { marker: null, error: 'sidebar-slot-official-only' };
+	}
+	return { marker: wrappers[0], error: '' };
+}
+
+/** 来源 list 里对应面板的第三方贡献行（没有贡献为 null）。 */
+function sidebarPanelFactoryContribution(ctx, slotId, panelId) {
+	if (panelId.length === 0) return null;
+	const source = sidebarPanelFactorySource(slotId);
+	if (source.length === 0) return null;
+	for (const row of readSidebarListRegistrations(ctx, source)) {
+		if (row.id === panelId) return row;
+	}
+	return null;
+}
+
+/** 节点自身的盒子高度（无盒子 / 读数缺失为 0）。 */
+function sidebarNodeBoxHeight(node) {
+	if (node === null || node === undefined) return 0;
+	let rect = null;
+	try { rect = node.getBoundingClientRect(); } catch (error) { rect = null; }
+	if (rect === null || rect === undefined) return 0;
+	const height = Number.isFinite(rect.height) ? rect.height : 0;
+	return height > 0 ? Math.ceil(height) : 0;
+}
+
+/**
+ * 槽位锚点的**真实内容高度**。
+ *
+ * 原版 renderer 给每一个出口锚点都写 `display:contents`（`ANCHOR_STYLE`，
+ * `scoped-slots.tsx:1357`：`[data-slot]` / `[data-slot-factory]` / `[data-slot-factory-children]`
+ * 全部布局中性），所以锚点自身高度**恒为 0**；只量锚点会永远报 `sidebar-slot-unmeasured`。
+ * 锚点没有盒子时必须量它真实子元素的外接高度（工厂子项 / list 项都在里面）。
+ * @param marker - 已选中的唯一锚点。
+ * @returns 真实内容高度（无内容为 0）。
+ */
+function sidebarSlotContentHeight(marker) {
+	const own = sidebarNodeBoxHeight(marker);
+	if (own > 0) return own;
+	let display = '';
+	try {
+		display = typeof globalThis.getComputedStyle === 'function'
+			? String(globalThis.getComputedStyle(marker).display) : '';
+	} catch (error) { display = ''; }
+	// 有盒子但是空的（display:block 且 0 高）：这就是空态，交给调用方判 empty。
+	if (display.length > 0 && display !== 'contents') return own;
+	let nodes = [];
+	try {
+		nodes = typeof marker.querySelectorAll === 'function' ? marker.querySelectorAll('*') : [];
+	} catch (error) { nodes = []; }
+	if (nodes === null || nodes === undefined || typeof nodes.length !== 'number') return own;
+	let top = Infinity;
+	let bottom = -Infinity;
+	for (let i = 0; i < nodes.length; i++) {
+		const node = nodes[i];
+		let rect = null;
+		try { rect = node.getBoundingClientRect(); } catch (error) { rect = null; }
+		if (rect === null || rect === undefined) continue;
+		const height = Number.isFinite(rect.height) ? rect.height : 0;
+		if (height <= 0) continue;
+		const topValue = Number.isFinite(rect.top) ? rect.top : 0;
+		if (topValue < top) top = topValue;
+		if (topValue + height > bottom) bottom = topValue + height;
+	}
+	return bottom > top ? Math.ceil(bottom - top) : own;
+}
+
+function scanSidebarSlot(slotId, sessionId) {
+	if (typeof document === 'undefined' || document === null) {
+		return { ready: false, error: 'sidebar-slot-missing', height: 0 };
+	}
+	let marker = null;
+	const boundSession = typeof sessionId === 'string' ? sessionId : '';
+	// 工厂槽：先走 factory 定义语义（面板行工厂按面板 id 锁行），绝不落到 `data-slot`。
+	if (isSidebarFactorySlot(slotId)) {
+		if (SIDEBAR_PANEL_ROW_FACTORY_IDS.indexOf(slotId) >= 0) {
+			const found = sidebarPanelRowAnchor(slotId, readSidebarSlotPanel(slotId));
+			if (found.marker === null) return { ready: false, error: found.error, height: 0 };
+			marker = found.marker;
+			pinSidebarSlotWidth(marker);
+		} else {
+			let list = [];
+			try {
+				list = document.querySelectorAll('[' + SIDEBAR_FACTORY_ATTR + '="' + slotId + '"]');
+			} catch (error) {
+				return { ready: false, error: 'sidebar-slot-missing', height: 0 };
+			}
+			if (list.length === 0) return { ready: false, error: 'sidebar-slot-missing', height: 0 };
+			if (list.length > 1) return { ready: false, error: 'sidebar-slot-ambiguous', height: 0 };
+			if (!sidebarFactoryWrapperThirdParty(list[0])) {
+				return { ready: false, error: 'sidebar-slot-official-only', height: 0 };
+			}
+			marker = list[0];
+			pinSidebarSlotWidth(marker);
+		}
+	}
+	if (marker === null && boundSession.length > 0) {
+		const found = sessionRowSlotAnchor(slotId, boundSession);
+		if (found.marker === null) return { ready: false, error: found.error, height: 0 };
+		marker = found.marker;
+		// 行尾动作容器平时 display:none：只补这一条祖先链，锚点才能量到真实尺寸。
+		revealSidebarSessionAnchor(marker);
+	} else if (marker === null) {
+		let list = [];
+		try {
+			list = document.querySelectorAll('[' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]');
+		} catch (error) {
+			return { ready: false, error: 'sidebar-slot-missing', height: 0 };
+		}
+		if (list.length === 0) return { ready: false, error: 'sidebar-slot-missing', height: 0 };
+		if (list.length > 1) return { ready: false, error: 'sidebar-slot-ambiguous', height: 0 };
+		marker = list[0];
+		pinSidebarSlotWidth(marker);
+	}
+	// 工厂槽每次渲染一份：只给本页**选中的那一份**打专用标记，CSS 只放行它（官方其它行不动）。
+	if (isSidebarFactorySlot(slotId)) {
+		if (sidebarSlot.target !== null && sidebarSlot.target !== marker) {
+			try { sidebarSlot.target.removeAttribute(SIDEBAR_SLOT_TARGET_ATTR); } catch (error) { /* 节点已换 */ }
+		}
+		sidebarSlot.target = marker;
+		try { marker.setAttribute(SIDEBAR_SLOT_TARGET_ATTR, slotId); } catch (error) { /* 下一拍再对 */ }
+	}
+	// 面板行 / 右坞工厂槽的内容由工厂子项贡献，没有 `[data-slot-item]` 可数，直接量真实子元素。
+	// 根槽接管时锚点里是第三方整棵侧栏组件；工厂槽里是工厂子项 —— 都没有 `[data-slot-item]`，
+	// 直接按真实几何判空，空态照样 0 高不占位。
+	if (!isSidebarFactorySlot(slotId) && slotId !== SIDEBAR_ROOT_SLOT && heroOptionsUsableContent(marker) <= 0) {
+		return { ready: false, error: 'sidebar-slot-empty', height: 0 };
+	}
+	const height = sidebarSlotContentHeight(marker);
+	if (!Number.isFinite(height) || height <= 0) {
+		return { ready: false, error: 'sidebar-slot-unmeasured', height: 0 };
+	}
+	return { ready: true, error: '', height };
+}
+
+/**
+ * 侧栏槽位快照：`{mode, slotId, ready, error, sections, contentHeight}`。
+ * `sections` 复用原生既有的目录形状（id = 注册条目 id，label = 注册模块 id），
+ * 原生据此看到「这一槽位确实有第三方注册」；`ready` 只在**真实台账有第三方注册 +
+ * 原版 DOM 锚点唯一 + 锚点有内容 + 量到高度**同时成立时为真。
+ */
+function sidebarSlotSnapshot(ctx) {
+	const slotId = sidebarSlot.slotId;
+	const session = sidebarSlot.session;
+	if (slotId.length === 0) {
+		sidebarSlot.registrations = [];
+		return {
+			mode: MODE_SIDEBAR_SLOT, slotId: '', session: '', ready: false, error: 'sidebar-slot-unknown',
+			sections: [], selected: '', closeRequested: false, contentHeight: 0
+		};
+	}
+	sidebarSlot.registrations = readSidebarSlotRegistrations(ctx, slotId);
+	sidebarSlot.panel = readSidebarSlotPanel(slotId);
+	const scan = scanSidebarSlot(slotId, session);
+	const empty = sidebarSlot.registrations.length === 0;
+	const ready = scan.ready && !empty;
+	return {
+		mode: MODE_SIDEBAR_SLOT,
+		slotId: slotId,
+		session: session,
+		ready: ready,
+		error: ready ? '' : (empty ? 'sidebar-slot-empty' : scan.error),
+		sections: sidebarSlot.registrations.map((row) => ({ id: row.id, label: row.module })),
+		selected: '',
+		closeRequested: false,
+		contentHeight: ready ? scan.height : 0,
+		// 可测工厂事实：本槽是不是工厂槽、工厂定义来源、面板行目标（原生与快照测试都读这里）。
+		factory: isSidebarFactorySlot(slotId),
+		factoryModule: isSidebarFactorySlot(slotId) ? sidebarFactoryModule(readSidebarFactoryDefinition(ctx, slotId)) : '',
+		panelId: sidebarSlot.panel
+	};
+}
+
+/**
+ * 一个整壳槽的原生模式入口。
+ *
+ * 只登记**本模式独占**的样式与标记；`snapshot()` 由 ArkUI 轮询调用，因此 DOM
+ * 晚到 / React 重挂都能在下一拍自然收敛。台账订阅只用于把变化即时广播给 React
+ * 订阅者（本面没有 React 消费者，但保持与既有载体同构）。
+ * @param ctx - 客户端根上下文。
+ * @param mode - 原生模式名（必须是 `SHELL_SLOT_SURFACES` 的键）。
+ */
+function applyShellSlotMode(ctx, mode) {
+	const descriptor = SHELL_SLOT_SURFACES[mode];
+	if (descriptor === undefined) return;
+	activeMode = mode;
+	const state = {
+		ctx,
+		mode,
+		slot: descriptor.slot,
+		registered: 0,
+		ready: false,
+		error: 'shell-slot-unregistered',
+		width: 0,
+		height: 0,
+		marker: null
+	};
+	const bridge = {
+		mode,
+		slot: descriptor.slot,
+		snapshot() { return shellSlotSnapshot(state, descriptor); },
+		select() { return false; }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, mode);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/' + mode;
+			cssTag.textContent = shellSlotCss(mode);
+			document.head.appendChild(cssTag);
+		}
+
+		const offs = [];
+		if (ctx.slots !== null && ctx.slots !== undefined && typeof ctx.slots.subscribe === 'function') {
+			for (const name of descriptor.inspect) {
+				try {
+					offs.push(ctx.slots.subscribe(name, () => { notify(); }));
+				} catch (error) { /* 槽位尚未声明：声明时再订阅的载体不适用，交给轮询 */ }
+			}
+		}
+
+		if (refreshShellSlot(state, descriptor)) notify();
+
+		return () => {
+			for (const off of offs) {
+				try { off(); } catch (error) { /* 已退订 */ }
+			}
+			clearShellSlotMarker(state);
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			state.registered = 0;
+			state.ready = false;
+			state.error = '';
+			state.width = 0;
+			state.height = 0;
+		};
+	}, PKG + ': native ' + mode + ' entry');
+}
+
+/**
+ * composer-seats：composer / input / hero 族的**原版原位**承载面。
+ *
+ * 与 hero-options / composer-dock 的"唯一 marker 卡"不同，这一面不包 DOM、不打补丁：
+ * stock 槽运行时本来就把每个槽 outlets 在 `[data-slot="<槽名>"]` 里，并在外面写
+ * `data-plugin`（当选中的注册者模块；无注册者时为 owner 模块）。因此宿主只做四件事：
+ *
+ *   1. 按注入会话在真实槽锚点里定位（锚点必须落在
+ *      `[data-conversation-session="<会话>"]` 子树内，跨会话 / 多个锚点一律拒绝）；
+ *   2. `conversation.composer` / `conversation.composer.bar` 是**接管**槽：只有
+ *      `data-plugin` 是非官方外部模块时才露出（没有接管就保持原生 composer，零改观）；
+ *      其余子槽只要槽内存在真实内容就露出（官方 model-selection / voice 等原版控件优先）；
+ *   3. 原生按自己的控件几何注入 `__DSHM_NATIVE_COMPOSER_SEAT_RECTS__`（viewport CSS px），
+ *      页面把锚点 `position:fixed` 钉到同一矩形；没有矩形 / 未就绪的锚点不露出；
+ *      浮层类子槽（model.label/options/pane、directoryFlow）随原版 portal 自己出现，不钉；
+ *   4. 快照 `{sessionId, ready, seats:[{id,ready,error,width,height}], error}` 由 ArkUI 轮询
+ *      现读；某槽未就绪即回退到原生控件，互不牵连。
+ *
+ * 页面正常模式（无 mode）逐字节不变；本面只隐藏 `#root` 的可见性，不卸载控件，
+ * 因此原版输入法、焦点、下拉 portal、toast 与主题 token 都保留自己的绑定。
+ */
+const MODE_COMPOSER_SEATS = 'composer-seats';
+const COMPOSER_SEAT_SLOT_ATTR = 'data-slot';
+const COMPOSER_SEAT_PLUGIN_ATTR = 'data-plugin';
+const COMPOSER_SEAT_ITEM_ATTR = 'data-slot-item';
+const COMPOSER_SEAT_SESSION_ATTR = 'data-conversation-session';
+const COMPOSER_SEAT_SESSION_SELECTOR = '[data-conversation-session]';
+const COMPOSER_SEAT_CONTENT_SELECTOR = '[data-conversation-content]';
+const COMPOSER_SEAT_PHASE_ATTR = 'data-content-phase';
+const COMPOSER_SEATS_RECTS_GLOBAL = '__DSHM_NATIVE_COMPOSER_SEAT_RECTS__';
+/**
+ * 逐槽定义：
+ * · takeover / externalOnly 是整段接管槽：只认**根锚点** data-plugin 的外部模块；
+ * · hero 是空会话根作用域槽：sessionId 尚为空时只允许在唯一 `[data-content-phase=hero]`
+ *   的无会话正文里定位，避免跨会话或空态误命中；
+ * · 其余子槽只有根或任一嵌套 `[data-slot]` / `[data-slot-item]` 出现**第三方真实内容**才露出，
+ *   官方 stock 内容不再把原生模型 / 权限等控件盖掉。
+ */
+const COMPOSER_SEAT_DEFS = [
+	{ seat: 'conversation.composer', takeover: true },
+	{ seat: 'conversation.composer.bar', takeover: true },
+	{ seat: 'conversation.input.model', takeover: false },
+	{ seat: 'conversation.input.permission', takeover: false },
+	{ seat: 'conversation.input.plan', takeover: false },
+	{ seat: 'conversation.input.attachments', takeover: false },
+	{ seat: 'conversation.input.activity', takeover: false },
+	{ seat: 'conversation.input.placeholder', takeover: false, inline: true, externalOnly: true },
+	{ seat: 'conversation.hero.workspace', takeover: false, hero: true },
+	{ seat: 'conversation.hero.agentPreset', takeover: false, hero: true },
+	{ seat: 'conversation.hero.brand.mark', takeover: false, hero: true }
+];
+const COMPOSER_SEATS_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_COMPOSER_SEATS + '"]';
+const COMPOSER_SEATS_CSS = [
+	COMPOSER_SEATS_SCOPE + '{background:transparent!important}',
+	COMPOSER_SEATS_SCOPE + ' body{background:transparent!important}',
+	// 只藏应用外壳、不藏 body：原版下拉 / 菜单 / toast 是 body 级 portal，藏 body 会一起消失。
+	COMPOSER_SEATS_SCOPE + ' #root{visibility:hidden!important}',
+	// 静态规则只做"不裁剪、不吞事件"；位置 / 可见性只由 pinComposerSeat 的内联样式给，
+	// 因此未就绪的锚点仍然随 #root 隐藏，绝不会因为命中静态规则而提前露出。
+	...COMPOSER_SEAT_DEFS.map((def) => COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '="' + def.seat + '"]'
+		+ '{box-sizing:border-box!important;overflow:visible!important;max-width:none!important;'
+		+ 'max-height:none!important;pointer-events:none!important}'),
+	// 容器不吃事件、真实控件吃事件：整页 WebView 透明命中，空白处仍交给原生控件。
+	COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] button,'
+		+ COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] a,'
+		+ COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] input,'
+		+ COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] select,'
+		+ COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] textarea,'
+		+ COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] [role="button"],'
+		+ COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '] [tabindex]:not([tabindex="-1"])'
+		+ '{pointer-events:auto!important}',
+	// 原版浮层：菜单 / 选择弹层 / 模态 / 业务 toast。只在真实出现时由原版自己画。
+	COMPOSER_SEATS_SCOPE + ' [data-shell-overlay]:has([role="dialog"],[role="listbox"],[role="menu"])'
+		+ '{visibility:visible!important;z-index:100!important}',
+	COMPOSER_SEATS_SCOPE + ' [role="dialog"][aria-modal="true"],'
+		+ COMPOSER_SEATS_SCOPE + ' [role="listbox"],'
+		+ COMPOSER_SEATS_SCOPE + ' [role="menu"],'
+		+ COMPOSER_SEATS_SCOPE + ' [data-menu-material]{visibility:visible!important;z-index:100!important}'
+].join('');
+
+/** 槽锚点的会话归属：必须在 `[data-conversation-session]` 子树内且逐字等于注入会话。 */
+function composerSeatSessionOf(node, sessionId) {
+	if (node === null || node === undefined || typeof node.closest !== 'function') return '';
+	let owner = null;
+	try { owner = node.closest(COMPOSER_SEAT_SESSION_SELECTOR); } catch (error) { return ''; }
+	if (owner === null || owner === undefined || typeof owner.getAttribute !== 'function') return '';
+	const value = owner.getAttribute(COMPOSER_SEAT_SESSION_ATTR);
+	return typeof value === 'string' && value.length > 0 && value === sessionId ? value : '';
+}
+
+/** 槽锚点的注册者模块（`data-plugin`）；缺失 / 非串一律空串（不猜 owner）。 */
+function composerSeatModule(node) {
+	try {
+		const value = typeof node.getAttribute === 'function' ? node.getAttribute(COMPOSER_SEAT_PLUGIN_ATTR) : null;
+		return typeof value === 'string' ? value : '';
+	} catch (error) {
+		return '';
+	}
+}
+
+/**
+ * 侧栏槽位模式：把原生负责的 `sidebar.*` 槽位从 webui-fallback 提升为原生承载。
+ *
+ * 【为什么不再注册 main 面板 / 不调 `props.renderSlot`】侧栏槽位的 owner props
+ * 由各自 render 点决定（`sidebar.brand.mark` 是 `{size:24}`、`sidebar.workspaces` 还要
+ * `hookContext.useSectionScroller`、row 槽位必须带精确 `sessionId` …）。在一块"模拟
+ * 主面板"里拿主面板 props 去调 `renderSlot`，既不是原版调用点，也拿不到原版上下文。
+ * 原版 renderer 已在**真实位置**渲染每个槽位并打出 `[data-slot]` 锚点；这里只把那个
+ * 锚点裁出来，props / DOM / 交互全部沿用原版。
+ *
+ * 纪律：
+ *   1. 槽位 id 由原生 document start 注入，**不在白名单里的 id 只保留空桥**；
+ *   2. 不注册任何 main 面板、不调用 `ctx.layout.selectPanel`、不改原版选中态；
+ *   3. 就绪只看真实台账（第三方注册）与真实 DOM 锚点，没有第三方注册时报
+ *      `sidebar-slot-empty`，原生据此不占位；
+ *   4. 卸载只撤模式属性、CSS 与桥；原版节点一个都不动。
+ *
+ * @param ctx - 客户端根上下文。
+ */
+function applySidebarSlotMode(ctx) {
+	activeMode = MODE_SIDEBAR_SLOT;
+	sidebarSlot.ctx = ctx;
+	sidebarSlot.slotId = readSidebarSlotId();
+	// 逐会话行槽位：真实 sessionId 与槽位一起读，两者不同源就会拿到别的行的锚点。
+	sidebarSlot.session = readSidebarSlotSession(sidebarSlot.slotId);
+	sidebarSlot.registrations = [];
+
+	installStyles();
+	const bridge = {
+		mode: MODE_SIDEBAR_SLOT,
+		snapshot() { return sidebarSlotSnapshot(ctx); },
+		select() { return false; }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_SIDEBAR_SLOT);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (sidebarSlot.slotId.length > 0 && typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/sidebar-slot';
+			cssTag.textContent = sidebarSlotCss(sidebarSlot.slotId, sidebarSlot.session);
+			document.head.appendChild(cssTag);
+		}
+
+		let offSlot = () => {};
+		if (sidebarSlot.slotId.length > 0) {
+			try {
+				if (ctx.slots && typeof ctx.slots.subscribe === 'function') {
+					offSlot = ctx.slots.subscribe(sidebarSlot.slotId, () => { notify(); });
+				}
+			} catch (error) { /* 槽位未声明：保持空注册，交给快照轮询 */ }
+		}
+		notify();
+
+		return () => {
+			try { offSlot(); } catch (error) { /* 订阅方已销毁 */ }
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			if (sidebarSlot.target !== null) {
+				try { sidebarSlot.target.removeAttribute(SIDEBAR_SLOT_TARGET_ATTR); } catch (error) { /* 节点已随换代移除 */ }
+			}
+			sidebarSlot.target = null;
+			sidebarSlot.registrations = [];
+			removeStyles();
+		};
+	}, PKG + ': native sidebar slot entry');
+}
+
+/**
+ * 载体：审批卡（`conversation.approval.card` 工厂 + `conversation.approval.detail` 子槽）。
+ *
+ * 原生审批卡是自绘面，只有在**第三方真的注册了审批详情子槽**时才需要原版卡：
+ *   · 判据取自渲染器自己写的槽锚点：`[data-slot-factory-children="conversation.approval.detail"]`
+ *     的 `data-plugin` 非空且不是本插件（未注册 ⇒ 不露出、不遮挡原生自绘卡）；
+ *   · 请求与会话必须精确对上：页面从 `ctx.uiSession.pendingInteractions` 现读本会话**最高优先级**
+ *     待处理审批（`kind === 'approval'`），并用它的 `key` 对上原版卡根 `[data-approval-key]`，
+ *     再与原生注入的 `callId` 逐字比对；任一不符即判过期，整卡 `pointer-events:none`。
+ *   · 只露出通过验证的那一张卡（专用可见属性），其余页面保持不可见。
+ */
+const MODE_APPROVAL_CARD = 'approval-card';
+const APPROVAL_DETAIL_SLOT = 'conversation.approval.detail';
+const APPROVAL_CARD_SELECTOR = '[data-approval-key]';
+const APPROVAL_DETAIL_ANCHOR_SELECTOR = '[data-slot-factory-children="' + APPROVAL_DETAIL_SLOT + '"]';
+const APPROVAL_VISIBLE_ATTR = 'data-dshm-native-approval-visible';
+const APPROVAL_EXPIRED_ATTR = 'data-dshm-native-approval-expired';
+const APPROVAL_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_APPROVAL_CARD + '"]';
+const APPROVAL_CSS = [
+	APPROVAL_SCOPE + '{background:transparent!important}',
+	APPROVAL_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
+	// 只露出已验证的那一张原版卡；可见属性由本页在扫描通过后挂上，CSS 不直接命中原始 marker。
+	APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + ']{position:fixed!important;inset:0!important;z-index:85!important;' +
+		'width:100vw!important;max-width:100vw!important;height:100%!important;max-height:100%!important;margin:0!important;' +
+		'transform:none!important;visibility:visible!important;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;' +
+		'background:transparent!important;box-sizing:border-box}',
+	// 过期（请求已关闭 / 已判定 / 已被替换 / 页面忙）后原版卡仍然可见，但一律不可点击；
+	// 必须连同后代一起压住，否则下面"真实控件可点"的同优先级规则会把按钮重新点亮。
+	APPROVAL_SCOPE + ' [' + APPROVAL_EXPIRED_ATTR + ']{pointer-events:none!important;opacity:.6!important}',
+	APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '][' + APPROVAL_EXPIRED_ATTR + '],' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '][' + APPROVAL_EXPIRED_ATTR + '] *{pointer-events:none!important}',
+	APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] button,' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] a,' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] input,' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] select,' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] textarea,' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] [role="button"],' +
+		APPROVAL_SCOPE + ' [' + APPROVAL_VISIBLE_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}'
+].join('');
+
+/**
+ * 载体：计划评审动作条（`conversation.plan-review.actions` 列表槽）。
+ *
+ * 该槽由原版 `PlanReviewPanel` 在 `.previewActions` 里 `renderSlot`，渲染器给每个注册项包一层
+ * `[data-slot-children="conversation.plan-review.actions"]`（`display:contents`）。本页只在
+ * **有第三方注册项**时把它的父容器（真正的动作条）标成可见，并按待处理计划评审的 `key`
+ * 与注入 `requestKey` 精确绑定；请求关闭即整条不可点击。
+ */
+const MODE_PLAN_REVIEW_ACTIONS = 'plan-review-actions';
+const PLAN_REVIEW_ACTIONS_SLOT = 'conversation.plan-review.actions';
+const PLAN_ACTIONS_ANCHOR_SELECTOR = '[data-slot="' + PLAN_REVIEW_ACTIONS_SLOT + '"]';
+const PLAN_ACTIONS_ITEM_SELECTOR = PLAN_ACTIONS_ANCHOR_SELECTOR + ' [data-slot-item]';
+const PLAN_REVIEW_ROOT_SELECTOR = '[data-plan-review-key]';
+const PLAN_ACTIONS_VISIBLE_ATTR = 'data-dshm-native-plan-review-actions-visible';
+const PLAN_ACTIONS_EXPIRED_ATTR = 'data-dshm-native-plan-review-actions-expired';
+const PLAN_ACTIONS_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_PLAN_REVIEW_ACTIONS + '"]';
+const PLAN_ACTIONS_CSS = [
+	PLAN_ACTIONS_SCOPE + '{background:transparent!important}',
+	PLAN_ACTIONS_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
+	PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + ']{position:fixed!important;inset:0!important;z-index:85!important;' +
+		'width:100vw!important;max-width:100vw!important;height:100%!important;max-height:100%!important;margin:0!important;' +
+		'transform:none!important;visibility:visible!important;overflow:visible!important;background:transparent!important;' +
+		'box-sizing:border-box;display:flex;align-items:center}',
+	PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_EXPIRED_ATTR + ']{pointer-events:none!important;opacity:.6!important}',
+	PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + '][' + PLAN_ACTIONS_EXPIRED_ATTR + '],' +
+		PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + '][' + PLAN_ACTIONS_EXPIRED_ATTR + '] *{pointer-events:none!important}',
+	PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + '] button,' +
+		PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + '] a,' +
+		PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + '] [role="button"],' +
+		PLAN_ACTIONS_SCOPE + ' [' + PLAN_ACTIONS_VISIBLE_ATTR + '] [tabindex]:not([tabindex="-1"]){pointer-events:auto!important}'
+].join('');
+
+/**
+ * 载体：Forge 评审页（`forge.review.conversation` 所在的原版评审主面板）。
+ *
+ * `forge.review.conversation` 是评审页内聊天页签的插槽，原版页本身注册为 `main` key
+ * `forge-review`。本页只在**该槽有真实注册项**且 `main` 里确实有 `forge-review` 时，
+ * 用原版 `ctx.layout.selectPanel('forge-review')` 选中它，并只露出
+ * `[data-forge-review-page]`（原版评审页根），不换整页 WebUI、不重画评审内容。
+ */
+const MODE_FORGE_REVIEW = 'forge-review';
+const FORGE_REVIEW_SLOT = 'forge.review.conversation';
+const FORGE_REVIEW_PANEL = 'forge-review';
+const FORGE_REVIEW_PAGE_SELECTOR = '[data-forge-review-page]';
+const FORGE_REVIEW_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_FORGE_REVIEW + '"]';
+const FORGE_REVIEW_CSS = [
+	FORGE_REVIEW_SCOPE + '{background:transparent!important}',
+	FORGE_REVIEW_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
+	FORGE_REVIEW_SCOPE + ' ' + FORGE_REVIEW_PAGE_SELECTOR + '{position:fixed!important;inset:0!important;z-index:85!important;' +
+		'width:100vw!important;max-width:100vw!important;height:100%!important;max-height:100%!important;margin:0!important;' +
+		'transform:none!important;visibility:visible!important;overflow:auto!important;overscroll-behavior:contain;' +
+		'background:var(--dsw-alias-bg-base,#f5f6f8);color:var(--dsw-alias-label-primary,#1f2328);box-sizing:border-box}'
+].join('');
+
+/** 原生注入的精确请求键 / 调用 id（审批 / 计划评审使用；其它模式不写）。 */
+const REQUEST_KEY_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_REQUEST_KEY__';
+const CALL_ID_GLOBAL = '__DSHM_NATIVE_PLUGIN_SURFACE_CALL_ID__';
+
+function readRequestKey() {
+	const value = globalThis[REQUEST_KEY_GLOBAL];
+	return typeof value === 'string' ? value : '';
+}
+
+function readCallId() {
+	const value = globalThis[CALL_ID_GLOBAL];
+	return typeof value === 'string' ? value : '';
+}
+
+/**
+ * 空会话 hero 的唯一正文根：没有 `data-conversation-session` 值、且 phase=hero。
+ * 全页必须恰好一个；0 个（空态未上屏）或多个（多份空白正文）都不定位，绝不跨会话猜。
+ */
+function composerSeatBlankHeroRoot() {
+	if (typeof document === 'undefined' || document === null) return null;
+	let list = [];
+	try { list = document.querySelectorAll(COMPOSER_SEAT_CONTENT_SELECTOR); } catch (error) { return null; }
+	const roots = [];
+	for (const root of list) {
+		if (root === null || root === undefined || typeof root.getAttribute !== 'function') continue;
+		const session = root.getAttribute(COMPOSER_SEAT_SESSION_ATTR);
+		if (typeof session === 'string' && session.length > 0) continue;
+		if (root.getAttribute(COMPOSER_SEAT_PHASE_ATTR) !== 'hero') continue;
+		roots.push(root);
+	}
+	return roots.length === 1 ? roots[0] : null;
+}
+
+/**
+ * 槽是否属于本次注入目标：
+ * · 有会话 id：必须落在逐字相等的 `[data-conversation-session]` 内；
+ * · 空会话：只允许 hero 根槽，且必须落在唯一 phase=hero 的无会话正文里。
+ *   composer / input 等会话内槽在空态一律不认，避免新会话空 id 误命中别人的槽。
+ */
+function composerSeatOwns(node, sessionId, def) {
+	if (sessionId.length > 0) return composerSeatSessionOf(node, sessionId) === sessionId;
+	if (def.hero !== true) return false;
+	let owner = null;
+	try { owner = typeof node.closest === 'function' ? node.closest(COMPOSER_SEAT_SESSION_SELECTOR) : null; } catch (error) { owner = null; }
+	if (owner !== null && owner !== undefined && typeof owner.getAttribute === 'function') {
+		const value = owner.getAttribute(COMPOSER_SEAT_SESSION_ATTR);
+		if (typeof value === 'string' && value.length > 0) return false;
+	}
+	const root = composerSeatBlankHeroRoot();
+	if (root === null) return false;
+	try {
+		if (typeof root.contains === 'function') return root.contains(node);
+		const content = typeof node.closest === 'function' ? node.closest(COMPOSER_SEAT_CONTENT_SELECTOR) : null;
+		return content === root;
+	} catch (error) {
+		return false;
+	}
+}
+
+/**
+ * 本会话当前最高优先级的待处理审批（stock `uiSession.pendingInteractions` 的直接读数）。
+ * 返回 `null` 表示没有可绑定的审批；`answerable=false` / `closed` 一律按过期处理。
+ */
+function readPendingApproval(ctx, sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	let map = null;
+	try {
+		const observable = ctx.uiSession !== undefined && ctx.uiSession !== null ? ctx.uiSession.pendingInteractions : undefined;
+		if (observable !== null && observable !== undefined && typeof observable.getSnapshot === 'function') {
+			map = observable.getSnapshot();
+		}
+	} catch (error) { return null; }
+	if (map === null || typeof map.get !== 'function') return null;
+	const pending = map.get(sessionId);
+	if (pending === null || pending === undefined || pending.kind !== 'approval') return null;
+	const snapshot = typeof pending.snapshot === 'function' ? pending.snapshot() : null;
+	return {
+		key: typeof pending.key === 'string' ? pending.key : '',
+		callId: typeof pending.callId === 'string' ? pending.callId : '',
+		closed: snapshot !== null && snapshot !== undefined && snapshot.closed === true,
+		answerable: pending.answerable !== false
+	};
+}
+
+/** 本会话当前最高优先级的待处理计划评审（`kind === 'plan-review'`）。 */
+function readPendingPlanReview(ctx, sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	let map = null;
+	try {
+		const observable = ctx.uiSession !== undefined && ctx.uiSession !== null ? ctx.uiSession.pendingInteractions : undefined;
+		if (observable !== null && observable !== undefined && typeof observable.getSnapshot === 'function') {
+			map = observable.getSnapshot();
+		}
+	} catch (error) { return null; }
+	if (map === null || typeof map.get !== 'function') return null;
+	const pending = map.get(sessionId);
+	if (pending === null || pending === undefined || pending.kind !== 'plan-review') return null;
+	const snapshot = typeof pending.snapshot === 'function' ? pending.snapshot() : null;
+	return {
+		key: typeof pending.key === 'string' ? pending.key : '',
+		callId: typeof pending.callId === 'string' ? pending.callId : '',
+		closed: snapshot !== null && snapshot !== undefined && snapshot.closed === true,
+		answerable: true
+	};
+}
+
+/** 节点上的属性文本（缺节点 / 抛错都当空串）。 */
+function attrText(node, name) {
+	try {
+		const value = typeof node.getAttribute === 'function' ? node.getAttribute(name) : null;
+		return typeof value === 'string' ? value : '';
+	} catch (error) {
+		return '';
+	}
+}
+
+/** 外部插件模块：官方 `@deepseek-ai/*` 与空串都不算接管。 */
+function composerSeatExternal(moduleName) {
+	return moduleName.length > 0 && !moduleName.startsWith('@deepseek-ai/');
+}
+
+/**
+ * 槽内是否有第三方**真实内容**：根锚点本身，或任一嵌套 `[data-slot]` / `[data-slot-item]`
+ * 的 data-plugin 是非官方模块且带可用内容。根是 stock、只有子项是第三方时也成立；
+ * 空包装 / 组件 return null / 官方 stock 内容都不算。
+ */
+function composerSeatExternalContribution(node) {
+	if (node === null || node === undefined) return false;
+	if (composerSeatExternal(composerSeatModule(node)) && heroOptionsUsableContent(node)) return true;
+	let list = [];
+	try {
+		list = typeof node.querySelectorAll === 'function'
+			? node.querySelectorAll('[' + COMPOSER_SEAT_PLUGIN_ATTR + '],[' + COMPOSER_SEAT_SLOT_ATTR + '],[' + COMPOSER_SEAT_ITEM_ATTR + ']')
+			: [];
+	} catch (error) {
+		list = [];
+	}
+	for (const child of list) {
+		if (child === node) continue;
+		if (!composerSeatExternal(composerSeatModule(child))) continue;
+		if (heroOptionsUsableContent(child)) return true;
+	}
+	return false;
+}
+
+/** 一次现读某槽属于本目标的锚点（0 / 1 / 多由调用方按同一口径处理）。 */
+function composerSeatOwnedNodes(def, sessionId) {
+	let list = [];
+	try {
+		list = document.querySelectorAll('[' + COMPOSER_SEAT_SLOT_ATTR + '="' + def.seat + '"]');
+	} catch (error) {
+		list = [];
+	}
+	const owned = [];
+	for (const node of list) {
+		if (composerSeatOwns(node, sessionId, def)) owned.push(node);
+	}
+	return owned;
+}
+
+/**
+ * 输入浮层同页探测：是否存在任何第三方真实贡献的 composer / input / hero 槽。
+ * 只读 DOM，不注册、不钉住；原生据此决定是否值得再起一块全页 composer-seats WebView。
+ */
+function composerSeatContributionProbe(sessionId) {
+	for (const def of COMPOSER_SEAT_DEFS) {
+		const owned = composerSeatOwnedNodes(def, sessionId);
+		if (owned.length !== 1) continue;
+		const node = owned[0];
+		if (heroOptionsUsableContent(node) <= 0) continue;
+		const external = (def.takeover === true || def.externalOnly === true)
+			? composerSeatExternal(composerSeatModule(node))
+			: composerSeatExternalContribution(node);
+		if (external) return true;
+	}
+	return false;
+}
+
+/** 原生注入的矩形表：`{ "<槽名>": {x,y,width,height} }`；非法项直接丢弃。 */
+function composerSeatRectOf(rects, seat) {
+	if (!isRecord(rects)) return null;
+	const value = rects[seat];
+	if (!isRecord(value)) return null;
+	const x = value.x;
+	const y = value.y;
+	const width = value.width;
+	const height = value.height;
+	if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) return null;
+	if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return null;
+	if (Math.abs(x) > 16384 || Math.abs(y) > 16384) return null;
+	return { x, y, width, height };
+}
+
+/** 把槽锚点钉到原生矩形（幂等）；只写本面需要的布局属性，不改原版其它样式。 */
+function pinComposerSeat(node, rect) {
+	const style = node !== null && node !== undefined ? node.style : null;
+	if (style === undefined || style === null || typeof style.setProperty !== 'function') return false;
+	const px = (value) => Math.round(value) + 'px';
+	try {
+		style.setProperty('position', 'fixed', 'important');
+		style.setProperty('left', px(rect.x), 'important');
+		style.setProperty('top', px(rect.y), 'important');
+		style.setProperty('width', px(rect.width), 'important');
+		style.setProperty('height', px(rect.height), 'important');
+		style.setProperty('display', 'block', 'important');
+		style.setProperty('visibility', 'visible', 'important');
+		style.setProperty('z-index', '85', 'important');
+		style.setProperty('margin', '0', 'important');
+		style.setProperty('transform', 'none', 'important');
+		style.setProperty('box-sizing', 'border-box', 'important');
+		style.setProperty('overflow', 'visible', 'important');
+		style.setProperty('max-width', 'none', 'important');
+		style.setProperty('max-height', 'none', 'important');
+		style.setProperty('pointer-events', 'none', 'important');
+	} catch (error) {
+		return false;
+	}
+	return true;
+}
+
+/** 撤销钉住（回退到"由 #root 隐藏"的默认态）。 */
+function unpinComposerSeat(node) {
+	const style = node !== null && node !== undefined ? node.style : null;
+	if (style === undefined || style === null || typeof style.removeProperty !== 'function') return;
+	for (const key of ['position', 'left', 'top', 'width', 'height', 'display', 'visibility', 'z-index',
+		'margin', 'transform', 'box-sizing', 'overflow', 'max-width', 'max-height', 'pointer-events']) {
+		try { style.removeProperty(key); } catch (error) { /* 节点已失效 */ }
+	}
+}
+
+/**
+ * 一次现读：逐槽定位 + 会话隔离 + 接管/内容判定 + 矩形钉住。
+ * @param sessionId - 原生注入的精确会话。
+ * @param rects - 原生注入的矩形表。
+ * @param previous - 上一次钉住的节点表（用于摘掉换节点后的旧样式）。
+ * @returns `{seats, ready, error, pinned}`。
+ */
+function scanComposerSeats(sessionId, rects, previous) {
+	const seats = [];
+	const pinned = new Map();
+	let anyReady = false;
+	let firstError = '';
+	for (const def of COMPOSER_SEAT_DEFS) {
+		const entry = { id: def.seat, ready: false, error: '', width: 0, height: 0, module: '' };
+		if (sessionId.length === 0 && def.hero !== true) {
+			entry.error = 'composer-seats-missing-session';
+		} else {
+			const owned = composerSeatOwnedNodes(def, sessionId);
+			if (owned.length === 0) {
+				entry.error = 'composer-seat-missing';
+			} else if (owned.length > 1) {
+				entry.error = 'composer-seat-ambiguous';
+			} else {
+				const node = owned[0];
+				const moduleName = composerSeatModule(node);
+				entry.module = moduleName;
+				const usable = heroOptionsUsableContent(node);
+				// 所有槽都只承载第三方真实贡献：整段接管槽只认根 data-plugin；
+				// 其余子槽允许根 stock + 任一嵌套 [data-slot]/[data-slot-item] 的第三方内容。
+				const external = (def.takeover === true || def.externalOnly === true)
+					? composerSeatExternal(moduleName)
+					: composerSeatExternalContribution(node);
+				let ready = usable > 0 && external;
+				if (!ready) {
+					entry.error = usable > 0 ? 'composer-seat-native-fallback' : 'composer-seat-empty';
+				} else {
+					const rect = composerSeatRectOf(rects, def.seat);
+					// 浮层 / 内联槽没有独立矩形：内容随原版自身布局（portal / 编辑器内联）出现。
+					if (rect !== null) {
+						if (pinComposerSeat(node, rect)) {
+							entry.width = Math.round(rect.width);
+							entry.height = Math.round(rect.height);
+							pinned.set(def.seat, node);
+						} else {
+							ready = false;
+							entry.error = 'composer-seat-unpinnable';
+						}
+					} else if (def.inline !== true) {
+						ready = false;
+						entry.error = 'composer-seat-rect-missing';
+					}
+					entry.ready = ready;
+					if (ready) anyReady = true;
+				}
+			}
+		}
+		if (!entry.ready && entry.error.length > 0 && firstError.length === 0) firstError = entry.error;
+		seats.push(entry);
+	}
+	// 整卡接管优先：composer 链接管时它已包含 bar，bar 槽不再单独钉住（否则同一份控件叠两遍）。
+	const composerSeat = seats.find((seat) => seat.id === 'conversation.composer');
+	const barSeat = seats.find((seat) => seat.id === 'conversation.composer.bar');
+	if (composerSeat !== undefined && barSeat !== undefined && composerSeat.ready === true && barSeat.ready === true) {
+		barSeat.ready = false;
+		barSeat.error = 'composer-seat-superseded';
+		const barNode = pinned.get('conversation.composer.bar');
+		if (barNode !== undefined) {
+			pinned.delete('conversation.composer.bar');
+			unpinComposerSeat(barNode);
+		}
+		anyReady = true;
+	}
+	// 摘掉上一拍钉住、这一拍不再钉的节点（换会话 / 槽位消失 / 判定回退）。
+	if (previous !== null && previous !== undefined) {
+		for (const [seat, node] of previous) {
+			if (pinned.get(seat) !== node) unpinComposerSeat(node);
+		}
+	}
+	return {
+		seats,
+		ready: anyReady,
+		error: anyReady ? '' : (firstError.length > 0 ? firstError : 'composer-seats-empty'),
+		pinned
+	};
+}
+
+/** 快照：`seats` 为逐槽状态，原生据此精确隐藏对应原生控件（未就绪即回退原生）。 */
+function composerSeatsSnapshot(state) {
+	const rects = (() => {
+		try { return globalThis[COMPOSER_SEATS_RECTS_GLOBAL]; } catch (error) { return null; }
+	})();
+	const scan = scanComposerSeats(state.sessionId, rects, state.pinned);
+	state.pinned = scan.pinned;
+	return {
+		mode: MODE_COMPOSER_SEATS,
+		sessionId: state.sessionId,
+		ready: scan.ready,
+		seats: scan.seats,
+		error: scan.error
+	};
+}
+
+/**
+ * 槽锚点是否来自真实的第三方注册：渲染器把注册项的模块 id 写在 `data-plugin`。
+ * 空串 = 库存 / 未注册；本插件自己的模块不算第三方。
+ */
+function externalSlotAnchorCount(selector) {
+	if (typeof document === 'undefined' || document === null) return 0;
+	let anchors = [];
+	try {
+		anchors = document.querySelectorAll(selector);
+	} catch (error) {
+		return 0;
+	}
+	let count = 0;
+	for (const anchor of anchors) {
+		const moduleId = attrText(anchor, 'data-plugin');
+		if (moduleId.length > 0 && moduleId !== PKG) count += 1;
+	}
+	return count;
+}
+
+/** 清掉本页曾经挂上的可见属性（只处理我们写的那一个）。 */
+function clearVisibleAttribute(node, name) {
+	if (node === null || node === undefined) return;
+	try {
+		if (node.hasAttribute !== undefined && node.hasAttribute(name)) node.removeAttribute(name);
+	} catch (error) { /* 节点已脱离文档 */ }
+}
+
+/**
+ * 扫描审批卡：注册 + 会话 + 请求键 + 卡根逐项对账。
+ * @returns `{status, node, registered, expired, error}`；`node` 仅在 ready / expired 时是卡根。
+ */
+function scanApprovalCard(pending, sessionId, callId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) {
+		return { status: 'missing-session', node: null, registered: false, expired: false, error: 'approval-missing-session' };
+	}
+	if (typeof document === 'undefined' || document === null) {
+		return { status: 'missing', node: null, registered: false, expired: false, error: 'approval-missing' };
+	}
+	const registered = externalSlotAnchorCount(APPROVAL_DETAIL_ANCHOR_SELECTOR) > 0;
+	if (!registered) {
+		return { status: 'unregistered', node: null, registered: false, expired: false, error: 'approval-unregistered' };
+	}
+	if (pending === null || pending === undefined || pending.key.length === 0) {
+		return { status: 'expired', node: null, registered: true, expired: true, error: 'approval-expired' };
+	}
+	if (typeof callId === 'string' && callId.length > 0 && pending.callId.length > 0 && callId !== pending.callId) {
+		return { status: 'mismatch', node: null, registered: true, expired: true, error: 'approval-target-mismatch' };
+	}
+	let cards = [];
+	try {
+		cards = document.querySelectorAll(APPROVAL_CARD_SELECTOR);
+	} catch (error) {
+		return { status: 'missing', node: null, registered: true, expired: false, error: 'approval-missing' };
+	}
+	if (cards.length === 0) {
+		return { status: 'missing', node: null, registered: true, expired: true, error: 'approval-missing' };
+	}
+	if (cards.length > 1) {
+		return { status: 'ambiguous', node: null, registered: true, expired: true, error: 'approval-ambiguous' };
+	}
+	const card = cards[0];
+	if (attrText(card, 'data-approval-key') !== pending.key) {
+		return { status: 'mismatch', node: null, registered: true, expired: true, error: 'approval-target-mismatch' };
+	}
+	const expired = pending.answerable === false || pending.closed === true || attrText(card, 'aria-busy') === 'true';
+	return {
+		status: expired ? 'expired' : 'ready', node: card, registered: true, expired,
+		error: expired ? 'approval-expired' : ''
+	};
+}
+
+/**
+ * 扫描计划评审动作条：动作条容器取自渲染器锚点的父元素（锚点自身 `display:contents`）。
+ */
+function scanPlanReviewActions(pending, sessionId, callId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) {
+		return { status: 'missing-session', node: null, registered: false, expired: false, error: 'plan-review-missing-session' };
+	}
+	if (typeof document === 'undefined' || document === null) {
+		return { status: 'missing', node: null, registered: false, expired: false, error: 'plan-review-missing' };
+	}
+	// 槽根自身的 `data-plugin` 可能是声明者（含 stock），所以根与每个 item 锚点都要看。
+	const registered = externalSlotAnchorCount(PLAN_ACTIONS_ANCHOR_SELECTOR) > 0 ||
+		externalSlotAnchorCount(PLAN_ACTIONS_ITEM_SELECTOR) > 0;
+	if (!registered) {
+		return { status: 'unregistered', node: null, registered: false, expired: false, error: 'plan-review-unregistered' };
+	}
+	if (pending === null || pending === undefined || pending.key.length === 0) {
+		return { status: 'expired', node: null, registered: true, expired: true, error: 'plan-review-expired' };
+	}
+	if (typeof callId === 'string' && callId.length > 0 && pending.callId.length > 0 && callId !== pending.callId) {
+		return { status: 'mismatch', node: null, registered: true, expired: true, error: 'plan-review-target-mismatch' };
+	}
+	let roots = [];
+	try {
+		roots = document.querySelectorAll(PLAN_REVIEW_ROOT_SELECTOR);
+	} catch (error) {
+		return { status: 'missing', node: null, registered: true, expired: false, error: 'plan-review-missing' };
+	}
+	if (roots.length === 0) {
+		return { status: 'missing', node: null, registered: true, expired: true, error: 'plan-review-missing' };
+	}
+	if (roots.length > 1) {
+		return { status: 'ambiguous', node: null, registered: true, expired: true, error: 'plan-review-ambiguous' };
+	}
+	const root = roots[0];
+	if (attrText(root, 'data-plan-review-key') !== pending.key) {
+		return { status: 'mismatch', node: null, registered: true, expired: true, error: 'plan-review-target-mismatch' };
+	}
+	// 槽根是 `display:contents`，真正的动作条容器是它的父元素（PlanReviewPanel 的 `.previewActions`）。
+	const container = root.parentElement !== null ? root.parentElement : root;
+	const expired = pending.closed === true;
+	return {
+		status: expired ? 'expired' : 'ready', node: container, registered: true, expired,
+		error: expired ? 'plan-review-expired' : ''
+	};
+}
+
+/** 审批 / 计划评审共用快照：每次现读 DOM 与待处理交互，状态变化才 notify。 */
+function approvalSurfaceSnapshot(state) {
+	const scan = state.planReview
+		? scanPlanReviewActions(readPendingPlanReview(state.ctx, state.sessionId), state.sessionId, state.callId)
+		: scanApprovalCard(readPendingApproval(state.ctx, state.sessionId), state.sessionId, state.callId);
+	let height = 0;
+	if (scan.node !== null && scan.node !== undefined) {
+		try {
+			const rect = scan.node.getBoundingClientRect();
+			height = Math.ceil(rect.height);
+			if (!Number.isFinite(height) || height < 0) height = 0;
+		} catch (error) { height = 0; }
+	}
+	return {
+		mode: state.mode,
+		sessionId: state.sessionId,
+		requestKey: state.requestKey,
+		callId: state.callId,
+		registered: scan.registered,
+		// 过期但卡仍在屏时也算"可见"：页面已把整卡切到不可点击，原生按同一请求占位。
+		ready: scan.node !== null && (scan.status === 'ready' || scan.expired),
+		expired: scan.expired,
+		error: scan.error,
+		contentHeight: height,
+		closeRequested: false
+	};
+}
+
+/**
+ * 审批 / 计划评审载体入口。
+ * @param ctx - 客户端根上下文。
+ * @param mode - `approval-card` 或 `plan-review-actions`。
+ */
+function applyApprovalSurfaceMode(ctx, mode) {
+	activeMode = mode;
+	const planReview = mode === MODE_PLAN_REVIEW_ACTIONS;
+	const sessionId = readSessionId();
+	const state = {
+		ctx,
+		mode,
+		planReview,
+		sessionId,
+		requestKey: readRequestKey(),
+		callId: readCallId(),
+		visibleNode: null,
+		last: ''
+	};
+	const bridge = {
+		mode,
+		sessionId,
+		requestKey: state.requestKey,
+		callId: state.callId,
+		snapshot() { return approvalSurfaceSnapshot(state); }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, mode);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/' + mode;
+			cssTag.textContent = planReview ? PLAN_ACTIONS_CSS : APPROVAL_CSS;
+			document.head.appendChild(cssTag);
+		}
+
+		const visibleAttr = planReview ? PLAN_ACTIONS_VISIBLE_ATTR : APPROVAL_VISIBLE_ATTR;
+		const expiredAttr = planReview ? PLAN_ACTIONS_EXPIRED_ATTR : APPROVAL_EXPIRED_ATTR;
+		const publish = () => {
+			const scan = planReview
+				? scanPlanReviewActions(readPendingPlanReview(ctx, state.sessionId), state.sessionId, state.callId)
+				: scanApprovalCard(readPendingApproval(ctx, state.sessionId), state.sessionId, state.callId);
+			const next = scan.node !== null && scan.node !== undefined ? scan.node : null;
+			if (state.visibleNode !== next) {
+				clearVisibleAttribute(state.visibleNode, visibleAttr);
+				state.visibleNode = next;
+			}
+			if (state.visibleNode !== null) {
+				try { state.visibleNode.setAttribute(visibleAttr, ''); } catch (error) { /* 节点已脱离文档 */ }
+				try {
+					if (scan.expired) state.visibleNode.setAttribute(expiredAttr, 'true');
+					else state.visibleNode.removeAttribute(expiredAttr);
+				} catch (error) { /* 同上 */ }
+			}
+			const signature = scan.status + ':' + (scan.expired ? 'expired' : 'live') + ':' + (scan.node !== null ? 'shown' : 'blank');
+			if (signature !== state.last) {
+				state.last = signature;
+				notify();
+			}
+		};
+
+		let observer = null;
+		try {
+			if (typeof MutationObserver === 'function'
+				&& typeof document !== 'undefined' && document !== null && document.body) {
+				observer = new MutationObserver(publish);
+				observer.observe(document.body, {
+					childList: true,
+					subtree: true,
+					attributes: true,
+					attributeFilter: ['data-approval-key', 'aria-busy', 'data-plan-review-key', 'data-plugin']
+				});
+			}
+		} catch (error) { /* 没有观察器：退回 ArkUI 侧轮询快照 */ }
+
+		let offPending = () => {};
+		try {
+			const observable = ctx.uiSession !== undefined && ctx.uiSession !== null ? ctx.uiSession.pendingInteractions : undefined;
+			if (observable !== null && observable !== undefined && typeof observable.subscribe === 'function') {
+				offPending = observable.subscribe(publish);
+			}
+		} catch (error) { /* 订阅失败：下面首帧同步兜底 */ }
+
+		publish();
+
+		return () => {
+			if (observer !== null) {
+				try { observer.disconnect(); } catch (error) { /* 已断开 */ }
+				observer = null;
+			}
+			try { offPending(); } catch (error) { /* 退订缺失 */ }
+			clearVisibleAttribute(state.visibleNode, visibleAttr);
+			state.visibleNode = null;
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+		};
+	}, PKG + ': native approval surface entry');
+}
+
+/**
+ * composer-seats 模式入口。只按注入会话打开一次原版会话；锚点由 stock 槽运行时给出，
+ * 本面不注册槽位、不复制 DOM、不改草稿或正文。观察器保留到卸载，热启 / 换会话后自行恢复。
+ * @param ctx - 客户端根上下文。
+ */
+function applyComposerSeatsMode(ctx) {
+	activeMode = MODE_COMPOSER_SEATS;
+	const sessionId = readSessionId();
+	const state = {
+		sessionId,
+		opened: false,
+		error: sessionId.length > 0 ? '' : 'composer-seats-missing-session',
+		pinned: new Map()
+	};
+	const bridge = {
+		mode: MODE_COMPOSER_SEATS,
+		sessionId,
+		snapshot() { return composerSeatsSnapshot(state); }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_COMPOSER_SEATS);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/composer-seats';
+			cssTag.textContent = COMPOSER_SEATS_CSS;
+			document.head.appendChild(cssTag);
+		}
+
+		let bindTimer = -1;
+		let observer = null;
+		const deadline = Date.now() + BIND_TIMEOUT_MS;
+		const stopBind = () => {
+			if (bindTimer !== -1) { clearTimeout(bindTimer); bindTimer = -1; }
+		};
+		// 会话打开一次即停；成功与否都不再重开（未就绪由逐槽 error 表达）。
+		const bind = () => {
+			bindTimer = -1;
+			if (state.sessionId.length === 0) return;
+			if (!state.opened) {
+				state.opened = openSessionOnce(state.sessionId) === true;
+				if (state.opened && state.error === 'composer-seats-session-not-ready') state.error = '';
+			}
+			const rects = (() => {
+				try { return globalThis[COMPOSER_SEATS_RECTS_GLOBAL]; } catch (error) { return null; }
+			})();
+			const scan = scanComposerSeats(state.sessionId, rects, state.pinned);
+			state.pinned = scan.pinned;
+			if (scan.ready || state.opened || Date.now() >= deadline) return;
+			bindTimer = setTimeout(bind, OVERLAY_TICK_MS);
+		};
+		try {
+			if (typeof MutationObserver === 'function'
+				&& typeof document !== 'undefined' && document !== null && document.body) {
+				observer = new MutationObserver(() => {
+					// 槽锚点 / data-plugin / 会话归属变化 ⇒ 只唤醒原生轮询；钉住与判定只在 snapshot 里做，
+					// 避免观察器用旧矩形改写页面（那会与原生当前几何打架）。
+					notify();
+				});
+				observer.observe(document.body, {
+					childList: true,
+					subtree: true,
+					attributes: true,
+					attributeFilter: [COMPOSER_SEAT_SLOT_ATTR, COMPOSER_SEAT_PLUGIN_ATTR, COMPOSER_SEAT_SESSION_ATTR]
+				});
+			}
+		} catch (error) { /* 没有观察器：快照轮询仍然现读 */ }
+
+		bind();
+
+		return () => {
+			stopBind();
+			if (observer !== null) {
+				try { observer.disconnect(); } catch (error) { /* 已断开 */ }
+				observer = null;
+			}
+			for (const node of state.pinned.values()) unpinComposerSeat(node);
+			state.pinned = new Map();
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			if (globalThis[COMPOSER_SEATS_RECTS_GLOBAL] !== undefined) delete globalThis[COMPOSER_SEATS_RECTS_GLOBAL];
+			state.sessionId = '';
+			state.opened = false;
+			state.error = '';
+		};
+	}, PKG + ': native composer seats entry');
+}
+
+/**
+ * hero-frame：`conversation.hero.frame` HOC 的**隔离承载面**。
+ *
+ * 这一槽没有自己的 DOM 标记：HOC 只是把整段滚动正文裹起来，装饰画在包裹层自己身上
+ * （背景 / 边框 / 层叠光感）。于是这里不注册槽位、不复制 React 树，而是：
+ *
+ *   1. 只按注入目标定位唯一 `[data-conversation-content]`：有会话必须逐字相等；
+ *      无会话（新会话首屏）只认**唯一**、无 session、`data-content-phase=hero` 的正文，
+ *      0 / 多个一律不猜——新会话无目标时绝不跨会话命中；
+ *   2. 只在注册台账里找到**第三方** `conversation.hero.frame` 层时才报告贡献；
+ *      官方层 / 自家层 / 读不到台账都按无贡献回退原生，绝不把官方壳再画一遍；
+ *   3. 命中后把该正文根钉到原生正文几何，并用 CSS **只露出包裹层自己**：
+ *      `#root` 整体收起，正文根与其全部包裹/装饰子节点放行，官方滚动正文
+ *      `[data-conversation-scroll]` 整棵子树隐藏——原生会话正文保持原样，互不遮挡；
+ *   4. 快照严格 `{mode, sessionId, ready, error}`；未注册 / 未定位 / 没有真实包裹层
+ *      都不 ready，宿主整层透明且不接命中。无 mode 的原版 WebUI 逐字节不变。
+ */
+const MODE_HERO_FRAME = 'hero-frame';
+const HERO_FRAME_CONTENT_SELECTOR = '[data-conversation-content]';
+const HERO_FRAME_SESSION_ATTR = 'data-conversation-session';
+const HERO_FRAME_PHASE_ATTR = 'data-content-phase';
+const HERO_FRAME_SCROLL_SELECTOR = '[data-conversation-scroll]';
+const HERO_FRAME_SCROLL_ATTR = 'data-conversation-scroll';
+const HERO_FRAME_RECT_GLOBAL = '__DSHM_NATIVE_HERO_FRAME_RECT__';
+const HERO_FRAME_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_HERO_FRAME + '"]';
+const HERO_FRAME_CSS = [
+	HERO_FRAME_SCOPE + '{background:transparent!important}',
+	HERO_FRAME_SCOPE + ' body{background:transparent!important}',
+	// 只藏应用外壳；body 级 portal 与主题 token 保留自己的绑定。
+	HERO_FRAME_SCOPE + ' #root{visibility:hidden!important}',
+	// 正文根（HOC 的父容器）放行：位置 / 尺寸由 pinHeroFrame 按原生几何内联钉住。
+	HERO_FRAME_SCOPE + ' ' + HERO_FRAME_CONTENT_SELECTOR +
+		'{visibility:visible!important;background:transparent!important;overflow:visible!important;' +
+		'pointer-events:none!important;z-index:85!important}',
+	// 正文根里的包裹层与第三方装饰全部放行：HOC 自己决定画在哪、画多大。
+	HERO_FRAME_SCOPE + ' ' + HERO_FRAME_CONTENT_SELECTOR + ' *{visibility:visible!important}',
+	// 官方滚动正文整棵子树隐藏：正文、composer、视图页都由原生保持，不被网页重画。
+	HERO_FRAME_SCOPE + ' ' + HERO_FRAME_CONTENT_SELECTOR + ' ' + HERO_FRAME_SCROLL_SELECTOR + ','
+		+ HERO_FRAME_SCOPE + ' ' + HERO_FRAME_CONTENT_SELECTOR + ' ' + HERO_FRAME_SCROLL_SELECTOR + ' *'
+		+ '{visibility:hidden!important}'
+].join('');
+
+/** 台账里一条注册的包名（module 优先，其次 registrant / options 上的同名字段）。 */
+function heroFrameEntryModule(entry) {
+	if (entry === null || typeof entry !== 'object') return '';
+	const direct = entry.module;
+	if (typeof direct === 'string' && direct.length > 0) return direct;
+	const registrant = entry.registrant;
+	if (typeof registrant === 'string' && registrant.length > 0) return registrant;
+	const options = entry.options;
+	if (options !== null && typeof options === 'object') {
+		const nested = options.module;
+		if (typeof nested === 'string' && nested.length > 0) return nested;
+		const nestedRegistrant = options.registrant;
+		if (typeof nestedRegistrant === 'string' && nestedRegistrant.length > 0) return nestedRegistrant;
+	}
+	return '';
+}
+
+/**
+ * 第三方 `conversation.hero.frame` 是否真的注册：只读 `ctx.slots` 台账，
+ * 不注册、不改台账、不读 DOM。`@deepseek-ai/*` 与自身包名都不算第三方。
+ */
+function heroFrameContributionProbe() {
+	const ledger = slotLedger;
+	if (ledger === null || typeof ledger !== 'object' || typeof ledger.entriesOfSlot !== 'function') return false;
+	let rows = [];
+	try { rows = ledger.entriesOfSlot('conversation.hero.frame'); } catch (error) { rows = []; }
+	if (!Array.isArray(rows) || rows.length === 0) {
+		try { rows = typeof ledger.entries === 'function' ? ledger.entries('conversation.hero.frame') : []; } catch (error) { rows = []; }
+	}
+	if (!Array.isArray(rows)) return false;
+	for (const entry of rows) {
+		const moduleName = heroFrameEntryModule(entry);
+		if (moduleName.length === 0 || moduleName === PKG || moduleName.startsWith('@deepseek-ai/')) continue;
+		return true;
+	}
+	return false;
+}
+
+/** 注入的原生正文矩形；缺 / 越界时退回当前视口（WebView 本身已按正文区铺满）。 */
+function heroFrameRect() {
+	let raw = null;
+	try { raw = globalThis[HERO_FRAME_RECT_GLOBAL]; } catch (error) { raw = null; }
+	if (isRecord(raw)) {
+		const x = raw.x;
+		const y = raw.y;
+		const width = raw.width;
+		const height = raw.height;
+		if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(width) && Number.isFinite(height) &&
+			width > 0 && height > 0 && width <= 8192 && height <= 8192 && Math.abs(x) <= 16384 && Math.abs(y) <= 16384) {
+			return { x, y, width, height };
+		}
+	}
+	const width = Number(globalThis.innerWidth);
+	const height = Number(globalThis.innerHeight);
+	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+	return { x: 0, y: 0, width, height };
+}
+
+/** 本次注入目标下的正文根；空会话只认唯一 phase=hero 的无会话正文。 */
+function heroFrameOwnedRoots(sessionId) {
+	if (typeof document === 'undefined' || document === null) return [];
+	let list = [];
+	try { list = document.querySelectorAll(HERO_FRAME_CONTENT_SELECTOR); } catch (error) { return []; }
+	const roots = [];
+	for (const root of list) {
+		if (root === null || root === undefined || typeof root.getAttribute !== 'function') continue;
+		const value = root.getAttribute(HERO_FRAME_SESSION_ATTR);
+		if (sessionId.length > 0) {
+			if (value === sessionId) roots.push(root);
+			continue;
+		}
+		if (typeof value === 'string' && value.length > 0) continue;
+		if (root.getAttribute(HERO_FRAME_PHASE_ATTR) !== 'hero') continue;
+		roots.push(root);
+	}
+	return roots;
+}
+
+/** 正文根里唯一的官方滚动正文；0 / 多都不定位。 */
+function heroFrameScrollOf(root) {
+	let list = [];
+	try { list = root.querySelectorAll(HERO_FRAME_SCROLL_SELECTOR); } catch (error) { return { scroll: null, error: 'hero-frame-scroll-missing' }; }
+	if (list.length === 0) return { scroll: null, error: 'hero-frame-scroll-missing' };
+	if (list.length > 1) return { scroll: null, error: 'hero-frame-scroll-ambiguous' };
+	return { scroll: list[0], error: '' };
+}
+
+/**
+ * 包裹层是否真的存在：scroll 的祖先是正文根（至少一层），或正文根里另有
+ * 可用的非 scroll 子节点（HOC 用片段返回装饰）。两者皆无 ⇒ 注册了但没有真实包裹内容。
+ */
+function heroFrameHasWrapping(root, scroll) {
+	let node = scroll !== null && scroll !== undefined ? scroll.parentElement : null;
+	let steps = 0;
+	while (node !== null && node !== undefined && node !== root && steps < 64) {
+		steps++;
+		node = node.parentElement;
+	}
+	if (steps > 0 && node === root) return true;
+	let children = [];
+	try { children = Array.isArray(root.children) ? root.children : []; } catch (error) { children = []; }
+	for (const child of children) {
+		if (child === scroll) continue;
+		if (heroOptionsUsableContent(child)) return true;
+	}
+	return false;
+}
+
+/** 把正文根钉到原生正文几何（幂等）；只写本面需要的布局属性。 */
+function pinHeroFrame(root, rect) {
+	const style = root !== null && root !== undefined ? root.style : null;
+	if (style === undefined || style === null || typeof style.setProperty !== 'function') return false;
+	const px = (value) => Math.round(value) + 'px';
+	try {
+		style.setProperty('position', 'fixed', 'important');
+		style.setProperty('left', px(rect.x), 'important');
+		style.setProperty('top', px(rect.y), 'important');
+		style.setProperty('width', px(rect.width), 'important');
+		style.setProperty('height', px(rect.height), 'important');
+		style.setProperty('margin', '0', 'important');
+		style.setProperty('transform', 'none', 'important');
+		style.setProperty('box-sizing', 'border-box', 'important');
+		style.setProperty('overflow', 'visible', 'important');
+		style.setProperty('max-width', 'none', 'important');
+		style.setProperty('max-height', 'none', 'important');
+		style.setProperty('background', 'transparent', 'important');
+		style.setProperty('visibility', 'visible', 'important');
+		style.setProperty('pointer-events', 'none', 'important');
+	} catch (error) {
+		return false;
+	}
+	return true;
+}
+
+/** 撤销钉住（回退到"由 #root 隐藏"的默认态）。 */
+function unpinHeroFrame(root) {
+	const style = root !== null && root !== undefined ? root.style : null;
+	if (style === undefined || style === null || typeof style.removeProperty !== 'function') return;
+	for (const key of ['position', 'left', 'top', 'width', 'height', 'margin', 'transform', 'box-sizing',
+		'overflow', 'max-width', 'max-height', 'background', 'visibility', 'pointer-events']) {
+		try { style.removeProperty(key); } catch (error) { /* 节点已失效 */ }
+	}
+}
+
+/**
+ * 一次现读：第三方注册 + 唯一目标正文 + 唯一滚动正文 + 真实包裹层 + 几何钉住。
+ * @param state - `{sessionId, pinned}`。
+ * @returns `{ready, error}`；未就绪时摘掉上一拍钉住的正文根。
+ */
+function scanHeroFrame(state) {
+	if (!heroFrameContributionProbe()) {
+		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		return { ready: false, error: 'hero-frame-native-fallback' };
+	}
+	const roots = heroFrameOwnedRoots(state.sessionId);
+	if (roots.length === 0) {
+		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		return { ready: false, error: 'hero-frame-missing' };
+	}
+	if (roots.length > 1) {
+		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		return { ready: false, error: 'hero-frame-ambiguous' };
+	}
+	const root = roots[0];
+	const scroll = heroFrameScrollOf(root);
+	if (scroll.error.length > 0) {
+		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		return { ready: false, error: scroll.error };
+	}
+	if (!heroFrameHasWrapping(root, scroll.scroll)) {
+		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		return { ready: false, error: 'hero-frame-empty-decoration' };
+	}
+	const rect = heroFrameRect();
+	if (rect === null || !pinHeroFrame(root, rect)) {
+		if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+		return { ready: false, error: 'hero-frame-unpinnable' };
+	}
+	if (state.pinned !== root) {
+		if (state.pinned !== null) unpinHeroFrame(state.pinned);
+		state.pinned = root;
+	}
+	return { ready: true, error: '' };
+}
+
+/** hero-frame 快照：严格 `{mode, sessionId, ready, error}`（每次现读真实 DOM / 台账）。 */
+function heroFrameSnapshot(state) {
+	const scan = scanHeroFrame(state);
+	return {
+		mode: MODE_HERO_FRAME,
+		sessionId: state.sessionId,
+		ready: scan.ready,
+		error: scan.ready ? '' : scan.error
+	};
+}
+
+/**
+ * hero-frame 模式入口：不打开会话、不注册槽位、不复制 DOM。
+ * 只按注入会话（或唯一 hero 锚点）隔离第三方 HOC 包裹层；官方正文由原生保持。
+ * @param ctx - 客户端根上下文。
+ */
+function applyHeroFrameMode(ctx) {
+	activeMode = MODE_HERO_FRAME;
+	const state = { sessionId: readSessionId(), pinned: null };
+	const bridge = {
+		mode: MODE_HERO_FRAME,
+		sessionId: state.sessionId,
+		snapshot() { return heroFrameSnapshot(state); }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_HERO_FRAME);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/hero-frame';
+			cssTag.textContent = HERO_FRAME_CSS;
+			document.head.appendChild(cssTag);
+		}
+
+		return () => {
+			if (state.pinned !== null) { unpinHeroFrame(state.pinned); state.pinned = null; }
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			state.sessionId = '';
+		};
+	}, PKG + ': native hero frame entry');
+}
+
+/**
+ * Forge 评审页载体：真实注册 + `main` key 双闸门，选中原版评审主面板后只露出评审页根。
+ */
+function evaluateForgeReview(state) {
+	const registered = liveEntries(state.ctx, FORGE_REVIEW_SLOT).length > 0;
+	let ready = false;
+	let error = '';
+	if (!registered) {
+		error = 'forge-review-unregistered';
+	} else if (!readMainKeys(state.ctx).has(FORGE_REVIEW_PANEL)) {
+		error = 'forge-review-panel-missing';
+	} else {
+		if (!state.selected) {
+			state.selected = selectMainPanel(state.ctx, FORGE_REVIEW_PANEL) === true;
+		}
+		let page = null;
+		try {
+			page = typeof document !== 'undefined' && document !== null
+				? document.querySelector(FORGE_REVIEW_PAGE_SELECTOR) : null;
+		} catch (error) { page = null; }
+		ready = page !== null;
+		error = ready ? '' : 'forge-review-not-visible';
+	}
+	state.registered = registered;
+	state.ready = ready;
+	state.error = error;
+	return {
+		mode: MODE_FORGE_REVIEW,
+		sessionId: state.sessionId,
+		registered: state.registered,
+		ready: state.ready,
+		expired: false,
+		error: state.error,
+		closeRequested: false
+	};
+}
+
+function applyForgeReviewMode(ctx) {
+	activeMode = MODE_FORGE_REVIEW;
+	const sessionId = readSessionId();
+	const state = { ctx, sessionId, registered: false, ready: false, error: '', selected: false, last: '' };
+	const bridge = {
+		mode: MODE_FORGE_REVIEW,
+		sessionId,
+		snapshot() { return evaluateForgeReview(state); }
+	};
+
+	ctx.effect(() => {
+		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		if (root !== null) root.setAttribute(MODE_ATTR, MODE_FORGE_REVIEW);
+		globalThis[SURFACE_GLOBAL] = bridge;
+
+		let cssTag = null;
+		if (typeof document !== 'undefined' && document !== null && document.head) {
+			cssTag = document.createElement('style');
+			cssTag.dataset.plugin = PKG;
+			cssTag.dataset.pluginCss = CSS_TAG + '/forge-review';
+			cssTag.textContent = FORGE_REVIEW_CSS;
+			document.head.appendChild(cssTag);
+		}
+
+		const publish = () => {
+			const snapshot = evaluateForgeReview(state);
+			const signature = snapshot.registered + ':' + snapshot.ready + ':' + snapshot.error;
+			if (signature !== state.last) {
+				state.last = signature;
+				notify();
+			}
+		};
+
+		let offMain = () => {};
+		try {
+			if (ctx.slots && typeof ctx.slots.subscribe === 'function') {
+				offMain = ctx.slots.subscribe(MAIN_SLOT, () => {
+					state.selected = false;
+					publish();
+				});
+			}
+		} catch (error) { /* 订阅失败：轮询兜底 */ }
+
+		publish();
+
+		return () => {
+			try { offMain(); } catch (error) { /* 退订缺失 */ }
+			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
+			if (root !== null) root.removeAttribute(MODE_ATTR);
+			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
+			state.sessionId = '';
+			state.selected = false;
+			state.ready = false;
+		};
+	}, PKG + ': native forge review entry');
+}
+
 /**
  * 插件入口（浏览器半边）。
  *
@@ -8439,12 +13887,28 @@ function applySidebarFooterMode(ctx) {
  *                       钉住的原版 `sidebar.footer.action` 槽位（pack 补丁给 stock
  *                       `.footerActions` 打的属性），并把槽位 `wide` 强制为真。
  *                       **不打开会话**，快照是 `{ready, error, contentHeight}`，高度由 ArkUI 轮询。
+ *   · `"composer-seats"` → composer / input / hero 族原版原位面：按注入会话在 stock
+ *                       `[data-slot="<槽>"]` 锚点里逐槽定位并钉到原生注入的矩形表，
+ *                       composer / composer.bar 只有**根锚点外部插件接管**才露出，其余子槽也只在
+ *                       根或嵌套 data-slot / data-slot-item 出现**第三方真实内容**时露出；
+ *                       未注册 / 官方 stock 内容由原生控件继续承载，快照逐项回报。
  * 其它情况（含桌面网页）立即 return —— 零注册、零副作用。
  *
  * @param ctx - 客户端根上下文。
  */
 function apply(ctx) {
 	const mode = readMode();
+	// 槽台账只读引用：hero-frame 的第三方 HOC 没有 DOM 标记，只能从注册台账确认贡献。
+	slotLedger = ctx !== null && typeof ctx === 'object' && ctx.slots !== null && typeof ctx.slots === 'object'
+		? ctx.slots : null;
+	if (mode === MODE_SETTINGS_DOMAIN_REGISTRY) {
+		applySettingsDomainRegistryMode(ctx);
+		return;
+	}
+	if (mode === MODE_SETTINGS_DOMAIN) {
+		applySettingsDomainMode(ctx);
+		return;
+	}
 	if (mode === MODE_SETTINGS || mode === MODE_GENERAL_EXTENSIONS) {
 		applySettingsMode(ctx, mode);
 		return;
@@ -8467,6 +13931,10 @@ function apply(ctx) {
 	}
 	if (mode === MODE_SESSION_HEADER) {
 		applySessionHeaderMode(ctx);
+		return;
+	}
+	if (mode === MODE_CONVERSATION_HEADER || mode === MODE_CONVERSATION_BODY) {
+		applyConversationRegionMode(ctx, mode);
 		return;
 	}
 	if (mode === MODE_SESSION_PANEL) {
@@ -8513,13 +13981,21 @@ function apply(ctx) {
 		applyAssistantActionsMode(ctx, MODE_USER_BEFORE);
 		return;
 	}
+	if (userSlotSurfaceForMode(mode) !== null) {
+		applyAssistantActionsMode(ctx, mode);
+		return;
+	}
 	if (mode === MODE_CONVERSATION_NODE || mode === MODE_COMMAND_VIEW ||
-		mode === MODE_TOOL_NODE || mode === MODE_TRAJECTORY_NODE) {
+		mode === MODE_TOOL_NODE || mode === MODE_TRAJECTORY_NODE || mode === MODE_NODE_LANE) {
 		applyAssistantActionsMode(ctx, mode);
 		return;
 	}
 	if (mode === MODE_PLUGIN_CONFIG) {
 		applyPluginConfigMode(ctx);
+		return;
+	}
+	if (mode === MODE_PLUGIN_MANAGER_SLOT) {
+		applyPluginManagerSlotMode(ctx);
 		return;
 	}
 	if (mode === MODE_HERO_OPTIONS) {
@@ -8546,13 +14022,77 @@ function apply(ctx) {
 		applySidebarFooterMode(ctx);
 		return;
 	}
+	if (mode === MODE_COMPOSER_SEATS) {
+		applyComposerSeatsMode(ctx);
+		return;
+	}
+	if (mode === MODE_SHELL_SLOTS) {
+		applyShellSlotsProbeMode(ctx);
+		return;
+	}
+	if (MODE_SHELL_LEADING === mode) {
+		applyShellSlotMode(ctx, MODE_SHELL_LEADING);
+		return;
+	}
+	if (MODE_SHELL_BOTTOM === mode) {
+		applyShellSlotMode(ctx, MODE_SHELL_BOTTOM);
+		return;
+	}
+	if (MODE_SHELL_QUOTA_NOTICE === mode) {
+		applyShellSlotMode(ctx, MODE_SHELL_QUOTA_NOTICE);
+		return;
+	}
+	if (MODE_ROOT_SLOT === mode) {
+		applyShellSlotMode(ctx, MODE_ROOT_SLOT);
+		return;
+	}
+	if (MODE_WORKSPACE_PICKER_DIRECTORY_FLOW === mode) {
+		applyShellSlotMode(ctx, MODE_WORKSPACE_PICKER_DIRECTORY_FLOW);
+		return;
+	}
+	if (MODE_WORKSPACE_TOAST === mode) {
+		applyShellSlotMode(ctx, MODE_WORKSPACE_TOAST);
+		return;
+	}
+	if (MODE_CONTEXT_MENU_BUTTON === mode) {
+		applyShellSlotMode(ctx, MODE_CONTEXT_MENU_BUTTON);
+		return;
+	}
+	if (MODE_WORKSPACE_PICKER === mode) {
+		applyShellSlotMode(ctx, MODE_WORKSPACE_PICKER);
+		return;
+	}
+	if (MODE_WORKSPACE_TOAST_CONTENT === mode) {
+		applyShellSlotMode(ctx, MODE_WORKSPACE_TOAST_CONTENT);
+		return;
+	}
+	if (mode === MODE_SIDEBAR_SLOT) {
+		applySidebarSlotMode(ctx);
+		return;
+	}
+	if (mode === MODE_HERO_FRAME) {
+		applyHeroFrameMode(ctx);
+		return;
+	}
 	if (mode === MODE_CONVERSATION_VIEWS) {
 		applyConversationViewsMode(ctx);
+		return;
+	}
+	if (mode === MODE_APPROVAL_CARD) {
+		applyApprovalSurfaceMode(ctx, MODE_APPROVAL_CARD);
+		return;
+	}
+	if (mode === MODE_PLAN_REVIEW_ACTIONS) {
+		applyApprovalSurfaceMode(ctx, MODE_PLAN_REVIEW_ACTIONS);
+		return;
+	}
+	if (mode === MODE_FORGE_REVIEW) {
+		applyForgeReviewMode(ctx);
 	}
 }
 
 /** 声明依赖的客户端服务（由 dsh 的 client 加载器注入）。 */
-const inject = ['slots', 'layout', 'locale', 'sidebarRight', 'sidebarRightTabs'];
+const inject = ['slots', 'layout', 'locale', 'sidebarRight', 'sidebarRightTabs', 'uiSession'];
 
 		exports.apply = apply;
 		exports.inject = inject;

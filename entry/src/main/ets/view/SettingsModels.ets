@@ -38,6 +38,8 @@ import { desktopModelProviderBadge, DesktopModelProviderRowHead } from './Deskto
 import { DesktopModelProviderRemoval } from './DesktopModelProviderRemoval';
 import type { DesktopModelProviderRemovalTarget } from './DesktopModelProviderRemoval';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
+import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 
 
 /**
@@ -117,6 +119,10 @@ export struct SettingsModels {
    */
   @Prop piAiProviders: PiAiProviderView[] = [];
   @Prop nativeProviderAdd: boolean = false;
+  /** 宿主启动链接：设置域单槽（provider-card / footer）由同源沙箱页承载。 */
+  @Prop launchUrl: string = '';
+  /** 真实槽位注册表：只有 key 命中时才为对应提供方卡片挂 WebView。 */
+  @Prop domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   settingsHost?: DesktopHostActions;
   modelProviderAccess?: DesktopModelProviderAccess;
   @Prop modelViewport: Area | undefined = undefined;
@@ -447,6 +453,17 @@ export struct SettingsModels {
             editing: this.editingProvider === provider, writable: this.providerReadiness?.writable === true,
             onEdit: (): void => { this.toggleNativeEditor(provider); },
             onRemove: (): void => { this.removeNativeProvider(provider); } })
+          /*
+           * 提供方卡片里的第三方扩展：原版 `settings.models.provider-card` 是 keyed 槽，
+           * 键是适配器命名空间；原生按同一行渲染，插件内容只占自己的高度，空时高度 0。
+           */
+          if (this.launchUrl.length > 0 && desktopDomainSlotHas(this.domainRegistrations,
+            'settings.models.provider-card', this.nativeRow(provider)?.namespace ?? provider)) {
+            DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+              domainSlot: 'settings.models.provider-card',
+              domainKey: this.nativeRow(provider)?.namespace ?? provider,
+              domainLabel: this.nativeRow(provider)?.displayName ?? provider })
+          }
           if (this.nativeRow(provider)?.error) {
             Text(this.nativeRow(provider)?.error ?? '').key('desktopModelProviderError-' + provider).width('100%').fontSize(Fs.CAPTION)
               .fontColor($r('app.color.workspace_status_error'))
@@ -503,7 +520,8 @@ export struct SettingsModels {
     Column({ space: 12 }) {
       ForEach(Array.from(this.providerRows.keys()), (provider: string) => {
         this.NativeProviderRow(provider)
-      }, (provider: string): string => provider)
+      }, (provider: string): string => provider + '|' + (desktopDomainSlotHas(this.domainRegistrations,
+        'settings.models.provider-card', this.nativeRow(provider)?.namespace ?? provider) ? '1' : '0'))
       DesktopModelProviderAddFlow({ host: this.settingsHost, availableDocument: this.providerAddDocument,
         dismissRequest: this.dismissAdd, onBeforeOpen: (): boolean => this.beforeAddProvider(),
         inlineViewport: this.modelViewport, inlineScroller: this.modelScroller,
@@ -671,6 +689,11 @@ export struct SettingsModels {
            * 页面级"各提供方的模型"整块移除——官方 Models 页同样只列提供方与密钥，模型在提供方卡片里。
            * 点选模型仍写 agent-default-model，语义不变。
            */
+      if (this.launchUrl.length > 0 && desktopDomainSlotHas(this.domainRegistrations,
+        'settings.models.footer')) {
+        DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+          domainSlot: 'settings.models.footer' })
+      }
     }
     .width('100%')
   }

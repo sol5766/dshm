@@ -1,0 +1,186 @@
+{
+  "version": 2,
+  "webuiRoot": "dist/core/work/dsh-core-0.2.3-alpha.3+dshm.28/node_modules/@deepseek-ai",
+  "note": "每一行的 target 都是从随包 WebUI 的 CSS 取出、并沿 var() 链落到静态色值后的结果；webui.line 是消费该变量的声明行，tokens 是 base(body)/dark(body[data-ds-dark-theme]) 主题块锚点行，cssVar 是该行引用的变量名。v2 起门禁会真的打开随包 CSS（存在 dist/core/work/dsh-core-*/node_modules/@deepseek-ai/ 或给 --webui-root 时），按主题块解析 cssVar 并与 target、原生资源三方差比对；cssLayer 用于 elevation 阴影这类多分层值。判据是逐通道差（默认 0，alpha 允许 1 的取整误差），不是‘看起来差不多’。",
+  "resources": [
+    {
+      "id": "session-panel-fill",
+      "domain": "conversation",
+      "token": "desktop_surface_layer1",
+      "cssVar": "--dsw-alias-bg-layer-1",
+      "webui": { "file": "dsh-client-ui-session-panel/src/client/SessionPanel.module.css", "line": 83,
+        "decl": "background: var(--dsw-alias-bg-layer-1)" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 182, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 337, "dark": true }
+      ],
+      "base": "rgb(255, 255, 255)",
+      "dark": "rgb(35, 35, 36)",
+      "tolerance": 0
+    },
+    {
+      "id": "session-panel-shadow",
+      "domain": "conversation",
+      "token": "desktop_surface_shadow_panel",
+      "cssVar": "--dsw-elevation-panel",
+      "cssLayer": "0 3px 8px 0",
+      "webui": { "file": "dsh-client-ui-theme/src/styles/gradient-shadow-text.css", "line": 35,
+        "decl": "--dsw-elevation-panel: ..., 0 3px 8px 0 rgba(0, 0, 0, 0.03), ..." },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/gradient-shadow-text.css", "line": 35, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/gradient-shadow-text.css", "line": 35, "dark": true }
+      ],
+      "base": "rgba(0, 0, 0, 0.03)",
+      "dark": "rgba(0, 0, 0, 0.03)",
+      "tolerance": 0,
+      "toleranceAlpha": 1
+    },
+    {
+      "id": "composer-submit-hover",
+      "domain": "conversation",
+      "token": "desktop_composer_submit_hover",
+      "cssVar": "--dsw-alias-button-info-hover",
+      "webui": { "file": "dsh-client-ui-conversation/src/client/skeleton/InputBar.module.css", "line": 417,
+        "decl": ".primary:hover { background: var(--dsw-alias-button-info-hover) }" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 216, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 371, "dark": true }
+      ],
+      "base": "rgb(122, 170, 255)",
+      "dark": "rgb(65, 118, 230)",
+      "tolerance": 0
+    },
+    {
+      "id": "inline-code-fill",
+      "domain": "conversation",
+      "token": "desktop_markdown_inline_code",
+      "cssVar": "--dsw-alias-markdown-inline-code",
+      "webui": { "file": "dsh-client-ui-primitives/src/client/markdown/MarkdownText.module.css", "line": 184,
+        "decl": "background-color: var(--dsw-alias-markdown-inline-code)" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 273, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 428, "dark": true }
+      ],
+      "base": "rgb(250, 250, 250)",
+      "dark": "rgb(41, 41, 41)",
+      "tolerance": 0
+    },
+    {
+      "id": "dock-tab-label",
+      "domain": "shell",
+      "token": "desktop_surface_label_secondary",
+      "cssVar": "--dsw-alias-label-secondary",
+      "webui": { "file": "dsh-client-ui-dockkit/src/client/components/dockkit.module.css", "line": 366,
+        "decl": "color: var(--dsw-alias-label-secondary)" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 263, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 418, "dark": true }
+      ],
+      "base": "rgb(97, 102, 107)",
+      "dark": "rgb(207, 211, 214)",
+      "tolerance": 0
+    },
+    {
+      "id": "interactive-hover-wash",
+      "domain": "shared",
+      "token": "desktop_surface_hover",
+      "cssVar": "--dsw-alias-interactive-bg-hover",
+      "webui": { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 245,
+        "decl": "--dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06)" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 245, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 400, "dark": true }
+      ],
+      "base": "rgba(38, 49, 72, 0.06)",
+      "dark": "rgba(255, 255, 255, 0.08)",
+      "tolerance": 0,
+      "toleranceAlpha": 1
+    }
+  ],
+  "sites": [
+    {
+      "id": "session-panel-surface",
+      "domain": "conversation",
+      "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",
+      "why": "会话面板 = 不透明 bg-layer-1 + elevation-panel 近层；菜单玻璃只留给插件 WebView 浮层。阴影半径/offsetY/档位色由代码级 pattern 钉住（判据已剔除注释与 import，import 或注释里的常量名不能充当接线）",
+      "must": [
+        { "pattern": "\\.backgroundColor\\(\\$r\\('app\\.color\\.desktop_surface_layer1'\\)\\)", "min": 1 },
+        { "pattern": "desktop_surface_shadow_panel", "min": 1 },
+        { "pattern": "\\.shadow\\(\\{ radius: this\\.sessionPanelFloating\\(\\) \\? 20 : DESKTOP_ELEVATION_PANEL_RADIUS,\\s*\\n\\s*offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y", "min": 1 },
+        { "pattern": "color: this\\.sessionPanelFloating\\(\\) \\? \\$r\\('app\\.color\\.desktop_surface_shadow_prominent'\\)", "min": 1 }
+      ],
+      "forbid": [
+        { "pattern": "backdropBlur\\(DESKTOP_MENU_BLUR\\)", "max": 1 },
+        { "pattern": "backgroundColor\\(\\$r\\('app\\.color\\.desktop_surface_menu_fill'\\)\\)", "max": 1 },
+        { "pattern": "radius: this\\.sessionPanelFloating\\(\\) \\? 20 : 16", "max": 0 },
+        { "pattern": "\\.shadow\\(\\{[^}]{0,400}?app\\.color\\.desktop_surface_menu_fill", "max": 0 },
+        { "pattern": "\\.shadow\\(\\{ radius: this\\.sessionPanelFloating\\(\\) \\? 20 : \\d", "max": 0 }
+      ]
+    },
+    {
+      "id": "composer-submit-hover",
+      "domain": "conversation",
+      "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",
+      "why": "发送钮 hover 取 button-info-hover；Highlight 灰档与 WebUI 品牌 hover 不等价，且会与铺底叠两层；沉浸材质分支保持基线，不随 hover 换 tint",
+      "must": [
+        { "pattern": "desktop_composer_submit_hover", "min": 1 },
+        { "pattern": "controlHover\\('composerSubmit', hovered\\)", "min": 1 }
+      ],
+      "forbid": [
+        { "pattern": "desktopComposerSubmit[\\s\\S]{0,600}?HoverEffect\\.Highlight", "max": 0 },
+        { "pattern": "composerSendMaterialHover", "max": 0 }
+      ]
+    },
+    {
+      "id": "quote-remove-shape",
+      "domain": "conversation",
+      "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",
+      "why": "引用删除钮是 50% 圆形、透明底，hover 只淡入叉号（QuotePreview.module.css:94-128）",
+      "must": [
+        { "pattern": "\\.width\\(marker\\.width\\)\\.height\\(marker\\.height\\)\\.padding\\(0\\)\\.borderRadius\\(DESKTOP_RADIUS_PILL\\)[\\s\\S]{0,240}?\\.backgroundColor\\(Color\\.Transparent\\)", "min": 1 }
+      ],
+      "forbid": [
+        { "pattern": "hoveredComposerQuote === marker\\.offset \\?\\s*\\n\\s*\\$r\\('app\\.color\\.desktop_surface_hover_solid'\\)", "max": 0 },
+        { "pattern": "desktopDraftQuoteRemove-[\\s\\S]{0,400}?borderRadius\\(4\\)", "max": 0 },
+        { "pattern": "desktopDraftQuoteRemove-[\\s\\S]{0,400}?desktop_surface_hover_solid", "max": 0 }
+      ]
+    },
+    {
+      "id": "dock-tab-secondary-ink",
+      "domain": "shell",
+      "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
+      "why": "右坞页签字色是 label-secondary，不是主墨色",
+      "must": [
+        { "pattern": "Text\\(this\\.dockTabTitle\\(tab\\.kind === DesktopDockKind\\.PLAN[\\s\\S]{0,700}?app\\.color\\.desktop_surface_label_secondary", "min": 1 }
+      ],
+      "forbid": [
+        { "pattern": "Text\\(this\\.dockTabTitle\\(tab\\.kind === DesktopDockKind\\.PLAN[\\s\\S]{0,700}?sys\\.color\\.font_primary", "max": 0 }
+      ]
+    },
+    {
+      "id": "settings-group-title-type",
+      "domain": "settings",
+      "file": "entry/src/main/ets/desktop/DesktopPluginSettings.ets",
+      "why": "设置分区标题 13/22/500（GeneralSection.module.css:34-40 .groupTitle），不是 16/24",
+      "must": [
+        { "pattern": "\\.fontSize\\(DESKTOP_TYPE_TABLE\\)\\s*\\n\\s*\\.lineHeight\\(DESKTOP_TYPE_TABLE_LINE\\)", "min": 4 }
+      ],
+      "forbid": [
+        { "pattern": "\\.fontSize\\(Fs\\.TITLE_S\\)", "max": 0 }
+      ]
+    },
+    {
+      "id": "inline-code-token",
+      "domain": "conversation",
+      "file": "entry/src/main/ets/view/MarkdownRenderer.ets",
+      "why": "行内 code 底色是 markdown-inline-code（暗档 neutral-800），不能借卡片令牌 neutral-850",
+      "must": [
+        { "pattern": "app\\.color\\.desktop_markdown_inline_code", "min": 1 },
+        { "pattern": "radius: Radius\\.S", "min": 1 }
+      ],
+      "forbid": [
+        { "pattern": "code \\? \\{ color: \\$r\\('app\\.color\\.desktop_card_fill'\\)", "max": 0 }
+      ]
+    }
+  ]
+}

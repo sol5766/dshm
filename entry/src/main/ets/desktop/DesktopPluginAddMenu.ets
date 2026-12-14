@@ -4,6 +4,7 @@ import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { actionButtonMaterial } from 'platform';
 import { Fs, HarmonyColor, Radius } from 'appstate';
+import { DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS } from './DesktopPluginManagerSlot';
 
 enum DesktopPluginCreatorState {
   CHECKING,
@@ -15,6 +16,10 @@ enum DesktopPluginCreatorState {
 @Component
 export struct DesktopPluginAddMenu {
   host?: DesktopHostActions;
+  /** Host 同源页地址：添加菜单里的 `plugins.add.actions` 贡献项挂在这份页面上。 */
+  @Prop surfaceUrl: string = '';
+  /** 没有任何第三方包时连探测面都不挂：菜单只保留原生两项。 */
+  @Prop contributionsEnabled: boolean = true;
   @Prop @Watch('availabilityChanged') canAdd: boolean = false;
   onInstall: () => void = (): void => {};
   onCreate: () => void = (): void => {};
@@ -109,6 +114,19 @@ export struct DesktopPluginAddMenu {
         $r('app.media.dsh_session_download'), false)
       this.MenuRow('desktopPluginAddCreator', $r('app.string.desktop_plugin_add_creator'),
         $r('app.media.dsh_agent_preset_outline'), true)
+      // `plugins.add.actions`：stock「添加插件」菜单里 stock 自有项之后的贡献项，按原版行高
+      // （72）与菜单顺序内嵌；没有贡献 / 菜单未打开时不占位，原生两项仍是唯一可见入口。
+      // `optional`：没有内容时不留间距，超时后连探测面一起收起，不在菜单尾部留 1vp。
+      Column() {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS,
+          target: 'add',
+          launchUrl: this.surfaceUrl,
+          compact: true,
+          slotEnabled: this.contributionsEnabled,
+          optional: true
+        })
+      }.width('100%')
     }.key('desktopPluginAddPopup').width(320).padding(4)
       .onAppear((): void => {
         if (this.keyboard) {

@@ -90,12 +90,19 @@ const embeddedModesV17 = '["settings","right-dock","main-panel","session-header"
 // 上一轮（v18，十八种载体，含 assistant-render）：整段替换成十九种载体版本，不叠第二条 guard。
 const embeddedModesV18 = '["settings","right-dock","main-panel","session-header","session-panel","shell-overlay","native-menu","command-menu","sidebar-more","right-guide-more","conversation-views","assistant-actions","hero-options","sidebar-session-details","composer-dock","action-card","general-extensions","assistant-render"]';
 // workspace-skin 是 ArkTS 专用的只读皮肤素材面，同样不该在嵌入 WebView 里起 onboarding。
-const embeddedModes = '["settings","right-dock","main-panel","session-header","session-panel","shell-overlay","native-menu","command-menu","sidebar-more","right-guide-more","conversation-views","assistant-actions","hero-options","sidebar-session-details","composer-dock","action-card","general-extensions","assistant-render","workspace-skin"]';
+const embeddedModes = '["settings","right-dock","main-panel","session-header","session-panel","shell-overlay","native-menu","command-menu","sidebar-more","right-guide-more","conversation-views","assistant-actions","hero-options","sidebar-session-details","composer-dock","action-card","general-extensions","assistant-render","workspace-skin","conversation-header","conversation-body"]';
+// 上一轮（v19，二十三种载体，含 conversation-approval / plan-review-actions）：这两个模式
+// 已按领域分工移除；只在补丁重跑时整段迁回当前列表，绝不叠第二条 guard。
+const embeddedModesPreviousConversation = '["settings","right-dock","main-panel","session-header","session-panel","shell-overlay","native-menu","command-menu","sidebar-more","right-guide-more","conversation-views","assistant-actions","hero-options","sidebar-session-details","composer-dock","action-card","general-extensions","assistant-render","workspace-skin","conversation-header","conversation-body","conversation-approval","plan-review-actions"]';
 const onboardingGuard = '/* DSHM_EMBED_SKIP_ONBOARDING */if(' + embeddedModes + '.includes(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__))return false;';
 
 export function settingsEmbedOnboardingSource(source) {
   const embedded = onboardingHook + onboardingGuard;
   if (source.includes(embedded)) return source;
+  // 已按上一轮（含 approval / plan-review 预留）打过的树：整段替换成当前列表，不叠第二条 guard。
+  const withPreviousConversation = onboardingHook
+    + '/* DSHM_EMBED_SKIP_ONBOARDING */if(' + embeddedModesPreviousConversation + '.includes(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__))return false;';
+  if (source.includes(withPreviousConversation)) return replaceOne(source, withPreviousConversation, embedded);
   // 已按上一轮（十八种载体，含 assistant-render）打过的树：整段替换 guard 列表，不叠第二条 guard。
   const withAssistantRender = onboardingHook
     + '/* DSHM_EMBED_SKIP_ONBOARDING */if(' + embeddedModesV18 + '.includes(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__))return false;';

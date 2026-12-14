@@ -259,8 +259,36 @@ const MODE_BODY_V3 = 'function __dshmNativeAssistantSurfaceMode(){'
   + '||mode===' + q('assistant-render') + '?mode:null}';
 
 const MODE_BODY = MODE_BODY_V3.replace('?mode:null}', "||mode==='user-before'?mode:null}");
+// 用户节点子槽族（user-images / user-content / user-text / user-text-node）：
+// 与 user-before 同一套选择器 / 会话 / 状态协议，只多认四个槽面模式。
+const MODE_BODY_USER_SLOTS = MODE_BODY.replace('?mode:null}',
+  "||mode==='user-images'||mode==='user-content'||mode==='user-text'||mode==='user-text-node'?mode:null}");
 
-const USER_SELECTION = `if(mode==='user-before'){
+/**
+ * 用户消息内容拆分（与 stock `MessageItem.tsx contentParts` 同规则）：
+ * 文本块拼成 text，image / file 附件按原顺序留下，其余原样进 extraBlocks。
+ * 只在页面侧用于把原文交给原版 Factory / Slot，不重画任何控件。
+ */
+const USER_PARTS_BODY = 'function __dshmNativeUserParts(content){'
+  + 'const text=[];const attachments=[];const extraBlocks=[];'
+  + 'if(!Array.isArray(content))return{text:' + q('') + ',attachments,extraBlocks};'
+  + 'for(const block of content){'
+  + 'if(block&&block.type===' + q('text') + '&&typeof block.text===' + q('string') + ')text.push(block.text);'
+  + 'else if(block&&block.type===' + q('image') + '&&block.attachment!==void 0)'
+  + 'attachments.push({type:' + q('image') + ',image:{attachment:block.attachment}});'
+  + 'else if(block&&block.type===' + q('file') + '&&block.attachment!==void 0)'
+  + 'attachments.push({type:' + q('file') + ',file:block.attachment});'
+  + 'else extraBlocks.push(block)}'
+  + 'return{text:text.join(' + q('') + '),attachments,extraBlocks}}';
+
+/** 用户文本 facts（与 stock `UserStyleBubble` 同源）：只带确实存在的会话引用与技能名。 */
+const USER_FACTS_BODY = 'function __dshmNativeUserFacts(data){'
+  + 'const facts={};'
+  + 'if(data&&Array.isArray(data.referenceLabels))facts.sessionLabels=data.referenceLabels;'
+  + 'if(data&&Array.isArray(data.skillNames))facts.skillNames=data.skillNames;'
+  + 'return facts}';
+
+const USER_SELECTION = `if(mode==='user-before'||mode==='user-images'||mode==='user-content'||mode==='user-text'||mode==='user-text-node'){
   let userKey=null;
   for(const key of keys){
     const node=snapshot.nodes.get(key);
@@ -274,6 +302,11 @@ const SELECTION_BODY = SELECTION_BODY_V3
   .replace('const tails=[];', () => USER_SELECTION + 'const tails=[];')
   .replace('if(result.firstSeq!==void 0&&target.seq<result.firstSeq)',
     '}if(result.firstSeq!==void 0&&target.seq<result.firstSeq)');
+// 上一代（user-before-only）选择器：已部署 helper 的整段升级基线。
+const USER_SELECTION_V4 = USER_SELECTION.replace(
+  "mode==='user-before'||mode==='user-images'||mode==='user-content'||mode==='user-text'||mode==='user-text-node'",
+  "mode==='user-before'");
+const SELECTION_BODY_V4 = SELECTION_BODY.replace(USER_SELECTION, () => USER_SELECTION_V4);
 
 // 上一代（V2）模式 helper：assistant-actions + action-card。
 const MODE_BODY_V2 = 'function __dshmNativeAssistantSurfaceMode(){'
@@ -281,7 +314,10 @@ const MODE_BODY_V2 = 'function __dshmNativeAssistantSurfaceMode(){'
   + 'return mode===' + q('assistant-actions') + '||mode===' + q('action-card') + '?mode:null}';
 
 const EMPTY_NAV_BODY = 'const __DSHM_NATIVE_ASSISTANT_EMPTY_NAV=[];';
-const HELPER_BLOCK = HELPER_MARKER + MODE_BODY + SELECTION_BODY + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
+const HELPER_BLOCK = HELPER_MARKER + MODE_BODY_USER_SLOTS + SELECTION_BODY
+  + USER_PARTS_BODY + USER_FACTS_BODY + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
+// 上一代（user-before-only）helper：已部署树整段升级到子槽族版本。
+const HELPER_V4 = HELPER_MARKER + MODE_BODY + SELECTION_BODY_V4 + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
 const HELPER_V3 = HELPER_MARKER + MODE_BODY_V3 + SELECTION_BODY_V3 + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
 // 已部署的上一代 helper（assistant-actions + action-card）与更老的 assistant-actions-only。
 const HELPER_V2 = HELPER_MARKER + MODE_BODY_V2 + SELECTION_BODY_V2
@@ -462,7 +498,7 @@ const USER_BEFORE_CHAIN_CALL = "renderSlotChain('conversation.chat.user.before',
  */
 const USER_BEFORE_CHAIN_GUARD = "typeof renderSlotChain==='function'";
 const USER_BEFORE_CHAIN_VALUE = `${USER_BEFORE_CHAIN_GUARD}?${USER_BEFORE_CHAIN_CALL}:null`;
-const USER_BEFORE_HOOK = USER_BEFORE_MARKER
+const USER_BEFORE_HOOK_V4 = USER_BEFORE_MARKER
   + `function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,sessionId,t}){const data=node.data;
 if(__dshmNativeAssistantSurfaceMode()==='user-before'){
   const target=globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
@@ -475,7 +511,87 @@ if(__dshmNativeAssistantSurfaceMode()==='user-before'){
   });
 }`;
 /** 上一版（无守卫，2026-12-14 02:28 之前打进暂存树的那一份）：暂存树里在场时必须整段升级。 */
-const USER_BEFORE_HOOK_UNGUARDED = USER_BEFORE_HOOK.replace(USER_BEFORE_CHAIN_VALUE, USER_BEFORE_CHAIN_CALL);
+const USER_BEFORE_HOOK_V4_UNGUARDED =
+  USER_BEFORE_HOOK_V4.replace(USER_BEFORE_CHAIN_VALUE, USER_BEFORE_CHAIN_CALL);
+
+/** 子槽族模式集合（页面侧与宿主侧同字面量）：只有这四个模式才进入子槽分支。 */
+const USER_SLOT_MODE_GUARD = "dshmMode==='user-images'||dshmMode==='user-content'"
+  + "||dshmMode==='user-text'||dshmMode==='user-text-node'";
+
+/**
+ * 用户节点渲染器（stock prefix 注入）：
+ *
+ *   · `user-before` —— 只投影 before 链（上一轮既有行为，逐字保留）；
+ *   · `user-images` —— 逐个图片附件调**原版** `conversation.chat.user.images`；
+ *   · `user-content` —— 调**原版** `conversation.chat.user.content` 整段内容栈；
+ *   · `user-text` / `user-text-node` —— 调**原版** `conversation.user.text`，文本解析与
+ *     `conversation.user.text.node` 的内联分派仍由原版工厂完成，不重画。
+ *
+ * 每条子槽分支都先过「模式 + 权威消息 id + seq + 注入会话」四重门；任一门不符即
+ * `return null`，原生气泡照常显示，页面侧不会伪造内容。注入片段只替换 stock 函数的
+ * 前缀，函数体右花括号仍由 stock 余下代码提供，因此这里不写函数收尾。
+ */
+const USER_BEFORE_HOOK = USER_BEFORE_MARKER
+  + `function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,renderSlot,sessionId,t}){const data=node.data;
+const dshmMode=__dshmNativeAssistantSurfaceMode();
+if(dshmMode==='user-before'){
+  const target=globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
+  if(!target||node.kind!=='user'||data.messageId!==target.messageId||data.seq!==target.seq
+    ||sessionId!==globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__)return null;
+  return (0,react_jsx_runtime.jsx)('section',{
+    'data-dshm-native-user-before':data.messageId,
+    'data-dshm-native-plugin-session':sessionId,
+    children:${USER_BEFORE_CHAIN_VALUE}
+  });
+}
+if(${USER_SLOT_MODE_GUARD}){
+const dshmTarget=globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
+if(!dshmTarget||node.kind!=='user'||data.messageId!==dshmTarget.messageId||data.seq!==dshmTarget.seq
+  ||sessionId!==globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__)return null;
+const dshmParts=__dshmNativeUserParts(data.content);
+if(dshmMode==='user-images'){
+  const dshmRows=[];
+  if(typeof renderSlot==='function'){
+    for(let dshmIndex=0;dshmIndex<dshmParts.attachments.length;dshmIndex+=1){
+      const dshmAttachment=dshmParts.attachments[dshmIndex];
+      if(!dshmAttachment||dshmAttachment.type!=='image')continue;
+      dshmRows.push((0,react_jsx_runtime.jsx)('div',{
+        'data-dshm-user-image-index':dshmIndex,
+        children:renderSlot('conversation.chat.user.images',{
+          images:[dshmAttachment.image],loadImage,align:'end',
+          compact:dshmParts.attachments.length>1})
+      },'image:'+dshmIndex));
+    }
+  }
+  return (0,react_jsx_runtime.jsx)('section',{
+    'data-dshm-native-user-images':data.messageId,
+    'data-dshm-native-plugin-session':sessionId,
+    children:dshmRows
+  });
+}
+if(typeof renderFactorySlot!=='function')return null;
+if(dshmMode==='user-content'){
+  const dshmPrepared={
+    text:dshmParts.text,attachments:dshmParts.attachments,extraBlocks:dshmParts.extraBlocks
+  };
+  if(Array.isArray(data.referenceLabels))dshmPrepared.referenceLabels=data.referenceLabels;
+  return (0,react_jsx_runtime.jsx)('section',{
+    'data-dshm-native-user-content':data.messageId,
+    'data-dshm-native-plugin-session':sessionId,
+    children:renderFactorySlot('conversation.chat.user.content',{
+      content:dshmPrepared,loadImage,facts:__dshmNativeUserFacts(data),interactive:true})
+  });
+}
+const dshmTextAttr=dshmMode==='user-text-node'
+  ?'data-dshm-native-user-text-node':'data-dshm-native-user-text';
+const dshmTextProps={
+  'data-dshm-native-plugin-session':sessionId,
+  children:renderFactorySlot('conversation.user.text',{
+    text:dshmParts.text,facts:__dshmNativeUserFacts(data),interactive:true,ellipsis:false})
+};
+dshmTextProps[dshmTextAttr]=data.messageId;
+return (0,react_jsx_runtime.jsx)('section',dshmTextProps);
+}`;
 
 // 上一版 tail 注入以「直接读全局模式」开头；没有 action-card 分支。
 const LEGACY_TAIL_PREFIXES = [
@@ -563,7 +679,7 @@ function upgradeExact(source, marker, current, previous, label, owner) {
 
 function migrateViewHelper(source) {
   const upgraded = upgradeExact(
-    source, HELPER_MARKER, HELPER_BLOCK, [HELPER_V3, HELPER_V2, HELPER_V1], 'ChatView helper',
+    source, HELPER_MARKER, HELPER_BLOCK, [HELPER_V4, HELPER_V3, HELPER_V2, HELPER_V1], 'ChatView helper',
   );
   return upgraded ?? patchOnce(
     source, HELPER_MARKER, CHATVIEW_ANCHOR, HELPER_BLOCK + CHATVIEW_ANCHOR, 'ChatView helper',
@@ -669,7 +785,8 @@ export function nativePluginAssistantActionsTailSource(source) {
  */
 function migrateUserBefore(source) {
   const upgraded = upgradeExact(
-    source, USER_BEFORE_MARKER, USER_BEFORE_HOOK, [USER_BEFORE_HOOK_UNGUARDED],
+    source, USER_BEFORE_MARKER, USER_BEFORE_HOOK,
+    [USER_BEFORE_HOOK_V4, USER_BEFORE_HOOK_V4_UNGUARDED],
     'UserMessageNodeView chain',
   );
   return upgraded ?? patchOnce(
@@ -1243,11 +1360,41 @@ function selfTest() {
        * 注入片段只到 `if` 块收尾为止：它替换的锚点只是 stock 函数的**前缀**，
        * 函数体的右花括号由 stock 余下代码提供。单测里要自己补一个右花括号才能成函数。
        */
-      const viewFor = (hook) => new Function(
+      const viewFor = (hook, mode = 'user-before') => new Function(
         '__dshmNativeAssistantSurfaceMode', 'react_jsx_runtime',
+        '__dshmNativeUserParts', '__dshmNativeUserFacts',
         hook.slice(USER_BEFORE_MARKER.length) + '\n}\nreturn UserMessageNodeView;',
-      )(() => 'user-before', runtime);
-      const node = { kind: 'user', data: { messageId: 'u1', seq: 7, source: 'qa' } };
+      )(() => mode, runtime,
+        (content) => {
+          const text = [];
+          const attachments = [];
+          const extraBlocks = [];
+          for (const block of content ?? []) {
+            if (block && block.type === 'text' && typeof block.text === 'string') text.push(block.text);
+            else if (block && block.type === 'image' && block.attachment !== undefined) {
+              attachments.push({ type: 'image', image: { attachment: block.attachment } });
+            } else if (block && block.type === 'file' && block.attachment !== undefined) {
+              attachments.push({ type: 'file', file: block.attachment });
+            } else extraBlocks.push(block);
+          }
+          return { text: text.join(''), attachments, extraBlocks };
+        },
+        (data) => ({
+          ...(Array.isArray(data?.referenceLabels) ? { sessionLabels: data.referenceLabels } : {}),
+          ...(Array.isArray(data?.skillNames) ? { skillNames: data.skillNames } : {}),
+        }));
+      const node = {
+        kind: 'user',
+        data: {
+          messageId: 'u1', seq: 7, source: 'qa',
+          content: [
+            { type: 'text', text: 'hello' },
+            { type: 'image', attachment: { id: 'a1' } },
+            { type: 'image', attachment: { id: 'a2' } },
+            { type: 'file', attachment: { name: 'f.txt' } },
+          ],
+        },
+      };
 
       /* 没有渲染器（第三方条目路由进来的常见形态）⇒ 空链，不抛。 */
       const degraded = viewFor(USER_BEFORE_HOOK)({ node, sessionId: 's1' });
@@ -1272,10 +1419,72 @@ function selfTest() {
 
       /* 变异体：上一版无守卫的整段单调用 ⇒ 必须重演 TypeError。 */
       assert.throws(
-        () => viewFor(USER_BEFORE_HOOK_UNGUARDED)({ node, sessionId: 's1' }),
+        () => viewFor(USER_BEFORE_HOOK_V4_UNGUARDED)({ node, sessionId: 's1' }),
         /renderSlotChain is not a function/,
         'the pre-guard hook must be the mutant that fails',
       );
+
+      /* 子槽族：每项都只调自己的原版槽，且四重门（模式 / 消息 / seq / 会话）缺一不可。 */
+      const slotCalls = [];
+      const factoryCalls = [];
+      const slotRender = (key, owner, opts) => {
+        slotCalls.push({ key, owner, opts });
+        return 'slot:' + key;
+      };
+      const factoryRender = (key, owner, opts) => {
+        factoryCalls.push({ key, owner, opts });
+        return 'factory:' + key;
+      };
+
+      const images = viewFor(USER_BEFORE_HOOK, 'user-images')({
+        node, sessionId: 's1', loadImage: 'loader', renderSlot: slotRender,
+      });
+      assert.equal(images.props['data-dshm-native-user-images'], 'u1');
+      assert.deepEqual(slotCalls.map((call) => call.key),
+        ['conversation.chat.user.images', 'conversation.chat.user.images']);
+      assert.equal(slotCalls[0].owner.images[0].attachment.id, 'a1');
+      assert.equal(slotCalls[0].owner.align, 'end');
+      assert.equal(slotCalls[0].owner.compact, true, 'multi-attachment rows must stay compact');
+      assert.equal(images.props.children.length, 2, 'only image attachments may produce rows');
+
+      const content = viewFor(USER_BEFORE_HOOK, 'user-content')({
+        node, sessionId: 's1', loadImage: 'loader', renderFactorySlot: factoryRender,
+      });
+      assert.equal(content.props['data-dshm-native-user-content'], 'u1');
+      assert.equal(factoryCalls[0].key, 'conversation.chat.user.content');
+      assert.equal(factoryCalls[0].owner.content.text, 'hello');
+      assert.equal(factoryCalls[0].owner.content.attachments.length, 3,
+        'the prepared stack must keep the original attachment order');
+      assert.equal(factoryCalls[0].owner.loadImage, 'loader');
+
+      const text = viewFor(USER_BEFORE_HOOK, 'user-text')({
+        node, sessionId: 's1', renderFactorySlot: factoryRender,
+      });
+      assert.equal(text.props['data-dshm-native-user-text'], 'u1');
+      assert.equal(factoryCalls[1].key, 'conversation.user.text');
+      assert.equal(factoryCalls[1].owner.text, 'hello');
+
+      const textNode = viewFor(USER_BEFORE_HOOK, 'user-text-node')({
+        node, sessionId: 's1', renderFactorySlot: factoryRender,
+      });
+      assert.equal(textNode.props['data-dshm-native-user-text-node'], 'u1',
+        'the node slot must have its own marker');
+
+      assert.equal(viewFor(USER_BEFORE_HOOK, 'user-text')({ node, sessionId: 's2', renderFactorySlot: factoryRender }),
+        null, 'another session must not leak the user text');
+      assert.equal(viewFor(USER_BEFORE_HOOK, 'user-text')({
+        node: { ...node, data: { ...node.data, messageId: 'u2' } }, sessionId: 's1', renderFactorySlot: factoryRender,
+      }), null, 'another message must not leak the user text');
+      assert.equal(viewFor(USER_BEFORE_HOOK, 'user-text')({
+        node: { ...node, data: { ...node.data, seq: 8 } }, sessionId: 's1', renderFactorySlot: factoryRender,
+      }), null, 'another seq must not leak the user text');
+
+      /* 变异体：把模式门改成恒真 ⇒ 普通模式也会去渲染子槽，必须被断言抓住。 */
+      const unscoped = USER_BEFORE_HOOK.replace('if(' + USER_SLOT_MODE_GUARD + '){', 'if(true){');
+      assert.notEqual(unscoped, USER_BEFORE_HOOK, 'the mode guard mutation anchor must exist');
+      assert.notEqual(viewFor(unscoped, 'settings')({
+        node, sessionId: 's1', renderFactorySlot: factoryRender,
+      }), null, 'without the mode guard ordinary modes must stop falling through');
     } finally {
       restore('__DSHM_NATIVE_PLUGIN_SURFACE_MODE__', savedMode);
       restore('__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__', savedTarget);

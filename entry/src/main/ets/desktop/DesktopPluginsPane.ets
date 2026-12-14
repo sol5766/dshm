@@ -36,6 +36,11 @@ import { desktopPluginCompatibility, desktopPluginCompatibilityError,
 import type { DesktopPluginCompatibilityProblem } from './DesktopPluginCompatibility';
 import { DesktopPluginMaintenance } from './DesktopPluginMaintenance';
 import { DesktopPluginMaintenanceDialog } from './DesktopPluginMaintenanceDialog';
+import { DesktopPluginItemProbeRequest, DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ACTIVATION,
+  DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+  DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE, DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+  DESKTOP_PLUGIN_MANAGER_SLOT_ITEM, DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
+  DESKTOP_PLUGIN_MANAGER_SLOT_TAB } from './DesktopPluginManagerSlot';
 import { DesktopPluginVersionScan, emptyDesktopPluginVersionScanSnapshot } from './DesktopPluginVersionScan';
 import type { DesktopPluginRegistryAttempt, DesktopPluginVersionEntry, DesktopPluginVersionResult, DesktopPluginVersionScanSnapshot,
   DesktopPluginVersionTarget } from './DesktopPluginVersionScan';
@@ -88,6 +93,9 @@ const MARKET_SOURCE_FONT_SIZE: number = 13;
 const PLUGIN_HEADER_STACK_WIDTH: number = 390;
 // WebUI 的 .page > * / .pageBody > * 都是 width:100% + max-width:960px，页面列本身居中（PluginManagerPage.module.css:38-42/87-91）。
 const PLUGIN_CONTENT_MAX_WIDTH: number = 960;
+// 详情列里原生节点之间的 12vp：stock 的 `Column({ space: 12 })` 在同一对相邻节点间就是这个值，
+// 改成显式间距后详情列本身不用 `space`，空的第三方贡献位（动作 / 徽标 / 分区）就不会被父级间距计费。
+const PLUGIN_DETAIL_NODE_GAP: number = 12;
 const MARKET_TOOLBAR_COMPACT_WIDTH: number = 680;
 const MARKET_SEARCH_STACK_WIDTH: number = 420;
 // Reserve 120vp for the editor plus the leading icon, gap and inset.
@@ -342,6 +350,8 @@ struct DesktopRuntimePluginRow {
 @Component
 export struct DesktopPluginsPane {
   host?: DesktopHostActions;
+  /** Host 同源页地址：`plugins.*` 槽位的原版贡献面挂在这份页面上（空 = 宿主未就绪）。 */
+  @Prop surfaceUrl: string = '';
   @ObjectLink installer: DesktopPluginInstall;
   @ObjectLink maintenance: DesktopPluginMaintenance;
   @Prop @Watch('catalogLocaleChanged') localePreference: string = 'system';
@@ -482,6 +492,12 @@ export struct DesktopPluginsPane {
   private connectorOpening: boolean = false;
   private connectorClosing: boolean = false;
   private activationBundle: string = '';
+  /**
+   * 最近一次启用成功的包：只用于 `plugins.bundle.activation` 的原版贡献面。
+   * 与 `activationBundle`（原生自己的 voice / cua / connector 引导）分开 —— 原生引导
+   * 每个包只弹一次就清空，而原版这个槽是"安装完成后的引导卡"，由第三方自己注册内容。
+   */
+  @State private slotActivationBundle: string = '';
   private activationShowing: string = '';
   private cuaActivationGeneration: number = 0;
   private voiceSetupGeneration: number = 0;
@@ -700,6 +716,8 @@ export struct DesktopPluginsPane {
   private openBundle(name: string, fromMarket: boolean = false): void {
     this.invalidateMarketDetailFocus();
     this.retireBundleCardReturn();
+    // 离开列表页：原版的启用引导卡不再有承载位置，收回这次激活的贡献目标。
+    this.slotActivationBundle = '';
     this.invalidateSettingsDetailFocus();
     this.cuaActivationGeneration++;
     this.bundleFromMarket = fromMarket;
@@ -923,6 +941,58 @@ export struct DesktopPluginsPane {
 
   private onBundleList(): boolean {
     return this.tab === 'bundles' && !this.moreOpen && !this.detailName && !this.settingsDetail && this.marketDetail === undefined;
+  }
+
+  /**
+   * 是否有第三方包可能注册 `plugins.*` 贡献。
+   * 没有第三方时连探测面都不挂：官方配置 / 市场全部原生即时可用，也不会常驻 WebView。
+   * 有第三方才挂探测面，页面报 empty 后可选贡献位自己收起（见 DesktopPluginManagerSlot）。
+   */
+  private hasThirdPartyBundles(): boolean {
+    return this.bundles.some((row: DesktopPluginRow): boolean => !row.official);
+  }
+
+  /**
+   * 当前**确实探到贡献**的官方插件 item（scope）；空串 = 没有贡献，走 stock 原生层级。
+   *
+   * 不能再拿 `hasThirdPartyBundles()` 当开关：那只说明装了第三方包，不说明当前这一页
+   * 有可见贡献。装了第三方包但本页无任何注册者时，带槽位的外层会多一层 0 高容器 /
+   * 一道间距，真机标题与之后字段整块偏 -1 / -3px。只有 1vp 真实探针回报有贡献时才切换。
+   */
+  @State private itemContributionScope: string = '';
+
+  /**
+   * 贡献请求代次：每次切换详情 / 返回自增。
+   *
+   * 探针回调带着**发起请求时**的 (scope, epoch)，两者都对得上才采纳；否则迟到的旧页面
+   * 报告会被当成新 item 的结论（上一版直接读 `this.settingsDetail`，正好踩这个坑）。
+   */
+  @State private itemContributionEpoch: number = 0;
+
+  private itemHasContribution(scope: string): boolean {
+    return scope.length > 0 && this.itemContributionScope === scope;
+  }
+
+  /** 当前探针请求：scope 与 epoch 成对固定，作为探针 ForEach 的键。 */
+  private itemProbeRequest(): DesktopPluginItemProbeRequest {
+    return { scope: this.settingsDetail, epoch: this.itemContributionEpoch };
+  }
+
+  /**
+   * 探针回报：按原始请求的 scope / epoch 校验，过期报告一律丢弃。
+   *
+   * occupied 是**当前 item 四个详情槽合并**后的结论（item / actions / badge / section 任一
+   * 有真实贡献即 true），所以只注册 actions 或 badge 的包也能进入有贡献布局。
+   * 进入有贡献分支后单槽（例如 section）空结果不再回调这里，其他槽的贡献不会被清掉。
+   */
+  private acceptItemContribution(scope: string, epoch: number, occupied: boolean): void {
+    if (!this.active || scope.length === 0 || scope !== this.settingsDetail ||
+      epoch !== this.itemContributionEpoch) { return; }
+    if (occupied) {
+      if (this.itemContributionScope !== scope) { this.itemContributionScope = scope; }
+    } else if (this.itemContributionScope === scope) {
+      this.itemContributionScope = '';
+    }
   }
 
   private showingMore(): boolean {
@@ -1911,7 +1981,17 @@ export struct DesktopPluginsPane {
   private updateActivation(): void {
     if (!this.active) { return; }
     const catalog = this.installer.takeCatalogActivation();
-    if (catalog) { this.activationBundle = catalog; }
+    if (catalog) {
+      this.activationBundle = catalog;
+      // 原版 `plugins.bundle.activation` 与原生引导同源：同一个"刚启用"的包。
+      this.slotActivationBundle = catalog;
+    }
+    // 包被停用 / 卸载后原版不会再渲染该槽：跟着收回，避免留一张过期贡献卡。
+    // 目录还没读到（bundles 为空）时不清，否则安装完成那一拍会把目标误清掉。
+    if (this.slotActivationBundle.length > 0 && this.bundles.length > 0 &&
+      !this.bundles.some((row: DesktopPluginRow): boolean => row.id === this.slotActivationBundle && row.enabled)) {
+      this.slotActivationBundle = '';
+    }
     if (this.activationShowing && (this.activationShowing !== this.activationBundle ||
       (this.connectorAccounts.linked &&
         this.connectorAccounts.byBundle(this.activationShowing)?.phase !== 'disconnected'))) {
@@ -2705,7 +2785,11 @@ export struct DesktopPluginsPane {
 
   @Builder
   private InstalledBundleGroups() {
-    Column({ space: 32 }) {
+    // 启用引导单独一层：空槽不占位，内容出现时由槽位自己的 spacingBelow 给出 32。
+    Column() {
+      // 原版页面根的启用引导层：装在列表之上，未注册 0 高不占位。
+      this.BundleActivationSlot()
+      Column({ space: 32 }) {
       if (this.basicScopes.length > 0) { this.BasicSettingsCards() }
       if (this.bundleCards.more.length > 0) {
         Column({ space: 8 }) {
@@ -2737,6 +2821,7 @@ export struct DesktopPluginsPane {
         this.bundleCards.mine.length === 0) {
         Text($r('app.string.desktop_plugin_list_empty')).fontColor($r('sys.color.font_secondary'))
       }
+      }.width('100%').alignItems(HorizontalAlign.Start)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -3172,6 +3257,9 @@ export struct DesktopPluginsPane {
     const host = this.host;
     const generation = ++this.settingsDetailFocusGeneration;
     this.settingsDetail = scope;
+    // 切换 scope：上一页的贡献结论整轮作废（代次自增让迟到回报失效），恢复 stock 原生层级。
+    this.itemContributionScope = '';
+    this.itemContributionEpoch += 1;
     if (!this.active || host === undefined || !this.canManageCatalog() || !this.basicScopes.includes(scope)) { return; }
     this.settingsDetailFocusScope = scope;
     this.settingsDetailFocusReturn = false;
@@ -3184,6 +3272,8 @@ export struct DesktopPluginsPane {
     const host = this.host;
     const generation = ++this.settingsDetailFocusGeneration;
     this.settingsDetail = '';
+    this.itemContributionScope = '';
+    this.itemContributionEpoch += 1;
     if (!this.active || host === undefined || !scope) { return; }
     this.settingsDetailFocusReturn = true;
     this.requestSettingsDetailFocus(this.settingsBasicCardId(scope), '', host, generation, 0);
@@ -3246,6 +3336,184 @@ export struct DesktopPluginsPane {
     }.key('desktopPluginBasicSettings').width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  /**
+   * 安装完成后的原版启用引导（`plugins.bundle.activation`）。
+   *
+   * 原版把它渲染在插件页根的子层、列表之上；原生对应位置就是列表页顶部这一条。
+   * 目标钉到 `bundle:<包名>`，页面只放行该槽出口里的第三方内容；没有注册者时
+   * 0 高不占位，原生自己的 voice / cua / connector 引导仍走 ArkUI 弹层 ——
+   * 官方能力原生保留，第三方贡献按真实注册单独挂载，互不覆盖。
+   */
+  @Builder
+  private BundleActivationSlot() {
+    if (this.slotActivationBundle.length > 0) {
+      Column() {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_ACTIVATION,
+          target: 'bundle:' + this.slotActivationBundle,
+          launchUrl: this.surfaceUrl,
+          compact: this.paneWidth < 640,
+          // 纯第三方引导：没有贡献就整块收起，间距也只在实际内容出现后才给。
+          optional: true,
+          spacingBelow: 32
+        })
+      }.width('100%')
+    }
+  }
+
+  /** bundle 详情头的第三方贡献动作（`plugins.detail.actions`），出口锚点精确切出。 */
+  @Builder
+  private BundleContributionActions(bundle: string) {
+    Column() {
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+        target: 'bundle:' + bundle,
+        launchUrl: this.surfaceUrl,
+        compact: this.paneWidth < 640,
+        slotEnabled: this.hasThirdPartyBundles(),
+        optional: true,
+        spacingAbove: 8
+      })
+    }.width('100%')
+  }
+
+  /** bundle 详情标题区的第三方贡献标签（`plugins.detail.badge`），不带 stock 版本 / 状态标签。 */
+  @Builder
+  private BundleContributionBadges(bundle: string) {
+    Column() {
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
+        target: 'bundle:' + bundle,
+        launchUrl: this.surfaceUrl,
+        compact: this.paneWidth < 640,
+        slotEnabled: this.hasThirdPartyBundles(),
+        optional: true,
+        spacingAbove: 8
+      })
+    }.width('100%')
+  }
+
+  /** bundle 详情正文之后的第三方贡献分区（`plugins.detail.section`），不带 stock 版本 / 来源段。 */
+  @Builder
+  private BundleContributionSections(bundle: string) {
+    Column() {
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+        target: 'bundle:' + bundle,
+        launchUrl: this.surfaceUrl,
+        compact: this.paneWidth < 640,
+        slotEnabled: this.hasThirdPartyBundles(),
+        optional: true,
+        spacingAbove: 12
+      })
+    }.width('100%')
+  }
+
+  /** 官方插件详情的第三方贡献动作：与 bundle 级同口径，目标钉到 `item:<官方插件 id>`。 */
+  @Builder
+  private ItemContributionActions(scope: string) {
+    DesktopPluginManagerSlot({
+      slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+      target: 'item:' + scope,
+      launchUrl: this.surfaceUrl,
+      compact: this.paneWidth < 640,
+      optional: true,
+      spacingAbove: 12
+    })
+  }
+
+  /** 官方插件详情的第三方贡献标签：没有第三方时完全不出现。 */
+  @Builder
+  private ItemContributionBadges(scope: string) {
+    DesktopPluginManagerSlot({
+      slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
+      target: 'item:' + scope,
+      launchUrl: this.surfaceUrl,
+      compact: this.paneWidth < 640,
+      optional: true,
+      spacingAbove: 12
+    })
+  }
+
+  /**
+   * `plugins.item`：官方插件详情正文。
+   *
+   * 正文必须**占原位**：没有第三方时直接就是原生 `DesktopPluginSettings`，中间不夹任何
+   * 容器（多一层 0 高容器就足以让标题整块上移 1px）；有第三方时同一个节点换成
+   * `plugins.item` 槽位，探测期先渲染原生配置（官方能力不等 45s），量到 stock 正文后原位替换。
+   * 摘要到正文的 12vp 在两条分支里各给**一次**（stock 同一对节点的 `space` 也是 12）：
+   *   · 有第三方：由槽位自己的 `spacingAbove` 给出 —— 自定义组件带尾闭包时其后**不能**再链
+   *     `.margin`（ArkTS 报 `';' expected` / `Cannot find name margin`）；
+   *   · 无第三方：直接就是原生 `DesktopPluginSettings`，由组件自身的 `.margin` 给出同一 12vp。
+   * 两处都不叠第二道 gap（叠起来就是 24vp），也不为统一写法多包一层容器。
+   */
+  @Builder
+  private ItemOfficialBody(scope: string) {
+    DesktopPluginManagerSlot({
+      slot: DESKTOP_PLUGIN_MANAGER_SLOT_ITEM,
+      target: 'item:' + scope,
+      launchUrl: this.surfaceUrl,
+      compact: this.paneWidth < 640,
+      fallbackProvided: true,
+      fallbackOnEmpty: true,
+      fallbackWhileProbing: true,
+      spacingAbove: PLUGIN_DETAIL_NODE_GAP
+    }) {
+      DesktopPluginSettings({ host: this.host, scope: scope, localePreference: this.localePreference })
+    }
+  }
+
+  /** 官方插件详情正文之后的第三方分区。 */
+  @Builder
+  private ItemContributionSections(scope: string) {
+    DesktopPluginManagerSlot({
+      slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+      target: 'item:' + scope,
+      launchUrl: this.surfaceUrl,
+      compact: this.paneWidth < 640,
+      optional: true,
+      spacingAbove: 12
+      // 单槽空结果**不再回调**贡献判定：进入有贡献分支后，section 为空不代表 actions / badge
+      // 没贡献。整页是否有贡献只由上面那条合并探针决定，避免槽位互相清空 / 反复重挂。
+    })
+  }
+
+  /**
+   * 官方设置页头：标题行 + 摘要。
+   *
+   * 两行都是详情列的直接子项；摘要的 12vp 由它自己给出（stock 的 `Column({ space: 12 })`
+   * 在「摘要紧随标题」这一对上等价于显式 12vp）。这样详情列不需要 `space`，空的贡献位
+   * 就不会被父级间距计费，也不会为了挂贡献位多包一层容器。
+   */
+  @Builder
+  private ItemOfficialHead(scope: string) {
+    Row({ space: 12 }) {
+      Image(this.basicArtwork(scope)).width(36).height(36).supportSvg2(true).draggable(false)
+        .accessibilityLevel('no')
+      Text(this.basicTitle(scope)).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
+    }.width('100%')
+    Text(this.basicSummary(scope)).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary'))
+      .width('100%').margin({ top: PLUGIN_DETAIL_NODE_GAP })
+  }
+
+  /**
+   * 官方插件设置页。
+   *
+   * 【一条树，不再按"有没有第三方包"分叉】
+   * `hasThirdPartyBundles()` 只说明**装了**第三方包，不说明**当前这一页**有可见贡献：
+   * 装了第三方包、但详情页没有任何注册者时，旧实现仍走"带槽位外层"的分支，多出的一层
+   * 0 高容器让标题及之后全部字段上移 1px（原树 Row258，现树 Column258→Column257→Row257）。
+   * 因此现在的层级与"有没有第三方"彻底解耦，ForEach 的唯一子节点就是一个无间距
+   * `Column()`，它的直接子项依次是：
+   *   · 贡献动作（`plugins.detail.actions`，空时 0 高、1vp 探测面绝对定位、不占位）；
+   *   · 原生标题行 + 原生摘要（`ItemOfficialHead`，摘要自带 stock 的 12vp）；
+   *   · 原生正文（`ItemOfficialBody`，占原位；无第三方时就是原生 `DesktopPluginSettings`，
+   *     有第三方时同一位置换成 `plugins.item` 槽位，探测期先渲染原生配置）；
+   *   · 贡献徽标 / 分区（空时同样 0 高、绝对定位探测，不占位、不出间距）。
+   * 间距改由各原生节点显式给出（stock 在同一对相邻节点上就是 12vp）：列本身没有 `space`，
+   * 所以空的贡献位不会像以前那样各插一道 24vp 假间距，也不存在为挂槽位而多包的容器层。
+   * 探测与展示仍然是同一条 `DesktopNativePluginSurface`，没有新增 WebView、没有强制 Web 层。
+   */
   @Builder
   private BasicSettingsDetail() {
     Column({ space: 12 }) {
@@ -3257,15 +3525,53 @@ export struct DesktopPluginsPane {
         .onKeyPreIme((event: KeyEvent): boolean => this.settingsDetailBackTabKey(event))
         .onClick((): void => { this.backFromSettingsDetail(); }).hoverEffect(HoverEffect.Auto)
       ForEach([this.settingsDetail], (scope: string): void => {
-        Column({ space: 12 }) {
-          Row({ space: 12 }) {
-            Image(this.basicArtwork(scope)).width(36).height(36).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            Text(this.basicTitle(scope)).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
-          }.width('100%')
-          Text(this.basicSummary(scope)).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
-          DesktopPluginSettings({ host: this.host, scope: scope, localePreference: this.localePreference })
-        }.width('100%').alignItems(HorizontalAlign.Start)
+        if (this.itemHasContribution(scope)) {
+          // 仅当 1vp 探针确认**当前 item** 确有贡献时，才切到带第三方的布局。
+          Column() {
+            this.ItemContributionActions(scope)
+            this.ItemOfficialHead(scope)
+            this.ItemOfficialBody(scope)
+            this.ItemContributionBadges(scope)
+            this.ItemContributionSections(scope)
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        } else {
+          // 无贡献：严格复用 stock 原始层级（ForEach 内 Column({ space: 12 })，
+          // DesktopPluginSettings 直接挂在该列里），一个节点都不多、间距一处都不改。
+          Column({ space: 12 }) {
+            Row({ space: 12 }) {
+              Image(this.basicArtwork(scope)).width(36).height(36).supportSvg2(true).draggable(false)
+                .accessibilityLevel('no')
+              Text(this.basicTitle(scope)).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
+            }.width('100%')
+            Text(this.basicSummary(scope)).fontSize(Fs.SECONDARY).lineHeight(22)
+              .fontColor($r('sys.color.font_secondary')).width('100%')
+            DesktopPluginSettings({ host: this.host, scope: scope, localePreference: this.localePreference })
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        }
       }, (scope: string): string => scope)
+      // 真实探针：尺寸固定 1vp、绝对定位（不参与流式布局），也不进任何父级 space 流；
+      // 只有它回报当前 item 有贡献时才切换布局，贡献取消后立即回到上面的原始层级。
+      // 【一条页面、四个槽合并判定】探针请求按 `plugins.detail.*` 形态上报 probe，页面在同一次
+      // 真实 DOM 读取里合并 item / actions / badge / section 四个出口 —— 只注册 actions 或 badge
+      // 的包也能被认出，不需要四个常驻 WebView。
+      // 【scope / epoch 随请求固定】ForEach 的键就是发起请求时的元组：回调回报的是这一对，
+      // 而不是回调时刻的 `this.settingsDetail`，切页后的迟到报告会被 reject。
+      ForEach([this.itemProbeRequest()], (request: DesktopPluginItemProbeRequest): void => {
+        Stack({ alignContent: Alignment.TopStart }) {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+            target: 'item:' + request.scope,
+            launchUrl: this.surfaceUrl,
+            compact: this.paneWidth < 640,
+            optional: true,
+            probeOnly: true,
+            fallbackOnEmpty: true,
+            onContributionProbe: (occupied: boolean): void => {
+              this.acceptItemContribution(request.scope, request.epoch, occupied);
+            }
+          })
+        }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)
+      }, (request: DesktopPluginItemProbeRequest): string => request.scope + '#' + request.epoch)
     }.key('desktopPluginBasicDetail-' + this.settingsDetail).width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -3416,7 +3722,21 @@ export struct DesktopPluginsPane {
         .onClick((): void => { this.backFromWorktreeDetail(); }).hoverEffect(HoverEffect.Auto)
       Text($r('app.string.desktop_worktree_configuration')).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
       Text('@deepseek-ai/dsh-experimental-worktree').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-      DesktopPluginSettings({ host: this.host, scope: WORKTREE_SETTINGS, localePreference: this.localePreference })
+      // 行内配置：stock 行详情里 `plugins.row.config` 的 `page` 视图（`[data-plugin-config]` 首子）。
+      // 目标必须精确到 `<包名>#<行 id>`；原生表单先立即渲染，页面量到外部视图后再替换。
+      Column() {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
+          target: DESKTOP_FORGE_BUNDLE + '#' + WORKTREE_SETTINGS,
+          launchUrl: this.surfaceUrl,
+          compact: this.paneWidth < 640,
+          fallbackProvided: true,
+          fallbackOnEmpty: true,
+          fallbackWhileProbing: true
+        }) {
+          DesktopPluginSettings({ host: this.host, scope: WORKTREE_SETTINGS, localePreference: this.localePreference })
+        }
+      }.width('100%')
     }.key('desktopPluginComponentDetail').width('100%').alignItems(HorizontalAlign.Start)
       .visibility(this.componentDetail ? Visibility.Visible : Visibility.None)
   }
@@ -3488,7 +3808,10 @@ export struct DesktopPluginsPane {
 
   @Builder
   private BundleDetailHeader(row: DesktopPluginRow | undefined) {
-    Column({ space: 8 }) {
+    // 不用 `Column({ space: 8 })`：actions / badge 是可选贡献位，空槽也会吃两道间距。
+    // 头行与标题之间原本是 8(space)+12(margin)，这里收到标题自身的 20；贡献位出现时
+    // 由它自己的 spacingAbove 补 8，前后视觉与原来一致。
+    Column() {
       // 返回按钮已经上移到二级页自己的导航栏（DetailPageHeader，带沉浸材质），
       // 这里只留图标 / 操作 / 标题。
       Row({ space: 12 }) {
@@ -3501,6 +3824,8 @@ export struct DesktopPluginsPane {
           .border({ width: 0.5, color: $r('app.color.workspace_border') }).key('desktopPluginDetailArtwork-' + this.detailName)
         if (row !== undefined) { this.BundleDetailActions(row) }
       }.key('desktopPluginDetailHead').width('100%')
+      // 详情头的第三方动作：stock 动作行里混有更新 / 卸载 / 开关，这里只放行该槽出口。
+      this.BundleContributionActions(this.detailName)
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
         space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
         Text((this.detailName === this.requestedBundle ? this.requestedTitle : '') || row?.title || this.detailName)
@@ -3531,12 +3856,15 @@ export struct DesktopPluginsPane {
           DesktopConnectorBadge({ text: this.connectorAccounts.byBundle(this.detailName)?.badge ?? '',
             phase: this.connectorAccounts.byBundle(this.detailName)?.phase ?? '' })
         }
-      }.key('desktopPluginDetailTitleRow').width('100%').margin({ top: 12 })
+      }.key('desktopPluginDetailTitleRow').width('100%').margin({ top: 20 })
+      // 标题区的第三方标签：stock 的版本 / beta / 状态标签不随本槽搬过来。
+      this.BundleContributionBadges(this.detailName)
       Text(this.detailName).key('desktopPluginBundleIdentity').fontSize(Fs.CAPTION).fontFamily(this.codeFamily)
-        .lineHeight(18).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
+        .lineHeight(18).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
+        .wordBreak(WordBreak.BREAK_ALL).margin({ top: 8 })
       if (this.bundleDescription(row)) {
         Text(this.bundleDescription(row)).key('desktopPluginBundleDescription').fontSize(Fs.SECONDARY).lineHeight(22)
-          .fontColor($r('sys.color.font_secondary'))
+          .fontColor($r('sys.color.font_secondary')).margin({ top: 8 })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -3559,8 +3887,10 @@ export struct DesktopPluginsPane {
 
   @Builder
   private BundleOverview() {
-    Column({ space: 12 }) {
-      this.BundleDetailHeader(this.bundles.find((row: DesktopPluginRow): boolean => row.id === this.detailName))
+    // 贡献分区放在内层间距列之外：0 贡献时不再由父级 `space` 白送一道 12vp。
+    Column() {
+      Column({ space: 12 }) {
+        this.BundleDetailHeader(this.bundles.find((row: DesktopPluginRow): boolean => row.id === this.detailName))
       ForEach(this.bundles.filter((row: DesktopPluginRow): boolean => row.id === this.detailName), (row: DesktopPluginRow): void => {
         Column({ space: 8 }) {
           this.BundleDiagnostics(row)
@@ -3598,6 +3928,9 @@ export struct DesktopPluginsPane {
       }
       DesktopPluginBundleSource({ facts: this.bundles.find((row: DesktopPluginRow): boolean =>
         row.id === this.detailName)?.sourceFacts })
+      }.width('100%').alignItems(HorizontalAlign.Start)
+      // 详情正文之后的第三方分区：只有真的注册且量到高度才出现。
+      this.BundleContributionSections(this.detailName)
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -4239,6 +4572,29 @@ export struct DesktopPluginsPane {
       .onKeyEvent((event: KeyEvent): boolean => this.marketSourcesDialogEscape(event, version))
   }
 
+  /**
+   * 市场页：原版 `plugins.tab` 的 `discover` 页签正文按精确页签面板挂进原生市场位置。
+   * 页面给出的是 stock `DiscoverSection` 自己渲染的列表 / 搜索 / 安装控件；不可隔离
+   * （管理器未启用、页签未注册、面板缺失）时退回下面的原生市场页（同一份数据口径）。
+   */
+  @Builder
+  private StockDiscover() {
+    Column() {
+      DesktopPluginManagerSlot({
+        slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
+        target: 'discover',
+        launchUrl: this.surfaceUrl,
+        compact: this.paneWidth < 640,
+        fallbackProvided: true,
+        fallbackOnEmpty: true,
+        // 官方市场即时可用：探测期先显示原生 Discover，stock 面板量到后再原位替换。
+        fallbackWhileProbing: true
+      }) {
+        this.Discover()
+      }
+    }.width('100%')
+  }
+
   @Builder
   private Discover() {
     // WebUI dsh-client-ui-plugin-market/src/client/DiscoverSection.module.css:4-8 `.section{gap:16}`：
@@ -4423,7 +4779,9 @@ export struct DesktopPluginsPane {
           .height(34).borderRadius(Radius.S).padding({ left: 10, right: 10 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)
           .enabled(!this.catalogBusy || this.catalogLoaded).onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.Auto)
       } else if (this.canManageCatalog() && this.tab === 'bundles') {
-        DesktopPluginAddMenu({ host: this.host, canAdd: !this.catalogBusy || this.catalogLoaded,
+        DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
+          contributionsEnabled: this.hasThirdPartyBundles(),
+          canAdd: !this.catalogBusy || this.catalogLoaded,
           onInstall: (): void => { this.openInstall(); }, onCreate: (): void => { this.onCreatePlugin(); } })
       }
       this.WebCompatibilityAction()
@@ -4586,7 +4944,7 @@ export struct DesktopPluginsPane {
                 DesktopPluginSettings({ host: this.host, localePreference: this.localePreference }).visibility(this.tab === 'settings' ? Visibility.Visible : Visibility.None)
               }
               if (this.tab === 'market') {
-                this.Discover()
+                this.StockDiscover()
               } else if (this.tab === 'bundles') {
                 this.InstalledBundleGroups()
               } else if (this.tab === 'entries') {

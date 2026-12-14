@@ -343,6 +343,69 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-tools-syntax.mjs && node tools/check-tools-syntax.mjs --self-test
 
+      # 2026-12-14（真机「鼠标悬停会闪」）：hover 策略显式化。判据三条——
+      # ① 自带 wash 的承载面必须 HoverEffect.None（系统高亮不得与自绘 wash 叠层）；
+      # ② 每个 Button 必须显式声明 hoverEffect（不接受隐形默认）；
+      # ③ Highlight/Scale 只在白名单文件且不超配额。
+      # 自检覆盖合成样例与仓内真实文件变异体：删 None / None→Auto / 删 Button 声明都判红。
+      - name: 门禁 · check-hover-policy（wash 承载面 None / Button 显式声明 / Highlight 白名单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-hover-policy.mjs
+
+      - name: 自检 · check-hover-policy（合成样例 + 真实文件变异体，逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-hover-policy.mjs --self-test
+
+      # 2026-12-14：槽位契约里全部槽位与工厂的**静态接线 + 合成场景**验收（独立工具 qa-slot-runtime）。
+      # 【口径】它不装载真实前端、不跑 ArkWeb、不代表真机像素，只做两件事——
+      #   ① 静态接线：文本扫描 ArkUI 的 DesktopNativePluginSurface 挂载点与宿主 apply() 分派 /
+      #      处理函数（含 mode 透传与空壳检测）；
+      #   ② 合成场景：用 tools/lib/qa-slot-runtime/ 的合成槽位服务验证作用域 / 空注册遮挡 /
+      #      生命周期 / Host 写回四类语义。
+      # 真实 client.js 装载与真实槽位台账读数由 qa-slot-dom-integration 另测；两条都不能替代真机验收。
+      # 已复核缺口逐条登记在 tools/lib/qa-slot-runtime/baseline.json，缺口集合必须与基线精确相等
+      # （新增判红、修复后未删也判红）；--strict 连基线缺口一起判红。
+      - name: 门禁 · qa-slot-runtime（槽位 + 工厂：静态接线 / 作用域 / 空注册 / 生命周期 / 写回 · 合成场景非真机）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-runtime.mjs
+
+      - name: 自检 · qa-slot-runtime（合成源码 + 合成变异体，逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-runtime.mjs --self-test
+
+      # 2026-12-14：槽位接线的**真实源码装载验收**（qa-slot-dom-integration）。上面那条是静态文本扫描 +
+      # 合成槽位服务，证明不了"宿主真的会按 mode 去读真实槽位台账"；这条把仓内真实
+      # hostcore/plugins/dshm-native-plugin-surface/lib/client.js 原样丢进 node:vm 执行（不复制、
+      # 不改写），用记录型 ctx.slots 冒充宿主注入的槽位服务，再读宿主自己产出的 snapshot()。
+      # 判据四类：实际注册（槽名逐字报出）/ 未注册不遮挡（台账为空即空清单）/ 目标隔离（跨族不串）/
+      # 契约一致（报出的槽名必须在契约里登记为 native 且 mode 相同），另含内置模块不算第三方、
+      # 非模式零副作用。真实 client.js + 模拟 DOM ⇒ 不跑 ArkWeb，**不是真机验证**。
+      # 自检合成变异体：掐掉 entriesOfSlot 读数 / 追加错误期望槽名 / 放宽几何命中，逐条必须判红。
+      # 只读仓内源码与契约：不需要核心树、不需要设备，也不写 dist。
+      - name: 门禁 · qa-slot-dom-integration（真实 client.js + 模拟 DOM 装载：真注册 / 不遮挡 / 目标隔离 / 契约一致 · 非真机）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-dom-integration.mjs
+
+      - name: 自检 · qa-slot-dom-integration（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-dom-integration.mjs --self-test
+
+      # 2026-12-14：明暗 + 交互态的**像素台账**量化回归（check-pixel-state-parity）。此前这类对齐
+      # 只能靠人重新 grep 文字对照；这条把仍在对齐线上、且会被明暗切换放大的面（会话面板底 /
+      # 面板阴影 / 发送钮 hover / 行内 code 底 / 右坞页签字色 / 交互 hover wash）与对应真实挂载点
+      # 变成可复跑断言：资源逐通道等于 tools/lib/pixel-state-truth.json 里从随包 WebUI CSS 抽出的
+      # target（0–1 容差），且旧写法不得回流（菜单玻璃 / Highlight / font_primary 页签 / 16-24 标题 /
+      # 卡片令牌冒充行内 code 底）。
+      # 自检：变异体逐条必须判红 + 1 级通道容差必须判绿 + 基线必须判绿。
+      # 默认只读仓内资源与 .ets，不需要核心树；--report 才写 dist，本 job 不传 ⇒ 不产生产物。
+      - name: 门禁 · check-pixel-state-parity（明暗逐通道 + 挂载点 + 旧写法不得回流）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pixel-state-parity.mjs
+
+      - name: 自检 · check-pixel-state-parity（变异体判红 + 容差判绿 + 基线判绿）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pixel-state-parity.mjs --self-test
+
       - name: 门禁 · check-vm-memory-tier（12G 保持低占用 / 16G+ 三端性能档 · 预热与覆盖面）
         if: ${{ !cancelled() }}
         run: node tools/check-vm-memory-tier.mjs
@@ -399,9 +462,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-document-text.mjs --self-test
 
-      - name: 门禁 · check-webui-slot-contract（WebUI 官方槽位契约：分类自洽 + 模式必须存在于宿主与 ArkUI + 有核心树时对账 · 带 5 个变异体）
+      - name: 门禁 · check-webui-slot-contract（WebUI 官方槽位契约：分类自洽 + 模式必须存在于宿主与 ArkUI + 有核心树时对账 · 带 8 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-webui-slot-contract.mjs --self-test
+
+      - name: 门禁 · check-plugin-manager-slot（plugins.* 真实挂载：契约 / ArkUI 位置 / 精确锚点 / 不可隔离错误）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-manager-slot.mjs --self-test
 
       - name: 门禁 · native-plugin-assistant-actions --self-test（原版 TurnTailNodeView 分支：轮次尾部与消息动作同卡 + V1/V2→V3 迁移 + fail-loud）
         if: ${{ !cancelled() }}
@@ -493,6 +560,15 @@ jobs:
       - name: 门禁 · 原生第三方插件设置插槽
         if: ${{ !cancelled() }}
         run: node tools/check-native-plugin-surface.mjs --self-test
+
+      # 2026-12-14：settings / connectors 域台账（四类真实宿主 + 原版锚点）+ 契约对账。
+      - name: 门禁 · check-settings-domain-slots（台账自洽 / 契约分类一致 / 原版锚点恰好命中）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-slots.mjs
+
+      - name: 门禁 · check-settings-domain-slots 自检（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-slots.mjs --self-test
 
       # 2026-12-09：新会话准入间隔（三态 + 中英文案）与文件预览滚底续读（含到底保护）接线。
       - name: 门禁 · check-desktop-continuation（准入间隔三态 / 预览续读与到底保护）

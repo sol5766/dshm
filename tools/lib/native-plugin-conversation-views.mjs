@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
  *
  *   ① `ConversationSessionHeader` 里，`active` 与 `ancestry` 之间挂一枚**无条件**
  *      `(0,react.useEffect)`：hook 调用本身不受模式影响（Rules of Hooks），模式门只在
- *      回调内部；只有 mode 精确为 `conversation-views` 且全局钩子是函数时，才把
+ *      回调内部；mode 为 `conversation-views` 或 `trajectory-node`（轨迹族要先让页面切到
+ *      同一条原版轨迹视图）且全局钩子是函数时，才把
  *      `(sessionId, tabs, active?.id ?? "", selectView)` 交给
  *      `globalThis.__DSHM_NATIVE_CONVERSATION_VIEWS__`，并把它的返回值当作 cleanup
  *      原样返回；抛错被吞掉，绝不打断上游渲染。依赖数组与模式无关且稳定：
@@ -29,6 +30,15 @@ import assert from 'node:assert/strict';
  */
 
 const MODE = '"conversation-views"';
+/**
+ * 轨迹族（wave5）：轨迹是原版的一个**会话视图**（`view.id === "trajectory"`），原生轨迹
+ * 视图打开时必须先把页面切到同一个视图，轨迹行才会真的出现、才谈得上按行投影。
+ * 因此同一个 header 钩子对 `trajectory-node` 也放行；两族的全局钩子互斥（模式唯一），
+ * 由宿主各自安装，行为不串。
+ */
+const TRAJECTORY_MODE = '"trajectory-node"';
+const MODE_GATE = `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!==${MODE}`
+  + `&&globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!==${TRAJECTORY_MODE}`;
 
 const HEADER_MARKER = '/* DSHM_NATIVE_PLUGIN_CONVERSATION_VIEWS_HEADER_HOOK */';
 const VIEW_MARKER = '/* DSHM_NATIVE_PLUGIN_CONVERSATION_VIEWS_VIEW_ATTR */';
@@ -41,7 +51,7 @@ const HEADER_ANCHOR = 'const active=resolveActiveView(tabs,useStore(s=>s.view));
   + 'const ancestry=useSessions(s=>deriveAncestry(s,sessionId),equalBreadcrumbs);';
 
 const HEADER_HOOK = '(0,react.useEffect)(()=>{'
-  + `if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!==${MODE}`
+  + `if(${MODE_GATE}`
   + '||typeof globalThis.__DSHM_NATIVE_CONVERSATION_VIEWS__!=="function")return;'
   + 'try{return globalThis.__DSHM_NATIVE_CONVERSATION_VIEWS__(sessionId,tabs,active?.id??"",selectView)}catch(_dshm){}}'
   + ',[sessionId,tabs,active?.id,selectView]);';
@@ -216,6 +226,15 @@ function selfTest() {
     assert.equal(captured.callback(), cleanup, 'hook cleanup must be returned');
     assert.deepEqual(seen, ['session-1', tabs, 'view-1', selectView], 'hook must receive (sessionId,tabs,active?.id,selectView)');
 
+    // 轨迹族同样放行：原生轨迹视图要先让页面切到同一条视图，钩子必须跑。
+    seen = null;
+    globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'trajectory-node';
+    captured = null;
+    headerFactory(react, 'session-1', tabs, { id: 'view-1' }, selectView)();
+    assert.equal(captured.callback(), cleanup, 'trajectory-node must also expose the cleanup');
+    assert.deepEqual(seen, ['session-1', tabs, 'view-1', selectView],
+      'trajectory-node must receive the same view-switcher contract');
+
     captured = null;
     effect = headerFactory(react, 'session-1', tabs, undefined, selectView);
     effect();
@@ -226,7 +245,7 @@ function selfTest() {
     assert.deepEqual(seen, ['session-1', tabs, '', selectView], 'missing active must pass an empty view id');
 
     // 其它 mode / 缺失钩子 / 抛错：回调都是空操作，且不向外抛。
-    for (const mode of ['settings', undefined]) {
+    for (const mode of ['settings', 'assistant-actions', undefined]) {
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = mode;
       globalThis.__DSHM_NATIVE_CONVERSATION_VIEWS__ = () => { throw new Error('must not run'); };
       captured = null;

@@ -20,7 +20,7 @@ import { AGENT_LOOP_SETTINGS, BASH_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_I
 import type { DesktopPluginConfiguration, DesktopPluginDocument, DesktopPluginEdit, DesktopSubagentAuthorization,
   DesktopSubagentModel, DesktopSubagentModelGroup, DesktopSubagentRoute, DesktopWebProvider } from './DesktopPluginSettingsModel';
 import { desktopLanguageResolved } from './DesktopLanguagePreferenceModel';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XL, DESKTOP_TYPE_TABLE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 
 const WEB_SCOPE: string[] = [WEB_API_SETTINGS, WEB_LEGACY_SETTINGS, WEB_SETTINGS];
 const SUBAGENT_SCOPE: string[] = [SUBAGENT_SETTINGS, SUBAGENT_MODEL_SETTINGS];
@@ -1010,7 +1010,8 @@ export struct DesktopPluginSettings {
     // 否则相邻字段会叠成 12(根 gap)+12(下 padding)+12(上 padding)=36 的可视空白。
     Column({ space: 0 }) {
       if (!this.scope) {
-        Text($r('app.string.desktop_plugin_settings_web_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
+        Text($r('app.string.desktop_plugin_settings_web_title')).fontSize(DESKTOP_TYPE_TABLE)
+          .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium).width('100%')
       }
       this.Provider('search', SEARCH, $r('app.string.desktop_plugin_settings_web_search_provider'))
       if (this.field(WEB_SETTINGS, SEARCH) === WEB_SEARCH_API && this.document(WEB_API_SETTINGS) !== undefined) {
@@ -1051,7 +1052,8 @@ export struct DesktopPluginSettings {
     // （A2-L4 / fields.module.css:3、:10；padding 见本文件:869-870）。
     Column({ space: 0 }) {
       if (!this.scope) {
-        Text($r('app.string.desktop_shell_settings_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
+        Text($r('app.string.desktop_shell_settings_title')).fontSize(DESKTOP_TYPE_TABLE)
+          .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium).width('100%')
       }
       this.Field(namespace, 'timeoutMs', $r('app.string.desktop_shell_settings_timeout'), true, false,
         $r('app.string.desktop_shell_settings_timeout_hint'))
@@ -1154,7 +1156,8 @@ export struct DesktopPluginSettings {
   private SubagentCard() {
     Column({ space: 12 }) {
       if (!this.scope) {
-        Text($r('app.string.desktop_plugin_settings_subagent_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_plugin_settings_subagent_title')).fontSize(DESKTOP_TYPE_TABLE)
+          .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium)
       }
       if (this.document(SUBAGENT_SETTINGS) !== undefined) {
         Text($r('app.string.desktop_plugin_settings_run_limits')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(600)
@@ -1315,7 +1318,8 @@ export struct DesktopPluginSettings {
         // （A2-L4 / fields.module.css:3；padding 见本文件:869）。
         Column({ space: 0 }) {
           if (!this.scope) {
-            Text($r('app.string.desktop_plugin_settings_agent_loop')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
+            Text($r('app.string.desktop_plugin_settings_agent_loop')).fontSize(DESKTOP_TYPE_TABLE)
+              .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium)
               .width('100%')
           }
           this.Field(AGENT_LOOP_SETTINGS, 'maxParallelToolCalls',

@@ -1,0 +1,843 @@
+import { webview } from '@kit.ArkWeb';
+import { url } from '@kit.ArkTS';
+import { getArray, getBoolean, getNumber, getString, parseJson } from 'connection';
+import { DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN } from './DesktopNativePluginSurface';
+
+/**
+ * 设置域单个槽位的原生挂载点（settings-domain）。
+ *
+ * ## 它承载什么
+ *
+ * 原版设置的 17 个槽位（`settings.*` / `connectors.*` / `connector.account`）在原生设置
+ * 面板里没有一一对应的 React 容器。本组件给**确实有注册项**的槽位一块同源 ArkWeb：
+ * 页面在 `settings-domain` 模式下只把目标槽的 DOM 子树置为可见，原生按快照里的实测
+ * 高度决定外层占位。
+ *
+ * 是否挂载由 `DesktopSettingsDomainRegistry` 的真实注册表预检决定：未注册的槽位
+ * `registered=false`，连 ArkWeb 都不创建，不会在设置面板打开时并行拉起大量 WebView。
+ *
+ * ## 高度契约（避免在原生 chrome 上跳变 / 长表单滚不到底）
+ *
+ * · **固定高槽（`slotHeight > 0`）**：外层从第一帧就占满固定高度，不再等
+ *   `contentHeight > 0`，也不让 1vp 探针先进排版；内容就绪只切换不透明度与命中，
+ *   高度不变——否则会先 0 / 1vp 再长到固定高，肉眼可见地跳一下；
+ * · **自动高槽（`slotHeight === 0`）**：测到高度前外层占位 0；1vp 探针只给 Web
+ *   自身布局（外层 0 + `clip` 裁掉），**不参与父容器排版**。页面 1.6s 内仍不上报
+ *   高度时探针才提升为真实 1vp 占位自愈，保证不会永远测不到内容；
+ * · **长表单**：自动高槽的排版上限提到 12000vp（原 2400 会把更长的表单截断，底部
+ *   永远滚不到）；固定高槽内容超过固定高、或自动高槽超过上限时，额外解锁页面内
+ *   滚动，保证仍能滚到底。
+ *
+ * ## 边界
+ *
+ * · 不注册任何 JavaScript 代理；主帧只允许与启动地址同源，外源主帧导航拒绝；
+ * · 文件 / 数据库 / 定位 / 相机权限全部关闭，`multiWindow` 不建子窗；
+ * · 只读 `__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN__.snapshot()`，字段严格白名单；
+ * · 快照必须与当前 slot / target / key 一致，旧页 / 串目标的快照一律丢弃（页面没回显
+ *   的字段按真实 client.js 接口处理，见 parseDomainSnapshot 注释）；
+ * · 失败不画「重试 / 错误」卡，只把高度收为 0，避免在原生 chrome 上遮挡原生控件。
+ */
+
+/**
+ * 文档开始写入的模式值：**不再本地声明**，直接复用 DesktopNativePluginSurface 的
+ * `DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN`。页面注入与契约门禁读的是同一个常量，
+ * 免得两处字面量各自漂移（本地副本被改后页面停在旧值，槽位静默不上屏）。
+ * 依赖方向是单向的：原生插件面只登记常量、不 import 本文件，运行时无循环。
+ */
+
+const STATE_LOADING: string = 'loading';
+const STATE_READY: string = 'ready';
+const STATE_FAILED: string = 'failed';
+const POLL_INTERVAL_MS: number = 800;
+const POLL_TIMEOUT_MS: number = 15000;
+/**
+ * 自动高槽的排版上限（vp）。原 2400 会把更长的长表单截断在 2400vp，底部永远滚不到；
+ * 放到 12000，超长内容再由下面的页面内滚动兜底。
+ */
+const MAX_AUTO_SLOT_HEIGHT: number = 12000;
+/** 固定高槽（slotHeight > 0）的合法上限；实际高度仍以调用方给的值优先。 */
+const MAX_FIXED_SLOT_HEIGHT: number = 12000;
+/**
+ * 加载 / 测量期的 1vp 探针：0 高会让 ArkWeb 不布局，页面永远测不到内容。
+ * 探针只给 Web 自身高度，默认**不参与外层排版**（外层 0 + clip），否则会先占 1vp
+ * 再长高造成跳变；页面在 PROBE_PROMOTE_MS 内仍不上报高度时才提升为真实占位。
+ */
+const SLOT_PROBE_HEIGHT: number = 1;
+const PROBE_PROMOTE_MS: number = 1600;
+/** 注册表预检的轮询周期与首帧等待上限。 */
+const REGISTRY_POLL_INTERVAL_MS: number = 1000;
+const REGISTRY_POLL_TIMEOUT_MS: number = 12000;
+const MAX_REGISTRY_SLOTS: number = 17;
+const MAX_REGISTRY_KEYS: number = 64;
+const MAX_REGISTRY_KEY_CHARS: number = 256;
+const MAX_REGISTRY_COUNT: number = 1024;
+
+/** 本域真实存在的 17 槽（预检页只接受这些 id，防止异常页面把原生带偏）。 */
+const DOMAIN_SLOT_IDS: string[] = [
+  'settings.header', 'settings.close', 'settings.action', 'settings.notice',
+  'settings.launcher', 'settings.launcher.notifications', 'settings.trigger',
+  'settings.onboarding', 'settings.section.icon',
+  'settings.models.sign-in', 'settings.models.provider-card', 'settings.models.footer',
+  'settings.remoteConnection.content', 'settings.remoteConnection.extensions',
+  'connectors.actions', 'connectors.custom', 'connector.account'
+];
+
+/** 一个槽位的真实注册摘要（只有 id / 数量 / key，不含内容与用户数据）。 */
+export interface DesktopSettingsDomainRegistration {
+  slot: string;
+  count: number;
+  keys: string[];
+}
+
+/** 预检快照（页面只给这三个字段）。 */
+interface DesktopSettingsDomainRegistrySnapshot {
+  ready: boolean;
+  slots: DesktopSettingsDomainRegistration[];
+  error: string;
+}
+
+/** 该槽是否确实有可露出的注册项；key 非空时精确匹配注册 key。 */
+export function desktopDomainSlotHas(rows: DesktopSettingsDomainRegistration[],
+  slot: string, key: string = ''): boolean {
+  for (let i = 0; i < rows.length; i++) {
+    const row: DesktopSettingsDomainRegistration = rows[i];
+    if (row.slot !== slot || row.count <= 0) { continue; }
+    if (key.length === 0) { return true; }
+    const wanted: string = key.toLowerCase();
+    for (let j = 0; j < row.keys.length; j++) {
+      if (row.keys[j].toLowerCase() === wanted) { return true; }
+    }
+  }
+  return false;
+}
+
+/** 解析预检 JSON：严格白名单、去重、长度上限，读不到就返回 undefined。 */
+function parseDomainRegistrySnapshot(text: string): DesktopSettingsDomainRegistrySnapshot | undefined {
+  const body: string = text.trim();
+  if (body.length === 0 || body.length > 262144) { return undefined; }
+  const root: Object | undefined = parseJson(body);
+  if (root === undefined) { return undefined; }
+  const ready: boolean = getBoolean(root, 'ready') === true;
+  const error: string = getString(root, 'error') ?? '';
+  const rawSlots: Object[] = getArray(root, 'slots') ?? [];
+  const slots: DesktopSettingsDomainRegistration[] = [];
+  for (let i = 0; i < rawSlots.length && slots.length < MAX_REGISTRY_SLOTS; i++) {
+    const row: Object = rawSlots[i];
+    const slot: string = getString(row, 'slot') ?? '';
+    if (slot.length === 0 || !DOMAIN_SLOT_IDS.some((value: string): boolean => value === slot)) { continue; }
+    if (slots.some((value: DesktopSettingsDomainRegistration): boolean => value.slot === slot)) { continue; }
+    const rawKeys: Object[] = getArray(row, 'keys') ?? [];
+    const keys: string[] = [];
+    for (let j = 0; j < rawKeys.length && keys.length < MAX_REGISTRY_KEYS; j++) {
+      const rawKey: Object = rawKeys[j];
+      const key: string = typeof rawKey === 'string' ? (rawKey as string).trim() : '';
+      if (key.length === 0 || key.length > MAX_REGISTRY_KEY_CHARS) { continue; }
+      if (keys.some((value: string): boolean => value === key)) { continue; }
+      keys.push(key);
+    }
+    const rawCount: number = getNumber(row, 'count') ?? 0;
+    let count: number = Number.isFinite(rawCount) && rawCount > 0
+      ? Math.min(Math.floor(rawCount), MAX_REGISTRY_COUNT) : 0;
+    if (count < keys.length) { count = keys.length; }
+    slots.push({ slot: slot, count: count, keys: keys });
+  }
+  return { ready: ready, slots: slots, error: error };
+}
+
+/**
+ * 单个槽位的快照形状（字段严格白名单）。
+ *
+ * 按**真实** `@deepseek-ai/dshm-native-plugin-surface/lib/client.js` 的接口对齐：
+ * · `shellSlotSnapshot()` → `{ mode, slot, registered, ready, error, width, height }`；
+ * · `sidebarFooterSnapshot()` → `{ ready, error, contentHeight }`。
+ * 该 dist 里既没有 `settings-domain` 模式，也没有 `key` / `target` / `empty` 字段，
+ * 因此这里对身份字段一律「回显了才校验、没回显不臆造」：
+ * · `slot` 回显 ⇒ 必须等于当前槽；`key` 回显 ⇒ 必须等于当前 key；
+ * · `target` 回显 ⇒ 必须等于当前启动链接；
+ * · 三者全缺时（如 sidebar-footer 形状）只能靠同源文档 + 面代数（surfaceKey）兜底，
+ *   这里如实带 `hasSlot / hasKey / hasTarget`，不假装校验过；
+ * · 高度同时接受 `height` 与 `contentHeight` 两种真实字段名；
+ * · `empty` 缺省按「实测高度 ≤ 0」推断——默认 true 会把真实页面永远当成空槽。
+ */
+interface DesktopSettingsDomainSnapshot {
+  slot: string;
+  key: string;
+  target: string;
+  ready: boolean;
+  empty: boolean;
+  clipped: boolean;
+  height: number;
+  error: string;
+  hasSlot: boolean;
+  hasKey: boolean;
+  hasTarget: boolean;
+}
+
+function parseDomainSnapshot(text: string): DesktopSettingsDomainSnapshot | undefined {
+  const body: string = text.trim();
+  if (body.length === 0 || body.length > 4096) { return undefined; }
+  const root: Object | undefined = parseJson(body);
+  if (root === undefined) { return undefined; }
+  const rawSlot: string | undefined = getString(root, 'slot');
+  const rawKey: string | undefined = getString(root, 'key');
+  const rawTarget: string | undefined = getString(root, 'target');
+  const ready: boolean = getBoolean(root, 'ready') === true;
+  const error: string = getString(root, 'error') ?? '';
+  const rawHeight: number = getNumber(root, 'height') ?? getNumber(root, 'contentHeight') ?? 0;
+  const finite: number = Number.isFinite(rawHeight) && rawHeight > 0 ? rawHeight : 0;
+  const height: number = Math.min(finite, MAX_AUTO_SLOT_HEIGHT);
+  const declaredEmpty: boolean | undefined = getBoolean(root, 'empty');
+  const empty: boolean = declaredEmpty !== undefined ? declaredEmpty : height <= 0;
+  return {
+    slot: (rawSlot ?? '').trim(),
+    key: (rawKey ?? '').trim(),
+    target: (rawTarget ?? '').trim(),
+    ready: ready,
+    empty: empty,
+    clipped: finite > MAX_AUTO_SLOT_HEIGHT,
+    height: height,
+    error: error,
+    hasSlot: rawSlot !== undefined,
+    hasKey: rawKey !== undefined,
+    hasTarget: rawTarget !== undefined
+  };
+}
+
+@Component
+export struct DesktopSettingsDomainSlot {
+  /** 宿主启动链接（已认证）。空串 = 不挂载。 */
+  @Prop @Watch('onTargetChanged') launchUrl: string = '';
+  /**
+   * 注册表预检结论：这个槽确实有可露出的注册项时才为 true。
+   * false 时连 ArkWeb 都不创建；一个槽都没注册时不会并行拉起大量 WebView。
+   */
+  @Prop @Watch('onRegisteredChanged') registered: boolean = false;
+  /** 目标槽 id；必须落在宿主白名单里。 */
+  @Prop @Watch('onTargetChanged') domainSlot: string = '';
+  /** keyed 槽的键（provider-card 的 adapter 命名空间）。 */
+  @Prop @Watch('onTargetChanged') domainKey: string = '';
+  /** 用于 keyed 槽在 DOM 里按可见名定位（provider-card 的显示名）。 */
+  @Prop @Watch('onTargetChanged') domainLabel: string = '';
+  /** 设置壳模式下面板要选中的原版分区 id（section.icon 用）。 */
+  @Prop @Watch('onTargetChanged') domainSection: string = '';
+  /** 固定宽度（vp）；0 = 100%。图标槽用 16。 */
+  @Prop slotWidth: number = 0;
+  /** 固定高度（vp）；0 = 按内容测量。 */
+  @Prop slotHeight: number = 0;
+  /** 是否参与命中测试（纯展示槽为 false）。 */
+  @Prop interactive: boolean = true;
+  /** 是否共享主工作台存储（公告已读、主题等）。 */
+  @Prop shareStorage: boolean = true;
+  /** 内容高度变化回执（0 = 空）。 */
+  onContentHeight: (height: number) => void = (_height: number): void => {};
+
+  private controller: webview.WebviewController = new webview.WebviewController();
+  @State private slotState: string = STATE_LOADING;
+  @State private contentHeight: number = 0;
+  /** 换页面代数：目标 / URL 变化时 +1，强制 Web 以新 document-start 脚本重建。 */
+  @State private targetEpoch: number = 0;
+  private origin: string = '';
+  private controllerAttached: boolean = false;
+  private documentReady: boolean = false;
+  private alive: boolean = true;
+  private revision: number = 0;
+  private pollTimer: number = -1;
+  private pollDeadline: number = 0;
+  private pollStarted: number = 0;
+  private lastReported: number = -1;
+  /** 自动高槽：1vp 探针是否已从「仅 Web 自用」提升为真实占位（页面静默时自愈）。 */
+  @State private probePromoted: boolean = false;
+  /** 内容超过可视高时是否已尝试解锁页面内滚动（每个面只做一次）。 */
+  private scrollUnlocked: boolean = false;
+
+  aboutToAppear(): void {
+    this.alive = true;
+    this.controller = new webview.WebviewController();
+    this.controllerAttached = false;
+    this.documentReady = false;
+    this.origin = '';
+    this.slotState = STATE_LOADING;
+    this.contentHeight = 0;
+    this.scrollUnlocked = false;
+    this.probePromoted = false;
+    this.pollStarted = 0;
+    this.lastReported = -1;
+  }
+
+  /**
+   * 目标变化（分区图标切换 / provider-card 换键 / 启动链接更新）必须换一份页面：
+   * document-start 写入的 slot / key / section 只在加载时生效，不能沿用旧值。
+   */
+  private onTargetChanged(): void {
+    this.resetSurface();
+  }
+
+  private onRegisteredChanged(): void {
+    this.resetSurface();
+  }
+
+  private resetSurface(): void {
+    this.revision++;
+    this.targetEpoch++;
+    // 目标变了就换控制器：旧 Web 不做二用，避免同一 controller 绑定两份文档。
+    this.controller = new webview.WebviewController();
+    this.stopPolling();
+    this.documentReady = false;
+    this.controllerAttached = false;
+    this.scrollUnlocked = false;
+    this.probePromoted = false;
+    this.pollStarted = 0;
+    this.slotState = this.registered ? STATE_LOADING : STATE_FAILED;
+    this.contentHeight = 0;
+    this.notifyHeight();
+  }
+
+  aboutToDisappear(): void {
+    this.alive = false;
+    this.revision++;
+    this.stopPolling();
+    this.slotState = STATE_FAILED;
+    this.contentHeight = 0;
+    this.scrollUnlocked = false;
+    this.probePromoted = false;
+    this.notifyHeight();
+  }
+
+  private hostUrl(): string {
+    return this.launchUrl.trim();
+  }
+
+  /** 当前槽面身份：目标变化后旧页面的回调不得再改新状态。 */
+  private surfaceKey(): string {
+    return this.targetEpoch + '|' + this.domainSlot + '|' + this.domainKey + '|' + this.domainSection + '|'
+      + (this.registered ? '1' : '0') + '|' + this.domainLabel + '|' + this.hostUrl();
+  }
+
+  private webMounted(): boolean {
+    return this.registered && this.hostUrl().length > 0 && this.slotState !== STATE_FAILED;
+  }
+
+  /** 固定高槽：高度由调用方契约给定，与 contentHeight 无关。 */
+  private isFixedSlot(): boolean {
+    return this.slotHeight > 0;
+  }
+
+  private fixedHeight(): number {
+    return Math.max(0, Math.min(this.slotHeight, MAX_FIXED_SLOT_HEIGHT));
+  }
+
+  /**
+   * 外层实际占位。
+   * · 固定高槽：从第一帧就占满固定高；等 contentHeight 才长高正是跳变的来源；
+   * · 自动高槽：测到高度前占位 0；1vp 探针只在「已提升」时才进排版（自愈兜底）。
+   */
+  private containerHeight(): number {
+    if (!this.webMounted()) { return 0; }
+    if (this.isFixedSlot()) { return this.fixedHeight(); }
+    if (this.contentHeight > 0) { return this.contentHeight; }
+    return this.probePromoted ? SLOT_PROBE_HEIGHT : 0;
+  }
+
+  /**
+   * 挂给 ArkWeb 自身的高度。0 高 Web 不布局、测不到内容，所以探针期给 Web 1vp；
+   * 外层同时是 0 + clip，1vp 因此不参与父容器排版，不会把面板顶高一下。
+   */
+  private webHeight(): number {
+    const height: number = this.containerHeight();
+    return height > 0 ? height : SLOT_PROBE_HEIGHT;
+  }
+
+  /** 有内容可显示：固定高槽不依赖 contentHeight，空内容只是透明不占位。 */
+  private hasVisibleContent(): boolean {
+    if (this.slotState !== STATE_READY) { return false; }
+    return this.isFixedSlot() || this.contentHeight > 0;
+  }
+
+  private webOpacity(): number {
+    return this.hasVisibleContent() ? 1 : 0;
+  }
+
+  /** 命中只给真的有内容的就绪面：空槽即使在固定高槽里也不许吞掉原生点击。 */
+  private webHitTest(): HitTestMode {
+    if (!this.interactive || this.slotState !== STATE_READY || this.contentHeight <= 0) {
+      return HitTestMode.None;
+    }
+    return HitTestMode.Default;
+  }
+
+  /** 回给面板的高度：固定高槽报固定高，避免「先缩到 0 再长回来」的跳变。 */
+  private reportableHeight(): number {
+    if (!this.alive || !this.webMounted()) { return 0; }
+    return this.isFixedSlot() ? this.fixedHeight() : this.contentHeight;
+  }
+
+  private notifyHeight(): void {
+    const height: number = this.reportableHeight();
+    if (this.lastReported === height) { return; }
+    this.lastReported = height;
+    this.onContentHeight(height);
+  }
+
+  /**
+   * 快照身份校验：页面回显了 slot / target / key 就必须与当前一致，
+   * 否则就是换了目标（或串了槽）的旧页快照，一律丢弃，绝不写入当前状态。
+   * 没回显的字段不臆造——真实 client.js 的 sidebar-footer 形状只有 ready/error/contentHeight。
+   */
+  private snapshotMatches(snapshot: DesktopSettingsDomainSnapshot): boolean {
+    if (snapshot.hasSlot && snapshot.slot !== this.domainSlot) { return false; }
+    if (snapshot.hasKey && snapshot.key !== this.domainKey) { return false; }
+    if (snapshot.hasTarget && snapshot.target !== this.hostUrl()) { return false; }
+    return true;
+  }
+
+  /**
+   * 内容比可视区高时（固定高槽装长表单 / 自动高槽超上限），解锁页面内滚动，
+   * 保证表单底部仍能滚到；真实 UI 不动，只补一条 overflow 兜底。
+   */
+  private unlockPageScroll(surface: string): void {
+    if (this.scrollUnlocked || surface !== this.surfaceKey()) { return; }
+    this.scrollUnlocked = true;
+    const script: string = [
+      '(function(){try{',
+      'var root=document.scrollingElement||document.documentElement;',
+      'if(root){root.style.overflowY="auto";root.style.webkitOverflowScrolling="touch";}',
+      'var body=document.body;',
+      'if(body){var css=getComputedStyle(body);',
+      'if(css&&css.overflowY==="hidden"){body.style.overflowY="auto";}}',
+      '}catch(_){}})()',
+    ].join('');
+    this.controller.runJavaScript(script).catch((): void => {});
+  }
+
+  private startScripts(): Array<ScriptItem> {
+    const mode: string = JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN);
+    const slot: string = JSON.stringify(this.domainSlot);
+    const key: string = JSON.stringify(this.domainKey);
+    const label: string = JSON.stringify(this.domainLabel);
+    const section: string = JSON.stringify(this.domainSection);
+    const source: string = [
+      '(function(){',
+      'try{',
+      'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__=' + mode + ';',
+      'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT__=' + slot + ';',
+      'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_KEY__=' + key + ';',
+      'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_LABEL__=' + label + ';',
+      'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_SECTION__=' + section + ';',
+      '}catch(_){ }',
+      '})();'
+    ].join('');
+    return [{ script: source, scriptRules: ['*'] }];
+  }
+
+  private loadSurface(): void {
+    if (!this.alive || !this.controllerAttached || this.hostUrl().length === 0) { return; }
+    const revision: number = this.revision;
+    const surface: string = this.surfaceKey();
+    setTimeout((): void => {
+      if (!this.alive || !this.controllerAttached || revision !== this.revision
+        || surface !== this.surfaceKey()) { return; }
+      try {
+        this.controller.loadUrl(this.hostUrl());
+      } catch (_) {
+        this.fail();
+      }
+    }, 0);
+  }
+
+  private acceptDocument(href: string): boolean {
+    if (href === 'about:blank' || href === 'about:srcdoc') { return true; }
+    if (this.origin.length === 0) { return false; }
+    try {
+      return url.URL.parseURL(href).origin === this.origin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private intercept(event: OnLoadInterceptEvent): boolean {
+    const href: string = event.data.getRequestUrl();
+    if (href === 'about:blank' || href === 'about:srcdoc' || !event.data.isMainFrame()) { return false; }
+    return !this.acceptDocument(href);
+  }
+
+  private fail(): void {
+    if (!this.alive) { return; }
+    this.stopPolling();
+    this.slotState = STATE_FAILED;
+    this.contentHeight = 0;
+    this.notifyHeight();
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+    this.pollStarted = Date.now();
+    this.pollDeadline = this.pollStarted + POLL_TIMEOUT_MS;
+    this.pollTimer = setInterval((): void => {
+      this.poll().catch((): void => {});
+    }, POLL_INTERVAL_MS);
+    this.poll().catch((): void => {});
+  }
+
+  private async poll(): Promise<void> {
+    if (!this.alive || !this.documentReady) { return; }
+    const surface: string = this.surfaceKey();
+    // 自动高槽：页面在 PROBE_PROMOTE_MS 内一声不响，就把 1vp 探针提升为真实占位，
+    // 强制 ArkWeb 布局后再继续测（探针默认不参与排版的自愈兜底）。
+    if (!this.isFixedSlot() && !this.probePromoted && this.contentHeight <= 0
+      && this.pollStarted > 0 && Date.now() - this.pollStarted > PROBE_PROMOTE_MS) {
+      this.probePromoted = true;
+    }
+    if (this.slotState !== STATE_READY && Date.now() > this.pollDeadline) {
+      this.fail();
+      return;
+    }
+    const script: string = '(function(){' +
+      'var bridge=globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN__;' +
+      'if(!bridge||typeof bridge.snapshot!=="function")return "";' +
+      'try{return JSON.stringify(bridge.snapshot());}catch(_){return "";}' +
+      '})()';
+    let raw: string = '';
+    try {
+      raw = await this.controller.runJavaScript(script);
+    } catch (_) {
+      return;
+    }
+    // JS 回来时目标可能已经被换掉：旧页快照不得写入新面。
+    if (!this.alive || surface !== this.surfaceKey()) { return; }
+    const snapshot: DesktopSettingsDomainSnapshot | undefined = parseDomainSnapshot(raw);
+    if (snapshot === undefined || !snapshot.ready) { return; }
+    // slot / target / key 与当前不一致 = 串目标的旧页：丢弃，不写任何状态。
+    if (!this.snapshotMatches(snapshot)) { return; }
+    const empty: boolean = snapshot.error.length > 0 || snapshot.empty || snapshot.height <= 0;
+    this.slotState = STATE_READY;
+    this.contentHeight = empty ? 0 : snapshot.height;
+    if (!empty && (snapshot.clipped
+      || (this.isFixedSlot() && snapshot.height > this.containerHeight()))) {
+      this.unlockPageScroll(surface);
+    }
+    this.notifyHeight();
+  }
+
+  /**
+   * 槽内容宿主。必须是 @Builder：组件（Web）只能出现在 build() 或 @Builder 里，
+   * 普通方法返回组件属性链会被编译期拒绝（Web cannot be used in this place）。
+   * `surface` 由调用点按当次构建的计算值传入，回调据此判定旧页是否已被换掉。
+   */
+  @Builder
+  private pageWeb(surface: string) {
+    Web({ src: 'about:blank', controller: this.controller, incognitoMode: !this.shareStorage })
+      .key('desktopSettingsDomainWeb-' + this.domainSlot + '-' + this.targetEpoch)
+      .width('100%').height(this.webHeight())
+      .darkMode(WebDarkMode.Auto)
+      .forceDarkAccess(false)
+      .backgroundColor(Color.Transparent)
+      .javaScriptAccess(true)
+      .domStorageAccess(true)
+      .databaseAccess(false)
+      .fileAccess(false)
+      .geolocationAccess(false)
+      .mixedMode(MixedMode.None)
+      .multiWindowAccess(false)
+      .runJavaScriptOnDocumentStart(this.startScripts())
+      .onControllerAttached((): void => {
+        if (surface !== this.surfaceKey()) { return; }
+        this.controllerAttached = true;
+        try {
+          this.origin = url.URL.parseURL(this.hostUrl()).origin;
+        } catch (_) {
+          this.origin = '';
+        }
+        this.loadSurface();
+      })
+      .onPageBegin((_event: OnPageBeginEvent): void => {
+        if (surface !== this.surfaceKey()) { return; }
+        this.documentReady = false;
+      })
+      .onPageEnd((event: OnPageEndEvent): void => {
+        if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)) { return; }
+        this.documentReady = true;
+        this.startPolling();
+      })
+      .onErrorReceive((event: OnErrorReceiveEvent): void => {
+        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()) { this.fail(); }
+      })
+      .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
+        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()
+          && event.response.getResponseCode() >= 400) {
+          this.fail();
+        }
+      })
+      .onRenderExited((_event: OnRenderExitedEvent): void => {
+        if (surface === this.surfaceKey() && this.alive) { this.fail(); }
+      })
+      .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
+      .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })
+  }
+
+  build() {
+    Column() {
+      if (this.webMounted()) {
+        this.pageWeb(this.surfaceKey())
+      }
+    }
+    .width(this.slotWidth > 0 ? this.slotWidth : '100%')
+    // 外层高度与 Web 自身高度分开：固定高槽一开始就占满固定高，探针不进父容器排版。
+    .height(this.containerHeight())
+    .clip(true)
+    .hitTestBehavior(this.webHitTest())
+    .opacity(this.webOpacity())
+    .accessibilityLevel(this.slotState === STATE_READY && this.contentHeight > 0
+      ? 'auto' : 'no-hide-descendants')
+  }
+}
+
+/**
+ * settings-domain 的**注册表预检**（1vp 透明同源 ArkWeb）。
+ *
+ * 只读页面真实生效的 `ctx.slots.entriesOfSlot(...)`（由宿主页面
+ * `settings-domain-registry` 模式上报），得到每个槽是否有可露出的注册项及 key。
+ * 原生据此按槽挂 `DesktopSettingsDomainSlot`：一个槽都没注册时只挂这一块预检页，
+ * 不会并行拉起 17 块内容 WebView；槽内容为空时内容块高度收为 0。
+ *
+ * 安全边界与单槽宿主一致：不注册 JS 代理、主帧只允许同源、文件/数据库/定位/相机
+ * 权限全部关闭、`multiWindow` 不建子窗；只读注册表的 id/count/key，不读页面正文、
+ * 不读凭据、不读用户数据。
+ */
+@Component
+export struct DesktopSettingsDomainRegistry {
+  /** 宿主启动链接（已认证）。空串 = 不挂载。 */
+  @Prop @Watch('onLaunchChanged') launchUrl: string = '';
+  /** 是否共享主工作台存储（注册表与登录态同源）。 */
+  @Prop shareStorage: boolean = true;
+  /** 注册表变化回执（只在内容真的变化时触发）。 */
+  onRegistrations: (rows: DesktopSettingsDomainRegistration[]) => void =
+    (_rows: DesktopSettingsDomainRegistration[]): void => {};
+
+  private controller: webview.WebviewController = new webview.WebviewController();
+  @State private registryState: string = STATE_LOADING;
+  @State private targetEpoch: number = 0;
+  private origin: string = '';
+  private controllerAttached: boolean = false;
+  private documentReady: boolean = false;
+  private alive: boolean = true;
+  private revision: number = 0;
+  private pollTimer: number = -1;
+  private pollDeadline: number = 0;
+  private lastJson: string = '';
+
+  aboutToAppear(): void {
+    this.alive = true;
+    this.controller = new webview.WebviewController();
+    this.controllerAttached = false;
+    this.documentReady = false;
+    this.origin = '';
+    this.registryState = STATE_LOADING;
+    this.lastJson = '';
+  }
+
+  private onLaunchChanged(): void {
+    this.revision++;
+    this.targetEpoch++;
+    this.controller = new webview.WebviewController();
+    this.stopPolling();
+    this.documentReady = false;
+    this.controllerAttached = false;
+    this.registryState = this.hostUrl().length > 0 ? STATE_LOADING : STATE_FAILED;
+    this.lastJson = '';
+    const empty: DesktopSettingsDomainRegistration[] = [];
+    this.report(empty);
+  }
+
+  aboutToDisappear(): void {
+    this.alive = false;
+    this.revision++;
+    this.stopPolling();
+    this.registryState = STATE_FAILED;
+  }
+
+  private hostUrl(): string {
+    return this.launchUrl.trim();
+  }
+
+  /** 预检面的身份只有启动链接；URL 变化后旧页回调不再改状态。 */
+  private surfaceKey(): string {
+    return this.targetEpoch + '|' + this.hostUrl();
+  }
+
+  private webMounted(): boolean {
+    return this.hostUrl().length > 0 && this.registryState !== STATE_FAILED;
+  }
+
+  private startScripts(): Array<ScriptItem> {
+    const mode: string = JSON.stringify('settings-domain-registry');
+    const source: string = [
+      '(function(){',
+      'try{',
+      'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__=' + mode + ';',
+      '}catch(_){ }',
+      '})();'
+    ].join('');
+    return [{ script: source, scriptRules: ['*'] }];
+  }
+
+  private loadSurface(): void {
+    if (!this.alive || !this.controllerAttached || this.hostUrl().length === 0) { return; }
+    const revision: number = this.revision;
+    const surface: string = this.surfaceKey();
+    setTimeout((): void => {
+      if (!this.alive || !this.controllerAttached || revision !== this.revision
+        || surface !== this.surfaceKey()) { return; }
+      try {
+        this.controller.loadUrl(this.hostUrl());
+      } catch (_) {
+        this.fail();
+      }
+    }, 0);
+  }
+
+  private acceptDocument(href: string): boolean {
+    if (href === 'about:blank' || href === 'about:srcdoc') { return true; }
+    if (this.origin.length === 0) { return false; }
+    try {
+      return url.URL.parseURL(href).origin === this.origin;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private intercept(event: OnLoadInterceptEvent): boolean {
+    const href: string = event.data.getRequestUrl();
+    if (href === 'about:blank' || href === 'about:srcdoc' || !event.data.isMainFrame()) { return false; }
+    return !this.acceptDocument(href);
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  private report(rows: DesktopSettingsDomainRegistration[]): void {
+    const text: string = JSON.stringify(rows);
+    if (text === this.lastJson) { return; }
+    this.lastJson = text;
+    this.onRegistrations(rows);
+  }
+
+  private fail(): void {
+    if (!this.alive) { return; }
+    this.stopPolling();
+    this.registryState = STATE_FAILED;
+    const empty: DesktopSettingsDomainRegistration[] = [];
+    this.report(empty);
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+    this.pollDeadline = Date.now() + REGISTRY_POLL_TIMEOUT_MS;
+    this.pollTimer = setInterval((): void => {
+      this.poll().catch((): void => {});
+    }, REGISTRY_POLL_INTERVAL_MS);
+    this.poll().catch((): void => {});
+  }
+
+  private async poll(): Promise<void> {
+    if (!this.alive || !this.documentReady) { return; }
+    const surface: string = this.surfaceKey();
+    if (this.registryState !== STATE_READY && Date.now() > this.pollDeadline) {
+      this.fail();
+      return;
+    }
+    const script: string = '(function(){' +
+      'var bridge=globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN_REGISTRY__;' +
+      'if(!bridge||typeof bridge.snapshot!=="function")return "";' +
+      'try{return JSON.stringify(bridge.snapshot());}catch(_){return "";}' +
+      '})()';
+    let raw: string = '';
+    try {
+      raw = await this.controller.runJavaScript(script);
+    } catch (_) {
+      return;
+    }
+    if (surface !== this.surfaceKey()) { return; }
+    const snapshot: DesktopSettingsDomainRegistrySnapshot | undefined = parseDomainRegistrySnapshot(raw);
+    if (snapshot === undefined || !snapshot.ready) { return; }
+    if (snapshot.error.length > 0) {
+      this.fail();
+      return;
+    }
+    this.registryState = STATE_READY;
+    this.report(snapshot.slots);
+  }
+
+  /** 注册表预检宿主；同单槽宿主，组件只能写在 @Builder 里。 */
+  @Builder
+  private pageWeb(surface: string) {
+    Web({ src: 'about:blank', controller: this.controller, incognitoMode: !this.shareStorage })
+      .key('desktopSettingsDomainRegistry-' + this.targetEpoch)
+      .width('100%').height('100%')
+      .backgroundColor(Color.Transparent)
+      .javaScriptAccess(true)
+      .domStorageAccess(true)
+      .databaseAccess(false)
+      .fileAccess(false)
+      .geolocationAccess(false)
+      .mixedMode(MixedMode.None)
+      .multiWindowAccess(false)
+      .runJavaScriptOnDocumentStart(this.startScripts())
+      .onControllerAttached((): void => {
+        if (surface !== this.surfaceKey()) { return; }
+        this.controllerAttached = true;
+        try {
+          this.origin = url.URL.parseURL(this.hostUrl()).origin;
+        } catch (_) {
+          this.origin = '';
+        }
+        this.loadSurface();
+      })
+      .onPageBegin((_event: OnPageBeginEvent): void => {
+        if (surface !== this.surfaceKey()) { return; }
+        this.documentReady = false;
+      })
+      .onPageEnd((event: OnPageEndEvent): void => {
+        if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)) { return; }
+        this.documentReady = true;
+        this.startPolling();
+      })
+      .onErrorReceive((event: OnErrorReceiveEvent): void => {
+        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()) { this.fail(); }
+      })
+      .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
+        if (surface === this.surfaceKey() && this.alive && event.request.isMainFrame()
+          && event.response.getResponseCode() >= 400) {
+          this.fail();
+        }
+      })
+      .onRenderExited((_event: OnRenderExitedEvent): void => {
+        if (surface === this.surfaceKey() && this.alive) { this.fail(); }
+      })
+      .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
+      .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })
+  }
+
+  build() {
+    Column() {
+      if (this.webMounted()) {
+        this.pageWeb(this.surfaceKey())
+      }
+    }
+    .width(1)
+    .height(1)
+    .opacity(0)
+    .hitTestBehavior(HitTestMode.None)
+    .accessibilityLevel('no-hide-descendants')
+  }
+}

@@ -5,9 +5,52 @@ import { desktopUserMessageClipboardText } from './DesktopUserMessageActionsMode
 import { Fs, Radius } from 'appstate';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
+import { DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT, DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE } from './DesktopNativePluginSurface';
 
 const COPY_FEEDBACK_MS: number = 1600;
 const TOOLTIP_DELAY_MS: number = 350;
+
+/**
+ * 四个用户子槽动作的**唯一来源**：顺序、模式与标题都只在这里定义一次。
+ * 每一行是否出现只由该模式自己的注册读数决定（面板逐槽精确门禁），
+ * 表里没有的模式永远不会长出一行——空态不增加入口。
+ */
+const DESKTOP_USER_SLOT_MODES: string[] = [
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES, DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT, DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE
+];
+
+/** 模式 → 该行标题资源；未列出的模式返回 undefined，调用点据此直接跳过（fail closed）。 */
+function desktopUserSlotMenuTitle(mode: string): Resource | undefined {
+  if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
+    return $r('app.string.desktop_native_plugin_user_images_title');
+  }
+  if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) {
+    return $r('app.string.desktop_native_plugin_user_content_title');
+  }
+  if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) {
+    return $r('app.string.desktop_native_plugin_user_text_title');
+  }
+  if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) {
+    return $r('app.string.desktop_native_plugin_user_text_node_title');
+  }
+  return undefined;
+}
+
+/**
+ * 用户消息子槽的宿主锚点 id：四模式按**真实气泡矩形**定位时，Workspace 用同一套 id
+ * 经 `getRectangleById` 读取节点 key 的当前矩形。文本族取气泡本体，图片族取图片网格。
+ * 前缀固定、只拼接消息 id，保证打开浮层与滚动重读时指向同一节点。
+ */
+export function desktopUserSlotBubbleNodeId(messageId: string): string {
+  return 'desktopUserSlotBubble-' + messageId;
+}
+
+export function desktopUserSlotImagesNodeId(messageId: string): string {
+  return 'desktopUserSlotImages-' + messageId;
+}
 
 @Component
 export struct DesktopUserMessageActions {
@@ -21,7 +64,18 @@ export struct DesktopUserMessageActions {
   @Prop locale: string = 'en';
   /** 原版「用户消息前」插件扩展入口：布尔值由面板按权威 user 消息 id 判定后传入。 */
   @Prop showOriginalUserBefore: boolean = false;
+  /**
+   * 用户节点四个子槽的逐行可用性：由面板按「当前会话真实外部注册 + 这条消息的内容」判定。
+   * 默认 false ⇒ 没有注册（或还没拿到注册读数）时这一行根本不存在，
+   * 与当前版本「原版未注册不渲染」一致；不因为缺读数就整块删掉已有入口。
+   */
+  @Prop showUserSlotImages: boolean = false;
+  @Prop showUserSlotContent: boolean = false;
+  @Prop showUserSlotText: boolean = false;
+  @Prop showUserSlotTextNode: boolean = false;
   onOriginalUserBefore: () => void = (): void => {};
+  /** 用户节点子槽（images / content / text / text-node）：每个子槽一个原生挂载点。 */
+  onOriginalUserSlot: (mode: string) => void = (_mode: string): void => {};
 
   @State private copied: boolean = false;
   @State private actionHovered: boolean = false;
@@ -96,6 +150,58 @@ export struct DesktopUserMessageActions {
     this.copied = false;
   }
 
+  /**
+   * 菜单是否还有至少一行：前段链（`user-before`）或四个子槽任一真实可用。
+   * 全都没有时连「插件扩展」按钮都不出现——原版未注册时也不渲染这个入口。
+   */
+  private hasExtensionRows(): boolean {
+    if (this.showOriginalUserBefore) { return true; }
+    for (let i = 0; i < DESKTOP_USER_SLOT_MODES.length; i++) {
+      if (this.userSlotEnabled(DESKTOP_USER_SLOT_MODES[i])) { return true; }
+    }
+    return false;
+  }
+
+  /** 单个子槽**自己**的注册读数：未知模式一律 false，绝不因为别的子槽可用而连带放行。 */
+  private userSlotEnabled(mode: string): boolean {
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) { return this.showUserSlotImages; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) { return this.showUserSlotContent; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) { return this.showUserSlotText; }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) { return this.showUserSlotTextNode; }
+    return false;
+  }
+
+  /**
+   * 用户节点插件菜单：前段链与四个子槽各占一行，每行只交回自己的精确模式。
+   *
+   * 每行都是**按真实注册与消息内容**条件加入：面板保证子槽只有在当前会话确有外部注册、
+   * 且这条消息确有对应内容（图片 / 内容栈 / 文本）时才为真；未知 / 未注册 / 换会话 /
+   * 插件停用都会让该行消失，而不是留下一个点了没反应的失效入口。
+   * 仍在点击后由页面报 `user-slot-unregistered` 兜底：原生浮层不点亮，气泡保持原样。
+   */
+  private extensionMenuRows(): MenuElement[] {
+    const rows: MenuElement[] = [];
+    if (this.showOriginalUserBefore) {
+      rows.push({
+        value: $r('app.string.desktop_native_plugin_user_before_title'),
+        action: (): void => { this.onOriginalUserBefore(); },
+      });
+    }
+    // 四个子槽按同一张表逐个判定：表顺序、标题与模式来自同一处，行与动作不会错位；
+    // 未注册 / 未知模式的行直接跳过，不存在"点了没反应"的空入口。
+    for (let i = 0; i < DESKTOP_USER_SLOT_MODES.length; i++) {
+      const mode: string = DESKTOP_USER_SLOT_MODES[i];
+      if (!this.userSlotEnabled(mode)) { continue; }
+      const title: Resource | undefined = desktopUserSlotMenuTitle(mode);
+      if (title === undefined) { continue; }
+      rows.push({
+        value: title,
+        action: (): void => { this.onOriginalUserSlot(mode); },
+      });
+    }
+    return rows;
+  }
+
   private async copyMessage(): Promise<void> {
     if (this.text.length === 0) { return; }
     const generation: number = ++this.copyGeneration;
@@ -123,7 +229,7 @@ export struct DesktopUserMessageActions {
           .fontSize(this.bodySize - 1).lineHeight(24).fontColor($r('sys.color.font_tertiary'))
           .margin({ right: 12 }).maxLines(1)
       }
-      if (this.showOriginalUserBefore) {
+      if (this.hasExtensionRows()) {
         Button($r('app.string.desktop_native_plugin_user_before_title'))
           .key('desktopUserPluginExtension-' + this.messageId)
           .type(ButtonType.Normal)
@@ -137,7 +243,7 @@ export struct DesktopUserMessageActions {
           .onHover((hovered: boolean): void => { this.extensionHovered = hovered; })
           .onFocus((): void => { this.extensionFocused = true; })
           .onBlur((): void => { this.extensionFocused = false; })
-          .onClick((): void => { this.onOriginalUserBefore(); }).hoverEffect(HoverEffect.Auto)
+          .bindMenu(this.extensionMenuRows()).hoverEffect(HoverEffect.Auto)
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))

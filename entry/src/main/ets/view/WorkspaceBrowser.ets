@@ -19,6 +19,7 @@
 
 import { HubBanner } from './HubBanner';
 import { PendingPane } from './PendingPane';
+import { DesktopSidebarSlotMount } from '../desktop/DesktopSidebarSlotMount';
 import { CoreViewState, Fs, HarmonyIconSize, HubPhase, PendingItem, Radius, SessionListItem, Sp, Sz, WorkspaceItem, formatClock, relativeTimeText, sessionEmptyCopy } from 'appstate';
 
 export interface WorkspaceBrowserFacade {
@@ -62,6 +63,10 @@ export struct WorkspaceBrowser {
   /** 是否紧凑（由挂载方按轨道宽度给） */
 
   @Prop compact: boolean = false;
+  /** 宿主页地址（空串 = 不挂载任何原版槽位，行为与现在一致）。 */
+  @Prop nativePluginLaunchUrl: string = '';
+  /** 侧栏槽位预检命中（已按白名单裁剪；空数组 = 侧栏一个插件面都不起）。 */
+  @Prop sidebarSlots: string[] = [];
 
   /** 会话行的「相对时间 · 钟点」：一分钟以内换成资源里的「刚刚」/ "now"，其余是数字模板。 */
   private sessionTimeText(item: SessionListItem): string {
@@ -306,7 +311,7 @@ export struct WorkspaceBrowser {
       .width('100%')
 
       ForEach(this.f.sessionsOf(w), (s: SessionListItem) => {
-        this.sessionRow(s)
+        this.sessionRow(s, w.path)
       }, (s: SessionListItem) => s.id)
     }
     .width('100%')
@@ -336,8 +341,16 @@ export struct WorkspaceBrowser {
    * 会话行（宽版与窄版**共用同一份**：240vp 下这一行本来就放得下——
    * 名字 + 运行中 + 归档，不需要为窄版再写一遍）。
    */
+  /** 本行是否承载原版逐会话行动作槽（真实 sessionId + 所属工作区双向绑定）。 */
+  private rowActionSlotReady(s: SessionListItem, workspacePath: string): boolean {
+    return this.nativePluginLaunchUrl.length > 0
+      && s.id === this.f.selectedSessionId
+      && s.cwd === workspacePath
+      && this.sidebarSlots.some((row: string): boolean => row === 'sidebar.workspaces.session.row.action');
+  }
+
   @Builder
-  sessionRow(s: SessionListItem) {
+  sessionRow(s: SessionListItem, workspacePath: string) {
         Column({ space: 2 }) {
           Row({ space: Sp.S }) {
             Text(s.title.length > 0 ? s.title : $r('app.string.label_unnamed_session'))
@@ -355,6 +368,23 @@ export struct WorkspaceBrowser {
              * 【为什么没有"取消归档"】线协议里只有 `workspace/archiveSession`，
              * **没有反向端点**——所以这里只提供归档，不造一个点不动的"恢复"。
              */
+            /*
+             * 逐会话行动作槽（`sidebar.workspaces.session.row.action`）。
+             *
+             * 【只挂选中行】原版这一槽每行一份锚点，带 sessionId 才能定位；本仓只给
+             * **当前选中会话**那一行挂一块（其余行保持原生），避免 N 个会话就 N 块 ArkWeb。
+             * 行所属工作区（`s.cwd === workspacePath`）同时校验：同一 sessionId 出现在别的
+             * 工作区分组里时宁可不挂，也不把动作画到错误的树上。
+             */
+            if (this.rowActionSlotReady(s, workspacePath)) {
+              DesktopSidebarSlotMount({
+                launchUrl: this.nativePluginLaunchUrl,
+                slotId: 'sidebar.workspaces.session.row.action',
+                slotSessionId: s.id,
+                compact: true,
+                widthVp: 56
+              })
+            }
             Text($r('app.string.action_archive'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
@@ -432,7 +462,7 @@ export struct WorkspaceBrowser {
       .width('100%')
 
       ForEach(this.f.sessionsOf(w), (s: SessionListItem) => {
-        this.sessionRow(s)
+        this.sessionRow(s, w.path)
       }, (s: SessionListItem) => s.id)
     }
     .width('100%')

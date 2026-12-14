@@ -13,6 +13,9 @@ const client = new URL('../hostcore/plugins/dshm-native-plugin-surface/lib/clien
 const original = readFileSync(client, 'utf8');
 const nativeSurface = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopNativePluginSurface.ets', import.meta.url), 'utf8');
 const conversationPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopConversationPane.ets', import.meta.url), 'utf8');
+const conversationRegionSurface = readFileSync(
+  new URL('../entry/src/main/ets/desktop/DesktopConversationRegionSurface.ets', import.meta.url), 'utf8');
+const processPane = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopProcessPane.ets', import.meta.url), 'utf8');
 const draftReferences = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopDraftReferences.ets', import.meta.url), 'utf8');
 const inputOverlayProxy = readFileSync(new URL('../dshcompat/src/main/ets/InputOverlayProxy.ets', import.meta.url), 'utf8');
 const workspacePage = readFileSync(new URL('../entry/src/main/ets/pages/DesktopWorkspace.ets', import.meta.url), 'utf8');
@@ -26,6 +29,8 @@ const pluginDetailStringsBase = readFileSync(
   new URL('../entry/src/main/resources/base/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
 const pluginDetailStringsEn = readFileSync(
   new URL('../entry/src/main/resources/en_US/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
+const slotContract = JSON.parse(readFileSync(
+  new URL('../tools/lib/webui-slot-contract.json', import.meta.url), 'utf8'));
 const modeConstants = Object.fromEntries([...nativeSurface.matchAll(
   /export const (DESKTOP_NATIVE_PLUGIN_MODE_[A-Z_]+): string = '([^']+)';/g,
 )].map((match) => [match[1], match[2]]));
@@ -2003,6 +2008,34 @@ function checkConversationViews(source) {
   snapshot = api.snapshot();
   assert.equal(snapshot.selected, 'two');
   assert.deepEqual(calls.a.filter((id) => id === 'two'), [], 'an old callback must not receive the new selection');
+
+  // 第五轮接线：会话视图面同时是原生「原版助手渲染」入口的注册信号源。
+  // 只有第三方槽位计入；空注册报 0，清单逐字透出，供 Workspace 的 onChatBodySlots 使用。
+  const signalBoot = (registered) => boot(source, 'conversation-views', {
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'scope-a',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    },
+    ctx: {
+      slots: {
+        entriesOfSlot: (name) => registered.includes(name)
+          ? [{ module: 'third-party-qa', options: {} }] : [],
+        entries: (name) => registered.includes(name)
+          ? [{ module: 'third-party-qa', options: {} }] : [],
+        subscribe: () => () => {},
+      },
+    },
+    querySelectorAll: () => [],
+  });
+  assert.equal(signalBoot([]).api.snapshot().chatBodySlotCount, 0,
+    'conversation-views must report 0 while no third-party body slot is registered');
+  const signal = signalBoot(['conversation.chat.flow', 'conversation.images.content']);
+  assert.equal(signal.api.snapshot().chatBodySlotCount, 1,
+    'the image factory without a third-party definition must not count');
+  assert.deepEqual(owned(signal.api.snapshot().chatBodySlotNames), ['conversation.chat.flow'],
+    'the views surface must carry the registered slot name to the native entry');
 }
 
 /*
@@ -2291,22 +2324,28 @@ function checkActionCard(source) {
 /*
  * assistant-render 正文站注册信号（第二轮）：
  *   · 入口条件由「回复含 Markdown 围栏」的内容启发式，改成按插件注册情况驱动；
- *   · 宿主 client.js 只统计 assistant-step 注册树白名单内的正文槽读数（entriesOfSlot/entries），
- *     读数缺失即空，不臆造；快照沿既有 assistant-actions 快照通道透出计数与槽名清单；
+ *   · 宿主 client.js 只统计 assistant-render 正文槽白名单内的**第三方**注册读数（entriesOfSlot/entries
+ *     的 module 来源 + factory 定义的 registrant），官方随包注册不计；读数缺失即空，不臆造；
+ *     快照沿既有 assistant-actions 快照通道透出计数与槽名清单，且目标未注入时不带出任何槽名；
  *   · ArkUI 侧快照类型字段为 `chatBodySlotCount: number` / `chatBodySlotNames: string[]`。
  */
 function checkAssistantRenderChatBodySignal(source) {
   const timers = [];
-  const slotsFixture = (registered) => ({
-    entriesOfSlot: (name) => registered.includes(name) ? [{}] : [],
-    entries: (name) => registered.includes(name) ? [{}] : [],
+  // 宿主只认第三方来源：夹具条目必须带非随包 module，空对象会被 fail-closed 过滤。
+  const thirdParty = { module: 'third-party-qa', options: {} };
+  const slotsFixture = (registered, factory) => ({
+    entriesOfSlot: (name) => registered.includes(name) ? [thirdParty] : [],
+    entries: (name) => registered.includes(name) ? [thirdParty] : [],
+    ...(typeof factory === 'function' ? { factory } : {}),
     subscribe: () => () => {}
   });
-  const bootSignal = (registered) => boot(source, 'assistant-render', {
-    ctx: { slots: slotsFixture(registered) },
+  const bootSignal = (registered, options = {}) => boot(source, 'assistant-render', {
+    ctx: { slots: slotsFixture(registered, options.factory) },
     globals: {
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
-      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'reply', turn: 4, seq: 20 },
+      ...(options.target === null ? {} : {
+        __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: options.target ?? { messageId: 'reply', turn: 4, seq: 20 },
+      }),
       __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
       setTimeout: (run) => { timers.push(run); return timers.length; },
       clearTimeout: () => {},
@@ -2334,8 +2373,33 @@ function checkAssistantRenderChatBodySignal(source) {
   assert.deepEqual(owned(snapshot.chatBodySlotNames),
     ['conversation.chat.reasoning.body', 'conversation.chat.message.images']);
 
-  // 非白名单槽（视图级 flow / 独立 command 节点）有注册也不计入，防止混进正文信号。
-  const foreign = bootSignal(['conversation.chat.flow', 'conversation.chat.commandview']);
+  // 第五轮：assistant-render 也承载列级 flow / fence / text-interaction。
+  // 三条第三方注册必须逐条进入信号，顺序仍按白名单。
+  const chatSlots = ['conversation.chat.flow', 'conversation.chat.markdown.fence',
+    'conversation.chat.text-interaction'];
+  const chat = bootSignal(chatSlots);
+  snapshot = chat.api.snapshot();
+  assert.equal(snapshot.chatBodySlotCount, 3, 'third-party chat-level body slots must be counted');
+  assert.deepEqual(owned(snapshot.chatBodySlotNames), chatSlots);
+  // 会话隔离：目标未注入（无精确会话 / 消息）时，即使槽位有第三方注册也不得带出信号。
+  assert.equal(bootSignal(chatSlots, { target: null }).api.snapshot().chatBodySlotCount, 0,
+    'an unbound target must not expose third-party body slots');
+  // Factory 槽按 factory 定义来源计数：夹具里没有 factory()，不得凭槽名混入。
+  assert.equal(bootSignal(['conversation.chat.reasoning.content']).api.snapshot().chatBodySlotCount, 0,
+    'a factory name without a third-party factory definition must not count');
+  assert.equal(bootSignal(['conversation.images.content']).api.snapshot().chatBodySlotCount, 0,
+    'the official image factory must not count as third-party');
+  // 真实第三方 factory 定义（registrant 非随包）必须单独计入，不能与槽位条目混淆。
+  const factorySignal = bootSignal([], {
+    factory: (name) => name === 'conversation.images.content'
+      ? { name, registrant: 'third-party-qa' } : undefined,
+  });
+  snapshot = factorySignal.api.snapshot();
+  assert.equal(snapshot.chatBodySlotCount, 1, 'a third-party factory definition must count');
+  assert.deepEqual(owned(snapshot.chatBodySlotNames), ['conversation.images.content']);
+
+  // 非白名单槽（独立 command 节点）有注册也不计入，防止混进正文信号。
+  const foreign = bootSignal(['conversation.chat.commandview']);
   snapshot = foreign.api.snapshot();
   assert.equal(snapshot.chatBodySlotCount, 0, 'a non-whitelist slot must not leak into the body signal');
   assert.deepEqual(owned(snapshot.chatBodySlotNames), []);
@@ -2345,6 +2409,17 @@ function checkAssistantRenderChatBodySignal(source) {
     'the ArkUI snapshot must declare chatBodySlotCount: number');
   assert.ok(nativeSurface.includes('chatBodySlotNames: string[];'),
     'the ArkUI snapshot must declare chatBodySlotNames: string[]');
+  // 第五轮：五个正文子槽必须有原生承载位登记，且解析时按登记过滤。
+  for (const slot of ['conversation.chat.flow', 'conversation.chat.markdown.fence',
+    'conversation.chat.text-interaction', 'conversation.chat.reasoning.content',
+    'conversation.images.content']) {
+    assert.ok(nativeSurface.includes(`'${slot}'`),
+      `the ArkUI body-slot whitelist must carry ${slot}`);
+  }
+  assert.ok(nativeSurface.includes('const CHAT_BODY_SLOT_MOUNTS: string[] = ['),
+    'the ArkUI body-slot mount registry must be an explicit list');
+  assert.ok(nativeSurface.includes('function desktopNativePluginChatBodySlotMount(name: string): string {'),
+    'the ArkUI body-slot mount resolver must exist');
 
   for (const stop of empty.cleanups) stop();
 }
@@ -2381,6 +2456,19 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
   assert.ok(source.includes('mode === MODE_CONVERSATION_NODE || mode === MODE_COMMAND_VIEW ||'),
     'node-family modes must be dispatched from apply()');
 
+  // ── wave5：节点族可见标记 + 轨迹行可重入标记 ─────────────────────────────
+  // 这些是**纯源码锚点**断言，必须排在下面的 boot() 之前：判红变异体会删掉
+  // `SEAT_VISIBLE_ATTR` 声明，若先 boot 就会在运行期抛 `ReferenceError`（不是 /wave5/），
+  // 让 `assert.throws(..., /wave5/)` 归因错位。顺序保证"删声明"先命中本条断言。
+  for (const token of ['const SEAT_VISIBLE_ATTR = ', 'const TRAJECTORY_ROW_SELECTOR = ',
+    'function syncSeatFamilyVisible(', 'function clearSeatFamilyVisible(',
+    'function seatFamilyRegistered(', 'function tagTrajectoryRows(', 'function untagTrajectoryRows(',
+    "const TRAJECTORY_VIEW_ID = 'trajectory';"]) {
+    assert.ok(source.includes(token), `wave5 trajectory surface must keep ${token.trim()}`);
+  }
+  assert.ok(source.includes("prefix + ' ' + SEAT_VISIBLE_SELECTOR + '{visibility:visible!important;"),
+    'node-family CSS must reveal verified seats instead of deriving the assistant-actions root');
+
   // 夹具：command seat 带节点 id；commandview 槽有一条注册。
   const commandSeat = {
     getAttribute: (name) => (name === 'data-chat-node-key' ? 'c1' : null),
@@ -2389,8 +2477,8 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
   const state = boot(source, 'command-view', {
     ctx: {
       slots: {
-        entriesOfSlot: () => [{}],
-        entries: () => [{}],
+        entriesOfSlot: () => [{ module: 'third-party-qa', options: {} }],
+        entries: () => [{ module: 'third-party-qa', options: {} }],
         subscribe: () => () => {},
       },
     },
@@ -2439,7 +2527,898 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
   assert.ok(nativeSource.includes("'assistant-step', 'command-view', 'tool-node', 'user-node', 'trajectory-node'"),
     'the ArkUI kind whitelist must list all five seat kinds');
 
+  const trajectoryRow = (key) => {
+    const attrs = { 'data-trajectory-row-key': key };
+    return {
+      attrs,
+      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      setAttribute: (name, value) => { attrs[name] = String(value); },
+      removeAttribute: (name) => { delete attrs[name]; },
+    };
+  };
+  const trajectoryRows = [trajectoryRow('row-1'), trajectoryRow('row-2')];
+  // 已经是别的族的行（tool-call）不能被轨迹补丁改写成 trajectory —— 族间不串账。
+  const foreignRow = trajectoryRow('row-3');
+  foreignRow.attrs['data-chat-flow-kind'] = 'tool-call';
+  trajectoryRows.push(foreignRow);
+  const trajectoryQuery = (selector) => {
+    if (selector === 'tr[data-trajectory-row-key]') return trajectoryRows;
+    if (selector === '[data-chat-flow-kind="trajectory"]') {
+      return trajectoryRows.filter((row) => row.attrs['data-chat-flow-kind'] === 'trajectory');
+    }
+    return [];
+  };
+  // 真实台账条目必须带外部 owner：轨迹行的可重入标记只在 `conversation.trajectory.images`
+  // 真有第三方注册时成立。空 owner / 随包官方条目会在下面的负向夹具里证明仍被闸住。
+  const trajectoryEntries = () => [{
+    module: 'third-party-qa', options: { id: 'trajectory-view' },
+  }];
+  const trajectoryState = boot(source, 'trajectory-node', {
+    ctx: { slots: {
+      entriesOfSlot: (name) => (name === 'conversation.trajectory.images' ? trajectoryEntries() : []),
+      entries: (name) => (name === 'conversation.trajectory.images' ? trajectoryEntries() : []),
+      subscribe: () => () => {},
+    } },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: trajectoryQuery,
+  });
+  const trajectorySnapshot = trajectoryState.api.snapshot();
+  assert.equal(trajectoryRows[0].attrs['data-chat-flow-kind'], 'trajectory',
+    'the reentrant tagger must give a real trajectory row the canonical kind');
+  assert.equal(trajectoryRows[0].attrs['data-chat-node-key'], 'row-1',
+    'the stock row key must become the seat node key');
+  assert.equal(foreignRow.attrs['data-chat-flow-kind'], 'tool-call',
+    'the tagger must never relabel a row that already belongs to another family');
+  assert.equal(foreignRow.attrs['data-chat-node-key'], undefined,
+    'a foreign family row must not receive a trajectory node key');
+  assert.equal(trajectorySnapshot.ready, true, 'tagged trajectory rows must make the family ready');
+  assert.equal(trajectorySnapshot.seatNodes.filter((entry) => entry.kind === 'trajectory-node').length, 2,
+    'every tagged row must be listed as a trajectory seat');
+  assert.equal(trajectoryRows[0].attrs['data-dshm-native-seat-visible'], 'trajectory-node',
+    'the first verified trajectory seat must be marked visible');
+  for (const stop of trajectoryState.cleanups) stop();
+  assert.equal(trajectoryRows[0].attrs['data-chat-flow-kind'], undefined,
+    'unmount must remove the kind this patch wrote');
+  assert.equal(trajectoryRows[0].attrs['data-trajectory-row-key'], 'row-1',
+    'unmount must keep the stock row identity');
+
+  // 门禁不削弱：只有随包官方 / 无 owner 的台账条目时，stock 行不能补 kind，整族不 ready。
+  // 这两条负向夹具同时证明正向用例用的是真实「外部模块注册」形状，而不是靠放宽门禁取胜。
+  // 随包官方模块要在真实打包上下文里判定：只有进入 BUNDLED_WEB_MODULES 才被排除。
+  const bundledSource = source.replace('/* DSHM_BUNDLED_WEB_MODULES */ []',
+    JSON.stringify(['@deepseek-ai/dsh-client-ui-trajectory']));
+  assert.notEqual(bundledSource, source, 'expected the bundled-module anchor for the trajectory gate');
+  for (const [label, module, base] of [['official', '@deepseek-ai/dsh-client-ui-trajectory', bundledSource],
+    ['ownerless', '', source]]) {
+    const stockRows = [trajectoryRow('row-' + label)];
+    const stockQuery = (selector) => {
+      if (selector === 'tr[data-trajectory-row-key]') return stockRows;
+      if (selector === '[data-chat-flow-kind="trajectory"]') {
+        return stockRows.filter((row) => row.attrs['data-chat-flow-kind'] === 'trajectory');
+      }
+      return [];
+    };
+    const entry = () => [{ module, options: {} }];
+    const blocked = boot(base, 'trajectory-node', {
+      ctx: { slots: {
+        entriesOfSlot: (name) => (name === 'conversation.trajectory.images' ? entry() : []),
+        entries: (name) => (name === 'conversation.trajectory.images' ? entry() : []),
+        subscribe: () => () => {},
+      } },
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        innerHeight: 800,
+      },
+      querySelectorAll: stockQuery,
+    });
+    assert.equal(stockRows[0].attrs['data-chat-flow-kind'], undefined,
+      `an ${label} registration must never relabel a stock trajectory row`);
+    assert.equal(blocked.api.snapshot().ready, false,
+      `an ${label} registration must not make the trajectory family ready`);
+    assert.equal(blocked.api.snapshot().seatNodes.some((row) => row.kind === 'trajectory-node'), false,
+      `an ${label} registration must not leak a trajectory seat`);
+    for (const stop of blocked.cleanups) stop();
+  }
+
   for (const stop of state.cleanups) stop();
+}
+
+/*
+ * 工具族里的 Cordis 业务子槽（真实源码 `CordisRunRow.tsx:121`）：
+ *   · `tool.view.cordis` 是 `cordis_run` 卡内部 `renderSlot(...)` 的 keyed 会话子槽，
+ *     不是 `main-panel` 的 cordis 客户端页；它只进 `tool-node` 族的注册白名单；
+ *   · 注册为外部模块（`dyn/<pluginId>`）：node-lane / tool-node 才算有插件，未注册 /
+ *     随包官方 / 空 owner 一律不 ready，原生工具行照常可读；
+ *   · 子槽本身不新增 seat / kind：可见性与实测矩形都沿父工具 call 的规范 key
+ *     `${'tool-call'.length}:tool-call${callId}`（即 `9:tool-call<callId>`）精确匹配；
+ *   · `main-panel` 的 cordis 定向（`panel.cordis` / `CORDIS_MODULE_PREFIX`）保持原行为。
+ */
+function checkToolNodeCordisSurface(source, nativeSource = nativeSurface) {
+  const cordisSlot = 'tool.view.cordis';
+  assert.ok(source.includes(`const TOOL_VIEW_CORDIS_SLOT = '${cordisSlot}';`),
+    'the cordis tool-view slot must stay a named constant');
+  assert.ok(source.includes(`'tool-node': ['tool.call.toolview', 'tool.call.images', TOOL_VIEW_CORDIS_SLOT]`),
+    'the tool-node family must whitelist the real Cordis business slot');
+  // 与 main-panel 的 cordis 客户端页互不混用：这两处原行为必须原样在。
+  assert.ok(source.includes("const CORDIS_MODULE_PREFIX = 'dyn/';"),
+    'the main-panel cordis module prefix must stay untouched');
+  assert.ok(source.includes('panel.cordis = readCordisPlugin();'),
+    'the main-panel cordis target must keep its own reader');
+  const panelBlock = source.slice(source.indexOf('const wantModule = panel.cordis.length > 0 ?'),
+    source.indexOf(';', source.indexOf('const wantModule = panel.cordis.length > 0 ?')));
+  assert.ok(panelBlock.length > 0 && !panelBlock.includes(cordisSlot),
+    'the main-panel catalog must never borrow the tool-node Cordis slot');
+
+  const makeSeat = (callId) => {
+    const attrs = { 'data-chat-flow-kind': 'tool-call', 'data-chat-node-key': '9:tool-call' + callId };
+    const style = new Map();
+    return {
+      attrs,
+      style: {
+        setProperty: (name, value) => { style.set(name, value); },
+        removeProperty: (name) => { style.delete(name); },
+        get: (name) => style.get(name) ?? null,
+      },
+      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      setAttribute: (name, value) => { attrs[name] = String(value); },
+      removeAttribute: (name) => { delete attrs[name]; },
+    };
+  };
+  const seat = makeSeat('call-7');
+  const query = (selector) => {
+    if (selector === '[data-chat-flow-kind="tool-call"]') return [seat];
+    if (selector === '[data-chat-flow-kind="tool-call"][data-dshm-native-seat-geometry]') {
+      return seat.attrs['data-dshm-native-seat-geometry'] !== undefined ? [seat] : [];
+    }
+    return [];
+  };
+  const bundledSource = source.replace('/* DSHM_BUNDLED_WEB_MODULES */ []',
+    JSON.stringify(['@deepseek-ai/dsh-client-ui-cordis']));
+  assert.notEqual(bundledSource, source, 'expected the bundled-module anchor for the Cordis gate');
+  const bootLane = (module, base = source) => boot(base, 'tool-node', {
+    ctx: { slots: {
+      entriesOfSlot: (name) => (name === cordisSlot ? [{ module, options: { key: 'self' } }] : []),
+      entries: (name) => (name === cordisSlot ? [{ module, options: { key: 'self' } }] : []),
+      subscribe: () => () => {},
+    } },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: query,
+  });
+
+  const state = bootLane('dyn/demo-plugin');
+  let snapshot = state.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a real dynamic Cordis registration must make the tool seat ready');
+  assert.ok(snapshot.seatSlotNames.some((entry) =>
+    entry.kind === 'tool-node' && entry.name === cordisSlot),
+    'the cordis business slot must be carried as a tool-node registration');
+  assert.equal(snapshot.seatNodes.filter((entry) => entry.kind === 'tool-node').length, 1,
+    'the cordis business view must ride the parent tool-call seat, never add a seat');
+  assert.equal(snapshot.seatNodes[0].nodeKey, '9:tool-callcall-7',
+    'the tool seat must carry the exact core tool-call node key');
+  assert.equal(seat.attrs['data-dshm-native-seat-visible'], 'tool-node',
+    'the verified tool seat must be marked visible');
+
+  // 同会话工具 call 精确几何：只按核心 key 命中，跨会话 / 同尾 key 一律不沾光。
+  // 版本号与宿主真实格式一致（`lane-<序号>`，见 DesktopNativePluginSurface.pushNodeGeometry）：
+  // 页面只认带版本的载荷，并把**真正应用过**的版本原样回报给宿主做命中闸门。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'tool-node',
+    rects: [{ key: '9:tool-callcall-7', x: 10, y: 20, width: 100, height: 30 }] }, 'lane-1'), true);
+  assert.equal(seat.style.get('left'), '10px', 'the cordis-bearing tool seat must take its measured x');
+  assert.equal(seat.style.get('top'), '20px', 'the cordis-bearing tool seat must take its measured y');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 1);
+  assert.equal(snapshot.nodeGeometryVersion, 'lane-1',
+    'the anchored snapshot must echo the host version verbatim');
+  assert.equal(snapshot.nodeAnchorSessionId, 's', 'the anchor ledger must belong to the exact session');
+  assert.equal(JSON.stringify(snapshot.nodeAnchors),
+    JSON.stringify([{ key: '9:tool-callcall-7', x: 10, y: 20, width: 100, height: 30 }]),
+    'the seatAnchors snapshot must carry the exact tool-call key and measured rect');
+
+  // 过期 / 空版本：宿主没发版本的推送一律不生效，也不许把上一拍锚定当成新结论。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'tool-node',
+    rects: [{ key: '9:tool-callcall-7', x: 99, y: 99, width: 9, height: 9 }] }), false,
+  'a version-less payload must be refused before it can move a seat');
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'tool-node',
+    rects: [{ key: '9:tool-callcall-7', x: 99, y: 99, width: 9, height: 9 }] }, ''), false,
+  'an empty version must be refused just like a version-less payload');
+  assert.equal(seat.style.get('left'), '10px', 'a refused payload must never move the anchored seat');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.nodeGeometryVersion, 'lane-1', 'a refused payload must not bump the applied version');
+  assert.equal(snapshot.seatAnchored, 1, 'a refused payload must leave the previous anchor in place');
+
+  assert.equal(state.api.setNodeGeometry({ sessionId: 'other', mode: 'tool-node',
+    rects: [{ key: '9:tool-callcall-7', x: 1, y: 1, width: 9, height: 9 }] }, 'lane-2'), false,
+  'a foreign session must never move the cordis-bearing tool seat');
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'tool-node',
+    rects: [{ key: '9:tool-callcall-8', x: 1, y: 1, width: 9, height: 9 }] }, 'lane-3'), true,
+  'a structurally valid payload for another call must be accepted but match nothing');
+  assert.equal(seat.style.get('left'), null, 'a same-tail call id must not inherit another call geometry');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 0);
+  // 一条都没锚定时页面连版本一起收回（fail-closed）：宿主因此既拿不到矩形、也拿不到
+  // 可比的版本，命中区继续关闭 —— 不允许「版本对上了但矩形是旧的」这种半开状态。
+  assert.equal(snapshot.nodeGeometryVersion, '',
+    'a payload that anchors nothing must withdraw the version as well');
+  assert.equal(JSON.stringify(snapshot.nodeAnchors), JSON.stringify([]),
+    'a payload that anchors nothing must report an empty seatAnchors list');
+  for (const stop of state.cleanups) stop();
+
+  // node-lane 复用同一套真实注册判断：只有动态 Cordis 子槽时合并通道也要 ready，
+  // 几何仍按同会话工具 call 的 core key 命中（payload.mode 必须是 node-lane）。
+  const laneSeat = makeSeat('call-9');
+  const laneQuery = (selector) => {
+    if (selector === '[data-chat-flow-kind="tool-call"]') return [laneSeat];
+    if (selector === '[data-chat-flow-kind="tool-call"][data-dshm-native-seat-geometry]') {
+      return laneSeat.attrs['data-dshm-native-seat-geometry'] !== undefined ? [laneSeat] : [];
+    }
+    return [];
+  };
+  const laneState = boot(source, 'node-lane', {
+    ctx: { slots: {
+      entriesOfSlot: (name) => (name === cordisSlot
+        ? [{ module: 'dyn/demo-plugin', options: { key: 'self' } }] : []),
+      entries: (name) => (name === cordisSlot
+        ? [{ module: 'dyn/demo-plugin', options: { key: 'self' } }] : []),
+      subscribe: () => () => {},
+    } },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: laneQuery,
+  });
+  const laneSnapshot = laneState.api.snapshot();
+  assert.equal(laneSnapshot.ready, true,
+    'the merged node lane must become ready from a real dynamic Cordis registration');
+  assert.ok(laneSnapshot.seatSlotNames.some((entry) =>
+    entry.kind === 'tool-node' && entry.name === cordisSlot),
+    'the merged lane must report the Cordis business slot under the tool-node family');
+  assert.equal(laneState.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+    rects: [{ key: '9:tool-callcall-9', x: 12, y: 34, width: 120, height: 28 }] }, 'lane-1'), true);
+  assert.equal(laneSeat.style.get('left'), '12px',
+    'the merged lane must anchor the cordis-bearing tool seat by its exact call key');
+  assert.equal(laneState.api.snapshot().seatAnchored, 1);
+  assert.equal(laneState.api.snapshot().nodeGeometryVersion, 'lane-1',
+    'the merged lane must echo the host version it applied');
+  for (const stop of laneState.cleanups) stop();
+
+  // 门禁：随包官方包或空 owner 不算真实第三方注册，原生工具行保持原样。
+  for (const [label, module, base] of [['bundled', '@deepseek-ai/dsh-client-ui-cordis', bundledSource],
+    ['ownerless', '', source]]) {
+    const blocked = bootLane(module, base);
+    snapshot = blocked.api.snapshot();
+    assert.equal(snapshot.ready, false, `a ${label} ${cordisSlot} registration must not take the seat`);
+    assert.equal(seat.attrs['data-dshm-native-seat-visible'], undefined,
+      `a ${label} ${cordisSlot} registration must not mark the native tool row visible`);
+    assert.equal(snapshot.seatSlotNames.some((entry) => entry.name === cordisSlot), false,
+      `a ${label} ${cordisSlot} registration must not enter the registration signal`);
+    for (const stop of blocked.cleanups) stop();
+  }
+  // ArkUI 侧仍按 node-lane 单面承载工具族，不需要为 Cordis 子槽另开 mode。
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: string = 'node-lane';"),
+    'the native lane must keep carrying tool seats, including Cordis business views');
+}
+
+/*
+ * composer / input / hero 族原版原位面（mode `composer-seats`）：
+ *   · stock 槽锚点按 `data-slot` 逐槽定位，必须落在精确会话的 `[data-conversation-session]` 内；
+ *   · `conversation.composer(.bar)` 只有根 `data-plugin` 是非官方外部模块（真实接管）才 ready；
+ *     官方模块 / 空模块一律 `composer-seat-native-fallback`，原生 composer 保持原样；
+ *   · 其余子槽也只在根或嵌套 `[data-slot]` / `[data-slot-item]` 有第三方真实内容时 ready
+ *     （官方 stock model / permission / hero 内容不得盖掉原生控件）；缺矩形 / 多锚点 / 空内容逐槽回退；
+ *   · 新会话 hero 的 sessionId 尚为空时，只认唯一 phase=hero 的无会话正文里的 hero 根槽，
+ *     绝不跨会话或让空态误命中；
+ *   · “真实内容”只认 `[data-slot-item]` 的真实 children（组件 return null / 空包装不算注册）；
+ *   · composer 接管时 bar 槽让位（不叠两遍）；换会话 / 卸载摘掉钉住的节点样式；
+ *   · ArkUI 侧有 mode 常量、带类型的逐槽快照、矩形注入串与隐藏原生等价的接线。
+ */
+/**
+ * 取 ArkUI 源里某个方法 / 函数的**函数体**（从签名里的第一个 `{` 起按花括号配平）。
+ * 断言只判行为语句，不再把注释逐字写进期望串：注释改一句话就整条红掉，属于假门禁。
+ * @param source - 源文本。
+ * @param signature - 到 `{` 为止的签名（含 `{`）。
+ * @returns 函数体原文（不含最外层花括号）；找不到时为空串。
+ */
+function methodBodyOf(source, signature) {
+  const start = source.indexOf(signature);
+  if (start < 0) return '';
+  const open = start + signature.length - 1;
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(open + 1, i);
+    }
+  }
+  return '';
+}
+
+function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = conversationPane) {
+  const MODE = 'composer-seats';
+  const slots = [
+    'conversation.composer', 'conversation.composer.bar', 'conversation.input.model',
+    'conversation.input.permission', 'conversation.input.plan', 'conversation.input.attachments',
+    'conversation.input.activity', 'conversation.input.placeholder', 'conversation.hero.workspace',
+    'conversation.hero.agentPreset', 'conversation.hero.brand.mark',
+  ];
+  assert.ok(source.includes("const MODE_COMPOSER_SEATS = 'composer-seats';"), 'composer-seats mode must stay a named constant');
+  assert.ok(source.includes('data-slot'), 'the seat scan must use the stock data-slot anchors');
+  assert.ok(source.includes("const COMPOSER_SEAT_SESSION_SELECTOR = '[data-conversation-session]';"),
+    'the seat scan must require the conversation-session subtree');
+  // 矩形表的全局名必须两端逐字一致：页面读 `__DSHM_NATIVE_COMPOSER_SEAT_RECTS__`，
+  // ArkUI 注入的也是同一个；夹具此前误写成 `__DSHM_NATIVE_PLUGIN_...`，导致所有槽
+  // 都量不到矩形、逐槽回退，断言 `an external composer takeover must be ready` 语义失真。
+  assert.ok(source.includes("const COMPOSER_SEATS_RECTS_GLOBAL = '__DSHM_NATIVE_COMPOSER_SEAT_RECTS__';"),
+    'the page must read the exact rect global the ArkUI side injects');
+  assert.ok(source.includes("COMPOSER_SEATS_SCOPE + ' #root{visibility:hidden!important}'"),
+    'composer seats must hide only #root so body portals survive');
+  assert.ok(source.includes("'composer-seat-native-fallback'"),
+    'a registered official composer must fall back to the native composer');
+  assert.ok(source.includes('composerSeatExternal(moduleName)'),
+    'composer takeover must be gated by the external-module test');
+  assert.ok(source.includes('composerSeatExternalContribution(node)'),
+    'every non-takeover seat must require a real third-party contribution, including nested stock-root children');
+  assert.ok(source.includes('composerSeatContributionProbe(state.sessionId)'),
+    'the existing input-overlay snapshot must probe composer seats before a full-page surface is created');
+  // dock 是 composer 的 list 子槽：随整卡钉住，不能再单独占一个座（否则同一行画两遍）。
+  assert.equal(source.includes("seat: 'conversation.composer.dock'"), false,
+    'composer.dock must ride the composer parent, never a duplicate standalone seat');
+  // 契约 via 与真实渲染子树同向：hero.frame 是 scroll body 的 HOC 祖先，不能反过来挂 workspace；
+  // model.options / pane 由 ModelSelect 在模型座内部 renderSlot，directoryFlow 由 WorkspacePicker
+  // 在工作区座内部 renderSlot，才允许 via 父槽。
+  const contractRow = (id) => slotContract.slots.find((row) => row.id === id);
+  assert.equal(contractRow('conversation.hero.frame')?.via, undefined,
+    'hero.frame wraps the scroll body and must not claim workspace as its carrier');
+  assert.equal(contractRow('conversation.hero.frame')?.surface, 'native',
+    'hero.frame has its own isolated native surface now');
+  assert.equal(contractRow('conversation.hero.frame')?.mode, 'hero-frame',
+    'hero.frame must use the dedicated hero-frame mode instead of borrowing composer-seats via');
+  assert.equal(contractRow('conversation.hero.workspace.directoryFlow')?.via, 'conversation.hero.workspace',
+    'directoryFlow is rendered inside the workspace picker');
+  for (const id of ['conversation.input.model.options', 'conversation.input.model.pane']) {
+    assert.equal(contractRow(id)?.via, 'conversation.input.model',
+      `${id} is rendered inside the model seat component`);
+  }
+
+  // ── fake stock DOM：根 data-plugin 与子 [data-slot-item] data-plugin 都可控 ─────
+  const makeBench = (sessionId, options = {}) => {
+    const pinned = new Map();
+    const pluginBySeat = new Map(slots.map((seat) => [seat, 'third-party-qa']));
+    const itemPluginBySeat = new Map();
+    const content = new Map();
+    const items = new Map();
+    const controls = new Map();
+    const owner = { session: options.ownerSession === undefined ? sessionId : options.ownerSession };
+    const heroRoots = options.heroRoots ?? [];
+    const nodeFor = (seat) => {
+      const style = {
+        setProperty: (key, value) => { pinned.set(seat + ':' + key, value); },
+        removeProperty: (key) => { pinned.delete(seat + ':' + key); },
+      };
+      const control = { tagName: 'BUTTON', textContent: 'third-party', getAttribute: () => null };
+      const item = {
+        tagName: 'DIV', textContent: '',
+        get children() { return content.get(seat) ?? []; },
+        getAttribute: (name) => name === 'data-plugin' ? (itemPluginBySeat.get(seat) ?? '')
+          : name === 'data-slot-item' ? '' : null,
+        querySelectorAll: (selector) => selector === '*' ? (content.get(seat) ?? []) : [],
+      };
+      content.set(seat, [control]);
+      controls.set(seat, control);
+      items.set(seat, item);
+      return {
+        style,
+        getAttribute: (name) => name === 'data-plugin' ? (pluginBySeat.get(seat) ?? '')
+          : name === 'data-slot' ? seat : null,
+        closest: (selector) => selector === '[data-conversation-session]'
+          ? { getAttribute: (name) => name === 'data-conversation-session'
+            ? (owner.session.length > 0 ? owner.session : null) : null }
+          : null,
+        querySelectorAll: (selector) => {
+          if (selector === '[data-slot-item]') return [item];
+          if (selector === '[data-plugin],[data-slot],[data-slot-item]') return [item];
+          if (selector === '*') return [item];
+          return [];
+        },
+      };
+    };
+    const nodes = new Map(slots.map((seat) => [seat, nodeFor(seat)]));
+    const rects = {};
+    for (const seat of slots) { rects[seat] = { x: 10, y: 20, width: 100, height: 30 }; }
+    const state = boot(source, MODE, {
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: sessionId,
+        // 与 client.js / DesktopNativePluginSurface.ets 的真实全局逐字一致（无 PLUGIN 段）。
+        __DSHM_NATIVE_COMPOSER_SEAT_RECTS__: rects,
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+      },
+      querySelectorAll: (selector) => {
+        if (selector === '[data-conversation-content]') return heroRoots;
+        const match = /\[data-slot="([^"]+)"\]/.exec(selector);
+        if (match === null) return [];
+        const node = nodes.get(match[1]);
+        return node === undefined ? [] : [node];
+      },
+      documentBody: {},
+    });
+    return { api: state.api, state, pinned, pluginBySeat, itemPluginBySeat, content, items, controls, nodes, rects, owner, heroRoots };
+  };
+
+  const bench = makeBench('s');
+  const { api, pinned, pluginBySeat, itemPluginBySeat, content, items, controls, nodes, rects, owner } = bench;
+  let snapshot = api.snapshot();
+  assert.equal(snapshot.mode, MODE);
+  assert.equal(snapshot.sessionId, 's');
+  const composerSeat = snapshot.seats.find((seat) => seat.id === 'conversation.composer');
+  assert.equal(composerSeat.ready, true, 'an external composer takeover must be ready');
+  const barSeat = snapshot.seats.find((seat) => seat.id === 'conversation.composer.bar');
+  assert.equal(barSeat.ready, false, 'bar must yield to the whole composer takeover');
+  assert.equal(barSeat.error, 'composer-seat-superseded');
+  for (const seat of snapshot.seats.filter((entry) => entry.id !== 'conversation.composer'
+    && entry.id !== 'conversation.composer.bar')) {
+    assert.equal(seat.ready, true, `third-party seat ${seat.id} with content + rect must be ready`);
+    assert.equal(seat.width, 100);
+  }
+  assert.equal(pinned.get('conversation.input.model:position'), 'fixed');
+
+  // 官方 stock 根 + 子项也是官方：所有槽都必须回退原生，不能把模型 / 权限 / hero 盖掉。
+  for (const seat of slots) {
+    pluginBySeat.set(seat, '@deepseek-ai/dsh-client-ui-conversation');
+    itemPluginBySeat.set(seat, '@deepseek-ai/dsh-client-ui-conversation');
+  }
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'official stock content must never surface the seat surface');
+  assert.ok(snapshot.seats.every((seat) => seat.ready === false
+    && seat.error === 'composer-seat-native-fallback'),
+  'official stock content must fall back to every native control');
+  assert.equal(pinned.size, 0, 'official stock content must not pin any original subtree');
+  pluginBySeat.set('conversation.composer', 'third-party-qa');
+
+  // 根 stock + 子 [data-slot-item] 第三方真实内容：模型座仍要露出（嵌套贡献场景）。
+  pluginBySeat.set('conversation.input.model', '@deepseek-ai/dsh-client-ui-model-selection');
+  itemPluginBySeat.set('conversation.input.model', 'third-party-model-option');
+  const nestedRoot = nodes.get('conversation.input.model');
+  const nestedItems = nestedRoot.querySelectorAll('[data-plugin],[data-slot],[data-slot-item]');
+  assert.equal(nestedItems.length, 1, 'fixture must expose the nested slot item');
+  assert.equal(nestedItems[0].getAttribute('data-plugin'), 'third-party-model-option');
+  assert.equal(nestedItems[0].children.length, 1, 'nested item must keep real children');
+  snapshot = api.snapshot();
+  const modelSeatAfterNested = snapshot.seats.find((seat) => seat.id === 'conversation.input.model');
+  assert.equal(modelSeatAfterNested.ready, true,
+    'a stock root with a third-party slot item must surface the seat: ' + JSON.stringify(modelSeatAfterNested));
+  assert.equal(pinned.get('conversation.input.model:position'), 'fixed');
+  // 同一个根、子项改回官方 / 内容为空：立即回退，不能把嵌套列表的 stock 行当成第三方贡献。
+  itemPluginBySeat.set('conversation.input.model', '@deepseek-ai/dsh-client-ui-model-selection');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.model').error,
+    'composer-seat-native-fallback',
+  'an official nested slot item must not surface the seat');
+  assert.equal(pinned.get('conversation.input.model:position'), undefined);
+  itemPluginBySeat.set('conversation.input.model', 'third-party-model-option');
+  content.get('conversation.input.model').length = 0;
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.model').error,
+    'composer-seat-empty',
+  'an empty third-party item must not surface the seat');
+
+  // 空注册：`[data-slot-item]` 只有一个空包装 / 组件 return null ⇒ 该槽不得 ready，
+  // 也不能继续钉住上一拍的节点（否则透明 WebView 会留在原生控件上）。
+  content.get('conversation.composer').length = 0;
+  content.get('conversation.input.model').length = 0;
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.composer').ready, false,
+    'an empty composer registration must not be ready');
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.composer').error,
+    'composer-seat-empty');
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.model').error,
+    'composer-seat-empty');
+  assert.equal(pinned.get('conversation.input.model:position'), undefined,
+    'an empty registration must release the previously pinned seat');
+  content.get('conversation.composer').push(controls.get('conversation.composer'));
+  content.get('conversation.input.model').push(controls.get('conversation.input.model'));
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.composer').ready, true,
+    'the same node must recover once real registered content returns');
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.model').ready, true,
+    'the nested third-party item must recover with its content');
+
+  pluginBySeat.set('conversation.composer', '@deepseek-ai/dsh-client-ui-conversation');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.composer').ready, false,
+    'an official composer module must not take over');
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.composer').error,
+    'composer-seat-native-fallback');
+  pluginBySeat.set('conversation.composer', 'third-party-qa');
+  pluginBySeat.set('conversation.input.placeholder', '@deepseek-ai/dsh-client-ui-conversation');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.placeholder').error,
+    'composer-seat-native-fallback',
+  'an official placeholder chain must not surface the inline seat');
+  pluginBySeat.set('conversation.input.placeholder', 'third-party-qa');
+  for (const seat of slots) {
+    pluginBySeat.set(seat, 'third-party-qa');
+    itemPluginBySeat.set(seat, 'third-party-qa');
+  }
+
+  owner.session = 'other';
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.ok(snapshot.seats.every((seat) => seat.ready === false && seat.error === 'composer-seat-missing'),
+    'a foreign session must not surface any seat');
+  owner.session = 's';
+
+  delete rects['conversation.input.model'];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.model').error,
+    'composer-seat-rect-missing');
+  assert.equal(snapshot.seats.find((seat) => seat.id === 'conversation.input.permission').ready, true);
+
+  // 新会话 hero：sessionId 尚为空时只认唯一 phase=hero 的无会话正文；会话内槽一律不认。
+  const heroRoot = {
+    getAttribute: (name) => name === 'data-conversation-session' ? null
+      : name === 'data-content-phase' ? 'hero' : null,
+    contains: () => true,
+  };
+  const emptyBench = makeBench('', { heroRoots: [heroRoot], ownerSession: '' });
+  let emptySnapshot = emptyBench.api.snapshot();
+  assert.equal(emptySnapshot.sessionId, '');
+  assert.equal(emptySnapshot.seats.find((seat) => seat.id === 'conversation.hero.workspace').ready, true,
+    'the blank hero may surface a third-party workspace seat without a session id');
+  assert.equal(emptySnapshot.seats.find((seat) => seat.id === 'conversation.composer').error,
+    'composer-seats-missing-session',
+  'session-scoped composer seats must never surface in a blank hero');
+  assert.equal(emptySnapshot.ready, true);
+  // 空态里出现第二个无会话 hero 正文 ⇒ 不能挑一个，全部回退。
+  emptyBench.heroRoots.push({
+    getAttribute: (name) => name === 'data-conversation-session' ? null
+      : name === 'data-content-phase' ? 'hero' : null,
+    contains: () => true,
+  });
+  emptySnapshot = emptyBench.api.snapshot();
+  assert.equal(emptySnapshot.ready, false, 'multiple blank hero roots must not surface any seat');
+  assert.equal(emptySnapshot.seats.find((seat) => seat.id === 'conversation.hero.workspace').error,
+    'composer-seat-missing');
+  emptyBench.heroRoots.length = 1;
+  // 同一个 hero 锚点若其实属于别的会话（closest 带非空 session）⇒ 空 id 也不得跨会话命中。
+  emptyBench.owner.session = 'other';
+  emptySnapshot = emptyBench.api.snapshot();
+  assert.equal(emptySnapshot.ready, false, 'an empty session id must not adopt another session hero');
+  emptyBench.owner.session = '';
+  // 空 hero 只有官方 stock 内容 ⇒ 原生 hero 保持不动。
+  emptySnapshot = emptyBench.api.snapshot();
+  for (const seat of slots) { emptyBench.pluginBySeat.set(seat, '@deepseek-ai/dsh-client-ui-conversation'); }
+  emptySnapshot = emptyBench.api.snapshot();
+  assert.equal(emptySnapshot.ready, false, 'official blank hero content must keep the native hero');
+  assert.equal(emptySnapshot.seats.find((seat) => seat.id === 'conversation.hero.workspace').error,
+    'composer-seat-native-fallback');
+
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS: string = 'composer-seats';"),
+    'ArkUI must expose the composer-seats mode constant');
+  assert.ok(nativeSource.includes('composerSeats: DesktopNativeSeatSnapshot[];'),
+    'the ArkUI snapshot must declare composerSeats');
+  assert.ok(nativeSource.includes('composerSeatContribution: boolean;'),
+    'the ArkUI snapshot must carry the input-overlay seat contribution probe');
+  assert.ok(nativeSource.includes('snapshot.composerSeatContribution'),
+    'ArkUI must read the probe from the same input-overlay snapshot');
+  assert.ok(nativeSource.includes('onComposerSeatProbe: (contribution: boolean) => void'),
+    'ArkUI must expose a probe callback to the conversation pane');
+  assert.ok(nativeSource.includes("composerSeatRects: string = '';"),
+    'ArkUI must take the native seat rect map as a prop');
+  assert.ok(nativeSource.includes('globalThis.__DSHM_NATIVE_COMPOSER_SEAT_RECTS__ = ${trimmed};'),
+    'ArkUI must inject the rect map into the page under the exact global');
+  assert.ok(nativeSource.includes("this.onComposerSeats(exact ? this.sessionId : '', ids);"),
+    'ArkUI must publish the per-seat ready ids');
+  assert.ok(paneSource.includes('DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS'),
+    'the conversation pane must mount the composer-seats surface');
+  assert.ok(paneSource.includes('this.composerSeatProbe && this.inputOverlaySurfaceMounted &&'),
+    'the composer-seats WebView must stay unmounted until the input-overlay probe sees a third-party contribution');
+  assert.ok(paneSource.includes('onComposerSeatProbe: (contribution: boolean): void =>'),
+    'the conversation pane must consume the probe callback');
+  assert.ok(paneSource.includes("this.composerSeatReady('conversation.input.model') ? Visibility.Hidden"),
+    'the native model picker must yield to the original model seat');
+  assert.ok(paneSource.includes('this.composerSeatTakeover() ? Visibility.None : Visibility.Visible'),
+    'the native composer must yield on a real external takeover');
+  // 逐槽原位接线：每一族在原生侧都要有实测矩形来源，控件才可能被钉回原位置。
+  for (const seat of ['conversation.composer', 'conversation.composer.bar', 'conversation.input.model',
+    'conversation.input.permission', 'conversation.input.plan', 'conversation.input.attachments',
+    'conversation.input.activity', 'conversation.input.placeholder', 'conversation.hero.workspace',
+    'conversation.hero.agentPreset', 'conversation.hero.brand.mark']) {
+    assert.ok(paneSource.includes(`takeComposerSeatRect('${seat}'`),
+      `the native ${seat} must report its original seat rect`);
+  }
+  // 有原生等价控件的槽：原版就绪即隐藏原生（未就绪立即回退）。
+  for (const seat of ['conversation.input.model', 'conversation.input.permission', 'conversation.input.plan',
+    'conversation.input.attachments', 'conversation.input.activity', 'conversation.hero.agentPreset',
+    'conversation.hero.brand.mark']) {
+    assert.ok(paneSource.includes(`composerSeatReady('${seat}')`),
+      `the native ${seat} must yield to the original registered seat`);
+  }
+  // 停用 / 升级 / 换会话重载时，宿主必须收到空清单；否则上一轮 ready 清单常驻，
+  // 原生输入区控件不回退（`publishComposerSeats` 的“空 === 空”提前返回会吞掉通知）。
+  assert.ok(nativeSource.includes("    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    "      this.onComposerSeats('', '');\n    }"),
+  'a composer-seats restart must push the empty ready list to the host');
+  // 空注册时 a11y / 键盘焦点也要跟着 bodyReady 收回，不能留下一个空壳 WebView 抢焦点。
+  assert.ok(nativeSource.includes("if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    '      return this.bodyReady;\n    }'),
+  'empty composer seats must not stay accessible or focusable');
+  // 空注册是正常结论：外壳保持 READY（不落失败卡），但正文 / 命中严格按 bodyReady 收敛。
+  assert.ok(nativeSource.includes('const exactSeatSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;') &&
+    nativeSource.includes('this.bodyReady = exactSeatSession && snapshot.ready;'),
+  'an exact empty composer seat snapshot must stay non-failing while hidden');
+  assert.ok(nativeSource.includes("if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    '      return this.bodyReady ? 1 : 0;\n    }'),
+  'empty composer seats must keep the Web surface fully transparent');
+  assert.ok(nativeSource.includes("if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    '      return this.bodyReady ? HitTestMode.Default : HitTestMode.None;\n    }'),
+  'empty composer seats must keep the Web surface non-interactive');
+  // 空注册不得留 WebView 遮挡：ready 清单为空时透明且不接命中，页面仍保持挂载（不重复加载）。
+  assert.ok(paneSource.includes("@Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;"),
+    'the pane must watch the plugin epoch so a disable falls back immediately');
+  // 逐字锚定注释会被无关文案调整打红，这里按**方法体**判定：四类探针 + 节点通道复原
+  // + 用户族注册结论作废，一条都不能少（谁被删掉，停用 / 换会话后原生控件就不再回退）。
+  const epochBody = methodBodyOf(paneSource, 'private pluginEpochChanged(): void {');
+  for (const line of [
+    'if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }',
+    'if (this.composerSeatProbe) { this.composerSeatProbe = false; }',
+    'if (this.heroFrameProbe) { this.heroFrameProbe = false; }',
+    'if (this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = false; }',
+    'if (this.nodeLaneBlocked) {',
+    'this.nodeLaneBlocked = false;',
+    'this.nodeLaneRegistered = true;',
+    'this.resetUserNodeSlots();',
+  ]) {
+    assert.ok(epochBody.includes(line),
+      'the pane must clear its ready seat list and probe on a plugin change');
+  }
+  assert.ok(paneSource.includes('.opacity(this.composerSeatReadyIds.length > 0 ? 1 : 0)'),
+    'an empty composer seat list must make the Web surface fully transparent');
+  assert.ok(paneSource.includes('.hitTestBehavior(this.composerSeatReadyIds.length > 0 ? HitTestMode.Transparent : HitTestMode.None)'),
+    'an empty composer seat list must stop the Web surface from taking hits');
+
+  for (const stop of bench.state.cleanups) stop();
+  for (const stop of emptyBench.state.cleanups) stop();
+}
+
+/*
+ * conversation.hero.frame HOC（mode `hero-frame`）：
+ *   · 该槽没有自己的 DOM 标记，只能从 `ctx.slots` 台账确认第三方注册；
+ *   · 有会话只认逐字相等的 `[data-conversation-content]`；无会话只认唯一、
+ *     无 session、phase=hero 的正文——0 / 多 / 属于别的会话一律不猜；
+ *   · 官方注册 / 自家注册 / 空台账都回退 `hero-frame-native-fallback`，绝不画官方壳；
+ *   · scroll 0 / 多、没有真实包裹层、无法钉住逐项报错；
+ *   · 命中后只露出正文根与包裹层装饰，官方滚动正文整棵子树隐藏，原生正文保持；
+ *   · 快照严格 `{mode, sessionId, ready, error}`；卸载摘钉住与桥。
+ */
+function checkHeroFrame(source, nativeSource = nativeSurface, paneSource = conversationPane) {
+  const MODE = 'hero-frame';
+  assert.ok(source.includes("const MODE_HERO_FRAME = 'hero-frame';"),
+    'hero-frame mode must stay a named constant');
+  assert.ok(source.includes('function heroFrameContributionProbe()'),
+    'the third-party HOC must be confirmed from the slot ledger');
+  assert.ok(source.includes("entriesOfSlot('conversation.hero.frame')"),
+    'the probe must read the exact hero.frame ledger key');
+  assert.ok(source.includes("'hero-frame-native-fallback'"),
+    'official / empty registrations must fall back to the native body');
+  assert.ok(source.includes("HERO_FRAME_SCOPE + ' #root{visibility:hidden!important}'"),
+    'hero-frame must hide only #root so body portals survive');
+  assert.ok(source.includes("HERO_FRAME_SCOPE + ' ' + HERO_FRAME_CONTENT_SELECTOR + ' *{visibility:visible!important}'"),
+    'the HOC wrapper and its decoration must be revealed');
+  assert.ok(source.includes("+ '{visibility:hidden!important}'"),
+    'the official scroll body subtree must stay hidden so native content remains');
+  const frameRow = slotContract.slots.find((row) => row.id === 'conversation.hero.frame');
+  assert.equal(frameRow?.surface, 'native', 'the contract must mark hero.frame native');
+  assert.equal(frameRow?.mode, MODE, 'the contract must point at the dedicated hero-frame mode');
+  assert.equal(frameRow?.via, undefined, 'hero.frame must never borrow a parent slot through via');
+
+  /** 假正文根：样式表、会话 / phase 属性、唯一 scroll、可选包裹层。 */
+  const makeRoot = (session = 's', phase = 'active', wrapped = true) => {
+    const pinned = new Map();
+    const style = {
+      setProperty: (key, value) => { pinned.set(key, value); },
+      removeProperty: (key) => { pinned.delete(key); },
+    };
+    const scroll = {
+      tagName: 'DIV', textContent: 'stock body',
+      getAttribute: () => null, querySelectorAll: () => [],
+      parentElement: null,
+    };
+    const root = {
+      style,
+      tagName: 'DIV',
+      textContent: 'stock conversation',
+      children: [],
+      getAttribute: (name) => name === 'data-conversation-session' ? session
+        : name === 'data-content-phase' ? phase : null,
+      querySelectorAll: (selector) => {
+        if (selector === '[data-conversation-scroll]') return scrolls;
+        return [];
+      },
+      parentElement: null,
+    };
+    const wrapper = {
+      tagName: 'DIV', textContent: 'third-party frame',
+      getAttribute: () => null, querySelectorAll: () => [],
+      parentElement: root, children: [scroll],
+    };
+    scroll.parentElement = wrapped ? wrapper : root;
+    root.children = wrapped ? [wrapper] : [scroll];
+    const scrolls = [scroll];
+    return { root, scroll, wrapper, style, pinned, scrolls };
+  };
+
+  const makeBench = (sessionId, options = {}) => {
+    const frames = options.frames ?? [makeRoot(sessionId, options.phase ?? 'active', options.wrapped !== false)];
+    const entries = options.entries ?? [{ module: 'third-party-qa', options: { id: 'qa-frame' } }];
+    const slots = {
+      entriesOfSlot: (name) => name === 'conversation.hero.frame' ? entries : [],
+      entries: (name) => name === 'conversation.hero.frame' ? entries : [],
+      subscribe: () => () => {},
+    };
+    const state = boot(source, MODE, {
+      ctx: { slots },
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: sessionId,
+        innerWidth: 1280,
+        innerHeight: 800,
+      },
+      querySelectorAll: (selector) => selector === '[data-conversation-content]'
+        ? frames.map((frame) => frame.root) : [],
+      documentBody: {},
+    });
+    return { api: state.api, state, frames, entries, slots };
+  };
+
+  const bench = makeBench('s');
+  let snapshot = bench.api.snapshot();
+  assert.equal(snapshot.mode, MODE);
+  assert.equal(snapshot.sessionId, 's');
+  assert.equal(snapshot.ready, true, 'a third-party HOC with one exact body must be ready');
+  assert.equal(snapshot.error, '');
+  assert.deepEqual(Object.keys(snapshot).sort(), ['error', 'mode', 'ready', 'sessionId'],
+    'the hero-frame snapshot must stay the strict read-only shape');
+  assert.equal(bench.frames[0].pinned.get('position'), 'fixed',
+    'the isolated body root must be pinned to the native rect');
+  assert.equal(bench.frames[0].pinned.get('pointer-events'), 'none',
+    'the decoration layer must never eat native hits');
+
+  // 官方注册 / 空台账：都不得露出，且上一拍的钉住必须撤销。
+  bench.entries.length = 0;
+  bench.entries.push({ module: '@deepseek-ai/dsh-client-ui-conversation', options: { id: 'official' } });
+  snapshot = bench.api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'hero-frame-native-fallback');
+  assert.equal(bench.frames[0].pinned.get('position'), undefined,
+    'an official layer must release the previous pin');
+  bench.entries.length = 0;
+  snapshot = bench.api.snapshot();
+  assert.equal(snapshot.error, 'hero-frame-native-fallback', 'an empty ledger must not surface the frame');
+  bench.entries.push({ module: 'third-party-qa', options: { id: 'qa-frame' } });
+
+  // 目标正文缺失 / 多个 / 属于别的会话。
+  let roots = [];
+  let missingBench = makeBench('s', { frames: roots });
+  assert.equal(missingBench.api.snapshot().error, 'hero-frame-missing');
+  missingBench.state.cleanups.forEach((stop) => stop());
+  let twoRoots = makeBench('s', { frames: [makeRoot('s'), makeRoot('s')] });
+  assert.equal(twoRoots.api.snapshot().error, 'hero-frame-ambiguous');
+  twoRoots.state.cleanups.forEach((stop) => stop());
+  let foreign = makeBench('s', { frames: [makeRoot('other')] });
+  assert.equal(foreign.api.snapshot().error, 'hero-frame-missing',
+    'a foreign conversation body must never satisfy the target session');
+  foreign.state.cleanups.forEach((stop) => stop());
+
+  // scroll 0 / 多、没有真实包裹层。
+  const noScroll = makeRoot('s');
+  noScroll.scrolls.length = 0;
+  let scrollBench = makeBench('s', { frames: [noScroll] });
+  assert.equal(scrollBench.api.snapshot().error, 'hero-frame-scroll-missing');
+  scrollBench.state.cleanups.forEach((stop) => stop());
+  const twoScroll = makeRoot('s');
+  twoScroll.scrolls.push({ parentElement: twoScroll.wrapper, getAttribute: () => null, querySelectorAll: () => [] });
+  scrollBench = makeBench('s', { frames: [twoScroll] });
+  assert.equal(scrollBench.api.snapshot().error, 'hero-frame-scroll-ambiguous');
+  scrollBench.state.cleanups.forEach((stop) => stop());
+  const bare = makeRoot('s', 'active', false);
+  bare.root.children = [bare.scroll];
+  const nakedBench = makeBench('s', { frames: [bare] });
+  assert.equal(nakedBench.api.snapshot().error, 'hero-frame-empty-decoration',
+    'a registered layer that renders no wrapping decoration must not surface');
+  nakedBench.state.cleanups.forEach((stop) => stop());
+
+  // 新会话：sessionId 为空时只认唯一、无 session、phase=hero 的正文。
+  const hero = makeRoot('', 'hero');
+  const emptyBench = makeBench('', { frames: [hero] });
+  snapshot = emptyBench.api.snapshot();
+  assert.equal(snapshot.sessionId, '');
+  assert.equal(snapshot.ready, true, 'a unique blank hero with a third-party frame must be ready');
+  const secondHero = makeRoot('', 'hero');
+  emptyBench.frames.push(secondHero);
+  // querySelectorAll 已在 boot 时绑定；直接替换 fixture 数组不会生效，改用新 bench 验证多锚点。
+  emptyBench.state.cleanups.forEach((stop) => stop());
+  const doubleHero = makeBench('', { frames: [makeRoot('', 'hero'), makeRoot('', 'hero')] });
+  assert.equal(doubleHero.api.snapshot().error, 'hero-frame-ambiguous',
+    'multiple blank hero roots must never be guessed');
+  doubleHero.state.cleanups.forEach((stop) => stop());
+  const foreignHero = makeBench('', { frames: [makeRoot('other', 'hero')] });
+  assert.equal(foreignHero.api.snapshot().error, 'hero-frame-missing',
+    'an empty target must not adopt another session hero');
+  foreignHero.state.cleanups.forEach((stop) => stop());
+  const activeWithoutSession = makeBench('', { frames: [makeRoot('', 'active')] });
+  assert.equal(activeWithoutSession.api.snapshot().error, 'hero-frame-missing',
+    'without a session only the phase=hero body is a valid anchor');
+  activeWithoutSession.state.cleanups.forEach((stop) => stop());
+
+  // 卸载：撤桥、摘钉住、撤根属性。
+  const cleanupBench = makeBench('s');
+  cleanupBench.api.snapshot();
+  assert.equal(cleanupBench.frames[0].pinned.get('position'), 'fixed');
+  cleanupBench.state.cleanups.forEach((stop) => stop());
+  assert.equal(cleanupBench.state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
+    'unmount must withdraw the hero-frame bridge');
+  assert.equal(cleanupBench.frames[0].pinned.get('position'), undefined,
+    'unmount must release the isolated body root');
+  assert.equal(cleanupBench.state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
+    'unmount must remove the mode attribute');
+
+  // ArkUI 半边：常量、归一化、探测位、闸门与挂载条件。
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME: string = 'hero-frame';"),
+    'ArkUI must expose the hero-frame mode constant');
+  assert.ok(nativeSource.includes('  if (value === DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME) {\n' +
+    '    return DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME;\n  }'),
+  'the hero-frame mode must stay in the surface mode allowlist');
+  assert.ok(nativeSource.includes('heroFrameContribution: boolean;'),
+    'the ArkUI snapshot must declare heroFrameContribution');
+  assert.ok(nativeSource.includes('heroFrameContribution: value.heroFrameContribution === true'),
+    'the snapshot script must carry the hero-frame probe explicitly');
+  assert.ok(nativeSource.includes('onHeroFrameProbe: (contribution: boolean) => void'),
+    'ArkUI must expose the hero-frame probe callback');
+  assert.ok(nativeSource.includes('private heroFrameMode(): boolean {'),
+    'ArkUI must dispatch hero-frame through a dedicated helper');
+  // 真实 ArkUI 把 approval 与 hero-frame 合在同一透明档：hero-frame 只是其中一个入口，
+  // 但结论必须仍是「正文未就绪即 0」，不能被任一兄弟模式拉成不透明。
+  assert.ok(nativeSource.includes("if (this.approvalSurfaceMode() || this.heroFrameMode()) {\n" +
+    '      return this.bodyReady ? 1 : 0;\n    }'),
+  'an unready hero frame must stay fully transparent');
+  assert.ok(nativeSource.includes("if (this.heroFrameMode()) { return HitTestMode.None; }"),
+    'hero-frame must never take hits from the native body');
+  assert.ok(nativeSource.includes("if (this.heroFrameMode()) { return false; }"),
+    'hero-frame must never steal keyboard focus');
+  assert.ok(paneSource.includes('DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME'),
+    'the conversation pane must mount the hero-frame surface');
+  assert.ok(paneSource.includes('onHeroFrameProbe: (contribution: boolean): void =>'),
+    'the pane must consume the hero-frame probe callback');
+  assert.ok(paneSource.includes('private showsHeroFrameSurface(): boolean {'),
+    'the pane must gate the hero-frame surface through one predicate');
+  const gateStart = paneSource.indexOf('private showsHeroFrameSurface(): boolean {');
+  const gateEnd = paneSource.indexOf('\n  }', gateStart);
+  const gate = gateStart >= 0 && gateEnd > gateStart ? paneSource.slice(gateStart, gateEnd) : '';
+  assert.ok(gate.includes('return this.showsNewSessionHero();'),
+    'a blank new session may mount only through the unique hero condition');
+  assert.ok(paneSource.includes('.hitTestBehavior(HitTestMode.None)'),
+    'the hero-frame WebView must stay transparent to input');
 }
 
 /*
@@ -2823,25 +3802,49 @@ function checkSidebarSessionRowSurface(source) {
     'the card container and its inner stack must route their hit mode through the content gate');
   // 只在失败态禁用：`enabled(false)` 会把这条 ArkWeb 的文档加载一起冻住，卡永远量不到内容
   // （2026-12-12 真机：按 bodyReady 禁用时卡页恒 about:blank、高度恒为探测值）。
-  assert.ok(source.includes('.enabled(this.rowProjectionMode() ? this.surfaceState !== STATE_FAILED : true)'),
+  // 行内投影与 `plugins.*` 槽位内嵌共用同一闸门，两种形态都必须在加载期放行。
+  assert.ok(source.includes('  private surfaceWebEnabled(): boolean {\n' +
+    '    return !(this.rowProjectionMode() || this.managerSlotMode()) || this.surfaceState !== STATE_FAILED;\n  }'),
+    'the row projection and manager slot webs must share one failure-only enable gate');
+  assert.ok(source.includes('.enabled(this.surfaceWebEnabled())'),
     'the row projection web must stay enabled while it loads, or the document never starts');
+  assert.equal(source.includes('.enabled(this.rowProjectionMode() || this.managerSlotMode()'),
+    false, 'the failure gate must be a named predicate, not an inline expression');
   assert.ok(source.includes("if (this.rowProjectionMode()) { this.onRowProjectionHover(hovered); }"),
     'the row projection must report its own hover so the host can hold the anchor');
   assert.ok(source.includes('if (this.rowProjectionMode()) { return false; }'),
     'the row projection must never take keyboard focus away from the native rows');
-  assert.ok(source.includes('!this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode()) { this.statusOverlay() }'),
-    'the row projection must never paint the loading / failure card');
+  // 行内投影 / 侧栏页脚 / 管理器 / 侧栏槽位 / 用户子槽都是"就地透明投影"：加载期不画居中卡。
+  // 断言按谓词集合核对：换行与先后顺序随合并变化，但这六个互斥条件一个都不能少。
+  const statusGateMatch = source.replace(/\s+/g, ' ')
+    .match(/if \(([^;{}]*?)\) \{ this\.statusOverlay\(\) \}/);
+  assert.ok(statusGateMatch !== null,
+    'the row projection must be gated by a named status-card predicate');
+  const statusGateTerms = statusGateMatch[1].split(' && ').map((term) => term.trim());
+  for (const term of statusGateTerms) {
+    assert.ok(/^!this\.[A-Za-z]+Mode\(\)$/.test(term),
+      `the loading / failure card gate must stay a conjunction of mode guards, saw ${term}`);
+  }
+  for (const predicate of ['inlineActionMenu', 'rowProjection', 'sidebarFooter', 'managerSlot',
+    'sidebarSlot', 'userSlot']) {
+    assert.ok(statusGateTerms.includes(`!this.${predicate}Mode()`),
+      `the ${predicate} projection must never paint the loading / failure card`);
+  }
   assert.ok(source.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||'),
     'the row projection must share the workspace storage or first-run dialogs replay forever');
 
   const start = source.indexOf('    // 行内投影只认精确会话');
-  const end = source.indexOf('    // 页脚投影：没有会话闸门', start);
+  // 行内投影分支止于下一个形态分支；不能把 sidebar-slot / footer 的同一句
+  // `this.bodyReady = next > 0;` 也算进行内块，否则"去掉行内高度闸"的自测变异会漏红。
+  const end = source.indexOf('    // 侧栏槽位投影：与页脚同一条纪律', start);
   assert.ok(start >= 0 && end > start, 'the row projection snapshot branch must stay extractable');
   const block = source.slice(start, end);
   assert.ok(block.includes('snapshot.sessionId === this.sessionId'),
     'the row projection must only accept the injected session');
   assert.ok(block.includes('snapshot.contentHeight'),
     'the row projection must size itself from the page-measured height');
+  assert.ok(block.includes('this.rowProjectionHeight !== next'),
+    'the row projection must keep its measured height gate');
   assert.ok(block.includes('this.bodyReady = next > 0;'),
     'the row projection must stay hidden until the page reports a real height');
 
@@ -3877,10 +4880,17 @@ function checkInputOverlaySnapshotScript(source) {
     'MAX_CHAT_BODY_SLOTS']) {
     assert.ok(Number.isSafeInteger(numericConstants[name]), `snapshot numeric bound ${name} must remain explicit`);
   }
+  // snapshotScript 的字符串模板在运行期还要读侧栏槽位白名单的长度；从源码提取同一份常量，
+  // 让被测片段与生产同源，而不是在沙箱里裸成 ReferenceError。
+  const sidebarSlotIdsMatch = source.match(/const DESKTOP_SIDEBAR_SLOT_IDS: string\[\] = \[([\s\S]*?)\];/);
+  assert.ok(sidebarSlotIdsMatch, 'snapshot sidebar slot whitelist must stay explicit');
+  const sidebarSlotIds = [...sidebarSlotIdsMatch[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.ok(sidebarSlotIds.length > 0, 'snapshot sidebar slot whitelist must not be empty');
   const SnapshotSurface = runInNewContext(stripTypeScriptTypes(
     `class InputOverlaySnapshotSurface {\n${fragments.join('\n')}\n}\nInputOverlaySnapshotSurface`, { mode: 'strip' }), {
       ...modeConstants,
       ...numericConstants,
+      DESKTOP_SIDEBAR_SLOT_IDS: sidebarSlotIds,
       desktopNativePluginSurfaceMode: nativeModeFunction(source),
     }, { timeout: 1000 });
   const surface = new SnapshotSurface();
@@ -4069,6 +5079,15 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     pane.pluginLaunchUrl = 'https://client.example/plugins';
     pane.inputOverlaySurfaceMounted = false;
     pane.inputOverlaySurfaceSession = '';
+    // 换会话分支会清空原版座位缓存并撤销侧槽预留；夹具必须带着生产的初始字段。
+    pane.composerSeatSurfaceMounted = false;
+    pane.composerSeatReadyIds = [];
+    pane.composerSeatBox = new Map();
+    pane.composerSeatRects = '';
+    pane.inputRightWidth = 0;
+    pane.inputRightAnchor = '';
+    pane.inputLeftWidth = 0;
+    pane.inputLeftAnchor = '';
     pane.composerControlsVisible = () => true;
     pane.inputOverlayCaptureSerial = 0;
     pane.inputOverlayCaptureJson = '';
@@ -4318,8 +5337,10 @@ function checkInputOverlaySurfaceMount(source) {
   assert.match(source, /if \(this\.inputOverlaySurfaceMounted && this\.pluginLaunchUrl\.length > 0 &&\s*this\.sessionId\.length > 0 &&/,
     'the native Web surface must render only after the mount latch and exact target are ready');
   const start = source.indexOf('  private updateInputOverlaySurfaceMount(): void {');
+  const helperStart = source.indexOf('  private resetInputRightPlaceholder(): void {', start);
   const end = source.indexOf('\n  private completeComposerHydrationIfApplied(): boolean {', start);
-  assert.ok(start >= 0 && end > start, 'input-overlay mount gate must stay extractable');
+  assert.ok(start >= 0 && helperStart > start && end > helperStart,
+    'input-overlay mount gate and its side-slot reset helper must stay extractable');
   const method = source.slice(start, end);
   const Surface = runInNewContext(stripTypeScriptTypes(
     `class InputOverlayMountSurface {\n${method}\n}\nInputOverlayMountSurface`, { mode: 'strip' }), {},
@@ -4337,6 +5358,17 @@ function checkInputOverlaySurfaceMount(source) {
   surface.composerSession = 'session-A';
   surface.inputOverlayStateSessionReady = true;
   surface.composerHydratingSession = '';
+  // 会话切换分支会清空原版座位缓存并撤销侧槽预留；这些字段必须与生产初始状态一致。
+  surface.composerSeatSurfaceMounted = false;
+  surface.composerSeatProbe = false;
+  surface.composerSeatReadyIds = [];
+  surface.composerSeatBox = new Map();
+  surface.composerSeatRects = '';
+  surface.inputRightCaptureJson = '';
+  surface.inputRightWidth = 0;
+  surface.inputRightAnchor = '';
+  surface.inputLeftWidth = 0;
+  surface.inputLeftAnchor = '';
   let mountTransitions = 0;
   const update = () => {
     const before = surface.inputOverlaySurfaceMounted;
@@ -4364,6 +5396,12 @@ function checkInputOverlaySurfaceMount(source) {
   update();
   assert.equal(surface.inputOverlaySurfaceMounted, true, 'the exact hydrated session mounts when controls are visible');
   assert.equal(mountTransitions, 1);
+  assert.equal(surface.composerSeatSurfaceMounted, false,
+    'without a third-party seat probe the composer-seats WebView must stay unmounted');
+  surface.composerSeatProbe = true;
+  update();
+  assert.equal(surface.composerSeatSurfaceMounted, true,
+    'the probe plus an exact hydrated session may mount the composer-seats surface');
 
   // Same-session snapshot loading, draft edits, and busy changes do not flicker
   // the mounted surface or re-open its one-shot session attachment.
@@ -4376,6 +5414,23 @@ function checkInputOverlaySurfaceMount(source) {
   assert.equal(surface.inputOverlaySurfaceMounted, true);
   assert.equal(mountTransitions, 1, 'same-session loading and edits must not trigger another mount');
 
+  // Same-session updates must preserve the original seat cache and the side-slot reservation.
+  surface.composerSeatBox.set('conversation.composer', [1, 2, 3, 4]);
+  surface.composerSeatReadyIds = ['conversation.composer'];
+  surface.composerSeatSurfaceMounted = true;
+  surface.composerSeatRects = '{"conversation.composer":[1,2,3,4]}';
+  surface.inputRightWidth = 96;
+  surface.inputRightAnchor = 'conversation.input.right';
+  surface.inputRightCaptureJson = '{"serial":1}';
+  update();
+  assert.equal(surface.composerSeatBox.size, 1, 'same-session updates must keep the original seat cache');
+  assert.deepEqual(surface.composerSeatReadyIds, ['conversation.composer']);
+  assert.equal(surface.composerSeatSurfaceMounted, true);
+  assert.equal(surface.composerSeatRects, '{"conversation.composer":[1,2,3,4]}');
+  assert.equal(surface.inputRightWidth, 96, 'same-session updates must keep the side-slot width');
+  assert.equal(surface.inputRightAnchor, 'conversation.input.right');
+  assert.equal(surface.inputRightCaptureJson, '{"serial":1}');
+
   // A stale A document cannot leak into B. The surface waits for B's snapshot
   // and owner hydration, then accepts B even when it is a valid blank session.
   surface.sessionId = 'session-B';
@@ -4384,11 +5439,18 @@ function checkInputOverlaySurfaceMount(source) {
   surface.snapshot = { sessionId: 'session-A', loading: false, blank: false };
   update();
   assert.equal(surface.inputOverlaySurfaceMounted, false, 'old-session body must be hidden after selection changes');
+  assert.equal(surface.composerSeatSurfaceMounted, false, 'an unmounted surface must not claim seat handoffs');
+  assert.equal(surface.composerSeatReadyIds.length, 0);
   surface.composerSession = 'session-B';
   surface.snapshot = { sessionId: 'session-B', loading: false, blank: true };
   surface.inputOverlayStateSessionReady = false;
   surface.composerHydratingSession = 'session-B';
   update();
+  assert.equal(surface.composerSeatBox.size, 0, 'the new snapshot session must drop the previous seat cache');
+  assert.equal(surface.composerSeatRects, '', 'the new snapshot session must drop previous seat rects');
+  assert.equal(surface.inputRightWidth, 0, 'the new snapshot session must revoke the side-slot reservation');
+  assert.equal(surface.inputRightAnchor, '');
+  assert.equal(surface.inputRightCaptureJson, '');
   assert.equal(surface.inputOverlaySurfaceMounted, false);
   surface.inputOverlayStateSessionReady = true;
   surface.composerHydratingSession = '';
@@ -5009,6 +6071,7 @@ function checkPluginConfig(source, nativeSource = nativeSurface) {
   assert.ok(nativeSource.includes('desktop_plugin_stock_config_empty'),
     'the empty state must use the plugin stock-config string');
   assert.ok(nativeSource.includes('mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG ||\n' +
+    '      mode === DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW ||\n' +
     '      mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;'),
   'the plugin config surface must keep a native back button');
   assert.ok(nativeSource.includes("if (mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {\n" +
@@ -5036,12 +6099,151 @@ function checkPluginConfig(source, nativeSource = nativeSurface) {
   'the en_US strings must define the stock-config labels');
 }
 
+/*
+ * 用户节点子槽面（user-images / user-content / user-text / user-text-node）：
+ * · 槽没有第三方外部注册 ⇒ registered=false、error=user-slot-unregistered、不挂可见属性；
+ * · 有注册且唯一标记的 messageId / 会话逐字命中 ⇒ ready、可见属性=messageId；
+ * · 跨消息 / 跨会话 / 多标记一律不 ready；
+ * · 四个 mode 必须同时存在于宿主与 ArkUI 两侧，user-node 族四个槽名不能被删。
+ */
+function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
+  const timers = [];
+  const marker = (messageId = 'u1', sessionId = 's1') => {
+    const attrs = new Map([
+      ['data-dshm-native-user-images', messageId],
+      ['data-dshm-native-plugin-session', sessionId],
+    ]);
+    return {
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, value),
+      removeAttribute: (name) => attrs.delete(name),
+      childElementCount: 1,
+      children: { length: 1 },
+      textContent: '',
+      attrs,
+    };
+  };
+  const bootSlot = (registered, markers = []) => boot(source, 'user-images', {
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's1',
+      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'u1', turn: 4, seq: 7 },
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: (run) => { timers.push(run); return timers.length; },
+      clearTimeout: () => {},
+    },
+    ctx: {
+      slots: {
+        entriesOfSlot: (name) => (registered && name === 'conversation.chat.user.images'
+          ? [{ module: 'third-party-qa', options: { id: 'qa' } }] : []),
+        entries: () => [],
+        subscribe: () => () => {},
+      },
+    },
+    querySelectorAll: (selector) => (selector === '[data-dshm-native-user-images]' ? markers : []),
+  });
+
+  const unregisteredMarker = marker();
+  const unregistered = bootSlot(false, [unregisteredMarker]);
+  let snapshot = unregistered.api.snapshot();
+  assert.equal(snapshot.mode, 'user-images');
+  assert.equal(snapshot.slot, 'conversation.chat.user.images');
+  assert.equal(snapshot.registered, false);
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'user-slot-unregistered');
+  assert.equal(unregisteredMarker.getAttribute('data-dshm-native-user-slot-visible'), null,
+    'an unregistered slot must never light the surface');
+
+  const readyMarker = marker();
+  const registered = bootSlot(true, [readyMarker]);
+  snapshot = registered.api.snapshot();
+  assert.equal(snapshot.registered, true);
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.error, '');
+  assert.equal(readyMarker.getAttribute('data-dshm-native-user-slot-visible'), 'u1');
+
+  assert.equal(bootSlot(true, [marker('u2')]).api.snapshot().ready, false,
+    'another message must not satisfy the target');
+  assert.equal(bootSlot(true, [marker('u1', 's2')]).api.snapshot().ready, false,
+    'another session must not satisfy the target');
+  assert.equal(bootSlot(true, [marker(), marker()]).api.snapshot().error, 'assistant-actions-ambiguous');
+
+  for (const mode of ['user-images', 'user-content', 'user-text', 'user-text-node']) {
+    const constant = mode.toUpperCase().replace(/-/g, '_');
+    assert.ok(source.includes("const MODE_" + constant + " = '" + mode + "';"),
+      `host must expose the ${mode} mode constant`);
+    assert.ok(surfaceSource.includes('DESKTOP_NATIVE_PLUGIN_MODE_' + constant + ": string = '" + mode + "';"),
+      `ArkUI must expose the ${mode} mode constant`);
+  }
+  assert.ok(source.includes("'conversation.chat.user.images', 'conversation.chat.user.content',"),
+    'the user-node family must keep all four registered slot names');
+  assert.ok(surfaceSource.includes('private userSlotMode(): boolean'),
+    'ArkUI must carry an explicit user-slot mode family gate');
+  assert.ok(surfaceSource.includes("snapshot.error === 'user-slot-unregistered'"),
+    'ArkUI must treat an unregistered user slot as "stay hidden", not as a failure card');
+  // 居中卡闸门是一组合取条件：换行 / 先后顺序会随合并变化，逐个守卫都要在。
+  const userStatusGate = surfaceSource.replace(/\s+/g, ' ')
+    .match(/if \(([^;{}]*?)\) \{ this\.statusOverlay\(\) \}/);
+  assert.ok(userStatusGate !== null,
+    'the user-slot projection must be gated by a named status-card predicate');
+  const userStatusGateTerms = userStatusGate[1].split(' && ').map((term) => term.trim());
+  for (const term of userStatusGateTerms) {
+    assert.ok(/^!this\.[A-Za-z]+Mode\(\)$/.test(term),
+      `the loading / failure card gate must stay a conjunction of mode guards, saw ${term}`);
+  }
+  for (const predicate of ['inputOverlay', 'fileViewer', 'inline', 'approvalSurface', 'inlineActionMenu',
+    'rowProjection', 'sidebarFooter', 'sidebarSlot', 'userSlot', 'managerSlot']) {
+    assert.ok(userStatusGateTerms.includes(`!this.${predicate}Mode()`),
+      `the ${predicate} projection must never paint the loading / failure card over the original bubble`);
+  }
+}
+
+/**
+ * Forge 评审入口：页面侧与 `forge-review` 载体共用同一把「真实注册 + main key」双闸门，
+ * 常驻设置自举面把结论带回宿主；宿主据此决定会话标题菜单是否露出入口。
+ * 任一道闸被拿掉（或入口挪出闸门）都必须判红，否则未注册的 Forge 入口会重新出现。
+ */
+function checkForgeReviewEntry(source, nativeSource, page) {
+  const start = source.indexOf('function readForgeReviewHit(ctx) {');
+  const end = start < 0 ? -1 : source.indexOf('\n}', start);
+  assert.ok(start >= 0 && end > start, 'the Forge entry preflight must stay an extractable function');
+  const block = source.slice(start, end);
+  assert.ok(block.includes('liveEntries(ctx, FORGE_REVIEW_SLOT).length > 0'),
+    'the Forge entry must require a real forge.review.conversation registration');
+  assert.ok(block.includes('readMainKeys(ctx).has(FORGE_REVIEW_PANEL)'),
+    'the Forge entry must require the forge-review main panel key');
+  assert.ok(source.includes('forgeReview: readForgeReviewHit(ctx)'),
+    'the resident settings bootstrap must report the Forge preflight');
+  assert.ok(nativeSource.includes('forgeReview: boolean;'),
+    'the native snapshot must carry the Forge preflight');
+  assert.ok(nativeSource.includes('this.reportForgeReview(snapshot.forgeReview);'),
+    'only the settings surface may report the Forge preflight');
+  assert.ok(nativeSource.includes('private reportForgeReview(registered: boolean): void {'),
+    'the Forge preflight must be deduped before it reaches the host');
+  assert.ok(page.includes('onForgeReview: (registered: boolean): void => {'),
+    'the workspace must receive the Forge preflight');
+  const gate = page.indexOf('if (this.forgeReviewRegistered) {');
+  const entry = page.indexOf("$r('app.string.desktop_forge_review_title')");
+  assert.ok(gate >= 0 && entry > gate,
+    'the Forge menu entry must live inside the registration gate');
+  assert.ok(page.indexOf("this.panel = 'forge-review';") > gate,
+    'the Forge panel must only open through the registration gate');
+}
+
 const picker = 'const onboardingActive=useSessions(state=>{return true;}); onboardingActive';
 const adapted = settingsEmbedOnboardingSource(picker);
 assert.equal(settingsEmbedOnboardingSource(adapted), adapted);
-const withoutSkin = adapted.replace(',"workspace-skin"]', ']');
+// workspace-skin 后面还可能跟本轮新增的载体（conversation-header / conversation-body），
+// 变异体不能假定它是数组末尾：从它开始整段截掉，重建上一轮（v18）的 guard 列表，
+// 由 settingsEmbedOnboardingSource 一步迁回当前全表。这样判据仍然证明"旧表能自愈"。
+const withoutSkin = adapted.replace(/,"workspace-skin"[^\]]*\]/, ']');
 assert.notEqual(withoutSkin, adapted);
 assert.equal(settingsEmbedOnboardingSource(withoutSkin), adapted);
+// 上一轮列表还带 approval / plan-review 预留：重跑补丁必须整段迁回当前列表，不叠第二条 guard。
+const withReservedModes = adapted.replace('"conversation-body"]',
+  '"conversation-body","conversation-approval","plan-review-actions"]');
+assert.notEqual(withReservedModes, adapted, 'expected the previous conversation mode list to differ');
+assert.equal(settingsEmbedOnboardingSource(withReservedModes), adapted,
+  'the previous approval / plan-review guard list must migrate without a duplicate guard');
 for (const mode of [undefined, 'settings', 'right-dock', 'main-panel', 'session-header', 'shell-overlay', 'native-menu', 'command-menu', 'workspace-skin']) {
   const active = runInNewContext(adapted, {
     __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode,
@@ -5071,17 +6273,25 @@ checkAssistantActions(original);
 checkActionCard(original);
 checkAssistantRenderChatBodySignal(original);
 checkConversationNodeSurface(original);
+checkToolNodeCordisSurface(original);
+checkUserSlotSurfaces(original);
+checkForgeReviewEntry(original, nativeSurface, workspacePage);
+checkNodeLaneSurface(original, nativeSurface, conversationPane, processPane);
 checkHeroOptions(original);
 checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
 checkSidebarSessionRowSurface(nativeSurface);
 checkSidebarFooter(original);
 checkSidebarFooterSurface(nativeSurface);
+checkShellSlotSurfaces(original, nativeSurface, workspacePage);
 checkSlotSurfaceTier(nativeSurface, pluginsPane);
 checkCordisPanelTarget(original, nativeSurface);
 checkSurfaceWindowOpen(nativeSurface);
 checkPluginEpochReload(nativeSurface);
 checkComposerDock(original);
+checkComposerSeats(original, nativeSurface, conversationPane);
+checkHeroFrame(original, nativeSurface, conversationPane);
+checkConversationBodyOverlay(conversationPane);
 checkNativeMenuCapturedTargets(original);
 checkShellOverlayCapturedTargets(original);
 checkInvalidMenuTarget(original);
@@ -5145,6 +6355,54 @@ if (process.argv.includes('--self-test')) {
     heroRule.replace('overflow:visible', 'max-height:calc(100vh - 32px)!important;overflow:auto'));
   assert.ok(heroClipsPopup !== original, 'expected hero options clip mutation anchor was not found');
   assert.throws(() => checkHeroOptions(heroClipsPopup));
+  // composer-seats：藏 body（portal 一起消失）/ 取消外部接管门 / bar 不让位 ⇒ 逐一判红。
+  const seatsHideBody = original.replace(
+    "COMPOSER_SEATS_SCOPE + ' #root{visibility:hidden!important}'",
+    "COMPOSER_SEATS_SCOPE + ' body{visibility:hidden!important}'");
+  assert.ok(seatsHideBody !== original, 'expected composer seeds css mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(seatsHideBody));
+  const seatsNoContributionGate = original.replace('composerSeatExternalContribution(node)', 'true');
+  assert.ok(seatsNoContributionGate !== original,
+    'expected composer seats third-party contribution mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(seatsNoContributionGate));
+  const seatsNoProbe = original.replace('composerSeatContributionProbe(state.sessionId)', 'false');
+  assert.ok(seatsNoProbe !== original, 'expected composer seats probe mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(seatsNoProbe));
+  const seatsNoYield = original.replace("barSeat.error = 'composer-seat-superseded';", '');
+  assert.ok(seatsNoYield !== original, 'expected composer seeds bar yield mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(seatsNoYield));
+  // 重载不推空清单 ⇒ 停用第三方后宿主停在上一轮 ready，原生控件不回退，fixture 必须红。
+  // 矩形全局名写错（曾把夹具写成 PLUGIN 段）⇒ 页面读不到矩形、逐槽回退，fixture 必须红。
+  const seatsWrongRectGlobal = original.replace(
+    "const COMPOSER_SEATS_RECTS_GLOBAL = '__DSHM_NATIVE_COMPOSER_SEAT_RECTS__';",
+    "const COMPOSER_SEATS_RECTS_GLOBAL = '__DSHM_NATIVE_PLUGIN_COMPOSER_SEAT_RECTS__';");
+  assert.ok(seatsWrongRectGlobal !== original,
+    'expected composer seats rect-global mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(seatsWrongRectGlobal));
+  const seatsNoRestartClear = nativeSurface.replace(
+    "    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    "      this.onComposerSeats('', '');\n    }\n", '');
+  assert.ok(seatsNoRestartClear !== nativeSurface,
+    'expected composer seats restart-clear mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, seatsNoRestartClear, conversationPane));
+  // 空注册仍不透明 / 仍接命中 ⇒ WebView 遮挡原生输入区，fixture 必须红。
+  const seatsOpaqueWhenEmpty = conversationPane.replace(
+    '.opacity(this.composerSeatReadyIds.length > 0 ? 1 : 0)', '.opacity(1)');
+  assert.ok(seatsOpaqueWhenEmpty !== conversationPane,
+    'expected composer seats empty-opacity mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsOpaqueWhenEmpty));
+  const seatsHitWhenEmpty = conversationPane.replace(
+    '.hitTestBehavior(this.composerSeatReadyIds.length > 0 ? HitTestMode.Transparent : HitTestMode.None)',
+    '.hitTestBehavior(HitTestMode.Transparent)');
+  assert.ok(seatsHitWhenEmpty !== conversationPane,
+    'expected composer seats empty-hit mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsHitWhenEmpty));
+  const seatsProbeBypassed = conversationPane.replace(
+    'this.composerSeatProbe && this.inputOverlaySurfaceMounted &&',
+    'true && this.inputOverlaySurfaceMounted &&');
+  assert.ok(seatsProbeBypassed !== conversationPane,
+    'expected composer seats probe gate mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsProbeBypassed));
   // 同类 marker 卡回到滚动容器（max-height + overflow:auto）⇒ 卡内插件浮层被裁，fixture 必须红。
   const ACTIONS_CARD_RULE = '[data-dshm-native-assistant-actions]{position:fixed!important;inset:auto!important;'
     + 'left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;'
@@ -5253,18 +6511,20 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkAssistantActions(renderLosesHeightCap));
   // 第二轮 正文注册信号三类判红：
   // 1) 缺读数：首帧不再现读台账，注册了的正文槽也报 0 ⇒ fixture 必须红。
-  const signalMissingRead = original.replace('\t\trefreshChatBodySlots();', '\t\tstate.chatBodySlots = [];');
+  const signalMissingRead = original.replace('state.chatBodySlots = readRegisteredChatBodySlots(ctx);',
+    'state.chatBodySlots = [];');
   assert.ok(signalMissingRead !== original, 'expected chat body signal read anchor was not found');
   assert.throws(() => checkAssistantRenderChatBodySignal(signalMissingRead));
-  // 2) 恒真：空条目也被当成有注册 ⇒ 无注册 fixture 报非 0，必须红。
+  // 2) 恒真：空注册也被当成有注册 ⇒ 无注册 fixture 报非 0，必须红。
   const signalAlwaysOn = original.replace(
-    'if (entries !== null && entries !== undefined && entries.length > 0) registered.push(name);',
+    'if (hasThirdPartySlotRegistration(ctx, name)) registered.push(name);',
     'registered.push(name);');
   assert.ok(signalAlwaysOn !== original, 'expected chat body signal always-on anchor was not found');
   assert.throws(() => checkAssistantRenderChatBodySignal(signalAlwaysOn));
   // 3) 被绕过：计数不看清单、直接给常量 ⇒ 无注册 fixture 报 1，必须红。
   const signalBypassed = original.replace(
-    'chatBodySlotCount: chatBodySlotNames.length,', 'chatBodySlotCount: 1,');
+    'chatBodySlotCount: chatBodySlotNames.length,\n\t\tchatBodySlotNames,\n\t\t// 多 kind 选座',
+    'chatBodySlotCount: 1,\n\t\tchatBodySlotNames,\n\t\t// 多 kind 选座');
   assert.ok(signalBypassed !== original, 'expected chat body signal bypass anchor was not found');
   assert.throws(() => checkAssistantRenderChatBodySignal(signalBypassed));
   const noRetry = original.replace('dock.opened = openSessionOnce(dock.sessionId);', 'dock.opened = true;');
@@ -5583,8 +6843,9 @@ if (process.argv.includes('--self-test')) {
   assert.ok(rowAlwaysCaptures !== nativeSurface, 'expected row projection hit-test mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowAlwaysCaptures));
   const rowEmptyCardBlocks = nativeSurface.replace(
-    '.enabled(this.rowProjectionMode() ? this.surfaceState !== STATE_FAILED : true)',
-    '.enabled(this.rowProjectionMode() ? this.bodyReady : true)');
+    'return !(this.rowProjectionMode() || this.managerSlotMode()) || this.surfaceState !== STATE_FAILED;',
+    'return !(this.rowProjectionMode() || this.managerSlotMode()) ||' +
+    ' (this.bodyReady && this.surfaceState !== STATE_FAILED);');
   assert.ok(rowEmptyCardBlocks !== nativeSurface, 'expected row projection enabled mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowEmptyCardBlocks));
   const rowStealsFocus = nativeSurface.replace(
@@ -5596,11 +6857,125 @@ if (process.argv.includes('--self-test')) {
     'this.bodyReady = next > 0;', 'this.bodyReady = exact && snapshot.ready;');
   assert.ok(rowReadyWithoutHeight !== nativeSurface, 'expected row projection height gate mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowReadyWithoutHeight));
-  const rowStatusCard = nativeSurface.replace(
-    '!this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode()) { this.statusOverlay() }',
-    '!this.inlineActionMenuMode() && !this.sidebarFooterMode()) { this.statusOverlay() }');
+  // 侧栏槽位：退回模拟主面板 / 不读真实锚点 / 无条件挂 15 个槽位，都必须红。
+  const sidebarSlotNoDom = original.replace(
+    "list = document.querySelectorAll('[' + SIDEBAR_SLOT_ATTR + '=\"' + slotId + '\"]');",
+    'list = [];');
+  assert.ok(sidebarSlotNoDom !== original, 'expected sidebar slot DOM anchor mutation was not found');
+  assert.throws(() => checkSidebarSlot(sidebarSlotNoDom));
+  const sidebarSlotFakePanel = original.replace(
+    'function applySidebarSlotMode(ctx) {\n\tactiveMode = MODE_SIDEBAR_SLOT;',
+    'function applySidebarSlotMode(ctx) {\n\tctx.effect(() => ctx.slots.register({ name: \'main\', key: MAIN_KEY }, () => null));\n\tactiveMode = MODE_SIDEBAR_SLOT;');
+  assert.ok(sidebarSlotFakePanel !== original, 'expected sidebar slot fake panel mutation was not found');
+  assert.throws(() => checkSidebarSlot(sidebarSlotFakePanel));
+  const sidebarSlotEarlyMount = workspacePage.replace(
+    'if (this.hostUrl.length > 0 && this.sidebarSlotHit(slotId)) {',
+    'if (this.hostUrl.length > 0) {');
+  assert.ok(sidebarSlotEarlyMount !== workspacePage,
+    'expected sidebar slot mount gate mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, sidebarSlotEarlyMount));
+  // 逐会话行投影：丢掉本行 sessionId 闸 / 不传 slotSessionId / 并进 15 槽位共用落点，都必须红。
+  const rowSlotNoSessionGate = workspacePage.replace(
+    'if (sessionId.length > 0 && this.hostUrl.length > 0 &&',
+    'if (this.hostUrl.length > 0 &&');
+  assert.ok(rowSlotNoSessionGate !== workspacePage,
+    'expected row slot session gate mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, rowSlotNoSessionGate));
+  const rowSlotNoSessionProp = workspacePage.replace('slotSessionId: sessionId,', "slotSessionId: '',");
+  assert.ok(rowSlotNoSessionProp !== workspacePage,
+    'expected row slot session prop mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, rowSlotNoSessionProp));
+  const rowSlotMerged = workspacePage.replace(
+    "DesktopSidebarSlotMount({\n        launchUrl: this.hostUrl,\n        slotId: 'sidebar.workspaces.session.row.action',",
+    "this.SidebarSlotProjection('sidebar.workspaces.session.row.action',");
+  assert.ok(rowSlotMerged !== workspacePage,
+    'expected row slot merge mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, rowSlotMerged));
+  // 行距第三参：写死 true / 退回默认值 / 少传一支 / 再复制一支 Flow 落点，四处都必须红。
+  const flowSpacingHardcoded = workspacePage.replace('compact: compact, flowSpacing: flowSpacing',
+    'compact: compact, flowSpacing: true');
+  assert.ok(flowSpacingHardcoded !== workspacePage,
+    'expected flowSpacing forward mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, flowSpacingHardcoded),
+    'a builder that hard-codes flowSpacing must fail the gate');
+  const flowSpacingDropped = workspacePage.replace(
+    "this.SidebarSlotProjection('sidebar.panellist', this.sidebarCollapsed, true)",
+    "this.SidebarSlotProjection('sidebar.panellist', this.sidebarCollapsed, false)");
+  assert.ok(flowSpacingDropped !== workspacePage,
+    'expected flowSpacing drop mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, flowSpacingDropped),
+    'a zero-spacing position that stops asking for the gap must fail the gate');
+  const flowSpacingDefaulted = workspacePage.replace(
+    "this.SidebarSlotProjection('sidebar.brand.mark', true, false)",
+    "this.SidebarSlotProjection('sidebar.brand.mark', true)");
+  assert.ok(flowSpacingDefaulted !== workspacePage,
+    'expected flowSpacing default mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, flowSpacingDefaulted),
+    'a call site that relies on the parameter default must fail the gate');
+  const flowSpacingSecondMount = workspacePage.replace(
+    'private SidebarSlotProjection(slotId: string, compact: boolean, flowSpacing: boolean) {',
+    `private SidebarSlotProjectionFlow(slotId: string, compact: boolean) {
+    if (this.hostUrl.length > 0 && this.sidebarSlotHit(slotId)) {
+      DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: slotId, compact: compact })
+    }
+  }
+
+  @Builder
+  private SidebarSlotProjection(slotId: string, compact: boolean, flowSpacing: boolean) {`);
+  assert.ok(flowSpacingSecondMount !== workspacePage,
+    'expected duplicated slot builder mutation was not found');
+  assert.throws(() => checkSidebarSlot(original, flowSpacingSecondMount),
+    'a second duplicated projection builder must fail the five-mount budget');
+  // 客户端半边：忽略会话绑定 / 多行时随便挑一行 / 退回按槽名全页扫描，都必须红。
+  const rowSlotIgnoresBinding = original.replace(
+    "const found = sessionRowSlotAnchor(slotId, boundSession);",
+    "const found = sessionRowSlotAnchor(slotId, '');");
+  assert.ok(rowSlotIgnoresBinding !== original,
+    'expected row slot binding mutation was not found');
+  assert.throws(() => checkSidebarSlot(rowSlotIgnoresBinding));
+  const rowSlotAmbiguousAccepted = original.replace(
+    "\tif (rows.length > 1) return { marker: null, error: 'sidebar-slot-row-ambiguous' };",
+    '\tif (rows.length > 1) rows = [rows[0]];');
+  assert.ok(rowSlotAmbiguousAccepted !== original,
+    'expected row slot ambiguity mutation was not found');
+  assert.throws(() => checkSidebarSlot(rowSlotAmbiguousAccepted));
+  const rowSlotGlobalScan = original.replace(
+    "\tconst rowSelector = '[' + SIDEBAR_ROW_KEY_ATTR + '=\"' + SIDEBAR_SESSION_ROW_PREFIX + sessionId + '\"]';",
+    "\tconst rowSelector = '[' + SIDEBAR_SLOT_ATTR + '=\"' + slotId + '\"]';");
+  assert.ok(rowSlotGlobalScan !== original,
+    'expected row slot global scan mutation was not found');
+  assert.throws(() => checkSidebarSlot(rowSlotGlobalScan));
+  const rowStatusCard = nativeSurface.replace(/!this\.rowProjectionMode\(\) &&\s+/, '');
   assert.ok(rowStatusCard !== nativeSurface, 'expected row projection status card mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowStatusCard));
+  // 用户四子槽退回"加载期画卡"：原生气泡会被居中卡遮住，必须红。
+  // 闸门已扩成十条合取条件：逐项拿掉任一守卫，该投影都会被居中卡盖住，必须逐个判红。
+  const userSlotGateRaw = nativeSurface.match(/if \(([^;{}]*?)\) \{ this\.statusOverlay\(\) \}/);
+  assert.ok(userSlotGateRaw !== null, 'expected user-slot status card guard anchor was not found');
+  const userSlotGateTerms = userSlotGateRaw[1]
+    .split('&&').map((term) => term.trim()).filter((term) => term.length > 0);
+  assert.equal(userSlotGateTerms.length > 1, true, 'the status card guard must stay a conjunction');
+  for (const term of userSlotGateTerms) {
+    const rest = userSlotGateTerms.filter((item) => item !== term);
+    const userSlotStatusCard = nativeSurface.replace(userSlotGateRaw[0],
+      'if (' + rest.join(' && ') + ') { this.statusOverlay() }');
+    assert.ok(userSlotStatusCard !== nativeSurface,
+      'expected user-slot status card mutation anchor was not found for ' + term);
+    assert.throws(() => checkUserSlotSurfaces(original, userSlotStatusCard));
+    if (['inlineActionMenu', 'rowProjection', 'sidebarFooter', 'managerSlot', 'sidebarSlot', 'userSlot']
+      .some((predicate) => term === `!this.${predicate}Mode()`)) {
+      assert.throws(() => checkSidebarSessionRowSurface(userSlotStatusCard));
+    }
+  }
+  // Forge 入口：菜单闸门拿掉 / 预检少一道注册闸 ⇒ 未注册入口会重新露出，必须红。
+  const forgeGateOpen = workspacePage.replace('if (this.forgeReviewRegistered) {', 'if (true) {');
+  assert.ok(forgeGateOpen !== workspacePage, 'expected Forge entry gate mutation anchor was not found');
+  assert.throws(() => checkForgeReviewEntry(original, nativeSurface, forgeGateOpen));
+  const forgeNoMainKey = original.replace(
+    'return liveEntries(ctx, FORGE_REVIEW_SLOT).length > 0\n\t\t\t&& readMainKeys(ctx).has(FORGE_REVIEW_PANEL);',
+    'return liveEntries(ctx, FORGE_REVIEW_SLOT).length > 0;');
+  assert.ok(forgeNoMainKey !== original, 'expected Forge preflight gate mutation anchor was not found');
+  assert.throws(() => checkForgeReviewEntry(forgeNoMainKey, nativeSurface, workspacePage));
   // 卡内命中区被换成输入浮层的零面积表 ⇒ 卡内控件点不到，必须红。
   const rowReusesInputRegions = nativeSurface.replace(
     '    if (this.inputOverlayMode()) {\n      if (this.inputOverlayRegions.length === 0) {',
@@ -5832,7 +7207,9 @@ if (process.argv.includes('--self-test')) {
     'expected user close epoch mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule, workspacePage: reopenIgnoresUserClose }));
-  const bootstrapNoSettleRearm = workspacePage.replace(
+  // 目录现在有多个报到入口（设置自举 / 侧栏槽位预检）；每个入口都要推后收尾计时器，
+  // 自测把所有调用一起摘掉，才能证明这条判据真的守住了每个报到点。
+  const bootstrapNoSettleRearm = workspacePage.replaceAll(
     '    this.armPluginBootstrapSettle();\n', '');
   assert.ok(bootstrapNoSettleRearm !== workspacePage, 'expected bootstrap settle rearm mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
@@ -5898,10 +7275,202 @@ if (process.argv.includes('--self-test')) {
   assert.ok(surfaceKindWhitelistDropped !== nativeSurface, 'expected ArkUI kind whitelist mutation anchor was not found');
   assert.throws(() => checkConversationNodeSurface(original, surfaceKindWhitelistDropped));
 
+  // 会话整域面：只读包装自身 / 只查首节点 / 快照不报正文注册 ⇒ 真实 DOM 用例必须判红。
+  const regionIgnoresItems = original.replace(
+    "items = typeof node.querySelectorAll === 'function' ? node.querySelectorAll(REGION_SLOT_ITEM_SELECTOR) : [];",
+    'items = [];');
+  assert.ok(regionIgnoresItems !== original, 'expected region item scan mutation anchor was not found');
+  assert.throws(() => checkConversationRegion(regionIgnoresItems));
+  const regionFirstOnly = original.replace(
+    'for (const node of regionSlotNodes(slot)) {',
+    'for (const node of regionSlotNodes(slot).slice(0, 1)) {');
+  assert.ok(regionFirstOnly !== original, 'expected region first-node mutation anchor was not found');
+  assert.throws(() => checkConversationRegion(regionFirstOnly));
+  const regionNoBodySignal = original.replace(
+    'regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY])',
+    'regionBody: false');
+  assert.ok(regionNoBodySignal !== original, 'expected region body signal mutation anchor was not found');
+  assert.throws(() => checkConversationRegion(regionNoBodySignal));
+  // hero.frame：官方层当贡献 / ArkUI 缺常量 / 新会话挂载不认唯一 hero，逐一判红。
+  const heroFrameOfficialReady = original.replace(
+    'if (!heroFrameContributionProbe()) {', 'if (false) {');
+  assert.ok(heroFrameOfficialReady !== original,
+    'expected hero-frame contribution mutation anchor was not found');
+  assert.throws(() => checkHeroFrame(heroFrameOfficialReady));
+  const heroFrameModeDropped = nativeSurface.replace(
+    "export const DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME: string = 'hero-frame';", '');
+  assert.ok(heroFrameModeDropped !== nativeSurface,
+    'expected hero-frame ArkUI mode mutation anchor was not found');
+  assert.throws(() => checkHeroFrame(original, heroFrameModeDropped));
+  const heroFrameBlankUngated = conversationPane.replace(
+    '    if (this.sessionId.length > 0) { return this.heroFrameProbe && this.composerControlsVisible(); }\n' +
+    '    return this.showsNewSessionHero();', '    return true;');
+  assert.ok(heroFrameBlankUngated !== conversationPane,
+    'expected hero-frame blank mount mutation anchor was not found');
+  assert.throws(() => checkHeroFrame(original, nativeSurface, heroFrameBlankUngated));
+  // wave5：删掉可见标记声明 / 轨迹行标记调用 / 卸载时的标记回收，逐一判红。
+  const seatVisibleDropped = original.replace(
+    "const SEAT_VISIBLE_ATTR = 'data-dshm-native-seat-visible';", '');
+  assert.ok(seatVisibleDropped !== original, 'expected wave5 seat-visible anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(seatVisibleDropped), /wave5/);
+
+  const trajectoryTagDropped = original.replace(
+    'taggedTrajectoryRows = tagTrajectoryRows(taggedTrajectoryRows);', '');
+  assert.ok(trajectoryTagDropped !== original, 'expected trajectory tagger call anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(trajectoryTagDropped));
+
+  // 两处直接调用（未注册分支 + 卸载回收）都摘掉：只 replace 第一处会漏掉卸载路径，
+  // 变异体仍能通过运行期断言，`assert.throws` 反而判红失败。
+  const trajectoryUntagDropped = original.split('untagTrajectoryRows(taggedTrajectoryRows);').join('');
+  assert.ok(trajectoryUntagDropped !== original, 'expected trajectory untag anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(trajectoryUntagDropped));
+
+  // wave6：原位通道的判红变异体 —— 几何属性 / 顶部浮卡回退 / 单块挂载。
+  const seatGeometryDropped = original.replace("const SEAT_GEOMETRY_ATTR = 'data-dshm-native-seat-geometry';", '');
+  assert.ok(seatGeometryDropped !== original, 'expected wave6 seat-geometry anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(seatGeometryDropped), /wave6/);
+
+  const topCardRestored = original.replace('inset:auto!important;left:0!important;top:0!important;',
+    'inset:auto!important;left:50%!important;top:8px!important;');
+  assert.ok(topCardRestored !== original, 'expected wave6 in-place css anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(topCardRestored), /top card|centre/);
+
+  const laneMountDropped = conversationPane.replace('mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,', '');
+  assert.ok(laneMountDropped !== conversationPane, 'expected the pane lane mount anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(original, nativeSurface, laneMountDropped));
+
+  // wave7 逐调用：步骤卸载回收 / 模糊 key 回潮 / 命令回到分组私有 key 都必须判红。
+  const stepAreaDropped = processPane.replace(
+    '.onDisAppear((): void => { this.onStepAreaChange(row.id, 0, 0, 0, 0); })', '');
+  assert.ok(stepAreaDropped !== processPane, 'expected the step-level disappear anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(original, nativeSurface, conversationPane, stepAreaDropped));
+
+  const fuzzyKeyRestored = original.replace('rects.set(row.key, { x, y, width, height });',
+    'rects.set(String(row.key).slice(-1), { x, y, width, height });');
+  assert.ok(fuzzyKeyRestored !== original, 'expected the exact seat key anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(fuzzyKeyRestored), /exact core node key/);
+
+  const commandGroupKeyRestored = conversationPane.replace("this.chatNodeKey('command', command.id)",
+    'cell.row.key');
+  assert.ok(commandGroupKeyRestored !== conversationPane, 'expected the command core key anchor was not found');
+  assert.throws(() => checkNodeLaneSurface(original, nativeSurface, commandGroupKeyRestored));
+
+  // wave8 命中闸门：过期版本 / 空版本 / 错位矩形任何一条失守，都必须判红。
+  const staleHitGateDropped = nativeSurface.replace(
+    'this.nodeAnchorVersion !== this.nodeGeometryPushedVersion', 'false');
+  assert.ok(staleHitGateDropped !== nativeSurface,
+    'expected the stale anchor-version gate anchor was not found');
+  // 变异体必须死在**自己那道闸**上，而不是别处的连带异常：逐条核对失败原因。
+  const expectRed = (run, pattern, label) => {
+    let caught = null;
+    try { run(); } catch (error) { caught = error; }
+    assert.ok(caught !== null, label + ' mutation must be rejected');
+    assert.match(String(caught.message), pattern, label + ' must fail on its own gate');
+  };
+  expectRed(() => checkNodeLaneSurface(original, staleHitGateDropped, conversationPane, processPane),
+    /stale anchor version/, 'stale version');
+
+  const emptyVersionHitAllowed = nativeSurface.replace(
+    '!this.nodeHitSessionExact() || this.nodeAnchorVersion.length === 0 ||',
+    '!this.nodeHitSessionExact() ||');
+  assert.ok(emptyVersionHitAllowed !== nativeSurface,
+    'expected the empty anchor-version gate anchor was not found');
+  expectRed(() => checkNodeLaneSurface(original, emptyVersionHitAllowed, conversationPane, processPane),
+    /empty anchor version/, 'empty version');
+
+  const displacedHitAllowed = nativeSurface.replace(
+    'Math.abs(anchor.x - rect.x) > 0.5 || Math.abs(anchor.y - rect.y) > 0.5 ||', 'false ||');
+  assert.ok(displacedHitAllowed !== nativeSurface,
+    'expected the displaced-rect gate anchor was not found');
+  expectRed(() => checkNodeLaneSurface(original, displacedHitAllowed, conversationPane, processPane),
+    /displaced \(misaligned\) rect/, 'misaligned rect');
+
+  // 页面侧同口径：无版本推送被放行 / 错位 key 也能套上矩形 ⇒ 判红。
+  const versionGateDropped = original.replace('if (tag.length === 0) return false;', 'if (false) return false;');
+  assert.ok(versionGateDropped !== original, 'expected the seat-geometry version gate anchor was not found');
+  expectRed(() => checkNodeLaneSurface(versionGateDropped), /version-less payload/, 'page version gate');
+  expectRed(() => checkToolNodeCordisSurface(versionGateDropped), /version-less payload/, 'cordis version gate');
+
+  const misplacedRectAccepted = original.replace('if (rects.has(key)) {', 'if (rects.size > 0) {');
+  assert.ok(misplacedRectAccepted !== original, 'expected the exact rect-key match anchor was not found');
+  // 错位 key 一旦被放行，连第一拍「精确 key + 版本」的命中断言都过不去。
+  expectRed(() => checkNodeLaneSurface(misplacedRectAccepted),
+    /exact core key \+ host version must be accepted/, 'misplaced rect');
+  assert.throws(() => checkToolNodeCordisSurface(misplacedRectAccepted));
+
+  // Cordis 业务子槽：从 tool-node 白名单里拿掉 ⇒ 动态包的真实视图不再算注册，必须红。
+  const cordisSlotDropped = original.replace(
+    "'tool-node': ['tool.call.toolview', 'tool.call.images', TOOL_VIEW_CORDIS_SLOT],",
+    "'tool-node': ['tool.call.toolview', 'tool.call.images'],");
+  assert.ok(cordisSlotDropped !== original, 'expected the cordis tool-view slot anchor was not found');
+  assert.throws(() => checkToolNodeCordisSurface(cordisSlotDropped));
+
+  // 轨迹族：注册门被短路 / 其它族的行被改写，都必须红（正向夹具用真实外部注册）。
+  const trajectoryGateDropped = original.replace(
+    'const registered = lane ? nodeLaneRegistered(state) : seatFamilyRegistered(state, entry.kind);\n' +
+    '\t\t\tif (!registered) {',
+    'const registered = lane ? nodeLaneRegistered(state) : seatFamilyRegistered(state, entry.kind);\n' +
+    '\t\t\tif (false) {');
+  assert.ok(trajectoryGateDropped !== original, 'expected the trajectory registration gate anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(trajectoryGateDropped));
+  const trajectoryRelabelsFamilies = original.replace(
+    'if (kind.length > 0 && kind !== TRAJECTORY_ROW_KIND) continue;', '');
+  assert.ok(trajectoryRelabelsFamilies !== original,
+    'expected the trajectory family-isolation anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(trajectoryRelabelsFamilies));
+
+  // 寄生占位（本轮修复）：Column 根 / 占位探针 / layoutWeight 回潮 / 轨迹未分层 / 未 ready 抢命中，
+  // 每条变异体都必须死在自己那道闸上。
+  const bodyRootColumn = conversationPane.replace(
+    '    Stack({ alignContent: Alignment.TopStart }) {\n      // 顺序要紧',
+    '    Column() {\n      // 顺序要紧');
+  assert.ok(bodyRootColumn !== conversationPane, 'expected the body overlay root anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(bodyRootColumn),
+    /overlay Stack, not a Column/, 'body root column');
+
+  const probeOccupiesLayout = conversationPane.replace(
+    '          .position({ x: 0, y: 0 })\n          .width(1).height(1)', '          .width(1).height(1)');
+  assert.ok(probeOccupiesLayout !== conversationPane,
+    'expected the user-node probe absolute-position anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(probeOccupiesLayout),
+    /absolutely positioned/, 'user-node probe placeholder');
+
+  const transcriptFillDropped = conversationPane.replace(
+    "        .width('100%').height('100%')\n" +
+    '        .visibility(this.showTrajectory ? Visibility.None : Visibility.Visible)',
+    '        .layoutWeight(1)\n' +
+    '        .visibility(this.showTrajectory ? Visibility.None : Visibility.Visible)');
+  assert.ok(transcriptFillDropped !== conversationPane,
+    'expected the transcript fill anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(transcriptFillDropped),
+    /transcript Stack must fill the overlay/, 'transcript layout weight');
+
+  const laneFillDropped = conversationPane.replace(
+    "          .width('100%').height('100%')\n          .zIndex(2)", '          .zIndex(2)');
+  assert.ok(laneFillDropped !== conversationPane, 'expected the node lane fill anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(laneFillDropped),
+    /node lane must fill the overlay/, 'node lane layout child');
+
+  const trayPluginBlocks = conversationPane.replace(
+    '.hitTestBehavior(this.trajectoryPluginReady ? HitTestMode.Default : HitTestMode.None)',
+    '.hitTestBehavior(HitTestMode.Default)');
+  assert.ok(trayPluginBlocks !== conversationPane,
+    'expected the trajectory plugin hit gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(trayPluginBlocks),
+    /never block the native tray/, 'unready trajectory plugin');
+
+  const trayFillDropped = conversationPane.replace(
+    "            .width('100%').height('100%')\n            // 整面替换（wave6）", '            // 整面替换（wave6）');
+  assert.ok(trayFillDropped !== conversationPane, 'expected the native tray fill anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(trayFillDropped),
+    /native tray must fill the same Stack/, 'native tray size');
+
   mutants.forEach((source) => {
     assert.ok(source !== original, 'expected mutation anchor was not found');
     assert.throws(() => check(source));
-  });}
+  });
+}
+
 /**
  * 第三方原版设置分区：目录从插件面来、经宿主持久化、由设置壳镜像成导航条目。
  *
@@ -6073,5 +7642,1333 @@ function checkSettingsSectionMirror(input) {
   assert.ok(page.includes('      this.reopenStartupSettingsIfStolen(section, userCloseEpoch);'),
     'the startup settings restore must be reopened when the startup flow steals it');
 }
+/*
+ * wave6 / wave7 原位通道（node-lane）：命令 / 工具两族并成**一条**透明文档，seats 不再收成顶部浮卡，
+ * 而是按宿主实测的逐节点矩形在原位固定，命中只发生在这些矩形上。
+ *
+ * 核心 key 契约（原仓 `dsh-client-ui-conversation` 的 `conversationContextKey`）：
+ *   `${kind.length}:${kind}${id}` ⇒ 命令 `7:command<id>`、工具 `9:tool-call<callId>`。
+ * 宿主按同一编码下发，页面只做**逐字**匹配；禁止末段 / 前缀模糊变体。
+ *
+ * 断言分三层：
+ *   1. 页面源码：有 lane 模式 / 几何属性 / 逐条对位 / 无末段 key / 无顶部浮卡（top:8px 必须消失）；
+ *   2. 页面运行期：严格会话 + 精确 key 双匹配、坏会话 / 坏形态 / 模糊 key 拒绝、
+ *      同坐标碰撞按 key 分流、少一条即回收、空几何全收回；
+ *   3. ArkUI 源码：lane 常量、几何 prop / 解析 / 范围命中、命令 / 工具核心 key 编码、
+ *      工具按**具体 tool call** 的步骤级 onAreaChange 透传、单块挂载。
+ */
+/*
+ * 正文承载面（寄生占位门禁）：
+ *   ConversationBody 同时决定正文、输入区基线与 node-lane 逐节点矩形的参考系。它的根只允许是一层
+ *   overlay Stack；任何插件面 / 族注册探针都必须是这层 Stack 的叠加子项：
+ *     · Column 根 + 1vp 探针 ⇒ 探针实占布局，hero / 输入卡 / 发送钮整体从基线上移 1vp；
+ *     · Column 根 + 全高 node-lane ⇒ 正文 layoutWeight(1) 被挤成 0，正文与命中矩形一起归零；
+ *     · 轨迹托盘与轨迹插件必须同处一块 full-size Stack，插件未 ready 时透明且不接命中。
+ *   只核结构与语义锚点，不解锁也不拦截正文里的其它行。
+ */
+function checkConversationBodyOverlay(paneSource = conversationPane) {
+  const start = paneSource.indexOf('  private ConversationBody() {');
+  assert.ok(start >= 0, 'the conversation body builder must stay named ConversationBody');
+  const end = paneSource.indexOf('\n  @Builder', start + 1);
+  assert.ok(end > start, 'the conversation body builder must stay delimited by the next @Builder');
+  const body = paneSource.slice(start, end);
 
-console.log('Native plugin settings, right-dock, main panels, session header, shell overlay, native menu, command menu, sidebar-more, conversation views and assistant actions passed.');
+  const braceClose = (text, open) => {
+    assert.equal(text[open], '{', 'the measured anchor must open a block');
+    let depth = 0;
+    for (let i = open; i < text.length; i += 1) {
+      if (text[i] === '{') depth += 1;
+      else if (text[i] === '}') {
+        depth -= 1;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  };
+
+  // 1. 根节点：唯一的 overlay Stack。Column 根 = 插件面 / 探针重新变成占位兄弟。
+  const rootToken = 'Stack({ alignContent: Alignment.TopStart }) {';
+  const rootOpen = body.indexOf(rootToken);
+  assert.ok(rootOpen >= 0, 'the conversation body must root at an overlay Stack');
+  assert.ok(!body.slice(0, rootOpen).includes('Column() {'),
+    'the body root must be a single overlay Stack, not a Column');
+  assert.ok(body.indexOf(rootToken, rootOpen + rootToken.length) > rootOpen,
+    'the trajectory tray must stack in its own layer inside the body root');
+  const rootClose = braceClose(body, rootOpen + rootToken.length - 1);
+  assert.ok(rootClose > rootOpen, 'the conversation body overlay Stack must close');
+  assert.ok(body.slice(rootClose + 1).trimStart().startsWith('.width'),
+    'the overlay Stack must own the body size and footer padding');
+
+  // 2. 正文测量原点：transcript Stack 撑满 overlay，且不得再吃 layoutWeight。
+  const transcriptToken =
+    'Stack({ alignContent: this.showsNewSessionHero() ? Alignment.Center : Alignment.Start }) {';
+  const transcriptOpen = body.indexOf(transcriptToken);
+  assert.ok(transcriptOpen > rootOpen && transcriptOpen < rootClose,
+    'the transcript Stack must stay the direct child of the body overlay Stack');
+  const transcriptClose = braceClose(body, transcriptOpen + transcriptToken.length - 1);
+  assert.ok(transcriptClose > transcriptOpen && transcriptClose < rootClose,
+    'the transcript Stack must close inside the body overlay Stack');
+  assert.ok(body.slice(transcriptClose, transcriptClose + 260).includes(".width('100%').height('100%')"),
+    'the transcript Stack must fill the overlay so nodePaneX/Y keep their origin');
+
+  // 3. 寄生占位：正文面里不允许出现 layoutWeight —— 它一出现就说明有兄弟在抢正文高度。
+  assert.ok(!body.includes('.layoutWeight('),
+    'no layoutWeight may remain inside the conversation body (a sibling would squeeze the transcript to 0)');
+
+  // 4. 族注册探针：绝对定位、1vp、零命中、零无障碍。
+  const probeAt = body.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,');
+  assert.ok(probeAt > transcriptClose && probeAt < rootClose,
+    'the user-node probe must overlay the body root, not sit inside the transcript');
+  const probeBlock = body.slice(probeAt, probeAt + 1200);
+  assert.ok(probeBlock.includes('.position({ x: 0, y: 0 })'),
+    'the 1vp user-node probe must be absolutely positioned so it cannot occupy layout');
+  assert.ok(probeBlock.includes('.width(1).height(1)'), 'the user-node probe must stay a 1vp surface');
+  assert.ok(probeBlock.includes('.opacity(0)'), 'the user-node probe must stay invisible');
+  assert.ok(probeBlock.includes('hitTestBehavior(HitTestMode.None)'),
+    'the user-node probe must never take hits');
+  assert.ok(probeBlock.includes("accessibilityLevel('no-hide-descendants')"),
+    'the user-node probe must stay out of the accessibility tree');
+
+  // 5. node-lane：同一层 overlay、全尺寸叠加，不给正文让位也不被正文挤掉。
+  const laneAt = body.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,');
+  assert.ok(laneAt > transcriptClose && laneAt < rootClose,
+    'the node lane must overlay the body root, not sit as a second layout child');
+  const laneBlock = body.slice(laneAt, laneAt + 900);
+  assert.ok(laneBlock.includes('nodeGeometry: this.nodeGeometryJson,'),
+    'the node lane must keep shipping measured per-node geometry');
+  assert.ok(laneBlock.includes(".width('100%').height('100%')\n          .zIndex(2)"),
+    'the node lane must fill the overlay instead of asking for a layout weight');
+
+  // 6. 轨迹：原生托盘与插件面同一块 full-size Stack；插件未 ready 直接让位。
+  const trajectoryAt = body.indexOf('if (this.showTrajectory) {');
+  assert.ok(trajectoryAt >= 0 && trajectoryAt < rootClose, 'the trajectory branch must stay in the body');
+  const trayStackOpen = body.indexOf(rootToken, trajectoryAt);
+  assert.ok(trayStackOpen > trajectoryAt && trayStackOpen < rootClose,
+    'the native tray and the trajectory plugin must stack inside one full-size Stack');
+  const trayStackClose = braceClose(body, trayStackOpen + rootToken.length - 1);
+  assert.ok(trayStackClose > trayStackOpen && trayStackClose < rootClose,
+    'the trajectory Stack must close inside the body');
+  const trayBlock = body.slice(trayStackOpen, trayStackClose);
+  const trayAt = trayBlock.indexOf('DesktopTrajectoryPane({');
+  const trayPluginAt = trayBlock.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE,');
+  assert.ok(trayAt > 0 && trayPluginAt > trayAt,
+    'the native tray must stay under the trajectory plugin in the same Stack');
+  assert.ok(trayBlock.slice(trayAt, trayPluginAt).includes(".width('100%').height('100%')"),
+    'the native tray must fill the same Stack as the trajectory plugin');
+  assert.ok(trayBlock.includes('this.trajectoryPluginReady ? Visibility.Hidden : Visibility.Visible'),
+    'a ready trajectory plugin must replace the native tray without moving it');
+  assert.ok(trayBlock.includes('hitTestBehavior(this.trajectoryPluginReady ? HitTestMode.Default : HitTestMode.None)'),
+    'an unready trajectory plugin must never block the native tray');
+  assert.ok(trayBlock.includes("accessibilityLevel(this.trajectoryPluginReady ? 'auto' : 'no-hide-descendants')"),
+    'an unready trajectory plugin must stay out of the accessibility tree');
+}
+
+function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource = conversationPane,
+  processSource = processPane) {
+  // ── 1. 页面源码锚点 ────────────────────────────────────────────────────
+  for (const token of ["const MODE_NODE_LANE = 'node-lane';", 'const SEAT_GEOMETRY_GLOBAL = ',
+    'const SEAT_GEOMETRY_ATTR = ', 'const NODE_LANE_KINDS = ', 'function nodeLaneRegistered(',
+    'function applySeatGeometry(', 'function readSeatGeometry(',
+    'function syncNodeLaneSeats(', 'function scanNodeLaneSeats(']) {
+    assert.ok(source.includes(token), `wave6 node lane must keep ${token.trim()}`);
+  }
+  // 核心 key 是 `${kind.length}:${kind}${id}`；末段 / 前缀变体会让同尾节点在不同会话 / 不同 kind 间串目标。
+  assert.ok(!source.includes('canonicalSeatKey'),
+    'wave7 must remove last-segment / prefix key canonicalisation');
+  assert.ok(source.includes('rects.set(row.key, { x, y, width, height });'),
+    'seat geometry must be keyed by the exact core node key');
+  const cssStart = source.indexOf('function nodeFamilySurfaceCss(mode) {');
+  const cssEnd = source.indexOf('function readAssistantActionsAttrText(', cssStart);
+  assert.ok(cssStart >= 0 && cssEnd > cssStart, 'the node-family css must stay extractable');
+  const css = source.slice(cssStart, cssEnd);
+  assert.ok(!css.includes('top:8px'), 'the node-family css must not fall back to a fixed top card');
+  assert.ok(!css.includes('left:50%'), 'the node-family css must not centre seats in the pane');
+  assert.ok(css.includes('SEAT_GEOMETRY_ATTR'),
+    'the node-family css must key visibility off the native geometry attribute');
+  assert.ok(css.includes(']){display:none!important}'),
+    'a seat without native geometry must stay hidden');
+
+  // ── 2. 页面运行期：双匹配 / 清除 / 末段 key ────────────────────────────
+  const seat = (kind, key) => {
+    const attrs = { 'data-chat-node-key': key, 'data-chat-flow-kind': kind };
+    const style = new Map();
+    return {
+      attrs,
+      style: {
+        setProperty: (name, value) => { style.set(name, value); },
+        removeProperty: (name) => { style.delete(name); },
+        get: (name) => style.get(name) ?? null,
+      },
+      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      setAttribute: (name, value) => { attrs[name] = String(value); },
+      removeAttribute: (name) => { delete attrs[name]; },
+    };
+  };
+  // 核心节点 key：命令 `7:command<id>`、工具 `9:tool-call<callId>`（`${kind.length}:${kind}${id}`）。
+  const commandSeat = seat('command', '7:commandc1');
+  const toolSeat = seat('tool-call', '9:tool-callt1');
+  const collisionSeat = seat('command', '7:commandc2');
+  // 同尾但**没有**核心前缀的旧 key：严格匹配下必须永远不命中。
+  const tailSeat = seat('command', 'c9');
+  const seats = [commandSeat, toolSeat, collisionSeat, tailSeat];
+  const laneQuery = (selector) => {
+    const match = /^\[data-chat-flow-kind="([^"]+)"\](.*)$/.exec(selector);
+    if (match === null) return [];
+    const needsGeometry = match[2].includes('[data-dshm-native-seat-geometry]');
+    return seats.filter((entry) => entry.attrs['data-chat-flow-kind'] === match[1] &&
+      (!needsGeometry || entry.attrs['data-dshm-native-seat-geometry'] !== undefined));
+  };
+  const state = boot(source, 'node-lane', {
+    ctx: {
+      slots: {
+        // 真实台账条目必须带外部 owner；`[{}]` 只表示“有条目”但无来源，按门禁不得算注册。
+        entriesOfSlot: (name) => (name === 'conversation.chat.commandview' || name === 'tool.call.toolview'
+          ? [{ module: 'third-party-qa', options: {} }] : []),
+        entries: (name) => (name === 'conversation.chat.commandview' || name === 'tool.call.toolview'
+          ? [{ module: 'third-party-qa', options: {} }] : []),
+        subscribe: () => () => {},
+      },
+    },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: laneQuery,
+  });
+  assert.equal(state.api.mode, 'node-lane', 'the lane document must report its own mode');
+  let snapshot = state.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a registered lane with seats must be ready');
+  assert.equal(snapshot.seatAnchored, 0, 'no native geometry means no anchored seat yet');
+
+  // 会话 + key + 版本三重匹配：命中 c1，其余 seat 不得带上几何。
+  // 版本号取宿主真实格式（`lane-<序号>`），页面把它应用过的那个原样回报。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+    rects: [{ key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 }] }, 'lane-1'), true,
+  'matching session + exact core key + host version must be accepted');
+  assert.equal(commandSeat.style.get('left'), '10px', 'the matched seat must be fixed at its measured x');
+  assert.equal(commandSeat.style.get('top'), '20px', 'the matched seat must be fixed at its measured y');
+  assert.equal(commandSeat.style.get('width'), '100px', 'the matched seat must take its measured width');
+  assert.equal(commandSeat.attrs['data-dshm-native-seat-geometry'], '1');
+  assert.equal(toolSeat.style.get('left'), null, 'a seat without a rect must stay unpositioned');
+  assert.equal(toolSeat.attrs['data-dshm-native-seat-geometry'], undefined);
+  assert.equal(tailSeat.style.get('left'), null, 'a legacy tail key must never match an exact core key');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 1);
+  assert.equal(snapshot.nodeGeometryVersion, 'lane-1',
+    'the lane snapshot must echo the applied host version');
+  assert.equal(snapshot.nodeAnchorSessionId, 's', 'the lane anchor ledger must belong to the exact session');
+  assert.equal(JSON.stringify(snapshot.nodeAnchors),
+    JSON.stringify([{ key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 }]),
+    'the seatAnchors snapshot must carry only the exact key that really got positioned');
+
+  // 会话不符 / 形态不符 / 空版本 ⇒ 整份拒绝，不能把别的会话的矩形套到当前正文上。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 'other', mode: 'node-lane',
+    rects: [{ key: '9:tool-callt1', x: 1, y: 1, width: 10, height: 10 }] }, 'lane-2'), false,
+  'a foreign session must be rejected');
+  assert.equal(toolSeat.style.get('left'), null, 'a rejected payload must not move any seat');
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'command-view',
+    rects: [{ key: '9:tool-callt1', x: 1, y: 1, width: 10, height: 10 }] }, 'lane-2'), false,
+  'a payload for another mode must be rejected');
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+    rects: [{ key: '9:tool-callt1', x: 1, y: 1, width: 10, height: 10 }] }), false,
+  'a version-less payload must be rejected');
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+    rects: [{ key: '9:tool-callt1', x: 1, y: 1, width: 10, height: 10 }] }, ''), false,
+  'an empty version must be rejected');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.nodeGeometryVersion, 'lane-1',
+    'a rejected payload must leave the applied version untouched');
+  assert.equal(snapshot.seatAnchored, 1, 'a rejected payload must leave the previous anchor in place');
+
+  // 末段 / 前缀变体必须被判作「没有可对齐的节点」：整份载荷有效，但没有任何 seat 命中。
+  // 错位（key 对不上本拍 seat）的矩形既不能移动旧 seat，也不能留在 seatAnchors 里。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+    rects: [{ key: 'command:s:c9', x: 5, y: 6, width: 40, height: 24 }] }, 'lane-3'), true,
+  'a structurally valid payload with a non-core key must not fail the whole lane');
+  assert.equal(tailSeat.style.get('left'), null, 'a legacy tail key must not match the exact core key');
+  assert.equal(commandSeat.style.get('left'), null, 'a fuzzy payload must withdraw every prior exact anchor');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 0, 'no seat may match a last-segment / prefix key variant');
+  assert.equal(JSON.stringify(snapshot.nodeAnchors), JSON.stringify([]),
+    'a misplaced rect must never survive into the seatAnchors snapshot');
+
+  // 坐标碰撞：三条 seat 处在同一矩形，仍按**各自 key** 独立定位；同尾无前缀的 seat 不沾光。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+    { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 },
+    { key: '9:tool-callt1', x: 10, y: 20, width: 100, height: 30 },
+    { key: '7:commandc2', x: 10, y: 20, width: 100, height: 30 }
+  ] }, 'lane-4'), true, 'colliding coordinates must still be routed by exact node key');
+  for (const matched of [commandSeat, toolSeat, collisionSeat]) {
+    assert.equal(matched.style.get('left'), '10px', 'same coordinates must not cross-talk between node keys');
+    assert.equal(matched.style.get('top'), '20px', 'same coordinates must not cross-talk between node keys');
+    assert.equal(matched.attrs['data-dshm-native-seat-geometry'], '1');
+  }
+  assert.equal(tailSeat.style.get('left'), null, 'a same-tail seat without the exact key must stay unpositioned');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 3);
+  assert.equal(snapshot.nodeGeometryVersion, 'lane-4', 'the collision payload version must be echoed');
+  assert.equal(snapshot.nodeAnchors.length, 3,
+    'all three colliding rects must be reported under their own exact keys');
+  assert.equal(new Set(snapshot.nodeAnchors.map((anchor) => anchor.key)).size, 3,
+    'the anchored snapshot must keep every node key distinct');
+
+  // 回收：少一条矩形（滚出屏 / 行复用 / 折叠收起到别处）⇒ 那条 seat 立刻失去 inline 几何。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
+    rects: [{ key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 }] }, 'lane-5'), true,
+  'a pruned payload must be accepted');
+  assert.equal(commandSeat.style.get('left'), '10px', 'the retained row keeps its anchor');
+  assert.equal(toolSeat.style.get('left'), null, 'a recycled / scrolled-out tool row must lose its anchor');
+  assert.equal(toolSeat.attrs['data-dshm-native-seat-geometry'], undefined);
+  assert.equal(collisionSeat.style.get('left'), null, 'a removed row must lose its anchor');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 1);
+  assert.equal(JSON.stringify(snapshot.nodeAnchors.map((anchor) => anchor.key)),
+    JSON.stringify(['7:commandc1']), 'a pruned payload must drop the recycled keys from seatAnchors');
+
+  // 空几何 ⇒ 全部收回（滚动出屏 / 复用 / 未注册的中性结论），版本仍要跟到最新一拍。
+  assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [] }, 'lane-6'), true);
+  assert.equal(commandSeat.style.get('left'), null, 'an empty payload must withdraw every anchor');
+  assert.equal(commandSeat.attrs['data-dshm-native-seat-geometry'], undefined);
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.seatAnchored, 0);
+  // 空载荷同样连版本一起收回：宿主没有可比版本 ⇒ 命中区必关，不会留下旧矩形的半开状态。
+  assert.equal(snapshot.nodeGeometryVersion, '',
+    'an empty payload must withdraw the applied version so no stale anchor can survive');
+  assert.equal(JSON.stringify(snapshot.nodeAnchors), JSON.stringify([]),
+    'an empty payload must not report any seat anchor');
+
+  for (const stop of state.cleanups) stop();
+
+  // 未注册：两个族槽都没有 ⇒ 空态，不 ready、不定位（原生行照常可读）。
+  const emptyState = boot(source, 'node-lane', {
+    ctx: { slots: { entriesOfSlot: () => [], entries: () => [], subscribe: () => () => {} } },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: laneQuery,
+  });
+  snapshot = emptyState.api.snapshot();
+  assert.equal(snapshot.ready, false, 'an unregistered lane must not claim readiness');
+  assert.equal(snapshot.error, 'assistant-actions-empty', 'an unregistered lane must report the empty conclusion');
+  for (const stop of emptyState.cleanups) stop();
+
+  // ── 3. ArkUI 源码锚点 ──────────────────────────────────────────────────
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: string = 'node-lane';"),
+    'ArkUI must expose the node-lane mode constant');
+  assert.ok(nativeSource.includes("if (value === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE) {"),
+    'the node-lane mode must stay in the surface mode allowlist');
+  assert.ok(nativeSource.includes("  @Prop @Watch('nodeGeometryChanged') nodeGeometry: string = '';"),
+    'the lane surface must accept the measured node geometry');
+  assert.ok(nativeSource.includes('export function parseDesktopNativeNodeGeometry('),
+    'the lane geometry parser must stay a named export');
+  assert.ok(nativeSource.includes('  private nodeLaneMode(): boolean {'),
+    'the lane must dispatch through a dedicated helper');
+  assert.ok(nativeSource.includes('this.nodeHitRects.map((rect: DesktopNativeNodeSeatRect): Rectangle => ({'),
+    'the lane response region must be built from the host rects that the page really anchored');
+  // 过期 / 空 / 错位一律不可点击：命中区必须同时过会话、版本、逐条 key + 坐标三道闸。
+  const hitGateStart = nativeSource.indexOf('  private refreshNodeHitRects(): void {');
+  const hitGateEnd = nativeSource.indexOf('  private nodeHitSessionExact(): boolean {', hitGateStart);
+  assert.ok(hitGateStart >= 0 && hitGateEnd > hitGateStart, 'the node hit gate must stay extractable');
+  const hitGate = nativeSource.slice(hitGateStart, hitGateEnd);
+  assert.ok(hitGate.includes('!this.nodeHitSessionExact() || this.nodeAnchorVersion.length === 0 ||'),
+    'an empty anchor version must never open the hit region');
+  assert.ok(hitGate.includes('this.nodeAnchorVersion !== this.nodeGeometryPushedVersion'),
+    'a stale anchor version must never open the hit region');
+  assert.ok(hitGate.includes('if (anchor.key !== rect.key) { continue; }'),
+    'a hit rect must only match the exact node key');
+  assert.ok(hitGate.includes('Math.abs(anchor.x - rect.x) > 0.5 || Math.abs(anchor.y - rect.y) > 0.5'),
+    'a displaced (misaligned) rect must never become clickable');
+  assert.ok(nativeSource.includes("this.nodeGeometryPushedVersion = version;"),
+    'every geometry push must mint a fresh version');
+  assert.ok(nativeSource.includes("this.nodeAnchorVersion = '';"),
+    'a fresh push must void the previous anchor version before the page answers');
+  assert.ok(nativeSource.includes('if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0 ? HitTestMode.Default : HitTestMode.None; }'),
+    'the lane may only take hits once the page-anchored rects exist');
+
+  // 单块挂载：不再为命令 / 工具各挂一块整页 Web，且必须带着几何与注册回调。
+  assert.ok(paneSource.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,'),
+    'the conversation pane must mount the lane surface');
+  assert.ok(!paneSource.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW,'),
+    'the pane must not mount a separate command-view web');
+  assert.ok(!paneSource.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE,'),
+    'the pane must not mount a separate tool-node web');
+  assert.ok(paneSource.includes('nodeGeometry: this.nodeGeometryJson,'),
+    'the pane must hand the measured geometry down to the lane');
+  assert.ok(paneSource.includes('onNodeSlots: (kinds: string[]): void => { this.onNodeLaneSlots(kinds); }'),
+    'the pane must gate the lane on the real registration signal');
+  assert.ok(paneSource.includes('  private recordNodeLaneRect(cell: DesktopTranscriptListItem, area: Area): void {'),
+    'the pane must record each real row rect from onAreaChange');
+  // 命令 / 工具核心 key 编码：`${kind.length}:${kind}${id}`，不再用宿主私有 `command:<会话>:<id>`。
+  assert.ok(paneSource.includes('  private chatNodeKey(kind: string, id: string): string {'),
+    'the pane must derive the core chat node key from kind length');
+  assert.ok(paneSource.includes("this.chatNodeKey('command', command.id)"),
+    'a command row must be keyed as its core command node key');
+  assert.ok(paneSource.includes("this.chatNodeKey('tool-call', callId)"),
+    'a tool step must be keyed as its core tool-call node key');
+  // 工具族逐调用：步骤级回调 + 专用记录函数；过程分组行本身不再占 seat。
+  assert.ok(paneSource.includes('  private recordNodeLaneStepRect(callId: string, globalX: number, globalY: number,'),
+    'the pane must record one rect per concrete tool call');
+  assert.ok(paneSource.includes('  private clearStepNodeRects(steps: DesktopToolStep[]): void {'),
+    'collapsing a process group must clear its per-call rects');
+  assert.ok(!paneSource.includes("kind + '|' + cell.row.key"),
+    'the tool family must not be keyed by the process group key');
+  assert.ok(paneSource.includes('onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number): void => {'),
+    'the pane must forward the step-level area callback');
+  assert.ok(paneSource.includes('this.recordNodeLaneStepRect(callId, x, y, width, height);'),
+    'the pane must store the exact tool-call rect');
+  assert.ok(paneSource.includes('  private shiftNodeLaneRects(offset: number): void {'),
+    'the pane must shift and prune the rects while scrolling');
+  assert.ok(paneSource.includes('.onAreaChange((_oldArea: Area, area: Area): void => {\n' +
+    '                  this.recordNodeLaneRect(cell, area);'), 'the command row must report its own area');
+  assert.ok(paneSource.includes('          this.shiftNodeLaneRects(offset);'),
+    'the transcript scroll must keep the lane rects in sync');
+
+  // 步骤级 onAreaChange（Windows / 折叠展开 / 复用 / 卸载的回收）：工具族必须落在具体 tool call 上。
+  assert.ok(processSource.includes('onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number) => void ='),
+    'DesktopProcessPane must expose the step-level area callback');
+  assert.ok(processSource.includes('      this.onStepAreaChange(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),'),
+    'every tool step must report its own onAreaChange');
+  assert.ok(processSource.includes('.onDisAppear((): void => { this.onStepAreaChange(row.id, 0, 0, 0, 0); })'),
+    'a collapsed / recycled tool step must withdraw its own rect');
+}
+
+/**
+ * 整壳槽位九项（本轮转正）：每一项都必须同时具备
+ *   · 宿主 client.js 的模式常量与 `applyShellSlotMode` 分派；
+ *   · 页面 `snapshot()` 的第三方真实注册判定、原版锚点与实测尺寸；
+ *   · ArkUI 侧模式常量 / 归一化 / 透明宿主分支；
+ *   · DesktopWorkspace 的原生位置挂载。
+ * 未注册时快照必须 `ready=false`，卸载必须摘掉标记与全局桥。
+ */
+function checkShellSlotSurfaces(source, surface, pageSource) {
+  const rows = [
+    ['shell-leading', 'shell.leading', ['shell.leading']],
+    ['shell-bottom', 'shell.bottom', ['shell.bottom']],
+    ['shell-quota-notice', 'shell.quota-notice', ['shell.quota-notice']],
+    ['root-slot', 'root', ['root']],
+    ['workspace-picker-directory-flow', 'workspace.picker.directoryFlow', ['workspace.picker.directoryFlow']],
+    ['workspace-toast', 'workspace.toast', ['workspace.toast']],
+    ['context-menu-button', 'contextMenu.button', ['contextMenu.content', 'contextMenu.icon']],
+    ['workspace-picker', 'workspace.picker', ['workspace.picker.directoryFlow']],
+    ['workspace-toast-content', 'workspace.toast.content', ['workspace.toast']],
+  ];
+  const constName = (mode) => `MODE_${mode.replace(/-/g, '_').toUpperCase()}`;
+  for (const [mode, slot, inspect] of rows) {
+    assert.ok(source.includes(`${constName(mode)} = '${mode}';`),
+      `host client.js must declare ${mode}`);
+    assert.ok(surface.includes(`'${mode}'`), `ArkUI must export ${mode}`);
+    const markerAttributes = new Map();
+    const marker = {
+      setAttribute: (key, value) => { markerAttributes.set(key, value); },
+      getAttribute: (key) => (markerAttributes.has(key) ? markerAttributes.get(key) : null),
+      removeAttribute: (key) => { markerAttributes.delete(key); },
+      getBoundingClientRect: () => ({ width: 120, height: 40 }),
+      isConnected: true,
+    };
+    const state = boot(source, mode, {
+      ctx: {
+        slots: {
+          entriesOfSlot: () => [{ module: 'third-party-qa', options: { id: slot } }],
+          entries: () => [],
+          subscribe: () => () => {},
+          inject: (_name, register) => register(),
+          register: () => () => {},
+        },
+      },
+      querySelectorAll: () => [marker],
+    });
+    const snapshot = state.api.snapshot();
+    assert.equal(snapshot.mode, mode, `${mode} snapshot mode`);
+    assert.equal(snapshot.slot, slot, `${mode} snapshot slot`);
+    assert.equal(snapshot.registered, inspect.length, `${mode} must count third-party registrations`);
+    assert.equal(snapshot.ready, true, `${mode} must be ready with a measurable original anchor`);
+    assert.ok(snapshot.width > 0 && snapshot.height > 0, `${mode} must report measured size`);
+    for (const stop of state.cleanups) { stop(); }
+    assert.equal(marker.getAttribute('data-dshm-native-shell-slot'), null,
+      `${mode} must remove its marker on unload`);
+    assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
+      `${mode} must remove the bridge on unload`);
+  }
+
+  // 未注册：快照必须保持 ready=false，原生宿主据此透明、不遮挡。
+  const idle = boot(source, 'shell-bottom', {
+    ctx: { slots: { entriesOfSlot: () => [], entries: () => [], subscribe: () => () => {} } },
+  });
+  assert.equal(idle.api.snapshot().registered, 0, 'unregistered shell slot must not report registrations');
+  assert.equal(idle.api.snapshot().ready, false, 'unregistered shell slot must not become ready');
+
+  // ArkUI：九个模式都要有归一化、透明宿主分支与就绪消费。
+  for (const mode of ['SHELL_LEADING', 'SHELL_BOTTOM', 'SHELL_QUOTA_NOTICE', 'ROOT_SLOT',
+    'WORKSPACE_PICKER_DIRECTORY_FLOW', 'WORKSPACE_TOAST', 'CONTEXT_MENU_BUTTON',
+    'WORKSPACE_PICKER', 'WORKSPACE_TOAST_CONTENT']) {
+    assert.ok(surface.includes(`if (value === DESKTOP_NATIVE_PLUGIN_MODE_${mode}) {`),
+      `ArkUI must normalize mode ${mode}`);
+    assert.ok(pageSource.includes(`DESKTOP_NATIVE_PLUGIN_MODE_${mode}`),
+      `DesktopWorkspace must mount mode ${mode}`);
+  }
+  assert.ok(surface.includes('private shellSlotMode(): boolean {'), 'ArkUI shellSlotMode predicate is missing');
+  assert.ok(pageSource.includes('private ShellSlotProjectionLayer()'),
+    'DesktopWorkspace shell slot projection layer is missing');
+  assert.ok(pageSource.includes('this.ShellSlotProjectionLayer()'),
+    'DesktopWorkspace must mount the shell slot projection layer');
+  assert.ok(surface.includes('this.bodyReady = snapshot.ready === true;'),
+    'shell slots must consume the page ready flag');
+  assert.ok(surface.includes('if (this.shellSlotMode()) { return this.bodyReady ? 1 : 0; }'),
+    'shell slots must hide the ArkWeb until the original slot is ready');
+  assert.ok(surface.includes('if (this.shellSlotMode()) { return this.bodyReady ? HitTestMode.Default : HitTestMode.None; }'),
+    'shell slots must not capture hits before the original slot is ready');
+}
+
+if (process.argv.includes('--self-test')) {
+  // 整壳槽位：抽掉宿主分派 / ArkUI 归一化 / 工作台挂载，三类变异体都必须判红。
+  const shellDispatchDropped = original.replace(
+    'applyShellSlotMode(ctx, MODE_SHELL_BOTTOM);', '/* dropped */;');
+  assert.ok(shellDispatchDropped !== original, 'expected shell slot dispatch mutation anchor was not found');
+  assert.throws(() => checkShellSlotSurfaces(shellDispatchDropped, nativeSurface, workspacePage));
+
+  const shellNormalizeDropped = nativeSurface.replace(
+    'if (value === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM) {', 'if (false) {');
+  assert.ok(shellNormalizeDropped !== nativeSurface, 'expected shell slot normalization mutation anchor was not found');
+  assert.throws(() => checkShellSlotSurfaces(original, shellNormalizeDropped, workspacePage));
+
+  const shellMountDropped = workspacePage.replace(
+    'private ShellSlotProjectionLayer()', 'private ShellSlotProjectionLayerRemoved()');
+  assert.ok(shellMountDropped !== workspacePage, 'expected shell slot mount mutation anchor was not found');
+  assert.throws(() => checkShellSlotSurfaces(original, nativeSurface, shellMountDropped));
+
+  // 工厂投影：右坞 factories 表 / 官方来源剔除 / 面板行唯一性 / 面板 id 闸门，
+  // 四处任一处被抽掉，正反夹具都必须判红（门禁不许削弱）。
+  const dockFactoriesDropped = original.replace(
+    'factories: rightDockFactoryFacts(ctx),', 'factories: [],');
+  assert.ok(dockFactoriesDropped !== original, 'expected right-dock factories mutation anchor was not found');
+  assert.throws(() => checkRightDockFactories(dockFactoriesDropped));
+
+  const officialFactoryAdmitted = original.replace(
+    "	if (moduleId.startsWith('@deepseek-ai/')) return false;", "	if (false) return false;");
+  assert.ok(officialFactoryAdmitted !== original, 'expected official factory filter mutation anchor was not found');
+  assert.throws(() => checkRightDockFactories(officialFactoryAdmitted));
+
+  const panelRowAmbiguityDropped = original.replace(
+    "	if (matched.length > 1) return { marker: null, error: 'sidebar-slot-panel-row-ambiguous' };", '');
+  assert.ok(panelRowAmbiguityDropped !== original, 'expected panel row ambiguity mutation anchor was not found');
+  assert.throws(() => checkSidebarFactoryPanelRows(panelRowAmbiguityDropped));
+
+  const panelIdGateDropped = original.replace(
+    "	if (SIDEBAR_PANEL_ROW_FACTORY_IDS.indexOf(slotId) < 0) return '';", '');
+  assert.ok(panelIdGateDropped !== original, 'expected panel id gate mutation anchor was not found');
+  assert.throws(() => checkSidebarFactoryPanelRows(panelIdGateDropped));
+
+  // 面板行工厂的**贡献闸门**：官方工厂包裹第三方子项要放行、纯官方行要拦住，
+  // 闸门本身与子项锚点清单任一处被抽掉，正反夹具都必须判红。
+  const panelWrapperGateDropped = original.replace(
+    "	if (!sidebarFactoryWrapperThirdParty(wrappers[0])) {", "	if (false) {");
+  assert.ok(panelWrapperGateDropped !== original,
+    'expected panel wrapper contribution gate mutation anchor was not found');
+  assert.throws(() => checkSidebarFactoryPanelRows(panelWrapperGateDropped));
+
+  const factoryChildAnchorsDropped = original.replace(
+    "const SIDEBAR_FACTORY_CHILD_ATTRS = [SIDEBAR_FACTORY_CHILD_ATTR, 'data-slot-item', 'data-slot-children'];",
+    'const SIDEBAR_FACTORY_CHILD_ATTRS = [];');
+  assert.ok(factoryChildAnchorsDropped !== original,
+    'expected factory child anchor list mutation anchor was not found');
+  assert.throws(() => checkSidebarFactoryPanelRows(factoryChildAnchorsDropped));
+}
+
+/*
+ * 会话整域回退面（mode `conversation-header` / `conversation-body`）：
+ *   · 选座只认 stock `[data-slot]` / `[data-slot-factory]` 包装；包装自身或其后代注册项
+ *     （`data-slot-item` / `data-slot-children` / `data-slot-factory-children`）的
+ *     `data-plugin` 只要**不是** stock 包模块名（`dsh-client-…` / `@deepseek-ai/…`）即命中；
+ *   · 包装按真实 DOM 全量扫描：官方项在前、第三方项在后，或同槽有多个包装时都不能只看
+ *     第一个节点（`querySelector` 会漏掉后面的第三方）；
+ *   · 命中才给包装打 `data-dshm-native-region-target` 并置 `ready`；槽在屏但仍是 stock 注册
+ *     时给 `region-native-fallback`（原生继续画自己的 UI），槽不在屏给 `<域>-not-visible`；
+ *   · 同一份快照还带 `regionHeader` / `regionBody`：ArkUI 只用一块探针页就能决定要不要
+ *     按需再挂正文面（未注册会话不常驻两块完整 WebView）；
+ *   · 会话 id 为空 ⇒ `missing-session`，不排任何重试；
+ *   · 卸载清账：去掉选座标记与根属性，不留计时器。
+ */
+function checkConversationRegion(source, nativeSource = nativeSurface, pane = conversationPane,
+  regionSource = conversationRegionSurface) {
+  // 审批卡 / 计划评审动作条不在本域接通，由对应领域组负责：这里不留同名模式预留。
+  assert.equal(nativeSource.includes('CONVERSATION_APPROVAL'), false,
+    'the ArkUI approval region mode reservation must be removed from this domain');
+  // 计划评审现在是**独立原生面**（DesktopInteractionPane 挂载），不能再被当成会话整域
+  // 的预留模式；这里仍然守住「本域不接管」：常量只允许出现在专属面与 allowlist。
+  assert.ok(nativeSource.includes(
+    "export const DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS: string = 'plan-review-actions';"),
+  'plan review must stay a dedicated native surface, not a conversation-region reservation');
+  assert.equal(regionSource.includes('PLAN_REVIEW_ACTIONS'), false,
+    'the conversation region surface must never claim the plan-review mode');
+  // 一块探针页复用同一份注册快照：头部形态的页面快照带 regionBody，正文面按需挂。
+  assert.ok(regionSource.includes('bodyRegistered: boolean;'),
+    'the region snapshot must carry the sibling body registration');
+  assert.ok(regionSource.includes("getBoolean(root, 'regionBody') ?? false"),
+    'the region snapshot parser must read regionBody');
+  assert.ok(regionSource.includes('onRegionBodyRegistered: (registered: boolean) => void'),
+    'the probe surface must expose the body registration callback');
+  // 宿主组件独立成文件后，面板必须真的引用并挂载它，否则快照字段只是一份死代码。
+  assert.ok(pane.includes("import { DesktopConversationRegionSurface } from './DesktopConversationRegionSurface';"),
+    'the pane must consume the conversation region surface');
+  assert.ok(pane.includes('      this.ConversationRegionLayers()'),
+    'the region surfaces must be mounted into the conversation stack');
+  // 几何按原位量：不再固定 44，也不再用 100% 盖住输入区。
+  assert.ok(pane.includes('private conversationHeaderExtent(): number {'),
+    'the header region needs a measured extent');
+  assert.ok(pane.includes('.height(this.conversationHeaderExtent())'),
+    'the header region must use the measured header extent');
+  assert.ok(pane.includes('private conversationBodyExtent(): number {'),
+    'the body region needs the measured transcript extent');
+  assert.ok(pane.includes('return Math.max(0, this.conversationBodyHeight - this.conversationFooterHeight);'),
+    'the body region must stop above the measured input area');
+  assert.ok(pane.includes('.position({ x: 0, y: this.conversationBodyTop })'),
+    'the body region must sit below the header, in place');
+  assert.equal(pane.includes(".height(44)"), false,
+    'the header region must not stay a fixed 44 strip');
+  // 按需挂载：正文面由探针快照置真，且换会话后与目标会话不符即不构建。
+  assert.ok(pane.includes('@State private regionBodyMounted: boolean = false;'),
+    'the body surface must stay unmounted until a third-party body registration appears');
+  assert.ok(pane.includes('this.regionBodyMounted && this.regionBodySession === this.sessionId &&'),
+    'the body surface must be destroyed for any other target session');
+  assert.ok(pane.includes('onRegionBodyRegistered: (registered: boolean): void => {'),
+    'the pane must consume the probe body registration');
+  assert.equal(source.includes('MODE_CONVERSATION_APPROVAL'), false,
+    'the approval region mode reservation must be removed from this domain');
+  assert.ok(source.includes("const MODE_PLAN_REVIEW_ACTIONS = 'plan-review-actions';"),
+    'plan review must be a dedicated surface, not a conversation-region reservation');
+  assert.equal(source.includes("'conversation-approval'"), false,
+    'the conversation-approval mode string must not remain in this domain');
+  // 集合闸门仍然存在：REGION_SPECS 只能有头部 / 正文两个整域，计划评审不得混入。
+  const specsStart = source.indexOf('const REGION_SPECS = Object.freeze({');
+  const specsEnd = source.indexOf('const REGION_MODES =', specsStart);
+  assert.ok(specsStart >= 0 && specsEnd > specsStart, 'the region spec table must stay extractable');
+  const specs = source.slice(specsStart, specsEnd);
+  assert.equal(specs.includes('PLAN_REVIEW') || specs.includes('plan-review-actions'), false,
+    'the plan-review-actions mode must never join the conversation region specs');
+  const timers = [];
+  const wrappers = [];
+  const item = (module) => ({ getAttribute: (name) => (name === 'data-plugin' ? module : null) });
+  const wrapper = (slot, module, items = [], factory = false) => {
+    const attributes = new Map([['data-plugin', module]]);
+    const node = {
+      childElementCount: items.length > 0 ? items.length : (module.length > 0 ? 1 : 0),
+      getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+      setAttribute: (name, value) => { attributes.set(name, value); },
+      removeAttribute: (name) => { attributes.delete(name); },
+      // 真实 stock scoped-slots：list 的每一项 / hoc 的每一层 / factory 的每个 local
+      // 各自带 `data-plugin`，第三方可能排在官方项之后。
+      querySelectorAll: (selector) => (typeof selector === 'string'
+        && selector.indexOf('data-slot-item') >= 0 ? items : []),
+    };
+    const entry = { slot, factory, node, attributes, items };
+    wrappers.push(entry);
+    return entry;
+  };
+  const fixture = {
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: (run) => { timers.push(run); return timers.length; },
+      clearTimeout: () => {},
+    },
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      // 生产选择器只有 `[data-slot="<槽名>"], [data-slot-factory="<槽名>"]`：按出现的
+      // 槽名逐段比对，返回该槽的**全部**包装（同槽多包装 / 工厂包装都要算）。
+      const out = [];
+      for (const part of selector.split('], ')) {
+        const hit = part.match(/data-slot(?:-factory)?="([^"]+)"/);
+        if (hit === null) continue;
+        for (const entry of wrappers) if (entry.slot === hit[1]) out.push(entry.node);
+      }
+      return out;
+    },
+  };
+  const reset = () => { wrappers.length = 0; };
+
+  // 无第三方注册：槽在屏但注册方是 stock ⇒ 明确的原生兜底结论，不是失败。
+  wrapper('conversation.session.header.actions', 'dsh-client-ui-conversation');
+  const fallback = boot(source, 'conversation-header', fixture);
+  let snapshot = fallback.api.snapshot();
+  assert.equal(snapshot.mode, 'conversation-header');
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'region-native-fallback');
+  assert.equal(snapshot.regionSlot, '');
+  assert.equal(snapshot.regionPlugin, '');
+  assert.equal(snapshot.regionHeader, false, 'a stock-only header must not report a registration');
+  assert.equal(snapshot.regionBody, false);
+  assert.equal(fallback.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'),
+    'conversation-header');
+
+  // 包装自身就是第三方：只有它才点亮 ready，并把命中的槽 / 模块写进快照与选座属性。
+  reset();
+  const own = wrapper('conversation.session.header.actions', 'third-party-qa');
+  const ready = boot(source, 'conversation-header', fixture);
+  snapshot = ready.api.snapshot();
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.error, '');
+  assert.equal(snapshot.regionSlot, 'conversation.session.header.actions');
+  assert.equal(snapshot.regionPlugin, 'third-party-qa');
+  assert.equal(snapshot.sessionId, 'fixture-session');
+  assert.equal(snapshot.regionHeader, true);
+  assert.equal(own.node.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+  for (const stop of ready.cleanups) stop();
+  assert.equal(own.node.getAttribute('data-dshm-native-region-target'), null,
+    'the region marker must be removed on unload');
+  assert.equal(ready.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null);
+
+  // 真实 list 形状：包装自身是 stock，第三方注册项排在**官方项之后**。
+  // 只看包装的 `data-plugin` / 只 `querySelector` 首节点都会漏掉它。
+  reset();
+  const list = wrapper('conversation.session.header.actions', 'dsh-client-ui-conversation',
+    [item('dsh-client-ui-conversation'), item('third-party-qa')]);
+  const listed = boot(source, 'conversation-header', fixture);
+  snapshot = listed.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a third-party list item after the stock one must be selected');
+  assert.equal(snapshot.regionSlot, 'conversation.session.header.actions');
+  assert.equal(snapshot.regionPlugin, 'third-party-qa');
+  assert.equal(list.node.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+  for (const stop of listed.cleanups) stop();
+
+  // 同槽两个包装：第一个只有 stock，第二个才是第三方 ⇒ 必须跳过第一个。
+  reset();
+  wrapper('conversation.session.header.actions', 'dsh-client-ui-conversation');
+  const later = wrapper('conversation.session.header.actions', 'dsh-client-ui-conversation',
+    [item('third-party-qa')]);
+  const afterOfficial = boot(source, 'conversation-header', fixture);
+  snapshot = afterOfficial.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a later wrapper must not be shadowed by the first stock wrapper');
+  assert.equal(snapshot.regionPlugin, 'third-party-qa');
+  assert.equal(later.node.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+  for (const stop of afterOfficial.cleanups) stop();
+
+  // 工厂槽：`[data-slot-factory]` 包装 + `[data-slot-factory-children]` 第三方条目。
+  reset();
+  const factory = wrapper('conversation.content', 'dsh-client-ui-conversation',
+    [item('third-party-qa')], true);
+  const body = boot(source, 'conversation-body', fixture);
+  snapshot = body.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a third-party factory child must be selected');
+  assert.equal(snapshot.regionSlot, 'conversation.content');
+  assert.equal(snapshot.regionPlugin, 'third-party-qa');
+  assert.equal(snapshot.regionBody, true);
+  assert.equal(factory.node.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+  for (const stop of body.cleanups) stop();
+
+  // 同一份探针页同时报两段：只有正文有第三方时，头部探针也必须把 regionBody 置真，
+  // 但自己仍不 ready（不抢原生头部）。
+  reset();
+  const probeHeader = wrapper('conversation.session.header.actions', 'dsh-client-ui-conversation');
+  wrapper('conversation.content', 'dsh-client-ui-conversation', [item('third-party-qa')], true);
+  const probe = boot(source, 'conversation-header', fixture);
+  snapshot = probe.api.snapshot();
+  assert.equal(snapshot.ready, false, 'the probe page must not claim the header when only the body is registered');
+  assert.equal(snapshot.error, 'region-native-fallback');
+  assert.equal(snapshot.regionHeader, false);
+  assert.equal(snapshot.regionBody, true, 'the probe must report body registration for on-demand mounting');
+  assert.equal(probeHeader.node.getAttribute('data-dshm-native-region-target'), null);
+  for (const stop of probe.cleanups) stop();
+
+  // 会话 id 缺失：不进入等待、不排重试。
+  reset();
+  const missing = boot(source, 'conversation-body', {
+    globals: {
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => { throw new Error('missing-session must not schedule a retry'); },
+      clearTimeout: () => {},
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  });
+  snapshot = missing.api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'missing-session');
+}
+
+/*
+ * 侧栏槽位模式（sidebar-slot）：15 个 `sidebar.*` 槽位从 webui-fallback 转原生的核心判据。
+ *   · 只接受白名单槽位 id；未知 id 不注册 main 面板（零副作用）；
+ *   · 「第三方真实注册」只按 ctx.slots 台账判定，槽位内置 owner 自己的条目不算；
+ *   · 正文必须裁原版 renderer 的真实锚点 `[data-slot="<id>"]`（真实 DOM / 真实 props /
+ *     真实侧栏上下文），不得在模拟主面板里拿主面板 props 调 `renderSlot`；
+ *   · 没有第三方注册时 ready=false 且 error=sidebar-slot-empty，原生不占位；
+ *   · 预检由既有常驻设置自举面一次带回 `sidebarSlots`，DesktopWorkspace 只在命中时挂
+ *     `DesktopSidebarSlotMount`，未命中不创建任何侧栏 WebView。
+ */
+function checkSidebarSlot(source, page = workspacePage) {
+  const slot = 'sidebar.brand.mark';
+  const thirdParty = { module: 'third-party-qa', options: { id: 'badge' } };
+  const ownerOnly = { module: '@deepseek-ai/dsh-client-ui-sidebar', options: { id: 'stock-mark' } };
+  const slotItem = {
+    tagName: 'DIV',
+    textContent: '',
+    getAttribute: () => null,
+    querySelectorAll: (selector) => selector === '*' ? [{ tagName: 'BUTTON', textContent: '', getAttribute: () => null }] : [],
+  };
+  const marker = {
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 220, bottom: 22, width: 220, height: 22 }),
+    querySelectorAll: (selector) => selector === '[data-slot-item]' ? [slotItem] : [],
+  };
+  const bootSlot = (slotId, rows, markerList = [marker]) => {
+    let panel;
+    const slots = {
+      entries: () => [],
+      entriesOfSlot: (name) => name === slot ? rows : [],
+      subscribe: () => () => {},
+      inject: (name, register) => {
+        if (name === 'main') panel = { viaInject: true };
+        return register();
+      },
+      register: (entry, body) => {
+        panel = { key: entry.key, body };
+        return () => {};
+      },
+    };
+    const state = boot(source, 'sidebar-slot', {
+      globals: { __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__: slotId },
+      ctx: { slots },
+      querySelectorAll: (selector) => selector === '[data-slot="' + slot + '"]' ? markerList : [],
+    });
+    state.panel = panel;
+    return state;
+  };
+
+  const state = bootSlot(slot, [thirdParty]);
+  assert.equal(state.panel, undefined, 'the slot surface must never register a fake main panel');
+  const snapshot = state.api.snapshot();
+  assert.equal(snapshot.mode, 'sidebar-slot');
+  assert.equal(snapshot.slotId, slot);
+  assert.equal(snapshot.ready, true, 'a third-party registration plus the real anchor must make the slot ready');
+  assert.equal(snapshot.sections.length, 1, 'the registration ledger must be reported');
+  assert.equal(snapshot.contentHeight, 22, 'the slot must size itself from the real anchor rect');
+  assert.equal(source.includes('props.renderSlot(slotId'), false,
+    'the slot body must not replay a simulated main-panel renderSlot');
+  assert.ok(source.includes("document.querySelectorAll('[' + SIDEBAR_SLOT_ATTR + '=\"' + slotId + '\"]')"),
+    'the slot surface must read the real renderer anchor [data-slot="<id>"]');
+  assert.ok(source.includes("SIDEBAR_SLOT_SCOPE + ' #root [' + SIDEBAR_SLOT_ATTR + '=\"' + slotId + '\"]'"),
+    'the crop CSS must target the real slot anchor inside the app root');
+
+  const stock = bootSlot(slot, [ownerOnly]);
+  assert.equal(stock.api.snapshot().ready, false, 'the slot owner itself is not a third-party registration');
+  assert.equal(stock.api.snapshot().error, 'sidebar-slot-empty');
+
+  const unmeasured = bootSlot(slot, [thirdParty], [{
+    ...marker,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+  }]);
+  assert.equal(unmeasured.api.snapshot().ready, false, 'a zero-height anchor must not become ready');
+  assert.equal(unmeasured.api.snapshot().error, 'sidebar-slot-unmeasured');
+
+  const unknown = boot(source, 'sidebar-slot', {
+    globals: { __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__: 'sidebar.no.such.slot' },
+    ctx: { slots: { entries: () => [], entriesOfSlot: () => [], subscribe: () => () => {},
+      inject: () => { throw new Error('must not inject'); }, register: () => () => {} } },
+  });
+  assert.equal(unknown.panel, undefined, 'an unknown slot id must not register a panel');
+  assert.equal(unknown.api.snapshot().error, 'sidebar-slot-unknown');
+
+  // 预检：设置自举面快照一次带回命中清单；白名单外的值必须被过滤。
+  const hits = boot(source, 'settings', {
+    ctx: { slots: {
+      entries: () => [], entriesOfSlot: (name) => (name === slot || name === 'sidebar.settings')
+        ? [thirdParty] : [], subscribe: () => () => {}, inject: (_name, register) => register(), register: () => () => {},
+    } },
+  });
+  assert.deepEqual(Array.from(hits.api.snapshot().sidebarSlots), [slot, 'sidebar.settings'],
+    'the resident settings surface must report only real third-party sidebar hits');
+
+  // 逐会话行槽位：同名锚点每行一份，必须靠**本行 sessionId** 取唯一锚点，绝不跨行复用。
+  const rowSlot = 'sidebar.workspaces.session.row.action';
+  const rowMarker = (height) => ({
+    textContent: '',
+    getAttribute: () => null,
+    parentElement: null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 96, bottom: height, width: 96, height: height }),
+    querySelectorAll: (selector) => selector === '[data-slot-item]' ? [slotItem] : [],
+  });
+  const rowNode = (height) => ({
+    querySelectorAll: (selector) => selector === '[data-slot="' + rowSlot + '"]' ? [rowMarker(height)] : [],
+  });
+  // 真实 host 隔离：只有被绑定会话的那一行在 DOM 里；别的行故意留着，用来抓“串会话”。
+  const bootRow = (boundSession, rendered) => boot(source, 'sidebar-slot', {
+    globals: Object.assign({ __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__: rowSlot },
+      boundSession === undefined ? {} : { __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_SESSION__: boundSession }),
+    ctx: { slots: {
+      entries: () => [],
+      entriesOfSlot: (name) => name === rowSlot ? [thirdParty] : [],
+      subscribe: () => () => {},
+      inject: () => { throw new Error('a row slot must never inject a main panel'); },
+      register: () => { throw new Error('a row slot must never register a main panel'); },
+    } },
+    querySelector: () => null,
+    querySelectorAll: (selector) => {
+      const row = rendered.find((item) => selector === '[data-row-key="session:' + item.id + '"]');
+      if (row !== undefined) return row.duplicate === true ? [rowNode(row.height), rowNode(row.height)] : [rowNode(row.height)];
+      // 未按会话绑定时客户端会退化成按槽名全页扫描：这里让“别人的行”成为唯一可见锚点。
+      if (selector === '[data-slot="' + rowSlot + '"]') return [rowMarker(64)];
+      return [];
+    },
+  });
+
+  const ownRow = bootRow('sess-qa-a', [{ id: 'sess-qa-a', height: 22 }]);
+  const ownSnapshot = ownRow.api.snapshot();
+  assert.equal(ownSnapshot.slotId, rowSlot, 'the row surface must report the row slot id it was asked to project');
+  assert.equal(ownSnapshot.session, 'sess-qa-a',
+    'the row surface must report the real per-session binding, not an empty/borrowed one');
+  assert.equal(ownSnapshot.sections.length, 1, 'the row slot must still be judged by the real registration ledger');
+  assert.equal(ownSnapshot.ready, true, 'one real registration plus the bound row anchor must make the row ready');
+  assert.equal(ownSnapshot.contentHeight, 22, 'the row surface must size itself from its own row anchor');
+
+  const foreignRow = bootRow('sess-qa-a', [{ id: 'sess-qa-b', height: 64 }]);
+  const foreignSnapshot = foreignRow.api.snapshot();
+  assert.equal(foreignSnapshot.ready, false, 'a bound session must never reuse another session row anchor');
+  assert.equal(foreignSnapshot.error, 'sidebar-slot-row-missing',
+    'a missing own row must report row-missing instead of falling back to a foreign row');
+  assert.equal(foreignSnapshot.contentHeight, 0);
+
+  const ambiguousRow = bootRow('sess-qa-a', [{ id: 'sess-qa-a', height: 22, duplicate: true }]);
+  assert.equal(ambiguousRow.api.snapshot().ready, false, 'a duplicated own row must not pick one arbitrarily');
+  assert.equal(ambiguousRow.api.snapshot().error, 'sidebar-slot-row-ambiguous');
+
+  const unboundRow = bootRow(undefined, [{ id: 'sess-qa-b', height: 64 }]);
+  const unboundSnapshot = unboundRow.api.snapshot();
+  assert.equal(unboundSnapshot.session, '', 'without a native session binding the surface must not claim a session');
+  assert.notEqual(unboundSnapshot.session, 'sess-qa-b', 'an unbound row surface must never borrow the rendered row session');
+  assert.ok(source.includes('const sessionRule = boundSession.length > 0'),
+    'the row crop rule must be conditional on the real session binding');
+
+  // ArkUI 半边：真实入口 SidebarContent 只在命中时挂载；未命中不创建任何侧栏 WebView。
+  assert.ok(page.includes("import { DesktopSidebarSlotMount } from '../desktop/DesktopSidebarSlotMount';"),
+    'the real desktop entry must import the slot mount');
+  assert.ok(page.includes('onSidebarSlots: (ids: string[]): void => { this.acceptSidebarSlots(ids); }'),
+    'the resident bootstrap surface must hand the preflight list to the workspace');
+  assert.ok(page.includes('private acceptSidebarSlots(ids: string[]): void {'),
+    'the workspace must validate and store the preflight list');
+  assert.ok(page.includes('private sidebarSlotHit(slotId: string): boolean {'),
+    'the workspace must gate every slot mount on a real hit');
+  assert.ok(page.includes('if (this.hostUrl.length > 0 && this.sidebarSlotHit(slotId)) {'),
+    'the slot builder must create a WebView only for a hit');
+  // 15 个位置仍然只能有**一个**共用落点（多出来的那个必须是逐会话行投影，不是无条件挂载）。
+  assert.equal(page.split('private SidebarSlotProjection(').length - 1, 1,
+    'all fifteen positions must share exactly one gated slot builder');
+  // 十五个位置仍只有**一个**共用落点；另外三支是新增的真实绑定，各自独立成形：
+  //   · 逐会话行投影（`SidebarRowSlotProjection`，带本行 sessionId）；
+  //   · 根 `sidebar` 槽投影（第三方整体替换侧栏，命中 + 实测就绪才淡出原生）；
+  //   · 面板行子项（`sidebar.panel.icon` / `sidebar.panel.trailing`，按 `panelId` 逐行）。
+  // 闸门本身不变：任何一支都必须先过命中闸，绝不允许按位置各挂一个 WebView。
+  assert.equal(page.split('DesktopSidebarSlotMount({').length - 1, 5,
+    'the sidebar must mount exactly five gated surfaces: one shared fifteen-position mount, ' +
+    'one per-session row mount, one root sidebar mount and one icon / trailing row mount each');
+  const sharedStart = page.indexOf('private SidebarSlotProjection(');
+  const sharedEnd = page.indexOf('\n  }\n', sharedStart) + 4;
+  assert.ok(sharedStart >= 0 && sharedEnd > sharedStart, 'the shared slot builder must stay extractable');
+  const sharedBuilder = page.slice(sharedStart, sharedEnd);
+  assert.equal(sharedBuilder.includes('slotSessionId'), false,
+    'the shared fifteen-position mount must never carry a session binding');
+  assert.equal(sharedBuilder.includes('widthVp'), false,
+    'the shared fifteen-position mount must not take the per-row width');
+  // 【签名】十五个位置共用**这一支**落点，行距只能是显式第三参：调用方一律给 true / false，
+  // 不允许依赖默认值，更不允许再复制一支 \`…Flow\` 落点（那会把挂载点从 5 顶成 6）。
+  assert.ok(sharedBuilder.includes(
+    'private SidebarSlotProjection(slotId: string, compact: boolean, flowSpacing: boolean) {'),
+  'the shared slot builder must take flowSpacing as an explicit third boolean parameter');
+  assert.ok(sharedBuilder.includes('compact: compact, flowSpacing: flowSpacing'),
+    'the shared builder must forward flowSpacing to the slot mount instead of hard-coding it');
+  assert.equal(page.includes('SidebarSlotProjectionFlow'), false,
+    'no second flow-spacing builder may duplicate the shared mount point');
+  const projectionCalls = [...page.matchAll(/this\.SidebarSlotProjection\(([^)]*)\)/g)]
+    .map((match) => match[1].trim());
+  assert.ok(projectionCalls.length >= 10,
+    'every sidebar position must still go through the one shared builder');
+  for (const args of projectionCalls) {
+    assert.ok(/,\s*(true|false)$/.test(args),
+      'every call site must pass an explicit boolean flowSpacing, got: ' + args);
+  }
+  // 【flowSpacing 行为】只有落在 `Column({ space: 0 })` 无行距容器里的三个 panellist 位置传 true，
+  // 让空槽位 0 占位、实测到内容后才由挂载点自己补那 2vp；其余位置在 `space: 2` 容器里传 false，
+  // 否则会叠成双倍行距。
+  const flowCalls = projectionCalls.filter((args) => /,\s*true$/.test(args));
+  const slotOf = (args) => {
+    const hit = /'([^']+)'/.exec(args);
+    return hit === null ? '' : hit[1];
+  };
+  assert.deepEqual(flowCalls.map(slotOf).sort(),
+    ['sidebar.panellist', 'sidebar.panellist.actions', 'sidebar.panellist.trailing'],
+    'only the zero-spacing panellist positions may ask the mount for the 2vp flow gap');
+  for (const args of projectionCalls) {
+    if (/,\s*true$/.test(args)) continue;
+    assert.ok(/,\s*false$/.test(args), 'a spaced position must pass flowSpacing false: ' + args);
+  }
+  const panellistAnchor = page.indexOf("if (this.sidebarSlotHit('sidebar.panellist')) {");
+  const zeroSpacing = page.lastIndexOf('Column({ space: 0 })', panellistAnchor);
+  assert.ok(panellistAnchor >= 0 && zeroSpacing >= 0 && panellistAnchor - zeroSpacing < 500,
+    'the flow-spacing panellist positions must stay inside the zero-spacing container');
+
+  // 行投影单独一支：必须自带本行 sessionId、单独命中闸、真实注册，且不与 15 个位置合并。
+  const rowStart = page.indexOf('private SidebarRowSlotProjection(sessionId: string, widthVp: number) {');
+  const rowEnd = page.indexOf('\n  }\n', rowStart) + 4;
+  assert.ok(rowStart >= 0 && rowEnd > rowStart, 'the per-session row projection must stay extractable');
+  const rowBuilder = page.slice(rowStart, rowEnd);
+  assert.ok(rowBuilder.includes('sessionId.length > 0 &&'),
+    'the row projection must refuse to mount without its own real session id');
+  assert.ok(rowBuilder.includes('slotSessionId: sessionId,'),
+    'the row projection must hand its own session id to the slot mount');
+  assert.ok(rowBuilder.includes('widthVp: widthVp'),
+    'the row projection must keep the per-row width it was given');
+  assert.ok(rowBuilder.includes("this.sidebarSlotHit('sidebar.workspaces.session.row.action')"),
+    'the row projection must stay gated on a real third-party hit for the row slot');
+  assert.ok(rowBuilder.includes('this.hostUrl.length > 0 &&'),
+    'the row projection must stay gated on a live host url');
+  assert.equal(rowBuilder.includes('this.SidebarSlotProjection('), false,
+    'the row projection must not be merged into the shared fifteen-position builder');
+  assert.equal(sharedBuilder.includes('sidebar.panel.'), false,
+    'the shared fifteen-position builder must not absorb the per-panel row sub-item mounts');
+
+  // 新增①：根 `sidebar` 槽（第三方整体替换侧栏）单独一支，命中 + 实测就绪才交接；
+  // 加载中 / 失败必须原样回原生侧栏（不淡出、不接命中、不清空）。
+  assert.ok(page.includes("if (this.sidebarSlotHit('sidebar')) {"),
+    'the root sidebar slot must be gated on a real third-party hit, never mounted unconditionally');
+  assert.ok(page.includes("slotId: 'sidebar',"),
+    'the root mount must project the exact sidebar slot id');
+  assert.ok(page.includes('onSlotReady: (ready: boolean): void =>') &&
+    page.includes('if (this.sidebarRootSlotReady !== ready) { this.sidebarRootSlotReady = ready; }'),
+  'the root mount must hand its measured readiness back to the workspace');
+  assert.ok(page.includes('.opacity(this.sidebarRootSlotReady ? 0 : 1)') &&
+    page.includes('.hitTestBehavior(this.sidebarRootSlotReady ? HitTestMode.None : HitTestMode.Default)'),
+  'the native sidebar must stay visible and hit-testable until the root projection is measured ready');
+
+  // 新增②：面板行子项按 `panelId` 逐行绑定：行清单只来自快照的 `sidebarPanelSlots`，
+  // 图标 / 尾部各自独立命中闸，且都带上本行真实面板 id。
+  const panelStart = page.indexOf('private SidebarPanelSlotRows() {');
+  const panelEnd = page.indexOf('\n  @Builder', panelStart);
+  assert.ok(panelStart >= 0 && panelEnd > panelStart, 'the per-panel row builder must stay extractable');
+  const panelBuilder = page.slice(panelStart, panelEnd);
+  assert.ok(panelBuilder.includes('this.sidebarPanelSlots'),
+    'the panel rows must come from the snapshot preflight list, never a heuristic');
+  assert.ok(panelBuilder.includes("panel.icon && this.sidebarPanelSlotHit('sidebar.panel.icon', panel.panelId)"),
+    'the panel icon sub-item must be gated on that exact panel id');
+  assert.ok(panelBuilder.includes("panel.trailing && this.sidebarPanelSlotHit('sidebar.panel.trailing', panel.panelId)"),
+    'the panel trailing sub-item must be gated on that exact panel id');
+  assert.equal(panelBuilder.split('slotPanelId: panel.panelId,').length - 1, 2,
+    'both panel sub-item mounts must carry the real panel id into the page');
+  assert.equal(panelBuilder.split('DesktopSidebarSlotMount({').length - 1, 2,
+    'a panel row must mount at most its icon and its trailing sub-item');
+  const contentStart = page.indexOf('private SidebarContent() {');
+  const contentEnd = page.indexOf('\n  @Builder', contentStart);
+  assert.ok(contentStart >= 0 && contentEnd > contentStart, 'the real SidebarContent must stay extractable');
+  const content = page.slice(contentStart, contentEnd);
+  for (const id of ['sidebar.brand.mark', 'sidebar.session.action', 'sidebar.panellist',
+    'sidebar.settings', 'sidebar.workspaces']) {
+    assert.ok(content.includes("'" + id + "'"), 'SidebarContent must wire the actual position for ' + id);
+  }
+  assert.ok(content.includes("this.SidebarSlotProjection('sidebar.workspaces', false, false)"),
+    'the workspaces slot must be mounted in the real sidebar body with flowSpacing false');
+
+  for (const stop of state.cleanups) stop();
+  assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined, 'the bridge must be removed on unload');
+}
+
+/*
+ * 右坞三块**原版文件工厂**（`sidebar.files.navigator` / `.toggle` / `.tree`）的 facts 快照：
+ *   · 只能读 `ctx.slots.factory(name)` 的定义来源 + 真实 `[data-slot-factory="<槽名>"]` 几何；
+ *   · `entriesOfSlot` 对工厂名**永远为空**，拿它判定就会把「原版右坞真有贡献」误判成零；
+ *   · 随包官方定义（`@deepseek-ai/…` / `dsh-client-ui-…`）不算第三方：`defined` 与
+ *     `thirdParty` 必须分开报，否则原生会把官方默认实现当第三方接管；
+ *   · 无定义 / 无锚点两种空态都落成全零行：不抛、不猜、不把 `sections` 掺进工厂行。
+ */
+function checkRightDockFactories(source) {
+  const ids = ['sidebar.files.navigator', 'sidebar.files.navigator.toggle', 'sidebar.files.tree'];
+  const anchor = (width, height) => ({ getBoundingClientRect: () => ({ width, height }) });
+  const bootDock = (definitions, anchors, entriesOfSlot) => {
+    const dock = dockFixture([]);
+    dock.fixture.ctx.slots = {
+      factory: (name) => (definitions[name] !== undefined ? definitions[name] : null),
+      entries: () => [],
+      entriesOfSlot: (name) => (typeof entriesOfSlot === 'function' ? entriesOfSlot(name) : []),
+      subscribe: () => () => {},
+      inject: (_name, register) => register(),
+      register: () => () => {},
+    };
+    dock.fixture.querySelectorAll = (selector) => {
+      const hit = /data-slot-factory="([^"]+)"/.exec(selector);
+      if (hit === null) return [];
+      return anchors[hit[1]] !== undefined ? anchors[hit[1]] : [];
+    };
+    const booted = boot(source, 'right-dock', dock.fixture);
+    for (let i = 0; i < 8 && i < dock.timers.length && !booted.api.snapshot().ready; i++) dock.timers[i]();
+    return booted.api.snapshot();
+  };
+
+  // 正夹具：第三方定义 / 官方定义 / `dyn/` 定义各一份，锚点分别 1 个 / 2 个 / 1 个。
+  const positive = bootDock({
+    'sidebar.files.navigator': { module: 'third-party-qa' },
+    'sidebar.files.navigator.toggle': { registrant: '@deepseek-ai/dsh-client-ui-files' },
+    'sidebar.files.tree': { module: 'dyn/third-party-tree' },
+  }, {
+    'sidebar.files.navigator': [anchor(220.4, 40.2)],
+    'sidebar.files.navigator.toggle': [anchor(18, 18), anchor(24, 20)],
+    'sidebar.files.tree': [anchor(240, 320)],
+  });
+  assert.deepEqual([...positive.factories].map((row) => row.id), ids,
+    'the right dock must report all three original file factories, in registration order');
+  assert.deepEqual([...positive.factories].map((row) => [row.defined, row.thirdParty, row.module]),
+    [[true, true, 'third-party-qa'], [true, false, '@deepseek-ai/dsh-client-ui-files'], [true, true, 'dyn/third-party-tree']],
+    'a bundled official factory definition must never be reported as a third-party contribution');
+  assert.deepEqual([...positive.factories].map((row) => [row.present, row.width, row.height]),
+    [[1, 221, 41], [2, 24, 20], [1, 240, 320]],
+    'factory geometry must come from the real anchors (max box, ceil) and count every wrapper');
+  assert.deepEqual([...positive.sections].map((row) => row.id), ['files'],
+    'factory facts must not be folded into the tab directory');
+
+  // 反夹具①：没有 factory 定义、也没有锚点 ⇒ 三行全零，且 entriesOfSlot 里的诱饵不能点亮它们。
+  const empty = bootDock({}, {}, () => [{ module: 'third-party-qa', options: { id: 'decoy' } }]);
+  assert.deepEqual([...empty.factories].map((row) => [row.defined, row.thirdParty, row.module, row.present, row.width, row.height]),
+    [[false, false, '', 0, 0, 0], [false, false, '', 0, 0, 0], [false, false, '', 0, 0, 0]],
+    'factory slots must be judged by the factory definition, never by entriesOfSlot');
+  assert.deepEqual([...empty.sections].map((row) => row.id), ['files'],
+    'an empty factory table must not change the tab directory');
+
+  // 反夹具②：定义在、锚点零尺寸 ⇒ 仍报 defined/thirdParty，但几何为零（不许伪造尺寸）。
+  const unmeasured = bootDock({ 'sidebar.files.tree': { module: 'third-party-qa' } },
+    { 'sidebar.files.tree': [anchor(0, 0)] });
+  const unmeasuredRow = unmeasured.factories[2];
+  assert.equal(unmeasuredRow.defined, true);
+  assert.equal(unmeasuredRow.thirdParty, true);
+  assert.equal(unmeasuredRow.present, 1);
+  assert.equal(unmeasuredRow.width, 0);
+  assert.equal(unmeasuredRow.height, 0, 'a zero-size factory anchor must not report a fake extent');
+
+  // 反夹具③：定义来自随包核心的 `@deepseek-ai/` 模块（不带 `dsh-client-ui-` 前缀，也不是
+  // registrant 字段）⇒ 仍是官方默认实现，`thirdParty` 必须为 false，官方过滤不许漏这一类。
+  const bundledCore = bootDock({ 'sidebar.files.tree': { module: '@deepseek-ai/dsh-core' } },
+    { 'sidebar.files.tree': [anchor(30, 30)] });
+  assert.equal(bundledCore.factories[2].defined, true);
+  assert.equal(bundledCore.factories[2].module, '@deepseek-ai/dsh-core');
+  assert.equal(bundledCore.factories[2].thirdParty, false,
+    'a bundled @deepseek-ai module definition must never be reported as third-party');
+  assert.ok(source.includes('factories: rightDockFactoryFacts(ctx),'),
+    'the right dock snapshot must keep projecting the three original file factories');
+}
+
+/*
+ * 侧栏两个**面板行工厂**（`sidebar.panel.icon` / `sidebar.panel.trailing`）的真实 panel id：
+ *   · 原版 `SidebarRoot` 在**每个**面板行各调一次 `renderFactorySlot(槽名, { id })`，页面上
+ *     因此有 N 个同名 `[data-slot-factory]` 包装（官方面板行也有一份）；
+ *   · 只能按原生注入的真实面板 id → 台账标签 → 唯一 `button[aria-label]` 行 → 唯一包装，
+ *     任一步不唯一就报精确错误，绝不整列放行、绝不串到别的面板行；
+ *   · 面板 id 不是面板行工厂槽 / 非法 ⇒ `sidebar-slot-panel-unknown`；台账无此面板 ⇒
+ *     `sidebar-slot-panel-label-missing`；行重复 ⇒ `sidebar-slot-panel-row-ambiguous`；
+ *   · 空注册（无第三方 factory 定义）⇒ `sidebar-slot-empty`，即使 DOM 里有第三方包装。
+ */
+function checkSidebarFactoryPanelRows(source) {
+  const iconSlot = 'sidebar.panel.icon';
+  const trailingSlot = 'sidebar.panel.trailing';
+  const thirdPartyModule = 'third-party-qa';
+  const officialModule = 'dsh-client-ui-sidebar';
+  const item = () => ({
+    tagName: 'DIV',
+    textContent: '',
+    getAttribute: () => null,
+    querySelectorAll: (selector) => (selector === '*' ? [{ tagName: 'BUTTON', textContent: '', getAttribute: () => null }] : []),
+  });
+  // 工厂子项锚点：原版把工厂贡献的 `data-plugin` 写在这些子项上（官方工厂 + 第三方子项）。
+  const factoryChild = (plugin) => ({
+    getAttribute: (name) => (name === 'data-plugin' ? plugin : null),
+    querySelectorAll: () => [],
+  });
+  const factoryWrapper = (plugin, height, children = []) => ({
+    getAttribute: (name) => (name === 'data-plugin' ? plugin : null),
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 24, bottom: height, width: 24, height }),
+    querySelectorAll: (selector) => {
+      if (selector === '[data-slot-factory-children]') return children;
+      if (selector === '[data-slot-item]') return [item()];
+      return [];
+    },
+  });
+  const official = (height) => factoryWrapper(officialModule, height);
+  const thirdParty = (height) => factoryWrapper(thirdPartyModule, height);
+  const row = (label, wrappers) => ({
+    getAttribute: (name) => (name === 'aria-label' ? label : null),
+    querySelectorAll: (selector) => {
+      const hit = /data-slot-factory="([^"]+)"/.exec(selector);
+      if (hit === null) return [];
+      return wrappers[hit[1]] !== undefined ? wrappers[hit[1]] : [];
+    },
+  });
+  // 台账带真实 module：第三方子项才是注册证据，随包官方条目（`@deepseek-ai/...`）
+  // 不算第三方贡献，因此面板行清单只能出现 qa-panel。
+  const ledger = [
+    { module: 'third-party-qa', options: { id: 'qa-panel', label: () => 'QA panel' } },
+    { module: '@deepseek-ai/dsh-client-ui-sidebar', options: { id: 'stock-panel', label: 'Stock panel' } },
+  ];
+  const bootPanel = (options) => boot(source, 'sidebar-slot', {
+    globals: Object.assign({
+      __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__: options.slot,
+    }, options.panel === undefined ? {} : { __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__: options.panel }),
+    ctx: { slots: {
+      factory: (name) => (options.definitions[name] !== undefined ? options.definitions[name] : null),
+      entries: () => [],
+      // 两个面板行来源 list 槽都带同一份台账：icon 读 `sidebar.panellist`，
+      // trailing 读 `sidebar.panellist.trailing`（工厂 children 声明的真实来源槽）。
+      entriesOfSlot: (name) => (name === 'sidebar.panellist' || name === 'sidebar.panellist.trailing'
+        ? (options.ledger === undefined ? ledger : options.ledger) : []),
+      subscribe: () => () => {},
+      inject: (_name, register) => register(),
+      register: () => () => {},
+    } },
+    querySelector: () => null,
+    querySelectorAll: (selector) => (selector === 'button[aria-label]' ? options.rows : []),
+  });
+  const definitions = { [iconSlot]: { module: thirdPartyModule } };
+  // 官方面板行故意更高：串到别人的行会量到 60，而不是本行的 28。
+  const rows = [
+    row('QA panel', { [iconSlot]: [thirdParty(28)] }),
+    row('Stock panel', { [iconSlot]: [official(60)] }),
+  ];
+
+  const ready = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions, rows });
+  const snapshot = ready.api.snapshot();
+  assert.equal(snapshot.mode, 'sidebar-slot');
+  assert.equal(snapshot.factory, true, 'a panel row factory slot must report itself as a factory slot');
+  assert.equal(snapshot.factoryModule, thirdPartyModule);
+  assert.equal(snapshot.panelId, 'qa-panel', 'the surface must echo the real panel id it was bound to');
+  // 面板行工厂槽的注册证据是**该面板 id 的第三方子项**（来源 list 槽里的真实条目）：
+  // 官方 factory 定义本身不是第三方贡献，注册行因此按面板 id 报，不按槽名报。
+  assert.deepEqual([...snapshot.sections].map((row) => row.id), ['qa-panel'],
+    'a panel row factory slot is registered by its third-party panel sub-item');
+
+  assert.equal(snapshot.ready, true, 'the third-party panel row must become ready');
+  assert.equal(snapshot.contentHeight, 28,
+    'the surface must measure the bound panel row, never the taller official row');
+
+  // 同一个面板 id 上的第二个面板行工厂（尾部动作）也要能锁到同一行。
+  const trailingRows = [
+    row('QA panel', { [trailingSlot]: [thirdParty(30)] }),
+    row('Stock panel', { [trailingSlot]: [official(70)] }),
+  ];
+  const trailing = bootPanel({ slot: trailingSlot, panel: 'qa-panel',
+    definitions: { [trailingSlot]: { module: thirdPartyModule } }, rows: trailingRows });
+  const trailingSnapshot = trailing.api.snapshot();
+  assert.equal(trailingSnapshot.panelId, 'qa-panel');
+  assert.equal(trailingSnapshot.ready, true, 'the trailing panel row factory must bind by the same panel id');
+  assert.equal(trailingSnapshot.contentHeight, 30);
+
+  // 正夹具②：**官方工厂包裹真实第三方子项**。面板行工厂的根 `data-plugin` 是随包官方工厂
+  // （原版默认实现），第三方只贡献 `[data-slot-factory-children]` 子项 —— 这是真实形态，
+  // 必须放行；不能因为根是官方就把真实的第三方面板子项误拒。
+  const mixedChildren = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions,
+    rows: [row('QA panel', { [iconSlot]: [factoryWrapper(officialModule, 34, [factoryChild(thirdPartyModule)])] })] });
+  assert.equal(mixedChildren.api.snapshot().ready, true,
+    'an official factory root with a real third-party child item must still be ready');
+  assert.equal(mixedChildren.api.snapshot().contentHeight, 34,
+    'the mixed official-root / third-party-child row must measure its own row');
+  const mixedTrailing = bootPanel({ slot: trailingSlot, panel: 'qa-panel',
+    definitions: { [trailingSlot]: { module: thirdPartyModule } },
+    rows: [row('QA panel', { [trailingSlot]: [factoryWrapper(officialModule, 22, [factoryChild(thirdPartyModule)])] })] });
+  assert.equal(mixedTrailing.api.snapshot().ready, true,
+    'the trailing panel row must also accept a third-party child behind an official factory root');
+  // 正夹具③：工厂根**自己**就是第三方（替换了整个工厂定义），没有子项也照样算贡献。
+  const thirdPartyRoot = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions,
+    rows: [row('QA panel', { [iconSlot]: [factoryWrapper(thirdPartyModule, 18)] })] });
+  assert.equal(thirdPartyRoot.api.snapshot().ready, true,
+    'a third-party factory root without any child item must still count as a contribution');
+
+  // 反夹具①：没有面板 id ⇒ 不整列扫描，直接给明确原因。
+  const missingPanel = bootPanel({ slot: iconSlot, definitions, rows });
+  assert.equal(missingPanel.api.snapshot().panelId, '');
+  assert.equal(missingPanel.api.snapshot().ready, false);
+  assert.equal(missingPanel.api.snapshot().error, 'sidebar-slot-panel-unknown',
+    'a panel row factory without a real panel id must never fall back to a whole-column scan');
+
+  // 反夹具②：面板 id 在来源台账里但**取不到真实标签** ⇒ 锚不上行，不猜。
+  const ghost = bootPanel({ slot: iconSlot, panel: 'ghost-panel', definitions, rows,
+    ledger: [{ module: 'third-party-qa', options: { id: 'ghost-panel' } }] });
+  assert.equal(ghost.api.snapshot().panelId, 'ghost-panel');
+  assert.equal(ghost.api.snapshot().ready, false);
+  assert.equal(ghost.api.snapshot().error, 'sidebar-slot-panel-label-missing');
+  // 反夹具②b：面板 id 在来源台账里根本没有第三方子项 ⇒ 连注册都没有，报空而不是整列扫描。
+  const noSubItem = bootPanel({ slot: iconSlot, panel: 'ghost-panel', definitions, rows,
+    ledger: [{ module: '@deepseek-ai/dsh-client-ui-sidebar', options: { id: 'qa-panel' } }] });
+  assert.equal(noSubItem.api.snapshot().ready, false);
+  assert.equal(noSubItem.api.snapshot().error, 'sidebar-slot-empty',
+    'a panel id without any third-party sub-item must report empty, never a whole-column scan');
+
+  // 反夹具③（重复锚点防串目标）：同名标签的面板行出现两次 ⇒ 歧义，绝不挑第一行。
+  const duplicated = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions,
+    rows: [
+      row('QA panel', { [iconSlot]: [thirdParty(28)] }),
+      row('QA panel', { [iconSlot]: [thirdParty(60)] }),
+    ] });
+  assert.equal(duplicated.api.snapshot().ready, false);
+  assert.equal(duplicated.api.snapshot().error, 'sidebar-slot-panel-row-ambiguous');
+  assert.equal(duplicated.api.snapshot().contentHeight, 0);
+
+  // 反夹具④：本行里同一工厂出现两个包装 ⇒ 歧义，不猜哪一个。
+  const ambiguous = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions,
+    rows: [row('QA panel', { [iconSlot]: [thirdParty(28), thirdParty(40)] })] });
+  assert.equal(ambiguous.api.snapshot().ready, false);
+  assert.equal(ambiguous.api.snapshot().error, 'sidebar-slot-ambiguous');
+
+  // 反夹具⑤：本行包装只有官方来源 ⇒ 官方默认实现不算第三方贡献。
+  const officialOnly = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions,
+    rows: [row('QA panel', { [iconSlot]: [official(28)] })] });
+  assert.equal(officialOnly.api.snapshot().ready, false);
+  assert.equal(officialOnly.api.snapshot().error, 'sidebar-slot-official-only');
+
+  // 反夹具⑤b：官方工厂 + **只有官方子项**（随包 `dsh-client-ui-` 与 `@deepseek-ai/` 两种）
+  // ⇒ 仍是纯官方默认实现，一行第三方贡献都没有，绝不放行。
+  const officialChildren = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions,
+    rows: [row('QA panel', { [iconSlot]: [factoryWrapper(officialModule, 26, [
+      factoryChild('@deepseek-ai/dsh-client-ui-sidebar'), factoryChild(officialModule)])] })] });
+  assert.equal(officialChildren.api.snapshot().ready, false,
+    'an official factory root with only official child items must stay official-only');
+  assert.equal(officialChildren.api.snapshot().error, 'sidebar-slot-official-only');
+  assert.equal(officialChildren.api.snapshot().contentHeight, 0,
+    'an official-only panel row must not report a measurable content height');
+
+  // 反夹具⑥（空注册）：来源 list 里**没有任何第三方条目**（只有随包官方行），也没有第三方
+  // factory 定义 —— 即使 DOM 里有第三方包装，也不算就绪（台账空永远赢过 DOM）。
+  const empty = bootPanel({ slot: iconSlot, panel: 'qa-panel', definitions: {}, rows,
+    ledger: [{ module: '@deepseek-ai/dsh-client-ui-sidebar', options: { id: 'stock-panel', label: 'Stock panel' } }] });
+  const emptySnapshot = empty.api.snapshot();
+  assert.equal(emptySnapshot.sections.length, 0, 'an official-only source list has no registration row');
+  assert.equal(emptySnapshot.ready, false);
+  assert.equal(emptySnapshot.error, 'sidebar-slot-empty',
+    'an empty factory registration ledger must win over a third-party DOM wrapper');
+
+  // 反夹具⑦：面板 id 只对面板行工厂生效；别的侧栏槽位读到它也不能当成面板目标。
+  const notPanelRow = boot(source, 'sidebar-slot', {
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__: 'sidebar.brand.mark',
+      __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__: 'qa-panel',
+    },
+    ctx: { slots: {
+      factory: () => null,
+      entries: () => [],
+      entriesOfSlot: (name) => (name === 'sidebar.brand.mark' ? [{ module: thirdPartyModule, options: { id: 'badge' } }] : []),
+      subscribe: () => () => {},
+      inject: (_name, register) => register(),
+      register: () => () => {},
+    } },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  });
+  assert.equal(notPanelRow.api.snapshot().factory, false);
+  assert.equal(notPanelRow.api.snapshot().panelId, '',
+    'the panel id binding must only apply to the two panel row factory slots');
+}
+
+checkConversationRegion(original);
+checkSidebarSlot(original);
+checkRightDockFactories(original);
+checkSidebarFactoryPanelRows(original);
+
+console.log('Native plugin settings, right-dock (+ file factories), main panels, session header, shell overlay, native menu, command menu, sidebar-more, sidebar slots (+ panel row factories), conversation views, assistant actions, composer seats, hero frame, node lane and conversation regions passed.');

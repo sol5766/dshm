@@ -23,7 +23,12 @@
  *   5b. 菜单材料浮层的描边取 `desktop_hairline_l3`（`[data-menu-material]` 把描边降档）；
  *   6. `DesktopPluginSettings.ets` 三张原生卡与 WebUI `.card` 同档：import 令牌、
  *      `DESKTOP_RADIUS_XL` ≥ 3 处、含 `desktop_hairline_l4`，不得回到 `.padding(16).borderRadius(12)`；
- *   7. 四个页面合计 `.hoverEffect(HoverEffect.Highlight)` ≥ 8 处；
+ *   7. 系统高亮只留在插件设置保存钮（1 处），设置页 / 桌面 chrome 为 0 处；会话提交钮
+ *      改**受控 hover 契约**：`HoverEffect.None` + `controlHover('composerSubmit', …)` +
+ *      禁用臂优先（`composer_selector_fill`）+ 指针门 + hover 档
+ *      `desktop_composer_submit_hover` + 品牌回退 `sys.color.brand` + 材质只在
+ *      `inTabBar && !禁用` 时挂（单档品牌材质，沉浸分支不随 hover 换 tint），移出即清 `hoveredControl`；
+ *      会话区不得再出现 `.hoverEffect(HoverEffect.Highlight)`；
  *   8. 插件槽承载面（原生菜单卡 / 空态卡 / 状态卡）走 glass 浮层材料；
  *   9. 桌面 chrome 的 hover wash 取 `desktop_surface_hover`，不回实色 `workspace_selection`；
  *   10. 危险菜单行（插件槽菜单 + 原生右键菜单）取 `desktop_surface_hover_danger`；
@@ -142,6 +147,14 @@ const TOKENS = [
     webui: 'WebUI `--dsw-alias-scrollbar-bg-l1`（design-platform.css:276/431；scrollbar.css:32）' },
   { name: 'desktop_scrollbar_thumb_hover', base: '#FFD4D4D4', dark: '#FF545557',
     webui: 'WebUI `--dsw-alias-scrollbar-hover-l1`（design-platform.css:278/433；scrollbar.css:33）' },
+  { name: 'desktop_surface_layer1', base: '#FFFFFF', dark: '#232324',
+    webui: 'WebUI `--dsw-alias-bg-layer-1`（design-platform.css:182/337；SessionPanel.module.css:83）' },
+  { name: 'desktop_surface_shadow_panel', base: '#08000000', dark: '#08000000',
+    webui: 'WebUI elevation-panel 近层 `0 3px 8px rgba(0,0,0,.03)`（gradient-shadow-text.css:35）' },
+  { name: 'desktop_composer_submit_hover', base: '#FF7AAAFF', dark: '#FF4176E6',
+    webui: 'WebUI `--dsw-alias-button-info-hover`（InputBar.module.css:417；design-platform.css:216/371）' },
+  { name: 'desktop_markdown_inline_code', base: '#FFFAFAFA', dark: '#FF292929',
+    webui: 'WebUI `--dsw-alias-markdown-inline-code`（MarkdownText.module.css:184；design-platform.css:273/428）' },
 ];
 
 /**
@@ -190,9 +203,6 @@ const REQUIRED_PANE_RESOURCES = [
 
 /** 预览徽章底：亮/暗两档终值（WebUI `state-business-tertiary` = deepseek-100 / deepseek-800）。 */
 const BADGE_FILL = { base: '#E4EDFD', dark: '#34415B' };
-
-/** 四个需要补系统高亮的控件所在文件。 */
-const HOVER_FILES = ['pane', 'pluginSettings', 'settingsPane', 'workspace'];
 
 function normHex(value) {
   if (typeof value !== 'string') return null;
@@ -546,30 +556,105 @@ function checkChromeHover(texts, problems) {
   }
 }
 
-/** 判据 7：系统高亮只允许留在「实底主按钮」上，其余一律受控 wash。
+/** 判据 7：系统高亮只允许留在插件设置保存钮上；会话提交钮按受控 hover 契约钉死。
  *
- * 2026-12-14 定稿：会话区的加号 / 锁权药丸 / hero 原版选项钮已改受控 wash（各自的
- * `interactive-bg-hover(-solid)` 档），桌面 chrome 与设置页也是 wash。留在系统高亮上的
- * 只有两颗**品牌实底钮**——提交（`desktopComposerSubmit`，tabBar 内还带 `systemMaterial`）
- * 与插件设置保存：wash 是半透明白/黑，压在品牌底上只会把它洗淡，系统高亮才是"加深"。
- * 所以这里按文件逐个钉死（数量为 1 / 1 / 0 / 0），避免某次大扫除把反馈删干净或把
- * 实底钮也 wash 掉。
+ * 2026-12-14 第二轮定稿：会话提交钮也是**品牌实底**（亮 #4176E6 / 暗 #7AAAFF），
+ * 但系统 Highlight 是灰档，压在品牌蓝上会把色压灰；而 WebUI 的
+ * `--dsw-alias-button-info-hover`（InputBar.module.css:415-419）是**同色系加深**，
+ * 所以提交钮与加号/权限/hero 一样在**非沉浸分支**改受控铺底；tabBar 形态的沉浸材质
+ * 保持基线（品牌 tint）不动，hover 不换 tint。
+ * 留在系统高亮上的只剩插件设置保存钮（`DesktopPluginSettings`）——那里的 wash 是
+ * 半透明白/黑，压在品牌底上只会把它洗淡。设置页与桌面 chrome 一律 wash（0 处）。
  */
 const HIGHLIGHT_BUDGET = {
-  pane: 1,
   pluginSettings: 1,
   settingsPane: 0,
   workspace: 0,
 };
 
+/** 提交钮锚点：受控 hover 契约的窗口中心（key 唯一）。 */
+const SUBMIT_ANCHOR = ".key('desktopComposerSubmit')";
+
 function checkHoverEffect(texts, problems) {
-  for (const key of HOVER_FILES) {
+  for (const [key, budget] of Object.entries(HIGHLIGHT_BUDGET)) {
     const count = texts[key].match(/\.hoverEffect\(HoverEffect\.Highlight\)/g)?.length ?? 0;
-    const budget = HIGHLIGHT_BUDGET[key] ?? 0;
     if (count !== budget) {
       problems.push(`✗ ${FILES[key]}：系统高亮 ${count} 处，应为 ${budget} 处`
         + '（只有品牌实底钮可留系统高亮，其余走 `desktop_surface_hover` wash）');
     }
+  }
+  checkComposerSubmitHover(texts, problems);
+}
+
+/**
+ * 判据 7-2：会话提交钮的受控 hover 契约（替掉旧的「提交钮必须保留 1 处系统高亮」）。
+ *
+ * 逐项钉死，缺一项都判红：
+ *   · 系统高亮显式关掉（`HoverEffect.None`），会话区整体 0 处 Highlight；
+ *   · 接线 `controlHover('composerSubmit', …)`，移出由 false 分支清 `hoveredControl`；
+ *   · 底色四段按序：禁用臂 → `composer_selector_fill`（禁用不调色）、tabBar 材质态透明、
+ *     指针门 `hoverPointer && hoveredControl === 'composerSubmit'` → `desktop_composer_submit_hover`、
+ *     其余回品牌 `sys.color.brand`（hover 只加深、不洗淡）；
+ *   · 材质保护：只在 `inTabBar && !禁用` 时挂，且**恒为品牌材质**（沉浸分支与基线一致，不随 hover 换 tint）；
+ *   · 材质 tint 单源是 `sys.color.brand`；hover 加深只落在非沉浸分支的 `desktop_composer_submit_hover`。
+ */
+function checkComposerSubmitHover(texts, problems) {
+  const text = texts.pane;
+  const rel = FILES.pane;
+  if (text.length === 0) return;
+
+  const highlight = text.match(/\.hoverEffect\(HoverEffect\.Highlight\)/g)?.length ?? 0;
+  if (highlight > 0) {
+    problems.push(`✗ ${rel}：会话区仍有 ${highlight} 处 \`HoverEffect.Highlight\``
+      + '（提交钮已改受控 hover；系统灰档会与品牌底叠两层）');
+  }
+
+  const at = text.indexOf(SUBMIT_ANCHOR);
+  if (at < 0) {
+    problems.push(`✗ ${rel}：找不到提交钮锚点 \`${SUBMIT_ANCHOR}\`（无法核对受控 hover 契约）`);
+    return;
+  }
+  const block = text.slice(Math.max(0, at - 200), at + 1200);
+
+  if (!block.includes('.hoverEffect(HoverEffect.None)')) {
+    problems.push(`✗ ${rel}：提交钮未显式关系统高亮（缺 \`.hoverEffect(HoverEffect.None)\`）`);
+  }
+  if (!block.includes("this.controlHover('composerSubmit', hovered)")) {
+    problems.push(`✗ ${rel}：提交钮 hover 未接 \`controlHover('composerSubmit', hovered)\``);
+  }
+
+  // 禁用优先 + tabBar 材质态 + 指针门 + hover 档 + 品牌回退，五段必须同一条底色表达式。
+  const paint = /this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.composer_selector_fill'\)\s*:\s*\(\s*inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('sys\.color\.brand'\)\s*\)\s*\)/;
+  if (!paint.test(block)) {
+    problems.push(`✗ ${rel}：提交钮底色契约不全（应为「禁用→composer_selector_fill；`
+      + 'tabBar 材质态→Color.Transparent；指针 hover→desktop_composer_submit_hover；'
+      + '否则 sys.color.brand」）');
+  }
+
+  // 材质保护：与基线一致——只在 tabBar 且未禁用时挂品牌材质，hover 不改材质。
+  const material = /\.systemMaterial\(inTabBar\s*&&\s*!this\.primaryShowsDisabledStyle\(\)\s*\?\s*this\.composerSendMaterial\s*:\s*undefined\)/;
+  if (!material.test(block)) {
+    problems.push(`✗ ${rel}：提交钮材质契约不符（应为基线表达式 `
+      + '`.systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)`）');
+  }
+  if (block.includes('composerSendMaterialHover')) {
+    problems.push(`✗ ${rel}：提交钮材质分支出现 \`composerSendMaterialHover\``
+      + '（沉浸分支必须保持基线，不随 hover 换 tint）');
+  }
+
+  if (!text.includes("private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));")) {
+    problems.push(`✗ ${rel}：提交钮常驻材质 tint 未取 \`sys.color.brand\`（品牌实底被别的色洗掉）`);
+  }
+  if (text.includes('private readonly composerSendMaterialHover')) {
+    problems.push(`✗ ${rel}：残留 \`composerSendMaterialHover\` 字段（沉浸分支应回基线，不新增 tint）`);
+  }
+
+  // 移出：controlHover 的 false 分支必须清自己的 id，否则指针离开后 hover 底留在原地。
+  const hoverFn = bodyOfFunction(text, 'private controlHover(id: string, hovered: boolean): void {');
+  if (hoverFn.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`controlHover\`（受控 hover 的单源写入点）`);
+  } else if (!/else if\s*\(this\.hoveredControl === id\)\s*\{\s*this\.hoveredControl = '';/.test(hoverFn)) {
+    problems.push(`✗ ${rel}：\`controlHover\` 移出时不清 \`hoveredControl\`（hover 底会留在原地）`);
   }
 }
 
@@ -1334,10 +1419,65 @@ function selfTest(sourceRoot) {
         '.hoverEffect(HoverEffect.Highlight)'),
     },
     {
-      name: '㉒ 提交钮的系统高亮被删（实底钮失去加深反馈）',
+      name: '㉒a 提交钮系统高亮回流（Highlight 与品牌底叠两层）',
+      fileKey: 'pane',
+      mutate: (text) => {
+        const at = text.indexOf(SUBMIT_ANCHOR);
+        if (at < 0) return text;
+        return text.slice(0, at) + text.slice(at).replace(
+          '.hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.Highlight)');
+      },
+    },
+    {
+      name: '㉒b 提交钮 hover 不再判禁用（禁用态也换 hover 底）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        /\.hoverEffect\(HoverEffect\.Highlight\)/g, '.hoverEffect(HoverEffect.None)'),
+        ".backgroundColor(this.primaryShowsDisabledStyle() ? $r('app.color.composer_selector_fill') :",
+        ".backgroundColor(false ? $r('app.color.composer_selector_fill') :"),
+    },
+    {
+      name: '㉒c 提交钮 hover 丢掉 hoverPointer 门（触屏也留 hover 底）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        "(this.hoverPointer && this.hoveredControl === 'composerSubmit' ?",
+        "(this.hoveredControl === 'composerSubmit' ?"),
+    },
+    {
+      name: '㉒d 提交钮品牌回退被 wash 覆盖（品牌蓝被洗淡）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        "$r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand')",
+        "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_surface_hover')"),
+    },
+    {
+      name: '㉒e 提交钮材质不再判禁用（禁用态仍挂沉浸材质）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        '.systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ?',
+        '.systemMaterial(inTabBar ?'),
+    },
+    {
+      name: '㉒f 提交钮材质随 hover 换 tint（沉浸分支离开基线）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        '.systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)',
+        ".systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ?\n"
+        + "                  (this.hoverPointer && this.hoveredControl === 'composerSubmit' ?\n"
+        + "                    this.composerAddMaterialHover : this.composerSendMaterial) : undefined)"),
+    },
+    {
+      name: '㉒g 提交钮常驻材质 tint 被换掉（不再是 sys.color.brand）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        "composerButtonMaterial($r('sys.color.brand'))",
+        "composerButtonMaterial($r('app.color.desktop_surface_hover'))"),
+    },
+    {
+      name: '㉒h 移出时不清 hoveredControl（hover 底留在原地）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        "\n    } else if (this.hoveredControl === id) {\n      this.hoveredControl = '';\n    }",
+        '\n    }'),
     },
     {
       name: '㉓ 插件设置保存钮的高亮被 wash 掉（品牌实底被洗淡）',
@@ -1657,5 +1797,6 @@ if (problems.length === 0) {
 console.error(`❌ 判红 ${problems.length} 条：\n`);
 for (const problem of problems) console.error(`  ${problem}`);
 console.error('\n处置：对齐令牌真源表取值；承载面换 `$r(...)` 表面资源；'
-  + '卡片圆角换 `DESKTOP_RADIUS_XL`；补系统高亮 `.hoverEffect(HoverEffect.Highlight)`。');
+  + '卡片圆角换 `DESKTOP_RADIUS_XL`；提交钮按受控 hover 契约接线'
+  + '（`HoverEffect.None` + 禁用臂 + 指针门 + `desktop_composer_submit_hover` + `sys.color.brand` 回退）。');
 process.exit(1);

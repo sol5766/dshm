@@ -4,6 +4,8 @@ import { window } from '@kit.ArkUI';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopApprovalCard } from './DesktopApprovalCard';
+import { DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD, DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS,
+  DesktopNativePluginSurface } from './DesktopNativePluginSurface';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import type { DesktopApplicationApproval, DesktopInteraction, DesktopQuestion, DesktopQuestionAnswer,
   DesktopQuestionOption } from './DesktopInteractions';
@@ -45,6 +47,16 @@ export struct DesktopInteractionPane {
   @Prop @Watch('onRequestChanged') request?: DesktopInteraction = undefined;
   @Prop approvalCommand: string = '';
   @Prop typography: DesktopTypography | undefined = undefined;
+  /** 宿主启动链接：空串时审批 / 计划评审的原版插件面不出现，原生自绘面保持原样。 */
+  @Prop pluginLaunchUrl: string = '';
+  /** 原版审批卡是否已按精确请求在屏（就绪或过期都算"占位"，过期由页面自身禁用点击）。 */
+  @State private pluginApprovalReady: boolean = false;
+  @State private pluginApprovalExpired: boolean = false;
+  @State private pluginApprovalRegistered: boolean = false;
+  @State private pluginApprovalHeight: number = 0;
+  /** 原版计划评审动作条的实测高度；0 = 没有第三方动作，保留原生动作。 */
+  @State private pluginPlanActionsHeight: number = 0;
+  @State private pluginPlanActionsRegistered: boolean = false;
   onDecision: (id: string, allow: boolean) => void = (_id: string, _allow: boolean): void => {};
   onAnswer: (id: string, answers: DesktopQuestionAnswer[]) => void =
     (_id: string, _answers: DesktopQuestionAnswer[]): void => {};
@@ -123,6 +135,13 @@ export struct DesktopInteractionPane {
   }
 
   private onRequestChanged(): void {
+    // 换请求 = 换绑定：上一张原版卡 / 动作条的高度与结论一律作废，避免旧面接到新请求上。
+    this.pluginApprovalReady = false;
+    this.pluginApprovalExpired = false;
+    this.pluginApprovalRegistered = false;
+    this.pluginApprovalHeight = 0;
+    this.pluginPlanActionsHeight = 0;
+    this.pluginPlanActionsRegistered = false;
     this.syncClock();
     this.schedulePlanReview();
     if (this.validation === 'unavailable' && this.questionCanSubmit()) { this.validation = ''; }
@@ -278,6 +297,24 @@ export struct DesktopInteractionPane {
             const review = this.request?.planReview;
             if (review !== undefined) { this.onPlanPreview(review.document); }
           }).hoverEffect(HoverEffect.Auto)
+        // 原版 `conversation.plan-review.actions`：只有第三方真实注册且有实测高度时才占位；
+        // 没有注册时本支不构建，原生「讨论 / 批准」按钮保持原样（不降级、不遮挡）。
+        if (this.pluginLaunchUrl.length > 0 && (this.request?.sessionId ?? '').length > 0) {
+          DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS,
+            sessionId: this.request?.sessionId ?? '', pluginRequestKey: this.request?.id ?? '',
+            pluginCallId: this.request?.callId ?? '', compact: true,
+            onPluginContentHeight: (height: number): void => {
+              if (this.pluginPlanActionsHeight !== height) { this.pluginPlanActionsHeight = height; }
+            },
+            onPluginBinding: (ready: boolean, _expired: boolean, registered: boolean): void => {
+              if (this.pluginPlanActionsRegistered !== registered) { this.pluginPlanActionsRegistered = registered; }
+              if (!ready && this.pluginPlanActionsHeight !== 0) { this.pluginPlanActionsHeight = 0; }
+            } })
+            // 探测期宽度 1vp：不占布局；注册命中后按原版动作条宽度展开，高度仍取实测值。
+            .width(this.pluginPlanActionsRegistered ? 320 : 1)
+            .height(this.pluginPlanActionsHeight > 0 ? this.pluginPlanActionsHeight : 1)
+        }
       }.width('100%')
       Text(this.request?.planReview?.document.title ?? '').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
         .key('desktopPlanReviewTitle')
@@ -881,12 +918,33 @@ export struct DesktopInteractionPane {
   build() {
     Column() {
       if (this.request?.kind === 'approval') {
-        DesktopApprovalCard({
-          contentMaxWidth: this.contentMaxWidth,
-          requestId: this.request.id, tool: this.request.tool, reason: this.request.reason,
-          commandText: this.approvalCommand, codeFamily: this.typography?.codeFamily ?? 'monospace',
-          submitting: this.request.approvalSubmitting === true, onDecision: this.onDecision
-        })
+        // 原版审批卡（工厂 + detail 子槽）：只在第三方真实注册且精确绑定成立时占位。
+        // 高度 0 / 未绑定时不占位、不吃命中，原生自绘卡继续承担（不降级、不遮挡）。
+        if (this.pluginLaunchUrl.length > 0 && this.request.sessionId.length > 0) {
+          DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD,
+            sessionId: this.request.sessionId, pluginRequestKey: this.request.id, pluginCallId: this.request.callId,
+            compact: true,
+            onPluginContentHeight: (height: number): void => {
+              if (this.pluginApprovalHeight !== height) { this.pluginApprovalHeight = height; }
+            },
+            onPluginBinding: (ready: boolean, expired: boolean, registered: boolean): void => {
+              if (this.pluginApprovalReady !== ready) { this.pluginApprovalReady = ready; }
+              if (this.pluginApprovalExpired !== expired) { this.pluginApprovalExpired = expired; }
+              if (this.pluginApprovalRegistered !== registered) { this.pluginApprovalRegistered = registered; }
+              if (!ready && this.pluginApprovalHeight !== 0) { this.pluginApprovalHeight = 0; }
+            } })
+            .width('100%').height(this.pluginApprovalHeight > 0 ? this.pluginApprovalHeight : 1)
+            .accessibilityLevel(this.pluginApprovalReady ? 'auto' : 'no-hide-descendants')
+        }
+        if (!this.pluginApprovalReady) {
+          DesktopApprovalCard({
+            contentMaxWidth: this.contentMaxWidth,
+            requestId: this.request.id, tool: this.request.tool, reason: this.request.reason,
+            commandText: this.approvalCommand, codeFamily: this.typography?.codeFamily ?? 'monospace',
+            submitting: this.request.approvalSubmitting === true, onDecision: this.onDecision
+          })
+        }
         if (this.request.approvalError) {
           Text(this.request.approvalError ?? '').key('desktopApprovalError')
             .width('100%').padding({ left: 12, right: 12, top: 6 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))

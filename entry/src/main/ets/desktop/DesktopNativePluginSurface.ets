@@ -67,6 +67,17 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL: string = 'main-panel';
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG: string = 'plugin-config';
 /**
+ * 插件管理器槽位：把 stock 插件页里 `plugins.*` 槽位的**原版贡献区块**按精确目标
+ * （页签 id / 官方插件 id / `<包名>#<行 id>`）单独露出，供原生在对应位置内嵌。
+ *
+ * 页面拿 `__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__ = { slot, target }`：
+ *   · 先选中 stock `plugins` 主面板，再按槽位语义导航（页签 / 包详情 / 行详情 / 添加菜单）；
+ *   · 只给命中区块及其祖先链打可见标记，其余正文隐藏；
+ *   · `snapshot().contentHeight` 是贡献区块的自然高度；不可精确隔离时报错串，
+ *     由原生退到调用方给的原生兜底（不伪造"没有贡献"）。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT: string = 'plugin-manager-slot';
+/**
  * 会话视图：当前会话的原版会话视图页，与 `main-panel` 共用同一套原生外壳
  * （标题 / 分区选择器 / 原生返回 / 失败与重试），正文按页面 `snapshot()` 的
  * `sections` 由既有 `select(id)` 切换。会话归属必须**非空**且精确注入。
@@ -150,6 +161,19 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER: string = 'assistant-re
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE: string = 'user-before';
 /**
+ * 用户消息**图片**子槽面：与 `user-before` 共用同一份透明宿主、精确目标 `{messageId,turn,seq}`
+ * 与状态回报；页面侧在 `UserMessageNodeView` 里只把真实图片附件交给原版
+ * `conversation.chat.user.images`，宿主侧按该槽的第三方注册决定是否点亮。
+ * 未注册时页面报 `user-slot-unregistered`，原生直接关闭浮层、保留原生气泡。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES: string = 'user-images';
+/** 用户消息**内容栈**子槽面：由原版 `conversation.chat.user.content` 工厂整段渲染。 */
+export const DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT: string = 'user-content';
+/** 用户消息**文本工厂**子槽面：由原版 `conversation.user.text` 工厂渲染并保留其节点分派。 */
+export const DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT: string = 'user-text';
+/** 用户消息**文本节点**子槽面：同文本工厂渲染，宿主按 `conversation.user.text.node` 注册判面。 */
+export const DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE: string = 'user-text-node';
+/**
  * 正文节点族（wave4）：assistant-step 选座面的多 kind 泛化，每族一个独立挂载点。
  *
  * 与 assistant-render 同一份透明宿主 / 精确会话闸门；差别在选座按 `data-chat-flow-kind`
@@ -163,6 +187,15 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE: string = 'conversatio
 export const DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW: string = 'command-view';
 export const DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE: string = 'tool-node';
 export const DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE: string = 'trajectory-node';
+/**
+ * 命令 / 工具两族的**共用原位通道**（wave6）：一条透明 ArkWeb 同时承载两族的已核验 seat。
+ *
+ * 与 wave5 的两块独立宿主相比：正文里只多这一份页面（不是两份），没有注册时整条通道不建、
+ * 也不显示；seats 的位置**不再**由页面收成顶部浮卡，而是按宿主实测的逐节点矩形
+ * （`nodeGeometry`，真实节点 key + `onAreaChange`）在原位固定，宿主的 `responseRegion`
+ * 也收敛到这些矩形——只有匹配区域接收交互，其余点击照常落到原生正文。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: string = 'node-lane';
 /**
  * 原版新会话选项浮层：新会话 hero 页上的原版选项区，按需嵌在透明 ArkWeb 里。
  *
@@ -197,6 +230,150 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW: string = 'sidebar-s
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER: string = 'sidebar-footer';
 /**
+ * 整壳槽位原生面（本轮九个）：每个槽各自一块同源透明 ArkWeb，宿主按对应
+ * 原生位置挂载。页面只在台账里读到**第三方真实注册**时把该槽的原版 DOM 标记出来
+ * 并报告实测尺寸；未注册 / 未上屏一律 `ready=false`，ArkWeb 保持透明、不参与命中，
+ * 不遮挡任何原生内容。九个模式互不替代，也不回退到原版整页。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING: string = 'shell-leading';
+export const DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM: string = 'shell-bottom';
+export const DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE: string = 'shell-quota-notice';
+export const DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT: string = 'root-slot';
+export const DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW: string = 'workspace-picker-directory-flow';
+export const DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST: string = 'workspace-toast';
+export const DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON: string = 'context-menu-button';
+export const DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER: string = 'workspace-picker';
+export const DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT: string = 'workspace-toast-content';
+/**
+ * 整壳槽位注册聚合探针：一张 1×1 的隐藏宿主页，只汇总九个槽里**第三方真实注册**的模式名。
+ *
+ * 原生据此决定挂哪几块槽位宿主；九个槽未注册时不再各起一份完整 ArkWeb，避免资源开销。
+ * 探针自身不露出任何内容、不接命中，快照沿用 `sections` 承载「模式名」清单。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS: string = 'shell-slots';
+/**
+ * 侧栏槽位投影：把原生负责的 `sidebar.*` 槽位从 webui-fallback 提升为原生承载。
+ *
+ * 与页脚投影同 kind：同一份同源透明 ArkWeb、按内容实测高度撑开、0 高度不占位。
+ * 差别是**带一个槽位 id**（`presetSidebarSlotId`）：页面不注册任何 main 面板、不改原版
+ * 选中态，只把原版 renderer 在侧栏真实位置打出的 `[data-slot="<id>"]` 锚点裁出来；
+ * id 不在白名单里时页面只保留空桥，本面保持 0 高度。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT: string = 'sidebar-slot';
+
+/**
+ * 本插件负责转正的侧栏槽位白名单（与宿主 client.js 的 SIDEBAR_SLOT_OWNERS 逐字一致）。
+ *
+ * 只收**真实 SlotMap 槽位**：原版核心把 `sidebar.files.*` / `sidebar.panel.icon` /
+ * `sidebar.panel.trailing` 声明为 `SlotFactoryMap` 的 Factory 定义（`registerFactory`），
+ * 不是可注册槽位；第三方能注册的是它们声明出来的子槽位（`sidebar.panellist` /
+ * `sidebar.panellist.trailing`）。`sidebar` 本身也不在这里：它被 ui-sidebar 自己占用，
+ * 再投影一份等于把整个侧栏塞进侧栏。
+ */
+const DESKTOP_SIDEBAR_SLOT_IDS: string[] = [
+  // 根 `sidebar` 槽：与 client.js 的 SIDEBAR_SLOT_OWNERS 首项逐字一致。只有第三方**整体接管
+  // 整列侧栏**时才命中；命中后宿主在最外层 Stack 里挂这一份根投影，实际就绪才替代原生侧栏，
+  // 未就绪 / 失败一律保持原生侧栏，不拦截任何原生内容。
+  'sidebar',
+  'sidebar.brand.mark',
+  'sidebar.brand.name',
+  'sidebar.toggle.badge',
+  'sidebar.panellist',
+  'sidebar.panellist.trailing',
+  'sidebar.panellist.actions',
+  'sidebar.session.action',
+  'sidebar.workspaces',
+  'sidebar.workspaces.directoryFlow',
+  'sidebar.workspaces.session.row.action',
+  'sidebar.settings',
+  'sidebar.footer.action',
+  'sidebar.session.row.leading',
+  'sidebar.session.row.trailing',
+  'sidebar.session.row.hover',
+  // 面板行工厂槽：原版侧栏每个面板行都调一次 `renderFactorySlot`，只能按原生注入的
+  // 真实面板 id 锁行投影（见 `desktopSidebarPanelId`），不能整列当成一个锚点。
+  'sidebar.panel.icon',
+  'sidebar.panel.trailing'
+];
+
+/**
+ * 面板行工厂槽：与 client.js 的 `SIDEBAR_PANEL_ROW_FACTORY_IDS` 逐字一致。
+ * 这两个名字在原版核心是 `SlotFactoryMap` 定义（不是可注册槽位），页面上每个面板行
+ * 都有一份同名包装，**必须**带真实面板 id 才能取到唯一锚点。
+ */
+export function desktopSidebarPanelFactorySlot(value: string): boolean {
+  const slotId: string = desktopSidebarSlotId(value);
+  return slotId === 'sidebar.panel.icon' || slotId === 'sidebar.panel.trailing';
+}
+
+/** 原生注入的面板 id 裁剪：非法字符 / 超长 / 误把槽名当面板 id 一律空串。 */
+export function desktopSidebarPanelId(value: string): string {
+  const trimmed: string = typeof value === 'string' ? value.trim() : '';
+  if (trimmed.length === 0 || trimmed.length > 96) {
+    return '';
+  }
+  for (let i = 0; i < trimmed.length; i++) {
+    const code: number = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return '';
+    }
+  }
+  return trimmed.indexOf('sidebar.') === 0 ? '' : trimmed;
+}
+
+/**
+ * 逐会话行槽位：这些 id 的锚点在原版页面上**每行一个**（会话行 `data-row-key="session:<id>"`），
+ * 必须带真实 sessionId 才能定位；不带绑定时任何调用点都拿不到唯一锚点。
+ */
+const DESKTOP_SIDEBAR_SESSION_SLOT_IDS: string[] = [
+  'sidebar.workspaces.session.row.action',
+  'sidebar.session.row.leading',
+  'sidebar.session.row.trailing',
+  'sidebar.session.row.hover'
+];
+
+/** 该槽位是否必须按真实会话行绑定（白名单外的 id 一律 false）。 */
+export function desktopSidebarSessionSlot(value: string): boolean {
+  const slotId: string = desktopSidebarSlotId(value);
+  return slotId.length > 0 && DESKTOP_SIDEBAR_SESSION_SLOT_IDS.includes(slotId);
+}
+
+/** 会话行槽位绑定的 sessionId 裁剪：只收可打印、定长以内的 id，其余返回空串。 */
+export function desktopNativePluginSidebarSession(value: string): string {
+  const trimmed: string = typeof value === 'string' ? value.trim() : '';
+  if (trimmed.length === 0 || trimmed.length > 128) {
+    return '';
+  }
+  for (let i = 0; i < trimmed.length; i++) {
+    const code: number = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return '';
+    }
+  }
+  return trimmed;
+}
+
+/** 预检清单（与页面 `sidebarSlotHit()` 的允许集合同源）。 */
+export function desktopSidebarSlotIds(): string[] {
+  return DESKTOP_SIDEBAR_SLOT_IDS.slice();
+}
+
+/** 校验并裁剪侧栏槽位 id；不在白名单里的值返回空串（页面据此不注册面板）。 */
+export function desktopSidebarSlotId(value: string): string {
+  const trimmed: string = typeof value === 'string' ? value.trim() : '';
+  if (trimmed.length === 0 || trimmed.length > 96) {
+    return '';
+  }
+  for (let i = 0; i < trimmed.length; i++) {
+    const code: number = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return '';
+    }
+  }
+  return DESKTOP_SIDEBAR_SLOT_IDS.includes(trimmed) ? trimmed : '';
+}
+
+/**
  * 原版会话面板：宿主在**嵌入小窗**里挂载当前会话的原版面板页。
  *
  * 与 `hero-options` / `sidebar-session-details` 同 kind：同一份同源透明 ArkWeb、轮询、
@@ -222,6 +399,60 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY: string = 'input-overlay';
  * 但目录与侧栏重复文本不画，空目录只落到一句简单本地化空文案。
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS: string = 'general-extensions';
+/** composer / input / hero 族原版原位面：逐槽钉到原生控件几何，未就绪槽回退原生。 */
+export const DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS: string = 'composer-seats';
+/**
+ * 会话整域回退面（第五轮）：把**真实原版**的整段区域搬进原生对应位置。
+ *
+ * 与 `session-header` 的区别：那一个只露一段工具条、由原生按需打开浮层；这两个是
+ * 常驻区域本身（会话头 / 会话正文），命中后由原生在**同一位置**挂一块同源 ArkWeb，
+ * 页面只让命中的槽位子树可见并固定到该区域的真实几何。审批卡 / 计划评审动作条不在
+ * 本域接通，由对应领域组负责，这里不留同名模式预留。
+ *
+ * 命中条件是槽位包装的 `data-plugin` 属于第三方；仍是 stock 注册时页面报
+ * `region-native-fallback`，原生继续画自己的 UI —— 这就是"无插件原生兜底"。
+ * 顶层替换只发生在**确有第三方注册**的那一段，其余区域保持原生。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER: string = 'conversation-header';
+export const DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY: string = 'conversation-body';
+/**
+ * 设置域单槽宿主（settings-domain）：17 个设置 / 连接器槽位的统一 ArkUI 挂载模式。
+ * 组件实现见 `DesktopSettingsDomainSlot.ets`；这里登记模式常量，契约门禁按它两侧对账。
+ * 该常量是 settings-domain 的**唯一真源**：`DesktopSettingsDomainSlot.ets` 直接 import 它做
+ * `__DSHM_NATIVE_PLUGIN_SURFACE_MODE__` 注入，本文件不得反过来 import 槽位组件（无循环）。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN: string = 'settings-domain';
+/**
+ * 原版审批卡（`conversation.approval.card` 工厂 + `conversation.approval.detail` 子槽）。
+ *
+ * 原生审批卡仍是自绘主面；只有第三方真实注册了 detail 子槽时，本形态才把**同一请求**
+ * 的原版卡按实测高度嵌进原生审批位，并与注入的 `requestKey` / `callId` / 会话逐字绑定。
+ * 请求结束、目标不符或卡片忙时页面报告 `expired`，整卡不可点击；未注册时返回
+ * `approval-unregistered`，宿主保留原生自绘卡，不遮挡、不空白。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD: string = 'approval-card';
+/**
+ * 原版计划评审动作条（`conversation.plan-review.actions` 列表槽）。
+ *
+ * 只显示原版 `PlanReviewPanel` 里真实注册的第三方动作，与原生计划评审卡同请求绑定；
+ * 未注册时报告 `plan-review-unregistered`，宿主保留原生「讨论 / 批准」动作。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS: string = 'plan-review-actions';
+/**
+ * 原版 Forge 评审页（`forge.review.conversation` 所在主面板 `forge-review`）。
+ *
+ * 仅在该槽有真实注册、且 `main` 里有 `forge-review` key 时，选中原版评审主面板并只露出
+ * `[data-forge-review-page]`；不换整页 WebUI、不重画评审内容。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW: string = 'forge-review';
+/**
+ * 会话正文 HOC 包裹层：`conversation.hero.frame` 的隔离承载面。
+ *
+ * 该槽没有自己的 DOM 标记，HOC 只把整段滚动正文裹起来、把装饰画在包裹层上。原生只在
+ * **第三方**层真实注册时按注入会话（或唯一 hero 锚点）隔离出这块包裹内容，官方滚动正文
+ * 仍由原生绘制；未注册 / 官方层 / 无真实包裹时整层透明且不接命中。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME: string = 'hero-frame';
 
 /** sidebar-more 允许的两个精确动作；其余字符串一律视为未知动作丢弃。 */
 export const DESKTOP_NATIVE_PLUGIN_SIDEBAR_ACTION_BROWSE: string = 'browse-plugins';
@@ -237,13 +468,46 @@ const MAX_SECTIONS: number = 64;
 /** 菜单行上限：菜单模型同样来自页面，超量一律截断而不是无限建行。 */
 const MAX_MENU_ITEMS: number = 128;
 const MAX_TOAST_ACTION_REGIONS: number = 8;
-/** assistant-step 正文站注册清单上限：白名单本身只有两条，这里兜底异常页面的超长清单。 */
+/** assistant-render 正文站注册清单上限：白名单 7 条，这里兜底异常页面的超长清单。 */
 const MAX_CHAT_BODY_SLOTS: number = 16;
-/** 与宿主 client.js 的 assistant-step 子槽白名单同口径；页面上报的槽名不在此列一律丢弃。 */
+/** 与宿主 client.js 的 assistant-render 正文槽白名单同口径；页面上报的槽名不在此列一律丢弃。 */
 const CHAT_BODY_SLOT_WHITELIST: string[] = [
   'conversation.chat.reasoning.body',
-  'conversation.chat.message.images'
+  'conversation.chat.message.images',
+  'conversation.chat.flow',
+  'conversation.chat.markdown.fence',
+  'conversation.chat.text-interaction',
+  'conversation.chat.reasoning.content',
+  'conversation.images.content'
 ];
+/**
+ * 正文子槽的原生承载位：都经 `assistant-render` 的原版整段渲染面在同一位置承载。
+ * `conversation.chat.flow / text-interaction` 是列级锚点（原版消息列的同一块正文），
+ * 其余是 seat 子树内的正文渲染点；原生不另起 WebView，也不重画节点。
+ *
+ * 该表就是“缺位置必须新建”的显式登记：快照里的槽名只有当它能解析到一个原生承载位时才保留，
+ * 未知槽名（旧页面 / 异常页面）在解析阶段丢弃。
+ */
+const CHAT_BODY_SLOT_MOUNTS: string[] = [
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
+  DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER
+];
+
+/**
+ * 解析一个正文槽的原生承载位（空串 = 没有原生位置，快照必须丢弃）。
+ * @param name - 页面上报的槽位 id。
+ * @returns 承载 mode（当前统一为 assistant-render），未登记返回空串。
+ */
+function desktopNativePluginChatBodySlotMount(name: string): string {
+  const index: number = CHAT_BODY_SLOT_WHITELIST.indexOf(name);
+  if (index < 0 || index >= CHAT_BODY_SLOT_MOUNTS.length) { return ''; }
+  return CHAT_BODY_SLOT_MOUNTS[index];
+}
 /** 多 kind 选座规范 kind（wave4）；页面上报的 kind 不在此列一律丢弃。 */
 const SEAT_KINDS: string[] = [
   'assistant-step', 'command-view', 'tool-node', 'user-node', 'trajectory-node'
@@ -262,6 +526,26 @@ const SEAT_SLOT_WHITELIST: string[] = [
 ];
 /** 多 kind 选座节点清单上限：异常页面不能让清单无限增长。 */
 const MAX_SEAT_NODES: number = 64;
+/**
+ * composer-seats 的槽 id 白名单：页面只按这些 id 报逐槽状态，别名 / 伪造 id 一律丢弃，
+ * 原生也只用这份白名单决定隐藏哪个原生控件。
+ */
+const COMPOSER_SEAT_IDS: string[] = [
+  'conversation.composer',
+  'conversation.composer.bar',
+  'conversation.input.model',
+  'conversation.input.permission',
+  'conversation.input.plan',
+  'conversation.input.attachments',
+  'conversation.input.activity',
+  'conversation.input.placeholder',
+  'conversation.hero.workspace',
+  'conversation.hero.agentPreset',
+  'conversation.hero.brand.mark'
+];
+/** composer-seats 矩形表的最大槽数与单边尺寸（与宿主校验同口径）。 */
+const MAX_COMPOSER_SEATS: number = 32;
+const MAX_COMPOSER_SEAT_EDGE: number = 4096;
 /** 分区按钮文案的字符上限：页面给的 label 只作为按钮文字，超长一律截断。 */
 const MAX_SECTION_LABEL_CHARS: number = 64;
 /** 侧栏「创建插件」草稿的字符上限：超长视为畸形动作，不交给宿主。 */
@@ -276,6 +560,10 @@ const BRIDGE_TIMEOUT_MS: number = 12000;
 const PLUGIN_RELOAD_DEBOUNCE_MS: number = 600;
 /** generalInline 内容高度上限：测量值按严格整数、0..上限归一化，异常页面不能把设置轨道撑爆。 */
 const MAX_INLINE_CONTENT_HEIGHT: number = 20000;
+/** 插件管理器槽位贡献区块的高度上限（vp）：单块贡献不能撑爆详情 / 菜单。 */
+const MAX_MANAGER_SLOT_HEIGHT: number = 4000;
+/** 槽位贡献测量期的探测高度（vp）：0 高会让 ArkWeb 失去有效视口。 */
+const MANAGER_SLOT_PROBE_HEIGHT: number = 1;
 /** generalInline 探测期保留的最小有效视口（vp）：高度为 0 时 ArkWeb 无法保持 controller 存活。 */
 const INLINE_PROBE_HEIGHT: number = 1;
 /**
@@ -291,6 +579,14 @@ const MAX_ROW_PROJECTION_HEIGHT: number = 420;
  */
 const SIDEBAR_FOOTER_PROBE_HEIGHT: number = 32;
 const MAX_SIDEBAR_FOOTER_HEIGHT: number = 320;
+/** 审批 / 计划评审原版正文的实测高度上限（vp）；异常页面不能把原生审批位撑爆。 */
+const MAX_APPROVAL_CONTENT_HEIGHT: number = 20000;
+/**
+ * 侧栏槽位投影的探测高度（vp）与上限。品牌 / 面板页签等槽位通常只有一行高，
+ * 文件树 / 工作区槽位可能更高；上限 640vp（约侧栏可视区），不让第三方内容盖住主区。
+ */
+const SIDEBAR_SLOT_PROBE_HEIGHT: number = 32;
+const MAX_SIDEBAR_SLOT_HEIGHT: number = 640;
 
 /** 插件设置页的分区快照；`sections` 的顺序即页面给出的顺序。 */
 export interface DesktopNativePluginSection {
@@ -383,6 +679,41 @@ export interface DesktopNativePluginSeatSlot {
   name: string;
 }
 
+/**
+ * 一个已定位正文节点的矩形（wave6）：真实节点 key + 相对正文 Stack 的 vp 坐标。
+ * key 与页面 seat 的 `data-chat-node-key` / `data-chat-flow-key` 逐字比对，
+ * 只有会话与 key 双匹配的 seat 才会在宿主 `responseRegion` 内被放到这个矩形上。
+ */
+export interface DesktopNativeNodeSeatRect {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * node-lane 空几何载荷：宿主当前没有可定位节点时推给页面的唯一形状。
+ * 字段与正常几何载荷完全一致，只是 rects 为空数组，页面据此收回所有 seat。
+ */
+interface DesktopNativeNodeLaneEmptyPayload {
+  sessionId: string;
+  mode: string;
+  rects: DesktopNativeNodeSeatRect[];
+}
+
+/**
+ * 页面**实际锚定**的一条 seat（wave6 命中凭据）：宿主只认这里列出的精确键与坐标。
+ * 页面每拍现报"这一拍真的把哪个 key 摆在哪个矩形上"，未注册 / 空 / 过期一律不在表里。
+ */
+export interface DesktopNativeNodeAnchor {
+  key: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {
   const controls: Object[] = getArray(root, 'controls') ?? [];
   const portals: Object[] = getArray(root, 'portals') ?? [];
@@ -432,6 +763,15 @@ export interface DesktopNativePluginSnapshot {
   sections: DesktopNativePluginSection[];
   selected: string;
   closeRequested: boolean;
+  /**
+   * 会话面板模式下两个官方 Component Factory 的真实产物是否已在**同一会话**的真面板上屏：
+   * · `details` —— `conversation.session.panel.details`（PanelDetails，HoverCard body portal）；
+   * · `fold`    —— `conversation.session.panel.fold`（PanelFold 的真实折叠行）。
+   * 页面只在第三方分区真的注册、且 factory 自己写出稳定属性后才置真；原生据此记录
+   * 这两个工厂在会话面板位置的挂载事实（不重画、不跳原版整页）。
+   */
+  details: boolean;
+  fold: boolean;
   /** 原版菜单是否打开；false 时不画原生行，只保留「原版菜单」兜底控件。 */
   menuOpen: boolean;
   /** 扁平原版菜单模型，顺序即页面给出的顺序。 */
@@ -494,10 +834,68 @@ export interface DesktopNativePluginSnapshot {
   seatNodes: DesktopNativePluginSeatNode[];
   /** 多 kind 族槽注册清单（wave4）：每条带规范 kind 与槽名；未读数为空数组。 */
   seatSlotNames: DesktopNativePluginSeatSlot[];
+  /** composer-seats：逐槽原版承载状态（id 白名单过滤后原样透传）；未读数为空数组。 */
+  composerSeats: DesktopNativeSeatSnapshot[];
+  /** 审批 / 计划评审：页面绑定的待处理请求键（每次现读；空串 = 没有可绑定请求）。 */
+  requestKey: string;
+  /** 审批：请求关联的工具调用 id（空串 = 请求未携带）。 */
+  callId: string;
+  /** 审批 / 计划评审 / Forge 评审：目标槽是否有真实的第三方注册。 */
+  registered: boolean;
+  /** 审批 / 计划评审：请求已关闭 / 已被替换 / 页面忙 ⇒ 原版卡可见但不可点击。 */
+  expired: boolean;
+  /**
+   * 侧栏槽位预检：当前**确有第三方注册**的侧栏槽位 id（只由常驻设置自举面带回）。
+   * 原生只给这份清单里的槽位挂投影 ArkWeb；清单为空时侧栏一个 WebView 都不起。
+   */
+  sidebarSlots: string[];
+  /**
+   * 面板行清单（与 `sidebarSlots` 同一份设置快照带回）：宿主据此**逐行**挂真实图标 / 尾部
+   * 投影。行由这份列表提供，出现时不再叠加 `sidebar.panellist` 总投影，避免两块重叠。
+   */
+  sidebarPanelSlots: DesktopNativeSidebarPanelSlot[];
+  /**
+   * 设置自举预检：`forge.review.conversation` 有真实注册且 `main` 里有 `forge-review` key。
+   * 宿主据此决定会话标题菜单是否露出 Forge 评审入口；未注册时入口不出现。
+   */
+  forgeReview: boolean;
+  /** composer-seats 探测：同一份输入浮层快照现读，是否存在第三方真实槽贡献。 */
+  composerSeatContribution: boolean;
+  /**
+   * 原位通道（node-lane）本拍**实际锚定**的 seat：精确节点 key + 页面写下的坐标。
+   * 只有同时命中宿主自己那份矩形、同一会话、同一几何版本时才会进命中区；
+   * 空数组 = 没有可放行的区域（未注册 / 未锚定 / 过期 / 滚动后旧坐标）。
+   */
+  nodeAnchors: DesktopNativeNodeAnchor[];
+  /** 上面这份锚定清单所属的会话（空串 = 页面没有可认的会话）。 */
+  nodeAnchorSessionId: string;
+  /** 页面实际应用的几何载荷版本（空串 = 页面用的不是宿主推的那一份）。 */
+  nodeGeometryVersion: string;
+  /** hero-frame 探测：同一份输入浮层快照现读，是否有第三方 HOC 注册了正文包裹层。 */
+  heroFrameContribution: boolean;
+}
+
+/** 侧栏面板行：`panelId` 是唯一身份，`icon` / `trailing` 表示该行两个工厂槽是否真有第三方。 */
+export interface DesktopNativeSidebarPanelSlot {
+  panelId: string;
+  icon: boolean;
+  trailing: boolean;
+  label: string;
+}
+
+/** composer-seats 单槽读数：ready=false 即该槽回退原生控件（其余槽不受影响）。 */
+export interface DesktopNativeSeatSnapshot {
+  id: string;
+  ready: boolean;
+  error: string;
+  width: number;
+  height: number;
+  module: string;
 }
 
 export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot {
   return { ready: false, sections: [], selected: '', closeRequested: false,
+    details: false, fold: false,
     menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, overlayActionRegions: [], error: '',
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
     sessionId: '', sidebarAction: '', sidebarPrompt: '',
@@ -505,7 +903,11 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     inputTriggerInsertText: '', inputTriggerInsertStart: -1, inputTriggerInsertEnd: -1, inputOverlayRegions: [],
     inputOverlayRightWidth: 0, inputOverlayRightHeight: 0,
     inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0,
-    chatBodySlotCount: 0, chatBodySlotNames: [], seatNodes: [], seatSlotNames: [] };
+    chatBodySlotCount: 0, chatBodySlotNames: [], seatNodes: [], seatSlotNames: [], composerSeats: [],
+    requestKey: '', callId: '', registered: false, expired: false, sidebarSlots: [],
+    sidebarPanelSlots: [], forgeReview: false,
+    composerSeatContribution: false, heroFrameContribution: false,
+    nodeAnchors: [], nodeAnchorSessionId: '', nodeGeometryVersion: '' };
 }
 
 /**
@@ -529,6 +931,15 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG) {
     return DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME;
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS) {
     return DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS;
@@ -569,6 +980,18 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) {
     return DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE;
   }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE;
+  }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE) {
     return DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE;
   }
@@ -580,6 +1003,9 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE) {
     return DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE;
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS) {
     return DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS;
@@ -593,6 +1019,9 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER) {
     return DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER;
   }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT;
+  }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL) {
     return DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
   }
@@ -602,7 +1031,62 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS) {
     return DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;
   }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW;
+  }
   return DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
+}
+
+/**
+ * 是否是会话整域回退面（宿主与 ArkUI 两侧共用同一份判定）。
+ * @param value - 宿主形态字符串。
+ * @returns 命中两个整域形态之一时为 true。
+ */
+export function desktopNativeConversationRegionMode(value: string): boolean {
+  return value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_HEADER ||
+    value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_BODY;
 }
 
 /**
@@ -996,6 +1480,42 @@ function sameToastActionRegions(left: DesktopNativeToastActionRegion[], right: D
     region.width === right[i].width && region.height === right[i].height);
 }
 
+/**
+ * 解析原生实测的节点几何（wave6）。
+ *
+ * 双匹配在宿主侧完成：`sessionId` 必须与本组件注入的会话逐字相等、`mode` 必须与本形态相同；
+ * 单条矩形还要过 key 长度、尺寸为正、坐标有界的检查。任何一条坏值只丢该条，不放大成失败。
+ * @param text - 几何载荷（空串 / 坏 JSON / 会话或形态不符一律返回空数组）。
+ * @param sessionId - 本组件注入的精确会话。
+ * @param mode - 本组件生效形态（已归一化）。
+ * @returns 可用于 `responseRegion` 的矩形清单；空数组 = 没有可定位节点。
+ */
+export function parseDesktopNativeNodeGeometry(text: string, sessionId: string,
+  mode: string): DesktopNativeNodeSeatRect[] {
+  const rects: DesktopNativeNodeSeatRect[] = [];
+  if (text.length === 0 || text.length > 32768 || sessionId.trim().length === 0) { return rects; }
+  const root: Object | undefined = parseJson(text);
+  if (root === undefined) { return rects; }
+  if ((getString(root, 'sessionId') ?? '') !== sessionId || (getString(root, 'mode') ?? '') !== mode) {
+    return rects;
+  }
+  const rows: Object[] = getArray(root, 'rects') ?? [];
+  for (let i = 0; i < rows.length && rects.length < 32; i++) {
+    const row: Object = rows[i];
+    const key: string = getString(row, 'key') ?? '';
+    const x: number = getNumber(row, 'x') ?? Number.NaN;
+    const y: number = getNumber(row, 'y') ?? Number.NaN;
+    const width: number = getNumber(row, 'width') ?? 0;
+    const height: number = getNumber(row, 'height') ?? 0;
+    if (key.length === 0 || key.length > 512) { continue; }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) { continue; }
+    if (Math.abs(x) > 32768 || Math.abs(y) > 32768) { continue; }
+    if (!(width > 0) || !(height > 0) || width > 32768 || height > 32768) { continue; }
+    rects.push({ key: key, x: x, y: y, width: width, height: height });
+  }
+  return rects;
+}
+
 export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePluginSnapshot {
   const parsed: Object | undefined = parseJson(text);
   const root: Object | undefined = typeof parsed === 'string' ? parseJson(parsed) : parsed;
@@ -1005,6 +1525,9 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const ready: boolean = getBoolean(root, 'ready') ?? false;
   const selected: string = getString(root, 'selected') ?? '';
   const closeRequested: boolean = getBoolean(root, 'closeRequested') ?? false;
+  // 会话面板两个官方工厂的挂载事实：缺失/非布尔一律 false（不把"没报"当成"已挂载"）。
+  const sessionPanelDetails: boolean = getBoolean(root, 'details') ?? false;
+  const sessionPanelFold: boolean = getBoolean(root, 'fold') ?? false;
   const menuOpen: boolean = getBoolean(root, 'menuOpen') ?? false;
   const overlayVisible: boolean = getBoolean(root, 'overlayVisible') ?? false;
   const overlayInteractive: boolean = getBoolean(root, 'overlayInteractive') ?? false;
@@ -1077,19 +1600,40 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     rawInputTriggerInsertStart >= 0 ? rawInputTriggerInsertStart : -1;
   const inputTriggerInsertEnd: number = Number.isSafeInteger(rawInputTriggerInsertEnd) &&
     rawInputTriggerInsertEnd >= inputTriggerInsertStart ? rawInputTriggerInsertEnd : -1;
-  // 正文站注册信号：槽名只放行白名单，计数由过滤后的清单现算（页面报的计数不能单独放大信号）。
+  // 正文站注册信号：槽名只放行有原生承载位的条目，计数由过滤后的清单现算（页面报的计数
+  // 不能单独放大信号）。`desktopNativePluginChatBodySlotMount` 也把“缺位置必须新建”的
+  // 登记变成显式校验：没有承载位的槽名在这里丢弃，绝不静默混入原生入口。
   const chatBodySlotNames: string[] = [];
   const rawChatBodyNames: Object[] = getArray(root, 'chatBodySlotNames') ?? [];
   const rawChatBodyNameList: string[] = isStringArray(rawChatBodyNames) ? toStringArray(rawChatBodyNames) : [];
   for (let i = 0; i < rawChatBodyNameList.length && chatBodySlotNames.length < MAX_CHAT_BODY_SLOTS; i++) {
     const name: string = rawChatBodyNameList[i];
-    const whitelisted: boolean = CHAT_BODY_SLOT_WHITELIST.some((entry: string): boolean => entry === name);
+    const mount: string = desktopNativePluginChatBodySlotMount(name);
     const duplicate: boolean = chatBodySlotNames.some((entry: string): boolean => entry === name);
-    if (whitelisted && !duplicate) {
+    if (mount.length > 0 && !duplicate) {
       chatBodySlotNames.push(name);
     }
   }
   const chatBodySlotCount: number = chatBodySlotNames.length;
+  // composer-seats：槽 id 只放行白名单，ready=false 的条目也保留（原生据此逐槽回退）。
+  const composerSeats: DesktopNativeSeatSnapshot[] = [];
+  const rawComposerSeats: Object[] = getArray(root, 'seats') ?? [];
+  for (let i = 0; i < rawComposerSeats.length && composerSeats.length < MAX_COMPOSER_SEATS; i++) {
+    const row: Object = rawComposerSeats[i];
+    const id: string = getString(row, 'id') ?? '';
+    if (id.length === 0 || !COMPOSER_SEAT_IDS.some((entry: string): boolean => entry === id)) { continue; }
+    if (composerSeats.some((entry: DesktopNativeSeatSnapshot): boolean => entry.id === id)) { continue; }
+    const width: number = getNumber(row, 'width') ?? 0;
+    const height: number = getNumber(row, 'height') ?? 0;
+    composerSeats.push({
+      id: id,
+      ready: getBoolean(row, 'ready') ?? false,
+      error: getString(row, 'error') ?? '',
+      width: width > 0 && width <= MAX_COMPOSER_SEAT_EDGE ? width : 0,
+      height: height > 0 && height <= MAX_COMPOSER_SEAT_EDGE ? height : 0,
+      module: getString(row, 'module') ?? ''
+    });
+  }
   // 多 kind 选座节点（wave4）：kind / 槽名双白名单过滤，节点 id 原样透传；畸形条目丢弃。
   const seatNodes: DesktopNativePluginSeatNode[] = [];
   const rawSeatNodes: Object[] = getArray(root, 'seatNodes') ?? [];
@@ -1115,6 +1659,27 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
       entry.kind === kind && entry.name === name);
     if (!duplicate) { seatSlotNames.push({ kind: kind, name: name }); }
   }
+  // 原位通道命中凭据：逐条只放行 key + 有限正尺寸的矩形；会话 / 版本按原始字符串透传，
+  // 是否可用由组件按"注入会话 + 最后一次推出去的版本"再判一次（这里不做猜测性放行）。
+  const nodeAnchors: DesktopNativeNodeAnchor[] = [];
+  const rawAnchors: Object[] = getArray(root, 'nodeAnchors') ?? [];
+  for (let i = 0; i < rawAnchors.length && nodeAnchors.length < 32; i++) {
+    const row: Object = rawAnchors[i];
+    const key: string = getString(row, 'key') ?? '';
+    const ax: number = getNumber(row, 'x') ?? Number.NaN;
+    const ay: number = getNumber(row, 'y') ?? Number.NaN;
+    const aw: number = getNumber(row, 'width') ?? 0;
+    const ah: number = getNumber(row, 'height') ?? 0;
+    if (key.length === 0 || key.length > 512) { continue; }
+    if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(aw) || !Number.isFinite(ah)) { continue; }
+    if (Math.abs(ax) > 32768 || Math.abs(ay) > 32768) { continue; }
+    if (!(aw > 0) || !(ah > 0) || aw > 32768 || ah > 32768) { continue; }
+    nodeAnchors.push({ key: key, x: ax, y: ay, width: aw, height: ah });
+  }
+  const rawAnchorSession: string = getString(root, 'nodeAnchorSessionId') ?? '';
+  const nodeAnchorSessionId: string = rawAnchorSession.length <= MAX_MENU_TARGET_ID_CHARS ? rawAnchorSession : '';
+  const rawGeometryVersion: string = getString(root, 'nodeGeometryVersion') ?? '';
+  const nodeGeometryVersion: string = rawGeometryVersion.length <= 64 ? rawGeometryVersion : '';
   const rows: Object[] = getArray(root, 'sections') ?? [];
   const sections: DesktopNativePluginSection[] = [];
   for (let i = 0; i < rows.length && sections.length < MAX_SECTIONS; i++) {
@@ -1158,7 +1723,38 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     };
     menuItems.push(item);
   }
+  // 审批 / 计划评审的请求绑定字段：与菜单目标同口径净化（去控制字符、有界），空串即无绑定。
+  const requestKey: string = menuTargetId(getString(root, 'requestKey') ?? '', MAX_MENU_TARGET_ID_CHARS);
+  const callId: string = menuTargetId(getString(root, 'callId') ?? '', MAX_MENU_TARGET_ID_CHARS);
+  const registered: boolean = getBoolean(root, 'registered') ?? false;
+  const expired: boolean = getBoolean(root, 'expired') ?? false;
+  const sidebarSlots: string[] = [];
+  const rawSidebarSlots: Object[] = getArray(root, 'sidebarSlots') ?? [];
+  const rawSidebarSlotList: string[] = isStringArray(rawSidebarSlots) ? toStringArray(rawSidebarSlots) : [];
+  for (let i = 0; i < rawSidebarSlotList.length && sidebarSlots.length < DESKTOP_SIDEBAR_SLOT_IDS.length; i++) {
+    const slotId: string = desktopSidebarSlotId(rawSidebarSlotList[i]);
+    if (slotId.length === 0) { continue; }
+    if (sidebarSlots.some((row: string): boolean => row === slotId)) { continue; }
+    sidebarSlots.push(slotId);
+  }
+  // 面板行清单：面板 id 按既有裁剪函数净化（非法 / 槽名冒充一律丢弃），label 走同一套净化。
+  const sidebarPanelSlots: DesktopNativeSidebarPanelSlot[] = [];
+  const rawPanelSlots: Object[] = getArray(root, 'sidebarPanelSlots') ?? [];
+  for (let i = 0; i < rawPanelSlots.length && sidebarPanelSlots.length < 32; i++) {
+    const panelRow: Object = rawPanelSlots[i];
+    const panelId: string = desktopSidebarPanelId(getString(panelRow, 'panelId') ?? '');
+    if (panelId.length === 0) { continue; }
+    if (sidebarPanelSlots.some((entry: DesktopNativeSidebarPanelSlot): boolean => entry.panelId === panelId)) {
+      continue;
+    }
+    sidebarPanelSlots.push({ panelId: panelId,
+      icon: getBoolean(panelRow, 'icon') ?? false,
+      trailing: getBoolean(panelRow, 'trailing') ?? false,
+      label: safeDesktopNativePluginLabel(getString(panelRow, 'label') ?? '', '') });
+  }
+  const forgeReview: boolean = getBoolean(root, 'forgeReview') ?? false;
   return { ready: ready, sections: sections, selected: selected, closeRequested: closeRequested,
+    details: sessionPanelDetails, fold: sessionPanelFold,
     menuOpen: menuOpen, menuItems: menuItems, overlayVisible: overlayVisible,
     overlayInteractive: overlayInteractive, overlayActionRegions: parseToastActionRegions(root), error: error,
     attachmentRequested: attachmentRequested, commandDraftKind: commandDraftKind,
@@ -1175,7 +1771,15 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     chatBodySlotCount: chatBodySlotCount,
     chatBodySlotNames: chatBodySlotNames,
     seatNodes: seatNodes,
-    seatSlotNames: seatSlotNames };
+    seatSlotNames: seatSlotNames,
+    nodeAnchors: nodeAnchors,
+    nodeAnchorSessionId: nodeAnchorSessionId,
+    nodeGeometryVersion: nodeGeometryVersion,
+    composerSeats: composerSeats,
+    requestKey: requestKey, callId: callId, registered: registered, expired: expired,
+    sidebarSlots: sidebarSlots, sidebarPanelSlots: sidebarPanelSlots, forgeReview: forgeReview,
+    composerSeatContribution: getBoolean(root, 'composerSeatContribution') ?? false,
+    heroFrameContribution: getBoolean(root, 'heroFrameContribution') ?? false };
 }
 
 @Component
@@ -1201,6 +1805,32 @@ export struct DesktopNativePluginSurface {
    */
   onSections: (sections: DesktopNativePluginSection[]) => void =
     (_sections: DesktopNativePluginSection[]): void => {};
+  /** 整壳槽位聚合探针的回报：`id` 是槽位模式名，只列第三方真实注册的模式。 */
+  onShellSlots: (slots: DesktopNativePluginSection[]) => void =
+    (_slots: DesktopNativePluginSection[]): void => {};
+  /**
+   * 侧栏槽位预检结果（只有常驻设置自举面会带回）。
+   * 宿主据此只给命中的槽位挂投影 ArkWeb；空清单 = 侧栏不创建任何 WebView。
+   */
+  onSidebarSlots: (slots: string[]) => void = (_slots: string[]): void => {};
+  /**
+   * 侧栏面板行清单（同一份设置快照）：宿主据此逐行挂 `sidebar.panel.icon` /
+   * `sidebar.panel.trailing` 的真实投影。清单为空 = 没有面板行贡献，退回既有 panellist 总投影。
+   */
+  onSidebarPanelSlots: (panels: DesktopNativeSidebarPanelSlot[]) => void =
+    (_panels: DesktopNativeSidebarPanelSlot[]): void => {};
+  /**
+   * 选座族槽名（`seatSlotNames` 的真实 name 清单）随精确会话上提：只报 name，不带 kind，
+   * 供另一组按名字挂载。会话不符 / 未就绪时调用点先传空清单。
+   */
+  onSeatSlotNames: (session: string, names: string[]) => void =
+    (_session: string, _names: string[]): void => {};
+  /**
+   * Forge 评审入口预检（只有常驻设置自举面会带回）：`forge.review.conversation`
+   * 有真实注册且 `main` 有 `forge-review` key。宿主据此决定会话标题菜单是否露出入口；
+   * false 时入口不出现，也不创建任何评审页 ArkWeb。
+   */
+  onForgeReview: (registered: boolean) => void = (_registered: boolean): void => {};
   /** 右侧坞形态归属的原生会话；由宿主按**当前**会话传入，切会话即重载，不沿用旧值。 */
   @Prop @Watch('sessionChanged') sessionId: string = '';
   /**
@@ -1232,6 +1862,15 @@ export struct DesktopNativePluginSurface {
   @Prop @Watch('inputOverlayLeftAnchorChanged') inputOverlayLeftAnchor: string = '';
   @Prop @Watch('inputOverlayStateChanged') inputOverlayState: string = '';
   @Prop @Watch('inputOverlayDismissRequestChanged') inputOverlayDismissRequest: string = '';
+  /**
+   * 正文节点族原位几何（wave6，仅 node-lane / 节点族消费）：
+   * `{ sessionId, mode, rects: [{ key, x, y, width, height }] }`。
+   *
+   * 矩形由宿主按**真实节点 key + onAreaChange**实测，相对承载正文的 Stack（vp = CSS px）。
+   * 文档开始就写进 `globalThis.__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__`，之后每次滚动 / 复用 /
+   * 可见性变化整份重推；空串表示没有可定位节点 —— 页面不显示任何 seat，宿主也不接命中。
+   */
+  @Prop @Watch('nodeGeometryChanged') nodeGeometry: string = '';
   /**
    * 第三方菜单独占（仅 native-menu）：document start 以 boolean 写成
    * `globalThis.__DSHM_NATIVE_PLUGIN_THIRD_PARTY_MENU__`，仅当本形态且本开关为 true 时为 true，
@@ -1299,6 +1938,22 @@ export struct DesktopNativePluginSurface {
    */
   @Prop @Watch('pluginConfigChanged') pluginConfigBundle: string = '';
   /**
+   * 插件管理器槽位形态（`plugin-manager-slot`）的目标槽位 id。
+   * 只在该形态下读取；空串 / 非法值 ⇒ 页面报错，原生退兜底。
+   */
+  @Prop @Watch('managerSlotRequestChanged') managerSlot: string = '';
+  /** 目标键（页签 id / `item:<id>` / `<包名>#<行 id>` / `bundle:<包名>` / `add`）。 */
+  @Prop @Watch('managerSlotRequestChanged') managerSlotTarget: string = '';
+  /**
+   * 探针口径：true = 页面按**当前详情四个贡献槽合并**判定（actions / badge / section / item），
+   * 而不是只看请求里那一个槽。仅在 `probeOnly` 探针面打开，展示面保持单槽精确切出。
+   */
+  @Prop @Watch('managerSlotRequestChanged') managerSlotProbe: boolean = false;
+  /** 贡献区块实测高度（0 = 未就绪 / 不可隔离，宿主据此退兜底或保留探测条）。 */
+  onManagerSlotHeight: (height: number) => void = (_height: number): void => {};
+  /** 页面明确报出的不可隔离原因（只在该形态下回调）。 */
+  onManagerSlotFailure: (reason: string) => void = (_reason: string): void => {};
+  /**
    * 插件清单变化代号（宿主在 `onPluginManagerChanged` 时自增）。
    *
    * 原版页面的模块与槽位注册在文档加载时就固定了：插件被停用 / 启用 / 升级后，已挂载的
@@ -1355,6 +2010,11 @@ export struct DesktopNativePluginSurface {
    * 原版普通聊天，此时不能再让它可见、可点或可聚焦。
    */
   @State private bodyReady: boolean = false;
+  /**
+   * 会话面板两个官方工厂当前在屏的组合（`details` / `fold`）。
+   * 只在组合变化时打一行诊断，证明原生在会话面板位置真的消费了页面上报的工厂挂载事实。
+   */
+  private sessionPanelFactoryState: string = '';
   /** 助手消息操作页的可显示原生空态（页面报告 `assistant-actions-empty`）。 */
   @State private assistantEmpty: boolean = false;
   /** 助手消息操作已过期 / 目标失配：失败卡必须同时给出重试与关闭。 */
@@ -1365,6 +2025,13 @@ export struct DesktopNativePluginSurface {
   @State private generalExtensionsEmpty: boolean = false;
   /** 插件配置面：目标包详情已在屏但没有配置区块（可显示结论，不是失败）。 */
   @State private pluginConfigEmpty: boolean = false;
+  /**
+   * 插件管理器槽位贡献的自然高度（vp，严格整数）。0 = 未就绪 / 不可隔离：
+   * 宿主收成 1vp 探测条或直接退原生兜底，不拿旧高度占位。
+   */
+  @State private managerSlotHeight: number = 0;
+  /** 槽位形态最近一次页面结论（只在变化时回调宿主）。 */
+  private managerSlotLastError: string = '';
   /**
    * generalInline 的原版通用内容自然高度（vp，严格整数）。0 = 未就绪 / 空态 / 无测量标记：
    * 外层与 ArkWeb 都收成 0，只有探测期给 1vp 让 controller 保持存活。
@@ -1385,21 +2052,141 @@ export struct DesktopNativePluginSurface {
   private sidebarFooterLastError: string = '';
   /** 页脚高度变化回调：宿主据此在账号行之上让位（0 表示不需要让位）。 */
   onFooterHeight: (height: number) => void = (height: number): void => {};
+  /**
+   * 侧栏槽位投影的自然高度（vp，严格整数）。0 = 未就绪 / 该槽位没有第三方注册：
+   * 宿主收成探测条（透明、不接命中），有注册后按实测高度撑开。
+   */
+  @State private sidebarSlotHeight: number = 0;
+  private sidebarSlotLastError: string = '';
+  /** 上一次上报的侧栏槽位命中清单：内容不变就不重复回调宿主。 */
+  private sidebarSlotsReported: string[] = [];
+  /** 上一次上报的面板行清单序列化值：内容不变就不重复回调宿主。 */
+  private sidebarPanelSlotsReported: string = '';
+  /** 上一次上报的选座族槽名（会话 + 名字清单）：内容不变就不重复回调。 */
+  private seatSlotNamesReported: string = '';
+  /** 上一次上报的 Forge 评审入口预检（-1 = 还没报过）：首份快照必须上报，避免新宿主沿用旧 true。 */
+  private forgeReviewReported: number = -1;
+  /** 槽位高度变化回调：宿主据此在侧栏语义位置让位（0 表示不占位）。 */
+  onSlotHeight: (height: number) => void = (height: number): void => {};
   /** assistant-render 正文槽注册计数（0 = 无注册）；只在快照结果变化时上提一次。 */
   @State private chatBodySlotCount: number = 0;
   private chatBodySlotNames: string[] = [];
+  /** composer-seats 上一拍逐槽读数的序列化值：与本次相同就不重复回调宿主。 */
+  private composerSeatIds: string = '';
+  /** composer-seats 探测的上一拍值：避免每拍都触发父级挂载判定。 */
+  private composerSeatProbeValue: boolean = false;
+  /** hero-frame 探测的上一拍值：避免每拍都触发父级挂载判定。 */
+  private heroFrameProbeValue: boolean = false;
+  /** 已注入页面的矩形表快照：同值不重复 runJavaScript；文档重载时由 restart 清空。 */
+  private composerSeatRectsInjected: string = '';
   /** 多 kind 选座节点清单（wave4）：随快照现读，会话不符时清空；条目带 kind / 节点 id / 族槽名。 */
   @State private seatNodes: DesktopNativePluginSeatNode[] = [];
+  /**
+   * 原位通道的已核验节点矩形（wave6）：只保留**本会话 + 本形态**的载荷。
+   * 它同时决定 `responseRegion`（只有这些矩形接收交互）与正文是否露出（0 = 透明且不拦指针）。
+   */
+  @State private nodeRects: DesktopNativeNodeSeatRect[] = [];
+  /**
+   * 真正的命中区（wave6 修复）：宿主矩形 ∩ 页面本拍实际锚定（同 key、同坐标），
+   * 并且锚定会话 = 注入会话、锚定版本 = 宿主最后一次推出去的版本。
+   * 空数组 ⇒ 整层不露出、不接命中、不进 a11y / Tab 序 —— 过期 / 未注册 / 空 / 滚动后旧坐标
+   * 一律没有资格拦截指针。
+   */
+  @State private nodeHitRects: DesktopNativeNodeSeatRect[] = [];
+  /** 页面上一拍回报的实际锚定（含会话与版本），仅用于对账，不上屏。 */
+  @State private nodeAnchors: DesktopNativeNodeAnchor[] = [];
+  /** 页面回报的锚定归属：会话必须逐字相等，版本必须等于宿主最后推出去的那一份。 */
+  private nodeAnchorSession: string = '';
+  private nodeAnchorVersion: string = '';
+  /** 上次真正推给页面的几何载荷（去重：内容没变不重复 runJavaScript）。 */
+  private nodeGeometryPushed: string = '';
+  /** 几何版本：每次真正推出去的载荷都换一个序号，旧锚定因此自动失去命中资格。 */
+  private nodeGeometrySerial: number = 0;
+  private nodeGeometryPushedVersion: string = '';
+  /** 上次上报给宿主的族槽 kind 清单（只用于变化比较，不上屏）。 */
+  private nodeSlotKinds: string[] = [];
+  /** 本份文档是否已上提过一次注册结论（空清单也要上提一次，否则宿主永远不知道"没注册"）。 */
+  private nodeSlotsPublished: boolean = false;
   /** 多 kind 族槽注册清单（wave4）：随快照现读，会话不符时清空。 */
   private seatSlotNames: DesktopNativePluginSeatSlot[] = [];
   /** 正文槽注册清单变化回调：count 为白名单内有注册的槽数，names 为对应槽名；0 / 空 = 无注册。 */
   onChatBodySlots: (count: number, names: string[]) => void =
     (_count: number, _names: string[]): void => {};
   /**
+   * 节点族正文就绪回调（wave5）：ready = 该族已有可展示的原版 seat；seats = 快照带出的
+   * 族 seat 数。宿主据此把"插件面接管命中"与"原生自绘面继续兜底"分开——
+   * 未就绪时透明宿主不拦指针，原生轨迹表 / 正文照常可点。
+   */
+  onNodeBody: (ready: boolean, seats: number) => void =
+    (_ready: boolean, _seats: number): void => {};
+  /**
+   * 族槽注册上报（wave6）：页面台账读数里**真实注册**的节点族 kind（命令 / 工具 / 轨迹 …）。
+   * 宿主用它做「无插件不建 / 不显示」的判断——这是页面现读的真实注册信号，
+   * 不是宿主按会话或 URL 猜的。只在清单变化时回调一次，避免每拍重绘。
+   */
+  onNodeSlots: (kinds: string[]) => void = (_kinds: string[]): void => {};
+  /** 上一次上报过的节点族正文状态；只在取值变化时回调一次。 */
+  private nodeBodyReady: boolean = false;
+  private nodeBodySeats: number = 0;
+  /**
    * 页脚投影的目标宽度（vp）：宿主页是按宽档布局的（窄档侧栏会退成抽屉、页脚块被移出屏），
    * 所以 Web 视口保持整窗宽，再由页面把这个宽度钉到页脚块上，命中区也只留这一条。
    */
   @Prop sidebarFooterWidth: number = 0;
+  /**
+   * composer-seats 的逐槽原生矩形表（JSON：`{ "<槽id>": {x,y,width,height} }`，viewport CSS px）。
+   * 只在该模式、且 JSON 通过对象校验时注入页面；空串表示没有可钉的槽，页面逐槽回退。
+   */
+  @Prop @Watch('composerSeatRectsChanged') composerSeatRects: string = '';
+  /** composer-seats 逐槽读数回调（换行分隔的 ready 槽 id，空串 = 全部回退原生控件）。 */
+  onComposerSeats: (sessionId: string, readySeatIds: string) => void =
+    (_sessionId: string, _readySeatIds: string): void => {};
+  /**
+   * 审批 / 计划评审的精确请求键：文档开始注入，页面按同一把 key 与待处理交互对账；
+   * 变化即重载一次，避免旧请求的原版卡被接到新请求上。
+   */
+  @Prop @Watch('approvalBindingChanged') pluginRequestKey: string = '';
+  /** 审批请求关联的工具调用 id；只参与页面侧逐字绑定，不做任何 DOM 查询键。 */
+  @Prop pluginCallId: string = '';
+  /**
+   * 审批 / 计划评审正文的实测高度（vp，0 = 未注册 / 未就绪 / 过期仍占位）。
+   * 宿主据此给原版卡让出空间；原生自绘卡在未就绪时继续承担。
+   */
+  @State private approvalContentHeight: number = 0;
+  onPluginContentHeight: (height: number) => void = (_height: number): void => {};
+  /** 审批 / 计划评审的绑定结论：ready / expired / registered，供父级决定是否隐藏原生自绘面。 */
+  onPluginBinding: (ready: boolean, expired: boolean, registered: boolean) => void =
+    (_ready: boolean, _expired: boolean, _registered: boolean): void => {};
+  /** 审批 / 计划评审当前是否已过期（可见但不可点击）；只影响命中 / 焦点，不销毁页面。 */
+  @State private approvalExpired: boolean = false;
+  /**
+   * 侧栏槽位投影的目标槽位 id（`sidebar.*`）。只在 sidebar-slot 形态使用：
+   * 空串 / 不在白名单 ⇒ 页面不注册面板、本面 0 高度，绝不猜一个默认槽位。
+   */
+  @Prop @Watch('sidebarSlotChanged') presetSidebarSlotId: string = '';
+  /**
+   * 逐会话行槽位的真实会话绑定（`sidebar.workspaces.session.row.action` 等 row 槽位）。
+   *
+   * 【为什么必须有】那四个 row 槽位由 ui-workspace 在**每一行**注册一份
+   * `[data-slot]` 锚点 ⇒ 全页有 N 个同名锚点，页面无法判断该露哪一个，只会报
+   * `sidebar-slot-ambiguous`。真实身份只能由宿主给：这里写下**本行那个真实 sessionId**，
+   * 页面只在会话行锚点内取槽位；对不上就报未就绪，绝不退回"随便挑一个锚点"
+   * （那会把别的会话的归档 / 置顶动作画到本行）。空串 = 面板级槽位，不按会话绑定。
+   */
+  @Prop presetSidebarSlotSessionId: string = '';
+  /**
+   * 面板行工厂槽要投影的**真实面板 id**（仅 `sidebar.panel.icon` / `sidebar.panel.trailing` 用）。
+   *
+   * 原版在每个面板行里都渲染一份同名工厂包装（官方面板行也有），只按槽名扫描必然歧义。
+   * 这里写下的面板 id 在文档开始交给页面 `__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__`，
+   * 页面先按 `sidebar.panellist` 台账取该面板的真实标签、再只在那**一行**里取包装；
+   * 空串 = 非面板行工厂槽，页面据此报 `sidebar-slot-panel-unknown` 而不是随便挑一行。
+   */
+  @Prop presetSidebarSlotPanelId: string = '';
+  /** 输入浮层同页探测到的第三方槽贡献；原生只在为真时另起 composer-seats 全页面。 */
+  onComposerSeatProbe: (contribution: boolean) => void = (_contribution: boolean): void => {};
+  /** 输入浮层同页探测到的第三方 hero.frame HOC 贡献；原生只在为真时另起 hero-frame 承载面。 */
+  onHeroFrameProbe: (contribution: boolean) => void = (_contribution: boolean): void => {};
   /** 本次浮层锁定的助手消息（文档开始注入与快照比对都用这一份）。 */
   private assistantTargetId: string = '';
   private assistantTargetJson: string = '';
@@ -1507,6 +2294,11 @@ export struct DesktopNativePluginSurface {
     this.sidebarActionConsumed = false;
     this.commandDraftConsumed = false;
     this.restart();
+    // 首帧可能已带着父级算好的几何（挂载与几何在同一拍内完成）：restart 会先清空，这里补解析一次。
+    this.nodeRects = parseDesktopNativeNodeGeometry(this.nodeGeometry, this.sessionId,
+      desktopNativePluginSurfaceMode(this.mode));
+    // 锚定清单此刻必为空：命中区只能是空的，等页面首拍回报后才放开。
+    this.refreshNodeHitRects();
   }
 
   aboutToDisappear(): void {
@@ -1522,6 +2314,9 @@ export struct DesktopNativePluginSurface {
     // 双世代同时作废：此刻可能还有一次 runJavaScript 在飞。
     this.documentEpoch++;
     this.revision++;
+    this.composerSeatRectsInjected = '';
+    this.composerSeatIds = '';
+    this.publishComposerSeatProbe(false);
     this.busy = false;
   }
 
@@ -1530,6 +2325,11 @@ export struct DesktopNativePluginSurface {
   }
 
   private modeChanged(): void {
+    this.restart();
+  }
+
+  /** 换槽位 = 换一页：不拿上一个槽位的内容继续显示。 */
+  private sidebarSlotChanged(): void {
     this.restart();
   }
 
@@ -1562,6 +2362,11 @@ export struct DesktopNativePluginSurface {
   }
 
   private menuTargetChanged(): void {
+    this.restart();
+  }
+
+  /** 审批 / 计划评审的请求键变了（新请求 / 旧请求被替换）：整页重载，不复用旧绑定。 */
+  private approvalBindingChanged(): void {
     this.restart();
   }
 
@@ -1649,6 +2454,77 @@ export struct DesktopNativePluginSurface {
     this.onInputOverlayLeftSize(width);
   }
 
+  /** composer-seats 矩形注入串：仅该模式、JSON 是非空对象且长度有界时成立。 */
+  private composerSeatsAssignment(hostMode: string): string {
+    if (hostMode !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return ''; }
+    const raw: string = this.composerSeatRects;
+    const trimmed: string = raw.trim();
+    if (trimmed.length < 2 || trimmed.length > 8192 || !trimmed.startsWith('{') || !trimmed.endsWith('}')) {
+      return '';
+    }
+    try {
+      JSON.parse(trimmed);
+    } catch (_) {
+      return '';
+    }
+    return `globalThis.__DSHM_NATIVE_COMPOSER_SEAT_RECTS__ = ${trimmed};`;
+  }
+
+  /** 矩形表更新：只在该模式、文档就绪且同源时重写页面全局；快照轮询自然读到新矩形。 */
+  private composerSeatRectsChanged(): void {
+    if (!this.alive || !this.readyDoc || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return; }
+    if (this.composerSeatRects === this.composerSeatRectsInjected) { return; }
+    const assignment: string = this.composerSeatsAssignment(this.mode);
+    if (assignment.length === 0) { return; }
+    this.composerSeatRectsInjected = this.composerSeatRects;
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)})return false;`
+      + `${assignment}return true}catch(err){return false}})()`;
+    this.controller.runJavaScript(script).then((_result: string): void => {
+      if (!this.current(run, epoch)) { return; }
+    }).catch((_error: Error): void => { /* 页面未就绪：文档开始脚本与下一拍快照仍会带上矩形 */ });
+  }
+
+  /**
+   * composer-seats 探测上提：只把变化后的布尔值交给父级；false 表示不必另起全页 WebView。
+   */
+  private publishComposerSeatProbe(contribution: boolean): void {
+    const next: boolean = contribution === true;
+    if (next === this.composerSeatProbeValue) { return; }
+    this.composerSeatProbeValue = next;
+    this.onComposerSeatProbe(next);
+  }
+
+  /**
+   * hero-frame 探测上提：只把变化后的布尔值交给父级；false 表示不必另起
+   * hero-frame 全页面。只在输入浮层模式下消费，避免其它形态误触发。
+   */
+  private publishHeroFrameProbe(contribution: boolean): void {
+    if (!this.inputOverlayMode()) { return; }
+    const next: boolean = contribution === true;
+    if (next === this.heroFrameProbeValue) { return; }
+    this.heroFrameProbeValue = next;
+    this.onHeroFrameProbe(next);
+  }
+
+  /**
+   * composer-seats 逐槽读数上提：只在精确会话且清单变化时回调一次；
+   * 空会话 / 跨会话一律回报空清单，原生据此全部回退自己的控件。
+   */
+  private publishComposerSeats(snapshot: DesktopNativePluginSnapshot): void {
+    if (desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return; }
+    const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+    const seats: DesktopNativeSeatSnapshot[] = exact ? snapshot.composerSeats : [];
+    let ids: string = '';
+    for (const seat of seats) {
+      if (seat.ready) { ids += (ids.length > 0 ? '\n' : '') + seat.id; }
+    }
+    if (ids === this.composerSeatIds) { return; }
+    this.composerSeatIds = ids;
+    this.onComposerSeats(exact ? this.sessionId : '', ids);
+  }
+
   private inputOverlayAnchorChanged(): void {
     if (!this.alive || !this.readyDoc || !this.inputOverlayMode() || this.inputOverlayAnchor.length === 0) { return; }
     const run: number = this.revision;
@@ -1694,9 +2570,108 @@ export struct DesktopNativePluginSurface {
     }).catch((): void => {});
   }
 
+  /** 新文档落地后强制推一次几何：去重标记属于上一份文档，必须重置。 */
+  private pushNodeGeometryOnDocument(): void {
+    this.nodeGeometryPushed = '';
+    this.pushNodeGeometry();
+  }
+
   /** 右槽预留区（`conversation.input.right`）。 */
   private inputOverlayRightAnchorChanged(): void {
     this.pushInputOverlaySideAnchor(this.inputOverlayRightAnchor, 'setInputRightAnchor');
+  }
+
+  /**
+   * 原位几何变化：先按**会话 + 形态双匹配**解析，再更新命中矩形并推给页面。
+   *
+   * 空串不是"坏载荷"：宿主在没有可定位节点（滚出屏 / 未注册 / 会话切换）时推空，
+   * 页面据此收回所有 seat，`responseRegion` 也归零 —— 空态不占位、不挡正文。
+   */
+  /**
+   * 重算命中区：只保留"宿主当前矩形"与"页面本拍锚定"逐条重合的部分。
+   *
+   * 三道闸门缺一不可：① 锚定归属会话逐字等于注入会话；② 锚定版本等于宿主最后推出去的版本；
+   * ③ 单条的 key 相同且四个坐标（≤0.5vp 舍入误差）一致。任何一条不满足都不放行 —— 因而
+   * 未注册 / 空载荷 / 过期载荷 / 滚动后的旧坐标都不会形成任何命中矩形。
+   */
+  private refreshNodeHitRects(): void {
+    if (!this.nodeHitSessionExact() || this.nodeAnchorVersion.length === 0 ||
+      this.nodeAnchorVersion !== this.nodeGeometryPushedVersion) {
+      if (this.nodeHitRects.length > 0) { this.nodeHitRects = []; }
+      return;
+    }
+    const hits: DesktopNativeNodeSeatRect[] = [];
+    for (let i = 0; i < this.nodeRects.length && hits.length < 32; i++) {
+      const rect: DesktopNativeNodeSeatRect = this.nodeRects[i];
+      for (let j = 0; j < this.nodeAnchors.length; j++) {
+        const anchor: DesktopNativeNodeAnchor = this.nodeAnchors[j];
+        if (anchor.key !== rect.key) { continue; }
+        if (Math.abs(anchor.x - rect.x) > 0.5 || Math.abs(anchor.y - rect.y) > 0.5 ||
+          Math.abs(anchor.width - rect.width) > 0.5 || Math.abs(anchor.height - rect.height) > 0.5) { continue; }
+        hits.push(rect);
+        break;
+      }
+    }
+    if (hits.length !== this.nodeHitRects.length) {
+      this.nodeHitRects = hits;
+      return;
+    }
+    let same: boolean = true;
+    for (let i = 0; i < hits.length; i++) {
+      if (hits[i].key !== this.nodeHitRects[i].key || hits[i].x !== this.nodeHitRects[i].x ||
+        hits[i].y !== this.nodeHitRects[i].y || hits[i].width !== this.nodeHitRects[i].width ||
+        hits[i].height !== this.nodeHitRects[i].height) { same = false; break; }
+    }
+    if (!same) { this.nodeHitRects = hits; }
+  }
+
+  /** 锚定清单是否属于本组件注入的精确会话（空会话一律不算匹配）。 */
+  private nodeHitSessionExact(): boolean {
+    return this.sessionId.trim().length > 0 && this.nodeAnchorSession === this.sessionId;
+  }
+
+  private nodeGeometryChanged(): void {
+    this.nodeRects = parseDesktopNativeNodeGeometry(this.nodeGeometry, this.sessionId,
+      desktopNativePluginSurfaceMode(this.mode));
+    this.refreshNodeHitRects();
+    // 滚动每帧都会带来新载荷，但内容相同的重复推送只会多一次 runJavaScript：
+    // 以"上次真正推出去的那份字符串"为准去重（文档重载时该标记会被清掉）。
+    if (this.nodeGeometry === this.nodeGeometryPushed) { return; }
+    this.nodeGeometryPushed = this.nodeGeometry;
+    this.pushNodeGeometry();
+  }
+
+  /**
+   * 把几何推给页面：闸门与输入区侧槽同源（顶层文档 + 同源 + 精确 URL + 本形态 + 本会话），
+   * 页面侧再做一次同口径校验；这里只转发宿主实测值，不合成任何点击或事件。
+   */
+  private pushNodeGeometry(): void {
+    if (!this.alive || !this.readyDoc || !this.nodeLaneMode()) { return; }
+    let documentUrl: string = '';
+    try { documentUrl = this.controller.getUrl(); } catch (_) { return; }
+    if (!this.acceptDocument(documentUrl)) { return; }
+    // 每次真正推出去的载荷都换一个版本号：页面把它原样回报，旧锚定因此不会继续命中。
+    this.nodeGeometrySerial = this.nodeGeometrySerial + 1;
+    const version: string = 'lane-' + String(this.nodeGeometrySerial);
+    const emptyRects: DesktopNativeNodeSeatRect[] = [];
+    const emptyPayload: DesktopNativeNodeLaneEmptyPayload = {
+      sessionId: this.sessionId, mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE, rects: emptyRects
+    };
+    const payload: string = this.nodeRects.length > 0 ? this.nodeGeometry : JSON.stringify(emptyPayload);
+    this.nodeGeometryPushed = this.nodeGeometry;
+    this.nodeGeometryPushedVersion = version;
+    // 版本一变，本拍旧锚定立刻作废：等页面用新版本回报之前不放行任何区域。
+    this.nodeAnchorVersion = '';
+    this.refreshNodeHitRects();
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)})return false;` +
+      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;if(!api||api.mode!==${JSON.stringify(this.mode)}||` +
+      `api.sessionId!==${JSON.stringify(this.sessionId)}||typeof api.setNodeGeometry!=="function")return false;` +
+      `return api.setNodeGeometry(${payload},${JSON.stringify(version)})===true}catch(err){return false}})()`;
+    this.controller.runJavaScript(script).then((_result: string): void => {
+      if (!this.current(run, epoch)) { return; }
+    }).catch((): void => {});
   }
 
   /** 左槽预留区（`conversation.input.left`）。 */
@@ -1822,6 +2797,16 @@ export struct DesktopNativePluginSurface {
     this.stop();
     this.documentEpoch++;
     this.revision++;
+    this.composerSeatRectsInjected = '';
+    this.composerSeatIds = '';
+    this.publishComposerSeatProbe(false);
+    this.publishHeroFrameProbe(false);
+    // composer-seats：重载后新页面可能一槽都不 ready（第三方停用 / 升级 / 换会话）。
+    // 只清内部 `composerSeatIds` 不够——`publishComposerSeats` 见 "空 === 空" 会提前返回，
+    // 宿主仍停在上一轮 ready 清单，原生输入区控件永远回不来。这里先把空清单显式推给宿主。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      this.onComposerSeats('', '');
+    }
     this.busy = false;
     this.readyDoc = false;
     this.closedOnce = false;
@@ -1835,6 +2820,11 @@ export struct DesktopNativePluginSurface {
     this.generalExtensionsEmpty = false;
     this.pluginConfigEmpty = false;
     this.generalInlineHeight = 0;
+    // 插件管理器槽位同样整轮作废：换槽位 / 重载时先收回上一块贡献的高度，
+    // 避免拿旧高度占位到新的目标上。
+    this.managerSlotHeight = 0;
+    this.managerSlotLastError = '';
+    this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上。
     this.rowProjectionHeight = 0;
@@ -1843,10 +2833,33 @@ export struct DesktopNativePluginSurface {
     this.sidebarFooterHeight = 0;
     this.sidebarFooterLastError = '';
     this.onFooterHeight(0);
+    // 槽位投影同理：换槽位 / 重载先收回上一轮高度，避免旧槽位的内容把新槽位撑高。
+    this.sidebarSlotHeight = 0;
+    this.sidebarSlotLastError = '';
+    this.onSlotHeight(0);
+    // Forge 入口预检同理：换宿主后首份快照必须重新上报，不能沿用上一份宿主的 true。
+    this.forgeReviewReported = -1;
     // 正文槽注册清单同理：换宿主 / 重载时先收回上一轮的计数与槽名，避免旧会话注册项残留。
     this.chatBodySlotCount = 0;
     this.chatBodySlotNames = [];
     this.onChatBodySlots(0, []);
+    // 节点族正文同理：换宿主 / 换会话先收回就绪态，原生自绘面立刻恢复兜底。
+    this.nodeBodyReady = false;
+    this.nodeBodySeats = 0;
+    this.onNodeBody(false, 0);
+    // 原位几何同理：整轮作废后不能再拿上一份矩形做命中，页面也在重载后重新收载荷。
+    this.nodeRects = [];
+    this.nodeGeometryPushed = '';
+    // 新文档 / 新会话：所有命中凭据一起作废，等页面重新锚定并回报后才有区域可放行。
+    this.nodeHitRects = [];
+    this.nodeAnchors = [];
+    this.nodeAnchorSession = '';
+    this.nodeAnchorVersion = '';
+    this.nodeGeometryPushedVersion = '';
+    // 注册信号同理：换宿主 / 换会话先收回本地结论，**不**回调空清单 ——
+    // 空清单一律代表"页面确认两族都没注册"，加载中的空不算结论。
+    this.nodeSlotKinds = [];
+    this.nodeSlotsPublished = false;
     this.inputOverlayRegions = [];
     this.assistantTargetId = '';
     this.assistantTargetJson = '';
@@ -1923,7 +2936,16 @@ export struct DesktopNativePluginSurface {
     }
     // 助手消息操作面必须同时具备精确会话与合法目标；缺一项就不加载页面。
     // 这不是"空态"：目标过界 / 畸形属于安全拒绝，落失败卡并保留重试与关闭。
-    if (this.assistantActionsMode()) {
+    // 节点族只绑会话（族内 seat 可并列多条），目标校验换成"会话非空"这一条。
+    if (this.conversationNodeMode() && this.sessionId.trim().length === 0) {
+      this.origin = '';
+      this.shellUrl = 'about:blank';
+      this.blankReason = 'node-family-missing-session';
+      this.controllerAttached = false;
+      this.surfaceState = STATE_FAILED;
+      return;
+    }
+    if (this.assistantActionsMode() && !this.conversationNodeMode()) {
       const assistantTarget: DesktopNativePluginAssistantTarget | undefined =
         parseDesktopNativePluginAssistantTarget(this.menuTarget, this.actionCardMode());
       if (this.sessionId.trim().length === 0 || assistantTarget === undefined) {
@@ -1940,8 +2962,9 @@ export struct DesktopNativePluginSurface {
       this.actionCardId = assistantTarget.cardId;
     }
     // 会话级选项浮层 / 会话面板 / 行内投影只信任**精确会话**：没有会话就不注入、不加载，落失败卡并可重试。
-    if ((this.optionsOverlayMode() || this.sessionPanelMode() || this.inputTriggerMode() ||
-      this.rowProjectionMode()) && this.sessionId.trim().length === 0) {
+    if (((this.optionsOverlayMode() || this.sessionPanelMode() || this.inputTriggerMode() ||
+      this.rowProjectionMode()) && this.sessionId.trim().length === 0) ||
+      ((this.approvalSurfaceMode() || this.forgeReviewMode()) && this.sessionId.trim().length === 0)) {
       this.origin = '';
       this.shellUrl = 'about:blank';
       this.blankReason = 'session-mode-missing-session';
@@ -1974,9 +2997,10 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER || mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_OVERLAY ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU || mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER || this.inputOverlayMode() ||
-      this.pluginConfigMode() ||
+      this.pluginConfigMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||
       this.assistantActionsMode() || this.optionsOverlayMode() || this.sidebarMoreMode() ||
-      this.sessionPanelMode();
+      this.sidebarSlotMode() || this.sessionPanelMode() || this.shellSlotMode() || this.shellSlotProbeMode() ||
+      this.nodeLaneMode();
   }
 
   /** 原版助手消息插件面（含单卡 / 整段渲染 / 正文节点族）：透明整页浮层，正文只在目标与会话都精确对上时露出。 */
@@ -1986,24 +3010,49 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE;
   }
 
-  /** 正文节点族（wave4）：command-view / tool-node / trajectory-node / conversation-node 四族挂载点分派。 */
+  /** 正文节点族（wave4 + wave6 原位通道）：command-view / tool-node / trajectory-node / conversation-node / node-lane 挂载点分派。 */
   private conversationNodeMode(): boolean {
     return this.assistantActionsMode() && (
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE ||
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE);
+  }
+
+  /** 命令 / 工具共用原位通道（wave6）：只有这一形态按逐节点矩形做范围命中。 */
+  private nodeLaneMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE;
   }
 
   /** 原版助手消息里的单张操作卡片：与 assistant-actions 同壳，只多一个已校验卡 id。 */
   private actionCardMode(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD;
+  }
+
+  /**
+   * 用户消息子槽面（user-images / user-content / user-text / user-text-node）：
+   * 与 `user-before` 同壳、同精确目标，差别只在页面投影的子槽。四模式都**必须**
+   * 有第三方真实注册才允许点亮——页面报 `user-slot-unregistered` 时原生立即隐藏
+   * 正文并停在就绪态，原生气泡保持可见、不被加载卡或空态卡遮挡。
+   */
+  private userSlotMode(): boolean {
+    const mode: string = desktopNativePluginSurfaceMode(this.mode);
+    return mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE;
   }
 
   /** 原版新会话选项：透明整页浮层，正文只在精确会话对上时露出。 */
@@ -2026,9 +3075,64 @@ export struct DesktopNativePluginSurface {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER;
   }
 
+  /**
+   * 整壳槽位原生面：九个模式共用同一套透明宿主判定（无原生标题 / 选择器 /
+   * 加载与失败卡），差别的只有宿主挂载位置与页面侧要投影的槽位。
+   */
+  private shellSlotMode(): boolean {
+    const mode: string = desktopNativePluginSurfaceMode(this.mode);
+    return mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT;
+  }
+
+  /**
+   * 整壳槽位注册聚合探针：一块隐藏宿主页，只把「九个槽里第三方真实注册」的模式名
+   * 交给父级；不投影任何 DOM、不画原生 chrome。
+   */
+  private shellSlotProbeMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS;
+  }
+
+  /** 原版审批卡（工厂 + detail 子槽）。 */
+  private approvalCardMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD;
+  }
+
+  /** 原版计划评审动作条。 */
+  private planReviewActionsMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS;
+  }
+
+  /** 审批 / 计划评审共用同一套"按请求精确绑定 + 实测高度"载体。 */
+  private approvalSurfaceMode(): boolean {
+    return this.approvalCardMode() || this.planReviewActionsMode();
+  }
+
+  /** 原版 Forge 评审页。 */
+  private forgeReviewMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW;
+  }
+
+  /** 侧栏槽位投影：按 `presetSidebarSlotId` 渲染一个 `sidebar.*` 槽位（无会话绑定）。 */
+  private sidebarSlotMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT;
+  }
+
   /** 原版会话输入区扩展：与 hero-options 同 kind 的会话级透明浮层。 */
   private composerDockMode(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK;
+  }
+
+  /** hero-frame：会话正文 HOC 包裹层的隔离承载面（只画第三方包裹装饰，官方正文留原生）。 */
+  private heroFrameMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME;
   }
 
   /** 通用扩展设置页：沿用 settings 的同源 ArkWeb 与主区外壳，只换标题 / 返回与空态。 */
@@ -2106,6 +3210,83 @@ export struct DesktopNativePluginSurface {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG;
   }
 
+  /** 插件管理器槽位形态：只对一个 `plugins.*` 贡献区块做精确内嵌。 */
+  private managerSlotMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT;
+  }
+
+  /**
+   * 行内投影 / 槽位内嵌的 ArkWeb 是否可交互。
+   *
+   * 只在失败态禁用：`enabled(false)` 会把这条 ArkWeb 的文档加载与脚本执行一起冻住，
+   * 卡页于是永远量不到内容（2026-12-12 真机：恒 about:blank / 高度恒为探测值）。
+   * 未就绪时的可点性由 `hitTestBehavior` 与 `opacity` 控制，不靠禁用组件。
+   */
+  private surfaceWebEnabled(): boolean {
+    return !(this.rowProjectionMode() || this.managerSlotMode()) || this.surfaceState !== STATE_FAILED;
+  }
+
+  /** 槽位请求变化：整轮重载，旧高度与旧结论一律作废。 */
+  private managerSlotRequestChanged(): void {
+    this.managerSlotHeight = 0;
+    this.managerSlotLastError = '';
+    this.onManagerSlotHeight(0);
+    this.revision++;
+    this.restart();
+  }
+
+  /** 槽位贡献高度：有测量值用测量值，否则保留 1vp 探测条。 */
+  private managerSlotLayoutHeight(): number {
+    return this.managerSlotHeight > 0 ? this.managerSlotHeight : MANAGER_SLOT_PROBE_HEIGHT;
+  }
+
+  /**
+   * 槽位快照：ready 且 contentHeight > 0 ⇒ 撑开到实测高度；
+   * ready 但 0 高 ⇒ 普通空态（无贡献），收成探测条；
+   * 页面给出 `plugin-manager-slot-*` 结论 ⇒ 回调宿主退兜底；
+   * 未 ready 且无结论 ⇒ 继续等（桥超时由既有失败卡兜底，宿主另有本地超时）。
+   */
+  private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
+    if (!snapshot.ready) {
+      if (this.managerSlotHeight !== 0) {
+        this.managerSlotHeight = 0;
+        this.onManagerSlotHeight(0);
+      }
+      this.bodyReady = false;
+      // ready=false 也带着页面的明确结论：只在**不可隔离 / 失败**回退，pending 与 empty
+      // 继续等（empty = stock 没有贡献，不是错误；pending = 还在导航）。
+      const reason: string = snapshot.error;
+      if (reason.indexOf('plugin-manager-slot-') === 0 &&
+        reason !== 'plugin-manager-slot-pending' && reason !== this.managerSlotLastError) {
+        this.managerSlotLastError = reason;
+        this.onManagerSlotFailure(reason);
+      }
+      return;
+    }
+    this.surfaceState = STATE_READY;
+    if (snapshot.contentHeight > 0) {
+      const next: number = snapshot.contentHeight < MAX_MANAGER_SLOT_HEIGHT ?
+        snapshot.contentHeight : MAX_MANAGER_SLOT_HEIGHT;
+      if (this.managerSlotHeight !== next) {
+        this.managerSlotHeight = next;
+        this.onManagerSlotHeight(next);
+      }
+      this.bodyReady = true;
+      return;
+    }
+    this.bodyReady = false;
+    if (this.managerSlotHeight !== 0) {
+      this.managerSlotHeight = 0;
+      this.onManagerSlotHeight(0);
+    }
+    const reason: string = snapshot.error;
+    if (reason.length > 0 && reason !== 'plugin-manager-slot-empty' &&
+      reason !== this.managerSlotLastError) {
+      this.managerSlotLastError = reason;
+      this.onManagerSlotFailure(reason);
+    }
+  }
+
   private fileActionsMode(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS;
   }
@@ -2120,7 +3301,9 @@ export struct DesktopNativePluginSurface {
     return this.shellOverlayMode() || this.nativeMenuMode() || this.commandMenuMode() ||
       this.inputTriggerMode() || this.inputOverlayMode() ||
       this.assistantActionsMode() || this.optionsOverlayMode() || this.sidebarMoreMode() || this.fileViewerMode() ||
-      this.sessionPanelMode() || this.rowProjectionMode() || this.sidebarFooterMode();
+      this.sessionPanelMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||
+      this.approvalSurfaceMode() || this.sidebarSlotMode() || this.shellSlotMode() ||
+      this.shellSlotProbeMode();
   }
 
   private fileViewerMode(): boolean {
@@ -2203,6 +3386,8 @@ export struct DesktopNativePluginSurface {
     this.stop();
     this.documentEpoch++;
     this.revision++;
+    this.composerSeatRectsInjected = '';
+    this.composerSeatIds = '';
     this.busy = false;
     this.readyDoc = false;
     this.bodyReady = false;
@@ -2278,7 +3463,8 @@ export struct DesktopNativePluginSurface {
    * 文档开始注入：
    *   1) 模式写成字符串（settings / right-dock / main-panel / conversation-views / session-header /
    *      shell-overlay / native-menu / command-menu / sidebar-more / assistant-actions / action-card /
-   *      hero-options / sidebar-session-details / sidebar-session-row / session-panel / composer-dock）；
+   *      hero-options / sidebar-session-details / sidebar-session-row / session-panel / composer-dock /
+   *      composer-seats）；
    *   2) 会话归属形态（右侧坞、主区会话视图、会话头部浮层、各工作台浮层、侧栏 / 右侧「更多」、新会话选项、
    *      输入区扩展）额外写入**精确**会话 id，sidebar-more 允许写入空串；
    *      conversation-views / right-guide-more / hero-options / sidebar-session-details / session-panel /
@@ -2309,16 +3495,25 @@ export struct DesktopNativePluginSurface {
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK ||
-      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY ?
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW ?
       `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = ${session};` : '';
     const menuTarget: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_OVERLAY ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU ?
@@ -2335,9 +3530,14 @@ export struct DesktopNativePluginSurface {
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE ?
       this.assistantTargetJson : '';
     const assistantTargetAssignment: string = assistantTarget.length > 0 ?
@@ -2353,6 +3553,13 @@ export struct DesktopNativePluginSurface {
     const commandLeading: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ?
       `globalThis.__DSHM_NATIVE_PLUGIN_COMMAND_LEADING__ = ${this.commandLeading ? 'true' : 'false'};` : '';
     const overlayHostOrigin: string = JSON.stringify(this.origin);
+    /*
+     * 原位通道的几何在文档开始就写进去：页面首帧不必等第一拍脚本就能把 seat 放到原位。
+     * 只在该形态且载荷非空时写；会话 / 形态双匹配由页面与 `setNodeGeometry` 各校验一次。
+     */
+    const nodeGeometry: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE &&
+      this.nodeRects.length > 0 && this.nodeGeometry.length > 0 ?
+      `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__ = ${this.nodeGeometry};` : '';
     const inputOverlayAnchor: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY && this.inputOverlayAnchor.length > 0 ?
       `if(window.location.origin===${overlayHostOrigin})globalThis.__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_ANCHOR__ = ${this.inputOverlayAnchor};` : '';
     const inputOverlayState: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_INPUT_OVERLAY && this.inputOverlayState.length > 0 ?
@@ -2367,16 +3574,52 @@ export struct DesktopNativePluginSurface {
     const pluginConfigAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG &&
       this.pluginConfigBundle.trim().length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_CONFIG_BUNDLE__ = ${JSON.stringify(this.pluginConfigBundle.trim())};` : '';
+    // 插件管理器槽位：槽位 id 与目标键成对写入；任一缺失时不写，页面据此报错退兜底。
+    const managerSlot: string = this.managerSlot.trim();
+    const managerSlotTarget: string = this.managerSlotTarget.trim();
+    const managerSlotAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT &&
+      managerSlot.length > 0 && managerSlotTarget.length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__ = { slot: ${JSON.stringify(managerSlot)}, target: ` +
+        `${JSON.stringify(managerSlotTarget)}, probe: ${this.managerSlotProbe ? 'true' : 'false'} };` : '';
     // 设置模式：宿主指定的原版分区 id（第三方 `settings.section`）。
     // 文档开始就写给页面，页面在首次渲染前就能选中它，不会"先落第一条再被切"。
     const settingsSectionAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS &&
       this.presetSection.trim().length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__ = ${JSON.stringify(this.presetSection.trim())};` : '';
-    // 页脚投影：把原生侧栏这一条的宽度（vp，等于页面 CSS px）写给页面，由页面钉到页脚块上。
-    // 宿主页仍按整窗宽布局（窄档侧栏会退成抽屉、页脚块被移出屏），只有这一条的宽度跟着侧栏走。
-    const sidebarWidthAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER &&
-      this.sidebarFooterWidth > 0 ?
+    // 页脚 / 侧栏槽位投影：把原生侧栏这一条的宽度（vp，等于页面 CSS px）写给页面，
+    // 由页面钉到页脚块 / 槽位锚点上。宿主页仍按整窗宽布局（窄档侧栏会退成抽屉、
+    // 目标块被移出屏），只有这一条的宽度跟着侧栏走。
+    const sidebarWidthAssignment: string =
+      (hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER ||
+        hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT) && this.sidebarFooterWidth > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__ = ${Math.round(this.sidebarFooterWidth)};` : '';
+    // composer-seats：原生控件几何（viewport CSS px）写给页面；页面把对应槽锚点钉到这些矩形上。
+    const composerSeatsAssignment: string = this.composerSeatsAssignment(hostMode);
+    // 审批 / 计划评审的请求绑定：只在这两种形态注入，页面按同一把 key 与待处理交互对账。
+    const requestKeyAssignment: string = (hostMode === DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS) && this.pluginRequestKey.trim().length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_REQUEST_KEY__ = ${JSON.stringify(this.pluginRequestKey.trim())};` : '';
+    const callIdAssignment: string = (hostMode === DESKTOP_NATIVE_PLUGIN_MODE_APPROVAL_CARD ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_PLAN_REVIEW_ACTIONS) && this.pluginCallId.trim().length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_CALL_ID__ = ${JSON.stringify(this.pluginCallId.trim())};` : '';
+    // 侧栏槽位投影：把已校验的白名单槽位 id 写给页面；空串不写，页面据此不初始化投影。
+    const sidebarSlotId: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT ?
+      desktopSidebarSlotId(this.presetSidebarSlotId) : '';
+    const sidebarSlotAssignment: string = sidebarSlotId.length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__ = ${JSON.stringify(sidebarSlotId)};` : '';
+    // 逐会话行槽位的真实会话绑定：只在"槽位 id 命中 row 槽位 + 会话 id 合法"时注入，
+    // 页面据此把锚点限定在该会话行内（不注入 = 面板级槽位，行为与现在逐字一致）。
+    const sidebarSlotSession: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT &&
+      desktopSidebarSessionSlot(sidebarSlotId) ? desktopNativePluginSidebarSession(this.presetSidebarSlotSessionId) : '';
+    const sidebarSlotSessionAssignment: string = sidebarSlotSession.length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_SESSION__ = ${JSON.stringify(sidebarSlotSession)};` : '';
+    // 面板行工厂槽的真实面板 id：只在这两个工厂槽 + id 合法时注入。页面先按台账取该面板
+    // 的真实标签，再只在那**一行**的面板按钮里取工厂包装；不注入就报 panel-unknown，
+    // 绝不在整列里挑一个同名的官方面板行（那会把别人的图标画到本行）。
+    const sidebarSlotPanel: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT &&
+      desktopSidebarPanelFactorySlot(sidebarSlotId) ? desktopSidebarPanelId(this.presetSidebarSlotPanelId) : '';
+    const sidebarSlotPanelAssignment: string = sidebarSlotPanel.length > 0 ?
+      `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__ = ${JSON.stringify(sidebarSlotPanel)};` : '';
     const script: string = `if (window === window.top) { try {
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};
       ${thirdPartyMenu}
@@ -2387,8 +3630,16 @@ export struct DesktopNativePluginSurface {
       ${commandLeading}
       ${cordisAssignment}
       ${pluginConfigAssignment}
+      ${managerSlotAssignment}
+      ${sidebarSlotPanelAssignment}
       ${settingsSectionAssignment}
       ${sidebarWidthAssignment}
+      ${composerSeatsAssignment}
+      ${requestKeyAssignment}
+      ${callIdAssignment}
+      ${sidebarSlotAssignment}
+      ${sidebarSlotSessionAssignment}
+      ${nodeGeometry}
       ${inputOverlayAnchor}
       ${inputOverlayState}
       ${fileTarget}
@@ -2420,18 +3671,30 @@ export struct DesktopNativePluginSurface {
     const requireFileViewer: string = this.fileViewerMode() ? 'true' : 'false';
     const requireFileActions: string = this.fileActionsMode() ? 'true' : 'false';
     const requireInputOverlay: string = this.inputOverlayMode() ? 'true' : 'false';
+    const requireApproval: string = this.approvalSurfaceMode() ? 'true' : 'false';
+    const requireForge: string = this.forgeReviewMode() ? 'true' : 'false';
+    const measureApproval: string = this.approvalSurfaceMode() ? 'true' : 'false';
     // generalInline 才测量原版通用内容的自然高度；其它模式脚本逐字保持原样。
     const measureInline: string = this.inlineMode() ? 'true' : 'false';
     // 行内投影卡同样要实测：页面给出骨架的自然高度，原生据此决定卡高。
     const measureRow: string = this.rowProjectionMode() ? 'true' : 'false';
     // 页脚投影同一套：内容自然高度由页面实测，原生据此决定宿主高度（0 = 槽位没有内容）。
     const measureFooter: string = this.sidebarFooterMode() ? 'true' : 'false';
+    // 侧栏槽位投影同一套：原版槽位内容自然高度由页面实测，原生据此决定宿主高度。
+    const measureSlot: string = this.sidebarSlotMode() ? 'true' : 'false';
+    const slotId: string = this.sidebarSlotMode() ? desktopSidebarSlotId(this.presetSidebarSlotId) : '';
+    // 工厂槽的真实包装属性是 `data-slot-factory`（`data-slot` 对它们永远为空），
+    // 面板行工厂还必须先按注入的面板 id 锁到唯一一行，量到的才是**本行**的高度。
+    const slotSelector: string = slotId.length === 0 ? '' :
+      (desktopSidebarPanelFactorySlot(slotId)
+        ? '[data-slot-factory="' + slotId + '"]' : '[data-slot="' + slotId + '"]');
     const empty: string = JSON.stringify({ ready: false, sections: [], selected: "", closeRequested: false,
       menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, error: "",
       attachmentRequested: false, commandDraftKind: "", commandDraftText: "", commandDraftContinue: false,
       sessionId: "", sidebarAction: "", sidebarPrompt: "",
       dockTabMenuId: "", contentHeight: 0, revision: -1, insertText: "", insertStart: -1, insertEnd: -1,
-      chatBodySlotCount: 0, chatBodySlotNames: [] });
+      chatBodySlotCount: 0, chatBodySlotNames: [], sidebarSlots: [], composerSeatContribution: false,
+      heroFrameContribution: false });
     return `(function () {
       try {
         if (window.location.origin !== ${origin}) {
@@ -2442,6 +3705,9 @@ export struct DesktopNativePluginSurface {
             (${this.inputTriggerMode() ? 'true' : 'false'} && api.mode !== "input-trigger-menu") ||
             (${requireInputOverlay} && api.mode !== "input-overlay") ||
             (${measureFooter} && api.mode !== "sidebar-footer") ||
+            (${requireApproval} && api.mode !== "approval-card" && api.mode !== "plan-review-actions") ||
+            (${requireForge} && api.mode !== "forge-review") ||
+            (${measureSlot} && api.mode !== "sidebar-slot") ||
             (${requireFileActions} && api.mode !== "file-actions")) {
           return ${JSON.stringify(empty)};
         }
@@ -2558,6 +3824,47 @@ export struct DesktopNativePluginSurface {
             }
           }
         }
+        if (${measureApproval} && value.ready === true) {
+          // 只量我们已经验证并露出的那一个容器；页面还没挂可见属性时按同一口径回退到
+          // 原版卡根 / 动作条父容器，读数仍然是"这一份请求"的正文。
+          var approvalMarker = document.querySelector('[data-dshm-native-approval-visible]') ||
+            document.querySelector('[data-dshm-native-plan-review-actions-visible]');
+          if (!approvalMarker) {
+            if (value.mode === "approval-card") {
+              approvalMarker = document.querySelector('[data-approval-key]');
+            } else if (value.mode === "plan-review-actions") {
+              var actionAnchor = document.querySelector('[data-slot="conversation.plan-review.actions"]');
+              approvalMarker = actionAnchor && actionAnchor.parentElement ? actionAnchor.parentElement : null;
+            }
+          }
+          if (approvalMarker) {
+            var approvalRect = approvalMarker.getBoundingClientRect();
+            var approvalHeight = Math.ceil(approvalRect.height);
+            if (isFinite(approvalHeight) && approvalHeight > 0) {
+              contentHeight = Math.min(approvalHeight, ${MAX_INLINE_CONTENT_HEIGHT});
+            }
+          }
+        }
+        if (${measureSlot} && value.ready === true && ${JSON.stringify(slotSelector)}.length > 0) {
+          // 原版 renderer 的真实锚点：[data-slot="<slotId>"]。内容 / props / 上下文
+          // 全由原版在侧栏实际位置渲染，这里只量它的自然高度。
+          var slotMarker = document.querySelector(${JSON.stringify(slotSelector)});
+          if (slotMarker) {
+            var slotRect = slotMarker.getBoundingClientRect();
+            var slotHeight = Math.ceil(slotRect.height);
+            if (isFinite(slotHeight) && slotHeight > 0) {
+              contentHeight = Math.min(slotHeight, ${MAX_INLINE_CONTENT_HEIGHT});
+            }
+          }
+        }
+        var sidebarSlotList = Array.isArray(value.sidebarSlots) ? value.sidebarSlots : [];
+        var sidebarSlots = [];
+        for (var k = 0; k < sidebarSlotList.length && sidebarSlots.length < ${DESKTOP_SIDEBAR_SLOT_IDS.length}; k++) {
+          var sidebarSlot = sidebarSlotList[k];
+          if (typeof sidebarSlot === "string" && sidebarSlot.length > 0 && sidebarSlots.indexOf(sidebarSlot) < 0) {
+            sidebarSlots.push(sidebarSlot);
+          }
+        }
         return JSON.stringify({
           ready: value.ready === true,
           controls: Array.isArray(value.controls) ? value.controls.slice(0, 32) : [],
@@ -2611,7 +3918,15 @@ export struct DesktopNativePluginSurface {
           insertStart: Number.isSafeInteger(value.insertStart) ? value.insertStart : -1,
           insertEnd: Number.isSafeInteger(value.insertEnd) ? value.insertEnd : -1,
           chatBodySlotNames: Array.isArray(value.chatBodySlotNames)
-            ? value.chatBodySlotNames.slice(0, ${MAX_CHAT_BODY_SLOTS}).filter((n) => typeof n === "string") : []
+            ? value.chatBodySlotNames.slice(0, ${MAX_CHAT_BODY_SLOTS}).filter((n) => typeof n === "string") : [],
+          requestKey: typeof value.requestKey === "string" ? value.requestKey : "",
+          callId: typeof value.callId === "string" ? value.callId : "",
+          registered: value.registered === true,
+          expired: value.expired === true,
+          sidebarSlots: sidebarSlots,
+          forgeReview: value.forgeReview === true,
+          composerSeatContribution: value.composerSeatContribution === true,
+          heroFrameContribution: value.heroFrameContribution === true
         });
       } catch (err) {
         return ${JSON.stringify(empty)};
@@ -2749,7 +4064,41 @@ export struct DesktopNativePluginSurface {
 
   private consume(text: string): void {
     const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
+    // 首拍补齐：文档开始注入时矩形表可能还没测出来（页面首帧早于原生布局），
+    // 这里按"值有变化才注入"补一次；失败不影响快照，下一次测量变化还会重试。
+    this.composerSeatRectsChanged();
     this.publishChatBodySlots(snapshot);
+    this.publishComposerSeats(snapshot);
+    /*
+     * 整壳槽位：页面只报 `{ ready, width, height, registered }` 与失败原因；
+     * 未注册 / 未上屏 / 量不到尺寸都保持 `bodyReady=false`，ArkWeb 因此透明且不接命中，
+     * 不影响下面的原生骨架；就绪后按该槽的原版尺寸露出，不做任何原生重画。
+     */
+    if (this.shellSlotProbeMode()) {
+      // 聚合探针只有一份 readonly 清单：模式名由页面按台账现读，原生只负责转发。
+      this.surfaceState = STATE_READY;
+      this.bodyReady = true;
+      if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
+        this.sections = snapshot.sections;
+        this.onShellSlots(this.sections);
+      }
+      return;
+    }
+    if (this.shellSlotMode()) {
+      this.bodyReady = snapshot.ready === true;
+      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      return;
+    }
+    // 侧栏预检只认设置载体（真正的常驻自举面 / 设置分区）；其它载体的空数组不能把命中清单清掉。
+    const surfaceMode: string = desktopNativePluginSurfaceMode(this.mode);
+    if (surfaceMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
+      surfaceMode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS) {
+      this.reportSidebarSlots(snapshot.sidebarSlots);
+      this.reportSidebarPanelSlots(snapshot.sidebarPanelSlots);
+      if (surfaceMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
+        this.reportForgeReview(snapshot.forgeReview);
+      }
+    }
     // 主区 cordis 定向：目标插件的客户端半包还没注册它的面板 ⇒ 页面报这一条。
     // 页面已订阅 main / sidebar.panellist，半包载入后会自己重扫，所以这里只保持加载态、
     // 顺延桥接期限，不落失败卡，也绝不改成"随便挑一个面板"。
@@ -2766,6 +4115,9 @@ export struct DesktopNativePluginSurface {
     if (this.inputOverlayMode()) {
       this.sendInputOverlayStateIfNeeded();
       const snapshotSessionMatch: boolean = this.sessionId.length > 0 && snapshot.sessionId === this.sessionId;
+      // 探测不依赖输入浮层是否 ready（没有 overlay 控件也完全可能有模型 / 权限槽贡献）。
+      this.publishComposerSeatProbe(snapshotSessionMatch && snapshot.composerSeatContribution);
+      this.publishHeroFrameProbe(snapshotSessionMatch && snapshot.heroFrameContribution);
       const exact: boolean = snapshotSessionMatch && snapshot.ready &&
         snapshot.error.length === 0;
       if (exact) {
@@ -2783,6 +4135,40 @@ export struct DesktopNativePluginSurface {
         this.inputOverlayCaptureToken = '';
         this.inputOverlayRightCaptureToken = '';
       }
+      return;
+    }
+    /*
+     * 原位通道（node-lane）：页面 `snapshot()` 必须同时给出同一会话、同一几何版本的
+     * 实际锚定清单；本组件再逐条与自己的矩形对账（`refreshNodeHitRects`）。
+     * 因此"页面还没锚定 / 锚定过期 / 会话不符 / 版本被新一轮滚动顶掉"都收敛成空命中区，
+     * 绝不再用 `nodeRects.length > 0` 单独决定要不要拦截。
+     */
+    if (this.nodeLaneMode()) {
+      const exactLaneSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+      const anchorAccepted: boolean = exactLaneSession && snapshot.nodeAnchorSessionId === this.sessionId;
+      this.nodeAnchorSession = anchorAccepted ? snapshot.nodeAnchorSessionId : '';
+      this.nodeAnchorVersion = anchorAccepted ? snapshot.nodeGeometryVersion : '';
+      this.nodeAnchors = anchorAccepted ? snapshot.nodeAnchors : [];
+      this.bodyReady = exactLaneSession && snapshot.ready;
+      if (exactLaneSession) { this.surfaceState = STATE_READY; }
+      this.refreshNodeHitRects();
+      return;
+    }
+    // composer-seats：逐槽状态已在 publishComposerSeats 上提；空注册（0 ready 槽）是正常结论，
+    // 保持就绪外壳并让 Web 层透明，绝不落失败卡；只有会话不符才继续等桥接期限。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      const exactSeatSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+      this.bodyReady = exactSeatSession && snapshot.ready;
+      if (exactSeatSession) { this.surfaceState = STATE_READY; }
+      return;
+    }
+    // hero-frame：空会话（新会话首屏）允许 sessionId 为空，但页面必须同时给出唯一
+    // hero 锚点与第三方 HOC 贡献才会 ready；其它会话要求逐字相等。未就绪保持就绪外壳、
+    // 整层透明且不接命中，绝不落失败卡、也不遮挡原生正文。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_HERO_FRAME) {
+      const exactFrameSession: boolean = snapshot.sessionId === this.sessionId;
+      this.bodyReady = exactFrameSession && snapshot.ready;
+      if (exactFrameSession) { this.surfaceState = STATE_READY; }
       return;
     }
     /*
@@ -2855,6 +4241,45 @@ export struct DesktopNativePluginSurface {
       this.surfaceState = this.bodyReady ? STATE_READY : STATE_LOADING;
       return;
     }
+    /*
+     * 审批 / 计划评审：会话、请求键、真实注册三者同时成立才露出原版面。
+     * · 请求过期时仍然保留原版卡（页面把整卡切成不可点击），但不再接管命中；
+     * · 未注册时高度归 0，父级继续画原生自绘审批卡 / 计划评审动作，不遮挡、不空白。
+     */
+    if (this.approvalSurfaceMode()) {
+      const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+      // 请求绑定以 callId 为准：页面内部再用待处理交互的 key 对上原版卡根（更严格）。
+      const exactRequest: boolean = this.pluginCallId.length === 0 || snapshot.callId === this.pluginCallId;
+      const registered: boolean = snapshot.registered;
+      const expired: boolean = snapshot.expired || snapshot.error === 'approval-expired' ||
+        snapshot.error === 'approval-target-mismatch' || snapshot.error === 'plan-review-expired' ||
+        snapshot.error === 'plan-review-target-mismatch';
+      const measured: number = exactSession && exactRequest && registered && snapshot.ready ? snapshot.contentHeight : 0;
+      const next: number = measured > 0 ? Math.min(measured, MAX_APPROVAL_CONTENT_HEIGHT) : 0;
+      if (this.approvalContentHeight !== next) {
+        this.approvalContentHeight = next;
+        this.onPluginContentHeight(next);
+      }
+      if (this.approvalExpired !== expired) { this.approvalExpired = expired; }
+      this.bodyReady = exactSession && exactRequest && registered && next > 0;
+      this.onPluginBinding(this.bodyReady, expired, registered);
+      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      return;
+    }
+    /* Forge 评审页：注册 / main key 双闸门，页面没上屏就保持加载，交给有界超时兜底。 */
+    if (this.forgeReviewMode()) {
+      const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+      const ready: boolean = exactSession && snapshot.registered && snapshot.ready;
+      this.bodyReady = ready;
+      if (ready) {
+        this.surfaceState = STATE_READY;
+      } else if (snapshot.registered) {
+        this.surfaceState = STATE_LOADING;
+      } else {
+        this.surfaceState = STATE_FAILED;
+      }
+      return;
+    }
     // 行内投影只认精确会话：会话不符 / 未就绪 / 既没量到高度 ⇒ 隐藏整条，不画卡片、不落失败态。
     if (this.rowProjectionMode()) {
       const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
@@ -2869,6 +4294,24 @@ export struct DesktopNativePluginSurface {
         this.rowProjectionLastError = snapshot.error;
         hilog.debug(0x0D5A, 'DshNativePlugin', 'row projection state=%{public}s err=%{public}s',
           this.bodyReady ? 'ready' : 'idle', snapshot.error);
+      }
+      if (this.bodyReady) { this.surfaceState = STATE_READY; }
+      return;
+    }
+    // 侧栏槽位投影：与页脚同一条纪律，但没有会话闸门；槽位没有第三方注册 ⇒ 0 高度。
+    if (this.sidebarSlotMode()) {
+      const measured: number = snapshot.ready ? snapshot.contentHeight : 0;
+      const next: number = measured > 0 ?
+        (measured < MAX_SIDEBAR_SLOT_HEIGHT ? measured : MAX_SIDEBAR_SLOT_HEIGHT) : 0;
+      if (this.sidebarSlotHeight !== next) {
+        this.sidebarSlotHeight = next;
+        this.onSlotHeight(next);
+      }
+      this.bodyReady = next > 0;
+      if (snapshot.error !== this.sidebarSlotLastError) {
+        this.sidebarSlotLastError = snapshot.error;
+        hilog.debug(0x0D5A, 'DshNativePlugin', 'sidebar slot state=%{public}s err=%{public}s h=%{public}d',
+          this.bodyReady ? 'ready' : 'idle', snapshot.error, next);
       }
       if (this.bodyReady) { this.surfaceState = STATE_READY; }
       return;
@@ -2928,6 +4371,10 @@ export struct DesktopNativePluginSurface {
     }
     if (this.sessionPanelMode()) {
       this.applySessionPanelSnapshot(snapshot);
+      return;
+    }
+    if (this.managerSlotMode()) {
+      this.applyManagerSlotSnapshot(snapshot);
       return;
     }
     // 通用扩展页只把 `general-extensions-empty` 当可显示结论：ready 时用简单本地化空文案，
@@ -3026,6 +4473,60 @@ export struct DesktopNativePluginSurface {
   }
 
   /**
+   * 侧栏槽位命中清单只在内容变化时上提一次。
+   * 预检来自常驻设置自举面；空清单同样有效（插件停用后宿主据此撤掉所有槽位投影）。
+   */
+  private reportSidebarSlots(slots: string[]): void {
+    if (sameDesktopNativePluginSlotNames(this.sidebarSlotsReported, slots)) { return; }
+    this.sidebarSlotsReported = slots.slice();
+    this.onSidebarSlots(slots.slice());
+  }
+
+  /**
+   * 面板行清单只在内容变化时上提一次（只由常驻设置自举面带回）。
+   * 空清单同样有效：插件停用后宿主据此撤掉逐行投影，回到原生行。
+   */
+  private reportSidebarPanelSlots(panels: DesktopNativeSidebarPanelSlot[]): void {
+    const parts: string[] = [];
+    for (let i = 0; i < panels.length; i++) {
+      parts.push(panels[i].panelId + '\u0001' + (panels[i].icon ? '1' : '0') +
+        (panels[i].trailing ? '1' : '0') + '\u0001' + panels[i].label);
+    }
+    const key: string = parts.join('\u0002');
+    if (this.sidebarPanelSlotsReported === key) { return; }
+    this.sidebarPanelSlotsReported = key;
+    const next: DesktopNativeSidebarPanelSlot[] = [];
+    for (let i = 0; i < panels.length; i++) {
+      next.push({ panelId: panels[i].panelId, icon: panels[i].icon,
+        trailing: panels[i].trailing, label: panels[i].label });
+    }
+    this.onSidebarPanelSlots(next);
+  }
+
+  /**
+   * 选座族槽名上报：真实 `seatSlotNames` 的 name 清单 + 注入的精确会话。
+   * 与 kind 清单分开上提，供另一组按名字挂载；内容不变不重复回调。
+   */
+  private publishSeatSlotNames(names: string[]): void {
+    const session: string = this.sessionId.trim();
+    const key: string = session + '\u0001' + names.join('\u0002');
+    if (this.seatSlotNamesReported === key) { return; }
+    this.seatSlotNamesReported = key;
+    this.onSeatSlotNames(session, names.slice());
+  }
+
+  /**
+   * Forge 评审入口预检只由常驻设置自举面上报；结论变化才回调一次。
+   * 宿主据此在会话标题菜单里露出 / 收起 Forge 入口，未注册时不能先露后藏。
+   */
+  private reportForgeReview(registered: boolean): void {
+    const next: number = registered ? 1 : 0;
+    if (this.forgeReviewReported === next) { return; }
+    this.forgeReviewReported = next;
+    this.onForgeReview(registered);
+  }
+
+  /**
    * 设置模式：把选择落到宿主指定的原版分区。
    *
    * 用同源 `runJavaScript` 调页面自己的 `select(id)`（与右侧坞页签、命令菜单同一套桥），
@@ -3119,6 +4620,43 @@ export struct DesktopNativePluginSurface {
     }
   }
 
+  /**
+   * 节点族正文就绪上报（wave5）：只在 (ready, seats) 变化时回调一次，避免每拍重绘宿主。
+   * 会话不符 / 未就绪 / 空态都由调用点先归一成 false，不把别的会话的 seat 当成这族的正文。
+   */
+  private publishNodeBody(ready: boolean, seats: number): void {
+    if (this.nodeBodyReady === ready && this.nodeBodySeats === seats) { return; }
+    this.nodeBodyReady = ready;
+    this.nodeBodySeats = seats;
+    this.onNodeBody(ready, seats);
+  }
+
+  /**
+   * 真实注册信号上提（wave6）：只把白名单内的 kind 按稳定顺序报一次。
+   * 未就绪 / 会话不符时调用点先给空清单，宿主据此撤掉原位通道（而不是留一块空 Web）。
+   */
+  private publishNodeSlots(): void {
+    const kinds: string[] = [];
+    for (let i = 0; i < this.seatSlotNames.length; i++) {
+      const kind: string = this.seatSlotNames[i].kind;
+      if (SEAT_KINDS.some((entry: string): boolean => entry === kind) && !kinds.some((e: string): boolean => e === kind)) {
+        kinds.push(kind);
+      }
+    }
+    // 每份文档至少上提一次（空清单也是结论：两族都没注册 ⇒ 宿主撤通道），之后只在变化时上提。
+    if (this.nodeSlotsPublished && sameDesktopNativePluginSlotNames(this.nodeSlotKinds, kinds)) { return; }
+    this.nodeSlotsPublished = true;
+    this.nodeSlotKinds = kinds;
+    this.onNodeSlots(kinds.slice());
+    // 同一拍把真实 name 清单连同精确会话独立上提（另一组按名字挂载，不看 kind）。
+    const names: string[] = [];
+    for (let i = 0; i < this.seatSlotNames.length; i++) {
+      const name: string = this.seatSlotNames[i].name;
+      if (name.length > 0 && !names.some((entry: string): boolean => entry === name)) { names.push(name); }
+    }
+    this.publishSeatSlotNames(names);
+  }
+
   private applyConversationViewsSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
     // 目录是否已有可信结论；会话 id 一致不算，启动快照同样带着注入的 id。
@@ -3155,6 +4693,18 @@ export struct DesktopNativePluginSurface {
    */
   private applyAssistantActionsSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+    // 用户消息子槽面：没有第三方真实注册（或会话不符）时整块不亮。这里不落失败卡、
+    // 不落空态卡，只把正文闸门关掉并停在就绪态，原生气泡因此保持原样。
+    if (this.userSlotMode() && (!exactSession || snapshot.error === 'user-slot-unregistered')) {
+      this.bodyReady = false;
+      this.assistantEmpty = false;
+      this.assistantStale = false;
+      this.surfaceState = STATE_READY;
+      // 空注册不留一份透明 ArkWeb 压在气泡上：页面明确说该槽没有第三方注册时，
+      // 立即整棵关闭，原生气泡连命中都不被占。
+      if (snapshot.error === 'user-slot-unregistered') { this.onClose(); }
+      return;
+    }
     // 节点族（wave4）：按族挂载到独立挂载点，不绑定单条消息目标；闸门只认精确会话。
     // 快照带的 seatNodes / seatSlotNames 随精确会话现读，会话不符一律清空，不带旧会话清单。
     if (this.conversationNodeMode()) {
@@ -3162,25 +4712,33 @@ export struct DesktopNativePluginSurface {
         this.bodyReady = false;
         this.seatNodes = [];
         this.seatSlotNames = [];
+        // 会话不符同样是结论：名字清单必须清空，不能把上一段会话的槽名留给另一组。
+        this.publishSeatSlotNames([]);
+        this.publishNodeBody(false, 0);
         return;
       }
       this.seatNodes = snapshot.seatNodes;
       this.seatSlotNames = snapshot.seatSlotNames;
+      // 真实注册信号先上提：宿主据此决定原位通道是否该存在（无注册即撤掉，不留空 Web）。
+      this.publishNodeSlots();
       if (snapshot.error === 'assistant-actions-empty') {
         this.assistantEmpty = false;
         this.assistantStale = false;
         this.bodyReady = false;
+        this.publishNodeBody(false, 0);
         this.surfaceState = STATE_READY;
         return;
       }
       if (!snapshot.ready) {
         this.bodyReady = false;
         this.assistantEmpty = false;
+        this.publishNodeBody(false, snapshot.seatNodes.length);
         return;
       }
       this.assistantEmpty = false;
       this.assistantStale = false;
       this.bodyReady = true;
+      this.publishNodeBody(true, snapshot.seatNodes.length);
       this.surfaceState = STATE_READY;
       return;
     }
@@ -3265,6 +4823,15 @@ export struct DesktopNativePluginSurface {
     if (!this.sessionPanelExact(snapshot)) {
       this.bodyReady = false;
       return;
+    }
+    // 两个官方工厂（PanelDetails / PanelFold）在**实际会话面板位置**的挂载事实：
+    // 页面只在第三方分区真实注册后才上报，这里按组合变化留诊断，不参与布局/交互改写，
+    // 原有 ready / closeRequested 语义逐字不变（68 项既有原生面不降级）。
+    const factoryState: string = (snapshot.details ? 'details,' : '') + (snapshot.fold ? 'fold' : '');
+    if (factoryState !== this.sessionPanelFactoryState) {
+      this.sessionPanelFactoryState = factoryState;
+      hilog.debug(0x0D5A, 'DshNativePlugin', 'session panel factories=%{public}s ready=%{public}s',
+        factoryState.length > 0 ? factoryState : 'none', snapshot.ready ? 'true' : 'false');
     }
     if (!snapshot.ready) {
       this.bodyReady = false;
@@ -3602,10 +5169,18 @@ export struct DesktopNativePluginSurface {
   }
 
   private fail(): void {
+    // 用户四子槽是就地透明投影：失败时不画整窗失败卡，直接交回宿主关闭，
+    // 原生气泡保持可见、可点（不留一块失败面压在消息上）。
+    if (this.userSlotMode()) {
+      this.onClose();
+      return;
+    }
     this.inputOverlayTimeoutWhileHidden = false;
     this.stop();
     this.documentEpoch++;
     this.revision++;
+    this.composerSeatRectsInjected = '';
+    this.composerSeatIds = '';
     this.busy = false;
     this.readyDoc = false;
     this.origin = '';
@@ -3618,6 +5193,12 @@ export struct DesktopNativePluginSurface {
     this.bridgeDeadline = 0;
     this.generalExtensionsEmpty = false;
     this.generalInlineHeight = 0;
+    if (this.approvalContentHeight !== 0) {
+      this.approvalContentHeight = 0;
+      this.onPluginContentHeight(0);
+    }
+    this.approvalExpired = false;
+    if (this.approvalSurfaceMode()) { this.onPluginBinding(false, false, false); }
     this.sections = [];
     this.selected = '';
     this.dockTabMenuId = '';
@@ -3927,6 +5508,9 @@ export struct DesktopNativePluginSurface {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL) {
       return $r('app.string.desktop_native_plugin_main_title');
     }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW) {
+      return $r('app.string.desktop_forge_review_title');
+    }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS) {
       return $r('app.string.desktop_native_plugin_conversation_views_title');
     }
@@ -3944,6 +5528,18 @@ export struct DesktopNativePluginSurface {
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) {
       return $r('app.string.desktop_native_plugin_user_before_title');
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
+      return $r('app.string.desktop_native_plugin_user_images_title');
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) {
+      return $r('app.string.desktop_native_plugin_user_content_title');
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) {
+      return $r('app.string.desktop_native_plugin_user_text_title');
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) {
+      return $r('app.string.desktop_native_plugin_user_text_node_title');
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS) {
       return $r('app.string.desktop_native_plugin_assistant_actions_title');
@@ -3993,6 +5589,10 @@ export struct DesktopNativePluginSurface {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       this.conversationNodeMode() ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS ||
@@ -4022,6 +5622,10 @@ export struct DesktopNativePluginSurface {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       this.conversationNodeMode() ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS ||
@@ -4212,56 +5816,61 @@ export struct DesktopNativePluginSurface {
 
   @Builder
   private statusOverlay() {
-    if (this.overlayMode()) {
-      this.shellStateCard()
-      if ((this.assistantActionsMode() && !this.assistantEmpty ||
-        this.optionsOverlayMode() && !this.optionsEmpty ||
-        this.sessionPanelMode()) &&
-        this.surfaceState === STATE_READY) {
-        this.assistantCloseButton()
-      }
-    } else if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
-      Column() {
-        Text($r('app.string.desktop_native_plugin_general_extensions_empty'))
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
-          .padding({ left: 24, right: 24 })
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-      .hitTestBehavior(HitTestMode.None)
-    } else if (this.pluginConfigMode() && this.pluginConfigEmpty) {
-      // 目标包已定位到 stock 详情，但原版没为它渲染配置区块：给可显示结论，不当失败卡。
-      Column() {
-        Text($r('app.string.desktop_plugin_stock_config_empty'))
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
-          .padding({ left: 24, right: 24 })
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-      .hitTestBehavior(HitTestMode.None)
-    } else if (this.surfaceState === STATE_LOADING) {
-      Column({ space: 10 }) {
-        Progress({ value: 25, total: 100, type: ProgressType.Linear }).width(160)
-        Text(this.loadingRes())
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
-          .padding({ left: 24, right: 24 })
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-      .hitTestBehavior(HitTestMode.None)
-    } else if (this.surfaceState === STATE_UNAVAILABLE || this.surfaceState === STATE_FAILED) {
-      Column({ space: 12 }) {
-        Text(this.surfaceState === STATE_UNAVAILABLE ? this.unavailableRes() : this.failedRes())
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
-          .padding({ left: 24, right: 24 })
-        if (this.surfaceState === STATE_UNAVAILABLE) {
-          Text($r('app.string.desktop_native_plugin_surface_origin'))
-            .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
+    // 整壳槽位与原位通道都没有可显示的原生状态卡：未注册 / 没有已核验矩形时就该什么都不出现，
+    // 失败也保持透明。@Builder 内不允许 return 提前退出，改用条件包裹整段 UI，
+    // 渲染语义与提前返回一致。
+    if (!this.shellSlotMode() && !this.nodeLaneMode()) {
+      if (this.overlayMode()) {
+        this.shellStateCard()
+        if ((this.assistantActionsMode() && !this.assistantEmpty && this.bodyReady && !this.nodeLaneMode() ||
+          this.optionsOverlayMode() && !this.optionsEmpty ||
+          this.sessionPanelMode()) &&
+          this.surfaceState === STATE_READY) {
+          this.assistantCloseButton()
+        }
+      } else if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
+        Column() {
+          Text($r('app.string.desktop_native_plugin_general_extensions_empty'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
             .padding({ left: 24, right: 24 })
-        }
-        if (this.surfaceState === STATE_FAILED) {
-          Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.COMPACT)
-            .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(10)
-            .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => { this.reload(); })
-        }
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+        .hitTestBehavior(HitTestMode.None)
+      } else if (this.pluginConfigMode() && this.pluginConfigEmpty) {
+        // 目标包已定位到 stock 详情，但原版没为它渲染配置区块：给可显示结论，不当失败卡。
+        Column() {
+          Text($r('app.string.desktop_plugin_stock_config_empty'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+            .padding({ left: 24, right: 24 })
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+        .hitTestBehavior(HitTestMode.None)
+      } else if (this.surfaceState === STATE_LOADING) {
+        Column({ space: 10 }) {
+          Progress({ value: 25, total: 100, type: ProgressType.Linear }).width(160)
+          Text(this.loadingRes())
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+            .padding({ left: 24, right: 24 })
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+        .hitTestBehavior(HitTestMode.None)
+      } else if (this.surfaceState === STATE_UNAVAILABLE || this.surfaceState === STATE_FAILED) {
+        Column({ space: 12 }) {
+          Text(this.surfaceState === STATE_UNAVAILABLE ? this.unavailableRes() : this.failedRes())
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+            .padding({ left: 24, right: 24 })
+          if (this.surfaceState === STATE_UNAVAILABLE) {
+            Text($r('app.string.desktop_native_plugin_surface_origin'))
+              .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
+              .padding({ left: 24, right: 24 })
+          }
+          if (this.surfaceState === STATE_FAILED) {
+            Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
+              .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.COMPACT)
+              .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(10)
+              .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
+              .fontColor($r('sys.color.font_primary'))
+              .onClick((): void => { this.reload(); })
+          }
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+      }
     }
   }
 
@@ -4272,6 +5881,7 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_HEADER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;
   }
 
@@ -4353,7 +5963,7 @@ export struct DesktopNativePluginSurface {
 
   /** 页面底色：全局浮层透明（露出原生工作台），其余形态沿用设置面板 / 主区画布底色。 */
   private pageBackground(): ResourceColor {
-    if (this.overlayMode() || this.inlineMode()) {
+    if (this.overlayMode() || this.inlineMode() || this.managerSlotMode() || this.heroFrameMode()) {
       return Color.Transparent;
     }
     // 页脚承载面：WebUI `SidebarRoot.module.css:866-883` 的 `.footArea / .footerActions` 只有
@@ -4365,13 +5975,19 @@ export struct DesktopNativePluginSurface {
       return Color.Transparent;
     }
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL ||
-      this.conversationViewsMode() ?
+      this.conversationViewsMode() || this.forgeReviewMode() ?
       $r('app.color.workspace_canvas') : $r('app.color.desktop_settings_panel');
   }
 
   /** 原生菜单形态下页面只承载原版提示 / 弹窗：可见性完全由 overlayVisible 决定（即使 ready=false）。 */
   private webOpacity(): number {
+    // 槽位贡献只在实测高度 > 0 时露出：未就绪 / 不可隔离保持透明，等宿主退兜底。
+    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0 ? 1 : 0; }
+    if (this.shellSlotMode()) { return this.bodyReady ? 1 : 0; }
     if (this.fileViewerMode()) { return this.bodyReady ? 1 : 0; }
+    // 原位通道：页面底色本就透明，但 body 一 hidden 就没有可看内容；
+    // 只有"正文就绪 + 至少一条已定位矩形"才露出，其它情况保持整层不可见。
+    if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0 ? 1 : 0; }
     if (this.rowProjectionMode()) { return this.bodyReady ? 1 : 0; }
     if (this.inlineMode()) { return this.inlineInteractive() ? 1 : 0; }
     if (this.nativeMenuMode() || this.commandMenuMode()) {
@@ -4383,8 +5999,17 @@ export struct DesktopNativePluginSurface {
       this.sessionPanelMode() || this.pluginConfigMode()) {
       return this.bodyReady ? 1 : 0;
     }
+    // composer-seats：零 ready 槽时整页透明；有任一槽就绪才让原版控件上屏。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      return this.bodyReady ? 1 : 0;
+    }
+    // 审批 / 计划评审：只有绑定成立且量到高度才露出；过期仍可见（页面自己切到不可点击）。
+    // hero-frame：只有第三方包裹层真的被隔离出来才露出；否则整层透明，官方正文照常。
+    if (this.approvalSurfaceMode() || this.heroFrameMode()) {
+      return this.bodyReady ? 1 : 0;
+    }
     // 会话视图只看正文快照：禁用后页面回落到原版普通聊天，绝不能再露出这一层。
-    if (this.conversationViewsMode()) {
+    if (this.conversationViewsMode() || this.forgeReviewMode()) {
       return this.bodyReady ? 1 : 0;
     }
     if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
@@ -4395,8 +6020,16 @@ export struct DesktopNativePluginSurface {
 
   /** 输入默认交给原生菜单行；只有原版浮层声明可交互时才由页面接管。 */
   private webHitTest(): HitTestMode {
+    // 槽位贡献：只有原版区块真的量到高度才接命中，否则让位给原生兜底 / 兄弟控件。
+    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0 ? HitTestMode.Default : HitTestMode.None; }
+    if (this.shellSlotMode()) { return this.bodyReady ? HitTestMode.Default : HitTestMode.None; }
+    // 原位通道：有已核验矩形才接管命中；矩形外的指针继续落到原生正文（滚动 / 原生行不受影响）。
+    // 注意这里**不再**恒为 None：匹配区域里的插件控件必须能收到点击，由 `responseRegion` 收边。
+    if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0 ? HitTestMode.Default : HitTestMode.None; }
     // 行内投影：卡片浮在侧栏右侧、不盖原生行，有内容时整张卡可交互，没内容时整层不接命中。
     if (this.rowProjectionMode()) { return this.rowProjectionHitMode(); }
+    // hero-frame 只画第三方包裹装饰，命中永远留给原生正文与输入区。
+    if (this.heroFrameMode()) { return HitTestMode.None; }
     if (this.fileViewerMode()) { return this.bodyReady ? HitTestMode.Default : HitTestMode.None; }
     if (this.inlineMode()) { return this.inlineInteractive() ? HitTestMode.Default : HitTestMode.None; }
     if (this.nativeMenuMode() || this.commandMenuMode()) {
@@ -4410,7 +6043,14 @@ export struct DesktopNativePluginSurface {
       this.pluginConfigMode()) {
       return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
     }
-    if (this.conversationViewsMode()) {
+    // composer-seats：零 ready 槽时整层不接命中，原生输入区照常可点。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
+    }
+    if (this.approvalSurfaceMode()) {
+      return this.bodyReady && !this.approvalExpired ? HitTestMode.Default : HitTestMode.None;
+    }
+    if (this.conversationViewsMode() || this.forgeReviewMode()) {
       return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
     }
     if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
@@ -4420,6 +6060,9 @@ export struct DesktopNativePluginSurface {
   }
 
   private webAccessible(): boolean {
+    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0; }
+    if (this.shellSlotMode()) { return this.bodyReady; }
+    if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }
     if (this.fileViewerMode()) { return this.bodyReady; }
     if (this.rowProjectionMode()) { return this.bodyReady; }
     if (this.inlineMode()) { return this.inlineInteractive(); }
@@ -4430,7 +6073,15 @@ export struct DesktopNativePluginSurface {
       this.sessionPanelMode() || this.pluginConfigMode()) {
       return this.bodyReady;
     }
-    if (this.conversationViewsMode()) {
+    if (this.approvalSurfaceMode() || this.conversationViewsMode() || this.forgeReviewMode()) {
+      return this.bodyReady;
+    }
+    // composer-seats：没有任何 ready 槽时整页不可见，a11y 也不能再暴露空壳。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      return this.bodyReady;
+    }
+    // hero-frame 是装饰承载面：未隔离出第三方包裹层时不进 a11y 树。
+    if (this.heroFrameMode()) {
       return this.bodyReady;
     }
     if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
@@ -4446,11 +6097,23 @@ export struct DesktopNativePluginSurface {
    * 其它宿主形态保持默认可聚焦。
    */
   private webFocusable(): boolean {
+    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0; }
+    if (this.shellSlotMode()) { return this.bodyReady; }
+    // 原位通道：只有匹配区域接管命中时才把键盘焦点交给页面，空态不抢焦点。
+    if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }
     if (this.fileViewerMode()) { return this.bodyReady; }
     // 行内投影永远不抢键盘焦点：它挂在侧栏行上，焦点必须还能在原生行之间走。
     if (this.rowProjectionMode()) { return false; }
     // 页脚投影里有原版控件（刷新 / 充值），就绪后允许焦点进入；未就绪时不进 Tab 序。
     if (this.sidebarFooterMode()) { return this.bodyReady; }
+    // composer-seats：empty registration（0 ready 槽）不抢键盘焦点，原生输入区继续可编辑。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      return this.bodyReady;
+    }
+    // 侧栏槽位投影同理：有第三方注册且已上屏才允许焦点进入，未就绪不占 Tab 序。
+    if (this.sidebarSlotMode()) { return this.bodyReady; }
+    // hero-frame 只做装饰隔离，永不抢键盘焦点。
+    if (this.heroFrameMode()) { return false; }
     if (this.inlineMode()) { return this.inlineInteractive(); }
     if (this.nativeMenuMode() || this.commandMenuMode()) {
       return this.overlayVisible && (this.overlayInteractive || this.toastHasActionRegions());
@@ -4462,7 +6125,10 @@ export struct DesktopNativePluginSurface {
       this.pluginConfigMode()) {
       return this.bodyReady;
     }
-    if (this.conversationViewsMode()) {
+    if (this.approvalSurfaceMode()) {
+      return this.bodyReady && !this.approvalExpired;
+    }
+    if (this.conversationViewsMode() || this.forgeReviewMode()) {
       return this.bodyReady;
     }
     if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
@@ -4490,6 +6156,17 @@ export struct DesktopNativePluginSurface {
   }
 
   private overlayResponseRegion(): Rectangle | Rectangle[] {
+    if (this.nodeLaneMode()) {
+      // 原位通道：**只有**逐节点矩形接收交互，其余一律透传给正文。
+      // 没有已核验矩形时给一块零面积区域，等于整层不接命中（空态不挡）。
+      if (this.nodeHitRects.length === 0) {
+        return { x: 0, y: 0, width: 0, height: 0 };
+      }
+      return this.nodeHitRects.map((rect: DesktopNativeNodeSeatRect): Rectangle => ({
+        x: Math.round(rect.x), y: Math.round(rect.y),
+        width: Math.round(rect.width), height: Math.round(rect.height)
+      }));
+    }
     if (this.sidebarFooterMode()) {
       // 宿主页按整窗宽布局（宽档），但只有侧栏这一条属于页脚投影：其余区域一律不接命中。
       if (this.sidebarFooterHeight <= 0 || this.sidebarFooterWidth <= 0) {
@@ -4523,6 +6200,7 @@ export struct DesktopNativePluginSurface {
       // 行内投影和输入浮层一样**共享**主工作台的存储：投影卡是同一件应用的第二个文档，
       // 用 incognito 会丢掉「公告已读」等状态，每挂一次就再弹一次首启公告，行骨架因此拿不到。
       incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||
+        this.managerSlotMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||
         (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS)) })
       .key('desktopNativePluginSurfacePage')
       .darkMode(WebDarkMode.Auto)
@@ -4537,13 +6215,13 @@ export struct DesktopNativePluginSurface {
       // 行内投影只在失败态关掉交互，加载期必须放行：`enabled(false)` 会连带冻结这条 ArkWeb
       // 的文档加载与脚本执行，卡就永远量不到内容（2026-12-12 真机：卡页恒 about:blank / 高度恒为探测值）。
       // 未就绪时的可点性由 `hitTestBehavior` 与 `opacity` 控制，不靠禁用组件。
-      .enabled(this.rowProjectionMode() ? this.surfaceState !== STATE_FAILED : true)
+      .enabled(this.surfaceWebEnabled())
       .focusable(this.webFocusable())
       // 页面里的内联编辑器（`conversation.input.right` 的铅笔）必须由 ArkWeb 自己持有平台焦点：
       // ArkUI 在点击之后才把焦点交给 ArkWeb，而 ArkWeb 拿到焦点会把 DOM 焦点退回 body，
       // 插件随即把这次失焦当成“点了别处”提交并退出编辑。按下时就把焦点交给 ArkWeb，
       // 页面里的 focus() 才不会被后到的焦点交接抹掉。
-      .focusOnTouch(this.inputOverlayMode())
+      .focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())
       .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
       .javaScriptAccess(true)
       .javaScriptProxy({ object: this.inputOverlayBridge, name: '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__',
@@ -4586,6 +6264,8 @@ export struct DesktopNativePluginSurface {
         this.readyDoc = false;
         this.bodyReady = false;
         this.generalInlineHeight = 0;
+        this.approvalContentHeight = 0;
+        this.approvalExpired = false;
         this.inlineMenuActionConsumed = false;
         this.inlineMenuRowsEmitted = [];
         this.surfaceState = STATE_LOADING;
@@ -4607,6 +6287,7 @@ export struct DesktopNativePluginSurface {
         this.inputOverlayRightAnchorChanged();
         this.inputOverlayLeftAnchorChanged();
         this.sendInputOverlayStateIfNeeded();
+        this.pushNodeGeometryOnDocument();
         if (this.inputTriggerMode()) { this.sendInputTriggerUpdate(); }
         this.startPolling();
         this.poll().catch((): void => {});
@@ -4907,7 +6588,7 @@ export struct DesktopNativePluginSurface {
 
   build() {
     Column({ space: 0 }) {
-      if (!this.overlayMode() && !this.inlineMode()) {
+      if (!this.overlayMode() && !this.inlineMode() && !this.managerSlotMode()) {
         this.selectorRow()
         Divider().color($r('sys.color.comp_divider'))
       }
@@ -4920,19 +6601,28 @@ export struct DesktopNativePluginSurface {
         if (this.surfaceState !== STATE_UNAVAILABLE) {
           this.pageWeb()
         }
-        if (!this.inputOverlayMode() && !this.fileViewerMode() && !this.inlineMode() &&
-          !this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode()) { this.statusOverlay() }
+        // 用户四子槽是"就地透明投影"：加载期不画居中卡，气泡原样可见，就绪后页面自己上屏。
+        if (!this.inputOverlayMode() && !this.fileViewerMode() && !this.inlineMode() && !this.approvalSurfaceMode() &&
+          !this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode() &&
+          !this.sidebarSlotMode() && !this.userSlotMode() && !this.managerSlotMode()) { this.statusOverlay() }
       }
       .width('100%').layoutWeight(1)
       .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
         this.sidebarFooterMode() ? this.rowProjectionHitMode() :
+        this.sidebarSlotMode() ? this.rowProjectionHitMode() :
         this.inputOverlayMode() ? HitTestMode.Transparent :
-        (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None : HitTestMode.Default))
+        (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
+          (this.nodeLaneMode() ? HitTestMode.Transparent : HitTestMode.Default)))
     }
     .width('100%').height(this.rowProjectionMode() ?
       (this.rowProjectionHeight > 0 ? this.rowProjectionHeight : ROW_PROJECTION_PROBE_HEIGHT) :
+      this.sidebarSlotMode() ?
+      (this.sidebarSlotHeight > 0 ? this.sidebarSlotHeight : SIDEBAR_SLOT_PROBE_HEIGHT) :
       this.sidebarFooterMode() ?
       (this.sidebarFooterHeight > 0 ? this.sidebarFooterHeight : SIDEBAR_FOOTER_PROBE_HEIGHT) :
+      this.managerSlotMode() ? this.managerSlotLayoutHeight() :
+      this.approvalSurfaceMode() ?
+      (this.approvalContentHeight > 0 ? this.approvalContentHeight : INLINE_PROBE_HEIGHT) :
       this.inlineMode() ? this.inlineLayoutHeight() : '100%')
     // 行内投影卡浮在侧栏右侧。WebUI 的浮起行卡是 `HoverCard.module.css:93-105` `.preview`：
     // `border-radius: var(--dsw-radius-lg)`（16）+ `background: var(--dsw-alias-bg-layer-1)`
@@ -4957,8 +6647,10 @@ export struct DesktopNativePluginSurface {
     .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
       this.sidebarFooterMode() ? this.rowProjectionHitMode() :
       this.inputOverlayMode() ? HitTestMode.Transparent :
+      this.approvalSurfaceMode() ? (this.bodyReady ? HitTestMode.Default : HitTestMode.None) :
       (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
-        (this.overlayMode() && this.surfaceState !== STATE_READY ? HitTestMode.Transparent : HitTestMode.Default)))
+        (this.nodeLaneMode() ? HitTestMode.Transparent :
+          (this.overlayMode() && this.surfaceState !== STATE_READY ? HitTestMode.Transparent : HitTestMode.Default))))
     .onHover((hovered: boolean): void => {
       if (this.rowProjectionMode()) { this.onRowProjectionHover(hovered); }
     })

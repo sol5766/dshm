@@ -62,6 +62,11 @@ import type { DesktopSessionFeedbackNotice } from '../desktop/DesktopSessionFeed
 import { desktopHostItems, desktopHostProblem } from '../desktop/DesktopHostActions';
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopNativeSidebarPanelSlot } from '../desktop/DesktopNativePluginSurface';
+import { desktopSidebarPanelFactorySlot, desktopSidebarPanelId,
+  desktopSidebarSlotIds } from '../desktop/DesktopNativePluginSurface';
+import { DesktopSidebarSlotMount } from '../desktop/DesktopSidebarSlotMount';
+
 import { DesktopWorkspaceSearchResults } from '../desktop/DesktopWorkspaceSearch';
 import { desktopWorkspaceSearchQuery } from '../desktop/DesktopWorkspaceSearchModel';
 import { desktopSessionMenuExplicit, desktopSessionMenuLocale } from '../desktop/DesktopSessionMenu';
@@ -107,6 +112,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { followSessionAddress, followSubagentAddress, projectSessionPage, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
 import { DesktopConversationPane } from '../desktop/DesktopConversationPane';
+import { desktopUserSlotBubbleNodeId, desktopUserSlotImagesNodeId } from '../desktop/DesktopUserMessageActions';
 import { desktopScheduleSessionTaskCounts, desktopScheduleTaskCountsEqual, DesktopScheduleCatalog }
   from '../desktop/DesktopScheduleCatalog';
 import type { DesktopScheduleCatalogSnapshot } from '../desktop/DesktopScheduleCatalog';
@@ -155,12 +161,27 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAI
   DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD,
   DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER,
   DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE,
   DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS,
   DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW,
   DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER,
+  DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING,
+  DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM,
+  DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE,
+  DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT,
+  DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW,
+  DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST,
+  DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON,
+  DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER,
+  DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT,
+  DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS,
   DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG,
+  DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW,
   DesktopNativePluginSurface, desktopNativePluginTarget,
   desktopNativePluginAssistantTargetJson } from '../desktop/DesktopNativePluginSurface';
 import { DesktopBrowserHistory } from '../desktop/DesktopBrowserHistory';
@@ -378,6 +399,14 @@ interface DesktopSidebarRowClose {
 }
 
 /** 侧栏行内投影卡在顶层 Stack 里的落点与宽度（都是工作台本地坐标，vp）。 */
+/** 用户消息子槽浮层的落点（vp，相对工作台根 Stack）：真实气泡矩形，不是居中卡。 */
+interface DesktopUserSlotRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 interface DesktopSidebarRowProjectionRect {
   x: number;
   y: number;
@@ -802,12 +831,25 @@ struct DesktopWorkspace {
   /** 全局插件浮层的宿主形态：默认原生菜单；点兜底控件后重挂成原版 React 菜单。 */
   @State private pluginShellMode: string = DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU;
   /**
+   * 整壳槽位聚合探针回报的已注册模式（逗号分隔）；空串 = 此时九个槽都没有第三方注册。
+   *
+   * 九个槽位宿主都带完整 ArkWeb：未注册时一份都不挂，只有这一块 1×1 的探针在读台账。
+   */
+  @State private shellSlotModes: string = '';
+  /**
    * 本次浮层锁定的原版菜单目标（`sessionHeader` / `session` / `workspace`）。
    * 点击侧栏行菜单或工作台头部那一刻生成，之后不随行标题 / 路径 / 当前会话漂移。
    */
   @State private pluginShellTarget: string = '';
   @State private pluginShellSerial: number = 0;
   @State private pluginShellTargetKind: string = '';
+  /**
+   * 用户消息四子槽（user-images / user-content / user-text / user-text-node）的宿主锚点：
+   * 打开那一刻按消息节点 key 读取真实气泡矩形，之后只在滚动时重读；矩形缺失（气泡被
+   * 虚拟化 / 滚出正文）即整棵浮层回收。其它模式恒为空，不参与定位。
+   */
+  @State private pluginShellUserAnchorId: string = '';
+  @State private pluginShellUserRect?: DesktopUserSlotRect = undefined;
   @State private originalFileMenuOwner: string = '';
   @State private originalFileMenuSerial: number = -1;
   @State private originalFileMenuRows: DesktopNativePluginMenuItem[] = [];
@@ -917,6 +959,23 @@ struct DesktopWorkspace {
   @State private unreadSessions: Map<string, DesktopUnreadSession> = new Map<string, DesktopUnreadSession>();
   @State private runningSidebarChildren: Map<string, number> = new Map<string, number>();
   @State private sidebarPending: Map<string, DesktopSidebarPending> = new Map<string, DesktopSidebarPending>();
+  /**
+   * 侧栏槽位预检命中（15 个真实 `sidebar.*` 槽位中，当前确有第三方注册的那些）。
+   * 只有这份清单里的槽位才挂投影 ArkWeb；未命中 / 清单为空时侧栏不创建任何 WebView。
+   */
+  @State private sidebarSlotHits: string[] = [];
+  /**
+   * 根 `sidebar` 槽的投影是否已真正就绪：只有它就绪才用根投影替代原生侧栏。
+   * 未注册 / 加载中 / 失败恒为 false，原生侧栏照常承接，绝不因根命中而清空侧栏。
+   */
+  @State private sidebarRootSlotReady: boolean = false;
+  /**
+   * 面板行清单（同一份设置快照带回）：行本身由这份列表提供，逐行按 `panelId` 挂真实图标 /
+   * 尾部投影；非空时不再叠加 `sidebar.panellist` 总投影，避免两块互相盖住。
+   */
+  @State private sidebarPanelSlots: DesktopNativeSidebarPanelSlot[] = [];
+  /** Forge 评审入口预检：真实注册 + `main` key 双闸门；false 时菜单入口不出现。 */
+  @State private forgeReviewRegistered: boolean = false;
   @State private sidebarAttention: Set<string> = new Set<string>();
   @State private sidebarWatermarks: Map<string, number> = new Map<string, number>();
   private readonly sidebarOverflowBounds: Map<string, Area> = new Map<string, Area>();
@@ -1623,6 +1682,76 @@ struct DesktopWorkspace {
     this.armPluginBootstrapSettle();
   }
 
+  /**
+   * 接收侧栏槽位预检：只保留白名单里的真实槽位，并按固定清单顺序去重。
+   * 清单没变就不动 @State；变了也只挂命中槽位，未命中槽位不创建任何 ArkWeb。
+   */
+  private acceptSidebarSlots(ids: string[]): void {
+    const allowed: string[] = desktopSidebarSlotIds();
+    const next: string[] = [];
+    for (let i = 0; i < allowed.length; i++) {
+      const id: string = allowed[i];
+      if (ids.some((row: string): boolean => row === id)) { next.push(id); }
+    }
+    if (next.length === this.sidebarSlotHits.length &&
+      next.every((id: string, index: number): boolean => this.sidebarSlotHits[index] === id)) {
+      this.armPluginBootstrapSettle();
+      return;
+    }
+    this.sidebarSlotHits = next;
+    this.armPluginBootstrapSettle();
+  }
+
+  /**
+   * 接收面板行清单（与侧栏槽位命中同一份设置快照）：只保留面板 id 合法的行、按 panelId 去重。
+   * 内容不变不动 @State；行由这份列表提供，宿主不再自行拼装面板行。
+   */
+  private acceptSidebarPanelSlots(panels: DesktopNativeSidebarPanelSlot[]): void {
+    const next: DesktopNativeSidebarPanelSlot[] = [];
+    for (let i = 0; i < panels.length; i++) {
+      const panelId: string = desktopSidebarPanelId(panels[i].panelId);
+      if (panelId.length === 0) { continue; }
+      if (next.some((row: DesktopNativeSidebarPanelSlot): boolean => row.panelId === panelId)) { continue; }
+      next.push({ panelId: panelId, icon: panels[i].icon, trailing: panels[i].trailing, label: panels[i].label });
+    }
+    if (next.length === this.sidebarPanelSlots.length &&
+      next.every((row: DesktopNativeSidebarPanelSlot, index: number): boolean =>
+        row.panelId === this.sidebarPanelSlots[index].panelId &&
+        row.icon === this.sidebarPanelSlots[index].icon &&
+        row.trailing === this.sidebarPanelSlots[index].trailing &&
+        row.label === this.sidebarPanelSlots[index].label)) {
+      this.armPluginBootstrapSettle();
+      return;
+    }
+    this.sidebarPanelSlots = next;
+    this.armPluginBootstrapSettle();
+  }
+
+  /** 该槽位当前是否确有第三方注册（只有命中才允许挂投影层）。 */
+  private sidebarSlotHit(slotId: string): boolean {
+    return this.sidebarSlotHits.some((row: string): boolean => row === slotId);
+  }
+
+  /**
+   * 面板行工厂槽的命中预检：工厂定义来源是第三方时，预检清单里会出现该工厂槽名。
+   * 每个面板行**共用**这一份预检结论，真正的"是不是本行"由页面按注入的面板 id 判
+   * （台账标签 + 唯一面板按钮 + 包装内第三方），所以这里只要求面板 id 合法。
+   */
+  private sidebarPanelSlotHit(slotId: string, panelId: string): boolean {
+    return this.hostUrl.length > 0 && desktopSidebarPanelFactorySlot(slotId) &&
+      desktopSidebarPanelId(panelId).length > 0 && this.sidebarSlotHit(slotId);
+  }
+
+  /**
+   * 插件启停后重新预检侧栏槽位：复用同一块常驻设置自举面（不新开 WebView）。
+   * 已卸载就重新挂载；仍在挂载时它自己的轮询会读出新清单。
+   */
+  private rearmSidebarSlotProbe(): void {
+    if (!this.pageActive) { return; }
+    this.pluginCatalogBootstrapDone = false;
+    this.pluginCatalogBootstrapArmed = true;
+  }
+
   /** 静默 4 秒没收尾就卸掉自举面；25 秒硬上限在 aboutToAppear 里兜底。 */
   private armPluginBootstrapSettle(): void {
     if (this.pluginBootstrapSettleTimer !== -1) { clearTimeout(this.pluginBootstrapSettleTimer); }
@@ -1961,6 +2090,8 @@ struct DesktopWorkspace {
     data.onPluginManagerChanged = (): void => {
       if (this.pageActive && this.data === data) {
         this.skinPluginManagerEpoch += 1;
+        // 插件启停会改变侧栏槽位的第三方注册；复用常驻自举面重读一次命中清单。
+        this.rearmSidebarSlotProbe();
         hilog.info(0x0D5A, 'DshPluginEpoch', 'manager changed epoch=%{public}d', this.skinPluginManagerEpoch);
       }
     };
@@ -3182,6 +3313,17 @@ struct DesktopWorkspace {
           if (!this.pluginShellAvailable(target)) { return; }
           this.panel = 'conversation-views';
         } });
+      // 原版 Forge 评审页：与「会话视图」同一条入口纪律（点击时再校验一次宿主与会话），
+      // 面板本身仍由 `forge-review` 形态做真实注册与 main key 双闸门。
+      // 入口另由常驻设置自举面的预检把门：未注册 / 无 main key 时连菜单项都不出现。
+      if (this.forgeReviewRegistered) {
+        actions.push({ value: $r('app.string.desktop_forge_review_title'),
+          icon: $r('app.media.dsh_plugin_pinwheel_outline'),
+          action: (): void => {
+            if (!this.pluginShellAvailable(target)) { return; }
+            this.panel = 'forge-review';
+          } });
+      }
     }
     return actions;
   }
@@ -3269,6 +3411,40 @@ struct DesktopWorkspace {
   }
 
   /**
+   * 用户节点子槽（images / content / text / text-node）的原生挂载：与 `user-before`
+   * 共用同一份精确目标与浮层外壳，只把模式换成该子槽自己的 mode。会话、权威消息 id、
+   * turn / seq 与"当前没有其它浮层"四条门都先复核；模式只认四个精确值。
+   */
+  private openOriginalUserSlot(session: string, mode: string, messageId: string, turn: number,
+    seq: number): void {
+    if (session.length === 0 || messageId.length === 0 || turn < 0 || seq < 0 ||
+      this.pluginShellTarget.length !== 0 || !this.pluginShellAvailable(session)) { return; }
+    const snapshot = this.workbenchSnapshot();
+    if (snapshot === undefined || snapshot.sessionId !== session || snapshot.loading ||
+      snapshot.subagent !== undefined) { return; }
+    const target: string = desktopNativePluginAssistantTargetJson(messageId, turn, seq);
+    if (target.length === 0) { return; }
+    // 四模式只按真实气泡矩形定位：读不到节点矩形（气泡已回收 / 尚未布局）就不开浮层，
+    // 绝不退回整窗居中卡，也不为看不见的消息常驻一份 ArkWeb。
+    const rect: DesktopUserSlotRect | undefined = this.readUserSlotRect(messageId, mode);
+    if (rect === undefined) { return; }
+    this.openPluginShellTarget(target, mode, session, false, messageId, mode);
+    this.pluginShellUserAnchorId = messageId;
+    this.pluginShellUserRect = rect;
+  }
+
+  /** 页面代理的用户节点子槽回调：只接受当前真实会话与四个精确模式。 */
+  onOriginalUserSlot(session: string, mode: string, messageId: string, turn: number,
+    seq: number): void {
+    if (session !== this.sessionId) { return; }
+    if (mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES &&
+      mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT &&
+      mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT &&
+      mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) { return; }
+    this.openOriginalUserSlot(session, mode, messageId, turn, seq);
+  }
+
+  /**
    * 原生文件面板的「原版文件动作」回调：与原版用户消息前段共用同一份插件壳，
    * 只在没有既有浮层、会话仍是当前真实会话且路径非空时打开 file-actions 浮层。
    */
@@ -3343,6 +3519,108 @@ struct DesktopWorkspace {
       desktopSubagentFromSummary(session) === undefined;
   }
 
+  /** 四个用户消息子槽模式：只有它们按真实气泡矩形定位，其它浮层保持整窗。 */
+  private userSlotOverlayKind(kind: string): boolean {
+    return kind === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
+      kind === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
+      kind === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      kind === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE;
+  }
+
+  private pluginShellOverlayWidth(kind: string): Length {
+    const rect: DesktopUserSlotRect | undefined =
+      this.userSlotOverlayKind(kind) ? this.pluginShellUserRect : undefined;
+    return rect !== undefined ? rect.width : '100%';
+  }
+
+  private pluginShellOverlayHeight(kind: string): Length {
+    const rect: DesktopUserSlotRect | undefined =
+      this.userSlotOverlayKind(kind) ? this.pluginShellUserRect : undefined;
+    return rect !== undefined ? rect.height : '100%';
+  }
+
+  private pluginShellOverlayPosition(kind: string): Position {
+    const rect: DesktopUserSlotRect | undefined =
+      this.userSlotOverlayKind(kind) ? this.pluginShellUserRect : undefined;
+    return { x: rect !== undefined ? rect.x : 0, y: rect !== undefined ? rect.y : 0 };
+  }
+
+  /**
+   * 与 ConversationPane 共用同一套节点 key：图片族读图片网格，文本族读气泡；
+   * content 是整段内容栈，优先气泡、没有气泡（纯图片消息）再退回图片网格。
+   */
+  private userSlotNodeIds(messageId: string, mode: string): string[] {
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
+      return [desktopUserSlotImagesNodeId(messageId)];
+    }
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) {
+      return [desktopUserSlotBubbleNodeId(messageId), desktopUserSlotImagesNodeId(messageId)];
+    }
+    return [desktopUserSlotBubbleNodeId(messageId)];
+  }
+
+  private sameUserSlotRect(left: DesktopUserSlotRect | undefined,
+    right: DesktopUserSlotRect | undefined): boolean {
+    if (left === undefined || right === undefined) { return left === right; }
+    return left.x === right.x && left.y === right.y &&
+      left.width === right.width && left.height === right.height;
+  }
+
+  /**
+   * 读用户气泡在**工作台根 Stack**里的矩形（vp）。`getRectangleById` 给窗口像素，
+   * 先减去工作台原点再 px2vp；与正文视口求交，完全滚出即返回 undefined 交给上层回收。
+   */
+  private readUserSlotRect(messageId: string, mode: string): DesktopUserSlotRect | undefined {
+    if (messageId.length === 0 || !this.userSlotOverlayKind(mode)) { return undefined; }
+    const origin: Area | undefined = this.workbenchBounds;
+    if (origin === undefined) { return undefined; }
+    const ui = this.getUIContext();
+    const candidateIds: string[] = this.userSlotNodeIds(messageId, mode);
+    // Area.globalPosition 是 vp，ComponentInfo.windowOffset 是 px：先把原点换算成 px 再相减。
+    const originX: number = ui.vp2px(Number(origin.globalPosition.x));
+    const originY: number = ui.vp2px(Number(origin.globalPosition.y));
+    for (let i: number = 0; i < candidateIds.length; i++) {
+      try {
+        const bounds = ui.getComponentUtils().getRectangleById(candidateIds[i]);
+        if (!(bounds.size.width > 0) || !(bounds.size.height > 0)) { continue; }
+        let top: number = ui.px2vp(bounds.windowOffset.y - originY);
+        const left: number = ui.px2vp(bounds.windowOffset.x - originX);
+        let height: number = ui.px2vp(bounds.size.height);
+        const width: number = ui.px2vp(bounds.size.width);
+        const view: Area | undefined = this.sessionContentBounds;
+        if (view !== undefined) {
+          const viewTop: number = Number(view.globalPosition.y) - Number(origin.globalPosition.y);
+          const viewBottom: number = viewTop + Number(view.height);
+          if (top + height <= viewTop || top >= viewBottom) { continue; }
+          // 部分露出时裁到正文视口内：卡片只覆盖看得见的那部分气泡。
+          const clippedTop: number = Math.max(top, viewTop);
+          const clippedBottom: number = Math.min(top + height, viewBottom);
+          top = clippedTop;
+          height = clippedBottom - clippedTop;
+          if (!(height > 0)) { continue; }
+        }
+        if (!(width > 0) || !(height > 0)) { continue; }
+        return { x: left, y: top, width: width, height: height };
+      } catch (_) {
+        continue;
+      }
+    }
+    return undefined;
+  }
+
+  /** 滚动 / 布局变化后重读锚点：节点没了或滚出视口就关闭整棵浮层（ArkWeb 随之销毁）。 */
+  private refreshUserSlotAnchor(): void {
+    if (!this.userSlotOverlayKind(this.pluginShellTargetKind) ||
+      this.pluginShellTarget.length === 0 || this.pluginShellUserAnchorId.length === 0) { return; }
+    const rect: DesktopUserSlotRect | undefined =
+      this.readUserSlotRect(this.pluginShellUserAnchorId, this.pluginShellMode);
+    if (rect === undefined) {
+      this.closePluginShellOverlay();
+      return;
+    }
+    if (!this.sameUserSlotRect(this.pluginShellUserRect, rect)) { this.pluginShellUserRect = rect; }
+  }
+
   /** 只有目标、来源与行都仍是点击时那一份，浮层才继续存在。 */
   private pluginShellVisible(): boolean {
     if (this.pluginShellTarget.length === 0 || this.pluginShellSourceOwner !== this.data ||
@@ -3363,6 +3641,13 @@ struct DesktopWorkspace {
     if (this.pluginShellTargetKind === 'user-before') {
       return this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE &&
         this.pluginShellSession.length > 0 && this.pluginShellSession === this.sessionId;
+    }
+    // 用户节点子槽：与 user-before 同一份精确会话闸门，kind 就是各自的 mode。
+    if (this.userSlotOverlayKind(this.pluginShellTargetKind)) {
+      // 没有真实气泡矩形（未定位 / 已滚出 / 节点被回收）就不挂载：绝不退回整窗居中卡。
+      return this.pluginShellMode === this.pluginShellTargetKind &&
+        this.pluginShellSession.length > 0 && this.pluginShellSession === this.sessionId &&
+        this.pluginShellUserAnchorId.length > 0 && this.pluginShellUserRect !== undefined;
     }
     if (this.pluginShellTargetKind === 'file-actions') {
       return this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS &&
@@ -3436,6 +3721,9 @@ struct DesktopWorkspace {
     if (target.length === 0) {
       return;
     }
+    // 每次换浮层先从"无锚点"起步：用户子槽模式由 openOriginalUserSlot 随后补上真实矩形。
+    this.pluginShellUserAnchorId = '';
+    this.pluginShellUserRect = undefined;
     this.pluginShellSourceOwner = this.data;
     this.pluginShellSourceHost = this.hostUrl;
     this.pluginShellTargetKind = kind;
@@ -3712,6 +4000,8 @@ struct DesktopWorkspace {
 
   private closePluginShellOverlay(): void {
     this.clearOriginalFileMenu();
+    this.pluginShellUserAnchorId = '';
+    this.pluginShellUserRect = undefined;
     if (this.pluginShellTarget.length === 0) { return; }
     if (this.pluginShellTargetKind === 'session' || this.pluginShellTargetKind === 'workspace') {
       this.sidebarInlineMenuRows = [];
@@ -3749,6 +4039,9 @@ struct DesktopWorkspace {
       this.closePluginShellOverlay();
       // 宿主掉线后会话视图没有可加载的页面，同样退回原生会话面板。
       if (this.panel === 'conversation-views') { this.panel = 'session'; }
+      // 预检属于上一份宿主：掉线即收起 Forge 入口，等新宿主自举面重新回报。
+      this.forgeReviewRegistered = false;
+      if (this.panel === 'forge-review') { this.panel = 'session'; }
       this.chatBodySlotCount = 0;
     }
   }
@@ -5135,6 +5428,26 @@ struct DesktopWorkspace {
       archiveActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_ARCHIVE_SESSION_ENDPOINT),
       restoreActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)
     });
+  }
+
+  /**
+   * 逐会话行动作槽（`sidebar.workspaces.session.row.action`）是否允许在本行挂投影层。
+   *
+   * 【四道闸门】① 真实注册：预检命中才允许挂，未注册时调用点整块不实例化（布局零变化）；
+   * ② 归档行 / 占位行禁用（原版这两类行没有动作条语义）；③ 宿主页地址非空；
+   * ④ 只有本行**正被悬停 / 键盘聚焦 / 菜单展开**时才挂——避免每个会话行常驻一块 ArkWeb，
+   * 指针移开即卸载，ArkWeb 与 ArkWeb 里的锚点随行状态一起回收。
+   *
+   * 【为什么不用 reveal.showActions】无 hover 设备下它恒为真，会让每个会话行都常驻一块
+   * ArkWeb；这里坚持逐行状态判断，触屏仍走原生「更多」菜单。
+   */
+  private sessionRowActionSlotReady(session: SessionListItem, archived: boolean): boolean {
+    if (archived || session.blank || session.id.length === 0) { return false; }
+    if (this.hostUrl.length === 0) { return false; }
+    if (!this.sidebarSlotHit('sidebar.workspaces.session.row.action')) { return false; }
+    const hovered: boolean = this.hoveredSessionRow === session.id;
+    const keyboardFocused: boolean = this.keyboardModality && this.focusedSessionRow === session.id;
+    return hovered || keyboardFocused || this.menuSessionRow === session.id;
   }
 
   /** Selection/hover fill; no-hover rows stay unhighlighted although their actions are permanent. */
@@ -10716,6 +11029,18 @@ struct DesktopWorkspace {
         }
         this.openSessionById(session.id);
       })
+      // 逐会话行动作槽：绑定**本行真实 sessionId**（页面只在该行 `[data-row-key="session:<id>"]`
+      // 里取锚点）；只在注册命中且本行可交互时实例化，未注册整块不存在，原生更多菜单保持原样。
+      if (this.sessionRowActionSlotReady(session, archived)) {
+        Column() {
+          this.SidebarRowSlotProjection(session.id, 56)
+        }
+        .key('desktopSessionRowActionSlot-' + session.id)
+        .id('desktopSessionRowActionSlot-' + session.id)
+        // 会话切换 / 行卸载时随上面条件一起消失：key 带 sessionId，切行必换实例。
+        // 钉住 32vp 行高并裁切：插件内容再高也不挤歪会话行几何。
+        .width(56).height(32).clip(true)
+      }
       if (this.sessionRowReveal(session, archived).showQuickRestore) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           if (this.rowIconHovered('desktopRestoreSession-' + session.id)) {
@@ -11107,7 +11432,24 @@ struct DesktopWorkspace {
       if (!this.sidebarCollapsed && !this.sidebarFading && this.originalSkinArtwork.corner.length > 0) {
         this.SidebarSkinCorners()
       }
-      this.SidebarContent()
+      // 根 `sidebar` 槽投影：命中时才挂这一份，且只有**实测就绪**才把原生侧栏淡出、由根投影
+      // 承接整列；加载中 / 失败一律回原生侧栏（不拦截任何原生内容，也不清空侧栏）。
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column() { this.SidebarContent() }
+          .width('100%').height('100%')
+          .opacity(this.sidebarRootSlotReady ? 0 : 1)
+          .hitTestBehavior(this.sidebarRootSlotReady ? HitTestMode.None : HitTestMode.Default)
+        if (this.sidebarSlotHit('sidebar')) {
+          DesktopSidebarSlotMount({
+            launchUrl: this.hostUrl,
+            slotId: 'sidebar',
+            compact: this.sidebarCollapsed,
+            onSlotReady: (ready: boolean): void => {
+              if (this.sidebarRootSlotReady !== ready) { this.sidebarRootSlotReady = ready; }
+            }
+          })
+        }
+      }.width('100%').height('100%')
       Text('').width(1).height(1).position({ x: 0, y: 0 })
         .id('desktopSidebarNativeMenuAnchor').accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
         .onAreaChange((_previous: Area, area: Area): void => { this.sidebarSessionMenuOrigin = area; })
@@ -11160,6 +11502,109 @@ struct DesktopWorkspace {
         .onActionCancel((): void => { this.finishSidebarResize(false); })).hoverEffect(HoverEffect.None)
   }
 
+  /**
+   * 单个侧栏槽位的投影落点：只有预检命中时才创建 ArkWeb。
+   *
+   * `slotId` / `compact` / `flowSpacing` 都是**调用点的常量**（不是状态）；命中与否才是 @State，
+   * 未命中时这里连组件都不实例化。所有侧栏位置共用这一支落点，不按位置各挂一个 WebView。
+   *
+   * 【flowSpacing 为什么显式传】落在 `Column({ space: 0 })` 里的调用点（与相邻稳定节点共用
+   * 无行距容器）传 true：空槽位必须 0 高 0 间距、不占位，实测到内容后由
+   * `DesktopSidebarSlotMount` 自己补出那 2vp，行距只在内容真正显露时出现；落在
+   * `space: 2` 容器里的调用点传 false，避免叠加成双倍行距。调用方必须显式给 true / false，
+   * 不允许依赖默认值，也不允许再复制一份落点。
+   */
+  @Builder
+  private SidebarSlotProjection(slotId: string, compact: boolean, flowSpacing: boolean) {
+    if (this.hostUrl.length > 0 && this.sidebarSlotHit(slotId)) {
+      DesktopSidebarSlotMount({
+        launchUrl: this.hostUrl, slotId: slotId, compact: compact, flowSpacing: flowSpacing
+      })
+    }
+  }
+
+  /**
+   * 原生插件入口（行高 / 3vp 绘制内缩 / 文案节奏与 WebUI `.panelRow` 一致）。
+   * 单独成 Builder 只为让它能和待探测的可选项同处一个无行距容器，属性与顺序逐字未变。
+   */
+  @Builder
+  private SidebarPluginLauncher() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      this.SidebarIconLabel($r('app.media.dsh_plugin_pinwheel_outline'), $r('app.string.desktop_experiment_plugins'))
+    }.key('desktopSidebarPluginLauncher').height(this.sidebarCollapsed ? 36 : 32)
+      .borderRadius(12)
+      // WebUI SidebarRoot.module.css:749-767 `.panelRow`：3vp paint inset + padding 9；
+      // hover/选中都用 interactive-bg-hover 底色（:769-773）。
+      .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
+      .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
+      .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
+      .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
+      .backgroundColor(this.panel === 'plugins' ? $r('app.color.workspace_selection') : this.chromeHoverFill('navPlugins'))
+      .hoverEffect(HoverEffect.None)
+      .accessibilityText($r('app.string.desktop_experiment_plugins')).accessibilitySelected(this.panel === 'plugins')
+      .enabled(!this.switching).focusOnTouch(false).onClick((): void => { this.openPlugins(); })
+      .onHover((hovered: boolean): void => { this.chromeHover('navPlugins', hovered); })
+  }
+
+
+  /**
+   * 逐会话行槽位的投影落点：必须带**本行那个真实 sessionId**。
+   *
+   * 【为什么单独一支】`sidebar.workspaces.session.row.action` 等 row 槽位在原版页面上
+   * **每行一份**锚点，只按槽名扫描必然歧义；行身份由这里的 sessionId 提供，页面只在
+   * `[data-row-key="session:<id>"]` 那一行里取锚点，取不到就报未就绪（不回退到别的行）。
+   * `widthVp` 把这块 ArkWeb 收成一格，动作条按内容宽度画在这一格里，不吃掉整行宽度。
+   */
+  @Builder
+  private SidebarRowSlotProjection(sessionId: string, widthVp: number) {
+    if (sessionId.length > 0 && this.hostUrl.length > 0 &&
+      this.sidebarSlotHit('sidebar.workspaces.session.row.action')) {
+      DesktopSidebarSlotMount({
+        launchUrl: this.hostUrl,
+        slotId: 'sidebar.workspaces.session.row.action',
+        slotSessionId: sessionId,
+        compact: true,
+        widthVp: widthVp
+      })
+    }
+  }
+
+  /**
+   * 面板行：行本身由设置快照的 `sidebarPanelSlots` 提供（不做启发式拼装），每行只在对应命中
+   * 时按 `panelId` 挂真实图标 / 尾部投影；点击仍走原生入口打开该面板（不交给页面）。
+   */
+  @Builder
+  private SidebarPanelSlotRows() {
+    Column({ space: 0 }) {
+      ForEach(this.sidebarPanelSlots, (panel: DesktopNativeSidebarPanelSlot): void => {
+        Row({ space: 6 }) {
+          if (panel.icon && this.sidebarPanelSlotHit('sidebar.panel.icon', panel.panelId)) {
+            DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: 'sidebar.panel.icon',
+              slotPanelId: panel.panelId, compact: true, widthVp: 20 })
+          }
+          if (!this.sidebarCollapsed) {
+            Text(panel.label).layoutWeight(1).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .fontSize(14).fontColor($r('sys.color.font_primary'))
+          }
+          if (panel.trailing && this.sidebarPanelSlotHit('sidebar.panel.trailing', panel.panelId)) {
+            DesktopSidebarSlotMount({ launchUrl: this.hostUrl, slotId: 'sidebar.panel.trailing',
+              slotPanelId: panel.panelId, compact: true, widthVp: 20 })
+          }
+        }
+        .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
+        .height(this.sidebarCollapsed ? 36 : 32)
+        .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
+        .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
+        .borderRadius(12).clip(true)
+        .accessibilityText(panel.label)
+        .onClick((): void => { this.panel = 'plugin-panels'; })
+      }, (panel: DesktopNativeSidebarPanelSlot): string => panel.panelId)
+    }.width('100%')
+  }
+
   @Builder
   private SidebarContent() {
     // 外层只承载 56vp 轨道底色与内边距（收起态 10 + 内容 36 + 10），内层内容整体做
@@ -11170,10 +11615,20 @@ struct DesktopWorkspace {
         // :293-299 `.brandIdentity{gap:5px}`（字号 18/24 见 :308-318）。
         Row({ space: 5 }) {
           if (!this.sidebarCollapsed) {
-            Image($r('app.media.logo_dark')).width(24).height(24).objectFit(ImageFit.Contain)
-            // WebUI 侧栏品牌名 18/24/400、字距 0.04em（SidebarRoot.module.css:308-318、:76-78）。
-            Text($r('app.string.app_name')).fontSize(18).fontWeight(400).lineHeight(24).letterSpacing(0.72)
-              .fontColor($r('sys.color.font_primary')).layoutWeight(1)
+            // 原版 `sidebar.brand.mark` 有第三方注册时，优先露出原版锚点内容；否则保持原生图标。
+            if (this.sidebarSlotHit('sidebar.brand.mark')) {
+              Column() { this.SidebarSlotProjection('sidebar.brand.mark', true, false) }.width(24)
+            } else {
+              Image($r('app.media.logo_dark')).width(24).height(24).objectFit(ImageFit.Contain)
+            }
+            // 原版 `sidebar.brand.name` 有第三方注册时同理：内容与原版 DOM 原位一致。
+            if (this.sidebarSlotHit('sidebar.brand.name')) {
+              Column() { this.SidebarSlotProjection('sidebar.brand.name', true, false) }.layoutWeight(1)
+            } else {
+              // WebUI 侧栏品牌名 18/24/400、字距 0.04em（SidebarRoot.module.css:308-318、:76-78）。
+              Text($r('app.string.app_name')).fontSize(18).fontWeight(400).lineHeight(24).letterSpacing(0.72)
+                .fontColor($r('sys.color.font_primary')).layoutWeight(1)
+            }
           }
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             // WebUI SidebarRoot.module.css:380-386 收起态 36×36 / radius-md(12)；:412-414 收起态图标 label-primary；
@@ -11195,25 +11650,48 @@ struct DesktopWorkspace {
         .width('100%').height(this.sidebarCollapsed ? 36 : 40).padding({ left: this.sidebarCollapsed ? 0 : 8 })
         .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
         .alignItems(this.sidebarCollapsed ? VerticalAlign.Top : VerticalAlign.Center)
+        // 原版 `sidebar.toggle.badge`：只有第三方注册时才露出，未注册不占位、不遮挡折叠钮。
+        if (this.sidebarSlotHit('sidebar.toggle.badge')) {
+          this.SidebarSlotProjection('sidebar.toggle.badge', true, false)
+        }
         // WebUI `.newSessionRow{margin:0 4px 6px}` + 顶部 6px；Column 自带 2vp 间距，补 2/4vp 的 Blank。
         if (!this.sidebarCollapsed) { Blank().height(2) }
-        this.SidebarNewSession()
+        // 原版 `sidebar.session.action` 是新建会话行的 HOC 层；命中时由原版内容整体承接，
+        // 不再叠一个原生新建按钮（否则同一行会出现两个入口）。
+        if (this.sidebarSlotHit('sidebar.session.action')) {
+          this.SidebarSlotProjection('sidebar.session.action', false, false)
+        } else {
+          this.SidebarNewSession()
+        }
         if (!this.sidebarCollapsed) { Blank().height(4) }
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          this.SidebarIconLabel($r('app.media.dsh_plugin_pinwheel_outline'), $r('app.string.desktop_experiment_plugins'))
-        }.key('desktopSidebarPluginLauncher').height(this.sidebarCollapsed ? 36 : 32)
-          .borderRadius(12)
-          // WebUI SidebarRoot.module.css:749-767 `.panelRow`：3vp paint inset + padding 9；
-          // hover/选中都用 interactive-bg-hover 底色（:769-773）。
-          .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
-          .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
-          .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
-          .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-          .backgroundColor(this.panel === 'plugins' ? $r('app.color.workspace_selection') : this.chromeHoverFill('navPlugins'))
-          .hoverEffect(HoverEffect.None)
-          .accessibilityText($r('app.string.desktop_experiment_plugins')).accessibilitySelected(this.panel === 'plugins')
-          .enabled(!this.switching).focusOnTouch(false).onClick((): void => { this.openPlugins(); })
-          .onHover((hovered: boolean): void => { this.chromeHover('navPlugins', hovered); })
+        // 原版全局面板清单（`sidebar.panellist` / `sidebar.panellist.trailing`）命中时，
+        // 在原生插件入口旁边露出原版注册内容；未命中时这两块完全不实例化。
+        // 面板行清单优先：快照给了真实面板行时逐行挂图标 / 尾部，**不再**叠加 panellist 总投影
+        // （两份同时存在会互相盖住）。清单为空时保持既有总投影行为，逐字不变。
+        if (this.sidebarPanelSlots.length > 0) {
+          this.SidebarPanelSlotRows()
+          this.SidebarPluginLauncher()
+        } else {
+          // 待探测的可选项与相邻稳定节点（插件入口）同处一个**无行距**容器：
+          // 空槽位根高度 0、不补间距，容器高度恒等于插件入口高度，侧栏与没有这块投影时逐像素一致；
+          // 只有实测到真实内容后，投影才撑开并补出这 2vp 行距。这是根治探测条参与
+          // Column(space:2) 布局（空态额外 +2 间距 +1 探测条 = +6px）的唯一正确落点，不硬减像素。
+          Column({ space: 0 }) {
+            if (this.sidebarSlotHit('sidebar.panellist')) {
+              this.SidebarSlotProjection('sidebar.panellist', this.sidebarCollapsed, true)
+            }
+            if (this.sidebarSlotHit('sidebar.panellist.trailing')) {
+              this.SidebarSlotProjection('sidebar.panellist.trailing', this.sidebarCollapsed, true)
+            }
+            // 原版 `sidebar.panellist.actions`：面板清单「更多操作」菜单的正文槽（ui-entry-customization
+            // 的 `EntryMenuContent` 注册在这里）。它只在原版菜单打开时才有实测高度，关着时投影层为 0，
+            // 不遮挡原生清单；未注册时连组件都不实例化。
+            if (this.sidebarSlotHit('sidebar.panellist.actions')) {
+              this.SidebarSlotProjection('sidebar.panellist.actions', this.sidebarCollapsed, true)
+            }
+            this.SidebarPluginLauncher()
+          }.width('100%')
+        }
         // 插件自己注册的 WebUI 主面板入口：原生主区承载，仍是 ArkTS 外壳 + 同源沙箱页。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.SidebarIconLabel($r('app.media.dsh_sidebar_panel_outline'), $r('app.string.desktop_experiment_plugin_panels'))
@@ -11231,11 +11709,26 @@ struct DesktopWorkspace {
           .enabled(!this.switching).focusOnTouch(false).onClick((): void => { this.panel = 'plugin-panels'; })
           .onHover((hovered: boolean): void => { this.chromeHover('navPluginPanels', hovered); })
         if (this.scheduleLauncherPinned) { this.SidebarScheduleLauncher() }
-        this.SidebarShortcut($r('app.media.dsh_settings_trigger'), $r('app.string.desktop_workspace_settings'),
-          (): void => { this.openSettings(); }, false)
+        if (this.sidebarSlotHit('sidebar.settings')) {
+          // 原版 `sidebar.settings` 有第三方注册时，由原版锚点内容承接设置入口。
+          this.SidebarSlotProjection('sidebar.settings', this.sidebarCollapsed, false)
+        } else {
+          this.SidebarShortcut($r('app.media.dsh_settings_trigger'), $r('app.string.desktop_workspace_settings'),
+            (): void => { this.openSettings(); }, false)
+        }
         this.SidebarPanelMenu()
         if (!this.sidebarCollapsed) {
-          this.WorkspaceTree()
+          if (this.sidebarSlotHit('sidebar.workspaces')) {
+            // 原版 `sidebar.workspaces` 有第三方注册时，由原版浏览区承接；原生树让位，
+            // 避免同一块区域出现两份互相盖住的列表。
+            this.SidebarSlotProjection('sidebar.workspaces', false, false)
+          } else {
+            // 目录流是原版浏览区里的按需浮层：关闭时原版锚点自然为 0 高，不遮挡原生树。
+            if (this.sidebarSlotHit('sidebar.workspaces.directoryFlow')) {
+              this.SidebarSlotProjection('sidebar.workspaces.directoryFlow', false, false)
+            }
+            this.WorkspaceTree()
+          }
         } else {
           this.WorkspaceSearchButton()
           Blank()
@@ -11312,6 +11805,12 @@ struct DesktopWorkspace {
               seq: number): void => {
               this.openOriginalUserBefore(sessionId, messageId, turn, seq);
             },
+            onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number,
+              seq: number): void => {
+              this.onOriginalUserSlot(sessionId, mode, messageId, turn, seq);
+            },
+            // 正文滚动：用户子槽浮层重读气泡矩形；滚出视口立即回收 ArkWeb。
+            onTranscriptScroll: (): void => { this.refreshUserSlotAnchor(); },
             onOriginalActionCard: (sessionId: string, messageId: string, turn: number,
               endSeq: number, cardId: string): void => {
               this.openAssistantActions(sessionId, messageId, turn, endSeq, cardId);
@@ -12508,8 +13007,10 @@ struct DesktopWorkspace {
               Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN ?
                 this.dockStoredTab(index, tab.id) ?? tab : tab))
                 // 页签字取正文下一档 secondary（dockkit.module.css:367 `--dsh-content-font-size-secondary`，13px 基线）。
+                // 字色取 `--dsw-alias-label-secondary`（dockkit.module.css:366 `.tab`），
+                // 与激活态的实底 chip 一起构成 WebUI 的“次级墨色 + 活动底”对比；此前用了 primary 更黑。
                 .fontSize(desktopSecondaryFontSize(this.typography.textSize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontColor($r('sys.color.font_primary'))
+                .fontColor($r('app.color.desktop_surface_label_secondary'))
             }
           }
         // WebUI ConversationRoot.module.css:254-261：参考注释明示 chip 的水平内边距是 10px。
@@ -12965,6 +13466,41 @@ struct DesktopWorkspace {
     if (this.chatBodySlotCount !== next) { this.chatBodySlotCount = next; }
   }
 
+  /** 只放行九个整壳槽模式；探针报来的其它字符串一律丢弃。 */
+  private shellSlotModeKnown(mode: string): boolean {
+    return mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT;
+  }
+
+  /**
+   * 整壳槽位聚合探针回报：只留九个槽的模式名并去重，变化时才写状态。
+   *
+   * 探针本身就是「先检测、后挂载」的唯一入口：这里为空时一个槽位宿主都不存在；
+   * 某个槽被第三方真实注册后才按该模式名挂上它自己那块透明 ArkWeb。
+   */
+  private acceptShellSlotModes(rows: DesktopNativePluginSection[]): void {
+    const modes: string[] = [];
+    for (const row of rows) {
+      if (!this.shellSlotModeKnown(row.id) || modes.indexOf(row.id) >= 0) { continue; }
+      modes.push(row.id);
+    }
+    const value: string = modes.join(',');
+    if (value !== this.shellSlotModes) { this.shellSlotModes = value; }
+  }
+
+  /** 某整壳槽当前是否有第三方真实注册（探针清单里出现才挂宿主）。 */
+  private shellSlotRegistered(mode: string): boolean {
+    if (this.shellSlotModes.length === 0) { return false; }
+    return this.shellSlotModes.split(',').indexOf(mode) >= 0;
+  }
+
   /** 页脚投影的宽度：侧栏轨道宽度减去左右内缩（绝不能取整窗宽）。 */
   private sidebarFooterLayerWidth(): number {
     const track: number = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
@@ -13022,7 +13558,8 @@ struct DesktopWorkspace {
               if (this.panel === 'plugins' && this.ready && this.data !== undefined) {
                 Stack({ alignContent: Alignment.TopStart }) {
                   DesktopPluginsPane({
-                    host: this.data.actions, installer: this.data.pluginInstall, maintenance: this.data.pluginMaintenance,
+                    host: this.data.actions, surfaceUrl: this.hostUrl,
+                    installer: this.data.pluginInstall, maintenance: this.data.pluginMaintenance,
                     connectorAccounts: this.data.connectorAccounts, localePreference: this.data.accountLanguagePreference(),
                     requestedBundle: this.pluginName, requestedLocation: this.pluginLocation, requestedTitle: this.pluginTitle,
                     requestedDescription: this.pluginDescription, codeFamily: this.typography.codeFamily,
@@ -13070,6 +13607,8 @@ struct DesktopWorkspace {
               } else if (this.panel === 'plugin-panels') {
                 // 主区承载插件独立注册的 WebUI 主面板：原生标题 / 顶部操作 / 载入态 + 同源沙箱页。
                 // 侧栏、顶栏与右坞仍由原生工作台承担（保持非会话面板的既有行为）。
+                // `tool.view.cordis` 也走这条真实主区落点：cordis 客户端半包以 dyn/<pluginId>
+                // 注册成 main 面板，`cordisPlugin` 精确定向到该面板，不并入 tool-node seat 子树。
                 DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL,
                   cordisPlugin: this.cordisPanelPlugin,
                   pluginEpoch: this.skinPluginManagerEpoch,
@@ -13085,6 +13624,13 @@ struct DesktopWorkspace {
                   onChatBodySlots: (count: number, names: string[]): void => {
                     this.applyChatBodySlots(count, names);
                   },
+                  onClose: (): void => { this.panel = 'session'; } })
+              } else if (this.panel === 'forge-review' && this.sessionId.length > 0) {
+                // 原版 Forge 评审页：`conversation.plan-review...` 无关；本页只承载
+                // `forge.review.conversation` 所在的原版评审主面板，注册 / main key 双闸门。
+                DesktopNativePluginSurface({ launchUrl: this.hostUrl,
+                  mode: DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW, sessionId: this.sessionId,
+                  compact: this.workbenchWidth < 768,
                   onClose: (): void => { this.panel = 'session'; } })
               } else if (this.panel !== 'session') {
                 Column() {
@@ -13235,7 +13781,10 @@ struct DesktopWorkspace {
       onSidebarAction: (action: string, prompt: string, session: string): void => {
         this.consumeOriginalSidebarAction(action, prompt, session);
       } })
-      .width('100%').height('100%')
+      // 用户四子槽按真实气泡矩形就地落位；其余浮层仍是整窗。
+      .width(this.pluginShellOverlayWidth(shellKind))
+      .height(this.pluginShellOverlayHeight(shellKind))
+      .position(this.pluginShellOverlayPosition(shellKind))
       // 容器自身不参与命中：等待期间原生工作台照常可点，就绪后由页面整页接管。
       .hitTestBehavior(HitTestMode.None)
   }
@@ -13361,17 +13910,146 @@ struct DesktopWorkspace {
     Stack() {
       DesktopNativePluginSurface({
         launchUrl: this.hostUrl, compact: true, shareOriginalWebStorage: true,
-        onSections: (rows: DesktopNativePluginSection[]): void => { this.acceptBootstrapPluginSections(rows); }
+        onSections: (rows: DesktopNativePluginSection[]): void => { this.acceptBootstrapPluginSections(rows); },
+        // 同一份常驻面顺带一次性预检侧栏槽位：只回报真有第三方注册的 id，不启动任何侧栏 WebView。
+        onSidebarSlots: (ids: string[]): void => { this.acceptSidebarSlots(ids); },
+        // 同一份快照的面板行清单：宿主逐行按 panelId 挂真实图标 / 尾部投影。
+        onSidebarPanelSlots: (panels: DesktopNativeSidebarPanelSlot[]): void => {
+          this.acceptSidebarPanelSlots(panels);
+        },
+        // Forge 评审入口预检：真实注册 + main key 双闸门；未命中时标题菜单不露出入口。
+        onForgeReview: (registered: boolean): void => {
+          this.forgeReviewRegistered = registered;
+          if (!registered && this.panel === 'forge-review') { this.panel = 'session'; }
+        }
       })
     }
     .width(1).height(1).position({ x: 0, y: 0 })
     .opacity(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
   }
 
+  /**
+   * 整壳槽位注册聚合探针：一块 1×1 的隐藏同源宿主，只读九个槽的第三方注册台账。
+   *
+   * 【为什么先探针后挂载】九个槽位宿主各自是一条完整 ArkWeb；未注册时全部挂上
+   * 等于常驻九份空页面。这里先用一份隐藏面拿到「哪些槽真实注册」的聚合清单，
+   * 再按清单挂对应宿主，未注册的槽一份都不起。
+   */
+  @Builder
+  private ShellSlotRegistryProbe() {
+    if (this.ready && this.pageVisible && !this.settingsOpen) {
+      DesktopNativePluginSurface({
+        launchUrl: this.hostUrl,
+        mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS,
+        compact: true,
+        onShellSlots: (slots: DesktopNativePluginSection[]): void => { this.acceptShellSlotModes(slots); }
+      })
+        .width(1).height(1).position({ x: 0, y: 0 })
+        .opacity(0).hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no-hide-descendants')
+    }
+  }
+
+  /**
+   * 整壳槽位投影层：九个槽各一块同源透明 ArkWeb，按原生对应位置挂载。
+   *
+   * 页面只在台账读到**第三方真实注册**且原版槽位真的上屏时才报告 `ready`；
+   * 未注册 / 未上屏时 ArkWeb 透明、不接命中（见 DesktopNativePluginSurface 的
+   * `shellSlotMode` 分支），因此不会遮挡原生骨架，也不给空槽占位。
+   *
+   * 【挂载纪律】每个槽都先问聚合探针：该模式没有第三方真实注册时**不创建宿主**，
+   * 避免九份完整 ArkWeb 默认常驻；探针清单变化后按模式逐个增删。
+   */
+  @Builder
+  private ShellSlotProjectionLayer() {
+    if (this.ready && this.pageVisible && !this.settingsOpen) {
+      Stack() {
+        // leading：工作台左上角，抽屉 / macOS 收起侧栏的入口位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING,
+            compact: true })
+            .width(320).height(56).position({ x: 0, y: 0 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // bottom：工作台底部整条。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM,
+            compact: true })
+            .width('100%').height(96)
+            .position({ x: 0, y: Math.max(0, this.workbenchHeight - 96) })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // quota-notice：顶部居中的额度提示位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE,
+            compact: true })
+            .width(420).height(120)
+            .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2), y: 40 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // root：整窗根槽；只有第三方真的遮蔽原版 AppFrame 时才会就绪。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT,
+            compact: true })
+            .width('100%').height('100%').position({ x: 0, y: 0 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // 工作区选择器的目录流：居中浮层位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW, compact: true })
+            .width(420).height(480)
+            .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2), y: 96 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // 工作区 toast：底部居中的原版通知位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST,
+            compact: true })
+            .width(420).height(96)
+            .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2),
+              y: Math.max(0, this.workbenchHeight - 160) })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // 上下文菜单按钮：会话头部右上角触发位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON, compact: true })
+            .width(160).height(40)
+            .position({ x: Math.max(0, this.workbenchWidth - 176), y: 0 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // 工作区选择器：与目录流同锚的列表位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER,
+            compact: true })
+            .width(320).height(360)
+            .position({ x: Math.max(0, (this.workbenchWidth - 320) / 2), y: 120 })
+            .hitTestBehavior(HitTestMode.None)
+        }
+        // 工作区 toast 内容：与 toast 同锚的工厂内容位。
+        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT)) {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT, compact: true })
+            .width(420).height(96)
+            .position({ x: Math.max(0, (this.workbenchWidth - 420) / 2),
+              y: Math.max(0, this.workbenchHeight - 160) })
+            .hitTestBehavior(HitTestMode.None)
+        }
+      }
+      .width('100%').height('100%')
+      .hitTestBehavior(HitTestMode.None)
+    }
+  }
+
   build() {
     // The ability color mode drives the workspace and its native material surfaces.
     Stack() {
       this.WorkbenchContent()
+      // 整壳槽位注册探针：先聚合台账，再按清单挂载，未注册不启九份 ArkWeb。
+      this.ShellSlotRegistryProbe()
+      // 整壳槽位：九个第三方槽各按原生位置挂一块透明宿主，未注册时不出现。
+      this.ShellSlotProjectionLayer()
       // 侧栏行内投影：只跟当前悬停 / 聚焦 / 展开菜单的那一行，位置与高度都由原生给。
       this.SidebarRowProjectionLayer()
       // 侧栏页脚投影：账号行之上、与侧栏同宽；高度由原版槽位实测回填（0 = 没有第三方内容）。

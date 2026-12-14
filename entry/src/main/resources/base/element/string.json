@@ -9269,6 +9269,10 @@
     {
       "name": "desktop_cot_translation_native_scope",
       "value": "此设置只在 WebUI 会话里显示译文；原生会话不与翻译插件联动，正文仍显示原始思考内容。"
+    },
+    {
+      "name": "desktop_forge_review_title",
+      "value": "评审"
     }
   ]
 }

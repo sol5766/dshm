@@ -6,6 +6,8 @@ import type { DesktopRemoteConnectionView, DesktopRemotePairing } from './Deskto
 import type { DesktopRemoteFeedbackAccess } from './DesktopRemoteFeedback';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
+import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from './DesktopSettingsDomainSlot';
+import type { DesktopSettingsDomainRegistration } from './DesktopSettingsDomainSlot';
 
 async function copyRemoteAddress(text: string): Promise<boolean> {
   try {
@@ -18,6 +20,10 @@ async function copyRemoteAddress(text: string): Promise<boolean> {
 export struct DesktopRemoteConnection {
   host?: DesktopHostActions;
   feedback?: DesktopRemoteFeedbackAccess;
+  /** 宿主启动链接：原版远程连接的正文与扩展槽由同源沙箱页承载。 */
+  @Prop launchUrl: string = '';
+  /** 真实槽位注册表：正文 / 扩展槽各自有注册项时才挂 WebView。 */
+  @Prop domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   @Prop codeFamily: string = 'monospace';
   @State private view: DesktopRemoteConnectionView = emptyDesktopRemoteConnection();
   private model?: DesktopRemoteConnectionModel;
@@ -270,6 +276,20 @@ export struct DesktopRemoteConnection {
       this.Address()
       if (this.view.availability === 'available') { this.Invitation() }
       if (this.view.pairingVisible || this.view.pairingLoading || this.view.pairingError) { this.Pairing() }
+      /*
+       * 原版「远程连接」正文与扩展：原版设置分区的两个 root 槽。原生分区已经有自己的
+       * 地址 / 邀请 / 配对卡；插件在这两个槽里追加的内容按原版位置排在分区末尾。
+       */
+      if (this.launchUrl.length > 0) {
+        if (desktopDomainSlotHas(this.domainRegistrations, 'settings.remoteConnection.content')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+            domainSlot: 'settings.remoteConnection.content' })
+        }
+        if (desktopDomainSlotHas(this.domainRegistrations, 'settings.remoteConnection.extensions')) {
+          DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+            domainSlot: 'settings.remoteConnection.extensions' })
+        }
+      }
     }.key('desktopRemoteConnection').width('100%').alignItems(HorizontalAlign.Start)
   }
 }

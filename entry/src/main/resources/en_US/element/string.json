@@ -9269,6 +9269,10 @@
     {
       "name": "desktop_cot_translation_native_scope",
       "value": "This setting only shows translations in the WebUI conversation. The native conversation does not run the translation plugin and keeps the original reasoning text."
+    },
+    {
+      "name": "desktop_forge_review_title",
+      "value": "Review"
     }
   ]
 }

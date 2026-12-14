@@ -57,7 +57,7 @@
 - **扫描口径**：[`tools/lib/webui-slot-surface.mjs`](../tools/lib/webui-slot-surface.mjs) 只读源码文本，不执行 TS。只认 `declare module` 里 `interface SlotMap` / `interface SlotFactoryMap` 的**第一层**条目——`owner`、`props` 这类嵌套对象里的同名键不是槽位（否则 `retainTab`、`keyProps` 会被当成槽位收进来）。值是类型别名的条目保留并把 `kind` 记成 `alias`，不静默丢弃。
 - **分类口径**：`native` 只写**已有原生面且有验收证据**的家族；`webui-fallback` 的含义是"原生没有对应区域，但切到原版 WebUI 壳（同一 Host）仍然原样渲染"，因此对任何槽位都成立，不构成"已兼容"的声明。
 - **重生成**：核心换版本后跑 `node tools/check-webui-slot-contract.mjs --write`。已有人工分类会保留，**新槽位落成 `unclassified`** 并让门禁判红，逼着分类，不给"默认通过"。
-- **门禁判据**：[`tools/check-webui-slot-contract.mjs`](../tools/check-webui-slot-contract.mjs) 四类——①`surface` 在词表内且 `native` 必须带 `mode`；②`mode` 必须同时存在于 `hostcore/plugins/dshm-native-plugin-surface/lib/client.js` 的 `MODE_*` 与 `entry` 侧 `DESKTOP_NATIVE_PLUGIN_MODE_*`；③非 `native` 项必须写清理由；④有解包核心树时与实时扫描结果双向对账（少一条 / 多一条都判红）。`--self-test` 用五个变异体（篡改模式、删槽位、删理由、置未分类、核心多一个未登记槽位）验证判红。
+- **门禁判据**：[`tools/check-webui-slot-contract.mjs`](../tools/check-webui-slot-contract.mjs) 四类——①`surface` 在词表内且 `native` 必须带 `mode`；②`mode` 必须同时存在于 `hostcore/plugins/dshm-native-plugin-surface/lib/client.js` 的 `MODE_*` 与 `entry` 侧 `DESKTOP_NATIVE_PLUGIN_MODE_*`；③非 `native` 项必须写清理由；④有解包核心树时与实时扫描结果双向对账（少一条 / 多一条都判红）。`--self-test` 用五个变异体（篡改模式、删槽位、删理由、置未分类、核心多一个未登记槽位）验证判红。运行时槽位验收（static / synthetic / real DOM / device 四层口径、门禁命令与真机矩阵）见 [`slot-runtime-acceptance.md`](slot-runtime-acceptance.md)。
 - **边界**：没有 `dist/core/work` 解包核心时只做契约自洽校验，对账一步打印"跳过"而不是假绿；槽位清单只覆盖**官方包**的 `SlotMap`/`SlotFactoryMap`，第三方插件自己新增的槽位不在其中（它们由插件间的真实契约决定）。
 
 
