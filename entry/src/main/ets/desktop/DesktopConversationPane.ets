@@ -475,6 +475,12 @@ export struct DesktopConversationPane {
   private readonly composerSystemMaterial = composerMaterial();
   private readonly composerBarModifier: CommonModifier = new CommonModifier();
   private readonly composerAddMaterial = composerButtonMaterial($r('app.color.composer_selector_fill'));
+  /**
+   * tabBar 形态下的加号 hover 材质：WebUI 的 `.add:hover` 走**实色**档
+   * `interactive-bg-hover-solid`（InputBar.module.css:347-351），而 tabBar 形态把加号的底色
+   * 换成了沉浸材质（`systemMaterial`），单靠 `backgroundColor` 盖不上去——只能换材质 tint。
+   */
+  private readonly composerAddMaterialHover = composerButtonMaterial($r('app.color.desktop_surface_hover_solid'));
   private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));
   @State private outlineItems: DesktopTurnOutlineItem[] = [];
   @State private outlineActiveTurn: number = -1;
@@ -488,6 +494,16 @@ export struct DesktopConversationPane {
   @State private messageReveal: DesktopMessageReveal = { latestInputId: '', latestReplyId: '' };
   @State private hoverPointer: boolean = false;
   @State private hoveredRow: string = '';
+  /**
+   * 输入区 / hero 面里当前 hover 的控件 id（空串 = 无）。
+   *
+   * 【为什么不用系统高亮】WebUI 这几颗钮的 hover 是**确定叠色**：
+   * 加号走实色档 `interactive-bg-hover-solid`（InputBar.module.css:347-351），
+   * 权限药丸与 hero 选项钮走半透明 `interactive-bg-hover`（PermissionSelect.module.css:23-27、
+   * HeroShell.module.css:170-176）；ArkUI 的 `HoverEffect.Highlight` 是系统灰，两套主题都对不上，
+   * 所以与侧栏 chrome 同一套受控铺底（`hoverPointer` 过滤触屏，见 :499 的 onHoverPointer）。
+   */
+  @State private hoveredControl: string = '';
   @State private touchedActionRow: string = '';
   @State private planCardHover: string = '';
   @State private draftAttachmentHover: string = '';
@@ -498,7 +514,11 @@ export struct DesktopConversationPane {
   private revealedLive: boolean = false;
   private readonly onHoverPointer: (hover: boolean) => void = (hover: boolean): void => {
     this.hoverPointer = hover;
-    if (!hover) { this.hoveredRow = ''; }
+    if (!hover) {
+      this.hoveredRow = '';
+      // 指针离开窗口时把受控铺底一并清掉，避免触屏接管后仍留一块 hover 底。
+      this.hoveredControl = '';
+    }
   };
   private transcriptSource?: DesktopTranscriptItem[];
   private transcriptTurns?: DesktopTranscriptTurn[];
@@ -4327,8 +4347,14 @@ export struct DesktopConversationPane {
           .key('desktopHeroOriginalOptions')
           .fontSize(DESKTOP_TYPE_SMALL)
           .height(30)
-          // WebUI 的按钮在 hover 时有一层淡铺底（interactive-bg-hover）；这颗钮之前是纯文字无反馈。
-          .hoverEffect(HoverEffect.Highlight)
+          // WebUI 的按钮在 hover 时有一层淡铺底（`interactive-bg-hover`，HeroShell.module.css:170-176）；
+          // 这颗钮之前是纯文字 + 系统灰高亮，两套主题都不等于 6%/8% 的叠色，改成受控铺底（2026-12-14）。
+          // 圆角跟 HeroShell `.workspace` 的 radius-sm（8）走，铺底才有 WebUI 的胶囊轮廓。
+          .borderRadius(DESKTOP_RADIUS_SM)
+          .hoverEffect(HoverEffect.None)
+          .backgroundColor(this.hoverPointer && this.hoveredControl === 'heroOptions' ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => { this.controlHover('heroOptions', hovered); })
           .onClick((): void => { this.onHeroOptions(this.sessionId); })
       }
       this.Composer(false)
@@ -5207,6 +5233,20 @@ export struct DesktopConversationPane {
     return !this.promptSending() && this.primaryDisabled();
   }
 
+  /**
+   * 受控 hover 铺底的唯一状态写入点：同一时刻只有一个控件带底。
+   *
+   * 只记 id、不判断指针来源；读侧统一用 `this.hoverPointer && this.hoveredControl === <id>`，
+   * 所以触屏/手写笔不会留下 hover 底（与 `hoveredRow` 同一口径）。
+   */
+  private controlHover(id: string, hovered: boolean): void {
+    if (hovered) {
+      this.hoveredControl = id;
+    } else if (this.hoveredControl === id) {
+      this.hoveredControl = '';
+    }
+  }
+
   @Builder
   private ComposerControls(inTabBar: boolean) {
     Flex({ wrap: this.composerControlWrap(), alignItems: ItemAlign.Center,
@@ -5218,10 +5258,16 @@ export struct DesktopConversationPane {
       // WebUI 的加号用 `.add { background: var(--dsw-specific-selector) }`（InputBar.module.css:333-345）：
       // 亮色 bluish-60 #F5F6F7、暗色 bluish-800 #353638。卡片底色是 workspace_panel，用它会让按钮消失。
       .width(32).height(32).flexShrink(0).focusOnTouch(false)
-      .hoverEffect(HoverEffect.Highlight)
+      // WebUI 加号的 hover 是**实色**档 `interactive-bg-hover-solid`（InputBar.module.css:347-351）：
+      // 亮色 #F1F3F5、暗色 #353638 —— 暗色与 selector 底同值，所以 WebUI 在暗色下也没有可见变化。
+      // 系统 Highlight 是灰档，两套主题都不等于这个值，改成受控实色铺底（2026-12-14）。
+      .hoverEffect(HoverEffect.None)
       .backgroundColor(inTabBar && this.composerAddMaterial !== undefined ?
-        Color.Transparent : $r('app.color.composer_selector_fill'))
-      .systemMaterial(inTabBar ? this.composerAddMaterial : undefined)
+        Color.Transparent : (this.hoverPointer && this.hoveredControl === 'composerAdd' ?
+          $r('app.color.desktop_surface_hover_solid') : $r('app.color.composer_selector_fill')))
+      .onHover((hovered: boolean): void => { this.controlHover('composerAdd', hovered); })
+      .systemMaterial(inTabBar ? (this.hoverPointer && this.hoveredControl === 'composerAdd' &&
+        this.composerAddMaterialHover !== undefined ? this.composerAddMaterialHover : this.composerAddMaterial) : undefined)
       .enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')
       .accessibilityText($r('app.string.desktop_composer_commands'))
       .accessibilitySelected(this.launcherPopupOpen())
@@ -5247,7 +5293,12 @@ export struct DesktopConversationPane {
           .constraintSize({ minWidth: 0 })
         }
           .height(28).flexShrink(0).borderRadius(DESKTOP_RADIUS_SM).enabled(!this.busy).focusOnTouch(false)
-          .hoverEffect(HoverEffect.Highlight)
+          // 权限药丸的 hover 在 WebUI 是半透明 `interactive-bg-hover`
+          // （PermissionSelect.module.css:23-27 `.trigger:hover`），触发器本体底色透明。
+          .hoverEffect(HoverEffect.None)
+          .backgroundColor(this.hoverPointer && this.hoveredControl === 'composerPermission' ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => { this.controlHover('composerPermission', hovered); })
           .padding(this.composerPermissionPadding()).constraintSize({ maxWidth: this.composerPermissionMaxWidth() })
           .key('desktopComposerPermission')
           .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
