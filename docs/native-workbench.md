@@ -864,3 +864,12 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 - 未覆盖：深色档读数（09:51 在设置里点「深色」没生效，且同一时刻有并线在做浅色档面读数，未再改设备外观）；主按钮两处（发送、设置保存）。
 - 证据：`dist/acceptance/20261214-composer-hover/`（`g0`–`g6` 截图、`probe.py` 读数、`build-default*.log`、`summary.json`）。
+
+### 插件面「空注册」与 `about:blank` 的成因分开（S-01，2026-12-14）
+
+- 症状面：`onPageBegin` 对 `about:blank` 只做早退、不改状态。冷启时「文档已 ready 但一个分区都没注册」与「宿主拒绝加载 / 主动卸页」在日志里都表现成"什么都没发生"，长尾部守卫取读数时只能靠猜。
+- 实现（纯诊断日志，无 UI、无行为改动）：`DesktopNativePluginSurface` 新增 `blankReason`，在七处把文档置空/卸页/失败的落点写成因——`surface-host-inactive`、`conversation-views-missing-session`、`assistant-target-invalid`、`session-mode-missing-session`、`launch-url-invalid`、`input-overlay-recovery-unload`、`load-failed`；`onPageBegin` 的 `about:blank` 早退补一行 `DshPluginDiag`（`blank document begin mode=… state=… reason=…`，正常导航记 `normal-blank`）；`applySnapshot` 在 `ready` 且 `sections.length === 0` 时补一行 `ready with empty registration mode=…`，同一份文档只打一次。
+- 派生块的裁剪纪律（DISC-01）：`ACTION_CARD_CSS` 由 `ASSISTANT_ACTIONS_CSS` 派生，base 面的 `overflow:visible` 断言盖不到「派生时又叠 `max-height` + `overflow:auto`」这条路径。`check-native-plugin-surface` 新增一条派生块断言 + 一个变异体（把派生块换成 `max-height` + `overflow:auto` 必须判红）。
+- 门禁：`check-native-plugin-surface` 主跑 rc=0、`--self-test` rc=0；`check-arkts-entry` 0 error；`check-tools-syntax` 292 个脚本 rc=0。
+- 包结构（≠ 真机）：QA 签名 HAP 93,878,887 B（10:32:09），`ets/modules.abc` 里七条成因串与两行诊断文案逐个命中。
+- 未覆盖：冷启 hilog 实读——平板正被浮窗外壳线占用（10:35 仍在截图，`fport` 上挂着 18080/18081/13131），本轮没有安装、没有启动、没有抢设备。
