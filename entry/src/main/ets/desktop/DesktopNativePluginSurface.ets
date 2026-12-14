@@ -1987,6 +1987,18 @@ export struct DesktopNativePluginSurface {
    */
   onRowProjectionHover: (hovered: boolean) => void = (_hovered: boolean): void => {};
   /**
+   * 行内投影卡的高度上限（vp，仅 rowProjectionMode）：默认 420；宿主可按可用空间收紧。
+   * 合法值按整数归一化并限制在 1..MAX_ROW_PROJECTION_HEIGHT，至少保留 1vp，避免预检条被限幅抹成 0。
+   * 变化时立刻按同一份实测自然高度重算限幅并回传，不等下一拍轮询。
+   */
+  @Prop @Watch('rowProjectionMaxHeightChanged') rowProjectionMaxHeight: number = 420;
+  /**
+   * 行内投影卡的高度回执（仅 rowProjectionMode）：带**已验证**的目标会话 id 与限幅后的高度。
+   * 高度 0 = 该目标已清空 / 失败 / 重载 / 销毁，宿主据此重置原目标；相同（会话, 高度）只回调一次。
+   */
+  onRowProjectionHeight: (sessionId: string, height: number) => void =
+    (_sessionId: string, _height: number): void => {};
+  /**
    * file-actions 的原生行内模式：不画原生独立菜单浮层与加载 / 失败卡，整层透明且不参与命中，
    * 只保留原版 Web 的 Toast / Modal 及其既有命中区域 / 生命周期。其它模式完全忽略本开关。
    */
@@ -2063,6 +2075,13 @@ export struct DesktopNativePluginSurface {
   @State private rowProjectionHeight: number = 0;
   /** 行内投影最近一次的页面结论（只用于"结论变化才打一行日志"）。 */
   private rowProjectionLastError: string = '';
+  /** 行内投影最近一次已验证的页面实测自然高度（限幅前；0 = 空 / 未就绪 / 失败）。 */
+  private rowProjectionMeasuredHeight: number = 0;
+  /** 上一次回传宿主的目标会话与高度：用于变化去重与归零时带回已验证的原目标。 */
+  private rowProjectionReportedSession: string = '';
+  private rowProjectionReportedHeight: number = 0;
+  /** 限幅在测量脚本在飞时再次变化：等本次单飞结束后立刻补跑一拍，不新增轮询也不并发调用。 */
+  private rowProjectionRefreshPending: boolean = false;
   /**
    * 侧栏页脚投影的自然高度（vp，严格整数）。0 = 未就绪 / 槽位没有第三方内容：
    * 宿主收成探测条（透明、不接命中），有内容后按实测高度撑开。
@@ -2333,6 +2352,8 @@ export struct DesktopNativePluginSurface {
   }
 
   aboutToDisappear(): void {
+    // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
+    this.resetRowProjectionHeight();
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -2364,6 +2385,33 @@ export struct DesktopNativePluginSurface {
 
   private sessionChanged(): void {
     this.restart();
+  }
+
+  /**
+   * 宿主收紧 / 放宽可用高度（仅行内投影）：
+   * 1) 按最近一次已验证的实测自然高度立刻重算原生限幅并回传；
+   * 2) 立刻用最新限幅补跑一次现有单飞测量脚本，刷新页面骨架的 max-height / 滚动并回填实测，
+   *    不重载页面、不新增轮询；若已有脚本在飞则登记待补跑，结束后串行补一拍，避免并发冲突。
+   */
+  private rowProjectionMaxHeightChanged(): void {
+    if (!this.rowProjectionMode()) { return; }
+    if (this.rowProjectionMeasuredHeight > 0) {
+      const next: number = this.rowProjectionClampedHeight(this.rowProjectionMeasuredHeight);
+      if (this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }
+      this.publishRowProjectionHeight(next > 0 ? this.sessionId : '', next);
+      this.bodyReady = next > 0;
+    }
+    this.refreshRowProjectionLimit();
+  }
+
+  /** 立即刷新现有页面的行限幅与滚动：复用 poll 单飞通道，在飞时只记待补跑。 */
+  private refreshRowProjectionLimit(): void {
+    if (!this.alive || !this.readyDoc || !this.controllerAttached || !this.rowProjectionMode()) { return; }
+    if (this.busy) {
+      this.rowProjectionRefreshPending = true;
+      return;
+    }
+    this.poll().catch((): void => {});
   }
 
   /** 换 cordis 目标插件 = 换一页：整轮作废重载，别拿上一个插件的面板继续显示。 */
@@ -2934,9 +2982,8 @@ export struct DesktopNativePluginSurface {
     this.managerSlotLastError = '';
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
-    // 避免用旧表把点击导到新内容上。
-    this.rowProjectionHeight = 0;
-    this.rowProjectionLastError = '';
+    // 避免用旧表把点击导到新内容上；同时把原目标高度归零交回宿主重置 y。
+    this.resetRowProjectionHeight();
     // 页脚投影同理：换宿主 / 重载时先收回上一轮的高度与命中，避免拿旧高度占位。
     this.sidebarFooterHeight = 0;
     this.sidebarFooterLastError = '';
@@ -3588,6 +3635,11 @@ export struct DesktopNativePluginSurface {
    */
   private startScripts(): Array<ScriptItem> {
     const mode: string = JSON.stringify(desktopNativePluginSurfaceMode(this.mode));
+    // 行内投影卡面的前景色交接：只在此形态注入，严格 #RRGGBB 或空串（失效时页面走根主题）。
+    const rowForegroundRaw: string = this.rowProjectionMode() ? this.resolveRowProjectionForeground() : '';
+    const rowForeground: string = /^#[0-9A-F]{6}$/.test(rowForegroundRaw) ? rowForegroundRaw : '';
+    const rowForegroundAssignment: string = this.rowProjectionMode() ?
+      `\n      globalThis.__DSHM_NATIVE_ROW_FOREGROUND__ = ${JSON.stringify(rowForeground)};` : '';
     const session: string = JSON.stringify(this.sessionId);
     const hostMode: string = desktopNativePluginSurfaceMode(this.mode);
     const sessionAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK ||
@@ -3730,7 +3782,7 @@ export struct DesktopNativePluginSurface {
     const sidebarSlotPanelAssignment: string = sidebarSlotPanel.length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__ = ${JSON.stringify(sidebarSlotPanel)};` : '';
     const script: string = `if (window === window.top) { try {
-      globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};
+      globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};${rowForegroundAssignment}
       ${thirdPartyMenu}
       ${sessionAssignment}
       ${targetAssignment}
@@ -3787,6 +3839,10 @@ export struct DesktopNativePluginSurface {
     const measureInline: string = this.inlineMode() ? 'true' : 'false';
     // 行内投影卡同样要实测：页面给出骨架的自然高度，原生据此决定卡高。
     const measureRow: string = this.rowProjectionMode() ? 'true' : 'false';
+    // 行内投影限幅（vp）：非法值退回 420，至少保留 1vp 让预检条能出现；与 rowProjectionMaxLimit 同口径。
+    const rowMaxRaw: number = this.rowProjectionMaxHeight;
+    const rowMaxWhole: number = Number.isFinite(rowMaxRaw) ? Math.floor(rowMaxRaw) : 420;
+    const rowMaxLimit: number = rowMaxWhole < 1 ? 1 : (rowMaxWhole < 420 ? rowMaxWhole : 420);
     // 页脚投影同一套：内容自然高度由页面实测，原生据此决定宿主高度（0 = 槽位没有内容）。
     const measureFooter: string = this.sidebarFooterMode() ? 'true' : 'false';
     // 侧栏槽位投影同一套：原版槽位内容自然高度由页面实测，原生据此决定宿主高度。
@@ -3916,11 +3972,30 @@ export struct DesktopNativePluginSurface {
         if (${measureRow} && value.ready === true) {
           var rowMarker = document.querySelector('[data-dshm-native-sidebar-session-row]');
           if (rowMarker) {
-            var rowRect = rowMarker.getBoundingClientRect();
-            var rowHeight = Math.ceil(rowRect.height);
+            var rowLimit = ${rowMaxLimit};
+            var rowScrollApplied = rowMarker.getAttribute('data-dshm-native-row-scroll') === 'true';
+            var rowRectHeight = rowMarker.getBoundingClientRect().height;
+            var rowScrollHeight = rowMarker.scrollHeight;
+            var rowHeight = Math.ceil(Math.max(rowRectHeight,
+              typeof rowScrollHeight === 'number' && isFinite(rowScrollHeight) ? rowScrollHeight : 0));
             if (isFinite(rowHeight) && rowHeight > 0) {
               contentHeight = Math.min(rowHeight, ${MAX_INLINE_CONTENT_HEIGHT});
             }
+            // 超出上限时把骨架自身切成可滚视口（原本 fixed + overflow:hidden 会把多出的内容直接裁掉）；
+            // 未超出时撤回内联样式，保留原版原位形态；每拍按当前限幅值幂等校正。
+            try {
+              if (rowHeight > rowLimit) {
+                if (!rowScrollApplied) { rowMarker.setAttribute('data-dshm-native-row-scroll', 'true'); }
+                rowMarker.style.setProperty('max-height', rowLimit + 'px', 'important');
+                rowMarker.style.setProperty('overflow-y', 'auto', 'important');
+                rowMarker.style.setProperty('overflow-x', 'hidden', 'important');
+              } else if (rowScrollApplied) {
+                rowMarker.removeAttribute('data-dshm-native-row-scroll');
+                rowMarker.style.removeProperty('max-height');
+                rowMarker.style.removeProperty('overflow-y');
+                rowMarker.style.removeProperty('overflow-x');
+              }
+            } catch (_) {}
           }
         }
         if (${measureFooter} && value.ready === true) {
@@ -4173,6 +4248,10 @@ export struct DesktopNativePluginSurface {
       }
     } finally {
       this.busy = false;
+      if (this.rowProjectionRefreshPending) {
+        this.rowProjectionRefreshPending = false;
+        if (this.alive && this.rowProjectionMode()) { this.poll().catch((): void => {}); }
+      }
     }
   }
 
@@ -4396,13 +4475,17 @@ export struct DesktopNativePluginSurface {
       }
       return;
     }
-    // 行内投影只认精确会话：会话不符 / 未就绪 / 既没量到高度 ⇒ 隐藏整条，不画卡片、不落失败态。
+    // 行内投影只认精确会话：会话不符 / 未就绪 / 出错 / 既没量到高度 ⇒ 隐藏整条，不画卡片、不落失败态。
     if (this.rowProjectionMode()) {
       const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
-      const measured: number = exact && snapshot.ready ? snapshot.contentHeight : 0;
-      const next: number = measured > 0 ?
-        (measured < MAX_ROW_PROJECTION_HEIGHT ? measured : MAX_ROW_PROJECTION_HEIGHT) : 0;
+      const measured: number = exact && snapshot.ready && snapshot.error.length === 0 ?
+        snapshot.contentHeight : 0;
+      this.rowProjectionMeasuredHeight = measured > 0 && Number.isFinite(measured) ? Math.ceil(measured) : 0;
+      // 限幅以 rowProjectionMaxHeight 为准（1..MAX_ROW_PROJECTION_HEIGHT），实测超出时高度封顶，
+      // 页面侧同一限幅把骨架切成可滚视口；空 / 未就绪 / 出错一律归 0，不保留旧高度。
+      const next: number = this.rowProjectionClampedHeight(this.rowProjectionMeasuredHeight);
       if (this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }
+      this.publishRowProjectionHeight(next > 0 ? this.sessionId : '', next);
       this.bodyReady = next > 0;
       // 这条链路过不去时 DOM 侧看不出差别（骨架缺失 / 骨架空都让 a11y 树只剩两个节点），
       // 只在结论变化时打一行，留着以后定位 missing / empty / mismatch。
@@ -5308,6 +5391,7 @@ export struct DesktopNativePluginSurface {
     this.bridgeDeadline = 0;
     this.generalExtensionsEmpty = false;
     this.generalInlineHeight = 0;
+    this.resetRowProjectionHeight();
     if (this.approvalContentHeight !== 0) {
       this.approvalContentHeight = 0;
       this.onPluginContentHeight(0);
@@ -6269,6 +6353,84 @@ export struct DesktopNativePluginSurface {
     return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
   }
 
+  /**
+   * 行内投影卡当前实际前景色：读取应用当前限定下 desktop_surface_label_primary 的 #RRGGBB。
+   * getColorSync 返回 ARGB，这里只取低 24 位 RGB；资源缺失 / 读数异常 / 非法值一律回空串，
+   * 页面据此退回 documentElement 自己的主题（不读取被侧栏皮肤重写的祖先前景）。
+   */
+  private resolveRowProjectionForeground(): string {
+    try {
+      const manager = this.getUIContext().getHostContext()?.resourceManager;
+      if (manager === undefined) { return ''; }
+      const resourceId: number = $r('app.color.desktop_surface_label_primary').id;
+      if (!Number.isFinite(resourceId) || resourceId <= 0) { return ''; }
+      const raw: number = manager.getColorSync(resourceId);
+      if (!Number.isFinite(raw)) { return ''; }
+      const rgb: number = raw & 0xFFFFFF;
+      const hex: string = rgb.toString(16).toUpperCase().padStart(6, '0');
+      return /^[0-9A-F]{6}$/.test(hex) ? '#' + hex : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /** 行内投影卡当前有效高度上限（vp）：非法值退回默认 420，至少保留 1vp 让预检条能出现。 */
+  private rowProjectionMaxLimit(): number {
+    const raw: number = this.rowProjectionMaxHeight;
+    if (!Number.isFinite(raw)) { return MAX_ROW_PROJECTION_HEIGHT; }
+    const whole: number = Math.floor(raw);
+    if (whole < 1) { return 1; }
+    return whole < MAX_ROW_PROJECTION_HEIGHT ? whole : MAX_ROW_PROJECTION_HEIGHT;
+  }
+
+  /** 行内投影卡外层高度：已测高度按上限二次收边；探测期也不超过上限，最少 1vp。 */
+  private rowProjectionLayoutHeight(): number {
+    const limit: number = this.rowProjectionMaxLimit();
+    const base: number = this.rowProjectionHeight > 0 ? this.rowProjectionHeight : ROW_PROJECTION_PROBE_HEIGHT;
+    const bounded: number = base < limit ? base : limit;
+    return bounded > 0 ? bounded : 1;
+  }
+
+  /** 实测自然高度 → 卡片高度：非正 / 非法归 0；正高度按上限封顶且至少 1vp。 */
+  private rowProjectionClampedHeight(measured: number): number {
+    if (!Number.isFinite(measured) || measured <= 0) { return 0; }
+    const whole: number = Math.ceil(measured);
+    const limit: number = this.rowProjectionMaxLimit();
+    if (whole < 1) { return 1; }
+    return whole < limit ? whole : limit;
+  }
+
+  /**
+   * 行内投影高度回传（仅 rowProjectionMode 的数据入口，带已验证目标会话）。
+   * · height > 0：只接受已验证的非空 sessionId，按（会话, 高度）变化去重后回调；
+   * · height <= 0：带上一次已上报的原目标归零；原目标已经归零 / 从未上报则不重复回调。
+   */
+  private publishRowProjectionHeight(sessionId: string, height: number): void {
+    if (height > 0 && sessionId.length > 0) {
+      const nextHeight: number = Math.ceil(height);
+      if (this.rowProjectionReportedSession === sessionId &&
+        this.rowProjectionReportedHeight === nextHeight) {
+        return;
+      }
+      this.rowProjectionReportedSession = sessionId;
+      this.rowProjectionReportedHeight = nextHeight;
+      this.onRowProjectionHeight(sessionId, nextHeight);
+      return;
+    }
+    const target: string = this.rowProjectionReportedSession;
+    if (target.length === 0 || this.rowProjectionReportedHeight === 0) { return; }
+    this.rowProjectionReportedHeight = 0;
+    this.onRowProjectionHeight(target, 0);
+  }
+
+  /** 清空行内投影高度并让宿主把原目标归零（清空 / 错误 / 失败 / 销毁 / 重载共用）。 */
+  private resetRowProjectionHeight(): void {
+    this.rowProjectionHeight = 0;
+    this.rowProjectionMeasuredHeight = 0;
+    this.rowProjectionLastError = '';
+    this.publishRowProjectionHeight('', 0);
+  }
+
   private overlayResponseRegion(): Rectangle | Rectangle[] {
     if (this.nodeLaneMode()) {
       // 原位通道：**只有**逐节点矩形接收交互，其余一律透传给正文。
@@ -6388,6 +6550,7 @@ export struct DesktopNativePluginSurface {
         this.readyDoc = false;
         this.bodyReady = false;
         this.generalInlineHeight = 0;
+        this.resetRowProjectionHeight();
         this.approvalContentHeight = 0;
         this.approvalExpired = false;
         this.inlineMenuActionConsumed = false;
@@ -6741,7 +6904,7 @@ export struct DesktopNativePluginSurface {
           (this.nodeLaneMode() ? HitTestMode.Transparent : HitTestMode.Default)))
     }
     .width('100%').height(this.rowProjectionMode() ?
-      (this.rowProjectionHeight > 0 ? this.rowProjectionHeight : ROW_PROJECTION_PROBE_HEIGHT) :
+      this.rowProjectionLayoutHeight() :
       this.sidebarSlotMode() ?
       (this.sidebarSlotHeight > 0 ? this.sidebarSlotHeight : SIDEBAR_SLOT_PROBE_HEIGHT) :
       this.sidebarFooterMode() ?

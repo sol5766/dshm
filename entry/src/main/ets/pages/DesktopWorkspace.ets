@@ -294,6 +294,14 @@ const SIDEBAR_HANDLE_WIDTH: number = 7;
 // 侧栏行内投影的宽容期：指针在「行 ↔ 投影卡」之间移动时会先丢一侧的悬停，
 // 320ms 足够跨过中间那一行的高度，又短到不会让卡无故赖着不走。
 const ROW_PROJECTION_HOLD_MS: number = 320;
+// 行内投影卡的几何约束：与桌面原生插件面的行投影上限同口径，卡不越出工作台。
+const ROW_PROJECTION_MAX_HEIGHT: number = 420;
+const ROW_PROJECTION_PROBE_HEIGHT: number = 48;
+const ROW_PROJECTION_MAX_WIDTH: number = 320;
+const ROW_PROJECTION_MIN_WIDTH: number = 200;
+const ROW_PROJECTION_RIGHT_GAP: number = 16;
+const ROW_PROJECTION_EDGE_GAP: number = 8;
+const ROW_PROJECTION_SIDEBAR_GAP: number = 6;
 // 窗口窄于 1024px 时侧栏自动收起（ui-layout 的 columns.ts SIDEBAR_AUTO_COLLAPSE）。
 const SIDEBAR_AUTO_COLLAPSE_WIDTH: number = 1024;
 // 右侧坞最窄 300px、最多占窗口 70%：ui-layout 的 columns.ts 里 RIGHTBAR_MIN / RIGHTBAR_MAX_RATIO。
@@ -411,6 +419,8 @@ interface DesktopSidebarRowProjectionRect {
   x: number;
   y: number;
   width: number;
+  /** 当前会话实测高度（0 = 尚未测到／已清空，宿主只保留探测条）。 */
+  height: number;
 }
 
 interface DesktopSessionFeedbackScope {
@@ -653,6 +663,7 @@ struct DesktopWorkspace {
   /** 用户拖出来的侧栏宽度；0 表示还没拖过，按窗口比例自适应。 */
   @State private sidebarUserWidth: number = 0;
   @State private sidebarGripHover: boolean = false;
+  @State private sidebarResizing: boolean = false;
   private sidebarDragStart: number = 0;
   private sidebarManualCollapsed: boolean = false;
   /** 收起第一段：整列内容在冻结宽度上淡出（对应 WebUI .fading > * 的 150ms opacity 过渡）。 */
@@ -891,7 +902,7 @@ struct DesktopWorkspace {
   /** 会话行按下态：与工作区行一致，底色铺满整行（含右侧置顶 / 归档 / 更多）。 */
   @State private pressedSessionRow: string = '';
   /**
-   * 侧栏行内投影的锚点行：最近一次悬停 / 键盘聚焦 / 菜单展开的那一行。
+   * 侧栏行内投影的锚点行：最近一次悬停 / 键盘聚焦的那一行（菜单开启的行不投影）。
    *
    * 卡贴在行下沿、会盖住下一行，所以指针从行挪到卡上时行悬停先丢——这里留一段
    * 宽容期（见 holdRowProjection / releaseRowProjectionSoon），卡自己的悬停回执也
@@ -899,6 +910,9 @@ struct DesktopWorkspace {
    */
   @State private rowProjectionAnchor: string = '';
   private rowProjectionHoldTimer: number = -1;
+  /** 行内投影实测高度的归属会话与高度：只认当前目标行，换行／清空／错误即收回。 */
+  @State private rowProjectionMeasuredSession: string = '';
+  @State private rowProjectionMeasuredHeight: number = 0;
   @State private hoveredWorkspaceRow: string = '';
   @State private focusedWorkspaceRow: string = '';
   @State private menuWorkspaceRow: string = '';
@@ -4030,6 +4044,8 @@ struct DesktopWorkspace {
     if (this.panel === 'conversation-views') { this.panel = 'session'; }
     // 正文槽注册清单随会话走：切换即收回计数，避免上一会话的注册项把新会话入口点亮。
     this.chatBodySlotCount = 0;
+    // 行内投影的高度与锚点同样属于旧会话：切会话立刻收回，不让旧高度落在新行上。
+    this.suspendRowProjection();
   }
 
   /** 宿主失联（ready 掉线）同样销毁：浮层没有宿主就没有可画的内容。 */
@@ -4043,6 +4059,7 @@ struct DesktopWorkspace {
       this.forgeReviewRegistered = false;
       if (this.panel === 'forge-review') { this.panel = 'session'; }
       this.chatBodySlotCount = 0;
+      this.suspendRowProjection();
     }
   }
 
@@ -6264,8 +6281,8 @@ struct DesktopWorkspace {
     if (this.sidebarRowContext !== undefined) { this.closeSidebarRowContext(); }
     // Opening any popup supersedes a pending Back restore, including on the same anchor.
     this.cancelSidebarRowRestore();
-    // 行菜单展开也算「这一行正在用」，行内投影跟着这行走（关掉后由宽容期收回）。
-    if (!workspace) { this.holdRowProjection(id); }
+    // 行菜单展开期间禁止给本行投影；收回本行锚点与实测高度，别让菜单和卡叠在一起。
+    if (!workspace) { this.suppressRowProjectionForMenu(id); }
     this.sidebarMenuKeyboard = this.keyboardModality;
     if (focus) { this.requestSidebarRowFocus(this.sidebarRowBodyId(workspace, id)); }
     this.sidebarRowContext = { workspace: workspace, id: id,
@@ -6781,6 +6798,7 @@ struct DesktopWorkspace {
   }
 
   private collapseSidebarAnimated(): void {
+    this.suspendRowProjection();
     this.sidebarAnimating = true;
     this.sidebarAnimTarget = true;
     // 冻结在展开宽度：整列内容按展开态排版，轨道收窄只裁切不重排，
@@ -6848,6 +6866,7 @@ struct DesktopWorkspace {
   /** 直接切换收起态（窗口缩放 / 搜索 / 归档等非按钮路径）：轨道与手柄同步落位，不走动画。 */
   private setSidebarCollapsedNow(collapsed: boolean): void {
     this.cancelSidebarAnimation();
+    if (collapsed) { this.suspendRowProjection(); }
     this.sidebarCollapsed = collapsed;
     this.sidebarTrackWidth = collapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
     this.sidebarHandleWidth = collapsed ? 0 : SIDEBAR_HANDLE_WIDTH;
@@ -8508,6 +8527,8 @@ struct DesktopWorkspace {
   }
 
   private startSidebarResize(): void {
+    this.sidebarResizing = true;
+    this.suspendRowProjection();
     this.sidebarDragStart = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
   }
 
@@ -8520,6 +8541,7 @@ struct DesktopWorkspace {
   }
 
   private finishSidebarResize(commit: boolean): void {
+    this.sidebarResizing = false;
     const width = this.sidebarUserWidth > 0 ? this.clampSidebarWidth(this.sidebarUserWidth) : this.sidebarDragStart;
     this.sidebarWidth = commit ? width : this.sidebarDragStart;
     this.sidebarTrackWidth = this.sidebarWidth;
@@ -8532,6 +8554,7 @@ struct DesktopWorkspace {
   }
 
   private startDockResize(split: boolean): void {
+    this.suspendRowProjection();
     this.dockResizeSession = this.sessionId;
     this.dockResizeStart = split ? this.rightDock.fraction : this.dockWidth();
   }
@@ -10543,6 +10566,7 @@ struct DesktopWorkspace {
 
   private beginWorkspaceDrag(event: GestureEvent, group: DesktopWorkspaceGroup): void {
     if (!this.canDragWorkspace(group.id)) { return; }
+    this.suspendRowProjection();
     this.workspaceDropBands = this.workspaceTargets(group.id);
     this.workspaceDragTitle = this.accessibilityLabel(group.title);
     this.workspaceDragId = group.id;
@@ -10734,6 +10758,7 @@ struct DesktopWorkspace {
 
   private beginSessionDrag(event: GestureEvent, groupId: string, session: SessionListItem, archived: boolean): void {
     if (!this.canDragSession(session, archived)) { return; }
+    this.suspendRowProjection();
     this.sessionDrag = { owner: this.sessionId, groupId: groupId, session: session, pinned: this.pinned.includes(session.id) };
     this.updateSessionDrag(event);
   }
@@ -12451,6 +12476,7 @@ struct DesktopWorkspace {
 
   private beginDockDrag(event: GestureEvent, index: number, tab: DesktopDockTab, moving: boolean): void {
     if (!moving && this.dockPanActive) { return; }
+    this.suspendRowProjection();
     this.dockPrimaryPress = undefined;
     this.dockPanActive = moving;
     this.dockDrag = { session: this.sessionId, pane: index, tab: tab.id };
@@ -13790,50 +13816,156 @@ struct DesktopWorkspace {
   }
 
   /**
-   * 侧栏行内投影的目标行：悬停 / 键盘焦点 / 行菜单展开的那一条尚存会话行。
+   * 侧栏行内投影的目标行：悬停 / 键盘焦点的那一条尚存会话行。
    *
-   * 与 WebUI 的 `@media (hover:hover)` 同口径——指针真的落在行上、或真实键盘焦点在行内、
-   * 或该行菜单展开时才给扩展位；空行、已归档、子代理行不投影。工作台未就绪、设置页打开、
-   * 页面不可见或原版全局浮层正开着时整层不挂。
-   * 宽容期内的锚点行同样算目标：指针挪到卡上时行悬停已经丢了，但卡还得留着让人点。
+   * 与 WebUI 的 `@media (hover:hover)` 同口径——指针真的落在行上、或真实键盘焦点在行内
+   * 时才给扩展位；空行、已归档、子代理行不投影。正开着菜单的行、任何拖拽进行中、
+   * 侧栏收起、工作台未就绪、设置页打开、页面不可见或原版全局浮层正开着时整层不挂。
+   * 别的行出现新悬停时仍照常允许切换。宽容期内的锚点行同样算目标：指针挪到卡上时
+   * 行悬停已经丢了，但卡还得留着让人点。
    */
   private rowProjectionTarget(): string {
     if (!this.pluginShellLaunchable() || this.pluginShellVisible()) { return ''; }
+    if (this.sidebarCollapsed || this.rowProjectionDragging()) { return ''; }
     const live: string = this.rowProjectionLiveRow();
     const id: string = live.length > 0 ? live : this.rowProjectionAnchor;
-    if (id.length === 0 || !this.pluginShellRowLive(false, id) || this.sessionRowBounds.get(id) === undefined) {
+    if (id.length === 0 || this.rowProjectionMenuOpen(id) ||
+      !this.pluginShellRowLive(false, id) || this.sessionRowBounds.get(id) === undefined) {
       return '';
     }
     return id;
   }
 
-  /** 真正处于悬停 / 键盘焦点 / 菜单展开的行（不含宽容期锚点）。 */
+  /** 无悬停行时落在键盘焦点行，但菜单开启的行、正在被拖拽的行都不投影。 */
   private rowProjectionLiveRow(): string {
-    return this.menuSessionRow.length > 0 ? this.menuSessionRow :
-      this.hoveredSessionRow.length > 0 ? this.hoveredSessionRow :
-      this.keyboardModality && this.focusedSessionRow.length > 0 ? this.focusedSessionRow : '';
+    const hovered: string = this.hoveredSessionRow;
+    if (hovered.length > 0 && !this.rowProjectionMenuOpen(hovered)) { return hovered; }
+    const focused: string = this.focusedSessionRow;
+    if (this.keyboardModality && focused.length > 0 && !this.rowProjectionMenuOpen(focused)) {
+      return focused;
+    }
+    return '';
+  }
+
+  /** 该会话行的菜单是否正在展开（上下文是权威状态，menuSessionRow 为同步镜像）。 */
+  private rowProjectionMenuOpen(id: string): boolean {
+    return id.length > 0 && (this.menuSessionRow === id || this.sidebarRowContextMatches(false, id));
+  }
+
+  /** 任何行／坞／侧栏拖拽期间都不挂行内投影，避免卡跟着被拖动的行乱跳或挡落点。 */
+  private rowProjectionDragging(): boolean {
+    return this.sessionDrag !== undefined || this.workspaceDragId.length > 0 || this.sidebarResizing ||
+      this.dockDragTitle.length > 0 || this.dockDragWidth > 0 || this.dockDragFraction > 0;
+  }
+
+  /** 清空实测高度：换行、清空、错误、拖拽或菜单开启时绝不保留旧高度。 */
+  private resetRowProjectionMeasurement(): void {
+    if (this.rowProjectionMeasuredSession.length > 0 || this.rowProjectionMeasuredHeight !== 0) {
+      this.rowProjectionMeasuredSession = '';
+      this.rowProjectionMeasuredHeight = 0;
+    }
+  }
+
+  /** 收回锚点与实测高度并取消宽容期定时器。 */
+  private suspendRowProjection(): void {
+    this.cancelRowProjectionHold();
+    if (this.rowProjectionAnchor.length > 0) { this.rowProjectionAnchor = ''; }
+    this.resetRowProjectionMeasurement();
+  }
+
+  /** 只收回正在开启菜单的那一行的投影，不影响另一行刚建立的新悬停。 */
+  private suppressRowProjectionForMenu(id: string): void {
+    if (this.rowProjectionMeasuredSession === id) { this.resetRowProjectionMeasurement(); }
+    if (this.rowProjectionAnchor === id) {
+      this.cancelRowProjectionHold();
+      this.rowProjectionAnchor = '';
+    }
+  }
+
+  /**
+   * 行投影实测高度回填：只接受精确等于当前目标会话的回调。
+   * 别的行／旧行的迟到回调直接丢弃；当前行清空或错误（<=0 / 非有限数）即归零。
+   */
+  private applyRowProjectionHeight(sessionId: string, height: number): void {
+    if (sessionId.length === 0) {
+      if (this.rowProjectionTarget().length === 0) { this.resetRowProjectionMeasurement(); }
+      return;
+    }
+    const target: string = this.rowProjectionTarget();
+    if (sessionId !== target) {
+      if (target.length === 0 && sessionId === this.rowProjectionMeasuredSession) {
+        this.resetRowProjectionMeasurement();
+      }
+      return;
+    }
+    if (!Number.isFinite(height) || height <= 0) {
+      if (this.rowProjectionMeasuredSession === sessionId) { this.resetRowProjectionMeasurement(); }
+      return;
+    }
+    // 父层实测必须与当前可用高度上限收敛，窗口变矮时保留同一张卡而不是整棵销毁重挂。
+    const cap: number = Math.min(ROW_PROJECTION_MAX_HEIGHT, this.rowProjectionMaxCardHeight());
+    const next: number = Math.min(Math.floor(height), cap);
+    if (next <= 0) {
+      if (this.rowProjectionMeasuredSession === sessionId) { this.resetRowProjectionMeasurement(); }
+      return;
+    }
+    if (this.rowProjectionMeasuredSession !== sessionId || this.rowProjectionMeasuredHeight !== next) {
+      this.rowProjectionMeasuredSession = sessionId;
+      this.rowProjectionMeasuredHeight = next;
+    }
+  }
+
+  /**
+   * 行投影高度上限：默认 420vp，同时按 workbenchBounds 真实高度给上下各留 8vp。
+   * 窗口变矮时组件按同一实测自然高度重新限幅并回传，卡不会被直接裁出工作台。
+   */
+  private rowProjectionMaxCardHeight(): number {
+    const origin: Area | undefined = this.workbenchBounds;
+    const boundsHeight: number = origin !== undefined ? Number(origin.height) : 0;
+    const stateHeight: number = this.workbenchHeight;
+    const workbenchHeight: number = Number.isFinite(boundsHeight) && boundsHeight > 0 ? boundsHeight : stateHeight;
+    if (!Number.isFinite(workbenchHeight) || workbenchHeight <= 0) { return ROW_PROJECTION_MAX_HEIGHT; }
+    const available: number = Math.floor(workbenchHeight - ROW_PROJECTION_EDGE_GAP * 2);
+    if (!(available > 0)) { return 1; }
+    return Math.max(1, Math.min(ROW_PROJECTION_MAX_HEIGHT, available));
+  }
+
+  /** 当前会话已测到的高度：会话不精确一致或数值无效一律按未测到处理。 */
+  private rowProjectionMeasuredFor(id: string): number {
+    if (id.length === 0 || this.rowProjectionMeasuredSession !== id) { return 0; }
+    const measured: number = this.rowProjectionMeasuredHeight;
+    if (!Number.isFinite(measured) || measured <= 0) { return 0; }
+    const cap: number = Math.min(ROW_PROJECTION_MAX_HEIGHT, this.rowProjectionMaxCardHeight());
+    return Math.max(1, Math.min(Math.floor(measured), cap));
   }
 
   /** 把行内投影钉在这一行上；同一次交互里重复调用不会重置宽容期。 */
   private holdRowProjection(id: string): void {
+    if (this.rowProjectionDragging()) { return; }
     if (id.length === 0) {
       this.releaseRowProjectionSoon();
       return;
     }
     this.cancelRowProjectionHold();
-    if (this.rowProjectionAnchor !== id) { this.rowProjectionAnchor = id; }
+    if (this.rowProjectionAnchor !== id) {
+      this.resetRowProjectionMeasurement();
+      this.rowProjectionAnchor = id;
+    }
   }
 
   /**
    * 宽容期：指针从行挪到卡、从卡挪回行都会先触发一次「离开」，320ms 内另一侧接手就继续留。
-   * 到点仍没有行处于悬停 / 焦点 / 菜单态才真正收起。
+   * 到点仍没有可用行处于悬停 / 焦点态才真正收起，并同步清掉实测高度。
    */
   private releaseRowProjectionSoon(): void {
     if (this.rowProjectionAnchor.length === 0) { return; }
     this.cancelRowProjectionHold();
     this.rowProjectionHoldTimer = setTimeout((): void => {
       this.rowProjectionHoldTimer = -1;
-      if (this.rowProjectionLiveRow().length === 0) { this.rowProjectionAnchor = ''; }
+      if (this.rowProjectionLiveRow().length === 0) {
+        this.rowProjectionAnchor = '';
+        this.resetRowProjectionMeasurement();
+      }
     }, ROW_PROJECTION_HOLD_MS);
   }
 
@@ -13861,19 +13993,45 @@ struct DesktopWorkspace {
    * 侧栏本身始终可点，卡也就能做成可交互的。
    */
   private rowProjectionRect(id: string): DesktopSidebarRowProjectionRect {
+    const empty: DesktopSidebarRowProjectionRect = { x: 0, y: 0, width: 0, height: 0 };
+    if (id.length === 0 || this.rowProjectionMenuOpen(id) || this.rowProjectionDragging()) { return empty; }
     const area: Area | undefined = this.sessionRowBounds.get(id);
     const origin: Area | undefined = this.workbenchBounds;
     const list: Area | undefined = this.sidebarListBounds;
-    if (area === undefined || origin === undefined || list === undefined) { return { x: 0, y: 0, width: 0 }; }
-    const height: number = Number(area.height);
+    // 状态值既作兜底也作为依赖：窗口缩放时触发本层重算，真实几何优先取 workbenchBounds。
+    const stateWidth: number = this.workbenchWidth;
+    const stateHeight: number = this.workbenchHeight;
+    const sidebarTrack: number = this.sidebarTrackWidth;
+    if (area === undefined || origin === undefined || list === undefined) { return empty; }
+    const boundsWidth: number = Number(origin.width);
+    const boundsHeight: number = Number(origin.height);
+    const workbenchWidth: number = Number.isFinite(boundsWidth) && boundsWidth > 0 ? boundsWidth : stateWidth;
+    const workbenchHeight: number = Number.isFinite(boundsHeight) && boundsHeight > 0 ? boundsHeight : stateHeight;
+    if (!Number.isFinite(workbenchWidth) || !Number.isFinite(workbenchHeight) ||
+      workbenchWidth <= 0 || workbenchHeight <= 0) { return empty; }
+    const rowHeight: number = Number(area.height);
+    const rowTop: number = Number(area.globalPosition.y) - Number(origin.globalPosition.y);
     const listRight: number = Number(list.globalPosition.x) + Number(list.width) - Number(origin.globalPosition.x);
-    if (!(height > 0) || !(listRight > 0) || listRight >= this.workbenchWidth - 80) { return { x: 0, y: 0, width: 0 }; }
-    const x: number = Math.round(listRight) + 6;
-    return {
-      x: x,
-      y: Number(area.globalPosition.y) - Number(origin.globalPosition.y),
-      width: Math.max(200, Math.min(320, this.workbenchWidth - x - 16))
-    };
+    if (!(rowHeight > 0) || !Number.isFinite(rowTop) || !Number.isFinite(listRight) || !(listRight > 0)) {
+      return empty;
+    }
+    // 保留原位落点（列表右缘外 6vp），同时以真实侧栏轨道右缘兜底夹紧，绝不盖住侧栏。
+    const sidebarRight: number = Number.isFinite(sidebarTrack) && sidebarTrack > 0 ? Math.ceil(sidebarTrack) : 0;
+    const x: number = Math.max(Math.round(listRight) + ROW_PROJECTION_SIDEBAR_GAP, sidebarRight);
+    const availableWidth: number = workbenchWidth - x - ROW_PROJECTION_RIGHT_GAP;
+    if (!(availableWidth >= ROW_PROJECTION_MIN_WIDTH)) { return empty; }
+    const width: number = Math.min(ROW_PROJECTION_MAX_WIDTH, availableWidth);
+    const maxCardHeight: number = this.rowProjectionMaxCardHeight();
+    const measuredHeight: number = this.rowProjectionMeasuredFor(id);
+    // 未测到／已清空时宿主只保留 48vp 探测条（同样按可用上限收敛）；已测高度按当前上限收缩，
+    // 窗口变矮时仍保持挂载让子组件收到新上限并按新高度滚动，放大后由子组件自然高度回填恢复。
+    const probeHeight: number = Math.min(ROW_PROJECTION_PROBE_HEIGHT, maxCardHeight);
+    const layoutHeight: number = measuredHeight > 0 ? measuredHeight : probeHeight;
+    if (!(layoutHeight > 0) || layoutHeight > workbenchHeight - ROW_PROJECTION_EDGE_GAP * 2) { return empty; }
+    const maxY: number = Math.max(ROW_PROJECTION_EDGE_GAP,
+      workbenchHeight - layoutHeight - ROW_PROJECTION_EDGE_GAP);
+    const y: number = Math.min(Math.max(rowTop, ROW_PROJECTION_EDGE_GAP), maxY);
+    return { x: x, y: y, width: width, height: measuredHeight };
   }
 
   /**
@@ -13891,7 +14049,11 @@ struct DesktopWorkspace {
     if (this.rowProjectionRect(this.rowProjectionTarget()).width > 0) {
       DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW,
         sessionId: this.rowProjectionTarget(), compact: true,
-        onRowProjectionHover: (hovered: boolean): void => { this.rowProjectionHover(hovered); } })
+        rowProjectionMaxHeight: this.rowProjectionMaxCardHeight(),
+        onRowProjectionHover: (hovered: boolean): void => { this.rowProjectionHover(hovered); },
+        onRowProjectionHeight: (sessionId: string, height: number): void => {
+          this.applyRowProjectionHeight(sessionId, height);
+        } })
         .width(this.rowProjectionRect(this.rowProjectionTarget()).width)
         .position({ x: this.rowProjectionRect(this.rowProjectionTarget()).x,
           y: this.rowProjectionRect(this.rowProjectionTarget()).y })
@@ -14050,12 +14212,14 @@ struct DesktopWorkspace {
       this.ShellSlotRegistryProbe()
       // 整壳槽位：九个第三方槽各按原生位置挂一块透明宿主，未注册时不出现。
       this.ShellSlotProjectionLayer()
-      // 侧栏行内投影：只跟当前悬停 / 聚焦 / 展开菜单的那一行，位置与高度都由原生给。
-      this.SidebarRowProjectionLayer()
       // 侧栏页脚投影：账号行之上、与侧栏同宽；高度由原版槽位实测回填（0 = 没有第三方内容）。
       if (this.sidebarFooterVisible()) {
         this.SidebarFooterLayer()
       }
+      // 侧栏行内投影：只跟当前悬停 / 聚焦 / 展开菜单的那一行，位置与高度都由原生给。
+      // 与页脚投影同处顶层 Stack、默认 zIndex 相同，后挂者在上：必须排在页脚之后，
+      // 行卡才盖得住页脚投影里的上下文按钮；同时仍早于菜单 / 弹窗等上层浮层。
+      this.SidebarRowProjectionLayer()
       if (this.pluginCatalogBootstrapNeeded()) {
         this.PluginCatalogBootstrap()
       }

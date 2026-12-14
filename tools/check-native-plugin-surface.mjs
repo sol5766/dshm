@@ -31,6 +31,10 @@ const pluginDetailStringsEn = readFileSync(
   new URL('../entry/src/main/resources/en_US/element/desktop_plugin_detail_header.json', import.meta.url), 'utf8');
 const slotContract = JSON.parse(readFileSync(
   new URL('../tools/lib/webui-slot-contract.json', import.meta.url), 'utf8'));
+const desktopSurfaceTokensBase = JSON.parse(readFileSync(
+  new URL('../entry/src/main/resources/base/element/desktop_surface_tokens.json', import.meta.url), 'utf8'));
+const desktopSurfaceTokensDark = JSON.parse(readFileSync(
+  new URL('../entry/src/main/resources/dark/element/desktop_surface_tokens.json', import.meta.url), 'utf8'));
 const modeConstants = Object.fromEntries([...nativeSurface.matchAll(
   /export const (DESKTOP_NATIVE_PLUGIN_MODE_[A-Z_]+): string = '([^']+)';/g,
 )].map((match) => [match[1], match[2]]));
@@ -150,12 +154,13 @@ function boot(source, mode, fixture = {}) {
     __ModuleLoader__: { load: (item) => { apply = item.factory(() => react).apply; } },
     document: {
       documentElement: fixture.documentElement ?? node,
-      head: { appendChild() {} },
+      head: fixture.documentHead ?? { appendChild() {}, removeChild() {} },
       body: fixture.documentBody ?? null,
       querySelector: fixture.querySelector ?? (() => null),
       querySelectorAll: documentQueryAll,
       createElement: () => ({ dataset: {} }),
       createRange: fixture.createRange,
+      elementFromPoint: fixture.elementFromPoint,
       addEventListener() {},
       removeEventListener() {},
     },
@@ -5471,15 +5476,23 @@ function checkSidebarSessionDetails(source) {
  */
 function checkSidebarSessionRow(source) {
   let markers = [];
+  let overlay = null;
   let opened = 0;
+  const VIEWPORT_WIDTH = 800;
+  const VIEWPORT_HEIGHT = 600;
   const ownStyleOf = (node) => (node !== null && node !== undefined && node.style && node.style.__own
     ? node.style.__own : new Map());
   const styleSheet = (entries = {}) => {
     const own = new Map(Object.entries(entries));
+    const priorities = new Map();
     const inline = {
       getPropertyValue: (prop) => (own.has(prop) ? String(own.get(prop)) : ''),
-      setProperty: (prop, value) => { own.set(prop, String(value)); },
-      removeProperty: (prop) => { own.delete(prop); },
+      getPropertyPriority: (prop) => (priorities.has(prop) ? String(priorities.get(prop)) : ''),
+      setProperty: (prop, value, priority) => {
+        own.set(prop, String(value));
+        priorities.set(prop, priority === undefined ? '' : String(priority));
+      },
+      removeProperty: (prop) => { own.delete(prop); priorities.delete(prop); },
     };
     for (const prop of ['display', 'visibility', 'opacity', 'position', 'width', 'height']) {
       Object.defineProperty(inline, prop, {
@@ -5521,7 +5534,7 @@ function checkSidebarSessionRow(source) {
   const makeNode = (spec = {}) => {
     const attrs = new Map(Object.entries(spec.attrs ?? {}).map(([key, value]) => [key, String(value)]));
     const childElements = [];
-    const rect = spec.rect ?? { left: 0, top: 0, width: 0, height: 0 };
+    let rect = spec.rect ?? { left: 0, top: 0, width: 0, height: 0 };
     const node = {
       tagName: String(spec.tagName ?? 'DIV').toUpperCase(),
       nodeType: 1,
@@ -5535,8 +5548,12 @@ function checkSidebarSessionRow(source) {
       removeAttribute(name) { attrs.delete(name); if (name === 'hidden') node.hidden = false; },
       appendChild(child) { child.parentElement = node; childElements.push(child); return child; },
       replaceChildren(...next) {
+        for (const child of childElements) child.parentElement = null;
         childElements.length = 0;
         for (const child of next) node.appendChild(child);
+      },
+      __setRect(next) {
+        rect = { ...rect, ...next };
       },
       get children() { return childElements; },
       get childNodes() {
@@ -5564,6 +5581,13 @@ function checkSidebarSessionRow(source) {
           current = current.parentElement;
         }
         return false;
+      },
+      get isConnected() {
+        let current = node;
+        while (current !== null && current !== undefined && current.parentElement) {
+          current = current.parentElement;
+        }
+        return current === html || current === body;
       },
       querySelectorAll(selector) {
         const found = [];
@@ -5600,17 +5624,27 @@ function checkSidebarSessionRow(source) {
   };
   const computedStyle = (node) => {
     const own = ownStyleOf(node);
-    let visibility = own.has('visibility') ? String(own.get('visibility')) : '';
-    let current = node !== null && node !== undefined ? node.parentElement : null;
-    while (visibility.length === 0 && current !== null && current !== undefined) {
-      const parentOwn = ownStyleOf(current);
-      if (parentOwn.has('visibility')) visibility = String(parentOwn.get('visibility'));
-      current = current.parentElement;
-    }
+    const inherited = (name) => {
+      let value = own.has(name) ? String(own.get(name)) : '';
+      let current = node !== null && node !== undefined ? node.parentElement : null;
+      while (value.length === 0 && current !== null && current !== undefined) {
+        const parentOwn = ownStyleOf(current);
+        if (parentOwn.has(name)) value = String(parentOwn.get(name));
+        current = current.parentElement;
+      }
+      return value;
+    };
+    const visibility = inherited('visibility');
+    const pointerEvents = own.has('pointerEvents') ? String(own.get('pointerEvents'))
+      : (own.has('pointer-events') ? String(own.get('pointer-events')) : inherited('pointerEvents'));
+    const colorScheme = own.has('colorScheme') ? String(own.get('colorScheme'))
+      : (own.has('color-scheme') ? String(own.get('color-scheme')) : '');
     const style = {
       display: own.has('display') ? String(own.get('display')) : 'block',
       visibility: visibility.length > 0 ? visibility : 'visible',
       opacity: own.has('opacity') ? String(own.get('opacity')) : '1',
+      pointerEvents: pointerEvents.length > 0 ? pointerEvents : 'auto',
+      colorScheme,
     };
     style.getPropertyValue = (prop) => {
       if (Object.prototype.hasOwnProperty.call(style, prop)) return style[prop];
@@ -5677,6 +5711,42 @@ function checkSidebarSessionRow(source) {
   const hiddenTextNode = (text = '隐藏的扩展文本') => makeNode({
     tagName: 'DIV', text, style: { display: 'none' },
   });
+  // 真实 DOM 树：html > body > 当前 markers（+ 测试遮挡层），elementFromPoint 按
+  // 计算样式、几何和绘制顺序做命中，离屏 / 被遮挡 / inert / pointer-events:none 不命中。
+  const html = makeNode({
+    tagName: 'HTML', style: { display: 'block', visibility: 'visible' },
+    rect: { left: 0, top: 0, width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT },
+  });
+  html.clientWidth = VIEWPORT_WIDTH;
+  html.clientHeight = VIEWPORT_HEIGHT;
+  const body = makeNode({
+    tagName: 'BODY', style: { display: 'block', visibility: 'visible' },
+    rect: { left: 0, top: 0, width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT },
+  });
+  html.appendChild(body);
+  const elementFromPoint = (x, y) => {
+    if (!(x >= 0) || !(x < VIEWPORT_WIDTH) || !(y >= 0) || !(y < VIEWPORT_HEIGHT)) return null;
+    let hit = null;
+    const visit = (node) => {
+      if (node.getAttribute('inert') !== null) return;
+      const computed = computedStyle(node);
+      if (computed.display === 'none') return;
+      const tag = node.tagName;
+      if (tag !== 'HTML' && tag !== 'BODY' && computed.display !== 'contents'
+        && computed.pointerEvents !== 'none'
+        && computed.visibility !== 'hidden' && computed.visibility !== 'collapse') {
+        const box = node.getBoundingClientRect();
+        if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) hit = node;
+      }
+      for (const child of node.children) visit(child);
+    };
+    visit(html);
+    return hit;
+  };
+  const mountMarkers = () => {
+    const mounted = overlay === null ? markers : [...markers, overlay];
+    body.replaceChildren(...mounted);
+  };
   const state = boot(source, 'sidebar-session-row', {
     globals: {
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
@@ -5687,9 +5757,17 @@ function checkSidebarSessionRow(source) {
       setTimeout: () => { throw new Error('sidebar-session-row must not schedule a retry'); },
       clearTimeout() {},
       getComputedStyle: computedStyle,
+      innerWidth: VIEWPORT_WIDTH,
+      innerHeight: VIEWPORT_HEIGHT,
     },
-    querySelectorAll: (selector) => selector === '[data-dshm-native-sidebar-session-row]' ? markers : [],
-    documentBody: {},
+    querySelectorAll: (selector) => {
+      if (selector !== '[data-dshm-native-sidebar-session-row]') return [];
+      mountMarkers();
+      return markers;
+    },
+    documentElement: html,
+    documentBody: body,
+    elementFromPoint,
     createRange,
   });
   const api = state.api;
@@ -5744,6 +5822,87 @@ function checkSidebarSessionRow(source) {
   assert.equal(snapshot.error, '');
   assert.equal(snapshot.sessionId, 's');
   assert.equal(opened, 0, 'row content growth must never adopt a session');
+
+  // ── 行投影前景交接：原生 document start 的官方 #RRGGBB 优先；空白 / 非法值
+  //    退回 documentElement 自己的主题（data-ds-theme-source / colorScheme / 系统偏好），
+  //    绝不读被侧栏皮肤重写的祖先 color / --dsw-alias-label-primary。
+  const FOREGROUND_PROP = '--dshm-native-row-foreground';
+  const markerForeground = (node) => {
+    const own = ownStyleOf(node);
+    return own.has(FOREGROUND_PROP) ? String(own.get(FOREGROUND_PROP)) : '';
+  };
+  const skinAncestorStyle = () => {
+    html.style.setProperty('color', '#f8f3e8');
+    html.style.setProperty('--dsw-alias-label-primary', '#f8f3e8');
+    body.style.setProperty('color', '#f8f3e8');
+    body.style.setProperty('--dsw-alias-label-primary', '#f8f3e8');
+  };
+  const clearSkinAncestorStyle = () => {
+    html.style.removeProperty('color');
+    html.style.removeProperty('--dsw-alias-label-primary');
+    body.style.removeProperty('color');
+    body.style.removeProperty('--dsw-alias-label-primary');
+  };
+  skinAncestorStyle();
+  html.removeAttribute('data-ds-theme-source');
+  html.style.removeProperty('colorScheme');
+  delete state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__;
+  delete state.sandbox.matchMedia;
+  markers = [richMarker('s', [richButton('Pin')])];
+  mountMarkers();
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+  assert.equal(markerForeground(markers[0]), '#0F1115',
+    'without the native handoff the marker must fall back to the documentElement light theme, not the sidebar skin');
+
+  state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__ = '#F9FAFB';
+  snapshot = api.snapshot();
+  assert.equal(markerForeground(markers[0]), '#F9FAFB',
+    'the native dark foreground must win over the sidebar skin for the row marker');
+  state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__ = '#0F1115';
+  snapshot = api.snapshot();
+  assert.equal(markerForeground(markers[0]), '#0F1115',
+    'the native light foreground must win over the sidebar skin for the row marker');
+
+  // 空白 / 非法值一律失效：退回 documentElement 主题（深 / 浅）。
+  html.setAttribute('data-ds-theme-source', 'dark');
+  state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__ = '';
+  snapshot = api.snapshot();
+  assert.equal(markerForeground(markers[0]), '#F9FAFB',
+    'a blank native foreground must fall back to the documentElement dark theme');
+  state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__ = '   ';
+  snapshot = api.snapshot();
+  assert.equal(markerForeground(markers[0]), '#F9FAFB',
+    'whitespace native foreground must fall back to the documentElement dark theme');
+  const illegalForegrounds = ['red', 'currentColor', '#fff', '#12345', '#1234567', '#GGGGGG',
+    ' #0F1115', '#0F1115 ', 'rgb(0, 0, 0)', 'rgba(15, 17, 21, 1)', '#0F1115;color:red',
+    'expression(#0F1115)', 123, null, true, { hex: '#F9FAFB' }];
+  for (const bad of illegalForegrounds) {
+    state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__ = bad;
+    snapshot = api.snapshot();
+    assert.equal(markerForeground(markers[0]), '#F9FAFB',
+      'illegal native foreground ' + JSON.stringify(bad) + ' must fall back to the documentElement dark theme');
+  }
+  html.setAttribute('data-ds-theme-source', 'light');
+  for (const bad of ['', '#FFF', 'red', 42]) {
+    state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__ = bad;
+    snapshot = api.snapshot();
+    assert.equal(markerForeground(markers[0]), '#0F1115',
+      'illegal or blank native foreground ' + JSON.stringify(bad) + ' must fall back to the documentElement light theme');
+  }
+  // 没有 data-ds-theme-source 时看 documentElement 的 color-scheme（仍不取祖先 color）。
+  html.removeAttribute('data-ds-theme-source');
+  delete state.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__;
+  html.style.setProperty('colorScheme', 'dark');
+  snapshot = api.snapshot();
+  assert.equal(markerForeground(markers[0]), '#F9FAFB',
+    'the documentElement dark color-scheme must be the fallback when the native handoff is absent');
+  html.style.setProperty('colorScheme', 'light');
+  snapshot = api.snapshot();
+  assert.equal(markerForeground(markers[0]), '#0F1115',
+    'the documentElement light color-scheme must be the fallback when the native handoff is absent');
+  html.style.removeProperty('colorScheme');
+  clearSkinAncestorStyle();
 
   markers = [richMarker('s', [])];
   snapshot = api.snapshot();
@@ -5882,8 +6041,65 @@ function checkSidebarSessionRow(source) {
   assert.equal(snapshot.error, 'sidebar-session-row-ambiguous',
     'duplicate matching markers with only hidden text must still report ambiguous');
 
+  // ── 真实 hit-test：视口内中心命中 marker 或其子树才 ready；离屏 / 被遮罩覆盖 /
+  //    inert / pointer-events:none 都不是可交互命中，必须报 not-hittable 而非 empty。
+  const hitMarker = richMarker('s', [richButton('Pin')]);
+  markers = [hitMarker];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true, 'the in-viewport marker hit at its center must be ready');
+  assert.equal(snapshot.error, '');
+
+  // 离屏：完全滑出右侧 / 左侧 ⇒ 可见交集为空，elementFromPoint 不可命中 ⇒ not-hittable。
+  hitMarker.__setRect({ left: 820, top: 20, width: 200, height: 40 });
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'an off-viewport marker must never be ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-not-hittable',
+    'an offscreen marker with visible content must report not-hittable, not empty');
+  hitMarker.__setRect({ left: -220, top: 20, width: 200, height: 40 });
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-not-hittable');
+  hitMarker.__setRect({ left: 10, top: 20, width: 200, height: 40 });
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true, 'restoring the marker into the viewport must restore readiness');
+  assert.equal(snapshot.error, '');
+
+  // 中心点被另一元素（抽屉遮罩层）覆盖 ⇒ elementFromPoint 返回覆盖层 ⇒ not-hittable。
+  overlay = makeNode({
+    tagName: 'DIV', attrs: { 'data-sidebar-mask': '' }, style: { display: 'block' },
+    rect: { left: 0, top: 0, width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT },
+  });
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'a marker covered at its center must never be ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-not-hittable');
+  overlay = null;
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true, 'removing the covering overlay must restore readiness');
+  assert.equal(snapshot.error, '');
+
+  // inert 标记自身（真实 modal / 全局安全保护）⇒ not-hittable。
+  hitMarker.setAttribute('inert', '');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-not-hittable',
+    'an inert marker must report not-hittable');
+  hitMarker.removeAttribute('inert');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+
+  // pointer-events:none ⇒ 不接命中 ⇒ not-hittable。
+  hitMarker.style.setProperty('pointerEvents', 'none');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-not-hittable',
+    'a pointer-events:none marker must report not-hittable');
+  hitMarker.style.removeProperty('pointerEvents');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+
   // 销毁前的正例，确保卸载发生在 ready 状态也能撤干净。
   markers = [richMarker('s', [richButton('Pin')])];
+  mountMarkers();
   snapshot = api.snapshot();
   assert.equal(snapshot.ready, true);
 
@@ -5893,6 +6109,21 @@ function checkSidebarSessionRow(source) {
     'the root mode attribute must be removed on unload');
   assert.equal(api.snapshot().ready, false, 'a destroyed row projection must never report ready');
   assert.equal(opened, 0);
+  assert.equal(ownStyleOf(markers[0]).has(FOREGROUND_PROP), false,
+    'unloading the row projection must restore the marker inline foreground property');
+
+  // 其它模式不参与行投影前景交接：带同一个全局启动也不得改写任何 marker / 属性。
+  const foreignMarker = richMarker('s', [richButton('Pin')]);
+  const foreignState = boot(source, 'settings', {
+    globals: { __DSHM_NATIVE_ROW_FOREGROUND__: '#F9FAFB' },
+    querySelectorAll: (selector) => (selector === '[data-dshm-native-sidebar-session-row]' ? [foreignMarker] : []),
+  });
+  assert.notEqual(foreignState.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'),
+    'sidebar-session-row', 'non-row modes must never adopt the row projection scope');
+  assert.equal(ownStyleOf(foreignMarker).has(FOREGROUND_PROP), false,
+    'non-row modes must not apply the row foreground handoff');
+  assert.equal(foreignState.sandbox.__DSHM_NATIVE_ROW_FOREGROUND__, '#F9FAFB',
+    'non-row modes must not consume or rewrite the row foreground global');
 }
 
 /**
@@ -5927,6 +6158,45 @@ function checkSidebarSessionRowSurface(source) {
     false, 'the failure gate must be a named predicate, not an inline expression');
   assert.ok(source.includes("if (this.rowProjectionMode()) { this.onRowProjectionHover(hovered); }"),
     'the row projection must report its own hover so the host can hold the anchor');
+  // 前景交接：只在该形态由 ArkUI 当前 desktop_surface_label_primary 资源解析真实 #RRGGBB，
+  // 经 document start 的 __DSHM_NATIVE_ROW_FOREGROUND__ 交给页面；校验失败则传空串由页面退根主题。
+  const resolveAt = source.indexOf('  private resolveRowProjectionForeground(): string {');
+  const resolveEnd = resolveAt >= 0 ? source.indexOf('\n  }\n', resolveAt) : -1;
+  assert.ok(resolveAt >= 0 && resolveEnd > resolveAt,
+    'the row projection must resolve its foreground from the current ArkUI resource');
+  const resolveBody = source.slice(resolveAt, resolveEnd);
+  assert.ok(resolveBody.includes("$r('app.color.desktop_surface_label_primary').id"),
+    'the row foreground must read the desktop_surface_label_primary resource, not a hardcoded light/dark value');
+  assert.ok(resolveBody.includes('getUIContext().getHostContext()?.resourceManager'),
+    'the row foreground must read the current host resource manager');
+  assert.ok(resolveBody.includes('getColorSync(resourceId)'),
+    'the row foreground must resolve the actual current #RRGGBB with getColorSync');
+  assert.ok(resolveBody.includes('raw & 0xFFFFFF'),
+    'the row foreground must strip the ARGB alpha channel before formatting #RRGGBB');
+  assert.ok(resolveBody.includes('toString(16).toUpperCase()') && resolveBody.includes("'#' + hex"),
+    'the row foreground must be formatted as uppercase #RRGGBB');
+  assert.ok(resolveBody.includes('/^[0-9A-F]{6}$/'),
+    'the row foreground must be strictly validated as six hex digits');
+  assert.ok(resolveBody.includes("return '';"),
+    'the row foreground must fall back to an empty string when the resource cannot be resolved');
+  const scriptsAt = source.indexOf('  private startScripts(): Array<ScriptItem> {');
+  const scriptsEnd = scriptsAt >= 0 ? source.indexOf('\n  }\n', scriptsAt) : -1;
+  assert.ok(scriptsAt >= 0 && scriptsEnd > scriptsAt, 'startScripts must stay extractable');
+  const scriptsBody = source.slice(scriptsAt, scriptsEnd);
+  assert.ok(scriptsBody.includes("const rowForegroundRaw: string = this.rowProjectionMode() ? this.resolveRowProjectionForeground() : '';"),
+    'the row foreground must only be resolved in the sidebar-session-row mode');
+  assert.ok(scriptsBody.includes("const rowForeground: string = /^#[0-9A-F]{6}$/.test(rowForegroundRaw) ? rowForegroundRaw : '';"),
+    'the row foreground handed to document start must be format-checked again');
+  assert.ok(scriptsBody.includes('const rowForegroundAssignment: string = this.rowProjectionMode() ?'),
+    'only the sidebar-session-row mode may assign the row foreground global');
+  assert.ok(scriptsBody.includes('globalThis.__DSHM_NATIVE_ROW_FOREGROUND__ = ${JSON.stringify(rowForeground)};'),
+    'document start must pass the validated row foreground through __DSHM_NATIVE_ROW_FOREGROUND__');
+  assert.equal(scriptsBody.split('globalThis.__DSHM_NATIVE_ROW_FOREGROUND__').length - 1, 1,
+    'the row foreground global must be assigned exactly once in the document start script');
+  assert.ok(scriptsBody.includes('globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};${rowForegroundAssignment}'),
+    'the row foreground handoff must ride document start together with the surface mode');
+  assert.equal(source.split('__DSHM_NATIVE_ROW_FOREGROUND__').length - 1, 1,
+    'the row foreground global may only be assigned once in the desktop surface document start');
   assert.ok(source.includes('if (this.rowProjectionMode()) { return false; }'),
     'the row projection must never take keyboard focus away from the native rows');
   // 行内投影 / 侧栏页脚 / 管理器 / 侧栏槽位 / 用户子槽都是"就地透明投影"：加载期不画居中卡。
@@ -9421,6 +9691,35 @@ if (process.argv.includes('--self-test')) {
     "\tif (list.length > 1) return { ready: false, error: 'sidebar-session-row-ambiguous' };\n", '');
   assert.ok(rowIgnoresAmbiguity !== original, 'expected row projection ambiguity mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRow(rowIgnoresAmbiguity));
+  // 行投影前景交接：忽略原生官方值 / 放行空白与非法值 / 丢掉 documentElement 主题退路 ⇒ 运行时门禁必须红。
+  const rowIgnoresForeground = original.replace(
+    '\tif (native.length > 0) return native;\n',
+    '\tif (native.length > 0 && false) return native;\n');
+  assert.ok(rowIgnoresForeground !== original,
+    'expected row foreground native-handoff mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRow(rowIgnoresForeground),
+    'ignoring the native #RRGGBB foreground must fail the row projection runtime gate');
+  const rowAcceptsIllegalForeground = original.replace(
+    'const SIDEBAR_SESSION_ROW_FOREGROUND_PATTERN = /^#[0-9A-Fa-f]{6}$/;',
+    'const SIDEBAR_SESSION_ROW_FOREGROUND_PATTERN = /^.*$/;');
+  assert.ok(rowAcceptsIllegalForeground !== original,
+    'expected row foreground format mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRow(rowAcceptsIllegalForeground),
+    'accepting blank or malformed native foreground values must fail the row projection runtime gate');
+  const rowDropsDocumentTheme = original.replace(
+    "\tif (source === 'dark') return true;\n",
+    "\tif (source === 'dark') return false;\n");
+  assert.ok(rowDropsDocumentTheme !== original,
+    'expected row foreground documentElement-theme mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRow(rowDropsDocumentTheme),
+    'losing the documentElement dark-theme fallback must fail the row projection runtime gate');
+  const rowForegroundReadsAncestor = original.replace(
+    "\treturn sidebarSessionRowDocumentDark() ? SIDEBAR_SESSION_ROW_FOREGROUND_DARK : SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT;\n",
+    "\ttry { const root = document.documentElement; const own = root && root.style; const skin = own && typeof own.getPropertyValue === 'function' ? String(own.getPropertyValue('color')) : ''; if (/^#[0-9A-Fa-f]{6}$/.test(skin)) return skin.toUpperCase(); } catch (error) {}\n\treturn sidebarSessionRowDocumentDark() ? SIDEBAR_SESSION_ROW_FOREGROUND_DARK : SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT;\n");
+  assert.ok(rowForegroundReadsAncestor !== original,
+    'expected row foreground skin-ancestor mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRow(rowForegroundReadsAncestor),
+    'reading a skin-rewritten ancestor color instead of the documentElement theme must fail the runtime gate');
   // 侧栏行内投影退回 heroOptionsUsableContent（只读 textContent / 语义元素，不看
   // display:none / visibility:hidden）⇒ 隐藏文本反例必须判红。
   const rowStart = original.indexOf('function scanSidebarSessionRow(sessionId) {');
@@ -9458,9 +9757,8 @@ if (process.argv.includes('--self-test')) {
     'expected row projection heroOptionsUsableContent fallback mutation to change source');
   assert.throws(() => checkSidebarSessionRow(rowUsesHeroOptionsUsable));
   // 行内投影宿主没内容也接命中、或没量到高度也露出 ⇒ ArkUI 半边必须红。
-  const rowAlwaysCaptures = nativeSurface.replace(
-    '    return this.bodyReady ? HitTestMode.Default : HitTestMode.None;\n  }\n\n  private overlayResponseRegion()',
-    '    return HitTestMode.Default;\n  }\n\n  private overlayResponseRegion()');
+  const rowAlwaysCaptures = replaceInMethod(nativeSurface, 'private rowProjectionHitMode(): HitTestMode {',
+    'return this.bodyReady ? HitTestMode.Default : HitTestMode.None;', 'return HitTestMode.Default;');
   assert.ok(rowAlwaysCaptures !== nativeSurface, 'expected row projection hit-test mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowAlwaysCaptures));
   const rowEmptyCardBlocks = nativeSurface.replace(
@@ -9474,7 +9772,36 @@ if (process.argv.includes('--self-test')) {
     'if (this.rowProjectionMode()) { return this.bodyReady; }');
   assert.ok(rowStealsFocus !== nativeSurface, 'expected row projection focus mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowStealsFocus));
-  const rowReadyWithoutHeight = nativeSurface.replace(
+  // 行投影前景交接：漏注入 / 所有模式都注入 / 读错资源 / 不校验格式 ⇒ ArkUI 静态门禁必须红。
+  const rowForegroundDropped = nativeSurface.replace(
+    'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};${rowForegroundAssignment}',
+    'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};');
+  assert.ok(rowForegroundDropped !== nativeSurface,
+    'expected row foreground document-start mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRowSurface(rowForegroundDropped),
+    'dropping the row foreground global from document start must fail the row projection gate');
+  const rowForegroundAllModes = nativeSurface.replace(
+    "const rowForegroundRaw: string = this.rowProjectionMode() ? this.resolveRowProjectionForeground() : '';",
+    'const rowForegroundRaw: string = this.resolveRowProjectionForeground();');
+  assert.ok(rowForegroundAllModes !== nativeSurface,
+    'expected row foreground mode-guard mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRowSurface(rowForegroundAllModes),
+    'resolving the row foreground in every mode must fail the row projection gate');
+  const rowForegroundWrongResource = nativeSurface.replace(
+    "$r('app.color.desktop_surface_label_primary').id",
+    "$r('app.color.desktop_surface_layer1').id");
+  assert.ok(rowForegroundWrongResource !== nativeSurface,
+    'expected row foreground resource mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRowSurface(rowForegroundWrongResource),
+    'using a non-label resource for the row foreground must fail the row projection gate');
+  const rowForegroundUnchecked = nativeSurface.replace(
+    "const rowForeground: string = /^#[0-9A-F]{6}$/.test(rowForegroundRaw) ? rowForegroundRaw : '';",
+    'const rowForeground: string = rowForegroundRaw;');
+  assert.ok(rowForegroundUnchecked !== nativeSurface,
+    'expected row foreground format-check mutation anchor was not found');
+  assert.throws(() => checkSidebarSessionRowSurface(rowForegroundUnchecked),
+    'handing an unchecked row foreground to document start must fail the row projection gate');
+  const rowReadyWithoutHeight = replaceInMethod(nativeSurface, 'private consume(text: string): void {',
     'this.bodyReady = next > 0;', 'this.bodyReady = exact && snapshot.ready;');
   assert.ok(rowReadyWithoutHeight !== nativeSurface, 'expected row projection height gate mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRowSurface(rowReadyWithoutHeight));
@@ -11615,9 +11942,2061 @@ function checkSidebarFactoryPanelRows(source) {
     'the panel id binding must only apply to the two panel row factory slots');
 }
 
+/*
+ * 侧栏行内投影的实测高度回传与原生挂载几何（主控 2026-12-14 真机回归）：
+ *   · DesktopNativePluginSurface 新增 onRowProjectionHeight(sessionId, height) 与
+ *     @Prop rowProjectionMaxHeight = 420；高度按精确会话回传，错误 / 空会话 / 换行都回 0，
+ *     宿主不得复用旧高度。
+ *   · DesktopWorkspace 的原生挂载几何：保留原位宽度 320、最小 200、右侧留 16、上下至少 8vp；
+ *     宽度不够（可用宽度 < 200）不创建宿主；卡片不盖住侧栏；底行按当前会话的实测高度上移 y。
+ *   · 打开行菜单时不得再投影本行（含宽容期旧锚点）。
+ *   · 窗口尺寸变化（真实 onAreaChange 处理器）后几何随之重算。
+ * 判据尽量直接提取真实 ArkTS 方法 / 快照分支，在 vm 里用真实 Area 数值驱动，而不是重写一套算法。
+ */
+function arkSkipping(source, index) {
+  const ch = source[index];
+  const next = source[index + 1];
+  if (ch === '/' && next === '/') {
+    const lineEnd = source.indexOf('\n', index + 2);
+    return lineEnd < 0 ? source.length : lineEnd + 1;
+  }
+  if (ch === '/' && next === '*') {
+    const blockEnd = source.indexOf('*/', index + 2);
+    return blockEnd < 0 ? source.length : blockEnd + 2;
+  }
+  if (ch === "'" || ch === '"' || ch === '\x60') {
+    const quote = ch;
+    let cursor = index + 1;
+    while (cursor < source.length) {
+      if (source[cursor] === '\\') { cursor += 2; continue; }
+      if (source[cursor] === quote) { return cursor + 1; }
+      cursor += 1;
+    }
+    return source.length;
+  }
+  return index;
+}
+
+function arkBalanced(source, openIndex, openChar, closeChar) {
+  let depth = 0;
+  let index = openIndex;
+  while (index < source.length) {
+    const skipped = arkSkipping(source, index);
+    if (skipped !== index) { index = skipped; continue; }
+    const ch = source[index];
+    if (ch === openChar) depth += 1;
+    else if (ch === closeChar) {
+      depth -= 1;
+      if (depth === 0) return index;
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+function arkMethodMap(source) {
+  const methods = new Map();
+  const pattern = /^ {2}(?:(?:private|public|protected|static|async)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/gm;
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    const name = match[1];
+    if (['if', 'for', 'while', 'switch', 'catch', 'return', 'new', 'else'].includes(name)) continue;
+    const lineStart = source.lastIndexOf('\n', match.index) + 1;
+    const previousEnd = lineStart - 1;
+    const previousStart = source.lastIndexOf('\n', previousEnd - 1) + 1;
+    const previousLine = previousEnd > 0 ? source.slice(previousStart, previousEnd).trim() : '';
+    const isBuilder = previousLine.startsWith('@Builder');
+    const openParen = source.indexOf('(', match.index);
+    const closeParen = arkBalanced(source, openParen, '(', ')');
+    if (closeParen < 0) continue;
+    const openBrace = source.indexOf('{', closeParen + 1);
+    if (openBrace < 0) continue;
+    const closeBrace = arkBalanced(source, openBrace, '{', '}');
+    if (closeBrace < 0) continue;
+    if (!methods.has(name)) {
+      methods.set(name, { name, start: match.index, end: closeBrace + 1,
+        text: source.slice(match.index, closeBrace + 1), isBuilder });
+    }
+    pattern.lastIndex = closeBrace + 1;
+  }
+  return methods;
+}
+
+function arkSimpleConstants(source) {
+  const out = {};
+  const pattern = /^const ([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=]+)?\s*=\s*(-?\d+(?:\.\d+)?|'[^']*'|"[^"]*"|true|false);/gm;
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    try {
+      out[match[1]] = runInNewContext('(' + match[2] + ')', {}, { timeout: 200 });
+    } catch (error) { /* 非简单字面量常量忽略 */ }
+  }
+  return out;
+}
+
+function arkFieldDefaults(source, namePattern) {
+  const out = {};
+  const pattern = /^ {2}(?:@State\s+|@Prop\s+|@Watch\([^)]*\)\s+)*(?:private\s+)?(?:readonly\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::\s*[^=;]+?)?\s*=\s*([^;]+);/gm;
+  let match;
+  while ((match = pattern.exec(source)) !== null) {
+    if (!namePattern.test(match[1])) continue;
+    const raw = match[2].trim();
+    if (/^-?\d+(?:\.\d+)?$/.test(raw)) out[match[1]] = Number(raw);
+    else if (/^'.*'$/.test(raw) || /^".*"$/.test(raw)) {
+      try { out[match[1]] = runInNewContext('(' + raw + ')', {}, { timeout: 200 }); } catch (error) { /* 忽略 */ }
+    } else if (raw === 'true' || raw === 'false') out[match[1]] = raw === 'true';
+    else if (/^\[\s*\]$/.test(raw)) out[match[1]] = [];
+    else if (/^new Map\b/.test(raw)) out[match[1]] = new Map();
+    else if (/^new Set\b/.test(raw)) out[match[1]] = new Set();
+  }
+  return out;
+}
+
+function arkMethodClosure(methods, seedNames) {
+  const selected = new Set();
+  const queue = [];
+  for (const name of seedNames) if (typeof name === 'string' && name.length > 0) queue.push(name);
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (selected.has(name)) continue;
+    const method = methods.get(name);
+    if (method === undefined || method.isBuilder) continue;
+    selected.add(name);
+    for (const call of method.text.matchAll(/this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)) {
+      const target = call[1];
+      if (methods.has(target) && !selected.has(target) && !methods.get(target).isBuilder) queue.push(target);
+    }
+  }
+  return [...selected].map((name) => methods.get(name));
+}
+
+function arkBuilderCallback(page, propName, constants) {
+  const pattern = new RegExp(propName + '\\s*:\\s*\\(', 'g');
+  let match;
+  while ((match = pattern.exec(page)) !== null) {
+    const openParen = page.indexOf('(', match.index + propName.length);
+    const closeParen = arkBalanced(page, openParen, '(', ')');
+    if (closeParen < 0) continue;
+    const arrow = page.indexOf('=>', closeParen + 1);
+    if (arrow < 0) continue;
+    const between = page.slice(closeParen + 1, arrow);
+    if (between.includes(';') || between.length > 120) continue;
+    let cursor = arrow + 2;
+    while (cursor < page.length && /\s/.test(page[cursor])) cursor += 1;
+    let bodyStart = cursor;
+    let bodyEnd = cursor;
+    let block = false;
+    if (page[cursor] === '{') {
+      block = true;
+      bodyEnd = arkBalanced(page, cursor, '{', '}');
+      if (bodyEnd < 0) continue;
+    } else {
+      let depth = 0;
+      while (bodyEnd < page.length) {
+        const ch = page[bodyEnd];
+        if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+        else if (ch === ')' || ch === ']' || ch === '}') { if (depth === 0) break; depth -= 1; }
+        else if (ch === ',' && depth === 0) break;
+        bodyEnd += 1;
+      }
+      bodyEnd -= 1;
+    }
+    const params = page.slice(openParen + 1, closeParen);
+    const body = page.slice(bodyStart, bodyEnd + 1);
+    const fnText = '(function(' + params + ') ' + (block ? body : '{ return (' + body + '); }') + ')';
+    try {
+      const js = stripTypeScriptTypes(fnText, { mode: 'strip' });
+      const fn = runInNewContext(js, Object.assign({}, constants), { timeout: 1000 });
+      return { fn, raw: page.slice(match.index, bodyEnd + 1), params };
+    } catch (error) { continue; }
+  }
+  return null;
+}
+
+function arkWorkbenchAreaApplier(page, constants) {
+  let searchFrom = 0;
+  while (true) {
+    const anchor = page.indexOf('.onAreaChange(', searchFrom);
+    if (anchor < 0) break;
+    searchFrom = anchor + 14;
+    let cursor = anchor + '.onAreaChange('.length;
+    while (cursor < page.length && /\s/.test(page[cursor])) cursor += 1;
+    if (page[cursor] !== '(') continue;
+    const paramsEnd = arkBalanced(page, cursor, '(', ')');
+    if (paramsEnd < 0) continue;
+    const arrow = page.indexOf('=>', paramsEnd + 1);
+    if (arrow < 0 || arrow - paramsEnd > 80) continue;
+    let brace = arrow + 2;
+    while (brace < page.length && /\s/.test(page[brace])) brace += 1;
+    if (page[brace] !== '{') continue;
+    const braceEnd = arkBalanced(page, brace, '{', '}');
+    if (braceEnd < 0) continue;
+    const body = page.slice(brace, braceEnd + 1);
+    if (!body.includes('this.workbenchBounds = area') || !body.includes('this.workbenchWidth')) continue;
+    const params = page.slice(cursor + 1, paramsEnd);
+    const fnText = '(function(' + params + ') ' + body + ')';
+    try {
+      const js = stripTypeScriptTypes(fnText, { mode: 'strip' });
+      const fn = runInNewContext(js, Object.assign({}, constants), { timeout: 1000 });
+      return { apply: (host, area) => fn.call(host, host.workbenchBounds, area), raw: page.slice(anchor, braceEnd + 1) };
+    } catch (error) { continue; }
+  }
+  const methods = arkMethodMap(page);
+  for (const method of methods.values()) {
+    if (method.isBuilder || !method.text.includes('this.workbenchBounds = area') ||
+      !method.text.includes('this.workbenchWidth')) continue;
+    const fnText = stripTypeScriptTypes('(function(host, area) { return host.' + method.name + '(area); })', { mode: 'strip' });
+    const fn = runInNewContext(fnText, Object.assign({}, constants), { timeout: 1000 });
+    return { apply: (host, area) => fn(host, area), raw: method.text };
+  }
+  return null;
+}
+
+function rowProjectionSurfaceModel(nativeSource) {
+  const needle = 'if (this.rowProjectionMode()) {';
+  const branches = [];
+  let search = 0;
+  while (search < nativeSource.length) {
+    const start = nativeSource.indexOf(needle, search);
+    if (start < 0) break;
+    const brace = nativeSource.indexOf('{', start);
+    const end = arkBalanced(nativeSource, brace, '{', '}');
+    if (end < 0) break;
+    const block = nativeSource.slice(start, end + 1);
+    if (block.includes('rowProjectionHeight') && block.includes('snapshot.sessionId') &&
+      block.includes('snapshot.contentHeight')) {
+      branches.push({ start, end: end + 1, block });
+    }
+    search = end + 1;
+  }
+  assert.equal(branches.length, 1, 'exactly one row projection snapshot branch must stay extractable');
+  const branch = branches[0];
+  const methods = arkMethodMap(nativeSource);
+  const seeds = ['rowProjectionMode'];
+  for (const call of branch.block.matchAll(/this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)) seeds.push(call[1]);
+  const helpers = arkMethodClosure(methods, seeds).filter((method) => method.name !== 'rowProjectionMode');
+  const lines = [
+    'class RowProjectionSurfaceHarness {',
+    '  constructor() {',
+    '    this.reports = [];',
+    '    this.bodyReady = false;',
+    '    this.surfaceState = "";',
+    '    this.rowProjectionHeight = 0;',
+    '    this.rowProjectionMaxHeight = 420;',
+    '    this.rowProjectionLastError = "";',
+    '    this.sessionId = "";',
+    '  }',
+    '  rowProjectionMode(): boolean { return true; }',
+    '  onRowProjectionHeight(sessionId: string, height: number): void { this.reports.push([sessionId, height]); }',
+    ...helpers.map((method) => method.text),
+    '  run(snapshot: any): void {',
+    branch.block,
+    '  }',
+    '}',
+    'RowProjectionSurfaceHarness',
+  ];
+  const constants = Object.assign({}, arkSimpleConstants(nativeSource), modeConstants, {
+    hilog: { debug() {}, info() {}, warn() {}, error() {} },
+    STATE_READY: 'ready', STATE_LOADING: 'loading', STATE_FAILED: 'failed', STATE_UNAVAILABLE: 'unavailable',
+  });
+  let Harness;
+  try {
+    Harness = runInNewContext(stripTypeScriptTypes(lines.join('\n'), { mode: 'strip' }), constants, { timeout: 2000 });
+  } catch (error) {
+    assert.fail('the real row projection snapshot branch must compile after extraction: ' + error.message);
+  }
+  const helperSource = helpers.map((method) => method.text).join('\n');
+  return { Harness, branch, methods, helperSource, fieldDefaults: arkFieldDefaults(nativeSource, /rowProjection/i) };
+}
+
+
+function rowProjectionLimitRefreshModel(nativeSource) {
+  const methods = arkMethodMap(nativeSource);
+  for (const name of ['rowProjectionMaxHeightChanged', 'refreshRowProjectionLimit', 'poll', 'snapshotScript']) {
+    assert.ok(methods.has(name), 'row projection limit refresh source must stay extractable: ' + name);
+  }
+  const selected = arkMethodClosure(methods, ['rowProjectionMaxHeightChanged', 'refreshRowProjectionLimit', 'poll', 'snapshotScript']);
+  const names = new Set(selected.map((method) => method.name));
+  for (const name of ['rowProjectionMaxHeightChanged', 'refreshRowProjectionLimit', 'poll', 'snapshotScript']) {
+    assert.ok(names.has(name), 'row projection limit refresh closure must include ' + name);
+  }
+  const sidebarSlotIdsMatch = nativeSource.match(/const DESKTOP_SIDEBAR_SLOT_IDS: string\[\] = \[([\s\S]*?)\];/);
+  assert.ok(sidebarSlotIdsMatch, 'row projection snapshot sidebar slot whitelist must stay explicit');
+  const sidebarSlotIds = [...sidebarSlotIdsMatch[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  const constants = Object.assign({}, arkSimpleConstants(nativeSource), modeConstants, {
+    hilog: { debug() {}, info() {}, warn() {}, error() {} },
+    STATE_READY: 'ready', STATE_LOADING: 'loading', STATE_FAILED: 'failed', STATE_UNAVAILABLE: 'unavailable',
+    DESKTOP_SIDEBAR_SLOT_IDS: sidebarSlotIds,
+    desktopNativePluginSurfaceMode: nativeModeFunction(nativeSource),
+    desktopSidebarSlotId: (value) => (typeof value === 'string' ? value : ''),
+    desktopSidebarPanelFactorySlot: () => false,
+  });
+  const source = ['class RowProjectionLimitRefreshHarness {', ...selected.map((method) => method.text), '}', 'RowProjectionLimitRefreshHarness'].join('\n');
+  let Harness;
+  try {
+    Harness = runInNewContext(stripTypeScriptTypes(source, { mode: 'strip' }), constants, { timeout: 3000 });
+  } catch (error) {
+    assert.fail('the real row projection limit refresh methods must compile after extraction: ' + error.message);
+  }
+  return { Harness, names };
+}
+
+function evaluateRowProjectionSnapshotScript(script, naturalHeight) {
+  const attributes = new Map();
+  const styles = new Map();
+  const marker = {
+    style: {
+      setProperty: (key, value) => { styles.set(key, String(value)); },
+      removeProperty: (key) => { styles.delete(key); },
+    },
+    getAttribute: (key) => (attributes.has(key) ? attributes.get(key) : null),
+    setAttribute: (key, value) => { attributes.set(key, String(value)); },
+    removeAttribute: (key) => { attributes.delete(key); },
+    getBoundingClientRect: () => ({ height: naturalHeight, top: 0, bottom: naturalHeight, left: 0, right: 320, width: 320 }),
+    scrollHeight: naturalHeight,
+  };
+  const document = {
+    querySelector: (selector) => (selector === '[data-dshm-native-sidebar-session-row]' ? marker : null),
+    querySelectorAll: () => [],
+    documentElement: { style: {} },
+  };
+  const window = {
+    location: { origin: 'https://client.example', href: 'https://client.example/app' },
+    innerWidth: 900, innerHeight: 600, visualViewport: null,
+  };
+  const sandbox = {
+    window,
+    document,
+    globalThis: {
+      __DSHM_NATIVE_PLUGIN_SURFACE__: {
+        mode: 'sidebar-session-row',
+        snapshot: () => ({
+          mode: 'sidebar-session-row', ready: true, error: '', sessionId: 's1',
+          sections: [], menuItems: [], contentHeight: 0,
+        }),
+      },
+    },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto' }),
+  };
+  const result = JSON.parse(runInNewContext(script, sandbox, { timeout: 2000 }));
+  return { result, attributes, styles, marker };
+}
+
+function checkRowProjectionLimitRefresh(nativeSource) {
+  const model = rowProjectionLimitRefreshModel(nativeSource);
+  const makeRefreshSurface = (initialLimit, measured) => {
+    const surface = new model.Harness();
+    const scripts = [];
+    const reports = [];
+    const timers = [];
+    surface.mode = 'sidebar-session-row';
+    surface.origin = 'https://client.example';
+    surface.sessionId = 's1';
+    surface.presetSidebarSlotId = '';
+    surface.generalInline = false;
+    surface.alive = true;
+    surface.readyDoc = true;
+    surface.controllerAttached = true;
+    surface.hostVisible = true;
+    surface.revision = 1;
+    surface.documentEpoch = 0;
+    surface.busy = false;
+    surface.surfaceState = 'ready';
+    surface.rowProjectionMaxHeight = initialLimit;
+    surface.rowProjectionMeasuredHeight = measured;
+    surface.rowProjectionHeight = Math.min(measured, initialLimit);
+    surface.rowProjectionRefreshPending = false;
+    surface.rowProjectionReportedSession = '';
+    surface.rowProjectionReportedHeight = 0;
+    surface.bodyReady = true;
+    surface.onRowProjectionHeight = (sessionId, height) => { reports.push([sessionId, height]); };
+    surface.acceptDocument = () => true;
+    surface.current = () => true;
+    surface.consume = () => {};
+    surface.controller = {
+      getUrl: () => 'https://client.example/app',
+      runJavaScript: (script) => { scripts.push(script); return Promise.resolve('{}'); },
+    };
+    surface.setTimeoutStub = (fn, ms) => { timers.push(ms); return timers.length; };
+    const pollErrors = [];
+    const realPoll = surface.poll;
+    surface.poll = function () {
+      const pending = realPoll.call(this);
+      pending.catch((error) => { pollErrors.push(String(error && error.stack ? error.stack : error)); });
+      return pending;
+    };
+    let scriptProbeError = '';
+    try { surface.snapshotScript(); } catch (error) { scriptProbeError = String(error && error.stack ? error.stack : error); }
+    return { surface, scripts, reports, timers, pollErrors, scriptProbeError };
+  };
+
+  // 缩小：400vp 已测卡片在工作台 300vp 时，Watch 必须立刻把 284vp 新上限推给当前文档。
+  const shrink = makeRefreshSurface(420, 400);
+  shrink.surface.rowProjectionMaxHeight = 284;
+  shrink.surface.rowProjectionMaxHeightChanged();
+  assert.equal(shrink.surface.rowProjectionHeight, 284,
+    'lowering rowProjectionMaxHeight must immediately clamp the native card height to 284');
+  assert.deepEqual(shrink.reports[shrink.reports.length - 1], ['s1', 284],
+    'lowering rowProjectionMaxHeight must report the new clamped height back to the host');
+  assert.equal(shrink.surface.bodyReady, true, 'a resized row projection must stay body-ready');
+  assert.equal(shrink.scripts.length, 1,
+    'rowProjectionMaxHeightChanged must push a measurement script to the current document immediately: ' + shrink.pollErrors.join(' | ') + ' probe=' + shrink.scriptProbeError);
+  assert.equal(shrink.timers.length, 0,
+    'rowProjectionMaxHeightChanged must not defer the page limit refresh behind a poll timer');
+  assert.match(shrink.scripts[0], /var rowLimit = 284;/,
+    'the immediately pushed script must bake in the new 284vp limit');
+  const shrunkPage = evaluateRowProjectionSnapshotScript(shrink.scripts[0], 400);
+  assert.equal(shrunkPage.result.contentHeight, 400,
+    'the shrunk page script must still report the natural content height');
+  assert.equal(shrunkPage.attributes.get('data-dshm-native-row-scroll'), 'true',
+    'the shrunk page script must enable the internal scroll viewport on the row skeleton');
+  assert.equal(shrunkPage.styles.get('max-height'), '284px',
+    'the shrunk page script must apply the new 284px max-height immediately');
+  assert.equal(shrunkPage.styles.get('overflow-y'), 'auto',
+    'the shrunk page script must enable overflow-y scrolling immediately');
+  assert.equal(shrunkPage.styles.get('overflow-x'), 'hidden',
+    'the shrunk page script must keep horizontal overflow hidden');
+
+  // 放大：上限恢复 420vp 后，同一入口必须立刻撤回 DOM 上的旧限幅与内部滚动。
+  const grow = makeRefreshSurface(284, 400);
+  grow.surface.rowProjectionMeasuredHeight = 400;
+  grow.surface.rowProjectionHeight = 284;
+  grow.surface.rowProjectionReportedSession = 's1';
+  grow.surface.rowProjectionReportedHeight = 284;
+  grow.surface.rowProjectionMaxHeight = 420;
+  grow.surface.rowProjectionMaxHeightChanged();
+  assert.equal(grow.surface.rowProjectionHeight, 400,
+    'raising rowProjectionMaxHeight back to 420 must restore the 400vp native height');
+  assert.deepEqual(grow.reports[grow.reports.length - 1], ['s1', 400],
+    'raising rowProjectionMaxHeight must report the restored height back to the host');
+  assert.equal(grow.scripts.length, 1,
+    'raising rowProjectionMaxHeight must also refresh the current document immediately');
+  assert.match(grow.scripts[0], /var rowLimit = 420;/,
+    'the immediately pushed script must use the restored 420vp limit');
+  const grownPage = evaluateRowProjectionSnapshotScript(grow.scripts[0], 400);
+  assert.equal(grownPage.result.contentHeight, 400,
+    'the grown page script must report the natural content height');
+  assert.equal(grownPage.styles.has('max-height'), false,
+    'the grown page script must remove the stale max-height so the card is not locked short');
+  assert.equal(grownPage.styles.has('overflow-y'), false,
+    'the grown page script must remove the stale overflow-y scroll viewport');
+  assert.equal(grownPage.attributes.has('data-dshm-native-row-scroll'), false,
+    'the grown page script must clear the row scroll marker');
+}
+
+function checkSidebarRowProjectionPlacement(nativeSource = nativeSurface, page = workspacePage) {
+  // ── 1. 新增属性：高度回传携带会话 id；上限是 @Prop 默认 420，分支不得硬编码旧常量。
+  const emitterPattern = /onRowProjectionHeight\s*:\s*\(\s*sessionId\s*:\s*string\s*,\s*height\s*:\s*number\s*\)\s*=>\s*void\s*=\s*\([^)]*\)\s*(?::\s*void)?\s*=>\s*\{[^}]*\}\s*;/;
+  assert.match(nativeSource, emitterPattern,
+    'DesktopNativePluginSurface must declare onRowProjectionHeight(sessionId: string, height: number) with a no-op default');
+  assert.match(nativeSource, /@Prop\s+(?:@Watch\([^)]*\)\s+)?rowProjectionMaxHeight\s*:\s*number\s*=\s*420\s*;/,
+    'DesktopNativePluginSurface must declare @Prop rowProjectionMaxHeight: number = 420');
+  assert.ok(nativeSource.includes('rowProjectionHeight = 0'), 'row projection height reset must stay explicit');
+  const model = rowProjectionSurfaceModel(nativeSource);
+  const branchClosure = model.branch.block + '\n' + model.helperSource;
+  assert.ok(branchClosure.includes('this.rowProjectionMaxHeight'),
+    'the row projection snapshot branch must clamp through the rowProjectionMaxHeight prop, not a stale constant');
+  assert.ok(/onRowProjectionHeight\s*\(/.test(branchClosure),
+    'the row projection branch must report measured height through onRowProjectionHeight');
+  const makeSurface = (sessionId = 's1', maxHeight = 420) => {
+    const surface = new model.Harness();
+    for (const [name, value] of Object.entries(model.fieldDefaults)) surface[name] = value;
+    surface.sessionId = sessionId;
+    surface.rowProjectionMaxHeight = maxHeight;
+    return surface;
+  };
+  const snapshotOf = (over) => Object.assign({ sessionId: 's1', ready: true, error: '', contentHeight: 0 }, over);
+  const lastReport = (surface) => surface.reports[surface.reports.length - 1];
+
+  const measured = makeSurface();
+  measured.run(snapshotOf({ contentHeight: 600 }));
+  assert.equal(measured.rowProjectionHeight, 420,
+    'the default rowProjectionMaxHeight prop must cap an over-tall row projection at 420');
+  assert.equal(measured.bodyReady, true);
+  assert.deepEqual(Array.from(lastReport(measured)), ['s1', 420],
+    'the measured height must be reported back with the exact session id');
+  const exactHeight = makeSurface();
+  exactHeight.run(snapshotOf({ contentHeight: 137 }));
+  assert.equal(exactHeight.rowProjectionHeight, 137, 'a real measured height below the cap must be kept exactly');
+  assert.deepEqual(Array.from(lastReport(exactHeight)), ['s1', 137]);
+  const loweredCap = makeSurface('s1', 300);
+  loweredCap.run(snapshotOf({ contentHeight: 600 }));
+  assert.equal(loweredCap.rowProjectionHeight, 300,
+    'the rowProjectionMaxHeight prop must actually drive the clamp (300 must cap 600 at 300)');
+  assert.deepEqual(Array.from(lastReport(loweredCap)), ['s1', 300]);
+
+  // 错误 / 空内容 / 错会话 / 空注入会话不得保留旧高度，必须回传 (当前会话, 0)。
+  const errored = makeSurface();
+  errored.run(snapshotOf({ contentHeight: 180 }));
+  assert.deepEqual(Array.from(lastReport(errored)), ['s1', 180]);
+  errored.run(snapshotOf({ ready: false, error: 'sidebar-session-row-empty', contentHeight: 0 }));
+  assert.equal(errored.rowProjectionHeight, 0, 'an error snapshot must clear the previous measured height');
+  assert.equal(errored.bodyReady, false);
+  assert.deepEqual(Array.from(lastReport(errored)), ['s1', 0],
+    'an error snapshot must notify the host with height 0 so no stale height survives');
+  const emptied = makeSurface();
+  emptied.run(snapshotOf({ contentHeight: 180 }));
+  emptied.run(snapshotOf({ contentHeight: 0 }));
+  assert.equal(emptied.rowProjectionHeight, 0, 'a ready snapshot with zero content height must clear the old height');
+  assert.deepEqual(Array.from(lastReport(emptied)), ['s1', 0]);
+  const wrongSession = makeSurface();
+  wrongSession.run(snapshotOf({ contentHeight: 180 }));
+  wrongSession.run(snapshotOf({ sessionId: 'other', contentHeight: 180 }));
+  assert.equal(wrongSession.rowProjectionHeight, 0, 'another session snapshot must never reuse the previous height');
+  assert.equal(wrongSession.bodyReady, false);
+  assert.deepEqual(Array.from(lastReport(wrongSession)), ['s1', 0]);
+  const freshEmpty = makeSurface('');
+  freshEmpty.run(snapshotOf({ sessionId: '', contentHeight: 180 }));
+  assert.equal(freshEmpty.rowProjectionHeight, 0, 'an empty injected session must never become ready on height');
+  assert.equal(freshEmpty.bodyReady, false);
+  assert.equal(freshEmpty.reports.some((entry) => Number(entry[1]) > 0), false,
+    'an empty injected session must never report a positive height');
+  const emptiedTarget = makeSurface('s1');
+  emptiedTarget.run(snapshotOf({ contentHeight: 180 }));
+  assert.deepEqual(Array.from(lastReport(emptiedTarget)), ['s1', 180]);
+  emptiedTarget.sessionId = '';
+  emptiedTarget.run(snapshotOf({ sessionId: '', contentHeight: 180 }));
+  assert.equal(emptiedTarget.rowProjectionHeight, 0, 'switching to an empty session must not reuse the old height');
+  assert.equal(emptiedTarget.bodyReady, false);
+  assert.deepEqual(Array.from(lastReport(emptiedTarget)), ['s1', 0],
+    'an empty session after a measured row must clear the old session height with 0');
+
+  // restart 清空旧高度时必须同步回传 0（否则宿主还按上一行的高度算 y）。
+  const restartBody = methodBodyOf(nativeSource, 'private restart(): void {');
+  assert.ok(restartBody.length > 0, 'the surface restart method must stay extractable');
+  const zeroCallback = /onRowProjectionHeight\s*\([^;]*,\s*0\s*\)/;
+  let restartNotifies = zeroCallback.test(restartBody);
+  const restartQueue = [...restartBody.matchAll(/this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)].map((call) => call[1]);
+  const restartSeen = new Set();
+  while (!restartNotifies && restartQueue.length > 0) {
+    const name = restartQueue.shift();
+    if (restartSeen.has(name)) continue;
+    restartSeen.add(name);
+    const helper = model.methods.get(name);
+    if (helper === undefined) continue;
+    if (zeroCallback.test(helper.text)) { restartNotifies = true; break; }
+    for (const call of helper.text.matchAll(/this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)) restartQueue.push(call[1]);
+  }
+  assert.ok(restartNotifies, 'restart must report height 0 for the row projection so the host drops the old height');
+
+  // ── 1b. 窗口变矮：400vp 已测卡片不能因超过新工作台高度而被卸载，必须按上限收缩并保持上下 8vp。
+  checkRowProjectionLimitRefresh(nativeSource);
+
+  // ── 2. 原生宿主：提取真实 rowProjection 方法，用真实 Area 数值驱动挂载几何。
+  const pageMethods = arkMethodMap(page);
+  const pageConstants = Object.assign({}, arkSimpleConstants(nativeSurface), arkSimpleConstants(page), modeConstants, {
+    desktopNativePluginTarget: (url) => url,
+    desktopSubagentFromSummary: () => undefined,
+    hilog: { debug() {}, info() {}, warn() {}, error() {} },
+  });
+  const wiring = arkBuilderCallback(page, 'onRowProjectionHeight', pageConstants);
+  assert.ok(wiring !== null,
+    'DesktopWorkspace must wire the onRowProjectionHeight callback into DesktopNativePluginSurface');
+  assert.ok(wiring.raw.includes('this.'), 'the onRowProjectionHeight wiring must call back into the workspace host');
+  const geometry = [...pageMethods.values()].find((method) => !method.isBuilder &&
+    method.text.slice(0, method.text.indexOf('{')).includes('DesktopSidebarRowProjectionRect') &&
+    method.text.includes('sessionRowBounds')) || pageMethods.get('rowProjectionRect');
+  assert.ok(geometry !== undefined && !geometry.isBuilder,
+    'the row projection mount geometry method must stay extractable');
+  const targetMethod = pageMethods.get('rowProjectionTarget') || [...pageMethods.values()].find((method) =>
+    !method.isBuilder && method.text.includes('rowProjectionAnchor') && method.text.includes('pluginShellRowLive'));
+  const liveRowMethod = pageMethods.get('rowProjectionLiveRow') || [...pageMethods.values()].find((method) =>
+    !method.isBuilder && method.text.includes('hoveredSessionRow') && method.text.includes('menuSessionRow') &&
+    method.name !== (targetMethod === undefined ? '' : targetMethod.name));
+  const builderLayer = [...pageMethods.values()].find((method) => method.name === 'SidebarRowProjectionLayer') ||
+    [...pageMethods.values()].find((method) => method.isBuilder && method.text.includes('DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW') &&
+      method.text.includes('onRowProjectionHover'));
+  assert.ok(builderLayer !== undefined, 'the SidebarRowProjectionLayer builder must stay extractable');
+  assert.ok(/if\s*\([^\n{]*\.width\s*>\s*0\s*\)/.test(builderLayer.text),
+    'the row projection host must only be created when the computed mount width is positive');
+  assert.ok(builderLayer.text.includes('onRowProjectionHeight:'),
+    'the row projection layer must pass onRowProjectionHeight to the mounted surface');
+  const applier = arkWorkbenchAreaApplier(page, pageConstants);
+  assert.ok(applier !== null, 'the real workbench onAreaChange Area handler must stay extractable');
+
+  const wiringCalls = [...wiring.raw.matchAll(/this\.([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)].map((call) => call[1]);
+  const seeds = [geometry.name, ...wiringCalls];
+  if (targetMethod !== undefined) seeds.push(targetMethod.name);
+  if (liveRowMethod !== undefined) seeds.push(liveRowMethod.name);
+  const selected = arkMethodClosure(pageMethods, seeds);
+  assert.ok(selected.some((method) => method.name === geometry.name),
+    'the real geometry method must be part of the extracted host');
+  const hostClassSource = ['class RowProjectionHost {', ...selected.map((method) => method.text), '}', 'RowProjectionHost'].join('\n');
+  let Host;
+  try {
+    Host = runInNewContext(stripTypeScriptTypes(hostClassSource, { mode: 'strip' }), pageConstants, { timeout: 3000 });
+  } catch (error) {
+    assert.fail('the extracted row projection host methods must compile: ' + error.message);
+  }
+  const fieldDefaults = arkFieldDefaults(page, /^rowProjection/i);
+  const areaOf = (globalX, globalY, width, height) => ({
+    globalPosition: { x: globalX, y: globalY },
+    width, height,
+  });
+  const MARGIN = 8;
+  const SIDE_MARGIN = 16;
+  const MIN_WIDTH = 200;
+  const MAX_WIDTH = 320;
+  const GAP = 6;
+  const PROBE_HEIGHT = 48;
+  const createHost = (options = {}) => {
+    const host = new Host();
+    for (const [name, value] of Object.entries(fieldDefaults)) host[name] = value;
+    const width = options.width === undefined ? 900 : options.width;
+    const height = options.height === undefined ? 600 : options.height;
+    const originX = options.originX === undefined ? 100 : options.originX;
+    const originY = options.originY === undefined ? 50 : options.originY;
+    const sidebarWidth = options.sidebarWidth === undefined ? 260 : options.sidebarWidth;
+    const rowY = options.rowY === undefined ? 150 : options.rowY;
+    host.sessionId = 's1';
+    host.workbenchBounds = areaOf(originX, originY, width, height);
+    host.sidebarListBounds = areaOf(originX, originY, sidebarWidth, height - 80);
+    host.sessionRowBounds = new Map([
+      ['s1', areaOf(originX, originY + rowY, sidebarWidth, 36)],
+      ['s2', areaOf(originX, originY + 120, sidebarWidth, 36)],
+    ]);
+    host.workbenchWidth = width;
+    host.workbenchHeight = height;
+    host.panel = 'session';
+    host.settingsOpen = false;
+    host.pageVisible = true;
+    host.ready = true;
+    host.hostUrl = 'https://dshm.example/app';
+    host.sessionSummaries = [{ id: 's1', blank: false }, { id: 's2', blank: false }];
+    host.archivedIds = new Set();
+    host.groups = [];
+    host.data = {};
+    host.pluginShellTarget = '';
+    host.pluginShellSourceOwner = null;
+    host.pluginShellSourceHost = '';
+    host.pluginShellSession = '';
+    host.pluginShellTargetKind = '';
+    host.pluginShellMode = '';
+    host.menuSessionRow = options.menuSessionRow === undefined ? '' : options.menuSessionRow;
+    host.hoveredSessionRow = options.hoveredSessionRow === undefined ? 's1' : options.hoveredSessionRow;
+    host.keyboardModality = false;
+    host.focusedSessionRow = '';
+    host.rowProjectionAnchor = options.rowProjectionAnchor === undefined ? '' : options.rowProjectionAnchor;
+    host.sidebarRowContext = undefined;
+    host.sessionDrag = undefined;
+    host.workspaceDragId = '';
+    host.sidebarResizing = false;
+    host.dockDragTitle = '';
+    host.dockDragWidth = 0;
+    host.dockDragFraction = 0;
+    host.sidebarResizing = false;
+    host.sidebarWidth = sidebarWidth;
+    host.sidebarTrackWidth = sidebarWidth;
+    host.sidebarUserWidth = 0;
+    host.sidebarCollapsed = false;
+    host.sidebarManualCollapsed = false;
+    host.sidebarAutoCollapsed = false;
+    host.defaultDockWidth = 0;
+    host.resizeSettingsSurface = () => {};
+    host.openFirstTimelineTree = () => {};
+    host.setSidebarCollapsedNow = () => {};
+    host.clampSidebarWidth = (value) => Math.max(160, Math.min(280, value));
+    return host;
+  };
+  const rectOf = (host, id = 's1') => host[geometry.name](id);
+  const reportHeight = (host, sessionId, height) => { wiring.fn.call(host, sessionId, height); };
+  const sidebarRight = (host) => {
+    const list = host.sidebarListBounds;
+    return Number(list.globalPosition.x) + Number(list.width) - Number(host.workbenchBounds.globalPosition.x);
+  };
+  const assertContains = (host, rect, label) => {
+    assert.ok(rect.width > 0, label + ': mounted rectangle must have positive width');
+    assert.ok(rect.x >= Math.round(sidebarRight(host)),
+      label + ': card left ' + rect.x + ' must not cover the sidebar right edge ' + sidebarRight(host));
+    assert.ok(rect.x >= Math.round(sidebarRight(host)) + GAP - 1,
+      label + ': card must keep the original gap to the right of the sidebar');
+    assert.ok(rect.x + rect.width <= host.workbenchWidth - SIDE_MARGIN,
+      label + ': card right ' + (rect.x + rect.width) + ' must stay within window - 16 ('
+        + (host.workbenchWidth - SIDE_MARGIN) + ')');
+    assert.ok(rect.width >= MIN_WIDTH && rect.width <= MAX_WIDTH,
+      label + ': width ' + rect.width + ' must stay in [200, 320]');
+  };
+  const expectedClampedY = (rowY, cardHeight, windowHeight) =>
+    Math.max(MARGIN, Math.min(rowY, windowHeight - MARGIN - cardHeight));
+
+  // 宽窗：原位 320 宽，贴在侧栏右缘之外，不压侧栏。
+  const wide = createHost({ width: 900, height: 600, rowY: 150 });
+  const wideRect = rectOf(wide);
+  assert.equal(wideRect.width, 320, 'a wide window must keep the original 320vp card width');
+  assert.equal(wideRect.x, Math.round(sidebarRight(wide)) + GAP, 'the card x must preserve the original sidebar gap');
+  assert.equal(wideRect.y, 150, 'a row with room below keeps its own y');
+  assertContains(wide, wideRect, 'wide');
+
+  // 中等窗宽：可用宽度在 200..320 之间时取实际可用宽度，右侧正好留 16。
+  const medium = createHost({ width: 500, height: 600, rowY: 150 });
+  const mediumRect = rectOf(medium);
+  assert.equal(mediumRect.width, 218, 'a medium window must shrink the card to the available width (500 - 266 - 16)');
+  assert.equal(mediumRect.x + mediumRect.width, 500 - SIDE_MARGIN, 'the card right edge must keep exactly 16vp margin');
+  assertContains(medium, mediumRect, 'medium');
+
+  // 窄窗：可用宽度 < 200 时不创建（width 0），绝不允许旧的 Math.max(200, ...) 撑出右缘。
+  for (const narrowWidth of [450, 481]) {
+    const narrow = createHost({ width: narrowWidth, height: 600, rowY: 150 });
+    const narrowRect = rectOf(narrow);
+    assert.equal(narrowRect.width, 0,
+      'a window with less than 200vp available (width ' + narrowWidth + ') must not create the card host');
+    assert.equal(narrowRect.x, 0, 'an unmounted row projection must report a zero x');
+    assert.equal(narrowRect.y, 0, 'an unmounted row projection must report a zero y');
+  }
+  const boundary = createHost({ width: 482, height: 600, rowY: 150 });
+  const boundaryRect = rectOf(boundary);
+  assert.equal(boundaryRect.width, 200, 'exactly 200vp available must mount at the 200vp minimum width');
+  assert.equal(boundaryRect.x + boundaryRect.width, 482 - SIDE_MARGIN);
+  assertContains(boundary, boundaryRect, 'boundary');
+
+  // 底行：按当前会话的实测高度上移 y，底部至少留 8vp；旧实现 y 固定在行顶会越界。
+  const bottom = createHost({ width: 900, height: 400, rowY: 360 });
+  const unmeasuredRect = rectOf(bottom);
+  assert.equal(unmeasuredRect.y, expectedClampedY(360, PROBE_HEIGHT, 400),
+    'an unmeasured bottom row must reserve the 48vp probe height and stay 8vp above the bottom edge');
+  assert.ok(unmeasuredRect.y + PROBE_HEIGHT <= 400 - MARGIN,
+    'the unmeasured probe card must not cross the bottom margin');
+  reportHeight(bottom, 's1', 180);
+  let bottomRect = rectOf(bottom);
+  assert.equal(bottomRect.y, expectedClampedY(360, 180, 400),
+    'the bottom row must move up using the exact measured height of the current session');
+  assert.equal(bottomRect.y, 212, '360 row with 180 measured card in a 400 window must clamp y to 212');
+  assert.equal(bottomRect.y + 180, 400 - MARGIN, 'the bottom row card must end exactly 8vp above the window bottom');
+  reportHeight(bottom, 's1', 300);
+  bottomRect = rectOf(bottom);
+  assert.equal(bottomRect.y, expectedClampedY(360, 300, 400),
+    'a taller measured card must move y up further so the bottom stays inside the 8vp margin');
+  reportHeight(bottom, 's1', 30);
+  bottomRect = rectOf(bottom);
+  assert.equal(bottomRect.y, 360, 'a short measured card on a bottom row keeps the row top when it already fits');
+  reportHeight(bottom, 's1', 180);
+  assert.equal(rectOf(bottom).y, 212);
+
+  // 顶行：y 不小于 8vp。
+  const top = createHost({ width: 900, height: 400, rowY: 2 });
+  reportHeight(top, 's1', 180);
+  const topRect = rectOf(top);
+  assert.equal(topRect.y, MARGIN, 'a top row must keep at least 8vp above the card');
+  assert.ok(topRect.y >= MARGIN);
+
+  // 清空：报告 0 后必须丢弃旧高度，几何回到探测高度，不能继续用 180 / 300 的旧值。
+  const cleared = createHost({ width: 900, height: 400, rowY: 360 });
+  reportHeight(cleared, 's1', 180);
+  assert.equal(rectOf(cleared).y, 212);
+  reportHeight(cleared, 's1', 0);
+  assert.equal(rectOf(cleared).y, expectedClampedY(360, PROBE_HEIGHT, 400),
+    'clearing the session height to 0 must drop the old 180vp height and fall back to the probe height');
+  assert.notEqual(rectOf(cleared).y, 212, 'a cleared height must never keep the old adjusted y');
+
+  // 会话精确性：别的会话（含空会话）上报的高度不得作用到当前行，也不得被当前行复用。
+  const isolated = createHost({ width: 900, height: 400, rowY: 360 });
+  reportHeight(isolated, 's2', 300);
+  assert.equal(rectOf(isolated, 's1').y, expectedClampedY(360, PROBE_HEIGHT, 400),
+    'a height reported for another session must not be applied to this row');
+  reportHeight(isolated, 's1', 180);
+  assert.equal(rectOf(isolated, 's1').y, 212);
+  reportHeight(isolated, 's2', 300);
+  reportHeight(isolated, 's2', 0);
+  assert.equal(rectOf(isolated, 's1').y, 212,
+    'reports from another session must not overwrite or clear the current session height');
+  const emptyCallback = createHost({ width: 900, height: 400, rowY: 360 });
+  reportHeight(emptyCallback, '', 300);
+  assert.equal(rectOf(emptyCallback, 's1').y, expectedClampedY(360, PROBE_HEIGHT, 400),
+    'an empty-session height report must never be reused by a real row');
+  reportHeight(emptyCallback, '', 0);
+  assert.equal(rectOf(emptyCallback, 's1').y, expectedClampedY(360, PROBE_HEIGHT, 400));
+  // 当前目标已被清空（无悬停 / 无锚点）且页面报空会话 0：旧高度必须收回，目标恢复后不得复用旧值。
+  const droppedTarget = createHost({ width: 900, height: 400, rowY: 360 });
+  reportHeight(droppedTarget, 's1', 180);
+  assert.equal(rectOf(droppedTarget, 's1').y, 212);
+  droppedTarget.hoveredSessionRow = '';
+  droppedTarget.rowProjectionAnchor = '';
+  reportHeight(droppedTarget, '', 0);
+  droppedTarget.hoveredSessionRow = 's1';
+  assert.equal(rectOf(droppedTarget, 's1').y, expectedClampedY(360, PROBE_HEIGHT, 400),
+    'an empty-session clear must drop the old measured height instead of reusing it when the row returns');
+  assert.notEqual(rectOf(droppedTarget, 's1').y, 212);
+
+  // 窗口变化：走真实的 workbench onAreaChange 处理器，几何必须随 Area 重算。
+  const resized = createHost({ width: 900, height: 400, rowY: 360 });
+  reportHeight(resized, 's1', 180);
+  assert.equal(rectOf(resized).y, 212);
+  applier.apply(resized, areaOf(100, 50, 450, 400));
+  assert.equal(resized.workbenchWidth, 450, 'the real Area handler must update workbenchWidth');
+  assert.equal(rectOf(resized).width, 0, 'narrowing the window below the 200vp budget must unmount the card');
+  applier.apply(resized, areaOf(100, 50, 482, 400));
+  const resizedBoundary = rectOf(resized);
+  assert.equal(resizedBoundary.width, 200, 'resizing back to the 200vp budget must mount at the minimum width');
+  assertContains(resized, resizedBoundary, 'resize-boundary');
+  applier.apply(resized, areaOf(100, 50, 900, 300));
+  const resizedHeight = rectOf(resized);
+  assert.equal(resized.workbenchHeight, 300, 'the real Area handler must update workbenchHeight');
+  assert.equal(resizedHeight.width, 320, 'widening back must restore the 320vp card width');
+  assert.equal(resizedHeight.y, expectedClampedY(360, 180, 300),
+    'changing the window height must recompute y from the current measured height');
+  assert.equal(resizedHeight.y, 112);
+  assert.equal(resizedHeight.y + 180, 300 - MARGIN);
+  applier.apply(resized, areaOf(100, 50, 900, 600));
+  assert.equal(rectOf(resized).y, 360, 'growing the window back must let the row return to its own y');
+
+  // 窗口变矮：400vp 已测卡片在工作台 300vp 时仍有投影（width > 0），按上限缩到 284vp 且上下各留 8vp；
+  // 放大回 600vp 后恢复 400vp / 原 y，绝不经历卸载重建。
+  const shrunkWindow = createHost({ width: 900, height: 600, rowY: 150 });
+  reportHeight(shrunkWindow, 's1', 400);
+  const beforeShrink = rectOf(shrunkWindow);
+  assert.equal(beforeShrink.width, 320, 'the 400vp measured card must be mounted at full window height');
+  assert.equal(beforeShrink.height, 400, 'the measured 400vp card height must be kept when it fits');
+  applier.apply(shrunkWindow, areaOf(100, 50, 900, 300));
+  const shrunkRect = rectOf(shrunkWindow);
+  assert.ok(shrunkRect.width > 0,
+    'shrinking the workbench to 300vp must keep the 400vp measured row projection mounted instead of returning an empty rect');
+  assert.equal(shrunkRect.height, 284,
+    'a 400vp measured card in a 300vp workbench must clamp to 284vp (300 - 8 - 8)');
+  assert.ok(shrunkRect.y >= MARGIN, 'the shrunk card must keep at least 8vp above it, got y=' + shrunkRect.y);
+  assert.equal(shrunkRect.y + shrunkRect.height, 300 - MARGIN,
+    'the shrunk card must end exactly 8vp above the 300vp workbench bottom');
+  applier.apply(shrunkWindow, areaOf(100, 50, 900, 600));
+  const restoredRect = rectOf(shrunkWindow);
+  assert.equal(restoredRect.width, 320, 'growing back must keep the same mounted card');
+  assert.equal(restoredRect.height, 400, 'growing back must restore the original 400vp measured height');
+  assert.equal(restoredRect.y, 150, 'growing back must restore the row own y');
+
+  // 打开行菜单：不得继续投影本行（即使悬停 / 旧锚点还停留在这行上）。
+  assert.ok(targetMethod !== undefined, 'the row projection target selector must stay extractable');
+  const menuOpen = createHost({ width: 900, height: 600, rowY: 150,
+    menuSessionRow: 's1', hoveredSessionRow: 's1', rowProjectionAnchor: 's1' });
+  assert.equal(menuOpen[targetMethod.name](), '',
+    'an open row menu on s1 must not keep projecting that row even while it is hovered and anchored');
+  const menuAnchorOnly = createHost({ width: 900, height: 600, rowY: 150,
+    menuSessionRow: 's1', hoveredSessionRow: '', rowProjectionAnchor: 's1' });
+  assert.equal(menuAnchorOnly[targetMethod.name](), '',
+    'the hold-period anchor must not keep projecting a row whose menu is open');
+  if (liveRowMethod !== undefined) {
+    const liveMenu = createHost({ menuSessionRow: 's1', hoveredSessionRow: 's1', rowProjectionAnchor: 's1' });
+    assert.notEqual(liveMenu[liveRowMethod.name](), 's1',
+      'rowProjectionLiveRow must not treat an open menu row as the projected row');
+  }
+  const normalHover = createHost({ width: 900, height: 600, rowY: 150,
+    menuSessionRow: '', hoveredSessionRow: 's1' });
+  assert.equal(normalHover[targetMethod.name](), 's1',
+    'a normal hovered row without an open menu must still be projected');
+
+  // ── 4. 顶层 Stack 兄弟顺序：行卡必须晚于页脚（同层同默认 zIndex，后挂者在上），
+  //       且早于菜单 / 弹窗等上层浮层；页脚自身内部命中配置保持不变。
+  const rowLayerBuilder = pageMethods.get('SidebarRowProjectionLayer');
+  const footerLayerBuilder = pageMethods.get('SidebarFooterLayer');
+  assert.ok(rowLayerBuilder !== undefined && footerLayerBuilder !== undefined,
+    'both sidebar projection layer builders must stay extractable');
+  assert.equal(rowLayerBuilder.text.includes('.zIndex('), false,
+    'SidebarRowProjectionLayer must keep the shared default zIndex instead of a custom zIndex');
+  assert.equal(footerLayerBuilder.text.includes('.zIndex('), false,
+    'SidebarFooterLayer must keep the shared default zIndex so sibling order decides paint and hit-test order');
+  assert.ok(footerLayerBuilder.text.includes('.hitTestBehavior(HitTestMode.Transparent)'),
+    'the footer layer must keep its transparent hit-test container so only real footer content takes hits');
+  assert.ok(footerLayerBuilder.text.includes('onFooterHeight:'),
+    'the footer layer must keep consuming the measured footer height');
+  const buildStart = page.indexOf('\n  build() {');
+  assert.ok(buildStart >= 0, 'DesktopWorkspace build() must stay extractable');
+  const buildEnd = page.indexOf("\n    }.width('100%').height('100%')", buildStart);
+  assert.ok(buildEnd > buildStart, 'DesktopWorkspace build root Stack must stay extractable');
+  const build = page.slice(buildStart, buildEnd);
+  const footerCall = build.indexOf('this.SidebarFooterLayer()');
+  const rowCall = build.indexOf('this.SidebarRowProjectionLayer()');
+  assert.ok(footerCall >= 0, 'build() must keep calling SidebarFooterLayer');
+  assert.ok(rowCall >= 0, 'build() must keep calling SidebarRowProjectionLayer');
+  assert.ok(build.indexOf('this.SidebarRowProjectionLayer()', rowCall + 1) < 0,
+    'build() must mount SidebarRowProjectionLayer exactly once');
+  assert.ok(build.slice(Math.max(0, footerCall - 80), footerCall).includes('if (this.sidebarFooterVisible()) {'),
+    'SidebarFooterLayer must stay gated by sidebarFooterVisible() so no-projection behavior is unchanged');
+  assert.ok(rowCall > footerCall,
+    'SidebarRowProjectionLayer must be mounted after SidebarFooterLayer: equal default zIndex means the later sibling paints and hit-tests above the footer projection');
+  for (const overlay of [
+    'this.PluginShellOverlay(',
+    'DesktopAccountOnboardingLayer({',
+    'DesktopRemoteFeedbackToast({',
+    'DesktopTerminalCleanupOverlay({',
+    'Image(this.themeFadePixel)',
+  ]) {
+    const overlayCall = build.indexOf(overlay);
+    assert.ok(overlayCall >= 0, 'build() must keep the upper overlay ' + overlay);
+    assert.ok(rowCall < overlayCall,
+      'SidebarRowProjectionLayer must stay below the menu / dialog overlay ' + overlay);
+  }
+}
+
+
+const SIDEBAR_DRAWER_MODES = [
+  'sidebar-session-details',
+  'sidebar-session-row',
+  'sidebar-footer',
+  'sidebar-slot',
+  'sidebar-more',
+];
+
+/**
+ * 侧栏抽屉隔离行为门禁（真实 client.js 接口 + 真实 DOM 树 + 最小 CSS 级联）：
+ * 覆盖除既有 row 源码门禁外的四个同族模式（sidebar-slot / sidebar-session-details /
+ * sidebar-footer / sidebar-more），并复核 row：
+ *   · 窄屏折叠抽屉里，唯一目标所在侧栏列的 inert 被精准摘掉，transform 不再把
+ *     fixed 后代移出视口、遮罩不命中，目标在视口内真实可命中；
+ *   · 宽屏（无抽屉帧）不释放 inert、不改列样式；
+ *   · 主界面（center/rightbar/bottom）的 inert 原样保留；
+ *   · 非目标元素 / 祖先 inert / 弹窗 portal 的 inert 一律不碰；
+ *   · 卸载后恢复被摘掉的列 inert、撤销样式与根属性，观察器失效。
+ * 不按内部函数名断言，不把 native-menu 纳入门禁。
+ */
+function checkSidebarDrawerBehavior(source) {
+  const VIEW_WIDTH = 320;
+  const VIEW_HEIGHT = 640;
+  const matchesSimple = (node, simple) => {
+    let text = simple.trim();
+    if (text.length === 0) return false;
+    if (text === '*') return true;
+    if (/::|:(hover|focus|active|first-child|last-child|not)\(/.test(text)) return false;
+    const hasMatch = /:has\(([^()]+)\)/.exec(text);
+    if (hasMatch !== null) {
+      const inner = hasMatch[1].trim();
+      let hasHit = false;
+      try { hasHit = node.querySelectorAll(inner).length > 0; } catch (error) { hasHit = false; }
+      if (!hasHit) return false;
+      text = text.replace(hasMatch[0], '');
+    }
+    const tag = /^([A-Za-z][A-Za-z0-9-]*)/.exec(text);
+    if (tag !== null) {
+      if (node.tagName !== tag[1].toUpperCase()) return false;
+      text = text.slice(tag[0].length);
+    }
+    const idMatch = /#([A-Za-z0-9_-]+)/.exec(text);
+    if (idMatch !== null) {
+      if (node.id !== idMatch[1]) return false;
+      text = text.replace(idMatch[0], '');
+    }
+    const attrPattern = /\[\s*([A-Za-z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\s*\]/g;
+    let consumed = 0;
+    let m;
+    while ((m = attrPattern.exec(text)) !== null) {
+      const name = m[1];
+      const expected = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : m[4]);
+      const actual = node.getAttribute(name);
+      if (actual === null) return false;
+      if (expected !== undefined && actual !== expected.trim()) return false;
+      consumed += m[0].length;
+    }
+    return consumed === text.length;
+  };
+  const parseSelector = (selector) => {
+    const tokens = [];
+    const parts = String(selector).trim().replace(/\s*([>+~])\s*/g, ' $1 ').split(/\s+/).filter(Boolean);
+    for (const part of parts) {
+      if (part === '>' || part === '+' || part === '~') tokens.push({ combinator: part });
+      else {
+        const previous = tokens.length > 0 ? tokens[tokens.length - 1] : null;
+        if (previous !== null && previous.simple !== undefined) tokens.push({ combinator: ' ' });
+        tokens.push({ simple: part });
+      }
+    }
+    return tokens;
+  };
+  const matchesComplex = (node, tokens) => {
+    if (tokens.length === 0 || tokens[0].combinator !== undefined) return false;
+    const matchFrom = (current, index) => {
+      if (current === null || current === undefined || current.nodeType !== 1) return false;
+      if (!matchesSimple(current, tokens[index].simple)) return false;
+      if (index === 0) return true;
+      const comb = tokens[index - 1].combinator;
+      if (comb === '>') return matchFrom(current.parentElement, index - 2);
+      if (comb === '+') return matchFrom(current.previousElementSibling, index - 2);
+      if (comb === '~') {
+        let prev = current.previousElementSibling;
+        while (prev !== null && prev !== undefined) {
+          if (matchFrom(prev, index - 2)) return true;
+          prev = prev.previousElementSibling;
+        }
+        return false;
+      }
+      let ancestor = current.parentElement;
+      while (ancestor !== null && ancestor !== undefined) {
+        if (matchFrom(ancestor, index - 2)) return true;
+        ancestor = ancestor.parentElement;
+      }
+      return false;
+    };
+    return matchFrom(node, tokens.length - 1);
+  };
+  const parseDeclarations = (raw) => {
+    const out = [];
+    for (const piece of raw.split(';')) {
+      const colon = piece.indexOf(':');
+      if (colon <= 0) continue;
+      const prop = piece.slice(0, colon).trim().toLowerCase();
+      let value = piece.slice(colon + 1).trim();
+      const important = /!important\s*$/i.test(value);
+      if (important) value = value.replace(/!important\s*$/i, '').trim();
+      if (prop.length > 0 && value.length > 0) out.push({ prop, value, important });
+    }
+    return out;
+  };
+  const makeNode = (spec = {}) => {
+    const attrs = new Map(Object.entries(spec.attrs ?? {}).map(([k, v]) => [k, String(v)]));
+    const own = new Map(Object.entries(spec.style ?? {}).map(([k, v]) => [k, String(v)]));
+    const childElements = [];
+    const rect = Object.assign({ left: 0, top: 0, width: 0, height: 0 }, spec.rect ?? {});
+    const node = {
+      tagName: String(spec.tagName ?? 'DIV').toUpperCase(),
+      nodeType: 1,
+      id: spec.id ?? '',
+      hidden: attrs.has('hidden'),
+      parentElement: null,
+      parentNode: null,
+      dataset: {},
+      __text: spec.text ?? '',
+      __baseRect: rect,
+      style: {
+        getPropertyValue: (p) => (own.has(p) ? String(own.get(p)) : ''),
+        setProperty: (p, v) => { own.set(p, String(v)); },
+        removeProperty: (p) => { own.delete(p); },
+        get __own() { return own; },
+      },
+      getAttribute(n) { return attrs.has(n) ? attrs.get(n) : null; },
+      hasAttribute(n) { return attrs.has(n); },
+      setAttribute(n, v) { attrs.set(n, String(v)); if (n === 'hidden') node.hidden = true; },
+      removeAttribute(n) { attrs.delete(n); if (n === 'hidden') node.hidden = false; },
+      appendChild(child) {
+        child.parentElement = node; child.parentNode = node; childElements.push(child); return child;
+      },
+      removeChild(child) {
+        const index = childElements.indexOf(child);
+        if (index >= 0) childElements.splice(index, 1);
+        if (child.parentElement === node) { child.parentElement = null; child.parentNode = null; }
+        return child;
+      },
+      replaceChildren(...next) {
+        for (const child of [...childElements]) node.removeChild(child);
+        for (const child of next) node.appendChild(child);
+      },
+      get children() { return childElements; },
+      get childNodes() {
+        const list = [];
+        if (node.__text.length > 0) {
+          list.push({ nodeType: 3, nodeName: '#text', textContent: node.__text,
+            nodeValue: node.__text, data: node.__text, parentElement: node, ownerDocument: doc });
+        }
+        return list.concat(childElements);
+      },
+      get textContent() { return node.__text + childElements.map((c) => c.textContent).join(''); },
+      get nextElementSibling() {
+        const parent = node.parentElement;
+        if (parent === null) return null;
+        const index = parent.children.indexOf(node);
+        return index >= 0 && index + 1 < parent.children.length ? parent.children[index + 1] : null;
+      },
+      get previousElementSibling() {
+        const parent = node.parentElement;
+        if (parent === null) return null;
+        const index = parent.children.indexOf(node);
+        return index > 0 ? parent.children[index - 1] : null;
+      },
+      contains(other) {
+        let cur = other;
+        while (cur !== null && cur !== undefined) { if (cur === node) return true; cur = cur.parentElement; }
+        return false;
+      },
+      querySelectorAll(selector) {
+        const found = [];
+        const selectors = String(selector).split(',').map(parseSelector);
+        const walk = (cur) => {
+          for (const child of cur.children) {
+            if (selectors.some((tokens) => matchesComplex(child, tokens))) found.push(child);
+            walk(child);
+          }
+        };
+        walk(node);
+        return found;
+      },
+      querySelector(selector) { return node.querySelectorAll(selector)[0] ?? null; },
+      getBoundingClientRect() {
+        return { left: rect.left, top: rect.top, right: rect.left + rect.width,
+          bottom: rect.top + rect.height, width: rect.width, height: rect.height, x: rect.left, y: rect.top };
+      },
+      getClientRects() {
+        return rect.width > 0 && rect.height > 0 ? [node.getBoundingClientRect()] : [];
+      },
+      closest(selector) {
+        const tokens = parseSelector(selector);
+        let cur = node;
+        while (cur !== null && cur !== undefined) { if (matchesComplex(cur, tokens)) return cur; cur = cur.parentElement; }
+        return null;
+      },
+    };
+    for (const prop of ['display', 'visibility', 'opacity', 'position', 'width', 'height', 'transform',
+      'overflow', 'pointerEvents', 'pointer-events', 'transition']) {
+      Object.defineProperty(node.style, prop, {
+        get: () => (own.has(prop) ? String(own.get(prop)) : ''),
+        set: (v) => { own.set(prop, String(v)); },
+        configurable: true,
+      });
+    }
+    node.scrollHeight = spec.scrollHeight ?? rect.height;
+    node.clientWidth = rect.width;
+    for (const child of spec.children ?? []) node.appendChild(child);
+    return node;
+  };
+
+  // 捕获 <head> 注入的样式并按 CSS 级联应用到 fixture 节点（!important 覆盖内联）。
+  let styles = [];
+  const ruleCache = () => {
+    const rules = [];
+    for (const tag of styles) {
+      const text = String(tag.textContent ?? '');
+      for (const chunk of text.split('}')) {
+        const open = chunk.indexOf('{');
+        if (open <= 0) continue;
+        const decls = parseDeclarations(chunk.slice(open + 1));
+        if (decls.length === 0) continue;
+        for (const sel of chunk.slice(0, open).split(',')) {
+          const selector = sel.trim();
+          if (selector.length === 0) continue;
+          rules.push({ selector, tokens: parseSelector(selector), decls });
+        }
+      }
+    }
+    return rules;
+  };
+  const computedStyle = (node, rulesOverride) => {
+    const own = node.style && node.style.__own ? node.style.__own : new Map();
+    const result = new Map();
+    for (const [k, v] of own) result.set(k.toLowerCase(), { value: String(v), important: false, inline: true });
+    const rules = rulesOverride ?? ruleCache();
+    for (const rule of rules) {
+      if (!matchesComplex(node, rule.tokens)) continue;
+      for (const d of rule.decls) {
+        const prev = result.get(d.prop);
+        if (prev !== undefined && prev.inline && !prev.important && !d.important) continue;
+        result.set(d.prop, { value: d.value, important: d.important, inline: false });
+      }
+    }
+    const get = (name, fallback) => {
+      const entry = result.get(name) ?? result.get(name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()));
+      return entry !== undefined ? entry.value : fallback;
+    };
+    const inherited = (name, fallback) => {
+      const val = get(name, '');
+      if (val.length > 0) return val;
+      if (node.parentElement !== null && node.parentElement !== undefined) {
+        return computedStyle(node.parentElement, rulesOverride)[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
+      }
+      return fallback;
+    };
+    const visibility = get('visibility', '') || inherited('visibility', 'visible');
+    const style = {
+      display: get('display', 'block'),
+      visibility,
+      opacity: get('opacity', '1'),
+      transform: get('transform', 'none'),
+      overflow: get('overflow', 'visible'),
+      pointerEvents: get('pointer-events', '') || get('pointerEvents', '') || 'auto',
+      transition: get('transition', ''),
+      getPropertyValue: (prop) => get(prop, ''),
+    };
+    return style;
+  };
+  const inertBlocked = (node) => {
+    let cur = node;
+    while (cur !== null && cur !== undefined) {
+      if (cur.nodeType === 1 && cur.getAttribute('inert') !== null) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+  const shiftOf = (node, rules) => {
+    let shiftX = 0;
+    let shiftY = 0;
+    let cur = node;
+    while (cur !== null && cur !== undefined && cur.nodeType === 1) {
+      const transform = computedStyle(cur, rules).transform;
+      const pct = /translateX\(\s*(-?[\d.]+)%\s*\)/.exec(transform);
+      if (pct !== null) shiftX += (Number(pct[1]) / 100) * Number(cur.__baseRect.width || 0);
+      const px = /translate\(\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)px\s*\)/.exec(transform);
+      if (px !== null) { shiftX += Number(px[1]); shiftY += Number(px[2]); }
+      cur = cur.parentElement;
+    }
+    return { x: shiftX, y: shiftY };
+  };
+  const effectiveRect = (node, rules) => {
+    const style = computedStyle(node, rules);
+    if (style.display === 'none') return null;
+    const shift = shiftOf(node, rules);
+    let box = { left: node.__baseRect.left + shift.x, top: node.__baseRect.top + shift.y,
+      width: node.__baseRect.width, height: node.__baseRect.height };
+    let ancestor = node.parentElement;
+    while (ancestor !== null && ancestor !== undefined && ancestor.nodeType === 1) {
+      const aStyle = computedStyle(ancestor, rules);
+      if (aStyle.display === 'none') return null;
+      if (aStyle.overflow === 'hidden' || aStyle.overflow === 'clip') {
+        const aShift = shiftOf(ancestor, rules);
+        const aBox = { left: ancestor.__baseRect.left + aShift.x, top: ancestor.__baseRect.top + aShift.y,
+          width: ancestor.__baseRect.width, height: ancestor.__baseRect.height };
+        const left = Math.max(box.left, aBox.left);
+        const top = Math.max(box.top, aBox.top);
+        const right = Math.min(box.left + box.width, aBox.left + aBox.width);
+        const bottom = Math.min(box.top + box.height, aBox.top + aBox.height);
+        box = { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+      }
+      ancestor = ancestor.parentElement;
+    }
+    if (box.width <= 0 || box.height <= 0) return null;
+    return box;
+  };
+  const hitTest = (root, x, y, rules) => {
+    if (x < 0 || y < 0 || x >= VIEW_WIDTH || y >= VIEW_HEIGHT) return null;
+    let hit = null;
+    const visit = (node) => {
+      if (node.nodeType !== 1) return;
+      if (node.getAttribute('inert') !== null) return;
+      const style = computedStyle(node, rules);
+      if (style.display === 'none') return;
+      if (node.tagName !== 'HTML' && node.tagName !== 'BODY' && style.pointerEvents !== 'none') {
+        if (style.visibility !== 'hidden' && style.visibility !== 'collapse') {
+          const box = effectiveRect(node, rules);
+          if (box !== null && x >= box.left && x < box.left + box.width && y >= box.top && y < box.top + box.height) {
+            hit = node;
+          }
+        }
+      }
+      for (const child of node.children) visit(child);
+    };
+    visit(root);
+    return hit;
+  };
+
+  const buildFixture = (mode, scenario) => {
+    const styleTags = [];
+    const observers = [];
+    const timers = [];
+    let menuOpen = false;
+    let clicks = 0;
+    const html = makeNode({ tagName: 'HTML', id: '', rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+    html.clientWidth = VIEW_WIDTH;
+    html.clientHeight = VIEW_HEIGHT;
+    const head = {
+      querySelector(selector) {
+        if (String(selector).startsWith('style[')) return styleTags[0] ?? null;
+        return null;
+      },
+      querySelectorAll() { return styleTags.slice(); },
+      appendChild(tag) {
+        tag.parentNode = head; styleTags.push(tag); styles.push(tag); return tag;
+      },
+      removeChild(tag) {
+        const index = styleTags.indexOf(tag);
+        if (index >= 0) styleTags.splice(index, 1);
+        const sIndex = styles.indexOf(tag);
+        if (sIndex >= 0) styles.splice(sIndex, 1);
+        tag.parentNode = null;
+        return tag;
+      },
+    };
+    const body = makeNode({ tagName: 'BODY', rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+    html.appendChild(body);
+    const appRoot = makeNode({ tagName: 'DIV', id: 'root', rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+    body.appendChild(appRoot);
+
+    const button = makeNode({ tagName: 'BUTTON', text: 'Action', attrs: { 'aria-label': 'Action' },
+      rect: { left: 20, top: 28, width: 80, height: 24 } });
+    const slotItem = makeNode({ tagName: 'DIV', attrs: { 'data-slot-item': '' }, rect: { left: 10, top: 20, width: 180, height: 40 } });
+    if (scenario === 'wide') slotItem.appendChild(button);
+
+    let markerSpec = { tagName: 'SECTION', rect: { left: 10, top: 20, width: 200, height: 80 } };
+    let markerAttr = null;
+    if (mode === 'sidebar-session-details') { markerAttr = 'data-dshm-native-sidebar-session-details'; }
+    else if (mode === 'sidebar-session-row') { markerAttr = 'data-dshm-native-sidebar-session-row'; }
+    else if (mode === 'sidebar-footer') { markerAttr = 'data-dshm-native-sidebar-footer'; }
+    else if (mode === 'sidebar-slot') { markerAttr = 'data-slot'; }
+    let markerValue = 's';
+    if (mode === 'sidebar-slot') markerValue = 'sidebar.brand.mark';
+    if (mode === 'sidebar-more') { markerSpec = null; }
+    const marker = markerSpec === null ? null : makeNode(Object.assign({}, markerSpec, {
+      attrs: Object.assign({}, scenario === 'target-inert' ? { inert: '' } : {}, markerAttr ? { [markerAttr]: markerValue } : {}),
+    }));
+    if (marker !== null) {
+      if (scenario !== 'wide') {
+        marker.appendChild(slotItem);
+        slotItem.appendChild(button);
+        if (mode === 'sidebar-footer') {
+          marker.__baseRect = { left: 8, top: 480, width: 160, height: 64 };
+          slotItem.__baseRect = { left: 8, top: 480, width: 160, height: 40 };
+        }
+        if (mode === 'sidebar-more') marker.__baseRect = { left: 8, top: 560, width: 120, height: 32 };
+      }
+    }
+    // 侧栏列 + 目标链；窄屏折叠抽屉按真实 AppFrame 结构：frame > mask + column。
+    const column = makeNode({ tagName: 'DIV', rect: { left: 0, top: 0, width: 280, height: 640 },
+      style: { transform: scenario === 'wide' ? 'translateX(0)' : 'translateX(-100%)', visibility: 'hidden', overflow: 'hidden' } });
+    column.setAttribute('inert', '');
+    const otherColumn = makeNode({ tagName: 'DIV', attrs: { inert: '' }, rect: { left: 0, top: 0, width: 80, height: 100 } });
+    const center = makeNode({ tagName: 'DIV', attrs: { inert: '' }, rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+    const rightbar = makeNode({ tagName: 'DIV', attrs: { inert: '' }, rect: { left: 280, top: 0, width: 40, height: VIEW_HEIGHT } });
+    const popup = makeNode({ tagName: 'DIV', attrs: { role: 'dialog', inert: '' }, rect: { left: 20, top: 20, width: 200, height: 200 } });
+    const trigger = makeNode({ tagName: 'BUTTON', attrs: Object.assign({ 'data-dshm-sidebar-more-trigger': '' }, scenario === 'target-inert' ? { inert: '' } : {}),
+      rect: { left: 8, top: 560, width: 120, height: 32 } });
+    const menu = makeNode({ tagName: 'DIV', attrs: { role: 'menu' }, rect: { left: 8, top: 500, width: 160, height: 120 } });
+    // 给 marker/trigger 一个 rect 便于 hit-test（窄屏列内按基础坐标，祖先 transform 由级联决定）。
+    if (marker !== null && scenario !== 'wide') {
+      marker.__baseRect = mode === 'sidebar-footer'
+        ? { left: 8, top: 480, width: 160, height: 64 }
+        : { left: 10, top: 20, width: 200, height: 80 };
+    }
+    const targetNode = mode === 'sidebar-more' ? trigger : marker;
+
+    if (scenario === 'ancestor-inert') {
+      const frameAttrs = { 'data-sidebar-drawer': '', 'data-sidebar-collapsed': '', inert: '' };
+      const frame = makeNode({ tagName: 'DIV', attrs: frameAttrs, rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+      const mask = makeNode({ tagName: 'DIV', attrs: { 'data-sidebar-mask': '' }, rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+      frame.appendChild(mask);
+      frame.appendChild(column);
+      appRoot.appendChild(frame);
+    } else if (scenario === 'wide') {
+      const shell = makeNode({ tagName: 'DIV', rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+      shell.appendChild(column);
+      appRoot.appendChild(shell);
+    } else {
+      const frame = makeNode({ tagName: 'DIV', attrs: { 'data-sidebar-drawer': '', 'data-sidebar-collapsed': '' },
+        rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+      const mask = makeNode({ tagName: 'DIV', attrs: { 'data-sidebar-mask': '' }, rect: { left: 0, top: 0, width: VIEW_WIDTH, height: VIEW_HEIGHT } });
+      frame.appendChild(mask);
+      frame.appendChild(column);
+      appRoot.appendChild(frame);
+    }
+    const sidebarRoot = makeNode({ tagName: 'DIV' });
+    column.appendChild(sidebarRoot);
+    if (targetNode !== null) sidebarRoot.appendChild(targetNode);
+    body.appendChild(center);
+    body.appendChild(rightbar);
+    body.appendChild(popup);
+    body.appendChild(otherColumn);
+    if (mode === 'sidebar-more') body.appendChild(menu);
+
+    const clickHandlers = new Map();
+    const documentQueryOne = (selector) => {
+      if (String(selector).startsWith('style[')) return styleTags[0] ?? null;
+      if (mode === 'sidebar-more') {
+        if (selector === '[data-dshm-sidebar-more-trigger]') return trigger;
+        if (selector === '.dshm-sidebar-more-menu') return menuOpen ? menu : null;
+        if (selector === '[role="dialog"][aria-modal="true"]') return null;
+        if (selector === '[role="alert"][style*="--dsh-toast-hold"]') return null;
+        if (selector.startsWith('style[data-plugin-css=')) return null;
+      }
+      return body.querySelector(selector);
+    };
+    const documentQueryAll = (selector) => {
+      if (mode === 'sidebar-session-details' && selector === '[data-dshm-native-sidebar-session-details]') {
+        return marker !== null ? [marker] : [];
+      }
+      if (mode === 'sidebar-session-row' && selector === '[data-dshm-native-sidebar-session-row]') {
+        return marker !== null ? [marker] : [];
+      }
+      if (mode === 'sidebar-footer' && selector === '[data-dshm-native-sidebar-footer]') {
+        return marker !== null ? [marker] : [];
+      }
+      if (mode === 'sidebar-slot' && selector === '[data-slot="sidebar.brand.mark"]') {
+        return marker !== null ? [marker] : [];
+      }
+      if (selector === '[data-sidebar-drawer]') return body.querySelectorAll(selector);
+      return body.querySelectorAll(selector);
+    };
+    trigger.click = () => { clicks += 1; menuOpen = true; };
+    const doc = {
+      documentElement: html,
+      head,
+      body,
+      createElement: () => ({ dataset: {}, textContent: '', style: {} }),
+      createRange: () => ({ selectNodeContents() {}, getClientRects() { return []; }, getBoundingClientRect() { return { width: 0, height: 0 }; } }),
+      querySelector: documentQueryOne,
+      querySelectorAll: documentQueryAll,
+      elementFromPoint: (x, y) => hitTest(html, x, y),
+      addEventListener(type, fn) { clickHandlers.set(type, fn); },
+      removeEventListener() {},
+    };
+    const globals = {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_NATIVE_PLUGIN_SURFACE_SIDEBAR_WIDTH__: 160,
+      __DSHM_NATIVE_PLUGIN_SURFACE_SLOT_ID__: 'sidebar.brand.mark',
+      setTimeout: (fn) => { const id = timers.length + 1; timers.push({ id, fn, done: false }); return id; },
+      clearTimeout: (id) => { const t = timers.find((x) => x.id === id); if (t) t.done = true; },
+      MutationObserver: class {
+        constructor(run) { this.run = run; this.active = false; this.observer = this; observers.push(this); }
+        observe() { this.active = true; }
+        disconnect() { this.active = false; }
+      },
+      innerWidth: VIEW_WIDTH,
+      innerHeight: VIEW_HEIGHT,
+      getComputedStyle: (node) => computedStyle(node),
+    };
+    const thirdParty = { module: 'third-party-qa', options: { id: 'badge' } };
+    const ctx = {
+      slots: {
+        entries: () => [], entriesOfSlot: (name) => name === 'sidebar.brand.mark' ? [thirdParty] : [],
+        subscribe: () => () => {}, inject: () => () => {}, register: () => () => {},
+      },
+    };
+    const state = boot(source, mode, {
+      globals, ctx, documentElement: html, documentBody: body, documentHead: head,
+      querySelector: documentQueryOne, querySelectorAll: documentQueryAll,
+      elementFromPoint: (x, y) => hitTest(html, x, y, ruleCache()),
+    });
+    return { state, html, body, column, otherColumn, center, rightbar, popup, marker, trigger, menu,
+      observerList: observers, styleTags, get menuOpen() { return menuOpen; }, clicks: () => clicks,
+      rules: () => ruleCache(), hitTest: (x, y) => hitTest(html, x, y, ruleCache()),
+      computed: (node) => computedStyle(node, ruleCache()) };
+  };
+
+  for (const mode of SIDEBAR_DRAWER_MODES) {
+    if (mode === 'sidebar-session-row') {
+      // row 保留既有专门门禁，但行为侧同样复核隔离 / 宽屏 / 清理，不把它扩大到 native-menu。
+      assert.ok(source.includes("const MODE_NATIVE_MENU = 'native-menu';"),
+        'native-menu must stay a separate mode outside the sidebar drawer isolation gate');
+    }
+    // ── 窄屏折叠抽屉：目标列 inert 被精确摘掉，列/遮罩不再挡住目标，其余 inert 原样保留。
+    const narrow = buildFixture(mode, 'narrow');
+    const snap = narrow.state.api.snapshot();
+    assert.equal(snap.mode ?? narrow.state.api.mode, mode, mode + ' must declare the exact mode');
+    assert.equal(snap.ready, true, mode + ' must become ready in the narrow collapsed drawer fixture, got ' +
+      JSON.stringify(snap));
+    const rules = narrow.rules();
+    assert.equal(narrow.column.hasAttribute('inert'), false,
+      mode + ': only the sidebar column wrapping the unique target may lose its drawer inert');
+    assert.equal(narrow.computed(narrow.column).transform, 'none',
+      mode + ': the target sidebar column must neutralize translateX(-100%) scoped to this mode');
+    assert.equal(narrow.computed(narrow.column).overflow, 'visible',
+      mode + ': the target sidebar column must stop clipping the fixed target');
+    assert.equal(narrow.computed(narrow.column).visibility, 'hidden',
+      mode + ': the sidebar column must stay visibility:hidden so only the target is revealed');
+    const mask = narrow.body.querySelector('[data-sidebar-mask]');
+    assert.ok(mask !== null, mode + ': fixture must keep the drawer mask');
+    const target = mode === 'sidebar-more' ? narrow.trigger : narrow.marker;
+    if (mode === 'sidebar-more') {
+      assert.ok(narrow.clicks() === 1, 'sidebar-more: the real trigger must be clicked exactly once after the drawer column is unlocked');
+      assert.equal(narrow.menu.getAttribute('inert'), null,
+        'sidebar-more: the portal menu itself must stay non-inert in the isolated mode');
+    } else {
+      const targetStyle = narrow.computed(target);
+      assert.equal(targetStyle.visibility, 'visible', mode + ': the target itself must be visible');
+      const targetBox = target.__baseRect;
+      const pointX = targetBox.left + Math.min(targetBox.width / 2, 40);
+      const pointY = targetBox.top + Math.min(targetBox.height / 2, 20);
+      const hit = narrow.hitTest(pointX, pointY);
+      assert.ok(hit !== null && (hit === target || target.contains(hit)),
+        mode + ': the fixed target must be hittable in the viewport without the drawer mask covering it');
+    }
+    assert.equal(narrow.center.hasAttribute('inert'), true, mode + ': main center inert must stay untouched');
+    assert.equal(narrow.rightbar.hasAttribute('inert'), true, mode + ': rightbar inert must stay untouched');
+    assert.equal(narrow.popup.hasAttribute('inert'), true, mode + ': popup/dialog inert must stay untouched');
+    assert.equal(narrow.otherColumn.hasAttribute('inert'), true, mode + ': non-target inert must stay untouched');
+    // 卸载：恢复列 inert、撤样式与根属性、观察器不再写入。
+    for (const stop of narrow.state.cleanups) stop();
+    assert.equal(narrow.column.hasAttribute('inert'), true, mode + ': leaving the mode must restore the column inert');
+    assert.equal(narrow.state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
+      mode + ': leaving the mode must clear the root mode attribute');
+    assert.equal(narrow.styleTags.length, 0, mode + ': leaving the mode must remove its injected styles');
+    for (const observer of narrow.observerList) {
+      if (typeof observer.run === 'function') observer.run([], observer);
+    }
+    if (narrow.column.hasAttribute('data-dshm-native-sidebar-session-row') === false) {
+      assert.equal(narrow.center.hasAttribute('inert'), true);
+    }
+    assert.equal(narrow.center.hasAttribute('inert'), true, mode + ': departed observer must not touch main inert');
+
+    // ── 宽屏（无抽屉帧）：不摘 inert、不改列样式。
+    const wide = buildFixture(mode, 'wide');
+    wide.state.api.snapshot();
+    assert.equal(wide.column.hasAttribute('inert'), true,
+      mode + ': a wide/non-drawer page must keep the column inert untouched');
+    assert.equal(wide.computed(wide.column).transform, 'translateX(0)',
+      mode + ': wide screen column styles must stay untouched');
+    assert.equal(wide.center.hasAttribute('inert'), true, mode + ': wide screen main inert stays untouched');
+    for (const stop of wide.state.cleanups) stop();
+
+    // ── 祖先 inert 保护：列自身 inert 不得被摘，祖先与弹窗 inert 原样保留。
+    const ancestor = buildFixture(mode, 'ancestor-inert');
+    ancestor.state.api.snapshot();
+    assert.equal(ancestor.column.hasAttribute('inert'), true,
+      mode + ': an inert ancestor must prevent releasing the column inert');
+    const frameNode = ancestor.body.querySelector('[data-sidebar-drawer]');
+    assert.equal(frameNode.hasAttribute('inert'), true, mode + ': ancestor inert must stay untouched');
+    assert.equal(ancestor.popup.hasAttribute('inert'), true, mode + ': popup inert must stay untouched');
+    for (const stop of ancestor.state.cleanups) stop();
+    assert.equal(ancestor.column.hasAttribute('inert'), true);
+
+    // ── 目标自身 inert（禁用的弹窗/安全保护）：不碰它，row 也不能报 ready。
+    const selfInert = buildFixture(mode, 'target-inert');
+    const selfSnap = selfInert.state.api.snapshot();
+    if (mode === 'sidebar-session-row') {
+      assert.equal(selfSnap.ready, false, 'sidebar-session-row: an inert marker must never report ready');
+    }
+    if (selfInert.marker !== null) {
+      assert.equal(selfInert.marker.hasAttribute('inert'), true,
+        mode + ': inert on the target itself must never be removed');
+    }
+    if (mode === 'sidebar-more') {
+      assert.equal(selfInert.trigger.hasAttribute('inert'), true,
+        mode + ': inert on the trigger itself must never be removed');
+    }
+    for (const stop of selfInert.state.cleanups) stop();
+  }
+}
+
+let sidebarProjectionDrawerGateInfo = null;
+
+/**
+ * 侧栏行内投影（mode `sidebar-session-row`）窄视口抽屉中和与 inert 释放门禁：
+ *   · 只按真实 candidate client.js 的 row-only 实现验证本模式与其抽屉祖先：
+ *     抽屉帧 `[data-sidebar-drawer]`、遮罩 `[data-sidebar-drawer] > [data-sidebar-mask]`、
+ *     侧栏列 `[data-sidebar-drawer] > [data-sidebar-mask] + div`；不得使用 CSS 规范禁止的
+ *     嵌套 `:has()`，也不依赖 CSS Modules 哈希类名；
+ *   · 行投影 CSS 规则只能挂在 `html[data-dshm-native-plugin-surface="sidebar-session-row"]`
+ *     作用域下：列去掉 transform / transition 并保持 visibility:hidden、overflow:visible，
+ *     遮罩彻底隐藏且不接指针；不碰 z-index / display；
+ *   · inert 由 row 专用的 createSidebarSessionRowInertGuard 只摘“包裹当前唯一 marker 的
+ *     折叠抽屉侧栏列”，祖先链有 inert 时不碰；MutationObserver 只盯 inert 属性，卸载时
+ *     disconnect 并恢复；不假设其它投影模式共用生成器或清理器。
+ */
+function checkSidebarProjectionNarrowDrawer(source) {
+  const BACKTICK = String.fromCharCode(96);
+  const functionPattern = /function\s+([A-Za-z_$][\w$]*)\s*\(([^)]*)\)\s*\{/g;
+  const functions = [];
+  let match;
+  while ((match = functionPattern.exec(source)) !== null) {
+    const open = source.indexOf('{', match.index + match[0].length - 1);
+    let depth = 0;
+    let quote = '';
+    let escaped = false;
+    let end = -1;
+    for (let index = open; index < source.length; index += 1) {
+      const ch = source[index];
+      if (quote.length > 0) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === '\\') { escaped = true; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === BACKTICK) { quote = ch; continue; }
+      if (ch === '/' && source[index + 1] === '/') {
+        const newline = source.indexOf('\n', index);
+        index = newline < 0 ? source.length : newline;
+        continue;
+      }
+      if (ch === '/' && source[index + 1] === '*') {
+        const close = source.indexOf('*/', index + 2);
+        index = close < 0 ? source.length : close + 1;
+        continue;
+      }
+      if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) { end = index; break; }
+      }
+    }
+    assert.ok(end > open, 'client.js function ' + match[1] + ' must have a balanced body');
+    functions.push({ name: match[1], body: source.slice(open + 1, end), text: source.slice(match.index, end + 1) });
+  }
+  const functionMap = new Map(functions.map((fn) => [fn.name, fn]));
+
+  // ── 1) 真实 row-only 抽屉选择器与 CSS：从源码求值，不假设共享生成器。 ──
+  const attrStart = source.indexOf('const SIDEBAR_SESSION_ROW_ATTR =');
+  const cssStart = source.indexOf('const SIDEBAR_SESSION_ROW_CSS = [');
+  const cssTerminator = "].join('');";
+  const cssEnd = cssStart >= 0 ? source.indexOf(cssTerminator, cssStart) : -1;
+  assert.ok(attrStart >= 0 && cssStart > attrStart && cssEnd > cssStart,
+    'the sidebar-session-row selector constants and CSS block must stay extractable');
+  const evalSource = "const MODE_SIDEBAR_SESSION_ROW = 'sidebar-session-row';\n"
+    + source.slice(attrStart, cssEnd + cssTerminator.length)
+    + '\nthis.__rowDrawer = { attr: SIDEBAR_SESSION_ROW_ATTR, scope: SIDEBAR_SESSION_ROW_SCOPE,'
+    + ' frame: SIDEBAR_SESSION_ROW_FRAME_SELECTOR, mask: SIDEBAR_SESSION_ROW_MASK_SELECTOR,'
+    + ' column: SIDEBAR_SESSION_ROW_COLUMN_SELECTOR, css: SIDEBAR_SESSION_ROW_CSS,'
+    + ' foreground: { global: SIDEBAR_SESSION_ROW_FOREGROUND_GLOBAL,'
+    + ' prop: SIDEBAR_SESSION_ROW_FOREGROUND_PROP, light: SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT,'
+    + ' dark: SIDEBAR_SESSION_ROW_FOREGROUND_DARK, pattern: SIDEBAR_SESSION_ROW_FOREGROUND_PATTERN.source } };';
+  const evalBox = {};
+  try {
+    runInNewContext(evalSource, evalBox, { timeout: 1000 });
+  } catch (error) {
+    assert.fail('the sidebar-session-row drawer selectors and CSS must be evaluable from source: ' + error.message);
+  }
+  const row = evalBox.__rowDrawer;
+  assert.equal(row.attr, 'data-dshm-native-sidebar-session-row');
+  assert.equal(row.scope, 'html[data-dshm-native-plugin-surface="sidebar-session-row"]',
+    'the row drawer reset must stay scoped to the sidebar-session-row mode');
+  assert.equal(row.frame, '[data-sidebar-drawer]',
+    'the row drawer frame must use the stable [data-sidebar-drawer] ancestor');
+  assert.equal(row.mask, '[data-sidebar-drawer] > [data-sidebar-mask]',
+    'the row drawer mask must be the direct child of the [data-sidebar-drawer] frame');
+  assert.equal(row.column, '[data-sidebar-drawer] > [data-sidebar-mask] + div',
+    'the row drawer column must be located by [data-sidebar-drawer] > [data-sidebar-mask] + div');
+  assert.equal(typeof row.css, 'string');
+  assert.ok(row.css.length > 0, 'the sidebar-session-row CSS must not be empty');
+  assert.equal(row.css.includes(':has('), false,
+    'the sidebar-session-row CSS must not use nested :has() selectors');
+  assert.equal(/\.(sidebarCol|drawerMask|frame)\b/i.test(row.css), false,
+    'the row drawer CSS must not depend on CSS Modules hashed class names');
+  assert.equal(/\[class\s*[*^$|~]?=/i.test(row.css), false,
+    'the row drawer CSS must use stable data-* attributes, not class substring matching');
+  assert.ok(row.foreground !== undefined && row.foreground !== null,
+    'the row projection must expose its foreground handoff constants');
+  assert.equal(row.foreground.global, '__DSHM_NATIVE_ROW_FOREGROUND__',
+    'the row projection must read the native foreground from the exact document-start global');
+  assert.equal(row.foreground.prop, '--dshm-native-row-foreground',
+    'the row foreground must travel through the scoped marker custom property');
+  const tokenValueOf = (tokens, name) => {
+    const entry = (tokens.color ?? []).find((item) => item.name === name);
+    return entry === undefined ? '' : String(entry.value).toUpperCase();
+  };
+  assert.equal(row.foreground.light, '#0F1115',
+    'the row light fallback must stay the official desktop_surface_label_primary light value');
+  assert.equal(row.foreground.dark, '#F9FAFB',
+    'the row dark fallback must stay the official desktop_surface_label_primary dark value');
+  assert.equal(tokenValueOf(desktopSurfaceTokensBase, 'desktop_surface_label_primary'), row.foreground.light,
+    'the row light foreground must match the ArkUI desktop_surface_label_primary resource');
+  assert.equal(tokenValueOf(desktopSurfaceTokensDark, 'desktop_surface_label_primary'), row.foreground.dark,
+    'the row dark foreground must match the ArkUI desktop_surface_label_primary resource');
+  assert.equal(/^#[0-9A-Fa-f]{6}$/.test('#0F1115') && /^#[0-9A-Fa-f]{6}$/.test('#F9FAFB') &&
+    !/^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})$/.test('#0F1115'), true,
+  'sanity check for the foreground format helper');
+  const rules = row.css.split('}').map((chunk) => chunk.trim()).filter((chunk) => chunk.length > 0)
+    .map((chunk) => {
+      const open = chunk.indexOf('{');
+      assert.ok(open > 0, 'every sidebar-session-row rule must be a selector{declarations} block');
+      return {
+        selectors: chunk.slice(0, open).split(',').map((part) => part.trim()).filter((part) => part.length > 0),
+        declarations: chunk.slice(open + 1).trim(),
+      };
+    });
+  assert.ok(rules.length >= 3, 'the row CSS must cover the marker, drawer column and drawer mask');
+  const allowedRowAttrs = new Set(['data-dshm-native-plugin-surface', row.attr, 'data-sidebar-drawer',
+    'data-sidebar-mask', 'data-conversation-region', 'data-composer-seat', 'data-conversation-tabs',
+    'data-conversation-header-leading', 'data-rightbar-col', 'data-menu-material', 'data-shell-overlay', 'role']);
+  for (const rule of rules) {
+    for (const selector of rule.selectors) {
+      assert.ok(selector === row.scope || selector.startsWith(row.scope + ' '),
+        'every row drawer selector must stay scoped to the sidebar-session-row mode, saw ' + selector);
+      assert.equal(selector.slice(row.scope.length).includes('data-dshm-native-plugin-surface'), false,
+        'row drawer rules must never leak into another projection mode scope, saw ' + selector);
+      const withoutAttrs = selector.replace(/\[[^\]]*\]/g, '');
+      assert.equal(withoutAttrs.includes('.') || withoutAttrs.includes('#'), false,
+        'row CSS selectors must not hardcode class or id selectors, saw ' + selector);
+      for (const word of withoutAttrs.match(/[A-Za-z_-][A-Za-z0-9_-]*/g) ?? []) {
+        assert.ok(['html', 'body', 'div', 'not'].includes(word),
+          'row CSS selectors may only use the mode scope, body/div/universal, stable attributes and :not(), saw ' + word);
+      }
+      for (const attr of [...selector.matchAll(/\[\s*([A-Za-z0-9_:-]+)/g)].map((m) => m[1])) {
+        assert.ok(allowedRowAttrs.has(attr),
+          'row CSS must only use stable stock data attributes and never hardcode third-party selectors, saw ' + attr);
+      }
+    }
+  }
+  const declarationsFor = (selector, label) => {
+    const matched = rules.filter((rule) => rule.selectors.includes(selector));
+    assert.ok(matched.length > 0, 'the sidebar-session-row CSS must include the ' + label + ' rule');
+    return matched.map((rule) => rule.declarations).join(';');
+  };
+  const hasImportant = (decls, property, value) => new RegExp(
+    '(^|;)\\s*' + property + '\\s*:\\s*' + value + '\\s*!important\\s*(;|$)').test(decls);
+  const declarationValue = (decls, property) => {
+    const escaped = property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matched = new RegExp('(?:^|;)\\s*' + escaped + '\\s*:\\s*([^;]+?)\\s*(?:;|$)').exec(decls);
+    return matched === null ? '' : matched[1].trim();
+  };
+  const foregroundPattern = new RegExp(row.foreground.pattern);
+  assert.equal(foregroundPattern.test('#0F1115') && foregroundPattern.test('#F9FAFB'), true,
+    'the row foreground format must accept the official #RRGGBB values');
+  assert.equal(foregroundPattern.test('') || foregroundPattern.test('   ') || foregroundPattern.test('#FFF') ||
+    foregroundPattern.test('red') || foregroundPattern.test('#0F1115 ') || foregroundPattern.test('rgb(0,0,0)'), false,
+  'the row foreground format must reject blank, named, short and spaced values');
+  const columnDecls = declarationsFor(row.scope + ' ' + row.column, 'drawer sidebar column');
+  assert.ok(hasImportant(columnDecls, 'transform', 'none'),
+    'the sidebar column must neutralize translateX(-100%) with transform:none!important');
+  assert.ok(hasImportant(columnDecls, 'transition', 'none'),
+    'the sidebar column must drop the drawer slide transition');
+  assert.ok(hasImportant(columnDecls, 'overflow', 'visible'),
+    'the sidebar column must stop clipping the fixed row marker');
+  assert.ok(hasImportant(columnDecls, 'visibility', 'hidden'),
+    'the sidebar column must stay visibility:hidden!important so only the marker is visible');
+  assert.equal(/z-index\s*:/i.test(columnDecls), false,
+    'the sidebar column must keep its stock z-index untouched');
+  assert.equal(/display\s*:/i.test(columnDecls), false,
+    'the sidebar column must never change display; only the marker decides what is projected');
+  const maskDecls = declarationsFor(row.scope + ' ' + row.mask, 'drawer sidebar mask');
+  assert.ok(hasImportant(maskDecls, 'display', 'none'),
+    'the drawer mask must be display:none!important so it cannot paint or take hits');
+  assert.ok(hasImportant(maskDecls, 'visibility', 'hidden'),
+    'the drawer mask must stay visibility:hidden!important');
+  assert.ok(hasImportant(maskDecls, 'opacity', '0'),
+    'the drawer mask must stay fully transparent');
+  assert.ok(hasImportant(maskDecls, 'pointer-events', 'none'),
+    'the drawer mask must never intercept pointer events in the projection');
+  assert.ok(hasImportant(maskDecls, 'backdrop-filter', 'none'),
+    'the drawer mask must drop backdrop-filter in the transparent projection');
+
+  // ── 1b) marker 前景孤岛：只在 marker 自身上设置 color 与 --dsw-alias-label-primary，
+  //        且只隐藏 marker 子树之外显式逃逸的全局装饰 / 命中，不碰 marker 内部插件。 ──
+  const markerSelector = row.scope + ' [' + row.attr + ']';
+  const markerDecls = declarationsFor(markerSelector, 'row marker foreground');
+  const foregroundRef = new RegExp('var\\(\\s*' + row.foreground.prop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    + '\\s*,[^)]+\\)\\s*!important');
+  const markerColor = declarationValue(markerDecls, 'color');
+  assert.ok(foregroundRef.test(markerColor),
+    'the row marker must set color from the native foreground custom property with an official fallback, saw ' + markerColor);
+  const markerAlias = declarationValue(markerDecls, '--dsw-alias-label-primary');
+  assert.ok(foregroundRef.test(markerAlias),
+    'the row marker must set --dsw-alias-label-primary from the native foreground custom property, saw ' + markerAlias);
+  for (const rule of rules) {
+    const onlyMarker = rule.selectors.every((selector) => selector === markerSelector);
+    if (onlyMarker) continue;
+    assert.equal(/(?:^|;)\s*(?:color|--dsw-alias-label-primary)\s*:/i.test(rule.declarations), false,
+      'row foreground color / --dsw-alias-label-primary must only be declared on the marker itself, never on children or the page');
+  }
+  const isolationRules = rules.filter((rule) => rule.selectors.some((selector) =>
+    selector.startsWith(row.scope + ' body *:not(')));
+  assert.equal(isolationRules.length, 1,
+    'the row projection must isolate non-marker page content with one scoped body descendant rule');
+  assert.equal(isolationRules[0].selectors.length, 1,
+    'the row isolation rule must stay a single scoped selector');
+  const isolationSelector = isolationRules[0].selectors[0];
+  assert.ok(isolationSelector.includes(':not([' + row.attr + '])'),
+    'the row isolation rule must exclude the marker itself so the row projection stays visible');
+  assert.ok(isolationSelector.includes(':not([' + row.attr + '] *)'),
+    'the row isolation rule must exclude the marker subtree so plugin controls inside the row are never hidden');
+  const isolationDecls = isolationRules[0].declarations;
+  assert.ok(hasImportant(isolationDecls, 'visibility', 'hidden'),
+    'the row isolation rule must force visibility:hidden!important on outside-marker content');
+  assert.ok(hasImportant(isolationDecls, 'pointer-events', 'none'),
+    'the row isolation rule must force pointer-events:none!important on outside-marker content');
+  assert.ok(rules.some((rule) => rule.selectors.includes(markerSelector)
+    && hasImportant(rule.declarations, 'visibility', 'visible')),
+  'the marker rule must keep visibility:visible!important so the row stays projected');
+
+  // ── 2) row 专用 inert 守卫：只认包裹唯一 marker 的折叠抽屉列与祖先链。 ──
+  const guard = functionMap.get('createSidebarSessionRowInertGuard');
+  assert.ok(guard !== undefined,
+    'the sidebar-session-row projection must keep its row-scoped inert guard');
+  const guardBody = guard.body;
+  assert.ok(/sidebarSessionRowDrawerColumn\s*\(\s*sessionId\s*,\s*true\s*\)/.test(guardBody),
+    'the inert guard must only target the collapsed drawer column wrapping the unique marker');
+  assert.ok(guardBody.includes('sidebarSessionRowHasInertAncestor(column)'),
+    'the inert guard must leave the column alone when an ancestor is inert');
+  assert.ok(/removeAttribute\s*\(\s*['"]inert['"]\s*\)/.test(guardBody),
+    'the inert guard must actually release the sidebar column inert attribute');
+  const inertRemoveArgs = [...guardBody.matchAll(/removeAttribute\s*\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]);
+  assert.ok(inertRemoveArgs.length > 0, 'expected at least one inert removal');
+  for (const arg of inertRemoveArgs) {
+    assert.ok(/^['"]inert['"]$/.test(arg),
+      'the inert guard must only ever remove the inert attribute, saw removeAttribute(' + arg + ')');
+  }
+  assert.equal(/querySelectorAll\s*\(\s*['"]\[inert\]['"]\s*\)/.test(guardBody), false,
+    'the inert guard must never sweep every [inert] element on the page');
+  assert.ok(/typeof\s+MutationObserver\s*(?:===|!==)\s*['"]function['"]/.test(guardBody),
+    'the inert guard must feature-detect MutationObserver instead of assuming it exists');
+  assert.ok(/attributes\s*:\s*true/.test(guardBody) && /attributeFilter\s*:\s*\[\s*['"]inert['"]\s*\]/.test(guardBody),
+    'the inert observer must watch only the inert attribute');
+  assert.ok(/observer\.observe\s*\(\s*document\.documentElement\s*,/.test(guardBody),
+    'the inert observer must observe the document root subtree');
+  assert.ok(/observer\.disconnect\s*\(\s*\)/.test(guardBody),
+    'the inert guard must disconnect its observer on dispose');
+  assert.ok(/return\s*\{\s*sync\s*,\s*dispose\s*\}/.test(guardBody),
+    'the inert guard must expose sync and dispose');
+  assert.ok(guardBody.includes("'data-sidebar-drawer'") && guardBody.includes("'data-sidebar-collapsed'"),
+    'dispose must only restore columns still inside a collapsed drawer frame');
+
+  const drawerColumn = functionMap.get('sidebarSessionRowDrawerColumn');
+  assert.ok(drawerColumn !== undefined, 'sidebarSessionRowDrawerColumn must stay extractable');
+  let drawerColumnBody = drawerColumn.body;
+  for (const call of drawerColumn.body.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) {
+    if (call[1] === 'sidebarSessionRowDrawerColumn') continue;
+    const delegated = functionMap.get(call[1]);
+    if (delegated !== undefined && call[1].includes('DrawerColumn')) drawerColumnBody += '\n' + delegated.body;
+  }
+  assert.ok(drawerColumn.body.includes('sidebarSessionRowUniqueMarker(sessionId)'),
+    'drawer column lookup must start from the unique marker of the injected session');
+  assert.ok(drawerColumnBody.includes("sidebarSessionRowAttr(node, 'data-sidebar-drawer') !== null"),
+    'drawer column lookup must climb ancestors to the [data-sidebar-drawer] frame');
+  assert.ok(drawerColumnBody.includes("sidebarSessionRowAttr(node, 'data-sidebar-collapsed') !== null"),
+    'collapsed-only lookup must require the [data-sidebar-collapsed] ancestor attribute');
+  assert.ok(drawerColumnBody.includes("sidebarSessionRowAttr(child, 'data-sidebar-mask') === null"),
+    'drawer column lookup must find the drawer mask as a direct child of the frame');
+  assert.ok(drawerColumnBody.includes('mask.nextElementSibling') || drawerColumnBody.includes('children[index + 1]'),
+    'drawer column lookup must take the element immediately after the drawer mask as the sidebar column');
+  assert.ok(/column\.contains\(\s*(?:marker|anchor)\s*\)/.test(drawerColumnBody),
+    'drawer column lookup must confirm the column wraps the current marker');
+  assert.ok(drawerColumnBody.includes('node = node.parentElement'),
+    'drawer column lookup must walk upward through ancestors only');
+  assert.ok(/return\s*\{\s*frame\s*,\s*column\s*,\s*(?:marker|marker\s*:\s*anchor|anchor)\s*\}/.test(drawerColumnBody),
+    'drawer column lookup must return the frame, column and marker');
+  const hasInertAncestor = functionMap.get('sidebarSessionRowHasInertAncestor');
+  assert.ok(hasInertAncestor !== undefined, 'sidebarSessionRowHasInertAncestor must stay extractable');
+  assert.ok(hasInertAncestor.body.includes('node.parentElement'),
+    'inert ancestor check must start at the parent, excluding the column itself');
+  assert.ok(hasInertAncestor.body.includes("sidebarSessionRowAttr(parent, 'inert') !== null"),
+    'inert ancestor check must test the ancestors inert attribute');
+
+  // ── 3) applySidebarSessionRowMode 必须武装并在卸载时释放该行专用守卫。 ──
+  const applyRow = functionMap.get('applySidebarSessionRowMode');
+  assert.ok(applyRow !== undefined, 'applySidebarSessionRowMode must stay extractable');
+  assert.ok(applyRow.body.includes('const inertGuard = createSidebarSessionRowInertGuard(state.sessionId);'),
+    'sidebar-session-row must arm the row-scoped inert guard for the injected session');
+  assert.ok(applyRow.body.includes('if (typeof state.syncInert === \'function\') state.syncInert();'),
+    'the row snapshot must sync the inert guard before scanning DOM');
+  assert.ok(applyRow.body.includes('state.syncInert = inertGuard.sync;'),
+    'the row mode must bind the inert guard sync');
+  const cleanupIndex = applyRow.body.lastIndexOf('return () => {');
+  assert.ok(cleanupIndex >= 0, 'applySidebarSessionRowMode must keep its effect cleanup');
+  const cleanup = applyRow.body.slice(cleanupIndex);
+  assert.ok(cleanup.includes('state.syncInert = null;') && cleanup.includes('inertGuard.dispose();'),
+    'the row cleanup must unbind and dispose the scoped inert guard');
+  sidebarProjectionDrawerGateInfo = {
+    rowFrame: row.frame, rowMask: row.mask, rowColumn: row.column, rowScope: row.scope,
+    guardName: guard.name, guardText: guard.text,
+  };
+}
+
+checkSidebarProjectionNarrowDrawer(original);
+checkSidebarDrawerBehavior(original);
 checkConversationRegion(original);
 checkSidebarSlot(original);
 checkRightDockFactories(original);
 checkSidebarFactoryPanelRows(original);
+checkSidebarRowProjectionPlacement(nativeSurface, workspacePage);
+
+if (process.argv.includes('--self-test')) {
+  // 行内投影高度回传 / 原生挂载位置：正例已在上方主测通过；以下逐条注入退化必须判红。
+  const pageMethods = arkMethodMap(workspacePage);
+  const geometry = [...pageMethods.values()].find((method) => !method.isBuilder &&
+    method.text.slice(0, method.text.indexOf('{')).includes('DesktopSidebarRowProjectionRect') &&
+    method.text.includes('sessionRowBounds'));
+  assert.ok(geometry !== undefined, 'self-test: the row projection geometry method must stay extractable');
+
+  // ① 快照分支不再回传实测高度 ⇒ 宿主永远收不到 (session, height)。
+  const noPositiveReport = nativeSurface.replace('this.onRowProjectionHeight(sessionId, nextHeight);', '');
+  assert.ok(noPositiveReport !== nativeSurface, 'self-test: expected row projection positive report anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(noPositiveReport, workspacePage));
+
+  // ② 高度上限写死 420、忽略 @Prop rowProjectionMaxHeight ⇒ 宿主收紧上限时卡仍超高。
+  const ignoreMaxProp = nativeSurface.replaceAll('this.rowProjectionMaxHeight', '420');
+  assert.ok(ignoreMaxProp !== nativeSurface, 'self-test: expected rowProjectionMaxHeight prop anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(ignoreMaxProp, workspacePage));
+
+  // ③ 错误 / 清空时保留旧高度（next=0 不写回 rowProjectionHeight）⇒ 旧高度残留。
+  const staleHeight = replaceInMethod(nativeSurface, 'private consume(text: string): void {',
+    'if (this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }',
+    'if (next > 0 && this.rowProjectionHeight !== next) { this.rowProjectionHeight = next; }');
+  assert.ok(staleHeight !== nativeSurface, 'self-test: expected row projection height assignment anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(staleHeight, workspacePage));
+
+  // ④ 归零回传被丢掉 ⇒ 宿主收不到 0，无法清除旧会话高度。
+  const noZeroReport = nativeSurface.replace('this.onRowProjectionHeight(target, 0);', '');
+  assert.ok(noZeroReport !== nativeSurface, 'self-test: expected row projection zero report anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(noZeroReport, workspacePage));
+
+  // ⑤ 重载 / 清空不通知宿主 → 旧高度跨轮存活。
+  const resetNoReport = nativeSurface.replace("this.publishRowProjectionHeight('', 0);", '');
+  assert.ok(resetNoReport !== nativeSurface, 'self-test: expected resetRowProjectionHeight publish anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(resetNoReport, workspacePage));
+
+  // ⑥ 投影几何退回旧实现（Math.max(200, ...) 撑出右缘、y 固定行顶、无菜单/会话校验）。
+  const legacyGeometry = [
+    '  private rowProjectionRect(id: string): DesktopSidebarRowProjectionRect {',
+    '    const area: Area | undefined = this.sessionRowBounds.get(id);',
+    '    const origin: Area | undefined = this.workbenchBounds;',
+    '    const list: Area | undefined = this.sidebarListBounds;',
+    '    if (area === undefined || origin === undefined || list === undefined) { return { x: 0, y: 0, width: 0 }; }',
+    '    const height: number = Number(area.height);',
+    '    const listRight: number = Number(list.globalPosition.x) + Number(list.width) - Number(origin.globalPosition.x);',
+    '    if (!(height > 0) || !(listRight > 0) || listRight >= this.workbenchWidth - 80) { return { x: 0, y: 0, width: 0 }; }',
+    '    const x: number = Math.round(listRight) + 6;',
+    '    return {',
+    '      x: x,',
+    '      y: Number(area.globalPosition.y) - Number(origin.globalPosition.y),',
+    '      width: Math.max(200, Math.min(320, this.workbenchWidth - x - 16))',
+    '    };',
+    '  }',
+  ].join('\n');
+  const legacyHost = workspacePage.slice(0, geometry.start) + legacyGeometry + workspacePage.slice(geometry.end);
+  assert.ok(legacyHost !== workspacePage, 'self-test: legacy geometry mutation must change the workspace source');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, legacyHost),
+    'the legacy overflow geometry must fail the new mount placement gate');
+
+  // ⑦ 菜单开启的行仍被当成投影目标（去掉 menuSessionRow 判断）⇒ 菜单与投影卡同时出现。
+  const menuIgnored = workspacePage.replace(/this\.menuSessionRow\b/g, "''");
+  assert.ok(menuIgnored !== workspacePage, 'self-test: expected menuSessionRow anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, menuIgnored),
+    'projecting the row while its menu is open must fail the new gate');
+
+  // ⑧ 宿主 builder 不再把 onRowProjectionHeight 接回桌面 ⇒ 实测高度断链。
+  const unwired = workspacePage.replaceAll('onRowProjectionHeight:', 'onRowProjectionHeightDisabled:');
+  assert.ok(unwired !== workspacePage, 'self-test: expected onRowProjectionHeight wiring anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, unwired),
+    'missing onRowProjectionHeight wiring must fail the new gate');
+
+  // ⑨ 高度回填不再校验会话是否就是当前目标 ⇒ 另一行迟到的回调会覆盖当前行高度 / 清零。
+  const crossSession = workspacePage.replace('if (sessionId !== target) {', 'if (false) {');
+  assert.ok(crossSession !== workspacePage, 'self-test: expected applyRowProjectionHeight session guard anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, crossSession),
+    'ignoring the session id in height callbacks must fail the new gate');
+
+  // ⑨b 顶层 Stack 顺序变异体：行卡与页脚先后颠倒 / 行卡越过菜单弹窗 / 自定义 zIndex 都必须判红。
+  const footerGateAnchor = "      if (this.sidebarFooterVisible()) {\n        this.SidebarFooterLayer()\n      }";
+  const rowCallAnchor = '      this.SidebarRowProjectionLayer()';
+  assert.ok(workspacePage.includes(footerGateAnchor), 'self-test: expected footer layer gate anchor was not found');
+  assert.ok(workspacePage.includes(rowCallAnchor), 'self-test: expected row projection layer call anchor was not found');
+  const rowBeforeFooter = workspacePage
+    .replace(footerGateAnchor, '')
+    .replace(rowCallAnchor, rowCallAnchor + '\n' + footerGateAnchor);
+  assert.ok(rowBeforeFooter !== workspacePage, 'self-test: row-before-footer mutation must change the workspace source');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, rowBeforeFooter),
+    'mounting SidebarRowProjectionLayer before SidebarFooterLayer must fail the hierarchy gate');
+  const themeFadeAnchor = '      if (this.themeFadePixel !== undefined) {';
+  assert.ok(workspacePage.includes(themeFadeAnchor), 'self-test: expected theme fade overlay anchor was not found');
+  const rowAboveOverlays = workspacePage
+    .replace(rowCallAnchor, '')
+    .replace(themeFadeAnchor, rowCallAnchor + '\n' + themeFadeAnchor);
+  assert.ok(rowAboveOverlays !== workspacePage, 'self-test: row-above-overlays mutation must change the workspace source');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, rowAboveOverlays),
+    'mounting SidebarRowProjectionLayer above menus / dialogs must fail the hierarchy gate');
+  const rowWidthAnchor = '.width(this.rowProjectionRect(this.rowProjectionTarget()).width)';
+  assert.ok(workspacePage.includes(rowWidthAnchor), 'self-test: expected row projection width anchor was not found');
+  const zIndexRow = workspacePage.replace(rowWidthAnchor, rowWidthAnchor + '.zIndex(10)');
+  assert.ok(zIndexRow !== workspacePage, 'self-test: row zIndex mutation must change the workspace source');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, zIndexRow),
+    'a custom zIndex on the row projection layer must fail the shared-layer gate');
+  const footerTransparentAnchor = "    .hitTestBehavior(HitTestMode.Transparent)\n  }\n\n  @Builder\n  private WorkbenchContent() {";
+  assert.ok(workspacePage.includes(footerTransparentAnchor),
+    'self-test: expected footer transparent hit-test anchor was not found');
+  const opaqueFooter = workspacePage.replace(footerTransparentAnchor,
+    "    .hitTestBehavior(HitTestMode.Block)\n  }\n\n  @Builder\n  private WorkbenchContent() {");
+  assert.ok(opaqueFooter !== workspacePage, 'self-test: footer hit-test mutation must change the workspace source');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, opaqueFooter),
+    'changing the footer layer hit-test container must fail the placement gate');
+
+  // ⑨c 窗口变矮 / 限幅刷新：去掉按工作台高度收敛的实测上限 ⇒ 400vp 卡在 300vp 工作台被卸载或超高。
+  const unclampedMaxCardPage = workspacePage.replaceAll(
+    'const cap: number = Math.min(ROW_PROJECTION_MAX_HEIGHT, this.rowProjectionMaxCardHeight());',
+    'const cap: number = ROW_PROJECTION_MAX_HEIGHT;');
+  assert.ok(unclampedMaxCardPage !== workspacePage,
+    'self-test: expected rowProjectionMeasuredFor max-card cap anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(nativeSurface, unclampedMaxCardPage),
+    'a measured height that ignores rowProjectionMaxCardHeight must fail the resize clamp gate');
+
+  // ⑨d rowProjectionMaxHeightChanged 不立即刷新页面限幅 ⇒ 只能等 900ms 轮询，必须判红。
+  const noImmediateLimitRefresh = nativeSurface.replace('    this.refreshRowProjectionLimit();\n', '');
+  assert.ok(noImmediateLimitRefresh !== nativeSurface,
+    'self-test: expected rowProjectionMaxHeightChanged refresh call anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(noImmediateLimitRefresh, workspacePage),
+    'rowProjectionMaxHeightChanged without an immediate page limit refresh must fail the gate');
+
+  // ⑨e 页面脚本把行限幅写死成 420、忽略最新 rowProjectionMaxHeight ⇒ 缩小后 DOM 不切滚动视口。
+  const staleScriptLimit = nativeSurface.replace(
+    'const rowMaxRaw: number = this.rowProjectionMaxHeight;',
+    'const rowMaxRaw: number = 420;');
+  assert.ok(staleScriptLimit !== nativeSurface,
+    'self-test: expected snapshotScript rowMaxRaw prop anchor was not found');
+  assert.throws(() => checkSidebarRowProjectionPlacement(staleScriptLimit, workspacePage),
+    'a row snapshot script with a hardcoded 420 limit must fail the immediate limit refresh gate');
+
+  // ⑩ sidebar-session-row 窄投影抽屉门禁自测：只验证真实 row-only 实现。
+  assert.ok(sidebarProjectionDrawerGateInfo !== null,
+    'self-test: the drawer gate must record the row selectors and inert guard');
+  const drawerInfo = sidebarProjectionDrawerGateInfo;
+  const columnDecl = "const SIDEBAR_SESSION_ROW_COLUMN_SELECTOR = SIDEBAR_SESSION_ROW_MASK_SELECTOR + ' + div';";
+  assert.ok(original.includes(columnDecl), 'self-test: expected row column selector anchor was not found');
+  const nestedHas = original.replace(columnDecl,
+    "const SIDEBAR_SESSION_ROW_COLUMN_SELECTOR = 'div[data-sidebar-drawer] > div:has(> [data-sidebar-mask]) + div';");
+  assert.ok(nestedHas !== original, 'self-test: nested :has mutation must change the source');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(nestedHas),
+    'invalid nested :has() drawer selector must fail the row projection gate');
+
+  const maskAnchor = "pointer-events:none!important;backdrop-filter:none!important}',";
+  assert.ok(original.includes(maskAnchor), 'self-test: expected mask pointer-events anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(maskAnchor,
+    "pointer-events:auto!important;backdrop-filter:none!important}',")),
+    'a drawer mask that still takes pointer events must fail the gate');
+
+  const columnAnchor = "visibility:hidden!important;overflow:visible!important}',";
+  assert.ok(original.includes(columnAnchor), 'self-test: expected row column visibility anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(columnAnchor,
+    "visibility:visible!important;overflow:visible!important}',")),
+    'forcing visibility:visible on the sidebar column would leak the whole sidebar and must fail the gate');
+
+  const columnRuleAnchor = "SIDEBAR_SESSION_ROW_SCOPE + ' ' + SIDEBAR_SESSION_ROW_COLUMN_SELECTOR";
+  assert.ok(original.includes(columnRuleAnchor), 'self-test: expected row column rule scope anchor was not found');
+  const leakedScope = original.replace(columnRuleAnchor,
+    "'html[data-dshm-native-plugin-surface=\"sidebar-session-details\"] ' + SIDEBAR_SESSION_ROW_COLUMN_SELECTOR");
+  assert.ok(leakedScope !== original, 'self-test: scope leak mutation must change the source');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(leakedScope),
+    'row drawer rules leaking into another projection mode scope must fail the gate');
+
+  // ⑩b 行投影前景 / 隔离门禁自测：丢 marker 自身或子树豁免、丢前景令牌、跨模式作用域、
+  //     写死第三方 class 都必须判红。
+  const isolationAnchor = ":not([' + SIDEBAR_SESSION_ROW_ATTR + ']):not([' + SIDEBAR_SESSION_ROW_ATTR + '] *)";
+  assert.ok(original.includes(isolationAnchor), 'self-test: expected row isolation selector anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(isolationAnchor,
+    ":not([' + SIDEBAR_SESSION_ROW_ATTR + '] *)")),
+    'hiding the marker itself with the isolation rule must fail the row projection gate');
+  const isolationSubtreeAnchor = ":not([' + SIDEBAR_SESSION_ROW_ATTR + ']):not([' + SIDEBAR_SESSION_ROW_ATTR + '] *)";
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(isolationSubtreeAnchor,
+    ":not([' + SIDEBAR_SESSION_ROW_ATTR + '])")),
+    'hiding plugin controls inside the marker subtree must fail the row projection gate');
+  const rowAliasAnchor = "--dsw-alias-label-primary:var(' + SIDEBAR_SESSION_ROW_FOREGROUND_PROP + ',' + SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT + ')!important}";
+  assert.ok(original.includes(rowAliasAnchor), 'self-test: expected row marker alias anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(rowAliasAnchor, '}')),
+    'dropping --dsw-alias-label-primary from the marker must fail the row projection gate');
+  const rowColorAnchor = "color:var(' + SIDEBAR_SESSION_ROW_FOREGROUND_PROP + ',' + SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT + ')!important;";
+  assert.ok(original.includes(rowColorAnchor), 'self-test: expected row marker color anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(rowColorAnchor, "color:#0F1115!important;")),
+    'hardcoding a light-only marker color without the native foreground property must fail the row projection gate');
+  const isolationRuleAnchor = "SIDEBAR_SESSION_ROW_SCOPE + ' body *:not([' + SIDEBAR_SESSION_ROW_ATTR";
+  assert.ok(original.includes(isolationRuleAnchor), 'self-test: expected row isolation rule scope anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(isolationRuleAnchor,
+    "'html[data-dshm-native-plugin-surface=\"sidebar-session-details\"] body *:not([' + SIDEBAR_SESSION_ROW_ATTR")),
+    'row isolation rules leaking into another projection mode scope must fail the gate');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(isolationRuleAnchor,
+    "SIDEBAR_SESSION_ROW_SCOPE + ' .thirdPartySkin *:not([' + SIDEBAR_SESSION_ROW_ATTR")),
+    'hardcoding a third-party class selector in the row isolation rule must fail the gate');
+
+  const broadInertSweep = drawerInfo.guardText.replace(/\{/,
+    "{ document.querySelectorAll('[inert]').forEach((el) => el.removeAttribute('inert'));");
+  assert.ok(broadInertSweep !== drawerInfo.guardText, 'self-test: expected inert guard body anchor');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(drawerInfo.guardText, broadInertSweep)),
+    'sweeping every [inert] element on the page must fail the row inert gate');
+
+
+  // 侧栏抽屉隔离行为门禁自测（四模式 + row）：
+  // ① 列 transform 中和被改回 translateX(-100%) ⇒ 固定目标被移出视口，行为门禁必须判红。
+  const drawerTransformMutation = original.replace(/transform:none!important/g, 'transform:translateX(-100%)!important');
+  assert.ok(drawerTransformMutation !== original, 'self-test: expected drawer transform:none anchor was not found');
+  assert.throws(() => checkSidebarDrawerBehavior(drawerTransformMutation),
+    'drawer column transform not neutralized must fail the sidebar drawer behavior gate');
+  // ② inert 释放被禁用（removeAttribute 改名）⇒ 折叠抽屉列的 inert 摘不掉，目标仍被阻断。
+  const inertReleaseDisabled = original.replace(/removeAttribute\(\s*(['"])inert\1\s*\)/g,
+    "removeAttribute('inert-disabled')");
+  assert.ok(inertReleaseDisabled !== original, 'self-test: expected inert removeAttribute anchor was not found');
+  assert.throws(() => checkSidebarDrawerBehavior(inertReleaseDisabled),
+    'missing drawer column inert release must fail the sidebar drawer behavior gate');
+  // ③ 离开时不再恢复列 inert（setAttribute('inert') 被改名）⇒ 卸载销毁门禁必须判红。
+  const inertRestoreDisabled = original.replace(/setAttribute\(\s*(['"])inert\1/g,
+    "setAttribute('data-inert-keep'");
+  assert.ok(inertRestoreDisabled !== original, 'self-test: expected inert setAttribute restore anchor was not found');
+  assert.throws(() => checkSidebarDrawerBehavior(inertRestoreDisabled),
+    'not restoring the column inert on dispose must fail the sidebar drawer behavior gate');
+  // ④ 隔离范围泄漏到 native-menu：把抽屉列的清除规则也挂到 native-menu 作用域必须判红。
+  const nativeMenuLeak = original.replace(/(const SIDEBAR_SLOT_SCOPE =\s*'html\[data-dshm-native-plugin-surface="' \+ )MODE_SIDEBAR_SLOT/,
+    "$1'native-menu'");
+  assert.ok(nativeMenuLeak !== original, 'self-test: expected sidebar-slot scope anchor was not found');
+  assert.throws(() => checkSidebarDrawerBehavior(nativeMenuLeak),
+    'drawer isolation leaking out of the sidebar-slot mode scope must fail the behavior gate');
+
+  const armAnchor = 'const inertGuard = createSidebarSessionRowInertGuard(state.sessionId);';
+  assert.ok(original.includes(armAnchor), 'self-test: expected row projection inert arming anchor was not found');
+  assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(armAnchor,
+    'const inertGuard = { sync() {}, dispose() {} };')),
+    'the row projection without the scoped inert release must fail the gate');
+}
 
 console.log('Native plugin settings, right-dock (+ file factories), main panels, session header, shell overlay, native menu, command menu, sidebar-more, sidebar slots (+ panel row factories), conversation views, assistant actions, composer seats, hero frame, node lane and conversation regions passed.');

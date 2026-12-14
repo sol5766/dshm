@@ -4560,6 +4560,7 @@ function applyMoreMenuMode(ctx, plan) {
 		let replacementTrigger = false;
 		let replacementBaseline = null;
 		let taggedMenuNode = null;
+		let sidebarMoreGuard = null;
 
 		const stopTick = () => {
 			if (tickTimer !== -1) { clearTimeout(tickTimer); tickTimer = -1; }
@@ -4744,9 +4745,19 @@ function applyMoreMenuMode(ctx, plan) {
 			if (!observed) watchTimer = setTimeout(watchTick, OVERLAY_TICK_MS);
 		};
 
+		if (plan.mode === MODE_SIDEBAR_MORE) {
+			sidebarMoreGuard = createSidebarDrawerAnchorInertGuard(() => {
+				if (typeof document === 'undefined' || document === null) return null;
+				let list = [];
+				try { list = document.querySelectorAll(SIDEBAR_MORE_TRIGGER_SELECTOR); } catch (error) { return null; }
+				return list.length === 1 ? list[0] : null;
+			});
+			sidebarMoreGuard.sync();
+		}
 		const start = () => {
 			tickTimer = -1;
 			if (stopped || sidebarMore.closeRequested === true) return;
+			if (sidebarMoreGuard !== null) sidebarMoreGuard.sync();
 			// 会话绑定 / 打开 guide 页签 / 定位真实面板只发生在**点击之前**：点开之后
 			// 即使面板被 React 重渲染替换，也不再用面板几何反过来阻断菜单识别。
 			if (plan.sessionGate === true && clicked !== true) {
@@ -4800,6 +4811,7 @@ function applyMoreMenuMode(ctx, plan) {
 			} else if (trigger === null) {
 				trigger = sidebarMoreTriggerNode(plan.triggerSelector);
 			}
+			if (trigger !== null && sidebarMoreGuard !== null) sidebarMoreGuard.sync();
 			if (trigger !== null && clicked !== true) {
 				clicked = true;
 				let expanded = false;
@@ -4848,6 +4860,10 @@ function applyMoreMenuMode(ctx, plan) {
 			stopWatchTimer();
 			stopGrace();
 			stopObserver();
+			if (sidebarMoreGuard !== null) {
+				sidebarMoreGuard.dispose();
+				sidebarMoreGuard = null;
+			}
 			// 卸载时一定摘掉本页加过的菜单类（如果菜单元素还在文档里），再清引用。
 			clearTaggedMenu();
 			replacementTrigger = false;
@@ -6013,6 +6029,9 @@ const CSS = [
 	// stock `position-visibility:anchor-visible` 会把已透视的菜单整层排除在命中测试外，
 	// 这里只对菜单容器本身把该开关强制为 always，几何与透明不变。
 	moreSurfaceRule(' .dshm-sidebar-more-menu{position-visibility:always!important}'),
+	// 左侧 sidebar-more 的触发点在窄屏抽屉折叠的侧栏列内：仅当该列真的含有该触发点时
+	// 解除该列 transform（保持 visibility:hidden，不暴露整栏）；right-guide-more 不接入。
+	sidebarDrawerColumnRule(MORE_SIDEBAR_SCOPE, '[data-dshm-sidebar-more-trigger]'),
 	// 原版 modal / toast 都是 body 上的真实 portal：它们出现时仍必须是可交互的一层。
 	moreSurfaceRule(' [role="dialog"][aria-modal="true"]') + ',' + moreSurfaceRule(' [role="dialog"][aria-modal="true"] *') + '{visibility:visible!important}',
 	moreSurfaceRule(' [role="alert"][style*="--dsh-toast-hold"]') + ',' + moreSurfaceRule(' [role="alert"][style*="--dsh-toast-hold"] *') + '{visibility:visible!important}',
@@ -11106,7 +11125,8 @@ const SIDEBAR_SESSION_DETAILS_CSS = [
 		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [role="listbox"],'
 		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [role="menu"],'
 		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [data-menu-material],'
-		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [role="alert"][style*="--dsh-toast-hold"]{visibility:visible!important;z-index:100!important}'
+		+ SIDEBAR_SESSION_DETAILS_SCOPE + ' [role="alert"][style*="--dsh-toast-hold"]{visibility:visible!important;z-index:100!important}',
+	sidebarDrawerColumnRule(SIDEBAR_SESSION_DETAILS_SCOPE, '[' + SIDEBAR_SESSION_DETAILS_ATTR + ']')
 ].join('');
 
 /**
@@ -11145,6 +11165,7 @@ function scanSidebarSessionDetails(sessionId) {
 
 /** 伴生快照：严格只有 `{sessionId, ready, error}` 三项（每次现读真实 DOM）。 */
 function sidebarSessionDetailsSnapshot(state) {
+	if (typeof state.syncInert === 'function') state.syncInert();
 	const scan = scanSidebarSessionDetails(state.sessionId);
 	return {
 		sessionId: state.sessionId,
@@ -11169,7 +11190,7 @@ function sidebarSessionDetailsSnapshot(state) {
  */
 function applySidebarSessionDetailsMode(ctx) {
 	activeMode = MODE_SIDEBAR_SESSION_DETAILS;
-	const state = { sessionId: readSessionId() };
+	const state = { sessionId: readSessionId(), syncInert: null };
 	const bridge = {
 		mode: MODE_SIDEBAR_SESSION_DETAILS,
 		sessionId: state.sessionId,
@@ -11190,7 +11211,20 @@ function applySidebarSessionDetailsMode(ctx) {
 			document.head.appendChild(cssTag);
 		}
 
+		const inertGuard = createSidebarDrawerAnchorInertGuard(() => {
+			if (typeof state.sessionId !== 'string' || state.sessionId.length === 0) return null;
+			if (typeof document === 'undefined' || document === null) return null;
+			let list = [];
+			try { list = document.querySelectorAll('[' + SIDEBAR_SESSION_DETAILS_ATTR + ']'); } catch (error) { return null; }
+			if (list.length !== 1) return null;
+			return readHeroOptionsAttr(list[0], SIDEBAR_SESSION_DETAILS_ATTR) === state.sessionId ? list[0] : null;
+		});
+		state.syncInert = inertGuard.sync;
+		inertGuard.sync();
+
 		return () => {
+			state.syncInert = null;
+			inertGuard.dispose();
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
@@ -11203,13 +11237,41 @@ const MODE_SIDEBAR_SESSION_ROW = 'sidebar-session-row';
 const SIDEBAR_SESSION_ROW_ATTR = 'data-dshm-native-sidebar-session-row';
 const SIDEBAR_SESSION_ROW_SCOPE =
 	'html[data-dshm-native-plugin-surface="' + MODE_SIDEBAR_SESSION_ROW + '"]';
+// 窄屏抽屉帧（AppFrame 只在 viewport < 768 写 data-sidebar-drawer）里，原版
+// AppFrame 把 [data-sidebar-mask] 作为 sidebarCol 的紧邻直接前项渲染（AppFrame.tsx
+// :323-329）。这里只用稳定 data 属性 + 相邻兄弟关系定位侧栏列，不写任何哈希类名 /
+// 品牌样式，也不使用 CSS 规范禁止的 :has() 嵌套。
+const SIDEBAR_SESSION_ROW_FRAME_SELECTOR = '[data-sidebar-drawer]';
+const SIDEBAR_SESSION_ROW_MASK_SELECTOR = SIDEBAR_SESSION_ROW_FRAME_SELECTOR + ' > [data-sidebar-mask]';
+const SIDEBAR_SESSION_ROW_COLUMN_SELECTOR = SIDEBAR_SESSION_ROW_MASK_SELECTOR + ' + div';
+// 原生 document start 交给本页的卡面前景色（ArkUI 当前 desktop_surface_label_primary 的
+// 实际 #RRGGBB）。只接受严格的 #RRGGBB；缺失 / 非法时退回 documentElement 的主题标记。
+const SIDEBAR_SESSION_ROW_FOREGROUND_GLOBAL = '__DSHM_NATIVE_ROW_FOREGROUND__';
+const SIDEBAR_SESSION_ROW_FOREGROUND_PROP = '--dshm-native-row-foreground';
+const SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT = '#0F1115';
+const SIDEBAR_SESSION_ROW_FOREGROUND_DARK = '#F9FAFB';
+const SIDEBAR_SESSION_ROW_FOREGROUND_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 // 与侧栏详情同一条纪律（只隐藏、不卸载、放行真实 portal），差别只在目标骨架：
 // 行内投影要的是**一条 32vp 高、贴左上角**的透明条，不是居中的详情卡。
 // 原生只按行几何给出一块 32vp 高的宿主，因此这里不做任何最小宽度 / 居中 / 阴影。
 const SIDEBAR_SESSION_ROW_CSS = [
 	SIDEBAR_SESSION_ROW_SCOPE + '{background:transparent!important}',
 	SIDEBAR_SESSION_ROW_SCOPE + ' body{visibility:hidden!important;background:transparent!important}',
-	SIDEBAR_SESSION_ROW_SCOPE + ' [' + SIDEBAR_SESSION_ROW_ATTR + ']{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:auto!important;margin:0!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;display:flex;flex-direction:column;align-items:flex-start;gap:4px;overflow:hidden;box-sizing:border-box;padding:6px 8px;background:transparent!important;border:0!important;box-shadow:none!important;visibility:visible!important}',
+	SIDEBAR_SESSION_ROW_SCOPE + ' [' + SIDEBAR_SESSION_ROW_ATTR + ']{position:fixed!important;left:0!important;top:0!important;right:0!important;bottom:auto!important;margin:0!important;z-index:85!important;width:auto!important;height:auto!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;display:flex;flex-direction:column;align-items:flex-start;gap:4px;overflow:hidden;box-sizing:border-box;padding:6px 8px;background:transparent!important;border:0!important;box-shadow:none!important;visibility:visible!important;pointer-events:auto!important;color:var(' + SIDEBAR_SESSION_ROW_FOREGROUND_PROP + ',' + SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT + ')!important;--dsw-alias-label-primary:var(' + SIDEBAR_SESSION_ROW_FOREGROUND_PROP + ',' + SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT + ')!important}',
+	// 投影隔离不能只靠继承的 visibility:hidden：第三方皮肤可以给 body 之外的后代
+	// 显式 visibility:visible 穿透进来。只在本模式作用域内，对 marker 及其子树之外
+	// 的所有元素直接压掉可见性与命中；marker 内部插件样式一律不碰。
+	SIDEBAR_SESSION_ROW_SCOPE + ' body *:not([' + SIDEBAR_SESSION_ROW_ATTR + ']):not([' + SIDEBAR_SESSION_ROW_ATTR + '] *){visibility:hidden!important;pointer-events:none!important}',
+	// 抽屉态侧栏列的 transform 会把 fixed marker 的包含块换成该列并被
+	// translateX(-100%) 推出视口；这里仅对“包裹本模式 marker 的抽屉侧栏列”解除
+	// transform/transition，并把列自身保持 visibility:hidden（只由 marker 自己的
+	// visibility:visible 覆盖），列的其余内容与装饰不会透出整页；不碰 z-index。
+	SIDEBAR_SESSION_ROW_SCOPE + ' ' + SIDEBAR_SESSION_ROW_COLUMN_SELECTOR
+		+ '{transform:none!important;transition:none!important;visibility:hidden!important;overflow:visible!important}',
+	// 同一帧里的抽屉遮罩是纯装饰：展开态它会接指针并触发 toggleSidebar，收起态也
+	// 不应留 backdrop 画面；仅在包裹本模式 marker 的抽屉帧里彻底排除。
+	SIDEBAR_SESSION_ROW_SCOPE + ' ' + SIDEBAR_SESSION_ROW_MASK_SELECTOR
+		+ '{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;backdrop-filter:none!important}',
 	SIDEBAR_SESSION_ROW_SCOPE + ' [data-conversation-region],'
 		+ SIDEBAR_SESSION_ROW_SCOPE + ' [data-composer-seat],'
 		+ SIDEBAR_SESSION_ROW_SCOPE + ' [data-conversation-tabs],'
@@ -11224,6 +11286,7 @@ const SIDEBAR_SESSION_ROW_CSS = [
 		+ SIDEBAR_SESSION_ROW_SCOPE + ' [data-menu-material],'
 		+ SIDEBAR_SESSION_ROW_SCOPE + ' [data-shell-overlay]{visibility:hidden!important}'
 ].join('');
+
 
 /**
  * 侧栏行投影专用可见性辅助：只遍历 marker 以内的真实 DOM（childNodes），
@@ -11443,6 +11506,357 @@ function sidebarSessionRowHasVisibleContent(marker) {
 	return sidebarSessionRowVisibleInChildren(marker, cache, 0, boxVisible);
 }
 
+/** 当前唯一且属性值逐字等于注入会话 id 的行 marker；0 / 多 / 不符均返回 null。 */
+function sidebarSessionRowUniqueMarker(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	if (typeof document === 'undefined' || document === null) return null;
+	let list = [];
+	try {
+		list = document.querySelectorAll('[' + SIDEBAR_SESSION_ROW_ATTR + ']');
+	} catch (error) {
+		return null;
+	}
+	if (list.length !== 1) return null;
+	const marker = list[0];
+	if (readHeroOptionsAttr(marker, SIDEBAR_SESSION_ROW_ATTR) !== sessionId) return null;
+	return marker;
+}
+
+/**
+ * 按稳定 data 属性定位包裹当前唯一 marker 的窄屏抽屉侧栏列：
+ * 从 marker 向上找到 AppFrame 的 [data-sidebar-drawer] 帧（collapsedOnly 时还要求
+ * [data-sidebar-collapsed]），再在该帧的直接子节点里找 [data-sidebar-mask]，取它的
+ * 紧邻下一元素兄弟（与 CSS 的 [data-sidebar-mask] + div 及 AppFrame 源码一致），
+ * 并用 column.contains(marker) 核对真实归属。0 / 多帧或遮罩歧义时不猜，返回 null。
+ */
+function sidebarDrawerColumnOfAnchor(anchor, collapsedOnly) {
+	if (anchor === null || anchor === undefined) return null;
+	let frame = null;
+	let node = anchor.parentElement;
+	let steps = 0;
+	while (node !== null && node !== undefined && steps < 256) {
+		steps += 1;
+		if (node.nodeType === 1 && sidebarSessionRowAttr(node, 'data-sidebar-drawer') !== null) {
+			if (!collapsedOnly || sidebarSessionRowAttr(node, 'data-sidebar-collapsed') !== null) frame = node;
+			break;
+		}
+		node = node.parentElement;
+	}
+	if (frame === null) return null;
+	let children = null;
+	try { children = frame.children; } catch (error) { children = null; }
+	if (children === null || children === undefined || typeof children.length !== 'number') return null;
+	let mask = null;
+	for (let index = 0; index < children.length; index += 1) {
+		const child = children[index];
+		if (child === null || child === undefined || child.nodeType !== 1) continue;
+		if (sidebarSessionRowAttr(child, 'data-sidebar-mask') === null) continue;
+		if (mask !== null) return null;
+		mask = child;
+	}
+	if (mask === null) return null;
+	let hasNextElementSibling = false;
+	try { hasNextElementSibling = 'nextElementSibling' in mask; } catch (error) { hasNextElementSibling = false; }
+	let column = null;
+	if (hasNextElementSibling) {
+		try { column = mask.nextElementSibling; } catch (error) { column = null; }
+	} else {
+		// 仅用于不具备 nextElementSibling 的极简 DOM 夹具：按同一直接子节点序列取紧邻后项。
+		for (let index = 0; index < children.length; index += 1) {
+			if (children[index] !== mask) continue;
+			const next = children[index + 1];
+			column = next !== undefined && next !== null && next.nodeType === 1 ? next : null;
+			break;
+		}
+	}
+	if (column === null || column === undefined || column.nodeType !== 1) return null;
+	try {
+		if (typeof column.contains === 'function' && column.contains(anchor)) {
+			return { frame, column, marker: anchor };
+		}
+	} catch (error) { /* 忽略失效节点 */ }
+	return null;
+}
+
+function sidebarSessionRowDrawerColumn(sessionId, collapsedOnly) {
+	const marker = sidebarSessionRowUniqueMarker(sessionId);
+	if (marker === null) return null;
+	return sidebarDrawerColumnOfAnchor(marker, collapsedOnly);
+}
+
+/** 祖先链（不含节点自身）是否带 inert：真正 modal / 全局安全保护原样保留。 */
+function sidebarSessionRowHasInertAncestor(node) {
+	let parent = node !== null && node !== undefined ? node.parentElement : null;
+	let steps = 0;
+	while (parent !== null && parent !== undefined && steps < 256) {
+		steps += 1;
+		if (sidebarSessionRowAttr(parent, 'inert') !== null) return true;
+		parent = parent.parentElement;
+	}
+	return false;
+}
+
+/**
+ * 只在本隔离投影 WebView 里处理“抽屉折叠直接挂在侧栏列上的 inert”：
+ *   · 仅当该列是包裹当前唯一 marker 的 [data-sidebar-drawer][data-sidebar-collapsed]
+ *     侧栏列、且其祖先链没有任何 inert 时才摘掉这一列自己的 inert；
+ *   · 其它列 / 根 / body 的 inert 一律不碰；
+ *   · 观察器只盯 inert 属性（以及新增子树里是否带 inert），摘除后自身触发的
+ *     属性记录里目标已无 inert，不会再次写入，因此没有反馈循环；
+ *   · dispose 时断开观察器，并把仍处于抽屉折叠态的列恢复为原 inert 属性。
+ */
+function createSidebarSessionRowInertGuard(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) {
+		return { sync() {}, dispose() {} };
+	}
+	const stripped = new Map();
+	let observer = null;
+	let disposed = false;
+	const sync = () => {
+		if (disposed) return;
+		const target = sidebarSessionRowDrawerColumn(sessionId, true);
+		if (target === null) return;
+		const column = target.column;
+		if (sidebarSessionRowHasInertAncestor(column)) return;
+		const original = sidebarSessionRowAttr(column, 'inert');
+		if (original === null) return;
+		try { column.removeAttribute('inert'); } catch (error) { return; }
+		if (!stripped.has(column)) stripped.set(column, original);
+	};
+	const onMutations = (records) => {
+		if (disposed || records === null || records === undefined) return;
+		let relevant = false;
+		for (let index = 0; index < records.length && !relevant; index += 1) {
+			const record = records[index];
+			if (record === null || record === undefined) continue;
+			if (record.type === 'attributes') {
+				if (record.attributeName !== 'inert') continue;
+				const targetNode = record.target;
+				if (targetNode !== null && targetNode !== undefined && targetNode.nodeType === 1
+					&& sidebarSessionRowAttr(targetNode, 'inert') !== null) relevant = true;
+				continue;
+			}
+			if (record.type === 'childList') {
+				const added = record.addedNodes;
+				if (added === null || added === undefined || typeof added.length !== 'number') continue;
+				for (let nodeIndex = 0; nodeIndex < added.length && !relevant; nodeIndex += 1) {
+					const addedNode = added[nodeIndex];
+					if (addedNode === null || addedNode === undefined || addedNode.nodeType !== 1) continue;
+					if (sidebarSessionRowAttr(addedNode, 'inert') !== null) relevant = true;
+					else {
+						try {
+							if (typeof addedNode.querySelector === 'function'
+								&& addedNode.querySelector('[inert]') !== null) relevant = true;
+						} catch (error) { /* 忽略 */ }
+					}
+				}
+			}
+		}
+		if (relevant) sync();
+	};
+	sync();
+	try {
+		if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null
+			&& document.documentElement !== null) {
+			observer = new MutationObserver(onMutations);
+			observer.observe(document.documentElement, {
+				subtree: true, childList: true, attributes: true, attributeFilter: ['inert']
+			});
+		}
+	} catch (error) { observer = null; }
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (observer !== null) {
+			try { observer.disconnect(); } catch (error) { /* 忽略 */ }
+			observer = null;
+		}
+		for (const [column, original] of stripped) {
+			try {
+				if (column === null || column === undefined || column.isConnected === false) continue;
+				const frame = column.parentElement;
+				if (frame === null || frame === undefined
+					|| sidebarSessionRowAttr(frame, 'data-sidebar-drawer') === null
+					|| sidebarSessionRowAttr(frame, 'data-sidebar-collapsed') === null) continue;
+				if (sidebarSessionRowAttr(column, 'inert') === null) {
+					column.setAttribute('inert', original.length > 0 ? original : 'inert');
+				}
+			} catch (error) { /* 节点已失效 */ }
+		}
+		stripped.clear();
+	};
+	return { sync, dispose };
+}
+
+/**
+ * 与 sidebar-session-row 同源的抽屉列 inert 守卫，但锚点由各模式自己的稳定解析器给出：
+ *   · 只有解析器找到唯一真实锚点、且该锚点确实落在 [data-sidebar-drawer][data-sidebar-collapsed]
+ *     的遮罩紧邻侧栏列内，才摘掉这一列自己的 inert；
+ *   · 锚点在主区 / 其它列 / 帧不折叠时，sync 不做任何 DOM 改动；
+ *   · 不碰列以外的 inert，也不改祖先链；锚点换列或消失时恢复上一列；
+ *   · 观察器只盯 inert 属性与含 inert 的新增子树；自身摘除后目标已无 inert，不会反馈循环；
+ *   · dispose 断开观察器并恢复仍处于折叠抽屉态的列。
+ */
+function createSidebarDrawerAnchorInertGuard(resolveAnchor) {
+	if (typeof resolveAnchor !== 'function') {
+		return { sync() {}, dispose() {} };
+	}
+	const stripped = new Map();
+	let observer = null;
+	let disposed = false;
+	const restore = (column, original) => {
+		try {
+			if (column === null || column === undefined || column.isConnected === false) return;
+			const frame = column.parentElement;
+			if (frame === null || frame === undefined
+				|| sidebarSessionRowAttr(frame, 'data-sidebar-drawer') === null
+				|| sidebarSessionRowAttr(frame, 'data-sidebar-collapsed') === null) return;
+			if (sidebarSessionRowAttr(column, 'inert') === null) {
+				column.setAttribute('inert', original.length > 0 ? original : 'inert');
+			}
+		} catch (error) { /* 节点已失效 */ }
+	};
+	const sync = () => {
+		if (disposed) return;
+		let target = null;
+		try {
+			const anchor = resolveAnchor();
+			if (anchor !== null && anchor !== undefined) target = sidebarDrawerColumnOfAnchor(anchor, true);
+		} catch (error) { target = null; }
+		if (target !== null) {
+			const column = target.column;
+			if (!sidebarSessionRowHasInertAncestor(column)) {
+				const original = sidebarSessionRowAttr(column, 'inert');
+				if (original !== null) {
+					try { column.removeAttribute('inert'); } catch (error) { /* 下一拍再试 */ }
+					if (sidebarSessionRowAttr(column, 'inert') === null && !stripped.has(column)) {
+						stripped.set(column, original);
+					}
+				}
+			}
+		}
+		for (const [column, original] of Array.from(stripped)) {
+			if (target !== null && column === target.column) continue;
+			restore(column, original);
+			stripped.delete(column);
+		}
+	};
+	const onMutations = (records) => {
+		if (disposed || records === null || records === undefined) return;
+		let relevant = false;
+		for (let index = 0; index < records.length && !relevant; index += 1) {
+			const record = records[index];
+			if (record === null || record === undefined) continue;
+			if (record.type === 'attributes') {
+				if (record.attributeName !== 'inert') continue;
+				const targetNode = record.target;
+				if (targetNode !== null && targetNode !== undefined && targetNode.nodeType === 1
+					&& sidebarSessionRowAttr(targetNode, 'inert') !== null) relevant = true;
+				continue;
+			}
+			if (record.type === 'childList') {
+				const added = record.addedNodes;
+				if (added === null || added === undefined || typeof added.length !== 'number') continue;
+				for (let nodeIndex = 0; nodeIndex < added.length && !relevant; nodeIndex += 1) {
+					const addedNode = added[nodeIndex];
+					if (addedNode === null || addedNode === undefined || addedNode.nodeType !== 1) continue;
+					if (sidebarSessionRowAttr(addedNode, 'inert') !== null) relevant = true;
+					else {
+						try {
+							if (typeof addedNode.querySelector === 'function'
+								&& addedNode.querySelector('[inert]') !== null) relevant = true;
+						} catch (error) { /* 忽略 */ }
+					}
+				}
+			}
+		}
+		if (relevant) sync();
+	};
+	sync();
+	try {
+		if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null
+			&& document.documentElement !== null) {
+			observer = new MutationObserver(onMutations);
+			observer.observe(document.documentElement, {
+				subtree: true, childList: true, attributes: true, attributeFilter: ['inert']
+			});
+		}
+	} catch (error) { observer = null; }
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (observer !== null) {
+			try { observer.disconnect(); } catch (error) { /* 忽略 */ }
+			observer = null;
+		}
+		for (const [column, original] of stripped) restore(column, original);
+		stripped.clear();
+	};
+	return { sync, dispose };
+}
+
+/**
+ * 仅在本模式作用域内、且折叠抽屉侧栏列里真的含有该模式锚点时，解除该列自身的
+ * transform/transition 并保持 visibility:hidden（只由锚点自己的 visible 覆盖），
+ * 让 fixed 锚点的包含块回到视口、不被 translateX(-100%) 移出；不暴露整栏，也不碰主区。
+ */
+function sidebarDrawerColumnRule(scope, anchorSelector) {
+	return scope + ' [data-sidebar-drawer][data-sidebar-collapsed] > [data-sidebar-mask] + div:has('
+		+ anchorSelector + '){transform:none!important;transition:none!important;visibility:hidden!important;overflow:visible!important}';
+}
+
+/**
+ * marker 与视口必须有真实可见交集（不要求整张 marker 都在视口内：内容高度可能超过
+ * 48vp 探测高度；完全离屏一律拒绝），且可见交集中心点的 elementFromPoint 能命中
+ * marker 或其子树。
+ */
+function sidebarSessionRowMarkerHittable(marker) {
+	if (marker === null || marker === undefined) return false;
+	if (typeof document === 'undefined' || document === null) return false;
+	if (typeof document.elementFromPoint !== 'function') return false;
+	const rect = sidebarSessionRowRect(marker);
+	if (rect === null || !(rect.width > 0) || !(rect.height > 0)) return false;
+	const docEl = document.documentElement;
+	const fallbackWidth = docEl !== null && docEl !== undefined ? Number(docEl.clientWidth) : 0;
+	const fallbackHeight = docEl !== null && docEl !== undefined ? Number(docEl.clientHeight) : 0;
+	const width = Number(globalThis.innerWidth) || fallbackWidth || 0;
+	const height = Number(globalThis.innerHeight) || fallbackHeight || 0;
+	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+	const visibleLeft = Math.max(rect.left, 0);
+	const visibleTop = Math.max(rect.top, 0);
+	const visibleRight = Math.min(rect.right, width);
+	const visibleBottom = Math.min(rect.bottom, height);
+	const visibleWidth = visibleRight - visibleLeft;
+	const visibleHeight = visibleBottom - visibleTop;
+	if (!(visibleWidth > 0) || !(visibleHeight > 0)) return false;
+	let node = marker;
+	let steps = 0;
+	while (node !== null && node !== undefined && steps < 256) {
+		steps += 1;
+		if (node.nodeType === 1 && sidebarSessionRowAttr(node, 'inert') !== null) return false;
+		node = node.parentElement;
+	}
+	const info = sidebarSessionRowInfo(marker, new Map());
+	if (info.display === 'none' || info.visibility === 'hidden' || info.visibility === 'collapse') return false;
+	try {
+		if (typeof globalThis.getComputedStyle === 'function') {
+			const computed = globalThis.getComputedStyle(marker);
+			if (computed !== null && computed !== undefined && typeof computed.pointerEvents === 'string'
+				&& computed.pointerEvents.trim().toLowerCase() === 'none') return false;
+		}
+	} catch (error) { /* 无计算样式时交给命中测试 */ }
+	const x = visibleLeft + visibleWidth / 2;
+	const y = visibleTop + visibleHeight / 2;
+	if (!(x >= 0) || !(x < width) || !(y >= 0) || !(y < height)) return false;
+	let hit = null;
+	try { hit = document.elementFromPoint(x, y); } catch (error) { hit = null; }
+	if (hit === null || hit === undefined) return false;
+	try {
+		if (hit === marker || (typeof marker.contains === 'function' && marker.contains(hit))) return true;
+	} catch (error) { /* 忽略 */ }
+	return false;
+}
+
 /**
  * 同步扫描侧栏行内投影骨架：marker **全页唯一**、属性值**逐字等于**注入会话、骨架内
  * 至少有一项真正可见语义内容，三者同时成立才是 ready。
@@ -11471,6 +11885,9 @@ function scanSidebarSessionRow(sessionId) {
 	if (!sidebarSessionRowHasVisibleContent(marker)) {
 		return { ready: false, error: 'sidebar-session-row-empty' };
 	}
+	if (!sidebarSessionRowMarkerHittable(marker)) {
+		return { ready: false, error: 'sidebar-session-row-not-hittable' };
+	}
 	return { ready: true, error: '' };
 }
 
@@ -11482,6 +11899,201 @@ function sidebarSessionRowSnapshot(state) {
 		ready: scan.ready,
 		error: scan.ready ? '' : scan.error
 	};
+}
+
+/** 严格接受 #RRGGBB；其余（空串、命名色、rgba、带空白等）一律判失效。 */
+function sidebarSessionRowForegroundValue(raw) {
+	if (typeof raw !== 'string' || !SIDEBAR_SESSION_ROW_FOREGROUND_PATTERN.test(raw)) return '';
+	return raw.toUpperCase();
+}
+
+/**
+ * 原生前景交接失效时的退路：只看 documentElement 自己的主题标记（不读任何被侧栏皮肤
+ * 重写的前景色 / 令牌 / 计算 color）。system 或未知标记按 documentElement 的
+ * color-scheme 与系统偏好解析。
+ */
+function sidebarSessionRowDocumentDark() {
+	let root = null;
+	try { root = typeof document !== 'undefined' && document !== null ? document.documentElement : null; } catch (error) { root = null; }
+	if (root === null || root === undefined) return false;
+	let source = '';
+	try {
+		source = String((root.dataset && root.dataset.dsThemeSource) || root.getAttribute('data-ds-theme-source') || '')
+			.trim().toLowerCase();
+	} catch (error) { source = ''; }
+	if (source === 'dark') return true;
+	if (source === 'light') return false;
+	try {
+		if (typeof globalThis.getComputedStyle === 'function') {
+			const computed = globalThis.getComputedStyle(root);
+			const scheme = computed !== null && computed !== undefined && typeof computed.colorScheme === 'string'
+				? computed.colorScheme.toLowerCase() : '';
+			if (scheme.indexOf('dark') >= 0) return true;
+			if (scheme.indexOf('light') >= 0) return false;
+		}
+	} catch (error) { /* 无计算样式时退回系统偏好 */ }
+	try {
+		if (typeof globalThis.matchMedia === 'function') {
+			return globalThis.matchMedia('(prefers-color-scheme: dark)').matches === true;
+		}
+	} catch (error) { /* 忽略 */ }
+	return false;
+}
+
+/** 当前行投影卡面的前景色：优先原生 document start 的 #RRGGBB，失效才走根主题。 */
+function sidebarSessionRowResolveForeground() {
+	let raw = null;
+	try { raw = globalThis[SIDEBAR_SESSION_ROW_FOREGROUND_GLOBAL]; } catch (error) { raw = null; }
+	const native = sidebarSessionRowForegroundValue(raw);
+	if (native.length > 0) return native;
+	return sidebarSessionRowDocumentDark() ? SIDEBAR_SESSION_ROW_FOREGROUND_DARK : SIDEBAR_SESSION_ROW_FOREGROUND_LIGHT;
+}
+
+/**
+ * marker 局部前景守卫：只给唯一匹配会话的 marker 写一个内联自定义属性，由作用域 CSS
+ * 在 marker 上消费成 color 与 --dsw-alias-label-primary。不整页逐帧扫描：marker 引用
+ * 缓存，仅在断连 / 属性变化时才重新查一次；MutationObserver 只盯 documentElement /
+ * body 的主题属性与包含 marker 的增删，dispose 还原 marker 原内联值并断开全部监听。
+ */
+function createSidebarSessionRowForegroundGuard(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return { sync() {}, dispose() {} };
+	let marker = null;
+	let original = null;
+	let observer = null;
+	let mediaQuery = null;
+	let mediaListener = null;
+	let disposed = false;
+	const restore = (node) => {
+		if (node === null || node === undefined || original === null) return;
+		try {
+			if (node.isConnected === false) return;
+			const style = node.style;
+			if (style === undefined || style === null || typeof style.removeProperty !== 'function') return;
+			if (original.value.length > 0) style.setProperty(SIDEBAR_SESSION_ROW_FOREGROUND_PROP, original.value, original.priority);
+			else style.removeProperty(SIDEBAR_SESSION_ROW_FOREGROUND_PROP);
+		} catch (error) { /* 节点已失效 */ }
+	};
+	const apply = () => {
+		if (disposed) return;
+		let usable = marker;
+		if (usable !== null) {
+			try {
+				if (usable.isConnected === false
+					|| readHeroOptionsAttr(usable, SIDEBAR_SESSION_ROW_ATTR) !== sessionId) usable = null;
+			} catch (error) { usable = null; }
+		}
+		if (usable === null) {
+			if (marker !== null) restore(marker);
+			marker = null;
+			original = null;
+			marker = sidebarSessionRowUniqueMarker(sessionId);
+			if (marker === null) return;
+		}
+		const foreground = sidebarSessionRowResolveForeground();
+		try {
+			const style = marker.style;
+			if (style === undefined || style === null || typeof style.setProperty !== 'function') return;
+			if (original === null) {
+				const previous = typeof style.getPropertyValue === 'function'
+					? style.getPropertyValue(SIDEBAR_SESSION_ROW_FOREGROUND_PROP) : '';
+				const priority = typeof style.getPropertyPriority === 'function'
+					? style.getPropertyPriority(SIDEBAR_SESSION_ROW_FOREGROUND_PROP) : '';
+				original = {
+					value: typeof previous === 'string' ? previous : '',
+					priority: typeof priority === 'string' ? priority : ''
+				};
+			}
+			if (typeof style.getPropertyValue !== 'function'
+				|| style.getPropertyValue(SIDEBAR_SESSION_ROW_FOREGROUND_PROP) !== foreground) {
+				style.setProperty(SIDEBAR_SESSION_ROW_FOREGROUND_PROP, foreground, 'important');
+			}
+		} catch (error) { /* 忽略 */ }
+	};
+	const onMediaChange = () => { apply(); };
+	const containsMarker = (nodes) => {
+		if (nodes === null || nodes === undefined || typeof nodes.length !== 'number') return false;
+		for (let index = 0; index < nodes.length; index += 1) {
+			const node = nodes[index];
+			if (node === null || node === undefined || node.nodeType !== 1) continue;
+			if (node === marker) return true;
+			if (sidebarSessionRowAttr(node, SIDEBAR_SESSION_ROW_ATTR) !== null) return true;
+			try {
+				if (typeof node.querySelector === 'function'
+					&& node.querySelector('[' + SIDEBAR_SESSION_ROW_ATTR + ']') !== null) return true;
+			} catch (error) { /* 忽略 */ }
+		}
+		return false;
+	};
+	const onMutations = (records) => {
+		if (disposed || records === null || records === undefined) return;
+		let relevant = false;
+		for (let index = 0; index < records.length && !relevant; index += 1) {
+			const record = records[index];
+			if (record === null || record === undefined) continue;
+			if (record.type === 'attributes') {
+				relevant = record.attributeName === 'data-ds-theme-source'
+					|| record.attributeName === 'data-ds-dark-theme';
+				continue;
+			}
+			if (record.type === 'childList') {
+				relevant = containsMarker(record.addedNodes) || containsMarker(record.removedNodes);
+			}
+		}
+		if (relevant) apply();
+	};
+	apply();
+	try {
+		if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null) {
+			const root = document.documentElement;
+			if (root !== null && root !== undefined) {
+				observer = new MutationObserver(onMutations);
+				observer.observe(root, {
+					attributes: true, attributeFilter: ['data-ds-theme-source'],
+					childList: true, subtree: true
+				});
+				if (document.body !== null && document.body !== undefined) {
+					observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+				}
+			}
+		}
+	} catch (error) { observer = null; }
+	try {
+		if (typeof globalThis.matchMedia === 'function') {
+			mediaQuery = globalThis.matchMedia('(prefers-color-scheme: dark)');
+			if (mediaQuery !== null && mediaQuery !== undefined) {
+				if (typeof mediaQuery.addEventListener === 'function') {
+					mediaListener = onMediaChange;
+					mediaQuery.addEventListener('change', mediaListener);
+				} else if (typeof mediaQuery.addListener === 'function') {
+					mediaListener = onMediaChange;
+					mediaQuery.addListener(mediaListener);
+				}
+			}
+		}
+	} catch (error) { mediaQuery = null; mediaListener = null; }
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (observer !== null) {
+			try { observer.disconnect(); } catch (error) { /* 忽略 */ }
+			observer = null;
+		}
+		if (mediaQuery !== null && mediaListener !== null) {
+			try {
+				if (typeof mediaQuery.removeEventListener === 'function') {
+					mediaQuery.removeEventListener('change', mediaListener);
+				} else if (typeof mediaQuery.removeListener === 'function') {
+					mediaQuery.removeListener(mediaListener);
+				}
+			} catch (error) { /* 忽略 */ }
+		}
+		mediaQuery = null;
+		mediaListener = null;
+		restore(marker);
+		marker = null;
+		original = null;
+	};
+	return { sync: apply, dispose };
 }
 
 /**
@@ -11497,11 +12109,15 @@ function sidebarSessionRowSnapshot(state) {
  */
 function applySidebarSessionRowMode(ctx) {
 	activeMode = MODE_SIDEBAR_SESSION_ROW;
-	const state = { sessionId: readSessionId() };
+	const state = { sessionId: readSessionId(), syncInert: null, syncForeground: null };
 	const bridge = {
 		mode: MODE_SIDEBAR_SESSION_ROW,
 		sessionId: state.sessionId,
-		snapshot() { return sidebarSessionRowSnapshot(state); }
+		snapshot() {
+			if (typeof state.syncForeground === 'function') state.syncForeground();
+			if (typeof state.syncInert === 'function') state.syncInert();
+			return sidebarSessionRowSnapshot(state);
+		}
 	};
 
 	ctx.effect(() => {
@@ -11518,7 +12134,16 @@ function applySidebarSessionRowMode(ctx) {
 			document.head.appendChild(cssTag);
 		}
 
+		const foregroundGuard = createSidebarSessionRowForegroundGuard(state.sessionId);
+		state.syncForeground = foregroundGuard.sync;
+		const inertGuard = createSidebarSessionRowInertGuard(state.sessionId);
+		state.syncInert = inertGuard.sync;
+
 		return () => {
+			state.syncForeground = null;
+			foregroundGuard.dispose();
+			state.syncInert = null;
+			inertGuard.dispose();
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
@@ -11554,7 +12179,8 @@ const SIDEBAR_FOOTER_CSS = [
 		+ 'padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;'
 		+ 'visibility:visible!important}',
 	// body 级 portal 保持可见（详情弹层就在那里），只把整页接管层挡在外面。
-	SIDEBAR_FOOTER_SCOPE + ' [data-shell-overlay]{visibility:hidden!important}'
+	SIDEBAR_FOOTER_SCOPE + ' [data-shell-overlay]{visibility:hidden!important}',
+	sidebarDrawerColumnRule(SIDEBAR_FOOTER_SCOPE, '[' + SIDEBAR_FOOTER_ATTR + ']')
 ].join('');
 
 /** 原生侧栏这一条的宽度（vp，与页面 CSS px 同刻度）；0 = 未注入。 */
@@ -11657,9 +12283,13 @@ function sidebarFooterSnapshot() {
  */
 function applySidebarFooterMode(ctx) {
 	activeMode = MODE_SIDEBAR_FOOTER;
+	const state = { syncInert: null };
 	const bridge = {
 		mode: MODE_SIDEBAR_FOOTER,
-		snapshot() { return sidebarFooterSnapshot(); }
+		snapshot() {
+			if (typeof state.syncInert === 'function') state.syncInert();
+			return sidebarFooterSnapshot();
+		}
 	};
 
 	ctx.effect(() => {
@@ -11676,7 +12306,18 @@ function applySidebarFooterMode(ctx) {
 			document.head.appendChild(cssTag);
 		}
 
+		const inertGuard = createSidebarDrawerAnchorInertGuard(() => {
+			if (typeof document === 'undefined' || document === null) return null;
+			let list = [];
+			try { list = document.querySelectorAll('[' + SIDEBAR_FOOTER_ATTR + ']'); } catch (error) { return null; }
+			return list.length === 1 ? list[0] : null;
+		});
+		state.syncInert = inertGuard.sync;
+		inertGuard.sync();
+
 		return () => {
+			state.syncInert = null;
+			inertGuard.dispose();
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
@@ -12062,7 +12703,9 @@ const sidebarSlot = {
 	panel: '',
 	registrations: [],
 	/** 当前打了专用标记的那一份工厂锚点（换面板 / 换页时要摘干净）。 */
-	target: null
+	target: null,
+	/** 窄屏抽屉侧栏列 inert 守卫的同步函数（仅本模式使用）。 */
+	syncInert: null
 };
 
 /** 读取原生要投影的侧栏槽位 id；不在白名单里的值一律返回空串。 */
@@ -12343,12 +12986,16 @@ function sidebarSlotCss(slotId, sessionId) {
 		? SIDEBAR_SLOT_SCOPE + ' #root [' + SIDEBAR_SLOT_TARGET_ATTR + '="' + slotId + '"]'
 		: SIDEBAR_SLOT_SCOPE + ' #root [' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]';
 	const boundSession = typeof sessionId === 'string' ? sessionId : '';
+	const guardAnchor = isSidebarFactorySlot(slotId)
+		? '[' + SIDEBAR_SLOT_TARGET_ATTR + '="' + slotId + '"],[' + SIDEBAR_FACTORY_ATTR + '="' + slotId + '"]'
+		: '[' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]';
 	// 会话行槽位：动作条是行内小件，按内容宽度、不换行、可命中（面板级槽位不加这条）。
 	const sessionRule = boundSession.length > 0
 		? target + '{width:auto!important;max-width:100%!important;white-space:nowrap!important;'
 			+ 'pointer-events:auto!important;}'
 		: '';
 	return [
+		sidebarDrawerColumnRule(SIDEBAR_SLOT_SCOPE, guardAnchor),
 		SIDEBAR_SLOT_SCOPE + '{background:transparent!important}',
 		SIDEBAR_SLOT_SCOPE + ' body{background:transparent!important;margin:0!important;overflow:hidden!important}',
 		SIDEBAR_SLOT_SCOPE + ' #root{visibility:hidden!important}',
@@ -12811,6 +13458,35 @@ function scanSidebarSlot(slotId, sessionId) {
 }
 
 /**
+ * 抽屉 inert 守卫的槽位锚点解析：与 scanSidebarSlot 同一套“唯一真实锚点”口径，
+ * 但只查询不标记、不补样式；找不到 / 歧义 / 非第三方时返回 null，不做任何 DOM 改动。
+ */
+function sidebarSlotGuardAnchor() {
+	const slotId = sidebarSlot.slotId;
+	if (typeof slotId !== 'string' || slotId.length === 0) return null;
+	if (typeof document === 'undefined' || document === null) return null;
+	if (isSidebarFactorySlot(slotId)) {
+		if (SIDEBAR_PANEL_ROW_FACTORY_IDS.indexOf(slotId) >= 0) {
+			const found = sidebarPanelRowAnchor(slotId, readSidebarSlotPanel(slotId));
+			return found.marker === null ? null : found.marker;
+		}
+		let list = [];
+		try { list = document.querySelectorAll('[' + SIDEBAR_FACTORY_ATTR + '="' + slotId + '"]'); } catch (error) { return null; }
+		if (list.length !== 1) return null;
+		if (!sidebarFactoryWrapperThirdParty(list[0])) return null;
+		return list[0];
+	}
+	const boundSession = typeof sidebarSlot.session === 'string' ? sidebarSlot.session : '';
+	if (boundSession.length > 0) {
+		const found = sessionRowSlotAnchor(slotId, boundSession);
+		return found.marker === null ? null : found.marker;
+	}
+	let list = [];
+	try { list = document.querySelectorAll('[' + SIDEBAR_SLOT_ATTR + '="' + slotId + '"]'); } catch (error) { return null; }
+	return list.length === 1 ? list[0] : null;
+}
+
+/**
  * 侧栏槽位快照：`{mode, slotId, ready, error, sections, contentHeight}`。
  * `sections` 复用原生既有的目录形状（id = 注册条目 id，label = 注册模块 id），
  * 原生据此看到「这一槽位确实有第三方注册」；`ready` 只在**真实台账有第三方注册 +
@@ -13057,11 +13733,15 @@ function applySidebarSlotMode(ctx) {
 	// 逐会话行槽位：真实 sessionId 与槽位一起读，两者不同源就会拿到别的行的锚点。
 	sidebarSlot.session = readSidebarSlotSession(sidebarSlot.slotId);
 	sidebarSlot.registrations = [];
+	sidebarSlot.syncInert = null;
 
 	installStyles();
 	const bridge = {
 		mode: MODE_SIDEBAR_SLOT,
-		snapshot() { return sidebarSlotSnapshot(ctx); },
+		snapshot() {
+			if (typeof sidebarSlot.syncInert === 'function') sidebarSlot.syncInert();
+			return sidebarSlotSnapshot(ctx);
+		},
 		select() { return false; }
 	};
 
@@ -13079,6 +13759,10 @@ function applySidebarSlotMode(ctx) {
 			document.head.appendChild(cssTag);
 		}
 
+		const inertGuard = createSidebarDrawerAnchorInertGuard(sidebarSlotGuardAnchor);
+		sidebarSlot.syncInert = inertGuard.sync;
+		inertGuard.sync();
+
 		let offSlot = () => {};
 		if (sidebarSlot.slotId.length > 0) {
 			try {
@@ -13091,6 +13775,8 @@ function applySidebarSlotMode(ctx) {
 
 		return () => {
 			try { offSlot(); } catch (error) { /* 订阅方已销毁 */ }
+			sidebarSlot.syncInert = null;
+			inertGuard.dispose();
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);
