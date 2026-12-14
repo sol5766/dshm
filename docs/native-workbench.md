@@ -209,6 +209,25 @@
 - **有意保留的两臂**：会话行**选中**仍用 `workspace_selection` 实底（整行要「看得出选中」；原版 selected 与 hover 共用同一档，这里只把 hover 臂换成 wash，记作取舍）；坞页签**激活**态仍用 `workspace_selection`（原版 `.tabActive` 是 `--dsw-alias-markdown-tag`，base `#F1F3F5` / dark `#2C2C2E`，与现有 `hover_solid` 的 dark 值并不相等，等设计口径定了再动）。
 - **门禁**（`tools/check-native-surface-tokens.mjs` 第 10 条判据）：`chromeHoverFill` 函数体必须引用 `desktop_surface_hover`，`DesktopWorkspace` 里该令牌 ≥4 处；`--self-test` 扩到 **17** 个变异体，新增「`chromeHoverFill` 回实色」与「wash 档整体回退成 `workspace_selection`」两条。
 
+### 坞页签激活档与设置侧受控 hover（2026-12-14）
+
+上一节把 chrome 的 hover 统一成 wash，但坞页签的**激活底**与设置页的**导航格 / 紧凑 chip**还挂在旧口径（`workspace_selection` 实底 + 系统灰高亮）。这一节把这三处收敛到 WebUI 的精确值。
+
+- **WebUI 真源**：`dsh-client-ui-dockkit/src/client/components/dockkit.module.css:481-484` 的 `.tabActive{background:var(--dsw-alias-markdown-tag)}`（= bluish-75 `rgb(241,243,245)` / bluish-850 `rgb(44,44,46)`，`design-platform.css:71,73,275,430`）；同文件 `:475` 的 `.tab:hover{background:var(--dsw-alias-interactive-bg-hover)}` 且位于 `.tabActive` 之前 ⇒ **激活 chip 不叠 wash**；`dsh-client-ui-settings-general/src/client/SettingsRoot.module.css:193` 的 `.navCell:hover` 同属 `interactive-bg-hover`（`:245` 亮 `rgba(38,49,72,0.06)` / `:400` 暗 `rgba(255,255,255,0.08)`）。
+- **改动**：①新增表面令牌 `desktop_dock_tab_active`（亮 `#F1F3F5` / 暗 `#2C2C2E`，亮暗两档都入包）；坞页签外层 Row 的激活底改取它，内层 chip 激活时透明、非激活时铺 `chromeHoverFill('dockTab-…')` 并回写 `chromeHover`；②侧栏折叠钮的 hover 从系统高亮换成 `chromeHoverFill('sidebarToggle')`；③设置页新增 `hoveredNavId` / `hoveredChipId` 两个状态，导航格与紧凑 chip 都关掉 `HoverEffect.Highlight`、改铺 `desktop_surface_hover`（选中态仍是品牌实底，不叠 wash）。
+- **门禁**（`tools/check-native-surface-tokens.mjs`）：判据 7 的「系统高亮保留下限」从 8 降到 **5**（会话区 4 颗图标钮 + 插件设置保存钮仍需系统高亮），并新增 **7b**（坞页签激活底必须取新令牌、非激活必须接 `chromeHoverFill('dockTab-…')` 且回写、折叠钮必须接 `sidebarToggle`、禁止回 `workspace_selection`）与 **7c**（设置页两个 hover 状态必须存在、`desktop_surface_hover` ≥2 处）；`--self-test` 扩到 **21** 个变异体（新增 ⑱ 激活底回旧实底、⑲ 页签 hover 回系统高亮、⑳ 折叠钮回系统高亮、㉑ 紧凑 chip 回系统高亮），实测 21/21 判红后 rc=0。
+- **真机读数**（平板 `7ZU0226403000317`、QA 包 `com.dshm.dshmstartupqa` 1.1.8/1010038、深色；09:26–09:27 覆盖安装本轮 09:28 的签名包；方法 = `uitest dumpLayout` 的 `backgroundColor` 运行时 ARGB，不是只看源码）：
+
+  | 样本 | 读数 | 结论 |
+  | --- | --- | --- |
+  | 右坞激活页签外层 Row（QA-W3 会话子窗，`desktopDockTabStrip-0`） | `#FF2C2C2E` | = `desktop_dock_tab_active` 深档；旧 `workspace_selection` 深档 `#2D2D2E`，精确 ARGB 可辨 |
+  | 非激活页签 hover（`uinput` 移到 `(2376,425)`） | `#14FFFFFF` | = `desktop_surface_hover` 深档；激活 chip 仍透明（外层保持 `#FF2C2C2E`） |
+  | 设置导航格 `settings.general` hover | `#00000000` → `#14FFFFFF`，移出回 `#00000000` | 受控 wash 生效，系统高亮已撤 |
+  | 设置选中行 `account` | `#FF43454A` | 选中态仍是 `desktop_settings_nav_selected`，不被 wash 冲淡 |
+
+- **边界 / 未覆盖（不记通过）**：①亮色档没有取（`#F1F3F5` vs 旧 `#ECEEF0`、wash 亮档 `#0F263148` 都未验证）——设备停深色，未改设备主题；②设置页紧凑 chip 的 hover 没取到（本轮窗口 1582 px 走左侧导航栏，不是 compact 分支）；③侧栏折叠钮只做了静态与同一套 `chromeHoverFill` 的复用（上一轮已在导航行取过 wash 读数），没单独取像素；④本轮门禁主跑绿是**自己的 5 文件树**，09:32 并行线把会话区三颗钮也转成受控 wash 后，合并树 `checkHoverEffect` 的「≥5」会变红——阈值要随那条线一起降，不能把合并树红算在本轮。
+- **证据**：[`20261214-dock-tab`](../dist/acceptance/20261214-dock-tab/summary.json)（`dump.json` 四次布局、`dock-idle/dock-hover/settings-nav/nav-after` 截图、`build.log`、`probe.py`）。
+
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
 
 原生侧栏行过去只在**按需详情**里承接这三个内联扩展：要用户先在行菜单里点「原版详情」，才有一块整页 ArkWeb 把三个槽画成居中卡。本轮补的是**行内投影**：哪一条行处于「悬停 / 真实键盘焦点 / 该行菜单展开」之一，就在侧栏右缘之外、与它同高处挂一张原生卡，卡内是同一个精确会话的 `leading`、`trailing`、`hover` 三个槽。
