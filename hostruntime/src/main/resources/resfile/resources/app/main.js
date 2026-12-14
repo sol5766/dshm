@@ -58,6 +58,7 @@ const ossConnect = require('./dshm-oss-connect.cjs');
 const ossHost = require('./dshm-oss-host.cjs');
 // The interpreter runs in its own process group.
 const pythonBridgeAsync = require('./python-bridge-async.cjs');
+const officeContent = require('./dshm-office-content.cjs');
 // 需要独立 Node CLI 的插件（如 dsh-bili-whale）由启动期准备受控副本。
 // 只登记已确认会 spawn node 的插件，避免所有用户无端复制 100+ MB 运行时。
 const nodeRuntimeProvision = require('./node-runtime-provision.cjs');
@@ -9054,6 +9055,18 @@ function ensureProfile() {
   } catch (e) {
     prevPatchText = '';
   }
+  /*
+   * 【插件启停跨启动记忆（2026-12-14）】Web「设置 → 插件」的开关写在 profile patch 里，
+   * 而下面这轮种子覆盖会把它抹掉，carry 又刻意跳过"种子已定义的 id"。这里在覆盖前
+   * 把「上一轮 patch vs 上一轮种子基线」的 disabled 差异收进 `.dshm-plugin-rows.yml`，
+   * 由 composeUserRows 追加在种子之后 ⇒ 重启后仍是用户选择。失败只记 diag。
+   */
+  try {
+    userRows.syncToggleOverrides(dest, prevPatchText,
+      fs.readFileSync(path.join(src, 'cordis.patch.yml'), 'utf8'), { log, diag });
+  } catch (e) {
+    diag('插件启停记忆同步失败（不影响启动）：' + String(e && e.message ? e.message : e));
+  }
   for (const name of fs.readdirSync(src)) {
     if (name === 'package.json') {
       continue;
@@ -9527,6 +9540,11 @@ async function start() {
   // python 桥 HTTP 端点（/dshm-python/*）：垫片与诊断工具的进程内执行通道。
   // 注册失败只 diag（桥是增量能力，不许影响已验证的 web 服务链路）。
   registerPythonHttpBridge(ctx);
+  try {
+    officeContent.register(ctx, pythonProcess);
+  } catch (e) {
+    diag('Office 内容服务：注册失败 ' + String(e && e.message ? e.message : e));
+  }
   // 设备操控授权认证（/dshm-device-control/auth）：按需连接本机 hdcd，失败只 diag。
   try {
     deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
@@ -9540,7 +9558,13 @@ async function start() {
     diag('悬浮球：注册异常 ' + String(e && e.message ? e.message : e));
   }
   try {
-    const remotePcBridge = remotePc.registerRemote(ctx, { home: HOME_DIR });
+    const remotePcBridge = remotePc.registerRemote(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      roots: [WORKSPACE_DIR, ORIGINAL_HOME, SANDBOX_HOME].filter(Boolean),
+      deviceForm: process.env.DSHM_DEVICE_FORM || '',
+      diag,
+    });
     process.once('exit', () => remotePcBridge.close());
   } catch (e) {
     diag('远程连接：注册异常 ' + String(e && e.message ? e.message : e));

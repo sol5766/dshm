@@ -1204,6 +1204,13 @@ const DSHM_PLUGIN_PACKAGES = [
    */
   { name: '@deepseek-ai/dshm-cloud-sync', dir: 'dshm-cloud-sync' },
   /*
+   * 工作区目录选择流程（2026-12-14）：核心 0.3.0 把三个 `directoryFlow` 槽位
+   * 的注册职责从 native 包挪到了 `directory-picker-auto` 的 client；端侧必须禁用
+   * auto（否则挂 Host 侧 browse 面），于是槽位无人注册、“添加工作区”按钮消失。
+   * 本插件按 0.2.x 的同一形状补回槽位，pick 走 WebApp 注入的系统目录选择器。
+   */
+  { name: '@deepseek-ai/dshm-directory-flow', dir: 'dshm-directory-flow' },
+  /*
    * 手机远程PC 侧栏入口（2026-11-30）——【2026-12-01 暂时隐藏：功能未做完】
    * 隐藏手段在 profile：保留 insert + 紧随 `disabled: true` 关掉该条目（见 cordis.patch.yml
    * ⑬c2）。故本插件**仍随包**（保证 id 可解析、carried insert 不炸启动），只是被禁用。
@@ -1453,7 +1460,7 @@ function embedOssRemotePlugin() {
   /* 2026-12-09（第二次裁决）：恢复开源方案——上游 MIT 插件原样内置（宿主侧 + 官方 Web 客户端）。
      自研完整客户端进行中；本期先落地配对链路。vendor 在 hostcore/thirdparty/。 */
   const OSS_REMOTE_DIR = join(ROOT, 'hostcore', 'thirdparty', 'ds-harness-remote');
-  const OSS_REMOTE_VERSION = '0.6.10';
+  const OSS_REMOTE_VERSION = '0.6.11';
   log('\n[pack-core] ④c 第三方协议栈 ds-harness-remote（MIT）');
   const manifestPath = join(OSS_REMOTE_DIR, 'package.json');
   if (!existsSync(manifestPath)) die('ds-harness-remote vendor 缺失：' + manifestPath);

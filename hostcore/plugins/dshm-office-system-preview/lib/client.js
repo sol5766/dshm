@@ -93,6 +93,158 @@ const EXTENSIONS = [
   "odp"
 ];
 
+function handheld() {
+	try { return globalThis.__DSHM_BRIDGES__?.platformHandheld?.() === true; }
+	catch { return false; }
+}
+
+const mobileFormats = ["doc", "docx", "ppt", "pptx"];
+const h = react.createElement;
+let probeSequence = 0;
+
+function usePreviewAvailable(path) {
+	const [supported, setSupported] = react.useState(false);
+	react.useEffect(() => {
+		setSupported(false);
+		const bridge = globalThis.__DSHM_BRIDGES__;
+		if (!path || !bridge?.probeOfficePreview) return;
+		const id = `office${++probeSequence}`;
+		const done = event => {
+			if (event.detail?.id !== id) return;
+			cleanup();
+			setSupported(event.detail.available === true);
+		};
+		const cleanup = () => {
+			clearTimeout(timer);
+			window.removeEventListener('dshm-office-probe', done);
+		};
+		const timer = setTimeout(cleanup, 4000);
+		window.addEventListener('dshm-office-probe', done);
+		try { if (bridge.probeOfficePreview(path, id) !== 'ok') cleanup(); }
+		catch { cleanup(); }
+		return cleanup;
+	}, [path]);
+	return supported;
+}
+
+function OfficeSheet({ path, close, t }) {
+	const dialog = react.useRef(null);
+	const [doc, setDoc] = react.useState(null);
+	const [draft, setDraft] = react.useState(new Map());
+	const [error, setError] = react.useState('');
+	const [busy, setBusy] = react.useState(false);
+	const [saved, setSaved] = react.useState(null);
+	const [query, setQuery] = react.useState('');
+	const [page, setPage] = react.useState(0);
+	const searchTimer = react.useRef(null);
+	const previewPath = saved?.path || path;
+	const available = usePreviewAvailable(previewPath);
+	const editable = /\.(docx|pptx|xlsx)$/i.test(path);
+	const pending = react.useRef(null);
+	const versionRef = react.useRef(null);
+	async function request(action, paging = {}) {
+		if (pending.current) return;
+		const controller = new AbortController();
+		pending.current = controller;
+		const timer = setTimeout(() => controller.abort(), 310000);
+		setBusy(true);
+		setError('');
+		try {
+			const response = await fetch('/dshm-office/content', {
+				method: 'POST', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(action === 'read'
+					? { path, action, page: paging.page ?? page, query: paging.query ?? query }
+					: { path, action, version: doc.version, changes: Array.from(draft, ([id, value]) => ({ id, value })) }),
+				signal: controller.signal, redirect: 'error'
+			});
+			if (!response.headers.get('content-type')?.includes('json')) throw new Error(t('mobile.unavailable'));
+			const result = await response.json();
+			if (!response.ok || !result.ok) throw new Error(result.error || t('mobile.unavailable'));
+				if (action === 'read') {
+				if (versionRef.current !== null && versionRef.current !== result.version) {
+					setDraft(new Map());
+					setError(t('mobile.stale'));
+				}
+				versionRef.current = result.version;
+				setDoc(result);
+			} else { setSaved(result); setDraft(new Map()); }
+		} catch (failure) {
+			setError(failure.name === 'AbortError' ? t('mobile.timeout') : failure.message);
+		} finally {
+			clearTimeout(timer);
+			pending.current = null;
+			setBusy(false);
+		}
+	}
+	react.useEffect(() => {
+		const sheet = dialog.current;
+		sheet.showModal();
+		if (editable) void request('read');
+		return () => { clearTimeout(searchTimer.current); pending.current?.abort(); sheet.close(); };
+	}, []);
+	function dismiss() {
+		if (busy && doc) return;
+		if (!draft.size || window.confirm(t('mobile.discard'))) close();
+	}
+	function connect() {
+		const target = saved?.path || path;
+		const event = new CustomEvent('dshm-office-pc', { cancelable: true, detail: { path: target, name: basenameOf(target) } });
+		if (window.dispatchEvent(event)) setError(t('mobile.offline'));
+		else close();
+	}
+	const items = doc?.items || [];
+	const button = (title, onClick, disabled = false, primary = false) => h('button', {
+		type: 'button', onClick, disabled, className: primary ? 'primary' : ''
+	}, title);
+	return h('dialog', { ref: dialog, className: 'dshmOfficeSheet', 'aria-label': basenameOf(path),
+		onCancel: e => { e.preventDefault(); dismiss(); } },
+		h('header', null, h('strong', null, basenameOf(path)), button(t('mobile.close'), dismiss, busy && !!doc)),
+		h('section', null,
+			h('p', null, editable ? t('mobile.scope') : t('mobile.legacy')),
+			/\.xlsx$/i.test(path) && h('p', null, t('mobile.formula')),
+			available && button(t('mobile.preview'), () => {
+				const failure = invokeSystemPreview(previewPath);
+				if (failure) setError(describeFailure(t, failure));
+			}),
+			h(FileLocationButton, { absolutePath: saved?.path || path, t }),
+			busy && h('p', { role: 'status' }, t(doc ? 'mobile.saving' : 'mobile.reading')),
+			saved && h('div', { role: 'status' }, h('strong', null, t('mobile.saved')), h('p', null, saved.path), saved.summary,
+				h('p', null, h('a', { href: saved.download, download: basenameOf(saved.path) }, t('mobile.download')))),
+			doc && !saved && h('fieldset', { disabled: busy },
+				h('input', { type: 'search', placeholder: t('mobile.search'), value: query,
+					onChange: e => {
+						const value = e.target.value;
+						setQuery(value);
+						setPage(0);
+						clearTimeout(searchTimer.current);
+						searchTimer.current = setTimeout(() => void request('read', { query: value, page: 0 }), 250);
+					} }),
+				doc.summary && h('p', null, doc.summary),
+				!items.length && h('p', null, t('mobile.empty')),
+				items.map(item => h('label', { key: item.id }, item.label,
+					h('textarea', { rows: 2, value: draft.get(item.id) ?? item.value, readOnly: item.readOnly === true,
+						onChange: e => {
+							const next = new Map(draft);
+							if (e.target.value === String(item.value)) next.delete(item.id);
+							else next.set(item.id, e.target.value);
+							setDraft(next);
+						} }))),
+				doc.pages > 1 && h('nav', null, button('‹', () => { const next = page - 1; setPage(next); void request('read', { page: next }); }, !page),
+					`${page + 1} / ${doc.pages}`, button('›', () => { const next = page + 1; setPage(next); void request('read', { page: next }); }, page + 1 >= doc.pages))),
+			error && editable && !saved && button(t('mobile.retry'), () => request('read'), busy)),
+		error && h('p', { role: 'alert' }, error),
+		h('footer', null, button(t('mobile.pc'), connect, busy && !!doc || draft.size > 0),
+			doc && !saved && button(`${t('mobile.save')} (${draft.size})`, () => request('edit'), busy || !draft.size, true)));
+}
+
+function MobileEntry({ absolutePath, t }) {
+	const [open, setOpen] = react.useState(false);
+	return h(react.Fragment, null,
+		h(_deepseek_ai_dsh_client_ui_primitives.Button, { variant: 'ghost', size: 'sm', onClick: () => setOpen(true) },
+			t(/\.(docx|xlsx|pptx)$/i.test(absolutePath) ? 'mobile.edit' : 'mobile.open')),
+		open && h(OfficeSheet, { path: absolutePath, close: () => setOpen(false), t }));
+}
+
 /** 注入的样式：正文面板 + 两个工具栏按钮的外观（配色全部走设计 token）。 */
 const css = ".dshmOfficeSystemPreview_empty{box-sizing:border-box;height:100%;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size-secondary,13px);text-align:center;white-space:normal;flex-direction:column;justify-content:center;align-items:center;gap:14px;padding:0 24px;line-height:1.6;display:flex}.dshmOfficeSystemPreview_icon{opacity:.6;filter:grayscale();flex:none}.dshmOfficeSystemPreview_name{margin:0;color:var(--dsw-alias-label-primary);font-size:var(--dsh-content-font-size,14px);word-break:break-all}.dshmOfficeSystemPreview_hint{margin:0;max-width:34em}.dshmOfficeSystemPreview_meta{margin:0;color:var(--dsw-alias-label-tertiary);font-size:12px}.dshmOfficeSystemPreview_failure{margin:0;max-width:34em;color:var(--dsw-alias-state-warn-label)}";
 
@@ -103,11 +255,27 @@ if (typeof document !== "undefined" && document.querySelector("style[data-plugin
 	// removeOwnedStyles(id) 按 `style[data-plugin=<模块 id>]` 精确摘除，写错就漏摘。
 	tag.dataset.plugin = "@deepseek-ai/dshm-office-system-preview";
 	tag.dataset.pluginCss = tagId;
-	tag.textContent = css;
+	tag.textContent = css + `
+.dshmOfficeSheet{width:min(620px,95vw);height:85dvh;max-height:95dvh;border:0;padding:0;border-radius:18px;background:Canvas;color:CanvasText;color-scheme:light dark;font:inherit;overflow:hidden;overflow-wrap:anywhere}
+.dshmOfficeSheet[open]{display:flex;flex-direction:column}.dshmOfficeSheet::backdrop{background:#12223870}
+.dshmOfficeSheet :is(header,footer,nav){display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;flex-wrap:wrap}
+.dshmOfficeSheet header strong{flex:1;min-width:0}.dshmOfficeSheet section{overflow:auto;flex:1;padding:0 16px;overscroll-behavior:contain}
+.dshmOfficeSheet p{font-size:14px;line-height:1.6;margin:8px 0}.dshmOfficeSheet [role=alert]{padding:0 16px;max-height:20%;overflow:auto;color:var(--dsw-alias-state-warn-label)}
+.dshmOfficeSheet fieldset{padding:0;border:0;min-width:0}.dshmOfficeSheet label{display:block;margin:14px 0;font-size:13px;font-weight:500}
+.dshmOfficeSheet :is(input,textarea){box-sizing:border-box;width:100%;border:1px solid #8886;border-radius:9px;font:inherit;font-size:16px;color:inherit;background:transparent;padding:10px;margin-top:5px}
+.dshmOfficeSheet button{border:0;border-radius:22px;padding:0 14px;min-height:42px;background:#8882;color:inherit;font:inherit;cursor:pointer}.dshmOfficeSheet button.primary{color:white;background:#145bc2}.dshmOfficeSheet button:disabled{opacity:.48}`;
 	document.head.appendChild(tag);
 }
 
 const zh = {
+	'mobile.edit': '预览与编辑', 'mobile.open': '打开方式', 'mobile.pc': '连接电脑', 'mobile.close': '关闭',
+	'mobile.scope': '按内容编辑，另存副本。未显示的版式、图片和嵌入对象可能无法完整保留。',
+	'mobile.legacy': '此格式请用支持的系统预览，或连接电脑后在电脑工作区打开。',
+	'mobile.formula': '公式不会在这里重算。', 'mobile.saved': '已保存副本', 'mobile.save': '保存副本',
+	'mobile.search': '查找位置或原文', 'mobile.empty': '没有匹配的内容', 'mobile.retry': '重新读取', 'mobile.download': '下载已保存副本', 'mobile.preview': '预览当前副本', 'mobile.stale': '原件已变化，未保存的修改已清除，请重新编辑。',
+	'mobile.saving': '正在校验并保存副本…', 'mobile.reading': '正在读取文档…', 'mobile.discard': '放弃未保存的修改？',
+	'mobile.timeout': '操作超时，请先检查工作区是否已生成副本。', 'mobile.unavailable': '文档服务不可用，请检查工作区授权或连接电脑。',
+	'mobile.offline': '请从侧栏「设备与连接」连接电脑。',
 	"viewer.label": "系统预览",
 	"open.action": "系统预览",
 	"open.empty": "系统预览",
@@ -129,6 +297,14 @@ const zh = {
 };
 
 const en = {
+	'mobile.edit': 'Preview & edit', 'mobile.open': 'Open with', 'mobile.pc': 'Connect PC', 'mobile.close': 'Close',
+	'mobile.scope': 'Edit content in a copy. Layout, images and embedded objects may change.',
+	'mobile.legacy': 'Use system preview if available, or open the file in a connected PC workspace.',
+	'mobile.formula': 'Formulas are not recalculated here.', 'mobile.saved': 'Copy saved', 'mobile.save': 'Save copy',
+	'mobile.search': 'Find location or original text', 'mobile.empty': 'No matching content', 'mobile.retry': 'Reload', 'mobile.download': 'Download saved copy', 'mobile.preview': 'Preview current copy', 'mobile.stale': 'The source changed. Unsaved edits were cleared; edit again.',
+	'mobile.saving': 'Checking and saving…', 'mobile.reading': 'Reading document…', 'mobile.discard': 'Discard unsaved edits?',
+	'mobile.timeout': 'Timed out. Check the workspace for a new copy first.', 'mobile.unavailable': 'Check workspace access or connect a PC.',
+	'mobile.offline': 'Connect a PC from Devices & connections.',
 	"viewer.label": "System preview",
 	"open.action": "System preview",
 	"open.empty": "System preview",
@@ -260,6 +436,13 @@ function describeFailure(t, failure) {
  * @returns 按钮本体，失败时附带一个临时的横幅。
  */
 function SystemPreviewButton(props) {
+	if (handheld() && /\.(docx?|pptx?|xlsx?|od[stp]|csv)$/i.test(props.absolutePath)) {
+		return h(MobileEntry, { ...props, key: props.absolutePath });
+	}
+	return h(DesktopPreviewButton, props);
+}
+
+function DesktopPreviewButton(props) {
 	const t = props.t;
 	const absolutePath = props.absolutePath;
 	const prominent = props.prominent === true;
@@ -326,11 +509,13 @@ function OfficeBody(props) {
 	const resource = props.useResource(props.resourceAddress).value;
 	const absolutePath = resource?.absolutePath;
 	react.useEffect(() => {
-		if (absolutePath && content.kind === "renderer") content.loaded(resource.version);
+		if (absolutePath && content?.kind === "renderer") content.loaded(resource.version);
 	}, [content, absolutePath, resource?.version]);
 	const [banner, setBanner] = react.useState(null);
 	const seq = react.useRef(0);
 	const name = basenameOf(typeof absolutePath === "string" ? absolutePath : "");
+	if (handheld() && absolutePath) return h('div', { className: 'dshmOfficeSystemPreview_empty' },
+		h('strong', null, name), h(MobileEntry, { key: absolutePath, absolutePath, t }));
 	const bytes = content !== void 0 && content.kind === "bytes" && content.data !== void 0 ? content.data.byteLength : void 0;
 	const announce = (text) => {
 		seq.current += 1;
@@ -407,23 +592,24 @@ function apply(ctx) {
 	 *   ② 每一段独立 try/catch，互不连坐；
 	 *   ③ 文案用闭包变量兜底，`locale` 失败也照样能认领（title 退化为静态字符串）。
 	 */
+	const extensions = handheld() ? mobileFormats : EXTENSIONS;
 	let titleText = "系统预览";
 	try {
 		ctx.effect(() => ctx.locale.register(NS, {
 			zh,
 			en
 		}), "dshm-office-system-preview: dictionaries");
-		titleText = ctx.locale.bind(NS)("viewer.label");
+		titleText = ctx.locale.bind(NS)(handheld() ? 'mobile.open' : 'viewer.label');
 	} catch (error) {
 		// 文案失败不影响认领：title 退化成下面的静态字符串
 	}
 	try {
 		ctx.effect(() => ctx.documentPreviews.register({
 			id: ID,
-			extensions: EXTENSIONS,
+			extensions,
 			// binaryExtensions 必须是 extensions 的子集（registry 会校验），这里相等：
 			// 这四个后缀的字节从来不是可读文本。
-			binaryExtensions: EXTENSIONS,
+			binaryExtensions: extensions,
 			// 非 "builtin" ⇒ 排序 rank 1，一定排在 rank 0 的内置 office 实现之前。
 			priority: "extension",
 			title: () => titleText,

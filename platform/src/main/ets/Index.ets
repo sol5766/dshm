@@ -70,9 +70,6 @@ export type { DeviceFacts } from './system/DeviceFacts';
 export { FloatingBallService, fetchFloatingStatus } from './system/FloatingBall';
 export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
-// ── 实况窗壳层服务（2026-12-11，issue #32）：与闪控球同数据源的聚合单卡 ──
-export { LiveViewService } from './system/LiveView';
-
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
 export { immersiveMaterialOf, dialogMaterial, shellMaterial, controlMaterial } from './ui/ImmersiveMaterialKit';
 
@@ -105,6 +102,9 @@ export {
   probePathWritable,
   publicDownloadFolder,
   requestPublicDirectoryPermission,
+  /* 【2026-12-13】现有权限面里的 user_grant（Download 目录）运行期补授权：
+   * 全新安装不会自动授予，缺了它 PC/平板新建工作区必失败（见 FilePicker.ets 注释）。 */
+  ensurePublicDownloadPermission,
   shouldAutoFallbackFolderPicker,
   // 【2026-10-06】手持档的采纳判据（手机/平板：picker 给的目录授权**只活一次进程** ⇒ 还要过
   // "持久授权"这道闸；2in1/PC 不受影响）。理由与真机原始读数见 FilePicker.ets 的 isHandheldForm()。

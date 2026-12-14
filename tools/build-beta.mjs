@@ -55,6 +55,8 @@ const BETA_LABEL = 'DSHM beta';
  * hvigor（build-profile signingConfig）签名。
  */
 const BETA_PROFILE = join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
+/* 本机实际使用的 signingConfig Profile（beta 构建里按 signingConfig 覆盖）。 */
+let betaExpectedProfile = BETA_PROFILE;
 /*
  * 【beta 签名必须整套用 signing/debug（2026-11-26）】
  * BETA_PROFILE 里的 development-certificate 指纹是 signing/debug 的 debugKey 证书
@@ -539,13 +541,16 @@ try {
        历史 build-profile 若还残留 pc，这里直接剔除，保证 Beta 结构 == AGC。 */
     const combined = JSON.parse(JSON.stringify(base));
     combined.name = 'default';
-    combined.signingConfig = 'default';
+    combined.signingConfig = (profile.app.signingConfigs ?? []).some((item) => item.name === 'debug') ? 'debug' : 'default';
     combined.bundleName = BETA_BUNDLE;
     profile.app.products = [combined];
     profile.modules = profile.modules.filter((module) => module.name !== 'pc');
     entryTarget.applyToProducts = ['default'];
     phoneTarget.applyToProducts = ['default'];
     hostTarget.applyToProducts = ['default'];
+    const usedSigning = (profile.app.signingConfigs ?? []).find((item) => item.name === combined.signingConfig);
+    const usedProfile = usedSigning?.material?.profile ?? '';
+    if (usedProfile.length > 0 && existsSync(usedProfile)) betaExpectedProfile = usedProfile;
     write('build-profile.json5', JSON.stringify(profile, null, 2) + '\n');
   }
   run(process.execPath, [join(ROOT, 'tools/place-host-app.mjs')]);
@@ -612,7 +617,7 @@ try {
     try {
       const tool = join(devecoRoot, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool');
       const profile = join(scratch, 'profile.p7b');
-      const expectedProfile = readFileSync(BETA_PROFILE);
+      const expectedProfile = readFileSync(betaExpectedProfile);
       for (const artifact of [item.path, ...requiredOutputs]) {
         run(tool, ['verify-app', '-inFile', artifact, '-outProfile', profile, '-outCertChain', join(scratch, 'chain.cer')]);
         if (!readFileSync(profile).equals(expectedProfile)) throw new Error('Unexpected signing profile: ' + artifact);
@@ -676,9 +681,7 @@ try {
     const hspDst = join(outDir, target.dir, `DSHM-${APP_VERSION}-beta-hostruntime-debug.hsp`);
     copyFileSync(target.hap, hapDst);
     copyFileSync(target.hsp, hspDst);
-    /* 2026-12-01：改用 DevEco 新钥匙对（build-profile signingConfig 已指向
-     * .certs/beta-20261201 新 profile + 新 cer/p12）。hvigor 出包时已正确签名，
-     * 不再用旧 signing/debug 重签（否则会降级成旧钥匙 ⇒ 9568322）。 */
+    /* hvigor 用项目 signingConfig（DevEco 自动签名）出包，侧载目录直接复用。 */
     staged.push(hapDst, hspDst);
   }
   const sums = staged.map((file) => {

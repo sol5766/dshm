@@ -2,7 +2,7 @@
  * Workspace-aware client of the authenticated loopback Python subprocess bridge.
  */
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve as resolvePath } from 'node:path';
 import http from 'node:http';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 
@@ -15,7 +15,7 @@ const name = 'dshm-tool-python';
  * （2026-10-16 真机实测：`.53` 上 `include:tool-python` 就是 `enabled=True phase=failed`）。
  * 与 `dshm-tool-fs-remove`（`inject = ["tools", "fs", "systemPrompt"]`）同一口径。
  */
-const inject = ['tools'];
+const inject = ['tools', 'workingDirectory'];
 
 /** 超时口径与宿主 `pyBridgeTimeoutSec()` 的 clamp 保持同值（1..300，默认 120）。 */
 const DEFAULT_TIMEOUT_SEC = 120;
@@ -183,8 +183,21 @@ function normalizeRun(raw) {
   return { stdout, stderr: note + annotateStderr(stderr), exitCode: numeric };
 }
 
+async function currentWorkspace(ctx, exec) {
+  let current = '';
+  if (exec?.agent !== undefined && ctx?.workingDirectory && typeof ctx.workingDirectory.ensure === 'function') {
+    try { current = await ctx.workingDirectory.ensure(exec.agent, exec.signal); }
+    catch { current = ''; }
+  }
+  if (typeof current !== 'string' || current.trim().length === 0) {
+    const fallback = exec?.agent?.session?.header?.cwd;
+    current = typeof fallback === 'string' ? fallback : '';
+  }
+  return current.trim();
+}
+
 /** 工具执行主体：解析参数 → 打桥 → 归一结果。 */
-async function runPython(args, exec) {
+async function runPython(args, exec, ctx) {
   const code = typeof args.code === 'string' ? args.code : '';
   const file = typeof args.file === 'string' ? args.file
     : (typeof args.path === 'string' ? args.path : '');
@@ -201,8 +214,20 @@ async function runPython(args, exec) {
       + '；长脚本请先 write 成 .py 文件再用 `file` 模式执行');
   }
   const timeoutSec = clampTimeoutSec(args.timeoutSec);
-  const cwd = typeof args.cwd === 'string' ? args.cwd : '';
-  const workspace = exec?.agent?.session?.header?.cwd;
+  const requestedCwd = typeof args.cwd === 'string' ? args.cwd.trim() : '';
+  if (requestedCwd.length > 0 && !isAbsolute(requestedCwd)) {
+    throw new Error('python：cwd 必须是绝对路径');
+  }
+  const workspace = await currentWorkspace(ctx, exec);
+  const effectiveCwd = requestedCwd.length > 0 ? requestedCwd : workspace;
+  let resolvedFile = file;
+  if (file.length > 0 && !isAbsolute(file)) {
+    if (effectiveCwd.length === 0 || !isAbsolute(effectiveCwd)) {
+      throw new Error(`python：相对脚本路径 ${file} 无法解析（缺少当前工作区或绝对 cwd）`);
+    }
+    resolvedFile = resolvePath(effectiveCwd, file);
+  }
+  const cwd = effectiveCwd.length > 0 && isAbsolute(effectiveCwd) ? effectiveCwd : '';
   const cwdQ = (cwd.length > 0 ? `&cwd=${encodeURIComponent(cwd)}` : '')
     + (workspace ? `&workspace=${encodeURIComponent(workspace)}` : '');
   const { baseUrl, token } = await bridgeEndpoint();
@@ -217,8 +242,8 @@ async function runPython(args, exec) {
   } else {
     mode = 'file';
     const extra = Array.isArray(args.args) ? args.args.filter((one) => typeof one === 'string') : [];
-    const argv = [file, ...extra];
-    if (argv.some(item => item.includes(ARGV_SEPARATOR)) || file.startsWith('-')) {
+    const argv = [resolvedFile, ...extra];
+    if (argv.some(item => item.includes(ARGV_SEPARATOR)) || resolvedFile.startsWith('-')) {
       throw new Error('Invalid script path or argument separator');
     }
     path = `/dshm-python/exec?token=${encodeURIComponent(token)}`
@@ -261,7 +286,7 @@ function apply(ctx) {
   ctx.tools.register(defineTool({
     name: 'python',
     description: 'Run Python in a separate process where supported. Use it for parsing, calculation, and transforming files '
-      + 'in the workspace when a shell is unavailable or too heavy. Give either `code` (a short inline '
+      + 'in the workspace when a shell is unavailable or too heavy. For DOCX, XLSX and PPTX edits use the ohos-office skill with python-docx, openpyxl and python-pptx in the authorized workspace. Save and verify a new copy. Give either `code` (a short inline '
       + `snippet, <= ${MAX_INLINE_CODE_CHARS} characters) or \`file\` (a .py path inside this app's sandbox / home tree) `
       + `plus optional \`args\`. The encoded GET request target (including token, path, timeout and code/argv) is limited to ${MAX_REQUEST_TARGET_BYTES} bytes. `
       + 'Write longer scripts to a .py file and use `file`; keep paths/args short and read bulk input from files. '
@@ -310,7 +335,7 @@ function apply(ctx) {
       render: renderRun,
     },
     async execute(args, exec) {
-      return runPython(args, exec);
+      return runPython(args, exec, ctx);
     },
   }));
 }

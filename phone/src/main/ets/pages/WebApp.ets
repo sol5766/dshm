@@ -61,7 +61,7 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
-import { FloatingBallService, LiveViewService, OcrService } from 'platform';
+import { FloatingBallService, OcrService } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
@@ -84,7 +84,7 @@ import { isOpenableUrl, openExternalUrl } from 'platform';
 // 直接 `Unsupported LibreOfficeKit host`（WASM 回退在 `--jitless` 下必死）
 // ⇒ 引擎路线结构性不可达，设备自带预览服务是唯一落点（也是"原生体验"的落点）。
 // 见 platform/src/main/ets/system/FilePreview.ets。
-import { mimeTypeForName, openFileLocation as openFileLocationPicker, openSystemPreview, uriFromPath } from 'platform';
+import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPicker, openSystemPreview, uriFromPath } from 'platform';
 /*
  * 云同步（2026-10-30，docs/320）：接口在官方设置面板里，由网页插件渲染；
  * 登录/开关/上传/拉取/导入全部由**这一份**中枢（platform）执行 ——
@@ -2413,7 +2413,7 @@ const ONBOARDING_SHIM_JS: string = `(function () {
     var step = page.getAttribute('data-desktop-onboarding');
     var stage = page.parentElement;
     var root = stage === null ? null : stage.parentElement;
-    if (root === null || root === undefined || root.parentElement !== document.body) {
+    if (root === null || root === undefined || root === document.body || !document.body.contains(root)) {
       log('结构不符：引导 section 不在 body portal 里 ⇒ 本次不改版式');
       return;
     }
@@ -4712,6 +4712,7 @@ struct WebApp {
     ,'cancelNativeCapture': (generation: string): string => this.cancelNativeCapture(generation)
     ,'openExternal': (url: string, mode: string): void => this.openExternal(url, mode)
     ,'openFilePreview': (path: string): string => this.openFilePreview(path)
+    ,'probeOfficePreview': (path: string, id: string): string => this.probeOfficePreview(path, id)
     ,'openFileLocation': (path: string): string => this.openFileLocation(path)
     /*
      * 形态读数（2026-10-09）：侧栏垫片用它决定要不要开"移动端抽屉"（SIDEBAR_SHIM_JS §B）。
@@ -5193,6 +5194,32 @@ struct WebApp {
       return 'nouri';
     }
     this.launchSystemPreview(target, uri);
+    return 'ok';
+  }
+
+  private probeOfficePreview(path: string, id: string): string {
+    const target: string = typeof path === 'string' ? path.trim() : '';
+    if (!target || typeof id !== 'string' || !id.trim()) {
+      return 'empty';
+    }
+    setTimeout(async (): Promise<void> => {
+      let available: boolean = false;
+      try {
+        if (new RegExp('\\.(docx?|xlsx?|pptx?|csv|ofd)$', 'i').test(target) &&
+          canIUse('SystemCapability.FileManagement.FilePreview.Core')) {
+          const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+          available = await canPreviewFile(ctx, uriFromPath(target));
+        }
+      } catch {
+        available = false;
+      }
+      const js: string = `window.dispatchEvent(new CustomEvent('dshm-office-probe',{detail:{id:${JSON.stringify(id)},available:${available}}}))`;
+      try {
+        await this.controller.runJavaScript(js);
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'Office probe dispatch failed: %{public}s', (err as Error).message);
+      }
+    }, 0);
     return 'ok';
   }
 
@@ -6025,7 +6052,6 @@ struct WebApp {
     this.nativeCaptureDisposed = true;
     this.cancelNativeCapture();
     FloatingBallService.stopPolling();
-    LiveViewService.stopPolling();
     /* 物理键盘探测收尾（反馈 1010036）：摘监听、废掉在途异步拍，与 tablet 壳同源。 */
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
@@ -6506,8 +6532,6 @@ struct WebApp {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
     FloatingBallService.startPolling(ctx, this.launchUrl);
-    /* 实况窗（issue #32）：与闪控球同接线点、同数据源；开关默认关、未获 AGC 权益时静默。 */
-    LiveViewService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {
@@ -7782,7 +7806,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const officeTransfer = require('./dshm-office-transfer.cjs');
 
 /*
  * 提交即时反馈（防重复点击 + 「正在处理」状态）。
@@ -51,6 +52,17 @@ function registerRemote(ctx, options = {}) {
   let hostStarting = false;
   let hostPairing = null;
   let hostQr = null;
+  const officeWorkspace = typeof options.workspace === 'string' && path.isAbsolute(options.workspace)
+    ? options.workspace : path.join(home || os.tmpdir(), 'workspace');
+  const office = officeTransfer.create({
+    home: home || os.tmpdir(),
+    workspace: officeWorkspace,
+    roots: Array.isArray(options.roots) ? options.roots : [officeWorkspace],
+    deviceForm: options.deviceForm || process.env.DSHM_DEVICE_FORM || '',
+    hostName: typeof options.deviceName === 'string' ? options.deviceName : 'DSHM 电脑',
+    getConnection: () => current && !current.closed ? current : null,
+    diag: typeof options.diag === 'function' ? options.diag : () => {},
+  });
   const load = options.load || (() => import(pathToFileURL(path.join(__dirname, 'remote', 'phone-client.mjs')).href));
   const safe = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const STYLE = 'body{font:14px system-ui;max-width:100%;margin:0;padding:12px;color:#202124;background:#f5f6f8}h1{font-size:20px;margin:4px 0 12px}textarea,input,button{box-sizing:border-box;width:100%;font:inherit;margin:8px 0;padding:10px}textarea{min-height:96px}button{background:#1769df;color:#fff;border:0;border-radius:10px}button:disabled{background:#9ab3e2}section{background:#fff;padding:14px;border-radius:14px}p,li{line-height:1.5;overflow-wrap:anywhere}ol{padding-left:18px;margin:8px 0}ol li{margin:6px 0}code{background:#f1f3f4;padding:1px 5px;border-radius:5px;overflow-wrap:anywhere;font-size:12px}.status{border-radius:8px;padding:8px 10px;margin:8px 0;background:#e8f0fe;color:#174ea6}.status.idle{background:#f1f3f4;color:#5f6368}.msg{border-radius:8px;padding:8px 10px;margin:8px 0;background:#fdecea;color:#c5221f}.msg.info{background:#e6f4ea;color:#137333}.note{color:#5f6368;font-size:12px}';
@@ -210,7 +222,10 @@ function registerRemote(ctx, options = {}) {
         cfg.certKey = '';
       }
       cfg.tlsSelfSigned = false;
-      const server = new mods.HostkitServer(cfg, { logger: { debug() {}, info() {}, warn() {}, error() {} } });
+      const server = new mods.HostkitServer(cfg, {
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        officeRequest: (peerId, payload) => office.handleHostRequest(peerId, payload),
+      });
       try {
         await server.start();
         hostServer = server;
@@ -251,6 +266,48 @@ function registerRemote(ctx, options = {}) {
       if (req.headers.origin && req.headers.origin !== `http://${host}`) { res.writeHead(403); res.end(); return; }
       if (['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) { res.writeHead(403); res.end(); return; }
       const urlObj = new URL(req.url || '/', `http://${host}`);
+      if (req.method === 'POST' && urlObj.pathname === '/dshm-remote/api/office') {
+        if (req.headers.origin !== `http://${host}` || req.headers['sec-fetch-site'] !== 'same-origin'
+          || !String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+          sendJson(res, 403, { ok: false, error: 'forbidden' });
+          return;
+        }
+        let raw = '';
+        let tooLarge = false;
+        for await (const chunk of req) {
+          raw += chunk.toString('utf8');
+          if (Buffer.byteLength(raw, 'utf8') > 8192) { tooLarge = true; break; }
+        }
+        if (tooLarge) { sendJson(res, 413, { ok: false, error: 'body too large' }); return; }
+        let parsed;
+        try { parsed = JSON.parse(raw || '{}'); } catch { sendJson(res, 400, { ok: false, error: 'bad json' }); return; }
+        try {
+          await office.ready;
+          if (parsed.action === 'start') {
+            const job = await office.start(parsed.path);
+            sendJson(res, 200, { ok: true, job });
+            return;
+          }
+          if (parsed.action === 'status') {
+            sendJson(res, 200, { ok: true, job: office.status() });
+            return;
+          }
+          if (parsed.action === 'stop') {
+            const job = await office.stop();
+            sendJson(res, 200, { ok: true, job });
+            return;
+          }
+          if (parsed.action === 'resume') {
+            const job = await office.resume();
+            sendJson(res, 200, { ok: true, job });
+            return;
+          }
+          sendJson(res, 400, { ok: false, error: 'unknown action' });
+        } catch (error) {
+          sendJson(res, 400, { ok: false, error: String(error && error.message ? error.message : error) });
+        }
+        return;
+      }
       if (req.method === 'GET' && urlObj.pathname === '/dshm-remote/api/status') {
         const active = current && !current.closed;
         if (active && current.workspacePhase === 'ready' && currentPeer) {
@@ -378,6 +435,6 @@ function registerRemote(ctx, options = {}) {
       } finally { connecting = false; }
     },
   });
-  return { close() { epoch++; current?.close(); current = undefined; currentPeer = undefined; if (hostServer !== null) { const server = hostServer; hostServer = null; hostPairing = null; server.stop().catch(() => {}); } } };
+  return { office, close() { epoch++; current?.close(); current = undefined; currentPeer = undefined; office.close(); if (hostServer !== null) { const server = hostServer; hostServer = null; hostPairing = null; server.stop().catch(() => {}); } } };
 }
 module.exports = { registerRemote };

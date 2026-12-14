@@ -1926,7 +1926,7 @@
   }
 
   var uiPrefs = {
-    hideBubble: false,
+    hideBubble: true,
     text: DEFAULT_BUBBLE_TEXT,
     bg: DEFAULT_BUBBLE_BG,
     fg: DEFAULT_BUBBLE_FG,
@@ -4001,7 +4001,7 @@
     helpParagraph(container, "最上面的“状态 / 诊断”列出运行版本、救援是否可写、备份服务状态、旧备份插件、当前任务和是否需要冷重启。绿色是正常，黄色或红色是需要处理的提示。看不懂时先截图或复制诊断，不要直接点恢复。");
 
     helpSection(container, "气泡有什么用");
-    helpParagraph(container, "气泡是随时能点开的快捷入口，点击后打开本面板。你可以在下面的“气泡设置”里隐藏气泡；隐藏只影响显示，不影响自动备份、异常检测和救援，手动功能仍可从侧边栏“安全中心”进入。");
+    helpParagraph(container, "安全中心气泡默认不显示，可在侧边栏“安全中心”或下面的“气泡设置”中按需开启。开启后气泡可随时点开本面板；隐藏只影响显示，不影响自动备份、异常检测和救援，手动功能仍可从侧边栏“安全中心”进入。");
 
     helpSection(container, "紧急备份怎么用");
     helpSteps(container, true, [

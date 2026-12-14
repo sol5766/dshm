@@ -12,7 +12,7 @@ whenToUse: 需要运行 Python、处理文档或诊断 Python 工具失败时。
 
 ## 手机文档处理
 
-- 需要保留版式的 DOCX → PDF 时，使用会话的 `document_convert`。当前 Host 缺少 WebAssembly 时，说明该转换引擎不可用。需要查看原件时，从侧栏打开系统预览。
+- 手机端修改 DOCX、XLSX、PPTX 时按 `ohos-office` 生成并复核副本。保留版式的 DOCX → PDF 需在具备转换能力的电脑工作区处理。侧栏支持内容预览，系统预览按文件探测。
 - 用户需要正文 TXT 且 Python 可用时，用标准库 `zipfile` 读取 DOCX 的 `word/document.xml`，用 `xml.etree.ElementTree` 按段落 `w:p` 收集文本 `w:t`，将结果以 UTF-8 写入工作区。说明提取范围，包括页眉、脚注和图片等遗漏项。
 - 用户需要表格 CSV 时，可在已具备 `openpyxl` 的 Python 环境读取指定工作表，用 `csv.writer` 写出行并核对行数。CSV 只保存单表数据。
 - 原生扩展装载失败时保留具体模块和错误。**宿主** Python（PC 直连）加载 `pptx`、`PIL` 曾有崩溃记录，不要在宿主上用它探测环境；手机 / 平板的 UML guest 已内置这些包（见 `ohos-office` 技能），可直接使用。手机端没有可用的 `document_render` / `document_convert` / `document_recalculate`，Office 处理方式见 `ohos-office`。

@@ -45,7 +45,7 @@ export interface FloatingStatus {
 }
 
 /**
- * 拉取宿主悬浮球/实况窗状态（2026-12-11 抽取）：FloatingBallService 与 LiveViewService
+ * 拉取宿主任务状态（2026-12-11 抽取）：FloatingBallService 与已停用的实况窗服务
  * 共用，端点字面量只保留这一处。失败/非 200/空响应一律返回 null（调用方静默跳过本轮）。
  */
 export async function fetchFloatingStatus(origin: string): Promise<FloatingStatus | null> {

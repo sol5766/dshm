@@ -196,7 +196,8 @@ const FEATURES = [
    * 反面条见 FORBIDDEN 的"三端授权链"）；② 两处 pick 真的走 `rememberFolderGrant()`
    *（定义 1 处 + 调用 2 处 ⇒ ≥3：只留定义 = 调用点被删）；③ PC 支的采纳判据里真的
    * 把 `persisted` 算进去（少了它，登记了授权也不会被采纳 —— 这一支的判据从
-   * `probePathWritable(path)` 单条件改成了 `granted.persisted || probePathWritable(path)`）。
+   * `probePathWritable(path)` 单条件改成了 `granted.persisted`（2026-12-14：探写走
+   * ArkTS fileIo 服务代理，不能证明重启后 Host 裸 node:fs 还读得到，已从判据移除）。
    */
   {
     name: '目录授权跨启动恢复（三端）',
@@ -206,8 +207,7 @@ const FEATURES = [
       ['this\\.folderGrantsReady = restoreFolderGrants\\(this\\.context\\)', 1],
       ['await this\\.folderGrantsReady', 1],
       ['rememberFolderGrant\\(', 3],
-      ['granted\\.persisted \\|\\| probePathWritable\\(realPath\\)', 1],
-      ['granted\\.persisted \\|\\| probePathWritable\\(path\\)', 1]
+      ['const acceptable: boolean = handheld \\? \\(owned \\|\\| granted\\.persisted\\) : granted\\.persisted;', 2]
     ]
   }
 ];
@@ -368,8 +368,8 @@ if (process.argv.includes('--self-test')) {
     },
     {
       name: '把 PC 支的采纳判据退回"只看探写"',
-      sources: mutate(WEBAPP, '      : (granted.persisted || probePathWritable(path));',
-        '      : probePathWritable(path);')
+      sources: mutate(WEBAPP, 'const acceptable: boolean = handheld ? (owned || granted.persisted) : granted.persisted;',
+        'const acceptable: boolean = handheld ? (owned || granted.persisted) : (granted.persisted || probePathWritable(path));')
     }
   ];
   const saved = sources;

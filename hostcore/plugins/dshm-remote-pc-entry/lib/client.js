@@ -30,18 +30,122 @@ window.__ModuleLoader__.load({
 		 * 开关用系统样式（36×20 轨道、16 圆形滑块、开启 #0A59F7），按钮为胶囊形。
 		 * 只保留「设置项 + 开关/按钮」两类元素，去掉此前自绘的高对比描边与长文案。
 		 */
+		const HS_THEME_STYLE_ID = 'dshm-hs-theme-tokens';
+		const HS_THEME_CSS = `
+:root {
+  --dshm-hs-brand: #0A59F7;
+  --dshm-hs-danger: #E84026;
+  --dshm-hs-success: #64BB5C;
+  --dshm-hs-bg: #F1F3F5;
+  --dshm-hs-card: #FFFFFF;
+  --dshm-hs-text: #182431;
+  --dshm-hs-sub: rgba(0,0,0,0.6);
+  --dshm-hs-hint: rgba(0,0,0,0.4);
+  --dshm-hs-divider: rgba(0,0,0,0.05);
+  --dshm-hs-fill: rgba(0,0,0,0.03);
+  --dshm-hs-on-brand: #FFFFFF;
+  --dshm-hs-switch-off: rgba(0,0,0,0.15);
+  --dshm-hs-knob: #FFFFFF;
+  --dshm-hs-knob-shadow: 0 1px 2px rgba(0,0,0,0.18);
+  --dshm-hs-overlay: rgba(0,0,0,0.45);
+  --dshm-hs-tab-active: #FFFFFF;
+  --dshm-hs-tab-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  --dshm-hs-swatch-outline: rgba(0,0,0,0.18);
+  --dshm-hs-color-scheme: light;
+}
+html[data-dshm-hs-theme="dark"] {
+  --dshm-hs-brand: #6BAEFF;
+  --dshm-hs-danger: #FF7A6E;
+  --dshm-hs-success: #74D66F;
+  --dshm-hs-bg: #101419;
+  --dshm-hs-card: #1B222B;
+  --dshm-hs-text: #EDF3FA;
+  --dshm-hs-sub: rgba(255,255,255,0.68);
+  --dshm-hs-hint: rgba(255,255,255,0.48);
+  --dshm-hs-divider: rgba(255,255,255,0.10);
+  --dshm-hs-fill: rgba(255,255,255,0.07);
+  --dshm-hs-on-brand: #06111D;
+  --dshm-hs-switch-off: rgba(255,255,255,0.24);
+  --dshm-hs-knob: #F7FAFD;
+  --dshm-hs-knob-shadow: 0 1px 2px rgba(0,0,0,0.45);
+  --dshm-hs-overlay: rgba(0,0,0,0.62);
+  --dshm-hs-tab-active: rgba(255,255,255,0.14);
+  --dshm-hs-tab-shadow: 0 1px 3px rgba(0,0,0,0.4);
+  --dshm-hs-swatch-outline: rgba(255,255,255,0.28);
+  --dshm-hs-color-scheme: dark;
+}`;
+
+		function installHarmonyTheme() {
+			try {
+				if (typeof document === 'undefined' || !document.documentElement) return;
+				if (!document.getElementById(HS_THEME_STYLE_ID)) {
+					const style = document.createElement('style');
+					style.id = HS_THEME_STYLE_ID;
+					style.textContent = HS_THEME_CSS;
+					(document.head || document.documentElement).appendChild(style);
+				}
+				const root = document.documentElement;
+				const resolve = () => {
+					let scheme = '';
+					try {
+						scheme = String(getComputedStyle(root).colorScheme || '').toLowerCase();
+					} catch (_) { scheme = ''; }
+					if (scheme.indexOf('dark') >= 0) return 'dark';
+					if (scheme.indexOf('light') >= 0) return 'light';
+					try {
+						if (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+							&& window.matchMedia('(prefers-color-scheme: dark)').matches) return 'dark';
+					} catch (_) { /* */ }
+					if (root.getAttribute('data-ds-dark-theme') === 'true'
+						|| (root.classList && root.classList.contains('dark'))
+						|| (document.body && document.body.classList && document.body.classList.contains('dark'))) return 'dark';
+					return 'light';
+				};
+				let last = '';
+				const apply = () => {
+					const mode = resolve();
+					if (mode === last) return;
+					last = mode;
+					root.setAttribute('data-dshm-hs-theme', mode);
+				};
+				try {
+					const mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+						? window.matchMedia('(prefers-color-scheme: dark)') : null;
+					if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', apply);
+					else if (mq && typeof mq.addListener === 'function') mq.addListener(apply);
+				} catch (_) { /* */ }
+				try {
+					new MutationObserver(apply).observe(root, {
+						attributes: true, attributeFilter: ['style', 'class', 'data-ds-dark-theme']
+					});
+				} catch (_) { /* */ }
+				apply();
+				setTimeout(apply, 60);
+				setTimeout(apply, 1200);
+			} catch (_) { /* */ }
+		}
+		installHarmonyTheme();
+
 		const HS = {
-			brand: '#0A59F7',
-			danger: '#E84026',
-			success: '#64BB5C',
-			bg: '#F1F3F5',
-			card: '#FFFFFF',
-			text: '#182431',
-			sub: 'rgba(0,0,0,0.6)',
-			hint: 'rgba(0,0,0,0.4)',
-			divider: 'rgba(0,0,0,0.05)',
-			fill: 'rgba(0,0,0,0.03)',
-			onBrand: '#FFFFFF',
+			brand: 'var(--dshm-hs-brand, #0A59F7)',
+			danger: 'var(--dshm-hs-danger, #E84026)',
+			success: 'var(--dshm-hs-success, #64BB5C)',
+			bg: 'var(--dshm-hs-bg, #F1F3F5)',
+			card: 'var(--dshm-hs-card, #FFFFFF)',
+			text: 'var(--dshm-hs-text, #182431)',
+			sub: 'var(--dshm-hs-sub, rgba(0,0,0,0.6))',
+			hint: 'var(--dshm-hs-hint, rgba(0,0,0,0.4))',
+			divider: 'var(--dshm-hs-divider, rgba(0,0,0,0.05))',
+			fill: 'var(--dshm-hs-fill, rgba(0,0,0,0.03))',
+			onBrand: 'var(--dshm-hs-on-brand, #FFFFFF)',
+			switchOff: 'var(--dshm-hs-switch-off, rgba(0,0,0,0.15))',
+			knob: 'var(--dshm-hs-knob, #FFFFFF)',
+			knobShadow: 'var(--dshm-hs-knob-shadow, 0 1px 2px rgba(0,0,0,0.18))',
+			overlay: 'var(--dshm-hs-overlay, rgba(0,0,0,0.45))',
+			tabActive: 'var(--dshm-hs-tab-active, #FFFFFF)',
+			tabShadow: 'var(--dshm-hs-tab-shadow, 0 1px 3px rgba(0,0,0,0.08))',
+			swatchOutline: 'var(--dshm-hs-swatch-outline, rgba(0,0,0,0.18))',
+			colorScheme: 'var(--dshm-hs-color-scheme, light)',
 			radius: 16,
 		};
 
@@ -54,15 +158,15 @@ window.__ModuleLoader__.load({
 				style: {
 					width: 36, height: 20, borderRadius: 10, flex: 'none', position: 'relative',
 					display: 'inline-block',
-					background: on ? HS.brand : 'rgba(0,0,0,0.15)',
+					background: on ? HS.brand : HS.switchOff,
 					opacity: disabled ? 0.4 : 1,
 					transition: 'background 120ms linear',
 				},
 			}, jsx('span', {
 				style: {
 					position: 'absolute', top: 2, left: on ? 18 : 2, width: 16, height: 16,
-					borderRadius: 8, background: '#FFFFFF',
-					boxShadow: '0 1px 2px rgba(0,0,0,0.18)',
+					borderRadius: 8, background: HS.knob,
+					boxShadow: HS.knobShadow,
 					transition: 'left 120ms linear',
 				},
 			}));
@@ -159,6 +263,12 @@ window.__ModuleLoader__.load({
 		/* 读取原生侧缓存的网络类型（同步桥；读不到按 unknown 处理）。 */
 		function apply(ctx) {
 			let settingsWrite = Promise.resolve();
+			let officeFile = null;
+			let updateOffice;
+			const selectOffice = (file) => {
+				officeFile = file;
+				updateOffice?.(file);
+			};
 			const reportCloseFailure = (detail) => {
 				try {
 					if (typeof console !== 'undefined' && console && typeof console.error === 'function') {
@@ -180,6 +290,67 @@ window.__ModuleLoader__.load({
 			};
 
 			function ControlPanel() {
+				const [file, setFile] = React.useState(officeFile);
+				const [fileMessage, setFileMessage] = React.useState('');
+				const [officeJob, setOfficeJob] = React.useState(null);
+				const [officeText, setOfficeText] = React.useState('');
+				const [officeBusy, setOfficeBusy] = React.useState(false);
+				const [officeConsentFile, setOfficeConsentFile] = React.useState(null);
+				const officeBusyRef = React.useRef(false);
+				const officeRevision = React.useRef(0);
+				const [phase, setPhase] = React.useState('checking');
+				React.useEffect(() => {
+					updateOffice = setFile;
+					setFile(officeFile);
+					return () => { if (updateOffice === setFile) updateOffice = undefined; };
+				}, []);
+				React.useEffect(() => { setFileMessage(''); }, [file]);
+				const officeAction = async (action, path) => {
+					if (action !== 'status' && officeBusyRef.current) return;
+					if (action !== 'status') {
+						officeBusyRef.current = true;
+						officeRevision.current += 1;
+						setOfficeBusy(true);
+					}
+					const revision = officeRevision.current;
+					try {
+						const body = { action };
+						if (action === 'start') body.path = path;
+						const response = await fetch('/dshm-remote/api/office', {
+							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+						});
+						let result = null;
+						try { result = await response.json(); } catch (_) { result = null; }
+						if (!response.ok || !result || !result.ok) {
+							if (action !== 'status' || revision === officeRevision.current) {
+								setOfficeText(String((result && result.error) || ('HTTP ' + response.status)));
+							}
+							return;
+						}
+						if (action === 'status' && revision !== officeRevision.current) return;
+						setOfficeJob(result.job || null);
+						setOfficeText('');
+					} catch (error) {
+						if (action !== 'status' || revision === officeRevision.current) {
+							setOfficeText(String(error && error.message ? error.message : error));
+						}
+					} finally {
+						if (action !== 'status') { officeRevision.current += 1; officeBusyRef.current = false; setOfficeBusy(false); }
+					}
+				};
+				React.useEffect(() => {
+					if (!mobile(readForm())) return;
+					let active = true;
+					let timer = 0;
+					const refreshOffice = async () => {
+						await officeAction('status');
+						if (active) timer = setTimeout(refreshOffice, 3000);
+					};
+					void refreshOffice();
+					return () => { active = false; clearTimeout(timer); };
+				}, []);
+				const readPref = (key, fallback) => { try { const v = globalThis.localStorage && globalThis.localStorage.getItem(key); return typeof v === 'string' && v.length > 0 ? v : fallback; } catch (_) { return fallback; } };
+				const writePref = (key, value) => { try { if (globalThis.localStorage) globalThis.localStorage.setItem(key, String(value)); } catch (_) {} };
 				const [consent, setConsent] = React.useState(false);
 				const [portText, setPortText] = React.useState('');
 				const [authText, setAuthText] = React.useState('');
@@ -190,12 +361,12 @@ window.__ModuleLoader__.load({
 				const [remoteText, setRemoteText] = React.useState('');
 				const [remoteUrl, setRemoteUrl] = React.useState('');
 				const [scanning, setScanning] = React.useState(false);
-				const [includeToken, setIncludeToken] = React.useState(false);
-				const [publicMode, setPublicMode] = React.useState(false);
-				const [publicHost, setPublicHost] = React.useState('');
+				const [includeToken, setIncludeToken] = React.useState(() => readPref('dshm-device-include-token', '0') === '1');
+				const [publicMode, setPublicMode] = React.useState(() => readPref('dshm-device-public-mode', '0') === '1');
+				const [publicHost, setPublicHost] = React.useState(() => readPref('dshm-device-public-host', ''));
 				const [publicPort, setPublicPort] = React.useState('8798');
-				const [certPath, setCertPath] = React.useState('');
-				const [keyPath, setKeyPath] = React.useState('');
+				const [certPath, setCertPath] = React.useState(() => readPref('dshm-device-cert', ''));
+				const [keyPath, setKeyPath] = React.useState(() => readPref('dshm-device-key', ''));
 				const hostRevision = React.useRef(0);
 				const hostChanging = React.useRef(false);
 				const [hostInfo, setHostInfo] = React.useState(null);
@@ -203,7 +374,7 @@ window.__ModuleLoader__.load({
 				const [hostText, setHostText] = React.useState('');
 				const [autoReconnect, setAutoReconnect] = React.useState(false);
 				const [history, setHistory] = React.useState([]);
-				const [activePlan, setActivePlan] = React.useState('native');
+				const [activePlan, setActivePlan] = React.useState(() => readPref('dshm-device-plan', 'native') === 'oss' ? 'oss' : 'native');
 				const [ossConsent, setOssConsent] = React.useState(false);
 				const [ossModalOpen, setOssModalOpen] = React.useState(false);
 				const [ossBusy, setOssBusy] = React.useState(false);
@@ -220,6 +391,12 @@ window.__ModuleLoader__.load({
 				const draft = React.useRef({});
 				const [authenticated, setAuthenticated] = React.useState(false);
 				const refreshTimer = React.useRef(0);
+				React.useEffect(() => { writePref('dshm-device-plan', activePlan); }, [activePlan]);
+				React.useEffect(() => { writePref('dshm-device-public-mode', publicMode ? '1' : '0'); }, [publicMode]);
+				React.useEffect(() => { writePref('dshm-device-public-host', publicHost); }, [publicHost]);
+				React.useEffect(() => { writePref('dshm-device-cert', certPath); }, [certPath]);
+				React.useEffect(() => { writePref('dshm-device-key', keyPath); }, [keyPath]);
+				React.useEffect(() => { writePref('dshm-device-include-token', includeToken ? '1' : '0'); }, [includeToken]);
 				const writeSettings = async (settings) => {
 					try {
 						const response = await fetch('/dshm-device-control/state', {
@@ -239,7 +416,7 @@ window.__ModuleLoader__.load({
 					draft.current = {};
 					if (Object.keys(settings).length) void saveLocalSettings(settings);
 				};
-				const closePanel = () => { flushDraft(); returnToConversation(); };
+				const closePanel = () => { selectOffice(null); flushDraft(); returnToConversation(); };
 
 				const authorizePort = async (portValue) => {
 					if (!validPort(portValue)) {
@@ -353,6 +530,7 @@ window.__ModuleLoader__.load({
 						});
 						if (!response.ok) throw new Error('disconnect');
 				} catch { setRemoteText('未能断开，请重试。'); return; }
+				setPhase('disconnected');
 				setRemoteUrl('');
 				setRemoteUri('');
 				setRemoteToken('');
@@ -532,13 +710,15 @@ window.__ModuleLoader__.load({
 					};
 					void refreshDevice();
 					void fetch('/dshm-remote/api/status', { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).then((result) => {
-						if (!active || !result) return;
+						if (!active) return;
+						setPhase(result?.phase);
+						if (!result) return;
 						if (Array.isArray(result.history)) setHistory(result.history);
 						if (result.phase !== 'loading' && result.phase !== 'ready') return;
 						return fetch('/dshm-remote/api/resume', { method: 'POST' }).then((response) => response.ok ? response.json() : null).then((resume) => {
 							if (active && resume?.ok && typeof resume.url === 'string') setRemoteUrl(resume.url);
 						});
-					}).catch(() => {});
+					}).catch(() => { if (active) setPhase('unknown'); });
 					return () => { active = false; clearTimeout(refreshTimer.current); flushDraft(); };
 				}, []);
 				React.useEffect(() => {
@@ -599,7 +779,12 @@ window.__ModuleLoader__.load({
 							}
 						} catch {}
 						if (!active) return;
-						if (phase === 'ready') { setRemoteText('工作区通道已建立，请在下方操作。'); return; }
+						setPhase(phase);
+						if (phase === 'ready') {
+							setRemoteText('工作区通道已建立，请在下方操作。');
+							if (file) timer = setTimeout(refresh, 5000);
+							return;
+						}
 						if (phase === 'failed' || phase === 'disconnected' || Date.now() >= deadline) {
 							setRemoteText('远程工作区未就绪。请断开后，使用对方新生成的配对码重试。');
 							return;
@@ -608,7 +793,7 @@ window.__ModuleLoader__.load({
 					};
 					void refresh();
 					return () => { active = false; clearTimeout(timer); };
-				}, [remoteUrl]);
+				}, [remoteUrl, file]);
 				const toggleConsent = () => { setConsent(!consent); setAuthText(''); };
 				/*
 				 * 顺序语义：先「授权连接」完成系统无线调试授权，再打开「授权操作」允许 AI 操作本机。
@@ -621,7 +806,8 @@ window.__ModuleLoader__.load({
 				};
 				const pageStyle = {
 					padding: 16, height: '100%', minHeight: '100%', boxSizing: 'border-box',
-					background: T.bg, overflowY: 'auto', WebkitOverflowScrolling: 'touch',
+					background: T.bg, color: T.text, colorScheme: HS.colorScheme,
+					overflowY: 'auto', WebkitOverflowScrolling: 'touch',
 				};
 				const cardStyle = { maxWidth: 720, margin: '0 auto', color: T.text };
 				const headerStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 4px 8px' };
@@ -928,7 +1114,7 @@ window.__ModuleLoader__.load({
 				);
 				const ossModal = ossModalOpen ? jsx('section', {
 					'aria-label': '开源方案风险告知',
-					style: { position: 'fixed', inset: 0, zIndex: 10010, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.45)', padding: 16 }
+					style: { position: 'fixed', inset: 0, zIndex: 10010, display: 'flex', alignItems: 'center', justifyContent: 'center', background: HS.overlay, padding: 16 }
 				},
 					jsx('div', { style: { width: '100%', maxWidth: 560, maxHeight: '85%', overflowY: 'auto', background: T.bg, color: T.text, borderRadius: 14, padding: 18, boxSizing: 'border-box' } },
 						jsx('h3', { style: { margin: '0 0 10px', fontSize: 16, fontWeight: 700 } }, '启用开源方案（ds-harness-remote）—— 风险告知'),
@@ -949,7 +1135,7 @@ window.__ModuleLoader__.load({
 				const planTabs = jsx('div', {
 					style: {
 						display: 'flex', gap: 4, margin: '12px 0', padding: 4,
-						borderRadius: 12, background: 'rgba(0,0,0,0.03)',
+						borderRadius: 12, background: HS.fill,
 					},
 				},
 					...[
@@ -960,13 +1146,93 @@ window.__ModuleLoader__.load({
 						onClick: () => setActivePlan(pair[0] === 'oss' ? 'oss' : 'native'),
 						style: {
 							flex: 1, height: 36, border: 0, borderRadius: 10, fontSize: 14,
-							cursor: 'pointer', background: activePlan === pair[0] ? '#FFFFFF' : 'transparent',
+							cursor: 'pointer', background: activePlan === pair[0] ? HS.tabActive : 'transparent',
 							color: activePlan === pair[0] ? T.text : T.sub,
 							fontWeight: activePlan === pair[0] ? 600 : 400,
-							boxShadow: activePlan === pair[0] ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+							boxShadow: activePlan === pair[0] ? HS.tabShadow : 'none',
 						}
 					}, pair[1]))
 				);
+				const openLocal = (location) => {
+					if (!file?.visible || file !== officeFile) return;
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						const result = location ? bridge?.openFileLocation?.(file.path) : bridge?.openFilePreview?.(file.path);
+						if (result === 'ok') {
+							setFileMessage(location ? '已请求打开文件位置。' : '已请求预览本机最新版本。');
+							return;
+						}
+					} catch {}
+					setFileMessage('本机无法打开，请在文件管理中检查文件和权限。');
+				};
+				const openOfficeCopy = (location) => {
+					if (!officeJob || typeof officeJob.copy !== 'string' || officeJob.copy.length === 0) return;
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						const result = location ? bridge?.openFileLocation?.(officeJob.copy) : bridge?.openFilePreview?.(officeJob.copy);
+						if (result === 'ok') { setOfficeText(location ? '已请求打开手机副本位置。' : '已请求预览手机副本。'); return; }
+					} catch {}
+					setOfficeText('本机无法打开副本，请在文件管理中检查文件和权限。');
+				};
+				const officeStateText = officeJob ? ({
+					sending: '正在发送', watching: '同步监视中', synced: '已同步',
+					offline: '电脑离线', conflict: '检测到冲突，已暂停', error: '传输失败',
+					paused: '已暂停'
+				}[officeJob.state] || String(officeJob.state || '状态未知')) : '';
+				const connection = remoteBusy || phase === 'loading' ? '连接中' :
+					phase === 'checking' ? '检查中' : phase === 'ready' ? '已连接' :
+					phase === 'disconnected' ? '未连接' : phase === 'failed' ? '连接失败' : '状态未知';
+				const officeTransferAvailable = mobile(form) && activePlan === 'native';
+				const officeJobActive = officeJob && ['sending', 'watching', 'offline', 'conflict', 'paused'].includes(officeJob.state);
+				const officeJobMatchesFile = !!(file && officeJob && officeJob.path === file.path);
+				const officeConsent = !!(file && officeConsentFile === file);
+				const officeCard = (file || officeJob) && jsx('div', {
+					style: { flexShrink: 0, maxHeight: '40vh', overflowY: 'auto', overflowWrap: 'anywhere', paddingBottom: 8 }
+				}, HCard({
+					title: 'Office 文件 · 原生远程工作区' + connection,
+					children: [
+						file ? HRow({ title: file.name, desc: file.path,
+							trailing: HButton({ variant: 'secondary', onClick: () => selectOffice(null) }, '移除') }) : null,
+						file?.visible ? jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 } },
+							HButton({ onClick: () => openLocal(false) }, '打开 / 刷新预览'),
+							HButton({ variant: 'secondary', onClick: () => openLocal(true) }, '文件管理')) : null,
+						file && officeTransferAvailable && !officeJobActive && (!officeJobMatchesFile || officeJob.state === 'error') ? jsx(React.Fragment, null,
+							HRow({
+								title: '同意将此文件发送到电脑',
+								desc: '仅发送当前选中的文件；确认后开始传输。',
+								checked: officeConsent,
+								trailing: HSwitch({ on: officeConsent }),
+								onClick: () => setOfficeConsentFile(officeConsent ? null : file),
+							}),
+							jsx('div', { style: { padding: '8px 16px' } }, HButton({
+								block: true, disabled: !officeConsent || officeBusy,
+								onClick: () => { if (file === officeFile && officeConsent) void officeAction('start', file.path); }
+							}, officeBusy ? '正在处理…' : '发送到电脑'))
+						) : null,
+						officeJob ? jsx(React.Fragment, null,
+							HRow({ title: '传输状态', desc: officeJob.message || officeStateText }),
+							HRow({ title: '状态', desc: officeStateText }),
+							HRow({ title: '电脑端文件', desc: officeJob.pcPath ? String(officeJob.pcPath.split('/').pop()) + ' · ' + String(officeJob.pcName || '电脑') + ' · ' + officeJob.pcPath : (officeJob.pcName ? String(officeJob.pcName) + ' · 等待电脑接收' : '尚未发送到电脑') }),
+							HRow({ title: '手机副本', desc: officeJob.copy || '尚未生成' }),
+							HRow({ title: '版本', desc: officeJob.version == null ? '未知' : String(officeJob.version) }),
+							officeJob.state === 'conflict' ? jsx('p', { style: { ...rowDesc, padding: '8px 16px' } }, '检测到电脑端和手机端内容不一致，传输已暂停。继续时会使用新的冲突副本。') : null,
+							officeJob.copy ? jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 } },
+								HButton({ onClick: () => openOfficeCopy(false) }, '预览手机副本'),
+								HButton({ variant: 'secondary', onClick: () => openOfficeCopy(true) }, '副本位置')) : null,
+							jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 } },
+								officeJob.state === 'conflict' ? HButton({ disabled: officeBusy,
+									onClick: () => { void officeAction('resume'); }
+								}, '继续使用新冲突副本') : null,
+								officeJobActive ? HButton({ variant: 'secondary', disabled: officeBusy,
+									onClick: () => { void officeAction('stop'); }
+								}, '停止同步') : null)
+						) : null,
+						file ? jsx('p', { role: 'status', style: { ...rowDesc, padding: '8px 16px' } }, fileMessage || (file.visible
+							? officeTransferAvailable ? '选择并同意后，将通过原生连接发送到电脑。' : '如需传输，请在文件管理中手动选择文件和接收设备。'
+							: '请先从原应用将文件另存到共享目录。')) : null,
+						officeText ? jsx('p', { role: 'status', style: { ...rowDesc, padding: '8px 16px', color: HS.danger } }, officeText) : null
+					]
+				}));
 				if (remoteUrl) return jsx('section', {
 					'aria-label': '远程工作区',
 					style: { position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', flexDirection: 'column', background: T.bg, color: T.text }
@@ -977,7 +1243,8 @@ window.__ModuleLoader__.load({
 						jsx('button', { type: 'button', 'aria-label': '返回会话', onClick: closePanel, style: closeButton }, '×'),
 						jsx('button', { type: 'button', onClick: disconnectRemote,
 							style: { ...secondaryStyle, flex: 'none', padding: '0 12px' } }, '断开并返回')),
-					jsx('iframe', { referrerPolicy: 'no-referrer', src: remoteUrl, title: '远程工作区',
+					officeCard,
+					jsx('iframe', { key: 'workspace', referrerPolicy: 'no-referrer', src: remoteUrl, title: '远程工作区',
 						style: { width: '100%', flex: 1, minHeight: 0, border: 0, background: T.inputBg } })
 				);
 				return jsx('section', { style: pageStyle },
@@ -986,11 +1253,13 @@ window.__ModuleLoader__.load({
 							jsx('h2', { style: titleStyle }, '设备与连接'),
 							jsx('button', { type: 'button', 'aria-label': '关闭', onClick: closePanel, style: closeButton }, '×')
 						),
-						localSection,
+						officeCard,
+						!file && localSection,
 						planTabs,
 						jsx('div', {
 							style: { background: HS.card, borderRadius: HS.radius, marginTop: 4, paddingBottom: 8 },
 						}, activePlan === 'native' ? remoteGroup : ossSection),
+						file && localSection,
 					),
 					ossModal
 				);
@@ -1039,9 +1308,6 @@ window.__ModuleLoader__.load({
 				const [fgColor, setFgColor] = React.useState('#ffffff');
 				const [opacity, setOpacity] = React.useState(100);
 				const [privacy, setPrivacy] = React.useState(false);
-				/* 实况窗开关（2026-12-11，issue #32）：与悬浮球同面板同口径，写宿主 settings。 */
-				const [liveView, setLiveView] = React.useState(false);
-				const [lvBusy, setLvBusy] = React.useState(false);
 				const [ocrBusy, setOcrBusy] = React.useState(false);
 				const [ocrText, setOcrText] = React.useState('');
 				const ocrPage = React.useRef('');
@@ -1060,7 +1326,6 @@ window.__ModuleLoader__.load({
 					if (typeof s.fgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.fgColor)) setFgColor(s.fgColor);
 					if (typeof s.opacity === 'number' && Number.isFinite(s.opacity)) setOpacity(Math.min(100, Math.max(10, Math.round(s.opacity))));
 					setPrivacy(s.privacy === true);
-					setLiveView(s.liveViewEnabled === true);
 				};
 				const load = async () => {
 					setTransfer(transferSnapshot('read'));
@@ -1106,11 +1371,11 @@ window.__ModuleLoader__.load({
 					style: {
 						width: 34, height: 26, borderRadius: 8, border: 0, cursor: 'pointer', flex: 'none',
 						background: color,
-						outline: String(current).toLowerCase() === color.toLowerCase() ? '2px solid #1769df' : '1px solid rgba(0,0,0,0.18)',
+						outline: String(current).toLowerCase() === color.toLowerCase() ? '2px solid ' + HS.brand : '1px solid ' + HS.swatchOutline,
 						outlineOffset: 1,
 					},
 				});
-				const hexInputStyle = { width: 92, height: 30, borderRadius: 8, border: '1px solid var(--dsw-alias-border-l2, #e5e7eb)', background: 'transparent', color: 'inherit', fontFamily: 'monospace', fontSize: 13, padding: '0 8px', boxSizing: 'border-box' };
+				const hexInputStyle = { width: 92, height: 30, borderRadius: 8, border: '1px solid ' + HS.divider, background: 'transparent', color: 'inherit', fontFamily: 'monospace', fontSize: 13, padding: '0 8px', boxSizing: 'border-box' };
 				const saveColor = async (kind, value) => {
 					if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return;
 					try {
@@ -1154,23 +1419,6 @@ window.__ModuleLoader__.load({
 						setPrivacy(result.privacy === true);
 					} catch (error) {
 						setText('防截屏设置保存失败：' + String(error && error.message ? error.message : error));
-					}
-				};
-				const saveLiveView = async (value) => {
-					setLvBusy(true);
-					try {
-						const response = await fetch('/dshm-floating/api/settings', {
-							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ liveViewEnabled: value === true })
-						});
-						let result = null;
-						try { result = await response.json(); } catch (_) { result = null; }
-						if (!response.ok || !result || result.ok !== true) throw new Error(String((result && result.error) || ('HTTP ' + response.status)));
-						setLiveView(result.liveViewEnabled === true);
-						setText(result.liveViewEnabled === true ? '已开启：任务执行时系统状态栏胶囊/通知中心会显示进度（需系统实况窗开关与权益）。' : '已关闭实况窗。');
-					} catch (error) {
-						setText('实况窗设置保存失败：' + String(error && error.message ? error.message : error));
-					} finally {
-						setLvBusy(false);
 					}
 				};
 				const runOcr = () => {
@@ -1232,7 +1480,7 @@ window.__ModuleLoader__.load({
 					}
 				};
 				const phaseText = phase === 'waiting' ? '有待授权操作' : phase === 'running' ? '任务执行中' : phase === 'done' ? '刚完成一个任务' : '空闲';
-				return jsx('div', { style: { padding: 16, height: '100%', minHeight: '100%', boxSizing: 'border-box', background: HS.bg, overflowY: 'auto', WebkitOverflowScrolling: 'touch' } },
+				return jsx('div', { style: { padding: 16, height: '100%', minHeight: '100%', boxSizing: 'border-box', background: HS.bg, color: HS.text, colorScheme: HS.colorScheme, overflowY: 'auto', WebkitOverflowScrolling: 'touch' } },
 					jsx('div', { style: { maxWidth: 720, margin: '0 auto', color: HS.text } },
 						jsx('div', { style: { padding: '4px 4px 8px' } },
 							jsx('h2', { style: { margin: 0, fontSize: 24, lineHeight: '32px', fontWeight: 700, color: HS.text } }, '鸿蒙特性设置')),
@@ -1259,10 +1507,7 @@ window.__ModuleLoader__.load({
 								}),
 								HRow({
 									title: '实况窗',
-									desc: '状态栏胶囊与锁屏显示进度',
-									trailing: HSwitch({ on: liveView, disabled: lvBusy }),
-									disabled: lvBusy,
-									onClick: () => { void saveLiveView(!liveView); },
+									desc: '权限申请中，后续开放',
 								}),
 								HRow({
 									title: '会话防截屏',
@@ -1337,6 +1582,24 @@ window.__ModuleLoader__.load({
 			const mobile = (form) => form === 'phone' || form === 'foldable';
 			// 三端统一入口：桌面/平板也需要“远程连接”，所以不再按形态闸门注册。
 			registerControl();
+			ctx.effect(() => {
+				if (typeof window.addEventListener !== 'function') return;
+				const receive = (event) => {
+					if (event.defaultPrevented || !event.cancelable) return;
+					const { path, name } = event.detail || {};
+					if (typeof path !== 'string' || !path.startsWith('/') || path.length > 4096 ||
+						/[\\\x00-\x1f\x7f%?#\u202a-\u202e\u2066-\u2069]/.test(path) ||
+						path.slice(1).split('/').some(part => !part || part === '.' || part === '..') ||
+						name !== path.slice(path.lastIndexOf('/') + 1) || !/\.(docx?|pptx?|xlsx?|od[stp]|csv)$/i.test(name)) return;
+					try {
+						if (ctx.layout.selectPanel(CONTROL_ID) === false) return;
+					} catch { return; }
+					event.preventDefault();
+					selectOffice({ name, path, visible: path.startsWith('/storage/Users/currentUser/') });
+				};
+				window.addEventListener('dshm-office-pc', receive);
+				return () => window.removeEventListener('dshm-office-pc', receive);
+			}, PKG + ': office pc');
 		}
 
 		const inject = ['slots', 'layout'];

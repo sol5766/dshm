@@ -115,7 +115,7 @@ export function defaultUiPrefs() {
     bg: UI_DEFAULT_BG,
     fg: UI_DEFAULT_FG,
     scale: UI_DEFAULT_SCALE,
-    hideBubble: false,
+    hideBubble: true,
     image: null,
   };
 }

@@ -68,13 +68,13 @@ import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
 import { copyText, dialogMaterial, immersiveMaterialOf, StartupPhase, startupMarks } from 'platform';
-import { FloatingBallService, LiveViewService, OcrService } from 'platform';
+import { FloatingBallService, OcrService } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, probePathWritable, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -550,15 +550,18 @@ const PICKER_SHIM_JS: string = `(function () {
         var bridges = globalThis.__DSHM_BRIDGES__;
         var native = bridges && typeof bridges.startPick === 'function' ? bridges : null;
         if (!native) {
-          resolve(null);
+          /* 【不许静默】桥不可用时旧实现 resolve(null) ⇒ 界面"点了没反应"。
+             改为 reject，让官方 UI 走 onError 分支显示可读原因。 */
+          reject(new Error('原生目录选择器不可用（桥 __DSHM_BRIDGES__.startPick 未注册）'));
           return;
         }
         var id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
         var entry = { resolve: resolve, reject: reject, timer: 0 };
         entry.timer = setTimeout(function () {
           delete pending[id];
-          resolve(null);
-        }, 120000);
+          /* 【不许静默】超时也要让 UI 看到原因，而不是当作用户取消。 */
+          reject(new Error('目录选择超时（未收到系统选择器结果）'));
+        }, 20000);
         pending[id] = entry;
         var started = '';
         try {
@@ -572,7 +575,7 @@ const PICKER_SHIM_JS: string = `(function () {
         if (started !== 'ok') {
           delete pending[id];
           clearTimeout(entry.timer);
-          resolve(null);
+          reject(new Error('目录选择器未能启动（状态：' + started + '）'));
         }
       });
     }
@@ -2541,84 +2544,9 @@ const MARKET_WIDE_SHIM_JS: string = `(function () {
   diagTimer = setInterval(diagnose, 2000);
 })();`;
 
-const SCAN_SHIM_JS: string = `
-(function () {
-  function findPlus() {
-    var buttons = document.querySelectorAll('button,[role=button]');
-    for (var i = 0; i < buttons.length; i++) {
-      var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
-      if (label.indexOf('添加文件') >= 0 || label.indexOf('input.commands') >= 0 ||
-          label.indexOf('attach') >= 0 || label.indexOf('附件') >= 0) {
-        return buttons[i];
-      }
-    }
-    return null;
-  }
-  /* 文档 / 表格的线性图标，currentColor 跟随网页主题 */
-  function iconSvg(kind) {
-    if (kind === 1) {
-      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-        + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
-        + '<rect x="3" y="3" width="18" height="18" rx="2"/>'
-        + '<line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/>'
-        + '<line x1="9" y1="3" x2="9" y2="21"/></svg>';
-    }
-    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-      + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
-      + '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-      + '<polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/>'
-      + '<line x1="8" y1="17" x2="16" y2="17"/></svg>';
-  }
-  function makeButton(id, title, mode) {
-    var btn = document.createElement('button');
-    btn.id = id;
-    btn.type = 'button';
-    btn.title = title;
-    btn.setAttribute('aria-label', title);
-    btn.innerHTML = iconSvg(mode);
-    /* 无边框、无背景，由 16px 图标本身决定视觉尺寸，与输入区其他工具图标统一 */
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
-    btn.addEventListener('click', function () {
-      try {
-        var bridges = window.__DSHM_BRIDGES__;
-        if (bridges && typeof bridges.startScan === 'function') { bridges.startScan(mode); }
-        var input = document.querySelector('input[type=file]');
-        if (!input) {
-          input = document.createElement('input');
-          input.type = 'file';
-          input.style.display = 'none';
-          document.body.appendChild(input);
-        }
-        input.value = '';
-        input.click();
-      } catch (e) { /* 垫片失败不影响网页自身交互 */ }
-    });
-    return btn;
-  }
-  /*
-   * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
-   * 用 MutationObserver 监听 DOM 变化，按钮不在就重新插入；再配一个低频定时轮询兜底。
-   */
-  function ensureButtons() {
-    var plus = findPlus();
-    if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-scan-doc')) { return; }
-    host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
-    host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
-  }
-  function start() {
-    ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
-    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
-    setInterval(ensureButtons, 1500);
-  }
-  if (document.readyState !== 'loading') { start(); }
-  else { document.addEventListener('DOMContentLoaded', start); }
-})();
-`;
+/* 【2026-12-13 移除】扫描文档 / 提取表格垫片（SCAN_SHIM_JS）只属于移动端：
+ * entry 是 2in1/PC 包（deviceTypes=["2in1"]），本机没有 DocScan 能力，
+ * 注入这两个按钮只会让用户看到"拍照"入口却落到普通选文件 —— 直接不注入。 */
 
 const SETTINGS_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_SETTINGS__) { return; }
@@ -2914,7 +2842,7 @@ const ONBOARDING_SHIM_JS: string = `(function () {
     var step = page.getAttribute('data-desktop-onboarding');
     var stage = page.parentElement;
     var root = stage === null ? null : stage.parentElement;
-    if (root === null || root === undefined || root.parentElement !== document.body) {
+    if (root === null || root === undefined || root === document.body || !document.body.contains(root)) {
       log('结构不符：引导 section 不在 body portal 里 ⇒ 本次不改版式');
       return;
     }
@@ -4236,6 +4164,8 @@ class DshDirectoryPickerBridge {
   private readonly openWorkspaceBrowser: (ctx: common.Context) => Promise<WorkspaceBrowserPickResult>;
   /** 单飞行守卫：系统选择器一次只能有一个；startPick 重入直接返回 'busy' */
   private picking: boolean = false;
+  /** 已回传过结果的 id：看门狗与正常路径只会有一个生效（见 dispatchResolve）。 */
+  private settledPicks: Set<string> = new Set<string>();
   /** diag-web-console 按进程和路径共用一条写入队列，串行落盘。 */
   private static readonly consoleSinks: Map<string, WebConsoleFileSink> = new Map();
 
@@ -4346,11 +4276,27 @@ class DshDirectoryPickerBridge {
       return 'noctx';
     }
     this.picking = true;
+    /*
+     * 【看门狗：不许再"永久无声"】doPick 只要有一条 await 不 settle（历史真机踩过
+     * persistPermission 永不返回），H5 侧的 Promise 就永远 pending ⇒ 用户看到的就是
+     * 「点选择工作区没反应」。这里给整条链一个硬上限：到点必回传一条**明确错误**，
+     * 并复位单飞行守卫，下一次点击还能继续。
+     */
+    const watchdog: number = setTimeout((): void => {
+      this.writeDiagMarker('diag-pick-watchdog', 'timeout');
+      this.picking = false;
+      this.dispatchResolve(id, null, '目录选择超时：系统选择器未在 25 秒内返回结果');
+    }, 25000);
     // 异步主体 fire-and-forget：无论成败都要复位单飞行守卫
     this.doPick(id).then((): void => {
+      clearTimeout(watchdog);
       this.picking = false;
-    }, (): void => {
+    }, (err: Error): void => {
+      clearTimeout(watchdog);
       this.picking = false;
+      /* 【一次性修好·关键】异常必须回传，否则 H5 永远等下去（= 无反应）。 */
+      this.writeDiagMarker('diag-pick-rejected', `${err && err.message ? err.message : err}`);
+      this.dispatchResolve(id, null, `目录选择失败：${err && err.message ? err.message : err}`);
     });
     return 'ok';
   }
@@ -4446,7 +4392,7 @@ class DshDirectoryPickerBridge {
     // ② 用户自己的目录 + 这一次的持久授权**已确认生效**（重启后由 restoreFolderGrants() 启用）。
     // 【2026-10-14】② 这条链与启动恢复**三端都跑**：旧注释"2in1/PC 本来就读得到 picker
     // 目录、不需要持久授权"是 docs/30 时代的读数，在 8 条权限面下已不成立（PC 档现场
-    // 读数与手持档逐字同构，见 docs/157）；PC 档另外多兜一层 `probePathWritable()`。
+    // 读数与手持档逐字同构，见 docs/157）。
     const handheld: boolean = isHandheldForm();
     const claimed: PickedFolder | undefined = handheld ? await publicDownloadFolder(ctx) : undefined;
     const owned: boolean = claimed !== undefined && claimed.outcome === PickOutcome.PICKED
@@ -4456,12 +4402,13 @@ class DshDirectoryPickerBridge {
     this.writeDiagMarker(granted.persisted ? 'diag-persist-done' : 'diag-persist-skip', granted.note);
     hilog.info(DOMAIN, TAG, '目录授权：persisted=%{public}s %{public}s',
       granted.persisted ? 'true' : 'false', granted.note);
-    // 【判据为什么是"或"而不是"与"】`persisted` 回答的是"重启后还认不认"，探写回答的是
-    // "现在能不能写"：两者都会在**正常**情况下为真，也都会在**正常**的边界下为假
-    //（check 看门狗超时 ≠ 授权没建起来；只读目录 ≠ 这条路径不可用）。任一为真即采纳；
-    // 两者皆假才判"这条路径重启后读不到"——那是**如实的**，此时才回落并说明原因。
-    const acceptable: boolean = handheld ? (owned || granted.persisted)
-      : (granted.persisted || probePathWritable(path));
+    // 【判据为什么只看 persisted】`probePathWritable()` 走 ArkTS 的 fileIo 服务代理，
+    // 在 picker 的**进程级临时授权**下当场能写；而 Host（Node 裸 node:fs）在重启后
+    // 同一路径会报 `cannot list … permission denied`（docs/105/157 的并列读数）。
+    // 因此探写不能证明"重启后 Host 还读得到"——把它当判据会让用户拿到一条**必然失效**的
+    // 工作区。PC 档只认 `checkPersistentPermission` 为真（重启后由 restoreFolderGrants 启用）；
+    // 失败则回落本应用专属下载目录，回落是**如实**的。
+    const acceptable: boolean = handheld ? (owned || granted.persisted) : granted.persisted;
     if (!acceptable) {
       this.writeDiagMarker('diag-picker-public-fallback',
         `from=${path} handheld=${handheld ? 'true' : 'false'} granted=${granted.note}`);
@@ -4516,6 +4463,10 @@ class DshDirectoryPickerBridge {
    * result 用 JSON.stringify 编码成安全的 JS 字面量（路径可含任意字符）。
    */
   private dispatchResolve(id: string, path: string | null, errText: string): void {
+    /* 【一次性回传】看门狗与正常路径都可能回传同一个 id：先到者生效，后到者丢弃，
+       避免 H5 侧 pending 已被删除后再被 resolve 一次（表现为结果丢失/重复建工作区）。 */
+    if (this.settledPicks.has(id)) { return; }
+    this.settledPicks.add(id);
     const result: PickResult = { path: path, error: errText };
     const js: string =
       `globalThis.__DSH_DIR_PICKER_RESOLVE__(${JSON.stringify(id)},${JSON.stringify(result)})`;
@@ -6270,8 +6221,6 @@ struct WebApp {
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
     { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
-    /* 输入区附件按钮（phone 同款）。 */
-    { script: SCAN_SHIM_JS, scriptRules: ['*'] },
     { script: SETTINGS_SHIM_JS, scriptRules: ['*'] },
     { script: ONBOARDING_SHIM_JS, scriptRules: ['*'] },
       { script: BACK_SHIM_JS, scriptRules: ['*'] },
@@ -6747,7 +6696,6 @@ struct WebApp {
     this.nativeCaptureDisposed = true;
     this.cancelNativeCapture();
     FloatingBallService.stopPolling();
-    LiveViewService.stopPolling();
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
     this.physicalKeyboard = false;
@@ -7550,8 +7498,6 @@ struct WebApp {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
     FloatingBallService.startPolling(ctx, this.launchUrl);
-    /* 实况窗（issue #32）：与闪控球同接线点、同数据源；开关默认关、未获 AGC 权益时静默。 */
-    LiveViewService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {

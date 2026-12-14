@@ -105,6 +105,7 @@ export class HostkitServer {
     this.config = config;
     this.logger = options.logger ?? createLogger(config.logLevel);
     this.spawnImpl = options.spawnImpl;
+    this.officeRequest = options.officeRequest;
 
     // Red line #2, enforced before a single socket exists.
     assertLoopbackHost(config.dshHost);
@@ -390,6 +391,7 @@ export class HostkitServer {
       remoteAddress: remote,
       pingIntervalMs: this.config.pingIntervalMs,
       maxBodyBytes: this.config.maxBodyBytes,
+      officeRequest: this.officeRequest,
       logger: this.logger,
     });
     session.on('error', (error) => this.logger.debug(`tunnel: session error: ${error.message}`));

@@ -33,15 +33,15 @@ whenToUse: 需要生成或修改 Word/Excel/PPT 文档、读取表格数据、�
 | `document_render`（渲染成图） | ✅ | ✅ | ❌ 无 WebAssembly |
 | `document_recalculate`（公式重算） | ✅ | ✅ | ❌ |
 | `document_convert`（旧格式 .doc/.ppt/.xls 转换） | ✅ | ✅ | ❌ |
-| 系统预览 docx/pptx | ✅ | ✅ | ✅ |
-| 内置预览 xlsx/csv | ✅ | ✅ | ✅ |
+| 系统预览 docx/pptx | 按设备能力 | 按文件探测 | 按文件探测 |
+| 表格预览 xlsx/csv | 沿用桌面配置 | 内置表格 | 内置表格 |
 
-- 手机端不要调用 `document_render / document_convert / document_recalculate`，需要"看"文档时让用户从侧栏打开系统预览。
+- 手机端不要调用 `document_render / document_convert / document_recalculate`。侧栏可查看 DOCX、PPTX 的文字内容或 XLSX 表格。系统预览仅在设备支持时使用。复杂排版和旧格式请从「设备与连接」进入电脑工作区，先确认电脑可访问文件，不能假设两端路径相同或文件已同步。
 - 手机端 xlsx 写公式不会算值：在结果里明确提示"公式未计算；PC/平板可重算"。
 
 ## 产出约定
 
-1. 文件写入当前会话的工作区目录（默认**不覆盖**已有同名文件；需要覆盖时必须得到用户明确同意，并说明会丢其他表/格式）。
+1. 确认工作区授权，按需导入 docx、openpyxl 或 pptx，读取原件并定位目标段落、表格单元格或幻灯片。仅改指定内容，在工作区以独占创建方式写新副本。重新打开副本，核对目标值、工作表或幻灯片数量，确认原件未变。失败时不要交付。成功后报告路径、大小、修改摘要及未验证的版式。
 2. 交付给用户时用 `publish` 复制到 Download（用户可见目录），不要直接往公共目录写。
 3. 让用户从侧栏预览确认；需要定位文件时用"在文件管理器中显示"（手机/平板打开系统 Files 并选中；PC 打开系统「文件管理」）。
 

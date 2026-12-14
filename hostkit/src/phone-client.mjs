@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
-import { randomUUID, X509Certificate } from 'node:crypto';
+import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
 import { PairingService } from './core/pairing.mjs';
 import { generateIdentityPrivate, identityPublicFromPrivate, randomToken, sealPairing } from './core/crypto.mjs';
@@ -9,6 +9,8 @@ import { connect, acceptUpgrade } from './core/ws.mjs';
 import { clientHandshake } from './core/tunnel.mjs';
 
 const LIMIT = 8 * 1024 * 1024;
+const OFFICE_LIMIT = 100 * 1024;
+const OFFICE_PATH = '/__hostkit/office-copy-v1';
 
 // 配对URI不是普通URL；严禁将其中的token写入日志或用dsh字段选择网络出口。
 export function parsePhonePairing(uri, now = Date.now()) {
@@ -81,7 +83,7 @@ export class PhoneTunnel {
     let client;
     try {
       client = await clientHandshake(ws, { deviceId, devicePrivate, devicePublic, hostkitPublic: p.hostkitPub });
-      const tunnel = new PhoneTunnel(client, p.name);
+      const tunnel = new PhoneTunnel(client, p.name, p.hostkitPub);
       await tunnel.authenticate(p.dshToken || token);
       return tunnel;
     } catch (error) {
@@ -91,9 +93,10 @@ export class PhoneTunnel {
     }
   }
 
-  constructor(client, name) {
+  constructor(client, name, hostkitPublic = '') {
     this.client = client;
     this.name = name;
+    this.officePeerId = hostkitPublic === '' ? '' : `SHA256:${createHash('sha256').update(Buffer.from(hostkitPublic, 'base64url')).digest('base64').replace(/=+$/, '')}`;
     this.pending = new Map();
     this.streams = new Map();
     this.opening = new Map();
@@ -133,11 +136,11 @@ export class PhoneTunnel {
     if (socket && frame.kind === 'ws-close') socket.close(frame.code || 1000, 'PC已关闭连接');
   }
 
-  call(frame) {
+  call(frame, timeoutMs = 30000) {
     if (this.client.closed) return Promise.reject(new Error('PC连接已断开'));
     frame.id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(frame.id); this.opening.delete(frame.id); reject(new Error('PC响应超时')); }, 30000);
+      const timer = setTimeout(() => { this.pending.delete(frame.id); this.opening.delete(frame.id); reject(new Error('PC响应超时')); }, timeoutMs);
       this.pending.set(frame.id, {
         resolve: (value) => { clearTimeout(timer); resolve(value); },
         reject: (error) => { clearTimeout(timer); this.opening.delete(frame.id); reject(error); }
@@ -145,6 +148,25 @@ export class PhoneTunnel {
       if (frame.kind === 'ws-open') this.opening.set(frame.id, []);
       try { this.client.send(frame); } catch (error) { this.pending.delete(frame.id); this.opening.delete(frame.id); clearTimeout(timer); reject(error); }
     });
+  }
+
+  async officeRequest(payload) {
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) throw new TypeError('office payload must be a JSON object');
+    let json;
+    try { json = JSON.stringify(payload); } catch { throw new TypeError('office payload is not JSON serializable'); }
+    if (typeof json !== 'string') throw new TypeError('office payload is not JSON serializable');
+    const body = Buffer.from(json, 'utf8');
+    const bodyB64 = body.toString('base64');
+    if (bodyB64.length > OFFICE_LIMIT) throw new RangeError('office payload exceeds 100 KiB');
+    const reply = await this.call({ kind: 'http', method: 'POST', path: OFFICE_PATH, headers: { 'content-type': 'application/json' }, bodyB64 });
+    if (reply.error) throw new Error(`office request failed: ${reply.error}`);
+    if (reply.status !== 200) throw new Error(`office endpoint unavailable (HTTP ${reply.status})`);
+    if (typeof reply.bodyB64 !== 'string' || reply.bodyB64.length > OFFICE_LIMIT) throw new RangeError('office result exceeds 100 KiB');
+    const resultBytes = Buffer.from(reply.bodyB64 || '', 'base64');
+    let result;
+    try { result = JSON.parse(resultBytes.toString('utf8')); } catch { throw new Error('office response is invalid JSON'); }
+    if (result === null || typeof result !== 'object' || Array.isArray(result)) throw new Error('office response is not a JSON object');
+    return result;
   }
 
   headers(input = {}) {

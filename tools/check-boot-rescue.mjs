@@ -57,6 +57,14 @@ ok(entry.includes('tapIndex') && (entry.includes('client.js') || entry.includes(
 ok(entry.includes('node:fs') && !entry.includes('node:child_process'),
   '只用 Node 内置模块且不创建子进程（端侧 --jitless / 禁 execve）');
 
+const clientText = existsSync(clientPath) ? readFileSync(clientPath, 'utf8') : '';
+ok(/function defaultUiPrefs\(\)[\s\S]{0,400}hideBubble:\s*true/.test(entry),
+  '默认偏好关闭气泡（hideBubble: true）');
+ok(/var uiPrefs = \{\s*hideBubble:\s*true/.test(clientText),
+  '客户端初始气泡默认隐藏，避免偏好加载前闪现');
+ok(clientText.includes('气泡设置') && clientText.includes('showLauncher()'),
+  '保留气泡设置与侧边栏手动开启入口');
+
 const packCore = readFileSync(PACK_CORE, 'utf8');
 ok(packCore.includes("{ name: '@deepseek-ai/dshm-boot-rescue', dir: 'dshm-boot-rescue' }"),
   'pack-core 的 DSHM_PLUGIN_PACKAGES 含本插件（会落进核心树）');

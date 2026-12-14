@@ -103,6 +103,8 @@ const DEST = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile', 'r
 const FILES = ['main.js', 'tar-gz.cjs', 'jitless-env.cjs', 'worker-bootstrap.cjs', 'fetch-shim.js', 'undici-shim.mjs', 'undici-loader.mjs', 'require-builtin-shim.cjs', 'internal-undici-shim.cjs', 'dshm-installer.js', 'dshm-install-command.js', 'dshm-market-patch.cjs', 'dshm-user-rows.js', 'dshm-deferred-bundles.js', 'dshm-skills.js', 'dshm-compat.js', 'fs-probe-cache.cjs', 'module-path-guard.cjs', 'python-bridge-async.cjs', 'node-runtime-provision.cjs', 'ffmpeg-runtime-provision.cjs', 'resolve-cache.cjs', 'boot-seed.cjs', 'dshm-runtime-fixes.cjs'];
 
 FILES.push('python-site-preset.cjs');
+FILES.push('dshm-office-content.cjs');
+FILES.push('dshm-office-transfer.cjs');
 
 /*
  * 【2026-11-16 工具纪律】默认行为不变；新增两个可选开关：

@@ -436,6 +436,15 @@
 - insert:
     - id: ui-directory-picker-native
       name: '@deepseek-ai/dsh-client-ui-directory-picker-native'
+#    【2026-12-14：核心 0.3.0 的槽位回归】0.3.0 起 native 包只注册
+#    `directory.browser.native` 工厂，三个 `directoryFlow` 槽位改由
+#    `dsh-host-directory-picker-auto` 的 **client** 注册。端侧禁用了 auto
+#    ⇒ 槽位无人注册 ⇒ 官方 UI 的 `directoryFlowAvailable` 恒 false，
+#    “添加工作区”按钮与整个目录流程消失。本插件按 0.2.x 的同一形状把
+#    三个槽位补回来（pick 仍走 WebApp 注入的系统目录选择器），不改上游源码。
+- insert:
+    - id: dshm-directory-flow
+      name: '@deepseek-ai/dshm-directory-flow'
 
 # ⑥ 侧栏浏览器 tab（2026-09-24 官方功能对齐）：官方 bundle 把它限制为仅 desktop
 #    profile 启用（dsh-web-app/cordis.patch.yml 的 `disabled: !!js

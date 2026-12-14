@@ -16,7 +16,9 @@ if (src.includes('/dshm-device-control/discover') || src.includes('deviceControl
 if (!src.includes('function HSwitch') || !src.includes('function HRow') || !src.includes('function HCard')) {
   throw Error('HarmonyOS-style switch/row/card primitives are missing');
 }
-if (!src.includes("brand: '#0A59F7'")) throw Error('HarmonyOS brand color is missing');
+if (!src.includes("brand: 'var(--dshm-hs-brand, #0A59F7)'")) throw Error('HarmonyOS adaptive brand token is missing');
+if (!src.includes('html[data-dshm-hs-theme="dark"]') || !src.includes('--dshm-hs-card: #1B222B')) throw Error('dark theme tokens are missing');
+if (!src.includes('colorScheme: HS.colorScheme')) throw Error('panels must follow the resolved color scheme');
 if (!src.includes('授权操作') || !src.includes('授权连接')) throw Error('authorize controls are required');
 if (!src.includes("name: 'dshm-debug-port'")) throw Error('debug port input is missing');
 if (!src.includes('复制链接') || !src.includes('copyHostUri')) throw Error('pairing link copy is required');
@@ -191,7 +193,7 @@ async function checkPanelUi() {
   consent.props.onClick();
   if (!panelText().includes('请先完成「授权连接」')) fail('consent before authorization must explain the order');
   const offTrack = switchOf('授权操作');
-  if (!offTrack || offTrack.props.style.background !== 'rgba(0,0,0,0.15)') fail('consent switch must stay off before authorization');
+  if (!offTrack || offTrack.props.style.background !== 'var(--dshm-hs-switch-off, rgba(0,0,0,0.15))') fail('consent switch must stay off before authorization');
 
   // 3) 端口草稿：关闭面板时落盘。
   setPort('45595');
@@ -215,7 +217,7 @@ async function checkPanelUi() {
   if (!consentAfter) fail('consent row missing after authorization');
   consentAfter.props.onClick();
   const onTrack = switchOf('授权操作');
-  if (!onTrack || onTrack.props.style.background !== '#0A59F7') fail('consent switch must use HarmonyOS brand blue when on');
+  if (!onTrack || onTrack.props.style.background !== 'var(--dshm-hs-brand, #0A59F7)') fail('consent switch must use HarmonyOS brand blue when on');
 
   // 6) 自动重连开关写入设置。
   const autoRow = byText('自动重连');

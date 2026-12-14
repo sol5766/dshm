@@ -48,6 +48,8 @@ export const STATE = Object.freeze({ HELLO: 'hello', OPEN: 'open', CLOSED: 'clos
 
 /** Default grace period for the plaintext hello. */
 export const DEFAULT_HELLO_TIMEOUT_MS = 10_000;
+const MAX_OFFICE_B64_BYTES = 100 * 1024;
+const OFFICE_PATH = '/__hostkit/office-copy-v1';
 
 /**
  * Build the plaintext hello frame (client → server).
@@ -74,7 +76,7 @@ export class TunnelSession extends EventEmitter {
    *   audit?: import('./audit.mjs').AuditLog,
    *   remoteAddress?: string,
    *   pingIntervalMs?: number,
-   *   maxBodyBytes?: number,
+    *   maxBodyBytes?: number,
    *   helloTimeoutMs?: number,
    *   logger?: object,
    * }} options
@@ -90,6 +92,7 @@ export class TunnelSession extends EventEmitter {
     this.remoteAddress = options.remoteAddress ?? 'unknown';
     this.pingIntervalMs = options.pingIntervalMs ?? 2000;
     this.maxBodyBytes = options.maxBodyBytes ?? 8 * 1024 * 1024;
+    this.officeRequest = options.officeRequest;
     this.helloTimeoutMs = options.helloTimeoutMs ?? DEFAULT_HELLO_TIMEOUT_MS;
     this.logger = options.logger;
 
@@ -318,6 +321,10 @@ export class TunnelSession extends EventEmitter {
       this.send(errorResponse(id, 'too-large', `request body ${body.length} > ${this.maxBodyBytes}`));
       return;
     }
+    if (envelope.method === 'POST' && envelope.path === OFFICE_PATH) {
+      await this.onOfficeRequest(id, body);
+      return;
+    }
     try {
       const result = await this.proxy.forwardUnary({
         id,
@@ -334,6 +341,37 @@ export class TunnelSession extends EventEmitter {
     } catch (error) {
       const code = error?.code ?? error?.name ?? 'proxy-error';
       this.send(errorResponse(id, String(code), String(error?.message ?? error)));
+    }
+  }
+
+  async onOfficeRequest(id, body) {
+    try {
+      if (typeof this.officeRequest !== 'function') {
+        this.send(errorResponse(id, 'office-unavailable'));
+        return;
+      }
+      const payload = JSON.parse(body.toString('utf8'));
+      if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+        this.send(errorResponse(id, 'office-bad-request'));
+        return;
+      }
+      if (Math.ceil(body.length / 3) * 4 > MAX_OFFICE_B64_BYTES) {
+        this.send(errorResponse(id, 'office-too-large'));
+        return;
+      }
+      const result = await this.officeRequest(this.deviceId, payload);
+      if (result === null || typeof result !== 'object' || Array.isArray(result)) {
+        this.send(errorResponse(id, 'office-invalid-result'));
+        return;
+      }
+      const json = JSON.stringify(result);
+      if (typeof json !== 'string' || Buffer.from(json, 'utf8').toString('base64').length > MAX_OFFICE_B64_BYTES) {
+        this.send(errorResponse(id, 'office-result-too-large'));
+        return;
+      }
+      this.send(httpResponse(id, 200, { 'content-type': 'application/json' }, Buffer.from(json, 'utf8')));
+    } catch (error) {
+      this.send(errorResponse(id, 'office-request-failed', String(error?.message ?? error)));
     }
   }
 

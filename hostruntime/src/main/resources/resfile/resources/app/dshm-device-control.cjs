@@ -1101,10 +1101,16 @@ function registerDeviceControl(ctx, options) {
         }
       },
     });
-    if (settings.autoReconnect && savedPort() > 0) {
+    /*
+     * 端口回退： 只在**认证成功**后写；用户手填过端口但上次没走完认证时
+     * 它是 0，重启后自动重连就永远不触发（用户看到「每次都要重新授权」）。
+     * 这里退回用户在面板里保存的 draftPort，让「记住的选择」真正生效。
+     */
+    const bootPort = savedPort() > 0 ? savedPort() : (Number.isInteger(settings.draftPort) ? settings.draftPort : 0);
+    if (settings.autoReconnect && bootPort > 0) {
       reconnecting = true;
       const revision = authEpoch;
-      const port = savedPort();
+      const port = bootPort;
       void authenticate(port, { keyDir, timeoutMs: 10000 }).then((result) => {
         if (revision === authEpoch && settings.autoReconnect && result.ok) authenticatedPort = port;
       }).catch(() => {}).finally(() => { reconnecting = false; });

@@ -754,6 +754,197 @@ function ensureUserRowsLedger(rowsPath, iLog) {
   }
 }
 
+/*
+ * ── 插件启停的「跨启动记忆」（2026-12-14）─────────────────────────────────
+ *
+ * 问题：官方 Web「设置 → 插件」的开关（`dsh-plugin-manager` 的
+ * `writePluginEnabled`）把 `disabled` 写进 profile 的 `cordis.patch.yml`；而本仓
+ * 每次启动都用核心种子**整文件覆盖**该 patch，`carryForeignTopLevelEntries`
+ * 对"种子里已有的 id"一律跳过（升级要能流入）⇒ **种子行的启停每次重启都回到默认**。
+ * 原生 `Index` 页本来会写 `.dshm-plugin-rows.yml` 账本，但 PC/移动端现在加载的是
+ * WebApp，`writeUserRows` 没有调用方 ⇒ 账本长期为空。
+ *
+ * 做法：
+ *   1. 启动时把「上一轮的 patch」和「本轮种子」逐 id 对照，找出**用户改过的
+ *      disabled**（与上一轮种子的基线比较，升级换种子不会被误判成用户改动）；
+ *   2. 只把这些覆盖写进账本 `.dshm-plugin-rows.yml`（**写成种子整条 + 覆盖后的
+ *      disabled**，避免最小行把种子 config 整条替换掉）；
+ *   3. 把本轮种子的 disabled 图写成下一轮基线 `.dshm-seed-toggles.json`。
+ * 账本由 composeUserRows 追加在种子之后（后写覆盖先写），所以重启后仍生效；
+ * 用户改回默认值时，上一轮 patch 里那行会消失/回到种子值 ⇒ 本轮不再写账本。
+ */
+
+const TOGGLE_BASELINE_FILENAME = '.dshm-seed-toggles.json';
+
+/** 从 patch 文本提取顶层条目的 `id → entryText`（同一 id 后写覆盖先写）。 */
+function topLevelEntriesById(text) {
+  const trimTrailingTrivia = (entry) => {
+    const lines = entry.split('\n');
+    while (lines.length > 1) {
+      const last = lines[lines.length - 1];
+      if (/^\s*$/.test(last) || /^\s*#/.test(last)) {
+        lines.pop();
+      } else {
+        break;
+      }
+    }
+    return lines.join('\n');
+  };
+  const out = new Map();
+  if (typeof text !== 'string' || text.length === 0) {
+    return out;
+  }
+  let cur = null;
+  let curId = '';
+  const flush = () => {
+    if (cur !== null && curId.length > 0) {
+      out.set(curId, trimTrailingTrivia(cur.join('\n')));
+    }
+    cur = null;
+    curId = '';
+  };
+  for (const line of text.split('\n')) {
+    if (/^-\s/.test(line)) {
+      flush();
+      const m = /^-\s+id:\s*(.+?)\s*$/.exec(line);
+      if (m !== null) {
+        curId = m[1].trim().replace(/^['"]|['"]$/g, '');
+        cur = [line];
+      }
+      continue;
+    }
+    if (cur !== null) {
+      cur.push(line);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** 条目直属的 `disabled` 字面量（2 空格缩进；非字面量/缺省返回 undefined）。 */
+function literalDisabled(entryText) {
+  const m = /^  disabled:\s*(true|false)\s*(?:#.*)?$/m.exec(entryText);
+  return m === null ? undefined : m[1] === 'true';
+}
+
+/** 把条目直属的 disabled 换成用户值（保留其余字段与注释）。 */
+function withDisabled(entryText, disabled) {
+  const line = `  disabled: ${disabled ? 'true' : 'false'}`;
+  if (/^  disabled:.*$/m.test(entryText)) {
+    return entryText.replace(/^  disabled:.*$/m, line);
+  }
+  const lines = entryText.split('\n');
+  lines.splice(1, 0, line);
+  return lines.join('\n');
+}
+
+/** 读上一轮种子基线（不存在/坏文件 ⇒ undefined，表示"按本轮种子做基线"）。 */
+function readToggleBaseline(profileDir) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(profileDir, TOGGLE_BASELINE_FILENAME), 'utf8'));
+    if (parsed === null || typeof parsed !== 'object' || parsed.seed === null || typeof parsed.seed !== 'object') {
+      return undefined;
+    }
+    const out = new Map();
+    for (const [id, value] of Object.entries(parsed.seed)) {
+      if (typeof value === 'boolean') {
+        out.set(id, value);
+      }
+    }
+    return out;
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/** 原子写一组文件内容（tmp → rename）。 */
+function writeFileAtomic(filePath, text) {
+  const tmp = `${filePath}.${process.pid}-${Date.now()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(tmp, text, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    if (fs.readFileSync(tmp, 'utf8') !== text) {
+      throw new Error('写入读回不一致');
+    }
+    fs.renameSync(tmp, filePath);
+  } finally {
+    try {
+      fs.unlinkSync(tmp);
+    } catch (e) {
+      if (e.code !== 'ENOENT') { /* 清理失败不影响结果 */ }
+    }
+  }
+}
+
+/**
+ * 把上一轮 patch 里"用户改过的 disabled"同步进账本，并把本轮种子写成下一轮基线。
+ *
+ * @param {string} profileDir profile 目录
+ * @param {string} prevPatchText 覆盖前的 cordis.patch.yml 原文
+ * @param {string} seedText 本轮种子的 cordis.patch.yml 原文
+ * @param {{log?: Function, diag?: Function}} io
+ * @returns {{overrides: number, baseline: number}}
+ */
+function syncToggleOverrides(profileDir, prevPatchText, seedText, io) {
+  const opts = io || {};
+  const iDiag = typeof opts.diag === 'function' ? opts.diag : () => {};
+  const iLog = typeof opts.log === 'function' ? opts.log : () => {};
+  const seedEntries = topLevelEntriesById(seedText);
+  const seedToggles = new Map();
+  for (const [id, entry] of seedEntries) {
+    const value = literalDisabled(entry);
+    if (value !== undefined) {
+      seedToggles.set(id, value);
+    }
+  }
+  const prevEntries = topLevelEntriesById(prevPatchText);
+  const baseline = readToggleBaseline(profileDir) || seedToggles;
+  const overrides = [];
+  for (const [id, entry] of prevEntries) {
+    const value = literalDisabled(entry);
+    if (value === undefined) {
+      continue;
+    }
+    const base = baseline.get(id);
+    if (base !== undefined && base === value) {
+      continue;                     // 与上一轮种子一致 ⇒ 不是用户改动
+    }
+    // 只接管"种子里有完整条目"的 id：账本写整条，避免最小行把种子 config 覆盖掉。
+    const seedEntry = seedEntries.get(id);
+    if (seedEntry === undefined) {
+      continue;                     // 非种子行/insert 行由 carry 负责
+    }
+    overrides.push(withDisabled(seedEntry, value));
+  }
+  /*
+   * 账本里还有一类行不归本函数管：insert 子行 / 非种子插件（官方 manager 的镜像补丁
+   * DSHM_WEB_TOGGLE_LEDGER 会直接写 `{id, disabled}` 到账本）。它们没有顶层的
+   * 种子条目，不能在这里重建时丢掉——原样保留，交给 composeUserRows 追加。
+   */
+  let preserved = [];
+  try {
+    const existing = topLevelEntriesById(fs.readFileSync(path.join(profileDir, USER_ROWS_FILENAME), 'utf8'));
+    for (const [id, entry] of existing) {
+      if (!seedEntries.has(id)) {
+        preserved.push(entry);
+      }
+    }
+  } catch (e) {
+    preserved = [];
+  }
+  const header = '# DSHM 用户插件行账本：「设置 → 插件」写入（完整条目，勿手工编辑）\n';
+  const allRows = preserved.concat(overrides);
+  writeFileAtomic(path.join(profileDir, USER_ROWS_FILENAME),
+    allRows.length > 0 ? `${header}${allRows.join('\n')}\n` : header);
+  writeFileAtomic(path.join(profileDir, TOGGLE_BASELINE_FILENAME),
+    `${JSON.stringify({ version: 1, seed: Object.fromEntries(seedToggles), at: new Date().toISOString() }, null, 2)}\n`);
+  if (overrides.length > 0) {
+    iDiag(`【插件启停】已接管用户改动 ${overrides.length} 条（账本=${path.join(profileDir, USER_ROWS_FILENAME)}）`);
+  }
+  iLog(`插件启停基线：种子 ${seedToggles.size} 条，用户覆盖 ${overrides.length} 条`);
+  return { overrides: overrides.length, baseline: seedToggles.size };
+}
+
 /**
  * 把用户行拼到 profile 的 patch 文件末尾（E91 原逻辑）+ 预处理（D27 新增）。
  * io 注入 log/diag（与 dshm-installer.installSpec 的注入模式一致）：
@@ -1454,6 +1645,7 @@ module.exports = {
   entryFileResolves,
   userRowLoadable,
   prefilterUserRows,
+  syncToggleOverrides,
   composeUserRows,
   sanitizeDependencies,
   sanitizeHomePatch,

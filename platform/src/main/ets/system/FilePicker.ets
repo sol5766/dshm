@@ -342,8 +342,11 @@ export async function pickFolder(context: common.Context): Promise<PickedFolder>
   // "现在能不能写"：两者都会在**正常**情况下为真，也都会在**正常**的边界下为假
   //（check 看门狗超时 ≠ 授权没建起来；只读目录 ≠ 这条路径不可用）。任一为真即采纳；
   // 两者皆假才判"这条路径重启后读不到"——那是**如实的**，此时才回落并说明原因。
-  const acceptable: boolean = handheld ? (owned || granted.persisted)
-    : (granted.persisted || probePathWritable(realPath));
+  // 【2026-12-14 只看 persisted】probePathWritable 走 ArkTS fileIo 服务代理，在
+  // picker 的进程级临时授权下当场能写；Host（Node 裸 node:fs）重启后同一路径报
+  // permission denied（docs/105/157）。探写不能证明"重启后 Host 还读得到"，
+  // 把它当判据会交给用户一条必然失效的工作区。
+  const acceptable: boolean = handheld ? (owned || granted.persisted) : granted.persisted;
   if (!acceptable) {
     hilog.warn(DOMAIN, TAG,
       '所选目录不可用 path=%{public}s handheld=%{public}s granted=%{public}s',
@@ -590,7 +593,43 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+/**
+ * 认领 `Download/<包名>/` **之前**先补授权（2026-12-13 真机回归）。
+ *
+ * 【为什么必须在这里申请】`READ_WRITE_DOWNLOAD_DIRECTORY` 是 **user_grant** 型 ACL：
+ * Profile 里批准了也**不会**在安装期自动授予（实测：全新安装后 `atm dump` 里
+ * `grant=-1`，而 DevEco/`hdc install -g` 装过的机器是 0）。本应用此前没有任何
+ * 运行期申请，于是**全新安装**的用户拿不到该目录的写权：
+ *   · 启动期认领 `Download/<包名>/` 探写失败 → 工作区退回沙箱；
+ *   · 用户点「新建工作区」→ 选中的目录与兜底目录都 writable=false
+ *     → 最终回传「默认工作区无法建立」。
+ * 即「PC/平板全新安装不能新建工作区」的根因。
+ *
+ * 【口径】只在会声明该权限的档位申请（手机 HAP 不声明，直接跳过，不弹无关弹窗）；
+ * 拒绝也不阻断：后续 picker 归属与沙箱回退照旧，只是如实记录。
+ */
+export async function ensurePublicDownloadPermission(context: common.Context): Promise<boolean> {
+  const facts = readDeviceFacts();
+  if (facts.form === FormFactor.PHONE || facts.form === FormFactor.UNKNOWN) {
+    return false;
+  }
+  try {
+    const manager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+    const result: PermissionRequestResult =
+      await manager.requestPermissionsFromUser(context, ['ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY']);
+    const granted: boolean = result.authResults.length > 0 && result.authResults[0] === 0;
+    hilog.info(DOMAIN, TAG, '公共下载目录权限：%{public}s', granted ? '已授予' : '未授予（沿用 picker 归属/沙箱回退）');
+    return granted;
+  } catch (err) {
+    const e = err as BusinessError;
+    hilog.warn(DOMAIN, TAG, '公共下载目录权限申请失败：code=%{public}d msg=%{public}s', e.code, e.message);
+    return false;
+  }
+}
+
 export async function publicDownloadFolder(context: common.Context): Promise<PickedFolder> {
+  // 先补 user_grant 再探写：否则全新安装必然走 ②，而 ② 在无授权时也拿不到写权。
+  await ensurePublicDownloadPermission(context);
   const bundleName: string = readBundleName();
   if (bundleName.length === 0) {
     return {

@@ -68,12 +68,16 @@ export interface FolderGrant {
   path: string;
   /** 最近一次登记时间（ms） */
   at: number;
+  /** 只读授权（写模式 persist 被拒时的降级；true 时重启按 READ 模式激活） */
+  readOnly?: boolean;
 }
 
 /** 一次 `rememberFolderGrant` 的读数。 */
 export interface GrantOutcome {
   /** 持久授权**是否已生效**：true = 现在能用，且重启后 `restoreFolderGrants()` 能把它启用回来 */
   persisted: boolean;
+  /** 仅读到持久授权（写模式被系统拒绝）时为 true */
+  readOnly: boolean;
   /** 一行给人读的原始读数（各步 status / 错误码），失败时进提示文案与 diag */
   note: string;
 }
@@ -92,10 +96,12 @@ function diag(context: common.Context, line: string): void {
 }
 
 /** 读写的权限集合：读 + 写（宿主除了预览还要能改文件）。 */
-function policyOf(uri: string): fileShare.PolicyInfo {
+function policyOf(uri: string, write: boolean = true): fileShare.PolicyInfo {
   const policy: fileShare.PolicyInfo = {
     uri: uri,
-    operationMode: fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE
+    operationMode: write
+      ? (fileShare.OperationMode.READ_MODE | fileShare.OperationMode.WRITE_MODE)
+      : fileShare.OperationMode.READ_MODE
   };
   return policy;
 }
@@ -164,7 +170,12 @@ export async function storedGrants(context: common.Context): Promise<FolderGrant
     const out: FolderGrant[] = [];
     for (const g of parsed) {
       if (g !== undefined && g.uri !== undefined && g.uri.length > 0) {
-        out.push({ uri: g.uri, path: g.path === undefined ? '' : g.path, at: g.at === undefined ? 0 : g.at });
+        out.push({
+          uri: g.uri,
+          path: g.path === undefined ? '' : g.path,
+          at: g.at === undefined ? 0 : g.at,
+          readOnly: g.readOnly === true
+        });
       }
     }
     return out;
@@ -175,7 +186,8 @@ export async function storedGrants(context: common.Context): Promise<FolderGrant
 }
 
 /** 记一条登记（按 uri 去重、新的在前、超上限淘汰最旧）。返回是否落盘成功。 */
-async function addStoredGrant(context: common.Context, uri: string, path: string): Promise<boolean> {
+async function addStoredGrant(context: common.Context, uri: string, path: string,
+  readOnly: boolean): Promise<boolean> {
   const store: preferences.Preferences | undefined = await openStore(context);
   if (store === undefined) {
     return false;
@@ -188,7 +200,7 @@ async function addStoredGrant(context: common.Context, uri: string, path: string
         kept.push(g);
       }
     }
-    kept.unshift({ uri: uri, path: path, at: Date.now() });
+    kept.unshift({ uri: uri, path: path, at: Date.now(), readOnly: readOnly });
     const list: FolderGrant[] = kept.length > MAX_GRANTS ? kept.slice(0, MAX_GRANTS) : kept;
     await store.put(KEY_GRANTS, JSON.stringify(list));
     await store.flush();
@@ -297,46 +309,71 @@ export async function clearUmlWorkspaceRootOnConflict(context: common.Context, n
  * `checkPersistentPermission()` 是**问系统"这条 URI 的持久授权在不在"**，是同一件事的
  * 正面回答。采纳与否以它为准（见 `FilePicker` 的判据）。
  */
-export async function rememberFolderGrant(context: common.Context,
-  uri: string, path: string): Promise<GrantOutcome> {
-  if (uri.length === 0) {
-    return { persisted: false, note: 'uri 为空' };
-  }
-  const stored: boolean = await addStoredGrant(context, uri, path);
-  const notes: string[] = [stored ? '登记=ok' : '登记=失败'];
-  const policy: fileShare.PolicyInfo = policyOf(uri);
-  // ① 持久化
+async function persistAndCheck(uri: string, write: boolean, notes: string[]): Promise<boolean> {
+  const policy: fileShare.PolicyInfo = policyOf(uri, write);
+  const modeLabel: string = write ? '读写' : '只读';
   try {
-    // 把"settle 了"归一成 `true`：本步只关心**看门狗内回没回**（回什么都不影响判据，
-    // 判据是下面 ② 的 check —— 见函数头注释）。
     const settled: boolean | undefined = await withWatchdog(
       fileShare.persistPermission([policy]).then((): boolean => true), STEP_TIMEOUT_MS);
-    notes.push(settled === undefined ? 'persist=超时' : 'persist=ok');
+    if (settled === undefined) {
+      notes.push(`persist(${modeLabel})=超时`);
+      return false;
+    }
+    notes.push(`persist(${modeLabel})=ok`);
   } catch (e) {
-    notes.push(`persist=失败(${codeOf(e as Object)})`);
+    notes.push(`persist(${modeLabel})=失败(${codeOf(e as Object)})`);
+    return false;
   }
-  // ② 查证（唯一判据）
-  let persisted: boolean = false;
   try {
     const r: boolean[] | undefined =
       await withWatchdog(fileShare.checkPersistentPermission([policy]), STEP_TIMEOUT_MS);
     if (r === undefined) {
-      notes.push('check=超时');
-    } else {
-      persisted = r.length > 0 && r[0] === true;
-      notes.push(`check=[${r.join(',')}]`);
+      notes.push(`check(${modeLabel})=超时`);
+      return false;
     }
+    const ok: boolean = r.length > 0 && r[0] === true;
+    notes.push(`check(${modeLabel})=[${r.join(',')}]`);
+    return ok;
   } catch (e) {
-    notes.push(`check=失败(${codeOf(e as Object)})`);
+    notes.push(`check(${modeLabel})=失败(${codeOf(e as Object)})`);
+    return false;
   }
+}
+
+export async function rememberFolderGrant(context: common.Context,
+  uri: string, path: string): Promise<GrantOutcome> {
+  if (uri.length === 0) {
+    return { persisted: false, readOnly: false, note: 'uri 为空' };
+  }
+  const notes: string[] = [];
+  /*
+   * 【2026-12-14：写模式失败后降级只读】PC 实测某些用户目录（如
+   * /storage/Users/currentUser/test）的 `persistPermission` 在 READ|WRITE 下直接
+   * 201；同一 URI 的 `checkPersistentPermission` 也恒 false。文件页只需要**读**
+   * （预览/列目录），所以写模式失败后再试一次 READ——成功就按只读授权登记，重启时
+   * 也用 READ 模式激活。写模式成功仍是首选（agent 要能改文件）。
+   */
+  let persisted: boolean = await persistAndCheck(uri, true, notes);
+  let readOnly: boolean = false;
+  if (!persisted) {
+    persisted = await persistAndCheck(uri, false, notes);
+    readOnly = persisted;
+  }
+  // 只在授权**已确认生效**时登记：旧实现无条件登记，导致重启后列表里全是无法
+  // activate 的死条目（/test 就是这么来的）。
+  const stored: boolean = persisted ? await addStoredGrant(context, uri, path, readOnly) : false;
+  notes.unshift(stored ? '登记=ok' : (persisted ? '登记=失败' : '登记=跳过(未持久化)'));
   const note: string = notes.join(' ');
-  diag(context, `remember persisted=${persisted ? 'true' : 'false'} path=${path} uri=${uri} ${note}`);
+  diag(context,
+    `remember persisted=${persisted ? 'true' : 'false'} readOnly=${readOnly ? 'true' : 'false'}`
+      + ` path=${path} uri=${uri} ${note}`);
   // 查证通过才把这条授权根交给 UML（唯一通道，冷启动由 DSHM_UML_ROOT_FILE 指回这里）。
   if (persisted) {
     await setUmlWorkspaceRoot(context, uri, path);
   }
-  hilog.info(DOMAIN, TAG, '目录授权：persisted=%{public}s %{public}s', persisted ? 'true' : 'false', note);
-  return { persisted: persisted, note: note };
+  hilog.info(DOMAIN, TAG, '目录授权：persisted=%{public}s readOnly=%{public}s %{public}s',
+    persisted ? 'true' : 'false', readOnly ? 'true' : 'false', note);
+  return { persisted: persisted, readOnly: readOnly, note: note };
 }
 
 /**
@@ -387,7 +424,8 @@ async function runFolderGrantRestore(context: common.Context): Promise<string> {
       let line: string = '';
       try {
         const settled: boolean | undefined = await withWatchdog(
-          fileShare.activatePermission([policyOf(g.uri)]).then((): boolean => true), STEP_TIMEOUT_MS);
+          fileShare.activatePermission([policyOf(g.uri, g.readOnly !== true)])
+            .then((): boolean => true), STEP_TIMEOUT_MS);
         if (settled === undefined) {
           line = '超时';
         } else {
