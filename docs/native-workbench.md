@@ -782,6 +782,16 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - 随包声明同轮收口：三份 `OSS-NOTICES` 停在上一次随包内容（还写着 koffi / lxml 扩展 / UML 内核镜像，缺 QEMU 与 guest 内核），按当前 `hostruntime/libs/arm64-v8a`（52 个第三方 `.so`）重生成，`gen-oss-notices --check` 通过。
 - 28 条红全部在基线也红，与 ArkUI 兼容面无关（核心树/本地物料缺失、实现已漂移的既有欠账），本轮不动。证据：[`full-regression`](../dist/acceptance/20261213-full-regression/)（116 条清单、两树结果、六条差异门禁双跑原文、`round.json`）。
 
+### 三端防漂移闸：从「对着死目录恒红」改成「构建图感知」（2026-12-14）
+
+`tools/check-triple-shell-parity.mjs` 从 2026-11-27 起要求 `entry/src/main/ets` 与 `tablet/src/main/ets` 逐字节一致。2026-12-01 平板面并进 entry（`entry/src/main/module.json5` 的 `deviceTypes = [2in1, tablet, phone]`）之后，`tablet/` 目录**既不在 `build-profile.json5` 的 `modules`，也不在两份安装模板里**（最近一次产物是 2026-12-08 的 `tablet/build/tablet/outputs/default/tablet-default-signed.hap`）。旧闸仍对它逐字节比对 ⇒ 恒红 458 处（`tablet 缺少` 395、共享 `view/*` 内容差 61、tablet 独有 1），把「死目录的历史差异」和「本线引入的漂移」混成同一个读数。
+
+同时修掉两条与平台无关的判据 bug：①`relative()` 在 Windows 给反斜杠，而判据里的 `system/LegacyStorageMigration.ets`、`insightintents/` 前缀是正斜杠 ⇒ migration 豁免与意图实现的形态名归一在 Windows 上从未生效；②删掉 B 侧 migration 后仍遍历 A 侧 ⇒ 每次运行都自报一条「tablet 缺少 LegacyStorageMigration.ets」（Linux 上同样有）。
+
+新判据三层：**设备面覆盖**（entry 必须含 `2in1`+`tablet`，phone 必须含 `phone`）→ **入图模块逐字节一致**（两侧都在构建图时才比，保留已审的 EntryAbility 迁移差异白名单）→ **历史目录只告警**（`LEGACY_MODULES` 显式登记 + 理由；一旦写回 `modules` 立刻恢复比对并判红）。构建图读取兼容 JSON5 裸键/单引号与模板的双引号。
+
+读数：主跑 rc=0（WARN 漂移计数 缺 395 / 内容差 61 / 多 1）、`--self-test` rc=0（5 类变异体全部判红，合成树在 tempdir 里，不动真实仓库）。**包结构/真机都不涉及**（本轮没改 ArkTS，也没有构建与装机）。遗留缺口：`tools/build-beta.mjs` 仍按 `tablet/build/default/outputs/default/tablet-default-signed.hap` 取平板 HAP（该路径不存在、tablet 模块也不在 `modules`）⇒ 干净树上 beta 必抛，待单独一轮修交付面。
+
 ## 切换与草稿（当前行为）
 
 - 从工作台切到 WebUI 时，若当前会话有草稿文字、引用、附件或正在等待的发送，先弹确认「切换到 WebUI？」：草稿不会带入 WebUI；已保存的草稿可回原生工作台继续；未保存的内容可能丢失，附件可能需要重新添加；仍在等待的发送会在切换后取消。
