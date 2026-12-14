@@ -244,7 +244,7 @@
   3. **lineHeight 整类不动**（361 处）：行高字面量与 WebUI 字号成对给出（16/18/20/22/24/26/28），折算成乘法行高会有 0.1–0.3vp 漂移，沿用上一轮「成对保留 + `token-exempt`」的裁决。
   4. **三个并行线在改的文件没进这批**：`pages/DesktopWorkspace.ets`（还剩 68 处等值可换）、`view/SettingsPane.ets`，以及 `desktop/DesktopConversationPane.ets`——后者同时带着并线的受控 hover 改动（4 处 `HoverEffect.Highlight`→2 处 + wash 注释），本批次的令牌替换与它混在同一份工作树里，**没有进本次提交**，留给那条线或下一轮收。
   5. 剩余 537 处里 `no-token` 67 处（radius 1/2/3/5/7/10、fontSize 9/12.5/24/26/28/30 等）在令牌层**没有同值档**，要新建令牌才能收敛，属设计决定，不照抄成假令牌。
-  6. **`check-native-surface-tokens` 在合并树上是红的**（判据 7 的 `HIGHLIGHT_BUDGET` 与并线正在把会话区 Highlight 换成 wash 同步收口中）：它读的是工作树，而工作树里 `DesktopConversationPane.ets` 还有并线未提交的改动；本批次一行 Highlight 都没动，`HEAD` 版四文件合计 6 处（≥5）本来是通过的。按「门禁红不得写成通过」记红，不记成本轮回归。
+  6. **`check-native-surface-tokens` 红在提交树上，不是本批次造成的**：并线把判据 7 改成按文件预算（`1c17e126`，`HIGHLIGHT_BUDGET` = pane 1 / pluginSettings 1 / settingsPane 0 / workspace 0），却只把「会话区 Highlight→wash」的文件改动 `git add` 了、没跟着提交（`DesktopConversationPane.ets` 仍是 `MM`），而 `view/SettingsPane.ets` 的 HEAD 版还留着 1 处。实读 HEAD：pane **4** > 1、settingsPane **1** > 0 ⇒ 这条闸在 `121dc8c8` 这个提交上就是红的。本批次一行 Highlight 都没动（`audit-foreign.mjs` 已证），红属并线拆分提交的中间态；按「门禁红不得写成通过」记红。
 - **证据**：[`20261214-token-batch`](../dist/acceptance/20261214-token-batch/summary.json)（`plan.json` 1666 条逐处记录、`verify.json`、`foreign.json`（夹带检测：141 干净 / 1 夹带）、`residual-gaps.md`（剩余量与 92 条审计对照）、`gate-*.txt`、`arkts-entry-baseline.txt` / `arkts-entry-after.txt` / `arkts-phone-compile-2.txt`、五个分区的 `verify-P1…P5.md`）。
 
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
