@@ -358,6 +358,8 @@ export struct DesktopConversationPane {
   onHeroOptions: (sessionId: string) => void = (_sessionId: string): void => {};
   /** 原版消息操作入口的可用性：由 Workspace 按宿主 / 会话态给出，面板再叠加自身归属判定。 */
   @Prop assistantActionsAvailable: boolean = false;
+  /** 会话视图面白名单正文槽当前有插件注册的数量（0 = 无注册，默认与旧行为一致）。 */
+  @Prop chatBodySlotCount: number = 0;
   onAssistantActions: (sessionId: string, messageId: string, turn: number, endSeq: number) => void =
     (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {};
   /** 打开已完成回复的整段原版渲染；参数与 onAssistantActions 相同，由 Workspace 接线。 */
@@ -4214,7 +4216,8 @@ export struct DesktopConversationPane {
     // `.tab { min-height: 35px; padding: 10px 10px 9px }`（同文件:265-267）的 35 含上下负 margin，
     // 占位行仍是 25，2px 激活条（.tab::after，:277-286）留在 25 高盒内。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+      // `.tab` 行高 16px（ConversationRoot.module.css:257），与 13 号字配成紧凑页签。
+      Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(FontWeight.Medium)
         .fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
     }.key(key).height(25).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
       .border({ width: { bottom: 2 }, color: this.showTrajectory === trajectory ? $r('sys.color.brand') : Color.Transparent })
@@ -4343,18 +4346,22 @@ export struct DesktopConversationPane {
         }.width('100%').justifyContent(FlexAlign.Center)
       }
       if (this.heroOptionsAvailable && this.snapshot?.sessionId === this.sessionId && this.sessionId.length > 0) {
-        Button($r('app.string.desktop_native_plugin_hero_options_title'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        // 徽章口径：WebUI `.workspace`（HeroShell.module.css:152-167）min-height 28 / padding 0 8 /
+        // radius-sm 8 / 13·20 字重 500，字色 label-primary（:164），hover 铺 `interactive-bg-hover`（:170-176）。
+        // ArkUI 的 ButtonAttribute 没有 lineHeight，20 行高落在内部 Text 上（按钮仍是 TEXTUAL 无底色）。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text($r('app.string.desktop_native_plugin_hero_options_title'))
+            .fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+        }
           .key('desktopHeroOriginalOptions')
-          .fontSize(DESKTOP_TYPE_SMALL)
-          .height(30)
-          // WebUI 的按钮在 hover 时有一层淡铺底（`interactive-bg-hover`，HeroShell.module.css:170-176）；
-          // 这颗钮之前是纯文字 + 系统灰高亮，两套主题都不等于 6%/8% 的叠色，改成受控铺底（2026-12-14）。
-          // 圆角跟 HeroShell `.workspace` 的 radius-sm（8）走，铺底才有 WebUI 的胶囊轮廓。
+          // hover 接线紧贴 key 放：check-composer-hover 以 key 取窗口，长注释把接线挤到窗口外会判红。
           .borderRadius(DESKTOP_RADIUS_SM)
           .hoverEffect(HoverEffect.None)
           .backgroundColor(this.hoverPointer && this.hoveredControl === 'heroOptions' ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => { this.controlHover('heroOptions', hovered); })
+          .height(28).padding({ left: 8, right: 8 })
           .onClick((): void => { this.onHeroOptions(this.sessionId); })
       }
       this.Composer(false)
@@ -4436,15 +4443,16 @@ export struct DesktopConversationPane {
   }
 
   /**
-   * 「原版回复」只在真实会话、非嵌入、已完成尾闩（turn / messageId / endSeq 稳定）且
-   * 回复正文里确有 Markdown 围栏时出现。与「原版卡片」同一套归属校验。
+   * 「原版回复」只在真实会话、非嵌入、已完成尾闩（turn / messageId / endSeq 稳定）时出现。
+   * 正文可达条件二选一：回复正文里确有 Markdown 围栏，或会话视图面已有插件注册白名单正文槽
+   * （`chatBodySlotCount > 0`）。与「原版卡片」同一套归属校验；count 默认 0，无插件时行为与旧版一致。
    */
   private showsOriginalAssistantRender(item: DesktopTranscriptItem): boolean {
     const tail = item.replyTail;
     return tail !== undefined && this.assistantActionsAvailable && !this.embedded &&
       this.sessionId.length > 0 && tail.messageId.length > 0 && tail.turn >= 0 && tail.endSeq >= 0 &&
       this.snapshot?.sessionId === this.sessionId && this.snapshot?.loading !== true &&
-      this.replyHasMarkdownFence(tail.text);
+      (this.replyHasMarkdownFence(tail.text) || this.chatBodySlotCount > 0);
   }
 
   /**
@@ -5450,7 +5458,9 @@ export struct DesktopConversationPane {
           }
         }
         .fadingEdge(true)
-        .scrollable(ScrollDirection.Horizontal).width('100%').padding({ left: 12, right: 12, top: 10 })
+        // WebUI `.rail` padding `2px 10px 0`（ComposerAttachments.module.css:3）；`margin-bottom: -6px`（:6）
+        // 负向收拢原生 ArkUI 无等价表达，记平台限制，不在此硬凑负 margin。
+        .scrollable(ScrollDirection.Horizontal).width('100%').padding({ left: 10, right: 10, top: 2 })
       }
       Stack({ alignContent: Alignment.TopStart }) {
         RichEditor({ controller: this.composer.controller })
@@ -5461,7 +5471,9 @@ export struct DesktopConversationPane {
         .key('desktopSlashComposer').id(this.composerFocusTarget()).enterKeyType(EnterKeyType.Send)
         .width('100%').constraintSize({ minHeight: this.showsNewSessionHero() ? COMPOSER_HERO_MIN_HEIGHT : COMPOSER_MIN_HEIGHT,
           maxHeight: COMPOSER_MAX_HEIGHT })
-        .borderRadius(Radius.L).padding({ left: 14, right: 12, top: 4 }).barState(BarState.Auto)
+        // WebUI `.input` 内边距 `4px 8px 0 14px`（InputBar.module.css:196）：右内边距 8，
+        // 滚动条沟槽由外层 `.scroll` 的 margin-right 4 承担（:145-151），编辑器自身不再多留 4。
+        .borderRadius(Radius.L).padding({ left: 14, right: 8, top: 4 }).barState(BarState.Auto)
         .backgroundColor(Color.Transparent)
         .allowDrop(DESKTOP_ATTACHMENT_DROP_TYPES)
         .onDragEnter((): void => { this.attachmentOver = this.composerAttachmentIntakeAvailable(); })
@@ -5654,8 +5666,10 @@ export struct DesktopConversationPane {
       this.inputOverlayCardHeight = Number(area.height);
       this.updateInputOverlayAnchor();
     })
-    .border({ width: 1, radius: 28,
-      color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.workspace_border') })
+    // WebUI `.card` 本身 `border: 0`，描边走 elevation-soft 的 0.5px l2 发丝（InputBar.module.css:68-69；
+    // gradient-shadow-text.css:33,38-39）；悬浮拖入时改品牌色。ArkUI 只能叠一层投影，第二层柔光记平台限制。
+    .border({ width: DESKTOP_HAIRLINE_BORDER, radius: 28,
+      color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2') })
     .backgroundColor(inTabBar ? Color.Transparent : $r('app.color.workspace_panel'))
     .shadow({ radius: 14, offsetY: 4, color: $r('app.color.desktop_composer_shadow'), fill: false })
     .systemMaterial(inTabBar ? this.composerSystemMaterial : undefined)
@@ -6248,18 +6262,22 @@ export struct DesktopConversationPane {
       if (this.sendNotice || this.sendNoticeKey || this.paletteNotice || this.paletteNoticeKey ||
         this.commandError || this.snapshot?.error) {
         Row({ space: 8 }) {
+          // WebUI `.notice`（InputBar.module.css:42-52）：padding 4px 8px、radius-md 12、
+          // `interactive-bg-hover` 铺底、12/18。多态合并行的分支与状态色保留，只把外观收成一颗 pill。
           Column({ space: 2 }) {
             Text(this.sendNoticeValue())
-              .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.warning')).width('100%')
+              .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.warning')).width('100%')
               .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
               .key('desktopComposerSendNotice')
             if (this.sendProblem.length > 0) {
               Text(this.sendProblem)
-                .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_secondary')).width('100%')
+                .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).width('100%')
                 .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .key('desktopComposerSendProblem')
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.desktop_surface_hover'))
           if (this.sendCancelVisible && this.sendNotice) {
             Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopComposerSendCancel').height(26).fontSize(Fs.CAPTION).focusOnTouch(false)
@@ -6267,7 +6285,8 @@ export struct DesktopConversationPane {
               .onClick((): void => { this.onSendCancel(); })
           }
         }
-        .width('100%').padding({ left: 16, right: 16, bottom: 6 })
+        // `.notice` 外边距只有 margin-bottom 6（InputBar.module.css:45），左右内边距由 pill 自身承担。
+        .width('100%').padding({ bottom: 6 })
         .alignItems(VerticalAlign.Center)
       }
       // 空会话首屏把输入卡抬进居中的 hero 栈（见 NewSessionHeroStack），底部座位不再渲染。

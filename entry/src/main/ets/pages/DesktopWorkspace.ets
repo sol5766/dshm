@@ -652,6 +652,8 @@ struct DesktopWorkspace {
    * 的 `onFooterHeight` 回填：侧栏在账号行之上让出同高空间，投影层本身绝对定位在这一段里。
    */
   @State private sidebarFooterHeight: number = 0;
+  /** assistant-render 正文槽注册计数（0 = 无注册）。由会话视图面的 `onChatBodySlots` 回填，切会话复位 0。 */
+  @State private chatBodySlotCount: number = 0;
   @State private defaultDockWidth: number = 340;
   @State private rightDock: DesktopDockLayout = emptyDesktopDock();
   @State private dockDragWidth: number = 0;
@@ -3736,6 +3738,8 @@ struct DesktopWorkspace {
     this.closePluginShellOverlay();
     // 会话视图绑定的是旧会话：切会话即退回原生会话面板，不让新会话顶着旧会话的原版页面。
     if (this.panel === 'conversation-views') { this.panel = 'session'; }
+    // 正文槽注册清单随会话走：切换即收回计数，避免上一会话的注册项把新会话入口点亮。
+    this.chatBodySlotCount = 0;
   }
 
   /** 宿主失联（ready 掉线）同样销毁：浮层没有宿主就没有可画的内容。 */
@@ -3745,6 +3749,7 @@ struct DesktopWorkspace {
       this.closePluginShellOverlay();
       // 宿主掉线后会话视图没有可加载的页面，同样退回原生会话面板。
       if (this.panel === 'conversation-views') { this.panel = 'session'; }
+      this.chatBodySlotCount = 0;
     }
   }
 
@@ -11299,6 +11304,7 @@ struct DesktopWorkspace {
             heroOptionsAvailable: this.workbenchHeroOptionsAvailable(),
             onHeroOptions: (sessionId: string): void => { this.openHeroOptions(sessionId); },
             assistantActionsAvailable: this.workbenchAssistantActionsAvailable(),
+            chatBodySlotCount: this.chatBodySlotCount,
             onAssistantActions: (sessionId: string, messageId: string, turn: number,
               endSeq: number): void => {
               this.openAssistantActions(sessionId, messageId, turn, endSeq);
@@ -12965,6 +12971,12 @@ struct DesktopWorkspace {
     if (this.sidebarFooterHeight !== next) { this.sidebarFooterHeight = next; }
   }
 
+  /** 正文槽注册计数回填：names 本线不消费，计数即可驱动原版渲染入口；只在变化时写状态。 */
+  private applyChatBodySlots(count: number, names: string[]): void {
+    const next: number = count > 0 ? count : 0;
+    if (this.chatBodySlotCount !== next) { this.chatBodySlotCount = next; }
+  }
+
   /** 页脚投影的宽度：侧栏轨道宽度减去左右内缩（绝不能取整窗宽）。 */
   private sidebarFooterLayerWidth(): number {
     const track: number = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
@@ -13082,6 +13094,9 @@ struct DesktopWorkspace {
                 DesktopNativePluginSurface({ launchUrl: this.hostUrl,
                   mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_VIEWS, sessionId: this.sessionId,
                   compact: this.workbenchWidth < 768,
+                  onChatBodySlots: (count: number, names: string[]): void => {
+                    this.applyChatBodySlots(count, names);
+                  },
                   onClose: (): void => { this.panel = 'session'; } })
               } else if (this.panel !== 'session') {
                 Column() {

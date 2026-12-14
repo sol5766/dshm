@@ -1,5 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
-import { projectModelCatalog, Fs, Radius } from 'appstate';
+import { projectModelCatalog, Fs, Radius, Sp } from 'appstate';
 import type { ModelOption } from 'appstate';
 import { controlMaterial, openExternalUrl } from 'platform';
 import { getArray, getBoolean, getField, getRecord, getString } from 'connection';
@@ -798,7 +798,8 @@ export struct DesktopPluginSettings {
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_question_outline')).width(15).height(15).supportSvg2(true)
         .accessibilityLevel('no')
-    }.width(28).height(28).padding(0).focusOnTouch(false)
+    // WebUI `fields.module.css:41-54` `.helpButton`：24×24、`--dsw-radius-sm`（8）、无底色。
+    }.width(24).height(24).padding(0).borderRadius(Radius.S).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_plugin_settings_help_label',
         typeof label === 'string' ? label : this.localized(label)))
       .key('pluginSettingHelp-' + field)
@@ -839,7 +840,10 @@ export struct DesktopPluginSettings {
         .key('pluginSetting-' + field)
         .id(this.isAgentLoopParallelField(namespace, field) ? DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID : 'pluginSetting-' + field)
         .nextFocus(this.agentLoopParallelFieldFocus(namespace, field))
+        // WebUI `fields.module.css:115-125` `.input`：0.5px `border-l4` 描边、`bg-layer-3` 底色。
         .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .backgroundColor($r('app.color.desktop_surface_layer3'))
         .enabled(this.canEdit())
         .type(number ? InputType.Number : InputType.Normal)
         .onChange((text: string): void => {
@@ -863,8 +867,9 @@ export struct DesktopPluginSettings {
         Text(this.effectiveValue(namespace, field)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
       if (hint !== undefined) {
-        Text(hint).key('pluginSettingFieldHint-' + field).fontSize(Fs.CAPTION).lineHeight(19).width('100%')
-          .fontColor($r('sys.color.font_secondary'))
+        // WebUI `fields.module.css:148-153` `.hint`：12/1.5（18）、`label-tertiary` 墨色。
+        Text(hint).key('pluginSettingFieldHint-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+          .fontColor($r('sys.color.font_tertiary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: 12, bottom: 12 })
@@ -889,7 +894,8 @@ export struct DesktopPluginSettings {
         !this.invalidIntegerFields(namespaces))
         .hoverEffect(HoverEffect.Highlight)
         .onClick((): void => { this.save(namespaces); })
-    }.width('100%').alignItems(VerticalAlign.Center)
+    // WebUI `SettingsForm.module.css:16-21` `.footer`：gap 8 + padding-top 16。
+    }.width('100%').alignItems(VerticalAlign.Center).padding({ top: Sp.L })
   }
 
   @Builder
@@ -920,8 +926,10 @@ export struct DesktopPluginSettings {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.width('100%')
+      // WebSearchCard.module.css:35-52 `.selector`：`bg-layer-3` 底色 + 0.5px `border-l4` 描边。
       }.width('100%').height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
-        .backgroundColor($r('app.color.workspace_selection'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .backgroundColor($r('app.color.desktop_surface_layer3'))
         .accessibilityText(this.localized(title)).accessibilityDescription(this.localized(this.providerName(capability, field)))
         .key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())
         .onClick((): void => { this.toggleProviderPicker(capability, field, false); })
@@ -983,9 +991,10 @@ export struct DesktopPluginSettings {
             })
         }
       }.width('100%')
+      // 同 `.hint`：12/1.5（18）、`label-tertiary`（fields.module.css:148-153）。
       Text(this.billingHint(this.field(WEB_API_SETTINGS, capability + 'Billing')))
-        .key('pluginSettingBillingHint-' + capability).fontSize(Fs.CAPTION).lineHeight(19).width('100%')
-        .fontColor($r('sys.color.font_secondary'))
+        .key('pluginSettingBillingHint-' + capability).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+        .fontColor($r('sys.color.font_tertiary'))
     }.width('100%').alignItems(HorizontalAlign.Start)
       // 与 Provider 同理：Billing 与 Field 同级，补回 `.field` 的上下 12 呼吸
       // （dsh-client-ui-primitives/src/settings-form/fields.module.css:3）。
@@ -1018,6 +1027,8 @@ export struct DesktopPluginSettings {
         TextInput({ text: this.keyDraft, placeholder: $r('app.string.desktop_plugin_settings_api_key_placeholder') })
           .key('pluginSetting-legacyApiKey')
           .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .backgroundColor($r('app.color.desktop_surface_layer3'))
           .margin({ top: 6 })
           .type(InputType.Password).showPasswordIcon(false).enabled(this.canEdit() && this.keyWritable)
           .onChange((value: string): void => { this.keyDraft = value; })
@@ -1179,7 +1190,7 @@ export struct DesktopPluginSettings {
           .enabled(this.canEdit() && this.hasDraft(SUBAGENT_SCOPE) && !this.subagentConflicted() &&
             (!this.subagentAuthorization().enabled || this.subagentAuthorization().routes.length > 0))
           .onClick((): void => { this.save(SUBAGENT_SCOPE); })
-      }.width('100%')
+      }.width('100%').padding({ top: Sp.L })
     }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL).alignItems(HorizontalAlign.Start)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
       .backgroundColor($r('app.color.desktop_surface_layer2'))
@@ -1271,7 +1282,7 @@ export struct DesktopPluginSettings {
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
           .key('pluginSettingsSave-worktree').enabled(this.canEdit() && this.hasDraft([WORKTREE_SETTINGS]))
           .onClick((): void => { this.save([WORKTREE_SETTINGS]); })
-      }.width('100%')
+      }.width('100%').padding({ top: Sp.L })
     }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
       .backgroundColor($r('app.color.desktop_surface_layer2'))

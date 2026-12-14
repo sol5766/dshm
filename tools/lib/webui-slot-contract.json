@@ -40,8 +40,10 @@
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-context-menu",
-      "surface": "webui-fallback",
-      "note": "原生上下文菜单按原版注册项压平成菜单项，不画原版图标"
+      "surface": "native",
+      "mode": "shell-overlay",
+      "via": "shell.overlay",
+      "note": "菜单兜底回退 shell-overlay 时整段挂载原版菜单 portal，图标槽随原版菜单项渲染；native-menu 投影只保留 iconKey，不挂原版图标渲染器"
     },
     {
       "id": "conversation.approval.detail",
@@ -98,8 +100,10 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "note": "assistant-step 节点注册树声明的图片正文子槽（register-node-renderers.ts:64），渲染点在 AssistantMarkdown.tsx:127，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版图片渲染器"
     },
     {
       "id": "conversation.chat.node",
@@ -115,8 +119,10 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效"
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "note": "assistant-step 节点注册树声明的推理正文子槽（register-node-renderers.ts:63），渲染点在 ReasoningRow.tsx:80，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版推理渲染器"
     },
     {
       "id": "conversation.chat.text-interaction",

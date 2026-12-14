@@ -73,6 +73,13 @@ const FILES = {
   pluginSurface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   menuList: 'entry/src/main/ets/desktop/DesktopMenuList.ets',
   materialKit: 'platform/src/main/ets/ui/ImmersiveMaterialKit.ets',
+  notices: 'entry/src/main/ets/desktop/DesktopTranscriptNotices.ets',
+  planChip: 'entry/src/main/ets/desktop/DesktopPlanModeChip.ets',
+  modelPicker: 'entry/src/main/ets/desktop/DesktopModelPicker.ets',
+  voiceInput: 'entry/src/main/ets/desktop/DesktopVoiceInput.ets',
+  queueDock: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
+  contextMeter: 'entry/src/main/ets/desktop/DesktopContextMeter.ets',
+  fileCard: 'entry/src/main/ets/desktop/DesktopMessageFileCard.ets',
 };
 
 /**
@@ -685,6 +692,248 @@ function checkHeaderHairline(texts, problems) {
   }
 }
 
+/** 判据 16：Hero 原版选项钮对齐 WebUI `.workspace`。
+ *
+ * WebUI `HeroShell.module.css:152-167`：`min-height: 28px`、`padding: 0 8px`、
+ * `border-radius: var(--dsw-radius-sm)`（8）、`font-size: 13px / line-height: 20px /
+ * font-weight: 500`、透明底；hover/展开取 `interactive-bg-hover`（:169-176）。
+ * 原生按钮 key `desktopHeroOriginalOptions`；字号档 `DESKTOP_TYPE_TABLE`=13、行高
+ * `DESKTOP_TYPE_SMALL_LINE`=20、圆角 `DESKTOP_RADIUS_SM`=8 已在共享数值档。
+ */
+function checkHeroWorkspaceButton(texts, problems) {
+  const text = texts.pane;
+  const rel = FILES.pane;
+  if (text.length === 0) return;
+  const at = text.indexOf("'desktopHeroOriginalOptions'");
+  if (at < 0) {
+    problems.push(`✗ ${rel}：找不到 Hero 原版选项钮 \`desktopHeroOriginalOptions\``);
+    return;
+  }
+  // 窗口取 key 两侧：字号/行高/字重落在按钮内部的 Text（ButtonAttribute 没有 lineHeight），
+  // 在 key 之前；几何/hover 在 key 之后。两侧各留足余量，仍以 key 为唯一锚点。
+  const block = text.slice(Math.max(0, at - 700), at + 1200);
+  const anchors = [
+    [/\.fontSize\(DESKTOP_TYPE_TABLE\)/, '字号 13（xs-strong-13）'],
+    [/\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/, '行高 20px'],
+    [/\.fontWeight\(FontWeight\.Medium\)/, '字重 500'],
+    [/\.height\(28\)/, '高度 28px'],
+    [/\.padding\(\{\s*left:\s*8,\s*right:\s*8\s*\}\)/, '内边距 0 8px'],
+    [/\.borderRadius\(DESKTOP_RADIUS_SM\)/, '圆角 sm=8'],
+    [/\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/, '文字色显式绑 label-primary'],
+  ];
+  for (const [re, label] of anchors) {
+    if (!re.test(block)) {
+      problems.push(`✗ ${rel}：Hero 选项钮缺 ${label}（WebUI HeroShell.module.css:152-167 .workspace）`);
+    }
+  }
+}
+
+/** 判据 17：输入框右内边距对齐 WebUI `.input`。
+ *
+ * WebUI `InputBar.module.css:196`：`.input { padding: 4px 8px 0 14px }`；右内边距 8px，
+ * 滚动条沟槽由外层 `.scroll` 的 `margin-right: 4px`（:145-151）承担。原生此前右内边距 12，
+ * 比参考多留 4vp。
+ */
+function checkComposerEditorPadding(texts, problems) {
+  const text = texts.pane;
+  const rel = FILES.pane;
+  if (text.length === 0) return;
+  if (!/\.padding\(\{\s*left:\s*14,\s*right:\s*8,\s*top:\s*4\s*\}\)/.test(text)) {
+    problems.push(`✗ ${rel}：输入框内边距未对齐 WebUI \`.input\`（InputBar.module.css:196）：`
+      + '应为 `{ left: 14, right: 8, top: 4 }`');
+  }
+  if (/\.padding\(\{\s*left:\s*14,\s*right:\s*12,\s*top:\s*4\s*\}\)/.test(text)) {
+    problems.push(`✗ ${rel}：输入框右内边距仍为 12（WebUI \`.input\` 右内边距是 8）`);
+  }
+}
+
+/** 判据 18：第二轮会话区几何（G-4 卡描边 / G-5 页签行高 / G-2 附件条 / G-3 通知 pill）。 */
+function checkRound2ConversationGeometry(texts, problems) {
+  const text = texts.pane;
+  const rel = FILES.pane;
+  if (text.length === 0) return;
+
+  // G-4：输入卡描边走 elevation-soft 的 0.5px l2 发丝，悬浮拖入才改品牌色。
+  if (!/\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('sys\.color\.brand'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/.test(text)) {
+    problems.push(`✗ ${rel}：输入卡描边未走 0.5px \`DESKTOP_HAIRLINE_BORDER\` + \`desktop_hairline_l2\``
+      + '（WebUI InputBar.module.css:68-69 / gradient-shadow-text.css:33,38-39）');
+  }
+  if (/\.border\(\{\s*width:\s*1,\s*radius:\s*28/.test(text)) {
+    problems.push(`✗ ${rel}：输入卡仍是 1px 实边（WebUI 描边是 0.5px l2 发丝档）`);
+  }
+
+  // G-5：页签字行高 16px（ConversationRoot.module.css:257）。
+  if (!/\.fontSize\(Fs\.COMPACT\)\.lineHeight\(16\)\.fontWeight\(FontWeight\.Medium\)/.test(text)) {
+    problems.push(`✗ ${rel}：视图页签 Text 缺行高 16（WebUI \`.tab\` line-height 16px）`);
+  }
+
+  // G-2：附件条容器 padding `2px 10px 0`（ComposerAttachments.module.css:3）；−6 负 margin 记平台限制。
+  if (!/\.padding\(\{\s*left:\s*10,\s*right:\s*10,\s*top:\s*2\s*\}\)/.test(text)) {
+    problems.push(`✗ ${rel}：附件条容器内边距未对齐 \`.rail\`（应为 { left: 10, right: 10, top: 2 }）`);
+  }
+  if (/\.padding\(\{\s*left:\s*12,\s*right:\s*12,\s*top:\s*10\s*\}\)/.test(text)) {
+    problems.push(`✗ ${rel}：附件条容器内边距仍是旧档 12/12/10（WebUI \`.rail\` 是 2/10/0）`);
+  }
+
+  // G-3：通知行收成 pill —— Column 内边距 4/8、圆角 md 12、hover 铺底，文字 12/18。
+  const noticeAt = text.indexOf("'desktopComposerSendNotice'");
+  if (noticeAt < 0) {
+    problems.push(`✗ ${rel}：找不到通知行 \`desktopComposerSendNotice\``);
+  } else {
+    const noticeBlock = text.slice(noticeAt - 500, noticeAt + 1200);
+    const noticeAnchors = [
+      [/\.padding\(\{\s*left:\s*8,\s*right:\s*8,\s*top:\s*4,\s*bottom:\s*4\s*\}\)/, 'pill 内边距 4/8'],
+      [/\.borderRadius\(Radius\.M\)/, 'pill 圆角 md=12'],
+      [/app\.color\.desktop_surface_hover/, 'pill hover 铺底'],
+      [/\.fontSize\(DESKTOP_TYPE_SMALL\)\.lineHeight\(DESKTOP_TYPE_BADGE_LINE\)/, '通知字 12/18'],
+    ];
+    for (const [re, label] of noticeAnchors) {
+      if (!re.test(noticeBlock)) {
+        problems.push(`✗ ${rel}：通知行缺 ${label}（WebUI InputBar.module.css:42-52 .notice）`);
+      }
+    }
+  }
+}
+
+/** 判据 19：第二轮共享控件几何（G-6 重试缩进 / G-10a 计划模式 / G-10b 模型选择 / G-10c 语音圆钮）。 */
+function checkRound2SharedControls(texts, problems) {
+  const notices = texts.notices;
+  if (notices.length > 0) {
+    // G-6：`.retryDetails` 左缩进 `22px + body delta`（MessageItem.module.css:247）。
+    if (!/private\s+retryDetailIndent\(\):\s*number\s*\{\s*return 22 \+ \(this\.fontSize - 14\);/.test(notices)) {
+      problems.push(`✗ ${FILES.notices}：缺 \`retryDetailIndent()\`（应为 22 + body delta，WebUI :247）`);
+    }
+    if (!/\.padding\(\{\s*left: this\.retryDetailIndent\(\) \}\)/.test(notices)) {
+      problems.push(`✗ ${FILES.notices}：重试详情缩进未接 \`retryDetailIndent()\``);
+    }
+    if (/\.padding\(\{\s*left: 14 \}\)/.test(notices)) {
+      problems.push(`✗ ${FILES.notices}：重试详情缩进仍是写死 14（WebUI 是 22 + body delta）`);
+    }
+  }
+
+  const planChip = texts.planChip;
+  if (planChip.length > 0) {
+    // G-10a：计划模式 chip 行高 20（PlanModeControl.module.css:21-22）。
+    if (!/\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/.test(planChip)) {
+      problems.push(`✗ ${FILES.planChip}：chip Text 缺行高 20（WebUI \`.chip\` line-height 20px）`);
+    }
+  }
+
+  const modelPicker = texts.modelPicker;
+  if (modelPicker.length > 0) {
+    // G-10b：模型选择 trigger 两条文案行高 20（ModelSelect.module.css:29）。
+    const pickerLineHeights = modelPicker.match(/\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/g)?.length ?? 0;
+    if (pickerLineHeights < 2) {
+      problems.push(`✗ ${FILES.modelPicker}：trigger 文案行高 20 仅 ${pickerLineHeights} 处，至少 2 处`
+        + '（WebUI `.trigger` line-height 20px）');
+    }
+  }
+
+  const voiceInput = texts.voiceInput;
+  if (voiceInput.length > 0) {
+    // G-10c：语音 Action 圆钮常驻选择器底色（VoiceInput.module.css:4）。
+    if (!/app\.color\.composer_selector_fill/.test(voiceInput)) {
+      problems.push(`✗ ${FILES.voiceInput}：语音圆钮缺 \`composer_selector_fill\` 底色`
+        + '（WebUI `.roundButton` background --dsw-specific-selector）');
+    }
+  }
+}
+
+/** 判据 20：第三轮收口几何（G-11a 队列坞 / G-11b 上下文计量 / R-1 文件卡 / R-3·R-4 语音）。 */
+function checkRound3Geometry(texts, problems) {
+  const queueDock = texts.queueDock;
+  if (queueDock.length > 0) {
+    // G-11a：`.header` 与 `.row` 圆角 md 12（QueueDock.module.css:72,130）；`.count` 行高 24（:101）。
+    const radiusMd = queueDock.match(/\.borderRadius\(Radius\.M\)/g)?.length ?? 0;
+    if (radiusMd < 2) {
+      problems.push(`✗ ${FILES.queueDock}：header / row 的 md 圆角 12 仅 ${radiusMd} 处，至少 2 处`
+        + '（WebUI `.header`/`.row` radius-md）');
+    }
+    if (!/\.lineHeight\(DESKTOP_TYPE_BODY_LINE\)/.test(queueDock)) {
+      problems.push(`✗ ${FILES.queueDock}：计数文字缺行高 24（WebUI \`.count\` line-height 24px）`);
+    }
+  }
+
+  const contextMeter = texts.contextMeter;
+  if (contextMeter.length > 0) {
+    // G-11b：`.trigger` 竖向 padding 1px（ContextMeter.module.css:14）；行高 20 已在 Text 上。
+    if (!/\.padding\(\{\s*left:\s*8,\s*right:\s*8,\s*top:\s*1,\s*bottom:\s*1\s*\}\)/.test(contextMeter)) {
+      problems.push(`✗ ${FILES.contextMeter}：trigger 缺竖向 padding 1（WebUI \`.trigger\` padding 1px 8px）`);
+    }
+  }
+
+  const fileCard = texts.fileCard;
+  if (fileCard.length > 0) {
+    // R-1：`.fileCard` 描边 border-l2、底 input-major（MessageItem.module.css:314,316）。
+    if (!/app\.color\.desktop_hairline_l2/.test(fileCard)) {
+      problems.push(`✗ ${FILES.fileCard}：文件卡描边未取 \`desktop_hairline_l2\`（WebUI border-l2）`);
+    }
+    if (!/app\.color\.desktop_surface_layer2/.test(fileCard)) {
+      problems.push(`✗ ${FILES.fileCard}：文件卡底色未取 \`desktop_surface_layer2\`（WebUI input-major）`);
+    }
+    if (/app\.color\.workspace_border/.test(fileCard)) {
+      problems.push(`✗ ${FILES.fileCard}：文件卡描边仍用偏重的 \`workspace_border\`（应回 border-l2）`);
+    }
+    if (/app\.color\.workspace_panel/.test(fileCard)) {
+      problems.push(`✗ ${FILES.fileCard}：文件卡底色仍用 \`workspace_panel\`（应回 input-major 档）`);
+    }
+  }
+
+  const voiceInput = texts.voiceInput;
+  if (voiceInput.length > 0) {
+    // R-3：圆钮 hover 换 hover-solid（VoiceInput.module.css:6）。
+    if (!/app\.color\.desktop_surface_hover_solid/.test(voiceInput)) {
+      problems.push(`✗ ${FILES.voiceInput}：圆钮缺 hover-solid 档（WebUI \`.roundButton:hover\`）`);
+    }
+    // R-4：静止 `.trigger` 盒 28（VoiceInput.module.css:1）。
+    const idleBlock = voiceInput.slice(voiceInput.indexOf("'desktopVoiceStart'") - 220,
+      voiceInput.indexOf("'desktopVoiceStart'") + 120);
+    if (!/\.width\(28\)\.height\(28\)/.test(idleBlock)) {
+      problems.push(`✗ ${FILES.voiceInput}：静止入口钮盒未对齐 28（WebUI \`.trigger\` width 28px）`);
+    }
+  }
+}
+
+/**
+ * 判据 21：assistant-render 正文槽注册计数接线（方案 A：surface 回调 ⇒ Workspace @State ⇒ pane @Prop）。
+ *
+ * 链路：`DesktopNativePluginSurface` 把快照 `chatBodySlotCount` 落成 @State 并经 `onChatBodySlots`
+ * 回调上提；`DesktopWorkspace` 收为 `@State chatBodySlotCount` 并透传 pane；`DesktopConversationPane`
+ * 的 `showsOriginalAssistantRender` 判定为「围栏 OR count>0」。count 默认 0，无插件场景行为不变。
+ */
+function checkRound5ChatBodySlots(texts, problems) {
+  const pane = texts.pane;
+  const surface = texts.pluginSurface;
+  const workspace = texts.workspace;
+
+  if (!/@Prop\s+chatBodySlotCount:\s*number\s*=\s*0/.test(pane)) {
+    problems.push(`✗ ${FILES.pane}：缺 ` + '`@Prop chatBodySlotCount: number = 0`（计数未透传到面板）');
+  }
+  if (!/replyHasMarkdownFence\(tail\.text\)\s*\|\|\s*this\.chatBodySlotCount\s*>\s*0/.test(pane)) {
+    problems.push(`✗ ${FILES.pane}：原版渲染入口判定未含「围栏 || count>0」臂`);
+  }
+
+  if (!/onChatBodySlots:\s*\(count:\s*number,\s*names:\s*string\[\]\)/.test(surface)) {
+    problems.push(`✗ ${FILES.pluginSurface}：缺 ` + '`onChatBodySlots(count, names)` 回调声明');
+  }
+  if (!/this\.onChatBodySlots\(/.test(surface)) {
+    problems.push(`✗ ${FILES.pluginSurface}：回调未被调用（计数没有上提到宿主）`);
+  }
+  if (!/snapshot\.chatBodySlotCount/.test(surface)) {
+    problems.push(`✗ ${FILES.pluginSurface}：未读快照 ` + '`chatBodySlotCount`');
+  }
+
+  if (!/@State private chatBodySlotCount:\s*number\s*=\s*0/.test(workspace)) {
+    problems.push(`✗ ${FILES.workspace}：缺 ` + '`@State chatBodySlotCount`（宿主未收计数）');
+  }
+  if (!/chatBodySlotCount:\s*this\.chatBodySlotCount/.test(workspace)) {
+    problems.push(`✗ ${FILES.workspace}：计数未作为 ` + '`chatBodySlotCount` prop 透传给 pane');
+  }
+  if (!/onChatBodySlots:/.test(workspace)) {
+    problems.push(`✗ ${FILES.workspace}：会话视图面未接 ` + '`onChatBodySlots` 回填');
+  }
+}
+
 /**
  * 判据 13：PEND-01 API<26 弹窗回退卡片面口径在单源里成对登记。
  *
@@ -779,6 +1028,12 @@ function judge(root) {
   checkMenuDanger(texts, problems);
   checkFloatPane(texts, problems);
   checkHeaderHairline(texts, problems);
+  checkHeroWorkspaceButton(texts, problems);
+  checkComposerEditorPadding(texts, problems);
+  checkRound2ConversationGeometry(texts, problems);
+  checkRound2SharedControls(texts, problems);
+  checkRound3Geometry(texts, problems);
+  checkRound5ChatBodySlots(texts, problems);
   checkDialogFallbackContract(texts, problems);
   checkSettingsNavCell(texts, problems);
   return problems;
@@ -1023,6 +1278,135 @@ function selfTest(sourceRoot) {
       name: '㉝ 紧凑页签 minWidth 回 96（WebUI 紧凑档是 108）',
       fileKey: 'settingsPane',
       mutate: (text) => text.replace('? 108 : 0', '? 96 : 0'),
+    },
+    {
+      name: '㉞ Hero 选项钮回旧档（12 号字 / 30 高 / 无左右内边距，WebUI .workspace 是 13/20/28/0 8）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.fontSize\(DESKTOP_TYPE_TABLE\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)\.fontWeight\(FontWeight\.Medium\)/,
+        '.fontSize(DESKTOP_TYPE_SMALL)'),
+    },
+    {
+      name: '㉟ 输入框右内边距回 12（WebUI .input 右内边距是 8）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.padding\(\{\s*left:\s*14,\s*right:\s*8,\s*top:\s*4\s*\}\)/,
+        '.padding({ left: 14, right: 12, top: 4 })'),
+    },
+    {
+      name: '㊱ 输入卡描边回 1px workspace_border（WebUI 是 0.5px l2 发丝）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('sys\.color\.brand'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/,
+        ".border({ width: 1, radius: 28, color: $r('app.color.workspace_border') })"),
+    },
+    {
+      name: '㊲ 页签文字去掉行高 16（WebUI .tab line-height 16px）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.fontSize\(Fs\.COMPACT\)\.lineHeight\(16\)\.fontWeight\(FontWeight\.Medium\)/,
+        '.fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)'),
+    },
+    {
+      name: '㊳ 附件条内边距回旧档 12/12/10（WebUI .rail 是 2/10/0）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.padding\(\{\s*left:\s*10,\s*right:\s*10,\s*top:\s*2\s*\}\)/,
+        '.padding({ left: 12, right: 12, top: 10 })'),
+    },
+    {
+      name: '㊴ 通知行 pill 文字回 13/20（WebUI .notice 是 12/18 pill）',
+      fileKey: 'pane',
+      mutate: (text) => text.replaceAll(
+        /\.fontSize\(DESKTOP_TYPE_SMALL\)\.lineHeight\(DESKTOP_TYPE_BADGE_LINE\)/g,
+        '.fontSize(Fs.COMPACT).lineHeight(20)'),
+    },
+    {
+      name: '㊵ 重试详情缩进回写死 14（WebUI 是 22 + body delta）',
+      fileKey: 'notices',
+      mutate: (text) => text.replace(
+        /\.padding\(\{\s*left: this\.retryDetailIndent\(\) \}\)/,
+        '.padding({ left: 14 })'),
+    },
+    {
+      name: '㊶ Hero 选项钮去掉显式 label-primary 字色',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\.fontSize\(DESKTOP_TYPE_TABLE\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)\.fontWeight\(FontWeight\.Medium\)\n\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/,
+        '.fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)'),
+    },
+    {
+      name: '㊷ 计划模式 chip 去掉行高 20（WebUI .chip line-height 20px）',
+      fileKey: 'planChip',
+      mutate: (text) => text.replace(
+        /\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)\.fontWeight\(FontWeight\.Medium\)/,
+        '.fontWeight(FontWeight.Medium)'),
+    },
+    {
+      name: '㊸ 模型选择 trigger 去掉一条行高 20（应保留 2 处）',
+      fileKey: 'modelPicker',
+      mutate: (text) => text.replace(
+        /\.fontSize\(Fs\.COMPACT\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)(\r?\n\s*\.maxLines\(1\)\.textOverflow)/,
+        '.fontSize(Fs.COMPACT)$1'),
+    },
+    {
+      name: '㊹ 语音圆钮去掉选择器底色（WebUI .roundButton 有 selector 底）',
+      fileKey: 'voiceInput',
+      mutate: (text) => text.replaceAll(
+        /app\.color\.composer_selector_fill/g, 'Color.Transparent'),
+    },
+    {
+      name: '㊺ 队列坞 header / row 圆角回 S8（WebUI 是 md12）',
+      fileKey: 'queueDock',
+      mutate: (text) => text.replaceAll(/\.borderRadius\(Radius\.M\)/g, '.borderRadius(Radius.S)'),
+    },
+    {
+      name: '㊻ 队列坞计数文字去掉行高 24（WebUI .count 行高 24px）',
+      fileKey: 'queueDock',
+      mutate: (text) => text.replace(/\.lineHeight\(DESKTOP_TYPE_BODY_LINE\)/, ''),
+    },
+    {
+      name: '㊼ 上下文计量 trigger 去掉竖向 padding 1（WebUI .trigger 是 1px 8px）',
+      fileKey: 'contextMeter',
+      mutate: (text) => text.replace(
+        /\.padding\(\{\s*left:\s*8,\s*right:\s*8,\s*top:\s*1,\s*bottom:\s*1\s*\}\)/,
+        '.padding({ left: 8, right: 8 })'),
+    },
+    {
+      name: '㊽ 文件卡描边 / 底色回 workspace_border / workspace_panel（WebUI 是 border-l2 / input-major）',
+      fileKey: 'fileCard',
+      mutate: (text) => text
+        .replace(/app\.color\.desktop_hairline_l2/g, 'app.color.workspace_border')
+        .replace(/app\.color\.desktop_surface_layer2/g, 'app.color.workspace_panel'),
+    },
+    {
+      name: '㊾ 语音圆钮去掉 hover-solid 档（WebUI .roundButton:hover 换 hover-solid）',
+      fileKey: 'voiceInput',
+      mutate: (text) => text.replaceAll(
+        /app\.color\.desktop_surface_hover_solid/g, 'app.color.composer_selector_fill'),
+    },
+    {
+      name: '㊿ 语音静止入口钮盒回 32（WebUI .trigger 是 28）',
+      fileKey: 'voiceInput',
+      mutate: (text) => text.replace(
+        /\.width\(28\)\.height\(28\)/, '.width(32).height(32)'),
+    },
+    {
+      name: '51 原版渲染入口删掉 count 臂（回退成只看 Markdown 围栏）',
+      fileKey: 'pane',
+      mutate: (text) => text.replace(
+        /\(this\.replyHasMarkdownFence\(tail\.text\)\s*\|\|\s*this\.chatBodySlotCount\s*>\s*0\)/,
+        'this.replyHasMarkdownFence(tail.text)'),
+    },
+    {
+      name: '52 surface 不再回调 onChatBodySlots（计数上提链路断开）',
+      fileKey: 'pluginSurface',
+      mutate: (text) => text.replaceAll(/this\.onChatBodySlots\([^;]*\);/g, ''),
+    },
+    {
+      name: '53 Workspace 不再把 chatBodySlotCount 透传给 pane（prop 断链）',
+      fileKey: 'workspace',
+      mutate: (text) => text.replace(/\s*chatBodySlotCount:\s*this\.chatBodySlotCount,/, ''),
     },
   ];
 

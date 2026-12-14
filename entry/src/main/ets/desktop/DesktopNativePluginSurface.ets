@@ -3,7 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { KeyCode } from '@kit.InputKit';
 import { url } from '@kit.ArkTS';
 import { emitter } from '@kit.BasicServicesKit';
-import { getArray, getBoolean, getNumber, getRecord, getString, parseJson } from 'connection';
+import { getArray, getBoolean, getNumber, getRecord, getString, isStringArray, toStringArray, parseJson } from 'connection';
 import { INPUT_OVERLAY_PROXY_METHODS } from 'dshcompat';
 import type { InputOverlayProxy } from 'dshcompat';
 import { installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
@@ -223,6 +223,13 @@ const MAX_SECTIONS: number = 64;
 /** 菜单行上限：菜单模型同样来自页面，超量一律截断而不是无限建行。 */
 const MAX_MENU_ITEMS: number = 128;
 const MAX_TOAST_ACTION_REGIONS: number = 8;
+/** assistant-step 正文站注册清单上限：白名单本身只有两条，这里兜底异常页面的超长清单。 */
+const MAX_CHAT_BODY_SLOTS: number = 16;
+/** 与宿主 client.js 的 assistant-step 子槽白名单同口径；页面上报的槽名不在此列一律丢弃。 */
+const CHAT_BODY_SLOT_WHITELIST: string[] = [
+  'conversation.chat.reasoning.body',
+  'conversation.chat.message.images'
+];
 /** 分区按钮文案的字符上限：页面给的 label 只作为按钮文字，超长一律截断。 */
 const MAX_SECTION_LABEL_CHARS: number = 64;
 /** 侧栏「创建插件」草稿的字符上限：超长视为畸形动作，不交给宿主。 */
@@ -431,6 +438,13 @@ export interface DesktopNativePluginSnapshot {
   /** 左侧输入槽内容的固有宽 / 高（与右槽同口径）。 */
   inputOverlayLeftWidth: number;
   inputOverlayLeftHeight: number;
+  /**
+   * assistant-render：本次会话正文站（assistant-step seat）白名单正文槽里，
+   * 当前有插件注册的槽位数量（0 = 无注册，入口不按回复内容启发式点亮）。
+   */
+  chatBodySlotCount: number;
+  /** 上面计数对应的槽位 id 清单（按页面白名单顺序）；仅 assistant-render 消费。 */
+  chatBodySlotNames: string[];
 }
 
 export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot {
@@ -441,7 +455,8 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     dockTabMenuId: '', contentHeight: 0, inputTriggerRevision: -1,
     inputTriggerInsertText: '', inputTriggerInsertStart: -1, inputTriggerInsertEnd: -1, inputOverlayRegions: [],
     inputOverlayRightWidth: 0, inputOverlayRightHeight: 0,
-    inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0 };
+    inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0,
+    chatBodySlotCount: 0, chatBodySlotNames: [] };
 }
 
 /**
@@ -859,6 +874,19 @@ export function sameDesktopNativePluginSections(left: DesktopNativePluginSection
   return true;
 }
 
+/** 两份正文槽名清单是否相同（逐字段、含顺序）。相同就不再上提一次回调。 */
+export function sameDesktopNativePluginSlotNames(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** 两份菜单模型是否相同（逐字段、含顺序）。相同就不再整体替换 @State。 */
 export function sameDesktopNativePluginMenuItems(left: DesktopNativePluginMenuItem[],
   right: DesktopNativePluginMenuItem[]): boolean {
@@ -988,6 +1016,19 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     rawInputTriggerInsertStart >= 0 ? rawInputTriggerInsertStart : -1;
   const inputTriggerInsertEnd: number = Number.isSafeInteger(rawInputTriggerInsertEnd) &&
     rawInputTriggerInsertEnd >= inputTriggerInsertStart ? rawInputTriggerInsertEnd : -1;
+  // 正文站注册信号：槽名只放行白名单，计数由过滤后的清单现算（页面报的计数不能单独放大信号）。
+  const chatBodySlotNames: string[] = [];
+  const rawChatBodyNames: Object[] = getArray(root, 'chatBodySlotNames') ?? [];
+  const rawChatBodyNameList: string[] = isStringArray(rawChatBodyNames) ? toStringArray(rawChatBodyNames) : [];
+  for (let i = 0; i < rawChatBodyNameList.length && chatBodySlotNames.length < MAX_CHAT_BODY_SLOTS; i++) {
+    const name: string = rawChatBodyNameList[i];
+    const whitelisted: boolean = CHAT_BODY_SLOT_WHITELIST.some((entry: string): boolean => entry === name);
+    const duplicate: boolean = chatBodySlotNames.some((entry: string): boolean => entry === name);
+    if (whitelisted && !duplicate) {
+      chatBodySlotNames.push(name);
+    }
+  }
+  const chatBodySlotCount: number = chatBodySlotNames.length;
   const rows: Object[] = getArray(root, 'sections') ?? [];
   const sections: DesktopNativePluginSection[] = [];
   for (let i = 0; i < rows.length && sections.length < MAX_SECTIONS; i++) {
@@ -1044,7 +1085,9 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     inputOverlayRightWidth: parseInputOverlaySideSize(root, 'right', 'width'),
     inputOverlayRightHeight: parseInputOverlaySideSize(root, 'right', 'height'),
     inputOverlayLeftWidth: parseInputOverlaySideSize(root, 'left', 'width'),
-    inputOverlayLeftHeight: parseInputOverlaySideSize(root, 'left', 'height') };
+    inputOverlayLeftHeight: parseInputOverlaySideSize(root, 'left', 'height'),
+    chatBodySlotCount: chatBodySlotCount,
+    chatBodySlotNames: chatBodySlotNames };
 }
 
 @Component
@@ -1254,6 +1297,12 @@ export struct DesktopNativePluginSurface {
   private sidebarFooterLastError: string = '';
   /** 页脚高度变化回调：宿主据此在账号行之上让位（0 表示不需要让位）。 */
   onFooterHeight: (height: number) => void = (height: number): void => {};
+  /** assistant-render 正文槽注册计数（0 = 无注册）；只在快照结果变化时上提一次。 */
+  @State private chatBodySlotCount: number = 0;
+  private chatBodySlotNames: string[] = [];
+  /** 正文槽注册清单变化回调：count 为白名单内有注册的槽数，names 为对应槽名；0 / 空 = 无注册。 */
+  onChatBodySlots: (count: number, names: string[]) => void =
+    (_count: number, _names: string[]): void => {};
   /**
    * 页脚投影的目标宽度（vp）：宿主页是按宽档布局的（窄档侧栏会退成抽屉、页脚块被移出屏），
    * 所以 Web 视口保持整窗宽，再由页面把这个宽度钉到页脚块上，命中区也只留这一条。
@@ -1702,6 +1751,10 @@ export struct DesktopNativePluginSurface {
     this.sidebarFooterHeight = 0;
     this.sidebarFooterLastError = '';
     this.onFooterHeight(0);
+    // 正文槽注册清单同理：换宿主 / 重载时先收回上一轮的计数与槽名，避免旧会话注册项残留。
+    this.chatBodySlotCount = 0;
+    this.chatBodySlotNames = [];
+    this.onChatBodySlots(0, []);
     this.inputOverlayRegions = [];
     this.assistantTargetId = '';
     this.assistantTargetJson = '';
@@ -2264,7 +2317,8 @@ export struct DesktopNativePluginSurface {
       menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, error: "",
       attachmentRequested: false, commandDraftKind: "", commandDraftText: "", commandDraftContinue: false,
       sessionId: "", sidebarAction: "", sidebarPrompt: "",
-      dockTabMenuId: "", contentHeight: 0, revision: -1, insertText: "", insertStart: -1, insertEnd: -1 });
+      dockTabMenuId: "", contentHeight: 0, revision: -1, insertText: "", insertStart: -1, insertEnd: -1,
+      chatBodySlotCount: 0, chatBodySlotNames: [] });
     return `(function () {
       try {
         if (window.location.origin !== ${origin}) {
@@ -2442,7 +2496,9 @@ export struct DesktopNativePluginSurface {
           revision: Number.isSafeInteger(value.revision) ? value.revision : -1,
           insertText: typeof value.insertText === "string" ? value.insertText : "",
           insertStart: Number.isSafeInteger(value.insertStart) ? value.insertStart : -1,
-          insertEnd: Number.isSafeInteger(value.insertEnd) ? value.insertEnd : -1
+          insertEnd: Number.isSafeInteger(value.insertEnd) ? value.insertEnd : -1,
+          chatBodySlotNames: Array.isArray(value.chatBodySlotNames)
+            ? value.chatBodySlotNames.slice(0, ${MAX_CHAT_BODY_SLOTS}).filter((n) => typeof n === "string") : []
         });
       } catch (err) {
         return ${JSON.stringify(empty)};
@@ -2580,6 +2636,7 @@ export struct DesktopNativePluginSurface {
 
   private consume(text: string): void {
     const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
+    this.publishChatBodySlots(snapshot);
     // 主区 cordis 定向：目标插件的客户端半包还没注册它的面板 ⇒ 页面报这一条。
     // 页面已订阅 main / sidebar.panellist，半包载入后会自己重扫，所以这里只保持加载态、
     // 顺延桥接期限，不落失败卡，也绝不改成"随便挑一个面板"。
@@ -2932,6 +2989,23 @@ export struct DesktopNativePluginSurface {
    * 归属不符（桥尚未挂上 / 别的会话 / 外源空页）时不动目录。正文能否露出只由
    * `bodyReady = 精确会话 && ready` 决定，未就绪或不符时隐藏原版 Web 正文。
    */
+  /**
+   * 正文槽注册计数上提：只在读到的计数 / 清单与本地不一致时回调一次，避免每轮快照重绘宿主。
+   * 会话不匹配（换会话 / 桥未归属）一律回落 0 与空清单，不把旧会话的注册项带过来；
+   * 未绑定会话的形态（设置 / 目录引导）照收自身快照的 0。
+   */
+  private publishChatBodySlots(snapshot: DesktopNativePluginSnapshot): void {
+    const sessionBound: boolean = this.sessionId.trim().length === 0 || snapshot.sessionId === this.sessionId;
+    const nextCount: number = sessionBound ? snapshot.chatBodySlotCount : 0;
+    const nextNames: string[] = sessionBound ? snapshot.chatBodySlotNames : [];
+    if (this.chatBodySlotCount !== nextCount ||
+      !sameDesktopNativePluginSlotNames(this.chatBodySlotNames, nextNames)) {
+      this.chatBodySlotCount = nextCount;
+      this.chatBodySlotNames = nextNames.slice();
+      this.onChatBodySlots(nextCount, nextNames.slice());
+    }
+  }
+
   private applyConversationViewsSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
     // 目录是否已有可信结论；会话 id 一致不算，启动快照同样带着注入的 id。

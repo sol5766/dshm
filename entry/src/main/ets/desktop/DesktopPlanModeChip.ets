@@ -3,6 +3,7 @@ import { curves } from '@kit.ArkUI';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
+import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 
 @Component
 export struct DesktopPlanModeChip {
@@ -77,7 +78,9 @@ export struct DesktopPlanModeChip {
           Image(!this.locked && !this.leaving && (this.hovered || this.focused) ?
             $r('app.media.dsh_plan_mode_close') : $r('app.media.dsh_plan_mode_icon'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_plan_mode_label')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+          // `.chip` 行高 20px（PlanModeControl.module.css:22），13/20/500。
+          Text($r('app.string.desktop_plan_mode_label')).fontSize(Fs.COMPACT)
+            .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.brand')).accessibilityLevel('no')
         }
       }.key('desktopComposerPlanExit').height(28).constraintSize({ minWidth: 34 }).borderRadius(Radius.S)

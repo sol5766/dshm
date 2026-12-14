@@ -106,6 +106,14 @@ export struct DesktopTranscriptNoticeRow {
     return this.secondaryFontSize + 7;
   }
 
+  /**
+   * `.retryDetails` 左缩进 `calc(22px + --dsh-content-font-delta)`（MessageItem.module.css:247），
+   * 增量取正文（body）档，不是次档；body 默认 14 时缩进 22。
+   */
+  private retryDetailIndent(): number {
+    return 22 + (this.fontSize - 14);
+  }
+
   @Builder
   private Retry() {
     Column({ space: 3 }) {
@@ -133,7 +141,7 @@ export struct DesktopTranscriptNoticeRow {
             Span(this.reason(this.notice?.retry?.failure)).fontColor($r('sys.color.font_tertiary'))
           }.fontSize(this.secondaryFontSize).lineHeight(this.detailsLineHeight()).copyOption(CopyOptions.LocalDevice)
         }.key(`desktopTranscriptRetryDetail-${this.notice?.id ?? ''}`)
-          .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 14 })
+          .width('100%').alignItems(HorizontalAlign.Start).padding({ left: this.retryDetailIndent() })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

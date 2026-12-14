@@ -86,6 +86,8 @@ const FAMILIES = [
     '会话行菜单项由原生菜单按原版注册项压平'],
   [/^contextMenu\.content$/, 'native', 'native-menu',
     '上下文菜单按原版 resolve/select 压平成原生菜单项'],
+  [/^contextMenu\.icon$/, 'native', 'shell-overlay',
+    '原版菜单兜底回退 shell-overlay 时整段挂入原版菜单 portal，图标槽随菜单项渲染；native-menu 投影只保留 iconKey', 'shell.overlay'],
   [/^shell\.overlay$/, 'native', 'shell-overlay',
     '整壳浮层用原版 contextMenus.open 上屏，正文 CSS 收起'],
   [/^sidebar\.session\.row\./, 'native', 'sidebar-session-row',
@@ -102,6 +104,8 @@ const FAMILIES = [
     '审批详情由原版审批卡内部渲染；原生审批是自绘面，未承载它'],
   [/^conversation\.chat\.node$/, 'native', 'assistant-render',
     '正文节点渲染扩展按节点投影；逐槽未单独核验'],
+  [/^conversation\.chat\.(reasoning\.body|message\.images)$/, 'native', 'assistant-render',
+    'assistant-step 注册树声明的正文子槽，随 conversation.chat.node 整段渲染', 'conversation.chat.node'],
   [/^conversation\.chat\.user\.before$/, 'native', 'user-before',
     '用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展'],
   [/^conversation\.hero\.options$/, 'native', 'hero-options',
@@ -121,7 +125,7 @@ const FALLBACK_NOTES = [
     '属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看'],
   [/^settings\./,
     '原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载'],
-  [/^conversation\.chat\.(flow|commandview|message\.images|reasoning\.body|markdown\.fence|text-interaction)$/,
+  [/^conversation\.chat\.(flow|commandview|markdown\.fence|text-interaction)$/,
     '原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效'],
   [/^(conversation\.trajectory\.images|conversation\.user\.text\.node|conversation\.chat\.user\.images)$/,
     '原生消息与轨迹用自己的渲染器，原版图片/文本节点渲染器不在原生正文链上'],
@@ -131,8 +135,6 @@ const FALLBACK_NOTES = [
     '原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上'],
   [/^(shell\.quota-notice|workspace\.toast)$/,
     '原生有自己的额度提示与 toast 呈现，原版 overlay toast 不原样复用'],
-  [/^contextMenu\.icon$/,
-    '原生上下文菜单按原版注册项压平成菜单项，不画原版图标'],
   [/^(shell\.(leading|bottom)|sidebar|sidebar\.brand\.(mark|name)|conversation\.header|conversation\.header\.leading|conversation\.session)$/,
     '属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载']
 ];
@@ -388,6 +390,12 @@ function main() {
     viaMissing.slots.find((row) => row.surface === 'native').via = 'synthetic.no.such.slot';
     expectFail('via 指向不存在的父槽', viaMissing);
 
+    // via 父槽虽然已转正，但两边 mode 必须一致；跨模式借父槽也要判红。
+    const viaMismatch = clone();
+    const mismatchRow = viaMismatch.slots.find((row) => row.id === 'shell.overlay');
+    mismatchRow.via = 'contextMenu.content';
+    expectFail('via 父槽模式不一致', viaMismatch);
+
     // 台账漂移：家族表已判原生的槽退回 webui-fallback，必须判红（2026-12-14 footer 的真实形态）。
     const footerDrift = clone();
     const footerRow = footerDrift.slots.find((row) => row.id === 'sidebar.footer.action');
@@ -395,6 +403,30 @@ function main() {
     delete footerRow.mode;
     footerRow.note = '属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载';
     expectFail('家族表判原生的槽在台账里退回 webui-fallback', footerDrift);
+
+    // 本轮新增家族：contextMenu.icon 判 shell-overlay；退回 fallback 同样必须判红。
+    const iconDrift = clone();
+    const iconRow = iconDrift.slots.find((row) => row.id === 'contextMenu.icon');
+    iconRow.surface = 'webui-fallback';
+    delete iconRow.mode;
+    delete iconRow.via;
+    iconRow.note = '原生上下文菜单按原版注册项压平成菜单项，不画原版图标';
+    expectFail('家族表判原生的 contextMenu.icon 退回 webui-fallback', iconDrift);
+
+    // 第二轮：assistant-step 正文子槽判 assistant-render；退回 fallback 同样必须判红（两条各一）。
+    const bodyDrift = (slotId) => {
+      const mutated = clone();
+      const row = mutated.slots.find((entry) => entry.id === slotId);
+      row.surface = 'webui-fallback';
+      delete row.mode;
+      delete row.via;
+      row.note = '原生会话正文用自己的渲染器；原版正文渲染器只在整段渲染或原版 WebUI 里生效';
+      return mutated;
+    };
+    expectFail('家族表判原生的 reasoning.body 退回 webui-fallback',
+      bodyDrift('conversation.chat.reasoning.body'));
+    expectFail('家族表判原生的 message.images 退回 webui-fallback',
+      bodyDrift('conversation.chat.message.images'));
 
     const extraCore = {
       root: base.root,
@@ -407,7 +439,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log('自检通过：8 类变异体全部判红');
+    console.log('自检通过：12 类变异体全部判红');
   }
 
   const errors = validateContract(contract, core, modes);

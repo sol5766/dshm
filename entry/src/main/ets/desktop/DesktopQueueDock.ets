@@ -10,6 +10,7 @@ import type { DesktopMediaAttachment } from './DesktopAttachments';
 import { desktopFileTypeIcon } from './DesktopFileType';
 import { DesktopReferenceMessage } from './DesktopReferenceMessage';
 import { DesktopSkill, desktopMayHaveSkillReference } from './DesktopSkills';
+import { DESKTOP_TYPE_BODY_LINE } from './DesktopSurfaceTokens';
 
 interface DesktopQueueDockRow {
   row: DesktopQueuedPrompt;
@@ -238,6 +239,8 @@ export struct DesktopQueueDock {
         }
       }
     }.width('100%').constraintSize({ minHeight: 36 }).padding({ left: 12, right: 5, top: 4, bottom: 4 })
+      // `.row` 圆角 radius-md 12（QueueDock.module.css:130）。
+      .borderRadius(Radius.M)
       .borderWidth({ top: this.rows[0]?.id === row.id ? 0 : 0.5 }).borderColor($r('app.color.workspace_border'))
   }
 
@@ -247,8 +250,9 @@ export struct DesktopQueueDock {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 10 }) {
             this.Icon($r('app.media.dsh_queue_queue_outline'), 16)
+            // `.count` 行高 24px（QueueDock.module.css:101），13/24/500；24 取正文行高档。
             Text($r('app.string.desktop_queue_count', this.rows.length)).fontSize(Fs.COMPACT)
-              .fontWeight(FontWeight.Medium).layoutWeight(1)
+              .lineHeight(DESKTOP_TYPE_BODY_LINE).fontWeight(FontWeight.Medium).layoutWeight(1)
             if (!this.listVisible() && this.rows.some((row: DesktopQueuedPrompt): boolean => row.sending === true)) {
               this.Sending()
             }
@@ -256,7 +260,8 @@ export struct DesktopQueueDock {
               $r('app.media.dsh_queue_chevron_up_outline'))
           }.width('100%')
         }.key('desktopQueueToggle').width('100%').height(36).padding({ left: 12, right: 12 })
-          .borderRadius(Radius.S).focusOnTouch(false).enabled(!this.interactionActive())
+          // `.header` 圆角 radius-md 12（QueueDock.module.css:72）。
+          .borderRadius(Radius.M).focusOnTouch(false).enabled(!this.interactionActive())
           .accessibilityText($r('app.string.desktop_queue_count', this.rows.length))
           .accessibilityStateDescription(this.listVisible() ? $r('app.string.desktop_queue_expanded') :
             $r('app.string.desktop_queue_collapsed'))

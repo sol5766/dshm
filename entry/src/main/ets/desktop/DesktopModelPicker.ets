@@ -8,7 +8,7 @@ import { desktopFilterModelGroups, desktopModelEffort, desktopModelMatches } fro
 import type { DesktopModelCatalog, DesktopModelFailure, DesktopModelGroup } from './DesktopModelCatalog';
 import { controlMaterial, motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 
 @Component
 export struct DesktopModelPicker {
@@ -455,10 +455,13 @@ export struct DesktopModelPicker {
           // 宽态只显示文字：WebUI 的 .triggerIcon 默认 display:none，只有放不下文字时才用图标替换
           // （ModelSelect.module.css:69-80）。原先宽态也挂了一枚常驻的数据图标，比参考多一个元素。
           this.Badge(this.selectedModel())
-          Text(this.modelCaption()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          // `.trigger` 行高 20px（ModelSelect.module.css:29），13/20/400。
+          Text(this.modelCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 360 })
           if (this.triggerEffortCaption()) {
-            Text(this.triggerEffortCaption()).fontSize(Fs.COMPACT).maxLines(1).fontColor($r('sys.color.font_tertiary'))
+            Text(this.triggerEffortCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+              .maxLines(1).fontColor($r('sys.color.font_tertiary'))
           }
           if (this.saving) { LoadingProgress().width(13).height(13) }
           else {

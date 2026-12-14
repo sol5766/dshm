@@ -1478,6 +1478,22 @@ function liveEntries(ctx, name) {
 	return [];
 }
 
+/**
+ * 会话正文站注册信号：统计 assistant-step seat 白名单槽里当前有插件注册的条目。
+ * 只认台账真实读数（`entriesOfSlot` / `entries`）；读不到一律返回空清单，不造假信号，
+ * 也不把「回复含 Markdown 围栏」这类内容启发式当成有注册者。
+ * @param ctx - 客户端根上下文。
+ * @returns 白名单内当前有注册条目的槽位名清单（按白名单顺序，永不为 null）。
+ */
+function readRegisteredChatBodySlots(ctx) {
+	const registered = [];
+	for (const name of ASSISTANT_RENDER_CHAT_BODY_SLOTS) {
+		const entries = liveEntries(ctx, name);
+		if (entries !== null && entries !== undefined && entries.length > 0) registered.push(name);
+	}
+	return registered;
+}
+
 /** 当前 main 槽位里真实存在的 keyed key 集合（`selectPanel` 的准入集合，取自 `entries()`）。 */
 function readMainKeys(ctx) {
 	const keys = new Set();
@@ -6393,6 +6409,12 @@ const ASSISTANT_RENDER_VISIBLE_ATTR = 'data-dshm-native-assistant-render-visible
 const ASSISTANT_RENDER_ROOT_SELECTOR = '[' + ASSISTANT_RENDER_ROOT_ATTR + ']';
 const ASSISTANT_RENDER_VISIBLE_SELECTOR = '[' + ASSISTANT_RENDER_VISIBLE_ATTR + ']';
 const ASSISTANT_RENDER_SEAT_SELECTOR = '[data-chat-flow-kind="assistant-step"]';
+// assistant-step 注册树声明的正文子槽（核心 register-node-renderers.ts 的 assistant-step
+// children）：注册信号只统计这些真正落在助手消息 seat 内的槽位；视图级 / 独立节点 kind 不纳入。
+const ASSISTANT_RENDER_CHAT_BODY_SLOTS = [
+	'conversation.chat.reasoning.body',
+	'conversation.chat.message.images'
+];
 // user-before：与助手消息面共用会话 / 目标 / 状态骨架；页面侧独立产出一个
 // `data-dshm-native-user-before=<messageId>` 标记，值必须逐字命中目标消息，并写共享
 // `data-dshm-native-plugin-session=<sessionId>`。内容只认该标记自身：元素子节点（图标 / 图片 / 控件）或非空文本都算内容。
@@ -6817,6 +6839,7 @@ function assistantActionsSnapshot(state) {
 		? ''
 		: (state.error.length > 0 ? state.error : scan.status);
 	const target = state.target;
+	const chatBodySlotNames = Array.isArray(state.chatBodySlots) ? state.chatBodySlots : [];
 	return {
 		mode: state.mode,
 		ready: scan.status === 'ready',
@@ -6827,7 +6850,10 @@ function assistantActionsSnapshot(state) {
 		seq: target !== null ? target.seq : -1,
 		children: scan.children,
 		status: scan.status,
-		error
+		error,
+		// 注册驱动的入口信号：白名单正文槽当前有插件注册的数量与槽名清单（0 = 无注册）。
+		chatBodySlotCount: chatBodySlotNames.length,
+		chatBodySlotNames
 	};
 }
 
@@ -6853,7 +6879,9 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		mode: effective,
 		target,
 		toastOwner: null,
-		error: target !== null ? '' : 'assistant-actions-target-invalid'
+		error: target !== null ? '' : 'assistant-actions-target-invalid',
+		// assistant-step seat 白名单槽的当前注册清单；effect 内现读并随台账订阅刷新。
+		chatBodySlots: []
 	};
 	const bridge = {
 		mode: effective,
@@ -6866,6 +6894,17 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
 		if (root !== null) root.setAttribute(MODE_ATTR, effective);
 		globalThis[SURFACE_GLOBAL] = bridge;
+
+		// 注册驱动的正文入口：首帧现读白名单注册清单，之后随台账订阅刷新；读数缺失即空，不臆造。
+		const refreshChatBodySlots = () => { state.chatBodySlots = readRegisteredChatBodySlots(ctx); };
+		refreshChatBodySlots();
+		const offChatBodySubs = ASSISTANT_RENDER_CHAT_BODY_SLOTS.map((name) => {
+			try {
+				if (typeof ctx.slots.subscribe !== 'function') return () => {};
+				const off = ctx.slots.subscribe(name, refreshChatBodySlots);
+				return typeof off === 'function' ? off : () => {};
+			} catch (error) { return () => {}; }
+		});
 
 		let cssTag = null;
 		if (typeof document !== 'undefined' && document !== null && document.head) {
@@ -6996,6 +7035,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 
 		return () => {
 			stopBind();
+			for (const off of offChatBodySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
 			if (cardObserver !== null) cardObserver.disconnect();
 			if (renderObserver !== null) renderObserver.disconnect();
 			if (userBeforeObserver !== null) userBeforeObserver.disconnect();

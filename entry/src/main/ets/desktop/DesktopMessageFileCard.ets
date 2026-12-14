@@ -59,8 +59,10 @@ export struct DesktopMessageFileCard {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.key(this.nodeKey).width(240).constraintSize({ minHeight: 64, maxWidth: '100%' })
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-      .border({ width: 0.5, radius: 16, color: $r('app.color.workspace_border') })
-      .backgroundColor($r('app.color.workspace_panel'))
+      // `.fileCard` 描边 border-l2（MessageItem.module.css:314）、底 input-major（:316，
+      // 亮 bluish-00 白 / 暗 bluish-850 #2C2C2E）；对应原生 desktop_hairline_l2 / desktop_surface_layer2。
+      .border({ width: 0.5, radius: 16, color: $r('app.color.desktop_hairline_l2') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
       .onHover((hovered: boolean): void => { this.hoverName(hovered); })
       .bindPopup(this.showName, { builder: this.FullName(), placement: Placement.Top, targetSpace: 6,
         enableArrow: false, focusable: false, mask: false, autoCancel: false,

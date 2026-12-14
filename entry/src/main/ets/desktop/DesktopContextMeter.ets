@@ -228,7 +228,9 @@ export struct DesktopContextMeter {
             Text(this.reading()).key('desktopContextMeterReading').fontSize(Fs.CAPTION).lineHeight(20)
               .fontColor(this.detailsOpen || this.hovered ? $r('sys.color.font_secondary') : this.mutedInk())
           }
-        }.key('desktopContextMeter').id('desktopContextMeter').height(22).padding({ left: 8, right: 8 }).borderRadius(Radius.S)
+        // `.trigger` 竖向 padding 1px、行高 20（ContextMeter.module.css:14,23）；盒高 22 = 20 + 1 + 1。
+        }.key('desktopContextMeter').id('desktopContextMeter').height(22)
+          .padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.S)
           .focusOnTouch(false).accessibilityText(this.accessibilityLabel()).accessibilitySelected(this.detailsOpen)
           .backgroundColor(this.detailsOpen || this.hovered ? this.trackFill() : Color.Transparent)
           .onClick((): void => { this.toggleDetails(); }).onHover((value: boolean): void => { this.hoverChanged(value); })

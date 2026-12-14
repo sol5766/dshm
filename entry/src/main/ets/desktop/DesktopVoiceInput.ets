@@ -35,6 +35,7 @@ export struct DesktopVoiceInput {
   @State private status: ResourceStr = '';
   @State private pending: string = '';
   @State private levels: number[] = [];
+  @State private roundHover: boolean = false;
   private capture?: DesktopVoiceCapture;
   private provider: string = '';
   private language: string = '';
@@ -178,16 +179,22 @@ export struct DesktopVoiceInput {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(size).height(size).fillColor($r('sys.color.font_secondary'))
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
+    // `.roundButton` 32×32 圆形、`--dsw-specific-selector` 铺底（VoiceInput.module.css:4）；
+    // `:hover:not(:disabled)` 换 `interactive-bg-hover-solid`（:6）。各 Action 按相位互斥，共用一枚 hover 态。
     }.width(32).height(32).padding(0).focusOnTouch(false).key(key).accessibilityText(label).onClick(click)
+      .onHover((hovered: boolean): void => { this.roundHover = hovered; })
+      .backgroundColor(this.roundHover ? $r('app.color.desktop_surface_hover_solid')
+        : $r('app.color.composer_selector_fill'))
   }
 
   build() {
     Row({ space: 2 }) {
       if (this.phase === 'idle') {
+        // `.trigger` 宽 28（VoiceInput.module.css:1），幽灵透明底；图标尺寸 CSS 未规定，保留 18。
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }.width(32).height(32).padding(0).focusOnTouch(false).enabled(!this.locked && this.host !== undefined)
+        }.width(28).height(28).padding(0).focusOnTouch(false).enabled(!this.locked && this.host !== undefined)
           .key('desktopVoiceStart').accessibilityText($r('app.string.desktop_voice_start'))
           .onClick((): void => { this.start(); })
       } else {

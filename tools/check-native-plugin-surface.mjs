@@ -2289,6 +2289,67 @@ function checkActionCard(source) {
 }
 
 /*
+ * assistant-render 正文站注册信号（第二轮）：
+ *   · 入口条件由「回复含 Markdown 围栏」的内容启发式，改成按插件注册情况驱动；
+ *   · 宿主 client.js 只统计 assistant-step 注册树白名单内的正文槽读数（entriesOfSlot/entries），
+ *     读数缺失即空，不臆造；快照沿既有 assistant-actions 快照通道透出计数与槽名清单；
+ *   · ArkUI 侧快照类型字段为 `chatBodySlotCount: number` / `chatBodySlotNames: string[]`。
+ */
+function checkAssistantRenderChatBodySignal(source) {
+  const timers = [];
+  const slotsFixture = (registered) => ({
+    entriesOfSlot: (name) => registered.includes(name) ? [{}] : [],
+    entries: (name) => registered.includes(name) ? [{}] : [],
+    subscribe: () => () => {}
+  });
+  const bootSignal = (registered) => boot(source, 'assistant-render', {
+    ctx: { slots: slotsFixture(registered) },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'reply', turn: 4, seq: 20 },
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: (run) => { timers.push(run); return timers.length; },
+      clearTimeout: () => {},
+      innerHeight: 800
+    },
+    querySelectorAll: () => []
+  });
+
+  // 无注册：计数 0、清单空，不按回复内容启发式点亮入口。
+  const empty = bootSignal([]);
+  let snapshot = empty.api.snapshot();
+  assert.equal(snapshot.chatBodySlotCount, 0, 'an unregistered body slot must report count 0');
+  assert.deepEqual(owned(snapshot.chatBodySlotNames), []);
+
+  // 白名单内一条注册：计数 1，清单逐字给出该槽名。
+  const one = bootSignal(['conversation.chat.message.images']);
+  snapshot = one.api.snapshot();
+  assert.equal(snapshot.chatBodySlotCount, 1, 'a registered whitelist slot must count 1');
+  assert.deepEqual(owned(snapshot.chatBodySlotNames), ['conversation.chat.message.images']);
+
+  // 两条都注册：计数 2，顺序按白名单（reasoning.body 在前）。
+  const both = bootSignal(['conversation.chat.reasoning.body', 'conversation.chat.message.images']);
+  snapshot = both.api.snapshot();
+  assert.equal(snapshot.chatBodySlotCount, 2);
+  assert.deepEqual(owned(snapshot.chatBodySlotNames),
+    ['conversation.chat.reasoning.body', 'conversation.chat.message.images']);
+
+  // 非白名单槽（视图级 flow / 独立 command 节点）有注册也不计入，防止混进正文信号。
+  const foreign = bootSignal(['conversation.chat.flow', 'conversation.chat.commandview']);
+  snapshot = foreign.api.snapshot();
+  assert.equal(snapshot.chatBodySlotCount, 0, 'a non-whitelist slot must not leak into the body signal');
+  assert.deepEqual(owned(snapshot.chatBodySlotNames), []);
+
+  // ArkUI 侧必须落成带类型的快照字段（计数 number、清单 string[]）。
+  assert.ok(nativeSurface.includes('chatBodySlotCount: number;'),
+    'the ArkUI snapshot must declare chatBodySlotCount: number');
+  assert.ok(nativeSurface.includes('chatBodySlotNames: string[];'),
+    'the ArkUI snapshot must declare chatBodySlotNames: string[]');
+
+  for (const stop of empty.cleanups) stop();
+}
+
+/*
  * 原生 hero 选项面（mode `hero-options`）：
  *   · 只按精确注入会话打开一次原版会话（`__DSHM_OPEN_WORKSPACE_SESSION__`），
  *     有界重试也只复用这一次，绝不重开；
@@ -3717,9 +3778,10 @@ function checkInputOverlaySnapshotScript(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_CHAT_BODY_SLOTS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
-  for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT']) {
+  for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
+    'MAX_CHAT_BODY_SLOTS']) {
     assert.ok(Number.isSafeInteger(numericConstants[name]), `snapshot numeric bound ${name} must remain explicit`);
   }
   const SnapshotSurface = runInNewContext(stripTypeScriptTypes(
@@ -4914,6 +4976,7 @@ checkSidebarMore(original);
 checkConversationViews(original);
 checkAssistantActions(original);
 checkActionCard(original);
+checkAssistantRenderChatBodySignal(original);
 checkHeroOptions(original);
 checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
@@ -5094,6 +5157,22 @@ if (process.argv.includes('--self-test')) {
   assert.ok(renderLosesHeightCap !== original,
     'expected assistant render height cap mutation anchor was not found');
   assert.throws(() => checkAssistantActions(renderLosesHeightCap));
+  // 第二轮 正文注册信号三类判红：
+  // 1) 缺读数：首帧不再现读台账，注册了的正文槽也报 0 ⇒ fixture 必须红。
+  const signalMissingRead = original.replace('\t\trefreshChatBodySlots();', '\t\tstate.chatBodySlots = [];');
+  assert.ok(signalMissingRead !== original, 'expected chat body signal read anchor was not found');
+  assert.throws(() => checkAssistantRenderChatBodySignal(signalMissingRead));
+  // 2) 恒真：空条目也被当成有注册 ⇒ 无注册 fixture 报非 0，必须红。
+  const signalAlwaysOn = original.replace(
+    'if (entries !== null && entries !== undefined && entries.length > 0) registered.push(name);',
+    'registered.push(name);');
+  assert.ok(signalAlwaysOn !== original, 'expected chat body signal always-on anchor was not found');
+  assert.throws(() => checkAssistantRenderChatBodySignal(signalAlwaysOn));
+  // 3) 被绕过：计数不看清单、直接给常量 ⇒ 无注册 fixture 报 1，必须红。
+  const signalBypassed = original.replace(
+    'chatBodySlotCount: chatBodySlotNames.length,', 'chatBodySlotCount: 1,');
+  assert.ok(signalBypassed !== original, 'expected chat body signal bypass anchor was not found');
+  assert.throws(() => checkAssistantRenderChatBodySignal(signalBypassed));
   const noRetry = original.replace('dock.opened = openSessionOnce(dock.sessionId);', 'dock.opened = true;');
   assert.ok(noRetry !== original, 'expected dock retry mutation anchor was not found');
   assert.throws(() => checkDock(noRetry));
