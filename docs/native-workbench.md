@@ -886,3 +886,10 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **并发与提交（如实记）**：本线的 S-01、DISC-01、23 处颜色替换在 10:37 被并线 `681491e4` 一并卷走（该提交同时含并线的 danger wash / 右坞浮板 / 阴影令牌）；并线 `4574749a` 随即在本文档补记 S-01/DISC-01。本线只把剩下两处材质声明单独提交为 `6f9cae59`（2 文件 6+/1-），`git push gh443 codex/arkts-ui` → `4574749a..6f9cae59`，`ls-remote` 实读同点。
 - **未覆盖**：`ready with empty registration` 无真机样本；23 处颜色替换无像素读数（等值 + 编译 + 引用门禁，不记真机通过）；手机壳合成通道仍等设备；S-10 marker 卡 `--dsw-radius-xl` 真值（20 vs 16）未复核。
 
+
+### 右坞浮板外壳的真机读数（2026-12-14，`681491e4`）
+
+- 口径：平板 `7ZU0226403000317`，QA 包覆盖安装后 10:37 截图；浮板由「文件页签拖出坞」生成，bounds `[1492,732][2518,1549]`，文件列表是 `DSHM-QA-TokenSaver-20261211` 工作区 ⇒ 前台归属可判。
+- 读数：底面 `#FFFFFF`（亮档 layer2；旧 `workspace_canvas` 同为 `#FFFFFF`，所以这一项亮档下不可分）；标题行是玻璃档（`controlMaterial` 生效时 `backgroundColor` 不生效），两点采样 `#F8F9FE` / `#FFFFFF`；外侧阴影贴边 8px `(241.9,242.9,244.9)` vs 40px `(244.0,245.0,247.0)`，Δ≈2–3/255，符合 prominent 5% 档，旧 22px/25% 黑会重得多。
+- 未覆盖：圆角只到「截图上是 28 档」，像素级半径没取到（玻璃标题行半透明，顶边首条纯白像素落在 x=1570，圆角与玻璃混色分不开）；暗档浮板未取（10:42 后 WPS 与官方包同时 FOREGROUND，按坐标点击会落到别人窗口）。
+- 证据：`dist/acceptance/20261214-float-shell/`（`float0.jpeg`、`float-crop.png`、`float-corner-zoom.png`、`probe.py`、`summary.json`）。
