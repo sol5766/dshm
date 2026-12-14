@@ -868,7 +868,10 @@ export struct DesktopPluginSettings {
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: 12, bottom: 12 })
-      .border({ width: { top: topDivider ? 0.5 : 0 }, color: $r('app.color.workspace_border') })
+      // WebUI `fields.module.css:10-12` `.field + .field{border-top:0.5px solid var(--dsw-alias-border-l2)}`；
+      // l2 的亮/暗是 rgba(0,0,0,0.1) / rgba(255,255,255,0.12)（design-platform.css:200/:355）。原先借
+      // `workspace_border`，暗档落成 l4 强度（alpha 0.20）比 WebUI 重一档（PLUGIN-03）。
+      .border({ width: { top: topDivider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
   }
 
   @Builder
