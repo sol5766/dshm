@@ -317,7 +317,7 @@ struct DesktopTranscriptPreferenceRow {
           .enabled(this.writable()).focusable(true).tabIndex(0)
           .onClick((): void => { this.togglePicker(false); })
           .onKeyPreIme((event: KeyEvent): boolean => this.buttonKey(event))
-          .bindPopup(this.pickerOpen, this.popupOptions())
+          .bindPopup(this.pickerOpen, this.popupOptions()).hoverEffect(HoverEffect.Auto)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
           .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no')

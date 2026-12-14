@@ -277,7 +277,7 @@ export struct DesktopInteractionPane {
           .key('desktopPlanReviewPreview').onClick((): void => {
             const review = this.request?.planReview;
             if (review !== undefined) { this.onPlanPreview(review.document); }
-          })
+          }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text(this.request?.planReview?.document.title ?? '').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
         .key('desktopPlanReviewTitle')
@@ -294,7 +294,7 @@ export struct DesktopInteractionPane {
         } else { Blank() }
         Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
-          .onClick((): void => { this.decidePlanReview(false); })
+          .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_plan_review_approve')).key('desktopPlanReviewApprove').enabled(!this.questionLocked())
           .accessibilityDescription(this.request?.planReview?.approveDescription ?? '')
           .onHover((hovered: boolean): void => { this.planApprovalHovered = hovered; })
@@ -302,7 +302,7 @@ export struct DesktopInteractionPane {
           .bindPopup(this.planApprovalHovered && !this.questionLocked() && !!this.request?.planReview?.approveDescription,
             { builder: this.PlanApprovalTooltip(), placement: Placement.Top, targetSpace: 6, enableArrow: false,
               focusable: false, mask: false, autoCancel: false,
-              systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
+              systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial }).hoverEffect(HoverEffect.None)
       }.width('100%')
       this.QuestionReceipt()
     }.width('100%').alignItems(HorizontalAlign.Start).key('desktopPlanReviewCard')
@@ -587,7 +587,7 @@ export struct DesktopInteractionPane {
     .enabled(enabled && (!lockWithQuestion || !this.questionLocked()))
     .onClick((): void => {
       if (!lockWithQuestion || !this.questionLocked()) { action(); }
-    })
+    }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -615,7 +615,7 @@ export struct DesktopInteractionPane {
           $r('app.string.desktop_question_countdown', this.waitSeconds())).key('desktopQuestionCountdown').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_question_hold'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionHold')
-          .height(28).enabled(!this.questionLocked()).onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); })
+          .height(28).enabled(!this.questionLocked()).onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.Auto)
       }
       this.IconButton(this.collapsed ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline'), 18, this.collapsed ? $r('app.string.desktop_question_expand_card') :
@@ -703,7 +703,7 @@ export struct DesktopInteractionPane {
         this.optionKey(question, option, index, event.keyCode, event.type, event.deviceId))
       .onClick((event: ClickEvent): void => {
         if (event.source !== SourceType.KEY) { this.select(question, option.label); }
-      })
+      }).hoverEffect(HoverEffect.Auto)
       if (option.detail.trim() && this.copyToggleVisible(index)) {
         this.DetailToggle(question.id, index, 'desktopQuestionOptionDetail-' + index, option.detail)
       }
@@ -870,11 +870,11 @@ export struct DesktopInteractionPane {
         'desktopQuestionNext', !this.isLast(), true, (): void => { this.save(this.questionIndex + 1); })
       Blank()
       Button($r('app.string.desktop_question_skip'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionSkip')
-        .enabled(!this.questionLocked()).onClick((): void => { this.skip(question); })
+        .enabled(!this.questionLocked()).onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.Auto)
       Button(this.isLast() ? $r('app.string.desktop_question_submit') : $r('app.string.desktop_question_next'))
         .key('desktopQuestionContinue').enabled(!this.questionLocked() && this.answered(this.drafts[this.questionIndex]) &&
           (!this.isLast() || this.questionCanSubmit()))
-        .onClick((): void => { this.nextQuestion(); })
+        .onClick((): void => { this.nextQuestion(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
 

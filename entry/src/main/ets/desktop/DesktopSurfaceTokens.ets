@@ -32,6 +32,16 @@ export const DESKTOP_RADIUS_PILL: number = 999;
 export const DESKTOP_HAIRLINE_BORDER: number = 0.5;
 
 /**
+ * WebUI 键盘焦点环宽度（`--dsw-focus-ring-width: 2px`，`focus.css:3`）。
+ * 颜色走 `app.color.desktop_surface_focus_ring`；指针输入（`data-input-modality='pointer'`）
+ * 下 WebUI 不画环（`focus.css:18-21`），原生侧只在键盘可见焦点态用这一档。
+ */
+export const DESKTOP_FOCUS_RING_WIDTH: number = 2;
+
+/** WebUI 滚动条滑块轨道宽度（`scrollbar-width: 5px`，`scrollbar.css:40`）；轨道透明，只画滑块。 */
+export const DESKTOP_SCROLLBAR_WIDTH: number = 5;
+
+/**
  * 玻璃模糊半径（vp）。WebUI 的 `--dsw-menu-backdrop-filter` 是
  * `blur(40px) saturate(150%)`；ArkUI 的 `backdropBlur` 没有 saturate 档，
  * 取 12 与本工程 `AboutPanel` 已有的 `backdropBlur(12)` 同档，

@@ -130,7 +130,7 @@ export struct DesktopTranscriptNoticeRow {
         .constraintSize({ maxWidth: '100%', minHeight: this.fontSize + 10 })
         .padding({ left: 0, right: 3 }).borderRadius(Radius.S).focusOnTouch(false)
         .accessibilityText(this.retrySummary()).accessibilitySelected(this.detailsOpen)
-        .onClick((): void => { this.detailsOpen = !this.detailsOpen; })
+        .onClick((): void => { this.detailsOpen = !this.detailsOpen; }).hoverEffect(HoverEffect.Auto)
       if (this.detailsOpen) {
         Column({ space: 2 }) {
           Text($r('app.string.desktop_transcript_retry_delay', Math.round(this.notice?.retry?.delayMs ?? 0)))

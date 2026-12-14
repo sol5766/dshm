@@ -96,7 +96,7 @@ export struct DesktopCommandPalette {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
           }.key('desktopReferenceDrill-' + index).width(28).height(28).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
-            .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title))).onClick((): void => { this.onDrill(row.id); })
+            .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title))).onClick((): void => { this.onDrill(row.id); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').borderRadius(Radius.M)
         .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
@@ -122,10 +122,10 @@ export struct DesktopCommandPalette {
           Row({ space: 6 }) {
             Blank()
             Button($r('app.string.desktop_permission_risk_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopPermissionRiskCancel').onClick(this.onBack)
+              .key('desktopPermissionRiskCancel').onClick(this.onBack).hoverEffect(HoverEffect.Auto)
             Button(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_enable') :
               $r('app.string.desktop_permission_full_enable')).key('desktopPermissionRiskConfirm').enabled(this.agreed)
-              .onClick((): void => { this.onPick('confirm'); })
+              .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.Auto)
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
       } else {
@@ -140,7 +140,7 @@ export struct DesktopCommandPalette {
                 Button(crumb.label, { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
                   .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S)
                   .focusOnTouch(false).enabled(index < this.crumbs.length - 1)
-                  .onClick((): void => { this.onCrumb(crumb.text); })
+                  .onClick((): void => { this.onCrumb(crumb.text); }).hoverEffect(HoverEffect.Auto)
               }, (crumb: DesktopReferenceCrumb): string => crumb.text)
             }
           }.width('100%').padding({ left: 3, right: 3, top: 3, bottom: 5 }).margin({ bottom: 2 })
@@ -171,13 +171,13 @@ export struct DesktopCommandPalette {
             Button($r('app.string.desktop_common_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
               .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.workspace_status_error'))
-              .onClick(this.onRetry).padding(0)
+              .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto)
           }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor($r('app.color.desktop_error_background'))
         } else if (!this.loading && this.rows.length === 0) {
           if (this.viewMode === 'model' && !this.filter.trim()) {
             Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .onClick(this.onModelsSettings)
+              .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto)
           } else {
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
               .fontColor($r('sys.color.font_tertiary')).padding(8)

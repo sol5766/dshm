@@ -108,7 +108,7 @@ export struct DesktopArchiveDialog {
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_archive')).enabled(!this.busy).onClick(this.onClose)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_archive')).enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text($r('app.string.desktop_archive_body', this.title))
         .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
@@ -131,7 +131,7 @@ export struct DesktopArchiveDialog {
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_common_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveCancel')
-          .enabled(!this.busy).onClick(this.onClose)
+          .enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红。
         Button($r('app.string.desktop_archive_confirm'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopArchiveConfirm').enabled(!this.busy).onClick(this.onConfirm)

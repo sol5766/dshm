@@ -24,12 +24,71 @@
  *   node tools/check-design-tokens.mjs --update-baseline  # 存量下降后下调基线
  *   node tools/check-design-tokens.mjs --self-test     # 注入式自检：证明判定会失败
  */
-import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, copyFileSync } from 'node:fs';
+import { join, relative, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
 
 const ROOT = process.cwd();
 const BASELINE = join(ROOT, 'tools', 'design-token-baseline.json');
 const SCAN_DIRS = ['entry/src/main/ets', 'appstate/src/main/ets'];
+
+/**
+ * 暗档读数锚点（20261214 真机 uitest dumpLayout 取证，MatePad 2in1 7ZU0226403000317）。
+ *
+ * 每条钉死 亮/暗两档终值；值来自资源真源 `entry/src/main/resources/{base,dark}/element/**`，
+ * WebUI 出处给 file:line。锚点只做"取值不许漂移"，不约束 ets 承载面。
+ * 证据：`dist/acceptance/20261214-pixel-capture/*.json`（只读引用）。
+ */
+const ANCHORS = [
+  {
+    key: 'window-base', name: 'start_window_background',
+    base: '#FFFFFF', dark: '#151517',
+    evidence: '48-dark-card-hover.json 窗口底 Column / 49-dark-conv.json 内容区与右坞 #FF151517',
+    webui: 'design-platform.css:177 `--dsw-alias-bg-base`（亮 neutral-bluish-00）/ :332（暗 neutral-bluish-950 rgb(21,21,23)）'
+  },
+  {
+    key: 'sidebar-base', name: 'workspace_sidebar',
+    base: '#F9FAFB', dark: '#1B1B1C',
+    evidence: '48-dark-card-hover.json 侧栏底 Stack、顶栏 Row #FF1B1B1C',
+    webui: 'design-platform.css:323 `--dsw-specific-sidebar-fill`（亮 neutral-bluish-50 rgb(249,250,251)）/ :477（暗 neutral-bluish-900 rgb(27,27,28)）'
+  },
+  {
+    key: 'hover-wash', name: 'desktop_surface_hover',
+    base: '#0F263148', dark: '#14FFFFFF',
+    evidence: '52-dark-nav-hover.json 设置导航 hover `desktopSettingsSection-settings.models` #14FFFFFF；46-dark-plugins.json 插件配置行同值；亮档 43-general.json 行 hover #0F263148',
+    webui: 'design-platform.css:245 `--dsw-alias-interactive-bg-hover`（亮 rgba(38,49,72,0.06)）/ :400（暗 rgba(255,255,255,0.08)）'
+  },
+  {
+    key: 'nav-selected', name: 'desktop_settings_nav_selected',
+    base: '#EBEEF2', dark: '#43454A',
+    evidence: '51-dark-general.json 选中 `desktopSettingsSection-settings.general` #FF43454A；42-settings.json 亮档 #FFEBEEF2',
+    webui: 'design-platform.css:325 `--dsw-specific-sidebar-nav-item-active`（亮 neutral-bluish-100 rgb(235,238,242)）/ :479（暗 neutral-bluish-750 rgb(67,69,74)）；SettingsRoot.module.css:199 消费'
+  },
+  {
+    key: 'danger-hover', name: 'desktop_surface_hover_danger',
+    base: '#0DEC1313', dark: '#26F25A5A',
+    evidence: '危险行 hover 本轮未取到运行时读数（菜单项在独立层，dumpLayout 不返回）；值取自 WebUI CSS 真源，待下一轮菜单弹出时复测',
+    webui: 'design-platform.css:243 `--dsw-alias-interactive-bg-hover-danger`（亮 rgba(236,19,19,0.05)）/ :398（暗 rgba(242,90,90,0.15)）'
+  },
+  {
+    key: 'submit-fill', name: 'composer_selector_fill',
+    base: '#F5F6F7', dark: '#353638',
+    evidence: '49-dark-conv.json 发送钮 `desktopComposerSubmit` #FF353638；36-native.json 亮档 #FFF5F6F7',
+    webui: 'InputBar.module.css:342 `.add` 取 `--dsw-specific-selector`；design-platform.css:322（亮 neutral-bluish-60 rgb(245,246,247)）/ :476（暗 neutral-bluish-800 rgb(53,54,56)）'
+  },
+  {
+    key: 'selected-row', name: 'workspace_selection',
+    base: '#ECEEF0', dark: '#2D2D2E',
+    evidence: '45/46/48-dark-*.json 侧栏选中行 `desktopSidebarPluginLauncher` #FF2D2D2E；50-dark-settings.json 头像底座 `desktopAccountSettingsAvatar` #FF2D2D2E；48 插件卡 hover 面同值；05-settings.json 亮档 #FFECEEF0',
+    webui: '原生选中行/头像底座复用的最近一档选中面；WebUI 活动行取 hover wash（SidebarRoot.module.css:692-695 `.row[aria-current]`），无独立选中实色变量'
+  },
+  {
+    key: 'pressed', name: 'desktop_surface_active',
+    base: '#1A263148', dark: '#24FFFFFF',
+    evidence: '按压叠加档，本轮未取到单独运行时读数；值取自 WebUI CSS 真源',
+    webui: 'design-platform.css:241 `--dsw-alias-interactive-bg-active`（亮 rgba(38,49,72,0.10)）/ :396（暗 rgba(255,255,255,0.14)）'
+  }
+];
 
 /** 四类裸值：属性名 + 值必须是**字面量数字/颜色**（token 是标识符，不会命中） */
 const PATTERNS = [
@@ -98,6 +157,58 @@ export function scanRepo() {
   return { perFile, details };
 }
 
+/** 归一化颜色值：去空白、小写；6 位 / 8 位 ARGB 逐位比对。 */
+function normHex(value) {
+  return String(value).trim().toLowerCase();
+}
+
+/** 读某一档 `element/*.json`，归并 name→value 映射；解析失败记问题并返回空映射。 */
+function loadSchemeMap(root, scheme, problems) {
+  const dir = join(root, 'entry/src/main/resources', scheme, 'element');
+  const map = {};
+  if (!existsSync(dir)) {
+    problems.push(`✗ 锚点目录缺失：${relative(root, dir)}`);
+    return map;
+  }
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+    const abs = join(dir, file);
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(abs, 'utf8'));
+    } catch (err) {
+      problems.push(`✗ 锚点资源 ${scheme}/${file}：不是合法 JSON（${err.message}）`);
+      continue;
+    }
+    for (const entry of Array.isArray(parsed.color) ? parsed.color : []) {
+      if (entry && typeof entry.name === 'string' && typeof entry.value === 'string') {
+        map[entry.name] = entry.value;
+      }
+    }
+  }
+  return map;
+}
+
+/** 锚点判定：每条锚点亮/暗两档都必须存在且取值逐位相等。返回问题串数组。 */
+export function judgeAnchors(root) {
+  const problems = [];
+  const baseMap = loadSchemeMap(root, 'base', problems);
+  const darkMap = loadSchemeMap(root, 'dark', problems);
+  for (const anchor of ANCHORS) {
+    for (const [scheme, map, field] of [['base', baseMap, 'base'], ['dark', darkMap, 'dark']]) {
+      if (!(anchor.name in map)) {
+        problems.push(`✗ 锚点 ${anchor.key}：${scheme} 档缺令牌 \`${anchor.name}\``
+          + `（${anchor.webui}）`);
+        continue;
+      }
+      if (normHex(map[anchor.name]) !== normHex(anchor[field])) {
+        problems.push(`✗ 锚点 ${anchor.key}：\`${anchor.name}\` ${scheme} 档取值 ${map[anchor.name]}`
+          + `，期望 ${anchor[field]}（${anchor.webui}）`);
+      }
+    }
+  }
+  return problems;
+}
+
 function selfTest() {
   const cases = [
     { why: '裸字号必须命中', text: 'Text(x).fontSize(15)', want: 1 },
@@ -121,10 +232,93 @@ function selfTest() {
     if (!ok) failed++;
     console.log(`  ${ok ? 'ok  ' : 'FAIL'}  期望 ${c.want} 实际 ${got}  ${c.why}`);
   }
+
+  failed += anchorSelfTest();
+
   console.log(failed === 0
-    ? `\n✅ 判定器自检通过（${cases.length} 个样例）。`
+    ? `\n✅ 判定器自检通过（${cases.length} 个裸值样例 + 锚点变异体）。`
     : `\n❌ 判定器自检失败 ${failed} 项——门禁不可信。`);
   process.exit(failed === 0 ? 0 : 1);
+}
+
+/** 锚点自检：每条锚点两个变异体（改值必红、删项必红）+ 干净暂存阴性对照。 */
+function anchorSelfTest() {
+  let failed = 0;
+  const results = [];
+
+  const stage = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dshm-design-anchors-'));
+    for (const scheme of ['base', 'dark']) {
+      const src = join(ROOT, 'entry/src/main/resources', scheme, 'element');
+      const dst = join(dir, 'entry/src/main/resources', scheme, 'element');
+      mkdirSync(dst, { recursive: true });
+      if (!existsSync(src)) continue;
+      for (const f of readdirSync(src).filter((x) => x.endsWith('.json'))) {
+        copyFileSync(join(src, f), join(dst, f));
+      }
+    }
+    return dir;
+  };
+
+  for (const anchor of ANCHORS) {
+    for (const variant of ['value', 'missing']) {
+      const dir = stage();
+      try {
+        const darkDir = join(dir, 'entry/src/main/resources/dark/element');
+        let targetFile = null;
+        for (const f of readdirSync(darkDir).filter((x) => x.endsWith('.json'))) {
+          if (readFileSync(join(darkDir, f), 'utf8').includes(`"name": "${anchor.name}"`)) {
+            targetFile = f;
+            break;
+          }
+        }
+        if (!targetFile) {
+          results.push([false, `${anchor.key}/${variant}：dark 资源里找不到锚点项`]);
+          failed += 1;
+          continue;
+        }
+        const abs = join(darkDir, targetFile);
+        let text = readFileSync(abs, 'utf8');
+        let next;
+        if (variant === 'value') {
+          next = text.replace(
+            new RegExp(`("name":\\s*"${anchor.name}",\\s*"value":\\s*)"#[0-9A-Fa-f]+"`),
+            '$1"#00000000"');
+        } else {
+          next = text.replace(
+            new RegExp(`\\s*\\{\\s*"name":\\s*"${anchor.name}",\\s*"value":\\s*"[^"]+"\\s*,?\\}`), '');
+        }
+        if (next === text) {
+          results.push([false, `${anchor.key}/${variant}：变异锚点未命中（门禁没牙）`]);
+          failed += 1;
+          continue;
+        }
+        writeFileSync(abs, next, 'utf8');
+        const red = judgeAnchors(dir).length > 0;
+        results.push([red, `${anchor.key}/${variant}：${variant === 'value' ? '改值' : '删项'} must be red`]);
+        if (!red) failed += 1;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }
+
+  const cleanDir = stage();
+  try {
+    if (judgeAnchors(cleanDir).length !== 0) {
+      results.push([false, '阴性对照：干净暂存不应报锚点问题']);
+      failed += 1;
+    } else {
+      results.push([true, '阴性对照：干净暂存判绿']);
+    }
+  } finally {
+    rmSync(cleanDir, { recursive: true, force: true });
+  }
+
+  for (const [ok, label] of results) {
+    console.log(`  ${ok ? 'ok  ' : 'FAIL'}  锚点 ${label}`);
+  }
+  return failed;
 }
 
 const argv = process.argv.slice(2);
@@ -166,12 +360,15 @@ if (argv.includes('--list')) {
   for (const d of details) console.log(`  ${d.file}:${d.line}  [${d.kind}]  ${d.text.slice(0, 90)}`);
 }
 
-const problems = [];
+const bareProblems = [];
 for (const [f, n] of Object.entries(perFile)) {
   const base = baseline.files[f];
-  if (base === undefined) problems.push(`  ✗ ${f}：新增文件带 ${n} 处裸值（基线里没有它）`);
-  else if (n > base) problems.push(`  ✗ ${f}：裸值 ${base} → ${n}（变多了）`);
+  if (base === undefined) bareProblems.push(`  ✗ ${f}：新增文件带 ${n} 处裸值（基线里没有它）`);
+  else if (n > base) bareProblems.push(`  ✗ ${f}：裸值 ${base} → ${n}（变多了）`);
 }
+
+const anchorProblems = judgeAnchors(ROOT).map((p) => `  ${p}`);
+const problems = [...bareProblems, ...anchorProblems];
 const improved = Object.entries(perFile)
   .filter(([f, n]) => baseline.files[f] !== undefined && n < baseline.files[f])
   .map(([f, n]) => `${f} ${baseline.files[f]}→${n}`);
@@ -180,7 +377,8 @@ for (const f of Object.keys(baseline.files)) {
 }
 
 if (problems.length === 0) {
-  console.log('\n✅ 通过：没有新增裸值。');
+  console.log('\n✅ 通过：没有新增裸值，暗档锚点取值全部对齐。');
+  console.log(`      锚点 ${ANCHORS.length} 条已钉入亮/暗两档（见 ANCHORS 表）。`);
   if (improved.length) {
     console.log(`\n📉 存量下降（可跑 --update-baseline 把棘轮调紧）：`);
     for (const i of improved) console.log(`  ${i}`);
@@ -190,8 +388,14 @@ if (problems.length === 0) {
   process.exit(0);
 }
 
-console.log(`\n❌ 检测到 ${problems.length} 处新增裸值：\n`);
-for (const p of problems) console.log(p);
+if (bareProblems.length) {
+  console.log(`\n❌ 检测到 ${bareProblems.length} 处新增裸值：\n`);
+  for (const p of bareProblems) console.log(p);
+}
+if (anchorProblems.length) {
+  console.log(`\n❌ 锚点漂移 ${anchorProblems.length} 条（取值/缺项未对齐暗档读数）：\n`);
+  for (const p of anchorProblems) console.log(p);
+}
 console.log('\n处置：换成 appstate/ui/Tokens.ets 里的 token（Fs / Sp / Radius / Border / SemanticColor…）。');
 console.log('      确实不该 token 化的（如系统符号几何尺寸），行尾写 `// token-exempt: 理由`。');
 process.exit(1);

@@ -496,7 +496,7 @@ export struct DesktopAccountPane {
         .enabled(!this.busy && !this.stateUnconfirmed() && this.status === 'credential-stored' &&
           !!this.signOutImpact).onClick((): void => {
           this.changeAccount('account/signOut', { 'client': this.clientMetadata() });
-        })
+        }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
 
@@ -510,13 +510,13 @@ export struct DesktopAccountPane {
           .fontSize(Fs.SECONDARY).lineHeight(22).decoration({ type: TextDecorationType.Underline })
       }.key('desktopAccountCopyLoginLink').height(22).padding(0).borderRadius(2)
         .enabled(!this.busy && this.authorizationAvailable)
-        .onClick((): void => { this.copyAuthorization(); })
+        .onClick((): void => { this.copyAuthorization(); }).hoverEffect(HoverEffect.Auto)
       Text($r('app.string.desktop_account_browser_description')).fontSize(Fs.SECONDARY).lineHeight(22)
     }.width('100%')
     if (this.browserFailure && this.authorizationAvailable) {
       Button($r('app.string.desktop_account_open_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountOpenBrowser').fontSize(Fs.SECONDARY).height(32).enabled(!this.busy)
-        .onClick((): void => { this.openAuthorization(); })
+        .onClick((): void => { this.openAuthorization(); }).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -527,7 +527,7 @@ export struct DesktopAccountPane {
       Button($r('app.string.desktop_account_continue_in_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountSignIn').fontColor(Color.Transparent)
         .width('100%').height('100%').borderRadius(Radius.M).backgroundColor(Color.Transparent)
-        .enabled(false).accessibilityText($r('app.string.desktop_account_continue_in_browser'))
+        .enabled(false).accessibilityText($r('app.string.desktop_account_continue_in_browser')).hoverEffect(HoverEffect.Auto)
       DesktopLoadingOutline()
     }.width(72).height(36).borderRadius(Radius.M).backgroundColor($r('sys.color.brand'))
   }
@@ -568,7 +568,7 @@ export struct DesktopAccountPane {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopAccountDialogClose').width(28).height(28).padding(0)
           .accessibilityText($r('app.string.a11y_close_account_dialog'))
-          .enabled(!this.busy && this.phase !== 'committing').onClick((): void => { this.dismiss(); })
+          .enabled(!this.busy && this.phase !== 'committing').onClick((): void => { this.dismiss(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.signOutMode) {
         if (this.signOutImpact) { this.ConfirmSignOut() }

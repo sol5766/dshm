@@ -177,7 +177,7 @@ export struct DesktopTurnOutline {
       .bindPopup(this.previewTurn === row.turn, {
         builder: this.Preview(row.turn), placement: Placement.Right, targetSpace: 10, enableArrow: false, focusable: false,
         mask: false, autoCancel: false, systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 
   build() {
@@ -204,6 +204,6 @@ export struct DesktopTurnOutline {
           const index = this.turnIndex(this.hoverTurn);
           if (index < first || index > last) { this.hovering(this.hoverTurn, false); }
         }
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 }

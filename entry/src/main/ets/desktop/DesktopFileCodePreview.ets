@@ -216,7 +216,7 @@ export struct DesktopFileCodePreview {
           .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
       }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(Radius.XS).focusOnTouch(false)
         .accessibilityText(this.copied ? $r('app.string.desktop_markdown_code_copied') : $r('app.string.desktop_markdown_code_copy'))
-        .onClick((): void => { this.copyCode(); })
+        .onClick((): void => { this.copyCode(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding({ left: 16, right: 12, top: 2, bottom: 2 })
   }
 

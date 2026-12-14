@@ -106,7 +106,7 @@ export struct DesktopCordisCardView {
       Image($r('app.media.dsh_cordis_inspect_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
     }.key('desktopCordisInspect-' + this.card?.id).width(28).height(28).padding(0).borderRadius(7)
       .accessibilityText($r('app.string.desktop_cordis_card_inspect'))
-      .onClick((): void => { if (this.card !== undefined) { this.onInspect(this.card.id); } })
+      .onClick((): void => { if (this.card !== undefined) { this.onInspect(this.card.id); } }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -142,20 +142,20 @@ export struct DesktopCordisCardView {
         .key('desktopCordisSourceClient-' + this.card?.id)
         .enabled(!!this.card?.clientCode).accessibilitySelected(this.clientSource)
         .backgroundColor(this.clientSource ? $r('app.color.workspace_selection') : Color.Transparent)
-        .onClick((): void => { this.clientSource = true; })
+        .onClick((): void => { this.clientSource = true; }).hoverEffect(HoverEffect.Auto)
       Button('Host', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
         .key('desktopCordisSourceHost-' + this.card?.id)
         .enabled(!!this.card?.hostCode).accessibilitySelected(!this.clientSource)
         .backgroundColor(this.clientSource ? Color.Transparent : $r('app.color.workspace_selection'))
-        .onClick((): void => { this.clientSource = false; })
+        .onClick((): void => { this.clientSource = false; }).hoverEffect(HoverEffect.Auto)
       Blank()
       Button($r('app.string.desktop_cordis_card_wrap'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(28).fontSize(Fs.MICRO).accessibilitySelected(this.wrap)
-        .onClick((): void => { this.wrap = !this.wrap; })
+        .onClick((): void => { this.wrap = !this.wrap; }).hoverEffect(HoverEffect.Auto)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_copy')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.width(30).height(28).padding(0).accessibilityText($r('app.string.desktop_trace_copy'))
-        .onClick((): void => { copyText(this.source()); })
+        .onClick((): void => { copyText(this.source()); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
 
@@ -200,7 +200,7 @@ export struct DesktopCordisCardView {
     }.key('desktopCordisDefinitionToggle-' + this.card?.id).width('100%').height(33)
       .padding({ left: 6, right: 6 }).borderRadius(7).accessibilitySelected(this.expanded)
       .accessibilityText($r('app.string.desktop_a11y_cordis_definition_toggle'))
-      .onClick((): void => { if (this.expandable()) { this.expanded = !this.expanded; } })
+      .onClick((): void => { if (this.expandable()) { this.expanded = !this.expanded; } }).hoverEffect(HoverEffect.Auto)
     if (this.expanded) {
       Column({ space: 6 }) {
         if (this.card?.hostCode || this.card?.clientCode) { this.Source() }

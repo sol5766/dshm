@@ -435,7 +435,7 @@ export struct DesktopTerminalPane {
     }.key('desktopTerminalReplace').height(compact ? 28 : 36).padding({ left: 8, right: 8 })
       .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
       .enabled(this.state?.canCreate === true)
-      .onClick((): void => { this.client?.replace(); })
+      .onClick((): void => { this.client?.replace(); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -475,7 +475,7 @@ export struct DesktopTerminalPane {
             buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTerminalRecoveryRetry').height(28).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.state.busy)
-            .onClick((): void => { this.retryTerminal(); })
+            .onClick((): void => { this.retryTerminal(); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').padding({ left: 12, right: 12, top: 5, bottom: 5 })
     }
@@ -891,10 +891,10 @@ export struct DesktopTerminalPane {
       Row({ space: 8 }) {
         Button($r('app.string.desktop_terminal_link_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)
-          .onClick((): void => { this.dismissTerminalLink(); })
+          .onClick((): void => { this.dismissTerminalLink(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_terminal_link_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopTerminalLinkOpen').height(36).borderRadius(Radius.S)
-          .onClick((): void => { this.confirmTerminalLink(request); })
+          .onClick((): void => { this.confirmTerminalLink(request); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopTerminalLinkConfirmDialog').width('100%').padding(24).alignItems(HorizontalAlign.Start)
   }
@@ -1737,7 +1737,7 @@ export struct DesktopTerminalPane {
         .accessibilityText($r('app.string.desktop_terminal_scrollback_position',
           Math.round((this.scrollbackGeometry?.viewportTop ?? 0) * 100 / (this.scrollbackGeometry?.maxTop ?? 1))))
         .accessibilityLevel('yes')
-        .hitTestBehavior(HitTestMode.None)
+        .hitTestBehavior(HitTestMode.None).hoverEffect(HoverEffect.None)
     }
     .key('desktopTerminalScrollbackTrack').accessibilityText($r('app.string.desktop_terminal_scrollback'))
     .accessibilityLevel('yes')
@@ -1762,7 +1762,7 @@ export struct DesktopTerminalPane {
         })
         .onActionCancel((): void => { this.endScrollbackDrag(); }),
       TapGesture().allowedTypes([SourceTool.Finger, SourceTool.Pen])
-        .onAction((event: GestureEvent): void => { this.touchScrollbackTrack(event); })))
+        .onAction((event: GestureEvent): void => { this.touchScrollbackTrack(event); }))).hoverEffect(HoverEffect.None)
   }
 
   @Builder

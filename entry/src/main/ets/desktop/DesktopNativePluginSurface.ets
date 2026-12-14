@@ -150,6 +150,20 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER: string = 'assistant-re
  */
 export const DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE: string = 'user-before';
 /**
+ * 正文节点族（wave4）：assistant-step 选座面的多 kind 泛化，每族一个独立挂载点。
+ *
+ * 与 assistant-render 同一份透明宿主 / 精确会话闸门；差别在选座按 `data-chat-flow-kind`
+ * 分派到本族挂载点，节点 id 与族槽名随快照带出。四族互不影响：
+ * · `conversation-node`  —— assistant-step 族；
+ * · `command-view`       —— command 命令节点族；
+ * · `tool-node`          —— tool-call 工具调用族；
+ * · `trajectory-node`    —— trajectory 轨迹族。
+ */
+export const DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE: string = 'conversation-node';
+export const DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW: string = 'command-view';
+export const DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE: string = 'tool-node';
+export const DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE: string = 'trajectory-node';
+/**
  * 原版新会话选项浮层：新会话 hero 页上的原版选项区，按需嵌在透明 ArkWeb 里。
  *
  * 与 `assistant-actions` 共用同一套透明宿主、有界状态卡、就绪后原生关闭钮（56vp 安全区）
@@ -230,6 +244,24 @@ const CHAT_BODY_SLOT_WHITELIST: string[] = [
   'conversation.chat.reasoning.body',
   'conversation.chat.message.images'
 ];
+/** 多 kind 选座规范 kind（wave4）；页面上报的 kind 不在此列一律丢弃。 */
+const SEAT_KINDS: string[] = [
+  'assistant-step', 'command-view', 'tool-node', 'user-node', 'trajectory-node'
+];
+/** 多 kind 族槽名白名单（wave4）；与宿主 client.js 的 CHAT_NODE_SEAT_SLOTS 同口径。 */
+const SEAT_SLOT_WHITELIST: string[] = [
+  'conversation.chat.node',
+  'conversation.chat.commandview',
+  'tool.call.toolview',
+  'tool.call.images',
+  'conversation.chat.user.images',
+  'conversation.chat.user.content',
+  'conversation.user.text.node',
+  'conversation.user.text',
+  'conversation.trajectory.images'
+];
+/** 多 kind 选座节点清单上限：异常页面不能让清单无限增长。 */
+const MAX_SEAT_NODES: number = 64;
 /** 分区按钮文案的字符上限：页面给的 label 只作为按钮文字，超长一律截断。 */
 const MAX_SECTION_LABEL_CHARS: number = 64;
 /** 侧栏「创建插件」草稿的字符上限：超长视为畸形动作，不交给宿主。 */
@@ -336,6 +368,19 @@ export interface DesktopNativeOverlayRect {
   y: number;
   width: number;
   height: number;
+}
+
+/** 多 kind 选座节点（wave4）：规范 kind + 节点 id + 族槽名。 */
+export interface DesktopNativePluginSeatNode {
+  kind: string;
+  nodeKey: string;
+  slot: string;
+}
+
+/** 族槽注册条目（wave4）：规范 kind + 槽名。 */
+export interface DesktopNativePluginSeatSlot {
+  kind: string;
+  name: string;
 }
 
 function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {
@@ -445,6 +490,10 @@ export interface DesktopNativePluginSnapshot {
   chatBodySlotCount: number;
   /** 上面计数对应的槽位 id 清单（按页面白名单顺序）；仅 assistant-render 消费。 */
   chatBodySlotNames: string[];
+  /** 多 kind 选座节点清单（wave4）：每条带规范 kind、节点 id 与族槽名；未读数为空数组。 */
+  seatNodes: DesktopNativePluginSeatNode[];
+  /** 多 kind 族槽注册清单（wave4）：每条带规范 kind 与槽名；未读数为空数组。 */
+  seatSlotNames: DesktopNativePluginSeatSlot[];
 }
 
 export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot {
@@ -456,7 +505,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     inputTriggerInsertText: '', inputTriggerInsertStart: -1, inputTriggerInsertEnd: -1, inputOverlayRegions: [],
     inputOverlayRightWidth: 0, inputOverlayRightHeight: 0,
     inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0,
-    chatBodySlotCount: 0, chatBodySlotNames: [] };
+    chatBodySlotCount: 0, chatBodySlotNames: [], seatNodes: [], seatSlotNames: [] };
 }
 
 /**
@@ -519,6 +568,18 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) {
     return DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE;
+  }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE) {
+    return DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE;
   }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS) {
     return DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS;
@@ -1029,6 +1090,31 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     }
   }
   const chatBodySlotCount: number = chatBodySlotNames.length;
+  // 多 kind 选座节点（wave4）：kind / 槽名双白名单过滤，节点 id 原样透传；畸形条目丢弃。
+  const seatNodes: DesktopNativePluginSeatNode[] = [];
+  const rawSeatNodes: Object[] = getArray(root, 'seatNodes') ?? [];
+  for (let i = 0; i < rawSeatNodes.length && seatNodes.length < MAX_SEAT_NODES; i++) {
+    const row: Object = rawSeatNodes[i];
+    const kind: string = getString(row, 'kind') ?? '';
+    const seatSlot: string = getString(row, 'slot') ?? '';
+    const kindOk: boolean = SEAT_KINDS.some((entry: string): boolean => entry === kind);
+    const slotOk: boolean = SEAT_SLOT_WHITELIST.some((entry: string): boolean => entry === seatSlot);
+    if (!kindOk || !slotOk) { continue; }
+    seatNodes.push({ kind: kind, nodeKey: getString(row, 'nodeKey') ?? '', slot: seatSlot });
+  }
+  const seatSlotNames: DesktopNativePluginSeatSlot[] = [];
+  const rawSeatSlots: Object[] = getArray(root, 'seatSlotNames') ?? [];
+  for (let i = 0; i < rawSeatSlots.length && seatSlotNames.length < MAX_CHAT_BODY_SLOTS; i++) {
+    const row: Object = rawSeatSlots[i];
+    const kind: string = getString(row, 'kind') ?? '';
+    const name: string = getString(row, 'name') ?? '';
+    const kindOk: boolean = SEAT_KINDS.some((entry: string): boolean => entry === kind);
+    const nameOk: boolean = SEAT_SLOT_WHITELIST.some((entry: string): boolean => entry === name);
+    if (!kindOk || !nameOk) { continue; }
+    const duplicate: boolean = seatSlotNames.some((entry: DesktopNativePluginSeatSlot): boolean =>
+      entry.kind === kind && entry.name === name);
+    if (!duplicate) { seatSlotNames.push({ kind: kind, name: name }); }
+  }
   const rows: Object[] = getArray(root, 'sections') ?? [];
   const sections: DesktopNativePluginSection[] = [];
   for (let i = 0; i < rows.length && sections.length < MAX_SECTIONS; i++) {
@@ -1087,7 +1173,9 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     inputOverlayLeftWidth: parseInputOverlaySideSize(root, 'left', 'width'),
     inputOverlayLeftHeight: parseInputOverlaySideSize(root, 'left', 'height'),
     chatBodySlotCount: chatBodySlotCount,
-    chatBodySlotNames: chatBodySlotNames };
+    chatBodySlotNames: chatBodySlotNames,
+    seatNodes: seatNodes,
+    seatSlotNames: seatSlotNames };
 }
 
 @Component
@@ -1300,6 +1388,10 @@ export struct DesktopNativePluginSurface {
   /** assistant-render 正文槽注册计数（0 = 无注册）；只在快照结果变化时上提一次。 */
   @State private chatBodySlotCount: number = 0;
   private chatBodySlotNames: string[] = [];
+  /** 多 kind 选座节点清单（wave4）：随快照现读，会话不符时清空；条目带 kind / 节点 id / 族槽名。 */
+  @State private seatNodes: DesktopNativePluginSeatNode[] = [];
+  /** 多 kind 族槽注册清单（wave4）：随快照现读，会话不符时清空。 */
+  private seatSlotNames: DesktopNativePluginSeatSlot[] = [];
   /** 正文槽注册清单变化回调：count 为白名单内有注册的槽数，names 为对应槽名；0 / 空 = 无注册。 */
   onChatBodySlots: (count: number, names: string[]) => void =
     (_count: number, _names: string[]): void => {};
@@ -1887,13 +1979,26 @@ export struct DesktopNativePluginSurface {
       this.sessionPanelMode();
   }
 
-  /** 原版助手消息插件面（含单卡 / 整段渲染）：透明整页浮层，正文只在目标与会话都精确对上时露出。 */
+  /** 原版助手消息插件面（含单卡 / 整段渲染 / 正文节点族）：透明整页浮层，正文只在目标与会话都精确对上时露出。 */
   private assistantActionsMode(): boolean {
     const mode: string = desktopNativePluginSurfaceMode(this.mode);
     return mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
-      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE;
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE;
+  }
+
+  /** 正文节点族（wave4）：command-view / tool-node / trajectory-node / conversation-node 四族挂载点分派。 */
+  private conversationNodeMode(): boolean {
+    return this.assistantActionsMode() && (
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE);
   }
 
   /** 原版助手消息里的单张操作卡片：与 assistant-actions 同壳，只多一个已校验卡 id。 */
@@ -2204,6 +2309,10 @@ export struct DesktopNativePluginSurface {
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_ROW ||
@@ -2225,7 +2334,11 @@ export struct DesktopNativePluginSurface {
     const assistantTarget: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
-      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ?
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE ?
       this.assistantTargetJson : '';
     const assistantTargetAssignment: string = assistantTarget.length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__ = ${assistantTarget};` : '';
@@ -3042,6 +3155,35 @@ export struct DesktopNativePluginSurface {
    */
   private applyAssistantActionsSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+    // 节点族（wave4）：按族挂载到独立挂载点，不绑定单条消息目标；闸门只认精确会话。
+    // 快照带的 seatNodes / seatSlotNames 随精确会话现读，会话不符一律清空，不带旧会话清单。
+    if (this.conversationNodeMode()) {
+      if (!exactSession) {
+        this.bodyReady = false;
+        this.seatNodes = [];
+        this.seatSlotNames = [];
+        return;
+      }
+      this.seatNodes = snapshot.seatNodes;
+      this.seatSlotNames = snapshot.seatSlotNames;
+      if (snapshot.error === 'assistant-actions-empty') {
+        this.assistantEmpty = false;
+        this.assistantStale = false;
+        this.bodyReady = false;
+        this.surfaceState = STATE_READY;
+        return;
+      }
+      if (!snapshot.ready) {
+        this.bodyReady = false;
+        this.assistantEmpty = false;
+        return;
+      }
+      this.assistantEmpty = false;
+      this.assistantStale = false;
+      this.bodyReady = true;
+      this.surfaceState = STATE_READY;
+      return;
+    }
     const exactTarget: boolean = this.assistantTargetId.length > 0 &&
       snapshot.selected === this.assistantTargetId;
     if (exactSession && exactTarget && snapshot.error === 'assistant-actions-stale') {
@@ -3825,7 +3967,8 @@ export struct DesktopNativePluginSurface {
       return $r('app.string.desktop_native_plugin_general_extensions');
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_OVERLAY ||
-      mode === DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU || this.sidebarMoreMode()) {
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_NATIVE_MENU || this.sidebarMoreMode() ||
+      this.conversationNodeMode()) {
       return $r('app.string.desktop_native_plugin_shell_title');
     }
     return $r('app.string.desktop_native_plugin_surface_title');
@@ -3850,6 +3993,7 @@ export struct DesktopNativePluginSurface {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      this.conversationNodeMode() ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL ||
@@ -3878,6 +4022,7 @@ export struct DesktopNativePluginSurface {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+      this.conversationNodeMode() ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SESSION_DETAILS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL ||
@@ -3907,7 +4052,8 @@ export struct DesktopNativePluginSurface {
       return $r('app.string.desktop_native_plugin_shell_failed');
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
-      mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER) {
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
+      this.conversationNodeMode()) {
       return this.assistantStale ?
         $r('app.string.desktop_native_plugin_assistant_actions_stale') :
         $r('app.string.desktop_native_plugin_shell_failed');
@@ -3937,7 +4083,8 @@ export struct DesktopNativePluginSurface {
       return $r('app.string.desktop_native_plugin_user_before_empty');
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
-      mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER) {
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
+      this.conversationNodeMode()) {
       return $r('app.string.desktop_native_plugin_assistant_actions_empty');
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS) {

@@ -30,7 +30,7 @@ export struct DesktopWorkspaceRemovalDialog {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
-          .accessibilityText(this.labels().close).onClick(this.onCancel)
+          .accessibilityText(this.labels().close).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text(desktopWorkspaceActionName(this.labels().removeDescription, this.title))
         .key('desktopWorkspaceRemovalDescription').fontSize(Fs.SECONDARY).lineHeight(22)
@@ -47,7 +47,7 @@ export struct DesktopWorkspaceRemovalDialog {
       }
       Row({ space: 8 }) {
         Button(this.labels().cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopWorkspaceRemovalCancel').enabled(!this.pending).onClick(this.onCancel)
+          .key('desktopWorkspaceRemovalCancel').enabled(!this.pending).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
         // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红。
         Button(this.menuLabels().deleteWorkspace, { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopWorkspaceRemovalConfirm').enabled(!this.pending).onClick(this.onConfirm)

@@ -109,7 +109,7 @@ export struct DesktopGoalBar {
   private IconButton(resource: Resource, label: Resource, id: string, active: boolean, action: () => void) {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) { this.Glyph(resource) }
       .key(id).width(28).height(28).padding(0).focusOnTouch(false).enabled(active && !this.busy)
-      .accessibilityText(label).onClick(action)
+      .accessibilityText(label).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
   build() {

@@ -404,7 +404,7 @@ export struct DesktopArtifactsPane {
         if (summary.files.length > COLLAPSED_FILES) {
           Button(this.expandedChanges ? $r('app.string.desktop_artifacts_collapse') :
             $r('app.string.desktop_artifacts_all_files', summary.files.length), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .onClick((): void => { this.expandedChanges = !this.expandedChanges; })
+            .onClick((): void => { this.expandedChanges = !this.expandedChanges; }).hoverEffect(HoverEffect.Auto)
         }
       }
     }
@@ -490,7 +490,7 @@ export struct DesktopArtifactsPane {
           }
         }))
       .bindContextMenu(this.deliveryContext?.file.id === file.id, this.DeliveryMenu(), this.deliveryMenuOptions(file))
-      .onClick((): void => { this.dismissDeliveryContext(); this.onFile(file.path, file.name); })
+      .onClick((): void => { this.dismissDeliveryContext(); this.onFile(file.path, file.name); }).hoverEffect(HoverEffect.Auto)
       DesktopArtifactFileOpenButton({
         host: this.host, sessionId: this.sessionId, sequence: file.sequence, index: file.index,
         changed: false, locale: this.locale, shown: this.mounted, scope: 'presented-' + file.id
@@ -501,7 +501,7 @@ export struct DesktopArtifactsPane {
       }.width(32).padding(0)
         .accessibilityText($r('app.string.a11y_more_actions'))
         .accessibilityDescription(this.deliveryMenuDescription(file))
-        .bindMenu(this.fileOptions(file), desktopMenuOptions(Placement.BottomRight))
+        .bindMenu(this.fileOptions(file), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
     }
     .width('100%').constraintSize({ minHeight: 60 }).padding({ left: 10, right: 10, top: 8, bottom: 8 })
       .borderRadius(Radius.L)
@@ -519,7 +519,7 @@ export struct DesktopArtifactsPane {
       if ((this.artifacts?.files.length ?? 0) > COLLAPSED_FILES) {
         Button(this.expandedFiles ? $r('app.string.desktop_artifacts_collapse') :
           $r('app.string.desktop_artifacts_all_files', this.artifacts?.files.length ?? 0),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.expandedFiles = !this.expandedFiles; })
+          { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.expandedFiles = !this.expandedFiles; }).hoverEffect(HoverEffect.Auto)
       }
     }
     .width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)

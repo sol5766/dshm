@@ -808,7 +808,7 @@ export struct DesktopPluginSettings {
         systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
         onStateChange: (event): void => {
           if (!event.isVisible && this.subagentHelp === field) { this.subagentHelp = ''; }
-        } })
+        } }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -832,7 +832,7 @@ export struct DesktopPluginSettings {
         if (this.overridden(namespace, field)) {
           Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .fontSize(Fs.CAPTION).enabled(this.canEdit())
-            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); })
+            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
       TextInput({ text: this.field(namespace, field),
@@ -934,7 +934,7 @@ export struct DesktopPluginSettings {
         .key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())
         .onClick((): void => { this.toggleProviderPicker(capability, field, false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))
-        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions())
+        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.Auto)
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
           .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
@@ -945,7 +945,7 @@ export struct DesktopPluginSettings {
             .decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })
         }.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)
           .accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })
-          .onClick((): void => { this.openWebSearchGuide(); })
+          .onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.None)
       }
       if (this.providerFailure) {
         Row({ space: 8 }) {
@@ -953,7 +953,7 @@ export struct DesktopPluginSettings {
             .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
           Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('pluginSettingProviderRetry-' + field).height(30).fontSize(Fs.COMPACT)
-            .onClick((): void => { this.readProviders(); })
+            .onClick((): void => { this.readProviders(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -981,14 +981,14 @@ export struct DesktopPluginSettings {
           .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
           .systemMaterial(controlMaterial())
           .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))
-          .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&
           this.foundEdit(WEB_API_SETTINGS, capability + 'Billing') !== undefined) {
           Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .onClick((): void => {
               this.stage(WEB_API_SETTINGS, capability + 'Billing',
                 desktopPluginField(this.document(WEB_API_SETTINGS), capability + 'Billing'));
-            })
+            }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
       // 同 `.hint`：12/1.5（18）、`label-tertiary`（fields.module.css:148-153）。
@@ -1086,7 +1086,7 @@ export struct DesktopPluginSettings {
             Text($r('app.string.desktop_plugin_settings_catalog_failed')).fontSize(Fs.COMPACT)
             Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .enabled(!this.saving)
-              .onClick((): void => { this.loadCatalog(); })
+              .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto)
           }
         }
         if (this.catalogPartial) { Text($r('app.string.desktop_plugin_settings_catalog_partial')).fontSize(Fs.COMPACT) }
@@ -1183,13 +1183,13 @@ export struct DesktopPluginSettings {
         Blank()
         if (this.hasDraft(SUBAGENT_SCOPE)) {
           Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.saving)
-            .key('pluginSettingsDiscard-subagent').onClick((): void => { this.discardSubagent(); })
+            .key('pluginSettingsDiscard-subagent').onClick((): void => { this.discardSubagent(); }).hoverEffect(HoverEffect.Auto)
         }
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
           .key('pluginSettingsSave-subagent')
           .enabled(this.canEdit() && this.hasDraft(SUBAGENT_SCOPE) && !this.subagentConflicted() &&
             (!this.subagentAuthorization().enabled || this.subagentAuthorization().routes.length > 0))
-          .onClick((): void => { this.save(SUBAGENT_SCOPE); })
+          .onClick((): void => { this.save(SUBAGENT_SCOPE); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ top: Sp.L })
     }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL).alignItems(HorizontalAlign.Start)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
@@ -1277,11 +1277,11 @@ export struct DesktopPluginSettings {
         Blank()
         if (this.hasDraft([WORKTREE_SETTINGS])) {
           Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.saving)
-            .key('pluginSettingsDiscard-worktree').onClick((): void => { this.discardWorktree(); })
+            .key('pluginSettingsDiscard-worktree').onClick((): void => { this.discardWorktree(); }).hoverEffect(HoverEffect.Auto)
         }
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
           .key('pluginSettingsSave-worktree').enabled(this.canEdit() && this.hasDraft([WORKTREE_SETTINGS]))
-          .onClick((): void => { this.save([WORKTREE_SETTINGS]); })
+          .onClick((): void => { this.save([WORKTREE_SETTINGS]); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ top: Sp.L })
     }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
@@ -1300,7 +1300,7 @@ export struct DesktopPluginSettings {
         if (this.reading) { LoadingProgress().width(20).height(20) }
         Button($r('app.string.desktop_plugin_settings_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .enabled(!this.reading && !this.saving)
-          .onClick((): void => { this.load(); })
+          .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if ((this.problem && this.feedbackScope !== SUBAGENT_SETTINGS) ||
         (!this.configuration.writable && this.configuration.documents.length > 0)) {

@@ -57,7 +57,7 @@ export struct DesktopAccountQuotaDialog {
             .draggable(false).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopAccountQuotaClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .focusOnTouch(false).accessibilityText($r('app.string.a11y_close_quota_notice'))
-          .onClick(this.onDismiss)
+          .onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ top: 22, bottom: 12 })
       Text($r('app.string.desktop_account_quota_description')).key('desktopAccountQuotaDescription')
         .width('100%').fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary'))
@@ -66,12 +66,12 @@ export struct DesktopAccountQuotaDialog {
           .key('desktopAccountQuotaCancel').height(36).padding({ left: 14, right: 14 })
           .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).backgroundColor(Color.Transparent)
           .border({ width: 0.5, radius: 8, color: $r('app.color.workspace_border') })
-          .focusOnTouch(false).onClick(this.onDismiss)
+          .focusOnTouch(false).onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_account_quota_top_up'), {
           type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
         })
           .key('desktopAccountQuotaTopUp').height(36).padding({ left: 14, right: 14 })
-          .fontSize(Fs.SECONDARY).borderRadius(Radius.S).focusOnTouch(false).onClick(this.onTopUp)
+          .fontSize(Fs.SECONDARY).borderRadius(Radius.S).focusOnTouch(false).onClick(this.onTopUp).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })
     }.key('desktopAccountQuotaDialog').width('100%').padding({ left: 24, right: 24, bottom: 24 })
       .alignItems(HorizontalAlign.Start).accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

@@ -86,7 +86,7 @@ export struct DesktopDocumentZoomControls {
       .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
       .onClick((): void => {
         this.onZoom(steppedDesktopDocumentZoom(this.zoomScale, direction, this.minimumScale, this.maximumScale));
-      })
+      }).hoverEffect(HoverEffect.Auto)
   }
 
   build() {
@@ -104,7 +104,7 @@ export struct DesktopDocumentZoomControls {
         .accessibilityText($r('app.string.desktop_document_zoom_menu'))
         .accessibilityDescription(zoomPercent(this.zoomScale))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
-        .bindMenu(this.ZoomMenu, this.options())
+        .bindMenu(this.ZoomMenu, this.options()).hoverEffect(HoverEffect.Auto)
       this.Tool(1, $r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_document_zoom_in'), 'In',
         this.zoomScale < this.maximumScale)
     }.key(this.keyPrefix + 'Controls').padding({ left: 6, right: 6, top: 4, bottom: 4 })
@@ -116,6 +116,6 @@ export struct DesktopDocumentZoomControls {
       .onHover((hovered: boolean): void => {
         this.hovered = hovered;
         this.onActiveChange(this.active());
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 }

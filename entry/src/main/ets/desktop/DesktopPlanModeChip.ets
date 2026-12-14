@@ -94,7 +94,7 @@ export struct DesktopPlanModeChip {
           this.hoverTransition((): void => { this.hovered = hovered; });
         })
         .onFocus((): void => { this.focused = true; }).onBlur((): void => { this.focused = false; })
-        .onClick((): void => { this.exit(); })
+        .onClick((): void => { this.exit(); }).hoverEffect(HoverEffect.None)
       if (this.problem) {
         Text($r('app.string.desktop_plan_mode_failure')).key('desktopComposerPlanExitError')
           // WebUI 的 .error 是 12/18（PlanModeControl.module.css），原生此前只设了字号。
@@ -103,7 +103,7 @@ export struct DesktopPlanModeChip {
           .onHover((hovered: boolean): void => { this.errorHovered = hovered; })
           .bindPopup(this.active && this.errorHovered, { builder: this.ErrorTip(), placement: Placement.Top,
             enableArrow: false, focusable: false, mask: false, systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial,
-            onStateChange: (event): void => { if (!event.isVisible) { this.errorHovered = false; } } })
+            onStateChange: (event): void => { if (!event.isVisible) { this.errorHovered = false; } } }).hoverEffect(HoverEffect.None)
       }
     }.visibility(this.active ? Visibility.Visible : Visibility.None)
   }

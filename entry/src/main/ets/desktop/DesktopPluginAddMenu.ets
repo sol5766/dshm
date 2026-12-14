@@ -99,7 +99,7 @@ export struct DesktopPluginAddMenu {
       .onClick((): void => {
         if (creatorRow) { this.create(); }
         else { this.install(); }
-      })
+      }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder

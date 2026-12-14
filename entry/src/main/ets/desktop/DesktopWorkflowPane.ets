@@ -109,7 +109,7 @@ struct WorkflowMemberRow {
           .onClick((): void => {
             const target = this.target();
             if (target !== undefined) { this.onOpen(target); }
-          })
+          }).hoverEffect(HoverEffect.Auto)
       } else {
         this.Label()
       }
@@ -248,7 +248,7 @@ export struct DesktopWorkflowPane {
       }.key('desktopWorkflowPhase-' + phase.key).height(32).padding({ left: 4, right: 8 }).width('100%').borderRadius(Radius.XS)
         .focusOnTouch(false).accessibilitySelected(this.openPhases.includes(phase.key))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
-        .onClick((): void => { this.togglePhase(phase.key); })
+        .onClick((): void => { this.togglePhase(phase.key); }).hoverEffect(HoverEffect.Auto)
       if (this.openPhases.includes(phase.key)) {
         ForEach(phase.members, (member: DesktopWorkflowMember): void => {
           WorkflowMemberRow({ member: member, sessionId: this.sessionId, summaries: this.summaries, onOpen: this.onOpen,
@@ -278,7 +278,7 @@ export struct DesktopWorkflowPane {
       }.key('desktopWorkflowRun-' + this.runId).width('100%').height(32).padding({ left: 8, right: 8 })
         // 运行头 r8→12（WorkflowRunPanel.module.css:8-19 `.runHeader`，radius-md）。
         .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel')).accessibilitySelected(this.expanded)
-        .focusOnTouch(false).onClick((): void => { this.toggleRun(); })
+        .focusOnTouch(false).onClick((): void => { this.toggleRun(); }).hoverEffect(HoverEffect.Auto)
       if (this.expanded) {
         if (this.view.phases.length === 0) {
           Text($r('app.string.desktop_workflow_empty_run')).fontSize(Fs.CAPTION)

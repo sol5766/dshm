@@ -141,7 +141,7 @@ export struct DesktopAccountOnboarding {
       .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
       .borderRadius(Radius.M)
       .fontColor(primary ? Color.White : $r('sys.color.font_primary'))
-      .enabled(enabled && !this.finishing).onClick(onAction)
+      .enabled(enabled && !this.finishing).onClick(onAction).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -259,7 +259,7 @@ export struct DesktopAccountOnboarding {
     .onClick((): void => {
       if (!radio) { this.togglePurpose(card.id); }
       else { this.chooseProcess(card.id); }
-    })
+    }).hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -305,12 +305,12 @@ export struct DesktopAccountOnboarding {
             .fontColor($r('sys.color.font_secondary'))
         }
       }.key('desktopAccountOnboardingBack').height(40).borderRadius(Radius.S).enabled(!this.finishing)
-      .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack)
+      .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack).hoverEffect(HoverEffect.Auto)
       Blank()
       Button($r('app.string.desktop_account_onboarding_skip'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountOnboardingSkip').height(40).borderRadius(Radius.S).fontSize(Fs.TITLE_S)
-        .fontColor($r('sys.color.font_secondary')).enabled(!this.finishing).onClick(this.onSkip)
+        .fontColor($r('sys.color.font_secondary')).enabled(!this.finishing).onClick(this.onSkip).hoverEffect(HoverEffect.Auto)
     }.width('100%').height(52).constraintSize({ maxWidth: 1210 }).padding({ left: 16, right: 16 })
   }
 
@@ -326,7 +326,7 @@ export struct DesktopAccountOnboarding {
                 Text($r('app.string.desktop_account_onboarding_save_failed')).fontSize(Fs.COMPACT)
                   .fontColor($r('app.color.workspace_status_error'))
                 Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                  .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing).onClick(this.onRetry)
+                  .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing).onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
               }
             }
           }.width('100%').constraintSize({ minHeight: Math.max(0, this.viewportHeight - (this.step === 'welcome' ? 0 : 52)) })

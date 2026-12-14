@@ -320,7 +320,7 @@ export struct DesktopReplyActions {
         this.noteActionHover(keyPrefix, hovered);
         if (hovered) { this.warmRating(); }
       })
-      .onClick((): void => { this.chooseRating(rating); })
+      .onClick((): void => { this.chooseRating(rating); }).hoverEffect(HoverEffect.None)
   }
 
   build() {
@@ -334,7 +334,7 @@ export struct DesktopReplyActions {
         .onFocus((): void => { this.noteFocus(true); })
         .onBlur((): void => { this.noteFocus(false); })
         .onHover((hovered: boolean): void => { this.noteActionHover('copy', hovered); })
-        .onClick((): void => { this.copyReply(); })
+        .onClick((): void => { this.copyReply(); }).hoverEffect(HoverEffect.None)
       this.Rate(DesktopRating.POSITIVE, $r('app.media.dsh_feedback_like_outline'),
         $r('app.media.dsh_feedback_like_fill'), $r('app.string.desktop_reply_rating_good'), 'desktopReplyLike')
       this.Rate(DesktopRating.NEGATIVE, $r('app.media.dsh_feedback_dislike_outline'),
@@ -364,7 +364,7 @@ export struct DesktopReplyActions {
           .bindPopup(this.forkHintOpen, { builder: this.ForkHint(), placement: Placement.Bottom,
             targetSpace: 8, enableArrow: false, focusable: false, mask: false, autoCancel: true,
             systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-            onStateChange: (event): void => { if (!event.isVisible) { this.hideForkHint(); } } })
+            onStateChange: (event): void => { if (!event.isVisible) { this.hideForkHint(); } } }).hoverEffect(HoverEffect.None)
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read')
@@ -376,7 +376,7 @@ export struct DesktopReplyActions {
         .onFocus((): void => { this.noteFocus(true); })
         .onBlur((): void => { this.noteFocus(false); })
         .onHover((hovered: boolean): void => { this.noteActionHover('read', hovered); })
-        .onClick((): void => { this.toggleReading(); })
+        .onClick((): void => { this.toggleReading(); }).hoverEffect(HoverEffect.None)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon($r('app.media.dsh_reply_share'), 'share')
       }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
@@ -387,7 +387,7 @@ export struct DesktopReplyActions {
         .onFocus((): void => { this.noteFocus(true); })
         .onBlur((): void => { this.noteFocus(false); })
         .onHover((hovered: boolean): void => { this.noteActionHover('share', hovered); })
-        .onClick((): void => { this.shareReply(); })
+        .onClick((): void => { this.shareReply(); }).hoverEffect(HoverEffect.None)
       if (this.assistantActionsAvailable && this.messageId !== '' && this.scopeId !== '' &&
         this.turn >= 0 && this.endSeq >= 0) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -401,7 +401,7 @@ export struct DesktopReplyActions {
           .onHover((hovered: boolean): void => { this.noteActionHover('originalActions', hovered); })
           .onClick((): void => {
             this.onAssistantActions(this.scopeId, this.messageId, this.turn, this.endSeq);
-          })
+          }).hoverEffect(HoverEffect.None)
       }
       if (!this.compactUsage && this.turnUsage !== undefined) {
         DesktopChatUsageTurn({ usage: this.turnUsage, compact: this.compactUsage,

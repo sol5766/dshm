@@ -238,7 +238,7 @@ export struct DesktopContextMeter {
           .bindPopup(this.readingTip && !this.detailsOpen, { builder: this.ReadingTip(), placement: Placement.Top,
             targetSpace: 8, enableArrow: false, focusable: false, mask: false, autoCancel: false,
             systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial, popupColor: this.popupFallback(Placement.Top),
-            onStateChange: (event): void => { if (!event.isVisible) { this.readingTip = false; } } })
+            onStateChange: (event): void => { if (!event.isVisible) { this.readingTip = false; } } }).hoverEffect(HoverEffect.None)
       }.flexShrink(0)
         .bindPopup(this.detailsOpen, { builder: this.DetailPanel(), placement: Placement.TopLeft, targetSpace: 8,
           enableArrow: false, focusable: true, mask: false, autoCancel: true, radius: DESKTOP_PANEL_RADIUS,

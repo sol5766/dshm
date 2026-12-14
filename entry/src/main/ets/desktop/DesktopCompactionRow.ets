@@ -208,7 +208,7 @@ export struct DesktopCompactionRow {
           .bindPopup(this.tooltipVisible, { builder: this.PreviewTooltip(), placement: Placement.Top,
             targetSpace: 6, enableArrow: false, focusable: false, mask: false, autoCancel: false,
             systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial,
-            onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } })
+            onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } }).hoverEffect(HoverEffect.None)
       } else {
         this.Header()
       }

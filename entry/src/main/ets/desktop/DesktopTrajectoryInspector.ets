@@ -232,7 +232,7 @@ export struct DesktopTrajectoryInspector {
         .onClick((): void => {
           void copy().then((ok: boolean): void => { this.markCopied(ok); },
             (): void => { this.markCopied(false); });
-        })
+        }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
 
@@ -278,7 +278,7 @@ export struct DesktopTrajectoryInspector {
         Button(request.purpose === 'compaction' ? $r('app.string.desktop_trace_compaction') :
           $r('app.string.desktop_trace_assistant'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceRequestAssistant').height(32).fontSize(Fs.CAPTION)
-          .onClick((): void => { this.onRecord(request.result ?? ''); })
+          .onClick((): void => { this.onRecord(request.result ?? ''); }).hoverEffect(HoverEffect.Auto)
       }
     } else if (this.row?.title) {
       Text(this.row?.title ?? '').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
@@ -426,7 +426,7 @@ export struct DesktopTrajectoryInspector {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopTraceInspectorClose').width(32).height(32).padding(0)
-          .accessibilityText($r('app.string.desktop_trace_close_details')).onClick(this.onClose)
+          .accessibilityText($r('app.string.desktop_trace_close_details')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%').height(38)
       Scroll() {
         Row({ space: 4 }) {
@@ -435,7 +435,7 @@ export struct DesktopTrajectoryInspector {
               .key('desktopTraceInspectorTab-' + tab).height(28).fontSize(Fs.CAPTION)
               .accessibilitySelected(this.active === tab)
               .backgroundColor(this.active === tab ? $r('app.color.workspace_selection') : Color.Transparent)
-              .onClick((): void => { this.choose(tab); })
+              .onClick((): void => { this.choose(tab); }).hoverEffect(HoverEffect.Auto)
           }, (tab: string): string => tab)
         }
       }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).align(Alignment.Start)

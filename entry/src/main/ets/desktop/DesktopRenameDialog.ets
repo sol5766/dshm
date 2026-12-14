@@ -78,7 +78,7 @@ export struct DesktopRenameDialog {
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
-          .accessibilityText(this.labels().close).onClick(this.onCancel)
+          .accessibilityText(this.labels().close).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       // WebUI WorkspaceBrowser.module.css `.renameInput`：高 44、padding 7px 14px、
       // 0.5 描边、radius 16、14/22、透明底。
@@ -114,9 +114,9 @@ export struct DesktopRenameDialog {
       }
       Row({ space: 8 }) {
         Button(this.labels().cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopWorkspaceRenameCancel').enabled(!this.pending).onClick(this.onCancel)
+          .key('desktopWorkspaceRenameCancel').enabled(!this.pending).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
         Button(this.menuLabels().rename).key('desktopWorkspaceRenameConfirm')
-          .enabled(this.ready()).onClick((): void => { this.submit(); })
+          .enabled(this.ready()).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

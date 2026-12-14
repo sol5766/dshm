@@ -33,7 +33,7 @@ export struct DesktopFeedbackDialog {
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(28).height(28).padding(0).borderRadius(Radius.S).key('desktopFeedbackClose')
-          .accessibilityText($r('app.string.a11y_close_feedback')).onClick(this.onClose)
+          .accessibilityText($r('app.string.a11y_close_feedback')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(FEEDBACK_CATEGORIES, (option: FeedbackCategory) => {
@@ -46,7 +46,7 @@ export struct DesktopFeedbackDialog {
             .fontColor(this.category === option.id ? Color.White : $r('sys.color.font_primary'))
             .fontSize(Fs.COMPACT).enabled(!this.sending)
             .accessibilitySelected(this.category === option.id)
-            .onClick((): void => { this.category = this.category === option.id ? '' : option.id; })
+            .onClick((): void => { this.category = this.category === option.id ? '' : option.id; }).hoverEffect(HoverEffect.Auto)
         }, (option: FeedbackCategory): string => option.id)
       }.width('100%').accessibilityGroup(false).accessibilityText($r('app.string.desktop_feedback_category'))
       TextArea({ text: this.note, placeholder: $r('app.string.desktop_feedback_placeholder') })
@@ -57,7 +57,7 @@ export struct DesktopFeedbackDialog {
         .onChange((value: string): void => { this.note = value; })
       Button(this.submitLabel(), { type: ButtonType.Normal }).width('100%').height(44)
         .fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).borderRadius(Radius.L)
-        .key('desktopFeedbackSubmit').enabled(!this.sending).onClick((): void => { this.submit(); })
+        .key('desktopFeedbackSubmit').enabled(!this.sending).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }
 }

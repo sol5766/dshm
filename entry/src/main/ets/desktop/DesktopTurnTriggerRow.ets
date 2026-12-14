@@ -95,7 +95,7 @@ export struct DesktopTurnTriggerRow {
             .key('desktopTurnTriggerDisclosure-' + this.row.id).width('100%').borderRadius(Radius.M)
             .padding({ left: 16, right: 16, top: 12, bottom: 12 })
             .accessibilityText(this.title()).accessibilitySelected(this.expanded).focusOnTouch(false)
-            .onClick((): void => { this.expanded = !this.expanded; })
+            .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
           if (this.expanded) {
             Column({ space: 8 }) {
               Text($r('app.string.desktop_turn_trigger_explanation')).fontSize(Fs.CAPTION)

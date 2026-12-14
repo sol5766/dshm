@@ -110,7 +110,7 @@ export struct DesktopSkillToolRow {
           this.Header()
         }.key('desktopSkillToolRow-' + this.callId).width('100%').height(this.bodySize + 10).padding(0)
           .borderRadius(Radius.XS).focusOnTouch(false).accessibilitySelected(this.open)
-          .onHover((active: boolean): void => { this.hovered = active; }).onClick(this.onToggle)
+          .onHover((active: boolean): void => { this.hovered = active; }).onClick(this.onToggle).hoverEffect(HoverEffect.None)
       } else {
         this.Header()
       }
@@ -126,7 +126,7 @@ export struct DesktopSkillToolRow {
             }
           }.key('desktopSkillInspect-' + this.callId).height(20).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
             .margin({ top: 4, bottom: 2, left: 4 })
-            .border({ width: 0.5, color: $r('app.color.workspace_border') }).focusOnTouch(false).onClick(this.onInspect)
+            .border({ width: 0.5, color: $r('app.color.workspace_border') }).focusOnTouch(false).onClick(this.onInspect).hoverEffect(HoverEffect.Auto)
         }
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

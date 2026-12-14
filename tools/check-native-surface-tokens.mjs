@@ -132,6 +132,16 @@ const TOKENS = [
     webui: 'WebUI 问题推荐卡墨色（主文字/按钮墨色）' },
   { name: 'desktop_question_recommend_stroke', base: '#0F263148', dark: '#14FFFFFF',
     webui: 'WebUI 问题推荐描边，与 `--dsw-alias-interactive-bg-hover` 同组' },
+  { name: 'desktop_surface_focus_ring', base: '#FF4176E6', dark: '#FF7AAAFF',
+    webui: 'WebUI `--dsw-focus-ring-color` = `--dsw-alias-state-business-primary`'
+      + '（focus.css:11；business-primary design-platform.css:280/435）' },
+  { name: 'desktop_surface_caret', base: '#FF4176E6', dark: '#FF7AAAFF',
+    webui: 'WebUI caret-color = `--dsw-alias-state-business-primary`'
+      + '（InputBar.module.css:201；QuestionComposer.module.css:553）' },
+  { name: 'desktop_scrollbar_thumb', base: '#FFE5E5E5', dark: '#FF3C3C3D',
+    webui: 'WebUI `--dsw-alias-scrollbar-bg-l1`（design-platform.css:276/431；scrollbar.css:32）' },
+  { name: 'desktop_scrollbar_thumb_hover', base: '#FFD4D4D4', dark: '#FF545557',
+    webui: 'WebUI `--dsw-alias-scrollbar-hover-l1`（design-platform.css:278/433；scrollbar.css:33）' },
 ];
 
 /**
@@ -158,6 +168,8 @@ const NUMERIC_TOKENS = [
   { name: 'DESKTOP_TYPE_BODY_LINE', expect: 24, webui: 'WebUI 正文行高 24px' },
   { name: 'DESKTOP_ELEVATION_PANEL_RADIUS', expect: 8, webui: 'WebUI elevation 面板内圆角 8px' },
   { name: 'DESKTOP_ELEVATION_PANEL_OFFSET_Y', expect: 3, webui: 'WebUI elevation 面板 Y 偏移 3px' },
+  { name: 'DESKTOP_FOCUS_RING_WIDTH', expect: 2, webui: 'WebUI `--dsw-focus-ring-width: 2px`（focus.css:3）' },
+  { name: 'DESKTOP_SCROLLBAR_WIDTH', expect: 5, webui: 'WebUI `--dsh-scrollbar-width: 5px`（scrollbar.css:40）' },
 ];
 
 /** 插件槽承载面不得再出现的写死浮层色（注释里也不行，会误导下一次改动）。 */
@@ -1179,6 +1191,31 @@ function selfTest(sourceRoot) {
       fileKey: 'tokensEts',
       mutate: (text) => text.replace(
         /(DESKTOP_RADIUS_XL:\s*number\s*=\s*)20/, '$112'),
+    },
+    {
+      name: '③a dark focus ring 写成中性灰',
+      fileKey: 'darkTokens',
+      mutate: (text) => text.replace(
+        /("name":\s*"desktop_surface_focus_ring",\s*"value":\s*)"#[0-9A-Fa-f]+"/,
+        '$1"#FF81858C"'),
+    },
+    {
+      name: '③b 删 dark 里的 scrollbar 滑块令牌',
+      fileKey: 'darkTokens',
+      mutate: (text) => text.replace(
+        /\s*\{\s*"name":\s*"desktop_scrollbar_thumb",\s*"value":\s*"[^"]+"\s*,?\}/, ''),
+    },
+    {
+      name: '③c 焦点环宽度改回 1px',
+      fileKey: 'tokensEts',
+      mutate: (text) => text.replace(
+        /(DESKTOP_FOCUS_RING_WIDTH:\s*number\s*=\s*)2/, '$11'),
+    },
+    {
+      name: '③d 滚动条宽度改回 4px',
+      fileKey: 'tokensEts',
+      mutate: (text) => text.replace(
+        /(DESKTOP_SCROLLBAR_WIDTH:\s*number\s*=\s*)5/, '$14'),
     },
     {
       name: '④ 会话承载面塞回旧裸色 #232324（注释里回流也算）',

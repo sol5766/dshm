@@ -26,6 +26,6 @@ export struct DesktopTimelineHelp {
       .bindPopup(this.open, { builder: this.HelpText(), placement: Placement.Top,
         targetSpace: 6, enableArrow: false, focusable: true, mask: false, autoCancel: true,
         systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.open = false; } } })
+        onStateChange: (event): void => { if (!event.isVisible) { this.open = false; } } }).hoverEffect(HoverEffect.Auto)
   }
 }

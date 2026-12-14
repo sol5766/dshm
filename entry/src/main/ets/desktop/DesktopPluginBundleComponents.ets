@@ -6,6 +6,7 @@ import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchKeys } from './DesktopPluginComponentSearch';
 import { DesktopPluginEntrySwitch, desktopPluginEntryStatus } from './DesktopPluginEntrySwitch';
 import { Fs, Radius } from 'appstate';
+import resourceManager from '@ohos.resourceManager';
 
 export interface DesktopPluginComponent {
   rowId: string;
@@ -88,7 +89,7 @@ struct DesktopPluginBundleComponentRow {
         Button($r('app.string.desktop_plugin_component_configure'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
           .id(desktopWorktreeComponentSettingsId(this.row.component.rowId)).enabled(!this.busy)
-          .onClick((): void => { this.onSettings(this.row.component.rowId); })
+          .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.row.toggle) {
         DesktopPluginEntrySwitch({
@@ -202,19 +203,38 @@ export struct DesktopPluginBundleComponents {
     })
   }
 
+  // 计数文案模板带位置化占位（`%1$s`）。带参 getStringSync 在本机 API 26 上会走
+  // ResourceManagerNapiCore::GetResource 抛错并把 UI 线程带走（实测进程 4s 内退出），
+  // 所以这里只取无参原文，自己替换占位。
+  private countLabel(resources: resourceManager.ResourceManager, res: Resource, value: number): string {
+    let raw: string = '';
+    try {
+      raw = resources.getStringSync(res);
+    } catch (error) {
+      return '';
+    }
+    if (raw.includes('%1$s')) { return raw.replace('%1$s', String(value)); }
+    if (raw.includes('%s')) { return raw.replace('%s', String(value)); }
+    return raw;
+  }
+
   private partsSummary(): string {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     if (resources === undefined) { return ''; }
     const running = this.rows.filter((row: DesktopPluginComponentView): boolean => row.enabled && row.phase === 'active').length;
     const off = this.rows.filter((row: DesktopPluginComponentView): boolean => !row.enabled).length;
     const failed = this.rows.filter((row: DesktopPluginComponentView): boolean => row.enabled && row.phase === 'failed').length;
-    const labels: string[] = [resources.getStringSync($r('app.string.desktop_plugin_component_count_total'), String(this.rows.length))];
+    const labels: string[] = [];
+    const add = (text: string): void => {
+      if (text.length > 0) { labels.push(text); }
+    };
+    add(this.countLabel(resources, $r('app.string.desktop_plugin_component_count_total'), this.rows.length));
     if (running > 0) {
-      labels.push(resources.getStringSync($r('app.string.desktop_plugin_component_count_running'), String(running)));
+      add(this.countLabel(resources, $r('app.string.desktop_plugin_component_count_running'), running));
     }
-    if (off > 0) { labels.push(resources.getStringSync($r('app.string.desktop_plugin_component_count_off'), String(off))); }
+    if (off > 0) { add(this.countLabel(resources, $r('app.string.desktop_plugin_component_count_off'), off)); }
     if (failed > 0) {
-      labels.push(resources.getStringSync($r('app.string.desktop_plugin_component_count_failed'), String(failed)));
+      add(this.countLabel(resources, $r('app.string.desktop_plugin_component_count_failed'), failed));
     }
     return labels.join(' · ');
   }

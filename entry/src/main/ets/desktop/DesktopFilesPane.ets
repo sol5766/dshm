@@ -1136,7 +1136,7 @@ export struct DesktopFilesPane {
         .bindPopup(this.searchSettingsOpen, { builder: this.SearchSettingsPopup(), placement: Placement.BottomLeft,
           enableArrow: false, focusable: true, autoCancel: true, mask: false,
           systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
-          onStateChange: (event): void => { if (!event.isVisible) { this.closeSearchSettings(false); } } })
+          onStateChange: (event): void => { if (!event.isVisible) { this.closeSearchSettings(false); } } }).hoverEffect(HoverEffect.Auto)
       TextInput({ text: this.navigatorView.query, placeholder: $r('app.string.desktop_file_results_placeholder') })
         .key('desktopFileSearchInput').id(this.fileFocusId('desktopFileSearchInput'))
         .height(30).layoutWeight(1).backgroundColor(Color.Transparent)
@@ -1159,7 +1159,7 @@ export struct DesktopFilesPane {
           .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopFileSearchHidden').width(24).height(24).padding(0).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_file_results_hidden')).accessibilitySelected(this.navigatorView.preferences.showHidden)
-        .focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); })
+        .focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); }).hoverEffect(HoverEffect.Auto)
       if (this.navigatorView.query) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_workspace_search_clear')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
@@ -1168,7 +1168,7 @@ export struct DesktopFilesPane {
           .onClick((): void => {
             this.queueSearch('');
             this.getUIContext().getFocusController().requestFocus(this.fileFocusId('desktopFileSearchInput'));
-          })
+          }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(Radius.M)
       // WebUI FilesBody.module.css:326-334 `.searchField{background:var(--dsw-alias-bg-layer-1);
@@ -1190,7 +1190,7 @@ export struct DesktopFilesPane {
         Text($r('app.string.desktop_file_results_failed', this.navigatorView.searchNotice)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_file_results_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopFileSearchRetry').height(28).onClick((): void => { this.queueSearch(this.navigatorView.query, true); })
+          .key('desktopFileSearchRetry').height(28).onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto)
       }.alignItems(HorizontalAlign.Start).width('100%').padding(8)
     } else if (this.navigatorView.found !== undefined) {
       // WebUI FilesBody.module.css:375-385 `.searchStatus{min-height:18;padding:2px 18px 0;color:tertiary}`
@@ -1210,7 +1210,7 @@ export struct DesktopFilesPane {
               .onClick((): void => { this.emptyHintOpen = !this.emptyHintOpen; })
               .bindPopup(this.emptyHintOpen, { builder: this.EmptyHintPopup(), placement: Placement.Bottom,
                 enableArrow: false, systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-                onStateChange: (event): void => { if (!event.isVisible) { this.emptyHintOpen = false; } } })
+                onStateChange: (event): void => { if (!event.isVisible) { this.emptyHintOpen = false; } } }).hoverEffect(HoverEffect.Auto)
           }
         }.padding({ left: 8, top: 6 })
       }
@@ -1738,7 +1738,7 @@ export struct DesktopFilesPane {
           enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
           onStateChange: (event): void => { if (!event.isVisible) { this.closePreviewPathHint(); } }
-        })
+        }).hoverEffect(HoverEffect.None)
       Row() {
         if (this.selected !== undefined && this.previewHeadingLabel()) {
           this.PreviewPathLabel()
@@ -1866,7 +1866,7 @@ export struct DesktopFilesPane {
           if (row !== undefined) {
             this.loadPreview(row, Math.max(1, this.previewOffset - PREVIEW_LINES));
           }
-        })
+        }).hoverEffect(HoverEffect.Auto)
       Text(this.previewLines > 0 ? $r('app.string.desktop_files_rows', this.previewOffset,
         this.previewOffset + this.previewLines - 1) : $r('app.string.desktop_files_rows_empty'))
         .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
@@ -1876,7 +1876,7 @@ export struct DesktopFilesPane {
           if (row !== undefined) {
             this.loadPreview(row, this.previewOffset + this.previewLines);
           }
-        })
+        }).hoverEffect(HoverEffect.Auto)
     }
     .width('100%').padding({ left: 8, right: 8 })
   }
@@ -1890,14 +1890,14 @@ export struct DesktopFilesPane {
         Button($r('app.string.desktop_table_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopDelimitedRetry').onClick((): void => {
             if (this.selected !== undefined) { this.loadPreview(this.selected); }
-          })
+          }).hoverEffect(HoverEffect.Auto)
         if (systemFallback && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
         } else if (systemFallback) {
           Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopWorkbookOpenSystem').onClick((): void => {
               if (this.selected !== undefined) { this.openSystem(this.selected); }
-            })
+            }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
     }.width('100%').padding(16)
@@ -1919,7 +1919,7 @@ export struct DesktopFilesPane {
             .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
           if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
             Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopFilePreviewRetry').onClick((): void => { this.reloadPreview(); })
+              .id('desktopFilePreviewRetry').onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto)
           }
         }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (this.previewUnreachable) {
@@ -1988,7 +1988,7 @@ export struct DesktopFilesPane {
           .onClick((): void => {
             const row = this.selected;
             if (row !== undefined) { this.openSystem(row); }
-          })
+          }).hoverEffect(HoverEffect.Auto)
       }
     } else if (this.preview !== undefined) {
       if (this.preview.truncated || this.previewOffset > 1) {
@@ -2116,7 +2116,7 @@ export struct DesktopFilesPane {
       Row({ space: 4 }) {
         if (this.selected !== undefined && !this.previewOnly) {
           Button('‹', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(32).padding(0)
-            .accessibilityText($r('app.string.a11y_back_to_files')).onClick((): void => { this.closePreview(); })
+            .accessibilityText($r('app.string.a11y_back_to_files')).onClick((): void => { this.closePreview(); }).hoverEffect(HoverEffect.Auto)
         }
         this.FileContextHeading()
         if (this.selected !== undefined) {
@@ -2162,7 +2162,7 @@ export struct DesktopFilesPane {
             Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopWorkbookOpenSystem').onClick((): void => {
                 if (this.selected !== undefined) { this.openSystem(this.selected); }
-              })
+              }).hoverEffect(HoverEffect.Auto)
           }
           if (this.preview !== undefined && (this.preview.kind !== PreviewKind.MARKDOWN || this.rawMarkdown)) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -2172,7 +2172,7 @@ export struct DesktopFilesPane {
               .accessibilityText($r('app.string.desktop_file_preview_wrap')).accessibilitySelected(this.previewWrap)
               .bindTips(this.previewWrap ? $r('app.string.desktop_markdown_code_unwrap') :
                 $r('app.string.desktop_markdown_code_wrap'), FILE_PREVIEW_TOOL_TIPS)
-              .onClick((): void => { this.previewWrap = !this.previewWrap; })
+              .onClick((): void => { this.previewWrap = !this.previewWrap; }).hoverEffect(HoverEffect.Auto)
           }
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
@@ -2180,7 +2180,7 @@ export struct DesktopFilesPane {
             .accessibilityText($r('app.string.desktop_file_preview_reload'))
             .bindTips($r('app.string.desktop_file_preview_reload'), FILE_PREVIEW_TOOL_TIPS).onClick((): void => {
               this.reloadPreview();
-            })
+            }).hoverEffect(HoverEffect.Auto)
           if (this.previewOnly && this.fileRoot()) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image(this.navigatorView.open ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_sidebar_workspace'))
@@ -2191,7 +2191,7 @@ export struct DesktopFilesPane {
                 $r('app.string.desktop_file_navigator_show'))
               .bindTips(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
                 $r('app.string.desktop_file_navigator_show'), FILE_PREVIEW_TOOL_TIPS)
-              .onClick((): void => { this.togglePreviewNavigator(); })
+              .onClick((): void => { this.togglePreviewNavigator(); }).hoverEffect(HoverEffect.Auto)
           }
         } else {
           // WebUI FilesBody.tsx:98-114 的搜索开关：`aria-expanded={searchBarOpen}`，点一下展开/收起。
@@ -2203,9 +2203,9 @@ export struct DesktopFilesPane {
               .accessibilityText($r('app.string.desktop_file_results_placeholder'))
               .accessibilitySelected(this.searchBarOpen)
               .bindTips($r('app.string.desktop_file_results_placeholder'), FILE_PREVIEW_TOOL_TIPS)
-              .onClick((): void => { this.toggleSearchBar(); })
+              .onClick((): void => { this.toggleSearchBar(); }).hoverEffect(HoverEffect.Auto)
           }
-          Button($r('app.string.desktop_common_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.refresh(); })
+          Button($r('app.string.desktop_common_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
         }
         if (this.selected !== undefined && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-header' })
@@ -2217,7 +2217,7 @@ export struct DesktopFilesPane {
           Image($r('app.media.dsh_dock_close_fill')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(32).padding(0)
-          .accessibilityText($r('app.string.desktop_files_close_panel')).onClick(this.onHide)
+          .accessibilityText($r('app.string.desktop_files_close_panel')).onClick(this.onHide).hoverEffect(HoverEffect.Auto)
       }
       .height(38).padding({ left: 16, right: 6 }).width('100%')
       .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })

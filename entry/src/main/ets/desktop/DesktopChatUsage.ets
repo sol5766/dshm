@@ -375,7 +375,7 @@ struct DesktopChatUsagePill {
             .onFocus((): void => { this.focusChanged(true); })
             .onBlur((): void => { this.focusChanged(false); })
             .onClick((): void => { this.toggleDetails(); })
-            .onKeyEvent((event: KeyEvent): boolean => this.handleKey(event))
+            .onKeyEvent((event: KeyEvent): boolean => this.handleKey(event)).hoverEffect(HoverEffect.Auto)
         }
       }.flexShrink(1)
         .onHover((inside: boolean): void => { this.hoverChanged(inside); })
@@ -384,7 +384,7 @@ struct DesktopChatUsagePill {
           popupColor: undefined, systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial,
           onStateChange: (event): void => {
             if (!event.isVisible && this.readingTip) { this.dismissTip(); }
-          } })
+          } }).hoverEffect(HoverEffect.None)
     }.key(this.triggerKey).flexShrink(1).constraintSize({ maxWidth: this.triggerMaxWidth })
       .bindPopup(this.popupVisible, { builder: this.Panel(), placement: Placement.TopLeft, targetSpace: 8,
         enableArrow: false, focusable: true, mask: false, autoCancel: true, radius: DESKTOP_PANEL_RADIUS,

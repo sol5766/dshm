@@ -109,13 +109,13 @@ export struct DesktopMarketInstalledAction {
       }.key(this.updateKey).height(30).borderRadius(Radius.S).enabled(this.canUpdate)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .accessibilityText($r('app.string.desktop_plugin_discover_update_title', this.title, target.version))
-        .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } })
+        .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto)
     } else if (desktopMarketInstalled(this.entry)) {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text(this.label()).fontSize(Fs.COMPACT)
       }.key(this.installedKey).height(30).borderRadius(Radius.S).enabled(this.canOpen)
         .accessibilityText($r('app.string.desktop_plugin_discover_view_installed', this.title))
-        .onClick(this.onOpenInstalled)
+        .onClick(this.onOpenInstalled).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -270,11 +270,11 @@ export struct DesktopPluginMarketDetail {
         Button($r('app.string.desktop_plugin_maintenance_update_action'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginMarketDetailUpdate-' + row.version)
           .enabled(!this.busy && this.canUpdateInstalled)
-          .onClick((): void => this.onUpdate(this.name(), row.version, row.spec))
+          .onClick((): void => this.onUpdate(this.name(), row.version, row.spec)).hoverEffect(HoverEffect.Auto)
       } else if (!this.isInstalled() && marketInstallable(row)) {
         Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginMarketDetailInstall-' + row.version)
-          .enabled(!this.busy).onClick((): void => this.onInstall(row.version))
+          .enabled(!this.busy).onClick((): void => this.onInstall(row.version)).hoverEffect(HoverEffect.Auto)
       }
     }.key('desktopPluginMarketDetailVersion-' + row.version).width('100%').padding(10).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_panel'))
@@ -290,7 +290,7 @@ export struct DesktopPluginMarketDetail {
             Text(value).width('100%').fontSize(Fs.CAPTION).wordBreak(WordBreak.BREAK_ALL)
               .fontColor($r('sys.color.font_emphasize'))
           }.layoutWeight(1).padding(0).accessibilityText(value)
-            .onClick((): void => { openExternalUrl(value); })
+            .onClick((): void => { openExternalUrl(value); }).hoverEffect(HoverEffect.Auto)
         } else {
           Text(value).fontSize(Fs.CAPTION).layoutWeight(1).copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
         }
@@ -316,7 +316,7 @@ export struct DesktopPluginMarketDetail {
         .key(DESKTOP_MARKET_DETAIL_BACK_ID)
         .id(DESKTOP_MARKET_DETAIL_BACK_ID)
         .onClick(this.onBack)
-        .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event))
+        .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event)).hoverEffect(HoverEffect.Auto)
       Row({ space: 8 }) {
         Column({ space: 4 }) {
           Text(this.title()).key('desktopPluginMarketDetailTitle').fontSize(Fs.TITLE_L).lineHeight(28)
@@ -343,7 +343,7 @@ export struct DesktopPluginMarketDetail {
           .key('desktopPluginMarketDetailError')
         Button($r('app.string.desktop_plugin_discover_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginMarketDetailRetry')
-          .onClick((): void => { this.readDocument(true); })
+          .onClick((): void => { this.readDocument(true); }).hoverEffect(HoverEffect.Auto)
       } else if (this.markdown) {
         MarkdownRenderer({ text: this.markdown }).key('desktopPluginMarketDetailMarkdown')
       }

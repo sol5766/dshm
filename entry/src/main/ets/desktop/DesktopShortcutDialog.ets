@@ -461,11 +461,11 @@ struct DesktopShortcutReference {
             Button(this.text('reset'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.modified)
-              .key('desktopShortcutRestore').onClick((): void => { this.saveRow(row.id); })
+              .key('desktopShortcutRestore').onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto)
             Button(this.text('clear'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.binding.code !== 0)
-              .key('desktopShortcutRemove').onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); })
+              .key('desktopShortcutRemove').onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto)
             // E2 D-M7：录制器是 96 / 26 高 / r10 / 0.5 描边盒、12 号 secondary、模块底
             // （Reference.module.css:216 .recorder：min-width 96 / height 26 / padding 3 14 / border 0.5 l4 / radius 10 / bg module-platform）。
             Button(this.preview.length > 0 ? this.previewText() : this.text('record'),
@@ -500,7 +500,7 @@ struct DesktopShortcutReference {
               .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
           }.key(`desktopShortcutEdit-${row.id}`).width(30).height(30).padding(0).borderRadius(Radius.S)
             .accessibilityText(this.text('edit-label', label)).enabled(!this.busy && this.readable)
-            .onClick((): void => this.startRecording(row.id))
+            .onClick((): void => this.startRecording(row.id)).hoverEffect(HoverEffect.Auto)
         }
       // E2 D-H2：行 42 高（min-height）、8 内距、r12（Reference.module.css:179-188 .row）。
       }.width('100%').constraintSize({ minHeight: 42 }).padding(8).borderRadius(Radius.M)
@@ -513,12 +513,12 @@ struct DesktopShortcutReference {
           Button(this.text('review'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutReviewLatest').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.reviewLatest())
+            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.Auto)
         } else if (this.retryBinding !== undefined) {
           Button(this.text('retry-save'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutRetrySave').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.retrySave(row.id))
+            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.Auto)
         }
       }
     }.width('100%')
@@ -549,9 +549,9 @@ struct DesktopShortcutReference {
     Row({ space: 8 }) {
       Blank().layoutWeight(1)
       Button(this.text('cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopShortcutCancelReset').defaultFocus(true).enabled(!this.busy).onClick((): void => { this.dismiss(); })
+        .key('desktopShortcutCancelReset').defaultFocus(true).enabled(!this.busy).onClick((): void => { this.dismiss(); }).hoverEffect(HoverEffect.Auto)
       Button(this.text('reset')).key('desktopShortcutConfirmReset').enabled(!this.busy && this.readable)
-        .onClick((): void => { this.persist([], true); })
+        .onClick((): void => { this.persist([], true); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding({ top: 16 })
   }
 
@@ -585,7 +585,7 @@ struct DesktopShortcutReference {
               Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Image($r('app.media.dsh_dock_close')).width(10).height(10).accessibilityLevel('no')
               }.key('desktopShortcutClearSearch').width(24).height(24).padding(0).borderRadius(Radius.M)
-                .accessibilityText(this.text('clear-search')).onClick((): void => { this.clearSearch(); })
+                .accessibilityText(this.text('clear-search')).onClick((): void => { this.clearSearch(); }).hoverEffect(HoverEffect.Auto)
             }
           // E2 D-L5：搜索框 8/14 内距、r12、`markdown-code-block` 底（Reference.module.css:106-117 .searchField：
           // height 36 / padding 8px 14px / border 0.5 l2 / radius 12 / background markdown-code-block）。

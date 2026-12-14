@@ -808,7 +808,7 @@ export struct DesktopThemeSettings {
     .backgroundColor(this.appearanceValue() === value ? $r('app.color.composer_selector_fill') : Color.Transparent)
     .accessibilityText(this.appearanceLabel(value)).accessibilitySelected(this.appearanceValue() === value)
     .enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)
-    .onClick((): void => { this.write('preference', value); })
+    .onClick((): void => { this.write('preference', value); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -822,7 +822,7 @@ export struct DesktopThemeSettings {
     .width(17).height(12).padding(0).borderRadius(DESKTOP_RADIUS_XS).accessibilityText(this.sizeStepLabel(spec, delta))
     .enabled(this.canWrite(spec.field) && (delta > 0 ? this.currentSize(spec) < spec.maximum :
       this.currentSize(spec) > spec.minimum))
-    .onClick((): void => { this.step(spec, delta); })
+    .onClick((): void => { this.step(spec, delta); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -853,7 +853,7 @@ export struct DesktopThemeSettings {
         // E2 D-H7：展开箭头 24×24、r4（FontSizeRow.module.css:142-151 .expander）。
         }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
         .accessibilityText(this.copy().moreFonts).accessibilitySelected(this.expanded)
-        .onClick((): void => { this.expanded = !this.expanded; })
+        .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
       }
     // E2 D-M1：字号行自带 16/0 上下内距，与外观行成 32 节距（FontSizeRow.module.css:5-9 .row）。
     }.width('100%').padding({ top: 16, bottom: 16 })

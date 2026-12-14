@@ -52,14 +52,14 @@ export struct DesktopTimelineRemoveDialog {
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_timeline_export_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineRemoveExport').enabled(!this.busy).onClick((): void => { this.perform(false); })
+          .key('desktopTimelineRemoveExport').enabled(!this.busy).onClick((): void => { this.perform(false); }).hoverEffect(HoverEffect.Auto)
         Blank()
         if (this.busy) { LoadingProgress().width(18).height(18) }
         Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineRemoveCancel').enabled(!this.busy).onClick(this.onClose)
+          .key('desktopTimelineRemoveCancel').enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_timeline_remove_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .fontColor($r('app.color.workspace_status_error')).key('desktopTimelineRemoveConfirm')
-          .enabled(!this.busy && !this.disabled).onClick((): void => { this.perform(true); })
+          .enabled(!this.busy && !this.disabled).onClick((): void => { this.perform(true); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopTimelineRemoveDialog').width('100%')
       .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)

@@ -172,7 +172,7 @@ export struct DesktopVoiceSettingsPreparation {
       }.height(34).constraintSize({ maxWidth: 250 }).borderRadius(Radius.S).systemMaterial(controlMaterial())
         .key('desktopVoicePreparationSource-' + (this.provider?.id ?? ''))
         .enabled(this.connected && !this.working && (this.provider?.downloadSources.length ?? 0) > 1)
-        .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft))
+        .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
     }.width('100%')
     Text(this.selectedSource() ? $r('app.string.desktop_voice_source_manual_help') :
       $r('app.string.desktop_voice_source_auto_help')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
@@ -256,7 +256,7 @@ export struct DesktopVoiceSettingsPreparation {
               .accessibilityLevel('no')
           }.width(34).height(30).borderRadius(Radius.S).accessibilityText($r('app.string.desktop_voice_preparation_steps'))
             .key('desktopVoicePreparationSteps-' + (this.provider?.id ?? ''))
-            .onClick((): void => { this.showSteps = !this.showSteps; })
+            .onClick((): void => { this.showSteps = !this.showSteps; }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
       if (this.showSteps) { this.Steps() }
@@ -267,12 +267,12 @@ export struct DesktopVoiceSettingsPreparation {
         Button(this.phase() === 'unprepared' ? $r('app.string.desktop_voice_prepare') :
           $r('app.string.desktop_voice_prepare_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopVoicePrepare-' + (this.provider?.id ?? '')).height(34).enabled(this.connected && !this.working)
-          .onClick((): void => { this.run(false); })
+          .onClick((): void => { this.run(false); }).hoverEffect(HoverEffect.Auto)
       } else if (this.canCancel()) {
         Button($r('app.string.desktop_voice_prepare_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopVoiceCancelPreparation-' + (this.provider?.id ?? '')).height(34)
           .enabled(this.connected && !this.working && this.phase() !== 'cancelling')
-          .onClick((): void => { this.run(true); })
+          .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.problem !== '') {
         Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))

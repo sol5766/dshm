@@ -39,7 +39,7 @@ export struct DesktopMarketInstallConfirm {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopMarketInstallConfirmClose').width(28).height(28).padding(0)
-          .accessibilityText($r('app.string.a11y_close_market_install')).onClick(this.onCancel)
+          .accessibilityText($r('app.string.a11y_close_market_install')).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Row({ space: 10 }) {
         Column() {
@@ -70,9 +70,9 @@ export struct DesktopMarketInstallConfirm {
       Row({ space: 8 }) {
         Blank().layoutWeight(1)
         Button($r('app.string.desktop_market_confirm_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopMarketInstallConfirmCancel').onClick(this.onCancel)
+          .key('desktopMarketInstallConfirmCancel').onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
-          .key('desktopMarketInstallConfirmApply').defaultFocus(true).onClick(this.onConfirm)
+          .key('desktopMarketInstallConfirmApply').defaultFocus(true).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopMarketInstallConfirm').width('100%').padding(24).alignItems(HorizontalAlign.Start)
   }

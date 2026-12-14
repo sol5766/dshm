@@ -521,7 +521,7 @@ export struct DesktopJobsControl {
       }.width('100%')
     }.key(active ? 'desktopJobsFoldLive' : 'desktopJobsFoldSettled').width('100%').height(28).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 }).accessibilityText(this.foldName(count, expanded, active))
-      .accessibilitySelected(expanded).onClick((): void => { this.toggleJobGroup(active); })
+      .accessibilitySelected(expanded).onClick((): void => { this.toggleJobGroup(active); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -539,11 +539,11 @@ export struct DesktopJobsControl {
             .draggable(false).accessibilityLevel('no')
         }
       }.key('desktopJobsSettledToggle').height(24).padding(0).borderRadius(Radius.XS)
-        .accessibilitySelected(this.settledExpanded()).onClick((): void => { this.toggleSettled(); })
+        .accessibilitySelected(this.settledExpanded()).onClick((): void => { this.toggleSettled(); }).hoverEffect(HoverEffect.Auto)
       Blank().layoutWeight(1)
       Button($r('app.string.desktop_jobs_settled_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopJobsSettledClear').height(24).padding(0).borderRadius(Radius.XS)
-        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).onClick((): void => { this.clearSettled(); })
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).onClick((): void => { this.clearSettled(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').height(24).padding({ left: 6, right: 6 })
   }
 
@@ -774,7 +774,7 @@ struct DesktopJobPanelRow {
       .bindPopup(this.showStopTip, { builder: this.StopTip(), placement: Placement.BottomRight, targetSpace: 4,
         popupColor: '#29292A', enableArrow: false, focusable: false, mask: false, autoCancel: false,
         systemMaterial: dialogMaterial(),
-        onStateChange: (event): void => { if (!event.isVisible) { this.showStopTip = false; } } })
+        onStateChange: (event): void => { if (!event.isVisible) { this.showStopTip = false; } } }).hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -797,7 +797,7 @@ struct DesktopJobPanelRow {
               .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
           }.key('desktopJobsOutputCopy-' + this.job.id).width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
             .accessibilityText(this.copied ? $r('app.string.desktop_jobs_copied') : $r('app.string.desktop_jobs_copy'))
-            .onClick((): void => { this.copyCommand(); })
+            .onClick((): void => { this.copyCommand(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').padding({ left: 12, right: 6, top: 4, bottom: 4 }).alignItems(VerticalAlign.Top)
         if (this.outputReady && (this.outputHasText || !jobIsLive(this.job))) {
           Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))
@@ -829,7 +829,7 @@ struct DesktopJobPanelRow {
             .stateEffect(false).accessibilitySelected(this.expanded).accessibilityDescription(this.summary())
             .accessibilityText(this.expanded ? $r('app.string.desktop_jobs_row_collapse', this.job.label) :
               $r('app.string.desktop_jobs_row_expand', this.job.label))
-            .onClick(this.onToggle)
+            .onClick(this.onToggle).hoverEffect(HoverEffect.Auto)
         } else {
           Row() { this.Body() }.key('desktopJobsRow-' + this.job.id).height(28).layoutWeight(1).accessibilityGroup(true)
             .accessibilityDescription(this.summary())
@@ -852,7 +852,7 @@ struct DesktopJobPanelRow {
         .bindPopup(this.showDetails, { builder: this.CardDetails(), placement: Placement.Left, targetSpace: 8,
           popupColor: '#29292A', enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: dialogMaterial(),
-          onStateChange: (event): void => { if (!event.isVisible) { this.showDetails = false; } } })
+          onStateChange: (event): void => { if (!event.isVisible) { this.showDetails = false; } } }).hoverEffect(HoverEffect.None)
       if (this.expanded) { this.OutputPanel() }
     }.width('100%')
   }

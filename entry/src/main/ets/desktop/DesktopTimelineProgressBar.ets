@@ -192,7 +192,7 @@ export struct DesktopTimelineProgressBar {
           [$r('app.color.workspace_selection'), 0.04], [$r('app.color.workspace_selection'), 0.08]
         ] } : undefined)
         .onHover((hovered: boolean): void => { this.hoverPart(id, hovered); })
-        .onClick((): void => { this.tapPart(id); })
+        .onClick((): void => { this.tapPart(id); }).hoverEffect(HoverEffect.None)
     }
   }
 
@@ -222,6 +222,6 @@ export struct DesktopTimelineProgressBar {
       .bindPopup(this.selected !== '' && !this.dismissed, { builder: this.Tip(), placement: Placement.Top,
         targetSpace: 6, enableArrow: false, focusable: false, mask: false, autoCancel: true,
         systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible && !this.dismissed) { this.clear(); } } })
+        onStateChange: (event): void => { if (!event.isVisible && !this.dismissed) { this.clear(); } } }).hoverEffect(HoverEffect.None)
   }
 }

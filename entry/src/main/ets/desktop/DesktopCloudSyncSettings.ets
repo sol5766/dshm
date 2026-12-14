@@ -352,12 +352,12 @@ export struct DesktopCloudSyncSettings {
         $r('app.string.desktop_cloud_account_label', this.view?.accountLabel ?? ''),
         this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('sys.color.confirm') : $r('sys.color.warning'))
       Button($r('app.string.desktop_cloud_signout'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).onClick((): void => { this.signOut(); })
+        .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto)
     } else {
       this.Fact($r('app.string.desktop_cloud_signed_out'), $r('app.string.desktop_cloud_signed_out_hint'))
       Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'))
         .key('desktopCloudSignIn').id(SIGN_IN_FOCUS_ID).fontSize(Fs.COMPACT).height(34).enabled(!this.loginBusy)
-        .onClick((): void => { this.confirmLogin(); })
+        .onClick((): void => { this.confirmLogin(); }).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -387,11 +387,11 @@ export struct DesktopCloudSyncSettings {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_upload'))
         .key('desktopCloudUpload').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
-        .onClick((): void => { this.sync(true); })
+        .onClick((): void => { this.sync(true); }).hoverEffect(HoverEffect.Auto)
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_pull'),
         { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudPull').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running)
-        .onClick((): void => { this.sync(false); })
+        .onClick((): void => { this.sync(false); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
     Text(this.view?.lastSyncText ? $r('app.string.desktop_cloud_last_sync', this.view?.lastSyncText ?? '') :
       $r('app.string.desktop_cloud_never_synced')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
@@ -409,7 +409,7 @@ export struct DesktopCloudSyncSettings {
       this.unitText('plugin_manifest', (this.view?.pluginCount ?? 0) > 0 ?
         $r('app.string.desktop_cloud_plugin_count', this.view?.pluginCount ?? 0) : $r('app.string.desktop_cloud_no_plugins')))
     Button($r('app.string.desktop_cloud_restore'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).onClick((): void => { this.openRestore(); })
+      .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).onClick((): void => { this.openRestore(); }).hoverEffect(HoverEffect.Auto)
     this.Scopes()
   }
 

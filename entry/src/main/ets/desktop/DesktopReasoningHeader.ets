@@ -216,6 +216,6 @@ export struct DesktopReasoningHeader {
         this.syncAnimation();
       })
       // 直接切状态：animateTo 会让整行逐帧重建，SVG 反复解码，指针进出时闪。
-      .onHover((hovered: boolean): void => { this.hovered = hovered; }).onClick(this.onToggle)
+      .onHover((hovered: boolean): void => { this.hovered = hovered; }).onClick(this.onToggle).hoverEffect(HoverEffect.None)
   }
 }

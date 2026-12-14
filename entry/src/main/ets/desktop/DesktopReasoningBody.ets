@@ -143,7 +143,7 @@ export struct DesktopReasoningBody {
             $r('app.string.desktop_reasoning_show_original'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopReasoningTranslationToggle').height(28).fontSize(Fs.COMPACT).padding({ left: 0, right: 8 })
             .fontColor($r('sys.color.font_tertiary')).enabled(this.view?.failed !== true)
-            .onClick((): void => { this.original = !this.original; })
+            .onClick((): void => { this.original = !this.original; }).hoverEffect(HoverEffect.Auto)
           if (this.view?.pending) {
             Row() {
               DesktopLoadingOutline({ iconEdge: 14, tint: $r('sys.color.font_primary') })
@@ -154,7 +154,7 @@ export struct DesktopReasoningBody {
               .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
             Button($r('app.string.desktop_reasoning_translation_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopReasoningTranslationRetry').height(28).fontSize(Fs.COMPACT)
-              .onClick((): void => { this.retry(); })
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
           }
         }.width('100%').constraintSize({ minHeight: 28 }).margin({ bottom: 4 })
       }

@@ -60,7 +60,7 @@ export struct DesktopWorkbookPreview {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(size).height(size).supportSvg2(true).accessibilityLevel('no')
     }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
-      .enabled(enabled).key(key).accessibilityText(label).onClick(action)
+      .enabled(enabled).key(key).accessibilityText(label).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -79,7 +79,7 @@ export struct DesktopWorkbookPreview {
               .height(29).fontSize(Fs.CAPTION).fontColor('#222222').padding({ left: 10, right: 10 }).borderRadius(0)
               .backgroundColor(index === this.active ? '#efefef' : Color.Transparent).focusOnTouch(false)
               .key('desktopWorkbookSheet-' + index).accessibilitySelected(index === this.active)
-              .onClick((): void => { this.switchSheet(index); })
+              .onClick((): void => { this.switchSheet(index); }).hoverEffect(HoverEffect.Auto)
           }, (sheet: DesktopWorkbookSheet): string => sheet.id)
         }.height('100%').onSizeChange((_old: SizeOptions, next: SizeOptions): void => {
           const width = Number(next.width);
@@ -97,7 +97,7 @@ export struct DesktopWorkbookPreview {
       Button(String(this.zoom) + '%', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .height(24).width(48).fontSize(Fs.CAPTION).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
         .fontColor('#222222').key('desktopWorkbookZoom')
-        .bindMenu(this.zoomOptions(), desktopMenuOptions(Placement.Top))
+        .bindMenu(this.zoomOptions(), desktopMenuOptions(Placement.Top)).hoverEffect(HoverEffect.Auto)
       this.FooterButton($r('app.media.dsh_spreadsheet_plus'), $r('app.string.desktop_table_zoom_in'),
         'desktopWorkbookZoomIn', 16, this.zoom !== 400, (): void => { this.setZoom(this.zoom + 10); })
     }.width('100%').height(29).backgroundColor('#f7f7f7').border({ width: { top: 0.5 }, color: '#dedede' })

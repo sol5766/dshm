@@ -6404,10 +6404,17 @@ const ACTION_CARD_VISIBLE_SELECTOR = '[' + ACTION_CARD_VISIBLE_ATTR + ']';
 // assistant-render：共用 assistant-actions 的会话 / 目标 / 状态骨架，只把页面内容换成
 // 目标助手消息的整段原版渲染；marker 由 pack 侧包在唯一 stock assistant-step seat 外。
 const MODE_ASSISTANT_RENDER = 'assistant-render';
+// 正文节点族（wave4）：assistant-step 选座面的多 kind 泛化。每条独立 mode 对应一族
+// 原生挂载点，按 `data-chat-flow-kind` 分派；与旧 assistant-render 并存，不替换整段渲染路径。
+const MODE_CONVERSATION_NODE = 'conversation-node';
+const MODE_COMMAND_VIEW = 'command-view';
+const MODE_TOOL_NODE = 'tool-node';
+const MODE_TRAJECTORY_NODE = 'trajectory-node';
 const ASSISTANT_RENDER_ROOT_ATTR = 'data-dshm-native-assistant-render';
 const ASSISTANT_RENDER_VISIBLE_ATTR = 'data-dshm-native-assistant-render-visible';
 const ASSISTANT_RENDER_ROOT_SELECTOR = '[' + ASSISTANT_RENDER_ROOT_ATTR + ']';
 const ASSISTANT_RENDER_VISIBLE_SELECTOR = '[' + ASSISTANT_RENDER_VISIBLE_ATTR + ']';
+// assistant-step 单 kind 选座器：旧 assistant-render 路径仍只认这一类 seat，保持唯一性守卫。
 const ASSISTANT_RENDER_SEAT_SELECTOR = '[data-chat-flow-kind="assistant-step"]';
 // assistant-step 注册树声明的正文子槽（核心 register-node-renderers.ts 的 assistant-step
 // children）：注册信号只统计这些真正落在助手消息 seat 内的槽位；视图级 / 独立节点 kind 不纳入。
@@ -6424,6 +6431,33 @@ const USER_BEFORE_ROOT_SELECTOR = '[' + USER_BEFORE_ROOT_ATTR + ']';
 const USER_BEFORE_SESSION_ATTR = ACTION_CARD_SESSION_ATTR;
 const USER_BEFORE_VISIBLE_ATTR = 'data-dshm-native-user-before-visible';
 const USER_BEFORE_VISIBLE_SELECTOR = '[' + USER_BEFORE_VISIBLE_ATTR + ']';
+
+// ── 多 kind 选座注册表（wave4）─────────────────────────────────────────────
+// 规范 kind ↔ 核心 ChatNodeSeat 的 `data-chat-flow-kind` 值 ↔ 宿主 mode ↔ 族槽名。
+// 快照按 kind 带出节点 id（`data-chat-node-key` / `data-chat-flow-key`）与族槽名，
+// 不再只给计数；ArkUI 侧按 mode 分派到各族独立挂载点。
+const CHAT_NODE_SEAT_KINDS = [
+	{ kind: 'assistant-step', dom: 'assistant-step', mode: MODE_CONVERSATION_NODE, slot: 'conversation.chat.node' },
+	{ kind: 'command-view', dom: 'command', mode: MODE_COMMAND_VIEW, slot: 'conversation.chat.commandview' },
+	{ kind: 'tool-node', dom: 'tool-call', mode: MODE_TOOL_NODE, slot: 'tool.call.toolview' },
+	{ kind: 'user-node', dom: 'user', mode: MODE_USER_BEFORE, slot: 'conversation.chat.user.images' },
+	{ kind: 'trajectory-node', dom: 'trajectory', mode: MODE_TRAJECTORY_NODE, slot: 'conversation.trajectory.images' }
+];
+function chatNodeSeatSelector(entry) {
+	return '[data-chat-flow-kind="' + entry.dom + '"]';
+}
+const CHAT_NODE_SEAT_SELECTOR = CHAT_NODE_SEAT_KINDS.map(chatNodeSeatSelector).join(',');
+// 各 kind 族内统计注册信号的槽名白名单；assistant-step 仍沿用旧白名单，互不串账。
+const CHAT_NODE_SEAT_SLOTS = {
+	'assistant-step': ASSISTANT_RENDER_CHAT_BODY_SLOTS,
+	'command-view': ['conversation.chat.commandview'],
+	'tool-node': ['tool.call.toolview', 'tool.call.images'],
+	'user-node': ['conversation.chat.user.images', 'conversation.chat.user.content',
+		'conversation.user.text.node', 'conversation.user.text'],
+	'trajectory-node': ['conversation.trajectory.images']
+};
+/** 快照带出的 seat 节点上限：异常页面不能让清单无限增长。 */
+const MAX_SEAT_NODES = 64;
 const ASSISTANT_ACTIONS_TARGET_GLOBAL = '__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__';
 const ASSISTANT_ACTIONS_STATUS_GLOBAL = '__DSHM_NATIVE_ASSISTANT_ACTIONS_STATUS__';
 const ASSISTANT_ACTIONS_ROOT_ATTR = 'data-dshm-native-assistant-actions';
@@ -6508,6 +6542,12 @@ const USER_BEFORE_CSS = ASSISTANT_ACTIONS_CSS
 	.join(USER_BEFORE_MODE_PREFIX + ':has(' + USER_BEFORE_VISIBLE_SELECTOR + ') [role="dialog"]')
 	+ USER_BEFORE_MODE_PREFIX + ' ' + USER_BEFORE_VISIBLE_SELECTOR
 	+ '{width:min(900px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;max-height:calc(100vh - 32px)!important;overflow:auto!important}';
+
+// 节点族（conversation-node / command-view / tool-node / trajectory-node）：复用助手卡
+// 基底 CSS，只把模式名换成本族 mode；可见性门由快照 bodyReady 承担，CSS 不直接命中原始 seat。
+function nodeFamilySurfaceCss(mode) {
+	return ASSISTANT_ACTIONS_CSS.split(MODE_ASSISTANT_ACTIONS).join(mode);
+}
 
 function readAssistantActionsAttrText(node, name) {
 	try {
@@ -6791,6 +6831,78 @@ function scanUserBefore(target) {
 	return { status: 'ready', children: count, marker };
 }
 
+/** 读取 seat 上的节点 id：优先 `data-chat-node-key`，退回 `data-chat-flow-key`；缺失归空串。 */
+function readSeatNodeKey(node) {
+	return readAssistantActionsAttrText(node, 'data-chat-node-key') ||
+		readAssistantActionsAttrText(node, 'data-chat-flow-key');
+}
+
+/**
+ * 多 kind 选座扫描：逐 kind 收集命中 seat 的规范 kind / 节点 id / 族槽名。
+ * 只读数真实 DOM；任一类查询抛错就跳过该类，不臆造节点。返回条目永不为 null。
+ */
+function scanChatNodeSeats() {
+	if (typeof document === 'undefined' || document === null) return [];
+	const nodes = [];
+	for (const entry of CHAT_NODE_SEAT_KINDS) {
+		let list = [];
+		try {
+			list = document.querySelectorAll(chatNodeSeatSelector(entry));
+		} catch (error) {
+			continue;
+		}
+		for (let i = 0; i < list.length && nodes.length < MAX_SEAT_NODES; i++) {
+			nodes.push({ kind: entry.kind, nodeKey: readSeatNodeKey(list[i]), slot: entry.slot });
+		}
+	}
+	return nodes;
+}
+
+/** 按 mode 找选座注册表条目；不属于节点族返回 null。 */
+function chatNodeSeatEntryForMode(mode) {
+	for (const entry of CHAT_NODE_SEAT_KINDS) {
+		if (entry.mode === mode) return entry;
+	}
+	return null;
+}
+
+/**
+ * 节点族精确扫描（command-view / tool-node / trajectory-node / conversation-node）：
+ * 目标会话已注入的前提下，命中期对应 kind 的 seat 即 ready；无 seat 归 empty，
+ * 多 seat 不判 ambiguous（一族可并列多条，原生按节点 id 逐条投影）。
+ */
+function scanConversationNodeSeat(target, mode) {
+	const fail = (status) => ({ status, children: 0, marker: null });
+	if (target === null || typeof document === 'undefined' || document === null) {
+		return fail('assistant-actions-missing');
+	}
+	const entry = chatNodeSeatEntryForMode(mode);
+	if (entry === null) return fail('assistant-actions-missing');
+	let list = [];
+	try {
+		list = document.querySelectorAll(chatNodeSeatSelector(entry));
+	} catch (error) {
+		return fail('assistant-actions-missing');
+	}
+	if (list.length === 0) return { status: 'assistant-actions-empty', children: 0, marker: null };
+	return { status: 'ready', children: list.length, marker: list[0] };
+}
+
+/** 各 kind 族白名单槽的当前注册清单：返回 `[{ kind, name }]`；读数缺失即空，不臆造。 */
+function readRegisteredSeatSlots(ctx) {
+	const out = [];
+	for (const entry of CHAT_NODE_SEAT_KINDS) {
+		const names = CHAT_NODE_SEAT_SLOTS[entry.kind] ?? [];
+		for (const name of names) {
+			const entries = liveEntries(ctx, name);
+			if (entries !== null && entries !== undefined && entries.length > 0) {
+				out.push({ kind: entry.kind, name });
+			}
+		}
+	}
+	return out;
+}
+
 /**
  * user-before 可见标记：与 assistant-render 相同，只与上次已验证的 marker 比较，
  * 新旧不同才摘旧挂新；值取已验证 marker 上的 messageId，供 CSS 专用属性门使用。
@@ -6828,7 +6940,10 @@ function assistantActionsSnapshot(state) {
 		? scanActionCard(state.target)
 		: (state.mode === MODE_ASSISTANT_RENDER
 			? scanAssistantRender(state.target)
-			: (state.mode === MODE_USER_BEFORE ? scanUserBefore(state.target) : scanAssistantActions(state.target)));
+			: (state.mode === MODE_USER_BEFORE ? scanUserBefore(state.target)
+				: (chatNodeSeatEntryForMode(state.mode) !== null
+					? scanConversationNodeSeat(state.target, state.mode)
+					: scanAssistantActions(state.target))));
 	state.toastOwner = syncAssistantActionsToastOwner(
 		state.toastOwner,
 		scan.status === 'ready' && scan.marker !== undefined ? scan.marker : null
@@ -6840,6 +6955,13 @@ function assistantActionsSnapshot(state) {
 		: (state.error.length > 0 ? state.error : scan.status);
 	const target = state.target;
 	const chatBodySlotNames = Array.isArray(state.chatBodySlots) ? state.chatBodySlots : [];
+	// 多 kind 选座清单：seat 节点现扫（带 kind + 节点 id + 族槽名），族槽注册名随台账读数。
+	const seatNodes = scanChatNodeSeats();
+	const seatSlotNames = Array.isArray(state.seatSlotNames) ? state.seatSlotNames : [];
+	const seatKindCounts = {};
+	for (const node of seatNodes) {
+		seatKindCounts[node.kind] = (seatKindCounts[node.kind] ?? 0) + 1;
+	}
 	return {
 		mode: state.mode,
 		ready: scan.status === 'ready',
@@ -6853,7 +6975,11 @@ function assistantActionsSnapshot(state) {
 		error,
 		// 注册驱动的入口信号：白名单正文槽当前有插件注册的数量与槽名清单（0 = 无注册）。
 		chatBodySlotCount: chatBodySlotNames.length,
-		chatBodySlotNames
+		chatBodySlotNames,
+		// 多 kind 选座：节点清单（kind + 节点 id + 族槽名）、族内注册槽名清单、逐 kind 计数。
+		seatNodes,
+		seatSlotNames,
+		seatKindCounts
 	};
 }
 
@@ -6869,7 +6995,8 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		? MODE_ACTION_CARD
 		: (mode === MODE_ASSISTANT_RENDER
 			? MODE_ASSISTANT_RENDER
-			: (mode === MODE_USER_BEFORE ? MODE_USER_BEFORE : MODE_ASSISTANT_ACTIONS));
+			: (mode === MODE_USER_BEFORE ? MODE_USER_BEFORE
+				: (chatNodeSeatEntryForMode(mode) !== null ? mode : MODE_ASSISTANT_ACTIONS)));
 	activeMode = effective;
 	const sessionId = readSessionId();
 	const target = effective === MODE_ACTION_CARD
@@ -6881,7 +7008,9 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		toastOwner: null,
 		error: target !== null ? '' : 'assistant-actions-target-invalid',
 		// assistant-step seat 白名单槽的当前注册清单；effect 内现读并随台账订阅刷新。
-		chatBodySlots: []
+		chatBodySlots: [],
+		// 多 kind 族槽注册清单（[{ kind, name }]）；同 chatBodySlots 口径现读 + 订阅刷新。
+		seatSlotNames: []
 	};
 	const bridge = {
 		mode: effective,
@@ -6906,6 +7035,18 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 			} catch (error) { return () => {}; }
 		});
 
+		// 多 kind 族槽注册清单：同口径首帧现读 + 订阅刷新；族名归并去重后逐条退订。
+		const refreshSeatSlots = () => { state.seatSlotNames = readRegisteredSeatSlots(ctx); };
+		refreshSeatSlots();
+		const subscribedSeatSlots = [...new Set(Object.values(CHAT_NODE_SEAT_SLOTS).flat())];
+		const offSeatSlotSubs = subscribedSeatSlots.map((name) => {
+			try {
+				if (typeof ctx.slots.subscribe !== 'function') return () => {};
+				const off = ctx.slots.subscribe(name, refreshSeatSlots);
+				return typeof off === 'function' ? off : () => {};
+			} catch (error) { return () => {}; }
+		});
+
 		let cssTag = null;
 		if (typeof document !== 'undefined' && document !== null && document.head) {
 			cssTag = document.createElement('style');
@@ -6915,7 +7056,10 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 				? ACTION_CARD_CSS
 				: (effective === MODE_ASSISTANT_RENDER
 					? ASSISTANT_RENDER_CSS
-					: (effective === MODE_USER_BEFORE ? USER_BEFORE_CSS : ASSISTANT_ACTIONS_CSS));
+					: (effective === MODE_USER_BEFORE ? USER_BEFORE_CSS
+						: (chatNodeSeatEntryForMode(effective) !== null
+							? nodeFamilySurfaceCss(effective)
+							: ASSISTANT_ACTIONS_CSS)));
 			document.head.appendChild(cssTag);
 		}
 
@@ -7036,6 +7180,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		return () => {
 			stopBind();
 			for (const off of offChatBodySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
+			for (const off of offSeatSlotSubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
 			if (cardObserver !== null) cardObserver.disconnect();
 			if (renderObserver !== null) renderObserver.disconnect();
 			if (userBeforeObserver !== null) userBeforeObserver.disconnect();
@@ -8366,6 +8511,11 @@ function apply(ctx) {
 	}
 	if (mode === MODE_USER_BEFORE) {
 		applyAssistantActionsMode(ctx, MODE_USER_BEFORE);
+		return;
+	}
+	if (mode === MODE_CONVERSATION_NODE || mode === MODE_COMMAND_VIEW ||
+		mode === MODE_TOOL_NODE || mode === MODE_TRAJECTORY_NODE) {
+		applyAssistantActionsMode(ctx, mode);
 		return;
 	}
 	if (mode === MODE_PLUGIN_CONFIG) {

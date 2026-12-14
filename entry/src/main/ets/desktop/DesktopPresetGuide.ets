@@ -81,7 +81,7 @@ export struct DesktopPresetGuide {
         this.showingUsage = !usage;
         this.getUIContext().getFocusController().requestFocus(this.tabKey(!usage));
         return true;
-      })
+      }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -109,7 +109,7 @@ export struct DesktopPresetGuide {
             Image($r('app.media.dsh_settings_close')).width(18).height(18).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
           }.key('desktopPresetGuideClose').width(32).height(32).padding(0).borderRadius(Radius.M)
-            .accessibilityText($r('app.string.a11y_close_preset_guide')).onClick(this.onClose)
+            .accessibilityText($r('app.string.a11y_close_preset_guide')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         }.width('100%')
         if (this.copy !== undefined) {
           Text(this.copy.intro).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')

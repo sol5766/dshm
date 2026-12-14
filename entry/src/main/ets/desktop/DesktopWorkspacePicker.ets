@@ -333,7 +333,7 @@ export struct DesktopWorkspacePicker {
       .padding({ left: 8, right: 8 }).focusOnTouch(false).enabled(!this.snapshot.disabled)
       .backgroundColor(this.keyboard && this.highlighted === index ? $r('app.color.workspace_selection') : Color.Transparent)
       .accessibilityDescription(entry.row.path).accessibilitySelected(entry.row.id === this.snapshot.selectedId)
-      .onClick((): void => { this.choose(entry.row.id); })
+      .onClick((): void => { this.choose(entry.row.id); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -375,7 +375,7 @@ export struct DesktopWorkspacePicker {
           .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length ?
             $r('app.color.workspace_selection') : Color.Transparent)
           .enabled(!this.snapshot.disabled).onClick((): void => { this.add(); })
-          .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event))
+          .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event)).hoverEffect(HoverEffect.Auto)
       }
     }.key('desktopWorkspacePickerPopup').width(312).padding(6).alignItems(HorizontalAlign.Start)
       .onAppear((): void => {
@@ -418,6 +418,6 @@ export struct DesktopWorkspacePicker {
       })
       .bindPopup(this.opened, { builder: this.Popup(), placement: Placement.BottomLeft,
         focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } })
+        onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } }).hoverEffect(HoverEffect.Auto)
   }
 }

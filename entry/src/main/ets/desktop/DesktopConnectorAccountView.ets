@@ -110,7 +110,7 @@ export struct DesktopConnectorDialog {
           Image($r('app.media.dsh_dock_close')).width(16).height(16).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
         }.key('desktopConnectorDialogClose').width(32).height(32).padding(0)
-        .accessibilityText($r('app.string.a11y_close_connector_account')).onClick(this.onDismiss)
+        .accessibilityText($r('app.string.a11y_close_connector_account')).onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.prompt.body) {
         Text(this.prompt.body).width('100%').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
@@ -118,9 +118,9 @@ export struct DesktopConnectorDialog {
       Row({ space: 8 }) {
         Blank()
         Button(this.activation ? $r('app.string.desktop_connector_later') : $r('app.string.desktop_connector_cancel'),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopConnectorDialogDismiss').onClick(this.onDismiss)
+          { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopConnectorDialogDismiss').onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
         Button(this.prompt.label).key('desktopConnectorDialogConfirm').defaultFocus(true)
-          .enabled(this.accounts.linked && !this.accounts.pending.includes(this.accountKey)).onClick(this.onConfirm)
+          .enabled(this.accounts.linked && !this.accounts.pending.includes(this.accountKey)).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopConnectorDialog').width('100%').padding(20).alignItems(HorizontalAlign.Start)
   }

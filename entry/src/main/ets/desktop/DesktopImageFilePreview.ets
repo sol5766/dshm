@@ -411,6 +411,6 @@ export struct DesktopImageFilePreview {
           this.touchInput = true;
           this.showControls();
         }
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 }

@@ -137,7 +137,7 @@ export struct DesktopUserMessageActions {
           .onHover((hovered: boolean): void => { this.extensionHovered = hovered; })
           .onFocus((): void => { this.extensionFocused = true; })
           .onBlur((): void => { this.extensionFocused = false; })
-          .onClick((): void => { this.onOriginalUserBefore(); })
+          .onClick((): void => { this.onOriginalUserBefore(); }).hoverEffect(HoverEffect.Auto)
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
@@ -170,11 +170,11 @@ export struct DesktopUserMessageActions {
         .bindPopup(this.tooltipVisible, { builder: this.CopyTooltip(), placement: Placement.Bottom,
           targetSpace: 6, enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-          onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } })
+          onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } }).hoverEffect(HoverEffect.Auto)
     }.key('desktopUserMessageActions-' + this.messageId)
       .height(this.bodySize + 14).opacity(this.revealed() ? 1 : 0)
       .onHover((hovered: boolean): void => {
         this.hoverTransition((): void => { this.barHovered = hovered; });
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 }

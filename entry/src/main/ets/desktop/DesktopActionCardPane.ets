@@ -276,7 +276,7 @@ export struct DesktopActionCardPane {
         .height(28).fontSize(Fs.CAPTION).onClick((): void => {
           if (prefilled) { this.contentExpanded = !this.contentExpanded; }
           else { this.briefExpanded = !this.briefExpanded; }
-        })
+        }).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -305,7 +305,7 @@ export struct DesktopActionCardPane {
         Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopActionCardCreationInfo').width(28).height(28).padding(0)
         .accessibilityText($r('app.string.desktop_action_info_label')).accessibilitySelected(this.infoOpen)
-        .onClick((): void => { if (this.infoOpen) { this.dismissInfo(); } else { this.infoOpen = true; } })
+        .onClick((): void => { if (this.infoOpen) { this.dismissInfo(); } else { this.infoOpen = true; } }).hoverEffect(HoverEffect.Auto)
       Blank()
       Text(this.pagePhaseText(this.card.phase ?? '')).key('desktopActionCardPhase').fontSize(Fs.CAPTION)
     }.width('100%')
@@ -338,7 +338,7 @@ export struct DesktopActionCardPane {
           }
         }.key('desktopActionCardLocation').height(32).enabled(!this.busy)
           .accessibilityText(this.addToText())
-          .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
       }
       if (this.location() === 'custom') {
         Text($r('app.string.desktop_action_where')).fontSize(Fs.COMPACT)
@@ -361,7 +361,7 @@ export struct DesktopActionCardPane {
         if (this.card.phase === 'removed') { this.Action('restore', true) }
       }.width('100%')
       if (this.card.phase === 'installed' || this.card.phase === 'kept') {
-        Button($r('app.string.desktop_action_view_in_web'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT).onClick(this.onWeb)
+        Button($r('app.string.desktop_action_view_in_web'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
       }
     }
   }
@@ -388,7 +388,7 @@ export struct DesktopActionCardPane {
       }.key('desktopActionCardPluginDetails').width('100%').padding(4).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_action_view_details', this.pluginTitle || this.card.title))
         .onClick((): void => { this.onPlugin(getString(this.card.details, 'name') ?? '',
-          this.pluginTitle || this.card.title, this.pluginDescription); })
+          this.pluginTitle || this.card.title, this.pluginDescription); }).hoverEffect(HoverEffect.Auto)
       if (this.card.phase || this.pluginEnabled) {
         Text(this.pluginStateText()).key('desktopActionCardPhase').fontSize(Fs.COMPACT)
       }
@@ -401,7 +401,7 @@ export struct DesktopActionCardPane {
           Text($r('app.string.desktop_action_scope')).fontSize(Fs.CAPTION).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
           if (this.lookup && this.lookup !== 'loading' && this.lookup !== 'available') {
             Button($r('app.string.desktop_action_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopActionCardRetryLookup')
-              .enabled(!this.busy).onClick((): void => { this.describe(); })
+              .enabled(!this.busy).onClick((): void => { this.describe(); }).hoverEffect(HoverEffect.Auto)
           }
           this.Action('dismiss')
           if (!this.lookup || this.lookup === 'loading' || this.lookup === 'available') {
@@ -419,7 +419,7 @@ export struct DesktopActionCardPane {
   private Action(verb: string, primary: boolean = false) {
     Button(this.actionTitle(verb), { buttonStyle: primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })
       .key('desktopActionCard-' + verb).constraintSize({ minHeight: 30 }).fontSize(Fs.COMPACT)
-      .enabled(!!this.host && this.canAct(verb)).onClick((): void => { this.act(verb); })
+      .enabled(!!this.host && this.canAct(verb)).onClick((): void => { this.act(verb); }).hoverEffect(HoverEffect.Auto)
   }
 
   build() {

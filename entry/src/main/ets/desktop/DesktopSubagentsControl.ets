@@ -119,7 +119,7 @@ struct DesktopSessionPanelListFold {
         Blank().layoutWeight(1)
       }.width('100%')
     }.key(this.rowKey).height(28).width('100%').borderRadius(Radius.S).padding({ left: 6, right: 6 })
-      .accessibilityText(this.accessibleLabel).accessibilitySelected(this.unfolded).onClick(this.onToggle)
+      .accessibilityText(this.accessibleLabel).accessibilitySelected(this.unfolded).onClick(this.onToggle).hoverEffect(HoverEffect.Auto)
   }
 }
 
@@ -327,7 +327,7 @@ export struct DesktopSubagentsControl {
             Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)
           }
         }.key('desktopSubagentRetry-' + id).height(24).padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
-          .onClick((): void => { if (this.owns(node)) { this.loadBranch(id); } })
+          .onClick((): void => { if (this.owns(node)) { this.loadBranch(id); } }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 6, right: 6, top: 4, bottom: 4 })
     }
   }
@@ -499,7 +499,7 @@ struct DesktopPanelSubagentRow {
         }.key('desktopSubagentExpand-' + this.row.entry.id).width(16).height(20).padding(0).borderRadius(DESKTOP_RADIUS_XS)
           .focusable(false).accessibilitySelected(this.branchExpanded)
           .accessibilityText(this.branchExpanded ? $r('app.string.desktop_subagent_panel_collapse', this.row.title) :
-            $r('app.string.desktop_subagent_panel_expand', this.row.title)).onClick(this.onExpand)
+            $r('app.string.desktop_subagent_panel_expand', this.row.title)).onClick(this.onExpand).hoverEffect(HoverEffect.Auto)
       } else if (this.reserveDisclosure) { Blank().width(16) }
       if (this.row.status === 'external') {
         Row() { this.Identity() }.key('desktopSubagentOpen-' + this.row.entry.id).layoutWeight(1).height(28)
@@ -510,7 +510,7 @@ struct DesktopPanelSubagentRow {
           this.Identity()
         }.key('desktopSubagentOpen-' + this.row.entry.id).layoutWeight(1).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText(this.accessibleRow()).onClick(this.onOpen)
-          .onKeyPreIme((event: KeyEvent): boolean => this.onBranchKey(event))
+          .onKeyPreIme((event: KeyEvent): boolean => this.onBranchKey(event)).hoverEffect(HoverEffect.Auto)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
@@ -519,13 +519,13 @@ struct DesktopPanelSubagentRow {
           .onHover((value: boolean): void => { this.asideHovering = value; this.updateHover(); })
           .bindPopup(this.showAsideTip, { builder: this.AsideTip(), placement: Placement.BottomRight, targetSpace: 4,
             popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
-            systemMaterial: dialogMaterial() })
+            systemMaterial: dialogMaterial() }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').height(28).padding({ left: 6, right: 6 }).borderRadius(Radius.S)
       .onHover((value: boolean): void => { this.hovering = value; this.updateHover(); })
       .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,
         popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
-        systemMaterial: dialogMaterial() })
+        systemMaterial: dialogMaterial() }).hoverEffect(HoverEffect.None)
   }
 }
 
@@ -674,7 +674,7 @@ struct DesktopPanelTeamTaskRow {
         .onClick(this.onToggle).onHover((value: boolean): void => { this.hover(value); })
         .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,
           popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
-          systemMaterial: dialogMaterial() })
+          systemMaterial: dialogMaterial() }).hoverEffect(HoverEffect.None)
       if (this.expanded) {
         Column({ space: 6 }) {
           if (this.task.description) {

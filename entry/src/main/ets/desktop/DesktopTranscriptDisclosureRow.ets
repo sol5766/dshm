@@ -50,7 +50,7 @@ export struct DesktopTranscriptDisclosureRow {
           .height(this.fontSize + 19).padding({ bottom: 8 }).borderRadius(Radius.XS)
           .accessibilityText(this.label()).accessibilitySelected(this.disclosure.open).focusOnTouch(false)
           .onHover((value: boolean): void => { this.hovered = value; })
-          .onClick(this.onToggle)
+          .onClick(this.onToggle).hoverEffect(HoverEffect.None)
       } else {
         Row() { this.Status() }.key(`desktopTranscriptDisclosure-${this.disclosure?.turn ?? 0}`).width('100%')
           .height(this.fontSize + 19).padding({ bottom: 8 })

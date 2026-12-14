@@ -467,7 +467,7 @@ export struct DesktopChangesPane {
           }
           .layoutWeight(1).borderRadius(7).padding({ left: 8, right: 5 }).id('desktopChangesFileSelector')
           .accessibilityDescription(this.reviewCopy().selectFile)
-          .bindMenu(this.fileOptions(), desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(this.fileOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         }
         if (this.selectedFile() !== undefined && this.resolvedTarget()?.summary.applied !== true) {
           Row({ space: 6 }) {
@@ -491,7 +491,7 @@ export struct DesktopChangesPane {
         .accessibilityText(this.reviewCopy().splitName).accessibilitySelected(this.split)
         .accessibilityDescription(this.split ? this.reviewCopy().unifiedHint : this.reviewCopy().splitHint)
         .bindTips(this.split ? this.reviewCopy().unifiedHint : this.reviewCopy().splitHint, REVIEW_TOOL_TIPS)
-        .onClick((): void => { this.split = !this.split; this.updateRows(); this.publishView(); })
+        .onClick((): void => { this.split = !this.split; this.updateRows(); this.publishView(); }).hoverEffect(HoverEffect.Auto)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image(this.wrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
             .width(15).height(15).supportSvg2(true).draggable(false).accessibilityLevel('no')
@@ -500,7 +500,7 @@ export struct DesktopChangesPane {
         .accessibilityText(this.reviewCopy().wrapName).accessibilitySelected(this.wrap)
         .accessibilityDescription(this.wrap ? this.reviewCopy().nowrapHint : this.reviewCopy().wrapHint)
         .bindTips(this.wrap ? this.reviewCopy().nowrapHint : this.reviewCopy().wrapHint, REVIEW_TOOL_TIPS)
-        .onClick((): void => { this.wrap = !this.wrap; this.publishView(); })
+        .onClick((): void => { this.wrap = !this.wrap; this.publishView(); }).hoverEffect(HoverEffect.Auto)
         if (this.selectedFile() !== undefined) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_cordis_inspect_outline')).width(15).height(15).supportSvg2(true)
@@ -509,13 +509,13 @@ export struct DesktopChangesPane {
           .id('desktopReviewOpenFile').width(28).height(28).padding(0).borderRadius(7)
           .accessibilityText(this.reviewCopy().openFileName.replace('{name}', this.selectedFile()?.display ?? ''))
           .accessibilityDescription(this.reviewCopy().openFileHint)
-          .bindTips(this.reviewCopy().openFileHint, REVIEW_TOOL_TIPS).onClick((): void => { this.openFile(); })
+          .bindTips(this.reviewCopy().openFileHint, REVIEW_TOOL_TIPS).onClick((): void => { this.openFile(); }).hoverEffect(HoverEffect.Auto)
         }
         this.FileOpenButton(this.fileOpenTarget())
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
         }.width(29).padding(0)
-          .key('desktopCloseChanges').accessibilityText(this.reviewCopy().close).onClick(this.onClose)
+          .key('desktopCloseChanges').accessibilityText(this.reviewCopy().close).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }
       .width('100%').height(42).padding({ left: 6, right: 4 })
       .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
@@ -530,7 +530,7 @@ export struct DesktopChangesPane {
             .id(this.missing ? 'desktopReviewDiffMissing' : 'desktopReviewDiffError')
           if (this.error) {
             Button(this.diffCopy().retry, { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopReviewDiffRetry').onClick((): void => { this.retry(); })
+              .id('desktopReviewDiffRetry').onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
           }
         }.padding(10)
       } else {

@@ -68,7 +68,7 @@ export struct DesktopTimelineDock {
           .rotate({ angle: this.showing ? 180 : 0 }).draggable(false).accessibilityLevel('no')
       }.key('desktopTimelineDockToggle').width(28).height(28).padding(0).focusOnTouch(false)
         .accessibilityText(this.showing ? $r('app.string.desktop_timeline_dock_close') : $r('app.string.desktop_timeline_dock_open'))
-        .onClick((): void => { this.toggle(); })
+        .onClick((): void => { this.toggle(); }).hoverEffect(HoverEffect.Auto)
     }.height(36).layoutWeight(1).padding({ left: 12, right: this.removable ? 1 : 5 })
   }
 
@@ -85,7 +85,7 @@ export struct DesktopTimelineDock {
             }
           }.key('desktopTimelineDockRemove').width(28).height(28).padding(0).margin({ right: 5 })
             .enabled(!this.removing).focusOnTouch(false)
-            .accessibilityText($r('app.string.desktop_timeline_dock_remove')).onClick((): void => { this.removeDraft(); })
+            .accessibilityText($r('app.string.desktop_timeline_dock_remove')).onClick((): void => { this.removeDraft(); }).hoverEffect(HoverEffect.Auto)
         }
       }.height(36).width('100%').borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor(this.dockMaterial === undefined ? $r('app.color.workspace_panel') : Color.Transparent)

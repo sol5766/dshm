@@ -274,7 +274,7 @@ export struct DesktopModelPicker {
         Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.width('100%')
     }.key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
-      .focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).onClick((): void => { this.drill(id); })
+      .focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).onClick((): void => { this.drill(id); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -286,7 +286,7 @@ export struct DesktopModelPicker {
           Text(title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         }.width('100%')
       }.key(this.pickerKey('back')).width('100%').height(30).padding({ left: 6, right: 6 })
-        .accessibilityText($r('app.string.desktop_chat_model_back')).onClick((): void => { this.back(); })
+        .accessibilityText($r('app.string.desktop_chat_model_back')).onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -317,7 +317,7 @@ export struct DesktopModelPicker {
         if (hovered) { this.hoverTransition((): void => { this.highlighted = this.indexOfRow(row); }); }
       })
       .onFocus((): void => { if (!this.canSearch()) { this.highlighted = this.indexOfRow(row); } })
-      .onClick((): void => { this.chooseModel(row); })
+      .onClick((): void => { this.chooseModel(row); }).hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -328,7 +328,7 @@ export struct DesktopModelPicker {
         Text(message).fontSize(Fs.MICRO).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Button($r('app.string.desktop_chat_model_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(30).enabled(!this.loading && !this.saving).onClick((): void => { this.onLoad(true); })
+        .height(30).enabled(!this.loading && !this.saving).onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_selection'))
   }
@@ -347,7 +347,7 @@ export struct DesktopModelPicker {
             Image($r('app.media.dsh_dock_close')).width(12).height(12).accessibilityLevel('no')
           }.key(this.pickerKey('clear')).width(24).height(24).padding(0)
             .accessibilityText($r('app.string.desktop_chat_model_search_clear'))
-            .onClick((): void => { this.updateResults(''); this.focusAfterRender('search'); })
+            .onClick((): void => { this.updateResults(''); this.focusAfterRender('search'); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
     }
@@ -380,7 +380,7 @@ export struct DesktopModelPicker {
     }
     if (!this.catalog?.models.length) {
       Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key(this.pickerKey('settings')).onClick((): void => { this.close(); this.onSettings(); })
+        .key(this.pickerKey('settings')).onClick((): void => { this.close(); this.onSettings(); }).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -397,7 +397,7 @@ export struct DesktopModelPicker {
     }.key(this.pickerKey('effort-' + (id || 'default'))).width('100%').height(34).borderRadius(Radius.M)
       .padding({ left: 7, right: 7, top: 5, bottom: 5 })
       .accessibilitySelected((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id)
-      .enabled(!this.saving && !this.busy).onClick((): void => { this.chooseEffort(id); })
+      .enabled(!this.saving && !this.busy).onClick((): void => { this.chooseEffort(id); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -487,6 +487,6 @@ export struct DesktopModelPicker {
       .bindPopup(this.opened, { builder: this.Popup(), placement: this.placement, focusable: true, mask: false,
         enableArrow: false, radius: DESKTOP_MENU_RADIUS,
         systemMaterial: desktopMenuOptions(this.placement).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.opened = false; } } })
+        onStateChange: (event): void => { if (!event.isVisible) { this.opened = false; } } }).hoverEffect(HoverEffect.Auto)
   }
 }

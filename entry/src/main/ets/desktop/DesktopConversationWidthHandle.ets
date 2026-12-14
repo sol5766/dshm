@@ -128,6 +128,6 @@ export struct DesktopConversationWidthHandle {
         .onActionStart((event: GestureEvent): void => { this.begin(event); })
         .onActionUpdate((event: GestureEvent): void => { this.move(event); })
         .onActionEnd((event: GestureEvent): void => { this.finish(event); })
-        .onActionCancel((): void => { this.cancel(); }))
+        .onActionCancel((): void => { this.cancel(); })).hoverEffect(HoverEffect.None)
   }
 }

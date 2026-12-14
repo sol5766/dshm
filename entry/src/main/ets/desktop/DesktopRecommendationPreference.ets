@@ -199,7 +199,7 @@ export struct DesktopRecommendationPreference {
       })
       .onClick((): void => { this.toggleDetails(); })
       .onKeyPreIme((event: KeyEvent): boolean => this.dismissDetailsOnEscape(event))
-      .bindPopup(this.detailsOpen, this.detailsOptions())
+      .bindPopup(this.detailsOpen, this.detailsOptions()).hoverEffect(HoverEffect.None)
   }
 
   build() {

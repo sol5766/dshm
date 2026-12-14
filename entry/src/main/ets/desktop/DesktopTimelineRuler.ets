@@ -469,7 +469,7 @@ export struct DesktopTimelineRuler {
       .borderColor({ left: $r('sys.color.comp_divider'), bottom: this.focusLevel === level ?
         LEVEL_COLORS[level] : $r('sys.color.comp_divider') })
       .accessibilitySelected(this.focusLevel === level)
-      .accessibilityText($r('app.string.desktop_timeline_level', level + 1)).onClick((): void => { this.levelClick(level); })
+      .accessibilityText($r('app.string.desktop_timeline_level', level + 1)).onClick((): void => { this.levelClick(level); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -494,7 +494,7 @@ export struct DesktopTimelineRuler {
       .borderColor(block.report.source === 'no-activity' ? $r('sys.color.comp_divider') : LEVEL_COLORS[block.report.level])
       .key('desktopTimelineReport-' + block.report.id)
       .accessibilityText((block.report.progress[0] ?? '') + ' · ' + this.clockText(block.report.end))
-      .onClick((): void => { this.activate(block); })
+      .onClick((): void => { this.activate(block); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -532,7 +532,7 @@ export struct DesktopTimelineRuler {
         }.key('desktopTimelineRulerZoomOut')
           .width(30).height(30).padding(0).enabled(this.zoom > 0)
           .accessibilityText($r('app.string.desktop_timeline_zoom_out'))
-          .onClick((): void => { this.adjustZoom(-1, this.viewport / 2); })
+          .onClick((): void => { this.adjustZoom(-1, this.viewport / 2); }).hoverEffect(HoverEffect.Auto)
         Text($r('app.string.desktop_timeline_zoom_value', Math.round(this.timeScale().density)))
           .key('desktopTimelineRulerZoomValue').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -541,12 +541,12 @@ export struct DesktopTimelineRuler {
         }.key('desktopTimelineRulerZoomIn')
           .width(30).height(30).padding(0).enabled(this.zoom < TIMELINE_RULER_MAX_ZOOM)
           .accessibilityText($r('app.string.desktop_timeline_zoom_in'))
-          .onClick((): void => { this.adjustZoom(1, this.viewport / 2); })
+          .onClick((): void => { this.adjustZoom(1, this.viewport / 2); }).hoverEffect(HoverEffect.Auto)
         Blank()
         if (this.pinned || this.scrollTop > 0) {
           Button(this.unread ? $r('app.string.desktop_timeline_now_new') : $r('app.string.desktop_timeline_now'),
             { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION).height(30).key('desktopTimelineRulerReturnNow')
-            .onClick((): void => { this.now(); })
+            .onClick((): void => { this.now(); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
       Scroll(this.horizontal) {
@@ -592,7 +592,7 @@ export struct DesktopTimelineRuler {
           .fontColor($r('sys.color.font_secondary'))
         if (this.reports.some((row: DesktopTimelineReport): boolean => row.end <= this.liveAnchor())) {
           Button($r('app.string.desktop_timeline_jump_last'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineRulerJumpLast').onClick((): void => { this.lastReport(); })
+            .key('desktopTimelineRulerJumpLast').onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto)
         }
       }
     }.width('100%').height('100%').key('desktopTimelineRuler')

@@ -122,7 +122,7 @@ export struct DesktopDeepSeekKeyDialog {
           .onFocus((): void => { this.helpOpen = true; }).onBlur((): void => { this.helpOpen = false; })
           .bindPopup(this.helpOpen, { builder: this.Help(), placement: Placement.Right, enableArrow: false,
             systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-            onStateChange: (event): void => { if (!event.isVisible) { this.helpOpen = false; } } })
+            onStateChange: (event): void => { if (!event.isVisible) { this.helpOpen = false; } } }).hoverEffect(HoverEffect.None)
       }
     }.width('100%').height(18)
   }
@@ -154,7 +154,7 @@ export struct DesktopDeepSeekKeyDialog {
           }.key('desktopDeepSeekKeyReveal').width(32).height(30).padding(0).borderRadius(Radius.S)
             .accessibilityText(this.revealed ? $r('app.string.desktop_deepseek_setup_key_hide') :
               $r('app.string.desktop_deepseek_setup_key_reveal')).accessibilitySelected(this.revealed)
-            .onClick((): void => { this.revealed = !this.revealed; })
+            .onClick((): void => { this.revealed = !this.revealed; }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
       if (this.validation() !== '' || this.failure !== '') {
@@ -178,11 +178,11 @@ export struct DesktopDeepSeekKeyDialog {
             .key('desktopDeepSeekKeyLater').height(36).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 })
             .fontColor($r('sys.color.font_primary')).border({ width: 0.5, color: $r('sys.color.comp_divider') })
             .borderRadius(Radius.S).enabled(!this.busy)
-            .onClick((): void => { if (!this.busy) { this.onLater(); } })
+            .onClick((): void => { if (!this.busy) { this.onLater(); } }).hoverEffect(HoverEffect.Auto)
           Button(this.busy ? $r('app.string.desktop_deepseek_setup_saving') : $r('app.string.desktop_deepseek_setup_save'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopDeepSeekKeySave').height(36).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 }).borderRadius(Radius.S)
-            .enabled(this.canSave()).onClick((): void => { this.save(); })
+            .enabled(this.canSave()).onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').justifyContent(FlexAlign.End).margin({ top: 24 })
       }.width('100%').alignItems(HorizontalAlign.Start).padding(this.compact ? 24 : 28)
     }.key('desktopDeepSeekKeyDialog').width('100%').align(Alignment.TopStart)

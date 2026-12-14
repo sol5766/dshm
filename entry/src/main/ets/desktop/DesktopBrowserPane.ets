@@ -300,7 +300,7 @@ export struct DesktopBrowserPane {
             Text($r('app.string.desktop_browser_previous')).fontWeight(FontWeight.Medium)
             Text(this.savedAddress).fontSize(Fs.CAPTION).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
             Button($r('app.string.desktop_browser_restore'), { buttonStyle: ButtonStyleMode.NORMAL })
-              .key('desktopBrowserRestore').onClick((): void => { this.navigate(this.savedAddress); })
+              .key('desktopBrowserRestore').onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.Auto)
           } else {
             Text($r('app.string.desktop_browser_start')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           }

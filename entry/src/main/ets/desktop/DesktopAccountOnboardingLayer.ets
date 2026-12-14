@@ -73,7 +73,7 @@ export struct DesktopAccountOnboardingLayer {
             .accessibilityLevel('no')
         }.key('desktopAccountOnboardingConfirmClose').width(28).height(28).padding(0).borderRadius(Radius.XS)
         .accessibilityText($r('app.string.desktop_account_onboarding_confirm_close'))
-        .onClick((): void => { this.closeConfirmation(); })
+        .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_description') :
         $r('app.string.desktop_account_onboarding_no_credit_description')).fontSize(Fs.SECONDARY)
@@ -85,14 +85,14 @@ export struct DesktopAccountOnboardingLayer {
             this.closeConfirmation();
             if (kind === 'credit') { this.controller?.next(); }
             else if (kind === 'credit-skip') { this.controller?.skip(); }
-          })
+          }).hoverEffect(HoverEffect.Auto)
         Button(kind === 'skip' ? $r('app.string.desktop_account_onboarding_confirm_enter') :
           $r('app.string.desktop_account_onboarding_go_top_up')).key('desktopAccountOnboardingConfirmPrimary')
           .layoutWeight(1).enabled(kind === 'skip' || this.view.topUpUrl.length > 0).onClick((): void => {
             this.closeConfirmation();
             if (kind === 'skip') { this.controller?.skip(); }
             else { this.onTopUp(this.view.topUpUrl); }
-          })
+          }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopAccountOnboardingConfirm').width('100%').padding(18).alignItems(HorizontalAlign.Start)
   }
@@ -105,7 +105,7 @@ export struct DesktopAccountOnboardingLayer {
           if (this.view.error) {
             Text($r('app.string.desktop_account_onboarding_save_failed')).fontColor($r('sys.color.font_secondary'))
             Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).onClick((): void => { this.controller?.retry(); })
+              .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto)
           } else {
             LoadingProgress().width(24).height(24)
             Text($r('app.string.desktop_account_onboarding_loading')).fontColor($r('sys.color.font_secondary'))

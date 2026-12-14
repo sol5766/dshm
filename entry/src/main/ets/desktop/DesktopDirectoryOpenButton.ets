@@ -517,7 +517,7 @@ export struct DesktopDirectoryOpenButton {
           onStateChange: (event: PopupStateChangeParam): void => {
             if (!event.isVisible) { this.tooltipVisible = false; }
           }
-        })
+        }).hoverEffect(HoverEffect.None)
 
         if (this.hasMenu()) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -541,7 +541,7 @@ export struct DesktopDirectoryOpenButton {
             if (this.isFile()) { this.refreshAssociations(key, this.generation); }
             this.menuOpen = true;
           })
-          .bindPopup(this.popupOpen(), this.choicePopup(Placement.BottomRight))
+          .bindPopup(this.popupOpen(), this.choicePopup(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
         }
       }
     }

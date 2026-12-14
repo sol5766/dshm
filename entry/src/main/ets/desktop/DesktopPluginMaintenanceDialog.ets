@@ -53,16 +53,16 @@ export struct DesktopPluginMaintenanceDialog {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopPluginRemoveClose').width(30).height(30).padding(0)
-          .accessibilityText($r('app.string.a11y_close_plugin_maintenance')).onClick(this.onClose)
+          .accessibilityText($r('app.string.a11y_close_plugin_maintenance')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text($r('app.string.desktop_plugin_remove_description')).key('desktopPluginRemoveDescription')
         .width('100%').fontSize(Fs.SECONDARY).lineHeight(21).fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Button($r('app.string.desktop_plugin_maintenance_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopPluginRemoveCancel').defaultFocus(true).onClick(this.onClose)
+          .key('desktopPluginRemoveCancel').defaultFocus(true).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_plugin_maintenance_remove_action'),
           { buttonStyle: ButtonStyleMode.EMPHASIZED, role: ButtonRole.ERROR })
-          .key('desktopPluginRemoveConfirm').onClick(this.onConfirm)
+          .key('desktopPluginRemoveConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopPluginRemoveDialog').padding(24).width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -115,7 +115,7 @@ export struct DesktopPluginMaintenanceDialog {
       if (this.model.output) {
         Button(this.showOutput ? $r('app.string.desktop_plugin_maintenance_hide_output') :
           $r('app.string.desktop_plugin_maintenance_show_output'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .onClick((): void => { this.showOutput = !this.showOutput; })
+          .onClick((): void => { this.showOutput = !this.showOutput; }).hoverEffect(HoverEffect.Auto)
         if (this.showOutput) {
           Scroll() {
             Text(this.model.output).width('100%').fontFamily(this.codeFamily).fontSize(Fs.CAPTION).copyOption(CopyOptions.LocalDevice)
@@ -128,10 +128,10 @@ export struct DesktopPluginMaintenanceDialog {
           Blank()
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
             $r('app.string.desktop_plugin_maintenance_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginMaintenanceClose').onClick(this.onClose)
+            .key('desktopPluginMaintenanceClose').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
           if (this.model.phase === 'confirm') {
             Button($r('app.string.desktop_plugin_maintenance_update_action'))
-              .key('desktopPluginMaintenanceConfirm').onClick(this.onConfirm)
+              .key('desktopPluginMaintenanceConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
           }
         }.width('100%')
       }

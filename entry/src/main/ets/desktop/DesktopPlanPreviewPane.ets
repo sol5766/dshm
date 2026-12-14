@@ -107,7 +107,7 @@ export struct DesktopPlanPreviewPane {
           }
           if (this.canRetry()) {
             Button($r('app.string.desktop_plan_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopPlanPreviewRetry').id('desktopPlanPreviewRetry').onClick((): void => { this.retry(); })
+              .key('desktopPlanPreviewRetry').id('desktopPlanPreviewRetry').onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
           }
         }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (!this.markdown) {

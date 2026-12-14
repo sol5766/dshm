@@ -200,7 +200,7 @@ export struct DesktopVoiceSettingsMicrophone {
           }
         }.height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 }).systemMaterial(controlMaterial())
           .key('desktopVoiceMicrophone').enabled(!this.saving && this.context !== undefined)
-          .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.unavailable()) {
         Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')
@@ -209,7 +209,7 @@ export struct DesktopVoiceSettingsMicrophone {
         Row({ space: 8 }) {
           Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
           Button($r('app.string.desktop_voice_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopVoicePreviewRetry').onClick((): void => { this.preview(); })
+            .key('desktopVoicePreviewRetry').onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

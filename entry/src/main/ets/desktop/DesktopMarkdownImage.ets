@@ -172,7 +172,7 @@ export struct DesktopMarkdownImagePreviewContent {
       Row() {
         Text($r('app.string.desktop_markdown_image_dialog')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button($r('app.string.desktop_markdown_image_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key(this.nodeKey + '-close').onClick(this.onClose)
+          .key(this.nodeKey + '-close').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Image(this.source).width('100%').layoutWeight(1).objectFit(ImageFit.Contain).draggable(false)
         .key(this.nodeKey + '-preview-image').accessibilityText(this.alt).focusable(true).focusOnTouch(false)
@@ -437,11 +437,11 @@ export struct DesktopMarkdownImage {
           .onAction((event: GestureEvent): void => { this.imageMenu.touch(event, this.imageTransfer(), Number(event.target.area.height)); }))
         .bindContextMenu(this.imageMenu.anchor !== undefined, DesktopAttachmentContextMenu(this.imageMenu),
           this.imageMenu.options(this.getUIContext()))
-        .onClick((): void => { if (this.href) { this.activate(); } else { this.downloadOriginal(); } })
+        .onClick((): void => { if (this.href) { this.activate(); } else { this.downloadOriginal(); } }).hoverEffect(HoverEffect.Auto)
       if (this.href) {
         Button($r('app.string.desktop_markdown_image_download_original'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.nodeKey + '-download-original').enabled(!this.downloading)
-          .onClick((): void => { this.downloadOriginal(); })
+          .onClick((): void => { this.downloadOriginal(); }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').constraintSize({ maxWidth: 420 }).padding(3).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
@@ -472,7 +472,7 @@ export struct DesktopMarkdownImage {
       .onKeyEvent((event: KeyEvent): boolean => this.imageMenu.keyboard(event, this.imageTransfer()))
       .bindContextMenu(this.imageMenu.anchor !== undefined, DesktopAttachmentContextMenu(this.imageMenu),
         this.imageMenu.options(this.getUIContext()))
-      .onClick((): void => { this.activate(); })
+      .onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.Auto)
   }
 
   build() {

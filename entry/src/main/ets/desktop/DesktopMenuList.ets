@@ -89,7 +89,7 @@ export struct DesktopMenuRow {
       .borderRadius(Radius.M)
       .backgroundColor(this.hovered ?
         (this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
-        Color.Transparent)
+        Color.Transparent).hoverEffect(HoverEffect.None)
     }.width('100%')
   }
 
@@ -105,7 +105,7 @@ export struct DesktopMenuRow {
         })
         .onKeyPreIme((event: KeyEvent): boolean => this.onKeyRow(event))
         .onAreaChange((_old: Area, area: Area): void => { this.onAreaRow(area); })
-        .onChange((_selected: boolean): void => { this.onChoose(); })
+        .onChange((_selected: boolean): void => { this.onChoose(); }).hoverEffect(HoverEffect.None)
     } else {
       // 指针打开的菜单不画系统焦点框，避免一弹出就有一个蓝框；键盘导航时走上面的分支。
       MenuItem(this.Content)

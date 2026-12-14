@@ -708,7 +708,7 @@ export struct DesktopDelimitedPreview {
         placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
         systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
         onDisappear: (): void => { this.menuCell = ''; }
-      })
+      }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -822,7 +822,7 @@ export struct DesktopDelimitedPreview {
               enableArrow: false, autoCancel: true, systemMaterial: dialogMaterial(),
               onStateChange: (event: PopupStateChangeParam): void => {
                 if (!event.isVisible) { this.formulaNoticeVisible = false; }
-              } })
+              } }).hoverEffect(HoverEffect.Auto)
         }
         Text(this.formulaValue()).fontSize(Fs.COMPACT).maxLines(this.sheet === undefined ? 3 : 1).copyOption(CopyOptions.LocalDevice)
           .padding(6).layoutWeight(1).key('desktopDelimitedFormulaValue').textOverflow({ overflow: TextOverflow.Ellipsis })

@@ -173,7 +173,7 @@ export struct DesktopAccountSettings {
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.key('desktopAccountSettingsInfo').enabled(this.infoUrl.length > 0).height(32).borderRadius(Radius.S)
-        .onClick((): void => { this.followLink(this.infoUrl, false); })
+        .onClick((): void => { this.followLink(this.infoUrl, false); }).hoverEffect(HoverEffect.Auto)
     }.key('desktopAccountSettingsIdentity').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       // WebUI dsh-client-ui-settings-account/src/client/AccountSection.module.css:11-17
       // .card,.balanceCard{border-radius:var(--dsw-radius-xl)=20px}；原生无 20 令牌，按既有做法写字面量。
@@ -206,7 +206,7 @@ export struct DesktopAccountSettings {
       } else if (this.balanceLoaded) {
         Button($r('app.string.desktop_account_settings_balance_unavailable'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(key + 'Unavailable').fontSize(Fs.COMPACT).height(32).borderRadius(Radius.S).enabled(this.usageUrl.length > 0)
-          .onClick((): void => { this.followLink(this.usageUrl, false); })
+          .onClick((): void => { this.followLink(this.usageUrl, false); }).hoverEffect(HoverEffect.Auto)
       } else {
         Text($r('app.string.desktop_account_settings_loading')).key(key + 'Loading')
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
@@ -247,7 +247,7 @@ export struct DesktopAccountSettings {
           Button($r('app.string.desktop_account_settings_top_up'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopAccountSettingsTopUp').height(36).fontSize(Fs.SECONDARY).fontWeight(500)
             .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-            .enabled(this.topUpUrl.length > 0).onClick((): void => { this.followLink(this.topUpUrl, true); })
+            .enabled(this.topUpUrl.length > 0).onClick((): void => { this.followLink(this.topUpUrl, true); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').constraintSize({ minHeight: 40 })
     }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })

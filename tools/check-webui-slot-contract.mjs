@@ -39,6 +39,12 @@ const SURFACE = join(ROOT, 'entry', 'src', 'main', 'ets', 'desktop', 'DesktopNat
 const SURFACES = ['native', 'webui-fallback', 'host-only', 'unclassified'];
 
 /**
+ * 正文节点族（wave4）：这些 mode 的 native 行必须双登记宿主锚点——`anchor` 同时引用
+ * 宿主 client.js 选座面与 ArkUI 挂载点，缺一即判红，避免"只挂了 mode、另一侧没有落点"。
+ */
+const NODE_FAMILY_MODES = new Set(['conversation-node', 'command-view', 'tool-node', 'trajectory-node']);
+
+/**
  * 家族默认分类：只写**已有原生面且有证据**的家族。
  * 新核心带来的槽位若命中这里就按家族落，否则 `unclassified` 交给下一轮人工判断。
  * 第三列是原生模式，第四列是要写进契约的理由（为什么算原生 / 已知边界）。
@@ -106,6 +112,14 @@ const FAMILIES = [
     '正文节点渲染扩展按节点投影；逐槽未单独核验'],
   [/^conversation\.chat\.(reasoning\.body|message\.images)$/, 'native', 'assistant-render',
     'assistant-step 注册树声明的正文子槽，随 conversation.chat.node 整段渲染', 'conversation.chat.node'],
+  [/^conversation\.chat\.commandview$/, 'native', 'command-view',
+    'command 独立节点族按 data-chat-flow-kind=command 选座，挂 command-view 原生挂载点'],
+  [/^tool\.call\.toolview$/, 'native', 'tool-node',
+    'tool-call 独立节点族按 data-chat-flow-kind=tool-call 选座，挂 tool-node 原生挂载点'],
+  [/^tool\.call\.images$/, 'native', 'tool-node',
+    'tool-call 族图片槽与 toolview 同族同 mode，挂在 tool-node 挂载点下', 'tool.call.toolview'],
+  [/^conversation\.trajectory\.images$/, 'native', 'trajectory-node',
+    'trajectory 独立视图族按 trajectory-node 选座，挂 trajectory-node 原生挂载点；Pane 拦截接线另线落地'],
   [/^conversation\.chat\.user\.before$/, 'native', 'user-before',
     '用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展'],
   [/^conversation\.hero\.options$/, 'native', 'hero-options',
@@ -125,12 +139,12 @@ const FALLBACK_NOTES = [
     '属于 main 面板（conversation / plugins）里的原版页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看'],
   [/^settings\./,
     '原生设置面板是 ArkUI 自绘（固定 15 分区），原版设置页的 chrome 与分区正文不原样承载'],
-  [/^conversation\.chat\.(flow|commandview|markdown\.fence|text-interaction)$/,
-    '原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效'],
-  [/^(conversation\.trajectory\.images|conversation\.user\.text\.node|conversation\.chat\.user\.images)$/,
-    '原生消息与轨迹用自己的渲染器，原版图片/文本节点渲染器不在原生正文链上'],
-  [/^(tool\.call\.toolview|tool\.view\.cordis)$/,
-    '工具结果视图在原生是自绘（含 cordis 面板另走主区定向），原版 toolview 渲染器只在整段渲染或原版 WebUI 里生效'],
+  [/^conversation\.chat\.(flow|markdown\.fence|text-interaction)$/,
+    '视图级委托 / 列级浮层 / 整列容器，不在任一 seat 子树内；待 flow 列祖先选座面接入 conversation-node'],
+  [/^(conversation\.user\.text\.node|conversation\.chat\.user\.images|conversation\.chat\.user\.content|conversation\.user\.text)$/,
+    '用户节点被 USER_BEFORE_HOOK 整段替换：hook 只投影 before 链，user-node seat 子节点未保留；待 hook 扩展投影 seat children'],
+  [/^tool\.view\.cordis$/,
+    '工具结果视图在原生是自绘（含 cordis 面板另走主区定向），原版 cordis 视图只在整段渲染或原版 WebUI 里生效'],
   [/^conversation\.input\.(attachments|left|model|model\.label|model\.options|model\.pane|permission|plan|placeholder|activity)$/,
     '原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上'],
   [/^(shell\.quota-notice|workspace\.toast)$/,
@@ -203,6 +217,14 @@ export function validateContract(contract, coreScan, modes) {
         if (mode.length === 0) { errors.push(`${name} ${id} 标了 native 却没写 mode`); }
         else if (!modes.hostModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在宿主插件面模式里`); }
         else if (!modes.surfaceModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在 ArkUI 插件面模式里`); }
+        if (NODE_FAMILY_MODES.has(mode)) {
+          const anchor = typeof row.anchor === 'string' ? row.anchor.trim() : '';
+          if (anchor.length < 8) {
+            errors.push(`${name} ${id} 的 mode ${mode} 属于节点族，缺宿主锚点 anchor（mode + host anchor 双登记）`);
+          } else if (!anchor.includes('client.js') || !anchor.includes('DesktopNativePluginSurface.ets')) {
+            errors.push(`${name} ${id} 的 anchor 必须同时引用宿主 client.js 与 ArkUI 挂载点文件（双登记）`);
+          }
+        }
         if (row.via !== undefined) {
           const via = typeof row.via === 'string' ? row.via : '';
           const owner = nativeIndex.get(via);
@@ -259,6 +281,7 @@ function rebuild(contract, coreScan) {
         surface: previous.surface };
       if (previous.mode !== undefined) { out.mode = previous.mode; }
       if (previous.via !== undefined) { out.via = previous.via; }
+      if (previous.anchor !== undefined) { out.anchor = previous.anchor; }
       if (previous.note !== undefined) { out.note = previous.note; }
       return out;
     }
@@ -278,6 +301,7 @@ function rebuild(contract, coreScan) {
       const out = { ...base, surface: previous.surface };
       if (previous.mode !== undefined) { out.mode = previous.mode; }
       if (previous.via !== undefined) { out.via = previous.via; }
+      if (previous.anchor !== undefined) { out.anchor = previous.anchor; }
       if (previous.note !== undefined) { out.note = previous.note; }
       return out;
     }
@@ -428,6 +452,30 @@ function main() {
     expectFail('家族表判原生的 message.images 退回 webui-fallback',
       bodyDrift('conversation.chat.message.images'));
 
+    // 节点族双登记（wave4）：缺 anchor / 只登记一侧 / 退回 fallback 三类都必须判红。
+    const nodeDrift = (slotId) => {
+      const mutated = clone();
+      const row = mutated.slots.find((entry) => entry.id === slotId);
+      row.surface = 'webui-fallback';
+      delete row.mode;
+      delete row.via;
+      delete row.anchor;
+      row.note = '原生会话正文用自己的渲染器；原版节点渲染器只在整段渲染或原版 WebUI 里生效';
+      return mutated;
+    };
+    const noAnchor = clone();
+    delete noAnchor.slots.find((entry) => entry.id === 'conversation.chat.commandview').anchor;
+    expectFail('节点族 native 行缺宿主锚点 anchor', noAnchor);
+
+    const halfAnchor = clone();
+    halfAnchor.slots.find((entry) => entry.id === 'tool.call.toolview').anchor =
+      'hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439';
+    expectFail('anchor 只登记宿主侧、缺 ArkUI 挂载点', halfAnchor);
+
+    expectFail('家族表判原生的 commandview 退回 webui-fallback', nodeDrift('conversation.chat.commandview'));
+    expectFail('家族表判原生的 toolview 退回 webui-fallback', nodeDrift('tool.call.toolview'));
+    expectFail('家族表判原生的 trajectory.images 退回 webui-fallback', nodeDrift('conversation.trajectory.images'));
+
     const extraCore = {
       root: base.root,
       slots: [...(base.slots ?? []), { id: 'synthetic.new.slot', kind: 'list', scope: '', owner: 'synthetic' }],
@@ -439,7 +487,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log('自检通过：12 类变异体全部判红');
+    console.log(`自检通过：${failures.length === 0 ? '全部' : failures.length} 类变异体判红`);
   }
 
   const errors = validateContract(contract, core, modes);

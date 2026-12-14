@@ -321,7 +321,7 @@ export struct DesktopApprovalCard {
       .alignItems(HorizontalAlign.Start).focusable(true).onHover((hovered: boolean): void => { this.riskHover(hovered); })
       .onFocus((): void => { this.riskFocusChanged(true, true); })
       .onBlur((): void => { this.riskFocusChanged(true, false); })
-      .onKeyEvent((event: KeyEvent): boolean => this.riskKey(event, true))
+      .onKeyEvent((event: KeyEvent): boolean => this.riskKey(event, true)).hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -347,7 +347,7 @@ export struct DesktopApprovalCard {
         onStateChange: (event): void => {
           if (!event.isVisible) { this.closeRisk(); }
         }
-      })
+      }).hoverEffect(HoverEffect.None)
   }
 
   @Builder

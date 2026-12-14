@@ -106,7 +106,7 @@ export struct DesktopScheduleRecommendations {
         else if (this.hoveredId === item.id) { this.hoveredId = ''; }
       })
       .onFocus((): void => { this.focusedId = item.id; })
-      .onBlur((): void => { if (this.focusedId === item.id) { this.focusedId = ''; } })
+      .onBlur((): void => { if (this.focusedId === item.id) { this.focusedId = ''; } }).hoverEffect(HoverEffect.None)
   }
 
   build() {

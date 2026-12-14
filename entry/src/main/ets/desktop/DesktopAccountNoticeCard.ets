@@ -60,7 +60,7 @@ export struct DesktopAccountNoticeCard {
                 .onClick((): void => {
                   if (action.target === 'dismiss') { this.onDismiss(this.notice.id); }
                   else { this.onAccount(this.notice.id); }
-                })
+                }).hoverEffect(HoverEffect.Auto)
             }, (action: DesktopAccountNoticeAction, index: number): string => index + ':' + action.target + ':' + action.label)
           }.width('100%')
         }

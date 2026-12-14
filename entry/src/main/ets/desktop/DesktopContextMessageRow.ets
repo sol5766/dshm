@@ -49,7 +49,7 @@ export struct DesktopContextUnknownBlock {
         }
       }.key(this.nodeKey).height(this.codeSize + 9).padding(0).borderRadius(5)
         .focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
-        .onClick((): void => { this.toggle(); })
+        .onClick((): void => { this.toggle(); }).hoverEffect(HoverEffect.Auto)
       if (this.open) {
         DesktopContextBoundedText({ text: this.text, textSize: this.codeSize, family: this.codeFamily })
       }
@@ -327,7 +327,7 @@ export struct DesktopContextMessageRow {
           .onTouch((event: TouchEvent): void => {
             this.pressed = event.type === TouchType.Down || event.type === TouchType.Move;
           })
-          .onClick(this.onExpand)
+          .onClick(this.onExpand).hoverEffect(HoverEffect.None)
       } else {
         this.Header()
       }

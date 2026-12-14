@@ -186,7 +186,7 @@ export struct DesktopRemoteConnection {
           this.view.phase === 'expired' || this.view.phase === 'replaced' ?
           $r('app.string.desktop_remote_connection_regenerate') : $r('app.string.desktop_remote_connection_generate'),
           { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopRemoteConnectionGenerate').enabled(!this.waiting())
-          .onClick((): void => { this.model?.create(); })
+          .onClick((): void => { this.model?.create(); }).hoverEffect(HoverEffect.Auto)
         if (this.view.hasTicket || this.view.phase === 'creating') {
           this.OutlineButton($r('app.string.desktop_remote_connection_cancel'), 'desktopRemoteConnectionCancel',
             !this.waiting(), (): void => { this.model?.cancel(); })
@@ -242,10 +242,10 @@ export struct DesktopRemoteConnection {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           Button($r('app.string.desktop_remote_connection_pairing_approve'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopRemoteConnectionPairAllow-' + row.id).enabled(!this.view.pairingBusy)
-            .onClick((): void => { this.model?.decide(row.id, 'allow'); })
+            .onClick((): void => { this.model?.decide(row.id, 'allow'); }).hoverEffect(HoverEffect.Auto)
           Button($r('app.string.desktop_remote_connection_pairing_deny'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopRemoteConnectionPairDeny-' + row.id).enabled(!this.view.pairingBusy)
-            .onClick((): void => { this.model?.decide(row.id, 'deny'); })
+            .onClick((): void => { this.model?.decide(row.id, 'deny'); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').padding(12).borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
       }, (row: DesktopRemotePairing): string => row.id)

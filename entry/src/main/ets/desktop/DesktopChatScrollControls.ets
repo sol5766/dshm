@@ -83,7 +83,7 @@ export struct DesktopChatHistoryEdge {
         .key('desktopChatHistoryEdge')
         .onClick((): void => {
           if (desktopChatCanLoadHistory(this.status)) { this.onLoad(); }
-        })
+        }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').justifyContent(FlexAlign.Center)
   }
@@ -108,7 +108,7 @@ export struct DesktopChatReturnToTail {
     .focusOnTouch(false)
     .key('desktopChatReturnToTail')
     .accessibilityText($r('app.string.desktop_chat_return_to_tail'))
-    .onClick(this.onReturn)
+    .onClick(this.onReturn).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder

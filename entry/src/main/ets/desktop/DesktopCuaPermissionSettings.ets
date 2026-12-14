@@ -148,7 +148,7 @@ export struct DesktopCuaPermissionSettings {
       Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
         Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
-        .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); })
+        .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
 
@@ -175,7 +175,7 @@ export struct DesktopCuaPermissionSettings {
           .height(32).constraintSize({ minWidth: 168 })
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
             this.configurationAvailable(defaultPreset) && this.configurationWritable(defaultPreset))
-          .onClick((): void => { this.configure(defaultPreset); })
+          .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').constraintSize({ minHeight: 60 })
       if (!this.configured(defaultPreset) && (!this.configurationAvailable(defaultPreset) ||
         !this.configurationWritable(defaultPreset))) {
@@ -232,7 +232,7 @@ export struct DesktopCuaPermissionSettings {
       }.key('desktopCuaPermission-' + permission).height(32).constraintSize({ minWidth: 168 })
         .accessibilityDescription(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
           $r('app.string.desktop_cua_perm_settings'))
-        .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); })
+        .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').constraintSize({ minHeight: 60 }).key('desktopCuaSystem-' + permission)
   }
 
@@ -304,7 +304,7 @@ export struct DesktopCuaPermissionSettings {
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .key((allowed ? 'desktopCuaRevoke-' : 'desktopCuaRetryApproval-') + row.id)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
-        .onClick((): void => { this.changeApplication(row.id, allowed); })
+        .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').constraintSize({ minHeight: 38 }).key((allowed ? 'desktopCuaAllowed-' : 'desktopCuaBlocked-') + row.id)
   }
 

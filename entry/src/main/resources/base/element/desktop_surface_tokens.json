@@ -14,6 +14,10 @@
     { "name": "desktop_surface_label_secondary", "value": "#61666B" },
     { "name": "desktop_surface_label_tertiary", "value": "#81858C" },
     { "name": "desktop_question_recommend_ink", "value": "#0E3074" },
-    { "name": "desktop_question_recommend_stroke", "value": "#0F263148" }
+    { "name": "desktop_question_recommend_stroke", "value": "#0F263148" },
+    { "name": "desktop_surface_focus_ring", "value": "#FF4176E6" },
+    { "name": "desktop_surface_caret", "value": "#FF4176E6" },
+    { "name": "desktop_scrollbar_thumb", "value": "#FFE5E5E5" },
+    { "name": "desktop_scrollbar_thumb_hover", "value": "#FFD4D4D4" }
   ]
 }

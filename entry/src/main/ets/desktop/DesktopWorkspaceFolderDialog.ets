@@ -14,15 +14,15 @@ export struct DesktopWorkspaceFolderDialog {
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_rename'))
-          .onClick(this.onClose)
+          .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text(this.message).key('desktopWorkspaceFolderErrorMessage').fontSize(Fs.SECONDARY).lineHeight(22)
         .fontColor($r('app.color.workspace_status_error')).width('100%')
       Row({ space: 8 }) {
         Button($r('app.string.desktop_workspace_picker_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopWorkspaceFolderErrorCancel').onClick(this.onClose)
+          .key('desktopWorkspaceFolderErrorCancel').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_workspace_picker_retry')).key('desktopWorkspaceFolderErrorRetry')
-          .enabled(this.retryEnabled).onClick(this.onRetry)
+          .enabled(this.retryEnabled).onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

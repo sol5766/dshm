@@ -20,7 +20,7 @@ export struct DesktopPresetViewer {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopPresetViewerHeaderClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.a11y_close_preset_viewer')).onClick(this.onClose)
+          .accessibilityText($r('app.string.a11y_close_preset_viewer')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Scroll() {
         Text(this.yaml).key('desktopPresetViewerYaml').fontFamily(this.codeFamily).fontSize(12.5).lineHeight(18.75)
@@ -36,7 +36,7 @@ export struct DesktopPresetViewer {
         Button($r('app.string.desktop_preset_view_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPresetViewerClose').height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary')).borderRadius(Radius.M).defaultFocus(true)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose)
+          .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopPresetViewer').width('100%').padding(24)
       .onKeyEvent((event: KeyEvent): boolean => {

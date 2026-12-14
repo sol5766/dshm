@@ -774,7 +774,7 @@ export struct DesktopTimelinePane {
         .accessibilityText(this.playbackLabel(scope, state)).accessibilityDescription(this.playbackHint(state))
         .bindTips(this.playbackHint(state), { appearingTime: 480, enableArrow: false,
           systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
-        .onClick((): void => { this.sendControl(scope); })
+        .onClick((): void => { this.sendControl(scope); }).hoverEffect(HoverEffect.Auto)
     }
   }
 
@@ -805,11 +805,11 @@ export struct DesktopTimelinePane {
               .fontSize(Fs.CAPTION_XS).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
             Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTimelineDiscussionCancel').height(30).enabled(!this.discussionDraft.busy)
-              .onClick((): void => { this.cancelDiscussion(scope); })
+              .onClick((): void => { this.cancelDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
             Button($r('app.string.desktop_timeline_save'), { buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopTimelineDiscussionSave').height(30)
               .enabled(this.canWrite() && !this.discussionDraft.busy && this.discussionDraft.text.trim().length > 0)
-              .onClick((): void => { this.saveDiscussion(scope); })
+              .onClick((): void => { this.saveDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
           }.width('100%')
         }
         Row({ space: 6 }) {
@@ -826,7 +826,7 @@ export struct DesktopTimelinePane {
           }
           Button($r('app.string.desktop_timeline_discussion_add'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscuss').height(30).enabled(this.canWrite() && !this.discussionDraft.busy)
-            .accessibilitySelected(this.isDiscussionOpen(scope)).onClick((): void => { this.toggleDiscussion(scope); })
+            .accessibilitySelected(this.isDiscussionOpen(scope)).onClick((): void => { this.toggleDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
           if (this.editBusy || this.discussionDraft.busy) { LoadingProgress().width(16).height(16) }
         }.width('100%')
         if (this.discussionDraft.notice) {
@@ -864,7 +864,7 @@ export struct DesktopTimelinePane {
       }
     }
       .key(key).height(32).layoutWeight(1).accessibilitySelected(this.tab === id)
-      .onClick((): void => { this.selectTab(id); })
+      .onClick((): void => { this.selectTab(id); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -875,7 +875,7 @@ export struct DesktopTimelinePane {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
             .rotate({ angle: this.isFolded(task.id) ? 0 : 90 }).accessibilityLevel('no')
         }.width(24).height(30).padding(0).key('desktopTimelineFold-' + task.id)
-          .accessibilityText($r('app.string.desktop_a11y_timeline_fold', task.title)).onClick((): void => { this.fold(task.id); })
+          .accessibilityText($r('app.string.desktop_a11y_timeline_fold', task.title)).onClick((): void => { this.fold(task.id); }).hoverEffect(HoverEffect.Auto)
       } else {
         Circle({ width: 6, height: 6 }).fill(task.status === 'done' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
           .margin({ left: 9, right: 9 }).accessibilityLevel('no')
@@ -893,7 +893,7 @@ export struct DesktopTimelinePane {
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.layoutWeight(1).padding(3).borderRadius(Radius.XS).key('desktopTimelineTask-' + task.id)
-        .accessibilityText(task.title).onClick((): void => { this.pushDetail(tree.id, task.id); })
+        .accessibilityText(task.title).onClick((): void => { this.pushDetail(tree.id, task.id); }).hoverEffect(HoverEffect.Auto)
       Row() {
         DesktopTimelineProgressBar({ progress: task.progress, status: task.status, label: task.title, thickness: 4,
           parts: this.segmentedProgress ? task.parts : undefined, decimals: this.progressDecimals,
@@ -1025,7 +1025,7 @@ export struct DesktopTimelinePane {
           }
         }.key('desktopTimelineDiscussionHistoryToggle').height(34).borderRadius(7)
           .onClick((): void => { this.saveBrowse({ tree: this.browse.tree, folded: this.browse.folded,
-            discussionOpen: !this.browse.discussionOpen }); })
+            discussionOpen: !this.browse.discussionOpen }); }).hoverEffect(HoverEffect.Auto)
         if (this.browse.discussionOpen) {
           if (reportRoot) {
             Scroll() {
@@ -1256,7 +1256,7 @@ export struct DesktopTimelinePane {
       .enabled(index >= 0 && index < this.view.trees.length)
       .accessibilityText(previous ? $r('app.string.desktop_timeline_previous_tree') :
         $r('app.string.desktop_timeline_next_tree'))
-      .onClick((): void => { this.selectAdjacent(index); })
+      .onClick((): void => { this.selectAdjacent(index); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -1267,10 +1267,10 @@ export struct DesktopTimelinePane {
         Column({ space: 2 }) {
           if (tree !== undefined) {
             Button(tree.title, { buttonStyle: ButtonStyleMode.TEXTUAL }).width('100%').key('desktopTimelineTree')
-              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft))
+              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           } else {
             Button($r('app.string.desktop_timeline_choose_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .width('100%').key('desktopTimelineTree').bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft))
+              .width('100%').key('desktopTimelineTree').bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           }
           if (this.view.trees.length > 1 || tree === undefined) {
             Text((this.treeIndex(tree) + 1) + ' / ' + this.view.trees.length)
@@ -1284,7 +1284,7 @@ export struct DesktopTimelinePane {
               .accessibilityLevel('no')
           }.width(30).height(30).padding(0)
             .key('desktopTimelineTreeMenu').accessibilityText($r('app.string.desktop_timeline_tree_options'))
-            .bindMenu(this.treeTransferOptions(tree), desktopMenuOptions(Placement.BottomRight))
+            .bindMenu(this.treeTransferOptions(tree), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
     }
@@ -1299,7 +1299,7 @@ export struct DesktopTimelinePane {
           .fontColor($r('sys.color.font_secondary'))
         if (this.view.activeTree) {
           Button($r('app.string.desktop_timeline_open_active_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .onClick((): void => { this.selectTree(''); })
+            .onClick((): void => { this.selectTree(''); }).hoverEffect(HoverEffect.Auto)
         }
       } else {
         Text($r('app.string.desktop_timeline_no_tasks')).width('100%').fontSize(Fs.COMPACT)
@@ -1308,7 +1308,7 @@ export struct DesktopTimelinePane {
           .fontColor($r('sys.color.font_tertiary'))
         if (this.writable) {
           Button($r('app.string.desktop_timeline_import_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineTreeImport').enabled(this.canImport()).onClick((): void => { this.openTransfer(); })
+            .key('desktopTimelineTreeImport').enabled(this.canImport()).onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto)
         }
       }
     } else {
@@ -1334,7 +1334,7 @@ export struct DesktopTimelinePane {
           .fontSize(Fs.SECONDARY).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').alignItems(HorizontalAlign.Start).padding(9)
     }.width('100%').padding(0).borderRadius(Radius.S).key(key).backgroundColor($r('app.color.workspace_panel'))
-      .onClick((): void => { this.pushDetail('', report.id); })
+      .onClick((): void => { this.pushDetail('', report.id); }).hoverEffect(HoverEffect.Auto)
   }
 
   private revisionProgress(row: Object): string {
@@ -1355,7 +1355,7 @@ export struct DesktopTimelinePane {
           Text(String(task.history.length)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }
       }.key('desktopTimelineTaskHistoryToggle').borderRadius(Radius.XS).height(34)
-      .onClick((): void => { this.historyKey = this.historyKey === key ? '' : key; })
+      .onClick((): void => { this.historyKey = this.historyKey === key ? '' : key; }).hoverEffect(HoverEffect.Auto)
       if (this.historyKey === key) {
         if (task.history.length === 0) {
           Text($r('app.string.desktop_timeline_metric_history_empty')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
@@ -1488,19 +1488,19 @@ export struct DesktopTimelinePane {
           Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(28).height(30).padding(0).key('desktopTimelineOpenWeb')
-          .accessibilityText($r('app.string.desktop_timeline_web_actions')).onClick(this.onWeb)
+          .accessibilityText($r('app.string.desktop_timeline_web_actions')).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.target() !== undefined) {
         Row() {
           Button($r('app.string.desktop_timeline_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineDetailBack').height(32).onClick((): void => { this.back(); })
+            .key('desktopTimelineDetailBack').height(32).onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
       if (this.failed || this.linkLost) {
         Row({ space: 6 }) {
           Text($r('app.string.desktop_timeline_link_lost')).fontSize(Fs.CAPTION).layoutWeight(1)
           Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineRetry').onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); })
+            .key('desktopTimelineRetry').onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
       if (!this.reportsEnabled) {

@@ -348,7 +348,7 @@ export struct DesktopAttachmentThumbnail {
         .onKeyEvent((event: KeyEvent): boolean => this.imageMenu.keyboard(event, this.imageOwner()))
         .bindContextMenu(this.imageMenu.anchor !== undefined, DesktopAttachmentContextMenu(this.imageMenu),
           this.imageMenu.options(this.getUIContext()))
-        .onClick((): void => { this.activate(); })
+        .onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.Auto)
     }
   }
 }
@@ -432,21 +432,21 @@ export struct DesktopAttachmentViewer {
             .accessibilityLevel('no')
         }.width(34).height(34).padding(0)
           .key('desktopImageZoomOut').accessibilityText($r('app.string.desktop_image_zoom_out')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom > 1)
-          .onClick((): void => { this.adjustZoom(this.zoom / 1.5); })
+          .onClick((): void => { this.adjustZoom(this.zoom / 1.5); }).hoverEffect(HoverEffect.Auto)
         Button(`${Math.round(this.zoom * 100)}%`, { buttonStyle: ButtonStyleMode.TEXTUAL }).height(34)
           .key('desktopImageZoomReset').accessibilityText($r('app.string.desktop_image_zoom_reset'))
-          .onClick((): void => { this.adjustZoom(1); })
+          .onClick((): void => { this.adjustZoom(1); }).hoverEffect(HoverEffect.Auto)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(34).height(34).padding(0)
           .key('desktopImageZoomIn').accessibilityText($r('app.string.desktop_image_zoom_in')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom < 4)
-          .onClick((): void => { this.adjustZoom(this.zoom * 1.5); })
+          .onClick((): void => { this.adjustZoom(this.zoom * 1.5); }).hoverEffect(HoverEffect.Auto)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
             .accessibilityLevel('no')
         }.key('desktopImageViewerClose').width(34).height(34).padding(0)
-        .accessibilityText($r('app.string.a11y_close_image_viewer')).onClick(this.onClose)
+        .accessibilityText($r('app.string.a11y_close_image_viewer')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Stack() {
         if (this.attachment?.draftImageSource || this.picture !== undefined) {

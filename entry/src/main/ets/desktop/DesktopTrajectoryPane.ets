@@ -561,20 +561,20 @@ export struct DesktopTrajectoryPane {
           .key('desktopTraceDuration').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.actualDuration)
           .accessibilityText($r('app.string.desktop_trace_duration'))
           .backgroundColor(this.actualDuration ? $r('app.color.workspace_selection') : Color.Transparent)
-          .onClick((): void => { this.actualDuration = !this.actualDuration; })
+          .onClick((): void => { this.actualDuration = !this.actualDuration; }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_trace_turns'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceToggleTurns').height(30).fontSize(Fs.CAPTION).onClick((): void => { this.toggleTurns(); })
+          .key('desktopTraceToggleTurns').height(30).fontSize(Fs.CAPTION).onClick((): void => { this.toggleTurns(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_trace_calls'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceToggleCalls').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.callsCollapsed)
-          .onClick((): void => { this.toggleCalls('tool'); })
+          .onClick((): void => { this.toggleCalls('tool'); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_trace_subcalls'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceToggleSubcalls').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.subcallsCollapsed)
-          .onClick((): void => { this.toggleCalls('subtool'); })
+          .onClick((): void => { this.toggleCalls('subtool'); }).hoverEffect(HoverEffect.Auto)
         if (this.rangeStart >= 0 && this.rangeEnd >= 0) {
           Button($r('app.string.desktop_trace_range_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTraceClearRange').height(30).fontSize(Fs.CAPTION)
             .backgroundColor($r('app.color.workspace_selection'))
-            .onClick((): void => { this.clearRange(); })
+            .onClick((): void => { this.clearRange(); }).hoverEffect(HoverEffect.Auto)
         }
       }.height(34)
     }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).align(Alignment.Start)
@@ -602,7 +602,7 @@ export struct DesktopTrajectoryPane {
         .accessibilitySelected(this.selected === row.id)
         .backgroundColor(this.selected === row.id || this.focused === row.id ?
           $r('app.color.workspace_selection') : Color.Transparent)
-        .onClick((): void => { this.selected = row.id; })
+        .onClick((): void => { this.selected = row.id; }).hoverEffect(HoverEffect.Auto)
     }.width('100%').opacity(dimmed ? 0.24 : 1)
       .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
   }
@@ -618,7 +618,7 @@ export struct DesktopTrajectoryPane {
       this.Overview()
       if (this.hasEarlier) {
         Button($r('app.string.desktop_chat_earlier'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceEarlier').height(30).fontSize(Fs.CAPTION).onClick(this.onEarlier)
+          .key('desktopTraceEarlier').height(30).fontSize(Fs.CAPTION).onClick(this.onEarlier).hoverEffect(HoverEffect.Auto)
       }
       if (this.rows.length === 0 && !this.loading) {
         Text($r('app.string.desktop_trace_empty')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
@@ -637,7 +637,7 @@ export struct DesktopTrajectoryPane {
                   $r('app.string.desktop_trace_between'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopTraceTurn-' + item.turn).height(34).width('100%').align(Alignment.Start)
                   .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).accessibilitySelected(!this.closedTurns.has(item.turn))
-                  .onClick((): void => { this.toggleTurn(item.turn); })
+                  .onClick((): void => { this.toggleTurn(item.turn); }).hoverEffect(HoverEffect.Auto)
               }
             }
           }, (item: TraceLabelRow): string => item.id)

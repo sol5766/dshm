@@ -196,7 +196,7 @@ export struct DesktopAgentPresetPicker {
             this.open = !this.open;
             if (this.open) { this.load(); }
           })
-          .bindMenu(this.open, this.PresetMenu, this.menuOptions())
+          .bindMenu(this.open, this.PresetMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto)
         }
       } else {
         Row({ space: 6 }) { this.Caption() }

@@ -2349,6 +2349,99 @@ function checkAssistantRenderChatBodySignal(source) {
   for (const stop of empty.cleanups) stop();
 }
 
+/**
+ * 正文节点族多 kind 选座面（wave4）：
+ *   · 注册表把五个规范 kind 映射到核心 `data-chat-flow-kind` 值与宿主 mode；
+ *   · 快照带出每条 seat 的 kind + 节点 id + 族槽名（不再只给计数）；
+ *   · 四族新 mode 从 apply() 分派进 assistant-actions 骨架；
+ *   · ArkUI 侧有同名常量、归一化放行、专属分派 helper、带类型快照字段与 kind 白名单。
+ */
+function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
+  for (const [mode, constant] of [
+    ['conversation-node', 'MODE_CONVERSATION_NODE'],
+    ['command-view', 'MODE_COMMAND_VIEW'],
+    ['tool-node', 'MODE_TOOL_NODE'],
+    ['trajectory-node', 'MODE_TRAJECTORY_NODE'],
+  ]) {
+    assert.ok(source.includes(`const ${constant} = '${mode}';`),
+      `the ${mode} mode must stay a named constant`);
+  }
+  assert.ok(source.includes('const CHAT_NODE_SEAT_KINDS = ['),
+    'the multi-kind seat registry must stay a named list');
+  for (const [kind, dom] of [
+    ['assistant-step', 'assistant-step'], ['command-view', 'command'],
+    ['tool-node', 'tool-call'], ['user-node', 'user'], ['trajectory-node', 'trajectory'],
+  ]) {
+    assert.ok(source.includes(`kind: '${kind}', dom: '${dom}'`),
+      `registry must map ${kind} to DOM kind ${dom}`);
+  }
+  assert.ok(source.includes('seatNodes'), 'snapshot must carry per-seat nodes');
+  assert.ok(source.includes('seatSlotNames'), 'snapshot must carry per-kind registered slot names');
+  assert.ok(source.includes('nodeKey'), 'each seat node must carry the node id field');
+  assert.ok(source.includes('mode === MODE_CONVERSATION_NODE || mode === MODE_COMMAND_VIEW ||'),
+    'node-family modes must be dispatched from apply()');
+
+  // 夹具：command seat 带节点 id；commandview 槽有一条注册。
+  const commandSeat = {
+    getAttribute: (name) => (name === 'data-chat-node-key' ? 'c1' : null),
+  };
+  const timers = [];
+  const state = boot(source, 'command-view', {
+    ctx: {
+      slots: {
+        entriesOfSlot: () => [{}],
+        entries: () => [{}],
+        subscribe: () => () => {},
+      },
+    },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'reply', turn: 4, seq: 20 },
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: (run) => { timers.push(run); return timers.length; },
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: (selector) =>
+      (selector === '[data-chat-flow-kind="command"]' ? [commandSeat] : []),
+  });
+  const snapshot = state.api.snapshot();
+  assert.equal(snapshot.mode, 'command-view');
+  assert.ok(Array.isArray(snapshot.seatNodes), 'seatNodes must be an array');
+  const node = snapshot.seatNodes.find((entry) => entry.kind === 'command-view');
+  assert.ok(node !== undefined, 'command-view seat must appear in seatNodes');
+  assert.equal(node.nodeKey, 'c1', 'the seat node id must be carried into the snapshot');
+  assert.equal(node.slot, 'conversation.chat.commandview',
+    'the family slot name must be carried with the seat');
+  assert.ok(snapshot.seatSlotNames.some((entry) =>
+    entry.kind === 'command-view' && entry.name === 'conversation.chat.commandview'),
+    'the registered family slot must appear in seatSlotNames with its kind');
+  for (const kind of ['assistant-step', 'tool-node', 'user-node', 'trajectory-node']) {
+    assert.equal(snapshot.seatNodes.some((entry) => entry.kind === kind), false,
+      `unregistered kind ${kind} must not leak into seatNodes`);
+  }
+
+  // ArkUI 侧：常量、归一化、分组、快照字段、kind 白名单。
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE: string = 'conversation-node';"),
+    'ArkUI must expose the conversation-node mode constant');
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW: string = 'command-view';"),
+    'ArkUI must expose the command-view mode constant');
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE: string = 'tool-node';"),
+    'ArkUI must expose the tool-node mode constant');
+  assert.ok(nativeSource.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE: string = 'trajectory-node';"),
+    'ArkUI must expose the trajectory-node mode constant');
+  assert.ok(nativeSource.includes('private conversationNodeMode(): boolean {'),
+    'ArkUI must dispatch node-family modes through a dedicated helper');
+  assert.ok(nativeSource.includes('seatNodes: DesktopNativePluginSeatNode[];'),
+    'the ArkUI snapshot must declare seatNodes');
+  assert.ok(nativeSource.includes('seatSlotNames: DesktopNativePluginSeatSlot[];'),
+    'the ArkUI snapshot must declare seatSlotNames');
+  assert.ok(nativeSource.includes("'assistant-step', 'command-view', 'tool-node', 'user-node', 'trajectory-node'"),
+    'the ArkUI kind whitelist must list all five seat kinds');
+
+  for (const stop of state.cleanups) stop();
+}
+
 /*
  * 原生 hero 选项面（mode `hero-options`）：
  *   · 只按精确注入会话打开一次原版会话（`__DSHM_OPEN_WORKSPACE_SESSION__`），
@@ -2931,11 +3024,11 @@ function checkSlotSurfaceTier(source, pane) {
     'the plugins pane must subscribe to the hover capability on appear');
   assert.ok(pane.includes('releaseDesktopHoverPointer(this.onHoverPointer);'),
     'the plugins pane must release the hover capability on disappear');
-  assert.ok(pane.includes("return this.hoverPointer && this.hoveredRowId === id ?\n      $r('app.color.desktop_surface_hover') : Color.Transparent;"),
+  assert.ok(pane.includes("return this.hoverPointer && current === id ?\n      $r('app.color.desktop_surface_hover') : Color.Transparent;"),
     'row hover must paint the shared hover wash and nothing when not hovered');
-  assert.ok(pane.includes('this.rowHoverFill(this.settingsBasicCardId(scope))'),
+  assert.ok(pane.includes('this.rowHoverFill(this.hoveredSettingsCard, this.settingsBasicCardId(scope))'),
     'the built-in plugin settings rows must use the transparent row + hover wash');
-  assert.ok(pane.includes('this.rowHoverFill(this.marketCardKey(entry))'),
+  assert.ok(pane.includes('this.rowHoverFill(this.hoveredMarketCard, this.marketCardKey(entry))'),
     'the discover rows must use the transparent row + hover wash');
   const runtimeRowStart = pane.indexOf('struct DesktopRuntimePluginRow {');
   const runtimeRowEnd = pane.indexOf('\n  }\n}\n', runtimeRowStart);
@@ -4977,6 +5070,7 @@ checkConversationViews(original);
 checkAssistantActions(original);
 checkActionCard(original);
 checkAssistantRenderChatBodySignal(original);
+checkConversationNodeSurface(original);
 checkHeroOptions(original);
 checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
@@ -5782,6 +5876,28 @@ if (process.argv.includes('--self-test')) {
   assert.ok(mirrorNoVersion !== pluginSectionsModule, 'expected mirror version mutation anchor was not found');
   assert.throws(() => checkSettingsSectionMirror(
     { nativeSurface, settingsPane, pluginSectionsModule: mirrorNoVersion, workspacePage }));
+  // 节点族（wave4）：删一条 mode / 改 kind 匹配 / ArkUI 缺常量 / 白名单少一类，逐一判红。
+  const nodeModeDropped = original.replace("const MODE_COMMAND_VIEW = 'command-view';",
+    "const MODE_COMMAND_VIEW = 'command-legacy';");
+  assert.ok(nodeModeDropped !== original, 'expected node-family mode drop anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(nodeModeDropped));
+
+  const nodeKindMatchBroken = original.replace("kind: 'command-view', dom: 'command'",
+    "kind: 'command-view', dom: 'command-view'");
+  assert.ok(nodeKindMatchBroken !== original, 'expected node-family kind match mutation anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(nodeKindMatchBroken));
+
+  const surfaceNodeModeDropped = nativeSurface.replace(
+    "export const DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW: string = 'command-view';", '');
+  assert.ok(surfaceNodeModeDropped !== nativeSurface, 'expected ArkUI node-family mode drop anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(original, surfaceNodeModeDropped));
+
+  const surfaceKindWhitelistDropped = nativeSurface.replace(
+    "'assistant-step', 'command-view', 'tool-node', 'user-node', 'trajectory-node'",
+    "'assistant-step', 'tool-node', 'user-node', 'trajectory-node'");
+  assert.ok(surfaceKindWhitelistDropped !== nativeSurface, 'expected ArkUI kind whitelist mutation anchor was not found');
+  assert.throws(() => checkConversationNodeSurface(original, surfaceKindWhitelistDropped));
+
   mutants.forEach((source) => {
     assert.ok(source !== original, 'expected mutation anchor was not found');
     assert.throws(() => check(source));

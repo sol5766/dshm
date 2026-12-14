@@ -170,7 +170,7 @@ export struct DesktopPermissionDefault {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopDefaultPermissionRiskClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closeConfirmation(); })
+          .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text($r('app.string.desktop_default_permission_confirm_description')).fontSize(Fs.SECONDARY).lineHeight(22)
         .width('100%').fontColor($r('sys.color.font_secondary'))
@@ -185,11 +185,11 @@ export struct DesktopPermissionDefault {
       Row({ space: 8 }) {
         Button($r('app.string.desktop_default_permission_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
-          .onClick((): void => { this.closeConfirmation(); })
+          .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_default_permission_confirm_enable'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopDefaultPermissionRiskConfirm').height(36).borderRadius(Radius.M)
           .enabled(this.acknowledged && this.writable && !this.saving)
-          .onClick((): void => { this.confirmFullAccess(); })
+          .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopDefaultPermissionRisk').width('100%').padding(24)
       .onKeyEvent((event: KeyEvent): boolean => {

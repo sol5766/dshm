@@ -265,7 +265,7 @@ export struct DesktopPiAiModelDiscovery {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopModelDiscoveryClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closePicker(); })
+          .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text($r('app.string.desktop_model_discover_description')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
         .fontColor($r('sys.color.font_secondary'))
@@ -278,7 +278,7 @@ export struct DesktopPiAiModelDiscovery {
         Button(this.allVisibleSelected() ? $r('app.string.desktop_model_discover_deselect_all') :
           $r('app.string.desktop_model_discover_select_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopModelDiscoverySelectVisible').height(34).fontSize(Fs.COMPACT)
-          .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); })
+          .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.visibleCandidates.length === 0) {
         Text(this.searchPending ? $r('app.string.desktop_model_discover_search_pending') : this.searchFailed ?
@@ -309,10 +309,10 @@ export struct DesktopPiAiModelDiscovery {
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_model_discover_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelDiscoveryCancel').height(36).borderRadius(Radius.M).onClick((): void => { this.closePicker(); })
+          .key('desktopModelDiscoveryCancel').height(36).borderRadius(Radius.M).onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_model_discover_apply'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopModelDiscoveryApply').enabled(!this.searchPending && !this.wouldClear()).height(36).borderRadius(Radius.M)
-          .onClick((): void => { this.applySelection(); })
+          .onClick((): void => { this.applySelection(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopModelDiscoveryDialog').width('100%').padding(24)
       .onKeyEvent((event: KeyEvent): boolean => {
@@ -337,7 +337,7 @@ export struct DesktopPiAiModelDiscovery {
           .key('desktopModelDiscoveryFetch').fontSize(Fs.COMPACT).height(32)
           .accessibilityDescription(this.blockedDescription())
           .enabled(this.host !== undefined && !this.unavailable && !this.probing && this.blockedLabel() === '')
-          .onClick((): void => { this.fetchModels(); })
+          .onClick((): void => { this.fetchModels(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
       if (this.probeError !== '') {
         Text(this.probeError).key('desktopModelDiscoveryError').fontSize(Fs.COMPACT).width('100%')

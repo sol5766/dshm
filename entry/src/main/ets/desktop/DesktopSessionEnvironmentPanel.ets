@@ -192,7 +192,7 @@ export struct DesktopSessionEnvironmentPanel {
         .bindPopup(this.showTip, { builder: this.PathTip(), placement: Placement.Left, targetSpace: 6,
           enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: desktopMenuOptions(Placement.Left).systemMaterial,
-          onStateChange: (event): void => { if (!event.isVisible) { this.showTip = false; } } })
+          onStateChange: (event): void => { if (!event.isVisible) { this.showTip = false; } } }).hoverEffect(HoverEffect.None)
       Stack() {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
@@ -207,7 +207,7 @@ export struct DesktopSessionEnvironmentPanel {
           .onBlur((): void => { this.menuFocused = false; })
           .onKeyPreIme((event: KeyEvent): boolean => this.handleKeys(event))
           .onClick((): void => { this.openMenu(DirectoryMenuAnchor.MORE, { x: 0, y: 0 }); })
-          .bindMenu(this.menuAnchor === DirectoryMenuAnchor.MORE, this.DirectoryMenu, this.moreMenuOptions())
+          .bindMenu(this.menuAnchor === DirectoryMenuAnchor.MORE, this.DirectoryMenu, this.moreMenuOptions()).hoverEffect(HoverEffect.Auto)
       }.width(16).height(24).flexShrink(0)
     }.key('desktopSessionWorkingDirectory').width('100%').height(DIRECTORY_ROW_HEIGHT).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 })
@@ -215,7 +215,7 @@ export struct DesktopSessionEnvironmentPanel {
         $r('app.color.desktop_surface_hover') : Color.Transparent)
       .onHover((hovered: boolean): void => { this.hovered = hovered; })
       .onMouse((event: MouseEvent): void => { this.handleMouse(event); })
-      .bindContextMenu(this.menuAnchor === DirectoryMenuAnchor.ROW, this.DirectoryMenu, this.rowMenuOptions())
+      .bindContextMenu(this.menuAnchor === DirectoryMenuAnchor.ROW, this.DirectoryMenu, this.rowMenuOptions()).hoverEffect(HoverEffect.None)
   }
 
   build() {

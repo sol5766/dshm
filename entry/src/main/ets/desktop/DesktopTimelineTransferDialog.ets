@@ -116,7 +116,7 @@ export struct DesktopTimelineTransferDialog {
       Text($r('app.string.desktop_timeline_transfer_hint')).fontSize(Fs.COMPACT)
         .fontColor($r('sys.color.font_secondary')).width('100%')
       Button($r('app.string.desktop_timeline_transfer_choose'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopTimelineTransferChoose').enabled(!this.busy).onClick((): void => { this.choose(); })
+        .key('desktopTimelineTransferChoose').enabled(!this.busy).onClick((): void => { this.choose(); }).hoverEffect(HoverEffect.Auto)
       if (this.preview !== undefined) {
         Column({ space: 5 }) {
           Text(this.preview?.title ?? '').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
@@ -157,10 +157,10 @@ export struct DesktopTimelineTransferDialog {
         Blank()
         if (this.busy) { LoadingProgress().width(18).height(18) }
         Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineTransferCancel').enabled(!this.busy).onClick(this.onClose)
+          .key('desktopTimelineTransferCancel').enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_timeline_import_tree')).key('desktopTimelineTransferConfirm')
           .enabled(!this.busy && this.preview !== undefined && !this.running)
-          .onClick((): void => { this.commitImport(); })
+          .onClick((): void => { this.commitImport(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopTimelineTransfer').width('100%')
       .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)

@@ -239,7 +239,7 @@ export struct DesktopCordisControl {
       .focusOnTouch(false).accessibilityText(label)
       .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
         .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
-      .enabled(!disabled).onClick(action)
+      .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -265,7 +265,7 @@ export struct DesktopCordisControl {
           }
           .key('desktopCordisVersions-' + row.id).height(28).borderRadius(Radius.XS)
           .enabled(!row.approval && !this.pending.has(row.id))
-          .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft))
+          .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         }
       }
       if (this.selected(row)?.purpose) {

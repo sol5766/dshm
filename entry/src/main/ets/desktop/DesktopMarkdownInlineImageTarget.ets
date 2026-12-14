@@ -72,6 +72,6 @@ export struct DesktopMarkdownInlineImageTarget {
         }))
       .bindContextMenu(this.imageMenu.anchor !== undefined, DesktopAttachmentContextMenu(this.imageMenu),
         this.imageMenu.options(this.getUIContext()))
-      .onClick((): void => { this.open(); })
+      .onClick((): void => { this.open(); }).hoverEffect(HoverEffect.Auto)
   }
 }

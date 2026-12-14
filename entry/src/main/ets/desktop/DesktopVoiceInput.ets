@@ -184,7 +184,7 @@ export struct DesktopVoiceInput {
     }.width(32).height(32).padding(0).focusOnTouch(false).key(key).accessibilityText(label).onClick(click)
       .onHover((hovered: boolean): void => { this.roundHover = hovered; })
       .backgroundColor(this.roundHover ? $r('app.color.desktop_surface_hover_solid')
-        : $r('app.color.composer_selector_fill'))
+        : $r('app.color.composer_selector_fill')).hoverEffect(HoverEffect.None)
   }
 
   build() {
@@ -213,7 +213,7 @@ export struct DesktopVoiceInput {
             .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(Fs.CAPTION).focusOnTouch(false)
             .key('desktopVoiceInsert').enabled(!this.locked).onClick((): void => {
               if (this.onInsert(this.pending)) { this.cancel(); }
-            })
+            }).hoverEffect(HoverEffect.Auto)
         } else if (this.phase === 'feedback') {
           this.Action($r('app.media.dsh_voice_microphone_outline'), 'desktopVoiceRetry',
             $r('app.string.desktop_voice_retry'), (): void => { this.start(); }, 18)

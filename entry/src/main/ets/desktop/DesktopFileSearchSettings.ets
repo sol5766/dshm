@@ -67,7 +67,7 @@ struct DesktopFileSearchSettingsTool {
       .bindPopup(this.tipVisible, { builder: this.Tip(), placement: Placement.Bottom,
         targetSpace: 6, enableArrow: false, focusable: false, mask: false, autoCancel: false,
         systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.dismissTip(); } } })
+        onStateChange: (event): void => { if (!event.isVisible) { this.dismissTip(); } } }).hoverEffect(HoverEffect.None)
   }
 }
 

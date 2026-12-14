@@ -164,7 +164,7 @@ export struct DesktopVoiceSettings {
       }.key(key).height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 })
         .systemMaterial(controlMaterial())
         .enabled(this.connected && !this.saving && choices.length > 0)
-        .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft))
+        .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
 
@@ -203,7 +203,7 @@ export struct DesktopVoiceSettings {
           Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)
             .fontColor($r('app.color.workspace_status_error'))
           Button($r('app.string.desktop_voice_catalog_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopVoiceCatalogRetry').onClick((): void => { this.connect(); })
+            .key('desktopVoiceCatalogRetry').onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
     }.width('100%').padding(14).borderRadius(Radius.M).alignItems(HorizontalAlign.Start)

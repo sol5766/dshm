@@ -76,8 +76,10 @@
       "kind": "keyed",
       "scope": "",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效"
+      "surface": "native",
+      "mode": "command-view",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:163",
+      "note": "command 独立节点族：选座器按 data-chat-flow-kind=command 分派到 command-view 挂载点；核心锚点 CommandNodeView.tsx:19（seat :14）；pack 侧命令节点 marker 注入为后续接线项"
     },
     {
       "id": "conversation.chat.flow",
@@ -85,7 +87,7 @@
       "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "webui-fallback",
-      "note": "原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效"
+      "note": "整列容器槽（ChatView.tsx:287），挂在 chat flow 列根而不是任一节点 seat 子树内；当前多 kind 选座器只认节点 seat，列祖先面未接入。下一步：pack 补丁给 flow 列祖先打选座属性，conversation-node 模式增加列祖先扫描后转正"
     },
     {
       "id": "conversation.chat.markdown.fence",
@@ -93,7 +95,7 @@
       "scope": "",
       "owner": "dsh-client-ui-chat",
       "surface": "webui-fallback",
-      "note": "原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效"
+      "note": "代码围栏是视图级委托（ChatView.tsx:118 useMarkdownDelegateFence），渲染决定发生在 ChatView 视图层而不在 assistant-step seat 子树内。下一步：随 flow 列祖先选座面一起把围栏委托挂进 conversation-node"
     },
     {
       "id": "conversation.chat.message.images",
@@ -130,7 +132,7 @@
       "scope": "",
       "owner": "dsh-client-ui-chat",
       "surface": "webui-fallback",
-      "note": "原生会话正文用自己的渲染器；原版节点/围栏渲染器只在 assistant-render 整段渲染或原版 WebUI 里生效"
+      "note": "列级浮层（ChatView.tsx:292-294 textInteraction 表面），与节点 seat 平级挂在列上，不在任一 seat 子树内。下一步：列祖先选座面接入后按列浮层位置单独投影"
     },
     {
       "id": "conversation.chat.turnTail",
@@ -156,7 +158,7 @@
       "scope": "",
       "owner": "dsh-client-ui-chat",
       "surface": "webui-fallback",
-      "note": "原生消息与轨迹用自己的渲染器，原版图片/文本节点渲染器不在原生正文链上"
+      "note": "USER_BEFORE_HOOK（tools/lib/native-plugin-assistant-actions.mjs:465-476）命中 user-before 目标时整段替换 UserMessageNodeView，只投影 before 链，user.images 子节点被丢弃。下一步：扩展 hook 在 before 段之外保留/投影 user-node seat 的 images children"
     },
     {
       "id": "conversation.composer",
@@ -461,8 +463,10 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-trajectory",
-      "surface": "webui-fallback",
-      "note": "原生消息与轨迹用自己的渲染器，原版图片/文本节点渲染器不在原生正文链上"
+      "surface": "native",
+      "mode": "trajectory-node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:165",
+      "note": "trajectory 独立视图族：选座器按 trajectory-node 分派到独立挂载点；核心锚点 TrajectoryTable.tsx:1339/:1693、视图登记 trajectory/index.ts:80-86；DesktopTrajectoryPane 自绘拦截的「插件优先 + 原生托盘兜底」接线由主入口在 DesktopConversationPane.ets:6166-6174 落地"
     },
     {
       "id": "conversation.user.text.node",
@@ -470,7 +474,7 @@
       "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "webui-fallback",
-      "note": "原生消息与轨迹用自己的渲染器，原版图片/文本节点渲染器不在原生正文链上"
+      "note": "user-node seat 的文本节点子槽，同样被 USER_BEFORE_HOOK 的整段替换覆盖（hook 只投影 before 链）。下一步：hook 保留 user-node seat children 后随 user 族一并转正"
     },
     {
       "id": "conversation.view",
@@ -1185,16 +1189,21 @@
       "kind": "single",
       "scope": "",
       "owner": "dsh-client-ui-tool",
-      "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "surface": "native",
+      "mode": "tool-node",
+      "via": "tool.call.toolview",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:164",
+      "note": "tool-call 族图片槽：挂在 tool-node 挂载点下，与 toolview 同族同 mode；核心锚点 ToolCallTree.tsx:49"
     },
     {
       "id": "tool.call.toolview",
       "kind": "keyed",
       "scope": "session",
       "owner": "dsh-client-ui-tool",
-      "surface": "webui-fallback",
-      "note": "工具结果视图在原生是自绘（含 cordis 面板另走主区定向），原版 toolview 渲染器只在整段渲染或原版 WebUI 里生效"
+      "surface": "native",
+      "mode": "tool-node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6439;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:164",
+      "note": "tool-call 独立节点族：选座器按 data-chat-flow-kind=tool-call 分派到 tool-node 挂载点；核心锚点 ToolCallTree.tsx:49（seat :23）；pack 侧工具节点 marker 注入为后续接线项"
     },
     {
       "id": "tool.view.cordis",
@@ -1202,7 +1211,7 @@
       "scope": "session",
       "owner": "dsh-client-ui-cordis",
       "surface": "webui-fallback",
-      "note": "工具结果视图在原生是自绘（含 cordis 面板另走主区定向），原版 toolview 渲染器只在整段渲染或原版 WebUI 里生效"
+      "note": "cordis 面板走主区定向，不在 tool-node seat 子树内，tool-node 分派面接不到它。下一步：为 cordis 主区定向面板单独登记一个 native 挂载 mode 后转正"
     },
     {
       "id": "workspace.picker.directoryFlow",
@@ -1244,13 +1253,13 @@
       "id": "conversation.chat.reasoning.content",
       "owner": "dsh-client-ui-chat",
       "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "note": "factory 槽（ReasoningContent.tsx:59），第二消费者 TranslationBody.tsx:59 不在 assistant-step seat 子树内；单挂 assistant-render 会漏翻译体。下一步：确认两消费者各自的 seat 归属后按族分别投影"
     },
     {
       "id": "conversation.chat.user.content",
       "owner": "dsh-client-ui-chat",
       "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "note": "factory 槽（UserContent.tsx:47-48），随 USER_BEFORE_HOOK 整段替换路径被截断；hook 扩展保留 user-node children 后可随 user 族转正"
     },
     {
       "id": "conversation.content",
@@ -1262,7 +1271,7 @@
       "id": "conversation.images.content",
       "owner": "dsh-client-ui-conversation",
       "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "note": "factory 槽被消息/用户/轨迹三种表面共用，单族挂节点会漏掉其他表面的消费者。下一步：按三表面各自的 seat 归属分别登记投影点后再转正"
     },
     {
       "id": "conversation.session.panel.details",
@@ -1280,7 +1289,7 @@
       "id": "conversation.user.text",
       "owner": "dsh-client-ui-conversation",
       "surface": "webui-fallback",
-      "note": "原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染"
+      "note": "factory 槽（UserContent.tsx:47-48），同 user-content 一起被 USER_BEFORE_HOOK 截断；hook 扩展后随 user 族转正"
     },
     {
       "id": "settings.section.view",

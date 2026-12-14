@@ -64,7 +64,7 @@ export struct DesktopTimelinePriorityControl {
       }.key('desktopTimelineTaskPriority').height(30).enabled(this.allowed)
         .accessibilityText($r('app.string.desktop_timeline_priority_value', this.currentLabel()))
         .accessibilityDescription($r('app.string.desktop_timeline_priority_hint'))
-        .bindMenu(this.PriorityMenu, this.menuOptions())
+        .bindMenu(this.PriorityMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto)
     }.bindTips($r('app.string.desktop_timeline_priority_hint'), { appearingTime: 480, enableArrow: false,
       systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
   }

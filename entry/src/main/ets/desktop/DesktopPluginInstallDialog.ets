@@ -166,7 +166,7 @@ export struct DesktopPluginInstallDialog {
       .onClick((): void => { this.registryMenuOpen = !this.registryMenuOpen; })
       .onAppear((): void => { this.registryAnchorAppeared(); })
       .onDisAppear((): void => { this.registryAnchorEpoch++; this.registryMenuOpen = false; })
-      .bindMenu(this.registryMenuOpen, this.registryActions(), this.registryMenuOptions())
+      .bindMenu(this.registryMenuOpen, this.registryActions(), this.registryMenuOptions()).hoverEffect(HoverEffect.Auto)
     }.width('100%')
     if (this.installer.registryInvalid) {
       Text($r('app.string.desktop_plugin_registry_invalid')).key('desktopPluginInstallInvalidRegistry')
@@ -190,7 +190,7 @@ export struct DesktopPluginInstallDialog {
             const example = this.getUIContext().getHostContext()?.resourceManager
               .getStringSync($r('app.string.desktop_plugin_install_github_example'));
             if (example !== undefined) { this.installer.spec = example; }
-          })
+          }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopPluginInstallGithubGuide').width('100%').alignItems(HorizontalAlign.Start)
       .padding(10).borderRadius(Radius.S).backgroundColor($r('app.color.workspace_selection'))
@@ -206,14 +206,14 @@ export struct DesktopPluginInstallDialog {
         Button($r('app.string.desktop_plugin_install_github_cancel'),
           { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallGithubCancel').height(36).borderRadius(Radius.S)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose)
+          .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         Button(this.installer.asksGithubMirror() ? $r('app.string.desktop_plugin_install_github_another_way') :
           $r('app.string.desktop_plugin_install_github_mirror'),
           { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopPluginInstallUseMirror').height(36).borderRadius(Radius.S).defaultFocus(true)
           .onClick((): void => {
             this.installer.recoverGithub();
-          })
+          }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopPluginInstallGithubRecovery').width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -321,7 +321,7 @@ export struct DesktopPluginInstallDialog {
         .key('desktopPluginInstallApproveBuilds').width('100%').height(36).borderRadius(Radius.S)
         .enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking).onClick((): void => {
           this.installer.approveBuildsAndRetry();
-        })
+        }).hoverEffect(HoverEffect.Auto)
     }.key('desktopPluginInstallBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('sys.color.warning') })
@@ -362,7 +362,7 @@ export struct DesktopPluginInstallDialog {
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_plugin_install_run_copy'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallRunCopy-' + run.jobId).height(26).fontSize(Fs.MICRO)
-          .onClick((): void => { copyText(run.command + (run.output ? '\n' + run.output : '')); })
+          .onClick((): void => { copyText(run.command + (run.output ? '\n' + run.output : '')); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (!run.output && run.exitCode !== undefined) {
         Text($r('app.string.desktop_plugin_install_run_no_output')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
@@ -370,7 +370,7 @@ export struct DesktopPluginInstallDialog {
         Text(lines.slice(0, 6).join('\n')).fontSize(Fs.CAPTION).fontFamily(this.codeFamily).width('100%')
         Button($r('app.string.desktop_plugin_install_run_more', String(lines.length - 12)),
           { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopPluginInstallRunFold-' + run.jobId)
-          .height(26).fontSize(Fs.MICRO).onClick((): void => { this.showRun(run.jobId); })
+          .height(26).fontSize(Fs.MICRO).onClick((): void => { this.showRun(run.jobId); }).hoverEffect(HoverEffect.Auto)
         Text(lines.slice(-6).join('\n')).key('desktopPluginInstallRunOutput-' + run.jobId)
           .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).width('100%')
       } else if (run.output) {
@@ -379,7 +379,7 @@ export struct DesktopPluginInstallDialog {
         if (lines.length > 12) {
           Button($r('app.string.desktop_plugin_install_run_fold'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginInstallRunFold-' + run.jobId).height(26).fontSize(Fs.MICRO)
-            .onClick((): void => { this.showRun(run.jobId); })
+            .onClick((): void => { this.showRun(run.jobId); }).hoverEffect(HoverEffect.Auto)
         }
       }
     }.key('desktopPluginInstallRun-' + run.jobId).width('100%').alignItems(HorizontalAlign.Start)
@@ -393,7 +393,7 @@ export struct DesktopPluginInstallDialog {
         $r('app.string.desktop_plugin_install_run_show'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopPluginInstallLogs').onClick((): void => {
           this.installer.logDetailsOpen = !this.installer.logDetailsOpen;
-        })
+        }).hoverEffect(HoverEffect.Auto)
       if (this.installer.logDetailsOpen) {
         Scroll() {
           Column({ space: 6 }) {
@@ -450,49 +450,49 @@ export struct DesktopPluginInstallDialog {
     Row({ space: 8 }) {
       Blank()
       if (this.installer.phase === 'idle' || this.installer.phase === 'checking') {
-        Button($r('app.string.desktop_plugin_install_close'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick(this.onClose)
+        Button($r('app.string.desktop_plugin_install_close'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_plugin_install_check')).key('desktopPluginInstallInspect')
           .enabled(this.installer.phase === 'idle' && this.installer.spec.trim().length > 0)
-          .onClick((): void => { this.installer.inspect(); })
+          .onClick((): void => { this.installer.inspect(); }).hoverEffect(HoverEffect.Auto)
       } else if (this.installer.phase === 'review') {
         Button($r('app.string.desktop_plugin_install_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginInstallBack').onClick((): void => { this.installer.edit(); })
+          .key('desktopPluginInstallBack').onClick((): void => { this.installer.edit(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_plugin_install_confirm')).key('desktopPluginInstallConfirm')
           .enabled(!this.installer.catalogChecking)
-          .onClick((): void => { this.installer.start(); })
+          .onClick((): void => { this.installer.start(); }).hoverEffect(HoverEffect.Auto)
       } else if (this.installer.busy()) {
         if (this.installer.phase === 'unconfirmed' || (this.installer.phase === 'applying' && this.installer.hasProblem())) {
           Button($r('app.string.desktop_plugin_install_recover'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginInstallRecover').onClick((): void => { this.installer.recover(); })
+            .key('desktopPluginInstallRecover').onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.Auto)
         }
         if (this.installer.phase !== 'applying') {
           Button($r('app.string.desktop_plugin_install_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginInstallCancel').enabled(this.installer.canCancel())
-            .onClick((): void => { this.installer.cancel(); })
+            .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.Auto)
         }
-        Button($r('app.string.desktop_plugin_install_hide')).key('desktopPluginInstallHide').onClick(this.onHide)
+        Button($r('app.string.desktop_plugin_install_hide')).key('desktopPluginInstallHide').onClick(this.onHide).hoverEffect(HoverEffect.Auto)
       } else {
         if (this.installer.phase === 'done' || this.installer.phase === 'unknown') {
           Button($r('app.string.desktop_plugin_install_another'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginInstallAnother').enabled(!this.installer.enabling)
-            .onClick((): void => { this.installer.reset(); })
+            .onClick((): void => { this.installer.reset(); }).hoverEffect(HoverEffect.Auto)
         } else if (!this.installer.canApproveBuilds()) {
           if (this.installer.canChangeFailedRegistry()) {
             Button($r('app.string.desktop_plugin_registry_change'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPluginInstallChangeRegistry').onClick((): void => {
                 this.openRegistryAfterEdit = true;
                 if (!this.installer.changeFailedRegistry()) { this.openRegistryAfterEdit = false; }
-              })
+              }).hoverEffect(HoverEffect.Auto)
           }
           Button($r('app.string.desktop_plugin_install_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginInstallRetry').onClick((): void => { this.installer.retry(); })
+            .key('desktopPluginInstallRetry').onClick((): void => { this.installer.retry(); }).hoverEffect(HoverEffect.Auto)
         }
         if (this.installer.offersEnable()) {
           Button(this.installer.bundled ? $r('app.string.desktop_plugin_install_bundled_enable') :
             $r('app.string.desktop_plugin_install_enable')).key('desktopPluginInstallEnable')
-            .enabled(!this.installer.enabling).onClick(this.onEnable)
+            .enabled(!this.installer.enabling).onClick(this.onEnable).hoverEffect(HoverEffect.Auto)
         } else {
-          Button($r('app.string.desktop_plugin_install_close')).onClick(this.onClose)
+          Button($r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         }
       }
     }.width('100%')
@@ -514,7 +514,7 @@ export struct DesktopPluginInstallDialog {
             .draggable(false).accessibilityLevel('no')
         }.width(34).height(34).padding(0).borderRadius(Radius.S).key('desktopPluginInstallClose')
         .accessibilityText(this.installer.canCancel() ? $r('app.string.desktop_plugin_install_cancel') :
-          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose)
+          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.installer.canRecoverGithub()) {
         this.GithubRecovery()

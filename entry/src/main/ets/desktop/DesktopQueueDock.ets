@@ -145,7 +145,7 @@ export struct DesktopQueueDock {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.Icon(icon)
     }.key(key).width(28).height(28).padding(0).focusOnTouch(false)
-      .accessibilityText(label).enabled(enabled && !this.working).onClick(action)
+      .accessibilityText(label).enabled(enabled && !this.working).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -265,7 +265,7 @@ export struct DesktopQueueDock {
           .accessibilityText($r('app.string.desktop_queue_count', this.rows.length))
           .accessibilityStateDescription(this.listVisible() ? $r('app.string.desktop_queue_expanded') :
             $r('app.string.desktop_queue_collapsed'))
-          .onClick((): void => { this.expanded = !this.expanded; })
+          .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
       }
       if (this.listVisible()) {
         Scroll() {

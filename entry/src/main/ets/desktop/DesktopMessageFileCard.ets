@@ -67,6 +67,6 @@ export struct DesktopMessageFileCard {
       .bindPopup(this.showName, { builder: this.FullName(), placement: Placement.Top, targetSpace: 6,
         enableArrow: false, focusable: false, mask: false, autoCancel: false,
         systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.hideName(); } } })
+        onStateChange: (event): void => { if (!event.isVisible) { this.hideName(); } } }).hoverEffect(HoverEffect.None)
   }
 }
