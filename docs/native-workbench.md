@@ -922,8 +922,16 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 - **WebUI 真源**：`dsh-client-ui-primitives/src/client/Menu.module.css:357-358` `.danger:hover:not(:disabled):not([aria-disabled='true']){background:var(--dsw-alias-interactive-bg-hover-danger)}`；取值 `dsh-client-ui-theme/src/styles/design-platform.css:243`（亮 `rgba(236,19,19,0.05)`）/ `:398`（暗 `rgba(242,90,90,0.15)`）。
 - **原生落点**：新令牌 `desktop_surface_hover_danger`（亮 `#0DEC1313` / 暗 `#26F25A5A`）。插件槽菜单行（`DesktopNativePluginSurface` 的 `menuRow`，`item.danger` 分支）与原生右键菜单行（`DesktopMenuList` 的 `DesktopMenuRow`，新增 `@State hovered` 后按 `this.danger` 分两档）各自吃这档 wash；危险行仍是**行底半透明 wash**，不改实底，墨色仍走 `workspace_status_error`。
-- **门禁**：`check-native-surface-tokens` 新增判据 10（危险行必须取 `app.color.desktop_surface_hover_danger`，两文件各一条）+ 变异体 ㉗/㉘；判据总数 11，自检 28/28 判红（`681491e4` 干净检出复跑）。
+- **门禁**：`check-native-surface-tokens` 新增判据 10（危险行必须取 `app.color.desktop_surface_hover_danger`，两文件各一条）+ 变异体 ㉗/㉘；该提交时点判据总数 11、自检 28/28 判红；并入 PEND-03 与 PEND-01 后当前判据 14、自检 33/33。
 - **真机**：危险行在原生菜单里可达（`uitest dumpLayout` 实读工作区行菜单 `desktopSidebarMenuItem-6-2` = 删除工作区，`[827,1010][1269,1075]`）。
 - **未覆盖（不记通过）**：hover 像素没取到——该 2in1 没有物理鼠标，`uinput -M -q` 报 `Mouse is invisible`，注入的指针移动不产生 HoverEvent（三次 dump 行底仍是 `#00000000`）⇒ `#0DEC1313` / `#26F25A5A` 只有源码 + 门禁 + 编译证据，没有机上读数。
 - 证据：`dist/acceptance/20261214-danger-float/`（`summary.json`、`l9.json`、`l10.json`、`hilog-coldstart.txt`）。
+
+### 会话头底部分隔线（PEND-03，2026-12-14，`a5b5834d`）
+
+- **WebUI 真源**：`dsh-client-ui-workspace/src/client/ConversationRoot.module.css:30` `.header{border-bottom:0.5px solid var(--dsw-alias-border-l3)}`；l3 亮 `rgba(0,0,0,0.12)` / 暗 `rgba(255,255,255,0.16)`，对应令牌 `desktop_chrome_divider`（`#1F000000` / `#29FFFFFF`）。
+- **原生落点**：`DesktopConversationPane.ets` 的 header `.border`，无页签分支原借 `workspace_border`（亮 0.10 / 暗 0.20，比 l3 亮档深、暗档浅），页签分支已用 `desktop_chrome_divider`；统一后同一条 header 不再随「有没有页签行」换色。空白态 `.headerBlank` 的 `border-bottom:none`（`:44`）保持不变。
+- **门禁**：判据 12（锚点窗口 260 字符内必须取 `desktop_chrome_divider`）+ 变异体 ㉙（回 `workspace_border` 判红）；当前总判据 14、自检 33/33。
+- **真机**：隔离 worktree 的装机包（`6f9cae59` + 页头补丁）已含该改动，但本轮没有单独取页头像素；有页签/无页签两分支的观感对照仍记为未覆盖。
+- 证据：`dist/acceptance/20261214-float-danger/`（`summary.json`、`corners.png`、`build.log`）。
 

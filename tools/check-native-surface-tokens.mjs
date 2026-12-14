@@ -677,7 +677,7 @@ function checkHeaderHairline(texts, problems) {
   const rel = FILES.pane;
   if (texts.pane.length === 0) return;
   const block = texts.pane.match(
-    /width: \{ bottom: this\.blankHeaderChrome\(\)[\s\S]{0,800}color: \$r\('app\.color\.([a-z_]+)'\)/);
+    /width: \{ bottom: this\.blankHeaderChrome\(\)[\s\S]{0,260}color: \$r\('app\.color\.([a-z_]+)'\)/);
   if (block === null) {
     problems.push(`✗ ${rel}：找不到会话头的底部分隔线块（blankHeaderChrome 分支）`);
   } else if (block[1] !== 'desktop_chrome_divider') {
@@ -998,7 +998,7 @@ function selfTest(sourceRoot) {
       fileKey: 'pane',
       mutate: (text) => {
         const block = text.match(
-          /width: \{ bottom: this\.blankHeaderChrome\(\)[\s\S]{0,800}?color: \$r\('app\.color\.desktop_chrome_divider'\)/);
+          /width: \{ bottom: this\.blankHeaderChrome\(\)[\s\S]{0,260}?color: \$r\('app\.color\.desktop_chrome_divider'\)/);
         if (block === null) return text;
         return text.replace(block[0],
           block[0].replace("$r('app.color.desktop_chrome_divider')", "$r('app.color.workspace_border')"));
