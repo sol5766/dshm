@@ -4135,6 +4135,14 @@ export struct DesktopNativePluginSurface {
     if (this.overlayMode() || this.inlineMode()) {
       return Color.Transparent;
     }
+    // 页脚承载面：WebUI `SidebarRoot.module.css:866-883` 的 `.footArea / .footerActions` 只有
+    // 排布（`flex / width:100%`），**没有** 底色 / 描边 / 圆角 / 阴影 —— 页脚座位直接铺在侧栏面上，
+    // 那层 `--dsw-specific-sidebar-fill`（`SidebarRoot.module.css:19`）由布局列绘制。
+    // 原生此前给页脚铺不透明的 `desktop_settings_panel`，等于在 WebUI 里并不存在的卡上再叠一层；
+    // 改透明后由父侧栏面绘制，插件页自绘底色时照常覆盖，观感与原版一致。
+    if (this.sidebarFooterMode()) {
+      return Color.Transparent;
+    }
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL ||
       this.conversationViewsMode() ?
       $r('app.color.workspace_canvas') : $r('app.color.desktop_settings_panel');
@@ -4434,7 +4442,9 @@ export struct DesktopNativePluginSurface {
   private nativeMenuRow(item: DesktopNativePluginMenuItem, index: number) {
     Column() {
       if (item.separatorBefore) {
-        Divider().width('100%').strokeWidth(0.5).color($r('app.color.workspace_border'))
+        // WebUI `Menu.module.css:377-381` `.separator{height:0.5px;margin:3px 8px;
+        // background:var(--dsw-alias-border-l2)}`；l2 亮 rgba(0,0,0,0.1) / 暗 rgba(255,255,255,0.12)。
+        Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
           .margin({ left: 8, right: 8, top: 3, bottom: 3 })
       }
       Row({ space: 6 }) {
@@ -4480,6 +4490,10 @@ export struct DesktopNativePluginSurface {
       .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
       .borderRadius(Radius.M)
+      // hover / focus 两臂共用一档填充：WebUI `Menu.module.css:222-226` `.item:hover` 与
+      // `:231-234` `.item:focus-visible` 都是 `interactive-bg-hover`；危险行另走
+      // `:356-360` `.danger:hover` 的 `interactive-bg-hover-danger`
+      // （令牌 `design-platform.css:243` 亮 rgba(236,19,19,0.05) / `:398` 暗 rgba(242,90,90,0.15)）。
       .backgroundColor(this.menuHover === item.id || this.menuFocus === item.id ?
         (item.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
         Color.Transparent)
@@ -4488,7 +4502,9 @@ export struct DesktopNativePluginSurface {
     .id(this.menuRowId(item.id))
     .enabled(!item.disabled)
     .focusable(!item.disabled)
-    .opacity(item.disabled ? 0.45 : 1)
+    // WebUI `Menu.module.css:278-282` `.item:disabled / [aria-disabled] { opacity: 0.4 }`；
+    // 原生此前 0.45，是自定的档位。
+    .opacity(item.disabled ? 0.4 : 1)
     .accessibilityText(this.menuRowLabel(item.id, item.label))
     .accessibilityDescription(item.detail)
     .accessibilitySelected(item.checked)
@@ -4594,7 +4610,7 @@ export struct DesktopNativePluginSurface {
       if (this.menuRowsVisible() && (!this.fileActionsMode() || this.menuItems.length > 0)) {
         if (this.menuPath.length > 0) {
           this.nativeMenuBackRow()
-          Divider().width('100%').strokeWidth(0.5).color($r('app.color.workspace_border'))
+          Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
             .margin({ left: 8, right: 8, top: 3, bottom: 3 })
         }
         Scroll() {
@@ -4612,7 +4628,7 @@ export struct DesktopNativePluginSurface {
             .fontColor($r('app.color.workspace_status_error'))
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
         }
-        Divider().width('100%').strokeWidth(0.5).color($r('app.color.workspace_border'))
+        Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
           .margin({ left: 8, right: 8, top: 3, bottom: 3 })
       } else if ((this.commandMenuMode() || this.thirdPartyMenuOnly) && this.surfaceState === STATE_READY) {
         Text(this.fileActionsMode() && this.notice.length > 0 ? this.notice : this.emptyRes()).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
@@ -4697,12 +4713,22 @@ export struct DesktopNativePluginSurface {
       this.sidebarFooterMode() ?
       (this.sidebarFooterHeight > 0 ? this.sidebarFooterHeight : SIDEBAR_FOOTER_PROBE_HEIGHT) :
       this.inlineMode() ? this.inlineLayoutHeight() : '100%')
+    // 行内投影卡浮在侧栏右侧。WebUI 的浮起行卡是 `HoverCard.module.css:93-105` `.preview`：
+    // `border-radius: var(--dsw-radius-lg)`（16）+ `background: var(--dsw-alias-bg-layer-1)`
+    // + `box-shadow: var(--dsw-elevation-panel)`（`gradient-shadow-text.css:34-35` =
+    // 0.5px stroke + `0 3px 8px rgba(0,0,0,0.03)` + `0 0 16px rgba(0,0,0,0.02)`）。
+    // 原生此前用不透明 `workspace_panel` + 裸 `12` 圆角 + 裸 `offsetY 4`；这里按本仓已定的
+    // 卡片档落地：`desktop_surface_layer2`（≈ bg-layer-1）+ hairline l4 描边 + prominent 影色，
+    // 圆角取 lg(16)。第二层柔光与 stroke 的 `0.5px` 描边在 ArkUI 单 shadow 里表达不出，
+    // 描边由 border 承担，柔光记作平台限制。
     .backgroundColor(this.rowProjectionMode() ?
-      (this.bodyReady ? $r('app.color.workspace_panel') : Color.Transparent) : this.pageBackground())
-    .borderRadius(this.rowProjectionMode() ? 12 : 0)
+      (this.bodyReady ? $r('app.color.desktop_surface_layer2') : Color.Transparent) : this.pageBackground())
+    .borderRadius(this.rowProjectionMode() ? DESKTOP_RADIUS_LG : 0)
+    .border({ width: this.rowProjectionMode() ? DESKTOP_HAIRLINE_BORDER : 0,
+      color: $r('app.color.desktop_hairline_l4') })
     .clip(this.rowProjectionMode())
     .shadow({ radius: this.rowProjectionMode() && this.bodyReady ? 16 : 0, offsetX: 0,
-      offsetY: this.rowProjectionMode() && this.bodyReady ? 4 : 0,
+      offsetY: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_OFFSET_Y : 0,
       color: $r('app.color.desktop_surface_shadow_prominent') })
     // 被动提示的容器不参与命中，ArkWeb 仍能接收按钮区域内的点击。
     // 行内投影：卡浮在侧栏右侧，有内容时整张卡可交互；指针进出卡片都回报宿主，

@@ -9,6 +9,7 @@ import { actionButtonMaterial, controlMaterial, dialogMaterial } from 'platform'
 import { DesktopHostActions, desktopHostItems, desktopLocalizedText } from './DesktopHostActions';
 import type { DesktopPluginDetailImageLoader } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
 import { DesktopMenuRows } from './DesktopMenuList';
 import type { DesktopMenuEntry } from './DesktopMenuList';
 import { DesktopPluginSettings } from './DesktopPluginSettings';
@@ -287,6 +288,9 @@ struct DesktopRuntimePluginRow {
   @Prop row: DesktopPluginRow = emptyRuntimePluginRow();
   @Prop togglable: boolean = false;
   @Prop busy: boolean = false;
+  /** 父级统一持有的行悬停态（`@media (hover: hover)` 已由父级过滤）。 */
+  @Prop hovered: boolean = false;
+  onHoverRow: (id: string, hovered: boolean) => void = (_id: string, _hovered: boolean): void => {};
   onToggle: (id: string, enabled: boolean) => Promise<boolean | undefined> =
     (_id: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
 
@@ -327,7 +331,11 @@ struct DesktopRuntimePluginRow {
       }
     }
     .width('100%').constraintSize({ minHeight: 60 }).padding(10)
-    .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
+    // 列表行按 WebUI `.card` 的形态：`border-radius:var(--dsw-radius-xl)`（20）+ **无常驻底色**，
+    // hover 才出 `--dsw-alias-interactive-bg-hover`（`PluginManagerPage.module.css:446-456,527-531`）。
+    .borderRadius(Radius.XL)
+    .backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+    .onHover((hovered: boolean): void => { this.onHoverRow(this.row.id, hovered); })
   }
 }
 
@@ -495,9 +503,20 @@ export struct DesktopPluginsPane {
   private bundleToggleKeyFocusId: string = '';
   private bundleToggleFocusGeneration: number = 0;
   private pendingBundleToggleFocus?: DesktopBundleToggleFocusIntent;
+  /**
+   * WebUI 的 `@media (hover: hover)` 闸（原版每个列表行 hover 都套了这一层）。
+   * 只有鼠标 / 触控板在场时才铺 hover 薄纱：触屏点完不会把上一次的行一直亮着。
+   * 同一时刻只记一行，避免多行同时亮。
+   */
+  @State private hoverPointer: boolean = false;
+  @State private hoveredRowId: string = '';
+  private readonly onHoverPointer: (hover: boolean) => void = (hover: boolean): void => {
+    this.hoverPointer = hover;
+  };
 
   aboutToAppear(): void {
     this.active = true;
+    observeDesktopHoverPointer(this.onHoverPointer);
     this.navMaterial = actionButtonMaterial($r('app.color.desktop_plugin_nav_fill'));
     this.versionScanState = emptyDesktopPluginVersionScanSnapshot();
     const host = this.host;
@@ -515,6 +534,8 @@ export struct DesktopPluginsPane {
 
   aboutToDisappear(): void {
     this.active = false;
+    releaseDesktopHoverPointer(this.onHoverPointer);
+    this.hoveredRowId = '';
     this.retireBundleCardReturn();
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
@@ -2746,12 +2767,36 @@ export struct DesktopPluginsPane {
     return this.plugins.find((row: DesktopPluginRow): boolean => row.id === rowId) ?? emptyRuntimePluginRow();
   }
 
+  /**
+   * 列表行的 hover 口径（PEND-04）：WebUI 的插件管理页里，列表行**没有常驻底色**，
+   * 只有 hover 才出薄纱 —— `PluginManagerPage.module.css:434-456` `.cards{gap:2px}` +
+   * `.card{margin:0 -8px;border-radius:var(--dsw-radius-xl)}`（无 background），
+   * `:527-531` `.cardLink:hover{background:var(--dsw-alias-interactive-bg-hover)}`；
+   * 发现页同形 `DiscoverSection.module.css:112-126`。原生此前每一行自带
+   * `workspace_panel`（亮 `#F4F5F6` / 暗 `#2C2C2E`）实底，属于形态偏离。
+   * 负外边距在原生侧会被外层 Scroll 裁掉左缘（见发现页 `:4285` 的记录），所以只做
+   * 「透明行 + hover 薄纱」，不复制 `margin: 0 -8px`。
+   */
+  private rowHover(id: string, hovered: boolean): void {
+    if (!this.hoverPointer) { return; }
+    if (!hovered && this.hoveredRowId !== id) { return; }
+    this.hoveredRowId = hovered ? id : '';
+  }
+
+  /** `--dsw-alias-interactive-bg-hover`：亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)。 */
+  private rowHoverFill(id: string): ResourceColor {
+    return this.hoverPointer && this.hoveredRowId === id ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
   @Builder
   private RuntimeRowItem(rowId: string) {
     DesktopRuntimePluginRow({
       row: this.runtimeRow(rowId),
       togglable: this.canManageCatalog(),
       busy: this.busy,
+      hovered: this.hoverPointer && this.hoveredRowId === rowId,
+      onHoverRow: (id: string, hovered: boolean): void => { this.rowHover(id, hovered); },
       onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> => this.toggleRuntime(id, enabled)
     })
   }
@@ -2851,12 +2896,16 @@ export struct DesktopPluginsPane {
       } else if (this.versions.length > 0) {
         // WebUI dsh-client-ui-plugin-manager/src/client/PluginManagerPage.module.css:1878-1885
         // `.versionPanel{border:0.5px settings-card-stroke;border-radius:xl(20);background:settings-card-fill;
-        // overflow:hidden}`：原生 r12 → 20，并补卡片填充 workspace_panel。
+        // overflow:hidden}`：原生 r12 → 20，卡片填充按 `base.css:32-33` 的映射取
+        // `desktop_surface_layer2`（bg-layer-2）+ `desktop_hairline_l4`（border-l4）。
         Column() {
           this.VersionSummary()
           if (this.versionExpanded) { this.VersionRows(row) }
-        }.width('100%').borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .backgroundColor($r('app.color.workspace_panel')).clip(true)
+        }.width('100%').borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+          // WebUI `.versionPanel` 的 `settings-card-fill` / `settings-card-stroke`
+          // （`base.css:32-33`）就是 `bg-layer-2` / `border-l4`，不是 `workspace_panel`（亮 #F4F5F6）
+          // 配 `workspace_border`。续七十四的亮色实测也正是「亮档卡面 #FFFFFF + 1 设备像素描边」。
+          .backgroundColor($r('app.color.desktop_surface_layer2')).clip(true)
       } else {
         this.VersionRows(row)
       }
@@ -2936,8 +2985,9 @@ export struct DesktopPluginsPane {
           }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 16, right: 16, top: 8, bottom: 8 })
         }, (_attempt: DesktopPluginRegistryAttempt, index: number): string => String(index))
       }
-    }.width('100%').borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .backgroundColor($r('app.color.workspace_panel')).clip(true)
+    }.width('100%').borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+      // 同 `:2859` 的版本面板：`settings-card-fill`/`-stroke` = `bg-layer-2`/`border-l4`。
+      .backgroundColor($r('app.color.desktop_surface_layer2')).clip(true)
   }
 
   @Builder
@@ -3160,8 +3210,14 @@ export struct DesktopPluginsPane {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16)
               .supportSvg2(true).draggable(false).accessibilityLevel('no')
           }.width('100%').padding(9)
-        }.width('100%').constraintSize({ minHeight: 60 }).padding(0).borderRadius(Radius.M)
-          .backgroundColor($r('app.color.workspace_panel')).key(this.settingsBasicCardId(scope))
+        }.width('100%').constraintSize({ minHeight: 60 }).padding(0).borderRadius(Radius.XL)
+          // 同列表行口径：WebUI `.card` 无底色 + `border-radius:xl(20)`，hover 才出薄纱
+          // （`PluginManagerPage.module.css:446-456,527-531`）。内置插件配置这几行此前是
+          // `workspace_panel` 灰底 + r12，既多了一层 WebUI 没有的底，圆角也低一档。
+          .backgroundColor(this.rowHoverFill(this.settingsBasicCardId(scope)))
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.rowHover(this.settingsBasicCardId(scope), hovered); })
+          .key(this.settingsBasicCardId(scope))
           .id(this.settingsBasicCardId(scope))
           .accessibilityText(this.basicTitle(scope)).enabled(!this.busy)
           .onClick((): void => { this.openSettingsDetail(scope); })
@@ -4226,7 +4282,7 @@ export struct DesktopPluginsPane {
           // WebUI DiscoverSection.module.css:112-126 `.card{gap:14px;margin:0 -8px;padding:8px;
           // border-radius:xl(20)}`（底色只在 :122-126 `:hover` 给）；:128-138 `.icon{48×48;
           // border:0.5px border-l3;border-radius:lg(16)}`。
-          // 本仓暂无行悬停基建，常驻底色暂留（与 WebUI 默认态有差异，已登记）。
+          // 行悬停自本轮起有基建（`rowHover` / `rowHoverFill`，与列表行同一套），常驻底色已去掉。
           Row({ space: 14 }) {
             Column() {
               DesktopPluginArtwork({ icon: desktopPluginIcon(getString(entry, 'icon') ?? ''),
@@ -4268,7 +4324,10 @@ export struct DesktopPluginsPane {
           .width('100%').padding({ top: 8, bottom: 8, right: 8 }).borderRadius(Radius.XL)
             // 同上面插件卡片：外层是 Scroll，负外边距会被裁掉一条左缘，改为贴齐内容区、
             // 用零左内边距保持图标左缘仍在页头 x=48 上。
-            .backgroundColor($r('app.color.workspace_panel'))
+            // 底色按 `DiscoverSection.module.css:112-126` 的 `.card`：无 background，只有
+            // `:hover{background:var(--dsw-alias-interactive-bg-hover)}` ⇒ 透明行 + hover 薄纱。
+            .backgroundColor(this.rowHoverFill(this.marketCardKey(entry)))
+            .onHover((hovered: boolean): void => { this.rowHover(this.marketCardKey(entry), hovered); })
         }, (entry: Object): string => this.marketCardKey(entry))
       }.width('100%').alignItems(HorizontalAlign.Start)
       if (this.nextOffset >= 0 && this.marketMatched) {

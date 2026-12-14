@@ -2811,6 +2811,92 @@ function checkSidebarFooter(source) {
  * 不画加载 / 失败状态卡；宿主只在**宿主地址就绪且侧栏展开**时挂载（上一轮就是挂早了停在
  * `about:blank` 的 fallback），宽度取侧栏实际宽度（上一轮取成整窗）。
  */
+/*
+ * 插件槽承载面的**外观档位**（续七十六/本轮 A 线）：
+ * 这几条判据此前一条都没有 —— 本闸只管注册 / 行为 / 快照自洽，材质与 hover 换掉也全绿。
+ * 每条都钉在「WebUI 真源 CSS 的某个行号」上，改回去必须判红：
+ *   · CONF-04 危险菜单行：`Menu.module.css:356-360` `.danger:hover` 用
+ *     `--dsw-alias-interactive-bg-hover-danger`（`design-platform.css:243` 亮 rgba(236,19,19,0.05) /
+ *     `:398` 暗 rgba(242,90,90,0.15)），原生对应 `desktop_surface_hover_danger`；
+ *   · 菜单行禁用档：`Menu.module.css:278-282` 是 `opacity: 0.4`，不是 0.45；
+ *   · 分隔线：`Menu.module.css:377-381` `.separator{background:border-l2}` ⇒ `desktop_hairline_l2`；
+ *   · 行内投影卡：`HoverCard.module.css:93-105` `.preview` = r-lg(16) + bg-layer-1 + elevation-panel；
+ *   · 页脚承载面：`SidebarRoot.module.css:866-883` `.footArea/.footerActions` 无底色/描边/圆角；
+ *   · 插件管理页列表行（PEND-04）：`PluginManagerPage.module.css:446-456,527-531` 与
+ *     `DiscoverSection.module.css:112-126` 都是「无底色 + r-xl(20) + hover 才出 interactive-bg-hover」，
+ *     且原版每个 hover 都套 `@media (hover: hover)`，原生对应 `hoverPointer` 闸 + `desktop_surface_hover`；
+ *   · 版本面板卡：`settings-card-fill/stroke` = `bg-layer-2`/`border-l4`（`base.css:32-33`）。
+ */
+function checkSlotSurfaceTier(source, pane) {
+  // CONF-04：危险菜单行 hover / focus 必须走 danger 档，不许回落到通用 hover。
+  assert.ok(source.includes("(item.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover'))"),
+    'a danger menu row must take the danger hover fill, not the generic one');
+  assert.equal(source.includes('$r(\'app.color.desktop_surface_hover_danger\')'), true,
+    'CONF-04 must be backed by a real token resource, not a bare colour');
+  // 不用 item.danger 的第二条 hover 臂（例如另写一处 backgroundColor(desktop_surface_hover)）都会漏掉危险行。
+  assert.equal((source.match(/desktop_surface_hover'\)/gu) ?? []).length >= 1, true,
+    'the plain hover fill must stay the default arm');
+
+  // 菜单行禁用档：Menu.module.css:278-282 opacity 0.4。
+  assert.ok(source.includes('.opacity(item.disabled ? 0.4 : 1)'),
+    'a disabled menu row must dim to 0.4 like the WebUI menu item');
+  assert.equal(source.includes('.opacity(item.disabled ? 0.45 : 1)'), false,
+    'the old 0.45 dim is not the WebUI value');
+
+  // 分隔线：border-l2（亮 rgba(0,0,0,0.1) / 暗 rgba(255,255,255,0.12)）。
+  const separators = (source.match(/strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)/gu) ?? []).length;
+  assert.ok(separators >= 2, 'the menu separators must paint border-l2, not the generic workspace border');
+
+  // 行内投影卡：卡片档（layer2 + l4 描边 + lg 圆角 + elevation offsetY token）。
+  assert.ok(source.includes('(this.bodyReady ? $r(\'app.color.desktop_surface_layer2\') : Color.Transparent) : this.pageBackground())'),
+    'the row projection card must sit on the layer-2 card surface');
+  assert.ok(source.includes('.borderRadius(this.rowProjectionMode() ? DESKTOP_RADIUS_LG : 0)'),
+    'the row projection card must take radius-lg like the WebUI hover card');
+  assert.ok(source.includes('color: $r(\'app.color.desktop_hairline_l4\') })'),
+    'the row projection card must carry the hairline l4 stroke');
+  assert.ok(source.includes('offsetY: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_OFFSET_Y : 0'),
+    'the row projection card must use the shared elevation offset');
+  assert.equal(source.includes('.borderRadius(this.rowProjectionMode() ? 12 : 0)'), false,
+    'a bare 12 radius on the projection card is the old self-invented tier');
+
+  // 页脚承载面：WebUI 页脚座位没有任何底座，原生必须透明，由父侧栏面绘制。
+  assert.ok(source.includes('if (this.sidebarFooterMode()) {\n      return Color.Transparent;\n    }'),
+    'the sidebar footer carrier must stay transparent like the WebUI footer seats');
+
+  // PEND-04：列表行「透明行 + hover 薄纱」，且 hover 必须被 hover: hover 闸过滤。
+  assert.ok(pane.includes("import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';"),
+    'the plugins pane must take the same hover-capability gate as the WebUI @media (hover: hover)');
+  assert.ok(pane.includes('observeDesktopHoverPointer(this.onHoverPointer);'),
+    'the plugins pane must subscribe to the hover capability on appear');
+  assert.ok(pane.includes('releaseDesktopHoverPointer(this.onHoverPointer);'),
+    'the plugins pane must release the hover capability on disappear');
+  assert.ok(pane.includes("return this.hoverPointer && this.hoveredRowId === id ?\n      $r('app.color.desktop_surface_hover') : Color.Transparent;"),
+    'row hover must paint the shared hover wash and nothing when not hovered');
+  assert.ok(pane.includes('this.rowHoverFill(this.settingsBasicCardId(scope))'),
+    'the built-in plugin settings rows must use the transparent row + hover wash');
+  assert.ok(pane.includes('this.rowHoverFill(this.marketCardKey(entry))'),
+    'the discover rows must use the transparent row + hover wash');
+  const runtimeRowStart = pane.indexOf('struct DesktopRuntimePluginRow {');
+  const runtimeRowEnd = pane.indexOf('\n  }\n}\n', runtimeRowStart);
+  assert.ok(runtimeRowStart >= 0 && runtimeRowEnd > runtimeRowStart,
+    'the runtime row struct must stay extractable');
+  const runtimeRow = pane.slice(runtimeRowStart, runtimeRowEnd);
+  assert.ok(runtimeRow.includes('.borderRadius(Radius.XL)'),
+    'a plugin list row must take radius-xl like the WebUI .card');
+  assert.ok(runtimeRow.includes('.backgroundColor(this.hovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)'),
+    'a plugin list row must stay transparent until hovered');
+  assert.equal(runtimeRow.includes("app.color.workspace_panel"),
+    false, 'the plugin list row must not keep the opaque workspace panel fill');
+  assert.ok(runtimeRow.includes('.onHover((hovered: boolean): void => { this.onHoverRow(this.row.id, hovered); })'),
+    'a plugin list row must report its own hover to the pane');
+
+  // 版本面板卡：settings-card-fill / -stroke ⇒ layer2 / hairline l4。
+  assert.equal((pane.match(/\$r\('app\.color\.desktop_surface_layer2'\)/gu) ?? []).length >= 2, true,
+    'the plugin version panels must sit on the layer-2 card fill');
+  assert.equal((pane.match(/border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/gu) ?? []).length >= 2,
+    true, 'the plugin version panels must carry the hairline l4 stroke');
+}
+
 function checkSidebarFooterSurface(source, page = workspacePage) {
   assert.ok(source.includes("export const DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_FOOTER: string = 'sidebar-footer';"),
     'the footer projection mode must stay a named constant');
@@ -4834,6 +4920,7 @@ checkSidebarSessionRow(original);
 checkSidebarSessionRowSurface(nativeSurface);
 checkSidebarFooter(original);
 checkSidebarFooterSurface(nativeSurface);
+checkSlotSurfaceTier(nativeSurface, pluginsPane);
 checkCordisPanelTarget(original, nativeSurface);
 checkSurfaceWindowOpen(nativeSurface);
 checkPluginEpochReload(nativeSurface);
@@ -4922,6 +5009,41 @@ if (process.argv.includes('--self-test')) {
   assert.ok(sidebarDetailsClipsPopup !== original,
     'expected sidebar session details clip mutation anchor was not found');
   assert.throws(() => checkSidebarSessionDetails(sidebarDetailsClipsPopup));
+  // 插件槽承载面档位（本轮新增判据）：六类回退各判红一次。
+  const dangerHoverFlat = nativeSurface.replace(
+    "(item.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover'))",
+    "$r('app.color.desktop_surface_hover')");
+  assert.ok(dangerHoverFlat !== nativeSurface,
+    'expected danger hover mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(dangerHoverFlat, pluginsPane));
+  const disabledDimOld = nativeSurface.replace('.opacity(item.disabled ? 0.4 : 1)', '.opacity(item.disabled ? 0.45 : 1)');
+  assert.ok(disabledDimOld !== nativeSurface, 'expected disabled dim mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(disabledDimOld, pluginsPane));
+  const projectionOpaque = nativeSurface.replace(
+    "(this.bodyReady ? $r('app.color.desktop_surface_layer2') : Color.Transparent) : this.pageBackground())",
+    "(this.bodyReady ? $r('app.color.workspace_panel') : Color.Transparent) : this.pageBackground())");
+  assert.ok(projectionOpaque !== nativeSurface,
+    'expected row projection surface mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(projectionOpaque, pluginsPane));
+  const footerOpaque = nativeSurface.replace(
+    'if (this.sidebarFooterMode()) {\n      return Color.Transparent;\n    }', '');
+  assert.ok(footerOpaque !== nativeSurface, 'expected sidebar footer carrier mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(footerOpaque, pluginsPane));
+  const rowHoverOpaque = pluginsPane.replace(
+    "      $r('app.color.desktop_surface_hover') : Color.Transparent;",
+    "      $r('app.color.workspace_selection') : Color.Transparent;");
+  assert.ok(rowHoverOpaque !== pluginsPane, 'expected row hover wash mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(nativeSurface, rowHoverOpaque));
+  const runtimeRowOpaque = pluginsPane.replace(
+    ".borderRadius(Radius.XL)\n    .backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
+    ".borderRadius(Radius.M)\n    .backgroundColor($r('app.color.workspace_panel'))");
+  assert.ok(runtimeRowOpaque !== pluginsPane, 'expected runtime row fill mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(nativeSurface, runtimeRowOpaque));
+  const versionPanelOpaque = pluginsPane.replace(
+    ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })\n          // WebUI `.versionPanel`",
+    ".border({ width: 0.5, color: $r('app.color.workspace_border') })\n          // WebUI `.versionPanel`");
+  assert.ok(versionPanelOpaque !== pluginsPane, 'expected version panel stroke mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(nativeSurface, versionPanelOpaque));
   // 派生块自己叠回裁剪（DISC-01）：base 面的断言仍绿，只有 checkActionCard 的派生断言能判红。
   const ACTION_CARD_DERIVE = 'const ACTION_CARD_CSS = ASSISTANT_ACTIONS_CSS\n\t.split(ASSISTANT_ACTIONS_ROOT_ATTR)';
   assert.ok(original.includes(ACTION_CARD_DERIVE),
