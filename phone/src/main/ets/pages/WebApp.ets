@@ -4695,6 +4695,8 @@ struct WebApp {
           + '继续后将使用华为账号登录以确定同步归属；若尚未登录，系统会打开华为账号登录/授权页面，'
           + '完成后返回本应用。应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。',
         autoCancel: true,
+        // 与同文件另外三处系统弹窗一致：声明沉浸材质（M-12），不弹则退回系统默认。
+        systemMaterial: dialogMaterial(),
         primaryButton: {
           value: '取消',
           action: (): void => {

@@ -2,6 +2,7 @@ import {
   clampDesktopDocumentZoom, desktopDocumentZoomOffset, desktopFitWidthZoom
 } from './DesktopDocumentZoomModel';
 import { DesktopDocumentZoomControls } from './DesktopDocumentZoomControls';
+import { desktopMenuOptions } from './DesktopMenuOptions';
 import type { DesktopDocumentViewState } from './DesktopDocumentZoomModel';
 import { copyDesktopImageFile } from './DesktopReferenceActions';
 import { openFileLocation, saveCachedDownload, uriFromPath } from 'platform';
@@ -331,7 +332,9 @@ export struct DesktopImageFilePreview {
             error instanceof Error ? error.message : String(error));
         }
       })
-      .bindContextMenu(this.ImageContextMenu(), ResponseType.RightClick)
+      // 受控菜单：圆角与沉浸材质走统一 options（M-11），不再裸调 bindContextMenu。
+      .bindContextMenu(this.ImageContextMenu(), ResponseType.RightClick,
+        desktopMenuOptions(Placement.BottomRight))
       .accessibilityText($r('app.string.desktop_image_file_preview_name', this.name))
       .onComplete((event): void => {
         if (event !== undefined) {
