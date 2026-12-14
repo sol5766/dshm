@@ -227,6 +227,9 @@ const DOMAIN_SLOT_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT__';
 const DOMAIN_KEY_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_KEY__';
 const DOMAIN_LABEL_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_LABEL__';
 const DOMAIN_SECTION_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_SECTION__';
+const DOMAIN_ACTIVE_SECTION_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_ACTIVE_SECTION__';
+/** 本页当前槽位的根标记属性，供槽位专属布局（如 16vp 图标位）使用。 */
+const DOMAIN_SLOT_ATTR = 'data-dshm-domain-slot';
 /** 原生轮询的快照桥名。 */
 const DOMAIN_BRIDGE_GLOBAL = '__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN__';
 /** 分区正文路由：槽 → 原版 settings 分区 id。 */
@@ -238,6 +241,12 @@ const DOMAIN_SECTION_ROUTES = {
 };
 /** 插件管理器页签路由。 */
 const DOMAIN_CONNECTOR_SLOTS = new Set(['connectors.actions', 'connectors.custom', 'connector.account']);
+/** 需要真实设置 modal（SettingsRoot dialog）的槽位；其余路由不打开设置壳。 */
+const DOMAIN_MODAL_SLOTS = new Set([
+	'settings.header', 'settings.close', 'settings.action', 'settings.notice',
+	'settings.launcher', 'settings.launcher.notifications', 'settings.onboarding',
+	'settings.section.icon', 'settings.models.sign-in'
+]);
 /** 本域 17 槽：页面只接受这些值，其它字符串按显式非法处理。 */
 const DOMAIN_SLOTS = new Set([
 	'settings.header', 'settings.close', 'settings.action', 'settings.notice',
@@ -6040,12 +6049,23 @@ const CSS = [
 	// stock 的布局与测量一并不变；命中子树自身恢复可见后整块落在视口里。
 	regionRule('{background:transparent!important}'),
 	regionRule(' body{background:transparent!important;visibility:hidden!important;margin:0!important;overflow:hidden!important}'),
+	// 非目标节点显式隔离：原版子元素自带 visibility:visible 时会穿透 body 的隐藏层。
+	// 只隐藏目标及后代之外的节点（目标祖先也封住），目标子树保留原版可见性级联，
+	// 不再无条件把所有后代点亮——原本隐藏的后代继续隐藏。
+	regionRule(' body *:not([data-dshm-native-region-target]):not([data-dshm-native-region-target] *){visibility:hidden!important}'),
+	// 选座目标虽然 fixed 到视口，仍是真实槽位的 DOM 后代：上游祖先可能带 overflow:clip/hidden、
+	// mask-image、transform/filter/contain 等裁剪与遮罩，Chromium 会据此把目标的绘制与命中一并裁掉
+	// （实测 titleCluster 的 overflow:clip + mask-image 令按钮中心 elementsFromPoint 只剩 html）。
+	// 只对目标祖先解除这些裁剪/遮罩/包含块约束，不动它们的 visibility，旁边内容仍被隔离隐藏。
+	regionRule(' body *:has([data-dshm-native-region-target]){overflow:visible!important;clip-path:none!important;' +
+		'mask-image:none!important;-webkit-mask-image:none!important;transform:none!important;' +
+		'perspective:none!important;filter:none!important;backdrop-filter:none!important;' +
+		'contain:none!important;content-visibility:visible!important;will-change:auto!important}'),
 	regionRule(' [data-dshm-native-region-target]{display:block!important;position:fixed!important;' +
 		'top:0!important;left:0!important;right:0!important;bottom:0!important;margin:0!important;padding:0!important;' +
 		'transform:none!important;width:auto!important;height:auto!important;max-width:none!important;' +
-		'max-height:none!important;overflow:auto!important;visibility:visible!important;' +
-		'background:var(--dsw-alias-bg-base,#fff)!important;z-index:2147483000!important}'),
-	regionRule(' [data-dshm-native-region-target] *{visibility:visible!important}')
+		'max-height:none!important;overflow:auto!important;visibility:visible!important;pointer-events:auto!important;' +
+		'background:var(--dsw-alias-bg-base,#fff)!important;z-index:2147483000!important}')
 ].join('');
 
 /* ── 会话整域回退面：选座、标记与快照 ─────────────────────────────────────── */
@@ -6098,33 +6118,131 @@ const REGION_TARGET_ATTR = 'data-dshm-native-region-target';
 const REGION_SLOT_ITEM_SELECTOR =
 	'[data-slot-item][data-plugin], [data-slot-children][data-plugin], [data-slot-factory-children][data-plugin]';
 
-/** 一个槽名的全部包装节点（单值 / keyed 用 `data-slot`，工厂用 `data-slot-factory`）。 */
-function regionSlotNodes(slot) {
-	if (typeof document === 'undefined' || document === null) return [];
+/** 槽包装边界：离节点最近的外层 `[data-slot]` / `[data-slot-factory]`。 */
+const REGION_WRAPPER_SELECTOR = '[data-slot], [data-slot-factory]';
+
+/**
+ * 当前注入会话的真实主会话面板根。
+ *
+ * 只认 `[data-slot="main.conversation"]` 内唯一的
+ * `[data-conversation-content][data-conversation-session]` 且其会话逐字等于注入值。
+ * 找不到 / 多个 / 会话不符（已切走、内嵌子会话）一律 null，绝不全局乱扫。
+ */
+function regionScopeRoot(sessionId) {
+	if (typeof document === 'undefined' || document === null) return null;
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	let mains = [];
+	try {
+		mains = document.querySelectorAll('[data-slot="main.conversation"]');
+	} catch (error) {
+		return null;
+	}
+	if (mains === null || mains === undefined) return null;
+	const matched = [];
+	for (const main of Array.from(mains)) {
+		if (main === null || main === undefined) continue;
+		if (typeof main.querySelectorAll !== 'function') continue;
+		let contents = [];
+		try {
+			contents = main.querySelectorAll('[data-conversation-content][data-conversation-session]');
+		} catch (error) {
+			contents = [];
+		}
+		if (contents === null || contents === undefined || contents.length !== 1) continue;
+		const content = contents[0];
+		let value = null;
+		let owner = null;
+		try {
+			value = content.getAttribute('data-conversation-session');
+			owner = typeof content.closest === 'function' ? content.closest('[data-slot="main.conversation"]') : null;
+		} catch (error) {
+			value = null;
+			owner = null;
+		}
+		if (value !== sessionId) continue;
+		if (owner !== null && owner !== main) continue;
+		matched.push(main);
+	}
+	return matched.length === 1 ? matched[0] : null;
+}
+
+/** 一个槽名的全部包装节点（仅当前会话真实主会话根内；单值 / keyed 用 `data-slot`，工厂用 `data-slot-factory`）。 */
+function regionSlotNodes(slot, sessionId) {
+	const root = regionScopeRoot(sessionId);
+	if (root === null) return [];
+	const out = [];
+	try {
+		if (root.getAttribute('data-slot') === slot || root.getAttribute('data-slot-factory') === slot) out.push(root);
+	} catch (error) { /* 根不可读：只扫后代 */ }
 	let nodes = [];
 	try {
-		nodes = document.querySelectorAll('[data-slot="' + slot + '"], [data-slot-factory="' + slot + '"]');
+		nodes = root.querySelectorAll('[data-slot="' + slot + '"], [data-slot-factory="' + slot + '"]');
 	} catch (error) {
-		return [];
+		nodes = [];
 	}
-	if (nodes === null || nodes === undefined) return [];
-	return Array.from(nodes);
+	if (nodes !== null && nodes !== undefined) {
+		for (const node of Array.from(nodes)) {
+			if (node === null || node === undefined) continue;
+			try {
+				if (typeof node.closest === 'function' && node.closest('[data-slot="main.conversation"]') !== root) continue;
+			} catch (error) { continue; }
+			out.push(node);
+		}
+	}
+	return out;
 }
 
 /**
- * 包装自身或其后代注册项里的第三方模块 id。
+ * 注册项是否真的属于这个槽包装（按最近的槽边界，不递归嵌套子槽）。
+ *
+ * · `[data-slot-item]` / `[data-slot-children]`：最近包装必须就是 `node`；
+ * · `[data-slot-factory-children]`：最近工厂包装必须是 `node`，且 local 键属于本槽
+ *   （`<槽名>:<local>`；factory local 可渲染在子槽内部，不能按最近 `[data-slot]` 过滤）。
+ * 非真实 DOM 的合成桩没有 closest 时沿用旧判据，避免只读台账桩失效。
+ */
+function regionSlotItemOwned(node, slot, item) {
+	if (item === null || item === undefined) return false;
+	if (typeof item.closest !== 'function') return true;
+	let factoryChildren = null;
+	try {
+		factoryChildren = typeof item.getAttribute === 'function' ? item.getAttribute('data-slot-factory-children') : null;
+	} catch (error) {
+		factoryChildren = null;
+	}
+	if (factoryChildren !== null && factoryChildren !== undefined) {
+		let closestFactory = null;
+		try { closestFactory = item.closest('[data-slot-factory]'); } catch (error) { closestFactory = null; }
+		if (closestFactory !== node) return false;
+		const name = typeof slot === 'string' && slot.length > 0 ? slot
+			: (typeof node.getAttribute === 'function' ? (node.getAttribute('data-slot-factory') ?? '') : '');
+		if (name.length === 0) return false;
+		return factoryChildren === name || factoryChildren.lastIndexOf(name + ':', 0) === 0;
+	}
+	let closestWrapper = null;
+	try { closestWrapper = item.closest(REGION_WRAPPER_SELECTOR); } catch (error) { closestWrapper = null; }
+	return closestWrapper === node;
+}
+
+/**
+ * 本槽包装自身或直接归属注册项里的第三方模块 id。
  *
  * 只读真实 DOM 属性，不按包装数量或顺序臆造注册：单值槽看包装自己的 `data-plugin`；
  * list / hoc / factory 还要看 `data-slot-item` / `data-slot-children` /
- * `data-slot-factory-children` 各条目的 `data-plugin`（官方项在前时尤其会漏）。
+ * `data-slot-factory-children` 各条目的 `data-plugin`（官方项在前时尤其会漏），
+ * 但只认最近槽边界属于本包装的项，嵌套子槽的注册归子槽自己。
  * @param node - `[data-slot]` / `[data-slot-factory]` 包装。
+ * @param slot - 该包装的槽名（缺省时从节点属性读取）。
  * @returns 第一个第三方模块 id；没有则空串。
  */
-function regionSlotPlugin(node) {
+function regionSlotPlugin(node, slot) {
 	if (node === null || node === undefined) return '';
 	let own = '';
+	let name = typeof slot === 'string' ? slot : '';
 	try {
 		own = typeof node.getAttribute === 'function' ? node.getAttribute('data-plugin') ?? '' : '';
+		if (name.length === 0 && typeof node.getAttribute === 'function') {
+			name = node.getAttribute('data-slot') ?? node.getAttribute('data-slot-factory') ?? '';
+		}
 	} catch (error) {
 		own = '';
 	}
@@ -6137,6 +6255,7 @@ function regionSlotPlugin(node) {
 	}
 	if (items === null || items === undefined) return '';
 	for (const item of items) {
+		if (!regionSlotItemOwned(node, name, item)) continue;
 		let module = '';
 		try {
 			module = typeof item.getAttribute === 'function' ? item.getAttribute('data-plugin') ?? '' : '';
@@ -6148,10 +6267,10 @@ function regionSlotPlugin(node) {
 	return '';
 }
 
-/** 一个槽名在文档里的**第一个**第三方注册包装（按真实 DOM 顺序，官方项之后也扫到）。 */
-function regionSlotOf(slot) {
-	for (const node of regionSlotNodes(slot)) {
-		const plugin = regionSlotPlugin(node);
+/** 当前会话根内、一个槽名的**第一个**第三方注册包装（按真实 DOM 顺序，官方项之后也扫到）。 */
+function regionSlotOf(slot, sessionId) {
+	for (const node of regionSlotNodes(slot, sessionId)) {
+		const plugin = regionSlotPlugin(node, slot);
 		if (plugin.length === 0) continue;
 		let children = 0;
 		try {
@@ -6165,30 +6284,30 @@ function regionSlotOf(slot) {
 	return null;
 }
 
-/** 槽位是否有第三方注册（纯扫描，不打标记；供整域快照一次读两段）。 */
-function regionHasThirdParty(spec) {
+/** 当前会话根内槽位是否有第三方注册（纯扫描，不打标记；供整域快照一次读两段）。 */
+function regionHasThirdParty(spec, sessionId) {
 	if (spec === undefined || spec === null) return false;
 	for (const slot of spec.slots) {
-		if (regionSlotOf(slot) !== null) return true;
+		if (regionSlotOf(slot, sessionId) !== null) return true;
 	}
 	return false;
 }
 
-/** 命中：第一个带**第三方**注册且确有内容的槽位（按 spec.slots 的优先级）。 */
-function regionTargetFor(spec) {
+/** 当前会话根内命中：第一个带**第三方**注册且确有内容的槽位（按 spec.slots 的优先级）。 */
+function regionTargetFor(spec, sessionId) {
 	for (const slot of spec.slots) {
-		const found = regionSlotOf(slot);
+		const found = regionSlotOf(slot, sessionId);
 		if (found === null) continue;
 		return { node: found.node, slot, plugin: found.plugin };
 	}
 	return null;
 }
 
-/** 任一槽位包装是否存在（用于"无插件原生兜底"与"会话还没上屏"两种结论的分流）。 */
-function firstRegionSlot(spec) {
+/** 当前会话根内任一槽位包装是否存在（用于"无插件原生兜底"与"会话还没上屏"两种结论的分流）。 */
+function firstRegionSlot(spec, sessionId) {
 	for (const slot of spec.slots) {
-		const nodes = regionSlotNodes(slot);
-		if (nodes.length > 0) return { node: nodes[0], plugin: regionSlotPlugin(nodes[0]) };
+		const nodes = regionSlotNodes(slot, sessionId);
+		if (nodes.length > 0) return { node: nodes[0], plugin: regionSlotPlugin(nodes[0], slot) };
 	}
 	return null;
 }
@@ -6226,8 +6345,8 @@ function regionSnapshot() {
 		regionPlugin: region.plugin,
 		// 同一份文档里两段整域有无第三方注册：ArkUI 只用一块探针页面就能决定
 		// 是否按需再挂正文面（未注册会话因此不会常驻两块完整 WebView）。
-		regionHeader: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_HEADER]),
-		regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY])
+		regionHeader: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_HEADER], region.sessionId),
+		regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY], region.sessionId)
 	};
 }
 
@@ -6271,14 +6390,14 @@ function applyConversationRegionMode(ctx, mode) {
 		let timer = -1;
 
 		const check = () => {
-			const found = regionTargetFor(spec);
+			const found = regionTargetFor(spec, region.sessionId);
 			if (found === null) {
 				untagRegionTarget();
 				const hadSlot = region.slot.length > 0 || region.ready === true;
 				region.ready = false;
 				region.slot = '';
 				region.plugin = '';
-				if (firstRegionSlot(spec) !== null) {
+				if (firstRegionSlot(spec, region.sessionId) !== null) {
 					// 槽在屏、注册方仍是 stock：明确的"无插件原生兜底"结论。
 					region.error = 'region-native-fallback';
 				} else if (Date.now() >= region.deadline && region.error.length === 0) {
@@ -6563,12 +6682,31 @@ function applySettingsMode(ctx, mode = MODE_SETTINGS) {
 function readDomainRequest() {
 	const slot = typeof globalThis[DOMAIN_SLOT_GLOBAL] === 'string' ? globalThis[DOMAIN_SLOT_GLOBAL] : '';
 	if (!DOMAIN_SLOTS.has(slot)) return null;
+	let section = typeof globalThis[DOMAIN_SECTION_GLOBAL] === 'string' ? globalThis[DOMAIN_SECTION_GLOBAL] : '';
+	const sectionInjected = globalThis[DOMAIN_SECTION_GLOBAL];
+	if (sectionInjected !== null && typeof sectionInjected === 'object'
+		&& typeof sectionInjected.section === 'string') {
+		section = sectionInjected.section;
+	}
 	return {
 		slot,
 		key: typeof globalThis[DOMAIN_KEY_GLOBAL] === 'string' ? globalThis[DOMAIN_KEY_GLOBAL] : '',
 		label: typeof globalThis[DOMAIN_LABEL_GLOBAL] === 'string' ? globalThis[DOMAIN_LABEL_GLOBAL] : '',
-		section: typeof globalThis[DOMAIN_SECTION_GLOBAL] === 'string' ? globalThis[DOMAIN_SECTION_GLOBAL] : ''
+		section,
+		activeSection: readDomainActiveSection()
 	};
+}
+
+/** 读取 ArkUI 注入的当前真实选中分区（支持字符串 global 或带 activeSection 属性的注入对象）。 */
+function readDomainActiveSection() {
+	const raw = globalThis[DOMAIN_ACTIVE_SECTION_GLOBAL];
+	if (typeof raw === 'string') return raw;
+	if (raw !== null && typeof raw === 'object' && typeof raw.activeSection === 'string') return raw.activeSection;
+	const request = globalThis[DOMAIN_SECTION_GLOBAL];
+	if (request !== null && typeof request === 'object' && typeof request.activeSection === 'string') {
+		return request.activeSection;
+	}
+	return '';
 }
 
 /** 本模式的样式：除选中的槽之外全部不可见，选中槽钉到页面左上角。 */
@@ -6622,6 +6760,58 @@ html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target
 	padding: 0 !important;
 	z-index: 2147483647 !important;
 	box-sizing: border-box !important;
+}
+/* display:contents 的 outlet / item 锚点没有盒，但内部注册内容必须真正可见。 */
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] [data-slot],
+html[data-dshm-native-plugin-surface="settings-domain"] [data-dshm-domain-target] [data-slot-item] {
+	visibility: visible !important;
+}
+/* 分区图标槽：真实宿主是 16vp 图标位，不能套用整列宽度。
+ * documentElement 同时承载模式与槽位两个属性，选择器必须是同一元素上的复合条件。 */
+html[data-dshm-native-plugin-surface="settings-domain"][data-dshm-domain-slot="settings.section.icon"] [data-dshm-domain-target] {
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	width: 16px !important;
+	min-width: 0 !important;
+	max-width: 16px !important;
+	height: 16px !important;
+	min-height: 0 !important;
+	max-height: 16px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	overflow: hidden !important;
+	line-height: 0 !important;
+	box-sizing: border-box !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain"][data-dshm-domain-slot="settings.section.icon"] [data-dshm-domain-target] * {
+	visibility: visible !important;
+	min-width: 0 !important;
+	min-height: 0 !important;
+	max-width: 16px !important;
+	max-height: 16px !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	line-height: 0 !important;
+	vertical-align: top !important;
+	box-sizing: border-box !important;
+}
+/* 真实内嵌 span / inline SVG：flex 化去掉行盒基线偏移，图标固定在内 0..16。 */
+html[data-dshm-native-plugin-surface="settings-domain"][data-dshm-domain-slot="settings.section.icon"] [data-dshm-domain-target] span {
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+	width: 16px !important;
+	height: 16px !important;
+	overflow: hidden !important;
+}
+html[data-dshm-native-plugin-surface="settings-domain"][data-dshm-domain-slot="settings.section.icon"] [data-dshm-domain-target] svg {
+	display: block !important;
+	width: 16px !important;
+	height: 16px !important;
+	max-width: 16px !important;
+	max-height: 16px !important;
+	flex: none !important;
 }
 html[data-dshm-native-plugin-surface="settings-domain"]::-webkit-scrollbar,
 html[data-dshm-native-plugin-surface="settings-domain"] body::-webkit-scrollbar {
@@ -6758,6 +6948,9 @@ function domainRequestEntries(ctx, request) {
 	if (request.key.length === 0) return rows;
 	const wanted = request.key.toLowerCase();
 	const exact = rows.filter((entry) => domainEntryKey(entry).toLowerCase() === wanted);
+	// keyed 槽（provider-card）按 key 分发：请求的 key 没有注册项时该卡片本就不渲染
+	// 任何插件内容，绝不能退回全部注册项（否则会命中别的 key 的 outlet）。
+	if (request.slot === 'settings.models.provider-card') return exact;
 	return exact.length > 0 ? exact : rows;
 }
 
@@ -6847,29 +7040,170 @@ function SettingsDomainSectionBody(props) {
  * @param ctx - 客户端根上下文（读 `settings.section` 注册顺序）。
  * @param id - 原版分区 id。
  */
-function selectDomainSection(ctx, id) {
-	const rows = Array.from(document.querySelectorAll('nav button'));
-	if (rows.length === 0) return;
-	let index = -1;
-	try {
-		const entries = typeof ctx.slots.entries === 'function' ? (ctx.slots.entries(SECTION_SLOT) || []) : [];
-		index = entries.findIndex((entry) => {
-			const options = entry !== null && entry !== undefined ? entry.options : undefined;
-			const candidate = options !== null && options !== undefined ? options.id : undefined;
-			return typeof candidate === 'string' ? candidate === id : false;
-		});
-	} catch (error) { index = -1; }
-	if (index < 0 || rows[index] === undefined) return;
-	rows[index].click();
+/** 真实 SettingsRoot modal（portal 到 body 的 role=dialog 面板）；未打开时返回 null。 */
+function domainSettingsDialog() {
+	if (typeof document === 'undefined' || document === null) return null;
+	return document.querySelector('[role="dialog"][data-shortcut-modal="settings"]');
 }
 
-/** 用原版设置触发钮打开设置窗口；已打开时不动（避免反复点击把面板关掉）。 */
-function openSettingsSurface() {
+/**
+ * 在真实 settings modal 的导航里按 SettingsRoot 的渲染顺序绑定分区按钮。
+ * SettingsRoot 按 `options.order` 稳定排序 `settings.section` 注册项并为每个 id 渲染
+ * 一个 nav button；这里用同一排序与下标绑定，modal 缺失 / 行数不符时返回 undefined，
+ * 绝不回落到 document 全局查找。
+ */
+function domainSectionIds(ctx) {
+	try {
+		const entries = ctx !== null && ctx !== undefined && ctx.slots !== null && ctx.slots !== undefined
+			&& typeof ctx.slots.entries === 'function' ? (ctx.slots.entries(SECTION_SLOT) || []) : [];
+		return entries.map((entry, at) => {
+			const options = entry !== null && entry !== undefined ? entry.options : undefined;
+			return {
+				id: options !== null && options !== undefined && typeof options.id === 'string' ? options.id : '',
+				order: options !== null && options !== undefined && typeof options.order === 'number' ? options.order : 0,
+				at,
+			};
+		}).sort((left, right) => left.order - right.order || left.at - right.at).map((item) => item.id);
+	} catch (error) { return []; }
+}
+
+function domainSectionButton(ctx, id) {
+	if (typeof id !== 'string' || id.length === 0) return undefined;
+	const modal = domainSettingsDialog();
+	if (modal === null) return undefined;
+	const nav = modal.querySelector(':scope > nav');
+	if (nav === null) return undefined;
+	const rows = Array.from(nav.querySelectorAll('button'));
+	if (rows.length === 0) return undefined;
+	const sortedIds = domainSectionIds(ctx);
+	if (rows.length !== sortedIds.length) return undefined;
+	const index = sortedIds.indexOf(id);
+	if (index < 0) return undefined;
+	return rows[index];
+}
+
+/**
+ * settings.section.icon 在原版设置壳里应当处于 active 的分区：
+ * 首选 ArkUI 注入的真实当前选中行 request.activeSection；它缺失或不再注册时，
+ * 才退回仍然注册的目标分区 request.section（另一个安全导航行）；都没有则留空，
+ * 由原版按自己的默认 activeId 渲染。
+ */
+function domainIconDesiredSection(ctx, request) {
+	const ids = domainSectionIds(ctx);
+	const active = request !== null && request !== undefined && typeof request.activeSection === 'string'
+		? request.activeSection : '';
+	if (active.length > 0 && ids.indexOf(active) >= 0) return active;
+	const target = request !== null && request !== undefined && typeof request.section === 'string'
+		? request.section : '';
+	if (target.length > 0 && ids.indexOf(target) >= 0) return target;
+	return '';
+}
+
+/**
+ * 通过随包安全交接入口 __DSHM_OPEN_WORKSPACE_SETTINGS__ 让原版设置壳的 activeId
+ * 落到期望分区（入口自身校验分区仍注册，并调用 shellInstance.actions.openSection）。
+ * 这里绝不点击导航按钮或任意未知按钮；入口不存在 / 未接受时返回 false，由调用方
+ * 继续走原有账号菜单打开设置壳并保留原版默认选中行。
+ */
+function alignDomainIconSection(ctx, request, domain) {
+	const ids = domainSectionIds(ctx);
+	const active = request !== null && request !== undefined && typeof request.activeSection === 'string'
+		? request.activeSection : '';
+	const hasActive = active.length > 0 && ids.indexOf(active) >= 0;
+	const desired = domainIconDesiredSection(ctx, request);
+	const modal = domainSettingsDialog();
+	if (desired.length === 0) return modal !== null;
+	if (modal !== null) {
+		const current = domainSectionButton(ctx, desired);
+		if (current !== undefined && current.getAttribute('aria-current') === 'true') return true;
+	}
+	// 没有可用的真实 activeSection 时只做一次安全的默认落位（原版默认行或目标分区），
+	// 之后保留原版自己的选中状态，不反复强行改回。
+	if (!hasActive && domain !== null && domain !== undefined && domain.iconFallbackApplied === true) {
+		return modal !== null;
+	}
+	const handoff = globalThis.__DSHM_OPEN_WORKSPACE_SETTINGS__;
+	if (typeof handoff !== 'function') return modal !== null;
+	const now = Date.now();
+	if (domain !== null && domain !== undefined) {
+		if (domain.sectionSelectId === desired && now - domain.sectionSelectAt < DOMAIN_PROBE_INTERVAL_MS * 3) {
+			return true;
+		}
+		domain.sectionSelectId = desired;
+		domain.sectionSelectAt = now;
+	}
+	let applied = false;
+	try {
+		applied = handoff(desired) === true;
+	} catch (error) {
+		applied = false;
+	}
+	if (applied && !hasActive && domain !== null && domain !== undefined) {
+		domain.iconFallbackApplied = true;
+	}
+	return applied || modal !== null;
+}
+
+/** 账号菜单触发钮：精确限定在 stock `settings.launcher` 槽内的 aria-haspopup=menu 按钮。 */
+function domainAccountMenuTrigger() {
+	if (typeof document === 'undefined' || document === null) return null;
+	const launcher = document.querySelector('[data-slot="settings.launcher"]');
+	if (launcher === null) return null;
+	const buttons = Array.from(launcher.querySelectorAll('button[aria-haspopup="menu"]'));
+	return buttons.length === 1 ? buttons[0] : null;
+}
+
+/**
+ * 账号菜单里的设置项：按原版 `settings.account` 字典的 `settings` 文案精确匹配
+ * 菜单项可见 label（span 且非 aria-hidden），不写死语言、不点登录/其它项。
+ */
+function domainAccountMenuSettingsItem(ctx) {
+	if (typeof document === 'undefined' || document === null) return null;
+	let label = '';
+	try {
+		if (ctx.locale !== null && ctx.locale !== undefined && typeof ctx.locale.bind === 'function') {
+			const value = ctx.locale.bind('settings.account')('settings');
+			if (typeof value === 'string') label = value.trim().toLowerCase();
+		}
+	} catch (error) { label = ''; }
+	if (label.length === 0) return null;
+	const matches = [];
+	const menus = Array.from(document.querySelectorAll('[role="menu"]'));
+	for (const menu of menus) {
+		for (const item of Array.from(menu.querySelectorAll('button[role="menuitem"]'))) {
+			const spans = Array.from(item.querySelectorAll(':scope > span')).filter((span) => span.getAttribute('aria-hidden') !== 'true');
+			const text = spans.length > 0
+				? spans.map((span) => (span.textContent || '').trim().toLowerCase()).join(' ')
+				: (item.textContent || '').trim().toLowerCase();
+			if (text !== label) continue;
+			matches.push(item);
+		}
+	}
+	return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * 用真实 WebUI 入口打开设置 modal：先点账号菜单触发钮，再点原版 settings 菜单项。
+ * 只在没有 modal 时动作；菜单已展开时不重复点触发钮，点击间隔受轮询节流。
+ */
+function openSettingsSurface(ctx, domain) {
 	if (typeof document === 'undefined' || document === null) return;
-	if (document.querySelector('[data-slot="settings.header"]') !== null) return;
-	const slot = document.querySelector('[data-slot="settings.trigger"]');
-	const button = slot !== null ? slot.closest('button') : document.querySelector('button[aria-haspopup="dialog"]');
-	if (button !== null && button !== undefined) button.click();
+	if (domainSettingsDialog() !== null) return;
+	const state = domain !== null && domain !== undefined ? domain : null;
+	const now = Date.now();
+	const item = domainAccountMenuSettingsItem(ctx);
+	if (item !== null) {
+		if (state !== null && now - state.openItemAt < DOMAIN_PROBE_INTERVAL_MS * 4) return;
+		if (state !== null) state.openItemAt = now;
+		item.click();
+		return;
+	}
+	const trigger = domainAccountMenuTrigger();
+	if (trigger === null) return;
+	if (trigger.getAttribute('aria-expanded') === 'true') return;
+	if (state !== null && now - state.openTriggerAt < DOMAIN_PROBE_INTERVAL_MS * 4) return;
+	if (state !== null) state.openTriggerAt = now;
+	trigger.click();
 }
 
 /** 原版 Connectors 页签的本地化标题（由原版字典给，不在这里写死中文）。 */
@@ -6929,44 +7263,45 @@ function domainTargetNode(ctx, request) {
 		return children.filter((child) => child.getAttribute('data-slot-item') !== null
 			&& modules.has(child.getAttribute('data-plugin') || ''));
 	};
-	const matchesText = (node) => {
-		if (request.key.length === 0 && request.label.length === 0) return true;
-		const text = (node.textContent || '').toLowerCase();
-		if (text.length === 0) return false;
-		const wanted = [request.key.toLowerCase(), request.label.toLowerCase()].filter((value) => value.length > 0);
-		return wanted.some((value) => text.indexOf(value) >= 0);
-	};
 	if (request.slot === 'settings.section.icon') {
-		const rows = Array.from(document.querySelectorAll('nav button'));
-		if (rows.length === 0) return null;
-		let index = -1;
-		try {
-			const sections = typeof ctx.slots.entries === 'function' ? (ctx.slots.entries(SECTION_SLOT) || []) : [];
-			index = sections.findIndex((entry) => {
-				const options = entry !== null && entry !== undefined ? entry.options : undefined;
-				const candidate = options !== null && options !== undefined ? options.id : undefined;
-				return typeof candidate === 'string' ? candidate === request.section : false;
-			});
-		} catch (error) { index = -1; }
-		if (index < 0 || rows[index] === undefined) return null;
-		const outlet = rows[index].querySelector(selector);
+		if (typeof request.section !== 'string' || request.section.length === 0) return null;
+		const row = domainSectionButton(ctx, request.section);
+		if (row === undefined) return null;
+		const outlet = row.querySelector(selector);
 		if (outlet === null) return null;
 		const items = itemsOf(outlet);
 		return items.length > 0 ? { node: items[0], items } : null;
 	}
 	const nodes = Array.from(document.querySelectorAll(selector));
 	if (nodes.length === 0) return null;
-	if (request.key.length > 0 || request.label.length > 0) {
-		// keyed 槽（provider-card）每个卡片各有一个 outlet；先按卡内文本选，再退回模块匹配。
-		const byText = nodes.find((node) => {
-			const card = node.closest('li, [data-connector-account], [data-settings-provider]');
-			return card !== null && matchesText(card) && (modules.has(node.getAttribute('data-plugin') || '')
-				|| itemsOf(node).length > 0);
+	if (request.slot === 'settings.models.provider-card') {
+		// keyed 槽：注册项已按真实 options.key（adapterNs）精确过滤；DOM 侧只接受
+		// 卡内有元素文本精确等于请求 key / label 的唯一卡片，不做子串或首个兜底。
+		const wantedTexts = [request.key.toLowerCase(), request.label.toLowerCase()]
+			.filter((value) => value.length > 0);
+		if (wantedTexts.length === 0) return null;
+		const cardOf = (node) => node.closest('li, [data-connector-account], [data-settings-provider]');
+		const eligible = nodes.filter((node) => {
+			const card = cardOf(node);
+			return card !== null && (modules.has(node.getAttribute('data-plugin') || '') || itemsOf(node).length > 0);
 		});
-		if (byText !== undefined) {
-			const items = itemsOf(byText);
-			return items.length > 0 ? { node: byText, items } : { node: byText, items: [] };
+		const matched = eligible.filter((node) => {
+			const card = cardOf(node);
+			if (card === null) return false;
+			const elements = Array.from(card.querySelectorAll('span, div, p, strong, b, label, button, h1, h2, h3, h4, h5, h6'));
+			return elements.some((element) => {
+				const text = (element.textContent || '').trim().toLowerCase();
+				return text.length > 0 && wantedTexts.indexOf(text) >= 0;
+			});
+		});
+		const unique = [];
+		for (const node of matched) {
+			const card = cardOf(node);
+			if (!unique.some((seen) => cardOf(seen) === card)) unique.push(node);
 		}
+		if (unique.length !== 1) return null;
+		const items = itemsOf(unique[0]);
+		return items.length > 0 ? { node: unique[0], items } : { node: unique[0], items: [] };
 	}
 	for (const node of nodes) {
 		const items = itemsOf(node);
@@ -7019,6 +7354,7 @@ function startDomainProbe(ctx, request, domain) {
 	const started = Date.now();
 	let timer = 0;
 	let observer = null;
+	let targetSeenAt = 0;
 	const stop = () => { if (timer !== 0) { window.clearInterval(timer); timer = 0; } };
 	const publish = (target) => {
 		const node = target.node;
@@ -7066,22 +7402,27 @@ function startDomainProbe(ctx, request, domain) {
 				}
 				return;
 			}
-			if (request.slot !== 'settings.trigger') {
-				if (DOMAIN_CONNECTOR_SLOTS.has(request.slot)) openConnectorTab(ctx);
-				else if (DOMAIN_SECTION_ROUTES[request.slot] === undefined) openSettingsSurface();
-			}
-			if (request.slot === 'settings.section.icon' && request.section.length > 0) {
-				selectDomainSection(ctx, request.section);
-			}
+			if (request.slot === 'settings.section.icon') {
+				// 图标槽按注入的真实当前选中行决定 active，不再点击导航行强制点亮目标图标。
+				request.activeSection = readDomainActiveSection();
+				if (!alignDomainIconSection(ctx, request, domain)) openSettingsSurface(ctx, domain);
+			} else if (DOMAIN_MODAL_SLOTS.has(request.slot)) openSettingsSurface(ctx, domain);
+			else if (DOMAIN_CONNECTOR_SLOTS.has(request.slot)) openConnectorTab(ctx);
 			const target = domainTargetNode(ctx, request);
 			if (target !== null) {
+				targetSeenAt = Date.now();
 				markDomainTarget(target);
 				publish(target);
+				if (request.slot === 'settings.section.icon') {
+					// 图标页不重载：保持探针，activeSection 由 ArkUI 注入更新时继续对齐 active。
+					return;
+				}
 				watch(target);
 				stop();
 				return;
 			}
-			if (Date.now() - started > DOMAIN_PROBE_TIMEOUT_MS) {
+			const missingSince = targetSeenAt > 0 ? targetSeenAt : started;
+			if (Date.now() - missingSince > DOMAIN_PROBE_TIMEOUT_MS) {
 				domain.ready = true;
 				domain.empty = true;
 				domain.height = 0;
@@ -7115,13 +7456,22 @@ function applySettingsDomainMode(ctx) {
 	const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
 	if (root !== null) root.setAttribute(MODE_ATTR, MODE_SETTINGS_DOMAIN);
 	const request = readDomainRequest();
+	if (root !== null) {
+		if (request !== null) root.setAttribute(DOMAIN_SLOT_ATTR, request.slot);
+		else root.removeAttribute(DOMAIN_SLOT_ATTR);
+	}
 	const domain = {
 		slot: request !== null ? request.slot : '',
 		key: request !== null ? request.key : '',
 		ready: request === null,
 		empty: true,
 		height: 0,
-		error: request === null ? 'invalid-slot' : ''
+		error: request === null ? 'invalid-slot' : '',
+		openTriggerAt: 0,
+		openItemAt: 0,
+		sectionSelectId: '',
+		sectionSelectAt: 0,
+		iconFallbackApplied: false
 	};
 	globalThis[DOMAIN_BRIDGE_GLOBAL] = { snapshot: () => ({
 		slot: domain.slot,
@@ -7133,7 +7483,7 @@ function applySettingsDomainMode(ctx) {
 	}) };
 	ctx.effect(() => () => {
 		if (globalThis[DOMAIN_BRIDGE_GLOBAL] !== undefined) delete globalThis[DOMAIN_BRIDGE_GLOBAL];
-		if (root !== null) root.removeAttribute(MODE_ATTR);
+		if (root !== null) { root.removeAttribute(MODE_ATTR); root.removeAttribute(DOMAIN_SLOT_ATTR); }
 		removeDomainStyles();
 		removeStyles();
 	}, PKG + ': settings domain mode entry');
@@ -10792,55 +11142,159 @@ function applyInputOverlayMode(ctx) {
 		// 只有“刚点过右槽、紧接着这一下失焦”才算宿主造成的假失焦：拦下它、并把焦点还给原控件。
 		// 点页面别处、点原生输入框都是用户真的要离开，照旧让插件提交。
 		let rightFocusTarget = null;
+		let rightFocusItem = null;
 		let rightFocusTimer = -1;
 		let rightFocusDeadline = 0;
+		let rightFocusSequence = 0;
 		let rightWindowBlurred = false;
 		let rightPointerAt = 0;
+		let rightPointerTarget = null;
+		let rightPointerItem = null;
 		const stopRightFocusTimer = () => {
 			if (rightFocusTimer !== -1) { clearTimeout(rightFocusTimer); rightFocusTimer = -1; }
 		};
+		// 取消旧恢复：目标、所属项、在途定时器与代号一起作废，已排队的旧回调不得再夺焦。
+		const clearRightFocusRestore = () => {
+			rightFocusSequence += 1;
+			stopRightFocusTimer();
+			rightFocusTarget = null;
+			rightFocusItem = null;
+			rightFocusDeadline = 0;
+		};
+		const clearRightPointer = () => {
+			rightPointerAt = 0;
+			rightPointerTarget = null;
+			rightPointerItem = null;
+		};
+		const rightSlotOf = (node) => {
+			if (node === null || typeof node !== 'object' || typeof node.closest !== 'function') return null;
+			try { return node.closest('[' + INPUT_RIGHT_ATTR + ']'); } catch (error) { return null; }
+		};
+		// 真实 DOM 身份：点中的铅笔被内联编辑框替换后，仍按同一个 [data-slot-item] 认回所属项；
+		// 同名铅笔（aria-label 相同）因此不会串项。
+		const rightItemOf = (node) => {
+			if (rightSlotOf(node) === null) return null;
+			try {
+				const item = node.closest('[data-slot-item]');
+				if (item !== null && typeof item === 'object') return item;
+			} catch (error) { return null; }
+			// 兜底：没有逐项标记时，以右槽内容层/根下的一级包裹为项身份，绝不退化成全槽共用身份。
+			const root = rightSlotOf(node);
+			let cursor = node;
+			while (cursor !== null && cursor !== undefined && cursor !== root) {
+				const parent = cursor.parentElement;
+				if (parent === null || parent === undefined || parent === root) return cursor;
+				if (typeof parent.getAttribute === 'function'
+					&& parent.getAttribute(INPUT_RIGHT_CONTENT_ATTR) !== null) return cursor;
+				cursor = parent;
+			}
+			return null;
+		};
+		const rightNodeContains = (holder, node) => {
+			if (holder === null || holder === undefined || node === null || node === undefined) return false;
+			if (holder === node) return true;
+			if (typeof holder.contains !== 'function') return false;
+			try { return holder.contains(node) === true; } catch (error) { return false; }
+		};
+		const rightItemMatches = (node, item) => {
+			if (node === null || typeof node !== 'object' || item === null || item === undefined) return false;
+			if (rightNodeContains(item, node)) return true;
+			return rightItemOf(node) === item;
+		};
+		const rightIsRestingFocus = (node) => {
+			if (node === null || node === undefined) return true;
+			if (typeof document !== 'undefined' && document !== null) {
+				if (node === document.body || node === document.documentElement) return true;
+			}
+			return false;
+		};
+		const rightFocusSettled = () => {
+			const active = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
+			if (active === null || active === undefined) return false;
+			if (rightFocusTarget !== null && (active === rightFocusTarget || rightNodeContains(rightFocusTarget, active))) return true;
+			return rightFocusItem !== null && rightItemMatches(active, rightFocusItem);
+		};
+		const armRightFocusRestore = (target, item, delay) => {
+			rightFocusSequence += 1;
+			stopRightFocusTimer();
+			rightFocusTarget = target;
+			rightFocusItem = item;
+			rightFocusDeadline = Date.now() + INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS;
+			const sequence = rightFocusSequence;
+			rightFocusTimer = setTimeout(() => restoreRightFocus(sequence), delay);
+		};
 		// 宿主侧的焦点交接会来回好几次（点击 → 平台焦点 → 键盘），所以按“直到焦点真的回来”重试，
 		// 而不是试一两次就放弃：编辑框已经上屏却没人持有焦点，是唯一不可接受的状态。
-		const restoreRightFocus = () => {
+		// 重试只属于发起它的那个真实目标/所属项：切到别的控件、目标 detach 或销毁都必须立刻停手。
+		const restoreRightFocus = (sequence) => {
+			if (sequence !== rightFocusSequence) return;
 			rightFocusTimer = -1;
 			const target = rightFocusTarget;
 			if (target === null) return;
-			if (target.isConnected !== true) { rightFocusTarget = null; return; }
-			if (document.activeElement === target) { rightFocusTarget = null; return; }
-			if (Date.now() > rightFocusDeadline) { rightFocusTarget = null; return; }
+			if (target.isConnected !== true) { clearRightFocusRestore(); return; }
+			if (rightFocusSettled()) { clearRightFocusRestore(); return; }
+			const active = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
+			// 另一个真实控件已经拿到焦点（用户点别处/切换焦点，或原组件内部重挂了新焦点）：不再抢回来。
+			if (!rightIsRestingFocus(active)) { clearRightFocusRestore(); return; }
+			if (Date.now() > rightFocusDeadline) { clearRightFocusRestore(); return; }
 			try {
 				target.focus({ preventScroll: true });
 			} catch (error) { /* 焦点回不去也不致命：内容仍停在上一次提交前的样子 */ }
-			rightFocusTimer = setTimeout(restoreRightFocus, INPUT_RIGHT_FOCUS_RETRY_MS);
+			if (sequence !== rightFocusSequence || rightFocusTarget !== target) return;
+			if (target.isConnected !== true || rightFocusSettled()) { clearRightFocusRestore(); return; }
+			const after = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
+			if (!rightIsRestingFocus(after)) { clearRightFocusRestore(); return; }
+			if (Date.now() > rightFocusDeadline) { clearRightFocusRestore(); return; }
+			rightFocusTimer = setTimeout(() => restoreRightFocus(sequence), INPUT_RIGHT_FOCUS_RETRY_MS);
+		};
+		const sameRightPointTarget = (node) => {
+			if (node === null || typeof node !== 'object') return false;
+			if (node === rightPointerTarget || rightNodeContains(rightPointerTarget, node)) return true;
+			const item = rightItemOf(node);
+			return item !== null && rightPointerItem !== null && item === rightPointerItem;
 		};
 		const noteRightPointer = (event) => {
-			const target = event.target;
-			const inside = target !== null && typeof target === 'object' && typeof target.closest === 'function'
-				&& target.closest('[' + INPUT_RIGHT_ATTR + ']') !== null;
-			rightPointerAt = inside ? Date.now() : 0;
+			const target = event !== null && typeof event === 'object' ? event.target : null;
+			// 任何新的 pointerdown 都取消旧目标的重试；点左键之外/键外控件也不许旧编辑框再夺焦。
+			clearRightFocusRestore();
+			if (rightSlotOf(target) === null) { clearRightPointer(); return; }
+			rightPointerAt = Date.now();
+			rightPointerTarget = target;
+			rightPointerItem = rightItemOf(target);
 		};
 		const keepRightFocus = (event) => {
 			if (!rightWindowBlurred) return;
 			if (Date.now() - rightPointerAt > INPUT_RIGHT_BEND_WINDOW_MS) return;
-			const target = event.target;
-			if (target === null || typeof target !== 'object' || typeof target.closest !== 'function') return;
-			if (target.closest('[' + INPUT_RIGHT_ATTR + ']') === null) return;
-			rightFocusTarget = target;
-			rightFocusDeadline = Date.now() + INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS;
+			const target = event !== null && typeof event === 'object' ? event.target : null;
+			if (rightSlotOf(target) === null) return;
+			if (!sameRightPointTarget(target)) return;
 			event.stopImmediatePropagation();
-			stopRightFocusTimer();
-			rightFocusTimer = setTimeout(restoreRightFocus, 0);
+			const item = rightItemOf(target);
+			armRightFocusRestore(target, item !== null ? item : rightPointerItem, 0);
+		};
+		const noteRightFocusIn = (event) => {
+			if (rightFocusTarget === null && rightFocusItem === null && rightFocusTimer === -1) return;
+			const target = event !== null && typeof event === 'object' ? event.target : null;
+			if (target === null || target === undefined) return;
+			// 宿主交接可能把焦点退回 body；真正落到别的控件（或原组件内部重挂的新焦点）都让旧重试作废。
+			if (rightIsRestingFocus(target)) return;
+			clearRightFocusRestore();
 		};
 		const noteRightWindowBlur = () => { rightWindowBlurred = true; };
 		const noteRightWindowFocus = () => {
 			rightWindowBlurred = false;
 			if (rightFocusTarget === null) return;
+			if (rightFocusTarget.isConnected !== true) { clearRightFocusRestore(); return; }
+			const active = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
+			if (rightFocusSettled() || !rightIsRestingFocus(active)) { clearRightFocusRestore(); return; }
 			rightFocusDeadline = Date.now() + INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS;
 			stopRightFocusTimer();
-			rightFocusTimer = setTimeout(restoreRightFocus, 0);
+			const sequence = rightFocusSequence;
+			rightFocusTimer = setTimeout(() => restoreRightFocus(sequence), 0);
 		};
 		document.addEventListener('pointerdown', noteRightPointer, true);
 		document.addEventListener('focusout', keepRightFocus, true);
+		document.addEventListener('focusin', noteRightFocusIn, true);
 		window.addEventListener('blur', noteRightWindowBlur, true);
 		window.addEventListener('focus', noteRightWindowFocus, true);
 
@@ -10878,10 +11332,12 @@ function applyInputOverlayMode(ctx) {
 			stopBind();
 			document.removeEventListener('pointerdown', noteRightPointer, true);
 			document.removeEventListener('focusout', keepRightFocus, true);
+			document.removeEventListener('focusin', noteRightFocusIn, true);
 			window.removeEventListener('blur', noteRightWindowBlur, true);
 			window.removeEventListener('focus', noteRightWindowFocus, true);
-			stopRightFocusTimer();
-			rightFocusTarget = null;
+			clearRightFocusRestore();
+			clearRightPointer();
+			rightWindowBlurred = false;
 			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL] === state.anchor) delete globalThis[INPUT_OVERLAY_ANCHOR_GLOBAL];

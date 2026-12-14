@@ -2,6 +2,7 @@ import { webview } from '@kit.ArkWeb';
 import { url } from '@kit.ArkTS';
 import { getArray, getBoolean, getNumber, getString, parseJson } from 'connection';
 import { DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS_DOMAIN } from './DesktopNativePluginSurface';
+import { desktopPluginSectionId } from './DesktopPluginSections';
 
 /**
  * 设置域单个槽位的原生挂载点（settings-domain）。
@@ -96,6 +97,26 @@ interface DesktopSettingsDomainRegistrySnapshot {
   error: string;
 }
 
+/**
+ * 某个槽当前注册项摘要（count + 排序后的 keys）；变化时原生据此重建槽 ArkWeb，
+ * 让宿主页面重新探测新增 / 变更的注册项（client.js 探针命中首项后即 stop，不会自刷新）。
+ */
+export function desktopDomainSlotSignature(rows: DesktopSettingsDomainRegistration[],
+  slot: string, key: string = ''): string {
+  for (let i = 0; i < rows.length; i++) {
+    const row: DesktopSettingsDomainRegistration = rows[i];
+    if (row.slot !== slot) { continue; }
+    if (key.length > 0) {
+      const wanted: string = key.toLowerCase();
+      if (!row.keys.some((value: string): boolean => value.toLowerCase() === wanted)) { continue; }
+    }
+    const sorted: string[] = row.keys.slice();
+    sorted.sort((left: string, right: string): number => left < right ? -1 : (left > right ? 1 : 0));
+    return row.count + ':' + sorted.join('\u0001');
+  }
+  return '';
+}
+
 /** 该槽是否确实有可露出的注册项；key 非空时精确匹配注册 key。 */
 export function desktopDomainSlotHas(rows: DesktopSettingsDomainRegistration[],
   slot: string, key: string = ''): boolean {
@@ -111,11 +132,49 @@ export function desktopDomainSlotHas(rows: DesktopSettingsDomainRegistration[],
   return false;
 }
 
+/**
+ * 原生设置分区 id → 原版 `settings.section` / `settings.section.icon` 的行 id。
+ *
+ * 原生导航用自有 id（`settings.general` / `settings.models` / `settings.plugins` /
+ * `settings.presets`，第三方分区为 `plugin-section:<原版 id>`），而原版图标槽是按
+ * 分区注册项 `options.id` 分发（`general` / `models` / `plugins` / `agent-presets` /
+ * 第三方分区原 id）。不换算的话：注册表 key 与 `desktopDomainSlotHas` 的比对、以及
+ * 宿主 `settings.section.icon` 的 `request.section` 过滤都对不上，图标槽永远无法命中。
+ */
+export function desktopDomainSectionId(section: string): string {
+  const plugin: string = desktopPluginSectionId(section);
+  if (plugin.length > 0) { return plugin; }
+  if (section === 'settings.general') { return 'general'; }
+  if (section === 'settings.models') { return 'models'; }
+  if (section === 'settings.plugins') { return 'plugins'; }
+  if (section === 'settings.presets') { return 'agent-presets'; }
+  return section;
+}
+
+/**
+ * 解析桥返回的 JSON 文本。
+ *
+ * ArkWeb `runJavaScript` 可能把页面 `JSON.stringify(snapshot())` 的结果再包一层
+ * JSON 字符串（`"{\\"ready\\":true,...}"`），单次 `parseJson` 只会得到字符串。
+ * 这里最多安全剥两层；每一层都先做长度上界与空白校验，解析失败或第二层仍是
+ * 字符串一律返回 undefined，不把中间结果当作快照。
+ */
+function parseDomainJsonObject(text: string, maxChars: number): Object | undefined {
+  const body: string = text.trim();
+  if (body.length === 0 || body.length > maxChars) { return undefined; }
+  const first: Object | undefined = parseJson(body);
+  if (first === undefined) { return undefined; }
+  if (typeof first !== 'string') { return first; }
+  const inner: string = first.trim();
+  if (inner.length === 0 || inner.length > maxChars) { return undefined; }
+  const second: Object | undefined = parseJson(inner);
+  if (second === undefined || typeof second === 'string') { return undefined; }
+  return second;
+}
+
 /** 解析预检 JSON：严格白名单、去重、长度上限，读不到就返回 undefined。 */
 function parseDomainRegistrySnapshot(text: string): DesktopSettingsDomainRegistrySnapshot | undefined {
-  const body: string = text.trim();
-  if (body.length === 0 || body.length > 262144) { return undefined; }
-  const root: Object | undefined = parseJson(body);
+  const root: Object | undefined = parseDomainJsonObject(text, 262144);
   if (root === undefined) { return undefined; }
   const ready: boolean = getBoolean(root, 'ready') === true;
   const error: string = getString(root, 'error') ?? '';
@@ -130,7 +189,7 @@ function parseDomainRegistrySnapshot(text: string): DesktopSettingsDomainRegistr
     const keys: string[] = [];
     for (let j = 0; j < rawKeys.length && keys.length < MAX_REGISTRY_KEYS; j++) {
       const rawKey: Object = rawKeys[j];
-      const key: string = typeof rawKey === 'string' ? (rawKey as string).trim() : '';
+      const key: string = typeof rawKey === 'string' ? rawKey.trim() : '';
       if (key.length === 0 || key.length > MAX_REGISTRY_KEY_CHARS) { continue; }
       if (keys.some((value: string): boolean => value === key)) { continue; }
       keys.push(key);
@@ -174,9 +233,7 @@ interface DesktopSettingsDomainSnapshot {
 }
 
 function parseDomainSnapshot(text: string): DesktopSettingsDomainSnapshot | undefined {
-  const body: string = text.trim();
-  if (body.length === 0 || body.length > 4096) { return undefined; }
-  const root: Object | undefined = parseJson(body);
+  const root: Object | undefined = parseDomainJsonObject(text, 4096);
   if (root === undefined) { return undefined; }
   const rawSlot: string | undefined = getString(root, 'slot');
   const rawKey: string | undefined = getString(root, 'key');
@@ -220,16 +277,30 @@ export struct DesktopSettingsDomainSlot {
   @Prop @Watch('onTargetChanged') domainLabel: string = '';
   /** 设置壳模式下面板要选中的原版分区 id（section.icon 用）。 */
   @Prop @Watch('onTargetChanged') domainSection: string = '';
+  /**
+   * 宿主当前真实选中的原版分区 id（仅 settings.section.icon 传入）。
+   *
+   * 只用于让图标页按真实当前选择判断 active，**不参与 surfaceKey、不重建页面**：
+   * 选中变化时只把新值同步进仍在运行的同源页面；本行与新旧选中都无关时连同步都不做。
+   */
+  @Prop @Watch('onActiveSectionChanged') activeSection: string = '';
   /** 固定宽度（vp）；0 = 100%。图标槽用 16。 */
   @Prop slotWidth: number = 0;
   /** 固定高度（vp）；0 = 按内容测量。 */
   @Prop slotHeight: number = 0;
   /** 是否参与命中测试（纯展示槽为 false）。 */
   @Prop interactive: boolean = true;
+  /** 该槽注册项摘要（count/keys）；变化后重建页面以重新探测，避免新增注册项永远不显示。 */
+  @Prop @Watch('onRegistrationSignatureChanged') domainRegistrationSignature: string = '';
   /** 是否共享主工作台存储（公告已读、主题等）。 */
   @Prop shareStorage: boolean = true;
   /** 内容高度变化回执（0 = 空）。 */
   onContentHeight: (height: number) => void = (_height: number): void => {};
+  /**
+   * 槽面「真实可见」回执：仅 READY 且实测非空（contentHeight > 0）时为 true。
+   * 加载 / 失效 / 空态一律 false，调用方据此回退原生占位（如 settings.section.icon 回退原生图标）。
+   */
+  onSlotVisible: (visible: boolean) => void = (_visible: boolean): void => {};
 
   private controller: webview.WebviewController = new webview.WebviewController();
   @State private slotState: string = STATE_LOADING;
@@ -239,22 +310,30 @@ export struct DesktopSettingsDomainSlot {
   private origin: string = '';
   private controllerAttached: boolean = false;
   private documentReady: boolean = false;
+  /** 文档代数：每次换面 / 新文档开始 / 卸载都递增，异步轮询返回后据此丢弃旧文档读数。 */
+  private documentEpoch: number = 0;
   private alive: boolean = true;
   private revision: number = 0;
   private pollTimer: number = -1;
   private pollDeadline: number = 0;
   private pollStarted: number = 0;
   private lastReported: number = -1;
+  private lastVisibleReported: boolean = false;
   /** 自动高槽：1vp 探针是否已从「仅 Web 自用」提升为真实占位（页面静默时自愈）。 */
   @State private probePromoted: boolean = false;
   /** 内容超过可视高时是否已尝试解锁页面内滚动（每个面只做一次）。 */
   private scrollUnlocked: boolean = false;
+  /** 上一次已处理的 activeSection：用于判断本次选中变化是否影响本行。 */
+  private lastActiveSection: string = '';
+  /** 当前文档最近一次实际写入页面的 activeSection（换文档后清空，用于就绪时补同步）。 */
+  private appliedActiveSection: string = '';
 
   aboutToAppear(): void {
     this.alive = true;
     this.controller = new webview.WebviewController();
     this.controllerAttached = false;
     this.documentReady = false;
+    this.documentEpoch = 0;
     this.origin = '';
     this.slotState = STATE_LOADING;
     this.contentHeight = 0;
@@ -262,6 +341,35 @@ export struct DesktopSettingsDomainSlot {
     this.probePromoted = false;
     this.pollStarted = 0;
     this.lastReported = -1;
+    this.lastVisibleReported = false;
+    this.lastActiveSection = this.activeSection;
+  }
+
+  /**
+   * 当前选中分区变化：不重置页面、不换控制器。只有本行确实是受影响的两行之一
+   * （旧选中或新选中）且图标页正在运行时，才把新值同步进页面。
+   */
+  private onActiveSectionChanged(): void {
+    const previous: string = this.lastActiveSection;
+    const next: string = this.activeSection;
+    this.lastActiveSection = next;
+    if (this.domainSlot !== 'settings.section.icon' || previous === next) { return; }
+    if (this.domainSection !== previous && this.domainSection !== next) { return; }
+    this.pushActiveSection(next);
+  }
+
+  /** 把真实当前选中分区写入已就绪的图标页（同源页面 globalThis，不重新加载）。 */
+  private pushActiveSection(section: string): void {
+    if (!this.alive || !this.controllerAttached || !this.documentReady || !this.webMounted()) { return; }
+    this.appliedActiveSection = section;
+    const active: string = JSON.stringify(section);
+    const script: string = '(function(){try{' +
+      'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_ACTIVE_SECTION__=' + active + ';' +
+      '}catch(_){ }})()';
+    try {
+      this.controller.runJavaScript(script).catch((): void => {});
+    } catch (_) {
+    }
   }
 
   /**
@@ -276,6 +384,10 @@ export struct DesktopSettingsDomainSlot {
     this.resetSurface();
   }
 
+  private onRegistrationSignatureChanged(): void {
+    this.resetSurface();
+  }
+
   private resetSurface(): void {
     this.revision++;
     this.targetEpoch++;
@@ -283,24 +395,30 @@ export struct DesktopSettingsDomainSlot {
     this.controller = new webview.WebviewController();
     this.stopPolling();
     this.documentReady = false;
+    this.documentEpoch++;
     this.controllerAttached = false;
     this.scrollUnlocked = false;
     this.probePromoted = false;
     this.pollStarted = 0;
+    this.appliedActiveSection = '';
     this.slotState = this.registered ? STATE_LOADING : STATE_FAILED;
     this.contentHeight = 0;
     this.notifyHeight();
+    this.notifyVisible();
   }
 
   aboutToDisappear(): void {
     this.alive = false;
     this.revision++;
+    this.documentReady = false;
+    this.documentEpoch++;
     this.stopPolling();
     this.slotState = STATE_FAILED;
     this.contentHeight = 0;
     this.scrollUnlocked = false;
     this.probePromoted = false;
     this.notifyHeight();
+    this.notifyVisible();
   }
 
   private hostUrl(): string {
@@ -333,7 +451,12 @@ export struct DesktopSettingsDomainSlot {
    */
   private containerHeight(): number {
     if (!this.webMounted()) { return 0; }
-    if (this.isFixedSlot()) { return this.fixedHeight(); }
+    if (this.isFixedSlot()) {
+      // 固定高只在加载 / 有内容时保留；实测为空（READY 且 contentHeight<=0）必须收为 0，
+      // 否则空注册槽会在原生 chrome 上永久留一条 32vp 空白占位。
+      if (this.slotState === STATE_READY && this.contentHeight <= 0) { return 0; }
+      return this.fixedHeight();
+    }
     if (this.contentHeight > 0) { return this.contentHeight; }
     return this.probePromoted ? SLOT_PROBE_HEIGHT : 0;
   }
@@ -347,10 +470,9 @@ export struct DesktopSettingsDomainSlot {
     return height > 0 ? height : SLOT_PROBE_HEIGHT;
   }
 
-  /** 有内容可显示：固定高槽不依赖 contentHeight，空内容只是透明不占位。 */
+  /** 有内容可显示：仅 READY 且实测非空；空内容 / 失效 / 加载期一律透明，调用方回退原生占位。 */
   private hasVisibleContent(): boolean {
-    if (this.slotState !== STATE_READY) { return false; }
-    return this.isFixedSlot() || this.contentHeight > 0;
+    return this.slotState === STATE_READY && this.contentHeight > 0;
   }
 
   private webOpacity(): number {
@@ -376,6 +498,19 @@ export struct DesktopSettingsDomainSlot {
     if (this.lastReported === height) { return; }
     this.lastReported = height;
     this.onContentHeight(height);
+  }
+
+  /** 当前槽面是否真实可见（READY 且非空）。 */
+  private slotVisibleNow(): boolean {
+    return this.alive && this.slotState === STATE_READY && this.contentHeight > 0;
+  }
+
+  /** 可见性变化回执：只在真的翻转时通知调用方，避免轮询抖动。 */
+  private notifyVisible(): void {
+    const visible: boolean = this.slotVisibleNow();
+    if (visible === this.lastVisibleReported) { return; }
+    this.lastVisibleReported = visible;
+    this.onSlotVisible(visible);
   }
 
   /**
@@ -415,6 +550,11 @@ export struct DesktopSettingsDomainSlot {
     const key: string = JSON.stringify(this.domainKey);
     const label: string = JSON.stringify(this.domainLabel);
     const section: string = JSON.stringify(this.domainSection);
+    // 仅图标槽注入真实当前选中分区；其它槽（header / provider-card 等）脚本保持原样，
+    // 其生命周期不与设置页当前选择绑定。
+    const activeSection: string = this.domainSlot === 'settings.section.icon'
+      ? 'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_ACTIVE_SECTION__=' + JSON.stringify(this.activeSection) + ';'
+      : '';
     const source: string = [
       '(function(){',
       'try{',
@@ -423,6 +563,7 @@ export struct DesktopSettingsDomainSlot {
       'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_KEY__=' + key + ';',
       'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_LABEL__=' + label + ';',
       'globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_SLOT_SECTION__=' + section + ';',
+      activeSection,
       '}catch(_){ }',
       '})();'
     ].join('');
@@ -466,6 +607,7 @@ export struct DesktopSettingsDomainSlot {
     this.slotState = STATE_FAILED;
     this.contentHeight = 0;
     this.notifyHeight();
+    this.notifyVisible();
   }
 
   private stopPolling(): void {
@@ -504,13 +646,15 @@ export struct DesktopSettingsDomainSlot {
       'try{return JSON.stringify(bridge.snapshot());}catch(_){return "";}' +
       '})()';
     let raw: string = '';
+    const epoch: number = this.documentEpoch;
     try {
       raw = await this.controller.runJavaScript(script);
     } catch (_) {
       return;
     }
-    // JS 回来时目标可能已经被换掉：旧页快照不得写入新面。
-    if (!this.alive || surface !== this.surfaceKey()) { return; }
+    // JS 回来时目标 / 文档可能已经被换掉或组件已卸载：旧页快照不得写入新面。
+    if (!this.alive || !this.documentReady || epoch !== this.documentEpoch
+      || surface !== this.surfaceKey() || this.slotState === STATE_FAILED) { return; }
     const snapshot: DesktopSettingsDomainSnapshot | undefined = parseDomainSnapshot(raw);
     if (snapshot === undefined || !snapshot.ready) { return; }
     // slot / target / key 与当前不一致 = 串目标的旧页：丢弃，不写任何状态。
@@ -523,6 +667,7 @@ export struct DesktopSettingsDomainSlot {
       this.unlockPageScroll(surface);
     }
     this.notifyHeight();
+    this.notifyVisible();
   }
 
   /**
@@ -559,10 +704,15 @@ export struct DesktopSettingsDomainSlot {
       .onPageBegin((_event: OnPageBeginEvent): void => {
         if (surface !== this.surfaceKey()) { return; }
         this.documentReady = false;
+        this.documentEpoch++;
       })
       .onPageEnd((event: OnPageEndEvent): void => {
         if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)) { return; }
         this.documentReady = true;
+        // 文档就绪时若加载期间选中已变化，补同步一次真实当前选中（只对图标槽，不残留旧值）。
+        if (this.domainSlot === 'settings.section.icon' && this.appliedActiveSection !== this.activeSection) {
+          this.pushActiveSection(this.activeSection);
+        }
         this.startPolling();
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
@@ -626,6 +776,8 @@ export struct DesktopSettingsDomainRegistry {
   private origin: string = '';
   private controllerAttached: boolean = false;
   private documentReady: boolean = false;
+  /** 文档代数：换面 / 新文档开始 / 卸载都递增，防止旧文档的异步轮询回写。 */
+  private documentEpoch: number = 0;
   private alive: boolean = true;
   private revision: number = 0;
   private pollTimer: number = -1;
@@ -637,6 +789,7 @@ export struct DesktopSettingsDomainRegistry {
     this.controller = new webview.WebviewController();
     this.controllerAttached = false;
     this.documentReady = false;
+    this.documentEpoch = 0;
     this.origin = '';
     this.registryState = STATE_LOADING;
     this.lastJson = '';
@@ -648,6 +801,7 @@ export struct DesktopSettingsDomainRegistry {
     this.controller = new webview.WebviewController();
     this.stopPolling();
     this.documentReady = false;
+    this.documentEpoch++;
     this.controllerAttached = false;
     this.registryState = this.hostUrl().length > 0 ? STATE_LOADING : STATE_FAILED;
     this.lastJson = '';
@@ -658,6 +812,8 @@ export struct DesktopSettingsDomainRegistry {
   aboutToDisappear(): void {
     this.alive = false;
     this.revision++;
+    this.documentReady = false;
+    this.documentEpoch++;
     this.stopPolling();
     this.registryState = STATE_FAILED;
   }
@@ -762,12 +918,14 @@ export struct DesktopSettingsDomainRegistry {
       'try{return JSON.stringify(bridge.snapshot());}catch(_){return "";}' +
       '})()';
     let raw: string = '';
+    const epoch: number = this.documentEpoch;
     try {
       raw = await this.controller.runJavaScript(script);
     } catch (_) {
       return;
     }
-    if (surface !== this.surfaceKey()) { return; }
+    if (!this.alive || !this.documentReady || epoch !== this.documentEpoch
+      || surface !== this.surfaceKey() || this.registryState === STATE_FAILED) { return; }
     const snapshot: DesktopSettingsDomainRegistrySnapshot | undefined = parseDomainRegistrySnapshot(raw);
     if (snapshot === undefined || !snapshot.ready) { return; }
     if (snapshot.error.length > 0) {
@@ -806,6 +964,7 @@ export struct DesktopSettingsDomainRegistry {
       .onPageBegin((_event: OnPageBeginEvent): void => {
         if (surface !== this.surfaceKey()) { return; }
         this.documentReady = false;
+        this.documentEpoch++;
       })
       .onPageEnd((event: OnPageEndEvent): void => {
         if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)) { return; }

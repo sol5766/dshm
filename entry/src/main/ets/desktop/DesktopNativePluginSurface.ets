@@ -718,6 +718,11 @@ export interface DesktopNativeNodeAnchor {
 }
 
 function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {
+  // 单份命中表至多保留 32 个精确矩形；每组最多扫描 256 项、每组最多收 32 个有效项，
+  // 异常页面给出超长数组时也不会无限扫描。
+  const maxRegions: number = 32;
+  const maxScanPerGroup: number = 256;
+  const maxPerGroup: number = 32;
   const controls: Object[] = getArray(root, 'controls') ?? [];
   const portals: Object[] = getArray(root, 'portals') ?? [];
   // 右侧输入槽（`conversation.input.right`）的控件矩形必须并进同一份命中表：
@@ -727,21 +732,82 @@ function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {
   // 左侧输入槽（`conversation.input.left`）同理：只进白名单形状的精确矩形。
   const left: Object | undefined = getRecord(root, 'left');
   const leftControls: Object[] = left === undefined ? [] : (getArray(left, 'controls') ?? []);
-  const rows: Object[] = controls.concat(portals, rightControls, leftControls);
-  const regions: DesktopNativeOverlayRect[] = [];
-  for (let index = 0; index < rows.length && regions.length < 32; index++) {
-    const rect: Object | undefined = getRecord(rows[index], 'rect');
-    if (rect === undefined) { continue; }
-    const x: number | undefined = getNumber(rect, 'x');
-    const y: number | undefined = getNumber(rect, 'y');
-    const width: number | undefined = getNumber(rect, 'width');
-    const height: number | undefined = getNumber(rect, 'height');
-    if (x === undefined || y === undefined || width === undefined || height === undefined ||
-      !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) ||
-      width <= 0 || height <= 0 || width > 4096 || height > 4096 || Math.abs(x) > 16384 || Math.abs(y) > 16384) {
-      continue;
+  // 保持既有顺序（controls → portals → right → left）：小量场景输出顺序不变，
+  // 满载时再按组公平分配，避免靠前的整批控件把左右侧槽全部挤掉。
+  const groups: Object[][] = [controls, portals, rightControls, leftControls];
+  const groupRects: DesktopNativeOverlayRect[][] = [];
+  const seen: DesktopNativeOverlayRect[] = [];
+  let total: number = 0;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+    const source: Object[] = groups[groupIndex];
+    const collected: DesktopNativeOverlayRect[] = [];
+    const scanLimit: number = source.length < maxScanPerGroup ? source.length : maxScanPerGroup;
+    for (let index = 0; index < scanLimit && collected.length < maxPerGroup; index++) {
+      const rect: Object | undefined = getRecord(source[index], 'rect');
+      if (rect === undefined) { continue; }
+      const x: number | undefined = getNumber(rect, 'x');
+      const y: number | undefined = getNumber(rect, 'y');
+      const width: number | undefined = getNumber(rect, 'width');
+      const height: number | undefined = getNumber(rect, 'height');
+      if (x === undefined || y === undefined || width === undefined || height === undefined ||
+        !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) ||
+        width <= 0 || height <= 0 || width > 4096 || height > 4096 || Math.abs(x) > 16384 || Math.abs(y) > 16384) {
+        continue;
+      }
+      // 只按完全相同的坐标去重，不看 id（真机上存在同名铅笔控件），也不做任何外接矩形合并。
+      let duplicate: boolean = false;
+      for (let seenIndex = 0; seenIndex < seen.length; seenIndex++) {
+        const prior: DesktopNativeOverlayRect = seen[seenIndex];
+        if (prior.x === x && prior.y === y && prior.width === width && prior.height === height) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) { continue; }
+      const normalized: DesktopNativeOverlayRect = { x: x, y: y, width: width, height: height };
+      seen.push(normalized);
+      collected.push(normalized);
+      total++;
     }
-    regions.push({ x: x, y: y, width: width, height: height });
+    groupRects.push(collected);
+  }
+  const regions: DesktopNativeOverlayRect[] = [];
+  if (total <= maxRegions) {
+    for (let groupIndex = 0; groupIndex < groupRects.length; groupIndex++) {
+      const list: DesktopNativeOverlayRect[] = groupRects[groupIndex];
+      for (let index = 0; index < list.length && regions.length < maxRegions; index++) {
+        regions.push(list[index]);
+      }
+    }
+    return regions;
+  }
+  // 满载：按「最小已分配量」逐轮给有真实有效项的组分配，天然保证每个非空组至少 1 个，
+  // 小需求组先被满足，剩余名额再均衡分给大组；同轮余数按既有组顺序优先。
+  const allocated: number[] = [0, 0, 0, 0];
+  let remaining: number = maxRegions;
+  while (remaining > 0) {
+    let lowest: number = -1;
+    for (let groupIndex = 0; groupIndex < groupRects.length; groupIndex++) {
+      if (allocated[groupIndex] >= groupRects[groupIndex].length) { continue; }
+      if (lowest < 0 || allocated[groupIndex] < lowest) { lowest = allocated[groupIndex]; }
+    }
+    if (lowest < 0) { break; }
+    let progressed: boolean = false;
+    for (let groupIndex = 0; groupIndex < groupRects.length && remaining > 0; groupIndex++) {
+      if (allocated[groupIndex] >= groupRects[groupIndex].length || allocated[groupIndex] !== lowest) {
+        continue;
+      }
+      allocated[groupIndex]++;
+      remaining--;
+      progressed = true;
+    }
+    if (!progressed) { break; }
+  }
+  for (let groupIndex = 0; groupIndex < groupRects.length; groupIndex++) {
+    const list: DesktopNativeOverlayRect[] = groupRects[groupIndex];
+    for (let index = 0; index < allocated[groupIndex] && index < list.length && regions.length < maxRegions; index++) {
+      regions.push(list[index]);
+    }
   }
   return regions;
 }

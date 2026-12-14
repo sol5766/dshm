@@ -13,8 +13,8 @@
  * 【本轮转正方式】四类都由同一个宿主模式 `settings-domain` 承接：
  *   · 分区正文槽：专用 main 面板里用原版 `settings.section.view` 渲染该分区，再按
  *     `[data-slot="<id>"]` 精确选中，其余 DOM `visibility:hidden`；
- *   · chrome 槽：不换页，用原版 `settings.trigger` 自己打开设置窗口，再按槽精确选中；
- *     `settings.section.icon` 额外按 `section` 切到对应导航行；
+ *   · chrome 槽：用原版账号菜单（`settings.launcher` → 菜单精确设置项）打开设置窗口，再按槽精确选中；
+ *     `settings.section.icon` 按映射后的原版分区 id 挂在 `desktopNavCell` 的已注册导航行图标位，空态保留原生图标兜底；
  *   · Connectors 槽：`layout.selectPanel('plugins')` 后点原版 Connectors 页签，再按槽选中；
  *   · `connector.account`：原生插件详情里的 `DesktopConnectorAccountView` 已经是这条工厂
  *     的原生投影（宿主把账号态投影成 `DesktopConnectorAccount`），不再另开 ArkWeb。
@@ -101,7 +101,8 @@ export const SETTINGS_DOMAIN_SLOTS = [
     verdict: 'native',
     target: '原生设置面板顶部 chrome 条的入口位',
     reason: '原版触发钮槽只承接插件追加的入口内容；原生隔离该槽子树，' +
-      '设置入口本身仍是原生按钮，不在这里再画第二个设置按钮'
+      '设置入口本身仍是原生按钮，不在这里再画第二个设置按钮；宿主打开设置窗口只能从 settings.trigger 槽' +
+      '所在按钮进入，禁止退化为全页第一个 aria-haspopup=dialog 按钮'
   },
   {
     id: 'settings.onboarding',
@@ -117,10 +118,11 @@ export const SETTINGS_DOMAIN_SLOTS = [
     stock: 'dsh-client-ui-settings-general/src/client/SettingsRoot.tsx',
     anchor: "renderSlot('settings.section.icon', { size: 16, active: row.id === active }",
     verdict: 'native',
-    target: '原生设置面板 chrome 条的当前分区图标位（16vp）',
-    reason: '原版图标按导航行 key 分发（`only: row.id`）。原生不逐行开 15 个 ArkWeb，' +
-      '只在 chrome 条挂当前分区的 16vp 槽，并让宿主按 `section` 选中同一导航行；' +
-      '原生导航图标保持原样'
+    target: '原生设置导航行 desktopNavCell 的图标位（16vp，仅已注册的原版分区行挂槽）',
+    reason: '原版图标按导航行 key 分发（`only: row.id`）。原生把 16vp 槽挪进 desktopNavCell：' +
+      '先用 desktopDomainSectionId 把原生 id 映射成原版行 id（general/models/plugins/agent-presets，' +
+      'plugin-section:xxx 去掉前缀取原 id），仅该行确有注册项时挂槽；未注册时保留 sectionGlyph 原生图标兜底，' +
+      '不再在 chrome 条里挂当前分区图标'
   },
 
   // ── 二、设置分区正文 / 首启登录 ────────────────────────────────────────────────
@@ -141,8 +143,8 @@ export const SETTINGS_DOMAIN_SLOTS = [
     verdict: 'native',
     target: 'SettingsModels 的每个 NativeProviderRow 卡片内（提供方头之后）',
     reason: 'keyed 槽（`entryKey = adapterNs`）。宿主用分区正文路由渲染原版 Models 分区，' +
-      '按 `domainKey` + 显示名在 `li` 里选中对应卡片的槽子树；原生不重画提供方卡，' +
-      '只在其内部追加插件内容'
+      '注册项键必须与请求 key 精确匹配（大小写不敏感），未匹配时不得回退到其他 key 的注册项，' +
+      '再按 `domainKey` + 显示名在 `li` 里选中对应卡片的槽子树；原生不重画提供方卡，只在其内部追加插件内容'
   },
   {
     id: 'settings.models.footer',

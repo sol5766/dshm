@@ -8409,11 +8409,20 @@ function checkInputOverlayRightSnapshot(source) {
   /*
    * 右槽矩形与宽度都来自同一份页面快照：
    *   · `right.controls` 必须并进命中表（否则原生 responseRegion 不含那段，点不到插件控件）；
-   *   · `right.width/height` 只认有限正数，异常页面不能把原生工具栏撑开。
+   *   · `right.width/height` 只认有限正数，异常页面不能把原生工具栏撑开；
+   *   · 四个来源（controls / portals / right.controls / left.controls）共用 32 条预算：
+   *     完全相同矩形去重但保留同名不同位置的控件（两颗铅笔），首组占满 32 条时左右槽仍要有覆盖，
+   *     非法值绝不进入 responseRegion，未饱和时保持原顺序（对照组 → portals → 右槽 → 左槽）。
    */
-  const start = source.indexOf('function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {');
-  const end = source.indexOf('/** `snapshot()` 的归一化结果', start);
-  assert.ok(start >= 0 && end > start, 'input-overlay right-slot parsing must stay extractable');
+  const parserSignature = 'function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {';
+  const parserStart = source.indexOf(parserSignature);
+  // 允许新生产函数在解析器前放同文件的小助手：从紧邻的导出接口之后开始切，助手一并带入沙箱。
+  const anchorText = 'export interface DesktopNativeNodeAnchor {';
+  const anchorIndex = parserStart >= 0 ? source.lastIndexOf(anchorText, parserStart) : -1;
+  const anchorEnd = anchorIndex >= 0 ? source.indexOf('\n}\n', anchorIndex) : -1;
+  const start = anchorEnd > 0 && anchorEnd < parserStart ? anchorEnd + 3 : parserStart;
+  const end = source.indexOf('/** `snapshot()` 的归一化结果', parserStart);
+  assert.ok(parserStart >= 0 && end > parserStart, 'input-overlay right-slot parsing must stay extractable');
   const parse = runInNewContext(stripTypeScriptTypes(
     `${source.slice(start, end)}\n({ parseInputOverlayRegions, parseInputOverlaySideSize })`, { mode: 'strip' }), {
     getArray: (holder, key) => (holder !== null && typeof holder === 'object' && Array.isArray(holder[key])
@@ -8426,6 +8435,9 @@ function checkInputOverlayRightSnapshot(source) {
       typeof holder[key] === 'number' ? holder[key] : undefined),
     Number,
   }, { timeout: 1000 });
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const rect = (id, x, y, width, height) => ({ id, rect: { x, y, width, height } });
+  const rectOf = (x, y, width, height) => ({ x, y, width, height });
 
   const regions = parse.parseInputOverlayRegions({
     controls: [{ id: 'overlay', rect: { x: 1, y: 2, width: 30, height: 10 } }],
@@ -8439,6 +8451,132 @@ function checkInputOverlayRightSnapshot(source) {
   assert.deepEqual(JSON.parse(JSON.stringify(parse.parseInputOverlayRegions({ right: { controls: [{ id: 'bad',
     rect: { x: 0, y: 0, width: 0, height: 28 } }] } }))), [],
     'a zero-width right-slot rectangle must never reach responseRegion');
+
+  // 四组有效项未饱和：顺序必须保持 controls → portals → right → left，且左槽同样进入命中表。
+  const fourGroups = parse.parseInputOverlayRegions({
+    controls: [rect('c1', 10, 10, 20, 20)],
+    portals: [rect('p1', 40, 10, 20, 20)],
+    right: { width: 120, height: 28, controls: [rect('r1', 70, 10, 22, 28)] },
+    left: { width: 96, height: 28, controls: [rect('l1', 100, 10, 20, 20)] },
+  });
+  assert.deepEqual(plain(fourGroups), [
+    rectOf(10, 10, 20, 20), rectOf(40, 10, 20, 20), rectOf(70, 10, 22, 28), rectOf(100, 10, 20, 20),
+  ], 'all four sources must be covered in their original order before the 32-region budget is saturated');
+
+  // 完全相同矩形必须去掉（含跨组重复），但去重只看几何、不看 id：
+  // 两颗同名（同 id）不同位置的铅笔必须都保留，顺序按首次出现稳定。
+  const duplicateFixture = parse.parseInputOverlayRegions({
+    controls: [rect('c1', 10, 10, 20, 20), rect('c-same', 10, 10, 20, 20)],
+    portals: [rect('p1', 40, 10, 20, 20), rect('p-same', 10, 10, 20, 20)],
+    right: { width: 120, height: 28, controls: [
+      rect('pencil', 70, 10, 22, 28),
+      rect('pencil', 100, 10, 22, 28),
+      rect('r-same', 40, 10, 20, 20),
+    ] },
+    left: { width: 96, height: 28, controls: [
+      rect('left-a', 130, 10, 20, 20),
+      rect('left-same', 70, 10, 22, 28),
+    ] },
+  });
+  assert.deepEqual(plain(duplicateFixture), [
+    rectOf(10, 10, 20, 20), rectOf(40, 10, 20, 20),
+    rectOf(70, 10, 22, 28), rectOf(100, 10, 22, 28), rectOf(130, 10, 20, 20),
+  ], 'identical rectangles must collapse to their first occurrence while both same-id pencils at different positions survive');
+
+  // 重复项不得偷吃 32 条预算：40 个相同矩形 + 40 个相同 portal + 两颗铅笔 + 左槽，去重后只有 5 条。
+  const duplicateHeavy = parse.parseInputOverlayRegions({
+    controls: Array.from({ length: 40 }, (_, index) => rect('c-' + index, 10, 10, 20, 20)),
+    portals: Array.from({ length: 40 }, (_, index) => rect('p-' + index, 40, 10, 20, 20)),
+    right: { width: 120, height: 28, controls: [
+      rect('pencil', 70, 10, 22, 28), rect('pencil', 100, 10, 22, 28),
+    ] },
+    left: { width: 96, height: 28, controls: [rect('left-a', 130, 10, 20, 20)] },
+  });
+  assert.deepEqual(plain(duplicateHeavy), [
+    rectOf(10, 10, 20, 20), rectOf(40, 10, 20, 20),
+    rectOf(70, 10, 22, 28), rectOf(100, 10, 22, 28), rectOf(130, 10, 20, 20),
+  ], 'duplicate rectangles must be dropped before the 32-item budget so they cannot crowd out side slots');
+
+  // 非法值一律过滤（不可有限 / 零宽 / 负高 / 越界 / 非数字 / 缺字段），且不得占预算或进入响应区。
+  const invalidFixture = {
+    controls: [
+      null, undefined, 'x', 7, {}, { rect: null },
+      { rect: { x: NaN, y: 0, width: 10, height: 10 } },
+      { rect: { x: 0, y: Infinity, width: 10, height: 10 } },
+      { rect: { x: 0, y: 0, width: -Infinity, height: 10 } },
+      { rect: { x: 0, y: 0, width: 0, height: 10 } },
+      { rect: { x: 0, y: 0, width: 10, height: -1 } },
+      { rect: { x: 0, y: 0, width: 4097, height: 10 } },
+      { rect: { x: 0, y: 0, width: 10, height: 4097 } },
+      { rect: { x: 16385, y: 0, width: 10, height: 10 } },
+      { rect: { x: 0, y: -16385, width: 10, height: 10 } },
+      { rect: { x: '1', y: 0, width: 10, height: 10 } },
+      { rect: { x: 0, y: 0, width: 10 } },
+    ],
+    portals: [{ rect: { x: 0, y: 0, width: 10 } }, { rect: { x: 0, y: 0, width: 10, height: 0 } }],
+    right: { width: 120, height: 28, controls: [
+      { id: 'bad-right', rect: { x: 0, y: 0, width: 0, height: 28 } },
+      rect('good-right', 300, 400, 90, 28),
+    ] },
+    left: { width: 96, height: 28, controls: [
+      { id: 'bad-left', rect: { x: 0, y: 0, width: 10, height: NaN } },
+      rect('good-left', 20, 400, 40, 28),
+    ] },
+  };
+  assert.deepEqual(plain(parse.parseInputOverlayRegions(invalidFixture)), [
+    rectOf(300, 400, 90, 28), rectOf(20, 400, 40, 28),
+  ], 'malformed or out-of-range rectangles must never reach responseRegion');
+
+  // 复现事故：浮层首组自带 32 条合法矩形，旧实现把 32 条预算全占满，左右槽控件被挤掉。
+  // 四组有效项都必须有覆盖，总数仍封顶 32，且每一项都来自输入、无重复。
+  const controls32 = Array.from({ length: 32 }, (_, index) => rect('overlay-' + index, 10 + index * 20, 100, 12, 12));
+  const portals2 = [rect('portal-a', 10, 200, 12, 12), rect('portal-b', 40, 200, 12, 12)];
+  const rightPencil = rectOf(300, 400, 90, 28);
+  const leftControl = rectOf(20, 400, 40, 28);
+  const saturatedExact = parse.parseInputOverlayRegions({
+    controls: controls32,
+    portals: portals2,
+    right: { width: 120, height: 28, controls: [rect('right-continue', 300, 400, 90, 28)] },
+    left: { width: 96, height: 28, controls: [rect('left-only', 20, 400, 40, 28)] },
+  });
+  const saturatedExactPlain = plain(saturatedExact);
+  assert.equal(saturatedExactPlain.length, 32, 'a saturated snapshot must still cap the hit table at 32 regions');
+  const sourceRects = controls32.map((item) => item.rect).concat(portals2.map((item) => item.rect),
+    [rightPencil, leftControl]);
+  const sourceKeys = sourceRects.map((item) => [item.x, item.y, item.width, item.height].join(','));
+  const exactKeys = saturatedExactPlain.map((item) => [item.x, item.y, item.width, item.height].join(','));
+  assert.equal(new Set(exactKeys).size, exactKeys.length, 'saturated regions must be unique after geometry dedupe');
+  assert.ok(exactKeys.every((key) => sourceKeys.includes(key)), 'saturated regions must only contain source rectangles');
+  assert.ok(exactKeys.some((key) => key === [300, 400, 90, 28].join(',')),
+    '32 overlay controls must never squeeze the right-slot rectangle out of responseRegion');
+  assert.ok(exactKeys.some((key) => key === [20, 400, 40, 28].join(',')),
+    '32 overlay controls must never squeeze the left-slot rectangle out of responseRegion');
+  assert.ok(exactKeys.some((key) => controls32.some((item) => key === [item.rect.x, item.rect.y, item.rect.width,
+    item.rect.height].join(','))), 'overlay controls must keep at least one covered region when saturated');
+  assert.ok(exactKeys.some((key) => portals2.some((item) => key === [item.rect.x, item.rect.y, item.rect.width,
+    item.rect.height].join(','))), 'overlay portals must keep at least one covered region when saturated');
+
+  // 更极端的饱和：首组 40 条 + portals 12 条 + 两侧槽，仍须四组都有覆盖并封顶 32。
+  const controls40 = Array.from({ length: 40 }, (_, index) => rect('overlay-' + index, 10 + index * 20, 100, 12, 12));
+  const portals12 = Array.from({ length: 12 }, (_, index) => rect('portal-' + index, 10 + index * 20, 200, 12, 12));
+  const saturatedWide = plain(parse.parseInputOverlayRegions({
+    controls: controls40,
+    portals: portals12,
+    right: { width: 120, height: 28, controls: [rect('right-continue', 300, 400, 90, 28)] },
+    left: { width: 96, height: 28, controls: [rect('left-only', 20, 400, 40, 28)] },
+  }));
+  assert.equal(saturatedWide.length, 32, 'an oversubscribed snapshot must still cap the hit table at 32 regions');
+  const wideKeys = saturatedWide.map((item) => [item.x, item.y, item.width, item.height].join(','));
+  assert.equal(new Set(wideKeys).size, wideKeys.length, 'oversubscribed regions must be unique');
+  assert.ok(wideKeys.includes([300, 400, 90, 28].join(',')), 'right-slot coverage must survive oversubscription');
+  assert.ok(wideKeys.includes([20, 400, 40, 28].join(',')), 'left-slot coverage must survive oversubscription');
+  assert.ok(wideKeys.some((key) => controls40.some((item) => key === [item.rect.x, item.rect.y, item.rect.width,
+    item.rect.height].join(','))), 'overlay controls must keep coverage under oversubscription');
+  assert.ok(wideKeys.some((key) => portals12.some((item) => key === [item.rect.x, item.rect.y, item.rect.width,
+    item.rect.height].join(','))), 'overlay portals must keep coverage under oversubscription');
+  assert.ok(wideKeys.every((key) => sourceKeys.includes(key) || portals12.some((item) =>
+    key === [item.rect.x, item.rect.y, item.rect.width, item.rect.height].join(','))),
+  'oversubscribed regions must only contain source rectangles');
 
   assert.equal(parse.parseInputOverlaySideSize({ right: { width: 121.5, height: 28 } }, 'right', 'width'), 121.5);
   assert.equal(parse.parseInputOverlaySideSize({ right: { width: 0, height: 28 } }, 'right', 'width'), 0);
@@ -8511,6 +8649,323 @@ function pluginConfigDetailFixture(bundle) {
     return node;
   };
   return { detail, wrap, sections, section, reset() { sections.length = 0; } };
+}
+
+function checkInputOverlayRightFocusRestore(source) {
+  /*
+   * 右槽焦点恢复护栏（applyInputOverlayMode 里的 rightFocus*）：
+   *   · 按真实 DOM 身份（点中节点或其 [data-slot-item] 所属项）跟踪，不按 aria-label：
+   *     两颗同名铅笔 A/B 各属一项，A 的旧编辑框重试不得在点 B 后继续夺焦；
+   *   · 新的 pointerdown / 焦点切到别的控件 / 原组件内部重挂新焦点 / 目标 detach / 销毁
+   *     都要取消旧重试；宿主焦点交接造成的短暂 window blur + focusout 仍要恢复焦点；
+   *   · 既有输入浮层命中区（含同名铅笔矩形）用例不在本函数内改动。
+   */
+  const makeRig = () => {
+    let now = 1000;
+    const timers = [];
+    let nextTimer = 1;
+    const docListeners = new Map();
+    const winListeners = new Map();
+    const bindStore = (store) => ({
+      add(type, fn, capture) {
+        const list = store.get(type) ?? [];
+        list.push({ fn, capture: capture === true });
+        store.set(type, list);
+      },
+      remove(type, fn, capture) {
+        const list = store.get(type) ?? [];
+        store.set(type, list.filter((item) => item.fn !== fn || item.capture !== (capture === true)));
+      },
+      fire(type, event) {
+        for (const item of (store.get(type) ?? []).slice()) item.fn(event);
+      },
+      size() {
+        let total = 0;
+        for (const list of store.values()) total += list.length;
+        return total;
+      },
+    });
+    const docEvents = bindStore(docListeners);
+    const winEvents = bindStore(winListeners);
+    let doc = null;
+    const element = (tag, attrs = {}, parent = null) => {
+      const node = {
+        tagName: tag.toUpperCase(),
+        attrs: new Map(Object.entries(attrs)),
+        parentElement: parent,
+        children: [],
+        __detached: false,
+        focusCalls: [],
+        getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; },
+        setAttribute(name, value) { this.attrs.set(name, String(value)); },
+        removeAttribute(name) { this.attrs.delete(name); },
+        get isConnected() {
+          let cursor = this;
+          while (cursor !== null && cursor !== undefined) {
+            if (cursor.__detached === true) return false;
+            cursor = cursor.parentElement;
+          }
+          let root = this;
+          while (root.parentElement !== null && root.parentElement !== undefined) root = root.parentElement;
+          return root === doc.body || root === doc.documentElement || root.__attached === true;
+        },
+        contains(other) {
+          let cursor = other;
+          while (cursor !== null && cursor !== undefined) {
+            if (cursor === this) return true;
+            cursor = cursor.parentElement;
+          }
+          return false;
+        },
+        closest(selector) {
+          let cursor = this;
+          while (cursor !== null && cursor !== undefined) {
+            if (selector === '[data-dshm-native-input-right]'
+              && cursor.attrs.has('data-dshm-native-input-right')) return cursor;
+            if (selector === '[data-slot-item]' && cursor.attrs.has('data-slot-item')) return cursor;
+            cursor = cursor.parentElement;
+          }
+          return null;
+        },
+        focus(options) {
+          this.focusCalls.push(options ?? null);
+          if (this.isConnected !== true) return;
+          doc.activeElement = this;
+          docEvents.fire('focusin', { target: this });
+        },
+      };
+      if (parent !== null) parent.children.push(node);
+      return node;
+    };
+    const html = element('html', {});
+    html.__attached = true;
+    const body = element('body', {}, html);
+    const rightRoot = element('div', { 'data-dshm-native-input-right': 's' }, body);
+    const content = element('span', { 'data-dshm-native-input-right-content': 's' }, rightRoot);
+    const itemA = element('div', { 'data-slot-item': '', 'data-plugin': 'dsh-editable-send' }, content);
+    const itemB = element('div', { 'data-slot-item': '', 'data-plugin': 'dsh-continue-button' }, content);
+    const pencilA = element('button', { 'aria-label': '改要发送的文本' }, itemA);
+    const svgA = element('svg', {}, pencilA);
+    const pencilB = element('button', { 'aria-label': '改要发送的文本' }, itemB);
+    const svgB = element('svg', {}, pencilB);
+    const outsideControl = element('button', { 'aria-label': '其它控件' }, body);
+    doc = {
+      documentElement: html,
+      body,
+      head: { appendChild() {}, removeChild() {} },
+      activeElement: body,
+      createElement: () => ({ dataset: {}, style: {}, textContent: '' }),
+      addEventListener: docEvents.add,
+      removeEventListener: docEvents.remove,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const FakeDate = class extends Date {
+      static now() { return now; }
+    };
+    const state = boot(source, 'input-overlay', {
+      globals: {
+        document: doc,
+        setTimeout(run, delay) {
+          const id = nextTimer++;
+          timers.push({ id, run, delay, done: false });
+          return id;
+        },
+        clearTimeout(id) {
+          for (const timer of timers) if (timer.id === id) timer.done = true;
+        },
+        addEventListener: winEvents.add,
+        removeEventListener: winEvents.remove,
+        Date: FakeDate,
+      },
+      documentBody: body,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    });
+    const pending = () => timers.filter((timer) => !timer.done);
+    return {
+      state, doc, body, rightRoot, content, itemA, itemB, pencilA, svgA, pencilB, svgB, outsideControl,
+      element, timers, pending, docEvents, winEvents,
+      advance(ms) { now += ms; },
+      runNext() {
+        const timer = pending()[0];
+        if (timer === undefined) return false;
+        timer.done = true;
+        timer.run();
+        return true;
+      },
+      pointer(target) { docEvents.fire('pointerdown', { target }); },
+      windowFocus() { winEvents.fire('focus', {}); },
+      focusOut(target) {
+        const event = { target, stopped: false, stopImmediatePropagation() { this.stopped = true; } };
+        docEvents.fire('focusout', event);
+        return event;
+      },
+      // 原组件进入内联编辑：铅笔被替换成同项内新输入框，useEffect 自己挂上焦点。
+      openEditor(item, pencil) {
+        pencil.__detached = true;
+        const input = element('input', { 'aria-label': '要发送的文本' }, item);
+        input.focus();
+        return input;
+      },
+      // 模拟宿主交接把 DOM 焦点退回 body（window blur 后），触发原焦点元素的 focusout。
+      hostBlur(from) {
+        winEvents.fire('blur', {});
+        doc.activeElement = body;
+        return this.focusOut(from);
+      },
+    };
+  };
+
+  // ① 短暂窗口 blur：同名铅笔 A 的编辑框被宿主退回 body 后，仍把焦点还给 A 的输入框。
+  {
+    const rig = makeRig();
+    assert.equal(rig.pencilA.getAttribute('aria-label'), rig.pencilB.getAttribute('aria-label'),
+      'fixture: the two pencils must share the same aria-label');
+    rig.pointer(rig.svgA);
+    const inputA = rig.openEditor(rig.itemA, rig.pencilA);
+    const ownA = inputA.focusCalls.length;
+    assert.equal(rig.doc.activeElement, inputA, 'fixture: the component focuses its own editor');
+    const outA = rig.hostBlur(inputA);
+    assert.equal(outA.stopped, true, 'transient host blur on the clicked item must be intercepted');
+    assert.equal(rig.pending().length, 1, 'a restore retry must be scheduled');
+    assert.equal(rig.pending()[0].delay, 0, 'restore starts on the next tick');
+    assert.equal(rig.runNext(), true);
+    assert.equal(inputA.focusCalls.length, ownA + 1, 'the clicked editor must get focus back once');
+    assert.equal(rig.doc.activeElement, inputA, 'focus returns to the original editor');
+    assert.equal(rig.pending().length, 0, 'a settled restore must not keep retrying');
+    assert.equal(rig.runNext(), false);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ② A/B 两个同名控件切换：新 pointerdown 立即取消 A 的旧重试，A 的失焦不再被拦、也不能夺回焦点。
+  {
+    const rig = makeRig();
+    rig.pointer(rig.svgA);
+    const inputA = rig.openEditor(rig.itemA, rig.pencilA);
+    const ownA = inputA.focusCalls.length;
+    const outA = rig.hostBlur(inputA);
+    assert.equal(outA.stopped, true);
+    const stale = rig.pending()[0];
+    assert.ok(stale !== undefined, 'A retry must be pending before switching to B');
+    rig.advance(40);
+    rig.pointer(rig.svgB);
+    assert.equal(stale.done, true, 'new pointerdown must cancel the old retry timer');
+    stale.run();
+    assert.equal(inputA.focusCalls.length, ownA, 'old editor A must never reclaim focus after pointerdown on B');
+    assert.equal(rig.doc.activeElement, rig.body, 'focus must not jump back to A');
+    const lateOldOut = rig.focusOut(inputA);
+    assert.equal(lateOldOut.stopped, false, 'A focusout after pointerdown on B must stay with the plugin');
+    assert.equal(rig.pending().length, 0, 'A focusout must not arm a retry after B was pressed');
+    const inputB = rig.openEditor(rig.itemB, rig.pencilB);
+    const ownB = inputB.focusCalls.length;
+    const outB = rig.hostBlur(inputB);
+    assert.equal(outB.stopped, true, 'B owns the new focus guard, not A');
+    assert.equal(rig.pending().length, 1);
+    rig.runNext();
+    assert.equal(inputB.focusCalls.length, ownB + 1, 'B editor gets focus back once');
+    assert.equal(inputA.focusCalls.length, ownA, 'A editor must stay untouched');
+    assert.equal(rig.doc.activeElement, inputB);
+    assert.equal(rig.pending().length, 0);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ③ 切换焦点：焦点落到别的控件时取消旧重试；即便没有 focusin，恢复回调也不能从新控件手里抢焦点。
+  {
+    const rig = makeRig();
+    rig.pointer(rig.svgA);
+    const inputA = rig.openEditor(rig.itemA, rig.pencilA);
+    const ownA = inputA.focusCalls.length;
+    assert.equal(rig.hostBlur(inputA).stopped, true);
+    const stale = rig.pending()[0];
+    assert.ok(stale !== undefined);
+    rig.advance(40);
+    rig.outsideControl.focus();
+    assert.equal(stale.done, true, 'focus moving to another control must cancel the old retry');
+    stale.run();
+    assert.equal(inputA.focusCalls.length, ownA, 'old editor must not steal focus from the newly focused control');
+    assert.equal(rig.doc.activeElement, rig.outsideControl);
+    assert.equal(rig.pending().length, 0);
+    rig.pointer(rig.svgA);
+    assert.equal(rig.hostBlur(inputA).stopped, true);
+    const noEvent = rig.pending()[0];
+    assert.ok(noEvent !== undefined);
+    rig.doc.activeElement = rig.outsideControl;
+    noEvent.done = true;
+    noEvent.run();
+    assert.equal(inputA.focusCalls.length, ownA, 'a restore callback must yield when another real control owns focus');
+    assert.equal(rig.doc.activeElement, rig.outsideControl);
+    assert.equal(rig.pending().length, 0);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ④ 原组件内部重挂焦点：同一所属项内换了新输入框并自己聚焦，旧编辑框的恢复必须释放。
+  {
+    const rig = makeRig();
+    rig.pointer(rig.svgA);
+    const inputA = rig.openEditor(rig.itemA, rig.pencilA);
+    const ownA = inputA.focusCalls.length;
+    assert.equal(rig.hostBlur(inputA).stopped, true);
+    const stale = rig.pending()[0];
+    assert.ok(stale !== undefined);
+    rig.advance(40);
+    inputA.__detached = true;
+    const remounted = rig.element('input', { 'aria-label': '要发送的文本' }, rig.itemA);
+    remounted.focus();
+    assert.equal(rig.doc.activeElement, remounted);
+    assert.equal(stale.done, true, 'internal re-focus in the same item settles the old restore');
+    stale.run();
+    assert.equal(inputA.focusCalls.length, ownA, 'replaced editor must not steal focus from the remounted editor');
+    assert.equal(rig.doc.activeElement, remounted);
+    assert.equal(rig.pending().length, 0);
+    // 即便没有派发 focusin，只要焦点已经落在同一所属项的新节点上，恢复回调也必须认为已恢复。
+    rig.pointer(rig.svgA);
+    const inputA3 = rig.element('input', {}, rig.itemA);
+    assert.equal(rig.hostBlur(inputA).stopped, true);
+    const again = rig.pending()[0];
+    assert.ok(again !== undefined);
+    rig.doc.activeElement = inputA3;
+    again.done = true;
+    again.run();
+    assert.equal(inputA.focusCalls.length, ownA, 'restore must not pull focus off a sibling node inside the same item');
+    assert.equal(rig.doc.activeElement, inputA3);
+    assert.equal(rig.pending().length, 0);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑤ detach 与销毁释放：detach 目标不再被 focus；销毁取消在途定时器、摘除全部监听且之后不再排重试。
+  {
+    const rig = makeRig();
+    rig.pointer(rig.svgA);
+    const inputA = rig.openEditor(rig.itemA, rig.pencilA);
+    const ownA = inputA.focusCalls.length;
+    assert.equal(rig.hostBlur(inputA).stopped, true);
+    const stale = rig.pending()[0];
+    assert.ok(stale !== undefined);
+    inputA.__detached = true;
+    stale.done = true;
+    stale.run();
+    assert.equal(inputA.focusCalls.length, ownA, 'detached target must not be focused again');
+    assert.equal(rig.pending().length, 0, 'detach releases the retry');
+    assert.equal(rig.runNext(), false);
+    rig.pointer(rig.svgB);
+    const inputB = rig.openEditor(rig.itemB, rig.pencilB);
+    const ownB = inputB.focusCalls.length;
+    assert.equal(rig.hostBlur(inputB).stopped, true);
+    const destroyTimer = rig.pending()[0];
+    assert.ok(destroyTimer !== undefined);
+    for (const stop of rig.state.cleanups) stop();
+    assert.equal(destroyTimer.done, true, 'dispose must cancel the pending restore timer');
+    destroyTimer.run();
+    assert.equal(inputB.focusCalls.length, ownB, 'disposed surface must not keep restoring focus');
+    assert.equal(rig.docEvents.size(), 0, 'document listeners must be removed on dispose');
+    assert.equal(rig.winEvents.size(), 0, 'window listeners must be removed on dispose');
+    rig.advance(10);
+    rig.windowFocus();
+    rig.pointer(rig.svgB);
+    rig.hostBlur(inputB);
+    assert.equal(rig.pending().length, 0, 'no retry may be scheduled after dispose');
+  }
 }
 
 function checkPluginConfig(source, nativeSource = nativeSurface) {
@@ -8903,6 +9358,7 @@ checkInputOverlayProxyMethods(nativeSurface);
 checkInputOverlaySnapshotScript(nativeSurface);
 checkInputOverlaySideAnchors(nativeSurface);
 checkInputOverlayRightSnapshot(nativeSurface);
+checkInputOverlayRightFocusRestore(original);
 checkInputOverlaySurfaceMount(conversationPane);
 checkComposerProjectionCleanup(nativeSurface, conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
@@ -9598,6 +10054,80 @@ if (process.argv.includes('--self-test')) {
   assert.ok(inputOverlayLeftAnchorUnguarded !== nativeSurface,
     'expected input-overlay side-anchor guard mutation anchor was not found');
   assert.throws(() => checkInputOverlaySideAnchors(inputOverlayLeftAnchorUnguarded));
+  // 输入浮层命中表反例：
+  //   · 首组占满 32 条（几何去重正确但预算贪婪按序消耗）⇒ 左右槽/portals 被挤掉，必须判红；
+  //   · 按 id 去重（同 id 不同位置的铅笔被误删、同矩形不同 id 没去掉）⇒ 必须判红；
+  //   · 完全不去重（重复项偷吃预算）⇒ 必须判红。
+  const overlayParserSignature = 'function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {';
+  const replaceOverlayParser = (bodyLines) => {
+    const parserAt = nativeSurface.indexOf(overlayParserSignature);
+    const closeAt = parserAt >= 0 ? nativeSurface.indexOf('\n}\n', parserAt) : -1;
+    assert.ok(parserAt >= 0 && closeAt > parserAt,
+      'expected input-overlay region parser mutation anchor was not found');
+    return nativeSurface.slice(0, parserAt) + overlayParserSignature + '\n' + bodyLines.join('\n') +
+      '\n}\n' + nativeSurface.slice(closeAt + 3);
+  };
+  const overlayParserRows = [
+    "  const controls: Object[] = getArray(root, 'controls') ?? [];",
+    "  const portals: Object[] = getArray(root, 'portals') ?? [];",
+    "  const right: Object | undefined = getRecord(root, 'right');",
+    "  const rightControls: Object[] = right === undefined ? [] : (getArray(right, 'controls') ?? []);",
+    "  const left: Object | undefined = getRecord(root, 'left');",
+    "  const leftControls: Object[] = left === undefined ? [] : (getArray(left, 'controls') ?? []);",
+    "  const rows: Object[] = controls.concat(portals, rightControls, leftControls);",
+    "  const regions: DesktopNativeOverlayRect[] = [];",
+    "  const seen: string[] = [];",
+    "  for (let index = 0; index < rows.length && regions.length < 32; index++) {",
+    "    const rect: Object | undefined = getRecord(rows[index], 'rect');",
+    "    if (rect === undefined) { continue; }",
+    "    const x: number | undefined = getNumber(rect, 'x');",
+    "    const y: number | undefined = getNumber(rect, 'y');",
+    "    const width: number | undefined = getNumber(rect, 'width');",
+    "    const height: number | undefined = getNumber(rect, 'height');",
+    "    if (x === undefined || y === undefined || width === undefined || height === undefined ||",
+    "      !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) ||",
+    "      width <= 0 || height <= 0 || width > 4096 || height > 4096 || Math.abs(x) > 16384 || Math.abs(y) > 16384) {",
+    "      continue;",
+    "    }",
+  ];
+  // 首组占满 32 条：几何去重与顺序都对，但预算按原顺序贪婪消耗，controls 32 条后左右槽消失。
+  const inputOverlayRegionsGreedy32 = replaceOverlayParser(overlayParserRows.concat([
+    "    const key: string = x + ',' + y + ',' + width + ',' + height;",
+    "    if (seen.indexOf(key) >= 0) { continue; }",
+    "    seen.push(key);",
+    "    regions.push({ x: x, y: y, width: width, height: height });",
+    "  }",
+    "  return regions;",
+  ]));
+  assert.ok(inputOverlayRegionsGreedy32 !== nativeSurface,
+    'expected input-overlay greedy-32 mutation anchor was not found');
+  assert.throws(() => checkInputOverlayRightSnapshot(inputOverlayRegionsGreedy32),
+    'letting the first group occupy all 32 regions must fail the input-overlay hit-table gate');
+  // 用 id 错误去重：同 id 不同位置的两颗铅笔只留一颗、同矩形不同 id 的重复项反而漏删。
+  const inputOverlayRegionsDedupeById = replaceOverlayParser(overlayParserRows.concat([
+    "    const row: Object = rows[index];",
+    "    const idValue = row !== null && typeof row === 'object' ? row['id'] : undefined;",
+    "    const key: string = idValue === undefined || idValue === null ? 'row-' + index : 'id-' + String(idValue);",
+    "    if (seen.indexOf(key) >= 0) { continue; }",
+    "    seen.push(key);",
+    "    regions.push({ x: x, y: y, width: width, height: height });",
+    "  }",
+    "  return regions;",
+  ]));
+  assert.ok(inputOverlayRegionsDedupeById !== nativeSurface,
+    'expected input-overlay id-dedupe mutation anchor was not found');
+  assert.throws(() => checkInputOverlayRightSnapshot(inputOverlayRegionsDedupeById),
+    'deduplicating input-overlay rectangles by id must fail the input-overlay hit-table gate');
+  // 完全不去重：重复项偷吃预算并放大响应区。
+  const inputOverlayRegionsNoDedupe = replaceOverlayParser(overlayParserRows.concat([
+    "    regions.push({ x: x, y: y, width: width, height: height });",
+    "  }",
+    "  return regions;",
+  ]));
+  assert.ok(inputOverlayRegionsNoDedupe !== nativeSurface,
+    'expected input-overlay no-dedupe mutation anchor was not found');
+  assert.throws(() => checkInputOverlayRightSnapshot(inputOverlayRegionsNoDedupe),
+    'keeping duplicate input-overlay rectangles must fail the input-overlay hit-table gate');
   const paneInputOverlayNoRevision = conversationPane.replace(
     'this.inputOverlayNativeRevision !== this.inputOverlayCaptureRevision ||', 'false ||');
   assert.ok(paneInputOverlayNoRevision !== conversationPane, 'expected composer revision guard mutation anchor was not found');
@@ -9681,6 +10211,21 @@ if (process.argv.includes('--self-test')) {
   assert.ok(inputOverlayRecoveryUnlimited !== nativeSurface,
     'expected bounded input-overlay retry count guard mutation anchor was not found');
   assert.throws(() => checkInputOverlayTimeoutRecovery(inputOverlayRecoveryUnlimited));
+  // 右槽焦点恢复：新 pointerdown 不取消旧重试 / detach 仍对游离目标调 focus ⇒ 必须判红。
+  const rightFocusNoPointerCancel = original.replace(
+    "\t\t\tclearRightFocusRestore();\n\t\t\tif (rightSlotOf(target) === null) { clearRightPointer(); return; }",
+    "\t\t\tif (rightSlotOf(target) === null) { clearRightPointer(); return; }");
+  assert.ok(rightFocusNoPointerCancel !== original,
+    'expected right-focus pointerdown cancel mutation anchor was not found');
+  assert.throws(() => checkInputOverlayRightFocusRestore(rightFocusNoPointerCancel),
+    'a new pointerdown that keeps the old retry pending must fail the right-focus gate');
+  const rightFocusDetachedRetry = original.replace(
+    "\t\t\tif (target.isConnected !== true) { clearRightFocusRestore(); return; }",
+    "\t\t\tif (false) { clearRightFocusRestore(); return; }");
+  assert.ok(rightFocusDetachedRetry !== original,
+    'expected right-focus detached-target mutation anchor was not found');
+  assert.throws(() => checkInputOverlayRightFocusRestore(rightFocusDetachedRetry),
+    'retrying focus on a detached editor must fail the right-focus gate');
   // 侧栏行内投影：错值也认、或唯一性不再校验 ⇒ fixture 必须红。
   const rowIgnoresTarget = original.replace(
     "if (readHeroOptionsAttr(marker, SIDEBAR_SESSION_ROW_ATTR) !== sessionId) {",
@@ -10237,15 +10782,68 @@ if (process.argv.includes('--self-test')) {
   assert.ok(regionIgnoresItems !== original, 'expected region item scan mutation anchor was not found');
   assert.throws(() => checkConversationRegion(regionIgnoresItems));
   const regionFirstOnly = original.replace(
-    'for (const node of regionSlotNodes(slot)) {',
-    'for (const node of regionSlotNodes(slot).slice(0, 1)) {');
+    'for (const node of regionSlotNodes(slot, sessionId)) {',
+    'for (const node of regionSlotNodes(slot, sessionId).slice(0, 1)) {');
   assert.ok(regionFirstOnly !== original, 'expected region first-node mutation anchor was not found');
   assert.throws(() => checkConversationRegion(regionFirstOnly));
   const regionNoBodySignal = original.replace(
-    'regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY])',
+    'regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY], region.sessionId)',
     'regionBody: false');
   assert.ok(regionNoBodySignal !== original, 'expected region body signal mutation anchor was not found');
   assert.throws(() => checkConversationRegion(regionNoBodySignal));
+  // region17：直接删掉最近槽约束 ⇒ 嵌套子槽项会把外层 header / 正文包装点亮，真实 DOM fixture 必须判红。
+  const regionNearestSlotDropped = original.replace(
+    /if \(!regionSlotItemOwned\(node, name, item\)\) continue;\s*/, '');
+  assert.ok(regionNearestSlotDropped !== original,
+    'expected region nearest-slot ownership mutation anchor was not found');
+  assert.throws(() => checkConversationRegion(regionNearestSlotDropped),
+    'deleting the nearest-slot ownership constraint must fail the nested-slot region fixture');
+  // region17：多根串扰变异 —— 选座退回全文档扫描、去掉主根归属过滤 ⇒ 内嵌根 / 别的会话会污染主面。
+  const regionDocumentScoped = original
+    .replace(/const root = regionScopeRoot\(sessionId\);\s*\n\s*if \(root === null\) return \[\];/,
+      'const root = document;')
+    .replace(/if \(typeof node\.closest === 'function' && node\.closest\('\[data-slot="main\.conversation"\]'\) !== root\) continue;/, '');
+  assert.ok(regionDocumentScoped !== original,
+    'expected region scope-root mutation anchor was not found');
+  assert.equal(regionDocumentScoped.includes('const root = document;'), true,
+    'expected region scope-root mutation must switch to document-wide scanning');
+  assert.throws(() => checkConversationRegion(regionDocumentScoped),
+    'dropping the single-root scope must fail the multi-root / cross-session region fixture');
+  // region 隔离反向变异（conversation-header / conversation-body 两模式）：
+  // 丢隔离规则 / 放宽 visibility / 丢 pointer-events / 丢自身或子树豁免 / 只修头不修正文，逐一判红。
+  const regionIsolationCall = /regionRule\(\s*'([^']*:not\(\s*\[data-dshm-native-region-target\]\s*\)\s*:not\(\s*\[data-dshm-native-region-target\]\s*\*\s*\)[^']*)'\s*\)/
+    .exec(original);
+  assert.ok(regionIsolationCall !== null,
+    'self-test: expected region isolation rule anchor was not found');
+  const regionIsolationText = regionIsolationCall[0];
+  const regionIsolationDropped = original.replace(regionIsolationText, "regionRule('')");
+  assert.ok(regionIsolationDropped !== original, 'self-test: region isolation drop mutation must change the source');
+  assert.throws(() => checkConversationRegion(regionIsolationDropped),
+    'dropping the conversation region isolation rule must fail the region gate');
+  assert.ok(/visibility\s*:\s*hidden\s*!important/.test(regionIsolationText),
+    'self-test: expected region isolation visibility hidden anchor was not found');
+  const regionIsolationVisible = original.replace(regionIsolationText,
+    regionIsolationText.replace(/visibility\s*:\s*hidden\s*!important/, 'visibility:visible!important'));
+  assert.ok(regionIsolationVisible !== original, 'self-test: region visibility weakening mutation must change the source');
+  assert.throws(() => checkConversationRegion(regionIsolationVisible),
+    'weakening region isolation visibility:hidden!important must fail the region gate');
+  const regionIsolationSelfExempt = original.replace(regionIsolationText,
+    regionIsolationText.replace(/:not\(\s*\[data-dshm-native-region-target\]\s*\)/, ''));
+  assert.ok(regionIsolationSelfExempt !== original, 'self-test: region self-exemption mutation must change the source');
+  assert.throws(() => checkConversationRegion(regionIsolationSelfExempt),
+    'hiding the region target itself with the isolation rule must fail the region gate');
+  const regionIsolationSubtreeExempt = original.replace(regionIsolationText,
+    regionIsolationText.replace(/:not\(\s*\[data-dshm-native-region-target\]\s*\*\s*\)/, ''));
+  assert.ok(regionIsolationSubtreeExempt !== original, 'self-test: region subtree-exemption mutation must change the source');
+  assert.throws(() => checkConversationRegion(regionIsolationSubtreeExempt),
+    'hiding the target subtree with the isolation rule must fail the region gate');
+  const regionIsolationHeaderOnly = original.replace(
+    /REGION_MODES\.map\s*\(\s*\(mode\)\s*=>/,
+    "REGION_MODES.filter((mode) => mode === 'conversation-header').map((mode) =>");
+  assert.ok(regionIsolationHeaderOnly !== original,
+    'self-test: regionRule mode-filter mutation anchor was not found');
+  assert.throws(() => checkConversationRegion(regionIsolationHeaderOnly),
+    'isolating only conversation-header but not conversation-body must fail the region gate');
   // hero.frame：官方层当贡献 / ArkUI 缺常量 / 新会话挂载不认唯一 hero，逐一判红。
   const heroFrameOfficialReady = original.replace(
     'if (!heroFrameContributionProbe()) {', 'if (false) {');
@@ -11228,6 +11826,53 @@ function checkConversationRegion(source, nativeSource = nativeSurface, pane = co
   const specs = source.slice(specsStart, specsEnd);
   assert.equal(specs.includes('PLAN_REVIEW') || specs.includes('plan-review-actions'), false,
     'the plan-review-actions mode must never join the conversation region specs');
+  // 新机制（check-region17 真实 DOM 发现）：只隐藏 body 会被非目标后代的显式 visibility:visible
+  // 穿透。conversation-header / conversation-body 两种 region 模式都必须：
+  //   · 在本模式作用域内对 body 的后代（目标元素及其子树之外）强制 visibility:hidden!important
+  //     并 pointer-events:none!important，彻底隔断第三方皮肤/显式可见样式；
+  //   · 目标元素自身与其子树继续 visibility:visible!important；
+  //   · 通过 regionRule() 覆盖 REGION_MODES 全部模式（header + body），不能只修其中一种。
+  const regionCssStart = source.indexOf("regionRule('{background:transparent!important}')");
+  const regionCssEnd = source.indexOf("].join('');", regionCssStart);
+  const regionCss = regionCssStart >= 0 && regionCssEnd > regionCssStart
+    ? source.slice(regionCssStart, regionCssEnd) : '';
+  assert.ok(regionCss.length > 0, 'the conversation region CSS block must stay extractable');
+  const flatRegionCss = regionCss.replace(/'\s*\+\s*'/g, '');
+  const isolationMatch = /([^{}]*body\s+\*\s*:not\(\s*\[data-dshm-native-region-target\]\s*\)\s*:not\(\s*\[data-dshm-native-region-target\]\s*\*\s*\)\s*)\{([^{}]*)\}/.exec(flatRegionCss);
+  assert.ok(isolationMatch !== null,
+    'both conversation-header and conversation-body regions must isolate non-target body descendants ' +
+    'with :not([data-dshm-native-region-target]):not([data-dshm-native-region-target] *)');
+  const isolationSelector = isolationMatch[1];
+  const isolationDecls = new Map();
+  for (const raw of isolationMatch[2].split(';')) {
+    const at = raw.indexOf(':');
+    if (at < 0) continue;
+    isolationDecls.set(raw.slice(0, at).trim().toLowerCase(),
+      raw.slice(at + 1).trim().replace(/\s+/g, ' ').toLowerCase());
+  }
+  assert.ok(/body\s+(?:\*|\s*:not\()/.test(isolationSelector),
+    'region isolation must target body descendants, not only body itself');
+  assert.ok(/^hidden\s*!important$/.test(isolationDecls.get('visibility') ?? ''),
+    'region isolation must force visibility:hidden!important on non-target body descendants ' +
+    '(explicit visibility:visible must not pierce through)');
+
+  if (isolationSelector.includes('regionRule(')) {
+    assert.ok(source.includes('const REGION_MODES = Object.freeze(Object.keys(REGION_SPECS));'),
+      'regionRule() must expand through REGION_MODES so both header and body are isolated');
+    assert.ok(/REGION_MODES\.map\s*\(\s*\(\s*mode\s*\)\s*=>\s*'html\['\s*\+\s*MODE_ATTR\s*\+\s*'="'\s*\+\s*mode\s*\+\s*'"\]'\s*\+\s*suffix\s*\)/
+      .test(source),
+      'regionRule() must emit the html mode scope for every region mode without filtering modes');
+    assert.ok(specs.includes('[MODE_CONVERSATION_HEADER]:') && specs.includes('[MODE_CONVERSATION_BODY]:'),
+      'REGION_SPECS must keep both conversation-header and conversation-body entries');
+  } else {
+    assert.ok(isolationSelector.includes('html[data-dshm-native-plugin-surface="conversation-header"]'),
+      'region isolation selector must include the conversation-header scope');
+    assert.ok(isolationSelector.includes('html[data-dshm-native-plugin-surface="conversation-body"]'),
+      'region isolation selector must include the conversation-body scope');
+  }
+  assert.ok(/\[data-dshm-native-region-target\]\s*\{[^}]*visibility\s*:\s*visible\s*!important/
+    .test(flatRegionCss),
+    'region target itself must stay visibility:visible!important');
   const timers = [];
   const wrappers = [];
   const item = (module) => ({ getAttribute: (name) => (name === 'data-plugin' ? module : null) });
@@ -11247,6 +11892,272 @@ function checkConversationRegion(source, nativeSource = nativeSurface, pane = co
     wrappers.push(entry);
     return entry;
   };
+  // 真实虚拟 DOM：带父子链 / closest / 最近槽 / 属性选择器，供整域 fixture 模拟
+  // scoped-slots 的嵌套包装结构（不是只返回预置 items 的扁平假节点）。
+  const domRoots = [];
+  const parseSelectorParts = (selector) => String(selector).split(',').map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const splitComplexSelector = (part) => {
+    const tokens = [];
+    let current = '';
+    let depth = 0;
+    let quote = '';
+    let pending = ' ';
+    const push = (combinator) => {
+      const compound = current.trim();
+      if (compound.length > 0) {
+        tokens.push({ compound, combinator: tokens.length === 0 ? '' : combinator });
+      }
+      current = '';
+    };
+    for (let index = 0; index < part.length; index += 1) {
+      const ch = part[index];
+      if (quote.length > 0) {
+        current += ch;
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
+      if (ch === '[' || ch === '(') { depth += 1; current += ch; continue; }
+      if (ch === ']' || ch === ')') { depth = Math.max(0, depth - 1); current += ch; continue; }
+      if (depth === 0 && ch === '>') {
+        if (current.trim().length > 0) push(pending);
+        pending = '>';
+        continue;
+      }
+      if (depth === 0 && /\s/.test(ch)) {
+        if (current.trim().length > 0) { push(pending); pending = ' '; }
+        continue;
+      }
+      current += ch;
+    }
+    push(pending);
+    return tokens;
+  };
+  const matchesCompound = (node, compound, scope) => {
+    let rest = compound;
+    while (rest.length > 0) {
+      if (rest.indexOf(':scope') === 0) {
+        if (node !== scope) return false;
+        rest = rest.slice(6);
+        continue;
+      }
+      if (rest[0] === '[') {
+        let end = 1;
+        let quote = '';
+        for (; end < rest.length; end += 1) {
+          const ch = rest[end];
+          if (quote.length > 0) { if (ch === quote) quote = ''; continue; }
+          if (ch === '"' || ch === "'") { quote = ch; continue; }
+          if (ch === ']') break;
+        }
+        if (end >= rest.length) return false;
+        const body = rest.slice(1, end).trim();
+        rest = rest.slice(end + 1);
+        const match = /^([^\s=~^$*|]+)(?:=(?:"([^"]*)"|'([^']*)'|(.*)))?$/.exec(body);
+        if (match === null) return false;
+        const name = match[1];
+        if (typeof node.getAttribute !== 'function' || node.getAttribute(name) === null) return false;
+        const expected = match[2] !== undefined ? match[2] :
+          (match[3] !== undefined ? match[3] : match[4]);
+        if (expected !== undefined && node.getAttribute(name) !== expected) return false;
+        continue;
+      }
+      const nameMatch = /^[*A-Za-z0-9_-]+/.exec(rest);
+      if (nameMatch === null) return false;
+      const name = nameMatch[0].toLowerCase();
+      rest = rest.slice(nameMatch[0].length);
+      if (name !== '*' && name !== String(node.tagName ?? '').toLowerCase()) return false;
+    }
+    return true;
+  };
+  const matchesSelector = (node, selector, scope = null) => {
+    for (const part of parseSelectorParts(selector)) {
+      const tokens = splitComplexSelector(part);
+      if (tokens.length === 0) continue;
+      const matchFrom = (index, current) => {
+        if (!matchesCompound(current, tokens[index].compound, scope)) return false;
+        if (index === 0) return true;
+        if (tokens[index].combinator === '>') {
+          return current.parentElement !== null && matchFrom(index - 1, current.parentElement);
+        }
+        let parent = current.parentElement;
+        while (parent !== null) {
+          if (matchFrom(index - 1, parent)) return true;
+          parent = parent.parentElement;
+        }
+        return false;
+      };
+      if (matchFrom(tokens.length - 1, node)) return true;
+    }
+    return false;
+  };
+  const descendantsOf = (node) => {
+    const out = [];
+    const walk = (current) => {
+      for (const child of current.children) {
+        out.push(child);
+        walk(child);
+      }
+    };
+    walk(node);
+    return out;
+  };
+  const domNode = (tag, attrs = {}, children = []) => {
+    const attributes = new Map(Object.entries(attrs));
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      id: '',
+      parentElement: null,
+      parentNode: null,
+      children: [],
+      classList: { add() {}, remove() {}, contains: () => false },
+      style: { display: 'block', visibility: 'visible' },
+      getBoundingClientRect: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+      getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+      setAttribute: (name, value) => { attributes.set(name, String(value)); },
+      removeAttribute: (name) => { attributes.delete(name); },
+      hasAttribute: (name) => attributes.has(name),
+      matches: (selector) => matchesSelector(node, selector),
+      closest: (selector) => {
+        let current = node;
+        while (current !== null) {
+          if (matchesSelector(current, selector)) return current;
+          current = current.parentElement;
+        }
+        return null;
+      },
+      querySelectorAll: (selector) => descendantsOf(node)
+        .filter((entry) => matchesSelector(entry, selector, node)),
+      querySelector: (selector) => descendantsOf(node)
+        .find((entry) => matchesSelector(entry, selector, node)) ?? null,
+    };
+    Object.defineProperty(node, 'childElementCount', { get: () => node.children.length });
+    for (const child of children) {
+      child.parentElement = node;
+      child.parentNode = node;
+      node.children.push(child);
+    }
+    return node;
+  };
+  const slotNode = (slot, module, isFactory = false, children = []) => domNode('div',
+    isFactory ? { 'data-slot-factory': slot, 'data-plugin': module }
+      : { 'data-slot': slot, 'data-plugin': module }, children);
+  const itemNode = (module) => domNode('div', { 'data-slot-item': '', 'data-plugin': module },
+    [domNode('span', {})]);
+  const factoryChildNode = (slot, module) => domNode('div',
+    { 'data-slot-factory-children': slot + ':qa', 'data-plugin': module }, [domNode('span', {})]);
+  const documentDomNodes = () => {
+    const out = [];
+    for (const root of domRoots) { out.push(root); out.push(...descendantsOf(root)); }
+    return out;
+  };
+  const domQueryAll = (selector) => String(selector).indexOf('style[') === 0 ? [] :
+    documentDomNodes().filter((entry) => matchesSelector(entry, selector));
+  const domQueryOne = (selector) => {
+    if (String(selector).indexOf('style[') === 0) return null;
+    return documentDomNodes().find((entry) => matchesSelector(entry, selector)) ?? null;
+  };
+  /**
+   * 真实会话整域树（对齐 WebUI ConversationMainPanel / ConversationHeader / ConversationContent）：
+   *   main.conversation
+   *     ├ conversation.header → conversation.session.header → actions(list) / utilities(list)
+   *     └ conversation.content (factory)
+   *          └ [data-conversation-content][data-conversation-session=<id>]
+   *               └ conversation.hero.frame → conversation.session → conversation.view(list)
+   *                    / conversation.composer.bar → conversation.composer.dock(list)
+   */
+  const buildConversationRoot = (sessionId, options = {}) => {
+    const actions = slotNode('conversation.session.header.actions', 'dsh-client-ui-conversation',
+      false, options.headerActionItems ?? []);
+    const utilities = slotNode('conversation.session.header.utilities', 'dsh-client-ui-conversation',
+      false, options.headerUtilityItems ?? []);
+    const sessionHeader = slotNode('conversation.session.header', 'dsh-client-ui-conversation',
+      false, [actions, utilities]);
+    const header = slotNode('conversation.header', 'dsh-client-ui-conversation', false, [
+      domNode('header', { 'data-window-drag': '' }, [
+        domNode('div', { 'data-conversation-header-leading': '' }, [
+          slotNode('conversation.header.leading', 'dsh-client-ui-conversation'),
+        ]),
+        sessionHeader,
+      ]),
+    ]);
+    const view = slotNode('conversation.view', 'dsh-client-ui-conversation',
+      false, options.viewItems ?? []);
+    const session = slotNode('conversation.session', 'dsh-client-ui-conversation', false, [view]);
+    const composerDock = slotNode('conversation.composer.dock', 'dsh-client-ui-conversation',
+      false, options.composerDockItems ?? []);
+    const composerBar = slotNode('conversation.composer.bar', 'dsh-client-ui-conversation',
+      false, [composerDock]);
+    const frame = slotNode('conversation.hero.frame', 'dsh-client-ui-conversation',
+      false, [domNode('div', { 'data-conversation-scroll': '' }, [session, composerBar])]);
+    const contentBody = domNode('div', {
+      'data-conversation-content': '',
+      'data-conversation-session': sessionId,
+      'data-conversation-region': 'chat',
+      'data-content-phase': 'active',
+    }, [frame]);
+    const factory = slotNode('conversation.content', 'dsh-client-ui-conversation', true,
+      [contentBody, ...(options.factoryChildren ?? [])]);
+    const root = slotNode('main.conversation', 'dsh-client-ui-conversation', false, [header, factory]);
+    return { root, header, sessionHeader, actions, utilities, factory, contentBody, frame, session, view,
+      composerDock, composerBar };
+  };
+  const buildEmbeddedRoot = (sessionId, options = {}) => {
+    const session = slotNode('conversation.session', 'dsh-client-ui-conversation', false, [
+      slotNode('conversation.view', 'dsh-client-ui-conversation', false, options.viewItems ?? []),
+    ]);
+    const contentBody = domNode('div', {
+      'data-conversation-content': '',
+      'data-conversation-session': sessionId,
+      'data-conversation-region': 'chat',
+      'data-content-phase': 'active',
+    }, [slotNode('conversation.hero.frame', 'dsh-client-ui-conversation', false, [
+      domNode('div', { 'data-conversation-scroll': '' }, [session]),
+    ])]);
+    const factory = slotNode('conversation.content', 'dsh-client-ui-conversation', true,
+      [contentBody, ...(options.factoryChildren ?? [])]);
+    return { root: factory, factory, contentBody, session };
+  };
+  const taggedRegionNodes = () => documentDomNodes()
+    .filter((entry) => entry.hasAttribute('data-dshm-native-region-target'));
+  const legacyWrapperQuery = (selector) => {
+    // 生产选择器只有 `[data-slot="<槽名>"], [data-slot-factory="<槽名>"]`：按出现的
+    // 槽名逐段比对，返回该槽的**全部**包装（同槽多包装 / 工厂包装都要算）。
+    const out = [];
+    for (const part of selector.split('], ')) {
+      const hit = part.match(/data-slot(?:-factory)?="([^"]+)"/);
+      if (hit === null) continue;
+      for (const entry of wrappers) if (entry.slot === hit[1]) out.push(entry.node);
+    }
+    return out;
+  };
+  // 旧的扁平包装桩没有父子链：补一个最小主会话根 + 会话正文标记，让作用域修复后
+  // 这些既有断言仍在“当前目标会话主根”内验证同一语义；真实嵌套 DOM 由 domRoots 覆盖。
+  const legacyMainAttrs = new Map([['data-slot', 'main.conversation'], ['data-plugin', 'dsh-client-ui-conversation']]);
+  const legacyContent = {
+    getAttribute: (name) => (name === 'data-conversation-content' ? ''
+      : (name === 'data-conversation-session' ? 'fixture-session' : null)),
+    closest: (selector) => (matchesSelector(legacyContent, selector) ? legacyContent
+      : (String(selector).indexOf('main.conversation') >= 0 ? legacyMainRoot : null)),
+    matches: (selector) => String(selector).indexOf('data-conversation-content') >= 0,
+  };
+  const legacyMainRoot = {
+    tagName: 'DIV',
+    parentElement: null,
+    getAttribute: (name) => (legacyMainAttrs.has(name) ? legacyMainAttrs.get(name) : null),
+    setAttribute: (name, value) => { legacyMainAttrs.set(name, String(value)); },
+    removeAttribute: (name) => { legacyMainAttrs.delete(name); },
+    hasAttribute: (name) => legacyMainAttrs.has(name),
+    closest: (selector) => (matchesSelector(legacyMainRoot, selector) ? legacyMainRoot : null),
+    matches: (selector) => matchesSelector(legacyMainRoot, selector),
+    querySelectorAll: (selector) => {
+      if (String(selector).indexOf('data-conversation-content') >= 0) return [legacyContent];
+      if (String(selector).indexOf('data-slot-item') >= 0 || String(selector).indexOf('data-slot-children') >= 0) return [];
+      return legacyWrapperQuery(String(selector));
+    },
+    querySelector: (selector) => legacyMainRoot.querySelectorAll(selector)[0] ?? null,
+  };
   const fixture = {
     globals: {
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
@@ -11254,20 +12165,15 @@ function checkConversationRegion(source, nativeSource = nativeSurface, pane = co
       setTimeout: (run) => { timers.push(run); return timers.length; },
       clearTimeout: () => {},
     },
-    querySelector: () => null,
+    conversationBinding: false,
+    querySelector: (selector) => (domRoots.length > 0 ? domQueryOne(selector) : null),
     querySelectorAll: (selector) => {
-      // 生产选择器只有 `[data-slot="<槽名>"], [data-slot-factory="<槽名>"]`：按出现的
-      // 槽名逐段比对，返回该槽的**全部**包装（同槽多包装 / 工厂包装都要算）。
-      const out = [];
-      for (const part of selector.split('], ')) {
-        const hit = part.match(/data-slot(?:-factory)?="([^"]+)"/);
-        if (hit === null) continue;
-        for (const entry of wrappers) if (entry.slot === hit[1]) out.push(entry.node);
-      }
-      return out;
+      if (domRoots.length > 0) return domQueryAll(selector);
+      if (String(selector) === '[data-slot="main.conversation"]') return [legacyMainRoot];
+      return legacyWrapperQuery(String(selector));
     },
   };
-  const reset = () => { wrappers.length = 0; };
+  const reset = () => { wrappers.length = 0; domRoots.length = 0; };
 
   // 无第三方注册：槽在屏但注册方是 stock ⇒ 明确的原生兜底结论，不是失败。
   wrapper('conversation.session.header.actions', 'dsh-client-ui-conversation');
@@ -11351,6 +12257,179 @@ function checkConversationRegion(source, nativeSource = nativeSurface, pane = co
   assert.equal(snapshot.regionBody, true, 'the probe must report body registration for on-demand mounting');
   assert.equal(probeHeader.node.getAttribute('data-dshm-native-region-target'), null);
   for (const stop of probe.cleanups) stop();
+
+  // ── 真实嵌套槽虚拟 DOM（mm-region17）：贴纸/列表项只能命中它自己最近的槽包装。
+  // 头部子树里的非整域子槽（utilities）只让该子槽自己拥有，不能把整个 conversation.header 点亮；
+  // 正文子树里的 view / composer.dock 同理，不能把 main.conversation / conversation.content /
+  // conversation.session 判成被接管，更不能让 regionBody 误报为真。
+  reset();
+  const nestedHeaderTree = buildConversationRoot('fixture-session', {
+    headerUtilityItems: [itemNode('third-party-qa')],
+  });
+  domRoots.push(nestedHeaderTree.root);
+  for (const mode of ['conversation-header', 'conversation-body']) {
+    const nestedHeader = boot(source, mode, fixture);
+    snapshot = nestedHeader.api.snapshot();
+    assert.equal(snapshot.ready, false,
+      mode + ': a third-party item inside conversation.session.header.utilities must not take over the region');
+    assert.equal(snapshot.regionHeader, false,
+      mode + ': a nested utilities item must not report the whole header as third-party');
+    assert.equal(snapshot.regionBody, false,
+      mode + ': a nested header utilities item must not report the body as third-party');
+    assert.equal(snapshot.regionSlot, '');
+    assert.equal(snapshot.regionPlugin, '');
+    assert.equal(taggedRegionNodes().length, 0,
+      mode + ': no wrapper may receive the region target marker for a nested non-region slot item');
+    for (const stop of nestedHeader.cleanups) stop();
+  }
+  assert.equal(nestedHeaderTree.header.getAttribute('data-dshm-native-region-target'), null);
+  assert.equal(nestedHeaderTree.factory.getAttribute('data-dshm-native-region-target'), null);
+
+  reset();
+  const nestedBodyTree = buildConversationRoot('fixture-session', {
+    viewItems: [itemNode('third-party-qa')],
+    composerDockItems: [itemNode('third-party-qa')],
+  });
+  domRoots.push(nestedBodyTree.root);
+  for (const mode of ['conversation-header', 'conversation-body']) {
+    const nestedBody = boot(source, mode, fixture);
+    snapshot = nestedBody.api.snapshot();
+    assert.equal(snapshot.ready, false,
+      mode + ': nested conversation.view / composer.dock items must not take over the whole region');
+    assert.equal(snapshot.regionBody, false,
+      mode + ': nested body sub-slot items must not light up main.conversation / conversation.session');
+    assert.equal(snapshot.regionHeader, false,
+      mode + ': nested body sub-slot items must not light up the header either');
+    assert.equal(snapshot.regionSlot, '');
+    assert.equal(snapshot.regionPlugin, '');
+    assert.equal(taggedRegionNodes().length, 0,
+      mode + ': nested conversation.view items must never tag the outer wrappers');
+    for (const stop of nestedBody.cleanups) stop();
+  }
+  assert.equal(nestedBodyTree.session.getAttribute('data-dshm-native-region-target'), null);
+  assert.equal(nestedBodyTree.view.getAttribute('data-dshm-native-region-target'), null);
+
+  // 真实目标会话同层项：conversation.session.header.actions 是头部整域槽表里的槽，
+  // 它自己的 list 项（官方在前、第三方在后）必须点亮头部；外层 conversation.header 不被标记，
+  // 且同页的正文探针只报 regionHeader=true，regionBody 必须保持 false。
+  reset();
+  const headerTargetTree = buildConversationRoot('fixture-session', {
+    headerActionItems: [itemNode('dsh-client-ui-conversation'), itemNode('third-party-qa')],
+  });
+  domRoots.push(headerTargetTree.root);
+  const headerHit = boot(source, 'conversation-header', fixture);
+  snapshot = headerHit.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a same-slot third-party action item in the target session must light the header');
+  assert.equal(snapshot.error, '');
+  assert.equal(snapshot.regionSlot, 'conversation.session.header.actions');
+  assert.equal(snapshot.regionPlugin, 'third-party-qa');
+  assert.equal(snapshot.sessionId, 'fixture-session');
+  assert.equal(snapshot.regionHeader, true);
+  assert.equal(snapshot.regionBody, false,
+    'a header action item must never leak into the body domain');
+  assert.equal(headerTargetTree.actions.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+  assert.equal(headerTargetTree.header.getAttribute('data-dshm-native-region-target'), null,
+    'the outer conversation.header wrapper must not be tagged for a nested actions item');
+  assert.equal(headerTargetTree.factory.getAttribute('data-dshm-native-region-target'), null);
+  assert.equal(headerTargetTree.session.getAttribute('data-dshm-native-region-target'), null);
+  for (const stop of headerHit.cleanups) stop();
+  assert.equal(headerTargetTree.actions.getAttribute('data-dshm-native-region-target'), null);
+
+  const headerProbeBody = boot(source, 'conversation-body', fixture);
+  snapshot = headerProbeBody.api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'the body probe must stay not-ready when only a header action item is registered');
+  assert.equal(snapshot.regionBody, false);
+  assert.equal(snapshot.regionHeader, true);
+  assert.equal(taggedRegionNodes().length, 0,
+    'the body probe must not tag main.conversation / conversation.content for a header item');
+  for (const stop of headerProbeBody.cleanups) stop();
+
+  // 真实目标会话同层项：conversation.content 工厂自己的 local（factory-children）必须点亮正文；
+  // 头部探针同页只报 regionBody=true，且不能给头部包装打标。
+  reset();
+  const bodyTargetTree = buildConversationRoot('fixture-session', {
+    factoryChildren: [factoryChildNode('conversation.content', 'third-party-qa')],
+  });
+  domRoots.push(bodyTargetTree.root);
+  const bodyHit = boot(source, 'conversation-body', fixture);
+  snapshot = bodyHit.api.snapshot();
+  assert.equal(snapshot.ready, true, 'a same-factory third-party local in the target session must light the body');
+  assert.equal(snapshot.error, '');
+  assert.equal(snapshot.regionSlot, 'conversation.content');
+  assert.equal(snapshot.regionPlugin, 'third-party-qa');
+  assert.equal(snapshot.sessionId, 'fixture-session');
+  assert.equal(snapshot.regionBody, true);
+  assert.equal(snapshot.regionHeader, false);
+  assert.equal(bodyTargetTree.factory.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+  assert.equal(bodyTargetTree.root.getAttribute('data-dshm-native-region-target'), null,
+    'the outer main.conversation wrapper must not be tagged for a factory local');
+  assert.equal(bodyTargetTree.header.getAttribute('data-dshm-native-region-target'), null);
+  for (const stop of bodyHit.cleanups) stop();
+  assert.equal(bodyTargetTree.factory.getAttribute('data-dshm-native-region-target'), null);
+
+  const bodyProbeHeader = boot(source, 'conversation-header', fixture);
+  snapshot = bodyProbeHeader.api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'the header probe must stay not-ready when only a body factory local is registered');
+  assert.equal(snapshot.regionHeader, false);
+  assert.equal(snapshot.regionBody, true);
+  assert.equal(taggedRegionNodes().length, 0,
+    'the header probe must not tag the header for a body factory local');
+  for (const stop of bodyProbeHeader.cleanups) stop();
+
+  // 别的会话不能污染：页面主会话根实际属于 session-B，注入目标仍是 fixture-session；
+  // 即使 session-B 的同层头部项 / 工厂项都在，目标会话也不能 ready / 打标。
+  reset();
+  const foreignMainTree = buildConversationRoot('session-B', {
+    headerActionItems: [itemNode('third-party-qa')],
+    factoryChildren: [factoryChildNode('conversation.content', 'third-party-qa')],
+  });
+  domRoots.push(foreignMainTree.root);
+  for (const mode of ['conversation-header', 'conversation-body']) {
+    const foreign = boot(source, mode, fixture);
+    snapshot = foreign.api.snapshot();
+    assert.equal(snapshot.ready, false,
+      mode + ': another session root must never satisfy the injected target session');
+    assert.equal(snapshot.sessionId, 'fixture-session');
+    assert.equal(snapshot.regionHeader, false);
+    assert.equal(snapshot.regionBody, false);
+    assert.equal(snapshot.regionSlot, '');
+    assert.equal(snapshot.regionPlugin, '');
+    assert.equal(taggedRegionNodes().length, 0,
+      mode + ': a different session root must not receive the region target marker');
+    for (const stop of foreign.cleanups) stop();
+  }
+
+  // 另一个嵌入根（侧栏子会话 / forge ReviewChat）不能让主面误触：文档序把嵌入根放在前面，
+  // 目标会话主根自身没有任何第三方注册；无论嵌入根属于别的会话还是恰好同会话 id，
+  // 主面都不能 ready / regionHeader / regionBody，也不能给嵌入根打标。
+  for (const embeddedSession of ['session-B', 'fixture-session']) {
+    reset();
+    const embedded = buildEmbeddedRoot(embeddedSession, {
+      viewItems: [itemNode('third-party-qa')],
+      factoryChildren: [factoryChildNode('conversation.content', 'third-party-qa')],
+    });
+    const plainMain = buildConversationRoot('fixture-session');
+    domRoots.push(embedded.root, plainMain.root);
+    for (const mode of ['conversation-header', 'conversation-body']) {
+      const embeddedBoot = boot(source, mode, fixture);
+      snapshot = embeddedBoot.api.snapshot();
+      assert.equal(snapshot.ready, false,
+        mode + ': an embedded conversation.content root (' + embeddedSession +
+        ') must not make the main surface ready');
+      assert.equal(snapshot.regionHeader, false,
+        mode + ': an embedded root must not light the header of the main surface');
+      assert.equal(snapshot.regionBody, false,
+        mode + ': an embedded root must not light the body of the main surface');
+      assert.equal(snapshot.regionSlot, '');
+      assert.equal(snapshot.regionPlugin, '');
+      assert.equal(taggedRegionNodes().length, 0,
+        mode + ': the main surface must not tag an embedded root or its own wrappers');
+      for (const stop of embeddedBoot.cleanups) stop();
+    }
+    assert.equal(embedded.factory.getAttribute('data-dshm-native-region-target'), null);
+  }
 
   // 会话 id 缺失：不进入等待、不排重试。
   reset();

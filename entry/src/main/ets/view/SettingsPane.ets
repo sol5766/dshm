@@ -53,8 +53,8 @@ import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProvider
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_NATIVE_PLUGIN_SECTION, DesktopNativePluginSurface } from '../desktop/DesktopNativePluginSurface';
-import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, desktopDomainSlotHas }
-  from '../desktop/DesktopSettingsDomainSlot';
+import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, desktopDomainSectionId,
+  desktopDomainSlotHas, desktopDomainSlotSignature } from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
   from '../desktop/DesktopPluginSections';
@@ -242,6 +242,8 @@ export struct SettingsPane {
   @StorageProp('dshPluginSettingsSections') @Watch('onCatalogChanged') private pluginSectionsJson: string = '[]';
   /** 真实槽位注册表（预检页现读 `ctx.slots.entriesOfSlot`；空 = 尚未到达 / 无注册项）。 */
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
+  /** 图标槽已真实就绪（READY 且非空）的分区 id；加载 / 失效 / 空态不在列内，回退原生图标。 */
+  @State private domainIconReadyIds: string[] = [];
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
@@ -249,83 +251,176 @@ export struct SettingsPane {
   /**
    * 设置窗口 chrome 的原生承接条（settings-domain）。
    *
-   * 原版 `SettingsRoot` 的 header / action / close / notice / trigger 与导航图标在原生壳里
-   * 没有对应容器。这里在面板顶部补一条**实际存在的原生区域**：先由 1vp 预检页现读真实
-   * 注册表，只有确有内容的槽位才挂同源 ArkWeb，空槽不创建 WebView、不占高度、不参与命中。
+   * 原版 `SettingsRoot` 的 header / action / close / notice / trigger 在原生壳里没有
+   * 对应容器。这里只给**确实注册了这些 chrome 槽**的第三方内容留原生区域：空槽不创建
+   * WebView、不占高度、不参与命中；一个 chrome 槽都没注册时整条不渲染，不留额外空隙。
+   * `settings.section.icon` 已按真实映射移到 `desktopNavCell` 的每一行图标位，
+   * 不再在顶部重复挂当前分区图标。
    */
   @Builder
   private settingsDomainChrome() {
-    if (this.desktopPluginSurfaceUrl.length > 0) {
+    if (this.domainChromeVisible()) {
       Column({ space: 4 }) {
-        Row({ space: 8 }) {
-          // 预检页始终只有一块 1vp 透明 ArkWeb；没有第三方注册项时下面一块内容 WebView 都不建。
-          DesktopSettingsDomainRegistry({ launchUrl: this.desktopPluginSurfaceUrl,
-            onRegistrations: (rows: DesktopSettingsDomainRegistration[]): void => {
-              this.domainRegistrations = rows;
-            } })
-          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.section.icon', this.section)) {
-            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              domainSlot: 'settings.section.icon', domainSection: this.section,
-              slotWidth: 16, slotHeight: 16, interactive: false })
-          }
-          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.header')) {
-            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              domainSlot: 'settings.header', slotHeight: 32, interactive: false })
-          }
-          Blank()
-          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger')) {
-            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              domainSlot: 'settings.trigger', slotHeight: 32 })
-          }
-          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.action')) {
-            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              domainSlot: 'settings.action', slotHeight: 32 })
-          }
-          if (desktopDomainSlotHas(this.domainRegistrations, 'settings.close')) {
-            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
-              domainSlot: 'settings.close', slotHeight: 32 })
-          }
-        }.width('100%')
+        if (this.domainChromeRowVisible()) {
+          Row({ space: 8 }) {
+            if (desktopDomainSlotHas(this.domainRegistrations, 'settings.header')) {
+              DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.header'),
+                domainSlot: 'settings.header', slotHeight: 32, interactive: false })
+            }
+            Blank()
+            if (desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger')) {
+              DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.trigger'),
+                domainSlot: 'settings.trigger', slotHeight: 32 })
+            }
+            if (desktopDomainSlotHas(this.domainRegistrations, 'settings.action')) {
+              DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.action'),
+                domainSlot: 'settings.action', slotHeight: 32 })
+            }
+            if (desktopDomainSlotHas(this.domainRegistrations, 'settings.close')) {
+              DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+                domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.close'),
+                domainSlot: 'settings.close', slotHeight: 32 })
+            }
+          }.width('100%')
+        }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.notice')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+            domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.notice'),
             domainSlot: 'settings.notice' })
         }
         if (desktopDomainSlotHas(this.domainRegistrations, 'settings.onboarding')) {
           DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+            domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.onboarding'),
             domainSlot: 'settings.onboarding' })
         }
       }.width('100%').padding({ left: 16, right: 16 })
     }
   }
 
-  build() {
-    Column() {
-      this.settingsDomainChrome()
-      if (this.desktopShortcuts) {
-        Flex({ direction: this.settingsCompact ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
-          this.desktopNavigation()
-          if (this.bodyReady) {
-            if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION) {
-              // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
-              // 两个分支互斥（if/else），任何时刻只挂载一个。
-              this.pluginInterfaceSection()
-            } else if (this.pluginSectionIdOf(this.section).length > 0) {
-              this.pluginOriginalSection()
-            } else {
-              this.options()
-            }
-          }
-        }.layoutWeight(1).width('100%')
-      } else {
-        this.tabBar()
-        Divider().color($r('sys.color.comp_divider'))
-        if (this.bodyReady) { this.options() }
+  /**
+   * 预检页恒挂载（1vp 透明、不参与排版）；没有第三方 chrome 层时不贡献任何空隙。
+   *
+   * 【为什么不再用 `.overlay()`】overlay 的承载层会铺满整个设置面板（DevEco UI layout 里
+   * 是压在左侧导航之上的全内容区 Stack），真机上会挡住导航按钮的点击。改为根 Stack 里
+   * 绝对定位的 1vp 旁挂节点：不占布局、HitTestMode.None 不进命中测试。
+   */
+  @Builder
+  private settingsDomainRegistry() {
+    if (this.desktopPluginSurfaceUrl.length > 0) {
+      Stack() {
+        DesktopSettingsDomainRegistry({ launchUrl: this.desktopPluginSurfaceUrl,
+          onRegistrations: (rows: DesktopSettingsDomainRegistration[]): void => {
+            this.applyDomainRegistrations(rows);
+          } })
       }
+      .width(1)
+      .height(1)
+      .position({ x: 0, y: 0 })
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no-hide-descendants')
+    }
+  }
+
+  private domainChromeRowVisible(): boolean {
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    return desktopDomainSlotHas(this.domainRegistrations, 'settings.header') ||
+      desktopDomainSlotHas(this.domainRegistrations, 'settings.trigger') ||
+      desktopDomainSlotHas(this.domainRegistrations, 'settings.action') ||
+      desktopDomainSlotHas(this.domainRegistrations, 'settings.close');
+  }
+
+  private domainChromeVisible(): boolean {
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    return this.domainChromeRowVisible() ||
+      desktopDomainSlotHas(this.domainRegistrations, 'settings.notice') ||
+      desktopDomainSlotHas(this.domainRegistrations, 'settings.onboarding');
+  }
+
+  /** 分区行是否真实注册了原版图标槽（原生 id 先换算成原版 section id 再比对）。 */
+  private domainIconRegistered(id: string): boolean {
+    if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
+    return desktopDomainSlotHas(this.domainRegistrations, 'settings.section.icon',
+      desktopDomainSectionId(id));
+  }
+
+  /** 图标槽是否已就绪且非空：只有此时才替代原生图标，加载 / 失效 / 空态回退。 */
+  private domainIconReady(id: string): boolean {
+    return this.domainIconRegistered(id) && this.domainIconReadyIds.indexOf(id) >= 0;
+  }
+
+  private onDomainIconVisible(id: string, visible: boolean): void {
+    const listed: boolean = this.domainIconReadyIds.indexOf(id) >= 0;
+    if (!visible) {
+      if (!listed) { return; }
+      this.domainIconReadyIds = this.domainIconReadyIds.filter((row: string): boolean => row !== id);
+      return;
+    }
+    if (listed || !this.domainIconRegistered(id)) { return; }
+    const next: string[] = this.domainIconReadyIds.slice();
+    next.push(id);
+    this.domainIconReadyIds = next;
+  }
+
+  private applyDomainRegistrations(rows: DesktopSettingsDomainRegistration[]): void {
+    this.domainRegistrations = rows;
+    const kept: string[] = this.domainIconReadyIds.filter((id: string): boolean =>
+      desktopDomainSlotHas(rows, 'settings.section.icon', desktopDomainSectionId(id)));
+    if (kept.length !== this.domainIconReadyIds.length) { this.domainIconReadyIds = kept; }
+  }
+
+  /**
+   * 导航行签名：分区 id + 是否注册 + 宿主链接的确定哈希。切换页签不改变签名 ⇒
+   * 行与图标槽原地复用；注册表或宿主链接变化才换 key 重建槽生命周期。
+   */
+  private domainIconSignature(id: string): string {
+    if (!this.domainIconRegistered(id)) { return '0'; }
+    const url: string = this.desktopPluginSurfaceUrl;
+    let hash: number = 0;
+    for (let i = 0; i < url.length; i++) {
+      hash = (hash * 31 + url.charCodeAt(i)) | 0;
+    }
+    return '1|' + (hash >>> 0).toString(16);
+  }
+
+  private desktopNavRowKey(id: string): string {
+    return id + '|' + this.domainIconSignature(id);
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.settingsDomainChrome()
+        if (this.desktopShortcuts) {
+          Flex({ direction: this.settingsCompact ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
+            this.desktopNavigation()
+            if (this.bodyReady) {
+              if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION) {
+                // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
+                // 两个分支互斥（if/else），任何时刻只挂载一个。
+                this.pluginInterfaceSection()
+              } else if (this.pluginSectionIdOf(this.section).length > 0) {
+                this.pluginOriginalSection()
+              } else {
+                this.options()
+              }
+            }
+          }.layoutWeight(1).width('100%')
+        } else {
+          this.tabBar()
+          Divider().color($r('sys.color.comp_divider'))
+          if (this.bodyReady) { this.options() }
+        }
+      }.width('100%').height('100%')
+        .onAppear((): void => {
+          // 见 `bodyReady`：面板先出来，正文下一帧再建。
+          if (!this.bodyReady) { this.bodyReady = true; }
+        })
+      // 注册表预检以 1vp 绝对定位旁挂（不占布局、不参与命中），不再用铺满内容区的 overlay。
+      this.settingsDomainRegistry()
     }.width('100%').height('100%')
-      .onAppear((): void => {
-        // 见 `bodyReady`：面板先出来，正文下一帧再建。
-        if (!this.bodyReady) { this.bodyReady = true; }
-      })
   }
 
   @Builder
@@ -659,9 +754,10 @@ export struct SettingsPane {
    * 目录为空（还没读到）时不动，避免首次打开设置时误跳。
    */
   private onPluginSurfaceUrlChanged(): void {
-    // 换了宿主 / 设置入口时旧注册表不能沿用：先清空，等新预检页回报。
+    // 换了宿主 / 设置入口时旧注册表与图标就绪态不能沿用：先清空，等新预检页回报。
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.domainRegistrations = empty;
+    this.domainIconReadyIds = [];
   }
 
   private onCatalogChanged(): void {
@@ -746,10 +842,13 @@ export struct SettingsPane {
         if (this.desktopPluginSurfaceUrl.length > 0) {
           if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher')) {
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations, 'settings.launcher'),
               domainSlot: 'settings.launcher' })
           }
           if (desktopDomainSlotHas(this.domainRegistrations, 'settings.launcher.notifications')) {
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
+                'settings.launcher.notifications'),
               domainSlot: 'settings.launcher.notifications' })
           }
         }
@@ -772,11 +871,12 @@ export struct SettingsPane {
     List({ space: 4, scroller: this.desktopNavScroller }) {
       ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
-      }, (descriptor: PanelDescriptor): string => descriptor.id)
+      }, (descriptor: PanelDescriptor): string => this.desktopNavRowKey(descriptor.id))
       // 第三方原版分区排在官方导航之后：它们由插件注册，顺序取页面给出的顺序。
       ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
         ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }
-      }, (row: PluginSectionRow): string => PLUGIN_SECTION_ID_PREFIX + row.id)
+      }, (row: PluginSectionRow): string =>
+        this.desktopNavRowKey(PLUGIN_SECTION_ID_PREFIX + row.id))
     }.key('desktopSettingsNavRail')
     .fadingEdge(true)
       .listDirection(Axis.Vertical)
@@ -804,10 +904,11 @@ export struct SettingsPane {
     List({ space: 4, scroller: this.desktopNavScroller }) {
       ForEach(this.sections, (descriptor: PanelDescriptor, index: number): void => {
         ListItem() { this.desktopNavCell(descriptor.id, index) }
-      }, (descriptor: PanelDescriptor): string => descriptor.id)
+      }, (descriptor: PanelDescriptor): string => this.desktopNavRowKey(descriptor.id))
       ForEach(this.pluginSectionRows(), (row: PluginSectionRow): void => {
         ListItem() { this.desktopNavCell(PLUGIN_SECTION_ID_PREFIX + row.id, this.sections.length) }
-      }, (row: PluginSectionRow): string => PLUGIN_SECTION_ID_PREFIX + row.id)
+      }, (row: PluginSectionRow): string =>
+        this.desktopNavRowKey(PLUGIN_SECTION_ID_PREFIX + row.id))
     }.key('desktopSettingsNavStrip')
     .fadingEdge(true)
       .listDirection(Axis.Horizontal)
@@ -822,7 +923,27 @@ export struct SettingsPane {
   private desktopNavCell(id: string, index: number) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 8 }) {
-        Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        /*
+         * 原版 `settings.section.icon` 按导航行 `options.id` 分发（`only: row.id`）：
+         * 这里原位挂 16×16 非交互图标槽。只有真实注册的行才创建 ArkWeb（未注册不建 Web），
+         * 且只有槽 READY 且非空时才隐藏原生图标；加载 / 失效 / 空态继续显示原生图标。
+         * 槽的 section / key 由行签名固定，切换页签不会重建，保证复用。
+         */
+        Stack() {
+          Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
+            .accessibilityLevel('no')
+            .visibility(this.domainIconReady(id) ? Visibility.None : Visibility.Visible)
+          if (this.domainIconRegistered(id)) {
+            DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
+              domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
+                'settings.section.icon', desktopDomainSectionId(id)),
+              domainSlot: 'settings.section.icon', domainSection: desktopDomainSectionId(id),
+              activeSection: desktopDomainSectionId(this.section),
+              slotWidth: 16, slotHeight: 16, interactive: false,
+              onSlotVisible: (visible: boolean): void => { this.onDomainIconVisible(id, visible); } })
+          }
+        }
+        .width(16).height(16).hitTestBehavior(HitTestMode.None)
         Text(this.sectionLabel(id)).fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
       }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%')
