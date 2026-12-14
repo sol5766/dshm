@@ -95,6 +95,38 @@
       "dark": "rgba(255, 255, 255, 0.08)",
       "tolerance": 0,
       "toleranceAlpha": 1
+    },
+    {
+      "id": "hovercard-preview-fill",
+      "domain": "conversation",
+      "token": "desktop_surface_layer1",
+      "cssVar": "--dsw-alias-bg-layer-1",
+      "webui": { "file": "dsh-client-ui-primitives/src/client/HoverCard.module.css", "line": 100,
+        "decl": "background: var(--dsw-alias-bg-layer-1)" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 182, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 337, "dark": true }
+      ],
+      "base": "rgb(255, 255, 255)",
+      "dark": "rgb(35, 35, 36)",
+      "tolerance": 0
+    },
+    {
+      "id": "hovercard-preview-shadow",
+      "domain": "conversation",
+      "token": "desktop_surface_shadow_panel",
+      "cssVar": "--dsw-elevation-panel",
+      "cssLayer": "0 3px 8px 0",
+      "webui": { "file": "dsh-client-ui-primitives/src/client/HoverCard.module.css", "line": 102,
+        "decl": "box-shadow: var(--dsw-elevation-panel)" },
+      "tokens": [
+        { "file": "dsh-client-ui-theme/src/styles/gradient-shadow-text.css", "line": 35, "dark": false },
+        { "file": "dsh-client-ui-theme/src/styles/gradient-shadow-text.css", "line": 35, "dark": true }
+      ],
+      "base": "rgba(0, 0, 0, 0.03)",
+      "dark": "rgba(0, 0, 0, 0.03)",
+      "tolerance": 0,
+      "toleranceAlpha": 1
     }
   ],
   "sites": [
@@ -180,6 +212,26 @@
       ],
       "forbid": [
         { "pattern": "code \\? \\{ color: \\$r\\('app\\.color\\.desktop_card_fill'\\)", "max": 0 }
+      ]
+    },
+    {
+      "id": "inline-projection-preview-card",
+      "domain": "conversation",
+      "file": "entry/src/main/ets/desktop/DesktopNativePluginSurface.ets",
+      "why": "行内投影卡对齐 HoverCard.module.css:93-105 '.preview'：就绪时 bg-layer-1 底色 + radius-lg(16) 圆角 + elevation-panel 近层（0 3px 8px rgba(0,0,0,0.03)）阴影与 offsetY 3；未就绪(bodyReady=false)必须既无底色也无阴影。判据跑在代码视图，import/注释里的常量名不算接线。",
+      "must": [
+        { "pattern": "\\.backgroundColor\\(this\\.rowProjectionMode\\(\\)\\s*\\?\\s*\\(?this\\.bodyReady\\s*\\?\\s*\\$r\\('app\\.color\\.desktop_surface_layer1'\\)\\s*:\\s*Color\\.Transparent\\)?\\s*:\\s*this\\.pageBackground\\(\\)\\)", "min": 1 },
+        { "pattern": "\\.borderRadius\\(this\\.rowProjectionMode\\(\\)\\s*\\?\\s*DESKTOP_RADIUS_LG\\s*:\\s*0\\)", "min": 1 },
+        { "pattern": "\\.shadow\\(\\{\\s*radius:\\s*this\\.rowProjectionMode\\(\\)\\s*&&\\s*this\\.bodyReady\\s*\\?\\s*DESKTOP_ELEVATION_PANEL_RADIUS\\s*:\\s*0,\\s*offsetX:\\s*0,\\s*offsetY:\\s*this\\.rowProjectionMode\\(\\)\\s*&&\\s*this\\.bodyReady\\s*\\?\\s*DESKTOP_ELEVATION_PANEL_OFFSET_Y\\s*:\\s*0,\\s*color:\\s*\\$r\\('app\\.color\\.desktop_surface_shadow_panel'\\)\\s*\\}\\)", "min": 1 }
+      ],
+      "forbid": [
+        { "pattern": "\\.backgroundColor\\(this\\.rowProjectionMode\\(\\)[\\s\\S]{0,240}?desktop_surface_layer2", "max": 0 },
+        { "pattern": "\\.shadow\\(\\{\\s*radius:\\s*this\\.rowProjectionMode\\(\\)[^}]{0,420}?desktop_surface_shadow_prominent", "max": 0 },
+        { "pattern": "\\.shadow\\(\\{\\s*radius:\\s*this\\.rowProjectionMode\\(\\)[^}]{0,420}?\\?\\s*16\\b", "max": 0 },
+        { "pattern": "\\.borderRadius\\(this\\.rowProjectionMode\\(\\)\\s*\\?\\s*16\\b", "max": 0 },
+        { "pattern": "\\.backgroundColor\\(this\\.rowProjectionMode\\(\\)\\s*\\?\\s*\\$r\\('app\\.color\\.desktop_surface_layer1'\\)", "max": 0 },
+        { "pattern": "\\.shadow\\(\\{\\s*radius:\\s*this\\.rowProjectionMode\\(\\)\\s*\\?\\s*DESKTOP_ELEVATION_PANEL_RADIUS", "max": 0 },
+        { "pattern": "offsetY:\\s*this\\.rowProjectionMode\\(\\)\\s*\\?\\s*DESKTOP_ELEVATION_PANEL_OFFSET_Y", "max": 0 }
       ]
     }
   ]

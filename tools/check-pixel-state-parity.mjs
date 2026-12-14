@@ -701,10 +701,11 @@ function synthCss(truth) {
     }
     const declKey = row.webui.file + ':' + row.webui.line;
     const samePlace = [...seen].some((item) => item === declKey);
-    if (!samePlace && row.webui.line >= 2) {
-      put(row.webui.file, row.webui.line - 1, '.probe {');
-      put(row.webui.file, row.webui.line, '  background: var(' + row.cssVar + ');');
-      put(row.webui.file, row.webui.line + 1, '}');
+    if (!samePlace && row.webui.line >= 1) {
+      // 单行规则落在声明的精确行号上：同一 CSS 文件里相邻声明行（如 HoverCard
+      // .preview 的 background:100 与 box-shadow:102）不会互相覆盖花括号。
+      put(row.webui.file, row.webui.line,
+        '.probe { background: var(' + row.cssVar + '); }');
       seen.add(declKey);
     }
   }
@@ -750,6 +751,7 @@ function selfTest(truth, state) {
   cases.push({ name: 'baseline', mutated: judge(truth, baseState), expectFail: false });
 
   const panelFile = 'entry/src/main/ets/desktop/DesktopConversationPane.ets';
+  const projSurfaceFile = 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets';
   const mutations = [
     { name: 'layer1 dark +1 (ΔB=1)', apply: (next) => { next.dark.set('desktop_surface_layer1', '#232325'); } },
     { name: 'drop submit hover token', apply: (next) => { next.dark.delete('desktop_composer_submit_hover'); } },
@@ -824,6 +826,47 @@ function selfTest(truth, state) {
         next.files.set(panelFile, text.slice(0, start) + '      // shadow(DESKTOP_ELEVATION_PANEL_RADIUS / desktop_surface_shadow_panel)\n' +
           text.slice(end + endMarker.length));
       }
+    } },
+    // —— 行内投影卡（HoverCard.module.css .preview）：旧形态/未就绪泄漏/仅注释或 import 必须判红 ——
+    { name: 'row projection fill back to layer2', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        "(this.bodyReady ? $r('app.color.desktop_surface_layer1') : Color.Transparent)",
+        "(this.bodyReady ? $r('app.color.desktop_surface_layer2') : Color.Transparent)"));
+    } },
+    { name: 'row projection shadow color back to prominent', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        "color: $r('app.color.desktop_surface_shadow_panel') })",
+        "color: $r('app.color.desktop_surface_shadow_prominent') })"));
+    } },
+    { name: 'row projection shadow radius hardcoded 16', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        'this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_RADIUS : 0',
+        'this.rowProjectionMode() && this.bodyReady ? 16 : 0'));
+    } },
+    { name: 'row projection radius hardcoded 16', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        '.borderRadius(this.rowProjectionMode() ? DESKTOP_RADIUS_LG : 0)',
+        '.borderRadius(this.rowProjectionMode() ? 16 : 0)'));
+    } },
+    { name: 'row projection fill drawn before ready', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        "(this.bodyReady ? $r('app.color.desktop_surface_layer1') : Color.Transparent)",
+        "$r('app.color.desktop_surface_layer1')"));
+    } },
+    { name: 'row projection shadow drawn before ready (radius ungated)', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        'radius: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_RADIUS : 0',
+        'radius: this.rowProjectionMode() ? DESKTOP_ELEVATION_PANEL_RADIUS : 0'));
+    } },
+    { name: 'row projection shadow offset dropped to 0', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        'this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_OFFSET_Y : 0',
+        '0'));
+    } },
+    { name: 'row projection shadow color only in comment (import keeps constant)', apply: (next) => {
+      next.files.set(projSurfaceFile, (next.files.get(projSurfaceFile) ?? '').replace(
+        "color: $r('app.color.desktop_surface_shadow_panel') })",
+        "color: Color.Transparent })\n      // color: $r('app.color.desktop_surface_shadow_panel') })"));
     } },
   ];
 

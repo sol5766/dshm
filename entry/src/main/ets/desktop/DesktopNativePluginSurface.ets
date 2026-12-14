@@ -11,8 +11,8 @@ import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR,
-  DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
+  DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -6750,23 +6750,27 @@ export struct DesktopNativePluginSurface {
       this.approvalSurfaceMode() ?
       (this.approvalContentHeight > 0 ? this.approvalContentHeight : INLINE_PROBE_HEIGHT) :
       this.inlineMode() ? this.inlineLayoutHeight() : '100%')
-    // 行内投影卡浮在侧栏右侧。WebUI 的浮起行卡是 `HoverCard.module.css:93-105` `.preview`：
-    // `border-radius: var(--dsw-radius-lg)`（16）+ `background: var(--dsw-alias-bg-layer-1)`
-    // + `box-shadow: var(--dsw-elevation-panel)`（`gradient-shadow-text.css:34-35` =
-    // 0.5px stroke + `0 3px 8px rgba(0,0,0,0.03)` + `0 0 16px rgba(0,0,0,0.02)`）。
-    // 原生此前用不透明 `workspace_panel` + 裸 `12` 圆角 + 裸 `offsetY 4`；这里按本仓已定的
-    // 卡片档落地：`desktop_surface_layer2`（≈ bg-layer-1）+ hairline l4 描边 + prominent 影色，
-    // 圆角取 lg(16)。第二层柔光与 stroke 的 `0.5px` 描边在 ArkUI 单 shadow 里表达不出，
-    // 描边由 border 承担，柔光记作平台限制。
+    // 行内投影卡浮在侧栏右侧。真源 `HoverCard.module.css` `.preview`：
+    // `border: 0` + `border-radius: var(--dsw-radius-lg)`（`base.css:21` = 16px，取 `DESKTOP_RADIUS_LG`）
+    // + `background: var(--dsw-alias-bg-layer-1)`（`design-platform.css` 浅色 = bluish-00 #FFFFFF，
+    // 深色 = bluish-875 #232324，对应 `desktop_surface_layer1`）
+    // + `box-shadow: var(--dsw-elevation-panel)`（`gradient-shadow-text.css` =
+    // `0 0 0 0.5px var(--dsw-alias-border-l4)` + `0 3px 8px 0 #00000008` + `0 0 16px 0 #00000005`）。
+    // ArkUI 单 shadow 无法叠加多层：0.5px 描边由 border 承担，颜色核对 `desktop_hairline_l4`
+    // （浅色 #29000000 = rgba(0,0,0,0.16)，深色 #33FFFFFF = #fff3，与 border-l4 一致）；
+    // 第一层投影取 `desktop_surface_shadow_panel`（#08000000 = #00000008）、面板半径 8 / 偏移 3；
+    // 第二层 `0 0 16px 0 #00000005` 的柔光不伪造，记作平台限制。空态（bodyReady=false）
+    // 整条透明，描边与阴影一并收起，不留空壳描边。
     .backgroundColor(this.rowProjectionMode() ?
-      (this.bodyReady ? $r('app.color.desktop_surface_layer2') : Color.Transparent) : this.pageBackground())
+      (this.bodyReady ? $r('app.color.desktop_surface_layer1') : Color.Transparent) : this.pageBackground())
     .borderRadius(this.rowProjectionMode() ? DESKTOP_RADIUS_LG : 0)
-    .border({ width: this.rowProjectionMode() ? DESKTOP_HAIRLINE_BORDER : 0,
+    .border({ width: this.rowProjectionMode() && this.bodyReady ? DESKTOP_HAIRLINE_BORDER : 0,
       color: $r('app.color.desktop_hairline_l4') })
     .clip(this.rowProjectionMode())
-    .shadow({ radius: this.rowProjectionMode() && this.bodyReady ? 16 : 0, offsetX: 0,
+    .shadow({ radius: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_RADIUS : 0,
+      offsetX: 0,
       offsetY: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_OFFSET_Y : 0,
-      color: $r('app.color.desktop_surface_shadow_prominent') })
+      color: $r('app.color.desktop_surface_shadow_panel') })
     // 被动提示的容器不参与命中，ArkWeb 仍能接收按钮区域内的点击。
     // 行内投影：卡浮在侧栏右侧，有内容时整张卡可交互；指针进出卡片都回报宿主，
     // 用来把目标行留一小段宽容期（否则指针从行挪到卡上，卡会先自己收起）。

@@ -76,16 +76,86 @@ function boot(source, mode, fixture = {}) {
     useEffect: (effect) => effect(),
     useCallback: (callback) => callback,
   };
+  // 真实会话绑定夹具：stock ConversationContent 在 [data-conversation-content] 上写出会话 id。
+  // 仅当夹具没有自己处理 [data-conversation-content]（负向/显式 DOM 场景）且未显式
+  // 关闭 conversationBinding 时，才按注入会话提供唯一的真实正文根；绝不把注入 ID 本身当绑定。
+  const baseQueryAll = fixture.querySelectorAll ?? (() => []);
+  const explicitContentQuery = String(baseQueryAll).includes('data-conversation-content');
+  const bindingSession = fixture.conversationBinding === false || explicitContentQuery ? '' :
+    (fixture.globals && typeof fixture.globals.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ === 'string'
+      ? fixture.globals.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ : '');
+  let boundConversationRoot = null;
+  if (bindingSession.length > 0) {
+    const boundAttrs = new Map([
+      ['data-conversation-content', ''],
+      ['data-conversation-session', bindingSession],
+      ['data-content-phase', 'active'],
+    ]);
+    const matchesBound = (selector) => {
+      const text = String(selector).trim();
+      if (text === '[data-conversation-content]') return true;
+      const match = /^\[data-conversation-session="([^"]*)"\]$/.exec(text);
+      return match !== null && boundAttrs.get('data-conversation-session') === match[1];
+    };
+    const root = {
+      tagName: 'DIV',
+      id: '',
+      parentElement: null,
+      parentNode: null,
+      getAttribute: (name) => (boundAttrs.has(name) ? boundAttrs.get(name) : null),
+      setAttribute: (name, value) => { boundAttrs.set(name, String(value)); },
+      removeAttribute: (name) => { boundAttrs.delete(name); },
+      hasAttribute: (name) => boundAttrs.has(name),
+      matches: (selector) => matchesBound(selector),
+      closest: (selector) => (matchesBound(selector) ? root : null),
+      querySelectorAll: (selector) => {
+        let list = [];
+        try { list = baseQueryAll(selector); } catch (error) { list = []; }
+        if (!Array.isArray(list)) return [];
+        return list.filter((entry) => entry !== null && entry !== undefined && entry !== root
+          && typeof entry.closest === 'function'
+          && entry.closest('[data-conversation-content]') === root);
+      },
+      querySelector: (selector) => root.querySelectorAll(selector)[0] ?? null,
+      classList: { add() {}, remove() {}, contains: () => false },
+      getBoundingClientRect: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+      style: { display: 'block', visibility: 'visible' },
+    };
+    boundConversationRoot = root;
+    if (fixture.conversationRootRef !== null && typeof fixture.conversationRootRef === 'object') {
+      fixture.conversationRootRef.root = root;
+    }
+  }
+  const documentQueryAll = (selector) => {
+    const explicit = baseQueryAll(selector);
+    if (selector === '[data-conversation-content]' && boundConversationRoot !== null
+      && (!Array.isArray(explicit) || explicit.length === 0)) return [boundConversationRoot];
+    return explicit;
+  };
+  const readNodeStyle = (node, name) => {
+    try {
+      const style = node !== null && node !== undefined ? node.style : null;
+      if (style === null || style === undefined) return '';
+      if (typeof style[name] === 'string') return style[name];
+      if (typeof style.getPropertyValue === 'function') return String(style.getPropertyValue(name) ?? '');
+    } catch (error) { /* 假节点：视为空样式 */ }
+    return '';
+  };
   const sandbox = {
     __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode,
+    getComputedStyle: (node) => ({
+      display: readNodeStyle(node, 'display'),
+      visibility: readNodeStyle(node, 'visibility'),
+    }),
     __ModuleLoader__: { load: (item) => { apply = item.factory(() => react).apply; } },
     document: {
-      documentElement: node,
+      documentElement: fixture.documentElement ?? node,
       head: { appendChild() {} },
       body: fixture.documentBody ?? null,
       querySelector: fixture.querySelector ?? (() => null),
-      querySelectorAll: fixture.querySelectorAll ?? (() => []),
+      querySelectorAll: documentQueryAll,
       createElement: () => ({ dataset: {} }),
+      createRange: fixture.createRange,
       addEventListener() {},
       removeEventListener() {},
     },
@@ -2013,31 +2083,181 @@ function checkConversationViews(source) {
 
   // 第五轮接线：会话视图面同时是原生「原版助手渲染」入口的注册信号源。
   // 只有第三方槽位计入；空注册报 0，清单逐字透出，供 Workspace 的 onChatBodySlots 使用。
-  const signalBoot = (registered) => boot(source, 'conversation-views', {
-    globals: {
-      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'scope-a',
-      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
-      setTimeout: () => 1,
-      clearTimeout: () => {},
-    },
-    ctx: {
-      slots: {
-        entriesOfSlot: (name) => registered.includes(name)
-          ? [{ module: 'third-party-qa', options: {} }] : [],
-        entries: (name) => registered.includes(name)
-          ? [{ module: 'third-party-qa', options: {} }] : [],
-        subscribe: () => () => {},
+  // 严格隔离（原版真实浏览器回归）：第三方槽位注册只能是真实会话上下文里的信号，
+  // 仅注入 __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__、没有真实会话绑定
+  // （[data-conversation-content][data-conversation-session=...] 的实际正文 DOM
+  // 与该会话的 live 视图登记）时必须报 0，错误会话 / 空会话同理。
+  const makeConversationDom = (sessions = []) => {
+    let roots = [];
+    const selectorMatches = (node, selector) => {
+      const text = String(selector).trim();
+      if (text.length === 0 || /[:>+~]/.test(text)) return false;
+      const clauses = [...text.matchAll(/\[([^\]]+)\]/g)].map((match) => match[1].trim());
+      if (clauses.length === 0) return false;
+      let sawConversationAttr = false;
+      for (const clause of clauses) {
+        const equal = clause.indexOf('=');
+        const name = (equal >= 0 ? clause.slice(0, equal) : clause).trim();
+        if (!name.startsWith('data-conversation-') && name !== 'data-content-phase') return false;
+        if (name.startsWith('data-conversation-')) sawConversationAttr = true;
+        if (equal >= 0) {
+          let value = clause.slice(equal + 1).trim();
+          if ((value.startsWith('"') && value.endsWith('"'))
+            || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+          if (node.getAttribute(name) !== value) return false;
+        } else if (!node.hasAttribute(name)) return false;
+      }
+      return sawConversationAttr;
+    };
+    const makeRoot = (sessionId) => {
+      const attrs = new Map([
+        ['data-conversation-content', ''],
+        ['data-content-phase', typeof sessionId === 'string' && sessionId.length > 0 ? 'active' : 'hero'],
+      ]);
+      if (typeof sessionId === 'string' && sessionId.length > 0) {
+        attrs.set('data-conversation-session', sessionId);
+      }
+      const element = {
+        tagName: 'DIV',
+        getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+        setAttribute: (name, value) => { attrs.set(name, String(value)); },
+        removeAttribute: (name) => { attrs.delete(name); },
+        hasAttribute: (name) => attrs.has(name),
+        matches: (selector) => selectorMatches(element, selector),
+        closest: (selector) => (element.matches(selector) ? element : null),
+        querySelectorAll: (selector) => queryAll(selector).filter((node) => node !== element),
+        querySelector: (selector) => element.querySelectorAll(selector)[0] ?? null,
+        classList: { add() {}, remove() {}, contains: () => false },
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+        style: {},
+        parentElement: null,
+      };
+      return element;
+    };
+    const queryAll = (selector) => {
+      if (typeof selector !== 'string' || selector.length === 0) return [];
+      const out = [];
+      for (const part of selector.split(',')) {
+        for (const root of roots) {
+          if (selectorMatches(root, part) && !out.includes(root)) out.push(root);
+        }
+      }
+      return out;
+    };
+    const setBound = (nextSessions) => {
+      roots = (Array.isArray(nextSessions) ? nextSessions : [nextSessions]).map(makeRoot);
+      return roots;
+    };
+    setBound(sessions);
+    return {
+      get roots() { return roots; },
+      setBound,
+      querySelectorAll: queryAll,
+      querySelector: (selector) => queryAll(selector)[0] ?? null,
+    };
+  };
+  const signalBoot = (slotNames, options = {}) => {
+    const registered = [...slotNames];
+    const subscribers = new Map();
+    const dom = makeConversationDom(options.bound ?? []);
+    const injected = options.injected === undefined ? 'scope-a' : options.injected;
+    const state = boot(source, 'conversation-views', {
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: injected,
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        innerWidth: 1200,
+        innerHeight: 800,
       },
-    },
-    querySelectorAll: () => [],
-  });
-  assert.equal(signalBoot([]).api.snapshot().chatBodySlotCount, 0,
+      ctx: {
+        slots: {
+          entriesOfSlot: (name) => registered.includes(name)
+            ? [{ module: 'third-party-qa', options: {} }] : [],
+          entries: (name) => registered.includes(name)
+            ? [{ module: 'third-party-qa', options: {} }] : [],
+          subscribe: (name, handler) => {
+            if (typeof handler !== 'function') return () => {};
+            if (!subscribers.has(name)) subscribers.set(name, new Set());
+            subscribers.get(name).add(handler);
+            return () => { subscribers.get(name)?.delete(handler); };
+          },
+        },
+      },
+      querySelectorAll: dom.querySelectorAll,
+      querySelector: dom.querySelector,
+      conversationBinding: false,
+    });
+    const hook = state.sandbox.__DSHM_NATIVE_CONVERSATION_VIEWS__;
+    return {
+      ...state,
+      registered,
+      dom,
+      injected,
+      // 真实会话的 React 视图登记（没有任何其它插件视图时同样会发生）。
+      bind: () => {
+        if (typeof hook === 'function') hook(injected, [], '', () => {});
+      },
+      registerSlot: (name) => {
+        if (!registered.includes(name)) registered.push(name);
+        for (const handler of [...(subscribers.get(name) ?? [])]) {
+          try { handler(); } catch (error) { /* 单个订阅者异常不影响断言 */ }
+        }
+      },
+    };
+  };
+
+  // 只有注入 ID、没有真实会话绑定（无正文 DOM / 无 live 视图登记）：必须为 0。
+  const onlyInjected = signalBoot(['conversation.chat.flow']);
+  assert.equal(onlyInjected.api.snapshot().chatBodySlotCount, 0,
+    'an injected session id without a real session binding must not expose third-party body slots');
+  assert.deepEqual(owned(onlyInjected.api.snapshot().chatBodySlotNames), []);
+  onlyInjected.cleanups.forEach((stop) => stop());
+
+  // 空注入会话：即使 DOM 里有正文也不得带出信号。
+  const emptySession = signalBoot(['conversation.chat.flow'], { injected: '', bound: ['scope-a'] });
+  assert.equal(emptySession.api.snapshot().chatBodySlotCount, 0,
+    'an empty injected session must report 0 even when another conversation is mounted');
+  emptySession.cleanups.forEach((stop) => stop());
+
+  // 错误会话：注入 scope-a，真实绑定的是 scope-b（别的会话的 live 登记）：必须为 0。
+  const wrongSession = signalBoot(['conversation.chat.flow'], { bound: ['scope-b'] });
+  wrongSession.sandbox.__DSHM_NATIVE_CONVERSATION_VIEWS__('scope-b', [], '', () => {});
+  assert.equal(wrongSession.api.snapshot().chatBodySlotCount, 0,
+    'a wrong injected session must not leak the real bound conversation body slots');
+  assert.deepEqual(owned(wrongSession.api.snapshot().chatBodySlotNames), []);
+  wrongSession.cleanups.forEach((stop) => stop());
+
+  // 绑定正确：真实正文 DOM + 该会话的 live 登记；无注册报 0，晚注册现读刷新。
+  const signal = signalBoot([], { bound: ['scope-a'] });
+  signal.bind();
+  assert.equal(signal.api.snapshot().chatBodySlotCount, 0,
     'conversation-views must report 0 while no third-party body slot is registered');
-  const signal = signalBoot(['conversation.chat.flow', 'conversation.images.content']);
+  signal.registerSlot('conversation.chat.flow');
+  assert.equal(signal.api.snapshot().chatBodySlotCount, 1,
+    'late third-party body slot registration must refresh the signal on the real bound session');
+  signal.registerSlot('conversation.images.content');
   assert.equal(signal.api.snapshot().chatBodySlotCount, 1,
     'the image factory without a third-party definition must not count');
   assert.deepEqual(owned(signal.api.snapshot().chatBodySlotNames), ['conversation.chat.flow'],
     'the views surface must carry the registered slot name to the native entry');
+
+  // 切换会话绑定：真实正文切到别的会话后必须立刻收口为 0，切回精确会话后恢复。
+  signal.dom.roots[0].setAttribute('data-conversation-session', 'scope-b');
+  assert.equal(signal.api.snapshot().chatBodySlotCount, 0,
+    'switching the bound conversation to another session must withdraw the slot signal');
+  signal.dom.roots[0].setAttribute('data-conversation-session', 'scope-a');
+  assert.equal(signal.api.snapshot().chatBodySlotCount, 1,
+    'restoring the exact conversation binding must restore the real slot signal');
+
+  // 卸载撤销：桥 / hook / 信号全部撤掉，不再保留上一会话的注册清单。
+  signal.cleanups.forEach((stop) => stop());
+  assert.equal(signal.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
+    'unload must withdraw the conversation views bridge');
+  assert.equal(signal.sandbox.__DSHM_NATIVE_CONVERSATION_VIEWS__, undefined,
+    'unload must withdraw the conversation views hook');
+  assert.equal(signal.api.snapshot().chatBodySlotCount, 0,
+    'unload must withdraw the third-party body slot signal');
 }
 
 /*
@@ -2341,20 +2561,48 @@ function checkAssistantRenderChatBodySignal(source) {
     ...(typeof factory === 'function' ? { factory } : {}),
     subscribe: () => () => {}
   });
-  const bootSignal = (registered, options = {}) => boot(source, 'assistant-render', {
-    ctx: { slots: slotsFixture(registered, options.factory) },
-    globals: {
-      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
-      ...(options.target === null ? {} : {
-        __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: options.target ?? { messageId: 'reply', turn: 4, seq: 20 },
-      }),
-      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
-      setTimeout: (run) => { timers.push(run); return timers.length; },
-      clearTimeout: () => {},
-      innerHeight: 800
-    },
-    querySelectorAll: () => []
-  });
+  // 真实会话正文绑定：stock ConversationContent 在 [data-conversation-content] 上写出会话 id。
+  const makeBoundContent = (sessionId) => {
+    const attrs = new Map([
+      ['data-conversation-content', ''],
+      ['data-conversation-session', sessionId],
+    ]);
+    const element = {
+      tagName: 'DIV',
+      parentElement: null,
+      parentNode: null,
+      getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+      setAttribute: (name, value) => { attrs.set(name, String(value)); },
+      removeAttribute: (name) => { attrs.delete(name); },
+      hasAttribute: (name) => attrs.has(name),
+      matches: (selector) => selector === '[data-conversation-content]',
+      closest: (selector) => (selector === '[data-conversation-content]' ? element : null),
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      style: { display: 'block', visibility: 'visible' },
+    };
+    return element;
+  };
+  const bootSignal = (registered, options = {}) => {
+    const boundRoot = options.unbound === true ? null : makeBoundContent(options.boundSession ?? 's');
+    return boot(source, 'assistant-render', {
+      ctx: { slots: slotsFixture(registered, options.factory) },
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+        ...(options.target === null ? {} : {
+          __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: options.target ?? { messageId: 'reply', turn: 4, seq: 20 },
+        }),
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: (run) => { timers.push(run); return timers.length; },
+        clearTimeout: () => {},
+        innerHeight: 800
+      },
+      querySelectorAll: (selector) => selector === '[data-conversation-content]' && boundRoot !== null
+        ? [boundRoot] : [],
+      querySelector: (selector) => selector === '[data-conversation-content]' && boundRoot !== null
+        ? boundRoot : null,
+    });
+  };
 
   // 无注册：计数 0、清单空，不按回复内容启发式点亮入口。
   const empty = bootSignal([]);
@@ -2472,11 +2720,14 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
     'node-family CSS must reveal verified seats instead of deriving the assistant-actions root');
 
   // 夹具：command seat 带节点 id；commandview 槽有一条注册。
+  const commandRootRef = {};
   const commandSeat = {
     getAttribute: (name) => (name === 'data-chat-node-key' ? 'c1' : null),
+    closest: (selector) => selector === '[data-conversation-content]' ? commandRootRef.root : null,
   };
   const timers = [];
   const state = boot(source, 'command-view', {
+    conversationRootRef: commandRootRef,
     ctx: {
       slots: {
         entriesOfSlot: () => [{ module: 'third-party-qa', options: {} }],
@@ -2529,6 +2780,7 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
   assert.ok(nativeSource.includes("'assistant-step', 'command-view', 'tool-node', 'user-node', 'trajectory-node'"),
     'the ArkUI kind whitelist must list all five seat kinds');
 
+  const trajectoryRootRef = {};
   const trajectoryRow = (key) => {
     const attrs = { 'data-trajectory-row-key': key };
     return {
@@ -2536,6 +2788,7 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
       getAttribute: (name) => (name in attrs ? attrs[name] : null),
       setAttribute: (name, value) => { attrs[name] = String(value); },
       removeAttribute: (name) => { delete attrs[name]; },
+      closest: (selector) => selector === '[data-conversation-content]' ? trajectoryRootRef.root : null,
     };
   };
   const trajectoryRows = [trajectoryRow('row-1'), trajectoryRow('row-2')];
@@ -2556,6 +2809,7 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
     module: 'third-party-qa', options: { id: 'trajectory-view' },
   }];
   const trajectoryState = boot(source, 'trajectory-node', {
+    conversationRootRef: trajectoryRootRef,
     ctx: { slots: {
       entriesOfSlot: (name) => (name === 'conversation.trajectory.images' ? trajectoryEntries() : []),
       entries: (name) => (name === 'conversation.trajectory.images' ? trajectoryEntries() : []),
@@ -2608,6 +2862,7 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
     };
     const entry = () => [{ module, options: {} }];
     const blocked = boot(base, 'trajectory-node', {
+      conversationRootRef: trajectoryRootRef,
       ctx: { slots: {
         entriesOfSlot: (name) => (name === 'conversation.trajectory.images' ? entry() : []),
         entries: (name) => (name === 'conversation.trajectory.images' ? entry() : []),
@@ -2632,6 +2887,438 @@ function checkConversationNodeSurface(source, nativeSource = nativeSurface) {
   }
 
   for (const stop of state.cleanups) stop();
+}
+
+/*
+ * 同文档嵌入会话正文根隔离（2026-12-15）：
+ *   · 主会话根与不同会话的可见嵌入根并存时，只让唯一归属目标的根参与，异会话根不阻断；
+ *   · 祖先 display:none / hidden / aria-hidden 的根必须排除，但宿主本身隐藏 body / #root 要兼容；
+ *   · 目标根 0 个 / 重复（含嵌套重复）必须拒绝；没有目标根时注入会话 id 不能证明真实会话；
+ *   · 正文座位扫描、可见标记与几何只作用于目标根，按 closest('[data-conversation-content]')
+ *     排除嵌套子会话；命令 / 工具相同节点 key 不允许跨根命中；
+ *   · 已有精确归属的非节点族 marker（assistant-actions）保留原有绑定行为。
+ */
+function checkConversationRootScoping(source) {
+  const CONTENT_SELECTOR = '[data-conversation-content]';
+  const selectorMatches = (node, selector) => {
+    const text = String(selector).trim();
+    if (text.length === 0) return false;
+    for (const part of text.split(',')) {
+      const clause = part.trim();
+      if (clause.length === 0) continue;
+      if (!clause.includes('[')) {
+        if (clause.startsWith('#')) {
+          if ((node.id || node.getAttribute('id')) === clause.slice(1)) return true;
+          continue;
+        }
+        if (node.tagName === clause.toUpperCase()) return true;
+        continue;
+      }
+      const attrs = [];
+      let rest = clause;
+      const re = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+      let match;
+      while ((match = re.exec(clause)) !== null) {
+        attrs.push({ name: match[1].trim(), value: match[2] });
+        rest = rest.replace(match[0], '');
+      }
+      if (attrs.length === 0 || rest.trim().length > 0) continue;
+      let ok = true;
+      for (const attr of attrs) {
+        const actual = node.getAttribute(attr.name);
+        if (attr.value === undefined) {
+          if (actual === null) { ok = false; break; }
+        } else if (actual !== attr.value) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+    return false;
+  };
+  const createWorld = () => {
+    const elements = [];
+    const make = (tagName, options = {}) => {
+      const attrs = new Map(Object.entries(options.attrs ?? {}));
+      const style = {
+        display: options.display ?? 'block',
+        visibility: options.visibility ?? 'visible',
+      };
+      const pinned = new Map();
+      style.setProperty = (name, value) => { pinned.set(name, String(value)); style[name] = String(value); };
+      style.removeProperty = (name) => { pinned.delete(name); delete style[name]; };
+      style.getPropertyValue = (name) => (pinned.has(name) ? pinned.get(name)
+        : (typeof style[name] === 'string' ? style[name] : ''));
+      const element = {
+        tagName: tagName.toUpperCase(),
+        id: options.id ?? '',
+        attrs,
+        style,
+        pinned,
+        parentElement: null,
+        parentNode: null,
+        childNodes: [],
+        hidden: options.hidden === true,
+        children: { length: options.childrenLength ?? 0 },
+        childElementCount: options.childrenLength ?? 0,
+        textContent: options.textContent ?? '',
+        getAttribute: (name) => (attrs.has(name) ? attrs.get(name) : null),
+        setAttribute: (name, value) => { attrs.set(name, String(value)); },
+        removeAttribute: (name) => { attrs.delete(name); },
+        hasAttribute: (name) => attrs.has(name),
+        matches: (selector) => selectorMatches(element, selector),
+        closest: (selector) => {
+          let node = element;
+          while (node !== null && node !== undefined) {
+            if (typeof node.matches === 'function' && node.matches(selector)) return node;
+            node = node.parentElement;
+          }
+          return null;
+        },
+        querySelectorAll: (selector) => {
+          const out = [];
+          const walk = (parent) => {
+            for (const child of parent.childNodes) {
+              if (child.matches(selector)) out.push(child);
+              walk(child);
+            }
+          };
+          walk(element);
+          return out;
+        },
+        querySelector: (selector) => element.querySelectorAll(selector)[0] ?? null,
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: options.width ?? 800, height: options.height ?? 600 }),
+        classList: { add() {}, remove() {}, contains: () => false },
+      };
+      elements.push(element);
+      return element;
+    };
+    const append = (parent, child) => {
+      child.parentElement = parent;
+      child.parentNode = parent;
+      parent.childNodes.push(child);
+      return child;
+    };
+    const html = make('html');
+    const body = make('body');
+    append(html, body);
+    const rootHost = make('div', { id: 'root' });
+    append(body, rootHost);
+    const doc = {
+      documentElement: html,
+      body,
+      querySelectorAll: (selector) => elements.filter((entry) => entry !== html && entry !== body
+        && entry.matches(selector)),
+      querySelector: (selector) => elements.find((entry) => entry !== html && entry !== body
+        && entry.matches(selector)) ?? null,
+    };
+    return { make, append, html, body, rootHost, doc, elements };
+  };
+  const addRoot = (world, sessionId, parent = world.rootHost) => {
+    const attrs = { 'data-conversation-content': '', 'data-content-phase': 'active' };
+    if (typeof sessionId === 'string' && sessionId.length > 0) attrs['data-conversation-session'] = sessionId;
+    const root = world.make('div', { attrs });
+    world.append(parent, root);
+    return root;
+  };
+  const addHiddenRoot = (world, sessionId, mechanism) => {
+    const wrapper = world.make('div', {
+      attrs: mechanism === 'aria' ? { 'aria-hidden': 'true' }
+        : mechanism === 'hidden' ? { hidden: '' } : {},
+      hidden: mechanism === 'hidden',
+      display: mechanism === 'display' ? 'none' : 'block',
+    });
+    world.append(world.rootHost, wrapper);
+    const root = addRoot(world, sessionId, wrapper);
+    return { wrapper, root };
+  };
+  const addSeat = (world, parent, kind, nodeKey) => {
+    const seat = world.make('div', {
+      attrs: { 'data-chat-flow-kind': kind, 'data-chat-node-key': nodeKey },
+    });
+    world.append(parent, seat);
+    return seat;
+  };
+  const bootWorld = (mode, world, options = {}) => {
+    const registered = options.slots ?? [];
+    const entries = (name) => (registered.includes(name)
+      ? [{ module: 'third-party-qa', options: {} }] : []);
+    return boot(source, mode, {
+      ctx: {
+        slots: {
+          entriesOfSlot: entries,
+          entries,
+          subscribe: () => () => {},
+        },
+      },
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: options.session ?? 's',
+        __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: options.target ?? { messageId: 'reply', turn: 4, seq: 20 },
+        ...(options.actionCardId === undefined ? {} : { __DSHM_NATIVE_PLUGIN_ACTION_CARD_ID__: options.actionCardId }),
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+        innerWidth: 1200,
+        innerHeight: 800,
+      },
+      querySelectorAll: world.doc.querySelectorAll,
+      querySelector: world.doc.querySelector,
+      documentBody: world.body,
+      documentElement: world.html,
+      conversationBinding: false,
+    });
+  };
+  const bindViews = (state, sessionId = 's') => {
+    const hook = state.sandbox.__DSHM_NATIVE_CONVERSATION_VIEWS__;
+    assert.equal(typeof hook, 'function', 'conversation-views hook must exist');
+    hook(sessionId, [], '', () => {});
+  };
+  const geometryLeft = (seat) => seat.style.left ?? seat.style.getPropertyValue('left') ?? '';
+  const LANE_SLOTS = ['conversation.chat.commandview', 'tool.call.toolview', 'conversation.chat.flow'];
+
+  // 正夹具①：同一文档里主会话根与不同会话的可见嵌入根并存 ⇒ 主会话仍唯一绑定。
+  {
+    const world = createWorld();
+    const mainRoot = addRoot(world, 's');
+    const embeddedRoot = addRoot(world, 'other');
+    const mainCommand = addSeat(world, mainRoot, 'command', '7:commandc1');
+    const foreignCommand = addSeat(world, embeddedRoot, 'command', '7:commandc1');
+    const mainTool = addSeat(world, mainRoot, 'tool-call', '9:tool-callt1');
+    const foreignTool = addSeat(world, embeddedRoot, 'tool-call', '9:tool-callt1');
+    const state = bootWorld('node-lane', world, { slots: LANE_SLOTS });
+    let snapshot = state.api.snapshot();
+    assert.equal(snapshot.ready, true, 'a target root must stay ready beside an embedded foreign root');
+    assert.deepEqual(owned(snapshot.seatNodes.map((entry) => entry.kind + ':' + entry.nodeKey)),
+      ['command-view:7:commandc1', 'tool-node:9:tool-callt1'],
+      'only seats inside the target root may be scanned');
+    assert.ok(owned(snapshot.chatBodySlotNames).includes('conversation.chat.flow'),
+      'a sibling foreign root must not block the main session body-slot signal');
+    assert.equal(mainCommand.getAttribute('data-dshm-native-seat-visible'), 'command-view');
+    assert.equal(mainTool.getAttribute('data-dshm-native-seat-visible'), 'tool-node');
+    assert.equal(foreignCommand.getAttribute('data-dshm-native-seat-visible'), null,
+      'a foreign root command seat with the same node key must not be marked visible');
+    assert.equal(foreignTool.getAttribute('data-dshm-native-seat-visible'), null,
+      'a foreign root tool seat with the same node key must not be marked visible');
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+      { key: '7:commandc1', x: 10, y: 20, width: 100, height: 30 },
+      { key: '9:tool-callt1', x: 30, y: 40, width: 120, height: 28 },
+    ] }, 'lane-1'), true);
+    assert.equal(geometryLeft(mainCommand), '10px', 'the target command seat must receive its geometry');
+    assert.equal(geometryLeft(mainTool), '30px', 'the target tool seat must receive its geometry');
+    assert.equal(geometryLeft(foreignCommand), '',
+      'a same-key command seat in another root must not be anchored');
+    assert.equal(geometryLeft(foreignTool), '', 'a same-key tool seat in another root must not be anchored');
+    assert.equal(foreignCommand.getAttribute('data-dshm-native-seat-geometry'), null);
+    assert.equal(foreignTool.getAttribute('data-dshm-native-seat-geometry'), null);
+    snapshot = state.api.snapshot();
+    assert.equal(snapshot.seatAnchored, 2);
+    assert.deepEqual(owned(snapshot.nodeAnchors.map((anchor) => anchor.key)),
+      ['7:commandc1', '9:tool-callt1']);
+    for (const stop of state.cleanups) stop();
+
+    const viewsWorld = createWorld();
+    addRoot(viewsWorld, 's');
+    addRoot(viewsWorld, 'other');
+    const viewsState = bootWorld('conversation-views', viewsWorld, { slots: ['conversation.chat.flow'] });
+    bindViews(viewsState, 's');
+    assert.equal(viewsState.api.snapshot().chatBodySlotCount, 1,
+      'conversation-views must bind the main root even with a visible foreign embedded root');
+    for (const stop of viewsState.cleanups) stop();
+  }
+
+  // 反夹具①：目标会话出现两个可用根（并列 / 嵌套同会话）⇒ 必须拒绝，不挑第一个。
+  for (const nested of [false, true]) {
+    const world = createWorld();
+    const first = addRoot(world, 's');
+    const second = nested ? addRoot(world, 's', first) : addRoot(world, 's');
+    const firstSeat = addSeat(world, first, 'command', '7:commanddup');
+    const secondSeat = addSeat(world, second, 'command', nested ? '7:commanddup2' : '7:commanddup');
+    const state = bootWorld('node-lane', world, { slots: LANE_SLOTS });
+    const snapshot = state.api.snapshot();
+    assert.deepEqual(owned(snapshot.seatNodes.map((entry) => entry.nodeKey)), [],
+      nested ? 'duplicate nested target roots must be rejected' : 'duplicate sibling target roots must be rejected');
+    assert.deepEqual(owned(snapshot.chatBodySlotNames), [],
+      'duplicate target roots must withdraw the body-slot signal');
+    assert.equal(firstSeat.getAttribute('data-dshm-native-seat-visible'), null);
+    assert.equal(secondSeat.getAttribute('data-dshm-native-seat-visible'), null);
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+      { key: '7:commanddup', x: 1, y: 2, width: 10, height: 10 },
+    ] }, 'lane-dup'), false, 'ambiguous target roots must reject geometry');
+    assert.equal(geometryLeft(firstSeat), '', 'no geometry may be applied while target roots are ambiguous');
+    assert.equal(geometryLeft(secondSeat), '', 'no geometry may be applied to the duplicate root');
+    assert.equal(state.api.snapshot().seatAnchored, 0);
+    for (const stop of state.cleanups) stop();
+
+    const viewsWorld = createWorld();
+    const viewsFirst = addRoot(viewsWorld, 's');
+    if (nested) addRoot(viewsWorld, 's', viewsFirst); else addRoot(viewsWorld, 's');
+    const viewsState = bootWorld('conversation-views', viewsWorld, { slots: ['conversation.chat.flow'] });
+    bindViews(viewsState, 's');
+    assert.equal(viewsState.api.snapshot().chatBodySlotCount, 0,
+      nested ? 'duplicate nested target roots must withdraw the views signal'
+        : 'duplicate sibling target roots must withdraw the views signal');
+    for (const stop of viewsState.cleanups) stop();
+  }
+
+  // 嵌套子会话：外层目标根内的嵌套异会话根按 closest('[data-conversation-content]') 归属，
+  // 命令 / 工具同名节点 key 不得从外层目标根扫描 / 标记 / 几何命中。
+  {
+    const world = createWorld();
+    const outerRoot = addRoot(world, 's');
+    const nestedRoot = addRoot(world, 'sub', outerRoot);
+    const outerSeat = addSeat(world, outerRoot, 'command', 'shared-node-key');
+    const nestedSeat = addSeat(world, nestedRoot, 'tool-call', 'shared-node-key');
+    const state = bootWorld('node-lane', world, { slots: LANE_SLOTS });
+    let snapshot = state.api.snapshot();
+    assert.deepEqual(owned(snapshot.seatNodes.map((entry) => entry.kind + ':' + entry.nodeKey)),
+      ['command-view:shared-node-key'], 'a nested sub-session seat must not be attributed to the outer root');
+    assert.equal(outerSeat.getAttribute('data-dshm-native-seat-visible'), 'command-view');
+    assert.equal(nestedSeat.getAttribute('data-dshm-native-seat-visible'), null,
+      'a nested sub-session seat must not be marked visible for the outer root');
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+      { key: 'shared-node-key', x: 5, y: 6, width: 50, height: 20 },
+    ] }, 'lane-nested'), true);
+    assert.equal(geometryLeft(outerSeat), '5px', 'the outer root seat must receive matching geometry');
+    assert.equal(geometryLeft(nestedSeat), '',
+      'a nested sub-session seat with the same node key must not receive outer geometry');
+    snapshot = state.api.snapshot();
+    assert.equal(snapshot.seatAnchored, 1);
+    for (const stop of state.cleanups) stop();
+  }
+
+  // 反夹具②：没有根 / 只有异会话根 ⇒ 注入的会话 id 不能证明真实会话。
+  for (const foreignOnly of [false, true]) {
+    const world = createWorld();
+    if (foreignOnly) {
+      const foreignRoot = addRoot(world, 'other');
+      addSeat(world, foreignRoot, 'command', '7:commandforeign');
+    } else {
+      addSeat(world, world.rootHost, 'command', '7:commandorphan');
+    }
+    const orphanSeat = world.elements.find((entry) => entry.getAttribute('data-chat-flow-kind') === 'command');
+    const state = bootWorld('node-lane', world, { session: 's', slots: LANE_SLOTS });
+    const snapshot = state.api.snapshot();
+    assert.deepEqual(owned(snapshot.seatNodes), [],
+      foreignOnly ? 'a foreign-only root must not expose seats for the injected session'
+        : 'an injected session id without any root must not expose seats');
+    assert.deepEqual(owned(snapshot.chatBodySlotNames), [],
+      'without a target root the injected session id cannot prove the real session');
+    assert.equal(orphanSeat.getAttribute('data-dshm-native-seat-visible'), null);
+    assert.equal(orphanSeat.getAttribute('data-dshm-native-seat-geometry'), null);
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+      { key: '7:commandforeign', x: 1, y: 1, width: 10, height: 10 },
+      { key: '7:commandorphan', x: 1, y: 1, width: 10, height: 10 },
+    ] }, 'lane-noroot'), false, 'without a target root geometry must be rejected');
+    assert.equal(state.api.snapshot().seatAnchored, 0);
+    for (const stop of state.cleanups) stop();
+  }
+  // 已有精确归属的非节点族 marker 保留原有行为（无根也按自身会话属性成立）。
+  {
+    const world = createWorld();
+    const marker = world.make('div', {
+      attrs: {
+        'data-dshm-native-assistant-actions': 'reply',
+        'data-dshm-assistant-session-id': 's',
+      },
+      childrenLength: 2,
+    });
+    world.append(world.rootHost, marker);
+    const state = bootWorld('assistant-actions', world, {
+      session: 's',
+      slots: ['conversation.chat.flow'],
+    });
+    const snapshot = state.api.snapshot();
+    assert.equal(snapshot.ready, true,
+      'a precisely owned non-node marker must keep its original binding without a conversation root');
+    assert.equal(snapshot.status, 'ready');
+    assert.equal(snapshot.children, 2);
+    assert.equal(snapshot.chatBodySlotCount, 1,
+      'the precisely owned marker still proves the session for body-slot registration signals');
+    assert.equal(marker.getAttribute('data-dshm-native-message-toast-owner'), '');
+    for (const stop of state.cleanups) stop();
+  }
+
+  // 祖先隐藏三种机制逐一排除：aria-hidden / hidden / display:none。
+  for (const mechanism of ['aria', 'hidden', 'display']) {
+    const world = createWorld();
+    const hidden = addHiddenRoot(world, 's', mechanism);
+    const hiddenSeat = addSeat(world, hidden.root, 'command', '7:commandhidden');
+    const state = bootWorld('node-lane', world, { slots: LANE_SLOTS });
+    const snapshot = state.api.snapshot();
+    assert.deepEqual(owned(snapshot.seatNodes), [],
+      'a root hidden by an ancestor ' + mechanism + ' must be excluded');
+    assert.deepEqual(owned(snapshot.chatBodySlotNames), [],
+      'a root hidden by an ancestor ' + mechanism + ' must not prove a session');
+    assert.equal(hiddenSeat.getAttribute('data-dshm-native-seat-visible'), null);
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+      { key: '7:commandhidden', x: 1, y: 1, width: 10, height: 10 },
+    ] }, 'lane-hidden-' + mechanism), false, 'a hidden root must reject geometry');
+    assert.equal(geometryLeft(hiddenSeat), '', 'no geometry may reach a hidden root seat');
+    for (const stop of state.cleanups) stop();
+
+    const viewsWorld = createWorld();
+    addHiddenRoot(viewsWorld, 's', mechanism);
+    const viewsState = bootWorld('conversation-views', viewsWorld, { slots: ['conversation.chat.flow'] });
+    bindViews(viewsState, 's');
+    assert.equal(viewsState.api.snapshot().chatBodySlotCount, 0,
+      'conversation-views must reject a root hidden by an ancestor ' + mechanism);
+    for (const stop of viewsState.cleanups) stop();
+  }
+
+  // 隐藏的异会话根不阻断主会话，且其座位不参与扫描 / 几何。
+  {
+    const world = createWorld();
+    const mainRoot = addRoot(world, 's');
+    const mainSeat = addSeat(world, mainRoot, 'command', '7:commandmain');
+    const hidden = addHiddenRoot(world, 'other', 'display');
+    const hiddenSeat = addSeat(world, hidden.root, 'command', '7:commandmain');
+    const state = bootWorld('node-lane', world, { slots: LANE_SLOTS });
+    const snapshot = state.api.snapshot();
+    assert.deepEqual(owned(snapshot.seatNodes.map((entry) => entry.nodeKey)), ['7:commandmain']);
+    assert.equal(mainSeat.getAttribute('data-dshm-native-seat-visible'), 'command-view');
+    assert.equal(hiddenSeat.getAttribute('data-dshm-native-seat-visible'), null);
+    assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane', rects: [
+      { key: '7:commandmain', x: 8, y: 9, width: 80, height: 20 },
+    ] }, 'lane-hidden-foreign'), true);
+    assert.equal(geometryLeft(mainSeat), '8px');
+    assert.equal(geometryLeft(hiddenSeat), '',
+      'a hidden foreign seat with the same key must stay unanchored');
+    for (const stop of state.cleanups) stop();
+  }
+
+  // 宿主本身隐藏 body / #root 必须兼容：目标根仍可用。
+  {
+    const world = createWorld();
+    world.body.setAttribute('hidden', '');
+    world.body.setAttribute('aria-hidden', 'true');
+    world.body.hidden = true;
+    world.body.style.display = 'none';
+    world.rootHost.setAttribute('hidden', '');
+    world.rootHost.hidden = true;
+    world.rootHost.style.display = 'none';
+    const root = addRoot(world, 's');
+    const seat = addSeat(world, root, 'command', '7:commandhost');
+    const state = bootWorld('node-lane', world, { slots: LANE_SLOTS });
+    const snapshot = state.api.snapshot();
+    assert.deepEqual(owned(snapshot.seatNodes.map((entry) => entry.nodeKey)), ['7:commandhost'],
+      'host-hidden body / #root must not exclude the target conversation root');
+    assert.ok(owned(snapshot.chatBodySlotNames).includes('conversation.chat.flow'),
+      'host-hidden body / #root must still prove the real bound session');
+    assert.equal(seat.getAttribute('data-dshm-native-seat-visible'), 'command-view');
+    for (const stop of state.cleanups) stop();
+
+    const viewsWorld = createWorld();
+    viewsWorld.body.setAttribute('hidden', '');
+    viewsWorld.body.hidden = true;
+    viewsWorld.body.style.display = 'none';
+    viewsWorld.rootHost.setAttribute('hidden', '');
+    viewsWorld.rootHost.hidden = true;
+    viewsWorld.rootHost.style.display = 'none';
+    addRoot(viewsWorld, 's');
+    const viewsState = bootWorld('conversation-views', viewsWorld, { slots: ['conversation.chat.flow'] });
+    bindViews(viewsState, 's');
+    assert.equal(viewsState.api.snapshot().chatBodySlotCount, 1,
+      'conversation-views must stay bound when only the host body / #root is hidden');
+    for (const stop of viewsState.cleanups) stop();
+  }
 }
 
 /*
@@ -2660,11 +3347,13 @@ function checkToolNodeCordisSurface(source, nativeSource = nativeSurface) {
   assert.ok(panelBlock.length > 0 && !panelBlock.includes(cordisSlot),
     'the main-panel catalog must never borrow the tool-node Cordis slot');
 
+  const seatRootRef = {};
   const makeSeat = (callId) => {
     const attrs = { 'data-chat-flow-kind': 'tool-call', 'data-chat-node-key': '9:tool-call' + callId };
     const style = new Map();
     return {
       attrs,
+      closest: (selector) => selector === '[data-conversation-content]' ? seatRootRef.root : null,
       style: {
         setProperty: (name, value) => { style.set(name, value); },
         removeProperty: (name) => { style.delete(name); },
@@ -2687,6 +3376,7 @@ function checkToolNodeCordisSurface(source, nativeSource = nativeSurface) {
     JSON.stringify(['@deepseek-ai/dsh-client-ui-cordis']));
   assert.notEqual(bundledSource, source, 'expected the bundled-module anchor for the Cordis gate');
   const bootLane = (module, base = source) => boot(base, 'tool-node', {
+    conversationRootRef: seatRootRef,
     ctx: { slots: {
       entriesOfSlot: (name) => (name === cordisSlot ? [{ module, options: { key: 'self' } }] : []),
       entries: (name) => (name === cordisSlot ? [{ module, options: { key: 'self' } }] : []),
@@ -2771,6 +3461,7 @@ function checkToolNodeCordisSurface(source, nativeSource = nativeSurface) {
     return [];
   };
   const laneState = boot(source, 'node-lane', {
+    conversationRootRef: seatRootRef,
     ctx: { slots: {
       entriesOfSlot: (name) => (name === cordisSlot
         ? [{ module: 'dyn/demo-plugin', options: { key: 'self' } }] : []),
@@ -4781,18 +5472,210 @@ function checkSidebarSessionDetails(source) {
 function checkSidebarSessionRow(source) {
   let markers = [];
   let opened = 0;
-  const slotContent = [];
-  const slotItem = {
-    tagName: 'DIV',
-    textContent: '',
-    getAttribute: () => null,
-    querySelectorAll: (selector) => selector === '*' ? slotContent : [],
+  const ownStyleOf = (node) => (node !== null && node !== undefined && node.style && node.style.__own
+    ? node.style.__own : new Map());
+  const styleSheet = (entries = {}) => {
+    const own = new Map(Object.entries(entries));
+    const inline = {
+      getPropertyValue: (prop) => (own.has(prop) ? String(own.get(prop)) : ''),
+      setProperty: (prop, value) => { own.set(prop, String(value)); },
+      removeProperty: (prop) => { own.delete(prop); },
+    };
+    for (const prop of ['display', 'visibility', 'opacity', 'position', 'width', 'height']) {
+      Object.defineProperty(inline, prop, {
+        get: () => (own.has(prop) ? String(own.get(prop)) : ''),
+        configurable: true,
+      });
+    }
+    inline.__own = own;
+    return inline;
   };
-  const contentButton = () => ({ tagName: 'BUTTON', textContent: '', getAttribute: () => null });
-  const marker = (sessionId = 's') => ({
-    getAttribute: (name) => name === 'data-dshm-native-sidebar-session-row' ? sessionId : null,
-    getBoundingClientRect: () => ({ left: 10, top: 20, right: 210, bottom: 60, width: 200, height: 40 }),
-    querySelectorAll: (selector) => selector === '[data-slot-item]' ? [slotItem] : [],
+  const matchesSimpleSelector = (node, simple) => {
+    const text = simple.trim();
+    if (text.length === 0) return false;
+    if (text === '*') return true;
+    let rest = text;
+    const tagMatch = /^([A-Za-z][A-Za-z0-9-]*)/.exec(rest);
+    if (tagMatch !== null) {
+      if (node.tagName !== tagMatch[1].toUpperCase()) return false;
+      rest = rest.slice(tagMatch[0].length);
+    }
+    const attrPattern = /\[\s*([A-Za-z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\s*\]/g;
+    let consumed = '';
+    let match;
+    while ((match = attrPattern.exec(rest)) !== null) {
+      const name = match[1];
+      const expected = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]);
+      const actual = node.getAttribute(name);
+      if (actual === null) return false;
+      if (expected !== undefined && actual !== expected.trim()) return false;
+      consumed += match[0];
+    }
+    return rest.length === 0 || consumed.length === rest.length;
+  };
+  const matchesSelector = (node, selector) => String(selector).split(',').some((part) => {
+    const pieces = part.trim().split(/\s+/);
+    return matchesSimpleSelector(node, pieces[pieces.length - 1]);
+  });
+  // 真实 DOM 风格的可见性夹具：样式（内联 / 继承 visibility）、子节点、文本节点与几何一致。
+  const makeNode = (spec = {}) => {
+    const attrs = new Map(Object.entries(spec.attrs ?? {}).map(([key, value]) => [key, String(value)]));
+    const childElements = [];
+    const rect = spec.rect ?? { left: 0, top: 0, width: 0, height: 0 };
+    const node = {
+      tagName: String(spec.tagName ?? 'DIV').toUpperCase(),
+      nodeType: 1,
+      parentElement: null,
+      hidden: attrs.has('hidden'),
+      style: styleSheet(spec.style ?? {}),
+      __text: spec.text ?? '',
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+      hasAttribute(name) { return attrs.has(name); },
+      setAttribute(name, value) { attrs.set(name, String(value)); if (name === 'hidden') node.hidden = true; },
+      removeAttribute(name) { attrs.delete(name); if (name === 'hidden') node.hidden = false; },
+      appendChild(child) { child.parentElement = node; childElements.push(child); return child; },
+      replaceChildren(...next) {
+        childElements.length = 0;
+        for (const child of next) node.appendChild(child);
+      },
+      get children() { return childElements; },
+      get childNodes() {
+        const nodes = [];
+        if (node.__text.length > 0) {
+          nodes.push({ nodeType: 3, nodeName: '#text', textContent: node.__text, data: node.__text,
+            nodeValue: node.__text, parentElement: node });
+        }
+        return nodes.concat(childElements);
+      },
+      get textContent() { return node.__text + childElements.map((child) => child.textContent).join(''); },
+      matches(selector) { return matchesSelector(node, selector); },
+      closest(selector) {
+        let current = node;
+        while (current !== null && current !== undefined) {
+          if (matchesSelector(current, selector)) return current;
+          current = current.parentElement;
+        }
+        return null;
+      },
+      contains(other) {
+        let current = other;
+        while (current !== null && current !== undefined) {
+          if (current === node) return true;
+          current = current.parentElement;
+        }
+        return false;
+      },
+      querySelectorAll(selector) {
+        const found = [];
+        const walk = (current) => {
+          for (const child of current.children) {
+            if (matchesSelector(child, selector)) found.push(child);
+            walk(child);
+          }
+        };
+        walk(node);
+        return found;
+      },
+      querySelector(selector) { return node.querySelectorAll(selector)[0] ?? null; },
+      getBoundingClientRect() {
+        let suppressed = ownStyleOf(node).get('display') === 'contents';
+        let current = node;
+        while (current !== null && current !== undefined) {
+          if (ownStyleOf(current).get('display') === 'none') suppressed = true;
+          current = current.parentElement;
+        }
+        const width = suppressed ? 0 : Number(rect.width ?? 0);
+        const height = suppressed ? 0 : Number(rect.height ?? 0);
+        const left = Number(rect.left ?? 0);
+        const top = Number(rect.top ?? 0);
+        return { left, top, right: left + width, bottom: top + height, width, height, x: left, y: top };
+      },
+      getClientRects() {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 ? [box] : [];
+      },
+    };
+    for (const child of spec.children ?? []) node.appendChild(child);
+    return node;
+  };
+  const computedStyle = (node) => {
+    const own = ownStyleOf(node);
+    let visibility = own.has('visibility') ? String(own.get('visibility')) : '';
+    let current = node !== null && node !== undefined ? node.parentElement : null;
+    while (visibility.length === 0 && current !== null && current !== undefined) {
+      const parentOwn = ownStyleOf(current);
+      if (parentOwn.has('visibility')) visibility = String(parentOwn.get('visibility'));
+      current = current.parentElement;
+    }
+    const style = {
+      display: own.has('display') ? String(own.get('display')) : 'block',
+      visibility: visibility.length > 0 ? visibility : 'visible',
+      opacity: own.has('opacity') ? String(own.get('opacity')) : '1',
+    };
+    style.getPropertyValue = (prop) => {
+      if (Object.prototype.hasOwnProperty.call(style, prop)) return style[prop];
+      return own.has(prop) ? String(own.get(prop)) : '';
+    };
+    return style;
+  };
+  const createRange = () => {
+    let target = null;
+    return {
+      selectNodeContents(node) { target = node; },
+      selectNode(node) { target = node; },
+      getClientRects() {
+        if (target === null || target === undefined) return [];
+        const text = typeof target.nodeValue === 'string' ? target.nodeValue : String(target.textContent ?? '');
+        if (text.trim().length === 0) return [];
+        let current = target.nodeType === 3 ? target.parentElement : target;
+        while (current !== null && current !== undefined
+          && ownStyleOf(current).get('display') === 'contents') {
+          current = current.parentElement;
+        }
+        if (current === null || current === undefined) return [];
+        const rect = current.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 ? [rect] : [];
+      },
+      getBoundingClientRect() {
+        const rects = this.getClientRects();
+        return rects[0] ?? { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+      },
+    };
+  };
+  const richButton = (text = 'Pin') => makeNode({
+    tagName: 'BUTTON', text, attrs: { 'aria-label': text },
+    style: { display: 'inline-flex' },
+    rect: { left: 12, top: 24, width: 18, height: 18 },
+  });
+  const wrapContents = (child, depth = 1) => {
+    let current = child;
+    for (let index = 0; index < depth; index += 1) {
+      const wrapper = makeNode({ tagName: 'DIV', style: { display: 'contents' } });
+      wrapper.appendChild(current);
+      current = wrapper;
+    }
+    return current;
+  };
+  const richMarker = (sessionId, content) => {
+    const root = makeNode({
+      tagName: 'DIV', attrs: { 'data-dshm-native-sidebar-session-row': sessionId },
+      style: { display: 'flex', flexDirection: 'column', visibility: 'visible' },
+      rect: { left: 10, top: 20, width: 200, height: 40 },
+    });
+    const slot = makeNode({
+      tagName: 'DIV', attrs: { 'data-slot': 'sidebar.session.row.trailing' }, style: { display: 'contents' },
+    });
+    const item = makeNode({
+      tagName: 'DIV', attrs: { 'data-slot-item': '' }, style: { display: 'contents' },
+    });
+    root.appendChild(slot);
+    slot.appendChild(item);
+    for (const child of content) item.appendChild(child);
+    root.__item = item;
+    return root;
+  };
+  const hiddenTextNode = (text = '隐藏的扩展文本') => makeNode({
+    tagName: 'DIV', text, style: { display: 'none' },
   });
   const state = boot(source, 'sidebar-session-row', {
     globals: {
@@ -4803,9 +5686,11 @@ function checkSidebarSessionRow(source) {
       },
       setTimeout: () => { throw new Error('sidebar-session-row must not schedule a retry'); },
       clearTimeout() {},
+      getComputedStyle: computedStyle,
     },
     querySelectorAll: (selector) => selector === '[data-dshm-native-sidebar-session-row]' ? markers : [],
     documentBody: {},
+    createRange,
   });
   const api = state.api;
 
@@ -4829,38 +5714,184 @@ function checkSidebarSessionRow(source) {
   assert.deepEqual(Object.keys(snapshot).sort(), ['error', 'ready', 'sessionId'],
     'the snapshot must stay the strict read-only sidebar row shape');
 
-  markers = [marker('other')];
+  markers = [richMarker('other', [richButton('Pin')])];
   snapshot = api.snapshot();
   assert.equal(snapshot.ready, false);
   assert.equal(snapshot.error, 'sidebar-session-row-target-mismatch');
 
-  markers = [marker('s'), marker('s')];
+  markers = [richMarker('s', [hiddenTextNode()]), richMarker('s', [hiddenTextNode()])];
   snapshot = api.snapshot();
   assert.equal(snapshot.ready, false);
   assert.equal(snapshot.error, 'sidebar-session-row-ambiguous');
 
-  slotContent.length = 0;
-  markers = [marker('s')];
+  markers = [richMarker('s', [])];
   snapshot = api.snapshot();
   assert.equal(snapshot.ready, false);
   assert.equal(snapshot.error, 'sidebar-session-row-empty');
 
-  slotContent.push(contentButton());
+  // 真实 DOM 的 0 子节点 marker 直接为空，不再有 [data-slot-item] / querySelectorAll 兜底。
+  markers = [makeNode({
+    tagName: 'DIV', attrs: { 'data-dshm-native-sidebar-session-row': 's' },
+    style: { display: 'flex' }, rect: { left: 10, top: 20, width: 200, height: 40 },
+  })];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'a real zero-child marker must stay empty');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  markers = [richMarker('s', [richButton('Pin')])];
   snapshot = api.snapshot();
   assert.equal(snapshot.ready, true);
   assert.equal(snapshot.error, '');
   assert.equal(snapshot.sessionId, 's');
   assert.equal(opened, 0, 'row content growth must never adopt a session');
 
-  slotContent.length = 0;
+  markers = [richMarker('s', [])];
   snapshot = api.snapshot();
   assert.equal(snapshot.ready, false);
   assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  // 真实文本节点（Range 量布局）：contents 包装里的非空文本可见 ⇒ ready。
+  markers = [richMarker('s', [makeNode({
+    tagName: 'SPAN', attrs: { 'data-slot': 'sidebar.session.row.leading' }, text: '日程标记',
+    style: { display: 'contents' }, rect: { left: 0, top: 0, width: 0, height: 0 },
+  })])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true, 'a real non-empty text node inside a contents wrapper must be ready');
+  assert.equal(snapshot.error, '');
+
+  // 零尺寸真实元素 / 零布局文本容器都不得 ready。
+  markers = [richMarker('s', [makeNode({
+    tagName: 'BUTTON', style: { display: 'inline-flex' }, rect: { left: 10, top: 20, width: 0, height: 0 },
+  })])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'a zero-size real button must never be ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  markers = [richMarker('s', [makeNode({
+    tagName: 'DIV', attrs: { 'data-slot': 'sidebar.session.row.trailing' }, text: '零尺寸文本',
+    style: { display: 'block' }, rect: { left: 10, top: 20, width: 0, height: 0 },
+  })])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'text inside a zero-size box must never be ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  // ── 真实标记匹配但被隐藏的内容：只有 display:none 的文本 / 嵌套 display:contents /
+  //    visibility:hidden 都不算内容，必须报 sidebar-session-row-empty（绝不是
+  //    target-mismatch，因为标记值逐字等于注入会话）；heroOptionsUsableContent 只看
+  //    textContent / 语义元素，退回它会把这些隐藏文本误判成 ready。
+  markers = [richMarker('s', [hiddenTextNode()])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.sessionId, 's');
+  assert.equal(snapshot.ready, false,
+    'real matching marker whose only content is display:none text must never be ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty',
+    'hidden text under a matching marker must report empty, never target-mismatch');
+
+  // display:none 落在 item 包装本身（文本节点直接挂在被隐藏的 item 上）。
+  const hiddenItemMarker = richMarker('s', []);
+  hiddenItemMarker.__item.__text = '仅隐藏的文本节点';
+  hiddenItemMarker.__item.style.setProperty('display', 'none');
+  markers = [hiddenItemMarker];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'a display:none [data-slot-item] carrying a text node must not count as content');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  // 嵌套 display:contents 包装里只有 display:none 的文本 ⇒ 仍为空。
+  markers = [richMarker('s', [wrapContents(hiddenTextNode('深层隐藏文本'), 3)])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'nested display:contents wrappers around display:none text must still report empty');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  // visibility:hidden（自声明 / 祖先继承）里的真实 button 也不可见 ⇒ 空。
+  markers = [richMarker('s', [makeNode({
+    tagName: 'DIV', text: '不可见文本', style: { visibility: 'hidden' },
+  })])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'visibility:hidden text must never be marked ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  markers = [richMarker('s', [makeNode({
+    tagName: 'DIV', style: { visibility: 'hidden' }, children: [wrapContents(richButton('Hidden pin'), 2)],
+  })])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'a real button under inherited visibility:hidden must not count as visible content');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  const hiddenVisibilityItem = richMarker('s', [wrapContents(richButton('Hidden item pin'), 1)]);
+  hiddenVisibilityItem.__item.style.setProperty('visibility', 'hidden');
+  markers = [hiddenVisibilityItem];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'a visibility:hidden [data-slot-item] must hide its button content');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  // 嵌套 display:contents 包装里的真实非零 button ⇒ 恢复 ready。
+  const visibleNested = richMarker('s', [wrapContents(richButton('Pin'), 4)]);
+  markers = [visibleNested];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true,
+    'a real non-zero button inside nested display:contents wrappers must make the row ready');
+  assert.equal(snapshot.error, '');
+  assert.equal(snapshot.sessionId, 's');
+  assert.equal(opened, 0, 'visibility recovery must never adopt a session');
+
+  // 由隐藏文本切换成真实非零 button ⇒ 同一锚点恢复 ready；再隐藏 ⇒ 退回 empty。
+  const toggled = richMarker('s', [hiddenTextNode()]);
+  markers = [toggled];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+  toggled.__item.replaceChildren(wrapContents(richButton('Pin'), 2));
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true,
+    'replacing hidden text with a real non-zero button must restore ready on the same marker');
+  assert.equal(snapshot.error, '');
+  toggled.__item.replaceChildren(wrapContents(hiddenTextNode('再次隐藏'), 2));
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false,
+    'hiding the real button again must drop the row back to not ready');
+  assert.equal(snapshot.error, 'sidebar-session-row-empty');
+
+  // 切目标：内容隐藏 / 可见都不得动摇精确目标保护；错值恒报 target-mismatch。
+  toggled.setAttribute('data-dshm-native-sidebar-session-row', 'other');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-target-mismatch',
+    'exact target mismatch must win over hidden content');
+  toggled.setAttribute('data-dshm-native-sidebar-session-row', 's');
+  toggled.__item.replaceChildren(richButton('Pin'));
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+  toggled.setAttribute('data-dshm-native-sidebar-session-row', 'other');
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-target-mismatch',
+    'exact target mismatch must stay guarded even with visible real content');
+
+  // 重复锚点：即使两条都带真实可见 button，也必须报 ambiguous，绝不挑第一条。
+  markers = [richMarker('s', [richButton('Pin')]), richMarker('s', [richButton('Pin')])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false, 'duplicate matching markers with visible content must stay ambiguous');
+  assert.equal(snapshot.error, 'sidebar-session-row-ambiguous');
+  markers = [richMarker('s', [hiddenTextNode()]), richMarker('s', [hiddenTextNode()])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, false);
+  assert.equal(snapshot.error, 'sidebar-session-row-ambiguous',
+    'duplicate matching markers with only hidden text must still report ambiguous');
+
+  // 销毁前的正例，确保卸载发生在 ready 状态也能撤干净。
+  markers = [richMarker('s', [richButton('Pin')])];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
 
   for (const stop of state.cleanups) stop();
   assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined, 'the probe bridge must be removed on unload');
   assert.equal(state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
     'the root mode attribute must be removed on unload');
+  assert.equal(api.snapshot().ready, false, 'a destroyed row projection must never report ready');
   assert.equal(opened, 0);
 }
 
@@ -5090,15 +6121,23 @@ function checkSlotSurfaceTier(source, pane) {
   const separators = (source.match(/strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)/gu) ?? []).length;
   assert.ok(separators >= 2, 'the menu separators must paint border-l2, not the generic workspace border');
 
-  // 行内投影卡：卡片档（layer2 + l4 描边 + lg 圆角 + elevation offsetY token）。
-  assert.ok(source.includes('(this.bodyReady ? $r(\'app.color.desktop_surface_layer2\') : Color.Transparent) : this.pageBackground())'),
-    'the row projection card must sit on the layer-2 card surface');
+  // 行内投影卡：真源 `HoverCard.module.css:93-105` `.preview` =
+  // r-lg(16) + bg-layer-1 + elevation-panel（0.5px border-l4 + panel shadow），
+  // 空态（bodyReady=false）整条透明，描边与阴影一并收起。
+  assert.ok(source.includes('(this.bodyReady ? $r(\'app.color.desktop_surface_layer1\') : Color.Transparent) : this.pageBackground())'),
+    'the row projection card must sit on the layer-1 preview surface');
+  assert.equal(source.includes("(this.bodyReady ? $r('app.color.desktop_surface_layer2') : Color.Transparent) : this.pageBackground())"),
+    false, 'the row projection card must not fall back to the old layer-2 card surface');
   assert.ok(source.includes('.borderRadius(this.rowProjectionMode() ? DESKTOP_RADIUS_LG : 0)'),
     'the row projection card must take radius-lg like the WebUI hover card');
-  assert.ok(source.includes('color: $r(\'app.color.desktop_hairline_l4\') })'),
-    'the row projection card must carry the hairline l4 stroke');
-  assert.ok(source.includes('offsetY: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_OFFSET_Y : 0'),
+  assert.ok(source.includes('.border({ width: this.rowProjectionMode() && this.bodyReady ? DESKTOP_HAIRLINE_BORDER : 0,\n      color: $r(\'app.color.desktop_hairline_l4\') })'),
+    'the row projection card must carry the hairline l4 stroke only once bodyReady');
+  assert.ok(source.includes('.shadow({ radius: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_RADIUS : 0,'),
+    'the row projection card must use the real elevation-panel radius once bodyReady');
+  assert.ok(source.includes('offsetY: this.rowProjectionMode() && this.bodyReady ? DESKTOP_ELEVATION_PANEL_OFFSET_Y : 0,'),
     'the row projection card must use the shared elevation offset');
+  assert.ok(source.includes("color: $r('app.color.desktop_surface_shadow_panel') })"),
+    'the row projection card shadow must use the elevation-panel shadow token');
   assert.equal(source.includes('.borderRadius(this.rowProjectionMode() ? 12 : 0)'), false,
     'a bare 12 radius on the projection card is the old self-invented tier');
 
@@ -7560,6 +8599,7 @@ checkAssistantActions(original);
 checkActionCard(original);
 checkAssistantRenderChatBodySignal(original);
 checkConversationNodeSurface(original);
+checkConversationRootScoping(original);
 checkToolNodeCordisSurface(original);
 checkUserSlotSurfaces(original);
 checkForgeReviewEntry(original, nativeSurface, workspacePage);
@@ -7974,11 +9014,17 @@ if (process.argv.includes('--self-test')) {
   assert.ok(disabledDimOld !== nativeSurface, 'expected disabled dim mutation anchor was not found');
   assert.throws(() => checkSlotSurfaceTier(disabledDimOld, pluginsPane));
   const projectionOpaque = nativeSurface.replace(
-    "(this.bodyReady ? $r('app.color.desktop_surface_layer2') : Color.Transparent) : this.pageBackground())",
+    "(this.bodyReady ? $r('app.color.desktop_surface_layer1') : Color.Transparent) : this.pageBackground())",
     "(this.bodyReady ? $r('app.color.workspace_panel') : Color.Transparent) : this.pageBackground())");
   assert.ok(projectionOpaque !== nativeSurface,
     'expected row projection surface mutation anchor was not found');
   assert.throws(() => checkSlotSurfaceTier(projectionOpaque, pluginsPane));
+  const projectionShadowFlat = nativeSurface.replace(
+    "color: $r('app.color.desktop_surface_shadow_panel') })",
+    "color: $r('app.color.desktop_hairline_l4') })");
+  assert.ok(projectionShadowFlat !== nativeSurface,
+    'expected row projection shadow mutation anchor was not found');
+  assert.throws(() => checkSlotSurfaceTier(projectionShadowFlat, pluginsPane));
   const footerOpaque = nativeSurface.replace(
     'if (this.sidebarFooterMode()) {\n      return Color.Transparent;\n    }', '');
   assert.ok(footerOpaque !== nativeSurface, 'expected sidebar footer carrier mutation anchor was not found');
@@ -8375,6 +9421,42 @@ if (process.argv.includes('--self-test')) {
     "\tif (list.length > 1) return { ready: false, error: 'sidebar-session-row-ambiguous' };\n", '');
   assert.ok(rowIgnoresAmbiguity !== original, 'expected row projection ambiguity mutation anchor was not found');
   assert.throws(() => checkSidebarSessionRow(rowIgnoresAmbiguity));
+  // 侧栏行内投影退回 heroOptionsUsableContent（只读 textContent / 语义元素，不看
+  // display:none / visibility:hidden）⇒ 隐藏文本反例必须判红。
+  const rowStart = original.indexOf('function scanSidebarSessionRow(sessionId) {');
+  const rowEnd = original.indexOf('\n}\n', rowStart) + 3;
+  assert.ok(rowStart >= 0 && rowEnd > rowStart,
+    'expected row projection scan function anchor was not found');
+  const rowUsesHeroOptionsUsable = original.slice(0, rowStart) + [
+    'function scanSidebarSessionRow(sessionId) {',
+    "\tif (typeof sessionId !== 'string' || sessionId.length === 0) {",
+    "\t\treturn { ready: false, error: 'sidebar-session-row-missing-session' };",
+    '\t}',
+    "\tif (typeof document === 'undefined' || document === null) {",
+    "\t\treturn { ready: false, error: 'sidebar-session-row-missing' };",
+    '\t}',
+    "\tlet list = [];",
+    '\ttry {',
+    "\t\tlist = document.querySelectorAll('[' + SIDEBAR_SESSION_ROW_ATTR + ']');",
+    '\t} catch (error) {',
+    "\t\treturn { ready: false, error: 'sidebar-session-row-missing' };",
+    '\t}',
+    "\tif (list.length === 0) return { ready: false, error: 'sidebar-session-row-missing' };",
+    "\tif (list.length > 1) return { ready: false, error: 'sidebar-session-row-ambiguous' };",
+    '\tconst marker = list[0];',
+    '\tif (readHeroOptionsAttr(marker, SIDEBAR_SESSION_ROW_ATTR) !== sessionId) {',
+    "\t\treturn { ready: false, error: 'sidebar-session-row-target-mismatch' };",
+    '\t}',
+    '\tif (heroOptionsUsableContent(marker) <= 0) {',
+    "\t\treturn { ready: false, error: 'sidebar-session-row-empty' };",
+    '\t}',
+    "\treturn { ready: true, error: '' };",
+    '}',
+    '',
+  ].join('\n') + original.slice(rowEnd);
+  assert.ok(rowUsesHeroOptionsUsable !== original,
+    'expected row projection heroOptionsUsableContent fallback mutation to change source');
+  assert.throws(() => checkSidebarSessionRow(rowUsesHeroOptionsUsable));
   // 行内投影宿主没内容也接命中、或没量到高度也露出 ⇒ ArkUI 半边必须红。
   const rowAlwaysCaptures = nativeSurface.replace(
     '    return this.bodyReady ? HitTestMode.Default : HitTestMode.None;\n  }\n\n  private overlayResponseRegion()',
@@ -8594,6 +9676,13 @@ if (process.argv.includes('--self-test')) {
     'if (false) return;');
   assert.ok(staleCleanupClears !== original, 'expected conversation views ownership mutation anchor was not found');
   assert.throws(() => checkConversationViews(staleCleanupClears));
+  // 会话视图信号绕过真实会话绑定（单行恒真）⇒ 仅注入 ID / 错误会话也会带出槽名，fixture 必须红。
+  const conversationSignalBypass = original.replace(
+    'const sessionBound = boundConversationSessionRoot(conversationViews.sessionId) !== null;',
+    'const sessionBound = true;');
+  assert.ok(conversationSignalBypass !== original,
+    'expected conversation views session binding mutation anchor was not found');
+  assert.throws(() => checkConversationViews(conversationSignalBypass));
   // 插件配置面：只按包名文字认详情、重复点开卡片、不标祖先链，fixture 都必须红。
   const configMatchesByNameOnly = original.replace(
     "\t\tif (details[i].getAttribute('data-plugin-detail') === bundle) return details[i];\n", '');
@@ -8853,8 +9942,25 @@ if (process.argv.includes('--self-test')) {
   assert.ok(seatVisibleDropped !== original, 'expected wave5 seat-visible anchor was not found');
   assert.throws(() => checkConversationNodeSurface(seatVisibleDropped), /wave5/);
 
+  // 同文档嵌入根隔离（2026-12-15）：三种门禁任一被抽掉，新增夹具必须判红。
+  const hiddenAncestorAdmitted = original.replace(
+    '\t\tif (conversationContentNodeHidden(node)) continue;\n', '');
+  assert.ok(hiddenAncestorAdmitted !== original,
+    'expected conversation root hidden-ancestor gate mutation anchor was not found');
+  assert.throws(() => checkConversationRootScoping(hiddenAncestorAdmitted));
+  const nestedSeatAdmitted = original.replace(
+    '\t\tif (!conversationNodeOwnedByRoot(node, root)) continue;\n', '');
+  assert.ok(nestedSeatAdmitted !== original,
+    'expected conversation root nested ownership gate mutation anchor was not found');
+  assert.throws(() => checkConversationRootScoping(nestedSeatAdmitted));
+  const foreignRootBlocksTarget = original.replace(
+    "\t\tif (typeof owner !== 'string' || owner.length === 0 || owner !== sessionId) continue;\n", '');
+  assert.ok(foreignRootBlocksTarget !== original,
+    'expected conversation root owner filter mutation anchor was not found');
+  assert.throws(() => checkConversationRootScoping(foreignRootBlocksTarget));
+
   const trajectoryTagDropped = original.replace(
-    'taggedTrajectoryRows = tagTrajectoryRows(taggedTrajectoryRows);', '');
+    'taggedTrajectoryRows = tagTrajectoryRows(taggedTrajectoryRows, sessionRoot);', '');
   assert.ok(trajectoryTagDropped !== original, 'expected trajectory tagger call anchor was not found');
   assert.throws(() => checkConversationNodeSurface(trajectoryTagDropped));
 
@@ -8947,7 +10053,7 @@ if (process.argv.includes('--self-test')) {
   // 轨迹族：注册门被短路 / 其它族的行被改写，都必须红（正向夹具用真实外部注册）。
   const trajectoryGateDropped = original.replace(
     'const registered = lane ? nodeLaneRegistered(state) : seatFamilyRegistered(state, entry.kind);\n' +
-    '\t\t\tif (!registered) {',
+    '\t\t\tif (sessionRoot === null || !registered) {',
     'const registered = lane ? nodeLaneRegistered(state) : seatFamilyRegistered(state, entry.kind);\n' +
     '\t\t\tif (false) {');
   assert.ok(trajectoryGateDropped !== original, 'expected the trajectory registration gate anchor was not found');
@@ -9328,11 +10434,13 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
     'a seat without native geometry must stay hidden');
 
   // ── 2. 页面运行期：双匹配 / 清除 / 末段 key ────────────────────────────
+  const laneRootRef = {};
   const seat = (kind, key) => {
     const attrs = { 'data-chat-node-key': key, 'data-chat-flow-kind': kind };
     const style = new Map();
     return {
       attrs,
+      closest: (selector) => selector === '[data-conversation-content]' ? laneRootRef.root : null,
       style: {
         setProperty: (name, value) => { style.set(name, value); },
         removeProperty: (name) => { style.delete(name); },
@@ -9358,6 +10466,7 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
       (!needsGeometry || entry.attrs['data-dshm-native-seat-geometry'] !== undefined));
   };
   const state = boot(source, 'node-lane', {
+    conversationRootRef: laneRootRef,
     ctx: {
       slots: {
         // 真实台账条目必须带外部 owner；`[{}]` 只表示“有条目”但无来源，按门禁不得算注册。
@@ -9483,6 +10592,7 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
 
   // 未注册：两个族槽都没有 ⇒ 空态，不 ready、不定位（原生行照常可读）。
   const emptyState = boot(source, 'node-lane', {
+    conversationRootRef: laneRootRef,
     ctx: { slots: { entriesOfSlot: () => [], entries: () => [], subscribe: () => () => {} } },
     globals: {
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',

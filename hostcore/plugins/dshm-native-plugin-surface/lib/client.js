@@ -5160,6 +5160,120 @@ function refreshConversationViews(settleFailed) {
 	return changed;
 }
 
+/** 真实会话正文根的稳定锚点（stock ConversationContent 自己写入）。 */
+const CONVERSATION_CONTENT_SELECTOR = '[data-conversation-content]';
+const CONVERSATION_CONTENT_SESSION_ATTR = 'data-conversation-session';
+
+/**
+ * 正文根自身或其祖先是否被 display:none / hidden / aria-hidden 隐藏。
+ *
+ * 祖先一直查到 body / #root / documentElement 之前停下：本插件与原生宿主
+ * 会自行隐藏 body / #root（如 assistant-actions 的 visibility:hidden、
+ * hero-options 的 #root 收起），那不代表会话未绑定；只按真实显示态排除
+ * 被折叠标签 / 隐藏容器收起的根。不判 computed visibility（同上）。
+ * @param node - 候选正文根。
+ * @returns 是否被自身或非宿主边界祖先隐藏。
+ */
+function conversationContentNodeHidden(node) {
+	if (node === null || node === undefined || typeof node.getAttribute !== 'function') return true;
+	const doc = typeof document !== 'undefined' && document !== null ? document : null;
+	const body = doc !== null ? doc.body : null;
+	const docEl = doc !== null ? doc.documentElement : null;
+	let current = node;
+	let steps = 0;
+	while (current !== null && current !== undefined && steps < 512) {
+		steps += 1;
+		if (current !== node) {
+			if ((body !== null && body !== undefined && current === body) ||
+				(docEl !== null && docEl !== undefined && current === docEl)) break;
+			let id = '';
+			try { id = typeof current.id === 'string' ? current.id : ''; } catch (error) { id = ''; }
+			if (id === 'root') break;
+		}
+		let ariaHidden = false;
+		try { ariaHidden = typeof current.getAttribute === 'function' && current.getAttribute('aria-hidden') === 'true'; } catch (error) { ariaHidden = false; }
+		if (ariaHidden) return true;
+		let hiddenAttr = false;
+		try {
+			hiddenAttr = typeof current.hasAttribute === 'function'
+				? current.hasAttribute('hidden')
+				: (typeof current.getAttribute === 'function' && current.getAttribute('hidden') !== null);
+		} catch (error) { hiddenAttr = false; }
+		if (hiddenAttr) return true;
+		let display = '';
+		try {
+			const view = typeof window !== 'undefined' && window !== null ? window : globalThis;
+			const style = view !== null && view !== undefined && typeof view.getComputedStyle === 'function'
+				? view.getComputedStyle(current) : null;
+			if (style !== null && style !== undefined && typeof style.display === 'string') display = style.display;
+		} catch (error) { display = ''; }
+		if (display.length === 0) {
+			try { display = current.style && typeof current.style.display === 'string' ? current.style.display : ''; } catch (error) { display = ''; }
+		}
+		if (display === 'none') return true;
+		let parent = null;
+		try { parent = current.parentElement !== undefined ? current.parentElement : null; } catch (error) { parent = null; }
+		if (parent === null || parent === undefined) break;
+		current = parent;
+	}
+	return false;
+}
+
+/** 节点是否归属于给定正文根（按 closest 排除嵌套子会话根里的节点）。 */
+function conversationNodeOwnedByRoot(node, root) {
+	if (node === null || node === undefined || root === null || root === undefined) return false;
+	if (typeof node.closest !== 'function') return false;
+	let owner = null;
+	try { owner = node.closest(CONVERSATION_CONTENT_SELECTOR); } catch (error) { owner = null; }
+	return owner === root;
+}
+
+/** 在已绑定正文根子树内查询并排除嵌套 [data-conversation-content] 子会话里的节点。 */
+function queryConversationRoot(root, selector) {
+	const out = [];
+	if (root === null || root === undefined || typeof root.querySelectorAll !== 'function') return out;
+	let list = null;
+	try { list = root.querySelectorAll(selector); } catch (error) { return out; }
+	if (list === null || list === undefined) return out;
+	for (const node of list) {
+		if (!conversationNodeOwnedByRoot(node, root)) continue;
+		out.push(node);
+	}
+	return out;
+}
+
+/**
+ * 当前真正绑定的会话正文根：只认 stock ConversationContent 自己写在
+ * `[data-conversation-content]` 上的 `data-conversation-session=<sessionId>`。
+ *
+ * 注入值本身、openSessionOnce 成功、甚至孤立的 hook 登记都不能证明当前页面
+ * 真的是这条会话；只让**归属逐字等于目标**且自身 / 非宿主边界祖先未被
+ * display:none / hidden / aria-hidden 隐藏的根参与判定。其它会话的可见嵌入根
+ * （右侧栏子智能体 / Forge 评审等）不算冲突；目标会话 0 个或重复多个根一律
+ * 拒绝。空 / 错 / 未绑定 / 切换后旧根消失都会在下一拍现读时立即返回 null，
+ * 不缓存上一次结论。
+ * @param sessionId - 待核对的目标会话 id。
+ * @returns 命中的唯一目标正文根；未绑定 / 重复返回 null。
+ */
+function boundConversationSessionRoot(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	if (typeof document === 'undefined' || document === null) return null;
+	let list = null;
+	try { list = document.querySelectorAll(CONVERSATION_CONTENT_SELECTOR); } catch (error) { return null; }
+	if (list === null) return null;
+	const roots = [];
+	for (const node of list) {
+		if (node === null || node === undefined || typeof node.getAttribute !== 'function') continue;
+		let owner = null;
+		try { owner = node.getAttribute(CONVERSATION_CONTENT_SESSION_ATTR); } catch (error) { owner = null; }
+		if (typeof owner !== 'string' || owner.length === 0 || owner !== sessionId) continue;
+		if (conversationContentNodeHidden(node)) continue;
+		roots.push(node);
+	}
+	if (roots.length !== 1) return null;
+	return roots[0];
+}
+
 /** 本模式对原生暴露的快照：沿用统一字段，另带 sessionId / viewId 便于原生核对。 */
 function conversationViewsSnapshot() {
 	// 原生轮询即视为一次现读：视图正文被换掉/隐藏时 ready 会立刻转 false。
@@ -5168,9 +5282,12 @@ function conversationViewsSnapshot() {
 	if (typeof conversationViews.readChatBodySlots === 'function') {
 		conversationViews.chatBodySlots = conversationViews.readChatBodySlots();
 	}
-	// 正文子槽注册信号随精确会话隔离：未注入会话时绝不带出上一会话的清单。
-	const chatBodySlotNames = conversationViews.sessionId.length > 0
-		&& Array.isArray(conversationViews.chatBodySlots) ? conversationViews.chatBodySlots : [];
+	// 正文子槽注册信号随**真实绑定**的精确会话隔离：注入值非空 / openSessionOnce 成功
+	// 都不算绑定，只有当前文档里唯一且归属逐字相等的会话正文根才放行；空、错、未绑定、
+	// 切换、销毁时现读失败立即撤回整份清单（不依赖非 chat 视图登记或 trajectory 选中）。
+	const sessionBound = boundConversationSessionRoot(conversationViews.sessionId) !== null;
+	const chatBodySlotNames = sessionBound && Array.isArray(conversationViews.chatBodySlots)
+		? conversationViews.chatBodySlots : [];
 	return {
 		mode: MODE_CONVERSATION_VIEWS,
 		ready: conversationViews.ready,
@@ -8530,16 +8647,12 @@ function readSeatNodeKey(node) {
  * 多 kind 选座扫描：逐 kind 收集命中 seat 的规范 kind / 节点 id / 族槽名。
  * 只读数真实 DOM；任一类查询抛错就跳过该类，不臆造节点。返回条目永不为 null。
  */
-function scanChatNodeSeats() {
+function scanChatNodeSeats(root) {
 	if (typeof document === 'undefined' || document === null) return [];
+	if (root === null || root === undefined) return [];
 	const nodes = [];
 	for (const entry of CHAT_NODE_SEAT_KINDS) {
-		let list = [];
-		try {
-			list = document.querySelectorAll(chatNodeSeatSelector(entry));
-		} catch (error) {
-			continue;
-		}
+		const list = queryConversationRoot(root, chatNodeSeatSelector(entry));
 		for (let i = 0; i < list.length && nodes.length < MAX_SEAT_NODES; i++) {
 			nodes.push({ kind: entry.kind, nodeKey: readSeatNodeKey(list[i]), slot: entry.slot });
 		}
@@ -8560,19 +8673,15 @@ function chatNodeSeatEntryForMode(mode) {
  * 目标会话已注入的前提下，命中期对应 kind 的 seat 即 ready；无 seat 归 empty，
  * 多 seat 不判 ambiguous（一族可并列多条，原生按节点 id 逐条投影）。
  */
-function scanConversationNodeSeat(target, mode) {
+function scanConversationNodeSeat(target, mode, root) {
 	const fail = (status) => ({ status, children: 0, marker: null });
 	if (target === null || typeof document === 'undefined' || document === null) {
 		return fail('assistant-actions-missing');
 	}
+	if (root === null || root === undefined) return fail('assistant-actions-missing');
 	const entry = chatNodeSeatEntryForMode(mode);
 	if (entry === null) return fail('assistant-actions-missing');
-	let list = [];
-	try {
-		list = document.querySelectorAll(chatNodeSeatSelector(entry));
-	} catch (error) {
-		return fail('assistant-actions-missing');
-	}
+	const list = queryConversationRoot(root, chatNodeSeatSelector(entry));
 	if (list.length === 0) return { status: 'assistant-actions-empty', children: 0, marker: null };
 	return { status: 'ready', children: list.length, marker: list[0] };
 }
@@ -8584,15 +8693,17 @@ function scanConversationNodeSeat(target, mode) {
  * @param target - 精确会话目标（空会话在入口就被挡掉，这里只认非 null）。
  * @returns `{ status, children, marker }`，与其它节点族扫描同形。
  */
-function scanNodeLaneSeats(target) {
+function scanNodeLaneSeats(target, root) {
 	if (target === null || typeof document === 'undefined' || document === null) {
+		return { status: 'assistant-actions-missing', children: 0, marker: null };
+	}
+	if (root === null || root === undefined) {
 		return { status: 'assistant-actions-missing', children: 0, marker: null };
 	}
 	let total = 0;
 	let marker = null;
 	for (const selector of nodeSeatSelectorsForMode(MODE_NODE_LANE)) {
-		let list = [];
-		try { list = document.querySelectorAll(selector); } catch (error) { continue; }
+		const list = queryConversationRoot(root, selector);
 		total += list.length;
 		if (marker === null && list.length > 0) marker = list[0];
 	}
@@ -8608,15 +8719,12 @@ function scanNodeLaneSeats(target) {
  * @param mode - 本族 mode。
  * @returns 本轮挂上属性的节点（无则 null）。
  */
-function syncSeatFamilyVisible(previous, mode) {
+function syncSeatFamilyVisible(previous, mode, root) {
 	const entry = chatNodeSeatEntryForMode(mode);
-	if (entry === null) return previous;
 	let next = null;
-	try {
-		const list = document.querySelectorAll(chatNodeSeatSelector(entry));
+	if (entry !== null && root !== null && root !== undefined) {
+		const list = queryConversationRoot(root, chatNodeSeatSelector(entry));
 		next = list.length > 0 ? list[0] : null;
-	} catch (error) {
-		next = null;
 	}
 	if (previous === next) return next;
 	if (previous !== null) {
@@ -8661,13 +8769,20 @@ function clearSeatFamilyVisible(previous) {
  * @param previous - 上一轮挂过属性的节点或节点数组（可能已卸载）。
  * @returns 本轮挂上属性的节点数组（无则空数组）。
  */
-function syncNodeLaneSeats(previous) {
+function syncNodeLaneSeats(previous, root) {
 	const next = [];
-	if (typeof document === 'undefined' || document === null) return next;
+	const stale = Array.isArray(previous) ? previous : (previous === null || previous === undefined ? [] : [previous]);
+	if (typeof document === 'undefined' || document === null || root === null || root === undefined) {
+		for (const node of stale) {
+			try {
+				if (typeof node.removeAttribute === 'function') node.removeAttribute(SEAT_VISIBLE_ATTR);
+			} catch (error) { /* 非元素节点 */ }
+		}
+		return next;
+	}
 	for (const entry of CHAT_NODE_SEAT_KINDS) {
 		if (!NODE_LANE_KINDS.includes(entry.kind)) continue;
-		let list = [];
-		try { list = document.querySelectorAll(chatNodeSeatSelector(entry)); } catch (error) { continue; }
+		const list = queryConversationRoot(root, chatNodeSeatSelector(entry));
 		for (let i = 0; i < list.length && next.length < MAX_SEAT_NODES; i++) {
 			const node = list[i];
 			if (!node || typeof node !== 'object') continue;
@@ -8677,7 +8792,6 @@ function syncNodeLaneSeats(previous) {
 			} catch (error) { /* 非元素节点 */ }
 		}
 	}
-	const stale = Array.isArray(previous) ? previous : (previous === null || previous === undefined ? [] : [previous]);
 	for (const node of stale) {
 		if (next.includes(node)) continue;
 		try {
@@ -8830,10 +8944,26 @@ function clearSeatGeometry(node) {
  * @param mode - 生效模式。
  * @returns 命中并完成定位的 seat 条数（0 = 空态，整层不占位、不拦指针）。
  */
+/** 本拍真正写过原位几何的节点集合（用于目标失效 / 卸载时逐条收回内联样式）。 */
+let seatGeometryNodes = new Set();
+
+/** 收回本拍之前写过的全部几何与缓存（目标根失效 / 模式卸载）。 */
+function clearTrackedSeatGeometry() {
+	const tracked = seatGeometryNodes;
+	seatGeometryNodes = new Set();
+	for (const node of tracked) clearSeatGeometry(node);
+	seatAnchorLedger = EMPTY_ANCHOR_LEDGER;
+}
+
 function applySeatGeometry(mode) {
 	const selectors = nodeSeatSelectorsForMode(mode);
-	if (selectors.length === 0 || typeof document === 'undefined' || document === null) {
-		seatAnchorLedger = EMPTY_ANCHOR_LEDGER;
+	const sessionId = typeof readSessionId === 'function' ? readSessionId() : '';
+	const root = selectors.length === 0 || typeof document === 'undefined' || document === null
+		|| typeof sessionId !== 'string' || sessionId.length === 0
+		? null : boundConversationSessionRoot(sessionId);
+	if (selectors.length === 0 || typeof document === 'undefined' || document === null || root === null) {
+		// 目标根缺失 / 失效：收回旧内联几何、可见标记依赖的几何属性与锚定账本缓存。
+		clearTrackedSeatGeometry();
 		return 0;
 	}
 	// 读取失败（会话 / 形态不符、坏 JSON、空载荷）⇒ 本拍没有任何锚定，账本必须一起清空：
@@ -8841,10 +8971,10 @@ function applySeatGeometry(mode) {
 	const payload = readSeatGeometryPayload(mode);
 	const rects = payload === null || payload.rects.size === 0 ? null : payload.rects;
 	const anchored = [];
+	const nextNodes = new Set();
 	let matched = 0;
 	for (const selector of selectors) {
-		let list = [];
-		try { list = document.querySelectorAll(selector); } catch (error) { continue; }
+		const list = queryConversationRoot(root, selector);
 		for (let i = 0; i < list.length; i++) {
 			const node = list[i];
 			if (!node || typeof node !== 'object') continue;
@@ -8857,11 +8987,18 @@ function applySeatGeometry(mode) {
 			}
 			if (rect === null) { clearSeatGeometry(node); continue; }
 			if (!writeSeatGeometry(node, rect)) continue;
+			nextNodes.add(node);
 			matched += 1;
 			if (anchored.length < MAX_SEAT_RECTS) {
 				anchored.push({ key: usedKey, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
 			}
 		}
+	}
+	const stale = seatGeometryNodes;
+	seatGeometryNodes = nextNodes;
+	for (const node of stale) {
+		if (nextNodes.has(node)) continue;
+		clearSeatGeometry(node);
 	}
 	seatAnchorLedger = payload === null ? EMPTY_ANCHOR_LEDGER
 		: { mode, sessionId: payload.sessionId, version: payload.version, anchors: anchored };
@@ -8883,6 +9020,7 @@ function readAnchoredSeatAnchors(mode) {
 	if (seatAnchorLedger.mode !== mode || seatAnchorLedger.anchors.length === 0) return empty;
 	const sessionId = readSessionId();
 	if (typeof sessionId !== 'string' || sessionId.length === 0) return empty;
+	if (boundConversationSessionRoot(sessionId) === null) return empty;
 	if (seatAnchorLedger.sessionId !== sessionId) return empty;
 	return { sessionId: seatAnchorLedger.sessionId, version: seatAnchorLedger.version,
 		anchors: seatAnchorLedger.anchors };
@@ -8897,11 +9035,13 @@ function readAnchoredSeatAnchors(mode) {
 function readAnchoredSeatCount(mode) {
 	const selectors = nodeSeatSelectorsForMode(mode);
 	if (selectors.length === 0 || typeof document === 'undefined' || document === null) return 0;
+	const sessionId = readSessionId();
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return 0;
+	const root = boundConversationSessionRoot(sessionId);
+	if (root === null) return 0;
 	let count = 0;
 	for (const selector of selectors) {
-		let list = [];
-		try { list = document.querySelectorAll(selector + '[' + SEAT_GEOMETRY_ATTR + ']'); } catch (error) { continue; }
-		count += list.length;
+		count += queryConversationRoot(root, selector + '[' + SEAT_GEOMETRY_ATTR + ']').length;
 	}
 	return count;
 }
@@ -8914,15 +9054,14 @@ function readAnchoredSeatCount(mode) {
  * @param tagged - 上一轮命中的行。
  * @returns 本轮命中的行。
  */
-function tagTrajectoryRows(tagged) {
+function tagTrajectoryRows(tagged, root) {
 	const next = [];
 	if (typeof document === 'undefined' || document === null) return next;
-	let rows = [];
-	try {
-		rows = document.querySelectorAll(TRAJECTORY_ROW_SELECTOR);
-	} catch (error) {
+	if (root === null || root === undefined) {
+		untagTrajectoryRows(tagged);
 		return next;
 	}
+	const rows = queryConversationRoot(root, TRAJECTORY_ROW_SELECTOR);
 	for (let i = 0; i < rows.length && next.length < MAX_SEAT_NODES; i++) {
 		const row = rows[i];
 		const key = readAssistantActionsAttrText(row, TRAJECTORY_ROW_KEY_ATTR);
@@ -9012,6 +9151,11 @@ function syncAssistantActionsToastOwner(previous, next) {
 function assistantActionsSnapshot(state) {
 	const userSurface = userSlotSurfaceForMode(state.mode);
 	const seatEntry = chatNodeSeatEntryForMode(state.mode);
+	const target = state.target;
+	// 目标会话的唯一真实正文根：节点族扫描 / 可见 / 几何只在该根内生效；
+	// 没有根时注入值不能证明真实会话，也不能投影任何节点族信号。
+	const sessionRoot = target !== null && typeof target.sessionId === 'string' && target.sessionId.length > 0
+		? boundConversationSessionRoot(target.sessionId) : null;
 	const emptySeatScan = { status: 'assistant-actions-empty', children: 0, marker: null };
 	let scan;
 	if (userSurface !== null) {
@@ -9021,7 +9165,7 @@ function assistantActionsSnapshot(state) {
 		// 重画原生已经自绘好的内容（命令行 / 工具行 / 轨迹表）。未注册统一归空态。
 		scan = emptySeatScan;
 	} else if (state.mode === MODE_NODE_LANE) {
-		scan = nodeLaneRegistered(state) ? scanNodeLaneSeats(state.target) : emptySeatScan;
+		scan = nodeLaneRegistered(state) ? scanNodeLaneSeats(state.target, sessionRoot) : emptySeatScan;
 	} else if (state.mode === MODE_ACTION_CARD) {
 		scan = scanActionCard(state.target);
 	} else if (state.mode === MODE_ASSISTANT_RENDER) {
@@ -9029,7 +9173,7 @@ function assistantActionsSnapshot(state) {
 	} else if (state.mode === MODE_USER_BEFORE) {
 		scan = scanUserBefore(state.target);
 	} else if (seatEntry !== null) {
-		scan = scanConversationNodeSeat(state.target, state.mode);
+		scan = scanConversationNodeSeat(state.target, state.mode, sessionRoot);
 	} else {
 		scan = scanAssistantActions(state.target);
 	}
@@ -9049,12 +9193,24 @@ function assistantActionsSnapshot(state) {
 		: (scan.status === 'ready'
 			? ''
 			: (state.error.length > 0 ? state.error : scan.status));
-	const target = state.target;
-	// 注册信号随精确目标隔离：目标未通过（无目标 / 会话不符）时绝不带出任何槽名或 seat。
-	const sessionBound = target !== null;
+	// 注册信号随**真实绑定**的精确目标隔离：目标对象存在 / 注入非空 / openSessionOnce 成功
+	// 都不够，必须由当前唯一且归属逐字相等的目标会话正文根证明；只有**已有精确归属的
+	// 非节点族 marker**（assistant-actions / assistant-render / user-before / 用户子槽）
+	// 保留用其自身会话属性作绑定证据的原有行为。节点族 seat marker 不带会话属性，
+	// 不得回退到注入值证明真实会话。
+	const nodeFamilyMode = seatEntry !== null || state.mode === MODE_NODE_LANE;
+	const markerOwnershipMode = !nodeFamilyMode && (userSurface !== null
+		|| state.mode === MODE_ASSISTANT_ACTIONS || state.mode === MODE_ACTION_CARD
+		|| state.mode === MODE_ASSISTANT_RENDER || state.mode === MODE_USER_BEFORE);
+	const scanBound = markerOwnershipMode && scan.status === 'ready' && scan.marker !== null && scan.marker !== undefined
+		&& readAssistantActionsAttrText(scan.marker,
+			userSurface !== null ? USER_BEFORE_SESSION_ATTR : ASSISTANT_ACTIONS_SESSION_ATTR) === target?.sessionId
+		&& typeof target?.sessionId === 'string' && target.sessionId.length > 0;
+	const sessionBound = target !== null
+		&& (sessionRoot !== null || scanBound);
 	const chatBodySlotNames = sessionBound && Array.isArray(state.chatBodySlots) ? state.chatBodySlots : [];
-	// 多 kind 选座清单：seat 节点现扫（带 kind + 节点 id + 族槽名），族槽注册名随台账读数。
-	const seatNodes = sessionBound ? scanChatNodeSeats() : [];
+	// 多 kind 选座清单：仅在目标正文根内现扫（带 kind + 节点 id + 族槽名），排除嵌套子会话。
+	const seatNodes = sessionBound && sessionRoot !== null ? scanChatNodeSeats(sessionRoot) : [];
 	const seatSlotNames = sessionBound && Array.isArray(state.seatSlotNames) ? state.seatSlotNames : [];
 	const seatKindCounts = {};
 	for (const node of seatNodes) {
@@ -9132,6 +9288,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		// 多 kind 族槽注册清单（[{ kind, name }]）；同 chatBodySlots 口径现读 + 订阅刷新。
 		seatSlotNames: []
 	};
+	let syncNodeSeatVisuals = () => {};
 	const bridge = {
 		mode: effective,
 		sessionId: target !== null ? target.sessionId : '',
@@ -9141,8 +9298,12 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		 * 页面渲染导致的 seat 重建也能立刻回到原位。非节点族零开销。
 		 */
 		snapshot() {
-			// 先对位再出快照：锚定账本必须是**这一拍**的真实结论，宿主不会读到上一拍的残留。
-			if (nodeFamily) { try { applySeatGeometry(effective); } catch (error) { /* 无 DOM */ } }
+			// 先同步目标根内的可见标记 / 对位再出快照：目标根失效时同拍收回旧标记、
+			// 内联几何与锚定账本，宿主不会读到上一拍的残留。非节点族零开销。
+			if (nodeFamily) {
+				if (typeof syncNodeSeatVisuals === 'function') syncNodeSeatVisuals();
+				else { try { applySeatGeometry(effective); } catch (error) { /* 无 DOM */ } }
+			}
 			const value = assistantActionsSnapshot(state);
 			value.seatAnchored = nodeFamily ? readAnchoredSeatCount(effective) : 0;
 			// 原位通道的命中凭据：族未注册时一并清空，绝不带出任何 seat 或矩形。
@@ -9162,6 +9323,10 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		setNodeGeometry(payload, version) {
 			if (!nodeFamily || !payload || typeof payload !== 'object') return false;
 			if (payload.sessionId !== readSessionId() || payload.mode !== effective) return false;
+			if (boundConversationSessionRoot(readSessionId()) === null) {
+				try { applySeatGeometry(effective); } catch (error) { /* 无 DOM */ }
+				return false;
+			}
 			const tag = typeof version === 'string' && version.length > 0 && version.length <= 64 ? version : '';
 			// 没有宿主版本的载荷一律不认：旧文档 / 旧推送不能靠"坐标碰巧相同"继续生效。
 			if (tag.length === 0) return false;
@@ -9443,10 +9608,14 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 			const entry = chatNodeSeatEntryForMode(effective);
 			const lane = effective === MODE_NODE_LANE;
 			if (entry === null && !lane) return;
+			// 目标根是全部节点族投影的唯一范围：根缺失 / 失效时立即收回旧标记、轨迹标签、
+			// 可见属性与内联几何；没有根时绝不用注入值证明真实会话或跨会话投影。
+			const sessionRoot = target !== null && typeof target.sessionId === 'string' && target.sessionId.length > 0
+				? boundConversationSessionRoot(target.sessionId) : null;
 			// 没有插件注册 = 没有要投影的插件 UI：不打标记、不切视图、不定位，原生自绘面原样保留。
 			// 原位通道要求**任一被承载的族**注册（命令 / 工具），两族都未注册即整条通道空转。
 			const registered = lane ? nodeLaneRegistered(state) : seatFamilyRegistered(state, entry.kind);
-			if (!registered) {
+			if (sessionRoot === null || !registered) {
 				if (taggedTrajectoryRows.length > 0) {
 					untagTrajectoryRows(taggedTrajectoryRows);
 					taggedTrajectoryRows = [];
@@ -9456,13 +9625,14 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 				return;
 			}
 			if (effective === MODE_TRAJECTORY_NODE) {
-				taggedTrajectoryRows = tagTrajectoryRows(taggedTrajectoryRows);
+				taggedTrajectoryRows = tagTrajectoryRows(taggedTrajectoryRows, sessionRoot);
 			}
 			// 通道：两族 seat 全部挂可见属性（一族可并列多条），其余节点族仍只认首个。
-			visibleSeat = lane ? syncNodeLaneSeats(visibleSeat) : syncSeatFamilyVisible(visibleSeat, effective);
+			visibleSeat = lane ? syncNodeLaneSeats(visibleSeat, sessionRoot) : syncSeatFamilyVisible(visibleSeat, effective, sessionRoot);
 			// 标记落定后立刻对位：原地显示 / 越界收回都在这一处收敛。
 			applySeatGeometry(effective);
 		};
+		syncNodeSeatVisuals = syncNodeSeats;
 		if (chatNodeSeatEntryForMode(effective) !== null || effective === MODE_NODE_LANE) {
 			syncNodeSeats();
 			if (root !== null && typeof MutationObserver !== 'undefined') {
@@ -9481,6 +9651,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		return () => {
 			stopBind();
 			syncChatBodyVisuals = () => {};
+			syncNodeSeatVisuals = () => {};
 			for (const off of offChatBodySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
 			for (const off of offFactorySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
 			for (const off of offSeatSlotSubs) { try { off(); } catch (error) { /* 退订缺失 */ } }
@@ -9501,6 +9672,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 			if (visibleSeat !== null) {
 				visibleSeat = clearSeatFamilyVisible(visibleSeat);
 			}
+			if (nodeFamily) clearTrackedSeatGeometry();
 			if (effective === MODE_ACTION_CARD) visibleCard = syncActionCardVisible(visibleCard, null);
 			if (effective === MODE_ASSISTANT_RENDER) {
 				visibleRender = syncAssistantRenderVisible(visibleRender, null);
@@ -11054,6 +11226,224 @@ const SIDEBAR_SESSION_ROW_CSS = [
 ].join('');
 
 /**
+ * 侧栏行投影专用可见性辅助：只遍历 marker 以内的真实 DOM（childNodes），
+ * display:contents 包装没有自身盒子，由真正渲染文本 / 元素的子节点决定；
+ * hidden、display:none、visibility:hidden 与零布局子树一律剪枝。文本节点用
+ * Range 量真实布局（不可用时退回最近布局祖先盒）。单次扫描内按节点缓存
+ * getComputedStyle / 矩形，避免每层重复查询；缓存不跨扫描，DOM 变异即现读。
+ */
+function sidebarSessionRowTag(node) {
+	try {
+		return node !== null && node !== undefined && typeof node.tagName === 'string'
+			? node.tagName.toUpperCase()
+			: '';
+	} catch (error) {
+		return '';
+	}
+}
+
+function sidebarSessionRowAttr(node, name) {
+	try {
+		return node !== null && node !== undefined && typeof node.getAttribute === 'function'
+			? node.getAttribute(name)
+			: null;
+	} catch (error) {
+		return null;
+	}
+}
+
+function sidebarSessionRowNodeType(node) {
+	try {
+		return typeof node.nodeType === 'number' ? node.nodeType : 0;
+	} catch (error) {
+		return 0;
+	}
+}
+
+function sidebarSessionRowNodeText(node) {
+	try {
+		if (typeof node.nodeValue === 'string') return node.nodeValue;
+		if (typeof node.textContent === 'string') return node.textContent;
+	} catch (error) { /* 忽略 */ }
+	return '';
+}
+
+function sidebarSessionRowRect(node) {
+	try {
+		if (node !== null && node !== undefined && typeof node.getBoundingClientRect === 'function') {
+			const rect = node.getBoundingClientRect();
+			if (rect !== null && rect !== undefined
+				&& typeof rect.width === 'number' && typeof rect.height === 'number') {
+				return rect;
+			}
+		}
+	} catch (error) { /* 无布局信息 */ }
+	return null;
+}
+
+/** 单次扫描的元素样式 / 矩形缓存：每个节点只查一次计算样式与布局盒。 */
+function sidebarSessionRowInfo(node, cache) {
+	let info = cache.get(node);
+	if (info !== undefined) return info;
+	info = {
+		tag: sidebarSessionRowTag(node),
+		display: '',
+		visibility: '',
+		rect: null,
+		rectReady: false
+	};
+	try {
+		if (typeof globalThis.getComputedStyle === 'function') {
+			const computed = globalThis.getComputedStyle(node);
+			if (computed !== null && computed !== undefined) {
+				if (typeof computed.display === 'string') info.display = computed.display.trim().toLowerCase();
+				if (typeof computed.visibility === 'string') info.visibility = computed.visibility.trim().toLowerCase();
+			}
+		}
+	} catch (error) { /* 无法计算样式时退回内联 */ }
+	try {
+		const style = node !== null && node !== undefined ? node.style : null;
+		if (style !== null && style !== undefined) {
+			if (info.display.length === 0 && typeof style.display === 'string') {
+				info.display = style.display.trim().toLowerCase();
+			}
+			if (info.visibility.length === 0 && typeof style.visibility === 'string') {
+				info.visibility = style.visibility.trim().toLowerCase();
+			}
+		}
+	} catch (error) { /* 非标准 style 对象 */ }
+	cache.set(node, info);
+	return info;
+}
+
+function sidebarSessionRowInfoRect(node, info) {
+	if (!info.rectReady) {
+		info.rect = sidebarSessionRowRect(node);
+		info.rectReady = true;
+	}
+	return info.rect;
+}
+
+/** 节点自身（不含子节点）是否明确隐藏：hidden / display:none / visibility:hidden / 零布局。 */
+function sidebarSessionRowElementHidden(node, info) {
+	if (node === null || node === undefined) return true;
+	try {
+		if (node.hidden === true) return true;
+	} catch (error) { /* 忽略 */ }
+	if (sidebarSessionRowAttr(node, 'hidden') !== null) return true;
+	if (info.tag === 'INPUT' && String(sidebarSessionRowAttr(node, 'type') || '').toLowerCase() === 'hidden') {
+		return true;
+	}
+	if (info.display === 'none') return true;
+	if (info.visibility === 'hidden' || info.visibility === 'collapse') return true;
+	// display:contents 包装本身不产生盒子，零矩形是正常现象，不能据此判隐藏。
+	if (info.display !== 'contents') {
+		const rect = sidebarSessionRowInfoRect(node, info);
+		if (rect !== null && rect.width <= 0 && rect.height <= 0) return true;
+	}
+	return false;
+}
+
+function sidebarSessionRowIgnoredTag(tag) {
+	return tag === 'STYLE' || tag === 'SCRIPT' || tag === 'TEMPLATE' || tag === 'NOSCRIPT'
+		|| tag === 'HEAD' || tag === 'META' || tag === 'LINK' || tag === 'BR';
+}
+
+/** 元素自身是否是可计数的可见元素：非 data-slot 包装、有真实正宽高。 */
+function sidebarSessionRowElementIsContent(node, info) {
+	if (sidebarSessionRowIgnoredTag(info.tag)) return false;
+	if (sidebarSessionRowAttr(node, 'data-slot') !== null
+		|| sidebarSessionRowAttr(node, 'data-slot-item') !== null) return false;
+	if (info.display === 'contents') return false;
+	const rect = sidebarSessionRowInfoRect(node, info);
+	return rect !== null && rect.width > 0 && rect.height > 0;
+}
+
+/** 文本节点真实布局：优先 Range.getClientRects；无 Range 返回 null 走祖先盒判断。 */
+function sidebarSessionRowTextRangeVisible(textNode) {
+	try {
+		const doc = textNode.ownerDocument !== undefined && textNode.ownerDocument !== null
+			? textNode.ownerDocument
+			: (typeof document !== 'undefined' && document !== null ? document : null);
+		if (doc === null || doc === undefined || typeof doc.createRange !== 'function') return null;
+		const range = doc.createRange();
+		if (typeof range.selectNodeContents === 'function') range.selectNodeContents(textNode);
+		else if (typeof range.selectNode === 'function') range.selectNode(textNode);
+		else return null;
+		let rects = null;
+		try {
+			rects = typeof range.getClientRects === 'function' ? range.getClientRects() : null;
+		} catch (error) {
+			rects = null;
+		}
+		if (rects !== null && rects !== undefined && rects.length > 0) {
+			for (let index = 0; index < rects.length; index += 1) {
+				const rect = rects[index];
+				if (rect !== null && rect !== undefined && rect.width > 0 && rect.height > 0) return true;
+			}
+			return false;
+		}
+		if (typeof range.getBoundingClientRect === 'function') {
+			const rect = range.getBoundingClientRect();
+			if (rect !== null && rect !== undefined) return rect.width > 0 && rect.height > 0;
+		}
+		return false;
+	} catch (error) {
+		return null;
+	}
+}
+
+/** 递归遍历真实 DOM 子树：隐藏子树直接剪枝，contents 包装只透传不自身计数。 */
+function sidebarSessionRowVisibleInChildren(parent, cache, depth, boxVisible) {
+	if (depth > 256) return false;
+	let children = null;
+	try {
+		children = parent !== null && parent !== undefined ? parent.childNodes : null;
+	} catch (error) {
+		children = null;
+	}
+	if (children === null || children === undefined || typeof children.length !== 'number') return false;
+	for (let index = 0; index < children.length; index += 1) {
+		const child = children[index];
+		if (child === null || child === undefined) continue;
+		const type = sidebarSessionRowNodeType(child);
+		if (type === 3 || type === 4) {
+			const text = sidebarSessionRowNodeText(child);
+			if (text.trim().length === 0) continue;
+			const ranged = sidebarSessionRowTextRangeVisible(child);
+			if (ranged !== null ? ranged : boxVisible) return true;
+			continue;
+		}
+		if (type !== 1) continue;
+		const info = sidebarSessionRowInfo(child, cache);
+		if (sidebarSessionRowElementHidden(child, info)) continue;
+		if (sidebarSessionRowElementIsContent(child, info)) return true;
+		let childBox = false;
+		if (info.display === 'contents') childBox = boxVisible;
+		else {
+			const rect = sidebarSessionRowInfoRect(child, info);
+			childBox = rect !== null && rect.width > 0 && rect.height > 0;
+		}
+		if (sidebarSessionRowVisibleInChildren(child, cache, depth + 1, childBox)) return true;
+	}
+	return false;
+}
+
+/** 行投影的可用可见内容：真实 DOM 只走 childNodes，0 子节点 / 无内容直接为空。 */
+function sidebarSessionRowHasVisibleContent(marker) {
+	if (marker === null || marker === undefined) return false;
+	const cache = new Map();
+	const info = sidebarSessionRowInfo(marker, cache);
+	if (sidebarSessionRowElementHidden(marker, info)) return false;
+	let boxVisible = false;
+	if (info.display !== 'contents') {
+		const rect = sidebarSessionRowInfoRect(marker, info);
+		boxVisible = rect !== null && rect.width > 0 && rect.height > 0;
+	}
+	return sidebarSessionRowVisibleInChildren(marker, cache, 0, boxVisible);
+}
+
+/**
  * 同步扫描侧栏行内投影骨架：marker **全页唯一**、属性值**逐字等于**注入会话、骨架内
  * 至少有一项真正可见语义内容，三者同时成立才是 ready。
  * @param sessionId - 原生注入的精确会话 id。
@@ -11078,7 +11468,7 @@ function scanSidebarSessionRow(sessionId) {
 	if (readHeroOptionsAttr(marker, SIDEBAR_SESSION_ROW_ATTR) !== sessionId) {
 		return { ready: false, error: 'sidebar-session-row-target-mismatch' };
 	}
-	if (heroOptionsUsableContent(marker) <= 0) {
+	if (!sidebarSessionRowHasVisibleContent(marker)) {
 		return { ready: false, error: 'sidebar-session-row-empty' };
 	}
 	return { ready: true, error: '' };

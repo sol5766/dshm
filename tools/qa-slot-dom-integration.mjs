@@ -23,21 +23,29 @@
  *
  * 【构造方式】沿用 `tools/check-native-plugin-surface.mjs` 的装载法：
  * `window.__ModuleLoader__.load({factory})` → `factory(require)` 拿到 `apply`，
- * 假 DOM 只提供 `documentElement / head / createElement / querySelector(All)`，
- * `ctx.effect` 立即执行并收回清理函数。区别是这里的 `ctx.slots` 是记录型台账，
+ * 假 DOM 还原 `html > body > #root` 宿主树与真实父子关系，节点带
+ * `parentElement / matches / closest / querySelector(All)` 与计算样式（hidden 属性按 UA
+ * 规则折成 display:none），seat 默认嵌在目标会话根内；`ctx.effect` 立即执行并收回清理函数。
  * 断言读的是宿主快照而不是本工具自己模拟的逻辑 ⇒ 排除"只测自己"的假阳性。
  * 盘上源码原样装载；只有自检变异和打包态用例按文档锚点在内存里替换，不写回文件。
  *
  * 【自检】`--self-test` 除跑正式断言外，还会：
  *   ① 在内存中把真实源码的 `entriesOfSlot(name)` 读数掐掉（合成变异体），必须判红；
  *   ② 给每条族用例追加一个不存在的期望槽名，必须判红；
- *   ③ 把几何精确命中放宽成尾段模糊命中，共享通道的命中快照必须判红。
- * 三条都判红才算自检有牙；正式断言必须全绿。
+ *   ③ 把几何精确命中放宽成尾段模糊命中，共享通道的命中快照必须判红；
+ *   ④ 把 `boundConversationSessionRoot` 退化成只信注入 ID（不核对真实正文根），必须判红；
+ *   ⑤ 放宽唯一目标根要求（严格检查失败后首根匹配即放行），重复目标根必须判红；
+ *   ⑥ 忽略正文根归属（根属于别的会话也放行），错根 / 切换必须判红。
+ * 六条都判红才算自检有牙；正式断言必须全绿。
+ * 根判据兼容真实并存：只让唯一可用的目标会话根参与，另一个不同会话的可见根不阻断；
+ * 0 个 / 重复目标根（含嵌套重复）拒绝；祖先 hidden / aria-hidden / display:none 排除，
+ * 但宿主自己隐藏 body / #root 兼容；座位扫描、可见标记与几何都限定在目标根且用
+ * `closest('[data-conversation-content]')` 排除嵌套子会话。
  *
  * 【用法】
  *   node tools/qa-slot-dom-integration.mjs             # 检查
  *   node tools/qa-slot-dom-integration.mjs --json      # 机器可读结果
- *   node tools/qa-slot-dom-integration.mjs --self-test # 真实断言 + 两个合成变异体
+ *   node tools/qa-slot-dom-integration.mjs --self-test # 真实断言 + 六个合成变异体
  *
  * 退出码：0 通过；1 判红；3 前置缺失。
  */
@@ -140,77 +148,327 @@ function makeSlots(registered, moduleId = THIRD_PARTY_MODULE) {
 }
 
 /**
- * 纯属性选择器解析：只接受 `[name]` 与 `[name="value"]`（可串联、可用逗号分组）。
- * 假 DOM 只服务节点族选座 / 几何这几条真实选择器；含类名、伪类、层级的一律判为
- * 不可匹配（返回 null），绝不把"看不懂的选择器"当成"匹配全部"。
+ * 轻量 DOM 选择器解析：支持标签、#id、.class 与 `[name]` / `[name="value"]`
+ * （可串联、可用逗号分组）。假 DOM 只服务真实客户端用到的简单选择器；含层级 / 伪类
+ * 的一律判为不可匹配（返回 null），绝不把"看不懂的选择器"当成"匹配全部"。
  */
-function parseAttrSelector(selector) {
+function parseSelector(selector) {
   const groups = [];
   for (const raw of String(selector).split(',')) {
     const text = raw.trim();
     if (text.length === 0) continue;
-    const conditions = [];
-    const pattern = /\[([^\]="']+)(?:="([^"]*)")?\]/g;
-    let rest = text;
-    let match = pattern.exec(rest);
-    while (match !== null) {
-      conditions.push({ name: match[1], value: match[2] });
-      rest = rest.replace(match[0], '');
-      match = pattern.exec(text);
+    const conditions = { tag: null, id: null, classes: [], attrs: [] };
+    let index = 0;
+    let valid = true;
+    let matched = false;
+    while (index < text.length) {
+      const ch = text[index];
+      const rest = text.slice(index);
+      let match;
+      if (ch === '[') {
+        match = /^\[([^\]="']+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/.exec(rest);
+        if (!match) { valid = false; break; }
+        const value = match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]);
+        conditions.attrs.push({ name: match[1], value });
+        index += match[0].length;
+        matched = true;
+        continue;
+      }
+      if (ch === '#') {
+        match = /^#([\w-]+)/.exec(rest);
+        if (!match) { valid = false; break; }
+        conditions.id = match[1];
+        index += match[0].length;
+        matched = true;
+        continue;
+      }
+      if (ch === '.') {
+        match = /^\.([\w-]+)/.exec(rest);
+        if (!match) { valid = false; break; }
+        conditions.classes.push(match[1]);
+        index += match[0].length;
+        matched = true;
+        continue;
+      }
+      if (/^[a-zA-Z]/.test(ch)) {
+        match = /^([a-zA-Z][\w-]*)/.exec(rest);
+        conditions.tag = match[1].toLowerCase();
+        index += match[0].length;
+        matched = true;
+        continue;
+      }
+      valid = false;
+      break;
     }
-    if (rest.trim().length !== 0 || conditions.length === 0) return null;
+    if (!valid || !matched) return null;
     groups.push(conditions);
   }
   return groups.length === 0 ? null : groups;
 }
 
-/** 一条假 seat：带 `data-chat-flow-kind` / `data-chat-node-key` 与可写内联样式。 */
-function makeSeatNode(kind, key) {
-  const attributes = new Map([['data-chat-flow-kind', kind], ['data-chat-node-key', key]]);
+/** 单元素是否命中已解析的选择器组。 */
+function elementMatches(node, groups) {
+  if (node === null || node === undefined || typeof node.getAttribute !== 'function') return false;
+  const tag = String(node.tagName ?? '').toLowerCase();
+  const read = (name) => {
+    try { return node.getAttribute(name); } catch (error) { return null; }
+  };
+  return groups.some((group) => {
+    if (group.tag !== null && tag !== group.tag) return false;
+    if (group.id !== null && read('id') !== group.id) return false;
+    if (group.classes.length > 0) {
+      const names = String(read('class') ?? '').split(/\s+/);
+      if (!group.classes.every((name) => names.includes(name))) return false;
+    }
+    return group.attrs.every((condition) => read(condition.name) !== null &&
+      (condition.value === undefined || read(condition.name) === condition.value));
+  });
+}
+
+/** 计算样式：内联 display 优先，其次 `__computedStyle`，hidden 属性按 UA 规则折成 display:none。 */
+function computedStyleOf(node) {
+  if (node === null || node === undefined || typeof node !== 'object') {
+    return { display: 'block', visibility: 'visible' };
+  }
+  const props = node.styleProps;
+  const inlineDisplay = props && typeof props.get === 'function' && props.has('display') ? props.get('display') : '';
+  const base = node.__computedStyle ?? {};
+  let display = inlineDisplay.length > 0 ? inlineDisplay : (base.display ?? 'block');
+  if (inlineDisplay.length === 0 && typeof node.hasAttribute === 'function') {
+    let hidden = false;
+    try { hidden = node.hasAttribute('hidden'); } catch (error) { hidden = false; }
+    if (hidden) display = 'none';
+  }
+  return { display, visibility: base.visibility ?? 'visible' };
+}
+
+/** 通用假元素：属性表 + 可写内联样式 + 计算样式 + 真实父子关系与 DOM 查询方法。 */
+function makeElementNode(entries, computedStyle = { display: 'block' }, spec = {}) {
+  const attributes = new Map(entries);
   const styleProps = new Map();
-  return {
+  const style = {
+    setProperty: (name, value) => { styleProps.set(name, String(value)); },
+    removeProperty: (name) => { styleProps.delete(name); return ''; },
+    getPropertyValue: (name) => (styleProps.has(name) ? styleProps.get(name) : '')
+  };
+  for (const prop of ['display', 'visibility']) {
+    Object.defineProperty(style, prop, {
+      get: () => (styleProps.has(prop) ? styleProps.get(prop) : ''),
+      set: (value) => { styleProps.set(prop, String(value)); },
+      enumerable: true,
+      configurable: true
+    });
+  }
+  const node = {
+    tagName: String(spec.tag ?? 'div').toUpperCase(),
     attributes,
     styleProps,
-    style: {
-      setProperty: (name, value) => { styleProps.set(name, String(value)); },
-      removeProperty: (name) => { styleProps.delete(name); },
-      getPropertyValue: (name) => (styleProps.has(name) ? styleProps.get(name) : '')
-    },
+    __computedStyle: computedStyle,
+    dataset: {},
+    children: [],
+    parentElement: null,
+    parentNode: null,
+    style,
+    get id() { return attributes.has('id') ? attributes.get('id') : ''; },
+    set id(value) { attributes.set('id', String(value)); },
+    get hidden() { return attributes.has('hidden'); },
+    set hidden(value) { if (value) attributes.set('hidden', ''); else attributes.delete('hidden'); },
     getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
     setAttribute: (name, value) => { attributes.set(name, String(value)); },
     removeAttribute: (name) => { attributes.delete(name); },
-    hasAttribute: (name) => attributes.has(name)
+    hasAttribute: (name) => attributes.has(name),
+    appendChild: (child) => {
+      if (child === null || child === undefined) return child;
+      if (child.parentElement !== null && child.parentElement !== undefined &&
+        child.parentElement !== node && Array.isArray(child.parentElement.children)) {
+        child.parentElement.children = child.parentElement.children.filter((entry) => entry !== child);
+      }
+      if (!node.children.includes(child)) node.children.push(child);
+      child.parentElement = node;
+      child.parentNode = node;
+      return child;
+    },
+    removeChild: (child) => {
+      node.children = node.children.filter((entry) => entry !== child);
+      if (child !== null && child !== undefined) {
+        child.parentElement = null;
+        child.parentNode = null;
+      }
+      return child;
+    },
+    contains: (target) => {
+      let current = target;
+      while (current !== null && current !== undefined) {
+        if (current === node) return true;
+        current = current.parentElement ?? null;
+      }
+      return false;
+    },
+    matches: (selector) => {
+      const groups = parseSelector(selector);
+      return groups === null ? false : elementMatches(node, groups);
+    },
+    closest: (selector) => {
+      const groups = parseSelector(selector);
+      if (groups === null) return null;
+      let current = node;
+      while (current !== null && current !== undefined) {
+        if (elementMatches(current, groups)) return current;
+        current = current.parentElement ?? null;
+      }
+      return null;
+    },
+    querySelectorAll: (selector) => {
+      const groups = parseSelector(selector);
+      if (groups === null) return [];
+      const out = [];
+      const walk = (element) => {
+        for (const child of element.children ?? []) {
+          if (elementMatches(child, groups)) out.push(child);
+          walk(child);
+        }
+      };
+      walk(node);
+      return out;
+    },
+    querySelector: (selector) => {
+      const list = node.querySelectorAll(selector);
+      return list.length > 0 ? list[0] : null;
+    }
   };
+  return node;
 }
 
-/** 只有 seat 的假 DOM：`querySelector(All)` 按上面的纯属性选择器逐条匹配。 */
-function makeDom(specs) {
-  const nodes = specs.map((spec) => makeSeatNode(spec.kind, spec.key));
-  const select = (selector) => {
-    const groups = parseAttrSelector(selector);
-    if (groups === null) return [];
-    return nodes.filter((node) => groups.some((conditions) => conditions.every((condition) =>
-      node.hasAttribute(condition.name) &&
-      (condition.value === undefined || node.getAttribute(condition.name) === condition.value))));
+/** 一条假 seat：带 `data-chat-flow-kind` / `data-chat-node-key` 与可写内联样式。 */
+function makeSeatNode(kind, key, spec = {}) {
+  return makeElementNode([['data-chat-flow-kind', kind], ['data-chat-node-key', key]], { display: 'block' }, spec);
+}
+
+/** 真实会话正文根：`[data-conversation-content]` + 归属会话 `data-conversation-session`。 */
+function makeConversationNode(spec = {}) {
+  const entries = [['data-conversation-content', '']];
+  if (spec.session !== undefined && spec.session !== null) {
+    entries.push(['data-conversation-session', String(spec.session)]);
+  }
+  if (spec.ariaHidden !== undefined) entries.push(['aria-hidden', String(spec.ariaHidden)]);
+  if (spec.hidden !== undefined) entries.push(['hidden', spec.hidden === true ? '' : String(spec.hidden)]);
+  if (spec.id !== undefined) entries.push(['id', String(spec.id)]);
+  const node = makeElementNode(entries, { display: spec.display ?? 'block', visibility: 'visible' }, { tag: 'div' });
+  if (spec.display !== undefined) node.styleProps.set('display', String(spec.display));
+  return node;
+}
+
+/**
+ * 假 DOM：真实 html > body > #root 宿主树 + 会话根（可嵌套 / 可带祖先包装）+ 归属于自己的
+ * seat 节点。所有节点共享真实 parentElement / closest / matches / querySelector(All) 语义。
+ *
+ * `specs` 是默认 seat 清单：挂到首个归属目标会话的根里（没有则首个根，无根则挂宿主 #root），
+ * 用于验「正文座位 / 可见标记 / 几何只作用于目标根」。根规格自带 `seats` / `children` 可构造
+ * 嵌套子会话与其它会话的并行根；`ancestors` 提供非宿主祖先（hidden / aria-hidden / display:none）。
+ */
+function makeDom(specs, rootSpecs = [], options = {}) {
+  const html = makeElementNode([], { display: 'block', visibility: 'visible' }, { tag: 'html' });
+  const body = makeElementNode([], { display: 'block', visibility: 'visible' }, { tag: 'body' });
+  const appRoot = makeElementNode([['id', 'root']], { display: 'block', visibility: 'visible' }, { tag: 'div' });
+  html.appendChild(body);
+  body.appendChild(appRoot);
+  const targetSession = options.targetSession !== undefined ? options.targetSession : 'qa-session';
+  let allSeats = [];
+  let roots = [];
+  let defaultSeats = [];
+  const makeSeat = (spec) => {
+    const seat = makeSeatNode(spec.kind, spec.key, spec);
+    allSeats.push(seat);
+    return seat;
   };
+  const buildRoot = (spec, parentNode) => {
+    const node = makeConversationNode(spec);
+    roots.push(node);
+    let holder = parentNode;
+    for (const ancestorSpec of spec.ancestors ?? []) {
+      const entries = [];
+      if (ancestorSpec.ariaHidden !== undefined) entries.push(['aria-hidden', String(ancestorSpec.ariaHidden)]);
+      if (ancestorSpec.hidden !== undefined) entries.push(['hidden', ancestorSpec.hidden === true ? '' : String(ancestorSpec.hidden)]);
+      if (ancestorSpec.id !== undefined) entries.push(['id', String(ancestorSpec.id)]);
+      const display = ancestorSpec.display ?? 'block';
+      const wrapper = makeElementNode(entries, { display, visibility: 'visible' }, { tag: ancestorSpec.tag ?? 'div' });
+      if (ancestorSpec.display !== undefined) wrapper.styleProps.set('display', String(ancestorSpec.display));
+      holder.appendChild(wrapper);
+      holder = wrapper;
+    }
+    holder.appendChild(node);
+    for (const seatSpec of spec.seats ?? []) node.appendChild(makeSeat(seatSpec));
+    for (const childSpec of spec.children ?? []) buildRoot(childSpec, node);
+    return node;
+  };
+  const attachDefaultSeats = () => {
+    if (defaultSeats.length === 0) return;
+    const host = roots.find((node) => node.getAttribute('data-conversation-session') === targetSession)
+      ?? roots[0] ?? appRoot;
+    for (const seat of defaultSeats) {
+      if (seat.parentElement !== null && seat.parentElement !== undefined) seat.parentElement.removeChild(seat);
+      host.appendChild(seat);
+    }
+  };
+  const rebuild = (nextSpecs) => {
+    for (const child of appRoot.children.slice()) appRoot.removeChild(child);
+    allSeats = [];
+    roots = [];
+    for (const spec of nextSpecs ?? []) buildRoot(spec, appRoot);
+    defaultSeats = (specs ?? []).map((spec) => makeSeat(spec));
+    attachDefaultSeats();
+  };
+  const applyHostState = (node, state) => {
+    if (state === 'display') {
+      node.__computedStyle = { display: 'none', visibility: 'visible' };
+      node.styleProps.set('display', 'none');
+    } else if (state === 'hidden') {
+      node.setAttribute('hidden', '');
+    } else if (state === 'aria-hidden') {
+      node.setAttribute('aria-hidden', 'true');
+    }
+  };
+  applyHostState(body, options.hostHidden?.body);
+  applyHostState(appRoot, options.hostHidden?.root);
+  rebuild(rootSpecs);
   return {
-    nodes,
-    querySelectorAll: (selector) => select(selector),
-    querySelector: (selector) => { const list = select(selector); return list.length > 0 ? list[0] : null; }
+    documentElement: html,
+    body,
+    appRoot,
+    get nodes() { return allSeats; },
+    get conversationRoots() { return roots.slice(); },
+    setConversationRoots: (next) => { rebuild(next ?? []); },
+    getComputedStyle: (node) => computedStyleOf(node),
+    querySelectorAll: (selector) => html.querySelectorAll(selector),
+    querySelector: (selector) => html.querySelector(selector),
+    getElementById: (id) => {
+      const walk = (element) => {
+        for (const child of element.children ?? []) {
+          if (child.getAttribute('id') === id) return child;
+          const found = walk(child);
+          if (found !== null) return found;
+        }
+        return null;
+      };
+      return walk(html);
+    }
   };
 }
 
 /** 沿用 check-native-plugin-surface 的装载法：真实源码 + 假 DOM + 记录型槽位。 */
 function boot(source, mode, registered, options = {}) {
-  const attributes = new Map();
-  const root = {
-    setAttribute: (key, value) => { attributes.set(key, String(value)); },
-    removeAttribute: (key) => { attributes.delete(key); },
-    getAttribute: (key) => (attributes.has(key) ? attributes.get(key) : null),
-    hasAttribute: (key) => attributes.has(key)
-  };
   const registry = makeSlots(registered, options.module);
-  const dom = makeDom(options.seats ?? []);
+  const sessionId = options.sessionId !== undefined ? options.sessionId : 'qa-session';
+  // 夹具同构真实 WebUI：html > body > #root 宿主树里挂真实会话正文根，seat 嵌在根内，
+  // 归属与注入会话逐字一致。负例通过 `conversationRoots` 显式给空 / 错 / 多 / 隐藏 / 嵌套 /
+  // 无根，`hostHidden` 模拟宿主自己隐藏 body / #root，`seats` 为默认根内 seat。
+  const conversationRoots = options.conversationRoots !== undefined
+    ? options.conversationRoots
+    : (sessionId.length > 0 ? [{ session: sessionId }] : []);
+  const dom = makeDom(options.seats ?? [], conversationRoots, {
+    targetSession: sessionId,
+    hostHidden: options.hostHidden
+  });
   let apply;
   const react = {
     createElement: (type, props, ...children) => ({ type, props, children }),
@@ -230,15 +488,17 @@ function boot(source, mode, registered, options = {}) {
   const sandbox = {
     __ModuleLoader__: { load: (item) => { apply = item.factory(() => react).apply; } },
     // 精确会话闸门：传空串即模拟"原生没有注入会话"，用来证明目标隔离。
-    __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: options.sessionId !== undefined ? options.sessionId : 'qa-session',
+    __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: sessionId,
     document: {
-      documentElement: root,
+      documentElement: dom.documentElement,
       head: { appendChild: () => {}, removeChild: () => {} },
-      body: null,
-      createElement: () => ({ dataset: {} }),
+      body: dom.body,
+      createElement: (tag) => makeElementNode([], { display: 'block', visibility: 'visible' }, { tag: tag ?? 'div' }),
       querySelector: dom.querySelector,
-      querySelectorAll: dom.querySelectorAll
+      querySelectorAll: dom.querySelectorAll,
+      getElementById: dom.getElementById
     },
+    getComputedStyle: (node) => dom.getComputedStyle(node),
     setTimeout: () => 0,
     clearTimeout: () => {}
   };
@@ -258,9 +518,10 @@ function boot(source, mode, registered, options = {}) {
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
   }
-  return { api: sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, registry, root, dom, error };
+  return { api: sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, registry, root: dom.documentElement, dom, error };
 }
 
+const QA_SESSION = 'qa-session';
 const sorted = (values) => [...values].sort();
 const namesOfKind = (snapshot, kind) => sorted(
   (snapshot.seatSlotNames ?? []).filter((entry) => entry?.kind === kind).map((entry) => entry.name)
@@ -289,6 +550,26 @@ function runChecks(source, contract, extra = {}) {
   };
   const contractRow = (id) => contract.slots.find((row) => row.id === id);
   const extraSeat = extra.extraSeat ?? '';
+  const expectFullSignals = (testCase, snapshot, name) => {
+    for (const [kind, expected] of Object.entries(testCase.seats)) {
+      record(`${name}：${kind} 族可读全量`,
+        JSON.stringify(namesOfKind(snapshot, kind)) === JSON.stringify(sorted(expected)),
+        `${JSON.stringify(namesOfKind(snapshot, kind))} ≠ ${JSON.stringify(sorted(expected))}`);
+    }
+    record(`${name}：正文槽可读全量`,
+      JSON.stringify(sorted(snapshot.chatBodySlotNames ?? [])) === JSON.stringify(sorted(testCase.body)),
+      JSON.stringify(snapshot.chatBodySlotNames));
+  };
+  const expectNoSignalLeak = (snapshot, name) => {
+    record(`${name}：不泄漏座位注册信号`, (snapshot.seatSlotNames ?? []).length === 0,
+      JSON.stringify(snapshot.seatSlotNames));
+    record(`${name}：不泄漏正文注册信号`, (snapshot.chatBodySlotNames ?? []).length === 0,
+      JSON.stringify(snapshot.chatBodySlotNames));
+    record(`${name}：不泄漏座位扫描节点`, (snapshot.seatNodes ?? []).length === 0,
+      JSON.stringify(snapshot.seatNodes));
+    record(`${name}：不泄漏逐族计数`, Object.keys(snapshot.seatKindCounts ?? {}).length === 0,
+      JSON.stringify(snapshot.seatKindCounts));
+  };
   const packed = packBundled(source);
   record('打包锚点：可定位内置模块清单', packed.error === undefined, packed.error ?? '');
 
@@ -360,6 +641,143 @@ function runChecks(source, contract, extra = {}) {
         }
         record(`${label}：只有跨族注册时正文清单为空`,
           (snapshot.chatBodySlotNames ?? []).length === 0, JSON.stringify(snapshot.chatBodySlotNames));
+      }
+    }
+
+    // 4.5 真实会话根绑定闸门：只让**唯一可用的目标会话根**参与 —— 未隐藏（自身及非宿主
+    //     祖先无 hidden / aria-hidden=true / display:none）、归属逐字等于注入会话的
+    //     `[data-conversation-content]` 必须恰好一个；别的会话的可见根正常并存不阻断，
+    //     0 个或重复目标根（含嵌套重复）必须拒绝；宿主自己隐藏 body / #root 仍兼容。
+    {
+      const variants = [
+        ['正确唯一根', [{ session: QA_SESSION }], true, {}],
+        ['无根', [], false, {}],
+        ['空归属根', [{ session: '' }], false, {}],
+        ['缺归属属性根', [{}], false, {}],
+        ['错会话根', [{ session: 'other-session' }], false, {}],
+        ['另一个会话根并存（首根匹配）', [{ session: QA_SESSION }, { session: 'other-session' }], true, {}],
+        ['另一个会话根并存（首根是别的会话）', [{ session: 'other-session' }, { session: QA_SESSION }], true, {}],
+        ['重复目标根（两根都匹配）', [{ session: QA_SESSION }, { session: QA_SESSION }], false, {}],
+        ['重复目标根（中间夹别的会话）', [{ session: QA_SESSION }, { session: 'other-session' }, { session: QA_SESSION }], false, {}],
+        ['嵌套重复目标根', [{ session: QA_SESSION, children: [{ session: QA_SESSION }] }], false, {}],
+        ['aria-hidden 根', [{ session: QA_SESSION, ariaHidden: true }], false, {}],
+        ['display:none 根', [{ session: QA_SESSION, display: 'none' }], false, {}],
+        ['hidden 属性根', [{ session: QA_SESSION, hidden: true }], false, {}],
+        ['祖先 aria-hidden 根', [{ session: QA_SESSION, ancestors: [{ ariaHidden: true }] }], false, {}],
+        ['祖先 hidden 根', [{ session: QA_SESSION, ancestors: [{ hidden: true }] }], false, {}],
+        ['祖先 display:none 根', [{ session: QA_SESSION, ancestors: [{ display: 'none' }] }], false, {}],
+        ['不可见的别的会话根不阻断', [{ session: QA_SESSION }, { session: 'other-session', display: 'none' }], true, {}],
+        ['不可见的重复目标根不参与', [{ session: QA_SESSION }, { session: QA_SESSION, ariaHidden: true }], true, {}],
+        ['隐藏祖先下的重复目标根不参与', [{ session: QA_SESSION }, { session: QA_SESSION, ancestors: [{ display: 'none' }] }], true, {}],
+        ['宿主隐藏 body（display:none）仍绑定', [{ session: QA_SESSION }], true, { hostHidden: { body: 'display' } }],
+        ['宿主隐藏 body（hidden 属性）仍绑定', [{ session: QA_SESSION }], true, { hostHidden: { body: 'hidden' } }],
+        ['宿主隐藏 #root（display:none）仍绑定', [{ session: QA_SESSION }], true, { hostHidden: { root: 'display' } }],
+        ['宿主隐藏 #root（aria-hidden）仍绑定', [{ session: QA_SESSION }], true, { hostHidden: { root: 'aria-hidden' } }],
+        ['注入会话为空但根存在', [{ session: QA_SESSION }], false, { sessionId: '' }]
+      ];
+      for (const [why, roots, bound, extraOptions] of variants) {
+        const booted = boot(source, testCase.mode, familyNames, {
+          ...extraOptions,
+          conversationRoots: roots
+        });
+        record(`${label}：${why}夹具装载不抛错`, booted.error === undefined, booted.error ?? '');
+        if (booted.api !== undefined) {
+          const snapshot = booted.api.snapshot();
+          if (bound) expectFullSignals(testCase, snapshot, `${label}：${why}`);
+          else expectNoSignalLeak(snapshot, `${label}：${why}`);
+        }
+      }
+    }
+
+    // 4.6 会话根切换：现读不缓存，切走 / 旧根消失 / 重复目标根都立即撤回整份信号；
+    //     切回目标会话或与别的会话根并存时立即恢复。
+    {
+      const booted = boot(source, testCase.mode, familyNames, {
+        conversationRoots: [{ session: QA_SESSION }]
+      });
+      record(`${label}：切换夹具装载不抛错`, booted.error === undefined, booted.error ?? '');
+      if (booted.api !== undefined) {
+        expectFullSignals(testCase, booted.api.snapshot(), `${label}：初始正确根`);
+        booted.dom.setConversationRoots([{ session: 'other-session' }]);
+        expectNoSignalLeak(booted.api.snapshot(), `${label}：切到别的会话后`);
+        booted.dom.setConversationRoots([]);
+        expectNoSignalLeak(booted.api.snapshot(), `${label}：切换后无根`);
+        booted.dom.setConversationRoots([{ session: QA_SESSION }]);
+        expectFullSignals(testCase, booted.api.snapshot(), `${label}：切回目标会话`);
+        booted.dom.setConversationRoots([{ session: QA_SESSION }, { session: QA_SESSION }]);
+        expectNoSignalLeak(booted.api.snapshot(), `${label}：切到重复目标根`);
+        booted.dom.setConversationRoots([{ session: QA_SESSION }, { session: 'other-session' }]);
+        expectFullSignals(testCase, booted.api.snapshot(), `${label}：切到与别的会话并存`);
+        booted.dom.setConversationRoots([{ session: 'other-session' }, { session: QA_SESSION }]);
+        expectFullSignals(testCase, booted.api.snapshot(), `${label}：别的会话根在前仍恢复`);
+      }
+    }
+
+    // 4.7 嵌套隔离与根内定位：另一个会话的并行 / 嵌套正文根不得阻断目标根，但正文座位
+    //     扫描、可见标记与几何只能作用于目标根自身（closest 判定排除嵌套子会话的 seat）。
+    {
+      const flowKinds = testCase.mode === 'node-lane'
+        ? ['tool-call', 'command']
+        : (testCase.mode === 'tool-node' ? ['tool-call']
+          : (testCase.mode === 'command-view' ? ['command']
+            : (testCase.mode === 'trajectory-node' ? ['trajectory'] : [])));
+      const canonical = { 'tool-call': 'tool-node', command: 'command-view', trajectory: 'trajectory-node' };
+      const keyPrefix = (flow) => (flow === 'command' ? '7:command' : (flow === 'tool-call' ? '9:tool-call' : '9:trajectory'));
+      const targetSpecs = flowKinds.map((flow) => ({ kind: flow, key: keyPrefix(flow) + 'TARGET' }));
+      const nestedSpecs = flowKinds.map((flow) => ({ kind: flow, key: keyPrefix(flow) + 'NESTED' }));
+      const siblingSpecs = flowKinds.map((flow) => ({ kind: flow, key: keyPrefix(flow) + 'SIBLING' }));
+      const roots = [
+        { session: QA_SESSION, seats: targetSpecs, children: [
+          { session: 'other-session', seats: nestedSpecs }
+        ] },
+        { session: 'other-session', seats: siblingSpecs }
+      ];
+      const rects = [];
+      for (const [entries, base] of [[targetSpecs, 10], [nestedSpecs, 110], [siblingSpecs, 210]]) {
+        let offset = 0;
+        for (const spec of entries) {
+          rects.push({ key: spec.key, x: base, y: base + offset, width: 200, height: 32 });
+          offset += 40;
+        }
+      }
+      const needsGeometry = flowKinds.length > 0;
+      const booted = boot(source, testCase.mode, familyNames, {
+        conversationRoots: roots,
+        geometry: needsGeometry
+          ? { sessionId: QA_SESSION, mode: testCase.mode, version: 'qa-nested-1', rects }
+          : undefined
+      });
+      record(`${label}：嵌套隔离夹具装载不抛错`, booted.error === undefined, booted.error ?? '');
+      if (booted.api !== undefined) {
+        const snapshot = booted.api.snapshot();
+        expectFullSignals(testCase, snapshot, `${label}：嵌套隔离`);
+        if (needsGeometry) {
+          const targetKeys = targetSpecs.map((spec) => spec.key);
+          const nestedKeys = nestedSpecs.map((spec) => spec.key);
+          const siblingKeys = siblingSpecs.map((spec) => spec.key);
+          const seatKeys = sorted((snapshot.seatNodes ?? []).map((entry) => entry?.nodeKey));
+          record(`${label}：选座清单只含目标根 seat`,
+            JSON.stringify(seatKeys) === JSON.stringify(sorted(targetKeys)), JSON.stringify(seatKeys));
+          const anchored = sorted((snapshot.nodeAnchors ?? []).map((row) => row?.key));
+          record(`${label}：几何只锚定目标根 seat`,
+            JSON.stringify(anchored) === JSON.stringify(sorted(targetKeys)), JSON.stringify(anchored));
+          record(`${label}：嵌套 / 并行会话根 seat 不入账`,
+            nestedKeys.concat(siblingKeys).every((key) => !anchored.includes(key)) &&
+            nestedKeys.concat(siblingKeys).every((key) => !seatKeys.includes(key)),
+            JSON.stringify({ anchored, seatKeys }));
+          const nodeByKey = (key) => booted.dom.nodes.find((node) => node.getAttribute('data-chat-node-key') === key);
+          record(`${label}：可见标记只挂目标根 seat`,
+            targetSpecs.every((spec) => nodeByKey(spec.key)?.getAttribute('data-dshm-native-seat-visible') === canonical[spec.kind]) &&
+            nestedSpecs.concat(siblingSpecs).every((spec) => !nodeByKey(spec.key)?.hasAttribute('data-dshm-native-seat-visible')),
+            JSON.stringify(booted.dom.nodes.map((node) => [node.getAttribute('data-chat-node-key'), node.getAttribute('data-dshm-native-seat-visible')])));
+          record(`${label}：几何只写入目标根 seat`,
+            targetSpecs.every((spec) => nodeByKey(spec.key)?.hasAttribute('data-dshm-native-seat-geometry')) &&
+            nestedSpecs.concat(siblingSpecs).every((spec) => {
+              const node = nodeByKey(spec.key);
+              return node !== undefined && !node.hasAttribute('data-dshm-native-seat-geometry') && node.styleProps.size === 0;
+            }),
+            JSON.stringify(booted.dom.nodes.map((node) => [node.getAttribute('data-chat-node-key'), node.styleProps.size])));
+        }
       }
     }
 
@@ -570,6 +988,63 @@ function runChecks(source, contract, extra = {}) {
   return { checks, failures };
 }
 
+/** 找到从 `open` 处左花括号开始配对的函数体结束位置（跳过字符串 / 模板 / 注释）。 */
+function findFunctionEnd(source, open) {
+  if (open < 0) return -1;
+  let depth = 0;
+  let quote = '';
+  for (let i = open; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote.length > 0) {
+      if (ch === '\\') { i++; continue; }
+      if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      const nl = source.indexOf('\n', i);
+      if (nl === -1) return -1;
+      i = nl;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const close = source.indexOf('*/', i + 2);
+      if (close === -1) return -1;
+      i = close + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+}
+
+/** 把 `function <name>(...)` 整段替换成同签名的新函数体（body 含花括号）。 */
+function replaceBoundFunction(source, name, body) {
+  const start = source.indexOf(`function ${name}(`);
+  if (start === -1) return null;
+  const open = source.indexOf('{', start);
+  const end = findFunctionEnd(source, open);
+  if (open === -1 || end === -1) return null;
+  const signature = source.slice(start, open);
+  return source.slice(0, start) + signature + body + source.slice(end);
+}
+
+/** 保留原函数为 __orig<name>，在原位置后追加同名包装函数（用于语义变异）。 */
+function wrapBoundFunction(source, name, wrapper) {
+  const start = source.indexOf(`function ${name}(`);
+  if (start === -1) return null;
+  const open = source.indexOf('{', start);
+  const end = findFunctionEnd(source, open);
+  if (open === -1 || end === -1) return null;
+  const original = source.slice(start, end).replace(`function ${name}(`, `function __orig_${name}(`);
+  return source.slice(0, start) + original + '\n' + wrapper + source.slice(end);
+}
+
 function loadInputs() {
   for (const [label, file] of [['真实宿主 client.js', CLIENT], ['槽位契约', CONTRACT]]) {
     if (!existsSync(file)) { return { error: `缺少前置：${label}（${file}）` }; }
@@ -615,12 +1090,17 @@ function main() {
     else { console.log(`  ok    变异体：错误期望 → ${shifted.failures.length} 项判红`); }
     // ④ 合成变异体：把几何精确命中放宽成尾段模糊命中（不同节点 / 不同前缀的 key 互相串），
     //    共享通道的命中快照必须判红。
-    const fuzzy = inputs.source.replace(
+    const fuzzyReplacement = "const tail = key.slice(key.indexOf(':') + 1); " +
+      'if (rects.has(tail)) { rect = rects.get(tail); usedKey = tail; break; } ' +
+      'if (rects.has(key)) { rect = rects.get(key); usedKey = key; break; }';
+    let fuzzy = inputs.source.replace(
       'if (rects.has(key)) { rect = rects.get(key); usedKey = key; break; }',
-      "const tail = key.slice(key.indexOf(':') + 1); " +
-        'if (rects.has(tail)) { rect = rects.get(tail); usedKey = tail; break; } ' +
-        'if (rects.has(key)) { rect = rects.get(key); usedKey = key; break; }'
+      fuzzyReplacement
     );
+    if (fuzzy === inputs.source) {
+      const fuzzyPattern = /if \(rects\.has\(key\)\) \{[ \t]*rect = rects\.get\(key\);[ \t]*usedKey = key;[ \t]*break;[ \t]*\}/;
+      if (fuzzyPattern.test(inputs.source)) fuzzy = inputs.source.replace(fuzzyPattern, fuzzyReplacement);
+    }
     if (fuzzy === inputs.source) {
       failures.push('变异体锚点未命中（几何精确命中结构已变，更新自检）');
     } else {
@@ -628,13 +1108,90 @@ function main() {
       if (mutated.failures.length === 0) { failures.push('尾段模糊命中后仍未判红'); }
       else { console.log(`  ok    变异体：尾段模糊命中 → ${mutated.failures.length} 项判红`); }
     }
+    // ⑤ 合成变异体：把真实会话根检查退化成「只信注入 ID」，空 / 错 / 重复目标 / 无根
+    //    都必须因信号泄漏判红（旧夹具只注入 ID，正是这条变异体要拦住的假通过）。
+    const injectedOnly = replaceBoundFunction(inputs.source, 'boundConversationSessionRoot',
+      '{ return { injectedSession: sessionId }; }');
+    if (injectedOnly === null || injectedOnly === inputs.source) {
+      failures.push('变异体锚点未命中（真实会话根函数结构已变，更新自检）');
+    } else {
+      const mutated = runChecks(injectedOnly, inputs.contract);
+      if (mutated.failures.length === 0) { failures.push('只信注入 ID 后仍未判红'); }
+      else { console.log(`  ok    变异体：只信注入 ID → ${mutated.failures.length} 项判红`); }
+    }
+    // ⑥ 合成变异体：放宽唯一目标根要求（严格检查失败后按首根匹配即放行），
+    //    重复目标根（含嵌套重复）必须判红。
+    const lenientRoot = wrapBoundFunction(inputs.source, 'boundConversationSessionRoot',
+      `function boundConversationSessionRoot(sessionId) {
+  const strict = __orig_boundConversationSessionRoot(sessionId);
+  if (strict !== null && strict !== undefined) return strict;
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+  let list = [];
+  try { list = document.querySelectorAll('[data-conversation-content]'); } catch (error) { return null; }
+  for (const node of list) {
+    if (node === null || node === undefined || typeof node.getAttribute !== 'function') continue;
+    let owner = null;
+    try { owner = node.getAttribute('data-conversation-session'); } catch (error) { owner = null; }
+    if (typeof owner !== 'string' || owner.length === 0 || owner !== sessionId) continue;
+    let ariaHidden = null;
+    try { ariaHidden = node.getAttribute('aria-hidden'); } catch (error) { ariaHidden = null; }
+    if (ariaHidden === 'true') continue;
+    let display = 'block';
+    try {
+      const view = typeof window !== 'undefined' && window !== null ? window : globalThis;
+      const style = view !== null && view !== undefined && typeof view.getComputedStyle === 'function'
+        ? view.getComputedStyle(node) : null;
+      if (style !== null && style !== undefined && style.display === 'none') continue;
+    } catch (error) { /* 属性判定兜底 */ }
+    return node;
+  }
+  return null;
+}`);
+    if (lenientRoot === null || lenientRoot === inputs.source) {
+      failures.push('变异体锚点未命中（真实会话根函数结构已变，更新自检）');
+    } else {
+      const mutated = runChecks(lenientRoot, inputs.contract);
+      if (mutated.failures.length === 0) { failures.push('允许重复目标根后仍未判红'); }
+      else { console.log(`  ok    变异体：允许重复目标根 → ${mutated.failures.length} 项判红`); }
+    }
+    // ⑦ 合成变异体：忽略正文根归属（根属于别的会话也放行），错根 / 切换必须判红。
+    const ownerBlind = wrapBoundFunction(inputs.source, 'boundConversationSessionRoot',
+      `function boundConversationSessionRoot(sessionId) {
+  const strict = __orig_boundConversationSessionRoot(sessionId);
+  if (strict !== null && strict !== undefined) return strict;
+  if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+  let list = [];
+  try { list = document.querySelectorAll('[data-conversation-content]'); } catch (error) { return null; }
+  for (const node of list) {
+    if (node === null || node === undefined || typeof node.getAttribute !== 'function') continue;
+    let ariaHidden = null;
+    try { ariaHidden = node.getAttribute('aria-hidden'); } catch (error) { ariaHidden = null; }
+    if (ariaHidden === 'true') continue;
+    let display = 'block';
+    try {
+      const view = typeof window !== 'undefined' && window !== null ? window : globalThis;
+      const style = view !== null && view !== undefined && typeof view.getComputedStyle === 'function'
+        ? view.getComputedStyle(node) : null;
+      if (style !== null && style !== undefined && style.display === 'none') continue;
+    } catch (error) { /* 属性判定兜底 */ }
+    return node;
+  }
+  return null;
+}`);
+    if (ownerBlind === null || ownerBlind === inputs.source) {
+      failures.push('变异体锚点未命中（真实会话根函数结构已变，更新自检）');
+    } else {
+      const mutated = runChecks(ownerBlind, inputs.contract);
+      if (mutated.failures.length === 0) { failures.push('忽略正文根归属后仍未判红'); }
+      else { console.log(`  ok    变异体：忽略正文根归属 → ${mutated.failures.length} 项判红`); }
+    }
 
     if (failures.length > 0) {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       for (const line of failures) { console.error(`  · ${line}`); }
       return 1;
     }
-    console.log(`自检通过：正式断言 ${result.checks.length} 项全绿 + 三个合成变异体均判红`);
+    console.log(`自检通过：正式断言 ${result.checks.length} 项全绿 + 六个合成变异体均判红`);
     return 0;
   }
 
