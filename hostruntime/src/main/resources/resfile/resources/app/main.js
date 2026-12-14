@@ -1716,6 +1716,47 @@ const SANDBOX_HOME = process.env.DSHM_SANDBOX_HOME || USER_DATA || HOME_DIR;
 const PORT = process.env.DSHM_PORT || '3120';
 const PROFILE = process.env.DSHM_PROFILE || 'ondevice';
 
+// 启动自愈只取首帧，用量回填逐帧迭代。遇到不完整的帧，保留此前的完整帧。
+const ZSTD_MAGIC = 0xfd2fb528;
+function* sessionZstdFrames(buffer) {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const start = offset;
+    if (buffer.length - offset < 4) break;
+    if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) break;
+    offset += 4;
+    if (offset === buffer.length) break;
+    const descriptor = buffer.readUInt8(offset);
+    offset += 1;
+    if ((descriptor & 24) !== 0) break;
+    const contentSizeFlag = descriptor >>> 6;
+    const singleSegment = (descriptor & 32) !== 0;
+    const checksum = (descriptor & 4) !== 0;
+    const dictionaryFlag = descriptor & 3;
+    const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
+    const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
+    offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
+    for (;;) {
+      if (buffer.length - offset < 3) return;
+      const blockHeader = buffer.readUIntLE(offset, 3);
+      offset += 3;
+      const lastBlock = (blockHeader & 1) !== 0;
+      const blockType = (blockHeader >>> 1) & 3;
+      const blockSize = blockHeader >>> 3;
+      if (blockType === 3) return;
+      const payloadBytes = blockType === 1 ? 1 : blockSize;
+      if (buffer.length - offset < payloadBytes) return;
+      offset += payloadBytes;
+      if (lastBlock) break;
+    }
+    if (checksum) {
+      if (buffer.length - offset < 4) return;
+      offset += 4;
+    }
+    yield { start, end: offset };
+  }
+}
+
 /*
  * 【会话日志落点自愈（2026-12-08，应用接续事故现场）】
  * 会话日志的存储目录必须等于 `projectKey(header.cwd)`。不一致时核心持久化会抛
@@ -1752,18 +1793,45 @@ function healMismatchedSessionLogs() {
       return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`;
     };
     const isSessionFile = (name) => /^session(\.[A-Za-z0-9]+)?\.jsonl(\.zstd)?$/.test(name);
+    // v4 把 header 单独压成一帧。直接解压拼接流会连历史事件一起展开。
+    // 通常一次读完；异常/超限头沿用“无法判断则跳过”，绝不拿截断的路径做隔离判断。
+    const headerLimit = 256 * 1024;
+    const scratch = Buffer.allocUnsafe(8192);
+    const decoder = new TextDecoder('utf-8', { fatal: true });
     const readHeaderCwd = (file) => {
-      const buf = fs.readFileSync(file);
-      let text;
-      if (buf.length >= 4 && buf.readUInt32LE(0) === 0xfd2fb528) {
-        text = zstd.zstdDecompressSync(buf).toString('utf8'); /* 只解首帧：header 单独一帧 */
-      } else {
-        text = buf.toString('utf8');
+      const fd = fs.openSync(file, 'r');
+      try {
+        let buf = scratch;
+        let used = 0;
+        for (;;) {
+          const n = fs.readSync(fd, buf, used, buf.length - used, used);
+          used += n;
+          const prefix = buf.subarray(0, used);
+          if (used >= 4 && prefix.readUInt32LE(0) === ZSTD_MAGIC) {
+            const first = sessionZstdFrames(prefix).next().value;
+            if (first) {
+              const line = zstd.zstdDecompressSync(prefix.subarray(0, first.end), {
+                maxOutputLength: headerLimit,
+              });
+              if (!line.length || line.indexOf(10) !== line.length - 1) return '';
+              return JSON.parse(decoder.decode(line)).cwd;
+            }
+          } else {
+            const end = prefix.indexOf(10);
+            if (end >= 0 || n === 0) {
+              return JSON.parse(decoder.decode(end < 0 ? prefix : prefix.subarray(0, end))).cwd;
+            }
+          }
+          if (n === 0 || used >= headerLimit) return '';
+          if (used === buf.length) {
+            const next = Buffer.allocUnsafe(buf.length * 2);
+            buf.copy(next);
+            buf = next;
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
       }
-      const line = text.split('\n')[0].trim();
-      if (line.length === 0) return '';
-      const header = JSON.parse(line);
-      return typeof header.cwd === 'string' ? header.cwd : '';
     };
     let moved = 0;
     for (const project of fs.readdirSync(root, { withFileTypes: true })) {
@@ -1781,7 +1849,7 @@ function healMismatchedSessionLogs() {
         candidates.sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
         let cwd = '';
         try { cwd = readHeaderCwd(path.join(sessionDir, candidates[0])); } catch (e) { continue; }
-        if (cwd.length === 0) continue;
+        if (typeof cwd !== 'string' || cwd.length === 0) continue;
         const expected = keyOf(cwd);
         if (expected === project.name) continue;
         try {
@@ -6261,47 +6329,6 @@ function registerCardState(ctx) {
         const root = path.join(HOME_DIR, 'sessions');
         if (!fs.existsSync(root)) return;
         const zstdDecompressSync = require('node:zlib').zstdDecompressSync;
-        const ZSTD_MAGIC = 0xfd2fb528;
-        const scanFrames = (buffer) => {
-          const frames = [];
-          let offset = 0;
-          while (offset < buffer.length) {
-            const start = offset;
-            if (buffer.length - offset < 4) break;
-            if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) break;
-            offset += 4;
-            if (offset === buffer.length) break;
-            const descriptor = buffer.readUInt8(offset);
-            offset += 1;
-            if ((descriptor & 24) !== 0) break;
-            const contentSizeFlag = descriptor >>> 6;
-            const singleSegment = (descriptor & 32) !== 0;
-            const checksum = (descriptor & 4) !== 0;
-            const dictionaryFlag = descriptor & 3;
-            const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag;
-            const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : 1 << contentSizeFlag;
-            offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes;
-            for (;;) {
-              if (buffer.length - offset < 3) return frames;
-              const blockHeader = buffer.readUIntLE(offset, 3);
-              offset += 3;
-              const lastBlock = (blockHeader & 1) !== 0;
-              const blockType = (blockHeader >>> 1) & 3;
-              const blockSize = blockHeader >>> 3;
-              if (blockType === 3) return frames;
-              const payloadBytes = blockType === 1 ? 1 : blockSize;
-              if (buffer.length - offset < payloadBytes) return frames;
-              offset += payloadBytes;
-              if (lastBlock) break;
-            }
-            if (checksum) {
-              if (buffer.length - offset < 4) return frames;
-              offset += 4;
-            }
-            frames.push({ start, end: offset });
-          }
-          return frames;
-        };
         const cutoff = Date.now() - 35 * DAY_MS;
         const files = [];
         const walk = (dir) => {
@@ -6322,7 +6349,7 @@ function registerCardState(ctx) {
           try {
             const raw = fs.readFileSync(file);
             const sid = path.basename(path.dirname(file));
-            for (const frame of scanFrames(raw)) {
+            for (const frame of sessionZstdFrames(raw)) {
               let text = '';
               try {
                 text = zstdDecompressSync(raw.subarray(frame.start, frame.end)).toString('utf8');
