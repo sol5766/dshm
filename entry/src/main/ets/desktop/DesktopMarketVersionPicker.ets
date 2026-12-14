@@ -3,6 +3,7 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { sameDesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
 import type { DesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
+import { Fs } from 'appstate';
 
 interface DesktopMarketVersionSession {
   id: number;
@@ -345,7 +346,7 @@ export struct DesktopMarketVersionPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 5 }) {
         Text($r('app.string.desktop_plugin_discover_choose_version'))
-          .fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
           .accessibilityLevel('no').draggable(false)
       }

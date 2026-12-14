@@ -1,6 +1,8 @@
 import { KeyCode } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const DIRECTORY_ROW_HEIGHT: number = 28;
 const DIRECTORY_FONT_SIZE: number = 13;
@@ -159,8 +161,8 @@ export struct DesktopSessionEnvironmentPanel {
   @Builder
   private PathTip() {
     Column({ space: 2 }) {
-      Text($r('app.string.desktop_session_working_directory_label')).fontSize(12)
-      Text(this.shownPath()).fontSize(12)
+      Text($r('app.string.desktop_session_working_directory_label')).fontSize(Fs.CAPTION)
+      Text(this.shownPath()).fontSize(Fs.CAPTION)
     }.alignItems(HorizontalAlign.Start).padding(8).constraintSize({ maxWidth: 360 })
   }
 
@@ -196,7 +198,7 @@ export struct DesktopSessionEnvironmentPanel {
           Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
             .fillColor(this.dark() ? '#ADB2B8' : '#81858C').accessibilityLevel('no')
         }.key('desktopSessionWorkingDirectoryMenu').id('desktopSessionWorkingDirectoryMenu')
-          .width(24).height(24).padding(0).borderRadius(4).focusable(true)
+          .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusable(true)
           .opacity(!this.hasPointer || this.hovered || this.labelFocused || this.menuFocused ||
             this.menuAnchor !== DirectoryMenuAnchor.CLOSED ? 1 : 0)
           .accessibilityText($r('app.string.desktop_session_working_directory_actions'))
@@ -207,7 +209,7 @@ export struct DesktopSessionEnvironmentPanel {
           .onClick((): void => { this.openMenu(DirectoryMenuAnchor.MORE, { x: 0, y: 0 }); })
           .bindMenu(this.menuAnchor === DirectoryMenuAnchor.MORE, this.DirectoryMenu, this.moreMenuOptions())
       }.width(16).height(24).flexShrink(0)
-    }.key('desktopSessionWorkingDirectory').width('100%').height(DIRECTORY_ROW_HEIGHT).borderRadius(8)
+    }.key('desktopSessionWorkingDirectory').width('100%').height(DIRECTORY_ROW_HEIGHT).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 })
       .backgroundColor(this.hovered || this.menuAnchor !== DirectoryMenuAnchor.CLOSED ?
         (this.dark() ? '#14FFFFFF' : '#0F263148') : Color.Transparent)
@@ -220,7 +222,7 @@ export struct DesktopSessionEnvironmentPanel {
     if (this.directoryPath) {
       Column() {
         Row() {
-          Text($r('app.string.desktop_session_environment_heading')).fontSize(12).fontWeight(FontWeight.Medium)
+          Text($r('app.string.desktop_session_environment_heading')).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
             .lineHeight(18).fontColor(this.dark() ? '#CFD3D6' : '#61666B')
         }.height(24).width('100%').padding({ left: 6, right: 6 })
         this.DirectoryRow()

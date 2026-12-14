@@ -5,6 +5,7 @@ import { desktopApprovalKeyFenced, desktopApprovalKeyWindow, fenceDesktopApprova
   observeDesktopApprovalKeyRelease } from './DesktopApprovalKeyFence';
 import type { DesktopApplicationApproval } from './DesktopInteractions';
 import { motionDuration } from 'platform';
+import { Fs, Radius } from 'appstate';
 
 type DesktopApprovalFocus = 'detail' | 'reject' | 'allow' | 'always';
 let nextRiskFocusInstance: number = 1;
@@ -297,7 +298,7 @@ export struct DesktopApprovalCard {
       Scroll() {
         Column({ space: 16 }) {
           Text($r('app.string.desktop_cua_approval_risk_title')).key('desktopCuaApprovalRiskTitle')
-            .width('100%').fontSize(14).lineHeight(24)
+            .width('100%').fontSize(Fs.SECONDARY).lineHeight(24)
             .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           ForEach(this.riskParagraphs(), (paragraph: ApprovalRiskParagraph, index: number): void => {
             Column({ space: 16 }) {
@@ -305,7 +306,7 @@ export struct DesktopApprovalCard {
                 Divider().key('desktopCuaApprovalRiskDivider').strokeWidth(0.5)
                   .color($r('app.color.workspace_border')).accessibilityLevel('no')
               }
-              Text(paragraph.text).key('desktopCuaApprovalRiskParagraph-' + index).width('100%').fontSize(13).lineHeight(20)
+              Text(paragraph.text).key('desktopCuaApprovalRiskParagraph-' + index).width('100%').fontSize(Fs.COMPACT).lineHeight(20)
                 .fontWeight(paragraph.last ? FontWeight.Medium : FontWeight.Normal)
                 .fontColor(paragraph.last ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
                 .copyOption(CopyOptions.InApp)
@@ -329,7 +330,7 @@ export struct DesktopApprovalCard {
       Row({ space: 4 }) {
         Image($r('app.media.dsh_quota_warning_outline')).width(12).height(12).supportSvg2(true)
           .accessibilityLevel('no')
-        Text($r('app.string.desktop_cua_approval_risks')).fontSize(12)
+        Text($r('app.string.desktop_cua_approval_risks')).fontSize(Fs.CAPTION)
           .fontColor($r('app.color.desktop_approval_warning_ink'))
       }
     }.key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusOnTouch(false)
@@ -360,7 +361,7 @@ export struct DesktopApprovalCard {
           Circle({ width: 6, height: 6 }).fill($r('app.color.desktop_approval_status_ink')).accessibilityLevel('no')
         }.width(10).height(10).accessibilityLevel('no')
       }
-      Text($r('app.string.desktop_approval_pending')).fontSize(13).lineHeight(18)
+      Text($r('app.string.desktop_approval_pending')).fontSize(Fs.COMPACT).lineHeight(18)
         .fontColor($r('app.color.desktop_approval_status_ink'))
     }.key('desktopApprovalStatus').width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
       .backgroundColor($r('app.color.desktop_approval_status_background'))
@@ -377,22 +378,22 @@ export struct DesktopApprovalCard {
               Image(this.application?.icon ?? '').key('desktopCuaApprovalIcon').width(40).height(40)
                 .objectFit(ImageFit.Contain).draggable(false).accessibilityLevel('no')
             }
-            Text(this.application?.subject ?? '').key('desktopCuaApprovalSubject').fontSize(16)
+            Text(this.application?.subject ?? '').key('desktopCuaApprovalSubject').fontSize(Fs.TITLE_S)
               .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           }.width('100%')
         }
         Row({ space: 8 }) {
           Text(this.reason || $r('app.string.desktop_approval_tool', this.tool))
-            .key('desktopApprovalReason').layoutWeight(1).fontSize(15).lineHeight(24).fontWeight(FontWeight.Medium)
+            .key('desktopApprovalReason').layoutWeight(1).fontSize(Fs.SUBHEAD).lineHeight(24).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.InApp)
           if (this.application?.warns) { this.RiskTrigger() }
         }.width('100%').alignItems(VerticalAlign.Top)
         if (this.applicationDetail) {
-          Text(this.applicationDetail).key('desktopCuaApprovalDetail').width('100%').fontSize(13).lineHeight(20)
+          Text(this.applicationDetail).key('desktopCuaApprovalDetail').width('100%').fontSize(Fs.COMPACT).lineHeight(20)
             .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
         }
         if (this.commandText.length > 0) {
-          Text(this.commandText).key('desktopApprovalCommand').width('100%').fontSize(13).lineHeight(20)
+          Text(this.commandText).key('desktopApprovalCommand').width('100%').fontSize(Fs.COMPACT).lineHeight(20)
             .fontFamily(this.codeFamily).fontColor($r('sys.color.font_tertiary')).wordBreak(WordBreak.BREAK_ALL)
             .copyOption(CopyOptions.InApp)
         }
@@ -411,7 +412,7 @@ export struct DesktopApprovalCard {
       justifyContent: FlexAlign.End, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       Button($r('app.string.desktop_approval_reject'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key(this.application === undefined ? 'desktopApprovalReject' : 'desktopCuaApprovalReject')
-        .height(36).padding({ left: 14, right: 14 }).fontSize(14).borderRadius(12).constraintSize({ maxWidth: '100%' })
+        .height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY).borderRadius(Radius.M).constraintSize({ maxWidth: '100%' })
         .fontColor(this.rejectHoverActive() ? $r('app.color.desktop_approval_reject_hover_ink') : $r('sys.color.font_primary'))
         .backgroundColor(this.rejectHoverActive() ? $r('app.color.desktop_approval_reject_hover_background') : Color.Transparent)
         // WebUI 的 Button 统一 --dsw-radius-md = 12（Button.module.css .button），描边分支同圆角。
@@ -427,7 +428,7 @@ export struct DesktopApprovalCard {
       Button(this.applicationAllowLabel || $r('app.string.desktop_approval_allow'), {
         type: ButtonType.Normal, buttonStyle: this.allowPrimary() ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL
       }).key(this.application === undefined ? 'desktopApprovalAllow' : 'desktopCuaApprovalAllow')
-        .height(36).padding({ left: 14, right: 14 }).fontSize(14).borderRadius(12).constraintSize({ maxWidth: '100%' })
+        .height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY).borderRadius(Radius.M).constraintSize({ maxWidth: '100%' })
         .fontColor(this.allowPrimary() ? $r('app.color.desktop_approval_primary_ink') : $r('app.color.desktop_approval_primary_fill'))
         .backgroundColor(this.approveFill(this.allowPrimary(), this.allowHovered))
         .border({ width: this.allowPrimary() ? 0 : 0.5, radius: 12, color: $r('app.color.desktop_approval_outline_border') })
@@ -441,7 +442,7 @@ export struct DesktopApprovalCard {
       if (this.application?.always) {
         Button($r('app.string.desktop_cua_approval_always'), {
           type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
-        }).key('desktopCuaApprovalAlways').height(36).padding({ left: 14, right: 14 }).fontSize(14).borderRadius(12)
+        }).key('desktopCuaApprovalAlways').height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY).borderRadius(Radius.M)
           .constraintSize({ maxWidth: '100%' })
           .fontColor($r('app.color.desktop_approval_primary_ink')).backgroundColor(this.approveFill(true, this.alwaysHovered))
           .enabled(this.canAnswer()).focusOnTouch(false)
@@ -462,7 +463,7 @@ export struct DesktopApprovalCard {
       if (this.application !== undefined && this.applicationError) {
         Text(this.applicationError).key('desktopCuaApprovalError').width('100%')
           .padding({ left: 16, right: 16, top: 8 })
-          .fontSize(12).fontColor($r('sys.color.warning'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
       }
       this.Actions()
     }.key(this.application === undefined ? 'desktopApprovalCard' : 'desktopCuaApprovalCard')

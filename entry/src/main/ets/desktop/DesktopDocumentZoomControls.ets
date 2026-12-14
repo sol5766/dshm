@@ -3,6 +3,7 @@ import {
   DESKTOP_DOCUMENT_ZOOM_MAXIMUM, DESKTOP_DOCUMENT_ZOOM_MINIMUM, DESKTOP_DOCUMENT_ZOOM_PRESETS,
   steppedDesktopDocumentZoom
 } from './DesktopDocumentZoomModel';
+import { Fs, Radius } from 'appstate';
 
 function zoomPercent(scale: number): string {
   return String(Math.round(scale * 100)) + '%';
@@ -80,7 +81,7 @@ export struct DesktopDocumentZoomControls {
   private Tool(direction: number, icon: Resource, label: Resource, suffix: string, enabled: boolean) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-    }.key(this.keyPrefix + suffix).width(28).height(28).padding(0).borderRadius(6)
+    }.key(this.keyPrefix + suffix).width(28).height(28).padding(0).borderRadius(Radius.XS)
       .enabled(enabled).focusOnTouch(false).accessibilityText(label)
       .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
       .onClick((): void => {
@@ -94,12 +95,12 @@ export struct DesktopDocumentZoomControls {
         this.zoomScale > this.minimumScale)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 2 }) {
-          Text(zoomPercent(this.zoomScale)).fontSize(12).fontColor($r('sys.color.font_primary'))
+          Text(zoomPercent(this.zoomScale)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.key(this.keyPrefix + 'Menu').height(28).constraintSize({ minWidth: 58 })
-        .padding({ left: 6, right: 6 }).borderRadius(6).focusOnTouch(false)
+        .padding({ left: 6, right: 6 }).borderRadius(Radius.XS).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_document_zoom_menu'))
         .accessibilityDescription(zoomPercent(this.zoomScale))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })

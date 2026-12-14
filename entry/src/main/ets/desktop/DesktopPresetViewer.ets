@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopPresetViewer {
@@ -12,13 +13,13 @@ export struct DesktopPresetViewer {
     Column({ space: 16 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_preset_view_title', this.presetName))
-          .key('desktopPresetViewerTitle').fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+          .key('desktopPresetViewerTitle').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
-        }.key('desktopPresetViewerHeaderClose').width(28).height(28).padding(0).borderRadius(8)
+        }.key('desktopPresetViewerHeaderClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.a11y_close_preset_viewer')).onClick(this.onClose)
       }.width('100%')
       Scroll() {
@@ -28,13 +29,13 @@ export struct DesktopPresetViewer {
       }.key('desktopPresetViewerScroll').width('100%').constraintSize({ maxHeight: this.maxCodeHeight })
       .fadingEdge(true)
         .scrollable(ScrollDirection.FREE).scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
-        .align(Alignment.TopStart).padding(12).clip(true).borderRadius(16)
+        .align(Alignment.TopStart).padding(12).clip(true).borderRadius(Radius.L)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.desktop_settings_surface'))
       Row() {
         Button($r('app.string.desktop_preset_view_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPresetViewerClose').height(36).padding({ left: 14, right: 14 }).fontSize(14)
-          .fontColor($r('sys.color.font_primary')).borderRadius(12).defaultFocus(true)
+          .key('desktopPresetViewerClose').height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY)
+          .fontColor($r('sys.color.font_primary')).borderRadius(Radius.M).defaultFocus(true)
           .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopPresetViewer').width('100%').padding(24)

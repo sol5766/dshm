@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopPiAiReorderHandle {
@@ -55,14 +56,14 @@ export struct DesktopPiAiReorderHandle {
 
   @Builder
   private Hint() {
-    Text($r('app.string.desktop_model_option_reorder_help')).fontSize(12)
+    Text($r('app.string.desktop_model_option_reorder_help')).fontSize(Fs.CAPTION)
       .padding({ left: 8, right: 8, top: 5, bottom: 5 }).fontColor($r('sys.color.font_primary'))
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
 
   build() {
     Button('', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .id(this.handleId).width(28).height(28).padding(0).borderRadius(6).enabled(this.enabledForEdit)
+      .id(this.handleId).width(28).height(28).padding(0).borderRadius(Radius.XS).enabled(this.enabledForEdit)
       .backgroundImage($r('app.media.dsh_model_drag_handle'), ImageRepeat.NoRepeat)
       .backgroundImageSize({ width: 14, height: 14 }).backgroundImagePosition(Alignment.Center)
       .focusable(true).focusOnTouch(true)

@@ -23,6 +23,7 @@ import type { DesktopTerminalSelectionSpan } from './DesktopTerminalSelection';
 import type { DesktopTerminalReplacement, DesktopTerminalRetentionObserver, DesktopTerminalRosterObserver, DesktopTerminalRow,
   DesktopTerminalState } from './DesktopTerminalClient';
 import type { DesktopTerminalLaunchRequest } from './DesktopTerminalShells';
+import { Fs, Radius } from 'appstate';
 import type { TerminalCellPaint, TerminalCursorStyle, TerminalLinkRange, TerminalMouseInput, TerminalMouseTracking,
   TerminalPaintFrame } from './terminal/TerminalEmulator';
 
@@ -429,7 +430,7 @@ export struct DesktopTerminalPane {
       Row({ space: 4 }) {
         Image($r('app.media.dsh_reference_menu_plus_inverse')).width(15).height(15).supportSvg2(true)
           .accessibilityLevel('no')
-        Text($r('app.string.desktop_terminal_chrome_new')).fontSize(13).fontColor(Color.White)
+        Text($r('app.string.desktop_terminal_chrome_new')).fontSize(Fs.COMPACT).fontColor(Color.White)
       }.justifyContent(FlexAlign.Center)
     }.key('desktopTerminalReplace').height(compact ? 28 : 36).padding({ left: 8, right: 8 })
       .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
@@ -445,26 +446,26 @@ export struct DesktopTerminalPane {
         space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         if (this.state.connection === 'connecting') {
           Text($r('app.string.desktop_terminal_connecting')).key('desktopTerminalConnecting')
-            .fontSize(13).fontColor($r('sys.color.font_primary'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
         } else if (this.state.connection === 'disconnected') {
           Text($r('app.string.desktop_terminal_disconnected')).key('desktopTerminalDisconnected')
-            .fontSize(13).fontColor($r('sys.color.font_primary'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
         } else if (this.state.outcome === 'exited') {
           Text($r('app.string.desktop_terminal_exited', this.state.exitCode?.toString() ?? '—'))
-            .key('desktopTerminalExited').fontSize(13).fontColor($r('sys.color.font_primary'))
+            .key('desktopTerminalExited').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
           this.ReplaceTerminalButton(true)
         } else if (this.state.outcome === 'failed') {
           Text($r('app.string.desktop_terminal_unavailable')).key('desktopTerminalUnavailable')
-            .fontSize(13).fontColor($r('sys.color.font_primary'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
         }
         if (this.state.canTakeInput) {
-          Text($r('app.string.desktop_terminal_view_readonly')).fontSize(13).fontColor($r('sys.color.font_primary'))
+          Text($r('app.string.desktop_terminal_view_readonly')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
           // WebUI terminal.tsx:64-70 用 `variant=outline size=sm`；Button.module.css:28-34 sm:
           // h28 / 12·18 / padding 0 10 / r8，:56-59 outline 为 0.5px 边 + inset 描边
           // → 补字号 12、左右内边距 10、描边 1→0.5。
           Button($r('app.string.desktop_terminal_take_input'), { type: ButtonType.Normal,
             buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTerminalTakeInput').height(28).fontSize(12).padding({ left: 10, right: 10 }).borderRadius(8)
+            .key('desktopTerminalTakeInput').height(28).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
             .onClick((): void => { this.client?.reconnect(); })
         }
@@ -472,7 +473,7 @@ export struct DesktopTerminalPane {
           Button(this.state.issue === 'attach' ? $r('app.string.desktop_terminal_reconnect') :
             $r('app.string.desktop_terminal_chrome_retry'), { type: ButtonType.Normal,
             buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTerminalRecoveryRetry').height(28).fontSize(12).padding({ left: 10, right: 10 }).borderRadius(8)
+            .key('desktopTerminalRecoveryRetry').height(28).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.state.busy)
             .onClick((): void => { this.retryTerminal(); })
         }
@@ -485,7 +486,7 @@ export struct DesktopTerminalPane {
     if (this.state !== undefined && this.state.connection !== 'disconnected' &&
       (this.state.error.length > 0 || this.state.processError)) {
       Text(this.state.error || $r('app.string.desktop_terminal_process_error', this.state.processError ?? ''))
-        .key('desktopTerminalProblem').fontSize(13).fontColor($r('sys.color.font_primary'))
+        .key('desktopTerminalProblem').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
         .width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
     }
   }
@@ -876,23 +877,23 @@ export struct DesktopTerminalPane {
   @Builder
   private TerminalLinkDialog(request: TerminalLinkPress) {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_terminal_link_title')).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_terminal_link_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.font_primary')).width('100%')
-      Text($r('app.string.desktop_terminal_link_warning')).fontSize(14).lineHeight(22)
+      Text($r('app.string.desktop_terminal_link_warning')).fontSize(Fs.SECONDARY).lineHeight(22)
         .fontColor($r('sys.color.font_secondary')).width('100%')
       Text(request.target.host).key('desktopTerminalLinkHost').fontWeight(FontWeight.Medium)
-        .fontSize(14).wordBreak(WordBreak.BREAK_ALL).width('100%')
+        .fontSize(Fs.SECONDARY).wordBreak(WordBreak.BREAK_ALL).width('100%')
       Scroll() {
-        Text(request.target.href).key('desktopTerminalLinkTarget').fontSize(13).lineHeight(20)
+        Text(request.target.href).key('desktopTerminalLinkTarget').fontSize(Fs.COMPACT).lineHeight(20)
           .fontColor($r('sys.color.font_secondary')).wordBreak(WordBreak.BREAK_ALL).width('100%')
       }.width('100%').constraintSize({ maxHeight: 160 }).scrollBar(BarState.Auto)
       .fadingEdge(true)
       Row({ space: 8 }) {
         Button($r('app.string.desktop_terminal_link_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopTerminalLinkCancel').height(36).borderRadius(8).defaultFocus(true)
+          .key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)
           .onClick((): void => { this.dismissTerminalLink(); })
         Button($r('app.string.desktop_terminal_link_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
-          .key('desktopTerminalLinkOpen').height(36).borderRadius(8)
+          .key('desktopTerminalLinkOpen').height(36).borderRadius(Radius.S)
           .onClick((): void => { this.confirmTerminalLink(request); })
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopTerminalLinkConfirmDialog').width('100%').padding(24).alignItems(HorizontalAlign.Start)
@@ -1892,7 +1893,7 @@ export struct DesktopTerminalPane {
         Column({ space: 16 }) {
           Image($r('app.media.dsh_terminal_missing')).width(36).height(36).accessibilityLevel('no')
           Text($r('app.string.desktop_terminal_missing')).key('desktopTerminalMissing')
-            .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+            .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
             .constraintSize({ maxWidth: 320 })
           this.ReplaceTerminalButton(false)
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(24)

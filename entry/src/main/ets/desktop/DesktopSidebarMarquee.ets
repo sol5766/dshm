@@ -17,6 +17,7 @@
  */
 import { motionDuration } from 'platform';
 import { LengthMetrics } from '@kit.ArkUI';
+import { Fs } from 'appstate';
 
 /** WebUI 观感是匀速；这里取 36vp/s，短标题再给一个下限，避免一帧闪过去。 */
 const MARQUEE_SPEED: number = 36;
@@ -74,7 +75,7 @@ export struct DesktopSidebarMarquee {
     if (this.active) {
       Scroll(this.scroller) {
         Text(this.text)
-          .fontSize(14).fontFamily(this.textFamily).fontColor(this.tone)
+          .fontSize(Fs.SECONDARY).fontFamily(this.textFamily).fontColor(this.tone)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Clip })
           .onAreaChange((_old: Area, area: Area): void => {
             this.contentWidth = Number(area.width);
@@ -96,7 +97,7 @@ export struct DesktopSidebarMarquee {
       })
     } else {
       Text(this.text)
-        .fontSize(14).fontFamily(this.textFamily).fontColor(this.tone)
+        .fontSize(Fs.SECONDARY).fontFamily(this.textFamily).fontColor(this.tone)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         .parallelGesture(TapGesture({ count: 2 }).onAction((event: GestureEvent): void => {
           this.onTitleDoubleTap(event);

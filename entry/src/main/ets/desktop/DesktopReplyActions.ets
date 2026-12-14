@@ -1,7 +1,7 @@
 import { curves } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
-import { FeedbackRow } from 'appstate';
+import { FeedbackRow, Fs, Radius } from 'appstate';
 import { copyText, shareText, motionDuration } from 'platform';
 import { DesktopRating, DesktopRatingFailure } from './DesktopFeedback';
 import { DesktopReplyMedia, desktopReplyMediaText } from './DesktopReplyMedia';
@@ -294,7 +294,7 @@ export struct DesktopReplyActions {
     Text(this.forkHintText())
       .key((this.canFork ? 'desktopReplyForkHint-' : 'desktopReplyForkReason-') + this.messageId)
       // 对齐 WebUI 字号阶：12 号说明文字行高 17。
-      .fontSize(12).lineHeight(17).fontColor($r('sys.color.font_primary'))
+      .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_primary'))
       .constraintSize({ maxWidth: 240 }).padding({ left: 9, right: 9, top: 5, bottom: 5 })
       .hitTestBehavior(HitTestMode.None).accessibilityText(this.forkHintText())
   }
@@ -309,7 +309,7 @@ export struct DesktopReplyActions {
   private Rate(rating: DesktopRating, icon: Resource, activeIcon: Resource, label: Resource, keyPrefix: string) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.Icon(this.selected(rating) ? activeIcon : icon, keyPrefix)
-    }.width(28).height(28).padding(0).borderRadius(8).enabled(!this.choosing && !this.ratingPending).focusOnTouch(false)
+    }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.choosing && !this.ratingPending).focusOnTouch(false)
       .key(keyPrefix + (this.selected(rating) ? 'Active-' : '-') + this.messageId)
       .accessibilityText(this.selected(rating) ? $r('app.string.desktop_reply_rating_remove') : label)
       .accessibilitySelected(this.selected(rating))
@@ -328,7 +328,7 @@ export struct DesktopReplyActions {
     Row({ space: 8 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'), 'copy')
-      }.width(28).height(28).padding(0).borderRadius(8).focusOnTouch(false)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
         .key('desktopReplyCopy-' + this.messageId).accessibilityText(this.copyLabel())
         .backgroundColor(this.actionBackground('copy'))
         .onFocus((): void => { this.noteFocus(true); })
@@ -342,12 +342,12 @@ export struct DesktopReplyActions {
       if (this.ratingFailure !== DesktopRatingFailure.NONE || this.feedbackLoadFailed) {
         Text(this.ratingNotice()).key('desktopReplyRatingNotice-' + this.messageId)
           // 对齐 WebUI 字号阶：12 号错误说明行高 17。
-          .fontSize(12).lineHeight(17).fontColor($r('app.color.workspace_status_error')).maxLines(2)
+          .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('app.color.workspace_status_error')).maxLines(2)
       }
       if (this.forkAllowed) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Icon($r('app.media.dsh_session_branch_outline'), 'fork')
-        }.width(28).height(28).padding(0).borderRadius(8).focusOnTouch(false)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
           .enabled(!this.forking).key('desktopReplyFork-' + this.messageId)
           .opacity(this.canFork && !this.forking ? 1 : 0.4)
           // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）。
@@ -368,7 +368,7 @@ export struct DesktopReplyActions {
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read')
-      }.width(28).height(28).padding(0).borderRadius(8).focusOnTouch(false)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
         .enabled(this.replyMedia !== undefined && (this.mediaTextAvailable || this.reading))
         .key('desktopReplyReadAloud-' + this.messageId)
         .backgroundColor(this.actionBackground('read'))
@@ -379,7 +379,7 @@ export struct DesktopReplyActions {
         .onClick((): void => { this.toggleReading(); })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon($r('app.media.dsh_reply_share'), 'share')
-      }.width(28).height(28).padding(0).borderRadius(8).focusOnTouch(false)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
         .enabled(this.mediaTextAvailable && !this.sharing)
         .key('desktopReplyShare-' + this.messageId)
         .backgroundColor(this.actionBackground('share'))
@@ -392,7 +392,7 @@ export struct DesktopReplyActions {
         this.turn >= 0 && this.endSeq >= 0) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Icon($r('app.media.dsh_plugin_pinwheel_outline'), 'originalActions')
-        }.width(28).height(28).padding(0).borderRadius(8).focusOnTouch(false)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
           .key('desktopReplyOriginalActions-' + this.messageId)
           .backgroundColor(this.actionBackground('originalActions'))
           .accessibilityText($r('app.string.desktop_native_plugin_assistant_actions_title'))
@@ -411,7 +411,7 @@ export struct DesktopReplyActions {
       }
       if (this.clock() !== '') {
         Text(this.clock()).key('desktopReplyTime-' + this.messageId)
-          .fontSize(12).lineHeight(24).fontColor($r('sys.color.font_tertiary')).margin({ left: 8 })
+          .fontSize(Fs.CAPTION).lineHeight(24).fontColor($r('sys.color.font_tertiary')).margin({ left: 8 })
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
       .margin({ left: -6 })

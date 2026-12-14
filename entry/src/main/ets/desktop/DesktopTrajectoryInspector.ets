@@ -1,4 +1,4 @@
-import { DiffLineKind, formatClock, formatDuration } from 'appstate';
+import { DiffLineKind, formatClock, formatDuration, Fs, Radius } from 'appstate';
 import type { DiffLine } from 'appstate';
 import { getBoolean, getField, getNumber } from 'connection';
 import { copyText } from 'platform';
@@ -202,8 +202,8 @@ export struct DesktopTrajectoryInspector {
   @Builder
   private Fact(label: Resource, value: ResourceStr) {
     Row({ space: 8 }) {
-      Text(label).fontSize(12).fontColor($r('sys.color.font_tertiary'))
-      Text(value).fontSize(12).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+      Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+      Text(value).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)
     }.width('100%')
   }
 
@@ -223,7 +223,7 @@ export struct DesktopTrajectoryInspector {
     Row({ space: 6 }) {
       Blank()
       if (this.copyFeedback !== '') {
-        Text(this.copyFeedback).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text(this.copyFeedback).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_copy')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
@@ -241,10 +241,10 @@ export struct DesktopTrajectoryInspector {
     if (content.length > 0) {
       this.CopyButton((): Promise<boolean> => copyText(content))
       Text(content).key(key).fontSize(this.codeSize).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
-        .fontColor($r('sys.color.font_primary')).width('100%').padding(8).borderRadius(8)
+        .fontColor($r('sys.color.font_primary')).width('100%').padding(8).borderRadius(Radius.S)
         .backgroundColor($r('app.color.workspace_panel'))
     } else {
-      Text($r('app.string.desktop_trace_unavailable')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_trace_unavailable')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     }
   }
 
@@ -254,9 +254,9 @@ export struct DesktopTrajectoryInspector {
       this.CopyButton((): Promise<boolean> => copyText(this.resultText()))
       Text(this.resultText()).key('desktopTraceToolOutput').fontSize(this.codeSize).fontFamily(this.codeFamily)
         .copyOption(CopyOptions.LocalDevice).fontColor($r('sys.color.font_primary'))
-        .width('100%').padding(8).borderRadius(8).backgroundColor($r('app.color.workspace_panel'))
+        .width('100%').padding(8).borderRadius(Radius.S).backgroundColor($r('app.color.workspace_panel'))
     } else {
-      Text($r('app.string.desktop_trace_unavailable')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_trace_unavailable')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     }
   }
 
@@ -272,19 +272,19 @@ export struct DesktopTrajectoryInspector {
         this.Code(this.raw(request.retry), 'desktopTraceRetryInfo')
       }
       if (request.problem) {
-        Text(request.problem).fontSize(12).fontColor($r('sys.color.warning'))
+        Text(request.problem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
       }
       if (request.result) {
         Button(request.purpose === 'compaction' ? $r('app.string.desktop_trace_compaction') :
           $r('app.string.desktop_trace_assistant'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceRequestAssistant').height(32).fontSize(12)
+          .key('desktopTraceRequestAssistant').height(32).fontSize(Fs.CAPTION)
           .onClick((): void => { this.onRecord(request.result ?? ''); })
       }
     } else if (this.row?.title) {
-      Text(this.row?.title ?? '').fontSize(13).fontWeight(FontWeight.Medium)
+      Text(this.row?.title ?? '').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
     }
     if (this.row?.content) {
-      Text(this.row?.content ?? '').fontSize(13).fontColor($r('sys.color.font_primary')).maxLines(5)
+      Text(this.row?.content ?? '').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary')).maxLines(5)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
   }
@@ -294,27 +294,27 @@ export struct DesktopTrajectoryInspector {
     if (this.usage(cumulative).length > 0) {
       ForEach(this.usage(cumulative), (line: DesktopTraceUsageLine): void => {
         Row({ space: 8 }) {
-          Text(this.usageLabel(line.metric)).fontSize(12).fontColor($r('sys.color.font_tertiary'))
-          Text($r('app.string.desktop_trace_tokens', line.amount)).fontSize(12)
+          Text(this.usageLabel(line.metric)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+          Text($r('app.string.desktop_trace_tokens', line.amount)).fontSize(Fs.CAPTION)
             .key('desktopTraceUsage-' + (cumulative ? 'cumulative-' : 'request-') + line.metric)
             .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         }.width('100%').padding({ left: line.detail ? 12 : 0 })
       }, (line: DesktopTraceUsageLine): string => line.metric + ':' + line.amount)
     } else {
-      Text($r('app.string.desktop_trace_usage_unreported')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_trace_usage_unreported')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     }
   }
 
   @Builder
   private UsagePanel() {
     if (this.row?.request !== undefined) {
-      Text($r('app.string.desktop_trace_this_request')).fontSize(13).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_trace_this_request')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
     }
     this.Usage(false)
     if (this.row?.request !== undefined) {
       Text(this.historyIncomplete ? $r('app.string.desktop_trace_loaded_cumulative') :
         $r('app.string.desktop_trace_session_cumulative')).key('desktopTraceCumulativeHeading')
-        .fontSize(13).fontWeight(FontWeight.Medium).padding({ top: 8 })
+        .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).padding({ top: 8 })
       this.Usage(true)
     }
   }
@@ -323,7 +323,7 @@ export struct DesktopTrajectoryInspector {
   private PromptDiff() {
     ForEach(this.diff, (section: DesktopPromptDiffSection): void => {
       Column({ space: 4 }) {
-        Text(this.tabLabel(section.id)).fontSize(13).fontWeight(FontWeight.Medium)
+        Text(this.tabLabel(section.id)).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         ForEach(section.hunks, (hunk: DesktopPromptHunk, index: number): void => {
           Column() {
             Text(hunk.header).fontSize(this.codeSize).fontFamily(this.codeFamily).width('100%')
@@ -333,7 +333,7 @@ export struct DesktopTrajectoryInspector {
                 .copyOption(CopyOptions.LocalDevice).padding({ left: 6, right: 6 })
                 .backgroundColor(this.diffColor(line.kind))
             }, (_line: DiffLine, offset: number): string => String(offset))
-          }.width('100%').borderRadius(8).clip(true).backgroundColor($r('app.color.workspace_panel'))
+          }.width('100%').borderRadius(Radius.S).clip(true).backgroundColor($r('app.color.workspace_panel'))
         }, (hunk: DesktopPromptHunk, index: number): string => hunk.header + ':' + index)
       }.key('desktopTracePromptDiff-' + section.id).width('100%').alignItems(HorizontalAlign.Start)
     }, (section: DesktopPromptDiffSection): string => section.id + ':' + this.diffRevision)
@@ -356,8 +356,8 @@ export struct DesktopTrajectoryInspector {
   private Timing(request?: DesktopTraceRequest) {
     if ((this.row?.started ?? 0) > 0) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_trace_started')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
-        Text(this.startedText()).fontSize(12).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+        Text($r('app.string.desktop_trace_started')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+        Text(this.startedText()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)
           .accessibilityText($r('app.string.desktop_trace_unix_time'))
           .onClick((): void => { this.startedAsUnix = !this.startedAsUnix; })
       }.width('100%')
@@ -375,7 +375,7 @@ export struct DesktopTrajectoryInspector {
       }
     }
     if ((this.row?.duration ?? 0) <= 0 && request?.status !== 'running') {
-      Text($r('app.string.desktop_trace_unavailable')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_trace_unavailable')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     }
   }
 
@@ -385,7 +385,7 @@ export struct DesktopTrajectoryInspector {
     else if (this.active === 'options') {
       this.Code(this.raw(this.row?.request?.options), 'desktopTraceRequestOptions')
       if (this.row?.request?.defaults !== undefined) {
-        Text($r('app.string.desktop_trace_adapter_defaults')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_trace_adapter_defaults')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         this.Code(this.raw(this.row?.request?.defaults), 'desktopTraceAdapterDefaults')
       }
     } else if (this.active === 'usage') { this.UsagePanel() }
@@ -401,7 +401,7 @@ export struct DesktopTrajectoryInspector {
     }
     else if (this.active === 'preview') {
       if (this.row?.reasoning) {
-        Text($r('app.string.desktop_trace_reasoning')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+        Text($r('app.string.desktop_trace_reasoning')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         MarkdownRenderer({ text: this.row?.reasoning ?? '' })
       }
       MarkdownRenderer({ text: this.row?.content ?? '' })
@@ -418,9 +418,9 @@ export struct DesktopTrajectoryInspector {
       Row({ space: 7 }) {
         if (this.row?.request !== undefined) {
           Text($r('app.string.desktop_trace_request_number', this.row?.request?.number ?? 0))
-            .fontSize(14).fontWeight(FontWeight.Medium).layoutWeight(1)
+            .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).layoutWeight(1)
         } else {
-          Text(this.row?.title || $r('app.string.desktop_trace_event')).fontSize(14).fontWeight(FontWeight.Medium)
+          Text(this.row?.title || $r('app.string.desktop_trace_event')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -432,7 +432,7 @@ export struct DesktopTrajectoryInspector {
         Row({ space: 4 }) {
           ForEach(this.tabs(), (tab: string): void => {
             Button(this.tabLabel(tab), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopTraceInspectorTab-' + tab).height(28).fontSize(12)
+              .key('desktopTraceInspectorTab-' + tab).height(28).fontSize(Fs.CAPTION)
               .accessibilitySelected(this.active === tab)
               .backgroundColor(this.active === tab ? $r('app.color.workspace_selection') : Color.Transparent)
               .onClick((): void => { this.choose(tab); })

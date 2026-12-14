@@ -5,6 +5,7 @@ import { DesktopVoiceSettingsPreparation } from './DesktopVoiceSettingsPreparati
 import { desktopVoiceProviderPatch, desktopVoiceSelectedProvider, readDesktopVoiceCatalog } from './DesktopVoiceSettingsModel';
 import type { DesktopVoiceCatalog, DesktopVoiceProvider } from './DesktopVoiceSettingsModel';
 import type { DesktopHostActions } from './DesktopHostActions';
+import { Fs, Radius } from 'appstate';
 
 export { DESKTOP_VOICE_BUNDLE } from './DesktopVoiceSettingsModel';
 
@@ -152,15 +153,15 @@ export struct DesktopVoiceSettings {
   @Builder
   private Selector(label: Resource, value: ResourceStr, choices: DesktopSettingsChoiceItem[], key: string) {
     Row({ space: 12 }) {
-      Text(label).fontSize(14).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+      Text(label).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).layoutWeight(1)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 8 }) {
-          Text(value).fontSize(14).fontColor($r('sys.color.font_primary')).maxLines(1)
+          Text(value).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .supportSvg2(true).accessibilityLevel('no')
         }
-      }.key(key).height(34).borderRadius(8).constraintSize({ maxWidth: 250 })
+      }.key(key).height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 })
         .systemMaterial(controlMaterial())
         .enabled(this.connected && !this.saving && choices.length > 0)
         .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft))
@@ -176,12 +177,12 @@ export struct DesktopVoiceSettings {
         this.Selector($r('app.string.desktop_voice_recognition_language'), languageName(this.catalog.language),
           this.languageChoices(), 'desktopVoiceLanguage')
         if (desktopVoiceSelectedProvider(this.catalog)?.location === 'cloud') {
-          Text($r('app.string.desktop_voice_recognition_cloud')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_voice_recognition_cloud')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         } else if (desktopVoiceSelectedProvider(this.catalog)?.location === 'host-local') {
-          Text($r('app.string.desktop_voice_recognition_local')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_voice_recognition_local')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }
         if (this.configurationProblem !== '') {
-          Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(13)
+          Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(Fs.COMPACT)
             .fontColor($r('app.color.workspace_status_error'))
         }
         ForEach(this.catalog.providers, (provider: DesktopVoiceProvider): void => {
@@ -189,23 +190,23 @@ export struct DesktopVoiceSettings {
             onChange: (): void => { this.refresh(); } })
         }, (provider: DesktopVoiceProvider): string => provider.id)
         if (this.catalog.providers.length === 0) {
-          Text($r('app.string.desktop_voice_no_providers')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_voice_no_providers')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }
       } else if (this.connectionProblem === '') {
         Row({ space: 8 }) {
           LoadingProgress().width(18).height(18)
-          Text($r('app.string.desktop_voice_preparing')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_voice_preparing')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }
       }
       if (this.connectionProblem !== '') {
         Row({ space: 8 }) {
-          Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(13).layoutWeight(1)
+          Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)
             .fontColor($r('app.color.workspace_status_error'))
           Button($r('app.string.desktop_voice_catalog_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoiceCatalogRetry').onClick((): void => { this.connect(); })
         }.width('100%')
       }
-    }.width('100%').padding(14).borderRadius(12).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding(14).borderRadius(Radius.M).alignItems(HorizontalAlign.Start)
       .key('desktopVoiceSettings').backgroundColor($r('app.color.workspace_panel'))
   }
 }

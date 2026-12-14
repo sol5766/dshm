@@ -10,6 +10,8 @@ import type { DesktopApplicationApproval, DesktopInteraction, DesktopQuestion, D
 import type { DesktopQuestionDraft, DesktopQuestionProgress } from './DesktopQuestionDrafts';
 import type { DesktopPlanDocument } from './DesktopPlan';
 import type { DesktopTypography } from './DesktopTheme';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 let nextQuestionFocusInstance: number = 0;
 const QUESTION_PROMPT_DETAIL: number = -1;
@@ -252,7 +254,7 @@ export struct DesktopInteractionPane {
 
   @Builder
   private PlanApprovalTooltip() {
-    Text(this.request?.planReview?.approveDescription ?? '').fontSize(12).fontColor($r('sys.color.font_primary'))
+    Text(this.request?.planReview?.approveDescription ?? '').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       .constraintSize({ maxWidth: 320 }).padding({ left: 8, right: 8, top: 5, bottom: 5 })
       .key('desktopPlanApprovalConsequence').accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
@@ -269,7 +271,7 @@ export struct DesktopInteractionPane {
     Column({ space: 10 }) {
       Row({ space: 7 }) {
         Circle().width(7).height(7).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('sys.color.warning'))
-        Text($r('app.string.desktop_plan_review_heading')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_plan_review_heading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         Blank()
         Button($r('app.string.desktop_plan_review_preview'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPlanReviewPreview').onClick((): void => {
@@ -277,18 +279,18 @@ export struct DesktopInteractionPane {
             if (review !== undefined) { this.onPlanPreview(review.document); }
           })
       }.width('100%')
-      Text(this.request?.planReview?.document.title ?? '').fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+      Text(this.request?.planReview?.document.title ?? '').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
         .key('desktopPlanReviewTitle')
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.request?.planReview?.summary) {
-        Text(this.request?.planReview?.summary ?? '').fontSize(14).fontColor($r('sys.color.font_secondary'))
+        Text(this.request?.planReview?.summary ?? '').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
           .key('desktopPlanReviewSummary')
           .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       Row({ space: 8 }) {
         if (this.request?.questionError) {
           Text(this.request?.questionError ?? '').key('desktopPlanReviewError').layoutWeight(1)
-            .fontSize(12).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         } else { Blank() }
         Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
@@ -580,7 +582,7 @@ export struct DesktopInteractionPane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(size).height(size).supportSvg2(true).draggable(false).accessibilityLevel('no')
         .fillColor($r('sys.color.font_secondary'))
-    }.width(24).height(24).borderRadius(8).padding(0).key(id)
+    }.width(24).height(24).borderRadius(Radius.S).padding(0).key(id)
     .accessibilityText(label).accessibilityDescription(description)
     .enabled(enabled && (!lockWithQuestion || !this.questionLocked()))
     .onClick((): void => {
@@ -593,24 +595,24 @@ export struct DesktopInteractionPane {
     Row({ space: 6 }) {
       Column({ space: 5 }) {
         if (question.header) {
-          Text(question.header).fontSize(11).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(question.header).fontSize(Fs.MICRO).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor($r('sys.color.font_tertiary'))
         }
         if (this.collapsed) {
-          Text(question.prompt).key('desktopQuestionCollapsedPrompt').fontSize(16).lineHeight(22)
+          Text(question.prompt).key('desktopQuestionCollapsedPrompt').fontSize(Fs.TITLE_S).lineHeight(22)
             .fontWeight(FontWeight.Medium).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (this.request?.continued) {
-        Text($r('app.string.desktop_question_continued')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_question_continued')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else if (this.request?.questionTimedOut) {
         Text($r('app.string.desktop_question_waiting_to_continue')).key('desktopQuestionWaitingToContinue')
-          .fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else if (this.request?.timed && this.request?.waitReady && this.request?.questionHeld) {
-        Text($r('app.string.desktop_question_held')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_question_held')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else if (this.request?.waitPausedMs !== undefined || this.waitSeconds() > 0) {
         Text(this.request?.waitPausedMs !== undefined ? $r('app.string.desktop_question_paused', this.waitSeconds()) :
-          $r('app.string.desktop_question_countdown', this.waitSeconds())).key('desktopQuestionCountdown').fontSize(12)
+          $r('app.string.desktop_question_countdown', this.waitSeconds())).key('desktopQuestionCountdown').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_question_hold'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionHold')
           .height(28).enabled(!this.questionLocked()).onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); })
@@ -642,7 +644,7 @@ export struct DesktopInteractionPane {
   private ChoiceCheckbox(checked: boolean) {
     Stack({ alignContent: Alignment.Center }) {
       Stack() {}
-        .width(14).height(14).borderRadius(4)
+        .width(14).height(14).borderRadius(DESKTOP_RADIUS_XS)
         .backgroundColor(checked ? $r('sys.color.font_primary') : Color.Transparent)
         .border({ width: 0.5, color: checked ? $r('sys.color.font_primary') : $r('app.color.workspace_border') })
       if (checked) {
@@ -661,23 +663,23 @@ export struct DesktopInteractionPane {
           } else {
             Text(String(index + 1)).key('desktopQuestionOptionNumber-' + index)
               .width(20).height(20).margin({ top: 2 }).textAlign(TextAlign.Center)
-              .fontSize(12).fontWeight(FontWeight.Medium).lineHeight(18).fontColor($r('sys.color.font_secondary'))
-              .borderRadius(4).backgroundColor($r('app.color.composer_selector_fill')).accessibilityLevel('no')
+              .fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium).lineHeight(18).fontColor($r('sys.color.font_secondary'))
+              .borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.composer_selector_fill')).accessibilityLevel('no')
           }
           Column({ space: 2 }) {
             Row({ space: 6 }) {
-              Text(option.caption).fontSize(14).lineHeight(24).fontWeight(FontWeight.Medium)
+              Text(option.caption).fontSize(Fs.SECONDARY).lineHeight(24).fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_primary'))
               if (option.recommended) {
                 // 「推荐」是 11/18·600 的小胶囊：0·4 内距、r6、浅蓝底、品牌字（QuestionComposer.module.css:368-376）。
-                Text($r('app.string.desktop_question_recommended')).fontSize(11).lineHeight(18)
+                Text($r('app.string.desktop_question_recommended')).fontSize(Fs.MICRO).lineHeight(18)
                   .fontWeight(600).fontColor($r('app.color.desktop_reference_text'))
-                  .padding({ left: 4, right: 4 }).borderRadius(6)
+                  .padding({ left: 4, right: 4 }).borderRadius(Radius.XS)
                   .backgroundColor($r('app.color.desktop_question_recommend_fill'))
               }
             }
             if (option.detail.trim()) {
-              Text(option.detail).fontSize(12).width('100%').fontColor($r('sys.color.font_secondary'))
+              Text(option.detail).fontSize(Fs.CAPTION).width('100%').fontColor($r('sys.color.font_secondary'))
                 .maxLines(this.expanded.includes(index) ? 1000 : 2).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .padding({ right: this.clippedCopy.includes(index) && !this.expanded.includes(index) ? QUESTION_COPY_INSET : 0,
                   bottom: this.expanded.includes(index) ? QUESTION_COPY_TOGGLE_WIDTH : 0 })
@@ -688,7 +690,7 @@ export struct DesktopInteractionPane {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }.width('100%').alignItems(VerticalAlign.Top)
       }
-      .width('100%').padding({ left: 8, right: 12, top: 8, bottom: 8 }).borderRadius(12)
+      .width('100%').padding({ left: 8, right: 12, top: 8, bottom: 8 }).borderRadius(Radius.M)
       .key('desktopQuestionOption-' + index)
       .backgroundColor(!question.multi && this.selected(option.label) ? $r('app.color.desktop_hover_fill') : Color.Transparent)
       .border({ width: 0.5, color: !question.multi && this.selected(option.label) ?
@@ -739,13 +741,13 @@ export struct DesktopInteractionPane {
           Stack({ alignContent: Alignment.Center }) {
             Image($r('app.media.dsh_dock_edit')).width(12).height(12).supportSvg2(true).draggable(false)
           }.key('desktopQuestionCustomEdit').width(20).height(20).margin({ top: 2 })
-            .borderRadius(4).backgroundColor($r('app.color.workspace_action')).accessibilityLevel('no')
+            .borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.workspace_action')).accessibilityLevel('no')
         }
       }
       TextArea({ text: this.drafts[this.questionIndex]?.custom ?? '',
         placeholder: $r('app.string.desktop_question_input'), controller: this.customController })
         .layoutWeight(1).constraintSize({ minHeight: question.options.length > 0 ? 24 : 48, maxHeight: 144 })
-        .padding(0).backgroundColor(Color.Transparent).fontSize(14).lineHeight(24)
+        .padding(0).backgroundColor(Color.Transparent).fontSize(Fs.SECONDARY).lineHeight(24)
         .key('desktopQuestionCustom').id(this.customFocusId()).enabled(!this.questionLocked())
         .enterKeyType(this.isLast() ? EnterKeyType.Send : EnterKeyType.Next)
         .onAppear((): void => { this.focusCustom(question); })
@@ -766,7 +768,7 @@ export struct DesktopInteractionPane {
         .onSubmit((_key: EnterKeyType, event?: SubmitEvent): void => this.customSubmitted(question, event))
     }.key(question.options.length > 0 ? 'desktopQuestionCustomInline' : 'desktopQuestionCustomBlock')
       .width('100%').alignItems(VerticalAlign.Top).padding({ left: 8, right: 12, top: 8, bottom: 8 })
-      .borderRadius(12).backgroundColor(question.options.length === 0 ? $r('app.color.workspace_canvas') :
+      .borderRadius(Radius.M).backgroundColor(question.options.length === 0 ? $r('app.color.workspace_canvas') :
         this.customHighlighted(question) ? $r('app.color.desktop_hover_fill') : Color.Transparent)
       .border({ width: 0.5, color: this.customBorder(question) })
   }
@@ -779,7 +781,7 @@ export struct DesktopInteractionPane {
         Column() {
           // 标题块 24 侧距 + 5 上距，与头部的 24 左 inset 对齐（QuestionComposer.module.css:116-121）。
           Stack({ alignContent: Alignment.BottomEnd }) {
-            Text(question.prompt).fontSize(16).fontWeight(FontWeight.Medium).width('100%')
+            Text(question.prompt).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).width('100%')
               .key('desktopQuestionPromptCopy')
               .maxLines(this.expanded.includes(QUESTION_PROMPT_DETAIL) ? 1000 : 3)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -821,16 +823,16 @@ export struct DesktopInteractionPane {
       Column({ space: QUESTION_CARD_GAP }) {
         if (this.validation === 'unanswered') {
           Text($r('app.string.desktop_question_unanswered')).key('desktopQuestionUnanswered')
-            .fontSize(12).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         } else if (this.validation === 'incomplete') {
           Text($r('app.string.desktop_question_incomplete')).key('desktopQuestionIncomplete')
-            .fontSize(12).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         } else if (this.validation === 'unavailable') {
           Text($r('app.string.desktop_question_unavailable')).key('desktopQuestionUnavailable')
-            .fontSize(12).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         } else if (this.request?.questionError) {
           Text(this.request?.questionError ?? '').key('desktopQuestionError')
-            .fontSize(12).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         }
         this.QuestionReceipt()
         this.QuestionFooter(question)
@@ -847,12 +849,12 @@ export struct DesktopInteractionPane {
   private QuestionReceipt() {
     if (this.request?.questionReceipt === 'resubmit') {
       Text($r('app.string.desktop_question_receipt_resubmit')).key('desktopQuestionResubmit')
-        .width('100%').fontSize(12).fontColor($r('sys.color.warning'))
+        .width('100%').fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
     } else if (this.request?.questionReceipt !== undefined) {
       Text(this.request?.questionReceipt === 'sending' ? $r('app.string.desktop_question_receipt_sending') :
         this.request?.questionReceipt === 'sent' ? $r('app.string.desktop_question_receipt_sent') :
         $r('app.string.desktop_question_receipt_confirming')).key('desktopQuestionReceipt')
-        .width('100%').fontSize(12).fontColor($r('sys.color.font_secondary'))
+        .width('100%').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
     }
   }
 
@@ -863,7 +865,7 @@ export struct DesktopInteractionPane {
         'desktopQuestionPrevious', this.questionIndex > 0, true,
         (): void => { this.save(this.questionIndex - 1); })
       Text(`${this.questionIndex + 1} / ${this.drafts.length}`).key('desktopQuestionPage')
-        .fontSize(14).lineHeight(24).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.SECONDARY).lineHeight(24).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
       this.IconButton($r('app.media.dsh_browser_chevron_right_outline'), 14, $r('app.string.desktop_question_next'),
         'desktopQuestionNext', !this.isLast(), true, (): void => { this.save(this.questionIndex + 1); })
       Blank()
@@ -887,7 +889,7 @@ export struct DesktopInteractionPane {
         })
         if (this.request.approvalError) {
           Text(this.request.approvalError ?? '').key('desktopApprovalError')
-            .width('100%').padding({ left: 12, right: 12, top: 6 }).fontSize(12).fontColor($r('sys.color.warning'))
+            .width('100%').padding({ left: 12, right: 12, top: 6 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         }
       } else if (this.request?.applicationApproval !== undefined) {
         this.ApplicationApproval(this.request.applicationApproval)
@@ -904,7 +906,7 @@ export struct DesktopInteractionPane {
           .padding({ left: QUESTION_CARD_PADDING, right: QUESTION_CARD_PADDING, top: QUESTION_CARD_PADDING,
             bottom: QUESTION_CARD_BOTTOM })
           .width('100%').alignItems(HorizontalAlign.Start)
-          .borderRadius(20).backgroundColor($r('app.color.workspace_panel'))
+          .borderRadius(Radius.XL).backgroundColor($r('app.color.workspace_panel'))
           .border({ width: QUESTION_CARD_BORDER, color: $r('app.color.desktop_hairline_l2') })
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth })

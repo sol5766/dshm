@@ -4,6 +4,8 @@ import { desktopQuestionOption } from './DesktopInteractions';
 import type { DesktopQuestionOption } from './DesktopInteractions';
 import type { DesktopTypography } from './DesktopTheme';
 import { desktopQuestionHistoryAnswerValues, desktopQuestionHistoryClipboardText } from './DesktopQuestionHistory';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import type { DesktopQuestionHistoryAnswer, DesktopQuestionHistoryOption, DesktopQuestionHistoryQuestion,
   DesktopQuestionHistoryRow } from './DesktopQuestionHistory';
 
@@ -103,18 +105,18 @@ export struct DesktopQuestionHistoryView {
     Row({ space: 8 }) {
       Column({ space: 5 }) {
         if (question.header) {
-          Text(question.header).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+          Text(question.header).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (this.collapsed) {
           Text(question.question).key('desktopQuestionHistoryReviewCollapsedPrompt')
-            .fontSize(16).lineHeight(22).fontWeight(FontWeight.Medium)
+            .fontSize(Fs.TITLE_S).lineHeight(22).fontWeight(FontWeight.Medium)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Text(this.row?.kind === 'queued' ? $r('app.string.desktop_question_reply_queued') :
         $r('app.string.desktop_question_reply_answered'))
-        .fontSize(13).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       this.IconButton(this.collapsed ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline'), 18, this.collapsed ?
         $r('app.string.desktop_question_expand_card') : $r('app.string.desktop_question_collapse_card'),
@@ -136,7 +138,7 @@ export struct DesktopQuestionHistoryView {
   private ChoiceBox(checked: boolean) {
     Stack({ alignContent: Alignment.Center }) {
       Stack() {}
-        .width(14).height(14).borderRadius(4)
+        .width(14).height(14).borderRadius(DESKTOP_RADIUS_XS)
         .backgroundColor(checked ? $r('sys.color.font_primary') : Color.Transparent)
         .border({ width: 0.5, color: checked ? $r('sys.color.font_primary') : $r('app.color.workspace_border') })
       if (checked) {
@@ -153,26 +155,26 @@ export struct DesktopQuestionHistoryView {
           this.ChoiceBox(this.selected(question.id, option.label))
         } else {
           Text(String(index + 1)).width(20).height(20).margin({ top: 2 }).textAlign(TextAlign.Center)
-            .fontSize(12).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
-            .borderRadius(4).backgroundColor($r('app.color.workspace_action')).accessibilityLevel('no')
+            .fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+            .borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.workspace_action')).accessibilityLevel('no')
         }
         Column({ space: 2 }) {
           Row({ space: 6 }) {
-            Text(option.caption).fontSize(14).lineHeight(24).fontWeight(FontWeight.Medium)
+            Text(option.caption).fontSize(Fs.SECONDARY).lineHeight(24).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
             if (option.recommended) {
-              Text($r('app.string.desktop_question_recommended')).fontSize(11)
+              Text($r('app.string.desktop_question_recommended')).fontSize(Fs.MICRO)
                 .fontColor($r('sys.color.font_secondary'))
             }
           }.width('100%')
           if (option.detail.trim()) {
-            Text(option.detail).fontSize(12).width('100%').fontColor($r('sys.color.font_secondary'))
+            Text(option.detail).fontSize(Fs.CAPTION).width('100%').fontColor($r('sys.color.font_secondary'))
               .maxLines(this.expanded.includes(String(index)) ? 1000 : 2)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).copyOption(CopyOptions.InApp)
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.key('desktopQuestionHistoryReviewOption-' + index)
-        .layoutWeight(1).padding(8).borderRadius(8).alignItems(VerticalAlign.Top)
+        .layoutWeight(1).padding(8).borderRadius(Radius.S).alignItems(VerticalAlign.Top)
         .accessibilityGroup(true).accessibilityLevel('yes')
         .accessibilityText(option.caption).accessibilityDescription(option.detail.trim() ? option.detail : '')
         .accessibilityRole(question.multiSelect ? AccessibilityRoleType.CHECKBOX : AccessibilityRoleType.RADIO)
@@ -193,7 +195,7 @@ export struct DesktopQuestionHistoryView {
       Scroll() {
         Column({ space: 7 }) {
           Row() {
-            Text(question.question).fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
+            Text(question.question).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
               .maxLines(this.expanded.includes('prompt') ? 1000 : 3).textOverflow({ overflow: TextOverflow.Ellipsis })
               .copyOption(CopyOptions.InApp)
             this.ReviewDetailToggle('prompt', 'desktopQuestionHistoryReviewPromptDetail', question.question)
@@ -205,7 +207,7 @@ export struct DesktopQuestionHistoryView {
             this.ReviewChoice(question, desktopQuestionOption(option.label, option.description ?? ''), index)
           }, (option: DesktopQuestionHistoryOption, index: number): string => option.label + ':' + index)
           ForEach(this.extraSelections(question), (label: string): void => {
-            Text(label).fontSize(14).width('100%').copyOption(CopyOptions.InApp).accessibilitySelected(true)
+            Text(label).fontSize(Fs.SECONDARY).width('100%').copyOption(CopyOptions.InApp).accessibilitySelected(true)
           }, (label: string, index: number): string => label + ':' + index)
           if (this.recorded(question.id)?.custom) {
             Row({ space: 8 }) {
@@ -214,12 +216,12 @@ export struct DesktopQuestionHistoryView {
                 Image($r('app.media.dsh_dock_edit')).width(12).height(12).supportSvg2(true).draggable(false)
                   .accessibilityLevel('no')
               }
-              Text(this.recorded(question.id)?.custom ?? '').fontSize(14).layoutWeight(1).copyOption(CopyOptions.InApp)
-            }.key('desktopQuestionHistoryReviewCustom').width('100%').padding(8).borderRadius(8)
+              Text(this.recorded(question.id)?.custom ?? '').fontSize(Fs.SECONDARY).layoutWeight(1).copyOption(CopyOptions.InApp)
+            }.key('desktopQuestionHistoryReviewCustom').width('100%').padding(8).borderRadius(Radius.S)
               .backgroundColor($r('app.color.workspace_selection')).alignItems(VerticalAlign.Top)
           } else if (this.recorded(question.id)?.selected.length === 0) {
             Text($r('app.string.desktop_question_review_skipped')).key('desktopQuestionHistoryReviewSkipped')
-              .fontSize(12).fontColor($r('sys.color.font_secondary'))
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
           }
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.key('desktopQuestionHistoryReviewBody').width('100%').constraintSize({ maxHeight: 260 }).align(Alignment.TopStart)
@@ -228,7 +230,7 @@ export struct DesktopQuestionHistoryView {
         this.IconButton($r('app.media.dsh_browser_chevron_left_outline'), 14, $r('app.string.desktop_question_previous'),
           'desktopQuestionHistoryReviewPrevious', this.page() > 0, (): void => { this.changePage(this.page() - 1); })
         Text(`${this.page() + 1} / ${this.row?.questions.length ?? 0}`).key('desktopQuestionHistoryReviewPage')
-          .fontSize(14).lineHeight(24).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.SECONDARY).lineHeight(24).fontColor($r('sys.color.font_secondary'))
         this.IconButton($r('app.media.dsh_browser_chevron_right_outline'), 14, $r('app.string.desktop_question_next'),
           'desktopQuestionHistoryReviewNext', this.page() + 1 < (this.row?.questions.length ?? 0),
           (): void => { this.changePage(this.page() + 1); })
@@ -270,7 +272,7 @@ export struct DesktopQuestionHistoryView {
           }
         }.constraintSize({ maxWidth: this.review ? this.contentMaxWidth : '82%' })
           .alignItems(HorizontalAlign.Start).padding({ left: 14, right: 14, top: 10, bottom: 10 })
-          .borderRadius(16).backgroundColor($r('app.color.workspace_panel'))
+          .borderRadius(Radius.L).backgroundColor($r('app.color.workspace_panel'))
         if (!this.review) {
           DesktopUserMessageActions({ messageId: this.row.id, timestamp: this.row.time,
             text: this.clipboard(), bodySize: this.bodySize, clockOnly: true, locale: this.locale })

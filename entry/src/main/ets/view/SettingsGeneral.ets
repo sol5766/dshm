@@ -323,8 +323,8 @@ export struct SettingsGeneral {
   private UploadPreference() {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_session_log_upload_title')).fontSize(14).lineHeight(20).width('100%')
-        Text($r('app.string.desktop_session_log_upload_description')).fontSize(12).lineHeight(18).width('100%')
+        Text($r('app.string.desktop_session_log_upload_title')).fontSize(Fs.SECONDARY).lineHeight(20).width('100%')
+        Text($r('app.string.desktop_session_log_upload_description')).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
           .fontColor($r('sys.color.font_secondary'))
       }.layoutWeight(1)
       ForEach([this.uploadToggleEpoch], (_epoch: number): void => {
@@ -622,11 +622,11 @@ export struct SettingsGeneral {
     Column({ space: 4 }) {
       if (this.appVersion) {
         Text($r('app.string.desktop_general_app_version', this.appVersion)).key('desktopGeneralAppVersion')
-          .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
+          .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
       }
       if (this.localCoreVersion) {
         Text($r('app.string.desktop_general_core_version', this.localCoreVersion)).key('desktopGeneralCoreVersion')
-          .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
+          .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 16 })
   }

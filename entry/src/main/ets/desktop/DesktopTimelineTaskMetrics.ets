@@ -2,6 +2,7 @@ import { DesktopTimelineHelp } from './DesktopTimelineHelp';
 import { desktopTimelineWeight } from './DesktopTimelineMetricsModel';
 import type { DesktopTimelineTask } from './DesktopTimelineModel';
 import { desktopTimelinePercent } from './DesktopTimelinePreferences';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTimelineTaskMetrics {
@@ -12,16 +13,16 @@ export struct DesktopTimelineTaskMetrics {
   private Metric(label: ResourceStr, value: string, id: string, help: boolean = false) {
     Column({ space: 2 }) {
       Row({ space: 2 }) {
-        Text(label).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text(label).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         if (help) {
           DesktopTimelineHelp({ label: $r('app.string.desktop_timeline_metric_weight_hint'),
             message: $r('app.string.desktop_timeline_metric_weight_hint'),
             buttonKey: 'desktopTimelineTaskWeightHelp', popupKey: 'desktopTimelineTaskWeightPopup' })
         }
       }.height(24)
-      Text(value).fontSize(14).fontWeight(FontWeight.Medium).key(id)
+      Text(value).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).key(id)
     }.padding({ left: 10, right: 10, top: 6, bottom: 8 }).alignItems(HorizontalAlign.Start)
-      .borderRadius(8).constraintSize({ minWidth: 92 }).margin({ right: 6, bottom: 6 })
+      .borderRadius(Radius.S).constraintSize({ minWidth: 92 }).margin({ right: 6, bottom: 6 })
       .backgroundColor($r('app.color.workspace_panel'))
   }
 

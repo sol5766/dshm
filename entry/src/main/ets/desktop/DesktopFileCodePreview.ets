@@ -3,6 +3,7 @@ import { copyText } from 'platform';
 import lazy { createDesktopMarkdownCodeHighlighter } from './DesktopMarkdownCodeClient';
 import type { DesktopMarkdownCodeHighlighter, DesktopMarkdownCodeToken } from './DesktopMarkdownCodeEngine';
 import { desktopFileCodeSource } from './DesktopFileCodePreviewModel';
+import { Fs, Radius } from 'appstate';
 
 const CODE_SIZE: number = 13;
 const CODE_LINE: number = 20;
@@ -208,12 +209,12 @@ export struct DesktopFileCodePreview {
   @Builder
   private Toolbar() {
     Row() {
-      Text(this.language).key('desktopFileCodeLanguage').fontSize(12)
+      Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
           .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(6).focusOnTouch(false)
+      }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(Radius.XS).focusOnTouch(false)
         .accessibilityText(this.copied ? $r('app.string.desktop_markdown_code_copied') : $r('app.string.desktop_markdown_code_copy'))
         .onClick((): void => { this.copyCode(); })
     }.width('100%').padding({ left: 16, right: 12, top: 2, bottom: 2 })

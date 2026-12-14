@@ -1,5 +1,6 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import { getArray, getString, parseJson } from 'connection';
+import { Fs, Radius } from 'appstate';
 
 export enum DesktopArchiveFilter {
   HIDE = 'default',
@@ -102,22 +103,22 @@ export struct DesktopArchiveDialog {
   build() {
     Column({ space: 20 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_archive_title')).key('desktopArchiveDialogTitle').fontSize(16).lineHeight(24)
+        Text($r('app.string.desktop_archive_title')).key('desktopArchiveDialogTitle').fontSize(Fs.TITLE_S).lineHeight(24)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).borderRadius(8).accessibilityText($r('app.string.a11y_close_session_archive')).enabled(!this.busy).onClick(this.onClose)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_archive')).enabled(!this.busy).onClick(this.onClose)
       }.width('100%')
       Text($r('app.string.desktop_archive_body', this.title))
-        .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
+        .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
       if (this.activity.length > 0) {
         Scroll() {
           // WebUI WorkspaceBrowser.module.css `.archiveActivity`：`<ul>` 式缩进 18、
           // 13/20 label-primary、下边距 8；不再画 5px 圆点。
           Column() {
             ForEach(this.activity, (row: DesktopArchiveActivity) => {
-              Text(this.activityLabel(row)).fontSize(13).lineHeight(20)
+              Text(this.activityLabel(row)).fontSize(Fs.COMPACT).lineHeight(20)
                 .fontColor($r('sys.color.font_primary')).width('100%')
             }, (row: DesktopArchiveActivity, index: number): string => row.kind + ':' + index)
           }.width('100%').padding({ left: 18 }).margin({ bottom: 8 })
@@ -125,7 +126,7 @@ export struct DesktopArchiveDialog {
         .fadingEdge(true)
       }
       if (this.busy || this.problem) {
-        Text(this.busy ? $r('app.string.desktop_archive_busy') : this.problem).fontSize(13).width('100%')
+        Text(this.busy ? $r('app.string.desktop_archive_busy') : this.problem).fontSize(Fs.COMPACT).width('100%')
           .fontColor(this.busy ? $r('sys.color.font_secondary') : $r('sys.color.warning'))
       }
       Row({ space: 8 }) {

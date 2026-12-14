@@ -1,4 +1,4 @@
-import { followSessionAddress, followSubagentAddress } from 'appstate';
+import { followSessionAddress, followSubagentAddress, Fs } from 'appstate';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DESKTOP_PLAN_INVALID_ADDRESS, DESKTOP_PLAN_NOT_FOUND, desktopSubmittedPlanTitle, readDesktopPlan } from './DesktopPlan';
 import { RemoteFailure } from 'connection';
@@ -99,10 +99,10 @@ export struct DesktopPlanPreviewPane {
           .accessibilityText($r('app.string.desktop_plan_preview_loading'))
       } else if (this.failure !== undefined) {
         Column({ space: 6 }) {
-          Text($r('app.string.desktop_plan_preview_failed')).fontSize(13)
+          Text($r('app.string.desktop_plan_preview_failed')).fontSize(Fs.COMPACT)
             .key('desktopPlanPreviewFailure').id('desktopPlanPreviewFailure')
           if (this.failure?.message || !this.canRetry()) {
-            Text(this.failureLine()).fontSize(13).fontColor($r('sys.color.font_secondary'))
+            Text(this.failureLine()).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
               .key('desktopPlanPreviewFailureDetail').id('desktopPlanPreviewFailureDetail')
           }
           if (this.canRetry()) {
@@ -112,7 +112,7 @@ export struct DesktopPlanPreviewPane {
         }.width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (!this.markdown) {
         Text(this.document?.reviewKey && !this.document?.callId ? $r('app.string.desktop_plan_preview_expired') :
-          $r('app.string.desktop_plan_preview_unavailable')).fontSize(13).padding(12)
+          $r('app.string.desktop_plan_preview_unavailable')).fontSize(Fs.COMPACT).padding(12)
           .key('desktopPlanPreviewUnavailable').id('desktopPlanPreviewUnavailable')
       } else {
         Scroll() {

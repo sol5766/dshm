@@ -1,6 +1,8 @@
 import type { DesktopCompactionRow as DesktopCompactionRowData } from './DesktopCompactionModel';
 import { desktopSecondaryFontSize } from './DesktopTheme';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
 
 const PREVIEW_TOOLTIP_DELAY_MS: number = 200;
 
@@ -170,7 +172,7 @@ export struct DesktopCompactionRow {
 
   @Builder
   private PreviewTooltip() {
-    Text($r('app.string.desktop_compaction_open')).fontSize(12).fontColor($r('sys.color.font_primary'))
+    Text($r('app.string.desktop_compaction_open')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       .padding({ left: 8, right: 8, top: 5, bottom: 5 }).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
 
@@ -180,7 +182,7 @@ export struct DesktopCompactionRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
         }.key((this.canOpen() ? 'desktopCompactionOpen-' : 'desktopCompactionDetails-') + this.row.id)
-          .width('100%').height(this.bodySize + 10).padding(0).borderRadius(8).focusOnTouch(false)
+          .width('100%').height(this.bodySize + 10).padding(0).borderRadius(Radius.S).focusOnTouch(false)
           .enabled(!this.opening).accessibilityGroup(true)
           .accessibilityDescription(this.actionDescription())
           .accessibilitySelected(this.expanded)
@@ -218,8 +220,8 @@ export struct DesktopCompactionRow {
             .copyOption(CopyOptions.LocalDevice)
         }.constraintSize({ maxHeight: 260 }).width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .fadingEdge(true)
-          .borderRadius(8).backgroundColor($r('app.color.workspace_panel'))
-          .borderWidth(0.5).borderColor($r('sys.color.comp_divider'))
+          .borderRadius(Radius.S).backgroundColor($r('app.color.workspace_panel'))
+          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('sys.color.comp_divider'))
       }
       if (this.failure !== undefined) {
         Text(this.failure).key('desktopCompactionFailure-' + this.row.id).fontSize(this.bodySize - 1)

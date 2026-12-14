@@ -1,7 +1,7 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
 import { util } from '@kit.ArkTS';
 import { image } from '@kit.ImageKit';
-import { formatBytes } from 'appstate';
+import { formatBytes, Fs, Radius } from 'appstate';
 import type { PendingAttachment } from 'appstate';
 import { getArray, getNumber, getRecord, getString } from 'connection';
 import { DesktopHostActions } from './DesktopHostActions';
@@ -10,6 +10,7 @@ import { DesktopAttachmentContextMenu, DesktopAttachmentMenuState } from './Desk
 import { desktopAttachmentImageTransfer, readDesktopAttachmentBytes, startDesktopAttachmentDrag } from './DesktopAttachmentTransfer';
 import type { DesktopImageTransferSource } from './DesktopAttachmentTransfer';
 import { StartupFrameCallback } from '../common/DesktopStartup';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 export interface DesktopMediaAttachment {
   id: string;
@@ -323,7 +324,7 @@ export struct DesktopAttachmentThumbnail {
     if (this.compactPreview) {
       Stack() {
         this.Picture()
-      }.key(this.nodeKey).width(24).height(24).borderRadius(4)
+      }.key(this.nodeKey).width(24).height(24).borderRadius(DESKTOP_RADIUS_XS)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_panel')).clip(true)
         .accessibilityText($r('app.string.desktop_queue_image'))
@@ -333,7 +334,7 @@ export struct DesktopAttachmentThumbnail {
         this.Picture()
         if (!this.attachment?.draftImageSource && this.picture === undefined) {
           Text(this.thumbnailStatus()).key(this.nodeKey + (this.thumbnailFailed ? '-retry' : '-loading'))
-            .fontSize(12).fontColor($r('sys.color.font_tertiary')).maxLines(2)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).maxLines(2)
             .textAlign(TextAlign.Center).padding(2)
         }
       }.key(this.nodeKey).width(this.extent(true)).height(this.extent(false)).padding(0)
@@ -361,10 +362,10 @@ export struct DesktopAttachmentFile {
     Row({ space: 4 }) {
       Image(desktopFileTypeIcon(this.filename)).width(16).height(16).supportSvg2(true)
         .draggable(false).accessibilityLevel('no')
-      Text(this.filename).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(this.filename).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 138 })
-      Text(formatBytes(this.bytes)).fontSize(11).fontColor($r('sys.color.font_tertiary'))
-    }.padding(4).borderRadius(8).border({ width: 1, color: $r('app.color.workspace_border') })
+      Text(formatBytes(this.bytes)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
+    }.padding(4).borderRadius(Radius.S).border({ width: 1, color: $r('app.color.workspace_border') })
   }
 }
 
@@ -424,7 +425,7 @@ export struct DesktopAttachmentViewer {
   build() {
     Column({ space: 12 }) {
       Row({ space: 6 }) {
-        Text(this.attachment?.name ?? $r('app.string.desktop_image_view_original')).key('desktopImageViewerTitle').fontSize(16)
+        Text(this.attachment?.name ?? $r('app.string.desktop_image_view_original')).key('desktopImageViewerTitle').fontSize(Fs.TITLE_S)
           .fontWeight(FontWeight.Medium).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_document_zoom_minus')).width(16).height(16).supportSvg2(true)
@@ -474,9 +475,9 @@ export struct DesktopAttachmentViewer {
         } else if (this.loading) {
           LoadingProgress().width(24).height(24).accessibilityText($r('app.string.desktop_image_loading'))
         } else {
-          Text($r('app.string.desktop_image_failed')).fontSize(14).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_image_failed')).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
         }
-      }.width('100%').height(this.viewportHeight).clip(true).borderRadius(12)
+      }.width('100%').height(this.viewportHeight).clip(true).borderRadius(Radius.M)
     }.width('100%').padding(16)
   }
 }

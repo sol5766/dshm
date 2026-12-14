@@ -1,3 +1,4 @@
+import { Fs, Radius } from 'appstate';
 @Component
 export struct DesktopWorkspaceFolderDialog {
   message: ResourceStr = '';
@@ -9,13 +10,13 @@ export struct DesktopWorkspaceFolderDialog {
     Column({ space: 13 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_workspace_picker_folder_error')).key('desktopWorkspaceFolderErrorTitle')
-          .fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).borderRadius(8).accessibilityText($r('app.string.a11y_close_rename'))
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_rename'))
           .onClick(this.onClose)
       }.width('100%')
-      Text(this.message).key('desktopWorkspaceFolderErrorMessage').fontSize(14).lineHeight(22)
+      Text(this.message).key('desktopWorkspaceFolderErrorMessage').fontSize(Fs.SECONDARY).lineHeight(22)
         .fontColor($r('app.color.workspace_status_error')).width('100%')
       Row({ space: 8 }) {
         Button($r('app.string.desktop_workspace_picker_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })

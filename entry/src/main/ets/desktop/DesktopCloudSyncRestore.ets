@@ -2,6 +2,7 @@ import { CLOUD_ACTION_RESTORE, decideCloudAction, progressRatio } from 'platform
 import {
   DesktopCloudPlugin, DesktopCloudPluginList, DesktopCloudSyncPort
 } from './DesktopCloudSyncPort';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopCloudSyncRestore {
@@ -139,13 +140,13 @@ export struct DesktopCloudSyncRestore {
   build() {
     Column({ space: 14 }) {
       Row({ space: 10 }) {
-        Text($r('app.string.desktop_cloud_restore')).fontSize(20).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_cloud_restore')).fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button($r('app.string.desktop_cloud_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCloudRestoreClose').height(34).onClick(this.onClose)
       }.width('100%')
       Scroll() {
         Column({ space: 10 }) {
-          Text(this.detail).fontSize(13).fontColor($r('sys.color.font_secondary')).width('100%')
+          Text(this.detail).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
           Button($r('app.string.desktop_cloud_restore_check'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopCloudRestoreCheck').height(34).enabled(!this.busy).onClick((): void => { this.check(); })
           ForEach(this.candidates, (plugin: DesktopCloudPlugin): void => {
@@ -155,7 +156,7 @@ export struct DesktopCloudSyncRestore {
                 .accessibilityText(plugin.name)
                 .select(this.picked.includes(plugin.name)).enabled(!this.busy)
                 .onChange((selected: boolean): void => { this.pick(plugin.name, selected); })
-              Text(plugin.name).fontSize(14).layoutWeight(1)
+              Text(plugin.name).fontSize(Fs.SECONDARY).layoutWeight(1)
             }.width('100%').constraintSize({ minHeight: 38 })
           }, (plugin: DesktopCloudPlugin): string => plugin.name)
           if (this.candidates.length > 0) {
@@ -163,11 +164,11 @@ export struct DesktopCloudSyncRestore {
               .enabled(!this.busy && this.picked.length > 0).onClick((): void => { this.install(); })
           }
           if (this.progressNote !== '') {
-            Text(this.progressNote).fontSize(12).fontColor($r('sys.color.font_secondary'))
+            Text(this.progressNote).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
             Progress({ value: this.percent, total: 100, type: ProgressType.Linear }).width('100%')
           }
           if (this.notice !== '') {
-            Text(this.notice).key('desktopCloudRestoreNotice').fontSize(13).width('100%')
+            Text(this.notice).key('desktopCloudRestoreNotice').fontSize(Fs.COMPACT).width('100%')
               .fontColor(this.noticeError ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
           }
         }.width('100%').alignItems(HorizontalAlign.Start)

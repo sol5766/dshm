@@ -2,6 +2,7 @@ import { DesktopCordisRuntime } from './DesktopCordisRuntime';
 import type { DesktopCordisPackage, DesktopCordisRow, DesktopCordisSnapshot } from './DesktopCordisRuntime';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import type { DesktopCordisNativeLocation, DesktopCordisNativeRow, DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
+import { Fs, Radius } from 'appstate';
 
 export interface DesktopCordisRestoreRequest {
   id: number;
@@ -231,10 +232,10 @@ export struct DesktopCordisControl {
       if (icon !== undefined) {
         Image(icon).width(iconWidth).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
       } else {
-        Text(label).fontSize(12).fontColor($r('sys.color.font_primary'))
+        Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       }
     }
-      .key(key).fontSize(12).height(30).padding({ left: 8, right: 8 }).borderRadius(6)
+      .key(key).fontSize(Fs.CAPTION).height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.XS)
       .focusOnTouch(false).accessibilityText(label)
       .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
         .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
@@ -245,30 +246,30 @@ export struct DesktopCordisControl {
   private Plugin(row: DesktopCordisRow) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
-        Text(row.id).fontSize(11).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+        Text(row.id).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 114 })
-        Text(this.selected(row)?.name ?? row.id).fontSize(13).fontWeight(FontWeight.Medium)
+        Text(this.selected(row)?.name ?? row.id).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         Circle().width(6).height(6).fill(this.statusDot(row))
-        Text(this.status(row)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text(this.status(row)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
       }.width('100%')
       if (row.packages.length > 1) {
         Row({ space: 6 }) {
-          Text($r('app.string.desktop_cordis_version')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_cordis_version')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 6 }) {
-              Text(this.selected(row)?.id ?? '').fontSize(12).maxLines(1)
+              Text(this.selected(row)?.id ?? '').fontSize(Fs.CAPTION).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
             }
           }
-          .key('desktopCordisVersions-' + row.id).height(28).borderRadius(6)
+          .key('desktopCordisVersions-' + row.id).height(28).borderRadius(Radius.XS)
           .enabled(!row.approval && !this.pending.has(row.id))
           .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft))
         }
       }
       if (this.selected(row)?.purpose) {
-        Text(this.selected(row)?.purpose ?? '').fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(this.selected(row)?.purpose ?? '').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
       Row({ space: 4 }) {
         if (row.approval) {
@@ -302,9 +303,9 @@ export struct DesktopCordisControl {
       }.width('100%').justifyContent(FlexAlign.End)
       if (!row.approval && row.next && row.next !== row.current) {
         if (row.current) {
-          Text($r('app.string.desktop_cordis_current', row.current)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_cordis_current', row.current)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }
-        Text($r('app.string.desktop_cordis_next', row.next)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_cordis_next', row.next)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         Row({ space: 4 }) {
           this.Action($r('app.string.desktop_cordis_retry'), 'desktopCordisRetry-' + row.id,
             this.pending.has(row.id), (): void => { this.run(row, this.packageOf(row, row.next)); })
@@ -315,15 +316,15 @@ export struct DesktopCordisControl {
         }
       }
       if (this.errors.get(row.id) || row.problem) {
-        Text(this.errors.get(row.id) || row.problem).fontSize(12).fontColor($r('sys.color.warning'))
+        Text(this.errors.get(row.id) || row.problem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
           .key('desktopCordisError-' + row.id)
       }
       if (row.running && row.running !== this.selected(row)?.id) {
-        Text($r('app.string.desktop_cordis_current', row.running)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_cordis_current', row.running)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
     }
     .key('desktopCordisRow-' + row.id)
-    .width('100%').alignItems(HorizontalAlign.Start).padding(10).borderRadius(8)
+    .width('100%').alignItems(HorizontalAlign.Start).padding(10).borderRadius(Radius.S)
     .border({ width: 1, color: $r('app.color.workspace_border') })
   }
 
@@ -331,20 +332,20 @@ export struct DesktopCordisControl {
   private Panel() {
     Column() {
       Text($r('app.string.desktop_cordis_title')).height(44).width('100%').padding({ left: 12, right: 12 })
-        .fontSize(14).fontWeight(FontWeight.Medium)
+        .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       Scroll() {
         Column({ space: 6 }) {
           if (this.problem) {
-            Text(this.problem).fontSize(12).fontColor($r('sys.color.warning'))
+            Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
           }
           if (this.group(true).length > 0) {
-            Text($r('app.string.desktop_cordis_group_current')).fontSize(12)
+            Text($r('app.string.desktop_cordis_group_current')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary')).padding({ top: 6 })
             ForEach(this.group(true), (row: DesktopCordisRow) => { this.Plugin(row) },
               (row: DesktopCordisRow): string => JSON.stringify(row))
           }
           if (this.group(false).length > 0) {
-            Text($r('app.string.desktop_cordis_group_other')).fontSize(12)
+            Text($r('app.string.desktop_cordis_group_other')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary')).padding({ top: 6 })
             ForEach(this.group(false), (row: DesktopCordisRow) => { this.Plugin(row) },
               (row: DesktopCordisRow): string => JSON.stringify(row))
@@ -363,9 +364,9 @@ export struct DesktopCordisControl {
             .width(this.collapsed ? 18 : 16).height(this.collapsed ? 18 : 16).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
           if (!this.collapsed) {
-            Text('Cordis Plugin').fontSize(14).layoutWeight(1).maxLines(1)
+            Text('Cordis Plugin').fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text($r('app.string.desktop_cordis_count', this.runningCount())).fontSize(12)
+            Text($r('app.string.desktop_cordis_count', this.runningCount())).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
           }
         }.width(this.collapsed ? 18 : '100%')

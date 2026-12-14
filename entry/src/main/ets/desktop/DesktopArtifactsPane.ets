@@ -17,6 +17,7 @@ import { desktopMarkdownFileMenuIcon, desktopMarkdownFileMenuTitle,
   desktopMarkdownReferenceAction } from './DesktopMarkdownFileMenu';
 import { DesktopReferenceAction } from './DesktopReferenceActions';
 import { desktopWorkspaceRelativePath } from './DesktopFileSearchResults';
+import { Fs, Radius } from 'appstate';
 
 const COLLAPSED_FILES: number = 4;
 const DELIVERY_PATH_CONTROL = new RegExp('[\\x00-\\x1f\\x7f]');
@@ -320,9 +321,9 @@ export struct DesktopArtifactsPane {
   @Builder
   private ChangeHoverCard(file: DesktopChangedFile) {
     Column({ space: 4 }) {
-      Text(file.display).fontSize(12).fontWeight(500).maxLines(1)
+      Text(file.display).fontSize(Fs.CAPTION).fontWeight(500).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-      Text(this.hoverExcerpt(file)).fontSize(11).lineHeight(16).width('100%')
+      Text(this.hoverExcerpt(file)).fontSize(Fs.MICRO).lineHeight(16).width('100%')
         .fontColor($r('sys.color.font_secondary')).maxLines(8)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }.alignItems(HorizontalAlign.Start).width(300).padding(10)
@@ -368,7 +369,7 @@ export struct DesktopArtifactsPane {
           Text(summary.applied ? $r('app.string.desktop_artifacts_change_summary', summary.total) :
             summary.total === 1 ? $r('app.string.desktop_artifacts_edited_one', summary.files[0].display) :
               $r('app.string.desktop_artifacts_edited_many', summary.total))
-            .fontSize(13).fontWeight(500).lineHeight(20).maxLines(1)
+            .fontSize(Fs.COMPACT).fontWeight(500).lineHeight(20).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           if (!summary.applied) {
             this.ChangeCounts(summary.added, summary.deleted, 10)
@@ -377,7 +378,7 @@ export struct DesktopArtifactsPane {
             .accessibilityLevel('no')
         }.width('100%')
       }
-      .width('100%').height(60).padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(8)
+      .width('100%').height(60).padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(Radius.S)
       .accessibilityDescription($r('app.string.desktop_artifacts_open_review')).onClick((): void => { this.openReview(0); })
       if (summary.total > 1) {
         ForEach(this.expandedChanges ? summary.files : summary.files.slice(0, COLLAPSED_FILES),
@@ -386,11 +387,11 @@ export struct DesktopArtifactsPane {
             // :41 `.path{12px}`、:42 计数 11 → 行高 30→32（7+18+7）、左 14 右 18、路径 12/18、计数 11，去掉 r8。
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Row({ space: 8 }) {
-                Text(file.display).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_primary')).maxLines(1)
+                Text(file.display).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                 if (file.binary || file.oversized) {
                   Text(file.binary ? $r('app.string.desktop_artifacts_binary') : $r('app.string.desktop_artifacts_oversized'))
-                    .fontSize(11).fontColor($r('sys.color.font_tertiary'))
+                    .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
                 } else if (!summary.applied) {
                   this.ChangeCounts(file.added, file.deleted, 11)
                 }
@@ -407,7 +408,7 @@ export struct DesktopArtifactsPane {
         }
       }
     }
-    .width('100%').padding(4).borderRadius(12).backgroundColor($r('app.color.workspace_panel'))
+    .width('100%').padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
   }
 
   private deliveryCaptionOrType(file: DesktopDeliveredFile): ResourceStr {
@@ -457,27 +458,27 @@ export struct DesktopArtifactsPane {
             // WebUI Deliverables.module.css:18 `.fileName{13px/20px;500}`、:19 `.description{10px/16px;tertiary}`
             // → 名称 14 改 13/20/500，说明统一 10/16 tertiary。
             Text(file.name).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontSize(13).fontWeight(500).lineHeight(20)
+              .fontSize(Fs.COMPACT).fontWeight(500).lineHeight(20)
             if (this.deliveryDirectory(file)) {
               Column() {
                 Text(this.deliveryDirectoryCaption(file)).key('desktopDeliveredFileDirectory-' + file.id)
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .ellipsisMode(file.description ? EllipsisMode.END : EllipsisMode.CENTER)
-                  .fontSize(10).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+                  .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
                 if (file.description) {
                   Text(file.description).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .fontSize(10).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+                    .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
                 }
               }.width('100%').alignItems(HorizontalAlign.Start)
             } else {
               Text(this.deliveryCaptionOrType(file))
                 .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontSize(10).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+                .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         }.width('100%')
       }
-      .key('desktopDeliveredFile-' + file.id).layoutWeight(1).borderRadius(8).padding(0)
+      .key('desktopDeliveredFile-' + file.id).layoutWeight(1).borderRadius(Radius.S).padding(0)
       .accessibilityDescription($r('app.string.desktop_artifacts_preview_path', file.path))
       .onMouse((event: MouseEvent): void => { this.deliveryMenuMouse(event, file); })
       .onKeyEvent((event: KeyEvent): boolean => this.deliveryMenuKey(event, file))
@@ -503,7 +504,7 @@ export struct DesktopArtifactsPane {
         .bindMenu(this.fileOptions(file), desktopMenuOptions(Placement.BottomRight))
     }
     .width('100%').constraintSize({ minHeight: 60 }).padding({ left: 10, right: 10, top: 8, bottom: 8 })
-      .borderRadius(16)
+      .borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.desktop_card_fill'))
   }

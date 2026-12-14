@@ -17,7 +17,7 @@
  * 键盘取消恢复按钮焦点，触摸关闭不抢焦点。
  */
 
-import { Fs, SettingChoice, SettingItem, SettingKind, SettingOrigin, Sp, splitSettingKey } from 'appstate';
+import { Fs, SettingChoice, SettingItem, SettingKind, SettingOrigin, Sp, splitSettingKey, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
@@ -467,19 +467,19 @@ export struct SettingRow {
   private BusySendSetting() {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_busy_send_title')).fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
-        Text($r('app.string.desktop_busy_send_description')).fontSize(12)
+        Text($r('app.string.desktop_busy_send_title')).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
+        Text($r('app.string.desktop_busy_send_description')).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary')).width('100%')
       }.layoutWeight(1)
       // 值框统一挂沉浸光感材质（NORMAL 样式才吃材质；材质缺失时就是 NORMAL 的常规浅底）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 12 }) {
-          Text(this.busySendLabel(this.busySendValue())).fontSize(14)
+          Text(this.busySendLabel(this.busySendValue())).fontSize(Fs.SECONDARY)
             .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
-      }.key('desktopBusySendBehavior').height(36).padding({ left: 14, right: 14 }).borderRadius(12)
+      }.key('desktopBusySendBehavior').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .systemMaterial(controlMaterial())
         .constraintSize({ maxWidth: '48%' })
         .accessibilityText($r('app.string.desktop_busy_send_title'))
@@ -528,7 +528,7 @@ export struct SettingRow {
           // WebUI 的表单字段标签是 13/1.5、字重 500（settings-form/fields.module.css 的 .label）；
           // 原生此前是 14/22 的常规体，与下面的说明文字只差 2px，主次分不出来。
           Text(this.labelOf(this.item))
-            .fontSize(13)
+            .fontSize(Fs.COMPACT)
             .lineHeight(19.5)
             .fontWeight(FontWeight.Medium)
           /*
@@ -543,12 +543,12 @@ export struct SettingRow {
           // 在上游根本没有对应命名空间；不标出来，用户会以为改它也会影响 Host。
           if (this.item.origin === SettingOrigin.LOCAL) {
             Text($r('app.string.settings_machine_local'))
-              .fontSize(11)
+              .fontSize(Fs.MICRO)
               .lineHeight(17)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_secondary'))
               .padding({ left: 8, right: 8, top: 1, bottom: 1 })
-              .borderRadius(999)
+              .borderRadius(Radius.PILL)
               .backgroundColor($r('app.color.desktop_settings_panel'))
           }
           // 实测 value 是「默认 → 基线 → 用户层」三层合并的结果，
@@ -556,12 +556,12 @@ export struct SettingRow {
           // E114 对齐官方：官方在这一行标明"用户覆盖过哪些值"，并允许**重置为部署默认**。
           if (this.item.userSet) {
             Text($r('app.string.badge_overridden'))
-              .fontSize(11)
+              .fontSize(Fs.MICRO)
               .lineHeight(17)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_secondary'))
               .padding({ left: 8, right: 8, top: 1, bottom: 1 })
-              .borderRadius(999)
+              .borderRadius(Radius.PILL)
               .backgroundColor($r('app.color.desktop_settings_panel'))
           }
           // 「默认」徽标不再渲染：WebUI 的设置行只在用户覆盖过时给一个 Tag（fields.module.css 的
@@ -627,14 +627,14 @@ export struct SettingRow {
           Button(this.valueLabelOf(this.item), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPerformanceUsage')
             .fontSize(Fs.SECONDARY)
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(12)
+            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
             .systemMaterial(controlMaterial())
             .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
         } else {
           // WebUI 的设置表单把值画成 34 高、0.5 描边的输入盒（fields.module.css:115-125 .input：
           // height 34 / padding 0 12 / border 0.5 l4 / radius md / 13 号），选择项右侧还有 12 的箭头。
           Row({ space: 4 }) {
-            Text(this.valueLabelOf(this.item)).fontSize(13).lineHeight(20)
+            Text(this.valueLabelOf(this.item)).fontSize(Fs.COMPACT).lineHeight(20)
               .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
             if (!this.item.readOnly) {
@@ -644,7 +644,7 @@ export struct SettingRow {
           }
           .constraintSize({ minWidth: 96, maxWidth: 240, minHeight: 34 })
           .padding({ left: 12, right: 12 })
-          .borderRadius(12)
+          .borderRadius(Radius.M)
           // 材质自带底与描边：取不到材质（API<26/不支持）时才画描边盒，避免两套底叠在一起。
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .systemMaterial(controlMaterial())
@@ -655,12 +655,12 @@ export struct SettingRow {
         // 结构化值（数组 / 嵌套对象 / 复杂 union）：整值编辑。
         // 与 TEXT 一样**必须可点**——不可点的控件等于没有这个功能。
         Text(this.structValueText(this.item))
-          .fontSize(13).lineHeight(20)
+          .fontSize(Fs.COMPACT).lineHeight(20)
           .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: 216, minHeight: 34 })
           .padding({ left: 12, right: 12 })
-          .borderRadius(12)
+          .borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .systemMaterial(controlMaterial())
           .onClick(() => {
@@ -675,12 +675,12 @@ export struct SettingRow {
         // 界面上看不出可以点（UI 导出里该节点没有 clickable 标记）。
         // 一个不可点的控件等于没有这个功能。
         Text(this.item.textValue.length > 0 ? this.item.textValue : this.resText($r('app.string.settings_not_set')))
-          .fontSize(13).lineHeight(20)
+          .fontSize(Fs.COMPACT).lineHeight(20)
           .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .constraintSize({ maxWidth: 216, minHeight: 34 })
           .padding({ left: 12, right: 12 })
-          .borderRadius(12)
+          .borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .systemMaterial(controlMaterial())
           .onClick(() => {

@@ -1,5 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { DesktopConnectorAccounts } from './DesktopConnectorAccounts';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import type { DesktopConnectorAccount, DesktopConnectorAction, DesktopConnectorNote,
   DesktopConnectorPrompt } from './DesktopConnectorAccounts';
 
@@ -19,9 +21,9 @@ export struct DesktopConnectorBadge {
   @Prop phase: string = '';
 
   build() {
-    Text(this.text).key('desktopConnectorBadge').fontSize(12).maxLines(1)
+    Text(this.text).key('desktopConnectorBadge').fontSize(Fs.CAPTION).maxLines(1)
       .fontColor(stateColor(this.phase)).padding({ top: 3, bottom: 3, left: 7, right: 7 })
-      .borderRadius(6).borderWidth(0.5).borderColor($r('app.color.workspace_border'))
+      .borderRadius(Radius.XS).borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
   }
 }
 
@@ -38,7 +40,7 @@ export struct DesktopConnectorAccountView {
     // 默认态是 outline（透明底 + 0.5 描边，`:56-59`），原生无 outline 模式，用 TEXTUAL 底 + 0.5 描边等价。
     Button(action.label, { buttonStyle: action.variant === 'primary' ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })
       .key('desktopConnectorAction-' + action.kind + (action.operation ? '-' + action.operation : ''))
-      .height(28).borderRadius(8).fontSize(12).padding({ left: 10, right: 10 })
+      .height(28).borderRadius(Radius.S).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 })
       .borderWidth(action.variant === 'primary' || action.variant === 'ghost' ? 0 : 0.5)
       .borderColor($r('app.color.workspace_border'))
       .enabled(this.actionsEnabled)
@@ -52,12 +54,12 @@ export struct DesktopConnectorAccountView {
     if (this.account !== undefined) {
       Column({ space: 8 }) {
         // 标题：ConnectorAccount.module.css:7-12（14/20/500 + margin-bottom 4）；Column gap 8 由 margin -4 压到 4。
-        Text(this.account.title).fontSize(14).lineHeight(20).fontWeight(FontWeight.Medium).margin({ bottom: -4 })
+        Text(this.account.title).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium).margin({ bottom: -4 })
         Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
           space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
           Row({ space: 8 }) {
-            Blank().width(8).height(8).borderRadius(4).backgroundColor(stateColor(this.account.phase)).accessibilityLevel('no')
-            Text(this.account.status).key('desktopConnectorStatus').fontSize(13).layoutWeight(1)
+            Blank().width(8).height(8).borderRadius(DESKTOP_RADIUS_XS).backgroundColor(stateColor(this.account.phase)).accessibilityLevel('no')
+            Text(this.account.status).key('desktopConnectorStatus').fontSize(Fs.COMPACT).layoutWeight(1)
               .fontColor($r('sys.color.font_primary'))
           // 状态行最小高 28（ConnectorAccount.module.css:14-20）。
           }.layoutWeight(1).constraintSize({ minHeight: 28 })
@@ -66,24 +68,24 @@ export struct DesktopConnectorAccountView {
           }, (action: DesktopConnectorAction): string => JSON.stringify(action))
         }.width('100%')
         if (this.account.detail) {
-          Text(this.account.detail).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text(this.account.detail).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }
         ForEach(this.account.notes, (note: DesktopConnectorNote) => {
           Row({ space: 8 }) {
-            Text(note.text).fontSize(13).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
+            Text(note.text).fontSize(Fs.COMPACT).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
             if (note.action !== undefined) { this.Action(note.action) }
           }.width('100%')
         }, (note: DesktopConnectorNote): string => JSON.stringify(note))
         if (this.account.failure) {
-          Text(this.account.failure).key('desktopConnectorFailure').fontSize(13)
+          Text(this.account.failure).key('desktopConnectorFailure').fontSize(Fs.COMPACT)
             .fontColor($r('app.color.workspace_status_error'))
         }
         if (this.account.diagnostics.length > 0) {
           Text($r('app.string.desktop_connector_diagnostic', this.account.diagnostics.join(' · ')))
-            .fontSize(13).copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.workspace_status_error'))
+            .fontSize(Fs.COMPACT).copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.workspace_status_error'))
         }
         if (this.account.hint) {
-          Text(this.account.hint).fontSize(13).fontColor($r('sys.color.font_tertiary'))
+          Text(this.account.hint).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
         }
       }.key('desktopConnectorSection').width('100%').padding({ top: 6, bottom: 6 })
       .alignItems(HorizontalAlign.Start)
@@ -103,7 +105,7 @@ export struct DesktopConnectorDialog {
   build() {
     Column({ space: 14 }) {
       Row({ space: 8 }) {
-        Text(this.prompt.title).fontSize(18).lineHeight(26).fontWeight(600).layoutWeight(1)
+        Text(this.prompt.title).fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(16).height(16).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
@@ -111,7 +113,7 @@ export struct DesktopConnectorDialog {
         .accessibilityText($r('app.string.a11y_close_connector_account')).onClick(this.onDismiss)
       }.width('100%')
       if (this.prompt.body) {
-        Text(this.prompt.body).width('100%').fontSize(14).fontColor($r('sys.color.font_secondary'))
+        Text(this.prompt.body).width('100%').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
       }
       Row({ space: 8 }) {
         Blank()

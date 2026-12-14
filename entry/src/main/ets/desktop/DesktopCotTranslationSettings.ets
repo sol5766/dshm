@@ -8,6 +8,7 @@ import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMen
 import { COT_TRANSLATION_LIMITS_ENDPOINT, DESKTOP_COT_TRANSLATION_NS, desktopCotTranslationLanguage,
   readDesktopCotTranslationLimits } from './DesktopCotTranslationSettingsModel';
 import type { DesktopCotTranslationProvider, DesktopCotTranslationSnapshot } from './DesktopCotTranslationSettingsModel';
+import { Fs, Radius } from 'appstate';
 
 type TranslationField = 'provider' | 'targetLanguage';
 
@@ -189,9 +190,9 @@ export struct DesktopCotTranslationSettings {
   @Builder
   private FieldHeader(field: TranslationField, label: Resource) {
     Row({ space: 6 }) {
-      Text(label).fontSize(13).layoutWeight(1)
+      Text(label).fontSize(Fs.COMPACT).layoutWeight(1)
       if (this.overridden(field)) {
-        Text($r('app.string.desktop_cot_translation_overridden')).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_cot_translation_overridden')).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_cot_translation_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCotTranslationReset-' + field).enabled(this.canEdit()).onClick((): void => { this.reset(field); })
       }
@@ -200,7 +201,7 @@ export struct DesktopCotTranslationSettings {
 
   @Builder
   private Note(copy: Resource, key: string) {
-    Text(copy).key(key).width('100%').fontSize(13).lineHeight(20).fontColor($r('sys.color.font_secondary'))
+    Text(copy).key(key).width('100%').fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary'))
   }
 
   build() {
@@ -225,11 +226,11 @@ export struct DesktopCotTranslationSettings {
         this.FieldHeader('provider', $r('app.string.desktop_cot_translation_provider'))
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Row({ space: 6 }) {
-            Text(this.providerCaption()).fontSize(13).layoutWeight(1)
+            Text(this.providerCaption()).fontSize(Fs.COMPACT).layoutWeight(1)
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(13).height(13).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
           }.width('100%')
-        }.key('desktopCotTranslationProvider').width('100%').height(32).borderRadius(8)
+        }.key('desktopCotTranslationProvider').width('100%').height(32).borderRadius(Radius.S)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .systemMaterial(controlMaterial())
           .accessibilityText($r('app.string.desktop_cot_translation_provider'))
@@ -240,7 +241,7 @@ export struct DesktopCotTranslationSettings {
         }
         this.FieldHeader('targetLanguage', $r('app.string.desktop_cot_translation_language'))
         TextInput({ text: this.text('targetLanguage') }).key('desktopCotTranslationLanguage').width('100%').height(32)
-          .fontSize(13).borderRadius(8).border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .fontSize(Fs.COMPACT).borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.workspace_border') })
           .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_cot_translation_language'))
           .onChange((value: string): void => { this.edit('targetLanguage', value); })
         this.Note($r('app.string.desktop_cot_translation_language_hint'), 'desktopCotTranslationLanguageHint')

@@ -3,7 +3,7 @@ import { common } from '@kit.AbilityKit';
 import { taskpool } from '@kit.ArkTS';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { KeyCode } from '@kit.InputKit';
-import { FilePreview, PreviewKind, previewKindOf, projectWorkspaceText } from 'appstate';
+import { FilePreview, PreviewKind, previewKindOf, projectWorkspaceText, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, parseJson, RpcCancellation } from 'connection';
 import { dialogMaterial, isSystemPreviewableName, mimeTypeForName, openFileLocation, openSystemPreview, uriFromPath } from 'platform';
 import { DesktopDocumentMarkdown } from './DesktopDocumentMarkdown';
@@ -1128,7 +1128,7 @@ export struct DesktopFilesPane {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopFileSearchSettingsToggle').id(this.fileFocusId('desktopFileSearchSettingsToggle'))
-        .width(24).height(24).padding(0).borderRadius(8)
+        .width(24).height(24).padding(0).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_file_search_settings_trigger')).accessibilitySelected(this.searchSettingsOpen)
         .onFocus((): void => { this.searchTriggerFocused = true; })
         .onBlur((): void => { this.searchTriggerFocused = false; })
@@ -1157,20 +1157,20 @@ export struct DesktopFilesPane {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.navigatorView.preferences.showHidden ? $r('app.media.dsh_secret_eye') : $r('app.media.dsh_secret_eye_off'))
           .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-      }.key('desktopFileSearchHidden').width(24).height(24).padding(0).borderRadius(8)
+      }.key('desktopFileSearchHidden').width(24).height(24).padding(0).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_file_results_hidden')).accessibilitySelected(this.navigatorView.preferences.showHidden)
         .focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); })
       if (this.navigatorView.query) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_workspace_search_clear')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopFileSearchClear').width(24).height(24).padding(0).borderRadius(8)
+        }.key('desktopFileSearchClear').width(24).height(24).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_file_results_clear')).focusOnTouch(false)
           .onClick((): void => {
             this.queueSearch('');
             this.getUIContext().getFocusController().requestFocus(this.fileFocusId('desktopFileSearchInput'));
           })
       }
-    }.width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(12)
+    }.width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(Radius.M)
       // WebUI FilesBody.module.css:326-334 `.searchField{background:var(--dsw-alias-bg-layer-1);
       // border:0.5px solid var(--dsw-alias-border-l4)}`，聚焦 `:333-334` 换 state-business-primary（brand）。
       .backgroundColor($r('app.color.workspace_canvas'))
@@ -1179,7 +1179,7 @@ export struct DesktopFilesPane {
 
   @Builder
   private EmptyHintPopup() {
-    Text(this.searchEmptyHint()).fontSize(12).padding(8).constraintSize({ maxWidth: 280 })
+    Text(this.searchEmptyHint()).fontSize(Fs.CAPTION).padding(8).constraintSize({ maxWidth: 280 })
       .fontColor($r('sys.color.font_primary'))
   }
 
@@ -1187,7 +1187,7 @@ export struct DesktopFilesPane {
   private SearchStatus() {
     if (this.navigatorView.searchNotice) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_file_results_failed', this.navigatorView.searchNotice)).fontSize(12)
+        Text($r('app.string.desktop_file_results_failed', this.navigatorView.searchNotice)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_file_results_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopFileSearchRetry').height(28).onClick((): void => { this.queueSearch(this.navigatorView.query, true); })
@@ -1196,16 +1196,16 @@ export struct DesktopFilesPane {
       // WebUI FilesBody.module.css:375-385 `.searchStatus{min-height:18;padding:2px 18px 0;color:tertiary}`
       // → 计数行左缩进 18、tertiary、下内边距 0，行高下限 18。
       Text($r('app.string.desktop_file_results_count', String(this.navigatorView.found.count))).key('desktopFileSearchCount')
-        .fontSize(12).fontColor($r('sys.color.font_tertiary')).padding({ left: 18, top: 2, bottom: 0 })
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).padding({ left: 18, top: 2, bottom: 0 })
         .constraintSize({ minHeight: 18 })
       if (this.navigatorView.found.count === 0) {
         Row({ space: 6 }) {
           Text($r('app.string.desktop_file_results_empty')).key('desktopFileSearchEmpty')
-            .fontSize(13).fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (this.searchEmptyHint() !== '') {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_file_search_info')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            }.key('desktopFileSearchEmptyHint').width(26).height(26).padding(0).borderRadius(8)
+            }.key('desktopFileSearchEmptyHint').width(26).height(26).padding(0).borderRadius(Radius.S)
               .accessibilityText($r('app.string.desktop_file_results_hint_label')).focusOnTouch(false)
               .onClick((): void => { this.emptyHintOpen = !this.emptyHintOpen; })
               .bindPopup(this.emptyHintOpen, { builder: this.EmptyHintPopup(), placement: Placement.Bottom,
@@ -1698,13 +1698,13 @@ export struct DesktopFilesPane {
         Span(this.previewHeadingDirectory()).fontColor($r('sys.color.font_secondary'))
       }
       Span(this.previewHeadingName()).fontColor($r('sys.color.font_primary')).fontWeight(FontWeight.Medium)
-    }.key('desktopFilePreviewPathLabel').layoutWeight(1).fontSize(14).maxLines(1)
+    }.key('desktopFilePreviewPathLabel').layoutWeight(1).fontSize(Fs.SECONDARY).maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.START)
   }
 
   @Builder
   private PreviewPathHint() {
-    Text(this.previewPathHint).key('desktopFilePreviewPathTooltip').fontSize(12)
+    Text(this.previewPathHint).key('desktopFilePreviewPathTooltip').fontSize(Fs.CAPTION)
       .wordBreak(WordBreak.BREAK_ALL).constraintSize({ maxWidth: 360 })
       .maxLines(8).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor($r('sys.color.font_primary')).padding({ left: 8, right: 8, top: 6, bottom: 6 })
@@ -1715,7 +1715,7 @@ export struct DesktopFilesPane {
   private FileContextHeading() {
     Stack({ alignContent: Alignment.Start }) {
       Button(this.fileHeadingAccessibilityText(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .width('100%').height(FILE_HEADER_HEIGHT).padding(0).borderRadius(8).fontColor(Color.Transparent)
+        .width('100%').height(FILE_HEADER_HEIGHT).padding(0).borderRadius(Radius.S).fontColor(Color.Transparent)
         .focusable(true).tabIndex(0).focusOnTouch(false)
         .key('desktopFileContextHeading-' + this.headerFileTarget().key)
         .accessibilityText(this.fileHeadingAccessibilityText())
@@ -1744,7 +1744,7 @@ export struct DesktopFilesPane {
           this.PreviewPathLabel()
         } else {
           Text((this.selected === undefined ? this.headerFileTarget().name : '') || $r('app.string.desktop_dock_file_tab'))
-            .fontSize(13).fontWeight(FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
       }.width('100%').height(FILE_HEADER_HEIGHT).hitTestBehavior(HitTestMode.None)
     }.layoutWeight(1).height(FILE_HEADER_HEIGHT)
@@ -1772,10 +1772,10 @@ export struct DesktopFilesPane {
                 Span(span.text)
               }
             }, (_span: DesktopFileNameSpan, index: number): string => String(index))
-          }.fontSize(13).fontColor($r('sys.color.font_primary'))
+          }.fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         } else {
-          Text(row.name).fontSize(13).fontColor($r('sys.color.font_primary'))
+          Text(row.name).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -1783,7 +1783,7 @@ export struct DesktopFilesPane {
         LoadingProgress().width(14).height(14)
       }
     }.width('100%').height(FILE_ROW_HEIGHT).padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10 })
-      .borderRadius(12)
+      .borderRadius(Radius.M)
       .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS).accessibilityLevel('no-hide-descendants')
   }
 
@@ -1798,7 +1798,7 @@ export struct DesktopFilesPane {
         .key((row.spans === undefined ? 'desktopWorkspaceFile-' : 'desktopFileSearchResult-') + row.path)
         .id(this.navigatorRowFocusId(row.path))
         .width('100%').height(FILE_ROW_HEIGHT).padding(0).fontColor(Color.Transparent)
-        .borderRadius(12).backgroundColor(this.navigatorCurrent === row.path ?
+        .borderRadius(Radius.M).backgroundColor(this.navigatorCurrent === row.path ?
           $r('app.color.workspace_selection') : Color.Transparent)
         .accessibilityText(row.name).accessibilitySelected(this.navigatorCurrent === row.path).focusable(true).tabIndex(0).focusOnTouch(false)
         .onFocus((): void => { this.navigatorFocusedRow = row.path; })
@@ -1830,7 +1830,7 @@ export struct DesktopFilesPane {
   private FileNote(row: DesktopFileNavigatorRow) {
     Text(this.noteLabel(row))
       .key('desktopFileNote-' + this.rowKey(row))
-      .fontSize(12)
+      .fontSize(Fs.CAPTION)
       .fontColor(row.note === 'failed' ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
       .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       .width('100%').height(FILE_ROW_HEIGHT)
@@ -1869,7 +1869,7 @@ export struct DesktopFilesPane {
         })
       Text(this.previewLines > 0 ? $r('app.string.desktop_files_rows', this.previewOffset,
         this.previewOffset + this.previewLines - 1) : $r('app.string.desktop_files_rows_empty'))
-        .fontSize(12).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
       Button($r('app.string.desktop_files_next'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .enabled(this.preview?.truncated === true && this.previewLines > 0).onClick((): void => {
           const row = this.selected;
@@ -1884,7 +1884,7 @@ export struct DesktopFilesPane {
   @Builder
   private SpreadsheetProblem(systemFallback: boolean) {
     Column({ space: 6 }) {
-      Text(this.delimitedNotice()).fontSize(13).fontColor($r('sys.color.warning')).width('100%')
+      Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')
         .key('desktopDelimitedProblem')
       Row({ space: 8 }) {
         Button($r('app.string.desktop_table_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -1909,14 +1909,14 @@ export struct DesktopFilesPane {
       Row({ space: 8 }) {
         LoadingProgress().width(25).height(25)
         if (desktopDelimitedFormat(this.selected?.name ?? '') || desktopWorkbookFormat(this.selected?.name ?? '')) {
-          Text($r('app.string.desktop_table_loading')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_table_loading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }
       }.margin(16)
     } else if (this.previewError !== '' || this.previewUnreachable) {
       if (this.previewTextFailure !== undefined) {
         Column({ space: 8 }) {
           Text(desktopFilePreviewFailureText(this.previewTextFailure, this.fileOpenLocale))
-            .id('desktopFilePreviewError').fontSize(13).fontColor($r('sys.color.warning'))
+            .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
           if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
             Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .id('desktopFilePreviewRetry').onClick((): void => { this.reloadPreview(); })
@@ -1924,9 +1924,9 @@ export struct DesktopFilesPane {
         }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (this.previewUnreachable) {
         Text($r('app.string.desktop_files_preview_unreachable'))
-          .fontSize(13).fontColor($r('sys.color.warning')).padding(12)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(12)
       } else {
-        Text(this.previewError).fontSize(13).fontColor($r('sys.color.warning')).padding(12)
+        Text(this.previewError).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(12)
       }
       if (this.previewUnpreviewable && this.fileOpen !== undefined) {
         DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
@@ -1955,7 +1955,7 @@ export struct DesktopFilesPane {
     } else if (desktopIsHtmlFile(this.selected?.name ?? '') && !this.sourceHtml) {
       if (this.htmlFile === undefined) {
         Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')
-          .fontSize(13).fontColor($r('sys.color.warning')).padding(16)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(16)
       } else if (this.shown) {
         Column() {
           ForEach([`${this.sessionId}:${this.fileRoot()}:${this.previewAssetVersion}:${this.interactiveHtml}`],
@@ -2010,11 +2010,11 @@ export struct DesktopFilesPane {
                 sessionId: this.sessionId, directory: this.markdownPreviewDirectory(),
                 keyboardLinkScope: this.markdownPreviewLinkScope(), codeFamily: this.codeFamily })
             } else if (this.previewWrap) {
-              Text(this.preview.text).fontSize(13).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
+              Text(this.preview.text).fontSize(Fs.COMPACT).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
                 .key('desktopFilePreviewWrapped').width('100%')
             } else {
               Scroll() {
-                Text(this.preview.text).fontSize(13).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
+                Text(this.preview.text).fontSize(Fs.COMPACT).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
               }.key('desktopFilePreviewUnwrapped').width('100%').scrollable(ScrollDirection.Horizontal)
                 .align(Alignment.TopStart).scrollBar(BarState.Auto)
             }
@@ -2046,13 +2046,13 @@ export struct DesktopFilesPane {
         }, (row: DesktopFileNavigatorRow): string => this.rowKey(row))
         if (this.navigatorView.query.trim() && this.navigatorView.found?.truncated) {
           ListItem() {
-            Text($r('app.string.desktop_file_results_truncated', String(this.navigatorView.found.count))).fontSize(12)
+            Text($r('app.string.desktop_file_results_truncated', String(this.navigatorView.found.count))).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary')).padding({ top: 3, bottom: 3, left: 10, right: 10 })
           }
         }
         if (this.navigatorView.query.trim() && this.navigatorView.found?.incomplete) {
           ListItem() {
-            Text($r('app.string.desktop_file_results_incomplete')).fontSize(12)
+            Text($r('app.string.desktop_file_results_incomplete')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary')).padding({ top: 3, bottom: 3, left: 10, right: 10 })
           }
         }
@@ -2168,7 +2168,7 @@ export struct DesktopFilesPane {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image(this.previewWrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
                 .width(15).height(15).supportSvg2(true).accessibilityLevel('no')
-            }.key('desktopFilePreviewWrap').width(28).height(28).padding(0).borderRadius(8)
+            }.key('desktopFilePreviewWrap').width(28).height(28).padding(0).borderRadius(Radius.S)
               .accessibilityText($r('app.string.desktop_file_preview_wrap')).accessibilitySelected(this.previewWrap)
               .bindTips(this.previewWrap ? $r('app.string.desktop_markdown_code_unwrap') :
                 $r('app.string.desktop_markdown_code_wrap'), FILE_PREVIEW_TOOL_TIPS)
@@ -2176,7 +2176,7 @@ export struct DesktopFilesPane {
           }
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
-          }.key('desktopFilePreviewReload').width(28).height(28).padding(0).borderRadius(8).enabled(!this.previewLoading)
+          }.key('desktopFilePreviewReload').width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.previewLoading)
             .accessibilityText($r('app.string.desktop_file_preview_reload'))
             .bindTips($r('app.string.desktop_file_preview_reload'), FILE_PREVIEW_TOOL_TIPS).onClick((): void => {
               this.reloadPreview();
@@ -2186,7 +2186,7 @@ export struct DesktopFilesPane {
               Image(this.navigatorView.open ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_sidebar_workspace'))
                 .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
             }.key('desktopFilePreviewNavigatorToggle').id(this.fileFocusId('desktopFilePreviewNavigatorToggle'))
-              .width(28).height(28).padding(0).borderRadius(8).accessibilitySelected(this.navigatorView.open)
+              .width(28).height(28).padding(0).borderRadius(Radius.S).accessibilitySelected(this.navigatorView.open)
               .accessibilityText(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
                 $r('app.string.desktop_file_navigator_show'))
               .bindTips(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
@@ -2199,7 +2199,7 @@ export struct DesktopFilesPane {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_workspace_search_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
             }.key('desktopFileSearchToggle').id(this.fileFocusId('desktopFileSearchToggle'))
-              .width(28).height(28).padding(0).borderRadius(8)
+              .width(28).height(28).padding(0).borderRadius(Radius.S)
               .accessibilityText($r('app.string.desktop_file_results_placeholder'))
               .accessibilitySelected(this.searchBarOpen)
               .bindTips($r('app.string.desktop_file_results_placeholder'), FILE_PREVIEW_TOOL_TIPS)

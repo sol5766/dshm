@@ -3,6 +3,8 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopTerminalShellPreference, desktopTerminalLaunchShell, readDesktopTerminalShells } from './DesktopTerminalShells';
 import type { DesktopShell } from './DesktopTerminalShells';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 @Component
 export struct DesktopTerminalTitle {
@@ -32,9 +34,9 @@ export struct DesktopTerminalTitle {
       if (this.agentControlled || this.sandboxed()) {
         Text(this.agentControlled ? $r('app.string.desktop_terminal_chrome_agent') :
           $r('app.string.desktop_terminal_chrome_sandbox')).key(this.keyPrefix + 'TitleBadge')
-          .fontSize(12).lineHeight(18)
+          .fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor(this.agentControlled ? $r('app.color.desktop_chat_running_label') : $r('sys.color.font_secondary'))
-          .height(24).padding({ left: 8, right: 8 }).borderRadius(999)
+          .height(24).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
           .backgroundColor(this.agentControlled ? $r('app.color.desktop_terminal_agent_fill') : $r('app.color.workspace_selection'))
           .accessibilityDescription(this.badgeHint())
       }
@@ -94,7 +96,7 @@ struct DesktopTerminalNameInput {
   build() {
     TextInput({ text: this.initialTitle, controller: this.controller })
       .key('desktopTerminalRenameInput').accessibilityText($r('app.string.desktop_terminal_chrome_name'))
-      .width(120).constraintSize({ minWidth: 48 }).flexShrink(1).height(23).borderRadius(8)
+      .width(120).constraintSize({ minWidth: 48 }).flexShrink(1).height(23).borderRadius(Radius.S)
       .padding({ left: 4, right: 4, top: 0, bottom: 0 }).fontSize(this.compact ? 12 : 13)
       .backgroundColor($r('app.color.workspace_canvas')).border({ width: 0.5, color: $r('app.color.workspace_border') })
       .maxLength(120).enterKeyType(EnterKeyType.Done)
@@ -221,7 +223,7 @@ export struct DesktopTerminalShellPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
-    }.key(this.controlKey).width(this.buttonWidth).height(this.buttonHeight).padding(0).borderRadius(4)
+    }.key(this.controlKey).width(this.buttonWidth).height(this.buttonHeight).padding(0).borderRadius(DESKTOP_RADIUS_XS)
       .focusOnTouch(false).enabled(this.pickerEnabled && this.host !== undefined && this.sessionId.length > 0)
       .accessibilityText($r('app.string.desktop_terminal_chrome_shell')).accessibilitySelected(this.open)
       .hitTestBehavior(HitTestMode.Block)
@@ -257,7 +259,7 @@ export struct DesktopTerminalGuide {
     Column({ space: 8 }) {
       Stack({ alignContent: Alignment.Center }) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key(this.createKey).width('100%').height(this.compact ? 56 : 66).padding(0).borderRadius(20)
+          .key(this.createKey).width('100%').height(this.compact ? 56 : 66).padding(0).borderRadius(Radius.XL)
           .focusOnTouch(false)
           .enabled(this.canCreate && !this.loading && !this.busy && this.problem.length === 0)
           .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
@@ -270,7 +272,7 @@ export struct DesktopTerminalGuide {
           }.width(26).height(26).hitTestBehavior(HitTestMode.None)
           Column({ space: 3 }) {
             Row({ space: 4 }) {
-              Text($r('app.string.desktop_terminal_chrome_new')).key(this.createKey + '-title').fontSize(14).lineHeight(20)
+              Text($r('app.string.desktop_terminal_chrome_new')).key(this.createKey + '-title').fontSize(Fs.SECONDARY).lineHeight(20)
                 .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .flexShrink(1).hitTestBehavior(HitTestMode.None)
               DesktopTerminalShellPicker({ host: this.host, sessionId: this.sessionId, origin: this.origin,
@@ -279,13 +281,13 @@ export struct DesktopTerminalGuide {
                 .flexShrink(0)
             }.width('100%').hitTestBehavior(HitTestMode.Transparent)
             if (!this.compact) {
-              Text($r('app.string.desktop_terminal_chrome_description')).width('100%').fontSize(11).lineHeight(15)
+              Text($r('app.string.desktop_terminal_chrome_description')).width('100%').fontSize(Fs.MICRO).lineHeight(15)
                 .fontColor($r('sys.color.font_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).hitTestBehavior(HitTestMode.None)
             }
           }.alignItems(HorizontalAlign.Start).layoutWeight(1).hitTestBehavior(HitTestMode.Transparent)
           if (this.shortcutText.length > 0) {
-            Text(this.shortcutText).key('desktopTerminalGuideShortcut').fontSize(11)
+            Text(this.shortcutText).key('desktopTerminalGuideShortcut').fontSize(Fs.MICRO)
               .fontColor($r('sys.color.font_tertiary')).maxLines(1).hitTestBehavior(HitTestMode.None)
           }
         }.width('100%').padding({ left: 20, right: 20 }).hitTestBehavior(HitTestMode.Transparent)
@@ -296,14 +298,14 @@ export struct DesktopTerminalGuide {
         Row({ space: 8 }) {
           LoadingProgress().width(14).height(14).color($r('sys.color.brand')).accessibilityLevel('no')
           Text(this.loading ? $r('app.string.desktop_terminal_chrome_loading') :
-            $r('app.string.desktop_terminal_chrome_creating')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+            $r('app.string.desktop_terminal_chrome_creating')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         }.key('desktopTerminalGuideLoading').width('100%').padding({ left: 6, right: 6 })
       } else if (this.problem.length > 0) {
         Row({ space: 8 }) {
           Text($r('app.string.desktop_terminal_chrome_failed', this.problem)).key('desktopTerminalGuideFailure')
-            .fontSize(12).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
           Button($r('app.string.desktop_terminal_chrome_retry'), { type: ButtonType.Normal })
-            .key('desktopTerminalGuideRetry').height(28).padding({ left: 10, right: 10 }).fontSize(12)
+            .key('desktopTerminalGuideRetry').height(28).padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_primary')).focusOnTouch(false)
             .backgroundColor(Color.Transparent).border({ width: 0.5, radius: 6, color: $r('app.color.workspace_border') })
             .onClick(this.onRetry)
@@ -329,27 +331,27 @@ export struct DesktopTerminalCloseConfirmation {
     Column() {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_terminal_chrome_close')).key('desktopTerminalCloseTitle')
-          .fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
           .fontColor($r('sys.color.font_primary'))
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }.key('desktopTerminalCloseDismiss').width(28).height(28).padding(0).borderRadius(8)
+        }.key('desktopTerminalCloseDismiss').width(28).height(28).padding(0).borderRadius(Radius.S)
           .focusOnTouch(false).accessibilityText($r('app.string.desktop_terminal_chrome_dismiss'))
           .onClick(this.onCancel).onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event))
       }.width('100%').padding({ top: 22 })
       Text(this.terminalName).key('desktopTerminalCloseDescription').margin({ top: 20 }).width('100%')
-        .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary')).wordBreak(WordBreak.BREAK_ALL)
+        .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).wordBreak(WordBreak.BREAK_ALL)
       Row({ space: 8 }) {
         Button($r('app.string.desktop_terminal_chrome_cancel'), { type: ButtonType.Normal })
           .key('desktopTerminalCloseCancel').height(36).padding({ left: 14, right: 14 })
-          .fontSize(14).fontColor($r('sys.color.font_primary')).focusOnTouch(false).defaultFocus(true)
+          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).focusOnTouch(false).defaultFocus(true)
           .backgroundColor(Color.Transparent).border({ width: 0.5, radius: 8, color: $r('app.color.workspace_border') })
           .onClick(this.onCancel).onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event))
         Button($r('app.string.desktop_terminal_chrome_close'), {
           type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
         }).key('desktopTerminalCloseConfirm').height(36).padding({ left: 14, right: 14 })
-          .fontSize(14).borderRadius(8).fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.SECONDARY).borderRadius(Radius.S).fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))
           .focusOnTouch(false).onClick(this.onConfirm)
           .onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event))
       }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })

@@ -1,3 +1,4 @@
+import { Fs } from 'appstate';
 @Component
 export struct DesktopTimelineRemoveDialog {
   @Prop title: string = '';
@@ -38,15 +39,15 @@ export struct DesktopTimelineRemoveDialog {
 
   build() {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_timeline_remove_tree')).fontSize(18).lineHeight(26).fontWeight(600).width('100%')
-      Text($r('app.string.desktop_timeline_remove_tree_hint', this.title)).fontSize(14).width('100%')
+      Text($r('app.string.desktop_timeline_remove_tree')).fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).width('100%')
+      Text($r('app.string.desktop_timeline_remove_tree_hint', this.title)).fontSize(Fs.SECONDARY).width('100%')
         .fontColor($r('sys.color.font_secondary'))
       if (this.disabled) {
-        Text($r('app.string.desktop_timeline_remove_disabled')).fontSize(12).width('100%')
+        Text($r('app.string.desktop_timeline_remove_disabled')).fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('sys.color.font_secondary'))
       }
       if (this.error) {
-        Text(this.error).fontSize(13).width('100%').fontColor($r('app.color.workspace_status_error'))
+        Text(this.error).fontSize(Fs.COMPACT).width('100%').fontColor($r('app.color.workspace_status_error'))
           .key('desktopTimelineRemoveError')
       }
       Row({ space: 8 }) {

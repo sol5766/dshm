@@ -8,6 +8,7 @@ import { openFileLocation, saveCachedDownload, uriFromPath } from 'platform';
 import { unifiedDataChannel } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { Fs, Radius } from 'appstate';
 
 /**
  * 拖出用的文件 URI。
@@ -297,7 +298,7 @@ export struct DesktopImageFilePreview {
   @Builder
   private ImageSurface(identity: string, source: string) {
     Image(source).key('desktopImageFileSurface')
-      .width(this.pictureWidth()).height(this.pictureHeight()).objectFit(ImageFit.Contain).borderRadius(8)
+      .width(this.pictureWidth()).height(this.pictureHeight()).objectFit(ImageFit.Contain).borderRadius(Radius.S)
       /*
        * 拖出（WebUI 的 ImageBody 有 DraggableImage）：鼠标左键让给拖出，平移改由触摸承担，
        * 桌面端仍可用滚轮与滚动条浏览。此前 draggable(false) 是为了保住鼠标左键平移，
@@ -370,7 +371,7 @@ export struct DesktopImageFilePreview {
 
   @Builder
   private Message(label: Resource, key: string) {
-    Text(label).key(key).width('100%').fontSize(13).fontColor($r('sys.color.font_secondary'))
+    Text(label).key(key).width('100%').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       .textAlign(TextAlign.Center).padding(10)
   }
 

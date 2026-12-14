@@ -1,5 +1,6 @@
 import { DesktopPluginArtwork } from './DesktopPluginArtwork';
 import type { DesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopMarketInstallConfirm {
@@ -13,8 +14,8 @@ export struct DesktopMarketInstallConfirm {
   private Fact(label: Resource, value: string, key: string) {
     if (value) {
       Row({ space: 8 }) {
-        Text(label).fontSize(12).fontColor($r('sys.color.font_secondary')).width(74)
-        Text(value).key(key).fontSize(13).fontFamily(this.codeFamily).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
+        Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width(74)
+        Text(value).key(key).fontSize(Fs.COMPACT).fontFamily(this.codeFamily).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
           .copyOption(CopyOptions.LocalDevice)
       }.width('100%').alignItems(VerticalAlign.Top)
     }
@@ -25,7 +26,7 @@ export struct DesktopMarketInstallConfirm {
     Row({ space: 6 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
         .draggable(false).accessibilityLevel('no')
-      Text(label).key(key).fontSize(13).lineHeight(20).layoutWeight(1)
+      Text(label).key(key).fontSize(Fs.COMPACT).lineHeight(20).layoutWeight(1)
     }.width('100%').alignItems(VerticalAlign.Top)
   }
 
@@ -33,7 +34,7 @@ export struct DesktopMarketInstallConfirm {
     Column({ space: 14 }) {
       Row({ space: 10 }) {
         Text($r('app.string.desktop_market_confirm_title', this.choice.title)).key('desktopMarketInstallConfirmTitle')
-          .fontSize(20).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
@@ -43,10 +44,10 @@ export struct DesktopMarketInstallConfirm {
       Row({ space: 10 }) {
         Column() {
           DesktopPluginArtwork({ icon: this.choice.artwork, packageName: this.choice.name })
-        }.width(36).height(36).borderRadius(8).justifyContent(FlexAlign.Center)
+        }.width(36).height(36).borderRadius(Radius.S).justifyContent(FlexAlign.Center)
         Column({ space: 4 }) {
-          Text(this.choice.title).fontSize(14).fontWeight(FontWeight.Medium)
-          Text(this.choice.version).key('desktopMarketInstallConfirmVersion').fontSize(12)
+          Text(this.choice.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+          Text(this.choice.version).key('desktopMarketInstallConfirmVersion').fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_secondary'))
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')

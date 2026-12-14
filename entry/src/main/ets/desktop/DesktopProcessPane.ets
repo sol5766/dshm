@@ -1,5 +1,5 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
-import { DiffLineKind, patchTargetPath, presentTool, ToolKind, ToolState, toolSummaryOf } from 'appstate';
+import { DiffLineKind, patchTargetPath, presentTool, ToolKind, ToolState, toolSummaryOf, Fs, Radius } from 'appstate';
 import type { DiffLine } from 'appstate';
 import { getString, parseJson } from 'connection';
 import { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
@@ -239,7 +239,7 @@ export struct DesktopProcessPane {
   private PreviewLine(line: DiffLine, key: string) {
     Row({ space: 4 }) {
       if (line.kind === DiffLineKind.SKIPPED) {
-        Text($r('app.string.desktop_process_diff_context', line.skipped)).fontSize(11).lineHeight(16)
+        Text($r('app.string.desktop_process_diff_context', line.skipped)).fontSize(Fs.MICRO).lineHeight(16)
           .fontColor($r('sys.color.font_secondary'))
       } else {
         Text(line.kind === DiffLineKind.ADDED ? '+' : line.kind === DiffLineKind.REMOVED ? '-' : ' ')
@@ -257,26 +257,26 @@ export struct DesktopProcessPane {
     Column({ space: 4 }) {
       Row({ space: 6 }) {
         if (file.action === 'delete') {
-          Text(file.path).fontSize(12).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text($r('app.string.desktop_process_diff_delete')).fontSize(11)
+          Text(file.path).fontSize(Fs.CAPTION).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text($r('app.string.desktop_process_diff_delete')).fontSize(Fs.MICRO)
             .fontColor($r('app.color.desktop_diff_delete_count'))
         } else if (this.localOnly) {
           Text(file.moveTo === undefined ? file.path : file.path + ' → ' + file.moveTo)
-            .fontSize(12).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(Fs.CAPTION).layoutWeight(1).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         } else {
           Button(file.moveTo === undefined ? file.path : file.path + ' → ' + file.moveTo,
             { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key(key + '-Open').height(26).layoutWeight(1).fontSize(12).padding(0)
+            .key(key + '-Open').height(26).layoutWeight(1).fontSize(Fs.CAPTION).padding(0)
             .onClick((): void => {
               const path = file.moveTo ?? file.path;
               this.onFile(path, desktopFileName(path));
             })
         }
         if (file.added > 0) {
-          Text('+' + file.added.toString()).fontSize(11).fontColor($r('app.color.desktop_diff_add_count'))
+          Text('+' + file.added.toString()).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_diff_add_count'))
         }
         if (file.removed > 0) {
-          Text('-' + file.removed.toString()).fontSize(11).fontColor($r('app.color.desktop_diff_delete_count'))
+          Text('-' + file.removed.toString()).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_diff_delete_count'))
         }
       }.width('100%')
       ForEach(file.lines, (line: DiffLine, index: number): void => {
@@ -289,18 +289,18 @@ export struct DesktopProcessPane {
   private FileReview(row: DesktopToolStep) {
     ForEach(this.filePreviews(row), (preview: DesktopProcessDiffPreview): void => {
       Column({ space: 4 }) {
-        Text(this.diffTitle(preview.stage)).key('desktopProcessDiffStatus-' + row.id).fontSize(12)
+        Text(this.diffTitle(preview.stage)).key('desktopProcessDiffStatus-' + row.id).fontSize(Fs.CAPTION)
           .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
         ForEach(preview.files, (file: DesktopProcessDiffFile, index: number): void => {
           this.DiffFile(file, 'desktopProcessDiffFile-' + row.id + '-' + index.toString(),
             'desktopProcessDiffLine-' + row.id + '-' + index.toString() + '-')
         }, (_file: DesktopProcessDiffFile, index: number): string => index.toString())
         if (preview.truncated) {
-          Text($r('app.string.desktop_process_diff_truncated')).fontSize(11)
+          Text($r('app.string.desktop_process_diff_truncated')).fontSize(Fs.MICRO)
             .fontColor($r('sys.color.font_secondary'))
         }
       }.key((preview.stage === 'planned-files' ? 'desktopProcessPatchFiles-' : 'desktopProcessDiff-') + row.id)
-      .alignItems(HorizontalAlign.Start).width('100%').padding(8).borderRadius(16)
+      .alignItems(HorizontalAlign.Start).width('100%').padding(8).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.markdown_code_block_fill'))
     }, (preview: DesktopProcessDiffPreview): string => row.id + ':' + preview.stage + ':' + (row.diffRevision ?? 0))
@@ -315,7 +315,7 @@ export struct DesktopProcessPane {
       Column() {
         if (row.item.toolArgs) {
           Row({ space: 14 }) {
-            Text($r('app.string.desktop_process_arguments')).fontSize(12)
+            Text($r('app.string.desktop_process_arguments')).fontSize(Fs.CAPTION)
               .fontColor($r('app.color.desktop_code_caption_ink'))
             Scroll() {
               Text(row.item.toolArgs).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16)
@@ -329,7 +329,7 @@ export struct DesktopProcessPane {
         }
         if (row.item.toolOutput || row.error) {
           Row({ space: 14 }) {
-            Text($r('app.string.desktop_process_result')).fontSize(12)
+            Text($r('app.string.desktop_process_result')).fontSize(Fs.CAPTION)
               .fontColor($r('app.color.desktop_code_caption_ink'))
             Scroll() {
               Text(row.item.toolOutput || row.error).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16)
@@ -340,7 +340,7 @@ export struct DesktopProcessPane {
             .fadingEdge(true)
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 16, right: 16, top: 12, bottom: 12 })
         }
-      }.alignItems(HorizontalAlign.Start).width('100%').borderRadius(16).clip(true)
+      }.alignItems(HorizontalAlign.Start).width('100%').borderRadius(Radius.L).clip(true)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.markdown_code_block_fill')).margin({ top: 4, bottom: 4, left: 4 })
       if (!this.localOnly && this.filePath(row)) {
@@ -394,20 +394,20 @@ export struct DesktopProcessPane {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_timeline_icon')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          Text($r('app.string.desktop_timeline_receipt_update')).fontSize(13).maxLines(1)
+          Text($r('app.string.desktop_timeline_receipt_update')).fontSize(Fs.COMPACT).maxLines(1)
           if (this.inspected !== callId) {
-            Text(receipt.title).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(receipt.title).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1).fontColor($r('sys.color.font_secondary'))
-            Text(this.progressChange(receipt.before, receipt.after)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+            Text(this.progressChange(receipt.before, receipt.after)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
           } else { Blank() }
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(10).height(10).supportSvg2(true)
             .rotate({ angle: this.inspected === callId ? 90 : 0 }).accessibilityLevel('no')
         }.width('100%')
-      }.key('desktopProcessStep-' + callId).padding({ left: 6, right: 6 }).layoutWeight(1).height(34).borderRadius(8)
+      }.key('desktopProcessStep-' + callId).padding({ left: 6, right: 6 }).layoutWeight(1).height(34).borderRadius(Radius.S)
       .onClick((): void => { this.inspect(callId); })
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-      }.key('desktopTimelineReceiptTree-' + callId).width(32).height(32).padding(0).borderRadius(8)
+      }.key('desktopTimelineReceiptTree-' + callId).width(32).height(32).padding(0).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_a11y_open_external'))
       .onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); })
     }.width('100%')
@@ -418,44 +418,44 @@ export struct DesktopProcessPane {
     Column({ space: 4 }) {
       Row({ space: 8 }) {
         Image($r('app.media.dsh_timeline_icon')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        Text(receipt.title).fontSize(13).fontWeight(FontWeight.Medium).maxLines(1)
+        Text(receipt.title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-        Text(this.progressChange(receipt.before, receipt.after)).fontSize(14).fontWeight(FontWeight.Medium)
+        Text(this.progressChange(receipt.before, receipt.after)).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       }.width('100%').padding({ left: 8, right: 8, top: 6 })
       Row({ space: 8 }) {
-        Text(receipt.branch).fontSize(11).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(receipt.branch).fontSize(Fs.MICRO).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1).fontColor($r('sys.color.font_tertiary'))
-        Text(this.receiptTime(receipt)).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+        Text(this.receiptTime(receipt)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
       }.width('100%').padding({ left: 8, right: 8, bottom: 4 })
       ForEach(receipt.tasks, (task: DesktopTimelineReceiptTask): void => {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 8 }) {
             this.ReceiptIcon(task.status)
             Column({ space: 2 }) {
-              Text(task.title).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(task.title).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               if (task.note) {
-                Text(task.note).fontSize(11).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(task.note).fontSize(Fs.MICRO).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor($r('sys.color.font_tertiary'))
               }
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             if (task.status === 'blocked' || task.status === 'paused' || task.status === 'retired') {
-              Text(desktopTimelineStatus(task.status)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+              Text(desktopTimelineStatus(task.status)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
             }
-            Text(this.progressChange(task.before, task.after)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+            Text(this.progressChange(task.before, task.after)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
           }.width('100%')
         }.key('desktopTimelineReceiptTask-' + callId + '-' + task.id).width('100%').height(task.note ? 40 : 29)
-        .padding({ left: 8, right: 8 }).borderRadius(8)
+        .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
         .onClick((): void => { this.onTimelineReceipt(receipt.tree, task.id); })
       }, (task: DesktopTimelineReceiptTask): string => task.id)
       if (receipt.total > receipt.tasks.length) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
-            Text($r('app.string.desktop_timeline_receipt_more', receipt.total - receipt.tasks.length)).fontSize(12)
+            Text($r('app.string.desktop_timeline_receipt_more', receipt.total - receipt.tasks.length)).fontSize(Fs.CAPTION)
             Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           }
         }.height(28).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); })
       }
-    }.width('100%').padding(4).borderRadius(8).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding(4).borderRadius(Radius.S).alignItems(HorizontalAlign.Start)
     .backgroundColor($r('app.color.workspace_panel'))
   }
 
@@ -482,9 +482,9 @@ export struct DesktopProcessPane {
       Row({ space: 4 }) {
         Image($r('app.media.dsh_question_outline')).width(14).height(14).supportSvg2(true)
           .draggable(false).accessibilityLevel('no')
-        Text(this.questionActionLabel(id)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(this.questionActionLabel(id)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
-    }.key('desktopProcessQuestionPanel-' + id).height(30).padding({ left: 6, right: 6 }).borderRadius(8)
+    }.key('desktopProcessQuestionPanel-' + id).height(30).padding({ left: 6, right: 6 }).borderRadius(Radius.S)
       .accessibilityText(this.questionActionLabel(id)).onClick((): void => { this.inspect(id); })
   }
 
@@ -577,7 +577,7 @@ export struct DesktopProcessPane {
               .accessibilityLevel('no')
           }.width('100%')
         }.key('desktopProcessStep-' + row.id).padding(0).layoutWeight(1).height(24 + desktopContentFontDelta(this.bodySize))
-        .borderRadius(8)
+        .borderRadius(Radius.S)
         .accessibilityText(this.titleText(row) + (this.structuredQuestion(row) ? '' : ' ' + this.statusText(row)))
         .accessibilityDescription(this.inspected === row.id ?
           $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand'))
@@ -617,11 +617,11 @@ export struct DesktopProcessPane {
               .rotate({ angle: this.expanded ? 90 : 0 })
             if (this.liveProcessDetail && this.runningSummary()) {
               Text(this.runningSummary()).key('desktopLiveProcessDetail').layoutWeight(1).maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis }).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             } else { Blank() }
           }.width('100%')
         }.key('desktopProcessGroup-' + (this.group?.id ?? '')).padding({ left: 0, right: 0, bottom: 8 })
-          .width('100%').height(33 + desktopContentFontDelta(this.bodySize)).borderRadius(8)
+          .width('100%').height(33 + desktopContentFontDelta(this.bodySize)).borderRadius(Radius.S)
           .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') }).onClick(this.onToggle)
       }
       if (this.expanded || !this.grouped) {

@@ -1,4 +1,4 @@
-import { formatDuration } from 'appstate';
+import { formatDuration, Fs, Radius } from 'appstate';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopTrajectoryInspector } from './DesktopTrajectoryInspector';
@@ -464,11 +464,11 @@ export struct DesktopTrajectoryPane {
   @Builder
   private LaneLabels() {
     Stack({ alignContent: Alignment.TopEnd }) {
-      Text($r('app.string.desktop_trace_lane_input')).fontSize(10).height(TIMELINE_BAR_HEIGHT)
+      Text($r('app.string.desktop_trace_lane_input')).fontSize(Fs.CAPTION_XS).height(TIMELINE_BAR_HEIGHT)
         .fontColor($r('sys.color.font_tertiary')).position({ x: 0, y: TIMELINE_TOP })
-      Text($r('app.string.desktop_trace_lane_model')).fontSize(10).height(TIMELINE_BAR_HEIGHT)
+      Text($r('app.string.desktop_trace_lane_model')).fontSize(Fs.CAPTION_XS).height(TIMELINE_BAR_HEIGHT)
         .fontColor($r('sys.color.font_tertiary')).position({ x: 0, y: TIMELINE_TOP + TIMELINE_LANE_HEIGHT })
-      Text($r('app.string.desktop_trace_lane_tools')).fontSize(10).height(TIMELINE_BAR_HEIGHT)
+      Text($r('app.string.desktop_trace_lane_tools')).fontSize(Fs.CAPTION_XS).height(TIMELINE_BAR_HEIGHT)
         .fontColor($r('sys.color.font_tertiary')).position({ x: 0, y: TIMELINE_TOP + TIMELINE_LANE_HEIGHT * 2 })
     }.width(40).height(50).padding({ right: 3 })
       // WebUI TrajectoryTimeline.module.css:32-35 `.labels{border-right:0.5px solid var(--dsw-alias-border-l1)}`
@@ -479,7 +479,7 @@ export struct DesktopTrajectoryPane {
   private TimelineTrack() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.traceSpans().length === 0) {
-        Text($r('app.string.desktop_trace_empty')).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+        Text($r('app.string.desktop_trace_empty')).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
           .width('100%').height(50).textAlign(TextAlign.Center)
       } else {
         // 已提交的选区（拖选过程中跟着手指走）。
@@ -555,24 +555,24 @@ export struct DesktopTrajectoryPane {
           Row({ space: 4 }) {
             Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
-            Text($r('app.string.desktop_trace_duration')).fontSize(12)
+            Text($r('app.string.desktop_trace_duration')).fontSize(Fs.CAPTION)
           }
         }
-          .key('desktopTraceDuration').height(30).fontSize(12).accessibilitySelected(this.actualDuration)
+          .key('desktopTraceDuration').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.actualDuration)
           .accessibilityText($r('app.string.desktop_trace_duration'))
           .backgroundColor(this.actualDuration ? $r('app.color.workspace_selection') : Color.Transparent)
           .onClick((): void => { this.actualDuration = !this.actualDuration; })
         Button($r('app.string.desktop_trace_turns'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceToggleTurns').height(30).fontSize(12).onClick((): void => { this.toggleTurns(); })
+          .key('desktopTraceToggleTurns').height(30).fontSize(Fs.CAPTION).onClick((): void => { this.toggleTurns(); })
         Button($r('app.string.desktop_trace_calls'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceToggleCalls').height(30).fontSize(12).accessibilitySelected(this.callsCollapsed)
+          .key('desktopTraceToggleCalls').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.callsCollapsed)
           .onClick((): void => { this.toggleCalls('tool'); })
         Button($r('app.string.desktop_trace_subcalls'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceToggleSubcalls').height(30).fontSize(12).accessibilitySelected(this.subcallsCollapsed)
+          .key('desktopTraceToggleSubcalls').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.subcallsCollapsed)
           .onClick((): void => { this.toggleCalls('subtool'); })
         if (this.rangeStart >= 0 && this.rangeEnd >= 0) {
           Button($r('app.string.desktop_trace_range_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTraceClearRange').height(30).fontSize(12)
+            .key('desktopTraceClearRange').height(30).fontSize(Fs.CAPTION)
             .backgroundColor($r('app.color.workspace_selection'))
             .onClick((): void => { this.clearRange(); })
         }
@@ -590,15 +590,15 @@ export struct DesktopTrajectoryPane {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(13).height(13).supportSvg2(true)
             .rotate({ angle: -90 }).accessibilityLevel('no')
           Text(row.request === undefined ? this.label(row.kind) :
-            $r('app.string.desktop_trace_request_number', row.request.number)).fontSize(12).fontColor(this.color(row))
+            $r('app.string.desktop_trace_request_number', row.request.number)).fontSize(Fs.CAPTION).fontColor(this.color(row))
           if (row.step > 0) {
-            Text($r('app.string.desktop_trace_step', row.step)).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+            Text($r('app.string.desktop_trace_step', row.step)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
           }
-          Text(row.title || row.content).fontSize(12).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+          Text(row.title || row.content).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.stamp(row)).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+          Text(this.stamp(row)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
         }.width('100%').padding({ left: 7 + Math.min(row.depth, 8) * 11, right: 7 })
-      }.key('desktopTraceRow-' + row.id).width('100%').height(33).padding(0).borderRadius(8)
+      }.key('desktopTraceRow-' + row.id).width('100%').height(33).padding(0).borderRadius(Radius.S)
         .accessibilitySelected(this.selected === row.id)
         .backgroundColor(this.selected === row.id || this.focused === row.id ?
           $r('app.color.workspace_selection') : Color.Transparent)
@@ -612,18 +612,18 @@ export struct DesktopTrajectoryPane {
       Row({ space: 6 }) {
         this.Toolbar()
         TextInput({ text: this.query, placeholder: $r('app.string.desktop_trace_search') })
-          .key('desktopTraceSearch').height(30).fontSize(12).constraintSize({ minWidth: 100, maxWidth: 186 })
+          .key('desktopTraceSearch').height(30).fontSize(Fs.CAPTION).constraintSize({ minWidth: 100, maxWidth: 186 })
           .onChange((value: string): void => { this.query = value; this.applySearch(); })
       }.width('100%')
       this.Overview()
       if (this.hasEarlier) {
         Button($r('app.string.desktop_chat_earlier'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceEarlier').height(30).fontSize(12).onClick(this.onEarlier)
+          .key('desktopTraceEarlier').height(30).fontSize(Fs.CAPTION).onClick(this.onEarlier)
       }
       if (this.rows.length === 0 && !this.loading) {
-        Text($r('app.string.desktop_trace_empty')).fontSize(13).fontColor($r('sys.color.font_secondary')).padding(12)
+        Text($r('app.string.desktop_trace_empty')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
       } else if (this.query && this.matchesView.length === 0) {
-        Text($r('app.string.desktop_trace_no_matches')).fontSize(13)
+        Text($r('app.string.desktop_trace_no_matches')).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary')).padding(12)
       }
       Flex({ direction: this.wide ? FlexDirection.Row : FlexDirection.Column }) {
@@ -636,7 +636,7 @@ export struct DesktopTrajectoryPane {
                 Button(item.turn > 0 ? $r('app.string.desktop_trace_turn', item.turn) :
                   $r('app.string.desktop_trace_between'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopTraceTurn-' + item.turn).height(34).width('100%').align(Alignment.Start)
-                  .fontSize(13).fontWeight(FontWeight.Medium).accessibilitySelected(!this.closedTurns.has(item.turn))
+                  .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).accessibilitySelected(!this.closedTurns.has(item.turn))
                   .onClick((): void => { this.toggleTurn(item.turn); })
               }
             }

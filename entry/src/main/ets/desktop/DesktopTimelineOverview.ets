@@ -5,6 +5,7 @@ import { DESKTOP_TIMELINE_MINUTE, desktopTimelineDuration, desktopTimelineElapse
   desktopTimelineEstimate } from './DesktopTimelineMetricsModel';
 import { desktopTimelinePercent } from './DesktopTimelinePreferences';
 import { DesktopTimelineProgressBar } from './DesktopTimelineProgressBar';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTimelineOverview {
@@ -53,9 +54,9 @@ export struct DesktopTimelineOverview {
   build() {
     Column({ space: 9 }) {
       Row() {
-        Text($r('app.string.desktop_timeline_metric_progress')).fontSize(13).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_metric_progress')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         Blank()
-        Text(desktopTimelineStatus(this.tree?.status ?? 'pending')).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text(desktopTimelineStatus(this.tree?.status ?? 'pending')).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
       }.width('100%')
       Row({ space: 10 }) {
         Row() {
@@ -67,14 +68,14 @@ export struct DesktopTimelineOverview {
       }.width('100%')
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween }) {
         Text($r('app.string.desktop_timeline_metric_leaves', this.tree?.parts?.done.leaves ?? 0, this.leafCount()))
-          .key('desktopTimelineTreeLeaves').fontSize(11).fontColor($r('sys.color.font_secondary')).padding({ right: 8 })
+          .key('desktopTimelineTreeLeaves').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary')).padding({ right: 8 })
         Row({ space: 5 }) {
           Text($r('app.string.desktop_timeline_metric_elapsed', desktopTimelineDuration(this.elapsed())))
-            .key('desktopTimelineTreeElapsed').fontSize(11).fontColor($r('sys.color.font_secondary'))
+            .key('desktopTimelineTreeElapsed').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
           if (this.working()) {
-            Text('·').fontSize(11).fontColor($r('sys.color.font_secondary'))
+            Text('·').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
             Text($r('app.string.desktop_timeline_metric_estimate', this.estimate()))
-              .key('desktopTimelineTreeEstimate').fontSize(11).fontColor($r('sys.color.font_secondary'))
+              .key('desktopTimelineTreeEstimate').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
             DesktopTimelineHelp({ label: $r('app.string.desktop_timeline_metric_estimate_help'),
               message: $r('app.string.desktop_timeline_metric_estimate_hint'),
               summary: $r('app.string.desktop_timeline_metric_estimate_formula', this.estimate()),
@@ -83,7 +84,7 @@ export struct DesktopTimelineOverview {
         }
       }.width('100%')
     }.width('100%').padding({ left: 12, right: 12, top: 10, bottom: 8 })
-      .alignItems(HorizontalAlign.Start).borderRadius(8)
+      .alignItems(HorizontalAlign.Start).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
   }
 }

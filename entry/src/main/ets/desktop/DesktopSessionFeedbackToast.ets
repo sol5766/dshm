@@ -1,3 +1,4 @@
+import { Fs, Radius } from 'appstate';
 export interface DesktopSessionFeedbackNotice {
   seat: string;
   token: number;
@@ -36,11 +37,11 @@ export struct DesktopSessionFeedbackToast {
     Row({ space: 10 }) {
       Image(this.problem ? $r('app.media.dsh_quota_warning_outline') : $r('app.media.dsh_remote_feedback_check'))
         .width(18).height(18).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      Text(this.message).fontSize(14).lineHeight(22).flexShrink(1)
+      Text(this.message).fontSize(Fs.SECONDARY).lineHeight(22).flexShrink(1)
         .fontColor($r('sys.color.font_primary'))
     }.key(this.problem ? 'desktopSessionFeedbackWarning' : 'desktopSessionFeedbackRecorded')
       .padding({ left: 16, right: 16, top: 11, bottom: 11 })
-      .borderRadius(12).backgroundColor($r('app.color.workspace_panel')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
+      .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .constraintSize({ maxWidth: 490 }).hitTestBehavior(HitTestMode.None).accessibilityGroup(true)
       .accessibilityText(this.messageText()).opacity(this.noticeOpacity)
   }

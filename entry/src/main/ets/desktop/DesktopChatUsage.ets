@@ -1,5 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
-import { SessionStatsInput } from 'appstate';
+import { SessionStatsInput, Fs, Radius } from 'appstate';
 import {
   DesktopChatSessionUsage, DesktopChatTurnUsage, DesktopChatUsageRoute, DesktopChatUsageSnapshot, emptyDesktopChatUsage
 } from './DesktopChatUsageModel';
@@ -284,7 +284,7 @@ struct DesktopChatUsagePill {
         .constraintSize({ maxWidth: this.labelMaxWidth(false) })
         .onSizeChange((_old: SizeOptions, size: SizeOptions): void => { this.readingSized(Number(size.width), false); })
       if (this.secondLabel !== '') {
-        Text('·').fontSize(12).lineHeight(20).fontColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
+        Text('·').fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
         Text(this.secondLabel).fontSize(READING_FONT_SIZE).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
           .constraintSize({ maxWidth: this.labelMaxWidth(true) })
@@ -301,20 +301,20 @@ struct DesktopChatUsagePill {
         Row({ space: 10 }) {
           Row({ space: 6 }) {
             this.Glyph()
-            Text(this.title).fontSize(12).fontWeight(FontWeight.Medium)
+            Text(this.title).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary')).flexShrink(1)
           }.layoutWeight(1)
-          Text(this.titleValue).fontSize(12).fontWeight(FontWeight.Medium)
+          Text(this.titleValue).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
         }.width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 8 })
         Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))
         Column({ space: 6 }) {
           ForEach(this.detailRows, (row: ChatUsageDetail): void => {
             Row({ space: 16 }) {
-              Text(row.label).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+              Text(row.label).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
                 .layoutWeight(1).maxLines(2)
               Text(this.detailValue(row.id)).key(this.popupKey + '-' + row.id)
-                .fontSize(12).lineHeight(18).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.End)
+                .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.End)
                 .constraintSize({ maxWidth: Math.max(100, Math.min(220, this.availableWidth * 0.56)) })
                 .wordBreak(WordBreak.BREAK_WORD)
             }.width('100%').alignItems(VerticalAlign.Top)
@@ -324,7 +324,7 @@ struct DesktopChatUsagePill {
     }.key(this.popupKey).accessibilityText(this.title)
     .fadingEdge(true)
       .width(Math.max(300, Math.min(440, this.availableWidth - 24))).constraintSize({ maxHeight: 440 })
-      .borderRadius(16).clip(true)
+      .borderRadius(Radius.L).clip(true)
       .align(Alignment.TopStart).focusable(true).defaultFocus(true)
       .onKeyEvent((event: KeyEvent): boolean => this.handleKey(event))
   }
@@ -369,7 +369,7 @@ struct DesktopChatUsagePill {
         } else {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             this.Content()
-          }.height(this.triggerHeight).padding(0).borderRadius(8).flexShrink(1).focusOnTouch(false)
+          }.height(this.triggerHeight).padding(0).borderRadius(Radius.S).flexShrink(1).focusOnTouch(false)
             .accessibilityGroup(true).accessibilityText(this.title)
             .backgroundColor(this.popupVisible || this.hovering ? $r('app.color.workspace_selection') : Color.Transparent)
             .onFocus((): void => { this.focusChanged(true); })

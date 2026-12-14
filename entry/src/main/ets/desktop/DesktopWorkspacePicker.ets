@@ -10,6 +10,7 @@ import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch
 import type {
   DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory, DesktopPluginComponentSearchKeys
 } from './DesktopPluginComponentSearch';
+import { Fs, Radius } from 'appstate';
 
 const VISIBLE_WORKSPACE_ROWS = 6;
 const ROW_HEIGHT = 36;
@@ -318,9 +319,9 @@ export struct DesktopWorkspacePicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 6 }) {
         Image($r('app.media.dsh_reference_folder')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        Text(entry.row.title).fontSize(14).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(entry.row.title).fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         if (entry.suffix) {
-          Text(entry.suffix).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(entry.suffix).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: 130 })
         }
         if (entry.row.id === this.snapshot.selectedId) {
@@ -328,7 +329,7 @@ export struct DesktopWorkspacePicker {
         }
       }.width('100%')
     }.key('desktopWorkspacePickerRow-' + entry.row.id).id('desktopWorkspacePickerRow-' + entry.row.id)
-      .width('100%').height(ROW_HEIGHT).borderRadius(8)
+      .width('100%').height(ROW_HEIGHT).borderRadius(Radius.S)
       .padding({ left: 8, right: 8 }).focusOnTouch(false).enabled(!this.snapshot.disabled)
       .backgroundColor(this.keyboard && this.highlighted === index ? $r('app.color.workspace_selection') : Color.Transparent)
       .accessibilityDescription(entry.row.path).accessibilitySelected(entry.row.id === this.snapshot.selectedId)
@@ -340,14 +341,14 @@ export struct DesktopWorkspacePicker {
     Column({ space: 4 }) {
       if (this.showSearch()) {
         TextInput({ text: this.query, placeholder: this.labels().search })
-          .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch').height(32).width('100%').fontSize(13)
+          .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch').height(32).width('100%').fontSize(Fs.COMPACT)
           .onChange((query: string): void => { this.changeQuery(query); })
           .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
           .onSubmit((): void => { this.submit(); })
       }
       if (!this.snapshot.ready) {
         Text(this.labels().loading).key('desktopWorkspacePickerLoading').id('desktopWorkspacePickerLoading')
-          .focusable(true).fontSize(13).padding(8).fontColor($r('sys.color.font_secondary'))
+          .focusable(true).fontSize(Fs.COMPACT).padding(8).fontColor($r('sys.color.font_secondary'))
       } else if (!this.searchPending) {
         if (this.visibleRows.length > 0) {
           List({ scroller: this.scroller }) {
@@ -359,7 +360,7 @@ export struct DesktopWorkspacePicker {
             .scrollBar(BarState.Auto)
         } else if (this.snapshot.rows.length > 0) {
           Text(this.labels().noResults).key('desktopWorkspacePickerEmpty')
-            .fontSize(13).padding(8).fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.COMPACT).padding(8).fontColor($r('sys.color.font_secondary'))
         }
       }
       if (this.addVisible()) {
@@ -367,7 +368,7 @@ export struct DesktopWorkspacePicker {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-            Text(this.labels().addWorkspace).fontSize(14).layoutWeight(1)
+            Text(this.labels().addWorkspace).fontSize(Fs.SECONDARY).layoutWeight(1)
           }.width('100%')
         }.key('desktopWorkspacePickerAdd').id('desktopWorkspacePickerAdd')
           .height(ROW_HEIGHT).width('100%').padding({ left: 8, right: 8 }).focusOnTouch(false)
@@ -392,13 +393,13 @@ export struct DesktopWorkspacePicker {
       Row({ space: 7 }) {
         Image(this.snapshot.selectedId ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_reference_folder'))
           .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        Text(this.caption()).fontSize(14).fontColor($r('sys.color.font_primary'))
+        Text(this.caption()).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
           .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')
       }
     }.key('desktopWorkspaceLandingPicker').id('desktopWorkspaceLandingPicker').constraintSize({ maxWidth: '80%' })
-      .height(30).padding({ left: 8, right: 8 }).borderRadius(8).focusOnTouch(false)
+      .height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
       .backgroundColor(this.opened ? $r('app.color.workspace_selection') : Color.Transparent)
       .enabled(this.canOpen()).accessibilitySelected(this.opened)
       .onClick((event: ClickEvent): void => { this.requestOpen(event.source !== SourceType.TouchScreen); })

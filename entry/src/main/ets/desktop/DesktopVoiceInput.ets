@@ -1,7 +1,7 @@
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { getString } from 'connection';
-import { HMS_SAMPLE_RATE } from 'appstate';
+import { HMS_SAMPLE_RATE, Fs } from 'appstate';
 import { DesktopVoiceCapture, DesktopVoiceMicrophoneUnavailable } from '../speech/DesktopVoiceCapture';
 import { VOICE_WAV_HEADER_BYTES } from '../speech/VoiceWave';
 import { desktopVoiceIsReady, desktopVoiceNeedsInstallation, desktopVoiceSelectedProvider,
@@ -196,14 +196,14 @@ export struct DesktopVoiceInput {
         if (this.phase === 'recording') {
           this.Waveform()
         }
-        Text(this.status).key('desktopVoiceStatus').fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(this.status).key('desktopVoiceStatus').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
           .constraintSize({ maxWidth: 138 }).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.phase === 'recording') {
           this.Action($r('app.media.dsh_cordis_stop_fill'), 'desktopVoiceFinish',
             $r('app.string.desktop_voice_finish'), (): void => { this.finish(); }, 14)
         } else if (this.phase === 'feedback' && this.pending.length > 0) {
           Button($r('app.string.desktop_voice_insert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(12).focusOnTouch(false)
+            .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(Fs.CAPTION).focusOnTouch(false)
             .key('desktopVoiceInsert').enabled(!this.locked).onClick((): void => {
               if (this.onInsert(this.pending)) { this.cancel(); }
             })

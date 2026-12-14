@@ -9,6 +9,7 @@
  * 更新：form_config 关闭系统定时刷新（updateEnabled=false）——**只在 DSHM 主应用运行时**
  * 由 CardStateWatcher 推送更新；应用不运行 ⇒ 卡片保持最后一次数据、完全停止更新。
  */
+import { Fs, Radius } from 'appstate';
 let storage: LocalStorage = new LocalStorage();
 
 @Entry(storage)
@@ -101,23 +102,23 @@ struct UsageCard {
           .borderRadius(2)
           .backgroundColor('#2FB98A')
         Text('DSHM')
-          .fontSize(13)
+          .fontSize(Fs.COMPACT)
           .fontWeight(FontWeight.Bold)
           .fontColor('#111827')
           .margin({ left: 6 })
         Blank()
         Text(this.sessionStateText)
-          .fontSize(10)
+          .fontSize(Fs.CAPTION_XS)
           .fontColor(this.sessionStateText === '执行中' ? '#0E9F6E' : '#6B7280')
           .backgroundColor(this.sessionStateText === '执行中' ? '#E6F7F0' : '#F2F4F7')
-          .borderRadius(8)
+          .borderRadius(Radius.S)
           .padding({ left: 6, right: 6, top: 1, bottom: 1 })
       }
       .width('100%')
 
       Row({ space: 6 }) {
         Text(this.sessionTitle)
-          .fontSize(12)
+          .fontSize(Fs.CAPTION)
           .fontColor('#1F2937')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -132,7 +133,7 @@ struct UsageCard {
 
       if (this.useBalance) {
         Text(this.balanceText)
-          .fontSize(12)
+          .fontSize(Fs.CAPTION)
           .fontWeight(FontWeight.Medium)
           .fontColor('#111827')
           .maxLines(1)
@@ -155,7 +156,7 @@ struct UsageCard {
     .width('100%')
     .height('100%')
     .padding(12)
-    .borderRadius(16)
+    .borderRadius(Radius.L)
     .backgroundColor('#FFFFFF')
     .linearGradient({
       angle: 160,

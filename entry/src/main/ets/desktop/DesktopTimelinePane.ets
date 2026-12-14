@@ -29,6 +29,7 @@ import { DesktopTimelineOverview } from './DesktopTimelineOverview';
 import { DesktopTimelineTaskMetrics } from './DesktopTimelineTaskMetrics';
 import { DesktopTimelinePriorityControl } from './DesktopTimelinePriorityControl';
 import { desktopTimelineDuration, desktopTimelinePeriodLabel, desktopTimelineWeight } from './DesktopTimelineMetricsModel';
+import { Fs, Radius } from 'appstate';
 import type { DesktopTimelineBrowseState, DesktopTimelineLocation, DesktopTimelineReport, DesktopTimelineSource, DesktopTimelineTask, DesktopTimelineTree,
   DesktopTimelineView } from './DesktopTimelineModel';
 
@@ -766,7 +767,7 @@ export struct DesktopTimelinePane {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 5 }) {
           Image(this.playbackIcon(state)).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-          Text(this.playbackLabel(scope, state)).fontSize(12)
+          Text(this.playbackLabel(scope, state)).fontSize(Fs.CAPTION)
         }
       }.height(30).key(scope.kind === 'task' ? 'desktopTimelineTaskControl' : 'desktopTimelineTreeControl')
         .enabled(this.canWrite() && state.available && !state.waiting)
@@ -784,7 +785,7 @@ export struct DesktopTimelinePane {
     }, (key: string): string => key)
     if (this.actionStatus && this.actionScope === desktopTimelineDiscussionKey(scope)) {
       Text(this.actionStatus).key('desktopTimelineTreeControlStatus').width('100%')
-        .fontSize(12).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
     }
   }
 
@@ -793,15 +794,15 @@ export struct DesktopTimelinePane {
     if (scope !== undefined && this.writable) {
       Column({ space: 7 }) {
         if (this.isDiscussionOpen(scope)) {
-          Text($r('app.string.desktop_timeline_discussion_add')).width('100%').fontSize(12)
+          Text($r('app.string.desktop_timeline_discussion_add')).width('100%').fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_secondary'))
           TextArea({ text: this.discussionDraft.text, placeholder: $r('app.string.desktop_timeline_discussion_placeholder') })
-            .key('desktopTimelineDiscussionText').id(this.discussionFocusId()).height(94).width('100%').fontSize(13)
+            .key('desktopTimelineDiscussionText').id(this.discussionFocusId()).height(94).width('100%').fontSize(Fs.COMPACT)
             .maxLength(TIMELINE_DISCUSSION_LIMIT).enabled(this.canWrite() && !this.discussionDraft.busy)
             .onChange((value: string): void => { this.editDiscussion(scope, value); })
           Row({ space: 6 }) {
             Text($r('app.string.desktop_timeline_count', this.discussionDraft.text.length, TIMELINE_DISCUSSION_LIMIT))
-              .fontSize(10).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+              .fontSize(Fs.CAPTION_XS).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
             Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTimelineDiscussionCancel').height(30).enabled(!this.discussionDraft.busy)
               .onClick((): void => { this.cancelDiscussion(scope); })
@@ -830,11 +831,11 @@ export struct DesktopTimelinePane {
         }.width('100%')
         if (this.discussionDraft.notice) {
           Text(this.discussionDraft.notice).key('desktopTimelineDiscussionStatus').width('100%')
-            .fontSize(12).fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }
         if (this.actionStatus && this.actionScope === desktopTimelineDiscussionKey(scope)) {
           Text(this.actionStatus).key('desktopTimelineEditStatus').width('100%')
-            .fontSize(12).fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }
       }.width('100%').padding({ top: 6 }).alignItems(HorizontalAlign.Start)
         .borderWidth({ top: 0.5 }).borderColor($r('sys.color.comp_divider'))
@@ -857,7 +858,7 @@ export struct DesktopTimelinePane {
       Row({ space: 4 }) {
         Text(label)
         if (count !== undefined) {
-          Text(String(count)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+          Text(String(count)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
             .accessibilityLevel('no')
         }
       }
@@ -881,24 +882,24 @@ export struct DesktopTimelinePane {
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Column({ space: 4 }) {
-          Text(task.title).fontSize(14).fontWeight(FontWeight.Medium).width('100%')
+          Text(task.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).width('100%')
           Row({ space: 6 }) {
-            Text(desktopTimelineStatus(task.status)).fontSize(11).fontColor($r('sys.color.font_secondary'))
-            if (task.priority) { Text(task.priority).fontSize(11).fontColor($r('sys.color.brand')) }
+            Text(desktopTimelineStatus(task.status)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+            if (task.priority) { Text(task.priority).fontSize(Fs.MICRO).fontColor($r('sys.color.brand')) }
             if (task.note) {
-              Text(task.note).fontSize(11).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+              Text(task.note).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
-      }.layoutWeight(1).padding(3).borderRadius(6).key('desktopTimelineTask-' + task.id)
+      }.layoutWeight(1).padding(3).borderRadius(Radius.XS).key('desktopTimelineTask-' + task.id)
         .accessibilityText(task.title).onClick((): void => { this.pushDetail(tree.id, task.id); })
       Row() {
         DesktopTimelineProgressBar({ progress: task.progress, status: task.status, label: task.title, thickness: 4,
           parts: this.segmentedProgress ? task.parts : undefined, decimals: this.progressDecimals,
           progressKey: 'desktopTimelineTaskProgress-' + task.id })
       }.width(40)
-      Text(desktopTimelinePercent(task.progress, this.progressDecimals) + '%').fontSize(11).fontColor($r('sys.color.font_secondary'))
+      Text(desktopTimelinePercent(task.progress, this.progressDecimals) + '%').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
     }.width('100%').padding({ left: 8 + Math.min(5, task.depth) * 10 })
   }
 
@@ -956,18 +957,18 @@ export struct DesktopTimelinePane {
   private Annotation(entry: Object, withTarget: boolean) {
     Column({ space: 6 }) {
       if (withTarget) {
-        Text(this.annotationTargetLabel(entry)).width('100%').fontSize(12).fontWeight(FontWeight.Medium)
+        Text(this.annotationTargetLabel(entry)).width('100%').fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
           .key('desktopTimelineDiscussionTarget-' + (getString(entry, 'id') ?? ''))
       }
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
         Text(getRecord(entry, 'control') === undefined ? $r('app.string.desktop_timeline_discussion_user') :
-          $r('app.string.desktop_timeline_discussion_request')).fontSize(12).fontWeight(FontWeight.Medium)
+          $r('app.string.desktop_timeline_discussion_request')).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
           .margin({ right: 6 })
         if (getNumber(entry, 'createdAt') !== undefined) {
-          Text(this.time(getNumber(entry, 'createdAt') ?? 0)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+          Text(this.time(getNumber(entry, 'createdAt') ?? 0)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
             .margin({ right: 6 })
         }
-        Text(this.annotationStatus(entry)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+        Text(this.annotationStatus(entry)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
           .key((getRecord(entry, 'control') === undefined ? 'desktopTimelineDiscussionStatus-' :
             'desktopTimelineControlReceipt-') + (getString(entry, 'id') ?? ''))
       }.width('100%')
@@ -975,9 +976,9 @@ export struct DesktopTimelinePane {
       if (getRecord(entry, 'reply') !== undefined) {
         Column({ space: 5 }) {
           Row({ space: 8 }) {
-            Text($r('app.string.desktop_timeline_discussion_agent')).fontSize(12).fontWeight(FontWeight.Medium)
+            Text($r('app.string.desktop_timeline_discussion_agent')).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
             if (getNumber(getRecord(entry, 'reply'), 'createdAt') !== undefined) {
-              Text(this.time(getNumber(getRecord(entry, 'reply'), 'createdAt') ?? 0)).fontSize(11)
+              Text(this.time(getNumber(getRecord(entry, 'reply'), 'createdAt') ?? 0)).fontSize(Fs.MICRO)
                 .fontColor($r('sys.color.font_secondary'))
             }
           }.width('100%')
@@ -986,7 +987,7 @@ export struct DesktopTimelinePane {
           .border({ width: { left: 2 }, color: $r('app.color.workspace_timeline_done') })
       }
     }.key('desktopTimelineDiscussionRow-' + (getString(entry, 'id') ?? ''))
-      .width('100%').padding(9).alignItems(HorizontalAlign.Start).borderRadius(8)
+      .width('100%').padding(9).alignItems(HorizontalAlign.Start).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
   }
 
@@ -1002,11 +1003,11 @@ export struct DesktopTimelinePane {
   private Discussions(kind: string, tree: string, id: string) {
     Column({ space: 7 }) {
       Text($r('app.string.desktop_timeline_discussion_count', this.targetAnnotations(kind, tree, id).length))
-        .width('100%').fontSize(14).fontWeight(FontWeight.Medium)
+        .width('100%').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       if (this.targetAnnotations(kind, tree, id).length > 0) {
         this.DiscussionRows(this.targetAnnotations(kind, tree, id), false)
       } else {
-        Text($r('app.string.desktop_timeline_discussion_empty')).width('100%').fontSize(12)
+        Text($r('app.string.desktop_timeline_discussion_empty')).width('100%').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1020,7 +1021,7 @@ export struct DesktopTimelinePane {
           Row({ space: 7 }) {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
               .rotate({ angle: this.browse.discussionOpen ? 90 : 0 }).accessibilityLevel('no')
-            Text($r('app.string.desktop_timeline_discussion_history', this.controlAnnotations().length)).fontSize(13)
+            Text($r('app.string.desktop_timeline_discussion_history', this.controlAnnotations().length)).fontSize(Fs.COMPACT)
           }
         }.key('desktopTimelineDiscussionHistoryToggle').height(34).borderRadius(7)
           .onClick((): void => { this.saveBrowse({ tree: this.browse.tree, folded: this.browse.folded,
@@ -1273,7 +1274,7 @@ export struct DesktopTimelinePane {
           }
           if (this.view.trees.length > 1 || tree === undefined) {
             Text((this.treeIndex(tree) + 1) + ' / ' + this.view.trees.length)
-              .key('desktopTimelineTreePosition').fontSize(11).fontColor($r('sys.color.font_secondary'))
+              .key('desktopTimelineTreePosition').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
           }
         }.layoutWeight(1)
         if (this.view.trees.length > 1 || tree === undefined) { this.TreeArrow(false, this.treeIndex(tree) + 1) }
@@ -1294,16 +1295,16 @@ export struct DesktopTimelinePane {
     this.TreeNavigation(tree)
     if (tree === undefined) {
       if (this.browse.tree) {
-        Text($r('app.string.desktop_timeline_tree_unavailable')).width('100%').fontSize(13)
+        Text($r('app.string.desktop_timeline_tree_unavailable')).width('100%').fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
         if (this.view.activeTree) {
           Button($r('app.string.desktop_timeline_open_active_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .onClick((): void => { this.selectTree(''); })
         }
       } else {
-        Text($r('app.string.desktop_timeline_no_tasks')).width('100%').fontSize(13)
+        Text($r('app.string.desktop_timeline_no_tasks')).width('100%').fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
-        Text($r('app.string.desktop_timeline_plan_hint')).width('100%').fontSize(12)
+        Text($r('app.string.desktop_timeline_plan_hint')).width('100%').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
         if (this.writable) {
           Button($r('app.string.desktop_timeline_import_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -1313,7 +1314,7 @@ export struct DesktopTimelinePane {
     } else {
       DesktopTimelineOverview({ tree: tree, active: this.active, running: this.running,
         decimals: this.progressDecimals, segmented: this.segmentedProgress })
-      if (tree.description) { Text(tree.description).fontSize(13).width('100%') }
+      if (tree.description) { Text(tree.description).fontSize(Fs.COMPACT).width('100%') }
       this.TreeControl({ kind: 'tree', tree: tree.id, id: '' })
       ForEach(this.visibleTasks(tree), (task: DesktopTimelineTask): void => { this.TaskRow(tree, task) },
         (task: DesktopTimelineTask): string => tree.id + ':' + task.id + ':' + task.status + ':' + task.progress + ':' +
@@ -1326,13 +1327,13 @@ export struct DesktopTimelinePane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column({ space: 4 }) {
         Row({ space: 8 }) {
-          Text($r('app.string.desktop_timeline_level', report.level + 1)).fontSize(12).fontColor($r('sys.color.brand'))
-          Text(this.time(report.end)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_timeline_level', report.level + 1)).fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
+          Text(this.time(report.end)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }.width('100%')
         Text(report.progress[0] || $r('app.string.desktop_timeline_report_label')).width('100%')
-          .fontSize(14).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontSize(Fs.SECONDARY).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').alignItems(HorizontalAlign.Start).padding(9)
-    }.width('100%').padding(0).borderRadius(8).key(key).backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').padding(0).borderRadius(Radius.S).key(key).backgroundColor($r('app.color.workspace_panel'))
       .onClick((): void => { this.pushDetail('', report.id); })
   }
 
@@ -1350,14 +1351,14 @@ export struct DesktopTimelinePane {
         Row({ space: 7 }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
             .rotate({ angle: this.historyKey === key ? 90 : 0 }).accessibilityLevel('no')
-          Text($r('app.string.desktop_timeline_task_history')).fontSize(13)
-          Text(String(task.history.length)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_timeline_task_history')).fontSize(Fs.COMPACT)
+          Text(String(task.history.length)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }
-      }.key('desktopTimelineTaskHistoryToggle').borderRadius(6).height(34)
+      }.key('desktopTimelineTaskHistoryToggle').borderRadius(Radius.XS).height(34)
       .onClick((): void => { this.historyKey = this.historyKey === key ? '' : key; })
       if (this.historyKey === key) {
         if (task.history.length === 0) {
-          Text($r('app.string.desktop_timeline_metric_history_empty')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_timeline_metric_history_empty')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }
         ForEach(task.history.slice().reverse(), (row: Object, index: number): void => {
           this.HistoryRevision(task.title, row, index)
@@ -1371,12 +1372,12 @@ export struct DesktopTimelinePane {
   private HistoryRevision(currentTitle: string, row: Object, index: number) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
-        Text(this.time(getNumber(row, 'at') ?? 0)).fontSize(11).fontColor($r('sys.color.font_secondary'))
-        Text(desktopTimelineStatus(getString(row, 'status') ?? 'pending')).fontSize(11)
+        Text(this.time(getNumber(row, 'at') ?? 0)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+        Text(desktopTimelineStatus(getString(row, 'status') ?? 'pending')).fontSize(Fs.MICRO)
           .fontColor($r('sys.color.font_secondary'))
       }.width('100%')
       if (getString(row, 'title') && getString(row, 'title') !== currentTitle) {
-        Text(getString(row, 'title') ?? '').fontSize(13).width('100%')
+        Text(getString(row, 'title') ?? '').fontSize(Fs.COMPACT).width('100%')
       }
       Flex({ wrap: FlexWrap.Wrap }) {
         this.RevisionMetric($r('app.string.desktop_timeline_metric_progress'), this.revisionProgress(row),
@@ -1387,17 +1388,17 @@ export struct DesktopTimelinePane {
       if (getString(row, 'description')) { MarkdownRenderer({ text: getString(row, 'description') ?? '', onLink: this.onLink }) }
       if (getString(row, 'note')) { MarkdownRenderer({ text: getString(row, 'note') ?? '', onLink: this.onLink }) }
       if (getString(row, 'details')) { MarkdownRenderer({ text: getString(row, 'details') ?? '', onLink: this.onLink }) }
-    }.width('100%').padding(9).alignItems(HorizontalAlign.Start).borderRadius(8)
+    }.width('100%').padding(9).alignItems(HorizontalAlign.Start).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
   }
 
   @Builder
   private RevisionMetric(label: Resource, value: string, id: string) {
     Column({ space: 3 }) {
-      Text(label).fontSize(11).fontColor($r('sys.color.font_secondary'))
-      Text(value).fontSize(14).fontWeight(FontWeight.Medium).key(id)
+      Text(label).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+      Text(value).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).key(id)
     }.padding(8).margin({ right: 6, bottom: 6 }).constraintSize({ minWidth: 92 }).alignItems(HorizontalAlign.Start)
-      .backgroundColor($r('app.color.workspace_panel')).borderRadius(8)
+      .backgroundColor($r('app.color.workspace_panel')).borderRadius(Radius.S)
   }
 
   @Builder
@@ -1405,11 +1406,11 @@ export struct DesktopTimelinePane {
     Column({ space: 9 }) {
       if (task !== undefined && target !== undefined) {
         Row({ space: 8 }) {
-          Text(task.title).layoutWeight(1).fontSize(18).fontWeight(FontWeight.Medium)
-          Text(desktopTimelineStatus(task.status)).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text(task.title).layoutWeight(1).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)
+          Text(desktopTimelineStatus(task.status)).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         }.width('100%')
         Text(this.view.trees.find((row: DesktopTimelineTree): boolean => row.id === target.tree)?.title ?? '')
-          .fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         if (task.description) { MarkdownRenderer({ text: task.description, onLink: this.onLink }) }
         if (task.note) { MarkdownRenderer({ text: task.note, onLink: this.onLink }) }
         DesktopTimelineTaskMetrics({ task: task, decimals: this.progressDecimals })
@@ -1417,7 +1418,7 @@ export struct DesktopTimelinePane {
         this.Discussions('task', target.tree, target.id)
         this.TaskHistory(task, target.tree + ':' + target.id)
       } else {
-        Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(13)
+        Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(Fs.COMPACT)
       }
     }.key('desktopTimelineTaskDetail').width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -1425,9 +1426,9 @@ export struct DesktopTimelinePane {
   @Builder
   private ReportSection(title: Resource, lines: string[]) {
     if (lines.length > 0) {
-      Text(title).fontWeight(FontWeight.Medium).fontSize(14).width('100%')
+      Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).width('100%')
       ForEach(lines, (line: string): void => {
-        Text('• ' + line).fontSize(13).width('100%').copyOption(CopyOptions.LocalDevice)
+        Text('• ' + line).fontSize(Fs.COMPACT).width('100%').copyOption(CopyOptions.LocalDevice)
       }, (line: string, index: number): string => String(index) + ':' + line)
     }
   }
@@ -1437,28 +1438,28 @@ export struct DesktopTimelinePane {
     Column({ space: 9 }) {
       if (report !== undefined) {
         Text($r('app.string.desktop_timeline_level', report.level + 1)).width('100%')
-          .fontSize(18).fontWeight(FontWeight.Medium)
+          .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)
         Text(this.time(report.start) + ' – ' + this.time(report.end)).width('100%')
-          .fontColor($r('sys.color.font_secondary')).fontSize(12)
-        Text($r('app.string.desktop_timeline_tool_calls', report.toolCount)).fontSize(12)
+          .fontColor($r('sys.color.font_secondary')).fontSize(Fs.CAPTION)
+        Text($r('app.string.desktop_timeline_tool_calls', report.toolCount)).fontSize(Fs.CAPTION)
         if (report.savedPeriod !== undefined) {
-          Text($r('app.string.desktop_timeline_saved_period', desktopTimelineDuration(report.savedPeriod))).fontSize(12)
+          Text($r('app.string.desktop_timeline_saved_period', desktopTimelineDuration(report.savedPeriod))).fontSize(Fs.CAPTION)
         }
         if (report.workMs !== undefined && report.workMs !== report.savedPeriod) {
-          Text($r('app.string.desktop_timeline_work_duration', desktopTimelineDuration(report.workMs))).fontSize(12)
+          Text($r('app.string.desktop_timeline_work_duration', desktopTimelineDuration(report.workMs))).fontSize(Fs.CAPTION)
         }
         this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress)
         this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties)
         this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions)
         if (report.children.length > 0) {
-          Text($r('app.string.desktop_timeline_child_reports')).fontSize(14).fontWeight(FontWeight.Medium)
+          Text($r('app.string.desktop_timeline_child_reports')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
           ForEach(report.children, (id: string): void => {
             if (this.report(id) !== undefined) { this.ReportRow(this.report(id)!, 'desktopTimelineReportChild-' + id) }
           }, (id: string): string => id)
         }
         this.Discussions('report', '', report.id)
       } else {
-        Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(13)
+        Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(Fs.COMPACT)
       }
     }.key('desktopTimelineReportDetail').width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -1475,8 +1476,8 @@ export struct DesktopTimelinePane {
   build() {
     Column({ space: 8 }) {
       Column({ space: 2 }) {
-        Text($r('app.string.desktop_timeline_title')).fontSize(15).fontWeight(FontWeight.Medium)
-        Text($r('app.string.desktop_timeline_panel_guide')).fontSize(12)
+        Text($r('app.string.desktop_timeline_title')).fontSize(Fs.SUBHEAD).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_panel_guide')).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }.key('desktopTimelinePanelHeader').width('100%').alignItems(HorizontalAlign.Start)
       Row({ space: 6 }) {
@@ -1497,19 +1498,19 @@ export struct DesktopTimelinePane {
       }
       if (this.failed || this.linkLost) {
         Row({ space: 6 }) {
-          Text($r('app.string.desktop_timeline_link_lost')).fontSize(12).layoutWeight(1)
+          Text($r('app.string.desktop_timeline_link_lost')).fontSize(Fs.CAPTION).layoutWeight(1)
           Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineRetry').onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); })
         }.width('100%')
       }
       if (!this.reportsEnabled) {
         Text($r('app.string.desktop_timeline_reports_disabled')).key('desktopTimelineReportsDisabled')
-          .width('100%').fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .width('100%').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
-      if (this.view.error) { Text(this.view.error).fontSize(12).fontColor($r('app.color.workspace_status_error')) }
+      if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')) }
       if (this.transferStatus) {
         Text(this.transferStatus).key('desktopTimelineTransferStatus').width('100%')
-          .fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
       if (this.rulerVisited) {
         DesktopTimelineRuler({ host: this.host, active: this.active && this.rulerShown(), reports: this.view.reports,

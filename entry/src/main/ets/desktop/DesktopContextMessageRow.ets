@@ -4,6 +4,7 @@ import {
   DesktopContextInstruction, DesktopContextRecall, DesktopContextSnapshotSection, DesktopContextTextRun,
   desktopContextBodyData, desktopContextJsonText, desktopContextNoticeSummary
 } from './DesktopContextMessageContent';
+import { Radius } from 'appstate';
 
 @Component
 struct DesktopContextBoundedText {
@@ -317,7 +318,7 @@ export struct DesktopContextMessageRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
         }.key('desktopContextDisclosure-' + this.row.id).width('100%').height(this.bodySize + 10).padding(0)
-          .borderRadius(8).focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
+          .borderRadius(Radius.S).focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
           .accessibilityDescription(this.open ? $r('app.string.desktop_question_collapse') :
             $r('app.string.desktop_question_expand'))
           .backgroundColor(this.hovered || this.pressed ? $r('app.color.workspace_selection') : Color.Transparent)
@@ -339,7 +340,7 @@ export struct DesktopContextMessageRow {
           // 圆角 --dsw-radius-md（12）、底色 --dsw-alias-markdown-code-block（柔蓝 50 / 900）。
           }.key('desktopContextBody-' + this.row.id).layoutWeight(1).constraintSize({ maxHeight: 141 })
           .fadingEdge(true)
-            .padding({ left: 12, right: 16, top: 10, bottom: 12 }).borderRadius(12)
+            .padding({ left: 12, right: 16, top: 10, bottom: 12 }).borderRadius(Radius.M)
             .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
             .backgroundColor($r('app.color.markdown_code_block_fill'))
         }.width('100%')

@@ -1,6 +1,7 @@
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import type { DesktopHostActions } from './DesktopHostActions';
 import type { DesktopMarkdownYamlField } from './DesktopMarkdownYamlFields';
+import { Radius } from 'appstate';
 
 interface DesktopMarkdownFrontmatter {
   source: string;
@@ -93,7 +94,7 @@ export struct DesktopDocumentMarkdown {
       }
     }.key('desktopMarkdownFrontmatter').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: 10, bottom: 10, left: 12, right: 12 }).margin({ bottom: 16 })
-      .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(12)
+      .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_panel'))
   }
 

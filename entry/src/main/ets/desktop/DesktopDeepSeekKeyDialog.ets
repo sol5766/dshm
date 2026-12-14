@@ -4,6 +4,7 @@ import type { DesktopDeepSeekKeyTarget } from './DesktopDeepSeekKeySetup';
 import { deepSeekApiKeyProblem } from './DesktopDeepSeekProviderModel';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopDeepSeekKeyDialog {
@@ -103,17 +104,17 @@ export struct DesktopDeepSeekKeyDialog {
   @Builder
   private Help() {
     Text($r('app.string.desktop_deepseek_setup_key_help', this.target?.helpReference ?? ''))
-      .fontSize(12).fontColor($r('sys.color.font_primary')).padding(12).constraintSize({ maxWidth: 310 })
+      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).padding(12).constraintSize({ maxWidth: 310 })
   }
 
   @Builder
   private FieldLabel() {
     Row({ space: 10 }) {
-      Text($r('app.string.desktop_deepseek_key_label')).fontSize(12).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_deepseek_key_label')).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.font_secondary')).lineHeight(18)
       if (this.target?.helpReference) {
         Button('?', { type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopDeepSeekKeyHelp')
-          .width(16).height(16).padding(0).fontSize(11).fontColor($r('sys.color.font_tertiary'))
+          .width(16).height(16).padding(0).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
           .border({ width: 0.5, color: $r('sys.color.comp_divider') })
           .accessibilityText($r('app.string.desktop_deepseek_setup_auth_help'))
           .onClick((): void => { this.helpOpen = true; })
@@ -134,9 +135,9 @@ export struct DesktopDeepSeekKeyDialog {
         TextInput({ text: this.draft, placeholder: $r('app.string.desktop_deepseek_setup_key_placeholder') })
           .key('desktopDeepSeekKeyInput').type(this.revealed ? InputType.Normal : InputType.Password)
           .showPasswordIcon(false).enableAutoFill(false).defaultFocus(true).enabled(!this.busy)
-          .width('100%').height(32).fontSize(14).backgroundColor($r('app.color.workspace_panel'))
+          .width('100%').height(32).fontSize(Fs.SECONDARY).backgroundColor($r('app.color.workspace_panel'))
           .border({ width: 0.5, color: this.inputFocused ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
-          .borderRadius(8).onFocus((): void => { this.inputFocused = true; })
+          .borderRadius(Radius.S).onFocus((): void => { this.inputFocused = true; })
           .onBlur((): void => { this.inputFocused = false; })
           .padding({ left: 10, right: this.draft.length > 0 && !this.busy ? 40 : 10 })
           .accessibilityText($r('app.string.desktop_deepseek_key_label'))
@@ -150,7 +151,7 @@ export struct DesktopDeepSeekKeyDialog {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.revealed ? $r('app.media.dsh_secret_eye_off') : $r('app.media.dsh_secret_eye'))
               .width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          }.key('desktopDeepSeekKeyReveal').width(32).height(30).padding(0).borderRadius(8)
+          }.key('desktopDeepSeekKeyReveal').width(32).height(30).padding(0).borderRadius(Radius.S)
             .accessibilityText(this.revealed ? $r('app.string.desktop_deepseek_setup_key_hide') :
               $r('app.string.desktop_deepseek_setup_key_reveal')).accessibilitySelected(this.revealed)
             .onClick((): void => { this.revealed = !this.revealed; })
@@ -158,7 +159,7 @@ export struct DesktopDeepSeekKeyDialog {
       }.width('100%')
       if (this.validation() !== '' || this.failure !== '') {
         Text(this.validation() !== '' ? this.validation() : this.failure).key('desktopDeepSeekKeyFeedback')
-          .width('100%').fontSize(12).fontColor($r('app.color.workspace_status_error'))
+          .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -166,21 +167,21 @@ export struct DesktopDeepSeekKeyDialog {
   build() {
     Scroll() {
       Column() {
-        Text($r('app.string.desktop_deepseek_setup_title')).fontSize(20).lineHeight(28).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_deepseek_setup_title')).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
-        Text($r('app.string.desktop_deepseek_setup_description')).fontSize(14).lineHeight(24).margin({ top: 8 })
+        Text($r('app.string.desktop_deepseek_setup_description')).fontSize(Fs.SECONDARY).lineHeight(24).margin({ top: 8 })
           .fontColor($r('sys.color.font_secondary'))
         Column() { this.Field() }.width('100%').margin({ top: this.compact ? 20 : 24 })
         Row({ space: 8 }) {
           Button($r('app.string.desktop_deepseek_setup_later'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopDeepSeekKeyLater').height(36).fontSize(14).padding({ left: 14, right: 14 })
+            .key('desktopDeepSeekKeyLater').height(36).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 })
             .fontColor($r('sys.color.font_primary')).border({ width: 0.5, color: $r('sys.color.comp_divider') })
-            .borderRadius(8).enabled(!this.busy)
+            .borderRadius(Radius.S).enabled(!this.busy)
             .onClick((): void => { if (!this.busy) { this.onLater(); } })
           Button(this.busy ? $r('app.string.desktop_deepseek_setup_saving') : $r('app.string.desktop_deepseek_setup_save'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
-            .key('desktopDeepSeekKeySave').height(36).fontSize(14).padding({ left: 14, right: 14 }).borderRadius(8)
+            .key('desktopDeepSeekKeySave').height(36).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 }).borderRadius(Radius.S)
             .enabled(this.canSave()).onClick((): void => { this.save(); })
         }.width('100%').justifyContent(FlexAlign.End).margin({ top: 24 })
       }.width('100%').alignItems(HorizontalAlign.Start).padding(this.compact ? 24 : 28)

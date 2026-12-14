@@ -2,6 +2,7 @@ import { composerMaterial } from 'platform';
 import type { DesktopTimelineTree } from './DesktopTimelineModel';
 import { desktopTimelinePercent } from './DesktopTimelinePreferences';
 import { DesktopTimelineProgressBar } from './DesktopTimelineProgressBar';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTimelineDock {
@@ -51,7 +52,7 @@ export struct DesktopTimelineDock {
   @Builder
   private Action() {
     Row({ space: 10 }) {
-      Text(this.tree?.title ?? '').fontSize(13).fontWeight(FontWeight.Medium)
+      Text(this.tree?.title ?? '').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.font_primary')).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '30%' })
         .onClick((): void => { this.toggle(); })
@@ -61,7 +62,7 @@ export struct DesktopTimelineDock {
           progressKey: 'desktopTimelineDockProgress', animateFlow: true, onTap: (): void => { this.toggle(); } })
       }.layoutWeight(1).padding({ top: 10, bottom: 10 })
       Text(desktopTimelinePercent(this.tree?.progress ?? 0, this.decimals) + '%').key('desktopTimelineDockPercent')
-        .fontSize(12).fontColor($r('sys.color.font_secondary')).onClick((): void => { this.toggle(); })
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).onClick((): void => { this.toggle(); })
       Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_browser_right_up_outline')).width(16).height(16).supportSvg2(true)
           .rotate({ angle: this.showing ? 180 : 0 }).draggable(false).accessibilityLevel('no')
@@ -86,11 +87,11 @@ export struct DesktopTimelineDock {
             .enabled(!this.removing).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_timeline_dock_remove')).onClick((): void => { this.removeDraft(); })
         }
-      }.height(36).width('100%').borderRadius(12).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      }.height(36).width('100%').borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor(this.dockMaterial === undefined ? $r('app.color.workspace_panel') : Color.Transparent)
         .systemMaterial(this.dockMaterial).clip(this.dockMaterial !== undefined)
       if (this.failed) {
-        Text($r('app.string.desktop_timeline_dock_remove_failed')).fontSize(12).key('desktopTimelineDockRemoveError')
+        Text($r('app.string.desktop_timeline_dock_remove_failed')).fontSize(Fs.CAPTION).key('desktopTimelineDockRemoveError')
           .fontColor($r('app.color.workspace_status_error')).padding({ left: 12 })
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).key('desktopTimelineDock').alignItems(HorizontalAlign.Start)

@@ -3,6 +3,7 @@ import { KeyCode } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { DESKTOP_PANEL_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopCompactContextTokens, desktopContextOccupancy, desktopContextSegments } from './DesktopContextMeterModel';
+import { Fs, Radius } from 'appstate';
 import type { DesktopContextBreakdown, DesktopContextOccupancy, DesktopContextPressure,
   DesktopContextSegment } from './DesktopContextMeterModel';
 
@@ -155,7 +156,7 @@ export struct DesktopContextMeter {
 
   @Builder
   private ReadingTip() {
-    Text(this.accessibilityLabel()).fontSize(12).padding({ left: 8, right: 8, top: 4, bottom: 4 })
+    Text(this.accessibilityLabel()).fontSize(Fs.CAPTION).padding({ left: 8, right: 8, top: 4, bottom: 4 })
   }
 
   private legendTokens(id: string): number {
@@ -169,9 +170,9 @@ export struct DesktopContextMeter {
     Row({ space: 12 }) {
       Row({ space: 6 }) {
         Column().width(8).height(8).borderRadius(2).backgroundColor(this.tint(id)).accessibilityLevel('no')
-        Text(label).fontSize(12).lineHeight(20).fontColor($r('sys.color.font_secondary'))
+        Text(label).fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_secondary'))
       }.layoutWeight(1)
-      Text('~' + desktopCompactContextTokens(this.legendTokens(id))).fontSize(12).lineHeight(20).fontColor($r('sys.color.font_primary'))
+      Text('~' + desktopCompactContextTokens(this.legendTokens(id))).fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_primary'))
     }.key('desktopContextMeterBreakdown-' + id).width('100%').padding({ top: 2, bottom: 2 })
   }
 
@@ -182,16 +183,16 @@ export struct DesktopContextMeter {
         Row({ space: 6 }) {
           Row({ space: 6 }) {
             if (this.headline(true)) {
-              Text(this.headline(true)).fontSize(12).lineHeight(20).maxLines(1).fontColor(this.mutedInk())
+              Text(this.headline(true)).fontSize(Fs.CAPTION).lineHeight(20).maxLines(1).fontColor(this.mutedInk())
             }
-            Text(this.reading()).fontSize(12).lineHeight(20).fontWeight(FontWeight.Medium)
+            Text(this.reading()).fontSize(Fs.CAPTION).lineHeight(20).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
             if (this.headline(false)) {
-              Text(this.headline(false)).fontSize(12).lineHeight(20).maxLines(1)
+              Text(this.headline(false)).fontSize(Fs.CAPTION).lineHeight(20).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor(this.mutedInk())
             }
           }.key('desktopContextMeterHeadline').layoutWeight(1)
-          Text(this.figures()).key('desktopContextMeterFigures').fontSize(12).lineHeight(20)
+          Text(this.figures()).key('desktopContextMeterFigures').fontSize(Fs.CAPTION).lineHeight(20)
             .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).flexShrink(0)
         }.width('100%')
         Row({ space: 1 }) {
@@ -211,7 +212,7 @@ export struct DesktopContextMeter {
       }.width('100%').padding(12).alignItems(HorizontalAlign.Start)
     }.key('desktopContextMeterPopup').width(this.panelWidth).constraintSize({ maxHeight: this.panelHeightLimit })
     .fadingEdge(true)
-      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).borderRadius(16).align(Alignment.TopStart)
+      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).borderRadius(Radius.L).align(Alignment.TopStart)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityDescription($r('app.string.desktop_context_meter_used'))
       .focusable(true).defaultFocus(true).onKeyPreIme((event: KeyEvent): boolean => this.dismissKey(event))
   }
@@ -224,10 +225,10 @@ export struct DesktopContextMeter {
             Canvas(this.ring).key('desktopContextMeterRing').width(METER_SIZE).height(METER_SIZE)
               .onReady((): void => { this.ringReady = true; this.drawRing(); })
               .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
-            Text(this.reading()).key('desktopContextMeterReading').fontSize(12).lineHeight(20)
+            Text(this.reading()).key('desktopContextMeterReading').fontSize(Fs.CAPTION).lineHeight(20)
               .fontColor(this.detailsOpen || this.hovered ? $r('sys.color.font_secondary') : this.mutedInk())
           }
-        }.key('desktopContextMeter').id('desktopContextMeter').height(22).padding({ left: 8, right: 8 }).borderRadius(8)
+        }.key('desktopContextMeter').id('desktopContextMeter').height(22).padding({ left: 8, right: 8 }).borderRadius(Radius.S)
           .focusOnTouch(false).accessibilityText(this.accessibilityLabel()).accessibilitySelected(this.detailsOpen)
           .backgroundColor(this.detailsOpen || this.hovered ? this.trackFill() : Color.Transparent)
           .onClick((): void => { this.toggleDetails(); }).onHover((value: boolean): void => { this.hoverChanged(value); })

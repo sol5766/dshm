@@ -10,6 +10,7 @@ import { DesktopLoadingOutline } from './DesktopLoadingOutline';
 import { DesktopReasoningTranslation } from './DesktopReasoningTranslation';
 import type { DesktopReasoningTranslationView } from './DesktopReasoningTranslation';
 import type { DesktopTypography } from './DesktopTheme';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopReasoningBody {
@@ -140,7 +141,7 @@ export struct DesktopReasoningBody {
           space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
           Button(this.original || this.view?.failed ? $r('app.string.desktop_reasoning_show_translation') :
             $r('app.string.desktop_reasoning_show_original'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopReasoningTranslationToggle').height(28).fontSize(13).padding({ left: 0, right: 8 })
+            .key('desktopReasoningTranslationToggle').height(28).fontSize(Fs.COMPACT).padding({ left: 0, right: 8 })
             .fontColor($r('sys.color.font_tertiary')).enabled(this.view?.failed !== true)
             .onClick((): void => { this.original = !this.original; })
           if (this.view?.pending) {
@@ -150,9 +151,9 @@ export struct DesktopReasoningBody {
           }
           if (this.view?.failed) {
             Text($r('app.string.desktop_reasoning_translation_failed')).key('desktopReasoningTranslationFailed')
-              .fontSize(13).fontColor($r('sys.color.font_primary'))
+              .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
             Button($r('app.string.desktop_reasoning_translation_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopReasoningTranslationRetry').height(28).fontSize(13)
+              .key('desktopReasoningTranslationRetry').height(28).fontSize(Fs.COMPACT)
               .onClick((): void => { this.retry(); })
           }
         }.width('100%').constraintSize({ minHeight: 28 }).margin({ bottom: 4 })

@@ -2,6 +2,7 @@ import { desktopAccountLocale } from './DesktopAccountClient';
 import { DESKTOP_CUA_BUNDLE, DesktopCuaPermissionModel, emptyDesktopCuaPermissionView } from './DesktopCuaPermissionModel';
 import type { DesktopCuaGrant, DesktopCuaPermissionView, DesktopCuaPrivilege, DesktopCuaResult } from './DesktopCuaPermissionModel';
 import type { DesktopHostActions } from './DesktopHostActions';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopCuaPermissionSettings {
@@ -137,15 +138,15 @@ export struct DesktopCuaPermissionSettings {
 
   @Builder
   private BodyText(label: ResourceStr) {
-    Text(label).fontSize(13).lineHeight(18).fontColor($r('sys.color.font_secondary'))
+    Text(label).fontSize(Fs.COMPACT).lineHeight(18).fontColor($r('sys.color.font_secondary'))
   }
 
   @Builder
   private Problem(label: ResourceStr) {
     Row({ space: 12 }) {
-      Text(label).fontSize(13).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+      Text(label).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
       Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
-        Text($r('app.string.desktop_cua_perm_retry')).fontSize(13)
+        Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); })
     }.width('100%')
@@ -157,7 +158,7 @@ export struct DesktopCuaPermissionSettings {
       Row({ space: 12 }) {
         Column({ space: 4 }) {
           Text(defaultPreset ? $r('app.string.desktop_cua_perm_default_title') :
-            $r('app.string.desktop_cua_perm_persistent_title')).fontSize(14).fontWeight(FontWeight.Medium)
+            $r('app.string.desktop_cua_perm_persistent_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
           this.BodyText(defaultPreset ? $r('app.string.desktop_cua_perm_default_body') :
             $r('app.string.desktop_cua_perm_persistent_body'))
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -169,7 +170,7 @@ export struct DesktopCuaPermissionSettings {
               $r('app.string.desktop_cua_perm_default_confirm'))
             : (this.configured(false) ? $r('app.string.desktop_cua_perm_persistent_set') :
               $r('app.string.desktop_cua_perm_persistent_confirm')))
-            .fontSize(13).fontColor(this.configured(defaultPreset) ? $r('sys.color.font_secondary') : Color.White)
+            .fontSize(Fs.COMPACT).fontColor(this.configured(defaultPreset) ? $r('sys.color.font_secondary') : Color.White)
         }.key(defaultPreset ? 'desktopCuaDefaultPtc' : 'desktopCuaPersistentPtc')
           .height(32).constraintSize({ minWidth: 168 })
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
@@ -183,10 +184,10 @@ export struct DesktopCuaPermissionSettings {
             $r('app.string.desktop_cua_perm_default_unavailable'))
           : (this.configurationAvailable(false) ? $r('app.string.desktop_cua_perm_persistent_read_only') :
             $r('app.string.desktop_cua_perm_persistent_unavailable')))
-          .fontSize(13).fontColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
       }
       if (defaultPreset ? this.defaultError !== '' : this.persistentError !== '') {
-        Text(defaultPreset ? this.defaultError : this.persistentError).fontSize(13)
+        Text(defaultPreset ? this.defaultError : this.persistentError).fontSize(Fs.COMPACT)
           .fontColor($r('app.color.workspace_status_error'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -214,7 +215,7 @@ export struct DesktopCuaPermissionSettings {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
         Text(permission === 'accessibility' ? $r('app.string.desktop_cua_perm_accessibility') :
-          $r('app.string.desktop_cua_perm_screen_recording')).fontSize(14).fontWeight(FontWeight.Medium)
+          $r('app.string.desktop_cua_perm_screen_recording')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
         this.MacDescription(permission)
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Button({ buttonStyle: this.grant(permission) === false ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL }) {
@@ -222,7 +223,7 @@ export struct DesktopCuaPermissionSettings {
           Text(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
             (this.grant(permission) === true ? $r('app.string.desktop_cua_perm_granted') :
               $r('app.string.desktop_cua_perm_unknown')))
-            .fontSize(13).fontColor(this.grant(permission) === false ? Color.White : $r('sys.color.font_primary'))
+            .fontSize(Fs.COMPACT).fontColor(this.grant(permission) === false ? Color.White : $r('sys.color.font_primary'))
           if (this.grant(permission) !== false) {
             Image($r('app.media.dsh_account_menu_settings')).width(14).height(14)
               .accessibilityLevel('no')
@@ -239,7 +240,7 @@ export struct DesktopCuaPermissionSettings {
   private StatusOnly(title: Resource, key: string, state: Resource, detail?: Resource) {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
-        Text(title).fontSize(14).fontWeight(FontWeight.Medium)
+        Text(title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
         if (detail !== undefined) { this.BodyText(detail); }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       this.BodyText(state)
@@ -249,12 +250,12 @@ export struct DesktopCuaPermissionSettings {
   @Builder
   private Authorizations() {
     Column({ space: 10 }) {
-      Text($r('app.string.desktop_cua_perm_title')).fontSize(16).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_cua_perm_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
       Column({ space: 8 }) {
         this.Configuration(true)
         this.Configuration(false)
         if (this.view.system === undefined && this.view.providerError) {
-          Text($r('app.string.desktop_cua_perm_provider_lookup_failed', this.view.providerError)).fontSize(13)
+          Text($r('app.string.desktop_cua_perm_provider_lookup_failed', this.view.providerError)).fontSize(Fs.COMPACT)
             .fontColor($r('app.color.workspace_status_error'))
         }
         if (this.view.systemError) {
@@ -274,7 +275,7 @@ export struct DesktopCuaPermissionSettings {
           this.StatusOnly($r('app.string.desktop_cua_perm_screen_recording_use'), 'desktopCuaSystemUnknownCapture',
             $r('app.string.desktop_cua_perm_unknown'))
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(8)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.S)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
       if (this.view.system?.platform === 'windows') {
         this.BodyText($r('app.string.desktop_cua_perm_windows_instructions'))
@@ -294,12 +295,12 @@ export struct DesktopCuaPermissionSettings {
           Image(this.view.icons.get(row.path)).width(32).height(32).objectFit(ImageFit.Contain)
             .accessibilityLevel('no')
         } else { Blank().width(32).height(32); }
-        Text(row.name).fontSize(14).fontWeight(FontWeight.Medium).maxLines(2)
+        Text(row.name).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).accessibilityDescription(row.path)
       }.layoutWeight(1)
       Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
         Text(allowed ? $r('app.string.desktop_cua_perm_revoke') : $r('app.string.desktop_cua_perm_retry_approval'))
-          .fontSize(13)
+          .fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .key((allowed ? 'desktopCuaRevoke-' : 'desktopCuaRetryApproval-') + row.id)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
@@ -311,7 +312,7 @@ export struct DesktopCuaPermissionSettings {
   private ApplicationGroup(allowed: boolean) {
     Column({ space: 8 }) {
       Text(allowed ? $r('app.string.desktop_cua_perm_allowed_apps') : $r('app.string.desktop_cua_perm_blocked_apps'))
-        .fontSize(14).fontWeight(FontWeight.Medium)
+        .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       ForEach((allowed ? this.view.applications?.allowed : this.view.applications?.blocked) ?? [],
         (row: DesktopCuaGrant): void => { this.Application(row, allowed); },
         (row: DesktopCuaGrant): string => row.id)
@@ -321,7 +322,7 @@ export struct DesktopCuaPermissionSettings {
   @Builder
   private Applications() {
     Column({ space: 10 }) {
-      Text($r('app.string.desktop_cua_perm_applications_title')).fontSize(16).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_cua_perm_applications_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
       Column({ space: 12 }) {
         if (this.view.applicationsError) {
           this.Problem($r('app.string.desktop_cua_perm_applications_failed', this.view.applicationsError))
@@ -338,7 +339,7 @@ export struct DesktopCuaPermissionSettings {
             if (this.view.applications.blocked.length > 0) { this.ApplicationGroup(false); }
           }
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(8)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.S)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

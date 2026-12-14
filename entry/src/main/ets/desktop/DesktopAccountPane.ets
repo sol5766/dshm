@@ -7,6 +7,7 @@ import { desktopAccountLocale, desktopAccountMetadata } from './DesktopAccountCl
 import { desktopAccountAuthorizeLink, desktopAccountCallbackAllowed } from './DesktopAccountAuthorization';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopLoadingOutline } from './DesktopLoadingOutline';
+import { Fs, Radius } from 'appstate';
 
 const FALLBACK_DELAY_MS: number = 600;
 const POLL_INTERVAL_MS: number = 2000;
@@ -454,7 +455,7 @@ export struct DesktopAccountPane {
     // WebUI dsh-client-ui-settings-account/src/client/SignInDialog.module.css:10-12
     // `.primaryButton,.secondaryButton{min-width:72;height:36;border-radius:var(--dsw-radius-md)=12}`；原 r8 → 12。
     Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL }).key(id)
-      .fontSize(14).height(36).borderRadius(12).padding({ left: 14, right: 14 })
+      .fontSize(Fs.SECONDARY).height(36).borderRadius(Radius.M).padding({ left: 14, right: 14 })
       .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(enabled()).onClick(action)
   }
 
@@ -464,14 +465,14 @@ export struct DesktopAccountPane {
   private ConfirmSignOut() {
     Text(this.signOutImpact === 'running' ? $r('app.string.desktop_account_sign_out_running') :
       this.signOutImpact === 'idle' ? $r('app.string.desktop_account_sign_out_idle') : $r('app.string.desktop_account_sign_out_unknown'))
-      .key('desktopAccountSignOutImpact').fontSize(14).lineHeight(22).width('100%')
+      .key('desktopAccountSignOutImpact').fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
     if (this.stateUnconfirmed()) {
       Text(this.retryingState ? $r('app.string.desktop_account_settings_loading') :
         $r('app.string.desktop_account_sign_out_failed')).key('desktopAccountSignOutStateText')
-        .fontSize(14).lineHeight(22).width('100%')
+        .fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
     } else if (this.signOutFailed) {
       Text($r('app.string.desktop_account_sign_out_failed')).key('desktopAccountSignOutError')
-        .fontSize(14).lineHeight(22).width('100%')
+        .fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
     }
     this.SignOutActions()
   }
@@ -485,13 +486,13 @@ export struct DesktopAccountPane {
       if (this.stateUnconfirmed()) {
         // 同 SignInDialog.module.css:10-12：主按钮 r12。
         Button($r('app.string.desktop_account_sign_out_retry'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
-          .key('desktopAccountRetryState').constraintSize({ minWidth: 72, maxWidth: '100%' }).height(36).borderRadius(12)
-          .fontSize(14).fontColor(Color.White)
+          .key('desktopAccountRetryState').constraintSize({ minWidth: 72, maxWidth: '100%' }).height(36).borderRadius(Radius.M)
+          .fontSize(Fs.SECONDARY).fontColor(Color.White)
           .enabled(!this.busy && !this.retryingState)
           .onClick((): void => { this.retryState(); })
       }
       Button($r('app.string.desktop_account_sign_out')).key('desktopAccountConfirmSignOut')
-        .fontSize(14).height(36).borderRadius(12).constraintSize({ maxWidth: '100%' })
+        .fontSize(Fs.SECONDARY).height(36).borderRadius(Radius.M).constraintSize({ maxWidth: '100%' })
         .enabled(!this.busy && !this.stateUnconfirmed() && this.status === 'credential-stored' &&
           !!this.signOutImpact).onClick((): void => {
           this.changeAccount('account/signOut', { 'client': this.clientMetadata() });
@@ -502,19 +503,19 @@ export struct DesktopAccountPane {
   @Builder
   private BrowserHint() {
     Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Center }) {
-      Text($r('app.string.desktop_account_browser_prompt')).fontSize(14).lineHeight(22)
+      Text($r('app.string.desktop_account_browser_prompt')).fontSize(Fs.SECONDARY).lineHeight(22)
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text(this.copyResult === 'copied' ? $r('app.string.desktop_account_link_copied') :
           this.copyResult === 'failed' ? $r('app.string.desktop_account_copy_failed') : $r('app.string.desktop_account_copy_link'))
-          .fontSize(14).lineHeight(22).decoration({ type: TextDecorationType.Underline })
+          .fontSize(Fs.SECONDARY).lineHeight(22).decoration({ type: TextDecorationType.Underline })
       }.key('desktopAccountCopyLoginLink').height(22).padding(0).borderRadius(2)
         .enabled(!this.busy && this.authorizationAvailable)
         .onClick((): void => { this.copyAuthorization(); })
-      Text($r('app.string.desktop_account_browser_description')).fontSize(14).lineHeight(22)
+      Text($r('app.string.desktop_account_browser_description')).fontSize(Fs.SECONDARY).lineHeight(22)
     }.width('100%')
     if (this.browserFailure && this.authorizationAvailable) {
       Button($r('app.string.desktop_account_open_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopAccountOpenBrowser').fontSize(14).height(32).enabled(!this.busy)
+        .key('desktopAccountOpenBrowser').fontSize(Fs.SECONDARY).height(32).enabled(!this.busy)
         .onClick((): void => { this.openAuthorization(); })
     }
   }
@@ -525,17 +526,17 @@ export struct DesktopAccountPane {
     Stack() {
       Button($r('app.string.desktop_account_continue_in_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountSignIn').fontColor(Color.Transparent)
-        .width('100%').height('100%').borderRadius(12).backgroundColor(Color.Transparent)
+        .width('100%').height('100%').borderRadius(Radius.M).backgroundColor(Color.Transparent)
         .enabled(false).accessibilityText($r('app.string.desktop_account_continue_in_browser'))
       DesktopLoadingOutline()
-    }.width(72).height(36).borderRadius(12).backgroundColor($r('sys.color.brand'))
+    }.width(72).height(36).borderRadius(Radius.M).backgroundColor($r('sys.color.brand'))
   }
 
   @Builder
   private Login() {
     if (this.waitingForSignIn()) {
       this.BrowserHint()
-    } else { Text(this.loginDescription()).fontSize(14).lineHeight(22) }
+    } else { Text(this.loginDescription()).fontSize(Fs.SECONDARY).lineHeight(22) }
     Row({ space: 8 }) {
       Blank()
       if (this.busy || this.activeAttempt()) {
@@ -551,7 +552,7 @@ export struct DesktopAccountPane {
         Button(this.failedSignIn() || this.phase === 'expired' ?
           $r('app.string.desktop_account_retry') : $r('app.string.desktop_account_sign_in'),
           { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopAccountSignIn')
-          .constraintSize({ minWidth: 72 }).height(36).borderRadius(12).fontSize(14).fontColor(Color.White)
+          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor(Color.White)
           .enabled(!this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
             (!this.activeAttempt() || this.failedSignIn()))
           .onClick((): void => { this.signIn(); })
@@ -562,7 +563,7 @@ export struct DesktopAccountPane {
   build() {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
-        Text(this.accountTitle()).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text(this.accountTitle()).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopAccountDialogClose').width(28).height(28).padding(0)
@@ -572,13 +573,13 @@ export struct DesktopAccountPane {
       if (this.signOutMode) {
         if (this.signOutImpact) { this.ConfirmSignOut() }
         else {
-          Text($r('app.string.desktop_account_settings_loading')).fontSize(14).lineHeight(22)
+          Text($r('app.string.desktop_account_settings_loading')).fontSize(Fs.SECONDARY).lineHeight(22)
           this.SignOutActions()
         }
       } else { this.Login() }
-      if (this.failure) { Text(this.failure).fontSize(13).fontColor($r('sys.color.warning')) }
+      if (this.failure) { Text(this.failure).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')) }
       if (this.browserFailure && this.authorizationAvailable) {
-        Text($r('app.string.desktop_account_browser_unavailable')).fontSize(13).fontColor($r('sys.color.warning'))
+        Text($r('app.string.desktop_account_browser_unavailable')).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
       }
     }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
       .focusable(true).defaultFocus(true).onKeyEvent((event: KeyEvent): boolean => this.handleDialogKey(event))

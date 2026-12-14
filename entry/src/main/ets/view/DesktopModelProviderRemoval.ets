@@ -1,5 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
-import { deriveKeyRef } from 'appstate';
+import { deriveKeyRef, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getField, getNumber, getString } from 'connection';
 import { CREDENTIALS_DESCRIBE_ENDPOINT, CREDENTIALS_UNSET_ENDPOINT, SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT,
   SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
@@ -180,7 +180,7 @@ export struct DesktopModelProviderRemoval {
     Column({ space: 16 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_model_provider_removal_title', target.label))
-          .fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopModelProviderRemovalClose').width(28).height(28).padding(0)
@@ -189,23 +189,23 @@ export struct DesktopModelProviderRemoval {
       }.width('100%')
       Text(target.managedRef ? $r('app.string.desktop_model_provider_removal_description_with_key', target.label) :
         $r('app.string.desktop_model_provider_removal_description', target.label))
-        .fontSize(14).lineHeight(22).width('100%')
+        .fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
       if (this.problem !== '' || host === undefined) {
         Text(host === undefined ? $r('app.string.desktop_model_provider_removal_unavailable') : this.problem)
-          .key('desktopModelProviderRemovalError').fontSize(13).fontColor($r('app.color.workspace_status_error'))
+          .key('desktopModelProviderRemovalError').fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
           .width('100%')
         if (this.transaction.removedCredential()) {
-          Text($r('app.string.desktop_model_provider_removal_partial')).fontSize(13)
+          Text($r('app.string.desktop_model_provider_removal_partial')).fontSize(Fs.COMPACT)
             .fontColor($r('sys.color.font_secondary')).width('100%')
         }
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_model_provider_removal_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelProviderRemovalCancel').defaultFocus(true).height(36).borderRadius(8)
+          .key('desktopModelProviderRemovalCancel').defaultFocus(true).height(36).borderRadius(Radius.S)
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
         Button(this.busy ? $r('app.string.desktop_model_provider_removal_deleting', target.label) :
           $r('app.string.desktop_model_provider_removal_confirm', target.label), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelProviderRemovalConfirm').height(36).borderRadius(8)
+          .key('desktopModelProviderRemovalConfirm').height(36).borderRadius(Radius.S)
           .fontColor($r('app.color.workspace_status_error')).backgroundColor(Color.Transparent)
           .border({ width: 1, color: $r('app.color.workspace_status_error') })
           .enabled(!this.busy && host !== undefined).onClick((): void => { this.confirm(target, host); })

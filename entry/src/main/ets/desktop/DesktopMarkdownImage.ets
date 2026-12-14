@@ -1,4 +1,4 @@
-import { MdImage } from 'appstate';
+import { MdImage, Fs, Radius } from 'appstate';
 import { PromptAction } from '@kit.ArkUI';
 import type { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
@@ -170,7 +170,7 @@ export struct DesktopMarkdownImagePreviewContent {
   build() {
     Column({ space: 12 }) {
       Row() {
-        Text($r('app.string.desktop_markdown_image_dialog')).fontSize(16).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_markdown_image_dialog')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button($r('app.string.desktop_markdown_image_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.nodeKey + '-close').onClick(this.onClose)
       }.width('100%')
@@ -410,21 +410,21 @@ export struct DesktopMarkdownImage {
             .draggable(false).accessibilityLevel('no')
           Column({ space: 4 }) {
             if (this.image?.alt) {
-              Text(this.image?.alt ?? '').fontSize(14).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.image?.alt ?? '').fontSize(Fs.SECONDARY).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             Text($r('app.string.desktop_markdown_image_too_large')).key(this.nodeKey + '-oversized-message')
-              .fontSize(12).fontColor($r('sys.color.font_secondary')).maxLines(2)
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).maxLines(2)
             if (this.dragReady && this.preparedDrag?.ready()) {
               Text($r('app.string.desktop_markdown_image_drag_ready')).key(this.nodeKey + '-drag-ready')
-                .fontSize(12).fontColor($r('sys.color.brand')).maxLines(2)
+                .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).maxLines(2)
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (!this.href) {
-            Text($r('app.string.desktop_markdown_image_download_original')).fontSize(13)
+            Text($r('app.string.desktop_markdown_image_download_original')).fontSize(Fs.COMPACT)
               .fontColor($r('sys.color.brand'))
           }
         }.width('100%')
-      }.key(this.nodeKey + '-oversized').layoutWeight(1).padding(8).borderRadius(8).focusOnTouch(false)
+      }.key(this.nodeKey + '-oversized').layoutWeight(1).padding(8).borderRadius(Radius.S).focusOnTouch(false)
         .enabled(!!this.href || !this.downloading)
         .accessibilityText(this.oversizedActionLabel())
         .accessibilityDescription($r('app.string.desktop_markdown_image_too_large'))
@@ -443,7 +443,7 @@ export struct DesktopMarkdownImage {
           .key(this.nodeKey + '-download-original').enabled(!this.downloading)
           .onClick((): void => { this.downloadOriginal(); })
       }
-    }.width('100%').constraintSize({ maxWidth: 420 }).padding(3).borderRadius(8)
+    }.width('100%').constraintSize({ maxWidth: 420 }).padding(3).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
   }
 
@@ -464,7 +464,7 @@ export struct DesktopMarkdownImage {
         .onComplete((): void => { this.nativeLoadFinished(version, true); })
         .onError((): void => { this.nativeLoadFinished(version, false); })
     }.key(this.phase === 'oversized' ? this.nodeKey + '-oversized' : this.nodeKey)
-      .padding(0).borderRadius(8).focusOnTouch(false)
+      .padding(0).borderRadius(Radius.S).focusOnTouch(false)
       .enabled(this.phase === 'ready' || this.phase === 'oversized' || !!this.href)
       .accessibilityText(this.imageActionLabel())
       .accessibilityDescription(this.remoteDragDescription())
@@ -482,17 +482,17 @@ export struct DesktopMarkdownImage {
       } else if (this.phase === 'failed' || this.phase === 'unsupported') {
         Text(this.phase === 'failed' && !this.image?.alt ?
           $r('app.string.desktop_markdown_image_failed') : this.image?.alt ?? '')
-          .key(this.nodeKey + '-alt').fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .key(this.nodeKey + '-alt').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           .onClick((): void => { if (this.href) { this.activate(); } })
       } else if (this.picture !== undefined || this.remote) {
         this.Figure(this.generation)
         if (this.phase === 'oversized' && this.dragReady && this.preparedDrag?.ready()) {
           Text($r('app.string.desktop_markdown_image_drag_ready')).key(this.nodeKey + '-drag-ready')
-            .fontSize(12).fontColor($r('sys.color.brand')).maxLines(2)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).maxLines(2)
         }
       } else {
         Text($r('app.string.desktop_markdown_image_loading'))
-          .key(this.nodeKey + '-loading').fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .key(this.nodeKey + '-loading').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           .constraintSize({ minHeight: 40 })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

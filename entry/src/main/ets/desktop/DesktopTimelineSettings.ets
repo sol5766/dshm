@@ -10,6 +10,7 @@ import { DESKTOP_TIMELINE_NS, desktopTimelineMilliseconds, desktopTimelinePeriod
   TIMELINE_DEFAULT_TASK, TIMELINE_HISTORY_MS, TIMELINE_LANGUAGES, TIMELINE_MAX_LEVELS,
   TIMELINE_PROMPT_LIMIT } from './DesktopTimelineSettingsModel';
 import type { DesktopTimelinePeriod } from './DesktopTimelineSettingsModel';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTimelineSettings {
@@ -231,7 +232,7 @@ export struct DesktopTimelineSettings {
   @Builder
   private SwitchField(field: string, title: Resource, invert: boolean = false) {
     Row({ space: 10 }) {
-      Text(title).layoutWeight(1).fontSize(14)
+      Text(title).layoutWeight(1).fontSize(Fs.SECONDARY)
       Toggle({ type: ToggleType.Switch, isOn: this.value(field) === !invert }).systemMaterial(controlMaterial()).enabled(this.canEdit())
         .key('desktopTimelineSetting-' + field).accessibilityText(title)
         .onChange((value: boolean): void => { this.stage(field, invert ? !value : value); })
@@ -270,7 +271,7 @@ export struct DesktopTimelineSettings {
   private Prompts() {
     Row({ space: 8 }) {
       Text(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') : $r('app.string.desktop_timeline_level_prompt'))
-        .fontSize(14).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
+        .fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
       Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
         .onClick((): void => { this.setSelectedPrompt(this.level < 0 ? TIMELINE_DEFAULT_SUMMARY : ''); })
     }.width('100%')
@@ -278,9 +279,9 @@ export struct DesktopTimelineSettings {
       .height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT).enabled(this.canEdit()).key('desktopTimelineSummaryPrompt')
       .onChange((text: string): void => { if (text !== this.selectedPrompt()) { this.setSelectedPrompt(text); } })
     Text($r('app.string.desktop_timeline_count', this.selectedPrompt().length, TIMELINE_PROMPT_LIMIT))
-      .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
+      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
     Row({ space: 8 }) {
-      Text($r('app.string.desktop_timeline_task_prompt')).fontSize(14).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
+      Text($r('app.string.desktop_timeline_task_prompt')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
       Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
         .onClick((): void => { this.stage('taskPrompt', TIMELINE_DEFAULT_TASK); })
     }.width('100%')
@@ -288,13 +289,13 @@ export struct DesktopTimelineSettings {
       .enabled(this.canEdit()).key('desktopTimelineTaskPrompt')
       .onChange((text: string): void => { if (text !== this.value('taskPrompt')) { this.stage('taskPrompt', text); } })
     Text($r('app.string.desktop_timeline_count', String(this.value('taskPrompt')).length, TIMELINE_PROMPT_LIMIT))
-      .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
+      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
   }
 
   build() {
     Column({ space: 10 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_timeline_settings')).fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_timeline_settings')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         if (this.document !== undefined && this.dirty()) {
           Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscard').enabled(!this.saving && !this.reading)
@@ -308,49 +309,49 @@ export struct DesktopTimelineSettings {
       }.width('100%')
       if (this.reading) { LoadingProgress().width(22).height(22) }
       if (this.conflict) {
-        Text($r('app.string.desktop_timeline_conflict')).fontSize(13).key('desktopTimelineConflict')
+        Text($r('app.string.desktop_timeline_conflict')).fontSize(Fs.COMPACT).key('desktopTimelineConflict')
           .fontColor($r('app.color.workspace_status_error'))
       } else if (this.error) {
-        Text(this.error).fontSize(13).fontColor($r('app.color.workspace_status_error'))
+        Text(this.error).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
       } else if (this.saved) {
-        Text($r('app.string.desktop_timeline_saved')).fontSize(13).key('desktopTimelineSaved')
+        Text($r('app.string.desktop_timeline_saved')).fontSize(Fs.COMPACT).key('desktopTimelineSaved')
       }
       if (this.document === undefined && !this.reading) {
-        Text($r('app.string.desktop_timeline_unavailable')).fontSize(13)
+        Text($r('app.string.desktop_timeline_unavailable')).fontSize(Fs.COMPACT)
         Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .onClick((): void => { this.load(); })
       }
       if (this.document !== undefined) {
-        Text($r('app.string.desktop_timeline_general')).fontSize(16).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_general')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
         Row({ space: 8 }) {
-          Text($r('app.string.desktop_timeline_language')).fontSize(14).layoutWeight(1)
+          Text($r('app.string.desktop_timeline_language')).fontSize(Fs.SECONDARY).layoutWeight(1)
           Button(this.languageLabel(String(this.value('language'))), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopTimelineLanguage').enabled(this.canEdit())
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(8)
+            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .systemMaterial(controlMaterial())
             .bindMenu(desktopSettingsChoiceMenu(this.languageOptions()), desktopMenuOptions(Placement.BottomLeft))
         }.width('100%')
         Row({ space: 8 }) {
-          Text($r('app.string.desktop_timeline_decimals')).fontSize(14).layoutWeight(1)
+          Text($r('app.string.desktop_timeline_decimals')).fontSize(Fs.SECONDARY).layoutWeight(1)
           Button(String(this.value('progressDecimals')), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopTimelineDecimals').enabled(this.canEdit())
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(8)
+            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .systemMaterial(controlMaterial())
             .bindMenu(desktopSettingsChoiceMenu(this.decimalOptions()), desktopMenuOptions(Placement.BottomLeft))
         }.width('100%')
         this.SwitchField('segmentedProgress', $r('app.string.desktop_timeline_segmented'))
-        Text($r('app.string.desktop_timeline_task_tracking')).fontSize(16).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_task_tracking')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
         this.SwitchField('allowTodo', $r('app.string.desktop_timeline_replace_todo'), true)
         this.SwitchField('autoOpenSidebar', $r('app.string.desktop_timeline_open_sidebar'))
         Row({ space: 8 }) {
-          Text($r('app.string.desktop_timeline_reminder')).fontSize(14).layoutWeight(1)
+          Text($r('app.string.desktop_timeline_reminder')).fontSize(Fs.SECONDARY).layoutWeight(1)
           TextInput({ text: String(this.value('reminderIterations')) }).type(InputType.Number)
             .width(112).height(36).key('desktopTimelineReminder').enabled(this.canEdit())
             .onChange((text: string): void => {
               if (text !== String(this.value('reminderIterations'))) { this.stage('reminderIterations', text); }
             })
         }.width('100%')
-        Text($r('app.string.desktop_timeline_reports')).fontSize(16).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_timeline_reports')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
         this.SwitchField('reportsEnabled', $r('app.string.desktop_timeline_enable_reports'))
         Button($r('app.string.desktop_timeline_global_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTimelineSelectGlobal').accessibilitySelected(this.level < 0)
@@ -362,12 +363,12 @@ export struct DesktopTimelineSettings {
           .key('desktopTimelineAddPeriod').enabled(this.canEdit() && this.canAddPeriod())
           .onClick((): void => { this.addPeriod(); })
         if (!this.valid() && this.dirty()) {
-          Text($r('app.string.desktop_timeline_invalid')).fontSize(13).fontColor($r('app.color.workspace_status_error'))
+          Text($r('app.string.desktop_timeline_invalid')).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
         }
-        if (!this.writable) { Text($r('app.string.desktop_timeline_readonly')).fontSize(13) }
+        if (!this.writable) { Text($r('app.string.desktop_timeline_readonly')).fontSize(Fs.COMPACT) }
         this.Prompts()
       }
-    }.key('desktopTimelineSettings').width('100%').padding(16).borderRadius(12)
+    }.key('desktopTimelineSettings').width('100%').padding(16).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_panel')).alignItems(HorizontalAlign.Start)
   }
 }

@@ -1,6 +1,7 @@
 import { desktopFileTypeIcon } from './DesktopFileType';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopQueueFileSize } from './DesktopPromptQueue';
+import { Fs } from 'appstate';
 
 export function desktopMessageFileMetadata(path: string, bytes: number): string {
   const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
@@ -38,7 +39,7 @@ export struct DesktopMessageFileCard {
 
   @Builder
   private FullName() {
-    Text(this.filename).key(this.nodeKey + '-tooltip').fontSize(12)
+    Text(this.filename).key(this.nodeKey + '-tooltip').fontSize(Fs.CAPTION)
       .wordBreak(WordBreak.BREAK_ALL).constraintSize({ maxWidth: 360 })
       .fontColor($r('sys.color.font_primary')).padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .hitTestBehavior(HitTestMode.None)
@@ -49,11 +50,11 @@ export struct DesktopMessageFileCard {
       Image(desktopFileTypeIcon(this.filename)).key(this.nodeKey + '-type')
         .width(28).height(28).supportSvg2(true).draggable(false).accessibilityLevel('no')
       Column() {
-        Text(this.filename).key(this.nodeKey + '-filename').width('100%').fontSize(14).lineHeight(22)
+        Text(this.filename).key(this.nodeKey + '-filename').width('100%').fontSize(Fs.SECONDARY).lineHeight(22)
           .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(desktopMessageFileMetadata(this.filename, this.bytes)).key(this.nodeKey + '-metadata')
-          .width('100%').fontSize(12).lineHeight(15).fontColor($r('sys.color.font_tertiary'))
+          .width('100%').fontSize(Fs.CAPTION).lineHeight(15).fontColor($r('sys.color.font_tertiary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.key(this.nodeKey).width(240).constraintSize({ minHeight: 64, maxWidth: '100%' })

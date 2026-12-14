@@ -1,6 +1,7 @@
 import { dialogMaterial } from 'platform';
 import { DesktopAccountOnboarding } from './DesktopAccountOnboarding';
 import { emptyDesktopOnboardingView } from './DesktopAccountOnboardingState';
+import { Fs, Radius } from 'appstate';
 import type { DesktopAccountOnboardingState, DesktopOnboardingView, DesktopOnboardingProcess,
   DesktopOnboardingPurpose } from './DesktopAccountOnboardingState';
 
@@ -65,17 +66,17 @@ export struct DesktopAccountOnboardingLayer {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
         Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_title') :
-          $r('app.string.desktop_account_onboarding_no_credit_title')).fontSize(18).fontWeight(FontWeight.Medium)
+          $r('app.string.desktop_account_onboarding_no_credit_title')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)
           .layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
-        }.key('desktopAccountOnboardingConfirmClose').width(28).height(28).padding(0).borderRadius(6)
+        }.key('desktopAccountOnboardingConfirmClose').width(28).height(28).padding(0).borderRadius(Radius.XS)
         .accessibilityText($r('app.string.desktop_account_onboarding_confirm_close'))
         .onClick((): void => { this.closeConfirmation(); })
       }.width('100%')
       Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_description') :
-        $r('app.string.desktop_account_onboarding_no_credit_description')).fontSize(14)
+        $r('app.string.desktop_account_onboarding_no_credit_description')).fontSize(Fs.SECONDARY)
         .fontColor($r('sys.color.font_secondary')).width('100%')
       Row({ space: 8 }) {
         Button(kind === 'skip' ? $r('app.string.desktop_account_onboarding_keep_setting') :

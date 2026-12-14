@@ -1,4 +1,5 @@
 import { DesktopLogStage } from './DesktopLogExport';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopSessionLogDialog {
@@ -26,17 +27,17 @@ export struct DesktopSessionLogDialog {
         if (this.stage === DesktopLogStage.PREPARING) {
           LoadingProgress().width(22).height(22).color($r('sys.color.brand'))
         }
-        Text(this.title()).key('desktopLogDialogTitle').fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+        Text(this.title()).key('desktopLogDialogTitle').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).borderRadius(8).accessibilityText($r('app.string.a11y_close_session_log'))
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_log'))
           .onClick((): void => { this.onClose(this.sessionId); })
       }.width('100%')
       Column({ space: 4 }) {
         Text($r('app.string.desktop_log_session', this.sessionId)).key('desktopLogDialogSession')
-          .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
-        Text(this.description()).key('desktopLogDialogProblem').fontSize(14).lineHeight(22)
+          .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text(this.description()).key('desktopLogDialogProblem').fontSize(Fs.SECONDARY).lineHeight(22)
           .fontColor($r('sys.color.font_secondary')).width('100%')
       }.width('100%').alignItems(HorizontalAlign.Start)
       Row() {

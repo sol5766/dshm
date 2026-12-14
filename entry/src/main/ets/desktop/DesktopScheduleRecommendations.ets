@@ -1,3 +1,4 @@
+import { Fs, Radius } from 'appstate';
 interface ScheduleRecommendation {
   id: string;
   icon: Resource;
@@ -85,14 +86,14 @@ export struct DesktopScheduleRecommendations {
           } else {
             Image(item.icon).width(20).height(20).supportSvg2(true).accessibilityLevel('no')
           }
-        }.width(40).height(40).borderRadius(8).backgroundColor($r('app.color.desktop_schedule_tile'))
+        }.width(40).height(40).borderRadius(Radius.S).backgroundColor($r('app.color.desktop_schedule_tile'))
         Column({ space: 2 }) {
-          Text(item.title).fontSize(14).fontWeight(FontWeight.Medium).lineHeight(22)
+          Text(item.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(22)
             .fontColor($r('sys.color.font_primary'))
-          Text(item.description).fontSize(13).lineHeight(20).fontColor($r('sys.color.font_secondary'))
+          Text(item.description).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary'))
           Row({ space: 6 }) {
             Image($r('app.media.dsh_clock_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            Text(item.schedule).fontSize(13).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+            Text(item.schedule).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
           }.margin({ top: 4 })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%').alignItems(VerticalAlign.Top)
@@ -110,7 +111,7 @@ export struct DesktopScheduleRecommendations {
 
   build() {
     Column({ space: 4 }) {
-      Text($r('app.string.desktop_schedule_recommendations')).fontSize(13).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_schedule_recommendations')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         .lineHeight(20).fontColor($r('sys.color.font_tertiary')).padding({ left: 12, right: 12, bottom: 2 })
       if (this.twoColumns) {
         ForEach([0, 2, 4, 6], (index: number): void => {

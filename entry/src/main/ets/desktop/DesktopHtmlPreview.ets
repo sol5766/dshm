@@ -5,6 +5,7 @@ import { DESKTOP_HTML_ASSET_BYTES, DESKTOP_HTML_ASSET_COUNT, DESKTOP_HTML_PACKAG
   desktopHtmlCanonicalDependency, desktopHtmlDependencyPath, readDesktopHtmlFile } from './DesktopHtmlFile';
 import type { DesktopHtmlFile } from './DesktopHtmlFile';
 import type { DesktopHostActions } from './DesktopHostActions';
+import { Fs } from 'appstate';
 
 interface DesktopHtmlAsset {
   kind: string;
@@ -208,7 +209,7 @@ export struct DesktopHtmlPreview {
         })
       if (this.problem) {
         Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')
-          .fontSize(13).fontColor($r('sys.color.warning')).padding(14)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(14)
       } else if (!this.loaded) {
         LoadingProgress().width(25).height(25)
       }

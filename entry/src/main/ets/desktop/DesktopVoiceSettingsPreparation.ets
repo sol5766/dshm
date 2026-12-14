@@ -2,6 +2,7 @@ import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
 import type { DesktopVoicePreparationFailure, DesktopVoicePreparationStep, DesktopVoiceProvider } from './DesktopVoiceSettingsModel';
 import type { DesktopHostActions } from './DesktopHostActions';
+import { Fs, Radius } from 'appstate';
 
 function stepLabel(kind: string, name: string): ResourceStr {
   switch (kind) {
@@ -160,29 +161,29 @@ export struct DesktopVoiceSettingsPreparation {
   @Builder
   private SourcePicker() {
     Row({ space: 12 }) {
-      Text($r('app.string.desktop_voice_download_source')).fontSize(13).layoutWeight(1)
+      Text($r('app.string.desktop_voice_download_source')).fontSize(Fs.COMPACT).layoutWeight(1)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 8 }) {
-          Text(sourceLabel(this.selectedSource())).fontSize(13).maxLines(1)
+          Text(sourceLabel(this.selectedSource())).fontSize(Fs.COMPACT).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .supportSvg2(true).accessibilityLevel('no')
         }
-      }.height(34).constraintSize({ maxWidth: 250 }).borderRadius(8).systemMaterial(controlMaterial())
+      }.height(34).constraintSize({ maxWidth: 250 }).borderRadius(Radius.S).systemMaterial(controlMaterial())
         .key('desktopVoicePreparationSource-' + (this.provider?.id ?? ''))
         .enabled(this.connected && !this.working && (this.provider?.downloadSources.length ?? 0) > 1)
         .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft))
     }.width('100%')
     Text(this.selectedSource() ? $r('app.string.desktop_voice_source_manual_help') :
-      $r('app.string.desktop_voice_source_auto_help')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+      $r('app.string.desktop_voice_source_auto_help')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
   }
 
   @Builder
   private Steps() {
     ForEach(this.provider?.preparation.steps ?? [], (step: DesktopVoicePreparationStep): void => {
       Row({ space: 8 }) {
-        Text(stepLabel(step.kind, this.provider?.name ?? '')).fontSize(13).layoutWeight(1)
-        Text(stepStatus(step.status)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(stepLabel(step.kind, this.provider?.name ?? '')).fontSize(Fs.COMPACT).layoutWeight(1)
+        Text(stepStatus(step.status)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }.width('100%').padding({ left: 14 })
         .key('desktopVoicePreparationStep-' + (this.provider?.id ?? '') + '-' + step.kind)
     }, (step: DesktopVoicePreparationStep): string => step.kind + ':' + step.status + ':' + step.startedAt)
@@ -198,18 +199,18 @@ export struct DesktopVoiceSettingsPreparation {
         Text($r('app.string.desktop_voice_download_bytes',
           ((this.provider?.preparation.completedBytes ?? 0) / 1000000).toFixed(1),
           ((this.provider?.preparation.totalBytes ?? 0) / 1000000).toFixed(1)))
-          .fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else {
         Text($r('app.string.desktop_voice_download_received',
           ((this.provider?.preparation.completedBytes ?? 0) / 1000000).toFixed(1)))
-          .fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
       if (this.provider?.preparation.resource) {
-        Text(this.provider?.preparation.resource ?? '').fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(this.provider?.preparation.resource ?? '').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
     } else if ((this.canCancel() || this.phase() === 'waking') && this.startedAt() > 0) {
       Text($r('app.string.desktop_voice_elapsed', Math.max(0, Math.floor((this.clock - this.startedAt()) / 1000))))
-        .fontSize(12).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
     }
   }
 
@@ -219,41 +220,41 @@ export struct DesktopVoiceSettingsPreparation {
       ((provider.estimate?.diskBytes ?? 0) / 1000000000).toString(),
       ((provider.estimate?.memoryBytes ?? 0) / 1000000000).toString(),
       (provider.estimate?.minimumMinutes ?? 0).toString(), (provider.estimate?.maximumMinutes ?? 0).toString()))
-      .fontSize(12).fontColor($r('sys.color.font_secondary'))
+      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
   }
 
   @Builder
   private Failure(download?: DesktopVoicePreparationFailure) {
     if (download !== undefined) {
-      Text(downloadFailure(download)).fontSize(13).fontColor($r('app.color.workspace_status_error'))
+      Text(downloadFailure(download)).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
       if (download.source) {
-        Text($r('app.string.desktop_voice_source_detail', download.source)).fontSize(12)
+        Text($r('app.string.desktop_voice_source_detail', download.source)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }
       if (download.code) {
-        Text($r('app.string.desktop_voice_download_code', download.code)).fontSize(12)
+        Text($r('app.string.desktop_voice_download_code', download.code)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }
     } else if (this.provider?.preparation.message) {
-      Text(this.provider?.preparation.message ?? '').fontSize(13).fontColor($r('app.color.workspace_status_error'))
+      Text(this.provider?.preparation.message ?? '').fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
     }
   }
 
   build() {
     Column({ space: 7 }) {
-      Text(this.provider?.name ?? '').fontSize(14).fontWeight(FontWeight.Medium)
+      Text(this.provider?.name ?? '').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       if (this.phase() === 'unprepared' && this.provider !== undefined && this.provider.estimate !== undefined) {
         this.Estimates(this.provider)
       }
       Row({ space: 8 }) {
-        Text(this.summary()).key('desktopVoiceProviderStatus-' + (this.provider?.id ?? '')).fontSize(13)
+        Text(this.summary()).key('desktopVoiceProviderStatus-' + (this.provider?.id ?? '')).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
         if ((this.provider?.preparation.steps.length ?? 0) > 0) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.showSteps ? $r('app.media.dsh_queue_chevron_up_outline') :
               $r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
-          }.width(34).height(30).borderRadius(8).accessibilityText($r('app.string.desktop_voice_preparation_steps'))
+          }.width(34).height(30).borderRadius(Radius.S).accessibilityText($r('app.string.desktop_voice_preparation_steps'))
             .key('desktopVoicePreparationSteps-' + (this.provider?.id ?? ''))
             .onClick((): void => { this.showSteps = !this.showSteps; })
         }
@@ -274,9 +275,9 @@ export struct DesktopVoiceSettingsPreparation {
           .onClick((): void => { this.run(true); })
       }
       if (this.problem !== '') {
-        Text(this.problem).fontSize(13).fontColor($r('app.color.workspace_status_error'))
+        Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(12)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.M)
       .border({ width: 1, color: $r('app.color.workspace_border') })
   }
 }

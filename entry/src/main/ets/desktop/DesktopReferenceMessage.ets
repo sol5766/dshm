@@ -9,6 +9,7 @@ import { DesktopSecretRange, desktopSecretRanges } from './DesktopSecretMask';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillReferences } from './DesktopSkills';
 import { desktopQueueCollapseWhitespace } from './DesktopPromptQueue';
 import { desktopSecondaryFontSize } from './DesktopTheme';
+import { Radius } from 'appstate';
 
 export interface DesktopReferenceRun {
   kind: string;
@@ -520,7 +521,7 @@ export struct DesktopReferenceMessage {
             popupColor: desktopMenuOptions(Placement.TopLeft).systemMaterial === undefined ?
               $r('app.color.workspace_panel') : undefined,
             onStateChange: (event): void => { if (!event.isVisible) { this.quoteOpen = false; } } })
-      }.padding({ left: 16, right: 16, top: 10, bottom: 10 }).borderRadius(20)
+      }.padding({ left: 16, right: 16, top: 10, bottom: 10 }).borderRadius(Radius.XL)
         // 整条气泡与纯文本气泡同规格：内距 10/16、圆角 20、底色 --dsw-specific-bubble
         // （UserMessageBubble.module.css:3-5 对含 @/chip/quote 的引用气泡同样生效）。
         .backgroundColor($r('app.color.user_bubble_fill'))

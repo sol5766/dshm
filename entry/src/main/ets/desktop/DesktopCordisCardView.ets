@@ -4,6 +4,7 @@ import { desktopCordisCardIcon, desktopCordisCardStatus, desktopCordisCardTitle,
 import type { DesktopCordisCard } from './DesktopCordisCards';
 import type { DesktopCordisPackage, DesktopCordisRuntime, DesktopCordisSnapshot } from './DesktopCordisRuntime';
 import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopCordisCardView {
@@ -110,7 +111,7 @@ export struct DesktopCordisCardView {
 
   @Builder
   private Reading() {
-    Text(this.status()).key('desktopCordisCardStatus-' + this.card?.id).fontSize(12).fontColor(this.color())
+    Text(this.status()).key('desktopCordisCardStatus-' + this.card?.id).fontSize(Fs.CAPTION).fontColor(this.color())
       .maxLines(1)
   }
 
@@ -118,18 +119,18 @@ export struct DesktopCordisCardView {
   private Title() {
     Image(desktopCordisCardIcon(this.card?.action ?? '')).width(14).height(14)
       .supportSvg2(true).accessibilityLevel('no')
-    Text(desktopCordisCardTitle(this.card?.action ?? '', this.card?.mode ?? '')).fontSize(14)
+    Text(desktopCordisCardTitle(this.card?.action ?? '', this.card?.mode ?? '')).fontSize(Fs.SECONDARY)
       .fontWeight(FontWeight.Medium).fontColor($r('sys.color.brand')).maxLines(1)
   }
 
   @Builder
   private Summary(isDefine: boolean) {
     Circle().width(2).height(2).fill($r('sys.color.brand'))
-    Text(this.summary()).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    Text(this.summary()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor(this.card?.error ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
       .constraintSize({ maxWidth: isDefine && !this.card?.error ? '42%' : '100%' }).layoutWeight(1)
     if (isDefine && !this.card?.error && this.card?.purpose) {
-      Text(this.card?.purpose ?? '').fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(this.card?.purpose ?? '').fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
     }
   }
@@ -137,19 +138,19 @@ export struct DesktopCordisCardView {
   @Builder
   private SourceTabs() {
     Row({ space: 3 }) {
-      Button('Client', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(12)
+      Button('Client', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
         .key('desktopCordisSourceClient-' + this.card?.id)
         .enabled(!!this.card?.clientCode).accessibilitySelected(this.clientSource)
         .backgroundColor(this.clientSource ? $r('app.color.workspace_selection') : Color.Transparent)
         .onClick((): void => { this.clientSource = true; })
-      Button('Host', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(12)
+      Button('Host', { buttonStyle: ButtonStyleMode.TEXTUAL }).height(28).fontSize(Fs.CAPTION)
         .key('desktopCordisSourceHost-' + this.card?.id)
         .enabled(!!this.card?.hostCode).accessibilitySelected(!this.clientSource)
         .backgroundColor(this.clientSource ? Color.Transparent : $r('app.color.workspace_selection'))
         .onClick((): void => { this.clientSource = false; })
       Blank()
       Button($r('app.string.desktop_cordis_card_wrap'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(28).fontSize(11).accessibilitySelected(this.wrap)
+        .height(28).fontSize(Fs.MICRO).accessibilitySelected(this.wrap)
         .onClick((): void => { this.wrap = !this.wrap; })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_copy')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
@@ -172,7 +173,7 @@ export struct DesktopCordisCardView {
         }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Auto).align(Alignment.Start)
         .fadingEdge(true)
       }
-    }.width('100%').padding(6).borderRadius(8).backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').padding(6).borderRadius(Radius.S).backgroundColor($r('app.color.workspace_panel'))
   }
 
   @Builder
@@ -204,12 +205,12 @@ export struct DesktopCordisCardView {
       Column({ space: 6 }) {
         if (this.card?.hostCode || this.card?.clientCode) { this.Source() }
         if (this.card?.output) {
-          Text($r('app.string.desktop_trace_result')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+          Text($r('app.string.desktop_trace_result')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
           this.Output()
         }
         Row({ space: 6 }) {
           if (this.card?.plugin) {
-            Text($r('app.string.desktop_cordis_card_hint')).fontSize(11)
+            Text($r('app.string.desktop_cordis_card_hint')).fontSize(Fs.MICRO)
               .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
           } else {
             Blank()
@@ -231,10 +232,10 @@ export struct DesktopCordisCardView {
     Column({ space: 4 }) {
       if (this.reading === 'removed' || this.reading === 'superseded') {
         Text(this.reading === 'removed' ? $r('app.string.desktop_cordis_card_missing') :
-          $r('app.string.desktop_cordis_card_newer')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          $r('app.string.desktop_cordis_card_newer')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else {
         if (this.runProblem && this.runProblem !== this.card?.error) {
-          Text(this.runProblem).fontSize(12).fontColor($r('sys.color.warning'))
+          Text(this.runProblem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
         }
         this.Output()
       }
@@ -243,7 +244,7 @@ export struct DesktopCordisCardView {
         // 需要人工审批那条仍写「在 WebUI 中打开」，审批语义只在原版页面里完整。
         Button(this.reading === 'client' ? $r('app.string.desktop_cordis_open_panel') :
           $r('app.string.desktop_cordis_open_web'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopCordisCardOpenWeb-' + this.card?.id).height(30).fontSize(12)
+          .key('desktopCordisCardOpenWeb-' + this.card?.id).height(30).fontSize(Fs.CAPTION)
           .onClick((): void => { this.openWeb(); })
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 8, right: 8 })

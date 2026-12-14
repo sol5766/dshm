@@ -1,4 +1,4 @@
-import { SessionHub, SettingsWriteOutcome } from 'appstate';
+import { SessionHub, SettingsWriteOutcome, Fs, Radius } from 'appstate';
 import type { SettingItem, SettingsWriteRecovery, SettingsWriteResult } from 'appstate';
 import { image } from '@kit.ImageKit';
 import { publishDesktopAppearance } from './DesktopAppearance';
@@ -7,6 +7,7 @@ import { DESKTOP_CODE_SIZE, DESKTOP_TERMINAL_SIZE, DESKTOP_TEXT_SIZE, DESKTOP_TH
 import type { DesktopFontSizeSpec } from './DesktopTheme';
 import { desktopThemeCopy, desktopThemeHostChangeCopy } from './DesktopThemeCopy';
 import type { DesktopThemeCopy } from './DesktopThemeCopy';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 @Component
 struct DesktopFontFamilyRow {
@@ -317,17 +318,17 @@ struct DesktopFontFamilyRow {
 
   build() {
     Column({ space: 5 }) {
-      Text(this.label).fontSize(14)
+      Text(this.label).fontSize(Fs.SECONDARY)
       // E2 D-M8：说明 12/18 tertiary（FontFamilyRow.module.css:1 复用 FontSizeRow.module.css:46-51 .desc 的行文字档）。
-      Text(this.hint).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+      Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
       TextInput({ text: $$this.draft, placeholder: this.placeholder })
         // E2 D-M14：输入框 32 高 / 0 8 内距 / r12 / 0.5 描边 / layer-1 底（Input.module.css:1-10 .wrap）。
         // 底色取报告 §0 的 layer-1 对应位 workspace_canvas（深色比 layer-1 深一档，原生无更近的 token）；
         // 单档 workspace_border ≈ border-l4 的下限，属报告「不建议改」的全局 token 缺口。
         .key('desktopThemeField-' + this.field).width('100%').height(32).padding({ left: 8, right: 8 })
-        .borderRadius(12).border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_canvas')).maxLength(200)
-        .fontSize(14).enabled(!this.locked).accessibilityText(this.label)
+        .fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)
         .onChange((value: string, preview?: PreviewText): void => { this.changeDraft(value, preview); })
         .onFocus((): void => { this.onFontInputFocus(); })
         .onBlur((): void => { this.onFontInputBlur(); })
@@ -796,14 +797,14 @@ export struct DesktopThemeSettings {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column({ space: 4 }) {
         Image(icon).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        Text(this.appearanceLabel(value)).fontSize(14).fontColor($r('sys.color.font_primary')).maxLines(1)
+        Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
       }
     }
     .key('desktopThemeAppearance-' + value).layoutWeight(1)
-    .padding({ top: 20, bottom: 20, left: 32, right: 32 }).borderRadius(20)
+    .padding({ top: 20, bottom: 20, left: 32, right: 32 }).borderRadius(Radius.XL)
     // E2 D-M1：未选中 0.5 l4；选中 bg-module-platform + border-selected
     // （AppearanceRow.module.css:38、:55-58）。border-selected = neutral-bluish-400 = #ADB2B8，明暗两档同值。
-    .borderWidth(0.5).borderColor(this.appearanceValue() === value ? '#ADB2B8' : $r('app.color.workspace_border'))
+    .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor(this.appearanceValue() === value ? '#ADB2B8' : $r('app.color.workspace_border'))
     .backgroundColor(this.appearanceValue() === value ? $r('app.color.composer_selector_fill') : Color.Transparent)
     .accessibilityText(this.appearanceLabel(value)).accessibilitySelected(this.appearanceValue() === value)
     .enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)
@@ -818,7 +819,7 @@ export struct DesktopThemeSettings {
         .accessibilityLevel('no')
     }.key('desktopThemeStep-' + spec.field + (delta > 0 ? '-increase' : '-decrease'))
     // E2 D-H7：箭头 17×12、r4（FontSizeRow.module.css:116-126 .arrow）。
-    .width(17).height(12).padding(0).borderRadius(4).accessibilityText(this.sizeStepLabel(spec, delta))
+    .width(17).height(12).padding(0).borderRadius(DESKTOP_RADIUS_XS).accessibilityText(this.sizeStepLabel(spec, delta))
     .enabled(this.canWrite(spec.field) && (delta > 0 ? this.currentSize(spec) < spec.maximum :
       this.currentSize(spec) > spec.minimum))
     .onClick((): void => { this.step(spec, delta); })
@@ -828,29 +829,29 @@ export struct DesktopThemeSettings {
   private SizeRow(spec: DesktopFontSizeSpec) {
     Row({ space: 8 }) {
       Column({ space: 3 }) {
-        Text(this.sizeTitle(spec)).fontSize(14)
+        Text(this.sizeTitle(spec)).fontSize(Fs.SECONDARY)
         // E2 D-M8：说明 12/18 tertiary（FontSizeRow.module.css:46-51 .desc）。
-        Text(this.sizeHint(spec)).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+        Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Row({ space: 4 }) {
-        Text(String(this.currentSize(spec))).key('desktopThemeSize-' + spec.field).fontSize(14).textAlign(TextAlign.Center)
+        Text(String(this.currentSize(spec))).key('desktopThemeSize-' + spec.field).fontSize(Fs.SECONDARY).textAlign(TextAlign.Center)
           .width(26)
         // E2 D-H7：箭头列 gap 2（FontSizeRow.module.css:83-89 .arrows）。
         Column({ space: 2 }) {
           this.FontStep(spec, 1)
           this.FontStep(spec, -1)
         }
-      }.height(36).constraintSize({ minWidth: 72 }).justifyContent(FlexAlign.Center).borderRadius(12)
+      }.height(36).constraintSize({ minWidth: 72 }).justifyContent(FlexAlign.Center).borderRadius(Radius.M)
         // E2 D-H7：步进器 36 / min72 / r12 + bg-module-platform（FontSizeRow.module.css:60-68 .stepper）；原生无该 token，取最接近的 composer_selector_fill。
         .backgroundColor($r('app.color.composer_selector_fill'))
-      Text(this.copy().sizeUnit).fontSize(12).fontColor($r('sys.color.font_secondary'))
+      Text(this.copy().sizeUnit).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       if (spec.field === DESKTOP_TEXT_SIZE.field) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
             $r('app.media.dsh_queue_chevron_down_outline')).width(16).height(16).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
         // E2 D-H7：展开箭头 24×24、r4（FontSizeRow.module.css:142-151 .expander）。
-        }.width(24).height(24).padding(0).borderRadius(4).key('desktopThemeMoreFonts')
+        }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
         .accessibilityText(this.copy().moreFonts).accessibilitySelected(this.expanded)
         .onClick((): void => { this.expanded = !this.expanded; })
       }
@@ -863,7 +864,7 @@ export struct DesktopThemeSettings {
     Column({ space: 0 }) {
       if (this.item('preference') !== undefined) {
         Column({ space: 8 }) {
-          Text(this.copy().appearanceTitle).fontSize(14)
+          Text(this.copy().appearanceTitle).fontSize(Fs.SECONDARY)
           Row({ space: 8 }) {
             this.AppearanceOption('light', $r('app.media.dsh_theme_light_outline'))
             this.AppearanceOption('dark', $r('app.media.dsh_theme_dark_outline'))
@@ -962,10 +963,10 @@ export struct DesktopThemeSettings {
       }
       if (this.problem) {
         // E2 D-M1：错误行补上下内距，避免贴住卡片边（AppearanceRow.module.css:4-8 .group 的 16/0 同档）。
-        Text(this.problem).fontSize(12).fontColor($r('app.color.workspace_status_error')).padding({ top: 8, bottom: 16 })
+        Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).padding({ top: 8, bottom: 16 })
       }
     // E2 D-H1：块只留左右 12 的卡片内缩，上下内距由各行自带（DesktopChannelRow.module.css:7-12 .row）。
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 12, right: 12, top: 0, bottom: 0 }).borderRadius(12)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 12, right: 12, top: 0, bottom: 0 }).borderRadius(Radius.M)
     .backgroundColor($r('app.color.workspace_panel'))
   }
 }

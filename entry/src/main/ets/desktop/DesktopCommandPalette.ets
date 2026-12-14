@@ -1,5 +1,7 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
 import type { DesktopReferenceCrumb } from './DesktopReferences';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 export interface DesktopPaletteRow {
   id: string;
@@ -69,7 +71,7 @@ export struct DesktopCommandPalette {
       if (index === 0 || this.rows[index - 1].section !== row.section) {
         // WebUI MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
         // 11/16/500 label-tertiary；非首组 margin-top 3。
-        Text(this.sectionText(row.section)).constraintSize({ minHeight: 23 }).fontSize(11).lineHeight(16)
+        Text(this.sectionText(row.section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(16)
           .fontWeight(500).width('100%').fontColor($r('sys.color.font_tertiary'))
           .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
       }
@@ -78,25 +80,25 @@ export struct DesktopCommandPalette {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             Image(row.icon).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            Text(row.title).fontSize(13).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
             if (this.detailVisible(row)) {
               // WebUI `.itemDescription`：12/18 label-tertiary、右对齐、占余下宽度。
-              Text(row.detail).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+              Text(row.detail).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
             }
           }.width('100%')
         }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
-          .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(12).focusOnTouch(false)
+          .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M).focusOnTouch(false)
           .onClick((): void => { this.onPick(row.id); })
         if (row.drill === true) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
-          }.key('desktopReferenceDrill-' + index).width(28).height(28).padding(0).borderRadius(4).focusOnTouch(false)
+          }.key('desktopReferenceDrill-' + index).width(28).height(28).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title))).onClick((): void => { this.onDrill(row.id); })
         }
-      }.width('100%').borderRadius(12)
+      }.width('100%').borderRadius(Radius.M)
         .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
     }.width('100%')
   }
@@ -109,13 +111,13 @@ export struct DesktopCommandPalette {
         // 危险确认段仍保持自己的 4 节奏，放进独立 gap 容器，不随根 gap 归零。
         Column({ space: 4 }) {
           Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_title') :
-            $r('app.string.desktop_permission_full_title')).fontSize(14).fontWeight(FontWeight.Medium)
+            $r('app.string.desktop_permission_full_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
           Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_risk') :
-            $r('app.string.desktop_permission_full_risk')).fontSize(13)
+            $r('app.string.desktop_permission_full_risk')).fontSize(Fs.COMPACT)
             .fontColor($r('sys.color.font_secondary')).width('100%')
           Row({ space: 4 }) {
             Checkbox().key('desktopPermissionRiskAck').select(this.agreed).onChange(this.onAgree)
-            Text($r('app.string.desktop_permission_risk_ack')).fontSize(13)
+            Text($r('app.string.desktop_permission_risk_ack')).fontSize(Fs.COMPACT)
           }.width('100%')
           Row({ space: 6 }) {
             Blank()
@@ -135,8 +137,8 @@ export struct DesktopCommandPalette {
                   Image($r('app.media.dsh_browser_chevron_right_outline')).width(10).height(10).supportSvg2(true)
                     .accessibilityLevel('no')
                 }
-                Button(crumb.label, { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(11).height(20)
-                  .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(8)
+                Button(crumb.label, { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
+                  .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S)
                   .focusOnTouch(false).enabled(index < this.crumbs.length - 1)
                   .onClick((): void => { this.onCrumb(crumb.text); })
               }, (crumb: DesktopReferenceCrumb): string => crumb.text)
@@ -150,7 +152,7 @@ export struct DesktopCommandPalette {
           // WebUI ModelSelect.module.css `.searchRow .search`：无底色、无描边、12 号；
           // 5/7 padding 与 17 字身合出 27 的输入框高度。
           TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
-            .width('100%').height(27).fontSize(12).key('desktopSlashSearch')
+            .width('100%').height(27).fontSize(Fs.CAPTION).key('desktopSlashSearch')
             .backgroundColor(Color.Transparent).borderWidth(0)
             .padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
             .onChange(this.onFilter).onKeyPreIme(this.onKey)
@@ -165,19 +167,19 @@ export struct DesktopCommandPalette {
           Row({ space: 6 }) {
             Text(this.error || $r('app.string.desktop_skills_failed'))
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogError' : 'desktopSlashLoadError')
-              .fontSize(11).lineHeight(16).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+              .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
             Button($r('app.string.desktop_common_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
-              .fontSize(11).fontWeight(600).fontColor($r('app.color.workspace_status_error'))
+              .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.workspace_status_error'))
               .onClick(this.onRetry).padding(0)
-          }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(12)
+          }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor($r('app.color.desktop_error_background'))
         } else if (!this.loading && this.rows.length === 0) {
           if (this.viewMode === 'model' && !this.filter.trim()) {
             Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .onClick(this.onModelsSettings)
           } else {
-            Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(12).lineHeight(18)
+            Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
               .fontColor($r('sys.color.font_tertiary')).padding(8)
           }
         }
@@ -200,7 +202,7 @@ export struct DesktopCommandPalette {
                     // WebUI MenuGroup.module.css `.heading`：padding 4px 7px 2px、11/16/500、
                     // label-tertiary；非首组 margin-top 3。
                     Text(this.sectionText(row.section))
-                      .fontSize(11).lineHeight(16).fontWeight(500).width('100%')
+                      .fontSize(Fs.MICRO).lineHeight(16).fontWeight(500).width('100%')
                       .fontColor($r('sys.color.font_tertiary'))
                       .padding({ left: 7, right: 7, top: 4, bottom: 2 })
                       .margin({ top: index === 0 ? 0 : 3 })
@@ -216,7 +218,7 @@ export struct DesktopCommandPalette {
                           Circle().width(6).height(6).fill($r('sys.color.font_secondary')).accessibilityLevel('no')
                         }
                       }
-                      Text(row.title).fontSize(13).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
+                      Text(row.title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary')).maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
                       if (this.detailVisible(row) || row.userOnly === true) {
                         Text() {
@@ -225,18 +227,18 @@ export struct DesktopCommandPalette {
                           }
                           if (row.userOnly === true && this.detailVisible(row)) { Span(' · ') }
                           if (this.detailVisible(row)) { Span(row.detail) }
-                        }.fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+                        }.fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
                       } else if (row.token) {
                         Blank()
                       }
                       if (row.token) {
-                        Text(row.token).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+                        Text(row.token).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1)
                           .constraintSize({ maxWidth: '20%' }).textOverflow({ overflow: TextOverflow.Ellipsis })
                       }
                     }.width('100%')
                   }.key('desktopSlashOption-' + row.id).width('100%').height(34)
-                  .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(12)
+                  .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
                   .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
                   .onClick((): void => { this.onPick(row.id); })
                 }.width('100%')

@@ -4,6 +4,7 @@ import type { DesktopAddProviderDocument, DesktopCatalogCandidate } from '../des
 import { DesktopAddModelProvider, DesktopAddModelProviderMode } from './DesktopAddModelProvider';
 import type { DesktopAddModelProviderOption } from './DesktopAddModelProvider';
 import { DesktopPiAiAddProfile } from './DesktopPiAiAddProfile';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopModelProviderAddFlow {
@@ -190,7 +191,7 @@ export struct DesktopModelProviderAddFlow {
   build() {
     Column({ space: 8 }) {
       if (this.saved) {
-        Text($r('app.string.desktop_catalog_provider_saved')).key('desktopCatalogProviderSaved').fontSize(12)
+        Text($r('app.string.desktop_catalog_provider_saved')).key('desktopCatalogProviderSaved').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary')).width('100%')
       }
       DesktopAddModelProvider({ addOpen: this.open, mode: this.mode,

@@ -1,4 +1,4 @@
-import { emptyModelRow, Fs, invalidPiAiCapacity, Sp, Sz } from 'appstate';
+import { emptyModelRow, Fs, invalidPiAiCapacity, Sp, Sz, Radius } from 'appstate';
 import type { PiAiModelRow, PiAiReasoningProtocol } from 'appstate';
 import { PiAiModelReasoning } from './PiAiModelReasoning';
 import { desktopDeepSeekEditedInput, desktopDeepSeekModelInput } from '../desktop/DesktopDeepSeekCatalog';
@@ -6,6 +6,7 @@ import { DesktopPiAiReorderHandle } from '../desktop/DesktopPiAiReorderHandle';
 import { cloneDesktopPiAiModel, desktopPiAiCapacityText, desktopPiAiEditedCapacity, desktopPiAiEditedInput,
   desktopPiAiInputModes, formatDesktopPiAiCapacity } from '../desktop/DesktopPiAiModelFields';
 import type { DesktopPiAiCapacityField } from '../desktop/DesktopPiAiModelFields';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 
 @Component
 export struct PiAiModelSettingsRow {
@@ -151,13 +152,13 @@ export struct PiAiModelSettingsRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image(this.expanded ? $r('app.media.dsh_queue_chevron_down_outline') :
             $r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        }.key(this.fieldKey('Options', 'ModelOptions')).width(28).height(28).padding(0).borderRadius(8)
+        }.key(this.fieldKey('Options', 'ModelOptions')).width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_model_option_title', (this.rowIndex + 1).toString()))
           .accessibilitySelected(this.expanded).onClick((): void => { this.expanded = !this.expanded; })
         if (this.removable) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_trash')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          }.key(this.fieldKey('Remove', 'ModelRemove')).width(28).height(28).padding(0).borderRadius(8)
+          }.key(this.fieldKey('Remove', 'ModelRemove')).width(28).height(28).padding(0).borderRadius(Radius.S)
             .accessibilityText($r('app.string.desktop_model_option_remove', (this.rowIndex + 1).toString()))
             .enabled(this.editingEnabled).onClick(this.onRemove)
         }
@@ -182,7 +183,7 @@ export struct PiAiModelSettingsRow {
             editingEnabled: this.editingEnabled, onChange: (model: PiAiModelRow): void => { this.update(model); } })
         }
       }
-    }.width('100%').padding(6).borderRadius(16)
-      .borderWidth(0.5).borderColor($r('app.color.workspace_border'))
+    }.width('100%').padding(6).borderRadius(Radius.L)
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
   }
 }

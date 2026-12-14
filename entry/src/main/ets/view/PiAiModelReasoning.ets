@@ -1,4 +1,4 @@
-import { checkPiAiModelReasoning, emptyModelRow, piAiReasoningWireValid, readPiAiReasoningEntries } from 'appstate';
+import { checkPiAiModelReasoning, emptyModelRow, piAiReasoningWireValid, readPiAiReasoningEntries, Fs, Radius } from 'appstate';
 import type { PiAiModelRow, PiAiReasoningEntry, PiAiReasoningProtocol } from 'appstate';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
 import { desktopPiAiAddReasoningLevel, desktopPiAiChangeReasoningLevel, desktopPiAiChangeReasoningWire,
@@ -84,7 +84,7 @@ export struct PiAiModelReasoning {
   @Builder
   private Help() {
     Column() {
-      Text($r('app.string.desktop_model_reasoning_help_text')).fontSize(13).lineHeight(20)
+      Text($r('app.string.desktop_model_reasoning_help_text')).fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor($r('sys.color.font_primary')).width('100%')
     }.key('desktopPiAiReasoningHelp-' + this.rowIndex).width(300).padding(12)
   }
@@ -94,23 +94,23 @@ export struct PiAiModelReasoning {
     Row({ space: 6 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 6 }) {
-          Text(this.levelAt(index)).fontSize(13).layoutWeight(1).maxLines(1)
+          Text(this.levelAt(index)).fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).accessibilityLevel('no')
         }.width('100%')
-      }.key(this.keyFor('level', index)).layoutWeight(1).height(32).borderRadius(8)
+      }.key(this.keyFor('level', index)).layoutWeight(1).height(32).borderRadius(Radius.S)
         .systemMaterial(controlMaterial())
         .accessibilityText($r('app.string.desktop_model_reasoning_level_at', (index + 1).toString()))
         .enabled(this.editingEnabled).bindMenu(desktopSettingsChoiceMenu(this.levelMenu(index)), desktopMenuOptions(Placement.BottomLeft))
       TextInput({ text: this.wireAt(index), placeholder: this.levelAt(index) === 'off' ?
         $r('app.string.desktop_model_reasoning_off') : this.levelAt(index) })
-        .key(this.keyFor('wire', index)).fontSize(13).height(34).layoutWeight(1)
+        .key(this.keyFor('wire', index)).fontSize(Fs.COMPACT).height(34).layoutWeight(1)
         .accessibilityText($r('app.string.desktop_model_reasoning_wire_for', this.levelAt(index)))
         .enabled(this.canEditWire(index)).onChange((value: string): void => { this.editWire(index, value); })
         .onBlur((): void => { this.leaveWire(index); })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_trash')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-      }.key(this.keyFor('remove', index)).width(28).height(28).padding(0).borderRadius(8)
+      }.key(this.keyFor('remove', index)).width(28).height(28).padding(0).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_model_reasoning_remove', this.levelAt(index)))
         .enabled(this.editingEnabled).onClick((): void => { this.removeLevel(index); })
     }.width('100%')
@@ -119,8 +119,8 @@ export struct PiAiModelReasoning {
   build() {
     Column({ space: 6 }) {
       Row({ space: 6 }) {
-        Text($r('app.string.desktop_model_reasoning_title')).fontSize(13).fontColor($r('sys.color.font_secondary'))
-        Button('?', { type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(12).padding(0)
+        Text($r('app.string.desktop_model_reasoning_title')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+        Button('?', { type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION).padding(0)
           .key('desktopPiAiReasoningHelpButton-' + this.rowIndex).width(22).height(22)
           .accessibilityText($r('app.string.desktop_model_reasoning_help'))
           .onClick((): void => { this.helpVisible = !this.helpVisible; })
@@ -136,8 +136,8 @@ export struct PiAiModelReasoning {
       if (this.reasoningOn()) {
         if (this.entries().length > 0) {
           Row({ space: 6 }) {
-            Text($r('app.string.desktop_model_reasoning_level')).fontSize(12).layoutWeight(1)
-            Text($r('app.string.desktop_model_reasoning_wire')).fontSize(12).layoutWeight(1)
+            Text($r('app.string.desktop_model_reasoning_level')).fontSize(Fs.CAPTION).layoutWeight(1)
+            Text($r('app.string.desktop_model_reasoning_wire')).fontSize(Fs.CAPTION).layoutWeight(1)
             Blank().width(28)
           }.width('100%')
         }
@@ -146,15 +146,15 @@ export struct PiAiModelReasoning {
         }, (_entry: PiAiReasoningEntry, index: number): string => index.toString())
         if (checkPiAiModelReasoning(this.model, this.protocol) !== '') {
           Text(desktopPiAiReasoningLabel(checkPiAiModelReasoning(this.model, this.protocol)))
-            .key('desktopPiAiReasoningError-' + this.rowIndex).fontSize(12).width('100%')
+            .key('desktopPiAiReasoningError-' + this.rowIndex).fontSize(Fs.CAPTION).width('100%')
             .fontColor($r('app.color.workspace_status_error'))
         }
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            Text($r('app.string.desktop_model_reasoning_add')).fontSize(13)
+            Text($r('app.string.desktop_model_reasoning_add')).fontSize(Fs.COMPACT)
           }
-        }.key('desktopPiAiReasoningAdd-' + this.rowIndex).height(34).width('100%').borderRadius(8)
+        }.key('desktopPiAiReasoningAdd-' + this.rowIndex).height(34).width('100%').borderRadius(Radius.S)
           .enabled(this.canAddLevel()).onClick((): void => {
             if (this.canAddLevel()) { this.onChange(desktopPiAiAddReasoningLevel(this.model, this.protocol.levels)); }
           })

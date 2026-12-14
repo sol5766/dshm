@@ -1,5 +1,6 @@
 import { webview } from '@kit.ArkWeb';
 import { openExternalUrl } from 'platform';
+import { Fs, Radius } from 'appstate';
 import { DESKTOP_BROWSER_PROBLEM_CREDENTIALS, DESKTOP_BROWSER_PROBLEM_EMPTY,
   DESKTOP_BROWSER_PROBLEM_INVALID, DESKTOP_BROWSER_PROBLEM_SCHEME, DESKTOP_BROWSER_PROBLEM_SELF,
   DesktopBrowserAddress, desktopBrowserAddress, workspaceBrowserRequest } from './DesktopBrowserAddress';
@@ -23,7 +24,7 @@ struct DesktopBrowserTool {
       Image(this.icon).width(this.iconSize).height(this.iconSize).supportSvg2(true)
 
         .accessibilityLevel('no')
-    }.key(this.nodeKey).width(28).height(28).padding(0).borderRadius(8)
+    }.key(this.nodeKey).width(28).height(28).padding(0).borderRadius(Radius.S)
       .hoverEffect(HoverEffect.None)
       .visibility(this.shown ? Visibility.Visible : Visibility.Hidden)
       .accessibilityText(this.label).enabled(this.usable).onClick(this.activate)
@@ -233,7 +234,7 @@ export struct DesktopBrowserPane {
         Row() {
           // WebUI Browser.module.css:54-70 `.address{font:var(--dsw-font-xxs-12)}` → 字号 12（原 13）。
           TextInput({ text: this.draft, placeholder: $r('app.string.desktop_browser_address') }).key('desktopBrowserAddress')
-            .layoutWeight(1).height(28).fontSize(12).padding({ left: 9, right: 3 })
+            .layoutWeight(1).height(28).fontSize(Fs.CAPTION).padding({ left: 9, right: 3 })
             .backgroundColor(Color.Transparent).enterKeyType(EnterKeyType.Go)
             .onFocus((): void => { this.addressFocused = true; })
             .onBlur((): void => { this.addressFocused = false; })
@@ -245,7 +246,7 @@ export struct DesktopBrowserPane {
             nodeKey: 'desktopBrowserGo', iconSize: 16, usable: !!this.draft.trim(),
             shown: this.addressFocused || this.draft.trim().length > 0,
             activate: (): void => { this.navigate(this.draft); } })
-        }.layoutWeight(1).borderRadius(8)
+        }.layoutWeight(1).borderRadius(Radius.S)
           // WebUI 同处 `background:var(--dsw-alias-bg-layer-1)` + `border:0.5px solid var(--dsw-alias-border-l2)`
           // → 底色改用 workspace_canvas（白），补 0.5 描边（原为常驻 workspace_selection 灰底、无描边）。
           .backgroundColor($r('app.color.workspace_canvas'))
@@ -267,7 +268,7 @@ export struct DesktopBrowserPane {
         // WebUI Browser.module.css:218-224 `.failure{padding:6px 12px;color:var(--dsw-alias-state-error-primary);
         // font:11px/14px;background:color-mix(in srgb,error 8%,transparent)}`
         // → 12 号 secondary 改 11 号 error 色、7 内边距改 6·12，并补错误底色（复用 desktop_error_background 的 10% 透红，不新增色值）。
-        Text(this.problem).key('desktopBrowserProblem').fontSize(11).width('100%')
+        Text(this.problem).key('desktopBrowserProblem').fontSize(Fs.MICRO).width('100%')
           .padding({ top: 6, bottom: 6, left: 12, right: 12 })
           .fontColor($r('app.color.workspace_status_error'))
           .backgroundColor($r('app.color.desktop_error_background'))
@@ -297,11 +298,11 @@ export struct DesktopBrowserPane {
         Column({ space: 8 }) {
           if (this.restore && this.savedAddress) {
             Text($r('app.string.desktop_browser_previous')).fontWeight(FontWeight.Medium)
-            Text(this.savedAddress).fontSize(12).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Text(this.savedAddress).fontSize(Fs.CAPTION).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
             Button($r('app.string.desktop_browser_restore'), { buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopBrowserRestore').onClick((): void => { this.navigate(this.savedAddress); })
           } else {
-            Text($r('app.string.desktop_browser_start')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+            Text($r('app.string.desktop_browser_start')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           }
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(12)
       }

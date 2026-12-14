@@ -11,6 +11,8 @@ import { desktopRangeContains, desktopSpreadsheetCopyGrid, desktopSpreadsheetLog
 import type { DesktopSpreadsheetCopyGrid, DesktopSpreadsheetRange, DesktopSpreadsheetSelectionArea }
   from './DesktopSpreadsheetSelection';
 import { desktopWorkbookClipboardValue, desktopWorkbookGridToHtml } from './DesktopWorkbookClipboard';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const ROW_HEIGHT: number = 24;
 const COLUMN_WIDTH: number = 100;
@@ -669,7 +671,7 @@ export struct DesktopDelimitedPreview {
   private DataCell(row: number, part: DesktopGridPart, style?: DesktopWorkbookCell) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       if (this.sheet === undefined) {
-        Text(this.cell(row, part.column)).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.cell(row, part.column)).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('sys.color.font_primary')).width('100%')
           .key('desktopDelimitedCell-' + (row + 1) + '-' + desktopTableColumn(part.column))
           .accessibilitySelected(this.selected(row, part.column))
@@ -785,7 +787,7 @@ export struct DesktopDelimitedPreview {
 
   @Builder
   private FormulaNotice() {
-    Text($r('app.string.desktop_table_formula_warning')).fontSize(12).padding(8).constraintSize({ maxWidth: 250 })
+    Text($r('app.string.desktop_table_formula_warning')).fontSize(Fs.CAPTION).padding(8).constraintSize({ maxWidth: 250 })
       .fontColor($r('sys.color.font_primary')).key('desktopWorkbookFormulaNotice')
   }
 
@@ -794,8 +796,8 @@ export struct DesktopDelimitedPreview {
       Row({ space: 0 }) {
         TextInput({ text: this.rangeAddress() })
           .width(this.sheet === undefined ? 58 : 99).height(this.sheet === undefined ? 32 : 28)
-          .padding(0).backgroundColor(Color.Transparent).borderRadius(6)
-          .fontSize(12).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .padding(0).backgroundColor(Color.Transparent).borderRadius(Radius.XS)
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           .caretColor(Color.Transparent).enableKeyboardOnFocus(false).focusable(true)
           .key('desktopDelimitedAddress').id(this.keyboardId())
           .focusBox({ strokeWidth: LengthMetrics.vp(0) })
@@ -804,7 +806,7 @@ export struct DesktopDelimitedPreview {
           .onBlur((): void => { this.clearModifiers(); })
           .onKeyPreIme((event: KeyEvent): boolean => this.gridKey(event))
         if (this.sheet === undefined) {
-          Text('fx').fontStyle(FontStyle.Italic).fontSize(14).width(32).textAlign(TextAlign.Center)
+          Text('fx').fontStyle(FontStyle.Italic).fontSize(Fs.SECONDARY).width(32).textAlign(TextAlign.Center)
             .fontColor($r('sys.color.font_secondary'))
         } else {
           Image($r('app.media.dsh_spreadsheet_fx')).width(18).height(18).supportSvg2(true)
@@ -813,7 +815,7 @@ export struct DesktopDelimitedPreview {
         if (this.formulas && this.sheet !== undefined) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_quota_warning_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          }.width(20).height(20).padding(0).borderRadius(4).focusOnTouch(false).key('desktopWorkbookFormulaWarning')
+          }.width(20).height(20).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false).key('desktopWorkbookFormulaWarning')
             .accessibilityText($r('app.string.desktop_table_formula_warning'))
             .onClick((): void => { this.formulaNoticeVisible = !this.formulaNoticeVisible; })
             .bindPopup(this.formulaNoticeVisible, { builder: this.FormulaNotice(), placement: Placement.Bottom,
@@ -822,7 +824,7 @@ export struct DesktopDelimitedPreview {
                 if (!event.isVisible) { this.formulaNoticeVisible = false; }
               } })
         }
-        Text(this.formulaValue()).fontSize(13).maxLines(this.sheet === undefined ? 3 : 1).copyOption(CopyOptions.LocalDevice)
+        Text(this.formulaValue()).fontSize(Fs.COMPACT).maxLines(this.sheet === undefined ? 3 : 1).copyOption(CopyOptions.LocalDevice)
           .padding(6).layoutWeight(1).key('desktopDelimitedFormulaValue').textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('sys.color.font_primary'))
       }.width('100%').constraintSize({ minHeight: this.sheet === undefined ? 32 : 28 })
@@ -867,7 +869,7 @@ export struct DesktopDelimitedPreview {
         })
       if (this.sheet === undefined) {
         Row() {
-          Text(this.format).fontSize(12).fontWeight(FontWeight.Medium).padding({ left: 12, right: 12 })
+          Text(this.format).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium).padding({ left: 12, right: 12 })
             .fontColor($r('sys.color.font_primary')).height(28).key('desktopDelimitedSheetName')
             .backgroundColor($r('app.color.workspace_canvas'))
         }.width('100%').height(28).backgroundColor($r('app.color.workspace_panel'))

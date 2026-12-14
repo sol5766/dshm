@@ -265,9 +265,9 @@ export struct PiAiProviderSheet {
   @Builder
   private ExistingFields() {
     Flex({ alignItems: ItemAlign.Baseline }) {
-      Text(this.existingTitle()).fontSize(14).lineHeight(22).fontWeight(FontWeight.Medium)
+      Text(this.existingTitle()).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
       if (this.existingTitle() !== this.draft.route) {
-        Text(this.draft.route).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary')).margin({ left: 8 })
+        Text(this.draft.route).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).margin({ left: 8 })
       }
     }.width('100%')
     if (!this.hideKey) { this.ExistingKeyField() }
@@ -278,7 +278,7 @@ export struct PiAiProviderSheet {
           Image(this.advanced ? $r('app.media.dsh_queue_chevron_down_outline') :
             $r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_model_provider_editor_advanced')).fontSize(13)
+          Text($r('app.string.desktop_model_provider_editor_advanced')).fontSize(Fs.COMPACT)
         }
       }.key('desktopPiAiProviderAdvanced').height(28).padding({ left: 4, right: 6 })
         .accessibilitySelected(this.advanced).onClick((): void => {
@@ -288,7 +288,7 @@ export struct PiAiProviderSheet {
       Column({ space: 12 }) {
         if (this.existingDeclared) {
           Column({ space: 6 }) {
-            Text($r('app.string.desktop_model_provider_editor_display_name')).fontSize(12).lineHeight(18)
+            Text($r('app.string.desktop_model_provider_editor_display_name')).fontSize(Fs.CAPTION).lineHeight(18)
               .fontWeight(FontWeight.Medium).width('100%')
               .fontColor($r('sys.color.font_secondary'))
             TextInput({ text: this.draft.displayName, placeholder: this.existingDisplayNamePlaceholder || this.draft.route })
@@ -314,12 +314,12 @@ export struct PiAiProviderSheet {
       Blank().layoutWeight(1)
       Button(this.existingKeyClearApplied ? $r('app.string.desktop_model_provider_editor_close') :
         $r('app.string.desktop_model_provider_editor_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopPiAiProviderCancel').height(36).borderRadius(8).fontSize(14).padding({ left: 14, right: 14 })
+        .key('desktopPiAiProviderCancel').height(36).borderRadius(Radius.S).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 })
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .enabled(!this.busy).onClick((): void => { if (!this.busy) { this.onClose(); } })
       Button(this.busy ? $r('app.string.desktop_model_provider_editor_applying') :
         $r('app.string.desktop_model_provider_editor_apply'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
-        .key('desktopPiAiProviderSubmit').height(36).borderRadius(8).fontSize(14).fontWeight(FontWeight.Medium)
+        .key('desktopPiAiProviderSubmit').height(36).borderRadius(Radius.S).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
         .padding({ left: 16, right: 16 })
         .enabled(this.canSubmit()).onClick((): void => { if (this.canSubmit()) { this.onSubmit(); } })
     }.width('100%')
@@ -630,7 +630,7 @@ export struct PiAiProviderSheet {
   private ProtocolLabel() {
     Row({ space: 8 }) {
       Text(this.draft.api ? protocolLabel(this.draft.api) : $r('app.string.desktop_model_provider_editor_protocol_unset'))
-        .fontSize(14).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontSize(Fs.SECONDARY).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
     }.width('100%')
@@ -657,7 +657,7 @@ export struct PiAiProviderSheet {
       } else if (this.isInlineEdit()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           this.ProtocolLabel()
-        }.key('desktopPiAiProviderProtocol').width('100%').height(36).borderRadius(8)
+        }.key('desktopPiAiProviderProtocol').width('100%').height(36).borderRadius(Radius.S)
           .padding({ left: 10, right: 10 })
           .systemMaterial(controlMaterial())
           .enabled(this.canChangeModelFields()).bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
@@ -751,9 +751,9 @@ export struct PiAiProviderSheet {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_model_provider_editor_add_model')).fontSize(12)
+          Text($r('app.string.desktop_model_provider_editor_add_model')).fontSize(Fs.CAPTION)
         }
-      }.key('desktopPiAiProviderModelAdd').height(34).borderRadius(8)
+      }.key('desktopPiAiProviderModelAdd').height(34).borderRadius(Radius.S)
         .enabled(this.canChangeModelFields() && !this.discovering)
         .onClick((): void => { if (this.canChangeModelFields() && !this.discovering) { this.onAddModel(); } })
     } else {
@@ -785,7 +785,7 @@ export struct PiAiProviderSheet {
   @Builder
   private ExistingKeyField() {
     Column({ space: 6 }) {
-      Text($r('app.string.desktop_model_provider_editor_key')).fontSize(12).lineHeight(18)
+      Text($r('app.string.desktop_model_provider_editor_key')).fontSize(Fs.CAPTION).lineHeight(18)
         .fontWeight(FontWeight.Medium).width('100%')
         .fontColor($r('sys.color.font_secondary'))
       DesktopProviderSecret({ draft: this.keyDraft, placeholder: this.existingKeyPlaceholder(),
@@ -804,16 +804,16 @@ export struct PiAiProviderSheet {
         } })
       if (this.savedKeyCanClear()) {
         Button($r('app.string.desktop_model_provider_editor_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPiAiProviderKeyClear').height(28).fontSize(12).enabled(this.canTypeExistingKey())
+          .key('desktopPiAiProviderKeyClear').height(28).fontSize(Fs.CAPTION).enabled(this.canTypeExistingKey())
           .onClick((): void => { this.clearExistingKey(); })
       }
       if (this.existingKeyClearPending || this.existingKeyClearApplied) {
         Text(this.existingKeyClearApplied ? $r('app.string.desktop_model_provider_editor_key_clear_applied') :
           this.keyRef ? $r('app.string.desktop_model_provider_editor_key_clear_env', this.keyRef) :
-          $r('app.string.desktop_model_provider_editor_key_clear_pending')).fontSize(12).width('100%')
+          $r('app.string.desktop_model_provider_editor_key_clear_pending')).fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('sys.color.font_secondary'))
       } else if (this.keyConfigured && this.keyDraft.length === 0) {
-        Text($r('app.string.desktop_model_provider_editor_key_saved')).fontSize(12).width('100%')
+        Text($r('app.string.desktop_model_provider_editor_key_saved')).fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('sys.color.font_secondary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

@@ -1,4 +1,5 @@
 import { getBoolean, getRecord, getString } from 'connection';
+import { Fs } from 'appstate';
 
 interface DesktopPluginSourceTarget {
   spec: string;
@@ -38,7 +39,7 @@ export struct DesktopPluginBundleSource {
   @Builder
   private Fact(label: Resource, value: ResourceStr, key: string, code: boolean) {
     Row({ space: 16 }) {
-      Text(label).fontSize(13).lineHeight(20).fontColor($r('sys.color.font_secondary')).flexShrink(0)
+      Text(label).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).flexShrink(0)
       Text(value).key(key).fontSize(code ? 12 : 13).lineHeight(20)
         .fontFamily(code ? 'monospace' : '')
         .padding({ left: code ? 6 : 0, right: code ? 6 : 0, top: code ? 2 : 0, bottom: code ? 2 : 0 })
@@ -52,7 +53,7 @@ export struct DesktopPluginBundleSource {
   build() {
     if (this.facts !== undefined) {
       Column({ space: 12 }) {
-        Text($r('app.string.desktop_plugin_source_title')).fontSize(14).lineHeight(20).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_plugin_source_title')).fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium)
         Column() {
           this.Fact($r('app.string.desktop_plugin_source_code'), this.sourceText(this.facts),
             'desktopPluginSourceCode', this.facts.source !== undefined)

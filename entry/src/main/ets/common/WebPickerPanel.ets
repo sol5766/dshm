@@ -1,4 +1,5 @@
 import { uiMaterial } from '@kit.ArkUI';
+import { Fs, Radius } from 'appstate';
 
 export interface WebPickerRow {
   key: string;
@@ -51,7 +52,7 @@ struct WebPickerPanel {
   pickerRow(row: WebPickerRow, index: number) {
     if (row.group.length > 0 && (index === 0 || this.model.page.rows[index - 1].group !== row.group)) {
       Text(row.group)
-        .fontSize(12)
+        .fontSize(Fs.CAPTION)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.font_secondary'))
         .width('100%')
@@ -61,13 +62,13 @@ struct WebPickerPanel {
       Row({ space: 8 }) {
         Column({ space: 3 }) {
           Text(row.label)
-            .fontSize(15)
+            .fontSize(Fs.SUBHEAD)
             .fontColor($r('sys.color.font_primary'))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (row.detail.length > 0) {
             Text(row.detail)
-              .fontSize(12)
+              .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary'))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -77,7 +78,7 @@ struct WebPickerPanel {
         .layoutWeight(1)
         if (row.selected || row.drill) {
           Text(row.selected ? '✓' : '›')
-            .fontSize(16)
+            .fontSize(Fs.TITLE_S)
             .fontColor($r('sys.color.font_primary'))
         }
       }
@@ -85,7 +86,7 @@ struct WebPickerPanel {
     }
     .width('100%')
     .constraintSize({ minHeight: 42 })
-    .borderRadius(8)
+    .borderRadius(Radius.S)
     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
     .accessibilityText(row.detail.length > 0 ? row.label + ', ' + row.detail : row.label)
     .accessibilitySelected(row.selected)
@@ -97,7 +98,7 @@ struct WebPickerPanel {
     Column({ space: 6 }) {
       if (this.model.page.title.length > 0) {
         Text(this.model.page.title)
-          .fontSize(14)
+          .fontSize(Fs.SECONDARY)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
           .width('100%')
@@ -112,7 +113,7 @@ struct WebPickerPanel {
       }
       if (this.model.page.status.length > 0) {
         Text(this.model.page.status)
-          .fontSize(12)
+          .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .width('100%')
           .maxLines(3)
@@ -135,7 +136,7 @@ struct WebPickerPanel {
         .scrollBar(BarState.Auto)
       } else if (this.model.page.empty.length > 0 && this.model.page.status.length === 0) {
         Text(this.model.page.empty)
-          .fontSize(14)
+          .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
           .width('100%')
           .padding(10)

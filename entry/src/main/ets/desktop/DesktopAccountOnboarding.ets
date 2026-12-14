@@ -2,6 +2,7 @@ import { curves } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { desktopAccountLocale } from './DesktopAccountClient';
 import { motionDuration } from 'platform';
+import { Fs, Radius } from 'appstate';
 
 export type DesktopAccountOnboardingStep = 'welcome' | 'credit' | 'purpose' | 'process';
 export type DesktopAccountOnboardingPurpose = '' | 'office' | 'development' | 'both';
@@ -126,7 +127,7 @@ export struct DesktopAccountOnboarding {
       Text(title).key('desktopAccountOnboardingTitle').width('100%').fontSize(28).lineHeight(centered ? 39 : 48)
         .fontWeight(300).textAlign(centered ? TextAlign.Center : TextAlign.Start)
         .fontColor($r('sys.color.font_primary'))
-      Text(description).width('100%').fontSize(16).lineHeight(centered ? 22 : 28)
+      Text(description).width('100%').fontSize(Fs.TITLE_S).lineHeight(centered ? 22 : 28)
         .fontWeight(300).textAlign(centered ? TextAlign.Center : TextAlign.Start)
         .fontColor($r('sys.color.font_secondary'))
     }.width('100%')
@@ -135,10 +136,10 @@ export struct DesktopAccountOnboarding {
   @Builder
   private Action(label: Resource, key: string, primary: boolean, enabled: boolean, onAction: () => void) {
     Button(label, { type: ButtonType.Normal, buttonStyle: primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
-      .key(key).width('100%').height(44).fontSize(14).fontWeight(FontWeight.Medium)
+      .key(key).width('100%').height(44).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       .backgroundColor(primary ? $r('sys.color.brand') : $r('app.color.workspace_panel'))
       .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
-      .borderRadius(12)
+      .borderRadius(Radius.M)
       .fontColor(primary ? Color.White : $r('sys.color.font_primary'))
       .enabled(enabled && !this.finishing).onClick(onAction)
   }
@@ -184,9 +185,9 @@ export struct DesktopAccountOnboarding {
         if (this.amount) {
           Row({ space: 8 }) {
             if (this.amountLabel) {
-              Text(this.amountLabel).fontSize(13).fontColor($r('sys.color.font_secondary'))
+              Text(this.amountLabel).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
             }
-            Text(this.amount).key('desktopAccountOnboardingAmount').fontSize(16).fontWeight(FontWeight.Medium)
+            Text(this.amount).key('desktopAccountOnboardingAmount').fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
           }
         }
         this.CreditActions()
@@ -227,15 +228,15 @@ export struct DesktopAccountOnboarding {
                 Image($r('app.media.dsh_dock_check_inverse')).width(14).height(14).supportSvg2(true)
                   .accessibilityLevel('no')
               }
-            }.width(24).height(24).borderRadius(6).accessibilityLevel('no')
+            }.width(24).height(24).borderRadius(Radius.XS).accessibilityLevel('no')
             .border({ width: 2, color: this.chosen(card.id, false) ? card.accent : $r('app.color.workspace_border') })
             .backgroundColor(this.chosen(card.id, false) ? card.accent : Color.Transparent)
           }
         }.width('100%').height(40).margin({ bottom: 12 })
         // WebUI 卡片标题 20/28/400，说明 15/21/300（DesktopOnboarding.module.css:228-229）。
-        Text(card.title).width('100%').fontSize(20).lineHeight(28)
+        Text(card.title).width('100%').fontSize(Fs.TITLE_L).lineHeight(28)
           .fontColor($r('sys.color.font_primary'))
-        Text(card.description).width('100%').fontSize(15).lineHeight(21)
+        Text(card.description).width('100%').fontSize(Fs.SUBHEAD).lineHeight(21)
           .fontColor($r('sys.color.font_tertiary'))
       }.width('100%')
         .padding(this.wide() ? { left: 32.5, right: 32.5, top: 48.5, bottom: 64.5 } : 16)
@@ -300,15 +301,15 @@ export struct DesktopAccountOnboarding {
         Row({ space: 10 }) {
           Image($r('app.media.dsh_account_onboarding_back')).width(17).height(14).supportSvg2(true)
             .accessibilityLevel('no')
-          Text($r('app.string.desktop_account_onboarding_back')).fontSize(16).lineHeight(32)
+          Text($r('app.string.desktop_account_onboarding_back')).fontSize(Fs.TITLE_S).lineHeight(32)
             .fontColor($r('sys.color.font_secondary'))
         }
-      }.key('desktopAccountOnboardingBack').height(40).borderRadius(8).enabled(!this.finishing)
+      }.key('desktopAccountOnboardingBack').height(40).borderRadius(Radius.S).enabled(!this.finishing)
       .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack)
       Blank()
       Button($r('app.string.desktop_account_onboarding_skip'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopAccountOnboardingSkip').height(40).borderRadius(8).fontSize(16)
+        .key('desktopAccountOnboardingSkip').height(40).borderRadius(Radius.S).fontSize(Fs.TITLE_S)
         .fontColor($r('sys.color.font_secondary')).enabled(!this.finishing).onClick(this.onSkip)
     }.width('100%').height(52).constraintSize({ maxWidth: 1210 }).padding({ left: 16, right: 16 })
   }
@@ -322,7 +323,7 @@ export struct DesktopAccountOnboarding {
             else { this.Choices(this.step === 'process') }
             if (this.error) {
               Row({ space: 8 }) {
-                Text($r('app.string.desktop_account_onboarding_save_failed')).fontSize(13)
+                Text($r('app.string.desktop_account_onboarding_save_failed')).fontSize(Fs.COMPACT)
                   .fontColor($r('app.color.workspace_status_error'))
                 Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing).onClick(this.onRetry)

@@ -1,5 +1,6 @@
 import { desktopTranscriptRetrySeconds } from './DesktopTranscriptNoticesModel';
 import type { DesktopTranscriptFailure, DesktopTranscriptNotice } from './DesktopTranscriptNoticesModel';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTranscriptNoticeRow {
@@ -119,7 +120,7 @@ export struct DesktopTranscriptNoticeRow {
         }
       }.key(`desktopTranscriptRetry-${this.notice?.id ?? ''}`)
         .constraintSize({ maxWidth: '100%', minHeight: this.fontSize + 10 })
-        .padding({ left: 0, right: 3 }).borderRadius(8).focusOnTouch(false)
+        .padding({ left: 0, right: 3 }).borderRadius(Radius.S).focusOnTouch(false)
         .accessibilityText(this.retrySummary()).accessibilitySelected(this.detailsOpen)
         .onClick((): void => { this.detailsOpen = !this.detailsOpen; })
       if (this.detailsOpen) {
@@ -153,7 +154,7 @@ export struct DesktopTranscriptNoticeRow {
           .layoutWeight(1).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
       }.layoutWeight(1).alignItems(VerticalAlign.Top)
       if (this.statusCode().length > 0) {
-        Text(this.statusCode()).fontFamily(this.codeFamily).fontSize(11).lineHeight(16)
+        Text(this.statusCode()).fontFamily(this.codeFamily).fontSize(Fs.MICRO).lineHeight(16)
           .fontColor($r('sys.color.font_tertiary')).constraintSize({ maxWidth: '30%' })
           .copyOption(CopyOptions.LocalDevice)
       }

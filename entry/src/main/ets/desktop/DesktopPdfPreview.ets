@@ -4,6 +4,7 @@ import {
   clampDesktopDocumentZoom, DESKTOP_DOCUMENT_ZOOM_MAXIMUM, DESKTOP_DOCUMENT_ZOOM_MINIMUM
 } from './DesktopDocumentZoomModel';
 import type { DesktopDocumentViewState } from './DesktopDocumentZoomModel';
+import { Fs, Radius } from 'appstate';
 
 type DesktopPdfPhase = 'loading' | 'ready' | 'password' | 'failed';
 
@@ -32,7 +33,7 @@ export struct DesktopPdfPreview {
         }, (source: string): string => source)
       } else if (this.active) {
         Column({ space: 12 }) {
-          Text($r('app.string.desktop_pdf_unavailable')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_pdf_unavailable')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (this.onOpenSystem !== undefined) {
             Button($r('app.string.desktop_pdf_open_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPdfOpenSystem').onClick((): void => this.onOpenSystem?.())
@@ -210,14 +211,14 @@ struct DesktopPdfReader {
           .enabled(this.page > 1).focusOnTouch(false).accessibilityText($r('app.string.desktop_pdf_previous_page'))
           .onClick((): void => this.jump(this.page - 1))
         Text($r('app.string.desktop_pdf_page_count', this.page, this.pages)).key('desktopPdfPageCount')
-          .fontSize(12).fontColor($r('sys.color.font_secondary')).maxLines(1)
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).maxLines(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16)
             .supportSvg2(true).accessibilityLevel('no')
         }.key('desktopPdfNextPage').size({ width: 29, height: 30 }).borderRadius(7)
           .enabled(this.page < this.pages).focusOnTouch(false).accessibilityText($r('app.string.desktop_pdf_next_page'))
           .onClick((): void => this.jump(this.page + 1))
-      }.backgroundColor($r('app.color.workspace_panel')).borderRadius(999).padding({ left: 3, right: 3 })
+      }.backgroundColor($r('app.color.workspace_panel')).borderRadius(Radius.PILL).padding({ left: 3, right: 3 })
       DesktopDocumentZoomControls({ zoomScale: this.previewScale, fitWidth: this.fitWidth, keyPrefix: 'desktopPdfZoom',
         onZoom: (scale: number): void => this.changeZoom(scale), onFit: (): void => this.fit() })
     }.margin({ right: 12, bottom: 12 }).key('desktopPdfToolbar')
@@ -229,11 +230,11 @@ struct DesktopPdfReader {
       if (this.phase === 'loading') {
         LoadingProgress().width(22).height(22).accessibilityLevel('no')
         Text($r('app.string.desktop_pdf_loading')).key('desktopPdfLoading')
-          .fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       } else if (this.phase === 'password') {
         Text(this.wrongPassword ? $r('app.string.desktop_pdf_password_incorrect') :
           $r('app.string.desktop_pdf_password_required')).key('desktopPdfPasswordMessage')
-          .fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         TextInput({ text: this.password, placeholder: $r('app.string.desktop_pdf_password_placeholder') })
           .key('desktopPdfPassword').type(InputType.Password).width('100%').constraintSize({ maxWidth: 340 })
           .onChange((value: string): void => { this.password = value; })
@@ -242,7 +243,7 @@ struct DesktopPdfReader {
           .enabled(this.password.length > 0).key('desktopPdfUnlock').onClick((): void => { this.load(this.password); })
       } else {
         Text($r('app.string.desktop_pdf_load_failed')).key('desktopPdfLoadFailed')
-          .fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_pdf_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPdfRetry').onClick((): void => { this.load(''); })
       }

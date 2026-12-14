@@ -1,3 +1,5 @@
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from '../desktop/DesktopSurfaceTokens';
 export enum DesktopModelProviderBadge {
   NONE,
   MISSING,
@@ -39,7 +41,7 @@ export struct DesktopModelProviderRowHead {
       Row({ space: 6 }) {
         Circle().width(8).height(8).fill($r('sys.color.confirm')).accessibilityLevel('no')
         Text($r('app.string.desktop_model_provider_row_signed_in'))
-          .fontSize(13).lineHeight(20).fontColor($r('sys.color.confirm'))
+          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.confirm'))
       }.key('desktopModelProviderCredential-' + this.rowKey).flexShrink(0)
     } else if (this.credential !== DesktopModelProviderBadge.NONE) {
       Circle().key('desktopModelProviderCredential-' + this.rowKey).width(8).height(8).flexShrink(0)
@@ -54,13 +56,13 @@ export struct DesktopModelProviderRowHead {
   build() {
     Row({ space: 10 }) {
       Row({ space: 6 }) {
-        Text(this.label).fontSize(14).lineHeight(22).fontWeight(FontWeight.Medium)
+        Text(this.label).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).flexShrink(1).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.declared) {
           Text($r('app.string.desktop_model_provider_row_custom')).key('desktopModelProviderCustom-' + this.rowKey)
-            .fontSize(11).lineHeight(16).fontColor($r('sys.color.font_secondary')).flexShrink(0)
-            .padding({ top: 1, bottom: 1, left: 6, right: 6 }).borderRadius(4)
+            .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('sys.color.font_secondary')).flexShrink(0)
+            .padding({ top: 1, bottom: 1, left: 6, right: 6 }).borderRadius(DESKTOP_RADIUS_XS)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
         }
         this.CredentialBadge()
@@ -72,8 +74,8 @@ export struct DesktopModelProviderRowHead {
           if (this.editable) {
             Button($r('app.string.desktop_model_provider_row_edit'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopModelProviderEdit-' + this.rowKey).height(28).borderRadius(8)
-              .padding({ left: 10, right: 10 }).fontSize(12).fontColor($r('sys.color.font_primary'))
+              .key('desktopModelProviderEdit-' + this.rowKey).height(28).borderRadius(Radius.S)
+              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
               .border({ width: 0.5, color: $r('app.color.workspace_border') })
               .accessibilityText($r('app.string.desktop_model_provider_row_edit_named', this.providerName()))
               .accessibilitySelected(this.editing).onClick(this.onEdit)
@@ -81,8 +83,8 @@ export struct DesktopModelProviderRowHead {
           if (this.removable) {
             Button($r('app.string.desktop_model_provider_row_remove'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopModelProviderRemove-' + this.rowKey).height(28).borderRadius(8)
-              .padding({ left: 10, right: 10 }).fontSize(12).fontColor($r('sys.color.alert'))
+              .key('desktopModelProviderRemove-' + this.rowKey).height(28).borderRadius(Radius.S)
+              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.alert'))
               .accessibilityText($r('app.string.desktop_model_provider_row_remove_named', this.providerName()))
               .enabled(this.writable).onClick((): void => { if (this.writable) { this.onRemove(); } })
           }

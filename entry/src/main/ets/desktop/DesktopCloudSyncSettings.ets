@@ -8,6 +8,7 @@ import {
 import { DesktopCloudSyncActivity, DesktopCloudSyncOverview, DesktopCloudSyncPort, DesktopCloudPlugin,
   createDesktopCloudSyncPort } from './DesktopCloudSyncPort';
 import { DesktopCloudSyncRestore } from './DesktopCloudSyncRestore';
+import { Fs, Radius } from 'appstate';
 
 const SIGN_IN_FOCUS_ID: string = 'desktopCloudSignIn';
 
@@ -317,29 +318,29 @@ export struct DesktopCloudSyncSettings {
 
   @Builder
   private Heading(title: ResourceStr) {
-    Text(title).fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+    Text(title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
   }
 
   @Builder
   private Fact(title: ResourceStr, hint: ResourceStr, value: ResourceStr = '', color: ResourceColor = $r('sys.color.font_secondary')) {
     Row({ space: 16 }) {
       Column({ space: 2 }) {
-        Text(title).fontSize(14).fontColor($r('sys.color.font_primary'))
-        if (hint !== '') { Text(hint).fontSize(12).fontColor($r('sys.color.font_tertiary')) }
+        Text(title).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+        if (hint !== '') { Text(hint).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')) }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      if (value !== '') { Text(value).fontSize(14).fontColor(color) }
+      if (value !== '') { Text(value).fontSize(Fs.SECONDARY).fontColor(color) }
     }.width('100%').constraintSize({ minHeight: 44 }).padding({ top: 4, bottom: 4 })
   }
 
   @Builder
   private Scopes() {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(6) } }) {
-      Text($r('app.string.desktop_cloud_scope_sessions')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-      Text($r('app.string.desktop_cloud_scope_skills')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-      Text($r('app.string.desktop_cloud_scope_plugins')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-      Text($r('app.string.desktop_cloud_scope_runtime')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
-      Text($r('app.string.desktop_cloud_scope_secrets')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
-      Text($r('app.string.desktop_cloud_scope_paths')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_cloud_scope_sessions')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_cloud_scope_skills')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_cloud_scope_plugins')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_cloud_scope_runtime')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_cloud_scope_secrets')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_cloud_scope_paths')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     }.width('100%')
   }
 
@@ -351,11 +352,11 @@ export struct DesktopCloudSyncSettings {
         $r('app.string.desktop_cloud_account_label', this.view?.accountLabel ?? ''),
         this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('sys.color.confirm') : $r('sys.color.warning'))
       Button($r('app.string.desktop_cloud_signout'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopCloudSignOut').fontSize(13).height(32).onClick((): void => { this.signOut(); })
+        .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).onClick((): void => { this.signOut(); })
     } else {
       this.Fact($r('app.string.desktop_cloud_signed_out'), $r('app.string.desktop_cloud_signed_out_hint'))
       Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'))
-        .key('desktopCloudSignIn').id(SIGN_IN_FOCUS_ID).fontSize(13).height(34).enabled(!this.loginBusy)
+        .key('desktopCloudSignIn').id(SIGN_IN_FOCUS_ID).fontSize(Fs.COMPACT).height(34).enabled(!this.loginBusy)
         .onClick((): void => { this.confirmLogin(); })
     }
   }
@@ -368,7 +369,7 @@ export struct DesktopCloudSyncSettings {
         .width('100%').color(this.progress.failed > 0 ? $r('sys.color.warning') : $r('sys.color.confirm'))
       Text($r('app.string.desktop_cloud_progress_counts', this.progress.succeeded, this.progress.failed,
         this.progress.skipped, this.progress.succeeded + this.progress.failed + this.progress.skipped,
-        this.progress.total)).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+        this.progress.total)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     }.key('desktopCloudProgress').width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -385,15 +386,15 @@ export struct DesktopCloudSyncSettings {
       this.view?.cloudOk ? $r('sys.color.confirm') : $r('sys.color.warning'))
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_upload'))
-        .key('desktopCloudUpload').fontSize(13).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
+        .key('desktopCloudUpload').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
         .onClick((): void => { this.sync(true); })
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_pull'),
         { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopCloudPull').fontSize(13).height(34).enabled(!this.busy && !this.running)
+        .key('desktopCloudPull').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running)
         .onClick((): void => { this.sync(false); })
     }.width('100%')
     Text(this.view?.lastSyncText ? $r('app.string.desktop_cloud_last_sync', this.view?.lastSyncText ?? '') :
-      $r('app.string.desktop_cloud_never_synced')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      $r('app.string.desktop_cloud_never_synced')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
     if (this.running && (this.progress.stage || this.progress.note)) { this.Progress() }
   }
 
@@ -408,17 +409,17 @@ export struct DesktopCloudSyncSettings {
       this.unitText('plugin_manifest', (this.view?.pluginCount ?? 0) > 0 ?
         $r('app.string.desktop_cloud_plugin_count', this.view?.pluginCount ?? 0) : $r('app.string.desktop_cloud_no_plugins')))
     Button($r('app.string.desktop_cloud_restore'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key('desktopCloudRestore').height(32).fontSize(13).onClick((): void => { this.openRestore(); })
+      .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).onClick((): void => { this.openRestore(); })
     this.Scopes()
   }
 
   build() {
     Column({ space: 9 }) {
       if (this.view === undefined) {
-        Text($r('app.string.desktop_cloud_not_ready')).fontSize(13).fontColor($r('sys.color.font_tertiary'))
+        Text($r('app.string.desktop_cloud_not_ready')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
       } else {
         if (this.notice !== '') {
-          Text(this.notice).key('desktopCloudNotice').fontSize(13).width('100%').padding(8).borderRadius(8)
+          Text(this.notice).key('desktopCloudNotice').fontSize(Fs.COMPACT).width('100%').padding(8).borderRadius(Radius.S)
             .fontColor(this.noticeError ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
             .backgroundColor($r('app.color.workspace_panel'))
         }

@@ -1,5 +1,6 @@
 import { DesktopPluginMaintenance } from './DesktopPluginMaintenance';
 import { DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopPluginMaintenanceDialog {
@@ -47,7 +48,7 @@ export struct DesktopPluginMaintenanceDialog {
     Column({ space: 14 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_plugin_remove_title', this.model.title)).key('desktopPluginRemoveTitle')
-          .fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
@@ -55,7 +56,7 @@ export struct DesktopPluginMaintenanceDialog {
           .accessibilityText($r('app.string.a11y_close_plugin_maintenance')).onClick(this.onClose)
       }.width('100%')
       Text($r('app.string.desktop_plugin_remove_description')).key('desktopPluginRemoveDescription')
-        .width('100%').fontSize(14).lineHeight(21).fontColor($r('sys.color.font_secondary'))
+        .width('100%').fontSize(Fs.SECONDARY).lineHeight(21).fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Button($r('app.string.desktop_plugin_maintenance_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginRemoveCancel').defaultFocus(true).onClick(this.onClose)
@@ -78,37 +79,37 @@ export struct DesktopPluginMaintenanceDialog {
   private UpdateDialog() {
     Column({ space: 14 }) {
       Text($r('app.string.desktop_plugin_maintenance_update'))
-        .fontSize(18).lineHeight(26).fontWeight(600).width('100%')
-      Text(this.model.title).width('100%').fontSize(14).lineHeight(22)
+        .fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).width('100%')
+      Text(this.model.title).width('100%').fontSize(Fs.SECONDARY).lineHeight(22)
       Text(this.model.fromVersion + ' → ' + this.model.toVersion)
-        .width('100%').fontSize(14).lineHeight(22).fontColor($r('sys.color.font_secondary'))
+        .width('100%').fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary'))
       if (this.model.catalog !== undefined) {
         Column({ space: 4 }) {
-          Text($r('app.string.desktop_plugin_catalog_source')).fontSize(13)
+          Text($r('app.string.desktop_plugin_catalog_source')).fontSize(Fs.COMPACT)
           Text(this.model.catalog.fromSource).key('desktopPluginMaintenanceSourceFrom')
-            .fontSize(12).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
           Text(this.model.catalog.targetSpec).key('desktopPluginMaintenanceSourceTo')
-            .fontSize(12).fontColor($r('sys.color.brand')).copyOption(CopyOptions.LocalDevice)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).copyOption(CopyOptions.LocalDevice)
         }.key('desktopPluginMaintenanceSourceChange').width('100%').alignItems(HorizontalAlign.Start)
       }
       if (this.model.phase === 'confirm') {
         Text($r('app.string.desktop_plugin_maintenance_update_note'))
-          .width('100%').fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .width('100%').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       } else if (this.model.phase === 'running') {
         Row({ space: 8 }) {
           LoadingProgress().width(20).height(20).accessibilityLevel('no')
-          Text(this.stepLabel()).key('desktopPluginMaintenanceStep').fontSize(14)
+          Text(this.stepLabel()).key('desktopPluginMaintenanceStep').fontSize(Fs.SECONDARY)
         }.width('100%')
       } else if (this.model.phase === 'done') {
-        Text(this.resultLabel()).width('100%').key('desktopPluginMaintenanceResult').fontSize(14)
+        Text(this.resultLabel()).width('100%').key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY)
         if (this.model.compatibility !== undefined) {
           DesktopPluginCompatibilityNotice({ problem: this.model.compatibility })
         } else if (this.model.problem) {
-          Text(this.model.problem).width('100%').fontSize(13).fontColor($r('app.color.workspace_status_error'))
+          Text(this.model.problem).width('100%').fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
         }
         if (this.model.restore) {
           Text(this.restoreLabel())
-            .key('desktopPluginMaintenanceRestore').width('100%').fontSize(13)
+            .key('desktopPluginMaintenanceRestore').width('100%').fontSize(Fs.COMPACT)
         }
       }
       if (this.model.output) {
@@ -117,7 +118,7 @@ export struct DesktopPluginMaintenanceDialog {
           .onClick((): void => { this.showOutput = !this.showOutput; })
         if (this.showOutput) {
           Scroll() {
-            Text(this.model.output).width('100%').fontFamily(this.codeFamily).fontSize(12).copyOption(CopyOptions.LocalDevice)
+            Text(this.model.output).width('100%').fontFamily(this.codeFamily).fontSize(Fs.CAPTION).copyOption(CopyOptions.LocalDevice)
           }.width('100%').constraintSize({ maxHeight: 160 })
           .fadingEdge(true)
         }

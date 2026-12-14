@@ -1,4 +1,5 @@
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopTimelineHelp {
@@ -12,8 +13,8 @@ export struct DesktopTimelineHelp {
   @Builder
   private HelpText() {
     Column({ space: 7 }) {
-      if (this.summary) { Text(this.summary).fontSize(13).fontWeight(FontWeight.Medium) }
-      Text(this.message).fontSize(12)
+      if (this.summary) { Text(this.summary).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium) }
+      Text(this.message).fontSize(Fs.CAPTION)
     }.key(this.popupKey).constraintSize({ maxWidth: 320 }).padding(12).alignItems(HorizontalAlign.Start)
   }
 

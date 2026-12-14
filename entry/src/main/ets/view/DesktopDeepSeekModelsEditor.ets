@@ -1,5 +1,5 @@
 import { image } from '@kit.ImageKit';
-import { emptyModelRow, Fs, Sp } from 'appstate';
+import { emptyModelRow, Fs, Sp, Radius } from 'appstate';
 import type { PiAiModelRow } from 'appstate';
 import { desktopDeepSeekCatalogProblem } from '../desktop/DesktopDeepSeekCatalog';
 import { desktopPiAiModelDrop, desktopPiAiModelInsertionIndex } from '../desktop/DesktopPiAiModelOrder';
@@ -213,7 +213,7 @@ export struct DesktopDeepSeekModelsEditor {
           if (this.overridden) {
             Button($r('app.string.desktop_model_catalog_restore'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopDeepSeekModelsRestore').fontSize(Fs.CAPTION).height(32).borderRadius(8)
+              .key('desktopDeepSeekModelsRestore').fontSize(Fs.CAPTION).height(32).borderRadius(Radius.S)
               .enabled(!this.disabled).onClick((): void => { this.restore(); })
           }
         }.width('100%')
@@ -227,7 +227,7 @@ export struct DesktopDeepSeekModelsEditor {
             Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
             Text($r('app.string.desktop_deepseek_catalog_add')).fontSize(Fs.CAPTION)
           }
-        }.key('desktopDeepSeekModelAdd').height(34).borderRadius(8).enabled(!this.disabled)
+        }.key('desktopDeepSeekModelAdd').height(34).borderRadius(Radius.S).enabled(!this.disabled)
           .onClick((): void => { this.add(); })
         if (this.overridden && desktopDeepSeekCatalogProblem(this.rows) !== '') {
           Text(desktopDeepSeekCatalogProblem(this.rows)).key('desktopDeepSeekModelsError').width('100%')

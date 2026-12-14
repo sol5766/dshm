@@ -3,6 +3,7 @@ import { SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT, SETTINGS_MUTATE_ENDPOINT
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
 import { controlMaterial } from 'platform';
+import { Fs, Radius } from 'appstate';
 import { desktopNewRetryPolicy, desktopRetryChange, desktopRetryDraft, desktopRetryMode, readDesktopRetryDocument,
   switchDesktopRetryMode } from './DesktopRetryPolicyModel';
 import type { DesktopRetryChange, DesktopRetryDocument, DesktopRetryDraft,
@@ -229,10 +230,10 @@ export struct DesktopRetryPolicy {
   @Builder
   private NumberField(field: DesktopRetryField) {
     Column({ space: 4 }) {
-      Text(fieldLabel(field.key)).fontSize(13).width('100%')
+      Text(fieldLabel(field.key)).fontSize(Fs.COMPACT).width('100%')
       TextInput({ text: this.draft.texts[field.key] ?? '',
         placeholder: field.fallback === undefined ? '' : String(field.fallback) })
-        .key('desktopRetryPolicyField-' + field.key).fontSize(14).width('100%').height(36)
+        .key('desktopRetryPolicyField-' + field.key).fontSize(Fs.SECONDARY).width('100%').height(36)
         .enabled(this.canEdit()).accessibilityText(this.accessibilityLabel(fieldLabel(field.key)))
         .onChange((value: string): void => { this.changeText(field.key, value); })
     }.width('100%')
@@ -241,7 +242,7 @@ export struct DesktopRetryPolicy {
   @Builder
   private CodeFields() {
     Column({ space: 6 }) {
-      Text($r('app.string.desktop_model_retry_codes')).fontSize(13).width('100%')
+      Text($r('app.string.desktop_model_retry_codes')).fontSize(Fs.COMPACT).width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(this.draft.knownCodes, (code: string): void => {
           Row({ space: 4 }) {
@@ -249,7 +250,7 @@ export struct DesktopRetryPolicy {
               .key('desktopRetryPolicyCode-' + code).accessibilityText(this.accessibilityLabel(codeLabel(code)))
               .enabled(this.canEdit() && (this.draft.codes.length > 1 || !this.draft.codes.includes(code)))
               .onChange((enabled: boolean): void => { this.chooseCode(code, enabled); })
-            Text(codeLabel(code)).fontSize(13)
+            Text(codeLabel(code)).fontSize(Fs.COMPACT)
           }.height(32).padding({ right: 12 })
         }, (code: string): string => code)
       }.width('100%')
@@ -276,7 +277,7 @@ export struct DesktopRetryPolicy {
         Row({ space: 6 }) {
           Image(this.backoffOpen ? $r('app.media.dsh_queue_chevron_up_outline') :
             $r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-          Text($r('app.string.desktop_model_retry_backoff')).fontSize(13)
+          Text($r('app.string.desktop_model_retry_backoff')).fontSize(Fs.COMPACT)
         }
       }.key('desktopRetryPolicyBackoff').onClick((): void => { this.backoffOpen = !this.backoffOpen; })
       if (this.backoffOpen) {
@@ -291,23 +292,23 @@ export struct DesktopRetryPolicy {
 
   build() {
     Column({ space: 8 }) {
-      Text($r('app.string.desktop_model_retry_title')).fontSize(14).fontWeight(FontWeight.Medium).width('100%')
+      Text($r('app.string.desktop_model_retry_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).width('100%')
       if (this.document !== undefined && !this.unsupported) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Row({ space: 8 }) {
-            Text(this.modeText(this.draft.mode)).fontSize(14).layoutWeight(1).textAlign(TextAlign.Start)
+            Text(this.modeText(this.draft.mode)).fontSize(Fs.SECONDARY).layoutWeight(1).textAlign(TextAlign.Start)
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
           }.width('100%')
         }.key('desktopRetryPolicyMode').enabled(this.canEdit()).height(36).width('100%')
-          .borderRadius(8).padding({ left: 12, right: 12 }).systemMaterial(controlMaterial())
+          .borderRadius(Radius.S).padding({ left: 12, right: 12 }).systemMaterial(controlMaterial())
           .bindMenu(desktopSettingsChoiceMenu(this.modeItems()), desktopMenuOptions(Placement.BottomLeft))
         if (this.draft.mode === 'always') {
-          Text($r('app.string.desktop_model_retry_always_hint')).fontSize(12)
+          Text($r('app.string.desktop_model_retry_always_hint')).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_secondary')).width('100%')
         }
         this.PolicyFields()
         if (this.currentChange().problem) {
-          Text(this.warning()).key('desktopRetryPolicyValidation').fontSize(12)
+          Text(this.warning()).key('desktopRetryPolicyValidation').fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.warning')).width('100%')
         }
         if (this.document?.writable === true && !this.draftOnly) {
@@ -317,7 +318,7 @@ export struct DesktopRetryPolicy {
             .onClick((): void => { this.save(); })
         }
       } else if (this.unsupported) {
-        Text($r('app.string.desktop_model_retry_unavailable')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_model_retry_unavailable')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         if (this.onFallback !== undefined) {
           Button($r('app.string.desktop_model_retry_open_value'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .onClick((): void => { this.onFallback?.(); })
@@ -325,7 +326,7 @@ export struct DesktopRetryPolicy {
       }
       if (this.loading || this.saving) { LoadingProgress().width(20).height(20) }
       if (this.failure) {
-        Text(this.failure).key('desktopRetryPolicyError').fontSize(12)
+        Text(this.failure).key('desktopRetryPolicyError').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.warning')).width('100%')
         if (!this.loading && (this.conflict || this.document === undefined)) {
           Button($r('app.string.desktop_model_retry_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })

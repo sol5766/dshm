@@ -2,6 +2,8 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { controlMaterial } from 'platform';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import type { DesktopAccountNotice, DesktopAccountNoticeAction } from './DesktopAccountNotices';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 @Component
 export struct DesktopAccountNoticeCard {
@@ -27,11 +29,11 @@ export struct DesktopAccountNoticeCard {
   build() {
     Stack({ alignContent: Alignment.Top }) {
       if (this.behind >= 2) {
-        Row().width('94%').height(17).borderRadius(999).backgroundColor($r('app.color.workspace_selection'))
+        Row().width('94%').height(17).borderRadius(Radius.PILL).backgroundColor($r('app.color.workspace_selection'))
           .accessibilityLevel('no')
       }
       if (this.behind >= 1) {
-        Row().width('97%').height(17).borderRadius(999).margin({ top: this.behind >= 2 ? 4 : 0 })
+        Row().width('97%').height(17).borderRadius(Radius.PILL).margin({ top: this.behind >= 2 ? 4 : 0 })
           .backgroundColor($r('app.color.workspace_panel')).accessibilityLevel('no')
       }
       Column({ space: 8 }) {
@@ -39,13 +41,13 @@ export struct DesktopAccountNoticeCard {
         Row({ space: 2 }) {
           Image($r('app.media.dsh_account_notice')).width(14).height(14).supportSvg2(true)
             .accessibilityLevel('no')
-          Text(this.notice.title).key('desktopAccountNoticeTitle').fontSize(14).lineHeight(20)
+          Text(this.notice.title).key('desktopAccountNoticeTitle').fontSize(Fs.SECONDARY).lineHeight(20)
             .fontWeight(500).layoutWeight(1)
         }.width('100%').alignItems(VerticalAlign.Top)
         if (this.notice.body) {
           Scroll() {
             Text(this.notice.body).key('desktopAccountNoticeBody').width('100%')
-              .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_secondary'))
+              .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary'))
           }.width('100%').constraintSize({ maxHeight: this.copyHeight }).scrollBar(BarState.Auto)
           .fadingEdge(true)
         }
@@ -54,7 +56,7 @@ export struct DesktopAccountNoticeCard {
             ForEach(this.notice.actions, (action: DesktopAccountNoticeAction, index: number): void => {
               Button(action.label, { buttonStyle: action.primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
                 // WebUI AccountNotifications.module.css:12 `.action{font:inherit}`（卡片 14/22）。
-                .key('desktopAccountNoticeAction-' + index).fontSize(14).constraintSize({ minHeight: 28, maxWidth: '100%' })
+                .key('desktopAccountNoticeAction-' + index).fontSize(Fs.SECONDARY).constraintSize({ minHeight: 28, maxWidth: '100%' })
                 .onClick((): void => {
                   if (action.target === 'dismiss') { this.onDismiss(this.notice.id); }
                   else { this.onAccount(this.notice.id); }
@@ -63,7 +65,7 @@ export struct DesktopAccountNoticeCard {
           }.width('100%')
         }
       }.key('desktopAccountNotice').width('100%').padding(20).margin({ top: Math.min(2, this.behind) * 4 })
-        .borderRadius(16).shadow({ radius: 16, color: '#28000000', offsetY: 3 })
+        .borderRadius(Radius.L).shadow({ radius: 16, color: '#28000000', offsetY: 3 })
         .backgroundColor(controlMaterial() === undefined ? $r('app.color.workspace_panel') : undefined)
         .systemMaterial(controlMaterial()).alignItems(HorizontalAlign.Start)
         .onVisibleAreaChange([0], (visible: boolean): void => { this.onVisibility(visible); })
@@ -71,7 +73,7 @@ export struct DesktopAccountNoticeCard {
       // 关闭钮绝对定位在卡片内边距区（6/6），图标 10。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close')).width(10).height(10).accessibilityLevel('no')
-      }.key('desktopAccountNoticeClose').width(18).height(18).padding(4).borderRadius(4)
+      }.key('desktopAccountNoticeClose').width(18).height(18).padding(4).borderRadius(DESKTOP_RADIUS_XS)
         .backgroundColor(Color.Transparent).position({ top: 6, right: 6 })
         .accessibilityText($r('app.string.desktop_account_notice_close'))
         .onClick((): void => { this.onDismiss(this.notice.id); })

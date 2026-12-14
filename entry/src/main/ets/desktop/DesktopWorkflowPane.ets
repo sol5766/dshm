@@ -3,6 +3,7 @@ import { desktopSubagentFromSummary } from './DesktopSubagents';
 import type { DesktopSubagentEntry } from './DesktopSubagents';
 import { desktopWorkflowAbnormal, DesktopWorkflowStatus } from './DesktopWorkflowTimeline';
 import type { DesktopWorkflowMember, DesktopWorkflowPhase, DesktopWorkflowView } from './DesktopWorkflowTimeline';
+import { Fs, Radius } from 'appstate';
 
 enum WorkflowMode { CLEAN, RUNNING, ABNORMAL }
 
@@ -89,9 +90,9 @@ struct WorkflowMemberRow {
     // 成员行：WorkflowRunPanel.module.css:167-182（min-h24、gap12、14/24），:250-260（状态 13/20、宽 64、右对齐）。
     Row({ space: 12 }) {
       WorkflowStatusIndicator({ status: this.member.status })
-      Text(this.member.label || $r('app.string.desktop_workflow_empty_member')).fontSize(14).lineHeight(24).layoutWeight(1)
+      Text(this.member.label || $r('app.string.desktop_workflow_empty_member')).fontSize(Fs.SECONDARY).lineHeight(24).layoutWeight(1)
         .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Text(statusLabel(this.member.status)).fontSize(13).lineHeight(20).width(64).textAlign(TextAlign.End)
+      Text(statusLabel(this.member.status)).fontSize(Fs.COMPACT).lineHeight(20).width(64).textAlign(TextAlign.End)
         .fontColor($r('sys.color.font_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
     }.width('100%').height(24)
   }
@@ -102,7 +103,7 @@ struct WorkflowMemberRow {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL, type: ButtonType.Normal }) {
           this.Label()
         }.key('desktopWorkflowMemberOpen-' + this.member.sequence).height(24).width('100%')
-          .padding({ left: 4, right: 4 }).borderRadius(6).focusOnTouch(false)
+          .padding({ left: 4, right: 4 }).borderRadius(Radius.XS).focusOnTouch(false)
           .onFocus((): void => { this.focused = true; this.onFocused(); })
           .onBlur((): void => { this.focused = false; this.onBlurred(); })
           .onClick((): void => {
@@ -236,15 +237,15 @@ export struct DesktopWorkflowPane {
             .rotate({ angle: this.openPhases.includes(phase.key) ? 90 : 0 })
             .draggable(false).supportSvg2(true).accessibilityLevel('no')
           Text(phase.label === undefined ? $r('app.string.desktop_workflow_unphased') :
-            phase.label || $r('app.string.desktop_workflow_empty_phase')).fontSize(13)
+            phase.label || $r('app.string.desktop_workflow_empty_phase')).fontSize(Fs.COMPACT)
             .fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '42%' })
           this.Separator()
-          Text($r('app.string.desktop_workflow_members', phase.members.length)).fontSize(12).layoutWeight(1)
+          Text($r('app.string.desktop_workflow_members', phase.members.length)).fontSize(Fs.CAPTION).layoutWeight(1)
             .fontColor($r('sys.color.font_secondary')).maxLines(1)
-          Text(this.phaseSummary(phase)).fontSize(11).fontColor($r('sys.color.font_secondary'))
+          Text(this.phaseSummary(phase)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }.width('100%')
-      }.key('desktopWorkflowPhase-' + phase.key).height(32).padding({ left: 4, right: 8 }).width('100%').borderRadius(6)
+      }.key('desktopWorkflowPhase-' + phase.key).height(32).padding({ left: 4, right: 8 }).width('100%').borderRadius(Radius.XS)
         .focusOnTouch(false).accessibilitySelected(this.openPhases.includes(phase.key))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
         .onClick((): void => { this.togglePhase(phase.key); })
@@ -264,23 +265,23 @@ export struct DesktopWorkflowPane {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16)
             .rotate({ angle: this.expanded ? 90 : 0 }).draggable(false).supportSvg2(true).accessibilityLevel('no')
-          Text(this.view.name).fontSize(13).fontWeight(FontWeight.Medium)
+          Text(this.view.name).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
             .constraintSize({ maxWidth: '42%' }).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           this.Separator()
-          Text($r('app.string.desktop_workflow_members', this.view.memberCount)).fontSize(13).layoutWeight(1)
+          Text($r('app.string.desktop_workflow_members', this.view.memberCount)).fontSize(Fs.COMPACT).layoutWeight(1)
             .maxLines(1).fontColor($r('sys.color.font_secondary'))
           WorkflowStatusIndicator({ status: this.view.status })
-          Text(statusLabel(this.view.status)).key('desktopWorkflowRunStatus').fontSize(11)
+          Text(statusLabel(this.view.status)).key('desktopWorkflowRunStatus').fontSize(Fs.MICRO)
             .fontColor($r('sys.color.font_primary'))
         }.width('100%')
       }.key('desktopWorkflowRun-' + this.runId).width('100%').height(32).padding({ left: 8, right: 8 })
         // 运行头 r8→12（WorkflowRunPanel.module.css:8-19 `.runHeader`，radius-md）。
-        .borderRadius(12).backgroundColor($r('app.color.workspace_panel')).accessibilitySelected(this.expanded)
+        .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel')).accessibilitySelected(this.expanded)
         .focusOnTouch(false).onClick((): void => { this.toggleRun(); })
       if (this.expanded) {
         if (this.view.phases.length === 0) {
-          Text($r('app.string.desktop_workflow_empty_run')).fontSize(12)
+          Text($r('app.string.desktop_workflow_empty_run')).fontSize(Fs.CAPTION)
             .padding({ left: 22 }).width('100%').fontColor($r('sys.color.font_secondary'))
         } else {
           Column() {

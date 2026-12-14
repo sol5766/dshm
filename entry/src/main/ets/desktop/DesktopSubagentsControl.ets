@@ -7,6 +7,8 @@ import { desktopSubagentCatalog, desktopSubagentRows, desktopSubagentTokenLabel 
 import type { DesktopSubagentEntry, DesktopSubagentRow } from './DesktopSubagents';
 import { desktopTeamBoardVisible } from './DesktopTeam';
 import type { DesktopTeam, DesktopTeamTask } from './DesktopTeam';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const FOLD_LIMIT: number = 5;
 const HOVER_DELAY_MS: number = 500;
@@ -113,10 +115,10 @@ struct DesktopSessionPanelListFold {
             $r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.width(16)
-        Text(this.label).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+        Text(this.label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         Blank().layoutWeight(1)
       }.width('100%')
-    }.key(this.rowKey).height(28).width('100%').borderRadius(8).padding({ left: 6, right: 6 })
+    }.key(this.rowKey).height(28).width('100%').borderRadius(Radius.S).padding({ left: 6, right: 6 })
       .accessibilityText(this.accessibleLabel).accessibilitySelected(this.unfolded).onClick(this.onToggle)
   }
 }
@@ -312,19 +314,19 @@ export struct DesktopSubagentsControl {
   @Builder
   private BranchNotice(node: DesktopSubagentTreeRow, id: string) {
     if (this.expanded.includes(id) && this.branch(id)?.state === 'loading' && this.children(id).length === 0) {
-      Text($r('app.string.desktop_subagent_panel_loading')).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text($r('app.string.desktop_subagent_panel_loading')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         .padding({ left: 6, right: 6, top: 4, bottom: 4 })
     } else if (this.branch(id)?.state === 'error') {
       Row({ space: 8 }) {
-        Text(this.branch(id)?.error || $r('app.string.desktop_subagent_panel_load_error')).layoutWeight(1).fontSize(12)
+        Text(this.branch(id)?.error || $r('app.string.desktop_subagent_panel_load_error')).layoutWeight(1).fontSize(Fs.CAPTION)
           .fontColor($r('app.color.workspace_status_error'))
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_subagent_panel_retry')).fontSize(12)
+            Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)
           }
-        }.key('desktopSubagentRetry-' + id).height(24).padding({ left: 4, right: 4 }).borderRadius(4)
+        }.key('desktopSubagentRetry-' + id).height(24).padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
           .onClick((): void => { if (this.owns(node)) { this.loadBranch(id); } })
       }.width('100%').padding({ left: 6, right: 6, top: 4, bottom: 4 })
     }
@@ -443,25 +445,25 @@ struct DesktopPanelSubagentRow {
   @Builder
   private Details() {
     Column({ space: 8 }) {
-      Text(this.row.title).fontSize(14).lineHeight(20).fontColor('#FFFFFF')
+      Text(this.row.title).fontSize(Fs.SECONDARY).lineHeight(20).fontColor('#FFFFFF')
       if (this.namedOwner()) {
-        Text($r('app.string.desktop_subagent_panel_owner', this.namedOwner())).fontSize(12).lineHeight(16)
+        Text($r('app.string.desktop_subagent_panel_owner', this.namedOwner())).fontSize(Fs.CAPTION).lineHeight(16)
           .fontColor(HOVER_SECONDARY).maxLines(6)
       }
       Row({ space: 8 }) {
         Circle().width(7).height(7).fill(this.dot()).accessibilityLevel('no')
-        Text(this.activity()).fontSize(12).lineHeight(20).fontColor(HOVER_TERTIARY)
+        Text(this.activity()).fontSize(Fs.CAPTION).lineHeight(20).fontColor(HOVER_TERTIARY)
       }
       if (this.row.tokens !== undefined || this.row.settledMs !== undefined) {
         Row({ space: 12 }) {
           if (this.row.tokens !== undefined) {
-            Text(desktopSubagentTokenLabel(this.row.tokens)).fontSize(12).lineHeight(20).fontColor(HOVER_TERTIARY)
+            Text(desktopSubagentTokenLabel(this.row.tokens)).fontSize(Fs.CAPTION).lineHeight(20).fontColor(HOVER_TERTIARY)
           }
           if (this.row.settledMs !== undefined) {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true)
                 .draggable(false).accessibilityLevel('no')
-              Text(subagentPanelDuration(this.row, this.nowMs, true)).fontSize(12).fontColor(HOVER_TERTIARY)
+              Text(subagentPanelDuration(this.row, this.nowMs, true)).fontSize(Fs.CAPTION).fontColor(HOVER_TERTIARY)
             }
           }
         }
@@ -471,7 +473,7 @@ struct DesktopPanelSubagentRow {
 
   @Builder
   private AsideTip() {
-    Text($r('app.string.desktop_subagent_panel_open_sidebar')).fontSize(12).fontColor('#FFFFFF').padding(6)
+    Text($r('app.string.desktop_subagent_panel_open_sidebar')).fontSize(Fs.CAPTION).fontColor('#FFFFFF').padding(6)
   }
 
   @Builder
@@ -479,10 +481,10 @@ struct DesktopPanelSubagentRow {
     Row({ space: 8 }) {
       Row() { Circle().width(7).height(7).fill(this.dot()).accessibilityLevel('no') }
         .width(16).height(20).justifyContent(FlexAlign.Center)
-      Text(this.row.title).fontSize(13).lineHeight(20).layoutWeight(1).maxLines(1)
+      Text(this.row.title).fontSize(Fs.COMPACT).lineHeight(20).layoutWeight(1).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_primary'))
       if (this.row.settledMs !== undefined) {
-        Text(subagentPanelDuration(this.row, this.nowMs, false)).fontSize(12)
+        Text(subagentPanelDuration(this.row, this.nowMs, false)).fontSize(Fs.CAPTION)
           .lineHeight(20).fontColor($r('sys.color.font_tertiary'))
       }
     }.width('100%')
@@ -494,7 +496,7 @@ struct DesktopPanelSubagentRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
             .rotate({ angle: this.branchExpanded ? 90 : 0 }).draggable(false).accessibilityLevel('no')
-        }.key('desktopSubagentExpand-' + this.row.entry.id).width(16).height(20).padding(0).borderRadius(4)
+        }.key('desktopSubagentExpand-' + this.row.entry.id).width(16).height(20).padding(0).borderRadius(DESKTOP_RADIUS_XS)
           .focusable(false).accessibilitySelected(this.branchExpanded)
           .accessibilityText(this.branchExpanded ? $r('app.string.desktop_subagent_panel_collapse', this.row.title) :
             $r('app.string.desktop_subagent_panel_expand', this.row.title)).onClick(this.onExpand)
@@ -506,20 +508,20 @@ struct DesktopPanelSubagentRow {
       } else {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Identity()
-        }.key('desktopSubagentOpen-' + this.row.entry.id).layoutWeight(1).height(28).padding(0).borderRadius(8)
+        }.key('desktopSubagentOpen-' + this.row.entry.id).layoutWeight(1).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText(this.accessibleRow()).onClick(this.onOpen)
           .onKeyPreIme((event: KeyEvent): boolean => this.onBranchKey(event))
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
-        }.key('desktopSubagentAside-' + this.row.entry.id).width(16).height(24).padding(0).borderRadius(4)
+        }.key('desktopSubagentAside-' + this.row.entry.id).width(16).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
           .accessibilityText($r('app.string.desktop_subagent_panel_open_sidebar_aria', this.row.title)).onClick(this.onAside)
           .onHover((value: boolean): void => { this.asideHovering = value; this.updateHover(); })
           .bindPopup(this.showAsideTip, { builder: this.AsideTip(), placement: Placement.BottomRight, targetSpace: 4,
             popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
             systemMaterial: dialogMaterial() })
       }
-    }.width('100%').height(28).padding({ left: 6, right: 6 }).borderRadius(8)
+    }.width('100%').height(28).padding({ left: 6, right: 6 }).borderRadius(Radius.S)
       .onHover((value: boolean): void => { this.hovering = value; this.updateHover(); })
       .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,
         popupColor: HOVER_COLOR, enableArrow: false, focusable: false, mask: false, autoCancel: false,
@@ -573,7 +575,7 @@ export struct DesktopSharedTasksSection {
           Row({ space: 8 }) {
             Circle().width(7).height(7).fill($r('app.color.workspace_status_error')).accessibilityLevel('no')
             Text($r('app.string.desktop_team_panel_failure', this.team?.failure ?? ''))
-              .fontSize(12).lineHeight(18).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+              .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
           }.key('desktopTeamFailure').width('100%').padding({ left: 6, right: 6, top: 5, bottom: 5 })
         }
         ForEach(this.tasks().length > FOLD_LIMIT + 1 && !this.unfolded ?
@@ -633,16 +635,16 @@ struct DesktopPanelTeamTaskRow {
   @Builder
   private Details() {
     Column({ space: 8 }) {
-      Text(this.task.subject).fontSize(14).lineHeight(20).fontColor('#FFFFFF')
-      Text($r('app.string.desktop_team_panel_hover_owner', this.ownerName())).fontSize(12).lineHeight(16)
+      Text(this.task.subject).fontSize(Fs.SECONDARY).lineHeight(20).fontColor('#FFFFFF')
+      Text($r('app.string.desktop_team_panel_hover_owner', this.ownerName())).fontSize(Fs.CAPTION).lineHeight(16)
         .fontColor(HOVER_SECONDARY).maxLines(6)
       if (this.task.description) {
-        Text(this.task.description).fontSize(12).lineHeight(16).fontColor(HOVER_SECONDARY)
+        Text(this.task.description).fontSize(Fs.CAPTION).lineHeight(16).fontColor(HOVER_SECONDARY)
           .maxLines(6).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       Row({ space: 8 }) {
         Circle().width(7).height(7).fill(this.dot()).accessibilityLevel('no')
-        Text(this.status()).fontSize(12).lineHeight(20).fontColor(HOVER_TERTIARY)
+        Text(this.status()).fontSize(Fs.CAPTION).lineHeight(20).fontColor(HOVER_TERTIARY)
       }
     }.padding(10).constraintSize({ maxWidth: 260 }).alignItems(HorizontalAlign.Start)
   }
@@ -654,10 +656,10 @@ struct DesktopPanelTeamTaskRow {
           Row() { Circle().width(7).height(7).fill(this.dot()).accessibilityLevel('no') }
             .width(16).height(20).justifyContent(FlexAlign.Center)
           if (this.expanded) {
-            Text(this.task.subject).fontSize(13).lineHeight(20).layoutWeight(1)
+            Text(this.task.subject).fontSize(Fs.COMPACT).lineHeight(20).layoutWeight(1)
               .fontColor($r('sys.color.font_primary'))
           } else {
-            Text(this.task.subject).fontSize(13).lineHeight(20).layoutWeight(1).maxLines(1)
+            Text(this.task.subject).fontSize(Fs.COMPACT).lineHeight(20).layoutWeight(1).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_primary'))
           }
           Row() {
@@ -667,7 +669,7 @@ struct DesktopPanelTeamTaskRow {
           }.width(16).height(20).justifyContent(FlexAlign.Center)
         }.width('100%').alignItems(this.expanded ? VerticalAlign.Top : VerticalAlign.Center)
       }.key('desktopTeamTask-' + this.task.id).width('100%').constraintSize({ minHeight: 28 })
-        .padding({ left: 6, right: 6, top: 4, bottom: 4 }).borderRadius(8)
+        .padding({ left: 6, right: 6, top: 4, bottom: 4 }).borderRadius(Radius.S)
         .accessibilityText(this.task.subject).accessibilityDescription(this.status()).accessibilitySelected(this.expanded)
         .onClick(this.onToggle).onHover((value: boolean): void => { this.hover(value); })
         .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,
@@ -676,10 +678,10 @@ struct DesktopPanelTeamTaskRow {
       if (this.expanded) {
         Column({ space: 6 }) {
           if (this.task.description) {
-            Text(this.task.description).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_secondary')).width('100%')
+            Text(this.task.description).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary')).width('100%')
           }
           Text($r('app.string.desktop_team_panel_hover_owner', this.ownerName())).key('desktopTeamTaskOwner-' + this.task.id)
-            .fontSize(12).lineHeight(18).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(Fs.CAPTION).lineHeight(18).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor($r('sys.color.font_secondary')).width('100%')
         }.key('desktopTeamTaskDetail-' + this.task.id).width('100%').alignItems(HorizontalAlign.Start)
           .padding({ left: 30, right: 6, bottom: 8 })

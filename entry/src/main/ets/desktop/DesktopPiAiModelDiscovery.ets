@@ -8,6 +8,7 @@ import { desktopAdoptDiscoveredModels, desktopInitialDiscoveredModelIds,
   desktopPiAiProbeProblem, desktopPiAiProbeRequest, readDesktopDiscoveredPiAiModels } from './DesktopPiAiDiscoveryModel';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchKeys } from './DesktopPluginComponentSearch';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopPiAiModelDiscovery {
@@ -260,29 +261,29 @@ export struct DesktopPiAiModelDiscovery {
   private Picker() {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_model_discover_title')).fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_model_discover_title')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopModelDiscoveryClose').width(28).height(28).padding(0).borderRadius(8)
+        }.key('desktopModelDiscoveryClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closePicker(); })
       }.width('100%')
-      Text($r('app.string.desktop_model_discover_description')).fontSize(14).lineHeight(22).width('100%')
+      Text($r('app.string.desktop_model_discover_description')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
         .fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         TextInput({ text: this.query, placeholder: $r('app.string.desktop_model_discover_search') })
-          .key('desktopModelDiscoverySearch').defaultFocus(true).height(34).fontSize(14).layoutWeight(1)
+          .key('desktopModelDiscoverySearch').defaultFocus(true).height(34).fontSize(Fs.SECONDARY).layoutWeight(1)
           .accessibilityText($r('app.string.desktop_model_discover_search')).onChange((text: string): void => {
             this.queryChanged(text);
           })
         Button(this.allVisibleSelected() ? $r('app.string.desktop_model_discover_deselect_all') :
           $r('app.string.desktop_model_discover_select_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopModelDiscoverySelectVisible').height(34).fontSize(13)
+          .key('desktopModelDiscoverySelectVisible').height(34).fontSize(Fs.COMPACT)
           .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); })
       }.width('100%')
       if (this.visibleCandidates.length === 0) {
         Text(this.searchPending ? $r('app.string.desktop_model_discover_search_pending') : this.searchFailed ?
           $r('app.string.desktop_model_discover_search_failed') : $r('app.string.desktop_model_discover_no_matches'))
-          .key('desktopModelDiscoverySearchStatus').fontSize(13).width('100%').padding(12)
+          .key('desktopModelDiscoverySearchStatus').fontSize(Fs.COMPACT).width('100%').padding(12)
           .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
       } else {
         List({ space: 2 }) {
@@ -293,24 +294,24 @@ export struct DesktopPiAiModelDiscovery {
                   .key('desktopModelDiscoveryOption-' + model.id).select(this.selected.includes(model.id))
                   .accessibilityText(model.id).accessibilityDescription(model.name)
                   .onChange((checked: boolean): void => { this.selectModel(model.id, checked); })
-                Text(model.id).fontFamily(this.codeFamily).fontSize(13).maxLines(1)
+                Text(model.id).fontFamily(this.codeFamily).fontSize(Fs.COMPACT).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                   .onClick((): void => { this.selectModel(model.id, !this.selected.includes(model.id)); })
-              }.width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(12)
+              }.width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
             }
           }, (model: PiAiModelRow): string => model.id)
         }.width('100%').height(Math.min(320, this.visibleCandidates.length * 36)).scrollBar(BarState.Auto)
         .fadingEdge(true)
       }
       if (this.wouldClear()) {
-        Text($r('app.string.desktop_model_discover_keep_one')).fontSize(13).width('100%')
+        Text($r('app.string.desktop_model_discover_keep_one')).fontSize(Fs.COMPACT).width('100%')
           .fontColor($r('sys.color.font_secondary'))
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_model_discover_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelDiscoveryCancel').height(36).borderRadius(12).onClick((): void => { this.closePicker(); })
+          .key('desktopModelDiscoveryCancel').height(36).borderRadius(Radius.M).onClick((): void => { this.closePicker(); })
         Button($r('app.string.desktop_model_discover_apply'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelDiscoveryApply').enabled(!this.searchPending && !this.wouldClear()).height(36).borderRadius(12)
+          .key('desktopModelDiscoveryApply').enabled(!this.searchPending && !this.wouldClear()).height(36).borderRadius(Radius.M)
           .onClick((): void => { this.applySelection(); })
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopModelDiscoveryDialog').width('100%').padding(24)
@@ -333,13 +334,13 @@ export struct DesktopPiAiModelDiscovery {
       Row() {
         Button(this.probing ? $r('app.string.desktop_model_discover_loading') : $r('app.string.desktop_model_discover_fetch'),
           { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopModelDiscoveryFetch').fontSize(13).height(32)
+          .key('desktopModelDiscoveryFetch').fontSize(Fs.COMPACT).height(32)
           .accessibilityDescription(this.blockedDescription())
           .enabled(this.host !== undefined && !this.unavailable && !this.probing && this.blockedLabel() === '')
           .onClick((): void => { this.fetchModels(); })
       }.width('100%').justifyContent(FlexAlign.End)
       if (this.probeError !== '') {
-        Text(this.probeError).key('desktopModelDiscoveryError').fontSize(13).width('100%')
+        Text(this.probeError).key('desktopModelDiscoveryError').fontSize(Fs.COMPACT).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
     }.width('100%')

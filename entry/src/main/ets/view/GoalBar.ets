@@ -16,7 +16,7 @@
  * | 形状未识别/失败 | `未读取`（三级色）——**这是最要紧的一条**：把"读不到"说成"没有"会让用户以为目标丢了 |
  */
 
-import { Fs, SessionHub, Sp } from 'appstate';
+import { Fs, SessionHub, Sp, Radius } from 'appstate';
 
 @Component
 export struct GoalBar {
@@ -59,11 +59,11 @@ export struct GoalBar {
       Image($r('app.media.dsh_dock_goal')).width(16).height(16).supportSvg2(true)
         .accessibilityLevel('no')
       Text($r('app.string.desktop_goal_title'))
-        .fontSize(13).lineHeight(24).fontWeight(FontWeight.Medium)
+        .fontSize(Fs.COMPACT).lineHeight(24).fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.font_primary'))
         .maxLines(1)
       Text(this.goalLine())
-        .fontSize(13).lineHeight(20)
+        .fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor(this.goalColor())
         .layoutWeight(1)
         .maxLines(1)
@@ -72,7 +72,7 @@ export struct GoalBar {
     .width('100%')
     .height(36)
     .padding({ left: 12, right: 5, top: 4, bottom: 4 })
-    .borderRadius(12)
+    .borderRadius(Radius.M)
     .backgroundColor($r('app.color.workspace_panel'))
     .border({ width: 0.5, color: $r('app.color.workspace_border') })
   }

@@ -4,6 +4,7 @@ import { desktopHostProblem } from './DesktopHostActions';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopPresetVisible } from './DesktopCodingTools';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
 
 interface DesktopAgentPresetChoice {
   id: string;
@@ -172,7 +173,7 @@ export struct DesktopAgentPresetPicker {
   private Caption() {
     Image($r('app.media.dsh_agent_preset_outline')).width(14).height(14).supportSvg2(true)
       .draggable(false).accessibilityLevel('no')
-    Text(this.currentName()).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    Text(this.currentName()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor($r('sys.color.font_secondary')).flexShrink(1)
   }
 
@@ -188,7 +189,7 @@ export struct DesktopAgentPresetPicker {
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
                 .accessibilityLevel('no')
             }
-          }.key('desktopAgentPresetPicker').height(28).padding({ left: 8, right: 8 }).borderRadius(8).focusOnTouch(false)
+          }.key('desktopAgentPresetPicker').height(28).padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
           .accessibilityGroup(true).accessibilitySelected(this.open)
           .accessibilityText($r('app.string.desktop_a11y_agent_preset_picker'))
           .enabled(!this.busy && this.available().length > 0).onClick((): void => {

@@ -4,6 +4,7 @@ import { DesktopContextMessageBody } from './DesktopContextMessageRow';
 import { DEFAULT_DESKTOP_TYPOGRAPHY } from './DesktopTheme';
 import type { DesktopTypography } from './DesktopTheme';
 import { desktopUserMessageClockParts } from './DesktopUserMessageActionsModel';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTurnTriggerRow {
@@ -75,7 +76,7 @@ export struct DesktopTurnTriggerRow {
       Image(this.icon()).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       Text(this.title()).fontSize(this.typography.textSize).fontFamily(this.typography.textFamily)
         .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-      Text(this.time()).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+      Text(this.time()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
         .rotate({ angle: this.expanded ? 180 : 0 }).accessibilityLevel('no')
     }.width('100%').alignItems(VerticalAlign.Center)
@@ -91,13 +92,13 @@ export struct DesktopTurnTriggerRow {
       } else if (this.row !== undefined) {
         Column() {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) { this.Header() }
-            .key('desktopTurnTriggerDisclosure-' + this.row.id).width('100%').borderRadius(12)
+            .key('desktopTurnTriggerDisclosure-' + this.row.id).width('100%').borderRadius(Radius.M)
             .padding({ left: 16, right: 16, top: 12, bottom: 12 })
             .accessibilityText(this.title()).accessibilitySelected(this.expanded).focusOnTouch(false)
             .onClick((): void => { this.expanded = !this.expanded; })
           if (this.expanded) {
             Column({ space: 8 }) {
-              Text($r('app.string.desktop_turn_trigger_explanation')).fontSize(12)
+              Text($r('app.string.desktop_turn_trigger_explanation')).fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_secondary'))
               Scroll() {
                 DesktopContextMessageBody({ row: this.row, forceNotice: true,
@@ -108,7 +109,7 @@ export struct DesktopTurnTriggerRow {
             }.key('desktopTurnTriggerBody-' + this.row.id)
               .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 40, right: 16, bottom: 12 })
           }
-        }.width('100%').borderRadius(12).border({ width: 0.5, color: $r('app.color.workspace_border') })
+        }.width('100%').borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
           .backgroundColor($r('app.color.workspace_panel'))
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)

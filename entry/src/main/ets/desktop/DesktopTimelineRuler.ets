@@ -13,6 +13,8 @@ import { DesktopTimelineRulerIndex, DesktopTimelineScale, desktopTimelineLiveAnc
   TIMELINE_RULER_REPORT_FONT_SIZE, TIMELINE_RULER_WEEK
 } from './DesktopTimelineRulerModel';
 import type { DesktopTimelineRulerBlock, DesktopTimelineRulerTick } from './DesktopTimelineRulerModel';
+import { Fs } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const RULER_WIDTH: number = 52;
 const MIN_COLUMN: number = 48;
@@ -459,7 +461,7 @@ export struct DesktopTimelineRuler {
       Row({ space: 4 }) {
         Circle({ width: 6, height: 6 }).fill(level < this.configured.length ? LEVEL_COLORS[level] : Color.Transparent)
           .stroke(LEVEL_COLORS[level]).strokeWidth(1).accessibilityLevel('no')
-        Text(this.periodText(this.span(level))).fontSize(11).maxLines(1)
+        Text(this.periodText(this.span(level))).fontSize(Fs.MICRO).maxLines(1)
       }.justifyContent(FlexAlign.Center).width('100%')
     }.key('desktopTimelineRulerLevel-' + level).width(this.columnWidth(level)).height(36).padding(0)
       .backgroundColor(this.focusLevel === level ? $r('app.color.workspace_panel') : Color.Transparent)
@@ -477,16 +479,16 @@ export struct DesktopTimelineRuler {
         if (this.columnWidth(block.report.level) >= 104 && block.height >= 34) {
           if (block.height > 60) {
             Text(this.clockText(block.report.end) + ' · ' + this.periodText(block.report.end - block.report.start))
-              .fontSize(10).fontColor($r('sys.color.font_secondary')).width('100%')
+              .fontSize(Fs.CAPTION_XS).fontColor($r('sys.color.font_secondary')).width('100%')
           }
           Text(block.report.progress[0] ?? '').fontSize(TIMELINE_RULER_REPORT_FONT_SIZE).maxLines(block.height > 70 ? 3 : 1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         } else if (block.height > 15) {
-          Text('↗').fontSize(11).fontColor($r('sys.color.font_secondary'))
+          Text('↗').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }
       }.alignItems(HorizontalAlign.Start).width('100%').height('100%')
         .padding({ left: 5, right: 4, top: Math.max(0, this.scrollTop - block.top) + (block.height > 34 ? 4 : 0) })
-    }.width(this.columnWidth(block.report.level) - 6).height(block.height).padding(0).borderRadius(4).clip(true)
+    }.width(this.columnWidth(block.report.level) - 6).height(block.height).padding(0).borderRadius(DESKTOP_RADIUS_XS).clip(true)
       .position({ x: this.leading(block.report.level) + 3, y: block.top })
       .backgroundColor($r('app.color.workspace_panel')).borderWidth({ left: 3 })
       .borderColor(block.report.source === 'no-activity' ? $r('sys.color.comp_divider') : LEVEL_COLORS[block.report.level])
@@ -522,7 +524,7 @@ export struct DesktopTimelineRuler {
   build() {
     Column({ space: 7 }) {
       Text($r('app.string.desktop_timeline_scroll_hint')).key('desktopTimelineScrollHint')
-        .width('100%').fontSize(11).fontColor($r('sys.color.font_tertiary'))
+        .width('100%').fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
       Row({ space: 5 }) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_document_zoom_minus')).width(14).height(14).supportSvg2(true)
@@ -532,7 +534,7 @@ export struct DesktopTimelineRuler {
           .accessibilityText($r('app.string.desktop_timeline_zoom_out'))
           .onClick((): void => { this.adjustZoom(-1, this.viewport / 2); })
         Text($r('app.string.desktop_timeline_zoom_value', Math.round(this.timeScale().density)))
-          .key('desktopTimelineRulerZoomValue').fontSize(11).fontColor($r('sys.color.font_secondary'))
+          .key('desktopTimelineRulerZoomValue').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
             .accessibilityLevel('no')
@@ -543,14 +545,14 @@ export struct DesktopTimelineRuler {
         Blank()
         if (this.pinned || this.scrollTop > 0) {
           Button(this.unread ? $r('app.string.desktop_timeline_now_new') : $r('app.string.desktop_timeline_now'),
-            { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(12).height(30).key('desktopTimelineRulerReturnNow')
+            { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION).height(30).key('desktopTimelineRulerReturnNow')
             .onClick((): void => { this.now(); })
         }
       }.width('100%')
       Scroll(this.horizontal) {
         Column() {
           Row() {
-            Text($r('app.string.desktop_timeline_time_axis')).width(RULER_WIDTH).textAlign(TextAlign.Center).fontSize(11)
+            Text($r('app.string.desktop_timeline_time_axis')).width(RULER_WIDTH).textAlign(TextAlign.Center).fontSize(Fs.MICRO)
             ForEach(this.levels, (level: number): void => { this.Level(level) }, (level: number): string => String(level))
           }.height(36).width(this.rulerWidth()).borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))
           Stack() {
@@ -586,7 +588,7 @@ export struct DesktopTimelineRuler {
         .onAreaChange((_old: Area, area: Area): void => { this.measureWidth(Number(area.width)); })
         .onDidScroll((_offset: number, _state: ScrollState): void => { this.saveHorizontal(); })
       if (this.empty) {
-        Text($r('app.string.desktop_timeline_empty_window')).width('100%').fontSize(12)
+        Text($r('app.string.desktop_timeline_empty_window')).width('100%').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         if (this.reports.some((row: DesktopTimelineReport): boolean => row.end <= this.liveAnchor())) {
           Button($r('app.string.desktop_timeline_jump_last'), { buttonStyle: ButtonStyleMode.TEXTUAL })

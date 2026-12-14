@@ -1,5 +1,6 @@
 import { composerMaterial } from 'platform';
 import { DesktopTodoItem, DesktopTodoStatus, desktopTodoCounts } from './DesktopTodoModel';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTodoDock {
@@ -46,9 +47,9 @@ export struct DesktopTodoDock {
             .accessibilityLevel('no')
         }.width(16).height(16)
         Text($r('app.string.desktop_todo_title'))
-          .fontSize(13).lineHeight(24).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          .fontSize(Fs.COMPACT).lineHeight(24).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
         Text(this.progressLabel()).key('desktopTodoSummary').layoutWeight(1)
-          .fontSize(13).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image(this.expanded ? $r('app.media.dsh_queue_chevron_down_outline') :
           $r('app.media.dsh_queue_chevron_up_outline')).width(14).height(14).supportSvg2(true)
@@ -79,7 +80,7 @@ export struct DesktopTodoDock {
         ForEach(this.todos, (item: DesktopTodoItem, index: number): void => {
           Row({ space: 10 }) {
             this.Status(item, index)
-            Text(item.content).layoutWeight(1).fontSize(13).lineHeight(20)
+            Text(item.content).layoutWeight(1).fontSize(Fs.COMPACT).lineHeight(20)
               .fontColor($r('sys.color.font_secondary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           }.key('desktopTodoRow-' + index).width('100%').alignItems(VerticalAlign.Center)
         }, (item: DesktopTodoItem, index: number): string => index + ':' + item.status + ':' + item.content)
@@ -98,7 +99,7 @@ export struct DesktopTodoDock {
         }.key('desktopTodoDock').width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
           // WebUI 的 TodoPanel .root 是 border:0 + --dsw-radius-lg(16) + --dsw-elevation-panel
           // （TodoPanel.module.css）。原生此前用 12 圆角 + 0.5 发丝描边替代阴影。
-          .padding({ top: 6, bottom: 6, left: 12, right: 12 }).borderRadius(16)
+          .padding({ top: 6, bottom: 6, left: 12, right: 12 }).borderRadius(Radius.L)
           // 仓库暂无阴影 token 资源，按现有面板浮层的统一做法取系统 elevation（ShadowStyle.OUTER_DEFAULT_MD），
           // 与 DesktopQuotaNotice / DesktopSessionFeedbackToast 的卡片阴影一致；写在 clip 之前（同 AboutPanel 的顺序）。
           .shadow(this.dockMaterial === undefined ? ShadowStyle.OUTER_DEFAULT_MD : undefined).clip(true)

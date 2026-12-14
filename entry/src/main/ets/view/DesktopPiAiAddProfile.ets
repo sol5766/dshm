@@ -15,6 +15,7 @@ import type { DesktopPiAiExistingProfile } from '../desktop/DesktopPiAiEditModel
 import { readDesktopRetryDocument } from '../desktop/DesktopRetryPolicyModel';
 import type { DesktopRetryChange, DesktopRetryDocument } from '../desktop/DesktopRetryPolicyModel';
 import { PiAiProviderSheet, PiAiSheetMode } from './PiAiProviderSheet';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopPiAiAddProfile {
@@ -267,7 +268,7 @@ export struct DesktopPiAiAddProfile {
     Column({ space: Sp.S }) {
       if (this.candidate?.editable === false) {
         Text(this.unavailableMessage())
-          .key('desktopCatalogProviderUnavailable').width('100%').fontSize(13).fontColor($r('sys.color.alert'))
+          .key('desktopCatalogProviderUnavailable').width('100%').fontSize(Fs.COMPACT).fontColor($r('sys.color.alert'))
         Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderCancel').onClick(this.onCancel)
       } else {

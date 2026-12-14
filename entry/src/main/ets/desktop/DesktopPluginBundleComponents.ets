@@ -5,6 +5,7 @@ import { desktopWorktreeComponentSettingsId } from './DesktopPluginSettingsModel
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchKeys } from './DesktopPluginComponentSearch';
 import { DesktopPluginEntrySwitch, desktopPluginEntryStatus } from './DesktopPluginEntrySwitch';
+import { Fs, Radius } from 'appstate';
 
 export interface DesktopPluginComponent {
   rowId: string;
@@ -71,15 +72,15 @@ struct DesktopPluginBundleComponentRow {
       DesktopPluginArtwork({ icon: this.row.component.artwork, packageName: this.row.component.module, component: true,
         artworkSize: 30 })
       Column({ space: 4 }) {
-        Text(this.row.component.title).fontSize(14).fontWeight(FontWeight.Medium)
-        Text(this.row.component.description || this.row.component.module).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(this.row.component.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+        Text(this.row.component.description || this.row.component.module).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
-          .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(12)
+          .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(Fs.CAPTION)
           .fontColor(this.row.enabled && this.row.phase === 'failed' ?
             $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
         if (this.row.enabled && this.row.phase === 'failed' && this.row.diagnostic) {
           Text(this.row.diagnostic).key('desktopPluginComponentDiagnostic-' + this.row.component.rowId)
-            .width('100%').fontSize(12).fontColor($r('app.color.workspace_status_error'))
+            .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
             .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -100,7 +101,7 @@ struct DesktopPluginBundleComponentRow {
           onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> => this.onToggle(id, enabled)
         })
       }
-    }.key('desktopPluginComponent-' + this.row.component.rowId).width('100%').padding(10).borderRadius(12)
+    }.key('desktopPluginComponent-' + this.row.component.rowId).width('100%').padding(10).borderRadius(Radius.M)
       .backgroundColor($r('app.color.workspace_panel'))
   }
 }
@@ -221,9 +222,9 @@ export struct DesktopPluginBundleComponents {
   build() {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_plugin_component_search_title')).fontSize(16).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_plugin_component_search_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
         if (this.rows.length > 0) {
-          Text(this.partsSummary()).key('desktopPluginComponentCounts').fontSize(12).fontColor($r('sys.color.font_tertiary'))
+          Text(this.partsSummary()).key('desktopPluginComponentCounts').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.End)
         }
       }.width('100%')
@@ -237,13 +238,13 @@ export struct DesktopPluginBundleComponents {
         this.ComponentRowItem(row.component.rowId)
       }, (row: DesktopPluginComponentView): string => row.component.rowId)
       if (this.rows.length === 0) {
-        Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(13)
+        Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
       } else if (this.searchFailed) {
-        Text($r('app.string.desktop_plugin_component_search_error')).fontSize(13)
+        Text($r('app.string.desktop_plugin_component_search_error')).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
       } else if (!this.searchPending && this.shownRows.length === 0) {
-        Text($r('app.string.desktop_plugin_component_search_no_matches')).key('desktopPluginComponentsNoMatches').fontSize(13)
+        Text($r('app.string.desktop_plugin_component_search_no_matches')).key('desktopPluginComponentsNoMatches').fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
       }
     }.key('desktopPluginBundleComponents').width('100%').alignItems(HorizontalAlign.Start)

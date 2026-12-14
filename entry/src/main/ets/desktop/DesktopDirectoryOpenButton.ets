@@ -4,6 +4,8 @@ import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopOpenInAppTitle, desktopOpenInAppDefaultLabel, desktopOpenInAppMoreLabel,
   desktopFileOpenLabel, desktopFileRevealLabel, desktopFileAppsError } from './DesktopOpenInApp';
 import type { DesktopDirectoryOpenTarget, DesktopOpenInAppOption } from './DesktopOpenInApp';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const DIRECTORY_OPEN_TOOLTIP_DELAY_MS: number = 500;
 
@@ -233,7 +235,7 @@ export struct DesktopDirectoryOpenButton {
 
   @Builder
   private OpenTooltip() {
-    Text(this.tooltipText).fontSize(12).fontColor($r('sys.color.font_primary'))
+    Text(this.tooltipText).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
@@ -462,7 +464,7 @@ export struct DesktopDirectoryOpenButton {
      * 底色/阴影/材质统一交给 popup（`choicePopup`），API<26 时 popup 用默认底色兜底。
      */
     .backgroundColor(Color.Transparent)
-    .borderRadius(16)
+    .borderRadius(Radius.L)
   }
 
   build() {
@@ -480,7 +482,7 @@ export struct DesktopDirectoryOpenButton {
                 .width(this.prominent ? 18 : 13).height(this.prominent ? 18 : 13)
                 .supportSvg2(true).draggable(false).accessibilityLevel('no')
               if (this.isFile() && this.prominent) {
-                Text(this.primaryLabel()).fontSize(14).margin({ left: 6 })
+                Text(this.primaryLabel()).fontSize(Fs.SECONDARY).margin({ left: 6 })
                   .fontColor($r('sys.color.font_primary'))
               }
             }
@@ -489,7 +491,7 @@ export struct DesktopDirectoryOpenButton {
         .key(this.mainId()).id(this.mainId())
         .width(this.prominent ? 'auto' : 24).height(this.prominent ? 36 : 24)
         .padding(this.prominent ? { left: 9, right: 9 } : 0)
-        .borderRadius(4).backgroundColor(Color.Transparent)
+        .borderRadius(DESKTOP_RADIUS_XS).backgroundColor(Color.Transparent)
         .focusOnTouch(false).enabled(!this.isDisabled())
         .accessibilityText(this.primaryAccessibilityText())
         .onHover((hovered: boolean): void => { this.mainHovered = hovered; this.syncTooltip(); })
@@ -524,7 +526,7 @@ export struct DesktopDirectoryOpenButton {
               .supportSvg2(true).draggable(false).accessibilityLevel('no')
           }
           .key(this.moreId()).id(this.moreId())
-          .width(24).height(this.prominent ? 36 : 24).padding(0).borderRadius(4).backgroundColor(Color.Transparent)
+          .width(24).height(this.prominent ? 36 : 24).padding(0).borderRadius(DESKTOP_RADIUS_XS).backgroundColor(Color.Transparent)
           .border({ width: { left: 0.5 }, color: $r('app.color.workspace_border') })
           .focusOnTouch(false).enabled(!this.isDisabled())
           .accessibilityText(this.moreLabel())

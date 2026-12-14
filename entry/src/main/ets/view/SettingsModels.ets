@@ -37,6 +37,7 @@ import { DesktopPiAiAddProfile } from './DesktopPiAiAddProfile';
 import { desktopModelProviderBadge, DesktopModelProviderRowHead } from './DesktopModelProviderRowHead';
 import { DesktopModelProviderRemoval } from './DesktopModelProviderRemoval';
 import type { DesktopModelProviderRemovalTarget } from './DesktopModelProviderRemoval';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 
 
 /**
@@ -404,7 +405,7 @@ export struct SettingsModels {
           // E2 D-H8：目录行 0.5 描边 + r16 + padding 6，去掉底色（ModelsSection.module.css:521-530 .modelEntry；l4 用单档 workspace_border 近似）。
           .padding(6)
           .borderRadius(Radius.L)
-          .borderWidth(0.5).borderColor($r('app.color.workspace_border'))
+          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
           .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText($r('app.string.desktop_model_provider_models_row',
             m.modelName.length > 0 ? m.modelName : m.modelId,
@@ -447,7 +448,7 @@ export struct SettingsModels {
             onEdit: (): void => { this.toggleNativeEditor(provider); },
             onRemove: (): void => { this.removeNativeProvider(provider); } })
           if (this.nativeRow(provider)?.error) {
-            Text(this.nativeRow(provider)?.error ?? '').key('desktopModelProviderError-' + provider).width('100%').fontSize(12)
+            Text(this.nativeRow(provider)?.error ?? '').key('desktopModelProviderError-' + provider).width('100%').fontSize(Fs.CAPTION)
               .fontColor($r('app.color.workspace_status_error'))
           }
           if (this.providerModels(provider).length > 0) {
@@ -484,13 +485,13 @@ export struct SettingsModels {
                   onSaved: (): void => { this.finishNativeEditor(provider, this.nativeRow(provider)?.displayName ?? '', true); } })
               } else {
                 Text($r('app.string.desktop_model_provider_advanced_file', this.nativeRow(provider)?.namespace ?? '')).width('100%')
-                  .fontSize(13).fontColor($r('sys.color.font_secondary'))
+                  .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
                 Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                   .onClick((): void => { this.closeInlineEdit(); })
               }
             }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
           }
-        }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(20)
+        }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.XL)
           .backgroundColor($r('app.color.desktop_settings_panel'))
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
       }
@@ -526,7 +527,7 @@ export struct SettingsModels {
             // D-04：模型页补分区标题（16/24/500），标题块与引言间距 4，引言改三级色
             // （W:dsh-client-ui-settings-models ModelsSection.module.css:14-27 + .sectionHeader gap:4）。
             Column({ space: 4 }) {
-              Text(settingsSectionLabelRes('settings.models')).width('100%').fontSize(16).lineHeight(24)
+              Text(settingsSectionLabelRes('settings.models')).width('100%').fontSize(Fs.TITLE_S).lineHeight(24)
                 .fontWeight(FontWeight.Medium)
               Text($r('app.string.desktop_model_provider_intro')).width('100%').fontSize(Fs.SECONDARY)
                 .lineHeight(22)
@@ -768,7 +769,7 @@ export struct SettingsModels {
         if (this.settingsHost !== undefined) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 6 }) {
-              Text($r('app.string.desktop_model_retry_title')).fontSize(13)
+              Text($r('app.string.desktop_model_retry_title')).fontSize(Fs.COMPACT)
               Image(this.expandedPiAiRetry === p.route ? $r('app.media.dsh_queue_chevron_up_outline') :
                 $r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             }

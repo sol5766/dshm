@@ -4,6 +4,7 @@ import { previewDesktopTimelineCheckpoint } from './DesktopTimelineCheckpoint';
 import type { DesktopTimelineCheckpointPreview } from './DesktopTimelineCheckpoint';
 import { pickDesktopTimelineCheckpoint } from './DesktopTimelineTransferIO';
 import { controlMaterial } from 'platform';
+import { Fs } from 'appstate';
 
 export interface DesktopTimelineImportRequest {
   id: string;
@@ -111,21 +112,21 @@ export struct DesktopTimelineTransferDialog {
 
   build() {
     Column({ space: 12 }) {
-      Text($r('app.string.desktop_timeline_import_tree')).fontSize(18).lineHeight(26).fontWeight(600).width('100%')
-      Text($r('app.string.desktop_timeline_transfer_hint')).fontSize(13)
+      Text($r('app.string.desktop_timeline_import_tree')).fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).width('100%')
+      Text($r('app.string.desktop_timeline_transfer_hint')).fontSize(Fs.COMPACT)
         .fontColor($r('sys.color.font_secondary')).width('100%')
       Button($r('app.string.desktop_timeline_transfer_choose'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopTimelineTransferChoose').enabled(!this.busy).onClick((): void => { this.choose(); })
       if (this.preview !== undefined) {
         Column({ space: 5 }) {
-          Text(this.preview?.title ?? '').fontSize(14).fontWeight(FontWeight.Medium)
-          Text(this.name).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text(this.preview?.title ?? '').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+          Text(this.name).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
           Text($r('app.string.desktop_timeline_transfer_preview', this.preview?.tasks ?? 0,
-            desktopTimelinePercent(this.preview?.progress ?? 0, this.progressDecimals))).fontSize(13)
+            desktopTimelinePercent(this.preview?.progress ?? 0, this.progressDecimals))).fontSize(Fs.COMPACT)
         }.key('desktopTimelineTransferPreview').alignItems(HorizontalAlign.Start).width('100%')
       }
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_timeline_transfer_continue')).fontSize(14).layoutWeight(1)
+        Text($r('app.string.desktop_timeline_transfer_continue')).fontSize(Fs.SECONDARY).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.proceed }).systemMaterial(controlMaterial()).key('desktopTimelineTransferContinue')
           .accessibilityText($r('app.string.desktop_timeline_transfer_continue')).enabled(!this.busy)
           .onChange((value: boolean): void => {
@@ -135,7 +136,7 @@ export struct DesktopTimelineTransferDialog {
           })
       }.width('100%')
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_timeline_transfer_copy')).fontSize(14).layoutWeight(1)
+        Text($r('app.string.desktop_timeline_transfer_copy')).fontSize(Fs.SECONDARY).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.copy }).systemMaterial(controlMaterial()).key('desktopTimelineTransferCopy')
           .accessibilityText($r('app.string.desktop_timeline_transfer_copy')).enabled(!this.busy)
           .onChange((value: boolean): void => {
@@ -145,11 +146,11 @@ export struct DesktopTimelineTransferDialog {
           })
       }.width('100%')
       if (this.running) {
-        Text($r('app.string.desktop_timeline_transfer_wait_idle')).width('100%').fontSize(12)
+        Text($r('app.string.desktop_timeline_transfer_wait_idle')).width('100%').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }
       if (this.error) {
-        Text(this.error).key('desktopTimelineTransferError').fontSize(13).width('100%')
+        Text(this.error).key('desktopTimelineTransferError').fontSize(Fs.COMPACT).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       Row({ space: 8 }) {

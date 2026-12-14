@@ -3,6 +3,7 @@ import { desktopCreatorAvailability } from './DesktopAgentPresetPicker';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { actionButtonMaterial } from 'platform';
+import { Fs, Radius } from 'appstate';
 
 enum DesktopPluginCreatorState {
   CHECKING,
@@ -86,13 +87,13 @@ export struct DesktopPluginAddMenu {
       Row({ space: 10 }) {
         Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
         Column({ space: 2 }) {
-          Text(title).fontSize(14).lineHeight(20).fontColor($r('sys.color.font_primary'))
+          Text(title).fontSize(Fs.SECONDARY).lineHeight(20).fontColor($r('sys.color.font_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.actionDescription(creatorRow, this.creator)).fontSize(12).lineHeight(18).fontColor($r('sys.color.font_secondary'))
+          Text(this.actionDescription(creatorRow, this.creator)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary'))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')
-    }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12 }).borderRadius(8)
+    }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
       .enabled(this.canAdd && (!creatorRow || this.creator === DesktopPluginCreatorState.AVAILABLE))
       .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))
       .onClick((): void => {
@@ -130,12 +131,12 @@ export struct DesktopPluginAddMenu {
       Row({ space: 6 }) {
         Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
           .draggable(false).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_install_add')).fontSize(13).lineHeight(20).fontColor(Color.White)
+        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20).fontColor(Color.White)
         Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
           .draggable(false).accessibilityLevel('no').margin({ left: 2 })
       }
     }.key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 10 })
-      .borderRadius(12)
+      .borderRadius(Radius.M)
       // 半透明品牌底兜底 + 沉浸材质（材质只在 Navigation 标题栏这类系统表面出层）。
       .backgroundColor($r('app.color.desktop_action_fill'))
       .systemMaterial(this.addMaterial)

@@ -1,4 +1,4 @@
-import { checkBaseURL, Radius, SessionHub, SettingsWriteOutcome, Sp } from 'appstate';
+import { checkBaseURL, Radius, SessionHub, SettingsWriteOutcome, Sp, Fs } from 'appstate';
 import type { CredentialItem, PiAiModelRow } from 'appstate';
 import { getBoolean } from 'connection';
 import { desktopHostProblem } from '../desktop/DesktopHostActions';
@@ -273,14 +273,14 @@ export struct DesktopDeepSeekProvider {
 
   @Builder
   private CredentialHelp() {
-    Text($r('app.string.desktop_deepseek_key_help', this.credentialRef())).fontSize(12)
+    Text($r('app.string.desktop_deepseek_key_help', this.credentialRef())).fontSize(Fs.CAPTION)
       .padding(12).constraintSize({ maxWidth: 300 }).fontColor($r('sys.color.font_primary'))
   }
 
   @Builder
   private Credential() {
     Row({ space: 6 }) {
-      Text($r('app.string.desktop_deepseek_key_label')).fontSize(13)
+      Text($r('app.string.desktop_deepseek_key_label')).fontSize(Fs.COMPACT)
       Button('?', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(24).height(24).padding(0)
         .accessibilityText($r('app.string.desktop_deepseek_auth_help'))
         .onClick((): void => { this.authHelp = !this.authHelp; })
@@ -297,7 +297,7 @@ export struct DesktopDeepSeekProvider {
         this.keyClearPending = false;
       } })
     if (this.keyProblem() !== '') {
-      Text(this.keyProblem()).fontSize(12).fontColor($r('app.color.workspace_status_error')).width('100%')
+      Text(this.keyProblem()).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
     }
     if (this.credential?.source === 'file' && this.credential?.configured === true && this.credential?.writable === true) {
       if (this.keyDraft.length === 0 && !this.keyClearApplied) {
@@ -309,7 +309,7 @@ export struct DesktopDeepSeekProvider {
       Text(this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') : this.keyClearPending ?
         $r('app.string.desktop_deepseek_key_queued') : this.keyDraft.length > 0 ?
         $r('app.string.desktop_deepseek_key_replace') : $r('app.string.desktop_deepseek_key_saved'))
-        .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%')
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')
     }
   }
 
@@ -318,8 +318,8 @@ export struct DesktopDeepSeekProvider {
     Column({ space: Sp.S }) {
       if (this.automaticSetup) {
         Flex({ alignItems: ItemAlign.Baseline }) {
-          Text($r('app.string.desktop_deepseek_provider')).fontSize(14).lineHeight(22).fontWeight(FontWeight.Medium)
-          Text($r('app.string.desktop_deepseek_route')).fontSize(12).lineHeight(18).margin({ left: 8 })
+          Text($r('app.string.desktop_deepseek_provider')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
+          Text($r('app.string.desktop_deepseek_route')).fontSize(Fs.CAPTION).lineHeight(18).margin({ left: 8 })
             .fontColor($r('sys.color.font_tertiary'))
         }.key('desktopDeepSeekSetupTitle').width('100%')
       }
@@ -328,12 +328,12 @@ export struct DesktopDeepSeekProvider {
         .key('desktopDeepSeekProviderAdvanced').accessibilitySelected(this.advanced)
         .onClick((): void => { this.advanced = !this.advanced; })
       Column({ space: Sp.S }) {
-        Text($r('app.string.desktop_deepseek_endpoint')).fontSize(13).width('100%')
+        Text($r('app.string.desktop_deepseek_endpoint')).fontSize(Fs.COMPACT).width('100%')
         TextInput({ text: this.endpoint, placeholder: this.endpointPlaceholder() })
           .key('desktopDeepSeekProviderEndpoint').enabled(this.canEdit()).onChange((value: string): void => {
             this.endpoint = value;
           })
-        Text($r('app.string.desktop_deepseek_endpoint_hint')).fontSize(12).width('100%')
+        Text($r('app.string.desktop_deepseek_endpoint_hint')).fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('sys.color.font_secondary'))
         if (this.retryDocument !== undefined) {
           DesktopRetryPolicy({ namespace: DEEPSEEK_SETTINGS_NS, path: RETRY_PATH, suppliedDocument: this.retryDocument,
@@ -348,11 +348,11 @@ export struct DesktopDeepSeekProvider {
           onReset: (): void => { this.restoreModels(); } })
       }.width('100%').alignItems(HorizontalAlign.Start).visibility(this.advanced ? Visibility.Visible : Visibility.None)
       if (this.notice !== '') {
-        Text(this.notice).key('desktopDeepSeekProviderError').fontSize(12).width('100%')
+        Text(this.notice).key('desktopDeepSeekProviderError').fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       if (!this.advanced && this.modelsOverridden && desktopDeepSeekCatalogProblem(this.models) !== '') {
-        Text(desktopDeepSeekCatalogProblem(this.models)).fontSize(12).width('100%')
+        Text(desktopDeepSeekCatalogProblem(this.models)).fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       Row({ space: Sp.S }) {
@@ -371,13 +371,13 @@ export struct DesktopDeepSeekProvider {
   private ProviderRow() {
     Row({ space: Sp.S }) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_deepseek_provider')).fontSize(16)
-        Text($r('app.string.desktop_deepseek_route')).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text($r('app.string.desktop_deepseek_provider')).fontSize(Fs.TITLE_S)
+        Text($r('app.string.desktop_deepseek_route')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (!this.isOpen) {
         if (this.credentials.some((entry: CredentialItem): boolean => entry.namespace === DEEPSEEK_SETTINGS_NS &&
             entry.configured)) {
-          Text($r('app.string.desktop_deepseek_key_configured')).fontSize(12)
+          Text($r('app.string.desktop_deepseek_key_configured')).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_secondary'))
         }
         Button($r('app.string.desktop_deepseek_edit'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -396,7 +396,7 @@ export struct DesktopDeepSeekProvider {
         } else { this.ProviderRow() }
       }
       if (this.adapterError) {
-        Text(this.adapterError).key('desktopDeepSeekProviderAdapterError').fontSize(12).width('100%')
+        Text(this.adapterError).key('desktopDeepSeekProviderAdapterError').fontSize(Fs.CAPTION).width('100%')
           .fontColor($r('app.color.workspace_status_error'))
       }
       if (this.loading) {
@@ -404,7 +404,7 @@ export struct DesktopDeepSeekProvider {
       } else if (this.original !== undefined) {
         this.Editor()
       } else if (this.isOpen) {
-        Text(this.notice).fontSize(12).width('100%').fontColor($r('app.color.workspace_status_error'))
+        Text(this.notice).fontSize(Fs.CAPTION).width('100%').fontColor($r('app.color.workspace_status_error'))
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderCancel').onClick((): void => { this.finishEditor(false); })

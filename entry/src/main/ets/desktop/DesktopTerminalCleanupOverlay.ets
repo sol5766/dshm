@@ -1,5 +1,6 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopTerminalCloseFailure } from './DesktopTerminalClosures';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopTerminalCleanupOverlay {
@@ -34,15 +35,15 @@ export struct DesktopTerminalCleanupOverlay {
         ForEach(this.failures, (failure: DesktopTerminalCloseFailure): void => {
           Row({ space: 12 }) {
             Text(this.notice(failure)).key('desktopTerminalCleanupMessage-' + failure.id)
-              .fontSize(13).fontColor($r('sys.color.font_primary')).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
+              .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary')).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
             Button($r('app.string.desktop_terminal_chrome_retry'), {
               type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL
-            }).key('desktopTerminalCleanupRetry-' + failure.id).fontSize(13).borderRadius(8)
+            }).key('desktopTerminalCleanupRetry-' + failure.id).fontSize(Fs.COMPACT).borderRadius(Radius.S)
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
               .border({ width: 0.5, color: $r('app.color.workspace_border') })
               .accessibilityDescription(this.notice(failure)).enabled(this.canRetry)
               .onClick((): void => { this.onRetry(failure.sessionId, failure.id); })
-          }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(12)
+          }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
             .backgroundColor($r('app.color.workspace_panel'))
             .shadow({ radius: 20, color: '#33000000', offsetX: 0, offsetY: 4 })

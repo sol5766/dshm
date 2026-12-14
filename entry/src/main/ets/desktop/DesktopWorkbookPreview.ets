@@ -1,6 +1,8 @@
 import { DesktopDelimitedPreview, DesktopSheetSelection } from './DesktopDelimitedPreview';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopWorkbook, DesktopWorkbookSheet } from './DesktopWorkbookModel';
+import { Fs } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const ZOOM_PRESETS: number[] = [10, 30, 50, 70, 100, 150, 200, 300, 400];
 
@@ -57,7 +59,7 @@ export struct DesktopWorkbookPreview {
   private FooterButton(icon: Resource, label: Resource, key: string, size: number, enabled: boolean, action: () => void) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(size).height(size).supportSvg2(true).accessibilityLevel('no')
-    }.width(24).height(24).padding(0).borderRadius(4).focusOnTouch(false)
+    }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
       .enabled(enabled).key(key).accessibilityText(label).onClick(action)
   }
 
@@ -74,7 +76,7 @@ export struct DesktopWorkbookPreview {
         Row({ space: 0 }) {
           ForEach(this.workbook?.sheets ?? [], (sheet: DesktopWorkbookSheet, index: number): void => {
             Button(sheet.name, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .height(29).fontSize(12).fontColor('#222222').padding({ left: 10, right: 10 }).borderRadius(0)
+              .height(29).fontSize(Fs.CAPTION).fontColor('#222222').padding({ left: 10, right: 10 }).borderRadius(0)
               .backgroundColor(index === this.active ? '#efefef' : Color.Transparent).focusOnTouch(false)
               .key('desktopWorkbookSheet-' + index).accessibilitySelected(index === this.active)
               .onClick((): void => { this.switchSheet(index); })
@@ -93,7 +95,7 @@ export struct DesktopWorkbookPreview {
       this.FooterButton($r('app.media.dsh_spreadsheet_minus'), $r('app.string.desktop_table_zoom_out'),
         'desktopWorkbookZoomOut', 16, this.zoom !== 10, (): void => { this.setZoom(this.zoom - 10); })
       Button(String(this.zoom) + '%', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(24).width(48).fontSize(12).padding(0).borderRadius(4).focusOnTouch(false)
+        .height(24).width(48).fontSize(Fs.CAPTION).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
         .fontColor('#222222').key('desktopWorkbookZoom')
         .bindMenu(this.zoomOptions(), desktopMenuOptions(Placement.Top))
       this.FooterButton($r('app.media.dsh_spreadsheet_plus'), $r('app.string.desktop_table_zoom_in'),
@@ -106,7 +108,7 @@ export struct DesktopWorkbookPreview {
     Row({ space: 8 }) {
       Image($r('app.media.dsh_quota_warning_outline')).width(16).height(16).supportSvg2(true)
         .margin({ top: 2 }).accessibilityLevel('no')
-      Text($r('app.string.desktop_table_unsupported', this.features())).fontSize(13)
+      Text($r('app.string.desktop_table_unsupported', this.features())).fontSize(Fs.COMPACT)
         .fontColor($r('sys.color.warning')).layoutWeight(1).key('desktopWorkbookUnsupported')
     }.width('100%').alignItems(VerticalAlign.Top).padding({ top: 8, bottom: 8, left: 12, right: 12 })
       .backgroundColor($r('app.color.workspace_panel'))

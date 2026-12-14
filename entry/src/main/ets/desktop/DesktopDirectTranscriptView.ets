@@ -1,4 +1,4 @@
-import { Speaker } from 'appstate';
+import { Speaker, Radius } from 'appstate';
 import type { TrajectoryItem } from 'appstate';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopContextMessageRow } from './DesktopContextMessageRow';
@@ -72,7 +72,7 @@ export struct DesktopDirectTranscriptView {
           .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
           .textSelectable(TextSelectableMode.SELECTABLE_FOCUSABLE)
           .padding({ left: 14, right: 14, top: 10, bottom: 10 }).constraintSize({ maxWidth: '82%' })
-          .borderRadius(16).backgroundColor($r('app.color.workspace_panel'))
+          .borderRadius(Radius.L).backgroundColor($r('app.color.workspace_panel'))
       }
     }.width('100%').alignItems(HorizontalAlign.End)
   }

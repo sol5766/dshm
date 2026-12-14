@@ -1,4 +1,4 @@
-import { SettingChoice, SettingItem } from 'appstate';
+import { SettingChoice, SettingItem, Fs, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
@@ -301,17 +301,17 @@ struct DesktopTranscriptPreferenceRow {
   build() {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
-        Text(this.control.title).fontSize(14).fontColor($r('sys.color.font_primary')).width('100%')
-        Text(this.control.hint).fontSize(12).fontColor($r('sys.color.font_tertiary')).width('100%')
+        Text(this.control.title).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).width('100%')
+        Text(this.control.hint).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).width('100%')
         if (!this.item.hostWritable) {
-          Text($r('app.string.desktop_transcript_readonly')).fontSize(12)
+          Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary')).width('100%')
         }
       }.layoutWeight(1)
       Stack({ alignContent: Alignment.End }) {
         Button(this.valueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .key(this.control.controlKey).id(this.control.controlKey).height(36).padding({ left: 14, right: 38 }).borderRadius(8)
-          .fontSize(14).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+          .key(this.control.controlKey).id(this.control.controlKey).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.S)
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
           .accessibilityText(this.control.title).accessibilityDescription(this.valueLabel())
           .enabled(this.writable()).focusable(true).tabIndex(0)

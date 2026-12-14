@@ -9,6 +9,8 @@ import {
   desktopWorkspaceSearchMarker, desktopWorkspaceSearchQuery
 } from './DesktopWorkspaceSearchModel';
 import type { DesktopWorkspaceSearchMarker, DesktopWorkspaceSearchPage, DesktopWorkspaceSearchRow } from './DesktopWorkspaceSearchModel';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 @Component
 struct DesktopWorkspaceSearchResult {
@@ -78,19 +80,19 @@ struct DesktopWorkspaceSearchResult {
               }
             }.width(16).height(18).justifyContent(FlexAlign.Center)
             Text(this.row.title || $r('app.string.desktop_experiment_unnamed'))
-              .fontSize(14)
+              .fontSize(Fs.SECONDARY)
               .fontColor(this.row.archived ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
           }.width('100%')
           Row({ space: 6 }) {
             Text(this.row.workspace || $r('app.string.desktop_workspace_search_ungrouped'))
-              .fontSize(12).fontColor($r('sys.color.font_tertiary'))
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
               .constraintSize({ maxWidth: this.row.snippet ? '40%' : '100%' })
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.row.snippet) {
               Text(this.row.snippet).key('desktopWorkspaceSearchSnippet-' + this.row.id)
-                .fontSize(12)
+                .fontSize(Fs.CAPTION)
                 .fontColor(this.row.archived ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
@@ -100,7 +102,7 @@ struct DesktopWorkspaceSearchResult {
       }
       .key('desktopWorkspaceSearchResult-' + this.row.id)
       // 结果行：Rows.module.css:32-48（min-h48、radius-lg=16、padding 4 calc(12-3)=9）。
-      .layoutWeight(1).height(48).padding({ left: 9, right: 4 }).borderRadius(16)
+      .layoutWeight(1).height(48).padding({ left: 9, right: 4 }).borderRadius(Radius.L)
       .backgroundColor(this.selected ? $r('app.color.workspace_selection') : Color.Transparent)
       .focusOnTouch(false).accessibilitySelected(this.selected).accessibilityDescription(this.stateDescription())
       .onClick((): void => { this.onOpen(this.row.id); })
@@ -111,7 +113,7 @@ struct DesktopWorkspaceSearchResult {
         }
         .key('desktopWorkspaceSearchRestore-' + this.row.id)
         // 取消归档靶：Rows.module.css:438-448（24×24、r-xs=4、icon14）。
-        .width(24).height(24).padding(0).borderRadius(4)
+        .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
         .focusOnTouch(false).enabled(this.restoreEnabled)
         .accessibilityText($r('app.string.desktop_workspace_search_restore'))
         .onClick((): void => { this.onRestore(this.row.id); })
@@ -254,20 +256,20 @@ export struct DesktopWorkspaceSearchResults {
         ListItem() {
           Text($r('app.string.desktop_workspace_search_unavailable'))
             .key('desktopWorkspaceSearchUnavailable').width('100%').padding({ left: 12, top: 12, right: 12, bottom: 8 })
-            .fontSize(12).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         }
       } else if (this.matches.length === 0) {
         ListItem() {
           Text($r('app.string.desktop_workspace_search_empty'))
             .key('desktopWorkspaceSearchEmpty').width('100%').padding({ left: 12, top: 12, right: 12, bottom: 8 })
-            .fontSize(12).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         }
       }
       if (this.hasMore) {
         ListItem() {
           Text($r('app.string.desktop_workspace_search_has_more', DESKTOP_WORKSPACE_SEARCH_LIMIT))
             .key('desktopWorkspaceSearchHasMore').width('100%').padding({ left: 12, top: 10, right: 12, bottom: 10 })
-            .fontSize(12).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         }
       }
     }.key('desktopWorkspaceSearchResults').width('100%').layoutWeight(1).scrollBar(BarState.Auto)

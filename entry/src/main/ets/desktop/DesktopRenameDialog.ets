@@ -3,6 +3,7 @@ import { desktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopRenameDialog {
@@ -73,17 +74,17 @@ export struct DesktopRenameDialog {
     Column({ space: 13 }) {
       Row({ space: 8 }) {
         Text(this.dialogTitle()).key(this.titleKey)
-          .fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).borderRadius(8).enabled(!this.pending)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
           .accessibilityText(this.labels().close).onClick(this.onCancel)
       }.width('100%')
       // WebUI WorkspaceBrowser.module.css `.renameInput`：高 44、padding 7px 14px、
       // 0.5 描边、radius 16、14/22、透明底。
       TextInput({ text: this.draft, controller: this.controller })
         .key('desktopWorkspaceRenameInput').defaultFocus(true).enabled(!this.pending)
-        .height(44).fontSize(14)
+        .height(44).fontSize(Fs.SECONDARY)
         .padding({ left: 14, right: 14, top: 7, bottom: 7 })
         .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border'), radius: 16 })
         .accessibilityText(this.nameField()).enterKeyType(EnterKeyType.Done)
@@ -104,11 +105,11 @@ export struct DesktopRenameDialog {
         })
       if (this.duplicate()) {
         Text(desktopWorkspaceActionName(this.labels().duplicate, this.draft.trim()))
-          .key('desktopWorkspaceRenameDuplicate').fontSize(12).lineHeight(18).width('100%')
+          .key('desktopWorkspaceRenameDuplicate').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
           .fontColor($r('app.color.workspace_status_error')).margin({ top: 8 })
       }
       if (this.problem) {
-        Text(this.problem).key('desktopWorkspaceRenameProblem').fontSize(12).lineHeight(18).width('100%')
+        Text(this.problem).key('desktopWorkspaceRenameProblem').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
           .fontColor($r('app.color.workspace_status_error')).margin({ top: 8 })
       }
       Row({ space: 8 }) {

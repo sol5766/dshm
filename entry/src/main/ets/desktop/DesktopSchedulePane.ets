@@ -12,6 +12,7 @@ import { DesktopScheduleRecommendations } from './DesktopScheduleRecommendations
 import type { DesktopScheduleLocation } from './DesktopWorkspaceHandoff';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
+import { Fs, Radius } from 'appstate';
 
 interface ScheduleRuleChoice {
   id: string;
@@ -61,10 +62,10 @@ struct ScheduleMenuChoiceRow {
   @Builder
   private Content() {
     Column({ space: 2 }) {
-      Text(this.label).width('100%').fontSize(13).lineHeight(20).maxLines(1)
+      Text(this.label).width('100%').fontSize(Fs.COMPACT).lineHeight(20).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_primary'))
       if (this.hasDetail) {
-        Text(this.detail).width('100%').fontSize(12).lineHeight(18).maxLines(2)
+        Text(this.detail).width('100%').fontSize(Fs.CAPTION).lineHeight(18).maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 12, right: 12, top: 6, bottom: 6 })
@@ -1324,12 +1325,12 @@ export struct DesktopSchedulePane {
   private DeleteDialog(row?: Object) {
     Column({ space: 12 }) {
       Text(row === undefined ? $r('app.string.desktop_schedule_clear') : $r('app.string.desktop_schedule_delete'))
-        .width('100%').fontSize(18).lineHeight(26).fontWeight(600)
+        .width('100%').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)
       Text(row === undefined ? $r('app.string.desktop_schedule_clear_message', this.endedCount()) :
-        (getString(row, 'title') ?? '')).width('100%').fontSize(14)
+        (getString(row, 'title') ?? '')).width('100%').fontSize(Fs.SECONDARY)
       // WebUI 的删除确认在标题/说明之外再放一段指令节选，3 行截断（TaskDetail.tsx:439、CSS:1363-1385）。
       if (row !== undefined) {
-        Text(getString(row, 'prompt') ?? '').width('100%').fontSize(13).lineHeight(22).maxLines(3)
+        Text(getString(row, 'prompt') ?? '').width('100%').fontSize(Fs.COMPACT).lineHeight(22).maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))
       }
       Row({ space: 10 }) {
@@ -1466,9 +1467,9 @@ export struct DesktopSchedulePane {
   @Builder
   private DetailHead() {
     Column({ space: 0 }) {
-      Text(this.storedTitle()).width('100%').fontSize(20).lineHeight(28).fontWeight(FontWeight.Medium)
+      Text(this.storedTitle()).width('100%').fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.font_primary')).padding({ top: 2, bottom: 2 })
-      Text(this.headLine()).width('100%').fontSize(13).lineHeight(20).maxLines(1)
+      Text(this.headLine()).width('100%').fontSize(Fs.COMPACT).lineHeight(20).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .fontColor($r('sys.color.font_tertiary')).margin({ top: 4, bottom: 12 })
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1497,15 +1498,15 @@ export struct DesktopSchedulePane {
   @Builder
   private ClockCell(index: number, field: string, title: Resource) {
     Column({ space: 4 }) {
-      Text(title).fontSize(12).fontColor($r('sys.color.font_secondary'))
+      Text(title).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       Row({ space: 4 }) {
-        Text(this.clockSegmentText(index)).key('desktopSchedule' + field).fontSize(14).width(26)
+        Text(this.clockSegmentText(index)).key('desktopSchedule' + field).fontSize(Fs.SECONDARY).width(26)
           .textAlign(TextAlign.Center)
         Column({ space: 2 }) {
           this.StepArrow(field, true, title)
           this.StepArrow(field, false, title)
         }
-      }.height(32).padding({ left: 6, right: 6 }).justifyContent(FlexAlign.Center).borderRadius(8)
+      }.height(32).padding({ left: 6, right: 6 }).justifyContent(FlexAlign.Center).borderRadius(Radius.S)
         .backgroundColor($r('app.color.composer_selector_fill'))
     }.alignItems(HorizontalAlign.Start)
   }
@@ -1515,25 +1516,25 @@ export struct DesktopSchedulePane {
     // E2 D-H5：字段列 gap 20（TaskManagerPage.module.css:137 .taskEditor）；标题 14/500（:620 .createTitle）。
     Column({ space: 20 }) {
       Text(this.editId.length > 0 ? $r('app.string.desktop_schedule_editor_edit') : $r('app.string.desktop_schedule_new'))
-        .fontSize(14).fontWeight(500)
+        .fontSize(Fs.SECONDARY).fontWeight(500)
       // E2 D-H5：字段 = 14 号 label + 8 间隙（TaskManagerPage.module.css:138-139 .editorField）。
       Column({ space: 8 }) {
-        Text($r('app.string.desktop_schedule_field_title')).fontSize(14)
+        Text($r('app.string.desktop_schedule_field_title')).fontSize(Fs.SECONDARY)
         TextInput({ text: this.title, placeholder: $r('app.string.desktop_schedule_field_title') })
           .key('desktopScheduleTitle').maxLength(120).enabled(!this.busy)
           .onChange((value: string): void => { this.title = value; })
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 8 }) {
-        Text($r('app.string.desktop_schedule_field_prompt')).fontSize(14)
+        Text($r('app.string.desktop_schedule_field_prompt')).fontSize(Fs.SECONDARY)
         // E2 D-H5：指令框 112（可长到 160）/12 内距/0.5 描边/r16/14-24（TaskManagerPage.module.css:1104-1140 .instruction）。
         TextArea({ text: this.prompt, placeholder: $r('app.string.desktop_schedule_field_prompt') })
           .key('desktopSchedulePrompt').width('100%').constraintSize({ minHeight: 112, maxHeight: 160 })
-          .padding(12).borderRadius(16).border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .backgroundColor($r('app.color.workspace_canvas')).fontSize(14).lineHeight(24).enabled(!this.busy)
+          .padding(12).borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .backgroundColor($r('app.color.workspace_canvas')).fontSize(Fs.SECONDARY).lineHeight(24).enabled(!this.busy)
           .onChange((value: string): void => { this.prompt = value; })
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 8 }) {
-        Text($r('app.string.desktop_schedule_rule_fallback')).fontSize(14)
+        Text($r('app.string.desktop_schedule_rule_fallback')).fontSize(Fs.SECONDARY)
         // 8 档预设：WebUI 的「重复」行是 RuleSelectRow（TaskEditorFields.tsx:193-198）。
         // 档位是从 kind/rule/weekday 派生的（schedulePresetId），所以这里显示的是「当前生效的档」，
         // 而不是「上次点过的档」。
@@ -1548,11 +1549,11 @@ export struct DesktopSchedulePane {
           if (this.rulePreset() === 'minutely' || this.rulePreset() === 'hourly') {
             // 间隔行：label 14 在左、步进器在右、行高 48、间距 12（CSS:834-850 .ruleRow/.ruleLabel）。
             Row({ space: 12 }) {
-              Text(this.presetTitle()).fontSize(14).layoutWeight(1)
+              Text(this.presetTitle()).fontSize(Fs.SECONDARY).layoutWeight(1)
               Row({ space: 4 }) {
                 TextInput({ text: String(this.intervalValue()) })
-                  .key('desktopScheduleRuleInterval').width(56).height(32).padding(0).borderRadius(8)
-                  .type(InputType.Number).maxLength(6).textAlign(TextAlign.Center).fontSize(14)
+                  .key('desktopScheduleRuleInterval').width(56).height(32).padding(0).borderRadius(Radius.S)
+                  .type(InputType.Number).maxLength(6).textAlign(TextAlign.Center).fontSize(Fs.SECONDARY)
                   .enabled(!this.busy)
                   .onChange((value: string): void => { this.typeInterval(value); })
                 Column({ space: 2 }) {
@@ -1562,7 +1563,7 @@ export struct DesktopSchedulePane {
               // 步进器 36 高、min-width 72、r12、底 module-platform（CSS:991-999 .ruleIntervalStepper）；
               // 本仓没有这一档 token，取最接近的 composer_selector_fill（同 DesktopThemeSettings.ets:820-822）。
               }.height(36).constraintSize({ minWidth: 72 }).padding({ left: 6, right: 6 })
-                .justifyContent(FlexAlign.Center).borderRadius(12)
+                .justifyContent(FlexAlign.Center).borderRadius(Radius.M)
                 .backgroundColor($r('app.color.composer_selector_fill'))
             }.width('100%').constraintSize({ minHeight: 48 })
           }
@@ -1573,8 +1574,8 @@ export struct DesktopSchedulePane {
               ForEach([1, 2, 3, 4, 5, 6, 7], (day: number): void => {
                 Button(WEEKDAYS[day - 1], {
                   buttonStyle: this.weekday.includes(day) ? ButtonStyleMode.NORMAL : ButtonStyleMode.TEXTUAL
-                }).key('desktopScheduleWeekday-' + day).height(32).padding({ left: 10, right: 10 }).borderRadius(8)
-                  .fontSize(12).accessibilityText(WEEKDAYS[day - 1])
+                }).key('desktopScheduleWeekday-' + day).height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+                  .fontSize(Fs.CAPTION).accessibilityText(WEEKDAYS[day - 1])
                   .accessibilitySelected(this.weekday.includes(day))
                   .enabled(!this.busy)
                   .onClick((): void => { this.toggleWeekday(day); })
@@ -1585,11 +1586,11 @@ export struct DesktopSchedulePane {
           if (this.rulePreset() === 'monthly') {
             // 每月日：1–31 的步进器（TaskEditorFields.tsx:208-213 的 monthDay 行）。
             Row({ space: 12 }) {
-              Text(this.presetTitle()).fontSize(14).layoutWeight(1)
+              Text(this.presetTitle()).fontSize(Fs.SECONDARY).layoutWeight(1)
               Row({ space: 4 }) {
                 TextInput({ text: String(this.cronDay()) })
-                  .key('desktopScheduleRuleMonthDay').width(56).height(32).padding(0).borderRadius(8)
-                  .type(InputType.Number).maxLength(2).textAlign(TextAlign.Center).fontSize(14)
+                  .key('desktopScheduleRuleMonthDay').width(56).height(32).padding(0).borderRadius(Radius.S)
+                  .type(InputType.Number).maxLength(2).textAlign(TextAlign.Center).fontSize(Fs.SECONDARY)
                   .enabled(!this.busy)
                   .onChange((value: string): void => { this.typeMonthDay(value); })
                 Column({ space: 2 }) {
@@ -1597,7 +1598,7 @@ export struct DesktopSchedulePane {
                   this.StepArrow('RuleMonthDay', false, this.presetTitle())
                 }
               }.height(36).constraintSize({ minWidth: 72 }).padding({ left: 6, right: 6 })
-                .justifyContent(FlexAlign.Center).borderRadius(12)
+                .justifyContent(FlexAlign.Center).borderRadius(Radius.M)
                 .backgroundColor($r('app.color.composer_selector_fill'))
             }.width('100%').constraintSize({ minHeight: 48 })
           }
@@ -1605,10 +1606,10 @@ export struct DesktopSchedulePane {
             // 仅一次：日期仍是文本输入（WebUI 是 DatePicker 弹层，本轮不落），
             // 占位用 at 的既有键「日期 YYYY-MM-DD」（desktop_schedule_rule_at_placeholder）。
             Row({ space: 12 }) {
-              Text($r('app.string.desktop_schedule_rule_at')).fontSize(14).layoutWeight(1)
+              Text($r('app.string.desktop_schedule_rule_at')).fontSize(Fs.SECONDARY).layoutWeight(1)
               TextInput({ text: this.rule, placeholder: $r('app.string.desktop_schedule_rule_at_placeholder') })
                 .key('desktopScheduleRuleDate').width('58%').height(36).padding({ left: 8, right: 8 })
-                .borderRadius(8).fontSize(13).enabled(!this.busy)
+                .borderRadius(Radius.S).fontSize(Fs.COMPACT).enabled(!this.busy)
                 .onChange((value: string): void => { this.rule = value; })
             }.width('100%').constraintSize({ minHeight: 48 })
           }
@@ -1616,7 +1617,7 @@ export struct DesktopSchedulePane {
             // 时/分/秒 三段：WebUI 的 ClockPicker 是弹层（TaskEditorFields.tsx:225-235），
             // 不支持弹层，拆成三段各自带 ±1 步进的控件，写回仍是一个 HH:MM:SS。
             Column({ space: 8 }) {
-              Text($r('app.string.desktop_schedule_field_time')).fontSize(14)
+              Text($r('app.string.desktop_schedule_field_time')).fontSize(Fs.SECONDARY)
               Row({ space: 8 }) {
                 this.ClockCell(0, 'TimeHour', $r('app.string.desktop_schedule_time_hour'))
                 this.ClockCell(1, 'TimeMinute', $r('app.string.desktop_schedule_time_minute'))
@@ -1628,7 +1629,7 @@ export struct DesktopSchedulePane {
             // 自定义：保留原来的 rrule 文本域（WebUI 的 host.customRule textarea，
             // TaskEditorFields.tsx:242-243）。
             TextArea({ text: this.rule, placeholder: $r('app.string.desktop_schedule_rrule_placeholder') })
-              .key('desktopScheduleRuleCustom').width('100%').height(86).fontSize(13)
+              .key('desktopScheduleRuleCustom').width('100%').height(86).fontSize(Fs.COMPACT)
               .enabled(!this.busy)
               .onChange((value: string): void => { this.rule = value; })
           }
@@ -1637,16 +1638,16 @@ export struct DesktopSchedulePane {
             // 最近项/库存列表）。菜单用内联面板而不是 bindMenu，因为 bindMenu 里的 TextInput 收不到
             // 输入焦点；面板里的搜索框沿用 WebUI 的占位键 desktop_schedule_zone_search。
             Column({ space: 8 }) {
-              Text($r('app.string.desktop_schedule_zone_placeholder')).fontSize(12)
+              Text($r('app.string.desktop_schedule_zone_placeholder')).fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_secondary'))
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Row({ space: 6 }) {
-                  Text(this.zone).fontSize(13).maxLines(1)
+                  Text(this.zone).fontSize(Fs.COMPACT).maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 240 })
                   Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
                     .draggable(false).accessibilityLevel('no')
                 }
-              }.key('desktopScheduleZonePicker').height(36).padding({ left: 12, right: 12 }).borderRadius(12)
+              }.key('desktopScheduleZonePicker').height(36).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
                 .backgroundColor($r('app.color.composer_selector_fill'))
                 .border({ width: 0.5, color: $r('app.color.workspace_border') })
                 .accessibilityText(this.zone)
@@ -1658,19 +1659,19 @@ export struct DesktopSchedulePane {
               if (this.zoneMenu) {
                 Column({ space: 8 }) {
                   TextInput({ text: this.zoneQuery, placeholder: $r('app.string.desktop_schedule_zone_search') })
-                    .key('desktopScheduleZoneSearch').width('100%').height(32).borderRadius(8).fontSize(13)
+                    .key('desktopScheduleZoneSearch').width('100%').height(32).borderRadius(Radius.S).fontSize(Fs.COMPACT)
                     .enabled(!this.busy)
                     .onChange((value: string): void => { this.zoneQuery = value; })
-                  Text($r('app.string.desktop_schedule_zone_hint')).fontSize(12)
+                  Text($r('app.string.desktop_schedule_zone_hint')).fontSize(Fs.CAPTION)
                     .fontColor($r('sys.color.font_tertiary'))
                   Scroll() {
                     Column({ space: 2 }) {
                       ForEach(this.zoneChoices(), (zone: string): void => {
                         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                          Text(zone).fontSize(13).width('100%').textAlign(TextAlign.Start).maxLines(1)
+                          Text(zone).fontSize(Fs.COMPACT).width('100%').textAlign(TextAlign.Start).maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
                         }.key('desktopScheduleZone-' + zone).width('100%').height(32).padding({ left: 8, right: 8 })
-                          .borderRadius(8)
+                          .borderRadius(Radius.S)
                           .backgroundColor(this.zone === zone ? $r('app.color.workspace_selection') : Color.Transparent)
                           .accessibilitySelected(this.zone === zone)
                           .enabled(!this.busy)
@@ -1682,17 +1683,17 @@ export struct DesktopSchedulePane {
                   }.width('100%').constraintSize({ maxHeight: 240 }).scrollBar(BarState.Auto)
                   .fadingEdge(true)
                     .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-                }.width('100%').padding(8).borderRadius(12)
+                }.width('100%').padding(8).borderRadius(Radius.M)
                   .backgroundColor($r('app.color.workspace_canvas'))
                   .border({ width: 0.5, color: $r('app.color.workspace_border') })
               }
             }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 12 })
           }
         }.width('100%').padding({ left: 12, right: 12 })
-          .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(16)
+          .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(Radius.L)
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 8 }) {
-        Text($r('app.string.desktop_schedule_target_fallback')).fontSize(14)
+        Text($r('app.string.desktop_schedule_target_fallback')).fontSize(Fs.SECONDARY)
         // 目标类型（WebUI TaskEditorFields.tsx:176-186）：会话 / 新建两项各带副标题，
         // 新建项副标题「每次运行都创建独立会话」，会话项「首次运行创建，之后沿用这个会话」。
         Button(this.targetTitle(), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -1706,7 +1707,7 @@ export struct DesktopSchedulePane {
           // 没有候选会话时整项不显示（WebUI 在该情形连 session 选项都不列）。
           if (this.targetSessions.length > 0) {
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Text(this.targetSessionLabel()).fontSize(14)
+              Text(this.targetSessionLabel()).fontSize(Fs.SECONDARY)
             }
               .key('desktopScheduleSessionPicker')
               .enabled(!this.busy)
@@ -1716,7 +1717,7 @@ export struct DesktopSchedulePane {
           // 工作区（WebUI :187-190）：菜单项「名称 + 路径」，末项「未分组」禁用不可选；
           // 未分组时 cwd 保持空，payload 就不写 cwd。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Text(this.targetWorkspaceLabel()).fontSize(14)
+              Text(this.targetWorkspaceLabel()).fontSize(Fs.SECONDARY)
             }
             .key('desktopScheduleWorkspacePicker')
             .enabled(!this.busy)
@@ -1725,7 +1726,7 @@ export struct DesktopSchedulePane {
           // 本页目前没有预设表（DesktopWorkspace 不持有 AgentPresetRow），见交付报告。
           if (this.targetPresets.length > 0) {
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Text(this.targetPresetLabel()).fontSize(14)
+              Text(this.targetPresetLabel()).fontSize(Fs.SECONDARY)
             }
               .key('desktopSchedulePresetPicker')
               .enabled(!this.busy)
@@ -1742,19 +1743,19 @@ export struct DesktopSchedulePane {
             Row({ space: 6 }) {
               LoadingProgress().width(14).height(14).color($r('sys.color.font_secondary'))
               Text($r('app.string.desktop_schedule_limit_loading'))
-                .id('desktopScheduleLimitLoading').fontSize(12).fontColor($r('sys.color.font_secondary'))
+                .id('desktopScheduleLimitLoading').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
             }.width('100%')
           } else if (this.limitSeconds < 0) {
             Row({ space: 6 }) {
               Text($r('app.string.desktop_schedule_limit_error'))
-                .id('desktopScheduleLimitError').fontSize(12).fontColor($r('sys.color.warning')).layoutWeight(1)
+                .id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('sys.color.warning')).layoutWeight(1)
               Button($r('app.string.desktop_schedule_limit_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .id('desktopScheduleLimitRetry').height(24).fontSize(12)
+                .id('desktopScheduleLimitRetry').height(24).fontSize(Fs.CAPTION)
                 .onClick((): void => { this.loadDeliveryLimits(); })
             }.width('100%')
           } else if (this.limitSeconds > 0) {
             Text(this.limitText()).id('desktopScheduleLimitValue')
-              .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%')
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')
           }
         }
       }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1849,13 +1850,13 @@ export struct DesktopSchedulePane {
     // （TaskManagerPage.module.css:1295-1310 .saveFooter + .saveFooter > button{height:32; font-size:13}）。
     Row({ space: 8 }) {
       // WebUI 的保存只在 dirty 时可点（TaskDetail.tsx:415-419），此前恒可点、非 dirty 时点了没副作用。
-      Button($r('app.string.desktop_schedule_save')).key('desktopScheduleSave').height(32).fontSize(13)
+      Button($r('app.string.desktop_schedule_save')).key('desktopScheduleSave').height(32).fontSize(Fs.COMPACT)
         .enabled(!this.busy && !this.conflict && this.hasDraftChanges()).onClick((): void => { this.save(); })
       if (this.conflict) {
-        Button($r('app.string.desktop_schedule_rebase'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(13)
+        Button($r('app.string.desktop_schedule_rebase'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
           .key('desktopScheduleRebase').enabled(!this.busy).onClick((): void => { this.rebaseDraft(); })
       }
-      Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(13)
+      Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
         .enabled(!this.busy).onClick((): void => { this.closeDetail(); })
     }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 20 })
       .borderWidth({ top: 0.5 }).borderColor($r('app.color.workspace_border'))
@@ -1874,7 +1875,7 @@ export struct DesktopSchedulePane {
           .margin({ top: 6 }).accessibilityLevel('no')
         Column({ space: 0 }) {
           Row({ space: 10 }) {
-            Text(formatTime(getString(record, 'deliveredAt') ?? '')).fontSize(14).lineHeight(22)
+            Text(formatTime(getString(record, 'deliveredAt') ?? '')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontWeight(FontWeight.Medium)
             if (getString(record, 'targetSessionId')) {
               Button($r('app.string.desktop_schedule_open_session'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => {
@@ -1883,13 +1884,13 @@ export struct DesktopSchedulePane {
             }
           }.width('100%')
           if (getString(record, 'prompt')) {
-            Text(getString(record, 'prompt')).width('100%').fontSize(13).lineHeight(22).maxLines(2)
+            Text(getString(record, 'prompt')).width('100%').fontSize(Fs.COMPACT).lineHeight(22).maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))
               .margin({ top: 6 })
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ top: 2, bottom: 2 })
       }
-      .width('100%').padding({ left: 8, right: 8, top: index === 0 ? 0 : 14, bottom: 14 }).borderRadius(16)
+      .width('100%').padding({ left: 8, right: 8, top: index === 0 ? 0 : 14, bottom: 14 }).borderRadius(Radius.L)
     }, (record: Object): string => getString(record, 'messageId') ?? '')
     if (this.nextBefore.length > 0) {
       Button($r('app.string.desktop_schedule_load_earlier'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
@@ -1909,9 +1910,9 @@ export struct DesktopSchedulePane {
           Image($r('app.media.dsh_clock_outline')).width(16).height(20).margin({ top: 2 })
             .objectFit(ImageFit.Contain).accessibilityLevel('no')
           Column({ space: 0 }) {
-            Text(getString(row, 'title') || getString(row, 'prompt') || '').width('100%').fontSize(14).lineHeight(23)
+            Text(getString(row, 'title') || getString(row, 'prompt') || '').width('100%').fontSize(Fs.SECONDARY).lineHeight(23)
               .fontWeight(FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(getString(row, 'prompt') ?? '').width('100%').fontSize(13).lineHeight(21).maxLines(1)
+            Text(getString(row, 'prompt') ?? '').width('100%').fontSize(Fs.COMPACT).lineHeight(21).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary')).margin({ top: 2 })
             // E2 D-L2：元信息之间是同一行的「 · 」分隔（TaskManagerPage.module.css:364-374 .metadata + ::before
             // content:' · '; padding:0 2px），不再用 7 的容器间距。
@@ -1919,18 +1920,18 @@ export struct DesktopSchedulePane {
             // 「下次计划时间：」前缀、相对时间都还没有现成 desktop_* 键，本轮只落条件与去秒。
             Row() {
               if (getString(row, 'status') !== 'active') {
-                Text(this.statusLabel(getString(row, 'status') ?? '')).fontSize(13).lineHeight(21)
+                Text(this.statusLabel(getString(row, 'status') ?? '')).fontSize(Fs.COMPACT).lineHeight(21)
                   .fontColor($r('sys.color.font_tertiary'))
-                Text('·').fontSize(13).lineHeight(21).fontColor($r('sys.color.font_tertiary')).padding({ left: 4, right: 4 })
+                Text('·').fontSize(Fs.COMPACT).lineHeight(21).fontColor($r('sys.color.font_tertiary')).padding({ left: 4, right: 4 })
               }
-              Text(formatTime(desktopScheduleNextTime(row))).fontSize(13).lineHeight(21).maxLines(1)
+              Text(formatTime(desktopScheduleNextTime(row))).fontSize(Fs.COMPACT).lineHeight(21).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
             }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         // E2 D-L3：行内容与 WebUI 一样左对齐到行首（.row align-items:flex-start，:309-320）。
         }.width('100%').alignItems(VerticalAlign.Top)
-      }.key('desktopScheduleTask-' + (getString(row, 'id') ?? '')).layoutWeight(1).borderRadius(16)
+      }.key('desktopScheduleTask-' + (getString(row, 'id') ?? '')).layoutWeight(1).borderRadius(Radius.L)
         .accessibilitySelected(this.detailId() === getString(row, 'id')).enabled(!this.busy)
         .onClick((): void => { this.chooseEditor(row); })
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -1940,7 +1941,7 @@ export struct DesktopSchedulePane {
         .bindMenu(this.RowMenu(row), desktopMenuOptions(Placement.BottomRight))
     // E2 D-L3：行本身透明（TaskManagerPage.module.css:309-320 .row 无底色），选中才铺一层淡底
     // （:376-378 .selectedRow = interactive-bg-hover 6%/8%，原生无这一档，取最近的一档 workspace_selection）。
-    }.width('100%').padding(8).borderRadius(16)
+    }.width('100%').padding(8).borderRadius(Radius.L)
       .backgroundColor(this.detailId() === getString(row, 'id') ? $r('app.color.workspace_selection') : Color.Transparent)
   }
 
@@ -1951,11 +1952,11 @@ export struct DesktopSchedulePane {
     Column({ space: 0 }) {
       Image($r('app.media.dsh_schedule_empty')).width(110).height(110).supportSvg2(true).accessibilityLevel('no')
         .margin({ bottom: 12 })
-      Text(this.emptyTitle()).fontSize(14).textAlign(TextAlign.Center).fontColor($r('sys.color.font_tertiary'))
+      Text(this.emptyTitle()).fontSize(Fs.SECONDARY).textAlign(TextAlign.Center).fontColor($r('sys.color.font_tertiary'))
         .margin({ bottom: 8 })
       Button($r('app.string.desktop_schedule_creation_empty_action'), {
         type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL
-      }).key('desktopScheduleEmptyCreate').height(36).borderRadius(12).fontSize(14).margin({ top: 16 })
+      }).key('desktopScheduleEmptyCreate').height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).margin({ top: 16 })
         .enabled(!this.busy && !this.draftBusy).onClick((): void => { this.chooseEditor(); })
     }.width('100%').padding({ left: 20, right: 20, top: 48, bottom: 48 })
       .alignItems(HorizontalAlign.Center)
@@ -1971,8 +1972,8 @@ export struct DesktopSchedulePane {
       Row({ space: 12 }) {
         ForEach(['active', 'paused', 'ended', 'all'], (item: string): void => {
           Button(this.statusLabel(item), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopScheduleFilter-' + item).height(28).padding({ left: 10, right: 10 }).borderRadius(8)
-            .fontSize(14).fontColor(this.filter === item ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+            .key('desktopScheduleFilter-' + item).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+            .fontSize(Fs.SECONDARY).fontColor(this.filter === item ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             .backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)
             .accessibilitySelected(this.filter === item).onClick((): void => {
               this.takePendingLocation();
@@ -1985,7 +1986,7 @@ export struct DesktopSchedulePane {
       Row({ space: 8 }) {
         // WebUI 的 .searchField：高 36、radius-md(12)、0.5 的 border-l3 描边。
         Search({ value: this.search, placeholder: $r('app.string.desktop_schedule_search') })
-          .key('desktopScheduleSearch').layoutWeight(1).height(36).borderRadius(12)
+          .key('desktopScheduleSearch').layoutWeight(1).height(36).borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .onChange((text: string): void => { this.changeSearch(text); })
         if (this.filter !== 'active' && this.endedCount() > 0) {
@@ -2000,7 +2001,7 @@ export struct DesktopSchedulePane {
       if (this.catalogLoading) { LoadingProgress().width(18).height(18) }
       if (this.catalogError) {
         Row({ space: 7 }) {
-          Text(this.catalogError).fontSize(12).key('desktopScheduleCatalogError').layoutWeight(1)
+          Text(this.catalogError).fontSize(Fs.CAPTION).key('desktopScheduleCatalogError').layoutWeight(1)
           Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleCatalogRetry').onClick((): void => { this.refresh(); })
         }.width('100%')
@@ -2016,7 +2017,7 @@ export struct DesktopSchedulePane {
             LoadingProgress().width(18).height(18).key('desktopScheduleSearchPending')
           } else if (this.searchFailed) {
             Row({ space: 7 }) {
-              Text($r('app.string.desktop_schedule_search_failed')).fontSize(12).layoutWeight(1)
+              Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
               Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .key('desktopScheduleSearchRetry').onClick((): void => { this.refilter(); })
             }.width('100%')
@@ -2043,7 +2044,7 @@ export struct DesktopSchedulePane {
     // E2 D-H6：13/16、500、下留 13 + 2 高下划线（TaskManagerPage.module.css:682-712 .detailTab/::after）。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column() {
-        Text(label).fontSize(13).lineHeight(16).fontWeight(500)
+        Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(500)
           .fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
           .padding({ bottom: 13 })
         Divider().strokeWidth(2).width('100%').color(selected ? $r('sys.color.brand') : Color.Transparent)
@@ -2099,12 +2100,12 @@ export struct DesktopSchedulePane {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
             .accessibilityLevel('no')
-          Text($r('app.string.desktop_schedule_creation_new')).fontSize(13).fontColor(Color.White)
+          Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT).fontColor(Color.White)
         }
         Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
           .accessibilityLevel('no').margin({ left: 8 })
       }
-    }.key('desktopScheduleNew').height(32).padding({ left: 12, right: 10 }).borderRadius(12)
+    }.key('desktopScheduleNew').height(32).padding({ left: 12, right: 10 }).borderRadius(Radius.M)
       // 底色兜底 + 材质（材质在 Navigation 标题栏这类系统表面才出层，见 build() 头注）。
       .backgroundColor($r('app.color.desktop_action_fill'))
       .systemMaterial(this.createMaterial)
@@ -2155,7 +2156,7 @@ export struct DesktopSchedulePane {
       Column({ space: 24 }) {
         if (this.busy) { LoadingProgress().width(20).height(20) }
         if (this.status !== '') {
-          Text(this.status).key('desktopScheduleStatus').fontSize(13).fontColor($r('sys.color.font_secondary')).width('100%')
+          Text(this.status).key('desktopScheduleStatus').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
         }
         Row({ space: 14 }) {
           // WebUI 到 760 才收起列表、只留详情（CSS:1408-1416），此前是 840。
@@ -2180,7 +2181,7 @@ export struct DesktopSchedulePane {
   @Builder
   private PageHeader() {
     Row({ space: 16 }) {
-      Text($r('app.string.desktop_experiment_schedule')).fontSize(20).lineHeight(28).fontWeight(FontWeight.Medium).layoutWeight(1)
+      Text($r('app.string.desktop_experiment_schedule')).fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium).layoutWeight(1)
       this.CreateButtons()
     }
     .width('100%').padding({ left: this.pageInset(), right: this.pageInset(), top: 8, bottom: 8 })

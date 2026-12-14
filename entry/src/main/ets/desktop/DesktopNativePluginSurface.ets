@@ -10,6 +10,7 @@ import { installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
 import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT,
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
+import { Fs, Radius } from 'appstate';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR,
   DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
@@ -3861,10 +3862,10 @@ export struct DesktopNativePluginSurface {
     Column() {
       Column({ space: 10 }) {
         Text(this.emptyRes())
-          .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
         Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopNativePluginAssistantEmptyClose').height(32).fontSize(12).focusOnTouch(false)
-          .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(8)
+          .key('desktopNativePluginAssistantEmptyClose').height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+          .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
           .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
           .fontColor($r('sys.color.font_primary')).onClick((): void => { this.onClose(); })
       }
@@ -3901,22 +3902,22 @@ export struct DesktopNativePluginSurface {
           }
           Text(this.surfaceState === STATE_UNAVAILABLE ? this.unavailableRes() :
             this.surfaceState === STATE_FAILED ? this.failedRes() : this.loadingRes())
-            .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           if (this.surfaceState === STATE_UNAVAILABLE) {
             Text($r('app.string.desktop_native_plugin_surface_origin'))
-              .fontSize(11).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
+              .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
           }
           Row({ space: 8 }) {
             if (this.surfaceState === STATE_FAILED) {
               Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-                .key('desktopNativePluginShellRetry').height(32).fontSize(12).focusOnTouch(false)
-                .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(8)
+                .key('desktopNativePluginShellRetry').height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+                .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
                 .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
                 .fontColor($r('sys.color.font_primary')).onClick((): void => { this.reload(); })
             }
             Button($r('app.string.desktop_native_plugin_shell_close'), { buttonStyle: ButtonStyleMode.NORMAL })
-              .key('desktopNativePluginShellClose').height(32).fontSize(12).focusOnTouch(false)
-              .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(8)
+              .key('desktopNativePluginShellClose').height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+              .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
               .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
               .fontColor($r('sys.color.font_primary')).onClick((): void => { this.onClose(); })
           }
@@ -3952,8 +3953,8 @@ export struct DesktopNativePluginSurface {
           this.sessionPanelMode() ? 'desktopNativePluginSessionPanelClose' :
           this.composerDockMode() ? 'desktopNativePluginComposerDockClose' :
           'desktopNativePluginAssistantClose')
-        .height(32).fontSize(12).focusOnTouch(false)
-        .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(8)
+        .height(32).fontSize(Fs.CAPTION).focusOnTouch(false)
+        .constraintSize({ minWidth: 64 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
         .backgroundColor($r('app.color.workspace_panel'))
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .fontColor($r('sys.color.font_primary'))
@@ -3977,7 +3978,7 @@ export struct DesktopNativePluginSurface {
     } else if (this.generalExtensionsMode() && this.generalExtensionsEmpty) {
       Column() {
         Text($r('app.string.desktop_native_plugin_general_extensions_empty'))
-          .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           .padding({ left: 24, right: 24 })
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .hitTestBehavior(HitTestMode.None)
@@ -3985,7 +3986,7 @@ export struct DesktopNativePluginSurface {
       // 目标包已定位到 stock 详情，但原版没为它渲染配置区块：给可显示结论，不当失败卡。
       Column() {
         Text($r('app.string.desktop_plugin_stock_config_empty'))
-          .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           .padding({ left: 24, right: 24 })
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .hitTestBehavior(HitTestMode.None)
@@ -3993,23 +3994,23 @@ export struct DesktopNativePluginSurface {
       Column({ space: 10 }) {
         Progress({ value: 25, total: 100, type: ProgressType.Linear }).width(160)
         Text(this.loadingRes())
-          .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           .padding({ left: 24, right: 24 })
       }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .hitTestBehavior(HitTestMode.None)
     } else if (this.surfaceState === STATE_UNAVAILABLE || this.surfaceState === STATE_FAILED) {
       Column({ space: 12 }) {
         Text(this.surfaceState === STATE_UNAVAILABLE ? this.unavailableRes() : this.failedRes())
-          .fontSize(13).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
           .padding({ left: 24, right: 24 })
         if (this.surfaceState === STATE_UNAVAILABLE) {
           Text($r('app.string.desktop_native_plugin_surface_origin'))
-            .fontSize(11).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
+            .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
             .padding({ left: 24, right: 24 })
         }
         if (this.surfaceState === STATE_FAILED) {
           Button($r('app.string.desktop_native_plugin_surface_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopNativePluginSurfaceRetry').height(36).fontSize(13)
+            .key('desktopNativePluginSurfaceRetry').height(36).fontSize(Fs.COMPACT)
             .constraintSize({ minWidth: 72 }).padding({ left: 14, right: 14 }).borderRadius(10)
             .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
             .fontColor($r('sys.color.font_primary'))
@@ -4051,25 +4052,25 @@ export struct DesktopNativePluginSurface {
     Column({ space: 8 }) {
       Row({ space: 12 }) {
         Text(this.headerRes())
-          .fontSize(14).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         Button($r('app.string.desktop_native_plugin_surface_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopNativePluginSurfaceReload').height(32).fontSize(12)
-          .padding({ left: 8, right: 8 }).borderRadius(8)
+          .key('desktopNativePluginSurfaceReload').height(32).fontSize(Fs.CAPTION)
+          .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
           .focusOnTouch(false)
           .onClick((): void => { this.reload(); })
         if (this.dockTabMenuVisible()) {
           // 右坞专属：把快照里的活跃页签交回原版页面开菜单，样式与上方 reload 保持一致。
           Button($r('app.string.desktop_native_plugin_dock_tab_menu'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopNativePluginDockTabMenu').height(32).fontSize(12)
-            .padding({ left: 8, right: 8 }).borderRadius(8)
+            .key('desktopNativePluginDockTabMenu').height(32).fontSize(Fs.CAPTION)
+            .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
             .focusOnTouch(false)
             .onClick((): void => { this.openDockTabMenu(); })
         }
         if (this.showsBackButton()) {
           Button($r('app.string.desktop_native_plugin_main_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key(this.backButtonId()).height(32).fontSize(12)
-            .padding({ left: 8, right: 8 }).borderRadius(8)
+            .key(this.backButtonId()).height(32).fontSize(Fs.CAPTION)
+            .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
             .focusOnTouch(false)
             .onClick((): void => { this.onClose(); })
         }
@@ -4079,9 +4080,9 @@ export struct DesktopNativePluginSurface {
           ForEach(this.sections, (row: DesktopNativePluginSection): void => {
             Button(safeDesktopNativePluginLabel(row.label, row.id), { buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopNativePluginSurfaceSection-' + row.id)
-              .height(32).fontSize(12).fontWeight(this.selected === row.id ? FontWeight.Medium : FontWeight.Normal)
+              .height(32).fontSize(Fs.CAPTION).fontWeight(this.selected === row.id ? FontWeight.Medium : FontWeight.Normal)
               .constraintSize({ minWidth: 64, maxWidth: 220 })
-              .padding({ left: 12, right: 12 }).borderRadius(8)
+              .padding({ left: 12, right: 12 }).borderRadius(Radius.S)
               .backgroundColor(this.selected === row.id ? $r('sys.color.brand') : Color.Transparent)
               .border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })
               .fontColor(this.selected === row.id ? Color.White : $r('sys.color.font_primary'))
@@ -4096,10 +4097,10 @@ export struct DesktopNativePluginSurface {
         // 会话工具页的可切换分区是可选项：页面 ready 而没有分区就只是"没有可切换项"，
         // 不能把一句"尚未提供分区"盖在原版工具页上（会话头部浮层因此不显示这行）。
         Text(this.emptyRes())
-          .fontSize(12).fontColor($r('sys.color.font_tertiary')).width('100%')
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).width('100%')
       }
       if (this.notice.length > 0) {
-        Text(this.notice).fontSize(11).fontColor($r('app.color.workspace_status_error')).width('100%')
+        Text(this.notice).fontSize(Fs.MICRO).fontColor($r('app.color.workspace_status_error')).width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
     .padding({ left: this.compact ? 16 : 20, right: this.compact ? 16 : 20, top: 12, bottom: 12 })
@@ -4408,7 +4409,7 @@ export struct DesktopNativePluginSurface {
       }
       Row({ space: 6 }) {
         if (item.checked) {
-          Text('✓').width(14).fontSize(13).fontColor($r('sys.color.brand'))
+          Text('✓').width(14).fontSize(Fs.COMPACT).fontColor($r('sys.color.brand'))
             .accessibilityLevel('no')
         } else if (this.menuIcon(item.iconKey) !== undefined) {
           Image(this.menuIcon(item.iconKey)).width(14).height(14)
@@ -4420,16 +4421,16 @@ export struct DesktopNativePluginSurface {
           Column({ space: 0 }) {
             Text(this.menuRowLabel(item.id, item.label))
               .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontSize(13).lineHeight(20).fontWeight(400)
+              .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
               .fontColor(item.danger ? $r('app.color.workspace_status_error') : $r('sys.color.font_primary'))
             Text(item.detail)
               .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .fontSize(11).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+              .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         } else {
           Text(this.menuRowLabel(item.id, item.label))
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontSize(13).lineHeight(20).fontWeight(400)
+            .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
             .fontColor(item.danger ? $r('app.color.workspace_status_error') : $r('sys.color.font_primary'))
         }
         if (this.menuShortcutLabel(item.id).length > 0) {
@@ -4437,7 +4438,7 @@ export struct DesktopNativePluginSurface {
           Text(this.menuShortcutLabel(item.id))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: 96 })
-            .fontSize(11).lineHeight(16)
+            .fontSize(Fs.MICRO).lineHeight(16)
             .fontColor($r('sys.color.font_tertiary'))
             .key('desktopNativePluginMenuShortcut-' + item.id)
         }
@@ -4448,7 +4449,7 @@ export struct DesktopNativePluginSurface {
       }
       .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-      .borderRadius(12)
+      .borderRadius(Radius.M)
       .backgroundColor(this.menuHover === item.id || this.menuFocus === item.id ?
         $r('app.color.desktop_surface_hover') : Color.Transparent)
     }
@@ -4482,12 +4483,12 @@ export struct DesktopNativePluginSurface {
       Image($r('app.media.dsh_browser_chevron_left_outline')).width(14).height(14)
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
       Text($r('app.string.desktop_native_plugin_menu_back'))
-        .layoutWeight(1).maxLines(1).fontSize(13).lineHeight(20)
+        .layoutWeight(1).maxLines(1).fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor($r('sys.color.font_primary'))
     }
     .id('desktopNativePluginMenuBack')
     .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
-    .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(12)
+    .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
     .focusable(true)
     .accessibilityText($r('app.string.desktop_native_plugin_menu_back'))
     .onClick((): void => { this.backMenu(); })
@@ -4505,12 +4506,12 @@ export struct DesktopNativePluginSurface {
       Image($r('app.media.dsh_plugin_pinwheel_outline')).width(14).height(14)
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
       Text($r('app.string.desktop_native_plugin_original_menu'))
-        .layoutWeight(1).maxLines(1).fontSize(13).lineHeight(20)
+        .layoutWeight(1).maxLines(1).fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor($r('sys.color.font_primary'))
     }
     .id('desktopNativePluginOriginalMenu')
     .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
-    .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(12)
+    .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
     .focusable(true)
     .accessibilityText($r('app.string.desktop_native_plugin_original_menu'))
     .onClick((): void => { this.onShowOriginalMenu(); })
@@ -4526,12 +4527,12 @@ export struct DesktopNativePluginSurface {
   private commandMenuCloseRow() {
     Row({ space: 6 }) {
       Text($r('app.string.desktop_native_plugin_shell_close'))
-        .layoutWeight(1).maxLines(1).fontSize(13).lineHeight(20)
+        .layoutWeight(1).maxLines(1).fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor($r('sys.color.font_primary')).textAlign(TextAlign.Center)
     }
     .id('desktopNativePluginCommandClose')
     .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
-    .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(12)
+    .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
     .backgroundColor(this.menuHover === 'desktopNativePluginCommandClose' ||
       this.menuFocus === 'desktopNativePluginCommandClose' ?
       $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -4576,14 +4577,14 @@ export struct DesktopNativePluginSurface {
         .width('100%').constraintSize({ maxHeight: 360 })
         .scrollBar(BarState.Off)
         if (this.notice.length > 0) {
-          Text(this.notice).width('100%').fontSize(11)
+          Text(this.notice).width('100%').fontSize(Fs.MICRO)
             .fontColor($r('app.color.workspace_status_error'))
             .padding({ left: 8, right: 8, top: 4, bottom: 4 })
         }
         Divider().width('100%').strokeWidth(0.5).color($r('app.color.workspace_border'))
           .margin({ left: 8, right: 8, top: 3, bottom: 3 })
       } else if ((this.commandMenuMode() || this.thirdPartyMenuOnly) && this.surfaceState === STATE_READY) {
-        Text(this.fileActionsMode() && this.notice.length > 0 ? this.notice : this.emptyRes()).width('100%').fontSize(12).lineHeight(18)
+        Text(this.fileActionsMode() && this.notice.length > 0 ? this.notice : this.emptyRes()).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8, top: 8, bottom: 8 })
       }
       if (this.commandMenuMode() || (this.nativeMenuMode() && this.thirdPartyMenuOnly)) {

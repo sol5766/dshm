@@ -229,6 +229,24 @@
 - **边界 / 未覆盖（不记通过）**：①亮色档没有取（`#F1F3F5` vs 旧 `#ECEEF0`、wash 亮档 `#0F263148` 都未验证）——设备停深色，未改设备主题；②设置页紧凑 chip 的 hover 没取到（本轮窗口 1582 px 走左侧导航栏，不是 compact 分支）；③侧栏折叠钮只做了静态与同一套 `chromeHoverFill` 的复用（上一轮已在导航行取过 wash 读数），没单独取像素；④合并树阈值已随并行线收口（判据 7 改成按文件预算 1/1/0/0，主跑 rc=0、23/23 变异体判红），不再存在「≥5 恒红」；⑤**身份竞态**：本轮 `qa-identity/apply` 的 `backup/` 被并线 `restore` 删掉，`restore.mjs` 因此报 `ENOENT backup/manifest.json`，已手工把四件（`AppScope/app.json5` + 三处 `profile`/`build-profile.json5`）改回 `com.dshm.dshclient`，本线收尾时实读 QA 残留 0；随后并线在 09:47 又 `apply` 回 QA 继续构建，官方态的最终恢复归那条线的 `restore`——**身份所有权归当前构建方，不抢**。
 - **证据**：[`20261214-dock-tab`](../dist/acceptance/20261214-dock-tab/summary.json)（`dump.json` 四次布局、`dock-idle/dock-hover/settings-nav/nav-after` 截图、`build.log`、`probe.py`）。
 
+### 等值令牌批次：字号 / 圆角 / 描边三类裸值收敛到令牌层（2026-12-14）
+
+上一节收的是**取值**（坞页签、设置侧 hover）；这一节收的是**名字**：把「取值与既有令牌完全相等」的裸值统一换成语义令牌，让字号 / 圆角 / 描边在代码里只剩一套档位。起因是只读审计 [`20261214-token-sweep`](../dist/acceptance/20261214-token-sweep/analysis.md) 给的存量表（圆角 332 处、字号 1209 处、可单侧映射的颜色 52 个）。
+
+- **口径（等值怎么证，不靠口头承诺）**：落盘工具 `dist/acceptance/20261214-token-batch/transform.mjs` 用与 `tools/check-design-tokens.mjs` **同一组正则**扫描 `entry/src/main/ets`，只在 `.fontSize(...)` / `.borderRadius(...)` / `.borderWidth(...)` 的**实参位**替换，跳过整行注释与 `token-exempt` 行，并用引号状态机避免改到字符串里的同形文本；机检 `verify.mjs` 把产物里的令牌按反查表还原成字面量、剥掉 import 后与源文件**逐字比对** ⇒ 142 个文件 / **1666 处**，0 处不一致。
+- **映射（逐值核对真源）**：fontSize 10/11/12/13/14/15/16/18/20 → `Fs.CAPTION_XS/MICRO/CAPTION/COMPACT/SECONDARY/SUBHEAD/TITLE_S/TITLE_M/TITLE_L`；borderRadius 6/8/12/16/20/999 → `Radius.XS/S/M/L/XL/PILL`，4 → `DESKTOP_RADIUS_XS`、28 → `DESKTOP_RADIUS_PANEL`（platform 的 `Radius` 没有 4 与 28 两档）；borderWidth 0.5 → `DESKTOP_HAIRLINE_BORDER`（WebUI 的描边是 0.5px，不是 1px）。`Fs` / `Radius` 走 `appstate` 入口（与仓内 39 个既有文件的写法一致），`DESKTOP_*` 走相对路径 `*desktop/DesktopSurfaceTokens`；多行 import 只在闭合大括号前追加，括号里的注释原样保留。
+- **读数**：`check-design-tokens` **2203 处 / 149 文件 → 537 处 / 106 文件**（−1666，−75.6%），棘轮已按 `--update-baseline` 调到 537 / 106；`check-radius-scale` / `check-color-refs` / `check-import-path` / `check-webui-slot-contract` / `check-immersive-material` / `check-web-glass-skin` / `check-native-plugin-surface` / `check-permission-surface` / `check-bridge-methodlist` / `check-tools-syntax` / `check-doc-index` / `check-doc-refs` 均 rc=0。
+- **编译**：`check-arkts-entry` 在**改动前**与**改动后**各跑一次，两次都是 **0 error**（`dist/arkts-entry/compile.log`）——批改只换名字不换值，编译器把 1666 处新实参全部接受，所以这一层是实读，不是推断。
+- **两壳共享件**：`entry/src/main/ets/form/pages/UsageCard.ets` 与 `phone/.../form/pages/UsageCard.ets` 是 `check-dual-shell-parity` 的 E2 逐字节对，只改一侧会让该闸判红。本轮把同一份内容同步到 phone 侧，并单独跑 phone 的 `default@CompileArkTS`（`BUILD SUCCESSFUL in 1 min 6 s 170 ms`，47 tasks，0 error），`check-dual-shell-parity` 随后 rc=0（7 个纯共享文件逐字节一致）。
+- **边界 / 未覆盖（不记通过）**：
+  1. **没有一条真机读数**：设备此刻被并行线的帧采样占着（`dist/acceptance/20261214-frame-device` 仍在写），本批次一次输入、一张截图都没取。所以「观感不变」只有**机器口径**（等值 + 编译），没有**像素口径**。
+  2. **颜色与阴影没进这批**：92 条审计里还剩 28 条未覆盖，绝大多数属这两类——颜色字面量多为**单侧**等值（只抄了亮或暗一侧），阴影 alpha 换档会真的变浅（`#17000000`→`#0D000000`），两类都要真机；且两份 `desktop_surface_tokens.json` 此刻正被并行线改取值，套用会与那条线的口径打架。
+  3. **lineHeight 整类不动**（361 处）：行高字面量与 WebUI 字号成对给出（16/18/20/22/24/26/28），折算成乘法行高会有 0.1–0.3vp 漂移，沿用上一轮「成对保留 + `token-exempt`」的裁决。
+  4. **三个并行线在改的文件没进这批**：`pages/DesktopWorkspace.ets`（还剩 68 处等值可换）、`view/SettingsPane.ets`，以及 `desktop/DesktopConversationPane.ets`——后者同时带着并线的受控 hover 改动（4 处 `HoverEffect.Highlight`→2 处 + wash 注释），本批次的令牌替换与它混在同一份工作树里，**没有进本次提交**，留给那条线或下一轮收。
+  5. 剩余 537 处里 `no-token` 67 处（radius 1/2/3/5/7/10、fontSize 9/12.5/24/26/28/30 等）在令牌层**没有同值档**，要新建令牌才能收敛，属设计决定，不照抄成假令牌。
+  6. **`check-native-surface-tokens` 在合并树上是红的**（判据 7 的 `HIGHLIGHT_BUDGET` 与并线正在把会话区 Highlight 换成 wash 同步收口中）：它读的是工作树，而工作树里 `DesktopConversationPane.ets` 还有并线未提交的改动；本批次一行 Highlight 都没动，`HEAD` 版四文件合计 6 处（≥5）本来是通过的。按「门禁红不得写成通过」记红，不记成本轮回归。
+- **证据**：[`20261214-token-batch`](../dist/acceptance/20261214-token-batch/summary.json)（`plan.json` 1666 条逐处记录、`verify.json`、`foreign.json`（夹带检测：141 干净 / 1 夹带）、`residual-gaps.md`（剩余量与 92 条审计对照）、`gate-*.txt`、`arkts-entry-baseline.txt` / `arkts-entry-after.txt` / `arkts-phone-compile-2.txt`、五个分区的 `verify-P1…P5.md`）。
+
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
 
 原生侧栏行过去只在**按需详情**里承接这三个内联扩展：要用户先在行菜单里点「原版详情」，才有一块整页 ArkWeb 把三个槽画成居中卡。本轮补的是**行内投影**：哪一条行处于「悬停 / 真实键盘焦点 / 该行菜单展开」之一，就在侧栏右缘之外、与它同高处挂一张原生卡，卡内是同一个精确会话的 `leading`、`trailing`、`hover` 三个槽。
@@ -825,3 +843,23 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - 普通平板、手机和折叠设备沿用各自的 WebUI。
 - 工作台内置浏览器用于浏览网页，网页权限请求默认拒绝。
 - 视觉与交互验收按实际设备、窗口和页面分别记录。
+
+### 输入区 / hero 钮的 hover 收口（2026-12-14，A 线）
+
+- 范围：hero 面「原版新会话选项」、输入区加号钮、输入区权限药丸。三颗钮原来都是 `HoverEffect.Highlight`（系统灰），亮暗两档都不等于 WebUI 的确定叠色。
+- 口径（逐条对回原版 CSS）：
+  - 加号钮 `InputBar.module.css:347-351` `.add:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}` ⇒ 实色档 `desktop_surface_hover_solid`（#F1F3F5 / #353638；暗色与 selector 底同值，原版也没有可见变化）。tabBar 形态把底色换成了沉浸材质，`backgroundColor` 盖不上去，改成切换材质 tint（`composerAddMaterialHover`）。
+  - 权限药丸 `PermissionSelect.module.css:23-27` `.trigger:hover{background:var(--dsw-alias-interactive-bg-hover)}` ⇒ 半透明档 `desktop_surface_hover`。
+  - hero 选项钮：HeroShell 的按钮 hover 同为 `interactive-bg-hover`，钮本身是 DSHM 加的，按同一档铺底，圆角跟 `.workspace` 的 radius-sm（8）。
+- 触屏隔离：铺底读侧统一 `hoverPointer && hoveredControl === <id>`，指针离开窗口（`onHoverPointer`）一并清空，触屏接管不会留 hover 底。
+- 门禁：`tools/check-composer-hover.mjs`（主跑 rc=0；`--self-test` = 1 对照臂 + 5 变异体全部按预期判红）。主按钮（发送 / 设置里的保存）仍是系统高亮，属于 `button-primary-hover` 那一档（亮色 #43454A、暗色 #EBEEF2），与 wash 不是同一档，另案处理。
+- 设备读数（平板 `7ZU0226403000317`，QA 包覆盖安装，浅色档，hover 前后同一矩形平均色）：
+
+| 钮 | 静止 | hover | 回位 | Δ |
+| --- | --- | --- | --- | --- |
+| 加号 | `#F5F6F8` | `#F2F3F5` | `#F5F6F8` | -3/-3/-3 |
+| 权限药丸 | `#F0F1F3` | `#E5E6EA` | `#F0F1F3` | -11.8/-11.8/-9.8 |
+| hero 选项钮 | `#F1F6FE` | `#E6EAF4` | `#F1F6FE` | -11.3/-12.1/-10.8 |
+
+- 未覆盖：深色档读数（09:51 在设置里点「深色」没生效，且同一时刻有并线在做浅色档面读数，未再改设备外观）；主按钮两处（发送、设置保存）。
+- 证据：`dist/acceptance/20261214-composer-hover/`（`g0`–`g6` 截图、`probe.py` 读数、`build-default*.log`、`summary.json`）。

@@ -1,11 +1,12 @@
 import { resourceManager } from '@kit.LocalizationKit';
-import { JobDot, jobDotState, jobDurationText, jobElapsedMs, jobIsLive, jobStatusLabel, orderedJobs, SessionJob } from 'appstate';
+import { JobDot, jobDotState, jobDurationText, jobElapsedMs, jobIsLive, jobStatusLabel, orderedJobs, SessionJob, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import { JOB_FOLLOW_ENDPOINT, JOB_KILL_ENDPOINT, JOB_LIST_ENDPOINT } from 'dshcompat';
 import { copyText, dialogMaterial } from 'platform';
 import { DesktopHostActions } from './DesktopHostActions';
 import { formatDesktopJobOutput } from './DesktopJobOutputText';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 interface DesktopJob extends SessionJob {
   outputTotal: number;
@@ -515,10 +516,10 @@ export struct DesktopJobsControl {
             $r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.width(16)
-        Text(this.foldText(count, expanded, active)).fontSize(12).fontColor($r('sys.color.font_tertiary'))
+        Text(this.foldText(count, expanded, active)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         Blank().layoutWeight(1)
       }.width('100%')
-    }.key(active ? 'desktopJobsFoldLive' : 'desktopJobsFoldSettled').width('100%').height(28).borderRadius(8)
+    }.key(active ? 'desktopJobsFoldLive' : 'desktopJobsFoldSettled').width('100%').height(28).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 }).accessibilityText(this.foldName(count, expanded, active))
       .accessibilitySelected(expanded).onClick((): void => { this.toggleJobGroup(active); })
   }
@@ -531,18 +532,18 @@ export struct DesktopJobsControl {
     Row() {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 2 }) {
-          Text($r('app.string.desktop_jobs_settled_count', String(this.settled().length))).fontSize(12)
+          Text($r('app.string.desktop_jobs_settled_count', String(this.settled().length))).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
           Image(this.settledExpanded() ? $r('app.media.dsh_queue_chevron_down_outline') :
             $r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }
-      }.key('desktopJobsSettledToggle').height(24).padding(0).borderRadius(6)
+      }.key('desktopJobsSettledToggle').height(24).padding(0).borderRadius(Radius.XS)
         .accessibilitySelected(this.settledExpanded()).onClick((): void => { this.toggleSettled(); })
       Blank().layoutWeight(1)
       Button($r('app.string.desktop_jobs_settled_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopJobsSettledClear').height(24).padding(0).borderRadius(6)
-        .fontSize(12).fontColor($r('sys.color.font_tertiary')).onClick((): void => { this.clearSettled(); })
+        .key('desktopJobsSettledClear').height(24).padding(0).borderRadius(Radius.XS)
+        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).onClick((): void => { this.clearSettled(); })
     }.width('100%').height(24).padding({ left: 6, right: 6 })
   }
 
@@ -550,7 +551,7 @@ export struct DesktopJobsControl {
     if (this.panelVisible && this.live().length + this.settled().length > 0) {
       Column() {
         if (this.rosterError) {
-          Text(this.rosterError).fontSize(11).fontColor($r('app.color.workspace_status_error'))
+          Text(this.rosterError).fontSize(Fs.MICRO).fontColor($r('app.color.workspace_status_error'))
             .width('100%').padding({ left: 6, right: 6 })
         }
         ForEach(this.visible(true), (job: DesktopJob): void => { this.JobRow(job) },
@@ -720,22 +721,22 @@ struct DesktopJobPanelRow {
   @Builder
   private CardDetails() {
     Column({ space: 8 }) {
-      Text(this.job.kind).fontSize(12).lineHeight(16).fontColor('#CFD3D6').maxLines(6)
+      Text(this.job.kind).fontSize(Fs.CAPTION).lineHeight(16).fontColor('#CFD3D6').maxLines(6)
       Row({ space: 8 }) {
         Circle().width(7).height(7).fill(this.dotColor).accessibilityLevel('no')
-        Text(this.job.detail || this.status()).fontSize(12).fontColor('#ADB2B8')
+        Text(this.job.detail || this.status()).fontSize(Fs.CAPTION).fontColor('#ADB2B8')
       }
       Row({ space: 4 }) {
         Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true).draggable(false)
           .accessibilityLevel('no')
-        Text(this.duration()).fontSize(12).fontColor('#ADB2B8')
+        Text(this.duration()).fontSize(Fs.CAPTION).fontColor('#ADB2B8')
       }
     }.alignItems(HorizontalAlign.Start).padding(10).constraintSize({ maxWidth: 240 })
   }
 
   @Builder
   private StopTip() {
-    Text(this.stopTitle()).fontSize(12).fontColor('#F9FAFB').padding({ left: 8, right: 8, top: 4, bottom: 4 })
+    Text(this.stopTitle()).fontSize(Fs.CAPTION).fontColor('#F9FAFB').padding({ left: 8, right: 8, top: 4, bottom: 4 })
   }
 
   @Builder
@@ -743,9 +744,9 @@ struct DesktopJobPanelRow {
     Row({ space: 8 }) {
       Row() { Circle().width(7).height(7).fill(this.dotColor).accessibilityLevel('no') }
         .width(16).height(20).justifyContent(FlexAlign.Center)
-      Text(this.job.label).fontSize(13).lineHeight(20).layoutWeight(1).maxLines(1)
+      Text(this.job.label).fontSize(Fs.COMPACT).lineHeight(20).layoutWeight(1).maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_primary'))
-      Text(this.duration()).fontSize(12).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+      Text(this.duration()).fontSize(Fs.CAPTION).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
     }.width('100%')
   }
 
@@ -757,7 +758,7 @@ struct DesktopJobPanelRow {
           .fillColor(this.stopState === 'armed' || this.stopState === 'failed' || this.stopHover ?
             $r('app.color.workspace_status_error') : $r('sys.color.font_tertiary')).accessibilityLevel('no')
         if (this.stopState === 'armed') {
-          Text($r('app.string.desktop_jobs_kill_confirm_action')).fontSize(11).lineHeight(18)
+          Text($r('app.string.desktop_jobs_kill_confirm_action')).fontSize(Fs.MICRO).lineHeight(18)
             .fontColor($r('app.color.workspace_status_error'))
         }
       }
@@ -780,21 +781,21 @@ struct DesktopJobPanelRow {
   private OutputPanel() {
     Column({ space: 6 }) {
       if (this.outputGap) {
-        Text($r('app.string.desktop_jobs_output_gap')).fontSize(11).lineHeight(16).width('100%')
+        Text($r('app.string.desktop_jobs_output_gap')).fontSize(Fs.MICRO).lineHeight(16).width('100%')
           .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8 })
       }
       if (this.outputError) {
-        Text($r('app.string.desktop_jobs_output_error', this.outputError)).fontSize(11).lineHeight(16).width('100%')
+        Text($r('app.string.desktop_jobs_output_error', this.outputError)).fontSize(Fs.MICRO).lineHeight(16).width('100%')
           .fontColor($r('app.color.workspace_status_error')).padding({ left: 8, right: 8 })
       }
       Column() {
         Row({ space: 4 }) {
-          Text(this.outputCommand()).fontFamily(this.codeFamily).fontSize(12).lineHeight(18).layoutWeight(1)
+          Text(this.outputCommand()).fontFamily(this.codeFamily).fontSize(Fs.CAPTION).lineHeight(18).layoutWeight(1)
             .copyOption(CopyOptions.LocalDevice)
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
               .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          }.key('desktopJobsOutputCopy-' + this.job.id).width(24).height(24).padding(0).borderRadius(4)
+          }.key('desktopJobsOutputCopy-' + this.job.id).width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
             .accessibilityText(this.copied ? $r('app.string.desktop_jobs_copied') : $r('app.string.desktop_jobs_copy'))
             .onClick((): void => { this.copyCommand(); })
         }.width('100%').padding({ left: 12, right: 6, top: 4, bottom: 4 }).alignItems(VerticalAlign.Top)
@@ -803,17 +804,17 @@ struct DesktopJobPanelRow {
           Scroll() {
             if (this.outputHasText) {
               Text(undefined, { controller: this.outputController }).key('desktopJobsOutputText-' + this.job.id)
-                .fontFamily(this.codeFamily).fontSize(12).lineHeight(18).width('100%')
+                .fontFamily(this.codeFamily).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
                 .copyOption(CopyOptions.LocalDevice).padding(12)
                 .onAppear((): void => { this.outputController.setStyledString(this.formattedOutput); })
             } else {
               Text($r('app.string.desktop_jobs_output_empty')).fontFamily(this.codeFamily)
-                .fontSize(12).lineHeight(18).width('100%').padding(12)
+                .fontSize(Fs.CAPTION).lineHeight(18).width('100%').padding(12)
             }
           }.width('100%').constraintSize({ maxHeight: 288 }).align(Alignment.TopStart).scrollBar(BarState.Auto)
           .fadingEdge(true)
         }
-      }.width('100%').borderRadius(8).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      }.width('100%').borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_panel')).clip(true)
     }.key('desktopJobsOutput-' + this.job.id).width('100%').padding({ left: 6, right: 6, top: 2, bottom: 6 })
   }
@@ -824,7 +825,7 @@ struct DesktopJobPanelRow {
         if (this.observable()) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             this.Body()
-          }.key('desktopJobsRow-' + this.job.id).height(28).padding(0).borderRadius(8).layoutWeight(1)
+          }.key('desktopJobsRow-' + this.job.id).height(28).padding(0).borderRadius(Radius.S).layoutWeight(1)
             .stateEffect(false).accessibilitySelected(this.expanded).accessibilityDescription(this.summary())
             .accessibilityText(this.expanded ? $r('app.string.desktop_jobs_row_collapse', this.job.label) :
               $r('app.string.desktop_jobs_row_expand', this.job.label))
@@ -841,7 +842,7 @@ struct DesktopJobPanelRow {
           }
         }.width(16).height(28).justifyContent(FlexAlign.Center).accessibilityLevel('no')
           .onClick((): void => { if (this.observable()) { this.onToggle(); } })
-      }.width('100%').height(28).borderRadius(8).padding({ left: 6, right: 6 })
+      }.width('100%').height(28).borderRadius(Radius.S).padding({ left: 6, right: 6 })
         .backgroundColor((this.hover || this.pressing) && this.observable() ?
           (this.dark() ? '#14FFFFFF' : '#0F263148') : Color.Transparent)
         .onHover((hover: boolean): void => { this.hover = hover; this.updateTips(); })

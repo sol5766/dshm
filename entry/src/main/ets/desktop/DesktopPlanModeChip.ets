@@ -2,6 +2,7 @@ import { accessibility } from '@kit.AccessibilityKit';
 import { curves } from '@kit.ArkUI';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { motionDuration } from 'platform';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopPlanModeChip {
@@ -65,7 +66,7 @@ export struct DesktopPlanModeChip {
   @Builder
   private ErrorTip() {
     Text(this.problem.length > 0 ? this.problem : $r('app.string.desktop_plan_mode_failure'))
-      .fontSize(12).fontColor($r('sys.color.font_primary')).constraintSize({ maxWidth: 320 })
+      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).constraintSize({ maxWidth: 320 })
       .padding({ left: 8, right: 8, top: 5, bottom: 5 }).hitTestBehavior(HitTestMode.None)
   }
 
@@ -76,10 +77,10 @@ export struct DesktopPlanModeChip {
           Image(!this.locked && !this.leaving && (this.hovered || this.focused) ?
             $r('app.media.dsh_plan_mode_close') : $r('app.media.dsh_plan_mode_icon'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_plan_mode_label')).fontSize(13).fontWeight(FontWeight.Medium)
+          Text($r('app.string.desktop_plan_mode_label')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.brand')).accessibilityLevel('no')
         }
-      }.key('desktopComposerPlanExit').height(28).constraintSize({ minWidth: 34 }).borderRadius(8)
+      }.key('desktopComposerPlanExit').height(28).constraintSize({ minWidth: 34 }).borderRadius(Radius.S)
         .padding({ left: 8, right: 8 }).focusOnTouch(false).enabled(!this.locked && !this.leaving)
         .backgroundColor(this.hovered && !this.locked && !this.leaving ?
           $r('app.color.desktop_plan_mode_hover') : $r('app.color.desktop_plan_mode_fill'))
@@ -94,7 +95,7 @@ export struct DesktopPlanModeChip {
       if (this.problem) {
         Text($r('app.string.desktop_plan_mode_failure')).key('desktopComposerPlanExitError')
           // WebUI 的 .error 是 12/18（PlanModeControl.module.css），原生此前只设了字号。
-          .fontSize(12).lineHeight(18).fontColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.workspace_status_error'))
           .accessibilityDescription(this.problem)
           .onHover((hovered: boolean): void => { this.errorHovered = hovered; })
           .bindPopup(this.active && this.errorHovered, { builder: this.ErrorTip(), placement: Placement.Top,

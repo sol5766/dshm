@@ -4,6 +4,8 @@ import type { DesktopHostActions } from './DesktopHostActions';
 import { DesktopRemoteConnectionModel, emptyDesktopRemoteConnection } from './DesktopRemoteConnectionModel';
 import type { DesktopRemoteConnectionView, DesktopRemotePairing } from './DesktopRemoteConnectionModel';
 import type { DesktopRemoteFeedbackAccess } from './DesktopRemoteFeedback';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
 
 async function copyRemoteAddress(text: string): Promise<boolean> {
   try {
@@ -55,8 +57,8 @@ export struct DesktopRemoteConnection {
     // WebUI dsh-client-remote-connection/src/client/RemoteConnectionSection.module.css:190-198
     // `.caution{padding:12px;border:0.5px 40% warn;border-radius:lg(16);background:state-warn-tertiary}`
     // + :58-67 `.warning{13/20}`；底色对应原生 desktop_approval_warning_background，描边取 warning。
-    Text(label).fontSize(13).lineHeight(20).width('100%').fontColor($r('sys.color.font_secondary'))
-      .padding(12).borderRadius(16)
+    Text(label).fontSize(Fs.COMPACT).lineHeight(20).width('100%').fontColor($r('sys.color.font_secondary'))
+      .padding(12).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('sys.color.warning') })
       .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
@@ -68,16 +70,16 @@ export struct DesktopRemoteConnection {
     // 图标 `.cautionIcon` 为结构新增，本批不画。
     Column({ space: 4 }) {
       Text(link ? $r('app.string.desktop_remote_connection_link_warning_title') :
-        $r('app.string.desktop_remote_connection_warning_title')).fontSize(13).lineHeight(20)
+        $r('app.string.desktop_remote_connection_warning_title')).fontSize(Fs.COMPACT).lineHeight(20)
         .fontWeight(FontWeight.Medium)
       Text(link ? $r('app.string.desktop_remote_connection_link_warning') :
-        $r('app.string.desktop_remote_connection_warning')).fontSize(13).lineHeight(20)
+        $r('app.string.desktop_remote_connection_warning')).fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor($r('sys.color.font_secondary'))
       if (this.view.http) {
-        Text($r('app.string.desktop_remote_connection_http_warning')).fontSize(13).lineHeight(20)
+        Text($r('app.string.desktop_remote_connection_http_warning')).fontSize(Fs.COMPACT).lineHeight(20)
           .fontColor($r('sys.color.font_secondary'))
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(16)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('sys.color.warning') })
       .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
@@ -89,7 +91,7 @@ export struct DesktopRemoteConnection {
     // padding:0 10;border-radius:radius-sm(8)}`，描边取 :56-60 `.outline{0.5px solid border-l3}`
     // （原生对应 workspace_border），底色透明。
     Button(label, { buttonStyle: ButtonStyleMode.NORMAL }).key(id)
-      .fontSize(12).height(28).padding({ left: 10, right: 10 }).borderRadius(8)
+      .fontSize(Fs.CAPTION).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
       .backgroundColor(Color.Transparent)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
       .fontColor($r('sys.color.font_primary')).enabled(enabled).onClick(action)
@@ -99,9 +101,9 @@ export struct DesktopRemoteConnection {
   private StatusProblem() {
     // WebUI RemoteConnectionSection.module.css:226-230 `.error{padding:10px 12px;border-radius:md(12);
     // background:color-mix(in srgb, state-error-primary 10%, transparent)}`，字号行高取 :58-67 的 13/20。
-    Text(this.statusProblem()).fontSize(13).lineHeight(20).fontColor($r('app.color.workspace_status_error'))
+    Text(this.statusProblem()).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.workspace_status_error'))
       .key('desktopRemoteConnectionStatusError').width('100%')
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(12)
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.desktop_error_background'))
     if (this.view.statusError === 'load' || this.view.statusError === 'status') {
       this.OutlineButton($r('app.string.desktop_remote_connection_retry'), 'desktopRemoteConnectionRetry', true,
@@ -113,7 +115,7 @@ export struct DesktopRemoteConnection {
   private Address() {
     // WebUI RemoteConnectionSection.module.css:74-84 `.card{gap:16}`；原 10 → 16。
     Column({ space: 16 }) {
-      Text($r('app.string.desktop_remote_connection_address_title')).fontSize(14).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_remote_connection_address_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       if (this.view.phase === 'loading' && !this.view.address) {
         LoadingProgress().width(20).height(20).key('desktopRemoteConnectionLoading')
           .accessibilityText($r('app.string.desktop_remote_connection_loading'))
@@ -125,11 +127,11 @@ export struct DesktopRemoteConnection {
         // 报告“不建议改”保留 maxLines(2) 替代右渐变遮罩，所以预览盒用 minHeight 28，折行时随行高长高。
         Row({ space: 12 }) {
           Row() {
-            Text(this.view.address).key('desktopRemoteConnectionAddress').fontSize(13).lineHeight(20)
+            Text(this.view.address).key('desktopRemoteConnectionAddress').fontSize(Fs.COMPACT).lineHeight(20)
               .fontFamily(this.codeFamily).layoutWeight(1).maxLines(2).wordBreak(WordBreak.BREAK_ALL)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }.layoutWeight(1).constraintSize({ minHeight: 28 }).padding({ left: 10, right: 10 })
-            .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(8)
+            .border({ width: 0.5, color: $r('app.color.workspace_border') }).borderRadius(Radius.S)
           this.OutlineButton($r('app.string.desktop_remote_connection_copy'), 'desktopRemoteConnectionCopy',
             !this.view.linkBusy, (): void => { this.model?.copy(); })
         }.width('100%')
@@ -137,8 +139,8 @@ export struct DesktopRemoteConnection {
       if (this.view.linkWarning) { this.CredentialWarning(true) }
       // WebUI RemoteConnectionSection.module.css:74-84 `.card{padding:16px;border-radius:xl(20);
       // border:0.5px settings-card-stroke}`（原生 workspace_border / workspace_panel 同族）。
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(20)
-      .borderWidth(0.5).borderColor($r('app.color.workspace_border'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.XL)
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
   }
 
   @Builder
@@ -150,7 +152,7 @@ export struct DesktopRemoteConnection {
           if (this.view.ticketAddress) {
             QRCode(this.view.ticketAddress).width('100%').height('100%').color(Color.Black).backgroundColor(Color.White)
               // WebUI RemoteConnectionSection.module.css:103-109 `.qr{border-radius:md(12)}`；原 8 → 12。
-              .borderRadius(12).key('desktopRemoteConnectionQr')
+              .borderRadius(Radius.M).key('desktopRemoteConnectionQr')
               .accessibilityText($r('app.string.desktop_remote_connection_qr'))
           } else {
             LoadingProgress().width(20).height(20).key('desktopRemoteConnectionQrBusy')
@@ -163,7 +165,7 @@ export struct DesktopRemoteConnection {
       // WebUI RemoteConnectionSection.module.css:111-116 `.field{gap:12}`；原 10 → 12。
       Column({ space: 12 }) {
         Text($r('app.string.desktop_remote_connection_expires', String(this.view.seconds)))
-          .key('desktopRemoteConnectionExpiry').fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .key('desktopRemoteConnectionExpiry').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         this.CredentialWarning(false)
       }.key('desktopRemoteConnectionQrDetails').width('100%')
         // 同 :170-175 `.qrDetails{justify-content:center;margin-block-end:16}`；到期文字居中，
@@ -179,7 +181,7 @@ export struct DesktopRemoteConnection {
     // WebUI RemoteConnectionSection.module.css:74-84 `.card{gap:16}`；原 10 → 16。
     Column({ space: 16 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_remote_connection_qr_title')).fontSize(14).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_remote_connection_qr_title')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button(this.view.hasTicket || this.view.retainDetails || this.view.phase === 'used' ||
           this.view.phase === 'expired' || this.view.phase === 'replaced' ?
           $r('app.string.desktop_remote_connection_regenerate') : $r('app.string.desktop_remote_connection_generate'),
@@ -195,12 +197,12 @@ export struct DesktopRemoteConnection {
       } else if (this.view.phase === 'expired' || this.view.phase === 'used' || this.view.phase === 'replaced') {
         Text(this.view.phase === 'expired' ? $r('app.string.desktop_remote_connection_expired') :
           (this.view.phase === 'used' ? $r('app.string.desktop_remote_connection_used') : $r('app.string.desktop_remote_connection_replaced')))
-          .key('desktopRemoteConnectionQrOutcome').fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .key('desktopRemoteConnectionQrOutcome').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       }
       if (this.view.statusError) { this.StatusProblem() }
       // 同上 RemoteConnectionSection.module.css:74-84 `.card{padding:16px;border-radius:xl(20)}`。
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(20)
-      .borderWidth(0.5).borderColor($r('app.color.workspace_border'))
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.XL)
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
   }
 
   @Builder
@@ -208,12 +210,12 @@ export struct DesktopRemoteConnection {
     // WebUI PairingRequests.tsx:38 复用 RemoteConnectionSection.module.css:74-84 的 `.card`（gap 16）；
     // 原 10 → 16。
     Column({ space: 16 }) {
-      Text($r('app.string.desktop_remote_connection_pairing_title')).fontSize(14).fontWeight(FontWeight.Medium)
-      Text($r('app.string.desktop_remote_connection_pairing_description')).fontSize(13).lineHeight(19)
+      Text($r('app.string.desktop_remote_connection_pairing_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_remote_connection_pairing_description')).fontSize(Fs.COMPACT).lineHeight(19)
         .fontColor($r('sys.color.font_secondary'))
       if (this.view.pairing.length > 0) { this.Caution($r('app.string.desktop_remote_connection_pairing_permission')) }
       if (this.view.pairingError) {
-        Text($r('app.string.desktop_remote_connection_pairing_read_failed')).fontSize(13)
+        Text($r('app.string.desktop_remote_connection_pairing_read_failed')).fontSize(Fs.COMPACT)
           .fontColor($r('app.color.workspace_status_error'))
         this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry'), 'desktopRemoteConnectionPairRetry',
           true, (): void => { this.model?.readPairing(); })
@@ -226,15 +228,15 @@ export struct DesktopRemoteConnection {
         // :46-52 `.code{16px/24;letter-spacing:2px}`、:54-59 `.sourceIp{gap:4px 8px}`（.section 13/20）。
         Row({ space: 12 }) {
           Column({ space: 8 }) {
-            Text($r('app.string.desktop_remote_connection_pairing_code')).fontSize(12)
+            Text($r('app.string.desktop_remote_connection_pairing_code')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary'))
-            Text(row.code.slice(0, 4) + ' ' + row.code.slice(4)).fontSize(16).lineHeight(24)
+            Text(row.code.slice(0, 4) + ' ' + row.code.slice(4)).fontSize(Fs.TITLE_S).lineHeight(24)
               .letterSpacing(2).fontFamily(this.codeFamily)
               .key('desktopRemoteConnectionPairCode-' + row.id)
             Row({ space: 8 }) {
-              Text($r('app.string.desktop_remote_connection_pairing_source')).fontSize(13)
+              Text($r('app.string.desktop_remote_connection_pairing_source')).fontSize(Fs.COMPACT)
                 .fontColor($r('sys.color.font_secondary'))
-              Text(row.sourceIp || $r('app.string.desktop_remote_connection_pairing_unknown')).fontSize(13)
+              Text(row.sourceIp || $r('app.string.desktop_remote_connection_pairing_unknown')).fontSize(Fs.COMPACT)
                 .fontColor($r('sys.color.font_secondary')).wordBreak(WordBreak.BREAK_ALL)
             }.width('100%')
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -244,20 +246,20 @@ export struct DesktopRemoteConnection {
           Button($r('app.string.desktop_remote_connection_pairing_deny'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopRemoteConnectionPairDeny-' + row.id).enabled(!this.view.pairingBusy)
             .onClick((): void => { this.model?.decide(row.id, 'deny'); })
-        }.width('100%').padding(12).borderRadius(12)
+        }.width('100%').padding(12).borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
       }, (row: DesktopRemotePairing): string => row.id)
-    }.key('desktopRemoteConnectionPairing').width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(20)
-      .borderWidth(0.5).borderColor($r('app.color.workspace_border'))
+    }.key('desktopRemoteConnectionPairing').width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(Radius.XL)
+      .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
   }
 
   build() {
     Column({ space: 14 }) {
       // WebUI RemoteConnectionSection.module.css:39-45 `.title{font-size:16px;line-height:24px;font-weight:500}`；
       // 原为 20 号，和插件页一级标题同为 20，层级冲突。
-      Text($r('app.string.desktop_remote_connection_title')).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_remote_connection_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
       if (this.view.availability === 'available') {
-        Text($r('app.string.desktop_remote_connection_address_description')).fontSize(13).lineHeight(19)
+        Text($r('app.string.desktop_remote_connection_address_description')).fontSize(Fs.COMPACT).lineHeight(19)
           .fontColor($r('sys.color.font_secondary'))
       } else if (this.view.availability) {
         Column() {

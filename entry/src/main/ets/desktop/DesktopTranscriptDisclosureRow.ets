@@ -1,4 +1,5 @@
 import type { DesktopTranscriptDisclosure } from './DesktopTranscriptPresentation';
+import { Radius } from 'appstate';
 
 @Component
 export struct DesktopTranscriptDisclosureRow {
@@ -46,7 +47,7 @@ export struct DesktopTranscriptDisclosureRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Status()
         }.key(`desktopTranscriptDisclosure-${this.disclosure.turn}`).width('100%')
-          .height(this.fontSize + 19).padding({ bottom: 8 }).borderRadius(6)
+          .height(this.fontSize + 19).padding({ bottom: 8 }).borderRadius(Radius.XS)
           .accessibilityText(this.label()).accessibilitySelected(this.disclosure.open).focusOnTouch(false)
           .onHover((value: boolean): void => { this.hovered = value; })
           .onClick(this.onToggle)

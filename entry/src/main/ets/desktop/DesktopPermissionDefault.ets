@@ -5,6 +5,7 @@ import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMen
 import { allowsDesktopPermissionDefault, DESKTOP_FULL_ACCESS_PRESET } from './DesktopGeneralHostPreferences';
 import { desktopWorkspaceWriteUnavailable } from './DesktopSandboxCapacity';
 import type { DesktopPermissionDefaultOption, DesktopPermissionDefaultView } from './DesktopGeneralHostPreferences';
+import { Fs, Radius } from 'appstate';
 
 function optionLabel(option: DesktopPermissionDefaultOption): ResourceStr {
   const value = option.id;
@@ -163,30 +164,30 @@ export struct DesktopPermissionDefault {
   private Confirmation() {
     Column({ space: 16 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_default_permission_confirm_title')).fontSize(16).lineHeight(24)
+        Text($r('app.string.desktop_default_permission_confirm_title')).fontSize(Fs.TITLE_S).lineHeight(24)
           .fontWeight(FontWeight.Medium)
           .layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopDefaultPermissionRiskClose').width(28).height(28).padding(0).borderRadius(8)
+        }.key('desktopDefaultPermissionRiskClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closeConfirmation(); })
       }.width('100%')
-      Text($r('app.string.desktop_default_permission_confirm_description')).fontSize(14).lineHeight(22)
+      Text($r('app.string.desktop_default_permission_confirm_description')).fontSize(Fs.SECONDARY).lineHeight(22)
         .width('100%').fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Checkbox({ name: 'desktop-default-permission', group: 'desktop-default-permission-risk' })
           .key('desktopDefaultPermissionRiskAck').select(this.acknowledged)
           .accessibilityText($r('app.string.desktop_default_permission_confirm_ack'))
           .onChange((checked: boolean): void => { this.acknowledged = checked; })
-        Text($r('app.string.desktop_default_permission_confirm_ack')).fontSize(14).layoutWeight(1)
+        Text($r('app.string.desktop_default_permission_confirm_ack')).fontSize(Fs.SECONDARY).layoutWeight(1)
           .onClick((): void => { this.acknowledged = !this.acknowledged; })
       }.width('100%')
       Row({ space: 8 }) {
         Button($r('app.string.desktop_default_permission_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(12)
+          .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
           .onClick((): void => { this.closeConfirmation(); })
         Button($r('app.string.desktop_default_permission_confirm_enable'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
-          .key('desktopDefaultPermissionRiskConfirm').height(36).borderRadius(12)
+          .key('desktopDefaultPermissionRiskConfirm').height(36).borderRadius(Radius.M)
           .enabled(this.acknowledged && this.writable && !this.saving)
           .onClick((): void => { this.confirmFullAccess(); })
       }.width('100%').justifyContent(FlexAlign.End)
@@ -203,11 +204,11 @@ export struct DesktopPermissionDefault {
     // WebUI PermissionRow.module.css `.row{gap:8px}`：文字列与选择器间距 8px（非 12）。
     Row({ space: 8 }) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_default_permission_title')).fontSize(14).width('100%')
+        Text($r('app.string.desktop_default_permission_title')).fontSize(Fs.SECONDARY).width('100%')
         // `.desc{font-size:12px;line-height:18px}`——说明行取 12/18。
         Text(this.problem || (this.currentModeUnavailable() ?
           $r('app.string.desktop_sandbox_workspace_unavailable_desc') :
-          $r('app.string.desktop_default_permission_description'))).fontSize(12).lineHeight(18)
+          $r('app.string.desktop_default_permission_description'))).fontSize(Fs.CAPTION).lineHeight(18)
           .key('desktopDefaultPermissionDescription').width('100%')
           .fontColor(this.problem ? $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
       }.layoutWeight(1)
@@ -215,10 +216,10 @@ export struct DesktopPermissionDefault {
       Button({ type: ButtonType.Normal,
         buttonStyle: controlMaterial() === undefined ? ButtonStyleMode.TEXTUAL : ButtonStyleMode.NORMAL }) {
         Row({ space: 8 }) {
-          Text(this.selectedLabel()).fontSize(14)
+          Text(this.selectedLabel()).fontSize(Fs.SECONDARY)
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).accessibilityLevel('no')
         }
-      }.key('desktopDefaultPermission').height(36).padding({ left: 14, right: 14 }).borderRadius(12)
+      }.key('desktopDefaultPermission').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .systemMaterial(controlMaterial()).enabled(this.canChooseDefault())
         .onClick((): void => { if (this.canChooseDefault()) { this.menuOpen = !this.menuOpen; } })
         .bindMenu(this.menuOpen, desktopSettingsChoiceMenu(this.choices()), this.menuOptions())

@@ -6,6 +6,7 @@ import type { DesktopVoiceMicrophone } from '../speech/DesktopVoiceCapture';
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
 import { readDesktopVoiceMicrophone, saveDesktopVoiceMicrophone } from './DesktopVoiceSettingsPreferences';
+import { Fs, Radius } from 'appstate';
 
 const MICROPHONE_PERMISSION: Permissions = 'ohos.permission.MICROPHONE';
 const SEGMENTS: number[] = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -180,11 +181,11 @@ export struct DesktopVoiceSettingsMicrophone {
   build() {
     Column({ space: 5 }) {
       Row({ space: 12 }) {
-        Text($r('app.string.desktop_voice_input_device')).fontSize(14)
+        Text($r('app.string.desktop_voice_input_device')).fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Row({ space: 8 }) {
-            Text(this.deviceLabel(this.selected)).fontSize(14).maxLines(1)
+            Text(this.deviceLabel(this.selected)).fontSize(Fs.SECONDARY).maxLines(1)
               .fontColor($r('sys.color.font_primary')).textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.live) {
               Row({ space: 2 }) {
@@ -197,16 +198,16 @@ export struct DesktopVoiceSettingsMicrophone {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
               .accessibilityLevel('no')
           }
-        }.height(34).borderRadius(8).constraintSize({ maxWidth: 250 }).systemMaterial(controlMaterial())
+        }.height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 }).systemMaterial(controlMaterial())
           .key('desktopVoiceMicrophone').enabled(!this.saving && this.context !== undefined)
           .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft))
       }.width('100%')
       if (this.unavailable()) {
         Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')
-          .fontSize(12).fontColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
       } else if (this.problem !== '') {
         Row({ space: 8 }) {
-          Text(this.problem).fontSize(12).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+          Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
           Button($r('app.string.desktop_voice_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoicePreviewRetry').onClick((): void => { this.preview(); })
         }.width('100%')

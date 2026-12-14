@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopTurnOutlineItem, desktopTurnOutlinePreview } from './DesktopTurnOutlineModel';
+import { Fs, Radius } from 'appstate';
 
 const MARK_PITCH: number = 10;
 const RAIL_WIDTH: number = 28;
@@ -145,11 +146,11 @@ export struct DesktopTurnOutline {
   private Preview(turn: number) {
     Column({ space: 4 }) {
       Text(this.previewPrompt || $r('app.string.desktop_turn_outline_number', turn))
-        .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+        .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
       if (this.previewResponse) {
         // 对齐 WebUI 字号阶：12 号预览正文行高 17。
-        Text(this.previewResponse).fontSize(12).lineHeight(17).fontColor($r('sys.color.font_secondary'))
+        Text(this.previewResponse).fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_secondary'))
           .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
       }
     }.key('desktopTurnOutlinePreview-' + turn).width(300).constraintSize({ maxHeight: 100 })
@@ -167,7 +168,7 @@ export struct DesktopTurnOutline {
           .opacity(this.busyTurn === row.turn ? 0.45 : this.markerLength(row) === 8 ? 0.6 : 1)
       }.width('100%').justifyContent(FlexAlign.Start)
     }.key('desktopTurnOutlineMark-' + row.turn).width(RAIL_WIDTH).height(MARK_PITCH)
-      .padding(0).borderRadius(8).stateEffect(false).backgroundColor(Color.Transparent).focusOnTouch(false)
+      .padding(0).borderRadius(Radius.S).stateEffect(false).backgroundColor(Color.Transparent).focusOnTouch(false)
       .accessibilityText(this.markerLabel(row)).accessibilitySelected(this.activeTurn === row.turn)
       .onHover((entered: boolean): void => { this.hovering(row.turn, entered); })
       .onFocus((): void => { this.focusing(row.turn, true); })

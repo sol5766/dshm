@@ -1,5 +1,6 @@
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { TIMELINE_PRIORITIES } from './DesktopTimelineActions';
+import { Fs } from 'appstate';
 
 @Component
 export struct DesktopTimelinePriorityControl {
@@ -55,8 +56,8 @@ export struct DesktopTimelinePriorityControl {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 4 }) {
           Image($r('app.media.dsh_queue_queue_outline')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-          Text($r('app.string.desktop_timeline_priority_label')).fontSize(12)
-          Text(this.currentLabel()).key('desktopTimelineTaskPriorityBadge').fontSize(12).fontColor(this.tone())
+          Text($r('app.string.desktop_timeline_priority_label')).fontSize(Fs.CAPTION)
+          Text(this.currentLabel()).key('desktopTimelineTaskPriorityBadge').fontSize(Fs.CAPTION).fontColor(this.tone())
           Image($r('app.media.dsh_timeline_priority_chevrons')).width(12).height(12).supportSvg2(true)
             .accessibilityLevel('no')
         }

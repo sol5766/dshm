@@ -14,6 +14,7 @@ import { dialogMaterial } from 'platform';
 import { RpcCancellation } from 'connection';
 import { DesktopChangesReviewCopy, desktopChangesReviewCopy, desktopChangesReviewCount } from './DesktopChangesReviewLocales';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs } from 'appstate';
 
 const REVIEW_TOOL_TIPS: TipsOptions = { appearingTime: 500, systemMaterial: dialogMaterial() };
 /** WebUI 的改动视图渲染上限（FileDiff.tsx 的 MAX_RENDERED_LINES）。 */
@@ -390,7 +391,7 @@ export struct DesktopChangesPane {
     if (tokens !== undefined && tokens.length > 0) {
       Text() {
         ForEach(tokens, (token: DesktopMarkdownCodeToken): void => {
-          Span(token.text).fontFamily(this.codeFamily).fontSize(12).fontColor(this.tokenColor(token))
+          Span(token.text).fontFamily(this.codeFamily).fontSize(Fs.CAPTION).fontColor(this.tokenColor(token))
             .fontStyle(token.fontStyle % 2 === 1 ? FontStyle.Italic : FontStyle.Normal)
             .fontWeight(token.fontStyle % 4 >= 2 ? FontWeight.Bold : FontWeight.Normal)
         }, (token: DesktopMarkdownCodeToken, index: number): string => index + ':' + token.text)
@@ -399,10 +400,10 @@ export struct DesktopChangesPane {
       .wordBreak(this.wrap ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
       .maxLines(this.wrap ? 1000 : 1)
     } else if (this.wrap) {
-      Text(text).fontFamily(this.codeFamily).fontSize(12).width('100%').layoutWeight(1)
+      Text(text).fontFamily(this.codeFamily).fontSize(Fs.CAPTION).width('100%').layoutWeight(1)
         .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
     } else {
-      Text(text).fontFamily(this.codeFamily).fontSize(12).maxLines(1).layoutWeight(1).copyOption(CopyOptions.LocalDevice)
+      Text(text).fontFamily(this.codeFamily).fontSize(Fs.CAPTION).maxLines(1).layoutWeight(1).copyOption(CopyOptions.LocalDevice)
     }
   }
 
@@ -410,10 +411,10 @@ export struct DesktopChangesPane {
   private Side(cell: DesktopDiffCell | undefined, tokens: DesktopMarkdownCodeToken[] | undefined) {
     Row({ space: 3 }) {
       if (this.diff?.showNumbers) {
-        Text(cell === undefined ? '' : String(cell.number)).fontFamily(this.codeFamily).fontSize(11).width(33)
+        Text(cell === undefined ? '' : String(cell.number)).fontFamily(this.codeFamily).fontSize(Fs.MICRO).width(33)
           .textAlign(TextAlign.End).fontColor($r('sys.color.font_tertiary'))
       }
-      Text(cell?.kind ?? '').fontFamily(this.codeFamily).fontSize(12).width(12).textAlign(TextAlign.Center)
+      Text(cell?.kind ?? '').fontFamily(this.codeFamily).fontSize(Fs.CAPTION).width(12).textAlign(TextAlign.Center)
       this.DiffCode(cell?.text ?? '', tokens)
     }
     .padding({ left: 4, right: 7, top: 2, bottom: 2 }).alignItems(VerticalAlign.Top).layoutWeight(1)
@@ -423,7 +424,7 @@ export struct DesktopChangesPane {
   @Builder
   private DiffLine(row: DesktopDiffRow) {
     if (row.title) {
-      Text(row.title).width('100%').fontFamily(this.codeFamily).fontSize(11)
+      Text(row.title).width('100%').fontFamily(this.codeFamily).fontSize(Fs.MICRO)
         .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_panel'))
         .padding({ left: 8, top: 6, bottom: 6 })
     } else if (this.split && this.diff?.allowSplit) {
@@ -435,12 +436,12 @@ export struct DesktopChangesPane {
     } else {
       Row({ space: 3 }) {
         if (this.diff?.showNumbers) {
-          Text(row.left === undefined ? '' : String(row.left.number)).fontFamily(this.codeFamily).fontSize(11).width(31)
+          Text(row.left === undefined ? '' : String(row.left.number)).fontFamily(this.codeFamily).fontSize(Fs.MICRO).width(31)
             .fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.End)
-          Text(row.right === undefined ? '' : String(row.right.number)).fontFamily(this.codeFamily).fontSize(11).width(31)
+          Text(row.right === undefined ? '' : String(row.right.number)).fontFamily(this.codeFamily).fontSize(Fs.MICRO).width(31)
             .fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.End)
         }
-        Text(row.left?.kind ?? row.right?.kind ?? '').fontFamily(this.codeFamily).fontSize(12).width(12)
+        Text(row.left?.kind ?? row.right?.kind ?? '').fontFamily(this.codeFamily).fontSize(Fs.CAPTION).width(12)
         this.DiffCode(row.left?.text ?? row.right?.text ?? '',
           row.left !== undefined ? this.tokensFor(row.id, 'l') : this.tokensFor(row.id, 'r'))
       }
@@ -453,13 +454,13 @@ export struct DesktopChangesPane {
     Column() {
       Row({ space: 4 }) {
         if (this.selectedFile() === undefined) {
-          Text(this.reviewTitle()).layoutWeight(1).fontSize(13).maxLines(1)
+          Text(this.reviewTitle()).layoutWeight(1).fontSize(Fs.COMPACT).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         } else {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
               Text(this.selectedFile()?.display ?? '')
-                .fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                .fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(10).height(10).supportSvg2(true)
                 .accessibilityLevel('no')
             }.width('100%')
@@ -471,13 +472,13 @@ export struct DesktopChangesPane {
         if (this.selectedFile() !== undefined && this.resolvedTarget()?.summary.applied !== true) {
           Row({ space: 6 }) {
             if (this.selectedFile()?.binary || this.selectedFile()?.oversized) {
-              Text(this.fileStatus(this.selectedFile())).id('desktopReviewFileStatus').fontSize(12).maxLines(1)
+              Text(this.fileStatus(this.selectedFile())).id('desktopReviewFileStatus').fontSize(Fs.CAPTION).maxLines(1)
                 .fontColor($r('sys.color.font_tertiary'))
             } else {
               Text(desktopChangesReviewCount(this.selectedFile()?.added ?? 0, true)).id('desktopReviewAddedCount')
-                .fontSize(12).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_add_count'))
+                .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_add_count'))
               Text(desktopChangesReviewCount(this.selectedFile()?.deleted ?? 0, false)).id('desktopReviewDeletedCount')
-                .fontSize(12).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_delete_count'))
+                .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_delete_count'))
             }
           }
         }
@@ -521,11 +522,11 @@ export struct DesktopChangesPane {
       if (this.loading) {
         Row({ space: 7 }) {
           LoadingProgress().width(24).height(24).accessibilityLevel('no')
-          Text(this.diffCopy().loading).id('desktopReviewDiffLoading').fontSize(13)
+          Text(this.diffCopy().loading).id('desktopReviewDiffLoading').fontSize(Fs.COMPACT)
         }.padding(10)
       } else if (this.missing || this.error) {
         Row({ space: 7 }) {
-          Text(this.missing ? this.diffCopy().missing : this.diffCopy().error).fontSize(13)
+          Text(this.missing ? this.diffCopy().missing : this.diffCopy().error).fontSize(Fs.COMPACT)
             .id(this.missing ? 'desktopReviewDiffMissing' : 'desktopReviewDiffError')
           if (this.error) {
             Button(this.diffCopy().retry, { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -535,15 +536,15 @@ export struct DesktopChangesPane {
       } else {
         if (this.diff?.notice !== undefined) {
           Text(this.diffNotice(this.diff?.notice)).id('desktopReviewDiffNotice')
-            .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%').padding(8)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').padding(8)
         }
         if (this.truncatedCount > 0) {
           Text(this.diffCopy().truncated).id('desktopReviewDiffTruncated')
-            .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%').padding(8)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').padding(8)
         }
         if (this.diff?.coarse === true) {
           Text(this.diffCopy().coarse).id('desktopReviewDiffCoarse')
-            .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%').padding(8)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').padding(8)
         }
         Scroll() {
           List() {

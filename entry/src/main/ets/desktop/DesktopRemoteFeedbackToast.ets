@@ -2,6 +2,7 @@ import { accessibility } from '@kit.AccessibilityKit';
 import type { UIContext } from '@kit.ArkUI';
 import { DESKTOP_REMOTE_FEEDBACK_FADE_MS, DesktopRemoteFeedbackOutcome } from './DesktopRemoteFeedback';
 import type { DesktopRemoteFeedbackAccess, DesktopRemoteFeedbackNotice } from './DesktopRemoteFeedback';
+import { Fs, Radius } from 'appstate';
 
 function remoteToastMessage(outcome: DesktopRemoteFeedbackOutcome): Resource {
   switch (outcome) {
@@ -51,11 +52,11 @@ struct DesktopRemoteFeedbackNoticeRow {
         Image($r('app.media.dsh_quota_warning_outline')).width(18).height(18)
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
       }
-      Text(remoteToastMessage(this.outcome)).fontSize(14).lineHeight(22)
+      Text(remoteToastMessage(this.outcome)).fontSize(Fs.SECONDARY).lineHeight(22)
         .fontColor($r('sys.color.font_primary')).flexShrink(1)
     }.key('desktopRemoteFeedbackMessage-' + String(this.outcome))
       .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-      .borderRadius(12).backgroundColor($r('app.color.workspace_panel')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
+      .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .constraintSize({ maxWidth: 640 }).hitTestBehavior(HitTestMode.None).accessibilityGroup(true)
       .accessibilityText(remoteToastMessage(this.outcome))
       .opacity(this.noticeOpacity).onAppear((): void => { this.updateFade(); })

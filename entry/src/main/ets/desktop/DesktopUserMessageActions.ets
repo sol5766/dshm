@@ -2,6 +2,7 @@ import { curves } from '@kit.ArkUI';
 import { copyText, motionDuration } from 'platform';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopUserMessageClipboardText } from './DesktopUserMessageActionsModel';
+import { Fs, Radius } from 'appstate';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
 
@@ -110,7 +111,7 @@ export struct DesktopUserMessageActions {
 
   @Builder
   private CopyTooltip() {
-    Text(this.actionLabel()).fontSize(12).fontColor($r('sys.color.font_primary')).padding({ left: 8, right: 8, top: 5, bottom: 5 })
+    Text(this.actionLabel()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).padding({ left: 8, right: 8, top: 5, bottom: 5 })
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
 
@@ -126,11 +127,11 @@ export struct DesktopUserMessageActions {
         Button($r('app.string.desktop_native_plugin_user_before_title'))
           .key('desktopUserPluginExtension-' + this.messageId)
           .type(ButtonType.Normal)
-          .fontSize(12).height(24).padding({ left: 8, right: 8 })
+          .fontSize(Fs.CAPTION).height(24).padding({ left: 8, right: 8 })
           .fontColor($r('sys.color.font_tertiary'))
           .backgroundColor(this.extensionHovered ? $r('app.color.workspace_selection') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .borderRadius(6)
+          .borderRadius(Radius.XS)
           .focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_native_plugin_user_before_title'))
           .onHover((hovered: boolean): void => { this.extensionHovered = hovered; })
@@ -145,7 +146,7 @@ export struct DesktopUserMessageActions {
           // 图标资源已烘焙 label-tertiary；SVG 是描边型，调用点不能再 fillColor，否则会实心。
           .draggable(false).accessibilityLevel('no')
       }.key('desktopUserCopy-' + this.messageId)
-        .width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(8)
+        .width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)
         // WebUI 的 .action:hover 底色是 --dsw-alias-interactive-bg-hover（MessageIconActions.module.css:90-93）；
         // 原生没有该 token，按审计 H-2 复用同族最接近的 workspace_selection。
         .backgroundColor(this.actionHovered ? $r('app.color.workspace_selection') : Color.Transparent)

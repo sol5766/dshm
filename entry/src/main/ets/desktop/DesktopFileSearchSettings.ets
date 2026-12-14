@@ -4,6 +4,7 @@ import {
   isDefaultDesktopFileSearchRules, removeDesktopFileSearchRule, setDesktopFileSearchRuleEnabled
 } from './DesktopFileSearchModel';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
 
 const SEARCH_RULE_INPUT_KEY: string = 'desktopFileSearchRuleInput';
 
@@ -48,7 +49,7 @@ struct DesktopFileSearchSettingsTool {
 
   @Builder
   private Tip() {
-    Text(this.label).fontSize(12).fontColor($r('sys.color.font_primary'))
+    Text(this.label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
       .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
@@ -56,7 +57,7 @@ struct DesktopFileSearchSettingsTool {
   build() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(this.icon).width(15).height(15).supportSvg2(true).draggable(false).accessibilityLevel('no')
-    }.key(this.toolKey).width(28).height(28).padding(0).borderRadius(6)
+    }.key(this.toolKey).width(28).height(28).padding(0).borderRadius(Radius.XS)
       .focusOnTouch(false).accessibilityText(this.label)
       .onFocus((): void => { this.focused = true; this.onPanelFocus(); this.syncTip(); })
       .onBlur((): void => { this.focused = false; this.onPanelBlur(); this.syncTip(); })
@@ -181,7 +182,7 @@ export struct DesktopFileSearchSettings {
       this.CheckBox('desktopFileSearchRuleToggle-' + rule.path, rule.enabled,
         $r('app.string.desktop_file_search_settings_toggle', rule.path),
         (enabled: boolean): void => { this.onChange(setDesktopFileSearchRuleEnabled(this.rules, rule.path, enabled)); })
-      Text(rule.path).fontSize(13).layoutWeight(1).padding({ top: 6, bottom: 6 }).wordBreak(WordBreak.BREAK_ALL)
+      Text(rule.path).fontSize(Fs.COMPACT).layoutWeight(1).padding({ top: 6, bottom: 6 }).wordBreak(WordBreak.BREAK_ALL)
         .fontColor(rule.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
         .accessibilityLevel('no')
         .onClick((): void => {
@@ -200,7 +201,7 @@ export struct DesktopFileSearchSettings {
     Column() {
       Row({ space: 2 }) {
         Text($r('app.string.desktop_file_search_settings_title')).key('desktopFileSearchSettingsTitle')
-          .fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .layoutWeight(1)
         if (!isDefaultDesktopFileSearchRules(this.rules)) {
           this.Tool('desktopFileSearchRestore', $r('app.media.dsh_browser_refresh_outline'),
@@ -216,11 +217,11 @@ export struct DesktopFileSearchSettings {
           })
       }.width('100%')
       Text($r('app.string.desktop_file_search_settings_description')).width('100%')
-        .fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary')).margin({ bottom: 4, right: 6 })
+        .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).margin({ bottom: 4, right: 6 })
       Row({ space: 6 }) {
         this.CheckBox('desktopFileSearchGitignore', this.respectGitignore,
           $r('app.string.desktop_file_search_settings_gitignore'), this.onRespectGitignore)
-        Text($r('app.string.desktop_file_search_settings_gitignore')).fontSize(13).layoutWeight(1)
+        Text($r('app.string.desktop_file_search_settings_gitignore')).fontSize(Fs.COMPACT).layoutWeight(1)
           .padding({ top: 6, bottom: 6, right: 6 }).accessibilityLevel('no')
           .onClick((): void => { this.onRespectGitignore(!this.respectGitignore); })
       }.constraintSize({ minHeight: 32 }).width('100%').padding({ left: 2 })
@@ -228,7 +229,7 @@ export struct DesktopFileSearchSettings {
         Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14)
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
         TextInput({ text: this.draft, placeholder: $r('app.string.desktop_file_search_settings_add') })
-          .key(this.inputKey).fontSize(13).height(31).padding(0).layoutWeight(1)
+          .key(this.inputKey).fontSize(Fs.COMPACT).height(31).padding(0).layoutWeight(1)
           .backgroundColor(Color.Transparent).defaultFocus(true).enterKeyType(EnterKeyType.Done)
           .accessibilityText($r('app.string.desktop_file_search_settings_add'))
           .accessibilityDescription(this.invalid.length > 0 ? this.errorLabel() :
@@ -244,7 +245,7 @@ export struct DesktopFileSearchSettings {
       }.width('100%').padding({ left: 2, right: 6 }).borderWidth({ top: 0.5 })
         .borderColor(this.inputFocused ? $r('sys.color.brand') : $r('sys.color.comp_divider'))
       if (this.invalid.length > 0) {
-        Text(this.errorLabel()).key('desktopFileSearchInvalid').width('100%').fontSize(12).lineHeight(18)
+        Text(this.errorLabel()).key('desktopFileSearchInvalid').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor($r('app.color.workspace_status_error')).margin({ bottom: 4 })
       }
       Scroll() {

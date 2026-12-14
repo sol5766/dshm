@@ -1,5 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
-import { projectModelCatalog } from 'appstate';
+import { projectModelCatalog, Fs, Radius } from 'appstate';
 import type { ModelOption } from 'appstate';
 import { controlMaterial, openExternalUrl } from 'platform';
 import { getArray, getBoolean, getField, getRecord, getString } from 'connection';
@@ -784,11 +784,11 @@ export struct DesktopPluginSettings {
   private LimitExplanation(field: string) {
     Column({ space: 8 }) {
       if (field === 'maxDepth') {
-        Text($r('app.string.desktop_plugin_settings_limit_max_depth')).fontSize(13)
-        Text($r('app.string.desktop_plugin_settings_limit_max_depth_values')).fontSize(13)
-        Text($r('app.string.desktop_plugin_settings_limit_tool_override')).fontSize(13)
+        Text($r('app.string.desktop_plugin_settings_limit_max_depth')).fontSize(Fs.COMPACT)
+        Text($r('app.string.desktop_plugin_settings_limit_max_depth_values')).fontSize(Fs.COMPACT)
+        Text($r('app.string.desktop_plugin_settings_limit_tool_override')).fontSize(Fs.COMPACT)
       } else {
-        Text($r('app.string.desktop_plugin_settings_limit_max_active')).fontSize(13)
+        Text($r('app.string.desktop_plugin_settings_limit_max_active')).fontSize(Fs.COMPACT)
       }
     }.width(300).padding(14).alignItems(HorizontalAlign.Start)
   }
@@ -820,17 +820,17 @@ export struct DesktopPluginSettings {
     // 后者只由调用侧给「非首个字段」打开（topDivider），免得首个字段头上多一条线。
     Column({ space: 6 }) {
       Row({ space: 8 }) {
-        Text(label).fontSize(13).fontWeight(FontWeight.Medium)
+        Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         if (namespace === SUBAGENT_SETTINGS) { this.LimitHelp(field, label) }
         if (hint !== undefined && this.overridden(namespace, field)) {
           Text($r('app.string.desktop_shell_settings_overridden')).key('pluginSettingOverridden-' + field)
-            .fontSize(12).fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))
-            .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(6)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))
+            .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(Radius.XS)
         }
         Blank()
         if (this.overridden(namespace, field)) {
           Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .fontSize(12).enabled(this.canEdit())
+            .fontSize(Fs.CAPTION).enabled(this.canEdit())
             .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); })
         }
       }.width('100%')
@@ -839,7 +839,7 @@ export struct DesktopPluginSettings {
         .key('pluginSetting-' + field)
         .id(this.isAgentLoopParallelField(namespace, field) ? DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID : 'pluginSetting-' + field)
         .nextFocus(this.agentLoopParallelFieldFocus(namespace, field))
-        .width('100%').height(34).fontSize(13).borderRadius(12).padding({ left: 12, right: 12 })
+        .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
         .enabled(this.canEdit())
         .type(number ? InputType.Number : InputType.Normal)
         .onChange((text: string): void => {
@@ -854,16 +854,16 @@ export struct DesktopPluginSettings {
         .onKeyPreIme((event: KeyEvent): boolean => this.agentLoopParallelBackKey(event, namespace, field))
       if (this.invalidWebLimit(namespace, field)) {
         Text(field === 'count' ? $r('app.string.desktop_web_invalid_count') : $r('app.string.desktop_web_invalid_max_uses'))
-          .key('pluginSettingInvalid-' + field).fontSize(12).fontColor($r('app.color.workspace_status_error')).width('100%')
+          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
       } else if (this.invalidIntegerField(namespace, field)) {
         Text($r('app.string.desktop_shell_settings_invalid_integer'))
-          .key('pluginSettingInvalid-' + field).fontSize(12).fontColor($r('app.color.workspace_status_error')).width('100%')
+          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
       }
       if (this.foundEdit(namespace, field) !== undefined) {
-        Text(this.effectiveValue(namespace, field)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+        Text(this.effectiveValue(namespace, field)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
       if (hint !== undefined) {
-        Text(hint).key('pluginSettingFieldHint-' + field).fontSize(12).lineHeight(19).width('100%')
+        Text(hint).key('pluginSettingFieldHint-' + field).fontSize(Fs.CAPTION).lineHeight(19).width('100%')
           .fontColor($r('sys.color.font_secondary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -876,7 +876,7 @@ export struct DesktopPluginSettings {
     Row({ space: 8 }) {
       if (failure) {
         Text(desktopWebSearchCopy('saveFailed', this.resolvedLocale)).key('pluginSettingWebSaveFailed')
-          .fontSize(12).lineHeight(18).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
       } else {
         Blank()
       }
@@ -909,15 +909,15 @@ export struct DesktopPluginSettings {
   @Builder
   private Provider(capability: string, field: string, title: ResourceStr) {
     Column({ space: 6 }) {
-      Text(title).fontSize(13).fontWeight(FontWeight.Medium).width('100%')
+      Text(title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).width('100%')
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
-          Text(this.providerName(capability, field)).fontSize(13).layoutWeight(1)
+          Text(this.providerName(capability, field)).fontSize(Fs.COMPACT).layoutWeight(1)
             .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.width('100%')
-      }.width('100%').height(34).padding({ left: 12, right: 12 }).borderRadius(12)
+      }.width('100%').height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
         .backgroundColor($r('app.color.workspace_selection'))
         .accessibilityText(this.localized(title)).accessibilityDescription(this.localized(this.providerName(capability, field)))
         .key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())
@@ -926,11 +926,11 @@ export struct DesktopPluginSettings {
         .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions())
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
-          .fontSize(13).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
+          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
       }
       if (capability === 'search' && this.showsWebSearchGuide()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Text($r('app.string.desktop_web_search_guide')).fontSize(13).lineHeight(22).fontColor($r('sys.color.brand'))
+          Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22).fontColor($r('sys.color.brand'))
             .decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })
         }.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)
           .accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })
@@ -939,9 +939,9 @@ export struct DesktopPluginSettings {
       if (this.providerFailure) {
         Row({ space: 8 }) {
           Text($r('app.string.desktop_web_provider_read_failed')).key('pluginSettingProviderFailure-' + field)
-            .fontSize(13).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
           Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('pluginSettingProviderRetry-' + field).height(30).fontSize(13)
+            .key('pluginSettingProviderRetry-' + field).height(30).fontSize(Fs.COMPACT)
             .onClick((): void => { this.readProviders(); })
         }.width('100%')
       }
@@ -956,18 +956,18 @@ export struct DesktopPluginSettings {
   private Billing(capability: string) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_web_billing')).fontSize(13).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_web_billing')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability)) {
           Text($r('app.string.desktop_web_billing_override', this.billingOverrideFields(capability)))
-            .key('pluginSettingBillingOverride-' + capability).fontSize(12).layoutWeight(1)
+            .key('pluginSettingBillingOverride-' + capability).fontSize(Fs.CAPTION).layoutWeight(1)
             .fontColor($r('sys.color.font_secondary')).padding({ left: 7, right: 7, top: 3, bottom: 3 })
-            .backgroundColor($r('app.color.workspace_canvas')).borderRadius(6)
+            .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.XS)
         }
       }.width('100%')
       Row({ space: 8 }) {
         Button(this.billingLabel(this.field(WEB_API_SETTINGS, capability + 'Billing')), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('pluginSetting-' + capability + 'Billing')
-          .height(34).padding({ left: 12, right: 12 }).borderRadius(8)
+          .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
           .systemMaterial(controlMaterial())
           .enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))
           .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))
@@ -981,7 +981,7 @@ export struct DesktopPluginSettings {
         }
       }.width('100%')
       Text(this.billingHint(this.field(WEB_API_SETTINGS, capability + 'Billing')))
-        .key('pluginSettingBillingHint-' + capability).fontSize(12).lineHeight(19).width('100%')
+        .key('pluginSettingBillingHint-' + capability).fontSize(Fs.CAPTION).lineHeight(19).width('100%')
         .fontColor($r('sys.color.font_secondary'))
     }.width('100%').alignItems(HorizontalAlign.Start)
       // 与 Provider 同理：Billing 与 Field 同级，补回 `.field` 的上下 12 呼吸
@@ -998,7 +998,7 @@ export struct DesktopPluginSettings {
     // 否则相邻字段会叠成 12(根 gap)+12(下 padding)+12(上 padding)=36 的可视空白。
     Column({ space: 0 }) {
       if (!this.scope) {
-        Text($r('app.string.desktop_plugin_settings_web_title')).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
+        Text($r('app.string.desktop_plugin_settings_web_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
       }
       this.Provider('search', SEARCH, $r('app.string.desktop_plugin_settings_web_search_provider'))
       if (this.field(WEB_SETTINGS, SEARCH) === WEB_SEARCH_API && this.document(WEB_API_SETTINGS) !== undefined) {
@@ -1009,12 +1009,12 @@ export struct DesktopPluginSettings {
         // 字段上 12 呼吸、label→控件 6（dsh-client-ui-primitives/src/settings-form/fields.module.css:3
         // 的 `.field{padding:12px 0; gap:6px}`）。只补外边距，不包新容器。
         Row({ space: 8 }) {
-          Text('API Key').fontSize(13).fontWeight(FontWeight.Medium)
-          Text(this.keyStatus).fontSize(12).fontColor($r('sys.color.font_secondary'))
+          Text('API Key').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+          Text(this.keyStatus).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }.width('100%').margin({ top: 12 })
         TextInput({ text: this.keyDraft, placeholder: $r('app.string.desktop_plugin_settings_api_key_placeholder') })
           .key('pluginSetting-legacyApiKey')
-          .width('100%').height(34).fontSize(13).borderRadius(12).padding({ left: 12, right: 12 })
+          .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
           .margin({ top: 6 })
           .type(InputType.Password).showPasswordIcon(false).enabled(this.canEdit() && this.keyWritable)
           .onChange((value: string): void => { this.keyDraft = value; })
@@ -1037,7 +1037,7 @@ export struct DesktopPluginSettings {
     // （A2-L4 / fields.module.css:3、:10；padding 见本文件:869-870）。
     Column({ space: 0 }) {
       if (!this.scope) {
-        Text($r('app.string.desktop_shell_settings_title')).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
+        Text($r('app.string.desktop_shell_settings_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
       }
       this.Field(namespace, 'timeoutMs', $r('app.string.desktop_shell_settings_timeout'), true, false,
         $r('app.string.desktop_shell_settings_timeout_hint'))
@@ -1052,9 +1052,9 @@ export struct DesktopPluginSettings {
   @Builder
   private SubagentModels() {
     Column({ space: 10 }) {
-      Text($r('app.string.desktop_plugin_settings_model_selection')).fontSize(14).lineHeight(22).fontWeight(600)
+      Text($r('app.string.desktop_plugin_settings_model_selection')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(600)
       Row({ space: 12 }) {
-        Text($r('app.string.desktop_plugin_settings_allow_subagent_model')).fontSize(14).layoutWeight(1)
+        Text($r('app.string.desktop_plugin_settings_allow_subagent_model')).fontSize(Fs.SECONDARY).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.subagentAuthorization().enabled }).systemMaterial(controlMaterial())
           .key('pluginSetting-subagentModelToggle')
           .accessibilityText($r('app.string.desktop_plugin_settings_allow_subagent_model'))
@@ -1065,25 +1065,25 @@ export struct DesktopPluginSettings {
       }.width('100%')
       if (this.subagentAuthorization().enabled) {
         Text($r('app.string.desktop_plugin_settings_subagent_model_hint'))
-          .fontSize(13).fontColor($r('sys.color.font_secondary'))
-        if (this.catalogStatus === 'loading') { Text($r('app.string.desktop_plugin_settings_catalog_loading')).fontSize(13) }
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+        if (this.catalogStatus === 'loading') { Text($r('app.string.desktop_plugin_settings_catalog_loading')).fontSize(Fs.COMPACT) }
         if (this.catalogStatus === 'error') {
           Row({ space: 8 }) {
-            Text($r('app.string.desktop_plugin_settings_catalog_failed')).fontSize(13)
+            Text($r('app.string.desktop_plugin_settings_catalog_failed')).fontSize(Fs.COMPACT)
             Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .enabled(!this.saving)
               .onClick((): void => { this.loadCatalog(); })
           }
         }
-        if (this.catalogPartial) { Text($r('app.string.desktop_plugin_settings_catalog_partial')).fontSize(13) }
+        if (this.catalogPartial) { Text($r('app.string.desktop_plugin_settings_catalog_partial')).fontSize(Fs.COMPACT) }
         if (this.subagentGroups().length > 0) {
-          Text($r('app.string.desktop_plugin_settings_available_models')).fontSize(13).fontWeight(FontWeight.Medium)
+          Text($r('app.string.desktop_plugin_settings_available_models')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         } else if (this.catalogStatus === 'ready') {
-          Text($r('app.string.desktop_plugin_settings_no_models')).fontSize(13)
+          Text($r('app.string.desktop_plugin_settings_no_models')).fontSize(Fs.COMPACT)
         }
         ForEach(this.subagentGroups(), (group: DesktopSubagentModelGroup) => {
           Column({ space: 8 }) {
-            Text(group.title).fontSize(13).fontWeight(FontWeight.Medium)
+            Text(group.title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
             ForEach(group.models, (candidate: DesktopSubagentModel) => {
               // Whole row is clickable, but the click layer and the Checkbox are stacked siblings
               // rather than ancestor and child: ArkUI's default hit test stops at the first node
@@ -1092,12 +1092,12 @@ export struct DesktopPluginSettings {
               Stack({ alignContent: Alignment.Start }) {
                 Row({ space: 10 }) {
                   Column({ space: 2 }) {
-                    Text(candidate.name).fontSize(14)
+                    Text(candidate.name).fontSize(Fs.SECONDARY)
                     Text(candidate.providerName + ' · ' + candidate.route.provider + '/' + candidate.route.model)
-                      .fontSize(12).fontColor($r('sys.color.font_secondary'))
+                      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                   if (!candidate.available) {
-                    Text($r('app.string.desktop_plugin_settings_model_unavailable')).fontSize(12)
+                    Text($r('app.string.desktop_plugin_settings_model_unavailable')).fontSize(Fs.CAPTION)
                       .fontColor($r('sys.color.font_secondary'))
                   }
                 }.width('100%').alignItems(VerticalAlign.Center).padding({ left: SUBAGENT_MODEL_ROW_INSET })
@@ -1114,15 +1114,15 @@ export struct DesktopPluginSettings {
           }.width('100%').alignItems(HorizontalAlign.Start)
         }, (group: DesktopSubagentModelGroup): string => group.key)
         if (this.subagentAuthorization().routes.length === 0) {
-          Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(13)
+          Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.COMPACT)
             .fontColor($r('sys.color.warning'))
         }
       } else {
         Text($r('app.string.desktop_plugin_settings_subagent_model_default_hint'))
-          .fontSize(13).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       }
       if (this.subagentConflicted()) {
-        Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(13)
+        Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.warning'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1140,10 +1140,10 @@ export struct DesktopPluginSettings {
   private SubagentCard() {
     Column({ space: 12 }) {
       if (!this.scope) {
-        Text($r('app.string.desktop_plugin_settings_subagent_title')).fontSize(16).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_plugin_settings_subagent_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
       }
       if (this.document(SUBAGENT_SETTINGS) !== undefined) {
-        Text($r('app.string.desktop_plugin_settings_run_limits')).fontSize(14).lineHeight(22).fontWeight(600)
+        Text($r('app.string.desktop_plugin_settings_run_limits')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(600)
         Flex({ direction: this.subagentLimitsSideBySide() ? FlexDirection.Row : FlexDirection.Column,
           alignItems: ItemAlign.Start }) {
           Column() {
@@ -1163,7 +1163,7 @@ export struct DesktopPluginSettings {
       }
       if (this.document(SUBAGENT_MODEL_SETTINGS) !== undefined) { this.SubagentModels() }
       if (this.feedbackScope === SUBAGENT_SETTINGS && this.problem && !this.subagentConflicted()) {
-        Text(this.problem).fontSize(13).fontColor($r('sys.color.font_secondary')).key('pluginSettingsStatus-subagent')
+        Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).key('pluginSettingsStatus-subagent')
       }
       Row({ space: 8 }) {
         Blank()
@@ -1249,7 +1249,7 @@ export struct DesktopPluginSettings {
   private WorktreeCard() {
     Column({ space: 10 }) {
       Row({ space: 10 }) {
-        Text($r('app.string.desktop_worktree_retain_on_archive')).fontSize(14).lineHeight(22).layoutWeight(1)
+        Text($r('app.string.desktop_worktree_retain_on_archive')).fontSize(Fs.SECONDARY).lineHeight(22).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.retainOnArchive() }).systemMaterial(controlMaterial())
           .key(DESKTOP_WORKTREE_RETAIN_INPUT_ID).id(DESKTOP_WORKTREE_RETAIN_INPUT_ID)
           .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_worktree_retain_on_archive'))
@@ -1258,7 +1258,7 @@ export struct DesktopPluginSettings {
           .onBlur((): void => { this.worktreeRetainFocused = false; this.worktreeRetainSpaceDown = false; })
           .onKeyPreIme((event: KeyEvent): boolean => this.worktreeRetainSpaceKey(event))
       }.width('100%')
-      Text($r('app.string.desktop_worktree_retain_description')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_worktree_retain_description')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Blank()
         if (this.hasDraft([WORKTREE_SETTINGS])) {
@@ -1280,7 +1280,7 @@ export struct DesktopPluginSettings {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
         if (!this.scope) {
-          Text($r('app.string.desktop_plugin_settings_plugin_configuration')).fontSize(18)
+          Text($r('app.string.desktop_plugin_settings_plugin_configuration')).fontSize(Fs.TITLE_M)
             .fontWeight(FontWeight.Medium).layoutWeight(1)
         } else { Blank() }
         if (this.reading) { LoadingProgress().width(20).height(20) }
@@ -1290,7 +1290,7 @@ export struct DesktopPluginSettings {
       }.width('100%')
       if ((this.problem && this.feedbackScope !== SUBAGENT_SETTINGS) ||
         (!this.configuration.writable && this.configuration.documents.length > 0)) {
-        Text(this.problem || $r('app.string.desktop_plugin_settings_read_only')).fontSize(13)
+        Text(this.problem || $r('app.string.desktop_plugin_settings_read_only')).fontSize(Fs.COMPACT)
           .fontColor($r('sys.color.font_secondary'))
           .key('pluginSettingsStatus').width('100%')
       }
@@ -1301,7 +1301,7 @@ export struct DesktopPluginSettings {
         // （A2-L4 / fields.module.css:3；padding 见本文件:869）。
         Column({ space: 0 }) {
           if (!this.scope) {
-            Text($r('app.string.desktop_plugin_settings_agent_loop')).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+            Text($r('app.string.desktop_plugin_settings_agent_loop')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
               .width('100%')
           }
           this.Field(AGENT_LOOP_SETTINGS, 'maxParallelToolCalls',
@@ -1318,7 +1318,7 @@ export struct DesktopPluginSettings {
         this.SubagentCard()
       }
       if (!this.reading && !this.problem && this.configuration.documents.length === 0) {
-        Text($r('app.string.desktop_plugin_settings_no_documents')).fontSize(13).width('100%')
+        Text($r('app.string.desktop_plugin_settings_no_documents')).fontSize(Fs.COMPACT).width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

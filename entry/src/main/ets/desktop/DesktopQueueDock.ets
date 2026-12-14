@@ -1,5 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
-import { queueEditAction, queueRemoveAction, queueSteerAction } from 'appstate';
+import { queueEditAction, queueRemoveAction, queueSteerAction, Fs, Radius } from 'appstate';
 import type { QueueActionBody } from 'appstate';
 import { composerMaterial } from 'platform';
 import { StartupFrameCallback } from '../common/DesktopStartup';
@@ -150,8 +150,8 @@ export struct DesktopQueueDock {
   @Builder
   private InlineEdit(id: string) {
     TextArea({ text: this.draft }).key(this.draftKey(id)).id(this.draftKey(id)).layoutWeight(1)
-      .fontSize(13).constraintSize({ minHeight: 30, maxHeight: 100 }).padding(5)
-      .backgroundColor($r('app.color.workspace_canvas')).borderRadius(8)
+      .fontSize(Fs.COMPACT).constraintSize({ minHeight: 30, maxHeight: 100 }).padding(5)
+      .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.S)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
       .accessibilityText($r('app.string.desktop_queue_edit')).enabled(!this.working).enterKeyType(EnterKeyType.NEW_LINE)
       .onChange((text: string, preview?: PreviewText): void => {
@@ -171,18 +171,18 @@ export struct DesktopQueueDock {
   private File(file: DesktopMediaAttachment) {
     Row({ space: 4 }) {
       this.Icon(desktopFileTypeIcon(file.name), 16)
-      Text(file.name).fontSize(13).maxLines(1).flexShrink(1)
+      Text(file.name).fontSize(Fs.COMPACT).maxLines(1).flexShrink(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))
-      Text(desktopQueueFileSize(file.bytes)).fontSize(10).maxLines(1).fontColor($r('sys.color.font_tertiary'))
+      Text(desktopQueueFileSize(file.bytes)).fontSize(Fs.CAPTION_XS).maxLines(1).fontColor($r('sys.color.font_tertiary'))
     }.height(24).constraintSize({ minWidth: 74, maxWidth: 180 }).padding({ left: 6, right: 6 })
-      .borderRadius(8).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      .borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.workspace_canvas')).clip(true)
       .accessibilityDescription($r('app.string.desktop_queue_file', file.name))
   }
 
   @Builder
   private Sending() {
-    Text($r('app.string.desktop_queue_sending')).fontSize(13).fontColor($r('sys.color.font_tertiary'))
+    Text($r('app.string.desktop_queue_sending')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
       .key('desktopQueueSending').maxLines(1)
   }
 
@@ -196,7 +196,7 @@ export struct DesktopQueueDock {
           passivePreview: true, bodySize: 13, codeFamily: this.codeFamily, nodeKey: 'desktopQueuePreview-' + row.id })
       }.layoutWeight(1)
     } else {
-      Text(row.preview).fontSize(13).maxLines(1).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
+      Text(row.preview).fontSize(Fs.COMPACT).maxLines(1).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
         .key('desktopQueuePreview-' + row.id).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
   }
@@ -247,7 +247,7 @@ export struct DesktopQueueDock {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 10 }) {
             this.Icon($r('app.media.dsh_queue_queue_outline'), 16)
-            Text($r('app.string.desktop_queue_count', this.rows.length)).fontSize(13)
+            Text($r('app.string.desktop_queue_count', this.rows.length)).fontSize(Fs.COMPACT)
               .fontWeight(FontWeight.Medium).layoutWeight(1)
             if (!this.listVisible() && this.rows.some((row: DesktopQueuedPrompt): boolean => row.sending === true)) {
               this.Sending()
@@ -256,7 +256,7 @@ export struct DesktopQueueDock {
               $r('app.media.dsh_queue_chevron_up_outline'))
           }.width('100%')
         }.key('desktopQueueToggle').width('100%').height(36).padding({ left: 12, right: 12 })
-          .borderRadius(8).focusOnTouch(false).enabled(!this.interactionActive())
+          .borderRadius(Radius.S).focusOnTouch(false).enabled(!this.interactionActive())
           .accessibilityText($r('app.string.desktop_queue_count', this.rows.length))
           .accessibilityStateDescription(this.listVisible() ? $r('app.string.desktop_queue_expanded') :
             $r('app.string.desktop_queue_collapsed'))

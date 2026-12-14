@@ -1,4 +1,5 @@
 import { composerButtonMaterial } from 'platform';
+import { Fs, Radius } from 'appstate';
 
 export enum DesktopChatHistoryStatus {
   HIDDEN = 'hidden',
@@ -52,7 +53,7 @@ export struct DesktopChatHistoryEdge {
 
   @Builder
   private Label(status: DesktopChatHistoryStatus) {
-    Text(historyLabel(status)).fontSize(12).fontColor($r('sys.color.font_secondary'))
+    Text(historyLabel(status)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       .maxLines(1).visibility(this.status === status ? Visibility.Visible : Visibility.Hidden)
       .accessibilityLevel(this.status === status ? 'auto' : 'no')
   }
@@ -70,7 +71,7 @@ export struct DesktopChatHistoryEdge {
             this.Label(DesktopChatHistoryStatus.START)
           }
         }
-        .height(26).padding({ left: 12, right: 12 }).borderRadius(8)
+        .height(26).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
         // WebUI 的 `.older button` 底色是 interactive-bg-hover-solid（ChatView.module.css:340）；
         // 原生没有该 token，取数值最接近的一档：composer_selector_fill 暗色 #353638 与它完全一致，
         // 亮色 #F5F6F7 对 #F1F3F5 只差 2。原先的 workspace_panel 在暗色下几乎和列底色同色。

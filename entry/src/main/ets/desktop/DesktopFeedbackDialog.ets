@@ -1,4 +1,4 @@
-import { FEEDBACK_CATEGORIES, FeedbackCategory } from 'appstate';
+import { FEEDBACK_CATEGORIES, FeedbackCategory, Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopFeedbackDialog {
@@ -27,12 +27,12 @@ export struct DesktopFeedbackDialog {
   build() {
     Column({ space: 18 }) {
       Row({ space: 10 }) {
-        Text($r('app.string.desktop_feedback_title')).fontSize(16).lineHeight(24).fontWeight(FontWeight.Medium)
+        Text($r('app.string.desktop_feedback_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .layoutWeight(1)
           .fontColor($r('sys.color.font_primary')).key('desktopFeedbackDialogTitle')
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).borderRadius(8).key('desktopFeedbackClose')
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).key('desktopFeedbackClose')
           .accessibilityText($r('app.string.a11y_close_feedback')).onClick(this.onClose)
       }.width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
@@ -44,19 +44,19 @@ export struct DesktopFeedbackDialog {
               $r('app.color.workspace_border') })
             .backgroundColor(this.category === option.id ? $r('sys.color.brand') : Color.Transparent)
             .fontColor(this.category === option.id ? Color.White : $r('sys.color.font_primary'))
-            .fontSize(13).enabled(!this.sending)
+            .fontSize(Fs.COMPACT).enabled(!this.sending)
             .accessibilitySelected(this.category === option.id)
             .onClick((): void => { this.category = this.category === option.id ? '' : option.id; })
         }, (option: FeedbackCategory): string => option.id)
       }.width('100%').accessibilityGroup(false).accessibilityText($r('app.string.desktop_feedback_category'))
       TextArea({ text: this.note, placeholder: $r('app.string.desktop_feedback_placeholder') })
-        .key('desktopFeedbackNote').accessibilityText($r('app.string.desktop_feedback_detail')).width('100%').height(116).fontSize(14).lineHeight(22)
+        .key('desktopFeedbackNote').accessibilityText($r('app.string.desktop_feedback_detail')).width('100%').height(116).fontSize(Fs.SECONDARY).lineHeight(22)
         .padding({ left: 14, right: 14, top: 12, bottom: 12 })
         .border({ width: 0.5, radius: 16, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_panel')).enabled(!this.sending)
         .onChange((value: string): void => { this.note = value; })
       Button(this.submitLabel(), { type: ButtonType.Normal }).width('100%').height(44)
-        .fontWeight(FontWeight.Medium).fontSize(14).borderRadius(16)
+        .fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).borderRadius(Radius.L)
         .key('desktopFeedbackSubmit').enabled(!this.sending).onClick((): void => { this.submit(); })
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

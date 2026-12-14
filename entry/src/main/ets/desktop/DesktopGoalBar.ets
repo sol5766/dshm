@@ -2,6 +2,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { composerMaterial } from 'platform';
 import { DesktopGoal, DesktopGoalAction, DesktopGoalRef } from './DesktopGoal';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopGoalBar {
@@ -116,7 +117,7 @@ export struct DesktopGoalBar {
       if (this.editing) {
         Row({ space: 8 }) {
           TextArea({ text: this.draft, placeholder: $r('app.string.desktop_goal_content') }).key('desktopGoalDraft')
-            .accessibilityText($r('app.string.desktop_goal_content')).layoutWeight(1).fontSize(13).lineHeight(20)
+            .accessibilityText($r('app.string.desktop_goal_content')).layoutWeight(1).fontSize(Fs.COMPACT).lineHeight(20)
             .constraintSize({ minHeight: 36, maxHeight: 116 }).padding({ left: 4, right: 4, top: 8, bottom: 4 })
             .backgroundColor(Color.Transparent).enabled(!this.busy).defaultFocus(true)
             .enterKeyType(EnterKeyType.NEW_LINE)
@@ -132,8 +133,8 @@ export struct DesktopGoalBar {
         // WebUI 的 GoalBar .bar 是 gap:10px（GoalBar.module.css），原生此前沿用 4 的倍数栅格取了 8。
         Row({ space: 10 }) {
           this.Glyph($r('app.media.dsh_dock_goal'))
-          Text(this.phaseLabel()).fontSize(13).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
-          Text(this.goal.objective).fontSize(13).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+          Text(this.phaseLabel()).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          Text(this.goal.objective).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).key('desktopGoalObjective')
           this.IconButton($r('app.media.dsh_dock_edit'), $r('app.string.desktop_goal_edit'), 'desktopGoalEdit', true,
             (): void => { this.edit(); })
@@ -147,14 +148,14 @@ export struct DesktopGoalBar {
         }.width('100%').height(28)
       }
       if (this.notice || this.goal.blocker) {
-        Text(this.notice || this.goal.blocker).fontSize(12).fontColor($r('sys.color.warning')).width('100%')
+        Text(this.notice || this.goal.blocker).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning')).width('100%')
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }
     .width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)
     // WebUI 的 .bar 是 padding: 4px 5px 4px 12px + border:0 + box-shadow: --dsw-elevation-panel（GoalBar.module.css）。
     // 原生此前是 4/4/3/3 + 1px 描边；仓库暂无阴影 token，按现有面板浮层的统一做法取系统 elevation。
-    .padding({ left: 12, right: 5, top: 4, bottom: 4 }).borderRadius(12)
+    .padding({ left: 12, right: 5, top: 4, bottom: 4 }).borderRadius(Radius.M)
     .backgroundColor(this.dockMaterial === undefined ? $r('app.color.workspace_panel') : Color.Transparent)
     .shadow(this.dockMaterial === undefined ? ShadowStyle.OUTER_DEFAULT_MD : undefined)
     .systemMaterial(this.dockMaterial).clip(this.dockMaterial !== undefined)

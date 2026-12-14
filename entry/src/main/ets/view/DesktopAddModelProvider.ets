@@ -1,5 +1,6 @@
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
+import { Fs, Radius } from 'appstate';
 
 export interface DesktopAddModelProviderOption {
   provider: string;
@@ -95,7 +96,7 @@ export struct DesktopAddModelProvider {
   private ModeButton(mode: DesktopAddModelProviderMode, key: string, unavailable: Resource) {
     Button(this.modeLabel(mode), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(key).id(key).height(28).padding({ left: 9, right: 9 }).borderRadius(7)
-      .fontSize(13).fontWeight(this.activeMode() === mode ? FontWeight.Medium : FontWeight.Normal)
+      .fontSize(Fs.COMPACT).fontWeight(this.activeMode() === mode ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(this.activeMode() === mode ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
       .backgroundColor(this.activeMode() === mode ? $r('sys.color.background_primary') : Color.Transparent)
       .accessibilitySelected(this.activeMode() === mode)
@@ -117,11 +118,11 @@ export struct DesktopAddModelProvider {
         }.padding(3).borderRadius(10).backgroundColor($r('app.color.workspace_selection'))
           .accessibilityDescription($r('app.string.desktop_model_add_mode'))
       } else {
-        Text(this.modeLabel(this.activeMode())).fontSize(14).fontWeight(FontWeight.Medium)
+        Text(this.modeLabel(this.activeMode())).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
       }
       Text(this.isCatalog() ? $r('app.string.desktop_model_add_catalog_hint') :
         $r('app.string.desktop_model_add_custom_hint'))
-        .fontSize(12).lineHeight(18).fontColor($r('sys.color.font_secondary')).width('100%')
+        .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary')).width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -136,7 +137,7 @@ export struct DesktopAddModelProvider {
   @Builder
   private CatalogLabel() {
     Row({ space: 8 }) {
-      Text(this.selectedDisplayName || this.selectedProvider).fontSize(14).layoutWeight(1)
+      Text(this.selectedDisplayName || this.selectedProvider).fontSize(Fs.SECONDARY).layoutWeight(1)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_primary'))
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
         .draggable(false).accessibilityLevel('no')
@@ -146,7 +147,7 @@ export struct DesktopAddModelProvider {
   @Builder
   private CatalogPicker() {
     Column({ space: 6 }) {
-      Text($r('app.string.desktop_model_add_provider')).fontSize(12)
+      Text($r('app.string.desktop_model_add_provider')).fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_secondary'))
       // 值框统一挂沉浸光感材质（NORMAL 样式才吃材质）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
@@ -187,7 +188,7 @@ export struct DesktopAddModelProvider {
         }.width('100%')
       }
     }.key('desktopModelProviderAddCard').width('100%').alignItems(HorizontalAlign.Start)
-      .padding({ top: 14, bottom: 14, left: 16, right: 16 }).borderRadius(16)
+      .padding({ top: 14, bottom: 14, left: 16, right: 16 }).borderRadius(Radius.L)
       .backgroundColor($r('sys.color.background_secondary'))
   }
 
@@ -200,10 +201,10 @@ export struct DesktopAddModelProvider {
           Row({ space: 6 }) {
             Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_model_add_entry')).fontSize(14).lineHeight(22)
+            Text($r('app.string.desktop_model_add_entry')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontColor($r('sys.color.font_primary'))
           }
-        }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(16)
+        }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(Radius.L)
           .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.workspace_border') })
           .enabled(this.openEnabled()).onClick((): void => { this.open(); })
       }

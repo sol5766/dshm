@@ -3,6 +3,7 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import type { DesktopTimelineParts, DesktopTimelineProgressPart } from './DesktopTimelineModel';
 import { desktopTimelinePercent } from './DesktopTimelinePreferences';
 import { DesktopTimelineProgressFlow } from './DesktopTimelineProgressFlow';
+import { Fs } from 'appstate';
 
 const TIMELINE_PROGRESS_ORDER: string[] = ['done', 'active', 'pending', 'blocked'];
 
@@ -169,11 +170,11 @@ export struct DesktopTimelineProgressBar {
   @Builder
   private Tip() {
     Column({ space: 4 }) {
-      Text(this.partSummary(this.selected)).fontSize(12).fontWeight(FontWeight.Medium)
+      Text(this.partSummary(this.selected)).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
         .key('desktopTimelineProgressSummary-' + this.selected)
       if (this.expanded) {
         ForEach(this.taskTitles(this.selected), (title: string, index: number): void => {
-          Text(title === '…' ? title : '– ' + title).fontSize(12).key('desktopTimelineProgressTask-' + index)
+          Text(title === '…' ? title : '– ' + title).fontSize(Fs.CAPTION).key('desktopTimelineProgressTask-' + index)
         }, (title: string, index: number): string => String(index) + ':' + title)
       }
     }.key('desktopTimelineProgressPopup').constraintSize({ maxWidth: 360 })

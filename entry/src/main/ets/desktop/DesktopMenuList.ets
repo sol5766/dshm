@@ -13,6 +13,7 @@
  * following row, which keeps the 0.5 + 3/3 spacing without a selectable hairline item.
  */
 import { LengthMetrics } from '@kit.ArkUI';
+import { Fs } from 'appstate';
 
 export interface DesktopMenuEntry extends MenuElement {
   /** Destructive row: the label and its icon use the error token. */
@@ -32,7 +33,7 @@ export function DesktopMenuSeparator() {
 /** Non-interactive group heading; only menus that actually group their rows use it. */
 @Builder
 export function DesktopMenuHeading(text: ResourceStr) {
-  Text(text).width('100%').fontSize(11).lineHeight(16).fontWeight(500)
+  Text(text).width('100%').fontSize(Fs.MICRO).lineHeight(16).fontWeight(500)
     .fontColor($r('sys.color.font_tertiary'))
     .padding({ left: 8, right: 8, top: 5, bottom: 2 })
 }
@@ -73,7 +74,7 @@ export struct DesktopMenuRow {
             .accessibilityLevel('no')
         }
         Text(this.label).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontSize(13).lineHeight(20).fontWeight(400)
+          .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
           .fontColor(this.danger ? $r('app.color.workspace_status_error') : $r('sys.color.font_primary'))
         if (this.endIcon !== undefined) {
           Image(this.endIcon).width(14).height(14).supportSvg2(true).draggable(false)

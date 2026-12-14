@@ -2,6 +2,7 @@ import { image } from '@kit.ImageKit';
 import { DesktopAttachmentContextMenu, DesktopAttachmentMenuState } from './DesktopAttachmentMenu';
 import { startDesktopAttachmentDrag } from './DesktopAttachmentTransfer';
 import type { DesktopImageTransferSource, DesktopPreparedAttachmentDrag } from './DesktopAttachmentTransfer';
+import { Radius } from 'appstate';
 
 /** An ImageSpan supplies the painting and text metrics. The matching native hit area supplies file dragging. */
 @Component
@@ -53,14 +54,14 @@ export struct DesktopMarkdownInlineImageTarget {
     if (this.oversized) {
       Image($r('app.media.dsh_file_type_image')).width(36).height(36).supportSvg2(true).draggable(false)
     } else {
-      Image(this.picture).width(this.boxWidth).height(this.boxHeight).objectFit(ImageFit.Contain).borderRadius(8)
+      Image(this.picture).width(this.boxWidth).height(this.boxHeight).objectFit(ImageFit.Contain).borderRadius(Radius.S)
     }
   }
 
   build() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Stack().width('100%').height('100%').hitTestBehavior(HitTestMode.None)
-    }.key(this.nodeKey).width(this.boxWidth).height(this.boxHeight).padding(0).borderRadius(8)
+    }.key(this.nodeKey).width(this.boxWidth).height(this.boxHeight).padding(0).borderRadius(Radius.S)
       .backgroundColor(Color.Transparent).accessibilityText(this.label).focusOnTouch(false).focusable(true)
       .draggable(true).onDragStart((event: DragEvent): DragItemInfo => this.beginDrag(event))
       .onMouse((event: MouseEvent): void => { this.imageMenu.mouse(event, this.transfer, this.boxHeight); })

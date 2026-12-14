@@ -2,6 +2,7 @@ import { settings } from '@kit.BasicServicesKit';
 import { desktopPreparingSkillTool } from './DesktopSkillToolModel';
 import type { DesktopSkillToolView } from './DesktopSkillToolModel';
 import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
+import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopSkillToolRow {
@@ -86,7 +87,7 @@ export struct DesktopSkillToolRow {
   private Instructions() {
     Column() {
       // SkillRow.module.css:123-134：banner 面 + 0.5 底线 + 11/16/500 caption 色。
-      Text($r('app.string.desktop_skill_tool_instructions')).width('100%').fontSize(11).lineHeight(16)
+      Text($r('app.string.desktop_skill_tool_instructions')).width('100%').fontSize(Fs.MICRO).lineHeight(16)
         .fontWeight(500)
         .fontColor($r('app.color.desktop_code_caption_ink')).padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .backgroundColor($r('app.color.desktop_code_block_banner_fill'))
@@ -98,7 +99,7 @@ export struct DesktopSkillToolRow {
           .padding({ left: 12, right: 12, top: 10, bottom: 12 })
       }.width('100%').constraintSize({ maxHeight: 260 }).scrollBar(BarState.Auto)
       .fadingEdge(true)
-    }.width('100%').borderRadius(16).clip(true).border({ width: 0.5, color: $r('app.color.workspace_border') })
+    }.width('100%').borderRadius(Radius.L).clip(true).border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.markdown_code_block_fill')).margin({ top: 4, bottom: 4, left: 4 })
   }
 
@@ -108,7 +109,7 @@ export struct DesktopSkillToolRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
         }.key('desktopSkillToolRow-' + this.callId).width('100%').height(this.bodySize + 10).padding(0)
-          .borderRadius(6).focusOnTouch(false).accessibilitySelected(this.open)
+          .borderRadius(Radius.XS).focusOnTouch(false).accessibilitySelected(this.open)
           .onHover((active: boolean): void => { this.hovered = active; }).onClick(this.onToggle)
       } else {
         this.Header()
@@ -120,10 +121,10 @@ export struct DesktopSkillToolRow {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_cordis_inspect_outline')).width(14).height(14).supportSvg2(true)
                 .draggable(false).accessibilityLevel('no')
-              Text($r('app.string.desktop_skill_tool_inspect')).fontSize(11).lineHeight(16)
+              Text($r('app.string.desktop_skill_tool_inspect')).fontSize(Fs.MICRO).lineHeight(16)
                 .fontColor($r('sys.color.font_secondary'))
             }
-          }.key('desktopSkillInspect-' + this.callId).height(20).padding({ left: 8, right: 8 }).borderRadius(999)
+          }.key('desktopSkillInspect-' + this.callId).height(20).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
             .margin({ top: 4, bottom: 2, left: 4 })
             .border({ width: 0.5, color: $r('app.color.workspace_border') }).focusOnTouch(false).onClick(this.onInspect)
         }

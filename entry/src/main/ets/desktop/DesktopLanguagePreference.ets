@@ -1,4 +1,4 @@
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
 import type { SettingItem } from 'appstate';
 import { StartupFrameCallback } from '../common/DesktopStartup';
@@ -374,10 +374,10 @@ export struct DesktopLanguagePreference {
     Stack({ alignContent: Alignment.TopStart }) {
       Row({ space: 12 }) {
         Column({ space: 4 }) {
-          Text(this.title()).key('desktopLanguagePreferenceTitle').fontSize(14)
+          Text(this.title()).key('desktopLanguagePreferenceTitle').fontSize(Fs.SECONDARY)
             .fontColor($r('sys.color.font_primary')).width('100%')
           if (!this.writable()) {
-            Text($r('app.string.desktop_transcript_readonly')).fontSize(12)
+            Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary')).width('100%')
           }
         }.layoutWeight(1)
@@ -389,8 +389,8 @@ export struct DesktopLanguagePreference {
         }
         Stack({ alignContent: Alignment.End }) {
           Button(this.valueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-            .key(LANGUAGE_BUTTON_ID).id(LANGUAGE_BUTTON_ID).height(36).padding({ left: 14, right: 38 }).borderRadius(8)
-            .fontSize(14).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+            .key(LANGUAGE_BUTTON_ID).id(LANGUAGE_BUTTON_ID).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.S)
+            .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
             .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
             .accessibilityText(this.title()).accessibilityDescription(this.valueLabel())
             .enabled(this.writable()).focusable(true).tabIndex(0)

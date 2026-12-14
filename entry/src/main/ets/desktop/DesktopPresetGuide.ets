@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
+import { Fs, Radius } from 'appstate';
 
 export interface DesktopPresetGuideCopy {
   id: string;
@@ -69,7 +70,7 @@ export struct DesktopPresetGuide {
     Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(this.tabKey(usage)).id(this.tabKey(usage)).defaultFocus(this.initialUsage === usage)
-      .height(32).fontSize(14).fontColor($r('sys.color.font_primary')).borderRadius(8)
+      .height(32).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).borderRadius(Radius.S)
       .backgroundColor(this.showingUsage === usage ? $r('app.color.workspace_selection') : Color.Transparent)
       .accessibilitySelected(this.showingUsage === usage)
       .onClick((): void => { this.showingUsage = usage; })
@@ -87,12 +88,12 @@ export struct DesktopPresetGuide {
   private Example(example: DesktopPresetGuideExample) {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text(example.title).fontSize(16).fontWeight(FontWeight.Medium).flexShrink(1)
+        Text(example.title).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).flexShrink(1)
         Row({ space: 4 }) {
           Image($r('app.media.dsh_preset_guide_example')).width(12).height(12).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_preset_guide_example')).fontSize(12).fontColor($r('sys.color.font_secondary'))
-        }.height(22).padding({ left: 8, right: 8 }).borderRadius(6).backgroundColor($r('app.color.workspace_selection'))
+          Text($r('app.string.desktop_preset_guide_example')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+        }.height(22).padding({ left: 8, right: 8 }).borderRadius(Radius.XS).backgroundColor($r('app.color.workspace_selection'))
       }.width('100%')
       MarkdownRenderer({ text: example.markdown })
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -102,16 +103,16 @@ export struct DesktopPresetGuide {
     Column() {
       Column({ space: 8 }) {
         Row({ space: 16 }) {
-          Text(this.presetName).key('desktopPresetGuideTitle').fontSize(20).lineHeight(28)
+          Text(this.presetName).key('desktopPresetGuideTitle').fontSize(Fs.TITLE_L).lineHeight(28)
             .fontWeight(600).fontColor($r('sys.color.font_primary')).layoutWeight(1)
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_settings_close')).width(18).height(18).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
-          }.key('desktopPresetGuideClose').width(32).height(32).padding(0).borderRadius(12)
+          }.key('desktopPresetGuideClose').width(32).height(32).padding(0).borderRadius(Radius.M)
             .accessibilityText($r('app.string.a11y_close_preset_guide')).onClick(this.onClose)
         }.width('100%')
         if (this.copy !== undefined) {
-          Text(this.copy.intro).fontSize(14).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
+          Text(this.copy.intro).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
         }
       }.width('100%').padding({ top: 24, left: 28, right: 24, bottom: 20 })
       Row({ space: 4 }) {

@@ -6,6 +6,7 @@ import {
   emptyDesktopAccountSettingsIdentity
 } from './DesktopAccountSettingsModel';
 import type { DesktopAccountDetailsAccess, DesktopAccountDetailsSnapshot } from './DesktopAccountDetails';
+import { Fs, Radius } from 'appstate';
 
 interface DesktopAccountTopUpReturn {
   opened: boolean;
@@ -120,7 +121,7 @@ export struct DesktopAccountSettings {
   @Builder
   private AvatarPicture(src: string, epoch: number) {
     Image(src).key('desktopAccountSettingsAvatarImage-' + epoch.toString())
-      .width(32).height(32).objectFit(ImageFit.Cover).borderRadius(16).draggable(false).accessibilityLevel('no')
+      .width(32).height(32).objectFit(ImageFit.Cover).borderRadius(Radius.L).draggable(false).accessibilityLevel('no')
       .opacity(this.avatarReady ? 1 : 0)
       .onComplete((): void => { if (this.active && epoch === this.avatarImageEpoch) { this.avatarReady = true; } })
       .onError((): void => {
@@ -141,7 +142,7 @@ export struct DesktopAccountSettings {
       if (this.profile?.avatarUrl && !this.avatarFailed) {
         this.AvatarPicture(this.profile.avatarUrl, this.avatarImageEpoch)
       }
-    }.key('desktopAccountSettingsAvatar').width(32).height(32).borderRadius(16).clip(true)
+    }.key('desktopAccountSettingsAvatar').width(32).height(32).borderRadius(Radius.L).clip(true)
       .backgroundColor($r('app.color.workspace_selection'))
   }
 
@@ -155,11 +156,11 @@ export struct DesktopAccountSettings {
         this.Avatar()
         Column({ space: 3 }) {
           Text(this.profile?.name || $r('app.string.desktop_account_settings_signed_in'))
-            .key('desktopAccountSettingsName').fontSize(14).fontWeight(FontWeight.Medium)
+            .key('desktopAccountSettingsName').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.profile?.contact || (this.profileLoaded ? $r('app.string.desktop_account_settings_profile_unavailable') :
             $r('app.string.desktop_account_settings_loading')))
-            .key('desktopAccountSettingsContact').fontSize(13).fontColor($r('sys.color.font_tertiary'))
+            .key('desktopAccountSettingsContact').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.alignItems(HorizontalAlign.Start)
       }.flexGrow(1).flexShrink(1).constraintSize({ minHeight: 44 })
@@ -167,16 +168,16 @@ export struct DesktopAccountSettings {
         // WebUI AccountSection.module.css:217 `.accountInfo{gap:2px;font-size:13;line-height:22}`；
         // 原间距 4 → 2。外层 Button 的 32 高 / r8 是本地命中区（TEXTUAL 透明底，不可见），保留。
         Row({ space: 2 }) {
-          Text($r('app.string.desktop_account_settings_info')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_account_settings_info')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           Image($r('app.media.dsh_browser_right_up_outline')).width(12).height(12)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
-      }.key('desktopAccountSettingsInfo').enabled(this.infoUrl.length > 0).height(32).borderRadius(8)
+      }.key('desktopAccountSettingsInfo').enabled(this.infoUrl.length > 0).height(32).borderRadius(Radius.S)
         .onClick((): void => { this.followLink(this.infoUrl, false); })
     }.key('desktopAccountSettingsIdentity').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       // WebUI dsh-client-ui-settings-account/src/client/AccountSection.module.css:11-17
       // .card,.balanceCard{border-radius:var(--dsw-radius-xl)=20px}；原生无 20 令牌，按既有做法写字面量。
-      .borderRadius(20).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      .borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.workspace_panel'))
   }
 
@@ -188,27 +189,27 @@ export struct DesktopAccountSettings {
   private WalletRow(label: Resource, bonus: boolean, key: string) {
     Flex({ alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, wrap: FlexWrap.Wrap,
       space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(5) } }) {
-      Text(label).fontSize(13).fontColor($r('sys.color.font_primary'))
+      Text(label).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
       if (this.walletRows(bonus).length > 0) {
         Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
           ForEach(this.walletRows(bonus), (wallet: DesktopAccountSettingsWallet, index: number): void => {
             Row() {
               if (index > 0) {
-                Text(' + ').key(key + 'Separator-' + index.toString()).fontSize(18).lineHeight(28).fontWeight(510)
+                Text(' + ').key(key + 'Separator-' + index.toString()).fontSize(Fs.TITLE_M).lineHeight(28).fontWeight(510)
                   .fontColor($r('sys.color.font_primary'))
               }
-              Text(wallet.text).key(key + '-' + wallet.currency).fontSize(18).lineHeight(28).fontWeight(510)
+              Text(wallet.text).key(key + '-' + wallet.currency).fontSize(Fs.TITLE_M).lineHeight(28).fontWeight(510)
                 .fontColor($r('sys.color.font_primary'))
             }.alignItems(VerticalAlign.Center)
           }, (wallet: DesktopAccountSettingsWallet, index: number): string => index + ':' + wallet.currency + ':' + wallet.text)
         }.flexShrink(1)
       } else if (this.balanceLoaded) {
         Button($r('app.string.desktop_account_settings_balance_unavailable'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key(key + 'Unavailable').fontSize(13).height(32).borderRadius(8).enabled(this.usageUrl.length > 0)
+          .key(key + 'Unavailable').fontSize(Fs.COMPACT).height(32).borderRadius(Radius.S).enabled(this.usageUrl.length > 0)
           .onClick((): void => { this.followLink(this.usageUrl, false); })
       } else {
         Text($r('app.string.desktop_account_settings_loading')).key(key + 'Loading')
-          .fontSize(13).fontColor($r('sys.color.font_tertiary'))
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
       }
       // WebUI AccountSection.module.css:71-75 `.row{min-height:40px;padding:6px 0}`；原上下 4 → 6。
     }.width('100%').constraintSize({ minHeight: 40 }).padding({ top: 6, bottom: 6 })
@@ -231,27 +232,27 @@ export struct DesktopAccountSettings {
       Divider().color($r('app.color.workspace_border')).strokeWidth(0.5)
       Flex({ alignItems: ItemAlign.Center, justifyContent: FlexAlign.SpaceBetween, wrap: FlexWrap.Wrap,
         space: { main: LengthMetrics.vp(12), cross: LengthMetrics.vp(8) } }) {
-        Text($r('app.string.desktop_account_settings_more')).fontSize(13).fontColor($r('sys.color.font_tertiary'))
+        Text($r('app.string.desktop_account_settings_more')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
         // WebUI AccountSection.module.css:81-88 `.links,.actions{justify-content:flex-end;gap:10px}`；原 8 → 10。
         Row({ space: 10 }) {
           // WebUI AccountSection.module.css:90-105 `.linkButton{height:36;min-width:58;padding:0 14px;
           // border:0.5px border-l3;border-radius:md(12);font-size:14;line-height:22}`，正文颜色 label-primary；
           // AccountSection.tsx:209-212 里 Usage 是 outline（无主填充），TopUp 叠加 `.primary`（填充 + 500 字重）。
           Button($r('app.string.desktop_account_settings_usage'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopAccountSettingsUsage').height(36).fontSize(14)
-            .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(12)
+            .key('desktopAccountSettingsUsage').height(36).fontSize(Fs.SECONDARY)
+            .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
             .fontColor($r('sys.color.font_primary'))
             .enabled(this.usageUrl.length > 0).onClick((): void => { this.followLink(this.usageUrl, false); })
           Button($r('app.string.desktop_account_settings_top_up'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
-            .key('desktopAccountSettingsTopUp').height(36).fontSize(14).fontWeight(500)
-            .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(12)
+            .key('desktopAccountSettingsTopUp').height(36).fontSize(Fs.SECONDARY).fontWeight(500)
+            .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .enabled(this.topUpUrl.length > 0).onClick((): void => { this.followLink(this.topUpUrl, true); })
         }
       }.width('100%').constraintSize({ minHeight: 40 })
     }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       // 同上 AccountSection.module.css:11-17 `.balanceCard{border-radius:xl(20)}`。
-      .borderRadius(20).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      .borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.workspace_border') })
       .backgroundColor($r('app.color.workspace_panel'))
   }
 
@@ -265,11 +266,11 @@ export struct DesktopAccountSettings {
     Column({ space: 20 }) {
       Column({ space: 4 }) {
         Text($r('app.string.desktop_account_settings_signed_out_title')).key('desktopAccountSettingsSignedOutTitle')
-          .fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary'))
+          .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary'))
           .width('100%').textAlign(TextAlign.Center)
         Text($r('app.string.desktop_account_settings_signed_out_description'))
           .key('desktopAccountSettingsSignedOutDescription')
-          .fontSize(12).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
           .width('100%').textAlign(TextAlign.Center)
       }.width('100%').alignItems(HorizontalAlign.Center)
     }.key('desktopAccountSettingsSignedOut').width('100%').constraintSize({ minHeight: 60 })
@@ -284,7 +285,7 @@ export struct DesktopAccountSettings {
         this.WalletDetails()
         if (this.linkFailed) {
           Text($r('app.string.desktop_account_settings_open_failed')).key('desktopAccountSettingsLinkError')
-            .fontSize(13).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
         }
       } else {
         this.SignedOut()
