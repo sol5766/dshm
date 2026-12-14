@@ -202,6 +202,9 @@ const STOP_MODIFIER_KEYS: number[] = [KeyCode.KEYCODE_SHIFT_LEFT, KeyCode.KEYCOD
 const DESKTOP_ORIGINAL_COMMAND_ENTRY: string = 'desktop-original-plugin-commands';
 /** 输入框「+」斜杠面板里的「原版输入框停靠」入口；选取后同样只打开投影浮层，不替换任何输入字符。 */
 const DESKTOP_ORIGINAL_DOCK_ENTRY: string = 'desktop-original-composer-dock';
+/** 原版输入卡底部停靠槽（conversation.composer.dock）在原生输入卡里让出的最大高度（vp）。 */
+const COMPOSER_DOCK_MAX_HEIGHT: number = 240;
+const COMPOSER_DOCK_SEAT_ID: string = 'conversation.composer.dock';
 
 interface DesktopQuestionReviewSelection {
   callId: string;
@@ -258,7 +261,7 @@ export struct DesktopConversationPane {
   replyMedia?: DesktopReplyMedia;
   @Prop @Watch('onSnapshotChanged') snapshot: DesktopConversationSnapshot | undefined = undefined;
   @Prop @Watch('refreshSessionPanelSubagents') sessionSummaries: SessionListItem[] = [];
-  @Prop embedded: boolean = false;
+  @Prop @Watch('composerDockModeChanged') embedded: boolean = false;
   @Prop settledLinkFocusOwner: string = '';
   @Prop settledLinkFocusOccurrence: string = '';
   onSettledKeyboardLink?: (href: string) => void;
@@ -525,6 +528,15 @@ export struct DesktopConversationPane {
   /** 输入浮层同页探测到第三方 conversation.hero.frame HOC；为真才允许再起隔离承载面。 */
   @State private heroFrameProbe: boolean = false;
   private composerSeatBox: Map<string, number[]> = new Map<string, number[]>();
+  /**
+   * 原版 composer.dock 的实测高度（vp，0..COMPOSER_DOCK_MAX_HEIGHT）：只由输入浮层快照的
+   * composerDockHeight 上报，且必须精确属于 composerDockSession。0 即不占任何布局。
+   */
+  @State private composerDockHeight: number = 0;
+  private composerDockSession: string = '';
+  /** 输入浮层最近一次真实上报的 dock 高度与会话：输入浮层侧对同值去重，临时隐藏结束后由此缓存恢复。 */
+  private composerDockReportSession: string = '';
+  private composerDockReportHeight: number = 0;
 
   /**
    * 逐槽矩形上报：面积非正（控件被原版接管后隐藏、或首帧未测量）时**保留上一次有效几何**，
@@ -534,11 +546,23 @@ export struct DesktopConversationPane {
   private takeComposerSeatRect(id: string, area: Area): void {
     const width: number = Number(area.width);
     const height: number = Number(area.height);
-    if (width <= 0 || height <= 0) { return; }
+    if (width <= 0 || height <= 0) {
+      // 被原版就绪接管的槽（隐藏后保留占位）仍保留上一次几何；其余零面积说明原生占位已
+      // 消失，必须收回旧矩形，不能留下过期的钉住 / 点击区域。独立停靠槽自身收起时一律收回。
+      if (id === COMPOSER_DOCK_SEAT_ID || !this.composerSeatReady(id)) {
+        this.dropComposerSeatRect(id);
+      }
+      return;
+    }
     // 存窗口全局坐标；发布时统一减去当前窗格原点（父级 onAreaChange 可能更晚才报到）。
     this.composerSeatBox.set(id, [Math.round(Number(area.globalPosition.x)), Math.round(Number(area.globalPosition.y)),
       Math.round(width), Math.round(height)]);
     this.publishComposerSeatRects();
+  }
+
+  /** 收回单个槽的旧矩形并立即同步给页面；不存在则不重发。 */
+  private dropComposerSeatRect(id: string): void {
+    if (this.composerSeatBox.delete(id)) { this.publishComposerSeatRects(); }
   }
 
   /** 把逐槽几何拼成页面注入表；键与契约槽 id 同源，页面只认白名单。 */
@@ -564,14 +588,122 @@ export struct DesktopConversationPane {
     return this.composerSeatReady('conversation.composer') || this.composerSeatReady('conversation.composer.bar');
   }
 
+  /**
+   * 原生输入卡唯一可见性表达式：控件隐藏时整卡 None；整卡被原版接管时用 Hidden，
+   * 保留布局与测量（onAreaChange 不会丢），同时由 composerCardInteractive() 收掉交互。
+   */
+  private composerCardVisibility(): Visibility {
+    if (!this.composerControlsVisible()) { return Visibility.None; }
+    return this.composerSeatTakeover() ? Visibility.Hidden : Visibility.Visible;
+  }
+
+  /** 原生输入卡是否承接原生响应（命中 / 键盘 / 可访问性）：隐藏或整卡接管时一律收回。 */
+  private composerCardInteractive(): boolean {
+    return this.composerControlsVisible() && !this.composerSeatTakeover();
+  }
+
   /** 页面逐槽读数（换行分隔的 ready 槽 id）：跨会话 / 空读数一律清空，全部回退原生。 */
   private onComposerSeatSnapshot(session: string, ids: string): void {
     if (session !== this.sessionId || this.sessionId.length === 0) {
       if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
+      this.clearComposerDockState();
       return;
     }
     const next: string[] = ids.length > 0 ? ids.split('\n') : [];
     if (next.join('\n') !== this.composerSeatReadyIds.join('\n')) { this.composerSeatReadyIds = next; }
+    // 整卡 / bar 被原版接管时输入卡整段让位，独立停靠槽不能再让原版钉第二次（不可双绘）。
+    if (this.composerSeatTakeover()) { this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID); }
+  }
+
+  /** 清空独立停靠槽的原生占位、高度与会话归属，并收回已发布的矩形与 dock ready 槽。 */
+  private clearComposerDockState(): void {
+    this.composerDockSession = '';
+    if (this.composerDockHeight !== 0) { this.composerDockHeight = 0; }
+    this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID);
+    if (this.composerSeatReadyIds.includes(COMPOSER_DOCK_SEAT_ID)) {
+      this.composerSeatReadyIds = this.composerSeatReadyIds.filter((id: string): boolean => id !== COMPOSER_DOCK_SEAT_ID);
+    }
+  }
+
+  /** 独立停靠槽 Blank 当前是否允许出现（不含高度与会话归属；临时抑制结束后可据上报缓存恢复）。 */
+  private composerDockAllowed(): boolean {
+    if (this.embedded || this.pluginToolsOpen || this.showTrajectory) { return false; }
+    if (this.sessionId.length === 0 || (this.snapshot?.sessionId ?? '') !== this.sessionId) { return false; }
+    if (!this.composerSeatProbe || !this.composerSeatSurfaceMounted || !this.inputOverlaySurfaceMounted) { return false; }
+    if (!this.composerControlsVisible() || this.composerSeatTakeover()) { return false; }
+    return true;
+  }
+
+  /**
+   * 临时抑制（轨迹 / 嵌入 / 插件工具浮层）结束后恢复最近一次真实上报的 dock 高度：
+   * 输入浮层侧对相同高度去重，不会重复回调，必须由本侧缓存恢复，否则 Blank 永不回来。
+   */
+  private restoreComposerDockState(): void {
+    if (!(this.composerDockReportHeight > 0)) { return; }
+    if (this.composerDockReportSession !== this.sessionId || !this.composerDockAllowed()) { return; }
+    if (this.composerDockHeight === this.composerDockReportHeight &&
+      this.composerDockSession === this.composerDockReportSession) { return; }
+    this.composerDockSession = this.composerDockReportSession;
+    if (this.composerDockHeight !== this.composerDockReportHeight) { this.composerDockHeight = this.composerDockReportHeight; }
+    this.publishComposerSeatRects();
+  }
+
+  /** 轨迹 / 嵌入 / 插件工具浮层开关：立即同步 seat 面与 dock 占位，Blank 消失即清理、恢复时重建。 */
+  private composerDockModeChanged(): void {
+    this.updateInputOverlaySurfaceMount();
+    if (!this.composerDockAllowed()) { this.clearComposerDockState(); }
+  }
+
+  /**
+   * 输入浮层快照上报的 composer.dock 高度：严格按会话绑定，裁剪到 0..240vp 并取整；
+   * 跨会话 / 空会话 / 快照未挂载一律按 0 处理并清理旧矩形。只写状态，布局让位由
+   * composerDockExtent() 统一门禁（零高度不渲染任何占位节点）。
+   */
+  private receiveComposerDockHeight(session: string, height: number): void {
+    const numeric: number = Number.isFinite(height) ? height : 0;
+    const clamped: number = Math.max(0, Math.min(COMPOSER_DOCK_MAX_HEIGHT, Math.round(numeric)));
+    const snapshotSession: string = this.snapshot?.sessionId ?? '';
+    const exact: boolean = session.length > 0 && session === this.sessionId &&
+      snapshotSession === session && this.inputOverlaySurfaceMounted;
+    const next: number = exact ? clamped : 0;
+    const owner: string = next > 0 ? session : '';
+    // 记住最近一次有效上报（输入浮层对相同值去重，不会重复回调），供临时隐藏结束恢复。
+    this.composerDockReportSession = owner;
+    this.composerDockReportHeight = next;
+    if (next > 0 && !this.composerDockAllowed()) {
+      this.clearComposerDockState();
+      return;
+    }
+    if (next === this.composerDockHeight && owner === this.composerDockSession) {
+      if (next === 0) { this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID); }
+      return;
+    }
+    this.composerDockSession = owner;
+    if (next !== this.composerDockHeight) { this.composerDockHeight = next; }
+    if (next === 0) {
+      this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID);
+    } else {
+      this.publishComposerSeatRects();
+    }
+  }
+
+  /**
+   * 原生输入卡里为 composer.dock 让出的真实高度：会话精确、探测到第三方贡献并已挂
+   * composer-seats、输入卡可见且未被整卡 / bar 接管时才生效；否则恒为 0（不占布局）。
+   */
+  private composerDockExtent(): number {
+    if (!(this.composerDockHeight > 0) || this.composerDockSession.length === 0) { return 0; }
+    if (this.sessionId.length === 0 || this.composerDockSession !== this.sessionId) { return 0; }
+    if ((this.snapshot?.sessionId ?? '') !== this.sessionId) { return 0; }
+    if (this.embedded || this.pluginToolsOpen || this.showTrajectory) { return 0; }
+    if (!this.composerSeatProbe || !this.composerSeatSurfaceMounted || !this.inputOverlaySurfaceMounted) { return 0; }
+    if (!this.composerControlsVisible() || this.composerSeatTakeover()) { return 0; }
+    return Math.min(COMPOSER_DOCK_MAX_HEIGHT, this.composerDockHeight);
+  }
+
+  /** 只有原生占位真实可见且该槽已就绪时才接住矩形内点击（交给上层原版承载面）。 */
+  private composerDockInteractive(): boolean {
+    return this.composerDockExtent() > 0 && this.composerSeatReady(COMPOSER_DOCK_SEAT_ID);
   }
 
   /**
@@ -584,6 +716,9 @@ export struct DesktopConversationPane {
     if (this.composerSeatProbe) { this.composerSeatProbe = false; }
     if (this.heroFrameProbe) { this.heroFrameProbe = false; }
     if (this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = false; }
+    this.composerDockReportSession = '';
+    this.composerDockReportHeight = 0;
+    this.clearComposerDockState();
     if (this.nodeLaneBlocked) {
       this.nodeLaneBlocked = false;
       this.nodeLaneRegistered = true;
@@ -804,7 +939,7 @@ export struct DesktopConversationPane {
   private historyProbeTimer: number = -1;
   private sessionId: string = '';
   private preparing: string = '';
-  @State private showTrajectory: boolean = false;
+  @State @Watch('composerDockModeChanged') showTrajectory: boolean = false;
   @State private inspectTrajectoryCall: string = '';
   private readonly trajectorySessions: Set<string> = new Set();
   private messageCount: number = 0;
@@ -817,7 +952,7 @@ export struct DesktopConversationPane {
   @State private attachmentOver: boolean = false;
   @State private compactHeader: boolean = true;
   /** 会话头部「插件工具」浮层是否打开：只有打开时才构建桌面插件宿主，关掉即销毁。 */
-  @State private pluginToolsOpen: boolean = false;
+  @State @Watch('composerDockModeChanged') pluginToolsOpen: boolean = false;
   /** 打开浮层时锁定的会话 id（宿主按它注入 `__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__`）。 */
   @State private pluginToolsSession: string = '';
   /** 浮层当前模式：默认会话头部；从环境面板可切到原版会话面板。 */
@@ -2946,6 +3081,9 @@ export struct DesktopConversationPane {
       this.composerSeatReadyIds = [];
       this.composerSeatBox.clear();
       this.composerSeatRects = '';
+      this.composerDockReportSession = '';
+      this.composerDockReportHeight = 0;
+      this.clearComposerDockState();
       this.resetInputRightPlaceholder();
     }
     if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0) {
@@ -2954,6 +3092,11 @@ export struct DesktopConversationPane {
       this.composerSeatProbe = false;
       this.heroFrameProbe = false;
       this.composerSeatReadyIds = [];
+      this.composerSeatBox.clear();
+      this.composerSeatRects = '';
+      this.composerDockReportSession = '';
+      this.composerDockReportHeight = 0;
+      this.clearComposerDockState();
       this.resetInputRightPlaceholder();
       return;
     }
@@ -2976,8 +3119,20 @@ export struct DesktopConversationPane {
       snapshotSession.length > 0 && snapshotSession === this.sessionId && this.pluginLaunchUrl.length > 0 &&
       this.composerControlsVisible() && this.composerReady && this.composerSession === snapshotSession &&
       this.draftSessionId === snapshotSession && this.inputOverlayStateSessionReady &&
-      this.composerHydratingSession !== snapshotSession && this.snapshot?.loading === false;
+      this.composerHydratingSession !== snapshotSession && this.snapshot?.loading === false &&
+      !this.embedded && !this.showTrajectory && !this.pluginToolsOpen;
     if (mounted !== this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = mounted; }
+    if (!mounted) {
+      if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
+      this.composerSeatBox.clear();
+      if (this.composerSeatRects !== '') { this.composerSeatRects = ''; }
+      this.clearComposerDockState();
+      return;
+    }
+    // 输入浮层同值去重不会再回调：挂载条件恢复后由最近一次真实上报缓存重建 dock 占位。
+    if (this.composerDockReportHeight > 0 && this.composerDockReportSession === this.sessionId) {
+      this.restoreComposerDockState();
+    }
   }
 
   /**
@@ -6077,16 +6232,27 @@ export struct DesktopConversationPane {
         const width = Number(size.width);
         if (width > 0 && width !== this.composerToolbarWidth) { this.composerToolbarWidth = width; }
       })
+      // conversation.composer.dock 独立停靠槽：只在有实测高度时让出空间并上报矩形；
+      // 高度为 0 时节点完全不出现，官方按钮、原版扩展与旧 composer-dock 菜单布局不变。
+      if (this.composerDockExtent() > 0) {
+        Blank().key('desktopComposerDockSeat').width('100%').height(this.composerDockExtent())
+          .hitTestBehavior(this.composerDockInteractive() ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel('no-hide-descendants')
+          .onAreaChange((_previous: Area, area: Area): void => {
+            this.takeComposerSeatRect(COMPOSER_DOCK_SEAT_ID, area);
+          })
+      }
     }
     .key(this.hasConversationWidthAxis() ? 'desktopConversationWidthComposer' : 'desktopConversationComposerCard')
     // composer / composer.bar 由外部插件整段接管时，原生输入卡让位给原版控件（未接管即原生）。
-    .visibility(this.composerSeatTakeover() ? Visibility.None : Visibility.Visible)
+    .visibility(this.composerCardVisibility())
     .width('100%').constraintSize({ maxWidth: this.composerContentWidth() })
     // WebUI 的输入卡（InputBar.module.css 的 .card）有 8px 顶部内边距，正文区自己再留 4px（.input 的 padding-top），
     // 合计 12；原生此前只有正文区 10。
     .padding({ top: 8 })
-    .visibility(this.composerControlsVisible() ? Visibility.Visible : Visibility.None)
-    .enabled(this.composerControlsVisible())
+    .enabled(this.composerCardInteractive())
+    .hitTestBehavior(this.composerCardInteractive() ? HitTestMode.Default : HitTestMode.None)
+    .accessibilityLevel(this.composerCardInteractive() ? 'auto' : 'no-hide-descendants')
     .onAreaChange((_previous: Area, area: Area): void => {
       this.inputOverlayCardX = Number(area.globalPosition.x);
       this.inputOverlayCardY = Number(area.globalPosition.y);
@@ -6106,7 +6272,7 @@ export struct DesktopConversationPane {
     .overlay(this.ComposerSkinLace(), { align: Alignment.Top })
     .clip(inTabBar)
     .allowDrop(DESKTOP_ATTACHMENT_DROP_TYPES)
-    .onKeyEvent((event: KeyEvent): boolean => this.stopShortcutKey(event, 'composer'))
+    .onKeyEvent((event: KeyEvent): boolean => this.composerCardInteractive() ? this.stopShortcutKey(event, 'composer') : false)
     .onDragEnter((): void => { this.attachmentOver = this.composerAttachmentIntakeAvailable(); })
     .onDragMove((event: DragEvent): void => {
       event.setResult(this.composerAttachmentIntakeAvailable() ? DragResult.DROP_ENABLED : DragResult.DROP_DISABLED);
@@ -7199,6 +7365,9 @@ export struct DesktopConversationPane {
             if (contribution !== this.composerSeatProbe) { this.composerSeatProbe = contribution; }
             this.updateComposerSeatSurfaceMount();
           },
+          onComposerDockHeight: (session: string, height: number): void => {
+            this.receiveComposerDockHeight(session, height);
+          },
           onHeroFrameProbe: (contribution: boolean): void => {
             if (contribution !== this.heroFrameProbe) { this.heroFrameProbe = contribution; }
           } })
@@ -7207,7 +7376,7 @@ export struct DesktopConversationPane {
       }
       // composer / input / hero 族原版原位面：与输入浮层同源同窗，逐槽把真实原版控件钉到原生控件几何。
       if (this.composerSeatSurfaceMounted && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
-        this.composerControlsVisible()) {
+        this.composerControlsVisible() && !this.showTrajectory && !this.embedded && !this.pluginToolsOpen) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS, sessionId: this.sessionId,
           pluginEpoch: this.pluginEpoch,

@@ -10428,8 +10428,11 @@ const INPUT_OVERLAY_CSS = [
 function inputOverlaySnapshot(state) {
 	// 同一份输入浮层快照顺带探测 composer / input / hero 槽是否真有第三方贡献；
 	// 原生据此决定要不要再起 composer-seats 全页面，未注册时保持原生控件、零额外 WebView。
+	// 独立 dock 高度同源实测：0..240（精确会话 + 可见第三方项才 >0；整卡 / bar 接管为 0）。
+	const composerDockHeight = state.sessionId.length > 0
+		? composerDockHeightProbe(state.sessionId) : 0;
 	const composerSeatContribution = state.sessionId.length > 0
-		? composerSeatContributionProbe(state.sessionId) : false;
+		? (composerSeatContributionProbe(state.sessionId) || composerDockHeight > 0) : false;
 	// 同一份探测顺带报告 hero.frame 的第三方 HOC 注册：原生据此才决定是否再起一块
 	// 全页 hero-frame 承载面。只有注册台账、没有 DOM 标记，所以必须在这里读。
 	const heroFrameContribution = state.sessionId.length > 0
@@ -10440,7 +10443,7 @@ function inputOverlaySnapshot(state) {
 		try {
 			const value = bridge.snapshot();
 			if (value !== null && typeof value === 'object' && value.sessionId === state.sessionId) {
-				return { ...value, composerSeatContribution, heroFrameContribution };
+				return { ...value, composerSeatContribution, composerDockHeight, heroFrameContribution };
 			}
 		} catch (error) { /* snapshot polls retry against the live DOM */ }
 	}
@@ -10454,6 +10457,7 @@ function inputOverlaySnapshot(state) {
 		right: { width: 0, height: 0, controls: [] },
 		left: { width: 0, height: 0, controls: [] },
 		composerSeatContribution,
+		composerDockHeight,
 		heroFrameContribution
 	};
 }
@@ -12552,6 +12556,8 @@ const MODE_COMPOSER_SEATS = 'composer-seats';
 const COMPOSER_SEAT_SLOT_ATTR = 'data-slot';
 const COMPOSER_SEAT_PLUGIN_ATTR = 'data-plugin';
 const COMPOSER_SEAT_ITEM_ATTR = 'data-slot-item';
+const COMPOSER_DOCK_SEAT = 'conversation.composer.dock';
+const COMPOSER_DOCK_MAX_HEIGHT = 240;
 const COMPOSER_SEAT_SESSION_ATTR = 'data-conversation-session';
 const COMPOSER_SEAT_SESSION_SELECTOR = '[data-conversation-session]';
 const COMPOSER_SEAT_CONTENT_SELECTOR = '[data-conversation-content]';
@@ -12584,6 +12590,8 @@ const COMPOSER_SEATS_CSS = [
 	COMPOSER_SEATS_SCOPE + ' body{background:transparent!important}',
 	// 只藏应用外壳、不藏 body：原版下拉 / 菜单 / toast 是 body 级 portal，藏 body 会一起消失。
 	COMPOSER_SEATS_SCOPE + ' #root{visibility:hidden!important}',
+	// 承载壳层不吞空白处点击；插件位置由被钉住的根 / 子项内联样式与下方规则显式恢复可点。
+	COMPOSER_SEATS_SCOPE + ' #root{pointer-events:none!important}',
 	// 静态规则只做"不裁剪、不吞事件"；位置 / 可见性只由 pinComposerSeat 的内联样式给，
 	// 因此未就绪的锚点仍然随 #root 隐藏，绝不会因为命中静态规则而提前露出。
 	...COMPOSER_SEAT_DEFS.map((def) => COMPOSER_SEATS_SCOPE + ' [' + COMPOSER_SEAT_SLOT_ATTR + '="' + def.seat + '"]'
@@ -12604,7 +12612,13 @@ const COMPOSER_SEATS_CSS = [
 	COMPOSER_SEATS_SCOPE + ' [role="dialog"][aria-modal="true"],'
 		+ COMPOSER_SEATS_SCOPE + ' [role="listbox"],'
 		+ COMPOSER_SEATS_SCOPE + ' [role="menu"],'
-		+ COMPOSER_SEATS_SCOPE + ' [data-menu-material]{visibility:visible!important;z-index:100!important}'
+		+ COMPOSER_SEATS_SCOPE + ' [data-menu-material]{visibility:visible!important;z-index:100!important}',
+	// 隔离后的第三方子项 / dock 项：只放行被钉住的插件节点自身，子项按原节点继承，
+	// 不用通配规则强改插件内部子树的 pointer-events（避免误伤插件自身的禁用 / 遮罩子项）。
+	COMPOSER_SEATS_SCOPE + ' [data-dshm-composer-seat-item]{visibility:visible!important;pointer-events:auto!important}',
+	COMPOSER_SEATS_SCOPE + ' [data-dshm-composer-dock-root]{visibility:visible!important;pointer-events:auto!important;overflow-y:auto!important;overflow-x:auto!important;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}',
+	COMPOSER_SEATS_SCOPE + ' [data-dshm-composer-dock-root] [data-dshm-composer-dock-hide]{display:none!important}',
+	COMPOSER_SEATS_SCOPE + ' [data-dshm-composer-dock-root] [data-dshm-composer-dock-show]{visibility:visible!important;pointer-events:auto!important}'
 ].join('');
 
 /** 槽锚点的会话归属：必须在 `[data-conversation-session]` 子树内且逐字等于注入会话。 */
@@ -12853,6 +12867,302 @@ function composerSeatOwns(node, sessionId, def) {
 	}
 }
 
+/** 读节点样式属性：getComputedStyle 优先，退回内联 style；缺失一律空串。 */
+function composerSeatStyleValue(node, prop) {
+	if (node === null || node === undefined) return '';
+	try {
+		const getter = typeof getComputedStyle === 'function' ? getComputedStyle
+			: (typeof globalThis !== 'undefined' && typeof globalThis.getComputedStyle === 'function' ? globalThis.getComputedStyle : null);
+		if (getter !== null) {
+			const computed = getter(node);
+			if (computed !== null && computed !== undefined) {
+				const value = typeof computed.getPropertyValue === 'function' ? computed.getPropertyValue(prop) : computed[prop];
+				if (typeof value === 'string' && value.length > 0) return value;
+			}
+		}
+	} catch (error) { /* 非元素节点 / 无计算样式 */ }
+	try {
+		const style = node.style;
+		if (style !== null && style !== undefined) {
+			if (typeof style.getPropertyValue === 'function') {
+				const value = style.getPropertyValue(prop);
+				if (typeof value === 'string' && value.length > 0) return value;
+			}
+			if (typeof style[prop] === 'string' && style[prop].length > 0) return style[prop];
+		}
+	} catch (error) { /* 非元素节点 */ }
+	return '';
+}
+
+/** 内联样式里显式声明的 visibility（只认节点自己的声明，不认继承）。 */
+function composerSeatInlineVisibility(node) {
+	try {
+		const style = node !== null && node !== undefined ? node.style : null;
+		if (style === null || style === undefined) return '';
+		if (typeof style.getPropertyValue === 'function') {
+			const value = String(style.getPropertyValue('visibility') || '').toLowerCase();
+			if (value.length > 0) return value;
+		}
+		if (typeof style.visibility === 'string') return style.visibility.toLowerCase();
+	} catch (error) { /* 非元素节点 */ }
+	return '';
+}
+
+/**
+ * 第三方子项是否可见：显式 hidden / aria-hidden / 自身或插件祖先 display:none /
+ * opacity:0 / 显式 visibility:hidden 都不算；input-overlay 等承载面对 #root / body 的
+ * 刻意隐藏会让槽根计算样式整体继承 hidden，这不等于插件隐藏自身，按槽根基线放行。
+ */
+function composerSeatItemVisible(node, root) {
+	if (node === null || node === undefined) return false;
+	const rootVisibility = composerSeatStyleValue(root, 'visibility').toLowerCase();
+	const carrierHidden = rootVisibility === 'hidden' || rootVisibility === 'collapse';
+	let current = node;
+	let guard = 0;
+	while (current !== null && current !== undefined && guard < 256) {
+		guard += 1;
+		try {
+			if (current.hidden === true) return false;
+			if (typeof current.getAttribute === 'function') {
+				if (current.getAttribute('hidden') !== null || current.getAttribute('aria-hidden') === 'true') return false;
+			}
+			const display = composerSeatStyleValue(current, 'display').toLowerCase();
+			if (display === 'none') return false;
+			const opacityText = composerSeatStyleValue(current, 'opacity');
+			if (opacityText.length > 0 && Number(opacityText) === 0) return false;
+			const inlineVisibility = composerSeatInlineVisibility(current);
+			if (inlineVisibility === 'hidden' || inlineVisibility === 'collapse') return false;
+			const visibility = composerSeatStyleValue(current, 'visibility').toLowerCase();
+			if ((visibility === 'hidden' || visibility === 'collapse') && !carrierHidden) return false;
+		} catch (error) { /* 非元素节点 */ }
+		if (current === root) break;
+		let parent = null;
+		try {
+			if (current.parentNode !== undefined && current.parentNode !== null) parent = current.parentNode;
+			else if (current.parentElement !== undefined && current.parentElement !== null) parent = current.parentElement;
+		} catch (error) { parent = null; }
+		if (parent === null || parent === undefined) break;
+		if (root !== null && root !== undefined && parent !== root && !composerSeatContains(root, parent)) break;
+		if (typeof document !== 'undefined' && document !== null && (parent === document.body || parent === document.documentElement)) break;
+		if (parent.id === 'root') break;
+		current = parent;
+	}
+	return heroOptionsHasContent(node);
+}
+
+/** 子项归属：与槽根必须属于同一条会话（空串仅对应无会话 hero），跨会话一律拒绝。 */
+function composerSeatItemOwned(item, root) {
+	// 真实 DOM 子项一定有 closest；没有 closest 的夹具 / 非元素节点按根归属处理。
+	if (item === null || item === undefined || typeof item.closest !== 'function') return true;
+	const ownerOf = (node) => {
+		let owner = null;
+		try { owner = node !== null && typeof node.closest === 'function' ? node.closest(COMPOSER_SEAT_SESSION_SELECTOR) : null; } catch (error) { owner = null; }
+		if (owner === null || owner === undefined) return '';
+		return attrText(owner, COMPOSER_SEAT_SESSION_ATTR);
+	};
+	return ownerOf(item) === ownerOf(root);
+}
+
+/** 节点链上是否包含 target（兼容真实 DOM 与数组夹具）。 */
+function composerSeatContains(root, target) {
+	if (root === null || root === undefined || target === null || target === undefined) return false;
+	try {
+		if (typeof root.contains === 'function' && root.contains(target)) return true;
+	} catch (error) { /* 非 DOM 节点 */ }
+	let parent = null;
+	try {
+		if (target.parentNode !== undefined && target.parentNode !== null) parent = target.parentNode;
+		else if (target.parentElement !== undefined && target.parentElement !== null) parent = target.parentElement;
+	} catch (error) { parent = null; }
+	if (parent !== null && parent !== undefined) {
+		if (parent === root) return true;
+		if (composerSeatContains(root, parent)) return true;
+	}
+	// 夹具没有 parent 链时按 root 的直接 children / __items 列表判定归属。
+	const lists = [root.children, root.__items];
+	for (const list of lists) {
+		if (list === null || list === undefined || typeof list.length !== 'number') continue;
+		for (let i = 0; i < list.length; i += 1) {
+			if (list[i] === target) return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * 某项是否槽根的直接子项：真实 DOM 要求 parentNode === root；夹具按直接 children /
+ * __items 列表归属。嵌套 [data-slot-item]（插件组件内部自己的列表槽）绝不归属外层槽根，
+ * 避免被误当 dock 项钉住或打隐藏标记。
+ */
+function composerSeatItemDirectChild(root, item) {
+	if (root === null || root === undefined || item === null || item === undefined || item === root) return false;
+	try {
+		if (item.parentNode !== undefined && item.parentNode !== null) return item.parentNode === root;
+		if (item.parentElement !== undefined && item.parentElement !== null) return item.parentElement === root;
+	} catch (error) { /* 非 DOM 节点 */ }
+	const lists = [root.children, root.__items];
+	let hasDirectList = false;
+	for (const list of lists) {
+		if (list === null || list === undefined || typeof list.length !== 'number') continue;
+		hasDirectList = true;
+		for (let i = 0; i < list.length; i += 1) {
+			if (list[i] === item) return true;
+		}
+	}
+	if (hasDirectList) return false;
+	// 既没有 parent 链也没有直接子列表的极简夹具：只认 querySelectorAll 的直属返回。
+	return root.children === undefined && root.__items === undefined;
+}
+
+/** 槽根的直接 [data-slot-item] 子项（不递归下层嵌套列表）。 */
+function composerSeatDirectItems(node) {
+	if (node === null || node === undefined) return [];
+	let list = [];
+	try {
+		list = typeof node.querySelectorAll === 'function' ? node.querySelectorAll('[' + COMPOSER_SEAT_ITEM_ATTR + ']') : [];
+	} catch (error) { list = []; }
+	const out = [];
+	for (const item of list) {
+		if (composerSeatItemDirectChild(node, item)) out.push(item);
+	}
+	return out;
+}
+
+/** 某槽内真实的第三方 [data-slot-item] 直接子项（排除官方 / 空 / 隐藏 / 跨会话）。 */
+function composerSeatExternalItems(node) {
+	if (node === null || node === undefined) return [];
+	const out = [];
+	for (const item of composerSeatDirectItems(node)) {
+		if (!composerSeatExternal(composerSeatModule(item))) continue;
+		if (!composerSeatItemOwned(item, node)) continue;
+		if (!composerSeatItemVisible(item, node)) continue;
+		out.push(item);
+	}
+	return out;
+}
+
+/** 槽根 / dock 是否已被外部模块整段接管（接管时 dock 随整卡走，不另起座）。 */
+function composerSeatTakeoverActive(sessionId) {
+	for (const def of COMPOSER_SEAT_DEFS) {
+		if (def.takeover !== true) continue;
+		const owned = composerSeatOwnedNodes(def, sessionId);
+		if (owned.length !== 1) continue;
+		if (!composerSeatExternal(composerSeatModule(owned[0]))) continue;
+		if (heroOptionsUsableContent(owned[0]) > 0) return true;
+	}
+	return false;
+}
+
+/** 把单个布局矩形并入并集桶（无效 / 零面积矩形忽略）。 */
+function composerDockUnionRect(bucket, rect) {
+	if (bucket === null || bucket === undefined || rect === null || rect === undefined) return;
+	const width = Number(rect.width);
+	const height = Number(rect.height);
+	if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
+	const top = Number(rect.top);
+	const bottom = Number(rect.bottom);
+	if (!Number.isFinite(top) || !Number.isFinite(bottom) || bottom <= top) return;
+	if (top < bucket.top) bucket.top = top;
+	if (bottom > bucket.bottom) bucket.bottom = bottom;
+}
+
+/** text 节点的布局矩形：优先 Range.getClientRects，多行逐段并入并集。 */
+function composerDockCollectTextRect(textNode, bucket) {
+	try {
+		const text = typeof textNode.textContent === 'string' ? textNode.textContent : '';
+		if (text.trim().length === 0) return;
+		const doc = textNode.ownerDocument !== undefined && textNode.ownerDocument !== null
+			? textNode.ownerDocument
+			: (typeof document !== 'undefined' && document !== null ? document : null);
+		if (doc === null || doc === undefined || typeof doc.createRange !== 'function') return;
+		const range = doc.createRange();
+		if (typeof range.selectNodeContents === 'function') range.selectNodeContents(textNode);
+		else if (typeof range.selectNode === 'function') range.selectNode(textNode);
+		let rects = null;
+		try { rects = typeof range.getClientRects === 'function' ? range.getClientRects() : null; } catch (error) { rects = null; }
+		if (rects !== null && rects !== undefined && rects.length > 0) {
+			for (let i = 0; i < rects.length; i += 1) composerDockUnionRect(bucket, rects[i]);
+			return;
+		}
+		if (typeof range.getBoundingClientRect === 'function') composerDockUnionRect(bucket, range.getBoundingClientRect());
+	} catch (error) { /* Range 不可用：跳过文本节点 */ }
+}
+
+/**
+ * 递归收集真实布局矩形：display:contents 锚点本身不生成盒子（getBoundingClientRect 恒为 0），
+ * 必须深层展开测量其真实子元素；有盒子的元素同时并入自身与子树矩形；文本节点走 Range。
+ * 明确 display:none / hidden 的子树整段跳过；承载面造成的继承 visibility:hidden 仍保留布局，
+ * 不影响几何测量。
+ */
+function composerDockCollectRects(node, bucket, depth) {
+	if (node === null || node === undefined || depth > 64) return;
+	const nodeType = typeof node.nodeType === 'number' ? node.nodeType : null;
+	if (nodeType === 3) {
+		composerDockCollectTextRect(node, bucket);
+		return;
+	}
+	if (nodeType === 8 || nodeType === 9 || nodeType === 10 || nodeType === 11) return;
+	try {
+		if (node.hidden === true) return;
+		if (typeof node.getAttribute === 'function' && node.getAttribute('hidden') !== null) return;
+		const display = composerSeatStyleValue(node, 'display').toLowerCase();
+		if (display === 'none') return;
+		if (display !== 'contents') {
+			const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+			composerDockUnionRect(bucket, rect);
+		}
+	} catch (error) { /* 非元素节点 */ }
+	const childNodes = node.childNodes !== undefined && node.childNodes !== null ? node.childNodes : null;
+	if (childNodes !== null) {
+		for (let i = 0; i < childNodes.length; i += 1) composerDockCollectRects(childNodes[i], bucket, depth + 1);
+		return;
+	}
+	const children = node.children !== undefined && node.children !== null ? node.children : [];
+	for (let i = 0; i < children.length; i += 1) composerDockCollectRects(children[i], bucket, depth + 1);
+}
+
+/** 单个第三方 dock 项的可见内容并集布局范围；无内容 / 无布局返回 null。 */
+function composerDockItemExtent(item) {
+	if (item === null || item === undefined) return null;
+	if (!heroOptionsHasContent(item)) return null;
+	const bucket = { top: Infinity, bottom: -Infinity };
+	composerDockCollectRects(item, bucket, 0);
+	if (!Number.isFinite(bucket.top) || !Number.isFinite(bucket.bottom) || bucket.bottom <= bucket.top) return null;
+	return { top: bucket.top, bottom: bucket.bottom, height: bucket.bottom - bucket.top };
+}
+
+/** 某槽是否已有可见且有真实布局的第三方 dock 项（无布局不上报，避免挂起 0 高承载面）。 */
+function composerDockHasContribution(sessionId) {
+	if (sessionId.length === 0) return false;
+	const owned = composerSeatOwnedNodes({ seat: COMPOSER_DOCK_SEAT, hero: false }, sessionId);
+	if (owned.length !== 1) return false;
+	for (const item of composerSeatExternalItems(owned[0])) {
+		if (composerDockItemExtent(item) !== null) return true;
+	}
+	return false;
+}
+
+/** dock 高度（0..240 CSS px≈vp）：深层展开 display:contents 锚点量真实子元素矩形，跨项合并；空/隐藏/无布局/接管为 0。 */
+function composerDockHeightProbe(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return 0;
+	if (composerSeatTakeoverActive(sessionId)) return 0;
+	const owned = composerSeatOwnedNodes({ seat: COMPOSER_DOCK_SEAT, hero: false }, sessionId);
+	if (owned.length !== 1) return 0;
+	const items = composerSeatExternalItems(owned[0]);
+	let minTop = Infinity;
+	let maxBottom = -Infinity;
+	for (const item of items) {
+		const extent = composerDockItemExtent(item);
+		if (extent === null) continue;
+		if (extent.top < minTop) minTop = extent.top;
+		if (extent.bottom > maxBottom) maxBottom = extent.bottom;
+	}
+	if (!Number.isFinite(minTop) || !Number.isFinite(maxBottom) || maxBottom <= minTop) return 0;
+	const height = Math.ceil(maxBottom - minTop);
+	if (!Number.isFinite(height) || height <= 0) return 0;
+	return Math.min(COMPOSER_DOCK_MAX_HEIGHT, height);
+}
+
 /**
  * 本会话当前最高优先级的待处理审批（stock `uiSession.pendingInteractions` 的直接读数）。
  * 返回 `null` 表示没有可绑定的审批；`answerable=false` / `closed` 一律按过期处理。
@@ -12923,6 +13233,8 @@ function composerSeatExternal(moduleName) {
 function composerSeatExternalContribution(node) {
 	if (node === null || node === undefined) return false;
 	if (composerSeatExternal(composerSeatModule(node)) && heroOptionsUsableContent(node)) return true;
+	// 真实 scoped-slots：list 子项以 [data-slot-item] 为归属单元，只认其中第三方可见项。
+	if (composerSeatExternalItems(node).length > 0) return true;
 	let list = [];
 	try {
 		list = typeof node.querySelectorAll === 'function'
@@ -12934,7 +13246,9 @@ function composerSeatExternalContribution(node) {
 	for (const child of list) {
 		if (child === node) continue;
 		if (!composerSeatExternal(composerSeatModule(child))) continue;
-		if (heroOptionsUsableContent(child)) return true;
+		if (!composerSeatItemOwned(child, node)) continue;
+		if (!composerSeatItemVisible(child, node)) continue;
+		return true;
 	}
 	return false;
 }
@@ -12969,7 +13283,7 @@ function composerSeatContributionProbe(sessionId) {
 			: composerSeatExternalContribution(node);
 		if (external) return true;
 	}
-	return false;
+	return composerDockHasContribution(sessionId);
 }
 
 /** 原生注入的矩形表：`{ "<槽名>": {x,y,width,height} }`；非法项直接丢弃。 */
@@ -12987,15 +13301,247 @@ function composerSeatRectOf(rects, seat) {
 	return { x, y, width, height };
 }
 
-/** 把槽锚点钉到原生矩形（幂等）；只写本面需要的布局属性，不改原版其它样式。 */
-function pinComposerSeat(node, rect) {
+/** 钉住涉及的内联样式键；解钉时按原值 / 原优先级恢复，避免把原版 display:contents 等样式抹掉。 */
+const COMPOSER_SEAT_PIN_PROPS = ['position', 'left', 'top', 'width', 'height', 'display', 'visibility', 'z-index',
+	'margin', 'transform', 'box-sizing', 'overflow', 'max-width', 'max-height', 'pointer-events'];
+
+/** 首次钉住前快照节点原内联样式（幂等；同一节点多次改矩形不覆盖快照）。 */
+function composerSeatCaptureStyle(node) {
+	if (node === null || node === undefined) return null;
+	try {
+		if (node.__dshmComposerSeatStyle !== undefined && node.__dshmComposerSeatStyle !== null) return node.__dshmComposerSeatStyle;
+	} catch (error) { /* 非可扩展节点 */ }
+	const style = node !== null && node !== undefined ? node.style : null;
+	if (style === undefined || style === null) return null;
+	const saved = new Map();
+	for (const key of COMPOSER_SEAT_PIN_PROPS) {
+		let value = '';
+		let priority = '';
+		try {
+			if (typeof style.getPropertyValue === 'function') value = String(style.getPropertyValue(key) || '');
+		} catch (error) { value = ''; }
+		try {
+			if (typeof style.getPropertyPriority === 'function') priority = String(style.getPropertyPriority(key) || '');
+		} catch (error) { priority = ''; }
+		saved.set(key, { value, priority });
+	}
+	try {
+		Object.defineProperty(node, '__dshmComposerSeatStyle', { value: saved, configurable: true, writable: true });
+	} catch (error) {
+		try { node.__dshmComposerSeatStyle = saved; } catch (inner) { /* 冻结节点：放弃快照 */ }
+	}
+	return saved;
+}
+
+/**
+ * 祖先是否会成为 fixed 后代的包含块：transform / perspective / filter / backdrop-filter /
+ * contain(paint|layout|strict|content) 或 will-change 声明了这些属性。读不到计算样式时按
+ * "不构成包含块" 处理，保持旧的视口坐标行为（也兼容门禁里的轻量假 DOM）。
+ */
+function composerSeatIsFixedContainingBlock(el) {
+	if (el === null || el === undefined) return false;
+	if (typeof getComputedStyle !== 'function') return false;
+	let style = null;
+	try { style = getComputedStyle(el); } catch (error) { return false; }
+	if (style === null || style === undefined) return false;
+	const read = (prop) => {
+		try {
+			const value = style[prop];
+			return typeof value === 'string' ? value.trim().toLowerCase() : '';
+		} catch (error) { return ''; }
+	};
+	for (const prop of ['transform', 'perspective', 'filter', 'backdropFilter', 'webkitBackdropFilter']) {
+		const value = read(prop);
+		if (value.length > 0 && value !== 'none') return true;
+	}
+	const contain = read('contain');
+	if (contain.length > 0 && /(^|\s)(paint|layout|strict|content)(\s|$)/.test(contain)) return true;
+	const willChange = read('willChange');
+	if (willChange.length > 0
+		&& /(^|[\s,])(transform|perspective|filter|backdrop-filter|webkit-backdrop-filter|contain)([\s,]|$)/.test(willChange)) return true;
+	return false;
+}
+
+/**
+ * 最近 fixed 包含块祖先的 padding-box 视口原点与缩放。
+ * fixed 的 left/top 相对它而不是视口；页面祖先常为虚拟滚动 / 布局挂 will-change:transform，
+ * 不补偿就会把锚点平移祖先偏移（例如 x=140 被渲染到 280+140=420）。未命中返回 null。
+ */
+function composerSeatFixedOrigin(node) {
+	let current = null;
+	try { current = node !== null && node !== undefined ? (node.parentElement ?? null) : null; } catch (error) { return null; }
+	let guard = 0;
+	while (current !== null && current !== undefined && guard < 64) {
+		guard += 1;
+		if (composerSeatIsFixedContainingBlock(current)) {
+			let box = null;
+			try {
+				box = typeof current.getBoundingClientRect === 'function' ? current.getBoundingClientRect() : null;
+			} catch (error) { box = null; }
+			if (box === null || box === undefined || !Number.isFinite(box.left) || !Number.isFinite(box.top)) return null;
+			const clientLeft = Number.isFinite(current.clientLeft) ? current.clientLeft : 0;
+			const clientTop = Number.isFinite(current.clientTop) ? current.clientTop : 0;
+			const offsetWidth = Number.isFinite(current.offsetWidth) ? current.offsetWidth : 0;
+			const offsetHeight = Number.isFinite(current.offsetHeight) ? current.offsetHeight : 0;
+			const borderWidth = Number.isFinite(box.width) ? box.width : 0;
+			const borderHeight = Number.isFinite(box.height) ? box.height : 0;
+			const scaleX = offsetWidth > 0 && borderWidth > 0 ? borderWidth / offsetWidth : 1;
+			const scaleY = offsetHeight > 0 && borderHeight > 0 ? borderHeight / offsetHeight : 1;
+			return {
+				left: box.left + clientLeft * scaleX,
+				top: box.top + clientTop * scaleY,
+				scaleX: scaleX > 0 ? scaleX : 1,
+				scaleY: scaleY > 0 ? scaleY : 1
+			};
+		}
+		try { current = current.parentElement ?? null; } catch (error) { return null; }
+	}
+	return null;
+}
+
+/** 钉住期间祖先 overflow 裁剪的临时解除：fixed 节点仍在祖先 DOM 里，祖先 hidden/auto/scroll
+ * 会把伸出去的按钮裁掉导致不可点。钉住时按引用计数改成 overflow:visible，解钉时按原内联值
+ * 与优先级完整回收；只改内联样式，不动属性，避免触发观察器。 */
+const COMPOSER_SEAT_CLIP_PROPS = ['overflow', 'overflow-x', 'overflow-y'];
+const composerSeatClipState = new Map();
+
+/** 祖先是否裁剪溢出（computed 优先，退回内联）；非 visible 的 overflow 都视为裁剪。 */
+function composerSeatAncestorClips(el) {
+	const values = [
+		composerSeatStyleValue(el, 'overflow').toLowerCase(),
+		composerSeatStyleValue(el, 'overflow-x').toLowerCase(),
+		composerSeatStyleValue(el, 'overflow-y').toLowerCase()
+	];
+	for (const value of values) {
+		if (value.length === 0) continue;
+		const tokens = value.split(/\s+/);
+		for (const token of tokens) {
+			if (token.length > 0 && token !== 'visible') return true;
+		}
+	}
+	return false;
+}
+
+/** 钉住节点到最近 fixed 包含块之间的裁剪祖先；没有包含块祖先时 fixed 相对视口，不被裁剪。 */
+function composerSeatClipAncestors(node) {
+	const out = [];
+	if (node === null || node === undefined) return out;
+	let current = null;
+	try { current = node.parentElement ?? null; } catch (error) { return out; }
+	const chain = [];
+	let hasContainingBlock = false;
+	let guard = 0;
+	while (current !== null && current !== undefined && guard < 64) {
+		guard += 1;
+		if (typeof document !== 'undefined' && document !== null
+			&& (current === document.body || current === document.documentElement)) break;
+		chain.push(current);
+		if (!hasContainingBlock && composerSeatIsFixedContainingBlock(current)) hasContainingBlock = true;
+		try { current = current.parentElement ?? null; } catch (error) { current = null; }
+	}
+	if (!hasContainingBlock) return out;
+	for (const el of chain) {
+		if (composerSeatAncestorClips(el)) out.push(el);
+	}
+	return out;
+}
+
+/** 钉住时解除祖先裁剪（同一节点只解除一次，祖先按引用计数共享）。 */
+function composerSeatReleaseClip(node) {
+	if (node === null || node === undefined) return;
+	try {
+		if (node.__dshmComposerSeatClip !== undefined && node.__dshmComposerSeatClip !== null) return;
+	} catch (error) { return; }
+	const list = composerSeatClipAncestors(node);
+	if (list.length === 0) return;
+	const held = [];
+	for (const el of list) {
+		let entry = composerSeatClipState.get(el);
+		if (entry === undefined) {
+			const saved = new Map();
+			const style = el !== null && el !== undefined ? el.style : null;
+			for (const key of COMPOSER_SEAT_CLIP_PROPS) {
+				let value = '';
+				let priority = '';
+				try {
+					if (style !== null && style !== undefined && typeof style.getPropertyValue === 'function') {
+						value = String(style.getPropertyValue(key) || '');
+					}
+				} catch (error) { value = ''; }
+				try {
+					if (style !== null && style !== undefined && typeof style.getPropertyPriority === 'function') {
+						priority = String(style.getPropertyPriority(key) || '');
+					}
+				} catch (error) { priority = ''; }
+				saved.set(key, { value, priority });
+			}
+			entry = { count: 0, saved };
+			composerSeatClipState.set(el, entry);
+		}
+		entry.count += 1;
+		held.push(el);
+		const style = el !== null && el !== undefined ? el.style : null;
+		if (style !== null && style !== undefined && typeof style.setProperty === 'function') {
+			try {
+				style.setProperty('overflow', 'visible', 'important');
+				style.setProperty('overflow-x', 'visible', 'important');
+				style.setProperty('overflow-y', 'visible', 'important');
+			} catch (error) { /* 节点已失效 */ }
+		}
+	}
+	try {
+		Object.defineProperty(node, '__dshmComposerSeatClip', { value: held, configurable: true, writable: true });
+	} catch (error) {
+		try { node.__dshmComposerSeatClip = held; } catch (inner) { /* 冻结节点 */ }
+	}
+}
+
+/** 解钉时回收祖先裁剪：引用计数归零即恢复原内联 overflow 值 / 优先级。 */
+function composerSeatRestoreClip(node) {
+	if (node === null || node === undefined) return;
+	let held = null;
+	try { held = node.__dshmComposerSeatClip !== undefined ? node.__dshmComposerSeatClip : null; } catch (error) { held = null; }
+	if (held === null || held === undefined) return;
+	try { delete node.__dshmComposerSeatClip; } catch (error) { /* 冻结节点 */ }
+	for (const el of held) {
+		const entry = composerSeatClipState.get(el);
+		if (entry === undefined) continue;
+		entry.count -= 1;
+		if (entry.count > 0) continue;
+		composerSeatClipState.delete(el);
+		const style = el !== null && el !== undefined ? el.style : null;
+		if (style === null || style === undefined || typeof style.setProperty !== 'function') continue;
+		for (const key of COMPOSER_SEAT_CLIP_PROPS) {
+			const savedEntry = entry.saved.get(key);
+			try {
+				if (savedEntry !== null && savedEntry !== undefined && typeof savedEntry.value === 'string'
+					&& savedEntry.value.length > 0) {
+					style.setProperty(key, savedEntry.value, savedEntry.priority || '');
+				} else if (typeof style.removeProperty === 'function') {
+					style.removeProperty(key);
+				}
+			} catch (error) { /* 节点已失效 */ }
+		}
+	}
+}
+
+/** 写钉住样式（不含误差修正）；返回是否写入成功。 */
+function applyComposerSeatPin(node, rect, interactive) {
 	const style = node !== null && node !== undefined ? node.style : null;
 	if (style === undefined || style === null || typeof style.setProperty !== 'function') return false;
+	composerSeatCaptureStyle(node);
+	// 先解除祖先裁剪：裁剪祖先改 overflow 也可能改变布局，之后的实测会把变化一并吸收。
+	composerSeatReleaseClip(node);
 	const px = (value) => Math.round(value) + 'px';
+	// fixed 相对最近的包含块祖先定位：按真实 DOM 位置换算到该祖先的局部坐标；
+	// 没有包含块祖先时保持视口坐标（origin=null），不写死任何偏移。
+	const origin = composerSeatFixedOrigin(node);
+	const left = origin === null ? rect.x : (rect.x - origin.left) / origin.scaleX;
+	const top = origin === null ? rect.y : (rect.y - origin.top) / origin.scaleY;
 	try {
 		style.setProperty('position', 'fixed', 'important');
-		style.setProperty('left', px(rect.x), 'important');
-		style.setProperty('top', px(rect.y), 'important');
+		style.setProperty('left', px(left), 'important');
+		style.setProperty('top', px(top), 'important');
 		style.setProperty('width', px(rect.width), 'important');
 		style.setProperty('height', px(rect.height), 'important');
 		style.setProperty('display', 'block', 'important');
@@ -13004,36 +13550,120 @@ function pinComposerSeat(node, rect) {
 		style.setProperty('margin', '0', 'important');
 		style.setProperty('transform', 'none', 'important');
 		style.setProperty('box-sizing', 'border-box', 'important');
-		style.setProperty('overflow', 'visible', 'important');
+		style.setProperty('overflow', interactive === true ? 'auto' : 'visible', 'important');
 		style.setProperty('max-width', 'none', 'important');
 		style.setProperty('max-height', 'none', 'important');
-		style.setProperty('pointer-events', 'none', 'important');
+		style.setProperty('pointer-events', interactive === true ? 'auto' : 'none', 'important');
 	} catch (error) {
 		return false;
 	}
 	return true;
 }
 
-/** 撤销钉住（回退到"由 #root 隐藏"的默认态）。 */
+/** 全部显隐 / 钉住样式落定后的剩余误差修正：实测真实视口矩形与当前包含块原点 / 缩放，
+ * 最多两轮；只改 left/top 内联属性，不触发观察器，不写常数偏移。 */
+function settleComposerSeatPin(node, rect) {
+	const style = node !== null && node !== undefined ? node.style : null;
+	if (style === null || style === undefined || typeof style.setProperty !== 'function') return;
+	const readPx = (prop) => {
+		let raw = '';
+		try { raw = typeof style.getPropertyValue === 'function' ? String(style.getPropertyValue(prop) || '') : ''; } catch (error) { raw = ''; }
+		const parsed = Number.parseFloat(raw);
+		return Number.isFinite(parsed) ? parsed : 0;
+	};
+	for (let pass = 0; pass < 2; pass += 1) {
+		let box = null;
+		try {
+			box = node !== null && node !== undefined && typeof node.getBoundingClientRect === 'function'
+				? node.getBoundingClientRect() : null;
+		} catch (error) { box = null; }
+		if (box === null || box === undefined || !Number.isFinite(box.left) || !Number.isFinite(box.top)) return;
+		// 不可测（无布局的轻量夹具 / display:none）时不修正，避免把零矩形当成真实位置。
+		if (!(box.width > 0) || !(box.height > 0)) return;
+		const origin = composerSeatFixedOrigin(node);
+		const scaleX = origin !== null && Number.isFinite(origin.scaleX) && origin.scaleX > 0 ? origin.scaleX : 1;
+		const scaleY = origin !== null && Number.isFinite(origin.scaleY) && origin.scaleY > 0 ? origin.scaleY : 1;
+		const deltaX = rect.x - box.left;
+		const deltaY = rect.y - box.top;
+		if (Math.abs(deltaX) < 0.5 && Math.abs(deltaY) < 0.5) return;
+		const nextLeft = readPx('left') + deltaX / scaleX;
+		const nextTop = readPx('top') + deltaY / scaleY;
+		if (!Number.isFinite(nextLeft) || !Number.isFinite(nextTop)) return;
+		const fine = (value) => (Math.round(value * 100) / 100) + 'px';
+		try {
+			style.setProperty('left', fine(nextLeft), 'important');
+			style.setProperty('top', fine(nextTop), 'important');
+		} catch (error) { return; }
+	}
+}
+
+/** 把槽锚点钉到原生矩形（幂等）；只写本面需要的布局属性，不改原版其它样式。 */
+function pinComposerSeat(node, rect, interactive) {
+	if (!applyComposerSeatPin(node, rect, interactive)) return false;
+	settleComposerSeatPin(node, rect);
+	return true;
+}
+
+/** 钉住真实第三方子项 / dock 根：保留原节点事件，可实际交互，并打可见标记供 CSS 放行。 */
+function pinComposerSeatItem(node, rect, attr) {
+	if (!applyComposerSeatPin(node, rect, true)) return false;
+	try {
+		if (typeof node.setAttribute === 'function') node.setAttribute(attr, '');
+		if (attr === 'data-dshm-composer-seat-item') node.setAttribute('data-dshm-composer-seat-item', '');
+	} catch (error) { /* 节点已脱离 */ }
+	settleComposerSeatPin(node, rect);
+	return true;
+}
+
+/** 撤销钉住并恢复节点原内联样式（回退到"由 #root 隐藏"的默认态）。 */
 function unpinComposerSeat(node) {
 	const style = node !== null && node !== undefined ? node.style : null;
-	if (style === undefined || style === null || typeof style.removeProperty !== 'function') return;
-	for (const key of ['position', 'left', 'top', 'width', 'height', 'display', 'visibility', 'z-index',
-		'margin', 'transform', 'box-sizing', 'overflow', 'max-width', 'max-height', 'pointer-events']) {
-		try { style.removeProperty(key); } catch (error) { /* 节点已失效 */ }
+	let saved = null;
+	try {
+		saved = node !== null && node !== undefined && node.__dshmComposerSeatStyle !== undefined
+			? node.__dshmComposerSeatStyle : null;
+	} catch (error) { saved = null; }
+	if (style !== undefined && style !== null && typeof style.removeProperty === 'function') {
+		for (const key of COMPOSER_SEAT_PIN_PROPS) {
+			try {
+				const entry = saved !== null && saved !== undefined && typeof saved.get === 'function' ? saved.get(key) : null;
+				if (entry !== null && entry !== undefined && typeof entry.value === 'string' && entry.value.length > 0
+					&& typeof style.setProperty === 'function') {
+					style.setProperty(key, entry.value, entry.priority || '');
+				} else {
+					style.removeProperty(key);
+				}
+			} catch (error) { /* 节点已失效 */ }
+		}
 	}
+	// 回收祖先裁剪：与节点内联样式恢复同拍完成，避免祖先长时间停留在临时 overflow:visible。
+	composerSeatRestoreClip(node);
+	try {
+		if (node !== null && node !== undefined && node.__dshmComposerSeatStyle !== undefined) delete node.__dshmComposerSeatStyle;
+	} catch (error) { /* 冻结节点 */ }
+	try {
+		if (node !== null && node !== undefined && typeof node.removeAttribute === 'function') {
+			node.removeAttribute('data-dshm-composer-seat-item');
+			node.removeAttribute('data-dshm-composer-dock-root');
+			node.removeAttribute('data-dshm-composer-dock-show');
+			node.removeAttribute('data-dshm-composer-dock-hide');
+		}
+	} catch (error) { /* 节点已失效 */ }
 }
 
 /**
  * 一次现读：逐槽定位 + 会话隔离 + 接管/内容判定 + 矩形钉住。
- * @param sessionId - 原生注入的精确会话。
- * @param rects - 原生注入的矩形表。
- * @param previous - 上一次钉住的节点表（用于摘掉换节点后的旧样式）。
- * @returns `{seats, ready, error, pinned}`。
+ * 第三方真实子项按 [data-slot-item] 归属隔离；官方 / 空 / 隐藏 / 跨会话项不钉不露出；
+ * DOM 为空时收回旧钉住（不让出空间）。pinned 记录 seat → 节点数组，卸载时逐个撤销。
  */
 function scanComposerSeats(sessionId, rects, previous) {
 	const seats = [];
 	const pinned = new Map();
+	const addPinned = (seat, node) => {
+		const list = pinned.get(seat);
+		if (list === undefined) pinned.set(seat, [node]);
+		else if (!list.includes(node)) list.push(node);
+	};
 	let anyReady = false;
 	let firstError = '';
 	for (const def of COMPOSER_SEAT_DEFS) {
@@ -13053,7 +13683,8 @@ function scanComposerSeats(sessionId, rects, previous) {
 				const usable = heroOptionsUsableContent(node);
 				// 所有槽都只承载第三方真实贡献：整段接管槽只认根 data-plugin；
 				// 其余子槽允许根 stock + 任一嵌套 [data-slot]/[data-slot-item] 的第三方内容。
-				const external = (def.takeover === true || def.externalOnly === true)
+				const takeoverSlot = def.takeover === true || def.externalOnly === true;
+				const external = takeoverSlot
 					? composerSeatExternal(moduleName)
 					: composerSeatExternalContribution(node);
 				let ready = usable > 0 && external;
@@ -13063,13 +13694,39 @@ function scanComposerSeats(sessionId, rects, previous) {
 					const rect = composerSeatRectOf(rects, def.seat);
 					// 浮层 / 内联槽没有独立矩形：内容随原版自身布局（portal / 编辑器内联）出现。
 					if (rect !== null) {
-						if (pinComposerSeat(node, rect)) {
-							entry.width = Math.round(rect.width);
-							entry.height = Math.round(rect.height);
-							pinned.set(def.seat, node);
+						const rootExternal = composerSeatExternal(moduleName) && usable > 0;
+						if (rootExternal || takeoverSlot) {
+							if (pinComposerSeat(node, rect, false)) {
+								entry.width = Math.round(rect.width);
+								entry.height = Math.round(rect.height);
+								addPinned(def.seat, node);
+							} else {
+								ready = false;
+								entry.error = 'composer-seat-unpinnable';
+							}
 						} else {
-							ready = false;
-							entry.error = 'composer-seat-unpinnable';
+							// stock 根 + 第三方子项：只钉真实第三方 [data-slot-item]，官方 / 空 / 隐藏 / 跨会话项保持隐藏。
+							const items = composerSeatExternalItems(node);
+							let pinnedItems = 0;
+							for (const item of items) {
+								if (pinComposerSeatItem(item, rect, 'data-dshm-composer-seat-item')) {
+									addPinned(def.seat, item);
+									pinnedItems += 1;
+								}
+							}
+							if (pinnedItems === 0 && items.length > 0 && pinComposerSeat(node, rect, false)) {
+								// 夹具 / 无独立样式的子项：退回钉住根节点，几何一致。
+								addPinned(def.seat, node);
+								pinnedItems = 1;
+							}
+							if (pinnedItems > 0) {
+								entry.width = Math.round(rect.width);
+								entry.height = Math.round(rect.height);
+								if (items.length > 0) entry.module = composerSeatModule(items[0]);
+							} else {
+								ready = false;
+								entry.error = 'composer-seat-unpinnable';
+							}
 						}
 					} else if (def.inline !== true) {
 						ready = false;
@@ -13089,17 +13746,20 @@ function scanComposerSeats(sessionId, rects, previous) {
 	if (composerSeat !== undefined && barSeat !== undefined && composerSeat.ready === true && barSeat.ready === true) {
 		barSeat.ready = false;
 		barSeat.error = 'composer-seat-superseded';
-		const barNode = pinned.get('conversation.composer.bar');
-		if (barNode !== undefined) {
+		const barNodes = pinned.get('conversation.composer.bar');
+		if (barNodes !== undefined) {
 			pinned.delete('conversation.composer.bar');
-			unpinComposerSeat(barNode);
+			for (const barNode of barNodes) unpinComposerSeat(barNode);
 		}
 		anyReady = true;
 	}
 	// 摘掉上一拍钉住、这一拍不再钉的节点（换会话 / 槽位消失 / 判定回退）。
 	if (previous !== null && previous !== undefined) {
-		for (const [seat, node] of previous) {
-			if (pinned.get(seat) !== node) unpinComposerSeat(node);
+		for (const [seat, oldNodes] of previous) {
+			const nextNodes = pinned.get(seat) ?? [];
+			for (const oldNode of oldNodes) {
+				if (!nextNodes.includes(oldNode)) unpinComposerSeat(oldNode);
+			}
 		}
 	}
 	return {
@@ -13110,19 +13770,104 @@ function scanComposerSeats(sessionId, rects, previous) {
 	};
 }
 
+/** 清除 dock 上一次打的显隐标记（换项 / 失活 / 卸载）。 */
+function clearComposerDockMarks(state) {
+	if (state === null || state === undefined || !Array.isArray(state.dockMarked)) return;
+	for (const node of state.dockMarked) {
+		try {
+			if (typeof node.removeAttribute === 'function') {
+				node.removeAttribute('data-dshm-composer-dock-root');
+				node.removeAttribute('data-dshm-composer-dock-show');
+				node.removeAttribute('data-dshm-composer-dock-hide');
+			}
+		} catch (error) { /* 节点已脱离 */ }
+	}
+	state.dockMarked = [];
+}
+
+/**
+ * 独立 composer dock（槽 id conversation.composer.dock）：只把第三方可见 [data-slot-item]
+ * 从其官方片段里隔离出来，把真实 dock 槽根钉到原生预留矩形；官方 / 空 / 隐藏 / 跨会话项
+ * 打隐藏标记。整卡 / bar 接管时 dock 随整卡渲染，独立座让位（不双绘）。
+ */
+function scanComposerDockSeat(sessionId, rects, takeover) {
+	const entry = { id: COMPOSER_DOCK_SEAT, ready: false, error: '', width: 0, height: 0, module: '', node: null, show: [], hide: [] };
+	if (sessionId.length === 0) { entry.error = 'composer-seats-missing-session'; return entry; }
+	if (takeover) { entry.error = 'composer-seat-superseded'; return entry; }
+	const owned = composerSeatOwnedNodes({ seat: COMPOSER_DOCK_SEAT, hero: false }, sessionId);
+	if (owned.length === 0) { entry.error = 'composer-seat-missing'; return entry; }
+	if (owned.length > 1) { entry.error = 'composer-seat-ambiguous'; return entry; }
+	const node = owned[0];
+	entry.module = composerSeatModule(node);
+	const externalItems = composerSeatExternalItems(node);
+	if (externalItems.length === 0) {
+		entry.error = heroOptionsUsableContent(node) > 0 ? 'composer-seat-native-fallback' : 'composer-seat-empty';
+		return entry;
+	}
+	const rect = composerSeatRectOf(rects, COMPOSER_DOCK_SEAT);
+	if (rect === null) { entry.error = 'composer-seat-rect-missing'; return entry; }
+	if (!applyComposerSeatPin(node, rect, true)) {
+		entry.error = 'composer-seat-unpinnable';
+		return entry;
+	}
+	try {
+		if (typeof node.setAttribute === 'function') node.setAttribute('data-dshm-composer-dock-root', '');
+	} catch (error) { /* 节点已脱离 */ }
+	// 只处理槽根自己的直接 [data-slot-item] 子项：官方 / 空 / 隐藏 / 跨会话项隐藏；
+	// 第三方组件内部嵌套的列表槽项（非直接子项）绝不打隐藏标记，避免劫持插件内容。
+	const all = composerSeatDirectItems(node);
+	try {
+		for (const item of externalItems) {
+			if (typeof item.setAttribute === 'function') item.setAttribute('data-dshm-composer-dock-show', '');
+			entry.show.push(item);
+		}
+		for (const item of all) {
+			if (externalItems.includes(item)) continue;
+			if (typeof item.setAttribute === 'function') item.setAttribute('data-dshm-composer-dock-hide', '');
+			entry.hide.push(item);
+		}
+	} catch (error) { /* 节点已脱离 */ }
+	// 展示 / 隐藏标记与钉住样式全部落定后，再实测实际视口矩形和祖先缩放做有限误差修正。
+	settleComposerSeatPin(node, rect);
+	entry.ready = true;
+	entry.width = Math.round(rect.width);
+	entry.height = Math.round(rect.height);
+	entry.node = node;
+	return entry;
+}
+
 /** 快照：`seats` 为逐槽状态，原生据此精确隐藏对应原生控件（未就绪即回退原生）。 */
 function composerSeatsSnapshot(state) {
 	const rects = (() => {
 		try { return globalThis[COMPOSER_SEATS_RECTS_GLOBAL]; } catch (error) { return null; }
 	})();
 	const scan = scanComposerSeats(state.sessionId, rects, state.pinned);
+	const takeover = scan.seats.some((seat) => (seat.id === 'conversation.composer' || seat.id === 'conversation.composer.bar') && seat.ready === true);
+	clearComposerDockMarks(state);
+	const dock = scanComposerDockSeat(state.sessionId, rects, takeover);
+	if (dock.ready) {
+		const list = scan.pinned.get(COMPOSER_DOCK_SEAT);
+		if (list === undefined) scan.pinned.set(COMPOSER_DOCK_SEAT, [dock.node]);
+		else if (!list.includes(dock.node)) list.push(dock.node);
+		state.dockMarked = [dock.node].concat(dock.show, dock.hide);
+		scan.seats.push({ id: dock.id, ready: true, error: '', width: dock.width, height: dock.height, module: dock.module });
+	}
+	// 上一拍钉住的 dock 节点若本拍失活，scan 的 previous 清理不在 dock 集合里：显式补摘。
+	const oldDockNodes = state.pinnedDockNodes ?? [];
+	const nowDockNodes = dock.ready ? [dock.node] : [];
+	for (const oldNode of oldDockNodes) {
+		if (!nowDockNodes.includes(oldNode)) unpinComposerSeat(oldNode);
+	}
+	state.pinnedDockNodes = nowDockNodes;
 	state.pinned = scan.pinned;
+	const ready = scan.ready || dock.ready;
 	return {
 		mode: MODE_COMPOSER_SEATS,
 		sessionId: state.sessionId,
-		ready: scan.ready,
+		ready,
 		seats: scan.seats,
-		error: scan.error
+		dock: { id: dock.id, ready: dock.ready, error: dock.error, width: dock.width, height: dock.height, module: dock.module },
+		error: ready ? '' : (scan.error.length > 0 ? scan.error : (dock.error.length > 0 ? dock.error : 'composer-seats-empty'))
 	};
 }
 
@@ -13390,7 +14135,9 @@ function applyComposerSeatsMode(ctx) {
 		sessionId,
 		opened: false,
 		error: sessionId.length > 0 ? '' : 'composer-seats-missing-session',
-		pinned: new Map()
+		pinned: new Map(),
+		dockMarked: [],
+		pinnedDockNodes: []
 	};
 	const bridge = {
 		mode: MODE_COMPOSER_SEATS,
@@ -13446,7 +14193,7 @@ function applyComposerSeatsMode(ctx) {
 					childList: true,
 					subtree: true,
 					attributes: true,
-					attributeFilter: [COMPOSER_SEAT_SLOT_ATTR, COMPOSER_SEAT_PLUGIN_ATTR, COMPOSER_SEAT_SESSION_ATTR]
+					attributeFilter: [COMPOSER_SEAT_SLOT_ATTR, COMPOSER_SEAT_PLUGIN_ATTR, COMPOSER_SEAT_SESSION_ATTR, COMPOSER_SEAT_ITEM_ATTR]
 				});
 			}
 		} catch (error) { /* 没有观察器：快照轮询仍然现读 */ }
@@ -13459,8 +14206,12 @@ function applyComposerSeatsMode(ctx) {
 				try { observer.disconnect(); } catch (error) { /* 已断开 */ }
 				observer = null;
 			}
-			for (const node of state.pinned.values()) unpinComposerSeat(node);
+			clearComposerDockMarks(state);
+			for (const nodes of state.pinned.values()) {
+				for (const node of nodes) unpinComposerSeat(node);
+			}
 			state.pinned = new Map();
+			state.pinnedDockNodes = [];
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			if (cssTag !== null && cssTag.parentNode) cssTag.parentNode.removeChild(cssTag);

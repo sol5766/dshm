@@ -533,6 +533,7 @@ const MAX_SEAT_NODES: number = 64;
 const COMPOSER_SEAT_IDS: string[] = [
   'conversation.composer',
   'conversation.composer.bar',
+  'conversation.composer.dock',
   'conversation.input.model',
   'conversation.input.permission',
   'conversation.input.plan',
@@ -546,6 +547,8 @@ const COMPOSER_SEAT_IDS: string[] = [
 /** composer-seats 矩形表的最大槽数与单边尺寸（与宿主校验同口径）。 */
 const MAX_COMPOSER_SEATS: number = 32;
 const MAX_COMPOSER_SEAT_EDGE: number = 4096;
+/** 输入浮层同页上报的 composer dock 高度上限（vp）：超过一律收敛，负值 / 非法归 0。 */
+const MAX_COMPOSER_DOCK_HEIGHT: number = 240;
 /** 分区按钮文案的字符上限：页面给的 label 只作为按钮文字，超长一律截断。 */
 const MAX_SECTION_LABEL_CHARS: number = 64;
 /** 侧栏「创建插件」草稿的字符上限：超长视为畸形动作，不交给宿主。 */
@@ -721,7 +724,10 @@ function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {
   // 只有列在这里的矩形才会进 `responseRegion`，否则原生输入区上那一段点不到页面控件。
   const right: Object | undefined = getRecord(root, 'right');
   const rightControls: Object[] = right === undefined ? [] : (getArray(right, 'controls') ?? []);
-  const rows: Object[] = controls.concat(portals, rightControls);
+  // 左侧输入槽（`conversation.input.left`）同理：只进白名单形状的精确矩形。
+  const left: Object | undefined = getRecord(root, 'left');
+  const leftControls: Object[] = left === undefined ? [] : (getArray(left, 'controls') ?? []);
+  const rows: Object[] = controls.concat(portals, rightControls, leftControls);
   const regions: DesktopNativeOverlayRect[] = [];
   for (let index = 0; index < rows.length && regions.length < 32; index++) {
     const rect: Object | undefined = getRecord(rows[index], 'rect');
@@ -824,6 +830,11 @@ export interface DesktopNativePluginSnapshot {
   inputOverlayLeftWidth: number;
   inputOverlayLeftHeight: number;
   /**
+   * 输入浮层同页上报的 composer dock 高度（vp，0..240）：只在精确会话、已就绪且
+   * 存在可见第三方贡献时 > 0；其它形态 / 非法读数恒为 0，由宿主收回预留空间。
+   */
+  composerDockHeight: number;
+  /**
    * assistant-render：本次会话正文站（assistant-step seat）白名单正文槽里，
    * 当前有插件注册的槽位数量（0 = 无注册，入口不按回复内容启发式点亮）。
    */
@@ -902,7 +913,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     dockTabMenuId: '', contentHeight: 0, inputTriggerRevision: -1,
     inputTriggerInsertText: '', inputTriggerInsertStart: -1, inputTriggerInsertEnd: -1, inputOverlayRegions: [],
     inputOverlayRightWidth: 0, inputOverlayRightHeight: 0,
-    inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0,
+    inputOverlayLeftWidth: 0, inputOverlayLeftHeight: 0, composerDockHeight: 0,
     chatBodySlotCount: 0, chatBodySlotNames: [], seatNodes: [], seatSlotNames: [], composerSeats: [],
     requestKey: '', callId: '', registered: false, expired: false, sidebarSlots: [],
     sidebarPanelSlots: [], forgeReview: false,
@@ -1600,6 +1611,13 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     rawInputTriggerInsertStart >= 0 ? rawInputTriggerInsertStart : -1;
   const inputTriggerInsertEnd: number = Number.isSafeInteger(rawInputTriggerInsertEnd) &&
     rawInputTriggerInsertEnd >= inputTriggerInsertStart ? rawInputTriggerInsertEnd : -1;
+  // composer dock 高度（vp）：只认有限正数，超上限收敛到 240；缺失 / 负数 / 非有限一律 0。
+  const rawComposerDockHeight = getNumber(root, 'composerDockHeight');
+  let composerDockHeight: number = 0;
+  if (rawComposerDockHeight !== undefined && Number.isFinite(rawComposerDockHeight) && rawComposerDockHeight > 0) {
+    composerDockHeight = rawComposerDockHeight >= MAX_COMPOSER_DOCK_HEIGHT ?
+      MAX_COMPOSER_DOCK_HEIGHT : rawComposerDockHeight;
+  }
   // 正文站注册信号：槽名只放行有原生承载位的条目，计数由过滤后的清单现算（页面报的计数
   // 不能单独放大信号）。`desktopNativePluginChatBodySlotMount` 也把“缺位置必须新建”的
   // 登记变成显式校验：没有承载位的槽名在这里丢弃，绝不静默混入原生入口。
@@ -1768,6 +1786,7 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     inputOverlayRightHeight: parseInputOverlaySideSize(root, 'right', 'height'),
     inputOverlayLeftWidth: parseInputOverlaySideSize(root, 'left', 'width'),
     inputOverlayLeftHeight: parseInputOverlaySideSize(root, 'left', 'height'),
+    composerDockHeight: composerDockHeight,
     chatBodySlotCount: chatBodySlotCount,
     chatBodySlotNames: chatBodySlotNames,
     seatNodes: seatNodes,
@@ -2073,6 +2092,12 @@ export struct DesktopNativePluginSurface {
   private chatBodySlotNames: string[] = [];
   /** composer-seats 上一拍逐槽读数的序列化值：与本次相同就不重复回调宿主。 */
   private composerSeatIds: string = '';
+  /** composer-seats 当前精确就绪的槽 id（换行分隔）+ 对应的精确命中矩形（白名单 + ready 双过滤）。 */
+  private composerSeatReadyIds: string = '';
+  @State private composerSeatHitRects: DesktopNativeOverlayRect[] = [];
+  /** 输入浮层 dock 高度最近一次上报（会话 + 高度）：去重与卸载 / 换会话清理用。 */
+  private composerDockReportedSession: string = '';
+  private composerDockReportedHeight: number = 0;
   /** composer-seats 探测的上一拍值：避免每拍都触发父级挂载判定。 */
   private composerSeatProbeValue: boolean = false;
   /** hero-frame 探测的上一拍值：避免每拍都触发父级挂载判定。 */
@@ -2141,6 +2166,12 @@ export struct DesktopNativePluginSurface {
   /** composer-seats 逐槽读数回调（换行分隔的 ready 槽 id，空串 = 全部回退原生控件）。 */
   onComposerSeats: (sessionId: string, readySeatIds: string) => void =
     (_sessionId: string, _readySeatIds: string): void => {};
+  /**
+   * 输入浮层同页快照里的 composer dock 高度（vp，0..240）：仅 input-overlay 快照读数回调，
+   * 精确会话且第三方 dock 可见时 > 0；会话不符 / 未就绪 / 卸载时归零收回原生空间。
+   */
+  onComposerDockHeight: (session: string, height: number) => void =
+    (_session: string, _height: number): void => {};
   /**
    * 审批 / 计划评审的精确请求键：文档开始注入，页面按同一把 key 与待处理交互对账；
    * 变化即重载一次，避免旧请求的原版卡被接到新请求上。
@@ -2314,9 +2345,7 @@ export struct DesktopNativePluginSurface {
     // 双世代同时作废：此刻可能还有一次 runJavaScript 在飞。
     this.documentEpoch++;
     this.revision++;
-    this.composerSeatRectsInjected = '';
-    this.composerSeatIds = '';
-    this.publishComposerSeatProbe(false);
+    this.revokeComposerProjection();
     this.busy = false;
   }
 
@@ -2472,7 +2501,9 @@ export struct DesktopNativePluginSurface {
 
   /** 矩形表更新：只在该模式、文档就绪且同源时重写页面全局；快照轮询自然读到新矩形。 */
   private composerSeatRectsChanged(): void {
-    if (!this.alive || !this.readyDoc || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return; }
+    if (!this.alive || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return; }
+    this.refreshComposerSeatHitRects();
+    if (!this.readyDoc) { return; }
     if (this.composerSeatRects === this.composerSeatRectsInjected) { return; }
     const assignment: string = this.composerSeatsAssignment(this.mode);
     if (assignment.length === 0) { return; }
@@ -2514,15 +2545,100 @@ export struct DesktopNativePluginSurface {
    */
   private publishComposerSeats(snapshot: DesktopNativePluginSnapshot): void {
     if (desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { return; }
-    const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+    const exact: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId &&
+      snapshot.ready;
     const seats: DesktopNativeSeatSnapshot[] = exact ? snapshot.composerSeats : [];
     let ids: string = '';
     for (const seat of seats) {
       if (seat.ready) { ids += (ids.length > 0 ? '\n' : '') + seat.id; }
     }
-    if (ids === this.composerSeatIds) { return; }
-    this.composerSeatIds = ids;
-    this.onComposerSeats(exact ? this.sessionId : '', ids);
+    this.composerSeatReadyIds = ids;
+    if (ids !== this.composerSeatIds) {
+      this.composerSeatIds = ids;
+      this.onComposerSeats(exact ? this.sessionId : '', ids);
+    }
+    this.refreshComposerSeatHitRects();
+  }
+
+  /**
+   * composer-seats 的实际命中区：只认白名单槽 + 当前精确会话 ready + 原生实测矩形。
+   * 任一条件不成立都不进表；空表 ⇒ 透明且不接命中，绝不吞原生输入事件。
+   */
+  private refreshComposerSeatHitRects(): void {
+    const next: DesktopNativeOverlayRect[] = [];
+    if (this.alive && desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS &&
+      this.sessionId.trim().length > 0 && this.composerSeatReadyIds.length > 0 &&
+      this.composerSeatRects.length >= 2 && this.composerSeatRects.length <= 8192) {
+      const root: Object | undefined = parseJson(this.composerSeatRects);
+      const ready: string[] = this.composerSeatReadyIds.split('\n');
+      if (root !== undefined) {
+        for (const id of COMPOSER_SEAT_IDS) {
+          if (!ready.some((entry: string): boolean => entry === id)) { continue; }
+          const rect: Object | undefined = getRecord(root, id);
+          if (rect === undefined) { continue; }
+          const x: number = getNumber(rect, 'x') ?? Number.NaN;
+          const y: number = getNumber(rect, 'y') ?? Number.NaN;
+          const width: number = getNumber(rect, 'width') ?? 0;
+          const height: number = getNumber(rect, 'height') ?? 0;
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) ||
+            width <= 0 || height <= 0 || width > MAX_COMPOSER_SEAT_EDGE || height > MAX_COMPOSER_SEAT_EDGE ||
+            Math.abs(x) > 16384 || Math.abs(y) > 16384) {
+            continue;
+          }
+          next.push({ x: x, y: y, width: width, height: height });
+        }
+      }
+    }
+    const same: boolean = next.length === this.composerSeatHitRects.length &&
+      next.every((rect: DesktopNativeOverlayRect, index: number): boolean => {
+        const old: DesktopNativeOverlayRect = this.composerSeatHitRects[index];
+        return old.x === rect.x && old.y === rect.y && old.width === rect.width && old.height === rect.height;
+      });
+    if (!same) { this.composerSeatHitRects = next; }
+  }
+
+  /** composer dock 高度上报：只允许 input-overlay 快照读数；变化才回调。 */
+  private publishComposerDockHeight(session: string, height: number): void {
+    const valid: boolean = session.length > 0 && Number.isFinite(height) && height > 0;
+    const nextSession: string = valid ? session : '';
+    const nextHeight: number = valid ? Math.min(MAX_COMPOSER_DOCK_HEIGHT, height) : 0;
+    if (nextSession === this.composerDockReportedSession && nextHeight === this.composerDockReportedHeight) {
+      return;
+    }
+    this.composerDockReportedSession = nextSession;
+    this.composerDockReportedHeight = nextHeight;
+    this.onComposerDockHeight(nextSession, nextHeight);
+  }
+
+  /** 换会话 / 卸载 / 重载：无条件收回已上报的 dock 预留空间。 */
+  private resetComposerDockHeight(): void {
+    if (this.composerDockReportedSession.length === 0 && this.composerDockReportedHeight === 0) { return; }
+    this.composerDockReportedSession = '';
+    this.composerDockReportedHeight = 0;
+    this.onComposerDockHeight('', 0);
+  }
+
+  /**
+   * 统一撤销 composer 投影：只在该投影对应的模式里清空逐槽 ready / 命中 / 注入去重，
+   * 并向宿主显式发布空结论；其它模式不触碰这些状态。
+   * · composer-seats：清空 readyIds / hitRects / seatIds / 去重串并补发空 ready，
+   *   宿主原生输入控件立刻恢复；去重串清空后页面重开首拍仍会重新下发几何。
+   * · input-overlay：收回已上报的 dock 高度，并把第三方槽探测复位为 false。
+   */
+  private revokeComposerProjection(): void {
+    const seatsMode: boolean = desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS;
+    if (seatsMode) {
+      this.composerSeatRectsInjected = '';
+      this.composerSeatIds = '';
+      this.composerSeatReadyIds = '';
+      this.composerSeatHitRects = [];
+      this.onComposerSeats('', '');
+    }
+    const overlayMode: boolean = this.inputOverlayMode();
+    if (overlayMode) {
+      this.resetComposerDockHeight();
+      this.publishComposerSeatProbe(false);
+    }
   }
 
   private inputOverlayAnchorChanged(): void {
@@ -2797,16 +2913,8 @@ export struct DesktopNativePluginSurface {
     this.stop();
     this.documentEpoch++;
     this.revision++;
-    this.composerSeatRectsInjected = '';
-    this.composerSeatIds = '';
-    this.publishComposerSeatProbe(false);
+    this.revokeComposerProjection();
     this.publishHeroFrameProbe(false);
-    // composer-seats：重载后新页面可能一槽都不 ready（第三方停用 / 升级 / 换会话）。
-    // 只清内部 `composerSeatIds` 不够——`publishComposerSeats` 见 "空 === 空" 会提前返回，
-    // 宿主仍停在上一轮 ready 清单，原生输入区控件永远回不来。这里先把空清单显式推给宿主。
-    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
-      this.onComposerSeats('', '');
-    }
     this.busy = false;
     this.readyDoc = false;
     this.closedOnce = false;
@@ -3300,6 +3408,7 @@ export struct DesktopNativePluginSurface {
   private overlayMode(): boolean {
     return this.shellOverlayMode() || this.nativeMenuMode() || this.commandMenuMode() ||
       this.inputTriggerMode() || this.inputOverlayMode() ||
+      desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ||
       this.assistantActionsMode() || this.optionsOverlayMode() || this.sidebarMoreMode() || this.fileViewerMode() ||
       this.sessionPanelMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||
       this.approvalSurfaceMode() || this.sidebarSlotMode() || this.shellSlotMode() ||
@@ -3694,7 +3803,7 @@ export struct DesktopNativePluginSurface {
       sessionId: "", sidebarAction: "", sidebarPrompt: "",
       dockTabMenuId: "", contentHeight: 0, revision: -1, insertText: "", insertStart: -1, insertEnd: -1,
       chatBodySlotCount: 0, chatBodySlotNames: [], sidebarSlots: [], composerSeatContribution: false,
-      heroFrameContribution: false });
+      composerDockHeight: 0, heroFrameContribution: false });
     return `(function () {
       try {
         if (window.location.origin !== ${origin}) {
@@ -3925,7 +4034,12 @@ export struct DesktopNativePluginSurface {
           expired: value.expired === true,
           sidebarSlots: sidebarSlots,
           forgeReview: value.forgeReview === true,
+          seats: (${desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? 'true' : 'false'}) && Array.isArray(value.seats)
+            ? value.seats.slice(0, ${MAX_COMPOSER_SEATS}).filter((entry) => !!entry && typeof entry === "object") : [],
           composerSeatContribution: value.composerSeatContribution === true,
+          composerDockHeight: (${requireInputOverlay} && typeof value.composerDockHeight === "number" &&
+            isFinite(value.composerDockHeight) && value.composerDockHeight > 0)
+            ? Math.min(${MAX_COMPOSER_DOCK_HEIGHT}, value.composerDockHeight) : 0,
           heroFrameContribution: value.heroFrameContribution === true
         });
       } catch (err) {
@@ -4120,6 +4234,8 @@ export struct DesktopNativePluginSurface {
       this.publishHeroFrameProbe(snapshotSessionMatch && snapshot.heroFrameContribution);
       const exact: boolean = snapshotSessionMatch && snapshot.ready &&
         snapshot.error.length === 0;
+      // dock 高度只来自本形态快照，且必须会话精确 / ready / 无错误；否则立刻归零收回空间。
+      this.publishComposerDockHeight(exact ? this.sessionId : '', exact ? snapshot.composerDockHeight : 0);
       if (exact) {
         this.inputOverlayReadyOnce = true;
         this.inputOverlayTimeoutWhileHidden = false;
@@ -5179,8 +5295,7 @@ export struct DesktopNativePluginSurface {
     this.stop();
     this.documentEpoch++;
     this.revision++;
-    this.composerSeatRectsInjected = '';
-    this.composerSeatIds = '';
+    this.revokeComposerProjection();
     this.busy = false;
     this.readyDoc = false;
     this.origin = '';
@@ -6039,12 +6154,11 @@ export struct DesktopNativePluginSurface {
     if (this.inputOverlayMode()) {
       return this.bodyReady && this.inputOverlayRegions.length > 0 ? HitTestMode.Default : HitTestMode.None;
     }
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      return this.bodyReady && this.composerSeatHitRects.length > 0 ? HitTestMode.Default : HitTestMode.None;
+    }
     if (this.assistantActionsMode() || this.optionsOverlayMode() || this.sessionPanelMode() ||
       this.pluginConfigMode()) {
-      return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
-    }
-    // composer-seats：零 ready 槽时整层不接命中，原生输入区照常可点。
-    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
       return this.bodyReady ? HitTestMode.Default : HitTestMode.None;
     }
     if (this.approvalSurfaceMode()) {
@@ -6076,9 +6190,9 @@ export struct DesktopNativePluginSurface {
     if (this.approvalSurfaceMode() || this.conversationViewsMode() || this.forgeReviewMode()) {
       return this.bodyReady;
     }
-    // composer-seats：没有任何 ready 槽时整页不可见，a11y 也不能再暴露空壳。
+    // composer-seats：没有任何 ready 槽 / 精确矩形时整页不可见，a11y 也不能再暴露空壳。
     if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
-      return this.bodyReady;
+      return this.bodyReady && this.composerSeatHitRects.length > 0;
     }
     // hero-frame 是装饰承载面：未隔离出第三方包裹层时不进 a11y 树。
     if (this.heroFrameMode()) {
@@ -6106,9 +6220,9 @@ export struct DesktopNativePluginSurface {
     if (this.rowProjectionMode()) { return false; }
     // 页脚投影里有原版控件（刷新 / 充值），就绪后允许焦点进入；未就绪时不进 Tab 序。
     if (this.sidebarFooterMode()) { return this.bodyReady; }
-    // composer-seats：empty registration（0 ready 槽）不抢键盘焦点，原生输入区继续可编辑。
+    // composer-seats：empty registration（0 ready 槽 / 无精确矩形）不抢键盘焦点，原生输入区继续可编辑。
     if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
-      return this.bodyReady;
+      return this.bodyReady && this.composerSeatHitRects.length > 0;
     }
     // 侧栏槽位投影同理：有第三方注册且已上屏才允许焦点进入，未就绪不占 Tab 序。
     if (this.sidebarSlotMode()) { return this.bodyReady; }
@@ -6173,6 +6287,15 @@ export struct DesktopNativePluginSurface {
         return { x: 0, y: 0, width: 0, height: 0 };
       }
       return { x: 0, y: 0, width: this.sidebarFooterWidth, height: this.sidebarFooterHeight };
+    }
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      // 原位槽面：只有「当前会话 ready 槽 + 原生精确矩形」接收交互；其余位置透传原生输入。
+      if (this.composerSeatHitRects.length === 0) {
+        return { x: 0, y: 0, width: 0, height: 0 };
+      }
+      return this.composerSeatHitRects.map((rect: DesktopNativeOverlayRect): Rectangle => ({
+        x: rect.x, y: rect.y, width: rect.width, height: rect.height
+      }));
     }
     if (this.inputOverlayMode()) {
       if (this.inputOverlayRegions.length === 0) {
@@ -6260,6 +6383,7 @@ export struct DesktopNativePluginSurface {
         }
         this.stop();
         this.documentEpoch++;
+        this.revokeComposerProjection();
         this.busy = false;
         this.readyDoc = false;
         this.bodyReady = false;
@@ -6604,13 +6728,15 @@ export struct DesktopNativePluginSurface {
         // 用户四子槽是"就地透明投影"：加载期不画居中卡，气泡原样可见，就绪后页面自己上屏。
         if (!this.inputOverlayMode() && !this.fileViewerMode() && !this.inlineMode() && !this.approvalSurfaceMode() &&
           !this.inlineActionMenuMode() && !this.rowProjectionMode() && !this.sidebarFooterMode() &&
-          !this.sidebarSlotMode() && !this.userSlotMode() && !this.managerSlotMode()) { this.statusOverlay() }
+          !this.sidebarSlotMode() && !this.userSlotMode() && !this.managerSlotMode() &&
+          desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) { this.statusOverlay() }
       }
       .width('100%').layoutWeight(1)
       .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
         this.sidebarFooterMode() ? this.rowProjectionHitMode() :
         this.sidebarSlotMode() ? this.rowProjectionHitMode() :
         this.inputOverlayMode() ? HitTestMode.Transparent :
+        desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? HitTestMode.Transparent :
         (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
           (this.nodeLaneMode() ? HitTestMode.Transparent : HitTestMode.Default)))
     }
@@ -6647,6 +6773,7 @@ export struct DesktopNativePluginSurface {
     .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
       this.sidebarFooterMode() ? this.rowProjectionHitMode() :
       this.inputOverlayMode() ? HitTestMode.Transparent :
+      desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? HitTestMode.Transparent :
       this.approvalSurfaceMode() ? (this.bodyReady ? HitTestMode.Default : HitTestMode.None) :
       (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
         (this.nodeLaneMode() ? HitTestMode.Transparent :

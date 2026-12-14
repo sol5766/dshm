@@ -86,6 +86,8 @@ function boot(source, mode, fixture = {}) {
       querySelector: fixture.querySelector ?? (() => null),
       querySelectorAll: fixture.querySelectorAll ?? (() => []),
       createElement: () => ({ dataset: {} }),
+      addEventListener() {},
+      removeEventListener() {},
     },
   };
   Object.assign(sandbox, fixture.globals);
@@ -2853,6 +2855,16 @@ function methodBodyOf(source, signature) {
   return '';
 }
 
+/** 只在指定方法体内替换一次；签名必须包含结尾的 `{`，找不到方法或旧串时原样返回。 */
+function replaceInMethod(source, signature, from, to) {
+  const start = source.indexOf(signature);
+  if (start < 0) return source;
+  const body = methodBodyOf(source, signature);
+  if (!body.includes(from)) return source;
+  const bodyStart = start + signature.length;
+  return source.slice(0, bodyStart) + body.replace(from, to) + source.slice(bodyStart + body.length);
+}
+
 function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = conversationPane) {
   const MODE = 'composer-seats';
   const slots = [
@@ -2880,9 +2892,28 @@ function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = c
     'every non-takeover seat must require a real third-party contribution, including nested stock-root children');
   assert.ok(source.includes('composerSeatContributionProbe(state.sessionId)'),
     'the existing input-overlay snapshot must probe composer seats before a full-page surface is created');
-  // dock 是 composer 的 list 子槽：随整卡钉住，不能再单独占一个座（否则同一行画两遍）。
-  assert.equal(source.includes("seat: 'conversation.composer.dock'"), false,
-    'composer.dock must ride the composer parent, never a duplicate standalone seat');
+  // 独立停靠槽：composer.dock 不再被简单排除在整卡接管表外，而必须走独立的命名槽常量、
+  // 独立扫描器与独立快照字段；整卡 / bar 接管时由接管标记让它让位（绝不与整卡双绘）。
+  assert.ok(source.includes("const COMPOSER_DOCK_SEAT = 'conversation.composer.dock';"),
+    'composer.dock must be a named standalone seat id');
+  assert.ok(source.includes('function scanComposerDockSeat(sessionId, rects, takeover) {'),
+    'composer.dock must be scanned by its own standalone seat scanner');
+  assert.ok(source.includes("const COMPOSER_DOCK_MAX_HEIGHT = 240;"),
+    'composer.dock must carry an explicit 240vp height bound');
+  const composerDefsStart = source.indexOf('const COMPOSER_SEAT_DEFS = [');
+  const composerDefsEnd = source.indexOf('];', composerDefsStart);
+  assert.ok(composerDefsStart >= 0 && composerDefsEnd > composerDefsStart,
+    'COMPOSER_SEAT_DEFS must stay an explicit table');
+  const composerDefsBlock = source.slice(composerDefsStart, composerDefsEnd);
+  assert.equal(composerDefsBlock.includes('conversation.composer.dock'), false,
+    'composer.dock must never become a duplicate entry inside COMPOSER_SEAT_DEFS');
+  assert.ok(source.includes("if (takeover) { entry.error = 'composer-seat-superseded'; return entry; }"),
+    'composer.dock must yield when a whole-card or bar takeover is active');
+  assert.ok(source.includes("COMPOSER_SEATS_SCOPE + ' [data-dshm-composer-dock-root]{visibility:visible!important;")
+    && source.includes('overflow-y:auto!important'),
+  'composer.dock must isolate its root and scroll vertically when height is insufficient');
+  assert.ok(source.includes('dock: { id: dock.id, ready: dock.ready, error: dock.error, width: dock.width, height: dock.height, module: dock.module },'),
+    'the composer-seats snapshot must expose the standalone dock readout');
   // 契约 via 与真实渲染子树同向：hero.frame 是 scroll body 的 HOC 祖先，不能反过来挂 workspace；
   // model.options / pane 由 ModelSelect 在模型座内部 renderSlot，directoryFlow 由 WorkspacePicker
   // 在工作区座内部 renderSlot，才允许 via 父槽。
@@ -3138,8 +3169,45 @@ function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = c
     'the conversation pane must consume the probe callback');
   assert.ok(paneSource.includes("this.composerSeatReady('conversation.input.model') ? Visibility.Hidden"),
     'the native model picker must yield to the original model seat');
-  assert.ok(paneSource.includes('this.composerSeatTakeover() ? Visibility.None : Visibility.Visible'),
-    'the native composer must yield on a real external takeover');
+  // 原生输入卡可见性必须是单一三态表达式：旧链路里两次 .visibility 后者覆盖前者，
+  // 接管时被 Visible 覆盖导致整卡不隐藏。单表达式 + 单一调用，且接管时用 Hidden 保测量。
+  const cardChainAnchor = ".key(this.hasConversationWidthAxis() ? 'desktopConversationWidthComposer' : 'desktopConversationComposerCard')";
+  const cardChainStart = paneSource.indexOf(cardChainAnchor);
+  const cardChainEnd = paneSource.indexOf('.onDrop((event: DragEvent): void => { this.dropAttachments(event); })', cardChainStart);
+  assert.ok(cardChainStart >= 0 && cardChainEnd > cardChainStart,
+    'the native composer card modifier chain must stay extractable');
+  const cardChain = paneSource.slice(cardChainStart, cardChainEnd);
+  const cardVisibilityCalls = [...cardChain.matchAll(/\.visibility\(/g)];
+  assert.equal(cardVisibilityCalls.length, 1,
+    'the native composer card chain must carry exactly one visibility modifier (no later override)');
+  assert.ok(cardChain.includes('.visibility(this.composerCardVisibility())'),
+    'the native composer card must use the single three-state visibility expression');
+  const cardVisibilityBody = methodBodyOf(paneSource, 'private composerCardVisibility(): Visibility {').replace(/\s+/g, ' ');
+  assert.ok(cardVisibilityBody.includes('if (!this.composerControlsVisible()) { return Visibility.None; }'),
+    'the native composer card must be Visibility.None while composer controls are hidden');
+  assert.ok(cardVisibilityBody.includes('return this.composerSeatTakeover() ? Visibility.Hidden : Visibility.Visible;'),
+    'a real external takeover must use Visibility.Hidden (keeps layout, measurement and onAreaChange)');
+  assert.equal(/Visibility\.None\s*:/.test(cardVisibilityBody), false,
+    'a real external takeover must never collapse to Visibility.None');
+  const cardInteractiveBody = methodBodyOf(paneSource, 'private composerCardInteractive(): boolean {').replace(/\s+/g, ' ');
+  assert.ok(cardInteractiveBody.includes('return this.composerControlsVisible() && !this.composerSeatTakeover();'),
+    'native composer interaction must shut off while controls are hidden or the card is taken over');
+  assert.ok(cardChain.includes('.enabled(this.composerCardInteractive())'),
+    'the native composer card must be disabled on takeover');
+  assert.ok(cardChain.includes('.hitTestBehavior(this.composerCardInteractive() ? HitTestMode.Default : HitTestMode.None)'),
+    'the native composer card must drop hit testing on takeover');
+  assert.ok(cardChain.includes(".accessibilityLevel(this.composerCardInteractive() ? 'auto' : 'no-hide-descendants')"),
+    'the native composer card must hide its accessibility subtree on takeover');
+  assert.ok(cardChain.includes(".onKeyEvent((event: KeyEvent): boolean => this.composerCardInteractive() ? this.stopShortcutKey(event, 'composer') : false)"),
+    'the native composer card must ignore shortcut keys on takeover');
+  const cardVisibilityAt = cardChain.indexOf('.visibility(this.composerCardVisibility())');
+  const cardAreaAt = cardChain.indexOf('.onAreaChange((_previous: Area, area: Area): void => {', cardVisibilityAt);
+  assert.ok(cardVisibilityAt >= 0 && cardAreaAt > cardVisibilityAt &&
+    cardChain.slice(cardAreaAt).includes("this.takeComposerSeatRect('conversation.composer', area);") &&
+    cardChain.slice(cardAreaAt).includes("this.takeComposerSeatRect('conversation.composer.bar', area);"),
+    'the card onAreaChange seat measurement must stay attached after visibility (Hidden keeps it alive on takeover)');
+  assert.equal(cardChain.slice(cardVisibilityAt + 1).includes('.visibility('), false,
+    'no later modifier in the native composer card chain may override visibility');
   // 逐槽原位接线：每一族在原生侧都要有实测矩形来源，控件才可能被钉回原位置。
   for (const seat of ['conversation.composer', 'conversation.composer.bar', 'conversation.input.model',
     'conversation.input.permission', 'conversation.input.plan', 'conversation.input.attachments',
@@ -3157,13 +3225,18 @@ function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = c
   }
   // 停用 / 升级 / 换会话重载时，宿主必须收到空清单；否则上一轮 ready 清单常驻，
   // 原生输入区控件不回退（`publishComposerSeats` 的“空 === 空”提前返回会吞掉通知）。
-  assert.ok(nativeSource.includes("    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
-    "      this.onComposerSeats('', '');\n    }"),
+  const restartProjectionBody = methodBodyOf(nativeSource, 'private restart(): void {');
+  assert.ok(restartProjectionBody.includes("    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    "      this.onComposerSeats('', '');\n    }") ||
+    restartProjectionBody.includes('this.revokeComposerProjection();'),
   'a composer-seats restart must push the empty ready list to the host');
-  // 空注册时 a11y / 键盘焦点也要跟着 bodyReady 收回，不能留下一个空壳 WebView 抢焦点。
-  assert.ok(nativeSource.includes("if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
-    '      return this.bodyReady;\n    }'),
-  'empty composer seats must not stay accessible or focusable');
+  // 空注册 / 无精确命中矩形时 a11y、键盘焦点与命中都要收回，不能留下空壳 WebView 抢焦点或吞点击。
+  for (const method of ['private webAccessible(): boolean {', 'private webFocusable(): boolean {']) {
+    const body = methodBodyOf(nativeSource, method);
+    assert.ok(body.includes('if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n' +
+      '      return this.bodyReady && this.composerSeatHitRects.length > 0;\n    }'),
+    'empty composer seats must not stay accessible or focusable: ' + method);
+  }
   // 空注册是正常结论：外壳保持 READY（不落失败卡），但正文 / 命中严格按 bodyReady 收敛。
   assert.ok(nativeSource.includes('const exactSeatSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;') &&
     nativeSource.includes('this.bodyReady = exactSeatSession && snapshot.ready;'),
@@ -3172,8 +3245,8 @@ function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = c
     '      return this.bodyReady ? 1 : 0;\n    }'),
   'empty composer seats must keep the Web surface fully transparent');
   assert.ok(nativeSource.includes("if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
-    '      return this.bodyReady ? HitTestMode.Default : HitTestMode.None;\n    }'),
-  'empty composer seats must keep the Web surface non-interactive');
+    '      return this.bodyReady && this.composerSeatHitRects.length > 0 ? HitTestMode.Default : HitTestMode.None;\n    }'),
+  'empty composer seats / missing exact hit rects must keep the Web surface non-interactive');
   // 空注册不得留 WebView 遮挡：ready 清单为空时透明且不接命中，页面仍保持挂载（不重复加载）。
   assert.ok(paneSource.includes("@Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;"),
     'the pane must watch the plugin epoch so a disable falls back immediately');
@@ -3200,6 +3273,1017 @@ function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = c
 
   for (const stop of bench.state.cleanups) stop();
   for (const stop of emptyBench.state.cleanups) stop();
+}
+
+/*
+ * 独立 composer.dock 停靠槽（mode composer-seats + input-overlay 高度上报）：
+ *   · 真实 DOM 形状：list 槽根 [data-slot="conversation.composer.dock"] 本身无 data-plugin，
+ *     内部是多个 [data-slot-item]，官方 activity/usage 与第三方按钮相邻；
+ *   · 只有有真实内容的第三方 item 才被投影，官方相邻项绝不被投影；官方高度也不参与计高；
+ *   · 空组件 / 官方 / 错会话 / 重复锚点逐项回退，卸载摘掉投影并撤桥；
+ *   · 输入浮层同页快照给出 composerDockHeight（0..240vp，仅精确会话 + 可见第三方贡献 > 0，
+ *     超限夹到上限；高度不足时页面内滚动）；同一探测点亮既有 composerSeatContribution；
+ *   · composer-seats 快照里 dock 独立 ready 且有矩形；整卡 / bar 接管时 dock 让位（不双绘）；
+ *   · ArkUI 解析 composerDockHeight 并回调 onComposerDockHeight(session,height)，原生输入卡
+ *     让出高度、上报矩形，且只有真实可见且 ready 才接收矩形内点击。
+ */
+function checkComposerDockSeat(source, nativeSource = nativeSurface, paneSource = conversationPane) {
+  const DOCK = 'conversation.composer.dock';
+  const OFFICIAL = '@deepseek-ai/dsh-client-ui-chat';
+  const THIRD = 'third-party-qa';
+
+  assert.ok(source.includes('240'),
+    'the page snapshot must bound composerDockHeight to the 240vp cap');
+  assert.ok(/overflow(-y)?\s*[:=]\s*['"]?auto|overflowY\s*[:=]\s*['"]?auto/.test(source),
+    'composer.dock must stay scrollable when the available height is below its content height');
+
+  /** 真实 DOM 形状的假节点：属性、样式写日志、子元素、矩形 / 滚动高度都按同一份配置。 */
+  function makeDockBench(options = {}) {
+    const session = options.session === undefined ? 's' : options.session;
+    const ownerSession = options.ownerSession === undefined ? session : options.ownerSession;
+    const styleLog = new Map();
+    const attrLog = new Map();
+    const owner = {
+      tagName: 'MAIN',
+      closest: () => null,
+      querySelectorAll: () => [],
+      getAttribute: (name) => name === 'data-conversation-session'
+        ? (ownerSession.length > 0 ? ownerSession : null) : null,
+      setAttribute() {}, removeAttribute() {}, hasAttribute: () => false,
+      style: { setProperty() {}, removeProperty() {} },
+    };
+    const elements = {};
+    const recordStyle = (node, key, value) => {
+      if (!styleLog.has(node)) styleLog.set(node, new Map());
+      styleLog.get(node).set(key, value);
+    };
+    const recordAttr = (node, key, value) => {
+      if (!attrLog.has(node)) attrLog.set(node, new Map());
+      attrLog.get(node).set(key, value);
+    };
+    const descendantsOf = (node) => {
+      const out = [];
+      for (const child of node.children ?? []) {
+        out.push(child);
+        out.push(...descendantsOf(child));
+      }
+      return out;
+    };
+    const makeElement = (spec) => {
+      const attributes = new Map(Object.entries(spec.attrs ?? {}));
+      const styleProps = new Map();
+      const node = {
+        tagName: spec.tagName ?? 'DIV',
+        textContent: spec.textContent ?? '',
+        children: spec.children ?? [],
+        __styleProps: styleProps,
+        __attributes: attributes,
+        style: {
+          setProperty(key, value) { styleProps.set(key, value); recordStyle(node, key, value); },
+          removeProperty(key) { styleProps.delete(key); recordStyle(node, key, null); },
+          getPropertyValue(key) { return styleProps.get(key) ?? ''; },
+        },
+        getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
+        hasAttribute(name) { return attributes.has(name); },
+        setAttribute(name, value) { attributes.set(name, String(value)); recordAttr(node, name, value); },
+        removeAttribute(name) { attributes.delete(name); recordAttr(node, name, null); },
+        closest(selector) { return selector === '[data-conversation-session]' ? owner : null; },
+        querySelectorAll(selector) {
+          if (selector === '*' || selector === '* *') return descendantsOf(node);
+          if (/\[data-slot-item\]/.test(selector)) return node.__items ?? [];
+          if (/\[data-plugin\]/.test(selector)) return node.__items ?? [];
+          if (/\[data-slot(?:\]|,)/.test(selector)) return [];
+          return [];
+        },
+        getBoundingClientRect() {
+          const width = spec.width ?? 100;
+          const height = spec.height ?? 0;
+          return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height };
+        },
+        get scrollHeight() { return spec.height ?? 0; },
+        get clientHeight() { return spec.height ?? 0; },
+        get offsetHeight() { return spec.height ?? 0; },
+        get offsetWidth() { return spec.width ?? 100; },
+      };
+      return node;
+    };
+    const officialHeight = options.officialHeight ?? 500;
+    const thirdHeight = options.thirdHeight ?? 36;
+    const officialEmpty = options.officialEmpty === true;
+    const officialButton = officialEmpty
+      ? makeElement({ tagName: 'BUTTON', textContent: '', width: 0, height: 0, children: [] })
+      : makeElement({ tagName: 'BUTTON', textContent: 'Usage', width: 60, height: officialHeight });
+    const officialItem = makeElement({
+      tagName: 'DIV', attrs: { 'data-plugin': OFFICIAL, 'data-slot-item': '' },
+      children: officialEmpty ? [] : [officialButton], height: officialEmpty ? 0 : officialHeight,
+    });
+    officialItem.__items = [];
+    elements.officialButton = officialButton;
+    elements.officialItem = officialItem;
+
+    const dockChildren = [officialItem];
+    let thirdItem = null;
+    let thirdButton = null;
+    if (options.third !== false) {
+      if (options.thirdEmpty === true) {
+        thirdItem = makeElement({
+          tagName: 'DIV', attrs: { 'data-plugin': THIRD, 'data-slot-item': '' },
+          children: [], textContent: '', height: 0,
+        });
+      } else {
+        thirdButton = makeElement({
+          tagName: 'BUTTON', textContent: 'QA dock', width: 96, height: thirdHeight,
+        });
+        thirdItem = makeElement({
+          tagName: 'DIV', attrs: { 'data-plugin': THIRD, 'data-slot-item': '' },
+          children: [thirdButton], height: thirdHeight,
+        });
+      }
+      thirdItem.__items = [];
+      dockChildren.push(thirdItem);
+    }
+    elements.thirdItem = thirdItem;
+    elements.thirdButton = thirdButton;
+
+    const makeDockAnchor = () => {
+      const anchor = makeElement({
+        tagName: 'DIV', attrs: { 'data-slot': DOCK },
+        children: dockChildren.slice(), height: options.anchorHeight ?? 600,
+      });
+      anchor.__items = dockChildren.slice();
+      return anchor;
+    };
+    const dockAnchor = makeDockAnchor();
+    elements.dockAnchor = dockAnchor;
+    const anchors = [dockAnchor];
+    if (options.duplicateDock === true) anchors.push(makeDockAnchor());
+
+    for (const seat of options.takeoverSeats ?? []) {
+      const child = makeElement({ tagName: 'BUTTON', textContent: 'Original ' + seat, width: 120, height: 64 });
+      const anchor = makeElement({
+        tagName: 'DIV', attrs: { 'data-slot': seat, 'data-plugin': THIRD },
+        children: [child], height: 64,
+      });
+      anchor.__items = [];
+      anchors.push(anchor);
+      elements[seat] = anchor;
+    }
+
+    const rects = {};
+    for (const def of options.rects ?? []) rects[def.id] = { ...def.rect };
+    if (options.omitDockRect !== true) {
+      rects[DOCK] = options.dockRect ?? { x: 12, y: 300, width: 120, height: 36 };
+    }
+    for (const seat of options.takeoverSeats ?? []) {
+      rects[seat] = { x: 12, y: 260, width: 320, height: 64 };
+    }
+
+    const queryAll = (selector) => {
+      if (selector === '[data-conversation-content]') return [];
+      const match = /^\[data-slot="([^"]+)"\]$/.exec(selector);
+      if (match !== null) {
+        return anchors.filter((anchor) => anchor.getAttribute('data-slot') === match[1]);
+      }
+      if (selector.includes('[data-slot-item]')) {
+        return anchors.flatMap((anchor) => anchor.__items ?? []);
+      }
+      return [];
+    };
+    const globals = {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: session,
+      __DSHM_NATIVE_COMPOSER_SEAT_RECTS__: rects,
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1' }),
+    };
+    return {
+      session, ownerSession, anchors, dockAnchor, officialItem, officialButton, thirdItem, thirdButton,
+      elements, rects, styleLog, attrLog, globals, queryAll,
+    };
+  }
+
+  /** 只认被投影出来（固定定位 / 显式可见 / 隔离标记）；官方隐藏标记不算投影。 */
+  const projected = (node) => {
+    if (node === null || node === undefined) return false;
+    const attrs = node.__attributes;
+    if (attrs !== undefined) {
+      if (attrs.has('data-dshm-composer-dock-hide')) return false;
+      if (attrs.has('data-dshm-composer-dock-root') || attrs.has('data-dshm-composer-dock-show') ||
+        attrs.has('data-dshm-composer-seat-item')) return true;
+    }
+    const props = node.__styleProps;
+    if (props === undefined) return false;
+    const position = String(props.get('position') ?? '');
+    if (position === 'fixed' || position === 'absolute') return true;
+    if (String(props.get('visibility') ?? '') === 'visible') return true;
+    if (/^(block|flex|inline-block)$/.test(String(props.get('display') ?? ''))) return true;
+    if (props.has('z-index')) return true;
+    const descriptor = String(props.get('transform') ?? '');
+    return descriptor.length > 0 && descriptor !== 'none';
+  };
+
+  const bootSeats = (bench) => boot(source, 'composer-seats', {
+    globals: bench.globals,
+    querySelectorAll: bench.queryAll,
+    documentBody: {},
+  });
+  const bootOverlay = (bench) => boot(source, 'input-overlay', {
+    globals: bench.globals,
+    querySelectorAll: bench.queryAll,
+    querySelector: () => null,
+    documentBody: {},
+  });
+
+  // ── 正例：真实列表槽形状，第三方有内容 item 与官方相邻 ───────────────────────
+  const bench = makeDockBench();
+  const seatsState = bootSeats(bench);
+  let snapshot = seatsState.api.snapshot();
+  assert.equal(snapshot.mode, 'composer-seats');
+  assert.equal(snapshot.sessionId, 's');
+  assert.equal(snapshot.ready, true, 'a real third-party dock item must surface the seat');
+  const dockSeat = snapshot.seats.find((seat) => seat.id === DOCK);
+  assert.ok(dockSeat !== undefined, 'composer.dock must be reported as its own seat');
+  assert.equal(dockSeat.ready, true, 'the independent dock seat must be ready with content + rect');
+  assert.equal(dockSeat.error, '');
+  assert.equal(dockSeat.width, 120, 'the dock seat must carry its measured width');
+  assert.equal(dockSeat.height, 36, 'the dock seat must carry its measured height');
+  assert.equal(snapshot.dock.id, DOCK, 'the snapshot must expose the standalone dock readout');
+  assert.equal(snapshot.dock.ready, true, 'the standalone dock readout must be ready');
+  assert.equal(snapshot.dock.error, '');
+  assert.equal(bench.dockAnchor.__attributes.get('data-dshm-composer-dock-root'), '',
+    'the dock list root must be isolated with the dock root marker');
+  assert.equal(bench.thirdItem.__attributes.get('data-dshm-composer-dock-show'), '',
+    'the visible third-party dock item must be marked shown');
+  assert.equal(bench.officialItem.__attributes.get('data-dshm-composer-dock-hide'), '',
+    'the adjacent official dock item must be marked hidden instead of projected');
+  assert.equal(projected(bench.dockAnchor) || projected(bench.thirdItem) || projected(bench.thirdButton), true,
+    'the third-party dock item must be projected into the native dock slot');
+  assert.equal(projected(bench.officialItem) || projected(bench.officialButton), false,
+    'the adjacent official dock item must never be projected');
+  assert.equal(bench.officialItem.__attributes.get('data-plugin'), OFFICIAL,
+    'the official sibling must stay untouched in the original DOM');
+
+  // 输入浮层同页探测：同一份快照必须带出 composerDockHeight，且只按第三方高度计。
+  const overlay = bootOverlay(bench);
+  let overlaySnapshot = overlay.api.snapshot();
+  assert.equal(overlay.api.mode, 'input-overlay');
+  assert.equal(overlaySnapshot.composerSeatContribution, true,
+    'the existing input-overlay probe must fire for a visible third-party dock item');
+  assert.equal(typeof overlaySnapshot.composerDockHeight, 'number',
+    'input-overlay snapshot must report a numeric composerDockHeight');
+  assert.ok(Number.isFinite(overlaySnapshot.composerDockHeight) && overlaySnapshot.composerDockHeight > 0,
+    'a visible third-party dock item must report a positive height');
+  assert.ok(overlaySnapshot.composerDockHeight <= 240,
+    'composerDockHeight must stay within the 240vp cap');
+  assert.ok(overlaySnapshot.composerDockHeight <= 120,
+    'the official sibling height must never inflate composerDockHeight');
+  for (const stop of overlay.cleanups) stop();
+  for (const stop of seatsState.cleanups) stop();
+
+  // 高度不足 / 超限：上限内收敛（页面内可滚动），绝不把输入卡撑爆。
+  const tallBench = makeDockBench({ thirdHeight: 900, officialHeight: 30 });
+  const tallOverlay = bootOverlay(tallBench);
+  const tallSnapshot = tallOverlay.api.snapshot();
+  assert.equal(tallSnapshot.composerSeatContribution, true);
+  assert.ok(tallSnapshot.composerDockHeight > 0 && tallSnapshot.composerDockHeight <= 240,
+    'an oversized dock must clamp into the 0..240vp range');
+  assert.ok(tallSnapshot.composerDockHeight < 900,
+    'the oversized content height must never pass through unclamped');
+  for (const stop of tallOverlay.cleanups) stop();
+
+  // ── 反例：空组件 / 官方 / 错会话 / 重复锚点 ────────────────────────────────
+  const negatives = [
+    { label: 'empty third-party dock component', options: { thirdEmpty: true, officialEmpty: true },
+      error: 'composer-seat-empty' },
+    { label: 'empty third-party item beside stock official content', options: { thirdEmpty: true },
+      error: 'composer-seat-native-fallback' },
+    { label: 'official-only dock list', options: { third: false },
+      error: 'composer-seat-native-fallback' },
+    { label: 'wrong session dock list', options: { ownerSession: 'other' },
+      error: 'composer-seat-missing' },
+    { label: 'duplicate dock anchors', options: { duplicateDock: true },
+      error: 'composer-seat-ambiguous' },
+  ];
+  for (const entry of negatives) {
+    const negativeBench = makeDockBench(entry.options);
+    const negativeSeats = bootSeats(negativeBench);
+    const negativeSnapshot = negativeSeats.api.snapshot();
+    const negativeDock = negativeSnapshot.dock;
+    assert.equal(negativeDock.id, DOCK, 'the standalone dock readout must stay listed for ' + entry.label);
+    assert.equal(negativeDock.ready, false, entry.label + ' must not make the dock seat ready');
+    assert.equal(negativeDock.error, entry.error, entry.label + ' must report the exact fallback reason');
+    assert.equal(negativeSnapshot.seats.some((seat) => seat.id === DOCK), false,
+      entry.label + ' must not publish the dock into the ready seat list');
+    assert.equal(negativeSnapshot.ready, false, entry.label + ' must not surface any seat surface');
+    const negativeOverlay = bootOverlay(negativeBench);
+    const negativeOverlaySnapshot = negativeOverlay.api.snapshot();
+    assert.equal(negativeOverlaySnapshot.composerSeatContribution, false,
+      entry.label + ' must not trigger the composer seat contribution probe');
+    assert.equal(negativeOverlaySnapshot.composerDockHeight, 0,
+      entry.label + ' must report zero composerDockHeight');
+    for (const stop of negativeOverlay.cleanups) stop();
+    for (const stop of negativeSeats.cleanups) stop();
+  }
+
+  // ── 整卡 / bar 接管：独立 dock 必须让位，不能把同一行画两遍 ──────────────────
+  for (const seat of ['conversation.composer', 'conversation.composer.bar']) {
+    const takeoverBench = makeDockBench({ takeoverSeats: [seat] });
+    const takeoverState = bootSeats(takeoverBench);
+    const takeoverSnapshot = takeoverState.api.snapshot();
+    assert.equal(takeoverSnapshot.seats.find((entry) => entry.id === seat).ready, true,
+      'the ' + seat + ' takeover must be ready in this fixture');
+    const takeoverDock = takeoverSnapshot.dock;
+    assert.equal(takeoverDock.id, DOCK, 'the dock readout must stay visible during a takeover');
+    assert.equal(takeoverDock.ready, false,
+      'a ' + seat + ' takeover must supersede the standalone dock seat');
+    assert.equal(takeoverDock.error, 'composer-seat-superseded',
+      'a superseded dock seat must report why it yielded');
+    assert.equal(takeoverSnapshot.seats.some((entry) => entry.id === DOCK), false,
+      'a superseded dock must not enter the ready seat list');
+    assert.equal(projected(takeoverBench.dockAnchor) || projected(takeoverBench.thirdItem) ||
+      projected(takeoverBench.thirdButton), false,
+    'a superseded dock must not stay projected over the whole-card takeover');
+    for (const stop of takeoverState.cleanups) stop();
+  }
+
+  // ── 卸载：撤桥、撤根属性、摘掉投影样式 ──────────────────────────────────────
+  const unloadBench = makeDockBench();
+  const unloadState = bootSeats(unloadBench);
+  assert.equal(unloadState.api.snapshot().dock.ready, true,
+    'the unload fixture must start projected');
+  assert.equal(projected(unloadBench.dockAnchor) || projected(unloadBench.thirdItem) ||
+    projected(unloadBench.thirdButton), true, 'the unload fixture must start with a projection');
+  for (const stop of unloadState.cleanups) stop();
+  assert.equal(unloadState.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
+    'unmount must withdraw the composer-seats bridge');
+  assert.equal(unloadState.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
+    'unmount must remove the surface mode attribute');
+  assert.equal(projected(unloadBench.dockAnchor) || projected(unloadBench.thirdItem) ||
+    projected(unloadBench.thirdButton), false, 'unmount must release the projected dock item');
+
+  // ── 真实原版 display:contents DOM：根 / [data-slot-item] 自身零矩形，内容由内层真实按钮显形 ──
+  function makeRealDockBench(options = {}) {
+    const session = options.session ?? 's';
+    const styleLog = new Map();
+    const attrLog = new Map();
+    let fixedAncestor = null;
+    let ancestorTop = options.ancestorTop ?? 64;
+    const recordStyle = (node, key, value) => {
+      if (!styleLog.has(node)) styleLog.set(node, new Map());
+      styleLog.get(node).set(key, value);
+      // 模拟真实页面的布局回流：position:fixed 落地后包含块祖先被下推 22px（748 → 770）；
+      // 撤销 position 后祖先回到原始偏移。
+      if (fixedAncestor !== null && node.parentElement === fixedAncestor
+        && key === 'position' && options.ancestorSettledTop !== undefined) {
+        if (String(value) === 'fixed') {
+          fixedAncestor.__layout = { ...fixedAncestor.__layout, top: options.ancestorSettledTop };
+        } else if (value === null) {
+          fixedAncestor.__layout = { ...fixedAncestor.__layout, top: ancestorTop };
+        }
+      }
+    };
+    const recordAttr = (node, key, value) => {
+      if (!attrLog.has(node)) attrLog.set(node, new Map());
+      attrLog.get(node).set(key, value);
+    };
+    const nodeDisplay = (node) => {
+      if (node === null || node === undefined || node.__styleProps === undefined) return 'block';
+      const inline = node.__styleProps.get('display');
+      return typeof inline === 'string' && inline.length > 0 ? inline : 'block';
+    };
+    const nodeVisibility = (node) => {
+      for (let current = node; current !== null && current !== undefined; current = current.parentElement) {
+        const props = current.__styleProps;
+        if (props !== undefined) {
+          if (props.get('display') === 'none' || props.get('visibility') === 'hidden' || props.get('opacity') === '0') {
+            return 'hidden';
+          }
+        }
+      }
+      return 'visible';
+    };
+    const hiddenByAncestor = (node) => {
+      for (let current = node; current !== null && current !== undefined; current = current.parentElement) {
+        if (nodeDisplay(current) === 'none') return true;
+      }
+      return false;
+    };
+    const zeroRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 });
+    const matchesCompound = (node, compound) => {
+      if (node === null || node === undefined) return false;
+      let text = compound.trim();
+      if (text.length === 0) return false;
+      const notPattern = /:not\(([^)]*)\)/g;
+      let notMatch;
+      while ((notMatch = notPattern.exec(text)) !== null) {
+        if (matchesCompound(node, notMatch[1])) return false;
+      }
+      text = text.replace(/:not\([^)]*\)/g, '');
+      if (text === '*') return true;
+      const tag = /^([a-zA-Z][a-zA-Z0-9-]*)/.exec(text);
+      if (tag !== null && node.tagName !== tag[1].toUpperCase()) return false;
+      const attrPattern = /\[([^\]]+)\]/g;
+      let attrMatch;
+      let attrCount = 0;
+      while ((attrMatch = attrPattern.exec(text)) !== null) {
+        attrCount += 1;
+        const body = attrMatch[1];
+        const equal = body.search(/[=^$*~|]?=/);
+        if (equal < 0) {
+          if (!node.hasAttribute(body.trim())) return false;
+          continue;
+        }
+        const operator = body[equal] === '=' ? '=' : body.slice(equal, body.indexOf('=', equal) + 1);
+        const nameEnd = body[equal] === '=' ? equal : equal;
+        const name = body.slice(0, nameEnd).trim();
+        let expected = body.slice(body.indexOf('=', equal) + 1).trim();
+        if ((expected.startsWith('"') && expected.endsWith('"')) || (expected.startsWith("'") && expected.endsWith("'"))) {
+          expected = expected.slice(1, -1);
+        }
+        const actual = node.getAttribute(name);
+        if (actual === null) return false;
+        if (operator === '=' && actual !== expected) return false;
+        if (operator === '^=' && !actual.startsWith(expected)) return false;
+        if (operator === '$=' && !actual.endsWith(expected)) return false;
+        if (operator === '*=' && !actual.includes(expected)) return false;
+      }
+      if (tag === null && attrCount === 0 && text.length > 0) return false;
+      return true;
+    };
+    const matchesSelector = (node, selector) => {
+      const alternatives = String(selector).split(',').map((part) => part.trim()).filter((part) => part.length > 0);
+      for (const alternative of alternatives) {
+        const parts = alternative.split(/\s+/).filter((part) => part.length > 0);
+        if (parts.length === 0) continue;
+        let partIndex = parts.length - 1;
+        if (!matchesCompound(node, parts[partIndex])) continue;
+        partIndex -= 1;
+        let ancestor = node.parentElement;
+        while (partIndex >= 0 && ancestor !== null && ancestor !== undefined) {
+          if (matchesCompound(ancestor, parts[partIndex])) partIndex -= 1;
+          ancestor = ancestor.parentElement;
+        }
+        if (partIndex < 0) return true;
+      }
+      return false;
+    };
+    const makeRealElement = (spec) => {
+      const attributes = new Map(Object.entries(spec.attrs ?? {}));
+      const styleProps = new Map();
+      for (const [key, value] of Object.entries(spec.style ?? {})) styleProps.set(key, String(value));
+      const children = [];
+      const node = {
+        tagName: (spec.tag ?? 'DIV').toUpperCase(),
+        hidden: spec.hidden === true,
+        children,
+        parentElement: null,
+        __styleProps: styleProps,
+        __attributes: attributes,
+        __layout: spec.layout ?? null,
+        __text: spec.text ?? '',
+        get parentNode() { return this.parentElement; },
+        get firstElementChild() { return this.children.length > 0 ? this.children[0] : null; },
+        get lastElementChild() { return this.children.length > 0 ? this.children[this.children.length - 1] : null; },
+        get childElementCount() { return this.children.length; },
+        get textContent() {
+          const parts = [];
+          if (this.__text.length > 0) parts.push(this.__text);
+          for (const child of this.children) {
+            const value = child.textContent;
+            if (value.length > 0) parts.push(value);
+          }
+          return parts.join(' ');
+        },
+        set textContent(value) { this.__text = String(value); },
+        getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
+        hasAttribute(name) { return attributes.has(name); },
+        setAttribute(name, value) { attributes.set(name, String(value)); recordAttr(node, name, value); },
+        removeAttribute(name) { attributes.delete(name); recordAttr(node, name, null); },
+        matches(selector) { return matchesSelector(node, selector); },
+        closest(selector) {
+          for (let current = node; current !== null && current !== undefined; current = current.parentElement) {
+            if (matchesSelector(current, selector)) return current;
+          }
+          return null;
+        },
+        contains(other) {
+          for (let current = other; current !== null && current !== undefined; current = current.parentElement) {
+            if (current === node) return true;
+          }
+          return false;
+        },
+        querySelectorAll(selector) {
+          const out = [];
+          const walk = (parent) => {
+            for (const child of parent.children) {
+              if (matchesSelector(child, selector)) out.push(child);
+              walk(child);
+            }
+          };
+          walk(node);
+          return out;
+        },
+        querySelector(selector) {
+          const list = node.querySelectorAll(selector);
+          return list.length > 0 ? list[0] : null;
+        },
+        getBoundingClientRect() {
+          if (hiddenByAncestor(node) || nodeDisplay(node) === 'contents') return zeroRect();
+          if (typeof node.__physicalRect === 'function') return node.__physicalRect();
+          const layout = node.__layout;
+          if (layout === null || layout === undefined) return zeroRect();
+          const width = Number(layout.width ?? 0);
+          const height = Number(layout.height ?? 0);
+          const left = Number(layout.left ?? layout.x ?? 0);
+          const top = Number(layout.top ?? layout.y ?? 0);
+          return { x: left, y: top, left, top, right: left + width, bottom: top + height, width, height };
+        },
+        get scrollHeight() { return this.getBoundingClientRect().height; },
+        get clientHeight() { return this.getBoundingClientRect().height; },
+        get offsetHeight() { return this.getBoundingClientRect().height; },
+        get offsetWidth() { return this.getBoundingClientRect().width; },
+        addEventListener() {}, removeEventListener() {},
+      };
+      const style = {
+        setProperty(key, value) {
+          styleProps.set(key, String(value));
+          recordStyle(node, key, value);
+        },
+        removeProperty(key) {
+          styleProps.delete(key);
+          recordStyle(node, key, null);
+        },
+        getPropertyValue(key) { return styleProps.has(key) ? styleProps.get(key) : ''; },
+      };
+      for (const [property, key] of [['display', 'display'], ['visibility', 'visibility'],
+        ['pointerEvents', 'pointer-events'], ['position', 'position'], ['opacity', 'opacity'],
+        ['overflow', 'overflow'], ['overflowY', 'overflow-y'], ['zIndex', 'z-index']]) {
+        Object.defineProperty(style, property, {
+          get: () => (styleProps.has(key) ? styleProps.get(key) : ''),
+          set: (value) => { styleProps.set(key, String(value)); recordStyle(node, key, value); },
+        });
+      }
+      node.style = style;
+      for (const childSpec of spec.children ?? []) {
+        const child = childSpec !== null && typeof childSpec === 'object' && childSpec.__attributes instanceof Map
+          ? childSpec : makeRealElement(childSpec);
+        child.parentElement = node;
+        children.push(child);
+      }
+      return node;
+    };
+    const contents = { display: 'contents' };
+    const button = (label, height, width = 96, left = 12, top = 300) => makeRealElement({
+      tag: 'BUTTON', text: label, layout: { left, top, width, height },
+    });
+    const directItem = (plugin, children = [], display = 'contents') => makeRealElement({
+      attrs: { 'data-plugin': plugin, 'data-slot-item': '' },
+      style: display === 'none' ? { display: 'none' } : contents,
+      children,
+    });
+    const nestedSlot = (slotId, children) => makeRealElement({
+      attrs: { 'data-slot': slotId }, style: contents, children,
+    });
+    const refs = {};
+    const dockChildren = [];
+    if (options.official !== false) {
+      const officialChildren = [button('Usage', options.officialHeight ?? 44, 60, 12, 250)];
+      if (options.officialNestedThird === true) {
+        refs.embeddedButton = button('Embedded third party', options.embeddedHeight ?? 100, 140, 12, 300);
+        refs.embeddedItem = directItem(THIRD, [refs.embeddedButton]);
+        officialChildren.push(nestedSlot('third-party.embedded.slot', [refs.embeddedItem]));
+      }
+      refs.officialItem = directItem(OFFICIAL, officialChildren);
+      dockChildren.push(refs.officialItem);
+    }
+    if (options.thirdEmpty === true) {
+      refs.thirdItem = directItem(THIRD, []);
+      dockChildren.push(refs.thirdItem);
+    } else if (options.thirdDisplay === 'none') {
+      refs.thirdButton = button('QA dock', options.thirdHeight ?? 28, 96, 12, 300);
+      refs.thirdItem = directItem(THIRD, [refs.thirdButton], 'none');
+      dockChildren.push(refs.thirdItem);
+    } else if (options.third !== false) {
+      refs.thirdButton = button('QA dock', options.thirdHeight ?? 28, 96, 12, 300);
+      const thirdChildren = [refs.thirdButton];
+      if (options.nestedInThird === true) {
+        refs.nestedThirdButton = button('Nested third', options.nestedThirdHeight ?? 22, 80, 12, 300);
+        refs.nestedThirdItem = directItem(THIRD, [refs.nestedThirdButton]);
+        refs.nestedOfficialButton = button('Nested official', options.nestedOfficialHeight ?? 24, 70, 12, 300);
+        refs.nestedOfficialItem = directItem(OFFICIAL, [refs.nestedOfficialButton]);
+        thirdChildren.push(nestedSlot('third-party.inner.slot', [refs.nestedThirdItem, refs.nestedOfficialItem]));
+      }
+      refs.thirdItem = directItem(THIRD, thirdChildren);
+      dockChildren.push(refs.thirdItem);
+    }
+    if (options.hiddenThirdHeight !== undefined) {
+      refs.hiddenThirdButton = button('Hidden dock', options.hiddenThirdHeight, 96, 12, 300);
+      refs.hiddenThirdItem = directItem(THIRD, [refs.hiddenThirdButton], 'none');
+      dockChildren.push(refs.hiddenThirdItem);
+    }
+    const dockAnchor = makeRealElement({ attrs: { 'data-slot': DOCK }, style: contents, children: dockChildren });
+    const owner = makeRealElement({
+      tag: 'MAIN', attrs: { 'data-conversation-session': session }, children: [dockAnchor],
+    });
+    dockAnchor.parentElement = owner;
+    if (options.fixedAncestor === true) {
+      fixedAncestor = makeRealElement({
+        tag: 'DIV', attrs: { 'data-dshm-qa-fixed-ancestor': '' },
+        style: { 'will-change': 'transform' },
+      });
+      fixedAncestor.__layout = { left: 280, top: ancestorTop, width: 390, height: 700 };
+      fixedAncestor.parentElement = owner;
+      fixedAncestor.children = [dockAnchor];
+      dockAnchor.parentElement = fixedAncestor;
+      owner.children = [fixedAncestor];
+      dockAnchor.__physicalRect = () => {
+        const props = dockAnchor.__styleProps;
+        const pxValue = (key) => {
+          const raw = props.get(key);
+          const parsed = typeof raw === 'string' ? Number.parseFloat(raw) : Number.NaN;
+          return Number.isFinite(parsed) ? parsed : 0;
+        };
+        const translate = { x: 0, y: 0 };
+        const transform = props.get('transform') ?? '';
+        const translateMatch = /^translate\(\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)px\s*\)$/.exec(transform);
+        if (translateMatch !== null) {
+          translate.x = Number(translateMatch[1]);
+          translate.y = Number(translateMatch[2]);
+        } else if (transform.includes('matrix(')) {
+          const values = transform.slice(transform.indexOf('(') + 1, transform.lastIndexOf(')'))
+            .split(',').map((item) => Number.parseFloat(item));
+          if (values.length === 6 && values.every((value) => Number.isFinite(value))) {
+            translate.x = values[4];
+            translate.y = values[5];
+          }
+        }
+        const width = pxValue('width');
+        const height = pxValue('height');
+        const left = pxValue('left') + translate.x + fixedAncestor.__layout.left;
+        const top = pxValue('top') + translate.y + fixedAncestor.__layout.top;
+        return { x: left, y: top, left, top, right: left + width, bottom: top + height, width, height };
+      };
+    }
+    const anchors = [dockAnchor];
+    const rects = { [DOCK]: options.dockRect ?? { x: 12, y: 300, width: 120, height: 36 } };
+    const queryAll = (selector) => {
+      if (selector === '[data-conversation-content]') return [];
+      const match = /^\[data-slot="([^"]+)"\]$/.exec(selector);
+      if (match !== null) return anchors.filter((anchor) => anchor.getAttribute('data-slot') === match[1]);
+      return [];
+    };
+    const globals = {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: session,
+      __DSHM_NATIVE_COMPOSER_SEAT_RECTS__: rects,
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      addEventListener() {},
+      removeEventListener() {},
+      getComputedStyle: (node) => {
+        const props = node !== null && node !== undefined && node.__styleProps !== undefined ? node.__styleProps : new Map();
+        return {
+          display: nodeDisplay(node),
+          visibility: nodeVisibility(node),
+          opacity: props.get('opacity') ?? '1',
+          position: props.get('position') ?? 'static',
+          pointerEvents: props.get('pointer-events') ?? 'auto',
+          transform: props.get('transform') ?? 'none',
+          perspective: props.get('perspective') ?? 'none',
+          filter: props.get('filter') ?? 'none',
+          backdropFilter: props.get('backdrop-filter') ?? 'none',
+          webkitBackdropFilter: props.get('webkit-backdrop-filter') ?? 'none',
+          contain: props.get('contain') ?? '',
+          willChange: props.get('will-change') ?? '',
+        };
+      },
+    };
+    return {
+      dockAnchor, owner, anchors, refs, rects, styleLog, attrLog, globals, queryAll,
+      fixedAncestor,
+      setAncestorTop: (top) => {
+        ancestorTop = top;
+        if (fixedAncestor !== null) fixedAncestor.__layout = { ...fixedAncestor.__layout, top };
+      },
+    };
+  }
+
+  const markOf = (node, name) => node.__attributes.has(name);
+  const assertRealDockReady = (realBench, realSeats, expectedHeight) => {
+    const realSnapshot = realSeats.api.snapshot();
+    assert.equal(realSnapshot.seats.find((seat) => seat.id === DOCK)?.ready, true,
+      'a real display:contents dock with a visible direct third-party item must be ready');
+    assert.equal(realSnapshot.dock.ready, true, 'the standalone dock readout must be ready on real DOM');
+    assert.equal(markOf(realBench.dockAnchor, 'data-dshm-composer-dock-root'), true,
+      'the real dock root must carry the dock root marker');
+    assert.equal(markOf(realBench.refs.thirdItem, 'data-dshm-composer-dock-show'), true,
+      'the direct visible third-party item must be marked shown');
+    if (realBench.refs.officialItem !== undefined) {
+      assert.equal(markOf(realBench.refs.officialItem, 'data-dshm-composer-dock-hide'), true,
+        'the direct official item must be marked hidden');
+      assert.equal(markOf(realBench.refs.officialItem, 'data-dshm-composer-dock-show'), false,
+        'the direct official item must never be marked shown');
+    }
+    const realOverlay = bootOverlay(realBench);
+    const realOverlaySnapshot = realOverlay.api.snapshot();
+    assert.equal(realOverlaySnapshot.composerSeatContribution, true,
+      'the real visible direct third-party dock item must trigger the contribution probe');
+    assert.equal(realOverlaySnapshot.composerDockHeight, expectedHeight,
+      'composerDockHeight must measure the inner real button, not the zero-rect display:contents wrapper');
+    for (const stop of realOverlay.cleanups) stop();
+  };
+
+  // 真实 display:contents：槽根与 [data-slot-item] 自身 rect=0，内层按钮高 28。
+  const realBench = makeRealDockBench({ officialHeight: 44, thirdHeight: 28 });
+  assert.equal(realBench.dockAnchor.style.display, 'contents',
+    'the real dock root must be a display:contents wrapper');
+  assert.equal(realBench.refs.thirdItem.style.display, 'contents',
+    'the real data-slot-item anchor must be a display:contents wrapper');
+  assert.equal(realBench.dockAnchor.getBoundingClientRect().height, 0,
+    'the real display:contents dock root own rect height must be 0');
+  assert.equal(realBench.dockAnchor.getBoundingClientRect().width, 0,
+    'the real display:contents dock root own rect width must be 0');
+  assert.equal(realBench.refs.thirdItem.getBoundingClientRect().height, 0,
+    'the real display:contents data-slot-item own rect height must be 0');
+  assert.equal(realBench.refs.thirdItem.getBoundingClientRect().width, 0,
+    'the real display:contents data-slot-item own rect width must be 0');
+  assert.equal(realBench.refs.thirdButton.getBoundingClientRect().height, 28,
+    'the inner real button must carry the 28px height');
+  assert.equal(realBench.refs.officialItem.getBoundingClientRect().height, 0,
+    'the official display:contents item own rect must also be 0');
+  const realSeats = bootSeats(realBench);
+  assertRealDockReady(realBench, realSeats, 28);
+  for (const stop of realSeats.cleanups) stop();
+
+  // 嵌套 [data-slot-item]：只属于其直接父项，既不能被当直接 dock 项露出/隐藏，也不能被破坏。
+  const nestedBench = makeRealDockBench({ nestedInThird: true, thirdHeight: 28, officialHeight: 44 });
+  assert.equal(nestedBench.refs.nestedThirdItem.getBoundingClientRect().height, 0,
+    'the nested slot item must also be a zero-rect display:contents wrapper');
+  assert.equal(nestedBench.refs.nestedThirdButton.getBoundingClientRect().height, 22,
+    'the nested real button must keep its own layout height');
+  const nestedSeats = bootSeats(nestedBench);
+  assertRealDockReady(nestedBench, nestedSeats, 28);
+  for (const name of ['nestedThirdItem', 'nestedOfficialItem']) {
+    const nestedNode = nestedBench.refs[name];
+    assert.equal(markOf(nestedNode, 'data-dshm-composer-dock-show'), false,
+      name + ' must not be treated as a direct dock item to show');
+    assert.equal(markOf(nestedNode, 'data-dshm-composer-dock-hide'), false,
+      name + ' must not be hidden or broken as a direct dock item');
+  }
+  assert.equal(nestedBench.anchors.length, 1);
+  for (const stop of nestedSeats.cleanups) stop();
+
+  // 首个父项为官方且内嵌第三方 [data-slot-item]：内嵌项不得被当直接 dock 项（无直接第三方 ⇒ 回退原生）。
+  const officialEmbeddedBench = makeRealDockBench({ officialNestedThird: true, third: false });
+  assert.equal(officialEmbeddedBench.refs.embeddedItem.getBoundingClientRect().height, 0,
+    'the embedded third-party display:contents item own rect must be 0');
+  assert.equal(officialEmbeddedBench.refs.embeddedButton.getBoundingClientRect().height, 100,
+    'the embedded real button must still have a real layout rect');
+  const officialEmbeddedSeats = bootSeats(officialEmbeddedBench);
+  const officialEmbeddedSnapshot = officialEmbeddedSeats.api.snapshot();
+  assert.equal(officialEmbeddedSnapshot.dock.ready, false,
+    'an official direct item embedding a third-party slot item must not make the dock ready');
+  assert.equal(officialEmbeddedSnapshot.dock.error, 'composer-seat-native-fallback',
+    'official direct content with only an embedded third-party item must fall back to native');
+  assert.equal(officialEmbeddedSnapshot.seats.some((seat) => seat.id === DOCK), false,
+    'the embedded third-party item must not enter the ready seat list');
+  assert.equal(markOf(officialEmbeddedBench.refs.embeddedItem, 'data-dshm-composer-dock-show'), false,
+    'the embedded third-party item must never be marked shown as a direct dock item');
+  assert.equal(markOf(officialEmbeddedBench.refs.embeddedItem, 'data-dshm-composer-dock-hide'), false,
+    'the embedded third-party item must never be hidden as a direct dock item');
+  const officialEmbeddedOverlay = bootOverlay(officialEmbeddedBench);
+  const officialEmbeddedOverlaySnapshot = officialEmbeddedOverlay.api.snapshot();
+  assert.equal(officialEmbeddedOverlaySnapshot.composerSeatContribution, false,
+    'an embedded third-party item inside an official direct item must not trigger contribution');
+  assert.equal(officialEmbeddedOverlaySnapshot.composerDockHeight, 0,
+    'an embedded third-party item inside an official direct item must contribute zero height');
+  for (const stop of officialEmbeddedOverlay.cleanups) stop();
+  for (const stop of officialEmbeddedSeats.cleanups) stop();
+
+  // 官方父项内嵌高 100 的第三方项 + 直接第三方项高 28：只计直接第三方项，内嵌项不得充高或露出。
+  const embeddedMixedBench = makeRealDockBench({ officialNestedThird: true, embeddedHeight: 100, thirdHeight: 28 });
+  const embeddedMixedSeats = bootSeats(embeddedMixedBench);
+  assertRealDockReady(embeddedMixedBench, embeddedMixedSeats, 28);
+  assert.equal(markOf(embeddedMixedBench.refs.embeddedItem, 'data-dshm-composer-dock-show'), false,
+    'the embedded third-party item beside a direct third-party item must not be marked shown');
+  assert.equal(markOf(embeddedMixedBench.refs.embeddedItem, 'data-dshm-composer-dock-hide'), false,
+    'the embedded third-party item beside a direct third-party item must not be broken by a hide mark');
+  for (const stop of embeddedMixedSeats.cleanups) stop();
+
+  // display:none 与空项：自身高度 0，不贡献高度 / 就绪；隐藏的高项也不能充高。
+  for (const [label, hiddenOptions] of [
+    ['display:none direct third-party item', { official: false, thirdDisplay: 'none', thirdHeight: 28 }],
+    ['empty direct third-party item', { official: false, thirdEmpty: true }],
+  ]) {
+    const zeroBench = makeRealDockBench(hiddenOptions);
+    assert.equal(zeroBench.refs.thirdItem.getBoundingClientRect().height, 0,
+      label + ' must have a zero direct rect');
+    const zeroSeats = bootSeats(zeroBench);
+    const zeroSnapshot = zeroSeats.api.snapshot();
+    assert.equal(zeroSnapshot.dock.ready, false, label + ' must not make the dock seat ready');
+    assert.equal(zeroSnapshot.seats.some((seat) => seat.id === DOCK), false,
+      label + ' must not enter the ready seat list');
+    const zeroOverlay = bootOverlay(zeroBench);
+    const zeroOverlaySnapshot = zeroOverlay.api.snapshot();
+    assert.equal(zeroOverlaySnapshot.composerSeatContribution, false,
+      label + ' must not trigger the composer seat contribution probe');
+    assert.equal(zeroOverlaySnapshot.composerDockHeight, 0,
+      label + ' must report zero composerDockHeight');
+    for (const stop of zeroOverlay.cleanups) stop();
+    for (const stop of zeroSeats.cleanups) stop();
+  }
+  const hiddenMixedBench = makeRealDockBench({
+    thirdHeight: 28, hiddenThirdHeight: 120, officialHeight: 44,
+  });
+  assert.equal(hiddenMixedBench.refs.hiddenThirdButton.getBoundingClientRect().height, 0,
+    'a button inside a display:none item must report zero rect');
+  const hiddenMixedSeats = bootSeats(hiddenMixedBench);
+  assertRealDockReady(hiddenMixedBench, hiddenMixedSeats, 28);
+  assert.equal(markOf(hiddenMixedBench.refs.hiddenThirdItem, 'data-dshm-composer-dock-show'), false,
+    'a display:none direct third-party item must never be marked shown');
+  for (const stop of hiddenMixedSeats.cleanups) stop();
+
+  // ── fixed 包含块祖先（will-change:transform）：注入矩形必须命中真实物理位置 ──
+  // 祖先把 fixed 定位原点移到 (280, 可变 top)；只写 style.left/top 会被平移 280。
+  const LABEL = 'fixed-ancestor composer dock';
+  const injectedRect = { x: 140, y: 260, width: 420, height: 88 };
+  const styleSnapshot = (node) => owned(node.__styleProps,
+    (entry) => entry[0] + '=' + entry[1]).sort();
+  const physicalDockRect = (targetBench) => {
+    const rect = targetBench.dockAnchor.getBoundingClientRect();
+    return {
+      x: rect.x, y: rect.y, left: rect.left, top: rect.top,
+      right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height,
+    };
+  };
+  const assertDockPhysicalRect = (targetBench, expectedRect, label) => {
+    assert.deepEqual(physicalDockRect(targetBench), {
+      x: expectedRect.x, y: expectedRect.y, left: expectedRect.x, top: expectedRect.y,
+      right: expectedRect.x + expectedRect.width, bottom: expectedRect.y + expectedRect.height,
+      width: expectedRect.width, height: expectedRect.height,
+    }, label + ' must land at the injected viewport rect, not merely match style.left');
+  };
+  const fixedBench = makeRealDockBench({
+    fixedAncestor: true, ancestorTop: 64, officialHeight: 44, thirdHeight: 88,
+    dockRect: injectedRect,
+  });
+  assert.equal(fixedBench.fixedAncestor.getBoundingClientRect().left, 280,
+    'the fixture ancestor must shift the fixed containing block horizontally by 280');
+  assert.equal(fixedBench.fixedAncestor.getBoundingClientRect().top, 64,
+    'the fixture ancestor must expose its variable vertical offset');
+  assert.equal(fixedBench.dockAnchor.getBoundingClientRect().width, 0,
+    'the unpinned display:contents dock root must start with a zero own rect');
+  const originalStyleEntries = styleSnapshot(fixedBench.dockAnchor);
+  const fixedSeats = bootSeats(fixedBench);
+  let fixedSnapshot = fixedSeats.api.snapshot();
+  assert.equal(fixedSnapshot.dock.ready, true, LABEL + ' must be ready');
+  assert.equal(fixedSnapshot.dock.width, 420, LABEL + ' must report injected width');
+  assert.equal(fixedSnapshot.dock.height, 88, LABEL + ' must report injected height');
+  assertDockPhysicalRect(fixedBench, injectedRect, LABEL);
+  // 二次钉同一矩形：补偿不得累加。
+  fixedSnapshot = fixedSeats.api.snapshot();
+  assert.equal(fixedSnapshot.dock.ready, true, LABEL + ' must stay ready on the second snapshot');
+  assertDockPhysicalRect(fixedBench, injectedRect, LABEL + ' on the second snapshot');
+  // 祖先纵向偏移变化后重新钉住：仍按最新包含块原点补偿，不能沿用旧偏移。
+  fixedBench.setAncestorTop(137);
+  assert.equal(fixedBench.fixedAncestor.getBoundingClientRect().top, 137,
+    'the fixture ancestor top must move before the next snapshot');
+  fixedSnapshot = fixedSeats.api.snapshot();
+  assert.equal(fixedSnapshot.dock.ready, true, LABEL + ' must stay ready after the ancestor moved');
+  assertDockPhysicalRect(fixedBench, injectedRect, LABEL + ' after the ancestor moved');
+  // 取消：卸载撤销钉住并完整恢复原内联样式、原始零矩形与投影标记。
+  for (const stop of fixedSeats.cleanups) stop();
+  assert.deepEqual(styleSnapshot(fixedBench.dockAnchor), originalStyleEntries,
+    LABEL + ' cancel must restore the original inline styles');
+  assert.equal(fixedBench.dockAnchor.getBoundingClientRect().width, 0,
+    LABEL + ' cancel must restore the original zero-rect display:contents root');
+  assert.equal(markOf(fixedBench.dockAnchor, 'data-dshm-composer-dock-root'), false,
+    LABEL + ' cancel must remove the dock projection marker');
+
+  // ── 动态祖先位移：fixed 落地后祖先 top 748 → 770（测量再现 22px 漂移）──
+  // 钉住时先在原始包含块原点测量；position:fixed 落地后页面布局回流把祖先下推 22px。
+  // 只按落地前原点补偿、漏掉二次修正，最终渲染就会多漂 22px。要求渲染坐标严格等于原生注入值、
+  // 连续快照不累积、卸载后内联样式 / 祖先位置 / 零矩形与投影标记全部恢复。
+  const MOVING_LABEL = 'moving fixed-ancestor composer dock';
+  const movingBench = makeRealDockBench({
+    fixedAncestor: true, ancestorTop: 748, ancestorSettledTop: 770,
+    officialHeight: 44, thirdHeight: 88, dockRect: injectedRect,
+  });
+  assert.equal(movingBench.fixedAncestor.getBoundingClientRect().top, 748,
+    MOVING_LABEL + ' must start at the raw ancestor top 748 before position:fixed lands');
+  assert.equal(movingBench.dockAnchor.getBoundingClientRect().width, 0,
+    MOVING_LABEL + ' unpinned display:contents root must start with a zero own rect');
+  const movingOriginalStyleEntries = styleSnapshot(movingBench.dockAnchor);
+  const movingSeats = bootSeats(movingBench);
+  let movingSnapshot = movingSeats.api.snapshot();
+  assert.equal(movingSnapshot.dock.ready, true, MOVING_LABEL + ' must be ready');
+  assert.equal(movingSnapshot.dock.width, 420, MOVING_LABEL + ' must report injected width');
+  assert.equal(movingSnapshot.dock.height, 88, MOVING_LABEL + ' must report injected height');
+  assert.equal(movingBench.fixedAncestor.getBoundingClientRect().top, 770,
+    MOVING_LABEL + ' position:fixed landing must have moved the ancestor from 748 to 770');
+  assert.equal(movingBench.fixedAncestor.getBoundingClientRect().top - 748, 22,
+    MOVING_LABEL + ' fixture must reproduce the measured 22px ancestor drift');
+  assertDockPhysicalRect(movingBench, injectedRect, MOVING_LABEL);
+  // 连续刷新：同一矩形反复钉住必须幂等，绝不逐拍累加漂移。
+  for (let refresh = 1; refresh <= 4; refresh += 1) {
+    movingSnapshot = movingSeats.api.snapshot();
+    assert.equal(movingSnapshot.dock.ready, true,
+      MOVING_LABEL + ' must stay ready on refresh ' + refresh);
+    assert.equal(movingBench.fixedAncestor.getBoundingClientRect().top, 770,
+      MOVING_LABEL + ' ancestor must stay settled at 770 on refresh ' + refresh);
+    assertDockPhysicalRect(movingBench, injectedRect, MOVING_LABEL + ' on refresh ' + refresh);
+  }
+  // 取消：恢复原内联样式、零矩形、投影标记，并让模拟祖先回到原始 top 748。
+  for (const stop of movingSeats.cleanups) stop();
+  assert.deepEqual(styleSnapshot(movingBench.dockAnchor), movingOriginalStyleEntries,
+    MOVING_LABEL + ' cancel must restore the original inline styles');
+  assert.equal(movingBench.fixedAncestor.getBoundingClientRect().top, 748,
+    MOVING_LABEL + ' cancel must restore the ancestor raw top 748');
+  assert.equal(movingBench.dockAnchor.getBoundingClientRect().width, 0,
+    MOVING_LABEL + ' cancel must restore the original zero-rect display:contents root');
+  assert.equal(markOf(movingBench.dockAnchor, 'data-dshm-composer-dock-root'), false,
+    MOVING_LABEL + ' cancel must remove the dock projection marker');
+
+  // ── ArkUI 半边：解析 / 回调 / 输入卡占位与矩形 / 命中门禁 ────────────────────
+  assert.ok(nativeSource.includes('composerDockHeight: number;'),
+    'the ArkUI snapshot must declare composerDockHeight');
+  assert.ok(nativeSource.includes("getNumber(root, 'composerDockHeight')"),
+    'the ArkUI snapshot parser must read composerDockHeight');
+  assert.ok(/rawComposerDockHeight[\s\S]{0,400}MAX_COMPOSER_DOCK_HEIGHT/.test(nativeSource),
+    'the ArkUI parser must clamp composerDockHeight to the 240vp cap');
+  assert.ok(nativeSource.includes('composerDockHeight: composerDockHeight,'),
+    'the ArkUI parsed snapshot must carry composerDockHeight');
+  assert.ok(nativeSource.includes('MAX_COMPOSER_DOCK_HEIGHT: number = 240;'),
+    'ArkUI must keep the explicit 240vp dock height cap');
+  assert.ok(/composerDockHeight:\s*\(.*requireInputOverlay/.test(nativeSource),
+    'the snapshot script must forward composerDockHeight only in input-overlay mode');
+  assert.ok(/onComposerDockHeight\s*:\s*\(session\s*:\s*string\s*,\s*height\s*:\s*number\)\s*=>\s*void/.test(nativeSource),
+    'ArkUI must expose the onComposerDockHeight(session,height) callback');
+  assert.ok(nativeSource.includes('private publishComposerDockHeight(session: string, height: number): void {'),
+    'ArkUI must publish dock height through one helper');
+  assert.ok(nativeSource.includes('this.onComposerDockHeight(nextSession, nextHeight);'),
+    'the helper must call onComposerDockHeight with the clamped height');
+  assert.ok(nativeSource.includes("this.onComposerDockHeight('', 0);"),
+    'ArkUI must withdraw the dock height on reset');
+  assert.ok(nativeSource.includes('this.resetComposerDockHeight();'),
+    'restart / unload must withdraw any previously reported dock height');
+  const exactReport = nativeSource.slice(nativeSource.indexOf('if (this.inputOverlayMode()) {'),
+    nativeSource.indexOf('if (this.inputOverlayMode()) {') + 1800);
+  assert.ok(exactReport.includes('exact ? this.sessionId : \'\', exact ? snapshot.composerDockHeight : 0'),
+    'ArkUI must only report dock height for an exact, ready, error-free session');
+
+  // 命中区域：宿主只把精确会话 + ready 槽的实测矩形放进 responseRegion。
+  assert.ok(nativeSource.includes('private refreshComposerSeatHitRects(): void {'),
+    'ArkUI must refresh the composer seat hit rectangles');
+  const hitStart = nativeSource.indexOf('private refreshComposerSeatHitRects(): void {');
+  const hitEnd = nativeSource.indexOf('\n  }', hitStart);
+  const hitBody = hitStart >= 0 && hitEnd > hitStart ? nativeSource.slice(hitStart, hitEnd) : '';
+  for (const line of ['this.sessionId.trim().length > 0', 'this.composerSeatReadyIds.length > 0',
+    'this.composerSeatRects.length', 'COMPOSER_SEAT_IDS', 'rect', 'width <= 0 || height <= 0']) {
+    assert.ok(hitBody.includes(line),
+      'the composer seat hit region must require an exact session, ready seat and valid rect: ' + line);
+  }
+  assert.ok(nativeSource.includes('.responseRegion(this.overlayResponseRegion())'),
+    'the composer-seats WebView must confine hits through responseRegion');
+
+  // 原生输入卡占位：只在可见且为独立 dock 时让出高度，并上报矩形。
+  assert.ok(paneSource.includes("const COMPOSER_DOCK_SEAT_ID: string = 'conversation.composer.dock';"),
+    'the pane must name the standalone dock seat id');
+  assert.ok(paneSource.includes('const COMPOSER_DOCK_MAX_HEIGHT: number = 240;'),
+    'the pane must use the same 240vp dock height cap');
+  assert.ok(paneSource.includes('onComposerDockHeight: (session: string, height: number): void =>'),
+    'the pane must consume the composer dock height callback');
+  assert.ok(paneSource.includes('this.receiveComposerDockHeight(session, height);'),
+    'the pane must route the dock height through its exact-session receiver');
+  assert.ok(paneSource.includes('this.takeComposerSeatRect(COMPOSER_DOCK_SEAT_ID, area);'),
+    'the native dock spacer must report its measured rect as the dock seat');
+  assert.ok(paneSource.includes("Blank().key('desktopComposerDockSeat').width('100%').height(this.composerDockExtent())"),
+    'the native input card must reserve the measured dock height in place');
+  assert.ok(paneSource.includes('.hitTestBehavior(this.composerDockInteractive() ? HitTestMode.Default : HitTestMode.None)'),
+    'the dock spacer must only take hits when truly visible and ready');
+  const extentStart = paneSource.indexOf('private composerDockExtent(): number {');
+  const extentEnd = paneSource.indexOf('\n  }', extentStart);
+  const extentBody = extentStart >= 0 && extentEnd > extentStart ? paneSource.slice(extentStart, extentEnd) : '';
+  for (const line of ['this.composerDockHeight > 0', 'this.composerDockSession !== this.sessionId',
+    'this.composerSeatProbe', 'this.composerSeatSurfaceMounted', 'this.inputOverlaySurfaceMounted',
+    'this.composerSeatTakeover()', 'COMPOSER_DOCK_MAX_HEIGHT']) {
+    assert.ok(extentBody.includes(line),
+      'the dock reservation must be gated by exact session, mounted probe, visibility and takeover: ' + line);
+  }
+  const interactiveStart = paneSource.indexOf('private composerDockInteractive(): boolean {');
+  const interactiveEnd = paneSource.indexOf('\n  }', interactiveStart);
+  const interactiveBody = interactiveStart >= 0 && interactiveEnd > interactiveStart
+    ? paneSource.slice(interactiveStart, interactiveEnd) : '';
+  assert.ok(interactiveBody.includes('this.composerDockExtent() > 0') &&
+    interactiveBody.includes('this.composerSeatReady(COMPOSER_DOCK_SEAT_ID)'),
+  'dock clicks must require both a visible reservation and the ready dock seat');
+  assert.ok(paneSource.includes('this.composerSeatTakeover()) { this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID); }'),
+    'a whole-card or bar takeover must drop the standalone dock rect to avoid double drawing');
+  assert.ok(source.includes("const MODE_COMPOSER_DOCK = 'composer-dock';"),
+    'the legacy composer-dock menu mode must remain intact');
 }
 
 /*
@@ -3821,8 +4905,10 @@ function checkSidebarSessionRowSurface(source) {
   assert.ok(statusGateMatch !== null,
     'the row projection must be gated by a named status-card predicate');
   const statusGateTerms = statusGateMatch[1].split(' && ').map((term) => term.trim());
+  const composerSeatsStatusGuard =
+    'desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS';
   for (const term of statusGateTerms) {
-    assert.ok(/^!this\.[A-Za-z]+Mode\(\)$/.test(term),
+    assert.ok(/^!this\.[A-Za-z]+Mode\(\)$/.test(term) || term === composerSeatsStatusGuard,
       `the loading / failure card gate must stay a conjunction of mode guards, saw ${term}`);
   }
   for (const predicate of ['inlineActionMenu', 'rowProjection', 'sidebarFooter', 'managerSlot',
@@ -4874,10 +5960,10 @@ function checkInputOverlaySnapshotScript(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_CHAT_BODY_SLOTS): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
   for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
-    'MAX_CHAT_BODY_SLOTS']) {
+    'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {
     assert.ok(Number.isSafeInteger(numericConstants[name]), `snapshot numeric bound ${name} must remain explicit`);
   }
   // snapshotScript 的字符串模板在运行期还要读侧栏槽位白名单的长度；从源码提取同一份常量，
@@ -4949,6 +6035,23 @@ function checkInputOverlaySnapshotScript(source) {
   const badLeft = evaluate('input-overlay', { ...sourceSnapshot, left: { width: 'wide', height: null, controls: [] } });
   assert.deepEqual(JSON.parse(JSON.stringify(badLeft.left)), { width: 0, height: 0, controls: [] },
     'a malformed left slot measurement must collapse to zero');
+  /*
+   * 独立 composer.dock 高度必须由脚本显式透传并夹到 0..240vp：
+   * 漏传会让原生永远不预留高度；不夹上限会让异常大值把输入卡撑爆；坏值必须收成 0。
+   */
+  assert.equal(typeof result.composerDockHeight, 'number',
+    'the generated snapshot script must always report composerDockHeight');
+  assert.equal(result.composerDockHeight, 0, 'a snapshot without a dock contribution must report zero height');
+  const dockSnapshot = { ...sourceSnapshot, composerDockHeight: 48 };
+  const withDock = evaluate('input-overlay', dockSnapshot);
+  assert.equal(withDock.composerDockHeight, 48,
+    'the generated snapshot script must pass the measured dock height through unchanged');
+  const clampedDock = evaluate('input-overlay', { ...sourceSnapshot, composerDockHeight: 999 });
+  assert.equal(clampedDock.composerDockHeight, 240,
+    'an oversized dock height must clamp to the 240vp cap inside the snapshot script');
+  const badDock = evaluate('input-overlay', { ...sourceSnapshot, composerDockHeight: 'tall' });
+  assert.equal(badDock.composerDockHeight, 0,
+    'a malformed dock height must collapse to zero');
   const rejected = evaluate('settings', sourceSnapshot);
   assert.equal(rejected.ready, false, 'the real mode gate must reject a page that reports another mode');
 }
@@ -5029,6 +6132,13 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
       '\n  private updateInputOverlaySurfaceMount(): void {', 'input-overlay state publisher'),
     fragment(source, '  private updateInputOverlaySurfaceMount(): void {',
       '\n  private completeComposerHydrationIfApplied(): boolean {', 'delayed input-overlay mount gate'),
+    // 挂载门禁会清空独立停靠槽并收回已发布矩形；装配真实方法而不是空桩。
+    fragment(source, '  private dropComposerSeatRect(id: string): void {',
+      '\n  /** 把逐槽几何拼成页面注入表', 'composer seat rect withdrawal'),
+    fragment(source, '  private publishComposerSeatRects(): void {',
+      '\n  /** 原版该槽已就绪', 'composer seat rect publishing'),
+    fragment(source, '  private clearComposerDockState(): void {',
+      '\n  /**\n   * 输入浮层快照上报的 composer.dock 高度', 'composer dock state reset'),
     fragment(source, '  private completeComposerHydrationIfApplied(): boolean {',
       '\n  private rememberInputOverlaySelection(start: number, end: number): void {', 'composer hydration completion'),
     fragment(source, '  private rememberInputOverlaySelection(start: number, end: number): void {',
@@ -5052,9 +6162,12 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     fragment(draftSource, 'export function sameDesktopDraft(', '\nexport function desktopDraftWireOffset(', 'draft equality'),
     fragment(draftSource, 'export function desktopDraftWireOffset(', '\nexport function desktopDraftEditorOffset(', 'wire offsets'),
   ].join('\n').replaceAll('export function ', 'function ');
+  const dockSeatId = /const COMPOSER_DOCK_SEAT_ID: string = '([^']+)';/.exec(source);
+  assert.ok(dockSeatId !== null,
+    'conversation input-overlay fixture requires the standalone dock seat constant');
   const Pane = runInNewContext(stripTypeScriptTypes(`${draftCode}\nclass InputOverlayPane {\n${paneCode}\n}\nInputOverlayPane`, {
     mode: 'strip',
-  }), { Math, JSON });
+  }), { Math, JSON, COMPOSER_DOCK_SEAT_ID: dockSeatId[1] });
   const pane = new Pane();
   const host = {};
   const draft = { text: 'hello world', references: [] };
@@ -5084,6 +6197,11 @@ function checkConversationInputOverlay(source, draftSource = draftReferences) {
     pane.composerSeatReadyIds = [];
     pane.composerSeatBox = new Map();
     pane.composerSeatRects = '';
+    // 独立停靠槽字段与视口偏移：生产清槽与重发矩形都会读写它们。
+    pane.composerDockSession = '';
+    pane.composerDockHeight = 0;
+    pane.inputOverlayViewportX = 0;
+    pane.inputOverlayViewportY = 0;
     pane.inputRightWidth = 0;
     pane.inputRightAnchor = '';
     pane.inputLeftWidth = 0;
@@ -5342,9 +6460,27 @@ function checkInputOverlaySurfaceMount(source) {
   assert.ok(start >= 0 && helperStart > start && end > helperStart,
     'input-overlay mount gate and its side-slot reset helper must stay extractable');
   const method = source.slice(start, end);
+  // 方法块现在会清空独立停靠槽；夹具必须装配真实的清槽 / 收回矩形 / 拼接矩形方法，
+  // 而不是用空桩绕过生产分支（否则 clearComposerDockState 缺失会直接炸）。
+  const dockMethodHeaders = [
+    '  private clearComposerDockState(): void {',
+    '  private dropComposerSeatRect(id: string): void {',
+    '  private publishComposerSeatRects(): void {',
+  ];
+  const dockMethods = dockMethodHeaders.map((header) => {
+    const methodStart = source.indexOf(header);
+    const methodEnd = methodStart < 0 ? -1 : source.indexOf('\n  }', methodStart);
+    assert.ok(methodStart >= 0 && methodEnd > methodStart,
+      'input-overlay mount fixture requires the real dock helper: ' + header.trim());
+    return source.slice(methodStart, methodEnd + 4);
+  }).join('\n');
+  const dockSeatIdMatch = /const COMPOSER_DOCK_SEAT_ID: string = '([^']+)';/.exec(source);
+  assert.ok(dockSeatIdMatch !== null,
+    'input-overlay mount fixture requires the standalone dock seat constant');
   const Surface = runInNewContext(stripTypeScriptTypes(
-    `class InputOverlayMountSurface {\n${method}\n}\nInputOverlayMountSurface`, { mode: 'strip' }), {},
-    { timeout: 1000 });
+    `class InputOverlayMountSurface {\n${method}\n${dockMethods}\n}\nInputOverlayMountSurface`, { mode: 'strip' }),
+  { COMPOSER_DOCK_SEAT_ID: dockSeatIdMatch[1] },
+  { timeout: 1000 });
   const surface = new Surface();
   let controlsVisible = true;
   surface.composerControlsVisible = () => controlsVisible;
@@ -5364,6 +6500,11 @@ function checkInputOverlaySurfaceMount(source) {
   surface.composerSeatReadyIds = [];
   surface.composerSeatBox = new Map();
   surface.composerSeatRects = '';
+  // 独立停靠槽状态与视口偏移同样按生产初始值装配，供 clearComposerDockState / publishComposerSeatRects 使用。
+  surface.composerDockSession = '';
+  surface.composerDockHeight = 0;
+  surface.inputOverlayViewportX = 0;
+  surface.inputOverlayViewportY = 0;
   surface.inputRightCaptureJson = '';
   surface.inputRightWidth = 0;
   surface.inputRightAnchor = '';
@@ -5486,6 +6627,149 @@ function checkInputOverlaySurfaceMount(source) {
   surface.composerHydratingSession = '';
   update();
   assert.equal(surface.inputOverlaySurfaceMounted, false);
+}
+
+/*
+ * 原生输入区投影（composer-seats / input-overlay）真实撤销：
+ *   · Surface 统一由 revokeComposerProjection() 收口：清空四个投影字段、收回 dock 高度、
+ *     撤掉贡献探针，并在 composer-seats 下把空 ready 清单推给宿主；
+ *   · fail() / aboutToDisappear() / onPageBegin() 必须真实调用该收口（失败、卸载、文档重载）；
+ *   · 宿主 pane 保留 clearComposerDockState()；轨迹切换与嵌入切换必须主动清空 dock 状态 /
+ *     摘掉 dock 矩形（或触发会按 !showTrajectory / !embedded 卸载并清理的更新路径）。
+ */
+function checkComposerProjectionCleanup(nativeSource = nativeSurface, paneSource = conversationPane) {
+  const REVOKE_SIGNATURE = 'private revokeComposerProjection(): void {';
+  const revokeBody = methodBodyOf(nativeSource, REVOKE_SIGNATURE);
+  assert.ok(revokeBody.length > 0,
+    'the ArkUI surface must expose one unified revokeComposerProjection() withdrawal method');
+  for (const line of [
+    "this.composerSeatRectsInjected = '';",
+    "this.composerSeatIds = '';",
+    "this.composerSeatReadyIds = '';",
+    'this.composerSeatHitRects = [];',
+    'this.resetComposerDockHeight();',
+    'this.publishComposerSeatProbe(false);',
+    "this.onComposerSeats('', '');",
+    'DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS',
+  ]) {
+    assert.ok(revokeBody.includes(line),
+      'revokeComposerProjection() must withdraw every composer projection field and report the empty list: ' + line);
+  }
+  // 真跑统一撤销方法：composer-seats 下所有字段清零、dock 高度收回、探针熄灭、空清单回调一次；
+  // 其它外观只清投影字段，不向 composer-seats 回调乱发空清单。
+  const RevokeClass = runInNewContext(stripTypeScriptTypes(
+    `class ComposerProjectionRevoke {\n  ${REVOKE_SIGNATURE}\n${revokeBody}\n  }\n}\nComposerProjectionRevoke`,
+    { mode: 'strip' }), {
+    ...modeConstants,
+    desktopNativePluginSurfaceMode: (mode) => mode,
+  }, { timeout: 1000 });
+  for (const mode of [modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS, 'input-overlay', 'settings']) {
+    const target = new RevokeClass();
+    const calls = [];
+    target.mode = mode;
+    target.inputOverlayMode = () => mode === 'input-overlay';
+    target.composerSeatRectsInjected = '{"conversation.composer":{"x":1}}';
+    target.composerSeatIds = 'conversation.composer';
+    target.composerSeatReadyIds = 'conversation.composer';
+    target.composerSeatHitRects = [{ id: 'conversation.composer', x: 1, y: 2, width: 3, height: 4 }];
+    target.resetComposerDockHeight = () => { calls.push('resetDock'); };
+    target.publishComposerSeatProbe = (value) => { calls.push('probe:' + String(value)); };
+    target.onComposerSeats = (session, ids) => { calls.push('seats:' + session + ':' + ids); };
+    target.revokeComposerProjection();
+    if (mode === modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {
+      assert.equal(target.composerSeatRectsInjected, '', 'revoke must clear the injected rect payload');
+      assert.equal(target.composerSeatIds, '', 'revoke must clear the published seat ids');
+      assert.equal(target.composerSeatReadyIds, '', 'revoke must clear the ready seat list');
+      assert.ok(Array.isArray(target.composerSeatHitRects) && target.composerSeatHitRects.length === 0,
+        'revoke must clear the hit rect table');
+      assert.ok(calls.includes('seats::'),
+        'revoke must push the exact empty ready list to the host in composer-seats mode');
+    } else if (mode === 'input-overlay') {
+      assert.ok(calls.includes('resetDock'), 'revoke must retract the standalone dock height in input-overlay mode');
+      assert.ok(calls.includes('probe:false'), 'revoke must extinguish the composer seat contribution probe in input-overlay mode');
+      assert.equal(calls.some((entry) => entry.startsWith('seats:')), false,
+        'revoke must not push composer-seat callbacks outside composer-seats mode');
+    } else {
+      assert.deepEqual(calls, [], 'revoke must not touch composer projection callbacks in unrelated modes');
+    }
+  }
+  // 失败 / 卸载 / 重载（onPageBegin）都必须是真实调用，而不是只在方法里复制一半清理。
+  const lifecycle = [
+    ['fail', 'private fail(): void {'],
+    ['aboutToDisappear', 'aboutToDisappear(): void {'],
+    ['onPageBegin', '.onPageBegin((event: OnPageBeginEvent): void => {'],
+  ];
+  for (const [label, signature] of lifecycle) {
+    const body = methodBodyOf(nativeSource, signature);
+    assert.ok(body.length > 0, label + ' must remain extractable from the native surface source');
+    assert.ok(body.includes('this.revokeComposerProjection();'),
+      label + ' must call revokeComposerProjection() so failure / unload / reload cannot leave a stale projection');
+  }
+  const restartBody = methodBodyOf(nativeSource, 'private restart(): void {');
+  assert.ok(restartBody.includes('this.revokeComposerProjection();') ||
+    restartBody.includes("this.onComposerSeats('', '');"),
+  'restart must keep withdrawing the composer projection');
+
+  // 宿主 pane：独立停靠槽清理不能丢字段或漏掉 dock 矩形。
+  const clearBody = methodBodyOf(paneSource, 'private clearComposerDockState(): void {');
+  assert.ok(clearBody.length > 0, 'the pane must keep clearComposerDockState()');
+  for (const line of ["this.composerDockSession = '';", 'this.composerDockHeight = 0;',
+    'this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID);']) {
+    assert.ok(clearBody.includes(line), 'clearComposerDockState() must clear the dock state and rect: ' + line);
+  }
+
+  /** 读取 @Watch('name') 挂在某个字段上的方法体。 */
+  const watcherBodiesFor = (field) => {
+    const out = [];
+    const watchPattern = new RegExp("@Watch\\(['\"]([^'\"]+)['\"]\\)\\s*(?:(?:@[A-Za-z]+\\([^)]*\\)|private|public|protected|readonly)\\s*)*" + field + "\\b", 'g');
+    let match;
+    while ((match = watchPattern.exec(paneSource)) !== null) {
+      const methodName = match[1];
+      const methodPattern = new RegExp('(?:private\\s+)?' + methodName + '\\s*\\([^)]*\\)\\s*(?::\\s*[^{}]+)?\\{', 'g');
+      const methodMatch = methodPattern.exec(paneSource);
+      if (methodMatch !== null) {
+        const body = methodBodyOf(paneSource, methodMatch[0]);
+        if (body.length > 0) out.push(body);
+      }
+    }
+    return out;
+  };
+  const hasDirectCleanup = (text) => text.includes('this.clearComposerDockState();') ||
+    text.includes('this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID)');
+  const hasSurfaceUpdateCall = (text) => text.includes('this.updateComposerSeatSurfaceMount();') ||
+    text.includes('this.updateInputOverlaySurfaceMount();');
+  const updateMountBody = methodBodyOf(paneSource, 'private updateComposerSeatSurfaceMount(): void {');
+  assert.ok(updateMountBody.length > 0, 'the pane must keep updateComposerSeatSurfaceMount()');
+  const mountGateMatch = /if \(this\.composerSeatSurfaceMounted[\s\S]{0,400}?\) \{/.exec(paneSource);
+  const mountGate = mountGateMatch === null ? '' : mountGateMatch[0];
+  // 可选：生产把嵌入 / 轨迹门禁收进一个布尔 helper。
+  const helperNames = [];
+  const helperPattern = /private\s+([A-Za-z0-9_]+)\(\):\s*boolean\s*\{/g;
+  let helperMatch;
+  while ((helperMatch = helperPattern.exec(paneSource)) !== null) {
+    const helperBody = methodBodyOf(paneSource, helperMatch[0]);
+    if (helperBody.includes('this.embedded') && helperBody.includes('this.showTrajectory')) {
+      helperNames.push(helperMatch[0].slice('private '.length, helperMatch[0].indexOf('(')));
+    }
+  }
+  const gateText = [updateMountBody, mountGate].join('\n');
+  const gateGuards = (field) => gateText.includes('!this.' + field) ||
+    helperNames.some((name) => gateText.includes('this.' + name + '()'));
+  const trajectoryWatchers = watcherBodiesFor('showTrajectory');
+  const trajectoryBodies = methodBodyOf(paneSource, 'private selectView(trajectory: boolean): void {') +
+    '\n' + trajectoryWatchers.join('\n');
+  assert.ok(trajectoryBodies.trim().length > 0, 'the pane must keep the trajectory switch path');
+  const trajectoryCleanup = hasDirectCleanup(trajectoryBodies) ||
+    (hasSurfaceUpdateCall(trajectoryBodies) && gateGuards('showTrajectory'));
+  assert.ok(trajectoryCleanup,
+    'switching to the trajectory view must actively clear the composer dock state / rect (or run a guarded surface update)');
+  const embeddedWatchers = watcherBodiesFor('embedded');
+  const embeddedBodies = embeddedWatchers.join('\n');
+  const embeddedCleanup = embeddedWatchers.length > 0 && (hasDirectCleanup(embeddedBodies) ||
+    (hasSurfaceUpdateCall(embeddedBodies) && gateGuards('embedded'))) ||
+    (gateGuards('embedded') && hasSurfaceUpdateCall(methodBodyOf(paneSource, 'private updateInputOverlaySurfaceMount(): void {')));
+  assert.ok(embeddedCleanup,
+    'the embedded pane must actively clear the composer dock state / rect on embed changes and unmount the seats surface');
 }
 
 function checkInputOverlayTimeoutRecovery(source) {
@@ -6186,8 +7470,9 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
   assert.ok(userStatusGate !== null,
     'the user-slot projection must be gated by a named status-card predicate');
   const userStatusGateTerms = userStatusGate[1].split(' && ').map((term) => term.trim());
+  const composerSeatsGuard = 'desktopNativePluginSurfaceMode(this.mode) !== DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS';
   for (const term of userStatusGateTerms) {
-    assert.ok(/^!this\.[A-Za-z]+Mode\(\)$/.test(term),
+    assert.ok(/^!this\.[A-Za-z]+Mode\(\)$/.test(term) || term === composerSeatsGuard,
       `the loading / failure card gate must stay a conjunction of mode guards, saw ${term}`);
   }
   for (const predicate of ['inputOverlay', 'fileViewer', 'inline', 'approvalSurface', 'inlineActionMenu',
@@ -6195,6 +7480,8 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
     assert.ok(userStatusGateTerms.includes(`!this.${predicate}Mode()`),
       `the ${predicate} projection must never paint the loading / failure card over the original bubble`);
   }
+  assert.ok(userStatusGateTerms.includes(composerSeatsGuard),
+    'the composer-seats projection must never paint the loading / failure card over the original composer');
 }
 
 /**
@@ -6290,6 +7577,7 @@ checkSurfaceWindowOpen(nativeSurface);
 checkPluginEpochReload(nativeSurface);
 checkComposerDock(original);
 checkComposerSeats(original, nativeSurface, conversationPane);
+checkComposerDockSeat(original, nativeSurface, conversationPane);
 checkHeroFrame(original, nativeSurface, conversationPane);
 checkConversationBodyOverlay(conversationPane);
 checkNativeMenuCapturedTargets(original);
@@ -6306,6 +7594,7 @@ checkInputOverlaySnapshotScript(nativeSurface);
 checkInputOverlaySideAnchors(nativeSurface);
 checkInputOverlayRightSnapshot(nativeSurface);
 checkInputOverlaySurfaceMount(conversationPane);
+checkComposerProjectionCleanup(nativeSurface, conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
 checkConversationInputOverlay(conversationPane);
 checkPluginConfig(original);
@@ -6379,9 +7668,12 @@ if (process.argv.includes('--self-test')) {
   assert.ok(seatsWrongRectGlobal !== original,
     'expected composer seats rect-global mutation anchor was not found');
   assert.throws(() => checkComposerSeats(seatsWrongRectGlobal));
-  const seatsNoRestartClear = nativeSurface.replace(
-    "    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
-    "      this.onComposerSeats('', '');\n    }\n", '');
+  const restartClearSnippet = "    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS) {\n" +
+    "      this.onComposerSeats('', '');\n    }\n";
+  const restartBody = methodBodyOf(nativeSurface, 'private restart(): void {');
+  const seatsNoRestartClear = restartBody.includes(restartClearSnippet)
+    ? replaceInMethod(nativeSurface, 'private restart(): void {', restartClearSnippet, '')
+    : replaceInMethod(nativeSurface, 'private restart(): void {', 'this.revokeComposerProjection();', '');
   assert.ok(seatsNoRestartClear !== nativeSurface,
     'expected composer seats restart-clear mutation anchor was not found');
   assert.throws(() => checkComposerSeats(original, seatsNoRestartClear, conversationPane));
@@ -6403,6 +7695,253 @@ if (process.argv.includes('--self-test')) {
   assert.ok(seatsProbeBypassed !== conversationPane,
     'expected composer seats probe gate mutation anchor was not found');
   assert.throws(() => checkComposerSeats(original, nativeSurface, seatsProbeBypassed));
+  // 原生输入卡单一 visibility 判据：重复 / 滞后可见性覆盖、接管落 None 或 Visible、忽略控件隐藏、
+  // 接管仍可交互 / 可访问 / 收快捷键 ⇒ 逐一判红。
+  const seatsCardDuplicateVisibility = conversationPane.replace(
+    '    .enabled(this.composerCardInteractive())',
+    '    .visibility(this.composerControlsVisible() ? Visibility.Visible : Visibility.None)\n    .enabled(this.composerCardInteractive())');
+  assert.ok(seatsCardDuplicateVisibility !== conversationPane,
+    'expected composer card duplicate-visibility mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardDuplicateVisibility));
+  const seatsCardLateVisibility = conversationPane.replace(
+    '    .overlay(this.ComposerSkinLace(), { align: Alignment.Top })\n    .clip(inTabBar)',
+    '    .overlay(this.ComposerSkinLace(), { align: Alignment.Top })\n    .visibility(this.composerControlsVisible() ? Visibility.Visible : Visibility.None)\n    .clip(inTabBar)');
+  assert.ok(seatsCardLateVisibility !== conversationPane,
+    'expected composer card late-visibility mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardLateVisibility));
+  const seatsCardTakeoverNone = conversationPane.replace(
+    'return this.composerSeatTakeover() ? Visibility.Hidden : Visibility.Visible;',
+    'return this.composerSeatTakeover() ? Visibility.None : Visibility.Visible;');
+  assert.ok(seatsCardTakeoverNone !== conversationPane,
+    'expected composer card takeover-hidden mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardTakeoverNone));
+  const seatsCardTakeoverShown = conversationPane.replace(
+    'return this.composerSeatTakeover() ? Visibility.Hidden : Visibility.Visible;',
+    'return this.composerSeatTakeover() ? Visibility.Visible : Visibility.Visible;');
+  assert.ok(seatsCardTakeoverShown !== conversationPane,
+    'expected composer card takeover-visible mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardTakeoverShown));
+  const seatsCardHiddenIgnored = conversationPane.replace(
+    'if (!this.composerControlsVisible()) { return Visibility.None; }',
+    'if (false) { return Visibility.None; }');
+  assert.ok(seatsCardHiddenIgnored !== conversationPane,
+    'expected composer card controls-hidden mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardHiddenIgnored));
+  const seatsCardTakeoverInteractive = conversationPane.replace(
+    'return this.composerControlsVisible() && !this.composerSeatTakeover();',
+    'return this.composerControlsVisible();');
+  assert.ok(seatsCardTakeoverInteractive !== conversationPane,
+    'expected composer card interactive mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardTakeoverInteractive));
+  const seatsCardTakeoverHittable = conversationPane.replace(
+    '.hitTestBehavior(this.composerCardInteractive() ? HitTestMode.Default : HitTestMode.None)',
+    '.hitTestBehavior(HitTestMode.Default)');
+  assert.ok(seatsCardTakeoverHittable !== conversationPane,
+    'expected composer card hit-test mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardTakeoverHittable));
+  const seatsCardTakeoverAccessible = conversationPane.replace(
+    ".accessibilityLevel(this.composerCardInteractive() ? 'auto' : 'no-hide-descendants')",
+    ".accessibilityLevel('auto')");
+  assert.ok(seatsCardTakeoverAccessible !== conversationPane,
+    'expected composer card accessibility mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardTakeoverAccessible));
+  const seatsCardTakeoverKey = conversationPane.replace(
+    ".onKeyEvent((event: KeyEvent): boolean => this.composerCardInteractive() ? this.stopShortcutKey(event, 'composer') : false)",
+    ".onKeyEvent((event: KeyEvent): boolean => this.stopShortcutKey(event, 'composer'))");
+  assert.ok(seatsCardTakeoverKey !== conversationPane,
+    'expected composer card key-event mutation anchor was not found');
+  assert.throws(() => checkComposerSeats(original, nativeSurface, seatsCardTakeoverKey));
+  // composer.dock 独立停靠槽：官方项未隐藏 / 高度不封顶 / 接管不让位 / 卸载不撤投影 ⇒ 逐一判红。
+  const dockOfficialShown = original.replace(
+    "if (externalItems.includes(item)) continue;",
+    "if (true) continue;");
+  assert.ok(dockOfficialShown !== original,
+    'expected composer dock official-sibling mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockOfficialShown, nativeSurface, conversationPane));
+  const dockHeightUnclamped = original.replace(
+    "return Math.min(COMPOSER_DOCK_MAX_HEIGHT, height);",
+    "return height;");
+  assert.ok(dockHeightUnclamped !== original,
+    'expected composer dock height cap mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockHeightUnclamped, nativeSurface, conversationPane));
+  const dockNoTakeoverYield = original.replace(
+    "if (takeover) { entry.error = 'composer-seat-superseded'; return entry; }",
+    "if (false) { entry.error = 'composer-seat-superseded'; return entry; }");
+  assert.ok(dockNoTakeoverYield !== original,
+    'expected composer dock takeover-yield mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockNoTakeoverYield, nativeSurface, conversationPane));
+  const dockUnloadKeepsShow = original.replaceAll(
+    "node.removeAttribute('data-dshm-composer-dock-show');",
+    "/* kept */");
+  assert.ok(dockUnloadKeepsShow !== original,
+    'expected composer dock unload-projection mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockUnloadKeepsShow, nativeSurface, conversationPane));
+  // 统一撤销：失败 / 卸载 / 重载任一漏调、或撤销方法漏清 ready / 漏推空清单 / 漏收 dock 高度 ⇒ 判红。
+  for (const lifecycleSignature of [
+    'private fail(): void {',
+    'aboutToDisappear(): void {',
+    '.onPageBegin((event: OnPageBeginEvent): void => {',
+  ]) {
+    const missingRevokeCall = replaceInMethod(nativeSurface, lifecycleSignature,
+      'this.revokeComposerProjection();', '');
+    assert.ok(missingRevokeCall !== nativeSurface,
+      'expected composer projection revoke call mutation anchor was not found: ' + lifecycleSignature);
+    assert.throws(() => checkComposerProjectionCleanup(missingRevokeCall, conversationPane));
+  }
+  for (const [label, line] of [
+    ['ready-list', "this.composerSeatReadyIds = '';"],
+    ['hit-rects', 'this.composerSeatHitRects = [];'],
+    ['empty-seats-callback', "this.onComposerSeats('', '');"],
+    ['dock-height', 'this.resetComposerDockHeight();'],
+    ['seat-probe', 'this.publishComposerSeatProbe(false);'],
+  ]) {
+    const partialRevoke = replaceInMethod(nativeSurface, 'private revokeComposerProjection(): void {', line, '');
+    assert.ok(partialRevoke !== nativeSurface,
+      'expected partial revoke mutation anchor was not found: ' + label);
+    assert.throws(() => checkComposerProjectionCleanup(partialRevoke, conversationPane),
+      'a partial revoke (' + label + ') must fail the composer projection gate');
+  }
+  // 宿主轨迹切换：主动清理 / 强制更新 / 卸载门禁任一被拿掉 ⇒ 判红。
+  const dropCleanupTokens = (base, signature) => {
+    let out = base;
+    for (const token of ['this.clearComposerDockState();', 'this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID);',
+      'this.updateComposerSeatSurfaceMount();', 'this.updateInputOverlaySurfaceMount();']) {
+      out = replaceInMethod(out, signature, token, '');
+    }
+    return out;
+  };
+  const dropGateGuard = (base, field) => {
+    let out = replaceInMethod(base, 'private updateComposerSeatSurfaceMount(): void {',
+      '!this.' + field, 'true');
+    const gateStart = out.indexOf('if (this.composerSeatSurfaceMounted');
+    if (gateStart >= 0) {
+      const chunkEnd = Math.min(out.length, gateStart + 500);
+      const chunk = out.slice(gateStart, chunkEnd);
+      if (chunk.includes('!this.' + field)) {
+        out = out.slice(0, gateStart) + chunk.replace('!this.' + field, 'true') + out.slice(chunkEnd);
+      }
+    }
+    const helperRe = /private\s+([A-Za-z0-9_]+)\(\):\s*boolean\s*\{/g;
+    let helperHit;
+    while ((helperHit = helperRe.exec(base)) !== null) {
+      const helperBody = methodBodyOf(base, helperHit[0]);
+      if (helperBody.includes('this.embedded') && helperBody.includes('this.showTrajectory')) {
+        out = replaceInMethod(out, helperHit[0], '!this.' + field, 'true');
+      }
+    }
+    return out;
+  };
+  const selectViewSignature = 'private selectView(trajectory: boolean): void {';
+  let trajectoryMutant = dropCleanupTokens(conversationPane, selectViewSignature);
+  const showWatch = /@Watch\('([^']+)'\)\s*(?:private\s+)?showTrajectory\b/.exec(conversationPane);
+  if (showWatch !== null) {
+    const watcherSignature = new RegExp('(?:private\\s+)?' + showWatch[1] + '\\s*\\([^)]*\\)\\s*(?::\\s*[^{}]+)?\\{').exec(conversationPane);
+    if (watcherSignature !== null) trajectoryMutant = dropCleanupTokens(trajectoryMutant, watcherSignature[0]);
+  }
+  trajectoryMutant = dropGateGuard(trajectoryMutant, 'showTrajectory');
+  assert.ok(trajectoryMutant !== conversationPane,
+    'expected trajectory cleanup mutation anchor was not found');
+  assert.throws(() => checkComposerProjectionCleanup(nativeSurface, trajectoryMutant),
+    'a trajectory switch that leaves the dock projection behind must fail the gate');
+  // 宿主清除 helper 漏摘 dock 矩形 ⇒ 判红。
+  const clearDropsRect = replaceInMethod(conversationPane, 'private clearComposerDockState(): void {',
+    'this.dropComposerSeatRect(COMPOSER_DOCK_SEAT_ID);', '');
+  assert.ok(clearDropsRect !== conversationPane,
+    'expected clearComposerDockState dock-rect mutation anchor was not found');
+  assert.throws(() => checkComposerProjectionCleanup(nativeSurface, clearDropsRect));
+  // 宿主嵌入切换：@Watch 清理与服务挂载门禁任一被拿掉 ⇒ 判红。
+  let embeddedMutant = conversationPane;
+  const embeddedWatch = /@Watch\('([^']+)'\)\s*(?:(?:@[A-Za-z]+\([^)]*\)|private|public|protected|readonly)\s*)*embedded\b/.exec(conversationPane);
+  if (embeddedWatch !== null) {
+    const embeddedMethod = new RegExp('(?:private\\s+)?' + embeddedWatch[1] + '\\s*\\([^)]*\\)\\s*(?::\\s*[^{}]+)?\\{').exec(conversationPane);
+    if (embeddedMethod !== null) embeddedMutant = dropCleanupTokens(embeddedMutant, embeddedMethod[0]);
+  }
+  embeddedMutant = dropGateGuard(embeddedMutant, 'embedded');
+  assert.ok(embeddedMutant !== conversationPane,
+    'expected embedded composer projection cleanup mutation anchor was not found');
+  assert.throws(() => checkComposerProjectionCleanup(nativeSurface, embeddedMutant),
+    'an embedded pane that leaves the dock projection behind must fail the gate');
+  // fixed 祖先偏移（will-change:transform）回归：不补偿 / 仅补偿 x / 二次累积 / 取消不恢复 ⇒ 逐一判红。
+  const DOCK_POINTER_LINE = "style.setProperty('pointer-events', interactive === true ? 'auto' : 'none', 'important');";
+  const injectPinTail = (tail) => original.replace(
+    DOCK_POINTER_LINE,
+    DOCK_POINTER_LINE + '\n\t\t' + tail);
+  // 这些静态偏移变异体模拟"没有落地后二次修正"的旧单段钉住实现：先去掉 settle 调用，
+  // 否则二次实测会把注入的固定偏移错误重新修回正确位置，变异体就无法代表目标缺陷。
+  const withoutSeatSettle = (source) => source.replaceAll(
+    '\tsettleComposerSeatPin(node, rect);\n',
+    '');
+  const dockFixedUncompensated = withoutSeatSettle(injectPinTail(
+    "style.setProperty('transform', 'none', 'important');" +
+    " style.setProperty('left', px(rect.x), 'important');" +
+    " style.setProperty('top', px(rect.y), 'important');"));
+  assert.ok(dockFixedUncompensated !== original,
+    'expected composer dock fixed-origin mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockFixedUncompensated, nativeSurface, conversationPane));
+  const dockFixedOnlyHorizontal = withoutSeatSettle(injectPinTail(
+    "style.setProperty('top', px(rect.y), 'important');"));
+  assert.ok(dockFixedOnlyHorizontal !== original,
+    'expected composer dock fixed-origin vertical mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockFixedOnlyHorizontal, nativeSurface, conversationPane));
+  const dockFixedAccumulates = withoutSeatSettle(injectPinTail(
+    "const __dockAcc = (node.__dshmFixedAcc || 0) + 280;" +
+    " node.__dshmFixedAcc = __dockAcc;" +
+    " style.setProperty('left', px(rect.x - __dockAcc), 'important');"));
+  assert.ok(dockFixedAccumulates !== original,
+    'expected composer dock fixed-origin accumulation mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockFixedAccumulates, nativeSurface, conversationPane));
+  const dockFixedCancelKeeps = original.replace(
+    "\t\t\t\t} else {\n\t\t\t\t\tstyle.removeProperty(key);\n\t\t\t\t}",
+    "\t\t\t\t} else if (key !== 'left' && key !== 'top' && key !== 'transform') {\n" +
+    "\t\t\t\t\tstyle.removeProperty(key);\n\t\t\t\t}");
+  assert.ok(dockFixedCancelKeeps !== original,
+    'expected composer dock unpin-restore mutation anchor was not found');
+  assert.throws(() => checkComposerDockSeat(dockFixedCancelKeeps, nativeSurface, conversationPane));
+  // 动态祖先位移：position:fixed 落地后祖先 748 → 770；只做首次补偿、漏掉落地后的二次修正 ⇒ 判红。
+  const dockFixedMissingSecondCorrection = original.replaceAll(
+    '\tsettleComposerSeatPin(node, rect);\n',
+    '');
+  assert.ok(dockFixedMissingSecondCorrection !== original,
+    'expected composer dock fixed second-correction mutation anchor was not found');
+  assert.ok(dockFixedMissingSecondCorrection.includes('function settleComposerSeatPin(node, rect) {'),
+    'the second-correction mutation must only drop the settle calls, not the helper');
+  assert.throws(() => checkComposerDockSeat(dockFixedMissingSecondCorrection, nativeSurface, conversationPane));
+  // composer.dock 高度探测直接量 display:contents wrapper（不量内层真实按钮）⇒ 真实 DOM 高度断言必须判红。
+  const wrapperMeasureStart = original.indexOf('function composerDockHeightProbe(sessionId) {');
+  const wrapperMeasureEnd = original.indexOf('\n}\n', wrapperMeasureStart);
+  assert.ok(wrapperMeasureStart >= 0 && wrapperMeasureEnd > wrapperMeasureStart,
+    'expected composer dock height probe function anchor was not found');
+  const wrapperMeasureMutant = original.slice(0, wrapperMeasureStart) + [
+    'function composerDockHeightProbe(sessionId) {',
+    "\tif (typeof sessionId !== 'string' || sessionId.length === 0) return 0;",
+    '\tif (composerSeatTakeoverActive(sessionId)) return 0;',
+    "\tconst owned = composerSeatOwnedNodes({ seat: COMPOSER_DOCK_SEAT, hero: false }, sessionId);",
+    '\tif (owned.length !== 1) return 0;',
+    '\tconst items = composerSeatExternalItems(owned[0]);',
+    '\tlet minTop = Infinity;',
+    '\tlet maxBottom = -Infinity;',
+    '\tfor (const item of items) {',
+    '\t\tlet rect = null;',
+    "\t\ttry { rect = typeof item.getBoundingClientRect === 'function' ? item.getBoundingClientRect() : null; } catch (error) { rect = null; }",
+    '\t\tif (rect === null || rect === undefined) continue;',
+    '\t\tconst width = Number(rect.width);',
+    '\t\tconst height = Number(rect.height);',
+    '\t\tif (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue;',
+    '\t\tconst top = Number(rect.top);',
+    '\t\tconst bottom = Number(rect.bottom);',
+    '\t\tif (!Number.isFinite(top) || !Number.isFinite(bottom) || bottom <= top) continue;',
+    '\t\tif (top < minTop) minTop = top;',
+    '\t\tif (bottom > maxBottom) maxBottom = bottom;',
+    '\t}',
+    '\tif (!Number.isFinite(minTop) || !Number.isFinite(maxBottom) || maxBottom <= minTop) return 0;',
+    '\tconst height = Math.ceil(maxBottom - minTop);',
+    '\tif (!Number.isFinite(height) || height <= 0) return 0;',
+    '\treturn Math.min(COMPOSER_DOCK_MAX_HEIGHT, height);',
+    '}',
+  ].join('\n') + original.slice(wrapperMeasureEnd + 2);
+  assert.ok(wrapperMeasureMutant !== original,
+    'expected composer dock wrapper-measure mutation to change the probe');
+  assert.throws(() => checkComposerDockSeat(wrapperMeasureMutant, nativeSurface, conversationPane));
   // 同类 marker 卡回到滚动容器（max-height + overflow:auto）⇒ 卡内插件浮层被裁，fixture 必须红。
   const ACTIONS_CARD_RULE = '[data-dshm-native-assistant-actions]{position:fixed!important;inset:auto!important;'
     + 'left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;z-index:85!important;'

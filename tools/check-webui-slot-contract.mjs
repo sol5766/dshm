@@ -109,6 +109,35 @@ const NODE_LANE_PARENT = new Map([
 ]);
 
 /**
+ * 无 via 的真实渲染点（2026-12-15 结构复核）：这四条槽曾借用 conversation.chat.node /
+ * conversation.composer 的 via，但源码结构并不构成“父槽带着子槽一起渲染”：
+ * · flow 是 ChatView 列容器（chat.node 的父容器），text-interaction 是与 flow 同列同级的兄弟；
+ * · markdown.fence 声明父槽是 conversation.view 的 hoc，运行时经 MarkdownDelegate 落在
+ *   assistant-step 的 conversation.chat.node 子树内，不能写成 node 的直接子槽；
+ * · composer.dock 直接父级是 stock InputBar（composer.bar）的 .dock 行，但改为独立
+ *   composer-seats 投影（composerDockHeight + takeComposerSeatRect），不随 composer 整卡，也不能 via bar。
+ * 因此四条都必须保持无 via，且 anchor 必须写明真实列祖先 / 兄弟 / 消息内渲染点 / 独立 dock 链路。
+ */
+const NO_VIA_RENDER_SLOTS = new Map([
+  ['conversation.chat.flow', {
+    mode: 'assistant-render',
+    anchorTokens: ['client.js', 'CHAT_BODY_SLOT_ANCHORS', 'scope: column', 'DesktopNativePluginSurface.ets', 'CHAT_BODY_SLOT_MOUNTS']
+  }],
+  ['conversation.chat.text-interaction', {
+    mode: 'assistant-render',
+    anchorTokens: ['client.js', 'CHAT_BODY_SLOT_ANCHORS', 'scope: column', '[data-text-interaction-surface]', 'DesktopNativePluginSurface.ets']
+  }],
+  ['conversation.chat.markdown.fence', {
+    mode: 'assistant-render',
+    anchorTokens: ['client.js', 'CHAT_BODY_SLOT_ANCHORS', 'scope: message', 'DesktopNativePluginSurface.ets', 'CHAT_BODY_SLOT_MOUNTS']
+  }],
+  ['conversation.composer.dock', {
+    mode: 'composer-seats',
+    anchorTokens: ['client.js', 'composerDockHeight', 'DesktopNativePluginSurface.ets', 'onComposerDockHeight', 'DesktopConversationPane.ets', 'takeComposerSeatRect']
+  }]
+]);
+
+/**
  * 家族默认分类：只写**已有原生面且有证据**的家族。
  * 新核心带来的槽位若命中这里就按家族落，否则 `unclassified` 交给下一轮人工判断。
  * 第三列是原生模式，第四列是要写进契约的理由（为什么算原生 / 已知边界）。
@@ -134,9 +163,11 @@ const FAMILIES = [
     '插件面设置模式用 renderFactorySlot 渲染原版分区正文'],
   [/^conversation\.input\.(right|overlay)$/, 'native', 'input-overlay',
     '输入浮层在同一份 input-overlay 页面里挂原版槽（右槽另把实测宽度回传原生）'],
-  [/^(conversation\.composer(\.bar|\.dock)?|conversation\.input\.(activity|attachments|model|model\.label|model\.options|model\.pane|permission|placeholder|plan)|conversation\.hero\.(agentPreset|brand\.mark|workspace|workspace\.directoryFlow))$/,
+  [/^(conversation\.composer(\.bar)?|conversation\.input\.(activity|attachments|model|model\.label|model\.options|model\.pane|permission|placeholder|plan)|conversation\.hero\.(agentPreset|brand\.mark|workspace|workspace\.directoryFlow))$/,
     'native', 'composer-seats',
     'composer / input / hero 族按精确会话在 stock [data-slot] 锚点定位并钉到原生控件几何；所有槽只有第三方真实贡献（根外部模块或根 stock + 子 data-slot/data-slot-item 外部内容）才露出，未注册逐槽回退原生'],
+  [/^conversation\.composer\.dock$/, 'native', 'composer-seats',
+    'dock 实际父级是 stock InputBar（conversation.composer.bar）的 .dock 行，但按独立 composer-seats 项投影（不写 via）：输入浮层 snapshot 上报 composerDockHeight 0..240vp（仅精确会话且存在可见第三方贡献时 >0，超高在上限内滚动），触发既有 composerSeatContribution 探测；宿主解析并回调 onComposerDockHeight，原生输入卡让位并 takeComposerSeatRect 精确命中，整卡或 bar 接管时不双绘'],
   [/^conversation\.hero\.frame$/, 'native', 'hero-frame',
     'HOC 包裹层由 hero-frame 独立隔离面承载：按精确会话（或唯一 hero 锚点）隐藏官方滚动正文、露出第三方包裹层装饰，官方正文保持原生'],
   [/^conversation\.input\.dock$/, 'native', 'composer-dock',
@@ -225,8 +256,10 @@ const FAMILIES = [
     '计划评审动作条由 plan-review-actions 载体承接：只露出真实注册的原版 renderSlot 输出，未注册保留原生动作'],
   [/^conversation\.chat\.node$/, 'native', 'assistant-render',
     '正文节点渲染扩展按节点投影；逐槽未单独核验'],
-  [/^conversation\.chat\.(flow|markdown\.fence|text-interaction)$/, 'native', 'assistant-render',
-    'assistant-render 整段原版消息面同时承载列级 flow / fence / text-interaction；宿主只按第三方注册给原版锚点打标，空注册不遮挡，会话隔离由精确 message root 保证', 'conversation.chat.node'],
+  [/^conversation\.chat\.(flow|text-interaction)$/, 'native', 'assistant-render',
+    'assistant-render 承载 ChatView 列级槽：flow 是 conversation.chat.node 的父容器，text-interaction 与 flow 同列同级（均在 conversation.view#chat 列容器内，apply.ts:243-268）；宿主只按第三方真实注册以 column scope 在已验证消息根的 [data-chat-flow] 列祖先打标，空注册不遮挡，不写 via'],
+  [/^conversation\.chat\.markdown\.fence$/, 'native', 'assistant-render',
+    '代码围栏声明父槽为 conversation.view 的 hoc（apply.ts:265），但 ChatView 的 renderCode 经 MarkdownDelegateProvider 在 assistant-step 的 AssistantMarkdown / MarkdownFenceSeat 内执行，运行时位于 conversation.chat.node 子树；宿主按第三方真实注册以 message scope 在已验证消息根内打标，官方 math/diff 不计入第三方信号，不写 via'],
   [/^conversation\.(chat\.reasoning\.content|images\.content)$/, 'native', 'assistant-render',
     'Factory 槽由 assistant-render 原版整段渲染覆盖；宿主按 factory 定义来源剔除官方默认实现，只认第三方定义并在唯一原版锚点打标', 'conversation.chat.node'],
   [/^conversation\.chat\.(reasoning\.body|message\.images)$/, 'native', 'assistant-render',
@@ -334,7 +367,7 @@ const FALLBACK_NOTES = [
   [/^(conversation\.user\.text\.node|conversation\.chat\.user\.images|conversation\.chat\.user\.content|conversation\.user\.text)$/,
     '用户节点被 USER_BEFORE_HOOK 整段替换：hook 只投影 before 链，user-node seat 子节点未保留；待 hook 扩展投影 seat children'],
   [/^conversation\.chat\.(flow|markdown\.fence|text-interaction)$/,
-    '视图级委托 / 列级浮层 / 整列容器，不在任一 seat 子树内；待 flow 列祖先选座面接入 conversation-node'],
+    'assistant-render 按 column / message scope 锚定原版列级祖先、列级兄弟或消息内围栏渲染点；这些槽不是独立 seat，回退壳不另挂'],
   [/^conversation\.input\.(attachments|left|model|model\.label|model\.options|model\.pane|permission|plan|placeholder|activity)$/,
     '原生输入区是 RichEditor 自绘（含模型选择、附件、权限与计划控件），原版这些输入子槽不在原生链上'],
   [/^(shell\.quota-notice|workspace\.toast)$/,
@@ -430,6 +463,21 @@ export function validateContract(contract, coreScan, modes) {
           const laneParent = NODE_LANE_PARENT.get(id);
           if (laneParent !== undefined && row.via !== laneParent) {
             errors.push(`${name} ${id} 的 via 必须是同模式父槽 ${laneParent}，实际 ${String(row.via)}`);
+          }
+        }
+        const pinned = NO_VIA_RENDER_SLOTS.get(id);
+        if (pinned !== undefined) {
+          if (mode !== pinned.mode) {
+            errors.push(`${name} ${id} 的承载模式必须是 ${pinned.mode}，实际 ${mode.length === 0 ? '（空）' : mode}`);
+          }
+          if (row.via !== undefined) {
+            errors.push(`${name} ${id} 的渲染结构不支持 via（实际写了 ${String(row.via)}）：必须保持独立，禁止借父槽白拿 native`);
+          }
+          const pinnedAnchor = typeof row.anchor === 'string' ? row.anchor : '';
+          for (const token of pinned.anchorTokens) {
+            if (!pinnedAnchor.includes(token)) {
+              errors.push(`${name} ${id} 的 anchor 缺少真实渲染点证据「${token}」（列祖先 / 列级兄弟 / 消息内渲染点 / 独立 dock 链路必须写清）`);
+            }
           }
         }
         if (row.via !== undefined) {
@@ -833,6 +881,71 @@ function main() {
       bodyDrift('conversation.chat.reasoning.content'));
     expectFail('家族表判原生的 conversation.images.content 退回 webui-fallback',
       bodyDrift('conversation.images.content'));
+
+    /*
+     * via 结构复核（2026-12-15）：flow / markdown.fence / text-interaction / composer.dock
+     * 都不得再借 conversation.chat.node 或 conversation.composer 的 via。错误回退、错误 via、
+     * 丢真实渲染点 anchor、以及 FAMILIES/--write 重新写出错误分类，全部必须判红。
+     */
+    const PIN_NO_VIA = new Map([
+      ['conversation.chat.flow', 'assistant-render'],
+      ['conversation.chat.markdown.fence', 'assistant-render'],
+      ['conversation.chat.text-interaction', 'assistant-render'],
+      ['conversation.composer.dock', 'composer-seats']
+    ]);
+    for (const [slotId, expectedMode] of PIN_NO_VIA) {
+      const fallback = clone();
+      const row = fallback.slots.find((entry) => entry.id === slotId);
+      if (row === undefined) { throw new Error(`变异体目标不在契约里：${slotId}`); }
+      row.surface = 'webui-fallback';
+      delete row.mode;
+      delete row.via;
+      row.note = '原生输入区没有承载原版该槽行';
+      expectFail(`复核槽 ${slotId} 退回 webui-fallback`, fallback);
+
+      const guessed = classify(slotId);
+      if (guessed.surface !== 'native' || guessed.mode !== expectedMode || guessed.via !== undefined) {
+        failures.push(`FAMILIES 对 ${slotId} 的分类漂移（应为 native / ${expectedMode} / 无 via）`);
+        console.log(`  FAIL  FAMILIES 对 ${slotId} 的分类漂移：${JSON.stringify(guessed)}`);
+      } else {
+        console.log(`  ok    家族分类：${slotId} → native / ${expectedMode} / 无 via`);
+      }
+    }
+    for (const [slotId, wrongVia] of [
+      ['conversation.chat.flow', 'conversation.chat.node'],
+      ['conversation.chat.markdown.fence', 'conversation.chat.node'],
+      ['conversation.chat.text-interaction', 'conversation.chat.node'],
+      ['conversation.composer.dock', 'conversation.composer'],
+      ['conversation.composer.dock', 'conversation.composer.bar']
+    ]) {
+      const mutated = clone();
+      const row = mutated.slots.find((entry) => entry.id === slotId);
+      if (row === undefined) { throw new Error(`变异体目标不在契约里：${slotId}`); }
+      row.via = wrongVia;
+      expectFail(`复核槽 ${slotId} 写回错误 via ${wrongVia}`, mutated);
+    }
+    for (const [slotId, badAnchor] of [
+      ['conversation.chat.flow', 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243'],
+      ['conversation.chat.markdown.fence', 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js:7813 scope: column;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:499 CHAT_BODY_SLOT_MOUNTS'],
+      ['conversation.chat.text-interaction', 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243'],
+      ['conversation.composer.dock', 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463']
+    ]) {
+      const mutated = clone();
+      const row = mutated.slots.find((entry) => entry.id === slotId);
+      if (row === undefined) { throw new Error(`变异体目标不在契约里：${slotId}`); }
+      row.anchor = badAnchor;
+      expectFail(`复核槽 ${slotId} 的 anchor 丢失真实列祖先/兄弟/消息内/独立 dock 证据`, mutated);
+    }
+    const rewritten = rebuild(contract, base);
+    for (const [slotId, expectedMode] of PIN_NO_VIA) {
+      const row = [...rewritten.slots, ...rewritten.factories].find((entry) => entry.id === slotId);
+      if (row === undefined || row.surface !== 'native' || row.mode !== expectedMode || row.via !== undefined) {
+        failures.push(`--write 重建 ${slotId} 时写回错误分类或 via`);
+        console.log(`  FAIL  --write 重建 ${slotId} 漂移：${JSON.stringify(row)}`);
+      } else {
+        console.log(`  ok    --write 重建保持：${slotId} → native / ${expectedMode} / 无 via`);
+      }
+    }
 
     /*
      * 整域回退面（第五轮）：会话头 / 会话正文两族已判原生。退回 webui-fallback 必须判红，

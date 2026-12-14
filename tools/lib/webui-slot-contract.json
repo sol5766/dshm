@@ -94,9 +94,8 @@
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
-      "via": "conversation.chat.node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
-      "note": "整列容器槽（ChatView.tsx:287）落在 assistant-render 已承载的同一份原版消息列里：宿主按 ctx.slots 真实台账只认第三方 flow 注册，并在已验证的唯一消息根列锚点上打专用标记后由 assistant-render 原样渲染；空注册不打标、不遮挡原生正文，会话隔离由精确 message root 闸门保证"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（flow 项，scope: column）与 syncChatBodySlotAnchors（从已验证消息根的 [data-chat-flow] 列祖先找唯一 [data-slot=\"conversation.chat.flow\"]）+ scanAssistantRender / applyAssistantActionsMode；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount（assistant-render）",
+      "note": "整列容器槽（ChatView 的 renderSlot('conversation.chat.flow') 位于 data-chat-flow 列容器内）是 conversation.chat.node 的父容器而非子槽（dsh-client-ui-chat/src/client/apply.ts 的 apply 中 conversation.view#chat 的 children 注册）：宿主按第三方 flow 真实注册，在已验证消息根的 [data-chat-flow] 列祖先上以 column scope 由 syncChatBodySlotAnchors 找唯一 [data-slot=\"conversation.chat.flow\"] 并打标，由 assistant-render 原样渲染同一份原版消息列；空注册不打标、不遮挡原生正文，会话隔离由 scanAssistantRender 的精确 message root 闸门保证"
     },
     {
       "id": "conversation.chat.markdown.fence",
@@ -105,9 +104,8 @@
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
-      "via": "conversation.chat.node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
-      "note": "代码围栏是视图级 HOC 委托（ChatView.tsx:118），但围栏正文就在 assistant-render 已渲染的原版消息列内：宿主按第三方 markdown.fence 真实注册给唯一原版围栏锚点打标，assistant-render 原样渲染；官方 math/diff 层不计入第三方信号"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（markdown.fence 项，scope: message）与 syncChatBodySlotAnchors（在已验证消息根内找唯一 [data-slot=\"conversation.chat.markdown.fence\"]）+ scanAssistantRender / applyAssistantActionsMode；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount（assistant-render）",
+      "note": "代码围栏声明为 conversation.view 的 hoc 子槽（dsh-client-ui-chat/src/client/apply.ts 的 apply 中 conversation.view#chat 的 children 注册），ChatView 的 renderCode 经 MarkdownDelegateProvider 在 assistant-step 的 AssistantMarkdown / MarkdownText / MarkdownFenceSeat 内执行，运行时渲染点位于 conversation.chat.node 子树内（不在 conversation.view 直接层）；宿主按第三方 markdown.fence 真实注册以 message scope 由 syncChatBodySlotAnchors 在已验证消息根内锚定唯一原版围栏打标，assistant-render 原样渲染；官方 math/diff 不计入第三方信号"
     },
     {
       "id": "conversation.chat.message.images",
@@ -145,9 +143,8 @@
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
-      "via": "conversation.chat.node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6472;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
-      "note": "列级文本交互浮层（ChatView.tsx:292-294）与原版消息列同级：宿主只认第三方 text-interaction 注册，在精确消息根所在列的 [data-text-interaction-surface] 唯一锚点上打标，assistant-render 原样渲染；空注册不打标"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（text-interaction 项，scope: column）与 syncChatBodySlotAnchors（从已验证消息根的 [data-chat-flow] 列祖先找唯一 [data-text-interaction-surface]）+ scanAssistantRender / applyAssistantActionsMode；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount（assistant-render）",
+      "note": "列级文本交互浮层声明为 conversation.view 的 keyed 子槽（dsh-client-ui-chat/src/client/apply.ts 的 apply 中 conversation.view#chat 的 children 注册），在 ChatView 中与 flow 同列同级、位于 flow 出口之后（[data-text-interaction-surface] 容器内由 textInteraction.active 触发 renderSlot('conversation.chat.text-interaction')），不在 conversation.chat.node 子树内；宿主只认第三方 text-interaction 注册，以 column scope 由 syncChatBodySlotAnchors 在精确消息根所在列的 [data-text-interaction-surface] 唯一锚点上打标，assistant-render 原样渲染；空注册不打标"
     },
     {
       "id": "conversation.chat.turnTail",
@@ -204,8 +201,8 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "via": "conversation.composer",
-      "note": "dock 槽在 stock InputBar 的 .dock 行内；composer 链被外部插件接管时随整卡原版内容在原位置渲染。它是 list：stock 自己注册 activity / usage 两颗官方药丸，第三方注册（Input History return null、maid-atelier 仅 CSS）没有可见控件；按 scoped-slots.tsx 的 [data-slot-item] children 判定，空包装不算注册。因此不单独定位，没有接管时原生继续用自己的 dock 投影（Todo / 队列 / 目标 / 时间线），不重复加载"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 COMPOSER_DOCK_SEAT / composerDockHasContribution / composerDockHeightProbe / composerSeatContributionProbe 与 inputOverlaySnapshot 的 composerDockHeight；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 composer-seats 模式（DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS）/ onComposerDockHeight(session, height) 解析回调；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 receiveComposerDockHeight / composerDockExtent 原生输入卡让位与 takeComposerSeatRect('conversation.composer.dock')",
+      "note": "dock 槽实际直接父级是 stock InputBar（conversation.composer.bar 的 list 子槽，InputBar 的 css.dock 行 renderSlot('conversation.composer.dock')；composer 链被接管时 fallback display:none），不是 conversation.composer 随整卡渲染，因此不写 via，改为独立 composer-seats 项：inputOverlaySnapshot 经 composerDockHeightProbe 上报 composerDockHeight（0..240vp，仅精确会话且存在可见第三方贡献时 >0，内容超高在上限内滚动），触发既有 composerSeatContributionProbe / composerDockHasContribution 探测；宿主解析并经 onComposerDockHeight(session,height) 回调，DesktopConversationPane 的 receiveComposerDockHeight / composerDockExtent 在原生输入卡适当位置让出该高度并 takeComposerSeatRect 精确命中，只在真实可见且 ready 时接收矩形内点击；其余官方 ArkUI 按钮、原版扩展与旧 composer-dock 菜单保持，整卡或 bar 接管时不可双绘"
     },
     {
       "id": "conversation.header",
