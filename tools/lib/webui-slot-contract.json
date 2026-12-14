@@ -115,7 +115,7 @@
       "surface": "native",
       "mode": "assistant-render",
       "via": "conversation.chat.node",
-      "note": "assistant-step 节点注册树声明的图片正文子槽（register-node-renderers.ts:64），渲染点在 AssistantMarkdown.tsx:127，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版图片渲染器"
+      "note": "assistant-step 节点注册树声明的图片正文子槽（dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers），渲染点在 dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx 的 AssistantMarkdown 内 renderSlot('conversation.chat.message.images')，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版图片渲染器"
     },
     {
       "id": "conversation.chat.node",
@@ -134,7 +134,7 @@
       "surface": "native",
       "mode": "assistant-render",
       "via": "conversation.chat.node",
-      "note": "assistant-step 节点注册树声明的推理正文子槽（register-node-renderers.ts:63），渲染点在 ReasoningRow.tsx:80，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版推理渲染器"
+      "note": "assistant-step 节点注册树声明的推理正文子槽（dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers），渲染点在 dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx 的 ReasoningRow 内 renderSlot('conversation.chat.reasoning.body')，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版推理渲染器"
     },
     {
       "id": "conversation.chat.text-interaction",
@@ -171,7 +171,7 @@
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "user-images",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
       "note": "UserMessageNodeView 在 user-images 模式只把每个图片附件交给原版 renderSlot('conversation.chat.user.images')；宿主按槽名做第三方注册检测，未注册不点亮、原生气泡照常显示"
     },
     {
@@ -181,7 +181,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "composer 链按精确注入会话在 stock [data-slot=conversation.composer] 锚点定位；仅当 data-plugin 是非官方外部模块（真实接管）才钉到原生输入卡几何，否则保持原生 composer"
     },
     {
@@ -191,7 +191,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "输入 bar 槽按同一锚点定位；外部接管且整卡 composer 未接管时钉到原生输入卡几何，composer 已接管时由整卡承载（bar 槽让位）"
     },
     {
@@ -230,7 +230,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "hero 预设槽只有真实原版内容时钉到原生预设选择器几何；未就绪即隐藏原生让位取消、回退原生选择器"
     },
     {
@@ -240,7 +240,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "hero 品牌标由原版 brand.mark 槽在原生品牌位钉住，原生 logo 仅在槽就绪时让位；空槽回退原生 logo"
     },
     {
@@ -268,7 +268,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "hero 工作区槽按精确会话锚点钉到原生 hero 行几何；只有真实原版内容时露出，空槽回退原生 hero"
     },
     {
@@ -288,7 +288,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "输入活动槽按精确会话锚点钉到原生语音活动位；就绪时隐藏原生语音控件，空槽回退原生"
     },
     {
@@ -298,7 +298,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "附件条槽按精确会话锚点钉到原生附件条几何；就绪时隐藏原生附件条，空槽回退原生"
     },
     {
@@ -326,7 +326,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "模型座槽按精确会话锚点钉到原生模型药丸几何；就绪时隐藏原生模型选择器（原版含其两级菜单），未就绪回退原生"
     },
     {
@@ -375,7 +375,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "权限药丸槽按精确会话锚点钉到原生权限药丸几何；就绪时隐藏原生药丸，未就绪回退原生"
     },
     {
@@ -385,7 +385,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "占位链在原版编辑器内联渲染；有真实内容时钉到原生编辑器正文几何，未就绪（或原版草稿非空）回退原生占位"
     },
     {
@@ -395,7 +395,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:8398;entry/src/main/ets/desktop/DesktopConversationPane.ets:6463",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
       "note": "计划药丸槽按精确会话锚点钉到原生计划药丸几何；就绪时隐藏原生药丸，未就绪回退原生"
     },
     {
@@ -527,7 +527,7 @@
       "owner": "dsh-client-ui-trajectory",
       "surface": "native",
       "mode": "trajectory-node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6467;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:165;entry/src/main/ets/desktop/DesktopConversationPane.ets:6173",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_TRAJECTORY_NODE / TRAJECTORY_ROW_SELECTOR / seatFamilyRegistered；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 DesktopTrajectoryPane / trajectory-node 透明宿主挂载",
       "note": "trajectory 独立视图族：原生轨迹视图打开时，会话面板挂透明宿主（插件优先）并把原生 DesktopTrajectoryPane 留在下层兜底；宿主把页面切到原版轨迹视图（view id trajectory，pack 的会话头钩子对 trajectory-node 放行），再把每行 tr[data-trajectory-row-key] 做可重入标记（data-chat-flow-kind=trajectory + data-chat-node-key），且只给首个已核验 seat 挂可见属性，卸载时只摘自己写过的属性。核心锚点 TrajectoryTable.tsx:1339/:1693"
     },
     {
@@ -537,7 +537,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "user-text-node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
       "note": "user-text-node 模式用原版 conversation.user.text 工厂渲染目标消息文本，节点分派仍由原版 renderSlot('conversation.user.text.node') 完成；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
     },
     {
@@ -1380,15 +1380,15 @@
       "surface": "native",
       "mode": "assistant-render",
       "via": "conversation.chat.node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6481;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
-      "note": "Factory 槽（ReasoningContent.tsx:59）：宿主按 ctx.slots.factory 的定义来源判定第三方（核心默认 Body 被剔除），命中后在 assistant-render 已渲染的原版推理正文里给唯一 content 锚点打标；会话隔离沿用精确 message root 闸门"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（conversation.chat.reasoning.content 项，scope: message） / ASSISTANT_RENDER_CHAT_FACTORY_SLOTS / hasThirdPartyFactoryRegistration / syncChatBodySlotAnchors；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER / CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount",
+      "note": "Factory 槽（dsh-client-ui-chat/src/client/chat/ReasoningContent.tsx 的 ReasoningContent / DefaultReasoningBody，由 dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers 注册）：宿主按 ctx.slots.factory 的定义来源判定第三方（核心默认 Body 被剔除），命中后在 assistant-render 已渲染的原版推理正文里给唯一 content 锚点打标；会话隔离沿用精确 message root 闸门"
     },
     {
       "id": "conversation.chat.user.content",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "user-content",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
       "note": "user-content 模式只对目标用户消息调原版 renderFactorySlot('conversation.chat.user.content')；原版工厂内部的图片 / 文本 / 引用子槽照旧分派，宿主按本槽的第三方注册决定是否点亮"
     },
     {
@@ -1405,8 +1405,8 @@
       "surface": "native",
       "mode": "assistant-render",
       "via": "conversation.chat.node",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6481;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:243",
-      "note": "Factory 槽被消息 / 用户 / 轨迹三种表面共用：assistant-render 原版整段渲染本身覆盖这些表面，宿主只按第三方 factory 定义点亮并在唯一图片 content 锚点打标；官方 ui-attachment 默认图库不计入第三方信号，未注册不遮挡"
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（conversation.images.content 项，scope: message） / ASSISTANT_RENDER_CHAT_FACTORY_SLOTS / hasThirdPartyFactoryRegistration（剔除官方 ui-attachment 定义） / syncChatBodySlotAnchors；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER / CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount",
+      "note": "Factory 槽由 dsh-client-ui-attachment/src/client/index.ts 的 apply 注册声明在 conversation 域（owner 仍记 SlotMap 声明包 dsh-client-ui-conversation），组件 MessageImagesContent / MessageImages 位于 dsh-client-ui-attachment/src/client/MessageImages.tsx；该槽被消息 / 用户 / 轨迹三种表面共用：assistant-render 原版整段渲染本身覆盖这些表面，宿主只按第三方 factory 定义点亮并在唯一图片 content 锚点打标；官方 ui-attachment 默认图库不计入第三方信号，未注册不遮挡"
     },
     {
       "id": "conversation.session.panel.details",
@@ -1429,7 +1429,7 @@
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "user-text",
-      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js:6558;entry/src/main/ets/desktop/DesktopNativePluginSurface.ets:152",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
       "note": "user-text 模式对目标用户消息调原版 renderFactorySlot('conversation.user.text')，文本解析保持原版；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
     },
     {
