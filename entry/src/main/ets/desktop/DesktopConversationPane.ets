@@ -1,4 +1,4 @@
-import { Speaker, TrajectoryItem } from 'appstate';
+import { Speaker, TrajectoryItem, Fs, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
 import { CommonModifier, curves, LengthMetrics } from '@kit.ArkUI';
 import { unifiedDataChannel } from '@kit.ArkData';
@@ -1422,7 +1422,7 @@ export struct DesktopConversationPane {
   private SessionPanelSectionGrip(id: DesktopSessionPanelSectionId) {
     Button('', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key('desktopSessionPanelSectionGrip-' + id).id('desktopSessionPanelSectionGrip-' + id)
-      .width(24).height(24).padding(0).borderRadius(6).focusOnTouch(true)
+      .width(24).height(24).padding(0).borderRadius(Radius.XS).focusOnTouch(true)
       .backgroundImage($r('app.media.dsh_model_drag_handle'), ImageRepeat.NoRepeat)
       .backgroundImageSize({ width: 14, height: 14 }).backgroundImagePosition(Alignment.Center)
       .accessibilityText(this.sessionPanelGripDescription(id))
@@ -1446,12 +1446,12 @@ export struct DesktopConversationPane {
   @Builder
   private SessionPanelSectionHeader(id: DesktopSessionPanelSectionId) {
     Row({ space: 6 }) {
-      Text(this.sessionPanelSectionLabel(id)).fontSize(12).fontWeight(FontWeight.Medium)
+      Text(this.sessionPanelSectionLabel(id)).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
         .lineHeight(18).fontColor($r('sys.color.font_secondary')).maxLines(1)
       if (id !== 'background-jobs') {
         Text(this.sessionPanelProgress(id)).key('desktopSessionPanelSectionProgress-' + id)
           .layoutWeight(1).textAlign(TextAlign.End)
-          .fontSize(12).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       } else {
         Blank().layoutWeight(1)
@@ -1577,7 +1577,7 @@ export struct DesktopConversationPane {
         if (this.pluginCommandEntryAvailable() && !this.showsNewSessionHero()) {
           Button($r('app.string.desktop_native_plugin_session_panel_title'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopOpenOriginalSessionPanel')
-            .fontSize(12)
+            .fontSize(Fs.CAPTION)
             .height(30)
             .onClick((): void => { this.openOriginalSessionPanel(); })
         }
@@ -3771,11 +3771,11 @@ export struct DesktopConversationPane {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
           Image($r('app.media.dsh_team_users_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          Text(this.conversationCopy.teamCollaboration).fontSize(13).fontWeight(FontWeight.Medium)
+          Text(this.conversationCopy.teamCollaboration).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
           Text(row.completed < 0 ? this.conversationCopy.running : row.outcome === 'error' ?
             (row.text ? this.conversationCopy.failedPrefix + row.text.trim().split('\n')[0] :
               this.conversationCopy.failed) : row.text || this.conversationCopy.completed)
-            .fontSize(13).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(row.outcome === 'error' ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
           if (row.text && (row.outcome === 'error' || row.text.includes('\n'))) {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
@@ -3801,7 +3801,7 @@ export struct DesktopConversationPane {
         .scrollable(ScrollDirection.Vertical).scrollBar(BarState.Auto)
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .margin({ left: 4, top: 4, bottom: 4 })
-        .borderRadius(16).border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+        .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
         .backgroundColor($r('app.color.markdown_code_block_fill'))
       }
     }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).alignItems(HorizontalAlign.Start)
@@ -3811,15 +3811,15 @@ export struct DesktopConversationPane {
   private CommandCard(row: DesktopCommandRecord) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
-        Text(`/${row.name}${row.args.trim() ? ' ' + row.args.trimStart() : ''}`).fontSize(14).fontWeight(FontWeight.Medium)
+        Text(`/${row.name}${row.args.trim() ? ' ' + row.args.trimStart() : ''}`).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1).copyOption(CopyOptions.LocalDevice)
         Text(row.completed < 0 ? this.conversationCopy.running :
           (row.outcome === 'success' ? this.conversationCopy.done : this.conversationCopy.failedShort))
-          .fontSize(12).fontColor($r('sys.color.font_secondary'))
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }.width('100%')
       if (row.text) { MarkdownRenderer({ text: row.text, onLink: this.onLink, typography: this.typography }) }
     }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).alignItems(HorizontalAlign.Start).padding(12)
-      .borderRadius(12).backgroundColor($r('app.color.workspace_panel'))
+      .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
   }
 
   private visibleInteraction(): DesktopInteraction[] {
@@ -3942,23 +3942,23 @@ export struct DesktopConversationPane {
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
         .backgroundColor($r('app.color.desktop_card_tile_fill'))
         Column({ space: 2 }) {
-          Text(plan.title).fontSize(13).lineHeight(20).fontWeight(FontWeight.Medium)
+          Text(plan.title).fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.conversationCopy.planDocument).fontSize(10).lineHeight(16)
+          Text(this.conversationCopy.planDocument).fontSize(Fs.CAPTION_XS).lineHeight(16)
             .fontColor($r('sys.color.font_tertiary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1).alignItems(HorizontalAlign.Start)
         // 「打开」是 28 高的胶囊：12/18、padding 4·8、r8、0.5 l3 边、floating-fill 底。
-        Text(this.conversationCopy.open).fontSize(12).lineHeight(18).height(28).maxLines(1)
+        Text(this.conversationCopy.open).fontSize(Fs.CAPTION).lineHeight(18).height(28).maxLines(1)
           .fontColor($r('sys.color.font_primary')).padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          .borderRadius(8).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .backgroundColor($r('app.color.desktop_workspace_landing_fill'))
       }.width('100%')
     }
     .width('100%').height(60).constraintSize({ maxWidth: this.transcriptContentWidth() })
-    .padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(16)
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(Radius.L)
     .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
     .backgroundColor(this.planCardHover === plan.callId ?
       $r('app.color.desktop_card_fill_hover') : $r('app.color.desktop_card_fill'))
@@ -4013,16 +4013,16 @@ export struct DesktopConversationPane {
   private TeamDisableDialog(owner: string) {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
-        Text(this.conversationCopy.confirmDisableTeam).fontSize(20).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(30).height(30).padding(0).accessibilityText(this.conversationCopy.close).enabled(!this.teamSaving)
           .onClick((): void => { this.closeTeamDialog(); })
       }.width('100%')
-      Text(this.conversationCopy.disableTeamEffect).fontSize(14).lineHeight(22)
-      Text(this.conversationCopy.disableTeamCost).fontSize(14).lineHeight(22)
+      Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(22)
+      Text(this.conversationCopy.disableTeamCost).fontSize(Fs.SECONDARY).lineHeight(22)
         .fontColor($r('sys.color.font_secondary'))
-      if (this.teamProblem) { Text(this.teamProblem).key('desktopTeamDisableError').fontSize(13).lineHeight(20).fontColor($r('sys.color.warning')) }
+      if (this.teamProblem) { Text(this.teamProblem).key('desktopTeamDisableError').fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.warning')) }
       Row({ space: 8 }) {
         Button(this.conversationCopy.cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTeamDisableCancel').defaultFocus(true)
@@ -4214,7 +4214,7 @@ export struct DesktopConversationPane {
     // `.tab { min-height: 35px; padding: 10px 10px 9px }`（同文件:265-267）的 35 含上下负 margin，
     // 占位行仍是 25，2px 激活条（.tab::after，:277-286）留在 25 高盒内。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Text(label).fontSize(13).fontWeight(FontWeight.Medium)
+      Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         .fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
     }.key(key).height(25).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
       .border({ width: { bottom: 2 }, color: this.showTrajectory === trajectory ? $r('sys.color.brand') : Color.Transparent })
@@ -4567,13 +4567,13 @@ export struct DesktopConversationPane {
           Button($r('app.string.desktop_reply_original_render'))
             .key('desktopOpenOriginalAssistantRender-' + (item.replyTail?.messageId ?? ''))
             .type(ButtonType.Normal)
-            .fontSize(12)
+            .fontSize(Fs.CAPTION)
             .height(24)
             .padding({ left: 8, right: 8 })
             .fontColor($r('sys.color.font_tertiary'))
             .backgroundColor(Color.Transparent)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
-            .borderRadius(6)
+            .borderRadius(Radius.XS)
             .alignSelf(ItemAlign.Start)
             .onClick((): void => {
               const tail = item.replyTail;
@@ -4587,7 +4587,7 @@ export struct DesktopConversationPane {
         if (this.showAiDisclosure(item)) {
           Text($r('app.string.desktop_ai_disclosure'))
             .key('desktopAiDisclosure-' + (item.replyTail?.messageId ?? ''))
-            .fontSize(12).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
             .height(16)
             .accessibilityText($r('app.string.desktop_ai_disclosure'))
             .alignSelf(ItemAlign.Start)
@@ -4602,13 +4602,13 @@ export struct DesktopConversationPane {
                 Button('原版卡片')
                   .key('desktopReplyOriginalCard-' + card.id)
                   .type(ButtonType.Normal)
-                  .fontSize(12)
+                  .fontSize(Fs.CAPTION)
                   .height(24)
                   .padding({ left: 8, right: 8 })
                   .fontColor($r('sys.color.font_tertiary'))
                   .backgroundColor(Color.Transparent)
                   .border({ width: 0.5, color: $r('app.color.workspace_border') })
-                  .borderRadius(6)
+                  .borderRadius(Radius.XS)
                   .onClick((): void => {
                     const tail = item.replyTail;
                     const session = this.snapshot?.sessionId ?? '';
@@ -4769,7 +4769,7 @@ export struct DesktopConversationPane {
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.sendCancelVisible) {
         Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopComposerSendCancel').height(26).fontSize(12).focusOnTouch(false)
+          .key('desktopComposerSendCancel').height(26).fontSize(Fs.CAPTION).focusOnTouch(false)
           .onClick((): void => { this.onSendCancel(); })
       }
     }
@@ -5007,8 +5007,8 @@ export struct DesktopConversationPane {
         if (interrupted) {
           // 中断标记是安静的小标签：11/18、左右 6、r8、interactive-bg-hover 底（AssistantMarkdown.module.css:76-84）。
           Text($r('app.string.desktop_transcript_process_stopped')).key('desktopInterruptedReply-' + item.id)
-            .fontSize(11).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
-            .padding({ left: 6, right: 6 }).borderRadius(8)
+            .fontSize(Fs.MICRO).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+            .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
             .backgroundColor($r('app.color.desktop_hover_fill'))
         }
       }
@@ -5084,7 +5084,7 @@ export struct DesktopConversationPane {
       // 用户气泡的底色是专用 token --dsw-specific-bubble（UserMessageBubble.module.css:3）：
       // 浅色 #EDF3FE（design-platform.css:29 的 deepseek-50）、暗色 #2C2C2E（:461 的 neutral-bluish-850）。
       // 原先借用 workspace_panel（浅色 #F4F5F6），在白色画布上几乎看不出气泡。
-      .constraintSize({ maxWidth: this.userBubbleMaxWidth() }).borderRadius(20)
+      .constraintSize({ maxWidth: this.userBubbleMaxWidth() }).borderRadius(Radius.XL)
       // 行高 22：UserMessageBubble.module.css:7 的 line-height，多行消息的气泡高度才一致。
       .lineHeight(22)
       .backgroundColor($r('app.color.user_bubble_fill'))
@@ -5425,7 +5425,7 @@ export struct DesktopConversationPane {
                   Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Image($r('app.media.dsh_dock_close_inverse')).width(10).height(10).supportSvg2(true)
                       .accessibilityLevel('no')
-                  }.key('desktopRemoveAttachment-' + item.receiptId).width(18).height(18).padding(0).borderRadius(999)
+                  }.key('desktopRemoveAttachment-' + item.receiptId).width(18).height(18).padding(0).borderRadius(Radius.PILL)
                     .margin({ top: 4, right: 4 }).backgroundColor($r('app.color.desktop_attachment_remove_fill'))
                     .opacity(this.hoverPointer && this.draftAttachmentHover !== item.receiptId ? 0 : 1)
                     .enabled(!this.busy)
@@ -5440,7 +5440,7 @@ export struct DesktopConversationPane {
                   DesktopAttachmentFile({ filename: item.name, bytes: item.bytes })
                   Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                     Image($r('app.media.dsh_dock_close')).width(13).height(13).supportSvg2(true).accessibilityLevel('no')
-                  }.key('desktopRemoveAttachment-' + item.receiptId).width(26).height(26).padding(0).borderRadius(6)
+                  }.key('desktopRemoveAttachment-' + item.receiptId).width(26).height(26).padding(0).borderRadius(Radius.XS)
                     .enabled(!this.busy)
                     .accessibilityText(desktopConversationTemplate(this.conversationCopy.removeAttachment, item.name))
                     .onClick((): void => { this.onRemoveAttachment(item.receiptId); })
@@ -5461,7 +5461,7 @@ export struct DesktopConversationPane {
         .key('desktopSlashComposer').id(this.composerFocusTarget()).enterKeyType(EnterKeyType.Send)
         .width('100%').constraintSize({ minHeight: this.showsNewSessionHero() ? COMPOSER_HERO_MIN_HEIGHT : COMPOSER_MIN_HEIGHT,
           maxHeight: COMPOSER_MAX_HEIGHT })
-        .borderRadius(16).padding({ left: 14, right: 12, top: 4 }).barState(BarState.Auto)
+        .borderRadius(Radius.L).padding({ left: 14, right: 12, top: 4 }).barState(BarState.Auto)
         .backgroundColor(Color.Transparent)
         .allowDrop(DESKTOP_ATTACHMENT_DROP_TYPES)
         .onDragEnter((): void => { this.attachmentOver = this.composerAttachmentIntakeAvailable(); })
@@ -5738,7 +5738,7 @@ export struct DesktopConversationPane {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_browser_chevron_left_outline')).width(12).height(12).supportSvg2(true)
               if (!this.compactHeader) {
-                Text(this.subagentParentTitle()).fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(this.subagentParentTitle()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               }
             }
           }.key('desktopSubagentParent').height(28).constraintSize({ maxWidth: 140 }).focusOnTouch(false)
@@ -5757,9 +5757,9 @@ export struct DesktopConversationPane {
           // WebUI 的 .crumb 自身带 4/8 内边距与 radius-md 12 圆角，集群的 -4 外边距抵消后文字落在
           // 20 + 8 = 28（ConversationRoot.module.css:143-157）；当前会话是 .crumbCurrent，
           // 没有 hover 底色（:165-169），所以只补内边距和圆角。
-          Text(this.title).fontSize(14).fontWeight(FontWeight.Medium).lineHeight(20)
+          Text(this.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(20)
             .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(12)
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.M)
             .visibility(this.blankHeaderChrome() ? Visibility.Hidden : Visibility.Visible)
             .key('desktopConversationTitleMenu').id(this.composerFocusId + '-title')
             .focusable(this.sessionTitleActions.length > 0 || this.hasSessionOpenInApp()).tabIndex(0).focusOnTouch(false)
@@ -5791,7 +5791,7 @@ export struct DesktopConversationPane {
           // headerUtilities 插槽与 contextMenu.button 实测 54 设备像素 ≈ 28vp）；原生原先一律 34，比 WebUI 大一号。
           if (this.embedded) {
             Button(this.conversationCopy.mainArea, { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .fontSize(12).height(28).focusOnTouch(false)
+              .fontSize(Fs.CAPTION).height(28).focusOnTouch(false)
               .key('desktopDockChatPromote').accessibilityText(this.conversationCopy.openInMainArea).onClick(this.onOpenMain)
           } else {
             if (this.snapshot?.sessionId) {
@@ -5894,7 +5894,7 @@ export struct DesktopConversationPane {
         // ChatView.module.css:212-216 的 .hint，列顶 16 是 .scroll 的 padding，:32）；
         // 原生此前是一个贴左缘的 22 转圈，形态与位置都与参考不同。
         Row() {
-          Text($r('app.string.desktop_chat_open_loading')).fontSize(13).lineHeight(18)
+          Text($r('app.string.desktop_chat_open_loading')).fontSize(Fs.COMPACT).lineHeight(18)
             .fontColor($r('sys.color.font_tertiary'))
         }.width('100%').justifyContent(FlexAlign.Center).padding({ top: TRANSCRIPT_VERTICAL_INSET })
       }
@@ -6055,14 +6055,14 @@ export struct DesktopConversationPane {
                 } else if (desktopCordisAction(this.snapshot?.preparingTool ?? '')) {
                   Image(desktopCordisCardIcon(desktopCordisAction(this.snapshot?.preparingTool ?? '')))
                     .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-                  Text(desktopCordisCardTitle(desktopCordisAction(this.snapshot?.preparingTool ?? ''))).fontSize(14)
+                  Text(desktopCordisCardTitle(desktopCordisAction(this.snapshot?.preparingTool ?? ''))).fontSize(Fs.SECONDARY)
                     .fontColor($r('sys.color.brand'))
                   LoadingProgress().key('desktopCordisPreparing-' + this.snapshot?.preparingTool).width(14).height(14)
                     .accessibilityText($r('app.string.desktop_cordis_card_preparing'))
                 } else {
                   LoadingProgress().width(16).height(16)
                   Text(desktopConversationTemplate(this.conversationCopy.preparing,
-                    this.snapshot?.preparingTool ?? '')).fontSize(13)
+                    this.snapshot?.preparingTool ?? '')).fontSize(Fs.COMPACT)
                 }
               }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).padding({ left: 7 })
             }
@@ -6186,11 +6186,11 @@ export struct DesktopConversationPane {
           Row({ space: 8 }) {
             if (this.snapshot?.historyRepair === 'loading') {
               LoadingProgress().width(14).height(14).accessibilityLevel('no')
-              Text($r('app.string.desktop_history_repair_loading')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+              Text($r('app.string.desktop_history_repair_loading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
             } else {
-              Text($r('app.string.desktop_history_repair_failed')).fontSize(13).fontColor($r('sys.color.font_secondary'))
+              Text($r('app.string.desktop_history_repair_failed')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
               Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .key('desktopHistoryRepairRetry').fontSize(13)
+                .key('desktopHistoryRepairRetry').fontSize(Fs.COMPACT)
                 .onClick((): void => { this.snapshot?.retryHistoryRepair?.(); })
             }
           }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() })
@@ -6243,26 +6243,26 @@ export struct DesktopConversationPane {
             .key('desktopQuestionResume-' + row.callId).onClick((): void => { this.onQuestionResume(row.id); })
         }, (row: DesktopInteraction): string => row.id)
       } else if (this.snapshot?.waitingForInput) {
-        Text(this.conversationCopy.waitingForInput).fontSize(13).fontColor($r('sys.color.font_secondary')).padding(8)
+        Text(this.conversationCopy.waitingForInput).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(8)
       }
       if (this.sendNotice || this.sendNoticeKey || this.paletteNotice || this.paletteNoticeKey ||
         this.commandError || this.snapshot?.error) {
         Row({ space: 8 }) {
           Column({ space: 2 }) {
             Text(this.sendNoticeValue())
-              .fontSize(13).lineHeight(20).fontColor($r('sys.color.warning')).width('100%')
+              .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.warning')).width('100%')
               .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
               .key('desktopComposerSendNotice')
             if (this.sendProblem.length > 0) {
               Text(this.sendProblem)
-                .fontSize(12).lineHeight(17).fontColor($r('sys.color.font_secondary')).width('100%')
+                .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_secondary')).width('100%')
                 .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .key('desktopComposerSendProblem')
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (this.sendCancelVisible && this.sendNotice) {
             Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopComposerSendCancel').height(26).fontSize(12).focusOnTouch(false)
+              .key('desktopComposerSendCancel').height(26).fontSize(Fs.CAPTION).focusOnTouch(false)
               .accessibilityText(this.conversationCopy.cancelSend)
               .onClick((): void => { this.onSendCancel(); })
           }
@@ -6309,13 +6309,13 @@ export struct DesktopConversationPane {
             Row({ space: 8 }) {
               Text(this.snapshot?.subagent?.mode === 'one-shot' ?
                 this.conversationCopy.oneShotSubagent : this.conversationCopy.readOnlySubagent)
-                .fontSize(13).lineHeight(20).fontWeight(510).fontColor($r('sys.color.font_primary'))
+                .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(510).fontColor($r('sys.color.font_primary'))
               Text(this.snapshot?.subagent?.mode === 'one-shot' ?
                 this.conversationCopy.oneShotSubagentHint : this.conversationCopy.readOnlySubagentHint)
-                .fontSize(13).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
+                .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_tertiary'))
             }.width('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
             .constraintSize({ minHeight: 54 }).padding({ left: 16, right: 16, top: 10, bottom: 10 })
-            .borderRadius(16).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+            .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
             .backgroundColor($r('app.color.desktop_workspace_landing_fill'))
           }.key('desktopSubagentReadOnly').width('100%').constraintSize({ maxWidth: this.composerContentWidth() })
             .padding({ left: 24, right: 24, bottom: 20 })
