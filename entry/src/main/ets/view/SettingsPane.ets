@@ -983,7 +983,7 @@ export struct SettingsPane {
         Row({ space: 8 }) {
           Button($r('app.string.desktop_plugin_fields_native'), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginViewNative').height(32).fontSize(12).focusOnTouch(false)
-            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(8)
+            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .enabled(this.nativePluginFieldsAvailable())
             .backgroundColor(this.useNativePluginFields() ? $r('sys.color.brand') : Color.Transparent)
             .border({ width: this.useNativePluginFields() ? 0 : 0.5, color: $r('app.color.workspace_border') })
@@ -991,7 +991,7 @@ export struct SettingsPane {
             .onClick((): void => { this.pluginInterfaceNative = true; })
           Button($r('app.string.desktop_plugin_fields_web'), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginViewWeb').height(32).fontSize(12).focusOnTouch(false)
-            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(8)
+            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .backgroundColor(!this.useNativePluginFields() ? $r('sys.color.brand') : Color.Transparent)
             .border({ width: !this.useNativePluginFields() ? 0 : 0.5, color: $r('app.color.workspace_border') })
             .fontColor(!this.useNativePluginFields() ? Color.White : $r('sys.color.font_primary'))

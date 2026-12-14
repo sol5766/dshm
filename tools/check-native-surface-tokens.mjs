@@ -24,7 +24,11 @@
  *   6. `DesktopPluginSettings.ets` 三张原生卡与 WebUI `.card` 同档：import 令牌、
  *      `DESKTOP_RADIUS_XL` ≥ 3 处、含 `desktop_hairline_l4`，不得回到 `.padding(16).borderRadius(12)`；
  *   7. 四个页面合计 `.hoverEffect(HoverEffect.Highlight)` ≥ 8 处；
- *   8. `--root <目录>` 指定受检根目录（默认脚本所在目录的上级）；`--self-test`
+ *   8. 插件槽承载面（原生菜单卡 / 空态卡 / 状态卡）走 glass 浮层材料；
+ *   9. 桌面 chrome 的 hover wash 取 `desktop_surface_hover`，不回实色 `workspace_selection`；
+ *   10. 危险菜单行（插件槽菜单 + 原生右键菜单）取 `desktop_surface_hover_danger`；
+ *   11. 右坞浮板外壳对齐 WebUI `.float`（28 圆角 / bg-layer-2 / 0.5 l2 描边 / prominent 阴影）；
+ *   12. `--root <目录>` 指定受检根目录（默认脚本所在目录的上级）；`--self-test`
  *      在临时目录复制受检文件、逐个变异并断言判红，用完自清。
  *
  * 退出码：0 通过；1 判红；3 自检有变异体没判红（门禁没牙）。
@@ -62,6 +66,7 @@ const FILES = {
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   pluginSurface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
+  menuList: 'entry/src/main/ets/desktop/DesktopMenuList.ets',
 };
 
 /**
@@ -89,6 +94,9 @@ const TOKENS = [
     webui: 'WebUI `--dsw-menu-surface-fill`：base rgba(252,253,254,0.7) / dark rgba(48,49,54,0.64)' },
   { name: 'desktop_surface_hover', base: '#0F263148', dark: '#14FFFFFF',
     webui: 'WebUI `--dsw-alias-interactive-bg-hover`：base rgba(38,49,72,0.06) / dark rgba(255,255,255,0.08)' },
+  { name: 'desktop_surface_hover_danger', base: '#0DEC1313', dark: '#26F25A5A',
+    webui: 'WebUI `--dsw-alias-interactive-bg-hover-danger`：base rgba(236,19,19,0.05) / dark rgba(242,90,90,0.15)'
+      + '（Menu.module.css `.danger:hover`）' },
   { name: 'desktop_surface_hover_accent', base: '#24263148', dark: '#3DFFFFFF',
     webui: 'WebUI `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）' },
   { name: 'desktop_surface_active', base: '#1A263148', dark: '#24FFFFFF',
@@ -591,6 +599,68 @@ function checkSettingsHover(texts, problems) {
   }
 }
 
+/** 判据 10：危险菜单行的 hover/focus 取 danger wash。
+ *
+ * WebUI `Menu.module.css:357-360` `.danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}`
+ * （base rgba(236,19,19,0.05) / dark rgba(242,90,90,0.15)）。插件槽菜单行原先只把墨色转红，
+ * hover 仍走通用 wash；原生右键菜单（DesktopMenuList）的 danger 行也只用系统高亮。
+ */
+function checkMenuDanger(texts, problems) {
+  const surface = texts.pluginSurface;
+  if (surface.length > 0) {
+    if (!/item\.danger\s*\?\s*\$r\('app\.color\.desktop_surface_hover_danger'\)/.test(surface)) {
+      problems.push(`✗ ${FILES.pluginSurface}：菜单行 hover 没有 danger 分支`
+        + '（应为 `item.danger ? $r(\'app.color.desktop_surface_hover_danger\') : …`）');
+    }
+  }
+  const list = texts.menuList;
+  if (list.length > 0) {
+    if (!list.includes('app.color.desktop_surface_hover_danger')) {
+      problems.push(`✗ ${FILES.menuList}：危险行的 hover 未取 \`desktop_surface_hover_danger\``);
+    }
+    if (!/@State private hovered: boolean/.test(list) ||
+      !/this\.hovered\s*\?[\s\S]{0,200}this\.danger/.test(list)) {
+      problems.push(`✗ ${FILES.menuList}：危险行没有按 \`hovered\` 状态分 danger / 普通两档 wash`);
+    }
+  }
+}
+
+/** 判据 11：右坞浮板外壳对齐 WebUI dockkit `.float`。
+ *
+ * `dockkit.module.css:767-775`：`background: --dsw-alias-bg-layer-2`、
+ * `border-radius: --dsw-radius-panel`（28）、无独立边框（外沿由 prominent elevation 的
+ * l2 描边给出）、`box-shadow: --dsw-elevation-prominent`；激活浮板保持同一外壳。
+ * 原生此前是 12 圆角 + 1px 实线（聚焦时系统蓝）+ 22px/25% 黑影。
+ */
+function checkFloatPane(texts, problems) {
+  const rel = FILES.workspace;
+  if (texts.workspace.length === 0) return;
+  const body = bodyOfFunction(texts.workspace, 'private FloatingDockPane(panel: DesktopDockFloat) {');
+  if (body.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`FloatingDockPane\`（右坞浮板外壳）`);
+    return;
+  }
+  if (!body.includes('.borderRadius(DESKTOP_RADIUS_PANEL)')) {
+    problems.push(`✗ ${rel}：浮板圆角未取 \`DESKTOP_RADIUS_PANEL\`（WebUI \`.float\` 是 28）`);
+  }
+  if (!body.includes('app.color.desktop_surface_layer2')) {
+    problems.push(`✗ ${rel}：浮板底色未取 \`desktop_surface_layer2\`（WebUI \`bg-layer-2\`）`);
+  }
+  if (!body.includes('DESKTOP_HAIRLINE_BORDER') || !body.includes('app.color.desktop_hairline_l2')) {
+    problems.push(`✗ ${rel}：浮板描边未取 0.5 / \`desktop_hairline_l2\``
+      + '（WebUI elevation-stroke-color 回绑 border-l2）');
+  }
+  if (!body.includes('app.color.desktop_surface_shadow_prominent')) {
+    problems.push(`✗ ${rel}：浮板阴影未取 \`desktop_surface_shadow_prominent\``);
+  }
+  if (body.includes('#40000000') || body.includes('radius: 22')) {
+    problems.push(`✗ ${rel}：浮板阴影回旧的 22px / #40000000 裸黑`);
+  }
+  if (body.includes('sys.color.ohos_id_color_activated')) {
+    problems.push(`✗ ${rel}：浮板聚焦又画系统蓝边（WebUI 激活浮板保持同一外壳）`);
+  }
+}
+
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
 function judge(root) {
   const { texts, problems } = loadSources(root);
@@ -607,6 +677,8 @@ function judge(root) {
   checkHoverEffect(texts, problems);
   checkDockTab(texts, problems);
   checkSettingsHover(texts, problems);
+  checkMenuDanger(texts, problems);
+  checkFloatPane(texts, problems);
   return problems;
 }
 
@@ -774,6 +846,50 @@ function selfTest(sourceRoot) {
       fileKey: 'pluginSettings',
       mutate: (text) => text.replace(
         /\.hoverEffect\(HoverEffect\.Highlight\)/g, '.hoverEffect(HoverEffect.None)'),
+    },
+    {
+      name: '㉔ 浮板圆角回 12（WebUI .float 是 28）',
+      fileKey: 'workspace',
+      mutate: (text) => {
+        const body = bodyOfFunction(text, 'private FloatingDockPane(panel: DesktopDockFloat) {');
+        if (body.length === 0) return text;
+        return text.replace(body, body.replace('DESKTOP_RADIUS_PANEL', '12'));
+      },
+    },
+    {
+      name: '㉕ 浮板底色回 workspace_canvas（不是 bg-layer-2）',
+      fileKey: 'workspace',
+      mutate: (text) => {
+        const body = bodyOfFunction(text, 'private FloatingDockPane(panel: DesktopDockFloat) {');
+        if (body.length === 0) return text;
+        return text.replace(body,
+          body.replace(/app\.color\.desktop_surface_layer2/g, 'app.color.workspace_canvas'));
+      },
+    },
+    {
+      name: '㉖ 浮板阴影回 22px / #40000000',
+      fileKey: 'workspace',
+      mutate: (text) => {
+        const body = bodyOfFunction(text, 'private FloatingDockPane(panel: DesktopDockFloat) {');
+        if (body.length === 0) return text;
+        return text.replace(body, body.replace(
+          /\.shadow\(\{ radius: 20, color: \$r\('app\.color\.desktop_surface_shadow_prominent'\),\s*\n\s*offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y \}\)/,
+          ".shadow({ radius: 22, color: '#40000000', offsetY: 6 })"));
+      },
+    },
+    {
+      name: '㉗ 插件槽菜单危险行回通用 wash',
+      fileKey: 'pluginSurface',
+      mutate: (text) => text.replace(
+        /item\.danger \? \$r\('app\.color\.desktop_surface_hover_danger'\) : \$r\('app\.color\.desktop_surface_hover'\)/,
+        "$r('app.color.desktop_surface_hover')"),
+    },
+    {
+      name: '㉘ 原生右键菜单危险行回通用 wash',
+      fileKey: 'menuList',
+      mutate: (text) => text.replace(
+        /this\.danger \? \$r\('app\.color\.desktop_surface_hover_danger'\) : \$r\('app\.color\.desktop_surface_hover'\)/,
+        "$r('app.color.desktop_surface_hover')"),
     },
   ];
 

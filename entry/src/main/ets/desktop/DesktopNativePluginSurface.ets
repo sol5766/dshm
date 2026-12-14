@@ -1284,6 +1284,14 @@ export struct DesktopNativePluginSurface {
   /** 页面给出 `menu-empty` 时只自动退回原版菜单一次，避免重启循环。 */
   private originalFallbackOnce: boolean = false;
   private shellUrl: string = 'about:blank';
+  /**
+   * 最近一次把 `shellUrl` 置为 `about:blank` 的成因（诊断用；空串 = 正常导航）。
+   * `onPageBegin` 对 `about:blank` 只做早退、不改状态：没有这个成因，日志里
+   * 「页面空注册」与「宿主拒绝加载」会混成同一段静默，冷启排障只能靠猜。
+   */
+  private blankReason: string = '';
+  /** 空注册诊断：同一份文档只在首次 `ready` 且零分区时打一行。 */
+  private emptyRegistrationLogged: boolean = false;
   private controllerAttached: boolean = false;
 
   private readonly controller: webview.WebviewController = new webview.WebviewController();
@@ -1677,6 +1685,7 @@ export struct DesktopNativePluginSurface {
     this.readyDoc = false;
     this.closedOnce = false;
     this.catalogReady = false;
+    this.emptyRegistrationLogged = false;
     this.cordisPending = false;
     this.bodyReady = false;
     this.assistantEmpty = false;
@@ -1723,6 +1732,7 @@ export struct DesktopNativePluginSurface {
     this.publishInputOverlayLeftWidth(0);
     if (!this.alive) {
       this.origin = '';
+      this.blankReason = 'surface-host-inactive';
       this.surfaceState = STATE_UNAVAILABLE;
       return;
     }
@@ -1761,6 +1771,7 @@ export struct DesktopNativePluginSurface {
     if (this.conversationViewsMode() && this.sessionId.trim().length === 0) {
       this.origin = '';
       this.shellUrl = 'about:blank';
+      this.blankReason = 'conversation-views-missing-session';
       this.controllerAttached = false;
       this.surfaceState = STATE_UNAVAILABLE;
       return;
@@ -1773,6 +1784,7 @@ export struct DesktopNativePluginSurface {
       if (this.sessionId.trim().length === 0 || assistantTarget === undefined) {
         this.origin = '';
         this.shellUrl = 'about:blank';
+        this.blankReason = 'assistant-target-invalid';
         this.controllerAttached = false;
         this.surfaceState = STATE_FAILED;
         return;
@@ -1787,6 +1799,7 @@ export struct DesktopNativePluginSurface {
       this.rowProjectionMode()) && this.sessionId.trim().length === 0) {
       this.origin = '';
       this.shellUrl = 'about:blank';
+      this.blankReason = 'session-mode-missing-session';
       this.controllerAttached = false;
       this.surfaceState = STATE_FAILED;
       return;
@@ -1796,6 +1809,7 @@ export struct DesktopNativePluginSurface {
     if (target.length === 0 || origin.length === 0) {
       this.origin = '';
       this.shellUrl = 'about:blank';
+      this.blankReason = 'launch-url-invalid';
       this.controllerAttached = false;
       this.surfaceState = STATE_UNAVAILABLE;
       return;
@@ -2042,6 +2056,8 @@ export struct DesktopNativePluginSurface {
     this.inputOverlayStateSending = false;
     this.bridgeDeadline = 0;
     this.surfaceState = STATE_LOADING;
+    // 输入区超时恢复会先卸掉旧文档：这次 about:blank 是主动卸页，不是失败。
+    this.blankReason = 'input-overlay-recovery-unload';
     try { this.controller.loadUrl('about:blank'); } catch (_) {}
     this.schedulePendingInputOverlayRecovery();
     return true;
@@ -2792,6 +2808,12 @@ export struct DesktopNativePluginSurface {
       }
       return;
     }
+    // 空注册与「没加载出页面」是两种成因：页面 ready 但一个分区都没注册时留一行，
+    // 与上面 about:blank 的成因行配对，冷启日志能一眼分开（S-01）。
+    if (snapshot.ready && snapshot.sections.length === 0 && !this.emptyRegistrationLogged) {
+      this.emptyRegistrationLogged = true;
+      hilog.info(0x0D5A, 'DshPluginDiag', 'ready with empty registration mode=%{public}s', this.mode);
+    }
     this.catalogReady = true;
     const closeFocusNeededBefore: boolean = this.commandCloseFocusNeeded();
     this.surfaceState = STATE_READY;
@@ -3372,6 +3394,8 @@ export struct DesktopNativePluginSurface {
     this.readyDoc = false;
     this.origin = '';
     this.shellUrl = 'about:blank';
+    this.blankReason = 'load-failed';
+    this.emptyRegistrationLogged = false;
     this.catalogReady = false;
     this.bodyReady = false;
     this.assistantEmpty = false;
@@ -4318,7 +4342,13 @@ export struct DesktopNativePluginSurface {
       })
       .onPageBegin((event: OnPageBeginEvent): void => {
         // 失败时会把 src 退回 about:blank；那次 begin 不能把失败卡改回"加载中"。
+        // 早退本身是正确的，但要留一行成因：否则「页面空注册」与「宿主拒绝加载」
+        // 在冷启日志里都只是"什么都没发生"，排障只能靠猜（S-01）。
         if (event.url === 'about:blank') {
+          hilog.info(0x0D5A, 'DshPluginDiag',
+            'blank document begin mode=%{public}s state=%{public}s reason=%{public}s',
+            this.mode, this.surfaceState,
+            this.blankReason.length > 0 ? this.blankReason : 'normal-blank');
           return;
         }
         this.stop();
@@ -4451,7 +4481,8 @@ export struct DesktopNativePluginSurface {
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
       .borderRadius(Radius.M)
       .backgroundColor(this.menuHover === item.id || this.menuFocus === item.id ?
-        $r('app.color.desktop_surface_hover') : Color.Transparent)
+        (item.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
+        Color.Transparent)
     }
     .width('100%')
     .id(this.menuRowId(item.id))

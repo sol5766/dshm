@@ -12,7 +12,7 @@ import { DesktopScheduleRecommendations } from './DesktopScheduleRecommendations
 import type { DesktopScheduleLocation } from './DesktopWorkspaceHandoff';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
-import { Fs, Radius } from 'appstate';
+import { Fs, HarmonyColor, Radius } from 'appstate';
 
 interface ScheduleRuleChoice {
   id: string;
@@ -357,7 +357,7 @@ export struct DesktopSchedulePane {
 
   aboutToAppear(): void {
     this.active = true;
-    this.createMaterial = actionButtonMaterial('#E60A59F7');
+    this.createMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
     this.pendingLocation = this.requestedLocation;
     if (this.pendingLocation !== undefined) {
       this.filter = this.pendingLocation.filter ?? this.filter;
@@ -2100,7 +2100,7 @@ export struct DesktopSchedulePane {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
             .accessibilityLevel('no')
-          Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT).fontColor(Color.White)
+          Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
         }
         Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
           .accessibilityLevel('no').margin({ left: 8 })

@@ -173,13 +173,13 @@ export struct DesktopSessionEnvironmentPanel {
         .accessibilityLevel('no')
       Row({ space: 0 }) {
         Text(this.shownName()).fontSize(DIRECTORY_FONT_SIZE).lineHeight(20).maxLines(1)
-          .fontColor(this.dark() ? '#F9FAFB' : '#0F1115')
+          .fontColor($r('app.color.desktop_surface_label_primary'))
           .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
         if (this.showParent()) {
           Text('·').fontSize(DIRECTORY_FONT_SIZE).padding({ left: 4, right: 4 }).flexShrink(0)
-            .fontColor(this.dark() ? '#ADB2B8' : '#81858C').accessibilityLevel('no')
+            .fontColor($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
           Text(this.directoryParent).fontSize(DIRECTORY_FONT_SIZE).lineHeight(20).maxLines(1)
-            .fontColor(this.dark() ? '#ADB2B8' : '#81858C')
+            .fontColor($r('app.color.desktop_surface_label_tertiary'))
             .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
         }
       }.height(DIRECTORY_ROW_HEIGHT).layoutWeight(1).focusable(true).accessibilityGroup(true)
@@ -196,7 +196,7 @@ export struct DesktopSessionEnvironmentPanel {
       Stack() {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
-            .fillColor(this.dark() ? '#ADB2B8' : '#81858C').accessibilityLevel('no')
+            .fillColor($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
         }.key('desktopSessionWorkingDirectoryMenu').id('desktopSessionWorkingDirectoryMenu')
           .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusable(true)
           .opacity(!this.hasPointer || this.hovered || this.labelFocused || this.menuFocused ||
@@ -212,7 +212,7 @@ export struct DesktopSessionEnvironmentPanel {
     }.key('desktopSessionWorkingDirectory').width('100%').height(DIRECTORY_ROW_HEIGHT).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 })
       .backgroundColor(this.hovered || this.menuAnchor !== DirectoryMenuAnchor.CLOSED ?
-        (this.dark() ? '#14FFFFFF' : '#0F263148') : Color.Transparent)
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
       .onHover((hovered: boolean): void => { this.hovered = hovered; })
       .onMouse((event: MouseEvent): void => { this.handleMouse(event); })
       .bindContextMenu(this.menuAnchor === DirectoryMenuAnchor.ROW, this.DirectoryMenu, this.rowMenuOptions())
@@ -223,7 +223,7 @@ export struct DesktopSessionEnvironmentPanel {
       Column() {
         Row() {
           Text($r('app.string.desktop_session_environment_heading')).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
-            .lineHeight(18).fontColor(this.dark() ? '#CFD3D6' : '#61666B')
+            .lineHeight(18).fontColor($r('app.color.desktop_surface_label_secondary'))
         }.height(24).width('100%').padding({ left: 6, right: 6 })
         this.DirectoryRow()
       }.key('desktopSessionEnvironmentPanel').width('100%').padding({ top: 4, bottom: 6 })

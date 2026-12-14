@@ -23,7 +23,7 @@ import type { DesktopTerminalSelectionSpan } from './DesktopTerminalSelection';
 import type { DesktopTerminalReplacement, DesktopTerminalRetentionObserver, DesktopTerminalRosterObserver, DesktopTerminalRow,
   DesktopTerminalState } from './DesktopTerminalClient';
 import type { DesktopTerminalLaunchRequest } from './DesktopTerminalShells';
-import { Fs, Radius } from 'appstate';
+import { Fs, HarmonyColor, Radius } from 'appstate';
 import type { TerminalCellPaint, TerminalCursorStyle, TerminalLinkRange, TerminalMouseInput, TerminalMouseTracking,
   TerminalPaintFrame } from './terminal/TerminalEmulator';
 
@@ -430,7 +430,7 @@ export struct DesktopTerminalPane {
       Row({ space: 4 }) {
         Image($r('app.media.dsh_reference_menu_plus_inverse')).width(15).height(15).supportSvg2(true)
           .accessibilityLevel('no')
-        Text($r('app.string.desktop_terminal_chrome_new')).fontSize(Fs.COMPACT).fontColor(Color.White)
+        Text($r('app.string.desktop_terminal_chrome_new')).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
       }.justifyContent(FlexAlign.Center)
     }.key('desktopTerminalReplace').height(compact ? 28 : 36).padding({ left: 8, right: 8 })
       .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
@@ -1838,7 +1838,7 @@ export struct DesktopTerminalPane {
       if (this.imePreview && this.imeAnchor !== undefined) {
         Text(this.imePreview)
           .key('desktopTerminalImePreview')
-          .fontSize(this.cellFontSize).fontFamily(this.canvasFontFamily).fontColor(Color.White)
+          .fontSize(this.cellFontSize).fontFamily(this.canvasFontFamily).fontColor(HarmonyColor.ON_BRAND_TEXT)
           .backgroundColor(Color.Black)
           .height(this.imeAnchor.height).constraintSize({ maxWidth: this.imeAnchor.width })
           .position({ x: this.imeAnchor.x, y: this.imeAnchor.y })

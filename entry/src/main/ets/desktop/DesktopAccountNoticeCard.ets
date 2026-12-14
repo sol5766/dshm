@@ -65,7 +65,7 @@ export struct DesktopAccountNoticeCard {
           }.width('100%')
         }
       }.key('desktopAccountNotice').width('100%').padding(20).margin({ top: Math.min(2, this.behind) * 4 })
-        .borderRadius(Radius.L).shadow({ radius: 16, color: '#28000000', offsetY: 3 })
+        .borderRadius(Radius.L).shadow({ radius: 16, color: $r('app.color.desktop_surface_shadow_prominent'), offsetY: 3 })
         .backgroundColor(controlMaterial() === undefined ? $r('app.color.workspace_panel') : undefined)
         .systemMaterial(controlMaterial()).alignItems(HorizontalAlign.Start)
         .onVisibleAreaChange([0], (visible: boolean): void => { this.onVisibility(visible); })

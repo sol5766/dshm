@@ -7,7 +7,7 @@ import { desktopAccountLocale, desktopAccountMetadata } from './DesktopAccountCl
 import { desktopAccountAuthorizeLink, desktopAccountCallbackAllowed } from './DesktopAccountAuthorization';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopLoadingOutline } from './DesktopLoadingOutline';
-import { Fs, Radius } from 'appstate';
+import { Fs, HarmonyColor, Radius } from 'appstate';
 
 const FALLBACK_DELAY_MS: number = 600;
 const POLL_INTERVAL_MS: number = 2000;
@@ -487,7 +487,7 @@ export struct DesktopAccountPane {
         // 同 SignInDialog.module.css:10-12：主按钮 r12。
         Button($r('app.string.desktop_account_sign_out_retry'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopAccountRetryState').constraintSize({ minWidth: 72, maxWidth: '100%' }).height(36).borderRadius(Radius.M)
-          .fontSize(Fs.SECONDARY).fontColor(Color.White)
+          .fontSize(Fs.SECONDARY).fontColor(HarmonyColor.ON_BRAND_TEXT)
           .enabled(!this.busy && !this.retryingState)
           .onClick((): void => { this.retryState(); })
       }
@@ -552,7 +552,7 @@ export struct DesktopAccountPane {
         Button(this.failedSignIn() || this.phase === 'expired' ?
           $r('app.string.desktop_account_retry') : $r('app.string.desktop_account_sign_in'),
           { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopAccountSignIn')
-          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor(Color.White)
+          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor(HarmonyColor.ON_BRAND_TEXT)
           .enabled(!this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
             (!this.activeAttempt() || this.failedSignIn()))
           .onClick((): void => { this.signIn(); })

@@ -3,7 +3,7 @@ import { desktopCreatorAvailability } from './DesktopAgentPresetPicker';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { actionButtonMaterial } from 'platform';
-import { Fs, Radius } from 'appstate';
+import { Fs, HarmonyColor, Radius } from 'appstate';
 
 enum DesktopPluginCreatorState {
   CHECKING,
@@ -29,7 +29,7 @@ export struct DesktopPluginAddMenu {
   @State private buttonWidth: number = 0;
 
   aboutToAppear(): void {
-    this.addMaterial = actionButtonMaterial('#E60A59F7');
+    this.addMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
   }
 
   aboutToDisappear(): void {
@@ -131,7 +131,7 @@ export struct DesktopPluginAddMenu {
       Row({ space: 6 }) {
         Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
           .draggable(false).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20).fontColor(Color.White)
+        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20).fontColor(HarmonyColor.ON_BRAND_TEXT)
         Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
           .draggable(false).accessibilityLevel('no').margin({ left: 2 })
       }

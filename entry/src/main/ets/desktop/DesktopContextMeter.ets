@@ -41,7 +41,7 @@ export struct DesktopContextMeter {
 
   private mutedInk(): string { return this.dark() ? '#ADB2B8' : '#81858C'; }
 
-  private trackFill(): string { return this.dark() ? '#14FFFFFF' : '#0F263148'; }
+  private trackFill(): ResourceColor { return $r('app.color.desktop_surface_hover'); }
 
   private popupFallback(placement: Placement): ResourceColor | undefined {
     return desktopMenuOptions(placement).systemMaterial === undefined ?

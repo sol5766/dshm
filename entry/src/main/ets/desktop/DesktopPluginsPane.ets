@@ -68,7 +68,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
-import { Fs, Radius } from 'appstate';
+import { Fs, HarmonyColor, Radius } from 'appstate';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
 const MARKET_TEXT_DELAY_MS: number = 250;
@@ -498,7 +498,7 @@ export struct DesktopPluginsPane {
 
   aboutToAppear(): void {
     this.active = true;
-    this.navMaterial = actionButtonMaterial('#1FFFFFFF');
+    this.navMaterial = actionButtonMaterial($r('app.color.desktop_plugin_nav_fill'));
     this.versionScanState = emptyDesktopPluginVersionScanSnapshot();
     const host = this.host;
     if (host !== undefined) {
@@ -2946,7 +2946,7 @@ export struct DesktopPluginsPane {
       Row({ space: 5 }) {
         Image($r('app.media.dsh_browser_refresh_outline_inverse')).width(13).height(13).supportSvg2(true)
           .draggable(false).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_maintenance_update_to', version)).fontSize(Fs.COMPACT).fontColor(Color.White)
+        Text($r('app.string.desktop_plugin_maintenance_update_to', version)).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
       }
     }.key('desktopPluginRecommendedUpdate-' + row.id).height(32).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_plugin_maintenance_update_to', version))
@@ -4086,7 +4086,7 @@ export struct DesktopPluginsPane {
           Row({ space: 5 }) {
             Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
               .draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_plugin_discover_source_add')).fontSize(Fs.COMPACT).fontColor(Color.White)
+            Text($r('app.string.desktop_plugin_discover_source_add')).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
           }
         }.key('desktopPluginMarketSourceAdd').height(32).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_plugin_discover_source_add'))

@@ -2101,7 +2101,7 @@ export struct DesktopFilesPane {
             .border({ width: this.navigatorMode() === DesktopFileNavigatorMode.FILL ? 0 : 0.5,
               color: $r('app.color.workspace_border') })
             .shadow(this.navigatorMode() === DesktopFileNavigatorMode.FILL ?
-              { radius: 0 } : { radius: 15, color: '#33000000', offsetY: 4 })
+              { radius: 0 } : { radius: 15, color: $r('app.color.desktop_surface_shadow_prominent'), offsetY: 4 })
         }.height('100%')
           .padding(this.navigatorMode() === DesktopFileNavigatorMode.FILL ? 0 : { top: 8, right: 8, bottom: 8 })
       }

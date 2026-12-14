@@ -2272,6 +2272,17 @@ function checkActionCard(source) {
   assert.equal(tallCard.getAttribute('data-dshm-native-card-scroll'), null,
     'shrinking content must release the bounded scroll body again');
 
+  // 派生块自己的裁剪纪律（DISC-01）：action-card 的 CSS 由 ASSISTANT_ACTIONS_CSS 派生，
+  // 只换根属性与模式名。base 面「必须 overflow:visible」的断言在 checkAssistantActions 里，
+  // 盖不到「派生时又叠一条 max-height + overflow:auto」这条路径——那会把卡内插件浮层裁成
+  // 一条（a11y 有节点、屏上不可见也点不到），所以这里对派生块单独钉一条。
+  const deriveStart = source.indexOf('const ACTION_CARD_CSS = ASSISTANT_ACTIONS_CSS');
+  assert.ok(deriveStart >= 0, 'the action card css derivation must stay extractable');
+  const deriveEnd = source.indexOf('const ASSISTANT_RENDER_MODE_PREFIX', deriveStart);
+  const derive = source.slice(deriveStart, deriveEnd > deriveStart ? deriveEnd : deriveStart + 1200);
+  assert.ok(!derive.includes('max-height'), 'the action card derivation must not cap the card height');
+  assert.ok(!derive.includes('overflow:auto'), 'the action card derivation must not become a scroll container');
+
   for (const stop of state.cleanups) stop();
   assert.equal(state.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined,
     'unmount must withdraw the surface bridge');
@@ -4911,6 +4922,16 @@ if (process.argv.includes('--self-test')) {
   assert.ok(sidebarDetailsClipsPopup !== original,
     'expected sidebar session details clip mutation anchor was not found');
   assert.throws(() => checkSidebarSessionDetails(sidebarDetailsClipsPopup));
+  // 派生块自己叠回裁剪（DISC-01）：base 面的断言仍绿，只有 checkActionCard 的派生断言能判红。
+  const ACTION_CARD_DERIVE = 'const ACTION_CARD_CSS = ASSISTANT_ACTIONS_CSS\n\t.split(ASSISTANT_ACTIONS_ROOT_ATTR)';
+  assert.ok(original.includes(ACTION_CARD_DERIVE),
+    'expected action card derivation anchor was not found');
+  const actionCardClipsPopup = original.replace(
+    ACTION_CARD_DERIVE,
+    "const ACTION_CARD_CSS = ASSISTANT_ACTIONS_CSS.split('overflow:visible')" +
+    ".join('max-height:calc(100vh - 32px)!important;overflow:auto')\n\t.split(ASSISTANT_ACTIONS_ROOT_ATTR)");
+  assert.ok(actionCardClipsPopup !== original, 'expected action card clip mutation anchor was not found');
+  assert.throws(() => checkActionCard(actionCardClipsPopup));
   // 长内容兜底被删（卡片回到"永远 visible"）⇒ 长尾部会越过屏幕且滚不动，fixture 必须红。
   const TALL_RULE = "CARD_SCROLL_ATTR + ']{max-height:calc(100vh - 32px)!important;overflow:auto!important;"
     + 'overscroll-behavior:contain}';

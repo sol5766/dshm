@@ -97,6 +97,8 @@ import { controlMaterial, copyText, dialogMaterial, mimeTypeForName, openExterna
 import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_PANEL }
+  from '../desktop/DesktopSurfaceTokens';
 import lazy { DesktopPluginsPane } from '../desktop/DesktopPluginsPane';
 import lazy { DesktopSchedulePane } from '../desktop/DesktopSchedulePane';
 import type { DesktopScheduleTargetSessionChoice, DesktopScheduleTargetWorkspaceChoice }
@@ -12824,11 +12826,11 @@ struct DesktopWorkspace {
             .accessibilityText($r('app.string.desktop_dock_close_float',
               this.accessibilityLabel(this.dockTabTitle(panel.tab)))).onClick((): void => { this.closeDockTab(-1, panel.tab.id); })
         }.height(36).width('100%').padding({ right: 4 })
-          .backgroundColor(controlMaterial() === undefined ? $r('app.color.workspace_panel') : undefined)
+          .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)
           .systemMaterial(controlMaterial())
           .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
         Column() { this.DockBody(-1, panel.tab) }.width('100%').layoutWeight(1)
-          .backgroundColor($r('app.color.workspace_canvas'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
       }.width('100%').height('100%')
       Stack() {
         Image($r('app.media.dsh_right_fullscreen')).width(11).height(11)
@@ -12843,10 +12845,13 @@ struct DesktopWorkspace {
       .onKeyEvent((event: KeyEvent): boolean => this.dockOccurrenceShortcut(event, -1, panel.tab.id, true))
       .width(this.floatDisplayRect(panel.tab.id).width).height(this.floatDisplayRect(panel.tab.id).height)
       .position({ x: this.floatDisplayRect(panel.tab.id).x, y: this.floatDisplayRect(panel.tab.id).y })
-      .zIndex(this.floatZOrder(panel.tab.id)).clip(true).borderRadius(12)
-      .border({ width: 1, color: this.rightDock.focusedFloat === panel.tab.id ?
-        $r('sys.color.ohos_id_color_activated') : $r('app.color.workspace_border') })
-      .shadow({ radius: 22, color: '#40000000', offsetY: 6 })
+      .zIndex(this.floatZOrder(panel.tab.id)).clip(true).borderRadius(DESKTOP_RADIUS_PANEL)
+      // WebUI dockkit.module.css `.float`：背景 bg-layer-2、半径 --dsw-radius-panel(28)、没有独立边框，
+      // 外沿由 prominent elevation 的 l2 描边给出（`--dsw-elevation-stroke-color: border-l2`），
+      // 激活浮板也保持同一外壳（:767-775）。原生原先 12 圆角 + 1px 实线（聚焦时系统蓝）+ 22/25% 黑影。
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l2') })
+      .shadow({ radius: 20, color: $r('app.color.desktop_surface_shadow_prominent'),
+        offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y })
       .onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) { this.focusFloat(panel.tab.id); } })
       .onMouse((event: MouseEvent): void => { if (event.action === MouseAction.Press) { this.focusFloat(panel.tab.id); } })
   }

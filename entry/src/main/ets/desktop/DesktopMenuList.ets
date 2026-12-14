@@ -13,7 +13,7 @@
  * following row, which keeps the 0.5 + 3/3 spacing without a selectable hairline item.
  */
 import { LengthMetrics } from '@kit.ArkUI';
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 
 export interface DesktopMenuEntry extends MenuElement {
   /** Destructive row: the label and its icon use the error token. */
@@ -52,6 +52,7 @@ export struct DesktopMenuRow {
   danger: boolean = false;
   separatorBefore: boolean = false;
   rowId: string = 'desktopMenuRow';
+  @State private hovered: boolean = false;
   /** 系统焦点框只该在键盘导航时出现；指针打开的菜单把它藏掉。 */
   focusRing: boolean = true;
   onChoose: () => void = (): void => {};
@@ -83,6 +84,12 @@ export struct DesktopMenuRow {
       }
       .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      // WebUI Menu.module.css `.item` 的行底就是 hover 半透明 wash（radius-md）；危险行的
+      // `.danger:hover` 另取 `--dsw-alias-interactive-bg-hover-danger`（红 5% / 15%）。
+      .borderRadius(Radius.M)
+      .backgroundColor(this.hovered ?
+        (this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
+        Color.Transparent)
     }.width('100%')
   }
 
@@ -92,7 +99,10 @@ export struct DesktopMenuRow {
         .id(this.rowId)
         .padding(0)
         .enabled(this.rowEnabled)
-        .onHover((hovered: boolean): void => { this.onHoverRow(hovered); })
+        .onHover((hovered: boolean): void => {
+          if (this.hovered !== hovered) { this.hovered = hovered; }
+          this.onHoverRow(hovered);
+        })
         .onKeyPreIme((event: KeyEvent): boolean => this.onKeyRow(event))
         .onAreaChange((_old: Area, area: Area): void => { this.onAreaRow(area); })
         .onChange((_selected: boolean): void => { this.onChoose(); })
@@ -103,7 +113,10 @@ export struct DesktopMenuRow {
         .padding(0)
         .enabled(this.rowEnabled)
         .focusBox({ strokeWidth: LengthMetrics.vp(0) })
-        .onHover((hovered: boolean): void => { this.onHoverRow(hovered); })
+        .onHover((hovered: boolean): void => {
+          if (this.hovered !== hovered) { this.hovered = hovered; }
+          this.onHoverRow(hovered);
+        })
         .onKeyPreIme((event: KeyEvent): boolean => this.onKeyRow(event))
         .onAreaChange((_old: Area, area: Area): void => { this.onAreaRow(area); })
         .onChange((_selected: boolean): void => { this.onChoose(); })
