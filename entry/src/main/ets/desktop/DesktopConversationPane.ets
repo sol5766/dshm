@@ -5873,10 +5873,10 @@ export struct DesktopConversationPane {
       })
       // WebUI 的 .header 带一条 0.5px 的 border-bottom（--dsw-alias-border-l3，ConversationRoot.module.css:30），
       // 但 `.header:where(:not(:has(.tabs)))` 之外的带子不画线（同文件:33-36），空白态 .headerBlank 直接
-      // border-bottom:none（:44）。页签行是唯一的那条分隔线，所以头部行只在有标题且没有页签行时才画线。
+      // border-bottom:none（:44）。分隔线取 desktop_chrome_divider（l3：亮 0.12 / 暗 0.16）。
       .border({
         width: { bottom: this.blankHeaderChrome() ? 0 : (this.showsViewTabs() ? 0 : 0.5) },
-        color: $r('app.color.workspace_border')
+        color: $r('app.color.desktop_chrome_divider')
       })
       .onAreaChange((_, area: Area): void => {
         this.paneWidth = Number(area.width);
