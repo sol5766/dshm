@@ -226,7 +226,7 @@
   | 设置选中行 `account` | `#FF43454A` | 选中态仍是 `desktop_settings_nav_selected`，不被 wash 冲淡 |
   | 第二量具：页签带截图均值（`2040,402-2200,407` 与 `2330,402-2420,407`） | 激活 `#2C2C2E`(44.0) → hover 下仍 44.0；非激活 44.0 → hover `#39393A`(57.3) | 与 `#14FFFFFF` 压在 `#2C2C2E` 上的公式值同向（JPEG 均值略低），且证明**激活 chip 不叠 wash** |
 
-- **边界 / 未覆盖（不记通过）**：①亮色档没有取（`#F1F3F5` vs 旧 `#ECEEF0`、wash 亮档 `#0F263148` 都未验证）——设备停深色，未改设备主题；②设置页紧凑 chip 的 hover 没取到（本轮窗口 1582 px 走左侧导航栏，不是 compact 分支）；③侧栏折叠钮只做了静态与同一套 `chromeHoverFill` 的复用（上一轮已在导航行取过 wash 读数），没单独取像素；④合并树阈值已随并行线收口（判据 7 改成按文件预算 1/1/0/0，主跑 rc=0、23/23 变异体判红），不再存在「≥5 恒红」；⑤**身份竞态**：本轮 `qa-identity/apply` 的 `backup/` 被并线 `restore` 删掉，`restore.mjs` 因此报 `ENOENT backup/manifest.json`，已手工把四件（`AppScope/app.json5` + 三处 `profile`/`build-profile.json5`）改回 `com.dshm.dshclient`，实读 QA 残留 0。
+- **边界 / 未覆盖（不记通过）**：①亮色档没有取（`#F1F3F5` vs 旧 `#ECEEF0`、wash 亮档 `#0F263148` 都未验证）——设备停深色，未改设备主题；②设置页紧凑 chip 的 hover 没取到（本轮窗口 1582 px 走左侧导航栏，不是 compact 分支）；③侧栏折叠钮只做了静态与同一套 `chromeHoverFill` 的复用（上一轮已在导航行取过 wash 读数），没单独取像素；④合并树阈值已随并行线收口（判据 7 改成按文件预算 1/1/0/0，主跑 rc=0、23/23 变异体判红），不再存在「≥5 恒红」；⑤**身份竞态**：本轮 `qa-identity/apply` 的 `backup/` 被并线 `restore` 删掉，`restore.mjs` 因此报 `ENOENT backup/manifest.json`，已手工把四件（`AppScope/app.json5` + 三处 `profile`/`build-profile.json5`）改回 `com.dshm.dshclient`，本线收尾时实读 QA 残留 0；随后并线在 09:47 又 `apply` 回 QA 继续构建，官方态的最终恢复归那条线的 `restore`——**身份所有权归当前构建方，不抢**。
 - **证据**：[`20261214-dock-tab`](../dist/acceptance/20261214-dock-tab/summary.json)（`dump.json` 四次布局、`dock-idle/dock-hover/settings-nav/nav-after` 截图、`build.log`、`probe.py`）。
 
 ### 原版侧栏行内扩展 `sidebar.session.row.leading/trailing/hover`（2026-12-12）
