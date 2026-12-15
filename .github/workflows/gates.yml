@@ -260,7 +260,9 @@ jobs:
 
       - name: 门禁 · PC设置官方配色
         if: ${{ !cancelled() }}
-        run: node tools/check-pc-settings-chrome.mjs --self-test
+        run: |
+          node tools/check-pc-settings-chrome.mjs --self-test
+          node tools/check-pc-about-menu.mjs --self-test
 
       - name: 门禁 · 启动诊断就绪后调度
         if: ${{ !cancelled() }}
