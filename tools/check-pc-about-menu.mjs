@@ -2,89 +2,77 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 
-const source = readFileSync('entry/src/main/ets/pages/WebApp.ets', 'utf8');
-const panel = readFileSync('entry/src/main/ets/view/AboutPanel.ets', 'utf8');
-function method(text, name, next) {
-  const start = text.indexOf(`  private ${name}(`);
-  const end = text.indexOf(next, start);
-  assert(start >= 0 && end > start);
-  return text.slice(start, end).replace(`private ${name}`, `function ${name}`)
-    .replaceAll(': Array<MenuElement>', '').replaceAll(': void', '')
-    .replaceAll(': MenuOptions | undefined', '').replaceAll(': MenuOptions', '');
+const account = readFileSync('dshcompat/src/main/ets/WebAccountMenu.ets', 'utf8');
+assert(account.includes('trigger.getBoundingClientRect()'));
+assert(account.includes('last.after(item)'));
+assert(account.includes('b.openProjectAbout()'));
+
+function check(text, panel) {
+  assert(!text.includes('this.DotsMenu()'));
+  const start = text.indexOf('  private openWebAccountMenu(');
+  const open = text.slice(start, text.indexOf('  private selectWebAccountMenuItem(', start));
+  assert.match(open, /deviceInfo.sdkApiVersion < 26/);
+  assert.match(open, /immersiveMaterialOf\(uiMaterial.ImmersiveStyle.THIN/);
+  assert.match(open, /labels.map[\s\S]+items.push\(\{ label: '关于本项目'/);
+  assert(open.includes('placement: Placement.TopLeft'));
+  assert(!open.includes('anchorPosition:'));
+  assert(open.includes("id: 'dshm-account-anchor'"));
+  assert(open.includes('systemMaterial: material'));
+
+  // 只收起上游菜单，绝不能用最后一项的索引触发退出登录。
+  const action = open.match(/label: '关于本项目', run: \(\): void => \{([^}]+)\}/);
+  assert(action);
+  const selections = [];
+  const state = { aboutOpen: false, selectWebAccountMenuItem: (...args) => selections.push(args) };
+  vm.runInNewContext('(function(id){' + action[1] + '})').call(state, 42);
+  assert.deepEqual(selections, [[42, -1]]);
+  assert.equal(state.aboutOpen, true);
+  assert.match(text, /\.bindSheet\(\$\$this.aboutOpen, this.ProjectAboutSheet\(\), \{[^}]*SheetType.CENTER[^}]*systemMaterial: dialogMaterial\(\)/);
+  assert(text.includes('onClose: (): void => { this.aboutOpen = false; }'));
+  assert(panel.includes("SymbolGlyph($r('sys.symbol.xmark'))"));
+  assert(panel.includes(".accessibilityText('关闭')"));
+  assert(panel.includes('this.onClose();'));
+  assert(panel.includes('this.switchPage(true)') && panel.includes('this.switchPage(false)'));
+  assert(panel.includes('this.appVersion') && panel.includes('this.upstreamRows'));
+  assert(panel.includes('@Prop themeDark: boolean'));
+  assert(text.includes("themeDark: this.themeMode === 'dark'"));
 }
-function check(text, panelText) {
-  const optionsCode = method(text, 'menuMaterialOptions', '\n  /**');
-  for (const api of [23, 25, 26]) {
-    for (const available of [false, true]) {
-      let constructed = 0;
-      const options = vm.runInNewContext(`${optionsCode}\nmenuMaterialOptions`, {
-        deviceInfo: { sdkApiVersion: api }, uiMaterial: {
-          ImmersiveStyle: available ? { THIN: 'thin' } : undefined,
-          ImmersiveMaterial: class { constructor(value) { constructed++; this.style = value.style; } }
-        }
-      })();
-      assert.equal(constructed, api >= 26 && available ? 1 : 0);
-      if (api < 26 || !available) assert.equal(options, undefined);
-      else {
-        assert.equal(options.systemMaterial.style, 'thin');
-        assert.equal(options.showInSubWindow, undefined);
-      }
+for (const shell of ['entry', 'tablet']) {
+  const root = shell + '/src/main/ets/';
+  const text = readFileSync(root + 'pages/WebApp.ets', 'utf8');
+  const panel = readFileSync(root + 'view/AboutPanel.ets', 'utf8');
+  check(text, panel);
+  if (process.argv.includes('--self-test')) {
+    for (const [before, after] of [['Placement.TopLeft', 'Placement.BottomLeft'],
+      ['this.selectWebAccountMenuItem(id, -1)', 'this.selectWebAccountMenuItem(id, 2)'],
+      ['this.ProjectAboutSheet()', 'undefined'], ["label: '关于本项目'", "label: ''"]]) {
+      assert.throws(() => check(text.replaceAll(before, after), panel));
+    }
+    for (const value of ['sys.symbol.xmark', 'this.switchPage(true)', 'this.switchPage(false)', 'this.onClose();']) {
+      assert.throws(() => check(text, panel.replaceAll(value, '')));
     }
   }
-  const menuCode = method(text, 'aboutMenu', '\n  /**');
-  const menu = vm.runInNewContext(`${menuCode}\naboutMenu`);
-  for (const [index, tab] of [[0, 'version'], [1, 'oss']]) {
-    const state = { aboutOpen: false, aboutTab: '', themeMode: 'light', topBarBg: '#FFFFFF' };
-    menu.call(state)[index].action();
-    assert.deepEqual(state, { aboutOpen: true, aboutTab: tab, themeMode: 'light', topBarBg: '#FFFFFF' });
-    const close = /onClose: \(\): void => \{([\s\S]*?)\}/.exec(text.slice(text.indexOf('        AboutPanel({')));
-    assert(close);
-    vm.runInNewContext(`(function () {${close[1]}})`).call(state);
-    assert.equal(state.aboutOpen, false);
-    assert.equal(state.themeMode, 'light');
-    assert.equal(state.topBarBg, '#FFFFFF');
-  }
-  assert(text.includes("WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })"));
-  /*
-   * 【2026-12-08 晚第五次收口】关于面板回退**实底卡**（原「版本声明」页样式）：
-   *   · 上午的 THICK systemMaterial 版真机反馈"太透、字看不清"（自绘 Column 无
-   *     AlertDialog 的系统底衬）⇒ 面板内**禁止**再出现 systemMaterial/材质构造；
-   *   · 实底双套（浅 96% 白 / 深 96% 深灰）+ backdropBlur + 描边 + 阴影，可读性优先；
-   *   · 深浅跟随应用外观（themeDark 入参由 WebApp 按 themeMode 传入）；
-   *   · 遮罩保持全透明（用户 2026-11-11「背景不要做其他变化」裁决）。
-   */
-  assert(!/CustomDialog|window\.blur|\.onBlur\(/.test(panelText));
-  assert(!/systemMaterial|dialogMaterial|immersiveMaterialOf|ImmersiveMaterial/.test(panelText),
-    '关于面板禁用 systemMaterial（2026-12-08 真机实测过透，字不可读，已裁决回退实底卡）');
-  assert(panelText.includes(".backgroundColor('#00000000')"), '遮罩必须保持全透明');
-  assert(panelText.includes('@Prop themeDark: boolean'), '面板必须有 themeDark 入参（深浅跟随应用外观）');
-  assert(panelText.includes("this.themeDark ? '#F71C1C1E' : '#F7FFFFFF'"), '实底卡必须双套（浅 96% 白 / 深 96% 深灰）');
-  assert(panelText.includes('.backdropBlur(12)'), '实底卡保留 backdropBlur(12) 轻透光');
 }
-check(source, panel);
-console.log('PASS native menu options: API/capability fallback, THIN material, default subwindow policy; About actions/close preserve theme; '
-  + 'About panel solid readable card (material reverted) with app-appearance theming');
-if (process.argv.includes('--self-test')) {
-  const mutants = [
-    text => text.replace('private menuMaterialOptions(): MenuOptions | undefined {\n    if (deviceInfo.sdkApiVersion < 26)', 'private menuMaterialOptions(): MenuOptions | undefined {\n    if (deviceInfo.sdkApiVersion < 23)'),
-    text => text.replace("this.aboutTab = 'version';", "this.aboutTab = 'version'; this.topBarBg = '#000000';"),
-    text => text.replace('this.aboutOpen = false;', "this.aboutOpen = false; this.themeMode = 'dark';")
-  ];
-  for (const mutate of mutants) {
-    const changed = mutate(source);
-    assert.notEqual(changed, source);
-    assert.throws(() => check(changed, panel));
-  }
-  const panelMutants = [
-    p => p.replace('.backdropBlur(12)\n      .border(', '.border('),
-    p => p.replace("this.themeDark ? '#F71C1C1E' : '#F7FFFFFF'", "'#F7FFFFFF'"),
-    p => p.replace(".backgroundColor('#00000000')", ".backgroundColor('#4D000000')"),
-    p => p.replace('@Prop themeDark: boolean = false;', '').concat('\n  .systemMaterial(undefined)\n')
-  ];
-  for (const mutate of panelMutants) {
-    const changed = mutate(panel);
-    assert.notEqual(changed, panel);
-    assert.throws(() => check(source, changed));
-  }
-  console.log(`PASS self-test: ${mutants.length} native menu + ${panelMutants.length} about panel mutations rejected`);
+console.log('PASS account menu anchor, About action isolation, system sheet, licenses and close');
+
+// Exercise the actual ArkWeb item selection branch with no native menu renderer.
+for (const mod of ['entry', 'tablet']) {
+  const src = readFileSync(mod + '/src/main/ets/pages/WebApp.ets', 'utf8');
+  const at = src.indexOf('      if (link.length > 0)', src.indexOf('  private handleWebContextMenuShow('));
+  const end = src.indexOf('      if (items.length === 0) {', at);
+  assert(at >= 0 && end > at);
+  let closed = 0;
+  const render = vm.runInNewContext('(function(editable, selText, link, isImage, flags) {const items=[];' +
+    src.slice(at, end).replaceAll(': void =>', ' =>').replaceAll('(e: Error)', '(e)') + 'return items.map(i => i.label).join(",");})', {
+    result: { closeContextMenu() { closed++; } },
+    ContextMenuEditStateFlags: { CAN_CUT: 1, CAN_COPY: 2, CAN_PASTE: 4, CAN_SELECT_ALL: 8 }
+  });
+  assert.equal(render(false, '', '', false, 8), true);
+  assert.equal(closed, 1);
+  assert.equal(render(false, 'selection', '', false, 10), '复制');
+  assert.equal(render(false, '', 'https://example.org', false, 8), '打开链接,复制链接');
+  assert.equal(render(false, '', '', true, 8), '复制图片');
+  assert.equal(render(true, '', '', false, 15), '剪切,复制,粘贴,全选');
+  assert.equal(closed, 1);
 }
+console.log('PASS blank space dismisses select-all; editing, copying, images and links retained');

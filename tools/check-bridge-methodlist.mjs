@@ -136,7 +136,7 @@ const baseline = judge(srcs.entry);
 console.log(`  基线：${baseline.length} 处问题（应为 0）`);
 if (baseline.length !== 0) { ok = false; }
 for (const [label, mutated] of [
-  ['删掉 methodList 的 platformPcMode', srcs.entry.replace("'platformForm', 'platformPcMode',", "'platformForm',")],
+  ['删掉 methodList 的 platformPcMode', srcs.entry.replace(/(methodList: \[[^\]]*)'platformPcMode',/, '$1')],
   ['删掉桥探测退避（每拍硬打桥）', srcs.entry.replace(/bridgeMiss = Math\.min\(bridgeMiss \+ 1, 4\);\s*\n\s*bridgeRetryAt = now \+ Math\.pow\(2, bridgeMiss\) \* 500;/g, '')],
   ['删掉 phone 云同步桥定义但保留 methodList', srcs.phone.replace(/\s*,'cloudSyncState': \(\): string => this\.cloudSyncStateJson\(\)/, '').replace(/\s*,'cloudSyncAction': \(action: string\): string => this\.cloudSyncAction\(action\)/, '')],
 ]) {

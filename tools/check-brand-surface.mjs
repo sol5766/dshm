@@ -331,30 +331,16 @@ function testSources() {
     ok(src.includes("import { BRAND_SHIM_JS } from 'dshcompat';"), `${rel} 导入品牌垫片`);
     ok(src.includes("{ script: BRAND_SHIM_JS, scriptRules: ['*'] },"), `${rel} 注册品牌垫片`);
   }
-  /*
-   * 【2026-11-11 菜单重构】「关于」从「应用」菜单拎出来独立成第二个菜单，含
-   * 「版本信息 / 开源组件声明」两个子项（用户裁决）。入口判据跟着形态走：
-   * 仍要求 PC 端有关于入口、关于页仍保留上游版权与无隶属声明。
-   */
-  /*
-   * 【2026-11-11 菜单收敛（第三次）】顶栏只剩一颗三点菜单：「应用」（主页 / 刷新）
-   * 整条删除，入口以三个实心圆点呈现，点开仍是「版本信息 / 开源组件声明」。
-   * 反向判据守住"别再顺手加回来"。
-   */
   const aboutPanel = read('entry/src/main/ets/view/AboutPanel.ets');
   const entryWebSrc = read(FILES.entryWeb);
-  ok(entryWebSrc.includes('this.DotsMenu()') && entryWebSrc.includes('private aboutMenu(): Array<MenuElement>'),
-    'PC 端顶栏以三点菜单提供关于入口（含开源许可与版权）');
+  ok(!entryWebSrc.includes('this.DotsMenu()') && entryWebSrc.includes("items.push({ label: '关于本项目'"),
+    'PC 在账号菜单末尾提供关于本项目，顶栏不再单独显示三点菜单');
   ok(!entryWebSrc.includes('this.appMenu') && !entryWebSrc.includes('function goHome') && !entryWebSrc.includes('function refreshView'),
     '「应用」菜单（主页 / 刷新）及其实现在顶栏删除');
-  ok(entryWebSrc.includes("value: '版本信息'") && entryWebSrc.includes("value: '开源组件声明'"),
-    '「关于」菜单含「版本信息 / 开源组件声明」两个子项');
-  /*
-   * 【同日二次裁决】两个子项各自单页：点哪个入口只显示哪一页，面板内不再并列页签。
-   * 反向判据 —— 防止后续「顺手加回页签」把这条裁决冲掉。
-   */
-  ok(!aboutPanel.includes('TabButton') && aboutPanel.includes("this.initialTab === 'version'"),
-    '关于面板两个入口各自单页（面板内不再并列页签）');
+  ok(aboutPanel.includes('this.appVersion') && aboutPanel.includes("Text('开源组件声明')"),
+    '关于页保留版本信息与开源入口');
+  ok(aboutPanel.includes('this.switchPage(true)') && aboutPanel.includes('this.switchPage(false)'),
+    '开源组件声明可进入和返回');
   ok(aboutPanel.includes("Copyright (c) 2026 DeepSeek"), 'PC 关于页保留上游版权归属');
   ok(aboutPanel.includes('不存在隶属、授权、代理'),
     'PC 关于页明确无隶属/授权关系');

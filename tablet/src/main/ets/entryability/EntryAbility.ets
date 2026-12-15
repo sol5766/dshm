@@ -120,7 +120,8 @@ const TAG: string = 'entry/ability';
  */
 function isTabletDevice(): boolean {
   try {
-    return readDeviceFacts().form === FormFactor.TABLET;
+    const facts = readDeviceFacts();
+    return facts.rawType === 'tablet' || facts.form === FormFactor.TABLET;
   } catch (e) {
     return false;
   }
@@ -3905,12 +3906,18 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
    * 【失败只降级】任何一步失败都只记日志：最坏情况就是"没有沉浸"，不会影响窗口可用性。
    */
   private enterTabletImmersive(): void {
-    if (!isHandheldForm()) {
+    if (!isTabletDevice()) {
       return;
     }
     const win: window.Window | undefined = this.mainWindow;
     if (win === undefined) {
       return;
+    }
+    // Edge 在普通平板模式也上报 desktopForced。仅在非自由窗口接管系统栏。
+    if (!isHandheldForm()) {
+      try {
+        if (win.isInFreeWindowMode() || win.getWindowStatus() === window.WindowStatusType.FLOATING) { return; }
+      } catch (_) { return; }
     }
     const target: window.Window = win;
     /*
