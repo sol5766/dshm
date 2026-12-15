@@ -1,0 +1,124 @@
+import { url } from '@kit.ArkTS';
+
+/** Only explicit external root launches. Never derive eligibility from the absence of the local picker. */
+export function externalDirectoryOrigin(base: string): string {
+  if (!/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::[1-9][0-9]{0,4})?$/.test(base)) {
+    return '';
+  }
+  try {
+    const parsed = url.URL.parseURL(base);
+    if (parsed.origin !== base || parsed.hostname.endsWith('.localhost')) { return ''; }
+    return parsed.origin;
+  } catch (_) {
+    return '';
+  }
+}
+
+/** Only this document's stock .40 button and its three portal types can be exposed.
+ * No bridge, no slot invocation, no path or credentials in either direction.
+ * The Host remains responsible for authentication and authorizing every operation.
+ */
+export function externalDirectoryScript(origin: string): string {
+  return `(() => {
+    if (window !== window.top || location.href !== ${JSON.stringify(origin)} + '/') return;
+    const selector = '[data-sidebar-workspace-header] .bhn1Oq_headerActions > button.bhn1Oq_iconButton:has(> svg[data-icon="dsw-icon-project-add-outline-regular"])';
+    const dialog = '[role="dialog"]._7dXmda_dialog';
+    const main = dialog + '.ZuhsRW_dialog';
+    const nested = dialog + '.ZuhsRW_createDialog';
+    const error = dialog + ':has(._G5b-a_modalError[role="alert"])';
+    const portal = 'body > ._7dXmda_root[role="presentation"]';
+    const allowed = '[data-dshm-external-visible]';
+    let terminal = '', active = false, clicked = false, opened = false, button, channel, style;
+    function finish(state = 'failed') {
+      if (!terminal) terminal = state;
+      if (document.body) document.body.inert = true;
+      active = false;
+      return terminal;
+    }
+    // The stock mux is the document's own authenticated transport. Never inspect messages.
+    const path = 'wss://' + location.host + '/api/remote.mux';
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct(target, args, type) {
+        const socket = Reflect.construct(target, args, type);
+        if (socket.url === path) {
+          if (channel) finish();
+          channel = socket;
+          socket.addEventListener('close', () => finish(), {once:true});
+          socket.addEventListener('error', () => finish(), {once:true});
+        }
+        return socket;
+      }
+    });
+    addEventListener('pagehide', () => finish(), true);
+    addEventListener('offline', () => finish(), true);
+    const installed = ['dsh-host-directory-picker-auto', 'dsh-client-ui-directory-picker-browse', 'dsh-client-ui-workspace'];
+    function eligible() {
+      const boot = window.__DSH_BOOT__;
+      const access = window.__DSH_REMOTE_ACCESS__;
+      if (location.href !== ${JSON.stringify(origin)} + '/' || document.baseURI !== location.href ||
+          window.__DSH_TRANSPORT__ || window.__DSH_DIRECTORY_PICKER__ ||
+          access?.type !== 'baseline' || access.owner !== true ||
+          window.__DSH_DIRECTORY_PICKER_BACKEND__?.kind !== 'browse' ||
+          boot?.release?.version !== '0.3.0-rc.2' || !Array.isArray(boot.entries) ||
+          !installed.every(name => boot.entries.filter(row => row.id === '@deepseek-ai/' + name).length === 1)) return false;
+      const index = Array.from(document.head.querySelectorAll('script:not([src])'));
+      return index.some(node => node.textContent === 'globalThis["__DSH_REMOTE_ACCESS__"] = {"type":"baseline","owner":true}') &&
+        index.some(node => node.textContent === 'globalThis["__DSH_DIRECTORY_PICKER_BACKEND__"] = {"kind":"browse"}');
+    }
+    function read() {
+      if (terminal) return terminal;
+      if (!document.body || document.readyState === 'loading') return 'pending';
+      if (!eligible()) return finish();
+      const buttons = document.querySelectorAll(selector);
+      if (buttons.length > 1 || (button && button !== buttons[0])) return finish();
+      if (channel?.readyState !== 1 || !buttons.length) return active ? finish() : 'pending';
+      if (!style) {
+        style = document.createElement('style');
+        style.textContent = 'html,body{background:transparent!important;overflow:hidden!important} body *{visibility:hidden!important;pointer-events:none!important} ' +
+          'body ' + allowed + ',body ' + allowed + ' *{visibility:visible!important;pointer-events:auto!important} ' +
+          'body button' + allowed + ':popover-open{position:fixed!important;inset:0!important;margin:auto!important;display:flex!important;align-items:center;justify-content:center;gap:10px;width:max-content!important;height:44px!important;padding:0 18px!important;border-radius:12px} ' +
+          'body button' + allowed + '::after{content:attr(aria-label);white-space:nowrap}';
+        document.head.append(style);
+      }
+      if (!style.isConnected || !style.sheet) return finish();
+      const dialogs = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],dialog[open]')];
+      if (dialogs.length > 0) {
+        if (!clicked || dialogs.length > 2 || !dialogs.every(el => el.parentElement?.matches(portal) &&
+            (el.matches(main) || el.matches(nested) || el.matches(error)))) return finish();
+        if (dialogs.filter(el => el.matches(main) || el.matches(error)).length !== 1) return finish();
+        opened = true;
+        button.removeAttribute('data-dshm-external-visible');
+        if (button.matches(':popover-open')) button.hidePopover();
+        for (const el of dialogs) el.parentElement.setAttribute('data-dshm-external-visible','');
+      } else if (opened) return finish('closed');
+      else if (!button) {
+        button = buttons[0];
+        if (!button.ariaLabel || button.disabled || typeof button.showPopover !== 'function') return finish();
+        button.popover = 'manual';
+        button.setAttribute('data-dshm-external-visible','');
+        button.showPopover();
+      }
+      active = true;
+      return 'ready';
+    }
+    // Install before the normal shortcut layer. Only a real click on the exact owner
+    // can open a flow. Keep native text editing inside the projected dialog.
+    for (const name of ['click','pointerdown','keydown','keyup','submit','contextmenu']) {
+      addEventListener(name, event => {
+        const el = event.target instanceof Element ? event.target : null;
+        const target = el?.closest(allowed);
+        const edit = el?.matches('input,textarea');
+        const modifier = (event.ctrlKey || event.metaKey || event.altKey) &&
+          !(edit && !event.altKey && ['a','c','x','v','z','y'].includes(event.key?.toLowerCase()));
+        if (!active || !event.isTrusted || !target || modifier || name === 'contextmenu' ||
+            channel?.readyState !== 1 || !eligible() || (target === button && clicked)) {
+          event.preventDefault(); event.stopImmediatePropagation(); return;
+        }
+        if (name === 'click' && target === button) clicked = true;
+      }, true);
+    }
+    Object.defineProperty(window, '__DSHM_EXTERNAL_DIRECTORY_STATE__', {
+      value: () => { try { return read(); } catch (_) { return finish(); } }
+    });
+  })()`;
+}

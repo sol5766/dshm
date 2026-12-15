@@ -60,6 +60,7 @@ import { patchNativePluginComposerDock } from './lib/native-plugin-composer-dock
 import { patchNativePluginInputOverlay } from './lib/native-plugin-input-overlay.mjs';
 import { patchNativeInputOverlayWelcome } from './lib/native-input-overlay-welcome.mjs';
 import { patchNativePluginSidebarSessionDetails } from './lib/native-plugin-sidebar-session-details.mjs';
+import { patchNativeInspector } from './lib/native-plugin-inspector.mjs';
 import { patchNativePluginAssistantActions } from './lib/native-plugin-assistant-actions.mjs';
 import { patchNativePluginAssistantHistory } from './lib/native-plugin-assistant-history.mjs';
 import { patchNativePluginSessionPanel } from './lib/native-plugin-session-panel.mjs';
@@ -6430,6 +6431,8 @@ patchNativePluginSidebarSessionDetails(STAGE, log);
    nav；TurnTailNodeView 在该模式只输出原版已绑定的 assistant-actions 容器。锚点不唯一或不
    在 ChatView / TurnTailNodeView 里即 die；dist 缺失时由调用方按既有规则失败。 */
 patchNativePluginAssistantActions(STAGE, log);
+// 仅暴露同页官方启动器的原始连接资格，绝不启用 Inspector。
+patchNativeInspector(STAGE, log);
 // 专用消息操作模式按真实地址加载目标所在 Turn，保留 stock 正常加载
 patchNativePluginAssistantHistory(STAGE, log);
 /* 原生会话面板面（mode `session-panel`）：注册 `conversation.view` 的 chat 项在模式精确为

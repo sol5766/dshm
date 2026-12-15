@@ -201,6 +201,7 @@ import { DesktopArchiveDialog, DesktopArchiveFilter, desktopArchiveActivity } fr
 import { DesktopWorkspaceRemovalDialog } from '../desktop/DesktopWorkspaceRemovalDialog';
 import { DesktopRenameDialog } from '../desktop/DesktopRenameDialog';
 import { DesktopWorkspaceFolderDialog } from '../desktop/DesktopWorkspaceFolderDialog';
+import { DesktopExternalDirectory } from '../desktop/DesktopExternalDirectory';
 import { DesktopSessionRowAccess } from '../desktop/DesktopSessionRowAccess';
 import { DesktopSidebarMarquee } from '../desktop/DesktopSidebarMarquee';
 import { SidebarRowHold } from '../desktop/DesktopSidebarHold';
@@ -548,6 +549,11 @@ struct DesktopWorkspace {
   @StorageProp('dshHostLaunchUrl') @Watch('onHostChanged') private hostUrl: string = '';
   @StorageProp('dshSystemDirectoryHostOrigin') @Watch('refreshDirectoryAccess')
   private directoryHostOrigin: string = '';
+  @LocalStorageProp('dshExternalDirectoryOrigin') @Watch('closeExternalDirectory')
+  private externalDirectoryHost: string = '';
+  @State private externalDirectoryOwner: boolean = false;
+  @State private externalDirectoryVisit: number = 0;
+  private externalDirectorySerial: number = 0;
   /**
    * 第三方原版设置分区目录（`id\u0001label` 的行格式）。
    *
@@ -873,6 +879,12 @@ struct DesktopWorkspace {
    */
   @State private shellSlotModes: string = '';
   @State private shellBottomMeasured: number = 0;
+  @State private inspectorRequested: boolean = false;
+  @State private inspectorMeasured: boolean = false;
+  @State private inspectorHeight: number = 0;
+  private inspectorBlocked: boolean = false;
+  private inspectorTimer: number = -1;
+  private inspectorGeneration: number = 0;
   /**
    * 本次浮层锁定的原版菜单目标（`sessionHeader` / `session` / `workspace`）。
    * 点击侧栏行菜单或工作台头部那一刻生成，之后不随行标题 / 路径 / 当前会话漂移。
@@ -1218,6 +1230,7 @@ struct DesktopWorkspace {
       this.accountNoticesWindowShown = true;
     }
     if (event === window.WindowEventType.WINDOW_HIDDEN || event === window.WindowEventType.WINDOW_INACTIVE) {
+      this.closeExternalDirectory();
       this.pressedDockShortcuts.clear();
       this.pressedFontSizeKeys.clear();
       this.resetShortcutChord();
@@ -1462,6 +1475,7 @@ struct DesktopWorkspace {
   }
 
   aboutToDisappear(): void {
+    this.releaseShellInspector(false);
     this.cancelSidebarAnimation();
     this.cancelRowProjectionHold();
     if (this.pluginBootstrapSettleTimer !== -1) {
@@ -1554,6 +1568,7 @@ struct DesktopWorkspace {
   }
 
   onPageHide(): void {
+    this.releaseShellInspector(false);
     if (this.sidebarRowContext !== undefined && this.sidebarInlineMenuSerial === this.sidebarRowContext.serial) {
       this.closeSidebarRowContext();
     }
@@ -1646,6 +1661,7 @@ struct DesktopWorkspace {
    * （同 `dshDesktopWorkbenchPainted`），且只发给本窗口那个 Ability 实例。
    */
   private publishWindowTitle(): void {
+    if (this.settingsOpen && this.inspectorRequested) { this.releaseShellInspector(false); }
     try {
       this.desktopContinueTitle = this.sessionId.length > 0 ? this.windowTitleText(this.selectedTitle) : '';
       // 两个参数：会话名（string）+ 面板态（'1'/'0'，布尔不进 `Object`）；判据与 build 里的浮层条件同源
@@ -1706,6 +1722,7 @@ struct DesktopWorkspace {
   }
 
   onBackPress(): boolean {
+    if (this.externalDirectoryVisit > 0) { this.closeExternalDirectory(); return true; }
     const sidebarMenu = this.sidebarRowContext;
     if (sidebarMenu !== undefined) {
       if (this.sidebarApplicationBranch === sidebarMenu.serial) { this.closeSidebarApplicationBranch(sidebarMenu, true); }
@@ -1880,6 +1897,8 @@ struct DesktopWorkspace {
   }
 
   private onHostChanged(): void {
+    this.withdrawExternalDirectory();
+    this.releaseShellInspector(false);
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
     // 换宿主 / 宿主失联：浮层宿主必须立刻销毁，不能把旧宿主的菜单留在新宿主上。
@@ -2225,6 +2244,8 @@ struct DesktopWorkspace {
       if (ready) {
         this.syncArchivedAccess();
       } else {
+        this.withdrawExternalDirectory();
+        if (this.inspectorRequested) { this.releaseShellInspector(true); }
         // A submit that was in flight is now unconfirmed, never retried by itself.
         this.draftSend.linkLost();
         if (!data.hasAuthenticatedResumeSession()) { this.clearDirectWorkspaceBodyHandoff(); }
@@ -4381,6 +4402,7 @@ struct DesktopWorkspace {
   /** 宿主失联（ready 掉线）同样销毁：浮层没有宿主就没有可画的内容。 */
   private onPluginShellHostReadyChanged(): void {
     if (!this.ready) {
+      this.releaseShellInspector(false);
       if (this.sidebarRowContext?.serial === this.sidebarInlineMenuSerial) { this.closeSidebarRowContext(); }
       this.closePluginShellOverlay();
       // 宿主掉线后会话视图没有可加载的页面，同样退回原生会话面板。
@@ -4606,6 +4628,7 @@ struct DesktopWorkspace {
   private revokeLocalResumeForAccount(owner: DesktopWorkspaceData): void {
     if (!this.pageActive || owner !== this.data || this.localResumeAccountRevoked) { return; }
     this.localResumeAccountRevoked = true;
+    this.releaseShellInspector(true);
     this.shellSlotModes = '';
     this.shellBottomMeasured = 0;
     this.landingPreview = undefined;
@@ -5734,6 +5757,7 @@ struct DesktopWorkspace {
   }
 
   private clearArchivedAccess(): void {
+    this.withdrawExternalDirectory();
     this.archivedAccessGeneration++;
     const stop = this.stopArchivedAccess;
     this.stopArchivedAccess = undefined;
@@ -5777,6 +5801,7 @@ struct DesktopWorkspace {
       if (!current()) { return; }
       this.archivedAccessGeneration++;
       this.stopArchivedAccess = undefined;
+      this.withdrawExternalDirectory();
       if (this.sessionRowAccess.unavailable()) { this.archivedAccessRevision++; }
       this.refreshDirectoryAccess();
       // Grant baseline changed: the send gate must be re-derived, not assumed.
@@ -5791,7 +5816,12 @@ struct DesktopWorkspace {
     };
     const stop = data.actions.watchRemoteAccess({
       onItem: (frame: Object): void => {
-        if (current() && this.sessionRowAccess.observe(frame)) {
+        if (!current()) { return; }
+        // Only this generation's owner baseline. Per-action grants never confer this identity.
+        this.withdrawExternalDirectory();
+        this.externalDirectoryOwner = data.linkAvailable() && getString(frame, 'type') === 'baseline' &&
+          getBoolean(frame, 'owner') === true && Object.keys(frame).length === 2;
+        if (this.sessionRowAccess.observe(frame)) {
           this.archivedAccessRevision++;
           this.refreshDirectoryAccess();
           this.syncDraftSend();
@@ -5802,6 +5832,30 @@ struct DesktopWorkspace {
     if (!current()) { stop?.(); return; }
     this.stopArchivedAccess = stop;
     if (stop === undefined) { ended(); }
+  }
+
+  private closeExternalDirectory(): void {
+    if (this.externalDirectoryVisit > 0) { this.externalDirectoryVisit = 0; }
+  }
+
+  private withdrawExternalDirectory(): void {
+    this.externalDirectoryOwner = false;
+    this.closeExternalDirectory();
+  }
+
+  private externalDirectoryAvailable(): boolean {
+    return this.startupMainWindow && this.pageActive && this.pageVisible && this.ready && !this.hostError &&
+      this.externalDirectoryOwner && this.externalDirectoryHost.length > 0 && !this.directoryHostOrigin &&
+      this.hostUrl.startsWith(this.externalDirectoryHost + '/?token=') &&
+      this.hostUrl === AppStorage.get<string>('dshHostLaunchUrl') &&
+      this.data?.matchesDirectoryConnection(this.hostUrl) === true;
+  }
+
+  private externalDirectoryCurrent(visit: number): boolean {
+    return visit > 0 && visit === this.externalDirectoryVisit && this.readingFocused &&
+      !this.settingsOpen && !this.accountOnboarding.visible && this.accountDialog < 0 &&
+      !this.inspectorRequested && !this.searchOpen && !this.shortcutsOpen && !this.renameOpen &&
+      !this.pluginShellTarget && this.externalDirectoryAvailable();
   }
 
   private directoryAccessAllowed(): boolean {
@@ -11779,9 +11833,13 @@ struct DesktopWorkspace {
         this.WorkspaceSearchButton()
         Row() {
           this.IconButton($r('app.media.dsh_reference_menu_plus'), $r('app.string.desktop_experiment_add_workspace'),
-            (): void => { this.addWorkspace(); })
-        }.width(28).height(28).enabled(this.directoryAccessGranted)
-          .visibility(this.directoryAccessGranted ? Visibility.Visible : Visibility.Hidden)
+            (): void => {
+              if (this.externalDirectoryAvailable() && this.readingFocused) {
+                this.externalDirectoryVisit = ++this.externalDirectorySerial;
+              } else { this.addWorkspace(); }
+            })
+        }.width(28).height(28).enabled(this.directoryAccessGranted || this.externalDirectoryAvailable())
+          .visibility(this.directoryAccessGranted || this.externalDirectoryAvailable() ? Visibility.Visible : Visibility.Hidden)
       }
       .width('100%').height(36).padding({ left: 12 }).margin({ top: 14 })
     }
@@ -14027,8 +14085,66 @@ struct DesktopWorkspace {
   }
 
   private shellBottomInset(): number {
+    if (this.inspectorMeasured && this.inspectorHeight > 0 && this.inspectorEligible() &&
+      !this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {
+      return Math.min(this.inspectorHeight, Math.ceil(this.workbenchHeight * 0.8));
+    }
     return this.shellBarsVisible() && this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM) ?
       Math.min(this.shellBottomMeasured, this.shellBottomViewport()) : 0;
+  }
+
+  private inspectorEligible(): boolean {
+    return this.ready && this.pageVisible && !this.settingsOpen && !this.hostError &&
+      this.shellStorageProfile() === 'local' && this.data?.linkAvailable() === true;
+  }
+
+  private inspectorProfile(): string {
+    if (!this.inspectorEligible()) { return 'isolated'; }
+    return this.inspectorRequested ? 'inspector' : 'preflight';
+  }
+
+  private releaseShellInspector(block: boolean): void {
+    this.inspectorGeneration++;
+    if (this.inspectorTimer >= 0) { clearTimeout(this.inspectorTimer); this.inspectorTimer = -1; }
+    this.inspectorBlocked = block;
+    this.inspectorRequested = false;
+    this.inspectorMeasured = false;
+    this.inspectorHeight = 0;
+  }
+
+  // The incognito document can only request a new, local-only controller.
+  // Neither its DOM measurements nor its permission are forwarded to the replacement.
+  private acceptInspectorSurface(profile: string, available: boolean, height: number): void {
+    if (this.inspectorRequested && !this.inspectorEligible()) {
+      this.releaseShellInspector(true);
+      return;
+    }
+    if (profile !== this.inspectorProfile() || profile === 'isolated') { return; }
+    if (profile === 'preflight') {
+      if (!available || this.inspectorBlocked || this.inspectorRequested ||
+        this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) { return; }
+      this.inspectorRequested = true;
+      const generation = ++this.inspectorGeneration;
+      this.inspectorTimer = setTimeout((): void => {
+        if (generation === this.inspectorGeneration && !this.inspectorMeasured) {
+          this.releaseShellInspector(true);
+        }
+      }, 15000);
+      return;
+    }
+    if (!available || this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {
+      if (this.inspectorMeasured) { this.releaseShellInspector(true); }
+      return;
+    }
+    if (!this.inspectorMeasured) {
+      this.inspectorMeasured = true;
+      clearTimeout(this.inspectorTimer);
+      this.inspectorTimer = -1;
+      return;
+    }
+    const valid = Number.isFinite(height) && height > 0 && height <= Math.ceil(this.workbenchHeight * 0.8);
+    const next = valid ? height : 0;
+    if (this.inspectorHeight !== next) { this.inspectorHeight = next; }
   }
 
   /** 某整壳槽当前是否有第三方真实注册（探针清单里出现才挂宿主）。 */
@@ -14630,15 +14746,26 @@ struct DesktopWorkspace {
   @Builder
   private ShellSlotRegistryProbe() {
     if (this.ready && this.pageVisible && !this.settingsOpen) {
-      DesktopNativePluginSurface({
-        launchUrl: this.hostUrl,
-        mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS,
-        compact: true,
-        onShellSlots: (slots: DesktopNativePluginSection[]): void => { this.acceptShellSlotModes(slots); }
-      })
-        .width(1).height(1).position({ x: 0, y: 0 })
-        .opacity(0).hitTestBehavior(HitTestMode.None)
-        .accessibilityLevel('no-hide-descendants')
+      ForEach([this.inspectorProfile()], (profile: string) => {
+        DesktopNativePluginSurface({
+          launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS, compact: true,
+          inspectorProfile: profile, inspectorEligible: (): boolean => this.inspectorEligible() &&
+            this.inspectorProfile() === profile,
+          shellBarPaused: this.pluginShellVisible() || this.accountOnboarding.visible || this.shortcutsOpen,
+          onShellSlots: (slots: DesktopNativePluginSection[]): void => {
+            if (profile === this.inspectorProfile()) { this.acceptShellSlotModes(slots); }
+          },
+          onInspectorSurface: (available: boolean, height: number): void => {
+            this.acceptInspectorSurface(profile, available, height);
+          }
+        })
+          .width(this.inspectorMeasured && profile === 'inspector' ? '100%' : 1)
+          .height(this.inspectorMeasured && profile === 'inspector' ? '100%' : 1)
+          .position({ x: 0, y: 0 })
+          .opacity(this.inspectorMeasured && profile === 'inspector' ? 1 : 0)
+          .hitTestBehavior(this.inspectorMeasured && profile === 'inspector' ? HitTestMode.Transparent : HitTestMode.None)
+          .accessibilityLevel(this.inspectorMeasured && profile === 'inspector' ? 'auto' : 'no-hide-descendants')
+      }, (profile: string): string => profile)
     }
   }
 
@@ -14773,6 +14900,13 @@ struct DesktopWorkspace {
             this.data?.terminalClosures.retry(sessionId, id);
           } })
       }
+      if (this.externalDirectoryVisit > 0 && this.externalDirectoryCurrent(this.externalDirectoryVisit)) {
+        DesktopExternalDirectory({ origin: this.externalDirectoryHost, visit: this.externalDirectoryVisit,
+          current: (visit: number): boolean => this.externalDirectoryCurrent(visit),
+          close: (visit: number): void => {
+            if (visit === this.externalDirectoryVisit) { this.closeExternalDirectory(); }
+          } })
+      }
       /* 深浅色过渡：盖住切换前的一帧，颜色落定后淡出（系统没有给三方应用做这件事）。
          不参与命中测试，键盘/指针事件继续落到下面的真实界面。 */
       if (this.themeFadePixel !== undefined) {
@@ -14786,6 +14920,14 @@ struct DesktopWorkspace {
       }
     }.width('100%').height('100%')
     .onKeyEvent((event: KeyEvent): boolean => {
+      if (this.externalDirectoryVisit > 0) {
+        if (event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+          this.closeExternalDirectory();
+          event.stopPropagation();
+          return true;
+        }
+        return false;
+      }
       if (this.retainOnboardingPreview()) { event.stopPropagation(); return true; }
       this.noteKeyboardModality(event);
       if (this.desktopFontSizeShortcut(event)) { return true; }

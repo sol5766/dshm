@@ -318,6 +318,8 @@ const FAMILIES = [
    */
   [/^shell\.leading$/, 'native', 'shell-leading',
     '整壳 leading 座按原版 [data-shell-leading] 落点投影，未注册不遮挡'],
+  [/^devtools\.bottom\.tab$/, 'native', 'shell-slots',
+    '同窗探针复用官方已连接的 Inspector 启动器和原版面板，用户手动选择第三方页签。'],
   [/^shell\.bottom$/, 'native', 'shell-bottom',
     '整壳底栏按原版 [data-shell-bottom] 落点投影，未注册不遮挡'],
   [/^shell\.quota-notice$/, 'native', 'shell-quota-notice',
@@ -390,7 +392,6 @@ const FALLBACK_NOTE = '原生工作台没有对应区域；切到原版 WebUI �
  * 每条都要说清"为什么原生这边确实没有原样承载面"，避免 100 多条回退共用一句空话。
  */
 const FALLBACK_NOTES = [
-  [/^devtools\.bottom\.tab$/, '仅在原版 WebUI 启用开发者检查器时由 inspector.bottom 面板承载。原生底栏不挂载检查器。'],
   [/^directory\.browser\.web$/, '原生工作台优先使用系统选择器，端侧未启用 browse 广告。仅由明确声明 browse 的原版 WebUI 调用此工厂。'],
   [/^(plugins\.)/,
     '属于 main 面板里的原版插件页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看'],
@@ -479,6 +480,11 @@ export function validateContract(contract, coreScan, modes) {
         if (mode.length === 0) { errors.push(`${name} ${id} 标了 native 却没写 mode`); }
         else if (!modes.hostModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在宿主插件面模式里`); }
         else if (!modes.surfaceModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在 ArkUI 插件面模式里`); }
+        if (id === 'devtools.bottom.tab' && (mode !== 'shell-slots' || row.kind !== 'list' ||
+          row.scope !== 'root' || row.owner !== 'dsh-experimental-inspector' || row.via !== undefined ||
+          !row.anchor?.includes('inspectorShell') || !row.anchor?.includes('consumeInspector'))) {
+          errors.push('devtools.bottom.tab 只能由已授权同页的原版 Inspector 在 shell-slots 中分发');
+        }
         if (NODE_FAMILY_MODES.has(mode)) {
           const anchor = typeof row.anchor === 'string' ? row.anchor.trim() : '';
           if (anchor.length < 8) {
@@ -1108,6 +1114,13 @@ function main() {
     }
 
     // 整壳槽位 native 行缺 mode 同样必须判红（不能只凭"写了 native"就放行）。
+    expectFail('原版 Inspector 不能退回未接线状态', shellDrift('devtools.bottom.tab'));
+    for (const changes of [{ mode: 'shell-bottom' }, { scope: 'session' }, { kind: 'single' },
+      { owner: 'other' }, { via: 'shell.bottom' }, { anchor: '' }]) {
+      const other = clone();
+      Object.assign(other.slots.find(row => row.id === 'devtools.bottom.tab'), changes);
+      expectFail('Inspector 页签约束 ' + JSON.stringify(changes), other);
+    }
     const shellNoMode = clone();
     delete shellNoMode.slots.find((entry) => entry.id === 'shell.bottom').mode;
     expectFail('整壳槽位 native 行缺 mode', shellNoMode);

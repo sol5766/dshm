@@ -636,8 +636,10 @@
       "kind": "list",
       "scope": "root",
       "owner": "dsh-experimental-inspector",
-      "surface": "webui-fallback",
-      "note": "仅在原版 WebUI 启用开发者检查器时由 inspector.bottom 面板承载。原生底栏不挂载检查器。"
+      "surface": "native",
+      "mode": "shell-slots",
+      "anchor": "client.js inspectorShell → DesktopNativePluginSurface.ets consumeInspector",
+      "note": "仅限原版 Inspector 已连接且同窗拥有 shell.bottom、启动器和第三方页签。用户手动打开原版菜单与面板后，由原版页签分发。"
     },
     {
       "id": "forge.change-request.card.actions",

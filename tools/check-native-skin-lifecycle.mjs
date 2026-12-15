@@ -160,15 +160,159 @@ function verifyShellStorage(surface, workspace) {
   }
 }
 
+// Execute the real parent and document-level checks. The synthetic envelope
+// below has no Worker, route, Inspector service, real credentials or file access.
+function verifyInspectorProjection(surface, workspace) {
+  const method = (source, name) => {
+    const start = source.indexOf('  private ' + name + '(');
+    assert.ok(start >= 0, name);
+    return source.slice(start, source.indexOf('\n  }', start) + 4);
+  };
+  const functions = ['desktopNativePluginTarget', 'desktopNativePluginOrigin', 'desktopLocalDirectoryHost',
+    'sameDesktopNativeOverlayRegions'].map(name => {
+    const start = surface.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, name);
+    return surface.slice(start, surface.indexOf('\n}', start) + 2);
+  });
+  const hostRule = read('platform/src/main/ets/system/HostStore.ets').match(/  static isLocalOrigin\([^]*?\n  \}/)[0];
+  const parent = ['shellStorageProfile', 'inspectorEligible', 'inspectorProfile', 'releaseShellInspector',
+    'acceptInspectorSurface', 'shellBottomViewport', 'shellBottomInset', 'shellBarsVisible'];
+  const child = ['shellBarMode', 'inspectorDocument', 'shareInspectorStorage', 'inspectorInteractive',
+    'withdrawInspector', 'inspectorRegions', 'consumeInspector', 'webHitTest', 'webAccessible',
+    'webFocusable', 'webOpacity', 'overlayResponseRegion', 'snapshotScript'];
+  const code = ['class HostStore {', hostRule, '}', ...functions, 'class Parent {',
+    ...parent.map(name => method(workspace, name)), '} class Child {',
+    ...child.map(name => method(surface, name)), '} ({ Parent, Child })'].join('\n');
+  const origin = 'http://127.0.0.1:3120', launch = origin + '/?token=fixture';
+  const values = new Map([['dshHostLaunchUrl', launch], ['dshSystemDirectoryHostOrigin', origin]]);
+  const timers = [];
+  const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
+  const { Parent, Child } = runInNewContext(stripTypeScriptTypes(code), {
+    AppStorage: values, url: { URL: { parseURL: value => new URL(value) } },
+    setTimeout: fn => timers.push(fn), clearTimeout() {}, parseJson: JSON.parse,
+    getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
+    getRecord: field('object'), getBoolean: field('boolean'), getString: field('string'), getNumber: field('number'),
+    DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS: 'shell-slots', DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM: 'shell-bottom',
+    DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING: 'shell-leading', HitTestMode: { Default: 'active', None: 'none' }
+  });
+  const make = change => Object.assign(new Parent(), {
+    startupMainWindow: true, pageVisible: true, ready: true, directoryHostOrigin: origin, localResumeAuthenticatedUrl: launch,
+    hostUrl: launch, data: { hasAuthenticatedResumeSession: () => true, linkAvailable: () => true },
+    inspectorGeneration: 0, inspectorHeight: 0, inspectorRequested: false, inspectorMeasured: false,
+    inspectorTimer: -1, shellSlotRegistered: () => false, accountOnboarding: { visible: false },
+    pluginShellVisible: () => false, workbenchHeight: 800, ...change
+  });
+  const attach = (host, profile = host.inspectorProfile()) => Object.assign(new Child(), {
+    mode: 'shell-slots', inspectorProfile: profile, inspectorEligible: () => host.inspectorEligible() &&
+      host.inspectorProfile() === profile, onInspectorSurface: (ok, h) => host.acceptInspectorSurface(profile, ok, h),
+    getUIContext: () => ({ getSharedLocalStorage: () => new Map([['dshStartupMainWindow', true]]) }),
+    launchUrl: launch, origin, inspectorWidth: 1, inspectorViewport: 1, shellControls: [], bodyReady: true, sections: []
+  });
+  assert.ok(workspace.includes('ForEach([this.inspectorProfile()], (profile: string) => {'));
+  assert.ok(workspace.includes("this.inspectorMeasured && profile === 'inspector' ? HitTestMode.Transparent : HitTestMode.None"));
+  assert.equal((surface.match(/this\.inspectorProfile === 'inspector' && !this\.shareInspectorStorage\(\)/g) ?? []).length, 2);
+  assert.ok(surface.includes("hostMode === 'shell-slots' && this.inspectorDocument() ?"));
+  assert.ok(surface.includes('globalThis.__DSHM_NATIVE_SHELL_INSPECTOR_ELIGIBLE__ = true;'));
+  const launcher = { kind: 'launcher', rect: { x: 950, y: 750, width: 34, height: 34 } };
+  const menu = { kind: 'menu', rect: { x: 704, y: 486, width: 280, height: 250 } };
+  const panel = { kind: 'panel', rect: { x: 0, y: 440, width: 1000, height: 360 } };
+  const base = { mode: 'shell-slots', ready: true, sections: [], inspectorAvailable: true, inspectorOpen: false,
+    inspectorManual: false, viewportWidth: 1000, viewportHeight: 800, height: 0, controls: [launcher] };
+  const deliver = (view, change = {}, authorized = true) => {
+    const page = { location: { origin }, __DSHM_NATIVE_SHELL_INSPECTOR_ELIGIBLE__: authorized,
+      __DSHM_NATIVE_PLUGIN_SURFACE__: { mode: 'shell-slots', snapshot: () => ({ ...base, ...change }) } };
+    page.top = page.window = page;
+    const wire = runInNewContext(view.snapshotScript(), page);
+    view.consumeInspector(JSON.stringify(wire));
+  };
+  const host = make();
+  const probe = attach(host);
+  assert.equal(probe.shareInspectorStorage(), false);
+  deliver(probe, {}, false);
+  deliver(probe, { inspectorAvailable: false });
+  assert.equal(host.inspectorRequested, false, 'no regular browser profile for missing eligibility');
+  deliver(probe, { viewportWidth: 1, viewportHeight: 1, controls: [] });
+  assert.equal(host.inspectorProfile(), 'inspector');
+  assert.equal(probe.inspectorDocument(), false, 'old controller lost its binding');
+  assert.equal(probe.webOpacity(), 0);
+  const card = attach(host);
+  assert.equal(card.shareInspectorStorage(), true);
+  assert.equal(card.webHitTest(), 'none', 'never replay the old document geometry');
+  deliver(card, { inspectorAvailable: false });
+  assert.equal(host.inspectorMeasured, false);
+  deliver(card, { viewportWidth: 1, viewportHeight: 1, controls: [] });
+  assert.equal(host.inspectorMeasured, true);
+  assert.equal(card.webOpacity(), 0);
+  timers.at(-1)();
+  assert.equal(host.inspectorRequested, true, 'late timeout must not discard a verified document');
+  card.inspectorWidth = 1000;
+  card.inspectorViewport = 800;
+  deliver(card);
+  assert.equal(card.webHitTest(), 'active');
+  assert.equal(card.webFocusable(), true);
+  assert.equal(card.webAccessible(), true);
+  assert.equal(host.shellBottomInset(), 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(card.overlayResponseRegion())), [launcher.rect]);
+  deliver(card, { controls: [launcher, menu] });
+  assert.equal(card.shellControls.length, 2);
+  const open = { inspectorOpen: true, inspectorManual: true, height: 360, controls: [panel] };
+  for (const invalid of [{ ...open, inspectorManual: false }, { ...open, height: 799 },
+    { ...open, controls: [launcher] }, { controls: [panel] }, { controls: [launcher, launcher] },
+    { controls: [{ ...launcher, rect: { ...launcher.rect, x: 10 } }] },
+    { viewportWidth: 960, controls: [{ ...launcher, rect: { ...launcher.rect, x: 910 } }] },
+    { controls: [{ ...menu, rect: { ...menu.rect, width: 1000 } }] }, { controls: [] }]) {
+    deliver(card, invalid);
+    assert.equal(card.webHitTest(), 'none', JSON.stringify(invalid));
+    assert.equal(host.shellBottomInset(), 0);
+  }
+  deliver(card, open);
+  assert.equal(host.shellBottomInset(), 360);
+  assert.deepEqual(JSON.parse(JSON.stringify(card.overlayResponseRegion())), [panel.rect]);
+  card.shellBarPaused = true;
+  assert.equal(card.webHitTest(), 'none');
+  assert.equal(card.webFocusable(), false);
+  assert.equal(card.webAccessible(), false);
+  card.shellBarPaused = false;
+  deliver(card);
+  assert.equal(host.shellBottomInset(), 0);
+  deliver(card, { inspectorAvailable: false });
+  assert.equal(card.webOpacity(), 0);
+  assert.equal(host.inspectorRequested, false);
+  deliver(attach(host));
+  assert.equal(host.inspectorRequested, false, 'withdrawal cannot repeatedly reload the browser');
+  const timeout = make();
+  deliver(attach(timeout));
+  timers.at(-1)();
+  deliver(attach(timeout));
+  assert.equal(timeout.inspectorRequested, false, 'failed replacement must not create a reload loop');
+  for (const change of [{ startupMainWindow: false }, { directoryHostOrigin: '' }, { pageVisible: false },
+    { localResumeAccountRevoked: true }, { data: undefined }, { localResumeAuthenticatedUrl: launch + '-stale' },
+    { data: { hasAuthenticatedResumeSession: () => false, linkAvailable: () => true } },
+    { data: { hasAuthenticatedResumeSession: () => true, linkAvailable: () => false } }]) {
+    const denied = make({ ...change, inspectorRequested: true });
+    assert.equal(denied.inspectorProfile(), 'isolated');
+    assert.equal(attach(denied, 'inspector').shareInspectorStorage(), false);
+  }
+  const local = make({ inspectorRequested: true });
+  for (const change of [{ mode: 'shell-bottom' }, { mode: 'settings' }, { inspectorEligible: () => false },
+    { getUIContext: () => ({ getSharedLocalStorage: () => undefined }) }, { origin: 'https://other.invalid' },
+    { launchUrl: launch + '-stale' }]) {
+    assert.equal(Object.assign(attach(local), change).shareInspectorStorage(), false);
+  }
+  values.set('dshSystemDirectoryHostOrigin', '');
+  assert.equal(attach(local, 'inspector').shareInspectorStorage(), false, 'explicit external loopback cannot share');
+}
+
 function verifyStorageProfileBoundary(surface, settings, skin, webApp) {
   // 设置面仍需显式选择。另两处整壳控件同时核对主窗、本机发布和当前认证。
   assert.ok(surface.includes('shareOriginalWebStorage: boolean = false') &&
     surface.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||\n' +
-      '        this.shareShellBarStorage() ||\n' +
+      '        this.shareShellBarStorage() || this.shareInspectorStorage() ||\n' +
       '        this.managerSlotMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||\n' +
       '        (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS))'),
   'only explicit original settings and identity-checked shell controls may opt in');
   verifyShellStorage(surface, workspace);
+  verifyInspectorProjection(surface, workspace);
   assert.equal((settings.match(/shareOriginalWebStorage:\s*true/g) ?? []).length, 2,
     'only the original plugin section and default settings surface opt in');
   assert.equal((settings.match(/DesktopNativePluginSurface\(\{\s*launchUrl: this\.desktopPluginSurfaceUrl, compact: this\.settingsCompact,\s*shareOriginalWebStorage: true,/g) ?? []).length, 2,
@@ -872,6 +1016,30 @@ const storageScriptSource = read(scriptPath);
 verifyStorageProfileBoundary(surfaceSource, settingsSource, source, webAppSource);
 verifyStorageSignalBehavior(storageScriptSource);
 if (process.argv.includes('--self-test')) {
+  for (const [guard, replacement] of [
+    ["this.inspectorProfile === 'inspector' && this.inspectorDocument()", 'this.inspectorDocument()'],
+    ['this.inspectorEligible() &&', 'true &&'],
+    ['this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS &&', 'true &&'],
+    ["this.getUIContext().getSharedLocalStorage()?.get<boolean>('dshStartupMainWindow') === true &&", 'true &&'],
+    ['this.origin === desktopNativePluginOrigin(this.launchUrl) &&', 'true &&'],
+    ['desktopLocalDirectoryHost(this.launchUrl);', 'true;'],
+    ["getBoolean(row, 'inspectorManual') === true &&", 'true &&'],
+    ['kinds.has(kind) ||', 'false ||'],
+    ['Math.abs(w - this.inspectorWidth) <= 1', 'true']
+  ]) {
+    const at = surfaceSource.indexOf('  private inspectorDocument()');
+    const mutant = surfaceSource.slice(0, at) + surfaceSource.slice(at).replace(guard, replacement);
+    assert.notEqual(mutant, surfaceSource, guard);
+    assert.throws(() => verifyInspectorProjection(mutant, workspace), assert.AssertionError, guard);
+  }
+  for (const guard of ['this.data?.linkAvailable() === true', 'this.inspectorBlocked ||', '!this.inspectorMeasured) {\n          this.releaseShellInspector(true);']) {
+    const start = workspace.indexOf('  private inspectorEligible()');
+    const replacement = guard.includes('Blocked') ? 'false ||' : guard.includes('linkAvailable') ? 'true' :
+      'true) {\n          this.releaseShellInspector(true);';
+    const mutant = workspace.slice(0, start) + workspace.slice(start).replace(guard, replacement);
+    assert.notEqual(mutant, workspace, guard);
+    assert.throws(() => verifyInspectorProjection(surfaceSource, mutant), assert.AssertionError, guard);
+  }
   for (const [before, after] of [
     ['this.shellBarMode() && this.shareOriginalWebStorage &&', 'this.shareOriginalWebStorage &&'],
     ['this.shellBarMode() && this.shareOriginalWebStorage &&', 'this.shellBarMode() &&'],

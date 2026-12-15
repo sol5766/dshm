@@ -14696,16 +14696,186 @@ function shellSlotSnapshot(state, descriptor) {
 	};
 }
 
+// The launcher and its bottom panel are two official registrations from one
+// Inspector client. Never build a second panel, invoke a command or read a tab's
+// data. The approved client exposes only a live boolean on the launcher entry.
+const INSPECTOR_MODULE = '@deepseek-ai/dsh-experimental-inspector';
+const INSPECTOR_TAB = 'devtools.bottom.tab';
+const INSPECTOR_ROLE = 'data-dshm-inspector-visible';
+
+function inspectorOwner(ctx) {
+	if (globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== MODE_SHELL_SLOTS ||
+		globalThis.__DSHM_NATIVE_SHELL_INSPECTOR_ELIGIBLE__ !== true || window.top !== window) return null;
+	const bottom = slotWinningEntries(ctx, 'shell.bottom', 'single');
+	if (bottom.length !== 1 || bottom[0].module !== INSPECTOR_MODULE) return null;
+	const spec = bottom[0].children?.[INSPECTOR_TAB];
+	if (spec?.kind !== 'list' || spec.scope !== 'root') return null;
+	const launchers = slotWinningEntries(ctx, 'shell.overlay', 'list')
+		.filter(entry => entry.options?.id === 'experimental-inspector.launcher');
+	if (launchers.length !== 1 || launchers[0].module !== INSPECTOR_MODULE) return null;
+	const inject = launchers[0].inject;
+	if (typeof inject !== 'function' || typeof Object.getOwnPropertyDescriptor(inject, 'dshmAccepted')?.get !== 'function'
+		|| inject.dshmAccepted !== true) return null;
+	const tabs = slotWinningEntries(ctx, INSPECTOR_TAB, 'list');
+	const ids = new Set();
+	let external = false;
+	for (const tab of tabs) {
+		const id = tab.options?.id;
+		if (typeof id !== 'string' || !id || id === 'nodejs' || ids.has(id)) return null;
+		ids.add(id);
+		if (isThirdPartyModule(tab.module) && isExternalWebModule(tab.module)) external = true;
+	}
+	if (!external) return null;
+	const only = selector => {
+		const list = document.querySelectorAll(selector);
+		return list.length === 1 && list[0].isConnected ? list[0] : null;
+	};
+	const host = only('[data-shell-bottom]');
+	const panel = only('[data-inspector-panel]');
+	const button = only('[data-dshm-inspector-launcher]');
+	const mount = only('[data-slot="shell.bottom"]');
+	const overlay = only('[data-shell-overlay]');
+	if (!panel || !host || !button || !mount || !overlay ||
+		mount.getAttribute('data-plugin') !== INSPECTOR_MODULE || !host.contains(mount) ||
+		panel.closest('[data-slot]') !== mount || host.parentElement !== overlay.parentElement ||
+		!button.matches('button[aria-haspopup="menu"]') || !overlay.contains(button) ||
+		button.closest('[data-slot]')?.getAttribute('data-slot') !== 'shell.overlay' ||
+		button.closest('[data-slot-item]')?.getAttribute('data-plugin') !== INSPECTOR_MODULE) return null;
+	const blocked = '[inert],[aria-hidden="true"],[hidden]';
+	const paused = !!(document.querySelector('[role="dialog"][aria-modal="true"]') ||
+		button.closest(blocked) || host.closest(blocked) || button.disabled);
+	return { host, panel, button, inject, paused };
+}
+
+function inspectorControl(node, kind) {
+	if (!node?.isConnected || node.closest('[inert],[aria-hidden="true"],[hidden]')) return null;
+	const b = node.getBoundingClientRect();
+	const x = Math.ceil(b.left), y = Math.ceil(b.top);
+	const width = Math.floor(b.right) - x, height = Math.floor(b.bottom) - y;
+	if (!(width > 0 && height > 0 && x >= 0 && y >= 0 && b.right <= innerWidth + 0.5 &&
+		b.bottom <= innerHeight + 0.5)) return null;
+	if (typeof node.checkVisibility === 'function' && !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+	const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+	return hit && node.contains(hit) ? { kind, rect: { x, y, width, height } } : null;
+}
+
+function inspectorShell(ctx) {
+	if (globalThis.__DSHM_NATIVE_SHELL_INSPECTOR_ELIGIBLE__ !== true || typeof document === 'undefined' ||
+		!document.head || window.top !== window) return null;
+	const scope = 'html[' + MODE_ATTR + '="shell-slots"]';
+	const active = '[' + INSPECTOR_ROLE + ']';
+	const css = document.createElement('style');
+	css.textContent = scope + ',' + scope + ' body{background:transparent!important;overflow:hidden!important}' +
+		scope + ' body,' + scope + ' body :not(' + active + ',' + active + ' *){visibility:hidden!important}' +
+		scope + ' ' + active + '{visibility:visible!important}' +
+		scope + ' [' + INSPECTOR_ROLE + '="panel"]{position:fixed!important;left:0!important;' +
+		'right:0!important;bottom:0!important;z-index:90!important}';
+	document.head.appendChild(css);
+	let holder = null, menu = null, manual = false, armed = false, ticket = 0;
+	let closes = null;
+	const unmark = node => node?.removeAttribute(INSPECTOR_ROLE);
+	function withdraw() {
+		unmark(holder?.button);
+		unmark(holder?.panel);
+		unmark(menu);
+		holder = menu = null;
+		closes?.disconnect();
+		closes = null;
+		manual = armed = false;
+		ticket++;
+	}
+	function same(owner) {
+		return holder && owner && owner.button === holder.button && owner.panel === holder.panel &&
+			owner.inject === holder.inject;
+	}
+	function onClick(event) {
+		if (!event.isTrusted || !holder) return;
+		let owner;
+		try { owner = inspectorOwner(ctx); } catch (error) { withdraw(); return; }
+		if (!same(owner) || owner.paused) { withdraw(); return; }
+		if (owner.button.contains(event.target)) {
+			armed = owner.button.getAttribute('aria-expanded') !== 'true';
+		} else if (armed && menu?.isConnected && menu.contains(event.target) &&
+			event.target.closest('button[role="menuitem"]:not(:disabled)')) {
+			// On reconnect the original panel can still be open internally. Its
+			// last footer item is the explicit open action, not the refresh item.
+			const items = menu.querySelectorAll('button[role="menuitem"]');
+			if (!owner.panel.hidden && !items[items.length - 1]?.contains(event.target)) return;
+			// The stock Menu performs its own selection. A refresh or a cancelled
+			// click leaves the panel hidden, and cannot authorize a later opening.
+			const turn = ++ticket;
+			setTimeout(() => {
+				if (ticket !== turn || !same(owner)) return;
+				try {
+					const live = inspectorOwner(ctx);
+					if (!same(live) || live.paused) { withdraw(); return; }
+					if (!live.panel.hidden && live.button.getAttribute('aria-expanded') === 'false') manual = true;
+				} catch (error) { withdraw(); }
+			}, 0);
+		}
+	}
+	document.addEventListener('click', onClick, true);
+	function snapshot() {
+		const result = { inspectorAvailable: false, inspectorOpen: false, inspectorManual: false,
+			viewportWidth: innerWidth, viewportHeight: innerHeight, height: 0, controls: [] };
+		try {
+			const owner = inspectorOwner(ctx);
+			if (!same(owner)) withdraw();
+			if (!owner) return result;
+			result.inspectorAvailable = true;
+			if (owner.paused || innerWidth <= 1 || innerHeight <= 1) { withdraw(); return result; }
+			holder = owner;
+			const { button, panel } = owner;
+			if (!closes && typeof MutationObserver === 'function') {
+				closes = new MutationObserver(records => {
+					if (records.some(r => r.oldValue === null)) {
+						ticket++;
+						manual = false;
+						unmark(panel);
+					}
+				});
+				closes.observe(panel, { attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+			}
+			button.setAttribute(INSPECTOR_ROLE, 'launcher');
+			if (button.getAttribute('aria-expanded') !== 'true') armed = false;
+			const menus = armed ? document.querySelectorAll('.dshm-inspector-menu[role="menu"]') : [];
+			const next = menus.length === 1 && menus[0].isConnected && !menus[0].closest('[data-slot]') ? menus[0] : null;
+			if (next !== menu) unmark(menu);
+			menu = next;
+			menu?.setAttribute(INSPECTOR_ROLE, 'menu');
+			if (panel.hidden) manual = false;
+			if (!manual) unmark(panel);
+			else panel.setAttribute(INSPECTOR_ROLE, 'panel');
+			const open = manual && inspectorControl(panel, 'panel');
+			if (open) {
+				result.inspectorOpen = result.inspectorManual = true;
+				result.height = Math.ceil(panel.getBoundingClientRect().height);
+				result.controls.push(open);
+			}
+			for (const control of [inspectorControl(button, 'launcher'), inspectorControl(menu, 'menu')]) {
+				if (control) result.controls.push(control);
+			}
+			return result;
+		} catch (error) { withdraw(); return result; }
+	}
+	return { snapshot, release() {
+		document.removeEventListener('click', onClick, true);
+		withdraw();
+		css.remove();
+	} };
+}
+
 /**
  * 整壳槽位注册聚合探针入口。
  *
  * 页面只读九个槽的 `ctx.slots` 台账事实，把「有第三方真实注册」的模式名放进
- * 快照的 `sections`（`id` = 模式名）回报原生；不标记 DOM、不改原版 UI、不新增桥。
+ * 快照的 `sections`（`id` = 模式名）回报原生。仅获准主窗在当前文档另外测量已连接的官方 Inspector。
  * 原生只在收到清单后才挂对应槽位宿主，未注册时不启动九份完整 ArkWeb。
  * @param ctx - 客户端根上下文。
  */
 function applyShellSlotsProbeMode(ctx) {
 	activeMode = MODE_SHELL_SLOTS;
+	let inspector = null;
 	const bridge = {
 		mode: MODE_SHELL_SLOTS,
 		snapshot() {
@@ -14717,6 +14887,7 @@ function applyShellSlotsProbeMode(ctx) {
 			}
 			return {
 				mode: MODE_SHELL_SLOTS,
+				...inspector?.snapshot(),
 				ready: true,
 				error: '',
 				sections,
@@ -14731,7 +14902,10 @@ function applyShellSlotsProbeMode(ctx) {
 		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
 		if (root !== null) root.setAttribute(MODE_ATTR, MODE_SHELL_SLOTS);
 		globalThis[SURFACE_GLOBAL] = bridge;
+		inspector = inspectorShell(ctx);
 		return () => {
+			inspector?.release();
+			inspector = null;
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 		};

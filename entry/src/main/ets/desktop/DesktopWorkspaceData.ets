@@ -175,6 +175,10 @@ export class DesktopWorkspaceData {
 
   /** The mux and its event stream are live, so every remote stream can be opened now. */
   linkAvailable(): boolean { return this.linkReady; }
+  matchesDirectoryConnection(launch: string): boolean {
+    return this.active && this.linkReady && this.connection.isSameAuthenticatedTarget(launch);
+  }
+
   hasAuthenticatedResumeSession(): boolean {
     return this.active && this.connection.getAuthenticatedReadGeneration() !== undefined;
   }

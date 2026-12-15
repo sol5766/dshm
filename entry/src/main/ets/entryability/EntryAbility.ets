@@ -42,6 +42,7 @@ import { http, connection } from '@kit.NetworkKit';
 import { Connection as HostRpcConnection, getBoolean, getString } from 'connection';
 import type { EventSink } from 'connection';
 import { EVENT_PLUGIN_MANAGER_CHANGED, SURFACE } from 'dshcompat';
+import { externalDirectoryOrigin } from '../desktop/DesktopExternalDirectoryScript';
 import { desktopHostItems } from '../desktop/DesktopHostActions';
 import fs from '@ohos.file.fs';
 
@@ -866,6 +867,8 @@ export default class EntryAbility extends UIAbility {
    * 送进来的地址/令牌——症状是「用启动参数连上了，几秒后又跳回上一个 Host」。
    */
   private launchHostProvided: boolean = false;
+  // No persisted address can confer an external directory visit on another window.
+  private externalDirectoryHost: string = '';
   /**
    * 补票轮询是否在跑（见 `refillLocalHostToken`）。
    * `adoptLocalHost` 可能被多路径调用（重复 start 等），没有这个闩会排多条定时器，
@@ -1664,6 +1667,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (handleUrl.length === 0) {
       return;
     }
+    this.externalDirectoryHost = '';
+    this.desktopStartupStorage?.setOrCreate<string>('dshExternalDirectoryOrigin', '');
     let baseUrl: string = this.stripTokenQuery(handleUrl);
     // 去掉结尾斜杠：`stripTokenQuery` 只切 `?`/`#`，会把 `…:3120/` 原样留下；
     // 而客户端 `parseTarget` 期望的是 `scheme://authority`（无路径）。
@@ -2711,6 +2716,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     let localStartupDataDir: string = '';
     if (mainNativeWorkspace) {
       pageStorage.setOrCreate<number>(DESKTOP_DIRECT_WORKSPACE_LEASE, 0);
+      pageStorage.setOrCreate<string>('dshExternalDirectoryOrigin', this.externalDirectoryHost);
       this.desktopStartupStorage = pageStorage;
       desktopStartupMainStorage = pageStorage;
       if (!this.desktopStartupRouted && !desktopStartupExternalHostRequested) {
@@ -4725,6 +4731,8 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     const keys: string[] = want.parameters === undefined ? [] : Object.keys(want.parameters);
     const explicitHost: boolean = keys.includes(KEY_LAUNCH_HOST) || keys.includes(KEY_LAUNCH_TOKEN);
     if (explicitHost) {
+      this.externalDirectoryHost = '';
+      this.desktopStartupStorage?.setOrCreate<string>('dshExternalDirectoryOrigin', '');
       desktopStartupExternalHostRequested = true;
       AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       clearDesktopStartupLocalOrigin();
@@ -4782,6 +4790,10 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
       externalBase = externalBase.substring(0, externalBase.length - 1);
     }
     AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, `${externalBase}/?token=${token}`);
+    if (this.launchParams.kind === WindowKind.MAIN && (rawUrl === externalBase || rawUrl === externalBase + '/')) {
+      this.externalDirectoryHost = externalDirectoryOrigin(externalBase);
+      this.desktopStartupStorage?.setOrCreate<string>('dshExternalDirectoryOrigin', this.externalDirectoryHost);
+    }
     // 落盘：地址进 preferences、token 进加密存储（与界面粘贴那条路径共用同一实现）
     this.persistConnectedHost(url, token);
     hilog.info(DOMAIN, TAG, '启动参数提供了 Host=%{public}s（已发布并落盘）', url);
