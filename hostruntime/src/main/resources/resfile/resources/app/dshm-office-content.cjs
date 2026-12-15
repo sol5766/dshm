@@ -1,0 +1,402 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createReadStream } = require('node:fs');
+
+const ROUTE = '/dshm-office/content';
+const EXTENSIONS = new Set(['.docx', '.xlsx', '.pptx']);
+const MAX_BODY = 128 * 1024;
+const MAX_OUTPUT = 240 * 1024;
+const MAX_FILE_SIZE = 64 * 1024 * 1024;
+const MAX_CHANGES = 40;
+const MAX_CHANGE_CHARS = 8192;
+const TIMEOUT_MS = 120000;
+const PYTHON_CODE = String.raw`import os,sys
+cwd=os.path.realpath(os.getcwd())
+sys.path[:]=[p for p in sys.path if p and os.path.realpath(p) != cwd]
+import json,hashlib,tempfile,zipfile,uuid
+
+def fail(code,message):
+    print(json.dumps({'ok':False,'code':code,'error':message},ensure_ascii=False))
+    raise SystemExit(0)
+
+def inside(root,target):
+    try: return os.path.commonpath([root,target])==root
+    except ValueError: return False
+
+def digest(filename):
+    value=hashlib.sha256()
+    with open(filename,'rb') as source:
+        for block in iter(lambda:source.read(1024*1024),b''):
+            value.update(block)
+    return value.hexdigest()
+
+def put_text(paragraph,value):
+    runs=paragraph.runs
+    if runs:
+        runs[0].text=value
+        for run in runs[1:]:
+            run.text=''
+    else:
+        paragraph.add_run(value)
+
+def collect_document(filename,extension):
+    entries=[]
+    if extension=='.docx':
+        from docx import Document
+        document=Document(filename)
+        for index,paragraph in enumerate(document.paragraphs):
+            if paragraph.text:
+                entries.append({'id':'docx:p:'+str(index),'label':'Paragraph '+str(index+1),'value':paragraph.text,'readOnly':False,'kind':'docx:p','key':(index,),'set':lambda value,p=paragraph:put_text(p,value)})
+        for table_index,table in enumerate(document.tables):
+            seen_cells=set()
+            next_cell=0
+            for row_index,row in enumerate(table.rows):
+                for cell in row.cells:
+                    cell_key=cell._tc
+                    if cell_key in seen_cells:
+                        continue
+                    seen_cells.add(cell_key)
+                    cell_index=next_cell
+                    next_cell+=1
+                    for paragraph_index,paragraph in enumerate(cell.paragraphs):
+                        if paragraph.text:
+                            item_id='docx:t:'+str(table_index)+':'+str(cell_index)+':'+str(paragraph_index)
+                            label='Table '+str(table_index+1)+' cell '+str(cell_index+1)+' paragraph '+str(paragraph_index+1)
+                            entries.append({'id':item_id,'label':label,'value':paragraph.text,'readOnly':False,'kind':'docx:t','key':(table_index,cell_index,paragraph_index),'set':lambda value,p=paragraph:put_text(p,value)})
+        return document,entries,str(len(document.paragraphs))+' paragraphs, '+str(len(document.tables))+' tables'
+    if extension=='.pptx':
+        from pptx import Presentation
+        document=Presentation(filename)
+        for slide_index,slide in enumerate(document.slides):
+            for shape_index,shape in enumerate(slide.shapes):
+                if getattr(shape,'has_text_frame',False):
+                    for paragraph_index,paragraph in enumerate(shape.text_frame.paragraphs):
+                        if paragraph.text:
+                            item_id='pptx:p:'+str(slide.slide_id)+':'+str(shape.shape_id)+':'+str(paragraph_index)
+                            label='Slide '+str(slide_index+1)+' shape '+str(shape.shape_id)+' paragraph '+str(paragraph_index+1)
+                            entries.append({'id':item_id,'label':label,'value':paragraph.text,'readOnly':False,'kind':'pptx:p','key':(slide.slide_id,shape.shape_id,paragraph_index),'set':lambda value,p=paragraph:put_text(p,value)})
+                if getattr(shape,'has_table',False):
+                    seen_cells=set()
+                    next_cell=0
+                    for row in shape.table.rows:
+                        for cell in row.cells:
+                            if cell._tc in seen_cells:
+                                continue
+                            seen_cells.add(cell._tc)
+                            cell_index=next_cell
+                            next_cell+=1
+                            for paragraph_index,paragraph in enumerate(cell.text_frame.paragraphs):
+                                if paragraph.text:
+                                    item_id='pptx:t:'+str(slide.slide_id)+':'+str(shape.shape_id)+':'+str(cell_index)+':'+str(paragraph_index)
+                                    label='Slide '+str(slide_index+1)+' table '+str(cell_index+1)+' paragraph '+str(paragraph_index+1)
+                                    entries.append({'id':item_id,'label':label,'value':paragraph.text,'readOnly':False,'kind':'pptx:t','key':(slide.slide_id,shape.shape_id,cell_index,paragraph_index),'set':lambda value,p=paragraph:put_text(p,value)})
+        return document,entries,str(len(document.slides))+' slides'
+    from openpyxl import load_workbook
+    document=load_workbook(filename,data_only=False,read_only=False,keep_links=True)
+    for sheet in document.worksheets:
+        for cell in sorted(sheet._cells.values(),key=lambda item:(item.row,item.column)):
+            if cell.value is not None:
+                item_id='xlsx:'+sheet.title+':'+cell.coordinate
+                entries.append({'id':item_id,'label':sheet.title+'!'+cell.coordinate,'value':str(cell.value),'readOnly':cell.data_type=='f','kind':'xlsx','key':(sheet.title,cell.coordinate),'set':lambda value,c=cell:setattr(c,'value',value)})
+    return document,entries,str(len(document.worksheets))+' sheets'
+
+def verify_saved(filename,extension,expected):
+    if not zipfile.is_zipfile(filename):
+        fail('processing','Saved copy is not a valid Office document')
+    _,entries,_=collect_document(filename,extension)
+    values={item['id']:item['value'] for item in entries}
+    for item_id,value in expected:
+        if item_id not in values or values[item_id]!=value:
+            fail('processing','Saved copy failed value verification')
+
+def main():
+    action=sys.argv[1]
+    filename=os.path.realpath(sys.argv[2])
+    if not os.path.isdir(cwd) or not inside(cwd,filename) or not os.path.isfile(filename):
+        fail('invalid','Document is outside the authorized workspace')
+    extension=os.path.splitext(filename)[1].lower()
+    if extension not in ('.docx','.xlsx','.pptx'):
+        fail('unsupported','Only DOCX, XLSX and PPTX files are supported')
+    if os.path.getsize(filename)>64*1024*1024:
+        fail('invalid','Document exceeds the 64 MiB size limit')
+    payload=json.loads(sys.argv[3])
+    version=digest(filename)
+    document,entries,summary=collect_document(filename,extension)
+    if len(entries)>12000:
+        fail('invalid','Document has too many editable items')
+    if action=='read':
+        query=payload.get('query','').casefold()
+        matches=[item for item in entries if not query or query in item['label'].casefold() or query in item['value'].casefold()]
+        page=payload.get('page',0)
+        first=page*20
+        result=[]
+        for item in matches[first:first+20]:
+            value=item['value']
+            long_value=len(value)>4096
+            result.append({'id':item['id'],'label':item['label'][:300],'value':value[:4096],'readOnly':item['readOnly'] or long_value})
+        print(json.dumps({'ok':True,'version':version,'summary':summary,'page':page,'pageSize':20,'total':len(matches),'pages':(len(matches)+19)//20,'items':result},ensure_ascii=False))
+        return
+    if action!='edit':
+        fail('invalid','Unknown document action')
+    if version!=payload.get('version'):
+        fail('stale','The source document changed. Reload it before saving.')
+    changes=payload.get('changes')
+    if not isinstance(changes,list) or not changes or len(changes)>40:
+        fail('invalid','Invalid document changes')
+    by_id={item['id']:item for item in entries}
+    seen=set()
+    expected=[]
+    for change in changes:
+        if not isinstance(change,dict) or not isinstance(change.get('id'),str) or not isinstance(change.get('value'),str) or len(change['value'])>8192:
+            fail('invalid','Invalid document change')
+        item_id=change['id']
+        if item_id in seen or item_id not in by_id or by_id[item_id]['readOnly']:
+            fail('invalid','Document item is missing or read-only')
+        seen.add(item_id)
+        by_id[item_id]['set'](change['value'])
+        expected.append((item_id,change['value']))
+    if digest(filename)!=version:
+        fail('stale','The source document changed. Reload it before saving.')
+    directory=os.path.dirname(filename)
+    base=os.path.splitext(os.path.basename(filename))[0]
+    suffix=extension
+    descriptor,temporary=tempfile.mkstemp(prefix='.'+base+'.',suffix=suffix+'.tmp',dir=directory)
+    os.close(descriptor)
+    target=None
+    try:
+        document.save(temporary)
+        verify_saved(temporary,extension,expected)
+        if os.path.getsize(temporary)>64*1024*1024:
+            fail('invalid','Saved copy exceeds the 64 MiB size limit')
+        if digest(filename)!=version:
+            fail('stale','The source document changed. Reload it before saving.')
+        index=1
+        while True:
+            tail=' (edited)' if index==1 else ' (edited '+str(index)+')'
+            candidate=os.path.join(directory,base+tail+suffix)
+            try:
+                os.link(temporary,candidate)
+                target=candidate
+                break
+            except FileExistsError:
+                index+=1
+        os.unlink(temporary)
+        result={'ok':True,'path':target,'summary':summary,'version':digest(target)}
+        print(json.dumps(result,ensure_ascii=False))
+    except BaseException:
+        try: os.unlink(temporary)
+        except OSError: pass
+        if target is not None:
+            try: os.unlink(target)
+            except OSError: pass
+        raise
+
+try:
+    main()
+except SystemExit:
+    raise
+except Exception as error:
+    fail('processing',type(error).__name__+': '+str(error)[:500])
+`;
+
+function inside(root, target) {
+  return target === root || target.startsWith(root + path.sep);
+}
+
+function sendJson(response, status, body) {
+  if (response.destroyed) return;
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  response.end(JSON.stringify(body));
+}
+
+function statusFor(code) {
+  if (code === 'stale') return 409;
+  if (code === 'unsupported') return 415;
+  if (code === 'invalid') return 400;
+  return 500;
+}
+
+async function readBody(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk.toString('utf8');
+    if (Buffer.byteLength(body, 'utf8') > MAX_BODY) {
+      throw Object.assign(new Error('Request body too large'), { status: 413 });
+    }
+  }
+  try {
+    const parsed = JSON.parse(body || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid JSON');
+    return parsed;
+  } catch {
+    throw Object.assign(new Error('Invalid JSON body'), { status: 400 });
+  }
+}
+
+function loopbackSameOrigin(request, requireOrigin) {
+  const host = String(request.headers.host || '');
+  if (!/^127\.0\.0\.1:\d+$/.test(host)
+    || !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) return false;
+  const expected = `http://${host}`;
+  if (request.headers.origin && request.headers.origin !== expected) return false;
+  if (requireOrigin && request.headers.origin !== expected) return false;
+  if (!requireOrigin && request.headers.origin !== expected && request.headers['sec-fetch-site'] !== 'same-origin') return false;
+  const site = request.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin') return false;
+  return true;
+}
+
+function filenameHeaders(filename) {
+  const fallback = filename.replace(/[^\x20-\x7e]|["\\;]/g, '_');
+  const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, character => '%' + character.charCodeAt(0).toString(16).toUpperCase());
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+function register(ctx, pythonProcess) {
+  if (!ctx?.webServer || typeof ctx.webServer.register !== 'function') throw new Error('Office content webServer unavailable');
+  if (!pythonProcess || typeof pythonProcess.run !== 'function') throw new Error('Office content Python process unavailable');
+  const downloads = new Map();
+  const purge = () => {
+    const now = Date.now();
+    for (const [id, record] of downloads) if (record.expiresAt < now) downloads.delete(id);
+  };
+
+  const workspaceRoot = () => {
+    const granted = globalThis.__DSHM_PYTHON_UML__?.workspace?.();
+    if (typeof granted !== 'string' || !path.isAbsolute(granted)) throw Object.assign(new Error('An authorized workspace is required'), { status: 403 });
+    let root;
+    try { root = fs.realpathSync(granted); } catch { throw Object.assign(new Error('An authorized workspace is required'), { status: 403 }); }
+    if (root === '/' || !fs.statSync(root).isDirectory()) throw Object.assign(new Error('An authorized workspace is required'), { status: 403 });
+    return root;
+  };
+
+  const sourceFile = (root, value) => {
+    if (typeof value !== 'string' || !path.isAbsolute(value) || value.length > 4096 || /[\0\r\n]/.test(value)) throw Object.assign(new Error('Invalid document path'), { status: 400 });
+    const lexical = path.resolve(value);
+    if (!inside(root, lexical)) throw Object.assign(new Error('Document is outside the authorized workspace'), { status: 403 });
+    let target;
+    try { target = fs.realpathSync(lexical); } catch { throw Object.assign(new Error('Document not found'), { status: 404 }); }
+    if (!inside(root, target)) throw Object.assign(new Error('Document is outside the authorized workspace'), { status: 403 });
+    if (!EXTENSIONS.has(path.extname(target).toLowerCase())) throw Object.assign(new Error('Only DOCX, XLSX and PPTX files are supported'), { status: 415 });
+    const stat = fs.statSync(target);
+    if (!stat.isFile()) throw Object.assign(new Error('Document not found'), { status: 404 });
+    if (stat.size > MAX_FILE_SIZE) throw Object.assign(new Error('Document exceeds the 64 MiB size limit'), { status: 413 });
+    return target;
+  };
+
+  const processDocument = async (root, action, filename, payload, signal) => {
+    const result = await pythonProcess.run({ argv: ['-c', PYTHON_CODE, action, filename, JSON.stringify(payload)], cwd: root, sessionRoot: root, timeoutMs: TIMEOUT_MS, signal });
+    if (!result?.ok || result.rc !== '0') {
+      const error = new Error(result?.error || result?.errStderr?.trim() || (result?.rc === '124' ? 'Document processing timed out' : 'Document processing failed'));
+      error.status = result?.rc === '124' ? 504 : 500;
+      throw error;
+    }
+    if (Buffer.byteLength(result.stdout || '', 'utf8') > MAX_OUTPUT) throw Object.assign(new Error('Office result exceeds response limit'), { status: 502 });
+    let parsed;
+    try { parsed = JSON.parse(result.stdout); } catch { throw Object.assign(new Error('Invalid response from document processor'), { status: 502 }); }
+    if (!parsed || parsed.ok !== true) {
+      const error = new Error(typeof parsed?.error === 'string' ? parsed.error : 'Document processing failed');
+      error.status = statusFor(parsed?.code);
+      throw error;
+    }
+    return parsed;
+  };
+
+  const deliver = (request, response, url) => {
+    if (request.method !== 'GET') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+    if (!loopbackSameOrigin(request, false)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
+    purge();
+    const id = url.searchParams.get('download') || '';
+    const record = downloads.get(id);
+    if (!record) { sendJson(response, 404, { ok: false, error: 'download expired' }); return; }
+    let stream;
+    try {
+      const root = workspaceRoot();
+      const file = fs.realpathSync(record.path);
+      const stat = fs.statSync(file);
+      if (!inside(root, file) || file === record.source || !stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE || path.extname(file).toLowerCase() !== path.extname(record.source).toLowerCase()) {
+        sendJson(response, 404, { ok: false, error: 'download unavailable' }); return;
+      }
+      const extension = path.extname(file).toLowerCase();
+      const type = extension === '.docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : extension === '.xlsx' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+      stream = createReadStream(file);
+      response.writeHead(200, {
+        'content-type': type,
+        'content-length': stat.size,
+        'content-disposition': filenameHeaders(path.basename(file)),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff'
+      });
+      stream.on('error', () => response.destroy());
+      stream.pipe(response);
+    } catch {
+      if (stream) stream.destroy();
+      if (!response.headersSent) sendJson(response, 404, { ok: false, error: 'download unavailable' });
+      else response.destroy();
+    }
+  };
+
+  ctx.webServer.register({
+    kind: 'exact', path: ROUTE, auth: 'required',
+    handler: async (request, response) => {
+      const host = String(request.headers.host || '');
+      let url;
+      try { url = new URL(request.url || ROUTE, `http://${host || '127.0.0.1'}`); } catch { sendJson(response, 400, { ok: false, error: 'Invalid request URL' }); return; }
+      if (url.searchParams.has('download')) { deliver(request, response, url); return; }
+      if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+      if (!loopbackSameOrigin(request, true)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
+      if (!String(request.headers['content-type'] || '').toLowerCase().startsWith('application/json')) { sendJson(response, 415, { ok: false, error: 'content-type' }); return; }
+      let aborted = false;
+      const controller = new AbortController();
+      const abort = () => { aborted = true; controller.abort(); };
+      response.once('close', abort);
+      try {
+        const body = await readBody(request);
+        const root = workspaceRoot();
+        const filename = sourceFile(root, body.path);
+        const action = body.action;
+        if (action !== 'read' && action !== 'edit') { sendJson(response, 400, { ok: false, error: 'Invalid document action' }); return; }
+        const payload = {};
+        if (action === 'read') {
+          const page = body.page === undefined ? 0 : body.page;
+          const query = body.query === undefined ? '' : body.query;
+          if (!Number.isSafeInteger(page) || page < 0 || page > 100000 || typeof query !== 'string' || query.length > 500) { sendJson(response, 400, { ok: false, error: 'Invalid page or query' }); return; }
+          payload.page = page;
+          payload.query = query;
+        } else {
+          if (typeof body.version !== 'string' || !/^[a-f\d]{64}$/i.test(body.version) || !Array.isArray(body.changes) || !body.changes.length || body.changes.length > MAX_CHANGES) { sendJson(response, 400, { ok: false, error: 'Invalid document changes' }); return; }
+          for (const item of body.changes) {
+            if (!item || typeof item.id !== 'string' || !item.id.length || item.id.length > 300 || typeof item.value !== 'string' || item.value.length > MAX_CHANGE_CHARS) { sendJson(response, 400, { ok: false, error: 'Invalid document change' }); return; }
+          }
+          payload.version = body.version;
+          payload.changes = body.changes;
+        }
+        const result = await processDocument(root, action, filename, payload, controller.signal);
+        if (aborted || response.destroyed) return;
+        if (action === 'read') { sendJson(response, 200, result); return; }
+        if (typeof result.path !== 'string' || typeof result.version !== 'string' || !/^[a-f\d]{64}$/i.test(result.version)) throw Object.assign(new Error('Document processor returned an invalid saved copy'), { status: 502 });
+        let saved;
+        try { saved = fs.realpathSync(result.path); } catch { throw Object.assign(new Error('Document processor returned an invalid saved copy'), { status: 502 }); }
+        const stat = fs.statSync(saved);
+        if (!inside(root, saved) || saved === filename || !stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_SIZE || path.extname(saved).toLowerCase() !== path.extname(filename).toLowerCase()) {
+          throw Object.assign(new Error('Document processor returned an invalid saved copy'), { status: 502 });
+        }
+        const id = crypto.randomUUID();
+        downloads.set(id, { path: saved, source: filename, expiresAt: Date.now() + 30 * 60 * 1000 });
+        while (downloads.size > 128) downloads.delete(downloads.keys().next().value);
+        sendJson(response, 200, { ok: true, path: saved, summary: result.summary, version: result.version, download: `${ROUTE}?download=${encodeURIComponent(id)}` });
+      } catch (error) {
+        if (response.destroyed || response.headersSent) return;
+        sendJson(response, Number.isInteger(error.status) ? error.status : 500, { ok: false, error: String(error.message || 'Document processing failed').slice(0, 500) });
+      } finally {
+        response.off('close', abort);
+      }
+    }
+  });
+  return () => downloads.clear();
+}
+
+module.exports = { register, pythonCode: PYTHON_CODE };

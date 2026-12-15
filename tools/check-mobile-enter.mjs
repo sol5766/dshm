@@ -48,7 +48,8 @@ export function judge(text, name) {
   /* ⑤ 物理键盘旁路（反馈 1010036）：垫片问桥 + 原生侧真的提供桥，两环都在才算数。 */
   if (!block.includes('platformPhysicalKeyboard() === true')) problems.push(`${name}: 垫片缺少物理键盘旁路（蓝牙键盘 Enter 会被改成换行）`);
   if (!text.includes("'platformPhysicalKeyboard': (): boolean => this.physicalKeyboard")) problems.push(`${name}: bridges 对象未提供 platformPhysicalKeyboard`);
-  if (!/"platformPhysicalKeyboard"\]/.test(text) && !/methodList:[^\n]*'platformPhysicalKeyboard'/.test(text)) problems.push(`${name}: methodList 未登记 platformPhysicalKeyboard（javaScriptProxy 不暴露，垫片永远问不到）`);
+  const methodList = /methodList:\s*\[([^\]]*)\]/.exec(text)?.[1] ?? '';
+  if (!methodList.split(',').some(item => /^(['"])platformPhysicalKeyboard\1$/.test(item.trim()))) problems.push(`${name}: methodList 未登记 platformPhysicalKeyboard（javaScriptProxy 不暴露，垫片永远问不到）`);
   return problems;
 }
 
@@ -75,13 +76,13 @@ const arms = [
   ['去掉 composerSeat 边界', (t) => t.split('composerSeat').join('body')],
   ['去掉物理键盘旁路', (t) => t.replace('platformPhysicalKeyboard() === true', 'false')],
   ['去掉桥方法（bridges 对象）', (t) => t.replace("'platformPhysicalKeyboard': (): boolean => this.physicalKeyboard", "'platformPhysicalKeyboardRemoved': (): boolean => this.physicalKeyboard")],
-  ['methodList 漏登记', (t) => t.replace(/(methodList:[^\n]*)'platformPhysicalKeyboard'(,|\])/, '$1$2')],
+  ['methodList 漏登记', (t) => t.replace(/(methodList:\s*\[[^\]]*)'platformPhysicalKeyboard'(,|\])/, '$1$2')],
 ];
 for (const [name, mutate] of arms) {
   let changed = false;
   for (const [f, t] of texts) {
     const m = mutate(t);
-    if (m === t) continue;
+    if (m === t) { failures++; console.error(`  ✗ ${name}：${f} 未命中变异锚点`); continue; }
     changed = true;
     const problems = judge(m, f);
     if (problems.length === 0) { failures++; console.error(`  ✗ ${name}：判据没判红`); }

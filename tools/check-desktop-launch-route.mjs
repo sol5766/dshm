@@ -209,7 +209,34 @@ export function collectProblems(sources = readAll()) {
       problems.push('兼容 Web 路径失去 AppStorage 发布');
     }
   }
-  const stageBody = methodBody(ability, 'onWindowStageCreate(windowStage: window.WindowStage): void');
+  for (const event of ['onWindowStageCreate', 'onWindowStageRestore']) {
+    const body = methodBody(ability, event + '(windowStage: window.WindowStage): void');
+    if (!body.includes('this.setupWindowStage(windowStage);')) problems.push(event + ' 未接入统一窗口初始化');
+  }
+  const stageBody = methodBody(ability, 'private setupWindowStage(windowStage: window.WindowStage): void');
+  const delivery = methodBody(ability, 'private deliverContinueNotice(): void');
+  const receiver = methodBody(sources.workspace, 'private onDesktopContinueChanged(): void');
+  if (!stageBody.includes('this.continuePageStorage = nativeWorkspace ? pageStorage : undefined;') ||
+    !stageBody.includes('this.deliverContinueNotice();') || !delivery.includes('this.continueLaunchSerial !== this.desktopLaunchSerial') ||
+    !delivery.includes("storage.setOrCreate<string>('dshDesktopContinueRequest'") ||
+    !delivery.includes("AppStorage.setOrCreate<string>('dshContinueOpenJson'") ||
+    !ability.includes("storage?.get<string>('dshDesktopSessionId')") ||
+    !ability.includes("storage?.get<string>('dshDesktopContinueTitle')")) {
+    problems.push('接续必须读写本窗口的原生会话，并保留 Web 兼容路径');
+  }
+  if (!receiver.includes('this.pendingDesktopLaunch = request;') || !receiver.includes('owner.refreshSessions()') ||
+    !receiver.includes('this.data !== owner') || !receiver.includes('this.hostUrl !== host') ||
+    !receiver.includes('this.sessionId !== selected') || !receiver.includes('this.continueRequestSerial !== request.serial') ||
+    !receiver.includes('HostStore.isLocalOrigin') || !receiver.includes('this.dispatchDesktopLaunch(request);') ||
+    !sources.workspace.includes("@LocalStorageLink('dshDesktopContinueRequest') @Watch('onDesktopContinueChanged')")) {
+    problems.push('接续缺少冷启动挂起、热刷新或窗口状态保护');
+  }
+  const startup = methodBody(ability, 'private scheduleHostStartAfterFirstFrame(delayMs: number): void');
+  if (!startup.includes('await this.continueImport;') || startup.indexOf('await this.continueImport;') > startup.indexOf('this.autoStartHostForDiagnosis();') ||
+    (startup.match(/this\.autoStartHostForDiagnosis\(/g) ?? []).length !== 1 ||
+    !methodBody(ability, 'private prepareEarlyDesktopHost(').includes('this.continueImport !== null')) {
+    problems.push('接续必须等待会话落位后单次启动宿主');
+  }
   if (!stageBody.includes('validateDesktopLaunch(')) {
     problems.push('冷路径未校验 MAIN 启动目标');
   }
@@ -336,6 +363,64 @@ function checkLaunchEnvelope(sources) {
   const evaluate = new Function(stripTypeScriptTypes(content) +
     '\nreturn { validateDesktopLaunch, encodeDesktopLaunchRequest, decodeDesktopLaunchRequest };');
   const { validateDesktopLaunch, encodeDesktopLaunchRequest, decodeDesktopLaunchRequest } = evaluate();
+  // 回放真实窗口分发与工作台消费方法。让刷新回调停在可控制的时间点，以便插入切窗等事件。
+  const globalWrites = [];
+  const windowWrites = new Map();
+  const replayBody = (source, signature) => stripTypeScriptTypes('function run() {\n' + methodBody(source, signature) +
+    '\n}').concat('\nreturn run.call(this);');
+  const deliver = new Function('AppStorage', 'validateDesktopLaunch', 'encodeDesktopLaunchRequest',
+    'desktopStartupExternalHostRequested', replayBody(sources.ability, 'private deliverContinueNotice(): void'));
+  const ability = {
+    pendingContinueNotice: { sid: 'qa-session', title: 'qa-title' }, windowStageReady: false,
+    launchParams: { kind: 'main' }, continueLaunchSerial: 4, desktopLaunchSerial: 4, continueInitialSession: '',
+    continuePageStorage: { get: key => windowWrites.get(key), setOrCreate: (key, value) => windowWrites.set(key, value) },
+  };
+  const send = () => deliver.call(ability, { setOrCreate: (...args) => globalWrites.push(args) },
+    validateDesktopLaunch, encodeDesktopLaunchRequest, false);
+  send();
+  assert.equal(windowWrites.size, 0);
+  ability.windowStageReady = true;
+  send();
+  assert.equal(globalWrites.length, 0);
+  const envelope = windowWrites.get('dshDesktopContinueRequest');
+  assert.equal(decodeDesktopLaunchRequest(envelope).sessionId, 'qa-session');
+  assert.equal(ability.pendingContinueNotice, undefined);
+  ability.continuePageStorage = undefined;
+  ability.pendingContinueNotice = { sid: 'web', title: '' };
+  send();
+  assert.equal(globalWrites[0][0], 'dshContinueOpenJson');
+
+  const replay = signature => new Function('decodeDesktopLaunchRequest', 'HostStore', 'desktopWorkspaceSelectionHost',
+    replayBody(sources.workspace, signature));
+  const receive = replay('private onDesktopContinueChanged(): void');
+  const drain = replay('private dispatchPendingDesktopLaunch(): void');
+  const run = (fn, state) => fn.call(state, decodeDesktopLaunchRequest, { isLocalOrigin: url => url === 'local' }, url => url);
+  const opened = [];
+  let finish;
+  const page = () => ({
+    desktopContinueRequest: envelope, startupMainWindow: true, pageActive: true, ready: true,
+    hostUrl: 'local', sessionId: 'old', cancelLocalResumeIntent() {},
+    data: { refreshSessions: () => ({ then: fn => { finish = fn; } }) },
+    dispatchDesktopLaunch: request => opened.push(request.sessionId),
+  });
+  const cold = { ...page(), ready: false };
+  run(receive, cold);
+  assert.equal(cold.desktopContinueRequest, '');
+  assert.equal(opened.length, 0);
+  cold.ready = true;
+  run(drain, cold);
+  run(drain, cold);
+  assert.deepEqual(opened, ['qa-session']);
+  for (const change of [{ pageActive: false }, { data: {} }, { ready: false },
+    { hostUrl: 'remote' }, { sessionId: 'changed' }, { continueRequestSerial: 5 }, {}]) {
+    const hot = page();
+    finish = undefined;
+    run(receive, hot);
+    assert.equal(opened.length, 1);
+    Object.assign(hot, change);
+    finish();
+  }
+  assert.deepEqual(opened, ['qa-session', 'qa-session']);
   const payload = '{"page":"sessions","sessionId":"qa-session"}';
   const one = validateDesktopLaunch('main', '', payload, '', 1);
   const two = validateDesktopLaunch('main', '', payload, '', 2);
@@ -359,7 +444,19 @@ function checkLaunchEnvelope(sources) {
 
 if (process.argv.includes('--self-test')) {
   const sources = readAll();
+  const baseline = collectProblems(sources);
+  assert.deepEqual(baseline, [], '启动路由基线失败');
   const arms = [
+    ...[
+      ['ability', 'this.setupWindowStage(windowStage);'],
+      ['ability', 'await this.continueImport;'],
+      ['ability', "storage?.get<string>('dshDesktopSessionId')"],
+      ['ability', "storage.setOrCreate<string>('dshDesktopContinueRequest'"],
+      ['workspace', 'owner.refreshSessions()'],
+      ['workspace', 'this.sessionId !== selected'],
+      ['workspace', 'this.continueRequestSerial !== request.serial'],
+    ].map(([key, needle]) => ({ name: '删除接续约束 ' + needle,
+      mutate: s => ({ ...s, [key]: s[key].replaceAll(needle, '') }) })),
     {
       name: 'MAIN 守卫被移除（SESSION 也会接管）',
       mutate: (s) => ({ ...s, helper: s.helper.replace('kind !== WindowKind.MAIN', 'false') }),

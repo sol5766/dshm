@@ -315,7 +315,9 @@ function nativeBehavior(src, code, ability) {
 function inspect(src, ability) {
   const code = shimOf(src);
   assert(!code.includes('`') && !code.includes('${'));
-  assert(!/SWIPE_|onSwipe|function askSystemBack|touchstart|touchend|lastBackSource|lastBackAt/.test(code));
+  /* `__DSHM_SWIPE__` 是手机壳既有的原生侧滑桥（page 侧只暴露一个函数），不是本垫片自建的返回/滑动手势。 */
+  const backCode = code.replaceAll('__DSHM_SWIPE__', '');
+  assert(!/SWIPE_|onSwipe|function askSystemBack|touchstart|touchend|lastBackSource|lastBackAt/.test(backCode));
   assert(!src.includes('lastBackHandledAt'));
   assert(!code.includes('editorblocked'));
   assert(src.includes("@StorageProp('dshBackTick') @Watch('onBackTickRequest')"));

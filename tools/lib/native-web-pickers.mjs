@@ -20,15 +20,34 @@ function replace(source, anchor, replacement, name) {
  * 都列上：命中数必须恰好 1 条，否则仍判红 —— 不允许"两条都命中"或"一条都没命中"。
  */
 function replaceOneOf(source, anchors, replacement, name) {
-  const hits = anchors.filter((anchor) => source.split(anchor).length === 2);
+  const hits = anchors.flatMap((anchor) => source.split(anchor).slice(1).map(() => anchor));
   if (hits.length !== 1) {
     throw new Error(`[pack-core] Native picker anchor changed: ${name}（命中 ${hits.length}/${anchors.length}）`);
   }
   const at = source.indexOf(hits[0]);
-  return source.slice(0, at) + replacement + source.slice(at + hits[0].length);
+  const text = typeof replacement === 'function' ? replacement(hits[0]) : replacement;
+  return source.slice(0, at) + text + source.slice(at + hits[0].length);
 }
 
 function mode(source) {
+  // 0.3.0-rc.2 的会话和输入栏共用 PresetPicker。复用其过滤结果和选中回调，
+  // 仅隐藏 Web 菜单，保留 menuOpen 对 aria-expanded 与提示气泡的控制。
+  if (source.includes('function PresetPicker(')) {
+    const anchor = 'const menuOpen=open&&options.length>0;';
+    source = replace(source, anchor, `${anchor}${MARK}
+const dshmPickerAnchor=(0,react.useRef)(null);
+const dshmModeMenu=window.__DSHM_NATIVE_PICKERS__?.usePicker(react,ready&&menuOpen,
+  ()=>dshmPickerAnchor.current,()=>({rows:options.map(option=>{
+    const text=presetDisplayText(option,t);
+    return {key:option.id,label:text.name,detail:text.description??t("noDescription"),
+      selected:option.id===state.current,disabled:state.busy,run:()=>selectPreset(option.id)};
+  })}),closeMenu)??menuOpen;
+`, 'shared mode picker');
+    source = replace(source, 'Menu,{open:menuOpen,onClose:closeMenu,items:options.map(',
+      'Menu,{open:dshmModeMenu,onClose:closeMenu,items:options.map(', 'shared mode visibility');
+    return replace(source, 'type:`button`,className:classes.trigger,',
+      'ref:dshmPickerAnchor,type:`button`,className:classes.trigger,', 'shared mode anchor');
+  }
   const body = 'if(!main)return null;const characters=Array.from(label);const stagger=';
   source = replace(source, body, `${MARK}
 const dshmPickerAnchor=(0,react.useRef)(null);
@@ -47,8 +66,10 @@ if(!main)return null;const characters=Array.from(label);const stagger=`, 'mode p
 }
 
 function workspace(source) {
-  const anchor = 'const handleSelect=id=>{if(id===ADD_WORKSPACE){openDirectoryFlow();return}onPick(id)};';
-  source = replace(source, anchor, `${anchor}${MARK}
+  source = replaceOneOf(source, [
+    'const handleSelect=id=>{if(id===ADD_WORKSPACE){openDirectoryFlow();return}onPick(id)};',
+    'const handleSelect=(0,react.useCallback)(id=>{if(id===ADD_WORKSPACE){openDirectoryFlow();return}onPick(id)},[onPick,openDirectoryFlow]);'
+  ], (anchor) => `${anchor}${MARK}
 const dshmWorkspaceMenu=window.__DSHM_NATIVE_PICKERS__?.usePicker(react,
   open&&!addIsTheOnlyEntry&&(!menuIsEmpty||workspaceSnapshot.phase==="pending"),
   ()=>anchorRef?.current,()=>({
@@ -125,14 +146,23 @@ function model(source) {
   return replace(source, 'const en={"provider.account":', 'const en={"native.more":`More model options`,"provider.account":', 'model English label');
 }
 
+const pickers = new Map([
+  ['agent-preset', mode], ['workspace', workspace], ['model-selection', model]
+]);
+
+export function patchNativePickerSource(name, source) {
+  const patch = pickers.get(name);
+  if (!patch) throw new Error('Unknown native picker: ' + name);
+  return source.includes(MARK) ? source : patch(source);
+}
+
 export function patchNativeWebPickers(stage, log) {
-  for (const [name, patch] of [
-    ['agent-preset', mode], ['workspace', workspace], ['model-selection', model]
-  ]) {
+  for (const name of pickers.keys()) {
     const path = join(stage, 'node_modules', '@deepseek-ai', `dsh-client-ui-${name}`, 'lib', 'client.js');
     const source = readFileSync(path, 'utf8');
-    if (!source.includes(MARK)) {
-      writeFileSync(path, patch(source));
+    const patched = patchNativePickerSource(name, source);
+    if (source !== patched) {
+      writeFileSync(path, patched);
       log(`[pack-core] Native picker: ${name}`);
     }
   }

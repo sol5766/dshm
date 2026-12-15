@@ -223,6 +223,8 @@ function selfTest() {
     'perm_pet_topmost_reason',
     /* 2026-12-07：USE_FLOAT_BALL（三端新增，追加在期望列表末尾）。 */
     'perm_float_ball_reason',
+    /* 2026-12-11：PRIVACY_WINDOW（normal/system_grant，声明即授）。 */
+    'perm_privacy_window_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
   const reason = (i) => [...strEntries.keys()][i]
@@ -234,7 +236,7 @@ function selfTest() {
 
   const good = synth(EXPECTED)
   const cases = [
-    { name: '真·20 条（必须判绿）', text: good, want: 0 },
+    { name: '真·21 条（必须判绿）', text: good, want: 0 },
     { name: '少一条（删 MICROPHONE ⇒ 必须判红）', text: synth(EXPECTED.slice(0, EXPECTED.length - 1)), want: 1 },
     { name: '多一条（再加一条 ⇒ 必须判红）', text: synth([...EXPECTED, 'ohos.permission.MANAGE_MISSIONS']), want: 1 },
     {
@@ -270,10 +272,11 @@ function selfTest() {
     ['perm_get_network_info_reason', 'x'], ['perm_running_lock_reason', 'x'],
     /* 2026-12-07：USE_FLOAT_BALL（追加在 PHONE_EXPECTED 末尾）。 */
     ['perm_float_ball_reason', 'x'],
+    ['perm_privacy_window_reason', 'x'],
   ])
   const phoneSynth = (names) => synth(names, (i) => [...phoneStrEntries.keys()][i])
   const phoneCases = [
-    { name: 'phone 真·10 条（必须判绿）', text: phoneSynth(PHONE_EXPECTED), want: 0 },
+    { name: 'phone 真·11 条（必须判绿）', text: phoneSynth(PHONE_EXPECTED), want: 0 },
     { name: 'phone 少一条（删 RUNNING_LOCK ⇒ 必须判红）', text: phoneSynth(PHONE_EXPECTED.slice(0, -1)), want: 1 },
     { name: 'phone 多一条（再加一条 ⇒ 必须判红）', text: phoneSynth([...PHONE_EXPECTED, 'ohos.permission.ACCESS_BLUETOOTH']), want: 1 },
     {
@@ -305,7 +308,7 @@ function selfTest() {
     console.error(`\n❌ 自检失败：${failed} 个变异体没判对。`)
     process.exit(1)
   }
-  console.log('\n✅ 自检通过：entry/phone 的少一条 / 加一条 / 换序 / 禁用条目 / 坏 reason / 禁用标识符 全部判红，真·20/10 条判绿。')
+  console.log('\n✅ 自检通过：entry/phone 的少一条 / 加一条 / 换序 / 禁用条目 / 坏 reason / 禁用标识符 全部判红，真·21/11 条判绿。')
   process.exit(0)
 }
 

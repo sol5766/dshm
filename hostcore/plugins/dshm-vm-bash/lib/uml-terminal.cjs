@@ -9,7 +9,7 @@
  * 【明确降级的能力】
  *   · resize：空实现（UML 无 tty winsize；终端 UI 的换行由前端自己处理）；
  *   · inspectForeground / signalForeground：返回 idle / 不支持（无前台进程组概念）；
- *   · done.exitCode：恒 null（与 QEMU 终端一致；shell 活在 guest 里，宿主拿不到退出码）。
+ *   · done.exitCode：恒 null（shell 活在 guest 里，宿主拿不到退出码）。
  *
  * 【不降级的能力】
  *   · 双向字节流：write(data) 接收输入；output 是可读流，命令输出推入；
@@ -85,7 +85,15 @@ async function createUmlTerminal(spec, acquire) {
          * 宿主路径在 guest 里逐字成立。cd 失败就让这条命令以非零退出（不静默跑到
          * 错的目录里执行），报错会显示在终端上。
          */
-        const shellCmd = buildInlineScript({ cwd, argv: [spec.argv[0], '-c', cmd] });
+        /*
+         * 【2026-12-11 中文文件名变 ?：终端必须用 GNU bash】
+         * guest 的 /bin/sh 是 Debian BusyBox ash，且带 FEATURE_SH_STANDALONE：裸命令
+         * 先按 busybox applet 解析，PATH 里装的 GNU coreutils 根本没机会顶替
+         * （实测 `ls` 走 busybox 把每个非 ASCII 字符显示成 ?，而 `/bin/ls` 是 GNU）。
+         * 上游给的 terminal argv 常是 /bin/sh ⇒ 这里固定用 /bin/bash（guest 工具链
+         * 必有），bash 的 PATH 查找会正常命中 /bin/ls -> coreutils。
+         */
+        const shellCmd = buildInlineScript({ cwd, argv: ['/bin/bash', '-c', cmd] });
         let last = '';
         const onOutput = (text) => {
           if (!text) return;

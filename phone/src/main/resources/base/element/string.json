@@ -907,6 +907,10 @@
     {
       "name": "settings_recommendation_hint",
       "value": "针对你对 DSH 的个性化需求，在回答下方展示推荐卡片"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "开启会话防截屏，防止会话内容被截屏或录屏"
     }
   ]
 }

@@ -2,13 +2,40 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { addWorkspaceProofWriter, workspaceV11Sha256 } from './workspace-proof-writer.mjs';
-import { addWorkspaceMkdirReuse, workspaceBeforeMkdirReuseSha256 } from './workspace-mkdir-reuse.mjs';
+import { addWorkspaceProofWriter, workspaceB71Sha256, workspaceV11Sha256, workspaceRc2V11Sha256 } from './workspace-proof-writer.mjs';
+import { addWorkspaceMkdirReuse, workspaceBeforeMkdirReuseSha256, workspaceRc2BeforeMkdirReuseSha256 } from './workspace-mkdir-reuse.mjs';
 
-const modules = {
-  workspace: { package: 'dsh-storage-json', sha256: '39e6857f984570267a96fc52c08c04e520b15c322336f6f95838554f6ce16dec' },
-  sessions: { package: 'dsh-session-persistence-jsonl', sha256: '6f2ec2bf2cac034da70c646257935ff68d525cffd121b7e848b32d10de79a58b' },
-};
+// Pin each build as a pair. RC.2 changes per-record JSON formatting and session
+// validation/listing (including rewind), but leaves the write sites intact.
+// Its expected outputs are the reviewed upstream diff applied to the protected
+// B71 writers. A valid file from the other build must never complete this pair.
+const contracts = [
+  {
+    version: '0.2.3-alpha.3',
+    workspace: workspaceB71Sha256,
+    workspaceV11: workspaceV11Sha256,
+    workspaceProof: workspaceBeforeMkdirReuseSha256,
+    sessions: '6f2ec2bf2cac034da70c646257935ff68d525cffd121b7e848b32d10de79a58b',
+    sessionsV3: 'c43f3e25aa6f5c8e18dc0c3a1805a778e1212e7b5da41a199f6fb80133cd4e1b',
+    final: {
+      workspace: '5bc05342db5d21dace5f7fb06c0f82826eaa2c6bce03c97772eb3e0a60156806',
+      sessions: 'df6ae8d50e1016af454b27bcbf81291afc0fdcf11c8eab5837bc91753c8d322d',
+    },
+  },
+  {
+    version: '0.3.0-rc.2',
+    workspace: 'dbf03390337fd5d2072cbc27f5029073d1c379f65d75dc60a22811f045952de9',
+    workspaceV11: workspaceRc2V11Sha256,
+    workspaceProof: workspaceRc2BeforeMkdirReuseSha256,
+    sessions: 'dfc53b88323cf9c15b6de16c29a02a816f3f3881d1b9edc216832f38dfb5f51c',
+    sessionsV3: 'a8901dd08258ef3084663ebaff79ad72f07457885842708c129e46ff8d2061d1',
+    final: {
+      workspace: '5dca7647491a0ee98d3eb8453d2ddd05bc79b646569aeb36c69dd8ded4134a6c',
+      sessions: 'd5a36b2b38e5f08c28a52887a2390c64afc002bec0548e0a536271b536b57eb2',
+    },
+  },
+];
+const modules = { workspace: 'dsh-storage-json', sessions: 'dsh-session-persistence-jsonl' };
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const helper = readFileSync(new URL('./authority-writer-lease.txt', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -28,8 +55,8 @@ function guardWrites(source, first, next, indent, path, operation, markAtEntry =
     wrapped + `${indent}}${inherited ? `, ${inherited}` : ''});\n` + source.slice(end);
 }
 
-function transformWriter(kind, source) {
-  assert.equal(sha256(source), modules[kind]?.sha256, `unexpected stock B71 ${kind} writer`);
+function transformWriter(kind, source, contract) {
+  assert.equal(sha256(source), contract[kind], `unexpected stock ${contract.version} ${kind} writer`);
   let candidate = source;
   let code = helper;
   if (kind === 'workspace') {
@@ -142,7 +169,6 @@ async function dshmWin32AuthorityPublish(beforeAuthorityWrite, publish) {
   return candidate.slice(0, boundary) + code + '\n' + candidate.slice(boundary);
 }
 
-const v3Sha256 = 'c43f3e25aa6f5c8e18dc0c3a1805a778e1212e7b5da41a199f6fb80133cd4e1b';
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const atomicTail = readFileSync(new URL('./authority-atomic-tail.txt', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -151,8 +177,8 @@ function replaceAtomicAnchor(source, anchor, value) {
   return source.replace(anchor, () => value);
 }
 
-function transformAtomicTail(v3) {
-  assert.equal(digest(v3), v3Sha256);
+function transformAtomicTail(v3, contract) {
+  assert.equal(digest(v3), contract.sessionsV3);
   let source = String(v3);
   const recover = '\t\tif (this.state.tornTruncateTo !== void 0 && recovered) {\n' +
     '\t\t\tawait this.storage.withTailRecoveryAuthority((mark) => this.recoverPendingTail(mark));';
@@ -200,11 +226,6 @@ ${backendAnchor}`);
   return replaceAtomicAnchor(source, declarations, atomicTail + '\n' + declarations);
 }
 
-const authorityPayloads = {
-  workspace: '5bc05342db5d21dace5f7fb06c0f82826eaa2c6bce03c97772eb3e0a60156806',
-  sessions: 'df6ae8d50e1016af454b27bcbf81291afc0fdcf11c8eab5837bc91753c8d322d',
-};
-
 function readMember(file, member) {
   try {
     const stat = lstatSync(file);
@@ -216,29 +237,42 @@ function readMember(file, member) {
 }
 
 function planAuthorityMembers(stage) {
-  return Object.entries(modules).map(([kind, info]) => {
-    const member = `node_modules/@deepseek-ai/${info.package}/lib/index.js`;
+  const members = Object.entries(modules).map(([kind, name]) => {
+    const member = `node_modules/@deepseek-ai/${name}/lib/index.js`;
     const file = join(stage, member);
     const { data, stat } = readMember(file, member);
-    const before = sha256(data);
-    const expected = authorityPayloads[kind];
-    if (before === expected) return { kind, member, file, before, expected, bytes: data.length };
-    const isV11Workspace = kind === 'workspace' && before === workspaceV11Sha256;
-    const isFinalWorkspaceBeforeReuse = kind === 'workspace' && before === workspaceBeforeMkdirReuseSha256;
-    if (before !== info.sha256 && !isV11Workspace && !isFinalWorkspaceBeforeReuse) {
-      const intermediate = kind === 'workspace' ? `, V11 ${workspaceV11Sha256}, previous payload ${workspaceBeforeMkdirReuseSha256}` : '';
-      throw new Error(`Authority writer V11 input mismatch at ${member}. Found SHA-256 ${before}. ` +
-        `Expected the B71 post-OHOS SHA-256 ${info.sha256}${intermediate} or finalized payload ${expected}.`);
+    return { kind, member, file, data, stat, before: sha256(data) };
+  });
+  const matches = contracts.filter(c => members.every(({ kind, before }) =>
+    before === c[kind] || before === c.final[kind] ||
+    (kind === 'workspace' && (before === c.workspaceV11 || before === c.workspaceProof))));
+  if (matches.length !== 1) {
+    const actual = members.map(m => `${m.member} SHA-256 ${m.before}`).join(', ');
+    throw new Error(`Authority writer V11 input mismatch: ${actual}. Expected a matched pair for ${contracts.map(c => c.version).join(' or ')}.`);
+  }
+  const [contract] = matches;
+  for (const { kind } of members) {
+    const name = '@deepseek-ai/' + modules[kind];
+    const member = `node_modules/${name}/package.json`;
+    const identity = JSON.parse(readMember(join(stage, member), member).data.toString('utf8'));
+    if (identity?.name !== name || identity.version !== contract.version) {
+      throw new Error(`Authority writer V11 package mismatch at ${member}: expected ${name}@${contract.version}`);
     }
+  }
+  return members.map(({ kind, member, file, data, stat, before }) => {
+    const expected = contract.final[kind];
+    if (before === expected) return { kind, member, file, before, expected, bytes: data.length };
     let output;
     try {
       const input = data.toString('utf8');
       if (kind === 'workspace') {
-        const writer = isFinalWorkspaceBeforeReuse ? input :
-          addWorkspaceProofWriter(isV11Workspace ? input : transformWriter(kind, input));
-        output = Buffer.from(addWorkspaceMkdirReuse(writer));
+        const writer = before === contract.workspace ? transformWriter(kind, input, contract) : input;
+        if (before !== contract.workspaceProof) assert.equal(sha256(writer), contract.workspaceV11);
+        const proof = before === contract.workspaceProof ? writer : addWorkspaceProofWriter(writer);
+        assert.equal(sha256(proof), contract.workspaceProof);
+        output = Buffer.from(addWorkspaceMkdirReuse(proof));
       } else {
-        output = Buffer.from(transformAtomicTail(transformWriter(kind, input)));
+        output = Buffer.from(transformAtomicTail(transformWriter(kind, input, contract), contract));
       }
     } catch (cause) {
       throw new Error(`Authority writer V11 failed to transform ${member}: ${cause.message}`, { cause });

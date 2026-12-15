@@ -3,12 +3,13 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const settingsHandoffFile = 'node_modules/@deepseek-ai/dsh-client-ui-settings-general/lib/client.js';
-/**
- * 【2026-12-09 复核（alpha.3）】换版后这条钉会红，必须先复核再改：两处插入锚点各命中一次且
- * 逐字节相同；补丁体依赖的 `ctx.slots.entries(` / `shellInstance.actions.openSection(` /
- * `settings.section` 都在；与 alpha.2 的差异是上游功能增长（88,593 → 100,412 字节）。
- */
-const upstreamHash = '31205a19e649d54e1ad72b9d36f3c43eee3b4383876bd293f106963fc5cc78ab';
+// Both reviewed builds use one sidebar.settings owner, its shared shellInstance,
+// openSection(d,id) setting activeId/open, and one navigation and disposal anchor.
+// rc.2 adds ChannelResultToast without changing that ownership or onboarding selection.
+const upstreamHashes = new Set([
+  '31205a19e649d54e1ad72b9d36f3c43eee3b4383876bd293f106963fc5cc78ab', // alpha.3
+  '823a8616fdc04fb54e25078749967e2e73c0597911ca71eb8ce7b3fe895f3f65', // rc.2
+]);
 const marker = 'DSHM_SETTINGS_HANDOFF';
 const hook = '__DSHM_OPEN_WORKSPACE_SETTINGS__';
 const nav = '"aria-current":row.id===active?`true`:void 0,';
@@ -49,7 +50,7 @@ export function settingsHandoffSource(source, enabled = true) {
      */
     return source;
   }
-  if (createHash('sha256').update(original).digest('hex') !== upstreamHash) {
+  if (!upstreamHashes.has(createHash('sha256').update(original).digest('hex'))) {
     throw new Error('Review upstream WebUI settings handoff sources');
   }
   if (!enabled) return original;

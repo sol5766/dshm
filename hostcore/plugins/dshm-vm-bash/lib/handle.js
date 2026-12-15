@@ -104,6 +104,10 @@ export function buildRun(spec, runId) {
   // guest 侧 PATH 只给 guest 自己的目录：宿主的随包假壳**刻意不挂**（见 translateProgram）。
   lines.push("export PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'");
   lines.push('export HOME=/root');
+  // 中文输出/文件名：guest 默认 C locale 下 ls 等工具会把非 ASCII 打成 ?；统一 C.UTF-8。
+  lines.push('export LANG=C.UTF-8');
+  lines.push('export LC_ALL=C.UTF-8');
+  lines.push('export LC_CTYPE=C.UTF-8');
   const env = spec.env && typeof spec.env === 'object' ? spec.env : {};
   for (const [key, value] of Object.entries(env)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;

@@ -63,8 +63,8 @@ const ASSETS = {
   },
   'initramfs.cpio.gz': {
     dest: 'resfile',
-    size: 99663342,
-    sha256: 'dcbe4d9706ebdff333a3c93fd478fb85d3a14197515882082c556da272465cfa',
+    size: 99623824,
+    sha256: '3474b0e8bf2de70b811ea575f66817a96bd9793e6c1e890e7a39d6dd21e5f184',
   },
 };
 
@@ -110,14 +110,14 @@ for (const [name, meta] of Object.entries(ASSETS)) {
   }
   const actualSize = statSync(source).size;
   const base = name === 'initramfs.cpio.gz';
-  const expectedSize = base ? 86037348 : meta.size;
+  const expectedSize = base ? 86654663 : meta.size;
   if (actualSize !== expectedSize) {
     problems.push(`源大小不符：${name} ${actualSize} ≠ 登记 ${expectedSize}`);
     continue;
   }
   const digest = sha256(source);
   const expectedDigest = base
-    ? '26e07b28fd118310c3c982f9826c49106bbf70abab44e03b2a9df85c4c191d4d' : meta.sha256;
+    ? 'ea0d393a1d78758f9451a0911d655d0a8fa5fe8f5c2b4e67a5630977680546fa' : meta.sha256;
   if (digest !== expectedDigest) {
     problems.push(`源 sha256 不符：${name} ${digest}`);
     continue;

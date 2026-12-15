@@ -1,0 +1,34 @@
+{
+  "name": "@deepseek-ai/dshm-directory-flow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 端侧：把官方工作区的三个 directoryFlow 槽位接到 native 目录选择器（__DSH_DIRECTORY_PICKER__）。核心 0.3.0 起这三个槽位改由 directory-picker-auto 的 client 注册，而端侧 profile 必须禁用 auto（否则它会挂 browse 面），导致槽位无人注册、'添加工作区'按钮消失。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0"
+  }
+}

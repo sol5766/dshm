@@ -22,6 +22,21 @@ This bundle is a source-complete DSHM beta workspace prepared for DevEco Studio.
 - `third_party/`
 - All current source, documents, tools, local tests, and Git metadata
 
+## Command-Line Builds
+
+Use the bundled entry instead of relying on `PATH`:
+
+```sh
+./tools/deveco doctor                 # where is DevEco / node / hvigor / devecocli / ohpm / SDK
+./tools/deveco devecocli build --product default --build-mode debug
+./tools/deveco ohpm install --all
+```
+
+`tools/deveco` resolves the DevEco install root and runs the components with an
+explicit `node`, so a shell without `node` on `PATH` still works. Exit code `3`
+means "this machine has no usable DevEco" — report it, do not guess paths.
+Agent-facing usage notes live in `tools/skills/deveco-cli/SKILL.md`.
+
 ## Intentionally Excluded
 
 - `dist/`

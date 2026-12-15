@@ -29,13 +29,14 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveDevecoRoot } from './lib/deveco-home.mjs';
 
 /** 找 native SDK（llvm-readelf 所在）。门禁不依赖设备，找不到就跳过该断言。 */
 function CLI_SDK() {
   const candidates = [];
   const env = String(process.env.DSHM_OHOS_NATIVE_SDK || '').trim();
   if (env) candidates.push(env);
-  for (const root of [process.env.DEVECO_HOME, '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0']) {
+  for (const root of [process.env.DEVECO_HOME, resolveDevecoRoot()]) {
     if (!root) continue;
     candidates.push(join(root, 'sdk', 'default', 'openharmony', 'native'));
     candidates.push(join(root, 'default', 'openharmony', 'native'));

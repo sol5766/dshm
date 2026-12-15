@@ -500,6 +500,9 @@ function caseWiring(mod) {
 
   let docs = [];
   try { docs = readdirSync(DOCS_DIR).filter((name) => /^199-.*\.md$/.test(name)); } catch { docs = []; }
+  if (docs.length === 0) {
+    console.log('SKIP B8：干净克隆无 docs/199（docs 不入库）');
+  } else {
   ok(docs.length === 1, `B8 docs/199-*.md 恰好一份（实测 ${docs.length} 份：${docs.join('、') || '无'}）`);
   if (docs.length === 1) {
     const body = readText(join(DOCS_DIR, docs[0]));
@@ -509,6 +512,7 @@ function caseWiring(mod) {
     let readme = '';
     try { readme = readText(join(DOCS_DIR, 'README.md')); } catch { readme = ''; }
     ok(readme.includes('199-'), 'B8 docs/README.md 索引了 199');
+  }
   }
 }
 

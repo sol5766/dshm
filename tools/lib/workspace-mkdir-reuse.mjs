@@ -4,6 +4,9 @@ import { createHash } from 'node:crypto';
 export const workspaceBeforeMkdirReuseSha256 =
   'f9ab98d099f801bebfbfcdab33c96e1e845c456e6fd8150cc58b37ecf505c347';
 
+export const workspaceRc2BeforeMkdirReuseSha256 =
+  'cf3dde8e84104bd553fcddf717f0d231137b17c70eb357bd03919e8f8f40c256';
+
 const anchor = '\tasync openUnit(descriptor) {\n\t\tawait mkdir(this.root, {\n\t\t\trecursive: true,\n\t\t\tmode: 448\n\t\t});';
 const replacement = `\tasync openUnit(descriptor) {
 \t\tconst root = this.root;
@@ -39,7 +42,8 @@ const replacement = `\tasync openUnit(descriptor) {
 \t\t}`;
 
 export function addWorkspaceMkdirReuse(source) {
-  assert.equal(createHash('sha256').update(source).digest('hex'), workspaceBeforeMkdirReuseSha256,
+  const observed = createHash('sha256').update(source).digest('hex');
+  assert.ok(observed === workspaceBeforeMkdirReuseSha256 || observed === workspaceRc2BeforeMkdirReuseSha256,
     'Workspace mkdir reuse requires the finalized authority writer');
   const text = String(source);
   assert.equal(text.split(anchor).length, 2, 'Unexpected workspace writer mkdir anchor');

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const officeTransfer = require('./dshm-office-transfer.cjs');
 
 /*
  * 提交即时反馈（防重复点击 + 「正在处理」状态）。
@@ -51,19 +52,30 @@ function registerRemote(ctx, options = {}) {
   let hostStarting = false;
   let hostPairing = null;
   let hostQr = null;
+  const officeWorkspace = typeof options.workspace === 'string' && path.isAbsolute(options.workspace)
+    ? options.workspace : path.join(home || os.tmpdir(), 'workspace');
+  const office = officeTransfer.create({
+    home: home || os.tmpdir(),
+    workspace: officeWorkspace,
+    roots: Array.isArray(options.roots) ? options.roots : [officeWorkspace],
+    deviceForm: options.deviceForm || process.env.DSHM_DEVICE_FORM || '',
+    hostName: typeof options.deviceName === 'string' ? options.deviceName : 'DSHM 电脑',
+    getConnection: () => current && !current.closed ? current : null,
+    diag: typeof options.diag === 'function' ? options.diag : () => {},
+  });
   const load = options.load || (() => import(pathToFileURL(path.join(__dirname, 'remote', 'phone-client.mjs')).href));
   const safe = (text) => String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const STYLE = 'body{font:14px system-ui;max-width:100%;margin:0;padding:12px;color:#202124;background:#f5f6f8}h1{font-size:20px;margin:4px 0 12px}textarea,input,button{box-sizing:border-box;width:100%;font:inherit;margin:8px 0;padding:10px}textarea{min-height:96px}button{background:#1769df;color:#fff;border:0;border-radius:10px}button:disabled{background:#9ab3e2}section{background:#fff;padding:14px;border-radius:14px}p,li{line-height:1.5;overflow-wrap:anywhere}ol{padding-left:18px;margin:8px 0}ol li{margin:6px 0}code{background:#f1f3f4;padding:1px 5px;border-radius:5px;overflow-wrap:anywhere;font-size:12px}.status{border-radius:8px;padding:8px 10px;margin:8px 0;background:#e8f0fe;color:#174ea6}.status.idle{background:#f1f3f4;color:#5f6368}.msg{border-radius:8px;padding:8px 10px;margin:8px 0;background:#fdecea;color:#c5221f}.msg.info{background:#e6f4ea;color:#137333}.note{color:#5f6368;font-size:12px}';
   const page = (message = '', kind = 'error') => {
     const active = current && !current.closed ? current : null;
     const status = active
-      ? `<div class="status">已连接PC：<strong>${safe(active.name || '未命名PC')}</strong>（端到端加密隧道工作中）。粘贴新配对URI会先断开当前连接。</div>`
-      : '<div class="status idle">当前未连接PC。按下面四步拿到配对URI后粘贴连接。</div>';
+      ? `<div class="status">已连接设备：<strong>${safe(active.name || '未命名设备')}</strong>（端到端加密隧道工作中）。粘贴新配对URI会先断开当前连接。</div>`
+      : '<div class="status idle">当前未连接设备。按下面步骤拿到对方鸿蒙设备的配对URI后粘贴连接。</div>';
     const notice = message ? `<div class="msg${kind === 'info' ? ' info' : ''}" role="alert">${safe(message)}</div>` : '';
-    const steps = '<ol><li>在PC上启动DSH核心（已启动可跳过）。</li><li>在PC上生成配对URI：<br><code>node hostkit/bin/hostkit.mjs start --pair --dsh-port 3121</code><br>（<code>--dsh-port</code> 以PC上DSH核心实际端口为准，PC终端会打印 <code>dshkit://pair?…</code> 与二维码）。</li><li>把PC终端打印的配对URI完整复制，粘贴到下方输入框。</li><li>点「配对并连接PC」，成功后自动进入PC工作区。配对窗口默认120秒，过期请回PC重新生成。</li></ol>';
-    const connectForm = `<form method="post" action="/dshm-remote/connect"><input type="hidden" name="csrf" value="${csrf}"><label>配对URI<textarea name="uri" autocomplete="off" required placeholder="dshkit://pair?..."></textarea></label><label>DSH启动token（URI已含dshToken时可留空）<input type="password" name="token" autocomplete="off"></label><button>配对并连接PC</button></form>`;
-    const disconnectForm = active ? `<form method="post" action="/dshm-remote/disconnect"><input type="hidden" name="csrf" value="${csrf}"><button>断开当前PC连接</button></form>` : '';
-    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>远程连接</title><style>${STYLE}</style><h1>远程连接</h1><section>${status}${notice}${steps}${connectForm}${disconnectForm}<p class="note">PC核心仍只监听127.0.0.1，本机经端到端加密隧道访问。配对票据及DSH token不落盘、不写日志。连接中断后回此页重新配对。不要分享配对URI或截图。</p></section><script>${SUBMIT_SCRIPT}</script></html>`;
+    const steps = '<ol><li>本页原生方案用于<strong>鸿蒙设备之间</strong>（DSHM ↔ DSHM）。让对方在其「被远程连接」生成配对码/二维码。</li><li>扫码，或把对方设备终端/面板上的 <code>dshkit://pair?…</code> 配对URI完整复制，粘贴到下方输入框。</li><li>点「配对并连接」，成功后自动进入对方工作区。配对窗口默认120秒，过期请让对方重新生成。</li></ol>';
+    const connectForm = `<form method="post" action="/dshm-remote/connect"><input type="hidden" name="csrf" value="${csrf}"><label>配对URI<textarea name="uri" autocomplete="off" required placeholder="dshkit://pair?..."></textarea></label><label>DSH启动token（URI已含dshToken时可留空）<input type="password" name="token" autocomplete="off"></label><button>配对并连接</button></form>`;
+    const disconnectForm = active ? `<form method="post" action="/dshm-remote/disconnect"><input type="hidden" name="csrf" value="${csrf}"><button>断开当前设备连接</button></form>` : '';
+    return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>远程连接</title><style>${STYLE}</style><h1>远程连接（鸿蒙设备间）</h1><section>${status}${notice}${steps}${connectForm}${disconnectForm}<p class="note">对方核心仍只监听127.0.0.1，本机经端到端加密隧道访问。配对票据及DSH token不落盘、不写日志。连接中断后回此页重新配对。不要分享配对URI或截图。</p></section><script>${SUBMIT_SCRIPT}</script></html>`;
   };
   const html = (res, status, message, kind = 'error') => {
     res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${SCRIPT_HASH}'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'` });
@@ -210,7 +222,10 @@ function registerRemote(ctx, options = {}) {
         cfg.certKey = '';
       }
       cfg.tlsSelfSigned = false;
-      const server = new mods.HostkitServer(cfg, { logger: { debug() {}, info() {}, warn() {}, error() {} } });
+      const server = new mods.HostkitServer(cfg, {
+        logger: { debug() {}, info() {}, warn() {}, error() {} },
+        officeRequest: (peerId, payload) => office.handleHostRequest(peerId, payload),
+      });
       try {
         await server.start();
         hostServer = server;
@@ -251,6 +266,48 @@ function registerRemote(ctx, options = {}) {
       if (req.headers.origin && req.headers.origin !== `http://${host}`) { res.writeHead(403); res.end(); return; }
       if (['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) { res.writeHead(403); res.end(); return; }
       const urlObj = new URL(req.url || '/', `http://${host}`);
+      if (req.method === 'POST' && urlObj.pathname === '/dshm-remote/api/office') {
+        if (req.headers.origin !== `http://${host}` || req.headers['sec-fetch-site'] !== 'same-origin'
+          || !String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+          sendJson(res, 403, { ok: false, error: 'forbidden' });
+          return;
+        }
+        let raw = '';
+        let tooLarge = false;
+        for await (const chunk of req) {
+          raw += chunk.toString('utf8');
+          if (Buffer.byteLength(raw, 'utf8') > 8192) { tooLarge = true; break; }
+        }
+        if (tooLarge) { sendJson(res, 413, { ok: false, error: 'body too large' }); return; }
+        let parsed;
+        try { parsed = JSON.parse(raw || '{}'); } catch { sendJson(res, 400, { ok: false, error: 'bad json' }); return; }
+        try {
+          await office.ready;
+          if (parsed.action === 'start') {
+            const job = await office.start(parsed.path);
+            sendJson(res, 200, { ok: true, job });
+            return;
+          }
+          if (parsed.action === 'status') {
+            sendJson(res, 200, { ok: true, job: office.status() });
+            return;
+          }
+          if (parsed.action === 'stop') {
+            const job = await office.stop();
+            sendJson(res, 200, { ok: true, job });
+            return;
+          }
+          if (parsed.action === 'resume') {
+            const job = await office.resume();
+            sendJson(res, 200, { ok: true, job });
+            return;
+          }
+          sendJson(res, 400, { ok: false, error: 'unknown action' });
+        } catch (error) {
+          sendJson(res, 400, { ok: false, error: String(error && error.message ? error.message : error) });
+        }
+        return;
+      }
       if (req.method === 'GET' && urlObj.pathname === '/dshm-remote/api/status') {
         const active = current && !current.closed;
         if (active && current.workspacePhase === 'ready' && currentPeer) {
@@ -378,6 +435,6 @@ function registerRemote(ctx, options = {}) {
       } finally { connecting = false; }
     },
   });
-  return { close() { epoch++; current?.close(); current = undefined; currentPeer = undefined; if (hostServer !== null) { const server = hostServer; hostServer = null; hostPairing = null; server.stop().catch(() => {}); } } };
+  return { office, close() { epoch++; current?.close(); current = undefined; currentPeer = undefined; office.close(); if (hostServer !== null) { const server = hostServer; hostServer = null; hostPairing = null; server.stop().catch(() => {}); } } };
 }
 module.exports = { registerRemote };

@@ -94,6 +94,10 @@ const betaApp = betaDir ? (() => {
   return hits.length > 0 ? join(betaDir, hits[0]) : null;
 })() : null;
 
+if (!agcApp && !betaApp) {
+  console.log('SKIP：干净克隆无 dist/release-test 与 dist/beta 包（构建产物不入库）');
+  process.exit(0);
+}
 if (!agcApp) fail('缺少 AGC APP');
 if (!betaApp) fail('缺少 beta APP');
 

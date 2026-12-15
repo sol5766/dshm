@@ -63,6 +63,7 @@ import {
   CREDENTIALS_UNSET_ENDPOINT,
   CREDENTIAL_REJECTED,
   MODEL_CATALOG_ENDPOINT,
+  LEGACY_MODEL_CATALOG_ENDPOINT,
   PLUGIN_INVENTORY_ENDPOINT,
   PROJECTION_TITLE,
   PROJECTION_PERMISSIONS,
@@ -331,7 +332,7 @@ export interface HubSnapshot {
   trace: string[];
   /** 未识别的上游事件类型（自证缺口：设备上跑一次就能看到真实清单） */
   unknownEventTypes: string[];
-  /** 模型目录（来自 `session/modelCatalog`；未连接或能力缺失时为空数组） */
+  /** 模型目录（来自 `models/catalog`；未连接或能力缺失时为空数组） */
   models: ModelOption[];
   /** Host 为未配置会话准备的默认模型选择（无则 undefined，界面保持当前选择） */
   defaultSelection: ModelSelection | undefined;
@@ -1498,7 +1499,11 @@ export class SessionHub {
 
     const catalogArgs: Object | undefined = argsFor(MODEL_CATALOG_ENDPOINT, empty as Object);
     if (catalogArgs !== undefined) {
-      const result: RpcResult = await this.conn.call(MODEL_CATALOG_ENDPOINT, catalogArgs);
+      let result: RpcResult = await this.conn.call(MODEL_CATALOG_ENDPOINT, catalogArgs);
+      // 两版目录都是无参只读。仅路径不存在时回退，避免重复请求或掩盖鉴权失败。
+      if (!result.ok && result.error?.httpStatus === 404) {
+        result = await this.conn.call(LEGACY_MODEL_CATALOG_ENDPOINT, catalogArgs);
+      }
       if (result.ok) {
         this.models = projectModelCatalog(result.value);
         this.defaultSelection = projectDefaultSelection(result.value);

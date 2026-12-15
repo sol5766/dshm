@@ -83,9 +83,9 @@ function hash(source) {
  *   落在 implementation 区 ⇒ 只进 dshm-reporters.js（懒加载件），懒加载语义不受影响。
  * 复核方式：deferOtelHttpClient + useOtelLogTransformers + 区切分逐字节复刻 a2 三指纹吻合后重算 a3。
  */
-const otelOriginal = 'db89b7bbfbb58b19ea7135ae640c5c8ef28b0a6264102a5e3a6f98d79967c2d4';
-const otelEntry = '2fec92881f20ebc3d76effc47a3f9dc052319e46fb3d9eb947af324426997637';
-const otelReporters = 'f5ed5d7f2d2ca89dd9fdf93ea65d0001fc37f668f99f36a9394357f2ef1a96c3';
+const otelOriginal = 'e11bf0d31d1cebe1184606f081e97e795129fafb8769aaa910ce1ea3705ca703';
+const otelEntry = 'f2d2d76d48c30005b74191ca0bf9cbb962f16964c70dda76d5e89991ad0c6854';
+const otelReporters = '5b6b3fc3c1975660aaa0a0f5e086f39ccffdfe2bf5d9a6c594e48ae8be87a090';
 const transportName = 'dshm-reporters.js';
 
 export function postStartupReportersSource(source, transport) {

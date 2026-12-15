@@ -21,7 +21,10 @@ try {
   assert.equal((await run('', { sessionRoot: session, argv: ['script.py', 'a b'] })).stdout, 'a b\n');
   fs.symlinkSync(root, path.join(session, 'outside'));
   fs.writeFileSync(path.join(root, 'outside.py'), 'print(0)');
-  assert.equal((await run('', { sessionRoot: session, cwd: path.join(session, 'outside') })).ok, false);
+  /* 2026-12-11 行为变更：cwd 经 symlink 落到授权根外时不再报错，而是收缩到授权根执行（只收不扩）。 */
+  const shrunk = await run('import os; print(os.getcwd())', { sessionRoot: session, cwd: path.join(session, 'outside') });
+  assert.equal(shrunk.ok, true);
+  assert.equal(shrunk.stdout.trim(), session);
   assert.match((await run('', { sessionRoot: session, argv: ['outside/outside.py'] })).error, /outside workspace/);
   const output = await run('print("x" * 400000)');
   assert.match(output.errStderr, /output limit/);

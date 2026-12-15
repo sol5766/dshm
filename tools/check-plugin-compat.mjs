@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 /**
- * 门禁：插件能力兼容层（hostcore/app/dshm-plugin-compat.js ↔ 两壳注入垫片）必须自洽。
+ * 门禁：插件能力兼容层（hostcore/app/dshm-plugin-compat.js ↔ 三壳注入垫片）必须自洽。
  *
  * 【为什么要有这一条】插件兼容层有两份实现、一份真源：
  *   ① 真源：`hostcore/app/dshm-plugin-compat.js` 的 `PLUGIN_BRIDGE_CAPABILITIES`
  *      （宿主侧诊断 / 插件市场 / 版本豁免判定用它）；
- *   ② 浏览器半边：两个壳里注入的 `PLUGIN_COMPAT_JS`（插件在页面里真正调到的
+ *   ② 浏览器半边：三个壳里注入的 `PLUGIN_COMPAT_JS`（插件在页面里真正调到的
  *      `__DSHM_COMPAT__`），能力表是按真源生成的字面量。
  * 两份实现没有编译期约束：改了宿主表忘了改垫片，插件看到的能力就会和宿主报告不一致，
  * 而且**不会报错**（`has()` 只是少一项）。所以这里做四层对账：
  *
  *  ① 静态真源：能力表里每个 `bridge` 必须在至少一个壳的 methodList 里；同一个桥不能被
- *     两个能力名重复占用；`shells` 声明必须等于两壳 methodList 的实测归属。
- *  ② 覆盖：两壳 methodList 的并集必须**全部**进表 —— 新增桥面而没进表，插件就永远
+ *     两个能力名重复占用；`shells` 声明必须等于三壳 methodList 的实测归属。
+ *  ② 覆盖：三壳 methodList 的并集必须**全部**进表 —— 新增桥面而没进表，插件就永远
  *     发现不了它（这是最容易漏的一类）。
- *  ③ 注入面：`PLUGIN_COMPAT_JS` 必须存在、已注册进 `pickerShimScripts`、且两壳逐字节一致。
- *  ④ 行为：把**两个壳里的真实垫片文本**丢进 vm 跑，用两壳各自的 methodList 造 mock 桥，
+ *  ③ 注入面：`PLUGIN_COMPAT_JS` 必须存在、已注册进 `pickerShimScripts`、且三壳逐字节一致。
+ *  ④ 行为：把**三个壳里的真实垫片文本**丢进 vm 跑，用三壳各自的 methodList 造 mock 桥，
  *     断言 `has / call / report / expect` 与宿主模块逐项一致（含降级 fallback 文案）。
  *
  * 退出码：0 通过；1 有差异；3 环境受阻（文件缺失）。
@@ -34,6 +34,7 @@ import vm from 'node:vm';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SHELLS = {
   entry: 'entry/src/main/ets/pages/WebApp.ets',
+  tablet: 'tablet/src/main/ets/pages/WebApp.ets',
   phone: 'phone/src/main/ets/pages/WebApp.ets'
 };
 const COMPAT_MODULE = 'hostcore/app/dshm-plugin-compat.js';
@@ -82,9 +83,9 @@ function mockBridges(names) {
  *
  * @param {object} input
  *   table     宿主侧能力表（真源）
- *   shimText  两壳的垫片正文 { entry, phone }
- *   shellList 两壳 methodList 的集合 { entry: Set, phone: Set }
- *   registered 两壳是否把垫片注册进 pickerShimScripts { entry: boolean, phone: boolean }
+ *   shimText  三壳的垫片正文 { entry, phone, tablet }
+ *   shellList 三壳 methodList 的集合 { entry: Set, phone: Set, tablet: Set }
+ *   registered 三壳是否把垫片注册进 pickerShimScripts { entry: boolean, phone: boolean, tablet: boolean }
  */
 function judge(input) {
   const problems = [];
@@ -115,17 +116,17 @@ function judge(input) {
     }
     const actual = Object.keys(SHELLS).filter((side) => input.shellList[side].has(entry.bridge));
     if (actual.length === 0) {
-      push(`能力 ${name} 的桥 ${entry.bridge} 在两个壳的 methodList 里都没有`);
+      push(`能力 ${name} 的桥 ${entry.bridge} 在三个壳的 methodList 里都没有`);
       continue;
     }
-    const declared = entry.shells.filter((side) => Object.prototype.hasOwnProperty.call(SHELLS, side)).sort();
+    const declared = entry.shells.slice().sort();
     const measured = actual.slice().sort();
     if (declared.join(',') !== measured.join(',')) {
       push(`能力 ${name} 的 shells 声明 [${declared.join(',')}] 与实测 [${measured.join(',')}] 不符`);
     }
   }
 
-  // ② 覆盖：两壳登记面必须全部进表
+  // ② 覆盖：三壳登记面必须全部进表
   const union = new Set();
   for (const side of Object.keys(SHELLS)) {
     for (const bridge of input.shellList[side]) { union.add(bridge); }
@@ -136,7 +137,7 @@ function judge(input) {
     }
   }
 
-  // ③ 注入面：存在 / 注册 / 两壳一致 / API 级别真的注进去
+  // ③ 注入面：存在 / 注册 / 三壳一致 / API 级别真的注进去
   for (const side of Object.keys(SHELLS)) {
     const text = input.shimText[side];
     if (text === undefined) {
@@ -150,9 +151,8 @@ function judge(input) {
       push(`${side} 壳注入时没有写入 __DSHM_API_LEVEL__（minApi 降级分支在真机上永不触发）`);
     }
   }
-  if (input.shimText.entry !== undefined && input.shimText.phone !== undefined &&
-    input.shimText.entry !== input.shimText.phone) {
-    push('两壳的 PLUGIN_COMPAT_JS 不是逐字节一致（双写必须同步）');
+  if (new Set(Object.values(input.shimText)).size !== 1) {
+    push('三壳的 PLUGIN_COMPAT_JS 不是逐字节一致（三端必须同步）');
   }
 
   // ③′ 插件侧：自带插件必须走适配层，不得自己探测原始桥
@@ -353,21 +353,13 @@ function readApiLevelInjection(source) {
 }
 
 function collect() {
-  const entrySource = readFileSync(join(ROOT, SHELLS.entry), 'utf8');
-  const phoneSource = readFileSync(join(ROOT, SHELLS.phone), 'utf8');
+  const sources = Object.entries(SHELLS).map(([side, file]) => [side, readFileSync(join(ROOT, file), 'utf8')]);
+  const byShell = fn => Object.fromEntries(sources.map(([side, src]) => [side, fn(src)]));
   return {
-    entrySource,
-    phoneSource,
-    shellList: { entry: readShell(entrySource), phone: readShell(phoneSource) },
-    shimText: { entry: readShim(entrySource), phone: readShim(phoneSource) },
-    registered: {
-      entry: entrySource.includes('script: pluginCompatScript()'),
-      phone: phoneSource.includes('script: pluginCompatScript()')
-    },
-    apiLevel: {
-      entry: readApiLevelInjection(entrySource),
-      phone: readApiLevelInjection(phoneSource)
-    },
+    shellList: byShell(readShell),
+    shimText: byShell(readShim),
+    registered: byShell(src => src.includes('script: pluginCompatScript()')),
+    apiLevel: byShell(readApiLevelInjection),
     plugins: collectPlugins(),
     pending: PLUGIN_MIGRATION_PENDING,
     pendingCount: PLUGIN_MIGRATION_PENDING_COUNT
@@ -375,12 +367,12 @@ function collect() {
 }
 
 function printTable(input) {
-  console.log('# 能力矩阵（entry / phone = 该壳 methodList 是否登记该桥）');
-  console.log('能力'.padEnd(26) + 'entry phone');
+  console.log('# 能力矩阵（entry / phone / tablet = 该壳 methodList 是否登记该桥）');
+  console.log('能力'.padEnd(26) + 'entry phone tablet');
   for (const name of Object.keys(input.table)) {
     const bridge = input.table[name].bridge;
     const mark = (side) => (input.shellList[side].has(bridge) ? '  R  ' : '  -  ');
-    console.log(name.padEnd(26) + mark('entry') + mark('phone'));
+    console.log(name.padEnd(26) + mark('entry') + mark('phone') + mark('tablet'));
   }
 }
 
@@ -410,28 +402,31 @@ function selfTest(input) {
       state.shimText.entry = state.shimText.entry.replace(/^    readAloud: .*$/m, '');
       return state;
     }, '逐字节一致'],
-    ['M2 两壳同步改高一个能力的 minApi', (state) => {
+    ['M2 三壳同步改高一个能力的 minApi', (state) => {
       state.shimText.entry = state.shimText.entry.replace(
         /^    shareText: \['shareText', 0,/m, "    shareText: ['shareText', 99,");
+      state.shimText.tablet = state.shimText.entry;
       state.shimText.phone = state.shimText.phone.replace(
         /^    shareText: \['shareText', 0,/m, "    shareText: ['shareText', 99,");
       return state;
     }, 'minApi'],
-    ['M3 两壳同步改掉一条降级文案', (state) => {
+    ['M3 三壳同步改掉一条降级文案', (state) => {
       const patched = (text) => text.replace(
         /^    readAloud: \['readAloud', 0, '.*'\],?$/m, "    readAloud: ['readAloud', 0, '别的说法'],");
       state.shimText.entry = patched(state.shimText.entry);
       state.shimText.phone = patched(state.shimText.phone);
+      state.shimText.tablet = patched(state.shimText.tablet);
       return state;
     }, '降级文案'],
     ['M4 真源声明与实测壳归属不符', (state) => {
       state.table = { ...state.table, openWebPicker: { ...state.table.openWebPicker, shells: ['entry', 'phone'] } };
       return state;
     }, 'shells 声明'],
-    ['M5 两壳同步把能力映射到另一个桥', (state) => {
+    ['M5 三壳同步把能力映射到另一个桥', (state) => {
       const patched = (text) => text.replace(/^    shareText: \['shareText'/m, "    shareText: ['readAloud'");
       state.shimText.entry = patched(state.shimText.entry);
       state.shimText.phone = patched(state.shimText.phone);
+      state.shimText.tablet = patched(state.shimText.tablet);
       return state;
     }, '映射到'],
     ['M6 壳里新增桥面但没进能力表', (state) => {
@@ -439,10 +434,11 @@ function selfTest(input) {
       return state;
     }, '不在插件能力表'],
     ['M7 壳里没注册垫片（死代码）', (state) => { state.registered.phone = false; return state; }, '死代码'],
-    ['M8 两壳同步漏掉一个能力（键集漂移）', (state) => {
+    ['M8 三壳同步漏掉一个能力（键集漂移）', (state) => {
       const patched = (text) => text.replace(/^    startPick: .*$/m, '');
       state.shimText.entry = patched(state.shimText.entry);
       state.shimText.phone = patched(state.shimText.phone);
+      state.shimText.tablet = patched(state.shimText.tablet);
       return state;
     }, '缺能力 startPick'],
     ['M9 自带插件绕开适配层直接摸原始桥', (state) => {
@@ -457,7 +453,8 @@ function selfTest(input) {
     ['M12 插件调用了表里没有的能力名', (state) => {
       state.plugins = { ...state.plugins, 'hostcore/plugins/dshm-fake/lib/client.js': "compat.call('readAlowd')" };
       return state;
-    }, '未登记的能力名']
+    }, '未登记的能力名'],
+    ['M13 平板未注册垫片', (state) => { state.registered.tablet = false; return state; }, '死代码']
   ];
   let passed = 0;
   for (const [label, mutate, expected] of mutations) {
@@ -490,7 +487,8 @@ function cloneState(state) {
     shimText: { ...state.shimText },
     shellList: {
       entry: new Set(state.shellList.entry),
-      phone: new Set(state.shellList.phone)
+      phone: new Set(state.shellList.phone),
+      tablet: new Set(state.shellList.tablet)
     },
     registered: { ...state.registered },
     apiLevel: { ...state.apiLevel },
@@ -529,9 +527,9 @@ async function main(argv) {
   const problems = [...judge(input), ...behaviour(input), ...versionProblems(input)];
   const total = Object.keys(input.table).length;
   console.log(`插件能力兼容层：${total} 个能力 · entry 登记 ${collected.shellList.entry.size} · ` +
-    `phone 登记 ${collected.shellList.phone.size} · 兼容层版本 ${input.compatVersion}`);
+    `phone 登记 ${collected.shellList.phone.size} · tablet 登记 ${collected.shellList.tablet.size} · 兼容层版本 ${input.compatVersion}`);
   if (problems.length === 0) {
-    console.log('✅ 通过：宿主能力表、两壳注入垫片、两壳桥面三者一致，行为断言全过。');
+    console.log('✅ 通过：宿主能力表、三壳注入垫片、三壳桥面三者一致，行为断言全过。');
     return 0;
   }
   console.error('❌ 插件能力兼容层不一致：');

@@ -226,6 +226,15 @@ export enum SilentSignInKind {
   CANCELED = 'canceled',
   NOT_SIGNED_IN = 'not_signed_in',
   UNSUPPORTED = 'unsupported',
+  /**
+   * 等待系统登录/授权结果超时（2026-12-09 新增）。
+   *
+   * 【为什么必须单独一档】`executeRequest()` 在**应用身份对不上 AGC 登记**时
+   * （自签证书 / 未登记签名指纹 / 未建 AGC 应用）**既不 resolve 也不 reject** ——
+   * 真机实测：系统侧 `AuthorizeTask … result=0` 已返回，应用侧 Promise 永远挂着。
+   * 没有这一档，调用方会一直停在「正在登录…」并无限轮询状态，用户看不到任何原因。
+   */
+  TIMEOUT = 'timeout',
   FAILED = 'failed'
 }
 
@@ -241,6 +250,47 @@ export interface SilentSignInResult {
 
 /** 系统未登录华为账号的错误码（SDK 明文：`1001502001`）。 */
 const ERR_NOT_SIGNED_IN: number = 1001502001;
+
+/**
+ * 等待系统登录/授权结果的默认上限（毫秒）。
+ *
+ * 【为什么要有上限】`AuthenticationController.executeRequest()` 不是"要么成功要么报错"的
+ * 契约：应用身份（包名 + 签名证书指纹）与 AGC 登记不一致时，它会**永远 pending**。
+ * 真机实测（2026-12-09，`.dev` 自签包）：系统侧 `AuthorizeTask … result=0` 已结束，
+ * 应用侧 Promise 挂了 60 秒以上仍未 settle，UI 一直转圈、没有任何失败文案。
+ *
+ * 30 秒的取值依据：正常交互登录要用户输密码/过生物识别，给足时间；
+ * 而"卡死"与"用户正在操作"的分界，30 秒足以让用户看出区别。
+ */
+export const SILENT_SIGN_IN_TIMEOUT_MS: number = 30000;
+
+/** 超时哨兵：内部用 `reject` 传递，外层按它翻成 {@link SilentSignInKind.TIMEOUT}。 */
+class SignInTimeoutError extends Error {
+  constructor() {
+    super('silent sign-in timeout');
+  }
+}
+
+/**
+ * 给一个 Promise 加硬上限：超时即 reject {@link SignInTimeoutError}。
+ *
+ * 【为什么不取消原 Promise】系统请求不可取消；超时后它若迟到完成，
+ * 对已 settle 的外层 Promise 是空操作（Promise 语义保证），不会二次回调。
+ */
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve: (v: T) => void, reject: (e: Object) => void): void => {
+    const timer: number = setTimeout((): void => {
+      reject(new SignInTimeoutError());
+    }, ms);
+    work.then((v: T): void => {
+      clearTimeout(timer);
+      resolve(v);
+    }).catch((e: Object): void => {
+      clearTimeout(timer);
+      reject(e);
+    });
+  });
+}
 
 /**
  * 用户确认后的华为账号登录：需要时拉起系统登录/授权页，完成后返回本应用。
@@ -262,9 +312,13 @@ const ERR_NOT_SIGNED_IN: number = 1001502001;
  * 所以**必须**从壳层传进来。
  *
  * @param context 壳层的 UIAbilityContext（缺省时仍会尝试，但可能 401，属如实降级）
+ * @param interactive 是否允许拉起系统登录/授权页（`false` = 纯静默，用于启动恢复）
+ * @param timeoutMs 等待上限；**必须有限**（默认 {@link SILENT_SIGN_IN_TIMEOUT_MS}）——
+ *                  应用身份与 AGC 登记不一致时系统 Promise 永不 settle，没有上限就是永久挂死
  * @returns 结果对象（**永不抛异常**，调用方按 `kind` 分派）
  */
-export async function silentSignIn(context?: common.UIAbilityContext, interactive: boolean = true): Promise<SilentSignInResult> {
+export async function silentSignIn(context?: common.UIAbilityContext, interactive: boolean = true,
+  timeoutMs: number = SILENT_SIGN_IN_TIMEOUT_MS): Promise<SilentSignInResult> {
   const unsupported: SilentSignInResult = {
     kind: SilentSignInKind.UNSUPPORTED,
     unionId: '',
@@ -287,7 +341,10 @@ export async function silentSignIn(context?: common.UIAbilityContext, interactiv
       context === undefined || context === null
         ? new authentication.AuthenticationController()
         : new authentication.AuthenticationController(context);
-    const response: authentication.LoginWithHuaweiIDResponse = await controller.executeRequest(request);
+    /* 加硬上限：系统 Promise 可能永不 settle（见 SILENT_SIGN_IN_TIMEOUT_MS 注释） */
+    const limit: number = timeoutMs > 0 ? timeoutMs : SILENT_SIGN_IN_TIMEOUT_MS;
+    const response: authentication.LoginWithHuaweiIDResponse =
+      await withTimeout<authentication.LoginWithHuaweiIDResponse>(controller.executeRequest(request), limit);
     const returnedState: string = response.state === undefined || response.state === null
       ? '' : String(response.state);
     if (returnedState !== String(request.state)) {
@@ -303,6 +360,15 @@ export async function silentSignIn(context?: common.UIAbilityContext, interactiv
     }
     return { kind: SilentSignInKind.OK, unionId: unionId, reason: '', code: 0 };
   } catch (e) {
+    if (e instanceof SignInTimeoutError) {
+      return {
+        kind: SilentSignInKind.TIMEOUT,
+        unionId: '',
+        reason: `登录超时（${Math.round((timeoutMs > 0 ? timeoutMs : SILENT_SIGN_IN_TIMEOUT_MS) / 1000)} 秒未返回）。`
+          + '常见原因：AGC 未登记本应用签名证书指纹或未创建对应应用，导致系统授权无法落地',
+        code: 0
+      };
+    }
     const err: BusinessError = e as BusinessError;
     const code: number = err === undefined || err === null || err.code === undefined ? 0 : Number(err.code);
     if (code === 1001502012) {

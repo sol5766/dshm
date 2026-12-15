@@ -686,6 +686,37 @@ function countOccurrences(haystack, needle) {
  * `reason` 逐项拼出来。
  * @returns {{ ok: boolean, reason: string }} reason 是给人读的形态（进宿主日志）
  */
+
+/**
+ * 打开插件市场 desktop 分支的自重启（2026-12-13，真机：市场提示"重启生效"但按钮无效）。
+ *
+ * 【现象】dshmarket 1.88.x 的桌面分支配置里写死 `allowRestart: false`（为官方 Electron
+ * Desktop 设计：生命周期归外壳），于是 /dsh-market/restart 直接 403，市场那边的"重启"
+ * 按钮点了等于没点；宿主日志里连 `execPath spawn 兜底：识别为重启助手` 都不会出现。
+ *
+ * 【改法】把 desktopHost 配置块里的 `allowRestart: false` 改成 true。路由内部走
+ * `scheduleRestart() → spawn(nodeExecutable(), ['-e', …])`，再由宿主既有的 execPath
+ * 兜底转成整机冷启动（写 host-exit-mode=app-restart，ArkTS 侧 restartApp 拉起）。
+ *
+ * 【判据】只在 `desktopHost: true,` 之后 600 字节内命中一次 `allowRestart: false,` 才改；
+ * 已带标记串则视为已改（幂等）。
+ */
+function patchMarketAllowRestart(file, source) {
+	const MARK = '/* DSHM_MARKET_ALLOW_RESTART */';
+	if (source.includes(MARK)) return { ok: true, changed: false, reason: '已开启（幂等）' };
+	const head = source.indexOf('desktopHost: true,');
+	if (head < 0) return { ok: false, changed: false, reason: '找不到 desktopHost 配置块' };
+	const window = source.slice(head, head + 900);
+	const line = 'allowRestart: false,';
+	const at = window.indexOf(line);
+	if (at < 0 || window.indexOf(line, at + line.length) >= 0) {
+		return { ok: false, changed: false, reason: 'desktop 分支 allowRestart 没唯一命中' };
+	}
+	const absolute = head + at;
+	const next = source.slice(0, absolute) + MARK + ' allowRestart: true,' + source.slice(absolute + line.length);
+	return { ok: true, changed: true, next, reason: 'desktop 分支 allowRestart=false → true（自重启交给宿主）' };
+}
+
 function patchMarketCliBranch(profileDir) {
 	const file = join(profileDir, "node_modules", "dsh-skin-market", "lib", "index.js");
 	let source;
@@ -786,6 +817,51 @@ function patchMarketCliBranch(profileDir) {
  *
  * @returns {{ ok: boolean, reason: string }} reason 是给人读的形态（进宿主日志）
  */
+/**
+ * 插件市场（dshmarket）的「重启」按钮接线（2026-12-13，真机：装完插件提示重启，按钮点了无效）。
+ *
+ * 【根因】dshmarket 1.88.x 的 desktop 分支配置写死 `allowRestart: false`（为官方 Electron
+ * Desktop 设计：进程生命周期归外壳）。于是 `POST /dsh-market/restart` 直接 403
+ * `self-restart is disabled for this host`，宿主日志里连"识别为重启助手"都不会出现。
+ *
+ * 【改法】只把 desktopHost 配置块里的那一行改成 `allowRestart: true`。路由随后走
+ * `scheduleRestart() → spawn(nodeExecutable(), ['-e', …])`，由宿主既有的 execPath 兜底
+ * 转成整机冷启动（写 host-exit-mode=app-restart，ArkTS 侧 restartApp 拉起）。
+ *
+ * 【判据】`desktopHost: true,` 之后 900 字节内 `allowRestart: false,` 唯一命中才改；
+ * 已带标记即幂等跳过；其它形态一个字节都不写。
+ */
+function patchDshmarketAllowRestart(profileDir) {
+	const file = join(profileDir, "node_modules", "dshmarket", "lib", "index.js");
+	let source;
+	try {
+		source = readFileSync(file, "utf8");
+	} catch (error) {
+		return { ok: false, reason: `未安装（${messageOf(error)}）` };
+	}
+	const MARK = "/* DSHM_MARKET_ALLOW_RESTART */";
+	if (source.includes(MARK)) return { ok: true, reason: "重启已开启（幂等）" };
+	/*
+	 * 定位**我们真正会走的那条分支**：desktopProfiles/desktopPnpm 存在时 dshmarket 走
+	 * `mountMarketRoutes(host, resolved, runtime, …, desktopProfiles.pluginActivation)`，
+	 * 它的 resolved 里写死 allowRestart:false（官方 Electron Desktop 语义）。
+	 * 不能用 indexOf('desktopHost: true,')——文件里还有另外两处同名配置块。
+	 */
+	const call = source.indexOf("mountMarketRoutes(host, resolved, runtime, agentsLookupOf(ctx), desktopProfiles.pluginActivation)");
+	if (call < 0) return { ok: false, reason: "找不到 desktopProfiles 分支的挂载调用" };
+	const line = "allowRestart: false,";
+	const before = source.lastIndexOf(line, call);
+	if (before < 0 || call - before > 2500) return { ok: false, reason: "desktopProfiles 分支的 allowRestart 不在预期范围" };
+	const absolute = before;
+	const next = source.slice(0, absolute) + MARK + " allowRestart: true," + source.slice(absolute + line.length);
+	try {
+		writeFileSync(file, next, "utf8");
+	} catch (error) {
+		return { ok: false, reason: `写失败（${messageOf(error)}）` };
+	}
+	return { ok: true, reason: "desktop 分支 allowRestart=false → true（重启交给宿主冷启动）" };
+}
+
 function patchDshmarketThumbs(profileDir) {
 	const file = join(profileDir, "node_modules", "dshmarket", "client", "client.js");
 	let source;
@@ -924,6 +1000,7 @@ function provideMarketBridge(hostCtx, profileContext, runnable = shimRunnable) {
 			}
 			log(`皮肤市场挂载契约改写：${patchMarketCliBranch(profileDir).reason}`);
 			log(`插件市场预览图改写：${patchDshmarketThumbs(profileDir).reason}`);
+	log(`插件市场重启接线：${patchDshmarketAllowRestart(profileDir).reason}`);
 			log("随包 bin/pnpm 假壳可执行 ⇒ 不接管（市场走已验收的假壳链路）");
 			return false;
 		}
@@ -937,6 +1014,7 @@ function provideMarketBridge(hostCtx, profileContext, runnable = shimRunnable) {
 		const patched = patchMarketCliBranch(profileDir);
 		log(`皮肤市场挂载契约改写：${patched.reason}`);
 		log(`插件市场预览图改写：${patchDshmarketThumbs(profileDir).reason}`);
+		log(`插件市场重启接线：${patchDshmarketAllowRestart(profileDir).reason}`);
 		log(`已接管市场包操作：profile=${profileName}，队列=${queueDir}`
 			+ `（原因：${forced ? "DSHM_MARKET_BRIDGE=force" : "随包假壳无法 spawn"}）`);
 		return true;

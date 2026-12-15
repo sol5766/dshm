@@ -11,7 +11,7 @@
  *   2. 浏览器只暴露应用真正可读写的两个根：
  *        应用专属 Download/<package> 与沙箱 files/workspace；
  *   3. 支持下钻、上一级、新建目录、明确取消和确认；
- *   4. 两个实际交付壳（桌面/平板 entry、phone）接线一致。
+ *   4. entry、tablet 和 phone 三个交付壳接线一致。
  *
  * 这是源码结构门禁，不需要核心树或设备。
  */
@@ -21,14 +21,22 @@ import { resolve } from 'node:path'
 const ROOT = resolve(import.meta.dirname, '..')
 const SHELLS = [
   'entry/src/main/ets/pages/WebApp.ets',
-  'phone/src/main/ets/pages/WebApp.ets'
+  'phone/src/main/ets/pages/WebApp.ets',
+  'tablet/src/main/ets/pages/WebApp.ets'
 ]
+const rootLabel = "$r('app.string.desktop_webapp_root_downloads')"
+const entryStrings = JSON.parse(readFileSync(resolve(ROOT, 'entry/src/main/resources/base/element/string.json'), 'utf8')).string
 
 function invariant(ok, message) {
   if (!ok) throw new Error(message)
 }
 
 function checkShell(path, source) {
+  const label = path === SHELLS[0] ? rootLabel : "'应用下载目录'"
+  if (path === SHELLS[0]) {
+    invariant(entryStrings.some(row => row.name === 'desktop_webapp_root_downloads' && row.value === '应用下载目录'),
+      '应用下载根基础语言资源缺失或错误')
+  }
   const required = [
     ['浏览器结果类型', 'interface WorkspaceBrowserPickResult'],
     ['打开浏览器回调', 'openWorkspaceBrowser: (ctx: common.Context)'],
@@ -37,7 +45,7 @@ function checkShell(path, source) {
     ['旧手持端进入内置分支', 'legacyHandheld || !folderSelectionAvailable()'],
     ['浏览器打开状态', '@State workspaceBrowserOpen: boolean'],
     ['等待 Promise 回调', 'new Promise<WorkspaceBrowserPickResult>'],
-    ['应用下载根', "label: '应用下载目录'"],
+    ['应用下载根', `roots.push({ label: ${label}, path: pub.path });`],
     ['沙箱根', '`${ctx.filesDir}/workspace`'],
     ['目录列表', 'fileIo.listFileSync(this.workspaceBrowserPath)'],
     ['进入子目录', 'workspaceBrowserEnter(name)'],
@@ -78,7 +86,7 @@ function loadSources() {
 const sources = loadSources()
 const asObject = Object.fromEntries(sources)
 verify(asObject)
-console.log(`OK 工作区内置浏览器：${SHELLS.length}/2 个交付 entry 接线完整`)
+console.log(`OK 工作区内置浏览器：${SHELLS.length}/3 个交付壳接线完整`)
 
 if (process.argv.includes('--self-test')) {
   const mutants = [
@@ -91,8 +99,14 @@ if (process.argv.includes('--self-test')) {
     {
       name: '遗漏应用下载根',
       path: SHELLS[0],
-      from: "roots.push({ label: '应用下载目录', path: pub.path });",
+      from: `roots.push({ label: ${rootLabel}, path: pub.path });`,
       to: '// root omitted'
+    },
+    {
+      name: '平板下载根指向错误目录',
+      path: SHELLS[2],
+      from: "roots.push({ label: '应用下载目录', path: pub.path });",
+      to: "roots.push({ label: '应用下载目录', path: '/' });"
     },
     {
       name: '遗漏用户确认',

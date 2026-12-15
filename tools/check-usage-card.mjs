@@ -81,10 +81,10 @@ function inspect(files) {
     '卡片 UI：四档 token 按字符串接收并显式转 number（防真机全 0）');
   ok(ui.includes('if (this.useBalance)') && ui.includes('this.usageBar('),
     '卡片 UI：余额行按需显示 + 四档用量条形图始终显示');
-  ok(ui.includes("backgroundColor('#FFFFFF')") && ui.includes('linearGradient'),
-    '卡片 UI：白底 + 浅色渐变（不再是纯黑背景）');
-  ok(ui.includes('private barWidth(value: number): string') && ui.includes("backgroundColor('#2FB98A')"),
-    '卡片 UI：条形图（归一化宽度 + 青绿填充）');
+  ok(ui.includes('backgroundColor(HarmonyColor.SURFACE_RAISED)'),
+    '卡片 UI：表面色令牌随系统深浅（P0-1 令牌化，不再是裸值白底/纯黑）');
+  ok(ui.includes('private barWidth(value: number): string') && ui.includes('backgroundColor(HarmonyColor.APP_ACCENT)'),
+    '卡片 UI：条形图（归一化宽度 + 品牌绿 APP_ACCENT 令牌）');
   ok(ui.includes("if (!Number.isFinite(value) || value <= 0)") && ui.includes("return '0%';"),
     '卡片 UI：0 / 非法用量必须画 0%，不能伪装成"有数据"的 4%');
   ok(ui.includes('Math.min(100, Math.max(4, Math.round(value / this.usageMax() * 100)))'),
@@ -192,7 +192,7 @@ const arms = [
   },
   {
     name: 'I：背景改回纯黑（用户明确不要纯黑）',
-    files: { ...files, ui: files.ui.replace("backgroundColor('#FFFFFF')", "backgroundColor('#000000')") },
+    files: { ...files, ui: files.ui.replace('backgroundColor(HarmonyColor.SURFACE_RAISED)', "backgroundColor('#000000')") },
   },
   {
     name: 'J：卡片直达不再使用 data-row-key（退回 session-not-found）',

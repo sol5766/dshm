@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 
 const source = readFileSync('entry/src/main/ets/pages/WebApp.ets', 'utf8');
 const panel = readFileSync('entry/src/main/ets/view/AboutPanel.ets', 'utf8').replace(/\r\n/g, '\n');
+const theme = readFileSync('appstate/src/main/ets/ui/HarmonyTheme.ets', 'utf8');
 function method(text, name, next) {
   const start = text.indexOf(`  private ${name}(`);
   const end = text.indexOf(next, start);
@@ -12,7 +13,7 @@ function method(text, name, next) {
     .replaceAll(': Array<MenuElement>', '').replaceAll(': void', '')
     .replaceAll(': MenuOptions | undefined', '').replaceAll(': MenuOptions', '');
 }
-function check(text, panelText) {
+function check(text, panelText, themeText = theme) {
   const optionsCode = method(text, 'menuMaterialOptions', '\n  /**');
   for (const api of [23, 25, 26]) {
     for (const available of [false, true]) {
@@ -60,9 +61,12 @@ function check(text, panelText) {
   assert(!/CustomDialog|window\.blur|\.onBlur\(/.test(panelText));
   assert(!/systemMaterial|dialogMaterial|immersiveMaterialOf|ImmersiveMaterial/.test(panelText),
     '关于面板禁用 systemMaterial（2026-12-08 真机实测过透，字不可读，已裁决回退实底卡）');
-  assert(panelText.includes(".backgroundColor('#00000000')"), '遮罩必须保持全透明');
+  assert(panelText.includes('.backgroundColor(Color.Transparent)'), '遮罩必须保持全透明');
   assert(panelText.includes('@Prop themeDark: boolean'), '面板必须有 themeDark 入参（深浅跟随应用外观）');
-  assert(panelText.includes("this.themeDark ? '#F71C1C1E' : '#F7FFFFFF'"), '实底卡必须双套（浅 96% 白 / 深 96% 深灰）');
+  assert(panelText.includes('.backgroundColor(HarmonyAppColor.surface(this.themeDark))'), '实底卡必须跟随应用外观');
+  const palette = themeText.match(/export class HarmonyAppColor\s*\{([\s\S]*?)\n\}/)?.[1] ?? '';
+  assert.match(palette, /static surface\(dark: boolean\): string\s*\{\s*return dark \? '#F71C1C1E' : '#F7FFFFFF';\s*\}/,
+    '实底卡必须双套（浅 96% 白 / 深 96% 深灰）');
   assert(panelText.includes('.backdropBlur(12)'), '实底卡保留 backdropBlur(12) 轻透光');
 }
 check(source, panel);
@@ -81,14 +85,19 @@ if (process.argv.includes('--self-test')) {
   }
   const panelMutants = [
     p => p.replace(/\n      \.backdropBlur\(12\)\n      \.border\(/, '\n      .border('),
-    p => p.replace("this.themeDark ? '#F71C1C1E' : '#F7FFFFFF'", "'#F7FFFFFF'"),
-    p => p.replace(".backgroundColor('#00000000')", ".backgroundColor('#4D000000')"),
+    p => p.replace('HarmonyAppColor.surface(this.themeDark)', 'HarmonyAppColor.surface(false)'),
+    p => p.replace('.backgroundColor(Color.Transparent)', ".backgroundColor('#4D000000')"),
     p => p.replace('@Prop themeDark: boolean = false;', '').concat('\n  .systemMaterial(undefined)\n')
   ];
+  for (const color of ['#F71C1C1E', '#F7FFFFFF']) {
+    const changed = theme.replaceAll(color, '#FFFFFFFF');
+    assert.notEqual(changed, theme);
+    assert.throws(() => check(source, panel, changed));
+  }
   for (const mutate of panelMutants) {
     const changed = mutate(panel);
     assert.notEqual(changed, panel);
     assert.throws(() => check(source, changed));
   }
-  console.log(`PASS self-test: ${mutants.length} native menu + ${panelMutants.length} about panel mutations rejected`);
+  console.log(`PASS self-test: ${mutants.length} native menu + ${panelMutants.length} about panel + 2 theme mutations rejected`);
 }

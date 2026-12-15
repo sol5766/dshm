@@ -47,6 +47,7 @@ import { patchAccountContactDocument } from './lib/account-contact-document.mjs'
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
 import { prepareBundledOverlayStartup } from './lib/core-overlay-startup.mjs';
 import { patchPostStartupImports } from './lib/post-startup-imports.mjs';
+import { directoryProfile, needsDirectoryFlow } from './lib/directory-profile.mjs';
 import { patchAuthorityWriters } from './lib/authority-writers.mjs';
 import { writeStorageAuthorityCapability } from './lib/authority-capability.mjs';
 import { patchNativeWebPickers } from './lib/native-web-pickers.mjs';
@@ -1315,6 +1316,15 @@ function embedProfile() {
   const dest = join(STAGE, 'profiles', recipe.profile);
   mkdirSync(dirname(dest), { recursive: true });
   cpSync(src, dest, { recursive: true, force: true });
+  if (recipe.profile === 'ondevice') {
+    const file = join(dest, 'cordis.patch.yml');
+    const scope = join(STAGE, 'node_modules', '@deepseek-ai');
+    const seed = readFileSync(file, 'utf8');
+    const result = directoryProfile(recipe.coreVersion, seed,
+      readFileSync(join(scope, 'dsh-web-app', 'cordis.patch.yml'), 'utf8'),
+      readFileSync(join(scope, 'dsh-client-ui-directory-picker-native', 'lib', 'client.js'), 'utf8'));
+    if (result !== seed) writeFileSync(file, result);
+  }
   log(`\n[pack-core] ④ 端侧 profile 已放入 ${STAGE_NAME}/profiles/${recipe.profile}/`);
 }
 
@@ -1407,6 +1417,15 @@ const DSHM_PLUGIN_PACKAGES = [
    */
   { name: '@deepseek-ai/dshm-cloud-sync', dir: 'dshm-cloud-sync' },
   { name: '@deepseek-ai/dshm-native-plugin-surface', dir: 'dshm-native-plugin-surface' },
+  /*
+   * 工作区目录选择流程（2026-12-14）：核心 0.3.0 把三个 `directoryFlow` 槽位
+   * 的注册职责从 native 包挪到了 `directory-picker-auto` 的 client；端侧必须禁用
+   * auto（否则挂 Host 侧 browse 面），于是槽位无人注册、“添加工作区”按钮消失。
+   * 本插件按 0.2.x 的同一形状补回槽位，pick 走 WebApp 注入的系统目录选择器。
+   */
+  ...(needsDirectoryFlow(recipe.coreVersion) ? [
+    { name: '@deepseek-ai/dshm-directory-flow', dir: 'dshm-directory-flow' },
+  ] : []),
   /*
    * 手机远程PC 侧栏入口（2026-11-30）——【2026-12-01 暂时隐藏：功能未做完】
    * 隐藏手段在 profile：保留 insert + 紧随 `disabled: true` 关掉该条目（见 cordis.patch.yml
@@ -1638,6 +1657,63 @@ function assertDshmPeerPinsMatchRuntime() {
       + `\n  修法：把 hostcore/plugins/<dir>/package.json 里这些 peer 值改成 ${runtimeVersion}。`);
   }
   log(`[pack-core]   回归锁 ✓ 自带插件的 dsh peer 精确钉法均等于运行版本 ${runtimeVersion}`);
+}
+
+/**
+ * 第三方开源插件：ds-harness-remote（MIT，远程协议栈）。
+ *
+ * 【为什么走 npm 包原样内置】2026-12-09 用户裁决接入该 MIT 协议栈。它本来就是标准 DSH 插件
+ * （package.json 带 dsh.client / dsh.bundle.patch，cordis.patch.yml 自带 insert 行），
+ * 内置后宿主侧（host 角色）与 Web 客户端（设置 → 远程连接）都由上游实现，我们不做改写。
+ *
+ * 【依赖面】dist/index.js 已把 ws/qrcode/zod/schemastery/xterm 打进 bundle，唯一外部
+ * bare import 是 @noble/curves（→ @noble/hashes），因此把这两个包一并落进 node_modules；
+ * @roamhq/wrtc 是 optional（RTC helper 子进程用，端侧 spawn 不可用时自动回落 Relay）。
+ *
+ * 【来源与校验】vendor 在 hostcore/thirdparty/：包名/版本/MIT 在落树前逐项断言。
+ */
+function embedOssRemotePlugin() {
+  /* 2026-12-09（第二次裁决）：恢复开源方案——上游 MIT 插件原样内置（宿主侧 + 官方 Web 客户端）。
+     自研完整客户端进行中；本期先落地配对链路。vendor 在 hostcore/thirdparty/。 */
+  const OSS_REMOTE_DIR = join(ROOT, 'hostcore', 'thirdparty', 'ds-harness-remote');
+  const OSS_REMOTE_VERSION = '0.6.11';
+  log('\n[pack-core] ④c 第三方协议栈 ds-harness-remote（MIT）');
+  const manifestPath = join(OSS_REMOTE_DIR, 'package.json');
+  if (!existsSync(manifestPath)) die('ds-harness-remote vendor 缺失：' + manifestPath);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (manifest.name !== 'ds-harness-remote') die('vendor 包名不是 ds-harness-remote');
+  if (manifest.version !== OSS_REMOTE_VERSION) die('vendor 版本不是 ' + OSS_REMOTE_VERSION + '，实为 ' + manifest.version);
+  if (manifest.license !== 'MIT') die('ds-harness-remote 必须是 MIT 许可，实为 ' + manifest.license);
+  const nobleRoot = join(ROOT, 'hostcore', 'thirdparty', 'npm', '@noble');
+  for (const dir of ['curves', 'hashes']) {
+    if (!existsSync(join(nobleRoot, dir, 'package.json'))) die('@noble/' + dir + ' vendor 缺失');
+  }
+  const nm = join(STAGE, 'node_modules');
+  cpSync(OSS_REMOTE_DIR, join(nm, 'ds-harness-remote'), { recursive: true, force: true });
+  mkdirSync(join(nm, '@noble'), { recursive: true });
+  for (const dir of ['curves', 'hashes']) {
+    cpSync(join(nobleRoot, dir), join(nm, '@noble', dir), { recursive: true, force: true });
+  }
+  /* 2026-12-09 S3：上游 MIT 客户端栈（@dsh-remote/*，已本地构建；crypto 依赖嵌套隔离）。 */
+  const dshRemoteSrc = join(ROOT, 'hostcore', 'thirdparty', 'npm', '@dsh-remote');
+  if (existsSync(dshRemoteSrc)) {
+    for (const name of ['protocol', 'crypto', 'webrtc', 'client-core']) {
+      const srcDir = join(dshRemoteSrc, name);
+      if (!existsSync(join(srcDir, 'package.json'))) die('@dsh-remote/' + name + ' vendor 缺失');
+      mkdirSync(join(nm, '@dsh-remote', name), { recursive: true });
+      cpSync(srcDir, join(nm, '@dsh-remote', name), { recursive: true, force: true });
+    }
+    log('[pack-core]   @dsh-remote/{protocol,crypto,webrtc,client-core} → node_modules（S3 客户端栈）');
+  }
+  const declarerPath = join(nm, DSHM_PLUGIN_DECLARER, 'package.json');
+  if (!existsSync(declarerPath)) die('ds-harness-remote 的声明处不存在：' + declarerPath);
+  const declarerText = readFileSync(declarerPath, 'utf8');
+  const declarer = JSON.parse(declarerText);
+  declarer.dependencies = declarer.dependencies ?? {};
+  declarer.dependencies['ds-harness-remote'] = OSS_REMOTE_VERSION;
+  const next = JSON.stringify(declarer, null, 2) + '\n';
+  if (next !== declarerText) writeFileSync(declarerPath, next);
+  log('[pack-core]   ds-harness-remote@' + OSS_REMOTE_VERSION + ' + @noble/curves|hashes → node_modules');
 }
 
 /** 把自带插件放进核心树，并让 loader 能按名字解析到它（见上方长注释）。 */
@@ -2225,8 +2301,35 @@ function accessibilityDenial(toolName, stderrText) {
 \t\tif (denial !== null) throw denial;
 \t}
 \treturn {`;
-  if (!t.includes(oldEmpty)) die('fs-search 空结果守卫：锚点未命中（runRipgrep 尾段形态变了）');
-  t = t.replace(oldEmpty, newEmpty);
+  /*
+   * 【2026-12-12 上游 0.3.0-rc.1】退出码判读从 runRipgrep 尾段挪到了
+   * `classifySearchRun(toolName, run, found)`：exitCode 0/1 直接返回「无错」。
+   * 判据（stderr 有访问类关键词 且 stdout 为空 且没解析出任何结果）不变，
+   * 只是挂到新函数入口。
+   */
+  const oldEmptyV03 = `\tif (run.exitCode === 0 || run.exitCode === 1) return {
+\t\terror: void 0,
+\t\tincomplete: void 0
+\t};`;
+  const newEmptyV03 = `\tif (run.exitCode === 0 || run.exitCode === 1) {
+\t\t/* DSHM 空结果守卫（0.3.0+）：rg/find 把「读不到」以 exit 1 收场时，不能让上层
+\t\t * 读成「真的没有匹配」（glob 报 No files found / grep 报 No matches found）。 */
+\t\tif (run.exitCode === 1 && found === 0 && run.stdout.length === 0) {
+\t\t\tconst denial = accessibilityDenial(toolName, run.stderr);
+\t\t\tif (denial !== null) throw denial;
+\t\t}
+\t\treturn {
+\t\t\terror: void 0,
+\t\t\tincomplete: void 0
+\t\t};
+\t}`;
+  if (t.includes(oldEmpty)) {
+    t = t.replace(oldEmpty, newEmpty);
+  } else if (t.includes(oldEmptyV03)) {
+    t = t.replace(oldEmptyV03, newEmptyV03);
+  } else {
+    die('fs-search 空结果守卫：锚点未命中（runRipgrep 尾段形态变了）');
+  }
 
   // 5) 访问范围闸门（docs/137）：glob / grep 的搜索根，在 spawn **之前**判一次
   const oldGlobExec = `\t\tasync execute(args, exec) {
@@ -2237,8 +2340,25 @@ function accessibilityDenial(toolName, stderrText) {
 \t\t\t// 访问范围闸门（docs/137）：搜索根直接进 argv ⇒ 必须在 spawn 之前判
 \t\t\tawait refuseOutOfScopeSearch(ctx, exec, "glob", input.path);
 \t\t\tconst run = await runRipgrep(ctx, exec, "glob", buildGlobCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes);`;
-  if (!t.includes(oldGlobExec)) die('fs-search 访问范围闸门：glob execute 锚点未命中（形态变了）');
-  t = t.replace(oldGlobExec, newGlobExec);
+  if (!t.includes(oldGlobExec)) {
+    /*
+     * 【2026-12-12 上游 0.3.0-rc.1】execute 里先把 argv 算出来，再按
+     * `exec.host` 分流到 runRipgrep / searchExecHost。闸门仍放在算完 input 之后、
+     * spawn 之前，语义不变。
+     */
+    const oldGlobExecV03 = `\t\tasync execute(args, exec) {
+\t\t\tconst input = parseGlobArgs(args);
+\t\t\tconst argv = buildGlobCommand(input);`;
+    const newGlobExecV03 = `\t\tasync execute(args, exec) {
+\t\t\tconst input = parseGlobArgs(args);
+\t\t\t// 访问范围闸门（docs/137）：搜索根直接进 argv ⇒ 必须在 spawn 之前判
+\t\t\tawait refuseOutOfScopeSearch(ctx, exec, "glob", input.path);
+\t\t\tconst argv = buildGlobCommand(input);`;
+    if (!t.includes(oldGlobExecV03)) die('fs-search 访问范围闸门：glob execute 锚点未命中（形态变了）');
+    t = t.replace(oldGlobExecV03, newGlobExecV03);
+  } else {
+    t = t.replace(oldGlobExec, newGlobExec);
+  }
 
   const oldGrepExec = `\t\tasync execute(args, exec) {
 \t\t\tconst run = await runRipgrep(ctx, exec, "grep", buildGrepCommand(parseGrepArgs(args)), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes);`;
@@ -2247,8 +2367,20 @@ function accessibilityDenial(toolName, stderrText) {
 \t\t\t// 访问范围闸门（docs/137）：搜索根直接进 argv ⇒ 必须在 spawn 之前判
 \t\t\tawait refuseOutOfScopeSearch(ctx, exec, "grep", input.path);
 \t\t\tconst run = await runRipgrep(ctx, exec, "grep", buildGrepCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes);`;
-  if (!t.includes(oldGrepExec)) die('fs-search 访问范围闸门：grep execute 锚点未命中（形态变了）');
-  t = t.replace(oldGrepExec, newGrepExec);
+  if (!t.includes(oldGrepExec)) {
+    /* 同 glob：0.3.0 先算 argv，再按 exec.host 分流。 */
+    const oldGrepExecV03 = `\t\tasync execute(args, exec) {
+\t\t\tconst argv = buildGrepCommand(parseGrepArgs(args));`;
+    const newGrepExecV03 = `\t\tasync execute(args, exec) {
+\t\t\tconst input = parseGrepArgs(args);
+\t\t\t// 访问范围闸门（docs/137）：搜索根直接进 argv ⇒ 必须在 spawn 之前判
+\t\t\tawait refuseOutOfScopeSearch(ctx, exec, "grep", input.path);
+\t\t\tconst argv = buildGrepCommand(input);`;
+    if (!t.includes(oldGrepExecV03)) die('fs-search 访问范围闸门：grep execute 锚点未命中（形态变了）');
+    t = t.replace(oldGrepExecV03, newGrepExecV03);
+  } else {
+    t = t.replace(oldGrepExec, newGrepExec);
+  }
 
   // Both engines search text. An empty result cannot establish absence in a binary.
   const emptyGrep = 'if (retained.seen === 0) return "No matches found";';
@@ -3349,7 +3481,7 @@ function patchTerminalBundleRows() {
    * 其余 5 处新/旧布局分支同样按此处理；若上游 0.2.3 的锚点与 rc.5 不符，
    * 下面的严格核对会显式 die，不会静默跳过。
    */
-  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0]);
+  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0]);
   if (hasPanel !== wantsPanel) die('终端 bundle 行补丁：配方版本与新旧终端布局不符');
   // rc.2 把两个 shell 后端合并为 terminal-panel；只接受已确认的新布局，未知变更仍判死。
   if (hasPanel) {
@@ -4150,6 +4282,21 @@ function patchFsLocalLink() {
    * 两种形态都保留：新的用于 0.2.2+，旧的用于回退重打 rc.5 的树。
    * 逐个按**逐字原文**试，都不命中才 die —— 绝不静默跳过（真机上会退化成"write 工具 EPERM link"）。
    */
+  /*
+   * 【2026-12-12 上游 0.3.0-rc.1】上游把原子写拆到 `@deepseek-ai/dsh-atomic-write`，
+   * 发布路径改成「wx 独占创建临时件 + rename」，**不再用硬链接** ⇒ 鸿蒙上 EPERM link
+   * 的问题在上游层面消失，本补丁无需再注入。
+   * 判据（两者同时成立才跳过）：fs-local 里已无 linkFile/createIfAbsent，且 atomic-write
+   * 的 writeFileAtomic 里没有任何 link( 调用。否则仍走下面的严格核对，不静默放过。
+   */
+  const atomicWriteEntry = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-atomic-write', 'lib', 'index.js');
+  if (!text.includes('createIfAbsent') && !text.includes('linkFile') && existsSync(atomicWriteEntry)) {
+    const atomicWriteSrc = readFileSync(atomicWriteEntry, 'utf8');
+    if (atomicWriteSrc.includes('writeFileAtomic') && !/\blink\s*\(/.test(atomicWriteSrc)) {
+      log('[pack-core]   fs-local 补丁：上游已迁到 dsh-atomic-write 的 rename 发布，无需注入（0.3.0+）');
+      return;
+    }
+  }
   const VARIANTS = [
     {
       name: '0.2.2-rc.1+（options.createIfAbsent）',
@@ -4347,6 +4494,113 @@ function patchAgentInstructionsScopeWalk() {
   log(`[pack-core]   项目根探测容忍补丁：面外探测不再炸 agent/pre-step（${marks} 处）`);
 }
 
+/**
+ * `dsh-agent-instructions` 的 **exec-host 侧**向上找项目根（2026-12-13，0.3.0-rc.1 真机回归）。
+ *
+ * 【为什么还要补第二处】0.3.0 把指令快照的探测搬到 `inspectProjectInstructions()`：它作为
+ * **自足源码**经 `execHosts.define()` 送到执行宿主里跑，里面又写了一遍向上找根：
+ * `const isMissing = …FS_NOT_FOUND`，catch 里 `if (isMissing(error)) continue; throw error;`。
+ * 我们的访问闸门对允许面之外抛 `FS_PERMISSION_DENIED` ⇒ 探到 `/storage/Users/.git` 这一步就
+ * 把**整轮**打成失败（面板原话：路径在 DSHM 的允许范围之外，已拒绝访问：/storage/Users/.git）。
+ * 第一处补丁（existsAsMarker，2026-10-10）只覆盖同文件里的另一条路径，管不到这里。
+ *
+ * 【判据就地定义】这段函数会被**序列化成字符串**送到执行宿主 —— 引用模块级助手会 ReferenceError，
+ * 所以 `isScopeDenied` 必须写在本函数体里（紧随 isMissing 之后）。
+ */
+function patchAgentInstructionsExecHostScopeWalk() {
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-agent-instructions', 'lib', 'index.js');
+  if (!existsSync(target)) {
+    die(`项目根探测容忍补丁（exec-host）：找不到 ${target}`);
+  }
+  const MARK = 'DSHM_EXECHOST_SCOPE_WALK_TOLERANT';
+  let text = readFileSync(target, 'utf8');
+  if (text.includes(MARK)) {
+    log('[pack-core]   项目根探测容忍补丁（exec-host）已存在（跳过）');
+    return;
+  }
+  const anchor = '\tconst isMissing = (error) => typeof error === "object" && error !== null && "code" in error && error.code === "FS_NOT_FOUND";';
+  const catchBlock = '\t\t\t\t\tif (isMissing(error)) continue;\n\t\t\t\t\tthrow error;';
+  if (!text.includes(anchor) || !text.includes(catchBlock)) {
+    die('项目根探测容忍补丁（exec-host）：锚点未命中（0.3.0 的 inspectProjectInstructions 形态变了）');
+  }
+  const helper = anchor + '\n'
+    + '\t/*\n'
+    + '\t * 【DSHM 端侧补丁 2026-12-13（' + MARK + '）】同族判据：**允许面之外**的探测。\n'
+    + '\t * 本函数是自足源码（execHosts.define 的源文本），判据必须就地定义，不能引用模块级助手。\n'
+    + '\t * 语义：这一问是"此处有没有标记"⇒ 无权看就是**没有**，继续向上；其余错误照旧上抛。\n'
+    + '\t */\n'
+    + '\tconst isScopeDenied = (error) => typeof error === "object" && error !== null && "code" in error && error.code === "FS_PERMISSION_DENIED";';
+  text = text.replace(anchor, () => helper);
+  text = text.replace(catchBlock, () => catchBlock.replace('if (isMissing(error)) continue;', 'if (isMissing(error) || isScopeDenied(error)) continue;'));
+  const marks = text.split(MARK).length - 1;
+  if (marks !== 1) {
+    die(`项目根探测容忍补丁（exec-host）：标记应 1 处，实际 ${marks} 处`);
+  }
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   项目根探测容忍补丁（exec-host）：向上找根不再因面外探测炸 pre-step');
+}
+
+/**
+ * `dsh-util-file-operations` 的发布路径 **chmod 失败可容忍**（2026-12-13，真机 P0-2）。
+ *
+ * 【根因】apply_patch 的 update hunk 走 `fs.patchText()`，本包没覆盖它 ⇒ 落到上游
+ * `publish()` 的临时件发布：`chmod(stagingDir, 448)` / `handle.chmod(384)` /
+ * `handle.chmod(mode)` 在 hmdfs 公共目录上被拒（EPERM/EACCES），上游把它折成
+ * `FS_PERMISSION_DENIED` ⇒ "`cannot write "…": permission denied`"，而 write/edit
+ * 因为走了本包的 no-chmod 路径一直正常。
+ *
+ * 【为什么改上游而不是再 vendor 一份 patchText】三处 chmod 只是"加固"：权限位已由
+ * `mkdir(mode)` / `open(mode)` 给到位。改成失败可容忍后，patchText / writeBytes /
+ * 任何继承此发布路径的调用一次修好，本包的 `dshm-fs-write-nonchmod` 将来也能整包退役。
+ *
+ * 【边界】只吞 EPERM / EACCES；其它错误照旧上抛（磁盘满、只读文件系统不在此列）。
+ */
+function patchUtilFileOperationsChmodBestEffort() {
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-util-file-operations', 'lib', 'index.js');
+  if (!existsSync(target)) {
+    die(`文件发布 chmod 容错补丁：找不到 ${target}`);
+  }
+  const MARK = 'DSHM_CHMOD_BESTEFFORT';
+  let text = readFileSync(target, 'utf8');
+  if (text.includes(MARK)) {
+    log('[pack-core]   文件发布 chmod 容错已存在（跳过）');
+    return;
+  }
+  const anchor = '	const publish = async (path, display, content, mode, options = {}) => {';
+  if (!text.includes(anchor)) {
+    die('文件发布 chmod 容错补丁：publish 锚点未命中（上游结构变化）');
+  }
+  const helper = [
+    '	/*',
+    '\t * 【DSHM 端侧补丁 2026-12-13（' + MARK + '）】hostfs（hmdfs 公共目录）不支持改元数据：',
+    '\t * mkdir/open 的 mode 已经把权限位给到位，随后的 chmod 只是加固；被拒时继续写临时文件。',
+    '\t * 覆盖 patchText / writeBytes 等所有继承本发布路径的调用（apply_patch update 就是这条）。',
+    '\t */',
+    '\tconst dshmBestEffortChmod = async (run) => {',
+    '\t\ttry {',
+    '\t\t\tawait run();',
+    '\t\t} catch (error) {',
+    '\t\t\tconst code = error && error.code;',
+    '\t\t\tif (code !== "EPERM" && code !== "EACCES") throw error;',
+    '\t\t}',
+    '\t};',
+    '',
+  ].join('\n');
+  text = text.replace(anchor, () => helper + anchor);
+  const swaps = [
+    ['\t\tawait fs.chmod(stagingDir, 448);', '\t\tawait dshmBestEffortChmod(() => fs.chmod(stagingDir, 448));'],
+    ['\t\t\tawait handle.chmod(384);', '\t\t\tawait dshmBestEffortChmod(() => handle.chmod(384));'],
+    ['\t\t\tif (mode !== void 0) await handle.chmod(mode);', '\t\t\tif (mode !== void 0) await dshmBestEffortChmod(() => handle.chmod(mode));'],
+  ];
+  for (const [before, after] of swaps) {
+    const times = text.split(before).length - 1;
+    if (times !== 1) die(`文件发布 chmod 容错补丁：${JSON.stringify(before)} 命中 ${times} 次（期望 1）`);
+    text = text.replace(before, () => after);
+  }
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   文件发布 chmod 容错：patchText / writeBytes 的临时件发布在 hostfs 上可继续');
+}
+
 function patchFsLocalPermissionHint() {
   const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-fs-local', 'lib', 'index.js');
   if (!existsSync(target)) {
@@ -4357,7 +4611,28 @@ function patchFsLocalPermissionHint() {
    * 模板串会在这里被就地求值（实测炸过），单引号串才是"逐字写进树里"。
    */
   const MARK = 'DSHM_FS_LOCAL_PERMISSION_HINT';
-  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])) {
+  /*
+   * 【2026-12-12 上游 0.3.0-rc.1】stat/stream 的 errno 已全部收敛到
+   * `fsErrorFromErrno()`（stat 站点改成 `throw fsErrorFromErrno("read", …)`，
+   * readFileAbortable 被流式读取代），共享层把 EACCES/EPERM 映射为
+   * FS_PERMISSION_DENIED ⇒ 本补丁不再需要注入。核对三项才跳过：
+   *   · stat 站点确实经 fsErrorFromErrno 归一化；
+   *   · 旧的 readFileAbortable 已不存在；
+   *   · 共享层仍有 EACCES→FS_PERMISSION_DENIED 的映射。
+   */
+  if (['0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])) {
+    const text = readFileSync(target, 'utf8');
+    const shared = readFileSync(join(STAGE, 'node_modules/@deepseek-ai/dsh-fs/lib/index.js'), 'utf8');
+    const statRouted = /info = await fs\.stat\(target\.targetKey\);[\s\S]{0,200}?fsErrorFromErrno\("read", target\.displayPath, error\)/.test(text);
+    const noAbortable = !text.includes('readFileAbortable');
+    const errnoOk = shared.includes('case "EACCES":') && shared.includes('FS_PERMISSION_DENIED');
+    if (text.includes(MARK) || !statRouted || !noAbortable || !errnoOk) {
+      die('fs-local 权限文案：0.3.0-rc.1 的 errno 归一化契约不完整，拒绝出包');
+    }
+    log('[pack-core]   fs-local 权限文案：0.3.0-rc.1 已由 fsErrorFromErrno 统一归一化，无需注入');
+    return;
+  }
+  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])) {
     const text = readFileSync(target, 'utf8');
     /*
      * 0.2.3-alpha.2 upstream trimmed dsh-fs-local import (removed unused FsTargetKey /
@@ -4818,7 +5093,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PROTOCOL')) {
       log('[pack-core]   资源地址补丁（client-resources.protocolOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])
         ? 'if(parsed.protocol!==`${`dsh-resource`}:`)return void 0;return parsed.hostname===``?void 0:parsed.hostname.toLowerCase()'
         : '\t\t\tif (parsed.protocol !== `dsh-resource:`) return void 0;\n'
         + '\t\t\treturn parsed.hostname === "" ? void 0 : parsed.hostname.toLowerCase();\n';
@@ -4848,7 +5123,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PATH')) {
       log('[pack-core]   资源地址补丁（sidebar-right.pathOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])
         ? 'function pathOf(address){try{return new URL(address).pathname}catch{return}}'
         : '\t\tfunction pathOf(address) {\n'
         + '\t\t\ttry {\n'
@@ -4898,7 +5173,7 @@ function patchResourceAddressArmor() {
        * The patch below preserves upstream's decode step and only redirects the query source
        * to the armor-extracted value.
        */
-      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0]);
+      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0]);
       const before = isV3
         ? 'if(url.protocol!==`dsh-resource:`||url.hostname.toLowerCase()!==`subagentchat`)return void 0;const parts=url.pathname.split(`/`).filter(Boolean);if(parts.length!==2||parts[0]!==`session`)return void 0;let sessionId;try{sessionId=decodeURIComponent(parts[1])}catch(_invalidEncoding){return}if(url.search===``)return sessionId;const parentSessionId=url.searchParams.get(`parent`);const mode=url.searchParams.get(`mode`);'
         : ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5'].includes(recipe.coreVersion.split('+')[0])
@@ -5467,7 +5742,7 @@ function patchTerminalKeyboardResizeGuard() {
     log('[pack-core]   终端键盘 resize 守卫已存在（跳过）');
     return;
   }
-  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(recipe.coreVersion.split('+')[0])
+  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(recipe.coreVersion.split('+')[0])
     ? 'const measure=()=>{if(!current.current.visible'
     : 'const measure = () => {\n\t\t\t\t\tif (!current.current.visible';
   const count = src.split(anchor).length - 1;
@@ -6180,6 +6455,8 @@ patchAccountContactDocument(STAGE);
 ensureRipgrepPlatformPackage();
 patchFsSearchFallback();
 patchAgentInstructionsScopeWalk();
+patchUtilFileOperationsChmodBestEffort();
+patchAgentInstructionsExecHostScopeWalk();
 /*
  * 【WS 自愈，2026-10-31】必须排在 `patchClientHmrPoll` 之类**同目录不同文件**的补丁之外、
  * 且早于 `pack()`。它改的是浏览器侧 `dsh-api-gateway/lib/client.browser.js`
@@ -6363,6 +6640,7 @@ if (terminalUiPatched !== terminalUiSource) writeFileSync(terminalUiFile, termin
  * 本步声明）；只是这与 plugins 数组无关。
  */
 embedDshmToolPackages();
+embedOssRemotePlugin();
 embedTreeInfo();
 verifyTreeInfoContract();
 patchSensevoiceForHms();

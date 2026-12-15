@@ -1,12 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 
 /**
  * 原生会话面板面（mode `session-panel`）的最小构建垫片。
  *
- * 只改一份钉住的编译产物
+ * 聊天视图的钉住编译产物
  * `@deepseek-ai/dsh-client-ui-chat/lib/client.js`，两处窄锚点：
  *
  *   ① 在唯一的 `function ChatView(` 之前插入两枚模块级组件：
@@ -162,6 +163,59 @@ export function nativePluginSessionPanelSource(source) {
   return nativePluginSessionPanelRegistrationSource(nativePluginSessionPanelViewSource(source));
 }
 
+export const sessionActivitiesFile = 'node_modules/@deepseek-ai/dsh-client-ui-session-panel/lib/client.js';
+
+// Keep the original SessionPanel provider, hooks, item handlers and fallback nodes.
+// The tooltip is rendered through a portal, so carry the owner's identity through
+// the internal component props instead of inferring it from the active window.
+const ACTIVITY_MARK = '/* DSHM_SESSION_ACTIVITY_OWNER */';
+const activityAnchors = [
+  'ctx.reflect.provide(`sessionPanelActivities`,activities)',
+  'watchIsland(sessionId)', 'watchActivityItems(sessionId)',
+  'useActivityItems(bySession=>bySession.get(sessionId))',
+  'renderSlot(`conversation.session.panel.activity.icon`,{},{entryKey:id})',
+  'renderSlot(`conversation.session.panel.activity.item.status`,{itemId:item.id,status:item.status},{entryKey:activityId,fallback:',
+  'renderSlot(`conversation.session.panel.activity.item.actions`,{itemId:item.id,status:item.status,dismissOverlay},{entryKey:activityId,fallback:gotoArrow})',
+  ...['content', 'details'].map(suffix =>
+    'renderSlot(`conversation.session.panel.activity.item.' + suffix + '`,{itemId:item.id},{entryKey:activityId})'),
+];
+const ownerAttr = (mode, value) =>
+  'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__==="' + mode + '"?'
+  + '(typeof ' + value + '==="string"&&' + value + '!==""&&' + value
+  + '===globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__?"current":"foreign"):void 0';
+const activityChanges = [
+  ['className:SessionPanelToggle_module_css_default.icon,',
+    ACTIVITY_MARK + '"data-dshm-activity-icon":' + ownerAttr('session-header', 'sessionId') + ','],
+  ['ActivitySection,{activityId:section.id,', 'dshmSession:sessionId,'],
+  ['function ActivitySection({activityId,sectionTitle,', 'dshmSession,'],
+  ['"data-session-panel-activities":activityId,',
+    '"data-dshm-activity-owner":' + ownerAttr('session-panel', 'dshmSession') + ','],
+  ['ActivityItemRow,{activityId,item,', 'dshmSession,'],
+  ['function ActivityItemRow({activityId,item,', 'dshmSession,'],
+  ['PanelDetails,{...hoverDetails,', 'dshmSession,'],
+  ['function PanelDetails({title,status,', 'dshmSession,'],
+  ['"data-session-panel-details":``,',
+    '"data-dshm-activity-details":dshmSession===void 0?void 0:' + ownerAttr('session-panel', 'dshmSession') + ','],
+];
+
+export function sessionActivitiesSource(source) {
+  const legacy = 'renderSlot(`conversation.session.panel.indicator`,{panelShown:open})';
+  if (countHits(source, legacy) === 1 && !source.includes('sessionPanelActivities') &&
+      !source.includes(ACTIVITY_MARK) && !source.includes('conversation.session.panel.activity.')) return source;
+  const patched = source.includes(ACTIVITY_MARK);
+  for (const anchor of [...activityAnchors, ...activityChanges.map(([before]) => before)]) {
+    if (countHits(source, anchor) !== 1) throw new Error('[pack-core] Session activity anchor changed: ' + anchor);
+  }
+  for (const [before, addition] of activityChanges) {
+    if (countHits(source, before + addition) !== Number(patched)) {
+      throw new Error('[pack-core] Session activity partial patch: ' + before);
+    }
+  }
+  if (patched) return source;
+  return activityChanges.reduce((body, [before, addition]) =>
+    body.replace(before, () => before + addition), source);
+}
+
 export function patchNativePluginSessionPanel(stage, log = () => {}) {
   const file = join(stage, nativePluginSessionPanelFile);
   if (!existsSync(file)) {
@@ -169,10 +223,108 @@ export function patchNativePluginSessionPanel(stage, log = () => {}) {
   }
   const source = readFileSync(file, 'utf8');
   const patched = nativePluginSessionPanelSource(source);
-  if (patched === source) return false;
-  writeFileSync(file, patched, 'utf8');
+  const activitiesFile = join(stage, sessionActivitiesFile);
+  const activities = readFileSync(activitiesFile, 'utf8');
+  const next = sessionActivitiesSource(activities);
+  if (patched === source && next === activities) return false;
+  if (next !== activities) writeFileSync(activitiesFile, next, 'utf8');
+  if (patched !== source) writeFileSync(file, patched, 'utf8');
   log('[pack-core] Native plugin session-panel hook: file-viewer empty view + exact-session ChatAside component');
   return true;
+}
+
+// Exercise the shipped components, not a hand-written replacement for their dispatch.
+function checkActivityOwners(source) {
+  const patched = sessionActivitiesSource(source);
+  assert.equal(sessionActivitiesSource(patched), patched);
+  if (!patched.includes(ACTIVITY_MARK)) {
+    assert.ok(source.includes('conversation.session.panel.indicator'));
+    return;
+  }
+  for (const anchor of activityAnchors) {
+    assert.throws(() => sessionActivitiesSource(patched.replace(anchor, '')), /anchor changed/);
+    assert.throws(() => sessionActivitiesSource(patched + anchor), /anchor changed/);
+  }
+  assert.throws(() => sessionActivitiesSource(patched.replace('data-dshm-activity-owner', 'changed')), /partial patch/);
+
+  const load = name => {
+    const start = patched.indexOf('function ' + name + '(');
+    assert.ok(start >= 0);
+    let end = patched.indexOf('){', start) + 1;
+    let depth = 0;
+    do {
+      if (patched[end] === '{') depth++;
+      if (patched[end] === '}') depth--;
+      end++;
+    } while (depth && end < patched.length);
+    return patched.slice(start, end);
+  };
+  const calls = [];
+  const jsx = (type, props) => ({ type, props });
+  const identity = value => value;
+  const noop = () => {};
+  const runtime = {
+    __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: 'session-header',
+    __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+    react_jsx_runtime: { jsx, jsxs: jsx, Fragment: 'fragment' },
+    react: { useState: initial => [initial, noop], useCallback: identity, useRef: current => ({ current }),
+      useId: () => 'id', useEffect: effect => effect() },
+    _deepseek_ai_dsh_client_ui_primitives_client: {},
+    SessionPanelToggle_module_css_default: {}, ActivitySection_module_css_default: {},
+    PanelDetails_module_css_default: {}, STATUS_LABEL_KEY: {}, ActivityStatusIcon: 'status', Collapse: 'collapse',
+    toggleElementId: identity, panelElementId: identity, rowTimeOf: noop,
+    stopAriaOf: noop, stopTitleOf: noop, buildHoverDetails: () => ({}),
+  };
+  runInNewContext(['ActivityItemRow', 'PanelDetails', 'SessionPanelToggle'].map(load).join('\n'), runtime);
+  const renderSlot = (slot, owner, options) => {
+    assert.equal(options.entryKey, 'jobs');
+    calls.push([slot, owner]);
+    return slot;
+  };
+  const find = (node, key) => {
+    if (node?.props?.[key] !== undefined) return node.props;
+    if (!node?.props) return undefined;
+    for (const item of [node.props.children].flat(Infinity)) {
+      const found = find(item, key);
+      if (found) return found;
+    }
+  };
+  let watched;
+  let toggled;
+  const toggle = runtime.SessionPanelToggle({
+    sessionId: 's', useDockable: () => true, useVisibility: () => false,
+    useIsland: select => select(new Map([['s', [{ id: 'jobs', title: 'jobs', count: 1 }]]])),
+    watchIsland: id => { watched = id; }, toggle: id => { toggled = id; },
+    useMediaQuery: () => false, renderSlot, t: identity,
+  });
+  assert.equal(watched, 's');
+  assert.equal(find(toggle, 'data-dshm-activity-icon')['data-dshm-activity-icon'], 'current');
+  find(toggle, 'data-session-panel-toggle').onClick();
+  assert.equal(toggled, 's');
+
+  runtime.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'session-panel';
+  let expanded;
+  const dismissOverlay = () => {};
+  const row = runtime.ActivityItemRow({
+    dshmSession: 's', activityId: 'jobs', item: { id: 'task', status: 'running', action: { kind: 'expand' } },
+    expanded: true, dismissOverlay, onToggleExpand: id => { expanded = id; },
+    getTriggerProps: () => ({}), renderSlot, t: identity,
+  });
+  assert.equal(find(row, 'data-activity-content')['data-activity-content'], 'task');
+  const hover = row.props.children[0].props;
+  find(hover.anchor, 'onClick').onClick();
+  assert.equal(expanded, 'task');
+  const details = () => hover.content.type(hover.content.props).props['data-dshm-activity-details'];
+  assert.equal(details(), 'current');
+  runtime.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = 'other';
+  assert.equal(details(), 'foreign');
+  runtime.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = undefined;
+  assert.equal(details(), undefined);
+  assert.deepEqual(calls.map(([id]) => id), ['icon', 'item.status', 'item.actions', 'item.details', 'item.content']
+    .map(suffix => 'conversation.session.panel.activity.' + suffix));
+  for (const [, owner] of calls.slice(1)) assert.equal(owner.itemId, 'task');
+  assert.equal(calls[2][1].dismissOverlay, dismissOverlay);
+  assert.equal(calls[1][1].status, 'running');
 }
 
 function selfTest() {
@@ -313,6 +465,7 @@ function selfTest() {
       console.log('pinned session-panel: core tree absent (skipped)');
     } else {
       const source = readFileSync(pinned, 'utf8');
+      checkActivityOwners(readFileSync(join(root, 'dist', 'core', 'work', `dsh-core-${version}`, sessionActivitiesFile), 'utf8'));
       const patched = nativePluginSessionPanelSource(source);
       for (const marker of [COMPONENT_MARKER, REGISTRATION_MARKER]) {
         assert.equal(patched.split(marker).length - 1, 1,

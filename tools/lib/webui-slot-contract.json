@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "core": "0.2.3-alpha.3+dshm.28",
+  "core": "0.3.0-rc.2+dshm.40",
   "generatedBy": "tools/lib/webui-slot-surface.mjs",
   "surfaces": {
     "native": "由既有插件面模式在 ArkUI 原生区域里承载；mode 必须同时存在于宿主插件面与 ArkUI 侧",
@@ -13,7 +13,7 @@
     {
       "id": "connectors.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-connectors",
       "surface": "native",
       "mode": "settings-domain",
@@ -23,7 +23,7 @@
     {
       "id": "connectors.custom",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-connectors",
       "surface": "native",
       "mode": "settings-domain",
@@ -33,7 +33,7 @@
     {
       "id": "contextMenu.content",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-context-menu",
       "surface": "native",
       "mode": "native-menu",
@@ -42,7 +42,7 @@
     {
       "id": "contextMenu.icon",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-context-menu",
       "surface": "native",
       "mode": "shell-overlay",
@@ -62,7 +62,7 @@
     {
       "id": "conversation.chat.aside",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "session-panel",
@@ -71,7 +71,7 @@
     {
       "id": "conversation.chat.assistant-actions",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-actions",
@@ -100,7 +100,7 @@
     {
       "id": "conversation.chat.markdown.fence",
       "kind": "hoc",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
@@ -110,7 +110,7 @@
     {
       "id": "conversation.chat.message.images",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
@@ -129,7 +129,7 @@
     {
       "id": "conversation.chat.reasoning.body",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
@@ -137,9 +137,19 @@
       "note": "assistant-step 节点注册树声明的推理正文子槽（dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers），渲染点在 dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx 的 ReasoningRow 内 renderSlot('conversation.chat.reasoning.body')，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版推理渲染器"
     },
     {
+      "id": "conversation.chat.selection-actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-message-quotes",
+      "surface": "native",
+      "mode": "conversation-body",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 chatFlowGapTarget / SELECTION_ACTIONS_SLOT → entry/src/main/ets/desktop/DesktopConversationRegionSurface.ets 的 regionBody → DesktopConversationPane.ets 的 regionBodyMounted",
+      "note": "原版 quote 持有文本交互且有第三方选区动作时，原生正文区域承载当前会话的原版消息列。QuoteSelectionAction 在真实选区提供 readText、clearSelection、dismiss，标题和输入区继续由原生承载。"
+    },
+    {
       "id": "conversation.chat.text-interaction",
       "kind": "keyed",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-render",
@@ -149,11 +159,19 @@
     {
       "id": "conversation.chat.turnTail",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "assistant-actions",
       "note": "轮次尾部扩展与消息动作同卡：原版 TurnTailNodeView 的根本来就装这两段，只投影动作会丢 turnTail"
+    },
+    {
+      "id": "conversation.chat.user-actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 在持久用户消息的 MessageIconActions 渲染。原生用户气泡的正文与前置槽不包含此操作区。"
     },
     {
       "id": "conversation.chat.user.before",
@@ -167,7 +185,7 @@
     {
       "id": "conversation.chat.user.images",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "user-images",
@@ -177,7 +195,7 @@
     {
       "id": "conversation.composer",
       "kind": "chain",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -187,7 +205,7 @@
     {
       "id": "conversation.composer.bar",
       "kind": "single",
-      "scope": "",
+      "scope": "session-maybe",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -197,7 +215,7 @@
     {
       "id": "conversation.composer.dock",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -207,7 +225,7 @@
     {
       "id": "conversation.header",
       "kind": "single",
-      "scope": "",
+      "scope": "session-maybe",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "conversation-header",
@@ -226,7 +244,7 @@
     {
       "id": "conversation.hero.agentPreset",
       "kind": "single",
-      "scope": "",
+      "scope": "session-maybe",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -236,7 +254,7 @@
     {
       "id": "conversation.hero.brand.mark",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -246,7 +264,7 @@
     {
       "id": "conversation.hero.frame",
       "kind": "hoc",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "hero-frame",
@@ -255,7 +273,7 @@
     {
       "id": "conversation.hero.options",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "hero-options",
@@ -264,7 +282,7 @@
     {
       "id": "conversation.hero.workspace",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -274,7 +292,7 @@
     {
       "id": "conversation.hero.workspace.directoryFlow",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "composer-seats",
@@ -284,7 +302,7 @@
     {
       "id": "conversation.input.activity",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -304,7 +322,7 @@
     {
       "id": "conversation.input.dock",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-dock",
@@ -313,7 +331,7 @@
     {
       "id": "conversation.input.left",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "input-overlay",
@@ -322,7 +340,7 @@
     {
       "id": "conversation.input.model",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -362,7 +380,7 @@
     {
       "id": "conversation.input.overlay",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "input-overlay",
@@ -371,7 +389,7 @@
     {
       "id": "conversation.input.permission",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -391,7 +409,7 @@
     {
       "id": "conversation.input.plan",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "composer-seats",
@@ -401,7 +419,7 @@
     {
       "id": "conversation.input.right",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "input-overlay",
@@ -410,7 +428,7 @@
     {
       "id": "conversation.plan-review.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-user-questions",
       "surface": "native",
       "mode": "plan-review-actions",
@@ -477,7 +495,7 @@
     {
       "id": "conversation.session.header.views.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "conversation-header",
@@ -485,16 +503,57 @@
       "note": "视图页签「更多」菜单项随整条原版标题行（含 tab 行）一起渲染，不单独开面"
     },
     {
-      "id": "conversation.session.panel.environment.row",
-      "kind": "list",
-      "scope": "",
+      "id": "conversation.session.panel.activity.icon",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-header",
+      "via": "conversation.session.header.utilities",
+      "note": "收起面板时由 SessionPanelToggle 的会话活动岛按活动 id 渲染原版图标，保留 showOnIsland 与运行状态过滤"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.actions",
+      "kind": "keyed",
+      "scope": "session",
       "owner": "dsh-client-ui-session-panel",
       "surface": "native",
       "mode": "session-panel",
-      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
     },
     {
-      "id": "conversation.session.panel.indicator",
+      "id": "conversation.session.panel.activity.item.content",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.details",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.status",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.environment.row",
       "kind": "list",
       "scope": "session",
       "owner": "dsh-client-ui-session-panel",
@@ -514,7 +573,7 @@
     {
       "id": "conversation.session.panel.section.actions",
       "kind": "keyed",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-session-panel",
       "surface": "native",
       "mode": "session-panel",
@@ -523,7 +582,7 @@
     {
       "id": "conversation.trajectory.images",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-trajectory",
       "surface": "native",
       "mode": "trajectory-node",
@@ -543,7 +602,7 @@
     {
       "id": "conversation.view",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "conversation-views",
@@ -570,9 +629,17 @@
       "note": "变更评审页签（ReviewTab）注册在 sidebar.right.pane.tab 里，随该页签在右坞里渲染"
     },
     {
+      "id": "devtools.bottom.tab",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-experimental-inspector",
+      "surface": "webui-fallback",
+      "note": "仅在原版 WebUI 启用开发者检查器时由 inspector.bottom 面板承载。原生底栏不挂载检查器。"
+    },
+    {
       "id": "forge.change-request.card.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "native",
       "mode": "session-panel",
@@ -582,7 +649,7 @@
     {
       "id": "forge.changes.file.menu",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "native",
       "mode": "right-dock",
@@ -592,7 +659,7 @@
     {
       "id": "forge.changes.toolbar",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "native",
       "mode": "right-dock",
@@ -602,7 +669,7 @@
     {
       "id": "forge.diff.comment.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "native",
       "mode": "right-dock",
@@ -612,7 +679,7 @@
     {
       "id": "forge.diff.line.annotation",
       "kind": "keyed",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "native",
       "mode": "right-dock",
@@ -622,7 +689,7 @@
     {
       "id": "forge.review.conversation",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-experimental-client-ui-forge",
       "surface": "native",
       "mode": "forge-review",
@@ -631,7 +698,7 @@
     {
       "id": "main",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-layout",
       "surface": "native",
       "mode": "main-panel",
@@ -640,7 +707,7 @@
     {
       "id": "main.conversation",
       "kind": "single",
-      "scope": "",
+      "scope": "session-maybe",
       "owner": "dsh-client-ui-conversation",
       "surface": "native",
       "mode": "conversation-body",
@@ -649,7 +716,7 @@
     {
       "id": "plugins.add.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -658,7 +725,7 @@
     {
       "id": "plugins.bundle.activation",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -667,7 +734,7 @@
     {
       "id": "plugins.bundle.config",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-config",
@@ -676,7 +743,7 @@
     {
       "id": "plugins.detail.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -685,7 +752,7 @@
     {
       "id": "plugins.detail.badge",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -694,7 +761,7 @@
     {
       "id": "plugins.detail.section",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -703,16 +770,24 @@
     {
       "id": "plugins.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
       "note": "原生官方插件详情正文按 `plugin-manager-slot` 内嵌 stock page 区块（`[data-plugin-item-detail]` 的 `[data-plugin-config]`，无 page 时退回概要 p）；目标必须精确到 `item:<官方插件 id>`。列表卡片的概要仍是原生文案（逐卡挂一份 ArkWeb 代价过高），该视图只在原版 WebUI 里渲染"
     },
     {
+      "id": "plugins.item.control",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 插件列表与详情页按 item.id 渲染控件。原生现有配置区不包含这两个操作位置。"
+    },
+    {
       "id": "plugins.row.config",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -721,7 +796,7 @@
     {
       "id": "plugins.tab",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
       "surface": "native",
       "mode": "plugin-manager-slot",
@@ -730,7 +805,7 @@
     {
       "id": "rightbar",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-layout",
       "surface": "native",
       "mode": "right-dock",
@@ -748,7 +823,7 @@
     {
       "id": "root",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-renderer",
       "surface": "native",
       "mode": "root-slot",
@@ -757,7 +832,7 @@
     {
       "id": "settings.action",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -767,7 +842,7 @@
     {
       "id": "settings.close",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -777,7 +852,7 @@
     {
       "id": "settings.general.group",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -786,7 +861,7 @@
     {
       "id": "settings.general.group.data.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -795,7 +870,7 @@
     {
       "id": "settings.general.group.display.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -804,7 +879,7 @@
     {
       "id": "settings.general.group.interaction.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -813,7 +888,7 @@
     {
       "id": "settings.general.group.notifications.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -822,7 +897,7 @@
     {
       "id": "settings.general.group.updates.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -831,7 +906,7 @@
     {
       "id": "settings.general.item",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "general-extensions",
@@ -840,7 +915,7 @@
     {
       "id": "settings.header",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -850,7 +925,7 @@
     {
       "id": "settings.launcher",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -860,7 +935,7 @@
     {
       "id": "settings.launcher.notifications",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings-account",
       "surface": "native",
       "mode": "settings-domain",
@@ -870,7 +945,7 @@
     {
       "id": "settings.models.footer",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings-models",
       "surface": "native",
       "mode": "settings-domain",
@@ -880,7 +955,7 @@
     {
       "id": "settings.models.provider-card",
       "kind": "keyed",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings-models",
       "surface": "native",
       "mode": "settings-domain",
@@ -890,7 +965,7 @@
     {
       "id": "settings.models.sign-in",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings-models",
       "surface": "native",
       "mode": "settings-domain",
@@ -900,7 +975,7 @@
     {
       "id": "settings.notice",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -910,7 +985,7 @@
     {
       "id": "settings.onboarding",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -940,7 +1015,7 @@
     {
       "id": "settings.section",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings",
@@ -949,7 +1024,7 @@
     {
       "id": "settings.section.icon",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -959,7 +1034,7 @@
     {
       "id": "settings.trigger",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-settings",
       "surface": "native",
       "mode": "settings-domain",
@@ -969,7 +1044,7 @@
     {
       "id": "shell.bottom",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-layout",
       "surface": "native",
       "mode": "shell-bottom",
@@ -978,7 +1053,7 @@
     {
       "id": "shell.leading",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-layout",
       "surface": "native",
       "mode": "shell-leading",
@@ -987,7 +1062,7 @@
     {
       "id": "shell.overlay",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-layout",
       "surface": "native",
       "mode": "shell-overlay",
@@ -996,7 +1071,7 @@
     {
       "id": "shell.quota-notice",
       "kind": "chain",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
       "mode": "shell-quota-notice",
@@ -1005,7 +1080,7 @@
     {
       "id": "sidebar",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-layout",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1014,7 +1089,7 @@
     {
       "id": "sidebar.brand.mark",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1023,7 +1098,7 @@
     {
       "id": "sidebar.brand.name",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1032,7 +1107,7 @@
     {
       "id": "sidebar.chat.conversation",
       "kind": "single",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-subagent",
       "surface": "native",
       "mode": "right-dock",
@@ -1042,7 +1117,7 @@
     {
       "id": "sidebar.footer.action",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-footer",
@@ -1051,7 +1126,7 @@
     {
       "id": "sidebar.panellist",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "main-panel",
@@ -1060,7 +1135,7 @@
     {
       "id": "sidebar.panellist.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-more",
@@ -1069,7 +1144,7 @@
     {
       "id": "sidebar.panellist.trailing",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1186,7 +1261,7 @@
     {
       "id": "sidebar.right.tab.guide.actions",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar-right",
       "surface": "native",
       "mode": "right-dock",
@@ -1204,7 +1279,7 @@
     {
       "id": "sidebar.right.tab.menu.item",
       "kind": "list",
-      "scope": "",
+      "scope": "session",
       "owner": "dsh-client-ui-sidebar-right",
       "surface": "native",
       "mode": "right-dock",
@@ -1213,7 +1288,7 @@
     {
       "id": "sidebar.session.action",
       "kind": "hoc",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1222,7 +1297,7 @@
     {
       "id": "sidebar.session.row.hover",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "sidebar-session-row",
@@ -1231,7 +1306,7 @@
     {
       "id": "sidebar.session.row.leading",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "sidebar-session-row",
@@ -1240,7 +1315,7 @@
     {
       "id": "sidebar.session.row.trailing",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "sidebar-session-row",
@@ -1249,7 +1324,7 @@
     {
       "id": "sidebar.settings",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1258,7 +1333,7 @@
     {
       "id": "sidebar.toggle.badge",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-sidebar",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1276,7 +1351,7 @@
     {
       "id": "sidebar.workspaces.directoryFlow",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1294,7 +1369,7 @@
     {
       "id": "sidebar.workspaces.session.row.action",
       "kind": "list",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "sidebar-slot",
@@ -1335,7 +1410,7 @@
     {
       "id": "workspace.picker.directoryFlow",
       "kind": "single",
-      "scope": "",
+      "scope": "root",
       "owner": "dsh-client-ui-workspace",
       "surface": "native",
       "mode": "workspace-picker-directory-flow",
@@ -1431,6 +1506,36 @@
       "mode": "user-text",
       "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
       "note": "user-text 模式对目标用户消息调原版 renderFactorySlot('conversation.user.text')，文本解析保持原版；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
+    },
+    {
+      "id": "directory.browser",
+      "owner": "dsh-host-directory-picker-auto",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 根据目录选择器声明的能力路由到 Web 或本机选择流程。原生目录入口没有通用工厂投影。"
+    },
+    {
+      "id": "directory.browser.dialog",
+      "owner": "dsh-client-ui-directory-picker-browse",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 在执行主机的目录浏览器中提供 listDirectory 与打开、关闭回调。原生尚未投影该对话框。"
+    },
+    {
+      "id": "directory.browser.native",
+      "owner": "dsh-client-ui-directory-picker-native",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 选择 native 且获准调用 directoryPicker/pick 时由宿主挂载。原生目录选择器不等于该工厂。"
+    },
+    {
+      "id": "directory.browser.web",
+      "owner": "dsh-client-ui-directory-picker-browse",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 选择 browse 时由 BrowseDirectoryFlow 承载。原生目录入口尚未投影该流程。"
+    },
+    {
+      "id": "forge.review.detail",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "webui-fallback",
+      "note": "原版 WebUI 可在评审页和右坞页签中挂载评审详情。原生尚未独立确认 page 与 tab 两种上下文的工厂替换。"
     },
     {
       "id": "settings.section.view",

@@ -121,7 +121,9 @@ def main():
         for provided in fields.get('p', '').split():
             providers.setdefault(provided.split('=')[0], fields['P'])
     providers['icu-data'] = 'icu-data-en'
-    queue, selected = ['musl', 'nodejs', 'git', 'ca-certificates'], set()
+    # coreutils：busybox ls 把非 ASCII 文件名按字符替换成 '?'（真机确认 2026-12-11），
+    # GNU ls 原样输出 UTF-8；/usr/bin 在 PATH 中先于 /bin。
+    queue, selected = ['musl', 'nodejs', 'git', 'ca-certificates', 'coreutils'], set()
     while queue:
         name = queue.pop(0)
         if name in selected:
@@ -161,6 +163,12 @@ def main():
     add('init', stat.S_IFREG | 0o755, INIT)
     # mconsole orderly_poweroff 调用该路径；PID1 是诊断 shell，不能依赖传统 init 信号。
     add('sbin/poweroff', stat.S_IFREG | 0o755, b'#!/bin/busybox sh\nexec /bin/busybox poweroff -f\n')
+    # 发行版标识：部分自检/兼容判据依赖 /etc/os-release（不要把"Alpine"当成必须靠 /init 推断）。
+    add('etc/alpine-release', stat.S_IFREG | 0o644, b'3.22.0\n')
+    add('etc/os-release', stat.S_IFREG | 0o644,
+        b'NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.22.0\n'
+        b'PRETTY_NAME="Alpine Linux v3.22"\nHOME_URL="https://alpinelinux.org/"\n'
+        b'BUG_REPORT_URL="https://gitlab.alpinelinux.org/alpine/aports/-/issues"\n')
     add('etc/passwd', stat.S_IFREG | 0o644, b'root:x:0:0:root:/root:/bin/bash\n')
     add('etc/group', stat.S_IFREG | 0o644, b'root:x:0:\n')
     add('etc/ssl/cert.pem', stat.S_IFLNK | 0o777, b'certs/ca-certificates.crt')

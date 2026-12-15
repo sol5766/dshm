@@ -214,12 +214,24 @@
           "when": "always"
         }
       },
+      {
+        "name": "ohos.permission.PRIVACY_WINDOW",
+        "reason": "$string:perm_privacy_window_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "always"
+        }
+      },
     ],
     "abilities": [
       {
         "name": "EntryAbility",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "launchType": "specified",
+        /* 应用接续（跨端迁移）：声明本 Ability 可被迁移；数据通道见 EntryAbility.onContinue。 */
+        "continuable": true,
         "description": "$string:EntryAbility_desc",
         /* 2026-11-03：托盘常驻图标 = ability icon；分层图标会被当单色模板 ⇒ 换单张彩色 PNG。
          * 只改这一项：startWindowIcon / logo_dark（启动画面）、侧边栏按钮一律不动。 */

@@ -57,7 +57,7 @@ import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { curves, router, window, uiMaterial, ComponentContent, FrameCallback } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
-import { Fs, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
+import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
   DESKTOP_WORKBENCH_PAINTED_EVENT, DESKTOP_WORKBENCH_PAINT_OBSERVER, DESKTOP_WORKBENCH_PAINT_PREFIX,
   KEY_DESKTOP_HOST_STARTUP,
@@ -89,10 +89,10 @@ import { FloatingBallService, OcrService } from 'platform';
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, probePathWritable, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
-import { rememberFolderGrant } from 'platform';
+import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
 import type { GrantOutcome } from 'platform';
 import { EVENT_PICKER_SUBSTITUTED, EVENT_KEY_PICKER_REASON, EVENT_KEY_PICKER_PATH } from 'platform';
 import type { PickedFolder } from 'platform';
@@ -571,7 +571,7 @@ const BRIDGE_CONTRACT_JS: string = `(function () {
  *
  * 【单一真源】下面的 TABLE 由 `hostcore/app/dshm-plugin-compat.js` 的
  * `PLUGIN_BRIDGE_CAPABILITIES` 生成；`tools/check-plugin-compat.mjs` 逐项对账（键集 /
- * 桥名 / minApi / fallback），并校验两个壳里的本常量逐字节一致。
+ * 桥名 / minApi / fallback），并校验三个壳里的本常量逐字节一致。
  */
 const PLUGIN_COMPAT_JS: string = `(function () {
   if (globalThis.__DSHM_COMPAT__) { return; }
@@ -591,6 +591,10 @@ const PLUGIN_COMPAT_JS: string = `(function () {
     platformPcMode: ['platformPcMode', 0, '按 false 兜底（不当成 PC 形态）'],
     platformHandheld: ['platformHandheld', 0, '按 false 兜底'],
     platformPhysicalKeyboard: ['platformPhysicalKeyboard', 0, '按 false 兜底（不假设有实体键盘）'],
+    platformBackgroundTransfer: ['platformBackgroundTransfer', 0, '不显示后台传输状态'],
+    probeOfficePreview: ['probeOfficePreview', 0, '不显示手持端系统预览按钮'],
+    reportActiveSession: ['reportActiveSession', 0, '不更新当前会话'],
+    openWebAccountMenu: ['openWebAccountMenu', 0, '退化为 WebUI 自身菜单'],
     platformNetworkType: ['platformNetworkType', 0, '返回空串（未知网络）'],
     requestSystemBack: ['requestSystemBack', 0, '不接管返回键'],
     deviceControlDiscover: ['deviceControlDiscover', 0, '不展示设备控制入口'],
@@ -701,15 +705,18 @@ const PICKER_SHIM_JS: string = `(function () {
         var bridges = globalThis.__DSHM_BRIDGES__;
         var native = bridges && typeof bridges.startPick === 'function' ? bridges : null;
         if (!native) {
-          resolve(null);
+          /* 【不许静默】桥不可用时旧实现 resolve(null) ⇒ 界面"点了没反应"。
+             改为 reject，让官方 UI 走 onError 分支显示可读原因。 */
+          reject(new Error('原生目录选择器不可用（桥 __DSHM_BRIDGES__.startPick 未注册）'));
           return;
         }
         var id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
         var entry = { resolve: resolve, reject: reject, timer: 0 };
         entry.timer = setTimeout(function () {
           delete pending[id];
-          resolve(null);
-        }, 120000);
+          /* 【不许静默】超时也要让 UI 看到原因，而不是当作用户取消。 */
+          reject(new Error('目录选择超时（未收到系统选择器结果）'));
+        }, 20000);
         pending[id] = entry;
         var started = '';
         try {
@@ -723,7 +730,7 @@ const PICKER_SHIM_JS: string = `(function () {
         if (started !== 'ok') {
           delete pending[id];
           clearTimeout(entry.timer);
-          resolve(null);
+          reject(new Error('目录选择器未能启动（状态：' + started + '）'));
         }
       });
     }
@@ -856,6 +863,8 @@ const OPEN_LINK_SHIM_JS: string = `(function () {
   var itemFrames = 0;
   /* 诊断用：已记录的"非账号"fetch 条数（只记前 300 条，覆盖启动爆发 + 开设置 + 点登录） */
   var fetchLogged = 0;
+  /* 诊断用：上一次 dshm-oss host/state 响应体（只在变化时落一行，防轮询刷屏） */
+  var lastOssHostState = '';
 
   function bridges() {
     var b = globalThis.__DSHM_BRIDGES__;
@@ -1031,12 +1040,15 @@ const OPEN_LINK_SHIM_JS: string = `(function () {
         } catch (e) { /* 取不到 URL：按非 account 处理 */ }
         var pending = nativeFetch.call(globalThis, input, init);
         var isAccount = url.indexOf('account/') >= 0;
+        /* 诊断（OSS 远程会话排障）：dshm-oss 端点也纳入观察并记响应体——面板错误文案
+           只显示在页面上，只有这里能把它带进 hilog（ARKWEB-CONSOLE）。 */
+        var isOss = url.indexOf('/dshm-oss/api/') >= 0 || url.indexOf('ds-harness-remote/') >= 0;
         /* 诊断：账号链路之外的请求也记前 300 条"发起 → 完成"耗时。
            用途：把"启动后慢"拆成两半 —— 页面 JS 迟迟发不出 fetch（被挡住），
            还是发出去了宿主/网络回得慢。一次冷启动的爆发约 30 条，300 条足够覆盖
            「启动 + 打开设置 + 点登录」三段，又不会把 diag-web-console 刷爆。 */
-        var watched = isAccount || fetchLogged < 300;
-        if (watched && !isAccount) { fetchLogged++; }
+        var watched = isAccount || isOss || fetchLogged < 300;
+        if (watched && !isAccount && !isOss) { fetchLogged++; }
         if (!watched) { return pending; }
         var rpcStartedAt = Date.now();
         log((isAccount ? 'rpc start ' : 'fetch start ') + url.slice(0, 120));
@@ -1049,6 +1061,16 @@ const OPEN_LINK_SHIM_JS: string = `(function () {
               response.clone().json().then(function (body) {
                 scanAccount(body && body.result ? body.result : body);
               }, function () { /* 非 JSON 响应：忽略 */ });
+            }
+            if (isOss && response && typeof response.clone === 'function') {
+              response.clone().text().then(function (text) {
+                var body = String(text || '').slice(0, 1500);
+                if (url.indexOf('/dshm-oss/api/host/state') >= 0) {
+                  if (body !== lastOssHostState) { lastOssHostState = body; log('oss host-state ' + body); }
+                } else {
+                  log('oss body ' + url.slice(0, 60) + ' ' + body);
+                }
+              }, function () { /* 非文本响应：忽略 */ });
             }
           } catch (e) { /* clone 失败：忽略，原响应照常返回 */ }
           return response;
@@ -1212,6 +1234,9 @@ const SIDEBAR_SHIM_JS: string = `(function () {
   var HANDHELD_CLASS = 'dshm-handheld';
   var DESKTOP_CLASS = 'dshm-desktop';
   var TABLET_CLASS = 'dshm-tablet';
+  /* 折叠屏形态标记（2026-12-09）：form=foldable 时挂上，供 ONBOARDING_SHIM 等垫片读
+     折态。「折叠屏双屏归桌面档」的侧栏裁决不变，这只是形态事实标记。 */
+  var FOLDABLE_CLASS = 'dshm-form-foldable';
   /*
    * 【2026-12-01 平板窄屏档（修 MatePad MINI 竖屏左栏只显示一半）】
    *
@@ -1674,7 +1699,16 @@ const SIDEBAR_SHIM_JS: string = `(function () {
       + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="expanded"] .' + NODRAG_CLASS
       + '{display:none !important}'
       + 'html.' + TABLET_CLASS + '.' + COMPACT_CLASS + '[' + STATE_ATTR + '="expanded"] #' + BACKDROP_ID
-      + '{display:block}';
+      + '{display:block}'
+      /*
+       * 2026-12-11（用户报"按住左右滑误开侧栏"）：官方拖拽条是 8px 边缘条
+       * （[data-side=sidebar|rightbar]），手指靠近边缘横向拖动就会开栏，长内容横向
+       * 滚动时极易误触。手机档直接取消这两条拖拽条的指针交互，改由下面的"快滑"
+       * 手势（<300ms、横向 >60px）打开；按住慢拖不再触发。
+       */
+      + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ') [data-side="sidebar"],'
+      + 'html.' + HANDHELD_CLASS + ':not(.' + TABLET_CLASS + ') [data-side="rightbar"]'
+      + '{display:none !important;pointer-events:none !important}';
     var style = document.createElement('style');
     style.id = STYLE_ID;
     style.textContent = css;
@@ -1770,6 +1804,7 @@ const SIDEBAR_SHIM_JS: string = `(function () {
         addClass(document.documentElement, TABLET_CLASS);
         applyTabletCompact(document.documentElement);
       }
+      if (form === 'foldable') { addClass(document.documentElement, FOLDABLE_CLASS); }
       return;
     }
     var first = !handheldAsked;
@@ -1814,6 +1849,9 @@ const SIDEBAR_SHIM_JS: string = `(function () {
        dshm-phone，避免单屏展开成双屏后仍残留手机档样式。 */
     if (form === 'phone') { addClass(htmlEl, PHONE_CLASS); }
     else { removeClass(htmlEl, PHONE_CLASS); }
+    /* 折叠屏形态标记（见 FOLDABLE_CLASS 注释）：真挂假摘，可随折态翻转。 */
+    if (form === 'foldable') { addClass(htmlEl, FOLDABLE_CLASS); }
+    else { removeClass(htmlEl, FOLDABLE_CLASS); }
     log('platform form = ' + form + (pcm ? ' (pc-mode)' : '') + (first ? '' : ' (reclassified)'));
   }
   /* 【为什么是 300ms 巡检而不是 MutationObserver】状态只有一个来源（按钮的 aria-label），
@@ -2095,6 +2133,86 @@ const SIDEBAR_SHIM_JS: string = `(function () {
     /* 验收 / 诊断读数：'collapsed' | 'expanded' | 'unknown' */
     state: function () { return state(); }
   };
+  /*
+   * 手机档"点滑开侧栏、按住拖拽不触发"（2026-12-11 用户裁决）。
+   *
+   * 【为什么不用官方拖拽条】官方 layout 的 DragHandle 是边缘 8px 指针区，按下即开始
+   * 调宽/开抽屉；长输出横向滚动时手指贴边按住拖动就会误开侧栏。手机档已在 CSS 里
+   * 隐藏这两条（见 ensureStyle），这里补"快滑"入口：
+   *   · 单指、总时长 ≤ 300ms、横向位移 ≥ 60px 且明显大于纵向；
+   *   · 右滑开左栏、左滑开右栏（点官方 aria-label 按钮，走官方 toggle）；
+   *   · 超过 300ms 的一律视为"按住滑"，不动作（交给内容自己滚动/选择）。
+   */
+  (function () {
+    if (globalThis.__DSHM_FLICK__) { return; }
+    globalThis.__DSHM_FLICK__ = true;
+    var FLICK_MAX_MS = 300;
+    var FLICK_MIN_PX = 60;
+    var start = null;
+    function handheldOnly() {
+      var cls = document.documentElement.getAttribute('class') || '';
+      return cls.indexOf(HANDHELD_CLASS) >= 0 && cls.indexOf(TABLET_CLASS) < 0;
+    }
+    function isVisible(el) {
+      if (el === null || el === undefined) { return false; }
+      var box = el.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) { return false; }
+      var st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity || '1') > 0.05;
+    }
+    function findButton(labels) {
+      var list = document.querySelectorAll('button[aria-label]');
+      for (var i = 0; i < list.length; i += 1) {
+        var el = list[i];
+        var aria = el.getAttribute('aria-label') || '';
+        var text = (el.textContent || '').replace(/^\\s+|\\s+$/g, '');
+        for (var k = 0; k < labels.length; k += 1) {
+          if (aria === labels[k] || text === labels[k]) { return el; }
+        }
+      }
+      return null;
+    }
+    function openLeft() {
+      var btn = findButton(['打开侧边栏', 'Open sidebar']);
+      if (!isVisible(btn)) { return false; }
+      try { btn.click(); } catch (e) { return false; }
+      log('flick: open left sidebar');
+      return true;
+    }
+    function openRight() {
+      var btn = findButton(['打开右侧边栏', 'Open right sidebar']);
+      if (!isVisible(btn)) { return false; }
+      try { btn.click(); } catch (e) { return false; }
+      log('flick: open right sidebar');
+      return true;
+    }
+    document.addEventListener('pointerdown', function (e) {
+      if (!handheldOnly() || e.pointerType !== 'touch') { start = null; return; }
+      var target = e.target;
+      start = {
+        x: e.clientX,
+        y: e.clientY,
+        at: Date.now(),
+        editable: target !== null && target.closest !== undefined
+          && target.closest('input,textarea,[contenteditable="true"]') !== null
+      };
+    }, { capture: true, passive: true });
+    document.addEventListener('pointercancel', function () { start = null; }, { capture: true, passive: true });
+    document.addEventListener('pointerup', function (e) {
+      var origin = start;
+      start = null;
+      if (origin === null || !handheldOnly() || origin.editable) { return; }
+      if (Date.now() - origin.at > FLICK_MAX_MS) { return; }
+      if (e.pointerType !== 'touch') { return; }
+      var touch = e;
+      var dx = touch.clientX - origin.x;
+      var dy = touch.clientY - origin.y;
+      if (Math.abs(dx) < FLICK_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) { return; }
+      /* 有浮层/弹窗时不开侧栏，避免"滑一下把面板顶掉"。 */
+      if (document.querySelector('[role="dialog"]') !== null) { return; }
+      if (dx > 0) { openLeft(); } else { openRight(); }
+    }, { capture: true, passive: true });
+  })();
   tick();
   armTick();
   log('shim installed');
@@ -2581,84 +2699,9 @@ const MARKET_WIDE_SHIM_JS: string = `(function () {
   diagTimer = setInterval(diagnose, 2000);
 })();`;
 
-const SCAN_SHIM_JS: string = `
-(function () {
-  function findPlus() {
-    var buttons = document.querySelectorAll('button,[role=button]');
-    for (var i = 0; i < buttons.length; i++) {
-      var label = (buttons[i].getAttribute('aria-label') || '') + ' ' + (buttons[i].title || '');
-      if (label.indexOf('添加文件') >= 0 || label.indexOf('input.commands') >= 0 ||
-          label.indexOf('attach') >= 0 || label.indexOf('附件') >= 0) {
-        return buttons[i];
-      }
-    }
-    return null;
-  }
-  /* 文档 / 表格的线性图标，currentColor 跟随网页主题 */
-  function iconSvg(kind) {
-    if (kind === 1) {
-      return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-        + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
-        + '<rect x="3" y="3" width="18" height="18" rx="2"/>'
-        + '<line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/>'
-        + '<line x1="9" y1="3" x2="9" y2="21"/></svg>';
-    }
-    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
-      + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
-      + '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-      + '<polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/>'
-      + '<line x1="8" y1="17" x2="16" y2="17"/></svg>';
-  }
-  function makeButton(id, title, mode) {
-    var btn = document.createElement('button');
-    btn.id = id;
-    btn.type = 'button';
-    btn.title = title;
-    btn.setAttribute('aria-label', title);
-    btn.innerHTML = iconSvg(mode);
-    /* 无边框、无背景，由 16px 图标本身决定视觉尺寸，与输入区其他工具图标统一 */
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
-    btn.addEventListener('click', function () {
-      try {
-        var bridges = window.__DSHM_BRIDGES__;
-        if (bridges && typeof bridges.startScan === 'function') { bridges.startScan(mode); }
-        var input = document.querySelector('input[type=file]');
-        if (!input) {
-          input = document.createElement('input');
-          input.type = 'file';
-          input.style.display = 'none';
-          document.body.appendChild(input);
-        }
-        input.value = '';
-        input.click();
-      } catch (e) { /* 垫片失败不影响网页自身交互 */ }
-    });
-    return btn;
-  }
-  /*
-   * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
-   * 用 MutationObserver 监听 DOM 变化，按钮不在就重新插入；再配一个低频定时轮询兜底。
-   */
-  function ensureButtons() {
-    var plus = findPlus();
-    if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-scan-doc')) { return; }
-    host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
-    host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
-  }
-  function start() {
-    ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
-    observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
-    setInterval(ensureButtons, 1500);
-  }
-  if (document.readyState !== 'loading') { start(); }
-  else { document.addEventListener('DOMContentLoaded', start); }
-})();
-`;
+/* 【2026-12-13 移除】扫描文档 / 提取表格垫片（SCAN_SHIM_JS）只属于移动端：
+ * entry 是 2in1/PC 包（deviceTypes=["2in1"]），本机没有 DocScan 能力，
+ * 注入这两个按钮只会让用户看到"拍照"入口却落到普通选文件 —— 直接不注入。 */
 
 const SETTINGS_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_SETTINGS__) { return; }
@@ -2817,16 +2860,25 @@ const SETTINGS_SHIM_JS: string = `(function () {
  *   ② 覆盖层根下的 `[data-window-drag="true"]`（body portal 内那颗拖拽带，字面量）。
  * 结构对不上就不挂 ready，CSS 一条都不生效（fail-closed ⇒ 页面退回官方桌面版式）。
  *
- * 【只在直板手机档启用】判据 html.dshm-phone（与设置面板垫片同源，唯一真源是原生桥）：
- * 平板 / 折叠屏 / PC / 2in1 一个字节都不改（平板宽度够，本轮不碰）。
+ * 【启用档位（2026-12-09 收口）】直板机（html.dshm-phone）无条件启用；手持档
+ * （html.dshm-handheld，含平板）与折叠屏（html.dshm-form-foldable，SIDEBAR_SHIM 挂）
+ * 在视口宽 <1100px 时同样启用 —— 桌面插图固定 1247px，窄视口（竖屏平板 / 折叠屏
+ * 内屏）一律错位。CSS 前缀统一用本垫片自管的 html.dshm-onb-handheld（不占用
+ * dshm-phone 语义）。PC / 2in1 与宽平板（≥1100px）不改官方版式。
  *
  * 【验收读数】`globalThis.__DSHM_ONB__.state()` ⇒ 'none'（没开着）| 'raw'（开着但结构没认全）
  * | 'ready:<step>'（手机档布局已生效，step = 当前引导步骤）。
  */
 const ONBOARDING_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_ONB__) { return; }
-  /* 直板机总开关（SIDEBAR_SHIM_JS 挂上；本垫片只读它，不自己下判断）。 */
+  /* 档位标记（SIDEBAR_SHIM_JS 挂上；本垫片只读，不自己下判断）。 */
   var PHONE_CLASS = 'dshm-phone';
+  var HANDHELD_CLASS = 'dshm-handheld';
+  var FOLDABLE_CLASS = 'dshm-form-foldable';
+  /* 本垫片自管的启用标记：CSS 唯一前缀。gate() 为真挂上、为假摘掉。 */
+  var ONB_CLASS = 'dshm-onb-handheld';
+  /* 窄视口阈值（CSS px）：桌面插图固定 1247px 宽，留安全裕度。 */
+  var ONB_MAX_W = 1100;
   /* 官方 JSX 字符串字面量：步骤 section 与它自带的拖拽带（压缩不改名）。 */
   var PAGE_SEL = 'section[data-desktop-onboarding]';
   var DRAG_SEL = '[data-window-drag="true"]';
@@ -2861,23 +2913,45 @@ const ONBOARDING_SHIM_JS: string = `(function () {
   function tagName(el) {
     return el.tagName === null || el.tagName === undefined ? '' : el.tagName.toLowerCase();
   }
-  function phone() {
+  function removeClass(el, cls) {
+    if (el === null || el === undefined) { return; }
+    var cur = el.getAttribute('class');
+    if (cur === null) { return; }
+    var kept = cur.split(/\s+/).filter(function (c) { return c.length > 0 && c !== cls; }).join(' ');
+    el.setAttribute('class', kept);
+  }
+  /* 启用判据：直板机无条件；手持档（含平板）与折叠屏在窄视口（<1100px）启用。
+     宽平板 / PC / 2in1 回官方桌面版式。 */
+  function gate() {
     var cur = document.documentElement.getAttribute('class');
-    return cur !== null && cur.indexOf(PHONE_CLASS) >= 0;
+    if (cur === null) { return false; }
+    if (cur.indexOf(PHONE_CLASS) >= 0) { return true; }
+    if (cur.indexOf(HANDHELD_CLASS) < 0 && cur.indexOf(FOLDABLE_CLASS) < 0) { return false; }
+    var w = window.innerWidth || 0;
+    return w > 0 && w < ONB_MAX_W;
+  }
+  /* 把启用结论落到 html 上（自管类，CSS 只认它）：真挂假摘，可随旋转/折态翻转。 */
+  function applyGate() {
+    var htmlEl = document.documentElement;
+    var cur = htmlEl.getAttribute('class');
+    var has = cur !== null && cur.indexOf(ONB_CLASS) >= 0;
+    var want = gate();
+    if (want === has) { return; }
+    if (want) { addClass(htmlEl, ONB_CLASS); } else { removeClass(htmlEl, ONB_CLASS); }
   }
   /* 手机档布局：只注入一次。所有规则都以 .dshm-onb-page.dshm-onb-ready 起头 ⇒
      结构没认全（没挂 ready）时整套规则一条都不生效。 */
   function ensureStyle() {
     if (document.getElementById(STYLE_ID) !== null || document.head === null) { return; }
-    var P = 'html.' + PHONE_CLASS + ' .' + PAGE_CLASS + '.' + READY_CLASS;
+    var P = 'html.' + ONB_CLASS + ' .' + PAGE_CLASS + '.' + READY_CLASS;
     /* box-sizing:border-box 必须写：官方 .page 是 width:100%，而 padding 落在 content-box 上
        会把整页右溢 2×18px（2026-10-16 真机首跑实测：文案与按钮右边被切掉 18px）。 */
     var css = P + '{box-sizing:border-box;height:auto;min-height:100%;overflow:visible;padding:18px 18px calc(32px + env(safe-area-inset-bottom,0px))}'
       /* 覆盖层顶部让出状态栏（手持档是沉浸式，overlay 钉在 inset:0）。 */
-      + 'html.' + PHONE_CLASS + ' .' + ROOT_CLASS + '{padding-top:env(safe-area-inset-top,0px)}'
+      + 'html.' + ONB_CLASS + ' .' + ROOT_CLASS + '{padding-top:env(safe-area-inset-top,0px)}'
       /* stage 原本是 flex + justify-content:center + overflow:auto —— 居中配溢出会把顶部
          内容顶出可视区（滚不到）⇒ 改成"顶部对齐 + 纵向滚动"。 */
-      + 'html.' + PHONE_CLASS + ' .' + STAGE_CLASS + '{display:block;overflow-y:auto;overflow-x:hidden}'
+      + 'html.' + ONB_CLASS + ' .' + STAGE_CLASS + '{display:block;overflow-y:auto;overflow-x:hidden}'
       /* 内容块：绝对居中 → 常态流式铺满（四步共用同一个 .content 包裹层）。 */
       + P + ' .' + CONTENT_CLASS + '{position:static;top:auto;left:auto;transform:none;width:100%;max-width:none;display:flex;flex-direction:column;gap:16px}'
       /* 文案块（非插图子树）：去掉 520px 固定宽与绝对定位。 */
@@ -2923,7 +2997,7 @@ const ONBOARDING_SHIM_JS: string = `(function () {
     var step = page.getAttribute('data-desktop-onboarding');
     var stage = page.parentElement;
     var root = stage === null ? null : stage.parentElement;
-    if (root === null || root === undefined || root.parentElement !== document.body) {
+    if (root === null || root === undefined || root === document.body || !document.body.contains(root)) {
       log('结构不符：引导 section 不在 body portal 里 ⇒ 本次不改版式');
       return;
     }
@@ -2952,7 +3026,9 @@ const ONBOARDING_SHIM_JS: string = `(function () {
   }
   function tick() {
     try {
-      if (!phone()) { return; }
+      applyGate();
+      var cur = document.documentElement.getAttribute('class');
+      if (cur === null || cur.indexOf(ONB_CLASS) < 0) { return; }
       ensureStyle();
       tag();
     } catch (e) { /* 单拍失败不致命：下一拍重来 */ }
@@ -3089,6 +3165,45 @@ const COMPOSER_PIN_SHIM_JS: string = `(function () {
   });
   tick();
   log('installed');
+})();`
+
+/**
+ * 触摸按压高亮去除（2026-12-09，用户手机复现：点按钮背后闪一块灰色矩形）。
+ *
+ * 【根因】ArkWeb 内核（Blink）对**触摸**点击会在被点元素背后涂一层默认
+ * tap highlight（半透明灰矩形）；鼠标点击不触发 —— 与 Web 开发里
+ * 「鼠标没事、手指一点就一块高亮」是同一机制。官方前端面向桌面 Electron，
+ * 没有写 `-webkit-tap-highlight-color`，端侧就吃到内核默认值：
+ * 圆角按钮背后露出直角灰块，即用户看到的「很丑的按压高亮」。
+ *
+ * 【修法】documentStart 注入一条继承性 CSS：html 上置 transparent，
+ * 全树继承 ⇒ 内核不再涂高亮。`!important` 保证晚于垫片注入的官方样式
+ * （同属性若写 :root，特异度更高）也压不过它。**不改上游源码、不改核心树**；
+ * 官方自己的 :active 按压反馈原样保留（那是设计语义，不是平台伪影）。
+ *
+ * 【为什么挂 documentElement 兜底】documentStart 时 head 可能为空
+ * （同 COMPOSER_PIN_SHIM_JS 头注）；documentElement 此刻已在，样式挂在
+ * html 下同样生效。DOMContentLoaded 再幂等补一次，防早期结构变动。
+ * 不挂常驻定时器：静态样式每份文档加载挂一次即可，SPA 路由切换不卸载。
+ *
+ * 【验收信号】DOM 里存在 style#dshm-tap-highlight-style；手指点按任意
+ * 按钮不再出现灰色矩形；鼠标点击行为不变。需真机复验。
+ */
+const TAP_HIGHLIGHT_SHIM_JS: string = `(function () {
+  if (globalThis.__DSHM_TAP_HL__) { return; }
+  globalThis.__DSHM_TAP_HL__ = true;
+  var STYLE_ID = 'dshm-tap-highlight-style';
+  function ensureStyle() {
+    if (document.getElementById(STYLE_ID) !== null) { return; }
+    var host = document.head || document.documentElement;
+    if (!host) { return; }
+    var style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = 'html{-webkit-tap-highlight-color:transparent !important}';
+    host.appendChild(style);
+  }
+  ensureStyle();
+  document.addEventListener('DOMContentLoaded', function () { ensureStyle(); });
 })();`
 
 const AI_DISCLOSURE_SHIM_JS: string = `(function () {
@@ -3383,6 +3498,83 @@ const KEYBOARD_CLOSE_SCRIPT: string =
  * 【fail-closed】找不到按钮返回 'button-not-found'（不猜、不误点）；异常吞进返回值，
  * 绝不把 Web 层异常抛回原生。
  */
+/**
+ * 应用接续 · 当前会话上报垫片（2026-12-08）。
+ *
+ * 【为什么需要】应用接续源端（onContinue）需要把「用户正在看的会话」随接续迁移；
+ * 而当前 UI 是 ArkWeb 承载的官方网页，会话选择只存在于网页 DOM 里，ArkTS 侧读不到。
+ * 本垫片每 1.5s 从 DOM 读一次当前会话，经同步桥 reportActiveSession 上报，
+ * 由能力层缓存进 AppStorage（dshActiveSessionId / dshActiveSessionTitle）。
+ *
+ * 【判定口径】与「卡片直达会话 / 回会话」同一条 DOM 契约（见 buildOpenSessionScript）：
+ *   ① [data-session-id]       —— 主区若暴露，最可信；
+ *   ② session 行 aria-selected —— 侧栏选中态；
+ *   ③ 首条可见 session 行      —— 主面板激活时无选中态，退化取最近更新的一条。
+ * 侧栏收起时列表被虚拟化（行不在 DOM）⇒ 保留上一次读到的值，不清空。
+ * 【纪律】fail-closed：任何异常吞掉，绝不打断页面；值与上次相同不重复上报。
+ */
+/** 应用接续：落位通知载荷（与能力层 ContinueOpenNotice 同构；页面只取 sid/title）。 */
+interface ContinueNoticePayload {
+  sid?: string;
+  title?: string;
+}
+
+const ACTIVE_SESSION_REPORTER_JS: string = `(function () {
+  if (globalThis.__DSHM_SESSION_REPORTER__) { return; }
+  globalThis.__DSHM_SESSION_REPORTER__ = true;
+  var lastSid = '';
+  var lastTitle = '';
+  function visible(el) {
+    try { return !!el && el.getClientRects().length > 0; } catch (e) { return false; }
+  }
+  function rowOf(el) {
+    var key = String(el.getAttribute('data-row-key') || '');
+    var sid = key.indexOf('session:') === 0 ? key.substring(8) : key;
+    var title = String(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 120);
+    return { sid: sid, title: title };
+  }
+  function readActive() {
+    try {
+      var holder = document.querySelector('[data-session-id]');
+      if (holder !== null) {
+        var direct = String(holder.getAttribute('data-session-id') || '');
+        if (direct.length > 0) { return { sid: direct, title: '' }; }
+      }
+      var picked = document.querySelectorAll('[data-row-key^="session:"][aria-selected="true"]');
+      for (var i = 0; i < picked.length; i += 1) {
+        if (visible(picked[i])) { return rowOf(picked[i]); }
+      }
+      var any = document.querySelectorAll('[data-row-key^="session:"]');
+      for (var j = 0; j < any.length; j += 1) {
+        if (visible(any[j])) { return rowOf(any[j]); }
+      }
+    } catch (e) { /* 诊断不阻断 */ }
+    return null;
+  }
+  function tick() {
+    try {
+      var b = globalThis.__DSHM_BRIDGES__;
+      if (!b || typeof b.reportActiveSession !== 'function') { return; }
+      var found = readActive();
+      if (found === null) {
+        /* 手机抽屉收起时会话行被虚拟化（DOM 读不到）：回退到上次成功上报（localStorage 持久化） */
+        try {
+          var cachedRaw = localStorage.getItem('dshm-last-session');
+          if (cachedRaw) { found = JSON.parse(cachedRaw); }
+        } catch (e) { found = null; }
+      }
+      if (found === null) { return; }
+      try { localStorage.setItem('dshm-last-session', JSON.stringify(found)); } catch (e) { /* 忽略 */ }
+      if (found.sid === lastSid && found.title === lastTitle) { return; }
+      lastSid = found.sid;
+      lastTitle = found.title;
+      b.reportActiveSession(found.sid, found.title);
+    } catch (e) { /* 不打断页面 */ }
+  }
+  setTimeout(tick, 800);
+  setInterval(tick, 1500);
+})();
+`;
 const NEW_SESSION_SCRIPT: string = `(function () {
   try {
     var labels = ['新建会话', 'New session'];
@@ -4165,6 +4357,8 @@ class DshDirectoryPickerBridge {
   private readonly openWorkspaceBrowser: (ctx: common.Context) => Promise<WorkspaceBrowserPickResult>;
   /** 单飞行守卫：系统选择器一次只能有一个；startPick 重入直接返回 'busy' */
   private picking: boolean = false;
+  /** 已回传过结果的 id：看门狗与正常路径只会有一个生效（见 dispatchResolve）。 */
+  private settledPicks: Set<string> = new Set<string>();
   /** diag-web-console 按进程和路径共用一条写入队列，串行落盘。 */
   private static readonly consoleSinks: Map<string, WebConsoleFileSink> = new Map();
 
@@ -4275,11 +4469,27 @@ class DshDirectoryPickerBridge {
       return 'noctx';
     }
     this.picking = true;
+    /*
+     * 【看门狗：不许再"永久无声"】doPick 只要有一条 await 不 settle（历史真机踩过
+     * persistPermission 永不返回），H5 侧的 Promise 就永远 pending ⇒ 用户看到的就是
+     * 「点选择工作区没反应」。这里给整条链一个硬上限：到点必回传一条**明确错误**，
+     * 并复位单飞行守卫，下一次点击还能继续。
+     */
+    const watchdog: number = setTimeout((): void => {
+      this.writeDiagMarker('diag-pick-watchdog', 'timeout');
+      this.picking = false;
+      this.dispatchResolve(id, null, '目录选择超时：系统选择器未在 25 秒内返回结果');
+    }, 25000);
     // 异步主体 fire-and-forget：无论成败都要复位单飞行守卫
     this.doPick(id).then((): void => {
+      clearTimeout(watchdog);
       this.picking = false;
-    }, (): void => {
+    }, (err: Error): void => {
+      clearTimeout(watchdog);
       this.picking = false;
+      /* 【一次性修好·关键】异常必须回传，否则 H5 永远等下去（= 无反应）。 */
+      this.writeDiagMarker('diag-pick-rejected', `${err && err.message ? err.message : err}`);
+      this.dispatchResolve(id, null, `目录选择失败：${err && err.message ? err.message : err}`);
     });
     return 'ok';
   }
@@ -4375,7 +4585,7 @@ class DshDirectoryPickerBridge {
     // ② 用户自己的目录 + 这一次的持久授权**已确认生效**（重启后由 restoreFolderGrants() 启用）。
     // 【2026-10-14】② 这条链与启动恢复**三端都跑**：旧注释"2in1/PC 本来就读得到 picker
     // 目录、不需要持久授权"是 docs/30 时代的读数，在 8 条权限面下已不成立（PC 档现场
-    // 读数与手持档逐字同构，见 docs/157）；PC 档另外多兜一层 `probePathWritable()`。
+    // 读数与手持档逐字同构，见 docs/157）。
     const handheld: boolean = isHandheldForm();
     const claimed: PickedFolder | undefined = handheld ? await publicDownloadFolder(ctx) : undefined;
     const owned: boolean = claimed !== undefined && claimed.outcome === PickOutcome.PICKED
@@ -4385,17 +4595,20 @@ class DshDirectoryPickerBridge {
     this.writeDiagMarker(granted.persisted ? 'diag-persist-done' : 'diag-persist-skip', granted.note);
     hilog.info(DOMAIN, TAG, '目录授权：persisted=%{public}s %{public}s',
       granted.persisted ? 'true' : 'false', granted.note);
-    // 【判据为什么是"或"而不是"与"】`persisted` 回答的是"重启后还认不认"，探写回答的是
-    // "现在能不能写"：两者都会在**正常**情况下为真，也都会在**正常**的边界下为假
-    //（check 看门狗超时 ≠ 授权没建起来；只读目录 ≠ 这条路径不可用）。任一为真即采纳；
-    // 两者皆假才判"这条路径重启后读不到"——那是**如实的**，此时才回落并说明原因。
-    const acceptable: boolean = handheld ? (owned || granted.persisted)
-      : (granted.persisted || probePathWritable(path));
+    // 【判据为什么只看 persisted】`probePathWritable()` 走 ArkTS 的 fileIo 服务代理，
+    // 在 picker 的**进程级临时授权**下当场能写；而 Host（Node 裸 node:fs）在重启后
+    // 同一路径会报 `cannot list … permission denied`（docs/105/157 的并列读数）。
+    // 因此探写不能证明"重启后 Host 还读得到"——把它当判据会让用户拿到一条**必然失效**的
+    // 工作区。PC 档只认 `checkPersistentPermission` 为真（重启后由 restoreFolderGrants 启用）；
+    // 失败则回落本应用专属下载目录，回落是**如实**的。
+    const acceptable: boolean = handheld ? (owned || granted.persisted) : granted.persisted;
     if (!acceptable) {
       this.writeDiagMarker('diag-picker-public-fallback',
         `from=${path} handheld=${handheld ? 'true' : 'false'} granted=${granted.note}`);
       const pub: PickedFolder = claimed !== undefined ? claimed : await publicDownloadFolder(ctx);
       if (pub.outcome === PickOutcome.PICKED && pub.path.length > 0) {
+        // 仅当新选目录与已记录 UML 根冲突才清；仍在已授权根内则保留正常授权。
+        await clearUmlWorkspaceRootOnConflict(ctx, path);
         hilog.warn(DOMAIN, TAG, '所选目录不可写，已改用应用公共目录 path=%{public}s', pub.path);
         this.writeDiagMarker('diag-picker-public-path', `to=${pub.path}`);
         // 【GitHub #3 的 R3：换路径必须让用户知道】"用户选了 A、实际工作区是 B" 这件事
@@ -4443,6 +4656,10 @@ class DshDirectoryPickerBridge {
    * result 用 JSON.stringify 编码成安全的 JS 字面量（路径可含任意字符）。
    */
   private dispatchResolve(id: string, path: string | null, errText: string): void {
+    /* 【一次性回传】看门狗与正常路径都可能回传同一个 id：先到者生效，后到者丢弃，
+       避免 H5 侧 pending 已被删除后再被 resolve 一次（表现为结果丢失/重复建工作区）。 */
+    if (this.settledPicks.has(id)) { return; }
+    this.settledPicks.add(id);
     const result: PickResult = { path: path, error: errText };
     const js: string =
       `globalThis.__DSH_DIR_PICKER_RESOLVE__(${JSON.stringify(id)},${JSON.stringify(result)})`;
@@ -4769,6 +4986,14 @@ struct WebApp {
   /** 卡片「直达会话」的载荷（与 pendingLaunchAction 一起挂起/补发） */
   private pendingOpenSessionId: string = '';
   private pendingOpenSessionTitle: string = '';
+  /**
+   * 应用接续（目的端）：会话文件落位完成后，能力层发布 dshContinueOpenJson（JSON {sid,title}）。
+   * 接续 want 不带 dshAction，applyLaunchAction 不会触发 —— 这里是唯一消费者。
+   */
+  @StorageProp('dshContinueOpenJson') @Watch('onContinueOpenChanged') private continueOpenJson: string = '';
+  private pendingContinueSid: string = '';
+  private pendingContinueTitle: string = '';
+  private continueReloadPending: boolean = false;
   /**
    * 碰一碰接收器（仅 PC 档创建并注册；普通平板/手机不注册，docs/418 §5 范围裁定）。
    * 接收到的文件经 base64 注入合成 paste 走官方 file intake，进输入框不自动发送。
@@ -5140,6 +5365,7 @@ struct WebApp {
    */
   private bridges: Record<string, Function> = {
     'startPick': (id: string): string => this.dirPickerBridge.startPick(id),
+    'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
     'onThemeMode': (mode: string): void => this.themeBridge.onThemeMode(mode)
     ,'startNativeCapture': (): string => this.startNativeCapture()
     ,'nativeCaptureState': (): string => this.nativeCaptureState()
@@ -5265,10 +5491,7 @@ struct WebApp {
    * 赋值，重复调用无副作用，所以干脆每次取状态都挂一遍。
    */
   private cloudSyncStateJson(): string {
-    this.attachSyncRoot();
-    /* 清单统计（会话/附件/技能/插件）由同步表聚合，缓存在 SyncEngine；这里顺手刷一次 */
-    this.refreshCloudStats();
-    return encodeCloudState();
+    return '{"ready":false,"disabled":true,"message":"云同步功能开发中，后续开放"}';
   }
 
   /**
@@ -5281,6 +5504,11 @@ struct WebApp {
    * @returns `{"ok":true|false,"message":"…"}`；被拒时 message 是给用户看的原因
    */
   private cloudSyncAction(action: string): string {
+    return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
+  }
+
+  /** 保留资源化的云同步分派，开发中占位桥不调用此方法。 */
+  private dispatchCloudSyncAction(action: string): string {
     try {
       this.attachSyncRoot();
       const st: SyncEngineState = SyncEngine.state();
@@ -5327,7 +5555,7 @@ struct WebApp {
       return encodeCloudActionReply(decision);
     } catch (e) {
       const msg: string = e === undefined || e === null ?
-        this.textRes($r('app.string.desktop_settings_unknown_error')) : String((e as BusinessError).message);
+        this.textRes($r('app.string.desktop_settings_unknown_error')) : String(e.message);
       return JSON.stringify({ ok: false, message: this.textRes($r('app.string.desktop_cloud_action_failed')) + ': ' + msg });
     }
   }
@@ -5415,6 +5643,9 @@ struct WebApp {
     silentSignIn(ctx).then((result): void => {
       if (request !== SyncEngine.currentGeneration()) { return; }
       if (result.kind === SilentSignInKind.CANCELED) {
+        /* 取消也要给用户一句回执：否则分区停在"正在登录…"直到下一次动作 */
+        SyncEngine.noteLoginResult(result.reason);
+        this.cloudToast(result.reason);
         return;
       }
       if (result.kind === SilentSignInKind.OK) {
@@ -5434,10 +5665,16 @@ struct WebApp {
           /* 资料读取失败不弹提示、不阻断同步：保持「已登录」即可 */
         });
       } else {
+        /*
+         * 失败（含新增的 TIMEOUT）：把原因写进状态，分区下一拍就显示，
+         * 不再出现"系统已返回、应用侧无限转圈"的悬空态。
+         */
+        SyncEngine.noteLoginResult(result.reason);
         this.cloudToast(result.reason);
       }
     }).catch((): void => {
       if (request === SyncEngine.currentGeneration()) {
+        SyncEngine.noteLoginResult(this.textRes($r('app.string.desktop_cloud_login_failed')));
         this.cloudToast($r('app.string.desktop_cloud_login_failed'));
       }
     }).finally((): void => { SyncEngine.endLogin(request); });
@@ -5539,13 +5776,7 @@ struct WebApp {
   }
 
   private openCloudSyncPanel(): string {
-    try {
-      this.attachSyncRoot();
-      this.cloudSyncOpen = true;
-      return 'ok';
-    } catch (e) {
-      return `fail:${e}`;
-    }
+    return 'disabled';
   }
   /**
    * 把会话根目录注入同步中枢，让设置页能显示"待同步 N 个会话"。
@@ -6194,6 +6425,8 @@ struct WebApp {
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
     /* 插件能力兼容层（2026-12-09）：紧随契约层，插件侧读 __DSHM_COMPAT__ 判能力与降级。 */
     { script: pluginCompatScript(), scriptRules: ['*'] },
+    /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
+    { script: ACTIVE_SESSION_REPORTER_JS, scriptRules: ['*'] },
     { script: PICKER_SHIM_JS, scriptRules: ['*'] },
     { script: DESKTOP_CARRIER_JS, scriptRules: ['*'] },
     { script: BRAND_SHIM_JS, scriptRules: ['*'] },
@@ -6208,12 +6441,12 @@ struct WebApp {
     /* AI 生成标识：同样认 .dshm-frame 的主列；排在侧栏/玻璃之后即可。 */
     { script: AI_DISCLOSURE_SHIM_JS, scriptRules: ['*'] },
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
+    /* 触摸按压高亮去除（2026-12-09）：见 TAP_HIGHLIGHT_SHIM_JS 头注。 */
+    { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
     { script: MOBILE_ENTER_SHIM_JS, scriptRules: ['*'] },
     /* 市场 681px 分桶（平板窄屏必需，phone 同款）。 */
     { script: MARKET_WIDE_SHIM_JS, scriptRules: ['*'] },
-    /* 输入区附件按钮（phone 同款）。 */
-    { script: SCAN_SHIM_JS, scriptRules: ['*'] },
     { script: SETTINGS_SHIM_JS, scriptRules: ['*'] },
     { script: ONBOARDING_SHIM_JS, scriptRules: ['*'] },
       { script: BACK_SHIM_JS, scriptRules: ['*'] },
@@ -6286,6 +6519,13 @@ struct WebApp {
     if (downloadCtx !== undefined) {
       installWebDownloadDelegate(downloadCtx);
     }
+    /*
+     * 云同步华为账号启动恢复（2026-12-09）：attachAccount() 此前只有 web 侧读
+     * cloudSyncState 时才被触发（attachSyncRoot ← cloudSyncStateJson），设置面板
+     * 不打开就永不恢复 ⇒ 「每次启动都要重新登录云同步」。启动时主动触发一次；
+     * attachAccount 内部有完整护栏（没登录过直接返回、失败 30s 退避、authExpired
+     * 熔断），重复调用无副作用。
+     */
     // 覆盖「页面创建前 Host 已就绪」的时序：@StorageProp 初始化时就会拿到已发布的值
     if (this.launchUrl.length > 0) {
       this.enterLoading();
@@ -6392,6 +6632,113 @@ struct WebApp {
     this.pendingOpenSessionId = sid;
     this.pendingOpenSessionTitle = '';
     this.dispatchWebAction('open-session');
+  }
+
+  /** 应用接续：落位通知的值变化入口（热路径）。 */
+  private onContinueOpenChanged(): void {
+    this.applyContinueOpenJson(this.continueOpenJson);
+  }
+
+  /**
+   * 应用接续：消费「会话数据落位」通知 → 直达会话。
+   *
+   * 【幂等】消费即清空；解析失败 / 空 sid fail-closed，只留痕不打断页面。
+   * 【冷热两路】页面未就绪 → 记 pending，onPageEnd 后直达；
+   * 页面已就绪（热启动，侧栏列表是旧的）→ 整页重载刷出会话，onPageEnd 后直达。
+   */
+  private applyContinueOpenJson(raw: string): void {
+    if (raw.length === 0) {
+      return;
+    }
+    AppStorage.setOrCreate<string>('dshContinueOpenJson', '');
+    let sid: string = '';
+    let title: string = '';
+    try {
+      const notice: ContinueNoticePayload = JSON.parse(raw) as ContinueNoticePayload;
+      sid = notice.sid ?? '';
+      title = notice.title ?? '';
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 落位通知解析失败');
+      return;
+    }
+    if (sid.length === 0) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 落位通知缺少 sid，忽略');
+      return;
+    }
+    hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 落位完成，打开会话 sid=%{public}s', sid);
+    this.pendingContinueSid = sid;
+    this.pendingContinueTitle = title;
+    if (!this.webReady) {
+      return;
+    }
+    try {
+      const url: string = this.controller.getUrl();
+      if (url.length > 0) {
+        this.continueReloadPending = true;
+        this.controller.loadUrl(url);
+        return;
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 页面重载失败，原地直达');
+    }
+    this.continueReloadPending = false;
+    this.runContinueOpenWithRetry(sid, title, 25);
+  }
+
+  /** onPageEnd：先补收冷启动场景的落位通知（@StorageProp 初始值不触发 @Watch），再消费。 */
+  private flushContinueOpenAtPageEnd(): void {
+    const pendingRaw: string = AppStorage.get<string>('dshContinueOpenJson') ?? '';
+    if (pendingRaw.length > 0) {
+      AppStorage.setOrCreate<string>('dshContinueOpenJson', '');
+      try {
+        const notice: ContinueNoticePayload = JSON.parse(pendingRaw) as ContinueNoticePayload;
+        const sid: string = notice.sid ?? '';
+        if (sid.length > 0) {
+          this.pendingContinueSid = sid;
+          this.pendingContinueTitle = notice.title ?? '';
+          hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 页面就绪补收落位通知 sid=%{public}s', sid);
+        }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 落位通知解析失败（page-end）');
+      }
+    }
+    this.consumeContinueOpen();
+  }
+
+  /** 页面就绪后直达接续会话（幂等）。 */
+  private consumeContinueOpen(): void {
+    if (this.pendingContinueSid.length === 0) {
+      return;
+    }
+    const sid: string = this.pendingContinueSid;
+    const title: string = this.pendingContinueTitle;
+    this.pendingContinueSid = '';
+    this.pendingContinueTitle = '';
+    this.continueReloadPending = false;
+    this.runContinueOpenWithRetry(sid, title, 25);
+  }
+
+  /** 直达会话（带重试；容忍 SPA 侧栏渲染晚于 onPageEnd）。 */
+  private runContinueOpenWithRetry(sid: string, title: string, tries: number): void {
+    if (tries <= 0) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 直达会话重试耗尽 sid=%{public}s', sid);
+      return;
+    }
+    try {
+      this.controller.runJavaScript(buildOpenSessionScript(title, sid),
+        (err: BusinessError, result: string): void => {
+          if (err) {
+            return;
+          }
+          if (typeof result === 'string' && result.indexOf('clicked') === 0) {
+            hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 已直达会话（%{public}s）', result);
+            return;
+          }
+          setTimeout((): void => this.runContinueOpenWithRetry(sid, title, tries - 1), 400);
+        });
+    } catch (e) {
+      setTimeout((): void => this.runContinueOpenWithRetry(sid, title, tries - 1), 400);
+    }
   }
 
   /**
@@ -6712,6 +7059,8 @@ struct WebApp {
   }
 
   aboutToDisappear(): void {
+    this.nativeCaptureDisposed = true;
+    this.cancelNativeCapture();
     FloatingBallService.stopPolling();
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
@@ -6723,8 +7072,6 @@ struct WebApp {
       }
     } catch (e) { /* 注销失败不影响页面 */ }
     this.netConnection = undefined;
-    this.nativeCaptureDisposed = true;
-    this.cancelNativeCapture();
     this.closeWebActionMenu();
     this.desktopWebPicker.close();
     this.startupPageActive = false;
@@ -7308,6 +7655,25 @@ struct WebApp {
       '  if (hn !== \'127.0.0.1\' && hn !== \'localhost\' && hn !== \'[::1]\') { return; }\n' +
       script + '\n' +
       '})();';
+  }
+
+  /**
+   * 会话上报桥（同步，methodList 注册）：网页垫片报「当前会话」，供应用接续源端
+   * onContinue 取数（键与卡片直达会话同一契约：dshActiveSessionId / dshActiveSessionTitle）。
+   * fail-closed：空白/超长输入直接忽略，长度截断防脏数据。
+   */
+  private reportActiveSession(sid: string, title: string): string {
+    const cleanSid: string = typeof sid === 'string' ? sid.slice(0, 128) : '';
+    if (cleanSid.length === 0) {
+      return 'ignored';
+    }
+    const cleanTitle: string = typeof title === 'string' ? title.slice(0, 120) : '';
+    if (AppStorage.get<string>('dshActiveSessionId') !== cleanSid ||
+      AppStorage.get<string>('dshActiveSessionTitle') !== cleanTitle) {
+      AppStorage.setOrCreate<string>('dshActiveSessionId', cleanSid);
+      AppStorage.setOrCreate<string>('dshActiveSessionTitle', cleanTitle);
+    }
+    return 'ok';
   }
 
   private webDocumentStartScripts(): Array<ScriptItem> {
@@ -9018,8 +9384,10 @@ struct WebApp {
    * 只在 API≥26 求值——`uiMaterial.ImmersiveStyle` 在未实现设备上是 undefined，
    * 低版本设备提前求值会当场抛错（docs/196 闪退循环教训）。
    *
-   * 【坐标】param.x()/y() 即触点（官方口径按 vp 用，diag 记原始值备验）；
-   * anchorPosition 相对锚点（Stack 内 position(0,0)，与 Web 布局原点同点）左上角。
+   * 【坐标】官方文档（WebContextMenuParam.x()/y()）：单位 **px（物理像素）**，相对 Web 组件左上角。
+   * 2026-12-09 修复：此前直接按 vp 喂给了 anchorPosition ⇒ 菜单被按密度放大偏移、
+   * 落在右侧边栏附近而不是鼠标处。这里先 px2vp 再定位；锚点仍是 Stack 内
+   * position(0,0) 的 1x1 Column（与 Web 布局原点同点）。
    */
   private handleWebContextMenuShow(event?: OnContextMenuShowEvent): boolean {
     try {
@@ -9029,8 +9397,11 @@ struct WebApp {
       }
       const param: WebContextMenuParam = event.param;
       const result: WebContextMenuResult = event.result;
-      const px: number = param.x();
-      const py: number = param.y();
+      const pxRaw: number = param.x();
+      const pyRaw: number = param.y();
+      /* x()/y() 是物理像素；anchorPosition 吃 vp ⇒ 必须换算（2026-12-09 修复右侧偏移）。 */
+      const px: number = px2vp(pxRaw);
+      const py: number = px2vp(pyRaw);
       if (px < 0 || py < 0) {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `fallback coords x=${px} y=${py}`);
         return false;
@@ -9231,7 +9602,8 @@ struct WebApp {
       .height(22)
       .padding({ left: 7, right: 7 })
       .borderRadius(5) // token-exempt: 与官方图标按钮 hover 圆角一致
-      .backgroundColor(this.dotsPressed ? '#40808080' : this.dotsHover ? '#2E808080' : Color.Transparent)
+      .backgroundColor(this.dotsPressed ? $r('app.color.desktop_web_dots_pressed') :
+        this.dotsHover ? $r('app.color.desktop_web_dots_hover') : Color.Transparent)
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .onHover((isHover: boolean) => {
@@ -9632,13 +10004,13 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture',
-              'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag',
+            methodList: ['startPick', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture',
+              'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag',
               'openWebActionMenu', 'openWebPicker', 'updateWebPicker', 'closeWebPicker',
               'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack',
               'openCloudSync', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText',
               'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard',
-              'platformNetworkType', 'platformOcrStart'],
+              'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)
@@ -9787,6 +10159,8 @@ struct WebApp {
               this.pendingLaunchAction = '';
               this.dispatchWebAction(pending);
             }
+            /* 应用接续：页面就绪后消费落位通知（冷启动落位早于页面构造时 @Watch 不触发）。 */
+            this.flushContinueOpenAtPageEnd();
             /* 碰一碰：页面就绪，补发挂起的接收文件（docs/418） */
             this.deliverKnockFiles();
             /*
@@ -9989,7 +10363,6 @@ struct WebApp {
               confirmed: this.phase === WebPhase.BOOTING ? this.startupHostStage : this.startupWebProgress,
               scan: this.phase === WebPhase.BOOTING,
               fasterWebProgress: this.rawDeviceType === 'tablet',
-              dark: this.splashDark,
               onFullPaint: (): void => {
                 this.desktopStartupFinishing = false;
               }
@@ -9999,8 +10372,8 @@ struct WebApp {
             Progress({ value: this.progressValue, total: 100, type: ProgressType.Linear })
               .width(200)
               .height(6)
-              .color(this.splashDark ? '#FFFFFF' : '#1c2430')
-              .backgroundColor(this.splashDark ? '#2A2A2E' : '#e4e7ec')
+              .color(HarmonyColor.TEXT_PRIMARY)
+              .backgroundColor(HarmonyColor.SURFACE_TERTIARY)
               .margin({ top: 40 })
           }
         }
@@ -10078,7 +10451,7 @@ struct WebApp {
           }
           .padding({ left: 12, right: 14, top: 7, bottom: 7 })
           .borderRadius(Radius.PILL)
-          .backgroundColor('#99000000')
+          .backgroundColor($r('app.color.desktop_back_native_scrim'))
           // 只有 Button 带按钮语义，读屏才会把整颗胶囊念成可点区域。
           .accessibilityText($r('app.string.desktop_back_to_native'))
           .onClick(() => {

@@ -79,14 +79,14 @@ async function rpc(endpoint, payload) {
 /** 探测清单：全部为只读或无副作用调用 */
 const PROBES = [
   // 无参数只读端点
-  ['session/modelCatalog', { args: {} }],
+  ['models/catalog', { args: {} }],
   ['pluginInventory/list', { args: {} }],
   ['settings/describe', { args: {} }],
   ['settings/canOpenAgentPresetDirectory', { args: {} }],
   ['agentPresets/list', { args: {} }],
   ['llm/listProviders', { args: {} }],
   ['llm/listConfigurableProviders', { args: {} }],
-  ['session/canOpenWorkspacePath', { args: {} }],
+  ['desktopFiles/canOpen', { args: {} }],
   // 需要 _request 包装
   ['session/list', { args: { _request: {} } }],
   // 需要具名参数

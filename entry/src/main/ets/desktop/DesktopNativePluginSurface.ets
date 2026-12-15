@@ -12,7 +12,7 @@ import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
-  DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
+  DESKTOP_MENU_BLUR, DESKTOP_ON_ACCENT, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -6560,7 +6560,7 @@ export struct DesktopNativePluginSurface {
               .padding({ left: 12, right: 12 }).borderRadius(Radius.S)
               .backgroundColor(this.selected === row.id ? $r('sys.color.brand') : Color.Transparent)
               .border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })
-              .fontColor(this.selected === row.id ? Color.White : $r('sys.color.font_primary'))
+              .fontColor(this.selected === row.id ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
               .accessibilitySelected(this.selected === row.id)
               .accessibilityText(safeDesktopNativePluginLabel(row.label, row.id))
               .onClick((): void => { this.choose(row.id); })

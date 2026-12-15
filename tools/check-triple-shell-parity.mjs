@@ -39,8 +39,8 @@ const ROOT = process.cwd();
 const PAIRS = [['entry', 'tablet']];
 const EXTS = new Set(['.ets', '.ts', '.json', '.json5', '.txt']);
 
-/** 构建图的两个来源：本机 build-profile（gitignore）+ beta 安装模板（入库）。 */
-const PROFILE_FILES = ['build-profile.json5', 'tools/build-profile.beta.template.json5'];
+/** 构建图取本机 build-profile 与两份安装模板的并集。移动端共享面另由 check-mobile-shell-parity 校验。 */
+const PROFILE_FILES = ['build-profile.json5', 'tools/build-profile.template.json5', 'tools/build-profile.beta.template.json5'];
 
 /**
  * 历史目录登记表：目录存在但**不在构建图**里。

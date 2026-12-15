@@ -1,4 +1,5 @@
 import { FEEDBACK_CATEGORIES, FeedbackCategory, Fs, Radius } from 'appstate';
+import { DESKTOP_ON_ACCENT } from './DesktopSurfaceTokens';
 
 @Component
 export struct DesktopFeedbackDialog {
@@ -43,7 +44,7 @@ export struct DesktopFeedbackDialog {
             .border({ width: 0.5, radius: 8, color: this.category === option.id ? $r('sys.color.brand') :
               $r('app.color.workspace_border') })
             .backgroundColor(this.category === option.id ? $r('sys.color.brand') : Color.Transparent)
-            .fontColor(this.category === option.id ? Color.White : $r('sys.color.font_primary'))
+            .fontColor(this.category === option.id ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
             .fontSize(Fs.COMPACT).enabled(!this.sending)
             .accessibilitySelected(this.category === option.id)
             .onClick((): void => { this.category = this.category === option.id ? '' : option.id; }).hoverEffect(HoverEffect.Auto)

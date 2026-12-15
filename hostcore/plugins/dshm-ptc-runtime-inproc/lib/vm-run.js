@@ -276,6 +276,30 @@ function bindingFailure(ErrorClass, realmError, memberName, message) {
 }
 
 /**
+ * 「无损 JSON」的**宽松归一化**（跨 realm 边界的实际语义）。
+ *
+ * 【为什么需要】宿主工具结果是普通对象，常带可选字段（值为 `undefined`）或非纯对象；
+ * 严格 `snapshotJsonValue` 会整体判失败，模型侧就得到
+ * `binding resolution must be lossless JSON`（Issue #20：所有返回对象的工具全挂，
+ * 只有返回字符串的能过）。跨进程边界本来就会经过一次序列化，等价于 JSON 往返：
+ * 对象里的 `undefined` 键被丢弃、数组空位变 `null`、`Date` 变 ISO 串。
+ *
+ * 【边界】无法序列化（循环引用、BigInt、函数返回值等）时仍返回 `undefined`，
+ * 上层继续抛原有的 `binding ... must be lossless JSON`，不掩盖真正的错误类型。
+ * @param value - 候选值。
+ * @returns 归一化后的纯 JSON 快照；不可序列化时 `undefined`。
+ */
+function normalizeJsonValue(value) {
+	try {
+		const text = JSON.stringify(value);
+		if (text === undefined) return undefined;
+		return snapshotJsonValue(JSON.parse(text));
+	} catch {
+		return undefined;
+	}
+}
+
+/**
  * 建一个 binding 命名空间对象：null 原型（`__proto__`/`constructor`/`toString`
  * 都只是普通自有属性，绝不与原型链相撞 —— 缝的 `types.d.ts:41-47` 明文要求），
  * 每个成员是 async 包装：
@@ -310,6 +334,11 @@ function makeNamespace(namespace, ErrorClass, realmError, state) {
 					detached = undefined;
 				}
 				if (detached === undefined) {
+					/* 宽松归一化：模型写的对象字面量常带 undefined 字段（#20），
+					 * JSON 往返等价于官方跨线编码；仍不可序列化才判失败。 */
+					detached = normalizeJsonValue(args);
+				}
+				if (detached === undefined) {
 					throw bindingFailure(ErrorClass, realmError, name, "binding arguments must be lossless JSON");
 				}
 				let resolution;
@@ -323,6 +352,12 @@ function makeNamespace(namespace, ErrorClass, realmError, state) {
 					snapshot = snapshotJsonValue(resolution);
 				} catch {
 					snapshot = undefined;
+				}
+				if (snapshot === undefined) {
+					/* Issue #20：对象结果里一个 undefined 字段就让整次调用失败。
+					 * 先按 JSON 往返归一化（丢 undefined 键 / 空位变 null），
+					 * 仍不可序列化才判失败。 */
+					snapshot = normalizeJsonValue(resolution);
 				}
 				if (snapshot === undefined) {
 					throw bindingFailure(ErrorClass, realmError, name, "binding resolution must be lossless JSON");

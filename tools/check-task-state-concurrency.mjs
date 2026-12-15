@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
+// Host writes to HarmonyOS sandbox paths even when the VM runs on Windows.
+import { posix as path } from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const source = readFileSync(new URL('../hostcore/app/main.js', import.meta.url), 'utf8');
 
-function harness(text, previous = null) {
+export function harness(text, previous = null) {
   const start = text.indexOf("      const taskStateFile = path.join(HOME_DIR, 'task-state.json');");
   const end = text.indexOf('\n    }', text.indexOf("void refreshBalance('turn-end')", start));
   assert.ok(start >= 0 && end > start, 'production handler boundaries');
@@ -48,7 +49,7 @@ function harness(text, previous = null) {
     ' running: [...tasks.values()].filter(task => task.active).length });' +
     '\nthis.closedKeys = () => [...closedTasks];', context);
   return {
-    writes, logs, running: context.running, retained: context.retained, closedKeys: context.closedKeys,
+    current: () => context.current, writes, logs, running: context.running, retained: context.retained, closedKeys: context.closedKeys,
     last: () => writes.at(-1),
     emit: (sid, type, turn, kind = 'completed') => {
       now += 1000;

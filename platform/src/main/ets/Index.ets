@@ -18,6 +18,7 @@ export { NotifyPriority, NotifySlot } from './notify/NotifyTypes';
 export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/NotifyTypes';
 
 // ── 后台保活 ──
+export { BackgroundTransfer } from './notify/BackgroundTransfer';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
 
@@ -53,8 +54,6 @@ export {
   readDeviceFacts,
   readFamilyModel,
   isFoldableDevice,
-  isDesktopPcSeries,
-  isDesktopPcSeriesFull,
   // 【2026-10-28】折叠屏适配：宽度断点（单列/双列/多列）+ 单屏形态判定 + 现场快照。
   // 判据用"物理折叠态 + 宽度"，**不**用 FoldDisplayMode（SDK 注释写明内外屏对应哪个 mode
   // 随机型不同）。调用点：WebApp 的 platformForm()（单屏 ⇒ 答 phone ⇒ 设置面板手机化）、
@@ -73,10 +72,9 @@ export { WindowChrome, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_
 export type { DeviceFacts } from './system/DeviceFacts';
 
 // ── 闪控球（悬浮球）壳层服务（2026-12-07）──
-export { FloatingBallService } from './system/FloatingBall';
+export { FloatingBallService, fetchFloatingStatus } from './system/FloatingBall';
 export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
-
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
 export { immersiveMaterialOf, dialogMaterial, shellMaterial, controlMaterial, composerMaterial, composerButtonMaterial,
   actionButtonMaterial }
@@ -114,6 +112,9 @@ export {
   probePathWritable,
   publicDownloadFolder,
   requestPublicDirectoryPermission,
+  /* 【2026-12-13】现有权限面里的 user_grant（Download 目录）运行期补授权：
+   * 全新安装不会自动授予，缺了它 PC/平板新建工作区必失败（见 FilePicker.ets 注释）。 */
+  ensurePublicDownloadPermission,
   shouldAutoFallbackFolderPicker,
   // 【2026-10-06】手持档的采纳判据（手机/平板：picker 给的目录授权**只活一次进程** ⇒ 还要过
   // "持久授权"这道闸；2in1/PC 不受影响）。理由与真机原始读数见 FilePicker.ets 的 isHandheldForm()。

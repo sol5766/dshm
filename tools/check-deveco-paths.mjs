@@ -39,6 +39,23 @@ const SKIP_DIRS = new Set(['node_modules', '__pycache__', '.git', 'dist', 'oh_mo
 const VIOLATION = /(['"`])[A-Za-z]:[\\/][^'"`\n]*DevEco Studio[^'"`\n]*\1/
 
 /**
+ * 违规形态（2026-12-13，规划 §6.2 扩展）：写死鸿蒙 PC 的 hnp CLT 根。
+ * 这个目录名带版本号（`hmos-clt_1.0.0`），CLT 升级后同样当场失效 ⇒ 与 Windows 安装根同罪。
+ * 允许的写法：把 `/data/service/hnp/hmos-clt.org` 当**基目录**、再用 readdir + 前缀过滤。
+ */
+const VIOLATION_POSIX = /(['"`])(?:[^'"`\n]*)?\/data\/service\/hnp\/hmos-clt\.org\/hmos-clt_[0-9][^'"`\n]*\1/
+
+/**
+ * 白名单：**解析口与引导入口**必须知道这个基目录（否则没法发现 CLT）。
+ * 只登记实现发现逻辑的这三个文件；其它任何脚本出现写死路径仍判红。
+ */
+const WHITELIST = new Set([
+  'tools/lib/deveco-home.mjs',
+  'tools/deveco.mjs',
+  'tools/deveco',
+])
+
+/**
  * 逐行扫一份文本，返回违规行（1-based 行号）。
  * 纯函数，供自检注入样例 —— 判定逻辑和真跑是同一份。
  */
@@ -63,7 +80,7 @@ export function scanText(text) {
       continue
     }
     if (t.startsWith('//') || t.startsWith('#') || t.startsWith('*') || t.startsWith('<!--')) continue
-    if (VIOLATION.test(line)) hits.push({ line: i + 1, text: t })
+    if (VIOLATION.test(line) || VIOLATION_POSIX.test(line)) hits.push({ line: i + 1, text: t })
   }
   return hits
 }
@@ -91,6 +108,7 @@ function listFiles(dir) {
 function scanDir(root) {
   const bad = []
   for (const f of listFiles(root)) {
+    if (WHITELIST.has(relative(REPO, f).replace(/\\/g, '/'))) continue
     let text
     try {
       text = readFileSync(f, 'utf8')
@@ -131,6 +149,16 @@ function selfTest() {
       body: "const java = devecoPath(join('jbr', 'bin', 'java.exe'))\n",
       want: 0,
     },
+    {
+      name: '写死 hnp 的 CLT 版本目录（必须判红）',
+      body: "const root = '/data/service/hnp/hmos-clt.org/" + 'hmos-clt_' + "1.0.0'\n",
+      want: 1,
+    },
+    {
+      name: '把 hnp 当基目录再前缀过滤（必须判绿）',
+      body: "for (const n of readdirSync('/data/service/hnp/hmos-clt.org')) { if (!n.startsWith('hmos-clt_')) continue }\n",
+      want: 0,
+    },
   ]
   let failed = 0
   for (const c of cases) {
@@ -158,9 +186,9 @@ if (!existsSync(toolsDir)) {
   console.error(`环境受限：找不到 ${toolsDir}`)
   process.exit(3)
 }
-const bad = scanDir(toolsDir)
+const bad = scanDir(toolsDir).concat(scanDir(join(REPO, 'hostcore')))
 if (bad.length === 0) {
-  console.log(`✅ 通过：扫了 ${listFiles(toolsDir).length} 个脚本，没有写死的 DevEco 安装根。`)
+  console.log(`✅ 通过：扫了 ${listFiles(toolsDir).length + listFiles(join(REPO, 'hostcore')).length} 个脚本，没有写死的 DevEco 安装根。`)
   console.log('   需要 DevEco 自带工具时，用 tools/lib/deveco-home.mjs（node 侧）或')
   console.log('   tools/lib/deveco-home.ps1（PowerShell 侧）；可用环境变量 DEVECO_HOME 指定安装根。')
   process.exit(0)

@@ -328,6 +328,7 @@ export type { SessionJob } from './model/Jobs';
 // ── HarmonyTheme（P1.5：Web 语义 → HarmonyOS 视觉的映射层） ──
 export {
   harmonyTokenFor,
+  HarmonyAppColor,
   HarmonyBorder,
   HarmonyColor,
   HarmonyElevation,

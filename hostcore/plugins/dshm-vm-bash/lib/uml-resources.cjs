@@ -26,9 +26,8 @@ const MIN_CPUS = 1;
 const MAX_CPUS = 6;
 const MIN_MEMORY_MIB = 512;
 const MAX_MEMORY_MIB = 3072;
-const MEMORY_HEADROOM_MIB = 640;
-const MEMORY_STEP_MIB = 256;
-const MEMORY_SHARE = 0.4;
+const DEFAULT_CPUS = 4;
+const DEFAULT_MEMORY_MIB = 1024;
 
 /** 读 `/proc/meminfo` 的一个字段（MiB）；读不到返回 null。 */
 function meminfoMib(field) {
@@ -82,41 +81,22 @@ function planUmlResources(options) {
 
   const notes = [];
 
-  /* ── vCPU ───────────────────────────────────────────────────────────── */
   const overrideCpus = positiveInt(env.DSHM_UML_CPUS);
-  let cpus;
-  if (overrideCpus !== null) {
-    cpus = clamp(overrideCpus, MIN_CPUS, Math.min(clamp(hostCpus - 2, MIN_CPUS, MAX_CPUS), availableMib === null || availableMib < 2048 ? 2 : MAX_CPUS));
-    notes.push(`vCPU=${cpus}（DSHM_UML_CPUS 覆盖）`);
-  } else {
-    cpus = clamp(hostCpus - 2, MIN_CPUS, MAX_CPUS);
-    notes.push(`vCPU=${cpus}（宿主 ${hostCpus} 核 −2，夹在 ${MIN_CPUS}..${MAX_CPUS}）`);
-    if (availableMib !== null && availableMib < 2048 && cpus > 2) {
-      cpus = 2;
-      notes.push('可用内存 <2048 MiB ⇒ vCPU 压到 2');
-    }
-  }
-
-  /* ── 内存 ───────────────────────────────────────────────────────────── */
-  const totalCap = totalMib === null ? MAX_MEMORY_MIB
-    : Math.min(MAX_MEMORY_MIB, Math.max(MIN_MEMORY_MIB, Math.floor(totalMib / 2)));
   const overrideMem = positiveInt(env.DSHM_UML_MEMORY_MIB);
-  let memoryMib;
-  if (overrideMem !== null) {
-    const availableCap = availableMib === null ? MIN_MEMORY_MIB : Math.max(MIN_MEMORY_MIB, availableMib - MEMORY_HEADROOM_MIB);
-    memoryMib = clamp(overrideMem, MIN_MEMORY_MIB, Math.min(totalCap, availableCap));
-    notes.push(`内存=${memoryMib} MiB（DSHM_UML_MEMORY_MIB 覆盖）`);
-  } else if (availableMib === null) {
-    memoryMib = Math.min(1024, totalCap);
-    notes.push(`内存=${memoryMib} MiB（读不到 MemAvailable ⇒ 保守值）`);
-  } else {
-    const budget = Math.max(0, availableMib - MEMORY_HEADROOM_MIB);
-    const raw = Math.floor((budget * MEMORY_SHARE) / MEMORY_STEP_MIB) * MEMORY_STEP_MIB;
-    memoryMib = clamp(raw, MIN_MEMORY_MIB, totalCap);
-    notes.push(`内存=${memoryMib} MiB（可用 ${availableMib} MiB −余量 ${MEMORY_HEADROOM_MIB} ×${MEMORY_SHARE}，上限 ${totalCap}）`);
-  }
+  const cpus = overrideCpus === null
+    ? DEFAULT_CPUS
+    : clamp(overrideCpus, MIN_CPUS, MAX_CPUS);
+  notes.push(overrideCpus === null
+    ? `vCPU=${cpus}（移动端默认）`
+    : `vCPU=${cpus}（DSHM_UML_CPUS 覆盖）`);
+  const memoryMib = overrideMem === null
+    ? DEFAULT_MEMORY_MIB
+    : clamp(overrideMem, MIN_MEMORY_MIB, MAX_MEMORY_MIB);
+  notes.push(overrideMem === null
+    ? `内存=${memoryMib} MiB（移动端默认）`
+    : `内存=${memoryMib} MiB（DSHM_UML_MEMORY_MIB 覆盖）`);
 
-  const tier = cpus >= 4 && memoryMib >= 2048 ? 'performance' : 'economy';
+  const tier = cpus >= DEFAULT_CPUS && memoryMib >= DEFAULT_MEMORY_MIB ? 'performance' : 'economy';
   return {
     cpus,
     memoryMib,
@@ -135,5 +115,6 @@ module.exports = {
   MAX_CPUS,
   MIN_MEMORY_MIB,
   MAX_MEMORY_MIB,
-  MEMORY_HEADROOM_MIB,
+  DEFAULT_CPUS,
+  DEFAULT_MEMORY_MIB,
 };

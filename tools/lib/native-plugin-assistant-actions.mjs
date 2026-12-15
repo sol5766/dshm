@@ -72,7 +72,7 @@ import assert from 'node:assert/strict';
  * · 本文件只清空已核对的 `turnNavigationItems` 与 `railItems`；`turnOutline` 本身
  *   没有逐字锚点，未单独门控。原生页最终只露 `[data-dshm-native-assistant-actions]`
  *   仍需要伴生侧 CSS（另一会话）配合，本垫片不声称已经完成像素级隐藏。
- * · 锚点逐字来自 0.2.3-alpha.3+dshm.28 的编译产物。ChatView 的函数签名、
+ * · 锚点复核 0.2.3-alpha.3+dshm.28 和 0.3.0-rc.2+dshm.40 的编译产物。ChatView 的函数签名、
  *   entries 行、navigation 行已经核对；TurnTailNodeView 的标准 props 签名与
  *   closing 守卫来自同版本 stock 源码，由 `--self-test` 的 pinned core 分支
  *   对真实唯一锚点复核。锚点不唯一 / 不在所属函数里即 fail-loud，绝不猜。
@@ -118,6 +118,27 @@ const RAIL_PATCHED = RAIL_MARKER
   + 'const railItems=(0,react.useMemo)('
   + '()=>dshmAssistant!==null?[]:mergeTurnRailItems(turnNavigationItems,turnOutline),'
   + '[turnNavigationItems,turnOutline,dshmAssistant!==null]);';
+
+// rc.2 hides inherited outline rows when history is folded. Keep the upstream
+// callback and its dependencies intact for every non-assistant view.
+const FOLDED_RAIL_ANCHOR = 'const railItems=(0,react.useMemo)('
+  + '()=>mergeTurnRailItems(turnNavigationItems,inheritedFolded?void 0:turnOutline),'
+  + '[turnNavigationItems,turnOutline,inheritedFolded]);';
+const FOLDED_RAIL_PATCHED = RAIL_MARKER + FOLDED_RAIL_ANCHOR
+  .replace('()=>', '()=>dshmAssistant!==null?[]:')
+  .replace(']);', ',dshmAssistant!==null]);');
+
+function patchRail(source) {
+  const patched = source.includes(RAIL_MARKER);
+  const variants = [[RAIL_ANCHOR, RAIL_PATCHED], [FOLDED_RAIL_ANCHOR, FOLDED_RAIL_PATCHED]];
+  const hits = variants.flat().reduce((total, text) => total + countHits(source, text), 0);
+  if (hits !== 1 || countHits(source, RAIL_MARKER) > 1) {
+    throw new Error('[pack-core] Native plugin assistant-actions ChatView rail anchor changed: hits=' + hits + ', expected 1');
+  }
+  const match = variants.find(pair => source.includes(pair[patched ? 1 : 0]));
+  if (!match) throw new Error('[pack-core] ChatView rail marker does not match a reviewed patch');
+  return patchOnce(source, RAIL_MARKER, match[0], match[1], 'ChatView rail', 'ChatView');
+}
 
 // ── ③ TurnTailNodeView 唯一签名：把标准 props 里的 sessionId 解构出来 ──────
 const TURNTAIL_PROPS = '{node,openFile,forkAt,renderSlot,t,useAccess,useChat,usePerformanceUsage}';
@@ -484,6 +505,9 @@ const FLOW_SPREAD = '...' + FLOW_VALUE;
 const FLOW_TAG = FLOW_MARKER + FLOW_ANCHOR + FLOW_SPREAD + ',';
 
 const USER_BEFORE_ANCHOR = 'function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,t}){const data=node.data;';
+// rc.2 passes renderSlot for conversation.chat.user-actions. Preserve the stock
+// branch after data=node.data, including its renderActions callback.
+const USER_ACTIONS_ANCHOR = 'function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,renderSlot,t}){const data=node.data;';
 const USER_BEFORE_CHAIN_CALL = "renderSlotChain('conversation.chat.user.before',"
   + '{source:data.source,kind:node.kind},{fallback:null})';
 /*
@@ -750,14 +774,7 @@ export function nativePluginAssistantActionsViewSource(source) {
     'ChatView navigation',
     'ChatView',
   );
-  const withRail = patchOnce(
-    withNav,
-    RAIL_MARKER,
-    RAIL_ANCHOR,
-    RAIL_PATCHED,
-    'ChatView rail',
-    'ChatView',
-  );
+  const withRail = patchRail(withNav);
   return patchOnce(
     withRail,
     FLOW_MARKER,
@@ -789,8 +806,13 @@ function migrateUserBefore(source) {
     [USER_BEFORE_HOOK_V4, USER_BEFORE_HOOK_V4_UNGUARDED],
     'UserMessageNodeView chain',
   );
-  return upgraded ?? patchOnce(
-    source, USER_BEFORE_MARKER, USER_BEFORE_ANCHOR, USER_BEFORE_HOOK, 'UserMessageNodeView chain',
+  if (upgraded !== undefined && upgraded !== null) return upgraded;
+  if (source.includes(USER_BEFORE_ANCHOR) && source.includes(USER_ACTIONS_ANCHOR)) {
+    throw new Error('[pack-core] Native plugin assistant-actions UserMessageNodeView chain anchor changed: hits=2');
+  }
+  const anchor = source.includes(USER_ACTIONS_ANCHOR) ? USER_ACTIONS_ANCHOR : USER_BEFORE_ANCHOR;
+  return patchOnce(
+    source, USER_BEFORE_MARKER, anchor, USER_BEFORE_HOOK, 'UserMessageNodeView chain',
   );
 }
 
@@ -853,6 +875,14 @@ const assistantNode = ({
 });
 
 function selfTest() {
+  const stockActions = 'const userActions=renderSlot("conversation.chat.user-actions",{messageId:data.messageId});}';
+  for (const signature of [USER_BEFORE_ANCHOR, USER_ACTIONS_ANCHOR]) {
+    const once = migrateUserBefore(signature + stockActions);
+    assert.equal(once, USER_BEFORE_HOOK + stockActions);
+    assert.equal(migrateUserBefore(once), once);
+  }
+  assert.throws(() => migrateUserBefore(USER_BEFORE_ANCHOR + USER_ACTIONS_ANCHOR), /hits=2/);
+  assert.throws(() => migrateUserBefore(USER_ACTIONS_ANCHOR.replace('renderSlot,t', 'other,t')), /hits=0/);
   const viewFixture = `${CHATVIEW_ANCHOR}${ENTRIES_HEAD}${NAV_ANCHOR}${RAIL_ANCHOR}`
     + FLOW_ANCHOR + '"data-chat-motion":void 0}';
   const tailFixture = `${TURNTAIL_SIGNATURE_ANCHOR}`
@@ -875,6 +905,28 @@ function selfTest() {
     'mode must only blank the rail callback');
   assert.ok(viewOnce.includes('[turnNavigationItems,turnOutline,dshmAssistant!==null]'),
     'rail deps must gate the same boolean');
+  const foldedFixture = viewFixture.replace(RAIL_ANCHOR, FOLDED_RAIL_ANCHOR);
+  const foldedOnce = nativePluginAssistantActionsViewSource(foldedFixture);
+  assert.ok(foldedOnce.includes(FOLDED_RAIL_PATCHED));
+  assert.equal(nativePluginAssistantActionsViewSource(foldedOnce), foldedOnce);
+  assert.throws(() => nativePluginAssistantActionsViewSource(foldedFixture + RAIL_ANCHOR), /hits=2/);
+  assert.throws(() => nativePluginAssistantActionsViewSource(
+    foldedFixture.replace('turnOutline,inheritedFolded]', 'turnOutline]')), /hits=0/);
+  const rail = new Function('react', 'mergeTurnRailItems', 'turnNavigationItems', 'turnOutline',
+    'inheritedFolded', 'dshmAssistant', FOLDED_RAIL_PATCHED + 'return railItems;');
+  for (const folded of [false, true]) {
+    for (const assistant of [null, {}]) {
+      let memoCalls = 0;
+      const react = { useMemo(fn, deps) {
+        memoCalls++;
+        assert.deepEqual(deps, ['nav', 'outline', folded, assistant !== null]);
+        return fn();
+      } };
+      const result = rail(react, (...args) => args, 'nav', 'outline', folded, assistant);
+      assert.equal(memoCalls, 1);
+      assert.deepEqual(result, assistant ? [] : ['nav', folded ? undefined : 'outline']);
+    }
+  }
   assert.ok(viewOnce.includes('const groupedEntries=useConversation('), 'grouped entries must stay byte-identical');
   assert.ok(viewOnce.includes('const entries=(0,react.useMemo)('), 'entries must stay a memo');
   assert.ok(viewOnce.includes('dshmAssistant!==null?dshmAssistant.entries:'), 'mode must swap in the single entry');
@@ -1518,7 +1570,7 @@ function selfTest() {
       assert.ok(patched.includes(HELPER_BLOCK), 'pinned helper must be current');
       assert.ok(patched.includes(VIEW_HOOK), 'pinned view hook must be current');
       assert.ok(patched.includes(TAIL_HOOK), 'pinned tail must be current');
-      for (const marker of [HELPER_MARKER, VIEW_MARKER, NAV_MARKER, TAIL_MARKER,
+      for (const marker of [HELPER_MARKER, VIEW_MARKER, NAV_MARKER, RAIL_MARKER, TAIL_MARKER,
         TAIL_SESSION_MARKER, FLOW_MARKER]) {
         assert.equal(patched.split(marker).length - 1, 1, `pinned assistant-actions: ${marker} must appear once`);
       }

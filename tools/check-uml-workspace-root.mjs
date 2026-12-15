@@ -134,8 +134,28 @@ try {
     problems.push('env 有绝对路径时未以 env 为准');
   }
   if (exec.readUmlRoot({}) !== null) problems.push('sandbox 为空时不该猜出授权根');
-  for (const wide of ['/', '/storage', '/data', '/storage/Users/currentUser', path.join(base, 'Download')]) {
+  for (const wide of ['/', path.parse(base).root, path.join(base, 'Download'), path.join(base, 'Downloads')]) {
     if (!exec.isForbiddenRoot(wide)) problems.push(`过宽根未被拒绝：${wide}`);
+  }
+  // 设备使用 POSIX。Windows 的 path.normalize('/storage') 会换成反斜杠，
+  // 因此单独用设备路径语义回放原函数，真实临时目录测试仍执行本机导出。
+  const deviceRoot = source => new Function('path', 'return (' + source + ')')(path.posix);
+  const checkDeviceRoots = fn => {
+    const rejected = ['/', '/storage', '/data', '/sdcard', '/storage/Users', '/storage/Users/currentUser',
+      '/storage/Users/currentUser/Download', '/data/work/..', '/STORAGE/', '/storage/Users/currentUser/Downloads/'];
+    const allowed = ['/storage/Users/currentUser/Download/com.dshm.dshmbeta', '/data/storage/el2/base/files/workspace'];
+    return [...rejected.filter(root => !fn(root)), ...allowed.filter(root => fn(root))];
+  };
+  const original = exec.isForbiddenRoot.toString();
+  const check = process.platform === 'win32' ? deviceRoot(original) : exec.isForbiddenRoot;
+  for (const root of checkDeviceRoots(check)) problems.push(`设备授权根判据错误：${root}`);
+  if (process.argv.includes('--self-test')) {
+    for (const root of ['/storage', '/data', '/sdcard', '/storage/users', '/storage/users/currentuser']) {
+      const mutant = original.replace("'" + root + "'", "'/disabled'");
+      if (mutant === original || checkDeviceRoots(deviceRoot(mutant)).length === 0) {
+        problems.push(`删除设备根限制未判红：${root}`);
+      }
+    }
   }
 } finally {
   fs.rmSync(base, { recursive: true, force: true });

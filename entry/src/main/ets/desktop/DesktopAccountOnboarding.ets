@@ -3,6 +3,7 @@ import { KeyCode } from '@kit.InputKit';
 import { desktopAccountLocale } from './DesktopAccountClient';
 import { motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
+import { DESKTOP_ON_ACCENT } from './DesktopSurfaceTokens';
 
 export type DesktopAccountOnboardingStep = 'welcome' | 'credit' | 'purpose' | 'process';
 export type DesktopAccountOnboardingPurpose = '' | 'office' | 'development' | 'both';
@@ -140,7 +141,7 @@ export struct DesktopAccountOnboarding {
       .backgroundColor(primary ? $r('sys.color.brand') : $r('app.color.workspace_panel'))
       .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
       .borderRadius(Radius.M)
-      .fontColor(primary ? Color.White : $r('sys.color.font_primary'))
+      .fontColor(primary ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
       .enabled(enabled && !this.finishing).onClick(onAction).hoverEffect(HoverEffect.Auto)
   }
 

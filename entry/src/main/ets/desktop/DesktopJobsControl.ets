@@ -20,6 +20,7 @@ interface DesktopJobsSectionState {
   settledMore: boolean;
 }
 
+const JOB_STOP_ARMED_FILL: string = '#1FCF2D2D';
 const OUTPUT_LIMIT: number = 65536;
 const FOLD_ROWS: number = 5;
 
@@ -765,7 +766,7 @@ struct DesktopJobPanelRow {
     }.key('desktopJobsStop-' + this.job.id).height(this.stopState === 'armed' ? 20 : 24)
       .constraintSize({ minWidth: 24 }).borderRadius(this.stopState === 'armed' ? 8 : 4)
       .padding({ left: this.stopState === 'armed' ? 6 : 0, right: this.stopState === 'armed' ? 6 : 0 })
-      .backgroundColor(this.stopState === 'armed' ? '#1FCF2D2D' : Color.Transparent)
+      .backgroundColor(this.stopState === 'armed' ? JOB_STOP_ARMED_FILL : Color.Transparent)
       .enabled(this.stopState !== 'pending')
       .accessibilityText(this.stopState === 'armed' || this.stopState === 'failed' ? this.stopTitle() :
         $r('app.string.desktop_jobs_kill_stop_aria', this.job.label))

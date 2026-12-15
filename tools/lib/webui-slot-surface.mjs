@@ -76,7 +76,8 @@ export function braceBody(source, openIndex) {
 function readDecoration(body) {
   const decoration = { kind: 'unknown', scope: '' };
   let depth = 0;
-  const lines = body.split('\n');
+  // A compact declaration may place kind and scope on the same line.
+  const lines = body.split(/[;\n]/);
   for (const line of lines) {
     const trimmed = line.trim();
     if (depth === 0) {

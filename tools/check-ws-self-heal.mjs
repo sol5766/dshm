@@ -69,8 +69,8 @@ ok(src.includes('this.scheduleSelfHeal();'), 'A3 maintain() 失败后确实调�
 // ── 2. 动态：把 mux 客户端跑起来，数真实连接尝试次数 ─────────────────────
 /**
  * 从源码里截出 `RemoteStreamMuxClient` 类体，在一个最小外壳里执行。
- * 该类的依赖只有：RemoteStreamCarrierError / UPLINK_DONE / Deque / remoteStreamUrl /
- * WebSocket 全局。我们用桩替代，只关心"发起了几次 openSocket"。
+ * 保留核心真实错误类型与错误分类。用本地桩代替队列、地址与
+ * WebSocket 全局，观察"发起了几次 openSocket"。
  */
 function extractClass(text, className) {
   const start = text.search(new RegExp(`var ${className}\\s*=\\s*class\\s*\\{`));
@@ -97,13 +97,19 @@ function buildHarness(classText, { stripSelfHeal }) {
   }
   // 同时抽出 StreamInbox（open() 会用到）
   const inbox = extractClass(src, 'StreamInbox') ?? '';
+  // Use the bundle's error hierarchy and discriminator. rc.2 adds a socket-loss
+  // subclass with lostGeneration, while alpha.3 uses the base class directly.
+  const remoteError = src.match(/function remoteErrorOf\(value\)\{[^{}]*\}/g);
+  const carriers = src.match(/const REMOTE_STREAM_CARRIER_CODE=[^;]+;.*?(?=const UPLINK_DONE=)/g);
+  if (remoteError?.length !== 1 || carriers?.length !== 1 ||
+      !carriers[0].includes('function isRemoteStreamCarrierFailure(') ||
+      (classText.includes('RemoteStreamSocketLostError') && !carriers[0].includes('var RemoteStreamSocketLostError='))) {
+    throw new Error('Remote stream carrier error definitions changed');
+  }
   return `
 const REMOTE_STREAM_MUX_PATH = "/api/remote.mux";
-class RemoteStreamCarrierError extends Error {}
-// 0.2.3 起 maintain() 用模块级 isRemoteStreamCarrierFailure() 判载体错误（真实实现查
-// error.code===REMOTE_STREAM_CARRIER_CODE）。harness 的 CarrierError 桩不带 code 字段，
-// 等价判据就是 instanceof —— 对"数重试次数"的判据面无差别。
-function isRemoteStreamCarrierFailure(error) { return error instanceof RemoteStreamCarrierError; }
+${remoteError[0]}
+${carriers[0]}
 const UPLINK_DONE = { value: void 0, done: true };
 class Deque {
   constructor() { this.items = []; }

@@ -7016,6 +7016,22 @@ function checkComposerDock(source) {
  * pack 补丁 fixture：只给 `.headerUtilities` owner 加会话范围属性，锚点唯一。
  * 连带证明 idempotent（第二次原样返回）与 fail loudly（锚点/符号缺失即抛）。
  */
+function checkSessionActivitySurface(source) {
+  const readNode = source.slice(source.indexOf('function sessionPanelFactoryVisible('),
+    source.indexOf('function externalSessionPanelSectionIds('));
+  const visible = { isConnected: true, getAttribute: () => null, hasAttribute: () => false };
+  const activity = { ...visible, hasAttribute: key => key === 'data-dshm-activity-details' };
+  const read = runInNewContext('const SESSION_PANEL_DETAILS_SELECTOR = "[data-session-panel-details]";\n' +
+    readNode + '\nsessionPanelFactoryNode');
+  const select = nodes => read({ querySelectorAll: () => nodes }, '[data-session-panel-details]');
+  assert.equal(select([activity]), null, 'activity hover is not evidence of a third-party PanelDetails factory');
+  assert.equal(select([activity, visible]), visible);
+  for (const attr of ['owner', 'details', 'icon']) {
+    assert.ok(source.includes('[data-dshm-activity-' + attr + '="foreign"]'), 'missing foreign session guard ' + attr);
+  }
+  assert.ok(source.includes('[data-dshm-activity-details="current"]{visibility:visible!important;z-index:110!important}'));
+}
+
 function checkSessionHeaderPatch() {
   const fixture = 'const a=(0,react_jsx_runtime.jsxs)(`div`,{className:ConversationRoot_module_css_default.headerUtilities,children:[renderSlot(`conversation.session.header.utilities`,{}),renderFactorySlot(`contextMenu.button`,{target:{kind:`sessionHeader`,value:{sessionId}},label:t(`header.more`),size:`sm`})]});'
     + 'const b={className:ConversationRoot_module_css_default.body,"data-conversation-content":``,"data-conversation-session":sessionId};';
@@ -10385,6 +10401,7 @@ checkConversationBodyOverlay(conversationPane);
 checkNativeMenuCapturedTargets(original);
 checkShellOverlayCapturedTargets(original);
 checkInvalidMenuTarget(original);
+checkSessionActivitySurface(original);
 checkSessionHeaderPatch();
 checkSessionHeaderPanelPatch();
 checkInputTriggerMenu(original);
@@ -15328,6 +15345,53 @@ function checkConversationChatFlow(source) {
     run.dispose();
   }
 
+  // 选区子槽没有自己的 text-interaction 注册，依赖原版 quote 的真实选区与回调。
+  const actions = 'conversation.chat.selection-actions';
+  const interactions = 'conversation.chat.text-interaction';
+  const quote = { module: '@deepseek-ai/dsh-message-quotes', options: { key: 'quote' } };
+  const action = { module: '@third/selection', options: { id: 'read' } };
+  const selectionLedger = { [actions]: [action], [interactions]: [quote] };
+  const selectionTree = { flowPlugin: 'dsh-client-ui-chat', flowContent: true };
+  {
+    const run = runFlow({ ledger: selectionLedger, tree: selectionTree });
+    assert.equal(run.snapshot.ready, true, 'selection-actions alone must activate the original quote surface');
+    assert.equal(run.snapshot.regionBody, true);
+    assert.equal(run.snapshot.regionSlot, actions);
+    assert.equal(run.snapshot.regionPlugin, action.module);
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-chat-flow-target'), action.module);
+    assertNoMarker(run.tree.title, 'selection title');
+    assertNoMarker(run.tree.input, 'selection input');
+    run.dispose();
+    assertNoMarker(run.tree.scroll, 'selection target after unload');
+  }
+  for (const options of [
+    { ledger: { [interactions]: [quote] } },
+    { ledger: { [actions]: [action] } },
+    { ledger: { ...selectionLedger, [actions]: [{ ...action, abdicated: true }] } },
+    { ledger: { ...selectionLedger, [actions]: [{ ...action, module: '@deepseek-ai/dsh-message-quotes' }] } },
+    { ledger: { ...selectionLedger, [interactions]: [{ ...quote, options: { key: 'other' } }] } },
+    { ledger: selectionLedger, omitEntriesOfSlot: true },
+    { ledger: selectionLedger, tree: { ...selectionTree, flowContent: false } },
+  ]) {
+    const run = runFlow({ tree: selectionTree, ...options });
+    assertNativeFallback(run, 'unavailable selection owner, registration or content');
+    run.dispose();
+  }
+  {
+    const run = runFlow({ ledger: selectionLedger, tree: { ...selectionTree, session: 'session-B' } });
+    assert.equal(run.snapshot.ready, false);
+    assert.equal(run.snapshot.regionBody, false);
+    assertNoMarker(run.tree.scroll, 'foreign selection target');
+    run.dispose();
+  }
+  {
+    const run = runFlow({ tree: selectionTree, ledger: {
+      ...selectionLedger, [interactions]: [quote, { module: '@third/text', options: { key: 'main' } }]
+    } });
+    assert.equal(run.snapshot.regionSlot, interactions, 'existing text interaction takes precedence');
+    run.dispose();
+  }
+
   // ④ fence：hoc 胜出注册 + 目标会话内带内容的真实围栏层命中；内层第三方 HOC 层给出真实模块。
   {
     const run = runFlow({
@@ -18456,6 +18520,11 @@ if (process.argv.includes('--self-test')) {
     'self-test: expected text-interaction ledger anchor was not found');
   assert.throws(() => checkConversationChatFlow(flowTextDropped),
     'dropping text-interaction selection must fail the chat flow gate');
+  for (const replacement of ["''", "'@third/selection'"]) {
+    const mutated = original.replace("thirdPartySlotPlugin(ctx, SELECTION_ACTIONS_SLOT, 'list')", replacement);
+    assert.notEqual(mutated, original);
+    assert.throws(() => checkConversationChatFlow(mutated), 'selection-actions must require a real external winner');
+  }
   const flowFenceDropped = original.replace(
     "const fenceLedger = thirdPartySlotPlugin(ctx, MARKDOWN_FENCE_SLOT, 'hoc');",
     "const fenceLedger = '';");

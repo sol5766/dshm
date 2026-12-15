@@ -43,36 +43,14 @@ export function vmWorkDir() {
   return sandbox.length > 0 ? join(sandbox, 'vm') : '';
 }
 
-/** QEMU 运行期要用的三个 unix socket（与 PoC 同名，便于与上一轮读数对照）。 */
-export function sockets() {
-  const base = join(vmWorkDir(), 'tmp');
-  return {
-    serial: join(base, 'serial_socket'),
-    qga: join(base, 'qga_socket'),
-    qmp: join(base, 'qmp_socket'),
-  };
-}
-
 /*
  * 资产清单。`size` 是**实测字节数**（不是估计），用途有二：
  *   ① 门禁/自检据此判"随包资产是否齐、是否是那一份"；
  *   ② 布置前做 `statSync().size` 预检 —— 少一个字节就当作"资产没布置好"，
- *      而不是等 dlopen 或 QEMU 起来才炸（那种失败在真机上表现为"命令不能执行"，
+ *      而不是等 dlopen 或启动 guest 才炸（那种失败在真机上表现为"命令不能执行"，
  *      看不出根因）。
  * 这份清单与 tools/place-vm-assets.mjs 的目标表**必须一致**（同一份真源的两处投影）。
  */
-export const VM_ASSETS = [
-  { dest: 'libs', name: 'libqemu-system-aarch64.so', size: 34787808 },
-  { dest: 'libs', name: 'libslirp.so.0', size: 1135680 },
-  { dest: 'resfile', name: 'kernel_aarch64', size: 12980736 },
-  // rootfs 是**本仓自建**的（docs/157）：在上游 OpenRC 档基础上，预装 bash 闭包 + 把
-  // /etc/inittab 换成最小 init 档（guest-init.js 的单一真源）。上游原档留作重建种子
-  // （third_party/vmhish/rootfs_aarch64.openrc-seed.qcow2，sha256 367962e0…c834）。
-  // 尺寸 48631808 → 53542912（+4.9 MB：bash 闭包装进 guest 后多出来的那部分）。
-  { dest: 'resfile', name: 'rootfs_aarch64.qcow2', size: 53542912 },
-  { dest: 'resfile', name: 'efi-virtio.rom', size: 160768 },
-];
-
 /**
  * 【UML-only 2026-12-01】UML 三件资产清单（与 tools/place-uml-poc-assets.mjs 的
  * ASSETS 表同一真源）。QEMU 资产移除后，插件按这份清单判"资产齐备"。
@@ -88,7 +66,7 @@ export const VM_ASSETS = [
 export const UML_ASSETS = [
   { dest: 'libs', name: 'libuml_shell_worker.so', size: 11754112 },
   { dest: 'libs', name: 'libuml_kernel_image.so', size: 11648320 },
-  { dest: 'resfile', name: 'initramfs.cpio.gz', size: 99663342 }
+  { dest: 'resfile', name: 'initramfs.cpio.gz', size: 99623824 }
 ];
 
 /**
@@ -156,17 +134,6 @@ export function umlAssetsPresent() {
  * 【还有一条没试的路】去掉 cmdline 的 `acpi=on` 走 DT（QEMU 的 DT 按 `serial_hd(i)` 建 UART
  * 节点，可能给出 4 个 ttyAMA）—— 风险落在整机启动路径上，收益与现在的 hvc 相同 ⇒ 本轮不做。
  */
-export const TERM_PORTS = 4;
-
-/** 第 `index` 个终端端口的宿主侧 chardev socket（`1..TERM_PORTS`）。 */
-export function termSocket(index) {
-  return join(vmWorkDir(), 'tmp', 'term' + index);
-}
-
-/** 第 `index` 个终端端口在 guest 里的 tty（与 `-device virtconsole` 的顺序一一对应）。 */
-export function termTty(index) {
-  return '/dev/hvc' + (index - 1);
-}
 /**
  * guest bash 的 Alpine 包闭包目录名（resfile 与运行目录各有一份）。
  *
@@ -176,30 +143,6 @@ export function termTty(index) {
  */
 export const GUEST_PKG_DIR = 'guestpkgs';
 
-/**
- * 逐项 `statSync().size` 预检：返回 `{ok, missing[]}`。
- * 有意只比**大小**不比哈希：这里是"能不能启动"的运行期闸门（要毫秒级、要能跑在
- * 设备上），字节级一致性由构建期门禁 tools/place-vm-assets.mjs 负责。
- */
-export function assetsPresent() {
-  const missing = [];
-  for (const asset of VM_ASSETS) {
-    const dir = asset.dest === 'libs' ? libsDir() : resfileVmDir();
-    const full = join(dir, asset.name);
-    try {
-      if (statSync(full).size === asset.size) continue;
-    } catch {
-      /* 落到下面统一记 missing */
-    }
-    missing.push(full);
-  }
-  return { ok: missing.length === 0, missing };
-}
-
-/** QEMU 主库是否就位（dlopen 前的同步预检）。 */
-export function qemuLibraryPath() {
-  return join(libsDir(), 'libqemu-system-aarch64.so');
-}
 
 /** resfile/vm 下的某个数据件。 */
 export function resfileAsset(name) {

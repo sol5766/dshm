@@ -102,11 +102,11 @@ import { DesktopAccountQuotaDialog, DesktopQuotaToast, DESKTOP_QUOTA_TOAST_HOLD_
   from '../desktop/DesktopQuotaNotice';
 import type { DesktopQuotaNotice } from '../desktop/DesktopQuotaNoticeModel';
 import { controlMaterial, copyText, dialogMaterial, mimeTypeForName, openExternalUrl, openFileLocation, openSystemPreview, PickOutcome,
-  pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration } from 'platform';
+  HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
-import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_PANEL }
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL }
   from '../desktop/DesktopSurfaceTokens';
 import lazy { DesktopPluginsPane } from '../desktop/DesktopPluginsPane';
 import lazy { DesktopSchedulePane } from '../desktop/DesktopSchedulePane';
@@ -653,6 +653,10 @@ struct DesktopWorkspace {
   private desktopLaunchRequest: string = '';
   /** 权威数据未就绪时的最新请求（latest pending wins）。 */
   private pendingDesktopLaunch: DesktopLaunchRequest | undefined = undefined;
+  @LocalStorageLink('dshDesktopContinueRequest') @Watch('onDesktopContinueChanged')
+  private desktopContinueRequest: string = '';
+  @LocalStorageLink('dshDesktopContinueTitle') private desktopContinueTitle: string = '';
+  private continueRequestSerial: number = -1;
   @LocalStorageLink('dshDesktopScheduleLauncherPinned') private scheduleLauncherPinned: boolean = true;
   private nativeSelectionVersion: number = 0;
   @State private cordisRestore?: DesktopCordisRestoreRequest = undefined;
@@ -1250,6 +1254,7 @@ struct DesktopWorkspace {
     this.localResumeLiveConversationLogged = false;
     // @Watch 不对初始值触发。先读取本窗启动目标，再判断是否恢复旧会话。
     this.onDesktopLaunchRequestChanged();
+    this.onDesktopContinueChanged();
     this.attachReadingWindow();
     observeDesktopHoverPointer(this.onHoverPointer);
     const context = this.getUIContext().getHostContext();
@@ -1326,6 +1331,7 @@ struct DesktopWorkspace {
     // 先清空槽位再分发：每个 Want 的信封只在这里消费一次；serial 由 EntryAbility
     // 按 Want 生成，所以相同 action/target 的后续 Want 仍会触发新的 @Watch。
     this.desktopLaunchRequest = '';
+    this.continueRequestSerial = -1;
     if (!this.ready) {
       // 权威数据未就绪：最新请求覆盖旧请求（latest pending wins）。
       this.pendingDesktopLaunch = request;
@@ -1335,6 +1341,29 @@ struct DesktopWorkspace {
     this.dispatchDesktopLaunch(request);
   }
 
+  /** 接续按窗口交付。冷启动沿用首个权威快照，热启动先刷新已落盘的会话。 */
+  private onDesktopContinueChanged(): void {
+    const request = decodeDesktopLaunchRequest(this.desktopContinueRequest);
+    if (request === undefined) { return; }
+    this.desktopContinueRequest = '';
+    if (!this.startupMainWindow || request.action !== 'open-session' || !request.sessionId) { return; }
+    this.continueRequestSerial = request.serial;
+    if (!this.ready) {
+      this.pendingDesktopLaunch = request;
+      return;
+    }
+    const owner = this.data;
+    const host: string = this.hostUrl;
+    const selected: string = this.sessionId;
+    if (owner === undefined || !HostStore.isLocalOrigin(desktopWorkspaceSelectionHost(host))) { return; }
+    this.cancelLocalResumeIntent();
+    owner.refreshSessions().then((): void => {
+      if (!this.pageActive || !this.ready || this.data !== owner || this.hostUrl !== host ||
+        this.sessionId !== selected || this.continueRequestSerial !== request.serial) { return; }
+      this.dispatchDesktopLaunch(request);
+    });
+  }
+
   /** 权威数据就绪后消费挂起的启动目标。 */
   private dispatchPendingDesktopLaunch(): void {
     const request: DesktopLaunchRequest | undefined = this.pendingDesktopLaunch;
@@ -1342,6 +1371,8 @@ struct DesktopWorkspace {
       return;
     }
     this.pendingDesktopLaunch = undefined;
+    if (request.serial === this.continueRequestSerial &&
+      !HostStore.isLocalOrigin(desktopWorkspaceSelectionHost(this.hostUrl))) { return; }
     this.dispatchDesktopLaunch(request, true);
   }
 
@@ -1612,6 +1643,7 @@ struct DesktopWorkspace {
    */
   private publishWindowTitle(): void {
     try {
+      this.desktopContinueTitle = this.sessionId.length > 0 ? this.windowTitleText(this.selectedTitle) : '';
       // 两个参数：会话名（string）+ 面板态（'1'/'0'，布尔不进 `Object`）；判据与 build 里的浮层条件同源
       this.getUIContext().getHostContext()?.eventHub.emit(EVENT_DESKTOP_WINDOW_TITLE,
         this.windowTitleText(this.selectedTitle),
@@ -6182,7 +6214,7 @@ struct DesktopWorkspace {
      * API≥26 出沉浸光感，API<26 由 popup 的默认底色兜底，文字照样可读。
      */
     .backgroundColor(Color.Transparent)
-    .borderRadius(16)
+    .borderRadius(DESKTOP_RADIUS_LG)
   }
 
   @Builder
@@ -6205,7 +6237,7 @@ struct DesktopWorkspace {
     .width(Math.min(240, Math.max(1, this.workbenchWidth - 24)))
     // 同 SidebarRowMenuBody：菜单体透明 + 16 圆角，材质/阴影由 popup 给（2026-12-07 回归修复）。
     .backgroundColor(Color.Transparent)
-    .borderRadius(16)
+    .borderRadius(DESKTOP_RADIUS_LG)
   }
 
   private openSidebarApplicationBranch(id: string, serial: number, keyboard: boolean): boolean {
@@ -6881,7 +6913,7 @@ struct DesktopWorkspace {
           }).hoverEffect(HoverEffect.Auto)
       }
     }.padding({ left: 14, right: 10, top: 4, bottom: 4 }).constraintSize({ maxWidth: '95%' })
-      .borderRadius(16).margin({ bottom: 28 })
+      .borderRadius(DESKTOP_RADIUS_LG).margin({ bottom: 28 })
       .backgroundColor(controlMaterial() === undefined ? $r('app.color.workspace_panel') : undefined)
       .systemMaterial(controlMaterial()).shadow({ radius: 14, color: '#26000000', offsetY: 4 })
       .onHover((hovered: boolean): void => this.pauseArchiveNotice(hovered)).hoverEffect(HoverEffect.None)

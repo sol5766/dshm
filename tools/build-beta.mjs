@@ -24,6 +24,8 @@ import { checkBetaPermissionOptions } from './lib/beta-permission-options.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { hardRemove, prepareBuildCache, withBuildExclusions } from './lib/build-cache.mjs';
+import { runTool } from './lib/deveco-exec.mjs';
+import { buildCommand, toolEnv } from './lib/deveco-components.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const CORE_VERSION = JSON.parse(
@@ -53,6 +55,8 @@ const BETA_LABEL = 'DSHM beta';
  * hvigor（build-profile signingConfig）签名。
  */
 const BETA_PROFILE = join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
+/* 本机实际使用的 signingConfig Profile（beta 构建里按 signingConfig 覆盖）。 */
+let betaExpectedProfile = BETA_PROFILE;
 /*
  * 【beta 签名必须整套用 signing/debug（2026-11-26）】
  * BETA_PROFILE 里的 development-certificate 指纹是 signing/debug 的 debugKey 证书
@@ -224,7 +228,7 @@ function selfHealFromInterruptedRun() {
 }
 
 const originals = new Map();
-const BUILD_CLI = 'devecocli';
+
 /*
  * 【本机兼容：没有 devecocli 时退回 CLT 自带的 hvigorw】
  *
@@ -233,20 +237,20 @@ const BUILD_CLI = 'devecocli';
  * 「失败（exit=null）」，看不出是"命令不存在"还是"构建报错"。
  * 这里给出两条明确路径，并在两条路径都不可用时直接说清楚，不产生半成品。
  */
+/*
+ * 【2026-12-13 M3】构建入口改走 lib/deveco-exec 的统一解析：不再 spawnSync('devecocli')
+ * 探 PATH（非登录 shell 里那一步恒失败，失败原因只是 exit=null，看不出根因）。
+ * 两条路径不变：devecocli 优先，CLT 自带 hvigorw 兜底。
+ */
 function resolveBuildCommand() {
-  const clt = devecoPath('hvigor/bin/hvigorw', devecoRoot);
-  const hasCli = spawnSync(BUILD_CLI, ['--version'], { encoding: 'utf8', timeout: 20000 });
-  const cliUsable = !hasCli.error && hasCli.status === 0;
-  if (cliUsable) {
-    return { command: BUILD_CLI, args: ['build', '--product', 'default', '--build-mode', 'debug'], label: 'devecocli' };
+  const cliArgs = ['build', '--product', 'default', '--build-mode', 'debug'];
+  if (buildCommand('devecocli', cliArgs) !== null) {
+    return { tool: 'devecocli', args: cliArgs, label: 'devecocli' };
   }
-  if (clt !== null) {
-    return {
-      command: clt,
-      /* assembleApp 是**工程级**任务：`--mode module` 会报 00306054（任务不存在）。 */
-      args: ['--mode', 'project', '-p', 'product=default', '-p', 'buildMode=debug', 'assembleApp'],
-      label: `hvigorw(${clt})`,
-    };
+  /* assembleApp 是**工程级**任务：`--mode module` 会报 00306054（任务不存在）。 */
+  const hvigorArgs = ['--mode', 'project', '-p', 'product=default', '-p', 'buildMode=debug', 'assembleApp'];
+  if (buildCommand('hvigor', hvigorArgs) !== null) {
+    return { tool: 'hvigor', args: hvigorArgs, label: 'hvigorw(CLT)' };
   }
   throw new Error('找不到构建入口：既没有 devecocli，也没有 CLT 的 hvigor/bin/hvigorw');
 }
@@ -537,13 +541,16 @@ try {
        历史 build-profile 若还残留 pc，这里直接剔除，保证 Beta 结构 == AGC。 */
     const combined = JSON.parse(JSON.stringify(base));
     combined.name = 'default';
-    combined.signingConfig = 'default';
+    combined.signingConfig = (profile.app.signingConfigs ?? []).some((item) => item.name === 'debug') ? 'debug' : 'default';
     combined.bundleName = BETA_BUNDLE;
     profile.app.products = [combined];
     profile.modules = profile.modules.filter((module) => module.name !== 'pc');
     entryTarget.applyToProducts = ['default'];
     phoneTarget.applyToProducts = ['default'];
     hostTarget.applyToProducts = ['default'];
+    const usedSigning = (profile.app.signingConfigs ?? []).find((item) => item.name === combined.signingConfig);
+    const usedProfile = usedSigning?.material?.profile ?? '';
+    if (usedProfile.length > 0 && existsSync(usedProfile)) betaExpectedProfile = usedProfile;
     write('build-profile.json5', JSON.stringify(profile, null, 2) + '\n');
   }
   run(process.execPath, [join(ROOT, 'tools/place-host-app.mjs')]);
@@ -552,15 +559,15 @@ try {
   if (!stagedInstaller.includes(BETA_BUNDLE)) {
     throw new Error('beta 临时 Host 资源未写入 beta 包名');
   }
-  const buildCommand = resolveBuildCommand();
-  console.log(`[build-beta] 构建入口：${buildCommand.label}`);
-  run(buildCommand.command, buildCommand.args,
-    withBuildExclusions({
-      ...process.env,
+  const entry = resolveBuildCommand();
+  console.log(`[build-beta] 构建入口：${entry.label}`);
+  runTool(entry.tool, entry.args, {
+    env: withBuildExclusions(toolEnv(devecoRoot, {
       DEVECO_HOME: devecoRoot,
       DEVECO_SDK_HOME: join(devecoRoot, 'sdk'),
       NODE_HOME: join(devecoRoot, 'node', 'bin'),
-    }, ROOT));
+    }), ROOT),
+  });
   /* 单 product 已同时包含 entry + phone + hostruntime ⇒ 不再有第二遍 product=phone 构建。 */
 
   const phoneVariant = 'default';
@@ -610,7 +617,7 @@ try {
     try {
       const tool = join(devecoRoot, 'sdk/default/openharmony/toolchains/lib/hap-sign-tool');
       const profile = join(scratch, 'profile.p7b');
-      const expectedProfile = readFileSync(BETA_PROFILE);
+      const expectedProfile = readFileSync(betaExpectedProfile);
       for (const artifact of [item.path, ...requiredOutputs]) {
         run(tool, ['verify-app', '-inFile', artifact, '-outProfile', profile, '-outCertChain', join(scratch, 'chain.cer')]);
         if (!readFileSync(profile).equals(expectedProfile)) throw new Error('Unexpected signing profile: ' + artifact);
@@ -674,9 +681,7 @@ try {
     const hspDst = join(outDir, target.dir, `DSHM-${APP_VERSION}-beta-hostruntime-debug.hsp`);
     copyFileSync(target.hap, hapDst);
     copyFileSync(target.hsp, hspDst);
-    /* 2026-12-01：改用 DevEco 新钥匙对（build-profile signingConfig 已指向
-     * .certs/beta-20261201 新 profile + 新 cer/p12）。hvigor 出包时已正确签名，
-     * 不再用旧 signing/debug 重签（否则会降级成旧钥匙 ⇒ 9568322）。 */
+    /* hvigor 用项目 signingConfig（DevEco 自动签名）出包，侧载目录直接复用。 */
     staged.push(hapDst, hspDst);
   }
   const sums = staged.map((file) => {
@@ -704,7 +709,7 @@ This build is structurally identical to the AGC package:
   hostruntime-default.hsp deviceTypes: phone, tablet, 2in1
 
 Side-load directories (local hdc / installer):
-  2in1:   PC / 2in1 / MateBook / MatePad Edge / Pro Max（entry HAP）
+  2in1:   deviceTypes 2in1 的设备（PC / 2in1，按系统类型安装）（entry HAP）
   tablet: 平板（tablet HAP）
   phone:  手机（phone HAP）
 
@@ -729,7 +734,7 @@ Phone device-control entry check:
     --hap 2in1/DSHM-${APP_VERSION}-beta-2in1-debug.hap \\
     --hsp 2in1/DSHM-${APP_VERSION}-beta-hostruntime-debug.hsp
 
-  # PC / 2in1 / Edge / Pro Max: use 2in1/ and --module entry
+  # deviceTypes 2in1 (PC / 2in1): use 2in1/ and --module entry
   # tablet: use tablet/ and --module tablet
   # phone:  use phone/ and --module phone
 `, 'utf8');

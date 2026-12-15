@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * 门禁：entry / phone 两套原生壳对 WebUI 暴露的**桥能力必须对齐**。
+ * 门禁：entry / phone / tablet 三套原生壳对 WebUI 暴露的**桥能力必须对齐**。
  *
- * 【为什么要有这一条】WebUI 是同一份前端包，两个壳各自注册
+ * 【为什么要有这一条】WebUI 是同一份前端包，三个壳各自注册
  * `javaScriptProxy({ object: __DSHM_BRIDGES__, methodList: [...] })`。垫片调用方式统一是
  * `typeof b.xxx === 'function' ? b.xxx() : 退化路径`，所以**少登记一个方法不会报错**，
  * 只会让某个能力在某一端悄悄失效（真机先例：entry 漏 `platformPcMode`，侧栏每 300ms
@@ -10,10 +10,10 @@
  *
  * 【判据（三层）】
  *  ① 单文件自洽：`b.x(` 调用 ⊆ methodList；methodList ⊆ bridge 定义（'x': ( / function / async）。
- *  ② 跨端对齐：**任一端的垫片会调用**的方法，两端都必须**登记**。
+ *  ② 跨端对齐：**任一端的垫片会调用**的方法，三端都必须**登记**。
  *     例外必须写进 `DEVICE_ONLY`（带理由），否则判红 —— 让"这台设备确实做不到"成为
  *     显式决定，而不是迁移时漏掉。
- *  ③ 反向：一端登记而另一端没有的，同样按 ② 处理（登记多不报错，但说明两端能力面不一致）。
+ *  ③ 反向：一端登记而另一端没有的，同样按 ② 处理（已声明能力多报或少报都判红）。
  *
  * 退出码：0 通过；1 有未登记的差异；3 环境受阻（文件缺失）。
  *
@@ -29,28 +29,23 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SHELLS = {
   entry: 'entry/src/main/ets/pages/WebApp.ets',
-  phone: 'phone/src/main/ets/pages/WebApp.ets'
+  phone: 'phone/src/main/ets/pages/WebApp.ets',
+  tablet: 'tablet/src/main/ets/pages/WebApp.ets'
 };
 
-/**
- * 允许只在一端存在的能力。
- *
- * 写法：方法名 → { side: 'entry' | 'phone', reason: '...' }
- * 只放**设备能力本身就不存在**的项；"还没实现"必须补，不要塞进来。
- *
- * 当前 entry-only 的四项都是「原生面板」类：手机壳没有对应的原生选择器 / 动作菜单 / 云同步入口，
- * WebUI 在手机上走自身控件（降级但不失效）。要做成两端一致，需要在 phone 壳补
- * DesktopWebPicker / WebActionMenu 的等价实现 —— 那是功能项，不在本门禁的豁免范围之外。
- */
+/** 平台差异逐项列出实际承载的壳。缺失、多注册或同组调用不一致都判红。 */
 const DEVICE_ONLY = {
-  startScan: { side: 'phone', reason: '扫码入口只在手机壳（相机扫码）；平板/PC 用系统文件或文本粘贴' },
-  platformSingleScreen: { side: 'phone', reason: '折叠屏单屏判定只与手机壳相关；entry 侧 tablet/PC 恒为多屏口径' },
-  openWebPicker: { side: 'entry', reason: '桌面壳的原生目录选择面板；手机壳没有对应面板，WebUI 走自身控件' },
-  updateWebPicker: { side: 'entry', reason: '同上：只在原生目录选择面板打开时更新' },
-  closeWebPicker: { side: 'entry', reason: '同上：只在原生目录选择面板打开时关闭' },
-  openWebActionMenu: { side: 'entry', reason: '桌面壳的原生动作菜单面板；手机壳走 WebUI 自身菜单' },
-  openCloudSync: { side: 'entry', reason: '云同步管理入口在桌面壳打开；手机壳用 cloudSyncState/Action 两个业务桥' },
-  writeGlassDiag: { side: 'entry', reason: '沉浸材质诊断写盘只在桌面壳（docs/280 的排查钩子）' }
+  platformBackgroundTransfer: { sides: ['phone'], reason: '后台传输授权与手持保活由手机壳管理' },
+  probeOfficePreview: { sides: ['phone', 'tablet'], reason: '手持端由 OfficeSheet 探测可用性，桌面端直接使用系统预览' },
+  openWebAccountMenu: { sides: ['tablet'], reason: '平板壳保留账号菜单，桌面壳使用统一动作菜单' },
+  startScan: { sides: ['phone'], reason: '扫码入口只在手机壳（相机扫码）；平板/PC 用系统文件或文本粘贴' },
+  platformSingleScreen: { sides: ['phone'], reason: '折叠屏单屏判定只与手机壳相关；entry 侧 tablet/PC 恒为多屏口径' },
+  openWebPicker: { sides: ['entry'], reason: '桌面壳的原生目录选择面板；手机壳没有对应面板，WebUI 走自身控件' },
+  updateWebPicker: { sides: ['entry'], reason: '同上：只在原生目录选择面板打开时更新' },
+  closeWebPicker: { sides: ['entry'], reason: '同上：只在原生目录选择面板打开时关闭' },
+  openWebActionMenu: { sides: ['entry'], reason: '桌面壳的原生动作菜单面板；手机壳走 WebUI 自身菜单' },
+  openCloudSync: { sides: ['entry', 'tablet'], reason: '桌面和平板保留兼容入口，当前统一禁用云同步' },
+  writeGlassDiag: { sides: ['entry', 'tablet'], reason: '沉浸材质诊断写盘只在桌面与平板壳（docs/280 的排查钩子）' }
 };
 
 function readShell(file) {
@@ -84,29 +79,26 @@ function analyse(shell) {
 
 function parity(shells) {
   const problems = [];
-  const union = new Set();
+  const union = new Set(Object.keys(DEVICE_ONLY));
   for (const shell of Object.values(shells)) {
     for (const name of shell.calls) { union.add(name); }
     for (const name of shell.list) { union.add(name); }
   }
   const rows = [];
   for (const name of Array.from(union).sort()) {
-    const row = { name, entry: ' ', phone: ' ' };
+    const row = { name };
     for (const [side, shell] of Object.entries(shells)) {
       const registered = shell.set.has(name);
       const called = shell.calls.has(name);
       row[side] = registered ? (called ? 'RC' : 'R-') : (called ? '?C' : '--');
     }
     rows.push(row);
-    if (row.entry === row.phone) { continue; }
-    const declared = DEVICE_ONLY[name];
-    if (declared !== undefined) {
-      const onlyOn = row.entry === '--' ? 'phone' : (row.phone === '--' ? 'entry' : '');
-      if (onlyOn !== '' && declared.side === onlyOn) { continue; }
-      problems.push(`${name}：DEVICE_ONLY 声明与实测不符（声明 ${declared.side}，实测 entry=${row.entry} phone=${row.phone}）`);
-      continue;
+    const expected = DEVICE_ONLY[name]?.sides ?? Object.keys(SHELLS);
+    const actual = Object.keys(SHELLS).filter(side => shells[side].set.has(name));
+    if (actual.length !== expected.length || expected.some(side => !actual.includes(side)) ||
+        new Set(actual.map(side => row[side])).size > 1) {
+      problems.push(`${name}：期望 ${expected.join('/')}，实测 entry=${row.entry} phone=${row.phone} tablet=${row.tablet}`);
     }
-    problems.push(`${name}：两端能力不一致（entry=${row.entry} phone=${row.phone}），未在 DEVICE_ONLY 里声明`);
   }
   return { rows, problems };
 }
@@ -123,19 +115,19 @@ function main(argv) {
     shells[side] = shell;
   }
   console.log('# 桥能力矩阵（R=已登记 C=垫片会调用 ·=缺失 ?=调用了却没登记）');
-  console.log('方法名'.padEnd(28) + 'entry  phone');
+  console.log('方法名'.padEnd(28) + 'entry  phone  tablet');
   const { rows, problems } = parity(shells);
   if (argv.includes('--matrix')) {
     for (const row of rows) {
-      console.log(row.name.padEnd(28) + row.entry.padEnd(7) + row.phone);
+      console.log(row.name.padEnd(28) + row.entry.padEnd(7) + row.phone.padEnd(7) + row.tablet);
     }
   }
   const localProblems = Object.values(shells).flatMap(analyse);
   const all = [...localProblems, ...problems];
-  console.log(`\n方法总数 ${rows.length} · entry ${shells.entry.list.length} · phone ${shells.phone.list.length}` +
+  console.log(`\n方法总数 ${rows.length} · entry ${shells.entry.list.length} · phone ${shells.phone.list.length} · tablet ${shells.tablet.list.length}` +
     ` · DEVICE_ONLY ${Object.keys(DEVICE_ONLY).length}`);
   if (all.length === 0) {
-    console.log('✅ 通过：两端桥能力对齐（单端差异都已在 DEVICE_ONLY 里声明）。');
+    console.log('✅ 通过：三端桥能力对齐（平台差异都已在 DEVICE_ONLY 里声明）。');
     return 0;
   }
   console.error('❌ 桥能力不一致：');
@@ -146,26 +138,37 @@ function main(argv) {
 /**
  * 判定器自检：
  *  ① 把 entry 的 methodList 里删掉一个（phone 仍在用的）方法 → 矩阵必须判红；
- *  ② 给 phone 塞一个两端都没有的登记名 → 必须判红（未声明的单端能力）；
+ *  ② 给 phone 塞一个三端都没有的登记名 → 必须判红（未声明的单端能力）；
  *  ③ 构造一次"调用了却没登记" → 单文件自洽检查必须判红。
  */
 function selfTest() {
   const entry = readShell(SHELLS.entry);
   const phone = readShell(SHELLS.phone);
-  if (entry === undefined || phone === undefined) {
-    console.error('自检失败：读不到两个 WebApp.ets');
+  const tablet = readShell(SHELLS.tablet);
+  if (entry === undefined || phone === undefined || tablet === undefined) {
+    console.error('自检失败：读不到三个 WebApp.ets');
     return 1;
+  }
+  if (parity({ entry, phone, tablet }).problems.length) return 1;
+  for (const [side, missing] of [['tablet', 'probeOfficePreview'], ['phone', 'platformBackgroundTransfer']]) {
+    const shells = { entry, phone, tablet };
+    const list = shells[side].list.filter(name => name !== missing);
+    shells[side] = { ...shells[side], list, set: new Set(list) };
+    if (!parity(shells).problems.some(problem => problem.includes(missing))) {
+      console.error('自检失败：未发现遗漏的设备能力 ' + missing);
+      return 1;
+    }
   }
   const dropped = { ...entry, list: entry.list.filter((name) => name !== 'platformViewWidth') };
   dropped.set = new Set(dropped.list);
-  const caughtDrop = parity({ entry: dropped, phone }).problems.some((problem) => problem.includes('platformViewWidth'));
+  const caughtDrop = parity({ entry: dropped, phone, tablet }).problems.some((problem) => problem.includes('platformViewWidth'));
   if (!caughtDrop) {
     console.error('自检失败：删掉一端的方法后矩阵没有判红');
     return 1;
   }
   const extra = { ...phone, list: [...phone.list, 'fakePhoneOnly'] };
   extra.set = new Set(extra.list);
-  const caughtExtra = parity({ entry, phone: extra }).problems.some((problem) => problem.includes('fakePhoneOnly'));
+  const caughtExtra = parity({ entry, phone: extra, tablet }).problems.some((problem) => problem.includes('fakePhoneOnly'));
   if (!caughtExtra) {
     console.error('自检失败：未声明的单端能力没有判红');
     return 1;

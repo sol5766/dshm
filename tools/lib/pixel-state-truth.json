@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "webuiRoot": "dist/core/work/dsh-core-0.2.3-alpha.3+dshm.28/node_modules/@deepseek-ai",
+  "webuiRoot": "dist/core/work/dsh-core-0.3.0-rc.2+dshm.40/node_modules/@deepseek-ai",
   "note": "每一行的 target 都是从随包 WebUI 的 CSS 取出、并沿 var() 链落到静态色值后的结果；webui.line 是消费该变量的声明行，tokens 是 base(body)/dark(body[data-ds-dark-theme]) 主题块锚点行，cssVar 是该行引用的变量名。v2 起门禁会真的打开随包 CSS（存在 dist/core/work/dsh-core-*/node_modules/@deepseek-ai/ 或给 --webui-root 时），按主题块解析 cssVar 并与 target、原生资源三方差比对；cssLayer 用于 elevation 阴影这类多分层值。判据是逐通道差（默认 0，alpha 允许 1 的取整误差），不是‘看起来差不多’。",
   "resources": [
     {
@@ -8,7 +8,7 @@
       "domain": "conversation",
       "token": "desktop_surface_layer1",
       "cssVar": "--dsw-alias-bg-layer-1",
-      "webui": { "file": "dsh-client-ui-session-panel/src/client/SessionPanel.module.css", "line": 83,
+      "webui": { "file": "dsh-client-ui-session-panel/src/client/SessionPanel.module.css", "line": 90,
         "decl": "background: var(--dsw-alias-bg-layer-1)" },
       "tokens": [
         { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 182, "dark": false },
@@ -70,7 +70,7 @@
       "domain": "shell",
       "token": "desktop_surface_label_secondary",
       "cssVar": "--dsw-alias-label-secondary",
-      "webui": { "file": "dsh-client-ui-dockkit/src/client/components/dockkit.module.css", "line": 366,
+      "webui": { "file": "dsh-client-ui-dockkit/src/client/components/dockkit.module.css", "line": 412,
         "decl": "color: var(--dsw-alias-label-secondary)" },
       "tokens": [
         { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 263, "dark": false },
@@ -101,7 +101,7 @@
       "domain": "conversation",
       "token": "desktop_surface_layer1",
       "cssVar": "--dsw-alias-bg-layer-1",
-      "webui": { "file": "dsh-client-ui-primitives/src/client/HoverCard.module.css", "line": 100,
+      "webui": { "file": "dsh-client-ui-primitives/src/client/HoverCard.module.css", "line": 132,
         "decl": "background: var(--dsw-alias-bg-layer-1)" },
       "tokens": [
         { "file": "dsh-client-ui-theme/src/styles/design-platform.css", "line": 182, "dark": false },
@@ -117,7 +117,7 @@
       "token": "desktop_surface_shadow_panel",
       "cssVar": "--dsw-elevation-panel",
       "cssLayer": "0 3px 8px 0",
-      "webui": { "file": "dsh-client-ui-primitives/src/client/HoverCard.module.css", "line": 102,
+      "webui": { "file": "dsh-client-ui-primitives/src/client/HoverCard.module.css", "line": 134,
         "decl": "box-shadow: var(--dsw-elevation-panel)" },
       "tokens": [
         { "file": "dsh-client-ui-theme/src/styles/gradient-shadow-text.css", "line": 35, "dark": false },

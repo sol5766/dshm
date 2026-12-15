@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const SHELLS = ['entry/src/main/ets/pages/WebApp.ets', 'phone/src/main/ets/pages/WebApp.ets']
+const SHELLS = ['entry/src/main/ets/pages/WebApp.ets', 'phone/src/main/ets/pages/WebApp.ets', 'tablet/src/main/ets/pages/WebApp.ets']
 const MARK = 'const AI_DISCLOSURE_SHIM_JS: string = `'
 const TEXT = '（内容由AI生成）'
 const NATIVE_PANE = 'entry/src/main/ets/desktop/DesktopConversationPane.ets'
@@ -38,6 +38,33 @@ export function extract(src) {
   const raw = src.slice(from, end)
   if (end === src.length || src[end + 1] !== '\n' || raw.includes('${')) return { code: '', closed: false }
   return { code: runInNewContext('`' + raw + '`'), closed: true }
+}
+
+// Pairs, not independent allowlists. Each clean bundle came from the lockfile's
+// sha512-verified package. Replaying the pack-core transforms in order gives the
+// packed pair. Never accept a clean/packed mixture or an unknown patch sequence.
+const ALPHA_CHAT = '887a5f8a6d374f4b1172ec9f3c2cc998da23085037929c9c007f07bee84ffbc4'
+const ALPHA_CHAT_PACKED = 'bdc46828d85b9d2668f06ba5a83cd0919953a1c884b026d353fadb929f06cb98'
+const REVIEWED = new Map([
+  ['0.2.3-alpha.3+dshm.28', [
+    ['stock', ALPHA_CHAT, 'e2afe14056ca59dd68c9fe659f149de194f23f5aaa518bd0327b83d5f85585af'],
+    // The historical gate froze chat before any hooks and conversation after webCancellationSource.
+    ['legacy-cancellation', ALPHA_CHAT, '8a6a0cd2d020b451d9807d07d4b5e43183d9ea3599ccccb475cc85cbfe6c826a'],
+    ['packed-before-trajectory', ALPHA_CHAT_PACKED, '4a7a16f9d0d82d0f9b0456443106acb96a00b60700f967dbd9e45777cb782d02'],
+    ['packed', ALPHA_CHAT_PACKED, '2c57e5b1808c456c14ae44a4285a46cd56e4d0829af6cc7d2e5e1212af4f2698'],
+  ]],
+  ['0.3.0-rc.2+dshm.40', [
+    ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',
+      '6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53'],
+    ['packed', '336c800a30ed33b2e034d8928454de91a0b7690ff6f15ab88d630cb9eb35fe4d',
+      '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
+  ]],
+])
+
+function reviewedPair(version, chat, conversation) {
+  const pair = REVIEWED.get(version)?.find(([, left, right]) => left === chat && right === conversation)
+  assert.ok(pair, `Unreviewed disclosure bundles for ${version}: chat=${chat} conversation=${conversation}`)
+  return pair[0]
 }
 
 function productionContract(read) {
@@ -84,15 +111,19 @@ function productionContract(read) {
     node: source('dsh-client-ui-chat', 'src/client/chat/ChatNodeSeat.tsx'),
   }
   for (const [site, text] of Object.entries(renderSources)) console.log(`RENDER ${site} sha256=${createHash('sha256').update(text).digest('hex')}`)
-  for (const [pkg, hash, tokens] of [
-    ['dsh-client-ui-chat', '887a5f8a6d374f4b1172ec9f3c2cc998da23085037929c9c007f07bee84ffbc4', ['data-turn-tail', 'data-actions-reveal', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-chat-flow']],
-    ['dsh-client-ui-conversation', '8a6a0cd2d020b451d9807d07d4b5e43183d9ea3599ccccb475cc85cbfe6c826a', ['data-conversation-session', 'data-content-phase', 'data-conversation-scroll']],
+  const hashes = []
+  for (const [pkg, tokens] of [
+    ['dsh-client-ui-chat', ['data-turn-tail', 'data-actions-reveal', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-chat-flow']],
+    ['dsh-client-ui-conversation', ['data-conversation-session', 'data-content-phase', 'data-conversation-scroll']],
   ]) {
     const bundle = source(pkg, 'lib/client.js')
     for (const token of tokens) assert.ok(bundle.includes(token), `${pkg} production bundle missing ${token}`)
-    assert.equal(createHash('sha256').update(bundle).digest('hex'), hash, pkg + ': frozen 0.2.3-alpha.3 bundle drift')
+    const hash = createHash('sha256').update(bundle).digest('hex')
+    hashes.push(hash)
     console.log(`CONTRACT ${pkg}/lib/client.js sha256=${hash}`)
   }
+  const build = reviewedPair(recipe.coreVersion, ...hashes)
+  console.log(`CONTRACT ${recipe.coreVersion}: ${build}`)
 }
 
 function fixture(code, setup = () => {}) {
@@ -386,6 +417,14 @@ function nativeSelfTest(read = readFileSync) {
 }
 
 function selfTest(base) {
+  for (const [version, variants] of REVIEWED) {
+    for (const [kind, chat, conversation] of variants) {
+      assert.equal(reviewedPair(version, chat, conversation), kind)
+      assert.throws(() => reviewedPair(version, chat + '0', conversation), /Unreviewed/)
+      assert.throws(() => reviewedPair(version, chat, conversation + '0'), /Unreviewed/)
+    }
+    assert.throws(() => reviewedPair(version, variants[0][1], variants.at(-1)[2]), /Unreviewed/)
+  }
   const mutations = [
     ['header wrapper support lost', "header = header.firstElementChild;", ''],
     ['main wrapper support lost', 'var panel = mainSlot.parentElement;', 'var panel = root.parentElement;'],
@@ -469,7 +508,7 @@ export function run(read = readFileSync, report = message => console.error(messa
   for (const [rel, code] of base) console.log(`SHIM ${rel.split('/')[0]} cooked sha256=${createHash('sha256').update(code).digest('hex')}`)
   problems.forEach(p => console.error(p))
   const missed = process.argv.includes('--self-test') ? selfTest(base) + nativeSelfTest(read) : 0
-  console.log(`${problems.length || missed ? 'FAIL' : 'PASS'}: 2 shells x ${CASES.length + 1} cooked production-DOM scenarios; native contract ${native.length} failures; ${problems.length} total failures; ${missed} missed negatives`)
+  console.log(`${problems.length || missed ? 'FAIL' : 'PASS'}: ${SHELLS.length} shells x ${CASES.length + 1} cooked production-DOM scenarios; native contract ${native.length} failures; ${problems.length} total failures; ${missed} missed negatives`)
   return problems.length || missed ? 1 : 0
 }
 

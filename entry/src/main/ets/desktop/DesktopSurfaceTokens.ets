@@ -13,6 +13,9 @@
  * 圆角六档 + elevation 三件套对不上。收敛到一处后再谈"对齐"才有判据。
  */
 
+/** 固定强调色按钮和选中项使用的白色前景，明暗模式一致。 */
+export const DESKTOP_ON_ACCENT: Color = Color.White;
+
 /** WebUI `--dsw-radius-xs`（4px）：菜单行内小按钮、键帽。 */
 export const DESKTOP_RADIUS_XS: number = 4;
 /** WebUI `--dsw-radius-sm`（8px）：工具条图标钮、页签。 */

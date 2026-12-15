@@ -24,25 +24,66 @@ import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { SyncUnit, UnitKind, setDeviceId } from './SyncModel';
 import { SyncTask } from './SyncTask';
+import {
+  contractProblems, contractText, SYNC_COLUMNS, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE,
+  SYNC_DB_NAME, SYNC_TABLE_NAME, syncMigrationColumns, syncTableDdl
+} from './SyncContract';
 import { sha256OfFile } from '../system/FileDigest';
 
-/** 生产表名（AGC「本地表名称」必须逐字一致）。 */
-export const SYNC_TABLE: string = 'sync_units';
+const DOMAIN: number = 0xD5A1;
+const TAG: string = 'platform/sync';
+
+/** 生产表名（AGC「本地表名称」必须逐字一致）。口径来自 `SyncContract`，此处只做再导出。 */
+export const SYNC_TABLE: string = SYNC_TABLE_NAME;
 
 /**
- * 生产库名（= AGC 云侧**容器名**）。
+ * **本地专有**登记表：记「单元 → 已登记不可变快照路径」。
+ *
+ * 【为什么不能继续拿 `sync_units.payload` 当路径真源】
+ * 端云同步成功回填后，引擎会改写 `payload` 这个 ASSET 值（写 `assetId`、改 `status`），
+ * 于是 `payload.path` 不再可信 —— 表现为 `reusableAsset()` 永远返回 undefined、
+ * 每次都重新 `stageAsset` + `upsertUnit`，把「内容未变」的单元反复写脏，
+ * 每次重试都走「更新云端已有记录」的资产路径（CloudKit `resource state is exist`
+ * 快路径不回传 assetId）→ 稳定复现 `-1108 Asset id is empty`。
+ *
+ * 纪律：本表**只在本地**，绝不加入 AGC 云侧字段契约（云侧列只能是 `sync_units` 那 12 列）。
+ */
+export const LOCAL_ASSET_TABLE: string = 'sync_local_assets';
+
+/**
+ * 生产库名（= AGC 云侧**容器名**去掉 `.db`）。
  *
  * 沿用 AGC 上已建好的容器 `DSHM` —— 容器名与本地库名必须一致（官方要求）。
+ * 换自建 AGC 项目 / 换容器时只改 `SyncContract.SYNC_CONTAINER`。
  */
-export const SYNC_DB: string = 'DSHM.db';
+export const SYNC_DB: string = SYNC_DB_NAME;
 
 /** 资产文件落点（`distributedFilesDir` 下的子目录，官方要求资产放分布式文件路径）。 */
 export const ASSET_DIR: string = 'dshm-sync-assets';
 const ownedSnapshots: Set<string> = new Set<string>();
 /** Retained registered/ambiguous snapshots are never auto-deleted. Refuse growth at 512 MiB. */
 export const ASSET_BUDGET_BYTES: number = 512 * 1024 * 1024;
+
+/**
+ * 运行时包名（由 {@link openStore} 从 `ctx.applicationInfo.name` 写入）。
+ *
+ * 【为什么要有它】排障文案里要写「AGC 已为哪个包名开启云空间」。写死包名在换包名
+ * （自建 AGC 项目 / 并行测试包）后会把人带偏 —— 提示指向一个根本没装的包。
+ */
+let runtimeBundleName: string = '';
+
+/** 当前包名（读不到时返回空串，调用方按占位符处理）。 */
+export function syncBundleName(): string {
+  return runtimeBundleName;
+}
+
+/** 契约的可照抄文本（排障 / 报告用；内容由 `SyncContract.contractText()` 生成）。 */
+export function syncContractText(): string {
+  return contractText();
+}
 
 function retainedAssetBytes(dir: string): number {
   let bytes: number = 0;
@@ -63,12 +104,89 @@ function retainedAssetBytes(dir: string): number {
 export async function reusableAsset(store: relationalStore.RdbStore, unitId: string,
   sha: string, task: SyncTask): Promise<relationalStore.Asset | undefined> {
   task.check();
+  /*
+   * 先查**本地账本**：云端回填会改写 `payload`（写 assetId、改 status），
+   * 拿 `payload` 当路径真源必然在「同步成功过一次之后」全部失效（见 LOCAL_ASSET_TABLE 注释）。
+   */
+  const fromLedger: relationalStore.Asset | undefined = await ledgerAsset(store, unitId, sha, task);
+  task.check();
+  if (fromLedger !== undefined) { return fromLedger; }
+  /* 账本没有（升级前的老行 / 刚建表）→ 退回旧的 payload 判断，能命中就顺手补账本。 */
+  const legacy: relationalStore.Asset | undefined = await legacyPayloadAsset(store, unitId, sha, task);
+  if (legacy !== undefined) {
+    await recordLocalAsset(store, unitId, legacy.path, sha, legacy.size);
+  }
+  return legacy;
+}
+
+/** 用路径 + 期望 size 现场重建一个 ASSET 值（不改库、只用于喂给上层）。 */
+function assetOfPath(path: string, size: string, stat: fs.Stat): relationalStore.Asset {
+  const slash: number = path.lastIndexOf('/');
+  return {
+    name: path.slice(slash + 1),
+    uri: fileUri.getUriFromPath(path),
+    path: path,
+    createTime: String(Math.floor(stat.ctime * 1000)),
+    modifyTime: String(Math.floor(stat.mtime * 1000)),
+    size: size,
+    status: relationalStore.AssetStatus.ASSET_NORMAL
+  };
+}
+
+/** 查本地账本并校验「路径仍在 + 字节数一致 + 内容 sha 一致」。 */
+async function ledgerAsset(store: relationalStore.RdbStore, unitId: string,
+  sha: string, task: SyncTask): Promise<relationalStore.Asset | undefined> {
+  let rs: relationalStore.ResultSet;
+  try {
+    /*
+     * JOIN：账本命中还要求 `sync_units` 里**确实有这一行**。
+     * 否则（用户清库/重装后重传）会只跳过不落行，云端反而少了这份数据。
+     */
+    rs = await store.querySql(
+      `SELECT l.path AS path, l.sha256 AS sha256, l.size AS size FROM ${LOCAL_ASSET_TABLE} l ` +
+      `JOIN ${SYNC_TABLE} u ON u.unit_id = l.unit_id WHERE l.unit_id = ?`, [unitId]);
+  } catch (e) {
+    return undefined;
+  }
+  try {
+    task.check();
+    if (!(await rs.goToFirstRow())) { return undefined; }
+    task.check();
+    const pathIdx: number = rs.getColumnIndex('path');
+    const shaIdx: number = rs.getColumnIndex('sha256');
+    const sizeIdx: number = rs.getColumnIndex('size');
+    const path: string = rs.isColumnNull(pathIdx) ? '' : rs.getString(pathIdx);
+    const recordedSha: string = rs.isColumnNull(shaIdx) ? '' : rs.getString(shaIdx);
+    const recordedSize: string = rs.isColumnNull(sizeIdx) ? '' : rs.getString(sizeIdx);
+    task.check();
+    if (path.length === 0 || recordedSha !== sha || !fs.accessSync(path)) { return undefined; }
+    const stat: fs.Stat = fs.statSync(path);
+    if (String(Math.max(0, Math.floor(stat.size))) !== recordedSize) { return undefined; }
+    const digest: string = await sha256OfFile(path);
+    task.check();
+    if (digest !== sha) { return undefined; }
+    return assetOfPath(path, recordedSize, stat);
+  } catch (e) {
+    return undefined;
+  } finally {
+    await rs.close();
+  }
+}
+
+/** 旧口径：读 `sync_units.payload`。仅在账本未命中时兜底。 */
+async function legacyPayloadAsset(store: relationalStore.RdbStore, unitId: string,
+  sha: string, task: SyncTask): Promise<relationalStore.Asset | undefined> {
   const rs = await store.querySql(`SELECT sha256, payload FROM ${SYNC_TABLE} WHERE unit_id = ?`, [unitId]);
   try {
     task.check();
     if (!(await rs.goToFirstRow())) { return undefined; }
     task.check();
     if (rs.getString(rs.getColumnIndex('sha256')) !== sha) { return undefined; }
+    /*
+     * `getAsset` 在 payload 不是合法 Asset 值时**抛**（真机实测：ASSET 列里是普通 JSON 串时
+     * 报 `Inner error.`，2026-12-09）。这条只是"兜底复用"的加速路径，读不出来就当没命中：
+     * 让它把异常抛给上层会连带打断本该继续的 stageAsset。
+     */
     const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
     // Only this implementation's immutable snapshot namespaces qualify for reuse.
     if (asset.path.indexOf(`/${ASSET_DIR}/snapshot-`) < 0) { return undefined; }
@@ -76,8 +194,30 @@ export async function reusableAsset(store: relationalStore.RdbStore, unitId: str
     const digest: string = await sha256OfFile(asset.path);
     task.check();
     return digest === sha && fs.statSync(asset.path).size === Number(asset.size) ? asset : undefined;
+  } catch (e) {
+    return undefined;
   } finally {
     await rs.close();
+  }
+}
+
+/**
+ * 把「单元 → 已登记快照路径」写进本地账本（尽力而为：失败不影响同步主流程）。
+ *
+ * 用 REPLACE 而不是 insert：同一 unit_id 换快照时直接覆盖旧路径。
+ */
+async function recordLocalAsset(store: relationalStore.RdbStore, unitId: string,
+  path: string, sha: string, size: string): Promise<void> {
+  try {
+    const row: relationalStore.ValuesBucket = {
+      'unit_id': unitId,
+      'path': path,
+      'sha256': sha,
+      'size': size
+    };
+    await store.insert(LOCAL_ASSET_TABLE, row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+  } catch (e) {
+    /* 账本只是加速层：写不进去就当没有，下次重新 stage */
   }
 }
 
@@ -178,6 +318,29 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
   if (storeCache !== null) {
     return okOf(storeCache);
   }
+  /*
+   * 记下运行时包名（自建 AGC 项目换包名后，排障文案必须跟着变，
+   * 不能像以前那样把 `com.dshm.dshclient` 写死在提示里）。
+   */
+  try {
+    const name: string = ctx === undefined || ctx === null ? '' : String(ctx.applicationInfo?.name ?? '');
+    if (name.length > 0) {
+      runtimeBundleName = name;
+    }
+  } catch (e) {
+    /* 读不到包名：排障文案退回占位符，不影响同步 */
+  }
+  /*
+   * 契约自检：本地建表前先确认契约自洽（列数/主键/Asset/NOT NULL/数据类型名合法性）。
+   * 有问题就**不开库** —— 与其带着一份对不上云侧的契约去同步（表现为 -1108 / code=3），
+   * 不如立刻失败并把该配什么说清楚。
+   */
+  const problems: string[] = contractProblems();
+  if (problems.length > 0) {
+    return fail<relationalStore.RdbStore>('云侧契约自检未通过：' + problems.join('；')
+      + '（云侧应配：容器 ' + SYNC_CONTAINER + '、数据类型 ' + SYNC_CLOUD_OBJECT_TYPE
+      + '、「本地表名称」' + SYNC_TABLE_NAME + '、' + SYNC_COLUMNS.length + ' 个字段且无 NOT NULL）');
+  }
   const config: relationalStore.StoreConfig = {
     name: SYNC_DB,
     securityLevel: relationalStore.SecurityLevel.S1
@@ -191,32 +354,16 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
   if (store === null) {
     return fail<relationalStore.RdbStore>('打开同步库失败：实例为空');
   }
-  const ddl: string =
-    `CREATE TABLE IF NOT EXISTS ${SYNC_TABLE} (` +
-    'unit_id TEXT PRIMARY KEY, ' +
-    'kind TEXT, ' +
-    'workspace_id TEXT, ' +
-    'session_id TEXT, ' +
-    'version INTEGER, ' +
-    'sha256 TEXT, ' +
-    'bytes INTEGER, ' +
-    'updated_at INTEGER, ' +
-    'metadata TEXT, ' +
-    'payload ASSET, ' +
-    /*
-     * 【2026-11-05 新增两列：把"设备 + 日期"显式建模】
-     *
-     * 起因（客户需求 + docs/374 §3）：现网要"上传后按设备+日期存、其他设备选设备+日期恢复"。
-     * 但 `unit_id = kind/workspaceId/key` **不含设备**，`workspace_id` 又是项目路径的 FNV 哈希
-     * （两台设备同一项目算出同一个值）⇒ 光靠旧列分不出"谁传的"；而 `updated_at` 是**内容修改时间**，
-     * 不是上传时间，用它当"日期"会把三天前的内容算成今天的快照。
-     *
-     * 纪律：本表**只加列不改列**（旧设备仍能读自己的老行；新列对老行是 NULL）。
-     * 云端对应 `device_id` / `uploaded_at` 两个字段（docs/374 §2.3）。
-     */
-    'device_id TEXT, ' +
-    'uploaded_at INTEGER' +
-    ')';
+  /*
+   * 建表 DDL **由 `SyncContract` 逐字生成**（2026-12-09 起）。
+   *
+   * 【为什么不再手写】这 12 列是云侧生产契约：手写一份 DDL、云侧控制台再人抄一遍，
+   * 两边漂移的表现是「同步失败 / 资产回填 -1108」而不是编译错误。契约收敛到
+   * `SyncContract` 后，本地不可能偏离它，门禁还能打印出可直接照抄的云侧配置。
+   *
+   * 纪律（官方硬约束）：**任何列都不加 NOT NULL**；主键是全局唯一文本 `unit_id`。
+   */
+  const ddl: string = syncTableDdl();
   try {
     await store.executeSql(ddl);
   } catch (e) {
@@ -225,13 +372,30 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
   /*
    * 迁移：老库已存在时 `CREATE TABLE IF NOT EXISTS` 不会补列 ⇒ 逐列 `ALTER TABLE ADD COLUMN`。
    * 失败只可能是"列已存在"，属正常路径，不判红。
+   * 列清单来自契约（主键列除外：主键无法用 ALTER 补，老库必有 `unit_id`）。
    */
-  for (const column of ['device_id TEXT', 'uploaded_at INTEGER']) {
+  const migrations: string[] = syncMigrationColumns();
+  for (let i: number = 0; i < migrations.length; i++) {
     try {
-      await store.executeSql(`ALTER TABLE ${SYNC_TABLE} ADD COLUMN ${column}`);
+      await store.executeSql(`ALTER TABLE ${SYNC_TABLE} ADD COLUMN ${migrations[i]}`);
     } catch (e) {
       /* 列已存在：忽略 */
     }
+  }
+  /*
+   * 本地专有登记表（见 {@link LOCAL_ASSET_TABLE} 注释）：端云同步看不见它（未声明分布式表、
+   * 不在 cloudSync 的表清单里），只做「单元 → 已登记快照路径」的本地账本。
+   */
+  try {
+    await store.executeSql(
+      `CREATE TABLE IF NOT EXISTS ${LOCAL_ASSET_TABLE} (` +
+      'unit_id TEXT PRIMARY KEY, ' +
+      'path TEXT, ' +
+      'sha256 TEXT, ' +
+      'size TEXT' +
+      ')');
+  } catch (e) {
+    /* 建表失败不阻断同步：退化为旧行为（每次重 stage） */
   }
   storeCache = store;
   ensureDeviceId(ctx);
@@ -340,6 +504,9 @@ export async function upsertUnit(store: relationalStore.RdbStore,
     // Once submitted, failure may be ambiguous: retain immutable path conservatively.
     ownedSnapshots.delete(asset.path);
     await store.insert(SYNC_TABLE, row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+    if (asset.path.length > 0) {
+      await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
+    }
     return okOf(true);
   } catch (e) {
     return fail<boolean>(`写入单元失败：${errText(e as Object)}`);
@@ -378,12 +545,16 @@ export async function enableCloudSync(store: relationalStore.RdbStore): Promise<
     const config: relationalStore.DistributedConfig = { autoSync: true };
     await store.setDistributedTables([SYNC_TABLE],
       relationalStore.DistributedType.DISTRIBUTED_CLOUD, config);
+    hilog.info(DOMAIN, TAG, 'setDistributedTables ok table=%{public}s container=%{public}s objectType=%{public}s db=%{public}s',
+      SYNC_TABLE, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE, SYNC_DB_NAME);
     return okOf(true);
   } catch (e) {
     const be: BusinessError = e as BusinessError;
     const hint: string = (be !== undefined && be.code === 801)
       ? '（设备不支持端云同步）'
       : ((be !== undefined && be.code >= 14800000) ? '（多为 AGC 云侧未配置或字段不一致）' : '');
+    hilog.error(DOMAIN, TAG, 'setDistributedTables fail raw=%{public}s text=%{public}s',
+      JSON.stringify(e), errText(e as Object));
     return fail<boolean>(`声明云端分布式表失败：${errText(e as Object)}${hint}`);
   }
 }
@@ -396,23 +567,77 @@ export async function enableCloudSync(store: relationalStore.RdbStore): Promise<
  *
  * @param mode `SYNC_MODE_NATIVE_FIRST`（端→云）或 `SYNC_MODE_CLOUD_FIRST`（云→端）
  */
-export async function runCloudSync(store: relationalStore.RdbStore,
-  mode: relationalStore.SyncMode, onProgress: (schedule: number, code: number) => void,
-  idleTimeoutMs: number, isCurrent: () => boolean): Promise<StoreResult<boolean>> {
+/**
+ * 上一次同步的**补充说明**（不影响 ok/fail 判定，只给 UI 加一句话）。
+ *
+ * 典型场景：`code=1`（CloudKit 资产回填 -1108）后复核确认「数据已在云端」，
+ * 这时同步算成功，但要告诉用户「本地 assetId 没回填、不会重复上传」，
+ * 否则用户看到"成功"又在下一次点重试时会疑惑。
+ */
+let lastSyncNotice: string = '';
+
+/** 取走上一次同步的补充说明（取完即清，避免贴到下一次结果上）。 */
+export function takeSyncNotice(): string {
+  const n: string = lastSyncNotice;
+  lastSyncNotice = '';
+  return n;
+}
+
+/** 一次 cloudSync 尝试的原始结论（不做成功/失败判定）。 */
+interface SyncAttempt {
+  /** 是否跑到 `SYNC_FINISH`（超时 / 取消都为 false）。 */
+  finished: boolean;
+  /** 最后一次进度回传的 code（-1 表示一个进度都没收到）。 */
+  code: number;
+  /** 最后一次进度回传的 schedule。 */
+  schedule: number;
+  /** 调用层失败原因（cloudSync reject / 超时 / 取消），空串表示没这类错。 */
+  error: string;
+}
+
+/**
+ * 【诊断用】最后一次 `ProgressDetails` 的整份 JSON。
+ *
+ * API 26 起 `ProgressDetails` 带 `message`（云侧真实原因）与 `details`（每表统计），
+ * 旧代码只看 `code`/`schedule`，等于把最有用的一句话丢了。这里留一份给失败文案兜底，
+ * 排查完可删。
+ */
+let lastProgressRaw: string = '';
+
+/** 跑一次 cloudSync 并等进度回调给出结论（不做业务判定、不写 notice）。 */
+async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalStore.SyncMode,
+  onProgress: (schedule: number, code: number) => void, idleTimeoutMs: number,
+  isCurrent: () => boolean): Promise<SyncAttempt> {
   let lastCode: number = -1;
   let lastSchedule: number = -1;
   let lastEvent: number = Date.now();
   let closed: boolean = false;
   let accepted: boolean = false;
   let rejected: string = '';
+  lastProgressRaw = '';
   try {
     store.cloudSync(mode, [SYNC_TABLE], (p: relationalStore.ProgressDetails) => {
       if (closed || !isCurrent() || lastSchedule === relationalStore.Progress.SYNC_FINISH) { return; }
       lastCode = p.code;
       lastSchedule = p.schedule;
       lastEvent = Date.now();
+      /* 诊断：把整份 ProgressDetails 打出来。API 26 起带 `message`（云侧真实原因），
+       * 端侧旧代码只看 code/schedule，等于把最有用的一句话丢了。 */
+      try {
+        lastProgressRaw = JSON.stringify(p);
+        hilog.info(DOMAIN, TAG, 'progress schedule=%{public}d code=%{public}d details=%{public}s raw=%{public}s',
+          lastSchedule, lastCode, JSON.stringify(p.details), JSON.stringify(p));
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, 'progress 日志失败：%{public}s', String(e));
+      }
       onProgress(lastSchedule, lastCode);
     }).then(() => { accepted = true; }).catch((e: BusinessError) => {
+      try {
+        hilog.error(DOMAIN, TAG, 'cloudSync reject raw=%{public}s text=%{public}s',
+          JSON.stringify(e), errText(e as Object));
+      } catch (le) {
+        hilog.warn(DOMAIN, TAG, 'reject 日志失败：%{public}s', String(le));
+      }
       rejected = `cloudSync 调用失败：${errText(e as Object)}`;
     });
     while (isCurrent() && rejected.length === 0 && Date.now() - lastEvent < idleTimeoutMs) {
@@ -420,36 +645,107 @@ export async function runCloudSync(store: relationalStore.RdbStore,
       await sleep(200);
     }
   } catch (e) {
-    return fail<boolean>(`cloudSync 调用失败：${errText(e as Object)}`);
+    hilog.error(DOMAIN, TAG, 'runSyncAttempt throw raw=%{public}s text=%{public}s',
+      JSON.stringify(e), errText(e as Object));
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: `cloudSync 调用失败：${errText(e as Object)}` };
   } finally {
     closed = true;
   }
-  if (!isCurrent()) { return fail<boolean>('同步任务已取消'); }
-  if (rejected.length > 0) { return fail<boolean>(rejected); }
-  if (!accepted || lastSchedule !== relationalStore.Progress.SYNC_FINISH) {
-    return fail<boolean>('等待云端确认超时；未确认数据已同步');
+  hilog.info(DOMAIN, TAG, 'attempt done accepted=%{public}s finished=%{public}s schedule=%{public}d code=%{public}d rejected=%{public}s current=%{public}s',
+    String(accepted), String(accepted && lastSchedule === relationalStore.Progress.SYNC_FINISH),
+    lastSchedule, lastCode, rejected, String(isCurrent()));
+  if (!isCurrent()) {
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: '同步任务已取消' };
   }
-  if (lastCode === 0) { return okOf(true); }
-  /*
-   * 【CLOUD_DISABLED 的可操作提示（2026-11-06 按正式包口径重写）】
-   * code=3 官方原文 "The cloud is unavailable."。这段只会出现在 AGC 正式/邀请测试包里，
-   * 故**不再出现任何 beta 身份或另一套包名** —— 正式包里带 beta 包名会让用户误判装错包。
-   * 排序按排查成本：设备侧 → AGC 开关 → 云侧容器/表/字段契约（官方要求逐字一致）。
-   * 现网 AGC 配置为「数据类型 syncdshm、10 字段（含 workspace）」，与本地
-   * `DSHM.db / sync_units / 12 列` 不符，见 ③④；这几项只能在 AGC 控制台改。
-   */
-  const hint: string = lastCode === 3
-    ? '（端云同步不可用：①确认已登录华为账号、系统设置里云空间已开启、本应用同步开关已打开；'
-      + '②AGC 已为 com.dshm.dshclient 开启云空间服务并启用端云同步；'
-      + '③AGC 云空间：容器 DSHM；数据类型名称用合法字母数字（如 dshmsyncunits），'
-      + '「本地表名称」必须填 sync_units；'
-      + '④字段须与本地 12 列逐字一致：workspace 改为 workspace_id，并补 kind、metadata；'
-      + '⑤配置改动后须「实施变更到生产环境」，并退出华为账号重新登录再复测）'
-    : '';
-  return fail<boolean>(`云端同步未成功：code=${syncCodeName(lastCode)} schedule=${lastSchedule}${hint}`);
+  if (rejected.length > 0) {
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: rejected };
+  }
+  if (!accepted || lastSchedule !== relationalStore.Progress.SYNC_FINISH) {
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: '等待云端确认超时；未确认数据已同步' };
+  }
+  return { finished: true, code: lastCode, schedule: lastSchedule, error: '' };
 }
 
-/** 进度码转可读名（官方 ProgressCode 全集）。 */
+/**
+ * 触发一次同步并等待进度回调给出结论。
+ *
+ * 【为什么不能只看 `cloudSync` 的 resolve】官方口径：resolve 只表示**请求被受理**；
+ * 真正的结果在 `ProgressDetails.code` 里。所以这里等回调、以最后一次 code 为准。
+ *
+ * 【`code=1` 的特殊处理（2026-12-09 真机实测，必读）】
+ * 上传成功后引擎要做「把云端 assetId 回填进本地 payload」；而当云端**已有**该记录、
+ * 引擎走 `resource state is exist` 快路径时，云端不回传 assetId，回填必失败：
+ * `FillAssetIdToAssets with error, ret is -1108`（CloudKit `Asset id is empty`）。
+ * 此时**数据与资产其实都已落云**（`saveRecordsEx` 成功、`CreateAsset` 成功），
+ * 失败的只是本地回填。所以 `code=1` 不能直接判失败：先跑一次**只拉不推**
+ * （`SYNC_MODE_PULL_ONLY`），它能 `FINISH + code 0` 就证明云端链路与会话都正常、
+ * 本地也没有落后 ⇒ 判「已送达」，并通过 {@link takeSyncNotice} 附一句说明。
+ *
+ * @param mode `SYNC_MODE_NATIVE_FIRST`（端→云）或 `SYNC_MODE_CLOUD_FIRST`（云→端）
+ */
+export async function runCloudSync(store: relationalStore.RdbStore,
+  mode: relationalStore.SyncMode, onProgress: (schedule: number, code: number) => void,
+  idleTimeoutMs: number, isCurrent: () => boolean): Promise<StoreResult<boolean>> {
+  const first: SyncAttempt = await runSyncAttempt(store, mode, onProgress, idleTimeoutMs, isCurrent);
+  if (first.error.length > 0) { return fail<boolean>(first.error); }
+  if (first.code === 0) {
+    lastSyncNotice = '';
+    return okOf(true);
+  }
+  /*
+   * 只有"推"的 code=1 才有复核意义（拉取的 code=1 没有可复核的送达结论）；
+   * 用 `SYNC_MODE_PULL` 判，别用已弃用的 `SYNC_MODE_CLOUD_FIRST` 别名。
+   */
+  if (first.code === 1 && mode !== relationalStore.SyncMode.SYNC_MODE_PULL) {
+    /*
+     * 只拉不推做复核：不复用本函数的 onProgress（那条进度是"上传中"语义，会误导用户），
+     * 超时给 60s 上限——拉取通常比上传快得多，超过就说明链路真有问题。
+     */
+    const probeMs: number = Math.max(15000, Math.min(idleTimeoutMs, 60000));
+    const probe: SyncAttempt = await runSyncAttempt(store, relationalStore.SyncMode.SYNC_MODE_PULL,
+      (_schedule: number, _code: number) => { }, probeMs, isCurrent);
+    if (probe.finished && probe.code === 0) {
+      lastSyncNotice = '云端已收下本次数据；本地资产标识未回填（CloudKit -1108），不影响云端数据';
+      return okOf(true);
+    }
+  }
+  lastSyncNotice = '';
+  /* 【诊断】把云侧原始 ProgressDetails 附在失败文案后面（API 26 起含 message）。 */
+  const diag: string = lastProgressRaw.length > 0 ? `【诊断 raw=${lastProgressRaw}】` : '【诊断 raw=空】';
+  return fail<boolean>(`云端同步未成功：code=${syncCodeName(first.code)} schedule=${first.schedule}${syncHint(first.code)}${diag}`);
+}
+
+/**
+ * 按 code 给出**可操作**提示。
+ *
+ * code=3 `CLOUD_DISABLED`：端云 schema 不可用。**不再写死包名/容器名/字段数** ——
+ * 全部取自 `SyncContract` 与运行时包名（2026-12-09），这样换自建 AGC 项目或换容器后
+ * 提示仍然指向真实配置，而不是把人引到旧包名上。
+ * 排序按排查成本：设备侧 → AGC 开关 → 云侧容器/表/字段契约（官方要求逐字一致）。
+ * code=1 `UNKNOWN_ERROR`：真机上对应资产回填 -1108 / 其他引擎内部错，给最短的定位动作。
+ */
+function syncHint(code: number): string {
+  if (code === 3) {
+    const pkg: string = runtimeBundleName.length > 0 ? runtimeBundleName : '本应用包名';
+    const fields: string[] = [];
+    for (let i: number = 0; i < SYNC_COLUMNS.length; i++) {
+      fields.push(SYNC_COLUMNS[i].name);
+    }
+    return '（端云同步不可用：①确认已登录华为账号、系统设置里云空间已开启、本应用同步开关已打开；'
+      + `②AGC 已为 ${pkg} 开启云空间服务并启用端云同步，且已配置本应用签名证书指纹；`
+      + `③AGC 云空间：容器 ${SYNC_CONTAINER}；数据类型名 ${SYNC_CLOUD_OBJECT_TYPE}（只允许字母数字），`
+      + `「本地表名称」必须填 ${SYNC_TABLE_NAME}；`
+      + `④字段须与本地 ${SYNC_COLUMNS.length} 列逐字一致且**都不要勾 NOT NULL**：${fields.join('、')}；`
+      + '⑤配置改动后须「实施变更到生产环境」，并退出华为账号重新登录再复测'
+      + '（云侧 schema 有 24 小时缓存）';
+  }
+  if (code === 1) {
+    return '（多为引擎内部错：上传侧常见 CloudKit 资产回填失败 -1108，数据通常已落云；'
+      + '可再点一次重试或改用「拉取并导入」核对云端条目数，反复重试会在云端留下幽灵资产）';
+  }
+  return '';
+}
+
 export function syncCodeName(code: number): string {
   switch (code) {
     case 0: return 'SUCCESS';

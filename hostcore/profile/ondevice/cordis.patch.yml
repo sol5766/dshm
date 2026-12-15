@@ -253,10 +253,16 @@
 #         实测链路一致；approval escalation 流照常生效（见 sandbox-policy 行）。
 #    实测：include:permission → active，permissionPresets/catalog → 200
 #    （workspace-write / danger-full-access 两预设），通用设置权限行不再 404。
+# 【2026-12-09 用户裁决】会话默认权限改为「工作区内修改」（workspace-write），
+#   完全权限交给用户自己在 设置 → 通用设置 → 会话偏好 → 会话默认权限 里选
+#   （官方 PermissionRow 已提供切换 + 启用完全权限的风险确认弹窗）。
+#   注意：端侧 sandbox-policy 仍是 danger-full-access（上面那段的原因未变），
+#   这里的 defaultPreset 只决定新会话的「默认档」；若 workspace-write 在真机上
+#   导致 bash 不可用，按用户裁决仍以"用户自选"为准，并在 beta 实测记录现象。
 - id: permission
   disabled: false
   config:
-    defaultPreset: danger-full-access
+    defaultPreset: workspace-write
 # 【P1-2（2026-09-26）】原 file-upload / session-controller / ui-deliverables 三条
 # `disabled: false` 已删：同 attachment-local 一样是 bring-up 期的临时覆盖，
 # 官方 bundle 默认即启用（dsh-web-app 注册这三行且不带 disabled）。留着只是冗余；
@@ -402,34 +408,18 @@
 - id: api-speech-to-text
 - id: ui-voice-input
 
-# ⑤ 目录选择：native 面 + browse 后端（2026-09-21）#    官方 bundle（dsh-web-app/cordis.patch.yml）默认只挂 `directory-picker`
-#    （= dsh-host-directory-picker-auto），auto 启动时解析环境并**动态挂载**
-#    native/browse 两个交互面之一（SURFACE_PACKAGES）。端侧（openharmony 沙箱）
-#    非 win32 且 PATH 无 zenity/kdialog → auto 挂的是 browse 面——列式浏览器
-#    列的是 Host 进程可见的沙箱目录，用户"选不到真实项目"，这就是
-#    "选了目录无法建会话"的根因。bundle 注释明示出路："Mount -native or -browse
-#    directly in an overlay to pin the interaction."
-#    端侧组合：
-#      · 禁 auto（阻止它挂 browse 面）；
-#      · 挂 native 面（dsh-client-ui-directory-picker-native）：它的 apply() 读
-#        globalThis.__DSH_DIRECTORY_PICKER__（WebApp.ets 的 javaScriptProxy 注入，
-#        DocumentViewPicker 系统目录选择器）——真实用户目录可选；
-#      · 挂 browse **后端**（dsh-host-directory-picker-browse）：它 provide
-#        `directoryPicker` 服务（pick/list/createDirectory），uiWorkspace 的
-#        侧栏目录浏览等功能仍依赖该服务——只缺 UI 面不影响服务。
-#    恢复条件：若官方 auto 今后支持 openharmony 平台检测，可撤销本节回归 auto。
+# ⑤ 0.3.0 的 dsh-web-app 同时注册 native、web 和 dialog 三个目录工厂。
+# 端侧保留原版工厂，禁用 auto，防止默认用 Host 沙箱列表代替系统目录选择。
+# dshm-directory-flow 把三个工作区 directoryFlow 槽接到系统选择器。
+# 不重复 insert ui-directory-picker-native。Cordis 对 insert 只追加，同名 id 会出现两次。
 - id: directory-picker
   disabled: true
-#    插入新条目必须用 insert: 语法——applyEntryPatches 的普通 patch 行是
-#    “按 id 更新已有条目”，id 不存在时仅告警跳过（本节第一版就踩了这个坑：
-#    两条“新增”写成了 id+name 形式，Loader 树里没有 → 静默 skip → wire
-#    里始终没有 native 面，用户点击“选择文件夹”无任何反应）。
 - insert:
     - id: directory-picker-browse
       name: '@deepseek-ai/dsh-host-directory-picker-browse'
 - insert:
-    - id: ui-directory-picker-native
-      name: '@deepseek-ai/dsh-client-ui-directory-picker-native'
+    - id: dshm-directory-flow
+      name: '@deepseek-ai/dshm-directory-flow'
 
 # ⑥ 侧栏浏览器 tab（2026-09-24 官方功能对齐）：官方 bundle 把它限制为仅 desktop
 #    profile 启用（dsh-web-app/cordis.patch.yml 的 `disabled: !!js
@@ -587,7 +577,7 @@
 #    `xdg-user-dir DOCUMENTS`（dsh-api-workspace-controller/lib/index.js:609-641）
 #    ⇒ 沙箱里必失败 ⇒ 客户端只弹一条 warning（"无法创建默认工作区，请通过'选择工作区'
 #    选择文件夹"），**不阻断、不建会话** —— 这正是官方语义：工作区由用户自己选。
-#    而"选择工作区"的入口在本端是好的（本文件 ⑤ 把官方 auto 目录面禁掉、改挂
+#    而"选择工作区"的入口在本端是好的（本文件 ⑤ 禁用 auto、复用官方
 #    `ui-directory-picker-native` + `directory-picker-browse`，走系统目录选择器）。
 #
 #    【边界】① 不改上游 dsh；② 不新增权限；③ 只可能命中"路径末两段 =
@@ -937,3 +927,22 @@
         autoDeferUserBundles: false
         deferredBundles: []
         delayMs: 3000
+
+
+# ⑭ 开源远程协议栈：ds-harness-remote（MIT；2026-12-09 第二次裁决：开源/原生双档并存）
+#   role=host：本机作为可被远程的 Host（配对二维码由官方界面生成，免登录）。
+#   控制端为自研客户端（进行中）；本行只负责宿主能力与官方 Web 端加载。
+- insert:
+    - id: ds-harness-remote
+      name: 'ds-harness-remote'
+      inject:
+        - webServer
+      config:
+        enabled: true
+        role: both
+        # B 路验证：宿主控制连接由自研宿主接管（插件 host 若同时连会互踢 CONNECTION_REPLACED）
+        hostControl:
+          enabled: false
+        serverUrl: https://dsh.r2049.cn
+        codex:
+          enabled: false

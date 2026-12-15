@@ -240,10 +240,13 @@ struct AccountIntro {
       /* ① 产品说明 */
       Column({ space: Sp.S }) {
         Row({ space: Sp.M }) {
-          Image($r('app.media.layered_image'))
-            .width(Sz.HEADER)
-            .height(Sz.HEADER)
-            .objectFit(ImageFit.Contain)
+          /*
+           * 【2026-12-09 修：HAR 模块无资源目录】
+           * 这里原本是 `Image($r('app.media.layered_image'))`，但 platform 是 HAR 模块、
+           * 自己没有 `resources/`（该图片只在 entry 里），HAR 单独编译时必然
+           * `Unknown resource type 'media'` ⇒ 整个工程出不了包。
+           * 云同步设置页头部不需要图标即可读，删掉，避免再引入跨模块资源依赖。
+           */
           Column({ space: Sp.XS }) {
             Text('华为账号与云同步')
               .fontSize(Fs.TITLE_S)

@@ -9,7 +9,7 @@
  *     if (typeof b.readAloud === 'function') { b.readAloud(text) } else { b.shareText(text) }
  *
  * 三个后果：
- *   ① 探测逻辑散落各处，**哪些能力在哪种设备上可用**没有单源（entry/phone 两套壳的
+ *   ① 探测逻辑散落各处，**哪些能力在哪种设备上可用**没有单源（entry/phone/tablet 三套壳的
  *      methodList 本来就不一样，见 tools/check-bridge-parity.mjs 的矩阵）；
  *   ② 失败被吞掉：插件不知道自己"降级了"，用户也看不到为什么按钮点了没反应；
  *   ③ 版本差异只能靠作者自己写死（`apiLevel >= 26` 之类），写错就是真机才炸。
@@ -18,9 +18,9 @@
  *   · 一次 `createPluginCompat()` 拿到 `has / call / report`：调用**永不抛**，缺能力返回
  *     `{ ok:false, reason, fallback }`，`reason` 区分 `missing`（这台设备/这套壳没有）、
  *     `api-level`（系统版本不够）、`unknown`（名字拼错 / 未登记）三种；
- *   · 能力表 `PLUGIN_BRIDGE_CAPABILITIES` 是**唯一真源**：哪些能力两端都有、哪些只有
+ *   · 能力表 `PLUGIN_BRIDGE_CAPABILITIES` 是**唯一真源**：哪些能力三端都有、哪些只有
  *     桌面壳有、最低 API 是多少、降级用什么替代，都写在这里；门禁
- *     `tools/check-plugin-compat.mjs` 会拿它跟两个壳的 methodList 对账，防止两处漂移；
+ *     `tools/check-plugin-compat.mjs` 会拿它跟三个壳的 methodList 对账，防止两处漂移；
  *   · 宿主插件的 peer 版本差异复用 `dshm-compat.js` 的精确版本豁免口径：
  *     `engineIssue()` 只负责"判"（要不要豁免、豁免 token 长什么样），**写**仍交给上游。
  *
@@ -28,7 +28,7 @@
  * 任何宿主模块，桥对象、API 版本、核心版本都由调用方注入，所以门禁能在 Node 里跑全部分支。
  *
  * 【本文件不随包分发】它不在 `tools/place-host-app.mjs` 的 `FILES` 里，只作为**构建期单一
- * 真源**存在：页面里真正执行的是由这张表生成、注入到两个壳的 `PLUGIN_COMPAT_JS` 垫片，
+ * 真源**存在：页面里真正执行的是由这张表生成、注入到三个壳的 `PLUGIN_COMPAT_JS` 垫片，
  * `tools/check-plugin-compat.mjs` 负责把两者钉死。宿主侧若将来要用（例如插件面板直接展示
  * 能力报告），把本文件加进 `FILES` 并重跑 `place-host-app` 即可，不必改协议。
  *
@@ -43,60 +43,68 @@ const COMPAT_VERSION = 2;
  *
  * 字段：
  *   bridge    桥方法名（必须与壳的 methodList 逐字一致）
- *   shells    哪些壳注册了它：['entry'] / ['entry','phone']
+ *   shells    哪些壳注册了它：['entry'] / ['entry','phone','tablet']
  *   minApi    最低系统 API（缺省 0 = 不设限）
  *   fallback  缺能力时插件应有的降级说明（给人看，也进诊断报告）
  *   note      口径备注（为什么只有一端有）
  */
 const PLUGIN_BRIDGE_CAPABILITIES = {
-  // ── 两端都有的通用能力（插件最常用的一层）────────────────────────────────
-  readAloud: { bridge: 'readAloud', shells: ['entry', 'phone'], minApi: 0,
+  // ── 设备能力与通用能力────────────────────────────────
+  platformBackgroundTransfer: { bridge: 'platformBackgroundTransfer', shells: ['phone'], minApi: 0,
+    fallback: '不显示后台传输状态' },
+  probeOfficePreview: { bridge: 'probeOfficePreview', shells: ['phone', 'tablet'], minApi: 0,
+    fallback: '不显示手持端系统预览按钮' },
+  reportActiveSession: { bridge: 'reportActiveSession', shells: ['entry', 'phone', 'tablet'], minApi: 0,
+    fallback: '不更新当前会话' },
+  openWebAccountMenu: { bridge: 'openWebAccountMenu', shells: ['tablet'], minApi: 0,
+    fallback: '退化为 WebUI 自身菜单' },
+  readAloud: { bridge: 'readAloud', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供朗读入口（插件侧隐藏按钮）' },
-  stopReadAloud: { bridge: 'stopReadAloud', shells: ['entry', 'phone'], minApi: 0,
+  stopReadAloud: { bridge: 'stopReadAloud', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '朗读无法中止（不展示停止入口）' },
-  shareText: { bridge: 'shareText', shells: ['entry', 'phone'], minApi: 0,
+  shareText: { bridge: 'shareText', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '退化为复制文本' },
-  openFilePreview: { bridge: 'openFilePreview', shells: ['entry', 'phone'], minApi: 0,
+  openFilePreview: { bridge: 'openFilePreview', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '退化为在浏览器内打开链接' },
-  openFileLocation: { bridge: 'openFileLocation', shells: ['entry', 'phone'], minApi: 0,
+  openFileLocation: { bridge: 'openFileLocation', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供「在文件夹显示」' },
-  openExternal: { bridge: 'openExternal', shells: ['entry', 'phone'], minApi: 0,
+  openExternal: { bridge: 'openExternal', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '退化为 window.open' },
-  cloudSyncState: { bridge: 'cloudSyncState', shells: ['entry', 'phone'], minApi: 0,
+  cloudSyncState: { bridge: 'cloudSyncState', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不展示云同步状态' },
-  cloudSyncAction: { bridge: 'cloudSyncAction', shells: ['entry', 'phone'], minApi: 0,
+  cloudSyncAction: { bridge: 'cloudSyncAction', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供云同步操作' },
-  platformForm: { bridge: 'platformForm', shells: ['entry', 'phone'], minApi: 0,
+  platformForm: { bridge: 'platformForm', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '按 desktop 布局兜底' },
-  platformViewWidth: { bridge: 'platformViewWidth', shells: ['entry', 'phone'], minApi: 0,
+  platformViewWidth: { bridge: 'platformViewWidth', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '回退到 window.innerWidth' },
-  platformPcMode: { bridge: 'platformPcMode', shells: ['entry', 'phone'], minApi: 0,
+  platformPcMode: { bridge: 'platformPcMode', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '按 false 兜底（不当成 PC 形态）' },
-  platformHandheld: { bridge: 'platformHandheld', shells: ['entry', 'phone'], minApi: 0,
+  platformHandheld: { bridge: 'platformHandheld', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '按 false 兜底' },
-  platformPhysicalKeyboard: { bridge: 'platformPhysicalKeyboard', shells: ['entry', 'phone'], minApi: 0,
+  platformPhysicalKeyboard: { bridge: 'platformPhysicalKeyboard', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '按 false 兜底（不假设有实体键盘）' },
-  platformNetworkType: { bridge: 'platformNetworkType', shells: ['entry', 'phone'], minApi: 0,
+  platformNetworkType: { bridge: 'platformNetworkType', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '返回空串（未知网络）' },
-  requestSystemBack: { bridge: 'requestSystemBack', shells: ['entry', 'phone'], minApi: 0,
+  requestSystemBack: { bridge: 'requestSystemBack', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不接管返回键' },
-  deviceControlDiscover: { bridge: 'deviceControlDiscover', shells: ['entry', 'phone'], minApi: 0,
+  deviceControlDiscover: { bridge: 'deviceControlDiscover', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不展示设备控制入口' },
-  deviceControlProbe: { bridge: 'deviceControlProbe', shells: ['entry', 'phone'], minApi: 0,
+  deviceControlProbe: { bridge: 'deviceControlProbe', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不展示设备控制入口' },
-  deviceControlScanQr: { bridge: 'deviceControlScanQr', shells: ['entry', 'phone'], minApi: 0,
+  deviceControlScanQr: { bridge: 'deviceControlScanQr', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '退化为手输配对码' },
-  platformOcrStart: { bridge: 'platformOcrStart', shells: ['entry', 'phone'], minApi: 0,
+  platformOcrStart: { bridge: 'platformOcrStart', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供图片取字' },
-  startNativeCapture: { bridge: 'startNativeCapture', shells: ['entry', 'phone'], minApi: 0,
+  startNativeCapture: { bridge: 'startNativeCapture', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供原生截图' },
-  cancelNativeCapture: { bridge: 'cancelNativeCapture', shells: ['entry', 'phone'], minApi: 0,
+  cancelNativeCapture: { bridge: 'cancelNativeCapture', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供原生截图' },
-  nativeCaptureState: { bridge: 'nativeCaptureState', shells: ['entry', 'phone'], minApi: 0,
+  nativeCaptureState: { bridge: 'nativeCaptureState', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '视为未在截图' },
-  takeNativeCapture: { bridge: 'takeNativeCapture', shells: ['entry', 'phone'], minApi: 0,
+  takeNativeCapture: { bridge: 'takeNativeCapture', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '不提供原生截图' },
-  openThemeMode: { bridge: 'onThemeMode', shells: ['entry', 'phone'], minApi: 0,
+  openThemeMode: { bridge: 'onThemeMode', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '跟随系统深浅色' },
 
   // ── 只有手机壳注册（折叠屏 / 相机扫码）────────────────────────────────────
@@ -105,7 +113,7 @@ const PLUGIN_BRIDGE_CAPABILITIES = {
   platformSingleScreen: { bridge: 'platformSingleScreen', shells: ['phone'], minApi: 0,
     fallback: '按非单屏兜底', note: '折叠单屏判定只与手机壳相关' },
 
-  // ── 只有桌面壳注册（原生面板 / 云同步入口 / 诊断钩子）─────────────────────
+  // ── 原生面板 / 云同步入口 / 诊断钩子─────────────────────
   openWebPicker: { bridge: 'openWebPicker', shells: ['entry'], minApi: 0,
     fallback: '退化为 <input type=file webkitdirectory> 或手输路径', note: '手机壳没有原生目录选择面板' },
   updateWebPicker: { bridge: 'updateWebPicker', shells: ['entry'], minApi: 0,
@@ -114,11 +122,11 @@ const PLUGIN_BRIDGE_CAPABILITIES = {
     fallback: '无（只在原生面板打开期间有意义）' },
   openWebActionMenu: { bridge: 'openWebActionMenu', shells: ['entry'], minApi: 0,
     fallback: '退化为 WebUI 自身菜单', note: '手机壳走 WebUI 菜单' },
-  openCloudSync: { bridge: 'openCloudSync', shells: ['entry'], minApi: 0,
+  openCloudSync: { bridge: 'openCloudSync', shells: ['entry', 'tablet'], minApi: 0,
     fallback: '退化为 cloudSyncState/Action 两桥的状态展示' },
-  writeGlassDiag: { bridge: 'writeGlassDiag', shells: ['entry'], minApi: 0,
+  writeGlassDiag: { bridge: 'writeGlassDiag', shells: ['entry', 'tablet'], minApi: 0,
     fallback: '不写诊断（只影响沉浸材质排查）' },
-  startPick: { bridge: 'startPick', shells: ['entry', 'phone'], minApi: 0,
+  startPick: { bridge: 'startPick', shells: ['entry', 'phone', 'tablet'], minApi: 0,
     fallback: '退化为手输路径' }
 };
 
@@ -141,14 +149,14 @@ function entryOf(name) {
  *
  * @param {object} bridge  `__DSHM_BRIDGES__`（缺省从 globalThis 取；只读探测，不写回）
  * @param {object} [options]
- *   shell      'entry' | 'phone'（缺省 'entry'：探测不到时按桌面壳口径，最保守的"都有"）
+ *   shell      'entry' | 'phone' | 'tablet'（缺省 'entry'：探测不到时按桌面壳口径，最保守的"都有"）
  *   apiLevel   系统 API（缺省 0 = 不做版本门禁）
  *   onWarn     (message) => void，缺省 console.warn —— 降级可观测
  */
 function createPluginCompat(bridge, options) {
   const opts = options || {};
   const target = bridge !== undefined ? bridge : (typeof globalThis !== 'undefined' ? globalThis.__DSHM_BRIDGES__ : undefined);
-  const shell = opts.shell === 'phone' ? 'phone' : 'entry';
+  const shell = (opts.shell === 'phone' || opts.shell === 'tablet') ? opts.shell : 'entry';
   const apiLevel = typeof opts.apiLevel === 'number' && Number.isFinite(opts.apiLevel) ? opts.apiLevel : 0;
   const warnings = [];
   const onWarn = typeof opts.onWarn === 'function' ? opts.onWarn : (message) => { warnings.push(message); };

@@ -76,7 +76,7 @@ const CAPABILITIES = [
     id: 'sessions', label: '会话',
     requires: ['session/list', 'session/create', 'session/prompt', 'session/follow'],
     optional: ['session/page', 'session/search', 'session/rename', 'session/cancel', 'session/fork',
-      'session/updateQueue', 'session/modelCatalog', 'session/selectModel'],
+      'session/updateQueue', 'models/catalog', 'session/selectModel'],
     missingHint: '该 Host 未提供会话读写端点，无法收发对话'
   },
   {
@@ -93,7 +93,7 @@ const CAPABILITIES = [
   },
   {
     id: 'workspaces', label: '工作区与文件',
-    requires: ['session/canOpenWorkspacePath'],
+    requires: ['desktopFiles/canOpen'],
     optional: ['workspace/create', 'workspace/rename', 'workspace/delete', 'workspace/follow',
       'directoryPicker/list', 'directoryPicker/pick', 'directoryPicker/createDirectory'],
     missingHint: '该 Host 未提供工作区端点，无法管理目录'
@@ -142,7 +142,7 @@ const CAPABILITIES = [
   {
     id: 'settings', label: '设置与模型',
     requires: ['settings/describe'],
-    optional: ['settings/update', 'settings/replace', 'settings/mutate', 'session/modelCatalog'],
+    optional: ['settings/update', 'settings/replace', 'settings/mutate', 'models/catalog'],
     missingHint: '该 Host 未提供设置端点，设置页不可用'
   },
   {

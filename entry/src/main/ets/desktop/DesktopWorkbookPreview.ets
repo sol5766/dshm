@@ -4,6 +4,7 @@ import { DesktopWorkbook, DesktopWorkbookSheet } from './DesktopWorkbookModel';
 import { Fs } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
+const ACTIVE_SHEET_FILL: string = '#efefef';
 const ZOOM_PRESETS: number[] = [10, 30, 50, 70, 100, 150, 200, 300, 400];
 
 function featureName(key: string): ResourceStr {
@@ -77,7 +78,7 @@ export struct DesktopWorkbookPreview {
           ForEach(this.workbook?.sheets ?? [], (sheet: DesktopWorkbookSheet, index: number): void => {
             Button(sheet.name, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .height(29).fontSize(Fs.CAPTION).fontColor('#222222').padding({ left: 10, right: 10 }).borderRadius(0)
-              .backgroundColor(index === this.active ? '#efefef' : Color.Transparent).focusOnTouch(false)
+              .backgroundColor(index === this.active ? ACTIVE_SHEET_FILL : Color.Transparent).focusOnTouch(false)
               .key('desktopWorkbookSheet-' + index).accessibilitySelected(index === this.active)
               .onClick((): void => { this.switchSheet(index); }).hoverEffect(HoverEffect.Auto)
           }, (sheet: DesktopWorkbookSheet): string => sheet.id)

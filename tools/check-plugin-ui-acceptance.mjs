@@ -13,7 +13,7 @@
  *   ③ 执行真实 `lib/client.js`，调用导出的 `apply(ctx)`，记录**实际注册**；
  *   ④ 渲染注册到的组件，点真实按钮，断言桥收到的参数与降级形态。
  *
- * 覆盖：云同步（settings.section + 动作）、远程/设备（sidebar.panellist + main 注册）、
+ * 覆盖：云同步（settings.section + 禁用状态）、远程/设备（sidebar.panellist + main 注册）、
  * 系统预览（documentPreviews + 槽位 + 打开路径）、朗读/分享（assistant-actions + 正文清洗）。
  *
  * 退出码：0 通过；1 判定失败；3 前置文件缺失。
@@ -157,16 +157,10 @@ function nodesOf(node, out = []) {
 /* ── 挂载一个真实客户端 ────────────────────────────────────────────────── */
 function cloudSourceOf(text) {
   const mutation = process.env.DSHM_ACCEPT_MUTATION || '';
-  if (mutation === 'unit') {
-    /* 修复前：清单统计说「已同步」而非原生口径「同步表 N 项」。 */
-    return text.split("'unit.synced': '同步表 {count} 项 · {size}'")
-      .join("'unit.synced': '已同步 {count} 项 · {size}'");
-  }
-  if (mutation === 'progress') {
-    /* 修复前：上传中也一律显示「成功 N」，而不是本地阶段「本地已准备 N」。 */
-    return text.split("p.task === 'upload' && p.stage !== 'done'\n\t\t\t\t\t\t? t('progress.prepared', { count: p.succeeded })\n\t\t\t\t\t\t: t('progress.success', { count: p.succeeded })")
-      .join("t('progress.success', { count: p.succeeded })");
-  }
+  const target = 'function CloudSyncSection() {';
+  if (mutation === 'state') return text.replace(target, target + " globalThis.__DSHM_COMPAT__.call('cloudSyncState');");
+  if (mutation === 'action') return text.replace(target, target + " globalThis.__DSHM_COMPAT__.call('cloudSyncAction', 'pull');");
+  if (mutation === 'button') return text.replace("jsx('p', { key: 'status'", "jsx('button', { key: 'status'");
   return text;
 }
 
@@ -226,7 +220,7 @@ function mount(relativeFile, bridges) {
   return { ...runtime, sandbox, exported, render, click, ctx };
 }
 
-/* ── A. 云同步：分区注册 + 进度/同步表文案 + 三个动作 ─────────────────── */
+/* ── A. 云同步：分区注册 + 禁用状态 + 桥隔离 ─────────────────── */
 function checkCloud() {
   const actions = [];
   let stateCalls = 0;
@@ -237,42 +231,25 @@ function checkCloud() {
     units: { session: { count: 12, bytes: 2048 }, skill: { count: 4, bytes: 0 }, plugin_manifest: { count: 1, bytes: 512 } },
     busy: true, progress: { task: 'upload', stage: 'cloud_sync', total: 12, succeeded: 9, failed: 0, skipped: 0, note: '正在云端同步 9/12', finished: false }
   };
-  const live = mount(CLIENTS.cloud, {
+  const bridge = {
     cloudSyncState: () => { stateCalls += 1; return JSON.stringify(state); },
-    cloudSyncAction: (action) => { actions.push(action); return JSON.stringify({ ok: true, message: `受理 ${action}` }); }
-  });
-  const section = live.registrations.find((entry) => entry.name === 'settings.section' && entry.id === 'dshm-cloud-sync');
-  ok('云同步：注册 settings.section/dshm-cloud-sync', section !== undefined);
-  ok('云同步：分区标签为「云同步」', section !== undefined && section.label() === '云同步');
-  const props = { close() {}, renderSlot: () => [], t: (key) => key };
-  const tree = live.render(section.Component, props);
-  const text = textOf(tree);
-  ok('云同步：读到合成状态（账号）', text.includes('138****5678'), text.slice(0, 120));
-  ok('云同步：同步表计数用「同步表 N 项」', text.includes('同步表 12 项'), text.slice(0, 240));
-  ok('云同步：上传中显示「本地已准备 9」', text.includes('本地已准备 9'), text.slice(0, 240));
-
-  /* 动作用一份空闲态的独立挂载：真实组件会把首次状态留在 hooks 里，
-   * 不能靠改桥里的对象让已渲染的实例自动变成空闲。 */
-  state.busy = false;
-  state.progress = { task: 'upload', stage: 'done', total: 12, succeeded: 12, failed: 0, skipped: 0, note: '', finished: true };
-  const idle = mount(CLIENTS.cloud, {
-    cloudSyncState: () => { stateCalls += 1; return JSON.stringify(state); },
-    cloudSyncAction: (action) => { actions.push(action); return JSON.stringify({ ok: true, message: `受理 ${action}` }); }
-  });
-  const idleSection = idle.registrations.find((entry) => entry.id === 'dshm-cloud-sync');
-  const idleTree = idle.render(idleSection.Component, props);
-  ok('云同步：点上传发 upload', idle.click(idleTree, (item) => textOf(item).includes('上传本机数据')) && actions[0] === 'upload', actions.join(','));
-  const afterUpload = idle.render(idleSection.Component, props);
-  ok('云同步：点拉取发 pull', idle.click(afterUpload, (item) => textOf(item).includes('拉取并导入')) && actions[1] === 'pull', actions.join(','));
-  const afterPull = idle.render(idleSection.Component, props);
-  ok('云同步：点退出发 signout', idle.click(afterPull, (item) => textOf(item).includes('退出登录')) && actions[2] === 'signout', actions.join(','));
-  ok('云同步：状态确实经桥读取', stateCalls >= 3, String(stateCalls));
-
-  const degraded = mount(CLIENTS.cloud, {});
-  const degradedSection = degraded.registrations.find((entry) => entry.id === 'dshm-cloud-sync');
-  const degradedText = textOf(degraded.render(degradedSection.Component, props));
-  ok('云同步：无桥时说明尚未就绪', degradedText.includes('尚未就绪'), degradedText.slice(0, 80));
-  ok('云同步：无桥时不给动作按钮', !degradedText.includes('上传本机数据'));
+    cloudSyncAction: (action) => { actions.push(action); return JSON.stringify({ ok: true }); }
+  };
+  for (const [label, bridges] of [['忙碌', bridge], ['空闲', bridge], ['无桥', {}]]) {
+    state.busy = label === '忙碌';
+    if (!state.busy) state.progress = { task: 'upload', stage: 'done', finished: true };
+    const live = mount(CLIENTS.cloud, bridges);
+    const section = live.registrations.find((entry) => entry.name === 'settings.section' && entry.id === 'dshm-cloud-sync');
+    ok('云同步：注册 settings.section/dshm-cloud-sync', section !== undefined);
+    ok('云同步：分区标签为「云同步」', section !== undefined && section.label() === '云同步');
+    const tree = live.render(section.Component, { close() {}, renderSlot: () => [], t: (key) => key });
+    const text = textOf(tree);
+    ok('云同步：仅显示开发中提示 ' + label, text.trim() === '云同步 云同步功能开发中，后续开放', text);
+    ok('云同步：无交互入口 ' + label, !nodesOf(tree).some(item =>
+      ['button', 'input', 'a'].includes(item.tag) || item.props.role === 'switch' || typeof item.props.onClick === 'function'));
+  }
+  ok('云同步：不读状态桥', stateCalls === 0, String(stateCalls));
+  ok('云同步：不发送动作', actions.length === 0, actions.join(','));
 }
 
 /* ── B. 远程/设备：侧栏 + 主面板注册确实挂上 ───────────────────────────── */
@@ -354,7 +331,7 @@ checkOffice();
 checkReadAloud();
 
 /*
- * --self-test：把云同步两处修复回退成修复前的源码，本门禁必须判红。
+ * --self-test：向禁用分区插入状态读取、动作或按钮，本门禁必须判红。
  * 子进程跑真实脚本，证明判据有牙（而不是只在本进程里改个变量）。
  */
 if (process.argv.includes('--self-test') && !process.env.DSHM_ACCEPT_MUTATION) {
@@ -363,8 +340,9 @@ if (process.argv.includes('--self-test') && !process.env.DSHM_ACCEPT_MUTATION) {
     process.exit(1);
   }
   const arms = [
-    ['unit', 'FAIL  云同步：同步表计数用'],
-    ['progress', 'FAIL  云同步：上传中显示']
+    ['state', 'FAIL  云同步：不读状态桥'],
+    ['action', 'FAIL  云同步：不发送动作'],
+    ['button', 'FAIL  云同步：无交互入口']
   ];
   let red = 0;
   for (const [mutation, expected] of arms) {

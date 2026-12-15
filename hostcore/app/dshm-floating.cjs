@@ -111,6 +111,8 @@ function snapshot(state, enabled, now = Date.now()) {
     sessionTitle: clampText(activeTitle),
     title: clampText(title),
     content: clampText(content),
+    /* 完成帧是否失败（供壳层文案判定，避免用字符串“失败”猜）。 */
+    failed: phase === 'done' ? state.lastDone.failed === true : false,
     updatedAt: now,
   };
 }

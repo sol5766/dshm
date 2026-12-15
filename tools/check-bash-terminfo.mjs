@@ -21,7 +21,7 @@
  *   node tools/check-bash-terminfo.mjs
  *   node tools/check-bash-terminfo.mjs --self-test
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 
 const MAIN = 'hostcore/app/main.js';
@@ -31,6 +31,12 @@ const ARCHIVES = {
   guest: 'hostruntime/src/main/resources/resfile/vm/guestpkgs/ncurses-terminfo-base-6.5_p20250503-r0.tar.gz',
 };
 const NEED = ['etc/terminfo/x/xterm-256color', 'etc/terminfo/x/xterm'];
+for (const file of Object.values(ARCHIVES)) {
+  if (!existsSync(file)) {
+    console.log('SKIP：干净克隆缺随包 terminfo 归档（toolchain/guestpkgs 不入库）');
+    process.exit(0);
+  }
+}
 
 /** 只读 tar 头，够列文件名即可（Alpine 包没有长文件名 / PAX 头）。 */
 export function listTarGz(file) {

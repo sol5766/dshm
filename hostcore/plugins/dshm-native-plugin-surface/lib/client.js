@@ -2209,7 +2209,12 @@ const SESSION_PANEL_CSS = [
 	 * 两者都只命中官方 factory 自己写出的属性，不碰任何其它浮层。
 	 */
 	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_ROW_ATTR + '="' + SESSION_PANEL_FOLD_ROW + '"]{visibility:visible!important}',
-	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_DETAILS_ATTR + ']{visibility:visible!important;z-index:110!important}',
+	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_DETAILS_ATTR + ']:not([data-dshm-activity-details]),'
+		+ SESSION_PANEL_SCOPE + ' [data-dshm-activity-details="current"]{visibility:visible!important;z-index:110!important}',
+	// Activity rows stay inside their original keyed section. HoverCard mounts on body.
+	SESSION_PANEL_SCOPE + ' [' + SESSION_PANEL_TAG_ATTR + '] [data-dshm-activity-owner="current"]{visibility:visible!important}',
+	SESSION_PANEL_SCOPE + ' [data-dshm-activity-owner="foreign"],'
+		+ SESSION_PANEL_SCOPE + ' [data-dshm-activity-details="foreign"]{display:none!important}',
 	SESSION_PANEL_SCOPE + ' [data-shell-overlay]:has([role="dialog"],[role="listbox"],[role="menu"],[data-menu-material]){visibility:visible!important;z-index:100!important}',
 	SESSION_PANEL_SCOPE + ' [role="dialog"][aria-modal="true"],'
 		+ SESSION_PANEL_SCOPE + ' [role="listbox"],'
@@ -2379,6 +2384,8 @@ function sessionPanelFactoryNode(root, selector) {
 	let found = null;
 	for (const node of list) {
 		if (!sessionPanelFactoryVisible(node)) continue;
+		// Activity hover cards share PanelDetails but are not third-party factory invocations.
+		if (selector === SESSION_PANEL_DETAILS_SELECTOR && node.hasAttribute?.('data-dshm-activity-details')) continue;
 		if (found !== null) return null;
 		found = node;
 	}
@@ -6075,6 +6082,8 @@ const CSS = [
 	// ── session-header：只放行真实会话头工具条，其余会话 chrome 收起 ───────────
 	// 属性由 pack 补丁写入（值是会话 id）；规则全部挂在显式模式 + 属性存在上，
 	// 头没上屏时一行都不生效（其它页面/其它模式原样不动）。
+	// The closed Session island and its Collapse animation remain owned by SessionPanelToggle.
+	'html[data-dshm-native-plugin-surface="session-header"] [data-dshm-activity-icon="foreign"]{display:none!important}',
 	'html[data-dshm-native-plugin-surface="session-header"] [data-dshm-session-header-utilities]{position:fixed!important;top:0!important;left:0!important;right:0!important;z-index:80;display:flex;align-items:center;gap:6px;height:44px;padding:0 10px;box-sizing:border-box;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;background:var(--dsw-alias-bg-base,#f5f6f8);border-bottom:1px solid var(--dsw-alias-border-subtle,rgba(0,0,0,.08))}',
 	// 工具条里的按钮保持原尺寸（真实 header 按钮自带 padding，这里只做紧凑排列）
 	'html[data-dshm-native-plugin-surface="session-header"] [data-dshm-session-header-utilities]>*{flex:none;min-width:0}',
@@ -6451,9 +6460,10 @@ function firstRegionSlot(spec, sessionId) {
 	return null;
 }
 
-/** 会话消息流缺口的三个真实第三方槽位（仅记录契约里的真实槽名）。 */
+/** 会话消息流内可随原版消息列一起承载的槽位。 */
 const CHAT_FLOW_SLOT = 'conversation.chat.flow';
 const TEXT_INTERACTION_SLOT = 'conversation.chat.text-interaction';
+const SELECTION_ACTIONS_SLOT = 'conversation.chat.selection-actions';
 const MARKDOWN_FENCE_SLOT = 'conversation.chat.markdown.fence';
 /** 消息流目标自有标记：只有原版 ChatView 的滚动容器会由本插件打上（与 region 标记并存）。 */
 const CHAT_FLOW_TARGET_ATTR = 'data-dshm-native-chat-flow-target';
@@ -6610,7 +6620,8 @@ function fenceThirdPartyPlugin(node) {
  * 把当前会话唯一 ChatView 滚动容器选为嵌入目标（原生 input / 标题由原生继续承载）：
  *   1. conversation.chat.flow 单值槽胜出项为第三方且槽锚点确有内容；
  *   2. conversation.chat.text-interaction keyed 槽存在第三方胜出注册；
- *   3. conversation.chat.markdown.fence hoc 槽存在第三方胜出注册，且当前会话正文里确有带内容的对应代码块。
+ *   3. conversation.chat.markdown.fence hoc 槽存在第三方胜出注册，且当前会话正文里确有带内容的对应代码块；
+ *   4. 原版 quote 仍持有选区交互，且它的 selection-actions 子槽有生效的第三方注册。
  * 官方 / 空 / 未就绪 / 未胜出 / 跨会话 / 多根一律返回 null（原生兜底）。
  */
 function chatFlowGapTarget(ctx, sessionId) {
@@ -6641,6 +6652,14 @@ function chatFlowGapTarget(ctx, sessionId) {
 			if (regionAttrOf(fence, 'data-plugin').length > 0) continue;
 			return { node: area.scroll, slot: MARKDOWN_FENCE_SLOT, plugin: fenceLedger };
 		}
+	}
+	// 选区出现后 quote 才挂载子槽。预检须看胜出注册，由真实消息列持有选区并提供 readText 等回调。
+	const selectionPlugin = thirdPartySlotPlugin(ctx, SELECTION_ACTIONS_SLOT, 'list');
+	if (selectionPlugin && regionHasContent(area.flow) &&
+		slotWinningEntries(ctx, TEXT_INTERACTION_SLOT, 'keyed').some(entry =>
+			entry.options?.key === 'quote' && (entry.module === '@deepseek-ai/dsh-message-quotes' ||
+				entry.module === 'dsh-message-quotes'))) {
+		return { node: area.scroll, slot: SELECTION_ACTIONS_SLOT, plugin: selectionPlugin };
 	}
 	return null;
 }
@@ -6743,7 +6762,7 @@ function applyConversationRegionMode(ctx, mode) {
 		const findTarget = () => {
 			const whole = regionTargetFor(spec, region.sessionId);
 			if (whole !== null) return { node: whole.node, slot: whole.slot, plugin: whole.plugin, chatFlow: false };
-			// 会话正文整域未接管时，再看消息流缺口（flow / text-interaction / 支持的 fence 代码块）。
+			// 正文整域未接管时，再检查消息流、文本交互、围栏和选区动作。
 			if (mode === MODE_CONVERSATION_BODY) {
 				const gap = chatFlowGapTarget(ctx, region.sessionId);
 				if (gap !== null) return { node: gap.node, slot: gap.slot, plugin: gap.plugin, chatFlow: true };

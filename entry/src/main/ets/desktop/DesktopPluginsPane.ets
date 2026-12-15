@@ -75,6 +75,7 @@ import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
 import { Fs, HarmonyColor, Radius } from 'appstate';
+import { DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
 const MARKET_TEXT_DELAY_MS: number = 250;
@@ -3176,7 +3177,7 @@ export struct DesktopPluginsPane {
           // 状态标签按 WebUI 的 .statusTag 定形（PluginManagerPage.module.css:339：
           // height 18 / padding 0 7 / font-size 10），圆角取通用 Tag 的药丸 999；
           // 此前 12 号 + 上下 3 + 圆角 6，是方角小签，和下面的版本行不在一个尺度上。
-          Text($r('app.string.desktop_plugin_versions_installed_tag')).fontSize(Fs.CAPTION_XS).lineHeight(18)
+          Text($r('app.string.desktop_plugin_versions_installed_tag')).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE)
             .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))
             .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
         }.width('100%').padding({ top: 12, bottom: 12 })
@@ -3835,7 +3836,7 @@ export struct DesktopPluginsPane {
           if (row.version) {
             // 同 .statusTag：18 高 / 左右 7 / 10 号 / 圆角 999（此前 11 号 + 上下 2 + 圆角 5）。
             Text($r('app.string.desktop_plugin_detail_version', row.version)).key('desktopPluginDetailVersion')
-              .fontSize(Fs.CAPTION_XS).lineHeight(18).fontColor($r('sys.color.font_secondary')).borderRadius(Radius.PILL)
+              .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).borderRadius(Radius.PILL)
               .backgroundColor($r('app.color.workspace_panel')).height(18).padding({ left: 7, right: 7 })
           }
           if (row.beta) {
@@ -4680,7 +4681,7 @@ export struct DesktopPluginsPane {
                 ForEach(this.marketEntryLabels(entry), (row: DesktopMarketDeclaration): void => {
                   // 声明标签与插件状态标签同一套形状（.statusTag：18 高 / 左右 7 / 10 号）
                   // + 通用 Tag 的药丸圆角 999；此前 11 号 + 上下 3 + 圆角 6。
-                  Text(row.title).fontSize(Fs.CAPTION_XS).lineHeight(18).height(18)
+                  Text(row.title).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).height(18)
                     .padding({ left: 7, right: 7 }).margin({ right: 4 }).borderRadius(Radius.PILL)
                     .backgroundColor($r('app.color.workspace_selection'))
                 }, (row: DesktopMarketDeclaration): string => row.id)

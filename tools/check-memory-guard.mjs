@@ -47,8 +47,6 @@ const ROOT = join(HERE, '..');
 
 const ENTRY = 'entry/src/main/ets/entryability/EntryAbility.ets';
 const MAIN = 'hostcore/app/main.js';
-const VM = 'hostcore/plugins/dshm-vm-bash/lib/vm.js';
-const TERMINAL = 'hostcore/plugins/dshm-vm-bash/lib/terminal.js';
 const INDEX = 'hostcore/plugins/dshm-vm-bash/lib/index.js';
 const MODULE = 'entry/src/main/module.json5';
 const KEEPALIVE = 'platform/src/main/ets/notify/KeepAlive.ets';
@@ -96,35 +94,8 @@ function inspect(f) {
   ok(f.main.includes("DSHM_MEM_WATCH") && f.main.includes('DSHM_MEM_RSS_LIMIT_MIB')
     && f.main.includes('DSHM_MEM_AVAIL_FLOOR_MIB'), 'B5 开关与两个阈值 env');
 
-  /* ── C. VM 侧 ────────────────────────────────────────────── */
-  ok(f.vm.includes('memoryTier') && f.vm.includes('VM_PERFORMANCE_MEM_TOTAL_MIB'),
-    'C1 物理内存分档判据在');
-  ok(f.vm.includes("const on = raw === 'on'"), 'C1 只有显式 on 才算开');
-  ok(f.vm.includes('performanceDefault') && f.vm.includes('16G+'),
-    'C1 16G+ 性能档默认预热');
-  ok(f.vm.includes('默认关（${profile.tier} 档'), 'C3 预热 reason 带档位');
-  ok(f.vm.includes('Math.min(600, Math.max(5'), 'C2 延迟仍夹在 5..600 s');
-
-  /* ── D. 终端链路 ─────────────────────────────────────────── *
-   * MatePad Edge 上 pty/dlopen/exec 全被系统拒 ⇒ 终端可能"失败→前端重试→再失败"，
-   * 每次失败都会 acquire()（必要时冷启动 QEMU）。判据钉住"熔断在碰 VM 之前"与
-   * "每次接管都留一行日志"，这是判读"是不是终端重试风暴"的唯一入口。 */
-  ok(f.terminal.includes('TERM_FAIL_WINDOW_MS = 60000') && f.terminal.includes('TERM_FAIL_MAX = 3'),
-    'D1 终端熔断窗口/阈值常量在');
-  ok(f.terminal.includes('terminalBreakerOpen()'), 'D1 有熔断判定');
-  ok(f.terminal.includes('终端创建熔断：60s 内已失败'), 'D1 熔断时日志写明原因');
-  {
-    const iBreaker = f.terminal.indexOf('if (terminalBreakerOpen())');
-    const iAcquire = f.terminal.indexOf('await acquire(cwd)');
-    ok(iBreaker > 0 && iAcquire > 0 && iBreaker < iAcquire,
-      'D2 熔断检查在 acquire 之前（不碰 VM）');
-  }
-  ok(f.terminal.includes('noteTerminalFailure(') && f.terminal.includes('clearTerminalFailures()'),
-    'D3 失败记账、成功清零');
-  ok(f.terminal.includes('recentFailures') && f.terminal.includes('breakerOpen'),
-    'D3 熔断读数进 terminalDiagnostics');
   ok(f.index.includes('终端接管请求 #') && f.index.includes('终端接管请求 #${takenTerminal} 失败'),
-    'D4 每次接管成功/失败都留宿主日志');
+    'D4 每次终端接管成功/失败都留宿主日志');
 
   /* ── E. PC/2in1 后台保活 ─────────────────────────────────────────── *
    * 官方约束：DATA_TRANSFER 首次进度超过 10 分钟未更新就会被系统取消。
@@ -188,8 +159,7 @@ function inspect(f) {
 }
 
 const files = {
-  entry: read(ENTRY), main: read(MAIN), vm: read(VM),
-  terminal: read(TERMINAL), index: read(INDEX),
+  entry: read(ENTRY), main: read(MAIN), index: read(INDEX),
   module: read(MODULE), keepAlive: read(KEEPALIVE), tray: read(TRAY),
 };
 
@@ -199,35 +169,6 @@ if (fails.length === 0) console.log('  PASS（0 条失败）');
 else {
   console.log(`  FAIL（${fails.length} 条失败）`);
   for (const f of fails) console.log('  ✗ ' + f);
-}
-
-console.log('\n== 纯行为：prewarmPlan 分档 ==');
-let behaviorFails = 0;
-try {
-  const mod = await import(pathToFileURL(join(ROOT, VM)).href);
-  const low = mod.prewarmPlan({}, 11700);
-  const high = mod.prewarmPlan({}, 15400);
-  const on = mod.prewarmPlan({ DSHM_VM_PREWARM: 'on' });
-  const cases = [
-    [low.enabled === false, '12G 档默认 => 不预热'],
-    [high.enabled === true && high.delayMs === 12000, '16G+ 档默认 => 预热 12s'],
-    [on.enabled === true && on.delayMs === 12000, 'on => 预热 12s'],
-    [mod.prewarmPlan({ DSHM_VM_PREWARM: 'off' }).enabled === false, 'off => 不预热'],
-    [mod.prewarmPlan({ DSHM_VM_PREWARM: 'off' }, 15400).enabled === false,
-      '16G+ 档显式 off => 不预热'],
-    [mod.prewarmPlan({ DSHM_VM_PREWARM: 'on', DSHM_VM_PREWARM_SEC: '3' }).delayMs === 5000, '下限夹 5s'],
-    [mod.prewarmPlan({ DSHM_VM_PREWARM: 'on', DSHM_VM_PREWARM_SEC: '9999' }).delayMs === 600000, '上限夹 600s'],
-  ];
-  for (const [cond, label] of cases) {
-    if (cond) console.log('  PASS  ' + label);
-    else {
-      console.log('  FAIL  ' + label);
-      behaviorFails += 1;
-    }
-  }
-} catch (e) {
-  console.log('  FAIL  导入 vm.js 失败：' + (e && e.message));
-  behaviorFails += 1;
 }
 
 console.log('\n== 对照臂：每条变异都必须判红 ==');
@@ -240,19 +181,6 @@ const arms = [
   }],
   ['M3 Host 不采样危急读数', (f) => {
     f.main = f.main.replace("readMiB('/proc/self/status'", "readMiB('/proc/self/missing'");
-  }],
-  ['M4 预热默认又变回开', (f) => {
-    f.vm = f.vm.replace("const on = raw === 'on' || raw === '1' || raw === 'true' || raw === 'yes';",
-      'const on = true;');
-  }],
-  ['M5 去掉终端熔断（重试风暴不设防）', (f) => {
-    f.terminal = f.terminal.replace('if (terminalBreakerOpen()) {', 'if (false) {');
-  }],
-  ['M6 熔断阈值放到失效', (f) => {
-    f.terminal = f.terminal.replace('TERM_FAIL_MAX = 3', 'TERM_FAIL_MAX = 99999');
-  }],
-  ['M7 终端接管不留日志（现场无法归因）', (f) => {
-    f.index = f.index.replaceAll('终端接管请求 #', 'noop #');
   }],
   ['M8 不声明 taskKeeping（PC 计算保活不可达）', (f) => {
     f.module = f.module.replaceAll('"taskKeeping"', '"unsupportedMode"');
@@ -294,7 +222,7 @@ for (const [name, mutate] of arms) {
   }
 }
 
-if (fails.length > 0 || behaviorFails > 0 || armFail > 0) {
+if (fails.length > 0 || armFail > 0) {
   console.log('\nRESULT: FAIL —— 正例/行为/对照臂有问题');
   process.exitCode = 1;
 } else {

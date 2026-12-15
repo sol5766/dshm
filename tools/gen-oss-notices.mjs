@@ -128,7 +128,7 @@ const NATIVE_LIBS = {
   'libharfbuzz.so': { project: 'HarfBuzz', license: 'MIT' },
   'libintl.so': { project: 'GNU gettext (libintl)', license: 'LGPL-2.1-or-later' },
   'libjpeg.so': { project: 'libjpeg-turbo', license: 'IJG OR BSD-3-Clause OR Zlib' },
-  'libkoffi.so': { project: 'koffi（@ohos-ports 移植件）', license: 'MIT' },
+  'libkoffi.so': { project: 'koffi', license: 'MIT' },
   'liblcms2.so': { project: 'Little CMS 2', license: 'MIT' },
   'liblzma.so': { project: 'XZ Utils (liblzma)', license: '0BSD OR LGPL-2.1-or-later' },
   'libnode.so.147': { project: 'Node.js', license: 'MIT' },
@@ -342,8 +342,7 @@ function hspBufferFromApp(appFile) {
 
 function shippedLibsFromBuiltApp() {
   const dir = join(ROOT, 'dist', 'beta');
-  if (!existsSync(dir)) return { libs: [], from: '' };
-  const stamps = readdirSync(dir).filter((s) => s.startsWith('DSHM-beta-')).sort();
+  const stamps = (existsSync(dir) ? readdirSync(dir) : []).filter((s) => s.startsWith('DSHM-beta-')).sort();
   for (let i = stamps.length - 1; i >= 0; i--) {
     const appDir = join(dir, stamps[i]);
     const apps = existsSync(appDir) ? readdirSync(appDir).filter((f) => f.endsWith('.app')) : [];
@@ -357,7 +356,19 @@ function shippedLibsFromBuiltApp() {
       continue;
     }
   }
-  return { libs: [], from: '' };
+  // 本机开发通常只生成 HSP。核对两种产品的实际库，避免遗漏 SDK 和 CMake 注入的库。
+  const libs = new Set();
+  const sources = [];
+  for (const product of ['default', 'phone']) {
+    const rel = `hostruntime/build/${product}/outputs/default/app/hostruntime-default.hsp`;
+    const file = join(ROOT, rel);
+    if (!existsSync(file)) continue;
+    const names = zipEntryNames(readFileSync(file)).filter((n) => n.startsWith('libs/arm64-v8a/') && basename(n).includes('.so'));
+    if (!names.length) throw new Error(`无法读取 ${rel} 的 arm64-v8a 原生库清单`);
+    for (const name of names) libs.add(basename(name));
+    sources.push(rel);
+  }
+  return { libs: [...libs], from: sources.join(', ') };
 }
 
 /* ── 采集 ─────────────────────────────────────────────────────────────────── */

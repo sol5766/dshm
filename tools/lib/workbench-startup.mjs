@@ -55,6 +55,11 @@ const frontendLayouts = [
     edits: [],
   },
   {
+    asset: 'index-DhwETCdw.js',
+    hash: 'fa5e7c3de1ce21db37cc95ab88214e12127ddd3f1a25dec898c1fa81a58df504',
+    edits: [],
+  },
+  {
     asset: 'index-BtxxnGTn.js',
     hash: '8cd8eaa92c5606b35547a0117ea3414abf91daaa0e56aff7fb93bacf9fb49031',
     edits: syntaxEdits,
@@ -82,12 +87,21 @@ const comboEdits = [[comboSourceOriginal, comboSourceOptimized]];
 const hostHashes = new Set([
   '3ed7af393bfe4cbbd40458fe336462c5b2ebf0bbf78c761470f459297d11df24',
   '9bebbd54d4e5878d1202d1d33116b7569400a2f5b210b058a4dae71b91166c6a',
+  '2ba26a5b01c6b47296669d504e92c4eb287956d54e7697e017e2a2eb8fadfd62',
+  // 0.3.0-rc.2 同 rc.1 的 no-combo 布局（仅注释与 commit 字段变化）。
+  '4aaec1c078c539cfff3806d327b9a4dcef8337818227736227f4bf32391207ce',
 ]);
 
 export function workbenchSource(file, source, installed = true) {
   let edits;
   let isKnownOriginal;
   if (file === hostFile) {
+    /* 0.3.0-rc.1 上游移除了 prepareSource 的 combo 快路径（SOURCE_URL_TRAILER 已不存在）⇒
+     * 该优化无需再打；已核对的整包哈希在册时原样放行。 */
+    if (!source.includes(comboSourceOriginal) && !source.includes(comboSourceOptimized)
+      && hostHashes.has(digest(source))) {
+      return source;
+    }
     edits = comboEdits;
     isKnownOriginal = original => hostHashes.has(digest(original));
   } else {

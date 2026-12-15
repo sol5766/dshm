@@ -101,7 +101,7 @@ export function judge(f) {
  * 行为臂：真的跑一次 `composeUserRows()`，验证让位行**按条件出现**。
  *
  * 静态判据只能证明"代码里有这几个词"，证明不了"外部在时确实让位、外部不在时确实不让位"。
- * 三种场景：无外部 / 外部 1.1.0（更新）/ 外部 0.9.0（更旧）。
+ * 三种场景：无外部 / 外部 1.3.0（比内置 1.2.0 新）/ 外部 0.9.0（更旧）。
  */
 export function behavior() {
   const out = []
@@ -150,12 +150,12 @@ export function behavior() {
   }
 
   try {
-    text = run('1.1.0')
+    text = run('1.3.0')
     if (!hasYield(text)) {
-      out.push('外部 1.1.0 已安装但没写让位行（内置仍会顶掉外部新版）')
+      out.push('外部 1.3.0 已安装但没写让位行（内置仍会顶掉外部新版）')
     }
   } catch (e) {
-    out.push(`场景「外部 1.1.0」执行失败：${e.message}`)
+    out.push(`场景「外部 1.3.0」执行失败：${e.message}`)
   }
 
   try {

@@ -157,6 +157,8 @@ const ROOT = join(HERE, '..');
  * 写死 `dsh-core-<版本>` 会在升核心时静默指向旧树。
  */
 const RECIPE = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'core-recipe.json'), 'utf8'));
+/** 0.3.0 线：fs-local 的 link/errno 补丁已由上游重构吸收（见 pack-core 同名分支）。 */
+const CORE_030 = ['0.3.0-rc.1', '0.3.0-rc.2'].includes(RECIPE.coreVersion.split('+')[0]);
 const CORE = join(ROOT, 'dist', 'core', 'work', `dsh-core-${RECIPE.coreVersion}`,
   'node_modules', '@deepseek-ai');
 
@@ -1206,7 +1208,7 @@ const INJECTED_PATCHES = [
     note: 'pack-core.mjs:2227-2282；标记名与上表一致。反向判据只有 1 条但**必须逐字**：'
       + '同文件另有 2 处 `await rename(tempPath, absolutePath);`（:586/:588，上游原有），'
       + '泛化成"不许出现 rename"会恒红。',
-    sites: [{
+    sites: CORE_030 ? [] : [{
       rel: FS_LOCAL_LIB,
       markers: [['DSHM_FS_LOCAL_SANDBOX', 1]],
       forward: [
@@ -1229,7 +1231,7 @@ const INJECTED_PATCHES = [
       + '反向 4 条（逐字，含 tab 缩进）：stat 那条旧 v8 注、readFileAbortable 的三参函数头、两个三参调用点'
       + ' —— 少翻一处，真机就还会看到裸 EPERM（本组就是 docs/108→109 那次缺口的守卫）。'
       + '**不许**泛化成「树里不得出现 EPERM」：同一文件里 EPERM 到处都有（link 回退、chmod 分支）。',
-    sites: ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [{
+    sites: CORE_030 ? [] : ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [{
       rel: FS_LOCAL_LIB,
       markers: [[FS_LOCAL_PERM_MARK, 0]],
       forward: [
@@ -1268,6 +1270,33 @@ const INJECTED_PATCHES = [
         [FS_LOCAL_PERM_CALL_EDIT_OLD, 'readForEdit 的三参调用点原文'],
       ],
     }],
+  },
+
+  /* ── ⑩c 0.3.0-rc.1：fs-local 的 link/errno 补丁已被上游重构吸收（正向守卫"确实内建"） ── */
+  {
+    key: 'fs-local 上游内建（0.3.0+）',
+    fn: 'patchFsLocalLink() / patchFsLocalPermissionHint()（0.3.0 起整段跳过）',
+    note: '0.3.0-rc.1 把原子写迁到 `@deepseek-ai/dsh-atomic-write`（wx 独占临时件 + rename，'
+      + '不再用硬链接），且 fs-local 的 stat/读错误统一经 `fsErrorFromErrno()` 归一化 '
+      + '⇒ 两条补丁都不再需要注入。此组正向断言"上游确实内建"，反向断言旧形态没回来；'
+      + '一旦上游回退到硬链接或裸 errno，这里会先红。',
+    sites: CORE_030 ? [{
+      rel: FS_LOCAL_LIB,
+      markers: [['createIfAbsent', 0], ['linkFile', 0], ['readFileAbortable', 0], [FS_LOCAL_PERM_MARK, 0]],
+      forward: [
+        ['throw fsErrorFromErrno("read", target.displayPath, error);',
+          'stat 错误统一走 fsErrorFromErrno（EACCES/EPERM ⇒ FS_PERMISSION_DENIED）'],
+      ],
+      reverse: [],
+    }, {
+      rel: 'node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js',
+      markers: [['link(', 0]],
+      forward: [
+        ['async function writeFileAtomic(filename, content, options) {',
+          '原子写实现（wx 独占创建 + rename，鸿蒙可用的发布路径）'],
+      ],
+      reverse: [],
+    }] : [],
   },
 
   /* ── ⑪ attachment-local：link → copyFile + 祖先 fsync 容错 + 失败 cause 进报文 ── */
@@ -1345,6 +1374,18 @@ const INJECTED_PATCHES = [
         [AGENT_INSTR_HELPER_UPSTREAM, 'isMissingProviderPathError + 紧随其后的 nodeStatFile 原文（注入的助手插在两者之间 ⇒ 该串必消失）'],
         [AGENT_INSTR_CATCH_UPSTREAM, 'existsAsMarker catch 的单码判断行原文（注入后变成两码，该行必消失）'],
       ],
+    }, {
+      /* 0.3.0-rc.1：同样的容忍逻辑被搬进 exec-host 的自足源码 inspectProjectInstructions()，
+       * 那里又写了一遍向上找根，必须同步放宽（2026-12-13 真机：发消息即报同一条闸门文案）。 */
+      rel: AGENT_INSTR_LIB,
+      markers: [['DSHM_EXECHOST_SCOPE_WALK_TOLERANT', 1]],
+      forward: [
+        ['const isScopeDenied = (error) => typeof error === "object" && error !== null && "code" in error && error.code === "FS_PERMISSION_DENIED";',
+          'exec-host 侧就地定义的容忍判据（自足源码，不能引用模块级助手）'],
+        ['if (isMissing(error) || isScopeDenied(error)) continue;',
+          'exec-host 的 findRoot catch：面外探测 ⇒ 当作"没有标记"继续向上'],
+      ],
+      reverse: [],
     }],
   },
 
@@ -1537,7 +1578,7 @@ const INJECTED_PATCHES = [
       ],
       forward: [
         ['- id: optional-terminal-registry', '该 group 的第一条子项（保留）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ["- id: optional-terminal-panel\n          name: '@deepseek-ai/dsh-terminal-panel'\n          config:\n            preferredShells: !!js \"process.platform === 'win32' ? ['pwsh', 'powershell'] : []\"",
              'terminal-panel 行逐字保留，PowerShell 偏好仅限 Windows（0.2.3-alpha.2/3 实测与 rc.5 布局逐字一致，pack-core wantsPanel 同款白名单）'],
         ] : [
@@ -1557,7 +1598,7 @@ const INJECTED_PATCHES = [
       reverse: [
         ["          name: '@deepseek-ai/dsh-terminal-bash'\n          disabled: !!js process.platform !== 'win32'\n          config:\n            shellDialect: pwsh",
           '被摘掉的 pwsh 占位行的 name/disabled/config/shellDialect 四行逐字（`- id:` 行由上面那条 ×0 标记管）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ['        - id: optional-terminal-bash\n', '新布局不得复活旧 shell 后端行'],
         ] : []),
       ],

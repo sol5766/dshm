@@ -31,12 +31,16 @@
  * 圆形「×」关闭钮、版本信息五项归组圆角卡）。
  * 仍然**不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
  * 与"跟随应用外观"口径不一致。
+ * 【2026-12-09 机制化】双套色板已上移 HarmonyTheme 的 appearance 色层
+ * （`HarmonyAppColor`，随 themeDark 取色）——例外成为机制，文件内自建色板与
+ * 38 处 token-exempt 豁免清零；视觉与 2026-12-08 收口版完全一致
+ * （见《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-3）。
  * 内容一律靠左上：`Scroll.align(Alignment.TopStart)`（默认是 Center，内容短时会居中）
  * + `Column.alignItems(Start)`；版本页内容少，下方留白，不单独缩小整卡。
  *
  * @module AboutPanel
  */
-import { Sp, Fs } from 'appstate';
+import { Fs, HarmonyAppColor, Sp } from 'appstate';
 import { openExternalUrl } from 'platform';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -92,17 +96,17 @@ export struct AboutPanel {
   /* 颜色随形态切换：设置分区用系统 token；浮层实底卡随应用外观给浅/深两套。 */
   private textStrong(): ResourceColor {
     if (this.embedded) { return $r('sys.color.font_primary'); }
-    return this.themeDark ? '#FFF1F1F1' : '#FF1A1A1A';
+    return HarmonyAppColor.textPrimary(this.themeDark);
   }
 
   private textMuted(): ResourceColor {
     if (this.embedded) { return $r('sys.color.font_secondary'); }
-    return this.themeDark ? '#FF9C9C9C' : '#FF666666';
+    return HarmonyAppColor.textSecondary(this.themeDark);
   }
 
   private textFaint(): ResourceColor {
     if (this.embedded) { return $r('sys.color.font_tertiary'); }
-    return this.themeDark ? '#FF7A7A7A' : '#FF999999';
+    return HarmonyAppColor.textFaint(this.themeDark);
   }
 
   private linkTone(): ResourceColor {
@@ -112,12 +116,12 @@ export struct AboutPanel {
 
   private errorTone(): ResourceColor {
     if (this.embedded) { return $r('sys.color.alert'); }
-    return this.themeDark ? '#FFFF7B72' : '#FFCC3333';
+    return this.themeDark ? '#FFFF7B72' : HarmonyAppColor.error();
   }
 
   private dividerTone(): ResourceColor {
     if (this.embedded) { return $r('app.color.workspace_border'); }
-    return this.themeDark ? '#26FFFFFF' : '#FFE6E6E6';
+    return HarmonyAppColor.divider(this.themeDark);
   }
 
   /** 上游核心组件（`@deepseek-ai/*`）是否展开 —— 默认收起，避免 340 行把页面压满。 */
@@ -609,7 +613,7 @@ export struct AboutPanel {
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor('#00000000')  // token-exempt: 遮罩透明 —— 只接点击，不改变背景观感
+        .backgroundColor(Color.Transparent)  // 遮罩完全透明——只接点击，不改变背景观感
         .accessibilityText($r('app.string.a11y_close_about'))
         .onClick((): void => {
           this.onClose();
@@ -625,7 +629,7 @@ export struct AboutPanel {
           Button($r('app.string.desktop_about_close'))
             .fontSize(13)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
             .height(30)
-            .backgroundColor(this.themeDark ? '#1FFFFFFF' : '#FFF0F0F0')
+            .backgroundColor(HarmonyAppColor.groupSurface(this.themeDark))
             .fontColor(this.textStrong())
             .onClick((): void => {
               this.onClose();
@@ -661,13 +665,13 @@ export struct AboutPanel {
       .height('72%')
       .constraintSize({ maxWidth: 560 })
       .borderRadius(24)  // token-exempt: 鸿蒙弹窗圆角（两页统一的容器圆角）
-      .backgroundColor(this.themeDark ? '#F71C1C1E' : '#F7FFFFFF')  // token-exempt: 实底卡——可读性优先（96% 白/深灰），随应用外观双套
+      .backgroundColor(HarmonyAppColor.surface(this.themeDark))
       .backdropBlur(12)
       .border({
         width: 1,
-        color: this.themeDark ? '#26FFFFFF' : '#80FFFFFF'
-      })  // token-exempt: 压住模糊在圆角处的暗边，随应用外观双套
-      .shadow({ radius: 28, color: '#33000000', offsetY: 10 })  // token-exempt: 层级投影（实底卡无材质自带投影，须显式给）
+        color: HarmonyAppColor.surfaceBorder(this.themeDark)
+      })  // 压住模糊在圆角处的暗边
+      .shadow({ radius: 28, color: HarmonyAppColor.shadow(), offsetY: 10 })  // 层级投影（实底卡无材质自带投影，须显式给）
       .clip(true)
       }
       .width('100%')

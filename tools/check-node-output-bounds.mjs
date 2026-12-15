@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { resolveDevecoRoot } from './lib/deveco-home.mjs';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +22,14 @@ function problems(s) {
 assert.deepEqual(problems(source), []);
 console.log('原生输出契约通过：追加写、同 fd 治理、单监控、无全量回灌、独立崩溃/退出留痕');
 
-const nativeRoot = '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/sdk/default/openharmony/native';
+/* 2026-12-13：CLT 根走统一解析口；也可用 DEVECO_SDK_HOME 直接指 SDK。 */
+const sdkRoot = process.env.DEVECO_SDK_HOME || (resolveDevecoRoot() === null ? '' : join(resolveDevecoRoot(), 'sdk'));
+const nativeRoot = sdkRoot === '' ? '' : join(sdkRoot, 'default', 'openharmony', 'native');
 const cxx = process.env.CXX || (existsSync(join(nativeRoot, 'llvm/bin/clang++')) ? join(nativeRoot, 'llvm/bin/clang++') : 'c++');
-const flags = cxx.startsWith(nativeRoot) ? [`--sysroot=${nativeRoot}/sysroot`, '--target=aarch64-linux-ohos'] : [];
+/* nativeRoot 为空（CI/无 CLT）时不能走端侧 sysroot 分支：空串 startsWith 恒真，会误加 --target。 */
+const flags = nativeRoot !== '' && cxx.startsWith(nativeRoot)
+  ? [`--sysroot=${nativeRoot}/sysroot`, '--target=aarch64-linux-ohos']
+  : [];
 const dir = mkdtempSync(join(tmpdir(), 'dshm-node-output-'));
 try {
   const start = source.indexOf('constexpr off_t kNodeOutputLimit');

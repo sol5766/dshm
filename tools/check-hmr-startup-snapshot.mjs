@@ -143,6 +143,7 @@ const profileApi = runInNewContext([
   readFileSync: read, existsSync: path => files.has(path), basename, join, process: { env },
   PROFILE_PATCH_FILENAME: 'cordis.patch.yml',
   dropRetiredBundles: (_dir, data) => data,
+  migrateCuaBundle: (_dir, data) => data,
   readProfileVersionExemptions: () => ({}),
   evaluatePluginCompatibility: () => undefined,
   assertBundlePlatform() {},

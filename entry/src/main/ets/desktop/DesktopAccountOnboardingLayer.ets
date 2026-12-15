@@ -5,6 +5,8 @@ import { Fs, Radius } from 'appstate';
 import type { DesktopAccountOnboardingState, DesktopOnboardingView, DesktopOnboardingProcess,
   DesktopOnboardingPurpose } from './DesktopAccountOnboardingState';
 
+const ONBOARDING_LOADING_RADIUS: number = 18;
+
 type OnboardingConfirmation = 'credit' | 'credit-skip' | 'skip';
 
 @Component
@@ -141,7 +143,7 @@ export struct DesktopAccountOnboardingLayer {
           Text($r('app.string.desktop_account_onboarding_loading')).fontSize(Fs.SECONDARY)
             .fontColor($r('sys.color.font_primary'))
         }.key('desktopAccountOnboardingLoading').padding({ left: 14, right: 14, top: 9, bottom: 9 })
-          .backgroundColor($r('app.color.workspace_panel')).borderRadius(18)
+          .backgroundColor($r('app.color.workspace_panel')).borderRadius(ONBOARDING_LOADING_RADIUS)
           .border({ width: 1, color: $r('app.color.workspace_border') })
       }.width('100%').height('100%').padding({ top: 52, left: 12, right: 12 })
         .backgroundColor(Color.Transparent)

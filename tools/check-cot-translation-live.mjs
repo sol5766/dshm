@@ -69,7 +69,7 @@ const SELF_TEST = process.argv.includes('--self-test');
 /** 舞台里要链过去的核心树包（translator 的 peer + 直接依赖闭包；0.2.3 起 dsh-brand/schemastery 是 dependencies）。 */
 const PEER_ALIAS = [
   'cordis', 'schemastery', 'dsh-timeout', 'dsh-util-values', 'dsh-session',
-  'dsh-session-persistence', 'dsh-llm', 'dsh-credentials', 'dsh-launch-environment',
+  'dsh-session-store', 'dsh-session-persistence', 'dsh-llm', 'dsh-credentials', 'dsh-launch-environment',
   'cordis-plugin-loader', 'dsh-brand',
 ];
 
@@ -240,21 +240,24 @@ console.log('RESULT: PASS');
 function selfTest() {
   /*
    * 三个变异体各咬一条判据：
-   *   ① 目标语言 → en：译文不再含汉字 ⇒ C 的"含汉字"必须判红；
+   *   ① 目标语言改为 en，在线验证译文，离线验证 resolve 的目标语言；
    *   ② maxTextChars 调到极大 ⇒ D 的"超长抛 TEXT_LIMIT"必须判红；
    *   ③ 断言的期望值改错 ⇒ E 的 provider 判据必须判红（证明断言真的在跑）。
    */
   const mutations = [
-    ['目标语言改成英文（译文不该含汉字）', (src) =>
+    OFFLINE
+      ? ['目标语言改成英文（离线 resolve）', 'E resolve 保留目标语言', (src) =>
+        src.replace("text: 'Hello',\n    targetLanguage: 'zh-Hans'", "text: 'Hello',\n    targetLanguage: 'en'")]
+      : ['目标语言改成英文（译文不该含汉字）', 'C 译文含汉字', (src) =>
       src.replace('targetLanguage: \'zh-Hans\',\n      provider: \'bing\',', 'targetLanguage: \'en\',\n      provider: \'bing\',')],
-    ['maxTextChars 调到极大（超长文本不该再抛）', (src) =>
+    ['maxTextChars 调到极大（超长文本不该再抛）', 'D 5000 字文本', (src) =>
       src.replace('maxTextChars: 4000,', 'maxTextChars: 100000000,')],
-    ['provider 断言期望值改错（E 判据必须发现）', (src) =>
+    ['provider 断言期望值改错（E 判据必须发现）', 'E resolve 保留 bing provider', (src) =>
       src.replace("ok(spec.provider === 'bing', 'E resolve 保留 bing provider');",
                   "ok(spec.provider === 'nope', 'E resolve 保留 bing provider');")],
   ];
   let failed = 0;
-  for (const [label, mutate] of mutations) {
+  for (const [label, expected, mutate] of mutations) {
     const mutated = mutate(RUNNER);
     if (mutated === RUNNER) {
       console.log(`  ⚠️  变异未生效（锚点没命中）：${label}`);
@@ -267,7 +270,7 @@ function selfTest() {
       const run = spawnSync(process.execPath, [join(stage, 'runner.mjs')], {
         encoding: 'utf8', cwd: stage, timeout: 120000,
       });
-      const red = run.status !== 0;
+      const red = run.status === 1 && run.stdout.includes('  FAIL  ' + expected);
       console.log(`  ${red ? 'PASS' : 'FAIL'}  判红：${label}`);
       if (!red) failed += 1;
     } finally {
@@ -311,11 +314,7 @@ function buildStage(stage, runnerSource) {
 }
 
 function main() {
-  if (SELF_TEST) {
-    if (OFFLINE) selfTest();
-    /* 联网臂的自检不跑 C（否则每个变异体都发真请求，慢且浪费） */
-    selfTest();
-  }
+  if (SELF_TEST) selfTest();
   if (!existsSync(CORE)) {
     console.log(`环境受阻：找不到核心树 ${CORE}`);
     console.log('  先跑 node tools/pack-core.mjs（需要网络与 DevEco CLT）。');
@@ -354,7 +353,8 @@ function main() {
     if (SELF_TEST) {
       console.log('  ℹ️  --self-test：真跑臂本身即对照（端点不可达时 C 会判红）');
     }
-    console.log('✅ 通过：官方 CoT 翻译在端侧真的能翻（模块面 / provider / 端点契约 / 文本上限 / 真翻译）');
+    if (OFFLINE) console.log('✅ 离线检查通过，未请求外部翻译服务。');
+    else console.log('✅ 通过：官方 CoT 翻译在端侧真的能翻（模块面 / provider / 端点契约 / 文本上限 / 真翻译）');
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

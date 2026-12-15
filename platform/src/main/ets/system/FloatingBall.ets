@@ -36,6 +36,32 @@ export interface FloatingStatus {
   fgColor?: string;
   opacity?: number;
   privacy?: boolean;
+  /** 完成帧是否失败（宿主 lastDone.failed）。 */
+  failed?: boolean;
+}
+
+/**
+ * 拉取宿主任务状态：端点字面量只保留这一处。失败/非 200/空响应一律返回 null（调用方静默跳过本轮）。
+ */
+export async function fetchFloatingStatus(origin: string): Promise<FloatingStatus | null> {
+  if (origin.length === 0) return null;
+  const request = http.createHttp();
+  try {
+    const response = await request.request(origin + '/dshm-floating/api/status', {
+      method: http.RequestMethod.GET,
+      expectDataType: http.HttpDataType.STRING,
+      connectTimeout: 2000,
+      readTimeout: 2000,
+    });
+    if (response.responseCode !== 200) return null;
+    const text: string = String(response.result ?? '');
+    if (text.length === 0) return null;
+    return JSON.parse(text) as FloatingStatus;
+  } catch (e) {
+    return null;
+  } finally {
+    request.destroy();
+  }
 }
 
 export class FloatingBallService {
@@ -133,24 +159,7 @@ export class FloatingBallService {
   }
 
   private static async fetchStatus(): Promise<FloatingStatus | null> {
-    if (FloatingBallService.origin.length === 0) return null;
-    const request = http.createHttp();
-    try {
-      const response = await request.request(FloatingBallService.origin + '/dshm-floating/api/status', {
-        method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.STRING,
-        connectTimeout: 2000,
-        readTimeout: 2000,
-      });
-      if (response.responseCode !== 200) return null;
-      const text: string = String(response.result ?? '');
-      if (text.length === 0) return null;
-      return JSON.parse(text) as FloatingStatus;
-    } catch (e) {
-      return null;
-    } finally {
-      request.destroy();
-    }
+    return fetchFloatingStatus(FloatingBallService.origin);
   }
 
   private static async syncOn(status: FloatingStatus): Promise<void> {

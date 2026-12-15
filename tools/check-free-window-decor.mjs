@@ -2,14 +2,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { resolveDevecoRoot } from './lib/deveco-home.mjs';
 
 const require = createRequire(import.meta.url);
 let ts;
-for (const candidate of ['typescript',
-  '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/codelinter/node_modules/typescript']) {
+/* DevEco 根走统一解析口（hnp 目录带版本号）。 */
+const devecoRoot = resolveDevecoRoot();
+const tsCandidates = ['typescript'];
+if (devecoRoot !== null) tsCandidates.push(join(devecoRoot, 'codelinter', 'node_modules', 'typescript'));
+for (const candidate of tsCandidates) {
   try { ts = require(candidate); break; } catch {}
 }
 assert.ok(ts, 'TypeScript parser is required (project or HarmonyOS SDK)');

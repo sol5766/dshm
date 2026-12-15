@@ -614,7 +614,7 @@ function parseListenPorts(text) {
 }
 
 /** 对一个候选端口做最小 hdc 握手：回帧头必须是 "HW"。 */
-function probeHdcPort(port, timeoutMs) {
+function probeHdcPort(port, timeoutMs, host) {
   return new Promise((resolve) => {
     let settled = false;
     let socket = null;
@@ -628,7 +628,7 @@ function probeHdcPort(port, timeoutMs) {
     const sessionId = crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff;
     const timer = setTimeout(() => finish(false), timeoutMs);
     try {
-      socket = net.connect({ host: '127.0.0.1', port }, () => {
+      socket = net.connect({ host: host || '127.0.0.1', port }, () => {
         const handshake = encodeHandshake({
           banner: 'OHOS HDC',
           authType: AUTH_NONE,
@@ -654,7 +654,7 @@ function probeHdcPort(port, timeoutMs) {
  *   stage 30 = 找到；31 = 无监听候选或全部未通过握手。
  */
 /** 回环连通探测（50ms 超时）：只判定端口是否开着，不做任何握手。 */
-function probeLoopbackPort(port, timeoutMs) {
+function probeLoopbackPort(port, timeoutMs, host) {
   return new Promise((resolve) => {
     let settled = false;
     let socket = null;
@@ -667,7 +667,7 @@ function probeLoopbackPort(port, timeoutMs) {
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
     try {
-      socket = net.connect({ host: '127.0.0.1', port });
+      socket = net.connect({ host: host || '127.0.0.1', port });
       socket.on('connect', () => finish(true));
       socket.on('error', () => finish(false));
     } catch (e) {
@@ -683,13 +683,21 @@ function probeLoopbackPort(port, timeoutMs) {
  * 端口按 **65535 → 1024 倒序**扫描（无线调试端口是随机高端口），一旦某个端口
  * 连上并完成最小 hdc 握手就立即结束，不再扫剩下的。总预算 9s；失败返回 port=0。
  */
-function scanAndIdentifyHdc(options) {
+function scanAndIdentifyHdc(options, hostList) {
   const opts = options || {};
-  const concurrency = Number.isFinite(opts.concurrency) ? opts.concurrency : 256;
-  const connectTimeoutMs = Number.isFinite(opts.connectTimeoutMs) ? opts.connectTimeoutMs : 120;
-  const probeTimeoutMs = Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 600;
-  const budgetMs = Number.isFinite(opts.budgetMs) ? opts.budgetMs : 9000;
+  const hosts = Array.isArray(hostList) && hostList.length > 0 ? hostList : ['127.0.0.1'];
+  /*
+   * 【2026-12-13 真机口径】原值 256/120ms/9s 在端侧扫不完：从 65535 递减到无线调试端口
+   * （常见 30000–50000）本应几秒，但应用沙箱里每次 connect 都要过一遍网络策略，实测
+   * 稀疏时接近 1ms/个 ⇒ 9 s 只走完两万多个端口，随机落在 30000 以下就必然错过。
+   * 现在：并发 512、单次 80 ms、总预算 22 s，并把「探到的开放端口」带回去做诊断。
+   */
+  const concurrency = Number.isFinite(opts.concurrency) ? opts.concurrency : 512;
+  const connectTimeoutMs = Number.isFinite(opts.connectTimeoutMs) ? opts.connectTimeoutMs : 80;
+  const probeTimeoutMs = Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 900;
+  const budgetMs = Number.isFinite(opts.budgetMs) ? opts.budgetMs : 22000;
   const minPort = 1024;
+  const openPorts = [];
   return new Promise((resolve) => {
     let finished = false;
     let next = 65535;
@@ -700,7 +708,7 @@ function scanAndIdentifyHdc(options) {
       if (finished) return;
       finished = true;
       clearTimeout(budget);
-      resolve({ port, scanned, candidates });
+      resolve({ port, scanned, candidates, openPorts });
     };
     const budget = setTimeout(() => finish(0), budgetMs);
     const pump = () => {
@@ -708,11 +716,12 @@ function scanAndIdentifyHdc(options) {
         const port = next--;
         active += 1;
         scanned += 1;
-        probeLoopbackPort(port, connectTimeoutMs).then((ok) => {
+        probeLoopbackPort(port, connectTimeoutMs, hosts[0]).then((ok) => {
           active -= 1;
           if (ok) {
             candidates += 1;
-            void probeHdcPort(port, probeTimeoutMs).then((hit) => { if (hit) finish(port); });
+            if (openPorts.length < 8) openPorts.push(port);
+            void probeHdcPort(port, probeTimeoutMs, hosts[0]).then((hit) => { if (hit) finish(port); });
           }
           if (!finished) {
             if (next < minPort && active === 0) finish(0);
@@ -725,8 +734,82 @@ function scanAndIdentifyHdc(options) {
   });
 }
 
+/**
+ * 从系统参数取无线调试端口（2026-12-13）。
+ *
+ * 端侧 hdcd 把自己监听的端口写进 `persist.hdc.port`（真机 `param get` 可读），
+ * 这是**唯一不需要扫描**的权威来源；读不到（权限/参数未设）才退回扫描。
+ */
+function readSystemHdcPort(timeoutMs) {
+  const candidates = [
+    { file: '/system/bin/param', args: ['get', 'persist.hdc.port'] },
+    { file: '/bin/param', args: ['get', 'persist.hdc.port'] },
+    { file: 'param', args: ['get', 'persist.hdc.port'] },
+  ];
+  return new Promise((resolve) => {
+    let index = 0;
+    const attempt = () => {
+      if (index >= candidates.length) { resolve(0); return; }
+      const item = candidates[index++];
+      let output = '';
+      let settled = false;
+      let child = null;
+      try {
+        child = spawn(item.file, item.args, { stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch (e) { attempt(); return; }
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+        attempt();
+      }, timeoutMs);
+      child.stdout.on('data', (chunk) => { if (output.length < 4096) output += chunk.toString('utf8'); });
+      child.on('error', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        attempt();
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const match = /(?:^|\s)(\d{1,5})(?:\s|$)/.exec(output.trim());
+        const value = match === null ? 0 : Number(match[1]);
+        if (code === 0 && Number.isInteger(value) && value >= 1 && value <= 65535) resolve(value);
+        else attempt();
+      });
+    };
+    attempt();
+  });
+}
+
+/** 本机非回环 IPv4 地址（最多 3 个）：用于 hdcd 只绑定 Wi-Fi 网卡时的兜底扫描。 */
+function localIpv4Addresses() {
+  const list = [];
+  try {
+    const ifaces = os.networkInterfaces();
+    for (const name of Object.keys(ifaces)) {
+      const entries = ifaces[name] || [];
+      for (const info of entries) {
+        if (!info || info.internal) continue;
+        if (info.family === 'IPv4' || info.family === 4) list.push(info.address);
+      }
+    }
+  } catch (e) { /* 忽略 */ }
+  return Array.from(new Set(list)).slice(0, 3);
+}
+
 async function discoverDebugPort(options) {
   const opts = options || {};
+  /*
+   * 0) 系统参数优先（2026-12-13）：`persist.hdc.port` 就是无线调试端口的权威值。
+   *    读得到就用一次 hdc 握手确认它还活着（关闭无线调试后参数可能残留）。
+   */
+  const declared = await readSystemHdcPort(Number.isFinite(opts.paramTimeoutMs) ? opts.paramTimeoutMs : 1200);
+  if (declared > 0 && await probeHdcPort(declared, Number.isFinite(opts.probeTimeoutMs) ? opts.probeTimeoutMs : 900)) {
+    return { ok: true, port: declared, stage: 30, via: 'param' };
+  }
   /* 1) 快路径：能跑 netstat 时直接按表定位（PC 等权限较宽的场合）。 */
   const table = await readListenTable(Number.isFinite(opts.tableTimeoutMs) ? opts.tableTimeoutMs : 1500);
   const ports = parseListenPorts(table);
@@ -740,7 +823,17 @@ async function discoverDebugPort(options) {
   if (scan.port > 0) {
     return { ok: true, port: scan.port, stage: 30, candidates: scan.candidates };
   }
-  return { ok: false, stage: 31, candidates: scan.candidates };
+  /* 3) 兜底：部分设备/版本的 hdcd 只绑定 Wi-Fi 网卡地址而非 0.0.0.0，
+   * 回环扫不到 ⇒ 再用本机各非回环 IPv4 地址重扫一遍。 */
+  const localIps = localIpv4Addresses();
+  if (localIps.length > 0) {
+    const scanLocal = await scanAndIdentifyHdc(opts, localIps);
+    if (scanLocal.port > 0) {
+      return { ok: true, port: scanLocal.port, stage: 30, candidates: scanLocal.candidates, via: 'local-ip' };
+    }
+    return { ok: false, stage: 31, candidates: scan.candidates + scanLocal.candidates, triedLocalIps: localIps.length };
+  }
+  return { ok: false, stage: 31, candidates: scan.candidates, scanned: scan.scanned, openPorts: scan.openPorts };
 }
 
 /**
@@ -833,6 +926,8 @@ function registerDeviceControl(ctx, options) {
       handler: async (request, response) => {
         try {
           const host = request.headers.host || '';
+          /* 诊断（2026-12-13）：面板点「查找端口」后请求到底有没有到、被哪条判据挡住。 */
+          diag(`设备操控：discover 请求 host=${host} origin=${request.headers.origin || '-'} sfs=${request.headers['sec-fetch-site'] || '-'} ra=${request.socket && request.socket.remoteAddress} method=${request.method}`);
           if (!/^127\.0\.0\.1:\d+$/.test(host)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
           if (!['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) {
             sendJson(response, 403, { ok: false, error: 'forbidden' });
@@ -889,7 +984,7 @@ function registerDeviceControl(ctx, options) {
           }
           if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
           const result = await discoverDebugPort({});
-          diag(`设备操控：端口发现 ok=${result.ok} stage=${result.stage} candidates=${result.candidates === undefined ? '?' : result.candidates} port=${result.ok ? result.port : 0}`);
+          diag(`设备操控：端口发现 ok=${result.ok} stage=${result.stage} via=${result.via || '-'} candidates=${result.candidates === undefined ? '?' : result.candidates} scanned=${result.scanned === undefined ? '?' : result.scanned} open=${(result.openPorts || []).join(',') || '-'} port=${result.ok ? result.port : 0}`);
           sendJson(response, 200, result);
         } catch (error) {
           sendJson(response, 500, { ok: false, stage: 31, error: String(error && error.message ? error.message : error) });
@@ -1006,10 +1101,16 @@ function registerDeviceControl(ctx, options) {
         }
       },
     });
-    if (settings.autoReconnect && savedPort() > 0) {
+    /*
+     * 端口回退： 只在**认证成功**后写；用户手填过端口但上次没走完认证时
+     * 它是 0，重启后自动重连就永远不触发（用户看到「每次都要重新授权」）。
+     * 这里退回用户在面板里保存的 draftPort，让「记住的选择」真正生效。
+     */
+    const bootPort = savedPort() > 0 ? savedPort() : (Number.isInteger(settings.draftPort) ? settings.draftPort : 0);
+    if (settings.autoReconnect && bootPort > 0) {
       reconnecting = true;
       const revision = authEpoch;
-      const port = savedPort();
+      const port = bootPort;
       void authenticate(port, { keyDir, timeoutMs: 10000 }).then((result) => {
         if (revision === authEpoch && settings.autoReconnect && result.ok) authenticatedPort = port;
       }).catch(() => {}).finally(() => { reconnecting = false; });

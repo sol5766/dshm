@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 门禁：142 槽 + 18 工厂的**静态接线 + 合成场景**验收（qa-slot-runtime）。
+ * 门禁：WebUI 槽位与工厂的**静态接线 + 合成场景**验收（qa-slot-runtime）。
  *
  * 【口径】本工具**不装载真实前端、不跑 ArkWeb、不代表真机像素**。它只做两件事：
  *   ① **静态接线**：文本扫描 ArkUI 挂载点与宿主 `client.js` 的 `apply()` 分派 / 处理函数；
@@ -299,7 +299,7 @@ function writeReport(path, context, result) {
   const { contract, facts, rows, gaps, baseline, core } = context;
   const baselineMap = new Map((baseline?.gaps ?? []).map((entry) => [`${entry.slot}|${entry.mode}|${entry.class}`, entry]));
   const lines = [
-    '# 142 槽 + 18 工厂 · 静态接线与合成场景报告（qa-slot-runtime）',
+    `# ${contract.slots.length} 槽 + ${contract.factories.length} 工厂 · 静态接线与合成场景报告（qa-slot-runtime）`,
     '',
     `- 生成时间：${new Date().toISOString()}`,
     `- 契约：${contract.slots.length} 槽 + ${contract.factories.length} 工厂`,

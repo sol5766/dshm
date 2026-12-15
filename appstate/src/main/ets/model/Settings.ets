@@ -1357,7 +1357,7 @@ export interface ModelOption {
 }
 
 /**
- * 投影 `session/modelCatalog` 的回复。
+ * 投影 `models/catalog` 的回复。
  *
  * 实测形状（D2 §8.7.2）：
  * `{default:{provider,model,routingEffort?}, routableProviders:[…],

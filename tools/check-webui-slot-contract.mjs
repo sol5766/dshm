@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 import {
   coreVersionOf,
   findCoreTrees,
-  scanCoreTree
+  scanCoreTree, scanSlotDeclarations
 } from './lib/webui-slot-surface.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,6 +119,10 @@ const NODE_LANE_PARENT = new Map([
  * 因此四条都必须保持无 via，且 anchor 必须写明真实列祖先 / 兄弟 / 消息内渲染点 / 独立 dock 链路。
  */
 const NO_VIA_RENDER_SLOTS = new Map([
+  ['conversation.chat.selection-actions', {
+    mode: 'conversation-body',
+    anchorTokens: ['client.js', 'chatFlowGapTarget', 'SELECTION_ACTIONS_SLOT', 'DesktopConversationRegionSurface.ets', 'regionBody']
+  }],
   ['conversation.chat.flow', {
     mode: 'assistant-render',
     anchorTokens: ['client.js', 'CHAT_BODY_SLOT_ANCHORS', 'scope: column', 'DesktopNativePluginSurface.ets', 'CHAT_BODY_SLOT_MOUNTS']
@@ -143,6 +147,10 @@ const NO_VIA_RENDER_SLOTS = new Map([
  * 第三列是原生模式，第四列是要写进契约的理由（为什么算原生 / 已知边界）。
  */
 const FAMILIES = [
+  [/^conversation\.session\.panel\.activity\.icon$/, 'native', 'session-header',
+    '收起面板时由 SessionPanelToggle 的会话活动岛按活动 id 渲染原版图标，保留 showOnIsland 与运行状态过滤', 'conversation.session.header.utilities'],
+  [/^conversation\.session\.panel\.activity\.item\.(actions|content|details|status)$/, 'native', 'session-panel',
+    'ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片', 'conversation.chat.aside'],
   [/^deliverables\.file\.actions$/, 'native', 'assistant-actions',
     '交付面尾部（DeliverablesTail）注册在 turnTail 槽里，经轮次尾部同卡进入原生', 'conversation.chat.turnTail'],
   [/^deliverables\.review\.file\.actions$/, 'native', 'right-dock',
@@ -256,6 +264,8 @@ const FAMILIES = [
     '计划评审动作条由 plan-review-actions 载体承接：只露出真实注册的原版 renderSlot 输出，未注册保留原生动作'],
   [/^conversation\.chat\.node$/, 'native', 'assistant-render',
     '正文节点渲染扩展按节点投影；逐槽未单独核验'],
+  [/^conversation\.chat\.selection-actions$/, 'native', 'conversation-body',
+    '由原版 quote 在目标会话的真实消息列内挂载选区动作，保留 readText、clearSelection 和 dismiss。'],
   [/^conversation\.chat\.(flow|text-interaction)$/, 'native', 'assistant-render',
     'assistant-render 承载 ChatView 列级槽：flow 是 conversation.chat.node 的父容器，text-interaction 与 flow 同列同级（均在 conversation.view#chat 列容器内，apply.ts:243-268）；宿主只按第三方真实注册以 column scope 在已验证消息根的 [data-chat-flow] 列祖先打标，空注册不遮挡，不写 via'],
   [/^conversation\.chat\.markdown\.fence$/, 'native', 'assistant-render',
@@ -360,6 +370,14 @@ const FALLBACK_NOTE = '原生工作台没有对应区域；切到原版 WebUI �
  * 每条都要说清"为什么原生这边确实没有原样承载面"，避免 100 多条回退共用一句空话。
  */
 const FALLBACK_NOTES = [
+  [/^conversation\.chat\.user-actions$/, '原版 WebUI 在持久用户消息的 MessageIconActions 渲染。原生用户气泡的正文与前置槽不包含此操作区。'],
+  [/^devtools\.bottom\.tab$/, '仅在原版 WebUI 启用开发者检查器时由 inspector.bottom 面板承载。原生底栏不挂载检查器。'],
+  [/^plugins\.item\.control$/, '原版 WebUI 插件列表与详情页按 item.id 渲染控件。原生现有配置区不包含这两个操作位置。'],
+  [/^directory\.browser$/, '原版 WebUI 根据目录选择器声明的能力路由到 Web 或本机选择流程。原生目录入口没有通用工厂投影。'],
+  [/^directory\.browser\.dialog$/, '原版 WebUI 在执行主机的目录浏览器中提供 listDirectory 与打开、关闭回调。原生尚未投影该对话框。'],
+  [/^directory\.browser\.native$/, '原版 WebUI 选择 native 且获准调用 directoryPicker/pick 时由宿主挂载。原生目录选择器不等于该工厂。'],
+  [/^directory\.browser\.web$/, '原版 WebUI 选择 browse 时由 BrowseDirectoryFlow 承载。原生目录入口尚未投影该流程。'],
+  [/^forge\.review\.detail$/, '原版 WebUI 可在评审页和右坞页签中挂载评审详情。原生尚未独立确认 page 与 tab 两种上下文的工厂替换。'],
   [/^(plugins\.)/,
     '属于 main 面板里的原版插件页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看'],
   [/^settings\./,
@@ -436,6 +454,13 @@ export function validateContract(contract, coreScan, modes) {
         continue;
       }
       if (row.surface === 'native') {
+        if (id.startsWith('conversation.session.panel.activity.')) {
+          const owner = classify(id);
+          if (row.mode !== owner.mode || row.via !== owner.via || row.kind !== 'keyed' ||
+              row.scope !== 'session' || row.owner !== 'dsh-client-ui-session-panel') {
+            errors.push(id + ' 必须由对应的会话头或会话面板原版组件按活动 id 分发');
+          }
+        }
         const mode = typeof row.mode === 'string' ? row.mode : '';
         if (mode.length === 0) { errors.push(`${name} ${id} 标了 native 却没写 mode`); }
         else if (!modes.hostModes.has(mode)) { errors.push(`${name} ${id} 的 mode ${mode} 不在宿主插件面模式里`); }
@@ -544,6 +569,13 @@ export function validateContract(contract, coreScan, modes) {
     ]) {
       const have = new Set((rows ?? []).map((row) => row?.id));
       const core = new Set((scanned ?? []).map((row) => row.id));
+      if (name === 'slots') {
+        const declared = new Map(scanned.map(row => [row.id, row]));
+        for (const row of rows ?? []) {
+          const scope = declared.get(row?.id)?.scope;
+          if (scope && scope !== row.scope) errors.push(row.id + ' scope 与核心声明不符，期望 ' + scope);
+        }
+      }
       for (const id of core) { if (!have.has(id)) { errors.push(`核心有 ${name} ${id}，契约里没有（跑 --write）`); } }
       for (const id of have) { if (!core.has(id)) { errors.push(`契约有 ${name} ${id}，当前核心里没有（跑 --write）`); } }
     }
@@ -877,6 +909,7 @@ function main() {
       bodyDrift('conversation.chat.markdown.fence'));
     expectFail('家族表判原生的 text-interaction 退回 webui-fallback',
       bodyDrift('conversation.chat.text-interaction'));
+    expectFail('选区动作退回 webui-fallback', bodyDrift('conversation.chat.selection-actions'));
     expectFail('家族表判原生的 reasoning.content 退回 webui-fallback',
       bodyDrift('conversation.chat.reasoning.content'));
     expectFail('家族表判原生的 conversation.images.content 退回 webui-fallback',
@@ -960,6 +993,14 @@ function main() {
       row.note = '属于整壳布局/品牌位，原生壳是 ArkUI 自绘，原版这些位置不原样承载';
       return mutated;
     };
+    const compact = scanSlotDeclarations("interface SlotMap { 'compact': { kind: 'list'; scope: 'session'; owner: { scope: 'root' } } }");
+    if (compact.slots[0]?.scope !== 'session') failures.push('单行槽位声明没有保留第一层 scope');
+    for (const row of contract.slots.filter(row => row.id.startsWith('conversation.session.panel.activity.'))) {
+      expectFail(row.id + ' 退回 webui-fallback', regionDrift(row.id));
+      const bad = clone();
+      bad.slots.find(item => item.id === row.id).via = 'conversation.session.panel.section';
+      expectFail(row.id + ' 不能借另一分区登记', bad);
+    }
     expectFail('家族表判原生的 conversation.header 退回 webui-fallback',
       regionDrift('conversation.header'));
     expectFail('家族表判原生的 conversation.session.header.actions 退回 webui-fallback',

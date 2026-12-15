@@ -49,6 +49,7 @@ import { tmpdir, homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { resolveDevecoRoot } from './lib/deveco-home.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_FILES = '/data/storage/el2/base/haps/entry/files';
@@ -109,9 +110,13 @@ function readTail(file, bytes) {
 export function resolveHdc() {
   const explicit = String(process.env.DSHM_HDC || '').trim();
   const candidates = [explicit];
+  /*
+   * 2026-12-13：CLT 根交给统一解析口（hnp 目录名带版本号，写死会在升级后失效）；
+   * DEVECO_HOME 仍可显式覆盖。
+   */
   const roots = [
     process.env.DEVECO_HOME,
-    '/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0',
+    resolveDevecoRoot(),
     join(homedir(), '.harmonybrew'),
   ].filter(Boolean);
   for (const root of roots) {

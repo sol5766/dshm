@@ -26,7 +26,7 @@ import { createServer } from 'node:http';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = process.cwd();
@@ -61,8 +61,8 @@ check('profile：部署层插入了 tool-python 行（与 tool-fs-remove 同形�
   /- insert:\r?\n    - id: tool-python\r?\n      name: '@deepseek-ai\/dshm-tool-python'\r?\n/.test(PROFILE));
 check('pack-core：DSHM_PLUGIN_PACKAGES 里有本插件',
   PACK_CORE.includes("{ name: '@deepseek-ai/dshm-tool-python', dir: 'dshm-tool-python' }"));
-check('注册形态（静态）：声明并导出 inject = [\'tools\']（Cordis 的硬规则，真机 .53 就栽在这）',
-  /const inject = \['tools'\];/.test(PLUGIN_SRC) && /export \{ apply, inject, name \};/.test(PLUGIN_SRC));
+check('注册形态（静态）：声明并导出 tools 与 workingDirectory 注入（Cordis 的硬规则，真机 .53 就栽在这）',
+  /const inject = \['tools', 'workingDirectory'\];/.test(PLUGIN_SRC) && /export \{ apply, inject, name \};/.test(PLUGIN_SRC));
 
 /* ── 行为的测试台：真起一个回环桩 server，扮演宿主桥 ─────────────────────── */
 const TOKEN = 'token-for-gate';
@@ -129,7 +129,10 @@ async function loadTool(stagedDir) {
     throw new Error('cannot get property "tools" without inject');
   }
   let captured = null;
-  module.apply({ tools: { register(tool) { captured = tool; } } });
+  module.apply({
+    tools: { register(tool) { captured = tool; } },
+    workingDirectory: { async ensure(agent) { return agent?.currentWorkspace; } },
+  });
   if (captured === null) throw new Error('apply() 没有注册任何工具');
   return captured;
 }
@@ -265,8 +268,36 @@ try {
   value = await tool.execute({ code: 'print(\"ok\")' });
   check('第17轮：正常输出不加任何提示（对照臂）', value.stderr === '' && value.exitCode === 0);
 
-  /* ③ file 模式：argv 用 \x1f 分隔、参数按序带上。 */
+  /* ③ file 模式：argv 用 \x1f 分隔、参数按序带上；相对路径按当前工作区解析。 */
   canned = { ok: true, stdout: 'argv-ok\n', errStderr: '', rc: 'None' };
+  // Exercise the host path implementation and HarmonyOS POSIX resolution independently.
+  const pathCases = [{ subject: tool, expected: resolve, label: 'host' }];
+  if (process.platform === 'win32') {
+    const posix = PLUGIN_SRC.replace("from 'node:path'", "from 'node:path/posix'");
+    if (posix === PLUGIN_SRC) throw new Error('Python tool path import changed');
+    const arm = stagePlugin(posix);
+    cleanups.push({ close: () => rmSync(arm, { recursive: true, force: true }) });
+    pathCases.push({ subject: await loadTool(arm), expected: (dir, name) => dir + '/' + name, label: 'HarmonyOS' });
+  }
+  for (const { subject, expected, label } of pathCases) {
+    value = await subject.execute({ file: 'subdir/script.py', args: ['a'] }, {
+      agent: { currentWorkspace: '/work/current', session: { header: { cwd: '/work/stale-download' } } },
+    });
+    const relativeUrl = new URL(lastUrl, bridgeBase);
+    check(label + ' 相对 file 跟随当前工作区而非陈旧会话 cwd，并转为绝对路径',
+      relativeUrl.searchParams.get('workspace') === '/work/current'
+        && relativeUrl.searchParams.get('cwd') === '/work/current'
+        && relativeUrl.searchParams.get('argv') === expected('/work/current', 'subdir/script.py') + '\u001fa',
+      JSON.stringify({ workspace: relativeUrl.searchParams.get('workspace'), cwd: relativeUrl.searchParams.get('cwd'), argv: relativeUrl.searchParams.get('argv') }));
+    value = await subject.execute({ file: 'other.py', cwd: '/work/override' }, {
+      agent: { currentWorkspace: '/work/current', session: { header: { cwd: '/work/stale-download' } } },
+    });
+    const overrideUrl = new URL(lastUrl, bridgeBase);
+    check(label + ' 显式绝对 cwd 优先于工作区解析相对 file',
+      overrideUrl.searchParams.get('workspace') === '/work/current'
+        && overrideUrl.searchParams.get('cwd') === '/work/override'
+        && overrideUrl.searchParams.get('argv') === expected('/work/override', 'other.py'));
+  }
   value = await tool.execute({ file: '/data/storage/el2/.../x.py', args: ['a', 'b c'] });
   const argvRaw = new URL(lastUrl, bridgeBase).searchParams.get('argv');
   check('file 模式：走 exec 且 argv 以 \\x1f 分隔（脚本 + 参数按序）',
@@ -406,7 +437,7 @@ if (process.argv.includes('--self-test')) {
   /** 变异体 B：把 `ok !== true` 判据改坏（吞掉桥的失败）⇒ ⑥ 的"必须抛真因"必须不再成立。 */
   const swallowMutant = PLUGIN_SRC.replace('if (raw.ok !== true) {', 'if (raw.ok === false && raw.error === \'__never__\') {');
   /** 变异体 C：inject 里去掉 tools ⇒ 载入时必须复现 Cordis 的注入错误（.53 真机那条）。 */
-  const injectMutant = PLUGIN_SRC.replace("const inject = ['tools'];", 'const inject = [];');
+  const injectMutant = PLUGIN_SRC.replace("const inject = ['tools', 'workingDirectory'];", 'const inject = [];');
   /** 变异体 D：删掉输出 schema 里 exitCode 的 type ⇒ schema 判据必须红（.54 真机那条）。 */
   const schemaMutant = PLUGIN_SRC.replace("exitCode: { type: 'integer', required: true },",
     'exitCode: { required: true },');

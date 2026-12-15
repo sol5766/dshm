@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 
 // 已登记布局的上游核心版本。升级版本必须先复核上游 diff、登记新哈希对，否则
 // patchPostStartupImports 会显式拒绝（die on drift，不许静默跳过）。
-const KNOWN_CORE_VERSIONS = new Set(['0.2.3-alpha.2', '0.2.3-alpha.3']);
+const KNOWN_CORE_VERSIONS = new Set(['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2']);
 
 const changes = new Map();
 
@@ -62,6 +62,14 @@ function hostRunnerCatalogRegion(bundle) {
 }
 
 register('dsh-cordis-host-runner/lib/index.js', {
+  '0.3.0-rc.2': {
+    original: 'b07267216f49e64c7b67b5feea2b906c8f5578b71960cefac8d855c7c14d39b7',
+    patched: '658f584ed70709de2c5d0cdf9f18b49a01565bd48deabe75f7d558859750c435',
+  },
+  '0.3.0-rc.1': {
+    original: '80164139ba4d6ba45169b5e6f890278a6b5b54850ca5247c4f324a376ef624e0',
+    patched: '658f584ed70709de2c5d0cdf9f18b49a01565bd48deabe75f7d558859750c435',
+  },
   '0.2.3-alpha.3': {
     original: '472939ffd3b861cdf952035b1677016f82bce21042da9565e4bfd328f30a2099',
     patched: '70374a4673fdc76c47bb67aa9ee2cae40c8917f93a68ca37281318bdf485c3ec',
@@ -97,6 +105,14 @@ register('dsh-cordis-host-runner/lib/index.js', {
 // patchPostStartupImports 校验期 bundle 尚为 pristine；幂等重跑时本文件已 patched，
 // 提前返回不会触发 transform；混合态会因找不到区段 die，fail-loud 可接受）。
 register('dsh-cordis-host-runner/lib/types/api-catalog.js', {
+  '0.3.0-rc.2': {
+    original: 'c81a5c07a8cbdc724955dd6c63be5c1983e308a59b4400778c88c4efff1387e3',
+    patched: 'da7325802f2ee079fcb7c187f3620dc63611416e2f9ebf970a4b4ee4bcd8f744',
+  },
+  '0.3.0-rc.1': {
+    original: 'ae4b8dc8b977807938630f2343453931f8ee1e48a85e91c53ef3c7cffa8606db',
+    patched: '9544ddbb5b51adf76451229da998f40353cb628f9d6b1a5b1c31072dcfc886b7',
+  },
   '0.2.3-alpha.3': {
     original: '9b34bbcc04447574a2e3d1d34085193b03aa93b5c4812fc9be8d01b70628538d',
     patched: '0aecd84fdf72990b81bef4209d1f53c21be2ed5fb4cb60492759a2dff2039729',
@@ -120,6 +136,15 @@ register('dsh-cordis-host-runner/lib/types/api-catalog.js', {
 
 // Keep the synchronous formatter and initialize the converter on the first eligible HTML result.
 register('dsh-tool-web/lib/index.js', {
+  // rc.2 上游与 rc.1 逐字节相同；本仓深嵌套兜底补丁后的输入/输出哈希也与 rc.1 相同。
+  '0.3.0-rc.2': {
+    original: '424f62cfd8285c34cf376775b443aaaf661cb0192e42bc7e2c9e448539415b59',
+    patched: '35396395e6e9a3cdf1eaf92204bcbe6e953f20de057c5862249a699500803451',
+  },
+  '0.3.0-rc.1': {
+    original: '424f62cfd8285c34cf376775b443aaaf661cb0192e42bc7e2c9e448539415b59',
+    patched: '35396395e6e9a3cdf1eaf92204bcbe6e953f20de057c5862249a699500803451',
+  },
   '0.2.3-alpha.2': {
     original: '243e7f142e2ba81cbdbce4f24e9bf5f1b1fbd41f8fa34e75be63d2ff67697e48',
     patched: 'c7aed7d01b094054c6b796958f4cad01f69261fe183ea1879693a7cb3da2ec0a',
@@ -150,6 +175,14 @@ function webConverter() {
 });
 // Keep the route and its stream contract. The producer loads the ZIP implementation.
 register('dsh-session-log-export/lib/index.js', {
+  '0.3.0-rc.2': {
+    original: '97260702610fc2e99ad59b65a1a53a42a35d34791af36c715da6d8c457b86a60',
+    patched: '567b6939b03cae116c9ecddba077a2788efe8e0529a58a5ef310b0da425e3047',
+  },
+  '0.3.0-rc.1': {
+    original: '354fed90347954faec38550092427b79fb90ed83afa4e4654328cda3fba577bd',
+    patched: '12a5a2f5ae0c869f1c8c72c77d866e662bd426ca6d8a7956046c2cd73a25e3ee',
+  },
   '0.2.3-alpha.2': {
     original: 'b1da2687811d4e8d696cf480ad5266ec43d0548091dcf50805ad577f6f5804cd',
     patched: 'f9b48f8f1b364c9606cca8de17a8f82c8d659e97466e1eea1421e9c0243558f7',
@@ -189,6 +222,15 @@ function calendarTemporal() {
 }
 
 register('dsh-util-time/lib/index.js', {
+  // rc.2 与 rc.1 该文件逐字节相同。
+  '0.3.0-rc.2': {
+    original: '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
+    patched: '7fd08385b60c7a123b5a7d08bf976bc6152b687109f58be6297ba51145ac694d',
+  },
+  '0.3.0-rc.1': {
+    original: '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
+    patched: '7fd08385b60c7a123b5a7d08bf976bc6152b687109f58be6297ba51145ac694d',
+  },
   // a2/a3 两个版本该文件逐字节相同。
   '0.2.3-alpha.2': {
     original: '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
@@ -210,6 +252,15 @@ function recurrenceRules() {
 });
 
 register('dsh-schedule/lib/index.js', {
+  // rc.2 与 rc.1 该文件逐字节相同。
+  '0.3.0-rc.2': {
+    original: '0f088872a0f7295565b90c6eb7e93f6c5afd810b2904b41df795cecc0403c52f',
+    patched: '42db25316b7b3c68f562ed16977b9b2ef98b644670b8f27438d0449fc87ac9bf',
+  },
+  '0.3.0-rc.1': {
+    original: '0f088872a0f7295565b90c6eb7e93f6c5afd810b2904b41df795cecc0403c52f',
+    patched: '42db25316b7b3c68f562ed16977b9b2ef98b644670b8f27438d0449fc87ac9bf',
+  },
   '0.2.3-alpha.2': {
     original: 'a90f4b095317b8e767d39e0da9acb131049977d4cc2c362d2ac8205a3cf89654',
     patched: '089b77f0c985adfe4be15ad300c00b27e82873c546849896eb2851afc0460e9d',

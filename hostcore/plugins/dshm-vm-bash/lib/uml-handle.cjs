@@ -1,7 +1,7 @@
 /**
  * UML handle（P2 接线）：把一次 subprocess spawn 变成 UmlSession 上的一条命令。
  *
- * 与 QEMU handle 的关键差别：
+ * 与原生 spawn 的关键差别：
  *   · 没有 guest PID、没有 QGA ⇒ 不提供 stdin/kill(pid)；取消分两态：还在排队的命令
  *     只从队列摘除（会话无伤），已在途的命令只能停共享会话（console 无单命令中断手段）；
  *   · console 是合并流 ⇒ stdout/stderr 都写同一份输出（如实标注，不假装能分离）；
@@ -40,6 +40,12 @@ function buildInlineScript(spec) {
   const lines = [];
   lines.push("export PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'");
   lines.push('export HOME=/root');
+  /* 【中文变 ? 的根因】guest 只有 busybox ls；其 printable_string 在非 UTF-8 locale 下
+   * 会把非 ASCII 字节替换成 ?。console/worker 继承的环境通常没有 LANG/LC_ALL ⇒ 必须
+   * 在每条命令前显式设好（LC_ALL 优先级最高，避免镜像里残留的 C 生效）。 */
+  lines.push('export LANG=C.UTF-8');
+  lines.push('export LC_ALL=C.UTF-8');
+  lines.push('export LC_CTYPE=C.UTF-8');
   // Re-evaluate the route for each command so reconnecting needs no session restart.
   lines.push('if [ -n "$(busybox ip route show default 2>/dev/null)" ]; then export npm_config_offline=false; else export npm_config_offline=true; fi');
   lines.push('export npm_config_fetch_retries=0');

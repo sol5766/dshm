@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import { patchNativePickerSource } from './lib/native-web-pickers.mjs';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
@@ -210,6 +211,45 @@ for (const method of ['openWebPicker', 'updateWebPicker', 'closeWebPicker']) {
 }
 verify(literal);
 if (process.argv.includes('--self-test')) {
+  const preset = 'function PresetPicker(){const menuOpen=open&&options.length>0;' +
+    'return show(Menu,{open:menuOpen,onClose:closeMenu,items:options.map(o=>o),' +
+    'anchor:{type:\x60button\x60,className:classes.trigger,}})}';
+  const patched = patchNativePickerSource('agent-preset', preset);
+  assert.equal(patchNativePickerSource('agent-preset', patched), patched);
+  assert.throws(() => patchNativePickerSource('agent-preset', preset.repeat(2)), /anchor changed/);
+  assert.throws(() => patchNativePickerSource('agent-preset', preset.replace('classes.trigger', 'classes.next')), /mode anchor/);
+  let selected;
+  const context = {
+    react: { useRef: () => ({ current: 42 }) }, open: true, ready: true, window: {}, Menu: {},
+    show: (_, props) => props, classes: { trigger: 'seat' }, closeMenu() {}, t: key => key,
+    state: { current: 'standard', busy: false }, options: [{ id: 'standard', name: 'Standard' }],
+    presetDisplayText: option => option, selectPreset: id => { selected = id; }
+  };
+  const render = () => runInNewContext(patched + ';PresetPicker()', context);
+  assert.equal(render().open, true);
+  context.window.__DSHM_NATIVE_PICKERS__ = { usePicker: (_, open, anchor, page, close) => {
+    assert.equal(open, true);
+    assert.equal(anchor(), 42);
+    assert.equal(close, context.closeMenu);
+    const [row] = page().rows;
+    assert.equal(row.selected, true);
+    assert.equal(row.label, 'Standard');
+    row.run();
+    return false;
+  } };
+  assert.equal(render().open, false);
+  assert.equal(selected, 'standard');
+  const plain = 'const handleSelect=id=>{if(id===ADD_WORKSPACE){openDirectoryFlow();return}onPick(id)};';
+  const memo = 'const handleSelect=(0,react.useCallback)(id=>{if(id===ADD_WORKSPACE){openDirectoryFlow();return}onPick(id)},[onPick,openDirectoryFlow]);';
+  const menu = 'Menu,{open:open&&!addIsTheOnlyEntry&&!menuIsEmpty,anchor:null,items}),open&&!addIsTheOnlyEntry&&!menuIsEmpty&&workspaceSnapshot.phase===';
+  for (const handler of [plain, memo]) {
+    const result = patchNativePickerSource('workspace', handler + menu);
+    assert.ok(result.startsWith(handler));
+    assert.match(result, /open:dshmWorkspaceMenu/);
+  }
+  for (const bad of ['', plain + memo, plain + memo + memo]) {
+    assert.throws(() => patchNativePickerSource('workspace', bad + menu), /anchor changed/);
+  }
   for (const mutation of [
     literal.replace('return open && showWeb;', 'return open;'),
     literal.replace("phase.current = 'closed';", ''),
