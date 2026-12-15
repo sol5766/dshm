@@ -23,6 +23,7 @@ import {
 
 @Component
 export struct DesktopSidebarSlotMount {
+  onPickWorkspaceDirectory?: () => Promise<string>;
   /** 宿主页地址（空串 = 不挂载；侧栏在没有 Host 时不显示任何插槽内容）。 */
   @Prop launchUrl: string = '';
   /** 已由宿主校验过的 `sidebar.*` 槽位 id（空串 = 不挂载）。 */
@@ -100,6 +101,7 @@ export struct DesktopSidebarSlotMount {
           DesktopNativePluginSurface({
             launchUrl: this.launchUrl,
             mode: DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT,
+            onPickWorkspaceDirectory: this.onPickWorkspaceDirectory,
             presetSidebarSlotId: desktopSidebarSlotId(this.slotId),
             presetSidebarSlotSessionId: this.slotSessionId,
             presetSidebarSlotPanelId: desktopSidebarPanelId(this.slotPanelId),

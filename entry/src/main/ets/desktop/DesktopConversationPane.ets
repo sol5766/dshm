@@ -41,6 +41,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_CO
   DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE, DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
   DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES, DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT,
   DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT, DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE,
+  DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS, desktopNativePluginAssistantTargetJson,
   DesktopNativePluginSurface, desktopNativePluginTarget } from './DesktopNativePluginSurface';
 import { DesktopConversationRegionSurface } from './DesktopConversationRegionSurface';
 import type { DesktopNativePluginMenuItem, DesktopNativeNodeSeatRect } from './DesktopNativePluginSurface';
@@ -423,6 +424,7 @@ export struct DesktopConversationPane {
     (_sessionId: string, _messageId: string, _rating: DesktopRating): Promise<DesktopRatingFailure> =>
       Promise.resolve(DesktopRatingFailure.NONE);
   @Prop heroOptionsAvailable: boolean = false;
+  onPickWorkspaceDirectory?: () => Promise<string>;
   onHeroOptions: (sessionId: string) => void = (_sessionId: string): void => {};
   /** 原版消息操作入口的可用性：由 Workspace 按宿主 / 会话态给出，面板再叠加自身归属判定。 */
   @Prop assistantActionsAvailable: boolean = false;
@@ -820,7 +822,8 @@ export struct DesktopConversationPane {
   /** 槽名白名单：只有 user-node 的四个真实槽算数，其余族 / 别名 / 伪造槽名一律丢弃。 */
   private isUserNodeSlotName(name: string): boolean {
     return name === 'conversation.chat.user.images' || name === 'conversation.chat.user.content' ||
-      name === 'conversation.user.text' || name === 'conversation.user.text.node';
+      name === 'conversation.user.text' || name === 'conversation.user.text.node' ||
+      name === 'conversation.chat.user-actions';
   }
 
   /** 顺序无关比较：页面重排槽清单不算变化，不重绘整棵子树。 */
@@ -831,6 +834,7 @@ export struct DesktopConversationPane {
 
   /** 模式 → 真实 WebUI 槽名（与宿主 `user-node` 四项同口径）；未知模式返回空串（fail closed）。 */
   private userSlotSourceName(mode: string): string {
+    if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS) { return 'conversation.chat.user-actions'; }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) { return 'conversation.chat.user.images'; }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) { return 'conversation.chat.user.content'; }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) { return 'conversation.user.text'; }
@@ -5563,6 +5567,14 @@ export struct DesktopConversationPane {
     return originalUser.message.id;
   }
 
+  private userActionsTarget(original: DesktopTranscriptItem | undefined, pending: boolean): string {
+    if (!this.userSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS) || original === undefined ||
+      this.snapshot?.coldPaint === true || !this.showsOriginalUserBefore(original, pending) ||
+      this.userSlotLayoutId(original, pending).length === 0) { return ''; }
+    return desktopNativePluginAssistantTargetJson(original.originalUserMessageId ?? '', original.turn ?? -1,
+      original.sequence);
+  }
+
   private userSlotProjected(anchorId: string, kind: string): boolean {
     const slot = this.userSlotProjection;
     if (slot === undefined || this.embedded || anchorId.length === 0 || slot.anchorId !== anchorId ||
@@ -5672,6 +5684,9 @@ export struct DesktopConversationPane {
         .accessibilityLevel(this.userSlotProjected(item.id, 'content') ? 'no-hide-descendants' : 'auto')
         .onAreaChange((): void => { this.userSlotAreaChanged(item.id, 'content'); })
         DesktopUserMessageActions({ messageId: item.id, timestamp: item.at, text: userCopyText,
+          actionTarget: this.userActionsTarget(originalUser, pendingInbox),
+          actionSourceId: originalUser?.originalUserMessageId ?? '', actionSession: this.sessionId,
+          actionLaunch: this.pluginLaunchUrl, actionEpoch: this.pluginEpoch,
           bodySize: this.typography.textSize, locale: this.sessionLocale,
           revealOnHover: this.hoverPointer && this.messageReveal.latestInputId !== item.id,
           messageHovered: this.hoveredRow === item.id || this.touchedActionRow === item.id,
@@ -7610,6 +7625,7 @@ export struct DesktopConversationPane {
         this.composerControlsVisible() && !this.showTrajectory && !this.embedded && !this.pluginToolsOpen) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS, sessionId: this.sessionId,
+          onPickWorkspaceDirectory: this.onPickWorkspaceDirectory,
           pluginEpoch: this.pluginEpoch,
           composerSeatRects: this.composerSeatRects,
           onComposerSeats: (session: string, ids: string): void => { this.onComposerSeatSnapshot(session, ids); } })

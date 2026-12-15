@@ -334,6 +334,8 @@ const KEY_HOST_AUTOCONNECT: string = 'dshHostAutoConnect';
  * 不需要 401 重试循环去猜时机。
  */
 const KEY_HOST_LAUNCH_URL: string = 'dshHostLaunchUrl';
+// 只允许本进程自起的 Host 提供系统目录选择。外部启动参数即使是环回地址也不授予此标记。
+const KEY_DIRECTORY_HOST_ORIGIN: string = 'dshSystemDirectoryHostOrigin';
 const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';
 /**
  * 无 token 启动 URL 的**补票窗口**（2026-10-14 冷启动 401 的兜底）。
@@ -1554,6 +1556,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, '');
         this.adoptLocalHost(s.handle.url, dataDir);
       } else {
+        AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
         const note: string = this.hostNoteText(s.note);
         const message: string = note.length > 0 ? note : '核心启动失败：未返回可用 Host';
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
@@ -1567,6 +1570,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       }
       const detail: string = e instanceof Error ? e.message : String(e);
       const message: string = detail.startsWith('核心') ? detail : `核心启动失败：${detail}`;
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
       hilog.error(DOMAIN, TAG, 'DSHM-AUTO 异常：%{public}s', message);
     });
@@ -1684,6 +1688,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 补票成功后经 @Watch 自动进入加载 —— 用户全程只看一次冷启动。
      */
     if (token.length === 0) {
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       hilog.warn(DOMAIN, TAG,
         '本端 Host 地址里没有 token（host-ready.json 尚未落盘）：不发布启动 URL，改走补票轮询');
       AppStorage.setOrCreate<string>(KEY_HOST_URL, baseUrl);
@@ -1716,6 +1721,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       AppStorage.setOrCreate<string>(KEY_HOST_TOKEN_STATE, 'found');
       AppStorage.setOrCreate<boolean>(KEY_HOST_AUTOCONNECT, true);
       // Web 壳页只认这个键：handleUrl 是本次进程拿到的完整启动 URL，token 必然有效
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN,
+        !desktopStartupExternalHostRequested && dataDir.length > 0 && HostStore.isLocalOrigin(baseUrl) ? baseUrl : '');
       AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, handleUrl);
       if (!this.desktopStartupRouted && !desktopStartupExternalHostRequested && HostStore.isLocalOrigin(baseUrl)) {
         this.setDesktopStartupLocalOrigin(baseUrl, dataDir);
@@ -1756,6 +1763,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         '补票窗口用尽（%{public}d ms）：退回无 token 基址，页面将如实报 401',
         TOKEN_REFILL_RETRY * TOKEN_REFILL_INTERVAL_MS);
       clearDesktopStartupLocalOrigin();
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, baseUrl);
       this.persistConnectedHost(baseUrl, '');
       return;
@@ -4718,6 +4726,7 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     const explicitHost: boolean = keys.includes(KEY_LAUNCH_HOST) || keys.includes(KEY_LAUNCH_TOKEN);
     if (explicitHost) {
       desktopStartupExternalHostRequested = true;
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       clearDesktopStartupLocalOrigin();
     }
     if (explicitHost || parsed.kind !== WindowKind.MAIN || (want.uri ?? '').length > 0 ||

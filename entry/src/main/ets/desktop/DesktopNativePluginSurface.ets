@@ -1,12 +1,12 @@
 ﻿import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { KeyCode } from '@kit.InputKit';
-import { url } from '@kit.ArkTS';
+import { url, util } from '@kit.ArkTS';
 import { emitter } from '@kit.BasicServicesKit';
 import { getArray, getBoolean, getNumber, getRecord, getString, isStringArray, toStringArray, parseJson } from 'connection';
 import { INPUT_OVERLAY_PROXY_METHODS } from 'dshcompat';
 import type { InputOverlayProxy } from 'dshcompat';
-import { installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
+import { HostStore, installScopedWebDownloadDelegate, openExternalUrl } from 'platform';
 import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT,
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
@@ -173,6 +173,7 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT: string = 'user-content';
 export const DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT: string = 'user-text';
 /** 用户消息**文本节点**子槽面：同文本工厂渲染，宿主按 `conversation.user.text.node` 注册判面。 */
 export const DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE: string = 'user-text-node';
+export const DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS: string = 'user-actions';
 /**
  * 正文节点族（wave4）：assistant-step 选座面的多 kind 泛化，每族一个独立挂载点。
  *
@@ -521,6 +522,7 @@ const SEAT_SLOT_WHITELIST: string[] = [
   'tool.view.cordis',
   'conversation.chat.user.images',
   'conversation.chat.user.content',
+  'conversation.chat.user-actions',
   'conversation.user.text.node',
   'conversation.user.text',
   'conversation.trajectory.images'
@@ -1089,6 +1091,7 @@ export function desktopNativePluginSurfaceMode(value: string): string {
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT) {
     return DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT;
   }
+  if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS) { return DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS; }
   if (value === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE) {
     return DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE;
   }
@@ -1290,6 +1293,13 @@ export function desktopNativePluginOrigin(launchUrl: string): string {
   } catch (_) {
     return '';
   }
+}
+
+/** 同源只说明页面和目标一致，还要核对 EntryAbility 对本机 Host 的发布。 */
+export function desktopLocalDirectoryHost(launchUrl: string): boolean {
+  const origin: string = AppStorage.get<string>('dshSystemDirectoryHostOrigin') ?? '';
+  return HostStore.isLocalOrigin(origin) && launchUrl === AppStorage.get<string>('dshHostLaunchUrl') &&
+    desktopNativePluginOrigin(launchUrl) === origin;
 }
 
 /**
@@ -2004,6 +2014,8 @@ export struct DesktopNativePluginSurface {
   onClose: () => void = (): void => {};
   /** 原生菜单里的兜底控件：请求宿主退回 `shell-overlay`（原版 React 菜单）。 */
   onShowOriginalMenu: () => void = (): void => {};
+  /** 只向当前工作区调用方交付用户选择结果，由调用方创建工作区。 */
+  onPickWorkspaceDirectory?: () => Promise<string>;
   /**
    * 命令菜单里的原版 `/file` 已调用原版文件选择器绑定（此时原生系统选择器尚未打开）：
    * 宿主据此关闭临时浮层并走**既有原生附件管线**。
@@ -2397,6 +2409,10 @@ export struct DesktopNativePluginSurface {
   private revision: number = 0;
   /** 每份主文档的世代号：旧文档的异步读数在此作废。 */
   private documentEpoch: number = 0;
+  private readonly folderKey: string = util.generateRandomUUID(true);
+  private directoryPress: number = 0;
+  private directoryPressEpoch: number = -1;
+  private directoryPressRevision: number = -1;
   private origin: string = '';
   private readyDoc: boolean = false;
   private busy: boolean = false;
@@ -2445,9 +2461,9 @@ export struct DesktopNativePluginSurface {
   /** 最近一次交接给父级的原版行（仅用于变化比较）。 */
   private inlineMenuRowsEmitted: DesktopNativePluginMenuItem[] = [];
   private bridgeDeadline: number = 0;
-  private settingsHandshakeTimer: number = -1;
-  private settingsHandshakeSerial: number = 0;
-  private settingsHandshakeDeadline: number = 0;
+  private surfaceHandshakeTimer: number = -1;
+  private surfaceHandshakeSerial: number = 0;
+  private surfaceHandshakeDeadline: number = 0;
   private settingsStorageEpoch: number = -1;
   private pluginReloadTimer: number = -1;
 
@@ -2470,7 +2486,7 @@ export struct DesktopNativePluginSurface {
   }
 
   aboutToDisappear(): void {
-    this.cancelSettingsHandshake();
+    this.cancelSurfaceHandshake();
     if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
     // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
@@ -2550,6 +2566,12 @@ export struct DesktopNativePluginSurface {
   private pluginEpochChanged(): void {
     hilog.info(0x0D5A, 'DshPluginEpoch', 'watch epoch=%{public}d ready=%{public}s alive=%{public}s',
       this.pluginEpoch, String(this.readyDoc), String(this.alive));
+    // 首次握手期间插件清单变化，旧文档的回执和后到的 pageEnd 都不能激活旧注册。
+    if (this.alive && !this.readyDoc && this.controllerAttached && this.userSlotMode() &&
+      this.surfaceState === STATE_LOADING) {
+      this.restart();
+      return;
+    }
     if (!this.alive || !this.readyDoc) { return; }
     if (this.pluginReloadTimer !== -1) { clearTimeout(this.pluginReloadTimer); }
     this.pluginReloadTimer = setTimeout((): void => {
@@ -3176,7 +3198,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private restart(): void {
-    this.cancelSettingsHandshake();
+    this.cancelSurfaceHandshake();
     this.refreshInputOverlayRecoveryScope();
     this.cancelInputOverlayRecovery(false);
     this.stop();
@@ -3393,6 +3415,7 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
@@ -3422,8 +3445,8 @@ export struct DesktopNativePluginSurface {
   }
 
   /**
-   * 用户消息子槽面（user-images / user-content / user-text / user-text-node）：
-   * 与 `user-before` 同壳、同精确目标，差别只在页面投影的子槽。四模式都**必须**
+   * 用户消息子槽面（user-actions / user-images / user-content / user-text / user-text-node）：
+   * 与 user-before 同壳、同精确目标，差别只在页面投影的子槽。五个模式都必须
    * 有第三方真实注册才允许点亮——页面报 `user-slot-unregistered` 时原生立即隐藏
    * 正文并停在就绪态，原生气泡保持可见、不被加载卡或空态卡遮挡。
    */
@@ -3432,6 +3455,7 @@ export struct DesktopNativePluginSurface {
     return mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE;
   }
 
@@ -3591,6 +3615,11 @@ export struct DesktopNativePluginSurface {
   }
 
   /** 插件管理器槽位形态：只对一个 `plugins.*` 贡献区块做精确内嵌。 */
+  private managerCardsMode(): boolean {
+    return this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT && this.managerSlot === 'plugins.item.control' &&
+      this.managerSlotTarget === 'cards' && this.managerSlotProbe === false;
+  }
+
   private managerSlotMode(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT;
   }
@@ -3840,6 +3869,98 @@ export struct DesktopNativePluginSurface {
     }
   }
 
+  /** 一次前台激活只允许当前窗口和文档请求一次目录。 */
+  private recordDirectoryPress(): void {
+    if (!this.directoryOwner() || !this.hostVisible || !this.canOpenFileSelector()) { return; }
+    this.directoryPress = Date.now();
+    this.directoryPressEpoch = this.documentEpoch;
+    this.directoryPressRevision = this.revision;
+  }
+
+  private directoryOwner(): boolean {
+    return this.onPickWorkspaceDirectory !== undefined &&
+      desktopLocalDirectoryHost(this.launchUrl) &&
+      (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ||
+       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL ||
+       (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SIDEBAR_SLOT &&
+        this.presetSidebarSlotId === 'sidebar.workspaces'));
+  }
+
+  private directoryScript(): string {
+    const origin: string = desktopNativePluginOrigin(this.launchUrl);
+    if (!this.directoryOwner() || !origin) { return ''; }
+    return `(() => {
+      if (window !== window.top || location.origin !== ${JSON.stringify(origin)} ||
+          globalThis.__DSH_DIRECTORY_PICKER__ !== undefined) return;
+      const key = ${JSON.stringify(this.folderKey)};
+      let current;
+      const notify = console.info.bind(console);
+      const reply = (proof, ticket, path, failed) => {
+        if (proof !== key) return;
+        if (!current || current.ticket !== ticket) return;
+        const owner = current;
+        current = undefined;
+        clearTimeout(owner.timer);
+        if (failed) owner.reject(new Error(${JSON.stringify(this.text($r('app.string.desktop_experiment_action_failed')))}));
+        else owner.resolve(path || null);
+      };
+      const pick = () => new Promise((resolve, reject) => {
+        if (current || !navigator.userActivation?.isActive || document.visibilityState !== 'visible') {
+          resolve(null);
+          return;
+        }
+        const ticket = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          b => b.toString(16).padStart(2, '0')).join('');
+        current = { ticket, resolve, reject, claimed: false,
+          timer: setTimeout(() => reply(key, ticket, '', true), 120000) };
+        notify('DSHM_WORKSPACE_DIRECTORY_REQUEST');
+      });
+      const claim = proof => {
+        if (proof !== key) return '';
+        if (!current || current.claimed) return '';
+        current.claimed = true;
+        return current.ticket;
+      };
+      Object.defineProperty(globalThis, '__DSH_DIRECTORY_PICKER__', { value: Object.freeze({ pick }) });
+      Object.defineProperty(globalThis, '__DSHM_FOLDER_OWNER__', { value: Object.freeze({ claim, reply }) });
+    })();`;
+  }
+
+  private directorySignal(event?: OnConsoleEvent): boolean {
+    if (!event || event.message.getMessage() !== 'DSHM_WORKSPACE_DIRECTORY_REQUEST' ||
+      !this.directoryOwner() || !this.canOpenFileSelector()) { return false; }
+    // 控制台消息只唤醒当前文档的检查，不接收目录路径和授权结果。
+    const elapsed: number = Date.now() - this.directoryPress;
+    const enabled: boolean = this.hostVisible && elapsed >= 0 && elapsed < 3000 &&
+      this.current(this.directoryPressRevision, this.directoryPressEpoch);
+    this.directoryPress = 0;
+    this.resolveDirectory(this.revision, this.documentEpoch, enabled).catch((): void => {});
+    return true;
+  }
+
+  private async resolveDirectory(run: number, epoch: number, enabled: boolean): Promise<void> {
+    const request = this.onPickWorkspaceDirectory;
+    if (!request) { return; }
+    const origin: string = JSON.stringify(this.origin);
+    const key: string = JSON.stringify(this.folderKey);
+    const raw: string = await this.controller.runJavaScript(
+      `location.origin === ${origin} ? globalThis.__DSHM_FOLDER_OWNER__?.claim(${key}) : ''`);
+    const ticket: string = /^"[0-9a-f]{32}"$/.test(raw) ? raw.slice(1, -1) : raw;
+    if (!/^[0-9a-f]{32}$/.test(ticket) || !this.current(run, epoch) ||
+      !this.directoryOwner() || !this.canOpenFileSelector()) { return; }
+    let path: string = '';
+    let failed: boolean = false;
+    try {
+      if (enabled && this.hostVisible) { path = await request(); }
+    } catch (_) {
+      failed = true;
+    }
+    if (!this.current(run, epoch) || !this.directoryOwner() || !this.canOpenFileSelector()) { return; }
+    if (!this.hostVisible) { path = ''; }
+    await this.controller.runJavaScript(
+      `if (location.origin === ${origin}) globalThis.__DSHM_FOLDER_OWNER__?.reply(${key}, ${JSON.stringify(ticket)}, ${JSON.stringify(path)}, ${failed});`);
+  }
+
   /**
    * 文档开始注入：
    *   1) 模式写成字符串（settings / right-dock / main-panel / conversation-views / session-header /
@@ -3884,6 +4005,7 @@ export struct DesktopNativePluginSurface {
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
@@ -3919,6 +4041,7 @@ export struct DesktopNativePluginSurface {
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE ||
       hostMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_VIEW ||
@@ -4008,6 +4131,7 @@ export struct DesktopNativePluginSurface {
       `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__ = ${JSON.stringify(sidebarSlotPanel)};` : '';
     const script: string = `if (window === window.top) { try {
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};${rowForegroundAssignment}
+      ${this.directoryScript()}
       ${thirdPartyMenu}
       ${sessionAssignment}
       ${targetAssignment}
@@ -4054,6 +4178,7 @@ export struct DesktopNativePluginSurface {
 
   private snapshotScript(): string {
     const earlySettings: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS && this.readyDoc === false;
+    const manager: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT;
     const nodeMode: string = this.conversationNodeMode() ? this.mode : '';
     const panelMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
     const sidebarMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
@@ -4097,11 +4222,31 @@ export struct DesktopNativePluginSurface {
         if (window.location.origin !== ${origin}) {
           return ${JSON.stringify(empty)};
         }
+        // 原生调用方已按槽位校验目标格式；页面的注入请求及本次快照必须同时与它相符。
+        var manager = ${manager};
+        if (manager) {
+          var slotRequest = globalThis.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__;
+          var requestSlot = ${JSON.stringify(manager ? this.managerSlot : '')};
+          var requestTarget = ${JSON.stringify(manager ? this.managerSlotTarget : '')};
+          var requestProbe = ${manager && this.managerSlotProbe === true};
+          if (window !== window.top || globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== 'plugin-manager-slot' ||
+              !slotRequest || !requestSlot || !requestTarget || requestTarget.length > 256 ||
+              slotRequest.slot !== requestSlot || slotRequest.target !== requestTarget || slotRequest.probe !== requestProbe ||
+              (requestSlot === 'plugins.item.control' && (requestTarget !== 'cards' || requestProbe))) {
+            return ${JSON.stringify(empty)};
+          }
+        }
+        var earlyUser = ${this.readyDoc === false && userMode.length > 0};
+        if (earlyUser && (window !== window.top ||
+            globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== ${JSON.stringify(userMode)})) return ${JSON.stringify(empty)};
         var earlySettings = ${earlySettings};
         if (earlySettings && (window !== window.top ||
             globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== "settings")) return ${JSON.stringify(empty)};
         var api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
-        if (!api || (earlySettings && api.mode !== "settings") || typeof api.snapshot !== "function" || (${requireFileViewer} && api.mode !== "file-viewer") ||
+        if (!api || (earlySettings && api.mode !== "settings") || typeof api.snapshot !== "function" ||
+            (manager && api.mode !== 'plugin-manager-slot') ||
+            (earlyUser && api.mode !== ${JSON.stringify(userMode)}) ||
+            (${requireFileViewer} && api.mode !== "file-viewer") ||
             (${this.inputTriggerMode() ? 'true' : 'false'} && api.mode !== "input-trigger-menu") ||
             (${requireInputOverlay} && api.mode !== "input-overlay") ||
             (${measureFooter} && api.mode !== "sidebar-footer") ||
@@ -4117,6 +4262,8 @@ export struct DesktopNativePluginSurface {
              !Array.isArray(value.sections) || value.sections.length === 0))) {
           return ${JSON.stringify(empty)};
         }
+        if (manager && (value.mode !== 'plugin-manager-slot' || value.slot !== requestSlot ||
+            value.target !== requestTarget || value.probe !== requestProbe)) return ${JSON.stringify(empty)};
         // 注册探针没有 assistant-step 内容时 ready 仍为 false。只按桥模式和精确会话转发注册。
         var nodeMode = ${JSON.stringify(nodeMode)};
         var expectedSession = ${JSON.stringify(expectedSession)};
@@ -4212,6 +4359,11 @@ export struct DesktopNativePluginSurface {
           return out;
         })();
         var contentHeight = 0;
+        if (manager && value.ready === true && !value.error && !value.closeRequested &&
+            Number.isSafeInteger(value.contentHeight) && value.contentHeight > 0 &&
+            value.contentHeight <= ${MAX_MANAGER_SLOT_HEIGHT}) {
+          contentHeight = value.contentHeight;
+        }
         if (${measureInline} && value.ready === true && value.error !== "general-extensions-empty") {
           var generalMarker = document.querySelector('[data-dshm-native-general-content]');
           if (generalMarker) {
@@ -4483,67 +4635,96 @@ export struct DesktopNativePluginSurface {
     }
   }
 
-  /** 仅设置页可在子资源尚未全部完成时，凭已挂载的正文和真实目录提前接管。 */
-  private beginSettingsHandshake(href: string): void {
-    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || !this.alive || !this.controllerAttached ||
+  /** 仅允许设置目录、真实用户消息子槽和原版插件卡控件提前握手。 */
+  private earlySurfaceMode(): boolean {
+    return this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || this.managerCardsMode() ||
+      (this.userSlotMode() && this.sessionId.trim().length > 0 && this.assistantTargetId.length > 0 &&
+        this.assistantTargetJson.length > 0);
+  }
+
+  private beginSurfaceHandshake(href: string): void {
+    if (!this.earlySurfaceMode() || !this.alive || !this.controllerAttached ||
       this.readyDoc || this.surfaceState !== STATE_LOADING || !this.acceptDocument(href)) { return; }
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
-    const serial: number = this.settingsHandshakeSerial;
-    this.settingsHandshakeDeadline = Date.now() + this.navigationTimeout();
-    this.settingsHandshakeTimer = setTimeout((): void => {
-      this.probeSettingsBridge(run, epoch, serial).catch((): void => {});
+    const serial: number = this.surfaceHandshakeSerial;
+    this.surfaceHandshakeDeadline = Date.now() + this.navigationTimeout();
+    this.surfaceHandshakeTimer = setTimeout((): void => {
+      this.probeSurfaceBridge(run, epoch, serial).catch((): void => {});
     }, 120);
   }
 
-  private cancelSettingsHandshake(): void {
-    this.settingsHandshakeSerial++;
-    if (this.settingsHandshakeTimer >= 0) { clearTimeout(this.settingsHandshakeTimer); }
-    this.settingsHandshakeTimer = -1;
-    this.settingsHandshakeDeadline = 0;
+  private cancelSurfaceHandshake(): void {
+    this.surfaceHandshakeSerial++;
+    if (this.surfaceHandshakeTimer >= 0) { clearTimeout(this.surfaceHandshakeTimer); }
+    this.surfaceHandshakeTimer = -1;
+    this.surfaceHandshakeDeadline = 0;
   }
 
-  private async probeSettingsBridge(run: number, epoch: number, serial: number): Promise<void> {
-    if (!this.current(run, epoch) || serial !== this.settingsHandshakeSerial || this.readyDoc ||
-      !this.controllerAttached || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
-      this.surfaceState !== STATE_LOADING) { return; }
-    this.settingsHandshakeTimer = -1;
-    if (Date.now() >= this.settingsHandshakeDeadline) { return; }
+  private async probeSurfaceBridge(run: number, epoch: number, serial: number): Promise<void> {
+    if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc ||
+      !this.controllerAttached || !this.earlySurfaceMode() || this.surfaceState !== STATE_LOADING) { return; }
+    this.surfaceHandshakeTimer = -1;
+    if (Date.now() >= this.surfaceHandshakeDeadline) { return; }
+    const mode: string = this.mode;
+    const settings: boolean = mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
+    const cards: boolean = this.managerCardsMode();
     const preset: string = this.presetSection;
+    const session: string = this.sessionId;
+    const message: string = this.assistantTargetId;
+    const target: string = this.assistantTargetJson;
+    const menu: string = this.menuTarget;
+    const plugins: number = this.pluginEpoch;
     let accepted: string = '';
     try {
       const href: string = this.controller.getUrl();
-      if (this.acceptDocument(href)) {
+      if (this.acceptDocument(href) && (settings || this.canMeasureDocument())) {
         const script: string = `window === window.top && window.location.href === ${JSON.stringify(href)} ? ` +
           `(${this.snapshotScript()}) : ""`;
         const text: string = await this.controller.runJavaScript(script);
-        if (!this.current(run, epoch) || serial !== this.settingsHandshakeSerial || this.readyDoc) { return; }
+        if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc) { return; }
         const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
         if (this.controller.getUrl() === href && this.acceptDocument(href) && preset === this.presetSection &&
-          snapshot.ready && !snapshot.closeRequested && !snapshot.error && snapshot.sections.length > 0 &&
-          (!preset || snapshot.sections.some((row: DesktopNativePluginSection): boolean => row.id === preset))) {
-          accepted = text;
+          snapshot.ready && !snapshot.closeRequested && !snapshot.error) {
+          if (settings) {
+            if (snapshot.sections.length > 0 &&
+              (!preset || snapshot.sections.some((row: DesktopNativePluginSection): boolean => row.id === preset))) {
+              accepted = text;
+            }
+          } else if (cards) {
+            // 保持真实详情及确认弹窗的原始高度；空卡和未匹配的请求不占用原生行。
+            if (this.managerCardsMode() && this.canMeasureDocument() && plugins === this.pluginEpoch &&
+              snapshot.contentHeight > 0 && snapshot.contentHeight <= MAX_MANAGER_SLOT_HEIGHT) {
+              accepted = text;
+            }
+          } else if (this.canMeasureDocument() && session === this.sessionId && message === this.assistantTargetId &&
+            target === this.assistantTargetJson && menu === this.menuTarget && plugins === this.pluginEpoch &&
+            snapshot.sessionId === session && snapshot.selected === message && snapshot.registered &&
+            snapshot.userSlotWidth > 0 && snapshot.userSlotHeight > 0) {
+            // snapshotScript 已逐项核验桥模式、会话、消息、turn 和 seq。零尺寸仍保留原生行。
+            accepted = text;
+          }
         }
       }
     } catch (_) {
       // 桥尚未安装或正在导航。只在当前文档下重试，不延长 loadSurface 的导航期限。
     }
-    if (!this.current(run, epoch) || serial !== this.settingsHandshakeSerial || this.readyDoc ||
-      !this.controllerAttached || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
-      this.surfaceState !== STATE_LOADING || Date.now() >= this.settingsHandshakeDeadline) { return; }
+    if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc ||
+      !this.controllerAttached || mode !== this.mode || !this.earlySurfaceMode() ||
+      this.surfaceState !== STATE_LOADING || Date.now() >= this.surfaceHandshakeDeadline) { return; }
     if (accepted.length > 0) {
       this.activateSurfaceDocument(accepted);
       return;
     }
-    this.settingsHandshakeTimer = setTimeout((): void => {
-      this.probeSettingsBridge(run, epoch, serial).catch((): void => {});
+    this.surfaceHandshakeTimer = setTimeout((): void => {
+      this.probeSurfaceBridge(run, epoch, serial).catch((): void => {});
     }, 400);
   }
 
   /** 提前握手和正常 pageEnd 共用初始化。迟到的 pageEnd 只保留存储失效通知。 */
   private activateSurfaceDocument(initial: string = ''): void {
     if (!this.alive || this.readyDoc) { return; }
-    this.cancelSettingsHandshake();
+    this.cancelSurfaceHandshake();
     this.readyDoc = true;
     this.bridgeDeadline = Date.now() + (this.pageHost() ?
       this.navigationTimeout() : BRIDGE_TIMEOUT_MS);
@@ -4567,10 +4748,19 @@ export struct DesktopNativePluginSurface {
     }
   }
 
-  /** 只在挂载 + 可见 + 文档就绪时排表；generalInline 在原生设置未选中本页时也要测量高度。 */
+  private canMeasureDocument(): boolean {
+    if (this.hostVisible || this.inlineMode()) { return true; }
+    if (this.managerCardsMode() && !this.bodyReady && this.controllerAttached) { return true; }
+    // 父操作行只在屏内且展开时挂载此面。首次回传尺寸前透明的 1vp 探针
+    // 可能收到不可见回调；此时停止读数会让操作行一直等不到撑开所需的尺寸。
+    return this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS && !this.bodyReady &&
+      this.controllerAttached && this.sessionId.length > 0 && this.assistantTargetId.length > 0;
+  }
+
+  /** 只在挂载、文档就绪且需要测量时排表。 */
   private startPolling(): void {
     this.stop();
-    if (!this.alive || (!this.hostVisible && !this.inlineMode()) || !this.readyDoc) {
+    if (!this.alive || !this.canMeasureDocument() || !this.readyDoc) {
       return;
     }
     this.timer = setInterval((): void => {
@@ -4583,7 +4773,7 @@ export struct DesktopNativePluginSurface {
    * 双世代在 await 前后各比一次；任何一条不成立都丢弃这次结果。
    */
   private async poll(): Promise<void> {
-    if (!this.alive || (!this.hostVisible && !this.inlineMode()) || !this.readyDoc || this.busy) {
+    if (!this.alive || !this.canMeasureDocument() || !this.readyDoc || this.busy) {
       return;
     }
     const run: number = this.revision;
@@ -5786,18 +5976,14 @@ export struct DesktopNativePluginSurface {
   }
 
   private fail(): void {
-    this.cancelSettingsHandshake();
+    this.cancelSurfaceHandshake();
     if (this.nodeLaneMode()) {
       this.nodeAnchors = [];
       this.refreshNodeHitRects();
     }
     if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE) { this.publishSeatSlotNames([]); }
-    // 用户四子槽是就地透明投影：失败时不画整窗失败卡，直接交回宿主关闭，
-    // 原生气泡保持可见、可点（不留一块失败面压在消息上）。
-    if (this.userSlotMode()) {
-      this.onClose();
-      return;
-    }
+    // user-actions 的 onClose 只会收回行宽，仍需先使文档世代失效，阻止迟到的回执重新点亮。
+    if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     this.inputOverlayTimeoutWhileHidden = false;
     this.stop();
     this.documentEpoch++;
@@ -5837,7 +6023,7 @@ export struct DesktopNativePluginSurface {
     this.surfaceState = STATE_FAILED;
     this.cancelInputOverlayRecovery(true);
     this.withdrawMeasuredSlots();
-    if ((this.fileViewerMode() || this.inlineActionMenuMode()) && !this.closedOnce) {
+    if ((this.userSlotMode() || this.fileViewerMode() || this.inlineActionMenuMode()) && !this.closedOnce) {
       this.closedOnce = true;
       this.onClose();
     }
@@ -6212,6 +6398,7 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       this.conversationNodeMode() ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
@@ -6245,6 +6432,7 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE ||
       this.conversationNodeMode() ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS ||
@@ -6763,6 +6951,7 @@ export struct DesktopNativePluginSurface {
    * 不拦截、不重发指针事件，也不碰插件自己的提交 / 取消语义。
    */
   private focusInputOverlayPageOnPress(): void {
+    this.recordDirectoryPress();
     if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }
     try {
       this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);
@@ -6931,6 +7120,10 @@ export struct DesktopNativePluginSurface {
       .key('desktopNativePluginSurfacePage')
       .id(this.pageWebFocusId)
       .onKeyPreIme((event: KeyEvent): boolean => {
+        if (event.type === KeyType.Down && (event.keyCode === KeyCode.KEYCODE_ENTER ||
+          event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+          this.recordDirectoryPress();
+        }
         if (!this.userSlotMode() || event.type !== KeyType.Down ||
           (event.keyCode !== KeyCode.KEYCODE_ESCAPE && event.keyCode !== KeyCode.KEYCODE_BACK)) { return false; }
         this.onClose();
@@ -6993,7 +7186,7 @@ export struct DesktopNativePluginSurface {
         this.loadSurface();
       })
       .onPageBegin((event: OnPageBeginEvent): void => {
-        this.cancelSettingsHandshake();
+        this.cancelSurfaceHandshake();
         // 失败时会把 src 退回 about:blank；那次 begin 不能把失败卡改回"加载中"。
         // 早退本身是正确的，但要留一行成因：否则「页面空注册」与「宿主拒绝加载」
         // 在冷启日志里都只是"什么都没发生"，排障只能靠猜（S-01）。
@@ -7020,7 +7213,7 @@ export struct DesktopNativePluginSurface {
         this.inlineMenuActionConsumed = false;
         this.inlineMenuRowsEmitted = [];
         this.surfaceState = STATE_LOADING;
-        this.beginSettingsHandshake(event.url);
+        this.beginSurfaceHandshake(event.url);
       })
       .onPageEnd((event: OnPageEndEvent): void => {
         if (!this.alive || !this.acceptDocument(event.url)) {
@@ -7050,7 +7243,7 @@ export struct DesktopNativePluginSurface {
         }
       })
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
-      .onConsole((event?: OnConsoleEvent): boolean => this.storageSignalConsole(event))
+      .onConsole((event?: OnConsoleEvent): boolean => this.directorySignal(event) || this.storageSignalConsole(event))
       .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })
       .onShowFileSelector((event: OnShowFileSelectorEvent): boolean => {
         const mode: FileSelectorMode = event.fileSelector.getMode();
@@ -7405,7 +7598,7 @@ export struct DesktopNativePluginSurface {
     })
     .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {
       this.hostVisible = isVisible || ratio > 0;
-      if (this.hostVisible || this.inlineMode()) {
+      if (this.canMeasureDocument()) {
         if (this.hostVisible && this.resumeInputOverlayAfterVisibility()) { return; }
         if (this.hostVisible) { this.schedulePendingInputOverlayRecovery(); }
         this.startPolling();

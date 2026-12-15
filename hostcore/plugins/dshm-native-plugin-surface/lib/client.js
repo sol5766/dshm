@@ -8760,7 +8760,7 @@ const CHAT_NODE_SEAT_SLOTS = {
 	'assistant-step': ASSISTANT_RENDER_CHAT_BODY_SLOTS,
 	'command-view': ['conversation.chat.commandview'],
 	'tool-node': ['tool.call.toolview', 'tool.call.images', TOOL_VIEW_CORDIS_SLOT],
-	'user-node': ['conversation.chat.user.images', 'conversation.chat.user.content',
+	'user-node': ['conversation.chat.user.images', 'conversation.chat.user.content', 'conversation.chat.user-actions',
 		'conversation.user.text.node', 'conversation.user.text'],
 	'trajectory-node': ['conversation.trajectory.images']
 };
@@ -8892,7 +8892,9 @@ const MODE_USER_IMAGES = 'user-images';
 const MODE_USER_CONTENT = 'user-content';
 const MODE_USER_TEXT = 'user-text';
 const MODE_USER_TEXT_NODE = 'user-text-node';
+const MODE_USER_ACTIONS = 'user-actions';
 const USER_SLOT_SURFACES = [
+	{ mode: MODE_USER_ACTIONS, slot: 'conversation.chat.user-actions', attr: 'data-dshm-native-user-actions' },
 	{ mode: MODE_USER_IMAGES, slot: 'conversation.chat.user.images', attr: 'data-dshm-native-user-images' },
 	{ mode: MODE_USER_CONTENT, slot: 'conversation.chat.user.content', attr: 'data-dshm-native-user-content' },
 	{ mode: MODE_USER_TEXT, slot: 'conversation.user.text', attr: 'data-dshm-native-user-text' },
@@ -8931,6 +8933,11 @@ function userSlotSurfaceCss(mode) {
 			'max-width:900px!important;height:auto!important;margin:0!important;padding:0!important;' +
 			'border:0!important;box-shadow:none!important;background:transparent!important;overflow:visible!important}',
 		prefix + ' ' + measure + '{opacity:0!important;pointer-events:none!important;transition:none!important}',
+		// 操作条与原生复制按钮共享可用宽度。只限制可见态，保留测量态的固有尺寸。
+		mode === MODE_USER_ACTIONS ? prefix + ' ' + slot +
+			'{white-space:nowrap}' +
+			prefix + ' ' + USER_SLOT_VISIBLE_SELECTOR +
+			'{max-width:100vw!important;max-height:100vh!important;overflow:auto!important;overscroll-behavior:contain}' : '',
 		active + ' ' + overlay + '{visibility:visible!important;z-index:100!important}',
 		active + ':has(' + ASSISTANT_ACTIONS_TOAST_OWNER_SELECTOR + ')>body>' + OVERLAY_TOAST_SELECTOR + '{visibility:visible}'
 	].join('');
@@ -9488,6 +9495,8 @@ function scanChatNodeSeats(root) {
 
 /** 按 mode 找选座注册表条目；不属于节点族返回 null。 */
 function chatNodeSeatEntryForMode(mode) {
+	// user-node 仅登记用户子槽。user-before 必须按消息目标绑定，不能降为整会话选座。
+	if (mode === MODE_USER_BEFORE) return null;
 	for (const entry of CHAT_NODE_SEAT_KINDS) {
 		if (entry.mode === mode) return entry;
 	}
@@ -10829,6 +10838,7 @@ const PLUGIN_MANAGER_SLOT_PATH_ATTR = 'data-dshm-native-plugin-manager-slot-path
 const PLUGIN_MANAGER_SLOT_SCOPE = 'html[data-dshm-native-plugin-surface="' + MODE_PLUGIN_MANAGER_SLOT + '"]';
 const PLUGIN_MANAGER_SLOT_STYLE_TAG = CSS_TAG + '/plugin-manager-slot';
 const PLUGIN_MANAGER_SLOT_IDS = [
+	'plugins.item.control',
 	'plugins.tab',
 	'plugins.item',
 	'plugins.bundle.config',
@@ -10844,10 +10854,14 @@ const PLUGIN_MANAGER_SLOT_RETRY_MS = 250;
 const PLUGIN_MANAGER_SLOT_RETRY_BUDGET = 40;
 const PLUGIN_MANAGER_SLOT_MAX_HEIGHT = 4000;
 const PLUGIN_MANAGER_SLOT_CSS = [
+	// The stock main region reserves toolbar space. Only flatten the ancestor
+	// path of managed cards, keeping the card and dialog subtrees intact.
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '="plugins.item.control|cards"]{display:contents!important}',
+	PLUGIN_MANAGER_SLOT_SCOPE + ' li[' + PLUGIN_MANAGER_SLOT_ATTR + '="plugins.item.control|cards"] + li[' + PLUGIN_MANAGER_SLOT_ATTR + '="plugins.item.control|cards"]{margin-top:2px!important}',
 	PLUGIN_MANAGER_SLOT_SCOPE + '{background:transparent!important}',
 	PLUGIN_MANAGER_SLOT_SCOPE + ' body{visibility:hidden!important;background:transparent!important;margin:0!important;padding:0!important}',
 	// 只保留目标祖先链：body 下不在链上的块整块不参与布局。
-	PLUGIN_MANAGER_SLOT_SCOPE + ' body>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']){display:none!important}',
+	PLUGIN_MANAGER_SLOT_SCOPE + ' body>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']):not([' + PLUGIN_MANAGER_SLOT_ATTR + '="plugins.item.control|cards"]){display:none!important}',
 	// 祖先链保持各自原 display（改成 block 会把 flex/grid 布局压坏，量到的宽高都不对）。
 	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']{visibility:visible!important}',
 	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']):not([' + PLUGIN_MANAGER_SLOT_ATTR + ']){display:none!important}',
@@ -10856,6 +10870,60 @@ const PLUGIN_MANAGER_SLOT_CSS = [
 	PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="menu"],' + PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="dialog"],' +
 		PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="alert"]{display:block!important;visibility:visible!important;z-index:100!important}'
 ].join('');
+
+// Keep the actual ItemCard and ItemDetail trees, including the original
+// keyed registration, disabled state, errors, permission flow and React events.
+const ITEM_CONTROL_SLOT = 'plugins.item.control';
+
+function itemControlOwner(root, id, ctx) {
+	if (!id || !root || root.isConnected === false || root.closest('[hidden],[inert]')) return null;
+	const live = ctx.slots.entriesOfSlot(ITEM_CONTROL_SLOT).find(entry => entry.options?.key === id);
+	if (!live) return null;
+	const candidates = Array.from(root.querySelectorAll('[data-slot="plugins.item.control"]')).filter(node =>
+		node.closest('[data-plugin-item],[data-plugin-item-detail]') === root &&
+		node.parentElement?.closest('[data-slot]')?.getAttribute('data-slot') === 'main');
+	if (candidates.length !== 1) return null;
+	const node = candidates[0];
+	if (!live.module || node.getAttribute('data-plugin') !== live.module ||
+		node.querySelector('[data-slot-error]')) return null;
+	const rendered = Array.from(node.children).some(child =>
+		!child.hidden && !child.closest('[hidden],[inert]') && getComputedStyle(child).display !== 'none' &&
+		child.style.visibility !== 'hidden' && (child.matches('button,input,select,textarea,[role=button],[role=switch]') || heroOptionsHasContent(child)));
+	return rendered ? node : null;
+}
+
+function managedPluginPanel() {
+	const owners = document.querySelectorAll('[data-global-panel] [data-slot="main"][data-plugin="@deepseek-ai/dsh-client-ui-plugin-manager"] > [data-plugin-panel]');
+	return owners.length === 1 ? owners[0] : null;
+}
+
+function itemControlProjection(state) {
+	const panel = managedPluginPanel();
+	if (!panel || panel.querySelector('[data-plugin-loading]')) return { pending: true };
+	if (panel.closest('[inert]')) return { pending: true };
+	const details = panel.querySelectorAll('[data-plugin-item-detail]');
+	if (details.length > 0) {
+		const detail = details[0];
+		const id = detail.getAttribute('data-plugin-item-detail');
+		if (details.length !== 1 || !state.controlKeys.has(id) || !itemControlOwner(detail, id, state.ctx)) {
+			return { elements: [] };
+		}
+		return { elements: [detail] };
+	}
+	const cards = Array.from(panel.querySelectorAll('li[data-plugin-item]'));
+	const keys = new Set();
+	const elements = [];
+	for (const card of cards) {
+		const id = card.getAttribute('data-plugin-item');
+		if (!id || cards.filter(row => row.getAttribute('data-plugin-item') === id).length !== 1) continue;
+		const outlet = itemControlOwner(card, id, state.ctx);
+		if (!outlet) continue;
+		keys.add(id);
+		elements.push(card);
+	}
+	if (cards.length > 0) state.controlKeys = keys;
+	return { elements };
+}
 
 function pluginManagerSlotRequest() {
 	const value = globalThis[PLUGIN_MANAGER_SLOT_GLOBAL];
@@ -11066,6 +11134,15 @@ function locatePluginManagerSlot(state) {
 	const slot = state.slot;
 	const target = state.target;
 	if (typeof document === 'undefined' || document === null) return { error: 'plugin-manager-slot-document-missing' };
+	if (slot === ITEM_CONTROL_SLOT) {
+		if (target !== 'cards' || state.probe) return { error: 'plugin-manager-slot-target-invalid' };
+		// Retain the real portal, mask, focus and the complete stock confirmation UI.
+		// Tag the presentation layer, never synthesize an acknowledgement or clear inert.
+		const dialogs = Array.from(document.querySelectorAll('body > [role="presentation"]'))
+			.filter(node => node.querySelector(':scope > [role="dialog"][aria-modal="true"]'));
+		if (dialogs.length > 0) return { elements: dialogs, modal: true };
+		return itemControlProjection(state);
+	}
 	if (state.probe === true) {
 		// 探针：四个详情槽合并判定（见 pluginManagerSlotProbeElements）。导航与展示面同口径，
 		// 目标详情不在屏上时先点一次入口，下一拍再量；不新增页面、不改任何库存控件。
@@ -11253,16 +11330,17 @@ function scanPluginManagerSlot(state) {
 				tagPluginManagerSlot(elements, state.slot, state.target);
 				// 目标可能在原版页的滚动容器里：先滚到可见处，量到的才是完整块（页面本身隐藏，滚动无观感）。
 				try {
-					if (typeof elements[0].scrollIntoView === 'function') {
+					if (state.slot !== ITEM_CONTROL_SLOT && typeof elements[0].scrollIntoView === 'function') {
 						elements[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
 					}
 				} catch (error) { /* 没有 scrollIntoView：几何仍可量 */ }
-				height = measurePluginManagerSlot(elements);
+				height = located.modal === true ? 640 : measurePluginManagerSlot(elements);
 				ready = height > 0;
 				if (!ready) error = 'plugin-manager-slot-empty';
 			}
 		}
 	}
+	if (!ready && state.slot === ITEM_CONTROL_SLOT) clearPluginManagerSlotTags();
 	const changed = state.ready !== ready || state.error !== error || state.height !== height;
 	state.ready = ready;
 	state.error = error;
@@ -11273,6 +11351,9 @@ function scanPluginManagerSlot(state) {
 function pluginManagerSlotSnapshot(state) {
 	return {
 		mode: MODE_PLUGIN_MANAGER_SLOT,
+		slot: state.slot,
+		target: state.target,
+		probe: state.probe === true,
 		ready: state.ready === true,
 		sections: [],
 		selected: '',
@@ -11293,6 +11374,7 @@ function applyPluginManagerSlotMode(ctx) {
 	activeMode = MODE_PLUGIN_MANAGER_SLOT;
 	const request = pluginManagerSlotRequest();
 	const state = {
+		ctx, controlKeys: new Set(),
 		slot: request === null ? '' : request.slot,
 		target: request === null ? '' : request.target,
 		ready: false,
@@ -11328,6 +11410,10 @@ function applyPluginManagerSlotMode(ctx) {
 		const stopRetry = () => { if (retryTimer !== -1) { clearTimeout(retryTimer); retryTimer = -1; } };
 		const step = () => {
 			retryTimer = -1;
+			if (state.slot === ITEM_CONTROL_SLOT && !state.ready && !document.querySelector('[role="dialog"][aria-modal="true"]') && activePanelId(ctx) !== 'plugins' &&
+				liveEntries(ctx, 'main').some(entry => entry.options?.key === 'plugins')) {
+				selectMainPanel(ctx, 'plugins');
+			}
 			if (scanPluginManagerSlot(state)) notify();
 			if (state.ready || retryLeft <= 0) return;
 			retryLeft -= 1;
@@ -11339,7 +11425,7 @@ function applyPluginManagerSlotMode(ctx) {
 				observer = new MutationObserver(() => { if (scanPluginManagerSlot(state)) notify(); });
 				observer.observe(document.body, { childList: true, subtree: true, attributes: true,
 					attributeFilter: ['role', 'aria-selected', 'data-plugin-item', 'data-plugin-item-detail',
-						'data-plugin-row-detail', 'data-plugin-detail', 'data-plugin-config'] });
+						'data-plugin-row-detail', 'data-plugin-detail', 'data-plugin-config', 'hidden', 'inert', 'data-sidebar-collapsed', 'data-sidebar-drawer', 'style', 'class', 'data-slot', 'data-plugin'] });
 			}
 		} catch (error) { /* 观察器失败：有界重试仍然会收敛 */ }
 		if (scanPluginManagerSlot(state)) notify();

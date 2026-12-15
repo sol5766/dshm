@@ -59,6 +59,7 @@ import { geometryOfCall, parseArkui, parseHost, readFacts } from './lib/qa-slot-
 import { createSlotService, declarationsOf, RANK } from './lib/qa-slot-runtime/slots.mjs';
 import { runRow, gapClassOf } from './lib/qa-slot-runtime/scenarios.mjs';
 import { contribution, stockFallback } from './lib/qa-slot-runtime/fixtures.mjs';
+import { checkDirectoryOwners } from './lib/qa-slot-runtime/directory-owners.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CONTRACT = join(ROOT, 'tools', 'lib', 'webui-slot-contract.json');
@@ -1456,6 +1457,7 @@ function selfTest() {
 }
 
 if (process.argv[1] !== undefined && process.argv[1].endsWith('qa-slot-runtime.mjs')) {
+  await checkDirectoryOwners({ localOnly: ARGS.has('--self-test') });
   if (ARGS.has('--self-test')) {
     selfTest();
   } else {

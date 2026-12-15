@@ -37,7 +37,7 @@ import type { DesktopPluginCompatibilityProblem } from './DesktopPluginCompatibi
 import { DesktopPluginMaintenance } from './DesktopPluginMaintenance';
 import { DesktopPluginMaintenanceDialog } from './DesktopPluginMaintenanceDialog';
 import { DesktopPluginItemProbeRequest, DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ACTIVATION,
-  DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+  DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL, DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
   DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE, DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
   DESKTOP_PLUGIN_MANAGER_SLOT_ITEM, DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
   DESKTOP_PLUGIN_MANAGER_SLOT_TAB } from './DesktopPluginManagerSlot';
@@ -2790,6 +2790,23 @@ export struct DesktopPluginsPane {
     Column() {
       // 原版页面根的启用引导层：装在列表之上，未注册 0 高不占位。
       this.BundleActivationSlot()
+      // Retain the native settings cards and forms. A single optional surface hosts
+      // the official live controls and their own exact ItemDetail navigation.
+      // acceptCatalog 已确认当前 Host 的清单。市场索引仍可能在读取，不能等它结束才挂载。
+      if (this.active && this.tab === 'bundles' && this.canManageCatalog() && this.catalogLoaded &&
+        desktopPluginTextEmpty(this.catalogError)) {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL,
+          target: 'cards',
+          launchUrl: this.surfaceUrl,
+          compact: this.paneWidth < 640,
+          slotEnabled: !this.busy,
+          optional: true,
+          // 异步注册或卡片与详情交接时可能短暂为空，继续等待同一页面的高度回报。
+          fallbackOnEmpty: false,
+          spacingBelow: 12
+        })
+      }
       Column({ space: 32 }) {
       if (this.basicScopes.length > 0) { this.BasicSettingsCards() }
       if (this.bundleCards.more.length > 0) {

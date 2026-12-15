@@ -187,7 +187,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAI
   DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG,
   DESKTOP_NATIVE_PLUGIN_MODE_FORGE_REVIEW,
-  DesktopNativePluginSurface, desktopNativePluginTarget,
+  DesktopNativePluginSurface, desktopNativePluginTarget, desktopLocalDirectoryHost,
   desktopNativePluginAssistantTargetJson } from '../desktop/DesktopNativePluginSurface';
 import { DesktopBrowserHistory } from '../desktop/DesktopBrowserHistory';
 import { copyDesktopReferenceImage, DesktopReferenceAction, openDesktopReferenceFile, saveDesktopReferenceFile } from '../desktop/DesktopReferenceActions';
@@ -546,6 +546,8 @@ function desktopWorkspaceMenuLanguage(preference: string): string {
 @Component
 struct DesktopWorkspace {
   @StorageProp('dshHostLaunchUrl') @Watch('onHostChanged') private hostUrl: string = '';
+  @StorageProp('dshSystemDirectoryHostOrigin') @Watch('refreshDirectoryAccess')
+  private directoryHostOrigin: string = '';
   /**
    * 第三方原版设置分区目录（`id\u0001label` 的行格式）。
    *
@@ -5805,7 +5807,8 @@ struct DesktopWorkspace {
   }
 
   private directoryAccessAllowed(): boolean {
-    return this.archivedAccessRevision > 0 && this.sessionRowAccess.allowsDirectoryPicker();
+    return this.directoryHostOrigin.length > 0 && desktopLocalDirectoryHost(this.hostUrl) &&
+      this.archivedAccessRevision > 0 && this.sessionRowAccess.allowsDirectoryPicker();
   }
 
   /**
@@ -9503,7 +9506,8 @@ struct DesktopWorkspace {
    * settled-list gate; a successful create while loading is parked until the
    * authoritative workspace rows arrive.
    */
-  private async addWorkspace(fromPicker: boolean = false): Promise<void> {
+  private async addWorkspace(fromPicker: boolean = false, returnPath?: (path: string) => void): Promise<void> {
+    if (returnPath && (!this.pageVisible || this.settingsOpen)) { return; }
     const data = this.data;
     const ui = this.getUIContext();
     const context = ui.getHostContext();
@@ -9526,7 +9530,12 @@ struct DesktopWorkspace {
         return;
       }
       if (picked.outcome !== PickOutcome.PICKED || picked.path.length === 0) {
+        if (returnPath) { throw new Error('WORKSPACE_PICK_FAILED'); }
         this.showWorkspaceFolderError(scope, picked.reason || $r('app.string.desktop_experiment_action_failed'));
+        return;
+      }
+      if (returnPath) {
+        if (this.pageVisible && !this.settingsOpen) { returnPath(picked.path); }
         return;
       }
       const created = await data.createWorkspace(picked.path);
@@ -9549,6 +9558,7 @@ struct DesktopWorkspace {
       this.revealWorkspace(id);
       await this.newSession(id);
     } catch (_) {
+      if (returnPath) { throw new Error('WORKSPACE_PICK_FAILED'); }
       this.showWorkspaceFolderError(scope, $r('app.string.desktop_experiment_action_failed'));
     } finally {
       if (this.data === data && this.pendingWorkspaceOpen === undefined) {
@@ -9580,6 +9590,12 @@ struct DesktopWorkspace {
     if (this.pendingWorkspaceOpen !== pending) { return; }
     this.pendingWorkspaceOpen = undefined;
     if (this.data === pending.scope.owner) { this.workspaceBusy = false; }
+  }
+
+  private async pickPluginWorkspaceDirectory(): Promise<string> {
+    let selected: string = '';
+    await this.addWorkspace(false, (path: string): void => { selected = path; });
+    return selected;
   }
 
   private workspaceFolderScopeCurrent(scope: DesktopWorkspaceFolderScope): boolean {
@@ -11983,6 +11999,7 @@ struct DesktopWorkspace {
   private SidebarSlotProjection(slotId: string, compact: boolean, flowSpacing: boolean) {
     if (this.hostUrl.length > 0 && this.sidebarSlotHit(slotId)) {
       DesktopSidebarSlotMount({
+        onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
         launchUrl: this.hostUrl, slotId: slotId, compact: compact, flowSpacing: flowSpacing
       }) {
         if (slotId === 'sidebar.session.action') {
@@ -12251,6 +12268,7 @@ struct DesktopWorkspace {
       if (this.workbenchSessionId().length > 0) {
         Column() {
           DesktopConversationPane({
+            onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
             composerSkinLace: this.skinArtwork().composerLace,
             settledLinkFocusOwner: this.pageActive && this.pageVisible && this.panel === 'session' &&
               !this.settingsOpen && !this.accountOnboarding.visible && this.quotaDialogToken < 0 ?
@@ -14097,6 +14115,7 @@ struct DesktopWorkspace {
                 // `tool.view.cordis` 也走这条真实主区落点：cordis 客户端半包以 dyn/<pluginId>
                 // 注册成 main 面板，`cordisPlugin` 精确定向到该面板，不并入 tool-node seat 子树。
                 DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL,
+                  onPickWorkspaceDirectory: (): Promise<string> => this.pickPluginWorkspaceDirectory(),
                   cordisPlugin: this.cordisPanelPlugin,
                   pluginEpoch: this.skinPluginManagerEpoch,
                   compact: this.workbenchWidth < 768,

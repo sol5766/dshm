@@ -56,7 +56,14 @@ const REVIEWED = new Map([
   ['0.3.0-rc.2+dshm.40', [
     ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',
       '6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53'],
-    ['packed', '336c800a30ed33b2e034d8928454de91a0b7690ff6f15ab88d630cb9eb35fe4d',
+    ['packed-before-user-actions', '336c800a30ed33b2e034d8928454de91a0b7690ff6f15ab88d630cb9eb35fe4d',
+      '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
+    // The user-actions hook extends the user selector and renderer only. Assistant and disclosure seats are unchanged.
+    ['packed-before-user-action-owner', 'f8d033de8ab04259b7c3ce92bfa3ba710ac19e8ab548e8a5dcbc48c599aecf66',
+      '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
+    // Only the dedicated user-actions document delegates the session list to ChatFlow.
+    // ChatNodeSeat keeps its keyed winner, and ordinary rows retain their disclosure anchors.
+    ['packed', '6a376b8d84efe5a1c21b0d23074ef95cdafa234b967e6281c79122ec71d6120f',
       '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
   ]],
 ])

@@ -1,5 +1,8 @@
 {
   "color": [
+    { "name": "desktop_web_dots_pressed", "value": "#40808080" },
+    { "name": "desktop_web_dots_hover", "value": "#2E808080" },
+    { "name": "desktop_back_native_scrim", "value": "#99000000" },
     { "name": "workspace_timeline_flow_clear", "value": "#00151517" },
     { "name": "workspace_timeline_flow_highlight", "value": "#59151517" },
     { "name": "workspace_timeline_done", "value": "#22C55E" },

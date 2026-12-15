@@ -335,9 +335,10 @@ const MODE_BODY_V2 = 'function __dshmNativeAssistantSurfaceMode(){'
   + 'return mode===' + q('assistant-actions') + '||mode===' + q('action-card') + '?mode:null}';
 
 const EMPTY_NAV_BODY = 'const __DSHM_NATIVE_ASSISTANT_EMPTY_NAV=[];';
-const HELPER_BLOCK = HELPER_MARKER + MODE_BODY_USER_SLOTS + SELECTION_BODY
+const HELPER_V5 = HELPER_MARKER + MODE_BODY_USER_SLOTS + SELECTION_BODY
   + USER_PARTS_BODY + USER_FACTS_BODY + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
 // 上一代（user-before-only）helper：已部署树整段升级到子槽族版本。
+const HELPER_BLOCK = HELPER_V5.replaceAll("||mode==='user-text-node'", "||mode==='user-text-node'||mode==='user-actions'");
 const HELPER_V4 = HELPER_MARKER + MODE_BODY + SELECTION_BODY_V4 + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
 const HELPER_V3 = HELPER_MARKER + MODE_BODY_V3 + SELECTION_BODY_V3 + STATUS_BODY + ERROR_BODY + EMPTY_NAV_BODY;
 // 已部署的上一代 helper（assistant-actions + action-card）与更老的 assistant-actions-only。
@@ -555,7 +556,7 @@ const USER_SLOT_MODE_GUARD = "dshmMode==='user-images'||dshmMode==='user-content
  * `return null`，原生气泡照常显示，页面侧不会伪造内容。注入片段只替换 stock 函数的
  * 前缀，函数体右花括号仍由 stock 余下代码提供，因此这里不写函数收尾。
  */
-const USER_BEFORE_HOOK = USER_BEFORE_MARKER
+const USER_BEFORE_HOOK_V5 = USER_BEFORE_MARKER
   + `function UserMessageNodeView({node,renderFactorySlot,loadImage,renderSlotChain,renderSlot,sessionId,t}){const data=node.data;
 const dshmMode=__dshmNativeAssistantSurfaceMode();
 if(dshmMode==='user-before'){
@@ -616,6 +617,103 @@ const dshmTextProps={
 dshmTextProps[dshmTextAttr]=data.messageId;
 return (0,react_jsx_runtime.jsx)('section',dshmTextProps);
 }`;
+
+// 持久用户消息的独立动作槽沿用同一条消息选择链。原版完整页面继续使用原有 MessageIconActions。
+const USER_ACTIONS_MODE_GUARD = USER_SLOT_MODE_GUARD + "||dshmMode==='user-actions'";
+const USER_BEFORE_HOOK_V6 = USER_BEFORE_HOOK_V5
+  .replace(USER_SLOT_MODE_GUARD, USER_ACTIONS_MODE_GUARD)
+  .replace("const dshmParts=__dshmNativeUserParts(data.content);", () => [
+    "if(dshmMode==='user-actions'){",
+    "  if(typeof renderSlot!=='function')return null;",
+    "  return (0,react_jsx_runtime.jsx)('section',{",
+    "    'data-dshm-native-user-actions':data.messageId,",
+    "    'data-dshm-native-plugin-session':sessionId,",
+    "    children:renderSlot('conversation.chat.user-actions',{messageId:data.messageId})",
+    "  });",
+    "}",
+    "const dshmParts=__dshmNativeUserParts(data.content);"
+  ].join("\n"));
+
+// chat.node#user 可以被包装，包装器不一定得到原版 user 的子槽授权。
+// 仅在专用文档内把动作声明交给同一 session 的原版 ChatFlow。包装器仍胜出，
+// 真实用户节点只确认挂载，不持有、转交或伪造上层的 renderSlot。
+const USER_WITNESS = "if(dshmMode==='user-actions')return (0,react_jsx_runtime.jsx)(__dshmUserSeat.Witness,{node,sessionId});";
+const USER_BEFORE_HOOK = USER_BEFORE_HOOK_V6.replace(
+  /if\(dshmMode==='user-actions'\)\{[\s\S]*?\n\}\nconst dshmParts=/,
+  USER_WITNESS + '\nconst dshmParts=');
+
+function createUserSeat(React, jsx, mode) {
+  const channel = React.createContext(null);
+  function matches(node, sessionId) {
+    const target = globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
+    return mode() === 'user-actions' && node?.kind === 'user' &&
+      typeof sessionId === 'string' && sessionId.length > 0 &&
+      sessionId === globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ &&
+      typeof target?.messageId === 'string' && target.messageId.length > 0 &&
+      node.data?.messageId === target.messageId && Number.isSafeInteger(target.seq) &&
+      target.seq >= 0 && node.data.seq === target.seq;
+  }
+  function Witness({ node, sessionId }) {
+    const owner = React.useContext(channel);
+    const exact = owner !== null && matches(node, sessionId) &&
+      owner.sessionId === sessionId && node.data.messageId === owner.messageId && node.data.seq === owner.seq;
+    React.useLayoutEffect(() => {
+      if (!exact) return;
+      owner.update(n => n + 1);
+      return () => owner.update(n => n - 1);
+    }, [owner, exact]);
+    return null;
+  }
+  function Frame({ node, sessionId, renderSlot, children }) {
+    const [mounted, update] = React.useState(0);
+    const { messageId, seq } = node.data;
+    const owner = React.useMemo(() => ({ sessionId, messageId, seq, update }), [sessionId, messageId, seq]);
+    const action = mounted === 1 && matches(node, sessionId) ? jsx.jsx('section', {
+      'data-dshm-native-user-actions': messageId,
+      'data-dshm-native-plugin-session': sessionId,
+      children: renderSlot('conversation.chat.user-actions', { messageId })
+    }) : null;
+    return jsx.jsxs(React.Fragment, { children: [jsx.jsx(channel.Provider, { value: owner, children }), action] });
+  }
+  function wrap(node, sessionId, renderSlot, children) {
+    if (mode() !== 'user-actions') return children;
+    if (!matches(node, sessionId) || typeof renderSlot !== 'function') return null;
+    return jsx.jsx(Frame, { node, sessionId, renderSlot, children },
+      JSON.stringify([sessionId, node.data.messageId, node.data.seq]));
+  }
+  return { Witness, wrap };
+}
+
+const SEAT_MARKER = '/* DSHM_NATIVE_USER_ACTION_OWNER */';
+const SEAT_RUNTIME = SEAT_MARKER + 'const __dshmUserSeat=(' +
+  createUserSeat.toString().replace(/\r\n/g, '\n') + ')(react,react_jsx_runtime,__dshmNativeAssistantSurfaceMode);';
+const FLOW_CHILD = '"conversation.chat.node":{kind:`keyed`,scope:`session`,inject:CHAT_NODE_INJECT}';
+const BEFORE_CHILD = '"conversation.chat.user.before":{kind:`chain`,scope:`session`}';
+const ACTION_CHILD = '"conversation.chat.user-actions":{kind:`list`,scope:`session`}';
+const ACTION_MODE = "__dshmNativeAssistantSurfaceMode()==='user-actions'";
+const SEAT_PATCHES = [
+  ['const ChatNodeSeat=(0,react.memo)(function ChatNodeSeat({nodeKey,',
+    SEAT_RUNTIME + 'const ChatNodeSeat=(0,react.memo)(function ChatNodeSeat({sessionId:dshmSeatSession,nodeKey,'],
+  ['function ChatFlow({entries,pendingInputs,', 'function ChatFlow({sessionId:dshmFlowSession,entries,pendingInputs,'],
+  ['const seatProps={nodeStore,useChatNode,', 'const seatProps={sessionId:dshmFlowSession,nodeStore,useChatNode,'],
+  [FLOW_CHILD, FLOW_CHILD + ',...(' + ACTION_MODE + '?{' + ACTION_CHILD + '}:{})'],
+  [BEFORE_CHILD + ',' + ACTION_CHILD, BEFORE_CHILD + ',...(' + ACTION_MODE + '?{}:{' + ACTION_CHILD + '})'],
+  ['children:renderSlot(`conversation.chat.node`,routedOwner,',
+    'children:__dshmUserSeat.wrap(routedNode,dshmSeatSession,renderSlot,renderSlot(`conversation.chat.node`,routedOwner,'],
+  ['payload:routedNode.data,truncatedLabel})})})});function chatRenderKey(',
+    'payload:routedNode.data,truncatedLabel})}))})});function chatRenderKey('],
+];
+
+function patchUserActionOwner(source) {
+  const installed = source.includes(SEAT_MARKER);
+  for (const [before, after] of SEAT_PATCHES) {
+    const anchor = installed ? after : before;
+    const hits = countHits(source, anchor);
+    if (hits !== 1) throw new Error('[pack-core] user action owner anchor changed: hits=' + hits);
+    if (!installed) source = source.replace(before, () => after);
+  }
+  return source;
+}
 
 // 上一版 tail 注入以「直接读全局模式」开头；没有 action-card 分支。
 const LEGACY_TAIL_PREFIXES = [
@@ -703,7 +801,7 @@ function upgradeExact(source, marker, current, previous, label, owner) {
 
 function migrateViewHelper(source) {
   const upgraded = upgradeExact(
-    source, HELPER_MARKER, HELPER_BLOCK, [HELPER_V4, HELPER_V3, HELPER_V2, HELPER_V1], 'ChatView helper',
+    source, HELPER_MARKER, HELPER_BLOCK, [HELPER_V5, HELPER_V4, HELPER_V3, HELPER_V2, HELPER_V1], 'ChatView helper',
   );
   return upgraded ?? patchOnce(
     source, HELPER_MARKER, CHATVIEW_ANCHOR, HELPER_BLOCK + CHATVIEW_ANCHOR, 'ChatView helper',
@@ -803,7 +901,7 @@ export function nativePluginAssistantActionsTailSource(source) {
 function migrateUserBefore(source) {
   const upgraded = upgradeExact(
     source, USER_BEFORE_MARKER, USER_BEFORE_HOOK,
-    [USER_BEFORE_HOOK_V4, USER_BEFORE_HOOK_V4_UNGUARDED],
+    [USER_BEFORE_HOOK_V6, USER_BEFORE_HOOK_V5, USER_BEFORE_HOOK_V4, USER_BEFORE_HOOK_V4_UNGUARDED],
     'UserMessageNodeView chain',
   );
   if (upgraded !== undefined && upgraded !== null) return upgraded;
@@ -818,7 +916,7 @@ function migrateUserBefore(source) {
 
 export function nativePluginAssistantActionsSource(source) {
   const withTail = nativePluginAssistantActionsTailSource(nativePluginAssistantActionsViewSource(source));
-  return migrateUserBefore(withTail);
+  return patchUserActionOwner(migrateUserBefore(withTail));
 }
 
 export function patchNativePluginAssistantActions(stage, log = () => {}) {
@@ -882,6 +980,14 @@ function selfTest() {
     assert.equal(migrateUserBefore(once), once);
   }
   assert.throws(() => migrateUserBefore(USER_BEFORE_ANCHOR + USER_ACTIONS_ANCHOR), /hits=2/);
+  assert.equal(migrateUserBefore(USER_BEFORE_HOOK_V6 + stockActions), USER_BEFORE_HOOK + stockActions);
+  const originalSeat = SEAT_PATCHES.map(([before]) => before).join('\n');
+  const patchedSeat = patchUserActionOwner(originalSeat);
+  assert.equal(patchUserActionOwner(patchedSeat), patchedSeat);
+  for (const [before, after] of SEAT_PATCHES) {
+    assert.throws(() => patchUserActionOwner(originalSeat.replace(before, '')), /owner anchor changed/);
+    assert.throws(() => patchUserActionOwner(patchedSeat.replace(after, '')), /owner anchor changed/);
+  }
   assert.throws(() => migrateUserBefore(USER_ACTIONS_ANCHOR.replace('renderSlot,t', 'other,t')), /hits=0/);
   const viewFixture = `${CHATVIEW_ANCHOR}${ENTRIES_HEAD}${NAV_ANCHOR}${RAIL_ANCHOR}`
     + FLOW_ANCHOR + '"data-chat-motion":void 0}';
@@ -1407,16 +1513,27 @@ function selfTest() {
     try {
       globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__ = { messageId: 'u1', seq: 7 };
       globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = 's1';
-      const runtime = { jsx: (type, props) => ({ type, props }) };
+      const element = (type, props) => ({ type, props });
+      const runtime = { jsx: element, jsxs: element };
+      let binding = null;
+      let mounted = 0;
+      const cleanups = [];
+      const seat = createUserSeat({
+        createContext: () => ({ Provider: 'provider' }),
+        useContext: () => binding,
+        useState: () => [mounted, fn => { mounted = fn(mounted); }],
+        useMemo: fn => fn(),
+        useLayoutEffect: fn => { const cleanup = fn(); if (cleanup) cleanups.push(cleanup); },
+      }, runtime, () => 'user-actions');
       /*
        * 注入片段只到 `if` 块收尾为止：它替换的锚点只是 stock 函数的**前缀**，
        * 函数体的右花括号由 stock 余下代码提供。单测里要自己补一个右花括号才能成函数。
        */
       const viewFor = (hook, mode = 'user-before') => new Function(
-        '__dshmNativeAssistantSurfaceMode', 'react_jsx_runtime',
+        '__dshmNativeAssistantSurfaceMode', 'react_jsx_runtime', '__dshmUserSeat',
         '__dshmNativeUserParts', '__dshmNativeUserFacts',
         hook.slice(USER_BEFORE_MARKER.length) + '\n}\nreturn UserMessageNodeView;',
-      )(() => mode, runtime,
+      )(() => mode, runtime, seat,
         (content) => {
           const text = [];
           const attachments = [];
@@ -1532,7 +1649,30 @@ function selfTest() {
       }), null, 'another seq must not leak the user text');
 
       /* 变异体：把模式门改成恒真 ⇒ 普通模式也会去渲染子槽，必须被断言抓住。 */
-      const unscoped = USER_BEFORE_HOOK.replace('if(' + USER_SLOT_MODE_GUARD + '){', 'if(true){');
+      const action = viewFor(USER_BEFORE_HOOK, 'user-actions');
+      const outer = seat.wrap(node, 's1', slotRender, 'winner');
+      const render = () => outer.type(outer.props).props.children;
+      const [provider, empty] = render();
+      assert.equal(empty, null);
+      assert.equal(provider.props.children, 'winner');
+      binding = provider.props.value;
+      const wrapped = action({ node, sessionId: 's1' });
+      wrapped.type(wrapped.props);
+      const extra = render()[1];
+      assert.equal(extra.props['data-dshm-native-user-actions'], 'u1');
+      assert.equal(slotCalls.at(-1).key, 'conversation.chat.user-actions');
+      assert.deepEqual(slotCalls.at(-1).owner, { messageId: 'u1' });
+      const forwarded = action({ node, sessionId: 's1', renderSlot: () => assert.fail('wrapper renderer used') });
+      forwarded.type(forwarded.props);
+      assert.equal(render()[1], null, 'duplicate stock views must not create duplicate actions');
+      for (const dispose of cleanups) dispose();
+      assert.equal(render()[1], null, 'unmount must revoke the user action');
+      assert.equal(seat.wrap(node, 's2', slotRender, 'winner'), null);
+      assert.equal(seat.wrap(node, 's1', undefined, 'winner'), null);
+      assert.equal(seat.wrap({ ...node, data: { ...node.data, seq: 8 } }, 's1', slotRender, 'winner'), null);
+      assert.equal(action({ node, sessionId: 's2', renderSlot: slotRender }), null);
+      assert.equal(action({ node: { ...node, kind: 'steering' }, sessionId: 's1', renderSlot: slotRender }), null);
+      const unscoped = USER_BEFORE_HOOK.replace('if(' + USER_ACTIONS_MODE_GUARD + '){', 'if(true){');
       assert.notEqual(unscoped, USER_BEFORE_HOOK, 'the mode guard mutation anchor must exist');
       assert.notEqual(viewFor(unscoped, 'settings')({
         node, sessionId: 's1', renderFactorySlot: factoryRender,

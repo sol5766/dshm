@@ -5,12 +5,15 @@ import { desktopUserMessageClipboardText } from './DesktopUserMessageActionsMode
 import { Fs, Radius } from 'appstate';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
-import { DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
+import { DesktopNativePluginSurface, DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS, DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
   DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT, DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT,
   DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE } from './DesktopNativePluginSurface';
 
 const COPY_FEEDBACK_MS: number = 1600;
 const TOOLTIP_DELAY_MS: number = 350;
+const ACTION_BAR_GAP: number = 8;
+const ACTION_PROBE_SIDE: number = 1;
+const ACTION_MAX_HEIGHT: number = 120;
 
 /**
  * 四个用户子槽动作的**唯一来源**：顺序、模式与标题都只在这里定义一次。
@@ -55,6 +58,28 @@ export function desktopUserSlotImagesNodeId(messageId: string): string {
 @Component
 export struct DesktopUserMessageActions {
   @Prop messageId: string = '';
+  @Prop @Watch('resetActionSize') actionTarget: string = '';
+  @Prop @Watch('resetActionSize') actionSourceId: string = '';
+  @Prop @Watch('resetActionSize') actionSession: string = '';
+  @Prop @Watch('resetActionSize') actionLaunch: string = '';
+  @Prop @Watch('resetActionSize') actionEpoch: number = 0;
+  @State private actionOnScreen: boolean = false;
+  @State private slotWidth: number = 0;
+  @State private slotHeight: number = 0;
+
+  private resetActionSize(): void {
+    this.slotWidth = 0;
+    this.slotHeight = 0;
+  }
+
+  private acceptActionSize(session: string, mode: string, id: string, w: number, h: number): void {
+    if (mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS || session !== this.actionSession ||
+      id !== this.actionSourceId || !this.actionOnScreen || this.actionTarget.length === 0) { return; }
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) { this.resetActionSize(); return; }
+    // 页面按固有宽度测量。Row 只压缩插件这一项，超宽或超高的内容在自己的页面内滚动。
+    this.slotWidth = Math.min(900, Math.ceil(w));
+    this.slotHeight = Math.min(ACTION_MAX_HEIGHT, Math.ceil(h));
+  }
   @Prop timestamp: number = 0;
   @Prop @Watch('resetCopyState') text: string = '';
   @Prop revealOnHover: boolean = false;
@@ -222,7 +247,7 @@ export struct DesktopUserMessageActions {
   }
 
   build() {
-    Row({ space: 8 }) {
+    Row({ space: ACTION_BAR_GAP }) {
       if (this.clock() !== '') {
         Text(this.clock()).key('desktopUserMessageTime-' + this.messageId)
           // WebUI 的时钟是 13/24、右内距 12（MessageIconActions.module.css:13-18）。
@@ -277,8 +302,32 @@ export struct DesktopUserMessageActions {
           targetSpace: 6, enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
           onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } }).hoverEffect(HoverEffect.Auto)
+      // 复制按钮由原生保留。选中消息的插件只占据后侧的实测矩形，初测时不可点击。
+      if (this.actionTarget.length > 0 && this.actionSourceId.length > 0 &&
+        this.actionSession.length > 0 && this.actionLaunch.length > 0 && this.actionOnScreen && this.revealed()) {
+        Stack({ alignContent: Alignment.Start }) {
+          DesktopNativePluginSurface({ launchUrl: this.actionLaunch, sessionId: this.actionSession,
+            mode: DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS, menuTarget: this.actionTarget,
+            pluginEpoch: this.actionEpoch, compact: true,
+            onClose: (): void => { this.resetActionSize(); },
+            onUserSlotSize: (session: string, mode: string, id: string, w: number, h: number): void => {
+              this.acceptActionSize(session, mode, id, w, h);
+            }
+          }).width('100%').height('100%')
+        }.width(Math.max(ACTION_PROBE_SIDE, this.slotWidth)).height(Math.max(ACTION_PROBE_SIDE, this.slotHeight))
+          .flexShrink(1).clip(true)
+          .margin({ left: this.slotWidth > 0 ? 0 : -(ACTION_BAR_GAP + ACTION_PROBE_SIDE) })
+          .opacity(this.slotWidth > 0 ? 1 : 0)
+          .hitTestBehavior(this.slotWidth > 0 ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.slotWidth > 0 ? 'auto' : 'no-hide-descendants')
+          .onDisAppear((): void => { this.resetActionSize(); })
+      }
     }.key('desktopUserMessageActions-' + this.messageId)
-      .height(this.bodySize + 14).opacity(this.revealed() ? 1 : 0)
+      .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
+        this.actionOnScreen = visible && ratio > 0;
+        if (!this.actionOnScreen) { this.resetActionSize(); }
+      })
+      .height(Math.max(this.bodySize + 14, this.slotHeight)).opacity(this.revealed() ? 1 : 0)
       .onHover((hovered: boolean): void => {
         this.hoverTransition((): void => { this.barHovered = hovered; });
       }).hoverEffect(HoverEffect.None)

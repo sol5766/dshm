@@ -42,6 +42,7 @@ import { Fs, Radius } from 'appstate';
 export const DESKTOP_PLUGIN_MANAGER_SLOT_TAB: string = 'plugins.tab';
 /** 原版 `plugins.item`：官方插件卡的一行摘要 / 详情正文。 */
 export const DESKTOP_PLUGIN_MANAGER_SLOT_ITEM: string = 'plugins.item';
+export const DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL: string = 'plugins.item.control';
 /** 原版 `plugins.bundle.config`：一个包自己的配置页。 */
 export const DESKTOP_PLUGIN_MANAGER_SLOT_BUNDLE_CONFIG: string = 'plugins.bundle.config';
 /** 原版 `plugins.row.config`：包内一行的配置页。 */
@@ -61,6 +62,7 @@ export const DESKTOP_PLUGIN_MANAGER_SLOT_ACTIVATION: string = 'plugins.bundle.ac
 export const DESKTOP_PLUGIN_MANAGER_SLOT_IDS: string[] = [
   DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
   DESKTOP_PLUGIN_MANAGER_SLOT_ITEM,
+  DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL,
   DESKTOP_PLUGIN_MANAGER_SLOT_BUNDLE_CONFIG,
   DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
   DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
@@ -127,6 +129,7 @@ export function desktopPluginManagerSlotTarget(slot: string, raw: string): strin
   if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_TAB) {
     return plainName(value, MAX_PLUGIN_MANAGER_SLOT_NAME_CHARS);
   }
+  if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL) { return value === 'cards' ? value : ''; }
   if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_ITEM) {
     if (!value.startsWith('item:')) { return ''; }
     const id: string = plainName(value.slice(5), MAX_PLUGIN_MANAGER_SLOT_NAME_CHARS);
@@ -323,7 +326,11 @@ export struct DesktopPluginManagerSlot {
       this.reportContribution(true);
       return;
     }
-    if (this.slotHeight !== 0) { this.slotHeight = 0; }
+    if (this.slotHeight !== 0) {
+      this.slotHeight = 0;
+      // 已显示过的控件回到探测态时重新计时，持续空白仍会释放，不因重复的 0 延长等待。
+      if (this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL) { this.armTimeout(); }
+    }
     this.reportContribution(false);
   }
 
@@ -434,7 +441,15 @@ export struct DesktopPluginManagerSlot {
 
   build() {
     Column() {
-      if (this.probeOnly) {
+      if (this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL && this.optional) {
+        // 同一 Web 从首帧探测保留到详情导航，父裁剪区与子 Web 都至少留 1vp。
+        if (this.mounted()) {
+          Stack({ alignContent: Alignment.TopStart }) {
+            this.surfaceBody()
+          }.width('100%').height(this.slotHeight > 0 ? this.slotHeight : 1).clip(true)
+            .hitTestBehavior(this.slotHeight > 0 ? HitTestMode.Default : HitTestMode.None)
+        }
+      } else if (this.probeOnly) {
         // 纯探针：只保留 1vp 绝对定位面，不画兜底 / 失败卡，也不留间距。
         if (this.mounted()) { this.probeSurface() }
       } else if (this.optional) {

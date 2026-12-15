@@ -89,7 +89,7 @@ const SURFACES = ['native', 'webui-fallback', 'host-only', 'unclassified'];
  * 宿主 client.js 选座面与 ArkUI 挂载点，缺一即判红，避免"只挂了 mode、另一侧没有落点"。
  */
 const NODE_FAMILY_MODES = new Set(['conversation-node', 'command-view', 'tool-node', 'trajectory-node',
-  'user-images', 'user-content', 'user-text', 'user-text-node', 'node-lane']);
+  'user-images', 'user-content', 'user-text', 'user-text-node', 'user-actions', 'node-lane']);
 
 /**
  * 正文 node-lane 族（wave6 校正）：`command-view` / `tool-node` 是宿主 `CHAT_NODE_SEAT_KINDS` 的
@@ -147,6 +147,15 @@ const NO_VIA_RENDER_SLOTS = new Map([
  * 第三列是原生模式，第四列是要写进契约的理由（为什么算原生 / 已知边界）。
  */
 const FAMILIES = [
+  [/^plugins\.item\.control$/, 'native', 'plugin-manager-slot', '复用插件管理器原版 ItemCard 与 ItemDetail，由实际注册键和可见控件共同决定投影，原生配置页仍保留。'],
+  [/^directory\.browser$/, 'native', 'composer-seats',
+    'dshm-directory-flow 在三个原版工作区入口按宿主能力转交目录工厂，原生空态由 composer-seats 承载。', 'conversation.hero.workspace.directoryFlow'],
+  [/^directory\.browser\.native$/, 'native', 'composer-seats',
+    '原版 NativeDirectoryFlow 获准使用 directoryPicker/pick 后调用同源系统选择器。原生侧核对用户操作、文档和工作区授权，创建工作区仍由原调用方完成。', 'directory.browser'],
+  [/^directory\.browser\.dialog$/, 'native', 'hero-options',
+    '启用执行主机且已选择目标时，ExecHostOption 在空态选项内按目标注入 listDirectory，关闭只取消该主机的请求。', 'conversation.hero.options'],
+  [/^forge\.review\.detail$/, 'native', 'right-dock',
+    'Forge 评审功能启用且获准读取时，ReviewTabBody 按地址和页签传入详情，forge-review 主面板的 ReviewPage 也使用同一工厂。', 'sidebar.right.pane.tab'],
   [/^conversation\.session\.panel\.activity\.icon$/, 'native', 'session-header',
     '收起面板时由 SessionPanelToggle 的会话活动岛按活动 id 渲染原版图标，保留 showOnIsland 与运行状态过滤', 'conversation.session.header.utilities'],
   [/^conversation\.session\.panel\.activity\.item\.(actions|content|details|status)$/, 'native', 'session-panel',
@@ -284,6 +293,8 @@ const FAMILIES = [
     'cordis 工具结果视图由 CordisRunRow.tsx:121 在工具卡行内渲染，属工具卡 seat 子树，随 tool.call.toolview 在 node-lane 原位承载；main-panel 定向与源码不符', 'tool.call.toolview'],
   [/^conversation\.trajectory\.images$/, 'native', 'trajectory-node',
     'trajectory 视图族：会话面板挂透明宿主（插件优先）+ 原生 DesktopTrajectoryPane 兜底，宿主切到原版轨迹视图并对轨迹行做可重入 seat 标记'],
+  [/^conversation\.chat\.user-actions$/, 'native', 'user-actions',
+    '原版用户操作行中复制按钮后的独立扩展槽。'],
   [/^conversation\.chat\.user\.before$/, 'native', 'user-before',
     '用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展'],
   [/^conversation\.chat\.user\.images$/, 'native', 'user-images',
@@ -330,6 +341,14 @@ const FAMILIES = [
  * 只写 mode 又证明不了"跟哪个父槽一起渲染"。evidence 指到真实调用点，改分类必须能对回源码。
  */
 const FACTORY_PARENT = new Map([
+  ['directory.browser', { mode: 'composer-seats', via: 'conversation.hero.workspace.directoryFlow',
+    evidence: 'dshm-directory-flow 在三个原版工作区入口按宿主能力转交目录工厂，原生空态由 composer-seats 承载。' }],
+  ['directory.browser.native', { mode: 'composer-seats', via: 'directory.browser',
+    evidence: '原版 NativeDirectoryFlow 获准使用 directoryPicker/pick 后调用同源系统选择器。原生侧核对用户操作、文档和工作区授权，创建工作区仍由原调用方完成。' }],
+  ['directory.browser.dialog', { mode: 'hero-options', via: 'conversation.hero.options',
+    evidence: '启用执行主机且已选择目标时，ExecHostOption 在空态选项内按目标注入 listDirectory，关闭只取消该主机的请求。' }],
+  ['forge.review.detail', { mode: 'right-dock', via: 'sidebar.right.pane.tab',
+    evidence: 'Forge 评审功能启用且获准读取时，ReviewTabBody 按地址和页签传入详情，forge-review 主面板的 ReviewPage 也使用同一工厂。' }],
   ['sidebar.files.navigator', { mode: 'right-dock', via: 'sidebar.right.pane.tab',
     evidence: 'FilesBody.tsx:72 / PreviewFrame.tsx:29 在 sidebar.right.pane.tab 正文里 renderFactorySlot' }],
   ['sidebar.files.navigator.toggle', { mode: 'right-dock', via: 'sidebar.right.pane.tab',
@@ -370,14 +389,8 @@ const FALLBACK_NOTE = '原生工作台没有对应区域；切到原版 WebUI �
  * 每条都要说清"为什么原生这边确实没有原样承载面"，避免 100 多条回退共用一句空话。
  */
 const FALLBACK_NOTES = [
-  [/^conversation\.chat\.user-actions$/, '原版 WebUI 在持久用户消息的 MessageIconActions 渲染。原生用户气泡的正文与前置槽不包含此操作区。'],
   [/^devtools\.bottom\.tab$/, '仅在原版 WebUI 启用开发者检查器时由 inspector.bottom 面板承载。原生底栏不挂载检查器。'],
-  [/^plugins\.item\.control$/, '原版 WebUI 插件列表与详情页按 item.id 渲染控件。原生现有配置区不包含这两个操作位置。'],
-  [/^directory\.browser$/, '原版 WebUI 根据目录选择器声明的能力路由到 Web 或本机选择流程。原生目录入口没有通用工厂投影。'],
-  [/^directory\.browser\.dialog$/, '原版 WebUI 在执行主机的目录浏览器中提供 listDirectory 与打开、关闭回调。原生尚未投影该对话框。'],
-  [/^directory\.browser\.native$/, '原版 WebUI 选择 native 且获准调用 directoryPicker/pick 时由宿主挂载。原生目录选择器不等于该工厂。'],
-  [/^directory\.browser\.web$/, '原版 WebUI 选择 browse 时由 BrowseDirectoryFlow 承载。原生目录入口尚未投影该流程。'],
-  [/^forge\.review\.detail$/, '原版 WebUI 可在评审页和右坞页签中挂载评审详情。原生尚未独立确认 page 与 tab 两种上下文的工厂替换。'],
+  [/^directory\.browser\.web$/, '原生工作台优先使用系统选择器，端侧未启用 browse 广告。仅由明确声明 browse 的原版 WebUI 调用此工厂。'],
   [/^(plugins\.)/,
     '属于 main 面板里的原版插件页面；这些 key 在宿主保留集里，原生用自己的页面，只能经原版 WebUI 查看'],
   [/^settings\./,
@@ -540,6 +553,10 @@ export function validateContract(contract, coreScan, modes) {
    */
   const slotIds = new Set((contract.slots ?? []).map((row) => row?.id).filter((id) => typeof id === 'string'));
   const factoryIndex = new Map((contract.factories ?? []).map((row) => [row?.id, row]));
+  const browser = factoryIndex.get('directory.browser.web');
+  if (browser?.surface !== 'webui-fallback' || browser.mode !== undefined || browser.via !== undefined) {
+    errors.push('directory.browser.web 只对声明 browse 的 WebUI 开放，端侧不可借用 native 的权限或挂载点');
+  }
   for (const row of Array.isArray(contract.factories) ? contract.factories : []) {
     if (row?.surface !== 'native' || row.via === undefined) { continue; }
     const verdict = resolveParentDomain(row, nativeIndex, slotIds, row.mode);
@@ -547,7 +564,7 @@ export function validateContract(contract, coreScan, modes) {
       errors.push(`工厂 ${row.id} 的父域不成立：${verdict.reason}`);
     }
   }
-  // 侧栏五工厂：父槽与父域按原版调用点逐条锁死（mode + via 双项，且不许靠删条目躲闸）。
+  // 已核对的工厂：父槽与父域按原版调用点逐条锁死（mode + via 双项，且不许靠删条目躲闸）。
   for (const [id, expected] of FACTORY_PARENT) {
     const row = factoryIndex.get(id);
     if (row === undefined) { errors.push(`父域表里的工厂 ${id} 不在契约里（不能删条目绕开）`); continue; }
@@ -858,6 +875,15 @@ function main() {
       row.note = '原生工作台没有对应区域；切到原版 WebUI 壳（同一 Host）即原样渲染';
       return mutated;
     };
+    for (const id of ['directory.browser', 'directory.browser.native', 'directory.browser.dialog', 'forge.review.detail']) {
+      expectFail(id + ' 不得退回原版壳', factoryDrift(id));
+      expectFail(id + ' 不得切换调用方', parentDrift(id, row => { row.via = 'main'; }));
+    }
+    expectFail('系统选择器不能充当沙箱目录浏览入口', parentDrift('directory.browser.web', row => {
+      row.surface = 'native';
+      row.mode = 'composer-seats';
+      row.via = 'directory.browser';
+    }));
     expectFail('家族表判原生的 session.panel.details 退回 webui-fallback',
       factoryDrift('conversation.session.panel.details'));
     expectFail('家族表判原生的 session.panel.fold 退回 webui-fallback',
@@ -909,6 +935,7 @@ function main() {
       bodyDrift('conversation.chat.markdown.fence'));
     expectFail('家族表判原生的 text-interaction 退回 webui-fallback',
       bodyDrift('conversation.chat.text-interaction'));
+    expectFail('用户操作退回 webui-fallback', bodyDrift('conversation.chat.user-actions'));
     expectFail('选区动作退回 webui-fallback', bodyDrift('conversation.chat.selection-actions'));
     expectFail('家族表判原生的 reasoning.content 退回 webui-fallback',
       bodyDrift('conversation.chat.reasoning.content'));

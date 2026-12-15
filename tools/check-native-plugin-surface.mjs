@@ -217,10 +217,10 @@ function check(source) {
 
 // Reproduce a settings navigation where subresources fail and ArkWeb never emits
 // onPageEnd. Run the actual callbacks, generated page script, parser and catalog selection.
-async function checkSettingsHandshake(source = nativeSurface) {
+function surfaceHandshakeFixture(source) {
   const { SnapshotSurface, numericConstants } = snapshotSurfaceModel(source);
   for (const signature of ['private restart(): void {', 'aboutToDisappear(): void {', 'private fail(): void {']) {
-    assert.ok(methodBodyOf(source, signature).includes('this.cancelSettingsHandshake();'),
+    assert.ok(methodBodyOf(source, signature).includes('this.cancelSurfaceHandshake();'),
       'cancel pending settings probes on ' + signature);
   }
   const callbacks = ['onPageBegin', 'onPageEnd', 'onHttpErrorReceive'].map(name => {
@@ -230,9 +230,10 @@ async function checkSettingsHandshake(source = nativeSurface) {
     return name + '(event) {' + body + '}';
   });
   const hostCode = 'class Host extends SnapshotSurface {\n' + callbacks.join('\n') + '\n' +
-    projectionMethods(source, ['acceptDocument', 'beginSettingsHandshake', 'cancelSettingsHandshake',
-      'probeSettingsBridge', 'activateSurfaceDocument', 'current', 'stop', 'startPolling', 'poll', 'consume',
-      'reportSettingsSections', 'applyPresetSection']) + '\n} Host';
+    projectionMethods(source, ['acceptDocument', 'beginSurfaceHandshake', 'cancelSurfaceHandshake',
+      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'startPolling', 'poll', 'consume',
+      'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
+      'fail', 'pluginEpochChanged', 'reportSettingsSections', 'applyPresetSection']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';
@@ -273,8 +274,8 @@ async function checkSettingsHandshake(source = nativeSurface) {
     page.top = page.window = page;
     const host = Object.assign(new Host(), {
       alive: true, controllerAttached: true, hostVisible: true, readyDoc: false, generalInline: false,
-      revision: 1, documentEpoch: 0, settingsHandshakeTimer: -1, settingsHandshakeSerial: 0,
-      settingsHandshakeDeadline: 0, shareOriginalWebStorage: true, settingsStorageEpoch: -1,
+      revision: 1, documentEpoch: 0, surfaceHandshakeTimer: -1, surfaceHandshakeSerial: 0,
+      surfaceHandshakeDeadline: 0, shareOriginalWebStorage: true, settingsStorageEpoch: -1,
       mode: 'settings', presetSection: addonId, presetSectionSent: '', timer: -1, sections: [], selected: '',
       origin, shellUrl: href, surfaceState: 'loading', blankReason: '', catalogReady: false,
       controller: {
@@ -289,10 +290,10 @@ async function checkSettingsHandshake(source = nativeSurface) {
       },
       onSections(rows) { log.catalog.push(Array.from(rows, row => row.id)); },
       installScopedDownloadDelegate() { log.installs++; },
-      onClose() { log.closes++; }, fail() { log.failures++; },
+      onClose() { log.closes++; }, cancelInputOverlayRecovery() {}, inlineActionMenuMode: () => false,
       pageHost: () => false, navigationTimeout: () => 15000,
     });
-    for (const name of ['shellSlotProbeMode', 'shellSlotMode', 'managerSlotMode', 'nodeLaneMode',
+    for (const name of ['shellSlotProbeMode', 'shellSlotMode', 'nodeLaneMode',
       'pluginConfigMode', 'nativeMenuMode', 'conversationViewsMode', 'sessionPanelMode', 'optionsOverlayMode',
       'commandCloseFocusNeeded']) host[name] = () => false;
     for (const name of ['revokeComposerProjection', 'resetRowProjectionHeight', 'withdrawMeasuredSlots',
@@ -301,6 +302,8 @@ async function checkSettingsHandshake(source = nativeSurface) {
       'publishChatBodySlots', 'publishComposerSeats', 'reportSidebarSlots', 'reportSidebarPanelSlots',
       'reportForgeReview', 'consumeOriginalCommandDraft', 'consumeSidebarAction', 'consumeAttachmentRequest',
       'applyDockTabMenuSnapshot', 'applyOverlaySnapshot']) host[name] = () => {};
+    const fail = host.fail.bind(host);
+    host.fail = () => { log.failures++; fail(); };
     const tick = async () => {
       const next = timers.entries().next().value;
       if (next) {
@@ -318,6 +321,11 @@ async function checkSettingsHandshake(source = nativeSurface) {
     assert.equal(host.catalogReady, false, reason);
     assert.equal(log.starts + log.installs + log.selected.length + log.catalog.length + log.closes, 0, reason);
   };
+  return { rig, href, origin, waiting, flush, app, beforeMount, mounted, bounds };
+}
+
+async function checkSettingsHandshake(source = nativeSurface) {
+  const { rig, href, origin, waiting, flush, app, beforeMount, mounted, bounds } = surfaceHandshakeFixture(source);
   const options = { snapshot: beforeMount, quoted: true };
   const main = rig(options);
   main.host.onPageBegin({ url: 'about:blank' });
@@ -404,7 +412,7 @@ async function checkSettingsHandshake(source = nativeSurface) {
     if (race === 'new epoch') late.host.onPageBegin({ url: href });
     if (race === 'changed preset') late.host.presetSection = 'other';
     if (race === 'blank navigation') late.host.onPageBegin({ url: 'about:blank' });
-    if (race === 'expired') late.host.settingsHandshakeDeadline = Date.now() - 1;
+    if (race === 'expired') late.host.surfaceHandshakeDeadline = Date.now() - 1;
     if (race === 'restart') late.host.revision++;
     if (race === 'unmounted') late.host.alive = false;
     if (race === 'pageEnd first') late.host.onPageEnd({ url: href });
@@ -415,6 +423,264 @@ async function checkSettingsHandshake(source = nativeSurface) {
       assert.equal(late.log.installs, 1);
       assert.deepEqual(late.log.selected, [addonId]);
     } else waiting(late, race);
+  }
+  for (const stop of app.cleanups) stop();
+}
+
+// The transparent user-actions surface cannot wait for its first positive size before
+// measuring. The four bubble modes must wait for visibility and the exact same target.
+async function checkUserHandshake(source = nativeSurface) {
+  const { rig, href, origin, waiting, flush, app } = surfaceHandshakeFixture(source);
+  const target = { messageId: 'u1', turn: 4, seq: 7 };
+  const mount = (mode, options = {}) => {
+    const test = rig(options);
+    const { page, host } = test;
+    const sizes = [];
+    const snapshot = { mode, ...target, sessionId: 's', selected: target.messageId,
+      registered: true, ready: true, error: '', closeRequested: false, userSlotWidth: 61, userSlotHeight: 24 };
+    page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = mode;
+    page.__DSHM_NATIVE_PLUGIN_SURFACE__ = { mode, selected: target.messageId, sessionId: 's',
+      snapshot: () => ({ ...snapshot, ...options.patch }) };
+    Object.assign(host, {
+      mode, presetSection: '', shareOriginalWebStorage: false, pluginEpoch: 2, sessionId: 's',
+      assistantTargetId: target.messageId, assistantTargetJson: JSON.stringify(target),
+      menuTarget: JSON.stringify(target), hostVisible: mode !== 'user-actions', bodyReady: false,
+      userSlotReportedWidth: 0, userSlotReportedHeight: 0, onUserSlotSize: (...args) => sizes.push(args),
+    });
+    return { ...test, sizes };
+  };
+  const unopened = (test, reason) => {
+    waiting(test, reason);
+    assert.equal(test.host.bodyReady, false, reason);
+    assert.deepEqual(test.sizes, [], reason);
+  };
+  for (const mode of ['user-actions', 'user-images', 'user-content', 'user-text', 'user-text-node']) {
+    const options = { quoted: true };
+    const test = mount(mode, options);
+    const { host, log, timers, sizes } = test;
+    host.onPageBegin({ url: href });
+    for (const status of [404, 503]) {
+      host.onHttpErrorReceive({ request: { isMainFrame: () => false }, response: { getResponseCode: () => status } });
+    }
+    for (const patch of [{ ready: false }, { registered: false }, { closeRequested: true }, { error: 'stale' },
+      { userSlotWidth: 0 }, { userSlotHeight: 0 }, { sessionId: 'other' }, { messageId: 'u2' },
+      { selected: 'u2' }, { turn: 5 }, { seq: 8 }, { mode: 'settings' }]) {
+      options.patch = patch;
+      await test.tick();
+      unopened(test, mode + ' must reject ' + JSON.stringify(patch));
+      assert.equal(timers.size, 1, 'one pending retry while the target is unavailable');
+    }
+    options.patch = {};
+    await test.tick();
+    assert.equal(host.readyDoc && host.bodyReady, true, mode + ' must activate without pageEnd');
+    assert.deepEqual(sizes, [['s', mode, 'u1', 61, 24]], 'first confirmation must publish exact dimensions');
+    assert.equal(timers.size, 0);
+    const before = log.polls;
+    host.onPageEnd({ url: href });
+    await flush();
+    assert.equal(log.polls, before);
+    assert.equal(log.starts, 1);
+    assert.equal(log.installs, 1);
+    assert.equal(log.storage + log.closes + log.failures + log.catalog.length + log.selected.length, 0);
+    if (mode !== 'user-actions') {
+      const hidden = mount(mode);
+      hidden.host.hostVisible = false;
+      hidden.host.onPageBegin({ url: href });
+      await hidden.tick();
+      unopened(hidden, 'a hidden ' + mode + ' cannot use the action measurement exception');
+      hidden.host.hostVisible = true;
+      await hidden.tick();
+      assert.equal(hidden.host.bodyReady, true, mode + ' must resume once visible');
+    }
+  }
+  for (const [reason, change] of [
+    ['nested frame', page => { page.top = {}; }],
+    ['foreign origin', page => { page.location.origin = 'https://other.example'; }],
+    ['different document', page => { page.location.href = origin + '/other'; }],
+    ['wrong injected mode', page => { page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'settings'; }],
+    ['wrong API session', page => { page.__DSHM_NATIVE_PLUGIN_SURFACE__.sessionId = 'other'; }],
+    ['wrong API target', page => { page.__DSHM_NATIVE_PLUGIN_SURFACE__.selected = 'other'; }],
+    ['wrong API mode', page => { page.__DSHM_NATIVE_PLUGIN_SURFACE__.mode = 'user-images'; }],
+  ]) {
+    const test = mount('user-actions');
+    change(test.page);
+    test.host.onPageBegin({ url: href });
+    await test.tick();
+    unopened(test, 'user-actions ' + reason);
+  }
+  for (const patch of [{ sessionId: ' ' }, { assistantTargetId: '' }, { assistantTargetJson: '' },
+    { mode: 'assistant-actions' }, { mode: 'user-before' }]) {
+    const test = mount('user-actions');
+    Object.assign(test.host, patch);
+    test.host.onPageBegin({ url: href });
+    await test.tick();
+    unopened(test, 'unbound target must stay native');
+    assert.equal(test.log.polls, 0, 'must not probe an incomplete or unrelated target');
+  }
+  for (const patch of [{ sessionId: 'other' }, { assistantTargetId: 'u2' }, { menuTarget: 'other' },
+    { hostVisible: false },
+    { assistantTargetJson: JSON.stringify({ ...target, seq: 8 }) }, { mode: 'user-images' },
+    { pluginEpoch: 3 }, { documentEpoch: 2 }, { controllerAttached: false }]) {
+    let resolve;
+    const options = { pending: new Promise(done => { resolve = done; }) };
+    const test = mount('user-content', options);
+    test.host.onPageBegin({ url: href });
+    await test.tick();
+    assert.equal(test.log.polls, 1);
+    Object.assign(test.host, patch);
+    resolve();
+    await flush();
+    unopened(test, 'discard stale user handoff ' + JSON.stringify(patch));
+  }
+  const changed = mount('user-actions');
+  let restarts = 0;
+  changed.host.restart = () => { restarts++; };
+  changed.host.onPageBegin({ url: href });
+  changed.host.pluginEpoch++;
+  changed.host.pluginEpochChanged();
+  assert.equal(restarts, 1, 'a changed plugin list must invalidate the pending user document');
+  const failed = mount('user-actions');
+  failed.host.onPageBegin({ url: href });
+  failed.host.onHttpErrorReceive({ request: { isMainFrame: () => true }, response: { getResponseCode: () => 503 } });
+  failed.host.onPageEnd({ url: href });
+  await failed.tick();
+  assert.equal(failed.host.readyDoc, false, 'a late pageEnd must not revive a failed user-actions surface');
+  assert.equal(failed.log.closes, 1);
+  assert.equal(failed.log.starts, 0);
+  assert.equal(failed.timers.size, 0);
+  assert.deepEqual(failed.sizes, []);
+  for (const stop of app.cleanups) stop();
+}
+
+// Only the real management cards may measure from a hidden 1vp host. Replay the
+// client snapshot through the generated handshake script, parser and height callback.
+async function checkManagerCardsHandshake(source = nativeSurface) {
+  const { rig, href, origin, waiting, flush, app } = surfaceHandshakeFixture(source);
+  const mode = 'plugin-manager-slot';
+  const slot = 'plugins.item.control';
+  const request = { slot, target: 'cards', probe: false };
+  const body = methodBodyOf(original, 'function pluginManagerSlotSnapshot(state) {');
+  assert.ok(body.length > 0, 'manager page snapshot must remain extractable');
+  const snapshot = runInNewContext('(function(state) {' + body + '})', { MODE_PLUGIN_MANAGER_SLOT: mode });
+  const mount = (options = {}, binding = request) => {
+    const test = rig(options);
+    const { page, host } = test;
+    const heights = [];
+    const errors = [];
+    const card = { ...binding, height: 187, ready: true, error: '' };
+    page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = mode;
+    page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__ = { ...binding };
+    page.__DSHM_NATIVE_PLUGIN_SURFACE__ = { mode, snapshot: () => ({ ...snapshot(card), ...options.patch }) };
+    Object.assign(host, {
+      mode, managerSlot: binding.slot, managerSlotTarget: binding.target,
+      managerSlotProbe: binding.probe, managerSlotHeight: 0,
+      managerSlotLastError: '', presetSection: '', hostVisible: false, bodyReady: false, pluginEpoch: 7,
+      onManagerSlotHeight: height => heights.push(height), onManagerSlotFailure: reason => errors.push(reason),
+    });
+    return { ...test, heights, errors, card };
+  };
+  const unopened = (test, reason) => {
+    waiting(test, reason);
+    assert.equal(test.host.bodyReady, false, reason);
+    assert.deepEqual(test.heights, [], reason);
+    assert.deepEqual(test.errors, [], reason);
+  };
+  const options = { quoted: true };
+  const cards = mount(options);
+  cards.host.onPageBegin({ url: href });
+  for (const patch of [{ ready: false }, { closeRequested: true }, { error: 'plugin-manager-slot-pending' },
+    { mode: 'settings' }, { slot: 'plugins.item' }, { target: 'list' }, { probe: true }, { probe: undefined },
+    ...[0, -1, 1.5, 4001, '80', Infinity].map(contentHeight => ({ contentHeight }))]) {
+    options.patch = patch;
+    await cards.tick();
+    unopened(cards, 'reject invalid cards snapshot ' + JSON.stringify(patch));
+  }
+  options.patch = {};
+  await cards.tick();
+  assert.equal(cards.host.readyDoc && cards.host.bodyReady, true, 'hidden cards must measure before pageEnd');
+  assert.deepEqual(cards.heights, [187]);
+  assert.equal(cards.log.starts, 1);
+  assert.equal(cards.timers.size, 0);
+  cards.host.onPageEnd({ url: href });
+  await cards.host.poll();
+  assert.equal(cards.log.starts, 1, 'late pageEnd must not restart the cards document');
+  assert.equal(cards.host.canMeasureDocument(), false, 'hidden cards must stop after first measurement');
+  cards.host.hostVisible = true;
+  cards.card.height = 640;
+  await cards.host.poll();
+  assert.deepEqual(cards.heights, [187, 640], 'stock modal height must reach the manager after activation');
+  cards.card.ready = false;
+  cards.card.error = 'plugin-manager-slot-pending';
+  await cards.host.poll();
+  assert.deepEqual(cards.heights, [187, 640, 0], 'a withdrawn card must release its measured space');
+  assert.equal(cards.host.bodyReady, false);
+  for (const patch of [{ managerSlot: 'plugins.item' }, { managerSlotTarget: 'item:other' },
+    { managerSlotProbe: true }, { mode: 'plugin-config' }, { controllerAttached: false }]) {
+    const test = mount();
+    Object.assign(test.host, patch);
+    test.host.onPageBegin({ url: href });
+    await test.tick();
+    unopened(test, 'wrong native cards request ' + JSON.stringify(patch));
+    assert.equal(test.log.polls, 0, 'wrong native cards request must not start a probe');
+    assert.equal(test.host.canMeasureDocument(), false, 'no hidden measurement for ' + JSON.stringify(patch));
+  }
+  for (const [reason, change] of [
+    ['foreign origin', page => { page.location.origin = 'https://foreign.example'; }],
+    ['different URL', page => { page.location.href = origin + '/other'; }],
+    ['nested frame', page => { page.top = {}; }],
+    ['wrong page mode', page => { page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'settings'; }],
+    ['wrong bridge mode', page => { page.__DSHM_NATIVE_PLUGIN_SURFACE__.mode = 'settings'; }],
+    ['missing request', page => { delete page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__; }],
+    ['wrong slot', page => { page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__.slot = 'plugins.item'; }],
+    ['wrong target', page => { page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__.target = 'list'; }],
+    ['probe request', page => { page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__.probe = true; }],
+    ['missing probe flag', page => { delete page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__.probe; }],
+  ]) {
+    const test = mount();
+    change(test.page);
+    test.host.onPageBegin({ url: href });
+    await test.tick();
+    unopened(test, 'cards reject ' + reason);
+  }
+  for (const patch of [{ managerSlotTarget: 'other' }, { managerSlotProbe: true }, { mode: 'plugin-config' },
+    { managerSlot: 'plugins.tab' }, { pluginEpoch: 8 }, { documentEpoch: 2 }, { controllerAttached: false }]) {
+    let resolve;
+    const test = mount({ pending: new Promise(done => { resolve = done; }) });
+    test.host.onPageBegin({ url: href });
+    await test.tick();
+    assert.equal(test.log.polls, 1);
+    Object.assign(test.host, patch);
+    resolve();
+    await flush();
+    unopened(test, 'stale cards measurement ' + JSON.stringify(patch));
+  }
+  // Every other manager surface must wait for normal navigation. Verify the same
+  // snapshot parser forwards positive heights after pageEnd, including detail probes.
+  for (const [name, target, probe = false] of [
+    ['plugins.tab', 'discover'], ['plugins.item', 'item:cost-meter'],
+    ['plugins.row.config', '@deepseek-ai/x#worktree'], ['plugins.bundle.config', 'bundle:@deepseek-ai/x'],
+    ['plugins.bundle.activation', 'bundle:@deepseek-ai/x'], ['plugins.add.actions', 'add'],
+    ['plugins.detail.actions', 'item:cost-meter'], ['plugins.detail.badge', 'item:cost-meter'],
+    ['plugins.detail.section', 'item:cost-meter'], ['plugins.detail.section', 'item:cost-meter', true],
+  ]) {
+    const test = mount({}, { slot: name, target, probe });
+    const { host, log, heights, card } = test;
+    host.hostVisible = true;
+    host.onPageBegin({ url: href });
+    await test.tick();
+    assert.equal(log.polls, 0, name + ' must wait for pageEnd even when visible');
+    unopened(test, name + ' must use normal navigation');
+    host.onPageEnd({ url: href });
+    await flush();
+    assert.deepEqual(heights, [187], 'bridge must preserve manager height for ' + name);
+    assert.equal(host.bodyReady, true);
+    card.height = 4000;
+    await host.poll();
+    assert.deepEqual(heights, [187, 4000]);
+    card.target = 'other';
+    await host.poll();
+    assert.equal(host.bodyReady, false, 'a stale manager page must not occupy space');
+    assert.deepEqual(heights, [187, 4000, 0]);
   }
   for (const stop of app.cleanups) stop();
 }
@@ -7556,6 +7822,7 @@ function checkUserSlotDimensions(read, surfaceSource) {
   for (const [mode, slot] of Object.entries({
     'user-images': 'conversation.chat.user.images', 'user-content': 'conversation.chat.user.content',
     'user-text': 'conversation.user.text', 'user-text-node': 'conversation.user.text.node',
+    'user-actions': 'conversation.chat.user-actions',
   })) {
     let registered = true;
     let refresh = () => {};
@@ -7756,10 +8023,10 @@ function snapshotSurfaceModel(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
   for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
-    'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {
+    'MAX_MANAGER_SLOT_HEIGHT', 'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {
     assert.ok(Number.isSafeInteger(numericConstants[name]), `snapshot numeric bound ${name} must remain explicit`);
   }
   // snapshotScript 的字符串模板在运行期还要读侧栏槽位白名单的长度；从源码提取同一份常量，
@@ -7771,7 +8038,7 @@ function snapshotSurfaceModel(source) {
   const SnapshotSurface = runInNewContext(stripTypeScriptTypes(
     `class InputOverlaySnapshotSurface {\n${fragments.join('\n')}\n}\nInputOverlaySnapshotSurface`, { mode: 'strip' }), {
       ...modeConstants,
-      ...numericConstants,
+      ...numericConstants, STATE_READY: 'ready',
       DESKTOP_SIDEBAR_SLOT_IDS: sidebarSlotIds,
       desktopNativePluginSurfaceMode: nativeModeFunction(source),
     }, { timeout: 1000 });
@@ -10160,6 +10427,60 @@ function checkPluginConfig(source, nativeSource = nativeSurface) {
  * · 跨消息 / 跨会话 / 多标记一律不 ready；
  * · 四个 mode 必须同时存在于宿主与 ArkUI 两侧，user-node 族四个槽名不能被删。
  */
+function checkUserActionProbe(source) {
+  const callback = methodBodyOf(source, '.onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, ratio: number): void => {');
+  const methods = ['startPolling', 'poll', 'stop', 'current', 'canMeasureDocument', 'managerCardsMode'];
+  const code = 'class Probe {\n' + projectionMethods(source, methods) +
+    '\n visibility(isVisible, ratio) {' + callback + '}\n} Probe';
+  let reads = 0;
+  const Probe = runInNewContext(stripTypeScriptTypes(code), {
+    ...modeConstants, POLL_MS: 200, STATE_LOADING: 'loading',
+    clearInterval() {}, setInterval: () => 1,
+  });
+  const mount = patch => Object.assign(new Probe(), {
+    mode: 'user-actions', alive: true, controllerAttached: true, readyDoc: true, hostVisible: true,
+    bodyReady: false, sessionId: 's', assistantTargetId: 'm', timer: -1, revision: 2, documentEpoch: 3,
+    inlineMode: () => false, nodeLaneMode: () => false, cancelInputOverlayRecovery() {},
+    controller: { getUrl: () => 'local', runJavaScript() { reads++; return new Promise(() => {}); } },
+    acceptDocument: href => href === 'local', snapshotScript: () => 'probe', ...patch,
+  });
+  for (const patch of [{ mode: 'user-text-node' }, { bodyReady: true }, { alive: false },
+    { sessionId: '' }, { assistantTargetId: '' }, { controllerAttached: false }, { readyDoc: false }]) {
+    const hidden = mount(patch);
+    hidden.visibility(false, 0);
+    assert.equal(hidden.timer, -1);
+    assert.equal(reads, 0);
+  }
+  const cards = { mode: 'plugin-manager-slot', managerSlot: 'plugins.item.control',
+    managerSlotTarget: 'cards', managerSlotProbe: false };
+  for (const patch of [{ managerSlot: 'plugins.detail.actions' }, { managerSlotTarget: 'item:other' },
+    { mode: 'plugin-config' }, { managerSlotProbe: true }, { controllerAttached: false },
+    { readyDoc: false }, { bodyReady: true }]) {
+    const ineligible = mount({ ...cards, ...patch });
+    ineligible.visibility(false, 0);
+    assert.equal(ineligible.timer, -1);
+    assert.equal(reads, 0, 'ineligible cards must not start a hidden poll');
+  }
+  const probe = mount({});
+  probe.visibility(false, 0);
+  assert.equal(probe.timer, 1, 'transparent user action must keep its initial measurement timer');
+  assert.equal(reads, 1, 'first measurement cannot wait for the dimensions it has yet to report');
+  probe.visibility(false, 0);
+  assert.equal(reads, 1, 'measurement must remain single-flight');
+  probe.bodyReady = true;
+  probe.visibility(false, 0);
+  assert.equal(probe.timer, -1, 'a hidden measured action must stop polling');
+  const firstCard = mount(cards);
+  firstCard.visibility(false, 0);
+  assert.equal(firstCard.timer, 1, 'hidden cards still need a first measurement after pageEnd');
+  assert.equal(reads, 2);
+  firstCard.visibility(false, 0);
+  assert.equal(reads, 2, 'a pending first card measurement is single-flight');
+  firstCard.bodyReady = true;
+  firstCard.visibility(false, 0);
+  assert.equal(firstCard.timer, -1, 'a hidden measured card must stop polling');
+}
+
 function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
   const timers = [];
   const marker = (messageId = 'u1', sessionId = 's1') => {
@@ -10264,7 +10585,7 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
   owner = 'another-plugin';
   expectText(false, 'rendered module must match a live winner');
 
-  for (const mode of ['user-images', 'user-content', 'user-text', 'user-text-node']) {
+  for (const mode of ['user-images', 'user-content', 'user-text', 'user-text-node', 'user-actions']) {
     const constant = mode.toUpperCase().replace(/-/g, '_');
     assert.ok(source.includes("const MODE_" + constant + " = '" + mode + "';"),
       `host must expose the ${mode} mode constant`);
@@ -10273,6 +10594,8 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
   }
   assert.ok(source.includes("'conversation.chat.user.images', 'conversation.chat.user.content',"),
     'the user-node family must keep all four registered slot names');
+  assert.ok(source.includes("'conversation.chat.user.content', 'conversation.chat.user-actions'"));
+  assert.ok(source.includes('if (mode === MODE_USER_BEFORE) return null;'));
   assert.ok(surfaceSource.includes('private userSlotMode(): boolean'),
     'ArkUI must carry an explicit user-slot mode family gate');
   assert.ok(surfaceSource.includes("snapshot.error === 'user-slot-unregistered'"),
@@ -10354,6 +10677,8 @@ for (const mode of [undefined, 'settings', 'right-dock', 'main-panel', 'session-
 assert.throws(() => settingsEmbedOnboardingSource('changed upstream selector'));
 check(original);
 await checkSettingsHandshake();
+await checkUserHandshake();
+await checkManagerCardsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
 checkMainPanel(original);
@@ -10377,6 +10702,7 @@ checkConversationNodeSurface(original);
 checkConversationRootScoping(original);
 checkToolNodeCordisSurface(original);
 checkUserSlotSurfaces(original);
+checkUserActionProbe(nativeSurface);
 checkForgeReviewEntry(original, nativeSurface, workspacePage);
 checkNodeLaneSurface(original, nativeSurface, conversationPane, processPane);
 checkNodeProjection();
@@ -10432,10 +10758,47 @@ if (process.argv.includes('--self-test')) {
   ]) {
     const signature = from.includes('mode !==') ? 'private snapshotScript(): string {' :
       from.includes('!this.alive') ? "private activateSurfaceDocument(initial: string = ''): void {" :
-      'private async probeSettingsBridge(run: number, epoch: number, serial: number): Promise<void> {';
+      'private async probeSurfaceBridge(run: number, epoch: number, serial: number): Promise<void> {';
     const mutated = replaceInMethod(nativeSurface, signature, from, to);
     assert.notEqual(mutated, nativeSurface, 'missing settings handshake mutation anchor ' + from);
     await assert.rejects(checkSettingsHandshake(mutated), expected);
+  }
+  for (const [signature, from, to, reason] of [
+    ['snapshotScript(): string', 'value.turn !== target.turn ||', '', /must reject .*turn/],
+    ['snapshotScript(): string', 'value.seq !== target.seq', 'false', /must reject .*seq/],
+    ['snapshotScript(): string', 'if (earlyUser && (window !== window.top', 'if (false && (window !== window.top',
+      /user-actions wrong injected mode/],
+    ['fail(): void', "this.origin = '';", '', /must not revive a failed user-actions/],
+    ['pluginEpochChanged(): void', 'this.alive && !this.readyDoc && this.controllerAttached && this.userSlotMode()',
+      'false', /changed plugin list/],
+    ...[
+      ['session === this.sessionId && message === this.assistantTargetId', 'session === this.sessionId', /stale user handoff .*assistantTargetId/],
+      ['target === this.assistantTargetJson &&', '', /stale user handoff .*assistantTargetJson/],
+      ['menu === this.menuTarget && plugins === this.pluginEpoch &&', 'menu === this.menuTarget &&',
+        /stale user handoff .*pluginEpoch/],
+      ['this.canMeasureDocument() && session === this.sessionId', 'session === this.sessionId', /stale user handoff .*hostVisible/],
+    ].map(row => ['async probeSurfaceBridge(run: number, epoch: number, serial: number): Promise<void>', ...row]),
+  ]) {
+    const mutated = replaceInMethod(nativeSurface, 'private ' + signature + ' {', from, to);
+    assert.notEqual(mutated, nativeSurface, 'missing user handshake mutation anchor ' + from);
+    await assert.rejects(checkUserHandshake(mutated), reason);
+  }
+  for (const [from, to, reason] of [
+    ['contentHeight = value.contentHeight;', 'contentHeight = 0;', /hidden cards must measure/],
+    ['slotRequest.target !== requestTarget ||', '', /cards reject wrong target/],
+    ['slotRequest.probe !== requestProbe', 'false', /cards reject probe request/],
+    ['value.slot !== requestSlot ||', '', /invalid cards snapshot .*slot/],
+    ['value.target !== requestTarget ||', '', /invalid cards snapshot .*target/],
+    ['value.probe !== requestProbe', 'false', /invalid cards snapshot .*probe/],
+    ['manager && value.ready === true', "manager && requestSlot === 'plugins.item.control' && value.ready === true",
+      /bridge must preserve manager height/],
+    ['this.managerCardsMode() && !this.bodyReady && this.controllerAttached', 'false', /hidden cards must measure/],
+    ['this.managerCardsMode() && this.canMeasureDocument() && plugins === this.pluginEpoch',
+      'this.managerCardsMode() && this.canMeasureDocument()', /stale cards measurement .*pluginEpoch/],
+  ]) {
+    const mutated = nativeSurface.replace(from, to);
+    assert.notEqual(mutated, nativeSurface, 'missing manager measurement mutation anchor ' + from);
+    await assert.rejects(checkManagerCardsHandshake(mutated), reason);
   }
   const mutants = [
     original.replace('if (mode === MODE_SETTINGS || mode === MODE_GENERAL_EXTENSIONS) {', 'if (true) {'),
@@ -11533,6 +11896,10 @@ if (process.argv.includes('--self-test')) {
   // 闸门已扩成十条合取条件：逐项拿掉任一守卫，该投影都会被居中卡盖住，必须逐个判红。
   const userSlotGateRaw = nativeSurface.match(/if \(([^;{}]*?)\) \{ this\.statusOverlay\(\) \}/);
   assert.ok(userSlotGateRaw !== null, 'expected user-slot status card guard anchor was not found');
+  const frozenProbe = nativeSurface.replace('if (this.canMeasureDocument()) {',
+    'if (this.hostVisible || this.inlineMode()) {');
+  assert.notEqual(frozenProbe, nativeSurface);
+  assert.throws(() => checkUserActionProbe(frozenProbe), /initial measurement timer/);
   const userSlotGateTerms = userSlotGateRaw[1]
     .split('&&').map((term) => term.trim()).filter((term) => term.length > 0);
   assert.equal(userSlotGateTerms.length > 1, true, 'the status card guard must stay a conjunction');
@@ -12529,7 +12896,7 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
     projectionMethods(pane, ['reconcileStartupHistory', 'lastHistoryMessage', 'refreshTranscript', 'transcriptRowKey',
       'userSlotSourceName', 'userNodeSlotsExact', 'userSlotRegistered', 'onUserNodeSeatSlotNames',
       'sameUserNodeSlotNames', 'isUserNodeSlotName', 'showsOriginalUserBefore', 'showsOriginalUserSlot',
-      'openOriginalUserSlot', 'resetUserNodeSlots', 'userSlotLayoutId',
+      'openOriginalUserSlot', 'resetUserNodeSlots', 'userSlotLayoutId', 'userActionsTarget',
       'userSlotProjected', 'userSlotMinWidth', 'userSlotMinHeight']) +
     '\n} Object.assign(new View(), { transcriptList: new DesktopTranscriptListSource() })');
   assert.ok(pane.includes('this.reconcileStartupHistory(newSubmission);\n    this.refreshTranscript(!sameSession);'));
@@ -12580,6 +12947,25 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
   assert.equal(visible(), true);
   assert.equal(visible(preview), false);
   assert.equal(visible(live, 'user-text'), false);
+  assert.equal(view.userActionsTarget(live, false), '', 'a text-node plugin must not mount action rows');
+  view.onUserNodeSeatSlotNames('s', ['conversation.chat.user-actions']);
+  assert.deepEqual(JSON.parse(view.userActionsTarget(live, false)), { messageId: 'msg-42', turn: 3, seq: 7 });
+  assert.equal(visible(live), false, 'an action plugin must not mount the text-node projection');
+  assert.equal(view.userActionsTarget(live, true), '', 'pending action rows must stay inert');
+  assert.equal(view.userActionsTarget(preview, false), '');
+  assert.equal(view.userActionsTarget({ ...live, inheritedHistory: true }, false), '');
+  view.snapshot.coldPaint = true;
+  assert.equal(view.userActionsTarget(live, false), '', 'cold action rows must stay inert');
+  view.snapshot.coldPaint = false;
+  view.sessionId = 'other';
+  assert.equal(view.userActionsTarget(live, false), '');
+  view.sessionId = 's';
+  view.onUserNodeSeatSlotNames('s', [slot]);
+  assert.ok(slotActions.indexOf('this.copyMessage();') > 0 &&
+    slotActions.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS') > slotActions.indexOf('this.copyMessage();'),
+    'the additional web action must follow the native copy button');
+  assert.ok(slotActions.includes('this.actionOnScreen && this.revealed()') &&
+    slotActions.includes('this.slotWidth > 0 ? HitTestMode.Default : HitTestMode.None'));
   const clicks = [];
   view.onOriginalUserSlot = (...args) => clicks.push(args);
   view.openOriginalUserSlot('user-text-node', first.row.item, false);
@@ -13029,7 +13415,7 @@ async function checkImmediateLane(source = original, surface = nativeSurface) {
     match => [match[1], Number(match[2])]));
   const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + projectionMethods(surface, [
     'nodeLaneMode', 'nodeGeometryChanged', 'pushNodeGeometry', 'nodeGeometryScript', 'sendNodeGeometry',
-    'current', 'consume', 'nodeHitSessionExact', 'refreshNodeHitRects', 'setNodeHitRects', 'poll',
+    'current', 'consume', 'nodeHitSessionExact', 'refreshNodeHitRects', 'setNodeHitRects', 'poll', 'canMeasureDocument', 'managerCardsMode',
     'nodeLaneContainerHitMode', 'webHitTest', 'overlayResponseRegion',
   ]) + '\n} Host'), {
     ...modeConstants, ...bounds, ...nodeSnapshotParsers(surface, bounds),

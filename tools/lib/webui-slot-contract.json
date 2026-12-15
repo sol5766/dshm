@@ -170,8 +170,10 @@
       "kind": "list",
       "scope": "session",
       "owner": "dsh-client-ui-chat",
-      "surface": "webui-fallback",
-      "note": "原版 WebUI 在持久用户消息的 MessageIconActions 渲染。原生用户气泡的正文与前置槽不包含此操作区。"
+      "surface": "native",
+      "mode": "user-actions",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js USER_SLOT_SURFACES + tools/lib/native-plugin-assistant-actions.mjs USER_BEFORE_HOOK + DesktopNativePluginSurface.ets / DesktopConversationPane.ets / DesktopUserMessageActions.ets",
+      "note": "仅在持久用户操作行的复制按钮后承载原版动作。按会话、消息、turn 和 seq 绑定，未注册或隐藏的动作不显示。"
     },
     {
       "id": "conversation.chat.user.before",
@@ -781,8 +783,9 @@
       "kind": "keyed",
       "scope": "root",
       "owner": "dsh-client-ui-plugin-manager",
-      "surface": "webui-fallback",
-      "note": "原版 WebUI 插件列表与详情页按 item.id 渲染控件。原生现有配置区不包含这两个操作位置。"
+      "surface": "native",
+      "note": "复用插件管理器原版 ItemCard 与 ItemDetail，由实际注册键和可见控件共同决定投影，原生配置页仍保留。",
+      "mode": "plugin-manager-slot"
     },
     {
       "id": "plugins.row.config",
@@ -1510,32 +1513,40 @@
     {
       "id": "directory.browser",
       "owner": "dsh-host-directory-picker-auto",
-      "surface": "webui-fallback",
-      "note": "原版 WebUI 根据目录选择器声明的能力路由到 Web 或本机选择流程。原生目录入口没有通用工厂投影。"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.hero.workspace.directoryFlow",
+      "note": "dshm-directory-flow 在三个原版工作区入口按宿主能力转交目录工厂，原生空态由 composer-seats 承载。"
     },
     {
       "id": "directory.browser.dialog",
       "owner": "dsh-client-ui-directory-picker-browse",
-      "surface": "webui-fallback",
-      "note": "原版 WebUI 在执行主机的目录浏览器中提供 listDirectory 与打开、关闭回调。原生尚未投影该对话框。"
+      "surface": "native",
+      "mode": "hero-options",
+      "via": "conversation.hero.options",
+      "note": "启用执行主机且已选择目标时，ExecHostOption 在空态选项内按目标注入 listDirectory，关闭只取消该主机的请求。"
     },
     {
       "id": "directory.browser.native",
       "owner": "dsh-client-ui-directory-picker-native",
-      "surface": "webui-fallback",
-      "note": "原版 WebUI 选择 native 且获准调用 directoryPicker/pick 时由宿主挂载。原生目录选择器不等于该工厂。"
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "directory.browser",
+      "note": "原版 NativeDirectoryFlow 获准使用 directoryPicker/pick 后调用同源系统选择器。原生侧核对用户操作、文档和工作区授权，创建工作区仍由原调用方完成。"
     },
     {
       "id": "directory.browser.web",
       "owner": "dsh-client-ui-directory-picker-browse",
       "surface": "webui-fallback",
-      "note": "原版 WebUI 选择 browse 时由 BrowseDirectoryFlow 承载。原生目录入口尚未投影该流程。"
+      "note": "原生工作台优先使用系统选择器，端侧未启用 browse 广告。仅由明确声明 browse 的原版 WebUI 调用此工厂。"
     },
     {
       "id": "forge.review.detail",
       "owner": "dsh-experimental-client-ui-forge",
-      "surface": "webui-fallback",
-      "note": "原版 WebUI 可在评审页和右坞页签中挂载评审详情。原生尚未独立确认 page 与 tab 两种上下文的工厂替换。"
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 评审功能启用且获准读取时，ReviewTabBody 按地址和页签传入详情，forge-review 主面板的 ReviewPage 也使用同一工厂。"
     },
     {
       "id": "settings.section.view",

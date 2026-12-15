@@ -81,7 +81,12 @@ const LOAD_ANCHOR = 'loadThrough(seq){this.consumeOlder();';
 const ACCEPT_ANCHOR = 'acceptEventChange(change){switch(change.type)';
 
 const HISTORY_CONFIG_ANCHOR = 'function __dshmNativeAssistantHistoryConfig(){';
-const HISTORY_CURRENT_MODE_GUARD =
+const USER_HISTORY_MODES = ['user-before', 'user-images', 'user-content', 'user-text', 'user-text-node', 'user-actions'];
+const HISTORY_MODE = 'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__';
+const HISTORY_CURRENT_MODE_GUARD = 'if(!' +
+  JSON.stringify(['assistant-actions', 'action-card', 'assistant-render', ...USER_HISTORY_MODES]) +
+  '.includes(' + HISTORY_MODE + '))return null;';
+const HISTORY_USER_BEFORE_MODE_GUARD =
   "if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='assistant-actions'&&globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='action-card'&&globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='assistant-render'&&globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='user-before')return null;";
 const HISTORY_ASSISTANT_RENDER_MODE_GUARD =
   "if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='assistant-actions'&&globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='action-card'&&globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='assistant-render')return null;";
@@ -90,11 +95,12 @@ const HISTORY_PREVIOUS_MODE_GUARD =
 const HISTORY_LEGACY_MODE_GUARD =
   "if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=='assistant-actions')return null;";
 
-// 已部署的三代 guard：上一代认 assistant-actions + action-card + assistant-render，
+// 已部署的四代 guard：上一代在助手族上追加了 user-before，
 // 更早一代认 assistant-actions + action-card，最老只认 assistant-actions。
 // 升级时只换这一行 guard；helper 内部的 user-before 前缀由独立 marker 补齐。
 const HISTORY_CONFIG_PREFIX = `${HISTORY_CONFIG_ANCHOR}\n  `;
 const HISTORY_CURRENT_CONFIG = HISTORY_CONFIG_PREFIX + HISTORY_CURRENT_MODE_GUARD;
+const HISTORY_USER_BEFORE_CONFIG = HISTORY_CONFIG_PREFIX + HISTORY_USER_BEFORE_MODE_GUARD;
 const HISTORY_ASSISTANT_RENDER_CONFIG = HISTORY_CONFIG_PREFIX + HISTORY_ASSISTANT_RENDER_MODE_GUARD;
 const HISTORY_PREVIOUS_CONFIG = HISTORY_CONFIG_PREFIX + HISTORY_PREVIOUS_MODE_GUARD;
 const HISTORY_LEGACY_CONFIG = HISTORY_CONFIG_PREFIX + HISTORY_LEGACY_MODE_GUARD;
@@ -143,8 +149,11 @@ const USER_COMPLETE_BODY = [
   '}',
   '',
 ].join('\n');
-const USER_BRANCH = '\n  ' + USER_BRANCH_MARKER
+const USER_BEFORE_BRANCH = '\n  ' + USER_BRANCH_MARKER
   + "if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__==='user-before')"
+  + 'return __dshmNativeAssistantHistoryUserComplete(records,plan);';
+const USER_BRANCH = '\n  ' + USER_BRANCH_MARKER
+  + 'if(' + JSON.stringify(USER_HISTORY_MODES) + '.includes(' + HISTORY_MODE + '))'
   + 'return __dshmNativeAssistantHistoryUserComplete(records,plan);';
 const HELPER_BODY = `${HELPER_MARKER}
 const __DSHM_NATIVE_ASSISTANT_HISTORY_INFLIGHT=new WeakMap();
@@ -337,6 +346,7 @@ function migrateAssistantHistoryConfig(source) {
   const currentHits = countHits(source, HISTORY_CURRENT_CONFIG);
   if (currentHits === 1) {
     for (const previous of [
+      HISTORY_USER_BEFORE_CONFIG,
       HISTORY_ASSISTANT_RENDER_CONFIG,
       HISTORY_PREVIOUS_CONFIG,
       HISTORY_LEGACY_CONFIG,
@@ -355,6 +365,7 @@ function migrateAssistantHistoryConfig(source) {
     );
   }
   for (const [label, previous] of [
+    ['user-before', HISTORY_USER_BEFORE_CONFIG],
     ['previous', HISTORY_ASSISTANT_RENDER_CONFIG],
     ['previous', HISTORY_PREVIOUS_CONFIG],
     ['legacy', HISTORY_LEGACY_CONFIG],
@@ -405,8 +416,12 @@ export function nativePluginAssistantHistorySource(source) {
   );
   const withUserCheck = patchOnce(withHelper, USER_COMPLETE_MARKER, COMPLETE_ANCHOR,
     USER_COMPLETE_BODY + COMPLETE_ANCHOR, 'user-before complete helper');
-  const withUserBranch = patchOnce(withUserCheck, USER_BRANCH_MARKER, COMPLETE_SEQ_ANCHOR,
-    COMPLETE_SEQ_ANCHOR + USER_BRANCH, 'user-before complete branch');
+  const withUserBranch = patchOnce(withUserCheck.replace(USER_BEFORE_BRANCH, () => USER_BRANCH),
+    USER_BRANCH_MARKER, COMPLETE_SEQ_ANCHOR, COMPLETE_SEQ_ANCHOR + USER_BRANCH, 'user complete branch');
+  if (countHits(withUserBranch, USER_BRANCH_MARKER) !== 1 ||
+      countHits(withUserBranch, COMPLETE_SEQ_ANCHOR + USER_BRANCH) !== 1) {
+    throw new Error('[pack-core] Native plugin assistant history user branch changed');
+  }
   const withLoad = patchOnce(
     withUserBranch,
     LOAD_MARKER,
@@ -532,6 +547,11 @@ async function selfTest() {
   assert.equal(patched.split(HISTORY_CURRENT_CONFIG).length - 1, 1,
     'a fresh patch must carry the current mode guard once');
   const previousPatch = patched.replace(HISTORY_CURRENT_CONFIG, HISTORY_LEGACY_CONFIG);
+  const priorUserPatch = patched.replace(HISTORY_CURRENT_CONFIG, HISTORY_USER_BEFORE_CONFIG)
+    .replace(USER_BRANCH, USER_BEFORE_BRANCH);
+  assert.equal(nativePluginAssistantHistorySource(priorUserPatch), patched);
+  assert.throws(() => nativePluginAssistantHistorySource(priorUserPatch.replace(USER_BEFORE_BRANCH,
+    USER_BEFORE_BRANCH.replace('user-before', 'unexpected'))), /user branch changed/);
   assert.notEqual(previousPatch, patched,
     'the synthetic previous patch must actually carry the legacy guard');
   assert.equal(nativePluginAssistantHistorySource(previousPatch), patched,
@@ -645,6 +665,26 @@ async function selfTest() {
         },
       },
     ];
+    for (const mode of ['user-actions', 'user-images', 'user-content', 'user-text', 'user-text-node']) {
+      setEnv(mode, userTarget, 'session-1');
+      const selected = makeSession(() => pageFor(userRecords(), false));
+      await load.call(selected.session, 9);
+      assert.equal(selected.pageCalls.length, 1, mode + ' must request the targeted history page');
+      assert.equal(selected.installs.length, 1, mode + ' must install an exact user window');
+      assert.equal(selected.stocks.length, 0, mode + ' must avoid paging through unrelated tool history');
+      const stale = makeSession(() => {
+        const records = userRecords();
+        records.at(-1).event.data.id = 'other';
+        return pageFor(records, false);
+      });
+      await load.call(stale.session, 9);
+      assert.equal(stale.installs.length, 0, mode + ' must reject a stale user window');
+      assert.equal(stale.stocks.length, 1);
+      setEnv(mode, userTarget, 'other');
+      const wrongSession = makeSession(() => pageFor(userRecords(), false));
+      await load.call(wrongSession.session, 9);
+      assert.equal(wrongSession.pageCalls.length, 0, mode + ' must not target a different session');
+    }
     setEnv('user-before', userTarget, 'session-1');
     const userDirect = makeSession(() => pageFor(userRecords(), false));
     assert.equal(await load.call(userDirect.session, 9), undefined,

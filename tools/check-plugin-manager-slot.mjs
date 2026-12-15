@@ -55,6 +55,7 @@ const FILES = {
  */
 const SLOTS = [
   { id: 'plugins.tab', mode: 'plugin-manager-slot', constant: 'DESKTOP_PLUGIN_MANAGER_SLOT_TAB', mounts: ['pane'] },
+  { id: 'plugins.item.control', mode: 'plugin-manager-slot', constant: 'DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL', mounts: ['pane'] },
   { id: 'plugins.item', mode: 'plugin-manager-slot', constant: 'DESKTOP_PLUGIN_MANAGER_SLOT_ITEM', mounts: ['pane'] },
   { id: 'plugins.bundle.config', mode: 'plugin-config', constant: '', mounts: ['workspace'] },
   { id: 'plugins.row.config', mode: 'plugin-manager-slot', constant: 'DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG', mounts: ['pane'] },
@@ -118,6 +119,8 @@ const LAYOUT_ANCHORS = {
 /** 目标语法样本：同一份口径在 ArkTS 与宿主两边都要挡掉。 */
 export const TARGET_CASES = [
   ['plugins.tab', 'discover', 'discover'],
+  ['plugins.item.control', 'cards', 'cards'],
+  ['plugins.item.control', 'bundle:other', ''],
   ['plugins.item', 'item:cost-meter', 'item:cost-meter'],
   ['plugins.row.config', '@deepseek-ai/x#worktree', '@deepseek-ai/x#worktree'],
   ['plugins.bundle.config', 'bundle:@deepseek-ai/x', 'bundle:@deepseek-ai/x'],
@@ -326,6 +329,30 @@ export function validate(files) {
   }
   if (!client.includes('applyPluginManagerSlotMode(ctx)')) {
     errors.push('宿主 client.js 没有把 plugin-manager-slot 接进模式分派');
+  }
+  for (const anchor of ['itemControlProjection(state)', 'state.controlKeys.has(id)', 'entry.options?.key === id',
+    "node.getAttribute('data-plugin') !== live.module", "detail.getAttribute('data-plugin-item-detail')"]) {
+    if (!client.includes(anchor)) errors.push('plugins.item.control 缺少真实投影与归属约束：' + anchor);
+  }
+  // Check the actual activation path. The installed list can finish before market/indexes.
+  const cardSlot = pane.match(/if \(this\.active && this\.tab === 'bundles' && this\.canManageCatalog\(\) && this\.catalogLoaded &&\s*desktopPluginTextEmpty\(this\.catalogError\)\) \{\s*DesktopPluginManagerSlot\(\{([^}]*)\}\)/)?.[1] ?? '';
+  for (const token of ['slot: DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL', "target: 'cards'",
+    'launchUrl: this.surfaceUrl', 'slotEnabled: !this.busy', 'optional: true', 'fallbackOnEmpty: false']) {
+    if (!cardSlot.includes(token)) errors.push('控件卡片必须等当前 Host 清单可用，且允许短暂无内容：' + token);
+  }
+  const control = slot.slice(slot.indexOf('if (this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL && this.optional)'),
+    slot.indexOf('} else if (this.probeOnly)'));
+  if (!control.includes('this.surfaceBody()') ||
+      !control.includes('.height(this.slotHeight > 0 ? this.slotHeight : 1).clip(true)') ||
+      !control.includes('.hitTestBehavior(this.slotHeight > 0 ? HitTestMode.Default : HitTestMode.None)')) {
+    errors.push('控件父容器必须保留 1vp 测量空间，首个有效高度前不得拦截点击');
+  }
+  if (!slot.includes('if (this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL) { this.armTimeout(); }')) {
+    errors.push('控件回到探测态后必须重新启动有界超时');
+  }
+  const snapshot = client.match(/function pluginManagerSlotSnapshot\(state\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+  for (const field of ['slot: state.slot,', 'target: state.target,', 'probe: state.probe === true,', 'contentHeight: state.height,']) {
+    if (!snapshot.includes(field)) errors.push('管理器快照缺少原始请求或高度回执：' + field);
   }
   for (const anchor of CLIENT_ANCHORS) {
     if (!hasToken(client, anchor)) { errors.push(`宿主 client.js 缺精确锚点 / 隔离口径：${anchor}`); }
@@ -637,7 +664,7 @@ export const PROBE_CASES = [
 
 /** 独立目标语法参考实现：与 ArkTS 同口径，用于样本自测。 */
 export function referenceTarget(slot, raw) {
-  const ids = ['plugins.tab', 'plugins.item', 'plugins.bundle.config', 'plugins.row.config',
+  const ids = ['plugins.tab', 'plugins.item.control', 'plugins.item', 'plugins.bundle.config', 'plugins.row.config',
     'plugins.detail.actions', 'plugins.detail.badge', 'plugins.detail.section',
     'plugins.add.actions', 'plugins.bundle.activation'];
   if (!ids.includes(slot)) return '';
@@ -646,6 +673,7 @@ export function referenceTarget(slot, raw) {
   const row = /^@?[A-Za-z0-9][A-Za-z0-9._@/-]*#[A-Za-z0-9][A-Za-z0-9._-]*$/;
   const value = String(raw).trim();
   if (value.length === 0 || value.length > 256) return '';
+  if (slot === 'plugins.item.control') return value === 'cards' ? value : '';
   if (slot === 'plugins.add.actions') return value === 'add' ? value : '';
   if (slot === 'plugins.tab') return name.test(value) ? value : '';
   if (slot === 'plugins.item' || slot.startsWith('plugins.detail.')) {
@@ -677,7 +705,10 @@ function main() {
 
   if (args.includes('--self-test')) {
     const failures = [];
+    let mutationCount = 0;
+    if (errors.length !== 0) failures.push(...errors);
     const expectFail = (name, mutated) => {
+      mutationCount++;
       const found = validate(mutated);
       if (found.length === 0) { failures.push(name); console.log(`  FAIL  变异体未被判红：${name}`); }
       else { console.log(`  ok    判红：${name} → ${found[0]}`); }
@@ -686,6 +717,24 @@ function main() {
     /** 全量替换：只换第一处会被同名的第二处挂载救活，变异体必须整段拔掉。 */
     const strip = (value, token, replacement) => value.split(token).join(replacement);
 
+    for (const [file, from, to, label] of [
+      ['pane', 'this.canManageCatalog() && this.catalogLoaded &&', 'this.canManageCatalog() && !this.catalogBusy &&', '市场加载阻断已安装清单'],
+      ['pane', 'this.canManageCatalog() && this.catalogLoaded &&', 'this.catalogLoaded &&', '失去当前 Host 权限检查'],
+      ['pane', 'fallbackOnEmpty: false', 'fallbackOnEmpty: true', '控件短暂无内容导致提前卸载'],
+      ['slot', '.height(this.slotHeight > 0 ? this.slotHeight : 1).clip(true)', '.height(this.slotHeight).clip(true)', '父裁剪区归零阻断首测'],
+      ['slot', 'this.slotHeight > 0 ? HitTestMode.Default : HitTestMode.None', 'HitTestMode.Default', '首次测量拦截点击'],
+      ['slot', 'if (this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL) { this.armTimeout(); }', '', '控件消失后不再超时']
+    ]) {
+      const broken = clone();
+      broken[file] = strip(broken[file], from, to);
+      expectFail(label, broken);
+    }
+    for (const field of ['slot: state.slot,', 'target: state.target,', 'probe: state.probe === true,', 'contentHeight: state.height,']) {
+      const lost = clone();
+      lost.client = lost.client.replace(/function pluginManagerSlotSnapshot\(state\) \{[\s\S]*?\n\}/,
+        body => body.replace(field, ''));
+      expectFail('管理器快照丢失 ' + field, lost);
+    }
     const fallback = clone();
     const contract = JSON.parse(fallback.contract);
     contract.slots.find((row) => row.id === 'plugins.tab').surface = 'webui-fallback';
@@ -893,7 +942,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log('自检通过：37 类变异体判红 + 合并探针样本 + 目标语法样本全部一致');
+    console.log(`自检通过：${mutationCount} 类变异体判红 + 合并探针样本 + 目标语法样本全部一致`);
     return;
   }
 
