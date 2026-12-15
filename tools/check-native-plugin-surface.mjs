@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
-import { runInNewContext } from 'node:vm';
+import { runInContext, runInNewContext } from 'node:vm';
 import {
   settingsEmbedOnboardingSource,
   sessionHeaderCollapsedPanelSource,
@@ -8669,15 +8669,18 @@ function checkInputOverlayRightFocusRestore(source) {
     const bindStore = (store) => ({
       add(type, fn, capture) {
         const list = store.get(type) ?? [];
-        list.push({ fn, capture: capture === true });
+        list.push({ fn, capture: (capture === true || capture?.capture === true) });
         store.set(type, list);
       },
       remove(type, fn, capture) {
         const list = store.get(type) ?? [];
-        store.set(type, list.filter((item) => item.fn !== fn || item.capture !== (capture === true)));
+        store.set(type, list.filter((item) => item.fn !== fn || item.capture !== (capture === true || capture?.capture === true)));
       },
-      fire(type, event) {
-        for (const item of (store.get(type) ?? []).slice()) item.fn(event);
+      fire(event, capture) {
+        for (const item of (store.get(event.type) ?? []).slice()) {
+          if (event.stopped) break;
+          if (item.capture === capture) item.fn(event);
+        }
       },
       size() {
         let total = 0;
@@ -8687,10 +8690,29 @@ function checkInputOverlayRightFocusRestore(source) {
     });
     const docEvents = bindStore(docListeners);
     const winEvents = bindStore(winListeners);
+    // A stopped window capture never reaches document or the plugin. Native focus/blur
+    // reach the target but do not bubble. React's delegated focusout can close the editor.
+    const dispatch = (type, target, extra = {}) => {
+      const event = {
+        type, target, relatedTarget: null, isTrusted: true, stopped: false,
+        defaultPrevented: false, preventDefault() { this.defaultPrevented = true; },
+        stopImmediatePropagation() { this.stopped = true; }, ...extra,
+      };
+      winEvents.fire(event, true);
+      if (target !== win) {
+        docEvents.fire(event, true);
+        if (!event.stopped) target.onPluginEvent?.(event);
+        if (type === 'blur' || type === 'focus') return event;
+        docEvents.fire(event, false);
+      }
+      winEvents.fire(event, false);
+      return event;
+    };
     let doc = null;
+    let docHasFocus = true;
     const element = (tag, attrs = {}, parent = null) => {
       const node = {
-        tagName: tag.toUpperCase(),
+        nodeType: 1, tagName: ['svg', 'path'].includes(tag) ? tag : tag.toUpperCase(),
         attrs: new Map(Object.entries(attrs)),
         parentElement: parent,
         children: [],
@@ -8731,7 +8753,8 @@ function checkInputOverlayRightFocusRestore(source) {
           this.focusCalls.push(options ?? null);
           if (this.isConnected !== true) return;
           doc.activeElement = this;
-          docEvents.fire('focusin', { target: this });
+          dispatch('focus', this);
+          dispatch('focusin', this);
         },
       };
       if (parent !== null) parent.children.push(node);
@@ -8740,6 +8763,13 @@ function checkInputOverlayRightFocusRestore(source) {
     const html = element('html', {});
     html.__attached = true;
     const body = element('body', {}, html);
+    const bodyPresses = [];
+    body.dispatchEvent = (event) => {
+      assert.equal(event.type, 'pointerdown');
+      assert.equal(event.isTrusted, false);
+      bodyPresses.push(event);
+      return !dispatch(event.type, body, { isTrusted: false }).defaultPrevented;
+    };
     const rightRoot = element('div', { 'data-dshm-native-input-right': 's' }, body);
     const content = element('span', { 'data-dshm-native-input-right-content': 's' }, rightRoot);
     const itemA = element('div', { 'data-slot-item': '', 'data-plugin': 'dsh-editable-send' }, content);
@@ -8754,6 +8784,7 @@ function checkInputOverlayRightFocusRestore(source) {
       body,
       head: { appendChild() {}, removeChild() {} },
       activeElement: body,
+      hasFocus() { return docHasFocus; },
       createElement: () => ({ dataset: {}, style: {}, textContent: '' }),
       addEventListener: docEvents.add,
       removeEventListener: docEvents.remove,
@@ -8765,10 +8796,22 @@ function checkInputOverlayRightFocusRestore(source) {
     };
     const state = boot(source, 'input-overlay', {
       globals: {
-        document: doc,
+        document: doc, Event,
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+        __DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_CLIENT__: {
+          sessionId: 's',
+          snapshot() {
+            // The pencil disappears before ArkUI's delayed outside check. The new editor
+            // occupies a different rectangle, leaving the original touch over empty space.
+            const rect = pencilA.isConnected
+              ? { x: 400, y: 50, width: 32, height: 32 }
+              : { x: 230, y: 50, width: 150, height: 32 };
+            return { ready: true, sessionId: 's', controls: [], portals: [], right: { controls: [{ rect }] } };
+          },
+        },
         setTimeout(run, delay) {
           const id = nextTimer++;
-          timers.push({ id, run, delay, done: false });
+          timers.push({ id, run, delay, due: now + (delay ?? 0), done: false });
           return id;
         },
         clearTimeout(id) {
@@ -8782,7 +8825,8 @@ function checkInputOverlayRightFocusRestore(source) {
       querySelector: () => null,
       querySelectorAll: () => [],
     });
-    const pending = () => timers.filter((timer) => !timer.done);
+    const win = runInContext('window', state.sandbox);
+    const pending = () => timers.filter((timer) => !timer.done).sort((a, b) => a.due - b.due);
     return {
       state, doc, body, rightRoot, content, itemA, itemB, pencilA, svgA, pencilB, svgB, outsideControl,
       element, timers, pending, docEvents, winEvents,
@@ -8791,15 +8835,25 @@ function checkInputOverlayRightFocusRestore(source) {
         const timer = pending()[0];
         if (timer === undefined) return false;
         timer.done = true;
+        now = Math.max(now, timer.due);
         timer.run();
         return true;
       },
-      pointer(target) { docEvents.fire('pointerdown', { target }); },
-      windowFocus() { winEvents.fire('focus', {}); },
-      focusOut(target) {
-        const event = { target, stopped: false, stopImmediatePropagation() { this.stopped = true; } };
-        docEvents.fire('focusout', event);
-        return event;
+      dispatch, bodyPresses,
+      pointer(target) { dispatch('pointerdown', target, { pointerType: 'touch', clientX: 416, clientY: 66 }); },
+      windowFocus() {
+        docHasFocus = true;
+        dispatch('focus', win);
+      },
+      setDocumentFocus(value) { docHasFocus = value === true; },
+      now() { return now; },
+      keydown(key, target, extra = {}) {
+        return dispatch('keydown', target, { key, code: key, ...extra });
+      },
+      focusOut(target, relatedTarget = null) {
+        const blur = dispatch('blur', target, { relatedTarget });
+        const out = dispatch('focusout', target, { relatedTarget });
+        return { stopped: out.stopped, blur };
       },
       // 原组件进入内联编辑：铅笔被替换成同项内新输入框，useEffect 自己挂上焦点。
       openEditor(item, pencil) {
@@ -8810,7 +8864,7 @@ function checkInputOverlayRightFocusRestore(source) {
       },
       // 模拟宿主交接把 DOM 焦点退回 body（window blur 后），触发原焦点元素的 focusout。
       hostBlur(from) {
-        winEvents.fire('blur', {});
+        dispatch('blur', win);
         doc.activeElement = body;
         return this.focusOut(from);
       },
@@ -8965,6 +9019,423 @@ function checkInputOverlayRightFocusRestore(source) {
     rig.pointer(rig.svgB);
     rig.hostBlur(inputB);
     assert.equal(rig.pending().length, 0, 'no retry may be scheduled after dispose');
+  }
+
+  // fast19a 的首次触摸。FIRST19 的 other 可对应 button 内的 SVG path。
+  // 两次 window focus 后 mousedown 让 button 获焦，click 替换 button，4ms 后 editor 获焦。
+  const armRightEditor = (rig, delay = 11, warm = false) => {
+    const pointerAt = rig.now();
+    const path = rig.element('path', {}, rig.svgA);
+    if (!warm) rig.setDocumentFocus(false);
+    assert.equal(rig.doc.hasFocus(), warm);
+    rig.pointer(path);
+    rig.advance(1);
+    rig.dispatch('touchstart', path);
+    rig.advance(24);
+    if (!warm) rig.windowFocus();
+    rig.advance(1);
+    if (!warm) rig.windowFocus();
+    rig.advance(1);
+    rig.dispatch('pointerup', path, { pointerType: 'touch' });
+    rig.dispatch('touchend', path);
+    rig.advance(warm ? 0 : 3);
+    rig.dispatch('mousedown', path);
+    rig.advance(1);
+    rig.pencilA.focus();
+    rig.advance(1);
+    rig.dispatch('mouseup', path);
+    rig.dispatch('click', path);
+    rig.advance(1);
+    rig.doc.activeElement = rig.body;
+    const buttonOut = rig.focusOut(rig.pencilA);
+    assert.equal(buttonOut.blur.stopped || buttonOut.stopped, false, 'the replacing button must blur normally');
+    rig.pencilA.__detached = true;
+    rig.pencilA.parentElement = null;
+    rig.advance(warm ? 0 : 4);
+    const input = rig.openEditor(rig.itemA, rig.pencilA);
+    const focusedAt = rig.now();
+    assert.equal(focusedAt - pointerAt, warm ? 30 : 37);
+    assert.equal(rig.doc.hasFocus(), true);
+    rig.advance(delay);
+    return { input, focusedAt, pointerAt };
+  };
+  const settleRightFocus = (rig) => {
+    let steps = 0;
+    while (rig.pending().length > 0 && steps < 32) {
+      rig.runNext();
+      steps += 1;
+    }
+    assert.equal(rig.pending().length, 0, 'the restore must settle instead of retrying forever');
+  };
+  const armWarmRightEditor = (rig, delay) => armRightEditor(rig, delay, true);
+
+  // 首击时 document.hasFocus() 仍为 true，activeElement 已退到 body。
+  // 分别模拟原生 blur 和委托 focusout 关闭插件；仅检查 stopped 会漏掉冒泡阶段才拦截的错误。
+  for (const closeOn of ['blur', 'focusout']) {
+    const rig = makeRig();
+    const { input, focusedAt } = armRightEditor(rig);
+    assert.equal(rig.now() - focusedAt, 11);
+    assert.equal(input.focusCalls.length, 1);
+    input.onPluginEvent = (event) => {
+      if (event.type === closeOn) input.__detached = true;
+    };
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input);
+    assert.equal(input.isConnected, true, 'first tap must prevent plugin dismissal on ' + closeOn);
+    assert.equal(out.blur.stopped && out.stopped, true, 'intercept both events before plugin dismissal');
+    assert.equal(rig.pending().length, 1, 'blur and focusout must share one retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, 2);
+    assert.equal(rig.doc.activeElement, input);
+    rig.pointer(rig.outsideControl);
+    rig.doc.activeElement = rig.body;
+    const leave = rig.focusOut(input, rig.outsideControl);
+    assert.equal(leave.blur.stopped || leave.stopped, false);
+    assert.equal(input.isConnected, false, 'a genuine exit must reach the plugin on ' + closeOn);
+    assert.equal(rig.pending().length, 0);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // FIRST19 仅记录可信事件。触控后原生延迟到达的同点命中检查不能合成 body pointerdown，
+  // 否则它会在真正失焦之前清掉刚布置的保护。对比不同坐标和保护过期后的同坐标。
+  for (const [dx, dy, elapsed, dismiss] of [[0, 0, 0, false], [3, -3, 0, false],
+    [80, 0, 0, true], [0, 0, 500, true]]) {
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 1);
+    rig.advance(elapsed);
+    const api = rig.state.api;
+    assert.equal(api.snapshot().right.controls[0].rect.x, 230);
+    assert.equal(api.dismissIfOutside(416 + dx, 66 + dy), dismiss,
+      'delayed outside check after replacement dx=' + dx + ' dy=' + dy + ' elapsed=' + elapsed);
+    assert.equal(rig.bodyPresses.length, Number(dismiss));
+    rig.advance(10);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input);
+    assert.equal(out.blur.stopped, !dismiss);
+    assert.equal(out.stopped, !dismiss);
+    settleRightFocus(rig);
+    assert.equal(rig.doc.activeElement, dismiss ? rig.body : input);
+    assert.equal(input.focusCalls.length, dismiss ? 1 : 2);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // 新的可信外部按下即使恰好复用同一坐标，也要清掉旧触点并让插件处理离开。
+  {
+    const rig = makeRig();
+    const { input } = armRightEditor(rig);
+    let outsidePresses = 0;
+    rig.outsideControl.onPluginEvent = (event) => {
+      if (event.type === 'pointerdown' && event.isTrusted) outsidePresses++;
+    };
+    rig.pointer(rig.outsideControl);
+    assert.equal(outsidePresses, 1);
+    assert.equal(rig.state.api.dismissIfOutside(416, 66), true);
+    assert.equal(rig.bodyPresses.length, 1);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input);
+    assert.equal(out.blur.stopped || out.stopped, false);
+    assert.equal(rig.pending().length, 0);
+    for (const cleanup of rig.state.cleanups) cleanup();
+  }
+
+  // 页面拦截后，指针和子元素 focus 只到 window capture，focusin 不到 document。
+  {
+    const rig = makeRig();
+    const stop = (event) => event.stopImmediatePropagation();
+    const types = ['pointerdown', 'focus', 'focusin'];
+    for (const type of types) rig.winEvents.add(type, stop, true);
+    const { input } = armRightEditor(rig);
+    for (const type of types) rig.winEvents.remove(type, stop, true);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input);
+    assert.equal(out.blur.stopped && out.stopped, true, 'window capture must protect the new editor');
+    settleRightFocus(rig);
+    assert.equal(rig.doc.activeElement, input);
+    assert.equal(input.focusCalls.length, 2);
+    for (const cleanup of rig.state.cleanups) cleanup();
+  }
+
+  // ⑥ 触屏首击：pointerdown 时 hasFocus=false 且不依赖 window blur；同右槽同项的新 editor
+  //    focusin 后 300ms 内的“空 relatedTarget 伪 blur+focusout”必须拦下并把焦点还给新 editor。
+  {
+    const rig = makeRig();
+    const { input, focusedAt } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    assert.equal(rig.doc.activeElement, input, 'fixture: the new editor owns DOM focus after focusin');
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, true,
+      'empty-relatedTarget pseudo blur after the new editor focusin must be intercepted');
+    settleRightFocus(rig);
+    assert.ok(rig.now() - focusedAt <= 300, 'the restore must stay inside the 300ms focusin window');
+    assert.equal(input.focusCalls.length, own + 1, 'the new editor gets focus back exactly once');
+    assert.equal(rig.doc.activeElement, input, 'focus returns to the new editor in the same right-slot item');
+    assert.equal(rig.pending().length, 0, 'a settled restore must not keep retrying');
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑥b 300ms 窗口内靠后的伪失焦同样要拦截；恢复后真实把焦点交给别的控件则不拦截、不再抢回。
+  {
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 250);
+    const own = input.focusCalls.length;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, true, 'pseudo blur still inside the 300ms window must be intercepted');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own + 1);
+    assert.equal(rig.doc.activeElement, input);
+    rig.doc.activeElement = rig.body;
+    const leave = rig.focusOut(input, rig.outsideControl);
+    assert.equal(leave.stopped, false, 'a real focus move to another control must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'a real focus move must not arm a retry');
+    rig.outsideControl.focus();
+    assert.equal(rig.doc.activeElement, rig.outsideControl);
+    assert.equal(input.focusCalls.length, own + 1, 'the editor must not reclaim focus after a real switch');
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑥c 复点（warm）：pointerdown 时 document.hasFocus()=true；同右槽同项的新 editor focusin 后
+  //     300ms 内的“空 relatedTarget blur + focusout”同样必须拦下并把焦点还给新 editor；
+  //     window capture 上目标为子节点的 blur 不得被误当成真窗口失焦而清掉保护。
+  {
+    const rig = makeRig();
+    const { input, focusedAt, pointerAt } = armWarmRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    assert.equal(rig.doc.hasFocus(), true,
+      'fixture: warm pseudo blur happens while document.hasFocus() is true');
+    assert.equal(rig.doc.activeElement, input, 'fixture: the new editor owns DOM focus after focusin');
+    const out = rig.focusOut(input, null);
+    const blur = out.blur;
+    assert.equal(blur.stopped, true,
+      'empty-relatedTarget blur on the warm new editor must be intercepted');
+    assert.equal(out.stopped, true,
+      'empty-relatedTarget focusout on the warm new editor must be intercepted');
+    settleRightFocus(rig);
+    assert.ok(rig.now() - focusedAt <= 300, 'the warm restore must stay inside the 300ms focusin window');
+    assert.ok(rig.now() - pointerAt <= 300, 'the warm restore must stay inside the 300ms pointerdown window');
+    assert.equal(input.focusCalls.length, own + 1, 'the warm new editor gets focus back exactly once');
+    assert.equal(rig.doc.activeElement, input,
+      'focus returns to the warm new editor in the same right-slot item');
+    assert.equal(rig.pending().length, 0, 'a settled warm restore must not keep retrying');
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑥d 复点（warm）窗口靠后：pointerdown 后约 30ms focusin、250ms 后才出现的空 relatedTarget
+  //     伪失焦仍须在 300ms 内被拦下并还焦。
+  {
+    const rig = makeRig();
+    const { input, focusedAt } = armWarmRightEditor(rig, 250);
+    const own = input.focusCalls.length;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, true,
+      'empty-relatedTarget pseudo blur still inside the warm 300ms window must be intercepted');
+    settleRightFocus(rig);
+    assert.ok(rig.now() - focusedAt <= 300, 'the late warm restore must stay inside the 300ms focusin window');
+    assert.equal(input.focusCalls.length, own + 1, 'the warm editor gets focus back exactly once');
+    assert.equal(rig.doc.activeElement, input, 'focus returns to the warm editor in the same right-slot item');
+    assert.equal(rig.pending().length, 0, 'a settled late warm restore must not keep retrying');
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑥e 复点（warm）负向：指针直接落在已有可编辑目标本身时，不得布防、不得拦截其失焦，
+  //     也不得额外 focus 夺焦（已有输入框不是铅笔替换出来的新 editor）。
+  {
+    const rig = makeRig();
+    const existing = rig.element('input', { type: 'text', 'aria-label': '要发送的文本' }, rig.itemA);
+    assert.equal(existing.isConnected, true, 'fixture: the existing editor is connected inside the right slot');
+    assert.equal(rig.doc.hasFocus(), true, 'fixture: the document already has focus');
+    const before = existing.focusCalls.length;
+    rig.pointer(existing);
+    rig.advance(30);
+    existing.focus();
+    const own = existing.focusCalls.length;
+    assert.equal(own, before + 1, 'fixture: clicking the existing editor focuses it once');
+    assert.equal(rig.doc.activeElement, existing);
+    rig.advance(10);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(existing, null);
+    assert.equal(out.stopped, false,
+      'clicking an existing editable target itself must not arm focus interception');
+    assert.equal(rig.pending().length, 0,
+      'clicking an existing editable target itself must not arm a focus retry');
+    settleRightFocus(rig);
+    assert.equal(existing.focusCalls.length, own,
+      'the existing editable target must not receive a forced refocus');
+    assert.equal(rig.doc.activeElement, rig.body,
+      'the existing editable target must not steal focus back');
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    const rig = makeRig();
+    const existing = rig.element('input', { type: 'text', 'aria-label': '要发送的文本' }, rig.itemB);
+    existing.focus();
+    const own = existing.focusCalls.length;
+    rig.pointer(existing);
+    rig.advance(10);
+    assert.equal(existing.focusCalls.length, own,
+      'pointerdown on an already-focused editable target must not refocus it');
+    assert.equal(rig.pending().length, 0, 'pointerdown on an existing editor must not arm a retry');
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑥f 复点（warm）负向：真实换控件（relatedTarget 指向另一控件，或焦点先落到另一控件）
+  //     必须放行并撤销 warm 保护，不得拦截 focusout，也不得把焦点抢回新 editor。
+  {
+    const rig = makeRig();
+    const { input } = armWarmRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, rig.outsideControl);
+    assert.equal(out.stopped, false, 'warm guard must not intercept focus moving to another control');
+    assert.equal(rig.pending().length, 0, 'warm guard must not arm a retry on a real control switch');
+    rig.outsideControl.focus();
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own,
+      'the warm editor must not reclaim focus after a real control switch');
+    assert.equal(rig.doc.activeElement, rig.outsideControl);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    const rig = makeRig();
+    const { input } = armWarmRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.outsideControl.focus();
+    rig.advance(10);
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'warm guard must release once another control owns focus');
+    assert.equal(rig.pending().length, 0, 'a released warm guard must not arm a retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own,
+      'the warm editor must not steal focus from a control focused before focusout');
+    assert.equal(rig.doc.activeElement, rig.outsideControl);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑥g 复点（warm）负向：Tab / Enter / Escape 快捷键离开必须先撤销 warm 保护，
+  //     空 relatedTarget 的 focusout 不得拦截、不得还焦。
+  for (const key of ['Tab', 'Enter', 'Escape']) {
+    const rig = makeRig();
+    const { input } = armWarmRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.keydown(key, input);
+    if (key === 'Escape') input.__detached = true;
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, key + ' leaving the warm editor must not be intercepted');
+    assert.equal(rig.pending().length, 0, key + ' must not arm a warm focus retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own,
+      key + ' must never get focus pulled back in the warm state');
+    assert.equal(rig.doc.activeElement, rig.body);
+    for (const stop of rig.state.cleanups) stop();
+  }
+
+  // ⑦ 真实离开：焦点切到另一控件、Tab / Enter / Escape、指针转移到别处或同槽另一项、
+  //    以及卸载，都不得拦截 focusout，也不得把焦点抢回旧 editor。
+  {
+    // 另一控件：relatedTarget 指向外部控件，activeElement 暂时回到 body 也不拦。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, rig.outsideControl);
+    assert.equal(out.stopped, false, 'focus moving to another control must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'focus moving to another control must not arm a retry');
+    rig.outsideControl.focus();
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own, 'another control must keep focus');
+    assert.equal(rig.doc.activeElement, rig.outsideControl);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    // Tab：键盘把焦点移走，即使 focusout 的 relatedTarget 为空也必须放行。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.keydown('Tab', input);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'Tab moving focus away must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'Tab must not arm a focus retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own, 'Tab must never get focus pulled back');
+    assert.equal(rig.doc.activeElement, rig.body);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    // Enter：提交离开，空 relatedTarget 的 focusout 必须放行且不抢焦。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.keydown('Enter', input);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'Enter leaving the editor must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'Enter must not arm a focus retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own, 'Enter must never get focus pulled back');
+    assert.equal(rig.doc.activeElement, rig.body);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    // Escape：取消并卸载编辑器，detach 的目标不得被拦截或重新聚焦。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.keydown('Escape', input);
+    input.__detached = true;
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'Escape cancelling the editor must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'Escape must not arm a focus retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own, 'Escape must never focus the abandoned editor');
+    assert.equal(rig.doc.activeElement, rig.body);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    // 指针转移到右槽之外：新的 pointerdown 立即让旧编辑器放手。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.pointer(rig.outsideControl);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'pointerdown outside the right slot must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'pointerdown outside the right slot must not arm a retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own, 'old editor must not reclaim focus after an outside pointerdown');
+    assert.equal(rig.doc.activeElement, rig.body);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    // 指针转移到同右槽另一项（同名铅笔 B）：A 的伪失焦不得被拦截，也不能抢回焦点。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    rig.pointer(rig.svgB);
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'pointer transfer to another right-slot item must not be intercepted');
+    assert.equal(rig.pending().length, 0, 'pointer transfer to another item must not arm a retry');
+    settleRightFocus(rig);
+    assert.equal(input.focusCalls.length, own, 'old item editor must not reclaim focus after switching item');
+    assert.equal(rig.doc.activeElement, rig.body);
+    for (const stop of rig.state.cleanups) stop();
+  }
+  {
+    // 卸载：监听摘除后同形 focusout 不得再被拦截，也不得再排恢复。
+    const rig = makeRig();
+    const { input } = armRightEditor(rig, 10);
+    const own = input.focusCalls.length;
+    for (const stop of rig.state.cleanups) stop();
+    rig.doc.activeElement = rig.body;
+    const out = rig.focusOut(input, null);
+    assert.equal(out.stopped, false, 'an unloaded surface must not intercept focusout');
+    assert.equal(rig.pending().length, 0, 'an unloaded surface must not arm a focus retry');
+    assert.equal(input.focusCalls.length, own, 'an unloaded surface must not focus the old editor');
+    assert.equal(rig.doc.activeElement, rig.body);
+    assert.equal(rig.docEvents.size(), 0, 'focus listeners must stay removed after dispose');
+    assert.equal(rig.winEvents.size(), 0, 'window listeners must stay removed after dispose');
   }
 }
 
@@ -10269,6 +10740,17 @@ if (process.argv.includes('--self-test')) {
     'expected right-focus detached-target mutation anchor was not found');
   assert.throws(() => checkInputOverlayRightFocusRestore(rightFocusDetachedRetry),
     'retrying focus on a detached editor must fail the right-focus gate');
+  // 去掉同点检查，或让首次 pointerdown / focus 仅靠 document，必须分别命中对应行为断言。
+  for (const [anchor, replacement, failure] of [
+    ['if (rightPressPoint !== null && Date.now() <= rightPressPoint.deadline',
+      'if (false', /delayed outside check after replacement/],
+    ["window.addEventListener('pointerdown', noteRightPointer, true);", '', /window capture must protect/],
+    ["window.addEventListener('focus', noteRightWindowFocus, true);", '', /window capture must protect/],
+  ]) {
+    const mutated = original.replace(anchor, replacement);
+    assert.notEqual(mutated, original, 'missing right-slot first-tap mutation anchor ' + anchor);
+    assert.throws(() => checkInputOverlayRightFocusRestore(mutated), failure);
+  }
   // 侧栏行内投影：错值也认、或唯一性不再校验 ⇒ fixture 必须红。
   const rowIgnoresTarget = original.replace(
     "if (readHeroOptionsAttr(marker, SIDEBAR_SESSION_ROW_ATTR) !== sessionId) {",

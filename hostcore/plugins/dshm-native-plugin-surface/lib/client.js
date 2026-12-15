@@ -11362,6 +11362,7 @@ function inputRightAnchorValue(value) { return inputSideAnchorValue(value); }
 function applyInputOverlayMode(ctx) {
 	activeMode = MODE_INPUT_OVERLAY;
 	const sessionId = readSessionId();
+	let rightPressPoint = null;
 	const state = {
 		sessionId,
 		opened: false,
@@ -11376,6 +11377,10 @@ function applyInputOverlayMode(ctx) {
 		snapshot() { return inputOverlaySnapshot(state); },
 		dismissIfOutside(x, y) {
 			if (!Number.isFinite(x) || !Number.isFinite(y) || state.sessionId.length === 0) return false;
+			// 原生 Down 的异步检查到达时，按钮可能已被编辑器替换，旧命中区随之消失。
+			// 同一次真实按下仍属槽内，沿用原生 requestInputOverlayDismiss 的坐标容差。
+			if (rightPressPoint !== null && Date.now() <= rightPressPoint.deadline
+				&& Math.abs(rightPressPoint.x - x) <= 3 && Math.abs(rightPressPoint.y - y) <= 3) return false;
 			const snapshot = inputOverlaySnapshot(state);
 			if (snapshot.sessionId !== state.sessionId || !Array.isArray(snapshot.portals)
 				|| !Array.isArray(snapshot.controls)) return false;
@@ -11486,6 +11491,17 @@ function applyInputOverlayMode(ctx) {
 		let rightPointerAt = 0;
 		let rightPointerTarget = null;
 		let rightPointerItem = null;
+		// 点击聚焦保护（与 hasFocus 初值、window blur 均无关）：ArkWeb 先发 pointerdown，点击后右槽同项
+		// 新挂载可编辑节点刚 focusin 就收到 relatedTarget 为空/body 的伪 blur/focusout。
+		// 只在 pointerdown 后 300ms 内、同右槽同 item、点击前非可编辑、点击后新可编辑节点上拦截并复用旧恢复。
+		let rightPressAt = 0;
+		let rightPressEditable = false;
+		let rightPressActive = null;
+		let rightGuardTarget = null;
+		let rightGuardItem = null;
+		let rightGuardDeadline = 0;
+		let rightGuardRestoreArmed = false;
+		let rightGuardForceRefocus = false;
 		const stopRightFocusTimer = () => {
 			if (rightFocusTimer !== -1) { clearTimeout(rightFocusTimer); rightFocusTimer = -1; }
 		};
@@ -11496,6 +11512,17 @@ function applyInputOverlayMode(ctx) {
 			rightFocusTarget = null;
 			rightFocusItem = null;
 			rightFocusDeadline = 0;
+			rightGuardRestoreArmed = false;
+			rightGuardForceRefocus = false;
+		};
+		const clearRightPressGuard = () => {
+			rightPressPoint = null;
+			rightPressAt = 0;
+			rightPressEditable = false;
+			rightPressActive = null;
+			rightGuardTarget = null;
+			rightGuardItem = null;
+			rightGuardDeadline = 0;
 		};
 		const clearRightPointer = () => {
 			rightPointerAt = 0;
@@ -11544,6 +11571,31 @@ function applyInputOverlayMode(ctx) {
 			}
 			return false;
 		};
+		const rightDocumentFocused = () => {
+			try {
+				if (typeof document === 'undefined' || document === null) return false;
+				if (typeof document.hasFocus !== 'function') return true;
+				return document.hasFocus() === true;
+			} catch (error) { return false; }
+		};
+		const rightIsEditable = (node) => {
+			if (node === null || node === undefined || typeof node !== 'object') return false;
+			if (node.nodeType !== undefined && node.nodeType !== 1) return false;
+			if (node.isConnected === false) return false;
+			const tag = typeof node.tagName === 'string' ? node.tagName.toUpperCase() : '';
+			if (tag === 'INPUT') {
+				if (node.disabled === true || node.readOnly === true) return false;
+				const type = typeof node.type === 'string' && node.type.length > 0 ? node.type.toLowerCase() : 'text';
+				return type !== 'hidden' && type !== 'button' && type !== 'submit' && type !== 'reset'
+					&& type !== 'checkbox' && type !== 'radio' && type !== 'file' && type !== 'image'
+					&& type !== 'range' && type !== 'color';
+			}
+			if (tag === 'TEXTAREA') return node.disabled !== true && node.readOnly !== true;
+			if (node.isContentEditable === true) return true;
+			let editable = null;
+			try { editable = typeof node.getAttribute === 'function' ? node.getAttribute('contenteditable') : null; } catch (error) { editable = null; }
+			return editable !== null && editable !== undefined && editable !== 'false';
+		};
 		const rightFocusSettled = () => {
 			const active = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
 			if (active === null || active === undefined) return false;
@@ -11556,6 +11608,8 @@ function applyInputOverlayMode(ctx) {
 			rightFocusTarget = target;
 			rightFocusItem = item;
 			rightFocusDeadline = Date.now() + INPUT_RIGHT_FOCUS_RETRY_WINDOW_MS;
+			rightGuardRestoreArmed = false;
+			rightGuardForceRefocus = false;
 			const sequence = rightFocusSequence;
 			rightFocusTimer = setTimeout(() => restoreRightFocus(sequence), delay);
 		};
@@ -11568,10 +11622,14 @@ function applyInputOverlayMode(ctx) {
 			const target = rightFocusTarget;
 			if (target === null) return;
 			if (target.isConnected !== true) { clearRightFocusRestore(); return; }
-			if (rightFocusSettled()) { clearRightFocusRestore(); return; }
+			const forceRefocus = rightGuardForceRefocus;
+			rightGuardForceRefocus = false;
+			// 点击聚焦保护拦下的伪失焦：即使 DOM 仍把原编辑器当 activeElement，也要把焦点真正还给它一次。
+			if (rightFocusSettled() && !forceRefocus) { clearRightFocusRestore(); return; }
 			const active = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
 			// 另一个真实控件已经拿到焦点（用户点别处/切换焦点，或原组件内部重挂了新焦点）：不再抢回来。
-			if (!rightIsRestingFocus(active)) { clearRightFocusRestore(); return; }
+			// 唯一例外：点击聚焦保护强制还焦时，DOM 仍把原编辑器当 activeElement 也要真正 focus 一次。
+			if (!rightIsRestingFocus(active) && !(forceRefocus && (active === target || rightNodeContains(target, active)))) { clearRightFocusRestore(); return; }
 			if (Date.now() > rightFocusDeadline) { clearRightFocusRestore(); return; }
 			try {
 				target.focus({ preventScroll: true });
@@ -11590,16 +11648,54 @@ function applyInputOverlayMode(ctx) {
 			return item !== null && rightPointerItem !== null && item === rightPointerItem;
 		};
 		const noteRightPointer = (event) => {
-			const target = event !== null && typeof event === 'object' ? event.target : null;
+			const node = event !== null && typeof event === 'object' ? event.target : null;
+			const target = node && node.nodeType === 3 ? node.parentElement : node;
 			// 任何新的 pointerdown 都取消旧目标的重试；点左键之外/键外控件也不许旧编辑框再夺焦。
+			clearRightPressGuard();
 			clearRightFocusRestore();
 			if (rightSlotOf(target) === null) { clearRightPointer(); return; }
 			rightPointerAt = Date.now();
 			rightPointerTarget = target;
 			rightPointerItem = rightItemOf(target);
+			rightPressAt = rightPointerAt;
+			rightPressEditable = rightIsEditable(target);
+			rightPressActive = typeof document !== 'undefined' && document !== null ? document.activeElement : null;
+			if (event.isTrusted === true && rightPointerItem !== null && !rightPressEditable
+				&& Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+				rightPressPoint = { x: event.clientX, y: event.clientY, deadline: rightPressAt + INPUT_RIGHT_BEND_WINDOW_MS };
+			}
+		};
+		const suppressRightPressFocusLoss = (event) => {
+			if (rightGuardTarget === null) return false;
+			const now = Date.now();
+			const release = () => {
+				const armed = rightGuardRestoreArmed;
+				clearRightPressGuard();
+				if (armed) clearRightFocusRestore();
+				return false;
+			};
+			if (now > rightGuardDeadline || rightGuardTarget.isConnected !== true) return release();
+			const target = event !== null && typeof event === 'object' ? event.target : null;
+			if (target === null || target === undefined || rightSlotOf(target) === null) return false;
+			if (target !== rightGuardTarget && !rightNodeContains(rightGuardTarget, target)) return false;
+			const related = event !== null && typeof event === 'object' ? event.relatedTarget : null;
+			// 真实换控件：relatedTarget 指向别的控件时绝不拦、也不恢复，把提交语义完整留给插件。
+			if (related !== null && related !== undefined && related !== target && !rightIsRestingFocus(related)) return release();
+			if (!rightIsEditable(rightGuardTarget) || rightItemOf(rightGuardTarget) !== rightGuardItem) return release();
+			const active = document.activeElement;
+			if (!rightIsRestingFocus(active) && !rightNodeContains(rightGuardTarget, active)) return release();
+			if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+			armRightFocusRestore(rightGuardTarget, rightGuardItem, 0);
+			rightGuardRestoreArmed = true;
+			rightGuardForceRefocus = true;
+			return true;
 		};
 		const keepRightFocus = (event) => {
+			if (suppressRightPressFocusLoss(event)) return;
 			if (!rightWindowBlurred) return;
+			// 真窗口失焦（document.hasFocus()===false）必须把失焦与提交完整留给插件；旧夹具无 hasFocus 时保持旧恢复。
+			if (!rightDocumentFocused()) { rightWindowBlurred = false; return; }
+			if (!rightIsRestingFocus(event.relatedTarget)) return;
 			if (Date.now() - rightPointerAt > INPUT_RIGHT_BEND_WINDOW_MS) return;
 			const target = event !== null && typeof event === 'object' ? event.target : null;
 			if (rightSlotOf(target) === null) return;
@@ -11608,16 +11704,64 @@ function applyInputOverlayMode(ctx) {
 			const item = rightItemOf(target);
 			armRightFocusRestore(target, item !== null ? item : rightPointerItem, 0);
 		};
-		const noteRightFocusIn = (event) => {
-			if (rightFocusTarget === null && rightFocusItem === null && rightFocusTimer === -1) return;
+		const keepRightBlur = (event) => {
+			suppressRightPressFocusLoss(event);
+		};
+		// window capture 比 React 根容器更早：伪 blur/focusout 在交给插件前就拦下。
+		const keepRightEarlyFocusLoss = (event) => {
 			const target = event !== null && typeof event === 'object' ? event.target : null;
+			if (target === null || target === undefined || target === window) return;
+			suppressRightPressFocusLoss(event);
+		};
+		const noteRightFocusIn = (event) => {
+			const target = event !== null && typeof event === 'object' ? event.target : null;
+			if (target !== null && target !== undefined) {
+				const now = Date.now();
+				// focusin 时即定位：pointerdown 可能是 SVG path，点击后 wrapper 被换，但真实 [data-slot-item] 同一个。
+				if (rightGuardTarget === null && rightPressAt !== 0 && now - rightPressAt >= 0
+					&& now - rightPressAt <= INPUT_RIGHT_BEND_WINDOW_MS && rightPressEditable !== true
+					&& rightPointerItem !== null && rightItemOf(target) === rightPointerItem
+					&& rightIsEditable(target)
+					&& target !== rightPressActive && !rightNodeContains(rightPointerTarget, target)) {
+					rightGuardTarget = target;
+					rightGuardItem = rightPointerItem;
+					rightGuardDeadline = rightPressAt + INPUT_RIGHT_BEND_WINDOW_MS;
+				}
+				if (rightGuardTarget !== null && target !== rightGuardTarget
+					&& !rightNodeContains(rightGuardTarget, target) && !rightIsRestingFocus(target)) {
+					clearRightPressGuard();
+				}
+			}
+			if (rightFocusTarget === null && rightFocusItem === null && rightFocusTimer === -1) return;
 			if (target === null || target === undefined) return;
 			// 宿主交接可能把焦点退回 body；真正落到别的控件（或原组件内部重挂的新焦点）都让旧重试作废。
 			if (rightIsRestingFocus(target)) return;
 			clearRightFocusRestore();
 		};
-		const noteRightWindowBlur = () => { rightWindowBlurred = true; };
-		const noteRightWindowFocus = () => {
+		const noteRightKey = (event) => {
+			if (event === null || typeof event !== 'object') return;
+			const key = event.key;
+			if (key !== 'Tab' && key !== 'Escape' && key !== 'Esc' && key !== 'Enter') return;
+			clearRightPressGuard();
+			clearRightPointer();
+			clearRightFocusRestore();
+		};
+		const noteRightWindowBlur = (event) => {
+			// capture=true 也会收到子节点冒上来的 blur：只有 target 是 window（旧夹具无 target）才算真窗口失焦。
+			if (event !== null && typeof event === 'object' && event.target !== undefined && event.target !== null
+				&& event.target !== window) return;
+			rightWindowBlurred = true;
+			const armed = rightGuardRestoreArmed;
+			clearRightPressGuard();
+			if (armed) clearRightFocusRestore();
+		};
+		const noteRightWindowFocus = (event) => {
+			if (event !== null && typeof event === 'object' && event.target !== undefined && event.target !== null
+				&& event.target !== window) {
+				// 捕获原始 focus，即使插件在 document 之前截断 focusin 也能锁定编辑节点。
+				noteRightFocusIn(event);
+				return;
+			}
 			rightWindowBlurred = false;
 			if (rightFocusTarget === null) return;
 			if (rightFocusTarget.isConnected !== true) { clearRightFocusRestore(); return; }
@@ -11630,7 +11774,13 @@ function applyInputOverlayMode(ctx) {
 		};
 		document.addEventListener('pointerdown', noteRightPointer, true);
 		document.addEventListener('focusout', keepRightFocus, true);
+		document.addEventListener('blur', keepRightBlur, true);
 		document.addEventListener('focusin', noteRightFocusIn, true);
+		document.addEventListener('keydown', noteRightKey, true);
+		window.addEventListener('pointerdown', noteRightPointer, true);
+		window.addEventListener('keydown', noteRightKey, true);
+		window.addEventListener('blur', keepRightEarlyFocusLoss, true);
+		window.addEventListener('focusout', keepRightEarlyFocusLoss, true);
 		window.addEventListener('blur', noteRightWindowBlur, true);
 		window.addEventListener('focus', noteRightWindowFocus, true);
 
@@ -11668,9 +11818,16 @@ function applyInputOverlayMode(ctx) {
 			stopBind();
 			document.removeEventListener('pointerdown', noteRightPointer, true);
 			document.removeEventListener('focusout', keepRightFocus, true);
+			document.removeEventListener('blur', keepRightBlur, true);
 			document.removeEventListener('focusin', noteRightFocusIn, true);
+			document.removeEventListener('keydown', noteRightKey, true);
+			window.removeEventListener('pointerdown', noteRightPointer, true);
+			window.removeEventListener('keydown', noteRightKey, true);
+			window.removeEventListener('blur', keepRightEarlyFocusLoss, true);
+			window.removeEventListener('focusout', keepRightEarlyFocusLoss, true);
 			window.removeEventListener('blur', noteRightWindowBlur, true);
 			window.removeEventListener('focus', noteRightWindowFocus, true);
+			clearRightPressGuard();
 			clearRightFocusRestore();
 			clearRightPointer();
 			rightWindowBlurred = false;
