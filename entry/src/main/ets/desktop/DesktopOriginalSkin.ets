@@ -1,8 +1,9 @@
+import type { DesktopSkinAssets } from './DesktopSkinVisualCache';
 import { webview } from '@kit.ArkWeb';
 import { emitter } from '@kit.BasicServicesKit';
 import { url } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { getBoolean, getString, parseJson, RpcCancellation } from 'connection';
+import { getArray, getBoolean, getString, parseJson, RpcCancellation } from 'connection';
 import { DesktopHostActions, desktopHostItems } from './DesktopHostActions';
 import { desktopNativePluginOrigin, desktopNativePluginTarget } from './DesktopNativePluginSurface';
 import { DESKTOP_WORKSPACE_SKIN_IMAGE_CHARS, DESKTOP_WORKSPACE_SKIN_READ,
@@ -58,12 +59,67 @@ function isSkinPlugin(moduleName: string): boolean {
   return moduleName.includes(SKIN_PLUGIN_SEGMENT);
 }
 
+/** 缓存和实采使用同一套原生背景绘制，均不参与命中。 */
+@Component
+export struct DesktopSkinBackground {
+  @Prop backdrop: string = '';
+  @Prop trim: string = '';
+  onBackdropResult: (source: string, ok: boolean) => void = (): void => {};
+
+  @Builder
+  private BackgroundImageLayer(source: string) {
+    Image(source)
+      .width('100%')
+      .height('100%')
+      .objectFit(ImageFit.Cover)
+      .opacity(0.36)
+      .draggable(false)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no-hide-descendants')
+      .onComplete((): void => { this.onBackdropResult(source, true); })
+      .onError((): void => { this.onBackdropResult(source, false); })
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Top }) {
+      if (this.backdrop.length > 0) {
+        // 原版背景铺满，降低不透明度保证上方原生文字仍然耐读。
+        this.BackgroundImageLayer(this.backdrop)
+      }
+      if (this.trim.length > 0) {
+        // 复用插件的横向平铺方式，把装饰限定在原生会话标题区内。
+        Column()
+          .width('100%')
+          .height(36)
+          .backgroundImage(this.trim, ImageRepeat.X)
+          .backgroundImageSize({ height: 149 })
+          .backgroundImagePosition({ x: 0, y: -4 })
+          .clip(true)
+          .opacity(0.42)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no-hide-descendants')
+      }
+    }
+    .width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+    .accessibilityLevel('no-hide-descendants')
+  }
+}
+
 @Component
 export struct DesktopOriginalSkin {
   @Prop @Watch('reload') launchUrl: string = '';
   @Prop @Watch('reload') appearance: string = '';
+  @Prop @Watch('reload') accountEpoch: number = 0;
+  @Prop @Watch('workspaceBecameReady') workspaceReady: boolean = true;
+  @Prop previewVisible: boolean = false;
+  private awaitingBackdrop: boolean = false;
   @Prop @Watch('pluginManagerChanged') pluginManagerEpoch: number = 0;
   host?: DesktopHostActions;
+  // 清单校验只确认身份；空集合撤销旧图；实采成功才允许写入。
+  onVisual: (host: DesktopHostActions, mode: string, epoch: number, plugins: string,
+    assets: DesktopSkinAssets | undefined, managerEpoch: number) => void = (): void => {};
+  private cachePlugins: string = '';
+  private verifyingPlugins: boolean = false;
   /** 背景收口成功时把同一代的实际侧栏顶饰与输入框花边交回宿主；默认空操作。 */
   onArtwork: (artwork: DesktopOriginalSkinArtwork) => void = (): void => {};
 
@@ -92,6 +148,8 @@ export struct DesktopOriginalSkin {
   private artworkComposerLace: string = '';
   private pluginManagerRead?: RpcCancellation;
   private knownEnabled?: boolean;
+  private enabledSkinSet: string = '';
+  private warmRetry: boolean = false;
   private storageInvalidationCallback: ((data: emitter.GenericEventData<string>) => void) | undefined = undefined;
 
   aboutToAppear(): void {
@@ -151,7 +209,7 @@ export struct DesktopOriginalSkin {
     hilog.debug(SKIN_DIAG_DOMAIN, SKIN_DIAG_TAG,
       'storage invalidation accepted enabledKnown=%{public}s revision=%{public}d samplerMounted=%{public}s',
       String(this.knownEnabled !== undefined), this.storageRevision, String(this.webMounted));
-    if (this.webMounted) { return; }
+    if (this.webMounted || this.verifyingPlugins) { return; }
     this.scheduleStorageRefresh(generation, host, launchUrl, appearance, 100);
   }
 
@@ -180,6 +238,9 @@ export struct DesktopOriginalSkin {
 
   /** 换宿主 / 换地址 / 换外观都从零开始：旧代次立刻作废，旧图先清掉。 */
   private reload(): void {
+    this.awaitingBackdrop = false;
+    this.verifyingPlugins = false;
+    this.warmRetry = false;
     this.stop();
     if (this.storageRefreshTimer >= 0) {
       clearTimeout(this.storageRefreshTimer);
@@ -214,6 +275,14 @@ export struct DesktopOriginalSkin {
     setTimeout((): void => { this.checkPlugin(generation, host, launchUrl, appearance); }, 0);
   }
 
+  /** 仅在预读未成功时补偿原来的 ready 时机。禁用、成功和在途采样均不重复。 */
+  private workspaceBecameReady(): void {
+    if (this.workspaceReady && this.warmRetry && !this.webMounted) {
+      this.warmRetry = false;
+      this.reload();
+    }
+  }
+
   /** Host 重连或插件管理器事件都先比较真实启用位，重复事件不重采。 */
   private pluginManagerChanged(): void {
     const generation: number = this.generation;
@@ -229,6 +298,8 @@ export struct DesktopOriginalSkin {
     this.pluginManagerRead?.cancel();
     const cancellation: RpcCancellation = new RpcCancellation();
     this.pluginManagerRead = cancellation;
+    this.verifyingPlugins = true;
+    this.warmRetry = false;
     this.probe(generation, host, launchUrl, appearance, cancellation).catch((): void => {});
   }
 
@@ -249,16 +320,69 @@ export struct DesktopOriginalSkin {
     this.onArtwork({ swag: swag, corner: corner, composerLace: composerLace });
   }
 
+  private notifyVisual(plugins: string, assets?: DesktopSkinAssets): void {
+    const host = this.host;
+    if (this.alive && host !== undefined) {
+      this.onVisual(host, this.appearance, this.accountEpoch, plugins, assets, this.pluginManagerEpoch);
+    }
+  }
+
   /** 只认已启用、同代次的皮肤插件；插件不在就什么都不挂。 */
   private async probe(generation: number, host: DesktopHostActions, launchUrl: string,
     appearance: string, cancellation: RpcCancellation): Promise<void> {
+    const warming: boolean = !this.workspaceReady;
+    let checked: boolean = false;
     try {
       const result = await host.call('pluginManager/listPlugins', {}, SKIN_TIMEOUT_MS, undefined, undefined, cancellation);
       if (!this.current(generation, host, launchUrl, appearance) || cancellation.cancelled || !result.ok) {
         return;
       }
-      const enabled: boolean = desktopHostItems(result).some((row: Object): boolean =>
+      const enabledSkins: Object[] = desktopHostItems(result).filter((row: Object): boolean =>
         isSkinPlugin(getString(row, 'moduleName') ?? '') && getBoolean(row, 'enabled') === true);
+      const enabled: boolean = enabledSkins.length > 0;
+      // 当前 Host 的 listPlugins 只有 entryId，版本来自 listBundles 的唯一启用行。
+      const identities: string[] = [];
+      const versions = enabledSkins.map((row: Object): string => getString(row, 'version') ?? '');
+      let bundles: Object[] = [];
+      if (enabledSkins.some((row: Object, index: number): boolean =>
+        !versions[index] && !!getString(row, 'entryId'))) {
+        try {
+          const resultBundles = await host.call('pluginManager/listBundles', {}, SKIN_TIMEOUT_MS,
+            undefined, undefined, cancellation);
+          if (resultBundles.ok) { bundles = desktopHostItems(resultBundles); }
+        } catch (_) {}
+        if (!this.current(generation, host, launchUrl, appearance) || cancellation.cancelled) { return; }
+      }
+      let verified: boolean = enabled;
+      enabledSkins.forEach((row: Object, index: number): void => {
+        const moduleName: string = getString(row, 'moduleName') ?? '';
+        const entryId: string = getString(row, 'entryId') ?? '';
+        let version: string = versions[index];
+        let bundleName: string = '';
+        if (!version && entryId) {
+          const matches = bundles.filter((bundle: Object): boolean =>
+            getBoolean(bundle, 'enabled') === true && (getArray(bundle, 'rows') ?? []).some((part: Object): boolean =>
+              getString(part, 'entryId') === entryId && getString(part, 'moduleName') === moduleName));
+          if (matches.length === 1) {
+            version = getString(matches[0], 'version') ?? '';
+            bundleName = getString(matches[0], 'name') ?? '';
+          }
+          if (!bundleName) { verified = false; }
+        }
+        if (!version.trim()) { verified = false; }
+        identities.push(JSON.stringify([moduleName, entryId, bundleName, version]));
+      });
+      const nextSet: string = JSON.stringify(identities.sort());
+      this.cachePlugins = verified ? nextSet : '';
+      checked = true;
+      this.notifyVisual(this.cachePlugins);
+      // 同为启用也可能已换包或升级。先摘旧 Web 和图，再按新代次复查，避免旧回调覆盖新图。
+      if (this.knownEnabled === true && enabled && this.enabledSkinSet !== nextSet) {
+        this.notifyVisual('');
+        this.reload();
+        return;
+      }
+      this.enabledSkinSet = nextSet;
       const previousEnabled: boolean | undefined = this.knownEnabled;
       const changed: boolean = previousEnabled !== undefined && previousEnabled !== enabled;
       this.knownEnabled = enabled;
@@ -268,6 +392,8 @@ export struct DesktopOriginalSkin {
       if (previousEnabled !== undefined && !changed && this.webMounted) { return; }
       if (previousEnabled !== undefined && !changed && !this.storageDirty) { return; }
       if (!enabled) {
+        this.verifyingPlugins = false;
+        this.awaitingBackdrop = false;
         this.stop();
         this.generation += 1;
         this.documentEpoch += 1;
@@ -287,6 +413,16 @@ export struct DesktopOriginalSkin {
       this.mountProbe(generation, launchUrl);
     } catch (_) {
       // 插件清单读不到时保留原生背景，不弹任何额外 UI。
+    } finally {
+      if (this.current(generation, host, launchUrl, appearance) && !cancellation.cancelled) {
+        this.verifyingPlugins = false;
+        if (!checked && (!warming || this.knownEnabled !== undefined)) { this.notifyVisual(''); }
+      }
+      if (warming && this.current(generation, host, launchUrl, appearance) &&
+        !cancellation.cancelled && this.knownEnabled === undefined) {
+        this.warmRetry = true;
+        this.workspaceBecameReady();
+      }
     }
   }
 
@@ -300,6 +436,7 @@ export struct DesktopOriginalSkin {
     this.controller = new webview.WebviewController();
     this.deadline = Date.now() + SKIN_TIMEOUT_MS;
     this.sampleStorageRevision = this.storageRevision;
+    this.warmRetry = !this.workspaceReady;
     this.webMounted = true;
     hilog.debug(SKIN_DIAG_DOMAIN, SKIN_DIAG_TAG,
       'sampler started generation=%{public}d dirty=%{public}s clearMissing=%{public}s',
@@ -338,6 +475,10 @@ export struct DesktopOriginalSkin {
   }
 
   private discard(): void {
+    if (this.storageRevision !== this.sampleStorageRevision && this.storageDirty) {
+      this.retryStorageSample();
+      return;
+    }
     this.stop();
     this.webMounted = false;
     this.controllerAttached = false;
@@ -346,6 +487,8 @@ export struct DesktopOriginalSkin {
     this.origin = '';
     this.target = '';
     this.scheduleDirtyRetry();
+    if (!this.warmRetry) { this.notifyVisual(''); }
+    this.workspaceBecameReady();
   }
 
   private retryStorageSample(): void {
@@ -440,6 +583,25 @@ export struct DesktopOriginalSkin {
     }
   }
 
+  private backdropResult(source: string, ok: boolean): void {
+    if (!this.alive || !this.awaitingBackdrop || this.backdrop !== source) { return; }
+    this.awaitingBackdrop = false;
+    if (this.storageDirty || this.sampleStorageRevision !== this.storageRevision) { return; }
+    if (!ok) {
+      this.backdrop = '';
+      this.trim = '';
+      this.emitArtwork('', '', '');
+      this.notifyVisual('');
+      return;
+    }
+    this.publishArtwork();
+  }
+
+  private publishArtwork(): void {
+    this.notifyVisual(this.cachePlugins, { backdrop: this.backdrop, trim: this.trim, swag: this.artworkSwag,
+      corner: this.artworkCorner, composerLace: this.artworkComposerLace });
+  }
+
   private consume(text: string): void {
     const parsed: Object | undefined = parseJson(text);
     const value: Object | undefined = typeof parsed === 'string' ? parseJson(parsed) : parsed;
@@ -459,12 +621,14 @@ export struct DesktopOriginalSkin {
       }
       this.storageDirty = false;
       this.storageRetryRevision = -1;
+      this.awaitingBackdrop = false;
+      this.notifyVisual('');
       this.backdrop = '';
       this.trim = '';
       this.emitArtwork('', '', '');
       return;
     }
-    if (state !== 'ready') {
+    if (this.verifyingPlugins || state !== 'ready') {
       return;
     }
     const backdrop: string = skinImage(getString(value, 'backdrop') ?? '');
@@ -488,11 +652,15 @@ export struct DesktopOriginalSkin {
     this.readyDoc = false;
     this.origin = '';
     this.target = '';
+    this.warmRetry = false;
+    // 旧图继续独占显示，实采背景解码回调后才通知宿主切换。同一来源不会重复触发 onComplete。
+    this.awaitingBackdrop = this.previewVisible && (this.awaitingBackdrop || this.backdrop !== backdrop);
     this.backdrop = backdrop;
     this.trim = trim;
     this.emitArtwork(swag, corner, composerLace);
     this.storageDirty = false;
     this.storageRetryRevision = -1;
+    if (!this.awaitingBackdrop) { this.publishArtwork(); }
     hilog.debug(SKIN_DIAG_DOMAIN, SKIN_DIAG_TAG,
       'sampler result ready backdrop=%{public}s trim=%{public}s swag=%{public}s lace=%{public}s',
       String(backdrop.length > 0), String(trim.length > 0), String(swag.length > 0), String(composerLace.length > 0));
@@ -594,30 +762,9 @@ export struct DesktopOriginalSkin {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
-      if (this.backdrop.length > 0) {
-        // 原版背景铺满，降低不透明度保证上方原生文字仍然耐读。
-        Image(this.backdrop)
-          .width('100%')
-          .height('100%')
-          .objectFit(ImageFit.Cover)
-          .opacity(0.36)
-          .draggable(false)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no-hide-descendants')
-      }
-      if (this.trim.length > 0) {
-        // 复用插件的横向平铺方式，把装饰限定在原生会话标题区内。
-        Column()
-          .width('100%')
-          .height(36)
-          .backgroundImage(this.trim, ImageRepeat.X)
-          .backgroundImageSize({ height: 149 })
-          .backgroundImagePosition({ x: 0, y: -4 })
-          .clip(true)
-          .opacity(0.42)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no-hide-descendants')
-      }
+      DesktopSkinBackground({ backdrop: this.backdrop, trim: this.trim,
+        onBackdropResult: (source: string, ok: boolean): void => { this.backdropResult(source, ok); } })
+        .opacity(this.previewVisible ? 0 : 1)
       if (this.webMounted) {
         this.probeWeb(this.controller, this.generation)
       }

@@ -31,9 +31,7 @@ import { DESKTOP_PERMISSION_SETTINGS_NS, DESKTOP_RECOMMENDATIONS_SETTINGS_NS,
   DESKTOP_SESSION_LOG_SETTINGS_NS } from './DesktopGeneralHostPreferences';
 import type { DesktopCodingToolsSnapshot } from './DesktopCodingTools';
 import { desktopAccountLocale } from './DesktopAccountClient';
-import { DESKTOP_COT_TRANSLATION_BUNDLE, DESKTOP_COT_TRANSLATION_NS, readDesktopCotTranslationLimits } from './DesktopCotTranslationSettingsModel';
-import { hilog } from '@kit.PerformanceAnalysisKit';
-import BuildProfile from 'BuildProfile';
+import { DESKTOP_COT_TRANSLATION_BUNDLE, DESKTOP_COT_TRANSLATION_NS } from './DesktopCotTranslationSettingsModel';
 import type { DesktopAccountNotice } from './DesktopAccountNotices';
 import { DesktopInteractions } from './DesktopInteractions';
 import type { DesktopInteraction } from './DesktopInteractions';
@@ -559,49 +557,6 @@ export class DesktopWorkspaceData {
     this.onTheme(theme);
   }
 
-  private cotProbeDone: boolean = false;
-
-  /**
-   * 【仅 DEBUG】启动自检：打一次 cotTranslation/limits，再用解析出的 provider 翻译一句样例。
-   *
-   * 目的：在 UI 交互不可靠的环境里判断翻译链路（RPC 契约、provider 可用性、translate 是否成功）。
-   * 只读 + 一次短文本翻译，不写入用户数据；release 不执行。
-   */
-  private async probeCotTranslation(): Promise<void> {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      const done = await this.probeCotTranslationOnce(attempt);
-      if (done) { return; }
-      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 6000); });
-    }
-  }
-
-  /** 返回 true 表示已拿到可用结果，不必再试。 */
-  private async probeCotTranslationOnce(attempt: number): Promise<boolean> {
-    try {
-      const probe = await this.actions.call('cotTranslation/limits', {});
-      hilog.info(0x0000, 'DSHM-COT', 'probe#%{public}d limits ok=%{public}s body=%{public}s',
-        attempt, String(probe.ok), JSON.stringify(probe.value ?? {}).slice(0, 240));
-      if (!probe.ok) { hilog.info(0x0000, 'DSHM-COT', 'probe#%{public}d limits error=%{public}s', attempt, String(probe.error).slice(0, 120)); return false; }
-      const snapshot = probe.ok ? readDesktopCotTranslationLimits(probe.value) : undefined;
-      if (snapshot === undefined) {
-        hilog.info(0x0000, 'DSHM-COT', 'probe limits unparsable');
-        return true;
-      }
-      hilog.info(0x0000, 'DSHM-COT', 'probe provider=%{public}s available=%{public}s',
-        snapshot.provider, snapshot.availableProviders.join(','));
-      const reply = await this.actions.call('cotTranslation/translate', {
-        'sessionId': '', 'provider': snapshot.provider, 'targetLanguage': 'en', 'text': 'hello'
-      });
-      hilog.info(0x0000, 'DSHM-COT', 'probe translate ok=%{public}s out=%{public}s err=%{public}s',
-        String(reply.ok), String(reply.value).slice(0, 40), String(reply.error).slice(0, 60));
-      return true;
-    } catch (error) {
-      hilog.error(0x0000, 'DSHM-COT', 'probe threw %{public}s',
-        error instanceof Error ? error.message : String(error));
-      return false;
-    }
-  }
-
   private async readConversationPreferences(checkedPresetRevision: number = -1,
     checkedReasoningRevision: number = -1): Promise<void> {
     const version = ++this.conversationPreferencesVersion;
@@ -661,6 +616,10 @@ export class DesktopWorkspaceData {
       if (themeValue !== undefined) { this.onTheme(desktopThemeFrom(themeValue)); }
     }
     const language = getString(getRecord(locale, 'value'), 'preference') ?? 'system';
+    // 账号引导只依赖已核验的设置快照。主题回调可能切换宿主，通知前复核代次。
+    if (!this.active || version !== this.conversationPreferencesVersion) { return; }
+    this.onboarding.setLocale(language);
+    this.onboarding.observeSettings(result.value);
     this.reasoningSettingsRevision = Math.max(reasoningRevision, checkedReasoningRevision);
     /*
      * 设置快照里没有 cot-translation 的 namespace 行时，不代表插件没装：它可能只"声明"了命名空间
@@ -676,16 +635,10 @@ export class DesktopWorkspaceData {
     }
     this.actions.setReasoningTranslation(!translationEnabled ? undefined :
       { revision: Math.max(reasoningRevision, 0), locale: desktopAccountLocale(language) });
-    if (BuildProfile.DEBUG && !this.cotProbeDone) {
-      this.cotProbeDone = true;
-      await this.probeCotTranslation();
-    }
     if (this.accountLocalePreference !== language) {
       this.accountLocalePreference = language;
       this.onSessionMenuLanguage(language);
     }
-    this.onboarding.setLocale(language);
-    this.onboarding.observeSettings(result.value);
     this.codingTools.observeSettings(result.value);
     this.interactions.setLocale(desktopAccountLocale(language));
     this.accountNotices.setLocale(language);

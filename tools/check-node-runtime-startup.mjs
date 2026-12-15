@@ -11,6 +11,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 
 const ROOT = process.cwd();
 const FILE = 'hostruntime/src/main/cpp/dshhost.cc';
@@ -59,11 +61,14 @@ function bootFlow(entrySource) {
   if (start === -1 || end === -1) return;
   const method = entrySource.slice(start, end);
   const rejectedStart = method.lastIndexOf('}).catch(');
-  const startFailure = method.indexOf('const message: string = s.note.length');
-  if (startFailure === -1 || rejectedStart <= startFailure) return;
+  const handlers = method.lastIndexOf('.then(', rejectedStart);
+  const success = method.indexOf('if (s.ok && s.handle !== null)', handlers);
+  const startFailure = method.indexOf('} else {', success);
+  if (handlers < 0 || success < handlers || startFailure <= success || rejectedStart <= startFailure) return;
   return {
     start,
     end,
+    handlers: method.slice(handlers),
     resolvedFailure: method.slice(startFailure, rejectedStart),
     rejected: method.slice(rejectedStart)
   };
@@ -79,7 +84,36 @@ function withoutBootErrorWrite(entrySource, branch) {
     + entrySource.slice(flow.end);
 }
 
-function appProblems(entrySource, webSource) {
+// Execute the terminal handlers only. Resource resolution and storage stay local to this replay.
+async function verifyBootMessages(entrySource, flow) {
+  const start = entrySource.indexOf('  private hostNoteText(');
+  const end = entrySource.indexOf('\n  }', start);
+  if (start < 0 || end < 0) return false;
+  const note = entrySource.slice(start, end + 4);
+  const writes = [];
+  const code = 'class Ability {\n' + note + '\n replay(result) { return result' + flow.handlers + '\n}\n}\nnew Ability()';
+  const ability = runInNewContext(stripTypeScriptTypes(code), {
+    Error, earlyPublication: undefined, DOMAIN: 0, TAG: 'test', hilog: { warn() {}, error() {} },
+    KEY_CORE_INSTALLING: 'installing', KEY_HOST_BOOT_ERROR: 'dshHostBootError',
+    AppStorage: { setOrCreate(key, message) { if (key === 'dshHostBootError') writes.push(message); } }
+  });
+  const resource = { id: 1 };
+  ability.context = { resourceManager: { getStringSync(value) {
+    if (value === resource) return 'localized failure';
+    throw new Error('unavailable');
+  } } };
+  const fallback = '核心启动失败：未返回可用 Host';
+  for (const [value, expected] of [['plain failure', 'plain failure'], [resource, 'localized failure'],
+    ['', fallback], [{ id: 2 }, fallback], [new Error('runtime'), '核心启动失败：runtime']]) {
+    writes.length = 0;
+    await ability.replay(value instanceof Error ? Promise.reject(value) :
+      Promise.resolve({ ok: false, handle: null, note: value }));
+    if (writes.length !== 1 || writes[0] !== expected) return false;
+  }
+  return true;
+}
+
+async function appProblems(entrySource, webSource) {
   const problems = [];
   const keyDecl = "const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';";
   if (!entrySource.includes(keyDecl) || !webSource.includes(keyDecl)) {
@@ -89,6 +123,8 @@ function appProblems(entrySource, webSource) {
   if (!flow || !BOOT_ERROR_WRITE.test(flow.resolvedFailure)
     || !flow.rejected.includes('e instanceof Error') || !BOOT_ERROR_WRITE.test(flow.rejected)) {
     problems.push('Host 启动失败与异常必须发布到 KEY_HOST_BOOT_ERROR');
+  } else if (!await verifyBootMessages(entrySource, flow)) {
+    problems.push('Host 失败必须发布归一化后的可读消息，资源不可用时必须有非空回退');
   }
   if (!/@StorageProp\(KEY_HOST_BOOT_ERROR\) @Watch\('onHostBootErrorChanged'\)/.test(webSource)) {
     problems.push('WebApp 必须监听 Host 启动错误');
@@ -98,7 +134,7 @@ function appProblems(entrySource, webSource) {
   }
   return problems;
 }
-const appBase = appProblems(entry, web);
+const appBase = await appProblems(entry, web);
 console.log('# Node 原生启动契约');
 if (base.length === 0 && appBase.length === 0) {
   console.log('✅ runtimeVersion / startHost 先检查 node::Start；Host 失败会进入 ERROR。');
@@ -131,6 +167,16 @@ if (process.argv.includes('--self-test')) {
       entrySource: withoutBootErrorWrite(entry, 'rejected')
     },
     {
+      name: 'Host 返回 ResourceStr 时直接读取原始 note',
+      source: src,
+      entrySource: entry.replace('const note: string = this.hostNoteText(s.note);', 'const note: string = s.note;')
+    },
+    {
+      name: 'Host 资源解析失败时发布空消息',
+      source: src,
+      entrySource: entry.replace("note.length > 0 ? note : '核心启动失败：未返回可用 Host'", 'note')
+    },
+    {
       name: 'WebApp 不监听 Host 启动错误',
       source: src,
       entrySource: entry,
@@ -146,7 +192,7 @@ if (process.argv.includes('--self-test')) {
     }
     const problems = [
       ...collectProblems(arm.source),
-      ...appProblems(arm.entrySource ?? entry, arm.webSource ?? web)
+      ...await appProblems(arm.entrySource ?? entry, arm.webSource ?? web)
     ];
     if (problems.length === 0) {
       failed += 1;

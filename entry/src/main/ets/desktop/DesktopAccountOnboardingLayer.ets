@@ -11,6 +11,7 @@ type OnboardingConfirmation = 'credit' | 'credit-skip' | 'skip';
 export struct DesktopAccountOnboardingLayer {
   @Prop view: DesktopOnboardingView = emptyDesktopOnboardingView();
   @Prop contentWidth: number = 0;
+  @Prop retainPreview: boolean = false;
   @Prop localePreference: string = 'system';
   controller?: DesktopAccountOnboardingState;
   onTopUp: (href: string) => void = (_href: string): void => {};
@@ -97,7 +98,8 @@ export struct DesktopAccountOnboardingLayer {
     }.key('desktopAccountOnboardingConfirm').width('100%').padding(18).alignItems(HorizontalAlign.Start)
   }
 
-  build() {
+  @Builder
+  private FullOnboarding() {
     Column() {
       Blank().height(38)
       if (this.view.loading) {
@@ -128,5 +130,25 @@ export struct DesktopAccountOnboardingLayer {
         }.width('100%').layoutWeight(1)
       }
     }.width('100%').height('100%').backgroundColor($r('app.color.workspace_canvas'))
+  }
+
+  build() {
+    if (this.retainPreview && this.view.visible && this.view.loading && !this.view.error && !this.view.busy) {
+      // 可见的工作台只作背景。加载提示避开中央正文，整窗仍阻断操作。
+      Column() {
+        Row({ space: 8 }) {
+          LoadingProgress().width(16).height(16).accessibilityLevel('no')
+          Text($r('app.string.desktop_account_onboarding_loading')).fontSize(Fs.SECONDARY)
+            .fontColor($r('sys.color.font_primary'))
+        }.key('desktopAccountOnboardingLoading').padding({ left: 14, right: 14, top: 9, bottom: 9 })
+          .backgroundColor($r('app.color.workspace_panel')).borderRadius(18)
+          .border({ width: 1, color: $r('app.color.workspace_border') })
+      }.width('100%').height('100%').padding({ top: 52, left: 12, right: 12 })
+        .backgroundColor(Color.Transparent)
+        .hitTestBehavior(HitTestMode.Block).focusable(true).defaultFocus(true)
+        .onKeyPreIme((event: KeyEvent): boolean => { event.stopPropagation(); return true; })
+    } else {
+      this.FullOnboarding()
+    }
   }
 }

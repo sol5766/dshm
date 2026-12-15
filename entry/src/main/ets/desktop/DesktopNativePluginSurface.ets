@@ -2445,6 +2445,10 @@ export struct DesktopNativePluginSurface {
   /** 最近一次交接给父级的原版行（仅用于变化比较）。 */
   private inlineMenuRowsEmitted: DesktopNativePluginMenuItem[] = [];
   private bridgeDeadline: number = 0;
+  private settingsHandshakeTimer: number = -1;
+  private settingsHandshakeSerial: number = 0;
+  private settingsHandshakeDeadline: number = 0;
+  private settingsStorageEpoch: number = -1;
   private pluginReloadTimer: number = -1;
 
   aboutToAppear(): void {
@@ -2466,10 +2470,12 @@ export struct DesktopNativePluginSurface {
   }
 
   aboutToDisappear(): void {
+    this.cancelSettingsHandshake();
     if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
     // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
     this.resetRowProjectionHeight();
+    this.withdrawMeasuredSlots();
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -3170,6 +3176,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private restart(): void {
+    this.cancelSettingsHandshake();
     this.refreshInputOverlayRecoveryScope();
     this.cancelInputOverlayRecovery(false);
     this.stop();
@@ -4046,6 +4053,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private snapshotScript(): string {
+    const earlySettings: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS && this.readyDoc === false;
     const nodeMode: string = this.conversationNodeMode() ? this.mode : '';
     const panelMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
     const sidebarMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
@@ -4089,8 +4097,11 @@ export struct DesktopNativePluginSurface {
         if (window.location.origin !== ${origin}) {
           return ${JSON.stringify(empty)};
         }
+        var earlySettings = ${earlySettings};
+        if (earlySettings && (window !== window.top ||
+            globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== "settings")) return ${JSON.stringify(empty)};
         var api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
-        if (!api || typeof api.snapshot !== "function" || (${requireFileViewer} && api.mode !== "file-viewer") ||
+        if (!api || (earlySettings && api.mode !== "settings") || typeof api.snapshot !== "function" || (${requireFileViewer} && api.mode !== "file-viewer") ||
             (${this.inputTriggerMode() ? 'true' : 'false'} && api.mode !== "input-trigger-menu") ||
             (${requireInputOverlay} && api.mode !== "input-overlay") ||
             (${measureFooter} && api.mode !== "sidebar-footer") ||
@@ -4101,7 +4112,9 @@ export struct DesktopNativePluginSurface {
           return ${JSON.stringify(empty)};
         }
         var value = api.snapshot();
-        if (!value || typeof value !== "object") {
+        if (!value || typeof value !== "object" || (earlySettings &&
+            (value.mode !== "settings" || value.ready !== true || value.error || value.closeRequested ||
+             !Array.isArray(value.sections) || value.sections.length === 0))) {
           return ${JSON.stringify(empty)};
         }
         // 注册探针没有 assistant-step 内容时 ready 仍为 false。只按桥模式和精确会话转发注册。
@@ -4468,6 +4481,83 @@ export struct DesktopNativePluginSurface {
     if (delegate !== undefined) {
       this.downloadDelegate = delegate;
     }
+  }
+
+  /** 仅设置页可在子资源尚未全部完成时，凭已挂载的正文和真实目录提前接管。 */
+  private beginSettingsHandshake(href: string): void {
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || !this.alive || !this.controllerAttached ||
+      this.readyDoc || this.surfaceState !== STATE_LOADING || !this.acceptDocument(href)) { return; }
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const serial: number = this.settingsHandshakeSerial;
+    this.settingsHandshakeDeadline = Date.now() + this.navigationTimeout();
+    this.settingsHandshakeTimer = setTimeout((): void => {
+      this.probeSettingsBridge(run, epoch, serial).catch((): void => {});
+    }, 120);
+  }
+
+  private cancelSettingsHandshake(): void {
+    this.settingsHandshakeSerial++;
+    if (this.settingsHandshakeTimer >= 0) { clearTimeout(this.settingsHandshakeTimer); }
+    this.settingsHandshakeTimer = -1;
+    this.settingsHandshakeDeadline = 0;
+  }
+
+  private async probeSettingsBridge(run: number, epoch: number, serial: number): Promise<void> {
+    if (!this.current(run, epoch) || serial !== this.settingsHandshakeSerial || this.readyDoc ||
+      !this.controllerAttached || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
+      this.surfaceState !== STATE_LOADING) { return; }
+    this.settingsHandshakeTimer = -1;
+    if (Date.now() >= this.settingsHandshakeDeadline) { return; }
+    const preset: string = this.presetSection;
+    let accepted: string = '';
+    try {
+      const href: string = this.controller.getUrl();
+      if (this.acceptDocument(href)) {
+        const script: string = `window === window.top && window.location.href === ${JSON.stringify(href)} ? ` +
+          `(${this.snapshotScript()}) : ""`;
+        const text: string = await this.controller.runJavaScript(script);
+        if (!this.current(run, epoch) || serial !== this.settingsHandshakeSerial || this.readyDoc) { return; }
+        const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
+        if (this.controller.getUrl() === href && this.acceptDocument(href) && preset === this.presetSection &&
+          snapshot.ready && !snapshot.closeRequested && !snapshot.error && snapshot.sections.length > 0 &&
+          (!preset || snapshot.sections.some((row: DesktopNativePluginSection): boolean => row.id === preset))) {
+          accepted = text;
+        }
+      }
+    } catch (_) {
+      // 桥尚未安装或正在导航。只在当前文档下重试，不延长 loadSurface 的导航期限。
+    }
+    if (!this.current(run, epoch) || serial !== this.settingsHandshakeSerial || this.readyDoc ||
+      !this.controllerAttached || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
+      this.surfaceState !== STATE_LOADING || Date.now() >= this.settingsHandshakeDeadline) { return; }
+    if (accepted.length > 0) {
+      this.activateSurfaceDocument(accepted);
+      return;
+    }
+    this.settingsHandshakeTimer = setTimeout((): void => {
+      this.probeSettingsBridge(run, epoch, serial).catch((): void => {});
+    }, 400);
+  }
+
+  /** 提前握手和正常 pageEnd 共用初始化。迟到的 pageEnd 只保留存储失效通知。 */
+  private activateSurfaceDocument(initial: string = ''): void {
+    if (!this.alive || this.readyDoc) { return; }
+    this.cancelSettingsHandshake();
+    this.readyDoc = true;
+    this.bridgeDeadline = Date.now() + (this.pageHost() ?
+      this.navigationTimeout() : BRIDGE_TIMEOUT_MS);
+    this.inputOverlayStateRetryDeadline = this.inputOverlayMode() ? this.bridgeDeadline : 0;
+    this.installScopedDownloadDelegate();
+    this.inputOverlayAnchorChanged();
+    this.inputOverlayRightAnchorChanged();
+    this.inputOverlayLeftAnchorChanged();
+    this.sendInputOverlayStateIfNeeded();
+    this.pushNodeGeometryOnDocument();
+    if (this.inputTriggerMode()) { this.sendInputTriggerUpdate(); }
+    this.startPolling();
+    if (initial.length > 0) { this.consume(initial); }
+    else { this.poll().catch((): void => {}); }
   }
 
   private stop(): void {
@@ -5675,7 +5765,28 @@ export struct DesktopNativePluginSurface {
     this.restart();
   }
 
+  // 文档失效时，原生父层也要撤回旧尺寸。否则后续空快照从 0 到 0，
+  // 不会再回调，页脚会留下空白，侧栏替换槽也无法恢复原生入口。
+  private withdrawMeasuredSlots(): void {
+    if (this.sidebarFooterHeight > 0) {
+      this.sidebarFooterHeight = 0;
+      this.onFooterHeight(0);
+    }
+    if (this.sidebarSlotHeight > 0) {
+      this.sidebarSlotHeight = 0;
+      this.onSlotHeight(0);
+    }
+    if (this.inputOverlayMode()) {
+      this.inputOverlayCaptureToken = '';
+      this.inputOverlayRightCaptureToken = '';
+      this.inputOverlayRegions = [];
+      this.publishInputOverlayRightWidth(0);
+      this.publishInputOverlayLeftWidth(0);
+    }
+  }
+
   private fail(): void {
+    this.cancelSettingsHandshake();
     if (this.nodeLaneMode()) {
       this.nodeAnchors = [];
       this.refreshNodeHitRects();
@@ -5725,10 +5836,7 @@ export struct DesktopNativePluginSurface {
     this.originalFallbackOnce = false;
     this.surfaceState = STATE_FAILED;
     this.cancelInputOverlayRecovery(true);
-    // 宿主已不可用：侧槽令牌作废、预留位收回，原生输入区不留一块点不到的空白。
-    this.inputOverlayRightCaptureToken = '';
-    this.publishInputOverlayRightWidth(0);
-    this.publishInputOverlayLeftWidth(0);
+    this.withdrawMeasuredSlots();
     if ((this.fileViewerMode() || this.inlineActionMenuMode()) && !this.closedOnce) {
       this.closedOnce = true;
       this.onClose();
@@ -6885,6 +6993,7 @@ export struct DesktopNativePluginSurface {
         this.loadSurface();
       })
       .onPageBegin((event: OnPageBeginEvent): void => {
+        this.cancelSettingsHandshake();
         // 失败时会把 src 退回 about:blank；那次 begin 不能把失败卡改回"加载中"。
         // 早退本身是正确的，但要留一行成因：否则「页面空注册」与「宿主拒绝加载」
         // 在冷启日志里都只是"什么都没发生"，排障只能靠猜（S-01）。
@@ -6905,33 +7014,25 @@ export struct DesktopNativePluginSurface {
         this.bodyReady = false;
         this.generalInlineHeight = 0;
         this.resetRowProjectionHeight();
+        this.withdrawMeasuredSlots();
         this.approvalContentHeight = 0;
         this.approvalExpired = false;
         this.inlineMenuActionConsumed = false;
         this.inlineMenuRowsEmitted = [];
         this.surfaceState = STATE_LOADING;
+        this.beginSettingsHandshake(event.url);
       })
       .onPageEnd((event: OnPageEndEvent): void => {
         if (!this.alive || !this.acceptDocument(event.url)) {
           return;
         }
-        if (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
+        if (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS &&
+          this.settingsStorageEpoch !== this.documentEpoch) {
+          this.settingsStorageEpoch = this.documentEpoch;
           hilog.debug(0x0D5A, 'DshNativePlugin', 'skin storage page-end invalidation revision=%{public}d', this.revision);
           emitter.emit(DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, { data: this.origin });
         }
-        this.readyDoc = true;
-        this.bridgeDeadline = Date.now() + (this.pageHost() ?
-          this.navigationTimeout() : BRIDGE_TIMEOUT_MS);
-        this.inputOverlayStateRetryDeadline = this.inputOverlayMode() ? this.bridgeDeadline : 0;
-        this.installScopedDownloadDelegate();
-        this.inputOverlayAnchorChanged();
-        this.inputOverlayRightAnchorChanged();
-        this.inputOverlayLeftAnchorChanged();
-        this.sendInputOverlayStateIfNeeded();
-        this.pushNodeGeometryOnDocument();
-        if (this.inputTriggerMode()) { this.sendInputTriggerUpdate(); }
-        this.startPolling();
-        this.poll().catch((): void => {});
+        this.activateSurfaceDocument();
       })
       .onErrorReceive((event: OnErrorReceiveEvent): void => {
         if (this.alive && event.request.isMainFrame()) {

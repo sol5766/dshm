@@ -82,7 +82,14 @@ export struct DesktopSidebarSlotMount {
     return this.widthVp > 0 ? this.widthVp : '100%';
   }
 
-  build() {
+  @BuilderParam nativeFallback: () => void = this.emptyFallback;
+
+  @Builder
+  emptyFallback() {
+  }
+
+  @Builder
+  private Projection() {
     // 【为什么根是 Stack 而不是 Column】探测期的 1vp 探测条不能参与父容器的 `Column(space: 2)` 布局：
     // 根高度在未测得内容时恒为 0，ArkWeb 仍以 1vp 存活（透明绘制、不裁剪、不拦截命中），
     // 于是"已注册但内容为空"的槽位对侧栏布局零贡献，和没有这块投影时逐像素一致；
@@ -122,5 +129,32 @@ export struct DesktopSidebarSlotMount {
       const rounded: number = Number.isFinite(next) && next > 0 ? Math.floor(next) : 0;
       if (this.stripWidth !== rounded) { this.stripWidth = rounded; }
     })
+  }
+
+  build() {
+    if (this.slotId === 'sidebar.workspaces') {
+      // 浏览区独占剩余高度。原版内容超过可见高度时仍能滚动到末尾。
+      Stack({ alignContent: Alignment.TopStart }) {
+        Scroll() {
+          this.Projection()
+        }.width('100%').height('100%').scrollBar(BarState.Auto)
+          .hitTestBehavior(this.slotHeight > 0 ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.slotHeight > 0 ? 'yes' : 'no-hide-descendants')
+        if (this.slotHeight <= 0) {
+          this.nativeFallback()
+        }
+      }.width('100%').height('100%')
+    } else if (this.slotId === 'sidebar.session.action' || this.slotId === 'sidebar.settings') {
+      // 注册只说明需要探测。保留可操作的原生节点，实测到非零高度才在同次布局中替换。
+      // 投影一直留在第一项，回退节点的增删不会重建 Web 或重新发起探测。
+      Column({ space: 0 }) {
+        this.Projection()
+        if (this.slotHeight <= 0) {
+          this.nativeFallback()
+        }
+      }.width('100%')
+    } else {
+      this.Projection()
+    }
   }
 }

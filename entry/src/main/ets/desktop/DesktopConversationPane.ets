@@ -261,6 +261,40 @@ interface DesktopNodeLaneRect {
   height: number;
 }
 
+export interface DesktopComposerSkinLaceProps {
+  lace: string;
+  cardWidth: number;
+}
+
+/** 两个输入面只共享装饰，不占据布局空间或接管操作。 */
+@Builder
+export function DesktopComposerSkinLace($$: DesktopComposerSkinLaceProps) {
+  if ($$.lace.length > 0) {
+    Row({ space: 16 }) {
+      Column().layoutWeight(1).height(COMPOSER_SKIN_LACE_VISIBLE)
+        .backgroundImage($$.lace, ImageRepeat.X)
+        .backgroundImageSize({ width: COMPOSER_SKIN_LACE_SEGMENT, height: COMPOSER_SKIN_LACE_TILE_HEIGHT })
+        .backgroundImagePosition({ x: -4, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+      Column().width(COMPOSER_SKIN_LACE_SEGMENT).height(COMPOSER_SKIN_LACE_VISIBLE)
+        .backgroundImage($$.lace)
+        .backgroundImageSize({ width: COMPOSER_SKIN_LACE_SEGMENT, height: COMPOSER_SKIN_LACE_TILE_HEIGHT })
+        .backgroundImagePosition(Alignment.Top)
+        .hitTestBehavior(HitTestMode.None)
+      Column().layoutWeight(1).height(COMPOSER_SKIN_LACE_VISIBLE)
+        .backgroundImage($$.lace, ImageRepeat.X)
+        .backgroundImageSize({ width: COMPOSER_SKIN_LACE_SEGMENT, height: COMPOSER_SKIN_LACE_TILE_HEIGHT })
+        .backgroundImagePosition(Alignment.TopEnd)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    .width('100%').height(COMPOSER_SKIN_LACE_VISIBLE)
+    .padding({ left: Math.min(COMPOSER_SKIN_LACE_INSET, $$.cardWidth / 8),
+      right: Math.min(COMPOSER_SKIN_LACE_INSET, $$.cardWidth / 8) })
+    .clip(true).opacity(0.38)
+    .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+  }
+}
+
 @Component
 export struct DesktopConversationPane {
   private readonly stopSequence = new DesktopStopSequence();
@@ -5849,12 +5883,13 @@ export struct DesktopConversationPane {
   }
 
   private composerTrailingFixedWidth(): number {
-    // Trailing group without the model pill: the voice control, the stop/send
-    // row and the gaps separating the three trailing children.
+    // Include the measured right slot and its gap in the same pass as
+    // voice and stop/send, before selecting a model pill width or wrapping.
     const gap: number = this.composerToolbarGap();
     const actions: number = this.composerActionsWidth();
     const children: number = actions > 0 ? 3 : 2;
-    return COMPOSER_TOOLBAR_BUTTON + actions + (children - 1) * gap;
+    const right: number = this.inputRightWidth > 0 ? this.inputRightWidth + gap : 0;
+    return COMPOSER_TOOLBAR_BUTTON + actions + (children - 1) * gap + right;
   }
 
   private composerTrailingSlotWidth(): number {
@@ -6068,30 +6103,7 @@ export struct DesktopConversationPane {
 
   @Builder
   private ComposerSkinLace() {
-    if (this.composerSkinLace.length > 0) {
-      Row({ space: 16 }) {
-        Column().layoutWeight(1).height(COMPOSER_SKIN_LACE_VISIBLE)
-          .backgroundImage(this.composerSkinLace, ImageRepeat.X)
-          .backgroundImageSize({ width: COMPOSER_SKIN_LACE_SEGMENT, height: COMPOSER_SKIN_LACE_TILE_HEIGHT })
-          .backgroundImagePosition({ x: -4, y: 0 })
-          .hitTestBehavior(HitTestMode.None)
-        Column().width(COMPOSER_SKIN_LACE_SEGMENT).height(COMPOSER_SKIN_LACE_VISIBLE)
-          .backgroundImage(this.composerSkinLace)
-          .backgroundImageSize({ width: COMPOSER_SKIN_LACE_SEGMENT, height: COMPOSER_SKIN_LACE_TILE_HEIGHT })
-          .backgroundImagePosition(Alignment.Top)
-          .hitTestBehavior(HitTestMode.None)
-        Column().layoutWeight(1).height(COMPOSER_SKIN_LACE_VISIBLE)
-          .backgroundImage(this.composerSkinLace, ImageRepeat.X)
-          .backgroundImageSize({ width: COMPOSER_SKIN_LACE_SEGMENT, height: COMPOSER_SKIN_LACE_TILE_HEIGHT })
-          .backgroundImagePosition(Alignment.TopEnd)
-          .hitTestBehavior(HitTestMode.None)
-      }
-      .width('100%').height(COMPOSER_SKIN_LACE_VISIBLE)
-      .padding({ left: Math.min(COMPOSER_SKIN_LACE_INSET, this.composerContentWidth() / 8),
-        right: Math.min(COMPOSER_SKIN_LACE_INSET, this.composerContentWidth() / 8) })
-      .clip(true).opacity(0.38)
-      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
-    }
+    DesktopComposerSkinLace({ lace: this.composerSkinLace, cardWidth: this.composerContentWidth() })
   }
 
   @Builder

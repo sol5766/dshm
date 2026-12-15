@@ -1,9 +1,9 @@
 import { KeyCode } from '@kit.InputKit';
 import { common } from '@kit.AbilityKit';
 import { ComponentContent, FrameCallback, LengthMetrics, curves, window } from '@kit.ArkUI';
-import { pasteboard } from '@kit.BasicServicesKit';
+import { emitter, pasteboard } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
-import { i18n } from '@kit.LocalizationKit';
+import { i18n, resourceManager } from '@kit.LocalizationKit';
 import { image } from '@kit.ImageKit';
 import { desktopAttachmentUri, desktopDroppedFiles, packDesktopClipboardPicture } from '../desktop/DesktopAttachmentIntake';
 import type { DesktopDroppedFiles } from '../desktop/DesktopAttachmentIntake';
@@ -43,7 +43,11 @@ import { DesktopFileSearchPreferenceBook } from '../desktop/DesktopFileSearchPre
 import type { DesktopDocumentViewState } from '../desktop/DesktopDocumentZoomModel';
 import lazy { DesktopChangesPane } from '../desktop/DesktopChangesPane';
 import { DesktopChangeLocation, DesktopChangeTarget } from '../desktop/DesktopArtifacts';
-import { DesktopOriginalSkin } from '../desktop/DesktopOriginalSkin';
+import { DesktopOriginalSkin, DesktopSkinBackground } from '../desktop/DesktopOriginalSkin';
+import { DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, desktopWorkspaceSkinOrigin } from '../desktop/DesktopWorkspaceSkinScript';
+import { clearDesktopSkinAssets, desktopSkinAssetsMatch, invalidateDesktopSkinIndex, readDesktopSkinAssets,
+  sameDesktopSkinAssets, saveDesktopSkinAssets } from '../desktop/DesktopSkinVisualCache';
+import type { DesktopSkinAssets } from '../desktop/DesktopSkinVisualCache';
 import type { DesktopOriginalSkinArtwork } from '../desktop/DesktopOriginalSkin';
 import { DesktopPlanPreviewPane } from '../desktop/DesktopPlanPreviewPane';
 import { desktopSubmittedPlanTitle } from '../desktop/DesktopPlan';
@@ -59,7 +63,7 @@ import { DesktopFeedbackDialog } from '../desktop/DesktopFeedbackDialog';
 import { DESKTOP_FEEDBACK_FADE_MS, DESKTOP_FEEDBACK_FAILURE_HOLD_MS, DESKTOP_FEEDBACK_HOLD_MS,
   DesktopSessionFeedbackToast } from '../desktop/DesktopSessionFeedbackToast';
 import type { DesktopSessionFeedbackNotice } from '../desktop/DesktopSessionFeedbackToast';
-import { desktopHostItems, desktopHostProblem } from '../desktop/DesktopHostActions';
+import { DesktopHostActions, desktopHostItems, desktopHostProblem } from '../desktop/DesktopHostActions';
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativeSidebarPanelSlot } from '../desktop/DesktopNativePluginSurface';
@@ -111,7 +115,7 @@ import type { DesktopScheduleTargetSessionChoice, DesktopScheduleTargetWorkspace
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { followSessionAddress, followSubagentAddress, projectSessionPage, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
-import { DesktopConversationPane } from '../desktop/DesktopConversationPane';
+import { DesktopComposerSkinLace, DesktopConversationPane } from '../desktop/DesktopConversationPane';
 import type { DesktopUserSlotProjection } from '../desktop/DesktopConversationPane';
 import { desktopUserSlotBubbleNodeId, desktopUserSlotImagesNodeId } from '../desktop/DesktopUserMessageActions';
 import { desktopScheduleSessionTaskCounts, desktopScheduleTaskCountsEqual, DesktopScheduleCatalog }
@@ -336,6 +340,18 @@ async function decodeKnockBytes(base64: string): Promise<ArrayBuffer> {
   const array: ArrayBuffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(array).set(bytes);
   return array;
+}
+
+interface DesktopLandingPresentation {
+  title: string;
+}
+
+interface DesktopLandingPreview {
+  workspaceId: string;
+  title: string;
+  origin: string;
+  scope: string;
+  selection: number;
 }
 
 interface DesktopDirectWorkspaceBodyHandoff {
@@ -587,6 +603,8 @@ struct DesktopWorkspace {
   private directConversationPainted: boolean = false;
   @State private localWorkspaceResume?: DesktopWorkspaceResumeSnapshot = undefined;
   private localResumeBootstrap?: DesktopWorkspaceResumeSnapshot;
+  @State private landingPreview?: DesktopLandingPreview = undefined;
+  @State private landingPublication: boolean = false;
   @State private localWorkspaceResumePage: string = 'session';
   @State private localResumeRequestedSession: string = '';
   /*
@@ -1076,6 +1094,17 @@ struct DesktopWorkspace {
   private coldDraftPromotionPendingHost: string = '';
   private coldDraftPromotionPendingSelectionHost: string = '';
   @State private skinPluginManagerEpoch: number = 0;
+  @State private skinHostConnected: boolean = false;
+  @State private previewSkin?: DesktopSkinAssets = undefined;
+  @State private skinMode: string = '';
+  private skinPreviewAttempted: boolean = false;
+  private skinBinding: string = '';
+  private previewSkinPlugins: string = '';
+  private skinVisualRevision: number = 0;
+  private verifiedSkinManagerEpoch: number = -1;
+  private resumeSkinPublication?: (plugins: string) => void;
+  private skinStorageListener?: (data: emitter.GenericEventData<string>) => void;
+  @State private skinAccountEpoch: number = 0;
   /*
    * Early-send lane (PLAN §3–§4). The draft itself stays in the draft store (host
    * scoped + session id) or, before the host lists that session, in `seedDrafts`.
@@ -1269,6 +1298,11 @@ struct DesktopWorkspace {
         }
       }
     }
+    this.refreshSkinMode();
+    this.skinStorageListener = (data: emitter.GenericEventData<string>): void => {
+      this.skinStorageChanged(data.data ?? '');
+    };
+    emitter.on<string>(DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, this.skinStorageListener);
     this.restoreLocalWorkspacePreview(this.localWorkspaceResumePage);
     // 自举兜底：插件面 25 秒还没收尾就放弃，别把一个 1×1 的页面永远挂着。
     setTimeout((): void => { this.pluginCatalogBootstrapDone = true; }, 25000);
@@ -1422,6 +1456,12 @@ struct DesktopWorkspace {
     this.resetShortcutChord();
     this.active = false;
     this.pageActive = false;
+    this.dropSkinPublication();
+    if (this.skinStorageListener !== undefined) {
+      emitter.off<string>(DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, this.skinStorageListener);
+      this.skinStorageListener = undefined;
+    }
+    this.previewSkin = undefined;
     this.pageVisible = false;
     this.dropSidebarRowActivation();
     try { this.readingWindow?.off('windowEvent', this.readingWindowEvent); } catch (_) {}
@@ -1490,6 +1530,8 @@ struct DesktopWorkspace {
     this.data?.conversation.discardPreparedFollow();
     this.composerDraftStore?.flush();
     this.pageVisible = false;
+    this.dropSkinPublication();
+    this.previewSkin = undefined;
     this.cancelSidebarRowRestore();
     this.dropSidebarRowActivation();
     this.pressedFontSizeKeys.clear();
@@ -1528,7 +1570,12 @@ struct DesktopWorkspace {
   }
 
   private onPanelChanged(): void {
-    if (this.panel !== 'session') { this.closePluginShellOverlay(); this.clearDirectWorkspaceBodyHandoff(); }
+    if (this.panel !== 'session') {
+      this.dropSkinPublication();
+      this.previewSkin = undefined;
+      this.closePluginShellOverlay();
+      this.clearDirectWorkspaceBodyHandoff();
+    }
     // cordis 定向只属于"从插件卡打开的那一次"：离开主区面板即作废，
     // 下次进插件面板仍回到原来的目录第一条。
     if (this.panel !== 'plugin-panels') { this.cordisPanelPlugin = ''; }
@@ -1816,7 +1863,12 @@ struct DesktopWorkspace {
     if (directLease !== undefined && host && host !== directLease.origin) {
       this.clearDirectWorkspaceRead();
     }
+    this.checkSkinBinding();
+    this.dropSkinPublication();
+    this.landingPreview = undefined;
+    this.beginLandingPublication(host);
     this.localResumeAuthenticatedUrl = '';
+    this.skinHostConnected = false;
     this.localResumeStoredChecked = false;
     this.localResumeAccountRevoked = false;
     if (host && host !== this.localResumeRequestedOrigin) { this.cancelLocalResumeIntent(); }
@@ -1906,6 +1958,7 @@ struct DesktopWorkspace {
     this.cordisRestore = undefined;
     this.scheduleRestore = undefined;
     const previousOwner = this.data;
+    if (previousOwner !== undefined) { this.onboardingPreviewBinding = ''; }
     this.stopLinkWatch?.();
     this.stopLinkWatch = undefined;
     this.scheduleSessionTaskCounts = new Map<string, number>();
@@ -1986,6 +2039,7 @@ struct DesktopWorkspace {
     }
     this.data = new DesktopWorkspaceData((snapshot: DesktopWorkspaceSnapshot): void => {
       this.error = snapshot.error;
+      if (this.error) { this.landingPublication = false; this.dropSkinPublication(); this.previewSkin = undefined; }
       if (snapshot.error.length > 0) { this.clearDirectWorkspaceRead(); }
       if (snapshot.error.length > 0 && this.pendingWorkspaceOpen !== undefined) {
         this.abandonWorkspaceOpen(this.pendingWorkspaceOpen);
@@ -2105,7 +2159,12 @@ struct DesktopWorkspace {
     const data = this.data;
     data.onPluginManagerChanged = (): void => {
       if (this.pageActive && this.data === data) {
-        this.skinPluginManagerEpoch += 1;
+        // 首次回调来自已认证连接的 onReady。只预热不可命中的皮肤层，交互继续等待列表就绪。
+        if (this.skinHostConnected && (!this.pageVisible || this.panel !== 'session')) {
+          this.invalidateSkinCache();
+        }
+        this.skinHostConnected = true;
+        this.beginSkinManagerCheck();
         // 插件启停会改变侧栏槽位的第三方注册；复用常驻自举面重读一次命中清单。
         this.rearmSidebarSlotProbe();
         hilog.info(0x0D5A, 'DshPluginEpoch', 'manager changed epoch=%{public}d', this.skinPluginManagerEpoch);
@@ -2144,6 +2203,7 @@ struct DesktopWorkspace {
       if (!this.pageActive || this.data !== data || this.hostUrl !== launchUrl) { return; }
       this.localResumeAuthenticatedUrl = launchUrl;
       this.resumeLocalPreviewAfterAuthentication();
+      this.landingPublication = false;
     });
     this.settingsOwnerChanged();
   }
@@ -2163,6 +2223,172 @@ struct DesktopWorkspace {
     terminals.holds.forEach((ids: string[], sessionId: string): void => {
       if (!this.docks.has(sessionId)) { data.terminalRetentions.setTabs(sessionId, ids); }
     });
+  }
+
+  onWillApplyTheme(_theme: Theme): void {
+    if (!this.pageActive || this.appearance !== 'system') { return; }
+    Promise.resolve().then((): void => {
+      if (this.pageActive) { this.refreshSkinMode(); }
+    });
+  }
+
+  private refreshSkinMode(): void {
+    let mode: string = this.appearance;
+    if (mode === 'system') {
+      mode = '';
+      try {
+        const color = this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode;
+        if (color === resourceManager.ColorMode.DARK) { mode = 'dark'; }
+        if (color === resourceManager.ColorMode.LIGHT) { mode = 'light'; }
+      } catch (_) {}
+    }
+    if (mode !== this.skinMode) {
+      if (this.skinMode) { this.invalidateSkinCache(); }
+      this.skinMode = mode;
+    }
+  }
+
+  private skinScope(): string {
+    const origin = this.validatedLocalResumeOrigin();
+    if (!this.startupMainWindow || !origin || !this.startupLocalScope ||
+      (this.hostUrl && desktopWorkspaceSelectionHost(this.hostUrl) !== origin)) { return ''; }
+    return desktopWorkspaceLocalPublicationKey(origin, this.startupLocalScope);
+  }
+
+  private checkSkinBinding(): void {
+    if (!this.skinBinding || this.skinScope() === this.skinBinding) { return; }
+    // EntryAbility 发布同一工作台时会先清空 origin / scope，再同步重发，期间只认它签发的同源标记。
+    const publication = this.getUIContext().getSharedLocalStorage()?.get<string>(DESKTOP_WORKSPACE_LOCAL_PUBLICATION);
+    if (publication === this.skinBinding) { return; }
+    this.invalidateSkinCache();
+    this.skinBinding = '';
+    this.skinAccountEpoch++;
+  }
+
+  // 原生通知先于子组件 @Watch。复核期间冻结尚未提交的同图比较和写入，保留已解码结果。
+  private beginSkinManagerCheck(): void {
+    this.skinPluginManagerEpoch += 1;
+    if (this.resumeSkinPublication === undefined) { return; }
+    this.skinVisualRevision++;
+    const context = this.getUIContext().getHostContext();
+    if (context !== undefined && this.skinScope()) { invalidateDesktopSkinIndex(context); }
+  }
+
+  private dropSkinPublication(): void {
+    this.skinVisualRevision++;
+    this.resumeSkinPublication = undefined;
+  }
+
+  // 同源存储通知没有键名；撤销下次启动的索引，让已核验的本窗图继续显示到采样定论。
+  private skinStorageChanged(origin: string): void {
+    if (!origin || origin !== desktopWorkspaceSkinOrigin(this.startupLocalOrigin)) { return; }
+    const context = this.getUIContext().getHostContext();
+    const scope = this.skinScope();
+    if (!scope || (this.skinBinding && this.skinBinding !== scope) || this.localResumeAccountRevoked) {
+      this.invalidateSkinCache();
+      return;
+    }
+    this.dropSkinPublication();
+    if (context !== undefined) { invalidateDesktopSkinIndex(context); }
+  }
+
+  private invalidateSkinCache(): void {
+    this.dropSkinPublication();
+    this.previewSkinPlugins = '';
+    this.previewSkin = undefined;
+    const context = this.getUIContext().getHostContext();
+    if (this.startupMainWindow && context !== undefined && (this.skinBinding || this.skinScope())) {
+      clearDesktopSkinAssets(context);
+    }
+  }
+
+  private readPreviewSkin(seed: DesktopWorkspaceResumeSnapshot | undefined): void {
+    if (this.skinPreviewAttempted || !this.pageActive || !this.pageVisible || this.ready || !this.skinMode ||
+      this.skinHostConnected || this.settingsOpen || this.pendingDesktopLaunch !== undefined ||
+      this.localWorkspaceResumePage !== 'session' || seed === undefined || !this.canKeepWorkbenchSeed(seed) ||
+      seed.origin !== this.startupLocalOrigin || seed.scope !== this.startupLocalScope) { return; }
+    const scope = this.skinScope();
+    const context = this.getUIContext().getHostContext();
+    if (!scope || context === undefined) { return; }
+    this.skinPreviewAttempted = true;
+    this.skinBinding = scope;
+    this.previewSkinPlugins = '';
+    this.previewSkin = readDesktopSkinAssets(context, scope, this.skinMode);
+  }
+
+  private acceptSkinVisual(host: DesktopHostActions, mode: string, epoch: number, plugins: string,
+    assets: DesktopSkinAssets | undefined, managerEpoch: number): void {
+    if (managerEpoch !== this.skinPluginManagerEpoch &&
+      (assets === undefined || this.verifiedSkinManagerEpoch === this.skinPluginManagerEpoch)) { return; }
+    if (!this.pageActive || !this.pageVisible || this.data?.actions !== host || epoch !== this.skinAccountEpoch ||
+      this.skinMode !== mode || this.panel !== 'session') { return; }
+    const context = this.getUIContext().getHostContext();
+    const scope = this.skinScope();
+    if (!scope || !mode || context === undefined || this.localResumeAccountRevoked || this.hostError || this.error ||
+      this.localResumeAuthenticatedUrl !== this.hostUrl || !this.currentLocalResumeOrigin() ||
+      !this.data.hasAuthenticatedResumeSession() || !plugins) {
+      this.invalidateSkinCache();
+      return;
+    }
+    if (this.skinBinding && this.skinBinding !== scope) { this.invalidateSkinCache(); return; }
+    this.skinBinding = scope;
+    const preview = this.previewSkin;
+    if (assets === undefined) {
+      if (preview !== undefined) {
+        const matches = this.previewSkinPlugins ? this.previewSkinPlugins === plugins :
+          desktopSkinAssetsMatch(context, scope, mode, plugins);
+        if (!matches) {
+          // 本轮身份已确认，旧图不适用；后续同代实采仍应正常写入新版本。
+          this.verifiedSkinManagerEpoch = managerEpoch;
+          this.invalidateSkinCache();
+          return;
+        }
+        this.previewSkinPlugins = plugins;
+      }
+      if (this.verifiedSkinManagerEpoch !== managerEpoch) {
+        this.verifiedSkinManagerEpoch = managerEpoch;
+        const resume = this.resumeSkinPublication;
+        this.resumeSkinPublication = undefined;
+        resume?.(plugins);
+      }
+      return;
+    }
+    const revision = ++this.skinVisualRevision;
+    this.resumeSkinPublication = (confirmed: string): void => {
+      if (confirmed === plugins && scope === this.skinScope()) {
+        this.acceptSkinVisual(host, mode, epoch, plugins, assets, this.skinPluginManagerEpoch);
+      }
+    };
+    if (this.verifiedSkinManagerEpoch !== this.skinPluginManagerEpoch) { return; }
+    const finish = (): void => {
+      if (revision === this.skinVisualRevision) { this.resumeSkinPublication = undefined; }
+    };
+    if (preview === undefined) {
+      saveDesktopSkinAssets(context, scope, mode, plugins, assets).then(finish, finish);
+      return;
+    }
+    if (this.previewSkinPlugins !== plugins) { this.invalidateSkinCache(); return; }
+    // 实图已解码。全套素材逐一相同则继续使用原文件，避免侧栏和输入花边重复解码闪烁。
+    sameDesktopSkinAssets(context, preview, assets).then((same: boolean): void => {
+      if (revision !== this.skinVisualRevision || this.previewSkin !== preview ||
+        !this.pageActive || !this.pageVisible || this.panel !== 'session' || this.data?.actions !== host ||
+        epoch !== this.skinAccountEpoch || this.skinMode !== mode || this.skinScope() !== scope ||
+        this.localResumeAccountRevoked || this.hostError || this.error || this.localResumeAuthenticatedUrl !== this.hostUrl ||
+        !this.currentLocalResumeOrigin() || !this.data.hasAuthenticatedResumeSession()) { finish(); return; }
+      if (!same) {
+        this.previewSkin = undefined;
+        this.previewSkinPlugins = '';
+      }
+      saveDesktopSkinAssets(context, scope, mode, plugins, assets, same ? preview : undefined).then(finish, finish);
+    }).catch((): void => {
+      if (revision === this.skinVisualRevision && this.previewSkin === preview) { this.invalidateSkinCache(); }
+    });
+  }
+
+  private skinArtwork(): DesktopOriginalSkinArtwork {
+    const preview = this.previewSkin;
+    if (preview === undefined) { return this.originalSkinArtwork; }
+    return { swag: preview.swag, corner: preview.corner, composerLace: preview.composerLace };
   }
 
   private validatedLocalResumeOrigin(): string {
@@ -2195,11 +2421,14 @@ struct DesktopWorkspace {
     const snapshot = readDesktopLocalWorkspaceResume(context, origin, this.startupLocalScope);
     this.localResumeBootstrap = snapshot;
     this.localWorkspaceResume = snapshot;
+    if (this.canShowLocalWorkspaceResume()) { this.readPreviewSkin(snapshot); }
     this.rememberLocalResumeIdentity(snapshot);
   }
 
   private onStartupLocalOriginChanged(): void {
     if (!this.pageActive) { return; }
+    this.checkLandingPublication();
+    this.checkSkinBinding();
     this.data?.conversation.discardPreparedFollow();
     const origin = this.validatedLocalResumeOrigin();
     // A current local origin is issued after that window's intended Host launch URL.
@@ -2226,6 +2455,8 @@ struct DesktopWorkspace {
 
   private onStartupLocalScopeChanged(): void {
     if (!this.pageActive) { return; }
+    this.checkLandingPublication();
+    this.checkSkinBinding();
     if (this.directWorkspaceTakeover !== undefined && this.startupLocalScope !== this.directWorkspaceTakeover.data.scope) {
       this.clearDirectWorkspaceBodyHandoff();
     }
@@ -2332,7 +2563,12 @@ struct DesktopWorkspace {
   }
 
   private onDirectWorkspaceHostError(): void {
-    if (this.hostError) { this.clearDirectWorkspaceBodyHandoff(); }
+    if (this.hostError) {
+      this.landingPublication = false;
+      this.dropSkinPublication();
+      this.previewSkin = undefined;
+      this.clearDirectWorkspaceBodyHandoff();
+    }
   }
 
   private directWorkspaceScopeCurrent(lease: DesktopDirectWorkspaceLease): boolean {
@@ -2397,6 +2633,7 @@ struct DesktopWorkspace {
         this.directConversationPosition = hasHistory ? new DesktopDirectConversationPosition() : undefined;
         this.directConversationVisible = false;
         this.directWorkspacePreview = preview;
+        this.readPreviewSkin(preview);
         return true;
       })) { return; }
       if (!workspacePublished) {
@@ -4181,6 +4418,7 @@ struct DesktopWorkspace {
   private noteSeedWorkspaceFrame(): void {
     if (this.seedWorkspacePainted || this.workbenchSeedModel() === undefined) { return; }
     this.seedWorkspacePainted = true;
+    this.noteOnboardingPreview();
     this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
       if (this.workbenchSeedModel() !== undefined) { this.directWorkspaceEvidence('workspace-frame'); }
     }));
@@ -4189,6 +4427,7 @@ struct DesktopWorkspace {
   private noteSeedConversationFrame(): void {
     if (this.seedConversationPainted || !this.workbenchSeedShowing()) { return; }
     this.seedConversationPainted = true;
+    this.noteOnboardingPreview();
     this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
       if (this.workbenchSeedShowing()) { this.directWorkspaceEvidence('conversation-frame'); }
     }));
@@ -4337,6 +4576,10 @@ struct DesktopWorkspace {
   private revokeLocalResumeForAccount(owner: DesktopWorkspaceData): void {
     if (!this.pageActive || owner !== this.data || this.localResumeAccountRevoked) { return; }
     this.localResumeAccountRevoked = true;
+    this.landingPreview = undefined;
+    this.landingPublication = false;
+    this.onboardingPreviewBinding = '';
+    this.invalidateSkinCache();
     this.clearDirectWorkspaceRead();
     owner.conversation.discardPreparedFollow();
     this.cancelLocalResumeIntent();
@@ -4416,6 +4659,7 @@ struct DesktopWorkspace {
       this.themeFadeOpacity = 1;
     }
     this.appearance = appearance;
+    this.refreshSkinMode();
     const context = this.getUIContext().getHostContext();
     if (context !== undefined) {
       // 应用级颜色模式与工作台外观同源：否则 $r('app.color.*')、系统弹窗/菜单
@@ -4618,6 +4862,56 @@ struct DesktopWorkspace {
     this.rememberSession(JSON.stringify(selection));
   }
 
+  // EntryAbility 只在同一本机主窗的同步发布期间签发此标记。只延续显示，
+  // 不把种子装回工作区模型，也不放宽会话恢复或任何 Host 操作的认证条件。
+  private beginLandingPublication(host: string): void {
+    const seed = this.localResumeBootstrap;
+    this.landingPublication = this.startupMainWindow && !this.ready && this.data === undefined &&
+      !this.localResumeAccountRevoked && seed !== undefined && !seed.sessionId && !!seed.workspaceId &&
+      host.length > 0 && host === seed.origin && this.isPublishingSameWorkbench(seed);
+  }
+
+  private checkLandingPublication(): void {
+    if (!this.landingPublication) { return; }
+    const seed = this.localResumeBootstrap;
+    if (seed === undefined || (this.startupLocalOrigin && this.startupLocalOrigin !== seed.origin) ||
+      (this.startupLocalScope && this.startupLocalScope !== seed.scope) ||
+      ((!this.startupLocalOrigin || !this.startupLocalScope) && !this.isPublishingSameWorkbench(seed))) {
+      this.landingPublication = false;
+    }
+  }
+
+  // 空会话不会写入种子列表。仅从已核验的本机预览取一个展示标题，不能据此选择工作区或会话。
+  private previewLandingWorkspaceTitle(): string {
+    if (!this.startupMainWindow || this.startupHadExplicitDestination || this.nativeHandoff ||
+      this.pendingDesktopLaunch !== undefined || this.pendingWorkspaceOpen !== undefined ||
+      this.pendingNewSession !== undefined || this.pendingForkId || this.localResumeRequestedSession ||
+      this.localWorkspaceResumePage !== 'session' || this.panel !== 'session' || this.sessionId ||
+      this.selectedTitle || this.settingsOpen || this.switching || this.creating || this.workspaceBusy ||
+      this.error || this.hostError || this.chatError || this.localResumeAccountRevoked) { return ''; }
+    if (this.ready) {
+      const preview = this.landingPreview;
+      if (preview === undefined || preview.selection !== this.nativeSelectionVersion ||
+        preview.origin !== this.currentLocalResumeOrigin() || preview.scope !== this.startupLocalScope ||
+        this.hostUrl !== this.localResumeAuthenticatedUrl || !this.data?.hasAuthenticatedResumeSession() ||
+        !this.groups.some((group: DesktopWorkspaceGroup): boolean => group.id === preview.workspaceId)) { return ''; }
+      return preview.title;
+    }
+    const seed = this.localWorkspaceResume ?? this.localResumeBootstrap;
+    if (seed === undefined || seed.sessionId || !seed.workspaceId || !seed.scope || !seed.origin ||
+      (this.workspaceId && this.workspaceId !== seed.workspaceId) || !this.canKeepWorkbenchSeed(seed)) { return ''; }
+    if (!this.canShowLocalWorkspaceResumeSnapshot(seed) && !this.isPublishingSameWorkbench(seed) &&
+      !(this.landingPublication && !this.localResumeAuthenticatedUrl &&
+        seed.scope === this.startupLocalScope && seed.origin === this.currentLocalResumeOrigin())) { return ''; }
+    let match: DesktopWorkspaceResumeGroup | undefined = undefined;
+    for (const group of seed.groups) {
+      if (group.id !== seed.workspaceId) { continue; }
+      if (match !== undefined) { return ''; }
+      match = group;
+    }
+    return match?.title.trim() ?? '';
+  }
+
   private restoreSavedSessionAfterFrame(plugin?: DesktopPluginLocation, settings?: string, schedule: boolean = false,
     ordinaryStartup: boolean = false): void {
     const owner = this.data;
@@ -4641,6 +4935,21 @@ struct DesktopWorkspace {
     const launchUrl = this.hostUrl;
     const scope = this.startupLocalScope;
     const expected = this.localResumeSavedSession;
+    // 保持首帧到原恢复回调之间的几何；一旦 Host 否认该工作区、目标改变或恢复结束立即撤回。
+    const title = ordinaryStartup && !expected && this.localResumeStoredChecked &&
+      this.localResumeSavedWorkspace === this.localResumeBootstrap?.workspaceId &&
+      host === this.currentLocalResumeOrigin() && owner.hasAuthenticatedResumeSession() ?
+      this.previewLandingWorkspaceTitle() : '';
+    if (title) {
+      this.landingPreview = { workspaceId: this.localResumeSavedWorkspace, title: title,
+        origin: host, scope: scope, selection: version };
+    }
+    let awaitingBlank: boolean = false;
+    const releasePreview = (): void => {
+      if (title && this.data === owner && this.landingPreview?.selection === version) {
+        this.landingPreview = undefined;
+      }
+    };
     let prepared: (() => void) | undefined;
     let waitingForFrame = true;
     const mayUsePreparation = (): boolean => stillSelected() && this.pageVisible && !this.settingsOpen &&
@@ -4670,12 +4979,13 @@ struct DesktopWorkspace {
       if (row === undefined || this.archivedIds.has(saved)) { this.rememberSession(''); finish(); return; }
       const blankWorkspace = row.blank ? owner.savedBlankWorkspace(row.id, row.cwd) : '';
       if (blankWorkspace) {
+        awaitingBlank = title.length > 0 && blankWorkspace === this.landingPreview?.workspaceId;
         owner.restoreBlankSession(blankWorkspace, saved, stillSelected).then((result: DesktopSessionCreation): void => {
           if (!stillSelected()) { return; }
           if (result.id) { this.openSessionById(result.id, false, showSessionPanel); }
           else if (result.problem) { this.getUIContext().getPromptAction().showToast({ message: result.problem }); }
           finish();
-        }).catch((): void => { if (stillSelected()) { finish(); } });
+        }).catch((): void => { if (stillSelected()) { finish(); } }).finally(releasePreview);
       } else {
         const reusable = prepared !== undefined && saved === expected && !row.blank &&
           desktopSubagentFromSummary(row) === undefined && mayUsePreparation() ? prepared : undefined;
@@ -4685,7 +4995,10 @@ struct DesktopWorkspace {
     };
     this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
       waitingForFrame = false;
-      try { restore(); } finally { prepared?.(); }
+      try { restore(); } finally {
+        if (!awaitingBlank) { releasePreview(); }
+        prepared?.();
+      }
     }));
     if (!ordinaryStartup || !expected || !scope) { return; }
     Promise.resolve().then((): void => {
@@ -7510,6 +7823,8 @@ struct DesktopWorkspace {
   private noteDraftAccountSignedOut(owner: DesktopWorkspaceData): void {
     const host = this.composerDraftHost;
     if (!this.pageActive || this.data !== owner) { return; }
+    this.skinAccountEpoch++;
+    this.invalidateSkinCache();
     if (host && this.draftStore().noteAccount(host, '', false)) {
       SessionHub.shared().noteSettingAccountBoundary();
       this.revokeDraftsForGeneration(host);
@@ -9765,6 +10080,11 @@ struct DesktopWorkspace {
     if (!snapshot.identity.ready || !this.pageActive || this.data !== owner) { return; }
     // Only an authoritative snapshot from an accepted account/watch item
     // can confirm a boundary; ended()/stop() synthesis is deliberately ignored.
+    if ((this.accountLauncherIdentityRevision >= 0 && this.accountLauncherSignedIn !== snapshot.identity.signedIn) ||
+      (this.accountLauncherUid.length > 0 && this.accountLauncherUid !== snapshot.profileId)) {
+      this.invalidateSkinCache();
+      this.skinAccountEpoch++;
+    }
     this.noteDraftAccountBoundary(owner, snapshot);
     if (this.accountLauncherSignedIn && !snapshot.identity.signedIn) { this.revokeLocalResumeForAccount(owner); }
     if (this.accountLauncherIdentityRevision !== snapshot.identity.revision ||
@@ -9832,6 +10152,30 @@ struct DesktopWorkspace {
     }
   }
 
+  // 种子会在 Host 接管列表和历史后释放，只记住本窗已绘制的本机来源，不保留会话正文。
+  @State private onboardingPreviewBinding: string = '';
+
+  private noteOnboardingPreview(): void {
+    const seed = this.seedRetained;
+    if (this.ready || !this.startupMainWindow || seed === undefined || !this.canKeepWorkbenchSeed(seed) ||
+      !seed.scope || seed.scope !== this.startupLocalScope || !seed.origin ||
+      seed.origin !== this.validatedLocalResumeOrigin() || this.accountOnboarding.visible) { return; }
+    this.onboardingPreviewBinding = desktopWorkspaceLocalPublicationKey(seed.origin, seed.scope);
+  }
+
+  private retainOnboardingPreview(): boolean {
+    const view = this.accountOnboarding;
+    if (!view.visible || !view.loading || view.busy || view.error || !this.onboardingPreviewBinding ||
+      !this.startupMainWindow || !this.pageVisible || this.startupHadExplicitDestination ||
+      this.pendingDesktopLaunch !== undefined || this.pendingWorkspaceOpen !== undefined || this.nativeHandoff ||
+      this.panel !== 'session' || this.settingsOpen || this.switching || this.error || this.hostError ||
+      this.localResumeAccountRevoked || this.hostUrl !== this.localResumeAuthenticatedUrl ||
+      this.data?.hasAuthenticatedResumeSession() !== true) { return false; }
+    const origin = this.currentLocalResumeOrigin();
+    return origin.length > 0 && this.onboardingPreviewBinding ===
+      desktopWorkspaceLocalPublicationKey(origin, this.startupLocalScope);
+  }
+
   private showAccountOnboarding(view: DesktopOnboardingView): void {
     if (!this.pageActive) { return; }
     /*
@@ -9847,6 +10191,7 @@ struct DesktopWorkspace {
       this.closeQuotaSurface();
       this.shortcutsOpen = false;
     }
+    if (!view.visible || !view.loading || view.error || view.busy) { this.onboardingPreviewBinding = ''; }
     this.accountOnboarding = view;
     if (!view.visible) {
       this.clearOnboardingBrowser();
@@ -11478,7 +11823,7 @@ struct DesktopWorkspace {
   private SidebarSkinCorner(x: number, y: number) {
     Column()
       .width(62).height(62)
-      .backgroundImage(this.originalSkinArtwork.corner)
+      .backgroundImage(this.skinArtwork().corner)
       .backgroundImageSize({ width: 130, height: 130 })
       .backgroundImagePosition(Alignment.TopEnd)
       .clip(true).scale({ x: x, y: y })
@@ -11507,7 +11852,7 @@ struct DesktopWorkspace {
   @Builder
   private SidebarSkinSwag() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Image(this.originalSkinArtwork.swag)
+      Image(this.skinArtwork().swag)
         .width('105%').height('100%').objectFit(ImageFit.Fill).draggable(false)
         .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
     }.width('100%').height(Math.max(54, Math.min(this.sidebarTrackWidth * 0.2575, 94)))
@@ -11517,7 +11862,7 @@ struct DesktopWorkspace {
   @Builder
   private Sidebar() {
     Stack({ alignContent: Alignment.BottomStart }) {
-      if (!this.sidebarCollapsed && !this.sidebarFading && this.originalSkinArtwork.corner.length > 0) {
+      if (!this.sidebarCollapsed && !this.sidebarFading && this.skinArtwork().corner.length > 0) {
         this.SidebarSkinCorners()
       }
       // 根 `sidebar` 槽投影：命中时才挂这一份，且只有**实测就绪**才把原生侧栏淡出、由根投影
@@ -11607,7 +11952,18 @@ struct DesktopWorkspace {
     if (this.hostUrl.length > 0 && this.sidebarSlotHit(slotId)) {
       DesktopSidebarSlotMount({
         launchUrl: this.hostUrl, slotId: slotId, compact: compact, flowSpacing: flowSpacing
-      })
+      }) {
+        if (slotId === 'sidebar.session.action') {
+          this.SidebarNewSession()
+        } else if (slotId === 'sidebar.settings') {
+          this.SidebarShortcut($r('app.media.dsh_settings_trigger'), $r('app.string.desktop_workspace_settings'),
+            (): void => { this.openSettings(); }, false)
+        } else if (slotId === 'sidebar.workspaces') {
+          Column({ space: 2 }) {
+            this.WorkspaceTree()
+          }.width('100%').height('100%')
+        }
+      }
     }
   }
 
@@ -11744,8 +12100,7 @@ struct DesktopWorkspace {
         }
         // WebUI `.newSessionRow{margin:0 4px 6px}` + 顶部 6px；Column 自带 2vp 间距，补 2/4vp 的 Blank。
         if (!this.sidebarCollapsed) { Blank().height(2) }
-        // 原版 `sidebar.session.action` 是新建会话行的 HOC 层；命中时由原版内容整体承接，
-        // 不再叠一个原生新建按钮（否则同一行会出现两个入口）。
+        // 真实投影量出高度才接管新建会话行。
         if (this.sidebarSlotHit('sidebar.session.action')) {
           this.SidebarSlotProjection('sidebar.session.action', false, false)
         } else {
@@ -11807,9 +12162,10 @@ struct DesktopWorkspace {
         this.SidebarPanelMenu()
         if (!this.sidebarCollapsed) {
           if (this.sidebarSlotHit('sidebar.workspaces')) {
-            // 原版 `sidebar.workspaces` 有第三方注册时，由原版浏览区承接；原生树让位，
-            // 避免同一块区域出现两份互相盖住的列表。
-            this.SidebarSlotProjection('sidebar.workspaces', false, false)
+            // 保持原生列表原有的剩余空间，避免探测期间下方入口移到侧栏顶部。
+            Column() {
+              this.SidebarSlotProjection('sidebar.workspaces', false, false)
+            }.width('100%').layoutWeight(1).clip(true)
           } else {
             // 目录流是原版浏览区里的按需浮层：关闭时原版锚点自然为 0 高，不遮挡原生树。
             if (this.sidebarSlotHit('sidebar.workspaces.directoryFlow')) {
@@ -11834,7 +12190,7 @@ struct DesktopWorkspace {
             }
           })
         }
-        if (!this.sidebarCollapsed && !this.sidebarFading && this.originalSkinArtwork.swag.length > 0) {
+        if (!this.sidebarCollapsed && !this.sidebarFading && this.skinArtwork().swag.length > 0) {
           this.SidebarSkinSwag()
         }
         // 页脚投影占位：给账号行之上让出实测高度，投影层本身绝对定位在这一段里。
@@ -11863,7 +12219,7 @@ struct DesktopWorkspace {
       if (this.workbenchSessionId().length > 0) {
         Column() {
           DesktopConversationPane({
-            composerSkinLace: this.originalSkinArtwork.composerLace,
+            composerSkinLace: this.skinArtwork().composerLace,
             settledLinkFocusOwner: this.pageActive && this.pageVisible && this.panel === 'session' &&
               !this.settingsOpen && !this.accountOnboarding.visible && this.quotaDialogToken < 0 ?
               this.workbenchSessionId() : '',
@@ -12104,7 +12460,7 @@ struct DesktopWorkspace {
             .width(this.dockFullscreen() ? '100%' : this.dockWidth()).height('100%')
         }
       } else {
-        this.SessionPane()
+        this.SessionPane({ title: this.previewLandingWorkspaceTitle() })
       }
     }
     .height('100%').layoutWeight(1)
@@ -13442,11 +13798,11 @@ struct DesktopWorkspace {
   }
 
   @Builder
-  private SessionPane() {
+  private SessionPane($$: DesktopLandingPresentation) {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
         Image($r('app.media.logo_dark')).width(34).height(25).objectFit(ImageFit.Contain).accessibilityLevel('no')
-        Text(this.selectedTitle || $r('app.string.desktop_experiment_welcome'))
+        Text(this.selectedTitle || $$.title || $r('app.string.desktop_experiment_welcome'))
           .fontSize(26).lineHeight(32).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '83%' })
       }
@@ -13467,36 +13823,45 @@ struct DesktopWorkspace {
           }
         }
         .width('100%').padding({ left: 4 })
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Column({ space: 12 }) {
-            Text($r('app.string.desktop_workspace_landing_prompt')).key('desktopWorkspaceLandingPrompt')
-              .fontSize(14).lineHeight(24).fontColor($r('sys.color.font_tertiary')).width('100%')
-            Row() {
-              Image($r('app.media.dsh_composer_add')).width(14).height(14).supportSvg2(true)
-                .opacity(0.44).accessibilityLevel('no')
-              Blank().layoutWeight(1)
-              Image($r('app.media.dsh_composer_send')).width(16).height(16).supportSvg2(true)
-                .opacity(0.44).accessibilityLevel('no')
-            }.width('100%').height(30)
-          }.width('100%').alignItems(HorizontalAlign.Start)
-        }
-        .key('desktopWorkspaceLandingComposer').width('100%').constraintSize({ minHeight: 84 })
-        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-        .border({ width: 1, radius: 28, style: BorderStyle.Dashed, color: $r('app.color.desktop_workspace_landing_border') })
-        .backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false)
-        .accessibilityText($r('app.string.desktop_workspace_landing_prompt'))
-        .enabled((this.ready || this.workspacePickerLoading()) && !this.creating && !this.workspaceBusy)
-        .onClick((event: ClickEvent): void => {
-          this.landingPickerRequest = { version: this.landingPickerRequest.version + 1,
-            focusSearch: event.source !== SourceType.TouchScreen };
-        }).hoverEffect(HoverEffect.Auto)
+        // 装饰独立于按钮的禁用态，冷启动时沿用原生输入卡的裁剪和透明度。
+        Stack({ alignContent: Alignment.Top }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Column({ space: 12 }) {
+              Text($r('app.string.desktop_workspace_landing_prompt')).key('desktopWorkspaceLandingPrompt')
+                .fontSize(14).lineHeight(24).fontColor($r('sys.color.font_tertiary')).width('100%')
+              Row() {
+                Image($r('app.media.dsh_composer_add')).width(14).height(14).supportSvg2(true)
+                  .opacity(0.44).accessibilityLevel('no')
+                Blank().layoutWeight(1)
+                Image($r('app.media.dsh_composer_send')).width(16).height(16).supportSvg2(true)
+                  .opacity(0.44).accessibilityLevel('no')
+              }.width('100%').height(30)
+            }.width('100%').alignItems(HorizontalAlign.Start)
+          }
+          .key('desktopWorkspaceLandingComposer').width('100%')
+          .constraintSize({ minHeight: $$.title.length > 0 ? 116 : 84 })
+          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .border({ width: 1, radius: 28, style: BorderStyle.Dashed, color: $r('app.color.desktop_workspace_landing_border') })
+          .backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false)
+          .accessibilityText($r('app.string.desktop_workspace_landing_prompt'))
+          .enabled((this.ready || this.workspacePickerLoading()) && !this.creating && !this.workspaceBusy)
+          .onClick((event: ClickEvent): void => {
+            this.landingPickerRequest = { version: this.landingPickerRequest.version + 1,
+              focusSearch: event.source !== SourceType.TouchScreen };
+          }).hoverEffect(HoverEffect.Auto)
+          DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace,
+            cardWidth: Math.max(0, this.workbenchWidth - this.sidebarTrackWidth - this.sidebarHandleWidth -
+              ($$.title.length > 0 ? 64 : 52)) })
+        }.width('100%')
       }
-      .width('100%').constraintSize({ maxWidth: 712 })
+      .width('100%').constraintSize({ maxWidth: $$.title ? 748 : 712 })
       if (this.chatError.length > 0) {
         Text(this.chatError).fontSize(13).fontColor($r('sys.color.warning'))
       }
     }
-    .width('100%').height('100%').padding({ left: 26, right: 26 }).justifyContent(FlexAlign.Center)
+    .width('100%').height('100%')
+    .padding({ left: $$.title ? 32 : 26, right: $$.title ? 32 : 26 })
+    .justifyContent(FlexAlign.Center)
   }
 
   /**
@@ -13731,10 +14096,21 @@ struct DesktopWorkspace {
               } else {
                 // 原版皮肤绘制在会话内容下方，保持原生会话的布局和命中范围。
                 Stack({ alignContent: Alignment.TopStart }) {
-                  if (this.pageVisible && this.ready && this.data !== undefined) {
+                  if (this.previewSkin !== undefined) {
+                    DesktopSkinBackground({ backdrop: this.previewSkin.backdrop, trim: this.previewSkin.trim })
+                  }
+                  if (this.pageVisible && (this.ready || (this.skinHostConnected && !this.error && !this.hostError)) &&
+                    this.data !== undefined) {
                     DesktopOriginalSkin({
+                      accountEpoch: this.skinAccountEpoch,
+                      previewVisible: this.previewSkin !== undefined,
+                      workspaceReady: this.ready,
                       launchUrl: this.hostUrl,
-                      appearance: this.appearance,
+                      appearance: this.skinMode || this.appearance,
+                      onVisual: (host: DesktopHostActions, mode: string, epoch: number, plugins: string,
+                        assets: DesktopSkinAssets | undefined, managerEpoch: number): void => {
+                        this.acceptSkinVisual(host, mode, epoch, plugins, assets, managerEpoch);
+                      },
                       pluginManagerEpoch: this.skinPluginManagerEpoch,
                       host: this.data.actions,
                       onArtwork: (artwork: DesktopOriginalSkinArtwork): void => {
@@ -13822,7 +14198,7 @@ struct DesktopWorkspace {
         }
       }
       .width('100%').height('100%')
-      .visibility(this.accountOnboarding.visible ? Visibility.Hidden : Visibility.Visible)
+      .visibility(this.accountOnboarding.visible && !this.retainOnboardingPreview() ? Visibility.Hidden : Visibility.Visible)
       .enabled(!this.accountOnboarding.visible)
       .accessibilityLevel(this.accountOnboarding.visible ? 'no-hide-descendants' : 'auto')
   }
@@ -14299,6 +14675,7 @@ struct DesktopWorkspace {
       }
       if (this.accountOnboarding.visible) {
         DesktopAccountOnboardingLayer({ view: this.accountOnboarding, contentWidth: this.workbenchWidth,
+          retainPreview: this.retainOnboardingPreview(),
           controller: this.data?.onboarding, localePreference: this.data?.accountLanguagePreference() ?? 'system',
           onTopUp: (href: string): void => { this.openOnboardingTopUp(href); }
         })
@@ -14327,6 +14704,7 @@ struct DesktopWorkspace {
       }
     }.width('100%').height('100%')
     .onKeyEvent((event: KeyEvent): boolean => {
+      if (this.retainOnboardingPreview()) { event.stopPropagation(); return true; }
       this.noteKeyboardModality(event);
       if (this.desktopFontSizeShortcut(event)) { return true; }
       if (event.type === KeyType.Up) {

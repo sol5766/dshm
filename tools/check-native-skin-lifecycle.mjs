@@ -19,7 +19,7 @@ function executableSkin(source) {
   assert(start >= 0 && end > start, 'skin struct lifecycle methods must remain extractable');
   let code = source.slice(start, end) + '}';
   code = code.replace('@Component\n', '').replace('export struct DesktopOriginalSkin', 'class DesktopOriginalSkin');
-  code = code.replace(/^\s*@Prop\s+@Watch\('[^']+'\)\s+/gm, '  ');
+  code = code.replace(/^\s*@Prop\s+(?:@Watch\('[^']+'\)\s+)?/gm, '  ');
   code = code.replace(/^\s*@State\s+/gm, '  ');
   code = code.replace(/^\s*@Builder\s*$/gm, '');
   code = stripTypeScriptTypes(code, { mode: 'strip' });
@@ -50,13 +50,16 @@ function executableStorageSignal(source) {
 }
 
 function verifyStorageProfileBoundary(surface, settings, skin, webApp) {
-  // 共享存储的三条路径各自显式：输入浮层、行内投影、以及**只有**原版设置面才带 `shareOriginalWebStorage`。
+  // 明列共享存储的原版插件面。只有设置面可经 shareOriginalWebStorage 选择加入。
   assert.ok(surface.includes('shareOriginalWebStorage: boolean = false') &&
-    surface.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() ||\n' +
+    surface.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||\n' +
+      '        this.managerSlotMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||\n' +
       '        (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS))'),
   'only the explicit original settings mode can opt into the regular profile');
-  assert.equal((settings.match(/shareOriginalWebStorage:\s*true/g) ?? []).length, 1,
-    'only the trusted original-plugin settings surface opts in');
+  assert.equal((settings.match(/shareOriginalWebStorage:\s*true/g) ?? []).length, 2,
+    'only the original plugin section and default settings surface opt in');
+  assert.equal((settings.match(/DesktopNativePluginSurface\(\{\s*launchUrl: this\.desktopPluginSurfaceUrl, compact: this\.settingsCompact,\s*shareOriginalWebStorage: true,/g) ?? []).length, 2,
+    'both opt-ins must be explicit and scoped to desktop settings');
   assert.ok(skin.includes("Web({ src: 'about:blank', controller: controller, incognitoMode: false })"),
     'the bounded same-origin skin sampler reads the regular browser profile');
   assert.ok(webApp.includes('this.installDesktopSkinStorageSignal(event.url)') &&
@@ -160,7 +163,8 @@ function makeSkin(source, calls = []) {
   const Ctor = runInNewContext(executableSkin(source) + '\nDesktopOriginalSkin', {
     RpcCancellation: Cancellation,
     webview: { WebviewController: Controller },
-    getBoolean: (row, key) => row?.[key], getString: (row, key) => row?.[key], parseJson: JSON.parse,
+    getBoolean: (row, key) => row?.[key], getString: (row, key) => row?.[key],
+    getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined, parseJson: JSON.parse,
     skinImage: value => typeof value === 'string' && value.startsWith('data:image/') ? value : '',
     desktopHostItems: result => result.items,
     desktopNativePluginTarget: value => value + '/plugin-runtime',
@@ -186,7 +190,8 @@ function makeSkin(source, calls = []) {
 }
 
 async function assertThrowsMutant(mutant, verifyMutant, label) {
-  await assert.rejects(() => verifyMutant(mutant), undefined, `--self-test mutant must fail: ${label}`);
+  await assert.rejects(() => verifyMutant(mutant), { code: 'ERR_ASSERTION' },
+    `--self-test mutant must fail an assertion: ${label}`);
 }
 
 async function verifyStaleTimeoutDoesNotCancelNewRequest(source) {
@@ -394,7 +399,345 @@ async function verifySkinFamilyGate(source) {
     'a disabled skin or a non-skin plugin must not start the probe');
 }
 
+async function verifySkinWarmup(source) {
+  const workspace = read(workspacePath);
+  const data = read(dataPath);
+  assert.match(data, /onReady: \(facts: HostFacts\)[^]*?this\.onPluginManagerChanged\(\)/);
+  assert.match(workspace, /data\.onPluginManagerChanged = [^]*?this\.data === data\) \{\s*[^]*?this\.skinHostConnected = true;/);
+  assert.ok(workspace.includes('this.pageVisible && (this.ready || (this.skinHostConnected && !this.error && !this.hostError))'));
+  assert.ok(workspace.includes('workspaceReady: this.ready,'));
+  assert.ok(source.includes("@Prop @Watch('workspaceBecameReady') workspaceReady"));
+  for (const scenario of ['success', 'disabled', 'pending', 'readFailure', 'pageFailure', 'lateFailure']) {
+    const {skin, Host, item} = makeSkin(source);
+    const success = {ok:true, items:[item(true)]};
+    const host = new Host([scenario === 'readFailure' ? {ok:false} :
+      scenario === 'disabled' ? {ok:true, items:[]} : success, success]);
+    skin.host = host;
+    skin.launchUrl = 'https://skin.example/';
+    skin.appearance = 'dark';
+    skin.workspaceReady = false;
+    skin.aboutToAppear();
+    await turn();
+    if (scenario === 'success') {
+      skin.consume(JSON.stringify({state:'ready', backdrop:'data:image/png;base64,AA=='}));
+    }
+    if (scenario === 'pageFailure') skin.discard();
+    skin.workspaceReady = true;
+    skin.workspaceBecameReady();
+    if (scenario === 'lateFailure') skin.discard();
+    await turn();
+    assert.equal(host.requests.length, scenario.endsWith('Failure') ? 2 : 1, scenario);
+    assert.equal(skin.webMounted, !['success','disabled'].includes(scenario), scenario);
+    if (scenario === 'success') assert.ok(skin.backdrop);
+  }
+}
+
+async function verifySkinSwitch(source) {
+  for (const change of [{ version: '2' }, { moduleName: 'next-skin-demo' }]) {
+    const { skin, Host } = makeSkin(source);
+    const first = { moduleName: 'first-skin-demo', enabled: true, version: '1' };
+    const next = { ...first, ...change };
+    const host = new Host([first, next, next, next].map(row => ({ ok: true, items: [row] })));
+    skin.host = host;
+    skin.launchUrl = 'https://skin.example/';
+    skin.appearance = 'dark';
+    skin.aboutToAppear();
+    await turn();
+    const original = skin.controller;
+    skin.backdrop = 'data:image/png;base64,AA==';
+    skin.pluginManagerChanged();
+    await turn();
+    assert.equal(skin.backdrop, '', 'version or module change retires previous artwork');
+    assert.notEqual(skin.controller, original);
+    assert.equal(skin.webMounted, true);
+    skin.backdrop = 'data:image/png;base64,AA==';
+    const second = skin.controller;
+    assert.ok(source.includes("@Prop @Watch('reload') accountEpoch: number"));
+    skin.reload();
+    assert.equal(skin.backdrop, '', 'account boundary clears synchronously');
+    await turn();
+    assert.notEqual(skin.controller, second);
+  }
+}
+
+// Replay EntryAbility's same-window publication. The direct read has already replaced the seed
+// object, and the one-shot publication key disappears before authentication completes.
+async function verifyLandingPublication(start, origin, scope, binding) {
+  const seed = { origin, scope, workspaceId: 'w', sessionId: '', groups: [{ id: 'w', title: 'Fixture' }] };
+  const title = page => page.previewLandingWorkspaceTitle();
+  for (const scenario of ['same', 'no marker', 'remote', 'scope', 'revoke', 'new owner', 'clear', 'failed']) {
+    const { page, ctx } = start({
+      localResumeBootstrap: seed, localWorkspaceResume: seed, seedRetained: { ...seed },
+      hostUrl: '', localResumeAuthenticatedUrl: '', sessionId: '', nativeSelectionVersion: 0,
+      draftSend: { phase: () => 'idle' }, reconcileEarlyGeneralOwner() {}, scheduleLocalWorkspaceResume() {},
+      restoreLocalWorkspacePreview() {}, cancelLocalResumeIntent() {},
+    }, seed);
+    assert.equal(title(page), 'Fixture');
+    ctx.publication = scenario === 'no marker' ? '' : binding;
+    page.startupLocalOrigin = '';
+    page.onStartupLocalOriginChanged();
+    page.startupLocalScope = '';
+    page.onStartupLocalScopeChanged();
+    assert.equal(title(page), ctx.publication ? 'Fixture' : '');
+    page.hostUrl = scenario === 'remote' ? 'https://other.example' : origin;
+    if (scenario === 'new owner') page.data = {};
+    page.beginLandingPublication(page.hostUrl);
+    assert.equal(page.landingPublication, !['no marker', 'remote', 'new owner'].includes(scenario), scenario);
+    page.data = { conversation: { discardPreparedFollow() {} }, hasAuthenticatedResumeSession: () => !!ctx.auth };
+    page.startupLocalScope = scenario === 'scope' ? 'other' : scope;
+    page.onStartupLocalScopeChanged();
+    page.startupLocalOrigin = origin;
+    page.onStartupLocalOriginChanged();
+    ctx.publication = '';
+    if (scenario === 'revoke') page.localResumeAccountRevoked = true;
+    if (scenario === 'clear') {
+      page.startupLocalOrigin = '';
+      page.onStartupLocalOriginChanged();
+      page.startupLocalOrigin = origin;
+      page.onStartupLocalOriginChanged();
+    }
+    assert.equal(page.localWorkspaceResume, undefined, 'presentation must not restore a session or draft');
+    assert.equal(title(page), ['same', 'failed'].includes(scenario) ? 'Fixture' : '', scenario);
+    if (!['same', 'failed'].includes(scenario)) continue;
+    ctx.auth = true;
+    page.localResumeAuthenticatedUrl = page.hostUrl;
+    page.resumeLocalPreviewAfterAuthentication();
+    page.landingPublication = false;
+    assert.equal(title(page), 'Fixture');
+    let frame, resolve;
+    const pending = new Promise(done => { resolve = done; });
+    Object.assign(page, { selectionHost: origin, localResumeStoredChecked: true, localResumeSavedWorkspace: 'w',
+      accountDialog: -1, groups: [{ id: 'w' }], sessionSummaries: [{ id: 'blank', blank: true }],
+      archivedIds: new Set(), getUIContext: () => ({ postFrameCallback: f => { frame = f; }, getHostContext: () => ctx }) });
+    const calls = [];
+    page.data.savedBlankWorkspace = () => 'w';
+    page.data.restoreBlankSession = id => { calls.push(id); return pending; };
+    page.openSessionById = id => { calls.push(id); };
+    page.restoreSavedSessionAfterFrame(undefined, undefined, false, true);
+    page.ready = true;
+    page.localResumeBootstrap = page.localWorkspaceResume = undefined;
+    assert.deepEqual(calls, [], 'no early selection or creation');
+    assert.equal(title(page), 'Fixture');
+    frame.run();
+    assert.equal(title(page), 'Fixture');
+    assert.deepEqual(calls, ['w']);
+    resolve({ id: scenario === 'same' ? 'live' : '' });
+    await turn();
+    assert.deepEqual(calls, scenario === 'same' ? ['w', 'live'] : ['w']);
+    assert.equal(title(page), '');
+  }
+}
+
+function verifyLandingLace(workspace, pane) {
+  const landing = workspace.slice(workspace.indexOf('  private SessionPane('), workspace.indexOf('  private scheduleTargetSessions('));
+  assert.ok(workspace.includes('this.SessionPane({ title: this.previewLandingWorkspaceTitle() })'));
+  for (const hook of ['Text(this.selectedTitle || $$.title ||', 'minHeight: $$.title.length > 0 ? 116 : 84',
+    'maxWidth: $$.title ? 748 : 712', 'DesktopComposerSkinLace({ lace: this.skinArtwork().composerLace,',
+    '.enabled((this.ready || this.workspacePickerLoading()) && !this.creating && !this.workspaceBusy)']) {
+    assert.ok(landing.includes(hook), hook);
+  }
+  assert.ok(pane.includes('DesktopComposerSkinLace({ lace: this.composerSkinLace, cardWidth: this.composerContentWidth() })'));
+  const lace = pane.slice(pane.indexOf('export function DesktopComposerSkinLace('),
+    pane.indexOf('@Component\nexport struct DesktopConversationPane'));
+  assert.ok(lace.includes('if ($$.lace.length > 0)') && lace.includes('Math.min(COMPOSER_SKIN_LACE_INSET, $$.cardWidth / 8)'));
+  assert.equal(lace.split('.backgroundImage($$.lace, ImageRepeat.X)').length, 3);
+  assert.ok(lace.includes('.backgroundImage($$.lace)') && lace.includes('.clip(true).opacity(0.38)'));
+  assert.equal(lace.split('.hitTestBehavior(HitTestMode.None)').length, 5);
+  assert.ok(lace.includes(".accessibilityLevel('no-hide-descendants')"));
+}
+
+// Run the production workspace and sampler together. Only the cache I/O and platform APIs are fakes.
+async function verifySkinPreview(source, workspace) {
+  const methods = ['refreshSkinMode', 'skinScope', 'checkSkinBinding', 'skinStorageChanged', 'invalidateSkinCache',
+    'beginLandingPublication', 'checkLandingPublication', 'previewLandingWorkspaceTitle', 'restoreSavedSessionAfterFrame',
+    'canShowLocalWorkspaceResumeSnapshot', 'onStartupLocalOriginChanged', 'onStartupLocalScopeChanged',
+    'resumeLocalPreviewAfterAuthentication',
+    'beginSkinManagerCheck', 'dropSkinPublication',
+    'readPreviewSkin', 'acceptSkinVisual', 'skinArtwork', 'validatedLocalResumeOrigin',
+    'currentLocalResumeOrigin', 'canKeepWorkbenchSeed', 'isPublishingSameWorkbench'].map(name => {
+    const start = workspace.indexOf('  private ' + name + '(');
+    const end = workspace.indexOf('\n  }', start);
+    assert.ok(start >= 0 && end > start, name);
+    return workspace.slice(start, end + 4);
+  });
+  const origin = 'https://127.0.0.1:4200', scope = 'local-main', seed = { origin, scope };
+  const cached = { backdrop: 'a', trim: 'b', corner: 'c', swag: 'd', composerLace: 'e' };
+  const binding = origin + '|' + scope;
+  const context = { resourceManager: { getConfigurationSync: () => ({ colorMode: 1 }) } };
+  const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods.join('\n') +
+    '\n}\nWorkspace', { mode: 'strip' }), {
+    parseTarget: url => ({ address: { baseUrl: url, isLoopback: url === origin } }),
+    desktopWorkspaceSelectionHost: url => url, desktopWorkspaceLocalPublicationKey: (o, s) => o + '|' + s,
+    getDesktopDirectWorkspaceLease: () => undefined, DESKTOP_WORKSPACE_LOCAL_PUBLICATION: 'pub',
+    DesktopDraftSendPhase: { Waiting: 'waiting' }, StartupFrameCallback: class { constructor(run) { this.run = run; } },
+    readDesktopWorkspaceSelection: () => 'blank', readDesktopSavedChildSelection: () => undefined,
+    resourceManager: { ColorMode: { DARK: 1, LIGHT: 0 } },
+    readDesktopSkinAssets: (ctx, key, mode) => {
+      ctx.reads++;
+      return key === binding && mode === 'dark' ? cached : undefined;
+    },
+    clearDesktopSkinAssets: ctx => { ctx.cleared = true; },
+    desktopWorkspaceSkinOrigin: url => new URL(url).origin,
+    invalidateDesktopSkinIndex: ctx => { ctx.invalid = true; },
+    desktopSkinAssetsMatch: (ctx, key, mode, plugins) =>
+      !ctx.cleared && key === binding && mode === 'dark' && plugins === ctx.plugins,
+    sameDesktopSkinAssets: async ctx => ctx.same,
+    saveDesktopSkinAssets: async (ctx, key, mode, plugins, assets, retained) => {
+      ctx.writes.push({ key, mode, plugins, assets, retained });
+    }
+  });
+  function start(overrides = {}, snapshot = seed) {
+    const ctx = { ...context, reads: 0, writes: [] };
+    const page = Object.assign(new Workspace(), {
+      startupLocalOrigin: origin, startupLocalScope: scope, startupMainWindow: true, pageActive: true,
+      pageVisible: true, panel: 'session', localWorkspaceResumePage: 'session', appearance: 'system',
+      skinAccountEpoch: 0, skinVisualRevision: 0, skinPluginManagerEpoch: 0, verifiedSkinManagerEpoch: -1,
+      getUIContext: () => ({ getHostContext: () => ctx,
+        getSharedLocalStorage: () => ({ get: () => ctx.publication }) })
+    }, overrides);
+    page.refreshSkinMode();
+    page.readPreviewSkin(snapshot ?? undefined);
+    return { page, ctx };
+  }
+
+  assert.ok(workspace.includes('this.beginLandingPublication(host);'));
+  await verifyLandingPublication(start, origin, scope, binding);
+  for (const blocked of [{ startupMainWindow: false }, { startupLocalScope: '' }, { switching: true },
+    { localResumeAccountRevoked: true }, { hostUrl: 'https://other.example' }, { settingsOpen: true },
+    { pendingDesktopLaunch: {} }, { ready: true }, { skinHostConnected: true }]) {
+    assert.equal(start(blocked).ctx.reads, 0, JSON.stringify(blocked));
+  }
+  const remote = 'https://other.example';
+  assert.equal(start({ startupLocalOrigin: remote }, { origin: remote, scope }).ctx.reads, 0);
+  assert.equal(start({}, null).ctx.reads, 0, 'no configured preview');
+  assert.equal(start({}, { origin, scope: 'other' }).ctx.reads, 0);
+  assert.equal(start({ appearance: 'light' }).page.previewSkin, undefined);
+  for (const change of [{ startupLocalScope: 'other' }, { hostUrl: remote }, { appearance: 'light' }]) {
+    const { page, ctx } = start();
+    Object.assign(page, change);
+    page.checkSkinBinding();
+    page.refreshSkinMode();
+    assert.ok(ctx.cleared && !page.previewSkin, 'profile, origin or theme must revoke artwork');
+  }
+
+  // Real listPlugins rows have entryId but no version. Only a unique enabled bundle can authorize reuse.
+  const row = { moduleName: 'demo-skin-blue', enabled: true, entryId: 'a' };
+  const bundle = { name: 'demo', enabled: true, version: '1', rows: [row] };
+  const storageCases = ['identical', 'different', 'changedAgain', 'hidden', 'badImage', 'retired',
+    'pending', 'pendingRetired', 'pendingDecode'];
+  for (const scenario of ['same', 'upgrade', 'ambiguous', 'unmatched', 'absent', 'disabled', 'signedOut', 'offline',
+    ...storageCases]) {
+    const { page, ctx } = start();
+    page.readPreviewSkin(seed);
+    assert.equal(ctx.reads, 1);
+    assert.equal(page.previewSkin, cached);
+    for (const part of ['corner', 'swag', 'composerLace']) assert.equal(page.skinArtwork()[part], cached[part]);
+    ctx.publication = binding;
+    page.startupLocalScope = '';
+    page.checkSkinBinding();
+    assert.equal(page.previewSkin, cached, 'same-workspace publication cannot flash the default skin');
+    ctx.publication = '';
+    ctx.plugins = JSON.stringify([JSON.stringify([row.moduleName, row.entryId, bundle.name, bundle.version])]);
+    const { skin, Host } = makeSkin(source);
+    const items = scenario === 'absent' ? [] : [{ ...row, enabled: scenario !== 'disabled' }];
+    const bundles = scenario === 'ambiguous' ? [bundle, bundle] : scenario === 'upgrade' ? [{ ...bundle, version: '2' }] :
+      scenario === 'unmatched' ? [{ ...bundle, rows: [{ ...row, entryId: 'b' }] }] : [bundle];
+    const host = new Host([{ ok: true, items }, { ok: true, items: bundles },
+      { ok: true, items: scenario === 'retired' ? [] : items }, { ok: true, items: bundles }]);
+    Object.assign(page, { startupLocalScope: scope, hostUrl: origin, localResumeVerifiedHostUrl: origin,
+      localResumeAuthenticatedUrl: origin, localResumeAccountRevoked: scenario === 'signedOut',
+      data: { actions: host, hasAuthenticatedResumeSession: () => scenario !== 'offline' } });
+    Object.assign(skin, { host, launchUrl: origin, appearance: 'dark', onVisual: (...args) => page.acceptSkinVisual(...args) });
+    page.acceptSkinVisual(host, 'dark', -1, '', cached, 0);
+    assert.equal(page.previewSkin, cached, 'stale account callbacks must not clear a new preview');
+    if (scenario === 'same') page.skinStorageChanged(origin);
+    skin.aboutToAppear();
+    await turn();
+    if (storageCases.includes(scenario)) {
+      // Reproduce the device sequence: initial verification, keyless mutation during Web load, trailing capture.
+      skin.previewVisible = true;
+      ctx.same = scenario !== 'different';
+      page.skinStorageChanged(remote);
+      assert.ok(!ctx.invalid);
+      page.skinStorageChanged(origin);
+      skin.storageInvalidated(origin);
+      assert.ok(ctx.invalid && !ctx.cleared);
+      assert.equal(page.previewSkin, cached, 'storage alone cannot drop a verified visible image');
+      skin.consume(JSON.stringify({ state: 'none' }));
+      await turn();
+      assert.equal(host.requests.length, scenario === 'retired' ? 3 : 4);
+      if (scenario === 'retired') {
+        assert.ok(ctx.cleared && !page.previewSkin);
+        continue;
+      }
+      assert.equal(page.previewSkin, cached, 'the current plugin identity survives index invalidation');
+      if (scenario === 'hidden') {
+        skin.consume(JSON.stringify({ state: 'none' }));
+        assert.ok(ctx.cleared && !page.previewSkin);
+        continue;
+      }
+      skin.consume(JSON.stringify({ state: 'ready', backdrop: 'data:image/png;base64,AA==' }));
+      await turn();
+      assert.equal(page.previewSkin, cached, 'the old image remains until the replacement decodes');
+      if (scenario.startsWith('pending')) {
+        // A manager epoch may arrive before its child @Watch, while comparing or still decoding.
+        let release;
+        host.responses.push(() => new Promise(resolve => { release = resolve; }), { ok: true, items: bundles });
+        if (scenario !== 'pendingDecode') skin.backdropResult(skin.backdrop, true);
+        page.beginSkinManagerCheck();
+        page.acceptSkinVisual(host, 'dark', 0, '', undefined, 0);
+        if (scenario === 'pendingDecode') skin.backdropResult(skin.backdrop, true);
+        skin.pluginManagerEpoch = page.skinPluginManagerEpoch;
+        skin.pluginManagerChanged();
+        await turn();
+        assert.equal(ctx.writes.length, 0, 'unconfirmed manager epoch cannot publish a previous visual');
+        assert.equal(page.previewSkin, cached);
+        const disabled = scenario === 'pendingRetired';
+        release({ ok: true, items: disabled ? [] : items });
+        await turn();
+        assert.equal(ctx.writes.length, disabled ? 0 : 1, 'confirmation resumes once only for the same plugin set');
+        assert.equal(page.previewSkin, disabled ? undefined : cached);
+        assert.equal(skin.webMounted, false, 'no additional sampler for a manager confirmation');
+        assert.equal(host.requests.length, disabled ? 5 : 6);
+        continue;
+      }
+      skin.backdropResult(skin.backdrop, scenario !== 'badImage');
+      if (scenario === 'changedAgain') page.skinStorageChanged(origin);
+      await turn();
+      assert.equal(page.previewSkin, ctx.same && scenario !== 'badImage' ? cached : undefined, scenario);
+      if (scenario === 'changedAgain' || scenario === 'badImage') assert.equal(ctx.writes.length, 0);
+      else {
+        assert.equal(ctx.writes.length, 1);
+        assert.equal(ctx.writes[0].retained, ctx.same ? cached : undefined);
+      }
+      continue;
+    }
+    assert.equal(page.previewSkin, scenario === 'same' ? cached : undefined, scenario);
+    assert.equal(!!ctx.cleared, scenario !== 'same', scenario);
+    if (skin.webMounted) skin.consume(JSON.stringify({ state: 'ready', backdrop: 'data:image/png;base64,AA==' }));
+    await turn();
+    assert.equal(page.previewSkin, undefined);
+    assert.equal(ctx.writes.length, ['same', 'upgrade'].includes(scenario) ? 1 : 0, scenario);
+    if (ctx.writes.length) {
+      assert.equal(ctx.writes[0].key, binding);
+      assert.equal(ctx.writes[0].mode, 'dark');
+      assert.equal(ctx.writes[0].plugins === ctx.plugins, scenario === 'same');
+      assert.equal(ctx.writes[0].assets.backdrop, 'data:image/png;base64,AA==');
+    }
+  }
+  assert.ok(source.includes('.opacity(this.previewVisible ? 0 : 1)'), 'no double composition during decode');
+  for (const hook of ['this.readPreviewSkin(snapshot)', 'this.readPreviewSkin(preview)',
+    'previewVisible: this.previewSkin !== undefined', 'this.skinStorageChanged(data.data',
+    'DesktopSkinBackground({ backdrop: this.previewSkin.backdrop, trim: this.previewSkin.trim })',
+    'this.skinArtwork().corner', 'this.skinArtwork().swag', 'composerSkinLace: this.skinArtwork().composerLace',
+    'this.beginSkinManagerCheck();', 'this.acceptSkinVisual(host, mode, epoch, plugins, assets, managerEpoch)']) {
+    assert.ok(workspace.includes(hook), hook);
+  }
+}
+
 async function verify(source) {
+  await verifySkinSwitch(source);
+  await verifySkinWarmup(source);
   await verifyStaleTimeoutDoesNotCancelNewRequest(source);
   await verifyOutOfOrderRead(source);
   await verifyNoRecaptureAndEnableDisable(source);
@@ -404,6 +747,10 @@ async function verify(source) {
 }
 
 const source = read(skinPath);
+const workspace = read(workspacePath);
+const pane = read('entry/src/main/ets/desktop/DesktopConversationPane.ets');
+verifyLandingLace(workspace, pane);
+await verifySkinPreview(source, workspace);
 await verify(source);
 const surfaceSource = read(surfacePath);
 const settingsSource = read(settingsPath);
@@ -412,6 +759,33 @@ const storageScriptSource = read(scriptPath);
 verifyStorageProfileBoundary(surfaceSource, settingsSource, source, webAppSource);
 verifyStorageSignalBehavior(storageScriptSource);
 if (process.argv.includes('--self-test')) {
+  assert.throws(() => verifyLandingLace(workspace.replace('minHeight: $$.title.length > 0 ? 116 : 84', 'minHeight: 84'), pane));
+  assert.throws(() => verifyLandingLace(workspace, pane.replace('if ($$.lace.length > 0)', 'if (true)')));
+  assert.throws(() => verifyLandingLace(workspace, pane.replace('.backgroundImage($$.lace, ImageRepeat.X)', '')));
+  for (const [guard, replacement] of [['!this.startupMainWindow || !origin ||', '!origin ||'],
+    ['host === seed.origin && this.isPublishingSameWorkbench(seed)', 'host === seed.origin'],
+    ['this.landingPublication && !this.localResumeAuthenticatedUrl', 'false'],
+    ['.finally(releasePreview)', ''],
+    ['target?.address.isLoopback === true', 'true'], ['publication === this.skinBinding', 'false'],
+    ['epoch !== this.skinAccountEpoch', 'false'], ['!this.data.hasAuthenticatedResumeSession() || !plugins', '!plugins'],
+    ['desktopSkinAssetsMatch(context, scope, mode, plugins)', 'true'],
+    ['if (context !== undefined) { invalidateDesktopSkinIndex(context); }', 'this.invalidateSkinCache();'],
+    ['if (this.resumeSkinPublication === undefined) { return; }', 'return;'],
+    ['resume?.(plugins);', ''],
+    ['managerEpoch !== this.skinPluginManagerEpoch &&', 'false &&'],
+    ['revision !== this.skinVisualRevision', 'false']]) {
+    await assertThrowsMutant(workspace.replace(guard, replacement), w => verifySkinPreview(source, w), guard);
+  }
+  for (const [guard, replacement] of [['matches.length === 1', 'matches.length > 0'],
+    ["getString(part, 'entryId') === entryId", 'true'],
+    ['this.storageRevision++;', "this.notifyVisual(''); this.storageRevision++;"],
+    ['this.awaitingBackdrop = this.previewVisible &&', 'this.awaitingBackdrop = false &&']]) {
+    await assertThrowsMutant(source.replace(guard, replacement), s => verifySkinPreview(s, workspace), guard);
+  }
+  await assertThrowsMutant(source.replace('this.warmRetry = !this.workspaceReady;', 'this.warmRetry = false;'),
+    verifySkinWarmup, 'lost early page failure retry');
+  await assertThrowsMutant(source.replace("getString(row, 'version') ?? ''", "''"),
+    verifySkinSwitch, 'upgrade reuses old artwork');
   await assertThrowsMutant(source.replace(
     'if (!this.current(generation, host, launchUrl, appearance)) { return; }', ''),
   verifyStaleTimeoutDoesNotCancelNewRequest, 'stale setTimeout cancels current read');

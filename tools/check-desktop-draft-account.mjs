@@ -6,6 +6,7 @@ import { stripTypeScriptTypes } from 'node:module';
 const desktop = '../entry/src/main/ets/desktop/';
 const store = readFileSync(new URL(desktop + 'DesktopComposerDraftStore.ets', import.meta.url), 'utf8');
 const notices = readFileSync(new URL(desktop + 'DesktopAccountNotices.ets', import.meta.url), 'utf8');
+const data = readFileSync(new URL(desktop + 'DesktopWorkspaceData.ets', import.meta.url), 'utf8');
 const workspace = readFileSync(new URL('../entry/src/main/ets/pages/DesktopWorkspace.ets', import.meta.url), 'utf8');
 const oldHost = 'http://127.0.0.1:41231';
 const otherHost = 'http://127.0.0.1:41232';
@@ -346,10 +347,32 @@ function verifyDraftWriter(source) {
   assert.equal(staleSelection.writes.length, 0, 'a callback for a no-longer-selected session must be rejected');
 }
 
+function verifyOnboardingStartup(source) {
+  assert.doesNotMatch(source, /probeCotTranslation|cotTranslation\/(?:limits|translate)|DSHM-COT/,
+    'workspace startup must never run a diagnostic translation');
+  const start = source.indexOf('private async readConversationPreferences(');
+  const end = source.indexOf('private applyTimelinePreferences(', start);
+  assert(start >= 0 && end > start);
+  const reader = source.slice(start, end);
+  const failed = reader.indexOf('this.onboarding.observeSettings();');
+  const locale = reader.indexOf('this.onboarding.setLocale(language);');
+  const notify = reader.indexOf('this.onboarding.observeSettings(result.value);');
+  const inventory = reader.indexOf('await this.actions.call(PLUGIN_INVENTORY_ENDPOINT');
+  assert(failed >= 0 && failed < locale && locale < notify && notify < inventory,
+    'notify onboarding from the accepted settings snapshot before optional plugin inventory');
+  assert.match(reader.slice(failed, locale), /!this.active \|\| version !== this.conversationPreferencesVersion/);
+  assert.equal(reader.lastIndexOf('this.onboarding.observeSettings(result.value);'), notify);
+}
+
+verifyOnboardingStartup(data);
 await verifyStore(store);
 verifyWorkspace(workspace, notices);
 verifyDraftWriter(workspace);
 if (process.argv.includes('--self-test')) {
+  assert.throws(() => verifyOnboardingStartup(data + '\nawait this.probeCotTranslation();'));
+  const late = data.replace('this.onboarding.observeSettings(result.value);', '')
+    .replace('this.codingTools.observeSettings(result.value);', 'this.onboarding.observeSettings(result.value);');
+  assert.throws(() => verifyOnboardingStartup(late));
   const staleKey = store.replace('const generation = this.generation(host);', 'const generation = 0;');
   await assert.rejects(verifyStore(staleKey));
   const staleCallback = workspace.replace('=> epoch === this.draftFenceEpoch && id === session', '=> id === session');
@@ -368,4 +391,4 @@ if (process.argv.includes('--self-test')) {
     'expected clearSession writer-lease mutation anchor was not found');
   assert.throws(() => verifyDraftWriter(clearSessionRevokesRetainedWriter));
 }
-console.log('PASS account draft generation, durable retry, unchanged legacy bytes, unknown profile, restart and stale composer callbacks');
+console.log('PASS account onboarding startup, draft generation, durable retry, unchanged legacy bytes, unknown profile, restart and stale composer callbacks');

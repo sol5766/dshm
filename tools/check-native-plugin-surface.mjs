@@ -210,8 +210,277 @@ function check(source) {
   assert.equal(api.snapshot().ready, true);
   caller.close();
   assert.equal(api.snapshot().closeRequested, true);
+  checkSettingsActivation(packed, rows);
   rows[4] = row(officialModule, addonId, 'Now bundled', 9);
   assert.equal(api.select(addonId), false, 'selection must recheck ownership after the directory was shown');
+}
+
+// Reproduce a settings navigation where subresources fail and ArkWeb never emits
+// onPageEnd. Run the actual callbacks, generated page script, parser and catalog selection.
+async function checkSettingsHandshake(source = nativeSurface) {
+  const { SnapshotSurface, numericConstants } = snapshotSurfaceModel(source);
+  for (const signature of ['private restart(): void {', 'aboutToDisappear(): void {', 'private fail(): void {']) {
+    assert.ok(methodBodyOf(source, signature).includes('this.cancelSettingsHandshake();'),
+      'cancel pending settings probes on ' + signature);
+  }
+  const callbacks = ['onPageBegin', 'onPageEnd', 'onHttpErrorReceive'].map(name => {
+    const eventType = name[0].toUpperCase() + name.slice(1) + 'Event';
+    const body = methodBodyOf(source, '.' + name + '((event: ' + eventType + '): void => {');
+    assert.ok(body, 'missing settings navigation callback ' + name);
+    return name + '(event) {' + body + '}';
+  });
+  const hostCode = 'class Host extends SnapshotSurface {\n' + callbacks.join('\n') + '\n' +
+    projectionMethods(source, ['acceptDocument', 'beginSettingsHandshake', 'cancelSettingsHandshake',
+      'probeSettingsBridge', 'activateSurfaceDocument', 'current', 'stop', 'startPolling', 'poll', 'consume',
+      'reportSettingsSections', 'applyPresetSection']) + '\n} Host';
+  const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
+    match => [match[1], Number(match[2])]));
+  const origin = 'https://settings.example';
+  const href = origin + '/shell';
+  const app = boot(original, 'settings', {
+    rows: [{ module: 'qa-extension', options: { id: addonId, label: 'Scenario', order: 1 } }],
+    globals: { __DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__: addonId },
+  });
+  const beforeMount = app.api.snapshot();
+  assert.equal(beforeMount.ready, false);
+  app.panel.body({ renderFactorySlot() {} });
+  const mounted = app.api.snapshot();
+  assert.equal(mounted.ready, true);
+  assert.deepEqual(Array.from(mounted.sections, row => row.id), [addonId]);
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const rig = (options = {}) => {
+    const timers = new Map();
+    let timerId = 0;
+    const log = { storage: 0, polls: 0, starts: 0, closes: 0, failures: 0, catalog: [], selected: [], installs: 0 };
+    const Host = runInNewContext(stripTypeScriptTypes(hostCode), {
+      ...modeConstants, ...bounds, ...nodeSnapshotParsers(source, numericConstants), SnapshotSurface,
+      desktopNativePluginSurfaceMode: nativeModeFunction(source),
+      sameDesktopNativePluginSections: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+      STATE_LOADING: 'loading', STATE_READY: 'ready', STATE_FAILED: 'failed',
+      DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT: 'skin-storage',
+      emitter: { emit() { log.storage++; } },
+      url: { URL: { parseURL: value => new URL(value) } }, hilog: { debug() {}, info() {}, warn() {} },
+      setTimeout(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
+      clearTimeout(id) { timers.delete(id); },
+      setInterval() { log.starts++; return ++timerId; }, clearInterval() {},
+    });
+    const page = { location: { origin, href }, __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: 'settings',
+      document: { querySelector: () => null, querySelectorAll: () => [] },
+      __DSHM_NATIVE_PLUGIN_SURFACE__: { mode: 'settings',
+        snapshot() { return options.snapshot ?? mounted; },
+        select(id) { log.selected.push(id); return app.api.select(id); } },
+    };
+    page.top = page.window = page;
+    const host = Object.assign(new Host(), {
+      alive: true, controllerAttached: true, hostVisible: true, readyDoc: false, generalInline: false,
+      revision: 1, documentEpoch: 0, settingsHandshakeTimer: -1, settingsHandshakeSerial: 0,
+      settingsHandshakeDeadline: 0, shareOriginalWebStorage: true, settingsStorageEpoch: -1,
+      mode: 'settings', presetSection: addonId, presetSectionSent: '', timer: -1, sections: [], selected: '',
+      origin, shellUrl: href, surfaceState: 'loading', blankReason: '', catalogReady: false,
+      controller: {
+        getUrl: () => options.url ?? href,
+        async runJavaScript(script) {
+          const value = runInNewContext(script, page, { timeout: 1000 });
+          if (typeof value === 'boolean') return String(value);
+          log.polls++;
+          if (options.pending) await options.pending;
+          return options.quoted ? JSON.stringify(value) : value;
+        },
+      },
+      onSections(rows) { log.catalog.push(Array.from(rows, row => row.id)); },
+      installScopedDownloadDelegate() { log.installs++; },
+      onClose() { log.closes++; }, fail() { log.failures++; },
+      pageHost: () => false, navigationTimeout: () => 15000,
+    });
+    for (const name of ['shellSlotProbeMode', 'shellSlotMode', 'managerSlotMode', 'nodeLaneMode',
+      'pluginConfigMode', 'nativeMenuMode', 'conversationViewsMode', 'sessionPanelMode', 'optionsOverlayMode',
+      'commandCloseFocusNeeded']) host[name] = () => false;
+    for (const name of ['revokeComposerProjection', 'resetRowProjectionHeight', 'withdrawMeasuredSlots',
+      'inputOverlayAnchorChanged', 'inputOverlayLeftAnchorChanged', 'inputOverlayRightAnchorChanged',
+      'sendInputOverlayStateIfNeeded', 'pushNodeGeometryOnDocument', 'composerSeatRectsChanged',
+      'publishChatBodySlots', 'publishComposerSeats', 'reportSidebarSlots', 'reportSidebarPanelSlots',
+      'reportForgeReview', 'consumeOriginalCommandDraft', 'consumeSidebarAction', 'consumeAttachmentRequest',
+      'applyDockTabMenuSnapshot', 'applyOverlaySnapshot']) host[name] = () => {};
+    const tick = async () => {
+      const next = timers.entries().next().value;
+      if (next) {
+        const [id, { fn, delay }] = next;
+        timers.delete(id);
+        assert.ok(delay > 0 && delay < 15000, 'handshake retry must precede navigation timeout');
+        fn();
+      }
+      await flush();
+    };
+    return { host, page, log, timers, tick };
+  };
+  const waiting = ({ host, log }, reason) => {
+    assert.equal(host.readyDoc, false, reason);
+    assert.equal(host.catalogReady, false, reason);
+    assert.equal(log.starts + log.installs + log.selected.length + log.catalog.length + log.closes, 0, reason);
+  };
+  const options = { snapshot: beforeMount, quoted: true };
+  const main = rig(options);
+  main.host.onPageBegin({ url: 'about:blank' });
+  main.host.onPageEnd({ url: 'about:blank' });
+  main.host.onPageBegin({ url: href });
+  for (const status of [404, 503]) {
+    main.host.onHttpErrorReceive({ request: { isMainFrame: () => false }, response: { getResponseCode: () => status } });
+  }
+  await main.tick();
+  assert.equal(main.log.failures, 0);
+  waiting(main, 'settings body not mounted');
+  options.snapshot = mounted;
+  await main.tick();
+  assert.equal(main.host.readyDoc && main.host.catalogReady, true, 'preset handshake must not require pageEnd');
+  assert.equal(main.host.surfaceState, 'ready');
+  assert.deepEqual(main.log.catalog, [[addonId]]);
+  assert.deepEqual(main.log.selected, [addonId]);
+  assert.equal(main.timers.size, 0);
+  const count = main.log.polls;
+  assert.equal(main.log.storage, 0, 'a probe is not a page-end storage event');
+  main.host.onPageEnd({ url: href });
+  main.host.onPageEnd({ url: href });
+  assert.equal(main.log.storage, 1, 'a late pageEnd still invalidates shared storage once');
+  await flush();
+  assert.equal(main.log.polls, count, 'late pageEnd must not repeat the first snapshot');
+  assert.equal(main.log.starts, 1, 'late pageEnd must not restart polling');
+  assert.equal(main.log.installs, 1, 'late pageEnd must not reinstall the document');
+  assert.deepEqual(main.log.selected, [addonId]);
+
+  for (const populated of [false, true]) {
+    const directory = rig({ snapshot: populated ? mounted : { ...mounted, sections: [] } });
+    directory.host.presetSection = '';
+    directory.host.onPageBegin({ url: href });
+    await directory.tick();
+    assert.equal(directory.host.readyDoc, populated, 'directory probes require a nonempty catalog');
+    assert.deepEqual(directory.log.selected, [], 'a directory probe must not select an arbitrary preset');
+  }
+  for (const [reason, patch] of [
+    ['no catalog', { sections: [] }], ['missing catalog', { sections: undefined }],
+    ['wrong section', { sections: [{ id: 'another', label: 'Another' }] }],
+    ['truncated preset', { sections: [...Array(bounds.MAX_SECTIONS).fill({ id: 'other', label: 'Other' }),
+      ...mounted.sections] }],
+    ['not ready', { ready: false }], ['page error', { error: 'broken' }], ['closing', { closeRequested: true }],
+    ['wrong snapshot mode', { mode: 'node-lane' }],
+  ]) {
+    const bad = rig({ snapshot: { ...mounted, ...patch } });
+    bad.host.onPageBegin({ url: href });
+    await bad.tick();
+    assert.ok(bad.log.polls > 0, reason + ' must be checked by the page script');
+    waiting(bad, reason);
+  }
+  for (const [reason, configure] of [
+    ['nested page', ({ page }) => { page.top = {}; }],
+    ['wrong document', ({ page }) => { page.location.href = origin + '/stale'; }],
+    ['foreign page origin', ({ page }) => { page.location.origin = 'https://other.example'; }],
+    ['wrong injected mode', ({ page }) => { page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'main-panel'; }],
+    ['wrong API mode', ({ page }) => { page.__DSHM_NATIVE_PLUGIN_SURFACE__.mode = 'main-panel'; }],
+    ['other native mode', ({ host }) => { host.mode = 'general-extensions'; }],
+    ['missing bridge', ({ page }) => { delete page.__DSHM_NATIVE_PLUGIN_SURFACE__; }],
+  ]) {
+    const bad = rig();
+    configure(bad);
+    bad.host.onPageBegin({ url: href });
+    await bad.tick();
+    waiting(bad, reason);
+  }
+  for (const url of ['about:blank', 'about:srcdoc', 'https://other.example/shell']) {
+    const bad = rig();
+    bad.host.onPageBegin({ url });
+    await bad.tick();
+    assert.equal(bad.log.polls, 0, 'invalid begin URL must not schedule a handshake');
+    waiting(bad, url);
+  }
+  for (const race of ['changed URL', 'new epoch', 'blank navigation', 'changed preset', 'expired',
+    'restart', 'unmounted', 'pageEnd first']) {
+    let resolve;
+    const block = { pending: new Promise(done => { resolve = done; }) };
+    const late = rig(block);
+    late.host.onPageBegin({ url: href });
+    await late.tick();
+    assert.equal(late.log.polls, 1);
+    assert.equal(late.timers.size, 0, 'no overlapping handshake attempts');
+    if (race === 'changed URL') block.url = origin + '/another';
+    if (race === 'new epoch') late.host.onPageBegin({ url: href });
+    if (race === 'changed preset') late.host.presetSection = 'other';
+    if (race === 'blank navigation') late.host.onPageBegin({ url: 'about:blank' });
+    if (race === 'expired') late.host.settingsHandshakeDeadline = Date.now() - 1;
+    if (race === 'restart') late.host.revision++;
+    if (race === 'unmounted') late.host.alive = false;
+    if (race === 'pageEnd first') late.host.onPageEnd({ url: href });
+    resolve();
+    await flush();
+    if (race === 'pageEnd first') {
+      assert.equal(late.log.starts, 1, 'a pending probe must yield to normal pageEnd');
+      assert.equal(late.log.installs, 1);
+      assert.deepEqual(late.log.selected, [addonId]);
+    } else waiting(late, race);
+  }
+  for (const stop of app.cleanups) stop();
+}
+
+function checkSettingsActivation(source, rows) {
+  const fixture = (failures) => {
+    const pending = new Set();
+    let attempts = 0;
+    let activePanelId = null;
+    const layout = {
+      panelInfo: { getSnapshot: () => ({ activePanelId }) },
+      selectPanel(id) {
+        if (++attempts <= failures) throw new Error('not registered');
+        activePanelId = id;
+      },
+    };
+    const result = boot(source, 'settings', { rows, ctx: { layout }, globals: {
+      __DSHM_NATIVE_PLUGIN_SETTINGS_SECTION__: 'account',
+      setTimeout(fn) { pending.add(fn); return fn; },
+      clearTimeout(fn) { pending.delete(fn); },
+    } });
+    return { ...result, pending, leave() { activePanelId = 'other'; }, drain() {
+      for (let i = 0; pending.size && i < 10; i++) {
+        const fn = pending.values().next().value;
+        pending.delete(fn);
+        fn();
+      }
+      assert.equal(pending.size, 0);
+      return attempts;
+    } };
+  };
+  const app = fixture(2);
+  assert.equal(app.drain(), 3);
+  assert.equal(app.api.snapshot().selected, 'account');
+  app.panel.body({ renderFactorySlot() {} });
+  const body = methodBodyOf(nativeSurface, 'private applyPresetSection(): void {');
+  const preset = runInNewContext(stripTypeScriptTypes('(function () {' + body + '})'),
+    { DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS: 'settings' });
+  const origin = 'https://client.example';
+  app.sandbox.location = { origin };
+  const native = { origin, mode: 'settings', presetSection: addonId, presetSectionSent: '', alive: true,
+    readyDoc: true, controllerAttached: true, sections: app.api.snapshot().sections, current: () => true,
+    controller: { runJavaScript(script) {
+      assert.equal(runInNewContext(script, app.sandbox), true);
+      return Promise.resolve('true');
+    } } };
+  preset.call(native);
+  assert.equal(app.api.snapshot().selected, addonId);
+  assert.equal(app.api.select('unregistered'), false);
+  assert.equal(app.api.snapshot().selected, addonId, 'catalog refresh must not restore the document-start preset');
+  assert.equal(fixture(0).drain(), 1);
+  assert.equal(fixture(Infinity).drain(), 5);
+  const away = fixture(Infinity);
+  away.leave();
+  assert.equal(away.drain(), 1);
+  const switched = fixture(Infinity);
+  assert.equal(switched.api.select(addonId), true);
+  assert.equal(switched.drain(), 2, 'explicit selection must supersede pending activation');
+  const closed = fixture(Infinity);
+  closed.panel.body({ renderFactorySlot: (_name, args) => args.close() });
+  assert.equal(closed.api.snapshot().closeRequested, true);
+  assert.equal(closed.drain(), 1);
+  const unloaded = fixture(Infinity);
+  unloaded.cleanups.reverse().forEach(fn => fn());
+  assert.equal(unloaded.pending.size, 0);
+  assert.equal(unloaded.drain(), 1);
 }
 
 /*
@@ -7451,7 +7720,7 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   }
 }
 
-function checkInputOverlaySnapshotScript(source) {
+function snapshotSurfaceModel(source) {
   const helperPairs = [
     ['  private generalExtensionsMode(): boolean {', '\n  /** generalInline'],
     ['  private inlineMode(): boolean {', '\n  private inlineInteractive'],
@@ -7490,6 +7759,11 @@ function checkInputOverlaySnapshotScript(source) {
       DESKTOP_SIDEBAR_SLOT_IDS: sidebarSlotIds,
       desktopNativePluginSurfaceMode: nativeModeFunction(source),
     }, { timeout: 1000 });
+  return { SnapshotSurface, numericConstants };
+}
+
+function checkInputOverlaySnapshotScript(source) {
+  const { SnapshotSurface, numericConstants } = snapshotSurfaceModel(source);
   const surface = new SnapshotSurface();
   surface.mode = 'input-overlay';
   surface.origin = 'https://client.example';
@@ -10063,6 +10337,7 @@ for (const mode of [undefined, 'settings', 'right-dock', 'main-panel', 'session-
 }
 assert.throws(() => settingsEmbedOnboardingSource('changed upstream selector'));
 check(original);
+await checkSettingsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
 checkMainPanel(original);
@@ -10129,6 +10404,22 @@ checkConversationInputOverlay(conversationPane);
 checkPluginConfig(original);
 checkSettingsSectionMirror({ nativeSurface, settingsPane, pluginSectionsModule, workspacePage });
 if (process.argv.includes('--self-test')) {
+  for (const [from, to, expected] of [
+    ['earlySettings && api.mode !== "settings"', 'false', /wrong API mode/],
+    ['window.location.href === ${JSON.stringify(href)}', 'true', /wrong document/],
+    ['value.mode !== "settings" || value.ready !== true', 'value.ready !== true', /wrong snapshot mode/],
+    ['this.controller.getUrl() === href && this.acceptDocument(href)', 'this.acceptDocument(href)', /changed URL/],
+    ['preset === this.presetSection &&', 'true &&', /changed preset/],
+    ['!preset || snapshot.sections.some', 'true || snapshot.sections.some', /wrong section/],
+    ['if (!this.alive || this.readyDoc) { return; }', 'if (!this.alive) { return; }', /late pageEnd/],
+  ]) {
+    const signature = from.includes('mode !==') ? 'private snapshotScript(): string {' :
+      from.includes('!this.alive') ? "private activateSurfaceDocument(initial: string = ''): void {" :
+      'private async probeSettingsBridge(run: number, epoch: number, serial: number): Promise<void> {';
+    const mutated = replaceInMethod(nativeSurface, signature, from, to);
+    assert.notEqual(mutated, nativeSurface, 'missing settings handshake mutation anchor ' + from);
+    await assert.rejects(checkSettingsHandshake(mutated), expected);
+  }
   const mutants = [
     original.replace('if (mode === MODE_SETTINGS || mode === MODE_GENERAL_EXTENSIONS) {', 'if (true) {'),
     original.replace("const SECTION_VIEW_FACTORY = 'settings.section.view';",
@@ -17606,6 +17897,155 @@ function checkSidebarProjectionNarrowDrawer(source) {
     rowFrame: row.frame, rowMask: row.mask, rowColumn: row.column, rowScope: row.scope,
     guardName: guard.name, guardText: guard.text,
   };
+}
+
+const sidebarMount = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopSidebarSlotMount.ets', import.meta.url), 'utf8');
+
+// Registration precedes the first usable measurement. Keep real native controls while probing,
+// including after an empty result, without mounting a second projection when content arrives.
+function checkSidebarHandoff(mount = sidebarMount) {
+  const shared = methodBodyOf(workspacePage,
+    'private SidebarSlotProjection(slotId: string, compact: boolean, flowSpacing: boolean) {');
+  for (const [slot, control] of [['sidebar.workspaces', 'WorkspaceTree'], ['sidebar.settings', 'SidebarShortcut'],
+    ['sidebar.session.action', 'SidebarNewSession']]) {
+    assert.ok(methodBodyOf(shared, `if (slotId === '${slot}') {`).includes('this.' + control + '('),
+      slot + ' must provide its original native control');
+  }
+  const build = methodBodyOf(mount, 'build() {');
+  for (const condition of ["this.slotId === 'sidebar.workspaces'",
+    "this.slotId === 'sidebar.session.action' || this.slotId === 'sidebar.settings'"]) {
+    const branch = methodBodyOf(build, 'if (' + condition + ') {');
+    assert.match(branch, /this\.Projection\(\)[\s\S]*if \(this\.slotHeight <= 0\) \{\s*this\.nativeFallback\(\)/);
+    assert.equal(branch.split('this.Projection()').length, 2);
+  }
+  assert.equal(build.split('this.nativeFallback()').length, 3, 'optional slots must not add a native row');
+  const report = methodBodyOf(mount, 'onSlotHeight: (height: number): void => {');
+  const measure = runInNewContext(stripTypeScriptTypes('(function(height: number) {' + report + '})'));
+  const events = [];
+  const host = { slotHeight: 0, onSlotReady: ready => events.push(ready) };
+  for (const height of [0, 0, 38, 38, 0, 42]) {
+    measure.call(host, height);
+    assert.equal(host.slotHeight, height);
+  }
+  assert.deepEqual(events, [true, false, true], 'late registration, withdrawal and re-registration');
+}
+
+function checkSlotWithdrawal(source = nativeSurface) {
+  for (const signature of ['aboutToDisappear(): void {', 'private fail(): void {',
+    '.onPageBegin((event: OnPageBeginEvent): void => {']) {
+    assert.ok(methodBodyOf(source, signature).includes('this.withdrawMeasuredSlots();'), signature);
+  }
+  const methods = projectionMethods(source, ['withdrawMeasuredSlots', 'publishInputOverlayRightWidth',
+    'publishInputOverlayLeftWidth']);
+  const Surface = runInNewContext(stripTypeScriptTypes('class Surface {\n' + methods + '\n}\nSurface'));
+  for (const mode of ['footer', 'slot', 'input', 'other']) {
+    const events = [];
+    const surface = Object.assign(new Surface(), {
+      sidebarFooterHeight: mode === 'footer' ? 42 : 0, sidebarSlotHeight: mode === 'slot' ? 38 : 0,
+      inputOverlayRightWidth: mode === 'input' ? 96 : 0, inputOverlayLeftWidth: mode === 'input' ? 48 : 0,
+      inputOverlayMode: () => mode === 'input', inputOverlayRegions: [{}],
+      onFooterHeight: n => events.push(['footer', n]), onSlotHeight: n => events.push(['slot', n]),
+      onInputOverlayRightSize: n => events.push(['right', n]), onInputOverlayLeftSize: n => events.push(['left', n]),
+    });
+    surface.withdrawMeasuredSlots();
+    surface.withdrawMeasuredSlots();
+    assert.deepEqual(events, mode === 'input' ? [['right', 0], ['left', 0]] : mode === 'other' ? [] : [[mode, 0]]);
+    if (mode === 'input') {
+      assert.equal(surface.inputOverlayRegions.length, 0);
+      surface.publishInputOverlayRightWidth(96);
+      assert.deepEqual(events.at(-1), ['right', 96], 'same width after re-registration must be reported again');
+    }
+  }
+}
+
+function checkComposerSlotBudget(source = conversationPane) {
+  const methods = projectionMethods(source, ['composerToolbarGap', 'composerToolbarInnerWidth', 'composerHasPermission',
+    'composerPlanActive', 'composerLeadingFixedWidth', 'composerActionsWidth', 'composerTrailingFixedWidth',
+    'composerTrailingSlotWidth', 'composerInlineModelWidth', 'composerControlWrap']);
+  const constants = source.match(/^const COMPOSER_(?:DOCK_INSET|TOOLBAR_\w+): number = \d+;/gm).join('\n');
+  const Pane = runInNewContext(stripTypeScriptTypes(constants + '\nclass Pane {\n' + methods + '\n}\nPane'),
+    { FlexWrap: { Wrap: 'wrap', NoWrap: 'inline' } });
+  const pane = Object.assign(new Pane(), { sessionId: 's', snapshot: { sessionId: 's', permissions: [], loading: false },
+    composerShowsStop: () => false, composerShowsPrimary: () => true });
+  // One add, voice and send button each. Every extra slot consumes exactly one additional gap.
+  for (const width of [260, 271, 272, 559, 560, 800]) {
+    const gap = width < 560 ? 8 : 12;
+    for (const [left, right] of [[0, 0], [0, 96], [28, 96], [28, 0], [0, 0]]) {
+      Object.assign(pane, { composerToolbarWidth: width, inputLeftWidth: left, inputRightWidth: right });
+      const room = width - 16 - 3 * 32 - left - right - (3 + Number(!!left) + Number(!!right)) * gap;
+      assert.equal(pane.composerInlineModelWidth(), room, 'model budget at ' + [width, left, right]);
+      assert.equal(pane.composerControlWrap(), room >= 32 ? 'inline' : 'wrap');
+    }
+  }
+}
+
+// A local seed may remain visible beneath the loading barrier. It never authorizes input.
+function checkOnboardingPreview(page = workspacePage) {
+  const layer = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopAccountOnboardingLayer.ets', import.meta.url), 'utf8');
+  const methods = projectionMethods(page, ['noteOnboardingPreview', 'retainOnboardingPreview', 'showAccountOnboarding']);
+  const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n}\nWorkspace'),
+    { desktopWorkspaceLocalPublicationKey: (origin, scope) => origin + '|' + scope });
+  const loading = { visible: true, loading: true, busy: false, error: false };
+  const fresh = () => Object.assign(new Workspace(), {
+    pageActive: true, pageVisible: true, startupMainWindow: true, panel: 'session', accountOnboarding: { visible: false },
+    seedRetained: { origin: 'local', scope: 'one' }, startupLocalScope: 'one', canKeepWorkbenchSeed: () => true,
+    currentLocalResumeOrigin: () => 'local', validatedLocalResumeOrigin: () => 'local',
+    hostUrl: 'host', localResumeAuthenticatedUrl: 'host', data: { hasAuthenticatedResumeSession: () => true },
+    closeAccount() {}, closeSettings() {}, closeQuotaSurface() {}, syncReading() {}, clearOnboardingBrowser() {}, showQuotaSurface() {},
+  });
+  for (const change of [{ seedRetained: undefined }, { startupMainWindow: false }, { canKeepWorkbenchSeed: () => false },
+    { validatedLocalResumeOrigin: () => '' }, { startupLocalScope: 'other' }, { ready: true }]) {
+    const page = Object.assign(fresh(), change);
+    page.noteOnboardingPreview();
+    assert.ok(!page.onboardingPreviewBinding, 'only a trusted cold seed can establish the preview');
+  }
+  const owner = fresh();
+  owner.noteOnboardingPreview();
+  owner.ready = true;
+  owner.seedRetained = undefined;
+  owner.showAccountOnboarding(loading);
+  assert.equal(owner.retainOnboardingPreview(), true, 'host takeover must not blank a painted preview');
+  for (const change of [{ startupMainWindow: false }, { startupHadExplicitDestination: true }, { hostError: 'error' },
+    { localResumeAccountRevoked: true }, { currentLocalResumeOrigin: () => '' }, { startupLocalScope: 'other' },
+    { localResumeAuthenticatedUrl: 'other' }, { data: { hasAuthenticatedResumeSession: () => false } },
+    { onboardingPreviewBinding: '' }, { panel: 'settings' }]) {
+    assert.equal(Object.assign(Object.create(owner), change).retainOnboardingPreview(), false);
+  }
+  for (const change of [{ loading: false }, { visible: false }, { busy: true }, { error: true }]) {
+    const page = Object.create(owner);
+    page.showAccountOnboarding({ ...loading, ...change });
+    assert.equal(page.retainOnboardingPreview(), false);
+    page.showAccountOnboarding(loading);
+    assert.equal(page.retainOnboardingPreview(), false, 'retry or later onboarding must use the full layer');
+  }
+  assert.match(page, /\.visibility\(this\.accountOnboarding\.visible && !this\.retainOnboardingPreview\(\) [^\n]+\n\s*\.enabled\(!this\.accountOnboarding\.visible\)\s*\.accessibilityLevel\(this\.accountOnboarding\.visible \? 'no-hide-descendants'/);
+  assert.ok(page.includes('retainPreview: this.retainOnboardingPreview()'));
+  assert.ok(page.includes('if (this.retainOnboardingPreview()) { event.stopPropagation(); return true; }'));
+  const build = methodBodyOf(layer, 'build() {');
+  assert.ok(build.includes('.backgroundColor(Color.Transparent)') &&
+    build.includes('.hitTestBehavior(HitTestMode.Block)') && build.includes('.onKeyPreIme(') &&
+    build.includes('desktop_account_onboarding_loading') && build.includes('this.FullOnboarding()'));
+  const full = methodBodyOf(layer, 'private FullOnboarding() {');
+  assert.ok(full.includes('this.controller?.retry()') && full.includes('DesktopAccountOnboarding({'));
+}
+
+checkOnboardingPreview();
+checkSidebarHandoff();
+checkSlotWithdrawal();
+checkComposerSlotBudget();
+if (process.argv.includes('--self-test')) {
+  for (const guard of ['this.localResumeAccountRevoked || this.hostUrl !== this.localResumeAuthenticatedUrl ||',
+    'this.data?.hasAuthenticatedResumeSession() !== true', '.enabled(!this.accountOnboarding.visible)']) {
+    assert.throws(() => checkOnboardingPreview(workspacePage.replace(guard, guard.endsWith('||') ? '' : 'false')));
+  }
+  assert.throws(() => checkSidebarHandoff(sidebarMount.replace('this.slotHeight <= 0', 'this.slotHeight < 0')));
+  assert.throws(() => checkSidebarHandoff(sidebarMount.replace('this.slotHeight = next;', 'this.slotHeight = 0;')));
+  for (const signature of ['aboutToDisappear(): void {', 'private fail(): void {']) {
+    assert.throws(() => checkSlotWithdrawal(replaceInMethod(nativeSurface, signature, 'this.withdrawMeasuredSlots();', '')));
+  }
+  assert.throws(() => checkSlotWithdrawal(replaceInMethod(nativeSurface,
+    'private withdrawMeasuredSlots(): void {', 'this.onFooterHeight(0);', '')));
+  assert.throws(() => checkComposerSlotBudget(conversationPane.replace('* gap + right;', '* gap;')));
 }
 
 checkSidebarProjectionNarrowDrawer(original);

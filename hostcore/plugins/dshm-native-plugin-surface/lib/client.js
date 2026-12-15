@@ -577,6 +577,7 @@ let slotLedger = null;
 const state = {
 	ready: false,
 	selected: '',
+	sectionChosen: false,
 	closeRequested: false,
 	catalog: []
 };
@@ -1050,6 +1051,8 @@ function requestedSettingsSection() {
  * @returns 是否真的改了选择。
  */
 function applyRequestedSection() {
+	// 文档起始值只负责初选。切换后，目录和语言刷新不能把用户带回旧分区。
+	if (state.sectionChosen) return false;
 	const target = requestedSettingsSection();
 	if (target.length === 0 || state.selected === target) return false;
 	if (!state.catalog.some((row) => row.id === target)) return false;
@@ -1061,7 +1064,7 @@ function applyRequestedSection() {
  * 把本插件的 main 面板切到前台。
  *
  * `ctx.layout.selectPanel` 对未注册 key 抛错（service.ts:72-80）。注册失败/布局未就位时
- * 静默放弃：正文不挂载，`snapshot().ready` 保持 false，原生据此可判定"这次没起来"。
+ * 返回 false，由设置页决定是否补试。只有正文真正挂载才会上报 ready。
  * @param ctx - 客户端根上下文。
  */
 function ensurePanel(ctx) {
@@ -1069,10 +1072,35 @@ function ensurePanel(ctx) {
 		const layout = ctx.layout;
 		if (layout !== null && layout !== undefined && typeof layout.selectPanel === 'function') {
 			layout.selectPanel(MAIN_KEY);
+			return true;
 		}
 	} catch (error) {
-		/* 见上：不阻断，ready 保持 false */
+		/* 服务或面板尚未注册 */
 	}
+	return false;
+}
+
+// 面板刚注册时 layout 服务或它的 main 目录可能尚未就绪。仅在选择失败时有界补试，
+// 成功后等待 React 自行挂载，绝不因首帧慢而再次调用 selectPanel（会中断导航）。
+function activateSettingsPanel(ctx, bridge) {
+	const delays = [80, 240, 640, 1500];
+	let timer = null;
+	let step = 0;
+	let initialPanel = null;
+	const attempt = () => {
+		timer = null;
+		if (globalThis[SURFACE_GLOBAL] !== bridge || state.ready || state.closeRequested || state.sectionChosen) return;
+		try {
+			const active = ctx.layout?.panelInfo?.getSnapshot()?.activePanelId ?? null;
+			if (step === 0) initialPanel = active;
+			if (active === MAIN_KEY || active !== initialPanel) return;
+		} catch (error) { /* 服务还未就绪 */ }
+		if (!ensurePanel(ctx) && step < delays.length && typeof setTimeout === 'function') {
+			timer = setTimeout(attempt, delays[step++]);
+		}
+	};
+	attempt();
+	return () => { if (timer !== null) clearTimeout(timer); };
 }
 
 /**
@@ -1114,6 +1142,7 @@ function snapshot(ctx) {
  */
 function makeBridge(ctx) {
 	return {
+		mode: activeMode,
 		snapshot() { return snapshot(ctx); },
 		select(id) {
 			const target = typeof id === 'string' ? id : '';
@@ -1121,6 +1150,7 @@ function makeBridge(ctx) {
 			// 插件可能在目录显示后卸载或让出同名分区。
 			syncCatalog(ctx);
 			if (!state.catalog.some((row) => row.id === target)) return false;
+			state.sectionChosen = true;
 			if (state.selected !== target) state.selected = target;
 			if (state.closeRequested === true) state.closeRequested = false;
 			ensurePanel(ctx);
@@ -6994,6 +7024,7 @@ function applySettingsMode(ctx, mode = MODE_SETTINGS) {
 			if (root !== null) root.removeAttribute(MODE_ATTR);
 			// 卸载后不要把状态留给下一次：ready 必须重新由挂载置真
 			state.ready = false;
+			state.sectionChosen = false;
 			state.selected = '';
 			state.closeRequested = false;
 			state.catalog = [];
@@ -7006,6 +7037,10 @@ function applySettingsMode(ctx, mode = MODE_SETTINGS) {
 	ctx.effect(() => ctx.slots.inject('main', () => {
 		const dispose = ctx.slots.register({ name: 'main', key: MAIN_KEY }, NativePluginSurfaceBody);
 		// 先注册、后 select：selectPanel 对未注册 key 抛错（service.ts:72-80）。
+		if (mode === MODE_SETTINGS) {
+			const cancel = activateSettingsPanel(ctx, bridge);
+			return () => { cancel(); dispose(); };
+		}
 		ensurePanel(ctx);
 		return () => { dispose(); };
 	}), PKG + ': native surface main panel');

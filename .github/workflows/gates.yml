@@ -562,6 +562,18 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-native-plugin-surface.mjs --self-test
 
+      - name: 门禁 · 本机主窗口皮肤预览与插件生命周期
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-skin-lifecycle.mjs --self-test
+
+      - name: 门禁 · 皮肤缓存隔离、静态图片校验与并发失效
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-skin-cache.mjs --self-test
+
+      - name: 门禁 · 账号引导启动顺序与草稿隔离
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-draft-account.mjs --self-test
+
       # 2026-12-14：settings / connectors 域台账（四类真实宿主 + 原版锚点）+ 契约对账。
       - name: 门禁 · check-settings-domain-slots（台账自洽 / 契约分类一致 / 原版锚点恰好命中）
         if: ${{ !cancelled() }}
