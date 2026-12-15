@@ -1569,7 +1569,13 @@ try {
     const orig = fs[name];
     if (typeof orig !== "function") { continue; }
     try {
-      fs[name] = dshmTrack(name, orig);
+      const tracked = dshmTrack(name, orig);
+      // 诊断包装也会同步给 ESM。保留原生入口，否则安装树解析会退回逐级查找和重复 realpath。
+      if (name === 'realpathSync') {
+        const native = Object.getOwnPropertyDescriptor(orig, 'native');
+        if (native) Object.defineProperty(tracked, 'native', native);
+      }
+      fs[name] = tracked;
       dshmRingRestore.push(() => { try { fs[name] = orig; } catch (e) { /* ignore */ } });
     } catch (e) { /* 只读属性就跳过 */ }
   }
@@ -9448,7 +9454,7 @@ async function start() {
   stage('BOOT_42_NATIVE_READY');
   const refreshSettingsRevisionsOnly = process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice' && process.env.DSHM_WORKBENCH_STARTUP === '1'
-    && process.env.DSHM_DEVICE_FORM === 'desktop';
+    && ['desktop', 'phone'].includes(process.env.DSHM_DEVICE_FORM);
   if (refreshSettingsRevisionsOnly) {
     globalThis.__dshmStartupSettingsRevisions = true;
   }

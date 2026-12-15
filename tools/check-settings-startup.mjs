@@ -7,6 +7,20 @@ import { settingsStartupSource, settingsFile } from './lib/settings-startup.mjs'
 
 const { values } = parseArgs({ options: { stage: { type: 'string' }, 'self-test': { type: 'boolean' } } });
 assert(values.stage, 'Use --stage with the packed core working tree');
+// Exercise the host's actual switch as well as the settings implementation below.
+const host = readFileSync(new URL('../hostcore/app/main.js', import.meta.url), 'utf8');
+const switchCode = host.match(/const refreshSettingsRevisionsOnly = ([^;]+);/)?.[1];
+assert.ok(switchCode);
+function enabled(form, profile = 'ondevice', platform = 'ohos', startup = '1') {
+  const env = { DSHM_DEVICE_FORM: form, DSHM_PLATFORM: platform, DSHM_WORKBENCH_STARTUP: startup };
+  return runInContext(switchCode, createContext({ process: { env }, PROFILE: profile }));
+}
+assert.equal(enabled('phone'), true);
+assert.equal(enabled('desktop'), true);
+assert.equal(enabled('phone', 'remote'), false);
+assert.equal(enabled('phone', 'ondevice', 'linux'), false);
+assert.equal(enabled('phone', 'ondevice', 'ohos', '0'), false);
+assert.equal(enabled('unknown'), false);
 const patched = readFileSync(join(values.stage, settingsFile), 'utf8');
 const upstream = settingsStartupSource(patched, false);
 assert.equal(settingsStartupSource(upstream), patched);
