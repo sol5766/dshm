@@ -322,11 +322,16 @@ function checkSectionIconPlacement(sources, errors) {
     !/domainIconReadyIds\.indexOf\s*\(\s*id\s*\)/.test(readyFn)) {
     errors.push('domainIconReady 必须同时要求已注册与槽已就绪，空态才回退原生图标');
   }
-  if (!/if\s*\(\s*this\.domainIconRegistered\s*\(\s*id\s*\)\s*\)\s*\{/.test(navCell)) {
+  const guard = /if\s*\(\s*this\.domainIconRegistered\s*\(\s*id\s*\)\s*\)\s*\{/.exec(navCell);
+  const open = guard ? guard.index + guard[0].length - 1 : -1;
+  const registered = sliceBalanced(navCell, open);
+  const tail = navCell.slice(open + registered.length);
+  const plain = /^\s*else\s*\{/.test(tail) ? sliceBalanced(tail, tail.indexOf('{')) : '';
+  if (!registered) {
     errors.push('desktopNavCell 的 settings.section.icon 未按已注册行条件挂载（未注册行不应创建图标槽）');
   }
-  if (!/domainSlot\s*:\s*['"]settings\.section\.icon['"]/.test(navCell)) {
-    errors.push("desktopNavCell 内缺 domainSlot: 'settings.section.icon' 挂载");
+  if (!/domainSlot\s*:\s*['"]settings\.section\.icon['"]/.test(registered)) {
+    errors.push("desktopNavCell 已注册分支缺 domainSlot: 'settings.section.icon' 挂载");
   }
   if (!/domainSection\s*:\s*desktopDomainSectionId\s*\(\s*id\s*\)/.test(navCell)) {
     errors.push('desktopNavCell 的图标槽 domainSection 必须传 desktopDomainSectionId(id)');
@@ -335,11 +340,27 @@ function checkSectionIconPlacement(sources, errors) {
     !/onDomainIconVisible\s*\(\s*id\s*,\s*visible\s*\)/.test(navCell)) {
     errors.push('desktopNavCell 的图标槽必须把可见性回执接回 onDomainIconVisible(id, visible)');
   }
-  if (!/Image\s*\(\s*this\.sectionGlyph\s*\(\s*id\s*\)\s*\)/.test(navCell)) {
-    errors.push('desktopNavCell 缺原生 Image(this.sectionGlyph(id)) 图标');
+  const glyph = /Image\s*\(\s*this\.sectionGlyph\s*\(\s*id\s*\)\s*\)/;
+  if (!glyph.test(registered)) {
+    errors.push('desktopNavCell 已注册行缺原生兜底图标');
   }
-  if (!/visibility\s*\(\s*this\.domainIconReady\s*\(\s*id\s*\)\s*\?\s*Visibility\.None\s*:\s*Visibility\.Visible\s*\)/.test(navCell)) {
+  if (!glyph.test(plain) || /\b(?:Stack|DesktopSettingsDomainSlot|visibility)\s*\(/.test(plain) ||
+    !/\.hitTestBehavior\s*\(\s*HitTestMode\.None\s*\)/.test(plain)) {
+    errors.push('desktopNavCell 未注册行应直接显示不参与命中的原生图标');
+  }
+  if (!/visibility\s*\(\s*this\.domainIconReady\s*\(\s*id\s*\)\s*\?\s*Visibility\.None\s*:\s*Visibility\.Visible\s*\)/.test(registered)) {
     errors.push('desktopNavCell 的原生图标必须按 domainIconReady(id) 兜底显示（只有槽就绪非空才隐藏）');
+  }
+  const build = extractCallable(pane, 'build');
+  if (!/build\s*\(\s*\)\s*\{\s*Column\s*\(\s*\)\s*\{/.test(build) || !/this\.settingsDomainRegistry\s*\(\s*\)/.test(build) ||
+    /\.overlay\s*\(/.test(build)) {
+    errors.push('设置页应直接在根 Column 旁挂预检页，避免全尺寸覆层拦截导航点击');
+  }
+  const registry = extractCallable(pane, 'settingsDomainRegistry').replace(/\s/g, '');
+  if (!registry.includes('.width(1).height(1)') || !registry.includes('.position({x:0,y:0})') ||
+    !registry.includes('.hitTestBehavior(HitTestMode.None)') ||
+    !registry.includes(".accessibilityLevel('no-hide-descendants')")) {
+    errors.push('设置预检页需保持 1vp 绝对定位、禁用命中并隐藏无障碍子树');
   }
   if (!/activeSection\s*:\s*desktopDomainSectionId\s*\(\s*this\.section\s*\)/.test(navCell)) {
     errors.push('desktopNavCell 的图标槽 activeSection 必须传 desktopDomainSectionId(this.section)（与目标行 domainSection 分离）');
@@ -1465,11 +1486,33 @@ function main() {
       settingsPane: replaceCallable(input.settingsPane, 'desktopNavCell',
         (fn) => fn.replace(/\.visibility\([^\n]+\)/, '.visibility(Visibility.None)'))
     }));
-    expectSourceFail('desktopNavCell 原生图标被换掉', (input) => ({
+    expectSourceFail('desktopNavCell 已注册行兜底图标被换掉', (input) => ({
       ...input,
       settingsPane: replaceCallable(input.settingsPane, 'desktopNavCell',
         (fn) => fn.replace(/Image\s*\(\s*this\.sectionGlyph\s*\(\s*id\s*\)\s*\)/, "Image($r('app.media.dsh_settings_general'))"))
     }));
+    expectSourceFail('desktopNavCell 未注册行图标被换掉', (input) => ({
+      ...input,
+      settingsPane: replaceCallable(input.settingsPane, 'desktopNavCell',
+        (fn) => fn.replace(/(else\s*\{\s*)Image\(/, '$1Text('))
+    }));
+    expectSourceFail('desktopNavCell 未注册行恢复多余 Stack', (input) => ({
+      ...input,
+      settingsPane: replaceCallable(input.settingsPane, 'desktopNavCell',
+        (fn) => fn.replace(/(else\s*\{\s*)(Image\([^}]+)/, '$1Stack() { $2 }'))
+    }));
+    expectSourceFail('预检页恢复全尺寸 overlay', (input) => ({
+      ...input,
+      settingsPane: replaceCallable(input.settingsPane, 'build',
+        (fn) => fn.replace('this.settingsDomainRegistry()', '').replace('.onAppear(', '.overlay(this.settingsDomainRegistry()).onAppear('))
+    }));
+    for (const attribute of ['position', 'hitTestBehavior', 'accessibilityLevel']) {
+      expectSourceFail('预检页丢失 ' + attribute, (input) => ({
+        ...input,
+        settingsPane: replaceCallable(input.settingsPane, 'settingsDomainRegistry',
+          (fn) => fn.replace('.' + attribute, '.removed'))
+      }));
+    }
     expectSourceFail('原生 id → models 映射漂移', (input) => ({
       ...input,
       settingsDomainEts: replaceCallable(input.settingsDomainEts, 'desktopDomainSectionId',

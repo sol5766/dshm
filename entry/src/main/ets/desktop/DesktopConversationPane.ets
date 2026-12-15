@@ -5471,6 +5471,31 @@ export struct DesktopConversationPane {
   }
 
   @Builder
+  private UserAttachments(item: TrajectoryItem, attachments: DesktopMediaAttachment[], multipleImages: boolean) {
+    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
+      ForEach(attachments, (row: DesktopMediaAttachment, index: number): void => {
+        Row() {
+          if (row.image) {
+            // 用户消息图片走消息相册：单图 240（clamp .25–4）、多图 64 瓦片（UserContent.tsx:26-31、
+            // MessageImage.tsx:36-48、MessageImage.module.css:18-44），与助手图片一致。
+            DesktopAttachmentThumbnail({ attachment: row, sessionId: this.sessionId, host: this.host,
+              maxEdge: multipleImages ? 64 : 240,
+              messageGallery: multipleImages ? 'tile' : 'single',
+              nodeKey: 'desktopHistoryImage-' + item.id + '-' + index, onOpen: this.onOpenImage,
+              retainsDragOwner: (id: string): boolean => this.sessionId === id && this.snapshot?.sessionId === id })
+          } else {
+            DesktopMessageFileCard({ filename: row.name, bytes: row.bytes,
+              nodeKey: 'desktopMessageFile-' + item.id + '-' + index })
+          }
+        // 网格间距：图片 10（MessageImage.module.css:4 .grid gap 10）、文件卡 8（attachmentRow gap 8）。
+        }.margin({ left: row.image ? 10 : 8, top: row.image ? 10 : 8 })
+      }, (row: DesktopMediaAttachment, index: number): string => row.id + ':' + index)
+    }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth() })
+      // 图片族锚点：与文本气泡分开登记，user-images 只覆盖真实图片网格。
+      .id(desktopUserSlotImagesNodeId(item.id))
+  }
+
+  @Builder
   private Message(item: TrajectoryItem, attachments: DesktopMediaAttachment[], referenceLabels: string[],
     showReasoning: boolean, previewReasoning: boolean, userCopyText: string, interrupted: boolean,
     fileMentions?: DesktopReplyFileVocabulary, assistantBlocks?: DesktopSettledAssistantBlock[], pendingInbox: boolean = false,
@@ -5482,27 +5507,7 @@ export struct DesktopConversationPane {
         // .userStack gap：附件 / 气泡 / 引用摘要之间保持 8px（MessageItem.module.css:14）。
         Column({ space: 8 }) {
           if (attachments.length > 0) {
-            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
-              ForEach(attachments, (row: DesktopMediaAttachment, index: number): void => {
-                Row() {
-                  if (row.image) {
-                    // 用户消息图片走消息相册：单图 240（clamp .25–4）、多图 64 瓦片（UserContent.tsx:26-31、
-                    // MessageImage.tsx:36-48、MessageImage.module.css:18-44），与助手图片一致。
-                    DesktopAttachmentThumbnail({ attachment: row, sessionId: this.sessionId, host: this.host,
-                      maxEdge: this.userImageCount(attachments) > 1 ? 64 : 240,
-                      messageGallery: this.userImageCount(attachments) > 1 ? 'tile' : 'single',
-                      nodeKey: 'desktopHistoryImage-' + item.id + '-' + index, onOpen: this.onOpenImage,
-                      retainsDragOwner: (id: string): boolean => this.sessionId === id && this.snapshot?.sessionId === id })
-                  } else {
-                    DesktopMessageFileCard({ filename: row.name, bytes: row.bytes,
-                      nodeKey: 'desktopMessageFile-' + item.id + '-' + index })
-                  }
-                // 网格间距：图片 10（MessageImage.module.css:4 .grid gap 10）、文件卡 8（attachmentRow gap 8）。
-                }.margin({ left: row.image ? 10 : 8, top: row.image ? 10 : 8 })
-              }, (row: DesktopMediaAttachment, index: number): string => row.id + ':' + index)
-            }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth() })
-              // 图片族锚点：与文本气泡分开登记，user-images 只覆盖真实图片网格。
-              .id(desktopUserSlotImagesNodeId(item.id))
+            this.UserAttachments(item, attachments, this.hasMultipleUserImages(attachments))
           }
           if (item.body.includes('@') || referenceLabels.length > 0 || desktopSecretRanges(item.body).length > 0 ||
             desktopMessageQuotes(item.body).length > 0 ||
@@ -5621,8 +5626,14 @@ export struct DesktopConversationPane {
   }
 
   /** 用户消息里的图片张数决定相册形态：1 张走 single（240 上限），多张走 tile（64 瓦片）。 */
-  private userImageCount(attachments: DesktopMediaAttachment[]): number {
-    return attachments.filter((row: DesktopMediaAttachment): boolean => row.image).length;
+  private hasMultipleUserImages(attachments: DesktopMediaAttachment[]): boolean {
+    let found: boolean = false;
+    for (let i = 0; i < attachments.length; i++) {
+      if (!attachments[i].image) { continue; }
+      if (found) { return true; }
+      found = true;
+    }
+    return false;
   }
 
   @Builder
@@ -6507,10 +6518,9 @@ export struct DesktopConversationPane {
         // WebUI 的打开中状态是历史列首的一行 13/18 label-tertiary 文案（ChatView.tsx:252、
         // ChatView.module.css:212-216 的 .hint，列顶 16 是 .scroll 的 padding，:32）；
         // 原生此前是一个贴左缘的 22 转圈，形态与位置都与参考不同。
-        Row() {
-          Text($r('app.string.desktop_chat_open_loading')).fontSize(Fs.COMPACT).lineHeight(18)
-            .fontColor($r('sys.color.font_tertiary'))
-        }.width('100%').justifyContent(FlexAlign.Center).padding({ top: TRANSCRIPT_VERTICAL_INSET })
+        Text($r('app.string.desktop_chat_open_loading')).fontSize(Fs.COMPACT).lineHeight(18)
+          .fontColor($r('sys.color.font_tertiary')).width('100%').textAlign(TextAlign.Center)
+          .padding({ top: TRANSCRIPT_VERTICAL_INSET })
           // 载入提示也在头部整域的覆盖范围内，让位时同样隐藏（占位保留，正文起点不跳）。
           .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
       }
@@ -7288,6 +7298,7 @@ export struct DesktopConversationPane {
     const delta: number = offset - this.nodeScrollOffset;
     if (delta === 0) { return; }
     this.nodeScrollOffset = offset;
+    if (this.nodeSeatRects.size === 0 && this.nodeGeometryJson.length === 0) { return; }
     const stale: string[] = [];
     this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect, id: string): void => {
       const y: number = rect.y - delta;
@@ -7295,9 +7306,7 @@ export struct DesktopConversationPane {
         stale.push(id);
         return;
       }
-      this.nodeSeatRects.set(id, {
-        key: rect.key, x: rect.x, y: y, width: rect.width, height: rect.height
-      });
+      rect.y = y;
     });
     for (let i = 0; i < stale.length; i++) { this.nodeSeatRects.delete(stale[i]); }
     this.publishNodeLaneRects();

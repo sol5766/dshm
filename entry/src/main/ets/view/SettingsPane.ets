@@ -304,7 +304,7 @@ export struct SettingsPane {
    * 预检页恒挂载（1vp 透明、不参与排版）；没有第三方 chrome 层时不贡献任何空隙。
    *
    * 【为什么不再用 `.overlay()`】overlay 的承载层会铺满整个设置面板（DevEco UI layout 里
-   * 是压在左侧导航之上的全内容区 Stack），真机上会挡住导航按钮的点击。改为根 Stack 里
+   * 是压在左侧导航之上的全内容区 Stack），真机上会挡住导航按钮的点击。改为根 Column 里
    * 绝对定位的 1vp 旁挂节点：不占布局、HitTestMode.None 不进命中测试。
    */
   @Builder
@@ -390,37 +390,34 @@ export struct SettingsPane {
   }
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Column() {
-        this.settingsDomainChrome()
-        if (this.desktopShortcuts) {
-          Flex({ direction: this.settingsCompact ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
-            this.desktopNavigation()
-            if (this.bodyReady) {
-              if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION) {
-                // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
-                // 两个分支互斥（if/else），任何时刻只挂载一个。
-                this.pluginInterfaceSection()
-              } else if (this.pluginSectionIdOf(this.section).length > 0) {
-                this.pluginOriginalSection()
-              } else {
-                this.options()
-              }
+    Column() {
+      this.settingsDomainChrome()
+      if (this.desktopShortcuts) {
+        Flex({ direction: this.settingsCompact ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
+          this.desktopNavigation()
+          if (this.bodyReady) {
+            if (this.section === DESKTOP_NATIVE_PLUGIN_SECTION) {
+              // 插件接口：有可原生投影的字段时默认原生；否则维持既有原版 Web UI。
+              // 两个分支互斥（if/else），任何时刻只挂载一个。
+              this.pluginInterfaceSection()
+            } else if (this.pluginSectionIdOf(this.section).length > 0) {
+              this.pluginOriginalSection()
+            } else {
+              this.options()
             }
-          }.layoutWeight(1).width('100%')
-        } else {
-          this.tabBar()
-          Divider().color($r('sys.color.comp_divider'))
-          if (this.bodyReady) { this.options() }
-        }
-      }.width('100%').height('100%')
-        .onAppear((): void => {
-          // 见 `bodyReady`：面板先出来，正文下一帧再建。
-          if (!this.bodyReady) { this.bodyReady = true; }
-        })
-      // 注册表预检以 1vp 绝对定位旁挂（不占布局、不参与命中），不再用铺满内容区的 overlay。
+          }
+        }.layoutWeight(1).width('100%')
+      } else {
+        this.tabBar()
+        Divider().color($r('sys.color.comp_divider'))
+        if (this.bodyReady) { this.options() }
+      }
       this.settingsDomainRegistry()
     }.width('100%').height('100%')
+      .onAppear((): void => {
+        // 见 `bodyReady`：面板先出来，正文下一帧再建。
+        if (!this.bodyReady) { this.bodyReady = true; }
+      })
   }
 
   @Builder
@@ -929,11 +926,11 @@ export struct SettingsPane {
          * 且只有槽 READY 且非空时才隐藏原生图标；加载 / 失效 / 空态继续显示原生图标。
          * 槽的 section / key 由行签名固定，切换页签不会重建，保证复用。
          */
-        Stack() {
-          Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
-            .accessibilityLevel('no')
-            .visibility(this.domainIconReady(id) ? Visibility.None : Visibility.Visible)
-          if (this.domainIconRegistered(id)) {
+        if (this.domainIconRegistered(id)) {
+          Stack() {
+            Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
+              .accessibilityLevel('no')
+              .visibility(this.domainIconReady(id) ? Visibility.None : Visibility.Visible)
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
               domainRegistrationSignature: desktopDomainSlotSignature(this.domainRegistrations,
                 'settings.section.icon', desktopDomainSectionId(id)),
@@ -941,9 +938,11 @@ export struct SettingsPane {
               activeSection: desktopDomainSectionId(this.section),
               slotWidth: 16, slotHeight: 16, interactive: false,
               onSlotVisible: (visible: boolean): void => { this.onDomainIconVisible(id, visible); } })
-          }
+          }.width(16).height(16).hitTestBehavior(HitTestMode.None)
+        } else {
+          Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
+            .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
         }
-        .width(16).height(16).hitTestBehavior(HitTestMode.None)
         Text(this.sectionLabel(id)).fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
       }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%')
