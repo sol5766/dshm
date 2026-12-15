@@ -316,6 +316,11 @@ export struct DesktopSettingsDomainSlot {
   private revision: number = 0;
   private pollTimer: number = -1;
   private pollDeadline: number = 0;
+  // 单个文档只接收最新有效请求。超时后允许下一拍接管，旧回调不能解锁新请求。
+  private readSerial: number = 0;
+  private readDeadline: number = 0;
+  private acceptedRaw: string = '';
+  private acceptedSlot: DesktopSettingsDomainSnapshot | undefined = undefined;
   private pollStarted: number = 0;
   private lastReported: number = -1;
   private lastVisibleReported: boolean = false;
@@ -611,6 +616,10 @@ export struct DesktopSettingsDomainSlot {
   }
 
   private stopPolling(): void {
+    this.readSerial++;
+    this.readDeadline = 0;
+    this.acceptedRaw = '';
+    this.acceptedSlot = undefined;
     if (this.pollTimer >= 0) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
@@ -640,6 +649,11 @@ export struct DesktopSettingsDomainSlot {
       this.fail();
       return;
     }
+    const now: number = Date.now();
+    if (now < this.readDeadline) { return; }
+    this.readDeadline = now + POLL_TIMEOUT_MS;
+    this.readSerial++;
+    const serial: number = this.readSerial;
     const script: string = '(function(){' +
       'var bridge=globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN__;' +
       'if(!bridge||typeof bridge.snapshot!=="function")return "";' +
@@ -651,17 +665,27 @@ export struct DesktopSettingsDomainSlot {
       raw = await this.controller.runJavaScript(script);
     } catch (_) {
       return;
+    } finally {
+      if (serial === this.readSerial) { this.readDeadline = 0; }
     }
+    if (serial !== this.readSerial) { return; }
     // JS 回来时目标 / 文档可能已经被换掉或组件已卸载：旧页快照不得写入新面。
     if (!this.alive || !this.documentReady || epoch !== this.documentEpoch
       || surface !== this.surfaceKey() || this.slotState === STATE_FAILED) { return; }
-    const snapshot: DesktopSettingsDomainSnapshot | undefined = parseDomainSnapshot(raw);
+    // 复用解析值，仍按当前目标、固定高度和可见性重新判定。
+    const snapshot: DesktopSettingsDomainSnapshot | undefined =
+      raw === this.acceptedRaw ? this.acceptedSlot : parseDomainSnapshot(raw);
     if (snapshot === undefined || !snapshot.ready) { return; }
     // slot / target / key 与当前不一致 = 串目标的旧页：丢弃，不写任何状态。
     if (!this.snapshotMatches(snapshot)) { return; }
     const empty: boolean = snapshot.error.length > 0 || snapshot.empty || snapshot.height <= 0;
-    this.slotState = STATE_READY;
-    this.contentHeight = empty ? 0 : snapshot.height;
+    if (raw !== this.acceptedRaw) {
+      this.acceptedRaw = raw.length <= 4096 ? raw : '';
+      this.acceptedSlot = raw.length <= 4096 ? snapshot : undefined;
+    }
+    if (this.slotState !== STATE_READY) { this.slotState = STATE_READY; }
+    const nextHeight: number = empty ? 0 : snapshot.height;
+    if (this.contentHeight !== nextHeight) { this.contentHeight = nextHeight; }
     if (!empty && (snapshot.clipped
       || (this.isFixedSlot() && snapshot.height > this.containerHeight()))) {
       this.unlockPageScroll(surface);
@@ -703,6 +727,7 @@ export struct DesktopSettingsDomainSlot {
       })
       .onPageBegin((_event: OnPageBeginEvent): void => {
         if (surface !== this.surfaceKey()) { return; }
+        this.stopPolling();
         this.documentReady = false;
         this.documentEpoch++;
       })
@@ -782,6 +807,10 @@ export struct DesktopSettingsDomainRegistry {
   private revision: number = 0;
   private pollTimer: number = -1;
   private pollDeadline: number = 0;
+  // 单个文档只接收最新有效请求。超时后允许下一拍接管，旧回调不能解锁新请求。
+  private readSerial: number = 0;
+  private readDeadline: number = 0;
+  private acceptedRaw: string = '';
   private lastJson: string = '';
 
   aboutToAppear(): void {
@@ -875,6 +904,9 @@ export struct DesktopSettingsDomainRegistry {
   }
 
   private stopPolling(): void {
+    this.readSerial++;
+    this.readDeadline = 0;
+    this.acceptedRaw = '';
     if (this.pollTimer >= 0) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
@@ -912,6 +944,11 @@ export struct DesktopSettingsDomainRegistry {
       this.fail();
       return;
     }
+    const now: number = Date.now();
+    if (now < this.readDeadline) { return; }
+    this.readDeadline = now + REGISTRY_POLL_TIMEOUT_MS;
+    this.readSerial++;
+    const serial: number = this.readSerial;
     const script: string = '(function(){' +
       'var bridge=globalThis.__DSHM_NATIVE_PLUGIN_SETTINGS_DOMAIN_REGISTRY__;' +
       'if(!bridge||typeof bridge.snapshot!=="function")return "";' +
@@ -923,16 +960,22 @@ export struct DesktopSettingsDomainRegistry {
       raw = await this.controller.runJavaScript(script);
     } catch (_) {
       return;
+    } finally {
+      if (serial === this.readSerial) { this.readDeadline = 0; }
     }
+    if (serial !== this.readSerial) { return; }
     if (!this.alive || !this.documentReady || epoch !== this.documentEpoch
       || surface !== this.surfaceKey() || this.registryState === STATE_FAILED) { return; }
+    // 只复用前一次成功上报的注册表。变化仍经白名单校验和规范化去重。
+    if (this.registryState === STATE_READY && raw === this.acceptedRaw) { return; }
     const snapshot: DesktopSettingsDomainRegistrySnapshot | undefined = parseDomainRegistrySnapshot(raw);
     if (snapshot === undefined || !snapshot.ready) { return; }
     if (snapshot.error.length > 0) {
       this.fail();
       return;
     }
-    this.registryState = STATE_READY;
+    if (this.registryState !== STATE_READY) { this.registryState = STATE_READY; }
+    this.acceptedRaw = raw.length <= 262144 ? raw : '';
     this.report(snapshot.slots);
   }
 
@@ -963,6 +1006,7 @@ export struct DesktopSettingsDomainRegistry {
       })
       .onPageBegin((_event: OnPageBeginEvent): void => {
         if (surface !== this.surfaceKey()) { return; }
+        this.stopPolling();
         this.documentReady = false;
         this.documentEpoch++;
       })

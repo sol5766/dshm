@@ -1,5 +1,5 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
-import { DiffLineKind, patchTargetPath, presentTool, ToolKind, ToolState, toolSummaryOf, Fs, Radius } from 'appstate';
+import { DiffLineKind, patchTargetPath, toolKindOf, ToolKind, ToolState, toolSummaryOf, Fs, Radius } from 'appstate';
 import type { DiffLine } from 'appstate';
 import { getString, parseJson } from 'connection';
 import { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
@@ -30,6 +30,8 @@ export struct DesktopProcessPane {
   @Prop inspected: string = '';
   @Prop questionPanels: Map<string, DesktopProcessQuestionPanel> | undefined = undefined;
   @Prop expandedSkills: string[] = [];
+  @Prop projectedNodeKeys: string[] = [];
+  @Prop projectedNodeHeights: Map<string, number> = new Map<string, number>();
   @Prop skillInspection: boolean = false;
   @Prop bodySize: number = 14;
   @Prop bodyFamily: string = '';
@@ -94,8 +96,9 @@ export struct DesktopProcessPane {
        * `apply_patch` 的参数里没有文件路径，路径只能从补丁头解析，所以这里与摘要
        * 共用同一份解析（`patchTargetPath`）；解析不到就退回工具名。
        */
-      const target: string = patchTargetPath(row.item.toolArgs);
-      if (target.length > 0 && (this.kind(row) === ToolKind.EDIT || this.kind(row) === ToolKind.WRITE)) {
+      const kind = this.kind(row);
+      const target = kind === ToolKind.EDIT || kind === ToolKind.WRITE ? patchTargetPath(row.item.toolArgs) : '';
+      if (target.length > 0) {
         const label: string = this.kindLabel(ToolKind.EDIT);
         return label.length > 0 ? label + ' ' + desktopFileName(target) : desktopFileName(target);
       }
@@ -136,7 +139,7 @@ export struct DesktopProcessPane {
     return step === undefined ? '' : toolSummaryOf(this.kind(step), step.item.toolArgs);
   }
 
-  private kind(row: DesktopToolStep): ToolKind { return presentTool(row.item, '').kind; }
+  private kind(row: DesktopToolStep): ToolKind { return toolKindOf(row.item.toolName); }
 
   private icon(kind: ToolKind): Resource {
     if (kind === ToolKind.TERMINAL) { return $r('app.media.dsh_file_type_code'); }
@@ -163,14 +166,10 @@ export struct DesktopProcessPane {
    * 原版 WebUI 的编辑行就是**单段**「编辑 qa-patch-webui.txt」，所以这里在重复时留空。
    */
   private stepSummaryOrBlank(row: DesktopToolStep): ResourceStr {
-    const target: string = patchTargetPath(row.item.toolArgs);
-    if (target.length > 0) {
-      const summary: ResourceStr = this.stepSummary(row);
-      if (typeof summary === 'string' && summary === desktopFileName(target)) {
-        return '';
-      }
-    }
-    return this.stepSummary(row);
+    const summary: ResourceStr = this.stepSummary(row);
+    if (typeof summary !== 'string' || summary.length === 0) { return summary; }
+    const target = patchTargetPath(row.item.toolArgs);
+    return target.length > 0 && summary === desktopFileName(target) ? '' : summary;
   }
 
   private structuredQuestion(row: DesktopToolStep): boolean {
@@ -202,6 +201,7 @@ export struct DesktopProcessPane {
   }
 
   private inspect(id: string): void {
+    if (this.projectedNodeKeys.includes('9:tool-call' + id)) { return; }
     if (this.localOnly || !this.onOpenQuestion(id)) { this.onInspect(id); }
   }
 
@@ -465,8 +465,27 @@ export struct DesktopProcessPane {
     .backgroundColor($r('app.color.workspace_panel'))
   }
 
+  private stepProjected(row: DesktopToolStep): boolean {
+    return row.id.length > 0 && this.projectedNodeKeys.length > 0 &&
+      this.projectedNodeKeys.includes('9:tool-call' + row.id);
+  }
+
+  private stepMinHeight(row: DesktopToolStep): number {
+    if (row.id.length === 0 || this.projectedNodeHeights.size === 0) { return 0; }
+    const natural = this.projectedNodeHeights.get('9:tool-call' + row.id) ?? 0;
+    return Number.isFinite(natural) && natural > 0 ? natural : 0;
+  }
+
   @Builder
   private Step(row: DesktopToolStep) {
+    // 外层只负责层级缩进，投影从实际内容左缘开始，嵌套工具也不占用缩进区。
+    Column() {
+      this.StepContent(row)
+    }.width('100%').padding({ left: 8 + Math.min(4, row.depth) * 12 })
+  }
+
+  @Builder
+  private StepContent(row: DesktopToolStep) {
     Column({ space: 3 }) {
       if (row.skill !== undefined) {
         DesktopSkillToolRow({ view: row.skill, callId: row.id, open: this.expandedSkills.includes(row.id),
@@ -479,8 +498,14 @@ export struct DesktopProcessPane {
       } else {
         this.GenericStep(row)
       }
-    }.width('100%').padding({ left: 8 + Math.min(4, row.depth) * 12 })
-    // 每个具体 tool call 自己上报矩形：命令 / 工具 seat 因此落在这一条而不是过程分组上。
+    }.width('100%')
+    // 只接受父层同步的插件自然高度，不把本行测量值写回下限。撤回后恢复原生高度。
+    .constraintSize({ minHeight: this.stepMinHeight(row) })
+    // 只让已确认可见的投影接管对应行，Hidden 保留原位测量与列表占位。
+    .visibility(this.stepProjected(row) ? Visibility.Hidden : Visibility.Visible)
+    .enabled(!this.stepProjected(row))
+    .hitTestBehavior(this.stepProjected(row) ? HitTestMode.None : HitTestMode.Default)
+    .accessibilityLevel(this.stepProjected(row) ? 'no-hide-descendants' : 'auto')
     // 行被复用 / 折叠 / 卸载时 `.onDisAppear` 带零尺寸，让宿主把该调用的旧矩形收回。
     .onAreaChange((_oldArea: Area, area: Area): void => {
       this.onStepAreaChange(row.id, Number(area.globalPosition.x), Number(area.globalPosition.y),
@@ -596,6 +621,7 @@ export struct DesktopProcessPane {
           $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand'))
         .onHover((active: boolean): void => { this.setRowHover(row.id, active); })
         .onClick((): void => {
+          if (this.stepProjected(row)) { return; }
           if (row.questionExit !== undefined || this.questionPanels?.has(row.id)) { this.onInspect(row.id); }
           else { this.inspect(row.id); }
         }).hoverEffect(HoverEffect.None)

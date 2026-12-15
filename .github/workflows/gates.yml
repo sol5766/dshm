@@ -120,7 +120,8 @@ jobs:
 
       - name: 门禁 · check-ai-disclosure-scope
         if: ${{ !cancelled() }}
-        run: node tools/check-ai-disclosure-scope.mjs --self-test || { result=$?; if [ "$result" -eq 2 ]; then printf '%s\n' 'SKIP / UNVERIFIED: AI production core contract unavailable'; else exit "$result"; fi; }
+        run: |-
+          node tools/check-ai-disclosure-scope.mjs --self-test || { result=$?; if [ "$result" -eq 2 ]; then printf '%s\n' 'SKIP / UNVERIFIED: AI production core contract unavailable'; else exit "$result"; fi; }
 
       # 2026-11-12：验证市场脚本求值后的真实查询行为，不将其等同于整页缩窄已修复。
       - name: 门禁 · check-market-panel-width
@@ -574,6 +575,14 @@ jobs:
       - name: 门禁 · check-desktop-continuation（准入间隔三态 / 预览续读与到底保护）
         if: ${{ !cancelled() }}
         run: node tools/check-desktop-continuation.mjs
+
+      - name: 门禁 · check-conversation-layout-performance（会话大纲定位与节点几何发布）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-layout-performance.mjs
+
+      - name: 门禁 · check-conversation-layout-performance 自检（滚动与布局变异验证）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-layout-performance.mjs --self-test
 
       # 2026-12-09：build() 内的集合运算按（文件×算子）量化并冻结基线，只许减不许增。
       - name: 门禁 · check-build-recompute（build 内重算量化基线）

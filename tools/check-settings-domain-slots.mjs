@@ -31,6 +31,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import assert from 'node:assert/strict';
+import { stripTypeScriptTypes } from 'node:module';
 import {
   SETTINGS_DOMAIN_SLOTS,
   settingsDomainSlotIds
@@ -1334,7 +1336,97 @@ function cloneLedger() {
   return SETTINGS_DOMAIN_SLOTS.map((row) => ({ ...row }));
 }
 
-function main() {
+/** 执行两种真实宿主的轮询和生命周期。用手动完成的桥请求与虚拟时钟控制返回顺序。 */
+async function checkDomainPolling(source) {
+  const parsers = loadDomainParserRuntime(source);
+  assert.deepEqual(parsers.errors, []);
+  const constants = [...listTopLevelDeclarations(source).constants.values()].join('\n');
+  for (const registry of [false, true]) {
+    const name = registry ? 'DesktopSettingsDomainRegistry' : 'DesktopSettingsDomainSlot';
+    // 只取首个 UI Builder 前的成员和方法，保留生产字段初始化及实际通知去重逻辑。
+    const start = source.indexOf('export struct ' + name + ' ');
+    const end = source.indexOf('\n  @Builder', start);
+    assert.ok(start >= 0 && end > start, name);
+    const body = source.slice(start, end).replace('export struct', 'class')
+      .replace(/@(State|Prop|Watch\('[^']+'\))\s+/g, '');
+    const script = stripTypeScriptTypes(constants + '\n' + body + '\n}\nnew ' + name + '()');
+    let now = 1000;
+    let parses = 0;
+    const host = runInNewContext(script, {
+      Date: { now: () => now }, webview: { WebviewController: class {} },
+      parseDomainSnapshot: raw => { parses++; return parsers.snapshot(raw); },
+      parseDomainRegistrySnapshot: raw => { parses++; return parsers.registry(raw); }
+    });
+    const events = [];
+    const requests = [];
+    Object.assign(host, {
+      registered: true, domainSlot: 'settings.header', launchUrl: 'https://unit.invalid/',
+      documentReady: true, pollDeadline: Infinity,
+      onContentHeight: height => events.push(height),
+      onRegistrations: rows => events.push(rows[0]?.count)
+    });
+    host.controller.runJavaScript = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
+    const read = () => {
+      const index = requests.length;
+      const done = host.poll();
+      assert.equal(requests.length, index + 1, name + ' 必须能发起下一次读取');
+      return { ...requests[index], done };
+    };
+    const overlap = async () => {
+      const count = requests.length;
+      const done = host.poll();
+      assert.equal(requests.length, count, name + ' 不得重叠读取');
+      await done;
+    };
+    const finish = async (request, value) => {
+      request.resolve(JSON.stringify(registry ?
+        { ready: true, slots: [{ slot: host.domainSlot, count: value }] } :
+        { ready: true, slot: host.domainSlot, height: value }));
+      await request.done;
+    };
+    const first = read();
+    await overlap();
+    await finish(first, 12);
+    let writes = 0;
+    for (const key of registry ? ['registryState'] : ['slotState', 'contentHeight']) {
+      let current = host[key];
+      Object.defineProperty(host, key, {
+        get: () => current, set: value => { writes++; current = value; }
+      });
+    }
+    await finish(read(), 12);
+    assert.equal(parses, 1, name + ' 同值复用');
+    assert.equal(writes, 0, name + ' 同值不重复写入状态');
+    await finish(read(), 24);
+    assert.deepEqual(events, [12, 24]);
+    const rejected = read();
+    rejected.reject(new Error('bridge unavailable'));
+    await rejected.done;
+    const expired = read();
+    now += 60000;
+    const replacement = read();
+    await finish(expired, 36);
+    await overlap();
+    await finish(replacement, 48);
+    const previous = read();
+    host.stopPolling();
+    host.documentEpoch++;
+    const fresh = read();
+    await finish(previous, 60);
+    await overlap();
+    await finish(fresh, 48);
+    assert.equal(parses, 4, name + ' 换页后重新校验同值，忽略旧请求');
+    assert.deepEqual(events, [12, 24, 48]);
+    const late = read();
+    host.aboutToDisappear();
+    const before = events.slice();
+    await finish(late, 72);
+    assert.deepEqual(events, before, name + ' 卸载后不得回写');
+    assert.equal(parses, 4);
+  }
+}
+
+async function main() {
   for (const file of [CONTRACT, HOST_CLIENT, SURFACE, SETTINGS_PANE, SETTINGS_DOMAIN_ETS, PLUGIN_SECTIONS_ETS]) {
     if (!existsSync(file)) { console.error(`❌ 缺少前置文件：${file}`); process.exit(3); }
   }
@@ -1355,7 +1447,12 @@ function main() {
     hostClient: readFileSync(HOST_CLIENT, 'utf8')
   };
 
+  await checkDomainPolling(sources.settingsDomainEts);
+  console.log('✅ 设置单槽及注册表轮询复用、超时接管和旧请求隔离');
   if (args.includes('--self-test')) {
+    const noReuse = sources.settingsDomainEts.replaceAll('raw === this.acceptedRaw', 'false');
+    await assert.rejects(checkDomainPolling(noReuse), /同值复用/);
+    console.log('  ok    判红：移除轮询同值复用');
     const failures = [];
     const expectFail = (name, ledger, mutatedContract = contract, scan = coreRoot) => {
       const errors = validate(ledger, mutatedContract, modes, scan);
@@ -1765,4 +1862,4 @@ function main() {
   console.log('✅ settings 实现断言：desktopNavCell 图标槽与 activeSection 独立注入 / 图标槽同根选择器与16×16及行高约束 / 分区 id 映射 / provider-card 精确 key / 设置入口限定');
 }
 
-if (process.argv[1] !== undefined && process.argv[1].endsWith('check-settings-domain-slots.mjs')) { main(); }
+if (process.argv[1] !== undefined && process.argv[1].endsWith('check-settings-domain-slots.mjs')) { await main(); }

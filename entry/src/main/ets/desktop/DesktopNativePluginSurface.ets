@@ -518,6 +518,7 @@ const SEAT_SLOT_WHITELIST: string[] = [
   'conversation.chat.commandview',
   'tool.call.toolview',
   'tool.call.images',
+  'tool.view.cordis',
   'conversation.chat.user.images',
   'conversation.chat.user.content',
   'conversation.user.text.node',
@@ -695,11 +696,8 @@ export interface DesktopNativeNodeSeatRect {
   height: number;
 }
 
-/**
- * node-lane 空几何载荷：宿主当前没有可定位节点时推给页面的唯一形状。
- * 字段与正常几何载荷完全一致，只是 rects 为空数组，页面据此收回所有 seat。
- */
-interface DesktopNativeNodeLaneEmptyPayload {
+/** 仅发送经过原生校验的实测矩形。空数组表示撤回全部节点。 */
+interface DesktopNativeNodeLanePayload {
   sessionId: string;
   mode: string;
   rects: DesktopNativeNodeSeatRect[];
@@ -715,6 +713,8 @@ export interface DesktopNativeNodeAnchor {
   y: number;
   width: number;
   height: number;
+  /** 插件内容自然高度（vp），只用于下一轮布局，不参与当前命中校验。 */
+  contentHeight?: number;
 }
 
 /** 输入浮层命中表逐项相等：仅在矩形真的变化时才写入 @State，避免每拍轮询都重设 responseRegion。 */
@@ -933,6 +933,8 @@ export interface DesktopNativePluginSnapshot {
   seatSlotNames: DesktopNativePluginSeatSlot[];
   /** composer-seats：逐槽原版承载状态（id 白名单过滤后原样透传）；未读数为空数组。 */
   composerSeats: DesktopNativeSeatSnapshot[];
+  userSlotWidth: number;
+  userSlotHeight: number;
   /** 审批 / 计划评审：页面绑定的待处理请求键（每次现读；空串 = 没有可绑定请求）。 */
   requestKey: string;
   /** 审批：请求关联的工具调用 id（空串 = 请求未携带）。 */
@@ -1004,6 +1006,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     requestKey: '', callId: '', registered: false, expired: false, sidebarSlots: [],
     sidebarPanelSlots: [], forgeReview: false,
     composerSeatContribution: false, heroFrameContribution: false,
+    userSlotWidth: 0, userSlotHeight: 0,
     nodeAnchors: [], nodeAnchorSessionId: '', nodeGeometryVersion: '' };
 }
 
@@ -1597,7 +1600,8 @@ export function parseDesktopNativeNodeGeometry(text: string, sessionId: string,
     return rects;
   }
   const rows: Object[] = getArray(root, 'rects') ?? [];
-  for (let i = 0; i < rows.length && rects.length < 32; i++) {
+  if (rows.length > 32) { return rects; }
+  for (let i = 0; i < rows.length; i++) {
     const row: Object = rows[i];
     const key: string = getString(row, 'key') ?? '';
     const x: number = getNumber(row, 'x') ?? Number.NaN;
@@ -1759,6 +1763,9 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     const kindOk: boolean = SEAT_KINDS.some((entry: string): boolean => entry === kind);
     const nameOk: boolean = SEAT_SLOT_WHITELIST.some((entry: string): boolean => entry === name);
     if (!kindOk || !nameOk) { continue; }
+    if ((kind === 'command-view') !== (name === 'conversation.chat.commandview') ||
+      (kind === 'tool-node') !== (name === 'tool.call.toolview' || name === 'tool.call.images' ||
+        name === 'tool.view.cordis')) { continue; }
     const duplicate: boolean = seatSlotNames.some((entry: DesktopNativePluginSeatSlot): boolean =>
       entry.kind === kind && entry.name === name);
     if (!duplicate) { seatSlotNames.push({ kind: kind, name: name }); }
@@ -1778,8 +1785,15 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(aw) || !Number.isFinite(ah)) { continue; }
     if (Math.abs(ax) > 32768 || Math.abs(ay) > 32768) { continue; }
     if (!(aw > 0) || !(ah > 0) || aw > 32768 || ah > 32768) { continue; }
-    nodeAnchors.push({ key: key, x: ax, y: ay, width: aw, height: ah });
+    const anchor: DesktopNativeNodeAnchor = { key: key, x: ax, y: ay, width: aw, height: ah };
+    const natural: number = getNumber(row, 'contentHeight') ?? 0;
+    if (Number.isFinite(natural) && natural > 0) { anchor.contentHeight = Math.min(720, Math.ceil(natural)); }
+    nodeAnchors.push(anchor);
   }
+  const slotWidth: number = getNumber(root, 'userSlotWidth') ?? 0;
+  const slotHeight: number = getNumber(root, 'userSlotHeight') ?? 0;
+  const measuredUserSlot: boolean = ready && getBoolean(root, 'registered') === true && error.length === 0 &&
+    Number.isFinite(slotWidth) && slotWidth > 0 && Number.isFinite(slotHeight) && slotHeight > 0;
   const rawAnchorSession: string = getString(root, 'nodeAnchorSessionId') ?? '';
   const nodeAnchorSessionId: string = rawAnchorSession.length <= MAX_MENU_TARGET_ID_CHARS ? rawAnchorSession : '';
   const rawGeometryVersion: string = getString(root, 'nodeGeometryVersion') ?? '';
@@ -1881,6 +1895,8 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     nodeAnchorSessionId: nodeAnchorSessionId,
     nodeGeometryVersion: nodeGeometryVersion,
     composerSeats: composerSeats,
+    userSlotWidth: measuredUserSlot ? Math.min(900, Math.ceil(slotWidth)) : 0,
+    userSlotHeight: measuredUserSlot ? Math.min(720, Math.ceil(slotHeight)) : 0,
     requestKey: requestKey, callId: callId, registered: registered, expired: expired,
     sidebarSlots: sidebarSlots, sidebarPanelSlots: sidebarPanelSlots, forgeReview: forgeReview,
     composerSeatContribution: getBoolean(root, 'composerSeatContribution') ?? false,
@@ -2211,11 +2227,8 @@ export struct DesktopNativePluginSurface {
   private composerSeatRectsInjected: string = '';
   /** 多 kind 选座节点清单（wave4）：随快照现读，会话不符时清空；条目带 kind / 节点 id / 族槽名。 */
   @State private seatNodes: DesktopNativePluginSeatNode[] = [];
-  /**
-   * 原位通道的已核验节点矩形（wave6）：只保留**本会话 + 本形态**的载荷。
-   * 它同时决定 `responseRegion`（只有这些矩形接收交互）与正文是否露出（0 = 透明且不拦指针）。
-   */
-  @State private nodeRects: DesktopNativeNodeSeatRect[] = [];
+  /** 原生测量和页面回执只用于对账。仅最终命中矩形需要触发界面更新。 */
+  private nodeRects: DesktopNativeNodeSeatRect[] = [];
   /**
    * 真正的命中区（wave6 修复）：宿主矩形 ∩ 页面本拍实际锚定（同 key、同坐标），
    * 并且锚定会话 = 注入会话、锚定版本 = 宿主最后一次推出去的版本。
@@ -2223,8 +2236,14 @@ export struct DesktopNativePluginSurface {
    * 一律没有资格拦截指针。
    */
   @State private nodeHitRects: DesktopNativeNodeSeatRect[] = [];
+  private nodeProjectionHeights: number[] = [];
+  private nodeProjectionPending: boolean = false;
+  isNodeProjectionCurrent: (session: string, geometry: string, hits: DesktopNativeNodeSeatRect[]) => boolean =
+    (_session: string, _geometry: string, _hits: DesktopNativeNodeSeatRect[]): boolean => false;
+  onNodeProjection: (session: string, keys: string[], geometry: string, heights: number[], settled: boolean) => void =
+    (_session: string, _keys: string[], _geometry: string, _heights: number[], _settled: boolean): void => {};
   /** 页面上一拍回报的实际锚定（含会话与版本），仅用于对账，不上屏。 */
-  @State private nodeAnchors: DesktopNativeNodeAnchor[] = [];
+  private nodeAnchors: DesktopNativeNodeAnchor[] = [];
   /** 页面回报的锚定归属：会话必须逐字相等，版本必须等于宿主最后推出去的那一份。 */
   private nodeAnchorSession: string = '';
   private nodeAnchorVersion: string = '';
@@ -2233,6 +2252,8 @@ export struct DesktopNativePluginSurface {
   /** 几何版本：每次真正推出去的载荷都换一个序号，旧锚定因此自动失去命中资格。 */
   private nodeGeometrySerial: number = 0;
   private nodeGeometryPushedVersion: string = '';
+  private nodeGeometryInFlight: string = '';
+  private nodeGeometryQueued: boolean = false;
   /** 上次上报给宿主的族槽 kind 清单（只用于变化比较，不上屏）。 */
   private nodeSlotKinds: string[] = [];
   /** 本份文档是否已上提过一次注册结论（空清单也要上提一次，否则宿主永远不知道"没注册"）。 */
@@ -2324,6 +2345,10 @@ export struct DesktopNativePluginSurface {
   /** 输入浮层同页探测到的第三方 hero.frame HOC 贡献；原生只在为真时另起 hero-frame 承载面。 */
   onHeroFrameProbe: (contribution: boolean) => void = (_contribution: boolean): void => {};
   /** 本次浮层锁定的助手消息（文档开始注入与快照比对都用这一份）。 */
+  private userSlotReportedWidth: number = 0;
+  private userSlotReportedHeight: number = 0;
+  onUserSlotSize: (session: string, mode: string, messageId: string, width: number, height: number) => void =
+    (_session: string, _mode: string, _messageId: string, _width: number, _height: number): void => {};
   private assistantTargetId: string = '';
   private assistantTargetJson: string = '';
   private fileTargetPath: string = '';
@@ -2441,6 +2466,8 @@ export struct DesktopNativePluginSurface {
   }
 
   aboutToDisappear(): void {
+    if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
+    if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
     // 销毁前把已上报的原目标高度归零，宿主不留悬空的投影定位。
     this.resetRowProjectionHeight();
     this.alive = false;
@@ -2825,7 +2852,12 @@ export struct DesktopNativePluginSurface {
 
   /** 新文档落地后强制推一次几何：去重标记属于上一份文档，必须重置。 */
   private pushNodeGeometryOnDocument(): void {
+    if (!this.nodeLaneMode()) { return; }
+    this.nodeRects = parseDesktopNativeNodeGeometry(this.nodeGeometry, this.sessionId,
+      desktopNativePluginSurfaceMode(this.mode));
     this.nodeGeometryPushed = '';
+    this.nodeGeometryInFlight = '';
+    this.nodeGeometryQueued = false;
     this.pushNodeGeometry();
   }
 
@@ -2850,10 +2882,15 @@ export struct DesktopNativePluginSurface {
   private refreshNodeHitRects(): void {
     if (!this.nodeHitSessionExact() || this.nodeAnchorVersion.length === 0 ||
       this.nodeAnchorVersion !== this.nodeGeometryPushedVersion) {
-      if (this.nodeHitRects.length > 0) { this.nodeHitRects = []; }
+      this.setNodeHitRects([], this.nodeAnchorVersion.length === 0 || !this.nodeHitSessionExact());
+      return;
+    }
+    if (!this.bodyReady || this.nodeGeometry.length === 0 || this.nodeGeometry !== this.nodeGeometryPushed) {
+      this.setNodeHitRects([], true);
       return;
     }
     const hits: DesktopNativeNodeSeatRect[] = [];
+    const heights: number[] = [];
     for (let i = 0; i < this.nodeRects.length && hits.length < 32; i++) {
       const rect: DesktopNativeNodeSeatRect = this.nodeRects[i];
       for (let j = 0; j < this.nodeAnchors.length; j++) {
@@ -2862,20 +2899,40 @@ export struct DesktopNativePluginSurface {
         if (Math.abs(anchor.x - rect.x) > 0.5 || Math.abs(anchor.y - rect.y) > 0.5 ||
           Math.abs(anchor.width - rect.width) > 0.5 || Math.abs(anchor.height - rect.height) > 0.5) { continue; }
         hits.push(rect);
+        const natural: number = anchor.contentHeight ?? 0;
+        heights.push(Number.isFinite(natural) && natural > 0 ? Math.min(720, Math.ceil(natural)) : 0);
         break;
       }
     }
-    if (hits.length !== this.nodeHitRects.length) {
-      this.nodeHitRects = hits;
+    this.setNodeHitRects(hits, true, heights);
+  }
+
+  /** 命中与原生让位使用同一份实测结果。等待下一版几何时只恢复原生，不反复折叠行高。 */
+  private setNodeHitRects(hits: DesktopNativeNodeSeatRect[], settled: boolean, heights: number[] = []): void {
+    let same: boolean = hits.length === this.nodeHitRects.length;
+    for (let i = 0; same && i < hits.length; i++) {
+      const old: DesktopNativeNodeSeatRect = this.nodeHitRects[i];
+      const next: DesktopNativeNodeSeatRect = hits[i];
+      same = next.key === old.key && next.x === old.x && next.y === old.y &&
+        next.width === old.width && next.height === old.height;
+    }
+    // 相同命中也要确认父层仍已让位。布局更新或被拒的旧回执可能只清掉了父层。
+    if (same && (!settled || !this.nodeProjectionPending) &&
+      heights.every((height: number, i: number): boolean => height === this.nodeProjectionHeights[i]) &&
+      (hits.length === 0 || this.isNodeProjectionCurrent(this.sessionId, this.nodeGeometry, hits))) { return; }
+    const keys: string[] = hits.map((rect: DesktopNativeNodeSeatRect): string => rect.key);
+    this.onNodeProjection(this.sessionId, keys, this.nodeGeometry, heights, settled);
+    if (hits.length > 0 && !this.isNodeProjectionCurrent(this.sessionId, this.nodeGeometry, hits)) {
+      // 宿主已切换几何或回收了节点。不能单方面展示 Web 并让它接收点击。
+      this.onNodeProjection(this.sessionId, [], this.nodeGeometry, [], false);
+      if (this.nodeHitRects.length > 0) { this.nodeHitRects = []; }
+      this.nodeProjectionPending = true;
+      this.nodeProjectionHeights = [];
       return;
     }
-    let same: boolean = true;
-    for (let i = 0; i < hits.length; i++) {
-      if (hits[i].key !== this.nodeHitRects[i].key || hits[i].x !== this.nodeHitRects[i].x ||
-        hits[i].y !== this.nodeHitRects[i].y || hits[i].width !== this.nodeHitRects[i].width ||
-        hits[i].height !== this.nodeHitRects[i].height) { same = false; break; }
-    }
     if (!same) { this.nodeHitRects = hits; }
+    this.nodeProjectionPending = !settled;
+    this.nodeProjectionHeights = heights;
   }
 
   /** 锚定清单是否属于本组件注入的精确会话（空会话一律不算匹配）。 */
@@ -2884,47 +2941,115 @@ export struct DesktopNativePluginSurface {
   }
 
   private nodeGeometryChanged(): void {
+    if (!this.nodeLaneMode() || (this.nodeGeometry === this.nodeGeometryPushed && !this.nodeGeometryQueued)) {
+      return;
+    }
     this.nodeRects = parseDesktopNativeNodeGeometry(this.nodeGeometry, this.sessionId,
       desktopNativePluginSurfaceMode(this.mode));
-    this.refreshNodeHitRects();
-    // 滚动每帧都会带来新载荷，但内容相同的重复推送只会多一次 runJavaScript：
-    // 以"上次真正推出去的那份字符串"为准去重（文档重载时该标记会被清掉）。
-    if (this.nodeGeometry === this.nodeGeometryPushed) { return; }
-    this.nodeGeometryPushed = this.nodeGeometry;
+    this.nodeAnchorVersion = '';
+    this.setNodeHitRects([], this.nodeRects.length === 0);
     this.pushNodeGeometry();
   }
 
-  /**
-   * 把几何推给页面：闸门与输入区侧槽同源（顶层文档 + 同源 + 精确 URL + 本形态 + 本会话），
-   * 页面侧再做一次同口径校验；这里只转发宿主实测值，不合成任何点击或事件。
-   */
-  private pushNodeGeometry(): void {
-    if (!this.alive || !this.readyDoc || !this.nodeLaneMode()) { return; }
-    let documentUrl: string = '';
-    try { documentUrl = this.controller.getUrl(); } catch (_) { return; }
-    if (!this.acceptDocument(documentUrl)) { return; }
-    // 每次真正推出去的载荷都换一个版本号：页面把它原样回报，旧锚定因此不会继续命中。
-    this.nodeGeometrySerial = this.nodeGeometrySerial + 1;
-    const version: string = 'lane-' + String(this.nodeGeometrySerial);
-    const emptyRects: DesktopNativeNodeSeatRect[] = [];
-    const emptyPayload: DesktopNativeNodeLaneEmptyPayload = {
-      sessionId: this.sessionId, mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE, rects: emptyRects
+  /** 只向当前顶层文档发送原生解析过的几何，不把原始 JSON 当脚本拼接。 */
+  private nodeGeometryScript(documentUrl: string, version: string): string {
+    const payload: DesktopNativeNodeLanePayload = {
+      sessionId: this.sessionId, mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE, rects: this.nodeRects
     };
-    const payload: string = this.nodeRects.length > 0 ? this.nodeGeometry : JSON.stringify(emptyPayload);
+    return `(function () {
+      try {
+        if (window !== window.top || window.location.origin !== ${JSON.stringify(this.origin)} ||
+            window.location.href !== ${JSON.stringify(documentUrl)}) return "";
+        var api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+        var payload = ${JSON.stringify(payload)};
+        var version = ${JSON.stringify(version)};
+        if (!api || api.mode !== payload.mode || api.sessionId !== payload.sessionId ||
+            typeof api.setNodeGeometryAndSnapshot !== "function") return "";
+        var v = api.setNodeGeometryAndSnapshot(payload, version);
+        if (!v || v.mode !== payload.mode || v.sessionId !== payload.sessionId ||
+            v.nodeAnchorSessionId !== payload.sessionId || v.nodeGeometryVersion !== version ||
+            typeof v.ready !== "boolean" || typeof v.error !== "string" ||
+            !Array.isArray(v.seatSlotNames) || v.seatSlotNames.length > ${MAX_CHAT_BODY_SLOTS} ||
+            !Array.isArray(v.nodeAnchors) || v.nodeAnchors.length > 32) return "";
+        var names = [];
+        for (var slot of v.seatSlotNames) {
+          if (!slot || typeof slot.kind !== "string" || typeof slot.name !== "string" ||
+              slot.kind.length > 64 || slot.name.length > 128) return "";
+          if (slot.kind === "command-view" || slot.kind === "tool-node") {
+            names.push({kind: slot.kind, name: slot.name});
+          }
+        }
+        var ready = v.ready && !v.error && names.length > 0 && v.nodeAnchors.length > 0;
+        var anchors = [];
+        if (ready) {
+          for (var r of v.nodeAnchors) {
+            if (!r || typeof r.key !== "string" || !r.key || r.key.length > 512 ||
+                !Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.width) ||
+                !Number.isFinite(r.height) || r.width <= 0 || r.height <= 0 ||
+                Math.abs(r.x) > 32768 || Math.abs(r.y) > 32768 || r.width > 32768 || r.height > 32768) return "";
+            anchors.push({key: r.key, x: r.x, y: r.y, width: r.width, height: r.height,
+              contentHeight: Number.isFinite(r.contentHeight) && r.contentHeight > 0 ? r.contentHeight : undefined});
+          }
+        }
+        return JSON.stringify({mode: payload.mode, sessionId: payload.sessionId, ready: ready,
+          error: ready ? "" : "assistant-actions-empty", seatSlotNames: names, nodeAnchors: anchors,
+          nodeAnchorSessionId: payload.sessionId, nodeGeometryVersion: version});
+      } catch (_) { return ""; }
+    })()`;
+  }
+
+  /** 滚动时只保留一份在途请求，期间有变化则完成后直接取最新的实测矩形。 */
+  private pushNodeGeometry(): void {
+    if (!this.alive || !this.hostVisible || !this.readyDoc || !this.nodeLaneMode()) { return; }
+    if (this.nodeGeometryInFlight.length > 0) {
+      this.nodeGeometryQueued = true;
+      return;
+    }
+    let documentUrl: string = '';
+    try { documentUrl = this.controller.getUrl(); } catch (_) { documentUrl = ''; }
+    if (!this.acceptDocument(documentUrl) || this.sessionId.trim().length === 0 ||
+      this.sessionId.length > MAX_MENU_TARGET_ID_CHARS) {
+      this.setNodeHitRects([], true);
+      return;
+    }
+    this.nodeGeometrySerial++;
+    const version: string = 'lane-' + String(this.nodeGeometrySerial);
+    this.nodeGeometryInFlight = version;
+    this.nodeGeometryQueued = false;
     this.nodeGeometryPushed = this.nodeGeometry;
     this.nodeGeometryPushedVersion = version;
-    // 版本一变，本拍旧锚定立刻作废：等页面用新版本回报之前不放行任何区域。
     this.nodeAnchorVersion = '';
-    this.refreshNodeHitRects();
-    const run: number = this.revision;
-    const epoch: number = this.documentEpoch;
-    const script: string = `(function(){try{if(window!==window.top||window.location.origin!==${JSON.stringify(this.origin)})return false;` +
-      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;if(!api||api.mode!==${JSON.stringify(this.mode)}||` +
-      `api.sessionId!==${JSON.stringify(this.sessionId)}||typeof api.setNodeGeometry!=="function")return false;` +
-      `return api.setNodeGeometry(${payload},${JSON.stringify(version)})===true}catch(err){return false}})()`;
-    this.controller.runJavaScript(script).then((_result: string): void => {
-      if (!this.current(run, epoch)) { return; }
-    }).catch((): void => {});
+    this.setNodeHitRects([], this.nodeRects.length === 0);
+    this.sendNodeGeometry(this.revision, this.documentEpoch, documentUrl, version).catch((): void => {});
+  }
+
+  private async sendNodeGeometry(run: number, epoch: number, documentUrl: string, version: string): Promise<void> {
+    let accepted: boolean = false;
+    try {
+      const text: string = await this.controller.runJavaScript(this.nodeGeometryScript(documentUrl, version));
+      if (!this.current(run, epoch) || this.nodeGeometryInFlight !== version || this.nodeGeometryQueued ||
+        this.nodeGeometryPushedVersion !== version || this.nodeGeometryPushed !== this.nodeGeometry ||
+        !this.readyDoc || !this.hostVisible || !this.nodeLaneMode() || !this.acceptDocument(documentUrl) ||
+        this.controller.getUrl() !== documentUrl || text.length === 0 || text.length > 65536 ||
+        text === '""' || text === 'null') { return; }
+      // 与常规轮询共用注册白名单、会话/版本和逐矩形校验，绝不直接采用页面返回的命中区。
+      this.consume(text);
+      accepted = this.nodeAnchorSession === this.sessionId && this.nodeAnchorVersion === version;
+    } catch (_) {
+      // 页面尚未注册桥、文档已切换或回执异常，保持原生可用，由常规轮询恢复。
+    } finally {
+      if (this.current(run, epoch) && this.nodeGeometryInFlight === version) {
+        this.nodeGeometryInFlight = '';
+        if (this.nodeGeometryQueued && this.readyDoc && this.hostVisible) {
+          this.pushNodeGeometry();
+        } else if (!accepted) {
+          this.nodeGeometryPushed = '';
+          this.nodeGeometryPushedVersion = '';
+          this.nodeAnchorVersion = '';
+          this.setNodeHitRects([], true);
+        }
+      }
+    }
   }
 
   /** 左槽预留区（`conversation.input.left`）。 */
@@ -3093,9 +3218,11 @@ export struct DesktopNativePluginSurface {
     this.onNodeBody(false, 0);
     // 原位几何同理：整轮作废后不能再拿上一份矩形做命中，页面也在重载后重新收载荷。
     this.nodeRects = [];
+    this.nodeGeometryInFlight = '';
+    this.nodeGeometryQueued = false;
     this.nodeGeometryPushed = '';
     // 新文档 / 新会话：所有命中凭据一起作废，等页面重新锚定并回报后才有区域可放行。
-    this.nodeHitRects = [];
+    if (this.nodeHitRects.length > 0 || this.nodeProjectionPending) { this.setNodeHitRects([], true); }
     this.nodeAnchors = [];
     this.nodeAnchorSession = '';
     this.nodeAnchorVersion = '';
@@ -3104,7 +3231,9 @@ export struct DesktopNativePluginSurface {
     // 空清单一律代表"页面确认两族都没注册"，加载中的空不算结论。
     this.nodeSlotKinds = [];
     this.nodeSlotsPublished = false;
+    this.seatSlotNamesReported = '';
     this.inputOverlayRegions = [];
+    if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
     this.assistantTargetId = '';
     this.assistantTargetJson = '';
     this.fileTargetPath = '';
@@ -3917,6 +4046,12 @@ export struct DesktopNativePluginSurface {
   }
 
   private snapshotScript(): string {
+    const nodeMode: string = this.conversationNodeMode() ? this.mode : '';
+    const panelMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
+    const sidebarMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;
+    const userMode: string = this.userSlotMode() ? this.mode : '';
+    const expectedSession: string = nodeMode.length > 0 || panelMode || userMode.length > 0 ? this.sessionId : '';
     const origin: string = JSON.stringify(this.origin);
     const requireFileViewer: string = this.fileViewerMode() ? 'true' : 'false';
     const requireFileActions: string = this.fileActionsMode() ? 'true' : 'false';
@@ -3969,6 +4104,34 @@ export struct DesktopNativePluginSurface {
         if (!value || typeof value !== "object") {
           return ${JSON.stringify(empty)};
         }
+        // 注册探针没有 assistant-step 内容时 ready 仍为 false。只按桥模式和精确会话转发注册。
+        var nodeMode = ${JSON.stringify(nodeMode)};
+        var expectedSession = ${JSON.stringify(expectedSession)};
+        var exactSession = expectedSession.length > 0 && expectedSession.length <= ${MAX_MENU_TARGET_ID_CHARS} &&
+          value.sessionId === expectedSession;
+        if (nodeMode && (!exactSession || api.mode !== nodeMode || value.mode !== nodeMode ||
+            api.sessionId !== expectedSession)) return ${JSON.stringify(empty)};
+        var userMode = ${JSON.stringify(userMode)};
+        var userWidth = 0, userHeight = 0;
+        if (userMode) {
+          var target = JSON.parse(${JSON.stringify(this.assistantTargetJson)});
+          if (!exactSession || api.mode !== userMode || value.mode !== userMode || api.sessionId !== expectedSession ||
+              !target.messageId || api.selected !== target.messageId || value.messageId !== target.messageId ||
+              value.selected !== target.messageId || value.turn !== target.turn || value.seq !== target.seq) {
+            return ${JSON.stringify(empty)};
+          }
+          if (value.ready === true && value.registered === true && !value.error &&
+              Number.isFinite(value.userSlotWidth) && value.userSlotWidth > 0 &&
+              Number.isFinite(value.userSlotHeight) && value.userSlotHeight > 0) {
+            userWidth = Math.min(900, Math.ceil(value.userSlotWidth));
+            userHeight = Math.min(720, Math.ceil(value.userSlotHeight));
+          }
+        }
+        var anchored = nodeMode === 'node-lane' && value.ready === true &&
+          value.nodeAnchorSessionId === expectedSession && typeof value.nodeGeometryVersion === 'string' &&
+          value.nodeGeometryVersion.length > 0 && value.nodeGeometryVersion.length <= 64;
+        var panel = ${panelMode} && exactSession && globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ === 'session-panel';
+        var sidebar = ${sidebarMode} && value.mode === ${JSON.stringify(this.mode)};
         var list = Array.isArray(value.sections) ? value.sections : [];
         var sections = [];
         for (var i = 0; i < list.length && sections.length < ${MAX_SECTIONS}; i++) {
@@ -4192,6 +4355,29 @@ export struct DesktopNativePluginSurface {
           insertEnd: Number.isSafeInteger(value.insertEnd) ? value.insertEnd : -1,
           chatBodySlotNames: Array.isArray(value.chatBodySlotNames)
             ? value.chatBodySlotNames.slice(0, ${MAX_CHAT_BODY_SLOTS}).filter((n) => typeof n === "string") : [],
+          userSlotWidth: userWidth, userSlotHeight: userHeight,
+          seatNodes: nodeMode && Array.isArray(value.seatNodes) ? value.seatNodes.slice(0, ${MAX_SEAT_NODES})
+            .filter(r => r && typeof r.kind === "string" && r.kind.length <= 64 &&
+              typeof r.slot === "string" && r.slot.length <= 128 && typeof r.nodeKey === "string" && r.nodeKey.length <= 512)
+            .map(r => ({kind: r.kind, slot: r.slot, nodeKey: r.nodeKey})) : [],
+          seatSlotNames: nodeMode && Array.isArray(value.seatSlotNames) ? value.seatSlotNames.slice(0, ${MAX_CHAT_BODY_SLOTS})
+            .filter(r => r && typeof r.kind === "string" && r.kind.length <= 64 && typeof r.name === "string" && r.name.length <= 128)
+            .map(r => ({kind: r.kind, name: r.name})) : [],
+          nodeAnchors: anchored && Array.isArray(value.nodeAnchors) ? value.nodeAnchors.slice(0, 32)
+            .filter(r => r && typeof r.key === "string" && r.key.length > 0 && r.key.length <= 512 &&
+              Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.width) && Number.isFinite(r.height) &&
+              r.width > 0 && r.height > 0)
+            .map(r => ({key: r.key, x: r.x, y: r.y, width: r.width, height: r.height,
+              contentHeight: Number.isFinite(r.contentHeight) && r.contentHeight > 0 ? r.contentHeight : undefined})) : [],
+          nodeAnchorSessionId: anchored ? expectedSession : "",
+          nodeGeometryVersion: anchored ? value.nodeGeometryVersion : "",
+          details: panel && value.details === true,
+          fold: panel && value.fold === true,
+          sidebarPanelSlots: sidebar && Array.isArray(value.sidebarPanelSlots) ? value.sidebarPanelSlots.slice(0, 32)
+            .filter(r => r && typeof r.panelId === "string" && r.panelId.length <= 96 &&
+              typeof r.label === "string" && r.label.length > 0 && r.label.length <= ${MAX_SECTION_LABEL_CHARS} &&
+              (r.icon === true || r.trailing === true))
+            .map(r => ({panelId: r.panelId, icon: r.icon === true, trailing: r.trailing === true, label: r.label})) : [],
           requestKey: typeof value.requestKey === "string" ? value.requestKey : "",
           callId: typeof value.callId === "string" ? value.callId : "",
           registered: value.registered === true,
@@ -4303,7 +4489,7 @@ export struct DesktopNativePluginSurface {
   }
 
   /**
-   * 单飞读数：`busy` 保证同一时刻最多一次 runJavaScript 在飞。
+   * 常规轮询单飞。即时几何回执独立调度，优先于较早发出的轮询。
    * 双世代在 await 前后各比一次；任何一条不成立都丢弃这次结果。
    */
   private async poll(): Promise<void> {
@@ -4312,13 +4498,17 @@ export struct DesktopNativePluginSurface {
     }
     const run: number = this.revision;
     const epoch: number = this.documentEpoch;
+    // 即时回执已携带真实锚点。不要让较早发出的常规快照覆盖较新的滚动结果。
+    if (this.nodeGeometryInFlight) { return; }
+    const geometrySerial: number = this.nodeGeometrySerial;
     this.busy = true;
     try {
       if (!this.acceptDocument(this.controller.getUrl())) {
+        if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
         return;
       }
       const text: string = await this.controller.runJavaScript(this.snapshotScript());
-      if (!this.current(run, epoch)) {
+      if (!this.current(run, epoch) || geometrySerial !== this.nodeGeometrySerial) {
         return;
       }
       this.consume(text);
@@ -4328,6 +4518,11 @@ export struct DesktopNativePluginSurface {
         this.fail();
       }
     } catch (_) {
+      if (geometrySerial !== this.nodeGeometrySerial) { return; }
+      if (this.current(run, epoch) && this.nodeLaneMode()) {
+        this.nodeAnchors = [];
+        this.refreshNodeHitRects();
+      }
       // 探针失败不改页面状态：多半是 api 还没挂上，下一拍再读。
       // 但"一直读不到"要有上限：超过桥接期限就落到失败卡，给出重试入口。
       if (this.current(run, epoch) && this.surfaceState === STATE_LOADING && Date.now() >= this.bridgeDeadline) {
@@ -4432,11 +4627,20 @@ export struct DesktopNativePluginSurface {
      */
     if (this.nodeLaneMode()) {
       const exactLaneSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
-      const anchorAccepted: boolean = exactLaneSession && snapshot.nodeAnchorSessionId === this.sessionId;
+      const anchorAccepted: boolean = exactLaneSession && snapshot.nodeAnchorSessionId === this.sessionId &&
+        (!snapshot.ready || !snapshot.error);
       this.nodeAnchorSession = anchorAccepted ? snapshot.nodeAnchorSessionId : '';
       this.nodeAnchorVersion = anchorAccepted ? snapshot.nodeGeometryVersion : '';
-      this.nodeAnchors = anchorAccepted ? snapshot.nodeAnchors : [];
-      this.bodyReady = exactLaneSession && snapshot.ready;
+      const command: boolean = snapshot.seatSlotNames.some((slot: DesktopNativePluginSeatSlot): boolean =>
+        slot.kind === 'command-view');
+      const tool: boolean = snapshot.seatSlotNames.some((slot: DesktopNativePluginSeatSlot): boolean =>
+        slot.kind === 'tool-node');
+      this.nodeAnchors = anchorAccepted && snapshot.ready ?
+        snapshot.nodeAnchors.filter((anchor: DesktopNativeNodeAnchor): boolean =>
+          (command && anchor.key.startsWith('7:command')) || (tool && anchor.key.startsWith('9:tool-call'))) : [];
+      // 页面加载完成时桥或会话根可能尚未就绪。推送未获确认时下一拍重试，静止行不必等滚动。
+      if (exactLaneSession && this.nodeGeometryPushed !== this.nodeGeometry) { this.pushNodeGeometry(); }
+      this.bodyReady = exactLaneSession && snapshot.ready && !snapshot.error;
       if (exactLaneSession) { this.surfaceState = STATE_READY; }
       this.refreshNodeHitRects();
       return;
@@ -4935,10 +5139,11 @@ export struct DesktopNativePluginSurface {
       }
     }
     // 每份文档至少上提一次（空清单也是结论：两族都没注册 ⇒ 宿主撤通道），之后只在变化时上提。
-    if (this.nodeSlotsPublished && sameDesktopNativePluginSlotNames(this.nodeSlotKinds, kinds)) { return; }
-    this.nodeSlotsPublished = true;
-    this.nodeSlotKinds = kinds;
-    this.onNodeSlots(kinds.slice());
+    if (!this.nodeSlotsPublished || !sameDesktopNativePluginSlotNames(this.nodeSlotKinds, kinds)) {
+      this.nodeSlotsPublished = true;
+      this.nodeSlotKinds = kinds;
+      this.onNodeSlots(kinds.slice());
+    }
     // 同一拍把真实 name 清单连同精确会话独立上提（另一组按名字挂载，不看 kind）。
     const names: string[] = [];
     for (let i = 0; i < this.seatSlotNames.length; i++) {
@@ -4982,18 +5187,29 @@ export struct DesktopNativePluginSurface {
    * 其余情况（桥未挂上 / 别的消息 / 目标不符）一律隐藏 ArkWeb，保持加载态交给超时，
    * 绝不能把"别的消息的操作"当成这条消息的插件面显示出来。
    */
+  private reportUserSlotSize(width: number, height: number): void {
+    if (this.userSlotReportedWidth === width && this.userSlotReportedHeight === height) { return; }
+    this.userSlotReportedWidth = width;
+    this.userSlotReportedHeight = height;
+    this.onUserSlotSize(this.sessionId, this.mode, this.assistantTargetId, width, height);
+  }
+
   private applyAssistantActionsSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
-    // 用户消息子槽面：没有第三方真实注册（或会话不符）时整块不亮。这里不落失败卡、
-    // 不落空态卡，只把正文闸门关掉并停在就绪态，原生气泡因此保持原样。
-    if (this.userSlotMode() && (!exactSession || snapshot.error === 'user-slot-unregistered')) {
-      this.bodyReady = false;
-      this.assistantEmpty = false;
-      this.assistantStale = false;
-      this.surfaceState = STATE_READY;
-      // 空注册不留一份透明 ArkWeb 压在气泡上：页面明确说该槽没有第三方注册时，
-      // 立即整棵关闭，原生气泡连命中都不被占。
-      if (snapshot.error === 'user-slot-unregistered') { this.onClose(); }
+    // 只有当前消息的已渲染内容才能占据原生气泡。等待页面时保持透明，失效后释放原位空间。
+    if (this.userSlotMode()) {
+      const owned: boolean = exactSession && this.assistantTargetId.length > 0 &&
+        snapshot.selected === this.assistantTargetId;
+      const visible: boolean = owned && snapshot.ready && snapshot.registered && snapshot.error.length === 0 &&
+        snapshot.userSlotWidth > 0 && snapshot.userSlotHeight > 0;
+      const wasVisible: boolean = this.bodyReady;
+      this.bodyReady = visible;
+      this.reportUserSlotSize(visible ? snapshot.userSlotWidth : 0, visible ? snapshot.userSlotHeight : 0);
+      if (visible) { this.surfaceState = STATE_READY; }
+      else if (wasVisible || (owned && (snapshot.error === 'user-slot-unregistered' ||
+        snapshot.error === 'assistant-actions-stale' || snapshot.error === 'assistant-actions-history-failed'))) {
+        this.onClose();
+      }
       return;
     }
     // 节点族（wave4）：按族挂载到独立挂载点，不绑定单条消息目标；闸门只认精确会话。
@@ -5460,6 +5676,11 @@ export struct DesktopNativePluginSurface {
   }
 
   private fail(): void {
+    if (this.nodeLaneMode()) {
+      this.nodeAnchors = [];
+      this.refreshNodeHitRects();
+    }
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE) { this.publishSeatSlotNames([]); }
     // 用户四子槽是就地透明投影：失败时不画整窗失败卡，直接交回宿主关闭，
     // 原生气泡保持可见、可点（不留一块失败面压在消息上）。
     if (this.userSlotMode()) {
@@ -6538,6 +6759,11 @@ export struct DesktopNativePluginSurface {
     this.publishRowProjectionHeight('', 0);
   }
 
+  /** 空通道的内外两层容器都退出命中测试，避免根层 onHover 抢走原生消息操作条的悬停。 */
+  private nodeLaneContainerHitMode(): HitTestMode {
+    return this.bodyReady && this.nodeHitRects.length > 0 ? HitTestMode.Transparent : HitTestMode.None;
+  }
+
   private overlayResponseRegion(): Rectangle | Rectangle[] {
     if (this.nodeLaneMode()) {
       // 原位通道：**只有**逐节点矩形接收交互，其余一律透传给正文。
@@ -6596,6 +6822,12 @@ export struct DesktopNativePluginSurface {
         (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS)) })
       .key('desktopNativePluginSurfacePage')
       .id(this.pageWebFocusId)
+      .onKeyPreIme((event: KeyEvent): boolean => {
+        if (!this.userSlotMode() || event.type !== KeyType.Down ||
+          (event.keyCode !== KeyCode.KEYCODE_ESCAPE && event.keyCode !== KeyCode.KEYCODE_BACK)) { return false; }
+        this.onClose();
+        return true;
+      })
       .darkMode(WebDarkMode.Auto)
       .forceDarkAccess(false)
       .accessibilityText(this.headerRes())
@@ -6665,6 +6897,8 @@ export struct DesktopNativePluginSurface {
         }
         this.stop();
         this.documentEpoch++;
+        if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
+        if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }
         this.revokeComposerProjection();
         this.busy = false;
         this.readyDoc = false;
@@ -7021,7 +7255,7 @@ export struct DesktopNativePluginSurface {
         this.inputOverlayMode() ? HitTestMode.Transparent :
         desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? HitTestMode.Transparent :
         (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
-          (this.nodeLaneMode() ? HitTestMode.Transparent : HitTestMode.Default)))
+          (this.nodeLaneMode() ? this.nodeLaneContainerHitMode() : HitTestMode.Default)))
     }
     .width('100%').height(this.rowProjectionMode() ?
       this.rowProjectionLayoutHeight() :
@@ -7063,7 +7297,7 @@ export struct DesktopNativePluginSurface {
       desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? HitTestMode.Transparent :
       this.approvalSurfaceMode() ? (this.bodyReady ? HitTestMode.Default : HitTestMode.None) :
       (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
-        (this.nodeLaneMode() ? HitTestMode.Transparent :
+        (this.nodeLaneMode() ? this.nodeLaneContainerHitMode() :
           (this.overlayMode() && this.surfaceState !== STATE_READY ? HitTestMode.Transparent : HitTestMode.Default))))
     .onHover((hovered: boolean): void => {
       if (this.rowProjectionMode()) { this.onRowProjectionHover(hovered); }
@@ -7077,6 +7311,14 @@ export struct DesktopNativePluginSurface {
         this.poll().catch((): void => {});
       } else {
         this.cancelInputOverlayRecovery(false);
+        if (this.nodeLaneMode()) {
+          this.nodeGeometrySerial++;
+          this.nodeGeometryPushed = '';
+          this.nodeGeometryPushedVersion = '';
+          this.nodeGeometryInFlight = '';
+          this.nodeGeometryQueued = false;
+          this.setNodeHitRects([], true);
+        }
         this.stop();
       }
     })

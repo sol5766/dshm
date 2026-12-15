@@ -43,7 +43,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_CO
   DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT, DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE,
   DesktopNativePluginSurface, desktopNativePluginTarget } from './DesktopNativePluginSurface';
 import { DesktopConversationRegionSurface } from './DesktopConversationRegionSurface';
-import type { DesktopNativePluginMenuItem } from './DesktopNativePluginSurface';
+import type { DesktopNativePluginMenuItem, DesktopNativeNodeSeatRect } from './DesktopNativePluginSurface';
 import { desktopFileName, DesktopChangeTarget } from './DesktopArtifacts';
 import { DesktopReplyFileVocabulary } from './DesktopReplyFileMentions';
 import { DesktopHostActions } from './DesktopHostActions';
@@ -81,7 +81,7 @@ import type { DesktopSubmissionEcho } from './DesktopSubmissionEcho';
 import { DesktopTrajectoryPane } from './DesktopTrajectoryPane';
 import { DesktopChatHistoryEdge, DesktopChatReturnToTail, desktopChatHistoryState } from './DesktopChatScrollControls';
 import { DesktopTurnOutline } from './DesktopTurnOutline';
-import { desktopTurnOutlineActiveTurn, desktopTurnOutlineItems } from './DesktopTurnOutlineModel';
+import { desktopTurnOutlineItems } from './DesktopTurnOutlineModel';
 import type { DesktopTurnOutlineEntry, DesktopTurnOutlineItem } from './DesktopTurnOutlineModel';
 import { DesktopCordisCardView } from './DesktopCordisCardView';
 import { desktopCordisAction, desktopCordisCardIcon, desktopCordisCardTitle } from './DesktopCordisCards';
@@ -221,6 +221,14 @@ interface DesktopInputOverlayCapture {
   end: number;
   selectionStart: number;
   selectionEnd: number;
+}
+
+export interface DesktopUserSlotProjection {
+  session: string;
+  anchorId: string;
+  mode: string;
+  width: number;
+  height: number;
 }
 
 interface DesktopInputOverlayDismissRequest {
@@ -392,6 +400,7 @@ export struct DesktopConversationPane {
   onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number, endSeq: number) => void =
     (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {};
   /** 打开用户消息之前的原版插件扩展；messageId 必须是消息事件里的真实 id（不是合成行 id）。 */
+  @Prop userSlotProjection: DesktopUserSlotProjection | undefined = undefined;
   onOriginalUserBefore: (sessionId: string, messageId: string, turn: number, seq: number) => void =
     (_sessionId: string, _messageId: string, _turn: number, _seq: number): void => {};
   /**
@@ -477,12 +486,16 @@ export struct DesktopConversationPane {
   /**
    * 命令 / 工具共用原位通道（wave6）的状态：
    * · `nodeGeometryJson` —— 推给宿主的逐节点矩形（空串 = 没有可定位节点，通道不显示也不拦指针）；
-   * · `nodeLaneRegistered` / `nodeLaneBlocked` —— 页面真实注册信号的结论（两族都未注册即撤通道）；
-   * · `nodeSeatRects` —— 本会话已实测的节点矩形，按 `kind|key` 存，会话切换整表作废；
-   * · `nodePaneX/Y` / `nodeScrollOffset` —— 正文 Stack 的屏幕原点与最近一次滚动偏移（用于换算与平移）。
+   * · 探针确认命令或工具注册后才生成载荷，当前会话的实测坐标保留至行出屏或会话切换。
    */
-  @State private nodeGeometryJson: string = '';
-  @State private nodeLaneBlocked: boolean = false;
+  @State @Watch('resetNodeProjection') private nodeGeometryJson: string = '';
+  private nodeLayoutRevision: number = 0;
+  private publishedNodeLayout: DesktopNodeLaneRect[] = [];
+  private projectedNodeGeometry: string = '';
+  @State private projectedNodeKeys: string[] = [];
+  @State private projectedNodeHeights: Map<string, number> = new Map<string, number>();
+  @State private nodeCommandEnabled: boolean = false;
+  @State private nodeToolEnabled: boolean = false;
   /**
    * 用户节点族（`user-node`）在**当前会话**真实注册的**逐槽槽名**：只由本面板那块
    * `conversation-node` 注册探针上报（`onNodeSlots` 给族、`onSeatSlotNames` 给逐槽槽名）。
@@ -494,13 +507,11 @@ export struct DesktopConversationPane {
   @State private userNodeSlotNames: string[] = [];
   private userNodeSlotsKnown: boolean = false;
   private userNodeSlotsSession: string = '';
-  /** 上次受理的注册结论（只用于判断"这次是否真的变了"）；上屏的只有 nodeLaneBlocked。 */
-  private nodeLaneRegistered: boolean = true;
   private nodeSeatRects: Map<string, DesktopNodeLaneRect> = new Map<string, DesktopNodeLaneRect>();
+  private nodePublishPending: boolean = false;
   private nodeSeatSession: string = '';
   private nodePaneX: number = 0;
   private nodePaneY: number = 0;
-  private nodeScrollOffset: number = 0;
   /** 正文 Stack 的屏幕原点是否已量到：没量到之前不记矩形，避免用 (0,0) 把 seat 放歪。 */
   private nodePaneMeasured: boolean = false;
   private inputOverlaySurfaceSession: string = '';
@@ -708,8 +719,7 @@ export struct DesktopConversationPane {
 
   /**
    * 插件清单一变就立刻收回逐槽 ready 清单：原生控件先回退，页面防抖重载后再按新注册恢复。
-   * 同时把上一轮「命令 / 工具两族都没注册」的结论作废，重新允许挂载一次
-   * （下一次 onNodeSlots 会再定性）。
+   * 命令和工具等同一份探针重新上报，期间保留当前会话的行位置。
    */
   private pluginEpochChanged(): void {
     if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
@@ -719,10 +729,7 @@ export struct DesktopConversationPane {
     this.composerDockReportSession = '';
     this.composerDockReportHeight = 0;
     this.clearComposerDockState();
-    if (this.nodeLaneBlocked) {
-      this.nodeLaneBlocked = false;
-      this.nodeLaneRegistered = true;
-    }
+    this.resetNodeLaneSlots();
     // 插件清单变化：上一轮的"用户族逐槽注册"结论立即作废，等探针按新台账重新上报。
     // 停用 / 卸载后不会留下失效入口，重新启用则由探针恢复。
     this.resetUserNodeSlots();
@@ -799,7 +806,8 @@ export struct DesktopConversationPane {
 
   /** 当前会话的用户族是否有真实外部注册；会话不符 / 尚未拿到读数 / 空槽表都算 false。 */
   private userNodeSlotsExact(): boolean {
-    return this.userNodeSlotsKnown && this.userNodeSlotNames.length > 0 &&
+    // 首次渲染也要读取 @State，不能让尚未上报的普通字段短路掉槽名订阅。
+    return this.userNodeSlotNames.length > 0 && this.userNodeSlotsKnown &&
       this.userNodeSlotsSession.length > 0 && this.userNodeSlotsSession === this.sessionId &&
       (this.snapshot?.sessionId ?? '') === this.sessionId && !this.embedded;
   }
@@ -860,6 +868,7 @@ export struct DesktopConversationPane {
   @State private outlineBusyTurn: number = -1;
   private outlineTranscript?: DesktopTranscriptItem[];
   private outlineProjection?: DesktopTurnOutlineEntry[];
+  private outlineAnchors: DesktopTurnOutlineItem[] = [];
   private outlineFirstVisible: number = 0;
   private outlineJumpGeneration: number = 0;
   @State private transcriptRows: DesktopTranscriptRow[] = [];
@@ -1156,6 +1165,7 @@ export struct DesktopConversationPane {
   }
 
   aboutToDisappear(): void {
+    this.nodePublishPending = false;
     this.stopScheduleWatch?.();
     this.stopScheduleWatch = undefined;
     this.scheduleCatalogOwner = undefined;
@@ -1197,9 +1207,10 @@ export struct DesktopConversationPane {
     // 原位通道的几何跟着会话走：快照换了会话 / 会话没了 / 不可挂载，先收回旧矩形，
     // 不让上一个会话的坐标留在命中表里。
     if ((this.nodeSeatSession.length > 0 && id !== this.nodeSeatSession) || id.length === 0 ||
-      !this.nodeLaneAvailable()) {
+      this.showTrajectory) {
       this.clearNodeLaneRects();
     }
+    if (!sameSession || !this.userNodeProbeAvailable()) { this.resetNodeLaneSlots(); }
     if (!sameSession) {
       this.inputOverlayNativeRevision++;
       this.inputOverlayCaptureJson = '';
@@ -1258,6 +1269,7 @@ export struct DesktopConversationPane {
       this.outlineFirstVisible = 0;
       this.outlineEndOffset = 0;
       this.outlineItems = [];
+      this.outlineAnchors = [];
       this.outlineTranscript = undefined;
       this.outlineProjection = undefined;
       this.transcriptOverrides.clear();
@@ -1346,6 +1358,11 @@ export struct DesktopConversationPane {
       return;
     }
     if (snapshot.historyLoaded && !snapshot.loading) {
+      // 冷启动预览只有文本。正式用户行还提供时间、来源、消息标识及轮次，尾文相同也必须交接。
+      if (snapshot.transcript.some((item: DesktopTranscriptItem): boolean => item.message?.speaker === Speaker.USER)) {
+        this.startupHistory = undefined;
+        return;
+      }
       const previous = this.lastHistoryMessage(painted);
       const live = this.lastHistoryMessage(snapshot);
       if (previous?.message?.body.trim() !== live?.message?.body.trim() ||
@@ -2240,8 +2257,10 @@ export struct DesktopConversationPane {
     const reasoningFlags = new Map<string, number>();
     let reasoningFlagsChanged = false;
     const cells: DesktopTranscriptListItem[] = [];
+    // LazyForEach 保留同键的旧行。预览和正式消息可能共用事件 ID，交接时只替换一次预览行。
+    const previewPrefix: string = snapshot?.coldPaint === true ? 'seed:' : '';
     rows.forEach((row: DesktopTranscriptRow, index: number): void => {
-      cells.push({ key: this.transcriptRowKey(row), row: row });
+      cells.push({ key: previewPrefix + this.transcriptRowKey(row), row: row });
       if (row.item !== undefined) {
         visible.push(row.item);
         rowIndices.push(index);
@@ -2361,15 +2380,34 @@ export struct DesktopConversationPane {
       [...open, index]);
   }
 
+  /** 取首个可见行之前（含本行）的最后一个锚点，首锚之前沿用第一项。 */
+  private visibleOutlineTurn(): number {
+    const anchors = this.outlineAnchors;
+    if (anchors.length === 0) { return -1; }
+    let lo = 0;
+    let hi = anchors.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (anchors[mid].anchorIndex <= this.outlineFirstVisible) { lo = mid + 1; }
+      else { hi = mid; }
+    }
+    return anchors[Math.max(0, lo - 1)].turn;
+  }
+
   private refreshTurnOutline(): void {
     const snapshot = this.snapshot;
     if (!this.outlineWide || snapshot === undefined || this.showTrajectory) { return; }
     if (this.outlineTranscript !== this.visibleTranscript || this.outlineProjection !== snapshot.turnOutline) {
       this.outlineTranscript = this.visibleTranscript;
       this.outlineProjection = snapshot.turnOutline;
-      this.outlineItems = desktopTurnOutlineItems(this.visibleTranscript, snapshot.turnOutline);
+      const items = desktopTurnOutlineItems(this.visibleTranscript, snapshot.turnOutline);
+      // 大纲按轮次排序，锚点可能乱序或尚未加载。仅在投影变化时为已加载项建索引。
+      this.outlineAnchors = items.filter((item: DesktopTurnOutlineItem): boolean => item.anchorIndex >= 0)
+        .sort((a: DesktopTurnOutlineItem, b: DesktopTurnOutlineItem): number =>
+          a.anchorIndex - b.anchorIndex || a.turn - b.turn);
+      this.outlineItems = items;
     }
-    this.outlineActiveTurn = desktopTurnOutlineActiveTurn(this.outlineItems, this.outlineFirstVisible);
+    this.outlineActiveTurn = this.visibleOutlineTurn();
   }
 
   private async navigateTurn(item: DesktopTurnOutlineItem): Promise<void> {
@@ -5063,14 +5101,22 @@ export struct DesktopConversationPane {
     } else if (item.plan !== undefined) {
       this.PlanCard(item.plan)
     } else if (item.command !== undefined) {
-      if (item.command.name === 'team') { this.TeamCommand(item.command) }
-      else if (item.command.name === 'compact') {
-        DesktopCompactionRow({ row: this.compactionCommand(item.command), bodySize: this.typography.textSize,
-          fontFamily: this.typography.textFamily, codeFamily: this.typography.codeFamily,
-          expanded: this.expandedTranscriptDetails.includes(item.id),
-          onExpand: (): void => this.toggleTranscriptDetails(item.id) })
+      // 保留命令行的布局与外层测量，只有已在本行成功渲染的 Web 节点才接管交互。
+      Column() {
+        if (item.command.name === 'team') { this.TeamCommand(item.command) }
+        else if (item.command.name === 'compact') {
+          DesktopCompactionRow({ row: this.compactionCommand(item.command), bodySize: this.typography.textSize,
+            fontFamily: this.typography.textFamily, codeFamily: this.typography.codeFamily,
+            expanded: this.expandedTranscriptDetails.includes(item.id),
+            onExpand: (): void => this.toggleTranscriptDetails(item.id) })
+        }
+        else { this.CommandCard(item.command) }
       }
-      else { this.CommandCard(item.command) }
+      .width('100%')
+      .constraintSize({ minHeight: this.projectedNodeHeights.get(this.chatNodeKey('command', item.command.id)) ?? 0 })
+      .visibility(this.commandProjected(item.command.id) ? Visibility.Hidden : Visibility.Visible)
+      .hitTestBehavior(this.commandProjected(item.command.id) ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.commandProjected(item.command.id) ? 'no-hide-descendants' : 'auto')
     } else if (item.workflow !== undefined) {
       DesktopWorkflowPane({ runId: item.workflow.id, contentMaxWidth: this.transcriptContentWidth(),
         view: this.workflowViews.get(item.id) ?? item.workflow.view, sessionId: this.snapshot?.sessionId ?? '',
@@ -5210,6 +5256,7 @@ export struct DesktopConversationPane {
         onWeb: this.onCordisWeb })
     } else if (item.process !== undefined) {
       DesktopProcessPane({ group: item.process, grouped: row.groupProcess, liveProcessDetail: row.liveProcessDetail,
+        projectedNodeKeys: this.projectedNodeKeys, projectedNodeHeights: this.projectedNodeHeights,
         contentMaxWidth: this.transcriptContentWidth(), expanded: this.expandedProcesses.includes(item.id),
         questionPanels: this.questionToolPanels(item.process),
         expandedSkills: this.expandedSkills, skillInspection: this.developerTools,
@@ -5229,7 +5276,10 @@ export struct DesktopConversationPane {
           this.expandedProcesses = this.expandedProcesses.includes(item.id) ?
             this.expandedProcesses.filter((id: string): boolean => id !== item.id) : [...this.expandedProcesses, item.id];
         },
-        onInspect: (id: string): void => { this.inspectedTool = this.inspectedTool === id ? '' : id; },
+        onInspect: (id: string): void => {
+          if (this.projectedNodeKeys.includes(this.chatNodeKey('tool-call', id))) { return; }
+          this.inspectedTool = this.inspectedTool === id ? '' : id;
+        },
         // 工具族按**具体 tool call** 的步骤级 onAreaChange 记录矩形（折叠 / 展开 / 复用都收敛到这里）。
         onStepAreaChange: (callId: string, x: number, y: number, width: number, height: number): void => {
           this.recordNodeLaneStepRect(callId, x, y, width, height);
@@ -5470,8 +5520,42 @@ export struct DesktopConversationPane {
     this.reasoningStickyScroll.setVisible(this.getUIContext(), this.reasoningStickyScroll.groupId(rowKey), visible);
   }
 
+  /** 只登记主区正式用户行。嵌入会话、冷启动预览和待发回显不能与主区共用锚点。 */
+  private userSlotLayoutId(originalUser: DesktopTranscriptItem | undefined, pendingInbox: boolean): string {
+    if (this.embedded || pendingInbox || originalUser === undefined || originalUser.humanPrompt !== true ||
+      originalUser.inheritedHistory === true || originalUser.message?.speaker !== Speaker.USER ||
+      (originalUser.originalUserMessageId ?? '').length === 0 || (originalUser.turn ?? -1) < 0 ||
+      originalUser.sequence < 0) { return ''; }
+    return originalUser.message.id;
+  }
+
+  private userSlotProjected(anchorId: string, kind: string): boolean {
+    const slot = this.userSlotProjection;
+    if (slot === undefined || this.embedded || anchorId.length === 0 || slot.anchorId !== anchorId ||
+      slot.session.length === 0 || slot.session !== this.sessionId || slot.session !== this.snapshot?.sessionId ||
+      !(slot.width > 0) || !(slot.height > 0)) { return false; }
+    if (kind === 'images') { return slot.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES; }
+    if (kind === 'content') { return slot.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT; }
+    return kind === 'bubble' && (slot.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT ||
+      slot.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE);
+  }
+
+  private userSlotMinWidth(anchorId: string, kind: string): number {
+    return this.userSlotProjected(anchorId, kind) ?
+      Math.min(this.userBubbleMaxWidth(), this.userSlotProjection?.width ?? 0) : 0;
+  }
+
+  private userSlotMinHeight(anchorId: string, kind: string): number {
+    return this.userSlotProjected(anchorId, kind) ? Math.min(720, this.userSlotProjection?.height ?? 0) : 0;
+  }
+
+  private userSlotAreaChanged(anchorId: string, kind: string): void {
+    if (this.userSlotProjected(anchorId, kind)) { this.onTranscriptScroll(); }
+  }
+
   @Builder
-  private UserAttachments(item: TrajectoryItem, attachments: DesktopMediaAttachment[], multipleImages: boolean) {
+  private UserAttachments(item: TrajectoryItem, attachments: DesktopMediaAttachment[], multipleImages: boolean,
+    anchorId: string) {
     Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
       ForEach(attachments, (row: DesktopMediaAttachment, index: number): void => {
         Row() {
@@ -5490,9 +5574,14 @@ export struct DesktopConversationPane {
         // 网格间距：图片 10（MessageImage.module.css:4 .grid gap 10）、文件卡 8（attachmentRow gap 8）。
         }.margin({ left: row.image ? 10 : 8, top: row.image ? 10 : 8 })
       }, (row: DesktopMediaAttachment, index: number): string => row.id + ':' + index)
-    }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth() })
+    }.width('100%').constraintSize({ maxWidth: this.userBubbleMaxWidth(),
+      minHeight: this.userSlotMinHeight(anchorId, 'images') })
+      .visibility(this.userSlotProjected(anchorId, 'images') ? Visibility.Hidden : Visibility.Visible)
+      .hitTestBehavior(this.userSlotProjected(anchorId, 'images') ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.userSlotProjected(anchorId, 'images') ? 'no-hide-descendants' : 'auto')
+      .onAreaChange((): void => { this.userSlotAreaChanged(anchorId, 'images'); })
       // 图片族锚点：与文本气泡分开登记，user-images 只覆盖真实图片网格。
-      .id(desktopUserSlotImagesNodeId(item.id))
+      .id(anchorId.length > 0 ? desktopUserSlotImagesNodeId(anchorId) : '')
   }
 
   @Builder
@@ -5507,7 +5596,8 @@ export struct DesktopConversationPane {
         // .userStack gap：附件 / 气泡 / 引用摘要之间保持 8px（MessageItem.module.css:14）。
         Column({ space: 8 }) {
           if (attachments.length > 0) {
-            this.UserAttachments(item, attachments, this.hasMultipleUserImages(attachments))
+            this.UserAttachments(item, attachments, this.hasMultipleUserImages(attachments),
+              this.userSlotLayoutId(originalUser, pendingInbox))
           }
           if (item.body.includes('@') || referenceLabels.length > 0 || desktopSecretRanges(item.body).length > 0 ||
             desktopMessageQuotes(item.body).length > 0 ||
@@ -5526,13 +5616,27 @@ export struct DesktopConversationPane {
               canQuote: (owner: string): boolean => !pendingInbox && this.canInsertTranscriptQuote(owner),
               onQuote: (owner: string, excerpt: string): boolean => !pendingInbox && this.insertTranscriptQuote(owner, excerpt),
               canAddReference: !pendingInbox && this.acceptsAttachments(), onFile: this.onArtifactFile, onAction: this.onReferenceFileAction })
+              .constraintSize({ maxWidth: this.userBubbleMaxWidth(), minWidth: this.userSlotMinWidth(item.id, 'bubble'),
+                minHeight: this.userSlotMinHeight(item.id, 'bubble') })
+              .visibility(this.userSlotProjected(item.id, 'bubble') ? Visibility.Hidden : Visibility.Visible)
+              .hitTestBehavior(this.userSlotProjected(item.id, 'bubble') ? HitTestMode.None : HitTestMode.Default)
+              .accessibilityLevel(this.userSlotProjected(item.id, 'bubble') ? 'no-hide-descendants' : 'auto')
+              .onAreaChange((): void => { this.userSlotAreaChanged(item.id, 'bubble'); })
               // 引用气泡同样登记文本族锚点：子槽按这个气泡矩形就地投影。
-              .id(desktopUserSlotBubbleNodeId(item.id))
+              .id(this.userSlotLayoutId(originalUser, pendingInbox).length > 0 ?
+                desktopUserSlotBubbleNodeId(item.id) : '')
           } else if (item.body) {
-            this.PlainUserMessage(item, pendingInbox ? '' : this.snapshot?.sessionId ?? '', new TextController())
+            this.PlainUserMessage(item, pendingInbox ? '' : this.snapshot?.sessionId ?? '', new TextController(),
+              this.userSlotLayoutId(originalUser, pendingInbox))
           }
         }
         .width('100%').alignItems(HorizontalAlign.End)
+        .id(this.userSlotLayoutId(originalUser, pendingInbox).length > 0 ? 'desktopUserSlotContent-' + item.id : '')
+        .constraintSize({ minHeight: this.userSlotMinHeight(item.id, 'content') })
+        .visibility(this.userSlotProjected(item.id, 'content') ? Visibility.Hidden : Visibility.Visible)
+        .hitTestBehavior(this.userSlotProjected(item.id, 'content') ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.userSlotProjected(item.id, 'content') ? 'no-hide-descendants' : 'auto')
+        .onAreaChange((): void => { this.userSlotAreaChanged(item.id, 'content'); })
         DesktopUserMessageActions({ messageId: item.id, timestamp: item.at, text: userCopyText,
           bodySize: this.typography.textSize, locale: this.sessionLocale,
           revealOnHover: this.hoverPointer && this.messageReveal.latestInputId !== item.id,
@@ -5637,10 +5741,10 @@ export struct DesktopConversationPane {
   }
 
   @Builder
-  private PlainUserMessage(item: TrajectoryItem, owner: string, controller: TextController) {
+  private PlainUserMessage(item: TrajectoryItem, owner: string, controller: TextController, anchorId: string) {
     Text(item.body, { controller: controller }).key('desktopUserMessage-' + item.id)
       // 用户子槽浮层的宿主锚点：文本族按这个真实气泡节点测量，而不是整行 / 整窗。
-      .id(desktopUserSlotBubbleNodeId(item.id))
+      .id(anchorId.length > 0 ? desktopUserSlotBubbleNodeId(anchorId) : '')
       .fontSize(this.typography.textSize).fontFamily(this.typography.textFamily)
       .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
       // 长 URL / 长串断行：对齐 UserMessageBubble.module.css:9-10 的 word-break: break-word。
@@ -5655,7 +5759,12 @@ export struct DesktopConversationPane {
       // 用户气泡的底色是专用 token --dsw-specific-bubble（UserMessageBubble.module.css:3）：
       // 浅色 #EDF3FE（design-platform.css:29 的 deepseek-50）、暗色 #2C2C2E（:461 的 neutral-bluish-850）。
       // 原先借用 workspace_panel（浅色 #F4F5F6），在白色画布上几乎看不出气泡。
-      .constraintSize({ maxWidth: this.userBubbleMaxWidth() }).borderRadius(Radius.XL)
+      .constraintSize({ maxWidth: this.userBubbleMaxWidth(), minWidth: this.userSlotMinWidth(anchorId, 'bubble'),
+        minHeight: this.userSlotMinHeight(anchorId, 'bubble') }).borderRadius(Radius.XL)
+      .visibility(this.userSlotProjected(anchorId, 'bubble') ? Visibility.Hidden : Visibility.Visible)
+      .hitTestBehavior(this.userSlotProjected(anchorId, 'bubble') ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.userSlotProjected(anchorId, 'bubble') ? 'no-hide-descendants' : 'auto')
+      .onAreaChange((): void => { this.userSlotAreaChanged(anchorId, 'bubble'); })
       // 行高 22：UserMessageBubble.module.css:7 的 line-height，多行消息的气泡高度才一致。
       .lineHeight(22)
       .backgroundColor($r('app.color.user_bubble_fill'))
@@ -6762,7 +6871,7 @@ export struct DesktopConversationPane {
             this.onTranscriptAnchor(this.outlineFirstVisible, this.messageCount);
           }
           if (this.outlineWide) {
-            this.outlineActiveTurn = desktopTurnOutlineActiveTurn(this.outlineItems, this.outlineFirstVisible);
+            this.outlineActiveTurn = this.visibleOutlineTurn();
           }
         })
         if (this.showsNewSessionHero()) {
@@ -6841,10 +6950,7 @@ export struct DesktopConversationPane {
       // 命令 / 工具**共用一条原位通道**（wave6）：一条透明 ArkWeb 顶替 wave5 的两块整页宿主。
       // 逐节点几何由本侧实测（真实节点 key + onAreaChange）后随 `nodeGeometry` 下发；宿主的
       // responseRegion 收敛到这些矩形，因此只有匹配区域接收交互，正文滚动 / 原生行不受影响。
-      // 两族都未注册 ⇒ `onNodeSlots` 判定后 `nodeLaneBlocked` 撤掉整块，无插件不建、不留空 Web。
-      // 用户族注册探针：1vp 透明、不接命中、不可访问，只读页面台账里的族槽注册
-      // （`onNodeSlots` 的 `user-node`）。它是"这条菜单行该不该存在"的唯一真实依据；
-      // 未注册时四个子槽入口整行不出现，原版也从未注册过这些槽。
+      // 复用用户节点的 1vp 探针。它持续读取逐槽台账，空注册不创建全高页面，晚注册也能恢复。
       if (this.userNodeProbeAvailable()) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
           mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
@@ -6856,6 +6962,7 @@ export struct DesktopConversationPane {
           // 逐槽槽名（同一份台账的精确读数）：四个入口各认自己的真实槽名，空态不增加入口。
           onSeatSlotNames: (session: string, names: string[]): void => {
             this.onUserNodeSeatSlotNames(session, names);
+            this.onNodeLaneSlots(session, names);
           } })
           // 1vp 而不是 0：0 高会让 ArkWeb 失去有效视口、页面台账读不出来（同其它探针）。
           // 绝对定位到父 Stack 左上角：探针在布局流里不占任何空间，hero / 输入卡 / 发送钮的基线
@@ -6869,12 +6976,18 @@ export struct DesktopConversationPane {
           mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,
           sessionId: this.snapshot?.sessionId ?? '',
           pluginEpoch: this.pluginEpoch,
-          nodeGeometry: this.nodeGeometryJson,
-          onNodeSlots: (kinds: string[]): void => { this.onNodeLaneSlots(kinds); } })
-          // 叠加在全高正文之上：宿主按逐节点矩形收敛 responseRegion，未命中处不拦正文滚动。
-          // 它不再作为 Column 兄弟，所以不会把正文 layoutWeight 挤成 0。
+          onNodeProjection: (session: string, keys: string[], geometry: string, heights: number[], settled: boolean): void => {
+            this.acceptNodeProjection(session, keys, geometry, heights, settled);
+          },
+          isNodeProjectionCurrent: (session: string, geometry: string, hits: DesktopNativeNodeSeatRect[]): boolean =>
+            this.isNodeProjectionCurrent(session, geometry, hits),
+          nodeGeometry: this.nodeGeometryJson })
+          // 只在已让位的行上截住指针；整页 Transparent 会把同一次点击也交给底下的原生按钮。
           .width('100%').height('100%')
           .zIndex(2)
+          .hitTestBehavior(this.projectedNodeKeys.length > 0 ? HitTestMode.Default : HitTestMode.None)
+          .responseRegion(this.projectedNodeRegions())
+          .mouseResponseRegion(this.projectedNodeRegions())
       }
     }.width('100%').height('100%').padding({
       bottom: this.conversationFooterHeight - this.composerTranscriptOverlap()
@@ -7165,46 +7278,104 @@ export struct DesktopConversationPane {
       desktopNativePluginTarget(this.pluginLaunchUrl).length > 0;
   }
 
-  /**
-   * 命令 / 工具原位通道（wave6）的挂载前提：**非**轨迹视图、**非**新会话 hero、会话精确、
-   * 注入地址可加载，且真实注册信号未判定「两族都没注册」。
-   *
-   * 一条通道顶替 wave5 的两块整页宿主（`command-view` + `tool-node`），无插件用户不再付两份
-   * 页面成本；`nodeLaneBlocked` 来自页面台账读数（`onNodeSlots`），一旦确认两族都未注册就整块撤掉，
-   * 原生命令 / 工具行照常可读、可滚动、可点。插件清单变化（`pluginEpoch`）会重新放行一次。
-   */
+  /** 探针持续订阅，只有真实的命令或工具注册才挂载全高页面。 */
   private nodeLaneAvailable(): boolean {
-    return !this.showTrajectory && !this.showsNewSessionHero() && !this.nodeLaneBlocked &&
-      this.sessionId.length > 0 && (this.snapshot?.sessionId ?? '') === this.sessionId &&
-      desktopNativePluginTarget(this.pluginLaunchUrl).length > 0;
+    return (this.nodeCommandEnabled || this.nodeToolEnabled) && this.userNodeProbeAvailable() &&
+      !this.showTrajectory && !this.showsNewSessionHero();
   }
 
-  /**
-   * 页面上报的族槽注册（真实注册信号）：命令 / 工具任一注册才保留这条通道；
-   * 两族都没有 ⇒ 记下阻塞位并清空几何，整块 ArkWeb 下一拍从树里消失。
-   */
-  private onNodeLaneSlots(kinds: string[]): void {
-    const registered: boolean = kinds.some((kind: string): boolean =>
-      kind === 'command-view' || kind === 'tool-node');
-    if (registered === this.nodeLaneRegistered) {
-      if (!registered && !this.nodeLaneBlocked) {
-        this.nodeLaneBlocked = true;
-        this.clearNodeLaneRects();
+  /** 位置变化立即交还原生操作。等待重测期间保留高度，防止扩展行在两种高度间振荡。 */
+  private resetNodeProjection(): void {
+    // 若本次布局的即时回执已先于观察者到达，不能再把同一版的让位清掉。
+    if (this.nodeGeometryJson.length > 0 && this.projectedNodeGeometry === this.nodeGeometryJson) { return; }
+    this.projectedNodeGeometry = '';
+    if (this.projectedNodeKeys.length > 0) { this.projectedNodeKeys = []; }
+    if (this.nodeGeometryJson.length === 0 && this.projectedNodeHeights.size > 0) {
+      this.projectedNodeHeights = new Map<string, number>();
+    }
+  }
+
+  private acceptNodeProjection(session: string, keys: string[], geometry: string, heights: number[],
+    settled: boolean): void {
+    if (session.length === 0 || session !== this.sessionId || session !== this.snapshot?.sessionId ||
+      geometry !== this.nodeGeometryJson) { return; }
+    const accepted: string[] = [];
+    const measured = new Map<string, number>();
+    if (settled && geometry.length > 0) {
+      for (let index = 0; index < keys.length && index < 32; index++) {
+        const key: string = keys[index];
+        if (!this.nodeSeatRects.has(key) || accepted.includes(key)) { continue; }
+        if (!(this.nodeCommandEnabled && key.startsWith('7:command')) &&
+          !(this.nodeToolEnabled && key.startsWith('9:tool-call'))) { continue; }
+        accepted.push(key);
+        const height: number = heights[index] ?? 0;
+        if (Number.isFinite(height) && height > 0) { measured.set(key, Math.min(720, Math.ceil(height))); }
       }
-      return;
     }
-    this.nodeLaneRegistered = registered;
-    if (!registered) {
-      this.nodeLaneBlocked = true;
-      this.clearNodeLaneRects();
+    this.projectedNodeGeometry = accepted.length > 0 ? geometry : '';
+    if (accepted.length !== this.projectedNodeKeys.length ||
+      !accepted.every((key: string, i: number): boolean => key === this.projectedNodeKeys[i])) {
+      this.projectedNodeKeys = accepted;
     }
+    if (settled && (measured.size !== this.projectedNodeHeights.size ||
+      accepted.some((key: string): boolean => measured.get(key) !== this.projectedNodeHeights.get(key)))) {
+      this.projectedNodeHeights = measured;
+    }
+  }
+
+  /** 页面和原生必须持有同一版、同一组命中；同一坐标的来回滚动也不能复用旧回执。 */
+  private isNodeProjectionCurrent(session: string, geometry: string, hits: DesktopNativeNodeSeatRect[]): boolean {
+    if (!session || session !== this.sessionId || session !== this.snapshot?.sessionId ||
+      !geometry || geometry !== this.nodeGeometryJson || geometry !== this.projectedNodeGeometry ||
+      hits.length !== this.projectedNodeKeys.length) { return false; }
+    return hits.every((hit: DesktopNativeNodeSeatRect, index: number): boolean => {
+      const rect = this.nodeSeatRects.get(hit.key);
+      return rect !== undefined && hit.key === this.projectedNodeKeys[index] &&
+        hit.x === rect.x && hit.y === rect.y && hit.width === rect.width && hit.height === rect.height;
+    });
+  }
+
+  private projectedNodeRegions(): Rectangle[] {
+    const regions: Rectangle[] = [];
+    for (const key of this.projectedNodeKeys) {
+      const rect = this.nodeSeatRects.get(key);
+      if (rect !== undefined) {
+        regions.push({ x: Math.round(rect.x), y: Math.round(rect.y),
+          width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+    }
+    if (regions.length === 0) { regions.push({ x: 0, y: 0, width: 0, height: 0 }); }
+    return regions;
+  }
+
+  private commandProjected(id: string): boolean {
+    return this.projectedNodeKeys.includes(this.chatNodeKey('command', id));
+  }
+
+  private resetNodeLaneSlots(): void {
+    this.nodePublishPending = false;
+    this.nodeCommandEnabled = false;
+    this.nodeToolEnabled = false;
+    if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
+  }
+
+  private onNodeLaneSlots(session: string, names: string[]): void {
+    if (session.length === 0 || session !== this.sessionId || !this.userNodeProbeAvailable()) { return; }
+    const command: boolean = names.includes('conversation.chat.commandview');
+    const tool: boolean = names.includes('tool.call.toolview') || names.includes('tool.call.images') ||
+      names.includes('tool.view.cordis');
+    if (command === this.nodeCommandEnabled && tool === this.nodeToolEnabled) { return; }
+    this.nodeCommandEnabled = command;
+    this.nodeToolEnabled = tool;
+    // 行未移动时不会再次触发 onAreaChange。仅撤回页面载荷，晚注册时重用原生实测值。
+    this.publishNodeLaneRects();
   }
 
   /** 清空原位几何：换会话 / 撤通道 / 视图切换都走这里，绝不留旧坐标。 */
   private clearNodeLaneRects(): void {
+    this.nodePublishPending = false;
     this.nodeSeatRects.clear();
     this.nodeSeatSession = '';
-    this.nodeScrollOffset = 0;
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
   }
 
@@ -7225,7 +7396,8 @@ export struct DesktopConversationPane {
    * 该组每个调用已登记的旧矩形一并收回。
    */
   private recordNodeLaneRect(cell: DesktopTranscriptListItem, area: Area): void {
-    if (!this.nodePaneMeasured || this.showTrajectory || this.nodeLaneBlocked) { return; }
+    if (cell.row.item?.command === undefined && cell.row.item?.process === undefined) { return; }
+    if (!this.nodePaneMeasured || this.showTrajectory) { return; }
     if (this.nodeSeatSession !== this.sessionId) {
       this.nodeSeatRects.clear();
       this.nodeSeatSession = this.sessionId;
@@ -7240,7 +7412,6 @@ export struct DesktopConversationPane {
     const process: DesktopProcessGroup | undefined = cell.row.item?.process;
     if (process !== undefined && (!(Number(area.width) > 0) || !(Number(area.height) > 0))) {
       this.clearStepNodeRects(process.steps);
-      this.publishNodeLaneRects();
     }
   }
 
@@ -7250,7 +7421,7 @@ export struct DesktopConversationPane {
    */
   private recordNodeLaneStepRect(callId: string, globalX: number, globalY: number,
     width: number, height: number): void {
-    if (callId.length === 0 || !this.nodePaneMeasured || this.showTrajectory || this.nodeLaneBlocked) { return; }
+    if (callId.length === 0 || !this.nodePaneMeasured || this.showTrajectory) { return; }
     if (this.nodeSeatSession !== this.sessionId) {
       this.nodeSeatRects.clear();
       this.nodeSeatSession = this.sessionId;
@@ -7260,8 +7431,20 @@ export struct DesktopConversationPane {
 
   private clearStepNodeRects(steps: DesktopToolStep[]): void {
     for (let i = 0; i < steps.length; i++) {
-      this.nodeSeatRects.delete(this.chatNodeKey('tool-call', steps[i].id));
+      if (this.nodeSeatRects.size === 0) { break; }
+      if (this.nodeSeatRects.delete(this.chatNodeKey('tool-call', steps[i].id)) && this.nodeToolEnabled) {
+        this.queueNodeLanePublish();
+      }
     }
+  }
+
+  /** 同一同步布局批次只序列化一次。滚动、注册变化仍同步发布并取消待发批次。 */
+  private queueNodeLanePublish(): void {
+    if (this.nodePublishPending) { return; }
+    this.nodePublishPending = true;
+    void Promise.resolve().then((): void => {
+      if (this.nodePublishPending) { this.publishNodeLaneRects(); }
+    });
   }
 
   /**
@@ -7278,7 +7461,10 @@ export struct DesktopConversationPane {
     // `outlineHeight` 尚未量到（0）时不做下界判断，否则首个布局拍会把所有行都当成出屏。
     if (!(w > 0) || !(h > 0) || y + h <= 0 || (this.outlineHeight > 0 && y >= this.outlineHeight) ||
       x + w <= 0 || w > 16384) {
-      if (this.nodeSeatRects.delete(key)) { this.publishNodeLaneRects(); }
+      if (this.nodeSeatRects.delete(key) &&
+        (key.startsWith('7:command') ? this.nodeCommandEnabled : this.nodeToolEnabled)) {
+        this.queueNodeLanePublish();
+      }
       return;
     }
     const previous: DesktopNodeLaneRect | undefined = this.nodeSeatRects.get(key);
@@ -7286,30 +7472,38 @@ export struct DesktopConversationPane {
       previous.width === w && previous.height === h) {
       return;
     }
-    this.nodeSeatRects.set(key, { key: key, x: x, y: y, width: w, height: h });
-    this.publishNodeLaneRects();
+    if (previous !== undefined) {
+      previous.x = x;
+      previous.y = y;
+      previous.width = w;
+      previous.height = h;
+    } else {
+      this.nodeSeatRects.set(key, { key: key, x: x, y: y, width: w, height: h });
+    }
+    if (!this.nodeCommandEnabled && !this.nodeToolEnabled) { return; }
+    if (key.startsWith('7:command') ? this.nodeCommandEnabled : this.nodeToolEnabled) {
+      this.queueNodeLanePublish();
+    }
   }
 
   /**
-   * 滚动位移：`onDidScroll` 只给累计偏移，按增量平移所有矩形并剪掉出屏条目。
+   * 滚动位移：按列表回调给出的增量平移所有矩形并剪掉出屏条目。
    * 这是「滚动清理」的主路径；复用 / 卸载 / 会话切换分别由 onAreaChange 与 clear 兜住。
    */
   private shiftNodeLaneRects(offset: number): void {
-    const delta: number = offset - this.nodeScrollOffset;
-    if (delta === 0) { return; }
-    this.nodeScrollOffset = offset;
+    // List.onDidScroll 的 offset 已经是本次滚动增量。
+    if (!Number.isFinite(offset) || offset === 0) { return; }
     if (this.nodeSeatRects.size === 0 && this.nodeGeometryJson.length === 0) { return; }
-    const stale: string[] = [];
+    const limit = this.outlineHeight;
     this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect, id: string): void => {
-      const y: number = rect.y - delta;
-      if (y + rect.height <= 0 || (this.outlineHeight > 0 && y >= this.outlineHeight)) {
-        stale.push(id);
+      const y: number = rect.y - offset;
+      if (y + rect.height <= 0 || (limit > 0 && y >= limit)) {
+        this.nodeSeatRects.delete(id);
         return;
       }
       rect.y = y;
     });
-    for (let i = 0; i < stale.length; i++) { this.nodeSeatRects.delete(stale[i]); }
-    this.publishNodeLaneRects();
+    if (this.nodeCommandEnabled || this.nodeToolEnabled) { this.publishNodeLaneRects(); }
   }
 
   /**
@@ -7317,18 +7511,34 @@ export struct DesktopConversationPane {
    * 只在内容变化时写 @State，避免每拍滚动都重绘子树。
    */
   private publishNodeLaneRects(): void {
+    this.nodePublishPending = false;
     // 会话切换的保护：表里若是上一个会话的矩形，宁可推空也不把它挂到新会话上。
-    if (this.nodeSeatSession !== this.sessionId) {
+    if ((!this.nodeCommandEnabled && !this.nodeToolEnabled) || this.nodeSeatSession !== this.sessionId) {
       if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
       return;
     }
-    const rows: Record<string, Object>[] = [];
+    const command = this.nodeCommandEnabled;
+    const tool = this.nodeToolEnabled;
+    const rows: DesktopNodeLaneRect[] = [];
     this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect): void => {
       if (rows.length >= 32) { return; }
-      rows.push({ 'key': rect.key, 'x': rect.x, 'y': rect.y, 'width': rect.width, 'height': rect.height });
+      if (!(command && rect.key.startsWith('7:command')) &&
+        !(tool && rect.key.startsWith('9:tool-call'))) { return; }
+      rows.push({ key: rect.key, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
     });
+    // 对比独立副本，不能把会被滚动原地平移的矩形引用当成上一版布局。
+    if (this.nodeGeometryJson.length > 0 && rows.length === this.publishedNodeLayout.length &&
+      rows.every((row: DesktopNodeLaneRect, i: number): boolean => {
+        const old = this.publishedNodeLayout[i];
+        return row.key === old.key && row.x === old.x && row.y === old.y &&
+          row.width === old.width && row.height === old.height;
+      })) { return; }
+    this.publishedNodeLayout = rows;
+    this.nodeLayoutRevision = (this.nodeLayoutRevision || 0) + 1;
     const payload: Record<string, Object> = {
-      'sessionId': this.sessionId, 'mode': DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE, 'rects': rows
+      'sessionId': this.sessionId, 'mode': DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE, 'rects': rows,
+      // 同一帧发生 A → B → A 时，@Prop 可能只收到最终值。布局版本保证它仍触发重新确认。
+      'layoutRevision': this.nodeLayoutRevision
     };
     const next: string = rows.length > 0 ? JSON.stringify(payload) : '';
     if (next !== this.nodeGeometryJson) { this.nodeGeometryJson = next; }

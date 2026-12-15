@@ -341,7 +341,32 @@ function makeElementNode(entries, computedStyle = { display: 'block' }, spec = {
 
 /** 一条假 seat：带 `data-chat-flow-kind` / `data-chat-node-key` 与可写内联样式。 */
 function makeSeatNode(kind, key, spec = {}) {
-  return makeElementNode([['data-chat-flow-kind', kind], ['data-chat-node-key', key]], { display: 'block' }, spec);
+  const seat = makeElementNode([['data-chat-flow-kind', kind], ['data-chat-node-key', key]], { display: 'block' }, spec);
+  // stock 的获胜槽使用 display:contents 包装，空包装、同族别的插件和未注册槽均不应接管。
+  const slot = kind === 'command' ? COMMAND_VIEW_SLOTS[0] : kind === 'tool-call' ? TOOL_NODE_SLOTS[0] : '';
+  if (slot && !spec.stock) {
+    const owner = makeElementNode([['data-slot', slot], ['data-plugin', spec.plugin ?? THIRD_PARTY_MODULE]],
+      { display: 'contents' });
+    owner.textContent = spec.empty ? '' : 'fixture';
+    if (spec.contentHeight !== undefined) {
+      const bounds = (height) => {
+        const left = parseFloat(seat.styleProps.get('left'));
+        const top = parseFloat(seat.styleProps.get('top'));
+        const width = parseFloat(seat.styleProps.get('width'));
+        return { left, top, width, height, bottom: top + height, right: left + width };
+      };
+      seat.getBoundingClientRect = () => bounds(parseFloat(seat.styleProps.get('height')));
+      const child = makeElementNode([], { display: 'inline-flex' }, { tag: 'button' });
+      child.getBoundingClientRect = () => bounds(spec.contentHeight);
+      child.checkVisibility = () => spec.painted !== false;
+      child.computedStyleMap = () => new Map([['height', spec.heightRule ?? spec.contentHeight + 'px']]);
+      owner.appendChild(child);
+      owner.childNodes = owner.children;
+      owner.querySelectorAll = selector => selector === '*' ? owner.children : [];
+    }
+    seat.appendChild(owner);
+  }
+  return seat;
 }
 
 /** 真实会话正文根：`[data-conversation-content]` + 归属会话 `data-conversation-session`。 */
@@ -498,6 +523,7 @@ function boot(source, mode, registered, options = {}) {
       querySelectorAll: dom.querySelectorAll,
       getElementById: dom.getElementById
     },
+    innerWidth: 1200, innerHeight: 800,
     getComputedStyle: (node) => dom.getComputedStyle(node),
     setTimeout: () => 0,
     clearTimeout: () => {}
@@ -901,6 +927,72 @@ function runChecks(source, contract, extra = {}) {
           JSON.stringify(seenKinds(toolSnapshot)) === JSON.stringify(['tool-node']),
           JSON.stringify(seenKinds(toolSnapshot)));
       }
+    }
+
+    for (const [names, expected] of [[toolNames, TOOL_KEY], [commandNames, COMMAND_KEY]]) {
+      const probe = boot(source, lane.mode, names, { seats: seatSpecs, geometry: geometryOf() });
+      const anchors = probe.api?.snapshot().nodeAnchors ?? [];
+      record(label + '：仅投影已注册族 ' + expected, anchors.length === 1 && anchors[0].key === expected,
+        JSON.stringify(anchors));
+    }
+    for (const variant of [{ stock: true }, { plugin: 'other' }, { empty: true }]) {
+      const seats = seatSpecs.map(spec => spec.kind === 'tool-call' ? { ...spec, ...variant } : spec);
+      const probe = boot(source, lane.mode, allNames, { seats, geometry: geometryOf() });
+      const anchors = probe.api?.snapshot().nodeAnchors ?? [];
+      record(label + '：工具行回退 ' + JSON.stringify(variant), anchors.length === 1 && anchors[0].key === COMMAND_KEY &&
+        !nodeOf(probe, TOOL_KEY)?.hasAttribute('data-dshm-native-seat-visible'), JSON.stringify(anchors));
+    }
+
+    // 自然高度只从插件内容读，不能把测量结果覆盖回宿主版本绑定的命中高度。
+    for (const [spec, expected] of [
+      [{ contentHeight: 28 }, 28], [{ contentHeight: 28.2 }, 29], [{ contentHeight: 935 }, 720],
+      [{ contentHeight: 24, heightRule: '100%' }, undefined], [{ contentHeight: 28, painted: false }, null]
+    ]) {
+      const seats = [{ kind: 'tool-call', key: TOOL_KEY, ...spec }];
+      const probe = boot(source, lane.mode, toolNames, { seats });
+      for (const height of [24, 28, 28]) {
+        const rect = { key: TOOL_KEY, x: 12, y: 24, width: 320, height };
+        const pushed = probe.api?.setNodeGeometry(geometryOf({ rects: [rect] }), 'qa-natural-' + height);
+        const anchors = probe.api?.snapshot().nodeAnchors ?? [];
+        const ok = expected === null ? anchors.length === 0 : anchors.length === 1 &&
+          anchors[0].height === height && anchors[0].contentHeight === expected;
+        record(label + '：命中高度与内容高度独立 ' + JSON.stringify(spec) + ' / ' + height,
+          pushed === true && ok, JSON.stringify(anchors));
+      }
+    }
+
+    // 一次推送只测量一次，回执与当次命中绑定；合法空帧也必须清晰标识版本。
+    {
+      const seats = [{ kind: 'tool-call', key: TOOL_KEY, contentHeight: 28 }];
+      const probe = boot(source, lane.mode, toolNames, { seats });
+      const seat = nodeOf(probe, TOOL_KEY);
+      const bounds = seat.getBoundingClientRect;
+      let reads = 0;
+      seat.getBoundingClientRect = () => { reads++; return bounds(); };
+      const push = (over, version) => probe.api?.setNodeGeometryAndSnapshot?.(geometryOf(over), version);
+      const first = push({}, 'immediate-1');
+      record(label + '：轻量回执只做一次测量', reads === 1 && first?.ready && first.error === '' &&
+        first.mode === lane.mode && first.sessionId === 'qa-session' && first.nodeAnchorSessionId === 'qa-session' &&
+        first.nodeGeometryVersion === 'immediate-1' && first.nodeAnchors.length === 1 &&
+        first.nodeAnchors[0].key === TOOL_KEY && first.nodeAnchors[0].contentHeight === 28 &&
+        first.seatSlotNames.length > 0 && !('seatNodes' in first), JSON.stringify(first));
+      for (const [over, version] of [[{ sessionId: 'wrong' }, 'v'], [{ mode: 'tool-node' }, 'v'],
+        [{}, ''], [{}, 'x'.repeat(65)]]) {
+        record(label + '：拒绝错目标或无效版本，不复用旧回执 ' + JSON.stringify(over) + version,
+          push(over, version) === null && reads === 1);
+      }
+      const clear = push({ rects: [] }, 'immediate-2');
+      record(label + '：空命中也回报当次会话和版本', clear?.nodeAnchors.length === 0 &&
+        clear.nodeGeometryVersion === 'immediate-2' && clear.nodeAnchorSessionId === 'qa-session' &&
+        !seat.hasAttribute('data-dshm-native-seat-geometry'), JSON.stringify(clear));
+      probe.registry.slots.entriesOfSlot = () => [];
+      const withdrawn = push({}, 'immediate-3');
+      record(label + '：即时回执现查撤销注册', withdrawn?.ready === false && withdrawn.nodeAnchors.length === 0 &&
+        withdrawn.seatSlotNames.length === 0 && withdrawn.nodeGeometryVersion === 'immediate-3', JSON.stringify(withdrawn));
+      probe.dom.setConversationRoots([]);
+      record(label + '：根失效不回报旧版本', push({}, 'immediate-3') === null);
+      const atomic = boot(source, 'tool-node', toolNames, { seats });
+      record(label + '：轻量接口仅在共享通道暴露', atomic.api?.setNodeGeometryAndSnapshot === undefined);
     }
 
     // 7.3 命中快照：只锚定「精确 node key + 同会话 + 同模式」的矩形，别的矩形一律不入账。

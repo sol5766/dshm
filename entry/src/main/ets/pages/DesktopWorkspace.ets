@@ -112,6 +112,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { followSessionAddress, followSubagentAddress, projectSessionPage, sessionListStoredTitle, SessionHub, Speaker } from 'appstate';
 import type { ModelSelection, QueueActionBody, SessionListItem } from 'appstate';
 import { DesktopConversationPane } from '../desktop/DesktopConversationPane';
+import type { DesktopUserSlotProjection } from '../desktop/DesktopConversationPane';
 import { desktopUserSlotBubbleNodeId, desktopUserSlotImagesNodeId } from '../desktop/DesktopUserMessageActions';
 import { desktopScheduleSessionTaskCounts, desktopScheduleTaskCountsEqual, DesktopScheduleCatalog }
   from '../desktop/DesktopScheduleCatalog';
@@ -861,6 +862,7 @@ struct DesktopWorkspace {
    */
   @State private pluginShellUserAnchorId: string = '';
   @State private pluginShellUserRect?: DesktopUserSlotRect = undefined;
+  @State private pluginShellUserProjection?: DesktopUserSlotProjection = undefined;
   @State private originalFileMenuOwner: string = '';
   @State private originalFileMenuSerial: number = -1;
   @State private originalFileMenuRows: DesktopNativePluginMenuItem[] = [];
@@ -3424,6 +3426,20 @@ struct DesktopWorkspace {
       DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE);
   }
 
+  /** Web 目标用事件 data.id，ArkUI 布局用消息行 id。只允许同会话的唯一正式用户行完成映射。 */
+  private userSlotAnchorId(snapshot: DesktopConversationSnapshot, messageId: string, turn: number, seq: number): string {
+    if (snapshot.coldPaint || snapshot.sessionId.length === 0 || snapshot.sessionId !== this.sessionId ||
+      messageId.length === 0 || turn < 0 || seq < 0) { return ''; }
+    let anchor: string = '';
+    for (const row of snapshot.transcript) {
+      if (row.sequence !== seq || row.turn !== turn || row.originalUserMessageId !== messageId ||
+        row.humanPrompt !== true || row.inheritedHistory === true || row.message?.speaker !== Speaker.USER) { continue; }
+      if (anchor.length > 0 || row.message.id.length === 0) { return ''; }
+      anchor = row.message.id;
+    }
+    return anchor;
+  }
+
   /**
    * 用户节点子槽（images / content / text / text-node）的原生挂载：与 `user-before`
    * 共用同一份精确目标与浮层外壳，只把模式换成该子槽自己的 mode。会话、权威消息 id、
@@ -3440,10 +3456,12 @@ struct DesktopWorkspace {
     if (target.length === 0) { return; }
     // 四模式只按真实气泡矩形定位：读不到节点矩形（气泡已回收 / 尚未布局）就不开浮层，
     // 绝不退回整窗居中卡，也不为看不见的消息常驻一份 ArkWeb。
-    const rect: DesktopUserSlotRect | undefined = this.readUserSlotRect(messageId, mode);
+    const anchorId: string = this.userSlotAnchorId(snapshot, messageId, turn, seq);
+    if (anchorId.length === 0) { return; }
+    const rect: DesktopUserSlotRect | undefined = this.readUserSlotRect(anchorId, mode);
     if (rect === undefined) { return; }
     this.openPluginShellTarget(target, mode, session, false, messageId, mode);
-    this.pluginShellUserAnchorId = messageId;
+    this.pluginShellUserAnchorId = anchorId;
     this.pluginShellUserRect = rect;
   }
 
@@ -3561,14 +3579,14 @@ struct DesktopWorkspace {
 
   /**
    * 与 ConversationPane 共用同一套节点 key：图片族读图片网格，文本族读气泡；
-   * content 是整段内容栈，优先气泡、没有气泡（纯图片消息）再退回图片网格。
+   * content 对应同一条消息的整个内容栈，排除下方操作条。
    */
   private userSlotNodeIds(messageId: string, mode: string): string[] {
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
       return [desktopUserSlotImagesNodeId(messageId)];
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT) {
-      return [desktopUserSlotBubbleNodeId(messageId), desktopUserSlotImagesNodeId(messageId)];
+      return ['desktopUserSlotContent-' + messageId];
     }
     return [desktopUserSlotBubbleNodeId(messageId)];
   }
@@ -3598,9 +3616,19 @@ struct DesktopWorkspace {
         const bounds = ui.getComponentUtils().getRectangleById(candidateIds[i]);
         if (!(bounds.size.width > 0) || !(bounds.size.height > 0)) { continue; }
         let top: number = ui.px2vp(bounds.windowOffset.y - originY);
-        const left: number = ui.px2vp(bounds.windowOffset.x - originX);
+        let left: number = ui.px2vp(bounds.windowOffset.x - originX);
         let height: number = ui.px2vp(bounds.size.height);
-        const width: number = ui.px2vp(bounds.size.width);
+        let width: number = ui.px2vp(bounds.size.width);
+        // Web 只占用布局已实际让出的空间。插件较小时贴右居中，绝不越过相邻行。
+        const slot = this.pluginShellUserProjection;
+        if (slot !== undefined && slot.mode === mode && slot.anchorId === messageId && slot.session === this.sessionId) {
+          const fitWidth: number = Math.min(width, slot.width);
+          const fitHeight: number = Math.min(height, slot.height);
+          left += width - fitWidth;
+          top += (height - fitHeight) / 2;
+          width = fitWidth;
+          height = fitHeight;
+        }
         const view: Area | undefined = this.sessionContentBounds;
         if (view !== undefined) {
           const viewTop: number = Number(view.globalPosition.y) - Number(origin.globalPosition.y);
@@ -3620,6 +3648,39 @@ struct DesktopWorkspace {
       }
     }
     return undefined;
+  }
+
+  private acceptUserSlotSize(serial: number, session: string, mode: string, messageId: string,
+    width: number, height: number): void {
+    if (!this.userSlotOverlayKind(mode) || this.pluginShellSerial !== serial || !this.pluginShellTarget ||
+      this.pluginShellTargetKind !== mode || this.pluginShellMode !== mode || this.pluginShellUserAnchorId.length === 0 ||
+      session.length === 0 || session !== this.sessionId || session !== this.pluginShellSession ||
+      messageId.length === 0 || messageId !== this.pluginShellTargetId) { return; }
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      this.pluginShellUserProjection = undefined;
+      return;
+    }
+    const projection: DesktopUserSlotProjection = {
+      session: session, mode: mode, anchorId: this.pluginShellUserAnchorId,
+      width: Math.min(900, Math.ceil(width)), height: Math.min(720, Math.ceil(height))
+    };
+    const previous = this.pluginShellUserProjection;
+    if (previous?.width === projection.width && previous.height === projection.height &&
+      previous.anchorId === projection.anchorId && previous.mode === mode && previous.session === session) { return; }
+    this.pluginShellUserProjection = projection;
+    this.refreshUserSlotAnchor();
+  }
+
+  /** 气泡以外的按下事件只关闭本次投影，不拦截原生目标。 */
+  private dismissOutsideUserSlot(windowX: number, windowY: number): void {
+    const rect = this.pluginShellUserRect;
+    const origin = this.workbenchBounds;
+    if (rect === undefined || origin === undefined || !this.userSlotOverlayKind(this.pluginShellTargetKind)) { return; }
+    const x = windowX - Number(origin.globalPosition.x);
+    const y = windowY - Number(origin.globalPosition.y);
+    if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) {
+      this.closePluginShellOverlay();
+    }
   }
 
   /** 滚动 / 布局变化后重读锚点：节点没了或滚出视口就关闭整棵浮层（ArkWeb 随之销毁）。 */
@@ -3738,6 +3799,7 @@ struct DesktopWorkspace {
     // 每次换浮层先从"无锚点"起步：用户子槽模式由 openOriginalUserSlot 随后补上真实矩形。
     this.pluginShellUserAnchorId = '';
     this.pluginShellUserRect = undefined;
+    this.pluginShellUserProjection = undefined;
     this.pluginShellSourceOwner = this.data;
     this.pluginShellSourceHost = this.hostUrl;
     this.pluginShellTargetKind = kind;
@@ -4016,6 +4078,7 @@ struct DesktopWorkspace {
     this.clearOriginalFileMenu();
     this.pluginShellUserAnchorId = '';
     this.pluginShellUserRect = undefined;
+    this.pluginShellUserProjection = undefined;
     if (this.pluginShellTarget.length === 0) { return; }
     if (this.pluginShellTargetKind === 'session' || this.pluginShellTargetKind === 'workspace') {
       this.sidebarInlineMenuRows = [];
@@ -11830,6 +11893,7 @@ struct DesktopWorkspace {
               seq: number): void => {
               this.openOriginalUserBefore(sessionId, messageId, turn, seq);
             },
+            userSlotProjection: this.pluginShellUserProjection,
             onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number,
               seq: number): void => {
               this.onOriginalUserSlot(sessionId, mode, messageId, turn, seq);
@@ -13797,6 +13861,11 @@ struct DesktopWorkspace {
         }
       },
       nativeShortcutRows: this.shortcutBindings,
+      onUserSlotSize: (session: string, mode: string, messageId: string, width: number, height: number): void => {
+        if (this.pluginShellTarget === shellTarget && this.data === shellOwner && this.hostUrl === shellHost) {
+          this.acceptUserSlotSize(shellSerial, session, mode, messageId, width, height);
+        }
+      },
       onClose: (): void => { this.closePluginShellOverlayOwned(shellSerial, shellTarget, shellKind, shellOwner, shellHost); },
       onPickOriginalAttachment: (session: string): void => { this.pickOriginalAttachmentFromCommandMenu(session); },
       commandLeading: this.pluginCommandLeading,
@@ -13811,8 +13880,9 @@ struct DesktopWorkspace {
       .width(this.pluginShellOverlayWidth(shellKind))
       .height(this.pluginShellOverlayHeight(shellKind))
       .position(this.pluginShellOverlayPosition(shellKind))
-      // 容器自身不参与命中：等待期间原生工作台照常可点，就绪后由页面整页接管。
-      .hitTestBehavior(HitTestMode.None)
+      // 仅接管成功的气泡在实测边界内交给插件，加载中和其它浮层保持原有命中策略。
+      .hitTestBehavior(this.userSlotOverlayKind(shellKind) && this.pluginShellUserProjection !== undefined ?
+        HitTestMode.Default : HitTestMode.None)
   }
 
   /**
@@ -14300,12 +14370,21 @@ struct DesktopWorkspace {
       return false;
     })
     .onTouch((event: TouchEvent): void => {
-      if (event.type === TouchType.Down) { this.notePointerModality(); this.resetShortcutChord(); }
+      if (event.type === TouchType.Down) {
+        this.notePointerModality();
+        this.resetShortcutChord();
+        const point = event.changedTouches[0];
+        if (point !== undefined) { this.dismissOutsideUserSlot(point.windowX, point.windowY); }
+      }
     })
     .onMouse((event: MouseEvent): void => {
       if (!this.hoverPointer && (event.source === SourceType.Mouse || event.sourceTool === SourceTool.MOUSE ||
         event.sourceTool === SourceTool.TOUCHPAD)) { this.hoverPointer = true; }
-      if (event.action === MouseAction.Press) { this.notePointerModality(); this.resetShortcutChord(); }
+      if (event.action === MouseAction.Press) {
+        this.notePointerModality();
+        this.resetShortcutChord();
+        this.dismissOutsideUserSlot(event.windowX, event.windowY);
+      }
     })
     .onAreaChange((_, area: Area): void => {
       this.workbenchBounds = area;

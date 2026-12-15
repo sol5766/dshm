@@ -3040,6 +3040,17 @@ function checkConversationRootScoping(source) {
       attrs: { 'data-chat-flow-kind': kind, 'data-chat-node-key': nodeKey },
     });
     world.append(parent, seat);
+    const slot = kind === 'command' ? 'conversation.chat.commandview' : 'tool.call.toolview';
+    const wrapper = world.append(seat, world.make('span', {
+      attrs: { 'data-slot': slot, 'data-plugin': 'third-party-qa' }, childrenLength: 1,
+    }));
+    const child = world.append(wrapper, world.make('button'));
+    wrapper.querySelectorAll = selector => selector === '*' ? [child] : [];
+    child.getBoundingClientRect = seat.getBoundingClientRect = () => {
+      const left = parseFloat(seat.style.left) || 0;
+      const top = parseFloat(seat.style.top) || 0;
+      return { left, top, right: left + 8, bottom: top + 8, width: 8, height: 8 };
+    };
     return seat;
   };
   const bootWorld = (mode, world, options = {}) => {
@@ -3458,6 +3469,7 @@ function checkToolNodeCordisSurface(source, nativeSource = nativeSurface) {
   // node-lane 复用同一套真实注册判断：只有动态 Cordis 子槽时合并通道也要 ready，
   // 几何仍按同会话工具 call 的 core key 命中（payload.mode 必须是 node-lane）。
   const laneSeat = makeSeat('call-9');
+  attachLaneContribution(laneSeat, cordisSlot, 'dyn/demo-plugin');
   const laneQuery = (selector) => {
     if (selector === '[data-chat-flow-kind="tool-call"]') return [laneSeat];
     if (selector === '[data-chat-flow-kind="tool-call"][data-dshm-native-seat-geometry]') {
@@ -3954,9 +3966,7 @@ function checkComposerSeats(source, nativeSource = nativeSurface, paneSource = c
     'if (this.composerSeatProbe) { this.composerSeatProbe = false; }',
     'if (this.heroFrameProbe) { this.heroFrameProbe = false; }',
     'if (this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = false; }',
-    'if (this.nodeLaneBlocked) {',
-    'this.nodeLaneBlocked = false;',
-    'this.nodeLaneRegistered = true;',
+    'this.resetNodeLaneSlots();',
     'this.resetUserNodeSlots();',
   ]) {
     assert.ok(epochBody.includes(line),
@@ -7251,6 +7261,196 @@ function checkInputOverlayProxyMethods(source) {
   assert.deepEqual(leftWidths, [96, 0], 'only real left-slot width changes may reach the native composer');
 }
 
+// 跨越真实脚本白名单和 ArkTS 解析器两道边界。只验证页面 snapshot() 会遗漏中途丢字段。
+// Render each real client mode and round-trip its natural dimensions through the ArkWeb
+// script and parser. A tiny bubble must not turn into a 900px assistant-actions card.
+function checkUserSlotDimensions(read, surfaceSource) {
+  const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + projectionMethods(surfaceSource,
+    ['userSlotMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot']) + '\n} Host'),
+    { ...modeConstants, STATE_READY: 'ready', desktopNativePluginSurfaceMode: value => value });
+  for (const [mode, slot] of Object.entries({
+    'user-images': 'conversation.chat.user.images', 'user-content': 'conversation.chat.user.content',
+    'user-text': 'conversation.user.text', 'user-text-node': 'conversation.user.text.node',
+  })) {
+    let registered = true;
+    let refresh = () => {};
+    const styles = [];
+    const attrs = new Map([['data-dshm-native-' + mode, 'u1'], ['data-dshm-native-plugin-session', 's']]);
+    const size = { width: 55.2, height: 23.2 };
+    const button = {
+      nodeType: 1, childNodes: [], style: {}, hasAttribute: () => false,
+      matches: selector => selector.includes('button'), getBoundingClientRect: () => size,
+    };
+    const owner = {
+      nodeType: 1, style: { display: 'contents' }, childNodes: [button],
+      hasAttribute: key => key === 'data-slot', getAttribute: key => key === 'data-plugin' ? 'qa-owner' : null,
+    };
+    const marker = {
+      nodeType: 1, style: {}, childElementCount: 1, children: [owner], childNodes: [owner], textContent: '',
+      hasAttribute: name => attrs.has(name), getAttribute: name => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, value), removeAttribute: name => attrs.delete(name),
+      querySelectorAll: selector => selector.includes(slot) ? [owner] : [],
+      getBoundingClientRect: () => size, scrollWidth: 61, scrollHeight: 18,
+    };
+    const entries = name => registered && name === slot ? [{ module: 'qa-owner', options: { id: 'qa' } }] : [];
+    const state = boot(original, mode, {
+      documentHead: { appendChild: tag => styles.push(tag.textContent), removeChild() {} },
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+        __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'u1', turn: 4, seq: 7 },
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true, getComputedStyle: node => node.style ?? {},
+        setTimeout: () => 1, clearTimeout() {},
+      },
+      ctx: { slots: { entriesOfSlot: entries, entries,
+        subscribe(name, fn) { if (name === slot) refresh = fn; return () => {}; } } },
+      querySelectorAll: selector => selector === '[data-dshm-native-' + mode + ']' ? [marker] : [],
+    });
+    const css = styles.join('').replace(/\s+/g, '');
+    assert.ok(css.includes('width:max-content') && !css.includes('calc(100vw-32px)'),
+      'user slots must use intrinsic sizing without the assistant card inset');
+    const dims = value => [value.userSlotWidth, value.userSlotHeight];
+    const snapshot = state.api.snapshot();
+    assert.equal(snapshot.ready && snapshot.registered, true, mode + ' must render its registered owner');
+    assert.deepEqual(dims(snapshot), [61, 24], mode + ' must measure scroll overflow and fractional bounds');
+    const parsed = read(mode, null, state.api);
+    assert.equal(parsed.selected, 'u1');
+    assert.equal(parsed.registered && parsed.ready, true);
+    assert.deepEqual(dims(parsed), [61, 24], 'bridge must preserve ' + mode + ' natural dimensions');
+    const sizes = [];
+    let closed = 0;
+    const host = Object.assign(new Host(), {
+      sessionId: 's', assistantTargetId: 'u1', mode, bodyReady: false,
+      userSlotReportedWidth: 0, userSlotReportedHeight: 0,
+      onUserSlotSize: (...args) => sizes.push(args), onClose() { closed++; },
+    });
+    for (const patch of [{ registered: false }, { sessionId: 'other' }, { selected: 'other' },
+      { ready: false }, { userSlotWidth: 0 }, { userSlotHeight: 0 }]) {
+      host.applyAssistantActionsSnapshot({ ...parsed, ...patch });
+      assert.equal(host.bodyReady, false, 'native user slot must reject ' + JSON.stringify(patch));
+    }
+    assert.deepEqual(sizes, []);
+    host.applyAssistantActionsSnapshot(parsed);
+    host.applyAssistantActionsSnapshot(parsed);
+    assert.equal(host.bodyReady, true);
+    assert.deepEqual(sizes, [['s', mode, 'u1', 61, 24]], 'same size should be published only once');
+    button.style.display = 'none';
+    assert.equal(state.api.snapshot().ready, false, 'a hidden outlet cannot replace the native bubble');
+    button.style.display = 'block';
+    marker.scrollHeight = 999;
+    size.width = 1200;
+    assert.deepEqual(dims(state.api.snapshot()), [900, 720], 'responsive slot size must be remeasured and bounded');
+    if (mode === 'user-text-node') {
+      const from = (value, api = {}) => read(mode, null, { ...state.api, ...api, snapshot: () => value });
+      for (const patch of [{ registered: false }, { ready: false }, { error: 'assistant-actions-empty' },
+        { userSlotWidth: 0 }, { userSlotHeight: -5 }, { userSlotHeight: NaN }, { userSlotWidth: '60' }]) {
+        assert.deepEqual(dims(from({ ...snapshot, ...patch })), [0, 0], 'invalid projection must have no size');
+      }
+      for (const patch of [{ mode: 'user-images' }, { sessionId: 'other' }, { selected: 'other' },
+        { messageId: 'other' }, { turn: 5 }, { seq: 8 }]) {
+        const rejected = from({ ...snapshot, ...patch });
+        assert.equal(rejected.ready, false, 'wrong user target ' + JSON.stringify(patch));
+        assert.deepEqual(dims(rejected), [0, 0]);
+      }
+      for (const patch of [{ mode: 'user-images' }, { sessionId: 'other' }, { selected: 'other' }]) {
+        assert.equal(from(snapshot, patch).ready, false, 'wrong bridge ' + JSON.stringify(patch));
+      }
+    }
+    registered = false;
+    refresh();
+    const withdrawn = state.api.snapshot();
+    assert.equal(withdrawn.ready, false);
+    assert.deepEqual(dims(withdrawn), [undefined, undefined], 'withdrawn slot must not publish stale dimensions');
+    const revoked = read(mode, null, state.api);
+    assert.deepEqual(dims(revoked), [0, 0]);
+    host.applyAssistantActionsSnapshot(revoked);
+    assert.equal(host.bodyReady, false);
+    assert.deepEqual(sizes.at(-1), ['s', mode, 'u1', 0, 0], 'withdrawal must release the native bubble');
+    assert.equal(closed, 1, 'no invisible web surface should intercept touches after withdrawal');
+    assert.equal(attrs.has('data-dshm-native-user-slot-visible'), false);
+    for (const stop of state.cleanups) stop();
+  }
+}
+
+function nodeSnapshotParsers(source, bounds) {
+  const fn = name => {
+    const start = source.indexOf('function ' + name + '(');
+    const end = source.indexOf('\n}', start);
+    assert.ok(start >= 0 && end > start, 'missing native snapshot helper ' + name);
+    return source.slice(start, end + 2);
+  };
+  const whitelist = source.slice(source.indexOf('const SEAT_KINDS:'), source.indexOf('const MAX_SEAT_NODES:'));
+  const parser = [whitelist, ...['desktopSidebarPanelId', 'safeDesktopNativePluginLabel', 'menuTargetId',
+    'parseDesktopNativePluginSnapshot', 'parseDesktopNativeNodeGeometry', 'emptyDesktopNativePluginSnapshot'].map(fn),
+    '({ parseDesktopNativePluginSnapshot, parseDesktopNativeNodeGeometry })'].join('\n');
+  const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
+  return runInNewContext(stripTypeScriptTypes(parser, { mode: 'strip' }), {
+    ...bounds, parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } }, getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
+    getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
+    isStringArray: Array.isArray, toStringArray: rows => rows, DESKTOP_SIDEBAR_SLOT_IDS: [],
+    DESKTOP_NATIVE_PLUGIN_SIDEBAR_ACTION_CREATE: 'create', DESKTOP_NATIVE_PLUGIN_SIDEBAR_ACTION_BROWSE: 'browse',
+    parseToastActionRegions: () => [], parseInputOverlayRegions: () => [], parseInputOverlaySideSize: () => 0,
+  }, { timeout: 1000 });
+}
+
+function checkNodeBridgeSnapshots(source, surface, bounds) {
+  const { parseDesktopNativePluginSnapshot: parse } = nodeSnapshotParsers(source, bounds);
+  const read = (mode, payload, api = { mode, sessionId: 's', snapshot: () => payload }) => {
+    surface.mode = mode;
+    surface.sessionId = 's';
+    const raw = runInNewContext(surface.snapshotScript(), {
+      window: { location: { origin: surface.origin } },
+      globalThis: { __DSHM_NATIVE_PLUGIN_SURFACE__: api, __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode },
+      document: { querySelectorAll: () => [], querySelector: () => null },
+    }, { timeout: 1000 });
+    assert.equal(typeof raw, 'string');
+    const result = JSON.parse(JSON.stringify(parse(raw)));
+    assert.deepEqual(JSON.parse(JSON.stringify(parse(JSON.stringify(raw)))), result, 'ArkWeb quoted JSON must also parse');
+    return result;
+  };
+  surface.assistantTargetJson = JSON.stringify({ messageId: 'u1', turn: 4, seq: 7 });
+  checkUserSlotDimensions(read, source);
+  const names = ['tool.call.toolview', 'conversation.user.text.node'];
+  const entries = slot => names.includes(slot) ? [{ module: 'third-party-qa', options: {} }] : [];
+  const probe = boot(original, 'conversation-node', {
+    ctx: { slots: { entriesOfSlot: entries, entries, subscribe: () => () => {} } },
+    globals: { __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's', __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1, clearTimeout() {} },
+    querySelectorAll: () => [],
+  });
+  const signal = read('conversation-node', null, probe.api);
+  assert.equal(signal.ready, false, 'the probe has no assistant-step');
+  assert.deepEqual(signal.seatSlotNames.map(row => row.name), names, 'bridge must preserve registration before ready');
+  for (const stop of probe.cleanups) stop();
+  const anchor = { key: '9:tool-callt', x: 12, y: 34, width: 100, height: 26 };
+  const seat = { nodeKey: anchor.key, kind: 'tool-node', slot: names[0] };
+  const lane = { mode: 'node-lane', sessionId: 's', ready: true, nodeAnchorSessionId: 's', nodeGeometryVersion: 'lane-2',
+    seatNodes: [seat], seatSlotNames: signal.seatSlotNames, nodeAnchors: [anchor] };
+  const projected = read('node-lane', lane);
+  const natural = read('node-lane', { ...lane, nodeAnchors: [{ ...anchor, contentHeight: 81 }] });
+  assert.deepEqual(natural.nodeAnchors, [{ ...anchor, contentHeight: 81 }],
+    'bridge must carry natural height separately from the measured hit rect');
+  for (const key of ['seatNodes', 'seatSlotNames', 'nodeAnchors', 'nodeAnchorSessionId', 'nodeGeometryVersion']) {
+    assert.deepEqual(projected[key], lane[key], 'bridge must carry ' + key);
+  }
+  for (const override of [{ mode: 'conversation-node' }, { sessionId: 'other' }, { ready: false },
+    { nodeAnchorSessionId: 'other' }, { nodeGeometryVersion: 'x'.repeat(65) }]) {
+    assert.deepEqual(read('node-lane', { ...lane, ...override }).nodeAnchors, [], 'unbound anchors must be rejected');
+  }
+  assert.deepEqual(read('node-lane', { ...lane, sessionId: 'other' }).seatSlotNames, []);
+  assert.equal(read('node-lane', { ...lane, nodeAnchors: Array(50).fill(anchor) }).nodeAnchors.length, 32);
+  const panel = { sessionId: 's', details: true, fold: true };
+  const facts = read('session-panel', panel);
+  assert.ok(facts.details && facts.fold, 'bridge must carry session panel factory facts');
+  assert.equal(read('session-panel', { ...panel, sessionId: 'other' }).details, false);
+  assert.equal(read('session-panel', { ...panel, fold: 'true' }).fold, false);
+  const row = { panelId: 'example', label: 'Demo', icon: true, trailing: false };
+  for (const mode of ['settings', 'general-extensions']) {
+    const payload = { mode, sidebarPanelSlots: [row, { ...row, panelId: 'sidebar.bad' }] };
+    assert.deepEqual(read(mode, payload).sidebarPanelSlots, [row], 'bridge must carry sidebar panel slots');
+    assert.deepEqual(read(mode, { ...payload, mode: 'node-lane' }).sidebarPanelSlots, []);
+  }
+}
+
 function checkInputOverlaySnapshotScript(source) {
   const helperPairs = [
     ['  private generalExtensionsMode(): boolean {', '\n  /** generalInline'],
@@ -7260,6 +7460,8 @@ function checkInputOverlaySnapshotScript(source) {
     ['  private fileActionsMode(): boolean {', '\n  /** 行内动作菜单'],
     ['  private fileViewerMode(): boolean {', '\n  private navigationTimeout'],
     ['  private rowProjectionMode(): boolean {', '\n  /** 原版会话输入区扩展'],
+    ['  private assistantActionsMode(): boolean {', '\n  /** 命令 / 工具共用原位通道'],
+    ['  private userSlotMode(): boolean {', '\n  /** 原版新会话选项'],
     ['  private snapshotScript(): string {', '\n  private selectScript'],
   ];
   const fragments = helperPairs.map(([startMarker, endMarker]) => {
@@ -7269,7 +7471,7 @@ function checkInputOverlaySnapshotScript(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
   for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
     'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {
@@ -7305,6 +7507,7 @@ function checkInputOverlaySnapshotScript(source) {
     globalThis: { __DSHM_NATIVE_PLUGIN_SURFACE__: { mode: pageMode, snapshot: () => payload } },
     document: { querySelectorAll: () => [], querySelector: () => null },
   }, { timeout: 1000 }));
+  checkNodeBridgeSnapshots(source, surface, numericConstants);
   const result = evaluate('input-overlay', sourceSnapshot);
   assert.deepEqual(JSON.parse(JSON.stringify(result.controls)), sourceSnapshot.controls,
     'the generated snapshot script must pass through actual overlay controls');
@@ -9684,8 +9887,9 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
       attrs,
     };
   };
-  const bootSlot = (registered, markers = []) => boot(source, 'user-images', {
+  const bootSlot = (registered, markers = [], mode = 'user-images', onSubscribe = () => {}) => boot(source, mode, {
     globals: {
+      getComputedStyle: (node) => node.style ?? {},
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's1',
       __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'u1', turn: 4, seq: 7 },
       __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
@@ -9694,13 +9898,13 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
     },
     ctx: {
       slots: {
-        entriesOfSlot: (name) => (registered && name === 'conversation.chat.user.images'
+        entriesOfSlot: (name) => (registered && name === (mode === 'user-images' ? 'conversation.chat.user.images' : 'conversation.user.text.node')
           ? [{ module: 'third-party-qa', options: { id: 'qa' } }] : []),
         entries: () => [],
-        subscribe: () => () => {},
+        subscribe: (name, fn) => { if (name === 'conversation.user.text.node') onSubscribe(fn); return () => {}; },
       },
     },
-    querySelectorAll: (selector) => (selector === '[data-dshm-native-user-images]' ? markers : []),
+    querySelectorAll: (selector) => (selector === '[data-dshm-native-' + mode + ']' ? markers : []),
   });
 
   const unregisteredMarker = marker();
@@ -9727,6 +9931,48 @@ function checkUserSlotSurfaces(source, surfaceSource = nativeSurface) {
   assert.equal(bootSlot(true, [marker('u1', 's2')]).api.snapshot().ready, false,
     'another session must not satisfy the target');
   assert.equal(bootSlot(true, [marker(), marker()]).api.snapshot().error, 'assistant-actions-ambiguous');
+
+  // 注册在别的 key 的赢家、空包装或隐藏内容，均不能接管当前消息。
+  const textMarker = marker();
+  textMarker.attrs.set('data-dshm-native-user-text-node', 'u1');
+  textMarker.hasAttribute = (name) => textMarker.attrs.has(name);
+  let owner = '@deepseek-ai/dsh-client-ui-conversation';
+  const button = {
+    nodeType: 1, childNodes: [], style: {}, hasAttribute: () => false,
+    matches: (selector) => selector.includes('button'),
+    getBoundingClientRect: () => ({ width: 60, height: 24 }),
+  };
+  const anchor = {
+    getAttribute: (name) => name === 'data-plugin' ? owner : null,
+    style: { display: 'contents' }, childNodes: [button], hasAttribute: (name) => name === 'data-slot',
+  };
+  textMarker.querySelectorAll = (selector) =>
+    selector === '[data-slot="conversation.user.text.node"][data-plugin]' ? [anchor] : [];
+  let refresh = () => {};
+  const textSlot = bootSlot(true, [textMarker], 'user-text-node', (fn) => { refresh = fn; });
+  const expectText = (visible, reason) => {
+    refresh();
+    const state = textSlot.api.snapshot();
+    assert.equal(state.registered, true, reason);
+    assert.equal(state.ready, visible, reason);
+    assert.equal(state.error, visible ? '' : 'user-slot-unregistered', reason);
+    assert.equal(textMarker.getAttribute('data-dshm-native-user-slot-visible'), visible ? 'u1' : null, reason);
+    assert.equal(textMarker.hasAttribute('data-dshm-native-user-measure'), false, reason);
+  };
+  expectText(false, 'official-only text for a message with no matching plugin key');
+  owner = 'third-party-qa';
+  expectText(true, 'rendered third-party button');
+  button.style.visibility = 'hidden';
+  expectText(false, 'hidden button');
+  button.style = { opacity: '0' };
+  expectText(false, 'transparent button');
+  button.style = {};
+  anchor.childNodes = [];
+  expectText(false, 'empty text outlet');
+  anchor.childNodes = [button];
+  expectText(true, 'restored button');
+  owner = 'another-plugin';
+  expectText(false, 'rendered module must match a live winner');
 
   for (const mode of ['user-images', 'user-content', 'user-text', 'user-text-node']) {
     const constant = mode.toUpperCase().replace(/-/g, '_');
@@ -9842,6 +10088,9 @@ checkToolNodeCordisSurface(original);
 checkUserSlotSurfaces(original);
 checkForgeReviewEntry(original, nativeSurface, workspacePage);
 checkNodeLaneSurface(original, nativeSurface, conversationPane, processPane);
+checkNodeProjection();
+await checkImmediateLane();
+checkColdUserSlots();
 checkHeroOptions(original);
 checkSidebarSessionDetails(original);
 checkSidebarSessionRow(original);
@@ -10542,6 +10791,12 @@ if (process.argv.includes('--self-test')) {
     '.javaScriptProxy({ object: this, name:');
   assert.ok(inputOverlayBroadProxyObject !== nativeSurface, 'expected narrow input-overlay proxy object mutation anchor was not found');
   assert.throws(() => checkInputOverlayProxyScope(inputOverlayBroadProxyObject));
+  for (const field of ['seatSlotNames', 'seatNodes', 'nodeAnchors', 'nodeAnchorSessionId', 'nodeGeometryVersion',
+    'details', 'fold', 'sidebarPanelSlots', 'userSlotWidth', 'userSlotHeight']) {
+    const missing = replaceInMethod(nativeSurface, 'private snapshotScript(): string {', field + ': ', 'omitted: ');
+    assert.notEqual(missing, nativeSurface, 'missing snapshot field anchor ' + field);
+    assert.throws(() => checkInputOverlaySnapshotScript(missing), /bridge must/, 'dropping ' + field + ' must fail');
+  }
   const inputOverlaySnapshotDropsControls = nativeSurface.replace(
     'controls: Array.isArray(value.controls) ? value.controls.slice(0, 32) : [],', 'controls: [],');
   assert.ok(inputOverlaySnapshotDropsControls !== nativeSurface, 'expected input-overlay controls passthrough mutation anchor was not found');
@@ -11464,6 +11719,69 @@ if (process.argv.includes('--self-test')) {
   };
   expectRed(() => checkNodeLaneSurface(original, staleHitGateDropped, conversationPane, processPane),
     /stale anchor version/, 'stale version');
+  expectRed(() => checkNodeProjection(staleHitGateDropped), /revoke .*lane-0/, 'stale projected row');
+  const oldGeometry = replaceInMethod(conversationPane,
+    'private acceptNodeProjection(session: string, keys: string[], geometry: string, heights: number[],\n    settled: boolean): void {',
+    'geometry !== this.nodeGeometryJson', 'false');
+  expectRed(() => checkNodeProjection(nativeSurface, oldGeometry), /late old geometry/, 'old projected geometry');
+  for (const [file, from, to, reason] of [
+    [conversationPane, "'layoutRevision': this.nodeLayoutRevision", "'layoutRevision': 1", /coalesced scroll/],
+    [conversationPane, 'this.projectedNodeGeometry === this.nodeGeometryJson', 'false', /delayed watcher/],
+    [nativeSurface, '(hits.length === 0 || this.isNodeProjectionCurrent(this.sessionId, this.nodeGeometry, hits))',
+      'true', /old Web hits/],
+    [nativeSurface, 'hits.length > 0 && !this.isNodeProjectionCurrent(this.sessionId, this.nodeGeometry, hits)',
+      'false', /old Web hits/],
+    [processPane, 'if (this.stepProjected(row)) { return; }', '', /projected tool click/],
+  ]) {
+    const mutated = file.replace(from, to);
+    assert.notEqual(mutated, file, 'missing projection handoff mutation anchor ' + from);
+    expectRed(() => checkNodeProjection(file === nativeSurface ? mutated : nativeSurface,
+      file === conversationPane ? mutated : conversationPane, file === processPane ? mutated : processPane),
+      reason, from);
+  }
+  const collapsedStep = processPane.replace('this.stepProjected(row) ? Visibility.Hidden',
+    'this.stepProjected(row) ? Visibility.None');
+  expectRed(() => checkNodeProjection(nativeSurface, conversationPane, collapsedStep),
+    /preserve native row layout/, 'collapsed projected step');
+
+  for (const [from, to, reason] of [
+    ['previewPrefix + this.transcriptRowKey(row)', 'this.transcriptRowKey(row)', /fresh LazyForEach key/],
+    ['this.userNodeSlotNames.length > 0 && this.userNodeSlotsKnown',
+      'this.userNodeSlotsKnown && this.userNodeSlotNames.length > 0', /subscribe to empty slot state/],
+    ['@State private nodeToolEnabled:', 'private nodeToolEnabled:', /reactive nodeToolEnabled/],
+  ]) {
+    expectRed(() => checkColdUserSlots(conversationPane.replace(from, to)), reason, from);
+  }
+  const wrongAnchor = workspacePage.replace('this.readUserSlotRect(anchorId, mode)', 'this.readUserSlotRect(messageId, mode)');
+  expectRed(() => checkColdUserSlots(conversationPane, wrongAnchor), /resolve the native event id/, 'web id as layout id');
+  const staleSize = replaceInMethod(workspacePage,
+    'private acceptUserSlotSize(serial: number, session: string, mode: string, messageId: string,\n    width: number, height: number): void {',
+    'this.pluginShellSerial !== serial', 'false');
+  expectRed(() => checkColdUserSlots(conversationPane, staleSize), /ignore a stale size callback/, 'stale slot size');
+  const duplicateBubble = conversationPane.replace("this.userSlotProjected(anchorId, 'bubble') ? Visibility.Hidden",
+    "this.userSlotProjected(anchorId, 'bubble') ? Visibility.Visible");
+  expectRed(() => checkColdUserSlots(duplicateBubble), /hide exactly the projected native part/, 'double-painted bubble');
+  for (const [from, to, message] of [
+    ['if (this.nodeGeometryInFlight) { return; }', '', /poll must not race/],
+    ['!this.current(run, epoch) || geometrySerial !== this.nodeGeometrySerial', '!this.current(run, epoch)',
+      /out-of-order poll/],
+    ['if (geometrySerial !== this.nodeGeometrySerial) { return; }', '', /stale failed poll/],
+    ['this.controller.getUrl() !== documentUrl || text.length', 'text.length', /changed document URL/],
+    ['v.nodeGeometryVersion !== version ||', '', /wrong version/],
+    ['this.nodeGeometryInFlight.length > 0', 'false', /intermediate scroll updates/],
+  ]) {
+    const mutated = nativeSurface.replace(from, to);
+    assert.notEqual(mutated, nativeSurface, 'missing immediate lane mutation anchor ' + from);
+    await assert.rejects(checkImmediateLane(original, mutated), message);
+  }
+  const lostProbe = conversationPane.replace('this.onNodeLaneSlots(session, names);', '');
+  expectRed(() => checkNodeLaneSurface(original, nativeSurface, lostProbe),
+    /persistent probe/, 'dead registration callback');
+  const foreignLane = conversationPane.replace('session !== this.sessionId || !this.userNodeProbeAvailable()', 'false');
+  expectRed(() => checkNodeLaneSurface(original, nativeSurface, foreignLane),
+    /foreign registration/, 'foreign probe');
+  const staleOwner = original.replace('if (wrapper.closest(\'[data-chat-node-key]\') !== node) continue;', '');
+  expectRed(() => checkNodeLaneSurface(staleOwner), /invalid wrapper.*owner/, 'nested owner');
 
   const emptyVersionHitAllowed = nativeSurface.replace(
     '!this.nodeHitSessionExact() || this.nodeAnchorVersion.length === 0 ||',
@@ -11481,7 +11799,9 @@ if (process.argv.includes('--self-test')) {
     /displaced \(misaligned\) rect/, 'misaligned rect');
 
   // 页面侧同口径：无版本推送被放行 / 错位 key 也能套上矩形 ⇒ 判红。
-  const versionGateDropped = original.replace('if (tag.length === 0) return false;', 'if (false) return false;');
+  const versionGateDropped = original.replace(
+    "if (typeof version !== 'string' || version.length === 0 || version.length > 64) return false;",
+    "if (false) return false;");
   assert.ok(versionGateDropped !== original, 'expected the seat-geometry version gate anchor was not found');
   expectRed(() => checkNodeLaneSurface(versionGateDropped), /version-less payload/, 'page version gate');
   expectRed(() => checkToolNodeCordisSurface(versionGateDropped), /version-less payload/, 'cordis version gate');
@@ -11522,6 +11842,15 @@ if (process.argv.includes('--self-test')) {
   assert.ok(bodyRootColumn !== conversationPane, 'expected the body overlay root anchor was not found');
   expectRed(() => checkConversationBodyOverlay(bodyRootColumn),
     /overlay Stack, not a Column/, 'body root column');
+
+  const passthrough = conversationPane.replace(
+    '.hitTestBehavior(this.projectedNodeKeys.length > 0 ? HitTestMode.Default : HitTestMode.None)',
+    '.hitTestBehavior(HitTestMode.Transparent)');
+  expectRed(() => checkConversationBodyOverlay(passthrough), /outer node lane/, 'duplicate native clicks');
+  for (const layer of ['responseRegion', 'mouseResponseRegion']) {
+    const missing = conversationPane.replace('.' + layer + '(this.projectedNodeRegions())', '');
+    expectRed(() => checkConversationBodyOverlay(missing), /outer node lane/, 'unbounded ' + layer);
+  }
 
   const probeOccupiesLayout = conversationPane.replace(
     '          .position({ x: 0, y: 0 })\n          .width(1).height(1)', '          .width(1).height(1)');
@@ -11828,11 +12157,15 @@ function checkConversationBodyOverlay(paneSource = conversationPane) {
   const laneAt = body.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,');
   assert.ok(laneAt > transcriptClose && laneAt < rootClose,
     'the node lane must overlay the body root, not sit as a second layout child');
-  const laneBlock = body.slice(laneAt, laneAt + 900);
-  assert.ok(laneBlock.includes('nodeGeometry: this.nodeGeometryJson,'),
+  const laneBlock = body.slice(laneAt, rootClose);
+  assert.ok(laneBlock.includes('nodeGeometry: this.nodeGeometryJson })'),
     'the node lane must keep shipping measured per-node geometry');
   assert.ok(laneBlock.includes(".width('100%').height('100%')\n          .zIndex(2)"),
     'the node lane must fill the overlay instead of asking for a layout weight');
+  assert.ok(laneBlock.includes('.responseRegion(this.projectedNodeRegions())') &&
+    laneBlock.includes('.mouseResponseRegion(this.projectedNodeRegions())') &&
+    laneBlock.includes('.hitTestBehavior(this.projectedNodeKeys.length > 0 ? HitTestMode.Default : HitTestMode.None)'),
+    'the outer node lane must capture only projected rows for touch and mouse');
 
   // 6. 轨迹：原生托盘与插件面同一块 full-size Stack；插件未 ready 直接让位。
   const trajectoryAt = body.indexOf('if (this.showTrajectory) {');
@@ -11856,6 +12189,728 @@ function checkConversationBodyOverlay(paneSource = conversationPane) {
     'an unready trajectory plugin must never block the native tray');
   assert.ok(trayBlock.includes("accessibilityLevel(this.trajectoryPluginReady ? 'auto' : 'no-hide-descendants')"),
     'an unready trajectory plugin must stay out of the accessibility tree');
+}
+
+function projectionMethods(src, names) {
+  return names.map(name => {
+    const sync = src.indexOf('  private ' + name + '(');
+    const start = sync >= 0 ? sync : src.indexOf('  private async ' + name + '(');
+    assert.ok(start >= 0, 'missing projection method ' + name);
+    const signature = src.slice(start, src.indexOf('{', start) + 1);
+    return signature + methodBodyOf(src, signature) + '}';
+  }).join('\n');
+}
+
+// Exercise the real cold-paint handoff and the LazyForEach key diff. Updating the backing
+// array alone is insufficient: the visible cell must be notified even for identical event IDs.
+function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) {
+  const desktop = file => readFileSync(new URL('../entry/src/main/ets/desktop/' + file + '.ets', import.meta.url), 'utf8');
+  const list = desktop('DesktopTranscriptListSource');
+  const presentation = desktop('DesktopTranscriptPresentation');
+  const slotActions = desktop('DesktopUserMessageActions');
+  const globals = {
+    ...modeConstants, Speaker: { USER: 'user', ASSISTANT: 'assistant' }, TrajectoryKind: { ERROR: 'error' },
+    DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE: 'user-text-node', DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES: 'user-images',
+    DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT: 'user-text', DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT: 'user-content',
+    DataOperationType: { RELOAD: 'reload', CHANGE: 'change' },
+    desktopNativePluginAssistantTargetJson: (messageId, turn, seq) => JSON.stringify({ messageId, turn, seq }),
+  };
+  const compile = code => runInNewContext(stripTypeScriptTypes(code.replace(/^export /gm, '')), globals);
+  const view = compile(presentation.slice(presentation.indexOf('function itemTurn(')) + '\n' +
+    list.slice(list.indexOf('export class DesktopTranscriptListSource')) + '\nclass View {\n' +
+    projectionMethods(pane, ['reconcileStartupHistory', 'lastHistoryMessage', 'refreshTranscript', 'transcriptRowKey',
+      'userSlotSourceName', 'userNodeSlotsExact', 'userSlotRegistered', 'onUserNodeSeatSlotNames',
+      'sameUserNodeSlotNames', 'isUserNodeSlotName', 'showsOriginalUserBefore', 'showsOriginalUserSlot',
+      'openOriginalUserSlot', 'resetUserNodeSlots', 'userSlotLayoutId',
+      'userSlotProjected', 'userSlotMinWidth', 'userSlotMinHeight']) +
+    '\n} Object.assign(new View(), { transcriptList: new DesktopTranscriptListSource() })');
+  assert.ok(pane.includes('this.reconcileStartupHistory(newSubmission);\n    this.refreshTranscript(!sameSession);'));
+  assert.ok(pane.includes('}, (cell: DesktopTranscriptListItem): string => cell.key)'));
+  for (const field of ['userNodeSlotNames', 'nodeCommandEnabled', 'nodeToolEnabled']) {
+    assert.ok(pane.includes('@State private ' + field + ':'), 'lazy cells require reactive ' + field);
+  }
+  const events = [];
+  view.transcriptList.registerDataChangeListener({ onDatasetChange: operations => events.push(...operations) });
+  Object.assign(view, {
+    sessionId: 's', expandedReasoning: new Map(), assistantReasoningFlags: new Map(), transcriptOverrides: new Map(),
+    historyRowOffset: () => 0, refreshMessageReveal() {}, pluginCommandEntryAvailable: () => true,
+    userNodeSlotsKnown: false, userNodeSlotsSession: '', embedded: false,
+  });
+  const preview = { id: 'ev-7', sequence: 7, message: { id: 'ev-7', speaker: 'user', body: 'same prompt' } };
+  const live = { ...preview, humanPrompt: true, originalUserMessageId: 'msg-42', turn: 3 };
+  const tail = { id: 'ev-8', sequence: 8, message: { id: 'ev-8', speaker: 'assistant', body: 'same answer' } };
+  const paint = (item, coldPaint, loading = false) => {
+    view.snapshot = { sessionId: 's', historyLoaded: !loading, loading, coldPaint, submissionEchoes: [],
+      transcript: [item, tail], transcriptPolicy: {}, transcriptTurns: [] };
+    view.reconcileStartupHistory(false);
+    view.refreshTranscript(false);
+    return view.transcriptList.getData(0);
+  };
+  const seed = paint(preview, true);
+  events.length = 0;
+  assert.equal(paint(live, false, true).row.item, preview, 'keep preview while history loads');
+  const first = paint(live, false);
+  assert.equal(first.row.item, live, 'same-text history must hand off to the authoritative prompt');
+  assert.notEqual(first.key, seed.key, 'same event id requires a fresh LazyForEach key');
+  assert.ok(events.some(op => op.type === 'change' && op.index === 0 && op.key === first.key));
+  events.length = 0;
+  assert.equal(paint({ ...live }, false).key, first.key);
+  assert.equal(events.length, 0, 'steady live history must reuse the row');
+  let names = [];
+  let reads = 0;
+  Object.defineProperty(view, 'userNodeSlotNames', {
+    get() { reads++; return names; }, set(value) { names = value; },
+  });
+  const visible = (item = live, mode = 'user-text-node') =>
+    view.showsOriginalUserSlot(mode, item, [], item.message.body, false);
+  assert.equal(visible(), false);
+  assert.ok(reads > 0, 'first render must subscribe to empty slot state before the probe replies');
+  const slot = 'conversation.user.text.node';
+  view.onUserNodeSeatSlotNames('other', [slot]);
+  assert.equal(visible(), false);
+  view.onUserNodeSeatSlotNames('s', [slot]);
+  assert.equal(visible(), true);
+  assert.equal(visible(preview), false);
+  assert.equal(visible(live, 'user-text'), false);
+  const clicks = [];
+  view.onOriginalUserSlot = (...args) => clicks.push(args);
+  view.openOriginalUserSlot('user-text-node', first.row.item, false);
+  assert.deepEqual(clicks, [['s', 'user-text-node', 'msg-42', 3, 7]]);
+  view.resetUserNodeSlots();
+  view.openOriginalUserSlot('user-text-node', live, false);
+  assert.equal(clicks.length, 1, 'withdrawn slots must ignore stale clicks');
+
+  assert.equal(pane.split('this.userSlotLayoutId(originalUser, pendingInbox)').length - 1, 4,
+    'images, references, plain bubbles and the whole content stack must all validate the layout id');
+  for (const target of ["anchorId, 'images'", "item.id, 'bubble'", "anchorId, 'bubble'", "item.id, 'content'"]) {
+    const check = 'this.userSlotProjected(' + target + ')';
+    assert.ok(pane.includes('.visibility(' + check + ' ? Visibility.Hidden : Visibility.Visible)'),
+      'hide exactly the projected native part without collapsing its layout');
+    assert.ok(pane.includes('.hitTestBehavior(' + check + ' ? HitTestMode.None : HitTestMode.Default)'));
+    assert.ok(pane.includes(".accessibilityLevel(" + check + " ? 'no-hide-descendants' : 'auto')"));
+    assert.ok(pane.includes('this.userSlotAreaChanged(' + target + ')'));
+  }
+  assert.ok(pane.includes('desktopUserSlotImagesNodeId(anchorId)') && pane.includes('desktopUserSlotBubbleNodeId(anchorId)'));
+  const anchorId = view.userSlotLayoutId(live, false);
+  assert.equal(anchorId, 'ev-7');
+  assert.equal(view.userSlotLayoutId(preview, false), '');
+  assert.equal(view.userSlotLayoutId(live, true), '');
+  view.embedded = true;
+  assert.equal(view.userSlotLayoutId(live, false), '');
+  assert.ok(workspace.includes('this.acceptUserSlotSize(shellSerial, session, mode, messageId, width, height);'));
+  assert.ok(workspace.includes('userSlotProjection: this.pluginShellUserProjection'));
+  assert.ok(pane.includes('@Prop userSlotProjection:'));
+  view.embedded = false;
+  view.userBubbleMaxWidth = () => 72;
+  const shell = compile(slotActions.slice(slotActions.indexOf('export function desktopUserSlotBubbleNodeId'),
+    slotActions.indexOf('@Component', slotActions.indexOf('export function desktopUserSlotImagesNodeId'))) +
+    '\nclass Shell {\n' + projectionMethods(workspace, ['openOriginalUserSlot', 'userSlotAnchorId',
+      'userSlotNodeIds', 'userSlotOverlayKind', 'readUserSlotRect', 'refreshUserSlotAnchor', 'sameUserSlotRect',
+      'acceptUserSlotSize', 'closePluginShellOverlay', 'dismissOutsideUserSlot']) +
+    '\n} new Shell()');
+  let y = 80;
+  const nodes = new Map();
+  Object.assign(shell, {
+    sessionId: 's', pluginShellTarget: '', workbenchSnapshot: () => view.snapshot, pluginShellAvailable: () => true,
+    workbenchBounds: { globalPosition: { x: 10, y: 20 } }, sessionContentBounds: { globalPosition: { y: 30 }, height: 300 },
+    getUIContext: () => ({ vp2px: vp => vp * 2, px2vp: px => px / 2,
+      getComponentUtils: () => ({ getRectangleById: id => nodes.get(id) }) }),
+    openPluginShellTarget(target, mode, session, _, id, kind) {
+      assert.equal(id, 'msg-42');
+      assert.equal(session, 's');
+      this.pluginShellUserProjection = undefined;
+      this.pluginShellSerial = 4;
+      this.pluginShellSession = session;
+      this.pluginShellTargetId = id;
+      this.pluginShellTarget = target;
+      this.pluginShellMode = mode;
+      this.pluginShellTargetKind = kind;
+    },
+    clearOriginalFileMenu() {},
+  });
+  for (const override of [{ coldPaint: true }, { sessionId: 'other' }, { transcript: [live, live] },
+    ...[{ turn: 4 }, { sequence: 9 }, { originalUserMessageId: 'other' }, { humanPrompt: false },
+      { inheritedHistory: true }, { message: tail.message }].map(patch => ({ transcript: [{ ...live, ...patch }] }))]) {
+    assert.equal(shell.userSlotAnchorId({ ...view.snapshot, ...override }, 'msg-42', 3, 7), '',
+      'ambiguous, foreign or ineligible rows cannot supply a layout id');
+  }
+  shell.openOriginalUserSlot(...clicks[0]);
+  assert.equal(shell.pluginShellTarget, '', 'no fallback overlay for a recycled cell');
+  for (const mode of ['user-text-node', 'user-text', 'user-images', 'user-content']) {
+    nodes.clear();
+    y = 80;
+    const prefix = mode === 'user-content' ? 'desktopUserSlotContent-' :
+      mode === 'user-images' ? 'desktopUserSlotImages-' : 'desktopUserSlotBubble-';
+    nodes.set(prefix + anchorId,
+      { size: { width: 200, height: 60 }, windowOffset: { x: 40, get y() { return y; } } });
+    shell.openOriginalUserSlot('s', mode, 'msg-42', 3, 7);
+    assert.equal(shell.pluginShellUserAnchorId, 'ev-7', 'layout lookup must resolve the native event id');
+    assert.deepEqual(JSON.parse(shell.pluginShellTarget), { messageId: 'msg-42', turn: 3, seq: 7 });
+    assert.deepEqual({ ...shell.pluginShellUserRect }, { x: 10, y: 20, width: 100, height: 30 });
+    y = 50;
+    shell.refreshUserSlotAnchor();
+    assert.deepEqual({ ...shell.pluginShellUserRect }, { x: 10, y: 10, width: 100, height: 25 });
+    y = 80;
+    shell.refreshUserSlotAnchor();
+    const kind = mode.startsWith('user-text') ? 'bubble' : mode.slice('user-'.length);
+    const projected = (id = anchorId, part = kind) => {
+      view.userSlotProjection = shell.pluginShellUserProjection;
+      return view.userSlotProjected(id, part);
+    };
+    assert.equal(projected(), false, 'a target alone must not hide the native bubble');
+    for (const stale of [[3, 's', mode, 'msg-42'], [4, 'other', mode, 'msg-42'],
+      [4, 's', 'user-before', 'msg-42'], [4, 's', mode, 'ev-7']]) {
+      shell.acceptUserSlotSize(...stale, 84, 46);
+      assert.equal(projected(), false, 'ignore a stale size callback ' + stale.join('/'));
+    }
+    shell.acceptUserSlotSize(4, 's', mode, 'msg-42', 84, 46);
+    assert.equal(projected(), true, 'only a confirmed size may replace the targeted ' + kind);
+    assert.equal(projected('ev-8'), false, 'a sibling message must remain native');
+    for (const part of ['bubble', 'images', 'content']) {
+      assert.equal(projected(anchorId, part), part === kind, 'keep unrelated native parts in ' + mode);
+    }
+    view.sessionId = 'other';
+    assert.equal(projected(), false, 'a session change must restore the bubble');
+    view.sessionId = 's';
+    assert.deepEqual([view.userSlotProjection.width, view.userSlotProjection.height], [84, 46]);
+    assert.equal(view.userSlotMinWidth(anchorId, kind), 72, 'width is capped by the native bubble limit');
+    assert.equal(view.userSlotMinHeight(anchorId, kind), 46);
+    shell.acceptUserSlotSize(3, 's', mode, 'msg-42', 0, 0);
+    assert.equal(projected(), true, 'a stale withdrawal must not revoke the new projection');
+    shell.acceptUserSlotSize(4, 's', mode, 'msg-42', 0, 0);
+    assert.equal(projected(), false, 'zero size must restore the native row immediately');
+    assert.equal(view.userSlotMinHeight(anchorId, kind), 0);
+    shell.acceptUserSlotSize(4, 's', mode, 'msg-42', 84, 46);
+    y = 50;
+    shell.refreshUserSlotAnchor();
+    assert.deepEqual({ ...shell.pluginShellUserRect }, { x: 26, y: 10, width: 84, height: 25 },
+      'only the visible part of the right-aligned slot may take clicks');
+    y = 900;
+    shell.refreshUserSlotAnchor();
+    assert.equal(shell.pluginShellTarget, '', 'offscreen anchors close the overlay');
+    assert.equal(projected(), false, 'closing an offscreen projection restores the native row');
+    y = 80;
+    shell.openOriginalUserSlot('s', mode, 'msg-42', 3, 7);
+    shell.acceptUserSlotSize(4, 's', mode, 'msg-42', 61, 24);
+    assert.deepEqual({ ...shell.pluginShellUserRect }, { x: 49, y: 23, width: 61, height: 24 });
+    shell.dismissOutsideUserSlot(59, 43);
+    assert.equal(projected(), true, 'touch inside the measured plugin must reach it');
+    shell.dismissOutsideUserSlot(58, 43);
+    assert.equal(projected(), false, 'touch in the unused part of the bubble must dismiss the plugin');
+  }
+}
+
+// Run the actual ArkTS snapshot branch, geometry gate, parent callback and per-row selectors together.
+function checkNodeProjection(surface = nativeSurface, pane = conversationPane, process = processPane) {
+  assert.ok(pane.includes('this.acceptNodeProjection(session, keys, geometry, heights, settled);') &&
+    pane.includes('projectedNodeKeys: this.projectedNodeKeys') &&
+    pane.includes('projectedNodeHeights: this.projectedNodeHeights'), 'projection callback and step props');
+  for (const [src, test] of [[pane, 'this.commandProjected(item.command.id)'], [process, 'this.stepProjected(row)']]) {
+    assert.ok(src.includes('.visibility(' + test + ' ? Visibility.Hidden : Visibility.Visible)'),
+      'preserve native row layout when the projected content takes over');
+    assert.ok(src.includes('.hitTestBehavior(' + test + ' ? HitTestMode.None : HitTestMode.Default)'));
+    assert.ok(src.includes(".accessibilityLevel(" + test + " ? 'no-hide-descendants' : 'auto')"));
+  }
+  assert.ok(process.includes('.constraintSize({ minHeight: this.stepMinHeight(row) })'));
+  assert.ok(pane.includes("minHeight: this.projectedNodeHeights.get(this.chatNodeKey('command', item.command.id)) ?? 0"));
+  const compile = body => runInNewContext(stripTypeScriptTypes('class Lane {\n' + body + '\n} new Lane()'),
+    { DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: 'node-lane', STATE_READY: 'ready' });
+  const start = surface.lastIndexOf('if (this.nodeLaneMode()) {', surface.indexOf('const exactLaneSession:'));
+  assert.ok(start >= 0, 'missing lane snapshot branch');
+  const snapshotBody = methodBodyOf(surface.slice(start), 'if (this.nodeLaneMode()) {');
+  const host = compile(projectionMethods(surface, ['nodeHitSessionExact', 'setNodeHitRects', 'refreshNodeHitRects'])
+    + '\napply(snapshot) {' + snapshotBody + '}');
+  const view = compile(projectionMethods(pane, ['chatNodeKey', 'commandProjected', 'resetNodeProjection',
+    'acceptNodeProjection', 'shiftNodeLaneRects', 'publishNodeLaneRects', 'onNodeLaneSlots',
+    'clearNodeLaneRects', 'nodeLaneAvailable', 'resetNodeLaneSlots', 'recordNodeLaneStepRect',
+    'writeNodeLaneRect', 'queueNodeLanePublish', 'projectedNodeRegions', 'isNodeProjectionCurrent'])
+    + '\n' + projectionMethods(process, ['stepProjected', 'stepMinHeight']));
+  // Run the actual GenericStep click handler as a last line of defence if a Web tap
+  // also reaches the underlying native button. Both ordinary and question rows matter.
+  const step = methodBodyOf(process, 'private GenericStep(row: DesktopToolStep) {');
+  const clickBody = methodBodyOf(step.slice(step.indexOf("key('desktopProcessStep-'")), '.onClick((): void => {');
+  assert.ok(clickBody.length > 0, 'native tool click handler must stay extractable');
+  const click = runInNewContext(stripTypeScriptTypes('(function(row) {' + clickBody + '})'));
+  const inspected = [];
+  view.inspect = id => inspected.push(id);
+  view.onInspect = id => inspected.push(id);
+  const cmd = { key: '7:commandx', x: 5, y: 12, width: 200, height: 30 };
+  const tool = { ...cmd, key: '9:tool-callx', y: 90 };
+  Object.assign(view, {
+    sessionId: 's', snapshot: { sessionId: 's' }, nodeSeatSession: 's',
+    nodePaneMeasured: true, nodePaneX: 7, nodePaneY: 22, nodeLayoutRevision: 0, projectedNodeGeometry: '',
+    nodeSeatRects: new Map([cmd, tool].map(row => [row.key, { ...row }])), outlineHeight: 400,
+    projectedNodeKeys: [], projectedNodeHeights: new Map(), nodeCommandEnabled: false, nodeToolEnabled: false,
+    userNodeProbeAvailable: () => true, showsNewSessionHero: () => false,
+  });
+  assert.match(pane, /@Watch\('resetNodeProjection'\)\s+(?:private )?nodeGeometryJson:/);
+  let geometry = '';
+  Object.defineProperty(view, 'nodeGeometryJson', {
+    get: () => geometry,
+    set(value) { geometry = value; view.resetNodeProjection(); },
+  });
+  view.onNodeLaneSlots('s', ['conversation.chat.commandview', 'tool.call.images']);
+  const initial = geometry;
+  const reports = [];
+  Object.assign(host, {
+    sessionId: 's', nodeGeometry: geometry, nodeGeometryPushed: geometry, nodeGeometryPushedVersion: 'lane-1',
+    nodeRects: JSON.parse(geometry).rects, nodeHitRects: [], nodeAnchors: [],
+    nodeProjectionPending: false, nodeProjectionHeights: [],
+    nodeLaneMode: () => true, pushNodeGeometry() {},
+    isNodeProjectionCurrent: (...args) => view.isNodeProjectionCurrent(...args),
+    onNodeProjection(...args) { reports.push(args); view.acceptNodeProjection(...args); },
+  });
+  const apply = (overrides = {}) => host.apply({
+    sessionId: 's', ready: true, nodeAnchorSessionId: 's', nodeGeometryVersion: 'lane-1',
+    seatSlotNames: [{ kind: 'command-view' }, { kind: 'tool-node' }],
+    nodeAnchors: [cmd, { ...tool, contentHeight: 76 }], ...overrides,
+  });
+  const verify = (command, step, label) => {
+    assert.equal(view.commandProjected('x'), command, label + ' command');
+    assert.equal(view.stepProjected({ id: 'x' }), step, label + ' tool');
+    assert.equal(view.commandProjected('xx') || view.stepProjected({ id: 'xx' }), false, label + ' sibling');
+    assert.deepEqual(Array.from(host.nodeHitRects, r => r.key),
+      [command && cmd.key, step && tool.key].filter(Boolean), label + ' hit regions');
+  };
+  apply();
+  verify(true, true, 'confirmed');
+  assert.equal(view.stepMinHeight({ id: 'x' }), 76);
+  assert.equal(view.stepMinHeight({ id: 'xx' }), 0);
+  assert.equal(host.nodeHitRects[1].height, 30, 'contentHeight must never replace the host hit rectangle');
+  assert.deepEqual(Array.from(reports.at(-1)[3]), [0, 76], 'missing contentHeight defaults to zero');
+  apply();
+  assert.equal(reports.length, 1, 'unchanged projection must not refresh the native list');
+  apply({ nodeAnchors: [{ ...tool, contentHeight: 999 }, { ...cmd, contentHeight: 42.5 }] });
+  assert.deepEqual(Array.from(reports.at(-1)[3]), [43, 720], 'height-only updates follow key order and bounds');
+  host.setNodeHitRects([], false);
+  verify(false, false, 'pending geometry');
+  assert.equal(view.stepMinHeight({ id: 'x' }), 720, 'a pending resize must not collapse the measured row');
+  apply({ nodeAnchors: [cmd] });
+  verify(true, false, 'missing tool owner');
+  apply({ seatSlotNames: [{ kind: 'tool-node' }] });
+  verify(false, true, 'unregistered command family');
+  for (const field of ['x', 'y', 'width', 'height']) {
+    apply({ nodeAnchors: [{ ...cmd, [field]: cmd[field] + 1, contentHeight: cmd.height }, tool] });
+    verify(false, true, 'displaced ' + field);
+  }
+  for (const bad of [{ sessionId: 'other' }, { nodeAnchorSessionId: 'other' },
+    { nodeGeometryVersion: 'lane-0' }, { nodeGeometryVersion: '' }, { ready: false }, { nodeAnchors: [] }]) {
+    apply();
+    apply(bad);
+    verify(false, false, 'revoke ' + JSON.stringify(bad));
+  }
+  apply();
+  view.shiftNodeLaneRects(50);
+  assert.deepEqual(Array.from(view.projectedNodeKeys), [], 'scroll must immediately restore native rows');
+  view.acceptNodeProjection(...reports.at(-1));
+  assert.deepEqual(Array.from(view.projectedNodeKeys), [], 'late old geometry must not hide a row');
+  host.nodeGeometry = geometry;
+  host.nodeRects = JSON.parse(geometry).rects;
+  assert.deepEqual(host.nodeRects.map(row => row.key), [tool.key], 'scrolled-off command must be pruned');
+  const moved = { ...host.nodeRects[0], contentHeight: 76 };
+  apply({ nodeAnchors: [moved] });
+  verify(false, false, 'geometry not yet pushed');
+  host.nodeGeometryPushed = geometry;
+  host.nodeGeometryPushedVersion = 'lane-2';
+  apply({ nodeAnchors: [moved] });
+  verify(false, false, 'old version on new geometry');
+  apply({ nodeAnchors: [moved], nodeGeometryVersion: 'lane-2' });
+  verify(false, true, 'fresh tool projection');
+  apply({ nodeAnchors: [], nodeGeometryVersion: 'lane-2' });
+  verify(false, false, 'confirmed withdrawal');
+  assert.equal(view.stepMinHeight({ id: 'x' }), 0, 'withdrawal releases the reserved height');
+  view.acceptNodeProjection('other', [tool.key], geometry, [76], true);
+  assert.equal(view.stepProjected({ id: 'x' }), false, 'foreign callback');
+  view.acceptNodeProjection('s', [cmd.key, '9:tool-callremoved'], geometry, [40, 80], true);
+  assert.equal(view.projectedNodeKeys.length, 0, 'unmounted and scrolled-off rows stay native');
+  view.snapshot.sessionId = 'other';
+  view.acceptNodeProjection('s', [tool.key], geometry, [76], true);
+  assert.equal(view.stepProjected({ id: 'x' }), false, 'session switch in flight');
+  view.clearNodeLaneRects();
+  view.acceptNodeProjection('s', [cmd.key], initial, [80], true);
+  assert.equal(view.commandProjected('x'), false, 'late projection after teardown');
+
+  view.snapshot.sessionId = 's';
+  view.nodeSeatSession = 's';
+  view.onNodeLaneSlots('s', []);
+  // An intermediate onDidScroll shift can be corrected by onAreaChange before the child
+  // sees a prop update. Identical coordinates still need a fresh layout identity.
+  view.onNodeLaneSlots('s', ['tool.call.images']);
+  const measureStep = () => {
+    view.recordNodeLaneStepRect('x', tool.x + view.nodePaneX, tool.y + view.nodePaneY, tool.width, tool.height);
+    if (view.nodePublishPending) view.publishNodeLaneRects();
+  };
+  let serial = 2;
+  const deliverGeometry = () => {
+    if (host.nodeGeometry === geometry) return;
+    host.nodeGeometry = host.nodeGeometryPushed = geometry;
+    host.nodeRects = JSON.parse(geometry).rects;
+    host.nodeGeometryPushedVersion = 'lane-' + (++serial);
+    host.setNodeHitRects([], false);
+  };
+  const pollTool = () => apply({ nodeGeometryVersion: host.nodeGeometryPushedVersion,
+    nodeAnchors: [{ ...tool, contentHeight: 76 }] });
+  measureStep();
+  deliverGeometry();
+  pollTool();
+  verify(false, true, 'initial tool-only projection');
+  for (const delta of [-5, 5]) {
+    view.shiftNodeLaneRects(delta);
+    assert.notEqual(geometry, host.nodeGeometry, 'scroll must publish an intermediate position');
+    measureStep();
+    assert.deepEqual(JSON.parse(geometry).rects, host.nodeRects, 'layout returns to the original coordinates');
+    assert.notEqual(geometry, host.nodeGeometry, 'coalesced scroll must still invalidate the old projection');
+    pollTool();
+    verify(false, false, 'old Web hits must be withdrawn when the parent rejects them');
+    deliverGeometry();
+    pollTool();
+    verify(false, true, 'settled tool must not double-paint after a coalesced scroll');
+    inspected.length = 0;
+    click.call(view, { id: 'x' });
+    click.call(view, { id: 'x', questionExit: {} });
+    assert.deepEqual(inspected, [], 'projected tool click must never expand the underlying native step');
+    click.call(view, { id: 'xx' });
+    assert.deepEqual(inspected, ['xx'], 'unprojected siblings remain interactive');
+    const { x, y, width, height } = tool;
+    assert.deepEqual(Array.from(view.projectedNodeRegions(), r => ({ ...r })), [{ x, y, width, height }]);
+    const stable = geometry;
+    measureStep();
+    assert.equal(geometry, stable, 'unchanged area must not mint another layout revision');
+    view.resetNodeProjection();
+    assert.equal(view.stepProjected({ id: 'x' }), true, 'a delayed watcher must not clear confirmed geometry');
+    view.projectedNodeKeys = [];
+    pollTool();
+    verify(false, true, 'unchanged Web hits must restore lost native projection state');
+  }
+  view.recordNodeLaneStepRect('x', 0, 0, 0, 0);
+  pollTool();
+  assert.equal(host.nodeHitRects.length, 0, 'a detached step must immediately release Web hits');
+  view.publishNodeLaneRects();
+  assert.equal(geometry, '');
+  assert.equal(view.stepProjected({ id: 'x' }), false, 'recycled step must return to native');
+  inspected.length = 0;
+  click.call(view, { id: 'x' });
+  assert.deepEqual(inspected, ['x'], 'a released tool must accept native clicks again');
+}
+
+function checkNativeLaneRegistration(paneSource, nativeSource) {
+  const methods = [
+    'nodeLaneAvailable(): boolean', 'resetNodeLaneSlots(): void',
+    'onNodeLaneSlots(session: string, names: string[]): void',
+    'publishNodeLaneRects(): void', 'shiftNodeLaneRects(offset: number): void',
+  ].map(signature => signature + ' {' + methodBodyOf(paneSource, 'private ' + signature + ' {') + '}');
+  const Lane = runInNewContext(stripTypeScriptTypes('class Lane {\n' + methods.join('\n') + '\n} Lane'),
+    { DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: 'node-lane' });
+  const rows = ['7:commandc', '9:tool-callt'].map(key => [key, { key, x: 0, y: 25, width: 100, height: 16 }]);
+  const pane = Object.assign(new Lane(), {
+    sessionId: 's', nodeSeatSession: 's', nodeSeatRects: new Map(rows), nodeGeometryJson: '', nodeLayoutRevision: 0,
+    nodeCommandEnabled: false, nodeToolEnabled: false, outlineHeight: 400,
+    userNodeProbeAvailable: () => true, showsNewSessionHero: () => false,
+  });
+  pane.onNodeLaneSlots('other', ['tool.call.images']);
+  assert.equal(pane.nodeLaneAvailable(), false, 'foreign registration must not mount a lane');
+  pane.onNodeLaneSlots('s', ['conversation.user.text']);
+  assert.equal(pane.nodeLaneAvailable(), false, 'no full page for unrelated registrations');
+  pane.shiftNodeLaneRects(5);
+  pane.shiftNodeLaneRects(5);
+  for (const slot of ['conversation.chat.commandview', 'tool.call.images', 'tool.call.toolview', 'tool.view.cordis']) {
+    pane.onNodeLaneSlots('s', [slot]);
+    assert.equal(pane.nodeLaneAvailable(), true, 'late registration must restore the lane');
+    const rects = JSON.parse(pane.nodeGeometryJson).rects;
+    assert.deepEqual(rects.map(rect => rect.key), [slot.startsWith('tool.') ? rows[1][0] : rows[0][0]],
+      'only the registered family may receive measured rows');
+    assert.equal(rects[0].y, 15, 'successive scroll deltas must both be applied');
+    pane.onNodeLaneSlots('s', []);
+    assert.equal(pane.nodeLaneAvailable(), false, 'withdrawal must unmount the lane');
+    assert.equal(pane.nodeGeometryJson, '', 'withdrawal must clear exported geometry');
+  }
+  pane.onNodeLaneSlots('s', ['tool.call.images']);
+  pane.resetNodeLaneSlots();
+  assert.equal(pane.nodeLaneAvailable(), false, 'epoch changes must suspend the lane');
+  assert.equal(pane.nodeGeometryJson, '');
+  assert.equal(nativeSource.split('this.nodeLaneMode() ? this.nodeLaneContainerHitMode() :').length - 1, 2,
+    'both outer lane containers must release the native hover target');
+  assert.ok(methodBodyOf(nativeSource, 'private nodeLaneContainerHitMode(): HitTestMode {')
+    .includes('this.bodyReady && this.nodeHitRects.length > 0 ? HitTestMode.Transparent : HitTestMode.None;'),
+    'empty lane containers must opt out of hit testing');
+  const restart = methodBodyOf(nativeSource, 'private restart(): void {');
+  assert.ok(restart.includes("this.seatSlotNamesReported = '';"), 'a new document must republish unchanged names');
+  assert.ok(nativeSource.includes("  'tool.view.cordis',"), 'native parser must accept the Cordis child slot');
+  assert.ok(nativeSource.includes("command && anchor.key.startsWith('7:command')") &&
+    nativeSource.includes("tool && anchor.key.startsWith('9:tool-call')"),
+    'native hit testing must recheck the registered family');
+}
+
+function attachLaneContribution(node, slot, module = 'third-party-qa') {
+  const wrapper = {
+    childElementCount: 1, textContent: '', module, slot, owner: node,
+    closest: selector => selector === '[data-chat-node-key]' ? wrapper.owner : null,
+    getAttribute: name => name === 'data-slot' ? wrapper.slot : name === 'data-plugin' ? wrapper.module : null,
+  };
+  node.querySelectorAll = selector => selector === '[data-slot][data-plugin]' ? [wrapper] : [];
+  return wrapper;
+}
+
+function bootNodeLane(source) {
+  const laneRootRef = {};
+  const seat = (kind, key) => {
+    const attrs = { 'data-chat-node-key': key, 'data-chat-flow-kind': kind };
+    const style = new Map();
+    return {
+      attrs,
+      closest: (selector) => selector === '[data-conversation-content]' ? laneRootRef.root : null,
+      style: {
+        setProperty: (name, value) => {
+          if (name === 'inset') { style.set('left', value); style.set('top', value); }
+          style.set(name, value);
+        },
+        removeProperty: (name) => { style.delete(name); },
+        get: (name) => style.get(name) ?? null,
+      },
+      getAttribute: (name) => (name in attrs ? attrs[name] : null),
+      setAttribute: (name, value) => { attrs[name] = String(value); },
+      removeAttribute: (name) => { delete attrs[name]; },
+    };
+  };
+  // 核心节点 key：命令 `7:command<id>`、工具 `9:tool-call<callId>`（`${kind.length}:${kind}${id}`）。
+  const commandSeat = seat('command', '7:commandc1');
+  const toolSeat = seat('tool-call', '9:tool-callt1');
+  const collisionSeat = seat('command', '7:commandc2');
+  // 同尾但**没有**核心前缀的旧 key：严格匹配下必须永远不命中。
+  const tailSeat = seat('command', 'c9');
+  const commandWrapper = attachLaneContribution(commandSeat, 'conversation.chat.commandview');
+  attachLaneContribution(toolSeat, 'tool.call.toolview');
+  attachLaneContribution(collisionSeat, 'conversation.chat.commandview');
+  const seats = [commandSeat, toolSeat, collisionSeat, tailSeat];
+  const laneQuery = (selector) => {
+    const match = /^\[data-chat-flow-kind="([^"]+)"\](.*)$/.exec(selector);
+    if (match === null) return [];
+    const needsGeometry = match[2].includes('[data-dshm-native-seat-geometry]');
+    return seats.filter((entry) => entry.attrs['data-chat-flow-kind'] === match[1] &&
+      (!needsGeometry || entry.attrs['data-dshm-native-seat-geometry'] !== undefined));
+  };
+  const activeSlots = new Set(['conversation.chat.commandview', 'tool.call.toolview']);
+  const state = boot(source, 'node-lane', {
+    conversationRootRef: laneRootRef,
+    ctx: {
+      slots: {
+        // 真实台账条目必须带外部 owner；`[{}]` 只表示“有条目”但无来源，按门禁不得算注册。
+        entriesOfSlot: (name) => (activeSlots.has(name)
+          ? [{ module: 'third-party-qa', options: {} }] : []),
+        entries: (name) => (activeSlots.has(name)
+          ? [{ module: 'third-party-qa', options: {} }] : []),
+        subscribe: () => () => {},
+      },
+    },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      innerHeight: 800,
+    },
+    querySelectorAll: laneQuery,
+  });
+  return { state, laneRootRef, laneQuery, commandSeat, toolSeat, collisionSeat, tailSeat, activeSlots, commandWrapper };
+}
+
+// Execute the generated ArkWeb push against the real client. Defer only delivery:
+// the DOM has already moved when the host receives a late acknowledgement.
+async function checkImmediateLane(source = original, surface = nativeSurface) {
+  const bounds = Object.fromEntries(Array.from(surface.matchAll(/const ([A-Z_]+): number = (\d+);/g),
+    match => [match[1], Number(match[2])]));
+  const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + projectionMethods(surface, [
+    'nodeLaneMode', 'nodeGeometryChanged', 'pushNodeGeometry', 'nodeGeometryScript', 'sendNodeGeometry',
+    'current', 'consume', 'nodeHitSessionExact', 'refreshNodeHitRects', 'setNodeHitRects', 'poll',
+    'nodeLaneContainerHitMode', 'webHitTest', 'overlayResponseRegion',
+  ]) + '\n} Host'), {
+    ...modeConstants, ...bounds, ...nodeSnapshotParsers(surface, bounds),
+    desktopNativePluginSurfaceMode: mode => mode, STATE_READY: 'ready', STATE_LOADING: 'loading',
+    HitTestMode: { Default: 'default', None: 'none', Transparent: 'transparent' },
+  });
+  const { state, activeSlots, commandSeat } = bootNodeLane(source);
+  const mode = 'node-lane';
+  const origin = 'https://client.example';
+  const url = origin + '/lane';
+  const rect = y => ({ key: '7:commandc1', x: 10, y, width: 100, height: 30 });
+  const payload = y => ({ sessionId: 's', mode, rects: y === null ? [] : [rect(y)] });
+  const receipt = state.api.setNodeGeometryAndSnapshot;
+  assert.equal(typeof receipt, 'function', 'a node lane must return immediate geometry receipts');
+  for (const version of [undefined, '', 'v'.repeat(65)]) {
+    assert.equal(receipt(payload(20), version), null, 'invalid receipt version');
+  }
+  for (const bad of [{ sessionId: 'other' }, { mode: 'tool-node' }]) {
+    assert.equal(receipt({ ...payload(20), ...bad }, 'lane-1'), null, 'foreign receipt payload');
+  }
+  const cleared = receipt(payload(null), 'lane-clear');
+  assert.equal(cleared.nodeGeometryVersion, 'lane-clear');
+  assert.equal(cleared.nodeAnchorSessionId, 's');
+  assert.equal(cleared.nodeAnchors.length, 0);
+
+  const jobs = [];
+  const projections = [];
+  let documentUrl = url;
+  const host = Object.assign(new Host(), {
+    mode, origin, sessionId: 's', alive: true, hostVisible: true, readyDoc: true, bodyReady: false,
+    busy: false, revision: 5, documentEpoch: 2, nodeGeometrySerial: 0, nodeGeometryInFlight: '',
+    nodeGeometryQueued: false, nodeGeometryPushed: '', nodeGeometryPushedVersion: '', nodeHitRects: [],
+    nodeAnchorVersion: '', nodeAnchorSession: '', nodeAnchors: [], nodeProjectionPending: false,
+    nodeProjectionHeights: [], acceptDocument: value => value === url,
+    composerSeatRectsChanged() {}, publishChatBodySlots() {}, publishComposerSeats() {},
+    shellSlotProbeMode: () => false, shellSlotMode: () => false, managerSlotMode: () => false,
+    inputTriggerMode: () => false, inputOverlayMode: () => false, snapshotScript: () => 'slow-poll',
+    onNodeProjection(session, keys) { projections.push(Array.from(keys)); },
+    isNodeProjectionCurrent: (session, geometry, hits) =>
+      session === host.sessionId && geometry === host.nodeGeometry &&
+      JSON.stringify(projections.at(-1) ?? []) === JSON.stringify(hits.map(row => row.key)),
+    controller: {
+      getUrl: () => documentUrl,
+      runJavaScript(script) {
+        return new Promise((resolve, reject) => jobs.push({ script, resolve, reject }));
+      },
+    },
+  });
+  const move = y => {
+    host.nodeGeometry = y === null ? '' : JSON.stringify(payload(y));
+    host.nodeGeometryChanged();
+  };
+  const verify = (y, reason) => {
+    const active = y !== null;
+    assert.equal(host.webHitTest(), active ? 'default' : 'none', reason);
+    assert.equal(host.nodeLaneContainerHitMode(), active ? 'transparent' : 'none', reason);
+    assert.deepEqual(projections.at(-1) ?? [], active ? [rect(y).key] : [], reason);
+    const area = host.overlayResponseRegion();
+    if (active) assert.deepEqual(Array.from(area, r => ({ ...r })), [{ x: 10, y, width: 100, height: 30 }], reason);
+    else assert.equal(area.width * area.height, 0, reason);
+  };
+  const take = () => {
+    assert.equal(jobs.length, 1, 'one geometry push in flight, no extra poll or intermediate frame');
+    return jobs.shift();
+  };
+  const run = (job, edit = result => result, href = url) => {
+    const window = { location: { origin, href } };
+    window.top = window;
+    window.__DSHM_NATIVE_PLUGIN_SURFACE__ = { ...state.api,
+      setNodeGeometryAndSnapshot: (geometry, version) => edit(receipt(geometry, version)) };
+    return runInNewContext(job.script, { window, globalThis: window }, { timeout: 1000 });
+  };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  move(20);
+  const initial = take();
+  assert.equal(run(initial, value => value, url + '/other'), '', 'wrong document URL must not run the page update');
+  assert.equal(commandSeat.style.get('top'), null);
+  const result = run(initial);
+  const report = JSON.parse(result);
+  assert.equal(report.nodeGeometryVersion, host.nodeGeometryPushedVersion);
+  assert.equal(report.nodeAnchorSessionId, 's');
+  assert.deepEqual(report.nodeAnchors, [rect(20)], 'receipt must describe a real DOM anchor');
+  assert.ok(report.seatSlotNames.some(slot => slot.kind === 'command-view' &&
+    slot.name === 'conversation.chat.commandview'), 'receipt must include the registered command family');
+  const pendingPoll = host.poll();
+  assert.equal(jobs.length, 0, 'poll must not race an in-flight geometry push');
+  await pendingPoll;
+  assert.equal(commandSeat.style.get('top'), '20px');
+  verify(null, 'no hits before the first receipt');
+  initial.resolve(result);
+  await flush();
+  verify(20, 'the first receipt must activate its row without waiting for a poll');
+
+  const poll = host.poll();
+  const stalePoll = take();
+  assert.equal(stalePoll.script, 'slow-poll');
+  move(30);
+  const moving = take();
+  const late = run(moving);
+  verify(null, 'scroll must immediately revoke old hits');
+  move(40);
+  move(50);
+  assert.equal(jobs.length, 0, 'intermediate scroll updates must coalesce');
+  const mark = projections.length;
+  moving.resolve(late);
+  await flush();
+  assert.equal(projections.slice(mark).some(keys => keys.length), false, 'late geometry must never flash');
+  verify(null, 'old receipt while latest geometry is pending');
+  const latest = take();
+  const current = run(latest);
+  assert.equal(commandSeat.style.get('top'), '50px', 'only the newest geometry should be resent');
+  latest.resolve(JSON.stringify(current));
+  await flush();
+  verify(50, 'latest quoted receipt');
+  stalePoll.resolve(result);
+  await poll;
+  verify(50, 'out-of-order poll must not revoke the current projection');
+  const interrupted = host.poll();
+  const delayedFailure = take();
+  move(55);
+  const next = take();
+  next.resolve(run(next));
+  await flush();
+  verify(55, 'another scroll receipt');
+  delayedFailure.reject(new Error('old page failed'));
+  await interrupted;
+  verify(55, 'a stale failed poll must not release the new projection');
+  move(null);
+  verify(null, 'empty geometry immediately releases the row');
+  const clear = take();
+  clear.resolve(run(clear));
+  await flush();
+  verify(null, 'confirmed empty geometry');
+
+  let y = 60;
+  for (const [reason, edit] of [
+    ['wrong version', r => ({ ...r, nodeGeometryVersion: 'lane-0' })],
+    ['empty version', r => ({ ...r, nodeGeometryVersion: '' })],
+    ['wrong mode', r => ({ ...r, mode: 'tool-node' })],
+    ['wrong session', r => ({ ...r, sessionId: 'other' })],
+    ['foreign owner', r => ({ ...r, nodeAnchorSessionId: 'other' })],
+    ['unregistered', r => ({ ...r, seatSlotNames: [] })],
+    ['page error', r => ({ ...r, error: 'assistant-actions-history-failed' })],
+    ['missing anchors', r => ({ ...r, nodeAnchors: [] })],
+    ['misaligned', r => ({ ...r, nodeAnchors: [{ ...rect(y), x: 42 }] })],
+    ['wrong key', r => ({ ...r, nodeAnchors: [{ ...rect(y), key: '7:commandc2' }] })],
+    ['too many anchors', r => ({ ...r, nodeAnchors: Array(33).fill(rect(y)) })],
+    ['no receipt', () => null],
+  ]) {
+    move(++y);
+    const request = take();
+    request.resolve(run(request, edit));
+    await flush();
+    verify(null, reason);
+  }
+  move(++y);
+  const navigated = take();
+  const pending = run(navigated);
+  documentUrl = url + '/other';
+  navigated.resolve(pending);
+  await flush();
+  verify(null, 'a changed document URL invalidates an otherwise current receipt');
+  documentUrl = url;
+  move(++y);
+  take().reject(new Error('ArkWeb navigation'));
+  await flush();
+  verify(null, 'failed page execution must preserve native fallback');
+  activeSlots.clear();
+  move(++y);
+  const unregistered = take();
+  unregistered.resolve(run(unregistered));
+  await flush();
+  verify(null, 'withdrawal of all registered owners');
+  activeSlots.add('conversation.chat.commandview');
+  move(++y);
+  const recovered = take();
+  recovered.resolve(run(recovered));
+  await flush();
+  verify(y, 'fresh receipt after recovery');
+  move(++y);
+  const abandoned = take();
+  const oldSession = run(abandoned);
+  host.sessionId = 'other';
+  host.documentEpoch++;
+  abandoned.resolve(oldSession);
+  await flush();
+  verify(null, 'late acknowledgement after a session change');
+  for (const stop of state.cleanups) stop();
+  assert.equal(receipt(payload(20), 'lane-after-dispose'), null, 'a disposed lane must reject pushes');
 }
 
 function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource = conversationPane,
@@ -11884,58 +12939,7 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
     'a seat without native geometry must stay hidden');
 
   // ── 2. 页面运行期：双匹配 / 清除 / 末段 key ────────────────────────────
-  const laneRootRef = {};
-  const seat = (kind, key) => {
-    const attrs = { 'data-chat-node-key': key, 'data-chat-flow-kind': kind };
-    const style = new Map();
-    return {
-      attrs,
-      closest: (selector) => selector === '[data-conversation-content]' ? laneRootRef.root : null,
-      style: {
-        setProperty: (name, value) => { style.set(name, value); },
-        removeProperty: (name) => { style.delete(name); },
-        get: (name) => style.get(name) ?? null,
-      },
-      getAttribute: (name) => (name in attrs ? attrs[name] : null),
-      setAttribute: (name, value) => { attrs[name] = String(value); },
-      removeAttribute: (name) => { delete attrs[name]; },
-    };
-  };
-  // 核心节点 key：命令 `7:command<id>`、工具 `9:tool-call<callId>`（`${kind.length}:${kind}${id}`）。
-  const commandSeat = seat('command', '7:commandc1');
-  const toolSeat = seat('tool-call', '9:tool-callt1');
-  const collisionSeat = seat('command', '7:commandc2');
-  // 同尾但**没有**核心前缀的旧 key：严格匹配下必须永远不命中。
-  const tailSeat = seat('command', 'c9');
-  const seats = [commandSeat, toolSeat, collisionSeat, tailSeat];
-  const laneQuery = (selector) => {
-    const match = /^\[data-chat-flow-kind="([^"]+)"\](.*)$/.exec(selector);
-    if (match === null) return [];
-    const needsGeometry = match[2].includes('[data-dshm-native-seat-geometry]');
-    return seats.filter((entry) => entry.attrs['data-chat-flow-kind'] === match[1] &&
-      (!needsGeometry || entry.attrs['data-dshm-native-seat-geometry'] !== undefined));
-  };
-  const state = boot(source, 'node-lane', {
-    conversationRootRef: laneRootRef,
-    ctx: {
-      slots: {
-        // 真实台账条目必须带外部 owner；`[{}]` 只表示“有条目”但无来源，按门禁不得算注册。
-        entriesOfSlot: (name) => (name === 'conversation.chat.commandview' || name === 'tool.call.toolview'
-          ? [{ module: 'third-party-qa', options: {} }] : []),
-        entries: (name) => (name === 'conversation.chat.commandview' || name === 'tool.call.toolview'
-          ? [{ module: 'third-party-qa', options: {} }] : []),
-        subscribe: () => () => {},
-      },
-    },
-    globals: {
-      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
-      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
-      setTimeout: () => 1,
-      clearTimeout: () => {},
-      innerHeight: 800,
-    },
-    querySelectorAll: laneQuery,
-  });
+  const { state, laneRootRef, laneQuery, commandSeat, toolSeat, collisionSeat, tailSeat, activeSlots, commandWrapper } = bootNodeLane(source);
   assert.equal(state.api.mode, 'node-lane', 'the lane document must report its own mode');
   let snapshot = state.api.snapshot();
   assert.equal(snapshot.ready, true, 'a registered lane with seats must be ready');
@@ -12012,6 +13016,24 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
     'all three colliding rects must be reported under their own exact keys');
   assert.equal(new Set(snapshot.nodeAnchors.map((anchor) => anchor.key)).size, 3,
     'the anchored snapshot must keep every node key distinct');
+
+  // 同族另一行保留，只有真实渲染且归属正确的行可接管原生交互。
+  const anchoredKeys = () => Array.from(state.api.snapshot().nodeAnchors, item => item.key).sort();
+  activeSlots.delete('tool.call.toolview');
+  assert.deepEqual(anchoredKeys(), ['7:commandc1', '7:commandc2'], 'command-only must leave tool rows native');
+  activeSlots.add('tool.call.toolview');
+  activeSlots.delete('conversation.chat.commandview');
+  assert.deepEqual(anchoredKeys(), ['9:tool-callt1'], 'tool-only must leave command rows native');
+  activeSlots.add('conversation.chat.commandview');
+  for (const [field, bad] of [['childElementCount', 0], ['owner', collisionSeat], ['module', 'another-plugin'],
+    ['slot', 'tool.call.toolview']]) {
+    const saved = commandWrapper[field];
+    commandWrapper[field] = bad;
+    assert.deepEqual(anchoredKeys(), ['7:commandc2', '9:tool-callt1'], 'invalid wrapper must release exactly its row: ' + field);
+    assert.equal(commandSeat.style.get('left'), null, 'revoked row must not retain fixed geometry');
+    commandWrapper[field] = saved;
+    assert.equal(anchoredKeys().length, 3, 'restored content must re-anchor without a scroll');
+  }
 
   // 回收：少一条矩形（滚出屏 / 行复用 / 折叠收起到别处）⇒ 那条 seat 立刻失去 inline 几何。
   assert.equal(state.api.setNodeGeometry({ sessionId: 's', mode: 'node-lane',
@@ -12098,10 +13120,13 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
     'the pane must not mount a separate command-view web');
   assert.ok(!paneSource.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_TOOL_NODE,'),
     'the pane must not mount a separate tool-node web');
-  assert.ok(paneSource.includes('nodeGeometry: this.nodeGeometryJson,'),
+  assert.ok(paneSource.includes('nodeGeometry: this.nodeGeometryJson })'),
     'the pane must hand the measured geometry down to the lane');
-  assert.ok(paneSource.includes('onNodeSlots: (kinds: string[]): void => { this.onNodeLaneSlots(kinds); }'),
-    'the pane must gate the lane on the real registration signal');
+  const probe = paneSource.slice(paneSource.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,'),
+    paneSource.indexOf('if (this.nodeLaneAvailable()) {'));
+  assert.ok(probe.includes('this.onNodeLaneSlots(session, names);'),
+    'the persistent probe must gate the lane with session-bound names');
+  checkNativeLaneRegistration(paneSource, nativeSource);
   assert.ok(paneSource.includes('  private recordNodeLaneRect(cell: DesktopTranscriptListItem, area: Area): void {'),
     'the pane must record each real row rect from onAreaChange');
   // 命令 / 工具核心 key 编码：`${kind.length}:${kind}${id}`，不再用宿主私有 `command:<会话>:<id>`。
