@@ -33,6 +33,28 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     return { node: node, items: items, labels: labels };
   }
 
+  // 系统材质不可用时保留 Web 菜单。单独创建按钮，绝不复用登录/退出按钮的事件。
+  function addAbout(trigger, menu) {
+    var b = window.__DSHM_BRIDGES__;
+    if (!b || typeof b.openProjectAbout !== 'function' || menu.node.querySelector('[data-dshm-about]')) return;
+    var last = menu.items[menu.items.length - 1];
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.className = menu.items[0].className;
+    item.setAttribute('role', 'menuitem');
+    item.setAttribute('data-dshm-about', '');
+    var label = document.createElement('span');
+    label.className = last.querySelector('span[class*="itemLabel"]').className;
+    label.textContent = '关于本项目';
+    item.appendChild(label);
+    item.addEventListener('click', function (event) {
+      event.stopPropagation();
+      if (trigger.getAttribute('aria-expanded') === 'true') trigger.click();
+      b.openProjectAbout();
+    });
+    last.after(item);
+  }
+
   function whenOpen(trigger, before, visit, frames) {
     requestAnimationFrame(function () {
       if (!trigger.isConnected) { return; }
@@ -52,13 +74,13 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     var id = ++requestId;
     whenOpen(trigger, before, function (menu) {
       if (id !== requestId || active) { return; }
-      var rect = menu.node.getBoundingClientRect();
+      var rect = trigger.getBoundingClientRect();
       var accepted = false;
       try {
         accepted = b.openWebAccountMenu(id, Math.max(0, rect.left) / window.innerWidth,
           Math.max(0, rect.top) / window.innerHeight, menu.labels[0], menu.labels[1], menu.labels[2]) === true;
-      } catch (e) { return; }
-      if (!accepted) { return; }
+      } catch (e) { accepted = false; }
+      if (!accepted) { addAbout(trigger, menu); return; }
       active = { id: id, trigger: trigger, menu: menu, visibility: menu.node.style.visibility };
       menu.node.style.visibility = 'hidden';
     }, 4);
@@ -72,7 +94,8 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       entry.menu.node.style.visibility = entry.visibility;
       if (!entry.trigger.isConnected) { return; }
       if (entry.menu.node.isConnected && entry.trigger.getAttribute('aria-expanded') === 'true') {
-        if (action === -1) { entry.trigger.click(); }
+        if (action === -2) { addAbout(entry.trigger, entry.menu); }
+        else if (action === -1) { entry.trigger.click(); }
         else if (action >= 0) {
           var item = entry.menu.items[action];
           if (item && item.isConnected && !item.disabled && item.getAttribute('aria-disabled') !== 'true') { item.click(); }
@@ -83,7 +106,9 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       // Some Web versions dismiss the source menu when native focus moves.
       var before = Array.from(document.querySelectorAll(menuSelector));
       entry.trigger.click();
-      if (action >= 0) {
+      if (action === -2) {
+        whenOpen(entry.trigger, before, function (menu) { addAbout(entry.trigger, menu); }, 4);
+      } else if (action >= 0) {
         whenOpen(entry.trigger, before, function (menu) {
           if (requestId === id && menu.labels.join('\\n') === entry.menu.labels.join('\\n') && menu.items[action]) {
             menu.items[action].click();
