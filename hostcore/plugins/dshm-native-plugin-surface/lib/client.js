@@ -5244,6 +5244,31 @@ function conversationContentNodeHidden(node) {
 	return false;
 }
 
+/**
+ * 节点自身或其祖先是否为原版 ChatGroupSeat 的过程子层（data-step-process-content）。
+ * 原版 ChatGroupSeat.tsx:206 的 process 展开体同时带 data-chat-flow=""，
+ * 但它不是 ChatView.tsx:250 的消息列，不能计入消息列唯一性。
+ */
+function conversationNodeInProcessContent(node) {
+	if (node === null || node === undefined) return false;
+	let current = node;
+	let steps = 0;
+	while (current !== null && current !== undefined && steps < 256) {
+		steps += 1;
+		let marked = false;
+		try {
+			marked = typeof current.hasAttribute === 'function'
+				? current.hasAttribute('data-step-process-content')
+				: (typeof current.getAttribute === 'function' && current.getAttribute('data-step-process-content') !== null);
+		} catch (error) { marked = false; }
+		if (marked) return true;
+		let parent = null;
+		try { parent = current.parentElement !== undefined ? current.parentElement : null; } catch (error) { parent = null; }
+		current = parent;
+	}
+	return false;
+}
+
 /** 节点是否归属于给定正文根（按 closest 排除嵌套子会话根里的节点）。 */
 function conversationNodeOwnedByRoot(node, root) {
 	if (node === null || node === undefined || root === null || root === undefined) return false;
@@ -5260,8 +5285,12 @@ function queryConversationRoot(root, selector) {
 	let list = null;
 	try { list = root.querySelectorAll(selector); } catch (error) { return out; }
 	if (list === null || list === undefined) return out;
+	// 消息列查询额外排除过程子层：原版 ChatGroupSeat.tsx:206 的 process 内容层也带
+	// data-chat-flow=""，只有 ChatView 的真实消息列才计入唯一性。
+	const isChatFlowColumnQuery = selector === '[data-chat-flow]';
 	for (const node of list) {
 		if (!conversationNodeOwnedByRoot(node, root)) continue;
+		if (isChatFlowColumnQuery && conversationNodeInProcessContent(node)) continue;
 		out.push(node);
 	}
 	return out;
@@ -5937,10 +5966,41 @@ const REGION_SPECS = Object.freeze({
 });
 
 const REGION_MODES = Object.freeze(Object.keys(REGION_SPECS));
-/** `html[mode]<suffix>` 的联合选择器；suffix 自带花括号，逐模式展开。 */
-function regionRule(suffix) {
-	return REGION_MODES.map((mode) => 'html[' + MODE_ATTR + '="' + mode + '"]' + suffix).join(',');
+/** 选择器是否含顶层逗号（忽略属性 / 伪类括号与引号内部）。 */
+function regionRuleHasTopLevelComma(selector) {
+	let depth = 0;
+	let quote = '';
+	for (let index = 0; index < selector.length; index += 1) {
+		const ch = selector[index];
+		if (quote.length > 0) {
+			if (ch === quote && selector[index - 1] !== '\\') quote = '';
+			continue;
+		}
+		if (ch === '"' || ch === "'") { quote = ch; continue; }
+		if (ch === '[' || ch === '(') { depth += 1; continue; }
+		if (ch === ']' || ch === ')') { depth = Math.max(0, depth - 1); continue; }
+		if (ch === ',' && depth === 0) return true;
+	}
+	return false;
 }
+/**
+ * `html[mode]<suffix>` 的联合选择器；suffix 自带花括号，逐模式展开。
+ * 逗号分隔的选择器整体包进 `:is()`：每个模式前缀只作用于整个选择器列表，
+ * 杜绝 `A,B` 只给第一项加前缀导致尾项泄漏到其它模式 / 普通页面。
+ */
+function regionRule(suffix) {
+	const cut = suffix.indexOf('{');
+	const raw = cut < 0 ? suffix : suffix.slice(0, cut);
+	const block = cut < 0 ? '' : suffix.slice(cut);
+	const trimmed = raw.trim();
+	const selector = trimmed.length > 0 && regionRuleHasTopLevelComma(trimmed)
+		? ' :is(' + trimmed + ')' : raw;
+	return REGION_MODES.map((mode) => 'html[' + MODE_ATTR + '="' + mode + '"]' + selector).join(',') + block;
+}
+
+/** 消息流缺口专用作用域：仅 html 正文模式且真实 chat-flow 目标在屏时才生效。 */
+const CHAT_FLOW_BODY_SCOPE = 'html[' + MODE_ATTR + '="' + MODE_CONVERSATION_BODY
+	+ '"]:has([data-dshm-native-chat-flow-target])';
 
 const CSS = [
 	'.dshmNativeSurface_root{position:fixed;inset:0;z-index:80;box-sizing:border-box;display:flex;flex-direction:column;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;background:var(--dsw-alias-bg-base,#f5f6f8);color:var(--dsw-alias-label-primary,#1f2328);font-family:var(--dsw-font-family)}',
@@ -6047,6 +6107,7 @@ const CSS = [
 	// ── 会话整域回退面：只让命中槽的真原版子树可见，并把它固定到视口 ──────────
 	// 与 session-header / sidebar-more 同一条纪律：用 visibility 而不是 display，
 	// stock 的布局与测量一并不变；命中子树自身恢复可见后整块落在视口里。
+	// 整域回退面基础样式：与 hostcore baseline 行为一致（header 模式只共享这些规则）。
 	regionRule('{background:transparent!important}'),
 	regionRule(' body{background:transparent!important;visibility:hidden!important;margin:0!important;overflow:hidden!important}'),
 	// 非目标节点显式隔离：原版子元素自带 visibility:visible 时会穿透 body 的隐藏层。
@@ -6065,7 +6126,54 @@ const CSS = [
 		'top:0!important;left:0!important;right:0!important;bottom:0!important;margin:0!important;padding:0!important;' +
 		'transform:none!important;width:auto!important;height:auto!important;max-width:none!important;' +
 		'max-height:none!important;overflow:auto!important;visibility:visible!important;pointer-events:auto!important;' +
-		'background:var(--dsw-alias-bg-base,#fff)!important;z-index:2147483000!important}')
+		'background:var(--dsw-alias-bg-base,#fff)!important;z-index:2147483000!important}'),
+	// ── 消息流缺口：以下规则全部严格限定为 html 正文模式且存在 [data-dshm-native-chat-flow-target] ──
+	// 不进入 regionRule，因此 conversation-header 与普通页面逐条不命中；选择器列表用 :is() 包住防逗号泄漏。
+	// 目标存在时，body 与目标祖先必须是可见语义（原版 useTextInteraction 的 available() 会逐级检查
+	// visibility）；祖先用 display:contents 去掉自身盒，既不算外部可见内容，也不改变目标的包含块
+	// （其它整域目标仍 fixed 到视口；消息流 .scroll 目标见下方 absolute 规则）。
+	CHAT_FLOW_BODY_SCOPE + ' body{visibility:visible!important}',
+	CHAT_FLOW_BODY_SCOPE + ' body *:has([data-dshm-native-chat-flow-target]){overflow:visible!important;clip-path:none!important;' +
+		'mask-image:none!important;-webkit-mask-image:none!important;transform:none!important;' +
+		'perspective:none!important;filter:none!important;backdrop-filter:none!important;' +
+		'contain:none!important;container-type:normal!important;content-visibility:visible!important;will-change:auto!important;' +
+		'display:contents!important;visibility:visible!important}',
+	// 会话消息流缺口：目标就是原版 ChatView 的滚动容器（.scroll），不是 flow 锚点本身。
+	// 沿用原版滚动与列内布局，保留原版 padding 与选区弹层的绝对定位包含块；只把外层视口交给原生实测区域。
+	// 目标用 position:absolute + z-index:auto（fixed 会让嵌入侧文本改用灰度抗锯齿），
+	// 并保留原版 bg-base 不透明背景；其它整域目标仍走 fixed。
+	CHAT_FLOW_BODY_SCOPE + ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target]{display:block!important;position:absolute!important;' +
+		'top:0!important;left:0!important;right:0!important;bottom:0!important;margin:0!important;box-sizing:border-box!important;' +
+		// 嵌入的是原版 .scroll（外层 .scrollBody 不参与嵌入）：不再叠加 .scrollBody 的右侧 2px / 稳定 gutter / end-inset；
+		// 顶部/底部仍为原版 .scroll 的 16px，不叠加原生 composer 高度。
+		'padding:16px calc(var(--dsh-composer-side-clearance, 16px) + 16px)!important;' +
+		'transform:none!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;' +
+		'overflow-x:clip!important;overflow-y:auto!important;overscroll-behavior:contain!important;' +
+		'-webkit-overflow-scrolling:touch;touch-action:pan-y;visibility:visible!important;pointer-events:auto!important;' +
+		'background:var(--dsw-alias-bg-base,#fff)!important;z-index:auto!important}',
+	// 原版代码块横幅（.bannerWrap，position:sticky+z-index）在合成滚动的外层 .scrollBody 中独立成层，
+	// 文字为灰度抗锯齿；嵌入侧 .scroll 自身成为滚动容器后该层未合成，文字变回 RGB 子像素。
+	// 只把流目标里承载原版横幅的 sticky 包装层提升为独立合成层，复现原版栅格化，不改变 sticky 定位。
+	CHAT_FLOW_BODY_SCOPE + ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target] *:has(> [data-code-block-banner]){transform:translateZ(0)!important}',
+	// 原版 .scrollBody 的滚动条轨道上下各缩进 2px（ConversationRoot.module.css:582-586），只命中消息流滚动目标。
+	CHAT_FLOW_BODY_SCOPE + ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target]::-webkit-scrollbar-track{margin:2px!important}',
+	// 目标外兄弟节点（原版 composer seat / 标题 chrome）即便 visibility:hidden 仍占布局，
+	// 原版 useTextInteraction.visibleBounds() 会用 composer 矩形扣减选区下界而收起选区弹层；
+	// 在消息流作用域内用 display:none 整体移出布局。只列原版锚点，不列 textarea/contenteditable，
+	// 避免误伤第三方自己的输入控件；:is() 保证逗号列表整体受作用域约束，非 flow / 标题模式不命中。
+	CHAT_FLOW_BODY_SCOPE + ' :is(' +
+		'[data-composer-seat],' +
+		'[data-conversation-region="composer"],' +
+		'[data-slot="conversation.composer"],' +
+		'[data-slot="conversation.composer.bar"],' +
+		'[data-slot="conversation.header"],' +
+		'[data-slot="conversation.session.header"],' +
+		'[data-conversation-header-leading],' +
+		'[data-dshm-session-header-utilities],' +
+		'[data-conversation-header-corner],' +
+		'[data-conversation-tabs],' +
+		'[data-slot="conversation.session.header.actions"]' +
+		'){display:none!important;visibility:hidden!important}'
 ].join('');
 
 /* ── 会话整域回退面：选座、标记与快照 ─────────────────────────────────────── */
@@ -6089,7 +6197,8 @@ const region = {
 	error: '',
 	opened: false,
 	deadline: 0,
-	target: null
+	target: null,
+	ctx: null
 };
 
 /**
@@ -6312,27 +6421,235 @@ function firstRegionSlot(spec, sessionId) {
 	return null;
 }
 
-/** 摘掉选座标记（只动自己打的属性）。 */
+/** 会话消息流缺口的三个真实第三方槽位（仅记录契约里的真实槽名）。 */
+const CHAT_FLOW_SLOT = 'conversation.chat.flow';
+const TEXT_INTERACTION_SLOT = 'conversation.chat.text-interaction';
+const MARKDOWN_FENCE_SLOT = 'conversation.chat.markdown.fence';
+/** 消息流目标自有标记：只有原版 ChatView 的滚动容器会由本插件打上（与 region 标记并存）。 */
+const CHAT_FLOW_TARGET_ATTR = 'data-dshm-native-chat-flow-target';
+/** 原版 ChatView 消息列稳定锚点（ChatView.tsx:250）。 */
+const CHAT_FLOW_COLUMN_SELECTOR = '[data-chat-flow]';
+
+/** 台账槽位服务：优先显式 ctx.slots，其次 apply() 捕获的只读 slotLedger。 */
+function regionLedgerSlots(ctx) {
+	if (ctx !== null && ctx !== undefined && typeof ctx === 'object') {
+		if (ctx.slots !== null && ctx.slots !== undefined && typeof ctx.slots === 'object') return ctx.slots;
+		if (typeof ctx.entriesOfSlot === 'function' || typeof ctx.entries === 'function') return ctx;
+	}
+	return slotLedger;
+}
+
+function entryModuleId(entry) {
+	if (entry === null || entry === undefined || typeof entry !== 'object') return '';
+	return typeof entry.module === 'string' ? entry.module : '';
+}
+
+/**
+ * 槽位真实胜出条目：只认 entriesOfSlot()（每格胜出者，已按最小 priority / 存活态裁决）。
+ *
+ * 缺少该方法、抛错或返回值不可迭代时一律返回空数组（原生兜底）：绝不回退原始 entries()
+ * 重算胜者——原始台账含未胜出 / 已 abdicated 条目，且脱离 stock 内部裁决状态，
+ * 凭 priority 猜出来的「胜者」没有依据，会把未生效注册误当第三方点亮。
+ * abdicated 条目同样剔除（合成桩显式标记）。
+ */
+function slotWinningEntries(ctx, name, kind) {
+	if (typeof kind !== 'string') return [];
+	const slots = regionLedgerSlots(ctx);
+	if (slots === null || slots === undefined) return [];
+	if (typeof slots.entriesOfSlot !== 'function') return [];
+	let winners = null;
+	try { winners = slots.entriesOfSlot(name); } catch (error) { return []; }
+	if (winners === null || winners === undefined || typeof winners === 'string'
+		|| typeof winners[Symbol.iterator] !== 'function') return [];
+	try {
+		return Array.from(winners).filter((entry) => entry !== null && entry !== undefined
+			&& typeof entry === 'object' && entry.abdicated !== true);
+	} catch (error) {
+		return [];
+	}
+}
+
+/** 槽位胜出项里的首个第三方模块 id；官方随包/stock 前缀与未声明一律空串。 */
+function thirdPartySlotPlugin(ctx, name, kind) {
+	const entries = slotWinningEntries(ctx, name, kind);
+	for (const entry of entries) {
+		const moduleId = entryModuleId(entry);
+		if (!isThirdPartyModule(moduleId)) continue;
+		if (!isExternalWebModule(moduleId)) continue;
+		return moduleId;
+	}
+	return '';
+}
+
+function regionAttrOf(node, name) {
+	if (node === null || node === undefined || typeof node.getAttribute !== 'function') return '';
+	try {
+		const value = node.getAttribute(name);
+		return typeof value === 'string' ? value : '';
+	} catch (error) { return ''; }
+}
+
+function regionChildCount(node) {
+	try { return node !== null && node !== undefined && typeof node.childElementCount === 'number' ? node.childElementCount : 0; } catch (error) { return 0; }
+}
+
+function regionHasContent(node) {
+	if (node === null || node === undefined) return false;
+	if (regionChildCount(node) > 0) return true;
+	try { return typeof node.textContent === 'string' && node.textContent.trim().length > 0; } catch (error) { return false; }
+}
+
+/**
+ * 原版 ChatView 的滚动容器：消息列 [data-chat-flow] 的最近滚动祖先（真实 DOM 为
+ * .root[data-conversation-overscroll] > .scroll > .column[data-chat-flow] 的 .scroll）。
+ * 只在目标会话正文根子树内向上找；优先按计算样式 overflow-y 核验，无样式环境退回列的直接父节点。
+ */
+function chatFlowScrollContainer(column, root) {
+	if (column === null || column === undefined || root === null || root === undefined) return null;
+	// 只认消息列 [data-chat-flow] 的直接父节点：ChatView 的 .scroll 就是消息流滚动容器。
+	// 会话正文外层还有一个滚动宿主 .scrollBody[data-conversation-scroll]（同时包含原生
+	// 输入区 composerSeat）；绝不能沿计算样式向上走到它，否则会把 Web 输入区和正文一起嵌入。
+	// 也不能依赖计算样式（首次检查时样式可能未就绪，且宿主内 .scroll 的 overflow-y 为 visible）。
+	let parent = null;
+	try { parent = column.parentElement !== undefined ? column.parentElement : null; } catch (error) { parent = null; }
+	if (parent === null || parent === root) return null;
+	let inside = false;
+	try { inside = typeof root.contains === 'function' ? root.contains(parent) : true; } catch (error) { inside = false; }
+	if (!inside) return null;
+	// 父节点必须包住消息列自身（真实 ChatView 结构），否则不接管。
+	try {
+		if (typeof parent.contains === 'function' && !parent.contains(column)) return null;
+	} catch (error) { return null; }
+	// 若直接父节点同时包住 composerSeat，说明命中了外层宿主而不是 .scroll：拒绝。
+	try {
+		if (typeof parent.querySelector === 'function' && parent.querySelector('[data-composer-seat]') !== null) return null;
+	} catch (error) { /* 只读失败时按直接父节点处理 */ }
+	return parent;
+}
+
+/**
+ * 当前注入会话的唯一消息流区域（严格 session 归属 + 唯一消息列 + 唯一 flow 槽 + 唯一滚动容器）。
+ * 嵌套子会话里的消息列 / flow 槽由 queryConversationRoot 按最近 [data-conversation-content] 排除。
+ */
+function chatFlowAreaFor(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
+	const root = boundConversationSessionRoot(sessionId);
+	if (root === null) return null;
+	const columns = queryConversationRoot(root, CHAT_FLOW_COLUMN_SELECTOR);
+	if (columns.length !== 1) return null;
+	const column = columns[0];
+	// 唯一消息列必须是真实消息列，不能是过程子层里的 [data-chat-flow]。
+	if (conversationNodeInProcessContent(column)) return null;
+	const flows = queryConversationRoot(root, '[data-slot="' + CHAT_FLOW_SLOT + '"]');
+	if (flows.length !== 1) return null;
+	const flow = flows[0];
+	let ownedColumn = null;
+	try { ownedColumn = typeof flow.closest === 'function' ? flow.closest(CHAT_FLOW_COLUMN_SELECTOR) : null; } catch (error) { ownedColumn = null; }
+	if (ownedColumn !== null) {
+		if (ownedColumn !== column) return null;
+	} else {
+		let inside = false;
+		try { inside = typeof column.contains === 'function' && column.contains(flow); } catch (error) { inside = false; }
+		if (!inside) return null;
+	}
+	const scroll = chatFlowScrollContainer(column, root);
+	if (scroll === null) return null;
+	return { root, column, scroll, flow };
+}
+
+/** hoc 围栏层的第三方真实模块：外层槽锚点自身，或其内层 [data-slot-children] 第三方 HOC 层。 */
+function fenceThirdPartyPlugin(node) {
+	const own = regionAttrOf(node, 'data-plugin');
+	if (isThirdPartyModule(own) && isExternalWebModule(own)) return own;
+	let layers = [];
+	try {
+		layers = typeof node.querySelectorAll === 'function'
+			? node.querySelectorAll('[data-slot-children="' + MARKDOWN_FENCE_SLOT + '"][data-plugin]') : [];
+	} catch (error) { layers = []; }
+	if (layers !== null && layers !== undefined) {
+		for (const layer of Array.from(layers)) {
+			const moduleId = regionAttrOf(layer, 'data-plugin');
+			if (isThirdPartyModule(moduleId) && isExternalWebModule(moduleId)) return moduleId;
+		}
+	}
+	return '';
+}
+
+/**
+ * 会话消息流缺口命中：复用 conversation-body 的整域载体，但只在下列**真实第三方**信号之一下
+ * 把当前会话唯一 ChatView 滚动容器选为嵌入目标（原生 input / 标题由原生继续承载）：
+ *   1. conversation.chat.flow 单值槽胜出项为第三方且槽锚点确有内容；
+ *   2. conversation.chat.text-interaction keyed 槽存在第三方胜出注册；
+ *   3. conversation.chat.markdown.fence hoc 槽存在第三方胜出注册，且当前会话正文里确有带内容的对应代码块。
+ * 官方 / 空 / 未就绪 / 未胜出 / 跨会话 / 多根一律返回 null（原生兜底）。
+ */
+function chatFlowGapTarget(ctx, sessionId) {
+	const area = chatFlowAreaFor(sessionId);
+	if (area === null) return null;
+	const flowLedger = thirdPartySlotPlugin(ctx, CHAT_FLOW_SLOT, 'single');
+	if (flowLedger.length > 0 && regionHasContent(area.flow)) {
+		// DOM 锚点必须显式标着第三方注册方；缺 data-plugin 的合成 / 无归属锚点不借台账兜底。
+		const domPlugin = regionAttrOf(area.flow, 'data-plugin');
+		if (isThirdPartyModule(domPlugin) && isExternalWebModule(domPlugin)) {
+			return { node: area.scroll, slot: CHAT_FLOW_SLOT, plugin: flowLedger };
+		}
+	}
+	const textLedger = thirdPartySlotPlugin(ctx, TEXT_INTERACTION_SLOT, 'keyed');
+	if (textLedger.length > 0) {
+		return { node: area.scroll, slot: TEXT_INTERACTION_SLOT, plugin: textLedger };
+	}
+	const fenceLedger = thirdPartySlotPlugin(ctx, MARKDOWN_FENCE_SLOT, 'hoc');
+	if (fenceLedger.length > 0) {
+		const fences = queryConversationRoot(area.root, '[data-slot="' + MARKDOWN_FENCE_SLOT + '"]');
+		for (const fence of fences) {
+			if (!regionHasContent(fence)) continue;
+			const plugin = fenceThirdPartyPlugin(fence);
+			if (plugin.length > 0) {
+				return { node: area.scroll, slot: MARKDOWN_FENCE_SLOT, plugin };
+			}
+			// 显式 stock 标记（或 stock 外层且无第三方内层）不得借台账点亮；缺属性的合成场景才信任台账。
+			if (regionAttrOf(fence, 'data-plugin').length > 0) continue;
+			return { node: area.scroll, slot: MARKDOWN_FENCE_SLOT, plugin: fenceLedger };
+		}
+	}
+	return null;
+}
+
+/** 当前会话消息流区域是否已在屏（用于区分"原生兜底"与"会话尚未上屏"）。 */
+function chatFlowAreaPresent(sessionId) {
+	if (typeof sessionId !== 'string' || sessionId.length === 0) return false;
+	const root = boundConversationSessionRoot(sessionId);
+	if (root === null) return false;
+	const columns = queryConversationRoot(root, CHAT_FLOW_COLUMN_SELECTOR);
+	if (columns.length !== 1) return false;
+	return !conversationNodeInProcessContent(columns[0]);
+}
+
+/** 摘掉选座标记（只动自己打的属性，含消息流目标标记）。 */
 function untagRegionTarget() {
 	const node = region.target;
 	region.target = null;
 	if (node === null || node === undefined) return;
 	try {
 		node.removeAttribute(REGION_TARGET_ATTR);
+		node.removeAttribute(CHAT_FLOW_TARGET_ATTR);
 	} catch (error) { /* 节点已销毁：属性随之消失 */ }
 }
 
 /** 给命中节点打选座标记；值用模块 id，便于门禁与日志区分是谁的内容。 */
-function tagRegionTarget(node, plugin) {
+function tagRegionTarget(node, plugin, chatFlow) {
 	if (region.target !== null && region.target !== node) untagRegionTarget();
 	region.target = node;
 	try {
 		node.setAttribute(REGION_TARGET_ATTR, plugin);
+		if (chatFlow === true) node.setAttribute(CHAT_FLOW_TARGET_ATTR, plugin);
+		else node.removeAttribute(CHAT_FLOW_TARGET_ATTR);
 	} catch (error) { /* 只读节点：CSS 退化为整页不可见，原生仍兜底 */ }
 }
 
 /** 整域回退面快照：字段与既有 `snapshot()` 同形，另带 `regionSlot` / `regionPlugin`。 */
-function regionSnapshot() {
+function regionSnapshot(ctx) {
+	const ledger = ctx !== null && ctx !== undefined ? ctx : region.ctx;
 	return {
 		mode: region.mode,
 		ready: region.ready === true,
@@ -6347,13 +6664,16 @@ function regionSnapshot() {
 		// 是否按需再挂正文面（未注册会话因此不会常驻两块完整 WebView）。
 		regionHeader: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_HEADER], region.sessionId),
 		regionBody: regionHasThirdParty(REGION_SPECS[MODE_CONVERSATION_BODY], region.sessionId)
+			|| chatFlowGapTarget(ledger, region.sessionId) !== null
 	};
 }
 
 /** 整域回退面桥：没有可选页，`select()` 恒 false（原生只读 `snapshot()`）。 */
-function makeRegionBridge() {
+function makeRegionBridge(ctx) {
 	return {
-		snapshot: regionSnapshot,
+		snapshot() {
+			return regionSnapshot(ctx);
+		},
 		select() {
 			return false;
 		}
@@ -6376,11 +6696,12 @@ function applyConversationRegionMode(ctx, mode) {
 	if (spec === undefined) return;
 	activeMode = mode;
 	region.mode = mode;
+	region.ctx = ctx;
 	region.sessionId = readSessionId();
 	region.deadline = Date.now() + BIND_TIMEOUT_MS;
 
 	installStyles();
-	const bridge = makeRegionBridge();
+	const bridge = makeRegionBridge(ctx);
 
 	ctx.effect(() => {
 		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
@@ -6389,16 +6710,28 @@ function applyConversationRegionMode(ctx, mode) {
 
 		let timer = -1;
 
+		const findTarget = () => {
+			const whole = regionTargetFor(spec, region.sessionId);
+			if (whole !== null) return { node: whole.node, slot: whole.slot, plugin: whole.plugin, chatFlow: false };
+			// 会话正文整域未接管时，再看消息流缺口（flow / text-interaction / 支持的 fence 代码块）。
+			if (mode === MODE_CONVERSATION_BODY) {
+				const gap = chatFlowGapTarget(ctx, region.sessionId);
+				if (gap !== null) return { node: gap.node, slot: gap.slot, plugin: gap.plugin, chatFlow: true };
+			}
+			return null;
+		};
+
 		const check = () => {
-			const found = regionTargetFor(spec, region.sessionId);
+			const found = findTarget();
 			if (found === null) {
 				untagRegionTarget();
 				const hadSlot = region.slot.length > 0 || region.ready === true;
 				region.ready = false;
 				region.slot = '';
 				region.plugin = '';
-				if (firstRegionSlot(spec, region.sessionId) !== null) {
-					// 槽在屏、注册方仍是 stock：明确的"无插件原生兜底"结论。
+				if (firstRegionSlot(spec, region.sessionId) !== null
+					|| (mode === MODE_CONVERSATION_BODY && chatFlowAreaPresent(region.sessionId))) {
+					// 槽在屏、注册方仍是 stock（或只有原版消息流区域）：明确的"无插件原生兜底"结论。
 					region.error = 'region-native-fallback';
 				} else if (Date.now() >= region.deadline && region.error.length === 0) {
 					region.error = spec.missing;
@@ -6406,8 +6739,10 @@ function applyConversationRegionMode(ctx, mode) {
 				if (hadSlot) notify();
 				return false;
 			}
-			tagRegionTarget(found.node, found.plugin);
-			const changed = region.ready !== true || region.slot !== found.slot || region.plugin !== found.plugin;
+			const previousTarget = region.target;
+			tagRegionTarget(found.node, found.plugin, found.chatFlow);
+			const changed = region.ready !== true || region.slot !== found.slot || region.plugin !== found.plugin
+				|| previousTarget !== found.node;
 			region.ready = true;
 			region.slot = found.slot;
 			region.plugin = found.plugin;
@@ -6448,6 +6783,7 @@ function applyConversationRegionMode(ctx, mode) {
 			region.ready = false;
 			region.error = '';
 			region.opened = false;
+			region.ctx = null;
 			removeStyles();
 		};
 	}, PKG + ': native conversation region ' + mode);

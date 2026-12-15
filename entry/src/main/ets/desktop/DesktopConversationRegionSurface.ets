@@ -1,5 +1,4 @@
 import { webview } from '@kit.ArkWeb';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { url } from '@kit.ArkTS';
 import { getBoolean, getString, parseJson } from 'connection';
 import {
@@ -24,11 +23,14 @@ import {
  *     `onRegionReady(true, 槽名, 模块)` 交给父级去**收起原生 UI**（顶层替换）；
  *   · 同一份快照还带 `regionBody`：头部探针页据此经 `onRegionBodyRegistered` 让父级
  *     只在正文确有第三方注册时按需再挂一块正文 WebView（空注册不常驻第二块页面）；
+ *     该正文信号**不依赖整域 `ready`**：头部仍是 stock、页面报 `region-native-fallback`
+ *     时 `ready=false` 但 `regionBody=true` 仍要能按需挂出正文面（仅正文插件正例）；
  *   · 页面报 `region-native-fallback`（槽在屏但仍是 stock 注册）或尚未就绪时恒为
  *     `ready=false`，父级继续画原生 —— 这就是"无插件原生兜底"。
  *
- * 安全边界：不注册任何 JavaScript 代理、不开放文件 / 数据库 / 定位能力；主帧只允许与
- * 启动地址同源，外源主帧导航一律拒绝。注入脚本只读取快照，不做任何写回。
+ * 安全边界：只对同源页面开启 JavaScript 与 DOM 存储（与 DesktopSettingsDomainSlot 一致）；
+ * 不注册任何 JavaScript 代理、不开放文件 / 数据库 / 定位 / 多窗 / 混合内容能力，权限请求一律拒绝；
+ * 主帧只允许与启动地址同源，外源主帧导航一律拒绝。注入脚本只读取快照，不做任何写回。
  */
 
 /** 未就绪时的轮询周期：插件可能比会话晚上屏，需要较快跟上。 */
@@ -118,6 +120,9 @@ export struct DesktopConversationRegionSurface {
   private attached: boolean = false;
   private readyDoc: boolean = false;
   private documentEpoch: number = 0;
+  /** 导航代数：与文档代数分离，只有整篇重载或卸载才会递增并撤掉待触发的导航。 */
+  private navigateGeneration: number = 0;
+  private navigateTimer: number = -1;
   private pollTimer: number = -1;
   /** 上一次上报的模块 id：只在变化时回调父级，避免每拍轮询都触发原生布局。 */
   private reportedPlugin: string = '';
@@ -136,12 +141,18 @@ export struct DesktopConversationRegionSurface {
     this.alive = false;
     this.attached = false;
     this.readyDoc = false;
+    this.cancelNavigate();
     this.stopPolling();
     if (this.visible) {
       this.visible = false;
       this.reportedPlugin = '';
       this.onRegionReady(false, '', '');
     }
+    this.withdrawBodyRegistration();
+  }
+
+  /** 撤回上一次上报的正文注册信号：旧文档失效时立即通知父级收起按需正文面。 */
+  private withdrawBodyRegistration(): void {
     if (this.reportedBodyRegistered) {
       this.reportedBodyRegistered = false;
       this.onRegionBodyRegistered(false);
@@ -151,13 +162,11 @@ export struct DesktopConversationRegionSurface {
   /** 启动链接 / 形态 / 会话变化：整篇重来一次，旧文档的读数一律作废。 */
   private reload(): void {
     this.documentEpoch++;
+    this.cancelNavigate();
     this.readyDoc = false;
     this.stopPolling();
     this.report(false, '', '');
-    if (this.reportedBodyRegistered) {
-      this.reportedBodyRegistered = false;
-      this.onRegionBodyRegistered(false);
-    }
+    this.withdrawBodyRegistration();
     this.target = desktopNativePluginTarget(this.launchUrl);
     this.origin = desktopNativePluginOrigin(this.launchUrl);
     if (this.attached && this.target.length > 0) {
@@ -165,17 +174,34 @@ export struct DesktopConversationRegionSurface {
     }
   }
 
-  /** 只在附着后导航；`about:blank` 先落一次，让文档开始脚本在目标文档上生效。 */
+  /** 撤掉尚未触发的导航回调：仅整篇重载与卸载调用，文档事件不得撤掉新导航。 */
+  private cancelNavigate(): void {
+    this.navigateGeneration++;
+    if (this.navigateTimer !== -1) {
+      clearTimeout(this.navigateTimer);
+      this.navigateTimer = -1;
+    }
+  }
+
+  /**
+   * 只在附着后导航；`about:blank` 先落一次，让文档开始脚本在目标文档上生效。
+   * 导航代数独立于 documentEpoch：初始 about:blank 的 onPageBegin 递增文档代数时
+   * 不得作废这条待执行的导航，否则页面永远停在 about:blank。
+   */
   private navigate(): void {
-    const epoch: number = this.documentEpoch;
-    setTimeout((): void => {
-      if (!this.alive || !this.attached || epoch !== this.documentEpoch || this.target.length === 0) {
+    this.cancelNavigate();
+    const generation: number = this.navigateGeneration;
+    const target: string = this.target;
+    this.navigateTimer = setTimeout((): void => {
+      this.navigateTimer = -1;
+      if (!this.alive || !this.attached || generation !== this.navigateGeneration || target.length === 0 ||
+        !this.acceptDocument(target)) {
         return;
       }
       try {
-        this.controller.loadUrl(this.target);
+        this.controller.loadUrl(target);
       } catch (_) {
-        hilog.warn(0x0D5A, 'DshNativePlugin', 'conversation region navigation failed');
+        // 导航失败保持原生兜底，不输出日志。
       }
     }, REGION_NAVIGATE_DELAY_MS);
   }
@@ -262,9 +288,14 @@ export struct DesktopConversationRegionSurface {
       const snapshot: DesktopConversationRegionSnapshot = parseDesktopConversationRegionSnapshot(text);
       const ready: boolean = desktopConversationRegionVisible(snapshot, this.sessionId);
       this.report(ready, ready ? snapshot.slot : '', ready ? snapshot.plugin : '');
-      if (snapshot.bodyRegistered !== this.reportedBodyRegistered) {
-        this.reportedBodyRegistered = snapshot.bodyRegistered;
-        this.onRegionBodyRegistered(snapshot.bodyRegistered);
+      // 正文注册信号不依赖整域 ready（头部无插件时页面报 region-native-fallback，
+      // 但 regionBody 可以为真）。仍只接受同源有效文档（poll 已保证 alive && readyDoc，
+      // readyDoc 仅由同源 onPageEnd 置位、换文档立即作废），且宿主会话 id 非空并与快照逐字相等。
+      const bodyRegistered: boolean = this.alive && this.readyDoc && this.origin.length > 0 &&
+        this.sessionId.length > 0 && snapshot.sessionId === this.sessionId && snapshot.bodyRegistered;
+      if (bodyRegistered !== this.reportedBodyRegistered) {
+        this.reportedBodyRegistered = bodyRegistered;
+        this.onRegionBodyRegistered(bodyRegistered);
       }
       this.pollTimer = setTimeout((): void => { this.poll(); }, this.visible ? REGION_SETTLE_MS : REGION_POLL_MS);
     }).catch((): void => {
@@ -280,10 +311,17 @@ export struct DesktopConversationRegionSurface {
       if (this.target.length > 0) {
         Web({ src: 'about:blank', controller: this.controller, incognitoMode: true })
           .key('desktopConversationRegionPage')
+          .width('100%').height('100%')
           .darkMode(WebDarkMode.Auto)
           .forceDarkAccess(false)
-          .width('100%').height('100%')
           .backgroundColor(Color.Transparent)
+          .javaScriptAccess(true)
+          .domStorageAccess(true)
+          .databaseAccess(false)
+          .fileAccess(false)
+          .geolocationAccess(false)
+          .mixedMode(MixedMode.None)
+          .multiWindowAccess(false)
           // 未命中 / 未就绪时整层不可见也不接命中：父级的原生 UI 仍是唯一可见层。
           .opacity(this.visible ? 1 : 0)
           .hitTestBehavior(this.visible ? HitTestMode.Default : HitTestMode.None)
@@ -300,9 +338,12 @@ export struct DesktopConversationRegionSurface {
           })
           .onPageBegin((_event: OnPageBeginEvent): void => {
             // 文档一开始换（含 reload / 会话切换 / 页面内部导航）就退回未命中：
-            // 旧文档的 ready 读数与旧像素都不允许在新文档上继续遮挡原生。
+            // 旧文档的 ready 读数、正文注册信号与旧像素都不允许在新文档上继续生效。
+            this.documentEpoch++;
             this.readyDoc = false;
+            this.stopPolling();
             this.report(false, '', '');
+            this.withdrawBodyRegistration();
           })
           .onPageEnd((event: OnPageEndEvent): void => {
             if (!this.alive || !this.acceptDocument(event.url)) {
@@ -314,6 +355,7 @@ export struct DesktopConversationRegionSurface {
             this.poll();
           })
           .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
+          .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })
       }
     }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
   }

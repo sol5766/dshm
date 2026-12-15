@@ -8968,6 +8968,48 @@ function checkInputOverlayRightFocusRestore(source) {
   }
 }
 
+/**
+ * 输入浮层真实触控焦点门禁：
+ *   · ArkWeb 的按下即 requestFocus 只能服务于 input-overlay 浮层，其它宿主形态不得在
+ *     触摸按下时抢走原生焦点（输入浮层内联编辑器依赖先获焦，避免获焦重置 DOM 焦点）；
+ *   · 必须保留 alive / 已有焦点去重 / webFocusable 门，按下接线只在 TouchType.Down；
+ *   · focusOnTouch 也必须限定在浮层形态，禁止无条件 focusOnTouch(true)。
+ */
+function checkInputOverlayTouchFocus(nativeSource = nativeSurface) {
+  const focusMethod = 'private focusInputOverlayPageOnPress(): void {';
+  const focusBody = methodBodyOf(nativeSource, focusMethod).replace(/\s+/g, ' ');
+  assert.ok(focusBody.length > 0, 'ArkUI must carry the input-overlay press focus helper');
+  assert.ok(focusBody.includes('!this.alive'),
+    'the touch focus helper must require the surface to be alive');
+  assert.ok(focusBody.includes('!this.inputOverlayMode()'),
+    'the touch requestFocus helper must stay limited to input-overlay mode');
+  assert.ok(focusBody.includes('this.pageWebFocused'),
+    'the touch focus helper must skip when the page already owns focus');
+  assert.ok(focusBody.includes('!this.webFocusable()'),
+    'the touch focus helper must honor the shared focusable gate');
+  const requestAt = focusBody.indexOf('.requestFocus(this.pageWebFocusId)');
+  assert.ok(requestAt >= 0,
+    'the input-overlay touch focus helper must request focus for its own page id');
+  assert.ok(focusBody.indexOf('!this.inputOverlayMode()') < requestAt,
+    'requestFocus must only run after the input-overlay mode guard');
+  assert.equal(focusBody.split('requestFocus(').length - 1, 1,
+    'the input-overlay touch focus helper must contain exactly one requestFocus call');
+  const pageWeb = methodBodyOf(nativeSource, 'private pageWeb() {').replace(/\s+/g, ' ');
+  assert.ok(pageWeb.length > 0, 'ArkUI must carry the plugin page Web builder');
+  assert.ok(pageWeb.includes('.onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) { this.focusInputOverlayPageOnPress(); } })'),
+    'the touch-down handler must hand focus to the input-overlay helper only');
+  assert.ok(pageWeb.includes('.onFocus((): void => { this.pageWebFocused = true; })'),
+    'the Web page must record when it owns focus');
+  assert.ok(pageWeb.includes('.onBlur((): void => { this.pageWebFocused = false; })'),
+    'the Web page must clear its focus flag on blur');
+  assert.ok(pageWeb.includes('.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())'),
+    'focusOnTouch must stay limited to overlay modes instead of becoming unconditional');
+  assert.equal(nativeSource.includes('.focusOnTouch(true)'), false,
+    'no plugin surface WebView may enable unconditional focusOnTouch(true)');
+  assert.equal(pageWeb.includes('requestFocus('), false,
+    'the Web chain must not call requestFocus directly outside the gated input-overlay helper');
+}
+
 function checkPluginConfig(source, nativeSource = nativeSurface) {
   assert.ok(source.includes("const MODE_PLUGIN_CONFIG = 'plugin-config';"),
     'the plugin config surface must keep a named mode');
@@ -9360,6 +9402,7 @@ checkInputOverlaySideAnchors(nativeSurface);
 checkInputOverlayRightSnapshot(nativeSurface);
 checkInputOverlayRightFocusRestore(original);
 checkInputOverlaySurfaceMount(conversationPane);
+checkInputOverlayTouchFocus(nativeSurface);
 checkComposerProjectionCleanup(nativeSurface, conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
 checkConversationInputOverlay(conversationPane);
@@ -11859,7 +11902,7 @@ function checkConversationRegion(source, nativeSource = nativeSurface, pane = co
   if (isolationSelector.includes('regionRule(')) {
     assert.ok(source.includes('const REGION_MODES = Object.freeze(Object.keys(REGION_SPECS));'),
       'regionRule() must expand through REGION_MODES so both header and body are isolated');
-    assert.ok(/REGION_MODES\.map\s*\(\s*\(\s*mode\s*\)\s*=>\s*'html\['\s*\+\s*MODE_ATTR\s*\+\s*'="'\s*\+\s*mode\s*\+\s*'"\]'\s*\+\s*suffix\s*\)/
+    assert.ok(/REGION_MODES\.map\s*\(\s*\(\s*mode\s*\)\s*=>\s*'html\['\s*\+\s*MODE_ATTR\s*\+\s*'="'\s*\+\s*mode\s*\+\s*'"\]'\s*\+\s*(?:selector|suffix)\s*\)/
       .test(source),
       'regionRule() must emit the html mode scope for every region mode without filtering modes');
     assert.ok(specs.includes('[MODE_CONVERSATION_HEADER]:') && specs.includes('[MODE_CONVERSATION_BODY]:'),
@@ -12445,6 +12488,1228 @@ function checkConversationRegion(source, nativeSource = nativeSurface, pane = co
   snapshot = missing.api.snapshot();
   assert.equal(snapshot.ready, false);
   assert.equal(snapshot.error, 'missing-session');
+}
+
+/*
+ * 会话整域回退面宿主（DesktopConversationRegionSurface.ets）行为门禁：
+ *   · 提取真实 ArkTS 方法与顶层解析 / 可见性函数，在 vm 里用同步 timer / thenable 驱动；
+ *   · bodyRegistered 真值表：ready=false 但 sessionId 命中且 regionBody=true 仍要上报挂载；
+ *     空 / 错会话、空 origin、readyDoc=false、失效文档（epoch 变化 / 已卸载）一律拒绝；
+ *   · 导航代数独立于文档代数：about:blank 的 onPageBegin（只增 documentEpoch）不得撤掉待执行
+ *     导航；切换 / reload / 卸载撤销旧导航、轮询并撤回已上报的正文信号。
+ */
+function checkConversationRegionSurfaceBehavior(regionSource = conversationRegionSurface) {
+  const methods = arkMethodMap(regionSource);
+  const closure = arkMethodClosure(methods, ['aboutToAppear', 'aboutToDisappear', 'reload', 'navigate', 'poll']);
+  for (const name of ['aboutToAppear', 'aboutToDisappear', 'reload', 'navigate', 'poll',
+    'withdrawBodyRegistration', 'cancelNavigate', 'stopPolling', 'report', 'acceptDocument']) {
+    assert.ok(closure.some((method) => method.name === name),
+      'conversation region behavior gate must extract method: ' + name);
+  }
+  const topLevel = ['emptyDesktopConversationRegionSnapshot', 'parseDesktopConversationRegionSnapshot',
+    'desktopConversationRegionVisible'].map((name) => {
+    const start = regionSource.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, 'conversation region helper must stay extractable: ' + name);
+    const end = arkBalanced(regionSource, regionSource.indexOf('{', start), '{', '}');
+    assert.ok(end > start, 'conversation region helper must stay balanced: ' + name);
+    return regionSource.slice(start, end + 1);
+  });
+  const timers = new Map();
+  let nextTimerId = 1;
+  const constants = Object.assign({}, arkSimpleConstants(regionSource), {
+    parseJson: (text) => { try { return JSON.parse(text); } catch (error) { return undefined; } },
+    getBoolean: (root, key) => (root !== null && typeof root === 'object' && typeof root[key] === 'boolean'
+      ? root[key] : undefined),
+    getString: (root, key) => (root !== null && typeof root === 'object' && typeof root[key] === 'string'
+      ? root[key] : undefined),
+    url: { URL: { parseURL: (href) => {
+      const parsed = new URL(href);
+      return { protocol: parsed.protocol, origin: parsed.origin };
+    } } },
+    desktopNativePluginTarget: (value) => (typeof value === 'string' ? value.split('#')[0] : ''),
+    desktopNativePluginOrigin: (value) => {
+      try { return typeof value === 'string' && value.length > 0 ? new URL(value).origin : ''; } catch (error) { return ''; }
+    },
+    setTimeout: (run, ms) => { const id = nextTimerId++; timers.set(id, { run, ms, cleared: false }); return id; },
+    clearTimeout: (id) => { const timer = timers.get(id); if (timer !== undefined) timer.cleared = true; },
+    regionThenable: (text) => ({ then: (run) => { run(text); return { catch() {} }; } }),
+  });
+  const harnessSource = [
+    'class RegionSurfaceHarness {',
+    '  constructor() {',
+    '    this.alive = false; this.attached = false; this.readyDoc = false; this.documentEpoch = 0;',
+    '    this.navigateGeneration = 0; this.navigateTimer = -1; this.pollTimer = -1; this.visible = false;',
+    '    this.reportedPlugin = ""; this.reportedBodyRegistered = false; this.target = ""; this.origin = "";',
+    '    this.sessionId = ""; this.mode = ""; this.launchUrl = "";',
+    '    this.readyCalls = []; this.bodyCalls = []; this.loads = []; this.scripts = [];',
+    '    this.nextText = ""; this.onScript = null;',
+    '    this.onRegionReady = (ready, slot, plugin) => { this.readyCalls.push([ready, slot, plugin]); };',
+    '    this.onRegionBodyRegistered = (registered) => { this.bodyCalls.push(registered); };',
+    '    this.controller = {',
+    '      loadUrl: (href) => { this.loads.push(href); },',
+    '      runJavaScript: (script) => {',
+    '        this.scripts.push(script);',
+    '        if (this.onScript !== null) this.onScript(this);',
+    '        return regionThenable(typeof this.nextText === "function" ? this.nextText(this) : this.nextText);',
+    '      },',
+    '    };',
+    '  }',
+    ...closure.map((method) => method.text),
+    '}',
+    ...topLevel,
+    '({ Harness: RegionSurfaceHarness, parse: parseDesktopConversationRegionSnapshot, visible: desktopConversationRegionVisible })',
+  ].join('\n');
+  let model;
+  try {
+    model = runInNewContext(stripTypeScriptTypes(harnessSource, { mode: 'strip' }), constants, { timeout: 3000 });
+  } catch (error) {
+    assert.fail('conversation region surface methods must compile after extraction: ' + error.message);
+  }
+  const { Harness, parse, visible } = model;
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  const snapshotText = (fields) => JSON.stringify(Object.assign({
+    ready: false, error: 'region-native-fallback', regionSlot: 'conversation-header', regionPlugin: '',
+    sessionId: 's1', regionBody: false,
+  }, fields));
+  const live = (fields = {}) => {
+    const harness = new Harness();
+    harness.sessionId = 's1';
+    harness.origin = 'https://origin';
+    harness.alive = true;
+    harness.readyDoc = true;
+    Object.assign(harness, fields);
+    return harness;
+  };
+
+  // 解析归一化：坏形状 / 空串 / null / 非布尔一律空快照；双层字符串化照常解析。
+  const emptySnapshot = { ready: false, error: '', slot: '', plugin: '', sessionId: '', bodyRegistered: false };
+  assert.deepEqual(plain(parse('not-json')), emptySnapshot);
+  assert.deepEqual(plain(parse('null')), emptySnapshot);
+  const parsed = parse(snapshotText({ ready: true, regionSlot: 'conversation-body', regionPlugin: 'qa', regionBody: true }));
+  assert.equal(parsed.ready, true); assert.equal(parsed.slot, 'conversation-body');
+  assert.equal(parsed.plugin, 'qa'); assert.equal(parsed.sessionId, 's1'); assert.equal(parsed.bodyRegistered, true);
+  assert.equal(parse(snapshotText({ regionBody: 'yes' })).bodyRegistered, false);
+  assert.equal(parse(JSON.stringify(snapshotText({ regionBody: true }))).bodyRegistered, true,
+    'double-encoded snapshot text must still parse');
+
+  // 可见性真值表：ready=false / 空会话（宿主或快照）/ 错会话均不露出。
+  assert.equal(visible({ ready: false, sessionId: 's1' }, 's1'), false);
+  assert.equal(visible({ ready: true, sessionId: '' }, ''), false);
+  assert.equal(visible({ ready: true, sessionId: 's1' }, ''), false);
+  assert.equal(visible({ ready: true, sessionId: 's2' }, 's1'), false);
+  assert.equal(visible({ ready: true, sessionId: 's1' }, 's2'), false);
+  assert.equal(visible({ ready: true, sessionId: 's1' }, 's1'), true);
+
+  // bodyRegistered 真值表（同源有效文档 + 宿主非空会话逐字命中，不依赖整域 ready）。
+  const bodyCases = [
+    ['ready=false but session hit and regionBody=true still mounts', {}, { ready: false, regionBody: true }, true],
+    ['ready=true with regionBody=true also reports', {}, { ready: true, regionBody: true, regionPlugin: 'qa' }, true],
+    ['regionBody=false stays unmounted', {}, { ready: false, regionBody: false }, false],
+    ['wrong session is rejected even with regionBody=true', {}, { sessionId: 'other', regionBody: true }, false],
+    ['empty snapshot session is rejected', {}, { sessionId: '', regionBody: true }, false],
+    ['empty host session is rejected even when both sides are empty', { sessionId: '' }, { sessionId: '', regionBody: true }, false],
+    ['empty origin is rejected', { origin: '' }, { regionBody: true }, false],
+  ];
+  for (const [label, fields, snapshotFields, expected] of bodyCases) {
+    const harness = live(fields);
+    harness.nextText = snapshotText(snapshotFields);
+    harness.poll();
+    assert.deepEqual(plain(harness.bodyCalls), expected ? [true] : [], label);
+  }
+  // 只在变化时上报：重复 true 不重复回调；true -> false 立即撤回。
+  const steady = live();
+  steady.nextText = snapshotText({ regionBody: true });
+  steady.poll(); steady.poll();
+  assert.deepEqual(plain(steady.bodyCalls), [true], 'body registration must only report on change');
+  assert.equal(steady.readyCalls.length, 0, 'ready=false must never light the whole-region ready signal');
+  steady.nextText = snapshotText({ regionBody: false });
+  steady.poll();
+  assert.deepEqual(plain(steady.bodyCalls), [true, false], 'withdrawing regionBody must report false');
+  // 失效文档：readyDoc=false 连脚本都不跑；在途回调遇到文档代数变化 / 卸载一律丢弃。
+  const unready = live({ readyDoc: false });
+  unready.nextText = snapshotText({ regionBody: true });
+  const timersBeforeUnready = timers.size;
+  unready.poll();
+  assert.equal(unready.scripts.length, 0, 'poll must not query an unready document');
+  assert.equal(timers.size, timersBeforeUnready, 'unready poll must not schedule a retry');
+  const stale = live();
+  stale.nextText = snapshotText({ regionBody: true });
+  stale.onScript = (harness) => { harness.documentEpoch++; };
+  stale.poll();
+  assert.deepEqual(plain(stale.bodyCalls), [], 'stale document callbacks must be dropped');
+  assert.equal(stale.readyCalls.length, 0);
+  const gone = live();
+  gone.nextText = snapshotText({ ready: true, regionBody: true, regionPlugin: 'qa' });
+  gone.onScript = (harness) => { harness.alive = false; };
+  gone.poll();
+  assert.deepEqual(plain(gone.bodyCalls), [], 'callbacks after unmount must be dropped');
+  assert.equal(gone.readyCalls.length, 0);
+
+  // 导航：about:blank 的文档开始（只增 documentEpoch）不得取消待执行导航。
+  const pageBeginAnchor = '.onPageBegin((_event: OnPageBeginEvent): void => {';
+  const pageBeginStart = regionSource.indexOf(pageBeginAnchor);
+  assert.ok(pageBeginStart >= 0, 'conversation region surface must keep its onPageBegin handler');
+  const pageBeginEnd = arkBalanced(regionSource, regionSource.indexOf('{', pageBeginStart), '{', '}');
+  const pageBegin = regionSource.slice(pageBeginStart, pageBeginEnd + 1);
+  assert.equal(pageBegin.includes('cancelNavigate'), false,
+    'onPageBegin must not cancel the pending navigation (about:blank start would strand the page)');
+  assert.ok(pageBegin.includes('this.documentEpoch++;') && pageBegin.includes('this.readyDoc = false;') &&
+    pageBegin.includes('this.withdrawBodyRegistration();'),
+    'onPageBegin must invalidate the old document and withdraw its body signal');
+
+  const nav = new Harness();
+  nav.sessionId = 's1';
+  nav.launchUrl = 'https://origin/one#frag';
+  nav.aboutToAppear();
+  assert.equal(nav.target, 'https://origin/one'); assert.equal(nav.origin, 'https://origin');
+  nav.attached = true;
+  nav.navigate();
+  const firstTimer = timers.get(nav.navigateTimer);
+  assert.ok(firstTimer !== undefined && firstTimer.cleared === false, 'navigate must schedule a delayed load');
+  nav.documentEpoch++;   // about:blank 的 onPageBegin
+  assert.equal(timers.get(nav.navigateTimer).cleared, false, 'document epoch must be independent of navigation');
+  firstTimer.run();
+  assert.deepEqual(plain(nav.loads), ['https://origin/one'], 'about:blank start must not strand the target navigation');
+
+  // 旧导航在切换 / reload 后撤销；已上报正文信号与 ready 一并撤回。
+  nav.readyDoc = true;
+  nav.nextText = snapshotText({ ready: true, regionBody: true, regionPlugin: 'qa' });
+  nav.poll();
+  assert.deepEqual(plain(nav.readyCalls), [[true, 'conversation-header', 'qa']]);
+  assert.deepEqual(plain(nav.bodyCalls), [true]);
+  nav.navigate();
+  const staleNavTimer = timers.get(nav.navigateTimer);
+  nav.launchUrl = 'https://origin/two';
+  nav.reload();
+  assert.equal(staleNavTimer.cleared, true, 'reload must clear the old navigation timer');
+  assert.deepEqual(plain(nav.readyCalls[nav.readyCalls.length - 1]), [false, '', ''], 'reload must withdraw ready');
+  assert.deepEqual(plain(nav.bodyCalls), [true, false], 'reload must withdraw the body registration');
+  const switchedTimer = timers.get(nav.navigateTimer);
+  assert.ok(switchedTimer !== undefined && switchedTimer.cleared === false);
+  staleNavTimer.run();
+  assert.deepEqual(plain(nav.loads), ['https://origin/one'], 'a superseded navigation must never load the old target');
+  switchedTimer.run();
+  assert.deepEqual(plain(nav.loads), ['https://origin/one', 'https://origin/two']);
+
+  // 卸载撤销待执行导航、停止轮询，并撤回已上报的正文 / ready 信号。
+  nav.readyDoc = true;
+  nav.nextText = snapshotText({ ready: true, regionBody: true, regionPlugin: 'qa' });
+  nav.poll();
+  assert.equal(nav.bodyCalls[nav.bodyCalls.length - 1], true);
+  const livePollTimer = timers.get(nav.pollTimer);
+  assert.ok(livePollTimer !== undefined && livePollTimer.cleared === false && livePollTimer.ms === constants.REGION_SETTLE_MS,
+    'a settled poll must schedule the next poll');
+  nav.navigate();
+  const dyingTimer = timers.get(nav.navigateTimer);
+  nav.aboutToDisappear();
+  assert.equal(dyingTimer.cleared, true, 'unmount must clear the pending navigation timer');
+  assert.equal(nav.alive, false); assert.equal(nav.attached, false); assert.equal(nav.readyDoc, false);
+  assert.deepEqual(plain(nav.readyCalls[nav.readyCalls.length - 1]), [false, '', ''], 'unmount must withdraw ready');
+  assert.equal(nav.bodyCalls[nav.bodyCalls.length - 1], false, 'unmount must withdraw the body registration');
+  const loadsBeforeDyingRun = nav.loads.length;
+  dyingTimer.run();
+  assert.equal(nav.loads.length, loadsBeforeDyingRun, 'unmounted surface must not navigate');
+  assert.equal(nav.navigateTimer, -1);
+  assert.equal(livePollTimer.cleared, true, 'unmount must stop the polling timer');
+  assert.equal(nav.pollTimer, -1);
+}
+
+/*
+ * 会话消息流缺口（flow / text-interaction / markdown.fence，生产 client.js 能力）：
+ *   · CSS：regionRule() 必须为 conversation-header / conversation-body 各生成完整合法规则
+ *     （逐条 html[...] {decls}），不能再用逗号拼接导致第二条规则被浏览器丢弃；消息流目标规则
+ *     同样两种模式齐全且保留原版滚动容器视口语义；
+ *   · 选座：conversation.chat.flow（single）/ text-interaction（keyed）/ markdown.fence（hoc）
+ *     只有第三方胜出注册 + 当前注入会话唯一正文根 + 唯一消息列/flow 槽 + 唯一滚动容器才命中；
+ *   · stock 默认原生：官方前缀 / 内置模块 / 未胜出 / 第三方但空内容 / 显式 stock fence 标记
+ *     全部退回 region-native-fallback，不写任何选座属性；
+ *   · 会话隔离：别的会话根 / 嵌套子会话 / 多消息列 / 多 flow 槽 / 隐藏根不命中；
+ *   · body 不包含输入 / 标题：目标只能是原版 ChatView 滚动容器，输入区与标题节点绝不打标，
+ *     也不在目标子树内；卸载时双标记（region-target / chat-flow-target）一并摘除。
+ */
+function checkConversationChatFlow(source) {
+  assert.ok(source.includes('const CHAT_FLOW_SLOT = \'conversation.chat.flow\';'),
+    'production client must carry the chat flow gap slot model');
+  assert.ok(source.includes('function chatFlowGapTarget(ctx, sessionId)'),
+    'production client must carry chatFlowGapTarget');
+  assert.ok(source.includes("const CHAT_FLOW_TARGET_ATTR = 'data-dshm-native-chat-flow-target';"),
+    'production client must carry the chat flow target marker');
+  // 原版 ChatGroupSeat.tsx:206 的步骤过程内容 <div data-step-process-content data-chat-flow="">
+  // 是真实消息列内部的子层，不是第二条消息列。选择器写法不固定（可在选择器内排除，
+  // 也可在查询 / 归属判定阶段过滤），这里只检查真实排除机制存在，实际行为由下方
+  // step-process 正反夹具验证：不得因写法变化误报，也不能漏掉排除。
+  const columnSelectorMatch = /const CHAT_FLOW_COLUMN_SELECTOR = '([^']*)';/.exec(source);
+  assert.ok(columnSelectorMatch !== null,
+    'production client must define the chat-flow message column selector');
+  assert.ok(columnSelectorMatch[1].includes('[data-chat-flow]'),
+    'the chat-flow message column selector must anchor on stock [data-chat-flow]');
+  assert.ok(source.includes('data-step-process-content'),
+    'production client must recognize the stock [data-step-process-content] chat-flow sublayer');
+  const stepProcessGuarded = columnSelectorMatch[1].includes(':not([data-step-process-content])')
+    || (source.includes('function conversationNodeInProcessContent(node)')
+      && /function queryConversationRoot\([^)]*\)[\s\S]*?conversationNodeInProcessContent\(/.test(source)
+      && /function chatFlowAreaFor\([^)]*\)[\s\S]*?conversationNodeInProcessContent\(/.test(source));
+  assert.ok(stepProcessGuarded,
+    'the chat-flow message column selection must exclude nested [data-step-process-content] chat-flow sublayers');
+
+  const parseCssRules = (css) => {
+    const rules = [];
+    let index = 0;
+    const length = css.length;
+    const skipSpace = () => { while (index < length && /\s/.test(css[index])) index += 1; };
+    while (true) {
+      skipSpace();
+      if (index >= length) break;
+      let selector = '';
+      while (index < length && css[index] !== '{') {
+        const ch = css[index];
+        if (ch === '}' || ch === ';') {
+          throw new Error('malformed CSS near offset ' + index + ': unexpected ' + JSON.stringify(ch) +
+            ' before rule block');
+        }
+        selector += ch;
+        index += 1;
+      }
+      if (index >= length) throw new Error('malformed CSS: rule selector without declaration block');
+      selector = selector.trim();
+      if (selector.length === 0) throw new Error('malformed CSS: empty selector');
+      const splicedByComma = selector.startsWith(',') || selector.endsWith(',') || /,\s*,/.test(selector);
+      if (splicedByComma) selector = selector.replace(/^[,\s]+/, '').trim();
+      if (selector.length === 0) throw new Error('malformed CSS: empty selector after comma');
+      if (selector.includes('}')) throw new Error('malformed CSS: rule splice in selector: ' + selector);
+      index += 1;
+      let depth = 1;
+      let declarations = '';
+      let quote = '';
+      while (index < length) {
+        const ch = css[index];
+        if (quote.length > 0) {
+          declarations += ch;
+          if (ch === quote) quote = '';
+          index += 1;
+          continue;
+        }
+        if (ch === '"' || ch === "\'") {
+          quote = ch;
+          declarations += ch;
+          index += 1;
+          continue;
+        }
+        if (ch === '{') throw new Error('malformed CSS: nested block in declarations of ' + selector);
+        if (ch === '}') {
+          depth -= 1;
+          index += 1;
+          if (depth === 0) break;
+          declarations += ch;
+          continue;
+        }
+        declarations += ch;
+        index += 1;
+      }
+      if (depth !== 0) throw new Error('malformed CSS: unterminated declaration block for ' + selector);
+      rules.push({ selector, declarations: declarations.trim(), spliced: splicedByComma });
+    }
+    return rules;
+  };
+
+  const styleTags = [];
+  const cssState = boot(source, 'conversation-body', {
+    documentHead: {
+      appendChild: (tag) => { styleTags.push(tag); return tag; },
+      removeChild: () => {},
+    },
+    globals: {
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+    },
+    ctx: { slots: { entriesOfSlot: () => [], entries: () => [], subscribe: () => () => {} } },
+  });
+  const css = styleTags.map((tag) => tag.textContent).filter((text) => typeof text === 'string').join('\n');
+  assert.ok(css.length > 0, 'conversation region must inject its stylesheet');
+  for (const stop of cssState.cleanups) stop();
+
+  const rules = parseCssRules(css);
+  const splitSelectorList = (selector) => {
+    const parts = [];
+    let current = '';
+    let depth = 0;
+    let quote = '';
+    for (let index = 0; index < selector.length; index += 1) {
+      const ch = selector[index];
+      if (quote.length > 0) {
+        current += ch;
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
+      if (ch === '[' || ch === '(') { depth += 1; current += ch; continue; }
+      if (ch === ']' || ch === ')') { depth = Math.max(0, depth - 1); current += ch; continue; }
+      if (ch === ',' && depth === 0) {
+        if (current.trim().length > 0) parts.push(current.trim());
+        current = '';
+        continue;
+      }
+      current += ch;
+    }
+    if (current.trim().length > 0) parts.push(current.trim());
+    return parts;
+  };
+  const headerPrefix = 'html[data-dshm-native-plugin-surface="conversation-header"]';
+  const bodyPrefix = 'html[data-dshm-native-plugin-surface="conversation-body"]';
+  const isRegionScoped = (part) => part.startsWith(headerPrefix) || part.startsWith(bodyPrefix);
+  const headerActionsSelector = '[data-slot="conversation.session.header.actions"]';
+  // regionRule 必须把后缀里的逗号选择器列表逐项限定在会话区域模式内；
+  // 任何未带 mode 前缀的通用 html[data-dshm-native-plugin-surface] 或裸选择器都会
+  // 泄漏到 session-header / sidebar-slot 等其他模式，把 header.actions 等节点隐藏。
+  for (const rule of rules) {
+    const selectors = splitSelectorList(rule.selector);
+    const touchesRegion = selectors.some((part) => isRegionScoped(part)
+      || part.includes('[data-dshm-native-region-target]')
+      || part.includes('[data-dshm-native-chat-flow-target]')
+      || part.includes(headerActionsSelector));
+    if (!touchesRegion) continue;
+    for (const part of selectors) {
+      assert.ok(isRegionScoped(part),
+        'conversation region rules must scope every selector to conversation-header/body only; ' +
+        'unscoped or generic-surface selector would leak to other modes and hide header.actions: ' + part);
+    }
+  }
+  for (const rule of rules) {
+    for (const part of splitSelectorList(rule.selector)) {
+      if (!part.includes(headerActionsSelector)) continue;
+      assert.ok(isRegionScoped(part),
+        'header.actions may only be hidden inside conversation region modes, never leaked to other modes: ' + part);
+    }
+  }
+  const regionSelectors = { header: new Map(), body: new Map() };
+  const recordRegionSelector = (mode, suffix, declarations) => {
+    const map = regionSelectors[mode];
+    if (!map.has(suffix)) map.set(suffix, []);
+    map.get(suffix).push(declarations);
+  };
+  let regionSelectorCount = 0;
+  for (const rule of rules) {
+    const selectors = splitSelectorList(rule.selector);
+    const headerSelectors = selectors.filter((part) => part.startsWith(headerPrefix));
+    const bodySelectors = selectors.filter((part) => part.startsWith(bodyPrefix));
+    if (headerSelectors.length === 0 && bodySelectors.length === 0) continue;
+    assert.equal(rule.spliced, false,
+      'regionRule must emit a complete valid CSS rule, not a comma-spliced rule after a previous block: ' +
+      rule.selector);
+    assert.ok(rule.declarations.length > 0, 'region rule must carry declarations: ' + rule.selector);
+    for (const part of headerSelectors) {
+      recordRegionSelector('header', part.slice(headerPrefix.length), rule.declarations);
+      regionSelectorCount += 1;
+    }
+    for (const part of bodySelectors) {
+      recordRegionSelector('body', part.slice(bodyPrefix.length), rule.declarations);
+      regionSelectorCount += 1;
+    }
+  }
+  assert.ok(regionSelectorCount >= 14,
+    'regionRule must emit complete rules for every conversation region rule in both modes, saw ' +
+    regionSelectorCount + ' scoped selectors');
+  assert.ok(regionSelectors.header.size >= 5,
+    'regionRule must emit the shared conversation region rules for conversation-header, saw ' +
+    regionSelectors.header.size);
+  for (const [suffix, headerDeclarations] of regionSelectors.header) {
+    const bodyDeclarations = regionSelectors.body.get(suffix);
+    assert.ok(Array.isArray(bodyDeclarations) && bodyDeclarations.length > 0,
+      'conversation-body must carry the same rule as conversation-header for ' + suffix);
+    assert.deepEqual(headerDeclarations, bodyDeclarations,
+      'both conversation region modes must share identical declarations for ' + suffix);
+  }
+  // 消息流专属规则只能挂在 conversation-body 且必须带 :has(chat-flow-target) 门，
+  // 不得经 regionRule 或逗号拼接泄漏到 conversation-header / 其他表面模式。
+  for (const rule of rules) {
+    for (const part of splitSelectorList(rule.selector)) {
+      if (!part.includes('[data-dshm-native-chat-flow-target]')
+        && !part.includes(':has([data-dshm-native-chat-flow-target])')) continue;
+      assert.ok(part.startsWith(bodyPrefix) &&
+        part.includes(':has([data-dshm-native-chat-flow-target])') &&
+        !part.startsWith(headerPrefix),
+        'chat-flow rules must stay gated to conversation-body + chat-flow target only: ' + part);
+    }
+  }
+  for (const suffix of regionSelectors.body.keys()) {
+    if (regionSelectors.header.has(suffix)) continue;
+    assert.ok(suffix.includes(':has([data-dshm-native-chat-flow-target])'),
+      'body-only region rules must be gated by :has([data-dshm-native-chat-flow-target]): ' + suffix);
+  }
+  const declarationsForShared = (suffix, message) => {
+    const declarations = regionSelectors.header.get(suffix);
+    assert.ok(Array.isArray(declarations) && declarations.length > 0, message);
+    return declarations.join('\n');
+  };
+  const chatFlowGate = ':has([data-dshm-native-chat-flow-target])';
+  const bodyOnlyRules = [...regionSelectors.body.entries()].filter(([suffix]) =>
+    suffix.startsWith(chatFlowGate));
+  assert.ok(bodyOnlyRules.length >= 4,
+    'chat-flow body rules must be emitted for the chat-flow target, saw ' + bodyOnlyRules.length);
+  const chatFlowTargetSuffix = [...regionSelectors.body.keys()].find((suffix) =>
+    suffix.startsWith(chatFlowGate) &&
+    suffix.includes('[data-dshm-native-region-target][data-dshm-native-chat-flow-target]'));
+  assert.ok(chatFlowTargetSuffix !== undefined,
+    'conversation-body must carry a chat-flow target rule gated on the chat-flow target marker');
+  const chatFlowDeclarations = regionSelectors.body.get(chatFlowTargetSuffix).join('\n');
+  const declarationValues = (declarations, property) => {
+    const values = [];
+    for (const segment of declarations.split(';')) {
+      const colon = segment.indexOf(':');
+      if (colon < 0) continue;
+      if (segment.slice(0, colon).trim().toLowerCase() !== property) continue;
+      values.push(segment.slice(colon + 1).trim().toLowerCase());
+    }
+    return values;
+  };
+  // 原版文字抗锯齿要求（见 ../mm-lcd18.txt）：消息流滚动目标必须脱离 fixed 合成层，
+  // 使用 position:absolute!important 与 z-index:auto!important；其余会话区域保持 fixed。
+  assert.deepEqual(declarationValues(chatFlowDeclarations, 'position'), ['absolute!important'],
+    'chat-flow target must use position:absolute!important for stock text antialiasing');
+  assert.deepEqual(declarationValues(chatFlowDeclarations, 'z-index'), ['auto!important'],
+    'chat-flow target must use z-index:auto!important (no elevated stacking layer)');
+  for (const mode of ['header', 'body']) {
+    const sharedRegionDeclarations = regionSelectors[mode].get(' [data-dshm-native-region-target]');
+    assert.ok(Array.isArray(sharedRegionDeclarations) && sharedRegionDeclarations.length > 0,
+      'shared region target rule must exist for ' + mode);
+    const sharedJoined = sharedRegionDeclarations.join('\n');
+    assert.deepEqual(declarationValues(sharedJoined, 'position'), ['fixed!important'],
+      'non-chat-flow region targets must keep position:fixed!important: ' + mode);
+    assert.equal(/position\s*:\s*absolute/i.test(sharedJoined), false,
+      'non-chat-flow region targets must not become absolute: ' + mode);
+  }
+  assert.ok(/overflow-y\s*:\s*auto\s*!important/i.test(chatFlowDeclarations),
+    'chat-flow target must keep vertical scrolling on the stock scroll container');
+  assert.ok(/overscroll-behavior\s*:\s*contain\s*!important/i.test(chatFlowDeclarations),
+    'chat-flow target must contain overscroll');
+  assert.ok(/touch-action\s*:\s*pan-y/i.test(chatFlowDeclarations),
+    'chat-flow target must allow vertical panning');
+  assert.ok(/padding\s*:\s*16px\s+calc\(/i.test(chatFlowDeclarations),
+    'chat-flow target must preserve the stock padding clearance');
+  assert.ok(/visibility\s*:\s*visible\s*!important/i.test(chatFlowDeclarations),
+    'chat-flow target itself must stay visible');
+  const isolationSuffix = ' body *:not([data-dshm-native-region-target]):not([data-dshm-native-region-target] *)';
+  const isolationDeclarations = declarationsForShared(isolationSuffix,
+    'region isolation rule must be a complete rule in both modes');
+  assert.ok(/visibility\s*:\s*hidden\s*!important/i.test(isolationDeclarations),
+    'region isolation must keep visibility:hidden!important');
+  // body 不包含输入 / 标题：消息流目标模式下 Web composer / 会话标题必须按原版语义锚点
+  // 用完整规则 display:none + visibility:hidden 隔离；绝不能无差别隐藏第三方自己的
+  // textarea / contenteditable 控件。逐 token 校验语义锚点覆盖，另外禁止宽泛标签/属性选择器。
+  const hideBodyRules = bodyOnlyRules.filter(([, declarations]) => declarations.some((ruleDeclarations) =>
+    /display\s*:\s*none\s*!important/i.test(ruleDeclarations) &&
+    /visibility\s*:\s*hidden\s*!important/i.test(ruleDeclarations)));
+  assert.ok(hideBodyRules.length > 0,
+    'conversation-body chat-flow mode must emit an input/title isolation rule');
+  const semanticHideAnchors = ['[data-composer-seat]', '[data-conversation-region="composer"]',
+    '[data-slot="conversation.composer"]', '[data-slot="conversation.composer.bar"]',
+    '[data-slot="conversation.header"]', '[data-slot="conversation.session.header"]',
+    '[data-conversation-header-leading]', '[data-dshm-session-header-utilities]',
+    '[data-conversation-header-corner]', '[data-conversation-tabs]', headerActionsSelector];
+  for (const token of semanticHideAnchors) {
+    const covered = hideBodyRules.some(([suffix]) => suffix.includes(token));
+    assert.ok(covered,
+      'input/title isolation rule must cover the stock semantic anchor ' + token +
+      ' inside the chat-flow guarded body mode');
+  }
+  for (const [suffix] of bodyOnlyRules) {
+    assert.equal(/(^|[^a-z0-9_-])textarea([^a-z0-9_-]|$)/i.test(suffix), false,
+      'chat-flow body rules must not hide third-party textarea controls by a bare tag selector: ' + suffix);
+    assert.equal(/\bcontenteditable\b/i.test(suffix), false,
+      'chat-flow body rules must not hide third-party contenteditable controls by a generic attribute selector: ' + suffix);
+  }
+  const headerActionsHide = hideBodyRules.filter(([suffix]) => suffix.includes(headerActionsSelector));
+  assert.ok(headerActionsHide.length > 0,
+    'chat-flow body mode must hide Web header.actions inside the scoped region rule');
+  assert.equal([...regionSelectors.header.keys()].some((suffix) => suffix.includes(headerActionsSelector)), false,
+    'header.actions must not be hidden by conversation-header region rules');
+
+  // 消息流内代码块横幅（原版 sticky 工具栏包装层）：嵌入滚动后必须提升为独立合成层，
+  // 复现原版灰度抗锯齿；只允许命中 conversation-body + 真实 chat-flow 目标内部
+  // 直接承载横幅的包装层，且只能写 transform:translateZ(0)!important，不得改动 sticky 定位，
+  // 也不得经 header / 其他表面模式 / 逗号列表 / 裸选择器逸出范围。
+  const bannerGate = '[data-code-block-banner]';
+  const bannerSuffix = chatFlowGate +
+    ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target] *:has(> [data-code-block-banner])';
+  const bannerDeclarations = [];
+  for (const rule of rules) {
+    const selectors = splitSelectorList(rule.selector);
+    for (const part of selectors) {
+      if (!part.includes(bannerGate)) continue;
+      assert.equal(rule.spliced, false,
+        'code-block banner compositing rule must be a complete CSS rule, not comma-spliced: ' + rule.selector);
+      assert.equal(selectors.length, 1,
+        'code-block banner compositing rule must not share a selector list that can leak scope: ' + rule.selector);
+      assert.equal(part, bodyPrefix + bannerSuffix,
+        'code-block banner compositing rule must stay scoped to conversation-body + chat-flow target ' +
+        '*:has(> [data-code-block-banner]) only: ' + part);
+      bannerDeclarations.push(rule.declarations);
+    }
+  }
+  assert.equal(bannerDeclarations.length, 1,
+    'conversation-body chat-flow mode must emit exactly one code-block banner compositing rule, saw ' +
+    bannerDeclarations.length);
+  const bannerDeclaration = bannerDeclarations[0];
+  const bannerSegments = bannerDeclaration.split(';').map((segment) => segment.trim()).filter((segment) => segment.length > 0);
+  assert.deepEqual(bannerSegments.map((segment) => segment.split(':')[0].trim().toLowerCase()), ['transform'],
+    'code-block banner compositing rule must declare only transform and must not alter sticky positioning: ' +
+    bannerDeclaration);
+  assert.deepEqual(declarationValues(bannerDeclaration, 'transform'), ['translatez(0)!important'],
+    'code-block banner wrapper must keep transform:translateZ(0)!important for stock text antialiasing: ' +
+    bannerDeclaration);
+
+  // ── 真实形状虚拟 DOM：main.conversation > [data-conversation-content] > scroll > column[data-chat-flow]，
+  //    同根带原生标题与输入区，供会话隔离 / body 不含输入标题 / 空态行为验证。 ──
+  const parseCompound = (compound) => {
+    let rest = compound.trim();
+    let tag = '';
+    const tagMatch = /^([A-Za-z][\w-]*|\*)/.exec(rest);
+    if (tagMatch !== null) { tag = tagMatch[1].toLowerCase(); rest = rest.slice(tagMatch[0].length); }
+    const attrs = [];
+    const notAttrs = [];
+    while (rest.length > 0) {
+      if (rest.startsWith(':not(')) {
+        const close = rest.indexOf(')');
+        if (close < 0) return null;
+        const inner = parseCompound(rest.slice(5, close));
+        if (inner === null || inner.tag.length > 0 || inner.attrs.length === 0 || inner.notAttrs.length > 0) return null;
+        notAttrs.push(...inner.attrs);
+        rest = rest.slice(close + 1);
+        continue;
+      }
+      const match = /^\[([^\]=~^$*|]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/.exec(rest);
+      if (match === null) return null;
+      attrs.push({ name: match[1].trim(), value: match[2] ?? match[3] ?? match[4] });
+      rest = rest.slice(match[0].length);
+    }
+    return { tag, attrs, notAttrs };
+  };
+  const matchesSelector = (node, selector) => String(selector).split(',').some((part) => {
+    const compound = parseCompound(part);
+    if (compound === null) return false;
+    if (compound.tag.length > 0 && compound.tag !== '*' &&
+      node.tagName.toLowerCase() !== compound.tag) return false;
+    for (const attr of compound.attrs) {
+      if (!node.hasAttribute(attr.name)) return false;
+      if (attr.value !== undefined && node.getAttribute(attr.name) !== attr.value) return false;
+    }
+    for (const attr of compound.notAttrs) {
+      if (node.hasAttribute(attr.name)) return false;
+    }
+    return true;
+  });
+  const buildDom = () => {
+    const body = (() => {
+      const attributes = new Map();
+      const node = {
+        tagName: 'BODY', id: '', parentElement: null, parentNode: null, children: [],
+        style: { display: 'block', visibility: 'visible' }, textContent: '',
+        getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+        setAttribute: (name, value) => { attributes.set(name, String(value)); },
+        removeAttribute: (name) => { attributes.delete(name); },
+        hasAttribute: (name) => attributes.has(name),
+      };
+      return node;
+    })();
+    const roots = [];
+    const makeNode = (tag, attrs = {}, settings = {}) => {
+      const attributes = new Map(Object.entries(attrs));
+      const node = {
+        tagName: String(tag).toUpperCase(),
+        id: settings.id ?? '',
+        parentElement: null,
+        parentNode: null,
+        children: [],
+        style: Object.assign({ display: 'block', visibility: 'visible' }, settings.style ?? {}),
+        textContent: settings.text ?? '',
+        classList: { add() {}, remove() {}, contains: () => false },
+        getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
+        setAttribute: (name, value) => { attributes.set(name, String(value)); },
+        removeAttribute: (name) => { attributes.delete(name); },
+        hasAttribute: (name) => attributes.has(name),
+        matches(selector) { return matchesSelector(node, selector); },
+        closest(selector) {
+          let current = node;
+          while (current !== null && current !== undefined) {
+            if (typeof current.matches === 'function' && current.matches(selector)) return current;
+            current = current.parentElement;
+          }
+          return null;
+        },
+        contains(other) {
+          let current = other;
+          while (current !== null && current !== undefined) {
+            if (current === node) return true;
+            current = current.parentElement;
+          }
+          return false;
+        },
+        querySelectorAll(selector) {
+          const out = [];
+          const walk = (current) => {
+            for (const child of current.children) {
+              if (matchesSelector(child, selector)) out.push(child);
+              walk(child);
+            }
+          };
+          walk(node);
+          return out;
+        },
+        querySelector(selector) { return node.querySelectorAll(selector)[0] ?? null; },
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+      };
+      Object.defineProperty(node, 'childElementCount', { get: () => node.children.length });
+      return node;
+    };
+    const append = (parent, child) => {
+      parent.children.push(child);
+      child.parentElement = parent;
+      child.parentNode = parent;
+      return child;
+    };
+    const createTree = (spec = {}) => {
+      const session = spec.session ?? 'fixture-session';
+      const main = makeNode('div', { 'data-slot': 'main.conversation', 'data-plugin': 'dsh-client-ui-conversation' });
+      append(body, main);
+      const content = makeNode('div', {
+        'data-conversation-content': '',
+        'data-conversation-session': session,
+      });
+      append(main, content);
+      const titleWrap = makeNode('header', { 'data-conversation-header': '' });
+      const title = makeNode('h1', { 'data-conversation-title': '' }, { text: 'Session title' });
+      append(titleWrap, title);
+      append(content, titleWrap);
+      const composer = makeNode('div', { 'data-conversation-region': 'composer' });
+      const input = makeNode('textarea', { 'data-composer-seat': '' });
+      append(composer, input);
+      const scroll = makeNode('div', { 'data-conversation-overscroll': '' },
+        { style: { display: 'block', visibility: 'visible', overflowY: 'auto' } });
+      append(content, scroll);
+      if (spec.composerInsideScroll === true) append(scroll, composer);
+      else append(content, composer);
+      const columns = [];
+      const flowSlots = [];
+      const fenceNodes = [];
+      const stepContents = [];
+      let stepOnlyRow = null;
+      let nestedRefs = null;
+      const columnCount = spec.stepProcessOnly === true ? 0 : (spec.columns ?? 1);
+      for (let index = 0; index < columnCount; index += 1) {
+        const column = makeNode('div', { 'data-chat-flow': '' });
+        append(scroll, column);
+        columns.push(column);
+      }
+      let firstHost = columns[0] ?? null;
+      if (spec.stepProcessOnly === true) {
+        stepOnlyRow = makeNode('div', { 'data-step-process': '' });
+        append(scroll, stepOnlyRow);
+        firstHost = makeNode('div', { 'data-step-process-content': '', 'data-chat-flow': '' });
+        append(stepOnlyRow, firstHost);
+        stepContents.push(firstHost);
+      }
+      if (firstHost !== null) {
+        const flowAttrs = { 'data-slot': 'conversation.chat.flow' };
+        if (typeof spec.flowPlugin === 'string' && spec.flowPlugin.length > 0) {
+          flowAttrs['data-plugin'] = spec.flowPlugin;
+        }
+        const flowSlot = makeNode('div', flowAttrs, { text: spec.flowText ?? '' });
+        if (spec.flowContent === true) {
+          append(flowSlot, makeNode('span', { 'data-flow-child': '' }, { text: 'flow content' }));
+        }
+        append(firstHost, flowSlot);
+        flowSlots.push(flowSlot);
+        // 原版 ChatGroupSeat.tsx:206：步骤过程内容自身带 [data-step-process-content][data-chat-flow]。
+        const stepCount = spec.stepProcessOnly === true ? 0
+          : (spec.stepProcess === true ? (spec.stepProcessCount ?? 1) : 0);
+        for (let stepIndex = 0; stepIndex < stepCount; stepIndex += 1) {
+          const stepBody = makeNode('div', { 'data-step-process': '', 'data-chat-step': String(stepIndex) });
+          append(flowSlot, stepBody);
+          const stepContent = makeNode('div', {
+            'data-step-process-content': '', 'data-chat-flow': '',
+          });
+          append(stepBody, stepContent);
+          append(stepContent, makeNode('div', { 'data-chat-flow-kind': 'assistant-step' }));
+          append(stepContent, makeNode('div', { 'data-slot': 'conversation.chat.node' }, { text: 'step content' }));
+          stepContents.push(stepContent);
+        }
+        for (const fenceSpec of (spec.fences ?? [])) {
+          const fenceAttrs = { 'data-slot': 'conversation.chat.markdown.fence' };
+          if (typeof fenceSpec.plugin === 'string' && fenceSpec.plugin.length > 0) {
+            fenceAttrs['data-plugin'] = fenceSpec.plugin;
+          }
+          const fence = makeNode('div', fenceAttrs, { text: fenceSpec.text ?? '' });
+          if (fenceSpec.content === true) append(fence, makeNode('code', {}, { text: 'code' }));
+          if (typeof fenceSpec.innerPlugin === 'string' && fenceSpec.innerPlugin.length > 0) {
+            append(fence, makeNode('div', {
+              'data-slot-children': 'conversation.chat.markdown.fence',
+              'data-plugin': fenceSpec.innerPlugin,
+            }));
+          }
+          append(firstHost, fence);
+          fenceNodes.push(fence);
+        }
+        if (spec.nested) {
+          const nestedRoot = makeNode('div', {
+            'data-conversation-content': '',
+            'data-conversation-session': spec.nested.session ?? 'child-session',
+          });
+          append(firstHost, nestedRoot);
+          const nestedScroll = makeNode('div', { 'data-conversation-overscroll': '' },
+            { style: { display: 'block', visibility: 'visible', overflowY: 'auto' } });
+          append(nestedRoot, nestedScroll);
+          const nestedColumn = makeNode('div', { 'data-chat-flow': '' });
+          append(nestedScroll, nestedColumn);
+          const nestedFlow = makeNode('div', { 'data-slot': 'conversation.chat.flow' }, { text: 'nested flow' });
+          append(nestedColumn, nestedFlow);
+          const nestedFences = [];
+          for (const fenceSpec of (spec.nested.fences ?? [])) {
+            const fenceAttrs = { 'data-slot': 'conversation.chat.markdown.fence' };
+            if (typeof fenceSpec.plugin === 'string' && fenceSpec.plugin.length > 0) {
+              fenceAttrs['data-plugin'] = fenceSpec.plugin;
+            }
+            const fence = makeNode('div', fenceAttrs, { text: fenceSpec.text ?? '' });
+            if (fenceSpec.content === true) append(fence, makeNode('code', {}, { text: 'code' }));
+            append(nestedColumn, fence);
+            nestedFences.push(fence);
+          }
+          nestedRefs = { root: nestedRoot, scroll: nestedScroll, column: nestedColumn,
+            flow: nestedFlow, fences: nestedFences };
+        }
+      }
+      roots.push(main);
+      return { main, content, scroll, columns, flowSlot: flowSlots[0] ?? null, flowSlots,
+        fences: fenceNodes, stepContents, stepOnlyRow, title, titleWrap, composer, input, nested: nestedRefs };
+    };
+    const queryAll = (selector) => {
+      const out = [];
+      for (const root of roots) {
+        if (matchesSelector(root, selector)) out.push(root);
+        out.push(...root.querySelectorAll(selector));
+      }
+      return out;
+    };
+    return { body, roots, createTree, queryAll };
+  };
+
+  const runFlow = (options = {}) => {
+    const dom = buildDom();
+    const tree = dom.createTree(options.tree ?? {});
+    const foreign = options.foreign ? dom.createTree(options.foreign) : null;
+    const fixture = {
+      conversationBinding: false,
+      documentBody: dom.body,
+      globals: {
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: options.session ?? 'fixture-session',
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+      },
+      ctx: {
+        slots: {
+          entriesOfSlot: options.omitEntriesOfSlot ? undefined
+            : (name) => (options.ledger && options.ledger[name]) || [],
+          entries: (name) => ((options.rawEntries && options.rawEntries[name]) ||
+            (options.ledger && options.ledger[name])) || [],
+          subscribe: () => () => {},
+          inject: (_name, register) => register(),
+          register: () => () => {},
+        },
+      },
+      querySelectorAll: (selector) => dom.queryAll(selector),
+      querySelector: (selector) => (String(selector).startsWith('style[')
+        ? null : (dom.queryAll(selector)[0] ?? null)),
+    };
+    const state = boot(source, options.mode ?? 'conversation-body', fixture);
+    const dispose = () => { for (const stop of state.cleanups) stop(); };
+    return { state, tree, foreign, snapshot: state.api.snapshot(), dispose };
+  };
+
+  const assertNoMarker = (node, label) => {
+    assert.equal(node.getAttribute('data-dshm-native-region-target'), null,
+      label + ' must not receive the region target marker');
+    assert.equal(node.getAttribute('data-dshm-native-chat-flow-target'), null,
+      label + ' must not receive the chat-flow target marker');
+  };
+  const assertNativeFallback = (run, label) => {
+    const snapshot = run.snapshot;
+    assert.equal(snapshot.mode, 'conversation-body', label + ': snapshot mode');
+    assert.equal(snapshot.ready, false, label + ': must stay native (ready=false)');
+    assert.equal(snapshot.error, 'region-native-fallback', label + ': must report native fallback');
+    assert.equal(snapshot.regionSlot, '', label + ': must not report a region slot');
+    assert.equal(snapshot.regionPlugin, '', label + ': must not report a region plugin');
+    assert.equal(snapshot.regionBody, false, label + ': must not report a body takeover');
+    assert.equal(snapshot.sessionId, 'fixture-session', label + ': session id stays the injected target');
+    assert.equal(snapshot.sections.length, 0, label + ': snapshot sections stay empty');
+    assert.equal(snapshot.selected, '', label + ': snapshot selected stays empty');
+    assertNoMarker(run.tree.scroll, label + ' scroll container');
+    assertNoMarker(run.tree.flowSlot, label + ' flow anchor');
+    if (run.tree.columns[0] !== undefined && run.tree.columns[0] !== null) {
+      assertNoMarker(run.tree.columns[0], label + ' message column');
+    }
+    for (const stepContent of (run.tree.stepContents ?? [])) {
+      assertNoMarker(stepContent, label + ' step-process chat-flow sublayer');
+    }
+    assertNoMarker(run.tree.main, label + ' main conversation root');
+    assert.equal(run.state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'),
+      'conversation-body', label + ': region root mode attribute stays armed');
+  };
+
+  // ① stock 默认原生：官方 flow 胜出模块 / 内置模块名即使 DOM 里 flow 有内容，也必须退回原生。
+  for (const stockModule of ['dsh-client-ui-chat', '@deepseek-ai/dsh-client-ui-chat', 'dsh-experimental-client-ui-chat']) {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: stockModule, options: { priority: 0 } }] },
+      tree: { flowPlugin: stockModule, flowContent: true },
+    });
+    assertNativeFallback(run, 'stock flow winner ' + stockModule);
+    run.dispose();
+  }
+  // 空账本：三槽都无注册，默认原生；区域槽未出现但聊天区域在屏也必须落 region-native-fallback。
+  {
+    const run = runFlow({ ledger: {}, tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true } });
+    assertNativeFallback(run, 'empty ledger');
+    run.dispose();
+  }
+  // 未胜出：没有 entriesOfSlot 时 entries() 按 priority 升序选 stock ⇒ 高优先级第三方不能点亮。
+  {
+    const run = runFlow({
+      omitEntriesOfSlot: true,
+      rawEntries: {
+        'conversation.chat.flow': [
+          { module: 'third-party-qa', options: { priority: 5 } },
+          { module: 'dsh-client-ui-chat', options: { priority: 0 } },
+        ],
+      },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    assertNativeFallback(run, 'unwinning third-party flow');
+    run.dispose();
+  }
+  // abdicated 条目不是有效胜出者。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa', abdicated: true }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    assertNativeFallback(run, 'abdicated flow entry');
+    run.dispose();
+  }
+  // 空态：第三方 flow 胜出但锚点空（无子节点且空白文本）⇒ 不命中。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: false, flowText: '   ' },
+    });
+    assertNativeFallback(run, 'empty flow anchor');
+    run.dispose();
+  }
+  // flow DOM 显式标着 stock 注册方（即使台账声称第三方）不得借 DOM 点亮。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true },
+    });
+    assertNativeFallback(run, 'explicit stock flow DOM');
+    run.dispose();
+  }
+
+  // ② flow 正样本：唯一目标会话根 + 唯一消息列/flow 槽/滚动容器；只给滚动容器打双标记。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    const snapshot = run.snapshot;
+    assert.equal(snapshot.ready, true, 'third-party flow winner with content must become ready');
+    assert.equal(snapshot.error, '');
+    assert.equal(snapshot.regionSlot, 'conversation.chat.flow');
+    assert.equal(snapshot.regionPlugin, 'third-party-qa');
+    assert.equal(snapshot.sessionId, 'fixture-session');
+    assert.equal(snapshot.regionBody, true);
+    assert.equal(snapshot.regionHeader, false);
+    assert.equal(snapshot.sections.length, 0);
+    assert.equal(snapshot.selected, '');
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-chat-flow-target'), 'third-party-qa');
+    assertNoMarker(run.tree.flowSlot, 'flow anchor (target must be the scroll container)');
+    assertNoMarker(run.tree.columns[0], 'message column');
+    assertNoMarker(run.tree.main, 'main root');
+    // body 不包含输入 / 标题：目标只是消息滚动容器，标题与输入区既不打标也不在目标子树内。
+    assertNoMarker(run.tree.title, 'conversation title');
+    assertNoMarker(run.tree.titleWrap, 'conversation header');
+    assertNoMarker(run.tree.composer, 'composer region');
+    assertNoMarker(run.tree.input, 'composer input');
+    assert.equal(run.tree.scroll.contains(run.tree.title), false,
+      'the chat-flow target must not contain the conversation title');
+    assert.equal(run.tree.scroll.contains(run.tree.input), false,
+      'the chat-flow target must not contain the composer input');
+    for (const stop of run.state.cleanups) stop();
+    assertNoMarker(run.tree.scroll, 'scroll container after unload');
+    assert.equal(run.state.sandbox.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null,
+      'region root mode attribute must be removed on unload');
+  }
+  // 探针页（conversation-header）同页报告 regionBody=true，但不抢头部、不打标。
+  {
+    const run = runFlow({
+      mode: 'conversation-header',
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    assert.equal(run.snapshot.ready, false, 'header probe must not claim the header for a chat-flow gap');
+    assert.equal(run.snapshot.regionHeader, false);
+    assert.equal(run.snapshot.regionBody, true, 'header probe must report the chat-flow body gap');
+    assertNoMarker(run.tree.scroll, 'scroll container in header probe');
+    run.dispose();
+  }
+
+  // ②b 原版 ChatGroupSeat.tsx:206：步骤过程内容自身带 [data-step-process-content][data-chat-flow]，
+  //     属于真实消息列内部的子层而非第二条消息列；排除这类子层后仍须命中唯一真实滚动容器。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true, stepProcess: true, stepProcessCount: 2 },
+    });
+    const snapshot = run.snapshot;
+    assert.equal(run.tree.columns.length, 1, 'the fixture must still have exactly one real message column');
+    assert.equal(run.tree.stepContents.length, 2, 'the fixture must carry nested step-process chat-flow sublayers');
+    assert.equal(snapshot.ready, true,
+      'nested [data-step-process-content][data-chat-flow] sublayers must not hide the real unique message column');
+    assert.equal(snapshot.error, '');
+    assert.equal(snapshot.regionSlot, 'conversation.chat.flow');
+    assert.equal(snapshot.regionPlugin, 'third-party-qa');
+    assert.equal(snapshot.regionBody, true);
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-region-target'), 'third-party-qa');
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-chat-flow-target'), 'third-party-qa');
+    assertNoMarker(run.tree.stepContents[0], 'first step-process content sublayer');
+    assertNoMarker(run.tree.stepContents[1], 'second step-process content sublayer');
+    assertNoMarker(run.tree.columns[0], 'real message column beside step-process sublayers');
+    assertNoMarker(run.tree.flowSlot, 'flow anchor beside step-process sublayers');
+    for (const stop of run.state.cleanups) stop();
+    assertNoMarker(run.tree.scroll, 'scroll container after step-process unload');
+  }
+  // ②c 同一消息列内的步骤过程子层同样不得干扰 text-interaction 路径的唯一列识别。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.text-interaction': [{ module: '@third/text', options: { key: 'main' } }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: false, stepProcess: true },
+    });
+    assert.equal(run.snapshot.ready, true,
+      'step-process sublayers must not block text-interaction from selecting the real message column');
+    assert.equal(run.snapshot.regionSlot, 'conversation.chat.text-interaction');
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-chat-flow-target'), '@third/text');
+    assertNoMarker(run.tree.stepContents[0], 'step-process sublayer in text-interaction tree');
+    run.dispose();
+  }
+
+  // ③ text-interaction：第三方 keyed 胜出项 + 目标会话消息流区域 ⇒ 选中滚动容器。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.text-interaction': [{ module: '@third/text', options: { key: 'main' } }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: false },
+    });
+    assert.equal(run.snapshot.ready, true, 'third-party text-interaction winner must select the chat flow area');
+    assert.equal(run.snapshot.regionSlot, 'conversation.chat.text-interaction');
+    assert.equal(run.snapshot.regionPlugin, '@third/text');
+    assert.equal(run.snapshot.regionBody, true);
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-region-target'), '@third/text');
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-chat-flow-target'), '@third/text');
+    assertNoMarker(run.tree.title, 'title alongside text-interaction target');
+    assertNoMarker(run.tree.input, 'input alongside text-interaction target');
+    assert.equal(run.tree.scroll.contains(run.tree.title), false);
+    assert.equal(run.tree.scroll.contains(run.tree.input), false);
+    for (const stop of run.state.cleanups) stop();
+    assertNoMarker(run.tree.scroll, 'scroll container after text-interaction unload');
+  }
+  // text 空态：没有第三方 / 只有官方 keyed 项 ⇒ 原生兜底。
+  for (const ledger of [{}, { 'conversation.chat.text-interaction': [
+    { module: '@deepseek-ai/dsh-client-ui-chat', options: { key: 'main' } }] }]) {
+    const run = runFlow({ ledger, tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true } });
+    assertNativeFallback(run, 'stock/empty text-interaction');
+    run.dispose();
+  }
+
+  // ④ fence：hoc 胜出注册 + 目标会话内带内容的真实围栏层命中；内层第三方 HOC 层给出真实模块。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.markdown.fence': [{ module: '@third/fence', options: { key: 'code' } }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true,
+        fences: [{ plugin: 'dsh-client-ui-markdown', content: true, innerPlugin: '@third/fence' }] },
+    });
+    assert.equal(run.snapshot.ready, true, 'third-party fence hoc winner with a contentful fence must be ready');
+    assert.equal(run.snapshot.regionSlot, 'conversation.chat.markdown.fence');
+    assert.equal(run.snapshot.regionPlugin, '@third/fence');
+    assert.equal(run.snapshot.regionBody, true);
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-region-target'), '@third/fence');
+    assert.equal(run.tree.scroll.getAttribute('data-dshm-native-chat-flow-target'), '@third/fence');
+    assertNoMarker(run.tree.title, 'title alongside fence target');
+    assertNoMarker(run.tree.input, 'input alongside fence target');
+    assert.equal(run.tree.scroll.contains(run.tree.title), false);
+    assert.equal(run.tree.scroll.contains(run.tree.input), false);
+    for (const stop of run.state.cleanups) stop();
+    assertNoMarker(run.tree.scroll, 'scroll container after fence unload');
+  }
+  // fence 空态：围栏存在但无内容 ⇒ 不命中。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.markdown.fence': [{ module: '@third/fence' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true,
+        fences: [{ plugin: '@third/fence', content: false, text: '   ' }] },
+    });
+    assertNativeFallback(run, 'empty fence content');
+    run.dispose();
+  }
+  // fence 显式 stock 外层且无第三方内层：即使台账说第三方也不得借台账点亮 ⇒ 原生兜底。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.markdown.fence': [{ module: '@third/fence' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true,
+        fences: [{ plugin: 'dsh-client-ui-markdown', content: true }] },
+    });
+    assertNativeFallback(run, 'explicit stock fence');
+    run.dispose();
+  }
+  // fence 缺 data-plugin 的合成场景才信任台账；有内容即命中。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.markdown.fence': [{ module: '@third/fence' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true, fences: [{ content: true }] },
+    });
+    assert.equal(run.snapshot.ready, true, 'a contentful fence without explicit plugin attr may trust the ledger');
+    assert.equal(run.snapshot.regionSlot, 'conversation.chat.markdown.fence');
+    assert.equal(run.snapshot.regionPlugin, '@third/fence');
+    run.dispose();
+  }
+
+  // ⑤ 会话隔离：别的会话根里的 flow / fence 内容不能让目标会话命中，也不能被目标打标。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: false },
+      foreign: { session: 'session-B', flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    assertNativeFallback(run, 'flow only in foreign session');
+    assertNoMarker(run.foreign.scroll, 'foreign session scroll');
+    assertNoMarker(run.foreign.flowSlot, 'foreign session flow anchor');
+    run.dispose();
+  }
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.markdown.fence': [{ module: '@third/fence' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true },
+      foreign: { session: 'session-B', flowPlugin: 'dsh-client-ui-chat', flowContent: true,
+        fences: [{ plugin: '@third/fence', content: true }] },
+    });
+    assertNativeFallback(run, 'fence only in foreign session');
+    assertNoMarker(run.foreign.scroll, 'foreign session scroll with fence');
+    run.dispose();
+  }
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.text-interaction': [{ module: '@third/text' }] },
+      tree: { session: 'session-B', flowPlugin: 'dsh-client-ui-chat', flowContent: true },
+    });
+    assert.equal(run.snapshot.ready, false, 'text-interaction ledger must wait for the injected session root');
+    assert.equal(run.snapshot.regionSlot, '');
+    assert.equal(run.snapshot.regionPlugin, '');
+    assert.equal(run.snapshot.regionBody, false);
+    assertNoMarker(run.tree.scroll, 'text-interaction scroll in foreign session');
+    run.dispose();
+  }
+  // 嵌套子会话里的第三方围栏属于子会话，目标根不得命中 / 打标。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.markdown.fence': [{ module: '@third/fence' }] },
+      tree: { flowPlugin: 'dsh-client-ui-chat', flowContent: true,
+        nested: { session: 'child-session', fences: [{ plugin: '@third/fence', content: true }] } },
+    });
+    assertNativeFallback(run, 'fence only in nested subsession');
+    assertNoMarker(run.tree.nested.scroll, 'nested subsession scroll');
+    assertNoMarker(run.tree.nested.flow, 'nested subsession flow');
+    run.dispose();
+  }
+  // 目标父节点同时包住 composerSeat ⇒ 命中了外层滚动宿主而不是原版 .scroll，必须拒绝（body 不夹带输入区）。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true, composerInsideScroll: true },
+    });
+    assert.equal(run.snapshot.ready, false,
+      'a scroll host that also contains the composer seat must not become the target');
+    assert.equal(run.snapshot.regionSlot, '');
+    assert.equal(run.snapshot.regionPlugin, '');
+    assertNoMarker(run.tree.scroll, 'outer scroll host containing composer');
+    assertNoMarker(run.tree.input, 'composer input inside rejected host');
+    run.dispose();
+  }
+  // 多个消息列 / 多个 flow 槽：无法唯一确定消息流区域 ⇒ 不能命中，不给人造多目标打标。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true, columns: 2 },
+    });
+    assert.equal(run.snapshot.ready, false, 'multiple [data-chat-flow] columns must not become ready');
+    assert.equal(run.snapshot.regionSlot, '');
+    assert.equal(run.snapshot.regionPlugin, '');
+    assertNoMarker(run.tree.scroll, 'scroll container with duplicate columns');
+    run.dispose();
+  }
+  // 两条真实消息列 + 步骤过程子层：排除子层后仍剩两条真实列，必须继续拒绝。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true, columns: 2, stepProcess: true },
+    });
+    assertNativeFallback(run, 'duplicate real columns beside step-process sublayers');
+    assert.equal(run.tree.columns.length, 2);
+    assert.equal(run.tree.stepContents.length, 1);
+    run.dispose();
+  }
+  // 只有步骤过程子层、没有真实消息列：子层不得冒充唯一消息列，也不得被选中。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true, stepProcessOnly: true },
+    });
+    assertNativeFallback(run, 'step-process content without a real message column');
+    assert.equal(run.tree.columns.length, 0);
+    assert.equal(run.tree.stepContents.length, 1);
+    assertNoMarker(run.tree.stepContents[0], 'step-process-only chat-flow sublayer');
+    if (run.tree.stepOnlyRow !== null) assertNoMarker(run.tree.stepOnlyRow, 'step-process-only row');
+    run.dispose();
+  }
+  // 重复会话：两个正文根都归属注入会话 ⇒ 绑定根不唯一，整域拒绝且两个根都不打标。
+  {
+    const run = runFlow({
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { session: 'fixture-session', flowPlugin: 'third-party-qa', flowContent: true, stepProcess: true },
+      foreign: { session: 'fixture-session', flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    const snapshot = run.snapshot;
+    assert.equal(snapshot.mode, 'conversation-body');
+    assert.equal(snapshot.ready, false, 'duplicate conversation roots for the injected session must not become ready');
+    assert.equal(snapshot.regionSlot, '');
+    assert.equal(snapshot.regionPlugin, '');
+    assert.equal(snapshot.regionBody, false);
+    assertNoMarker(run.tree.scroll, 'first duplicate-session scroll container');
+    assertNoMarker(run.foreign.scroll, 'second duplicate-session scroll container');
+    assertNoMarker(run.tree.flowSlot, 'first duplicate-session flow anchor');
+    assertNoMarker(run.foreign.flowSlot, 'second duplicate-session flow anchor');
+    run.dispose();
+  }
+  // 缺会话注入：不进入等待也不命中。
+  {
+    const run = runFlow({
+      session: '',
+      ledger: { 'conversation.chat.flow': [{ module: 'third-party-qa' }] },
+      tree: { flowPlugin: 'third-party-qa', flowContent: true },
+    });
+    assert.equal(run.snapshot.ready, false);
+    assert.equal(run.snapshot.error, 'missing-session');
+    assertNoMarker(run.tree.scroll, 'scroll container with missing session');
+    run.dispose();
+  }
 }
 
 /*
@@ -14839,6 +16104,8 @@ function checkSidebarProjectionNarrowDrawer(source) {
 checkSidebarProjectionNarrowDrawer(original);
 checkSidebarDrawerBehavior(original);
 checkConversationRegion(original);
+checkConversationRegionSurfaceBehavior(conversationRegionSurface);
+checkConversationChatFlow(original);
 checkSidebarSlot(original);
 checkRightDockFactories(original);
 checkSidebarFactoryPanelRows(original);
@@ -15071,11 +16338,351 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSidebarDrawerBehavior(nativeMenuLeak),
     'drawer isolation leaking out of the sidebar-slot mode scope must fail the behavior gate');
 
+
+  // 会话消息流缺口（flow / text / fence）与 regionRule CSS 拼接/逗号泄漏门禁自测：
+  // ① 逗号选择器列表脱离 :is() 整体作用域（只给首项挂 mode 前缀，尾项裸奔）⇒
+  //    规则泄漏到其他表面模式并隐藏 header.actions，必须判红。
+  const commaOpen = "CHAT_FLOW_BODY_SCOPE + ' :is(' +";
+  const commaClose = "'){display:none!important;visibility:hidden!important}'";
+  const flowCommaLeak = original
+    .replace(commaOpen, "CHAT_FLOW_BODY_SCOPE + ' ' +")
+    .replace(commaClose, "{display:none!important;visibility:hidden!important}'");
+  assert.ok(flowCommaLeak !== original,
+    'self-test: expected chat-flow comma selector list anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowCommaLeak),
+    'comma selector leakage outside the region mode scope (hiding header.actions in other modes) must fail the chat flow gate');
+  // ①b regionRule 正常但输入 / 标题隔离规则被改成可见 ⇒ body 重新夹带 Web 输入区 / 标题，必须判红。
+  const flowInputTitleShown = original.replace(
+    '{display:none!important;visibility:hidden!important}',
+    '{display:block!important;visibility:visible!important}');
+  assert.ok(flowInputTitleShown !== original,
+    'self-test: expected input/title isolation CSS anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowInputTitleShown),
+    'showing Web composer/header inside the region target must fail the body boundary gate');
+  // ①c 隐藏规则把裸 textarea / contenteditable 加回 :is() 列表 ⇒ 会无差别隐藏第三方自己的
+  //     输入控件，必须判红；删掉原版语义锚点（composer seat）同样必须判红。
+  const flowHideRuleOpen = "CHAT_FLOW_BODY_SCOPE + ' :is(' +";
+  assert.ok(original.includes(flowHideRuleOpen),
+    'self-test: expected chat-flow hide rule anchor was not found');
+  const flowBareTextareaHidden = original.replace(flowHideRuleOpen,
+    flowHideRuleOpen + "\n\t\t'textarea,' +");
+  assert.ok(flowBareTextareaHidden !== original,
+    'self-test: expected bare textarea mutation to change the source');
+  assert.throws(() => checkConversationChatFlow(flowBareTextareaHidden),
+    'indiscriminately hiding third-party textareas by bare tag selector must fail the chat flow gate');
+  const flowBareContenteditableHidden = original.replace(flowHideRuleOpen,
+    flowHideRuleOpen + "\n\t\t'[contenteditable=\"true\"],' +");
+  assert.ok(flowBareContenteditableHidden !== original,
+    'self-test: expected bare contenteditable mutation to change the source');
+  assert.throws(() => checkConversationChatFlow(flowBareContenteditableHidden),
+    'indiscriminately hiding third-party contenteditable nodes must fail the chat flow gate');
+  const flowComposerAnchorDropped = original.replace(
+    /\n[ \t]*'\[(?:data-dshm-native-region-target\] )?data-composer-seat\],' \+/, '');
+  assert.ok(flowComposerAnchorDropped !== original,
+    'self-test: expected composer seat semantic anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowComposerAnchorDropped),
+    'dropping a stock composer semantic anchor from the hide rule must fail the chat flow gate');
+  // ② regionRule 只保留 conversation-header（丢正文模式规则）必须判红。
+  const flowHeaderOnlyRegion = original.replace(
+    'const REGION_MODES = Object.freeze(Object.keys(REGION_SPECS));',
+    "const REGION_MODES = Object.freeze(['conversation-header']);");
+  assert.ok(flowHeaderOnlyRegion !== original,
+    'self-test: expected REGION_MODES anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowHeaderOnlyRegion),
+    'dropping conversation-body rules from regionRule must fail the chat flow gate');
+  // ③ chat-flow 目标规则不再保持原版滚动容器语义（改坏 overflow-y）必须判红。
+  const flowScrollBroken = original.replace(
+    'overflow-y:auto!important;',
+    'overflow-y:hidden!important;');
+  assert.ok(flowScrollBroken !== original,
+    'self-test: expected chat-flow target overflow anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowScrollBroken),
+    'breaking the chat-flow scroll container rule must fail the gate');
+  // ③a 原版文字抗锯齿要求：消息流目标改回 position:fixed、恢复巨大 z-index、
+  //     删掉 z-index:auto 都必须判红；非消息流区域保持 fixed，改成 absolute 同样判红。
+  const flowTargetRuleOpen = "CHAT_FLOW_BODY_SCOPE + ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target]{";
+  const flowTargetStart = original.indexOf(flowTargetRuleOpen);
+  assert.ok(flowTargetStart >= 0, 'self-test: expected chat-flow target rule anchor was not found');
+  const flowTargetEnd = original.indexOf("}',", flowTargetStart);
+  assert.ok(flowTargetEnd > flowTargetStart, 'self-test: expected chat-flow target rule terminator was not found');
+  const flowTargetRule = original.slice(flowTargetStart, flowTargetEnd);
+  assert.ok(flowTargetRule.includes('position:absolute!important'),
+    'self-test: expected chat-flow target position:absolute!important anchor was not found');
+  assert.ok(flowTargetRule.includes('z-index:auto!important'),
+    'self-test: expected chat-flow target z-index:auto!important anchor was not found');
+  const mutateFlowTargetRule = (from, to) => {
+    assert.ok(flowTargetRule.includes(from),
+      'self-test: expected chat-flow target declaration anchor was not found: ' + from);
+    return original.slice(0, flowTargetStart) +
+      flowTargetRule.replace(from, to) +
+      original.slice(flowTargetEnd);
+  };
+  const flowFixedRegression = mutateFlowTargetRule('position:absolute!important', 'position:fixed!important');
+  assert.ok(flowFixedRegression !== original, 'self-test: chat-flow fixed mutation must change the source');
+  assert.throws(() => checkConversationChatFlow(flowFixedRegression),
+    'restoring position:fixed on the chat-flow target must fail the text antialiasing gate');
+  const flowZIndexRegression = mutateFlowTargetRule('z-index:auto!important', 'z-index:2147483000!important');
+  assert.ok(flowZIndexRegression !== original, 'self-test: chat-flow z-index mutation must change the source');
+  assert.throws(() => checkConversationChatFlow(flowZIndexRegression),
+    'restoring an elevated z-index on the chat-flow target must fail the stacking gate');
+  const flowZIndexDropped = mutateFlowTargetRule(';z-index:auto!important', '');
+  assert.ok(flowZIndexDropped !== original, 'self-test: chat-flow z-index drop mutation must change the source');
+  assert.throws(() => checkConversationChatFlow(flowZIndexDropped),
+    'dropping z-index:auto!important from the chat-flow target must fail the gate');
+  // ③b 消息流内代码块横幅（原版固定工具栏包装层）必须保留
+  //     CHAT_FLOW_BODY_SCOPE ... *:has(> [data-code-block-banner]){transform:translateZ(0)!important}；
+  //     删除规则 / 关闭合成提升 / 去掉 !important / 夹带定位属性 / 脱离 chat-flow 目标 /
+  //     放宽 :has 关系 / 放宽到通配符 / 泄漏到通用表面或 conversation-header，全部必须判红。
+  const bannerRuleAnchor = "CHAT_FLOW_BODY_SCOPE + ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target] *:has(> [data-code-block-banner]){transform:translateZ(0)!important}'";
+  assert.ok(original.includes(bannerRuleAnchor),
+    'self-test: expected chat-flow code-block banner compositing rule anchor was not found');
+  const mutateBannerRule = (from, to) => {
+    assert.ok(bannerRuleAnchor.includes(from),
+      'self-test: expected chat-flow code-block banner mutation anchor was not found: ' + from);
+    const mutated = original.replace(bannerRuleAnchor, bannerRuleAnchor.replace(from, to));
+    assert.ok(mutated !== original, 'self-test: chat-flow code-block banner mutation must change the source');
+    return mutated;
+  };
+  const flowBannerDropped = original.replace(bannerRuleAnchor, "''");
+  assert.ok(flowBannerDropped !== original, 'self-test: chat-flow code-block banner drop must change the source');
+  assert.throws(() => checkConversationChatFlow(flowBannerDropped),
+    'dropping the chat-flow code-block banner compositing rule must fail the text rendering gate');
+  const flowBannerNone = mutateBannerRule('transform:translateZ(0)!important', 'transform:none!important');
+  assert.throws(() => checkConversationChatFlow(flowBannerNone),
+    'disabling the banner compositing layer (transform:none) must fail the text rendering gate');
+  const flowBannerNoImportant = mutateBannerRule('transform:translateZ(0)!important', 'transform:translateZ(0)');
+  assert.throws(() => checkConversationChatFlow(flowBannerNoImportant),
+    'dropping !important from the banner compositing transform must fail the gate');
+  const flowBannerExtraProperty = mutateBannerRule('{transform:translateZ(0)!important}',
+    '{transform:translateZ(0)!important;position:static!important}');
+  assert.throws(() => checkConversationChatFlow(flowBannerExtraProperty),
+    'altering sticky positioning inside the banner compositing rule must fail the gate');
+  const flowBannerTargetEscaped = mutateBannerRule(
+    ' [data-dshm-native-region-target][data-dshm-native-chat-flow-target] *:has(> [data-code-block-banner])',
+    ' *:has(> [data-code-block-banner])');
+  assert.throws(() => checkConversationChatFlow(flowBannerTargetEscaped),
+    'dropping the chat-flow target scope from the banner rule must fail the scope-escape gate');
+  const flowBannerDescendantHas = mutateBannerRule('*:has(> [data-code-block-banner])',
+    '*:has([data-code-block-banner])');
+  assert.throws(() => checkConversationChatFlow(flowBannerDescendantHas),
+    'broadening :has(> [data-code-block-banner]) to any descendant must fail the scope-escape gate');
+  const flowBannerBroadened = mutateBannerRule('*:has(> [data-code-block-banner])', '*');
+  assert.throws(() => checkConversationChatFlow(flowBannerBroadened),
+    'broadening the banner selector to * must fail the scope-escape gate');
+  const flowBannerLeak = mutateBannerRule('CHAT_FLOW_BODY_SCOPE', "'html[data-dshm-native-plugin-surface]'");
+  assert.throws(() => checkConversationChatFlow(flowBannerLeak),
+    'leaking the banner rule to the generic surface mode must fail the scope-escape gate');
+  const flowBannerHeaderLeak = mutateBannerRule('CHAT_FLOW_BODY_SCOPE',
+    "'html[data-dshm-native-plugin-surface=\"conversation-header\"]'");
+  assert.throws(() => checkConversationChatFlow(flowBannerHeaderLeak),
+    'leaking the banner rule into conversation-header must fail the scope-escape gate');
+  const sharedRegionRuleAnchor = "regionRule(' [data-dshm-native-region-target]{display:block!important;position:fixed!important;' +";
+  assert.ok(original.includes(sharedRegionRuleAnchor),
+    'self-test: expected shared region target rule anchor was not found');
+  const sharedRegionAbsolute = original.replace(sharedRegionRuleAnchor,
+    sharedRegionRuleAnchor.replace('position:fixed!important', 'position:absolute!important'));
+  assert.ok(sharedRegionAbsolute !== original,
+    'self-test: shared region absolute mutation must change the source');
+  assert.throws(() => checkConversationChatFlow(sharedRegionAbsolute),
+    'converting non-chat-flow region targets from fixed to absolute must fail the gate');
+  // ④ stock 模块过滤被删 ⇒ 官方 text-interaction 胜出项被误当第三方点亮，必须判红。
+  const flowStockFilterDropped = original.replace(
+    'if (!isThirdPartyModule(moduleId)) continue;',
+    'if (false) continue;');
+  assert.ok(flowStockFilterDropped !== original,
+    'self-test: expected third-party module filter anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowStockFilterDropped),
+    'treating stock winners as third-party must fail the stock-native gate');
+  // ⑤ flow 空锚点内容校验被删 ⇒ 空 flow 槽也会被接管，必须判红。
+  const flowEmptyIgnored = original.replace(
+    'if (flowLedger.length > 0 && regionHasContent(area.flow)) {',
+    'if (flowLedger.length > 0) {');
+  assert.ok(flowEmptyIgnored !== original,
+    'self-test: expected flow content guard anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowEmptyIgnored),
+    'accepting an empty flow anchor must fail the empty-state gate');
+  // ⑥ text-interaction 检测被删 / fence 检测被删 ⇒ 对应正样本必须判红。
+  const flowTextDropped = original.replace(
+    "const textLedger = thirdPartySlotPlugin(ctx, TEXT_INTERACTION_SLOT, 'keyed');",
+    "const textLedger = '';");
+  assert.ok(flowTextDropped !== original,
+    'self-test: expected text-interaction ledger anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowTextDropped),
+    'dropping text-interaction selection must fail the chat flow gate');
+  const flowFenceDropped = original.replace(
+    "const fenceLedger = thirdPartySlotPlugin(ctx, MARKDOWN_FENCE_SLOT, 'hoc');",
+    "const fenceLedger = '';");
+  assert.ok(flowFenceDropped !== original,
+    'self-test: expected fence ledger anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowFenceDropped),
+    'dropping fence selection must fail the chat flow gate');
+  // ⑦ 显式 stock fence 标记不再阻断台账 ⇒ stock 围栏被第三方台账借亮，必须判红。
+  const flowStockFenceLit = original.replace(
+    "if (regionAttrOf(fence, 'data-plugin').length > 0) continue;",
+    'if (false) continue;');
+  assert.ok(flowStockFenceLit !== original,
+    'self-test: expected fence stock marker guard anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowStockFenceLit),
+    'letting the ledger light an explicitly stock fence must fail stock-native gate');
+  // ⑧ 忽略注入会话、改取文档首个正文根 ⇒ 别的会话根也会被选中，必须判红。
+  const flowCrossSession = original.replace(
+    /(function chatFlowAreaFor\(sessionId\) \{[\s\S]*?)const root = boundConversationSessionRoot\(sessionId\);/,
+    "$1const root = document.querySelector('[data-conversation-content]');");
+  assert.ok(flowCrossSession !== original,
+    'self-test: expected chatFlowAreaFor session root anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowCrossSession),
+    'ignoring the injected session in chatFlowAreaFor must fail the session isolation gate');
+  // ⑨ 目标从滚动容器误改成 flow 锚点自身 ⇒ 标题/输入边界与滚动语义破坏，必须判红。
+  const flowWrongTarget = original.replace(
+    'return { node: area.scroll, slot: CHAT_FLOW_SLOT, plugin: flowLedger };',
+    'return { node: area.flow, slot: CHAT_FLOW_SLOT, plugin: flowLedger };');
+  assert.ok(flowWrongTarget !== original,
+    'self-test: expected chat flow target anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowWrongTarget),
+    'tagging the flow anchor instead of the stock scroll container must fail the gate');
+  // ⑩ chat-flow 目标标记不打 / 卸载时不摘 ⇒ 双标记契约破坏，必须判红。
+  const flowMarkerDropped = original.replace(
+    'if (chatFlow === true) node.setAttribute(CHAT_FLOW_TARGET_ATTR, plugin);',
+    'if (chatFlow === true) { /* dropped */ }');
+  assert.ok(flowMarkerDropped !== original,
+    'self-test: expected chat-flow target marker anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowMarkerDropped),
+    'missing chat-flow target marker must fail the gate');
+  const flowUntagDropped = original.replace(
+    '\t\tnode.removeAttribute(CHAT_FLOW_TARGET_ATTR);\n',
+    '');
+  assert.ok(flowUntagDropped !== original,
+    'self-test: expected chat-flow untag anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowUntagDropped),
+    'leaving the chat-flow marker behind on unload must fail the gate');
+  // ⑩b 目标父节点不再拒绝包住 composerSeat 的外层滚动宿主 ⇒ body 会夹带 Web 输入区，必须判红。
+  const flowComposerHostAccepted = original.replace(
+    "if (typeof parent.querySelector === 'function' && parent.querySelector('[data-composer-seat]') !== null) return null;",
+    'if (false) return null;');
+  assert.ok(flowComposerHostAccepted !== original,
+    'self-test: expected chatFlowScrollContainer composer-seat guard anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowComposerHostAccepted),
+    'accepting a scroll host that contains the composer seat must fail the body boundary gate');
+  // ⑪ 消息列唯一性校验被放宽 ⇒ 多列也能命中并打标，必须判红。
+  const flowMultiColumn = original.replace(
+    /const columns = queryConversationRoot\(root, CHAT_FLOW_COLUMN_SELECTOR\);\n\tif \(columns\.length !== 1\) return null;/,
+    'const columns = queryConversationRoot(root, CHAT_FLOW_COLUMN_SELECTOR);\n\tif (columns.length < 1) return null;');
+  assert.ok(flowMultiColumn !== original,
+    'self-test: expected chatFlowAreaFor column uniqueness anchor was not found');
+  assert.throws(() => checkConversationChatFlow(flowMultiColumn),
+    'accepting multiple [data-chat-flow] columns must fail the gate');
+  // ⑪b 步骤过程内容子层（ChatGroupSeat.tsx:206 的 [data-step-process-content][data-chat-flow]）
+  //      不再被排除 ⇒ 真实唯一消息列被搅成多列，必须由行为夹具判红；识别成错误属性同样判红。
+  const stepProcessFilterAnchor = 'if (isChatFlowColumnQuery && conversationNodeInProcessContent(node)) continue;';
+  assert.ok(original.includes(stepProcessFilterAnchor),
+    'self-test: expected chat-flow column step-process filter anchor was not found');
+  const flowStepProcessExclusionDropped = original.replace(stepProcessFilterAnchor,
+    'if (false) continue;');
+  assert.ok(flowStepProcessExclusionDropped !== original,
+    'self-test: dropping step-process exclusion must change the source');
+  assert.throws(() => checkConversationChatFlow(flowStepProcessExclusionDropped),
+    'failing to exclude nested [data-step-process-content] chat-flow sublayers must fail the chat flow gate');
+  const stepProcessAttrAnchor = "current.hasAttribute('data-step-process-content')";
+  assert.ok(original.includes(stepProcessAttrAnchor),
+    'self-test: expected step-process content attribute anchor was not found');
+  const flowStepProcessWrongExclusion = original.replace(stepProcessAttrAnchor,
+    "current.hasAttribute('data-step-process-body')");
+  assert.ok(flowStepProcessWrongExclusion !== original,
+    'self-test: changing step-process exclusion attribute must change the source');
+  assert.throws(() => checkConversationChatFlow(flowStepProcessWrongExclusion),
+    'excluding the wrong sublayer attribute instead of [data-step-process-content] must fail the chat flow gate');
+
+  // 真实触控焦点：requestFocus 仅限 input-overlay 浮层；放宽门 / 无条件 focusOnTouch /
+  // 去掉按下接线 / 去掉已有焦点去重 / 删掉 requestFocus 本身，逐项必须判红。
+  const touchFocusGuardDropped = nativeSurface.replace(
+    'if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }',
+    'if (!this.alive || this.pageWebFocused || !this.webFocusable()) { return; }');
+  assert.ok(touchFocusGuardDropped !== nativeSurface,
+    'self-test: expected touch focus mode guard anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusGuardDropped),
+    'requestFocus without the input-overlay mode guard must fail the touch focus gate');
+  const touchFocusUnconditional = nativeSurface.replace(
+    '.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())',
+    '.focusOnTouch(true)');
+  assert.ok(touchFocusUnconditional !== nativeSurface,
+    'self-test: expected focusOnTouch overlay anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusUnconditional),
+    'unconditional focusOnTouch(true) must fail the touch focus gate');
+  const touchFocusDedupDropped = nativeSurface.replace(
+    'if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }',
+    'if (!this.alive || !this.inputOverlayMode() || !this.webFocusable()) { return; }');
+  assert.ok(touchFocusDedupDropped !== nativeSurface,
+    'self-test: expected touch focus dedup anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusDedupDropped),
+    'requesting focus again while the page already owns it must fail the touch focus gate');
+  const touchFocusHandlerDropped = nativeSurface.replace(
+    '.onTouch((event: TouchEvent): void => {\n        if (event.type === TouchType.Down) { this.focusInputOverlayPageOnPress(); }\n      })',
+    '.onTouch((event: TouchEvent): void => {})');
+  assert.ok(touchFocusHandlerDropped !== nativeSurface,
+    'self-test: expected touch focus handler anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusHandlerDropped),
+    'dropping the real touch-down focus handoff must fail the touch focus gate');
+  const touchFocusRequestDropped = nativeSurface.replace(
+    'this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);',
+    '/* dropped */');
+  assert.ok(touchFocusRequestDropped !== nativeSurface,
+    'self-test: expected touch focus requestFocus anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusRequestDropped),
+    'dropping the real requestFocus call must fail the touch focus gate');
+
   const armAnchor = 'const inertGuard = createSidebarSessionRowInertGuard(state.sessionId);';
   assert.ok(original.includes(armAnchor), 'self-test: expected row projection inert arming anchor was not found');
   assert.throws(() => checkSidebarProjectionNarrowDrawer(original.replace(armAnchor,
     'const inertGuard = { sync() {}, dispose() {} };')),
     'the row projection without the scoped inert release must fail the gate');
+}
+
+if (process.argv.includes('--self-test')) {
+  // 会话整域面宿主行为门禁自测：以下任一退化都必须判红。
+  const mutateRegion = (from, to) => {
+    const mutated = conversationRegionSurface.replace(from, to);
+    assert.ok(mutated !== conversationRegionSurface, 'self-test: expected region surface anchor was not found: ' + from);
+    return mutated;
+  };
+  const mutateRegionMethod = (signature, from, to) => {
+    const mutated = replaceInMethod(conversationRegionSurface, signature, from, to);
+    assert.ok(mutated !== conversationRegionSurface,
+      'self-test: expected region surface method anchor was not found: ' + signature + ' / ' + from);
+    return mutated;
+  };
+  const regionBehaviorMutants = [
+    ['parser dropping regionBody', mutateRegion("getBoolean(root, 'regionBody') ?? false", 'false')],
+    ['visibility accepting empty sessions', mutateRegion(
+      'return snapshot.ready && sessionId.length > 0 && snapshot.sessionId === sessionId;',
+      'return snapshot.ready && snapshot.sessionId === sessionId;')],
+    ['body signal gated on whole-region ready', mutateRegion(
+      'const bodyRegistered: boolean = this.alive && this.readyDoc && this.origin.length > 0 &&',
+      'const bodyRegistered: boolean = ready && this.alive && this.readyDoc && this.origin.length > 0 &&')],
+    ['body signal ignoring session equality', mutateRegion(
+      'this.sessionId.length > 0 && snapshot.sessionId === this.sessionId && snapshot.bodyRegistered;',
+      'this.sessionId.length > 0 && snapshot.bodyRegistered;')],
+    ['body signal accepting empty host session', mutateRegion(
+      'this.sessionId.length > 0 && snapshot.sessionId === this.sessionId && snapshot.bodyRegistered;',
+      'snapshot.sessionId === this.sessionId && snapshot.bodyRegistered;')],
+    ['poll running on unready document', mutateRegion(
+      'if (!this.alive || !this.readyDoc) {', 'if (!this.alive) {')],
+    ['stale document callback accepted', mutateRegion(
+      'if (!this.alive || epoch !== this.documentEpoch) {', 'if (!this.alive) {')],
+    ['onPageBegin cancelling pending navigation', mutateRegion(
+      '            this.documentEpoch++;\n            this.readyDoc = false;',
+      '            this.cancelNavigate();\n            this.documentEpoch++;\n            this.readyDoc = false;')],
+    ['reload not withdrawing body signal', mutateRegionMethod(
+      'private reload(): void {', '    this.withdrawBodyRegistration();\n', '')],
+    ['navigate dropping generation guard', mutateRegion('generation !== this.navigateGeneration ||', 'false ||')],
+    ['unmount not cancelling pending navigation', mutateRegionMethod(
+      'aboutToDisappear(): void {', '    this.cancelNavigate();\n', '')],
+    ['unmount not withdrawing body signal', mutateRegionMethod(
+      'aboutToDisappear(): void {', '    this.withdrawBodyRegistration();\n', '')],
+  ];
+  for (const [label, mutant] of regionBehaviorMutants) {
+    assert.throws(() => checkConversationRegionSurfaceBehavior(mutant),
+      'self-test: ' + label + ' must fail the conversation region surface behavior gate');
+  }
 }
 
 console.log('Native plugin settings, right-dock (+ file factories), main panels, session header, shell overlay, native menu, command menu, sidebar-more, sidebar slots (+ panel row factories), conversation views, assistant actions, composer seats, hero frame, node lane and conversation regions passed.');

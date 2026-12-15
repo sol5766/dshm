@@ -717,6 +717,26 @@ export interface DesktopNativeNodeAnchor {
   height: number;
 }
 
+/** 输入浮层命中表逐项相等：仅在矩形真的变化时才写入 @State，避免每拍轮询都重设 responseRegion。 */
+function sameDesktopNativeOverlayRegions(left: DesktopNativeOverlayRect[], right: DesktopNativeOverlayRect[]): boolean {
+  if (left.length !== right.length) { return false; }
+  for (let index = 0; index < left.length; index++) {
+    if (left[index].x !== right[index].x || left[index].y !== right[index].y ||
+      left[index].width !== right[index].width || left[index].height !== right[index].height) {
+      return false;
+    }
+  }
+  return true;
+}
+
+let desktopSurfacePageFocusSequence: number = 0;
+
+/** 每个插件面 ArkWeb 实例一个稳定的焦点 ID：requestFocus 只按该 ID 找到自己的承载页。 */
+function nextDesktopSurfacePageFocusId(): string {
+  desktopSurfacePageFocusSequence += 1;
+  return 'desktopNativePluginSurfacePageFocus-' + desktopSurfacePageFocusSequence.toString();
+}
+
 function parseInputOverlayRegions(root: Object): DesktopNativeOverlayRect[] {
   // 单份命中表至多保留 32 个精确矩形；每组最多扫描 256 项、每组最多收 32 个有效项，
   // 异常页面给出超长数组时也不会无限扫描。
@@ -2345,6 +2365,9 @@ export struct DesktopNativePluginSurface {
   private downloadDelegate: webview.WebDownloadDelegate | undefined = undefined;
   private alive: boolean = false;
   private hostVisible: boolean = true;
+  /** 本组件 ArkWeb 的焦点 ID 与最近一次平台焦点状态：输入浮层按下时据此提前接管平台焦点。 */
+  private readonly pageWebFocusId: string = nextDesktopSurfacePageFocusId();
+  private pageWebFocused: boolean = false;
   /** 整轮重启（换宿主 / 换地址 / 重试）的世代号。 */
   private revision: number = 0;
   /** 每份主文档的世代号：旧文档的异步读数在此作废。 */
@@ -4387,7 +4410,10 @@ export struct DesktopNativePluginSurface {
         this.cancelInputOverlayRecovery(true);
       }
       this.bodyReady = exact;
-      this.inputOverlayRegions = exact ? snapshot.inputOverlayRegions : [];
+      const nextInputOverlayRegions: DesktopNativeOverlayRect[] = exact ? snapshot.inputOverlayRegions : [];
+      if (!sameDesktopNativeOverlayRegions(this.inputOverlayRegions, nextInputOverlayRegions)) {
+        this.inputOverlayRegions = nextInputOverlayRegions;
+      }
       // 侧槽宽度同一份快照里读：未就绪 / 会话不符时报 0，父级立刻收回原生预留位。
       this.publishInputOverlayRightWidth(exact ? snapshot.inputOverlayRightWidth : 0);
       this.publishInputOverlayLeftWidth(exact ? snapshot.inputOverlayLeftWidth : 0);
@@ -6401,6 +6427,21 @@ export struct DesktopNativePluginSurface {
     return true;
   }
 
+  /**
+   * 输入浮层指针按下即接管平台焦点：ArkUI 的获焦交接在快速点击 / 触摸 tap 时可能晚到点击之后，
+   * ArkWeb 获焦又会把 DOM 焦点退回 body，插件的内联编辑输入框因此立刻失焦退出。
+   * 在按下第一拍就请求本 ArkWeb 的焦点（已持有则跳过），把这次交接提前到点击之前；
+   * 不拦截、不重发指针事件，也不碰插件自己的提交 / 取消语义。
+   */
+  private focusInputOverlayPageOnPress(): void {
+    if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }
+    try {
+      this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);
+    } catch (_) {
+      // 焦点申请失败不改命中与交互路径，页面仍可自行处理本次按下。
+    }
+  }
+
   /** 被动提示态：原生提示可见且未接管输入，整层不应吞掉按钮矩形以外的点击。 */
   private toastOverlayOnly(): boolean {
     return (this.nativeMenuMode() || this.commandMenuMode()) && this.overlayVisible &&
@@ -6554,6 +6595,7 @@ export struct DesktopNativePluginSurface {
         this.managerSlotMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||
         (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS)) })
       .key('desktopNativePluginSurfacePage')
+      .id(this.pageWebFocusId)
       .darkMode(WebDarkMode.Auto)
       .forceDarkAccess(false)
       .accessibilityText(this.headerRes())
@@ -6573,6 +6615,18 @@ export struct DesktopNativePluginSurface {
       // 插件随即把这次失焦当成“点了别处”提交并退出编辑。按下时就把焦点交给 ArkWeb，
       // 页面里的 focus() 才不会被后到的焦点交接抹掉。
       .focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())
+      // 仅靠 focusOnTouch 仍可能在快速点击 / 触摸 tap 的抬起之后才完成平台焦点交接：宿主输入浮层
+      // 在指针按下这一拍就显式申请焦点，让 ArkWeb 的“获焦重置 DOM 焦点”发生在点击之前。
+      .onTouch((event: TouchEvent): void => {
+        if (event.type === TouchType.Down) { this.focusInputOverlayPageOnPress(); }
+      })
+      .onMouse((event: MouseEvent): void => {
+        if (event.action === MouseAction.Press) { this.focusInputOverlayPageOnPress(); }
+      })
+      .onFocus((): void => { this.pageWebFocused = true; })
+      .onBlur((): void => {
+        this.pageWebFocused = false;
+      })
       .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
       .javaScriptAccess(true)
       .javaScriptProxy({ object: this.inputOverlayBridge, name: '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__',
