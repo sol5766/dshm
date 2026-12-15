@@ -366,6 +366,30 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-hover-policy.mjs --self-test
 
+      - name: 门禁 · check-composer-attachments（输入区附件布局与文件信息）
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-attachments.mjs
+
+      - name: 自检 · check-composer-attachments
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-attachments.mjs --self-test
+
+      - name: 门禁 · check-markdown-inline-code（行内代码字号与样式）
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-inline-code.mjs
+
+      - name: 自检 · check-markdown-inline-code
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-inline-code.mjs --self-test
+
+      - name: 门禁 · check-user-message-pixels（用户气泡、时钟与操作按钮）
+        if: ${{ !cancelled() }}
+        run: node tools/check-user-message-pixels.mjs
+
+      - name: 自检 · check-user-message-pixels
+        if: ${{ !cancelled() }}
+        run: node tools/check-user-message-pixels.mjs --self-test
+
       # 2026-12-14：槽位契约里全部槽位与工厂的**静态接线 + 合成场景**验收（独立工具 qa-slot-runtime）。
       # 【口径】它不装载真实前端、不跑 ArkWeb、不代表真机像素，只做两件事——
       #   ① 静态接线：文本扫描 ArkUI 的 DesktopNativePluginSurface 挂载点与宿主 apply() 分派 /
@@ -822,7 +846,7 @@ jobs:
 
       - name: 自检 · check-dead-code
         if: ${{ !cancelled() }}
-        run: node tools/check-dead-code.mjs
+        run: node tools/check-dead-code.mjs --self-test
 
       - name: 自检 · check-ptc-ts-strip（变异自检）
         if: ${{ !cancelled() }}

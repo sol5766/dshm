@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// Stock .40 reference: UserMessageBubble.module.css, MessageItem.module.css,
+// MessageIconActions.module.css and the content typography rules in the theme.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import { runInNewContext } from 'node:vm'
+
+const read = name => readFileSync(new URL('../entry/src/main/ets/desktop/' + name + '.ets', import.meta.url), 'utf8')
+const code = text => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '').replace(/\s+/g, ' ')
+const between = (text, from, to) => {
+  const start = text.indexOf(from)
+  const end = text.indexOf(to, start + from.length)
+  assert.ok(start >= 0 && end > start, 'missing user message source boundary ' + from)
+  return text.slice(start, end)
+}
+const sources = {
+  actions: read('DesktopUserMessageActions'),
+  plain: between(read('DesktopConversationPane'), 'private PlainUserMessage(', 'private assistantQuoteOwner('),
+  rich: between(read('DesktopReferenceMessage'), '}.key(this.nodeKey).fontSize(this.bodySize)', 'if (this.referenceLabels.length > 0)'),
+  theme: read('DesktopTheme'),
+}
+
+function check({ actions, plain, rich, theme }) {
+  const themeFn = name => between(theme, 'export function ' + name, '\n}').replace('export ', '') + '\n}'
+  const renderer = runInNewContext(stripTypeScriptTypes([
+    themeFn('desktopContentFontDelta'), themeFn('desktopSecondaryFontSize'),
+    'class RowState {', between(actions, 'private revealed()', '\n  }'), '}\n}',
+    '({ desktopContentFontDelta, desktopSecondaryFontSize, state: new RowState() })',
+  ].join('\n')))
+  for (const [size, bubbleHeight, clockFont, clockHeight] of [
+    [12, 40, 11, 22], [14, 42, 13, 24], [16, 44, 14, 26], [18, 46, 16, 28],
+  ]) {
+    const delta = renderer.desktopContentFontDelta(size)
+    assert.equal(22 + delta + 20, bubbleHeight)
+    assert.equal(renderer.desktopSecondaryFontSize(size), clockFont)
+    assert.equal(24 + delta, clockHeight)
+  }
+  const row = code(actions)
+  assert.ok(row.includes('.fontSize(desktopSecondaryFontSize(this.bodySize)) .lineHeight(24 + desktopContentFontDelta(this.bodySize))'))
+  assert.ok(row.includes('.margin({ right: 12 }).maxLines(1)') && row.includes('ACTION_BAR_GAP: number = 8;'))
+  assert.ok(row.includes('.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)'))
+  assert.ok(row.includes('.width(this.bodySize + 1).height(this.bodySize + 1)'))
+  assert.ok(row.includes("this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent"))
+  assert.match(row, /colorFilter\(this\.actionHovered \? \$r\('app\.color\.desktop_surface_label_secondary'\) : \$r\('app\.color\.desktop_surface_label_tertiary'\)\)/)
+  assert.ok(row.includes('motionDuration(80,') && row.includes('this.copyMessage();'))
+  for (const [source, size] of [[plain, 'this.typography.textSize'], [rich, 'this.bodySize']]) {
+    const body = code(source)
+    assert.ok(body.includes('.lineHeight(22 + desktopContentFontDelta(' + size + '))'))
+    assert.ok(body.includes(".fontColor($r('app.color.desktop_surface_label_primary'))"))
+    assert.ok(body.includes(".backgroundColor($r('app.color.user_bubble_fill'))"))
+    assert.ok(body.includes('.padding({ left: 16, right: 16, top: 10, bottom: 10 })') && body.includes('borderRadius(Radius.XL)'))
+  }
+  const { state } = renderer
+  state.revealOnHover = true
+  for (const flag of ['messageHovered', 'actionFocused', 'extensionFocused', 'pluginActionHeld']) {
+    assert.ok(!state.revealed())
+    state[flag] = true
+    assert.ok(state.revealed(), flag)
+    state[flag] = false
+  }
+  state.revealOnHover = false
+  assert.ok(state.revealed())
+}
+
+check(sources)
+if (process.argv.includes('--self-test')) {
+  const mutations = [
+    ['plain', '22 + desktopContentFontDelta(this.typography.textSize)', '22'],
+    ['rich', '22 + desktopContentFontDelta(this.bodySize)', '22'],
+    ['actions', 'desktopSecondaryFontSize(this.bodySize)', 'this.bodySize - 1'],
+    ['actions', 'desktop_surface_hover', 'workspace_selection'],
+    ['actions', 'this.pluginActionHeld;', 'false;'],
+    ['actions', 'this.actionFocused ||', 'false ||'],
+    ['theme', 'bodySize - 2', 'bodySize - 1'],
+  ]
+  for (const [name, from, to] of mutations) {
+    const changed = sources[name].replace(from, to)
+    assert.notEqual(changed, sources[name], from)
+    assert.throws(() => check({ ...sources, [name]: changed }), assert.AssertionError)
+  }
+  console.log('PASS', mutations.length, 'pixel and visibility regressions rejected')
+}
+console.log('PASS user bubbles, timestamps, copy glyph and action visibility at 12/14/16/18')

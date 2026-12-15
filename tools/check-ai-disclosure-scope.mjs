@@ -63,8 +63,14 @@ const REVIEWED = new Map([
       '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
     // Only the dedicated user-actions document delegates the session list to ChatFlow.
     // ChatNodeSeat keeps its keyed winner, and ordinary rows retain their disclosure anchors.
-    ['packed', '6a376b8d84efe5a1c21b0d23074ef95cdafa234b967e6281c79122ec71d6120f',
+    ['packed-before-user-before-owner', '6a376b8d84efe5a1c21b0d23074ef95cdafa234b967e6281c79122ec71d6120f',
       '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
+    // The dedicated user-before document elects the same chain from ChatFlow after its unique user witness mounts.
+    ['packed-before-footer-isolation', 'f5e1a1014035a32ed19a6d041d00003b335c0f4137032a398b2de72e83613ea9',
+      '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
+    // The footer document skips the input overlay. Chat and disclosure anchors are unchanged.
+    ['packed', 'f5e1a1014035a32ed19a6d041d00003b335c0f4137032a398b2de72e83613ea9',
+      'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
   ]],
 ])
 

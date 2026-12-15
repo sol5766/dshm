@@ -523,6 +523,7 @@ const SEAT_SLOT_WHITELIST: string[] = [
   'conversation.chat.user.images',
   'conversation.chat.user.content',
   'conversation.chat.user-actions',
+  'conversation.chat.user.before',
   'conversation.user.text.node',
   'conversation.user.text',
   'conversation.trajectory.images'
@@ -937,6 +938,7 @@ export interface DesktopNativePluginSnapshot {
   composerSeats: DesktopNativeSeatSnapshot[];
   userSlotWidth: number;
   userSlotHeight: number;
+  userActionHeld: boolean;
   /** 审批 / 计划评审：页面绑定的待处理请求键（每次现读；空串 = 没有可绑定请求）。 */
   requestKey: string;
   /** 审批：请求关联的工具调用 id（空串 = 请求未携带）。 */
@@ -1008,7 +1010,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
     requestKey: '', callId: '', registered: false, expired: false, sidebarSlots: [],
     sidebarPanelSlots: [], forgeReview: false,
     composerSeatContribution: false, heroFrameContribution: false,
-    userSlotWidth: 0, userSlotHeight: 0,
+    userSlotWidth: 0, userSlotHeight: 0, userActionHeld: false,
     nodeAnchors: [], nodeAnchorSessionId: '', nodeGeometryVersion: '' };
 }
 
@@ -1907,6 +1909,7 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     composerSeats: composerSeats,
     userSlotWidth: measuredUserSlot ? Math.min(900, Math.ceil(slotWidth)) : 0,
     userSlotHeight: measuredUserSlot ? Math.min(720, Math.ceil(slotHeight)) : 0,
+    userActionHeld: measuredUserSlot && getBoolean(root, 'userActionHeld') === true,
     requestKey: requestKey, callId: callId, registered: registered, expired: expired,
     sidebarSlots: sidebarSlots, sidebarPanelSlots: sidebarPanelSlots, forgeReview: forgeReview,
     composerSeatContribution: getBoolean(root, 'composerSeatContribution') ?? false,
@@ -1939,6 +1942,12 @@ export struct DesktopNativePluginSurface {
   /** 整壳槽位聚合探针的回报：`id` 是槽位模式名，只列第三方真实注册的模式。 */
   onShellSlots: (slots: DesktopNativePluginSection[]) => void =
     (_slots: DesktopNativePluginSection[]): void => {};
+  onShellBottomHeight: (height: number) => void = (_height: number): void => {};
+  @Prop @Watch('shellPauseChanged') shellBarPaused: boolean = false;
+  @State private shellControls: DesktopNativeOverlayRect[] = [];
+  private shellMeasured: number = 0;
+  private shellExpiry: number = -1;
+  private shellGeneration: number = 0;
   /**
    * 侧栏槽位预检结果（只有常驻设置自举面会带回）。
    * 宿主据此只给命中的槽位挂投影 ArkWeb；空清单 = 侧栏不创建任何 WebView。
@@ -1969,6 +1978,7 @@ export struct DesktopNativePluginSurface {
    * 形如 `{"kind":"session","value":{...}}`，由宿主在点击那一刻锁定；每次变化重载文档。
    */
   @Prop @Watch('menuTargetChanged') menuTarget: string = '';
+  @Prop @Watch('userBeforeDismissChanged') userBeforeDismissRequest: number = 0;
   /**
    * 命令菜单的输入区引导位（仅 command-menu）：document start 以 boolean 写成
    * `globalThis.__DSHM_NATIVE_PLUGIN_COMMAND_LEADING__`，页面据此决定输入区是否由原生承接。
@@ -2361,6 +2371,7 @@ export struct DesktopNativePluginSurface {
   private userSlotReportedHeight: number = 0;
   onUserSlotSize: (session: string, mode: string, messageId: string, width: number, height: number) => void =
     (_session: string, _mode: string, _messageId: string, _width: number, _height: number): void => {};
+  onUserActionHold?: (session: string, messageId: string, held: boolean) => void;
   private assistantTargetId: string = '';
   private assistantTargetJson: string = '';
   private fileTargetPath: string = '';
@@ -2418,6 +2429,7 @@ export struct DesktopNativePluginSurface {
   private busy: boolean = false;
   private timer: number = -1;
   private closedOnce: boolean = false;
+  private userBeforePending: boolean = false;
   /** 原版 `/file` 交接在本组件挂载周期内只允许一次（含重启文档）。 */
   private attachmentRequestConsumed: boolean = false;
   /** 侧栏「更多」动作在本组件挂载周期内只允许一次（含重启文档）。 */
@@ -2567,7 +2579,8 @@ export struct DesktopNativePluginSurface {
     hilog.info(0x0D5A, 'DshPluginEpoch', 'watch epoch=%{public}d ready=%{public}s alive=%{public}s',
       this.pluginEpoch, String(this.readyDoc), String(this.alive));
     // 首次握手期间插件清单变化，旧文档的回执和后到的 pageEnd 都不能激活旧注册。
-    if (this.alive && !this.readyDoc && this.controllerAttached && this.userSlotMode() &&
+    if (this.alive && !this.readyDoc && this.controllerAttached &&
+      (this.userSlotMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) &&
       this.surfaceState === STATE_LOADING) {
       this.restart();
       return;
@@ -3198,6 +3211,8 @@ export struct DesktopNativePluginSurface {
   }
 
   private restart(): void {
+    this.userBeforePending = false;
+    this.withdrawShell();
     this.cancelSurfaceHandshake();
     this.refreshInputOverlayRecoveryScope();
     this.cancelInputOverlayRecovery(false);
@@ -3494,6 +3509,81 @@ export struct DesktopNativePluginSurface {
       mode === DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT;
+  }
+
+  private shellBarMode(): boolean {
+    return this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING;
+  }
+
+  private shareShellBarStorage(): boolean {
+    return this.shellBarMode() && this.shareOriginalWebStorage &&
+      this.getUIContext().getSharedLocalStorage()?.get<boolean>('dshStartupMainWindow') === true &&
+      this.origin.length > 0 && this.origin === desktopNativePluginOrigin(this.launchUrl) &&
+      desktopLocalDirectoryHost(this.launchUrl);
+  }
+
+  private shellPauseChanged(): void {
+    if (!this.shellBarMode()) { return; }
+    // Keep the mounted owner and layout reservation. Never restore the prior
+    // hit map: only the next same-document measurement can make it live.
+    if (this.shellControls.length > 0) { this.shellControls = []; }
+    if (this.shellBarPaused && this.pageWebFocused && this.controllerAttached && this.origin) {
+      const script = `if (window === window.top && location.origin === ${JSON.stringify(this.origin)} &&
+        document.activeElement?.closest('[data-dshm-native-shell-slot="${this.mode}"]')) document.activeElement.blur();`;
+      this.controller.runJavaScript(script).catch((): void => {});
+    }
+  }
+
+  private withdrawShell(): void {
+    if (this.mode !== 'shell-leading' && this.mode !== 'shell-bottom' && this.mode !== 'shell-slots' &&
+      !(this.shellExpiry >= 0)) { return; }
+    this.shellGeneration++;
+    if (this.shellExpiry >= 0) { clearTimeout(this.shellExpiry); this.shellExpiry = -1; }
+    if (this.shellControls.length > 0) { this.shellControls = []; }
+    if (this.shellMeasured > 0) { this.shellMeasured = 0; this.onShellBottomHeight(0); }
+    if (this.shellBarMode()) { this.bodyReady = false; }
+    if (this.shellSlotProbeMode() && this.sections.length > 0) {
+      this.sections = [];
+      this.onShellSlots([]);
+    }
+  }
+
+  private renewShell(): void {
+    if (this.shellExpiry >= 0) { clearTimeout(this.shellExpiry); }
+    const generation = ++this.shellGeneration;
+    this.shellExpiry = setTimeout((): void => {
+      if (this.shellGeneration === generation) { this.withdrawShell(); }
+    }, POLL_MS * 3);
+  }
+
+  private consumeShellBar(text: string): void {
+    const parsed: Object | undefined = text.length <= 16384 ? parseJson(text) : undefined;
+    const row: Object | undefined = typeof parsed === 'string' ? parseJson(parsed) : parsed;
+    const bottom: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM;
+    const height: number = getNumber(row, 'height') ?? 0;
+    const vw: number = getNumber(row, 'viewportWidth') ?? 0;
+    const vh: number = getNumber(row, 'viewportHeight') ?? 0;
+    if (row === undefined || getString(row, 'mode') !== this.mode ||
+      getString(row, 'slot') !== (bottom ? 'shell.bottom' : 'shell.leading') ||
+      getBoolean(row, 'ready') !== true || getNumber(row, 'registered') !== 1 ||
+      !Number.isFinite(vw) || !Number.isFinite(vh) || !Number.isFinite(height) ||
+      vw <= 0 || vh <= 0 || vw > 16384 || vh > 16384 || height <= 0 || height > vh) {
+      this.withdrawShell();
+      return;
+    }
+    const controls: DesktopNativeOverlayRect[] = this.shellBarPaused ? [] :
+      parseInputOverlayRegions(row).filter((rect: DesktopNativeOverlayRect): boolean =>
+      rect.x >= 0 && rect.y >= (bottom ? vh - height : 0) && rect.x + rect.width <= vw &&
+      rect.y + rect.height <= vh);
+    if (!sameDesktopNativeOverlayRegions(this.shellControls, controls)) { this.shellControls = controls; }
+    if (bottom && this.shellMeasured !== height && (!this.shellBarPaused || this.shellMeasured === 0)) {
+      this.shellMeasured = height;
+      this.onShellBottomHeight(height);
+    }
+    this.bodyReady = true;
+    this.surfaceState = STATE_READY;
+    this.renewShell();
   }
 
   /**
@@ -3823,6 +3913,10 @@ export struct DesktopNativePluginSurface {
     setTimeout((): void => {
       if (!this.alive || !this.controllerAttached || revision !== this.revision) { return; }
       try {
+        if (this.shellBarMode() && this.shareOriginalWebStorage && !this.shareShellBarStorage()) {
+          this.fail();
+          return;
+        }
         this.controller.loadUrl(this.shellUrl);
       } catch (_) {
         this.fail();
@@ -3859,6 +3953,7 @@ export struct DesktopNativePluginSurface {
     if (!event.data.isMainFrame()) {
       return false;
     }
+    if (this.shellBarMode() && this.shareOriginalWebStorage && !this.shareShellBarStorage()) { return true; }
     if (this.origin.length === 0) {
       return true;
     }
@@ -3959,6 +4054,106 @@ export struct DesktopNativePluginSurface {
     if (!this.hostVisible) { path = ''; }
     await this.controller.runJavaScript(
       `if (location.origin === ${origin}) globalThis.__DSHM_FOLDER_OWNER__?.reply(${key}, ${JSON.stringify(ticket)}, ${JSON.stringify(path)}, ${failed});`);
+  }
+
+  /** 只观察本弹层的真实按键。插件先处理，编辑器、菜单和对话框保留本次 Esc。 */
+  private userBeforeGuardScript(): string {
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE || !this.origin) { return ''; }
+    return `(function () {
+      if (window !== window.top || location.origin !== ${JSON.stringify(this.origin)} ||
+          globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== 'user-before') return;
+      const key = '__DSHM_USER_BEFORE_DISMISS__';
+      if (globalThis[key]) return;
+      const blocked = () => {
+        const el = document.activeElement;
+        if (el && (el.isContentEditable || el.closest('input,textarea,select,iframe,[role="textbox"],[role="combobox"],[aria-expanded="true"]'))) return true;
+        const layers = document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[aria-modal="true"],[data-menu-material]');
+        return Array.from(layers).some(layer => !layer.closest('[hidden],[aria-hidden="true"]') &&
+          layer.getClientRects().length > 0 && getComputedStyle(layer).visibility !== 'hidden');
+      };
+      let keyTime = -Infinity;
+      let passed = false;
+      let current;
+      const capture = e => {
+        if (!e.isTrusted || (e.key !== 'Escape' && e.key !== 'BrowserBack')) return;
+        keyTime = performance.now();
+        passed = false;
+        current = null;
+        if (e.repeat || e.isComposing || e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || blocked()) return;
+        current = e;
+        setTimeout(() => {
+          if (current !== e) return;
+          current = null;
+          passed = passed && !e.defaultPrevented && !blocked();
+        }, 0);
+      };
+      const bubble = e => {
+        if (current === e) passed = true;
+      };
+      globalThis[key] = () => !blocked() && (performance.now() - keyTime > 500 || passed);
+      window.addEventListener('keydown', capture, true);
+      window.addEventListener('keydown', bubble);
+      window.addEventListener('pagehide', () => {
+        current = null;
+        window.removeEventListener('keydown', capture, true);
+        window.removeEventListener('keydown', bubble);
+        delete globalThis[key];
+      }, { once: true });
+    })();`;
+  }
+
+  private userBeforeDismissChanged(): void {
+    if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE || !this.alive || this.closedOnce ||
+      this.userBeforePending || !this.hostVisible) { return; }
+    if (!this.readyDoc || !this.bodyReady) {
+      this.closedOnce = true;
+      this.onClose();
+      return;
+    }
+    this.userBeforePending = true;
+    const run = this.revision;
+    const epoch = this.documentEpoch;
+    const expiry = Date.now() + 400;
+    // 预输入回调不能同步消费按键。等本次事件冒泡及插件默认处理完成再读同一文档。
+    setTimeout((): void => {
+      if (Date.now() >= expiry) {
+        if (this.current(run, epoch)) { this.userBeforePending = false; }
+        return;
+      }
+      this.finishUserBeforeDismiss(run, epoch).catch((): void => {});
+    }, 48);
+  }
+
+  private async finishUserBeforeDismiss(run: number, epoch: number): Promise<void> {
+    try {
+      if (!this.current(run, epoch) || this.closedOnce || !this.readyDoc || !this.bodyReady ||
+        !this.controllerAttached || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) { return; }
+      const href = this.controller.getUrl();
+      const session = this.sessionId;
+      const target = this.assistantTargetJson;
+      if (!this.acceptDocument(href) || !session || !target) { return; }
+      const script = `(function () {
+        if (window !== window.top || location.origin !== ${JSON.stringify(this.origin)} ||
+            location.href !== ${JSON.stringify(href)} || globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== 'user-before') return false;
+        const api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+        const expected = JSON.parse(${JSON.stringify(target)});
+        const active = globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
+        return !!api && !!active && api.mode === 'user-before' && api.sessionId === ${JSON.stringify(session)} &&
+          api.sessionId === globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ &&
+          api.selected === expected.messageId && active.messageId === expected.messageId &&
+          active.turn === expected.turn && active.seq === expected.seq &&
+          globalThis.__DSHM_USER_BEFORE_DISMISS__?.() === true;
+      })()`;
+      const result = await this.controller.runJavaScript(script);
+      if (result !== 'true' || !this.current(run, epoch) || this.closedOnce || !this.hostVisible ||
+        !this.readyDoc || !this.bodyReady || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+        this.sessionId !== session || this.assistantTargetJson !== target ||
+        !this.acceptDocument(href) || this.controller.getUrl() !== href) { return; }
+      this.closedOnce = true;
+      this.onClose();
+    } finally {
+      if (this.current(run, epoch)) { this.userBeforePending = false; }
+    }
   }
 
   /**
@@ -4155,7 +4350,8 @@ export struct DesktopNativePluginSurface {
       ${fileTarget}
       ${fileAction}
     } catch (err) {} }`;
-    const item: ScriptItem = { script: script + '\n' + storageSignal, scriptRules: ['*'] };
+    const item: ScriptItem = { script: script + '\n' + storageSignal + '\n' + this.userBeforeGuardScript(),
+      scriptRules: ['*'] };
     return [item];
   }
 
@@ -4177,13 +4373,27 @@ export struct DesktopNativePluginSurface {
   }
 
   private snapshotScript(): string {
+    if (this.mode === 'shell-bottom' || this.mode === 'shell-leading' || this.mode === 'shell-slots') {
+      return `(() => {
+        if (window !== window.top || location.origin !== ${JSON.stringify(this.origin)}) return '{}';
+        const api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+        if (api?.mode !== ${JSON.stringify(this.mode)} || typeof api.snapshot !== 'function') return '{}';
+        const snap = api.snapshot();
+        if (snap?.mode !== api.mode || snap.ready !== true) return '{}';
+        if (api.mode === 'shell-slots') return JSON.stringify({ready:true,sections:snap.sections?.slice(0,9)});
+        return JSON.stringify({mode:snap.mode,slot:snap.slot,ready:true,registered:snap.registered,
+          viewportWidth:snap.viewportWidth,viewportHeight:snap.viewportHeight,height:snap.height,
+          controls:snap.controls?.slice(0,32)});
+      })()`;
+    }
     const earlySettings: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS && this.readyDoc === false;
     const manager: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT;
     const nodeMode: string = this.conversationNodeMode() ? this.mode : '';
     const panelMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
     const sidebarMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS;
-    const userMode: string = this.userSlotMode() ? this.mode : '';
+    const userMode: string = this.userSlotMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ?
+      this.mode : '';
     const expectedSession: string = nodeMode.length > 0 || panelMode || userMode.length > 0 ? this.sessionId : '';
     const origin: string = JSON.stringify(this.origin);
     const requireFileViewer: string = this.fileViewerMode() ? 'true' : 'false';
@@ -4272,7 +4482,7 @@ export struct DesktopNativePluginSurface {
         if (nodeMode && (!exactSession || api.mode !== nodeMode || value.mode !== nodeMode ||
             api.sessionId !== expectedSession)) return ${JSON.stringify(empty)};
         var userMode = ${JSON.stringify(userMode)};
-        var userWidth = 0, userHeight = 0;
+        var userWidth = 0, userHeight = 0, userActionHeld = false;
         if (userMode) {
           var target = JSON.parse(${JSON.stringify(this.assistantTargetJson)});
           if (!exactSession || api.mode !== userMode || value.mode !== userMode || api.sessionId !== expectedSession ||
@@ -4285,6 +4495,14 @@ export struct DesktopNativePluginSurface {
               Number.isFinite(value.userSlotHeight) && value.userSlotHeight > 0) {
             userWidth = Math.min(900, Math.ceil(value.userSlotWidth));
             userHeight = Math.min(720, Math.ceil(value.userSlotHeight));
+            if (userMode === 'user-actions' && typeof document !== 'undefined' && document.querySelector) {
+              var userActionRow = document.querySelector('[data-dshm-native-user-slot-visible]');
+              if (userActionRow && userActionRow.getAttribute('data-dshm-native-user-slot-visible') === target.messageId &&
+                  userActionRow.getAttribute('data-dshm-native-plugin-session') === expectedSession) {
+                userActionHeld = !!userActionRow.querySelector('[data-action-ongoing]') ||
+                  (document.hasFocus() && userActionRow.contains(document.activeElement));
+              }
+            }
           }
         }
         var anchored = nodeMode === 'node-lane' && value.ready === true &&
@@ -4520,7 +4738,7 @@ export struct DesktopNativePluginSurface {
           insertEnd: Number.isSafeInteger(value.insertEnd) ? value.insertEnd : -1,
           chatBodySlotNames: Array.isArray(value.chatBodySlotNames)
             ? value.chatBodySlotNames.slice(0, ${MAX_CHAT_BODY_SLOTS}).filter((n) => typeof n === "string") : [],
-          userSlotWidth: userWidth, userSlotHeight: userHeight,
+          userSlotWidth: userWidth, userSlotHeight: userHeight, userActionHeld: userActionHeld,
           seatNodes: nodeMode && Array.isArray(value.seatNodes) ? value.seatNodes.slice(0, ${MAX_SEAT_NODES})
             .filter(r => r && typeof r.kind === "string" && r.kind.length <= 64 &&
               typeof r.slot === "string" && r.slot.length <= 128 && typeof r.nodeKey === "string" && r.nodeKey.length <= 512)
@@ -4638,7 +4856,8 @@ export struct DesktopNativePluginSurface {
   /** 仅允许设置目录、真实用户消息子槽和原版插件卡控件提前握手。 */
   private earlySurfaceMode(): boolean {
     return this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS || this.managerCardsMode() ||
-      (this.userSlotMode() && this.sessionId.trim().length > 0 && this.assistantTargetId.length > 0 &&
+      ((this.userSlotMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) &&
+        this.sessionId.trim().length > 0 && this.assistantTargetId.length > 0 &&
         this.assistantTargetJson.length > 0);
   }
 
@@ -4685,7 +4904,9 @@ export struct DesktopNativePluginSurface {
         if (!this.current(run, epoch) || serial !== this.surfaceHandshakeSerial || this.readyDoc) { return; }
         const snapshot: DesktopNativePluginSnapshot = parseDesktopNativePluginSnapshot(text);
         if (this.controller.getUrl() === href && this.acceptDocument(href) && preset === this.presetSection &&
-          snapshot.ready && !snapshot.closeRequested && !snapshot.error) {
+          !snapshot.closeRequested && ((snapshot.ready && !snapshot.error) ||
+            (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE && !snapshot.ready &&
+              snapshot.error === 'assistant-actions-empty'))) {
           if (settings) {
             if (snapshot.sections.length > 0 &&
               (!preset || snapshot.sections.some((row: DesktopNativePluginSection): boolean => row.id === preset))) {
@@ -4699,9 +4920,11 @@ export struct DesktopNativePluginSurface {
             }
           } else if (this.canMeasureDocument() && session === this.sessionId && message === this.assistantTargetId &&
             target === this.assistantTargetJson && menu === this.menuTarget && plugins === this.pluginEpoch &&
-            snapshot.sessionId === session && snapshot.selected === message && snapshot.registered &&
-            snapshot.userSlotWidth > 0 && snapshot.userSlotHeight > 0) {
-            // snapshotScript 已逐项核验桥模式、会话、消息、turn 和 seq。零尺寸仍保留原生行。
+            snapshot.sessionId === session && snapshot.selected === message &&
+            (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE ||
+              (snapshot.registered && snapshot.userSlotWidth > 0 && snapshot.userSlotHeight > 0))) {
+            // before 链只在精确目标已挂载时报告空态。继续轮询以接收迟到的内容。
+            // 其他五个原位子槽仍必须有真实注册和正尺寸。
             accepted = text;
           }
         }
@@ -4750,6 +4973,8 @@ export struct DesktopNativePluginSurface {
 
   private canMeasureDocument(): boolean {
     if (this.hostVisible || this.inlineMode()) { return true; }
+    if (this.shellBarPaused && this.shellBarMode() && this.controllerAttached) { return true; }
+    if (this.mode === 'shell-slots' && this.controllerAttached) { return true; }
     if (this.managerCardsMode() && !this.bodyReady && this.controllerAttached) { return true; }
     // 父操作行只在屏内且展开时挂载此面。首次回传尺寸前透明的 1vp 探针
     // 可能收到不可见回调；此时停止读数会让操作行一直等不到撑开所需的尺寸。
@@ -4781,15 +5006,22 @@ export struct DesktopNativePluginSurface {
     // 即时回执已携带真实锚点。不要让较早发出的常规快照覆盖较新的滚动结果。
     if (this.nodeGeometryInFlight) { return; }
     const geometrySerial: number = this.nodeGeometrySerial;
+    const shellGeneration: number = this.shellGeneration;
     this.busy = true;
     try {
       if (!this.acceptDocument(this.controller.getUrl())) {
+        if (this.shellSlotProbeMode() || this.shellSlotMode()) { this.withdrawShell(); }
         if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
         return;
       }
       const text: string = await this.controller.runJavaScript(this.snapshotScript());
       if (!this.current(run, epoch) || geometrySerial !== this.nodeGeometrySerial) {
         return;
+      }
+      if (this.shellSlotProbeMode() || this.shellSlotMode()) {
+        if (shellGeneration !== this.shellGeneration) { return; }
+        if (!this.acceptDocument(this.controller.getUrl()) ||
+          this.origin !== desktopNativePluginOrigin(this.launchUrl)) { this.withdrawShell(); return; }
       }
       this.consume(text);
       if (this.surfaceState === STATE_LOADING && Date.now() >= this.bridgeDeadline) {
@@ -4799,6 +5031,7 @@ export struct DesktopNativePluginSurface {
       }
     } catch (_) {
       if (geometrySerial !== this.nodeGeometrySerial) { return; }
+      if (this.current(run, epoch) && (this.shellSlotProbeMode() || this.shellSlotMode())) { this.withdrawShell(); }
       if (this.current(run, epoch) && this.nodeLaneMode()) {
         this.nodeAnchors = [];
         this.refreshNodeHitRects();
@@ -4833,8 +5066,10 @@ export struct DesktopNativePluginSurface {
      */
     if (this.shellSlotProbeMode()) {
       // 聚合探针只有一份 readonly 清单：模式名由页面按台账现读，原生只负责转发。
+      if (!snapshot.ready) { this.withdrawShell(); return; }
       this.surfaceState = STATE_READY;
       this.bodyReady = true;
+      this.renewShell();
       if (!sameDesktopNativePluginSections(this.sections, snapshot.sections)) {
         this.sections = snapshot.sections;
         this.onShellSlots(this.sections);
@@ -4842,6 +5077,11 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (this.shellSlotMode()) {
+      if (this.shellBarMode()) {
+        this.surfaceState = STATE_READY;
+        this.consumeShellBar(text);
+        return;
+      }
       this.bodyReady = snapshot.ready === true;
       if (this.bodyReady) { this.surfaceState = STATE_READY; }
       return;
@@ -5485,6 +5725,9 @@ export struct DesktopNativePluginSurface {
       const wasVisible: boolean = this.bodyReady;
       this.bodyReady = visible;
       this.reportUserSlotSize(visible ? snapshot.userSlotWidth : 0, visible ? snapshot.userSlotHeight : 0);
+      if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS) {
+        this.onUserActionHold?.(this.sessionId, this.assistantTargetId, visible && snapshot.userActionHeld);
+      }
       if (visible) { this.surfaceState = STATE_READY; }
       else if (wasVisible || (owned && (snapshot.error === 'user-slot-unregistered' ||
         snapshot.error === 'assistant-actions-stale' || snapshot.error === 'assistant-actions-history-failed'))) {
@@ -5958,6 +6201,7 @@ export struct DesktopNativePluginSurface {
   // 文档失效时，原生父层也要撤回旧尺寸。否则后续空快照从 0 到 0，
   // 不会再回调，页脚会留下空白，侧栏替换槽也无法恢复原生入口。
   private withdrawMeasuredSlots(): void {
+    this.withdrawShell();
     if (this.sidebarFooterHeight > 0) {
       this.sidebarFooterHeight = 0;
       this.onFooterHeight(0);
@@ -5977,6 +6221,8 @@ export struct DesktopNativePluginSurface {
 
   private fail(): void {
     this.cancelSurfaceHandshake();
+    // The probe's parent must receive the withdrawal before sections is reset below.
+    if (this.mode === 'shell-slots') { this.withdrawShell(); }
     if (this.nodeLaneMode()) {
       this.nodeAnchors = [];
       this.refreshNodeHitRects();
@@ -6830,6 +7076,7 @@ export struct DesktopNativePluginSurface {
   private webHitTest(): HitTestMode {
     // 槽位贡献：只有原版区块真的量到高度才接命中，否则让位给原生兜底 / 兄弟控件。
     if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0 ? HitTestMode.Default : HitTestMode.None; }
+    if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0 ? HitTestMode.Default : HitTestMode.None; }
     if (this.shellSlotMode()) { return this.bodyReady ? HitTestMode.Default : HitTestMode.None; }
     // 原位通道：有已核验矩形才接管命中；矩形外的指针继续落到原生正文（滚动 / 原生行不受影响）。
     // 注意这里**不再**恒为 None：匹配区域里的插件控件必须能收到点击，由 `responseRegion` 收边。
@@ -6867,6 +7114,7 @@ export struct DesktopNativePluginSurface {
   }
 
   private webAccessible(): boolean {
+    if (this.shellBarPaused) { return false; }
     if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0; }
     if (this.shellSlotMode()) { return this.bodyReady; }
     if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }
@@ -6904,6 +7152,7 @@ export struct DesktopNativePluginSurface {
    * 其它宿主形态保持默认可聚焦。
    */
   private webFocusable(): boolean {
+    if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0; }
     if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0; }
     if (this.shellSlotMode()) { return this.bodyReady; }
     // 原位通道：只有匹配区域接管命中时才把键盘焦点交给页面，空态不抢焦点。
@@ -7062,6 +7311,14 @@ export struct DesktopNativePluginSurface {
   }
 
   private overlayResponseRegion(): Rectangle | Rectangle[] {
+    if (this.shellBarMode()) {
+      if (this.shellBarPaused || !this.bodyReady || this.shellControls.length === 0) {
+        return { x: 0, y: 0, width: 0, height: 0 };
+      }
+      return this.shellControls.map((rect: DesktopNativeOverlayRect): Rectangle => ({
+        x: rect.x, y: rect.y, width: rect.width, height: rect.height
+      }));
+    }
     if (this.nodeLaneMode()) {
       // 原位通道：**只有**逐节点矩形接收交互，其余一律透传给正文。
       // 没有已核验矩形时给一块零面积区域，等于整层不接命中（空态不挡）。
@@ -7115,6 +7372,7 @@ export struct DesktopNativePluginSurface {
       // 行内投影和输入浮层一样**共享**主工作台的存储：投影卡是同一件应用的第二个文档，
       // 用 incognito 会丢掉「公告已读」等状态，每挂一次就再弹一次首启公告，行骨架因此拿不到。
       incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||
+        this.shareShellBarStorage() ||
         this.managerSlotMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||
         (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS)) })
       .key('desktopNativePluginSurfacePage')
@@ -7123,6 +7381,13 @@ export struct DesktopNativePluginSurface {
         if (event.type === KeyType.Down && (event.keyCode === KeyCode.KEYCODE_ENTER ||
           event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
           this.recordDirectoryPress();
+        }
+        if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE && event.type === KeyType.Down &&
+          (event.keyCode === KeyCode.KEYCODE_ESCAPE || event.keyCode === KeyCode.KEYCODE_BACK) &&
+          event.metaKey !== 1 && !event.getModifierKeyState?.(['Ctrl']) &&
+          !event.getModifierKeyState?.(['Alt']) && !event.getModifierKeyState?.(['Shift'])) {
+          this.userBeforeDismissChanged();
+          return false;
         }
         if (!this.userSlotMode() || event.type !== KeyType.Down ||
           (event.keyCode !== KeyCode.KEYCODE_ESCAPE && event.keyCode !== KeyCode.KEYCODE_BACK)) { return false; }
@@ -7138,6 +7403,9 @@ export struct DesktopNativePluginSurface {
       .hitTestBehavior(this.webHitTest())
       .responseRegion(this.overlayResponseRegion())
       .mouseResponseRegion(this.overlayResponseRegion())
+      .onSizeChange((_old: SizeOptions, _next: SizeOptions): void => {
+        if (this.shellBarMode()) { this.withdrawShell(); }
+      })
       // 行内投影只在失败态关掉交互，加载期必须放行：`enabled(false)` 会连带冻结这条 ArkWeb
       // 的文档加载与脚本执行，卡就永远量不到内容（2026-12-12 真机：卡页恒 about:blank / 高度恒为探测值）。
       // 未就绪时的可点性由 `hitTestBehavior` 与 `opacity` 控制，不靠禁用组件。
@@ -7147,7 +7415,8 @@ export struct DesktopNativePluginSurface {
       // ArkUI 在点击之后才把焦点交给 ArkWeb，而 ArkWeb 拿到焦点会把 DOM 焦点退回 body，
       // 插件随即把这次失焦当成“点了别处”提交并退出编辑。按下时就把焦点交给 ArkWeb，
       // 页面里的 focus() 才不会被后到的焦点交接抹掉。
-      .focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())
+      .focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode() ||
+        this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE)
       // 仅靠 focusOnTouch 仍可能在快速点击 / 触摸 tap 的抬起之后才完成平台焦点交接：宿主输入浮层
       // 在指针按下这一拍就显式申请焦点，让 ArkWeb 的“获焦重置 DOM 焦点”发生在点击之前。
       .onTouch((event: TouchEvent): void => {
@@ -7186,6 +7455,8 @@ export struct DesktopNativePluginSurface {
         this.loadSurface();
       })
       .onPageBegin((event: OnPageBeginEvent): void => {
+        this.userBeforePending = false;
+        this.withdrawShell();
         this.cancelSurfaceHandshake();
         // 失败时会把 src 退回 about:blank；那次 begin 不能把失败卡改回"加载中"。
         // 早退本身是正确的，但要留一行成因：否则「页面空注册」与「宿主拒绝加载」
@@ -7546,6 +7817,7 @@ export struct DesktopNativePluginSurface {
       .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
         this.sidebarFooterMode() ? this.rowProjectionHitMode() :
         this.sidebarSlotMode() ? this.rowProjectionHitMode() :
+        this.shellBarMode() ? HitTestMode.Transparent :
         this.inputOverlayMode() ? HitTestMode.Transparent :
         desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? HitTestMode.Transparent :
         (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
@@ -7587,6 +7859,7 @@ export struct DesktopNativePluginSurface {
     // 用来把目标行留一小段宽容期（否则指针从行挪到卡上，卡会先自己收起）。
     .hitTestBehavior(this.rowProjectionMode() ? this.rowProjectionHitMode() :
       this.sidebarFooterMode() ? this.rowProjectionHitMode() :
+      this.shellBarMode() ? HitTestMode.Transparent :
       this.inputOverlayMode() ? HitTestMode.Transparent :
       desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS ? HitTestMode.Transparent :
       this.approvalSurfaceMode() ? (this.bodyReady ? HitTestMode.Default : HitTestMode.None) :
@@ -7605,6 +7878,7 @@ export struct DesktopNativePluginSurface {
         this.poll().catch((): void => {});
       } else {
         this.cancelInputOverlayRecovery(false);
+        if (this.mode === 'shell-leading' || this.mode === 'shell-bottom') { this.withdrawShell(); }
         if (this.nodeLaneMode()) {
           this.nodeGeometrySerial++;
           this.nodeGeometryPushed = '';

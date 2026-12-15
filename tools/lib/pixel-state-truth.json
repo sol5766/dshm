@@ -205,10 +205,11 @@
       "id": "inline-code-token",
       "domain": "conversation",
       "file": "entry/src/main/ets/view/MarkdownRenderer.ets",
-      "why": "行内 code 底色是 markdown-inline-code（暗档 neutral-800），不能借卡片令牌 neutral-850",
+      "why": "行内代码沿用 markdown-inline-code 底色，正文圆角 sm=8，紧凑圆角 xs=4，文件提及和普通文本都使用相同规则",
       "must": [
-        { "pattern": "app\\.color\\.desktop_markdown_inline_code", "min": 1 },
-        { "pattern": "radius: Radius\\.S", "min": 1 }
+        { "pattern": "const\\s+INLINE_CODE_COMPACT_RADIUS:\\s*number\\s*=\\s*4\\s*;", "min": 1 },
+        { "pattern": "span\\.code\\s*\\?\\s*\\{\\s*color:\\s*\\$r\\('app\\.color\\.desktop_markdown_inline_code'\\),\\s*radius:\\s*this\\.compact\\s*\\?\\s*INLINE_CODE_COMPACT_RADIUS\\s*:\\s*Radius\\.S\\b", "min": 1 },
+        { "pattern": "\\.textBackgroundStyle\\(this\\.inlineCodeStyle\\(span\\)\\)", "min": 2 }
       ],
       "forbid": [
         { "pattern": "code \\? \\{ color: \\$r\\('app\\.color\\.desktop_card_fill'\\)", "max": 0 }

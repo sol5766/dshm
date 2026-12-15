@@ -8761,7 +8761,7 @@ const CHAT_NODE_SEAT_SLOTS = {
 	'command-view': ['conversation.chat.commandview'],
 	'tool-node': ['tool.call.toolview', 'tool.call.images', TOOL_VIEW_CORDIS_SLOT],
 	'user-node': ['conversation.chat.user.images', 'conversation.chat.user.content', 'conversation.chat.user-actions',
-		'conversation.user.text.node', 'conversation.user.text'],
+		'conversation.user.text.node', 'conversation.user.text', 'conversation.chat.user.before'],
 	'trajectory-node': ['conversation.trajectory.images']
 };
 /** 快照带出的 seat 节点上限：异常页面不能让清单无限增长。 */
@@ -9446,28 +9446,22 @@ function scanUserBefore(target) {
 		|| readAssistantActionsAttrText(marker, USER_BEFORE_SESSION_ATTR) !== target.sessionId) {
 		return fail('assistant-actions-target-mismatch');
 	}
-	let count = 0;
+	// 原版 chain 即使无人当选也保留 display:contents 的外壳。只认真实子内容，
+	// 不调用 select，不借注册者的函数。外壳本身、空组件和异常回退均不能让原生让位。
+	const empty = () => fail('assistant-actions-empty');
+	const measuring = typeof marker.hasAttribute === 'function' && !marker.hasAttribute(USER_BEFORE_VISIBLE_ATTR);
 	try {
-		if (typeof marker.childElementCount === 'number') {
-			count = marker.childElementCount;
-		} else if (marker.children !== null && typeof marker.children === 'object'
-			&& typeof marker.children.length === 'number') {
-			count = marker.children.length;
-		}
-	} catch (error) {
-		count = 0;
+		const outlets = marker.querySelectorAll(':scope > [data-slot="conversation.chat.user.before"]');
+		if (outlets.length !== 1 || outlets[0].querySelector('[data-slot-error]')) return empty();
+		// 顶层 body 继承 visibility:hidden。仅在同步布局检查期间应用已校验目标的规则。
+		if (measuring) marker.setAttribute(USER_BEFORE_VISIBLE_ATTR, target.messageId);
+		if (!userTextNodeHasContent(outlets[0])) return empty();
+		return { status: 'ready', children: 1, marker };
+	} catch (_) {
+		return empty();
+	} finally {
+		if (measuring) marker.removeAttribute(USER_BEFORE_VISIBLE_ATTR);
 	}
-	if (count <= 0) {
-		let text = '';
-		try {
-			text = typeof marker.textContent === 'string' ? marker.textContent : '';
-		} catch (error) {
-			text = '';
-		}
-		count = text.trim().length > 0 ? 1 : 0;
-	}
-	if (count <= 0) return { status: 'assistant-actions-empty', children: 0, marker: null };
-	return { status: 'ready', children: count, marker };
 }
 
 /** 读取 seat 上的节点 id：优先 `data-chat-node-key`，退回 `data-chat-flow-key`；缺失归空串。 */
@@ -10049,7 +10043,11 @@ function readRegisteredSeatSlots(ctx, laneOnly = false) {
 		if (laneOnly && !NODE_LANE_KINDS.includes(entry.kind)) continue;
 		const names = CHAT_NODE_SEAT_SLOTS[entry.kind] ?? [];
 		for (const name of names) {
-			if (!hasThirdPartySlotRegistration(ctx, name)) continue;
+			if (name === 'conversation.chat.user.before') {
+				// 仅确认存在外部链注册。原版按消息来源调用 select，探针不构造消息或执行选择器。
+				if (!slotWinningEntries(ctx, name, 'chain').some(row =>
+					typeof row.select === 'function' && isThirdPartyModule(row.module) && isExternalWebModule(row.module))) continue;
+			} else if (!hasThirdPartySlotRegistration(ctx, name)) continue;
 			out.push({ kind: entry.kind, name });
 		}
 	}
@@ -10112,6 +10110,9 @@ function assistantActionsSnapshot(state) {
 		scan = scanAssistantRender(state.target);
 	} else if (state.mode === MODE_USER_BEFORE) {
 		scan = scanUserBefore(state.target);
+		// 尺寸或字体加载可能没有 DOM 变更。快照与观察者共用可见标记，避免上次空状态残留。
+		state.visibleUserBefore = syncUserBeforeVisible(state.visibleUserBefore ?? null,
+			scan.status === 'ready' ? scan.marker : null);
 	} else if (seatEntry !== null) {
 		scan = scanConversationNodeSeat(state.target, state.mode, sessionRoot);
 	} else {
@@ -10475,10 +10476,10 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 		// user-before：只认唯一精确标记自身的元素子节点 / 非空文本；内容增删 / 清空后重扫，
 		// 空内容立即释放专用可见属性，CSS 不会在验证前点亮原始 portal。
 		let userBeforeObserver = null;
-		let visibleUserBefore = null;
+		state.visibleUserBefore = null;
 		const syncUserBeforeMarker = () => {
 			const scan = scanUserBefore(state.target);
-			visibleUserBefore = syncUserBeforeVisible(visibleUserBefore, scan.status === 'ready' ? scan.marker : null);
+			state.visibleUserBefore = syncUserBeforeVisible(state.visibleUserBefore, scan.status === 'ready' ? scan.marker : null);
 		};
 		if (effective === MODE_USER_BEFORE) {
 			syncUserBeforeMarker();
@@ -10644,7 +10645,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 				visibleRender = syncAssistantRenderVisible(visibleRender, null);
 				bodySlotAnchors = syncChatBodySlotAnchors(bodySlotAnchors, null, [], '');
 			}
-			if (effective === MODE_USER_BEFORE) visibleUserBefore = syncUserBeforeVisible(visibleUserBefore, null);
+			if (effective === MODE_USER_BEFORE) state.visibleUserBefore = syncUserBeforeVisible(state.visibleUserBefore, null);
 			if (userSurface !== null) visibleUserSlot = syncUserSlotVisible(visibleUserSlot, null, userSurface);
 			state.toastOwner = syncAssistantActionsToastOwner(state.toastOwner, null);
 			if (globalThis[ASSISTANT_ACTIONS_STATUS_GLOBAL] === statusHandler) {
@@ -13736,6 +13737,9 @@ function shellSlotThirdParty(entry) {
  * @returns 第三方条目数。
  */
 function shellSlotRegistrationCount(ctx, descriptor) {
+	if (descriptor.slot === 'shell.bottom' || descriptor.slot === 'shell.leading') {
+		return shellBarWinner(ctx, descriptor.slot) ? 1 : 0;
+	}
 	let count = 0;
 	for (const name of descriptor.inspect) {
 		for (const entry of liveEntries(ctx, name)) {
@@ -13743,6 +13747,54 @@ function shellSlotRegistrationCount(ctx, descriptor) {
 		}
 	}
 	return count;
+}
+
+// Only the elected single entry owns this surface. A losing registration,
+// a missing module or an unrelated portal must not turn on a WebView hit area.
+function shellBarWinner(ctx, slot) {
+	const entries = liveEntries(ctx, slot);
+	if (entries.length !== 1 || !shellSlotThirdParty(entries[0])) return '';
+	return typeof entries[0].module === 'string' ? entries[0].module : '';
+}
+
+function shellBarGeometry(state, descriptor) {
+	const marker = state.marker;
+	const winner = shellBarWinner(state.ctx, descriptor.slot);
+	if (!winner || !marker?.isConnected || marker.closest('[inert],[hidden],[aria-hidden="true"]')) return null;
+	const mounts = marker.querySelectorAll('[data-slot="' + descriptor.slot + '"]');
+	if (mounts.length !== 1 || mounts[0].getAttribute('data-plugin') !== winner) return null;
+	const owner = mounts[0];
+	const box = marker.getBoundingClientRect();
+	const controls = [];
+	let visible = false;
+	const nodes = owner.querySelectorAll('*');
+	for (let i = 0; i < Math.min(nodes.length, 256) && controls.length < 32; i++) {
+		const node = nodes[i];
+		const actionable = node.matches('button,a[href],input,select,textarea,summary,[role="button"],[role="link"],' +
+			'[role="tab"],[role="switch"],[role="checkbox"],[contenteditable="true"],[tabindex]:not([tabindex="-1"])');
+		if (!actionable && (visible || node.childElementCount || !node.textContent.trim() && !node.matches('img,canvas,svg'))) continue;
+		if (node.closest('[inert],[hidden],[aria-hidden="true"]') || node.matches(':disabled,[aria-disabled="true"]')) continue;
+		const rect = node.getBoundingClientRect();
+		const x = Math.ceil(Math.max(0, box.left, rect.left));
+		const y = Math.ceil(Math.max(0, box.top, rect.top));
+		const width = Math.floor(Math.min(innerWidth, box.right, rect.right)) - x;
+		const height = Math.floor(Math.min(innerHeight, box.bottom, rect.bottom)) - y;
+		if (!(width > 0 && height > 0)) continue;
+		let hidden = false;
+		for (let el = node; el && el !== marker.parentElement; el = el.parentElement) {
+			const style = getComputedStyle(el);
+			if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+				hidden = true;
+				break;
+			}
+		}
+		if (hidden) continue;
+		const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+		if (!hit || !node.contains(hit)) continue;
+		visible = true;
+		if (actionable) controls.push({ rect: { x, y, width, height } });
+	}
+	return visible ? { controls, viewportWidth: innerWidth, viewportHeight: innerHeight } : null;
 }
 
 /**
@@ -13756,6 +13808,7 @@ function shellSlotAnchor(descriptor) {
 	for (const selector of descriptor.anchors) {
 		try {
 			const nodes = document.querySelectorAll(selector);
+			if ((descriptor.slot === 'shell.bottom' || descriptor.slot === 'shell.leading') && nodes.length !== 1) return null;
 			if (nodes.length > 0) return nodes[0];
 		} catch (error) { /* 选择器非法 / 文档换代：继续下一个候选 */ }
 	}
@@ -13770,6 +13823,16 @@ function shellSlotAnchor(descriptor) {
 function shellSlotCss(mode) {
 	const scope = 'html[' + MODE_ATTR + '="' + mode + '"]';
 	const marker = '[' + SHELL_SLOT_MARKER_ATTR + '="' + mode + '"]';
+	if (mode === MODE_SHELL_BOTTOM || mode === MODE_SHELL_LEADING) {
+		const position = mode === MODE_SHELL_BOTTOM
+			? 'bottom:0!important;top:auto!important;width:100%!important;'
+			: 'top:50%!important;bottom:auto!important;transform:translateY(-50%)!important;width:max-content!important;';
+		return scope + ',' + scope + ' body{background:transparent!important;overflow:hidden!important}' +
+			scope + ' body{visibility:hidden!important}' +
+			scope + ' ' + marker + '{position:fixed!important;left:0!important;right:auto!important;' +
+			'visibility:visible!important;max-width:100vw!important;max-height:100vh!important;' +
+			'overflow:auto!important;box-sizing:border-box;background:transparent!important;' + position + '}';
+	}
 	return [
 		scope + '{background:transparent!important}',
 		scope + ' body{visibility:hidden!important;background:transparent!important;overflow:hidden!important}',
@@ -14381,6 +14444,16 @@ function clearShellSlotMarker(state) {
 /** 本模式的快照：每次轮询现读，原生只依赖 `ready` 与尺寸。 */
 function shellSlotSnapshot(state, descriptor) {
 	refreshShellSlot(state, descriptor);
+	if (state.ready && (state.mode === MODE_SHELL_BOTTOM || state.mode === MODE_SHELL_LEADING)) {
+		let geometry = null;
+		try { geometry = shellBarGeometry(state, descriptor); } catch (_) { /* Detached or changing document. */ }
+		if (!geometry) {
+			return { mode: state.mode, slot: state.slot, registered: state.registered, ready: false,
+				width: 0, height: 0, controls: [], error: 'shell-slot-not-interactive' };
+		}
+		return { mode: state.mode, slot: state.slot, registered: state.registered, ready: true,
+			width: state.width, height: state.height, error: '', ...geometry };
+	}
 	return {
 		mode: state.mode,
 		slot: state.slot,

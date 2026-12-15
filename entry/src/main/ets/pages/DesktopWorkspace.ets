@@ -872,12 +872,14 @@ struct DesktopWorkspace {
    * 九个槽位宿主都带完整 ArkWeb：未注册时一份都不挂，只有这一块 1×1 的探针在读台账。
    */
   @State private shellSlotModes: string = '';
+  @State private shellBottomMeasured: number = 0;
   /**
    * 本次浮层锁定的原版菜单目标（`sessionHeader` / `session` / `workspace`）。
    * 点击侧栏行菜单或工作台头部那一刻生成，之后不随行标题 / 路径 / 当前会话漂移。
    */
   @State private pluginShellTarget: string = '';
   @State private pluginShellSerial: number = 0;
+  @State private userBeforeDismissRequest: number = 0;
   @State private pluginShellTargetKind: string = '';
   /**
    * 用户消息四子槽（user-images / user-content / user-text / user-text-node）的宿主锚点：
@@ -1714,6 +1716,7 @@ struct DesktopWorkspace {
     if (this.terminalRename !== undefined) { this.terminalRename = undefined; return true; }
     if (this.quotaDialogToken >= 0) { this.data?.dismissQuota(this.quotaDialogToken); return true; }
     if (this.settingsOpen) { this.closeSettings(true); return true; }
+    if (this.requestUserBeforeDismiss()) { return true; }
     if (this.dismissSessionEnvironment()) { return true; }
     if (this.panel === 'session' && this.rightDock.focusedFloat) {
       const id = this.rightDock.focusedFloat;
@@ -1877,6 +1880,8 @@ struct DesktopWorkspace {
   }
 
   private onHostChanged(): void {
+    this.shellSlotModes = '';
+    this.shellBottomMeasured = 0;
     // 换宿主 / 宿主失联：浮层宿主必须立刻销毁，不能把旧宿主的菜单留在新宿主上。
     this.closePluginShellOverlay();
     if (!this.pageActive) {
@@ -3967,6 +3972,14 @@ struct DesktopWorkspace {
     if (!this.sameUserSlotRect(this.pluginShellUserRect, rect)) { this.pluginShellUserRect = rect; }
   }
 
+  /** 仅路由到当前原版用户前置链。是否关闭由本次 Web 文档的焦点与子层决定。 */
+  private requestUserBeforeDismiss(): boolean {
+    if (this.pluginShellTargetKind !== 'user-before' || !this.pluginShellVisible() ||
+      !this.pageActive || !this.pageVisible || this.settingsOpen || this.accountOnboarding.visible) { return false; }
+    this.userBeforeDismissRequest++;
+    return true;
+  }
+
   /** 只有目标、来源与行都仍是点击时那一份，浮层才继续存在。 */
   private pluginShellVisible(): boolean {
     if (this.pluginShellTarget.length === 0 || this.pluginShellSourceOwner !== this.data ||
@@ -4269,6 +4282,7 @@ struct DesktopWorkspace {
     if (this.pluginShellSerial !== shellSerial || this.pluginShellTarget !== target ||
       this.pluginShellTargetKind !== kind || this.pluginShellSourceOwner !== owner ||
       this.pluginShellSourceHost !== host) { return; }
+    if (kind === 'user-before' && !this.pluginShellVisible()) { return; }
     const selectedSerial: number = this.sidebarInlineSelectedSerial;
     const selectedSidebarLeaf: boolean = owner !== undefined && owner === this.data &&
       (kind === 'session' || kind === 'workspace') &&
@@ -4610,6 +4624,8 @@ struct DesktopWorkspace {
   private revokeLocalResumeForAccount(owner: DesktopWorkspaceData): void {
     if (!this.pageActive || owner !== this.data || this.localResumeAccountRevoked) { return; }
     this.localResumeAccountRevoked = true;
+    this.shellSlotModes = '';
+    this.shellBottomMeasured = 0;
     this.landingPreview = undefined;
     this.landingPublication = false;
     this.onboardingPreviewBinding = '';
@@ -10965,6 +10981,17 @@ struct DesktopWorkspace {
       .accessibilityText($r('app.string.desktop_experiment_title'))
       .onHover((hovered: boolean): void => { this.chromeHover('titleMenu', hovered); })
       .bindMenu(this.sidebarActions(true), desktopMenuOptions(Placement.BottomLeft))
+      // AppFrame only mounts leading in the narrow drawer on this platform.
+      // Leave the menu and system caption buttons in their own hit regions.
+      if (this.shellBarsVisible() && this.workbenchWidth < 768 && this.workbenchWidth > 184 &&
+        this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) {
+        ForEach([this.shellStorageProfile()], (profile: string) => {
+          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING,
+            compact: true, shareOriginalWebStorage: profile === 'local', shellBarPaused: this.pluginShellVisible() })
+            .width(Math.min(320, this.workbenchWidth - 184)).height(38).margin({ left: 8 })
+            .clip(true).hitTestBehavior(HitTestMode.Transparent)
+        }, (profile: string): string => profile)
+      }
       Blank()
     }
     .width('100%').height(38).padding({ left: 10, right: 132 })
@@ -13998,6 +14025,32 @@ struct DesktopWorkspace {
     }
     const value: string = modes.join(',');
     if (value !== this.shellSlotModes) { this.shellSlotModes = value; }
+    if (!modes.includes(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) { this.shellBottomMeasured = 0; }
+  }
+
+  private shellBarsVisible(): boolean {
+    return this.ready && this.pageVisible && !!this.hostUrl && !this.hostError && !this.settingsOpen &&
+      !this.localResumeAccountRevoked && !this.accountOnboarding.visible && !this.shortcutsOpen &&
+      (!this.pluginShellVisible() || this.shellStorageProfile() === 'local');
+  }
+
+  // The browser storage profile is chosen at Web construction. A change of
+  // trust must replace the controller, even if the external URL is identical.
+  private shellStorageProfile(): string {
+    return this.startupMainWindow && this.directoryHostOrigin.length > 0 && !this.localResumeAccountRevoked &&
+      this.localResumeAuthenticatedUrl === this.hostUrl && this.data?.hasAuthenticatedResumeSession() === true &&
+      desktopLocalDirectoryHost(this.hostUrl) ?
+      'local' : 'isolated';
+  }
+
+  // Bound the measuring viewport by the window, never by the previous content reading.
+  private shellBottomViewport(): number {
+    return Math.max(1, Math.floor(this.workbenchHeight * 0.45));
+  }
+
+  private shellBottomInset(): number {
+    return this.shellBarsVisible() && this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM) ?
+      Math.min(this.shellBottomMeasured, this.shellBottomViewport()) : 0;
   }
 
   /** 某整壳槽当前是否有第三方真实注册（探针清单里出现才挂宿主）。 */
@@ -14040,7 +14093,7 @@ struct DesktopWorkspace {
     }
     .width('100%').height('100%')
     .padding({ left: this.sidebarFooterInset(), right: this.sidebarFooterInset(),
-      bottom: this.sidebarFooterBottomInset() })
+      bottom: this.sidebarFooterBottomInset() + this.shellBottomInset() })
     .justifyContent(FlexAlign.End).alignItems(HorizontalAlign.Start)
     // 透明容器不吃命中：只有页脚投影自身（有内容时）接收点击。
     .hitTestBehavior(HitTestMode.Transparent)
@@ -14184,7 +14237,8 @@ struct DesktopWorkspace {
           .width('100%').layoutWeight(1)
           .backgroundColor($r('app.color.workspace_sidebar'))
         }
-        .width('100%').height('100%').backgroundColor($r('app.color.workspace_canvas'))
+        .width('100%').height('100%').padding({ bottom: this.shellBottomInset() })
+        .backgroundColor($r('app.color.workspace_canvas'))
         .onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) { this.blurFloat(); } })
         .onMouse((event: MouseEvent): void => { if (event.action === MouseAction.Press) { this.blurFloat(); } })
         if (this.panel === 'session' && this.sessionId && this.data !== undefined) {
@@ -14266,6 +14320,7 @@ struct DesktopWorkspace {
     shellOwner: DesktopWorkspaceData | undefined, shellHost: string, inlineSerial: number) {
     DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: this.pluginShellMode,
       sessionId: this.pluginShellSession, menuTarget: this.pluginShellTarget,
+      userBeforeDismissRequest: this.userBeforeDismissRequest,
       thirdPartyMenuOnly: this.pluginShellTargetKind === 'session' || this.pluginShellTargetKind === 'workspace',
       actionMenuInline: this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ||
         (shellKind === 'session' || shellKind === 'workspace'),
@@ -14623,20 +14678,18 @@ struct DesktopWorkspace {
   private ShellSlotProjectionLayer() {
     if (this.ready && this.pageVisible && !this.settingsOpen) {
       Stack() {
-        // leading：工作台左上角，抽屉 / macOS 收起侧栏的入口位。
-        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING)) {
-          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING,
-            compact: true })
-            .width(320).height(56).position({ x: 0, y: 0 })
-            .hitTestBehavior(HitTestMode.None)
-        }
-        // bottom：工作台底部整条。
-        if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {
-          DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM,
-            compact: true })
-            .width('100%').height(96)
-            .position({ x: 0, y: Math.max(0, this.workbenchHeight - 96) })
-            .hitTestBehavior(HitTestMode.None)
+        // leading lives in TopBar. Only the bottom owner's measured controls receive events here.
+        if (this.shellBarsVisible() && this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM)) {
+          ForEach([this.shellStorageProfile()], (profile: string) => {
+            DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_BOTTOM,
+              compact: true, shareOriginalWebStorage: profile === 'local', shellBarPaused: this.pluginShellVisible(),
+              onShellBottomHeight: (height: number): void => {
+                if (this.shellBottomMeasured !== height) { this.shellBottomMeasured = height; }
+              } })
+              .width('100%').height(this.shellBottomViewport())
+              .position({ x: 0, y: Math.max(0, this.workbenchHeight - this.shellBottomViewport()) })
+              .clip(true).hitTestBehavior(HitTestMode.Transparent)
+          }, (profile: string): string => profile)
         }
         // quota-notice：顶部居中的额度提示位。
         if (this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE)) {
@@ -14697,7 +14750,7 @@ struct DesktopWorkspace {
         }
       }
       .width('100%').height('100%')
-      .hitTestBehavior(HitTestMode.None)
+      .hitTestBehavior(HitTestMode.Transparent)
     }
   }
 
@@ -14772,6 +14825,11 @@ struct DesktopWorkspace {
       if (this.pluginShellTarget.length > 0 && !inlineSidebarEscapePending && event.type === KeyType.Down &&
         (this.pluginShellTargetKind !== 'file-actions' || this.originalFileMenuAction.length > 0) &&
         event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+        if (this.pluginShellTargetKind === 'user-before') {
+          if (event.metaKey === 1 || event.getModifierKeyState?.(['Ctrl']) ||
+            event.getModifierKeyState?.(['Alt']) || event.getModifierKeyState?.(['Shift'])) { return false; }
+          return this.requestUserBeforeDismiss();
+        }
         this.closePluginShellOverlay();
         event.stopPropagation();
         return true;

@@ -800,6 +800,15 @@ function selfTest(truth, state) {
       next.files.set(file, (next.files.get(file) ?? '').replace(
         'app.color.desktop_markdown_inline_code', 'app.color.desktop_card_fill'));
     } },
+    ...[
+      ['inline code old fixed radius', 'this.compact ? INLINE_CODE_COMPACT_RADIUS : Radius.S', 'Radius.S'],
+      ['inline code body wrong radius', 'INLINE_CODE_COMPACT_RADIUS : Radius.S', 'INLINE_CODE_COMPACT_RADIUS : Radius.M'],
+      ['inline code compact wrong radius', 'INLINE_CODE_COMPACT_RADIUS: number = 4', 'INLINE_CODE_COMPACT_RADIUS: number = 6'],
+      ['inline code mention background lost', '.textBackgroundStyle(this.inlineCodeStyle(span))', ''],
+    ].map(([name, from, to]) => ({ name, apply: (next) => {
+      const file = 'entry/src/main/ets/view/MarkdownRenderer.ets';
+      next.files.set(file, (next.files.get(file) ?? '').replace(from, to));
+    } })),
     // —— 会话面板圆角/阴影：只由 import/注释满足的写法必须判红 ——
     { name: 'panel shadow radius → literal 16, comment keeps constant name', apply: (next) => {
       next.files.set(panelFile, (next.files.get(panelFile) ?? '').replace(

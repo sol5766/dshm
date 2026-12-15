@@ -8,7 +8,7 @@ import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu } from 
 import { DesktopSecretRange, desktopSecretRanges } from './DesktopSecretMask';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillReferences } from './DesktopSkills';
 import { desktopQueueCollapseWhitespace } from './DesktopPromptQueue';
-import { desktopSecondaryFontSize } from './DesktopTheme';
+import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import { Radius } from 'appstate';
 
 export interface DesktopReferenceRun {
@@ -483,9 +483,8 @@ export struct DesktopReferenceMessage {
             }
           }, (run: DesktopReferenceRun): string => this.runKey(run))
         }.key(this.nodeKey).fontSize(this.bodySize).fontFamily(this.bodyFamily)
-        .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
-          // 气泡行高 22 与纯文本气泡一致（UserMessageBubble.module.css:7）。
-          .lineHeight(22)
+          .fontColor($r('app.color.desktop_surface_label_primary')).copyOption(CopyOptions.LocalDevice)
+          .lineHeight(22 + desktopContentFontDelta(this.bodySize))
           // 长 chip / 长 URL 断行：UserMessageBubble.module.css:9-10 的 word-break: break-word。
           .wordBreak(WordBreak.BREAK_WORD)
           .editMenuOptions(this.quoteSelection())

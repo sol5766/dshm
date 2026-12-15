@@ -49,13 +49,126 @@ function executableStorageSignal(source) {
   return stripTypeScriptTypes(code, { mode: 'strip' });
 }
 
+function verifyShellStorage(surface, workspace) {
+  const method = (source, name) => {
+    const start = source.indexOf('  private ' + name + '(');
+    assert.ok(start >= 0, name);
+    return source.slice(start, source.indexOf('\n  }', start) + 4);
+  };
+  const functions = ['desktopNativePluginTarget', 'desktopNativePluginOrigin', 'desktopLocalDirectoryHost'].map(name => {
+    const start = surface.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, name);
+    return surface.slice(start, surface.indexOf('\n}', start) + 2);
+  });
+  const store = read('platform/src/main/ets/system/HostStore.ets');
+  const hostRule = store.match(/  static isLocalOrigin\([^]*?\n  \}/)[0];
+  const modes = Object.fromEntries(Array.from(surface.matchAll(
+    /export const (DESKTOP_NATIVE_PLUGIN_MODE_\w+): string = '([^']+)';/g), m => [m[1], m[2]]));
+  const origin = 'http://127.0.0.1:3120';
+  const launch = origin + '/?token=fixture';
+  const values = new Map([['dshHostLaunchUrl', launch], ['dshSystemDirectoryHostOrigin', origin]]);
+  const source = ['class HostStore {', hostRule, '}', ...functions, 'class Surface {',
+    method(surface, 'shellBarMode'), method(surface, 'shareShellBarStorage'),
+    method(surface, 'shellPauseChanged'), method(surface, 'webHitTest'), method(surface, 'webAccessible'),
+    method(surface, 'webFocusable'), method(surface, 'overlayResponseRegion'),
+    method(workspace, 'shellStorageProfile'), method(workspace, 'shellBarsVisible'),
+    method(workspace, 'shellBottomInset'), method(workspace, 'shellBottomViewport'), '}', 'Surface'].join('\n');
+  const Surface = runInNewContext(stripTypeScriptTypes(source), {
+    ...modes, AppStorage: values, url: { URL: { parseURL: value => new URL(value) } },
+    HitTestMode: { Default: 'active', None: 'none' }
+  });
+  function fixture(change = {}) {
+    const view = Object.assign(new Surface(), {
+      hostUrl: launch, launchUrl: launch, origin, directoryHostOrigin: origin, ready: true,
+      pageVisible: true, startupMainWindow: true, localResumeAuthenticatedUrl: launch,
+      data: { hasAuthenticatedResumeSession: () => true }, accountOnboarding: { visible: false },
+      getUIContext: () => ({ getSharedLocalStorage: () => new Map([['dshStartupMainWindow', true]]) }),
+      workbenchHeight: 900, shellBottomMeasured: 38, pluginShellVisible: () => false,
+      shellSlotRegistered: () => true, mode: 'shell-bottom', ...change
+    });
+    view.shareOriginalWebStorage = view.shellStorageProfile() === 'local';
+    return view;
+  }
+  assert.equal((workspace.match(/ForEach\(\[this\.shellStorageProfile\(\)\], \(profile: string\) =>/g) ?? []).length, 2,
+    'reconstruct each Web controller on an identity boundary');
+  assert.equal((workspace.match(/shareOriginalWebStorage: profile === 'local', shellBarPaused: this\.pluginShellVisible\(\)/g) ?? []).length, 2);
+  assert.equal((surface.match(/this\.shellBarMode\(\) && this\.shareOriginalWebStorage && !this\.shareShellBarStorage\(\)/g) ?? []).length, 2,
+    'repeat the storage check before load and on main-frame navigation');
+  for (const mode of Object.values(modes)) {
+    assert.equal(fixture({ mode }).shareShellBarStorage(), mode === 'shell-bottom' || mode === 'shell-leading', mode);
+  }
+  const current = fixture();
+  assert.equal(current.shareShellBarStorage(), true);
+  current.shareOriginalWebStorage = false;
+  assert.equal(current.shareShellBarStorage(), false);
+  for (const change of [{ startupMainWindow: false }, { localResumeAccountRevoked: true },
+    { directoryHostOrigin: '' }, { data: undefined }, { data: { hasAuthenticatedResumeSession: () => false } },
+    { localResumeAuthenticatedUrl: launch + '-stale' }]) {
+    const isolated = fixture(change);
+    assert.equal(isolated.shellStorageProfile(), 'isolated');
+    assert.equal(isolated.shareShellBarStorage(), false);
+    isolated.pluginShellVisible = () => true;
+    assert.equal(isolated.shellBarsVisible(), false);
+  }
+  for (const change of [{ origin: '' }, { origin: 'https://elsewhere.invalid' },
+    { launchUrl: launch + '-stale' }, { getUIContext: () => ({ getSharedLocalStorage: () => undefined }) },
+    { getUIContext: () => ({ getSharedLocalStorage: () => new Map([['dshStartupMainWindow', false]]) }) }]) {
+    assert.equal(fixture(change).shareShellBarStorage(), false);
+  }
+  const overlay = fixture();
+  assert.equal(overlay.shellBottomInset(), 38);
+  overlay.pluginShellVisible = () => true;
+  assert.equal(overlay.shellBarsVisible(), true);
+  assert.equal(overlay.shellBottomInset(), 38, 'a plugin dialog must not move the composer');
+  let blurred = 0;
+  const activeElement = { closest: selector => selector.includes('shell-bottom'), blur: () => { blurred++; } };
+  const page = { location: { origin }, document: { activeElement } };
+  page.window = page.top = page;
+  Object.assign(overlay, {
+    shellControls: [{ x: 4, y: 2, width: 18, height: 30 }], shellBarPaused: false, bodyReady: true,
+    pageWebFocused: true, controllerAttached: true, managerSlotMode: () => false, shellSlotMode: () => true,
+    controller: { runJavaScript(script) { runInNewContext(script, page); return Promise.resolve(); } }
+  });
+  assert.equal(overlay.webHitTest(), 'active');
+  assert.equal(overlay.webFocusable(), true);
+  overlay.shellBarPaused = true;
+  overlay.shellPauseChanged();
+  assert.equal(blurred, 1);
+  assert.equal(overlay.webHitTest(), 'none');
+  assert.equal(overlay.webFocusable(), false);
+  assert.equal(overlay.webAccessible(), false);
+  assert.equal(overlay.overlayResponseRegion().width, 0);
+  assert.equal(overlay.shellBottomInset(), 38);
+  assert.equal(overlay.bodyReady, true);
+  page.location.origin = 'https://foreign.invalid';
+  overlay.shellPauseChanged();
+  assert.equal(blurred, 1, 'never act on a different document origin');
+  overlay.shellBarPaused = false;
+  overlay.shellPauseChanged();
+  assert.equal(overlay.webHitTest(), 'none', 'a fresh measurement is required after dismissal');
+  assert.equal(overlay.webFocusable(), false);
+  values.set('dshSystemDirectoryHostOrigin', '');
+  assert.equal(overlay.shareShellBarStorage(), false, 'explicit loopback launch cannot inherit a local profile');
+  assert.equal(overlay.shellBottomInset(), 0);
+  for (const remote of ['https://example.invalid', 'http://localhost:3120', 'http://127.0.0.1:70000']) {
+    values.set('dshHostLaunchUrl', remote);
+    values.set('dshSystemDirectoryHostOrigin', remote);
+    const foreign = fixture({ hostUrl: remote, launchUrl: remote, origin: remote, localResumeAuthenticatedUrl: remote,
+      directoryHostOrigin: remote });
+    foreign.shareOriginalWebStorage = true;
+    assert.equal(foreign.shareShellBarStorage(), false);
+  }
+}
+
 function verifyStorageProfileBoundary(surface, settings, skin, webApp) {
-  // 明列共享存储的原版插件面。只有设置面可经 shareOriginalWebStorage 选择加入。
+  // 设置面仍需显式选择。另两处整壳控件同时核对主窗、本机发布和当前认证。
   assert.ok(surface.includes('shareOriginalWebStorage: boolean = false') &&
     surface.includes('incognitoMode: !(this.inputOverlayMode() || this.rowProjectionMode() || this.sidebarFooterMode() ||\n' +
+      '        this.shareShellBarStorage() ||\n' +
       '        this.managerSlotMode() || this.approvalSurfaceMode() || this.forgeReviewMode() ||\n' +
       '        (this.shareOriginalWebStorage && this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS))'),
-  'only the explicit original settings mode can opt into the regular profile');
+  'only explicit original settings and identity-checked shell controls may opt in');
+  verifyShellStorage(surface, workspace);
   assert.equal((settings.match(/shareOriginalWebStorage:\s*true/g) ?? []).length, 2,
     'only the original plugin section and default settings surface opt in');
   assert.equal((settings.match(/DesktopNativePluginSurface\(\{\s*launchUrl: this\.desktopPluginSurfaceUrl, compact: this\.settingsCompact,\s*shareOriginalWebStorage: true,/g) ?? []).length, 2,
@@ -759,6 +872,25 @@ const storageScriptSource = read(scriptPath);
 verifyStorageProfileBoundary(surfaceSource, settingsSource, source, webAppSource);
 verifyStorageSignalBehavior(storageScriptSource);
 if (process.argv.includes('--self-test')) {
+  for (const [before, after] of [
+    ['this.shellBarMode() && this.shareOriginalWebStorage &&', 'this.shareOriginalWebStorage &&'],
+    ['this.shellBarMode() && this.shareOriginalWebStorage &&', 'this.shellBarMode() &&'],
+    ["this.getUIContext().getSharedLocalStorage()?.get<boolean>('dshStartupMainWindow') === true &&", ''],
+    ['this.origin === desktopNativePluginOrigin(this.launchUrl) &&', ''],
+    ["HostStore.isLocalOrigin(origin) &&", ''],
+    ["launchUrl === AppStorage.get<string>('dshHostLaunchUrl') &&", ''],
+    ['desktopLocalDirectoryHost(this.launchUrl);', 'true;']
+  ]) {
+    const mutant = surfaceSource.replace(before, after);
+    assert.notEqual(mutant, surfaceSource, before);
+    assert.throws(() => verifyShellStorage(mutant, workspace), assert.AssertionError, before);
+  }
+  for (const guard of ['this.startupMainWindow && ', '!this.localResumeAccountRevoked &&',
+    'this.localResumeAuthenticatedUrl === this.hostUrl && ', 'this.data?.hasAuthenticatedResumeSession() === true &&']) {
+    const start = workspace.indexOf('  private shellStorageProfile()');
+    const mutant = workspace.slice(0, start) + workspace.slice(start).replace(guard, '');
+    assert.throws(() => verifyShellStorage(surfaceSource, mutant), assert.AssertionError, guard);
+  }
   assert.throws(() => verifyLandingLace(workspace.replace('minHeight: $$.title.length > 0 ? 116 : 84', 'minHeight: 84'), pane));
   assert.throws(() => verifyLandingLace(workspace, pane.replace('if ($$.lace.length > 0)', 'if (true)')));
   assert.throws(() => verifyLandingLace(workspace, pane.replace('.backgroundImage($$.lace, ImageRepeat.X)', '')));

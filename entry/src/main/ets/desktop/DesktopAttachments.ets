@@ -1,7 +1,7 @@
-// 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
 import { util } from '@kit.ArkTS';
 import { image } from '@kit.ImageKit';
-import { formatBytes, Fs, Radius } from 'appstate';
+import { Fs, Radius } from 'appstate';
+import { motionDuration } from 'platform';
 import type { PendingAttachment } from 'appstate';
 import { getArray, getNumber, getRecord, getString } from 'connection';
 import { DesktopHostActions } from './DesktopHostActions';
@@ -10,7 +10,9 @@ import { DesktopAttachmentContextMenu, DesktopAttachmentMenuState } from './Desk
 import { desktopAttachmentImageTransfer, readDesktopAttachmentBytes, startDesktopAttachmentDrag } from './DesktopAttachmentTransfer';
 import type { DesktopImageTransferSource } from './DesktopAttachmentTransfer';
 import { StartupFrameCallback } from '../common/DesktopStartup';
-import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
+  DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY, DESKTOP_TYPE_SMALL, DESKTOP_TYPE_TABLE_LINE }
+  from './DesktopSurfaceTokens';
 
 export interface DesktopMediaAttachment {
   id: string;
@@ -151,6 +153,7 @@ export struct DesktopAttachmentThumbnail {
   @Prop maxEdge: number = 112;
   @Prop nodeKey: string = '';
   @Prop compactPreview: boolean = false;
+  @Prop draftStroke: Resource | undefined = undefined;
   @Prop messageGallery: DesktopAttachmentGalleryVariant = 'none';
   host?: DesktopHostActions;
   onOpen: (attachment: DesktopMediaAttachment) => void = (_attachment: DesktopMediaAttachment): void => {};
@@ -340,8 +343,10 @@ export struct DesktopAttachmentThumbnail {
       }.key(this.nodeKey).width(this.extent(true)).height(this.extent(false)).padding(0)
         // 外框与内图同心：消息内图片帧 20（MessageImage.module.css:27,82），非消息场景仍是 8。
         .borderRadius(this.messageGallery === 'none' ? 8 : 20)
-        .border({ width: this.messageGallery === 'none' ? 0 : 0.5, color: $r('app.color.workspace_border') })
-        .backgroundColor($r('app.color.workspace_panel')).clip(true).focusOnTouch(false)
+        .border({ width: this.messageGallery === 'none' ? 0 : DESKTOP_HAIRLINE_BORDER,
+          color: this.draftStroke ?? $r('app.color.workspace_border') })
+        .backgroundColor(this.draftStroke === undefined ? $r('app.color.workspace_panel') :
+          $r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)
         .accessibilityText(this.thumbnailAccessibilityLabel())
         .onVisibleAreaChange([0.01], (visible: boolean): void => { this.thumbnailVisibility(visible); })
         .onMouse((event: MouseEvent): void => { this.imageMenu.mouse(event, this.imageOwner(), this.extent(false)); })
@@ -353,19 +358,167 @@ export struct DesktopAttachmentThumbnail {
   }
 }
 
+const FILE_META_LINE: number = 15;
+
+// FileCard.tsx uses at most eight upper-case extension characters, with no dot.
+function draftFileMeta(filename: string, sizeText: string): string {
+  const dot = filename.lastIndexOf('.');
+  if (dot <= Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\'))) { return sizeText; }
+  const extension = filename.slice(dot + 1).toUpperCase().slice(0, 8);
+  return extension ? extension + ' ' + sizeText : sizeText;
+}
+
+/** The workspace hands the draft only completed upload receipts. */
 @Component
-export struct DesktopAttachmentFile {
+export struct DesktopDraftAttachmentCard {
+  @Prop receiptId: string = '';
   @Prop filename: string = '';
-  @Prop bytes: number = 0;
+  @Prop sizeText: string = '';
+  @Prop picture: DesktopMediaAttachment | undefined = undefined;
+  @Prop sessionId: string = '';
+  @Prop dark: boolean = false;
+  @Prop busy: boolean = false;
+  @Prop hoverPointer: boolean = false;
+  @Prop removeLabel: string = '';
+  host?: DesktopHostActions;
+  onOpen: (item: DesktopMediaAttachment) => void = (_item: DesktopMediaAttachment): void => {};
+  onRemove: (id: string) => void = (_id: string): void => {};
+  @State private hovered: boolean = false;
+  @State private focused: boolean = false;
+
+  @Builder
+  private FileBody() {
+    Row({ space: 10 }) {
+      Image(desktopFileTypeIcon(this.filename)).width(28).height(28).supportSvg2(true)
+        .draggable(false).accessibilityLevel('no')
+      Column() {
+        Text(this.filename).fontSize(DESKTOP_TYPE_BODY).fontWeight(FontWeight.Medium)
+          .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
+          .padding({ right: this.hovered || this.focused ? 18 : 0 })
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        Text(draftFileMeta(this.filename, this.sizeText)).fontSize(DESKTOP_TYPE_SMALL).lineHeight(FILE_META_LINE)
+          .fontColor($r('app.color.desktop_surface_label_tertiary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+      }.layoutWeight(1).padding({ top: 8, bottom: 8 }).alignItems(HorizontalAlign.Start)
+    }.key('desktopDraftFile-' + this.receiptId).width(240).height(64).padding({ left: 12, right: 12 })
+      .borderRadius(DESKTOP_RADIUS_LG).border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l2') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
+  }
 
   build() {
-    Row({ space: 4 }) {
-      Image(desktopFileTypeIcon(this.filename)).width(16).height(16).supportSvg2(true)
+    Stack({ alignContent: Alignment.TopEnd }) {
+      if (this.picture !== undefined) {
+        DesktopAttachmentThumbnail({ attachment: this.picture, sessionId: this.sessionId, host: this.host,
+          maxEdge: 64, messageGallery: 'tile', nodeKey: 'desktopDraftImage-' + this.receiptId,
+          draftStroke: this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2'),
+          onOpen: this.onOpen })
+      } else {
+        this.FileBody()
+      }
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Image($r('app.media.dsh_dock_close_fill')).width(12).height(12).supportSvg2(true)
+          .fillColor($r('app.color.desktop_attachment_remove_ink')).draggable(false).accessibilityLevel('no')
+      }.key('desktopRemoveAttachment-' + this.receiptId).width(18).height(18).padding(0).borderRadius(Radius.PILL)
+        .margin({ top: this.picture === undefined ? 6 : 4, right: this.picture === undefined ? 6 : 4 })
+        .backgroundColor($r('app.color.desktop_attachment_remove_fill')).hoverEffect(HoverEffect.None)
+        .opacity(this.hoverPointer && !this.hovered && !this.focused ? 0 : 1)
+        .animation({ duration: motionDuration(200, this.getUIContext().getHostContext()), curve: Curve.EaseInOut })
+        .enabled(!this.busy).focusOnTouch(false).accessibilityText(this.removeLabel)
+        .onFocus((): void => { this.focused = true; })
+        .onBlur((): void => { this.focused = false; })
+        .onClick((): void => { if (!this.busy) { this.onRemove(this.receiptId); } })
+    }.hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.hovered = active; })
+  }
+}
+
+// AttachmentRail.tsx leaves a thumbnail of overlap and tolerates fractional offsets.
+function draftRailPage(width: number): number {
+  return Math.max(width - 64, 200);
+}
+
+@Component
+export struct DesktopDraftAttachmentRail {
+  @Prop count: number = 0;
+  @Prop @Watch('resetOwner') sessionId: string = '';
+  @BuilderParam content: () => void = this.empty;
+  private readonly scroll: Scroller = new Scroller();
+  private viewport: number = 0;
+  private extent: number = 0;
+  private lastCount: number = 0;
+  @State private left: boolean = false;
+  @State private right: boolean = false;
+  @State private hoverDirection: number = 0;
+
+  @Builder
+  empty() {}
+
+  private resetOwner(): void {
+    this.lastCount = this.count;
+    if (this.viewport > 0) {
+      this.scroll.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
+      this.updateEdges();
+    }
+  }
+
+  private updateEdges(): void {
+    if (this.viewport <= 0 || this.extent <= 0) { return; }
+    const offset = this.scroll.currentOffset().xOffset;
+    const left = offset > 1;
+    const right = offset < this.extent - this.viewport - 1;
+    if (left !== this.left) { this.left = left; }
+    if (right !== this.right) { this.right = right; }
+  }
+
+  private measureContent(width: number): void {
+    const grew = this.lastCount > 0 && this.count > this.lastCount;
+    this.lastCount = this.count;
+    this.extent = width;
+    if (grew && this.viewport > 0 && width > this.viewport) {
+      this.scroll.scrollTo({ xOffset: width - this.viewport, yOffset: 0, animation: false });
+    }
+    this.updateEdges();
+  }
+
+  @Builder
+  private PageButton(direction: number) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Image(direction < 0 ? $r('app.media.dsh_browser_chevron_left_outline') :
+        $r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
         .draggable(false).accessibilityLevel('no')
-      Text(this.filename).fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: 138 })
-      Text(formatBytes(this.bytes)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
-    }.padding(4).borderRadius(Radius.S).border({ width: 1, color: $r('app.color.workspace_border') })
+    }.key(direction < 0 ? 'desktopDraftRailLeft' : 'desktopDraftRailRight')
+      .width(24).height(24).padding(0).borderRadius(Radius.PILL)
+      .backgroundColor(this.hoverDirection === direction ? $r('app.color.desktop_surface_hover_solid') :
+        $r('app.color.desktop_surface_layer2'))
+      .shadow({ radius: DESKTOP_ELEVATION_PANEL_RADIUS, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+        color: $r('app.color.desktop_surface_shadow_panel') })
+      .accessibilityText(direction < 0 ? $r('app.string.desktop_pdf_previous_page') :
+        $r('app.string.desktop_pdf_next_page'))
+      .focusOnTouch(false).hoverEffect(HoverEffect.None)
+      .onHover((active: boolean): void => { this.hoverDirection = active ? direction : 0; })
+      .onClick((): void => { this.scroll.scrollBy(direction * draftRailPage(this.viewport), 0); })
+  }
+
+  build() {
+    Stack() {
+      Scroll(this.scroll) {
+        Row({ space: 10 }) {
+          this.content()
+        }.onSizeChange((_old: SizeOptions, size: SizeOptions): void => { this.measureContent(Number(size.width)); })
+      }.scrollable(ScrollDirection.Horizontal).width('100%').height(64)
+        .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
+        .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+          this.viewport = Number(size.width);
+          this.updateEdges();
+        })
+        .onDidScroll((): void => { this.updateEdges(); })
+      if (this.left || this.right) {
+        Row() {
+          if (this.left) { this.PageButton(-1) }
+          Blank()
+          if (this.right) { this.PageButton(1) }
+        }.width('100%').padding({ left: 4, right: 4 }).hitTestBehavior(HitTestMode.Transparent)
+      }
+    }.width('100%').height(64).key('desktopDraftAttachmentRail')
   }
 }
 

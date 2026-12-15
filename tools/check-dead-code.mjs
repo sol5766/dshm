@@ -55,137 +55,146 @@ const FRAMEWORK_NAMES = new Set([
   'onCreate', 'onConfigurationUpdate', 'onConfigurationUpdated'
 ]);
 
-/** 剥掉注释与字符串（与 check-builder-recursion 同一套实现；字符串里的名字不算"使用"） */
-function stripCommentsAndStrings(src) {
-  let out = '';
-  let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const c = src[i];
-    const d = src[i + 1];
-    if (c === '/' && d === '/') {
-      while (i < n && src[i] !== '\n') i++;
-      continue;
-    }
-    if (c === '/' && d === '*') {
-      i += 2;
-      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i++;
-      i += 2;
-      continue;
-    }
-    if (c === "'" || c === '"' || c === '`') {
-      const q = c;
-      i++;
-      while (i < n && src[i] !== q) {
-        if (src[i] === '\\') i++;
-        i++;
-      }
-      i++;
-      out += '""';
-      continue;
-    }
-    out += c;
-    i++;
-  }
-  return out;
-}
-
 /**
- * 把字符串字面量换成空串，但**保留模板串里的 `${…}` 插值**。
- *
- * 【为什么不能整段抹掉模板串】`Text(\`Host ${this.authority} · 逻辑流 ${this.streams}\`)`
- * 这类"显示串里的成员"是**真正的使用**；整段抹掉会把 `authority`/`streams`/`jobsTick`
- * 全判成死代码（本门禁第一版就这么误报了 3 处）。
- * 而真正只被调试串读到的调用（`this.record(\`… ${this.countConfiguredCredentials()}\`)`）
- * 因此仍会被判出来，由声明行 `// dead-exempt:` 说明豁免——那正是我们要的那条边界。
+ * 只保留可执行标识符，注释、字符串内容、正则体就地换成空格。
+ * 坐标必须与原文一致：导入范围和 dead-exempt 都按原文行号取。
+ * 模板仅保留插值中的代码；插值里仍可有对象、嵌套模板、注释或带引号的正则。
  */
-function stripStringsOnly(src) {
-  let out = '';
+function maskNonCode(src) {
+  const parts = [];
+  let start = 0;
   let i = 0;
-  const n = src.length;
-  while (i < n) {
-    const c = src[i];
-    if (c === '`') {
-      i++;
-      let depth = 0;
-      while (i < n) {
-        if (src[i] === '\\') { i += 2; continue; }
-        if (src[i] === '$' && src[i + 1] === '{') {
-          depth++;
-          out += ' ${';
-          i += 2;
-          continue;
-        }
-        if (depth > 0 && src[i] === '}') {
-          depth--;
-          out += '}';
-          i++;
-          continue;
-        }
-        if (depth === 0 && src[i] === '`') break;
-        if (depth > 0) out += src[i];
-        i++;
-      }
-      i++;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      const q = c;
-      i++;
-      while (i < n && src[i] !== q) {
-        if (src[i] === '\\') i++;
-        i++;
-      }
-      i++;
-      out += '""';
-      continue;
-    }
-    out += c;
-    i++;
+  function mask(from, to) {
+    parts.push(src.slice(start, from), src.slice(from, to).replace(/[^\r\n]/g, ' '));
+    start = to;
   }
-  return out;
-}
 
-/** 该名字在 [text] 里出现几次（标识符边界；允许 `.` 前缀——`.borderRadius(Radius.M)` 算使用） */
-function countName(text, name) {
-  const re = new RegExp(`(?<![\\w$])${name.replace(/[$]/g, '\\$')}(?![\\w])`, 'g');
-  const m = text.match(re);
-  return m === null ? 0 : m.length;
-}
-
-/** 该文件里 `import { … }` 出现的名字（含多行块） */
-function importedNames(lines) {
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!/^import\s/.test(lines[i])) continue;
-    let block = lines[i];
-    let j = i;
-    while (!/from\s+['"]/.test(block) && j + 1 < lines.length) {
-      j++;
-      block += ' ' + lines[j];
-    }
-    const m = block.match(/^import\s+(?:type\s+)?\{([^}]*)\}\s*from/);
-    if (m !== null) {
-      for (const raw of m[1].split(',')) {
-        /*
-         * 【必须剥掉行内 `//` 注释，否则假阳性】
-         * 真实案例（2026-09-27）：Index.ets 的 appstate import 块里有一行
-         *   `// pi-ai 路由（自定义模型 API）：校验、路径与载荷构造都在纯逻辑模块里（有 fixture 断言）`
-         * 它被 `split(',')` 当成一个"名字"，于是门禁报
-         *   `零使用 import：// pi-ai 路由（自定义模型 API）…`
-         * —— 指向的是一句注释，不是符号。**假阳性比漏报更糟**：
-         * 它让人不再相信这份报告（本文件头注释已写过同类教训）。
-         * 所以先按 `//` 截断；再要求是合法标识符（含 `A as B`），否则视为解析噪声跳过。
-         */
-        const t = raw.split('//')[0].trim();
-        if (t.length === 0) continue;
-        if (!/^[A-Za-z_$][\w$]*(\s+as\s+[A-Za-z_$][\w$]*)?$/.test(t)) continue;
-        // `A as B` ⇒ 本地名是 B
-        const local = t.split(/\s+as\s+/).pop().trim();
-        out.push({ name: local, line: i + 1, end: j + 1 });
+  function regexEnd(pos) {
+    let inClass = false;
+    for (let j = pos + 1; j < src.length; j++) {
+      const c = src[j];
+      if (c === '\n' || c === '\r') break;
+      if (c === '\\') { j++; continue; }
+      if (c === '[') inClass = true;
+      if (c === ']') inClass = false;
+      if (c === '/' && !inClass) {
+        while (/[a-z]/i.test(src[j + 1] ?? '')) j++;
+        return j + 1;
       }
     }
-    i = j;
+    return -1;
+  }
+
+  function template() {
+    let from = i++;
+    while (i < src.length) {
+      if (src[i] === '\\') { i += 2; continue; }
+      if (src[i] === '`') { mask(from, ++i); return; }
+      if (src[i] === '$' && src[i + 1] === '{') {
+        i += 2;
+        mask(from, i);
+        code(true);
+        from = i;
+      } else {
+        i++;
+      }
+    }
+    mask(from, i);
+  }
+
+  function code(inTemplate) {
+    let depth = 0;
+    let expressionStart = true;
+    while (i < src.length) {
+      const from = i;
+      const c = src[i];
+      const next = src[i + 1];
+      if (/\s/.test(c)) { i++; continue; }
+      if (c === '/' && next === '/') {
+        const end = src.indexOf('\n', i + 2);
+        i = end === -1 ? src.length : end;
+        mask(from, i);
+        continue;
+      }
+      if (c === '/' && next === '*') {
+        const end = src.indexOf('*/', i + 2);
+        i = end === -1 ? src.length : end + 2;
+        mask(from, i);
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        i++;
+        while (i < src.length && src[i] !== c && src[i] !== '\n' && src[i] !== '\r') {
+          if (src[i] === '\\') {
+            i += src[i + 1] === '\r' && src[i + 2] === '\n' ? 3 : 2;
+          } else i++;
+        }
+        mask(from + 1, i); // 保留 from '…' 的引号，供导入解析使用。
+        if (src[i] === c) i++;
+        expressionStart = false;
+        continue;
+      }
+      if (c === '`') {
+        template();
+        expressionStart = false;
+        continue;
+      }
+      // 表达式开头的 / 可引入正则；调用、变量或数值之后的 / 是除法。
+      if (c === '/' && expressionStart) {
+        const end = regexEnd(i);
+        if (end !== -1) {
+          i = end;
+          mask(from, i);
+          expressionStart = false;
+          continue;
+        }
+      }
+      if (/[\w$]/.test(c)) {
+        while (i < src.length && /[\w$]/.test(src[i])) i++;
+        expressionStart = /^(return|throw|case|typeof|void|yield|await|instanceof|in|of|delete|else|do)$/.test(src.slice(from, i));
+        continue;
+      }
+      if (c === '{') depth++;
+      if (c === '}' && inTemplate && depth === 0) { mask(i, i + 1); i++; return; }
+      if (c === '}') depth--;
+      if ((c === '+' || c === '-') && next === c) {
+        i += 2;
+        continue;
+      }
+      expressionStart = !').]}'.includes(c);
+      i++;
+    }
+  }
+  code(false);
+  parts.push(src.slice(start));
+  return parts.join('');
+}
+
+/** 一次索引标识符，避免为每个导入反复扫描全文件。$ 也是标识符的一部分。 */
+function identifierCounts(text) {
+  const counts = new Map();
+  for (const [name] of text.matchAll(/(?<![\w$])[A-Za-z_$][\w$]*/g)) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** 具名导入止于本组闭括号后的 from，不依赖被掩码的模块字符串。 */
+function importedNames(stripped) {
+  const out = [];
+  const declaration = /^[ \t]*import\s+(?:(?:type|lazy)\s+)?\{([^{}]*)\}\s*from\b/gm;
+  let cursor = 0;
+  let line = 1;
+  for (const match of stripped.matchAll(declaration)) {
+    for (; cursor < match.index; cursor++) if (stripped[cursor] === '\n') line++;
+    // 排除本导入里出现的同名原名、别名，保留同一行分号之后的真实引用。
+    const locals = [];
+    for (const raw of match[1].split(',')) {
+      const spec = raw.trim().match(/^(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/);
+      if (spec) locals.push(spec[2] ?? spec[1]);
+    }
+    const counts = identifierCounts(match[0]);
+    for (const name of locals) out.push({ name, line, occurrences: counts.get(name) });
   }
   return out;
 }
@@ -195,7 +204,7 @@ function declaredMembers(lines) {
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    let m = l.match(/^\s{2}@(?:Prop|State|Provide|Consume|Link|ObjectLink)\s+([A-Za-z_][A-Za-z0-9_]*)/);
+    let m = l.match(/^\s{2}@(?:Prop|State|Provide|Consume|Link|ObjectLink)\s+(?:(?:private|public|readonly)\s+)*([A-Za-z_][A-Za-z0-9_]*)/);
     if (m !== null) {
       out.push({ name: m[1], line: i + 1, kind: 'state/prop' });
       continue;
@@ -234,7 +243,7 @@ function builderNames(stripped) {
  */
 export function facadeFields(text) {
   const out = [];
-  const lines = text.split('\n');
+  const lines = maskNonCode(text).split('\n');
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(/^export interface (\w*Facade\w*)\s*\{/);
     if (m === null) continue;
@@ -258,13 +267,15 @@ export function facadeFields(text) {
  * 反方向的漏报（同名点读出现在别的对象上）是已知且可接受的：宁可漏，不可吵。
  */
 export function deadFacadeFields(sources) {
-  const corpus = sources.map((x) => stripStringsOnly(x.text)).join('\n');
+  const reads = new Set();
+  for (const src of sources) {
+    for (const match of maskNonCode(src.text).matchAll(/(?<!\.)\.\s*([A-Za-z_$][\w$]*)/g)) reads.add(match[1]);
+  }
   const out = [];
   for (const src of sources) {
     const lines = src.text.split('\n');
     for (const f of facadeFields(src.text)) {
-      const re = new RegExp(`\\.${f.name}(?![\\w$])`, 'g');
-      if ((corpus.match(re) || []).length > 0) continue;
+      if (reads.has(f.name)) continue;
       const lineText = lines[f.line - 1];
       const above = f.line >= 2 ? lines[f.line - 2] : '';
       if (lineText.includes('dead-exempt:') || above.includes('dead-exempt:')) continue;
@@ -277,30 +288,22 @@ export function deadFacadeFields(sources) {
 /** 分析单个文件的文本，返回违规清单 */
 export function scanText(text) {
   const lines = text.split('\n');
-  const stripped = stripCommentsAndStrings(text);
+  const stripped = maskNonCode(text);
   const strippedLines = stripped.split('\n');
   const violations = [];
+  const uses = identifierCounts(stripped);
 
   // ① 零使用 import
-  for (const imp of importedNames(lines)) {
-    let count = 0;
-    for (let k = 0; k < strippedLines.length; k++) {
-      if (k + 1 >= imp.line && k + 1 <= imp.end) continue;
-      count += countName(strippedLines[k], imp.name);
-    }
-    if (count === 0) {
+  for (const imp of importedNames(stripped)) {
+    if (uses.get(imp.name) === imp.occurrences) {
       violations.push({ line: imp.line, name: imp.name, kind: '零使用 import' });
     }
   }
 
   // ② 零使用 @Builder
-  // 【为什么单独再剥一次字符串】`@Builder` 的真实调用点有时在**模板串**里
-  // （例如 `ForEach` 的键 `${job.id}:${this.jobsTick}` 读了一个 @Prop）——
-  // 那种写法下"名字出现次数"仍只有 1，会被误判。故这一条把字符串也剥掉再数。
-  const noStrings = stripStringsOnly(text);
   for (const b of builderNames(stripped)) {
     if (FRAMEWORK_NAMES.has(b.name)) continue;
-    if (countName(noStrings, b.name) <= 1 && noStrings.indexOf(`this.${b.name}(`) < 0) {
+    if ((uses.get(b.name) ?? 0) <= 1) {
       violations.push({ line: b.line, name: b.name, kind: '零使用 @Builder' });
     }
   }
@@ -309,10 +312,10 @@ export function scanText(text) {
   // 【@Watch 回调必须从**原始文本**里取】剥注释/字符串之后 `@Watch('onSessionChanged')` 里的
   // 方法名就没了，于是被 `@Watch` 引用的方法会被误判成"零使用"（本门禁第一版就误报了 2 处）。
   const watchNames = new Set();
-  for (const m of text.matchAll(/@Watch\(\s*'([A-Za-z_][A-Za-z0-9_]*)'\s*\)/g)) {
-    watchNames.add(m[1]);
+  for (const m of text.matchAll(/@Watch\(\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\)/g)) {
+    if (stripped.startsWith('@Watch', m.index)) watchNames.add(m[1]);
   }
-  for (const d of declaredMembers(lines)) {
+  for (const d of declaredMembers(strippedLines)) {
     if (d.name.startsWith('_') || FRAMEWORK_NAMES.has(d.name) || watchNames.has(d.name)) continue;
     // 行内豁免：声明行（或它上面那行注释）写 `dead-exempt: 理由` 即不判。
     // 为什么需要它：有些成员**只被调试轨迹读到**（例如把"快照里已配置几项"写进旁路日志），
@@ -320,9 +323,7 @@ export function scanText(text) {
     const lineText = lines[d.line - 1];
     const above = d.line >= 2 ? lines[d.line - 2] : '';
     if (lineText.includes('dead-exempt:') || above.includes('dead-exempt:')) continue;
-    // 计数同样用**剥掉字符串**的文本：只在显示串里出现的成员（`Host ${this.authority}`）
-    // 是真的在用，不该报；而只在调试串里出现的调用会报出来，由声明行写 `// dead-exempt:` 说明豁免。
-    if (countName(noStrings, d.name) <= 1) {
+    if ((uses.get(d.name) ?? 0) <= 1) {
       violations.push({ line: d.line, name: d.name, kind: `零使用成员（${d.kind}）` });
     }
   }
@@ -393,7 +394,117 @@ function selfTest() {
       expect: 0
     }
   ];
+  let bad = 0;
+  // 固定名字和行号：只比较数量会让漏报与误报互相抵销。
+  const regressions = [
+    {
+      what: '多段导入、行内注释、lazy、type、别名及同一行的真实使用',
+      lines: [
+        "import 'side-effects';",
+        "import { Kept, Dead } from './first';",
+        'import lazy {',
+        '  Card as DesktopDraftAttachmentCard, // from "no", Ignored',
+        '  DesktopDraftAttachmentRail, /* X, Y */ UnusedRail,',
+        "} from './second';",
+        'import type { Size as Box, UnusedType } from "./types";',
+        "import { Name as OldName, OldName as UsedName } from './alias';",
+        "import { SameLine } from './inline'; SameLine();",
+        'const b: Box = Kept(); UsedName();',
+        'DesktopDraftAttachmentRail({ count: 2 }) { DesktopDraftAttachmentCard({}) }',
+        '// Dead OldName UnusedType',
+        "Text('UnusedRail');"
+      ],
+      expect: ['2:Dead', '3:UnusedRail', '7:UnusedType', '8:OldName']
+    },
+    {
+      what: '文档块、模板与换行不能错移声明行或吞掉后续 import',
+      lines: [
+        '/**',
+        "import { CommentOnly } from 'x';",
+        ' */',
+        'const description = `',
+        "import { StringOnly } from 'y';",
+        '`;',
+        'import { Incomplete }',
+        "import { Used, Unused } from 'z';",
+        'Used();',
+        '  @Builder',
+        '  orphan() {}'
+      ],
+      expect: ['8:Unused', '10:orphan']
+    },
+    {
+      what: 'ArkWeb 回调、含撇号的注释、正则内的引号、转义斜线与除法',
+      lines: [
+        "import { DesktopDraftAttachmentRail, Spare } from 'ui';",
+        'struct Surface {',
+        "  // Don't scan this `comment as a template.",
+        '  private pageWeb() {',
+        '    Web().onConsole((event) => this.directorySignal(event))',
+        '  }',
+        '  private directorySignal(event: Object): void {}',
+        '  private unused(): void {}',
+        "  private ratio(): number { return 12 / this.scale() / 2; }",
+        '  private scale(): number { return 3; }',
+        '  build() {',
+        '    const matcher = /[\'"\\/`]Spare\\/unused/g;',
+        '    DesktopDraftAttachmentRail({ width: this.ratio() }) { this.pageWeb() }',
+        '  }',
+        '}'
+      ],
+      expect: ['1:Spare', '8:unused']
+    },
+    {
+      what: '模板表达式中的对象、注释、嵌套模板与正则只保留真实使用',
+      lines: [
+        "import { Real, Fake, Str, Escaped, Unused } from 'ui';",
+        'struct Card {',
+        '  @State private tick: number = 0;',
+        '  @State private orphan: number = 0;',
+        '  private dead() {}',
+        '  @Builder',
+        '  row() {}',
+        '  build() {',
+        '    Text(`Fake \\${Escaped} ${Real({ text: "Str}", key: `inner ${this.tick}` })} ${/}/.test("}") /* } dead */}`)',
+        '    this.row();',
+        '  }',
+        '}'
+      ],
+      expect: ['1:Fake', '1:Str', '1:Escaped', '1:Unused', '4:orphan', '5:dead']
+    },
+    {
+      what: '仅真实 Watch 装饰器可保留成员，$ 不能截断标识符',
+      lines: [
+        "import { Count, Tick$ } from 'x';",
+        'struct Card {',
+        '  @Watch("changed") @Prop value: string = "";',
+        '  private changed() {}',
+        '  private unused() {}',
+        "  // @Watch('unused')",
+        '  build() { Text(Count$); Tick$(); }',
+        '}'
+      ],
+      expect: ['1:Count', '5:unused']
+    }
+  ];
+  for (const c of regressions) {
+    const text = c.lines.join('\r\n');
+    const masked = maskNonCode(text);
+    const got = scanText(text).map(v => v.line + ':' + v.name);
+    const ok = masked.length === text.length && JSON.stringify(got) === JSON.stringify(c.expect);
+    if (!ok) bad++;
+    console.log(`${ok ? '✅' : '❌'} ${c.what}：期望 ${c.expect}，实得 ${got}`);
+  }
   const facadeCases = [
+    {
+      what: '跨文件的注释、模板文本和正则不是读点，嵌套插值内的属性访问才是',
+      sources: [
+        { path: 'a.ets', text: 'export interface AFacade {\n  onlyText: string;\n  actual: string;\n}\n' },
+        { path: 'b.ets', text: '// f.onlyText\nconst r = /f.onlyText/; Text(`f.onlyText ${f.actual}`);' }
+      ],
+      expect: 1
+    },
+
     {
       what: '门面字段零读点（E367 的真实形态：写回通道声明了、没人调）',
       sources: [
@@ -434,7 +545,6 @@ function selfTest() {
     console.log(`${ok ? '✅' : '❌'} ${c.what}：期望 ${c.expect}，实得 ${got}`);
   }
 
-  let bad = 0;
   for (const c of cases) {
     const got = scanText(c.text).length;
     const ok = got === c.expect;
@@ -474,8 +584,8 @@ function main(argv) {
   for (const f of files) {
     const rel = relative(ROOT, f).replace(/\\/g, '/');
     const text = readFileSync(f, 'utf8');
-    const lines = text.split('\n');
-    checked += importedNames(lines).length + declaredMembers(lines).length;
+    const code = maskNonCode(text);
+    checked += importedNames(code).length + declaredMembers(code.split('\n')).length;
     facadeChecked += facadeFields(text).length;
     sources.push({ path: rel, text: text });
     for (const v of scanText(text)) violations.push({ file: rel, ...v });

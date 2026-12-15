@@ -26,7 +26,8 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { devecoRootCandidates } from './lib/deveco-home.mjs';
 
 const ROOT = process.cwd();
@@ -85,10 +86,11 @@ const PURE_FILES = [
   'appstate/src/main/ets/model/Present.ets'
 ];
 
-/** ArkUI 全局的声明补丁：Tokens.ets 用它取系统资源色/符号 */
+/** 补齐纯 TS 夹具所需的 ArkUI 全局类型。ResourceStr 与 SDK component/units.d.ts 一致。 */
 const GLOBALS_DTS = `
-declare function $r(value: string): Resource;
+declare function $r(value: string, ...params: (ResourceStr | number)[]): Resource;
 declare type Resource = object;
+declare type ResourceStr = string | Resource;
 `;
 
 /**
@@ -210,20 +212,27 @@ function buildAndLoad() {
     `${JSON.stringify({ name: 'platform', version: '0.0.0', main: 'index.js' }, null, 2)}\n`, 'utf8');
   writeFileSync(join(outPlatform, 'index.js'), "module.exports = require('../../platform.js');\n", 'utf8');
 
-  // 运行时垫片：`Tokens.ets` 在**模块顶层**就调 ArkUI 全局 `$r(...)` 取系统资源，
-  // 而 Node 里没有这个全局（实测：直接 require 会 `ReferenceError: $r is not defined`）。
-  // 决策逻辑本身与它无关，故给一个恒等垫片即可——注意这是"让纯逻辑跑起来"，
-  // 不是"假装 ArkUI 环境"：本文件只断言几何/档位，不碰颜色与资源。
-  const bootstrap = join(OUT, '__bootstrap.cjs');
-  writeFileSync(bootstrap,
-    "'use strict';\n"
-    + 'globalThis.$r = (value) => value;\n'
-    + "module.exports = require('./LayoutController.js');\n", 'utf8');
-
-  // bootstrap 先装 `$r` 垫片，再转出 LayoutController。
-  // 返回 **require 函数**：本文件现在要加载两个模块（布局 + 导航），都从同一个 OUT 目录取。
-  const req = createRequire(bootstrap);
-  req(bootstrap);   // 触发垫片安装
+  // 必须先安装再加载 Tokens。模型断言使用中文基线，按真实资源格式化，系统色等仍保留资源名。
+  const resourceFile = join(ROOT, 'entry/src/main/resources/base/element/string.json');
+  const strings = new Map(JSON.parse(readFileSync(resourceFile, 'utf8')).string.map(({ name, value }) =>
+    ['app.string.' + name, value]));
+  globalThis.$r = (key, ...params) => {
+    if (!key.startsWith('app.string.')) return key;
+    const template = strings.get(key);
+    if (typeof template !== 'string') throw new Error('缺少布局夹具字符串资源 ' + key);
+    let index = 0;
+    const value = template.replace(/%[sd%]/g, token => {
+      if (token === '%%') return '%';
+      const arg = params[index++];
+      if (arg === undefined || (token === '%d' && !Number.isInteger(arg))) {
+        throw new Error('布局夹具字符串参数不匹配 ' + key);
+      }
+      return String(arg);
+    });
+    if (index !== params.length) throw new Error('布局夹具字符串参数多余 ' + key);
+    return value;
+  };
+  const req = createRequire(join(OUT, 'LayoutController.js'));
   return req;
 }
 
@@ -243,21 +252,20 @@ function makeAsserter(selfTest) {
     },
     done() {
       // 自检模式：故意制造一条失败，验证"断言真的会失败、且退出码会变"
-      if (selfTest) {
-        checked++;
-        failures.push('  ✗ [self-test] 注入的必然失败断言');
-      }
+      const unexpected = failures.length;
+      if (selfTest) this.eq('[self-test] 注入的必然失败断言', false, true);
       console.log(`\n断言 ${checked} 条，失败 ${failures.length} 条。`);
-      if (failures.length === 0) {
+      if (!selfTest && failures.length === 0) {
         console.log('✅ 四形态 fixture 与边界全部符合预期。');
         process.exit(0);
       }
       for (const f of failures) console.log(f);
-      console.log(selfTest
+      const injectedOnly = selfTest && unexpected === 0 && failures.length === 1;
+      console.log(injectedOnly
         ? '\n✅ 自检通过：注入的失败被如实报出（断言器有效）。'
         : '\n❌ 失败：布局决策与 fixture 期望不符（或本文件是重构中的临时状态）。');
-      // 自检模式下"有失败"正是期望结果
-      process.exit(selfTest ? 0 : 1);
+      // 实际回归不可被自检注入的失败掩盖。
+      process.exit(injectedOnly ? 0 : 1);
     }
   };
 }
@@ -1117,13 +1125,13 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('killed 文案是「已取消」', jobStatusLabel('killed'), '已取消');
   t.eq('failed 文案', jobStatusLabel('failed'), '已失败');
 
-  // ── 时长：最多两个相邻单位，小时封顶 ──
-  t.eq('12 秒', jobDurationText(12 * 1000), '12秒');
-  t.eq('0 秒（负数也被夹到 0）', jobDurationText(-5), '0秒');
-  t.eq('1 分 5 秒', jobDurationText(65 * 1000), '1分5秒');
-  t.eq('59 分 59 秒', jobDurationText(3599 * 1000), '59分59秒');
-  t.eq('1 小时 0 分（小时是最大单位，不再长出天/月）', jobDurationText(3600 * 1000), '1小时0分');
-  t.eq('30 小时 0 分（不折成"天"）', jobDurationText(30 * 3600 * 1000), '30小时0分');
+  // Jobs.ets 自模型文案资源化后，时长使用与语言无关的 s/m/h，标题仍取中文资源。
+  t.eq('12 秒', jobDurationText(12 * 1000), '12s');
+  t.eq('0 秒（负数也被夹到 0）', jobDurationText(-5), '0s');
+  t.eq('1 分 5 秒', jobDurationText(65 * 1000), '1m 5s');
+  t.eq('59 分 59 秒', jobDurationText(3599 * 1000), '59m 59s');
+  t.eq('1 小时 0 分（小时是最大单位，不再长出天/月）', jobDurationText(3600 * 1000), '1h 0m');
+  t.eq('30 小时 0 分（不折成"天"）', jobDurationText(30 * 3600 * 1000), '30h 0m');
 
   // ── 时长算法 ──
   t.eq('进行中按 now 算', jobElapsedMs(job('a', 'running', 1000), 5000), 4000);
@@ -1163,8 +1171,8 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('空串 detail 也退回状态文案', jobRowStatusText(job('c', 'running', 0, undefined, undefined, undefined, '')), '运行中');
 
   // ── 时长标题（官方 duration.title.live） ──
-  t.eq('进行中的标题是"已运行 …"', jobDurationTitle(job('a', 'running', 0), 65 * 1000), '已运行 1分5秒');
-  t.eq('已结束的标题是"共 …"', jobDurationTitle(job('b', 'completed', 0, 2000), 0), '共 2秒');
+  t.eq('进行中的标题是"已运行 …"', jobDurationTitle(job('a', 'running', 0), 65 * 1000), '已运行 1m 5s');
+  t.eq('已结束的标题是"共 …"', jobDurationTitle(job('b', 'completed', 0, 2000), 0), '共 2s');
 
   // ── 定时器只在需要时起（移动端不多耗电） ──
   t.eq('有进行中 ⇒ 需要定时器', jobTickerNeeded([job('a', 'running', 0)]), true);
@@ -1172,7 +1180,7 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('空列表 ⇒ 不需要定时器', jobTickerNeeded([]), false);
 
   // ── 无障碍 ──
-  t.eq('列表无障碍文案含计数', jobListA11y([job('a', 'running', 0)]), '后台任务：1 个后台任务运行中');
+  t.eq('列表无障碍文案含计数', jobListA11y([job('a', 'running', 0)]), '后台任务：1 个运行中');
 
   console.log('  ok    40 条断言：live 判定 / 状态点语义 / 五种文案 / 时长三档与小时封顶 / 排序（含同毫秒退回） / 计数与"无任务不出现" / detail 优先 / 定时器按需');
 }
@@ -1813,29 +1821,37 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   // ── P2-10：设置编辑浮层的输入提示（把服务端约束在输入前讲清楚）──
   {
     const { textSettingEditorHints, structSettingEditorHints, placeholderOf } = SE2;
+    // 约束文案已拆为 hintParts。执行视图当前使用的纯拼接方法，覆盖分隔符与资源的组合。
+    const settingRow = readFileSync(join(ROOT, 'entry/src/main/ets/view/SettingRow.ets'), 'utf8');
+    const method = settingRow.match(/  private localHintText\([^]*?\n  \}/)?.[0];
+    if (!method) throw new Error('未找到 SettingRow.localHintText');
+    const renderer = runInNewContext(stripTypeScriptTypes('class Row {\n' + method + '\n} new Row()'),
+      { $r: globalThis.$r });
+    renderer.resText = value => value;
+    const hint = item => renderer.localHintText(item);
 
     // 数字项：范围 + 步长
     const num = textSettingEditorHints(true, true, 1, true, 4096, 1, '', false, '1024');
-    t.eq('数字项：类型 + 范围', num.hint, '请输入数字；范围 1 – 4096');
+    t.eq('数字项：类型 + 范围', hint(num), '请输入数字；范围 1 – 4096');
     t.eq('数字项：占位给当前值', num.placeholder, '当前：1024');
     t.eq('数字项：步长 >1 才说',
-      textSettingEditorHints(true, false, 0, false, 0, 256, '', false, '').hint,
-      '请输入数字；须为 256 的整数倍');
+      hint(textSettingEditorHints(true, false, 0, false, 0, 256, '', false, '')),
+      '请输入数字；必须为步长 256');
     // 只给一侧界：另一侧说"不限"（不编 ∞）
     t.eq('数字项：只有上界',
-      textSettingEditorHints(true, false, 0, true, 17, 0, '', false, '').hint,
+      hint(textSettingEditorHints(true, false, 0, true, 17, 0, '', false, '')),
       '请输入数字；范围 不限 – 17');
     t.eq('数字项：上下界都没有就不提范围',
-      textSettingEditorHints(true, false, 0, false, 0, 0, '', false, '').hint, '请输入数字');
+      hint(textSettingEditorHints(true, false, 0, false, 0, 0, '', false, '')), '请输入数字');
 
     // 文本项：正则 + 必填
     t.eq('文本项：正则',
-      textSettingEditorHints(false, false, 0, false, 0, 0, '^[a-z]+$', false, '').hint,
+      hint(textSettingEditorHints(false, false, 0, false, 0, 0, '^[a-z]+$', false, '')),
       '请输入文本；须匹配 ^[a-z]+$');
     t.eq('文本项：必填追加在最后',
-      textSettingEditorHints(false, false, 0, false, 0, 0, '', true, '').hint, '请输入文本；必填');
+      hint(textSettingEditorHints(false, false, 0, false, 0, 0, '', true, '')), '请输入文本；必填');
     t.eq('文本项：什么都没有也至少说"请输入文本"',
-      textSettingEditorHints(false, false, 0, false, 0, 0, '', false, '').hint, '请输入文本');
+      hint(textSettingEditorHints(false, false, 0, false, 0, 0, '', false, '')), '请输入文本');
 
     // 占位：空值说"未设置"（不显示空白）
     t.eq('占位：有值', placeholderOf('256000'), '当前：256000');

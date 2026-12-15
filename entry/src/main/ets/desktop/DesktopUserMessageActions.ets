@@ -2,6 +2,7 @@ import { curves } from '@kit.ArkUI';
 import { copyText, motionDuration } from 'platform';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopUserMessageClipboardText } from './DesktopUserMessageActionsModel';
+import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import { Fs, Radius } from 'appstate';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
@@ -64,10 +65,12 @@ export struct DesktopUserMessageActions {
   @Prop @Watch('resetActionSize') actionLaunch: string = '';
   @Prop @Watch('resetActionSize') actionEpoch: number = 0;
   @State private actionOnScreen: boolean = false;
+  @State private pluginActionHeld: boolean = false;
   @State private slotWidth: number = 0;
   @State private slotHeight: number = 0;
 
   private resetActionSize(): void {
+    this.pluginActionHeld = false;
     this.slotWidth = 0;
     this.slotHeight = 0;
   }
@@ -139,12 +142,14 @@ export struct DesktopUserMessageActions {
 
   private revealed(): boolean {
     return !this.revealOnHover || this.messageHovered || this.barHovered || this.actionHovered ||
-      this.actionFocused || this.extensionHovered || this.extensionFocused || this.pressing || this.copied;
+      this.actionFocused || this.extensionHovered || this.extensionFocused || this.pressing || this.copied ||
+      this.pluginActionHeld;
   }
 
-  /** Hover paint eases over 100ms so the action bar does not jump on pointer entry. */
+  /** MessageIconActions.module.css uses an 80ms ease for earlier rows. */
   private hoverTransition(update: () => void): void {
-    this.getUIContext().animateTo({ duration: motionDuration(100, this.getUIContext().getHostContext()), curve: curves.cubicBezierCurve(0.4, 0, 0.2, 1) }, update);
+    this.getUIContext().animateTo({ duration: motionDuration(80, this.getUIContext().getHostContext()),
+      curve: curves.cubicBezierCurve(0.25, 0.1, 0.25, 1) }, update);
   }
 
   private dismissTooltip(): void {
@@ -250,8 +255,9 @@ export struct DesktopUserMessageActions {
     Row({ space: ACTION_BAR_GAP }) {
       if (this.clock() !== '') {
         Text(this.clock()).key('desktopUserMessageTime-' + this.messageId)
-          // WebUI 的时钟是 13/24、右内距 12（MessageIconActions.module.css:13-18）。
-          .fontSize(this.bodySize - 1).lineHeight(24).fontColor($r('sys.color.font_tertiary'))
+          .fontSize(desktopSecondaryFontSize(this.bodySize))
+          .lineHeight(24 + desktopContentFontDelta(this.bodySize))
+          .fontColor($r('app.color.desktop_surface_label_tertiary'))
           .margin({ right: 12 }).maxLines(1)
       }
       if (this.hasExtensionRows()) {
@@ -274,13 +280,13 @@ export struct DesktopUserMessageActions {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
           .key((this.copied ? 'desktopUserCopied-' : 'desktopUserCopyGlyph-') + this.messageId)
           .width(this.bodySize + 1).height(this.bodySize + 1).supportSvg2(true)
-          // 图标资源已烘焙 label-tertiary；SVG 是描边型，调用点不能再 fillColor，否则会实心。
+          // 保留 SVG 描边与透明孔，随主题切换原版图标前景。
+          .colorFilter(this.actionHovered ? $r('app.color.desktop_surface_label_secondary') :
+            $r('app.color.desktop_surface_label_tertiary'))
           .draggable(false).accessibilityLevel('no')
       }.key('desktopUserCopy-' + this.messageId)
         .width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)
-        // WebUI 的 .action:hover 底色是 --dsw-alias-interactive-bg-hover（MessageIconActions.module.css:90-93）；
-        // 原生没有该 token，按审计 H-2 复用同族最接近的 workspace_selection。
-        .backgroundColor(this.actionHovered ? $r('app.color.workspace_selection') : Color.Transparent)
+        .backgroundColor(this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .enabled(this.text.length > 0).focusOnTouch(false).accessibilityText(this.actionLabel())
         .onHover((hovered: boolean): void => {
           this.actionHovered = hovered;
@@ -301,7 +307,7 @@ export struct DesktopUserMessageActions {
         .bindPopup(this.tooltipVisible, { builder: this.CopyTooltip(), placement: Placement.Bottom,
           targetSpace: 6, enableArrow: false, focusable: false, mask: false, autoCancel: false,
           systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-          onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } }).hoverEffect(HoverEffect.Auto)
+          onStateChange: (event): void => { if (!event.isVisible) { this.dismissTooltip(); } } }).hoverEffect(HoverEffect.None)
       // 复制按钮由原生保留。选中消息的插件只占据后侧的实测矩形，初测时不可点击。
       if (this.actionTarget.length > 0 && this.actionSourceId.length > 0 &&
         this.actionSession.length > 0 && this.actionLaunch.length > 0 && this.actionOnScreen && this.revealed()) {
@@ -310,6 +316,11 @@ export struct DesktopUserMessageActions {
             mode: DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS, menuTarget: this.actionTarget,
             pluginEpoch: this.actionEpoch, compact: true,
             onClose: (): void => { this.resetActionSize(); },
+            onUserActionHold: (session: string, id: string, held: boolean): void => {
+              if (this.actionOnScreen && session === this.actionSession && id === this.actionSourceId) {
+                this.pluginActionHeld = held && this.slotWidth > 0;
+              }
+            },
             onUserSlotSize: (session: string, mode: string, id: string, w: number, h: number): void => {
               this.acceptActionSize(session, mode, id, w, h);
             }
@@ -320,6 +331,14 @@ export struct DesktopUserMessageActions {
           .opacity(this.slotWidth > 0 ? 1 : 0)
           .hitTestBehavior(this.slotWidth > 0 ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.slotWidth > 0 ? 'auto' : 'no-hide-descendants')
+          // 按下或键盘进入时先保留已测量的操作行，下一次同目标快照接管焦点与进行中状态。
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down && this.slotWidth > 0) { this.pluginActionHeld = true; }
+          })
+          .onMouse((event: MouseEvent): void => {
+            if (event.action === MouseAction.Press && this.slotWidth > 0) { this.pluginActionHeld = true; }
+          })
+          .onFocus((): void => { this.pluginActionHeld = this.slotWidth > 0; })
           .onDisAppear((): void => { this.resetActionSize(); })
       }
     }.key('desktopUserMessageActions-' + this.messageId)

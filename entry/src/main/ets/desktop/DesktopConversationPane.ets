@@ -125,7 +125,8 @@ import type { DesktopActionCard } from './DesktopActionCards';
 import { desktopTeamBoardVisible } from './DesktopTeam';
 import type { DesktopWorkflowView } from './DesktopWorkflowTimeline';
 import { DesktopQueueDock } from './DesktopQueueDock';
-import { DesktopAttachmentFile, DesktopAttachmentThumbnail } from './DesktopAttachments';
+import { DesktopDraftAttachmentCard, DesktopDraftAttachmentRail, DesktopAttachmentThumbnail } from './DesktopAttachments';
+import { desktopQueueFileSize } from './DesktopPromptQueue';
 import type { DesktopDraftAttachment, DesktopMediaAttachment } from './DesktopAttachments';
 import { DesktopMessageFileCard } from './DesktopMessageFileCard';
 import type { QueueActionBody } from 'appstate';
@@ -801,7 +802,7 @@ export struct DesktopConversationPane {
   }
 
   /**
-   * 逐槽槽名上报（真实注册信号，`onSeatSlotNames`）：只留 user-node 那四个真实槽名，
+   * 逐槽槽名上报（真实注册信号，`onSeatSlotNames`）：只保留用户消息前置链、内容槽和操作槽，
    * 会话必须与当前面板逐字一致；别的会话 / 空会话读数一律丢弃，不带旧清单。
    */
   private onUserNodeSeatSlotNames(session: string, names: string[]): void {
@@ -819,9 +820,10 @@ export struct DesktopConversationPane {
     this.userNodeSlotNames = next;
   }
 
-  /** 槽名白名单：只有 user-node 的四个真实槽算数，其余族 / 别名 / 伪造槽名一律丢弃。 */
+  /** 用户消息槽白名单。其他节点族不能让用户操作行多出菜单。 */
   private isUserNodeSlotName(name: string): boolean {
-    return name === 'conversation.chat.user.images' || name === 'conversation.chat.user.content' ||
+    return name === 'conversation.chat.user.before' ||
+      name === 'conversation.chat.user.images' || name === 'conversation.chat.user.content' ||
       name === 'conversation.user.text' || name === 'conversation.user.text.node' ||
       name === 'conversation.chat.user-actions';
   }
@@ -926,7 +928,6 @@ export struct DesktopConversationPane {
   @State private hoveredControl: string = '';
   @State private touchedActionRow: string = '';
   @State private planCardHover: string = '';
-  @State private draftAttachmentHover: string = '';
   private revealedRows?: DesktopTranscriptRow[];
   private revealedEchoes?: DesktopSubmissionEcho[];
   private revealedSteering?: DesktopSubmissionEcho[];
@@ -5027,12 +5028,18 @@ export struct DesktopConversationPane {
    * 「用户消息前」原版插件扩展：只在真实会话、非嵌入、真实 human prompt、权威 user 消息 id、
    * 合法 turn 且没有继承 / 待发标记时出现。判定只用事件 data.id，合成行 id 不参与。
    */
-  private showsOriginalUserBefore(originalUser: DesktopTranscriptItem | undefined, pendingInbox: boolean): boolean {
-    if (originalUser === undefined || pendingInbox || originalUser.inheritedHistory === true) { return false; }
+  private canProjectUserMessage(originalUser: DesktopTranscriptItem | undefined, pendingInbox: boolean): boolean {
+    if (originalUser === undefined || pendingInbox || originalUser.inheritedHistory === true ||
+      this.snapshot?.coldPaint === true || originalUser.sequence < 0) { return false; }
     const id: string = originalUser.originalUserMessageId ?? '';
     const turn: number = originalUser.turn ?? -1;
     return this.pluginCommandEntryAvailable() && id.length > 0 && turn >= 0 &&
       originalUser.humanPrompt === true;
+  }
+
+  private showsOriginalUserBefore(originalUser: DesktopTranscriptItem | undefined, pendingInbox: boolean): boolean {
+    return this.userNodeSlotsExact() && this.userNodeSlotNames.includes('conversation.chat.user.before') &&
+      this.canProjectUserMessage(originalUser, pendingInbox);
   }
 
   /** 点击时复核源会话 / 权威 id / turn / seq，再交给 Workspace 用同一条消息 id 打开原版扩展。 */
@@ -5052,7 +5059,7 @@ export struct DesktopConversationPane {
    */
   private openOriginalUserSlot(mode: string, originalUser: DesktopTranscriptItem | undefined,
     pendingInbox: boolean): void {
-    if (!this.showsOriginalUserBefore(originalUser, pendingInbox) || originalUser === undefined) { return; }
+    if (!this.canProjectUserMessage(originalUser, pendingInbox) || originalUser === undefined) { return; }
     // 点击时复核**该模式自己的**真实注册：族级读数作废（换会话 / 插件停用）或这个子槽没注册，
     // 都不打开失效浮层，气泡保持原样。
     if (!this.userSlotRegistered(mode)) { return; }
@@ -5074,7 +5081,7 @@ export struct DesktopConversationPane {
    */
   private showsOriginalUserSlot(mode: string, originalUser: DesktopTranscriptItem | undefined,
     attachments: DesktopMediaAttachment[], body: string, pendingInbox: boolean): boolean {
-    if (!this.showsOriginalUserBefore(originalUser, pendingInbox)) { return false; }
+    if (!this.canProjectUserMessage(originalUser, pendingInbox)) { return false; }
     // 逐槽精确匹配：只注册了别的子槽时，这一行依然不出现（空态不增加入口）。
     if (!this.userSlotRegistered(mode)) { return false; }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES) {
@@ -5569,7 +5576,7 @@ export struct DesktopConversationPane {
 
   private userActionsTarget(original: DesktopTranscriptItem | undefined, pending: boolean): string {
     if (!this.userSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS) || original === undefined ||
-      this.snapshot?.coldPaint === true || !this.showsOriginalUserBefore(original, pending) ||
+      !this.canProjectUserMessage(original, pending) ||
       this.userSlotLayoutId(original, pending).length === 0) { return ''; }
     return desktopNativePluginAssistantTargetJson(original.originalUserMessageId ?? '', original.turn ?? -1,
       original.sequence);
@@ -5795,7 +5802,7 @@ export struct DesktopConversationPane {
       // 用户子槽浮层的宿主锚点：文本族按这个真实气泡节点测量，而不是整行 / 整窗。
       .id(anchorId.length > 0 ? desktopUserSlotBubbleNodeId(anchorId) : '')
       .fontSize(this.typography.textSize).fontFamily(this.typography.textFamily)
-      .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
+      .fontColor($r('app.color.desktop_surface_label_primary')).copyOption(CopyOptions.LocalDevice)
       // 长 URL / 长串断行：对齐 UserMessageBubble.module.css:9-10 的 word-break: break-word。
       .wordBreak(WordBreak.BREAK_WORD)
       .editMenuOptions(desktopTranscriptQuoteMenu((): string => item.body,
@@ -5814,8 +5821,7 @@ export struct DesktopConversationPane {
       .hitTestBehavior(this.userSlotProjected(anchorId, 'bubble') ? HitTestMode.None : HitTestMode.Default)
       .accessibilityLevel(this.userSlotProjected(anchorId, 'bubble') ? 'no-hide-descendants' : 'auto')
       .onAreaChange((): void => { this.userSlotAreaChanged(anchorId, 'bubble'); })
-      // 行高 22：UserMessageBubble.module.css:7 的 line-height，多行消息的气泡高度才一致。
-      .lineHeight(22)
+      .lineHeight(22 + desktopContentFontDelta(this.typography.textSize))
       .backgroundColor($r('app.color.user_bubble_fill'))
   }
 
@@ -6123,51 +6129,25 @@ export struct DesktopConversationPane {
 
   @Builder
   private Composer(inTabBar: boolean) {
-    // WebUI 的输入卡（InputBar.module.css 的 .card）用 gap: 12px 分隔文本区与按钮行，
-    // 卡片圆角取 --dsw-radius-panel（base.css 里是 28px）。原生此前是 6 与 20。
-    Column({ space: 12 }) {
+    // InputBar 的行距为 12，ComposerAttachments 只将附件后的间距收紧 6。
+    // 分别给各行留正间距，编辑器和可选 dock 的测量区域仍与控件本身一致。
+    Column() {
       if (this.attachments.length > 0) {
-        Scroll() {
-          // 输入卡附件条：间距 10、缩略 64 方图、删除钮 18 圆叠在右上 4·4（AttachmentRail.module.css:6-9,25-83）。
-          // 删除钮在桌面上随条目 hover 出现，触屏（无 hover 指针）常显。
-          Row({ space: 10 }) {
-            ForEach(this.attachments, (item: DesktopDraftAttachment, index: number) => {
-              if (item.picture !== undefined) {
-                Stack({ alignContent: Alignment.TopEnd }) {
-                  DesktopAttachmentThumbnail({ attachment: item.picture, sessionId: this.sessionId, host: this.host,
-                    maxEdge: 64, messageGallery: 'tile', nodeKey: 'desktopDraftImage-' + item.receiptId,
-                    onOpen: this.onOpenImage })
-                  Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                    Image($r('app.media.dsh_dock_close_inverse')).width(10).height(10).supportSvg2(true)
-                      .accessibilityLevel('no')
-                  }.key('desktopRemoveAttachment-' + item.receiptId).width(18).height(18).padding(0).borderRadius(Radius.PILL)
-                    .margin({ top: 4, right: 4 }).backgroundColor($r('app.color.desktop_attachment_remove_fill'))
-                    .opacity(this.hoverPointer && this.draftAttachmentHover !== item.receiptId ? 0 : 1)
-                    .enabled(!this.busy)
-                    .accessibilityText(desktopConversationTemplate(this.conversationCopy.removeAttachment, item.name))
-                    .onClick((): void => { this.onRemoveAttachment(item.receiptId); })
-                }.onHover((active: boolean): void => {
-                  if (active) { this.draftAttachmentHover = item.receiptId; }
-                  else if (this.draftAttachmentHover === item.receiptId) { this.draftAttachmentHover = ''; }
-                })
-              } else {
-                Row({ space: 3 }) {
-                  DesktopAttachmentFile({ filename: item.name, bytes: item.bytes })
-                  Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                    Image($r('app.media.dsh_dock_close')).width(13).height(13).supportSvg2(true).accessibilityLevel('no')
-                  }.key('desktopRemoveAttachment-' + item.receiptId).width(26).height(26).padding(0).borderRadius(Radius.XS)
-                    .enabled(!this.busy)
-                    .accessibilityText(desktopConversationTemplate(this.conversationCopy.removeAttachment, item.name))
-                    .onClick((): void => { this.onRemoveAttachment(item.receiptId); })
-                }
-              }
-            }, (item: DesktopDraftAttachment, index: number): string => item.receiptId + index)
+        Column() {
+          DesktopDraftAttachmentRail({ sessionId: this.sessionId, count: this.attachments.length }) {
+            ForEach(this.attachments, (item: DesktopDraftAttachment) => {
+              DesktopDraftAttachmentCard({
+                receiptId: item.receiptId, filename: item.name, sizeText: item.picture ? '' : desktopQueueFileSize(item.bytes),
+                picture: item.picture, sessionId: this.sessionId, host: this.host,
+                dark: item.picture !== undefined && this.sessionPanelDark(),
+                busy: this.busy, hoverPointer: this.hoverPointer, onOpen: this.onOpenImage,
+                removeLabel: desktopConversationTemplate(this.conversationCopy.removeAttachment, item.name),
+                onRemove: this.onRemoveAttachment
+              })
+            }, (item: DesktopDraftAttachment): string => this.sessionId + ':' + item.receiptId)
           }
         }
-        .fadingEdge(true)
-        // WebUI `.rail` padding `2px 10px 0`（ComposerAttachments.module.css:3）；`margin-bottom: -6px`（:6）
-        // 负向收拢原生 ArkUI 无等价表达，记平台限制，不在此硬凑负 margin。
-        .scrollable(ScrollDirection.Horizontal).width('100%').padding({ left: 10, right: 10, top: 2 })
+        .width('100%').padding({ left: 10, right: 10, top: 2 }).margin({ bottom: 6 })
         .visibility(this.composerSeatReady('conversation.input.attachments') ? Visibility.Hidden : Visibility.Visible)
         .onAreaChange((_previous: Area, area: Area): void => {
           this.takeComposerSeatRect('conversation.input.attachments', area);
@@ -6257,7 +6237,7 @@ export struct DesktopConversationPane {
             })
             .onClick((): void => { this.removeComposerQuoteMarker(marker); })
         }, (marker: DesktopDraftQuoteMarker): string => [marker.offset, marker.x, marker.y, marker.width, marker.height].join(':'))
-      }.width('100%')
+      }.width('100%').margin({ bottom: 12 })
       Flex({ wrap: this.composerControlWrap(), justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
         space: { main: LengthMetrics.vp(this.composerToolbarGap()), cross: LengthMetrics.vp(this.composerToolbarGap()) } }) {
         if (!this.composerVoiceExpanded) {
@@ -6383,6 +6363,7 @@ export struct DesktopConversationPane {
       // 高度为 0 时节点完全不出现，官方按钮、原版扩展与旧 composer-dock 菜单布局不变。
       if (this.composerDockExtent() > 0) {
         Blank().key('desktopComposerDockSeat').width('100%').height(this.composerDockExtent())
+          .margin({ top: 12 })
           .hitTestBehavior(this.composerDockInteractive() ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel('no-hide-descendants')
           .onAreaChange((_previous: Area, area: Area): void => {

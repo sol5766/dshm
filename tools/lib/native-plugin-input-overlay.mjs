@@ -61,11 +61,17 @@ const INPUT_RIGHT_EDGE_TOLERANCE = 0.5;
 const INPUT_RIGHT_PRESS_TTL_MS = 3000;
 /** 右槽暂存文本上限（与原生插入侧同量级，避免异常大包）。 */
 const INPUT_RIGHT_STAGED_MAX = 4096;
-/** 原版 `conversation.input.overlay` 槽位的替换体（模式 + 会话双门；其余情况回落原版）。 */
-const SLOT_PATCH = '/* DSHM_NATIVE_INPUT_OVERLAY_SLOT */children:globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__'
+const PREVIOUS_SLOT_PATCH = '/* DSHM_NATIVE_INPUT_OVERLAY_SLOT */children:globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__'
   + '===`input-overlay`&&sessionId===globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__'
   + '?(0,react_jsx_runtime.jsx)(DshmNativeInputOverlay,{sessionId,useInput,inputActions,renderSlot})'
   + ':renderSlot(`conversation.input.overlay`,{})';
+
+// 页脚的详情卡和输入浮层都可能通过 createPortal 直挂 body。页脚文档只跳过输入浮层，
+// 让输入区自己的文档持有该实例，避免遮挡页脚详情或在页脚重复执行插件副作用。
+const SLOT_PREFIX = SLOT_MARK + 'children:';
+const SLOT_PATCH = SLOT_PREFIX + 'globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__===`sidebar-footer`?null:'
+  + PREVIOUS_SLOT_PATCH.slice(SLOT_PREFIX.length);
+const SLOT_CONTAINER = 'className:InputBar_module_css_default.overlayAnchor,"data-composer-overlay":true,';
 
 /**
  * 撤销本模块已知的三块注入，回到上游原文（供下一次重新注入）。
@@ -76,7 +82,17 @@ const SLOT_PATCH = '/* DSHM_NATIVE_INPUT_OVERLAY_SLOT */children:globalThis.__DS
 function unapplyPatches(source) {
   let out = source.split(RIGHT_SLOT_PATCH).join(RIGHT_SLOT_ANCHOR);
   out = out.split(LEFT_SLOT_PATCH).join(LEFT_SLOT_ANCHOR);
-  out = out.split(SLOT_PATCH).join(SLOT_ANCHOR);
+  const markers = out.split(SLOT_MARK).length - 1;
+  if (markers > 0) {
+    const versions = [SLOT_PATCH, PREVIOUS_SLOT_PATCH].filter(slot => out.includes(SLOT_CONTAINER + slot + '}'));
+    if (markers !== 1 || versions.length !== 1) {
+      throw new Error('[pack-core] Native input-overlay stock slot patch changed or duplicated');
+    }
+    out = out.replace(versions[0], () => SLOT_ANCHOR);
+  }
+  if (!out.includes(SLOT_CONTAINER + SLOT_ANCHOR + '}')) {
+    throw new Error('[pack-core] Native input-overlay stock slot anchor changed: expected InputBar overlay container');
+  }
   const bindingStart = out.indexOf(BINDING_MARK);
   if (bindingStart >= 0) {
     const anchorAt = out.indexOf(COMPONENT_ANCHOR, bindingStart);
@@ -751,6 +767,35 @@ function selfTest() {
     + 'const y={children:[' + RIGHT_SLOT_ANCHOR + ']};'
     + 'const z={children:[' + LEFT_SLOT_ANCHOR + ']};';
   const patched = nativePluginInputOverlaySource(fixture);
+  const legacy = patched.replace(SLOT_PATCH, PREVIOUS_SLOT_PATCH);
+  assert.notEqual(legacy, patched);
+  assert.equal(nativePluginInputOverlaySource(legacy), patched);
+  assert.equal(nativePluginInputOverlaySource(patched), patched);
+  assert.throws(() => nativePluginInputOverlaySource(legacy.replace(PREVIOUS_SLOT_PATCH,
+    PREVIOUS_SLOT_PATCH.replace('input-overlay', 'unknown'))), /stock slot patch changed/);
+  assert.throws(() => nativePluginInputOverlaySource(patched + SLOT_PATCH), /stock slot patch changed/);
+  assert.throws(() => nativePluginInputOverlaySource(fixture.replace(SLOT_CONTAINER, 'other:1,')),
+    /stock slot anchor changed/);
+  const choose = new Function('globalThis', 'sessionId', 'renderSlot', 'react_jsx_runtime',
+    'DshmNativeInputOverlay', 'useInput', 'inputActions', 'return (' + SLOT_PATCH.slice(SLOT_PREFIX.length) + ');');
+  for (const [mode, session, expected] of [
+    ['sidebar-footer', 'bound', null], ['sidebar-footer', 'other', null],
+    ['input-overlay', 'bound', 'native'], ['input-overlay', 'other', 'stock'],
+    ['composer-seats', 'bound', 'stock'], [undefined, 'bound', 'stock'],
+  ]) {
+    const calls = [];
+    const render = name => { calls.push(name); return 'stock'; };
+    const jsx = { jsx: (component, props) => {
+      assert.equal(props.sessionId, 'bound');
+      assert.equal(props.renderSlot, render);
+      calls.push(component);
+      return 'native';
+    } };
+    assert.equal(choose({ __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode,
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'bound' }, session, render, jsx, 'native-overlay'), expected);
+    assert.deepEqual(calls, expected === null ? [] :
+      [expected === 'native' ? 'native-overlay' : 'conversation.input.overlay']);
+  }
   assert.match(patched, /__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_CLIENT__/);
   assert.match(patched, /api\.captureInputOverlay\(\)/);
   assert.match(patched, /api\.insertInputOverlayText\(span\.__dshmNativeSnapshot, text\) === true/);

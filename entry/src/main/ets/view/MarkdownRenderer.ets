@@ -85,6 +85,7 @@ import { desktopMarkdownFileGlyph, desktopMarkdownFileMenuTitle, desktopMarkdown
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from '../desktop/DesktopMenuOptions';
 import { DesktopReferenceAction } from '../desktop/DesktopReferenceActions';
 import type { DesktopHostActions, DesktopPluginDetailImageLoader } from '../desktop/DesktopHostActions';
+import { desktopSecondaryFontSize } from '../desktop/DesktopTheme';
 import type { DesktopTypography } from '../desktop/DesktopTheme';
 import { clearDesktopTranscriptTextSelection, desktopTranscriptQuoteMenu, desktopTranscriptQuoteMenuItems,
   isDesktopTranscriptQuoteMenuItem } from './DesktopTranscriptQuoteSelection';
@@ -125,6 +126,9 @@ const CODE_ACTION_SIZE: number = 24;
 const CODE_ACTION_GAP: number = 4;
 /** 代码字号基线 11（DESKTOP_CODE_SIZE 默认值），用于按字号设置线性缩放头部字。 */
 const CODE_BASE_SIZE: number = 11;
+/** MarkdownText.module.css:177–188、416–424。radius-xs 在 WebUI 为 4，平台 Radius.XS 为 6。 */
+const INLINE_CODE_SCALE: number = 0.875;
+const INLINE_CODE_COMPACT_RADIUS: number = 4;
 /** 代码块正文：CodeBlock.module.css:80 pre padding 16px；左右 22 对齐 CodeCard.module.css:81-85 的 6px 22px 20px（上下按报告 §3-1 收为 16）。 */
 const CODE_BODY_PAD_X: number = 22;
 const CODE_BODY_PAD_Y: number = 16;
@@ -690,7 +694,7 @@ export struct MarkdownRenderer {
     if (this.compact) {
       return this.compactTextSize();
     }
-    const delta = (this.typography?.textSize ?? Fs.BODY) - Fs.BODY;
+    const delta = this.textDelta();
     if (level <= 1) {
       return HEADING1_SIZE + delta;
     }
@@ -713,14 +717,19 @@ export struct MarkdownRenderer {
     return (this.typography?.codeSize ?? CODE_BASE_SIZE) - CODE_BASE_SIZE;
   }
 
+  /** .40 中次级字体在正文 14 以上使用 max(13, size - 2)，字高和行高共享这个增量。 */
+  private secondaryDelta(): number {
+    return this.typography === undefined ? 0 : desktopSecondaryFontSize(this.typography.textSize) - COMPACT_TEXT_SIZE;
+  }
+
   private compactTextSize(): number {
-    return COMPACT_TEXT_SIZE + this.textDelta();
+    return COMPACT_TEXT_SIZE + this.secondaryDelta();
   }
 
   /** 行高：compact 13/20（MarkdownText.module.css:354-359），其余 size+10（:93 基线 14/24）。 */
   private inlineLineHeight(size: number): number {
     if (this.compact) {
-      return COMPACT_LINE_HEIGHT + this.textDelta();
+      return COMPACT_LINE_HEIGHT + this.secondaryDelta();
     }
     return this.typography === undefined ? size * Lh.BODY : size + 10;
   }
@@ -737,9 +746,9 @@ export struct MarkdownRenderer {
     }
     // compact 标题行高与正文一致 20（MarkdownText.module.css:361-366 font:inherit）。
     if (this.compact) {
-      return COMPACT_LINE_HEIGHT + this.textDelta();
+      return COMPACT_LINE_HEIGHT + this.secondaryDelta();
     }
-    const delta = (this.typography?.textSize ?? Fs.BODY) - Fs.BODY;
+    const delta = this.textDelta();
     if (block.level <= 1) {
       return HEADING1_LINE_HEIGHT + delta;
     }
@@ -1866,7 +1875,8 @@ export struct MarkdownRenderer {
       }, (span: MdSpan, item: number): string => item + ':' + JSON.stringify(span))
     }.key((this.hasMath(spans) ? 'desktopMarkdownFormulaProse-' : 'desktopMarkdownMixedMedia-') + index)
         .fontSize(size).width('100%').textAlign(alignment)
-        .lineHeight(tableCell ? size + 6 : this.inlineLineHeight(size))
+        .lineHeight(tableCell ? (this.typography === undefined ? size + 6 : this.tableLineHeight()) :
+          this.inlineLineHeight(size))
         .copyOption(CopyOptions.LocalDevice)
         .editMenuOptions(this.richInlineMenu(spans, index))
         .onTextSelectionChange((start: number, end: number): void => this.rememberMentionSelection(index, spans, start, end))
@@ -2301,26 +2311,25 @@ export struct MarkdownRenderer {
         .decoration({ type: span.strike ? TextDecorationType.LineThrough : TextDecorationType.None })
         .onClick((): void => { if (href.length > 0) { this.openLink(href); } })
     } else if (this.inlinePreviewPath(span, href)) {
-      this.inlineFileMention(span, weight, size, tableCell, key, this.inlinePreviewPath(span, href))
+      this.inlineFileMention(span, size, tableCell, key, this.inlinePreviewPath(span, href))
     } else {
       this.standardSpan(span, weight, size, tableCell, href)
     }
   }
 
   @Builder
-  private inlineFileMention(span: MdSpan, weight: MarkdownTextWeight, size: number, tableCell: boolean, key: string, path: string) {
+  private inlineFileMention(span: MdSpan, size: number, tableCell: boolean, key: string, path: string) {
     ImageSpan(desktopMarkdownFileGlyph(path)).key('desktopMarkdownFileGlyph-' + key)
       .size({ width: 14, height: 14 }).margin({ right: 4 }).verticalAlign(ImageSpanAlignment.CENTER)
       .accessibilityLevel('no').onClick((): void => { this.activateMention(span, path); })
     Span(span.text).key('desktopMarkdownFileMention-' + key)
-      .fontSize(tableCell ? this.typography?.codeSize ?? CODE_BASE_SIZE :
-        (this.typography === undefined ? CODE_BASE_SIZE : this.typography.codeSize) + 1)
-      .fontWeight(span.bold ? STRONG_WEIGHT : weight)
-      .fontStyle(span.italic ? FontStyle.Italic : FontStyle.Normal)
-      .fontColor(SemanticColor.BRAND)
-      .fontFamily(this.typography?.codeFamily ?? this.codeFamily)
-      .decoration({ type: span.strike ? TextDecorationType.LineThrough : TextDecorationType.Underline,
-        color: SemanticColor.BRAND })
+      .fontSize(this.inlineCodeSize(size, tableCell))
+      .fontWeight(LINK_WEIGHT)
+      .fontColor($r('app.color.desktop_reference_text'))
+      .fontFamily(this.typography?.codeFamily || this.codeFamily)
+      .textBackgroundStyle(this.inlineCodeStyle(span))
+      .decoration({ type: span.strike ? TextDecorationType.LineThrough : TextDecorationType.None,
+        color: $r('app.color.desktop_reference_text') })
       .accessibilityText($r('app.string.desktop_reply_file_mention_open', path))
       .onClick((): void => { this.activateMention(span, path); })
   }
@@ -2468,28 +2477,31 @@ export struct MarkdownRenderer {
   }
 
   /**
-   * 行内 code 药丸：背景 + 圆角（MarkdownText.module.css:177-188 `:not(pre) > code`）。
-   *
-   * 底色取 `--dsw-alias-markdown-inline-code`：亮档 neutral-50 rgb(250,250,250)（design-platform.css:273/49）、
-   * 暗档 neutral-800 rgb(41,41,41)（:428/53）。此前借 `desktop_card_fill`（暗档 neutral-850 #212123），
-   * 暗档比 WebUI 每通道深 8，胶囊在深色正文上对比不足；卡面令牌仍归卡片，不能改它的值。
-   * 圆角 sm=8（base.css:19）。CSS 的 0.5px border-l1 与 0 5px 内距属 Span 表达不了的平台限制（P-6）。
+   * WebUI 的 font-size: 0.875em !important 覆盖代码字体简写，compact 继承 1em。
+   * 没有桌面排版参数或缺少有效父字号时保留文档预览的 12 / 11 回退档。
    */
+  private inlineCodeSize(size: number, tableCell: boolean): number {
+    if (this.typography !== undefined && size > 0 && Number.isFinite(size)) {
+      return this.compact ? size : size * INLINE_CODE_SCALE;
+    }
+    return tableCell ? this.typography?.codeSize ?? CODE_BASE_SIZE :
+      (this.typography === undefined ? CODE_BASE_SIZE : this.typography.codeSize) + 1;
+  }
+
+  /** 保持单个原文 Span。SDK 的 TextBackgroundStyle 只支持颜色和半径，不在文本内补空白。 */
   private inlineCodeStyle(span: MdSpan): TextBackgroundStyle {
-    return span.code ? { color: $r('app.color.desktop_markdown_inline_code'), radius: Radius.S } :
-      { color: Color.Transparent, radius: 0 };
+    return span.code ? { color: $r('app.color.desktop_markdown_inline_code'),
+      radius: this.compact ? INLINE_CODE_COMPACT_RADIUS : Radius.S } : { color: Color.Transparent, radius: 0 };
   }
 
   @Builder
   private standardSpan(span: MdSpan, weight: MarkdownTextWeight, size: number, tableCell: boolean, href: string) {
     Span(span.text)
-      // 行内 code 取 12px + code 增量（gradient-shadow-text.css:163/167 --dsw-font-markdown-code 12px；
-      // 胶囊用法 MarkdownText.module.css:177-188）；未配 typography 的回退档 = 12（CODE_BASE_SIZE + 1），不再沿用正文字号。
-      .fontSize(span.code ? (tableCell ? this.typography?.codeSize ?? CODE_BASE_SIZE :
-        (this.typography === undefined ? CODE_BASE_SIZE : this.typography.codeSize) + 1) : size)
-      // 链接字重 500（MarkdownText.module.css:66 `a{font-weight:500}`），粗体仍 600（:12-14）。
-      .fontWeight(span.bold ? STRONG_WEIGHT : (href.length > 0 ? LINK_WEIGHT : weight))
-      .fontStyle(span.italic ? FontStyle.Italic : FontStyle.Normal)
+      .fontSize(span.code ? this.inlineCodeSize(size, tableCell) : size)
+      // 普通代码使用原版代码字重，紧凑代码继承上下文；URL 仍按链接显示。
+      .fontWeight(span.code && !this.compact ? (href.length > 0 ? LINK_WEIGHT : FontWeight.Normal) :
+        (span.bold ? STRONG_WEIGHT : (href.length > 0 ? LINK_WEIGHT : weight)))
+      .fontStyle(span.italic && (!span.code || this.compact) ? FontStyle.Italic : FontStyle.Normal)
       // 链接取 --dsw-alias-link（MarkdownText.module.css:65 `a{color:var(--dsw-alias-link)}`）；行内 code 不改色、继承正文（:173-184）。
       .fontColor(href.length > 0 ? $r('app.color.desktop_reference_text') : this.bodyColor())
       // 链接常态无下划线（MarkdownText.module.css:69 `a{text-decoration:none}`），hover/focus 才虚线（:79-91；Span 无逐 span hover，本批只做常态）。
@@ -2497,13 +2509,18 @@ export struct MarkdownRenderer {
         color: href.length > 0 ? $r('app.color.desktop_reference_text') : this.bodyColor() })
       // 行内 code 补 pill（MarkdownText.module.css:180-183 `:not(pre) > code` background + radius）。
       .textBackgroundStyle(this.inlineCodeStyle(span))
-      .fontFamily(span.code ? this.typography?.codeFamily ?? this.codeFamily : this.typography?.textFamily ?? '')
+      .fontFamily(span.code ? this.typography?.codeFamily || this.codeFamily : this.typography?.textFamily ?? '')
       .onClick((): void => { if (href.length > 0) { this.openLink(href); } })
   }
 
   private tableFontSize(): number {
-    // 表内 13px（MarkdownText.module.css:121-133 --dsw-font-markdown-table 13px），随字号设置线性缩放。
-    return TABLE_FONT_SIZE + this.textDelta();
+    return TABLE_FONT_SIZE + this.secondaryDelta();
+  }
+
+  private tableLineHeight(): number {
+    // compact 表格由原版 th/td 继承紧凑行高，独立文档保留原有回退值。
+    const base: number = this.compact && this.typography !== undefined ? COMPACT_LINE_HEIGHT : TABLE_LINE_HEIGHT;
+    return base + this.secondaryDelta();
   }
 
   private preferredTableWidths(table: MdTable): number[] {
@@ -2732,8 +2749,7 @@ export struct MarkdownRenderer {
     }.key(key).width(width).constraintSize({ minHeight: this.tableFontSize() + TABLE_PAD_Y * 2 })
       .padding({ left: left, right: right, top: TABLE_PAD_Y, bottom: TABLE_PAD_Y })
       .textAlign(this.tableAlignment(alignment)).fontSize(this.tableFontSize())
-      // 表内行高 22（MarkdownText.module.css:121-133 13px/22px）。
-      .lineHeight(TABLE_LINE_HEIGHT + this.textDelta()).fontColor(this.bodyColor())
+      .lineHeight(this.tableLineHeight()).fontColor(this.bodyColor())
       .copyOption(cell.spans.length === 0 ? CopyOptions.None : CopyOptions.LocalDevice)
       .editMenuOptions(this.richInlineMenu(cell.spans, key))
       .onTextSelectionChange((start: number, end: number): void =>

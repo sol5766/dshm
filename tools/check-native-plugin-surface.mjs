@@ -427,6 +427,160 @@ async function checkSettingsHandshake(source = nativeSurface) {
   for (const stop of app.cleanups) stop();
 }
 
+// Replay the native watchers and the exact script they inject. DOM first, then the
+// one-shot ArkWeb decision. No controller, focus or input changes on ordinary pages.
+async function checkUserBeforeDismiss(src = nativeSurface, workspace = workspacePage) {
+  assert.ok(workspace.includes('userBeforeDismissRequest: this.userBeforeDismissRequest,'));
+  assert.ok(workspace.includes('return this.requestUserBeforeDismiss();'));
+  assert.ok(src.includes("@Prop @Watch('userBeforeDismissChanged') userBeforeDismissRequest: number = 0;"));
+  assert.ok(src.includes("storageSignal + '\\n' + this.userBeforeGuardScript()"));
+  const preIme = methodBodyOf(src, '.onKeyPreIme((event: KeyEvent): boolean => {');
+  const timers = [];
+  const run = () => new Promise(resolve => setImmediate(resolve));
+  const mode = 'user-before';
+  const origin = 'https://qa.example';
+  const href = origin + '/app';
+  const target = { messageId: 'u', turn: 4, seq: 18 };
+  const keys = { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2 };
+  const methods = projectionMethods(src, ['current','userBeforeGuardScript','userBeforeDismissChanged','finishUserBeforeDismiss']);
+  const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + methods + '\nkey(event){' + preIme + '}\n} Host'), {
+    DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE: mode, KeyCode: keys, KeyType: { Down: 1 },
+    setTimeout(fn) { timers.push(fn); },
+  });
+  const shell = runInNewContext(stripTypeScriptTypes('class Shell {\n' +
+    projectionMethods(workspace, ['requestUserBeforeDismiss']) + '\nonBackPress(){' +
+    methodBodyOf(workspace, 'onBackPress(): boolean {') + '}\n} new Shell()'));
+  Object.assign(shell, { accountDialog: -1, quotaDialogToken: -1, settingsOpen: false, panel: 'session',
+    accountOnboarding: { visible: false }, pluginShellVisible: () => true, pageVisible: true, pageActive: true,
+    rightDock: {}, dismissSessionEnvironment: () => false, userBeforeDismissRequest: 0, pluginShellTargetKind: mode });
+  assert.equal(shell.onBackPress(), true, 'system Back routes to the user-before surface');
+  assert.equal(shell.userBeforeDismissRequest, 1);
+  shell.pluginShellTargetKind = 'assistant-actions';
+  assert.equal(shell.onBackPress(), false, 'other shells do not acquire a Back handler');
+  const test = async (kind, expected) => {
+    const events = new Map();
+    let closed = 0;
+    const page = {
+      location: { origin, href }, document: { activeElement: null, querySelectorAll: () => [] },
+      performance: { now: () => 100 }, setTimeout: fn => timers.unshift(fn),
+      __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode, __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
+      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { ...target },
+      __DSHM_NATIVE_PLUGIN_SURFACE__: { mode, sessionId: 's', selected: target.messageId },
+      addEventListener(name, fn, capture) { events.set(name + (capture === true ? '-capture' : ''), fn); },
+      removeEventListener(name, fn, capture) { events.delete(name + (capture === true ? '-capture' : '')); },
+      getComputedStyle: () => ({ visibility: 'visible' }),
+    };
+    page.top = page.window = page;
+    const host = Object.assign(new Host(), {
+      mode, origin, alive: true, controllerAttached: true, bodyReady: true, readyDoc: true,
+      revision: 3, documentEpoch: 8, hostVisible: true, sessionId: 's', assistantTargetJson: JSON.stringify(target),
+      userSlotMode: () => false, acceptDocument: url => url === href, onClose: () => closed++,
+      controller: { getUrl: () => href, async runJavaScript(script) {
+        const answer = String(runInNewContext(script, page, { timeout: 1000 }));
+        if (kind === 'late') host.documentEpoch++;
+        return answer;
+      } },
+    });
+    if (kind === 'ordinary') {
+      host.mode = 'settings';
+      assert.equal(host.userBeforeGuardScript(), '');
+    } else {
+      runInNewContext(host.userBeforeGuardScript(), page, { timeout: 1000 });
+    }
+    const key = { type: 1, keyCode: 1, getModifierKeyState: () => kind === 'modifier' };
+    assert.equal(host.key(key), false, 'pre-IME must leave the plugin event untouched');
+    if (!['ordinary','modifier'].includes(kind)) host.userBeforeDismissChanged();
+    assert.equal(timers.length, ['ordinary','modifier'].includes(kind) ? 0 : 1, 'coalesce native and Web events');
+    if (kind === 'editor') page.document.activeElement = { isContentEditable: true };
+    if (kind === 'modal') page.document.querySelectorAll = () => [{ closest: () => null, getClientRects: () => [{}] }];
+    if (kind !== 'native') {
+      const event = { key: 'Escape', isTrusted: true, isComposing: kind === 'ime' };
+      events.get('keydown-capture')?.(event);
+      page.document.activeElement = null;
+      page.document.querySelectorAll = () => [];
+      if (kind !== 'stopped') events.get('keydown')?.(event);
+      if (kind === 'handled') event.defaultPrevented = true;
+    }
+    if (kind === 'foreign') page.location.origin = 'https://other.invalid';
+    if (kind === 'target') page.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__.seq++;
+    if (kind === 'stale') host.revision++;
+    if (kind === 'disposed') events.get('pagehide')();
+    while (timers.length) timers.shift()();
+    await run();
+    assert.equal(closed, expected, 'dismiss decision: ' + kind);
+  };
+  for (const kind of ['plain','native','ordinary','modifier','handled','stopped','ime','modal','editor',
+    'foreign','target','stale','late','disposed']) await test(kind, ['plain','native'].includes(kind) ? 1 : 0);
+}
+
+// Only a measured, matching chain may light the Web. The empty outlet is a terminal
+// native empty state, still observable if a React contribution later appears.
+async function checkUserBeforeHandshake(source = nativeSurface, companion = original) {
+  const { rig, href, waiting, app } = surfaceHandshakeFixture(source);
+  const mode = 'user-before';
+  const target = { messageId: 'm', turn: 1, seq: 7 };
+  const markerAttrs = new Map([['data-dshm-native-user-before', 'm'], ['data-dshm-native-plugin-session', 's']]);
+  const action = { nodeType: 1, style: {}, childNodes: [], matches: () => true,
+    getBoundingClientRect: () => ({ width: 42, height: 24 }), hasAttribute: () => false };
+  const outlet = { nodeType: 1, childNodes: [], style: { display: 'contents' }, hasAttribute: () => true,
+    querySelector: () => null };
+  const marker = {
+    childElementCount: 1,
+    getAttribute: key => markerAttrs.get(key) ?? null,
+    hasAttribute: key => markerAttrs.has(key),
+    setAttribute: (key, value) => markerAttrs.set(key, value),
+    removeAttribute: key => markerAttrs.delete(key),
+    querySelectorAll: selector => selector === ':scope > [data-slot="conversation.chat.user.before"]' ? [outlet] : [],
+  };
+  let rows = [marker];
+  const plugin = boot(companion, mode, {
+    globals: { __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's', __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: target,
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true, getComputedStyle: node => node.style,
+      setTimeout: () => 1, clearTimeout() {} },
+    querySelectorAll: selector => selector === '[data-dshm-native-user-before]' ? rows : [],
+  });
+  const { host, page, tick, log } = rig({ quoted: true });
+  Object.assign(host, { mode, sessionId: 's', presetSection: '', shareOriginalWebStorage: false,
+    assistantTargetId: 'm', assistantTargetJson: JSON.stringify(target), menuTarget: JSON.stringify(target),
+    pluginEpoch: 1, hostVisible: true, bodyReady: false });
+  page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = mode;
+  page.__DSHM_NATIVE_PLUGIN_SURFACE__ = plugin.api;
+  const visible = () => markerAttrs.has('data-dshm-native-user-before-visible');
+  host.onPageBegin({ url: href });
+  assert.equal(plugin.api.snapshot().error, 'assistant-actions-empty', 'empty user chain wrappers are not content');
+  assert.equal(visible(), false);
+  const read = plugin.api.snapshot.bind(plugin.api);
+  for (const patch of [{ sessionId: 'other' }, { messageId: 'other' }, { selected: 'other' },
+    { turn: 2 }, { seq: 8 }, { mode: 'user-actions' }]) {
+    page.__DSHM_NATIVE_PLUGIN_SURFACE__ = { ...plugin.api, snapshot: () => ({ ...read(), ...patch }) };
+    await tick();
+    waiting({ host, log }, 'user-before must reject ' + JSON.stringify(patch));
+  }
+  page.__DSHM_NATIVE_PLUGIN_SURFACE__ = plugin.api;
+  rows = [marker, marker];
+  await tick();
+  waiting({ host, log }, 'ambiguous user-before markers');
+  rows = [marker];
+  await tick();
+  assert.equal(host.readyDoc && host.assistantEmpty && !host.bodyReady, true,
+    'an exact empty user-before chain must not wait for pageEnd');
+  outlet.childNodes = [action];
+  await host.poll();
+  assert.ok(host.bodyReady && !host.assistantEmpty && visible(), 'late user-before registration must surface');
+  action.style.display = 'none';
+  await host.poll();
+  assert.ok(host.assistantEmpty && !host.bodyReady && !visible(), 'hidden user-before controls release native UI');
+  action.style.display = 'block';
+  await host.poll();
+  assert.ok(host.bodyReady && visible());
+  outlet.childNodes = [];
+  await host.poll();
+  assert.ok(!host.bodyReady && !visible());
+  host.onPageEnd({ url: href });
+  assert.equal(log.starts, 1, 'late pageEnd cannot start a second user-before poll');
+  for (const stop of [...plugin.cleanups, ...app.cleanups]) stop();
+}
+
 // The transparent user-actions surface cannot wait for its first positive size before
 // measuring. The four bubble modes must wait for visibility and the exact same target.
 async function checkUserHandshake(source = nativeSurface) {
@@ -509,7 +663,7 @@ async function checkUserHandshake(source = nativeSurface) {
     unopened(test, 'user-actions ' + reason);
   }
   for (const patch of [{ sessionId: ' ' }, { assistantTargetId: '' }, { assistantTargetJson: '' },
-    { mode: 'assistant-actions' }, { mode: 'user-before' }]) {
+    { mode: 'assistant-actions' }, { mode: 'assistant-render' }]) {
     const test = mount('user-actions');
     Object.assign(test.host, patch);
     test.host.onPageBegin({ url: href });
@@ -532,13 +686,15 @@ async function checkUserHandshake(source = nativeSurface) {
     await flush();
     unopened(test, 'discard stale user handoff ' + JSON.stringify(patch));
   }
-  const changed = mount('user-actions');
-  let restarts = 0;
-  changed.host.restart = () => { restarts++; };
-  changed.host.onPageBegin({ url: href });
-  changed.host.pluginEpoch++;
-  changed.host.pluginEpochChanged();
-  assert.equal(restarts, 1, 'a changed plugin list must invalidate the pending user document');
+  for (const mode of ['user-actions', 'user-before']) {
+    const changed = mount(mode);
+    let restarts = 0;
+    changed.host.restart = () => { restarts++; };
+    changed.host.onPageBegin({ url: href });
+    changed.host.pluginEpoch++;
+    changed.host.pluginEpochChanged();
+    assert.equal(restarts, 1, 'a changed plugin list must invalidate the pending user document: ' + mode);
+  }
   const failed = mount('user-actions');
   failed.host.onPageBegin({ url: href });
   failed.host.onHttpErrorReceive({ request: { isMainFrame: () => true }, response: { getResponseCode: () => 503 } });
@@ -7946,13 +8102,13 @@ function nodeSnapshotParsers(source, bounds) {
 
 function checkNodeBridgeSnapshots(source, surface, bounds) {
   const { parseDesktopNativePluginSnapshot: parse } = nodeSnapshotParsers(source, bounds);
-  const read = (mode, payload, api = { mode, sessionId: 's', snapshot: () => payload }) => {
+  const read = (mode, payload, api = { mode, sessionId: 's', snapshot: () => payload }, actionDocument) => {
     surface.mode = mode;
     surface.sessionId = 's';
     const raw = runInNewContext(surface.snapshotScript(), {
       window: { location: { origin: surface.origin } },
       globalThis: { __DSHM_NATIVE_PLUGIN_SURFACE__: api, __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode },
-      document: { querySelectorAll: () => [], querySelector: () => null },
+      document: actionDocument ?? { querySelectorAll: () => [], querySelector: () => null },
     }, { timeout: 1000 });
     assert.equal(typeof raw, 'string');
     const result = JSON.parse(JSON.stringify(parse(raw)));
@@ -7961,10 +8117,38 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   };
   surface.assistantTargetJson = JSON.stringify({ messageId: 'u1', turn: 4, seq: 7 });
   checkUserSlotDimensions(read, source);
+  const actionMode = 'user-actions';
+  const actionValue = { mode: actionMode, selected: 'u1', messageId: 'u1', turn: 4, seq: 7, sessionId: 's',
+    registered: true, ready: true, userSlotWidth: 100, userSlotHeight: 28 };
+  const hold = ({ focused = false, ongoing = false, session = 's', message = 'u1', ...change }) => {
+    const button = {};
+    const marker = {
+      getAttribute: name => name === 'data-dshm-native-user-slot-visible' ? message : session,
+      querySelector: name => name === '[data-action-ongoing]' && ongoing ? button : null,
+      contains: el => el === button,
+    };
+    return read(actionMode, null, { mode: actionMode, sessionId: 's', selected: 'u1',
+      snapshot: () => ({ ...actionValue, ...change }) }, {
+      querySelectorAll: () => [], querySelector: key => key === '[data-dshm-native-user-slot-visible]' ? marker : null,
+      activeElement: button, hasFocus: () => focused,
+    }).userActionHeld;
+  };
+  assert.equal(hold({ focused: true }), true);
+  assert.equal(hold({ ongoing: true }), true);
+  for (const change of [{ ongoing: false, focused: false }, { session: 'other' }, { message: 'other' },
+    { registered: false }, { ready: false }, { userSlotWidth: 0 }, { seq: 3 }]) {
+    assert.equal(hold({ ongoing: true, ...change }), false, 'only a live exact action may retain the row');
+  }
   const names = ['tool.call.toolview', 'conversation.user.text.node'];
-  const entries = slot => names.includes(slot) ? [{ module: 'third-party-qa', options: {} }] : [];
+  const before = 'conversation.chat.user.before';
+  let beforeRows = [];
+  let refreshBefore;
+  const entries = slot => slot === before ? beforeRows : names.includes(slot) ? [{ module: 'third-party-qa', options: {} }] : [];
   const probe = boot(original, 'conversation-node', {
-    ctx: { slots: { entriesOfSlot: entries, entries, subscribe: () => () => {} } },
+    ctx: { slots: { entriesOfSlot: entries, entries, subscribe: (slot, fn) => {
+      if (slot === before) refreshBefore = fn;
+      return () => {};
+    } } },
     globals: { __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's', __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
       setTimeout: () => 1, clearTimeout() {} },
     querySelectorAll: () => [],
@@ -7972,6 +8156,14 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   const signal = read('conversation-node', null, probe.api);
   assert.equal(signal.ready, false, 'the probe has no assistant-step');
   assert.deepEqual(signal.seatSlotNames.map(row => row.name), names, 'bridge must preserve registration before ready');
+  const chain = { module: '@synthetic-demo/decoration', select: () => assert.fail('the probe must not run a selector') };
+  for (const row of [chain, { ...chain, abdicated: true }, { ...chain, module: '@deepseek-ai/dsh-experimental-liveshare' },
+    { module: chain.module }, undefined]) {
+    beforeRows = row ? [row] : [];
+    refreshBefore();
+    const live = read('conversation-node', null, probe.api).seatSlotNames;
+    assert.equal(live.some(item => item.name === before && item.kind === 'user-node'), row === chain);
+  }
   for (const stop of probe.cleanups) stop();
   const anchor = { key: '9:tool-callt', x: 12, y: 34, width: 100, height: 26 };
   const seat = { nodeKey: anchor.key, kind: 'tool-node', slot: names[0] };
@@ -10233,7 +10425,7 @@ function checkInputOverlayTouchFocus(nativeSource = nativeSurface) {
     'the Web page must record when it owns focus');
   assert.ok(pageWeb.includes('.onBlur((): void => { this.pageWebFocused = false; })'),
     'the Web page must clear its focus flag on blur');
-  assert.ok(pageWeb.includes('.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())'),
+  assert.ok(pageWeb.includes('.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE)'),
     'focusOnTouch must stay limited to overlay modes instead of becoming unconditional');
   assert.equal(nativeSource.includes('.focusOnTouch(true)'), false,
     'no plugin surface WebView may enable unconditional focusOnTouch(true)');
@@ -10678,6 +10870,8 @@ assert.throws(() => settingsEmbedOnboardingSource('changed upstream selector'));
 check(original);
 await checkSettingsHandshake();
 await checkUserHandshake();
+await checkUserBeforeHandshake();
+await checkUserBeforeDismiss();
 await checkManagerCardsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
@@ -10763,13 +10957,30 @@ if (process.argv.includes('--self-test')) {
     assert.notEqual(mutated, nativeSurface, 'missing settings handshake mutation anchor ' + from);
     await assert.rejects(checkSettingsHandshake(mutated), expected);
   }
+  for (const [before, after, reason] of [
+    ['passed && !e.defaultPrevented && !blocked()', 'passed && !blocked()', /dismiss decision: handled/],
+    ['e.metaKey || blocked()) return;', 'e.metaKey) return;', /dismiss decision: modal/],
+    ['active.seq === expected.seq &&', '', /dismiss decision: target/],
+    ["result !== 'true' || !this.current(run, epoch) || this.closedOnce", "result !== 'true' || this.closedOnce", /dismiss decision: late/],
+  ]) {
+    const changed = nativeSurface.replace(before, after);
+    assert.notEqual(changed, nativeSurface, 'missing user-before dismiss mutant');
+    await assert.rejects(checkUserBeforeDismiss(changed), reason);
+  }
+  const uncheckedBefore = original.replace('if (!userTextNodeHasContent(outlets[0])) return empty();', '');
+  assert.notEqual(uncheckedBefore, original);
+  await assert.rejects(checkUserBeforeHandshake(nativeSurface, uncheckedBefore), /empty user chain wrappers/);
+  const noEarlyBefore = replaceInMethod(nativeSurface, 'private earlySurfaceMode(): boolean {',
+    'this.userSlotMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE', 'this.userSlotMode()');
+  assert.notEqual(noEarlyBefore, nativeSurface);
+  await assert.rejects(checkUserBeforeHandshake(noEarlyBefore), /exact empty user-before chain/);
   for (const [signature, from, to, reason] of [
     ['snapshotScript(): string', 'value.turn !== target.turn ||', '', /must reject .*turn/],
     ['snapshotScript(): string', 'value.seq !== target.seq', 'false', /must reject .*seq/],
     ['snapshotScript(): string', 'if (earlyUser && (window !== window.top', 'if (false && (window !== window.top',
       /user-actions wrong injected mode/],
     ['fail(): void', "this.origin = '';", '', /must not revive a failed user-actions/],
-    ['pluginEpochChanged(): void', 'this.alive && !this.readyDoc && this.controllerAttached && this.userSlotMode()',
+    ['pluginEpochChanged(): void', '(this.userSlotMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE)',
       'false', /changed plugin list/],
     ...[
       ['session === this.sessionId && message === this.assistantTargetId', 'session === this.sessionId', /stale user handoff .*assistantTargetId/],
@@ -12895,7 +13106,7 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
     list.slice(list.indexOf('export class DesktopTranscriptListSource')) + '\nclass View {\n' +
     projectionMethods(pane, ['reconcileStartupHistory', 'lastHistoryMessage', 'refreshTranscript', 'transcriptRowKey',
       'userSlotSourceName', 'userNodeSlotsExact', 'userSlotRegistered', 'onUserNodeSeatSlotNames',
-      'sameUserNodeSlotNames', 'isUserNodeSlotName', 'showsOriginalUserBefore', 'showsOriginalUserSlot',
+      'sameUserNodeSlotNames', 'isUserNodeSlotName', 'canProjectUserMessage', 'showsOriginalUserBefore', 'showsOriginalUserSlot',
       'openOriginalUserSlot', 'resetUserNodeSlots', 'userSlotLayoutId', 'userActionsTarget',
       'userSlotProjected', 'userSlotMinWidth', 'userSlotMinHeight']) +
     '\n} Object.assign(new View(), { transcriptList: new DesktopTranscriptListSource() })');
@@ -12940,11 +13151,24 @@ function checkColdUserSlots(pane = conversationPane, workspace = workspacePage) 
     view.showsOriginalUserSlot(mode, item, [], item.message.body, false);
   assert.equal(visible(), false);
   assert.ok(reads > 0, 'first render must subscribe to empty slot state before the probe replies');
+  const before = 'conversation.chat.user.before';
+  assert.equal(view.showsOriginalUserBefore(live, false), false);
+  view.onUserNodeSeatSlotNames('s', [before]);
+  assert.equal(view.showsOriginalUserBefore(live, false), true);
+  assert.equal(view.showsOriginalUserBefore(preview, false), false);
+  assert.equal(view.showsOriginalUserBefore(live, true), false);
+  assert.equal(view.userActionsTarget(live, false), '');
+  view.sessionId = 'next';
+  assert.equal(view.showsOriginalUserBefore(live, false), false);
+  view.sessionId = 's';
+  view.onUserNodeSeatSlotNames('s', []);
+  assert.equal(view.showsOriginalUserBefore(live, false), false);
   const slot = 'conversation.user.text.node';
   view.onUserNodeSeatSlotNames('other', [slot]);
   assert.equal(visible(), false);
   view.onUserNodeSeatSlotNames('s', [slot]);
   assert.equal(visible(), true);
+  assert.equal(view.showsOriginalUserBefore(live, false), false);
   assert.equal(visible(preview), false);
   assert.equal(visible(live, 'user-text'), false);
   assert.equal(view.userActionsTarget(live, false), '', 'a text-node plugin must not mount action rows');
@@ -13451,7 +13675,7 @@ async function checkImmediateLane(source = original, surface = nativeSurface) {
     nodeAnchorVersion: '', nodeAnchorSession: '', nodeAnchors: [], nodeProjectionPending: false,
     nodeProjectionHeights: [], acceptDocument: value => value === url,
     composerSeatRectsChanged() {}, publishChatBodySlots() {}, publishComposerSeats() {},
-    shellSlotProbeMode: () => false, shellSlotMode: () => false, managerSlotMode: () => false,
+    shellSlotProbeMode: () => false, shellSlotMode: () => false, shellBarMode: () => false, managerSlotMode: () => false,
     inputTriggerMode: () => false, inputOverlayMode: () => false, snapshotScript: () => 'slow-poll',
     onNodeProjection(session, keys) { projections.push(Array.from(keys)); },
     isNodeProjectionCurrent: (session, geometry, hits) =>
@@ -13865,6 +14089,56 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
  *   · DesktopWorkspace 的原生位置挂载。
  * 未注册时快照必须 `ready=false`，卸载必须摘掉标记与全局桥。
  */
+function checkShellBarGeometry(surface, mode, api) {
+  const { SnapshotSurface } = snapshotSurfaceModel(surface);
+  const helpers = ['parseInputOverlayRegions', 'sameDesktopNativeOverlayRegions'].map(name => {
+    const start = surface.indexOf('function ' + name + '(');
+    assert.ok(start >= 0);
+    return surface.slice(start, surface.indexOf('\n}', start) + 2);
+  });
+  const methods = projectionMethods(surface, ['consumeShellBar', 'shellBarMode', 'withdrawShell', 'renewShell',
+    'overlayResponseRegion']);
+  const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
+  const timers = [];
+  const heights = [];
+  const Host = runInNewContext(stripTypeScriptTypes(helpers.join('\n') +
+    '\nclass ShellHost extends SnapshotSurface {\n' + methods + '\n} ShellHost'), {
+    SnapshotSurface, ...modeConstants, POLL_MS: 900, STATE_READY: 'ready',
+    getArray: (row, key) => Array.isArray(row?.[key]) ? row[key] : undefined,
+    getRecord: field('object'), getString: field('string'), getBoolean: field('boolean'), getNumber: field('number'),
+    parseJson: value => JSON.parse(value), setTimeout: fn => timers.push(fn), clearTimeout() {}
+  });
+  const host = Object.assign(new Host(), { origin: 'http://127.0.0.1:3000', mode, shellControls: [],
+    shellGeneration: 0, shellExpiry: -1, shellMeasured: 0, onShellBottomHeight: h => heights.push(h),
+    shellSlotProbeMode: () => false });
+  const read = (origin, source = api) => {
+    const doc = { location: { origin }, __DSHM_NATIVE_PLUGIN_SURFACE__: source };
+    doc.window = doc;
+    doc.top = doc;
+    return runInNewContext(host.snapshotScript(), doc, { timeout: 1000 });
+  };
+  const ok = read(host.origin);
+  host.consumeShellBar(JSON.stringify(ok));
+  host.consumeShellBar(ok);
+  assert.deepEqual(JSON.parse(JSON.stringify(host.overlayResponseRegion())), [{ x: 4, y: 6, width: 30, height: 20 }]);
+  assert.deepEqual(heights, mode === 'shell-bottom' ? [40] : [], 'no height feedback on unchanged snapshots');
+  timers[0]();
+  assert.equal(host.bodyReady, true, 'an old timer cannot retract a newer response');
+  timers[1]();
+  assert.equal(host.bodyReady, false);
+  assert.equal(host.overlayResponseRegion().width, 0);
+  if (mode === 'shell-bottom') assert.deepEqual(heights, [40, 0]);
+  for (const denied of [read('https://other.invalid'), read(host.origin, { mode: 'other', snapshot: api.snapshot }),
+    JSON.stringify({ ...JSON.parse(ok), slot: 'wrong' }), JSON.stringify({ ...JSON.parse(ok), registered: 2 })]) {
+    host.consumeShellBar(ok);
+    host.consumeShellBar(denied);
+    assert.equal(host.bodyReady, false, 'stale or foreign owner must not be actionable');
+    assert.equal(host.shellControls.length, 0);
+  }
+  host.consumeShellBar(JSON.stringify({ ...JSON.parse(ok), controls: [{ rect: { x: 110, y: 0, width: 20, height: 20 } }] }));
+  assert.equal(host.overlayResponseRegion().width, 0, 'out of viewport rectangles must not steal native hits');
+}
+
 function checkShellSlotSurfaces(source, surface, pageSource) {
   const rows = [
     ['shell-leading', 'shell.leading', ['shell.leading']],
@@ -13883,24 +14157,46 @@ function checkShellSlotSurfaces(source, surface, pageSource) {
       `host client.js must declare ${mode}`);
     assert.ok(surface.includes(`'${mode}'`), `ArkUI must export ${mode}`);
     const markerAttributes = new Map();
+    const bar = mode === 'shell-bottom' || mode === 'shell-leading';
+    let registered = true;
+    let covered = false;
+    let winner = 'third-party-qa';
+    let duplicates = false;
+    const box = { left: 0, top: 0, width: 120, height: 40, right: 120, bottom: 40 };
+    const button = {
+      getBoundingClientRect: () => ({ left: 4, top: 6, right: 34, bottom: 26 }),
+      matches: selector => selector.startsWith('button'),
+      contains: node => node === button,
+      closest: () => null,
+    };
+    const owner = {
+      getAttribute: name => name === 'data-plugin' ? winner : null,
+      querySelectorAll: () => [button],
+    };
     const marker = {
       setAttribute: (key, value) => { markerAttributes.set(key, value); },
       getAttribute: (key) => (markerAttributes.has(key) ? markerAttributes.get(key) : null),
       removeAttribute: (key) => { markerAttributes.delete(key); },
-      getBoundingClientRect: () => ({ width: 120, height: 40 }),
+      getBoundingClientRect: () => box,
+      closest: () => null,
+      querySelectorAll: selector => selector === '[data-slot="' + slot + '"]' ? [owner] : [],
       isConnected: true,
     };
+    button.parentElement = owner;
+    owner.parentElement = marker;
     const state = boot(source, mode, {
+      globals: { innerWidth: 120, innerHeight: 40, getComputedStyle: () => ({ opacity: '1', visibility: 'visible' }) },
+      elementFromPoint: () => covered ? null : button,
       ctx: {
         slots: {
-          entriesOfSlot: () => [{ module: 'third-party-qa', options: { id: slot } }],
+          entriesOfSlot: () => registered ? [{ module: 'third-party-qa', options: { id: slot } }] : [],
           entries: () => [],
           subscribe: () => () => {},
           inject: (_name, register) => register(),
           register: () => () => {},
         },
       },
-      querySelectorAll: () => [marker],
+      querySelectorAll: () => duplicates ? [marker, marker] : [marker],
     });
     const snapshot = state.api.snapshot();
     assert.equal(snapshot.mode, mode, `${mode} snapshot mode`);
@@ -13908,6 +14204,23 @@ function checkShellSlotSurfaces(source, surface, pageSource) {
     assert.equal(snapshot.registered, inspect.length, `${mode} must count third-party registrations`);
     assert.equal(snapshot.ready, true, `${mode} must be ready with a measurable original anchor`);
     assert.ok(snapshot.width > 0 && snapshot.height > 0, `${mode} must report measured size`);
+    if (bar) {
+      checkShellBarGeometry(surface, mode, state.api);
+      assert.deepEqual(JSON.parse(JSON.stringify(snapshot.controls)), [{ rect: { x: 4, y: 6, width: 30, height: 20 } }]);
+      covered = true;
+      assert.equal(state.api.snapshot().ready, false, 'a modal covering the button must suppress hits');
+      covered = false;
+      winner = 'a-different-module';
+      assert.equal(state.api.snapshot().ready, false, 'a stale DOM owner must not inherit a winning registration');
+      winner = 'third-party-qa';
+      duplicates = true;
+      assert.equal(state.api.snapshot().ready, false, 'an ambiguous anchor cannot own the hit');
+      duplicates = false;
+      assert.equal(state.api.snapshot().ready, true);
+      registered = false;
+      assert.equal(state.api.snapshot().ready, false, 'unregistering the winner retracts the bar');
+      assert.equal(marker.getAttribute('data-dshm-native-shell-slot'), null);
+    }
     for (const stop of state.cleanups) { stop(); }
     assert.equal(marker.getAttribute('data-dshm-native-shell-slot'), null,
       `${mode} must remove its marker on unload`);
@@ -13932,6 +14245,13 @@ function checkShellSlotSurfaces(source, surface, pageSource) {
       `DesktopWorkspace must mount mode ${mode}`);
   }
   assert.ok(surface.includes('private shellSlotMode(): boolean {'), 'ArkUI shellSlotMode predicate is missing');
+  assert.ok(surface.includes('this.shellControls.map(') &&
+    surface.includes('this.bodyReady && this.shellControls.length > 0 ? HitTestMode.Default : HitTestMode.None') &&
+    surface.includes('this.shellBarMode() ? HitTestMode.Transparent') &&
+    surface.includes('this.shellExpiry = setTimeout('), 'bars must bound and expire their hit regions');
+  assert.ok(pageSource.includes('this.workbenchWidth < 768') &&
+    pageSource.includes('this.shellBottomInset()') && pageSource.includes('this.shellBottomViewport()') &&
+    !pageSource.includes('this.workbenchHeight - 96)'), 'shell geometry must follow the actual bar, not a 96vp strip');
   assert.ok(pageSource.includes('private ShellSlotProjectionLayer()'),
     'DesktopWorkspace shell slot projection layer is missing');
   assert.ok(pageSource.includes('this.ShellSlotProjectionLayer()'),
@@ -18385,7 +18705,7 @@ function checkSlotWithdrawal(source = nativeSurface) {
     '.onPageBegin((event: OnPageBeginEvent): void => {']) {
     assert.ok(methodBodyOf(source, signature).includes('this.withdrawMeasuredSlots();'), signature);
   }
-  const methods = projectionMethods(source, ['withdrawMeasuredSlots', 'publishInputOverlayRightWidth',
+  const methods = projectionMethods(source, ['withdrawMeasuredSlots', 'withdrawShell', 'publishInputOverlayRightWidth',
     'publishInputOverlayLeftWidth']);
   const Surface = runInNewContext(stripTypeScriptTypes('class Surface {\n' + methods + '\n}\nSurface'));
   for (const mode of ['footer', 'slot', 'input', 'other']) {
@@ -19004,7 +19324,7 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkInputOverlayTouchFocus(touchFocusGuardDropped),
     'requestFocus without the input-overlay mode guard must fail the touch focus gate');
   const touchFocusUnconditional = nativeSurface.replace(
-    '.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode())',
+    '.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode() ||\n        this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE)',
     '.focusOnTouch(true)');
   assert.ok(touchFocusUnconditional !== nativeSurface,
     'self-test: expected focusOnTouch overlay anchor was not found');
