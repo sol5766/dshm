@@ -30,7 +30,7 @@ import {
  *
  * 安全边界：只对同源页面开启 JavaScript 与 DOM 存储（与 DesktopSettingsDomainSlot 一致）；
  * 不注册任何 JavaScript 代理、不开放文件 / 数据库 / 定位 / 多窗 / 混合内容能力，权限请求一律拒绝；
- * 主帧只允许与启动地址同源，外源主帧导航一律拒绝。注入脚本只读取快照，不做任何写回。
+ * 主帧只允许与启动地址同源，外源主帧导航一律拒绝。除了当前文档的前置链显示权，不写入其他状态。
  */
 
 /** 未就绪时的轮询周期：插件可能比会话晚上屏，需要较快跟上。 */
@@ -270,17 +270,36 @@ export struct DesktopConversationRegionSurface {
     return [item];
   }
 
+  /** 两拍交接：先回报正文已就绪，等父组件撤掉 lane；下一次仍就绪才交出前置链。
+   * 失去所有权时顺序相反，先通知正文撤回，再让父层恢复原位投影。
+   */
+  private regionReadScript(): string {
+    return `(() => {
+      if (window !== window.top || window.location.origin !== ${JSON.stringify(this.origin)}) return "";
+      const api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+      let value;
+      try { value = api?.snapshot?.(); } catch (_) {}
+      if (${this.mode === 'conversation-body'} && globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ === 'conversation-body') {
+        const session = ${JSON.stringify(this.sessionId)};
+        const owns = ${this.visible === true} && session.length > 0 &&
+          globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ === session &&
+          value?.mode === 'conversation-body' && value.sessionId === session && value.ready === true && !value.error;
+        if ((window.__DSHM_BODY_OWNS_BEFORE__ === true) !== owns) {
+          window.__DSHM_BODY_OWNS_BEFORE__ = owns;
+          window.dispatchEvent(new Event('dshm-body-owner-change'));
+        }
+      }
+      return value ? JSON.stringify(value) : "";
+    })()`;
+  }
+
   /** 读一次快照；会话不符 / 形状不认识都按未就绪处理。 */
   private poll(): void {
     if (!this.alive || !this.readyDoc) {
       return;
     }
     const epoch: number = this.documentEpoch;
-    const script: string = '(function(){try{if(window!==window.top||window.location.origin!==' +
-      JSON.stringify(this.origin) + ')return "";' +
-      'var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;' +
-      'if(!api||typeof api.snapshot!=="function")return "";' +
-      'return JSON.stringify(api.snapshot())}catch(err){return ""}})()';
+    const script: string = this.regionReadScript();
     this.controller.runJavaScript(script).then((text: string): void => {
       if (!this.alive || epoch !== this.documentEpoch) {
         return;

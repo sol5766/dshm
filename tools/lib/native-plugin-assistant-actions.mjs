@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { nativeNodeLaneHistoryHook, nativeNodeLaneHistoryHookV1, nativeNodeLaneHistoryHookV2,
+  patchNodeLaneHistoryBinding } from './native-plugin-assistant-history.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
@@ -644,11 +646,38 @@ const USER_BEFORE_HOOK_V7 = USER_BEFORE_HOOK_V6.replace(
   USER_WITNESS + '\nconst dshmParts=');
 
 // user-before 也只允许原版目标 UserMessageNodeView 确认挂载。包装器传入的链函数不参与选举。
-const USER_BEFORE_HOOK = USER_BEFORE_HOOK_V7.replace(
+const USER_BEFORE_HOOK_V8 = USER_BEFORE_HOOK_V7.replace(
   /return \(0,react_jsx_runtime\.jsx\)\('section',\{\n    'data-dshm-native-user-before'[\s\S]*?\n  \}\);/,
   'return (0,react_jsx_runtime.jsx)(__dshmUserSeat.Witness,{node,sessionId});');
 
+const USER_BEFORE_HOOK_V9 = USER_BEFORE_HOOK_V8.replace('const dshmMode=__dshmNativeAssistantSurfaceMode();', marker => marker + `
+const dshmDoc=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__;
+if(dshmDoc==='node-lane'&&node.kind==='user')return (0,react_jsx_runtime.jsx)(__dshmUserSeat.Witness,{node,sessionId});
+// 其他透明文档没有前置链的渲染职责。普通 WebUI 与整段正文仍走原调用。
+if(dshmDoc&&dshmDoc!=='conversation-body')renderSlotChain=()=>null;
+`);
+
+const USER_BEFORE_HOOK = USER_BEFORE_HOOK_V9.replace(
+  /\/\/ .*?\nif\(dshmDoc&&dshmDoc!==.*?;\n/,
+  `// The native body may be preloading while a lane still owns the attribution.
+if(dshmDoc==='conversation-body'){
+  const chain=renderSlotChain;
+  renderSlotChain=(...args)=>(0,react_jsx_runtime.jsx)(__dshmUserSeat.Body,{chain,args,sessionId});
+}else if(dshmDoc)renderSlotChain=()=>null;
+`);
+
 function createUserSeat(React, jsx, mode) {
+  function subscribeBody(check) {
+    globalThis.addEventListener('dshm-body-owner-change', check);
+    return () => globalThis.removeEventListener('dshm-body-owner-change', check);
+  }
+  function bodyOwnsBefore() { return globalThis.__DSHM_BODY_OWNS_BEFORE__ === true; }
+  function Body({ chain, args, sessionId }) {
+    const owns = React.useSyncExternalStore(subscribeBody, bodyOwnsBefore, () => false);
+    return owns && typeof sessionId === 'string' && sessionId &&
+      sessionId === globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ && typeof chain === 'function'
+      ? chain(...args) : null;
+  }
   const channel = React.createContext(null);
   function matches(node, sessionId) {
     const target = globalThis.__DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__;
@@ -659,9 +688,39 @@ function createUserSeat(React, jsx, mode) {
       node.data?.messageId === target.messageId && Number.isSafeInteger(target.seq) &&
       target.seq >= 0 && node.data.seq === target.seq;
   }
+  // A lane owns just the decoration. The keyed winner still decides whether one
+  // real UserMessageNodeView is mounted. Coordinates never enter React props.
+  function LaneRow({ node, sessionId, turn, chain, children }) {
+    const [mounted, update] = React.useState(0);
+    const [active, setActive] = React.useState(false);
+    const row = React.useRef(null);
+    const { messageId, seq } = node.data;
+    const owner = React.useMemo(() => ({ sessionId, messageId, seq, update, laneNode: node }), [sessionId, node]);
+    React.useLayoutEffect(() => {
+      const element = row.current;
+      const check = () => {
+        const api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+        setActive(api?.mode === 'node-lane' && api.sessionId === sessionId &&
+          api.beforeRowActive?.(element, node.key, turn, seq) === true);
+      };
+      element.addEventListener('dshm-before-seat', check);
+      check();
+      return () => element.removeEventListener('dshm-before-seat', check);
+    }, [node.key, sessionId, turn, seq]);
+    const decoration = active && mounted === 1 && typeof chain === 'function'
+      ? chain('conversation.chat.user.before', { source: node.data.source, kind: node.kind }, { fallback: null })
+      : null;
+    return jsx.jsxs(React.Fragment, { children: [
+      active ? jsx.jsx(channel.Provider, { value: owner, children }) : null,
+      jsx.jsx('section', {
+        ref: row, 'data-dshm-native-before-row': '', 'data-dshm-before-seq': seq,
+        'data-dshm-native-plugin-session': sessionId, children: decoration
+      })
+    ] });
+  }
   function Witness({ node, sessionId }) {
     const owner = React.useContext(channel);
-    const exact = owner !== null && matches(node, sessionId) &&
+    const exact = owner !== null && (owner.laneNode ? owner.laneNode === node : matches(node, sessionId)) &&
       owner.sessionId === sessionId && node.data.messageId === owner.messageId && node.data.seq === owner.seq;
     React.useLayoutEffect(() => {
       if (!exact) return;
@@ -695,12 +754,25 @@ function createUserSeat(React, jsx, mode) {
     return jsx.jsxs(React.Fragment, { children: [jsx.jsx(channel.Provider, { value: owner, children }), action] });
   }
   function wrap(node, sessionId, renderSlot, children, chain) {
+    const doc = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__;
+    if (node?.kind === 'user' && doc === 'conversation-node') return null;
+    if (node?.kind === 'user' && doc === 'node-lane') {
+      const data = node.data;
+      const location = node.location;
+      const turn = location?.kind === 'step' || location?.kind === 'turn' ? location.turn.turn : undefined;
+      if (typeof sessionId !== 'string' || !sessionId || sessionId !== globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ ||
+        typeof data?.messageId !== 'string' || !data.messageId || node.key !== '13:input-message' + data.messageId ||
+        !Number.isSafeInteger(data.seq) || data.seq < 0 || !Number.isSafeInteger(turn) || turn < 0 ||
+        typeof chain !== 'function' || node.visibility === 'hidden') return null;
+      return jsx.jsx(LaneRow, { node, sessionId, turn, chain, children },
+        JSON.stringify([sessionId, node.key, turn, data.seq]));
+    }
     if (mode() !== 'user-actions' && mode() !== 'user-before') return children;
     if (!matches(node, sessionId) || typeof renderSlot !== 'function') return null;
     return jsx.jsx(Frame, { node, sessionId, renderSlot: mode() === 'user-before' ? chain : renderSlot, children },
       JSON.stringify([sessionId, node.data.messageId, node.data.seq]));
   }
-  return { Witness, wrap };
+  return { Witness, wrap, Body };
 }
 
 const SEAT_MARKER = '/* DSHM_NATIVE_USER_ACTION_OWNER */';
@@ -725,7 +797,7 @@ const SEAT_PATCHES_V7 = [
 ];
 
 // 仅专用视图将对应的子槽声明转交给同会话 ChatFlow。普通文档保留 UserMessageNodeView 原有两项。
-const SEAT_PATCHES = [
+const SEAT_PATCHES_V8 = [
   [SEAT_PATCHES_V7[0][0], SEAT_PATCHES_V7[0][1].replace('dshmSeatSession,nodeKey,', 'dshmSeatSession,dshmChain,nodeKey,')],
   [SEAT_PATCHES_V7[1][0], 'function ChatFlow({sessionId:dshmFlowSession,renderSlotChain:dshmChain,entries,pendingInputs,'],
   [SEAT_PATCHES_V7[2][0], 'const seatProps={sessionId:dshmFlowSession,dshmChain,nodeStore,useChatNode,'],
@@ -736,18 +808,25 @@ const SEAT_PATCHES = [
   [SEAT_PATCHES_V7[6][0], 'payload:routedNode.data,truncatedLabel})}),dshmChain)})});function chatRenderKey('],
 ];
 
+const LANE_BEFORE_MODE = '(' + BEFORE_MODE + "||globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__==='node-lane')";
+const SEAT_PATCHES = SEAT_PATCHES_V8.map(([before, after]) => [before, after.replace(BEFORE_MODE, LANE_BEFORE_MODE)]);
+
 function patchUserActionOwner(source) {
   // 已部署的 .40 初版只委托 user-actions。核准整个旧运行段后，按唯一锚点原位升级。
   if (source.includes(SEAT_MARKER) && !source.includes(SEAT_RUNTIME)) {
     const at = source.indexOf(SEAT_MARKER);
     const end = source.indexOf('const ChatNodeSeat=', at);
     const old = source.slice(at, end);
-    if (end < 0 || countHits(source, SEAT_MARKER) !== 1 ||
-      createHash('sha256').update(old).digest('hex') !== '3fb96f7157bdec17f1b1375ef76436f4fa3e170b0c323af00efd2b3f6b52e27d') {
+    const digest = createHash('sha256').update(old).digest('hex');
+    const legacy = digest === '59ac09cb2219cf9d6e120b14c49f02b9385f536422bd92009244e3853ecacad0'
+      ? SEAT_PATCHES : digest === 'ee0f94a79fc9ffe5d408b2cf23cbc1605ffe8ec224be07b80e6b8cb39b2c0ae6'
+      ? SEAT_PATCHES_V8 : digest === '3fb96f7157bdec17f1b1375ef76436f4fa3e170b0c323af00efd2b3f6b52e27d'
+        ? SEAT_PATCHES_V7 : null;
+    if (end < 0 || countHits(source, SEAT_MARKER) !== 1 || !legacy) {
       throw new Error('[pack-core] user action owner anchor changed: unknown runtime');
     }
     source = source.replace(old, () => SEAT_RUNTIME);
-    for (const [before, after] of SEAT_PATCHES_V7) {
+    for (const [before, after] of legacy) {
       if (countHits(source, after) !== 1) throw new Error('[pack-core] user action owner anchor changed: legacy');
       source = source.replace(after, () => before);
     }
@@ -948,7 +1027,7 @@ export function nativePluginAssistantActionsTailSource(source) {
 function migrateUserBefore(source) {
   const upgraded = upgradeExact(
     source, USER_BEFORE_MARKER, USER_BEFORE_HOOK,
-    [USER_BEFORE_HOOK_V7, USER_BEFORE_HOOK_V6, USER_BEFORE_HOOK_V5, USER_BEFORE_HOOK_V4, USER_BEFORE_HOOK_V4_UNGUARDED],
+    [USER_BEFORE_HOOK_V9, USER_BEFORE_HOOK_V8, USER_BEFORE_HOOK_V7, USER_BEFORE_HOOK_V6, USER_BEFORE_HOOK_V5, USER_BEFORE_HOOK_V4, USER_BEFORE_HOOK_V4_UNGUARDED],
     'UserMessageNodeView chain',
   );
   if (upgraded !== undefined && upgraded !== null) return upgraded;
@@ -963,7 +1042,17 @@ function migrateUserBefore(source) {
 
 export function nativePluginAssistantActionsSource(source) {
   const withTail = nativePluginAssistantActionsTailSource(nativePluginAssistantActionsViewSource(source));
-  return patchUserActionOwner(migrateUserBefore(withTail));
+  const patched = patchUserActionOwner(migrateUserBefore(withTail));
+  const anchor = 'const firstSeq=firstKey===void 0?null:nodeStore.get(firstKey)?.anchorSeq??null;';
+  const next = 'const lastKey=order.at(-1)??null;';
+  const count = countHits(patched, '/* DSHM_NATIVE_NODE_LANE_HISTORY */');
+  const current = anchor + nativeNodeLaneHistoryHook + next;
+  const known = [current, anchor + nativeNodeLaneHistoryHookV2 + next, anchor + nativeNodeLaneHistoryHookV1 + next];
+  const seam = count === 0 ? anchor + next : count === 1 && known.find(value => patched.includes(value));
+  if (!seam || countHits(patched, seam) !== 1 || enclosingFunction(patched, patched.indexOf(seam)) !== 'ChatView') {
+    throw new Error('[pack-core] node-lane history anchor changed');
+  }
+  return patchNodeLaneHistoryBinding(seam === current ? patched : patched.replace(seam, () => current));
 }
 
 export function patchNativePluginAssistantActions(stage, log = () => {}) {
@@ -1019,7 +1108,68 @@ const assistantNode = ({
   data: { status, finalNode: { messageId, seq } },
 });
 
+function checkBeforeOwner(create = createUserSeat.toString()) {
+  const env = { __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: 'node-lane', __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's' };
+  const node = { key: '13:input-messagem', kind: 'user', location: { kind: 'turn', turn: { turn: 2 } },
+    data: { seq: 7, messageId: 'm', source: { kind: 'user' } } };
+  const row = { addEventListener() {}, removeEventListener() {} };
+  let mounted = 0, active = false, binding = null, requests = 0;
+  const react = {
+    createContext: () => ({ Provider: 'provider' }), useContext: () => binding,
+    useState: value => value === false ? [active, v => { active = v; }] : [mounted, fn => { mounted = fn(mounted); }],
+    useRef: () => ({ current: row }), useMemo: fn => fn(), useLayoutEffect: fn => fn(),
+    useSyncExternalStore: (_, read) => read()
+  };
+  const jsx = (type, props) => ({ type, props });
+  const seat = new Function('globalThis', 'return (' + create + ')')(env)(react, { jsx, jsxs: jsx }, () => '');
+  const chain = (name, args, opts) => {
+    assert.equal(name, 'conversation.chat.user.before');
+    assert.equal(args.source, node.data.source);
+    assert.equal(args.kind, node.kind);
+    assert.equal(opts.fallback, null);
+    requests++;
+    return 'ok';
+  };
+  const wrap = (n = node, s = 's') => seat.wrap(n, s, null, 'winner', chain);
+  for (const patch of [{ key: 'm' }, { visibility: 'hidden' }, { location: {} },
+    { data: { ...node.data, seq: '7' } }]) assert.equal(wrap({ ...node, ...patch }), null);
+  assert.equal(wrap(node, 'wrong'), null);
+  const parent = wrap();
+  const render = () => parent.type(parent.props).props.children;
+  assert.equal(render()[0], null);
+  env.__DSHM_NATIVE_PLUGIN_SURFACE__ = { mode: 'node-lane', sessionId: 's',
+    beforeRowActive: (element, key, turn, seq) => element === row && key === node.key && turn === 2 && seq === 7 };
+  render();
+  binding = render()[0].props.value;
+  seat.Witness({ node: { ...node }, sessionId: 's' });
+  assert.equal(mounted, 0);
+  assert.equal(render()[1].props.children, null);
+  seat.Witness({ node, sessionId: 's' });
+  assert.equal(render()[1].props.children, 'ok');
+  seat.Witness({ node, sessionId: 's' });
+  assert.equal(render()[1].props.children, null);
+  assert.equal(requests, 1);
+  env.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'conversation-node';
+  assert.equal(wrap(), null);
+  env.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = '';
+  assert.equal(wrap(), 'winner');
+  env.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = 'conversation-body';
+  const body = sessionId => seat.Body({ chain, sessionId, args: ['conversation.chat.user.before',
+    { source: node.data.source, kind: node.kind }, { fallback: null }] });
+  assert.equal(body('s'), null);
+  env.__DSHM_BODY_OWNS_BEFORE__ = true;
+  assert.equal(body('wrong'), null);
+  assert.equal(body('s'), 'ok');
+  assert.equal(requests, 2);
+}
+
 function selfTest() {
+  checkBeforeOwner();
+  for (const clause of ['owner.laneNode === node', 'active && mounted === 1', 'owns && typeof sessionId']) {
+    const changed = createUserSeat.toString().replace(clause, clause.startsWith('owns') ? 'typeof sessionId' : 'true');
+    assert.notEqual(changed, createUserSeat.toString());
+    assert.throws(() => checkBeforeOwner(changed), { name: 'AssertionError' });
+  }
   const stockActions = 'const userActions=renderSlot("conversation.chat.user-actions",{messageId:data.messageId});}';
   for (const signature of [USER_BEFORE_ANCHOR, USER_ACTIONS_ANCHOR]) {
     const once = migrateUserBefore(signature + stockActions);
@@ -1027,7 +1177,9 @@ function selfTest() {
     assert.equal(migrateUserBefore(once), once);
   }
   assert.throws(() => migrateUserBefore(USER_BEFORE_ANCHOR + USER_ACTIONS_ANCHOR), /hits=2/);
-  assert.equal(migrateUserBefore(USER_BEFORE_HOOK_V6 + stockActions), USER_BEFORE_HOOK + stockActions);
+  for (const hook of [USER_BEFORE_HOOK_V6, USER_BEFORE_HOOK_V8, USER_BEFORE_HOOK_V9]) {
+    assert.equal(migrateUserBefore(hook + stockActions), USER_BEFORE_HOOK + stockActions);
+  }
   const originalSeat = SEAT_PATCHES.map(([before]) => before).join('\n');
   const patchedSeat = patchUserActionOwner(originalSeat);
   assert.equal(patchUserActionOwner(patchedSeat), patchedSeat);
@@ -1771,6 +1923,14 @@ function selfTest() {
       assert.equal(nativePluginAssistantActionsSource(patched), patched, 'pinned transform must be idempotent');
       assert.ok(patched.includes(SEAT_RUNTIME) && patched.includes(USER_BEFORE_HOOK),
         'pinned user-before must use the validated ChatFlow chain');
+      assert.ok(patched.includes(nativeNodeLaneHistoryHook));
+      for (const legacyHook of [nativeNodeLaneHistoryHookV1, nativeNodeLaneHistoryHookV2]) {
+        assert.equal(nativePluginAssistantActionsSource(patched.replace(nativeNodeLaneHistoryHook, () => legacyHook)), patched);
+      }
+      for (const wrong of [nativeNodeLaneHistoryHook + ' ', nativeNodeLaneHistoryHook.repeat(2)]) {
+        assert.throws(() => nativePluginAssistantActionsSource(patched.replace(nativeNodeLaneHistoryHook,
+          () => wrong)), /node-lane history anchor changed/);
+      }
       console.log('pinned assistant-actions: anchors unique, old tree upgraded, transform idempotent');
     }
   }

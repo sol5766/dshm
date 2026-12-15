@@ -16,12 +16,13 @@ const between = (text, from, to) => {
 }
 const sources = {
   actions: read('DesktopUserMessageActions'),
+  message: between(read('DesktopConversationPane'), 'private Message(item:', 'private hoverRow('),
   plain: between(read('DesktopConversationPane'), 'private PlainUserMessage(', 'private assistantQuoteOwner('),
   rich: between(read('DesktopReferenceMessage'), '}.key(this.nodeKey).fontSize(this.bodySize)', 'if (this.referenceLabels.length > 0)'),
   theme: read('DesktopTheme'),
 }
 
-function check({ actions, plain, rich, theme }) {
+function check({ actions, message, plain, rich, theme }) {
   const themeFn = name => between(theme, 'export function ' + name, '\n}').replace('export ', '') + '\n}'
   const renderer = runInNewContext(stripTypeScriptTypes([
     themeFn('desktopContentFontDelta'), themeFn('desktopSecondaryFontSize'),
@@ -37,6 +38,18 @@ function check({ actions, plain, rich, theme }) {
     assert.equal(24 + delta, clockHeight)
   }
   const row = code(actions)
+  const body = code(message)
+  assert.ok(body.includes('Column({ space: item.speaker === Speaker.USER ? 6 : 16 })'))
+  const prefix = between(body, 'if (this.beforeExtent(originalUser, pendingInbox, false) > 0)', 'Column({ space: 8 })')
+  assert.ok(prefix.includes('Row() {} .width(this.beforeExtent(originalUser, pendingInbox, true))'))
+  assert.ok(prefix.includes('.height(this.beforeExtent(originalUser, pendingInbox, false))'))
+  assert.ok(prefix.includes('.hitTestBehavior(HitTestMode.None).accessibilityLevel(\'no-hide-descendants\')'))
+  assert.ok(prefix.includes('this.recordBeforeArea(sourceSession, originalUser, pendingInbox, area, true)'))
+  assert.doesNotMatch(prefix, /\.margin\(|\.padding\(|Web\(|DesktopNativePluginSurface\(/)
+  assert.ok(body.indexOf('this.UserAttachments(') > body.indexOf('this.beforeExtent('))
+  assert.ok(body.includes('HorizontalAlign.End : HorizontalAlign.Start'))
+  assert.doesNotMatch(body + row, /onOriginalUserBefore|showOriginalUserBefore/)
+  for (const kind of ['Images', 'Text', 'TextNode', 'Content']) assert.ok(body.includes('showUserSlot' + kind + ':'))
   assert.ok(row.includes('.fontSize(desktopSecondaryFontSize(this.bodySize)) .lineHeight(24 + desktopContentFontDelta(this.bodySize))'))
   assert.ok(row.includes('.margin({ right: 12 }).maxLines(1)') && row.includes('ACTION_BAR_GAP: number = 8;'))
   assert.ok(row.includes('.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)'))
@@ -66,6 +79,11 @@ function check({ actions, plain, rich, theme }) {
 check(sources)
 if (process.argv.includes('--self-test')) {
   const mutations = [
+    ['message', 'Speaker.USER ? 6 : 16', 'Speaker.USER ? 8 : 16'],
+    ['message', 'if (this.beforeExtent(originalUser, pendingInbox, false) > 0)', 'if (true)'],
+    ['message', 'Row() {}', 'Row() {}.margin({ bottom: 6 })'],
+    ['message', 'pendingInbox, area, true', 'pendingInbox, area, false'],
+    ['message', 'showUserSlotImages:', 'showOriginalUserBefore:'],
     ['plain', '22 + desktopContentFontDelta(this.typography.textSize)', '22'],
     ['rich', '22 + desktopContentFontDelta(this.bodySize)', '22'],
     ['actions', 'desktopSecondaryFontSize(this.bodySize)', 'this.bodySize - 1'],

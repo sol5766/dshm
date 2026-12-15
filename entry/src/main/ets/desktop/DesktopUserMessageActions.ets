@@ -90,8 +90,6 @@ export struct DesktopUserMessageActions {
   @Prop bodySize: number = 14;
   @Prop clockOnly: boolean = false;
   @Prop locale: string = 'en';
-  /** 原版「用户消息前」插件扩展入口：布尔值由面板按权威 user 消息 id 判定后传入。 */
-  @Prop showOriginalUserBefore: boolean = false;
   /**
    * 用户节点四个子槽的逐行可用性：由面板按「当前会话真实外部注册 + 这条消息的内容」判定。
    * 默认 false ⇒ 没有注册（或还没拿到注册读数）时这一行根本不存在，
@@ -101,7 +99,6 @@ export struct DesktopUserMessageActions {
   @Prop showUserSlotContent: boolean = false;
   @Prop showUserSlotText: boolean = false;
   @Prop showUserSlotTextNode: boolean = false;
-  onOriginalUserBefore: () => void = (): void => {};
   /** 用户节点子槽（images / content / text / text-node）：每个子槽一个原生挂载点。 */
   onOriginalUserSlot: (mode: string) => void = (_mode: string): void => {};
 
@@ -181,11 +178,10 @@ export struct DesktopUserMessageActions {
   }
 
   /**
-   * 菜单是否还有至少一行：前段链（`user-before`）或四个子槽任一真实可用。
+   * 菜单是否还有至少一行：四个子槽任一真实可用。前置链在气泡上方自动呈现。
    * 全都没有时连「插件扩展」按钮都不出现——原版未注册时也不渲染这个入口。
    */
   private hasExtensionRows(): boolean {
-    if (this.showOriginalUserBefore) { return true; }
     for (let i = 0; i < DESKTOP_USER_SLOT_MODES.length; i++) {
       if (this.userSlotEnabled(DESKTOP_USER_SLOT_MODES[i])) { return true; }
     }
@@ -202,7 +198,7 @@ export struct DesktopUserMessageActions {
   }
 
   /**
-   * 用户节点插件菜单：前段链与四个子槽各占一行，每行只交回自己的精确模式。
+   * 用户节点插件菜单：四个子槽各占一行，每行只交回自己的精确模式。
    *
    * 每行都是**按真实注册与消息内容**条件加入：面板保证子槽只有在当前会话确有外部注册、
    * 且这条消息确有对应内容（图片 / 内容栈 / 文本）时才为真；未知 / 未注册 / 换会话 /
@@ -211,12 +207,6 @@ export struct DesktopUserMessageActions {
    */
   private extensionMenuRows(): MenuElement[] {
     const rows: MenuElement[] = [];
-    if (this.showOriginalUserBefore) {
-      rows.push({
-        value: $r('app.string.desktop_native_plugin_user_before_title'),
-        action: (): void => { this.onOriginalUserBefore(); },
-      });
-    }
     // 四个子槽按同一张表逐个判定：表顺序、标题与模式来自同一处，行与动作不会错位；
     // 未注册 / 未知模式的行直接跳过，不存在"点了没反应"的空入口。
     for (let i = 0; i < DESKTOP_USER_SLOT_MODES.length; i++) {

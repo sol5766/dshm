@@ -3,6 +3,139 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 
+// The shared lane must keep one contiguous stock event window. In particular it
+// cannot use the single-message replacement window or its follow suppression.
+function useNodeLaneHistory(React, openState, sessionId, firstSeq, hasMore, loadingOlder, loadThrough, nodeStore, laneRead) {
+  const lane = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ === 'node-lane';
+  // Reuse the already bound ChatView selectors. Never subscribe another Session
+  // or store transient geometry in React state, including on ordinary pages.
+  const open = lane && openState === 'open';
+  const owner = React.useMemo(() => open ? { last: '', pending: false, wake: null } : null, [sessionId, open, laneRead]);
+  React.useEffect(() => {
+    // ChatView has already folded inheritedHistoryFolded into hasMore.
+    if (!lane || !open || !hasMore || loadingOlder || !Number.isSafeInteger(firstSeq) || firstSeq <= 0 ||
+      typeof sessionId !== 'string' || !sessionId || typeof loadThrough !== 'function') return;
+    let timer;
+    function earliest(rechecking = false) {
+      const api = globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;
+      const geometry = globalThis.__DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__;
+      if (typeof nodeStore?.get !== 'function') return null;
+      if (globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== 'node-lane' ||
+        globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ !== sessionId ||
+        api?.mode !== 'node-lane' || api.sessionId !== sessionId || typeof api.beforeRowsActive !== 'function' ||
+        geometry?.mode !== 'node-lane' || geometry.sessionId !== sessionId ||
+        typeof geometry.version !== 'string' || !geometry.version || geometry.version.length > 64 ||
+        !Array.isArray(geometry.rects) || geometry.rects.length > 32) return null;
+      try { if (api.beforeRowsActive() !== true) return null; } catch (error) { if (rechecking) throw error; return null; }
+      const seen = new Set();
+      let oldest = null;
+      for (const row of geometry.rects) {
+        if (typeof row?.key !== 'string' || !row.key.startsWith('13:input-message')) continue;
+        if (row.key.length <= 16 || row.key.length > 512 || seen.has(row.key) ||
+          !Number.isSafeInteger(row.seq) || row.seq < 0 || !Number.isSafeInteger(row.turn) || row.turn < 0 ||
+          !Number.isFinite(row.x) || !Number.isFinite(row.y) || !Number.isFinite(row.maxWidth) ||
+          row.maxWidth <= 0 || row.maxWidth > 900 || !Number.isFinite(row.width) || row.width <= 0 ||
+          !Number.isFinite(row.height) || row.height <= 0 || typeof row.measureOnly !== 'boolean') return null;
+        seen.add(row.key);
+        if (Math.abs(row.x) > 32768 || Math.abs(row.y) > 32768 ||
+          !Number.isInteger(row.maxWidth) || row.width > row.maxWidth || row.height > 720 ||
+          (row.measureOnly && row.height !== 1)) continue;
+        // A loaded Context key is already authoritative, even when its requested
+        // sequence is wrong. Older pages cannot repair that mismatch.
+        try { if (nodeStore.get(row.key) != null) continue; } catch (error) { if (rechecking) throw error; continue; }
+        if (row.seq < firstSeq && (!oldest || row.seq < oldest.seq)) oldest = row;
+      }
+      return oldest && { seq: oldest.seq, identity: JSON.stringify([oldest.key, oldest.turn, oldest.seq, firstSeq]) };
+    }
+    function wake() {
+      clearTimeout(timer);
+      const requested = earliest();
+      if (!requested) { owner.last = ''; return; }
+      if (owner.pending || owner.last === requested.identity) return;
+      timer = setTimeout(() => {
+        if (owner.wake !== wake || owner.pending || earliest()?.identity !== requested.identity) return;
+        owner.last = requested.identity;
+        owner.pending = true;
+        const settled = () => {
+          owner.pending = false;
+          owner.wake?.();
+        };
+        const owns = () => {
+          if (earliest(true)?.identity === requested.identity) return true;
+          if (owner.last === requested.identity) owner.last = '';
+          return false;
+        };
+        try {
+          const result = laneRead ? laneRead(requested.seq, owns) : loadThrough(requested.seq);
+          Promise.resolve(result).then(settled, settled);
+        }
+        catch (_) { settled(); }
+      }, 80);
+    }
+    owner.wake = wake;
+    window.addEventListener('dshm-node-before-change', wake);
+    wake();
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('dshm-node-before-change', wake);
+      if (owner.wake === wake) owner.wake = null;
+    };
+  }, [lane, open, sessionId, firstSeq, hasMore, loadingOlder, loadThrough, owner, nodeStore, laneRead]);
+}
+
+export const nativeNodeLaneHistoryHook = '/* DSHM_NATIVE_NODE_LANE_HISTORY */(' +
+  useNodeLaneHistory.toString().replace(/\r\n/g, '\n') +
+  ')(react,openState,sessionId,firstSeq,hasMore,loadingOlder,loadThrough,nodeStore,__dshmLaneReads.get(loadThrough));';
+
+export const nativeNodeLaneHistoryHookV2 = nativeNodeLaneHistoryHook
+  .replaceAll('nodeStore, laneRead', 'nodeStore')
+  .replace('[sessionId, open, laneRead]', '[sessionId, open]')
+  .replace('function earliest(rechecking = false)', 'function earliest()')
+  .replaceAll('catch (error) { if (rechecking) throw error;', 'catch (_) {')
+  .replace(/        const owns = \(\) => \{[\s\S]*?\n        \}\n        catch /,
+    '        try { Promise.resolve(loadThrough(requested.seq)).then(settled, settled); }\n        catch ')
+  .replace('nodeStore,__dshmLaneReads.get(loadThrough)', 'nodeStore');
+
+// Exact first-release hook for upgrading a previously materialized .40 tree.
+export const nativeNodeLaneHistoryHookV1 = nativeNodeLaneHistoryHookV2
+  .replace('loadThrough, nodeStore)', 'loadThrough)')
+  .replace("      if (typeof nodeStore?.get !== 'function') return null;\n", '')
+  .replace(/        if \(Math\.abs\(row\.x\) > 32768[\s\S]*?(?=        if \(row\.seq < firstSeq)/, '')
+  .replace('loadThrough, owner, nodeStore]', 'loadThrough, owner]')
+  .replace('loadThrough,nodeStore);', 'loadThrough);');
+
+// Keep the public one-argument callback unchanged. Only the binding created for
+// this ChatView can retrieve its private lane reader; a wrapper or old session
+// without that binding keeps the original loadThrough path.
+const CHAT_LANE_MARKER = '/* DSHM_NODE_LANE_READER */';
+const CHAT_LANE_BINDING = CHAT_LANE_MARKER + '\n' + [
+  'const __dshmLaneReads=new WeakMap();',
+  'function __dshmBindLaneRead(session){',
+  '  const read=seq=>session.loadThrough(seq);',
+  '  if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__==="node-lane"&&typeof session.dshmLaneLoadThrough==="function"){',
+  '    __dshmLaneReads.set(read,(seq,owns)=>session.dshmLaneLoadThrough(seq,owns));',
+  '  }',
+  '  return read;',
+  '}', ''
+].join('\n');
+
+const CHAT_REGISTER = 'function registerChatNodeRenderers(ctx,performanceUsage){';
+const CHAT_CALLBACK = 'loadThrough:seq=>session.loadThrough(seq),loadImage:';
+const CHAT_CALLBACK_V3 = 'loadThrough:__dshmBindLaneRead(session),loadImage:';
+
+export function patchNodeLaneHistoryBinding(source) {
+  const installed = source.includes(CHAT_LANE_MARKER);
+  if (countHits(source, CHAT_REGISTER) !== 1 ||
+      countHits(source, CHAT_LANE_MARKER) !== Number(installed) ||
+      (installed && countHits(source, CHAT_LANE_BINDING + CHAT_REGISTER) !== 1) ||
+      countHits(source, CHAT_CALLBACK) !== Number(!installed) ||
+      countHits(source, CHAT_CALLBACK_V3) !== Number(installed)) {
+    throw new Error('[pack-core] node-lane reader binding changed');
+  }
+  return installed ? source : source.replace(CHAT_REGISTER, () => CHAT_LANE_BINDING + CHAT_REGISTER)
+    .replace(CHAT_CALLBACK, () => CHAT_CALLBACK_V3);
+}
+
 /**
  * 旧消息「原版插件操作」的定点历史读取（mode `assistant-actions`）。
  *
@@ -113,6 +246,55 @@ const LOAD_WRAPPER = 'loadThrough(seq){'
   + 'return __dshmNativeAssistantHistoryRun(this,dshm)}';
 const LOAD_REPLACEMENT = LOAD_MARKER + LOAD_WRAPPER
   + 'dshmAssistantFullHistory(seq){this.consumeOlder();';
+
+// Only the dedicated lane supplies a lease. Joining an in-flight jump from any
+// other caller permanently returns it to stock ownership. The stock loop keeps
+// its generation checks, error handling and finally block that publishes pages.
+const LANE_MARKER = '/* DSHM_NODE_LANE_PAGE_LEASE */';
+const LANE_HEADER = LANE_MARKER + '\nconst __dshmLaneLeases=new WeakMap();\n';
+const LANE_LOAD = LOAD_MARKER + LOAD_WRAPPER + [
+  'dshmLaneLoadThrough(seq,owns){',
+  '  if(typeof owns!=="function"||globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!=="node-lane"||',
+  '    globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__!==this.sessionId||',
+  '    __dshmNativeAssistantHistoryAddress(this)===null)return this.loadThrough(seq);',
+  '  return this.dshmAssistantFullHistory(seq,owns);',
+  '}',
+  'dshmAssistantFullHistory(seq,laneOwns=undefined){this.consumeOlder();'
+].join('\n');
+const JOIN_JUMP = 'if(this.jumpPromise!==null){this.jumpTargetSeq=SessionSeq(';
+const START_JUMP = 'this.pendingHistory=pending;this.jumpTargetSeq=seq;';
+const PAGE_JUMP = 'if(generation!==this.openGeneration)return;const before=pending.beforeSeq;await events.prepend(';
+const LANE_EDITS = [
+  [SESSION_ANCHOR, LANE_HEADER + SESSION_ANCHOR],
+  [LOAD_REPLACEMENT, LANE_LOAD],
+  [JOIN_JUMP, JOIN_JUMP.replace('this.jumpTargetSeq=', '__dshmLaneLeases.delete(this.pendingHistory);this.jumpTargetSeq=')],
+  [START_JUMP, 'if(typeof laneOwns==="function")__dshmLaneLeases.set(pending,laneOwns);' + START_JUMP],
+  [PAGE_JUMP, PAGE_JUMP.replace('const before=', [
+    'const checkLane=__dshmLaneLeases.get(pending);',
+    'if(checkLane&&pending.pages.length>0){',
+    '  let revoked=false;',
+    '  try{revoked=checkLane()===false}catch(_){__dshmLaneLeases.delete(pending)}',
+    '  if(revoked&&__dshmLaneLeases.get(pending)===checkLane)return;',
+    '}',
+    'const before='
+  ].join('\n'))],
+];
+
+function patchLanePageLease(source) {
+  const installed = source.includes(LANE_MARKER);
+  if (countHits(source, LANE_MARKER) > 1 || countHits(source, LOAD_MARKER) !== 1) {
+    throw new Error('[pack-core] duplicate node-lane history marker');
+  }
+  for (const [plain, guarded] of LANE_EDITS) {
+    const hits = countHits(source, installed ? guarded : plain);
+    if (hits !== 1 || (!installed && source.includes(guarded)) ||
+        (installed && countHits(source, plain) !== Number(guarded.includes(plain)))) {
+      throw new Error('[pack-core] node-lane history loop anchor changed: hits=' + hits);
+    }
+    if (!installed) source = source.replace(plain, () => guarded);
+  }
+  return source;
+}
 
 const ACCEPT_GUARD = 'if(__dshmNativeAssistantHistoryIgnore(this,change))return;';
 const ACCEPT_REPLACEMENT = ACCEPT_MARKER + 'acceptEventChange(change){'
@@ -429,13 +611,14 @@ export function nativePluginAssistantHistorySource(source) {
     LOAD_REPLACEMENT,
     'loadThrough',
   );
-  return patchOnce(
+  const withFollow = patchOnce(
     withLoad,
     ACCEPT_MARKER,
     ACCEPT_ANCHOR,
     ACCEPT_REPLACEMENT,
     'acceptEventChange',
   );
+  return patchLanePageLease(withFollow);
 }
 
 export function patchNativePluginAssistantHistory(stage, log = () => {}) {
@@ -524,8 +707,170 @@ function makeLoad(runtime) {
   )(runtime.plan, runtime.run);
 }
 
+async function checkLaneHistory(hook = nativeNodeLaneHistoryHook) {
+  const run = new Function('react', 'openState', 'sessionId', 'firstSeq', 'hasMore', 'loadingOlder',
+    'loadThrough', 'nodeStore', 'window', 'globalThis', 'setTimeout', 'clearTimeout', '__dshmLaneReads', hook);
+  const row = (seq, key = 'u' + seq) => ({ key: '13:input-message' + key, turn: 2, seq,
+    x: 0, y: 0, width: 320, height: 1, maxWidth: 320, measureOnly: true });
+  function mount({ mode = 'node-lane', firstSeq = 100, session = 'a', open = 'open',
+    more = true, busy = false, active = true, rows = [row(55), row(17)], store = new Map(), leased = false } = {}) {
+    const api = { mode, sessionId: 'a', beforeRowsActive: () => active };
+    const geometry = { sessionId: 'a', mode, version: 'a', rects: rows };
+    const env = { __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode,
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'a', __DSHM_NATIVE_PLUGIN_SURFACE__: api,
+      __DSHM_NATIVE_PLUGIN_NODE_GEOMETRY__: geometry };
+    const reads = [], hooks = [], listeners = new Set(), timers = new Set();
+    let cleanup, finish, owns;
+    const react = { useMemo(fn) { hooks.push('memo'); return fn(); },
+      useEffect(fn) { hooks.push('effect'); cleanup = fn(); } };
+    const window = { addEventListener(type, fn) { assert.equal(type, 'dshm-node-before-change'); listeners.add(fn); },
+      removeEventListener(type, fn) { listeners.delete(fn); } };
+    const load = seq => { reads.push(seq); return new Promise(resolve => { finish = resolve; }); };
+    const readers = new WeakMap();
+    if (leased) readers.set(load, (seq, check) => { owns = check; return load(seq); });
+    run(react, open, session, firstSeq, more, busy, load, store, window, env,
+      fn => { timers.add(fn); return fn; }, fn => timers.delete(fn), readers);
+    assert.deepEqual(hooks, ['memo', 'effect']);
+    return { api, geometry, env, reads, listeners, store, cleanup: () => cleanup?.(), finish: () => finish(),
+      owns: () => owns(), notify: () => listeners.forEach(fn => fn()),
+      tick() { for (const fn of timers) { timers.delete(fn); fn(); } } };
+  }
+  for (const mode of [undefined, 'settings', 'user-before', 'user-actions', 'conversation-node']) {
+    const rig = mount({ mode: mode ?? '' });
+    assert.equal(rig.listeners.size, 0, 'unrelated documents must not subscribe');
+    rig.tick();
+    assert.deepEqual(rig.reads, []);
+  }
+  for (const options of [{ firstSeq: 17 }, { firstSeq: null }, { session: 'b' }, { active: false },
+    { open: 'closed' }, { more: false }, { busy: true }, { rows: [] }, { rows: [row(9), row(9)] },
+    { rows: [{ ...row(9), maxWidth: 0 }] }, { rows: [{ ...row(9), seq: NaN }] },
+    { store: null }, { store: {} }, { store: { get() { throw Error('disconnected'); } } },
+    { rows: [{ ...row(9), width: 321 }] }, { rows: [{ ...row(9), height: 2 }] },
+    { rows: [{ ...row(9), key: '9:tool-callid' }] }]) {
+    const rig = mount(options);
+    rig.tick();
+    assert.deepEqual(rig.reads, []);
+  }
+  const known = new Map([[row(17).key, { kind: 'user', data: { seq: 200 } }]]);
+  const mixed = mount({ store: known });
+  mixed.tick();
+  assert.deepEqual(mixed.reads, [55], 'stale seq for a loaded key must not suppress a missing older row');
+  mixed.cleanup();
+  const reconnected = mount();
+  reconnected.tick();
+  assert.deepEqual(reconnected.reads, [17], 'a new document must not inherit the old window');
+  reconnected.cleanup();
+  for (const revoke of [r => { r.geometry.rects = []; }, r => { r.geometry.rects[1].turn++; },
+    r => { r.api.sessionId = 'b'; }, r => { r.geometry.sessionId = 'b'; },
+    r => { r.api.beforeRowsActive = () => false; }, r => { delete r.api.beforeRowsActive; },
+    r => { delete r.env.__DSHM_NATIVE_PLUGIN_SURFACE__; }, r => r.store.set(row(17).key, { kind: 'user' }),
+    r => r.cleanup()]) {
+    const rig = mount();
+    revoke(rig);
+    rig.tick();
+    assert.deepEqual(rig.reads, [], 'withdrawn targets must cancel a delayed history read');
+  }
+  const rig = mount();
+  rig.geometry.rects[1].x++;
+  rig.geometry.version = 'b';
+  rig.tick();
+  assert.deepEqual(rig.reads, [17], 'only the earliest row should request stock paging');
+  rig.geometry.rects = [row(7)];
+  rig.notify(); rig.tick();
+  assert.deepEqual(rig.reads, [17], 'do not overlap an in-flight request');
+  rig.finish(); await Promise.resolve(); rig.tick();
+  assert.deepEqual(rig.reads, [17, 7]);
+  rig.finish(); await Promise.resolve(); rig.notify(); rig.tick();
+  assert.deepEqual(rig.reads, [17, 7], 'no repeated reads for unchanged identity or no progress');
+  rig.cleanup();
+  assert.equal(rig.listeners.size, 0);
+  const leased = mount({ leased: true });
+  leased.tick();
+  leased.geometry.version = 'next';
+  leased.geometry.rects[1].y++;
+  assert.equal(leased.owns(), true, 'scrolling the same row must not cancel it');
+  leased.api.beforeRowsActive = () => { throw Error('transient bridge error'); };
+  assert.throws(() => leased.owns(), /transient bridge error/, 'the controller must decide on a thrown check');
+  leased.api.beforeRowsActive = () => true;
+  leased.geometry.rects = [];
+  assert.equal(leased.owns(), false);
+  leased.geometry.rects = [row(17)];
+  leased.notify();
+  leased.finish(); await Promise.resolve(); leased.tick();
+  assert.deepEqual(leased.reads, [17, 17], 'rapid re-entry must resume the revoked target');
+  leased.cleanup();
+}
+
+// Use the same splice points as the packed controller, including the stock
+// hand-off for a second caller and publication of the already returned pages.
+const LOOP_FIXTURE = SESSION_ANCHOR + LOAD_ANCHOR +
+  'if(this.olderRequest!==null)return Promise.resolve();' +
+  JOIN_JUMP + 'Math.min(this.jumpTargetSeq,seq));return this.jumpPromise}' +
+  'const events=this.events;const pending={beforeSeq:this.baseSeq,hasMore:true,pages:[]};' +
+  START_JUMP + 'const generation=this.openGeneration;this.jumpPromise=(async()=>{try{' +
+  'while(pending.beforeSeq>this.jumpTargetSeq){' + PAGE_JUMP + '{beforeSeq:before});' +
+  'if(this.pendingHistory!==pending||generation!==this.openGeneration||pending.beforeSeq>=before)return}' +
+  '}finally{if(this.pendingHistory===pending){this.jumpPromise=null;this.pendingHistory=null;' +
+  'if(generation===this.openGeneration)this.prependWindow(pending.pages.reverse().flat())}}})();' +
+  'return this.jumpPromise}' + ACCEPT_ANCHOR + '{default:return;}}};';
+
+async function checkPageLease(code) {
+  const env = { __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: 'node-lane', __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's' };
+  const Session = new Function('globalThis', 'SessionSeq', code + '\nreturn Session;')(env, value => value);
+  const links = new Function('globalThis', CHAT_LANE_BINDING +
+    'return {bind:__dshmBindLaneRead, readers:__dshmLaneReads};')(env);
+  const legacy = links.bind({ loadThrough: seq => seq });
+  assert.equal(links.readers.has(legacy), false);
+  assert.equal(legacy(5), 5);
+  for (const scenario of ['cancel', 'keep', 'joined', 'public', 'subagent', 'reopened', 'throw', 'unknown', 'other']) {
+    const session = new Session();
+    const pages = [], published = [];
+    Object.assign(session, {
+      sessionId: scenario === 'other' ? 'elsewhere' : 's', openGeneration: 1, baseSeq: 4,
+      olderRequest: null, jumpPromise: null, consumeOlder() {}, prependWindow: rows => published.push(...rows),
+      sessionAddress: () => ({ kind: scenario === 'subagent' ? 'subagent' : 'session', sessionId: 's' }),
+      events: { async prepend({ beforeSeq }) {
+        pages.push(beforeSeq);
+        await Promise.resolve();
+        const pending = session.pendingHistory;
+        pending.pages.push([--pending.beforeSeq]);
+        if (scenario === 'reopened') session.openGeneration++;
+      } },
+    });
+    const normal = links.bind(session);
+    const lane = links.readers.get(normal);
+    assert.equal(typeof lane, 'function');
+    const owns = () => {
+      if (scenario === 'throw') throw new Error('selector failed');
+      return scenario === 'unknown' ? undefined : scenario === 'keep';
+    };
+    const active = scenario === 'public' ? normal(1, owns) : lane(scenario === 'joined' ? 2 : 1, owns);
+    if (scenario === 'joined') assert.equal(normal(1), active);
+    await active;
+    assert.equal(pages.length, ['cancel', 'reopened'].includes(scenario) ? 1 : 3, scenario);
+    assert.deepEqual(published, scenario === 'reopened' ? [] : scenario === 'cancel' ? [3] : [1, 2, 3]);
+    assert.equal(session.jumpPromise, null);
+  }
+}
+
 async function selfTest() {
-  const fixture = `${SESSION_ANCHOR}${LOAD_ANCHOR}}${ACCEPT_ANCHOR}}`;
+  const originalBinding = CHAT_REGISTER + '}\nconst links={' + CHAT_CALLBACK + 'null};';
+  const bound = patchNodeLaneHistoryBinding(originalBinding);
+  assert.equal(patchNodeLaneHistoryBinding(bound), bound);
+  for (const token of [CHAT_LANE_MARKER, CHAT_LANE_BINDING, CHAT_REGISTER, CHAT_CALLBACK_V3]) {
+    assert.throws(() => patchNodeLaneHistoryBinding(bound.replace(token, '')), /reader binding changed/);
+    assert.throws(() => patchNodeLaneHistoryBinding(bound + token), /reader binding changed/);
+  }
+  assert.throws(() => patchNodeLaneHistoryBinding(originalBinding + CHAT_CALLBACK), /reader binding changed/);
+  assert.throws(() => patchNodeLaneHistoryBinding(originalBinding.replace(CHAT_CALLBACK, '')), /reader binding changed/);
+  await checkLaneHistory();
+  for (const anchor of ["globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ === 'node-lane'",
+    'api.beforeRowsActive() !== true', 'earliest()?.identity !== requested.identity', 'nodeStore.get(row.key) != null']) {
+    const mutant = nativeNodeLaneHistoryHook.replace(anchor, 'false');
+    assert.notEqual(mutant, nativeNodeLaneHistoryHook);
+    await assert.rejects(checkLaneHistory(mutant));
+  }
+  const fixture = LOOP_FIXTURE;
 
   // ── ① 锚点唯一、幂等、fail-loud、原 switch / consumeOlder 逐字保留 ───────
   const patched = nativePluginAssistantHistorySource(fixture);
@@ -533,8 +878,19 @@ async function selfTest() {
   for (const marker of [HELPER_MARKER, LOAD_MARKER, ACCEPT_MARKER]) {
     assert.equal(patched.split(marker).length - 1, 1, `${marker} must appear exactly once`);
   }
-  assert.equal(patched.split('dshmAssistantFullHistory(seq){this.consumeOlder();').length - 1, 1,
-    'the stock method body must be renamed without edits');
+  assert.equal(countHits(patched, LANE_LOAD), 1);
+  await checkPageLease(patched);
+  let previousController = patched;
+  for (const [plain, guarded] of LANE_EDITS) {
+    previousController = previousController.replace(guarded, () => plain);
+    assert.throws(() => nativePluginAssistantHistorySource(patched.replace(guarded, '')), /node-lane|loadThrough/);
+    assert.throws(() => nativePluginAssistantHistorySource(patched + guarded), /node-lane|loadThrough/);
+  }
+  assert.equal(nativePluginAssistantHistorySource(previousController), patched);
+  const unguarded = patched.replace('checkLane()===false', 'false');
+  await assert.rejects(checkPageLease(unguarded), /cancel/);
+  const shared = patched.replace('__dshmLaneLeases.delete(this.pendingHistory);', '');
+  await assert.rejects(checkPageLease(shared), /joined/);
   assert.equal(patched.split('acceptEventChange(change){switch(change.type)').length - 1, 0,
     'the guard must stay before the stock switch');
   assert.equal(patched.split(ACCEPT_GUARD).length - 1, 1,
@@ -1000,7 +1356,7 @@ async function selfTest() {
     }
   }
 
-  console.log('self-test: direct read + failure fallback (stale owner skips) + install throw + dedupe + user-before + legacy guard upgrade passed');
+  console.log('self-test: direct reads, fallback, lane leases, shared callers, re-entry, stale owners and upgrades passed');
 }
 
 const invokedDirectly = process.argv[1] !== undefined

@@ -7,6 +7,8 @@ const pane = new URL('../entry/src/main/ets/desktop/DesktopConversationPane.ets'
 const source = readFileSync(pane, 'utf8').replaceAll('\r', '');
 const methods = [
   'visibleOutlineTurn', 'refreshTurnOutline', 'onNodeLaneSlots', 'clearNodeLaneRects', 'chatNodeKey',
+  'beforeExtent', 'recordBeforeArea', 'releaseBeforeArea', 'acceptNodeBeforeSizes', 'userSlotLayoutId', 'queueBeforeMotion',
+  'isNodeProjectionCurrent', 'acceptNodeProjection', 'resetNodeProjection', 'projectedNodeRegions',
   'recordNodeLaneStepRect', 'queueNodeLanePublish', 'writeNodeLaneRect', 'shiftNodeLaneRects',
   'publishNodeLaneRects', 'aboutToDisappear'
 ].map(name => {
@@ -18,18 +20,23 @@ const methods = [
 
 async function check(code) {
   let serializations = 0;
+  const frames = new Map();
+  let timerId = 0;
   const noop = () => {};
   const Pane = runInNewContext(stripTypeScriptTypes('class Pane {\n' + code + '\n}\nPane'), {
     DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE: 'node-lane',
+    Speaker: { USER: 'user' },
     JSON: { stringify(data) { serializations++; return JSON.stringify(data); } },
     desktopTurnOutlineItems: (_, entries) => entries,
-    clearTimeout: noop, releaseDesktopHoverPointer: noop
+    setTimeout: fn => { frames.set(++timerId, fn); return timerId; },
+    clearTimeout: id => frames.delete(id), releaseDesktopHoverPointer: noop
   });
   const p = Object.assign(new Pane(), {
     outlineWide: true, visibleTranscript: [], snapshot: {}, outlineHeight: 400,
     sessionId: 'a', nodeSeatSession: '', nodeSeatRects: new Map(), nodeGeometryJson: '',
     nodePaneX: 0, nodePaneY: 0, nodePaneMeasured: true, userNodeProbeAvailable: () => true,
     nodeCommandEnabled: false, nodeToolEnabled: false, nodePublishPending: false,
+    nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), beforeMotionTimer: -1,
     stopSequence: { reset: noop }, closeSessionTitleContext: noop, resetComposerEnter: noop,
     cancelConversationWidth: noop, closeSessionPanelOverlay: noop, resetComposerVoiceActivity: noop,
     closeTeamDialog: noop, cancelSlashRefresh: noop, cancelReferenceLookup: noop
@@ -90,19 +97,117 @@ async function check(code) {
   p.aboutToDisappear();
   await Promise.resolve();
   assert.equal(p.nodeGeometryJson, '', 'pane teardown');
+
+  const before = 'conversation.chat.user.before';
+  const key = '13:input-messageraw:id';
+  const user = { humanPrompt: true, originalUserMessageId: 'raw:id', message: { id: 'ev-1', speaker: 'user' },
+    sequence: 5, turn: 2 };
+  Object.assign(p, {
+    sessionId: 's', snapshot: { sessionId: 's' }, nodeSeatSession: 's', projectedNodeKeys: [],
+    projectedNodeHeights: new Map(), projectedNodeGeometry: '', nodeSeatRects: new Map(), nodeGeometryJson: '',
+    nodePaneX: 10, nodePaneY: 20, nodePaneMeasured: true, outlineHeight: 450,
+    showsOriginalUserBefore: () => true, regionBodyReplacesNative: () => false
+  });
+  const area = (x, y, width, height) => ({ globalPosition: { x, y }, width, height });
+  const full = area(20, 65, 480, 60);
+  const measure = item => p.recordBeforeArea('s', item, false, full, false);
+  p.recordBeforeArea('other', user, false, full, false);
+  p.recordBeforeArea('s', user, true, full, false);
+  for (const bad of [{ inheritedHistory: true }, { humanPrompt: false }, { sequence: -1 }, { turn: 0.5 },
+    { originalUserMessageId: '' }, { message: { id: 'ev-1', speaker: 'agent' } }]) measure({ ...user, ...bad });
+  p.snapshot.coldPaint = true;
+  measure(user);
+  p.snapshot.coldPaint = false;
+  assert.equal(p.nodeSeatRects.size, 0, 'only a durable authenticated user target may be measured');
+  measure(user);
+  await Promise.resolve();
+  assert.equal(p.nodeGeometryJson, '', 'no geometry before registration');
+  p.onNodeLaneSlots('s', [before]);
+  const first = p.nodeGeometryJson;
+  const probe = JSON.parse(first).rects[0];
+  const samples = serializations;
+  for (let tick = 0; tick < 480; tick++) p.shiftNodeLaneRects(tick % 2 === 0 ? 1 : -1);
+  assert.equal(serializations, samples, 'pure motion of hidden measurements must not republish geometry');
+  assert.deepEqual(probe, { key, turn: 2, seq: 5, x: 10, y: 45, width: 480, height: 1, maxWidth: 480, measureOnly: true });
+  assert.equal(p.beforeExtent(user, false, false), 0);
+  p.acceptNodeProjection('s', [key], first, [0], true);
+  assert.equal(p.projectedNodeKeys.length, 0, 'measurement must not receive hits');
+  const natural = { key, turn: 2, seq: 5, width: 120, height: 28 };
+  p.acceptNodeBeforeSizes('other', first, [natural]);
+  p.acceptNodeBeforeSizes('s', first, [{ ...natural, seq: 6 }, { ...natural, turn: 3 }, { ...natural, width: 481 }]);
+  assert.equal(p.beforeExtent(user, false, false), 0, 'wrong user identity or oversized measurement');
+  p.acceptNodeBeforeSizes('s', first, [natural]);
+  assert.equal(p.beforeExtent(user, false, false), 28, 'one natural row');
+  const applied = p.nodeBeforeSizes;
+  p.acceptNodeBeforeSizes('s', first, [natural]);
+  assert.equal(p.nodeBeforeSizes, applied, 'no duplicate natural-size state writes');
+  p.recordBeforeArea('s', user, false, area(380, 65, 120, 28), true);
+  await Promise.resolve();
+  const placed = p.nodeGeometryJson;
+  const hit = JSON.parse(placed).rects[0];
+  assert.deepEqual(hit, { ...probe, x: 370, width: 120, height: 28, measureOnly: false });
+  p.acceptNodeProjection('s', [key], placed, [0], true);
+  assert.equal(p.isNodeProjectionCurrent('s', placed, [hit]), true);
+  assert.equal(p.isNodeProjectionCurrent('s', placed, [{ ...hit, seq: 6 }]), false, 'wrong hit identity');
+  assert.deepEqual(JSON.parse(JSON.stringify(p.projectedNodeRegions())), [{ x: 370, y: 45, width: 120, height: 28 }]);
+  p.shiftNodeLaneRects(4);
+  assert.equal(p.projectedNodeKeys.length, 0, 'motion clears hits synchronously');
+  p.acceptNodeProjection('s', [key], placed, [0], true);
+  assert.equal(p.projectedNodeKeys.length, 0, 'in-flight hits during motion');
+  p.shiftNodeLaneRects(-4);
+  assert.equal(frames.size, 1, 'elastic motion batches proposals');
+  assert.equal(p.nodeGeometryJson, placed, 'no extra geometry per delta');
+  const flush = frames.get(p.beforeMotionTimer);
+  frames.clear();
+  flush();
+  assert.notEqual(p.nodeGeometryJson, placed, 'a round trip needs a new layout version');
+  p.acceptNodeBeforeSizes('s', placed, []);
+  assert.equal(p.beforeExtent(user, false, false), 28, 'old sizes cannot withdraw the current row');
+  assert.equal(p.isNodeProjectionCurrent('s', placed, [hit]), false);
+  p.acceptNodeProjection('s', [key], p.nodeGeometryJson, [0], true);
+  measure(user);
+  p.shiftNodeLaneRects(100);
+  assert.equal(frames.size, 1, 'confirmed partial user row remains mounted');
+  frames.get(p.beforeMotionTimer)();
+  frames.clear();
+  const retained = JSON.parse(p.nodeGeometryJson).rects[0];
+  assert.deepEqual(retained, { ...probe, y: 0 }, 'partial user row keeps the same inert owner');
+  p.acceptNodeProjection('s', [key], p.nodeGeometryJson, [0], true);
+  assert.equal(p.projectedNodeKeys.length, 0, 'offscreen decorations cannot acquire hits');
+  assert.equal(p.beforeExtent(user, false, false), 28, 'partial row keeps its reserved height');
+  p.shiftNodeLaneRects(-100);
+  frames.get(p.beforeMotionTimer)();
+  frames.clear();
+  assert.deepEqual(JSON.parse(p.nodeGeometryJson).rects[0], hit, 'same owner returns to its measured position');
+  p.shiftNodeLaneRects(106);
+  assert.equal(p.nodeBeforeSizes.size, 0, 'offscreen clears measured height');
+  assert.equal(p.nodeGeometryJson, '', 'offscreen clears before coordinates');
+  measure(user);
+  await Promise.resolve();
+  p.acceptNodeBeforeSizes('s', p.nodeGeometryJson, [natural]);
+  p.onNodeLaneSlots('s', []);
+  assert.equal(p.beforeExtent(user, false, false), 0, 'before withdrawal');
+  assert.equal(p.nodeGeometryJson, '');
+  p.releaseBeforeArea('s', user);
+  assert.equal(p.nodeSeatRects.size, 0);
 }
 
 await check(methods);
 if (process.argv.includes('--self-test')) {
   const mutations = [
+    ['hit.seq === rect.seq', 'true', /wrong hit identity/],
+    ['row.confirmed = true;', 'row.confirmed = false;', /confirmed partial user row/],
+    ['size.width > (rect.maxWidth ?? 0)', 'false', /oversized measurement/],
+    ['geometry !== this.nodeGeometryJson || !this.nodeBeforeEnabled', 'false || !this.nodeBeforeEnabled', /old sizes/],
     ['<= this.outlineFirstVisible', '< this.outlineFirstVisible', /outline anchor/],
     ['this.queueNodeLanePublish();', 'this.publishNodeLaneRects();', /one serialization/],
-    ['if (this.nodeCommandEnabled || this.nodeToolEnabled) { this.publishNodeLaneRects(); }',
-      'if (this.nodeCommandEnabled || this.nodeToolEnabled) { this.queueNodeLanePublish(); }', /synchronous scroll/],
+    ['if (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) { this.publishNodeLaneRects(); }',
+      'if (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) { this.queueNodeLanePublish(); }', /synchronous scroll/],
     ['rect.y - offset', 'rect.y + offset', /late registration/],
     ['aboutToDisappear(): void {\n    this.nodePublishPending = false;', 'aboutToDisappear(): void {', /pane teardown/]
   ];
   for (const [before, after, expected] of mutations) {
+    assert.ok(methods.includes(before), 'missing mutation target ' + before);
     await assert.rejects(check(methods.replaceAll(before, after)), expected);
   }
   console.log('Rejected ' + mutations.length + ' layout regressions');

@@ -44,7 +44,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_DOCK, DESKTOP_NATIVE_PLUGIN_MODE_CO
   DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS, desktopNativePluginAssistantTargetJson,
   DesktopNativePluginSurface, desktopNativePluginTarget } from './DesktopNativePluginSurface';
 import { DesktopConversationRegionSurface } from './DesktopConversationRegionSurface';
-import type { DesktopNativePluginMenuItem, DesktopNativeNodeSeatRect } from './DesktopNativePluginSurface';
+import type { DesktopNativeBeforeSize, DesktopNativePluginMenuItem, DesktopNativeNodeSeatRect } from './DesktopNativePluginSurface';
 import { desktopFileName, DesktopChangeTarget } from './DesktopArtifacts';
 import { DesktopReplyFileVocabulary } from './DesktopReplyFileMentions';
 import { DesktopHostActions } from './DesktopHostActions';
@@ -261,6 +261,12 @@ interface DesktopNodeLaneRect {
   y: number;
   width: number;
   height: number;
+  turn?: number;
+  seq?: number;
+  maxWidth?: number;
+  measureOnly?: boolean;
+  ownerHeight?: number;
+  confirmed?: boolean;
 }
 
 export interface DesktopComposerSkinLaceProps {
@@ -436,10 +442,7 @@ export struct DesktopConversationPane {
   /** 打开已完成回复的整段原版渲染；参数与 onAssistantActions 相同，由 Workspace 接线。 */
   onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number, endSeq: number) => void =
     (_sessionId: string, _messageId: string, _turn: number, _endSeq: number): void => {};
-  /** 打开用户消息之前的原版插件扩展；messageId 必须是消息事件里的真实 id（不是合成行 id）。 */
   @Prop userSlotProjection: DesktopUserSlotProjection | undefined = undefined;
-  onOriginalUserBefore: (sessionId: string, messageId: string, turn: number, seq: number) => void =
-    (_sessionId: string, _messageId: string, _turn: number, _seq: number): void => {};
   /**
    * 用户消息子槽（images / content / text / text-node）：同一权威 user 消息 id 与
    * turn / seq，只多一个精确模式；由 Workspace 挂到对应的原生浮层挂载点。
@@ -533,6 +536,8 @@ export struct DesktopConversationPane {
   @State private projectedNodeHeights: Map<string, number> = new Map<string, number>();
   @State private nodeCommandEnabled: boolean = false;
   @State private nodeToolEnabled: boolean = false;
+  @State private nodeBeforeEnabled: boolean = false;
+  @State private nodeBeforeSizes: Map<string, DesktopNativeBeforeSize> = new Map<string, DesktopNativeBeforeSize>();
   /**
    * 用户节点族（`user-node`）在**当前会话**真实注册的**逐槽槽名**：只由本面板那块
    * `conversation-node` 注册探针上报（`onNodeSlots` 给族、`onSeatSlotNames` 给逐槽槽名）。
@@ -546,6 +551,7 @@ export struct DesktopConversationPane {
   private userNodeSlotsSession: string = '';
   private nodeSeatRects: Map<string, DesktopNodeLaneRect> = new Map<string, DesktopNodeLaneRect>();
   private nodePublishPending: boolean = false;
+  private beforeMotionTimer: number = -1;
   private nodeSeatSession: string = '';
   private nodePaneX: number = 0;
   private nodePaneY: number = 0;
@@ -1205,6 +1211,7 @@ export struct DesktopConversationPane {
 
   aboutToDisappear(): void {
     this.nodePublishPending = false;
+    if (this.beforeMotionTimer >= 0) { clearTimeout(this.beforeMotionTimer); this.beforeMotionTimer = -1; }
     this.stopScheduleWatch?.();
     this.stopScheduleWatch = undefined;
     this.scheduleCatalogOwner = undefined;
@@ -5042,19 +5049,8 @@ export struct DesktopConversationPane {
       this.canProjectUserMessage(originalUser, pendingInbox);
   }
 
-  /** 点击时复核源会话 / 权威 id / turn / seq，再交给 Workspace 用同一条消息 id 打开原版扩展。 */
-  private openOriginalUserBefore(originalUser: DesktopTranscriptItem | undefined, pendingInbox: boolean): void {
-    if (!this.showsOriginalUserBefore(originalUser, pendingInbox) || originalUser === undefined) { return; }
-    const session: string = this.snapshot?.sessionId ?? '';
-    const id: string = originalUser.originalUserMessageId ?? '';
-    const turn: number = originalUser.turn ?? -1;
-    const seq: number = originalUser.sequence;
-    if (session.length === 0 || session !== this.sessionId || id.length === 0 || turn < 0 || seq < 0) { return; }
-    this.onOriginalUserBefore(session, id, turn, seq);
-  }
-
   /**
-   * 用户节点子槽点击：与 `openOriginalUserBefore` 同一套会话 / 权威 id / turn / seq 复核，
+   * 用户节点子槽点击：复核会话 / 权威 id / turn / seq，
    * 只多带一个精确模式；模式合法性由 Workspace 侧再收一次。
    */
   private openOriginalUserSlot(mode: string, originalUser: DesktopTranscriptItem | undefined,
@@ -5278,7 +5274,7 @@ export struct DesktopConversationPane {
     } else if (item.message !== undefined) {
       this.Message(item.message, item.attachments ?? [], item.referenceLabels ?? [],
         row.showReasoning, row.previewReasoning, item.userCopyText ?? '', item.interrupted === true, item.fileMentions,
-        item.assistantBlocks, false, item)
+        item.assistantBlocks, false, item, this.sessionId)
     } else if (item.artifacts !== undefined) {
       DesktopArtifactsPane({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
         directory: this.snapshot?.workingDirectory ?? this.sessionDirectory,
@@ -5641,11 +5637,21 @@ export struct DesktopConversationPane {
   private Message(item: TrajectoryItem, attachments: DesktopMediaAttachment[], referenceLabels: string[],
     showReasoning: boolean, previewReasoning: boolean, userCopyText: string, interrupted: boolean,
     fileMentions?: DesktopReplyFileVocabulary, assistantBlocks?: DesktopSettledAssistantBlock[], pendingInbox: boolean = false,
-    originalUser?: DesktopTranscriptItem) {
+    originalUser?: DesktopTranscriptItem, sourceSession: string = '') {
     // WebUI：assistant 块间距 16px（AssistantMarkdown.module.css:21 的 --dsh-assistant-block-gap）；
     // 用户行外层 .userRow 的 gap 是 6px（MessageItem.module.css:7）。
     Column({ space: item.speaker === Speaker.USER ? 6 : 16 }) {
       if (item.speaker === Speaker.USER) {
+        // The measured row is a sibling of userStack; the existing userRow gap supplies exactly 6vp.
+        if (this.beforeExtent(originalUser, pendingInbox, false) > 0) {
+          Row() {}
+            .width(this.beforeExtent(originalUser, pendingInbox, true))
+            .height(this.beforeExtent(originalUser, pendingInbox, false))
+            .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
+            .onAreaChange((_previous: Area, area: Area): void => {
+              this.recordBeforeArea(sourceSession, originalUser, pendingInbox, area, true);
+            })
+        }
         // .userStack gap：附件 / 气泡 / 引用摘要之间保持 8px（MessageItem.module.css:14）。
         Column({ space: 8 }) {
           if (attachments.length > 0) {
@@ -5697,7 +5703,6 @@ export struct DesktopConversationPane {
           bodySize: this.typography.textSize, locale: this.sessionLocale,
           revealOnHover: this.hoverPointer && this.messageReveal.latestInputId !== item.id,
           messageHovered: this.hoveredRow === item.id || this.touchedActionRow === item.id,
-          showOriginalUserBefore: this.showsOriginalUserBefore(originalUser, pendingInbox),
           // 四个子槽入口逐行按「当前会话真实注册 + 该消息内容」点亮，未注册时整行不存在。
           showUserSlotImages: this.showsOriginalUserSlot(DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
             originalUser, attachments, item.body, pendingInbox),
@@ -5707,7 +5712,6 @@ export struct DesktopConversationPane {
             originalUser, attachments, item.body, pendingInbox),
           showUserSlotTextNode: this.showsOriginalUserSlot(DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE,
             originalUser, attachments, item.body, pendingInbox),
-          onOriginalUserBefore: (): void => this.openOriginalUserBefore(originalUser, pendingInbox),
           onOriginalUserSlot: (mode: string): void => this.openOriginalUserSlot(mode, originalUser, pendingInbox) })
       } else {
         if (assistantBlocks !== undefined) {
@@ -5738,6 +5742,12 @@ export struct DesktopConversationPane {
     }
     .width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() })
     .alignItems(item.speaker === Speaker.USER ? HorizontalAlign.End : HorizontalAlign.Start)
+    .onAreaChange((_previous: Area, area: Area): void => {
+      if (item.speaker === Speaker.USER) { this.recordBeforeArea(sourceSession, originalUser, pendingInbox, area, false); }
+    })
+    .onDisAppear((): void => {
+      if (item.speaker === Speaker.USER) { this.releaseBeforeArea(sourceSession, originalUser); }
+    })
     .onHover((active: boolean): void => {
       if (item.speaker !== Speaker.USER) { return; }
       this.hoverRow(item.id, active);
@@ -6984,6 +6994,9 @@ export struct DesktopConversationPane {
           mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,
           sessionId: this.snapshot?.sessionId ?? '',
           pluginEpoch: this.pluginEpoch,
+          onNodeBeforeSizes: (session: string, geometry: string, sizes: DesktopNativeBeforeSize[]): void => {
+            this.acceptNodeBeforeSizes(session, geometry, sizes);
+          },
           onNodeProjection: (session: string, keys: string[], geometry: string, heights: number[], settled: boolean): void => {
             this.acceptNodeProjection(session, keys, geometry, heights, settled);
           },
@@ -6994,6 +7007,7 @@ export struct DesktopConversationPane {
           .width('100%').height('100%')
           .zIndex(2)
           .hitTestBehavior(this.projectedNodeKeys.length > 0 ? HitTestMode.Default : HitTestMode.None)
+          .accessibilityLevel(this.projectedNodeKeys.length > 0 ? 'auto' : 'no-hide-descendants')
           .responseRegion(this.projectedNodeRegions())
           .mouseResponseRegion(this.projectedNodeRegions())
       }
@@ -7286,10 +7300,124 @@ export struct DesktopConversationPane {
       desktopNativePluginTarget(this.pluginLaunchUrl).length > 0;
   }
 
-  /** 探针持续订阅，只有真实的命令或工具注册才挂载全高页面。 */
+  /** 注册探针只决定是否需要共享通道，命中与布局另行逐条核对。 */
   private nodeLaneAvailable(): boolean {
-    return (this.nodeCommandEnabled || this.nodeToolEnabled) && this.userNodeProbeAvailable() &&
-      !this.showTrajectory && !this.showsNewSessionHero();
+    return (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) && this.userNodeProbeAvailable() &&
+      !this.showTrajectory && !this.showsNewSessionHero() && !this.regionBodyReplacesNative();
+  }
+
+  private beforeExtent(item: DesktopTranscriptItem | undefined, pending: boolean, width: boolean): number {
+    if (!this.nodeBeforeEnabled || item === undefined || !this.showsOriginalUserBefore(item, pending) ||
+      this.regionBodyReplacesNative() || this.showTrajectory) { return 0; }
+    const size = this.nodeBeforeSizes.get(this.chatNodeKey('input-message', item.originalUserMessageId ?? ''));
+    if (size === undefined || size.turn !== item.turn || size.seq !== item.sequence) { return 0; }
+    return width ? size.width : size.height;
+  }
+
+  private releaseBeforeArea(session: string, item: DesktopTranscriptItem | undefined): void {
+    if (!session || session !== this.nodeSeatSession || !item?.originalUserMessageId) { return; }
+    const key = this.chatNodeKey('input-message', item.originalUserMessageId);
+    const rect = this.nodeSeatRects.get(key);
+    if (!rect || rect.turn !== item.turn || rect.seq !== item.sequence) { return; }
+    this.nodeSeatRects.delete(key);
+    this.nodeBeforeSizes.delete(key);
+    if (this.nodeBeforeEnabled) { this.queueNodeLanePublish(); }
+  }
+
+  // The native row supplies the available width and top edge even before a plugin registers.
+  // Only the separately laid out sibling can supply an interactive rectangle.
+  private recordBeforeArea(session: string, item: DesktopTranscriptItem | undefined, pending: boolean,
+    area: Area, placed: boolean): void {
+    if (!session || session !== this.sessionId || this.snapshot?.sessionId !== session || this.showTrajectory ||
+      this.snapshot.coldPaint || this.snapshot.subagent !== undefined || !item ||
+      !this.userSlotLayoutId(item, pending) || !item.originalUserMessageId) { return; }
+    if (!this.nodePaneMeasured) {
+      void Promise.resolve().then((): void => {
+        if (this.nodePaneMeasured) { this.recordBeforeArea(session, item, pending, area, placed); }
+      });
+      return;
+    }
+    const key = this.chatNodeKey('input-message', item.originalUserMessageId);
+    const turn = item.turn ?? -1;
+    const seq = item.sequence;
+    if (key.length > 512 || !Number.isSafeInteger(turn) || turn < 0 || !Number.isSafeInteger(seq) || seq < 0) { return; }
+    if (this.nodeSeatSession !== session) {
+      this.clearNodeLaneRects();
+      this.nodeSeatSession = session;
+    }
+    const previous = this.nodeSeatRects.get(key);
+    const rawWidth = Number(area.width);
+    const width = placed ? Math.round(rawWidth) : Math.min(900, Math.floor(rawWidth));
+    const height = placed ? Math.round(Number(area.height)) : 1;
+    const x = Math.round(Number(area.globalPosition.x) - this.nodePaneX + (placed ? 0 : rawWidth - width));
+    const y = Math.round(Number(area.globalPosition.y) - this.nodePaneY);
+    const confirmed = previous?.confirmed === true && previous.turn === turn && previous.seq === seq && this.nodeBeforeSizes.has(key);
+    const ownerHeight = placed ? (previous?.ownerHeight ?? height) : Math.round(Number(area.height));
+    const visibleHeight = confirmed ? ownerHeight : (placed ? height : (previous?.height ?? 1));
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !(width > 0) || !(height > 0) ||
+      !Number.isFinite(ownerHeight) || !(ownerHeight > 0) ||
+      x + width <= 0 || (this.transcriptWidth > 0 && x >= this.transcriptWidth) ||
+      y + visibleHeight <= 0 || (this.outlineHeight > 0 && y >= this.outlineHeight)) {
+      this.releaseBeforeArea(session, item);
+      return;
+    }
+    const size = this.nodeBeforeSizes.get(key);
+    if (placed) {
+      if (!this.nodeBeforeEnabled || !size || !previous || previous.turn !== turn || previous.seq !== seq ||
+        size.turn !== turn || size.seq !== seq || width !== size.width || height !== size.height ||
+        width > (previous.maxWidth ?? 0)) { return; }
+    } else if (size !== undefined) {
+      if (size.turn === turn && size.seq === seq && previous && previous.maxWidth === width) {
+        previous.ownerHeight = ownerHeight;
+        return;
+      }
+      this.nodeBeforeSizes.delete(key);
+    }
+    if (previous && previous.turn === turn && previous.seq === seq && previous.measureOnly === !placed &&
+      previous.x === x && previous.y === y && previous.width === width && previous.height === height) { return; }
+    this.nodeSeatRects.set(key, { key: key, turn: turn, seq: seq, x: x, y: y, width: width, height: height,
+      maxWidth: placed ? previous?.maxWidth : width, measureOnly: !placed, ownerHeight: ownerHeight,
+      confirmed: placed && confirmed });
+    if (placed && previous?.measureOnly === false && previous.width === width && previous.height === height &&
+      !this.nodeCommandEnabled && !this.nodeToolEnabled && (y + height > 0 || previous.y + height > 0)) {
+      this.queueBeforeMotion();
+      return;
+    }
+    if (this.nodeBeforeEnabled) { this.queueNodeLanePublish(); }
+  }
+
+  // 弹性滚动中，同一帧既有 List 增量也有前置行的全局实测。先交还命中，再按最后
+  // 一份实测发版；即使在同帧回到原位，也不能接受移动前的在途回执。
+  private queueBeforeMotion(): void {
+    if (this.beforeMotionTimer >= 0) { return; }
+    this.nodePublishPending = false;
+    this.projectedNodeGeometry = '';
+    if (this.projectedNodeKeys.length > 0) { this.projectedNodeKeys = []; }
+    this.beforeMotionTimer = setTimeout((): void => {
+      this.beforeMotionTimer = -1;
+      this.publishedNodeLayout = [];
+      this.publishNodeLaneRects();
+    }, 16);
+  }
+
+  private acceptNodeBeforeSizes(session: string, geometry: string, sizes: DesktopNativeBeforeSize[]): void {
+    if (this.beforeMotionTimer >= 0 || !session || session !== this.sessionId || session !== this.snapshot?.sessionId ||
+      !geometry || geometry !== this.nodeGeometryJson || !this.nodeBeforeEnabled || this.nodeSeatSession !== session) { return; }
+    const next = new Map<string, DesktopNativeBeforeSize>();
+    for (const size of sizes) {
+      const rect = this.nodeSeatRects.get(size.key);
+      if (!rect || rect.turn !== size.turn || rect.seq !== size.seq || size.width > (rect.maxWidth ?? 0) ||
+        !this.publishedNodeLayout.some((row: DesktopNodeLaneRect): boolean =>
+          row.key === size.key && row.turn === size.turn && row.seq === size.seq)) { continue; }
+      next.set(size.key, size);
+    }
+    let changed: boolean = next.size !== this.nodeBeforeSizes.size;
+    next.forEach((size: DesktopNativeBeforeSize, key: string): void => {
+      const old = this.nodeBeforeSizes.get(key);
+      if (!old || old.turn !== size.turn || old.seq !== size.seq ||
+        old.width !== size.width || old.height !== size.height) { changed = true; }
+    });
+    if (changed) { this.nodeBeforeSizes = next; }
   }
 
   /** 位置变化立即交还原生操作。等待重测期间保留高度，防止扩展行在两种高度间振荡。 */
@@ -7305,7 +7433,7 @@ export struct DesktopConversationPane {
 
   private acceptNodeProjection(session: string, keys: string[], geometry: string, heights: number[],
     settled: boolean): void {
-    if (session.length === 0 || session !== this.sessionId || session !== this.snapshot?.sessionId ||
+    if (this.beforeMotionTimer >= 0 || session.length === 0 || session !== this.sessionId || session !== this.snapshot?.sessionId ||
       geometry !== this.nodeGeometryJson) { return; }
     const accepted: string[] = [];
     const measured = new Map<string, number>();
@@ -7313,8 +7441,18 @@ export struct DesktopConversationPane {
       for (let index = 0; index < keys.length && index < 32; index++) {
         const key: string = keys[index];
         if (!this.nodeSeatRects.has(key) || accepted.includes(key)) { continue; }
+        const before = this.nodeBeforeEnabled && key.startsWith('13:input-message');
         if (!(this.nodeCommandEnabled && key.startsWith('7:command')) &&
-          !(this.nodeToolEnabled && key.startsWith('9:tool-call'))) { continue; }
+          !(this.nodeToolEnabled && key.startsWith('9:tool-call')) && !before) { continue; }
+        if (before) {
+          const row = this.nodeSeatRects.get(key);
+          const size = this.nodeBeforeSizes.get(key);
+          if (!row || row.measureOnly !== false || !size || size.turn !== row.turn || size.seq !== row.seq ||
+            row.width !== size.width || row.height !== size.height || row.y + row.height <= 0 ||
+            !this.publishedNodeLayout.some((r: DesktopNodeLaneRect): boolean =>
+              r.key === key && r.turn === size.turn && r.seq === size.seq && r.measureOnly === false)) { continue; }
+          row.confirmed = true;
+        }
         accepted.push(key);
         const height: number = heights[index] ?? 0;
         if (Number.isFinite(height) && height > 0) { measured.set(key, Math.min(720, Math.ceil(height))); }
@@ -7339,6 +7477,7 @@ export struct DesktopConversationPane {
     return hits.every((hit: DesktopNativeNodeSeatRect, index: number): boolean => {
       const rect = this.nodeSeatRects.get(hit.key);
       return rect !== undefined && hit.key === this.projectedNodeKeys[index] &&
+        hit.turn === rect.turn && hit.seq === rect.seq && hit.measureOnly !== true &&
         hit.x === rect.x && hit.y === rect.y && hit.width === rect.width && hit.height === rect.height;
     });
   }
@@ -7362,8 +7501,11 @@ export struct DesktopConversationPane {
 
   private resetNodeLaneSlots(): void {
     this.nodePublishPending = false;
+    if (this.beforeMotionTimer >= 0) { clearTimeout(this.beforeMotionTimer); this.beforeMotionTimer = -1; }
     this.nodeCommandEnabled = false;
     this.nodeToolEnabled = false;
+    this.nodeBeforeEnabled = false;
+    if (this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
   }
 
@@ -7372,7 +7514,10 @@ export struct DesktopConversationPane {
     const command: boolean = names.includes('conversation.chat.commandview');
     const tool: boolean = names.includes('tool.call.toolview') || names.includes('tool.call.images') ||
       names.includes('tool.view.cordis');
-    if (command === this.nodeCommandEnabled && tool === this.nodeToolEnabled) { return; }
+    const before = names.includes('conversation.chat.user.before');
+    if (command === this.nodeCommandEnabled && tool === this.nodeToolEnabled && before === this.nodeBeforeEnabled) { return; }
+    this.nodeBeforeEnabled = before;
+    if (!before && this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     this.nodeCommandEnabled = command;
     this.nodeToolEnabled = tool;
     // 行未移动时不会再次触发 onAreaChange。仅撤回页面载荷，晚注册时重用原生实测值。
@@ -7382,6 +7527,8 @@ export struct DesktopConversationPane {
   /** 清空原位几何：换会话 / 撤通道 / 视图切换都走这里，绝不留旧坐标。 */
   private clearNodeLaneRects(): void {
     this.nodePublishPending = false;
+    if (this.beforeMotionTimer >= 0) { clearTimeout(this.beforeMotionTimer); this.beforeMotionTimer = -1; }
+    if (this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     this.nodeSeatRects.clear();
     this.nodeSeatSession = '';
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
@@ -7448,7 +7595,7 @@ export struct DesktopConversationPane {
 
   /** 同一同步布局批次只序列化一次。滚动、注册变化仍同步发布并取消待发批次。 */
   private queueNodeLanePublish(): void {
-    if (this.nodePublishPending) { return; }
+    if (this.nodePublishPending || this.beforeMotionTimer >= 0) { return; }
     this.nodePublishPending = true;
     void Promise.resolve().then((): void => {
       if (this.nodePublishPending) { this.publishNodeLaneRects(); }
@@ -7503,15 +7650,27 @@ export struct DesktopConversationPane {
     if (!Number.isFinite(offset) || offset === 0) { return; }
     if (this.nodeSeatRects.size === 0 && this.nodeGeometryJson.length === 0) { return; }
     const limit = this.outlineHeight;
+    let beforeMoved = false;
+    let beforeClipped = false;
     this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect, id: string): void => {
       const y: number = rect.y - offset;
-      if (y + rect.height <= 0 || (limit > 0 && y >= limit)) {
+      const visibleHeight = rect.confirmed ? (rect.ownerHeight ?? rect.height) : rect.height;
+      if (y + visibleHeight <= 0 || (limit > 0 && y >= limit)) {
         this.nodeSeatRects.delete(id);
+        if (rect.measureOnly !== undefined) {
+          this.nodeBeforeSizes.delete(id);
+          beforeClipped = true;
+        }
         return;
       }
+      if (rect.measureOnly === false && (rect.y + rect.height > 0 || y + rect.height > 0)) { beforeMoved = true; }
       rect.y = y;
     });
-    if (this.nodeCommandEnabled || this.nodeToolEnabled) { this.publishNodeLaneRects(); }
+    if (this.nodeBeforeEnabled && !this.nodeCommandEnabled && !this.nodeToolEnabled && beforeMoved && !beforeClipped) {
+      this.queueBeforeMotion();
+      return;
+    }
+    if (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) { this.publishNodeLaneRects(); }
   }
 
   /**
@@ -7520,8 +7679,13 @@ export struct DesktopConversationPane {
    */
   private publishNodeLaneRects(): void {
     this.nodePublishPending = false;
+    if (this.beforeMotionTimer >= 0) {
+      clearTimeout(this.beforeMotionTimer);
+      this.beforeMotionTimer = -1;
+      this.publishedNodeLayout = [];
+    }
     // 会话切换的保护：表里若是上一个会话的矩形，宁可推空也不把它挂到新会话上。
-    if ((!this.nodeCommandEnabled && !this.nodeToolEnabled) || this.nodeSeatSession !== this.sessionId) {
+    if ((!this.nodeCommandEnabled && !this.nodeToolEnabled && !this.nodeBeforeEnabled) || this.nodeSeatSession !== this.sessionId) {
       if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
       return;
     }
@@ -7530,6 +7694,28 @@ export struct DesktopConversationPane {
     const rows: DesktopNodeLaneRect[] = [];
     this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect): void => {
       if (rows.length >= 32) { return; }
+      if (this.nodeBeforeEnabled && rect.key.startsWith('13:input-message') && rect.measureOnly !== undefined) {
+        if (this.outlineHeight > 0 && rect.y >= this.outlineHeight) { return; }
+        if (rect.y + rect.height <= 0) {
+          // 只让曾获正式命中的行在仍可见的原生区域维持测量。复用同一组件，但不可见、不可点击。
+          if (rect.confirmed && this.nodeBeforeSizes.has(rect.key) && rect.maxWidth && rect.y + (rect.ownerHeight ?? 0) > 0) {
+            rows.push({ key: rect.key, turn: rect.turn, seq: rect.seq, x: rect.x + rect.width - rect.maxWidth,
+              y: 0, width: rect.maxWidth, height: 1, maxWidth: rect.maxWidth, measureOnly: true });
+          }
+          return;
+        }
+        // 即使上次的占位还没完成卸载布局，重新注册后也必须从测量阶段开始。
+        if (!rect.measureOnly && rect.maxWidth && !this.nodeBeforeSizes.has(rect.key)) {
+          rect.x += rect.width - rect.maxWidth;
+          rect.width = rect.maxWidth;
+          rect.height = 1;
+          rect.measureOnly = true;
+          rect.confirmed = false;
+        }
+        rows.push({ key: rect.key, turn: rect.turn, seq: rect.seq, x: rect.x, y: rect.y,
+          width: rect.width, height: rect.height, maxWidth: rect.maxWidth, measureOnly: rect.measureOnly });
+        return;
+      }
       if (!(command && rect.key.startsWith('7:command')) &&
         !(tool && rect.key.startsWith('9:tool-call'))) { return; }
       rows.push({ key: rect.key, x: rect.x, y: rect.y, width: rect.width, height: rect.height });
@@ -7538,8 +7724,11 @@ export struct DesktopConversationPane {
     if (this.nodeGeometryJson.length > 0 && rows.length === this.publishedNodeLayout.length &&
       rows.every((row: DesktopNodeLaneRect, i: number): boolean => {
         const old = this.publishedNodeLayout[i];
-        return row.key === old.key && row.x === old.x && row.y === old.y &&
-          row.width === old.width && row.height === old.height;
+        // A transparent, unplaced measurement has no hit coordinates. Its first visible
+        // position stays valid until the owner, available width or placement changes.
+        return row.key === old.key && (row.measureOnly === true || (row.x === old.x && row.y === old.y)) &&
+          row.width === old.width && row.height === old.height && row.turn === old.turn && row.seq === old.seq &&
+          row.maxWidth === old.maxWidth && row.measureOnly === old.measureOnly;
       })) { return; }
     this.publishedNodeLayout = rows;
     this.nodeLayoutRevision = (this.nodeLayoutRevision || 0) + 1;

@@ -69,7 +69,16 @@ const REVIEWED = new Map([
     ['packed-before-footer-isolation', 'f5e1a1014035a32ed19a6d041d00003b335c0f4137032a398b2de72e83613ea9',
       '18972d84d034881ae0a875358080b7372cbe6a83a5fa7eb0c3386f2b457c5bfc'],
     // The footer document skips the input overlay. Chat and disclosure anchors are unchanged.
-    ['packed', 'f5e1a1014035a32ed19a6d041d00003b335c0f4137032a398b2de72e83613ea9',
+    ['packed-before-inline-attribution', 'f5e1a1014035a32ed19a6d041d00003b335c0f4137032a398b2de72e83613ea9',
+      'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
+    // Only the authenticated lane renders the user attribution chain above a native bubble.
+    ['packed-before-body-owner', 'b07ca96a5aed3070a46804282db9ec3ae03044044fdfe84936cac87fe5715784',
+      'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
+    // A preloaded conversation body cannot select the chain before handoff from the lane.
+    ['packed-before-history-lease', '81a0ffa8e7ed2a646f159b7500d7a9d83c005bdcfc6c2a60f66b15398f676c03',
+      'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
+    // Dedicated node-lane paging rechecks row ownership between pages. Disclosure rendering is unchanged.
+    ['packed', '8c5aa3562c6e3873a27a8dbc7bbf7d71f2a1c3bbd347a4d2cde997feaa374d85',
       'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
   ]],
 ])

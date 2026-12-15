@@ -3684,24 +3684,6 @@ struct DesktopWorkspace {
     this.openAssistantActions(session, messageId, turn, endSeq, undefined, true);
   }
 
-  /**
-   * 页面代理的「原版用户消息前段」回调：与助手渲染共用同一份插件壳与精确目标。
-   * 已有浮层目标时不抢占；每次都重新校验会话仍是当前真实会话、目标字段合法、
-   * 快照不在加载中且不是子会话，关闭后由浮层通用路径回到原生会话。
-   */
-  private openOriginalUserBefore(session: string, messageId: string, turn: number,
-    seq: number): void {
-    if (session.length === 0 || messageId.length === 0 || turn < 0 || seq < 0 ||
-      this.pluginShellTarget.length !== 0 || !this.pluginShellAvailable(session)) { return; }
-    const snapshot = this.workbenchSnapshot();
-    if (snapshot === undefined || snapshot.sessionId !== session || snapshot.loading ||
-      snapshot.subagent !== undefined) { return; }
-    const target: string = desktopNativePluginAssistantTargetJson(messageId, turn, seq);
-    if (target.length === 0) { return; }
-    this.openPluginShellTarget(target, 'user-before', session, false, messageId,
-      DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE);
-  }
-
   /** Web 目标用事件 data.id，ArkUI 布局用消息行 id。只允许同会话的唯一正式用户行完成映射。 */
   private userSlotAnchorId(snapshot: DesktopConversationSnapshot, messageId: string, turn: number, seq: number): string {
     if (snapshot.coldPaint || snapshot.sessionId.length === 0 || snapshot.sessionId !== this.sessionId ||
@@ -12321,10 +12303,6 @@ struct DesktopWorkspace {
             onOriginalAssistantRender: (sessionId: string, messageId: string, turn: number,
               endSeq: number): void => {
               this.onOriginalAssistantRender(sessionId, messageId, turn, endSeq);
-            },
-            onOriginalUserBefore: (sessionId: string, messageId: string, turn: number,
-              seq: number): void => {
-              this.openOriginalUserBefore(sessionId, messageId, turn, seq);
             },
             userSlotProjection: this.pluginShellUserProjection,
             onOriginalUserSlot: (sessionId: string, mode: string, messageId: string, turn: number,

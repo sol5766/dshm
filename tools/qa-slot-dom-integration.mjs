@@ -36,7 +36,7 @@
  *   ④ 把 `boundConversationSessionRoot` 退化成只信注入 ID（不核对真实正文根），必须判红；
  *   ⑤ 放宽唯一目标根要求（严格检查失败后首根匹配即放行），重复目标根必须判红；
  *   ⑥ 忽略正文根归属（根属于别的会话也放行），错根 / 切换必须判红。
- * 六条都判红才算自检有牙；正式断言必须全绿。
+ *   ⑦ 恢复无几何的旧标记，或绕过前置链来源、会话、初测或空内容闸门，必须分别判红。
  * 根判据兼容真实并存：只让唯一可用的目标会话根参与，另一个不同会话的可见根不阻断；
  * 0 个 / 重复目标根（含嵌套重复）拒绝；祖先 hidden / aria-hidden / display:none 排除，
  * 但宿主自己隐藏 body / #root 兼容；座位扫描、可见标记与几何都限定在目标根且用
@@ -45,7 +45,7 @@
  * 【用法】
  *   node tools/qa-slot-dom-integration.mjs             # 检查
  *   node tools/qa-slot-dom-integration.mjs --json      # 机器可读结果
- *   node tools/qa-slot-dom-integration.mjs --self-test # 真实断言 + 六个合成变异体
+ *   node tools/qa-slot-dom-integration.mjs --self-test # 真实断言 + 合成变异
  *
  * 退出码：0 通过；1 判红；3 前置缺失。
  */
@@ -130,13 +130,14 @@ const SEAT_MODES = new Set(CASES.map((testCase) => testCase.mode));
 function makeSlots(registered, moduleId = THIRD_PARTY_MODULE) {
   const names = new Set(registered);
   const calls = [];
-  const row = (name) => ({ module: moduleId, options: { id: name, label: () => name } });
+  const row = (name) => ({ module: moduleId, options: { id: name, label: () => name },
+    ...(name === 'conversation.chat.user.before' ? { select: () => { calls.push('select:' + name); } } : {}) });
   const read = (api, name) => {
     calls.push(`${api}:${name}`);
     return names.has(name) ? [row(name)] : [];
   };
   return {
-    calls,
+    calls, names,
     slots: {
       entriesOfSlot: (name) => read('entriesOfSlot', name),
       entries: (name) => read('entries', name),
@@ -248,7 +249,12 @@ function makeElementNode(entries, computedStyle = { display: 'block' }, spec = {
   const styleProps = new Map();
   const style = {
     setProperty: (name, value) => { styleProps.set(name, String(value)); },
-    removeProperty: (name) => { styleProps.delete(name); return ''; },
+    removeProperty: (name) => {
+      // CSSOM 删除 inset 简写时也会删除其四个长属性。
+      if (name === 'inset') for (const side of ['left', 'right', 'top', 'bottom']) styleProps.delete(side);
+      styleProps.delete(name);
+      return '';
+    },
     getPropertyValue: (name) => (styleProps.has(name) ? styleProps.get(name) : '')
   };
   for (const prop of ['display', 'visibility']) {
@@ -260,6 +266,9 @@ function makeElementNode(entries, computedStyle = { display: 'block' }, spec = {
     });
   }
   const node = {
+    nodeType: 1,
+    dispatchEvent() {},
+    toggleAttribute(name, enabled) { if (enabled) attributes.set(name, ''); else attributes.delete(name); },
     tagName: String(spec.tag ?? 'div').toUpperCase(),
     attributes,
     styleProps,
@@ -319,6 +328,7 @@ function makeElementNode(entries, computedStyle = { display: 'block' }, spec = {
       return null;
     },
     querySelectorAll: (selector) => {
+      if (selector.startsWith(':scope > ')) return node.children.filter(child => child.matches(selector.slice(9)));
       const groups = parseSelector(selector);
       if (groups === null) return [];
       const out = [];
@@ -523,7 +533,7 @@ function boot(source, mode, registered, options = {}) {
       querySelectorAll: dom.querySelectorAll,
       getElementById: dom.getElementById
     },
-    innerWidth: 1200, innerHeight: 800,
+    Event, innerWidth: 1200, innerHeight: 800,
     getComputedStyle: (node) => dom.getComputedStyle(node),
     setTimeout: () => 0,
     clearTimeout: () => {}
@@ -1029,13 +1039,86 @@ function runChecks(source, contract, extra = {}) {
           orphanSeat !== undefined && !orphanSeat.hasAttribute('data-dshm-native-seat-geometry') &&
           orphanSeat.styleProps.size === 0, JSON.stringify(orphanSeat?.styleProps ? [...orphanSeat.styleProps.keys()] : []));
         // 可见标记写的是**规范 kind**（tool-node / command-view），不是 DOM 的 flow-kind。
-        record(`${label}：两族 seat 都挂可见标记`,
+        record(`${label}：两族命中 seat 挂可见标记，未命中行不挂标记`,
           toolSeat !== undefined && commandSeat !== undefined && orphanSeat !== undefined &&
           toolSeat.getAttribute('data-dshm-native-seat-visible') === 'tool-node' &&
-          orphanSeat.getAttribute('data-dshm-native-seat-visible') === 'tool-node' &&
+          !orphanSeat.hasAttribute('data-dshm-native-seat-visible') &&
           commandSeat.getAttribute('data-dshm-native-seat-visible') === 'command-view',
           JSON.stringify(booted.dom.nodes.map((node) => node.getAttribute('data-dshm-native-seat-visible'))));
+        // 原位通道按当前有效几何选座。未入屏的同族行必须等到自己的首个有效矩形。
+        const incoming = { key: ORPHAN_KEY, x: 30, y: 140, width: 224, height: 32 };
+        const enter = booted.api.setNodeGeometryAndSnapshot(geometryOf({ rects: [incoming] }), 'qa-enter');
+        record(label + '：移入视口才接管第三条，原两条同步退出',
+          enter?.nodeGeometryVersion === 'qa-enter' && enter.nodeAnchors.length === 1 &&
+          JSON.stringify(enter.nodeAnchors[0]) === JSON.stringify(incoming) &&
+          orphanSeat.getAttribute('data-dshm-native-seat-visible') === 'tool-node' &&
+          orphanSeat.hasAttribute('data-dshm-native-seat-geometry') && orphanSeat.style.getPropertyValue('top') === '140px' &&
+          [commandSeat, toolSeat].every(seat => !seat.hasAttribute('data-dshm-native-seat-visible') &&
+            !seat.hasAttribute('data-dshm-native-seat-geometry') && seat.styleProps.size === 0));
+        const back = booted.api.setNodeGeometryAndSnapshot(geometryOf(), 'qa-back');
+        record(label + '：回滚恢复两条原命中且第三条不再占位',
+          back?.nodeGeometryVersion === 'qa-back' &&
+          JSON.stringify(sorted(back.nodeAnchors.map(r => r.key))) === JSON.stringify(sorted([TOOL_KEY, COMMAND_KEY])) &&
+          !orphanSeat.hasAttribute('data-dshm-native-seat-visible') &&
+          !orphanSeat.hasAttribute('data-dshm-native-seat-geometry') && orphanSeat.styleProps.size === 0);
       }
+    }
+
+    // 7.3b 真实前置链的槽包装层。尺寸来自渲染盒，只有后续精确回执可接管命中。
+    {
+      const slot = 'conversation.chat.user.before';
+      const key = '13:input-messageQA3';
+      const probe = boot(source, lane.mode, [...allNames, slot], { seats: [...seatSpecs, { kind: 'user', key }] });
+      record(label + '：前置链契约与共享通道一致', contractRow(slot)?.mode === lane.mode && !!probe.api);
+      const seat = nodeOf(probe, key);
+      seat.setAttribute('data-chat-turn', '2');
+      const marker = seat.appendChild(makeElementNode([['data-dshm-native-before-row', ''],
+        ['data-dshm-before-seq', '7'], ['data-dshm-native-plugin-session', QA_SESSION]]));
+      const owner = marker.appendChild(makeElementNode([['data-slot', slot], ['data-plugin', THIRD_PARTY_MODULE]],
+        { display: 'contents' }));
+      const action = owner.appendChild(makeElementNode([], { display: 'inline-flex' }, { tag: 'button' }));
+      Object.defineProperty(owner, 'childNodes', { get: () => owner.children });
+      action.childNodes = action.children;
+      marker.getBoundingClientRect = () => ({ left: parseFloat(marker.style.getPropertyValue('left')),
+        top: parseFloat(marker.style.getPropertyValue('top')), width: 72.3, height: 25.6 });
+      action.getBoundingClientRect = marker.getBoundingClientRect;
+      const row = { key, turn: 2, seq: 7, x: 40, y: 140, width: 73, height: 26, maxWidth: 300, measureOnly: false };
+      const base = geometryOf().rects.slice(0, 2);
+      let version = 0;
+      const push = (...rows) => probe.api?.setNodeGeometryAndSnapshot(geometryOf({ rects: [...base, ...rows] }),
+        'qa-before-' + ++version);
+      const originalOnly = ack => !!ack && JSON.stringify(sorted(ack.nodeAnchors.map(r => r.key))) ===
+        JSON.stringify(sorted([TOOL_KEY, COMMAND_KEY])) && !marker.hasAttribute('data-dshm-before-confirmed');
+      const measured = push({ ...row, width: 300, height: 1, measureOnly: true });
+      record(label + '：前置链初测只回自然尺寸且不占命中', originalOnly(measured) && marker.hasAttribute('inert') &&
+        namesOfKind(measured, 'user-node').join() === slot &&
+        JSON.stringify(measured.nodeBeforeSizes) === JSON.stringify([{ key, turn: 2, seq: 7, width: 73, height: 26 }]));
+      const visible = push(row);
+      const hit = visible?.nodeAnchors.find(r => r.key === key);
+      record(label + '：三族共存且前置链真实命中', visible?.nodeAnchors.length === 3 && hit?.turn === 2 &&
+        hit.seq === 7 && hit.width === 73 && hit.height === 26 && hit.x === 40 && hit.y === 140 &&
+        marker.getAttribute('data-dshm-native-seat-visible') === 'user-before' &&
+        marker.hasAttribute('data-dshm-before-confirmed') && !marker.hasAttribute('inert'));
+      for (const patch of [{ turn: 3 }, { seq: 8 }, { y: 801 }, { key: 'QA3' }, { width: 72 }]) {
+        record(label + '：前置链拒绝错目标或错位置 ' + JSON.stringify(patch), originalOnly(push({ ...row, ...patch })));
+      }
+      record(label + '：前置链拒绝重复矩形', originalOnly(push(row, row)));
+      marker.setAttribute('data-dshm-native-plugin-session', 'other');
+      record(label + '：前置链拒绝跨会话标记', originalOnly(push(row)));
+      marker.setAttribute('data-dshm-native-plugin-session', QA_SESSION);
+      owner.setAttribute('data-plugin', 'other-owner');
+      record(label + '：前置链拒绝错来源', originalOnly(push(row)));
+      owner.setAttribute('data-plugin', THIRD_PARTY_MODULE);
+      action.hidden = true;
+      record(label + '：前置链隐藏按钮不占位', originalOnly(push(row)) && marker.hasAttribute('inert'));
+      action.hidden = false;
+      owner.removeChild(action);
+      record(label + '：前置链空包装不占位', originalOnly(push(row)));
+      owner.appendChild(action);
+      record(label + '：前置链迟到内容恢复', push(row)?.nodeAnchors.length === 3);
+      probe.registry.names.delete(slot);
+      record(label + '：前置链撤销只影响本族', originalOnly(push(row)) && !marker.hasAttribute('data-dshm-native-seat-visible'));
+      record(label + '：前置链注册探针不执行业务', !probe.registry.calls.includes('select:' + slot));
     }
 
     // 7.4 载荷闸门：跨会话 / 跨模式 / 空几何都必须整份不认，绝不拿旧坐标继续拦截指针。
@@ -1278,12 +1361,28 @@ function main() {
       else { console.log(`  ok    变异体：忽略正文根归属 → ${mutated.failures.length} 项判红`); }
     }
 
+    // 每个绕过都必须击中指定判据，不能靠其它用例意外报错算通过。
+    const laneMutants = [
+      ['if (!keys) return queryConversationRoot(root, selector);', 'return queryConversationRoot(root, selector);',
+        '未命中行不挂标记'],
+      ["!modules.has(outlet.getAttribute('data-plugin')) ||", '', '前置链拒绝错来源'],
+      ['node.getAttribute(USER_BEFORE_SESSION_ATTR) !== sessionId ||', '', '前置链拒绝跨会话标记'],
+      ['row.measureOnly || row.width !== width || row.height !== height ||', '', '前置链初测只回自然尺寸'],
+      ['!userTextNodeHasContent(outlet)) continue;', 'false) continue;', '前置链空包装不占位'],
+    ];
+    for (const [guard, replacement, reason] of laneMutants) {
+      const changed = inputs.source.replace(guard, replacement);
+      if (changed === inputs.source || !runChecks(changed, inputs.contract).failures.some(line => line.includes(reason))) {
+        failures.push('变异未命中指定判据 ' + reason);
+      } else console.log('  ok    变异体：' + reason + ' → 判红');
+    }
+
     if (failures.length > 0) {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       for (const line of failures) { console.error(`  · ${line}`); }
       return 1;
     }
-    console.log(`自检通过：正式断言 ${result.checks.length} 项全绿 + 六个合成变异体均判红`);
+    console.log(`自检通过：正式断言 ${result.checks.length} 项全绿 + ${6 + laneMutants.length} 个合成变异体均判红`);
     return 0;
   }
 

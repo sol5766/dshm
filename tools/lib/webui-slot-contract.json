@@ -181,8 +181,9 @@
       "scope": "session",
       "owner": "dsh-client-ui-chat",
       "surface": "native",
-      "mode": "user-before",
-      "note": "用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展"
+      "mode": "node-lane",
+      "anchor": "node-lane: tools/lib/native-plugin-assistant-actions.mjs LaneRow + hostcore/plugins/dshm-native-plugin-surface/lib/client.js createLaneBefore + DesktopNativePluginSurface.ets / DesktopConversationPane.ets",
+      "note": "真实用户消息上方的前置链由共享 node-lane 原位渲染，按会话、权威消息标识、轮次、序号和可见布局核对。无获选内容时不占位。"
     },
     {
       "id": "conversation.chat.user.images",

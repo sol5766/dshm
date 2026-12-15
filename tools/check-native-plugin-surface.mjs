@@ -324,6 +324,41 @@ function surfaceHandshakeFixture(source) {
   return { rig, href, origin, waiting, flush, app, beforeMount, mounted, bounds };
 }
 
+async function checkLaneHandshake(source = nativeSurface) {
+  const { rig, href, waiting, app } = surfaceHandshakeFixture(source);
+  const mode = 'node-lane';
+  const current = rig({ quoted: true });
+  const { page, host } = current;
+  const report = { mode, sessionId: 's', ready: false, error: 'assistant-actions-empty',
+    seatSlotNames: [{ kind: 'user-node', name: 'conversation.chat.user.before' }] };
+  page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = mode;
+  page.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ = 's';
+  let change = {};
+  let pushes = 0;
+  page.__DSHM_NATIVE_PLUGIN_SURFACE__ = { mode, sessionId: 's', snapshot: () => ({ ...report, ...change }),
+    setNodeGeometryAndSnapshot() {} };
+  Object.assign(host, { mode, sessionId: 's', presetSection: '', pluginEpoch: 7,
+    nodeLaneMode: () => true, nodeRects: [], nodeGeometry: '', nodeGeometryPushed: '',
+    nodeGeometryPushedVersion: '', setNodeHitRects() {}, refreshNodeHitRects() {},
+    pushNodeGeometryOnDocument() { pushes++; } });
+  host.onPageBegin({ url: href });
+  for (const bad of [{ sessionId: 'other' }, { mode: 'settings' }, { seatSlotNames: [] },
+    { error: 'assistant-actions-missing' }, { closeRequested: true }]) {
+    change = bad;
+    await current.tick();
+    waiting(current, 'lane must reject ' + JSON.stringify(bad));
+    assert.equal(pushes, 0);
+  }
+  change = {};
+  await current.tick();
+  assert.equal(host.readyDoc, true, 'a bound empty lane must accept geometry without pageEnd');
+  assert.equal(host.bodyReady, false, 'the handshake is not a hit receipt');
+  assert.equal(pushes, 1);
+  host.onPageEnd({ url: href });
+  assert.equal(pushes, 1, 'a delayed pageEnd must not re-send the initial geometry');
+  for (const stop of app.cleanups) stop();
+}
+
 async function checkSettingsHandshake(source = nativeSurface) {
   const { rig, href, origin, waiting, flush, app, beforeMount, mounted, bounds } = surfaceHandshakeFixture(source);
   const options = { snapshot: beforeMount, quoted: true };
@@ -8170,6 +8205,35 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   const lane = { mode: 'node-lane', sessionId: 's', ready: true, nodeAnchorSessionId: 's', nodeGeometryVersion: 'lane-2',
     seatNodes: [seat], seatSlotNames: signal.seatSlotNames, nodeAnchors: [anchor] };
   const projected = read('node-lane', lane);
+  const beforeSize = { key: '13:input-messagea:b', turn: 1, seq: 4, width: 140, height: 28 };
+  const beforeEntry = { kind: 'user-node', name: 'conversation.chat.user.before' };
+  const measured = { ...lane, ready: false, error: 'assistant-actions-empty',
+    seatSlotNames: [beforeEntry], nodeAnchors: [], nodeBeforeSizes: [beforeSize] };
+  const measureReport = read('node-lane', measured);
+  assert.equal(measureReport.ready, false);
+  assert.equal(measureReport.nodeGeometryVersion, 'lane-2', 'bridge must carry measurement version');
+  assert.equal(measureReport.nodeAnchorSessionId, 's', 'bridge must carry measurement session');
+  assert.deepEqual(measureReport.nodeBeforeSizes, [beforeSize], 'bridge must carry unplaced before sizes');
+  const placed = { ...beforeSize, x: 234, y: 12 };
+  assert.deepEqual(read('node-lane', { ...measured, ready: true, error: '', nodeAnchors: [placed] }).nodeAnchors,
+    [placed], 'bridge must retain the message turn and sequence in the second pass');
+  for (const change of [{ key: '4:usera:b' }, { key: '13:input-message' }, { seq: -1 }, { turn: 0.5 },
+    { width: 901 }, { width: 0 }, { height: 721 }, { height: 0 }]) {
+    assert.deepEqual(read('node-lane', { ...measured, nodeBeforeSizes: [{ ...beforeSize, ...change }] }).nodeBeforeSizes, []);
+  }
+  for (const change of [{ nodeAnchorSessionId: 'other' }, { sessionId: 'other' }, { nodeGeometryVersion: '' },
+    { error: 'unregistered' }, { nodeBeforeSizes: [beforeSize, beforeSize] }]) {
+    assert.deepEqual(read('node-lane', { ...measured, ...change }).nodeBeforeSizes, []);
+  }
+  const { parseDesktopNativeNodeGeometry: parseRects } = nodeSnapshotParsers(source, bounds);
+  const beforeProbe = { ...placed, height: 1, width: 384, maxWidth: 384, measureOnly: true };
+  const readRect = r => JSON.parse(JSON.stringify(parseRects(JSON.stringify({
+    sessionId: 's', mode: 'node-lane', rects: [r] }), 's', 'node-lane')));
+  assert.deepEqual(readRect(beforeProbe), [beforeProbe]);
+  for (const change of [{ turn: -1 }, { seq: -1 }, { width: 380 }, { height: 28 }, { measureOnly: undefined },
+    { maxWidth: 901, width: 901 }]) {
+    assert.deepEqual(readRect({ ...beforeProbe, ...change }), [], 'rejected user-before probe');
+  }
   const natural = read('node-lane', { ...lane, nodeAnchors: [{ ...anchor, contentHeight: 81 }] });
   assert.deepEqual(natural.nodeAnchors, [{ ...anchor, contentHeight: 81 }],
     'bridge must carry natural height separately from the measured hit rect');
@@ -10869,6 +10933,7 @@ for (const mode of [undefined, 'settings', 'right-dock', 'main-panel', 'session-
 assert.throws(() => settingsEmbedOnboardingSource('changed upstream selector'));
 check(original);
 await checkSettingsHandshake();
+await checkLaneHandshake();
 await checkUserHandshake();
 await checkUserBeforeHandshake();
 await checkUserBeforeDismiss();
@@ -10899,6 +10964,11 @@ checkUserSlotSurfaces(original);
 checkUserActionProbe(nativeSurface);
 checkForgeReviewEntry(original, nativeSurface, workspacePage);
 checkNodeLaneSurface(original, nativeSurface, conversationPane, processPane);
+checkBeforeLane(original);
+checkLaneIndex(original);
+assert.doesNotMatch(conversationPane + workspacePage +
+  readFileSync(new URL('../entry/src/main/ets/desktop/DesktopUserMessageActions.ets', import.meta.url), 'utf8'),
+  /onOriginalUserBefore|openOriginalUserBefore|showOriginalUserBefore/, 'the inline chain must have no duplicate menu');
 checkNodeProjection();
 await checkImmediateLane();
 checkColdUserSlots();
@@ -10966,6 +11036,25 @@ if (process.argv.includes('--self-test')) {
     const changed = nativeSurface.replace(before, after);
     assert.notEqual(changed, nativeSurface, 'missing user-before dismiss mutant');
     await assert.rejects(checkUserBeforeDismiss(changed), reason);
+  }
+  for (const anchor of ['!modules.has(outlet.getAttribute(\'data-plugin\')) ||',
+    'row.measureOnly || row.width !== width || row.height !== height ||',
+    'node.getAttribute(\'data-dshm-before-seq\') !== String(row.seq)',
+    'seat.getAttribute(\'data-chat-turn\') !== String(row.turn)',
+    '!Number.isFinite(box.left) ||', 'node.toggleAttribute(\'inert\', !confirmed.has(node));']) {
+    const changed = original.replace(anchor, anchor.endsWith('||') || anchor.endsWith(';') ? '' : 'false');
+    assert.notEqual(changed, original, anchor);
+    assert.throws(() => checkBeforeLane(changed), { name: 'AssertionError' }, anchor);
+  }
+  for (const [from, to] of [
+    ['if (observer.takeRecords().length) clear();', ''],
+    ['if (node.isConnected && conversationNodeOwnedByRoot(node, root) &&', 'if (node.isConnected &&'],
+    ['if (index) return index.rows(root, selector, keys);', ''],
+    ['laneIndex?.close();', ''],
+  ]) {
+    const changed = original.replace(from, to);
+    assert.notEqual(changed, original);
+    assert.throws(() => checkLaneIndex(changed), { name: 'AssertionError' }, from);
   }
   const uncheckedBefore = original.replace('if (!userTextNodeHasContent(outlets[0])) return empty();', '');
   assert.notEqual(uncheckedBefore, original);
@@ -12692,8 +12781,12 @@ if (process.argv.includes('--self-test')) {
   expectRed(() => checkNodeLaneSurface(versionGateDropped), /version-less payload/, 'page version gate');
   expectRed(() => checkToolNodeCordisSurface(versionGateDropped), /version-less payload/, 'cordis version gate');
 
-  const misplacedRectAccepted = original.replace('if (rects.has(key)) {', 'if (rects.size > 0) {');
-  assert.ok(misplacedRectAccepted !== original, 'expected the exact rect-key match anchor was not found');
+  // 原位候选索引与最终对位各有一次逐字校验。先恢复全量候选，再模拟旧的错位接管。
+  const allCandidates = original.replace('if (!keys) return queryConversationRoot(root, selector);',
+    'return queryConversationRoot(root, selector);');
+  assert.notEqual(allCandidates, original);
+  const misplacedRectAccepted = allCandidates.replace('if (rects.has(key)) {', 'if (rects.size > 0) {');
+  assert.ok(misplacedRectAccepted !== allCandidates, 'expected the exact rect-key match anchor was not found');
   // 错位 key 一旦被放行，连第一拍「精确 key + 版本」的命中断言都过不去。
   expectRed(() => checkNodeLaneSurface(misplacedRectAccepted),
     /exact core key \+ host version must be accepted/, 'misplaced rect');
@@ -13359,6 +13452,7 @@ function checkNodeProjection(surface = nativeSurface, pane = conversationPane, p
     nodePaneMeasured: true, nodePaneX: 7, nodePaneY: 22, nodeLayoutRevision: 0, projectedNodeGeometry: '',
     nodeSeatRects: new Map([cmd, tool].map(row => [row.key, { ...row }])), outlineHeight: 400,
     projectedNodeKeys: [], projectedNodeHeights: new Map(), nodeCommandEnabled: false, nodeToolEnabled: false,
+    nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), regionBodyReplacesNative: () => false,
     userNodeProbeAvailable: () => true, showsNewSessionHero: () => false,
   });
   assert.match(pane, /@Watch\('resetNodeProjection'\)\s+(?:private )?nodeGeometryJson:/);
@@ -13511,6 +13605,74 @@ function checkNodeProjection(surface = nativeSurface, pane = conversationPane, p
   assert.deepEqual(inspected, ['x'], 'a released tool must accept native clicks again');
 }
 
+function checkBeforeGeometryBridge(surface) {
+  const start = surface.lastIndexOf('if (this.nodeLaneMode()) {', surface.indexOf('const exactLaneSession:'));
+  const consume = methodBodyOf(surface.slice(start), 'if (this.nodeLaneMode()) {');
+  const methods = projectionMethods(surface, ['nodeGeometryScript', 'nodeHitSessionExact', 'publishNodeBeforeSizes',
+    'refreshNodeHitRects', 'setNodeHitRects']);
+  const bounds = Object.fromEntries(Array.from(surface.matchAll(/const ([A-Z_]+): number = (\d+);/g),
+    match => [match[1], Number(match[2])]));
+  const parsers = nodeSnapshotParsers(surface, bounds);
+  const timers = [];
+  const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + methods +
+    '\napply(snapshot){' + consume + '}\n}\nHost'), {
+    ...modeConstants, ...bounds, STATE_READY: 'ready',
+    setTimeout: fn => timers.push(fn), clearTimeout() {}
+  });
+  const sessionId = 's', mode = 'node-lane', origin = 'https://fixture.invalid', href = origin + '/doc';
+  const measure = { key: '13:input-messagea:b', turn: 4, seq: 9, x: 40, y: 28,
+    width: 340, height: 1, maxWidth: 340, measureOnly: true };
+  const natural = { key: measure.key, seq: 9, turn: 4, width: 80, height: 24 };
+  const placed = { ...measure, ...natural, x: 300, measureOnly: false };
+  const sizes = [], hits = [];
+  const host = Object.assign(new Host(), {
+    sessionId, origin, beforeReceiptTimer: -1, beforeReceiptSerial: 0, nodeProjectionPending: false,
+    nodeProjectionHeights: [], nodeHitRects: [], nodeAnchors: [], nodeAnchorSession: '', nodeAnchorVersion: '',
+    onNodeBeforeSizes: (_s, _g, rows) => sizes.push(JSON.parse(JSON.stringify(rows))),
+    onNodeProjection: (_s, keys) => hits.push(Array.from(keys)), isNodeProjectionCurrent: () => true
+  });
+  function deliver(rect, update = {}, url = href) {
+    const geometry = JSON.stringify({ sessionId, mode, rects: [rect] });
+    host.nodeRects = parsers.parseDesktopNativeNodeGeometry(geometry, sessionId, mode);
+    host.nodeGeometryPushed = host.nodeGeometry = geometry;
+    const version = host.nodeGeometryPushedVersion = 'before-' + (timers.length + 1);
+    const api = { mode, sessionId, setNodeGeometryAndSnapshot(payload, stamp) {
+      assert.equal(stamp, version);
+      assert.deepEqual(JSON.parse(JSON.stringify(payload.rects)), [rect]);
+      return { mode, sessionId, ready: !rect.measureOnly, error: rect.measureOnly ? 'assistant-actions-empty' : '',
+        nodeAnchorSessionId: sessionId, nodeGeometryVersion: version, nodeBeforeSizes: [natural],
+        seatSlotNames: [{ kind: 'user-node', name: 'conversation.chat.user.before' }],
+        nodeAnchors: rect.measureOnly ? [] : [placed], ...update };
+    } };
+    const page = { location: { origin, href: url }, __DSHM_NATIVE_PLUGIN_SURFACE__: api };
+    page.window = page.top = page;
+    const raw = runInNewContext(host.nodeGeometryScript(href, version), page, { timeout: 1000 });
+    if (raw) host.apply(parsers.parseDesktopNativePluginSnapshot(raw));
+    return raw;
+  }
+  assert.equal(deliver(measure, {}, origin + '/other'), '');
+  assert.equal(deliver(measure, { nodeGeometryVersion: 'old' }), '');
+  assert.equal(deliver(measure, { nodeAnchorSessionId: 'foreign' }), '');
+  assert.equal(sizes.length, 0);
+  deliver(measure);
+  assert.deepEqual(sizes.at(-1), [natural]);
+  assert.equal(host.nodeHitRects.length, 0);
+  deliver(measure, { ready: true, error: '', nodeAnchors: [{ ...measure }] });
+  assert.equal(host.nodeHitRects.length, 0, 'a one-pixel probe cannot receive interaction');
+  deliver(placed);
+  assert.deepEqual(hits.at(-1), [placed.key]);
+  for (const mismatch of [{ turn: 5 }, { seq: 10 }, { x: 299 }, { height: 22 }]) {
+    deliver(placed, { nodeAnchors: [{ ...placed, ...mismatch }] });
+    assert.equal(host.nodeHitRects.length, 0, 'wrong placement, turn or sequence cannot be actionable');
+    deliver(placed);
+  }
+  timers[0]();
+  assert.equal(host.nodeHitRects.length, 1, 'stale timeout must not retract a newer placement');
+  timers.at(-1)();
+  assert.equal(host.nodeHitRects.length, 0);
+  assert.deepEqual(sizes.at(-1), [], 'timeout must release measured space as well as hits');
+}
+
 function checkNativeLaneRegistration(paneSource, nativeSource) {
   const methods = [
     'nodeLaneAvailable(): boolean', 'resetNodeLaneSlots(): void',
@@ -13523,12 +13685,19 @@ function checkNativeLaneRegistration(paneSource, nativeSource) {
   const pane = Object.assign(new Lane(), {
     sessionId: 's', nodeSeatSession: 's', nodeSeatRects: new Map(rows), nodeGeometryJson: '', nodeLayoutRevision: 0,
     nodeCommandEnabled: false, nodeToolEnabled: false, outlineHeight: 400,
+    nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), regionBodyReplacesNative: () => false,
     userNodeProbeAvailable: () => true, showsNewSessionHero: () => false,
   });
   pane.onNodeLaneSlots('other', ['tool.call.images']);
   assert.equal(pane.nodeLaneAvailable(), false, 'foreign registration must not mount a lane');
   pane.onNodeLaneSlots('s', ['conversation.user.text']);
   assert.equal(pane.nodeLaneAvailable(), false, 'no full page for unrelated registrations');
+  pane.onNodeLaneSlots('s', ['conversation.chat.user.before']);
+  assert.equal(pane.nodeLaneAvailable(), true, 'a before-only registration uses the existing shared lane');
+  pane.regionBodyReplacesNative = () => true;
+  assert.equal(pane.nodeLaneAvailable(), false, 'the full conversation owns the chain during replacement');
+  pane.regionBodyReplacesNative = () => false;
+  pane.onNodeLaneSlots('s', []);
   pane.shiftNodeLaneRects(5);
   pane.shiftNodeLaneRects(5);
   for (const slot of ['conversation.chat.commandview', 'tool.call.images', 'tool.call.toolview', 'tool.view.cordis']) {
@@ -13569,13 +13738,13 @@ function attachLaneContribution(node, slot, module = 'third-party-qa') {
   return wrapper;
 }
 
-function bootNodeLane(source) {
+function bootNodeLane(source, select, MutationObserver) {
   const laneRootRef = {};
   const seat = (kind, key) => {
     const attrs = { 'data-chat-node-key': key, 'data-chat-flow-kind': kind };
     const style = new Map();
     return {
-      attrs,
+      attrs, isConnected: true,
       closest: (selector) => selector === '[data-conversation-content]' ? laneRootRef.root : null,
       style: {
         setProperty: (name, value) => {
@@ -13614,9 +13783,9 @@ function bootNodeLane(source) {
       slots: {
         // 真实台账条目必须带外部 owner；`[{}]` 只表示“有条目”但无来源，按门禁不得算注册。
         entriesOfSlot: (name) => (activeSlots.has(name)
-          ? [{ module: 'third-party-qa', options: {} }] : []),
+          ? [{ module: 'third-party-qa', options: {}, select }] : []),
         entries: (name) => (activeSlots.has(name)
-          ? [{ module: 'third-party-qa', options: {} }] : []),
+          ? [{ module: 'third-party-qa', options: {}, select }] : []),
         subscribe: () => () => {},
       },
     },
@@ -13625,11 +13794,158 @@ function bootNodeLane(source) {
       __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
       setTimeout: () => 1,
       clearTimeout: () => {},
-      innerHeight: 800,
+      innerHeight: 800, innerWidth: 1024, Event, MutationObserver,
     },
     querySelectorAll: laneQuery,
   });
-  return { state, laneRootRef, laneQuery, commandSeat, toolSeat, collisionSeat, tailSeat, activeSlots, commandWrapper };
+  return { state, seat, seats, laneRootRef, laneQuery, commandSeat, toolSeat, collisionSeat, tailSeat, activeSlots, commandWrapper };
+}
+
+function checkLaneIndex(source) {
+  let watch;
+  class Observer {
+    constructor(fn) { this.notify = fn; this.pending = []; }
+    observe(root, options) {
+      if (!options.attributes) return;
+      this.root = root;
+      this.options = options;
+      watch = this;
+    }
+    takeRecords() { return this.pending.splice(0); }
+    disconnect() { this.closed = true; }
+  }
+  const { state, activeSlots, commandSeat, collisionSeat, laneRootRef, commandWrapper } =
+    bootNodeLane(source, undefined, Observer);
+  const doc = state.sandbox.document, root = laneRootRef.root;
+  assert.ok(watch && watch.root === doc && watch.options.subtree && watch.options.childList);
+  for (const name of ['data-conversation-content', 'data-chat-flow-kind', 'data-chat-flow-key', 'data-chat-node-key']) {
+    assert.ok(watch.options.attributeFilter.includes(name), name);
+  }
+  let duplicate = false, scans = 0, irrelevant = 0, revision = 0;
+  const lookup = doc.querySelectorAll, list = root.querySelectorAll, unused = collisionSeat.querySelectorAll;
+  doc.querySelectorAll = selector => {
+    scans++;
+    return duplicate && selector === '[data-conversation-content]' ? [root, root] : lookup(selector);
+  };
+  root.querySelectorAll = selector => { scans++; return list(selector); };
+  collisionSeat.querySelectorAll = selector => { irrelevant++; return unused(selector); };
+  const push = (key = '7:commandc1') => state.api.setNodeGeometryAndSnapshot({
+    sessionId: 's', mode: 'node-lane', rects: [{ key, x: 10, y: 30 + revision, width: 140, height: 28 }],
+  }, 'index-' + ++revision)?.nodeAnchors.length ?? -1;
+  watch.notify();
+  assert.equal(push(), 1);
+  const first = scans;
+  for (let i = 0; i < 24; i++) assert.equal(push(), 1);
+  assert.ok(first > 0 && scans === first && irrelevant === 0, 'scroll must not scan unrelated wrappers or whole trees');
+  duplicate = true;
+  watch.pending.push({ type: 'childList' });
+  assert.equal(push(), -1, 'reject a duplicate root before observer delivery');
+  duplicate = false;
+  watch.pending.push({ type: 'childList' });
+  assert.equal(push(), 1);
+  root.setAttribute('aria-hidden', 'true');
+  assert.equal(push(), -1);
+  root.removeAttribute('aria-hidden');
+  root.setAttribute('data-conversation-session', 'other');
+  assert.equal(push(), -1);
+  root.setAttribute('data-conversation-session', 's');
+  const closest = commandSeat.closest;
+  commandSeat.closest = () => null;
+  assert.equal(push(), 0, 'a reparented command cannot reuse its owner');
+  commandSeat.closest = closest;
+  commandSeat.isConnected = false;
+  assert.equal(push(), 0);
+  commandSeat.isConnected = true;
+  const size = commandWrapper.childElementCount;
+  commandWrapper.childElementCount = 0;
+  assert.equal(push(), 0);
+  commandWrapper.childElementCount = size;
+  activeSlots.delete('conversation.chat.commandview');
+  assert.equal(push(), 0);
+  activeSlots.add('conversation.chat.commandview');
+  assert.equal(push(), 1);
+  commandSeat.attrs['data-chat-node-key'] = '7:commandnext';
+  watch.pending.push({ type: 'attributes' });
+  assert.equal(push('7:commandnext'), 1);
+  assert.equal(push(), 0);
+  for (const stop of state.cleanups) stop();
+  assert.ok(watch.closed, 'the structural observer must be disconnected');
+}
+
+function checkBeforeLane(source) {
+  const key = '13:input-messagem', mode = 'node-lane', sessionId = 's';
+  const name = 'conversation.chat.user.before';
+  let selected = 0, notifications = 0, version = 0;
+  const { state: { api }, activeSlots, seat, seats } = bootNodeLane(source, () => { selected++; });
+  activeSlots.clear();
+  activeSlots.add(name);
+  const row = { key, seq: 7, turn: 2, x: 20, y: 80, width: 42, height: 24, maxWidth: 320, measureOnly: false };
+  const user = seat('user', key), marker = seat('marker', '');
+  user.attrs['data-chat-turn'] = '2';
+  marker.attrs['data-dshm-native-plugin-session'] = 's';
+  marker.attrs['data-dshm-before-seq'] = '7';
+  const button = { nodeType: 1, style: {}, childNodes: [], matches: () => true,
+    getBoundingClientRect: () => ({ width: 41.2, height: 23.6 }), hasAttribute: () => false };
+  let owner = 'third-party-qa', failed = false, offset = 0;
+  const outlet = { nodeType: 1, childNodes: [button], style: { display: 'contents' }, hasAttribute: () => true,
+    getAttribute: attr => attr === 'data-plugin' ? owner : null, querySelector: () => failed ? {} : null };
+  const nodes = [marker], outlets = [outlet];
+  user.querySelectorAll = selector => selector === ':scope > [data-dshm-native-before-row]' ? nodes : [];
+  marker.querySelectorAll = selector => selector === ':scope > [data-slot="conversation.chat.user.before"]' ? outlets : [];
+  marker.toggleAttribute = (attr, flag) => flag ? marker.setAttribute(attr, '') : marker.removeAttribute(attr);
+  marker.dispatchEvent = () => { notifications++; };
+  marker.getBoundingClientRect = () => ({ ...button.getBoundingClientRect(),
+    left: parseFloat(marker.style.get('left')) + offset, top: parseFloat(marker.style.get('top')) });
+  seats.push(user);
+  const push = (...rects) => api.setNodeGeometryAndSnapshot({ sessionId, mode, rects }, 'before-' + ++version);
+  const hit = () => 'data-dshm-before-confirmed' in marker.attrs;
+  const exact = () => api.beforeRowActive(marker, key, 2, 7);
+  const sized = { key, turn: 2, seq: 7, width: 42, height: 24 };
+  let snap = push({ ...row, width: 320, height: 1, measureOnly: true });
+  assert.equal(JSON.stringify(snap.nodeBeforeSizes), JSON.stringify([sized]));
+  assert.ok(exact() && api.beforeRowsActive() && !hit() && 'inert' in marker.attrs && !snap.ready &&
+    !snap.nodeAnchors.length, 'measurement must not expose before actions');
+  assert.equal(api.beforeRowActive(marker, key, 2, 8), false);
+  assert.equal(api.beforeRowActive({}, key, 2, 7), false);
+  snap = push(row);
+  assert.ok(snap.ready && hit() && !('inert' in marker.attrs));
+  assert.equal(JSON.stringify(snap.nodeAnchors), JSON.stringify([{ key, turn: 2, seq: 7, x: 20, y: 80, width: 42, height: 24 }]));
+  assert.equal(api.snapshot().nodeBeforeSizes.length, 1);
+  activeSlots.add('conversation.chat.commandview');
+  const cmd = { key: '7:commandc1', x: 2, y: 20, width: 300, height: 30 };
+  snap = push({ ...row, y: 110 }, cmd);
+  assert.deepEqual(Array.from(snap.nodeAnchors, a => a.key).sort(), [key, cmd.key]);
+  assert.equal(notifications, 1, 'scroll must not restart the before chain');
+  const empty = (...rects) => {
+    const ack = push(...rects);
+    assert.ok(!ack.nodeAnchors.length && !hit(), 'an unconfirmed before row cannot be hit');
+  };
+  empty({ ...row, height: 25 });
+  assert.ok('inert' in marker.attrs);
+  for (offset of [1, NaN]) empty(row);
+  offset = 0;
+  for (const change of [{ seq: 8 }, { turn: 3 }, { key: 'm' }, { x: -50 }, { y: 801 },
+    { seq: '7' }, { maxWidth: 901 }, { measureOnly: undefined }]) {
+    empty({ ...row, ...change });
+    assert.equal(exact(), false, 'incorrect user row identity or bounds');
+  }
+  empty(row, row);
+  marker.attrs['data-dshm-native-plugin-session'] = 'stale';
+  empty(row);
+  marker.attrs['data-dshm-native-plugin-session'] = 's';
+  seats.push(user); empty(row); seats.pop();
+  nodes.push(marker); empty(row); nodes.pop();
+  outlets.push(outlet); empty(row); outlets.pop();
+  owner = 'foreign'; empty(row); owner = 'third-party-qa';
+  failed = true; empty(row); failed = false;
+  button.style.display = 'none'; empty(row); button.style.display = '';
+  outlet.childNodes = []; empty(row); outlet.childNodes = [button];
+  assert.equal(push(row).nodeAnchors.length, 1);
+  activeSlots.delete(name);
+  snap = push(row, cmd);
+  assert.ok(!hit() && !exact() && !api.beforeRowsActive() && !snap.nodeBeforeSizes.length);
+  assert.deepEqual(Array.from(snap.nodeAnchors, a => a.key), [cmd.key]);
+  assert.equal(selected, 0, 'a registration probe must never select the chain');
 }
 
 // Execute the generated ArkWeb push against the real client. Defer only delivery:
@@ -14045,6 +14361,7 @@ function checkNodeLaneSurface(source, nativeSource = nativeSurface, paneSource =
   assert.ok(probe.includes('this.onNodeLaneSlots(session, names);'),
     'the persistent probe must gate the lane with session-bound names');
   checkNativeLaneRegistration(paneSource, nativeSource);
+  checkBeforeGeometryBridge(nativeSource);
   assert.ok(paneSource.includes('  private recordNodeLaneRect(cell: DesktopTranscriptListItem, area: Area): void {'),
     'the pane must record each real row rect from onAreaChange');
   // 命令 / 工具核心 key 编码：`${kind.length}:${kind}${id}`，不再用宿主私有 `command:<会话>:<id>`。

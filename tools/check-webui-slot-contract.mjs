@@ -93,14 +93,15 @@ const NODE_FAMILY_MODES = new Set(['conversation-node', 'command-view', 'tool-no
 
 /**
  * 正文 node-lane 族（wave6 校正）：`command-view` / `tool-node` 是宿主 `CHAT_NODE_SEAT_KINDS` 的
- * 座位 kind，不是 ArkUI 侧的挂载模式。真正承载这四槽的是 `node-lane`——宿主 client.js:13179 起把
+ * 座位 kind，不是 ArkUI 侧的挂载模式。真正承载这些槽的是 `node-lane`——宿主 client.js:13179 起把
  * command-view / tool-node / node-lane 同归 `applyAssistantActionsMode`，DesktopConversationPane
  * 以 `DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE` 回送 rects。台账把座位 kind 当成模式、或把 cordis
  * 视图退回 main-panel 定向，都判定为漂移直接判红。
  */
 const NODE_LANE_MODE = 'node-lane';
 const NODE_LANE_SLOTS = new Set([
-  'conversation.chat.commandview', 'tool.call.toolview', 'tool.call.images', 'tool.view.cordis'
+  'conversation.chat.commandview', 'tool.call.toolview', 'tool.call.images', 'tool.view.cordis',
+  'conversation.chat.user.before'
 ]);
 /** 子槽 `via` 必须指向同模式父槽：两者都在工具卡 seat 子树内。 */
 const NODE_LANE_PARENT = new Map([
@@ -295,8 +296,8 @@ const FAMILIES = [
     'trajectory 视图族：会话面板挂透明宿主（插件优先）+ 原生 DesktopTrajectoryPane 兜底，宿主切到原版轨迹视图并对轨迹行做可重入 seat 标记'],
   [/^conversation\.chat\.user-actions$/, 'native', 'user-actions',
     '原版用户操作行中复制按钮后的独立扩展槽。'],
-  [/^conversation\.chat\.user\.before$/, 'native', 'user-before',
-    '用户消息前置槽按消息标识与轮次精确定位后渲染原版扩展'],
+  [/^conversation\.chat\.user\.before$/, 'native', 'node-lane',
+    '真实用户消息上方的前置链由共享 node-lane 原位渲染，按会话、权威消息标识、轮次、序号和可见布局核对。无获选内容时不占位。'],
   [/^conversation\.chat\.user\.images$/, 'native', 'user-images',
     '用户消息图片槽在 user-images 模式只把真实图片附件交给原版 renderSlot；宿主按本槽第三方注册决定是否点亮，未注册不遮挡原生气泡'],
   [/^conversation\.chat\.user\.content$/, 'native', 'user-content',
@@ -1168,7 +1169,7 @@ function main() {
     expectFail('家族表判原生的 tool.view.cordis 退回 webui-fallback', cordisDrift);
 
     /*
-     * node-lane 校正（wave6）：四槽的真实挂载模式是 node-lane，座位 kind（command-view / tool-node）
+     * node-lane 校正（wave6）：这些槽的真实挂载模式是 node-lane，座位 kind（command-view / tool-node）
      * 与 main-panel 定向都只是历史登记。逐槽五个方向都要判红：模式写成座位 kind、缺 mode、
      * 丢同模式父槽 via、anchor 不写 node-lane、anchor 不写 DesktopConversationPane 挂载点。
      */
@@ -1178,6 +1179,7 @@ function main() {
       return row;
     };
     const NODE_LANE_IDS = [
+      ['conversation.chat.user.before', 'user-before'],
       ['conversation.chat.commandview', 'command-view'],
       ['tool.call.toolview', 'tool-node'],
       ['tool.call.images', 'tool-node'],
