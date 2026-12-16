@@ -49,6 +49,8 @@
     { "name": "desktop_native_plugin_user_text_title", "value": "Stock text" },
     { "name": "desktop_native_plugin_user_text_node_title", "value": "Stock text nodes" },
     { "name": "desktop_native_plugin_user_before_empty", "value": "No plugin extensions for this message" },
+    { "name": "desktop_native_plugin_user_before_a11y", "value": "Plugin extension content" },
+    { "name": "desktop_native_plugin_user_before_a11y_desc", "value": "Plugin extension region above this user message, which may contain interactive controls from a plugin" },
     { "name": "desktop_native_plugin_hero_options_title", "value": "Original new session options" },
     { "name": "desktop_native_plugin_hero_options_empty", "value": "No plugin options are available for this session" },
     { "name": "desktop_native_plugin_sidebar_session_details_title", "value": "Original session plugin details" },

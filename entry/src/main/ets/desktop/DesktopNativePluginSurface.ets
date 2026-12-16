@@ -6831,6 +6831,26 @@ export struct DesktopNativePluginSurface {
     return $r('app.string.desktop_native_plugin_surface_title');
   }
 
+  /**
+   * 页面级无障碍文本：user-before 原位面承载第三方插件扩展内容，必须给出内容语义标签，
+   * 而不是泛化的“插件扩展”外壳标题（`headerRes()`），否则读屏只能听到一个空壳名字（FR-006）。
+   * 其余模式仍沿用外壳标题。
+   */
+  private pageAccessibilityText(): Resource {
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) {
+      return $r('app.string.desktop_native_plugin_user_before_a11y');
+    }
+    return this.headerRes();
+  }
+
+  /** user-before 补一句内容描述，帮助读屏说明这一区域可能含插件的可交互控件；其余模式复用标题。 */
+  private pageAccessibilityDescription(): Resource {
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) {
+      return $r('app.string.desktop_native_plugin_user_before_a11y_desc');
+    }
+    return this.headerRes();
+  }
+
   private loadingRes(): Resource {
     const mode: string = desktopNativePluginSurfaceMode(this.mode);
     if (this.cordisPending) {
@@ -7609,7 +7629,8 @@ export struct DesktopNativePluginSurface {
       })
       .darkMode(WebDarkMode.Auto)
       .forceDarkAccess(false)
-      .accessibilityText(this.headerRes())
+      .accessibilityText(this.pageAccessibilityText())
+      .accessibilityDescription(this.pageAccessibilityDescription())
       .width('100%').height('100%')
       .backgroundColor(this.pageBackground())
       .opacity(this.webOpacity())

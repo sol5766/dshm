@@ -616,6 +616,48 @@ async function checkUserBeforeHandshake(source = nativeSurface, companion = orig
   for (const stop of [...plugin.cleanups, ...app.cleanups]) stop();
 }
 
+// US3 读屏收口：user-before 原位面的 ArkWeb 必须给出**内容语义**的无障碍文本（而非泛化的外壳标题），
+// 空态（未 ready / 无命中矩形）不聚焦且不进无障碍树，布局占位 Row 不接命中、不重复播报。
+function checkUserBeforeAccessibility(src = nativeSurface) {
+  assert.ok(src.includes('private pageAccessibilityText(): Resource {'),
+    'the surface must expose a content-aware accessibility text method');
+  assert.ok(src.includes('private pageAccessibilityDescription(): Resource {'),
+    'the surface must expose a content-aware accessibility description method');
+  // 泛化外壳标题不得再作 Web 的无障碍文本。
+  assert.equal(src.includes('.accessibilityText(this.headerRes())'), false,
+    'the Web surface must not announce the generic header as its accessibility text');
+  assert.ok(src.includes('.accessibilityText(this.pageAccessibilityText())'),
+    'the Web surface must bind accessibility text to the content-aware label');
+  assert.ok(src.includes('.accessibilityDescription(this.pageAccessibilityDescription())'),
+    'the Web surface must bind accessibility description to the content-aware label');
+  // user-before 分支返回专用、非泛化的本地化标签。
+  const textBody = methodBodyOf(src, 'private pageAccessibilityText(): Resource {');
+  assert.ok(textBody.includes('DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE'),
+    'pageAccessibilityText must special-case user-before');
+  assert.ok(textBody.includes("$r('app.string.desktop_native_plugin_user_before_a11y')"),
+    'user-before accessibility text must use the dedicated content-semantic resource');
+  assert.equal(textBody.includes('desktop_native_plugin_user_before_title'), false,
+    'user-before accessibility text must not fall back to the generic title');
+  const descBody = methodBodyOf(src, 'private pageAccessibilityDescription(): Resource {');
+  assert.ok(descBody.includes("$r('app.string.desktop_native_plugin_user_before_a11y_desc')"),
+    'user-before accessibility description must use the dedicated resource');
+  // 空态门控：nodeLaneMode 下无障碍 / 焦点都要求 bodyReady 且命中矩形非空。
+  for (const signature of ['private webAccessible(): boolean {', 'private webFocusable(): boolean {']) {
+    const body = methodBodyOf(src, signature);
+    assert.ok(body.includes('if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }'),
+      'user-before (node-lane) must stay inaccessible/focusable only when ready with hit rects: ' + signature);
+  }
+  assert.ok(methodBodyOf(src, 'private webHitTest(): HitTestMode {').includes(
+    'if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0 ? HitTestMode.Default : HitTestMode.None; }'),
+  'user-before must take hits only when ready with hit rects');
+  assert.ok(src.includes(".accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')"),
+    'the Web surface must hide its accessibility subtree when not accessible');
+  // 占位 Row 仍是 no-hit + no-hide（不重复播报）。
+  assert.ok(conversationPane.includes(
+    'Row() {}\n            .width(this.beforeExtent(originalUser, pendingInbox, true))\n            .height(this.beforeExtent(originalUser, pendingInbox, false))\n            .hitTestBehavior(HitTestMode.None).accessibilityLevel(\'no-hide-descendants\')'),
+  'the before placeholder row must stay non-hit and hidden from accessibility');
+}
+
 // The transparent user-actions surface cannot wait for its first positive size before
 // measuring. The four bubble modes must wait for visibility and the exact same target.
 async function checkUserHandshake(source = nativeSurface) {
@@ -10937,6 +10979,7 @@ await checkLaneHandshake();
 await checkUserHandshake();
 await checkUserBeforeHandshake();
 await checkUserBeforeDismiss();
+checkUserBeforeAccessibility();
 await checkManagerCardsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
@@ -11036,6 +11079,17 @@ if (process.argv.includes('--self-test')) {
     const changed = nativeSurface.replace(before, after);
     assert.notEqual(changed, nativeSurface, 'missing user-before dismiss mutant');
     await assert.rejects(checkUserBeforeDismiss(changed), reason);
+  }
+  for (const [from, to, reason] of [
+    ["$r('app.string.desktop_native_plugin_user_before_a11y')",
+      "$r('app.string.desktop_native_plugin_user_before_title')", /generic title/],
+    ['.accessibilityText(this.pageAccessibilityText())', '.accessibilityText(this.headerRes())', /generic header/],
+    ['if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }',
+      'if (this.nodeLaneMode()) { return this.bodyReady; }', /inaccessible\/focusable only when ready/],
+  ]) {
+    const changed = nativeSurface.replaceAll(from, to);
+    assert.notEqual(changed, nativeSurface, 'missing user-before accessibility mutant ' + from);
+    assert.throws(() => checkUserBeforeAccessibility(changed), { name: 'AssertionError' }, from);
   }
   for (const anchor of ['!modules.has(outlet.getAttribute(\'data-plugin\')) ||',
     'row.measureOnly || row.width !== width || row.height !== height ||',

@@ -15,7 +15,7 @@
  *  · 行渲染复用 `SettingRow`（模型域也用同一份）。
  */
 
-import { DesktopTranscriptPreferences, hasDesktopTranscriptPreferences, isDesktopTranscriptPreference }
+import { DesktopTranscriptPreferences, hasDesktopTranscriptPreferences }
   from '../desktop/DesktopTranscriptPreferences';
 import { DesktopLanguagePreference, hasDesktopLanguagePreference, isDesktopLanguagePreference }
   from '../desktop/DesktopLanguagePreference';
@@ -42,6 +42,7 @@ import { readDesktopPluginDocument } from '../desktop/DesktopPluginSettingsModel
 import type { DesktopPluginDocument } from '../desktop/DesktopPluginSettingsModel';
 import { DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS, DesktopNativePluginSurface, desktopNativePluginTarget }
   from '../desktop/DesktopNativePluginSurface';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 
 const RECOMMENDATIONS_KEY: string = DESKTOP_RECOMMENDATIONS_SETTINGS_NS + '.enabled';
 
@@ -333,8 +334,7 @@ export struct SettingsGeneral {
           .enabled(this.writable && !this.uploadSaving).onChange((enabled: boolean): void => { this.saveUpload(enabled); })
       }, (epoch: number): string => epoch.toString())
     }.width('100%').padding({ top: 16, bottom: 16 })
-      // D-02：行外壳 16/0 + 底部 0.5 分隔线（W:UploadRow.module.css:6-7）。
-      .borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))
+    // 单行组自成一张卡片（见 build），卡片即外壳；末行不再画底层 0.5 分隔线（W:GeneralSection.module.css:52 末行 no border）。
   }
 
   private async saveRecommendations(enabled: boolean): Promise<void> {
@@ -550,19 +550,28 @@ export struct SettingsGeneral {
 
           ForEach(this.otherGroups().filter((group: SettingGroup): boolean => !this.usesTranscriptRows(group)),
             (group: SettingGroup) => {
-            Column({ space: 0 }) {
+            // 分组节奏：`Column({space:10})` = 标题 + 卡片（组内 gap 10）；标题留在卡片之上。
+            Column({ space: 10 }) {
               Text(this.groupTitle(group.title))
-                .fontSize(Fs.CAPTION)
+                .fontSize(Fs.COMPACT)
+                .lineHeight(22) // token-exempt: 分组标题行高 22（WebUI GeneralSection.module.css:33 `.groupTitle{line-height:22px}`）
+                .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
-              if (this.usesTranscriptRows(group)) {
-                DesktopTranscriptPreferences({ items: this.currentGroupItems(group), onPickChoice: this.onPickChoice })
-              }
-              ForEach(this.currentGroupItems(group), (item: SettingItem, index: number) => {
-                if (!this.usesTranscriptRows(group) || !isDesktopTranscriptPreference(item.key)) {
+              /*
+               * 卡片壳（随包 WebUI `.card`：GeneralSection.module.css:26-31）：
+               * `padding:0 16px` / `0.5px` settings-card-stroke(=border-l4) / radius-xl(20) /
+               * settings-card-fill(=bg-layer-2)。行分隔由 SettingRow 的 divider 决定，末行无分隔。
+               *
+               * 性能（R3）：本 ForEach 已用 `!usesTranscriptRows(group)` 预过滤 ⇒ 循环内的
+               * `usesTranscriptRows(group)` 恒 false、`currentGroupItems(group)` 恒等于 `group.items`；
+               * 直接读 `group.items` 消除每 group 的重复 `otherGroups()` 调用与每行重算。
+               */
+              Column() {
+                ForEach(group.items, (item: SettingItem, index: number) => {
                   SettingRow({
                       item: item,
-                      divider: index < this.currentGroupItems(group).length - 1,
+                      divider: index < group.items.length - 1,
                       desktopBusySend: this.desktopShortcuts,
                       /*
                        * 应用内语言实时值：只给链接打开方式这一行，与外观段同源，
@@ -586,21 +595,39 @@ export struct SettingsGeneral {
                         this.onResetSetting(key);
                       }
                     })
-                }
-              }, (item: SettingItem): string =>
-                this.usesTranscriptRows(group) && item.key !== 'ui-chat.linkOpening' ? JSON.stringify(item) : item.key)
+                }, (item: SettingItem): string => item.key)
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16 })
+              .borderWidth(DESKTOP_HAIRLINE_BORDER)
+              .borderColor($r('app.color.desktop_hairline_l4'))
+              .borderRadius(Radius.XL)
+              .backgroundColor($r('app.color.desktop_surface_layer2'))
             }
             .width('100%')
+            .margin({ top: 14, bottom: 14 })
           }, (group: SettingGroup): string => this.generalGroupKey(group))
 
           if (this.desktopShortcuts && this.recommendationDocument !== undefined) {
-            DesktopRecommendationPreference({ checked: getBoolean(this.recommendationDocument.value, 'enabled') === true,
-              controlAvailable: this.writable && !this.recommendationSaving, saveError: this.recommendationFailed,
-              toggleEpoch: this.recommendationToggleEpoch, onChoose: (enabled: boolean): void => {
-                this.saveRecommendations(enabled);
-              } })
+            // 单行组各自成卡：推荐开关。
+            Column() {
+              DesktopRecommendationPreference({ checked: getBoolean(this.recommendationDocument.value, 'enabled') === true,
+                controlAvailable: this.writable && !this.recommendationSaving, saveError: this.recommendationFailed,
+                toggleEpoch: this.recommendationToggleEpoch, onChoose: (enabled: boolean): void => {
+                  this.saveRecommendations(enabled);
+                } })
+            }
+            .width('100%').padding({ left: 16, right: 16 })
+            .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL)
+            .backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
           }
-          if (this.desktopShortcuts && this.uploadDocument !== undefined) { this.UploadPreference() }
+          if (this.desktopShortcuts && this.uploadDocument !== undefined) {
+            // 单行组各自成卡：会话日志上传。
+            Column() { this.UploadPreference() }
+              .width('100%').padding({ left: 16, right: 16 })
+              .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4')).borderRadius(Radius.XL)
+              .backgroundColor($r('app.color.desktop_surface_layer2')).margin({ top: 14, bottom: 14 })
+          }
           if (this.desktopShortcuts && desktopNativePluginTarget(this.desktopPluginSurfaceUrl).length > 0) {
             // 插件扩展页的原位内嵌：紧跟在通用行之后、页脚（诊断 / 版本）之前，
             // 由扩展页自己按内容定高（空 / 加载中高度为 0），父容器只给宽度。

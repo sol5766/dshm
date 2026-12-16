@@ -5,12 +5,27 @@ import { runInNewContext } from 'node:vm';
 
 const pane = new URL('../entry/src/main/ets/desktop/DesktopConversationPane.ets', import.meta.url);
 const source = readFileSync(pane, 'utf8').replaceAll('\r', '');
+
+// US2 · R3：MarkdownRenderer 的 span 级 ForEach 键不得再逐 span `JSON.stringify`（热路径分配）。
+// 静态断言源码：三处 site 必须走 `markdownSpanKey(span, item)`，且键箭头/字面不得回退对象序列化。
+const markdown = readFileSync(new URL('../entry/src/main/ets/view/MarkdownRenderer.ets', import.meta.url), 'utf8')
+  .replaceAll('\r', '');
+
+function checkSpanKeys(text) {
+  const sites = (text.match(/markdownSpanKey\(span, item\)/g) ?? []).length;
+  assert.ok(sites >= 3, 'span ForEach 键 helper 仅 ' + sites + ' 处，至少 3 处（应为 markdownSpanKey(span, item)）');
+  assert.ok(!/item \+ ':' \+ JSON\.stringify\(span\)/.test(text),
+    'span ForEach 键仍在逐 span 序列化（item + \':\' + JSON.stringify(span)）');
+  const arrows = text.match(/=>[^\n]*JSON\.stringify\(span\)/g) ?? [];
+  assert.equal(arrows.length, 0, 'span 键生成器仍序列化 span：' + arrows.join(' | '));
+}
+checkSpanKeys(markdown);
 const methods = [
   'visibleOutlineTurn', 'refreshTurnOutline', 'onNodeLaneSlots', 'clearNodeLaneRects', 'chatNodeKey',
   'beforeExtent', 'recordBeforeArea', 'releaseBeforeArea', 'acceptNodeBeforeSizes', 'userSlotLayoutId', 'queueBeforeMotion',
   'isNodeProjectionCurrent', 'acceptNodeProjection', 'resetNodeProjection', 'projectedNodeRegions',
   'recordNodeLaneStepRect', 'queueNodeLanePublish', 'writeNodeLaneRect', 'shiftNodeLaneRects',
-  'publishNodeLaneRects', 'aboutToDisappear'
+  'publishNodeLaneRects', 'aboutToDisappear', 'invalidateBeforeSizes', 'onTypographyChanged', 'reflowBeforeOnWidthChange'
 ].map(name => {
   const start = source.indexOf(name === 'aboutToDisappear' ? '  aboutToDisappear(' : '  private ' + name + '(');
   const end = source.indexOf('\n  }', start);
@@ -39,7 +54,7 @@ async function check(code) {
     nodeBeforeEnabled: false, nodeBeforeSizes: new Map(), beforeMotionTimer: -1,
     stopSequence: { reset: noop }, closeSessionTitleContext: noop, resetComposerEnter: noop,
     cancelConversationWidth: noop, closeSessionPanelOverlay: noop, resetComposerVoiceActivity: noop,
-    closeTeamDialog: noop, cancelSlashRefresh: noop, cancelReferenceLookup: noop
+    closeTeamDialog: noop, cancelSlashRefresh: noop, cancelReferenceLookup: noop, scheduleComposerSync: noop
   });
 
   // Turn order differs from visual order. Before the first anchor choose its first turn,
@@ -190,6 +205,37 @@ async function check(code) {
   assert.equal(p.nodeGeometryJson, '');
   p.releaseBeforeArea('s', user);
   assert.equal(p.nodeSeatRects.size, 0);
+
+  // US1 字号变化：必须作废旧实测尺寸（禁止按比例估算）并触发重发布。
+  p.nodeCommandEnabled = false;
+  p.nodeToolEnabled = false;
+  p.nodeBeforeEnabled = true;
+  p.sessionId = 's';
+  p.snapshot = { sessionId: 's' };
+  p.nodeSeatSession = 's';
+  p.nodeGeometryJson = '';
+  p.beforeMotionTimer = -1;
+  p.nodePublishPending = false;
+  const seat = { key, turn: 2, seq: 5, x: 370, y: 45, width: 120, height: 28, maxWidth: 480,
+    measureOnly: false, ownerHeight: 28, confirmed: true };
+  p.nodeBeforeSizes = new Map([[key, natural]]);
+  p.nodeSeatRects = new Map([[key, { ...seat }]]);
+  const fontSerial = serializations;
+  p.onTypographyChanged();
+  await Promise.resolve();
+  assert.equal(p.nodeBeforeSizes.size, 0, 'font change must invalidate stale sizes');
+  assert.ok(serializations > fontSerial, 'font change must republish node lane');
+
+  // US2 窗宽 / 朝向变化：同样作废旧实测尺寸并重发布。
+  p.nodeGeometryJson = '';
+  p.nodePublishPending = false;
+  p.beforeMotionTimer = -1;
+  p.nodeBeforeSizes = new Map([[key, natural]]);
+  const widthSerial = serializations;
+  p.reflowBeforeOnWidthChange();
+  await Promise.resolve();
+  assert.equal(p.nodeBeforeSizes.size, 0, 'width change must invalidate stale sizes');
+  assert.ok(serializations > widthSerial, 'width change must republish node lane');
 }
 
 await check(methods);
@@ -204,12 +250,19 @@ if (process.argv.includes('--self-test')) {
     ['if (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) { this.publishNodeLaneRects(); }',
       'if (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) { this.queueNodeLanePublish(); }', /synchronous scroll/],
     ['rect.y - offset', 'rect.y + offset', /late registration/],
+    ['if (this.nodeBeforeSizes.size !== 0) { this.nodeBeforeSizes.clear(); }',
+      'if (false) { this.nodeBeforeSizes.clear(); }', /font change must invalidate stale sizes/],
+    ['this.invalidateBeforeSizes();\n    this.queueNodeLanePublish();\n  }',
+      'this.invalidateBeforeSizes();\n  }', /width change must republish/],
     ['aboutToDisappear(): void {\n    this.nodePublishPending = false;', 'aboutToDisappear(): void {', /pane teardown/]
   ];
   for (const [before, after, expected] of mutations) {
     assert.ok(methods.includes(before), 'missing mutation target ' + before);
     await assert.rejects(check(methods.replaceAll(before, after)), expected);
   }
+  // span 键静态断言变异：把 helper 还原成旧的对象序列化键，必须判红。
+  assert.throws(() => checkSpanKeys(markdown.replaceAll('markdownSpanKey(span, item)',
+    "item + ':' + JSON.stringify(span)")), /至少 3 处|序列化/);
   console.log('Rejected ' + mutations.length + ' layout regressions');
 }
 console.log('Conversation layout checks passed');

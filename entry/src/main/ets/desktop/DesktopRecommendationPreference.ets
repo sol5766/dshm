@@ -223,7 +223,6 @@ export struct DesktopRecommendationPreference {
             .enabled(this.controlAvailable).onChange((enabled: boolean): void => { this.onChoose(enabled); })
         }, (epoch: number): string => epoch.toString())
       }.width('100%').padding({ top: 16, bottom: 16 })
-      Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))
     }.key('desktopRecommendations').width('100%').alignItems(HorizontalAlign.Start)
   }
 }

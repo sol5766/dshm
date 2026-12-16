@@ -15,6 +15,7 @@ const version = JSON.parse(read('hostcore/core-recipe.json')).coreVersion;
 const core = 'dist/core/work/dsh-core-' + version + '/node_modules/@deepseek-ai/dsh-client-ui-';
 const composer = pane.slice(pane.indexOf('  private Composer(inTabBar:'), pane.indexOf('    .clip(inTabBar)', pane.indexOf('  private Composer(inTabBar:')));
 const card = cards.slice(cards.indexOf('export struct DesktopDraftAttachmentCard'), cards.indexOf('export struct DesktopAttachmentViewer'));
+const thumbnail = cards.slice(cards.indexOf('export struct DesktopAttachmentThumbnail'), cards.indexOf('const FILE_META_LINE'));
 
 function contract(input, body) {
   assert.match(input, /Column\(\) \{\s*if \(this.attachments.length > 0\) \{\s*Column\(\) \{\s*DesktopDraftAttachmentRail/);
@@ -37,6 +38,35 @@ function contract(input, body) {
     'this.focused = true', 'this.focused = false', ".scrollBar(BarState.Off)",
     'maxEdge: 64', "messageGallery: 'tile'", 'onOpen: this.onOpen'
   ]) assert.ok(body.includes(marker), marker);
+}
+
+function contractThumbnail(input) {
+  assert.ok(!input.includes('Text(this.thumbnailStatus()'), 'failed and pending states drop the text label');
+  const glyph = input.slice(input.indexOf('private FailureGlyph('), input.indexOf('\n  }', input.indexOf('private FailureGlyph(')));
+  assert.match(glyph, /Image\(\$r\('app\.media\.dsh_action_card_warning'\)\)/);
+  assert.match(glyph, /\.width\(20\)\.height\(20\)/);
+  assert.match(glyph, /\.fillColor\(\$r\('app\.color\.workspace_status_error'\)\)/);
+  assert.match(glyph, /\.accessibilityLevel\('no'\)/);
+  assert.ok(input.includes('.opacity(this.thumbnailFailed ? 0.4 : 1)'), 'the failed picture dims to 0.4');
+  assert.ok(input.includes(
+    "color: this.thumbnailFailed ? $r('app.color.workspace_status_error') :"), 'the failed thumbnail stroke is the error colour');
+  assert.ok(input.includes('if (this.thumbnailFailed) {'), 'the failure glyph is stacked over the picture');
+  assert.match(input, /if \(this\.thumbnailFailed\) \{\s*this\.FailureGlyph\(\)/, 'the glyph only mounts when the load failed');
+}
+
+// ComposerAttachments.module.css:54-73 — pending = 2vp track inset 8/8/6 with a 35% brand bar.
+function contractPending(input, source) {
+  const track = input.slice(input.indexOf('private PendingTrack('), input.indexOf('\n  }', input.indexOf('private PendingTrack(')));
+  assert.match(track, /\.height\(2\)\.borderRadius\(ATTACHMENT_PROGRESS_RADIUS\)/, 'the track is 2vp tall');
+  assert.match(track, /\.padding\(\{ left: 8, right: 8, bottom: 6 \}\)/, 'the track is inset 8/8/6');
+  assert.match(track, /Row\(\)\.width\('35%'\)\.height\('100%'\)\.borderRadius\(ATTACHMENT_PROGRESS_RADIUS\)/,
+    'the bar spans 35% of the track and inherits its radius');
+  assert.match(track, /\.backgroundColor\(\$r\('app\.color\.desktop_action_fill'\)\)/, 'the bar uses the brand fill');
+  assert.ok(source.includes('const ATTACHMENT_PROGRESS_RADIUS: number = 1;'), 'the track radius is the WebUI 1vp');
+  assert.match(input, /else if \(this\.pendingUpload\(\)\) \{\s*this\.PendingTrack\(\)/, 'the track only mounts while loading');
+  assert.ok(input.includes(
+    'return this.picture === undefined && !this.attachment?.draftImageSource && !this.thumbnailFailed;'),
+    'pending means no picture, no draft preview and no failure');
 }
 
 function extract(text, prefix) {
@@ -116,6 +146,8 @@ function compareUpstream() {
 }
 
 contract(composer, card);
+contractThumbnail(thumbnail);
+contractPending(thumbnail, cards);
 geometry();
 const meta = executable(extract(cards, 'function draftFileMeta(') + '\ndraftFileMeta');
 assert.equal(meta('a.b/README', '0B'), '0B');
@@ -128,6 +160,28 @@ if (process.argv.includes('--self-test')) {
     ['.width(240)', '.width(138)'], ['.width(28)', '.width(16)'], ['!this.focused', 'true'],
     ["'conversation.input.attachments', area", "'wrong', area"]
   ]) assert.throws(() => contract(composer.replace(before, after), card.replace(before, after)), assert.AssertionError);
+  for (const [before, after] of [
+    ["color: this.thumbnailFailed ? $r('app.color.workspace_status_error') :",
+      "color: this.thumbnailFailed ? $r('app.color.workspace_border') :"],
+    ['.opacity(this.thumbnailFailed ? 0.4 : 1)', '.opacity(1)'],
+    ['app.media.dsh_action_card_warning', 'app.media.dsh_dock_close_fill'],
+    [".fillColor($r('app.color.workspace_status_error'))", '.fillColor($r(\'app.color.workspace_border\'))'],
+    ["draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)",
+      'draggable(false).hitTestBehavior(HitTestMode.None)'],
+    ['            this.FailureGlyph()', '            this.Picture()']
+  ]) assert.throws(() => contractThumbnail(thumbnail.replaceAll(before, after)), assert.AssertionError);
+  for (const [before, after] of [
+    ['.height(2).borderRadius(ATTACHMENT_PROGRESS_RADIUS)', '.height(3).borderRadius(ATTACHMENT_PROGRESS_RADIUS)'],
+    ['{ left: 8, right: 8, bottom: 6 }', '{ left: 8, right: 8, bottom: 4 }'],
+    ["Row().width('35%')", "Row().width('45%')"],
+    ["$r('app.color.desktop_action_fill')", "$r('app.color.workspace_border')"],
+    ['            this.PendingTrack()', '            this.Picture()'],
+    ['!this.attachment?.draftImageSource && !this.thumbnailFailed', '!this.thumbnailFailed'],
+    ['ATTACHMENT_PROGRESS_RADIUS: number = 1;', 'ATTACHMENT_PROGRESS_RADIUS: number = 2;']
+  ]) assert.throws(() => contractPending(thumbnail.replaceAll(before, after), cards.replaceAll(before, after)),
+    assert.AssertionError);
   console.log('PASS seven attachment layout and interaction mutations');
+  console.log('PASS six attachment failure-state mutations');
+  console.log('PASS seven attachment pending-state mutations');
 }
 console.log('PASS receipt-backed native attachment rail and metadata');

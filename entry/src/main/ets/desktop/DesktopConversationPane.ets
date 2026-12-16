@@ -343,7 +343,7 @@ export struct DesktopConversationPane {
   @Prop @Watch('scheduleComposerSync') draft: DesktopComposerDraft = EMPTY_DESKTOP_DRAFT;
   @Prop @Watch('scheduleComposerSync') draftSessionId: string = '';
   @Prop @Watch('scheduleComposerSync') appearance: string = 'system';
-  @Prop @Watch('scheduleComposerSync') typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;
+  @Prop @Watch('onTypographyChanged') typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;
   @Prop @Watch('syncSessionMenuLocale') locale: string = 'system';
   @Prop @Watch('insertFileReference') referenceOffer: DesktopFileReferenceOffer | undefined = undefined;
   @Prop @Watch('pendingInteractionChanged') interactions: DesktopInteraction[] = [];
@@ -6927,6 +6927,7 @@ export struct DesktopConversationPane {
           if (width > 0 && width !== this.transcriptWidth) {
             this.transcriptWidth = width;
             this.updateConversationWidth();
+            this.reflowBeforeOnWidthChange();
           }
           this.outlineWide = this.transcriptWidth > 900;
           this.outlineHeight = Number(area.height);
@@ -7304,6 +7305,37 @@ export struct DesktopConversationPane {
   private nodeLaneAvailable(): boolean {
     return (this.nodeCommandEnabled || this.nodeToolEnabled || this.nodeBeforeEnabled) && this.userNodeProbeAvailable() &&
       !this.showTrajectory && !this.showsNewSessionHero() && !this.regionBodyReplacesNative();
+  }
+
+  /**
+   * 字号 / 窗宽变化后，前置链与原位内容的旧实测尺寸全部作废，等待页面重测后经
+   * `acceptNodeBeforeSizes` 回传新尺寸。这里绝不按字号比例估算高度：估算会与插件
+   * 真实换行不符，破坏「实测 + 双段确认」机制。
+   */
+  private invalidateBeforeSizes(): void {
+    if (this.nodeBeforeSizes.size !== 0) { this.nodeBeforeSizes.clear(); }
+  }
+
+  /**
+   * 字号变化：除同步输入框排版外，还要让 node-lane 重新发布并丢弃旧实测尺寸，
+   * 使前置链按新字号重测（FR-001）。页面自身的字号由共用 `ui-theme` 存储驱动，
+   * 原生只负责触发重测与重发版。
+   */
+  private onTypographyChanged(): void {
+    this.scheduleComposerSync();
+    this.invalidateBeforeSizes();
+    if (this.nodeBeforeEnabled) { this.queueNodeLanePublish(); }
+  }
+
+  /**
+   * 窗宽 / 朝向变化：座位的可用宽度与右对齐位置随之改变，旧实测尺寸作废并重发布，
+   * 页面按新的 `maxWidth` 重测后再回传（FR-002）。滚动中旋屏仍由 `queueBeforeMotion`
+   * 先交还命中再发版，不走估算。
+   */
+  private reflowBeforeOnWidthChange(): void {
+    if (!this.nodeBeforeEnabled) { return; }
+    this.invalidateBeforeSizes();
+    this.queueNodeLanePublish();
   }
 
   private beforeExtent(item: DesktopTranscriptItem | undefined, pending: boolean, width: boolean): number {

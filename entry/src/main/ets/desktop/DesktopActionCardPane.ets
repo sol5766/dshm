@@ -412,7 +412,7 @@ export struct DesktopActionCardPane {
         .margin({ top: 8 }).padding({ top: 16 })
         .border({ width: { top: 0.5 }, color: $r('app.color.workspace_border') })
       }
-    }.width('100%').padding(20).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -428,7 +428,7 @@ export struct DesktopActionCardPane {
       if (this.isPage()) {
         Column({ space: 8 }) {
           this.Page()
-        }.width('100%').padding(12).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
       } else if (this.isPlugin()) {
         this.Plugin()
       } else {
@@ -436,15 +436,16 @@ export struct DesktopActionCardPane {
           this.Summary()
           if (this.card.phase === 'dismissed') { Text($r('app.string.desktop_action_phase_dismissed')).fontSize(Fs.COMPACT) }
           if (!this.card.phase) { this.Action('dismiss') }
-        }.width('100%').padding(12).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
       }
       if (this.problem) {
         Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error')).width('100%')
           .padding({ left: this.isPlugin() ? 20 : 12, right: this.isPlugin() ? 20 : 12, top: 8, bottom: 12 })
       }
     }.key('desktopActionCard-' + this.card.id).width('100%').alignItems(HorizontalAlign.Start)
-      .borderRadius(Radius.M).border({ width: 1, color: $r('app.color.workspace_border') })
-      .backgroundColor($r('app.color.workspace_panel'))
+      // 外框对齐 WebUI `Card.module.css:1` `.card`：0.5px 发丝 l2 描边 + radius-lg(16) + bg-layer-1 底色。
+      .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+      .backgroundColor($r('app.color.desktop_surface_layer1'))
       .onVisibleAreaChange([0.01], (visible: boolean): void => {
         this.visible = visible;
         if (visible && this.isPlugin() && this.lookedUpPhase !== this.card.phase) { this.describe(); }

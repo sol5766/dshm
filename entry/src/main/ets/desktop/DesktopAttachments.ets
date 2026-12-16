@@ -14,6 +14,10 @@ import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKT
   DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY, DESKTOP_TYPE_SMALL, DESKTOP_TYPE_TABLE_LINE }
   from './DesktopSurfaceTokens';
 
+// ComposerAttachments.module.css:61 — .progressTrack / .progressBar share `border-radius: 1px`; the radius scale has
+// no 1vp token, so the WebUI value is named here instead of repeating the literal in both builders.
+const ATTACHMENT_PROGRESS_RADIUS: number = 1;
+
 export interface DesktopMediaAttachment {
   id: string;
   name: string;
@@ -308,19 +312,53 @@ export struct DesktopAttachmentThumbnail {
     }
   }
 
+  /** A thumbnail that has neither a decoded picture nor a draft preview and has not failed is still loading. */
+  private pendingUpload(): boolean {
+    return this.picture === undefined && !this.attachment?.draftImageSource && !this.thumbnailFailed;
+  }
+
   @Builder
   private Picture() {
     if (this.draftCrop() !== undefined) {
       Image(this.attachment?.draftImageSource).key(this.nodeKey + '-image').width('100%').height('100%')
         .objectFit(ImageFit.Fill).scale(this.draftCrop()).draggable(false).accessibilityLevel('no')
+        // ComposerAttachments.module.css:38 — .thumbnailFailed img dims the picture to 0.4.
+        .opacity(this.thumbnailFailed ? 0.4 : 1)
     } else if (this.attachment?.draftImageSource || this.picture !== undefined) {
       Image(this.attachment?.draftImageSource ?? this.picture).key(this.nodeKey + '-image').width('100%').height('100%')
         .objectFit(this.compactPreview || this.messageGallery !== 'none' ? ImageFit.Cover : ImageFit.Contain)
         // 消息内图片帧圆角 20：single/tile 都是 radius-xl（MessageImage.module.css:27,82）；正文内联图仍是 12。
         .borderRadius(this.messageGallery === 'none' ? 0 : 20)
         .draggable(!this.compactPreview && this.picture !== undefined && this.attachment?.reference !== undefined)
+        // ComposerAttachments.module.css:38 — .thumbnailFailed img dims the picture to 0.4.
+        .opacity(this.thumbnailFailed ? 0.4 : 1)
         .onDragStart((event: DragEvent): void => { this.dragImage(event); }).accessibilityLevel('no')
     }
+  }
+
+  /** ComposerAttachments.module.css:46 — .failureGlyph centres the error glyph over the dimmed picture. */
+  @Builder
+  private FailureGlyph() {
+    Image($r('app.media.dsh_action_card_warning')).key(this.nodeKey + '-failed').width(20).height(20)
+      .supportSvg2(true).fillColor($r('app.color.workspace_status_error'))
+      .draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
+  }
+
+  /**
+   * ComposerAttachments.module.css:54-73 — .progressTrack is a 2vp track 8/8 from the sides and 6 from the
+   * bottom, holding a 35% brand bar. The track sits flat on the thumbnail; no material is involved.
+   */
+  @Builder
+  private PendingTrack() {
+    Column() {
+      Blank()
+      Stack({ alignContent: Alignment.Start }) {
+        Row().width('35%').height('100%').borderRadius(ATTACHMENT_PROGRESS_RADIUS)
+          .backgroundColor($r('app.color.desktop_action_fill'))
+      }.width('100%').height(2).borderRadius(ATTACHMENT_PROGRESS_RADIUS)
+        .backgroundColor($r('app.color.desktop_hairline_l2')).clip(true)
+    }.key(this.nodeKey + '-progress').width('100%').height('100%')
+      .padding({ left: 8, right: 8, bottom: 6 }).hitTestBehavior(HitTestMode.None)
   }
 
   build() {
@@ -334,17 +372,21 @@ export struct DesktopAttachmentThumbnail {
         .onVisibleAreaChange([0.01], (visible: boolean): void => { this.thumbnailVisibility(visible); })
     } else {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        this.Picture()
-        if (!this.attachment?.draftImageSource && this.picture === undefined) {
-          Text(this.thumbnailStatus()).key(this.nodeKey + (this.thumbnailFailed ? '-retry' : '-loading'))
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).maxLines(2)
-            .textAlign(TextAlign.Center).padding(2)
-        }
+        Stack({ alignContent: Alignment.Center }) {
+          this.Picture()
+          if (this.thumbnailFailed) {
+            this.FailureGlyph()
+          } else if (this.pendingUpload()) {
+            this.PendingTrack()
+          }
+        }.key(this.nodeKey + '-frame').width('100%').height('100%')
       }.key(this.nodeKey).width(this.extent(true)).height(this.extent(false)).padding(0)
         // 外框与内图同心：消息内图片帧 20（MessageImage.module.css:27,82），非消息场景仍是 8。
         .borderRadius(this.messageGallery === 'none' ? 8 : 20)
-        .border({ width: this.messageGallery === 'none' ? 0 : DESKTOP_HAIRLINE_BORDER,
-          color: this.draftStroke ?? $r('app.color.workspace_border') })
+        // ComposerAttachments.module.css:34 — .thumbnailFailed switches the stroke to state-error-primary.
+        .border({ width: this.thumbnailFailed || this.messageGallery !== 'none' ? DESKTOP_HAIRLINE_BORDER : 0,
+          color: this.thumbnailFailed ? $r('app.color.workspace_status_error') :
+            (this.draftStroke ?? $r('app.color.workspace_border')) })
         .backgroundColor(this.draftStroke === undefined ? $r('app.color.workspace_panel') :
           $r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)
         .accessibilityText(this.thumbnailAccessibilityLabel())

@@ -49,6 +49,8 @@
     { "name": "desktop_native_plugin_user_text_title", "value": "原版文本" },
     { "name": "desktop_native_plugin_user_text_node_title", "value": "原版文本节点" },
     { "name": "desktop_native_plugin_user_before_empty", "value": "此消息暂无插件扩展" },
+    { "name": "desktop_native_plugin_user_before_a11y", "value": "插件扩展内容" },
+    { "name": "desktop_native_plugin_user_before_a11y_desc", "value": "这条用户消息上方的插件扩展区域，可能包含插件提供的交互控件" },
     { "name": "desktop_native_plugin_hero_options_title", "value": "原版新会话选项" },
     { "name": "desktop_native_plugin_hero_options_empty", "value": "此会话暂无插件选项" },
     { "name": "desktop_native_plugin_sidebar_session_details_title", "value": "原版会话插件详情" },

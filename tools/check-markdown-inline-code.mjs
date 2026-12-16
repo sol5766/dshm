@@ -13,7 +13,32 @@ assert.ok(secondary, 'missing desktop secondary scale');
 const desktopSecondaryFontSize = runInNewContext(stripTypeScriptTypes(secondary + '\ndesktopSecondaryFontSize'));
 const radius = Number(tokens.match(/export class Radius\s*\{[^}]*?static readonly S: number = (\d+);/)?.[1]);
 
+/**
+ * R1 行内代码契约（WebUI `MarkdownText.module.css:177-188` / compact `:416-424`）：
+ * 标准 `padding: 0 5px`、compact `0 3px`、`0.5px solid --dsw-alias-border-l1` 发丝描边。
+ * `Span`/`ContainerSpan` 的 `TextBackgroundStyle` 只有 color+radius（SDK 限制），无法表达
+ * padding/border，按纪律记为「平台限制」；本断言钉死这条**记录**不得漂移或丢失（含判据不会被悄悄放宽）。
+ */
+function checkInlineCodeContract(text) {
+  const end = text.indexOf('private inlineCodeStyle(');
+  assert.ok(end > 0, 'missing inlineCodeStyle');
+  const comment = text.slice(text.indexOf('行内代码药丸'), end);
+  assert.ok(comment.length > 0, 'missing inline-code contract comment');
+  for (const [re, label] of [
+    [/padding:\s*0\s*5px/, 'standard padding 0 5px'],
+    [/0\s*3px/, 'compact padding 0 3px'],
+    [/0\.5px\s*solid/, '0.5px hairline'],
+    [/--dsw-alias-border-l1/, 'border-l1 token'],
+    [/平台限制/, 'platform-limitation marker'],
+    [/Span/, 'Span limitation noted'],
+    [/ContainerSpan/, 'ContainerSpan limitation noted'],
+  ]) {
+    assert.ok(re.test(comment), 'inline-code contract missing: ' + label);
+  }
+}
+
 function check(text) {
+  checkInlineCodeContract(text);
   const methods = ['inlineCodeSize', 'inlineCodeStyle', 'standardSpan', 'inlineFileMention',
     'textDelta', 'secondaryDelta', 'compactTextSize', 'inlineLineHeight', 'headingSize',
     'headingLineHeight', 'tableFontSize', 'tableLineHeight'].map(name => {
@@ -122,6 +147,8 @@ if (process.argv.includes('--self-test')) {
     ['this.compact ? INLINE_CODE_COMPACT_RADIUS : Radius.S', 'Radius.S', /inline radius/],
     ['Span(span.text)\n      .fontSize(span.code ?', "Span(' ' + span.text)\n      .fontSize(span.code ?", /unmodified source text/],
     ['.accessibilityText($r(\'app.string.desktop_reply_file_mention_open\', path))', '', /file accessibility/],
+    ['padding: 0 5px', 'padding: 0 6px', /standard padding 0 5px/],
+    [/平台限制/g, '说明', /platform-limitation marker/],
   ]) {
     const changed = source.replace(before, after);
     assert.notEqual(changed, source, 'missing mutation anchor ' + before);

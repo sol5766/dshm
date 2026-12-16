@@ -45,6 +45,7 @@ const DEFAULT_ROOT = resolve(SCRIPT_DIR, '..');
 const FILES = {
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
   pluginSettings: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
+  settingsGeneral: 'entry/src/main/ets/view/SettingsGeneral.ets',
 };
 
 /** 读取受检文件；缺文件记一条问题并给空串，后续判定不会抛栈。 */
@@ -75,6 +76,13 @@ function expectCount(text, rel, re, min, label, problems) {
   const count = text.match(re)?.length ?? 0;
   if (count < min) {
     problems.push(`✗ ${rel}：${label} 仅 ${count} 处，至少 ${min} 处`);
+  }
+}
+
+/** 断言：正则**不得**命中；命中记一条问题（用于「应消除」的重复计算等）。 */
+function expectAbsent(text, rel, re, label, problems) {
+  if (re.test(text)) {
+    problems.push(`✗ ${rel}：不应出现 ${label}`);
   }
 }
 
@@ -176,11 +184,56 @@ function checkPluginFieldCards(texts, problems) {
     '帮助钮 24×24 / sm=8（`.helpButton`）', problems);
 }
 
+/**
+ * C. 设置·通用分区卡片壳 + 行单次计算。
+ *
+ * WebUI `dsh-client-ui-settings-general/src/client/GeneralSection.module.css`：
+ *   :17-23 `.section{gap:28px;padding:8px 0}`（section 间距）；
+ *   :26-31 `.card{padding:0 16px;border:0.5px settings-card-stroke;radius-xl;settings-card-fill}`；
+ *   :33-38 `.group{gap:10px}`（标题 + 卡片）；
+ *   :52 末行 `border-bottom:none`（末行无分隔）；
+ *   :47-49 非末行 `border-bottom:0.5px border-l2`。
+ * WebUI `dsh-client-ui-theme/src/styles/base.css:32-33`：
+ *   settings-card-fill=bg-layer-2、settings-card-stroke=border-l4。
+ * 原生映射（既有令牌，无新增）：settings-card-fill→desktop_surface_layer2、
+ *   settings-card-stroke→desktop_hairline_l4、行分隔 border-l2→desktop_hairline_l2、radius-xl→Radius.XL(20)。
+ */
+function checkGeneralCardShell(texts, problems) {
+  const text = texts.settingsGeneral;
+  const rel = FILES.settingsGeneral;
+  if (text.length === 0) return;
+
+  // C1. 卡片壳：左右内距 16 / 0.5 描边 / l4 描边色 / Radius.XL(20) / layer2 底。
+  //   三处卡：分组 ForEach 卡 + 推荐单行卡 + 上传单行卡。
+  expectCount(text, rel, /\.padding\(\{ left: 16, right: 16 \}\)/g, 3,
+    '卡片左右内距 16（`.card{padding:0 16px}`：分组/推荐/上传各一）', problems);
+  expectCount(text, rel, /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)/g, 3,
+    '卡片 0.5px 描边宽（`.card` border 0.5px = DESKTOP_HAIRLINE_BORDER）', problems);
+  expectCount(text, rel, /app\.color\.desktop_hairline_l4/g, 3,
+    '卡片描边 `desktop_hairline_l4`（settings-card-stroke=border-l4）', problems);
+  expectCount(text, rel, /\.borderRadius\(Radius\.XL\)/g, 3,
+    '卡片圆角 `Radius.XL`(20)（`.card` radius-xl）', problems);
+  expectCount(text, rel, /app\.color\.desktop_surface_layer2/g, 3,
+    '卡片底色 `desktop_surface_layer2`（settings-card-fill=bg-layer-2）', problems);
+
+  // C2. 性能：分组行单次计算——循环读 `group.items`、末行判定读 `group.items.length`；
+  //   不得逐行重算 `currentGroupItems(group)`（R3）。
+  expectMatch(text, rel, /ForEach\(group\.items, \(item: SettingItem, index: number\)/,
+    '分组 ForEach 直接遍历 group.items（单次计算，R3）', problems);
+  expectMatch(text, rel, /divider: index < group\.items\.length - 1/,
+    '末行判定 `index < group.items.length - 1`（复用同一份 items）', problems);
+  expectAbsent(text, rel, /this\.currentGroupItems\(group\)\.length/,
+    '逐行重算 currentGroupItems(group).length（R3 应复用 group.items）', problems);
+  expectMatch(text, rel, /!this\.usesTranscriptRows\(group\)/,
+    '分组 ForEach 预过滤 transcript 组（single-otherGroups）', problems);
+}
+
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
 function judge(root) {
   const { texts, problems } = loadSources(root);
   checkNavRail(texts, problems);
   checkPluginFieldCards(texts, problems);
+  checkGeneralCardShell(texts, problems);
   return problems;
 }
 
@@ -239,6 +292,33 @@ function selfTest(sourceRoot) {
       fileKey: 'pluginSettings',
       mutate: (text) => text.replace(/\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/g,
         ".fontColor($r('sys.color.font_secondary'))"),
+    },
+    {
+      name: '⑧ 通用卡描边回 comp_divider（WebUI `.card` 是 border-l4=desktop_hairline_l4）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(/app\.color\.desktop_hairline_l4/g, 'sys.color.comp_divider'),
+    },
+    {
+      name: '⑨ 通用卡圆角回 Radius.M(12)（WebUI `.card` 是 radius-xl=20）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(/\.borderRadius\(Radius\.XL\)/g, '.borderRadius(Radius.M)'),
+    },
+    {
+      name: '⑩ 通用卡左右内距回 12（WebUI `.card` 是 padding:0 16px）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(/\.padding\(\{ left: 16, right: 16 \}\)/g,
+        '.padding({ left: 12, right: 12 })'),
+    },
+    {
+      name: '⑪ 通用卡底色回 panel（WebUI `.card` fill 是 layer2）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(/app\.color\.desktop_surface_layer2/g, 'app.color.desktop_settings_panel'),
+    },
+    {
+      name: '⑫ 分组行回逐行重算 currentGroupItems(group)（R3 应复用 group.items）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(/divider: index < group\.items\.length - 1/,
+        'divider: index < this.currentGroupItems(group).length - 1'),
     },
   ];
 

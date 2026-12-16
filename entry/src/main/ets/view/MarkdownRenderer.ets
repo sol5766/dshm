@@ -368,6 +368,34 @@ function spansTextOf(spans: MdSpan[]): string {
 }
 
 /**
+ * ForEach 的 span 稳定键（US2 · R3）：替代逐 span 的对象序列化键。
+ *
+ * 【为什么】`MarkdownRenderer` 是最热组件，旧键在每次 build 里对每个 span 做整对象
+ * `JSON.stringify`（含转义与临时对象分配），是真实可测的分配热点。
+ * 【为什么仍然安全刷新】键由「位置:类别:标志:链接:原文」廉价拼出——原文一变键即变，流式追加/替换
+ * 都会让 ForEach 重建对应 Span；同位置同内容则复用节点。信息覆盖面与旧键等价（旧键序列化了全部字段，
+ * 这里只拼真正影响渲染的那几项），不丢刷新、不引错误复用。
+ */
+function markdownSpanKey(span: MdSpan, item: number): string {
+  let tag: string = '';
+  if (span.image !== undefined) {
+    tag = 'i:' + span.image.destination + ':' + span.image.alt;
+  } else if (span.math !== undefined) {
+    tag = 'm:' + span.math;
+  } else if (span.footnote !== undefined) {
+    tag = 'f:' + span.footnote.toString();
+  } else if (span.footnoteReturn === true) {
+    tag = 'r';
+  }
+  let flags: string = '';
+  if (span.bold) { flags += 'b'; }
+  if (span.italic) { flags += 'i'; }
+  if (span.code) { flags += 'c'; }
+  if (span.strike) { flags += 's'; }
+  return item + ':' + tag + ':' + flags + ':' + span.href + ':' + span.text;
+}
+
+/**
  * 纯文本块（标题 / 段落）的渲染单元（qP1-1）。
  *
  * 【为什么抽成独立 @Component】列表项的数据入口是 `@Prop block`：流式追加时块对象换新，
@@ -447,7 +475,7 @@ struct MarkdownBlockView {
       Text(undefined, this.quoteEnabled ? this.textOptions() : undefined) {
         ForEach(this.block.spans, (span: MdSpan, item: number): void => {
           this.inlineSpan(span)
-        }, (span: MdSpan, item: number): string => item + ':' + JSON.stringify(span))
+        }, (span: MdSpan, item: number): string => markdownSpanKey(span, item))
       }
       .fontSize(this.textSize)
       .lineHeight(this.lineHeight)
@@ -1872,7 +1900,7 @@ export struct MarkdownRenderer {
         } else {
           this.inlineSpan(span, weight, size, tableCell, index + '-' + item, this.inlineLink(span))
         }
-      }, (span: MdSpan, item: number): string => item + ':' + JSON.stringify(span))
+      }, (span: MdSpan, item: number): string => markdownSpanKey(span, item))
     }.key((this.hasMath(spans) ? 'desktopMarkdownFormulaProse-' : 'desktopMarkdownMixedMedia-') + index)
         .fontSize(size).width('100%').textAlign(alignment)
         .lineHeight(tableCell ? (this.typography === undefined ? size + 6 : this.tableLineHeight()) :
@@ -2274,7 +2302,7 @@ export struct MarkdownRenderer {
   private inlineSpans(spans: MdSpan[], weight: MarkdownTextWeight, size: number, tableCell: boolean, index: string) {
     ForEach(spans, (span: MdSpan, item: number): void => {
       this.inlineSpan(span, weight, size, tableCell, index + '-' + item, this.inlineLink(span))
-    }, (span: MdSpan, item: number): string => item + ':' + JSON.stringify(span))
+    }, (span: MdSpan, item: number): string => markdownSpanKey(span, item))
   }
 
   private inlineLink(span: MdSpan): string {
@@ -2488,7 +2516,20 @@ export struct MarkdownRenderer {
       (this.typography === undefined ? CODE_BASE_SIZE : this.typography.codeSize) + 1;
   }
 
-  /** 保持单个原文 Span。SDK 的 TextBackgroundStyle 只支持颜色和半径，不在文本内补空白。 */
+  /**
+   * 行内代码药丸（WebUI `MarkdownText.module.css:177-188`，compact `:416-424`）。
+   *
+   * WebUI 契约：`:not(pre) > code { padding: 0 5px`（compact `0 3px`）`;
+   * border: 0.5px solid var(--dsw-alias-border-l1)（l1）;
+   * border-radius: var(--dsw-radius-sm 8)（compact xs 4）;
+   * background: var(--dsw-alias-markdown-inline-code) }`。
+   *
+   * 【平台限制】ArkUI `Span` / `ContainerSpan` 的 `TextBackgroundStyle` 只有 `color` + `radius`，
+   * 没有 padding / border / margin（见 SDK `span.d.ts` TextBackgroundStyle、`container_span.d.ts`）。
+   * 因而左右内距 5vp/3vp 与 0.5vp `l1` 发丝描边**无法表达**：按纪律记为平台限制，不向用户文本插入
+   * 空白、不伪造。已达成：圆角（sm=8 / compact xs=4）+ 行内代码底色（desktop_markdown_inline_code）。
+   * 保持单个原文 Span，不再拆分或补空格（复制语义不变）。
+   */
   private inlineCodeStyle(span: MdSpan): TextBackgroundStyle {
     return span.code ? { color: $r('app.color.desktop_markdown_inline_code'),
       radius: this.compact ? INLINE_CODE_COMPACT_RADIUS : Radius.S } : { color: Color.Transparent, radius: 0 };

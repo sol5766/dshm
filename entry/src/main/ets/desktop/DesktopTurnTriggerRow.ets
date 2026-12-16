@@ -109,8 +109,10 @@ export struct DesktopTurnTriggerRow {
             }.key('desktopTurnTriggerBody-' + this.row.id)
               .width('100%').alignItems(HorizontalAlign.Start).padding({ left: 40, right: 16, bottom: 12 })
           }
-        }.width('100%').borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .backgroundColor($r('app.color.workspace_panel'))
+        }.width('100%').borderRadius(Radius.XL)
+          // 对齐 WebUI `TurnTriggerNodeView.module.css:1-5` `.root`：0.5px l1 发丝 + radius-xl(20) + turn-trigger/markdown-code-block 底色。
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+          .backgroundColor($r('app.color.markdown_code_block_fill'))
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)
   }

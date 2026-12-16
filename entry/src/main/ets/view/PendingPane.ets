@@ -16,9 +16,9 @@ import {
   RiskLevel,
   riskLabel,
   Sp,
-  sortPending,
-  Border
+  sortPending
 } from 'appstate';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { NativeButton } from './NativePrimitives';
 
 @Component
@@ -240,10 +240,10 @@ export struct PendingPane {
     .width('100%')
     .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
     .borderRadius(Radius.S)
-    .borderWidth(Border.HAIRLINE)
+    .borderWidth(DESKTOP_HAIRLINE_BORDER)
     .borderColor(this.isPrimaryChoice(item, choice, index)
       ? $r('sys.color.brand')
-      : $r('sys.color.comp_divider'))
+      : $r('app.color.desktop_hairline_l2'))
     .margin({ top: Sp.XS })
     .onClick(() => {
       // 审批 → 交给上层的审批应答；提问 → 单选即提交（选中的是 label 原文）

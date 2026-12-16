@@ -20,9 +20,10 @@ const sources = {
   plain: between(read('DesktopConversationPane'), 'private PlainUserMessage(', 'private assistantQuoteOwner('),
   rich: between(read('DesktopReferenceMessage'), '}.key(this.nodeKey).fontSize(this.bodySize)', 'if (this.referenceLabels.length > 0)'),
   theme: read('DesktopTheme'),
+  maxWidth: between(read('DesktopConversationPane'), 'private userBubbleMaxWidth():', 'private hasMultipleUserImages('),
 }
 
-function check({ actions, message, plain, rich, theme }) {
+function check({ actions, message, plain, rich, theme, maxWidth }) {
   const themeFn = name => between(theme, 'export function ' + name, '\n}').replace('export ', '') + '\n}'
   const renderer = runInNewContext(stripTypeScriptTypes([
     themeFn('desktopContentFontDelta'), themeFn('desktopSecondaryFontSize'),
@@ -46,6 +47,15 @@ function check({ actions, message, plain, rich, theme }) {
   assert.ok(prefix.includes('.hitTestBehavior(HitTestMode.None).accessibilityLevel(\'no-hide-descendants\')'))
   assert.ok(prefix.includes('this.recordBeforeArea(sourceSession, originalUser, pendingInbox, area, true)'))
   assert.doesNotMatch(prefix, /\.margin\(|\.padding\(|Web\(|DesktopNativePluginSurface\(/)
+  // 前置占位与气泡间距固定 6vp（用户行 Column space），占位 Row 纯占位：不接命中、不进无障碍树。
+  assert.ok(body.includes('Column({ space: item.speaker === Speaker.USER ? 6 : 16 })'))
+  assert.ok(prefix.includes('Row() {}') && prefix.includes('.hitTestBehavior(HitTestMode.None)') &&
+    prefix.includes(".accessibilityLevel('no-hide-descendants')"))
+  // 用户气泡/内容宽上限 min(0.702W, 82%)（MessageItem.module.css userStack 口径）。
+  const clamp = code(maxWidth)
+  assert.ok(clamp.includes('const scaled = Math.round(width * 0.702);'), 'bubble max width must clamp to 0.702W')
+  assert.ok(clamp.includes('const percent = Math.round(width * 0.82);'), 'bubble max width must clamp to 82%')
+  assert.ok(clamp.includes('return scaled > percent ? percent : scaled;'), 'bubble max width must take the smaller of the two clamps')
   assert.ok(body.indexOf('this.UserAttachments(') > body.indexOf('this.beforeExtent('))
   assert.ok(body.includes('HorizontalAlign.End : HorizontalAlign.Start'))
   assert.doesNotMatch(body + row, /onOriginalUserBefore|showOriginalUserBefore/)
@@ -91,6 +101,8 @@ if (process.argv.includes('--self-test')) {
     ['actions', 'this.pluginActionHeld;', 'false;'],
     ['actions', 'this.actionFocused ||', 'false ||'],
     ['theme', 'bodySize - 2', 'bodySize - 1'],
+    ['maxWidth', 'width * 0.702', 'width * 0.72'],
+    ['maxWidth', 'scaled > percent ? percent : scaled', 'scaled'],
   ]
   for (const [name, from, to] of mutations) {
     const changed = sources[name].replace(from, to)
