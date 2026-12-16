@@ -54,7 +54,18 @@ const BETA_LABEL = 'DSHM beta';
  * DevEco 加密写进 build-profile），因此 beta 不再用旧 signing/debug 重签，直接沿用
  * hvigor（build-profile signingConfig）签名。
  */
-const BETA_PROFILE = join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
+function configuredBetaProfile() {
+  try {
+    const text = readFileSync(join(ROOT, 'build-profile.json5'), 'utf8');
+    const match = /"name"\s*:\s*"debug"[\s\S]{0,1200}?"profile"\s*:\s*"([^"]+)"/.exec(text);
+    if (match) {
+      const value = match[1];
+      return value.startsWith('/') ? value : join(ROOT, value.replace(/^\.\//, ''));
+    }
+  } catch { /* fall back below */ }
+  return join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
+}
+const BETA_PROFILE = configuredBetaProfile();
 /* 本机实际使用的 signingConfig Profile（beta 构建里按 signingConfig 覆盖）。 */
 let betaExpectedProfile = BETA_PROFILE;
 /*
@@ -133,11 +144,13 @@ function resignArtifact(file) {
  * 为后续能力预留）。JIT 是必需项。
  */
 const BETA_ACLS = [
+  'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.ALLOW_EXTERNAL_NATIVE_CODE',
   'ohos.permission.CUSTOM_SANDBOX',
   'ohos.permission.READ_WRITE_DESKTOP_DIRECTORY',
   'ohos.permission.READ_PASTEBOARD',
   'ohos.permission.USE_FLOAT_BALL',
+  'ohos.permission.CONTROL_DEVICE',
 ];
 const BETA_ACL_JIT = 'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY';
 const argv = process.argv.slice(2);
@@ -157,7 +170,7 @@ if (flag('--pc-only')) {
 }
 const COMBINED_APP = true;
 checkBetaPermissionOptions(argv, process.env);
-const BUILD_IDENTITY = ['beta', BETA_BUNDLE, CORE_VERSION, 'fulldisk=0', 'jit=1'].join('|');
+const BUILD_IDENTITY = ['beta', BETA_BUNDLE, CORE_VERSION, 'fulldisk=1', 'jit=1'].join('|');
 const FORCE_CLEAN = flag('--clean');
 
 const TEXT_EDITS = [
@@ -691,7 +704,7 @@ try {
   writeFileSync(join(outDir, 'SHA256SUMS'), sums.join('\n') + '\n', 'utf8');
   /* 第17轮：把"本包与 AGC 的权限面差异"写在产物旁边（见 TEXT_EDITS 上方说明）。 */
   writeFileSync(join(outDir, 'PARITY.txt'), `# 本 beta 与 AGC 包的权限面对照（构建期实测，非估计）
-entry 20 / tablet 16 / phone 10 / hostruntime 0. JIT: entry and tablet only.
+entry 22 / tablet 17 / phone 11 / hostruntime 0. Full disk: entry/2in1 only. JIT: entry and tablet only.
 `, 'utf8');
   writeFileSync(join(outDir, 'README.txt'), `DSHM ${APP_VERSION} beta / ${APP_VERSION_CODE}
 
@@ -714,7 +727,7 @@ Side-load directories (local hdc / installer):
   phone:  手机（phone HAP）
 
 Label: ${BETA_LABEL}
-Permissions: entry 20, tablet 16, phone 10, hostruntime 0. Full disk is forbidden.
+Permissions: entry 22, tablet 17, phone 11, hostruntime 0. Full disk: entry/2in1 only.
 The ffmpeg/ffprobe toolchain is inside the entry HAP, not the shared HSP.
 
 Expected checks after cover-install:

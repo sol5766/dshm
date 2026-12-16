@@ -24,7 +24,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { syncSkills, contentFingerprint, TMP_PREFIX } = require('../hostcore/app/dshm-skills.js');
+const { syncSkills, contentFingerprint, skillAppliesToPlatform, normalizePlatform, SKILL_PLATFORMS, TMP_PREFIX } = require('../hostcore/app/dshm-skills.js');
 
 let passed = 0;
 let failed = 0;
@@ -216,6 +216,80 @@ function makeFixture(tag) {
   check('I2 等长改写的指纹必须不同（这是判据成立的前提）', a !== b, a + ' vs ' + b);
   check('I3 读不到的文件指纹为空串',
     contentFingerprint(path.join(f.src, 'no-such.md')) === '');
+}
+
+// ── J：平台过滤（PC / 手机 / 平板技能不互相串台）─────────────────────────
+{
+  const f = makeFixture('platform');
+  write(path.join(f.src, 'ohos-pc.md'), '# PC\n');
+  write(path.join(f.src, 'ohos-deveco.md'), '# DevEco\n');
+  write(path.join(f.src, 'ohos-device-control.md'), '# Device Control\n');
+  write(path.join(f.src, 'my-user.md'), '# User skill\n');
+
+  const phone = syncSkills(f.src, f.dst, { platform: 'phone' });
+  check('J1 手机档只复制通用 + 移动端技能（PC 专属被跳过）',
+    phone.copied.includes('ohos-python.md')
+      && phone.copied.includes('ohos-shell.md')
+      && phone.copied.includes('ohos-device-control.md')
+      && phone.copied.includes('my-user.md')
+      && !phone.copied.includes('ohos-pc.md')
+      && !phone.copied.includes('ohos-deveco.md'),
+    JSON.stringify(phone));
+  check('J2 手机档 skipped 列出 PC 专属技能',
+    phone.skipped.includes('ohos-pc.md') && phone.skipped.includes('ohos-deveco.md'),
+    JSON.stringify(phone.skipped));
+  check('J3 手机档目标目录不含 PC 专属技能',
+    read(path.join(f.dst, 'ohos-pc.md')) === null
+      && read(path.join(f.dst, 'ohos-deveco.md')) === null
+      && read(path.join(f.dst, 'ohos-device-control.md')) !== null);
+
+  // 同一目录切到桌面档：此前同步的移动专属技能必须被清掉，PC 专属技能补进来；
+  // 用户技能不能被误删。
+  const desktop = syncSkills(f.src, f.dst, { platform: 'desktop' });
+  check('J4 桌面档移除遗留的移动专属技能',
+    desktop.removed.includes('ohos-device-control.md')
+      && read(path.join(f.dst, 'ohos-device-control.md')) === null,
+    JSON.stringify(desktop));
+  check('J5 桌面档复制 PC 专属技能，且不含移动专属技能',
+    desktop.copied.includes('ohos-pc.md')
+      && desktop.copied.includes('ohos-deveco.md')
+      && desktop.skipped.includes('ohos-device-control.md'),
+    JSON.stringify(desktop));
+  check('J6 用户技能始终保留', read(path.join(f.dst, 'my-user.md')) === '# User skill\n');
+
+  // 再模拟移动端切到 2in1：先放一份遗留移动技能，2in1 必须归一为 desktop 并清掉它。
+  write(path.join(f.dst, 'ohos-device-control.md'), '# stale mobile\n');
+  const phone2 = syncSkills(f.src, f.dst, { platform: '2in1' });
+  check('J7 2in1 按桌面档处理并清理移动专属技能',
+    phone2.removed.includes('ohos-device-control.md')
+      && read(path.join(f.dst, 'ohos-pc.md')) !== null,
+    JSON.stringify(phone2));
+  const phone3 = syncSkills(f.src, f.dst, { platform: 'phone' });
+  check('J8 手机档清理 PC 专属遗留副本，用户技能仍在',
+    phone3.removed.includes('ohos-pc.md')
+      && phone3.removed.includes('ohos-deveco.md')
+      && read(path.join(f.dst, 'ohos-pc.md')) === null
+      && read(path.join(f.dst, 'my-user.md')) === '# User skill\n',
+    JSON.stringify(phone3));
+
+  // 幂等：同平台二次同步无 copied/removed。
+  const again = syncSkills(f.src, f.dst, { platform: 'phone' });
+  check('J9 同平台二次同步幂等（无 copied/removed）',
+    again.copied.length === 0 && again.removed.length === 0, JSON.stringify(again));
+
+  check('J10 未指定/未知平台不过滤（兼容旧调用）',
+    syncSkills(f.src, tmpDir('unknown'), {}).skipped.length === 0)
+  check('J11 平台判定函数',
+    skillAppliesToPlatform('ohos-pc.md', 'desktop') === true
+      && skillAppliesToPlatform('ohos-pc.md', '2in1') === true
+      && skillAppliesToPlatform('ohos-pc.md', 'phone') === false
+      && skillAppliesToPlatform('ohos-device-control.md', 'desktop') === false
+      && skillAppliesToPlatform('ohos-device-control.md', 'tablet') === true
+      && skillAppliesToPlatform('ohos-document-view.md', 'phone') === true
+      && normalizePlatform('2in1') === 'desktop'
+      && normalizePlatform('unknown') === '');
+  check('J12 平台映射覆盖 11 个内置技能',
+    Object.keys(SKILL_PLATFORMS).length === 11);
 }
 
 console.log('RESULT: ' + passed + ' passed, ' + failed + ' failed');

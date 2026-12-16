@@ -3,6 +3,10 @@
     {
       "name": "start_window_background",
       "value": "#FFFFFF"
+    },
+    {
+      "name": "cua_transparent",
+      "value": "#00000000"
     }
   ]
 }

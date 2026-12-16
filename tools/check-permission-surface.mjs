@@ -216,6 +216,8 @@ function selfTest() {
     'perm_documents_directory_reason',
     'perm_download_directory_reason',
     'perm_desktop_directory_reason',
+    /* 2026-12-15：entry（2in1）全盘权限评审通过。 */
+    'perm_full_disk_reason',
     'perm_microphone_reason',
     'perm_get_network_info_reason',
     'perm_running_lock_reason',
@@ -225,6 +227,9 @@ function selfTest() {
     'perm_float_ball_reason',
     /* 2026-12-11：PRIVACY_WINDOW（normal/system_grant，声明即授）。 */
     'perm_privacy_window_reason',
+    /* 2026-12-16：电脑控制 CUA（仅 entry/2in1；CONTROL_DEVICE + CUSTOM_SCREEN_CAPTURE）。 */
+    'perm_computer_control_reason',
+    'perm_screen_capture_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
   const reason = (i) => [...strEntries.keys()][i]
@@ -236,7 +241,7 @@ function selfTest() {
 
   const good = synth(EXPECTED)
   const cases = [
-    { name: '真·21 条（必须判绿）', text: good, want: 0 },
+    { name: '真·' + EXPECTED.length + ' 条（必须判绿）', text: good, want: 0 },
     { name: '少一条（删 MICROPHONE ⇒ 必须判红）', text: synth(EXPECTED.slice(0, EXPECTED.length - 1)), want: 1 },
     { name: '多一条（再加一条 ⇒ 必须判红）', text: synth([...EXPECTED, 'ohos.permission.MANAGE_MISSIONS']), want: 1 },
     {
@@ -308,7 +313,7 @@ function selfTest() {
     console.error(`\n❌ 自检失败：${failed} 个变异体没判对。`)
     process.exit(1)
   }
-  console.log('\n✅ 自检通过：entry/phone 的少一条 / 加一条 / 换序 / 禁用条目 / 坏 reason / 禁用标识符 全部判红，真·21/11 条判绿。')
+  console.log('\n✅ 自检通过：entry/phone 的少一条 / 加一条 / 换序 / 禁用条目 / 坏 reason / 禁用标识符 全部判红，真·' + EXPECTED.length + '/' + PHONE_EXPECTED.length + ' 条判绿。')
   process.exit(0)
 }
 
@@ -364,5 +369,5 @@ if (problems.length === 0 && banned.length === 0) {
 }
 for (const p of problems) console.error(`❌ ${p}`)
 for (const b of banned) console.error(`❌ ${b.rel}：出现了已永久删除的受限条目 ${b.name}`)
-console.error('\n   当前权限面固定为 entry 19 / phone 9；不能声明未获批准的额外 ACL。')
+console.error('\n   当前权限面固定为 entry ' + EXPECTED.length + ' / tablet ' + TABLET_EXPECTED.length + ' / phone ' + PHONE_EXPECTED.length + '；不能声明未获批准的额外 ACL。')
 process.exit(1)

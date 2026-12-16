@@ -6,6 +6,8 @@ const path = require('node:path');
 const { createReadStream } = require('node:fs');
 
 const ROUTE = '/dshm-office/content';
+const VIEW_ROUTE = '/dshm-office/view';
+const TOOL_ROUTE = '/dshm-office/tool';
 const EXTENSIONS = new Set(['.docx', '.xlsx', '.pptx']);
 const MAX_BODY = 128 * 1024;
 const MAX_OUTPUT = 240 * 1024;
@@ -103,6 +105,52 @@ def collect_document(filename,extension):
                 entries.append({'id':item_id,'label':sheet.title+'!'+cell.coordinate,'value':str(cell.value),'readOnly':cell.data_type=='f','kind':'xlsx','key':(sheet.title,cell.coordinate),'set':lambda value,c=cell:setattr(c,'value',value)})
     return document,entries,str(len(document.worksheets))+' sheets'
 
+def collect_outline(document,extension,entries,summary):
+    sections=[]
+    if extension=='.docx':
+        for index,paragraph in enumerate(document.paragraphs):
+            text=(paragraph.text or '').strip()
+            if not text:
+                continue
+            try:
+                style=paragraph.style.name or ''
+            except Exception:
+                style=''
+            low=style.lower()
+            if low.startswith('heading') or low in ('title','subtitle'):
+                sections.append({'anchor':'docx:p:'+str(index),'kind':'heading','label':style or 'Heading','text':text[:240]})
+        for table_index,table in enumerate(document.tables):
+            anchor=''
+            for item in entries:
+                if item.get('kind')=='docx:t' and item['id'].startswith('docx:t:'+str(table_index)+':'):
+                    anchor=item['id']
+                    break
+            rows=len(table.rows)
+            cols=len(table.columns) if rows else 0
+            sections.append({'anchor':anchor or ('docx:t:'+str(table_index)),'kind':'table','label':'Table '+str(table_index+1)+' ('+str(rows)+'x'+str(cols)+')','text':''})
+    elif extension=='.pptx':
+        for slide_index,slide in enumerate(document.slides):
+            anchor=''
+            texts=[]
+            for item in entries:
+                key=item.get('key') or ()
+                if len(key)>0 and key[0]==slide.slide_id:
+                    if not anchor:
+                        anchor=item['id']
+                    if item.get('kind')=='pptx:p':
+                        texts.append(item['value'])
+            sections.append({'anchor':anchor or ('pptx:slide:'+str(slide_index)),'kind':'slide','label':'Slide '+str(slide_index+1),'text':(' | '.join(texts))[:240]})
+    else:
+        for sheet in document.worksheets:
+            cells=[]
+            for item in entries:
+                key=item.get('key') or ()
+                if item.get('kind')=='xlsx' and len(key)>0 and key[0]==sheet.title:
+                    cells.append(item['id'])
+            first=cells[0] if cells else ('xlsx:'+sheet.title+':A1')
+            sections.append({'anchor':first,'kind':'sheet','label':sheet.title,'text':str(len(cells))+' cells; first '+first})
+    return {'summary':summary,'sections':sections[:400],'totalSections':len(sections)}
+
 def verify_saved(filename,extension,expected):
     if not zipfile.is_zipfile(filename):
         fail('processing','Saved copy is not a valid Office document')
@@ -127,17 +175,41 @@ def main():
     document,entries,summary=collect_document(filename,extension)
     if len(entries)>12000:
         fail('invalid','Document has too many editable items')
+    if action=='outline':
+        result=collect_outline(document,extension,entries,summary)
+        result['ok']=True
+        result['version']=version
+        print(json.dumps(result,ensure_ascii=False))
+        return
     if action=='read':
         query=payload.get('query','').casefold()
         matches=[item for item in entries if not query or query in item['label'].casefold() or query in item['value'].casefold()]
+        anchor=payload.get('anchor','') if isinstance(payload.get('anchor',''),str) else ''
         page=payload.get('page',0)
+        focus=''
+        if anchor:
+            exact=[i for i,item in enumerate(matches) if item['id']==anchor]
+            if exact:
+                page=exact[0]//20
+                focus=anchor
+            else:
+                prefix=[i for i,item in enumerate(matches) if item['id'].startswith(anchor+':') or item['id'].startswith(anchor)]
+                if not prefix:
+                    fail('invalid','Unknown anchor: '+anchor[:120])
+                page=prefix[0]//20
+                focus=matches[prefix[0]]['id']
         first=page*20
         result=[]
         for item in matches[first:first+20]:
             value=item['value']
             long_value=len(value)>4096
             result.append({'id':item['id'],'label':item['label'][:300],'value':value[:4096],'readOnly':item['readOnly'] or long_value})
-        print(json.dumps({'ok':True,'version':version,'summary':summary,'page':page,'pageSize':20,'total':len(matches),'pages':(len(matches)+19)//20,'items':result},ensure_ascii=False))
+        response={'ok':True,'version':version,'summary':summary,'page':page,'pageSize':20,'total':len(matches),'pages':(len(matches)+19)//20,'items':result}
+        if anchor:
+            response['anchor']=anchor
+        if focus:
+            response['focus']=focus
+        print(json.dumps(response,ensure_ascii=False))
         return
     if action!='edit':
         fail('invalid','Unknown document action')
@@ -255,10 +327,28 @@ function filenameHeaders(filename) {
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
-function register(ctx, pythonProcess) {
+function register(ctx, pythonProcess, options = {}) {
   if (!ctx?.webServer || typeof ctx.webServer.register !== 'function') throw new Error('Office content webServer unavailable');
   if (!pythonProcess || typeof pythonProcess.run !== 'function') throw new Error('Office content Python process unavailable');
   const downloads = new Map();
+  const viewState = { seq: 0, events: [] };
+  const pushViewEvent = (event) => {
+    const record = { seq: ++viewState.seq, at: Date.now(), ...event };
+    viewState.events.push(record);
+    if (viewState.events.length > 100) viewState.events.splice(0, viewState.events.length - 100);
+    return record;
+  };
+  const readPayload = (body) => {
+    const page = body.page === undefined ? 0 : body.page;
+    const query = body.query === undefined ? '' : body.query;
+    const anchor = body.anchor === undefined ? '' : body.anchor;
+    if (!Number.isSafeInteger(page) || page < 0 || page > 100000 || typeof query !== 'string' || query.length > 500 || typeof anchor !== 'string' || anchor.length > 300) {
+      throw Object.assign(new Error('Invalid page, query or anchor'), { status: 400 });
+    }
+    const payload = { page, query };
+    if (anchor) payload.anchor = anchor;
+    return payload;
+  };
   const purge = () => {
     const now = Date.now();
     for (const [id, record] of downloads) if (record.expiresAt < now) downloads.delete(id);
@@ -361,11 +451,7 @@ function register(ctx, pythonProcess) {
         if (action !== 'read' && action !== 'edit') { sendJson(response, 400, { ok: false, error: 'Invalid document action' }); return; }
         const payload = {};
         if (action === 'read') {
-          const page = body.page === undefined ? 0 : body.page;
-          const query = body.query === undefined ? '' : body.query;
-          if (!Number.isSafeInteger(page) || page < 0 || page > 100000 || typeof query !== 'string' || query.length > 500) { sendJson(response, 400, { ok: false, error: 'Invalid page or query' }); return; }
-          payload.page = page;
-          payload.query = query;
+          Object.assign(payload, readPayload(body));
         } else {
           if (typeof body.version !== 'string' || !/^[a-f\d]{64}$/i.test(body.version) || !Array.isArray(body.changes) || !body.changes.length || body.changes.length > MAX_CHANGES) { sendJson(response, 400, { ok: false, error: 'Invalid document changes' }); return; }
           for (const item of body.changes) {
@@ -388,6 +474,73 @@ function register(ctx, pythonProcess) {
         downloads.set(id, { path: saved, source: filename, expiresAt: Date.now() + 30 * 60 * 1000 });
         while (downloads.size > 128) downloads.delete(downloads.keys().next().value);
         sendJson(response, 200, { ok: true, path: saved, summary: result.summary, version: result.version, download: `${ROUTE}?download=${encodeURIComponent(id)}` });
+      } catch (error) {
+        if (response.destroyed || response.headersSent) return;
+        sendJson(response, Number.isInteger(error.status) ? error.status : 500, { ok: false, error: String(error.message || 'Document processing failed').slice(0, 500) });
+      } finally {
+        response.off('close', abort);
+      }
+    }
+  });
+
+  ctx.webServer.register({
+    kind: 'exact', path: VIEW_ROUTE, auth: 'required',
+    handler: async (request, response) => {
+      const host = String(request.headers.host || '');
+      let url;
+      try { url = new URL(request.url || VIEW_ROUTE, `http://${host || '127.0.0.1'}`); } catch { sendJson(response, 400, { ok: false, error: 'Invalid request URL' }); return; }
+      if (request.method !== 'GET') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+      if (!loopbackSameOrigin(request, false)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
+      const sinceRaw = url.searchParams.get('since');
+      if (sinceRaw === null || sinceRaw === '' || sinceRaw === 'current') {
+        sendJson(response, 200, { ok: true, seq: viewState.seq });
+        return;
+      }
+      const since = Number(sinceRaw);
+      if (!Number.isSafeInteger(since) || since < 0) { sendJson(response, 400, { ok: false, error: 'Invalid since' }); return; }
+      const events = viewState.events.filter((event) => event.seq > since).slice(-50);
+      sendJson(response, 200, { ok: true, seq: viewState.seq, events });
+    }
+  });
+
+  ctx.webServer.register({
+    kind: 'exact', path: TOOL_ROUTE, auth: 'anonymous',
+    handler: async (request, response) => {
+      const host = String(request.headers.host || '');
+      let url;
+      try { url = new URL(request.url || TOOL_ROUTE, `http://${host || '127.0.0.1'}`); } catch { sendJson(response, 400, { ok: false, error: 'Invalid request URL' }); return; }
+      if (!['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket?.remoteAddress)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
+      if (typeof options.tokenOk !== 'function' || !options.tokenOk(url)) { sendJson(response, 401, { ok: false, error: 'token required' }); return; }
+      if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      response.once('close', abort);
+      try {
+        const body = await readBody(request);
+        const action = body.action;
+        const root = workspaceRoot();
+        const filename = sourceFile(root, body.path);
+        if (action === 'reveal') {
+          const anchor = typeof body.anchor === 'string' ? body.anchor.slice(0, 300) : '';
+          const quote = typeof body.quote === 'string' ? body.quote.slice(0, 1000) : '';
+          const note = typeof body.note === 'string' ? body.note.slice(0, 500) : '';
+          const event = pushViewEvent({ path: filename, anchor, quote, note });
+          sendJson(response, 200, { ok: true, seq: event.seq, path: filename, anchor });
+          return;
+        }
+        if (action === 'outline') {
+          const result = await processDocument(root, 'outline', filename, {}, controller.signal);
+          sendJson(response, 200, result);
+          return;
+        }
+        if (action === 'read' || action === 'search') {
+          const payload = readPayload(body);
+          if (action === 'search' && String(payload.query).trim().length === 0) { sendJson(response, 400, { ok: false, error: 'search requires query' }); return; }
+          const result = await processDocument(root, 'read', filename, payload, controller.signal);
+          sendJson(response, 200, result);
+          return;
+        }
+        sendJson(response, 400, { ok: false, error: 'Unknown document tool action' });
       } catch (error) {
         if (response.destroyed || response.headersSent) return;
         sendJson(response, Number.isInteger(error.status) ? error.status : 500, { ok: false, error: String(error.message || 'Document processing failed').slice(0, 500) });

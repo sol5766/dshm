@@ -1,12 +1,13 @@
 /**
- * 设备操控 Agent 工具（手机 / 折叠屏）。
+ * 设备操控 Agent 工具（手机 / 折叠屏 / 平板，HDC 调试通道）。
  *
  * 宿主 `hostcore/app/dshm-device-control.cjs` 已经实现：
  *   HDC 授权会话 → uitest dumpLayout / uiInput / snapshot_display / aa start。
  * 本插件只做“工具面 → 本机 HTTP”的薄转发，避免把协议和命令拼装暴露给模型。
  *
  * 约束：
- *   · 三端（手机/折叠屏/平板/PC）都注册：本机 HDC 授权会话由「设备与连接」面板完成；
+ *   · 仅在手机/折叠屏/平板注册；PC / 2in1 改用原生 CUA（`computer_*`），
+ *     不再注册本通道。PC 无线调试操控代码保留在 host 模块里备份，未删除；
  *   · 端口来自宿主记住的上次成功端口；没有时返回可行动提示，让用户先在
  *     「操控设备」里填端口并点授权连接；
  *   · 不向模型暴露任意 shell，只有固定的结构化动作。
@@ -129,10 +130,11 @@ function formatNodes(result, offset, limit) {
 function apply(ctx) {
   const form = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
   /*
-   * 2026-12-07 三端放开：手机/折叠屏/平板/PC 都通过本机 HDC 授权会话操控；
-   * 只有形态无法识别时才不注册（避免在非设备环境误暴露工具）。
+   * 2026-12-16：PC / 2in1 的本机控制改用原生 CUA（computer_*）；
+   * HDC 调试通道只保留手机/折叠屏/平板。desktop 不再注册 device_*，
+   * PC 无线调试操控代码保留在 hostcore/app/dshm-device-control.cjs 备份。
    */
-  if (!['phone', 'foldable', 'tablet', 'desktop'].includes(form)) {
+  if (!['phone', 'foldable', 'tablet'].includes(form)) {
     return;
   }
 

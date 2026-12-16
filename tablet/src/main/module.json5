@@ -153,15 +153,9 @@
 
 
       /*
-       * 【2026-11-27 暂不声明 ACCESS_USER_FULL_DISK（上架最小版本）】
-       * 2026-11-26 正式上架审核驳回：「应用申请了 ACCESS_USER_FULL_DISK，但应用内未见
-       * 必须使用此权限的功能场景，不符合最小化原则」。
-       * 处理：本版本移除声明，先以最小权限面上架；12-08 华为应用市场评审完成后，
-       * 随下一版本恢复本条声明（原块见 git tag `backup/pre-1010021-acl-removal-20261127`
-       * 的 entry/src/main/module.json5）。
-       *
-       * 功能影响：PC / 2in1 的「全盘工作区」读写不可用，回退为系统 picker 单次/目录
-       * 授权 + FILE_ACCESS_PERSIST；会话、插件、终端、Python 等其余能力不受影响。
+       * 【2026-12-15 全盘权限评审通过：仅 entry（2in1）声明】
+       * tablet 不声明 ACCESS_USER_FULL_DISK；平板端继续使用系统 picker
+       * 目录授权 + FILE_ACCESS_PERSIST。entry 的声明见其 module.json5。
        */
       {
         "name": "ohos.permission.MICROPHONE",

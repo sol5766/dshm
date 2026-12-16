@@ -1,0 +1,21 @@
+{
+  "name": "@deepseek-ai/dshm-document-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 文档查看 Agent 工具：DOCX/XLSX/PPTX 的结构化大纲、按锚点读取、搜索，以及在文档查看器中定位高亮。走宿主 /dshm-office/tool，与上游 document_render/convert/recalculate 互补。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.2"
+  }
+}

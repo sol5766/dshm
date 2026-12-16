@@ -17,9 +17,9 @@
  *   ④ 主应用推送器（`CardStateWatcher.ets`）：轮询状态文件 → formProvider.updateForm（只对已登记 formId）。
  *   ⑤ form_config.json：名称/源码路径/2*2+2*4/动态/周期刷新。
  *
- * 【对照臂】12 个变异体（摘余额查询 / 摘用量聚合 / 改 form src / 摘推送 / 把"余额可用"判据写反 /
- * 重开系统定时刷新 / 轮询恢复 2s / 去掉条形图 / 背景改回纯黑 / 摘掉 data-row-key 直达 /
- * 更新失败也记成功 / 四档 token 恢复 number 绑定）都必须判红。
+ * 【对照臂】13 个变异体（摘余额查询 / 摘用量聚合 / 改 form src / 摘推送 / 把"余额可用"判据写反 /
+ * 重开系统定时刷新 / 轮询恢复 2s / 去掉条形图 / 背景改回纯黑 / 摘掉 data-row-key 直达 / 更新失败也记成功 /
+ * 四档 token 恢复 number 绑定 / 卡片页面重新 import appstate）都必须判红。
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -91,6 +91,24 @@ function inspect(files) {
     '卡片 UI：正数条形宽度夹在 4%..100%');
   ok(ui.includes("action: 'router'") && ui.includes("abilityName: 'EntryAbility'"),
     '卡片 UI：点击回 DSHM 主窗');
+  /*
+   * 卡片页运行在独立 Form 卡片进程：**不得 import appstate/platform**。
+   * 2026-12-11 P0-1 令牌化直接 `import {...} from 'appstate'` → appstate/HarmonyTheme
+   * → platform 桶导出，把整张平台能力图拖进 `ets/widgets.abc`（1.43MB / 95 处 platform
+   * 模块路径），三端同一份卡片代码一起失效（2026-12-16 修复）。本判据钉死：
+   *   ① 不能有 import/export-from 形式引用 appstate/platform（注释里提到不算）；
+   *   ② 本地令牌子集存在且用 sys.color 系统资源（不是退回硬编码裸色）。
+   */
+  const foreignImport = /(?:import|export)\s[^;\n]*from\s*['"](?:appstate|platform)['"]/;
+  ok(!foreignImport.test(ui),
+    '卡片 UI：不 import appstate/platform（进程隔离；令牌子集本地自包含，防平台能力图进 widgets.abc）');
+  ok(ui.includes('class HarmonyColor') && ui.includes("$r('sys.color.font_primary')")
+    && ui.includes("$r('sys.color.background_secondary')")
+    && ui.includes("static readonly APP_ACCENT: string = '#FF2FB98A'"),
+    '卡片 UI：本地令牌子集（HarmonyColor）与 HarmonyTheme 同源（sys.color 资源 + APP_ACCENT）');
+  ok(ui.includes('class HarmonyType') && ui.includes('CARD_MICRO: CardTypeRole')
+    && ui.includes('class HarmonyRadius') && ui.includes('class HarmonySpacing'),
+    '卡片 UI：字阶/圆角/间距令牌本地自包含（CARD_MICRO/CONTROL/PANEL/CONTAINER）');
   ok(webapp.includes("var key = 'session:' + wantId;") &&
     webapp.includes("String(rows[i].getAttribute('data-row-key') || '')") &&
     webapp.includes('actual === key || actual.indexOf(wantId) >= 0'),
@@ -213,6 +231,10 @@ const arms = [
       ...files,
       state: files.state.replace("'usageToday': String(state.usage.today)", "'usageToday': state.usage.today"),
     },
+  },
+  {
+    name: 'M：卡片页面重新 import appstate（把平台能力图拖进 widgets.abc）',
+    files: { ...files, ui: "import { HarmonyColor } from 'appstate';\n" + files.ui },
   },
 ];
 

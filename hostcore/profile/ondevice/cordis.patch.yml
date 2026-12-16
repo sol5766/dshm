@@ -552,6 +552,15 @@
     - id: dshm-device-control-tools
       name: '@deepseek-ai/dshm-device-control-tools'
 
+# ⑦b3 电脑控制 CUA Agent 工具（DSHM 自带插件，2026-12-16）
+#
+#    computer_* 16 个结构化工具，仅 entry（2in1）在插件内按 DSHM_DEVICE_FORM=desktop 注册；
+#    宿主侧 /dshm-computer-control/tool 负责文件桥、权限门禁、坐标换算与审计。
+#    tablet / phone 上插件不注册任何工具，避免把仅 2in1 的能力暴露给移动端。
+- insert:
+    - id: dshm-computer-control-tools
+      name: '@deepseek-ai/dshm-computer-control-tools'
+
 # ⑦c 浏览器自动化工具（DSHM 自带插件，2026-10-16）
 #
 #    【缺口】模型侧没有任何"操作 PC 浏览器"的入口；而调研（docs/173）与 PoC（docs/174）证明：
@@ -802,6 +811,37 @@
 - insert:
     - id: dshm-office-system-preview
       name: '@deepseek-ai/dshm-office-system-preview'
+
+# ⑬a2 文档查看 Agent 工具（DSHM 自有，2026-12-16）
+#
+#    与上游 dsh-tool-document（document_render/convert/recalculate）互补：
+#    doc_outline / doc_read / doc_search / doc_reveal 走宿主 /dshm-office/tool，
+#    给模型稳定锚点并驱动文档查看器定位高亮；仍只认 DOCX/XLSX/PPTX 与已授权工作区。
+- insert:
+    - id: dshm-document-tools
+      name: '@deepseek-ai/dshm-document-tools'
+
+# ⑬a3 技能/命令创作 Agent 工具（DSHM 自有，2026-12-16）
+#
+#    skill_list/skill_save/command_list/command_save 把用户级 SKILL.md 与斜杠命令
+#    写进 $DSH_HOME/skills 与 $DSH_HOME/commands；不是插件安装，不改 cordis.patch.yml。
+- insert:
+    - id: dshm-extension-tools
+      name: '@deepseek-ai/dshm-extension-tools'
+
+# ⑬a4 用户技能/命令设置分区（纯客户端插件，2026-12-16）
+#
+#    与 dshm-cloud-sync 同款，注册官方 settings.section；API 在宿主 dshm-extensions.cjs。
+- insert:
+    - id: dshm-user-extensions
+      name: '@deepseek-ai/dshm-user-extensions'
+
+# ⑬a5 用户斜杠命令提供方（宿主插件，2026-12-16）
+#
+#    读取 $DSH_HOME/commands/*.md 并把每条注册进上游 commands 服务；约 2 秒检查变化。
+- insert:
+    - id: dshm-user-commands
+      name: '@deepseek-ai/dshm-user-commands'
 
 # ⑬c 云同步设置分区（2026-10-30，docs/319）
 #

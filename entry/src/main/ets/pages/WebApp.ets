@@ -94,7 +94,7 @@ import { AboutPanel } from '../view/AboutPanel';
 // 碰一碰接收（2026-11-16，docs/418）：手机轻触本机屏幕 → Share Kit 沙箱接收 →
 // base64 推进官方输入框。仅 PC 档（desktopForced）注册，平板不启用，手机端是发送方。
 import { KnockShareReceiver, KnockFile } from '../system/KnockShareReceiver';
-import { CloudSyncSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings } from 'platform';
 /*
  * 云同步（2026-10-30，docs/320）：中枢已搬到 platform，与手机壳**共用一份**。
  * 本壳只保留"取上下文 → 挂目录"与"按判定去执行"这两件壳职责。
@@ -3054,7 +3054,7 @@ const TAP_HIGHLIGHT_SHIM_JS: string = `(function () {
 const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   if (globalThis.__DSHM_AI_DISCLOSURE__) { return; }
   var ID = 'dshm-ai-disclosure';
-  var TEXT = '（内容由AI生成）';
+  var TEXT = '内容由AI生成';
   var TICK_MS = 1000;
   var nodes = new Map();
   var sheet = null;
@@ -3096,13 +3096,18 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     if (content === null) { return false; }
     var session = content.getAttribute('data-conversation-session');
     if (session === null || session.trim() === '') { return false; }
-    var root = content.parentElement;
     var phase = content.getAttribute('data-content-phase');
+    var contentWrapper = content.parentElement;
+    var root = contentWrapper === null ? null : contentWrapper.parentElement;
     if (root === null || phase !== 'active') { return false; }
     if (root.getAttribute('data-phase') !== phase) { return false; }
     if (root.closest('[data-conversation-content]') !== null) { return false; }
     var header = root.firstElementChild;
-    if (header === null || header.tagName !== 'DIV' || header.getAttribute('data-slot') !== 'conversation.header' || header.nextElementSibling !== content) { return false; }
+    if (header === null || header.tagName !== 'DIV' || header.getAttribute('data-slot') !== 'conversation.header') { return false; }
+    /* 0.3.0-rc.2 起 conversation.content 是 factory slot：正文外多了一层
+       div[data-slot-factory="conversation.content"]（display:contents）。 */
+    if (contentWrapper.getAttribute('data-slot-factory') !== 'conversation.content') { return false; }
+    if (header.nextElementSibling !== contentWrapper || contentWrapper.nextElementSibling !== null) { return false; }
     header = header.firstElementChild;
     if (header === null || header.tagName !== 'HEADER' || header.nextElementSibling !== null) { return false; }
     if (header.querySelector('[data-conversation-header-leading]') === null) { return false; }
@@ -3199,7 +3204,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
           'data-conversation-scroll', 'data-composer-seat', 'data-conversation-header-leading', 'data-rightbar-col',
-          'data-slot', 'data-global-panel', 'data-shell-overlay', 'data-sidebar-mask', 'data-dshm-panel', 'role',
+          'data-slot', 'data-slot-factory', 'data-global-panel', 'data-shell-overlay', 'data-sidebar-mask', 'data-dshm-panel', 'role',
           'data-turn-tail', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-actions-reveal',
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
@@ -5342,6 +5347,7 @@ struct WebApp {
    * 但用户要求登录成功后显示自己认识的账号（手机号/邮箱而非 `****abcd`）。
    * 现在确实会再请求一次 account profile 授权 ⇒ **必须如实告知**，不能留旧承诺。
    */
+  // dead-exempt: 云同步后续整体重构，先保留入口语义，避免本次改动扩散。
   private confirmCloudLogin(): void {
     try {
       this.getUIContext().showAlertDialog({
@@ -5422,6 +5428,7 @@ struct WebApp {
   }
 
   /** 开关落地（异步，不阻塞桥）。 */
+  // dead-exempt: 云同步后续整体重构，先保留入口语义。
   private applyCloudEnabled(on: boolean): void {
     SyncEngine.setEnabled(on).then((reason: string): void => {
       if (reason.length > 0) {
@@ -5479,6 +5486,7 @@ struct WebApp {
    * 插件每秒读一次就知道结束了 —— 这里不需要另回执。
    * 失败原因既写进状态，也弹一条 toast（用户此刻可能没盯着面板）。
    */
+  // dead-exempt: 云同步后续整体重构，先保留入口语义。
   private runCloudTask(which: string): void {
     const generation: number = SyncEngine.currentGeneration();
     const ctx: common.Context = getContext(this) as common.Context;
@@ -9646,6 +9654,9 @@ struct WebApp {
           }
         })
       }
+
+      /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
+      BrowserSurfaceHost()
 
       /*
        * 【沉浸光感（ohos.arkui.UIMaterial，API 26）最小试探结论 —— 2026-10-11，未采用】

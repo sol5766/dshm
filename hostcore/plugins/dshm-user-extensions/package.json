@@ -1,0 +1,36 @@
+{
+  "name": "@deepseek-ai/dshm-user-extensions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 端侧插件：在官方设置面板里注册「技能与命令」分区（用户技能/命令管理、新建与 SKILL.md 导入）。API 由宿主 dshm-extensions.cjs 提供（/dshm-ext/*），不改上游设置代码。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  }
+}

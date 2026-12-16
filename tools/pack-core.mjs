@@ -1162,6 +1162,9 @@ const DSHM_PLUGIN_PACKAGES = [
   // 设备操控 Agent 工具（2026-12-05）：observe/tap/swipe/key/input/launch。
   // 只在 phone/foldable 注册；宿主侧 DSHM /dshm-device-control/tool 提供 HDC 授权会话与 uitest。
   { name: '@deepseek-ai/dshm-device-control-tools', dir: 'dshm-device-control-tools' },
+  // 电脑控制 CUA Agent 工具（2026-12-16）：computer_* 16 个结构化工具，仅 entry/2in1 注册。
+  // 宿主侧见 dshm-computer-control.cjs；与 device_*（HDC 调试通道）分离，不互相替代。
+  { name: '@deepseek-ai/dshm-computer-control-tools', dir: 'dshm-computer-control-tools' },
   // 模型可见的浏览器自动化工具（2026-10-16，docs/173/174）：browser_* 工具 → 宿主进程内
   // 浏览器桥（/dshm-browser/*）；设备本机浏览器里的 DSHM Browser Bridge 扩展经
   // ws://127.0.0.1:19390 连入。扩展源码在 hostcore/browser-extension/。
@@ -1190,6 +1193,14 @@ const DSHM_PLUGIN_PACKAGES = [
   // `loading:"bytes-complete"` + 正文面板/工具栏按钮调 ArkTS 桥 `openFilePreview` 弹系统预览窗。
   // **只认领 `doc/docx/ppt/pptx`**：`xls/xlsx/csv/tsv` 归内置 Excel（纯客户端实现，端侧正常）。
   { name: '@deepseek-ai/dshm-office-system-preview', dir: 'dshm-office-system-preview' },
+  // 文档查看 Agent 工具（2026-12-16）：doc_outline/read/search/reveal 走宿主 /dshm-office/tool。
+  { name: '@deepseek-ai/dshm-document-tools', dir: 'dshm-document-tools' },
+  // 技能/命令创作 Agent 工具（2026-12-16）：skill_save/command_save 走 /dshm-ext/tool。
+  { name: '@deepseek-ai/dshm-extension-tools', dir: 'dshm-extension-tools' },
+  // 用户技能/命令设置分区（纯客户端插件，2026-12-16）。
+  { name: '@deepseek-ai/dshm-user-extensions', dir: 'dshm-user-extensions' },
+  // 用户斜杠命令提供方（宿主插件，2026-12-16）。
+  { name: '@deepseek-ai/dshm-user-commands', dir: 'dshm-user-commands' },
   /*
    * 云同步设置分区（2026-10-30，docs/319）。
    *
@@ -6257,6 +6268,18 @@ patchSensevoiceForHms();
   if (!patched.includes(fontDefault)) patched = patched.replace(fontAnchor, fontDefault);
   if (patched !== text) writeFileSync(file, patched);
 }
+function patchOtelSchemasteryImport() {
+  const file = join(STAGE, 'node_modules/@deepseek-ai/dsh-otel/lib/index.js');
+  if (!existsSync(file)) return;
+  let text = readFileSync(file, 'utf8');
+  if (/from\s+["']@deepseek-ai\/schemastery["']/.test(text)) return;
+  const marker = 'import { createRequire } from "node:module";';
+  if (!text.includes(marker)) die('OTel schemastery 导入锚点变化');
+  text = text.replace(marker, 'import z from "@deepseek-ai/schemastery";\n' + marker);
+  writeFileSync(file, text);
+  log('[pack-core]   OTel schemastery 导入：已补 z（修复 rc.2 包内缺失导入）');
+}
+patchOtelSchemasteryImport();
 patchVoiceInputNoiseSuppression();
 patchVoiceInputNativeCapture();
 embedProfile();

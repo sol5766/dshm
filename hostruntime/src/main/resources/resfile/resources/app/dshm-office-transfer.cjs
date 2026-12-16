@@ -701,7 +701,7 @@ function create(options = {}) {
 
   async function pcPoll(payload, peerId) {
     const job = pcJobs.find((item) => item.id === payload.transferId);
-    if (!job) return { ok: false, error: '电脑端没有此传输任务' };
+    if (!job || job.peerId !== peerId) return { ok: false, error: '电脑端没有此传输任务' };
     if (!Number.isInteger(payload.since) || payload.since < 0) return { ok: false, error: '版本参数无效' };
     return {
       ok: true, state: job.active ? 'watching' : 'stopped', path: job.path, version: job.version,
@@ -713,7 +713,7 @@ function create(options = {}) {
 
   async function pcRead(payload, peerId) {
     const job = pcJobs.find((item) => item.id === payload.transferId);
-    if (!job) return { ok: false, error: '电脑端没有此传输任务' };
+    if (!job || job.peerId !== peerId) return { ok: false, error: '电脑端没有此传输任务' };
     const revision = job.revisions.find((item) => item.version === payload.version);
     if (!revision) return { ok: false, error: '电脑版本不存在或已确认清理，请重新同步' };
     const offset = payload.offset;
@@ -738,7 +738,7 @@ function create(options = {}) {
 
   async function pcAck(payload, peerId) {
     const job = pcJobs.find((item) => item.id === payload.transferId);
-    if (!job) return { ok: false, error: '电脑端没有此传输任务' };
+    if (!job || job.peerId !== peerId) return { ok: false, error: '电脑端没有此传输任务' };
     if (!Number.isInteger(payload.version) || payload.version < 0 || payload.version > job.version) {
       return { ok: false, error: '确认版本无效' };
     }
@@ -752,7 +752,7 @@ function create(options = {}) {
 
   async function pcStop(payload, peerId) {
     const job = pcJobs.find((item) => item.id === payload.transferId);
-    if (!job) return { ok: false, error: '电脑端没有此传输任务' };
+    if (!job || job.peerId !== peerId) return { ok: false, error: '电脑端没有此传输任务' };
     job.active = false;
     job.message = '电脑端已停止同步';
     await persistPc();

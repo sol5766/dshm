@@ -66,6 +66,9 @@ const ACL_SENSITIVE = new Set([
   'ohos.permission.ACCESS_USER_FULL_DISK',
   'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY',
   'ohos.permission.USE_FLOAT_BALL',
+  /* 2026-12-16：电脑控制输入注入（system_basic/manual_settings），新 Profile 已含。
+     CUSTOM_SCREEN_CAPTURE 是 user_grant/normal（SDK 实读），不受 ACL 约束，不加入此集合。 */
+  'ohos.permission.CONTROL_DEVICE',
 ]);
 function fail(message) {
   throw new Error(message);
@@ -447,6 +450,19 @@ try {
     copyFileSync(coreTarget, coreBackup);
     coreStaged = true;
     copyFileSync(coreOverride, coreTarget);
+  }
+  /*
+   * 核心归档必须与当前关键插件源码一致。否则 AGC 包能正常出，但桌面端拿到的是旧插件，
+   * 而 build-agc 原来看不到这类漂移（beta 构建有 assertDeviceControlCoreArchive 才暴露）。
+   */
+  {
+    const archiveRoot = `dsh-core-${CORE_VERSION}`;
+    const member = archiveRoot + '/node_modules/@deepseek-ai/dshm-remote-pc-entry/lib/client.js';
+    const archived = zipText(coreTarget, member, 32 * 1024 * 1024);
+    const source = readFileSync(join(ROOT, 'hostcore/plugins/dshm-remote-pc-entry/lib/client.js'), 'utf8');
+    if (archived !== source) {
+      fail('核心归档中的 dshm-remote-pc-entry/client.js 与源码不一致；请先运行 pack-core --place-in-app');
+    }
   }
   configureCombinedRelease(materialInfo.config);
   /*

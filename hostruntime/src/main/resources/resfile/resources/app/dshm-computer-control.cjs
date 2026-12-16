@@ -1,0 +1,1250 @@
+'use strict';
+/*
+ * 电脑控制（Computer Use / CUA）—— 宿主侧唯一编排者（仅 entry / 2in1）。
+ *
+ * 分层（见 JD/DSHM-本机电脑控制CUA-开发设计与落地方案-20261216.md）：
+ *   - 工具插件 `dshm-computer-control-tools` 只把 computer_* 薄转发到本模块 HTTP；
+ *   - 本模块负责工具语义 → op 白名单编排、文件桥客户端、token/超时/坐标换算、
+ *     策略（enabled / 双权限 / 敏感应用）、审计与空闲回收；
+ *   - `:cua` 进程（entry 的 CuaHelperAbility + ComputerControlService）只按白名单解释 op。
+ *
+ * 文件桥目录：`<DSHM_HOME>/../../computer-control`（= `<filesDir>/computer-control`，
+ * 与 ArkTS CuaHelperAbility 的 `${context.filesDir}/computer-control` 同目录）。
+ * 状态所有权：token/status 只由 ArkTS 写；cmd/ack/start.request/permission.request 由本模块写
+ * （permission.request 仅经面板/权限请求路径写入，:cua 1s 轮询消费）。
+ *
+ * 约束：不提供任意 shell；不记录输入原文、截图内容或 token；冷启动不拉起 :cua、不弹授权框。
+ */
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const BRIDGE_DIR_NAME = 'computer-control';
+const TOKEN_FILE = 'token.json';
+const STATUS_FILE = 'status.json';
+const START_REQUEST_FILE = 'start.request';
+const PERMISSION_REQUEST_FILE = 'permission.request';
+const CMD_PREFIX = 'cmd-';
+const ACK_PREFIX = 'ack-';
+const POLL_MS = 25;
+const MAX_OPS_PER_COMMAND = 500;
+const MAX_TEXT_LENGTH = 5000;
+const WHEEL_NOTCHES_PER_PAGE = 3;
+const IDLE_SHUTDOWN_MS = 120 * 1000;
+
+const SETTINGS_DEFAULTS = {
+  enabled: false,
+  observe: { maxImageWidth: 1280, jpegQuality: 60 },
+  timeouts: { bridgeMs: 10000, commandMs: 30000, actionMs: 15000 },
+  policy: {
+    denyBundles: ['com.dshm.dshmbeta', 'com.dshm.dshclient'],
+    confirmDangerous: true,
+    maxTextLength: MAX_TEXT_LENGTH,
+  },
+  cache: { shotsTtlHours: 24, maxFiles: 200 },
+};
+
+const TOOL_NAMES = [
+  'computer_request_access',
+  'computer_stop',
+  'computer_list_apps',
+  'computer_list_windows',
+  'computer_get_state',
+  'computer_click',
+  'computer_drag',
+  'computer_scroll',
+  'computer_type',
+  'computer_paste',
+  'computer_key',
+  'computer_perform_action',
+  'computer_set_value',
+  'computer_select_text',
+  'computer_record_start',
+  'computer_record_stop',
+];
+const TOOL_NAME_SET = new Set(TOOL_NAMES);
+
+/* 公开 SDK 无法枚举已安装应用：只列真机常用入口，不冒充完整列表。 */
+const CURATED_APPS = [
+  { name: 'Default Browser', bundle_id: 'com.huawei.hmos.browser' },
+  { name: 'Chromium', bundle_id: 'com.huawei.ohos_chromium' },
+  { name: 'Settings', bundle_id: 'com.huawei.hmos.settings', ability: 'com.huawei.hmos.settings.MainAbility' },
+  { name: 'Files', bundle_id: 'com.huawei.hmos.files' },
+  { name: 'Notepad', bundle_id: 'com.huawei.hmos.notepad' },
+  { name: 'Calculator', bundle_id: 'com.huawei.hmos.calculator' },
+];
+const APP_ALIASES = new Map([
+  ['default browser', 'com.huawei.hmos.browser'],
+  ['browser', 'com.huawei.hmos.browser'],
+  ['浏览器', 'com.huawei.hmos.browser'],
+  ['默认浏览器', 'com.huawei.hmos.browser'],
+  ['chromium', 'com.huawei.ohos_chromium'],
+  ['settings', 'com.huawei.hmos.settings'],
+  ['设置', 'com.huawei.hmos.settings'],
+  ['files', 'com.huawei.hmos.files'],
+  ['文件', 'com.huawei.hmos.files'],
+  ['notepad', 'com.huawei.hmos.notepad'],
+  ['notes', 'com.huawei.hmos.notepad'],
+  ['记事本', 'com.huawei.hmos.notepad'],
+  ['calculator', 'com.huawei.hmos.calculator'],
+  ['计算器', 'com.huawei.hmos.calculator'],
+  ['harmonyos desktop', 'ohos.desktop'],
+  ['desktop', 'ohos.desktop'],
+  ['桌面', 'ohos.desktop'],
+]);
+
+const CHAR_KEY_TABLE = (() => {
+  const table = new Map();
+  for (let code = 97; code <= 122; code += 1) {
+    const lower = String.fromCharCode(code);
+    table.set(lower, { key: lower, shift: false });
+    table.set(lower.toUpperCase(), { key: lower, shift: true });
+  }
+  for (let code = 48; code <= 57; code += 1) {
+    const digit = String.fromCharCode(code);
+    table.set(digit, { key: digit, shift: false });
+  }
+  const pairs = [
+    [' ', 'space', false], ['`', '`', false], ['~', '`', true],
+    ['-', '-', false], ['_', '-', true], ['=', '=', false], ['+', '=', true],
+    ['[', '[', false], ['{', '[', true], [']', ']', false], ['}', ']', true],
+    ['\\', '\\', false], ['|', '\\', true], [';', ';', false], [':', ';', true],
+    ["'", "'", false], ['"', "'", true], [',', ',', false], ['<', ',', true],
+    ['.', '.', false], ['>', '.', true], ['/', '/', false], ['?', '/', true],
+    ['!', '1', true], ['@', '2', true], ['#', '3', true], ['$', '4', true],
+    ['%', '5', true], ['^', '6', true], ['&', '7', true], ['*', '8', true],
+    ['(', '9', true], [')', '0', true],
+  ];
+  for (const [char, key, shift] of pairs) table.set(char, { key, shift });
+  return table;
+})();
+
+const MODIFIER_ALIASES = new Map([
+  ['ctrl', 'ctrl_left'], ['control', 'ctrl_left'],
+  ['alt', 'alt_left'], ['option', 'alt_left'],
+  ['shift', 'shift_left'],
+  ['win', 'meta_left'], ['meta', 'meta_left'],
+  ['cmd', 'meta_left'], ['command', 'meta_left'],
+  ['control_l', 'ctrl_left'], ['ctrl_l', 'ctrl_left'],
+  ['shift_l', 'shift_left'], ['alt_l', 'alt_left'], ['option_l', 'alt_left'],
+  ['meta_l', 'meta_left'], ['cmd_l', 'meta_left'], ['command_l', 'meta_left'],
+  ['super', 'meta_left'],
+]);
+const NAMED_KEY_ALIASES = new Map([
+  ['enter', 'enter'], ['return', 'enter'], ['esc', 'escape'], ['escape', 'escape'],
+  ['tab', 'tab'], ['backspace', 'backspace'], ['delete', 'delete'], ['del', 'delete'],
+  ['space', 'space'], ['up', 'dpad_up'], ['down', 'dpad_down'], ['left', 'dpad_left'], ['right', 'dpad_right'],
+  ['arrowup', 'dpad_up'], ['arrowdown', 'dpad_down'], ['arrowleft', 'dpad_left'], ['arrowright', 'dpad_right'],
+  ['up_arrow', 'dpad_up'], ['down_arrow', 'dpad_down'], ['left_arrow', 'dpad_left'], ['right_arrow', 'dpad_right'],
+  ['home', 'move_home'], ['end', 'move_end'], ['pageup', 'page_up'], ['pagedown', 'page_down'],
+  ['ctrl', 'ctrl_left'], ['control', 'ctrl_left'], ['alt', 'alt_left'], ['option', 'alt_left'],
+  ['shift', 'shift_left'], ['win', 'meta_left'], ['meta', 'meta_left'], ['cmd', 'meta_left'],
+  ['command', 'meta_left'], ['control_l', 'ctrl_left'], ['ctrl_l', 'ctrl_left'], ['shift_l', 'shift_left'],
+  ['alt_l', 'alt_left'], ['option_l', 'alt_left'], ['meta_l', 'meta_left'], ['cmd_l', 'meta_left'],
+  ['command_l', 'meta_left'], ['super', 'meta_left'],
+]);
+
+class ComputerControlError extends Error {
+  constructor(code, message, actionSent = false) {
+    super(message);
+    this.name = 'ComputerControlError';
+    this.code = code;
+    this.actionSent = actionSent;
+  }
+}
+
+function fail(code, message, actionSent = false) {
+  return new ComputerControlError(code, message, actionSent);
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function readJsonFile(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+function writeJsonAtomic(file, value) {
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+function clampNumber(value, min, max, fallback) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function bridgeDirFor(home) {
+  return path.resolve(home, '../../', BRIDGE_DIR_NAME);
+}
+
+function normalizeSettings(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const observe = isPlainObject(src.observe) ? src.observe : {};
+  const timeouts = isPlainObject(src.timeouts) ? src.timeouts : {};
+  const policy = isPlainObject(src.policy) ? src.policy : {};
+  const cache = isPlainObject(src.cache) ? src.cache : {};
+  const deny = Array.isArray(policy.denyBundles)
+    ? policy.denyBundles.filter((item) => typeof item === 'string' && item.trim() !== '').map((item) => item.trim())
+    : [...SETTINGS_DEFAULTS.policy.denyBundles];
+  return {
+    enabled: src.enabled === true,
+    observe: {
+      maxImageWidth: clampNumber(observe.maxImageWidth, 640, 2560, 1280),
+      jpegQuality: clampNumber(observe.jpegQuality, 30, 95, 60),
+    },
+    timeouts: {
+      bridgeMs: clampNumber(timeouts.bridgeMs, 1000, 30000, 10000),
+      commandMs: clampNumber(timeouts.commandMs, 3000, 60000, 30000),
+      actionMs: clampNumber(timeouts.actionMs, 3000, 30000, 15000),
+    },
+    policy: {
+      denyBundles: deny,
+      confirmDangerous: policy.confirmDangerous !== false,
+      maxTextLength: clampNumber(policy.maxTextLength, 100, MAX_TEXT_LENGTH, MAX_TEXT_LENGTH),
+    },
+    cache: {
+      shotsTtlHours: clampNumber(cache.shotsTtlHours, 1, 168, 24),
+      maxFiles: clampNumber(cache.maxFiles, 10, 1000, 200),
+    },
+  };
+}
+
+function parseKeyChord(text) {
+  return String(text ?? '')
+    .split('+')
+    .map((token) => token.trim().toLowerCase())
+    .filter((token) => token.length > 0)
+    .map((token) => {
+      const named = NAMED_KEY_ALIASES.get(token);
+      if (named) return named;
+      const char = CHAR_KEY_TABLE.get(token);
+      if (char) return char.key;
+      throw fail('invalid_request', `unknown key token: ${token}`);
+    });
+}
+
+function modifiersToKeyNames(modifiers) {
+  if (modifiers === undefined || modifiers === null || modifiers === '') return [];
+  const list = Array.isArray(modifiers) ? modifiers : String(modifiers).split('+');
+  return list
+    .map((token) => String(token).trim().toLowerCase())
+    .filter((token) => token.length > 0)
+    .map((token) => {
+      const named = MODIFIER_ALIASES.get(token) ?? NAMED_KEY_ALIASES.get(token);
+      if (named) return named;
+      const char = CHAR_KEY_TABLE.get(token);
+      if (char) return char.key;
+      throw fail('invalid_request', `unknown modifier: ${token}`);
+    });
+}
+
+function charToKeyOps(char) {
+  const entry = CHAR_KEY_TABLE.get(char);
+  if (!entry) return undefined;
+  const ops = [];
+  if (entry.shift) ops.push({ op: 'key_down', key: 'shift_left' });
+  ops.push({ op: 'key_down', key: entry.key });
+  ops.push({ op: 'key_up', key: entry.key });
+  if (entry.shift) ops.push({ op: 'key_up', key: 'shift_left' });
+  return ops;
+}
+
+function buttonOf(mouseButton) {
+  const value = mouseButton ?? 'left';
+  if (value === 'left' || value === 'l') return 0;
+  if (value === 'middle' || value === 'm') return 1;
+  if (value === 'right' || value === 'r') return 2;
+  throw fail('invalid_request', `unsupported mouse_button: ${String(mouseButton)}`);
+}
+
+function wheelOps(direction, amount) {
+  const pages = Math.min(Math.max(Number(amount) || 1, 0), 100);
+  const notches = Math.round(pages * WHEEL_NOTCHES_PER_PAGE);
+  if (notches === 0) return [];
+  const axis = direction === 'left' || direction === 'right' ? 'horizontal' : 'vertical';
+  const sign = direction === 'up' || direction === 'left' ? -1 : 1;
+  return [{ op: 'wheel', axis, value: sign * notches }];
+}
+
+function requireCoordinateTarget(target, toolName) {
+  if (!isPlainObject(target)) {
+    throw fail('invalid_request', `${toolName} needs a target object, e.g. { "x": 640, "y": 360 }`);
+  }
+  if (target.type === 'element') {
+    throw fail('element_unavailable', `${toolName}: element targets are not available on this platform; use {x, y} from the latest screenshot`);
+  }
+  if (target.type !== undefined && target.type !== 'coordinate') {
+    throw fail('invalid_request', `${toolName}: unsupported target type ${String(target.type)}`);
+  }
+  const x = Number(target.x);
+  const y = Number(target.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw fail('invalid_request', `${toolName} coordinate target needs numeric x/y`);
+  }
+  return { x: Math.trunc(x), y: Math.trunc(y) };
+}
+
+function pickTargetWindow(rects) {
+  let best = null;
+  let bestArea = 0;
+  for (const rect of Array.isArray(rects) ? rects : []) {
+    if (!rect || !Number.isFinite(rect.left) || !Number.isFinite(rect.top)) continue;
+    if (!Number.isFinite(rect.width) || !Number.isFinite(rect.height)) continue;
+    const area = rect.width * rect.height;
+    if (area > bestArea) {
+      bestArea = area;
+      best = rect;
+    }
+  }
+  return best;
+}
+
+function pseudoApp() {
+  return { name: 'HarmonyOS Desktop', bundle_id: 'ohos.desktop', running: true, display_id: 0 };
+}
+
+function resolveAppRef(args) {
+  const direct = args.app_ref ?? args.app ?? args.app_id ?? args.target_app;
+  let raw;
+  if (typeof direct === 'string' && direct.trim() !== '') {
+    raw = { bundle_id: direct.trim() };
+  } else if (isPlainObject(direct)) {
+    const bundleId = typeof direct.bundle_id === 'string' && direct.bundle_id.trim() !== '' ? direct.bundle_id.trim() : undefined;
+    const name = typeof direct.name === 'string' && direct.name.trim() !== '' ? direct.name.trim() : undefined;
+    if (bundleId !== undefined || name !== undefined) raw = { bundle_id: bundleId, name };
+  }
+  if (raw === undefined && typeof args.bundle_id === 'string' && args.bundle_id.trim() !== '') {
+    raw = { bundle_id: args.bundle_id.trim() };
+  }
+  if (raw === undefined) return undefined;
+  const bundleId = raw.bundle_id ?? APP_ALIASES.get(String(raw.name ?? '').trim().toLowerCase());
+  if (!bundleId) {
+    throw fail('invalid_request',
+      `app "${raw.name ?? ''}" has no bundle alias on this platform; use one of `
+      + `${CURATED_APPS.map((app) => app.bundle_id).join(', ')}, or pass a bundle_id explicitly`);
+  }
+  const ability = CURATED_APPS.find((app) => app.bundle_id === bundleId)?.ability;
+  return {
+    bundle_id: bundleId,
+    name: raw.name ?? bundleId,
+    ...(ability ? { ability } : {}),
+  };
+}
+
+function isDeniedBundle(bundleId, settings) {
+  if (typeof bundleId !== 'string' || bundleId.length === 0) return false;
+  // DSHM 自身（beta/release/generic）一律拒绝，防自我循环。
+  if (bundleId.startsWith('com.dshm.')) return true;
+  const deny = settings?.policy?.denyBundles ?? [];
+  for (const pattern of deny) {
+    if (pattern.endsWith('*')) {
+      if (bundleId.startsWith(pattern.slice(0, -1))) return true;
+    } else if (bundleId === pattern) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertAllowedBundles(appRef, settings, toolName) {
+  if (!appRef || appRef.bundle_id === 'ohos.desktop') return;
+  if (isDeniedBundle(appRef.bundle_id, settings)) {
+    throw fail('policy_denied',
+      `${toolName}: 拒绝操作受保护/敏感的包名 ${appRef.bundle_id}（DSHM 自身或 policy.denyBundles 命中）；请交还用户手动操作`,
+      false);
+  }
+}
+
+/**
+ * 注册电脑控制宿主模块：HTTP 路由 + 文件桥客户端 + 工具执行。
+ * @param ctx cordis 宿主上下文（需要 webServer）
+ * @param options {{ home: string, diag?: (line: string) => void }}
+ */
+function registerComputerControl(ctx, options) {
+  const opts = options || {};
+  const home = typeof opts.home === 'string' && opts.home.length > 0 ? opts.home : '';
+  const diag = typeof opts.diag === 'function' ? opts.diag : () => {};
+  if (!ctx || !ctx.webServer || typeof ctx.webServer.register !== 'function') {
+    diag('电脑控制：ctx.webServer 不可用，跳过注册');
+    return null;
+  }
+  if (home.length === 0) {
+    diag('电脑控制：home 为空，跳过注册');
+    return null;
+  }
+  const bridgeDir = bridgeDirFor(home);
+  const settingsFile = path.join(home, BRIDGE_DIR_NAME, 'settings.json');
+  const auditFile = path.join(home, BRIDGE_DIR_NAME, 'audit.jsonl');
+  const deviceForm = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
+  const supported = deviceForm === 'desktop';
+
+  let settingsCache = null;
+  let settingsMtime = -1;
+  function loadSettings() {
+    let mtime = 0;
+    try {
+      mtime = fs.statSync(settingsFile).mtimeMs;
+    } catch { /* 首次运行 */ }
+    if (settingsCache !== null && mtime === settingsMtime) return settingsCache;
+    const raw = readJsonFile(settingsFile);
+    settingsCache = normalizeSettings(raw);
+    settingsMtime = mtime;
+    if (raw === null) {
+      try {
+        writeJsonAtomic(settingsFile, settingsCache);
+        settingsMtime = fs.statSync(settingsFile).mtimeMs;
+      } catch (error) {
+        diag('电脑控制：写默认配置失败 ' + String(error?.message ?? error));
+      }
+    }
+    return settingsCache;
+  }
+  function saveSettings(next) {
+    settingsCache = normalizeSettings(next);
+    writeJsonAtomic(settingsFile, settingsCache);
+    settingsMtime = fs.statSync(settingsFile).mtimeMs;
+    return settingsCache;
+  }
+
+  const state = {
+    recordingActive: false,
+    lastActivityAt: 0,
+    idleTimer: null,
+    lastWakeWriteAt: 0,
+    lastNotice: '',
+    lastError: '',
+    shot: null, // { width, height, display_width, display_height }
+  };
+
+  function bridgeExists() {
+    try {
+      return fs.statSync(bridgeDir).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+  function ensureBridgeDir() {
+    fs.mkdirSync(bridgeDir, { recursive: true });
+  }
+  function readToken() {
+    const parsed = readJsonFile(path.join(bridgeDir, TOKEN_FILE));
+    return parsed && typeof parsed.token === 'string' && parsed.token.length > 0 ? parsed.token : '';
+  }
+  function readStatus() {
+    const parsed = readJsonFile(path.join(bridgeDir, STATUS_FILE));
+    return isPlainObject(parsed) ? parsed : null;
+  }
+  function writeStartRequest() {
+    ensureBridgeDir();
+    const target = path.join(bridgeDir, START_REQUEST_FILE);
+    const tmp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify({ requestedAt: Date.now() })}\n`, 'utf8');
+    fs.renameSync(tmp, target);
+    state.lastWakeWriteAt = Date.now();
+  }
+  function writePermissionRequest(permission) {
+    ensureBridgeDir();
+    const target = path.join(bridgeDir, PERMISSION_REQUEST_FILE);
+    const tmp = `${target}.${process.pid}.tmp`;
+    const kind = permission === 'control' || permission === 'screen' ? permission : '';
+    fs.writeFileSync(tmp, `${JSON.stringify({ requestedAt: Date.now(), ...(kind ? { permission: kind } : {}) })}\n`, 'utf8');
+    fs.renameSync(tmp, target);
+  }
+  async function waitForToken(timeoutMs) {
+    let token = readToken();
+    if (token.length > 0) return token;
+    if (supported) {
+      try { writeStartRequest(); } catch (error) { diag('电脑控制：写 start.request 失败 ' + String(error?.message ?? error)); }
+    }
+    const deadline = Date.now() + timeoutMs;
+    let retried = false;
+    while (Date.now() < deadline) {
+      await sleep(50);
+      token = readToken();
+      if (token.length > 0) return token;
+      if (!retried && Date.now() > deadline - timeoutMs + 1500 && supported) {
+        retried = true;
+        try { writeStartRequest(); } catch { /* 忽略重发失败 */ }
+      }
+    }
+    throw fail('helper_unavailable',
+      '电脑控制执行端（:cua）未启动：请确认应用在前台且已授予「辅助操作」「截屏」权限；可重启应用后重试');
+  }
+  async function callBridge(type, args, timeoutMs) {
+    const token = await waitForToken(Math.min(timeoutMs, loadSettings().timeouts.bridgeMs));
+    const id = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+    const cmdPath = path.join(bridgeDir, `${CMD_PREFIX}${id}.json`);
+    const tmpPath = `${cmdPath}.tmp`;
+    const ackPath = path.join(bridgeDir, `${ACK_PREFIX}${id}.json`);
+    const payload = { id, token, type, args: args ?? {} };
+    ensureBridgeDir();
+    fs.writeFileSync(tmpPath, `${JSON.stringify(payload)}\n`, 'utf8');
+    fs.renameSync(tmpPath, cmdPath);
+    const deadline = Date.now() + timeoutMs;
+    try {
+      while (Date.now() < deadline) {
+        await sleep(POLL_MS);
+        const ack = readJsonFile(ackPath);
+        if (ack && ack.id === id) {
+          if (ack.ok === true) return ack.data ?? {};
+          const code = typeof ack.error?.code === 'string' && ack.error.code.length > 0 ? ack.error.code : 'internal';
+          const message = typeof ack.error?.message === 'string' ? ack.error.message : '电脑控制执行端返回失败';
+          throw fail(mapHelperCode(code), message, false);
+        }
+      }
+      throw fail('timeout', `电脑控制执行端在 ${timeoutMs}ms 内未应答（命令类型 ${type}）；请重新观察后再决定，不要盲目重试`, true);
+    } finally {
+      try { fs.rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(cmdPath, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(ackPath, { force: true }); } catch { /* ignore */ }
+    }
+  }
+  function mapHelperCode(code) {
+    if (code === 'not_authorized') return 'permission_needed';
+    if (code === 'unavailable') return 'action_unavailable';
+    if (code === 'invalid_request') return 'invalid_request';
+    if (code === 'helper_unavailable') return 'helper_unavailable';
+    return code;
+  }
+
+  function statusSnapshot(extra) {
+    const status = readStatus();
+    const tokenAlive = readToken().length > 0;
+    const current = loadSettings();
+    const permissions = isPlainObject(status?.permissions)
+      ? {
+        controlDevice: status.permissions.controlDevice === true,
+        screenCapture: status.permissions.screenCapture === true,
+      }
+      : { controlDevice: false, screenCapture: false };
+    const granted = permissions.controlDevice && permissions.screenCapture;
+    const permission = status && typeof status.permission === 'string'
+      ? status.permission
+      : (granted ? 'granted' : 'unknown');
+    return {
+      ok: true,
+      supported,
+      deviceForm,
+      toolsRegistered: !!(globalThis.__DSHM_CUA_TOOLS__ && Number(globalThis.__DSHM_CUA_TOOLS__.count) > 0),
+      toolsForm: globalThis.__DSHM_CUA_TOOLS__ ? String(globalThis.__DSHM_CUA_TOOLS__.form || '') : '',
+      enabled: current.enabled,
+      bridgeAlive: tokenAlive && (status === null || status.bridgeAlive !== false),
+      apiAvailable: status ? status.apiAvailable === true : false,
+      permission,
+      permissions,
+      capture: typeof status?.capture === 'string' ? status.capture : 'unsupported',
+      recording: state.recordingActive,
+      notice: extra?.notice ?? '',
+      lastError: state.lastError,
+      updatedAt: Number(status?.updatedAt) || 0,
+    };
+  }
+
+  function audit(entry) {
+    try {
+      fs.mkdirSync(path.dirname(auditFile), { recursive: true });
+      const line = `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`;
+      fs.appendFileSync(auditFile, line, { mode: 0o600 });
+      try {
+        if (fs.statSync(auditFile).size > 512 * 1024) {
+          const lines = fs.readFileSync(auditFile, 'utf8').trim().split('\n');
+          fs.writeFileSync(auditFile, `${lines.slice(-500).join('\n')}\n`, { mode: 0o600 });
+        }
+      } catch { /* 轮转失败不影响 */ }
+    } catch (error) {
+      diag('电脑控制：审计写入失败 ' + String(error?.message ?? error));
+    }
+  }
+
+  function clearIdleTimer() {
+    if (state.idleTimer !== null) {
+      clearTimeout(state.idleTimer);
+      state.idleTimer = null;
+    }
+  }
+  function scheduleIdleShutdown() {
+    clearIdleTimer();
+    state.lastActivityAt = Date.now();
+    if (!supported) return;
+    state.idleTimer = setTimeout(() => {
+      state.idleTimer = null;
+      if (state.recordingActive) return;
+      if (Date.now() - state.lastActivityAt < IDLE_SHUTDOWN_MS - 1000) return;
+      void stopHelper(true);
+    }, IDLE_SHUTDOWN_MS);
+    if (typeof state.idleTimer.unref === 'function') state.idleTimer.unref();
+  }
+  async function stopHelper(silent) {
+    state.recordingActive = false;
+    clearIdleTimer();
+    if (readToken().length === 0) {
+      if (!silent) diag('电脑控制：执行端未运行，无需停止');
+      return { stopped: true, running: false };
+    }
+    try {
+      await callBridge('exec', { ops: [{ op: 'reset' }] }, 3000);
+    } catch { /* 执行端可能已退出 */ }
+    try {
+      await callBridge('shutdown', {}, 3000);
+      return { stopped: true, running: false };
+    } catch (error) {
+      // 执行端无应答时尽力清理遗留桥文件，避免 UI 一直显示 bridgeAlive。
+      try {
+        fs.rmSync(path.join(bridgeDir, TOKEN_FILE), { force: true });
+        fs.rmSync(path.join(bridgeDir, STATUS_FILE), { force: true });
+      } catch { /* ignore */ }
+      if (!silent) diag('电脑控制：停止执行端无应答 ' + String(error?.message ?? error));
+      return { stopped: true, running: false };
+    }
+  }
+
+  async function ensureReady(settings, timeouts) {
+    if (!settings.enabled) {
+      throw fail('permission_needed',
+        '电脑控制未开启：请先在「鸿蒙特性设置 → 电脑控制」打开开关，并在系统设置中授予「辅助操作」「截屏」两项权限');
+    }
+    if (readToken().length === 0) {
+      try {
+        await waitForToken(timeouts.bridgeMs);
+      } catch (error) {
+        throw fail('helper_unavailable', error?.message ?? String(error));
+      }
+    }
+    let status = readStatus();
+    if (status === null) {
+      for (let i = 0; i < 20 && status === null; i += 1) {
+        await sleep(100);
+        status = readStatus();
+      }
+    }
+    if (status === null) {
+      throw fail('helper_unavailable', '电脑控制执行端未写出状态文件（:cua 可能启动失败）；请重启应用后重试');
+    }
+    if (status.permission !== 'granted') {
+      // 权限被系统撤销：已开启状态自动关闭并落盘（不自动重开，需用户再次手动开启）。
+      settings.enabled = false;
+      try { saveSettings(settings); } catch { /* ignore */ }
+      state.lastNotice = 'permissions_revoked';
+      throw fail('permission_needed',
+        '电脑控制权限未就绪：请到「鸿蒙特性设置 → 电脑控制」点「去开启权限」，在系统设置授予/开启「辅助操作」与「截屏」后重新打开开关');
+    }
+  }
+
+  function prepareOps(ops, coordSpace) {
+    if (!Array.isArray(ops)) throw fail('invalid_request', 'ops must be an array');
+    if (ops.length > MAX_OPS_PER_COMMAND) {
+      throw fail('invalid_request', `op list exceeds ${MAX_OPS_PER_COMMAND} entries`);
+    }
+    const space = coordSpace === 'display' ? 'display' : 'image';
+    const shot = state.shot;
+    if (space === 'image' && (shot === null || !(shot.width > 0) || !(shot.height > 0))) {
+      throw fail('invalid_request', '还没有可用截图：请先调用 computer_get_state({include_screenshot:true}) 获取当前界面与坐标');
+    }
+    const out = [];
+    for (const raw of ops) {
+      if (!isPlainObject(raw) || typeof raw.op !== 'string') throw fail('invalid_request', 'invalid op entry');
+      const op = { ...raw };
+      if (op.op === 'move') {
+        let x = Number(op.x);
+        let y = Number(op.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw fail('invalid_request', 'move op needs numeric x/y');
+        x = Math.trunc(x);
+        y = Math.trunc(y);
+        if (space === 'image') {
+          if (x < 0 || y < 0 || x >= shot.width || y >= shot.height) {
+            throw fail('invalid_request', `coordinate (${x},${y}) out of screenshot bounds ${shot.width}x${shot.height}`);
+          }
+          const sx = shot.display_width / shot.width;
+          const sy = shot.display_height / shot.height;
+          x = Math.round(x * sx);
+          y = Math.round(y * sy);
+        } else if (shot !== null && shot.display_width > 0 && shot.display_height > 0) {
+          if (x < 0 || y < 0 || x >= shot.display_width || y >= shot.display_height) {
+            throw fail('invalid_request', `coordinate (${x},${y}) out of display bounds ${shot.display_width}x${shot.display_height}`);
+          }
+        }
+        op.x = x;
+        op.y = y;
+      }
+      out.push(op);
+    }
+    return out;
+  }
+
+  async function captureScreenshot(settings, timeoutMs) {
+    const shot = await callBridge('screenshot', { displayId: 0 }, timeoutMs);
+    const file = typeof shot?.path === 'string' ? shot.path : '';
+    if (file === '') throw fail('screenshot_unavailable', 'screenshot: bridge returned no path');
+    let bytes = 0;
+    try {
+      bytes = fs.statSync(file).size;
+    } catch {
+      throw fail('screenshot_unavailable', 'screenshot: output file not found');
+    }
+    if (bytes === 0) throw fail('screenshot_unavailable', 'screenshot produced an empty file');
+    const width = Number(shot.width) || 0;
+    const height = Number(shot.height) || 0;
+    const displayWidth = Number(shot.display_width) || width;
+    const displayHeight = Number(shot.display_height) || height;
+    if (width > 0 && height > 0) {
+      state.shot = {
+        width,
+        height,
+        display_width: displayWidth,
+        display_height: displayHeight,
+      };
+    }
+    return {
+      id: `arkts-${Date.now()}`,
+      ok: true,
+      path: file,
+      bytes,
+      width,
+      height,
+      display_width: displayWidth,
+      display_height: displayHeight,
+      provider: typeof shot.provider === 'string' ? shot.provider : 'arkts-screenshot',
+    };
+  }
+
+  async function executeTool(toolName, argsInput) {
+    if (!TOOL_NAME_SET.has(toolName)) {
+      throw fail('invalid_request', `unknown Computer Use tool: ${toolName}`);
+    }
+    const rawArgs = argsInput === undefined || argsInput === null ? {} : argsInput;
+    if (!isPlainObject(rawArgs)) throw fail('invalid_request', 'arguments must be an object');
+    const args = rawArgs;
+    const settings = loadSettings();
+    const timeouts = settings.timeouts;
+    const started = Date.now();
+    let auditBundle = '';
+    try {
+      // —— 无副作用/状态类工具：不要求 enabled，但按需拉起 helper 以读权限快照 ——
+      if (toolName === 'computer_request_access') {
+        if (supported && readToken().length === 0) {
+          try { writeStartRequest(); } catch { /* ignore */ }
+          try {
+            await waitForToken(Math.min(timeouts.bridgeMs, 4000));
+          } catch { /* 返回 bridge_alive:false */ }
+        }
+        // 等一拍让 :cua 写首份 status.json
+        for (let i = 0; i < 10 && readStatus() === null; i += 1) await sleep(100);
+        const snap = statusSnapshot();
+        scheduleIdleShutdown();
+        return {
+          accessibility: snap.permissions.controlDevice ? 'granted' : 'denied',
+          screen_recording: snap.permissions.screenCapture ? 'granted' : 'denied',
+          bridge_alive: snap.bridgeAlive,
+          api_available: snap.apiAvailable,
+          enabled: snap.enabled,
+          permission: snap.permission,
+          permissions: snap.permissions,
+          supported: snap.supported,
+          note: '电脑控制默认关闭；需用户在「鸿蒙特性设置 → 电脑控制」打开开关并授予本机「辅助操作」与「截屏」两项系统权限；本平台无无障碍树，观察靠截图、动作按坐标。',
+        };
+      }
+      if (toolName === 'computer_stop') {
+        const result = await stopHelper(false);
+        return { ...result, note: '已清理输入状态并停止 :cua 进程' };
+      }
+      if (toolName === 'computer_perform_action') {
+        throw fail('action_unavailable',
+          'perform_action 需要无障碍元素索引，本平台没有无障碍树；请改用 computer_get_state 截图后按坐标 computer_click');
+      }
+      if (toolName === 'computer_set_value') {
+        throw fail('not_settable',
+          'set_value 需要无障碍元素，本平台没有无障碍树；请用 computer_click 聚焦输入框后 computer_paste / computer_type');
+      }
+      if (toolName === 'computer_select_text') {
+        throw fail('not_selectable',
+          'select_text 需要无障碍元素，本平台没有无障碍树；请用 computer_drag 或键盘 computer_key 选择文本');
+      }
+
+      // —— 执行类工具：先过 enabled + 双权限门禁（必要时按需拉起 :cua 并等状态） ——
+      await ensureReady(settings, timeouts);
+
+      switch (toolName) {
+        case 'computer_list_apps': {
+          scheduleIdleShutdown();
+          return {
+            apps: [pseudoApp(), ...CURATED_APPS.map((app) => ({ ...app, running: false, display_id: 0 }))],
+            note: '公开 SDK 不能枚举完整已安装应用：以上为已知候选（+ 虚拟桌面），不是完整列表；app_ref 也支持显示名别名，或直接传 bundle_id。',
+          };
+        }
+        case 'computer_list_windows': {
+          let layout;
+          try {
+            layout = await callBridge('window_layout', {}, timeouts.commandMs);
+          } catch (error) {
+            throw fail('window_layout_unavailable', `window_layout 不可用：${error?.message ?? error}`);
+          }
+          const rects = Array.isArray(layout?.windows) ? layout.windows : [];
+          const target = pickTargetWindow(rects);
+          scheduleIdleShutdown();
+          return {
+            windows: rects,
+            target_window_rect: target,
+            own_window_rect: layout?.ownWindowRect ?? null,
+            note: '窗口信息只有矩形、没有身份/标题；坐标始终按整屏操作，target_window_rect 仅作诊断参考，不要减偏移。',
+          };
+        }
+        case 'computer_get_state': {
+          const includeScreenshot = args.include_screenshot === true;
+          const appRef = resolveAppRef(args);
+          if (appRef) {
+            assertAllowedBundles(appRef, settings, toolName);
+            auditBundle = appRef.bundle_id ?? '';
+          }
+          let app = pseudoApp();
+          let launched;
+          if (appRef && appRef.bundle_id !== 'ohos.desktop') {
+            launched = await callBridge('launch', {
+              bundleName: appRef.bundle_id,
+              ...(appRef.ability ? { ability: appRef.ability } : {}),
+            }, timeouts.commandMs);
+            app = {
+              name: appRef.name ?? appRef.bundle_id,
+              bundle_id: appRef.bundle_id,
+              running: true,
+              display_id: 0,
+            };
+            await sleep(400);
+          }
+          let layout;
+          try {
+            layout = await callBridge('window_layout', {}, timeouts.commandMs);
+          } catch { layout = undefined; }
+          const rects = Array.isArray(layout?.windows) ? layout.windows : [];
+          const target = pickTargetWindow(rects);
+          const payload = {
+            app,
+            state_id: `ohos-desktop-${Date.now()}`,
+            ...(launched ? { launched } : {}),
+            elements: [],
+            window: target
+              ? { window_id: 1, title: '', bounds: `[${target.left}, ${target.top}, ${target.width}, ${target.height}]`, display_id: 0 }
+              : { window_id: 0, title: 'full display', bounds: 'full-display', display_id: 0 },
+            tree: 'visual mode: 本平台没有无障碍树；用截图观察、按截图坐标操作',
+            text: 'visual mode: 本平台没有无障碍树；用截图观察、按截图坐标操作',
+            display: { display_id: 0 },
+            windows: rects,
+            target_window_rect: target,
+            own_window_rect: layout?.ownWindowRect ?? null,
+            coordinate_space: 'image',
+            coordinate_scale: state.shot
+              ? { x: state.shot.display_width / state.shot.width, y: state.shot.display_height / state.shot.height }
+              : { x: 1, y: 1 },
+            note: '坐标以最近一次截图（capture.width x capture.height）为准；运行时按 display/shot 比例还原到整屏物理像素；target_window_rect 仅作诊断提示，不要减偏移。',
+          };
+          if (includeScreenshot) {
+            try {
+              const shot = await captureScreenshot(settings, timeouts.commandMs);
+              payload.capture = {
+                provider: shot.provider,
+                bytes: shot.bytes,
+                width: shot.width,
+                height: shot.height,
+                mime_type: 'image/jpeg',
+              };
+              payload.image = { mime_type: 'image/jpeg', width: shot.width, height: shot.height };
+              payload.screenshot_path = shot.path;
+              payload.coordinate_scale = { x: shot.display_width / shot.width, y: shot.display_height / shot.height };
+              payload.screenshot_hint =
+                '截图已保存为沙箱 JPEG；请调用 read_image 并传入 screenshot_path 查看当前界面（模型需支持图像输入）。'
+                + '图片可能缩到 1280 宽；坐标从返回图片读取 0<=x<width、0<=y<height 并原样提交，运行时自动还原到显示像素。';
+            } catch (error) {
+              payload.screenshot = `unavailable: ${error?.message ?? error}`;
+              payload.screenshot_code = error?.code ?? 'screenshot_unavailable';
+            }
+          }
+          scheduleIdleShutdown();
+          auditBundle = auditBundle || app?.bundle_id || '';
+          return payload;
+        }
+        case 'computer_click': {
+          const { x, y } = requireCoordinateTarget(args.target, toolName);
+          const button = buttonOf(args.mouse_button);
+          const count = Math.min(Math.max(Number(args.click_count) || 1, 1), 3);
+          const mods = modifiersToKeyNames(args.modifiers);
+          if (args.strategy === 'a11y') {
+            throw fail('action_unavailable', 'strategy=a11y 在本平台不可用（没有无障碍树）；请使用坐标点击');
+          }
+          const ops = [{ op: 'move', x, y }];
+          for (const key of mods) ops.push({ op: 'key_down', key });
+          for (let i = 0; i < count; i += 1) {
+            ops.push({ op: 'button_down', button });
+            ops.push({ op: 'button_up', button });
+          }
+          for (const key of [...mods].reverse()) ops.push({ op: 'key_up', key });
+          const prepared = prepareOps(ops, args.coordinate_space);
+          await callBridge('exec', { ops: prepared }, timeouts.actionMs);
+          scheduleIdleShutdown();
+          return { action_sent: true };
+        }
+        case 'computer_drag': {
+          const from = requireCoordinateTarget(args.from_target ?? args.from, toolName);
+          const to = requireCoordinateTarget(args.to ?? args.to_target, toolName);
+          const mods = modifiersToKeyNames(args.modifiers);
+          const ops = [{ op: 'move', x: from.x, y: from.y }];
+          for (const key of mods) ops.push({ op: 'key_down', key });
+          ops.push({ op: 'button_down', button: 0 });
+          const steps = 6;
+          for (let i = 1; i <= steps; i += 1) {
+            ops.push({
+              op: 'move',
+              x: Math.round(from.x + (to.x - from.x) * (i / steps)),
+              y: Math.round(from.y + (to.y - from.y) * (i / steps)),
+            });
+          }
+          ops.push({ op: 'button_up', button: 0 });
+          for (const key of [...mods].reverse()) ops.push({ op: 'key_up', key });
+          const prepared = prepareOps(ops, args.coordinate_space);
+          await callBridge('exec', { ops: prepared }, timeouts.actionMs);
+          scheduleIdleShutdown();
+          return { action_sent: true };
+        }
+        case 'computer_scroll': {
+          const { x, y } = requireCoordinateTarget(args.target, toolName);
+          const direction = String(args.scroll_direction ?? 'down');
+          if (!['up', 'down', 'left', 'right'].includes(direction)) {
+            throw fail('invalid_request', `unsupported scroll_direction: ${direction}`);
+          }
+          const ops = [{ op: 'move', x, y }, ...wheelOps(direction, args.scroll_amount)];
+          const prepared = prepareOps(ops, args.coordinate_space);
+          await callBridge('exec', { ops: prepared }, timeouts.actionMs);
+          scheduleIdleShutdown();
+          return { action_sent: true };
+        }
+        case 'computer_type': {
+          const text = String(args.text ?? '');
+          if (text.length === 0) return { action_sent: false, note: 'text 为空，未发送任何输入' };
+          if (text.length > settings.policy.maxTextLength) {
+            throw fail('invalid_request', `text exceeds ${settings.policy.maxTextLength} characters`);
+          }
+          if (args.target !== undefined) requireCoordinateTarget(args.target, toolName);
+          if (args.strategy !== 'event') {
+            await callBridge('exec', { ops: [{ op: 'paste', text }] }, timeouts.actionMs);
+            scheduleIdleShutdown();
+            return {
+              action_sent: true,
+              method: 'paste',
+              verify_hint: '默认走剪贴板粘贴（会覆盖用户剪贴板）；请重新截屏确认文字已落入目标输入框。',
+            };
+          }
+          for (const char of text) {
+            if (!CHAR_KEY_TABLE.has(char)) {
+              throw fail('invalid_request', 'type strategy=event 只支持 ASCII；省略 strategy 改用 paste');
+            }
+          }
+          const ops = [];
+          for (const char of text) ops.push(...charToKeyOps(char));
+          const prepared = prepareOps(ops, args.coordinate_space);
+          await callBridge('exec', { ops: prepared }, timeouts.actionMs);
+          scheduleIdleShutdown();
+          return { action_sent: true, method: 'event' };
+        }
+        case 'computer_paste': {
+          const text = String(args.text ?? '');
+          if (text.length === 0 || text.length > settings.policy.maxTextLength) {
+            throw fail('invalid_request', `paste text must be 1..${settings.policy.maxTextLength} characters`);
+          }
+          await callBridge('exec', { ops: [{ op: 'paste', text }] }, timeouts.actionMs);
+          scheduleIdleShutdown();
+          return {
+            action_sent: true,
+            verify_hint: '粘贴会覆盖用户剪贴板；优先发系统 PASTE 键，失败回退 Ctrl+V。请重新截屏确认文字已落入输入框。',
+          };
+        }
+        case 'computer_key': {
+          const names = parseKeyChord(args.text);
+          if (names.length === 0) throw fail('invalid_request', 'key needs a non-empty text chord (e.g. "Ctrl+A")');
+          if (names.length > 5) throw fail('invalid_request', 'at most 5 keys can be held simultaneously');
+          const repeat = Math.min(Math.max(Number(args.repeat) || 1, 1), 100);
+          const holdMs = Math.min(Math.max(Number(args.hold_seconds) || 0, 0), 10) * 1000;
+          const ops = [];
+          for (let i = 0; i < repeat; i += 1) {
+            for (const key of names) ops.push({ op: 'key_down', key });
+            if (holdMs > 0) ops.push({ op: 'sleep', ms: Math.trunc(holdMs) });
+            for (const key of [...names].reverse()) ops.push({ op: 'key_up', key });
+          }
+          if (ops.length > MAX_OPS_PER_COMMAND) {
+            throw fail('invalid_request', `key chord expands to ${ops.length} ops (limit ${MAX_OPS_PER_COMMAND}); lower repeat`);
+          }
+          await callBridge('exec', { ops }, timeouts.actionMs);
+          scheduleIdleShutdown();
+          return { action_sent: true };
+        }
+        case 'computer_record_start': {
+          const fps = clampNumber(args.fps, 1, 5, 2);
+          const maxFrames = clampNumber(args.maxFrames, 1, 300, 300);
+          const started = await callBridge('record_start', { fps, maxFrames }, timeouts.commandMs);
+          state.recordingActive = true;
+          scheduleIdleShutdown();
+          return started;
+        }
+        case 'computer_record_stop': {
+          const result = await callBridge('record_stop', {}, timeouts.commandMs);
+          state.recordingActive = false;
+          scheduleIdleShutdown();
+          return result;
+        }
+        default:
+          throw fail('invalid_request', `unknown Computer Use tool: ${toolName}`);
+      }
+    } finally {
+      // 审计在 executeWithAudit 中统一写入（成功/失败都记），这里只交出目标 bundle。
+      state.currentAuditBundle = auditBundle;
+      void started;
+    }
+  }
+
+  // 统一审计包装：只记工具名/结果/耗时，不记输入文本、截图内容或 token。
+  async function executeWithAudit(toolName, args) {
+    const startedAt = Date.now();
+    try {
+      const result = await executeTool(toolName, args);
+      state.lastError = '';
+      const bundle = state.currentAuditBundle;
+      state.currentAuditBundle = '';
+      audit({ tool: toolName, ...(bundle ? { bundle } : {}), ok: true, ms: Date.now() - startedAt });
+      return result;
+    } catch (error) {
+      const code = typeof error?.code === 'string' && error.code.length > 0 ? error.code : 'internal';
+      state.lastError = error instanceof Error ? error.message : String(error);
+      const bundle = state.currentAuditBundle;
+      state.currentAuditBundle = '';
+      audit({ tool: toolName, ...(bundle ? { bundle } : {}), ok: false, code, ms: Date.now() - startedAt });
+      throw error;
+    }
+  }
+
+  function isLoopbackRequest(request) {
+    const host = String(request.headers.host || '');
+    if (!/^127\.0\.0\.1:\d+$/.test(host)) return false;
+    if (!['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) return false;
+    if (request.headers.origin && request.headers.origin !== `http://${host}`) return false;
+    if (['cross-site', 'same-site'].includes(request.headers['sec-fetch-site'])) return false;
+    return true;
+  }
+  function sendJson(response, code, body) {
+    const text = JSON.stringify(body);
+    response.writeHead(code, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': Buffer.byteLength(text),
+    });
+    response.end(text);
+  }
+  async function readJsonBody(request, limit) {
+    let body = '';
+    for await (const chunk of request) {
+      body += chunk.toString('utf8');
+      if (Buffer.byteLength(body) > limit) throw new Error('body too large');
+    }
+    const parsed = JSON.parse(body || '{}');
+    if (!isPlainObject(parsed)) throw new Error('body must be a JSON object');
+    return parsed;
+  }
+
+  ctx.webServer.register({
+    kind: 'exact',
+    path: '/dshm-computer-control/status',
+    auth: 'anonymous',
+    handler: async (request, response) => {
+      if (!isLoopbackRequest(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
+      if (request.method !== 'GET') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+      try {
+        const settings = loadSettings();
+        // 打开面板/状态查询时按需拉起 :cua（写 start.request，不写权限请求，不弹授权框）。
+        if (supported && readToken().length === 0 && Date.now() - state.lastWakeWriteAt > 2000) {
+          try { writeStartRequest(); } catch { /* ignore */ }
+        }
+        // 已开启但任一权限被撤销 ⇒ 自动关闭（不自动重开）并给出一次性提示。
+        let notice = '';
+        const status = readStatus();
+        if (settings.enabled && status !== null && status.permission !== 'granted') {
+          settings.enabled = false;
+          try { saveSettings(settings); } catch { /* ignore */ }
+          notice = 'permissions_revoked';
+          state.lastNotice = notice;
+          void stopHelper(true);
+        } else if (settings.enabled && status === null && readToken().length > 0) {
+          // helper 刚起还没写首份 status：先按当前状态展示，下一拍 1s 内收敛。
+        } else if (state.lastNotice === 'permissions_revoked' && settings.enabled) {
+          state.lastNotice = '';
+        }
+        scheduleIdleShutdown();
+        sendJson(response, 200, statusSnapshot({ notice }));
+      } catch (error) {
+        sendJson(response, 500, { ok: false, error: String(error?.message ?? error) });
+      }
+    },
+  });
+
+  ctx.webServer.register({
+    kind: 'exact',
+    path: '/dshm-computer-control/settings',
+    auth: 'anonymous',
+    handler: async (request, response) => {
+      if (!isLoopbackRequest(request)) { sendJson(response, 403, { ok: false, error: 'forbidden' }); return; }
+      if (request.method !== 'POST') { sendJson(response, 405, { ok: false, error: 'method' }); return; }
+      if (!String(request.headers['content-type'] || '').startsWith('application/json')) {
+        sendJson(response, 415, { ok: false, error: 'content-type' }); return;
+      }
+      try {
+        const body = await readJsonBody(request, 2048);
+        const settings = loadSettings();
+        if (body.action === 'open-permission') {
+          if (!supported) { sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1' }); return; }
+          if (readToken().length === 0) {
+            try {
+              await waitForToken(loadSettings().timeouts.bridgeMs);
+            } catch (error) {
+              sendJson(response, 503, { ok: false, error: error?.code ?? 'helper_unavailable', message: error?.message ?? String(error) });
+              return;
+            }
+          }
+          const permission = body.permission === 'control' || body.permission === 'screen' ? body.permission : '';
+          writePermissionRequest(permission);
+          scheduleIdleShutdown();
+          sendJson(response, 200, {
+            ok: true,
+            requested: true,
+            permission,
+            message: permission === 'control'
+              ? '已打开「辅助操作」系统设置页；开启后请返回这里'
+              : permission === 'screen'
+                ? '已打开「截屏」系统设置页；开启后请返回这里'
+                : '已打开系统设置权限引导；开启后请先关闭应用再切换开关，或按系统提示操作',
+          });
+          return;
+        }
+        if (body.action === 'stop') {
+          await stopHelper(false);
+          sendJson(response, 200, statusSnapshot());
+          return;
+        }
+        if (typeof body.enabled === 'boolean') {
+          if (body.enabled === true) {
+            if (!supported) {
+              sendJson(response, 400, { ok: false, error: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1' });
+              return;
+            }
+            if (readToken().length === 0) {
+              try { await waitForToken(settings.timeouts.bridgeMs); } catch { /* 交给下面权限判定 */ }
+            }
+            let status = readStatus();
+            if (status === null) {
+              for (let i = 0; i < 15 && status === null; i += 1) {
+                await sleep(100);
+                status = readStatus();
+              }
+            }
+            const permissions = isPlainObject(status?.permissions)
+              ? status.permissions
+              : { controlDevice: false, screenCapture: false };
+            if (status?.permission !== 'granted' || permissions.controlDevice !== true || permissions.screenCapture !== true) {
+              sendJson(response, 200, {
+                ...statusSnapshot(),
+                ok: false,
+                error: 'permission_needed',
+                message: '请先点「去开启权限」，在系统设置中开启「辅助操作」与「截屏」两项权限；开启后回到这里重新打开开关。',
+              });
+              return;
+            }
+            saveSettings({ ...settings, enabled: true });
+            scheduleIdleShutdown();
+            sendJson(response, 200, statusSnapshot());
+            return;
+          }
+          saveSettings({ ...settings, enabled: false });
+          await stopHelper(false);
+          sendJson(response, 200, statusSnapshot());
+          return;
+        }
+        if (isPlainObject(body.policy) || isPlainObject(body.timeouts) || isPlainObject(body.observe)) {
+          saveSettings({
+            ...settings,
+            observe: isPlainObject(body.observe) ? { ...settings.observe, ...body.observe } : settings.observe,
+            timeouts: isPlainObject(body.timeouts) ? { ...settings.timeouts, ...body.timeouts } : settings.timeouts,
+            policy: isPlainObject(body.policy) ? { ...settings.policy, ...body.policy } : settings.policy,
+            cache: isPlainObject(body.cache) ? { ...settings.cache, ...body.cache } : settings.cache,
+          });
+          sendJson(response, 200, { ok: true, ...loadSettings() });
+          return;
+        }
+        sendJson(response, 400, { ok: false, error: 'bad request' });
+      } catch (error) {
+        sendJson(response, 400, { ok: false, error: 'bad request', message: String(error?.message ?? error) });
+      }
+    },
+  });
+
+  ctx.webServer.register({
+    kind: 'exact',
+    path: '/dshm-computer-control/tool',
+    auth: 'anonymous',
+    handler: async (request, response) => {
+      try {
+        const host = request.headers.host || '';
+        if (!/^127\.0\.0\.1:\d+$/.test(host)
+          || !['127.0.0.1', '::ffff:127.0.0.1', '::1'].includes(request.socket.remoteAddress)) {
+          sendJson(response, 403, { ok: false, code: 'forbidden', message: 'forbidden' });
+          return;
+        }
+        if (request.method !== 'POST') { sendJson(response, 405, { ok: false, code: 'method', message: 'method' }); return; }
+        if (!String(request.headers['content-type'] || '').startsWith('application/json')) {
+          sendJson(response, 415, { ok: false, code: 'content_type', message: 'content-type' }); return;
+        }
+        if (!supported) {
+          sendJson(response, 200, { ok: false, code: 'unsupported', message: '电脑控制仅支持鸿蒙 PC / 2in1', action_sent: false });
+          return;
+        }
+        const body = await readJsonBody(request, 64 * 1024);
+        const toolName = typeof body.tool === 'string' ? body.tool.trim() : '';
+        if (toolName === '') { sendJson(response, 400, { ok: false, code: 'invalid_request', message: 'missing tool', action_sent: false }); return; }
+        try {
+          const data = await executeWithAudit(toolName, body.args);
+          sendJson(response, 200, { ok: true, data });
+        } catch (error) {
+          const code = typeof error?.code === 'string' && error.code.length > 0 ? error.code : 'internal';
+          const message = error instanceof Error ? error.message : String(error);
+          const actionSent = error instanceof ComputerControlError ? error.actionSent === true : false;
+          diag(`电脑控制：工具 ${toolName} 失败 code=${code}：${message.slice(0, 160)}`);
+          sendJson(response, 200, { ok: false, code, message, action_sent: actionSent });
+        }
+      } catch (error) {
+        sendJson(response, 500, { ok: false, code: 'internal', message: String(error?.message ?? error), action_sent: false });
+      }
+    },
+  });
+
+  // 桥目录无需在注册时创建：只有真正发起 start/screenshot 时才落文件（冷启动零副作用）。
+  diag(`电脑控制：已注册，supported=${supported} form=${deviceForm || 'unknown'} bridge=${bridgeDir}`);
+  return { bridgeDir, supported };
+}
+
+module.exports = {
+  registerComputerControl,
+  bridgeDirFor,
+  normalizeSettings,
+  parseKeyChord,
+  modifiersToKeyNames,
+  wheelOps,
+  requireCoordinateTarget,
+  resolveAppRef,
+  isDeniedBundle,
+  CURATED_APPS,
+  TOOL_NAMES,
+  BRIDGE_DIR_NAME,
+  SETTINGS_DEFAULTS,
+};

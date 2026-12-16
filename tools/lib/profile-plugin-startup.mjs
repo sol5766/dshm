@@ -87,18 +87,20 @@ const otelOriginal = 'e11bf0d31d1cebe1184606f081e97e795129fafb8769aaa910ce1ea370
 const otelEntry = 'f2d2d76d48c30005b74191ca0bf9cbb962f16964c70dda76d5e89991ad0c6854';
 const otelReporters = '5b6b3fc3c1975660aaa0a0f5e086f39ccffdfe2bf5d9a6c594e48ae8be87a090';
 const transportName = 'dshm-reporters.js';
+const OTEL_Z_IMPORT = 'import z from "@deepseek-ai/schemastery";\n';
 
 export function postStartupReportersSource(source, transport) {
-  const sourceHash = hash(source);
+  const serviceImport = 'import { Service } from "@deepseek-ai/cordis";\n';
+  const normalized = source.replace(OTEL_Z_IMPORT, '');
+  const sourceHash = hash(normalized);
   if (sourceHash === otelEntry && transport !== undefined && hash(transport) === otelReporters) {
-    return { entry: source, reporters: transport };
+    return { entry: normalized.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters: transport };
   }
   if (sourceHash !== otelOriginal || (transport !== undefined && hash(transport) !== otelReporters)) {
     throw new Error('Review upstream OTel provider and first-use reporter behavior');
   }
-  const serviceImport = 'import { Service } from "@deepseek-ai/cordis";\n';
   const boundary = '//#region lib/types/index.js\n';
-  const [implementation, service] = source.slice(serviceImport.length).split(boundary);
+  const [implementation, service] = normalized.slice(serviceImport.length).split(boundary);
   const serviceBody = service
     .replace('new EventLogReporter(options)', 'new (loadReporters().EventLogReporter)(options)')
     .replace('new SessionLogReporter(options)', 'new (loadReporters().SessionLogReporter)(options)');
@@ -111,7 +113,7 @@ export function postStartupReportersSource(source, transport) {
   if (hash(entry) !== otelEntry || hash(reporters) !== otelReporters) {
     throw new Error('OTel startup patch output changed');
   }
-  return { entry, reporters };
+  return { entry: entry.replace(serviceImport, serviceImport + OTEL_Z_IMPORT), reporters };
 }
 
 export function deferProfilePluginImports(stage) {
@@ -121,7 +123,8 @@ export function deferProfilePluginImports(stage) {
   const source = readFileSync(entryFile, 'utf8');
   const transport = existsSync(reportersFile) ? readFileSync(reportersFile, 'utf8') : undefined;
   verifyOtelTransformer(entryFile);
-  const normalized = hash(source) === otelEntry ? source : useOtelLogTransformers(deferOtelHttpClient(source));
+  const withoutZ = source.replace(OTEL_Z_IMPORT, '');
+  const normalized = hash(withoutZ) === otelEntry ? withoutZ : useOtelLogTransformers(deferOtelHttpClient(withoutZ));
   const { entry, reporters } = postStartupReportersSource(normalized, transport);
   // Publish the verified dependency first so a retry can finish updating the entry.
   for (const [file, before, after] of [[reportersFile, transport, reporters], [entryFile, source, entry]]) {

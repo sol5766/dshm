@@ -75,6 +75,10 @@ try {
   assert.deepEqual(fs.readFileSync(committed.pcPath), originalBytes);
   assert.deepEqual(fs.readFileSync(originalPath), originalBytes);
   assert.equal(fs.readdirSync(phoneRoot).filter((name) => name.includes('电脑编辑')).length, 0);
+  const pcJobId = pc._state().pcJobs[0].id;
+  assert.equal((await pc.handleHostRequest('peer-other', { op: 'poll', transferId: pcJobId, since: 0 })).ok, false);
+  assert.equal((await pc.handleHostRequest('peer-other', { op: 'read', transferId: pcJobId, version: 0, offset: 0, length: 1 })).ok, false);
+  assert.equal((await pc.handleHostRequest('peer-other', { op: 'stop', transferId: pcJobId })).ok, false);
 
   const pcFile = committed.pcPath;
   fs.writeFileSync(pcFile, versionBytes(1));
@@ -166,7 +170,7 @@ try {
     ...options, mode: 'host', home: pcHome, workspace: pcWorkspace, roots: [pcWorkspace],
     allowHostImport: true, hostName: '测试电脑',
   });
-  connection = { closed: false, officeRequest: (payload) => pc.handleHostRequest('peer-reconnected', JSON.parse(JSON.stringify(payload))) };
+  connection = { closed: false, officeRequest: (payload) => pc.handleHostRequest('peer-phone', JSON.parse(JSON.stringify(payload))) };
   phone = create({
     ...options, mode: 'phone', home: phoneHome, workspace: phoneRoot, roots: [phoneRoot],
     getConnection: () => connection,

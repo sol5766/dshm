@@ -28,7 +28,7 @@
  * `#F71C1C1E`）+ `backdropBlur(12)` + 1px 描边 + 阴影，底实字清。
  * 保留当天的两项改进：①深浅**跟随应用外观**（`themeDark` 由父组件按 `themeMode`
  * 传入，深色外观给深色卡与深色文字；不走系统 colorMode）；②鸿蒙化排版（圆角 24、
- * 圆形「×」关闭钮、版本信息五项归组圆角卡）。
+ * 系统 SymbolGlyph 关闭钮、版本信息五项归组圆角卡）。
  * 仍然**不用** `backgroundBlurStyle`/`sys.color.*`：两者按系统 colorMode 取色，
  * 与"跟随应用外观"口径不一致。
  * 【2026-12-09 机制化】双套色板已上移 HarmonyTheme 的 appearance 色层
@@ -83,7 +83,6 @@ export struct AboutPanel {
   @State private summaryRows: string[] = [];
   @State private runtimeRows: string[] = [];
   @State private nativeRows: string[] = [];
-  @State private ohpmRows: string[] = [];
   @State private npmRows: string[] = [];
   /** `@deepseek-ai/*`（随 dsh 核心分发的上游组件）单独成组，默认收起。 */
   @State private upstreamRows: string[] = [];
@@ -184,7 +183,6 @@ export struct AboutPanel {
 
       this.runtimeRows = this.rowsOf(root['runtimes'], true);
       this.nativeRows = this.rowsOf(root['nativeLibs'], false);
-      this.ohpmRows = this.rowsOf(root['ohpm'], true);
       this.splitNpm(root['npm']);
 
       const copyleft = root['copyleft'] as Object[];
@@ -361,18 +359,21 @@ export struct AboutPanel {
         .fontWeight(FontWeight.Bold)
         .fontColor(this.txtPrimary())
         .layoutWeight(1)
-      /* 鸿蒙化（2026-12-08）：文字「关闭」钮改系统弹窗惯例的圆形「×」，占位更小。 */
-      Button('×')
-        .fontSize(14)  // token-exempt: 关闭钮符号字号（系统弹窗关闭态符号，无对应 token）
-        .fontWeight(FontWeight.Medium)
-        .width(30)
-        .height(30)
-        .borderRadius(15)  // token-exempt: 圆形关闭钮几何（宽高 30 的正圆）
-        .backgroundColor(this.groupBg())
-        .fontColor(this.txtPrimary())
-        .onClick((): void => {
-          this.onClose();
-        })
+      /* 鸿蒙设计规范：40vp 触控目标、16vp 系统 SymbolGlyph、圆形轻量底色。 */
+      Button() {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(16)  // token-exempt: 系统弹窗关闭图标视觉尺寸
+          .fontColor([this.txtSecondary()])
+      }
+      .buttonStyle(ButtonStyleMode.TEXTUAL)
+      .width(40)
+      .height(40)
+      .borderRadius(20)
+      .backgroundColor(this.groupBg())
+      .accessibilityText('关闭')
+      .onClick((): void => {
+        this.onClose();
+      })
     }
     .width('100%')
     .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: 10 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
@@ -437,7 +438,7 @@ export struct AboutPanel {
             .padding({ top: 10, bottom: 18 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
         } else {
           this.SectionTitle('开源组件声明',
-            '逐条列出随包第三方开源库与其许可证；本页清单由构建期脚本从实际随包内容生成')
+            '仅列出使用的非鸿蒙原生第三方开源技术；清单由构建期脚本从实际随包内容生成')
           if (this.summaryRows.length > 0) {
             Text('许可证分布（核心树 npm 依赖）')
               .fontSize(Fs.CAPTION) /* was 12 */
@@ -468,14 +469,6 @@ export struct AboutPanel {
               .width('100%')
               .padding({ top: Sp.XS })
           }
-          Text(`HarmonyOS 侧依赖（ohpm，${this.ohpmRows.length} 项）`)
-            .fontSize(Fs.CAPTION) /* was 12 */
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.txtPrimary())
-            .width('100%')
-            .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
-          this.NumberedList(this.ohpmRows)
-
           /*
            * 【上游核心组件默认收起（2026-11-11）】`@deepseek-ai/*` 占 npm 清单 340 条，
            * 全部随 dsh 核心分发；平铺会把它下面 322 条真正的第三方库淹掉。

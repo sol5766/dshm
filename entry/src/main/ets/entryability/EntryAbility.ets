@@ -49,6 +49,8 @@ import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBri
 // 外开桥（ArkTS 侧）：轮询 Host 写的请求文件并调 openLink —— browser 工具在浏览器未启动时
 // 经它拉起浏览器（与登录"外开授权页"同一条系统路径，见 ../system/OpenLinkBridge.ets 头注）
 import { startOpenLinkBridge } from '../system/OpenLinkBridge';
+// 电脑控制 :cua 启动器：轮询 Host 写的 computer-control/start.request 并按需拉起 CuaHelperAbility
+import { startCuaLauncher } from '../system/CuaLauncher';
 import { DESKTOP_PROGRESSIVE_STARTUP, DesktopHostStartupStage, KEY_DESKTOP_HOST_STARTUP,
   DESKTOP_WORKBENCH_PAINTED_EVENT, StartupFrameCallback } from '../common/DesktopStartup';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
@@ -1051,6 +1053,27 @@ export default class EntryAbility extends UIAbility {
      * 必须在此常驻启动 —— 请求随时可能来）。context 显式传入，理由见桥文件头注。
      */
     startOpenLinkBridge(this.context.filesDir, this.context);
+    /*
+     * 电脑控制 :cua 启动器（2026-12-16）：Host 写 `<filesDir>/computer-control/start.request`
+     * 时按需拉起 CuaHelperAbility（process=":cua"）。冷启动不写请求，因此不会自动拉起、
+     * 不弹授权框；仅 entry（2in1）有此能力，tablet/phone 壳不含这段。
+     */
+    startCuaLauncher(this.context.filesDir, this.context);
+    // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
+    try {
+      const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
+      if (typeof cuaSelftest === 'string' && cuaSelftest.length > 0) {
+        this.context.startAbility({
+          bundleName: this.context.applicationInfo.name,
+          abilityName: 'CuaHelperAbility',
+          parameters: { 'dshm.cua.selftest': cuaSelftest },
+        }).catch((err: BusinessError): void => {
+          hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数失败：%{public}s', err.message);
+        });
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数异常：%{public}s', (e as Error).message);
+    }
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
       startCardStateWatcher(this.context.filesDir);

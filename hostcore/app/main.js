@@ -47,6 +47,8 @@ const marketPatch = require('./dshm-market-patch.cjs');
 const petHost = require('./dshm-pet-host.cjs');
 // 设备操控：HDC 授权认证连接与受控操作（见 dshm-device-control.cjs 头注）。
 const deviceControl = require('./dshm-device-control.cjs');
+// 电脑控制（CUA，仅 entry/2in1）：工具语义/文件桥/权限门禁（见 dshm-computer-control.cjs 头注）。
+const computerControl = require('./dshm-computer-control.cjs');
 const floatingBall = require('./dshm-floating.cjs');
 // 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
 const remotePc = require('./dshm-remote.cjs');
@@ -59,6 +61,12 @@ const ossHost = require('./dshm-oss-host.cjs');
 // The interpreter runs in its own process group.
 const pythonBridgeAsync = require('./python-bridge-async.cjs');
 const officeContent = require('./dshm-office-content.cjs');
+const extensions = require('./dshm-extensions.cjs');
+const browserArkWeb = require('./dshm-browser-arkweb.cjs');
+// PC（2in1）开发环境对齐（P0）：登录 shell 环境快照 + 工具链分级探针；非 desktop 不执行。
+const pcShellEnv = require('./dshm-pc-shell-env.cjs');
+const pcToolchain = require('./dshm-pc-toolchain.cjs');
+const pcDevecoEnv = require('./dshm-pc-deveco-env.cjs');
 // 需要独立 Node CLI 的插件（如 dsh-bili-whale）由启动期准备受控副本。
 // 只登记已确认会 spawn node 的插件，避免所有用户无端复制 100+ MB 运行时。
 const nodeRuntimeProvision = require('./node-runtime-provision.cjs');
@@ -1569,7 +1577,13 @@ try {
     const orig = fs[name];
     if (typeof orig !== "function") { continue; }
     try {
-      fs[name] = dshmTrack(name, orig);
+      const tracked = dshmTrack(name, orig);
+      // 诊断包装也会同步给 ESM。保留原生入口，否则安装树解析会退回逐级查找和重复 realpath。
+      if (name === 'realpathSync') {
+        const native = Object.getOwnPropertyDescriptor(orig, 'native');
+        if (native) Object.defineProperty(tracked, 'native', native);
+      }
+      fs[name] = tracked;
       dshmRingRestore.push(() => { try { fs[name] = orig; } catch (e) { /* ignore */ } });
     } catch (e) { /* 只读属性就跳过 */ }
   }
@@ -3568,13 +3582,19 @@ function ensureBundledSkills(resRoot) {
     return;
   }
   const dstDir = path.join(HOME_DIR, 'skills');
-  const r = skillsSync.syncSkills(srcDir, dstDir);
+  const platform = String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
+  const r = skillsSync.syncSkills(srcDir, dstDir, { platform });
   for (const f of r.failed) {
     diag(`skills：${f.name || '(目录)'} 同步失败（不阻塞启动）：${f.error}`);
   }
-  diag(`skills：内置技能已同步（本次复制 ${r.copied.length} 个`
+  if (r.removed.length > 0) {
+    diag(`skills：已清理本平台不适用的内置技能 ${r.removed.length} 个：${r.removed.join('、')}`);
+  }
+  diag(`skills：内置技能已同步（形态 ${r.platform || platform || 'unknown'}；本次复制 ${r.copied.length} 个`
     + `${r.copied.length > 0 ? '：' + r.copied.join('、') : ''}；`
-    + `内容未变 ${r.unchanged.length} 个）到 ${dstDir}`);
+    + `内容未变 ${r.unchanged.length} 个；`
+    + `平台不适用跳过 ${r.skipped.length} 个`
+    + `${r.skipped.length > 0 ? '：' + r.skipped.join('、') : ''}）到 ${dstDir}`);
 }
 
 /**
@@ -5477,6 +5497,105 @@ function pyBridgeTimeoutSec(url) {
   return Math.min(300, Math.max(1, Math.floor(raw)));
 }
 
+/**
+ * PC 端开发环境 HTTP 端点（仅 desktop 注册）：
+ *   GET  /dshm-pc-env/status?token=...   当前 shell 快照摘要 + runtime.toolchain
+ *   POST /dshm-pc-env/refresh?token=...  重新捕获登录 shell 环境并重跑工具链探针
+ * 手机/平板不注册、不暴露任何新面。
+ */
+function registerPcEnvHttp(ctx) {
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') return;
+  if (!ctx || !ctx.webServer || typeof ctx.webServer.register !== 'function') return;
+  const tokenOk = (request) => {
+    try {
+      const url = new URL(request.url || '/', 'http://localhost');
+      return pyBridgeTokenOk(url);
+    } catch { return false; }
+  };
+  const sameOrigin = (request) => {
+    try {
+      const host = String(request.headers.host || '');
+      if (!/^127\.0\.0\.1:\d+$/.test(host)) return false;
+      const origin = String(request.headers.origin || '');
+      if (origin !== `http://${host}`) return false;
+      const site = String(request.headers['sec-fetch-site'] || '');
+      return site === '' || site === 'same-origin';
+    } catch { return false; }
+  };
+  const send = (response, status, body) => {
+    if (response.destroyed) return;
+    response.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    response.end(JSON.stringify(body));
+  };
+  const currentShellEnv = () => {
+    const snap = pcShellEnv.readSnapshot(pcShellEnv.snapshotFilePath(HOME_DIR));
+    return snap ? pcShellEnv.snapshotSummary(snap) : (PC_SHELL_ENV_STATUS && PC_SHELL_ENV_STATUS.snapshot
+      ? PC_SHELL_ENV_STATUS.snapshot : null);
+  };
+  ctx.webServer.register({
+    kind: 'exact', path: '/dshm-pc-env/status', auth: 'anonymous',
+    handler: async (request, response) => {
+      if (request.method !== 'GET') { response.writeHead(405, { allow: 'GET' }); response.end(); return; }
+      // 只读诊断（路径/版本/探针状态），与 /dshm-python/status 同口径不要求 token；
+      // 会修改宿主环境并重跑探针的 /dshm-pc-env/refresh 仍要求宿主 token。
+      send(response, 200, {
+        ok: true,
+        form: 'desktop',
+        shellEnv: PC_SHELL_ENV_STATUS ? {
+          ok: PC_SHELL_ENV_STATUS.ok,
+          source: PC_SHELL_ENV_STATUS.source,
+          error: PC_SHELL_ENV_STATUS.error || '',
+          applied: PC_SHELL_ENV_STATUS.applied || [],
+          snapshot: currentShellEnv(),
+        } : { ok: false, source: 'none', snapshot: currentShellEnv() },
+        toolchain: PENDING_RUNTIME_PROBES.toolchain || null,
+        wrappers: PC_DEVECO_WRAPPERS_STATUS || pcDevecoEnv.readWrapperStatus(HOME_DIR),
+      });
+    },
+  });
+  ctx.webServer.register({
+    kind: 'exact', path: '/dshm-pc-env/refresh', auth: 'anonymous',
+    handler: async (request, response) => {
+      if (request.method !== 'POST') { response.writeHead(405, { allow: 'POST' }); response.end(); return; }
+      if (!tokenOk(request) && !sameOrigin(request)) {
+        send(response, 401, { ok: false, error: 'token or same-origin required' }); return;
+      }
+      try {
+        PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          shell: process.env.DSHM_USER_SHELL || '/usr/bin/zsh',
+          diag,
+        });
+        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+          diag,
+        });
+        const toolchain = await pcToolchain.probePcToolchain({
+          env: process.env, home: HOME_DIR, userHome: ORIGINAL_HOME,
+        });
+        recordRuntimeProbe('toolchain', toolchain);
+        diag(`PC shell env：手动刷新完成（${PC_SHELL_ENV_STATUS.source}）`);
+        send(response, 200, {
+          ok: PC_SHELL_ENV_STATUS.ok === true,
+          shellEnv: PC_SHELL_ENV_STATUS,
+          wrappers: PC_DEVECO_WRAPPERS_STATUS,
+          toolchain,
+        });
+      } catch (e) {
+        send(response, 500, { ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) });
+      }
+    },
+  });
+}
+
 /** 在 ctx.webServer 上注册三个桥端点；任何异常只 diag（桥是增量能力）。 */
 function registerPythonHttpBridge(ctx) {
   try {
@@ -5584,14 +5703,14 @@ function registerPythonHttpBridge(ctx) {
 function browserAutomationEnabled(env = process.env) {
   const mode = String(env.DSHM_BROWSER_TOOLS || '').trim().toLowerCase();
   if (mode === 'off') return false;
-  if (mode === 'force') return true;
-  return String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
+  /* 2026-12-16：三端都有应用内 ArkWeb 浏览器面（BrowserSurfaceHost）+ 文件桥；PC 仍兼容海泰扩展。 */
+  return true;
 }
 
 function registerBrowserBridge(ctx) {
   try {
     if (!browserAutomationEnabled()) {
-      stage('BOOT_62B_BROWSER_BRIDGE_SKIP', `deviceForm=${String(process.env.DSHM_DEVICE_FORM || 'unknown')}（仅 PC / 2in1）`);
+      stage('BOOT_62B_BROWSER_BRIDGE_SKIP', `deviceForm=${String(process.env.DSHM_DEVICE_FORM || 'unknown')}（DSHM_BROWSER_TOOLS=off）`);
       return null;
     }
     const BRIDGE_PORT = Number(process.env.DSHM_BROWSER_PORT || 19390);
@@ -5601,6 +5720,7 @@ function registerBrowserBridge(ctx) {
     let nextRpcId = 1;
     let connSeq = 0;
     const logB = (m) => diag('browser-bridge: ' + m);
+    const arkWeb = browserArkWeb.create({ home: HOME_DIR, diag });
 
     // ── 最小 WebSocket 帧编解码（服务端；客户端→服务端必带掩码）──
     const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -5866,7 +5986,7 @@ function registerBrowserBridge(ctx) {
       handler: async (request, response) => {
         const list = [];
         for (const c of clients.values()) list.push({ id: c.id, info: c.info, lastSeen: c.lastSeen });
-        pyBridgeSendJson(response, 200, { ok: true, port: BRIDGE_PORT, clients: list });
+        pyBridgeSendJson(response, 200, { ok: true, port: BRIDGE_PORT, clients: list, arkweb: arkWeb.status() });
       },
     });
     ctx.webServer.register({
@@ -5896,7 +6016,12 @@ function registerBrowserBridge(ctx) {
               return;
             }
           }
-          const result = await invokeOnClient(clientId, tool, args, timeoutSec * 1000);
+          const arkStatus = arkWeb.status();
+          const explicitClient = clientId.length > 0 && clients.has(clientId);
+          const useExtension = explicitClient || (!arkStatus.available && clients.size > 0);
+          const result = useExtension
+            ? await invokeOnClient(clientId, tool, args, timeoutSec * 1000)
+            : await arkWeb.invoke(tool, args, timeoutSec * 1000);
           pyBridgeSendJson(response, 200, { ok: true, result });
         } catch (e) {
           pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
@@ -8483,6 +8608,34 @@ function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = 
   }
 }
 
+/*
+ * PC（desktop / 2in1）登录 shell 环境快照：必须在 busybox PATH 注入之前合并，这样
+ * 宿主包装器（bin/）仍排在第一位，同时用户 .zshenv/.zshrc 的 PATH、JAVA_HOME、
+ * DEVECO_* 等进入 Host 环境并随 core 的 scrubbedParentEnv 传给 bash/终端/插件。
+ * 手机/平板不进入此分支，行为与之前逐字一致。
+ */
+let PC_SHELL_ENV_STATUS = null;
+let PC_DEVECO_WRAPPERS_STATUS = null;
+if (process.env.DSHM_DEVICE_FORM === 'desktop') {
+  try {
+    PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      shell: process.env.DSHM_USER_SHELL || '/usr/bin/zsh',
+      diag,
+    });
+    if (PC_SHELL_ENV_STATUS && PC_SHELL_ENV_STATUS.ok) {
+      diag(`PC shell env：已合并 ${PC_SHELL_ENV_STATUS.applied.join('、') || '(无)'}`
+        + `（来源 ${PC_SHELL_ENV_STATUS.source}，形态 desktop）`);
+    } else if (PC_SHELL_ENV_STATUS && !PC_SHELL_ENV_STATUS.skipped) {
+      diag(`PC shell env：未应用：${PC_SHELL_ENV_STATUS.error || '未知原因'}`);
+    }
+  } catch (e) {
+    diag(`PC shell env：异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+  }
+}
+
 {
   // entryScript = <resfile>/resources/app/main.js ⇒ __dirname 上两级就是 resfile 根
   const resRoot = path.resolve(__dirname, '..', '..');
@@ -8532,6 +8685,34 @@ function finishToolchainExtraction(didPy, didGit, gitSkipped = false, childOk = 
   ensureToolchainWrappers(binDir, resRoot);
   /* 最后一步：把 node/npm/npx/pnpm/dsh 覆盖成 ELF 启动器（手机档唯一能跑的形态）。 */
   installElfLaunchers(binDir, resRoot);
+  /*
+   * PC DevEco 运行时包装器（P1）：devecocli/hvigorw/ohpm/hdc → 写进 busybox bin，
+   * 让 bash 工具/终端无需自行 export CLT 环境。手机/平板不进入该分支。
+   */
+  if (process.env.DSHM_DEVICE_FORM === 'desktop' && binDir.length > 0) {
+    try {
+      PC_DEVECO_WRAPPERS_STATUS = pcDevecoEnv.installPcDevecoWrappers({
+        env: process.env,
+        home: HOME_DIR,
+        userHome: ORIGINAL_HOME,
+        binDir,
+        devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+        diag,
+      });
+      startupWork.request('pc-deveco-wrappers', async () => {
+        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          binDir,
+          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+          diag,
+        });
+      });
+    } catch (e) {
+      diag(`PC DevEco wrappers：生成异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+    }
+  }
   /*
    * 【P0-2（docs/267）】PATH 上的 `node` 必须真能跑。
    * 完整 Node 由 ArkTS 侧认领到 `Download/<包名>/node-brew`（env DSHM_PUBLIC_DOWNLOAD
@@ -9448,7 +9629,7 @@ async function start() {
   stage('BOOT_42_NATIVE_READY');
   const refreshSettingsRevisionsOnly = process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice' && process.env.DSHM_WORKBENCH_STARTUP === '1'
-    && process.env.DSHM_DEVICE_FORM === 'desktop';
+    && ['desktop', 'phone'].includes(process.env.DSHM_DEVICE_FORM);
   if (refreshSettingsRevisionsOnly) {
     globalThis.__dshmStartupSettingsRevisions = true;
   }
@@ -9541,15 +9722,45 @@ async function start() {
   // 注册失败只 diag（桥是增量能力，不许影响已验证的 web 服务链路）。
   registerPythonHttpBridge(ctx);
   try {
-    officeContent.register(ctx, pythonProcess);
+    registerPcEnvHttp(ctx);
+  } catch (e) {
+    diag('PC 环境端点：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    officeContent.register(ctx, pythonProcess, { tokenOk: pyBridgeTokenOk });
   } catch (e) {
     diag('Office 内容服务：注册失败 ' + String(e && e.message ? e.message : e));
   }
-  // 设备操控授权认证（/dshm-device-control/auth）：按需连接本机 hdcd，失败只 diag。
+  /* 用户技能/命令文件管理 API（/dshm-ext/*）：失败只 diag，不影响启动。 */
   try {
-    deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+    extensions.register(ctx, {
+      home: HOME_DIR,
+      resRoot: path.resolve(__dirname, '..', '..'),
+      tokenOk: pyBridgeTokenOk,
+    });
   } catch (e) {
-    diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
+    diag('技能/命令服务：注册失败 ' + String(e && e.message ? e.message : e));
+  }
+  /*
+   * 设备操控授权认证（/dshm-device-control/auth）：按需连接本机 hdcd，失败只 diag。
+   * 2026-12-16：PC / 2in1 的本机控制改用原生 CUA（/dshm-computer-control/*），
+   * 这里不再为 desktop 注册 HDC 通道；模块与代码保留作为手机/折叠屏/平板通道，
+   * PC 无线调试操控的恢复入口也仍在 dshm-device-control.cjs（备份，未删除）。
+   */
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') {
+    try {
+      deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+    } catch (e) {
+      diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
+    }
+  } else {
+    diag('设备操控：PC 已改用原生 CUA，HDC 本机通道停用（代码保留备份）');
+  }
+  /* 电脑控制 CUA（2026-12-16，仅 2in1）：/dshm-computer-control/{status,settings,tool}。 */
+  try {
+    computerControl.registerComputerControl(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('电脑控制：注册异常 ' + String(e && e.message ? e.message : e));
   }
   /* 悬浮球（闪控球）状态服务（2026-12-07）：/dshm-floating/api/*。 */
   try {
@@ -9652,6 +9863,15 @@ async function start() {
   const readyElapsedMs = Date.now() - BOOT_T0;
   startupWork.request('boot-summary', () => writeBootSummaryAfterReady(readyElapsedMs), () => true);
   scheduleNativeRuntimeFacts(startupWork);
+  if (process.env.DSHM_DEVICE_FORM === 'desktop') {
+    startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      diag,
+      record: (value) => recordRuntimeProbe('toolchain', value),
+    }));
+  }
   startupWork.markReady();
   /*
    * 持久解析缓存落盘检查点：到这里模块图已装载完毕（BOOT_50 之后、核心树全部

@@ -40,7 +40,7 @@ const SH_NEEDLES = ['DEVECO_NODE', 'node/bin/node', 'hmos-clt_']
  *   · components 必须持有候选顺序（含 DEVECO_NODE 与 CLT 的 node/bin/node）；
  *   · exec 必须经 buildCommand 起进程（不许回到 spawnSync('devecocli') 的 PATH 依赖）。
  */
-const MJS_NEEDLES = ['resolveDevecoRoot', 'resolveNode', 'resolveDevecocli', 'toolEnv']
+const MJS_NEEDLES = ['resolveDevecoRoot', 'resolveNode', 'resolveDevecocli', 'toolEnv', 'oh-uni-package.json', 'collectSignature']
 const COMPONENTS_NEEDLES = ['DEVECO_NODE', "'bin', 'node'", 'realPath', 'resolveHvigor']
 const EXEC_NEEDLES = ['buildCommand', 'toolEnv', '无法执行']
 const LIB_NEEDLES = ['hmos-clt_']
@@ -54,7 +54,7 @@ const BUILD_FILES = ['build-agc.mjs', 'build-beta.mjs']
 const BUILD_FORBIDDEN = /(?:run|spawnSync)\(\s*(['"`])devecocli\1/
 
 /** doctor JSON 必须带的键（缺一个调用方就会猜）。 */
-const SCHEMA_KEYS = ['ok', 'platform', 'root', 'layout', 'node', 'hvigor', 'devecocli', 'ohpm', 'sdk', 'warnings', 'errors']
+const SCHEMA_KEYS = ['ok', 'platform', 'root', 'layout', 'node', 'hvigor', 'devecocli', 'ohpm', 'sdk', 'signature', 'warnings', 'errors']
 
 /** 去掉注释再判调用形态：注释里写「不再 spawnSync('devecocli')」不该判红。 */
 function stripComments(text) {
@@ -128,7 +128,7 @@ function selfTest() {
     {
       name: 'schema 缺键（必须判红）',
       report: { ok: true, platform: 'linux' },
-      want: 9,
+      want: 10,
     },
     {
       name: '构建脚本回到 PATH 上的 devecocli（必须判红）',

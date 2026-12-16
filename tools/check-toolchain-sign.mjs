@@ -41,7 +41,7 @@ function digestOf(sub) {
   return sum;
 }
 
-for (const sub of ['python', 'git']) {
+for (const sub of ['python', 'git', 'tmux', 'gh']) {
   const dir = join(DEST, sub);
   if (!existsSync(dir)) {
     /*

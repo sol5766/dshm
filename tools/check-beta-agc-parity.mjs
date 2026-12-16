@@ -35,10 +35,22 @@ import { existsSync, readFileSync, readdirSync, statSync, mkdtempSync, rmSync } 
 import { tmpdir } from 'node:os';
 import { assertPermissions } from './lib/permission-surface.mjs';
 import { execFileSync } from 'node:child_process';
-import { join, dirname } from 'node:path';
+import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/** 读取当前 build-profile 的 debug signingConfig 指向的 Profile（用户手动更新后不再固定 .certs/beta-*）。 */
+function configuredBetaProfile() {
+  try {
+    const text = readFileSync(join(ROOT, 'build-profile.json5'), 'utf8');
+    const match = /"name"\s*:\s*"debug"[\s\S]{0,1200}?"profile"\s*:\s*"([^"]+)"/.exec(text);
+    if (!match) return '';
+    const value = match[1];
+    return isAbsolute(value) ? value : join(ROOT, value.replace(/^\.\//, ''));
+  } catch { return ''; }
+}
+const BETA_PROFILE = configuredBetaProfile() || join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b');
 const STRICT = process.argv.includes('--strict');
 
 const fails = [];
@@ -152,8 +164,9 @@ if (agcApp && betaApp) {
  * 取构建期真实使用的两份 profile：release 走 AGC-operations、beta 走 .certs/beta-*。
  */
 const PROFILES = [
-  ['AGC release', join(ROOT, 'AGC-operations/release-signing/DSHM1207Release.p7b')],
-  ['beta debug', join(ROOT, '.certs/beta-20261207/beta-float-20261207.p7b')],
+  // 2026-12-16：AGC 发布 Profile 已更新（含 CONTROL_DEVICE；目录内旧档保留作历史备份）。
+  ['AGC release', join(ROOT, 'signing/release/dshm1216Release.p7b')],
+  ['beta debug', BETA_PROFILE],
 ];
 const acls = new Map();
 for (const [name, p] of PROFILES) {
@@ -169,10 +182,20 @@ if (acls.size === 2) {
   const [agcName, betaName] = [...acls.keys()];
   const agc = acls.get(agcName);
   const beta = acls.get(betaName);
+  const NORMAL_ACLS = new Set([
+    'ohos.permission.FILE_ACCESS_PERSIST',
+    'ohos.permission.READ_WRITE_DOCUMENTS_DIRECTORY',
+    'ohos.permission.READ_WRITE_DOWNLOAD_DIRECTORY',
+  ]);
   const missingInBeta = agc.filter((p) => !beta.includes(p));
+  const missingNormal = missingInBeta.filter((p) => NORMAL_ACLS.has(p));
+  const missingRequired = missingInBeta.filter((p) => !NORMAL_ACLS.has(p));
   const extraInBeta = beta.filter((p) => !agc.includes(p));
-  if (missingInBeta.length > 0) {
-    const msg = `beta profile 比 AGC 少 ${missingInBeta.length} 项 ACL：${missingInBeta.join(', ')}`
+  if (missingNormal.length > 0) {
+    console.log(`  信息  beta Profile 未列出 AGC Profile 中的普通权限（无需 ACL）：${missingNormal.join(', ')}`);
+  }
+  if (missingRequired.length > 0) {
+    const msg = `beta profile 比 AGC 少 ${missingRequired.length} 项必需 ACL：${missingRequired.join(', ')}`
       + '（端上授权以运行时检查为准）';
     STRICT ? fail(msg) : warn(msg);
   }
@@ -180,8 +203,8 @@ if (acls.size === 2) {
     const msg = `beta profile 多出：${extraInBeta.join(', ')}`;
     STRICT ? fail(msg) : warn(msg);
   }
-  if (missingInBeta.length === 0 && extraInBeta.length === 0) {
-    console.log('  PASS  两份 profile 的 ACL 集合完全相同');
+  if (missingRequired.length === 0 && extraInBeta.length === 0) {
+    console.log('  PASS  两份 profile 的必需 ACL 已覆盖（普通权限差异仅作信息）');
   }
 }
 

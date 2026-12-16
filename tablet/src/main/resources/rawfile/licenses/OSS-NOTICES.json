@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T16:11:24.670Z",
+  "generatedAt": "2026-12-15T16:22:11.658Z",
   "coreVersion": "0.3.0-rc.2+dshm.40",
   "app": {
     "name": "DSHM",
@@ -3530,7 +3530,6 @@
       "license": "MIT"
     }
   ],
-  "ohpm": [],
   "runtimes": [
     {
       "name": "Node.js",
@@ -3923,7 +3922,7 @@
   ],
   "nativeLibsSource": {
     "dirCount": 53,
-    "builtApp": "DSHM-beta-1.1.9-1010039-20261214T150710/DSHM-beta-1.1.9-1010039-combined-debug.app",
+    "builtApp": "DSHM-beta-1.1.9-1010040-20261215T160401/DSHM-beta-1.1.9-1010040-combined-debug.app",
     "builtCount": 60
   },
   "selfLibs": [

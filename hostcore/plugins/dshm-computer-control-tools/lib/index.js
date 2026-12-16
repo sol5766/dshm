@@ -1,0 +1,254 @@
+/**
+ * DSHM 电脑控制（Computer Use）Agent 工具（仅 entry / 2in1）。
+ *
+ * 本插件只做薄转发：把 `computer_*` 工具调用 POST 给宿主进程内的
+ * `/dshm-computer-control/tool`，由 `hostcore/app/dshm-computer-control.cjs`
+ * 统一做工具语义、文件桥、权限门禁、坐标换算、策略与审计。插件不接触桥文件、
+ * 不发任意 shell、不与 `device_*`（HDC 调试通道）混用。
+ *
+ * 注册门禁：`DSHM_DEVICE_FORM === 'desktop'`（调试可用
+ * `DSHM_COMPUTER_CONTROL_TOOLS=force|off` 覆盖）。
+ */
+import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import { join } from 'node:path';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+
+const name = 'dshm-computer-control-tools';
+const inject = ['tools'];
+const TOOL_PATH = '/dshm-computer-control/tool';
+const REQUEST_TIMEOUT_MS = 45_000;
+
+export function computerControlToolsEnabled(env = process.env) {
+  const mode = String(env.DSHM_COMPUTER_CONTROL_TOOLS || '').trim().toLowerCase();
+  if (mode === 'off') return false;
+  if (mode === 'force') return true;
+  const form = String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase();
+  /*
+   * desktop 正常注册；unknown/空串也注册（宿主形态探测失败时宁可让工具存在、
+   * 由 /dshm-computer-control/status 的 supported=false 返回明确错误，
+   * 也不要让 PC 静默缺少 computer_*）。phone/tablet/foldable 仍不注册。
+   */
+  return form === 'desktop' || form === '' || form === 'unknown';
+}
+
+async function hostBaseUrl() {
+  const home = String(process.env.DSHM_HOME ?? '').trim();
+  if (home.length === 0) throw new Error('电脑控制不可用：DSHM_HOME 未设置');
+  let info;
+  try {
+    info = JSON.parse(await readFile(join(home, 'host-ready.json'), 'utf8'));
+  } catch (error) {
+    throw new Error(`电脑控制不可用：读不到 host-ready.json（${error instanceof Error ? error.message : String(error)}）`);
+  }
+  const baseUrl = typeof info.baseUrl === 'string' ? info.baseUrl : '';
+  if (baseUrl.length === 0) throw new Error('电脑控制不可用：host-ready.json 里没有 baseUrl');
+  return baseUrl.replace(/\/+$/, '');
+}
+
+function postJson(baseUrl, body) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    let settled = false;
+    let request = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      fn(value);
+    };
+    const deadline = setTimeout(() => {
+      finish(rejectPromise, new Error('电脑控制请求超时（宿主无响应）'));
+      try { if (request !== null) request.destroy(); } catch { /* ignore */ }
+    }, REQUEST_TIMEOUT_MS);
+    const payload = Buffer.from(JSON.stringify(body), 'utf8');
+    const url = new URL(baseUrl + TOOL_PATH);
+    request = http.request({
+      hostname: url.hostname,
+      port: url.port,
+      path: url.pathname,
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': payload.length },
+    }, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch { parsed = null; }
+        if (parsed === null) {
+          finish(rejectPromise, new Error(`HTTP ${response.statusCode} 响应不是 JSON`));
+          return;
+        }
+        finish(resolvePromise, { status: response.statusCode, body: parsed });
+      });
+    });
+    request.on('error', (error) => finish(rejectPromise, error));
+    request.end(payload);
+  });
+}
+
+function textOf(value) {
+  return typeof value === 'string' ? value : JSON.stringify(value ?? null);
+}
+
+async function callTool(toolName, args) {
+  const baseUrl = await hostBaseUrl();
+  const { status, body } = await postJson(baseUrl, { tool: toolName, args: args ?? {} });
+  if (status < 200 || status >= 300 || !body || typeof body !== 'object') {
+    throw new Error(`电脑控制请求失败：HTTP ${status}`);
+  }
+  if (body.ok === true) {
+    return { ok: true, text: textOf(body.data) };
+  }
+  const code = typeof body.code === 'string' && body.code.length > 0 ? body.code : 'internal';
+  const message = typeof body.message === 'string' && body.message.length > 0
+    ? body.message
+    : '电脑控制执行失败（宿主未给出原因）';
+  return {
+    ok: false,
+    text: JSON.stringify({
+      ok: false,
+      code,
+      message,
+      ...(typeof body.action_sent === 'boolean' ? { action_sent: body.action_sent } : {}),
+    }),
+  };
+}
+
+function okText(text) {
+  return { ok: true, text };
+}
+function failText(error) {
+  return {
+    ok: false,
+    text: JSON.stringify({
+      ok: false,
+      code: 'internal',
+      message: `电脑控制失败：${error instanceof Error ? error.message : String(error)}`,
+      action_sent: false,
+    }),
+  };
+}
+
+const output = {
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      ok: { type: 'boolean', required: true },
+      text: { type: 'string', required: true },
+    },
+  },
+  // dsh-tools 把 (args, value) 两个参数都传给 render；这里只用 value。
+  render: (_args, value) => [{ type: 'text', text: value.text }],
+};
+
+function apply(ctx) {
+  if (!computerControlToolsEnabled()) {
+    console.log(`[${name}] 不注册电脑控制工具：当前形态=${String(process.env.DSHM_DEVICE_FORM || 'unknown')}（仅 PC / 2in1）`);
+    return;
+  }
+  /* 诊断：让宿主 /dshm-computer-control/status 能回报本轮是否真的注册了 computer_*。 */
+  globalThis.__DSHM_CUA_TOOLS__ = {
+    form: String(process.env.DSHM_DEVICE_FORM || ''),
+    count: 0,
+    at: Date.now(),
+  };
+  const add = (toolName, description, parameters) => {
+    ctx.tools.register(defineTool({
+      name: toolName,
+      description,
+      parameters: parameters ?? {},
+      output,
+      async execute(args = {}) {
+        try {
+          return await callTool(toolName, args);
+        } catch (error) {
+          return failText(error);
+        }
+      },
+    }));
+  };
+  const TARGET = { type: 'object', description: '坐标目标 {x,y}，取自最近一次截图（image 坐标，0<=x<width, 0<=y<height）；不支持无障碍元素目标' };
+  const APP_REF = { type: 'object', description: '应用引用 {bundle_id} 或 {name}；裸字符串按 bundle_id 解释。可用 computer_list_apps 查看已知候选' };
+
+  add('computer_request_access',
+    '读取电脑控制的当前状态：两项系统权限（辅助操作/截屏）、桥是否就绪、是否启用、是否支持图像输入。不主动申请权限，不弹授权框。',
+    {});
+  add('computer_stop',
+    '结束本机电脑控制会话：重置输入状态并停止独立执行进程；任务完成或用户叫停后必须调用。下次调用其它电脑控制工具时会按需重新拉起。',
+    { reason: { type: 'string', description: '可选的停止原因' } });
+  add('computer_list_apps',
+    '列出已知可拉起的本机应用候选（不是完整安装列表；公开 SDK 无枚举能力）。需要精确目标时传 bundle_id 或用 computer_get_state 的 app_ref。',
+    {});
+  add('computer_list_windows',
+    '列出当前窗口矩形与最大非自身窗口（诊断参考）。窗口信息没有身份/标题；坐标仍按整屏截图处理，不要减窗口偏移。',
+    {});
+  add('computer_get_state',
+    '观察当前真实屏（display 0）：可拉起 app_ref 指定的应用，返回窗口矩形、可视模式说明与截图元数据。include_screenshot=true 时截图落沙箱并返回 screenshot_path，用 read_image 读取图片；本平台无无障碍树。',
+    {
+      app_ref: APP_REF,
+      include_screenshot: { type: 'boolean', description: '是否截屏并返回 screenshot_path / capture 元数据' },
+    });
+  add('computer_click',
+    '按最近一次截图的 image 坐标点击/双击/右键。鼠标按钮 left|right|middle，click_count 1-3，可用 modifiers（如 Ctrl+Shift）。危险动作（删除/支付/发送/授权）请先向用户确认。',
+    {
+      target: TARGET,
+      mouse_button: { type: 'string', enum: ['left', 'right', 'middle'], description: '鼠标按钮，默认 left' },
+      click_count: { type: 'integer', description: '点击次数 1-3，默认 1' },
+      modifiers: { type: 'string', description: '修饰键和弦，如 Ctrl+Shift' },
+      strategy: { type: 'string', enum: ['auto', 'a11y', 'event'], description: 'a11y 在本平台不可用；默认 auto' },
+    });
+  add('computer_drag',
+    '按最近一次截图的 image 坐标从 from_target 拖拽到 to，可带修饰键；常用于移动文件/选中文本。',
+    {
+      from_target: TARGET,
+      to: TARGET,
+      modifiers: { type: 'string', description: '修饰键和弦，如 Shift' },
+    });
+  add('computer_scroll',
+    '在指定截图坐标处滚动。scroll_direction=up|down|left|right，scroll_amount 为页数（1 页约 3 格）。',
+    {
+      target: TARGET,
+      scroll_direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向' },
+      scroll_amount: { type: 'number', description: '页数，默认 1' },
+    });
+  add('computer_type',
+    '向当前焦点输入文本。默认走剪贴板粘贴（会覆盖用户剪贴板，需提示）；strategy=event 才逐字符发键且仅支持 ASCII。输入后请重新截屏验证。',
+    {
+      text: { type: 'string', required: true, description: '要输入的文本（1-5000 字符）' },
+      target: TARGET,
+      strategy: { type: 'string', enum: ['paste', 'event'], description: '输入策略，默认 paste' },
+    });
+  add('computer_paste',
+    '把文本写入剪贴板并发送到当前焦点（优先系统 PASTE 键，失败回退 Ctrl+V）。会覆盖用户剪贴板；发送后重新截屏确认。',
+    { text: { type: 'string', required: true, description: '要粘贴的文本（1-5000 字符）' } });
+  add('computer_key',
+    '发送键盘按键或和弦，如 Ctrl+A、Alt+F4、Return。可 repeat（1-100）与 hold_seconds（0-10）长按。',
+    {
+      text: { type: 'string', required: true, description: '按键/和弦，如 Ctrl+A' },
+      repeat: { type: 'integer', description: '重复次数，默认 1' },
+      hold_seconds: { type: 'number', description: '按住时长秒，默认 0' },
+    });
+  add('computer_perform_action',
+    '本平台不可用：没有无障碍树，语义动作（按元素索引执行）无法完成；改用 computer_click 坐标点击。',
+    { target: TARGET, action: { type: 'string', description: '语义动作名（本平台不支持）' } });
+  add('computer_set_value',
+    '本平台不可用：没有无障碍元素可设置；改用 computer_click 聚焦 + computer_paste/computer_type。',
+    { target: TARGET, value: { type: 'string', description: '目标值（本平台不支持直接设置）' } });
+  add('computer_select_text',
+    '本平台不可用：没有无障碍语义可选文本；改用 computer_drag 或 computer_key 选择。',
+    { target: TARGET, text_range: { type: 'string', description: '文本范围（本平台不支持）' } });
+  add('computer_record_start',
+    '以 1-5fps 连续截屏记录当前屏幕变化（不是系统视频录制），帧保存为沙箱 JPEG，后续用 read_image 读取。',
+    {
+      fps: { type: 'integer', description: '帧率 1-5，默认 2' },
+      maxFrames: { type: 'integer', description: '最多帧数 1-300，默认 300' },
+    });
+  add('computer_record_stop',
+    '停止当前截屏帧流录制，返回会话 id、目录、帧数、字节数与时长。',
+    {});
+  globalThis.__DSHM_CUA_TOOLS__.count = 16;
+}
+
+export { apply, name, inject };

@@ -10,10 +10,10 @@ const require = createRequire(import.meta.url);
 const appRequire = createRequire(new URL('../hostcore/app/dshm-installer.js', import.meta.url));
 const root = fs.mkdtempSync(join(tmpdir(), 'review-production-'));
 const read = p => fs.readFileSync(p, 'utf8');
-function ets(text, result, deps) {
+function ets(text, result, deps, mode = 'strip') {
   const code = text.replace(/^import[\s\S]*?from '[^']+';\n/gm, '')
     .replace(/^export \{[^\n]+\} from '[^']+';\n/gm, '').replaceAll('export ', '');
-  return vm.runInNewContext(stripTypeScriptTypes(code, { mode: 'strip' }) + '\n' + result, { ...deps });
+  return vm.runInNewContext(stripTypeScriptTypes(code, { mode }) + '\n' + result, { ...deps });
 }
 try {
   const installer = read('hostcore/app/dshm-installer.js');
@@ -153,9 +153,12 @@ try {
     mkdtempSync: p => fs.mkdtempSync(p.replace('XXXXXX', '')), copyFileSync: fs.copyFileSync,
     unlinkSync: fs.unlinkSync, rmdirSync: fs.rmdirSync
   };
+  const contract = ets(read('platform/src/main/ets/sync/SyncContract.ets'),
+    '({SYNC_CONTAINER,SYNC_DB_NAME,SYNC_TABLE_NAME,SYNC_CLOUD_OBJECT_TYPE,SYNC_COLUMNS,syncMigrationColumns,syncTableDdl,contractProblems,contractText})', {}, 'transform');
   const assetDeps = {
     fileUri: { getUriFromPath: p => require('node:url').pathToFileURL(p).href },
     fs: io, SyncTask: Task, relationalStore: { AssetStatus: {}, ConflictResolution: {} },
+    ...contract,
     sha256OfFile: async p => require('node:crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex')
   };
   const assets = ets(storeText, '({stageAsset,discardUnregisteredAsset,upsertUnit,reusableAsset})', assetDeps);
@@ -163,14 +166,24 @@ try {
   const first = assets.stageAsset(ctx, input, 'skill/global/unit'); assert(first.ok);
   assets.discardUnregisteredAsset(first.value); assert.equal(fs.existsSync(first.value.path), false);
   const second = assets.stageAsset(ctx, input, 'skill/global/unit'); assert(second.ok);
-  let registered;
-  await assets.upsertUnit({ insert: async (_table, row) => { registered = row; } },
-    { unitId: 'unit', sha256: require('node:crypto').createHash('sha256').update('SAME').digest('hex') }, second.value, new Task());
+  let syncRow;
+  let ledgerRow;
+  const rowFor = (sql) => sql.includes('sync_local_assets') ? ledgerRow : syncRow;
+  const resultFor = (row) => ({
+    goToFirstRow: async () => row !== undefined,
+    isColumnNull: () => false,
+    getColumnIndex: p => p,
+    getString: p => row[p],
+    getAsset: p => row[p],
+    close: async () => {}
+  });
+  await assets.upsertUnit({ insert: async (table, row) => {
+    if (table === 'sync_units') syncRow = row;
+    else ledgerRow = row;
+  } }, { unitId: 'unit', sha256: require('node:crypto').createHash('sha256').update('SAME').digest('hex') }, second.value, new Task());
   assets.discardUnregisteredAsset(second.value); assert(fs.existsSync(second.value.path));
-  const reusable = await assets.reusableAsset({ querySql: async () => ({
-    goToFirstRow: async () => true, getColumnIndex: p => p,
-    getString: () => registered.sha256, getAsset: () => registered.payload, close: async () => {}
-  }) }, 'unit', registered.sha256, new Task());
+  const reusable = await assets.reusableAsset({ querySql: async (sql) => resultFor(rowFor(sql)) },
+    'unit', syncRow.sha256, new Task());
   assert.equal(reusable.path, second.value.path);
   const binary = Buffer.from([0, 255, 13, 10, 128]);
   fs.writeFileSync(input, binary);

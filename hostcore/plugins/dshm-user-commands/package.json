@@ -1,0 +1,22 @@
+{
+  "name": "@deepseek-ai/dshm-user-commands",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 用户斜杠命令提供方：读取 DSH_HOME/commands/*.md，把每条命令注册进上游 @deepseek-ai/dsh-commands；执行时把正文（$ARGUMENTS 替换为输入）作为用户消息提交。与上游内置命令共存，重名跳过。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/dsh-commands": "0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.2"
+  }
+}

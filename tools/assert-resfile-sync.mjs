@@ -19,6 +19,7 @@ const FILES = [
   'dshm-update-transaction.cjs',
   'dshm-profile-writer.cjs',
   'dshm-device-control.cjs',
+  'dshm-computer-control.cjs',
   'dshm-floating.cjs',
   'dshm-remote.cjs',
   'main.js',
@@ -57,6 +58,12 @@ const FILES = [
   //     （MODULE_NOT_FOUND 被端点吞成一行 diag），启动日志毫无异常 —— 正是本门禁存在的理由。
   'python-bridge-async.cjs',
   'python-site-preset.cjs',
+  'dshm-extensions.cjs',
+  'dshm-browser-arkweb.cjs',
+  'dshm-pc-shell-env.cjs',
+  'dshm-pc-toolchain.cjs',
+  'dshm-pc-deveco-env.cjs',
+  'dshm-deveco-cli.cjs',
   'dshm-pet-host.cjs',
   'dshm-pet-shim.js',
   // 插件独立 Node CLI（2026-10-25）：main.js 顶层 require；漏掉它 Host 直接

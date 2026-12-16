@@ -221,14 +221,18 @@ function OfficeSheet({ path, close, t }) {
 					} }),
 				doc.summary && h('p', null, doc.summary),
 				!items.length && h('p', null, t('mobile.empty')),
-				items.map(item => h('label', { key: item.id }, item.label,
+				items.map(item => h('label', { key: item.id }, `${item.label} · ${item.id}`,
 					h('textarea', { rows: 2, value: draft.get(item.id) ?? item.value, readOnly: item.readOnly === true,
 						onChange: e => {
 							const next = new Map(draft);
 							if (e.target.value === String(item.value)) next.delete(item.id);
 							else next.set(item.id, e.target.value);
 							setDraft(next);
-						} }))),
+						} }),
+					h('button', { type: 'button', className: 'dshmOfficeQuote', onClick: () => {
+						const outcome = insertIntoComposer(referenceText(path, item.id, item.value));
+						if (outcome !== true) setError(outcome === 'copied' ? '已复制引用到剪贴板，请粘贴到输入框' : '无法写入输入框：请复制引用内容后手动粘贴');
+					} }, '引用到对话'))),
 				doc.pages > 1 && h('nav', null, button('‹', () => { const next = page - 1; setPage(next); void request('read', { page: next }); }, !page),
 					`${page + 1} / ${doc.pages}`, button('›', () => { const next = page + 1; setPage(next); void request('read', { page: next }); }, page + 1 >= doc.pages))),
 			error && editable && !saved && button(t('mobile.retry'), () => request('read'), busy)),
@@ -263,7 +267,21 @@ if (typeof document !== "undefined" && document.querySelector("style[data-plugin
 .dshmOfficeSheet p{font-size:14px;line-height:1.6;margin:8px 0}.dshmOfficeSheet [role=alert]{padding:0 16px;max-height:20%;overflow:auto;color:var(--dsw-alias-state-warn-label)}
 .dshmOfficeSheet fieldset{padding:0;border:0;min-width:0}.dshmOfficeSheet label{display:block;margin:14px 0;font-size:13px;font-weight:500}
 .dshmOfficeSheet :is(input,textarea){box-sizing:border-box;width:100%;border:1px solid #8886;border-radius:9px;font:inherit;font-size:16px;color:inherit;background:transparent;padding:10px;margin-top:5px}
-.dshmOfficeSheet button{border:0;border-radius:22px;padding:0 14px;min-height:42px;background:#8882;color:inherit;font:inherit;cursor:pointer}.dshmOfficeSheet button.primary{color:white;background:#145bc2}.dshmOfficeSheet button:disabled{opacity:.48}`;
+.dshmOfficeSheet button{border:0;border-radius:22px;padding:0 14px;min-height:42px;background:#8882;color:inherit;font:inherit;cursor:pointer}.dshmOfficeSheet button.primary{color:white;background:#145bc2}.dshmOfficeSheet button:disabled{opacity:.48}
+.dshmOfficeQuote{margin-top:6px;min-height:32px;font-size:12px;padding:0 10px}
+.dshmOfficeReveal{width:min(680px,95vw);height:85dvh;max-height:95dvh;border:0;padding:0;border-radius:18px;background:Canvas;color:CanvasText;color-scheme:light dark;font:inherit;overflow:hidden;overflow-wrap:anywhere}
+.dshmOfficeReveal[open]{display:flex;flex-direction:column}.dshmOfficeReveal::backdrop{background:#12223870}
+.dshmOfficeReveal header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px}.dshmOfficeReveal header strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dshmOfficeReveal section{overflow:auto;flex:1;padding:0 16px 12px;overscroll-behavior:contain}
+.dshmOfficeReveal p{font-size:13px;line-height:1.6;margin:8px 0}
+.dshmOfficeRevealNote{padding:8px 12px;border-radius:10px;background:#8881}
+.dshmOfficeRevealItem{margin:12px 0;padding:10px 12px;border-radius:10px;border:1px solid #8883}
+.dshmOfficeRevealItem.focus{border-color:#145bc2;box-shadow:0 0 0 2px #145bc233;background:#145bc20d}
+.dshmOfficeRevealItem .head{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dsw-alias-label-secondary);flex-wrap:wrap}
+.dshmOfficeRevealItem .head code{font-size:11px;opacity:.8}.dshmOfficeRevealItem .head button{margin-left:auto;border:0;border-radius:18px;padding:6px 12px;min-height:32px;background:#8882;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.dshmOfficeRevealItem .value{font-size:14px;line-height:1.6;margin-top:6px;white-space:pre-wrap}
+.dshmOfficeReveal button.primary{border:0;border-radius:22px;padding:0 14px;min-height:40px;background:#145bc2;color:#fff;font:inherit;cursor:pointer}
+.dshmOfficeRevealStatus{font-size:12px;color:var(--dsw-alias-label-tertiary);padding:0 16px 8px}`;
 	document.head.appendChild(tag);
 }
 
@@ -571,6 +589,214 @@ function OfficeBody(props) {
 /** 需要的浏览器侧服务：槽位注册、文案、实现注册表（由上游 sidebar-documentpreview 提供）。 */
 const inject = ["slots", "locale", "documentPreviews"];
 
+/** 生成可直接放进对话输入框的文档引用文本：路径 + 锚点 + 摘录。 */
+function referenceText(path, anchor, value) {
+	const excerpt = String(value ?? '').replace(/\r\n/g, '\n').trim().slice(0, 400);
+	const quoted = excerpt.length === 0 ? '' : '\n> ' + excerpt.replace(/\n/g, '\n> ');
+	return `[文档引用] ${path}#${anchor}${quoted}\n`;
+}
+
+/** 找到当前会话输入框的 Lexical 编辑器（或兼容 contenteditable）。 */
+function composerEditor() {
+	const seats = document.querySelectorAll('[data-composer-seat], [class*="composerSeat"]');
+	for (let i = 0; i < seats.length; i += 1) {
+		const editor = seats[i].querySelector('[data-lexical-editor="true"], [contenteditable="true"]');
+		if (editor) return editor;
+	}
+	const editors = document.querySelectorAll('[data-lexical-editor="true"], [contenteditable="true"]');
+	return editors.length > 0 ? editors[editors.length - 1] : null;
+}
+
+/**
+ * 把引用文本送进官方 composer。
+ * 首选合成 paste（与 KNOCK 文件投喂同路，Lexical 认 clipboardData）；失败退 execCommand；
+ * 都不行则复制到剪贴板，让用户手动粘贴。返回值区分三种结果。
+ */
+function insertIntoComposer(text) {
+	try {
+		const editor = composerEditor();
+		if (editor) {
+			try { editor.focus(); } catch (error) { /* 忽略焦点失败 */ }
+			let inserted = false;
+			try {
+				const data = new DataTransfer();
+				data.setData('text/plain', text);
+				const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+				editor.dispatchEvent(event);
+				inserted = event.defaultPrevented === true;
+			} catch (error) { inserted = false; }
+			if (!inserted) {
+				try { inserted = document.execCommand('insertText', false, text) === true; } catch (error) { inserted = false; }
+			}
+			if (inserted) return true;
+		}
+	} catch (error) { /* 走剪贴板退路 */ }
+	try {
+		if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+			void navigator.clipboard.writeText(text);
+			return 'copied';
+		}
+	} catch (error) { /* 剪贴板不可用 */ }
+	return 'failed';
+}
+
+/** 模型 doc_reveal 驱动的查看器：轮询 /dshm-office/view，打开带锚点高亮的对话框。 */
+function startOfficeViewBridge() {
+	if (typeof document === 'undefined' || typeof fetch !== 'function') return;
+	if (window.__DSHM_OFFICE_VIEW_BRIDGE__) return;
+	window.__DSHM_OFFICE_VIEW_BRIDGE__ = true;
+	let lastSeq = -1;
+	let busy = false;
+	let dialog = null;
+	let bodyEl = null;
+	let titleEl = null;
+	let statusEl = null;
+
+	function ensureDialog() {
+		if (dialog) return dialog;
+		dialog = document.createElement('dialog');
+		dialog.className = 'dshmOfficeReveal';
+		const header = document.createElement('header');
+		titleEl = document.createElement('strong');
+		const closeButton = document.createElement('button');
+		closeButton.type = 'button';
+		closeButton.className = 'primary';
+		closeButton.textContent = '关闭';
+		closeButton.addEventListener('click', () => dialog.close());
+		header.appendChild(titleEl);
+		header.appendChild(closeButton);
+		bodyEl = document.createElement('section');
+		statusEl = document.createElement('div');
+		statusEl.className = 'dshmOfficeRevealStatus';
+		dialog.appendChild(header);
+		dialog.appendChild(bodyEl);
+		dialog.appendChild(statusEl);
+		dialog.addEventListener('cancel', (event) => { event.preventDefault(); dialog.close(); });
+		document.body.appendChild(dialog);
+		return dialog;
+	}
+
+	function clear(node) {
+		while (node.firstChild) node.removeChild(node.firstChild);
+	}
+
+	function showStatus(text) {
+		if (statusEl) statusEl.textContent = text;
+	}
+
+	function appendItem(container, path, item, focusId) {
+		const itemEl = document.createElement('article');
+		itemEl.className = 'dshmOfficeRevealItem' + (item.id === focusId ? ' focus' : '');
+		const head = document.createElement('div');
+		head.className = 'head';
+		const label = document.createElement('span');
+		label.textContent = item.label || item.id;
+		const code = document.createElement('code');
+		code.textContent = item.id;
+		const quoteButton = document.createElement('button');
+		quoteButton.type = 'button';
+		quoteButton.textContent = '引用到对话';
+		quoteButton.addEventListener('click', () => {
+			const outcome = insertIntoComposer(referenceText(path, item.id, item.value));
+			showStatus(outcome === true ? `已插入引用：${item.id}` : outcome === 'copied' ? '已复制引用到剪贴板，请粘贴到输入框' : '无法写入输入框：请手动复制引用');
+		});
+		head.appendChild(label);
+		head.appendChild(code);
+		head.appendChild(quoteButton);
+		const value = document.createElement('div');
+		value.className = 'value';
+		value.textContent = String(item.value ?? '');
+		itemEl.appendChild(head);
+		itemEl.appendChild(value);
+		container.appendChild(itemEl);
+		if (item.id === focusId) {
+			setTimeout(() => { try { itemEl.scrollIntoView({ block: 'center' }); } catch (error) { /* 忽略 */ } }, 30);
+		}
+		return itemEl;
+	}
+
+	async function openReveal(event) {
+		try {
+			const modal = ensureDialog();
+			titleEl.textContent = basenameOf(event.path || '文档');
+			clear(bodyEl);
+			showStatus(event.note ? event.note : '');
+			if (event.quote) {
+				const note = document.createElement('p');
+				note.className = 'dshmOfficeRevealNote';
+				note.textContent = `“${event.quote}”`;
+				bodyEl.appendChild(note);
+			}
+			if (!modal.open) {
+				try { modal.showModal(); } catch (error) { modal.setAttribute('open', ''); }
+			}
+			const response = await fetch('/dshm-office/content', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ path: event.path, action: 'read', page: 0, query: '', anchor: event.anchor || '' }),
+				credentials: 'same-origin',
+				redirect: 'error'
+			});
+			if (!response.headers.get('content-type')?.includes('json')) throw new Error('文档服务未返回 JSON');
+			const result = await response.json();
+			if (!response.ok || !result.ok) throw new Error(result.error || '文档读取失败');
+			const summary = document.createElement('p');
+			summary.textContent = `${result.summary || ''}${result.total ? ` · 共 ${result.total} 条` : ''}${result.focus ? ` · 定位 ${result.focus}` : ''}`;
+			bodyEl.appendChild(summary);
+			const items = Array.isArray(result.items) ? result.items : [];
+			if (items.length === 0) {
+				const empty = document.createElement('p');
+				empty.textContent = '没有可显示的内容。';
+				bodyEl.appendChild(empty);
+			}
+			const focusId = result.focus || (items.find(item => item.id === event.anchor || String(item.id).startsWith(`${event.anchor}:`))?.id || '');
+			for (const item of items) appendItem(bodyEl, event.path, item, focusId);
+			if (!event.note) showStatus(focusId ? `已定位：${focusId}` : '已打开文档视图');
+		} catch (error) {
+			try {
+				const modal = ensureDialog();
+				clear(bodyEl);
+				const message = document.createElement('p');
+				message.textContent = `无法打开文档视图：${error instanceof Error ? error.message : String(error)}`;
+				bodyEl.appendChild(message);
+				if (!modal.open) {
+					try { modal.showModal(); } catch (e) { modal.setAttribute('open', ''); }
+				}
+			} catch (e) { /* 忽略 */ }
+		}
+	}
+
+	async function poll() {
+		if (busy || document.visibilityState === 'hidden') return;
+		busy = true;
+		try {
+			if (lastSeq < 0) {
+				const response = await fetch('/dshm-office/view', { cache: 'no-store', credentials: 'same-origin' });
+				if (response.ok) {
+					const data = await response.json();
+					if (data && data.ok === true) lastSeq = Number(data.seq) || 0;
+				}
+				return;
+			}
+			const response = await fetch(`/dshm-office/view?since=${encodeURIComponent(String(lastSeq))}`, { cache: 'no-store', credentials: 'same-origin' });
+			if (!response.ok) return;
+			const data = await response.json();
+			if (!data || data.ok !== true) return;
+			const events = Array.isArray(data.events) ? data.events : [];
+			for (const event of events) {
+				if (Number(event.seq) > lastSeq) lastSeq = Number(event.seq);
+				await openReveal(event);
+			}
+			if (Number(data.seq) > lastSeq) lastSeq = Number(data.seq);
+		} catch (error) { /* 宿主未就绪：下一拍再试 */ }
+		finally { busy = false; }
+	}
+
+	setInterval(() => { void poll(); }, 1200);
+	document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') void poll(); });
+	void poll();
+}
+
 /**
  * 浏览器半边入口。
  * @param ctx - 客户端根上下文。
@@ -643,6 +869,7 @@ function apply(ctx) {
 	registerSlot("sidebar.right.tab.document", "key", ID, OfficeBody, "dshm-office-system-preview: body");
 	registerSlot("sidebar.right.tab.document.actions", "id", "dshm-office-system-preview", HeaderAction, "dshm-office-system-preview: header action");
 	registerSlot("sidebar.right.tab.document.unpreviewable", "id", "dshm-office-system-preview", EmptyAction, "dshm-office-system-preview: empty action");
+	try { startOfficeViewBridge(); } catch (error) { /* 轮询桥失败不影响预览 */ }
 }
 
 exports.apply = apply;

@@ -7,9 +7,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const SHELLS = ['entry/src/main/ets/pages/WebApp.ets', 'phone/src/main/ets/pages/WebApp.ets']
+const SHELLS = ['entry/src/main/ets/pages/WebApp.ets', 'phone/src/main/ets/pages/WebApp.ets', 'tablet/src/main/ets/pages/WebApp.ets']
 const MARK = 'const AI_DISCLOSURE_SHIM_JS: string = `'
-const TEXT = '（内容由AI生成）'
+const TEXT = '内容由AI生成'
 let renderSources
 
 export function extract(src) {
@@ -72,8 +72,8 @@ function productionContract(read) {
   }
   for (const [site, text] of Object.entries(renderSources)) console.log(`RENDER ${site} sha256=${createHash('sha256').update(text).digest('hex')}`)
   for (const [pkg, hash, tokens] of [
-    ['dsh-client-ui-chat', '887a5f8a6d374f4b1172ec9f3c2cc998da23085037929c9c007f07bee84ffbc4', ['data-turn-tail', 'data-actions-reveal', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-chat-flow']],
-    ['dsh-client-ui-conversation', '8a6a0cd2d020b451d9807d07d4b5e43183d9ea3599ccccb475cc85cbfe6c826a', ['data-conversation-session', 'data-content-phase', 'data-conversation-scroll']],
+    ['dsh-client-ui-chat', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a', ['data-turn-tail', 'data-actions-reveal', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-chat-flow']],
+    ['dsh-client-ui-conversation', '0da8be15c5b2d14e1561139fe1d59c6af4818f82dac62e95c61807d2b0f16403', ['data-conversation-session', 'data-content-phase', 'data-conversation-scroll']],
   ]) {
     const bundle = source(pkg, 'lib/client.js')
     for (const token of tokens) assert.ok(bundle.includes(token), `${pkg} production bundle missing ${token}`)
@@ -144,6 +144,13 @@ function fixture(code, setup = () => {}) {
     anchor.rect = { width: 0, height: 0 }
     return anchor
   }
+  function factoryOutlet(parent, site, name) {
+    assert.ok(renderSources[site].includes("renderFactorySlot('" + name + "'"), 'Official factory render site missing: ' + name)
+    const anchor = parent.appendChild(new Element('div', { 'data-slot-factory': name }))
+    anchor.style.display = 'contents'
+    anchor.rect = { width: 0, height: 0 }
+    return anchor
+  }
   function conversation(parent = panel) {
     const mainSlot = outlet(parent, 'main', 'main')
     const conversationSlot = outlet(mainSlot, 'conversation', 'main.conversation')
@@ -152,7 +159,8 @@ function fixture(code, setup = () => {}) {
     const header = headerSlot.appendChild(new Element('header'))
     outlet(header.appendChild(new Element('div', { 'data-conversation-header-leading': '' })), 'headerContent', 'conversation.header.leading')
     outlet(header, 'headerContent', 'conversation.session.header')
-    const content = root.appendChild(new Element('div', { 'data-conversation-content': '', 'data-conversation-region': 'chat', 'data-conversation-session': 'session-1', 'data-content-phase': 'active' }))
+    const contentSlot = factoryOutlet(root, 'header', 'conversation.content')
+    const content = contentSlot.appendChild(new Element('div', { 'data-conversation-content': '', 'data-conversation-region': 'chat', 'data-conversation-session': 'session-1', 'data-content-phase': 'active' }))
     const heroSlot = outlet(content, 'hero', 'conversation.hero.frame')
     const hero = heroSlot.appendChild(new Element()), scroll = hero.appendChild(new Element('div', { 'data-conversation-scroll': '' }))
     const sessionSlot = outlet(scroll, 'session', 'conversation.session')
@@ -160,7 +168,7 @@ function fixture(code, setup = () => {}) {
     const chatFrame = viewSlot.appendChild(new Element()), chatRoot = chatFrame.appendChild(new Element()), chatScroll = chatRoot.appendChild(new Element())
     const flow = outlet(chatScroll.appendChild(new Element('div', { 'data-chat-flow': '' })), 'flow', 'conversation.chat.flow')
     const seat = scroll.appendChild(new Element('div', { 'data-composer-seat': '', 'data-conversation-region': 'composer' }))
-    return { root, header, headerSlot, mainSlot, conversationSlot, content, scroll, flow, seat }
+    return { root, header, headerSlot, mainSlot, conversationSlot, contentSlot, content, scroll, flow, seat }
   }
   function task(main, turn = 1, state = 'done', text = 'Actual assistant output') {
     const row = main.flow.appendChild(new Element('div', { 'data-chat-anchor-key': 'tail-' + turn, 'data-chat-flow-key': 'tail-' + turn, 'data-chat-node-key': 'tail-' + turn, 'data-chat-flow-kind': 'turn-tail', 'data-chat-turn': turn }))
@@ -220,6 +228,8 @@ const CASES = [
     'complete official tree in ' + attr, e => { e.panel.removeChild(e.main.mainSlot); e.task(e.conversation(e.frame.appendChild(new e.Element('div', { [attr]: '' })))) }, 0,
   ]),
   ['wrong turn', e => e.first.row.setAttribute('data-chat-turn', '2'), 0],
+  ['missing content factory wrapper', e => { const root = e.main.contentSlot.parentElement; root.removeChild(e.main.contentSlot); root.appendChild(e.main.content) }, 0],
+  ['wrong content factory slot', e => e.main.contentSlot.setAttribute('data-slot-factory', 'sidebar'), 0],
   ['missing stable key', e => e.first.row.removeAttribute('data-chat-node-key'), 0],
   ['duplicate stable task', e => e.task(e.main), 0],
   ['same turn different node key', e => e.task(e.main).row.setAttribute('data-chat-node-key', 'replacement-tail'), 0],
@@ -295,6 +305,7 @@ export function judge(blocks) {
 function selfTest(base) {
   const mutations = [
     ['header wrapper support lost', "header = header.firstElementChild;", ''],
+    ['content factory slot accepted', "if (contentWrapper.getAttribute('data-slot-factory') !== 'conversation.content') { return false; }", "if (contentWrapper.getAttribute('data-slot-factory') !== 'wrong.factory') { return false; }"],
     ['main wrapper support lost', 'var panel = mainSlot.parentElement;', 'var panel = root.parentElement;'],
     ['conversation wrapper support lost', 'var mainSlot = conversationSlot.parentElement;', 'var mainSlot = root.parentElement;'],
     ...['conversation.header', 'main.conversation', 'main'].map(slot => [
@@ -367,7 +378,7 @@ export function run(read = readFileSync, report = message => console.error(messa
   for (const [rel, code] of base) console.log(`SHIM ${rel.split('/')[0]} cooked sha256=${createHash('sha256').update(code).digest('hex')}`)
   problems.forEach(p => console.error(p))
   const missed = process.argv.includes('--self-test') ? selfTest(base) : 0
-  console.log(`${problems.length || missed ? 'FAIL' : 'PASS'}: 2 shells x ${CASES.length + 1} cooked production-DOM scenarios; ${problems.length} failures; ${missed} missed negatives`)
+  console.log(`${problems.length || missed ? 'FAIL' : 'PASS'}: ${SHELLS.length} shells x ${CASES.length + 1} cooked production-DOM scenarios; ${problems.length} failures; ${missed} missed negatives`)
   return problems.length || missed ? 1 : 0
 }
 

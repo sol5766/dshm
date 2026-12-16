@@ -19,7 +19,7 @@
  * 【保留的硬约束】
  *   · 每种设备类型只能被一个 entry 型模块声明（多份会 9568287 / 解析失败）；
  *   · `pc` / `tablet` 模块不得进入构建图（形态已由 entry 承载）；
- *   · 全盘权限已按华为官方 FAQ 移除，不得重新声明（Profile 里残留的 ACL 不影响上架）。
+ *   · 全盘权限评审通过，仅 entry（2in1）声明；tablet/phone 不得声明。
  *
  * 用法：`node tools/check-device-form-distribution.mjs`（退出码 0 = 合规）
  */
@@ -62,8 +62,13 @@ for (const [rel, expected] of EXPECTED) {
   const mod = readJson5(rel);
   if (!mod) { problems.push(`缺少或无法解析模块声明：${rel}`); continue; }
   const actual = mod?.module?.deviceTypes ?? [];
-  if (mod.module.requestPermissions?.some(p => p.name === 'ohos.permission.ACCESS_USER_FULL_DISK')) {
-    problems.push(`${rel} declares forbidden ACCESS_USER_FULL_DISK`);
+  const declaresFullDisk = (mod.module.requestPermissions ?? [])
+    .some((p) => p.name === 'ohos.permission.ACCESS_USER_FULL_DISK');
+  if (rel === 'entry/src/main/module.json5' && !declaresFullDisk) {
+    problems.push('entry（2in1）缺少 ACCESS_USER_FULL_DISK 声明');
+  }
+  if (rel !== 'entry/src/main/module.json5' && declaresFullDisk) {
+    problems.push(`${rel} 不得声明 ACCESS_USER_FULL_DISK（仅 entry/2in1）`);
   }
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     problems.push(`${rel} 的 deviceTypes=${JSON.stringify(actual)}，期望 ${JSON.stringify(expected)}`
@@ -102,7 +107,7 @@ if (!profile) {
   }
 }
 
-/* ── C. 全盘权限必须已移除（官方 FAQ：删声明 + 重打包） ────────────── */
+/* ── C. 全盘权限固定由 entry 源码声明，禁止旧 beta 注入开关 ─────── */
 checkBetaPermissionOptions([], {});
 for (const flag of ['--with-full-disk', '--no-jit-perm']) {
   assert.throws(() => checkBetaPermissionOptions([flag], {}), /Fixed permissions/);
@@ -110,7 +115,7 @@ for (const flag of ['--with-full-disk', '--no-jit-perm']) {
 
 console.log('# 分发结构门禁（entry=2in1 / tablet / phone，hostruntime 共享）');
 if (problems.length === 0) {
-  console.log('PASS 每种设备类型恰好一个 HAP，pc 不在构建图，禁止全盘权限。');
+  console.log('PASS 每种设备类型恰好一个 HAP，pc 不在构建图，全盘权限仅 entry/2in1 声明。');
   process.exit(0);
 }
 for (const problem of problems) console.error(`  FAIL  ${problem}`);

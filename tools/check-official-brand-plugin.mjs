@@ -366,6 +366,21 @@ check('E 自查口可读且自证已还原',
     manifest.dsh?.client?.platform === 'web', JSON.stringify(manifest.dsh ?? null));
   check('F 不注入任何客户端服务（本插件只碰 DOM）',
     Array.isArray(manifest.dsh?.client?.inject) && manifest.dsh.client.inject.length === 0);
+  /*
+   * G：安装门禁。DSHM 安装器只把声明 dsh.bundle 的包登记进 dsh.profile.bundles，
+   * 没有这一项 ⇒ 只落 node_modules、启动不挂载 ⇒ 用户看到的是"装完没变化"。
+   */
+  const patchRel = manifest.dsh?.bundle?.patch;
+  check('G 声明了 dsh.bundle.patch（否则安装器不登记 profile 层）',
+    typeof patchRel === 'string' && patchRel.length > 0, String(patchRel));
+  const patchPath = typeof patchRel === 'string' ? join(PLUGIN, patchRel) : '';
+  check('G bundle patch 文件存在', patchPath !== '' && existsSync(patchPath), patchPath);
+  if (patchPath !== '' && existsSync(patchPath)) {
+    const patchText = readFileSync(patchPath, 'utf8');
+    check('G patch 插入了本包条目',
+      /id:\s*dsh-official-brand/.test(patchText) && /name:\s*['"]?dsh-official-brand['"]?/.test(patchText),
+      patchText.trim().split('\n').slice(0, 3).join(' / '));
+  }
 
   const host = readFileSync(HOST, 'utf8');
   /* 注释里会**引用**错误写法做反面教材，判据只能看代码：先剥掉块注释与整行注释。 */

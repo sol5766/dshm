@@ -454,12 +454,13 @@ function testSources() {
     for (const [mod, oss] of Object.entries(ossOf)) {
       ok(oss.coreVersion === wantCore,
         `${mod} 的 OSS 声明核心版本与配方一致（${oss.coreVersion} vs ${wantCore}）`);
+      ok(oss.ohpm === undefined, `${mod} 的 OSS 声明不再包含 HarmonyOS 侧 ohpm 依赖`);
       ok(!JSON.stringify(oss).includes('dshm-meeting-ai'),
         `${mod} 的 OSS 声明不含已剥离的会议插件`);
     }
     /* 组件集合一致性：以 entry 为基准逐模块比对（三端同一模板，不该分叉）。 */
     if (ossOf.entry !== undefined) {
-      const keys = ['upstream', 'npm', 'ohpm', 'runtimes', 'nativeLibs', 'copyleft'];
+      const keys = ['upstream', 'npm', 'runtimes', 'nativeLibs', 'copyleft'];
       for (const mod of ['tablet', 'phone']) {
         if (ossOf[mod] === undefined) continue;
         const same = keys.every((k) => JSON.stringify(ossOf.entry[k] ?? null) === JSON.stringify(ossOf[mod][k] ?? null));

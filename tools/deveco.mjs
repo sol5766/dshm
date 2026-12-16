@@ -22,7 +22,7 @@
  * **构建、签名、安装、发布**不做任何隐式动作，参数原样转发，由调用方与用户确认。
  * 本脚本不打印任何 env 中的密钥/token；doctor 只报路径与版本。
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -57,15 +57,77 @@ function projectTargetSdk() {
   }
 }
 
-function sdkApiLevels(sdkRoot) {
-  if (!sdkRoot) return []
+/**
+ * SDK 版本信息（兼容两种布局）：
+ *   · 旧式/IDE 布局：sdk/default/openharmony/<数字 API 目录>
+ *   · 鸿蒙 PC CLT 布局：sdk/default/openharmony/{ets,js,native,previewer,toolchains}，
+ *     API 版本在 ets/oh-uni-package.json（apiVersion / platformVersion / version）。
+ */
+function sdkVersionInfo(sdkRoot) {
+  const empty = { api: null, levels: [], version: null, source: '' }
+  if (!sdkRoot) return empty
+  const oh = join(sdkRoot, 'default', 'openharmony')
   try {
-    return readdirSync(join(sdkRoot, 'default', 'openharmony'))
+    const numeric = readdirSync(oh)
       .filter((n) => /^\d+$/.test(n))
       .sort((a, b) => Number(b) - Number(a))
+    if (numeric.length > 0) {
+      return { api: numeric[0], levels: numeric, version: null, source: 'versioned-dir' }
+    }
   } catch {
-    return []
+    return empty
   }
+  const candidates = [
+    join(oh, 'ets', 'oh-uni-package.json'),
+    join(oh, 'toolchains', 'oh-uni-package.json'),
+    join(oh, 'native', 'oh-uni-package.json'),
+  ]
+  for (const file of candidates) {
+    try {
+      if (!existsSync(file)) continue
+      const data = JSON.parse(readFileSync(file, 'utf8'))
+      const api = data && data.apiVersion !== undefined && data.apiVersion !== null
+        ? String(data.apiVersion) : null
+      if (!api) continue
+      return {
+        api,
+        levels: [api],
+        version: data.version !== undefined && data.version !== null ? String(data.version) : null,
+        source: 'oh-uni-package.json',
+      }
+    } catch {
+      // 继续尝试下一个候选；CLT 缺元数据时让 doctor 显示 api=null 而不是猜版本
+    }
+  }
+  return empty
+}
+
+/** 签名材料状态：devecocli auth status（只读，不触发登录/签名；不保存账号原文）。 */
+function collectSignature(root, node, cli) {
+  if (!cli) return { checked: false, ok: false, state: 'unavailable', exitCode: null, note: '未找到 devecocli' }
+  let result
+  try {
+    result = spawnSync(node.path, [cli.realPath, 'auth', 'status'], {
+      encoding: 'utf8', timeout: 15000, env: toolEnv(root),
+    })
+  } catch (error) {
+    return { checked: true, ok: false, state: 'error', exitCode: null, note: String(error && error.message ? error.message : error).slice(0, 160) }
+  }
+  if (result.error) {
+    return { checked: true, ok: false, state: 'error', exitCode: null, note: String(result.error.code || result.error.message || result.error).slice(0, 160) }
+  }
+  const exitCode = Number.isInteger(result.status) ? result.status : null
+  if (exitCode !== 0) {
+    return { checked: true, ok: false, state: 'error', exitCode, note: `auth status 退出码 ${exitCode === null ? '?' : exitCode}` }
+  }
+  const text = `${result.stdout || ''}\n${result.stderr || ''}`.trim()
+  if (text.length === 0) {
+    return { checked: true, ok: false, state: 'unknown', exitCode, note: 'auth status 无输出' }
+  }
+  if (/not logged in|not login|no login|login required|please log in|未登录|未认证/i.test(text)) {
+    return { checked: true, ok: false, state: 'not_logged_in', exitCode, note: 'Not logged in' }
+  }
+  return { checked: true, ok: true, state: 'logged_in', exitCode, note: '已登录' }
 }
 
 function collect() {
@@ -84,12 +146,16 @@ function collect() {
   }
   if (hvigor === null) warnings.push('未找到 hvigorw.js（CLT 可能未安装或布局变化）')
   if (cli === null) warnings.push('未找到 devecocli（可用 DEVECO_CLI 指定）')
-  const apis = sdkApiLevels(sdkRoot)
-  if (target !== null && apis.length > 0) {
+  const sdkInfo = sdkVersionInfo(sdkRoot)
+  if (target !== null && sdkInfo.levels.length > 0) {
     const major = target.split('.')[0]
-    if (!apis.includes(major)) {
-      warnings.push(`项目 targetSdkVersion=${target}，CLT SDK 现有 API ${apis.slice(0, 6).join('/')}，请确认 SDK 已含该版本`)
+    if (!sdkInfo.levels.includes(major)) {
+      warnings.push(`项目 targetSdkVersion=${target}，CLT SDK 现有 API ${sdkInfo.levels.slice(0, 6).join('/')}，请确认 SDK 已含该版本`)
     }
+  }
+  const signature = collectSignature(root, node, cli)
+  if (signature.checked && !signature.ok) {
+    warnings.push(`签名材料未就绪（devecocli auth status: ${signature.note}）；真机安装前请先完成登录或配置签名材料`)
   }
   return {
     ok: errors.length === 0,
@@ -104,7 +170,14 @@ function collect() {
       version: versionOf(node.path, cli.realPath, ['--version']),
     },
     ohpm: { path: ohpm, version: ohpm === null ? null : commandVersion(ohpm, ['-v'], node.path) },
-    sdk: { root: sdkRoot, api: apis.length === 0 ? null : apis[0], levels: apis.slice(0, 8) },
+    sdk: {
+      root: sdkRoot,
+      api: sdkInfo.api,
+      levels: sdkInfo.levels.slice(0, 8),
+      version: sdkInfo.version,
+      source: sdkInfo.source,
+    },
+    signature,
     java: { path: java },
     warnings,
     errors,
@@ -156,6 +229,9 @@ function main(argv) {
       console.log(`ohpm        ${report.ohpm.path || '(未找到)'}  ${report.ohpm.version || ''}`)
       console.log(`sdk         ${report.sdk.root || '(未找到)'}${report.sdk.api ? `  API ${report.sdk.api}` : ''}`)
       console.log(`java        ${report.java.path || '(未找到)'}`)
+      console.log(`签名        ${report.signature.checked
+        ? (report.signature.ok ? '已登录' : `未就绪（${report.signature.state}：${report.signature.note}）`)
+        : '未找到 devecocli'}`)
       for (const w of report.warnings) console.log(`告警        ${w}`)
       for (const e of report.errors) console.error(`错误        ${e}`)
     }

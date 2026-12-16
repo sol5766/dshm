@@ -55,9 +55,9 @@ function inspect(files) {
   ok(host.includes("disarmAutoClose('deadline") && !host.includes("closeLaunchedBrowser('deadline')"),
     'Host：deadline 只解除武装，不强行关闭');
   ok(host.includes('function browserAutomationEnabled(env = process.env)') &&
-    host.includes("String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop'") &&
+    host.includes("if (mode === 'off') return false;") &&
     host.includes('browserAutomationEnabled() ? registerBrowserBridge(ctx) : null'),
-    'Host：浏览器桥只对 DSHM_DEVICE_FORM=desktop 注册（PC / 2in1）');
+    'Host：浏览器桥三端注册（2026-12-16 起 ArkWeb 全端；DSHM_BROWSER_TOOLS=off 可关）');
 
   // ── Extension ──
   ok(ext.includes("{ name: 'close', description:"), '扩展：工具面含 close');
@@ -86,10 +86,9 @@ function inspect(files) {
     plugin.includes('browser_tab_select：标签页没有成功切到前台'),
     '插件：切标签页未激活时如实失败');
   ok(plugin.includes('export function browserToolsEnabled(env = process.env)') &&
-    plugin.includes("String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop'") &&
     plugin.includes('if (!browserToolsEnabled())') &&
     plugin.indexOf('if (!browserToolsEnabled())') < plugin.indexOf('ctx.tools.register('),
-    '插件：手机 / 平板不注册 browser_*（只开放 PC / 2in1）');
+    '插件：browser_* 三端注册（由 browserToolsEnabled() 守卫；DSHM_BROWSER_TOOLS=off 可关）');
 
   return { pass, fail, notes };
 }
@@ -156,17 +155,17 @@ const arms = [
     },
   },
   {
-    name: 'I：手机 / 平板也注册 browser_*（回到必然失败的工具面）',
+    name: 'I：删掉 browserToolsEnabled 守卫（DSHM_BROWSER_TOOLS=off 失效）',
     files: {
       ...files,
       plugin: files.plugin.replace('if (!browserToolsEnabled()) {', 'if (false) {'),
     },
   },
   {
-    name: 'J：Host 不再限制 PC 形态（移动端也开浏览器桥）',
+    name: 'J：Host 删掉 DSHM_BROWSER_TOOLS=off 开关（无法整体关闭浏览器桥）',
     files: {
       ...files,
-      host: files.host.replace("String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop'", 'true'),
+      host: files.host.replace("if (mode === 'off') return false;", '/* off switch removed */'),
     },
   },
 ];

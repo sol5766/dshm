@@ -263,12 +263,24 @@
       "value": "After user approval, use temporary projects and scripts in the public Desktop directory as a browsable and editable workspace"
     },
     {
+      "name": "perm_full_disk_reason",
+      "value": "User-picked session workspace: in-session editing, search, Python/build need continuous read/write on it and all subfolders (incl. symlinks, create/delete/rename) and after restart; per-use grants can't cover one session. Only that workspace; no upload."
+    },
+    {
       "name": "perm_get_network_info_reason",
       "value": "Read the current network type and connectivity state so the on-device host can fall back to offline mode instead of waiting for request timeouts"
     },
     {
       "name": "perm_running_lock_reason",
       "value": "Keep the CPU awake while a long task (core unpack, host startup, package install) runs, so it is not throttled or suspended halfway"
+    },
+    {
+      "name": "perm_computer_control_reason",
+      "value": "After you turn on Computer Control, lets the AI perform clicks and typing on this device on your behalf"
+    },
+    {
+      "name": "perm_screen_capture_reason",
+      "value": "After you turn on Computer Control, captures this device's screen so the AI can see the current interface"
     }
   ]
 }

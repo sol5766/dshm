@@ -10,8 +10,7 @@
  * 所以清单**从实际随包内容生成**，并带**完整性强校验**：
  *
  *   ① 核心树 npm 依赖 —— 遍历 `dist/core/work/dsh-core-<ver>/node_modules` 的**包根**；
- *   ② ohpm 第三方 HAR —— **`OHPM_COMPONENTS` 现已为空**（sherpa_onnx 已移除，语音走系统 CoreSpeechKit）；
- *      输出中的 ohpm 小节保留为空段以兼容既有声明格式；
+ *   ② 不再声明 HarmonyOS 侧 ohpm 依赖（系统原生能力不属于本项目使用的第三方开源技术）；
  *   ③ 随包运行时/工具/VM 件 —— 逐条**验存在**才登记（不存在即自动不出现，例如工程
  *      真的移除了 VM 时，QEMU 那几条会自己消失，而不是像旧文本那样继续宣称有）；
  *   ④ 随包原生库 —— `hostruntime/libs/arm64-v8a/*` 里**每一个**第三方 `.so` 都必须
@@ -538,7 +537,6 @@ function build() {
       },
       summary: [...summary.entries()].sort((a, b) => b[1] - a[1]).map(([license, count]) => ({ license, count })),
       npm: npm.components,
-      ohpm: OHPM_COMPONENTS.map((c) => ({ name: c.name, version: c.version, license: c.license, source: c.source })),
       runtimes: runtimes.map((c) => ({
         name: c.name, version: c.version, license: c.license,
         copyright: c.copyright, source: c.source, note: c.note ?? '',
@@ -562,7 +560,6 @@ function renderTxt(d) {
   for (const r of d.runtimes) boundaryRows.push(`${r.name}${r.version ? ` ${r.version}` : ''} - ${r.license}`);
   for (const g of d.nativeLibs) boundaryRows.push(`${g.project}（${g.file}） - ${g.license}`);
   boundaryRows.push(`Alpine guest 包（${d.copyleft.filter((c) => c.name.includes('(Alpine guest)')).length} 个，见榜单）`);
-  const ohpmRows = d.ohpm.map((c) => `${c.name} ${c.version} - ${c.license}`);
 
   lines.push('DSHM 关于 —— 版本、开源组件声明与版权信息');
   lines.push('');
@@ -582,10 +579,7 @@ function renderTxt(d) {
   lines.push('  （2）随包原生共享库');
   lines.push(`  共 ${d.nativeLibs.length} 个第三方库；DSHM 自有件（不计入第三方）：${d.selfLibs.join('、')}`);
   lines.push('');
-  lines.push('  （3）HarmonyOS 侧依赖（ohpm）');
-  for (const r of ohpmRows) lines.push(`  ${i++}. ${r}`);
-  lines.push('');
-  lines.push(`  （4）核心树 npm 依赖（共 ${npmRows.length} 个包）`);
+  lines.push(`  （3）核心树 npm 依赖（共 ${npmRows.length} 个包）`);
   for (const r of npmRows) lines.push(`  ${i++}. ${r}`);
   lines.push('');
   lines.push('  以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。');
@@ -703,7 +697,6 @@ for (const mod of OUT_MODULES) {
 const sha = createHash('sha256').update(json).digest('hex').slice(0, 16);
 console.log(`开源组件声明已生成（核心 ${CORE}）：`);
 console.log(`  npm 组件      ${data.npm.length} 个（许可证种类 ${data.summary.length}）`);
-console.log(`  ohpm 组件     ${data.ohpm.length} 个`);
 console.log(`  随包运行时    ${data.runtimes.length} 项${data.droppedRuntimes.length > 0 ? `（未随包未登记：${data.droppedRuntimes.join('、')}）` : ''}`);
 console.log(`  随包原生库    ${data.nativeLibs.length} 个第三方 + ${data.selfLibs.length} 个自有件`);
 console.log(`  需给源码的    ${data.copyleft.length} 条`);

@@ -19,7 +19,9 @@
  *   · 每条断言对应一个**真实踩过的坑**（见 JD/DSHM-启动提速-经验与护栏-20261126.md）。
  *   · 不检查"实现细节的美观"，只检查"速度链是否还接着"。
  */
-import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -85,6 +87,26 @@ must('hostruntime/src/main/ets/runtime/NodeRuntime.ets', 'setStartupListeningCal
   'C 层：端口监听回调必须还在（壳层用它打 DSHM-TRACE）');
 
 /* ── D：启动期仪表 + 锁快扫（main.js）─────────────────────────────────── */
+// 跑真实的启动包装，验证原生快速路径、普通诊断调用和卸载，避免只检查开关。
+{
+  const host = read('hostcore/app/main.js');
+  const wrapper = host.slice(host.indexOf('const dshmRingShort ='), host.indexOf('const dshmSyncCp ='));
+  const fs = { realpathSync };
+  const dshmRingRestore = [];
+  const calls = [];
+  runInNewContext(wrapper, {
+    fs, dshmRingRestore, dshmRingPush() {}, dshmSyncNote(name) { calls.push(name); },
+  });
+  assert.notEqual(fs.realpathSync, realpathSync);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(fs.realpathSync, 'native'),
+    Object.getOwnPropertyDescriptor(realpathSync, 'native'));
+  assert.equal(fs.realpathSync.native(ROOT), realpathSync.native(ROOT));
+  assert.equal(fs.realpathSync(ROOT), realpathSync(ROOT));
+  assert.deepEqual(calls, ['realpathSync']);
+  for (const restore of dshmRingRestore) restore();
+  assert.equal(fs.realpathSync, realpathSync);
+  results.push('启动诊断保留 realpathSync.native');
+}
 must('hostcore/app/main.js', "const DSHM_BOOT_RING_ON = process.env.DSHM_BOOT_RING !== '0';",
   'D 层：启动期同步环必须默认开启（否则 SYNC-COUNT 归因永远测不到）');
 must('hostcore/app/main.js', 'recoverOrphanLocks(HOME_DIR, 4000)',

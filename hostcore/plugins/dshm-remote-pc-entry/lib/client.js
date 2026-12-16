@@ -289,6 +289,102 @@ html[data-dshm-hs-theme="dark"] {
 				}
 			};
 
+			/**
+			 * PC / 2in1 的「设备与连接 → 本机控制」：新原生 CUA。
+			 *
+			 * 电脑控制入口只在「设备与连接」保留这一处；「鸿蒙特性设置」不再重复放卡。
+			 * 宿主接口：
+			 *   GET  /dshm-computer-control/status
+			 *   POST /dshm-computer-control/settings
+			 * 两项系统权限都只能在系统设置里手动开启，所以这里把它们拆成两行，
+			 * 点「去开启」只跳对应权限页（辅助操作 = openPermissionOnSetting，
+			 * 截屏 = 应用信息页）。
+			 */
+			function CuaDeviceCard() {
+				const [cua, setCua] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [note, setNote] = React.useState('');
+				React.useEffect(() => {
+					let active = true;
+					const tick = async () => {
+						try {
+							const response = await fetch('/dshm-computer-control/status', { cache: 'no-store' });
+							if (!response.ok) return;
+							const result = await response.json();
+							if (active && result && result.ok === true) setCua(result);
+						} catch (_) { /* 宿主未就绪：保持上次展示 */ }
+					};
+					void tick();
+					const timer = setInterval(() => { void tick(); }, 3000);
+					return () => { active = false; clearInterval(timer); };
+				}, []);
+				const post = async (body, fallbackNote) => {
+					if (busy) return;
+					setBusy(true);
+					setNote('');
+					try {
+						const response = await fetch('/dshm-computer-control/settings', {
+							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+						});
+						let result = null;
+						try { result = await response.json(); } catch (_) { result = null; }
+						if (!response.ok || !result || typeof result !== 'object') {
+							throw new Error(String((result && result.error) || ('HTTP ' + response.status)));
+						}
+						if (typeof result.supported === 'boolean') setCua(result);
+						if (result.ok === false) setNote(String(result.message || result.error || '电脑控制设置未保存'));
+						else setNote(String(result.message || fallbackNote || '电脑控制设置已保存'));
+					} catch (error) {
+						setNote('电脑控制设置失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setBusy(false);
+					}
+				};
+				const granted = (kind) => !!(cua && cua.permissions && cua.permissions[kind] === true);
+				const permissionRow = (kind, title, desc) => HRow({
+					title,
+					desc,
+					trailing: jsx('span', {
+						style: { fontSize: 14, color: granted(kind) ? HS.success : HS.brand, whiteSpace: 'nowrap' },
+					}, granted(kind) ? '已开启' : '去开启'),
+					onClick: () => {
+						void post({ action: 'open-permission', permission: kind === 'controlDevice' ? 'control' : 'screen' },
+							kind === 'controlDevice' ? '已打开「辅助操作」系统设置页' : '已打开「截屏」系统设置页');
+					},
+				});
+				const enabled = !!(cua && cua.enabled === true);
+				const supported = !!cua && cua.supported === true;
+				return HCard({
+					title: '本机电脑控制（CUA）',
+					children: [
+						jsx('div', { style: { padding: '4px 16px 10px', fontSize: 12, lineHeight: '18px', color: HS.sub } },
+							'由 AI 截屏观察并按坐标点击/输入；仅 PC / 2in1。默认关闭，两项系统权限缺一不可。' + (cua && cua.toolsRegistered === false ? '（computer_* 工具未注册：请重启应用并新建会话）' : '')),
+						permissionRow('controlDevice', '辅助操作', '允许 AI 注入鼠标与键盘；需在系统设置手动开启'),
+						permissionRow('screenCapture', '截屏', '允许 AI 读取当前屏幕画面；需在系统设置开启'),
+						HRow({
+							title: '启用电脑控制',
+							desc: '打开后 Agent 才能调用 computer_* 工具操作本机',
+							trailing: HSwitch({ on: enabled, disabled: busy || !supported }),
+							disabled: busy || !supported,
+							onClick: () => {
+								// 缺权限时点开关直接跳到缺的那一项，而不是只回一条错误。
+								const permissions = cua && cua.permissions ? cua.permissions : null;
+								if (!enabled && permissions && (!permissions.controlDevice || !permissions.screenCapture)) {
+									const kind = permissions.controlDevice ? 'screen' : 'control';
+									void post({ action: 'open-permission', permission: kind },
+										kind === 'control' ? '已打开「辅助操作」系统设置页' : '已打开「截屏」系统设置页');
+									return;
+								}
+								void post({ enabled: !enabled });
+							},
+						}),
+						note.length > 0 ? jsx('div', {
+							style: { padding: '0 16px 12px', fontSize: 12, lineHeight: '16px', color: HS.sub, whiteSpace: 'pre-line' },
+						}, note) : null,
+					],
+				});
+			}
+
 			function ControlPanel() {
 				const [file, setFile] = React.useState(officeFile);
 				const [fileMessage, setFileMessage] = React.useState('');
@@ -398,6 +494,8 @@ html[data-dshm-hs-theme="dark"] {
 				React.useEffect(() => { writePref('dshm-device-key', keyPath); }, [keyPath]);
 				React.useEffect(() => { writePref('dshm-device-include-token', includeToken ? '1' : '0'); }, [includeToken]);
 				const writeSettings = async (settings) => {
+					/* PC 的 HDC 本机通道已停用：不再向 /dshm-device-control/state 写设置。 */
+					if (readForm() === 'desktop') return;
 					try {
 						const response = await fetch('/dshm-device-control/state', {
 							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings)
@@ -691,6 +789,8 @@ html[data-dshm-hs-theme="dark"] {
 				React.useEffect(() => {
 					let active = true;
 					const refreshDevice = async () => {
+						/* PC 已改用 CUA，不再轮询 HDC 本机调试状态。 */
+						if (readForm() === 'desktop') return;
 						try {
 							await settingsWrite;
 							if (!active) return;
@@ -831,7 +931,13 @@ html[data-dshm-hs-theme="dark"] {
 				};
 				const hostPrimaryStyle = { ...primaryStyle, background: T.brand, color: T.onColor, border: 0 };
 				const form = readForm();
-				const localSupported = shellSupportsControl() || mobile(form);
+				/*
+				 * 2026-12-16：PC 的本机控制改用新原生 CUA（computer_*），
+				 * HDC「本机调试/授权操作」只在手机/折叠屏/平板保留。
+				 * desktop 用 CuaDeviceCard，不再渲染 localSection。
+				 */
+				const desktopForm = form === 'desktop';
+				const localSupported = mobile(form) || form === 'tablet';
 				const canScan = mobile(form) || form === 'tablet';
 				const consentEnabled = authenticated;
 				const consentActive = authenticated && consent;
@@ -914,6 +1020,9 @@ html[data-dshm-hs-theme="dark"] {
 				) : jsx('div', {
 					style: { padding: '16px', fontSize: 12, lineHeight: '18px', color: HS.sub },
 				}, '当前设备不支持本机操控，可直接使用远程连接。');
+
+				/* desktop 走新 CUA；mobile/tablet 保留 HDC 本机调试。 */
+				const cuaSection = desktopForm ? jsx(CuaDeviceCard, null) : localSection;
 
 				const remoteInner = jsx('div', null,
 					jsx('div', { style: sectionLabel }, '远程其他鸿蒙设备'),
@@ -1254,12 +1363,12 @@ html[data-dshm-hs-theme="dark"] {
 							jsx('button', { type: 'button', 'aria-label': '关闭', onClick: closePanel, style: closeButton }, '×')
 						),
 						officeCard,
-						!file && localSection,
+						!file && cuaSection,
 						planTabs,
 						jsx('div', {
 							style: { background: HS.card, borderRadius: HS.radius, marginTop: 4, paddingBottom: 8 },
 						}, activePlan === 'native' ? remoteGroup : ossSection),
-						file && localSection,
+						file && cuaSection,
 					),
 					ossModal
 				);

@@ -180,7 +180,7 @@ try {
   const eventReporter = OTel.prototype.createEventReporter(options);
   const sessionReporter = OTel.prototype.createSessionLogReporter(options);
   assert.equal(typeof eventReporter.emit, 'function');
-  assert.equal(typeof sessionReporter.reportSessionLog, 'function');
+  assert.equal(typeof (sessionReporter.reportSessionLogBatch ?? sessionReporter.reportSessionLog), 'function');
   assert.notEqual(eventReporter.provider, sessionReporter.provider);
   assert(modules.has('reporters') && modules.has('otel'));
   assert.throws(() => OTel.prototype.createSessionLogReporter({ ...options, maxRequestBytes: 0 }), /maxRequestBytes/);

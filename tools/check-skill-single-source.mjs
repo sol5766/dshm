@@ -11,10 +11,13 @@
  * 【用法】node tools/check-skill-single-source.mjs [--self-test]
  */
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const { SKILL_PLATFORMS, skillAppliesToPlatform } = require('../hostcore/app/dshm-skills.js');
 const SELF_TEST = process.argv.includes('--self-test');
 
 const ENTRY_DIR = join(ROOT, 'entry/src/main/resources/resfile/ohos-skills');
@@ -22,12 +25,15 @@ const HSP_DIR = join(ROOT, 'hostruntime/src/main/resources/resfile/ohos-skills')
 const EXPECTED = [
   'ohos-pc.md',
   'ohos-device-control.md',
+  'ohos-computer-use.md',
   'ohos-plugin-install.md',
   'ohos-python.md',
   'ohos-shell.md',
   'ohos-workspace.md',
   'ohos-office.md',
   'ohos-deveco.md',
+  'ohos-document-view.md',
+  'ohos-extensions.md',
 ];
 const STALE_LINE = '本工程不再包含 guest VM';
 
@@ -52,6 +58,24 @@ function evaluate({ entryExists, hspNames, hspTexts, bridgeSrc, mainSrc }) {
     'D7 Host 的 ensureBundledSkills 未从 resRoot 读技能（真源漂移）');
   need((hspTexts['ohos-python.md'] || '').includes('/dshm-python/'),
     'D8 HSP 侧 ohos-python.md 缺 /dshm-python/ 端点口径');
+  for (const n of EXPECTED) {
+    need(Object.prototype.hasOwnProperty.call(SKILL_PLATFORMS, n.slice(0, -3)),
+      `D9 平台映射缺少 ${n}（升级后不会按平台过滤）`);
+  }
+  for (const n of ['ohos-pc.md', 'ohos-computer-use.md', 'ohos-deveco.md']) {
+    need(skillAppliesToPlatform(n, 'desktop')
+      && !skillAppliesToPlatform(n, 'phone')
+      && !skillAppliesToPlatform(n, 'tablet'),
+      `D10 PC 专属技能 ${n} 未限制为 desktop`);
+  }
+  need(!skillAppliesToPlatform('ohos-device-control.md', 'desktop')
+    && skillAppliesToPlatform('ohos-device-control.md', 'phone')
+    && skillAppliesToPlatform('ohos-device-control.md', 'tablet')
+    && skillAppliesToPlatform('ohos-device-control.md', 'foldable'),
+    'D11 移动端设备操控技能未限制为 phone/tablet/foldable');
+  need(mainSrc.includes('skillsSync.syncSkills(srcDir, dstDir, { platform })'),
+    'D12 ensureBundledSkills 未把设备形态传给技能同步（平台过滤不生效）');
+  need(mainSrc.includes("process.env.DSHM_DEVICE_FORM"), 'D13 未读取 DSHM_DEVICE_FORM');
 
   return fails;
 }

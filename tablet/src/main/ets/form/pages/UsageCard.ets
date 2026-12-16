@@ -12,8 +12,48 @@
  * 原 25 处裸值清零（见《DSHM-自定义功能界面鸿蒙化与UI统一规划-20261209》P0-1）。
  * 更新：form_config 关闭系统定时刷新（updateEnabled=false）——**只在 DSHM 主应用运行时**
  * 由 CardStateWatcher 推送更新；应用不运行 ⇒ 卡片保持最后一次数据、完全停止更新。
+ *
+ * 【卡片专用令牌子集（2026-12-16，修复三端卡片失效）】本页面运行在独立的 Form 卡片
+ * 进程，**不能 import appstate/platform**——appstate → HarmonyTheme → platform 桶导出会把
+ * 整张平台能力图（NotificationCenter/WindowChrome/FloatingBallService/SecretStore/…）
+ * 拖进 `ets/widgets.abc`（实测 1.43MB、95 处 platform 模块路径），三端同一份卡片代码一起失效。
+ * 故此处内联最小令牌子集：数值与 `appstate/src/main/ets/ui/HarmonyTheme.ets`、
+ * `platform/src/main/ets/ui/Tokens.ets` 同源，改主仓令牌时同步这里；
+ * 门禁 `tools/check-usage-card.mjs` 禁止本文件再 import appstate/platform。
  */
-import { HarmonyColor, HarmonyRadius, HarmonySpacing, HarmonyType } from 'appstate';
+interface CardTypeRole {
+  size: number;
+  lineHeight: number;
+  weight: number;
+}
+
+class HarmonyColor {
+  static readonly TEXT_PRIMARY: Resource = $r('sys.color.font_primary');
+  static readonly TEXT_SECONDARY: Resource = $r('sys.color.font_secondary');
+  static readonly TEXT_TERTIARY: Resource = $r('sys.color.font_tertiary');
+  static readonly SURFACE_RAISED: Resource = $r('sys.color.background_secondary');
+  static readonly SURFACE_TERTIARY: Resource = $r('sys.color.comp_background_tertiary');
+  static readonly DIVIDER: Resource = $r('sys.color.comp_divider');
+  static readonly CONFIRM: Resource = $r('sys.color.confirm');
+  static readonly APP_ACCENT: string = '#FF2FB98A';
+  static readonly APP_ACCENT_TINT: string = '#262FB98A';
+}
+
+class HarmonyRadius {
+  static readonly CONTROL: number = 8;
+  static readonly PANEL: number = 16;
+}
+
+class HarmonySpacing {
+  static readonly CONTAINER: number = 12;
+}
+
+class HarmonyType {
+  static readonly CARD_MICRO: CardTypeRole = { size: 9, lineHeight: 9 * 1.3, weight: 400 };
+  static readonly CARD_CAPTION: CardTypeRole = { size: 10, lineHeight: 10 * 1.3, weight: 500 };
+  static readonly CARD_BODY: CardTypeRole = { size: 12, lineHeight: 12 * 1.5, weight: 400 };
+  static readonly CARD_TITLE: CardTypeRole = { size: 13, lineHeight: 13 * 1.3, weight: 600 };
+}
 
 /** 用量条高度（药圆 = 高度一半，几何推导而非设计档位） */
 const CARD_BAR_H: number = 6;
