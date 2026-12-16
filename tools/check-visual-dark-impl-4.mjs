@@ -3,7 +3,8 @@
 //
 // 覆盖：
 //   - color.json base/dark：workspace_status_error 取 state-error-primary；时间轴 3%/6%/30%/8%/22%/70%
-//     混色令牌亮暗精确值；desktop_action_fill 保留给插件加号按钮消费者（不回退/不误改）。
+//     混色令牌亮暗精确值；desktop_action_fill 在 R10-1 收口为 primary 黑/白（亮 #0F1115 / 暗 #F9FAFB），
+//     DesktopPluginAddMenu 消费者前景改 desktop_surface_label_primary_foreground。
 //   - DesktopTimelinePane.ets：done 点 70% 混色令牌、优先级 8% 圆角底与 P0–P3 字色、
 //     报告行 6% 等级底 + 30% 等级描边（保留 R9-2 几何/focusBox/id）。
 //   - DesktopTimelineOverview.ets：概览卡 3% 状态底（retired Tag 保持无底）。
@@ -95,15 +96,19 @@ function judge(t) {
       if (base.get(name) !== b) problems.push(`✗ base ${name} 期望 ${b}，实际 ${base.get(name) ?? '缺失'}`);
       if (dark.get(name) !== d) problems.push(`✗ dark ${name} 期望 ${d}，实际 ${dark.get(name) ?? '缺失'}`);
     }
-    // desktop_action_fill 仍被插件加号按钮消费（白字/白图标），本轮不得改值。
+    // R10-1：desktop_action_fill 收口为 WebUI primary 黑/白（button-primary-fill：亮 #0F1115 / 暗 #F9FAFB）。
     for (const [label, map] of [['base', base], ['dark', dark]]) {
-      if (map.get('desktop_action_fill') !== '#E60A59F7') {
-        problems.push(`✗ ${label} desktop_action_fill 应保留 #E60A59F7 供 DesktopPluginAddMenu 消费`);
+      const want = label === 'base' ? '#0F1115' : '#F9FAFB';
+      if (map.get('desktop_action_fill') !== want) {
+        problems.push(`✗ ${label} desktop_action_fill 应取 primary 黑/白 ${want}（R10-1 主按钮收口）`);
       }
     }
     if (!t.pluginAdd.includes("actionButtonMaterial($r('app.color.desktop_action_fill'))")) {
       problems.push('✗ pluginAdd: 插件加号按钮消费者锚点丢失');
     }
+    need('pluginAdd', ".fontColor($r('app.color.desktop_surface_label_primary_foreground'))",
+      '插件加号按钮文字改反色前景');
+    absent('pluginAdd', 'HarmonyColor.ON_BRAND_TEXT', '插件加号按钮不得残留品牌白字');
   }
 
   // ── B. TimelinePane：done 点 / 优先级 8% 底 / 报告行 6% 底与 30% 描边 ───────────
@@ -227,7 +232,8 @@ if (process.argv.includes('--self-test')) {
     ['base', (t) => setColor(t, 'desktop_timeline_report_level3_background', '#FFFFFF'), /base desktop_timeline_report_level3_background/],
     ['dark', (t) => setColor(t, 'desktop_timeline_report_level2_border', '#547235D9'), /dark desktop_timeline_report_level2_border/],
     ['dark', (t) => dropColor(t, 'desktop_timeline_priority_secondary_background'), /dark desktop_timeline_priority_secondary_background.*缺失/],
-    ['base', (t) => setColor(t, 'desktop_action_fill', '#0F1115'), /desktop_action_fill 应保留/],
+    ['base', (t) => setColor(t, 'desktop_action_fill', '#E60A59F7'), /desktop_action_fill 应取 primary/],
+    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n          .fontColor(HarmonyColor.ON_BRAND_TEXT)"), /插件加号按钮/],
     ['pane', (t) => t.replace("if (status === 'done') { return $r('app.color.desktop_timeline_done_status'); }", "if (status === 'done') { return $r('sys.color.brand'); }"), /done 点|不得残留 sys\.color\.brand/],
     ['pane', (t) => t.replace("return $r('app.color.desktop_timeline_priority_business_background');", "return $r('app.color.desktop_state_business_primary');"), /P2 8% 底/],
     ['pane', (t) => t.replace(".backgroundColor(this.taskPriorityBackground(task.priority))", ''), /优先级 8% currentColor 底/],

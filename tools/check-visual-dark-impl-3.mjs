@@ -225,9 +225,11 @@ function judge(t) {
     need('terminal', ".constraintSize({ minHeight: 56 })", 'Guide min-height 56');
     need('terminal', "LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary'))", '加载圈 label-tertiary');
     absent('terminal', 'sys.color.brand', 'TerminalChrome 不得残留 sys.color.brand');
-    // D8-03 保持点：关闭确认按钮仍待 lead 决策，不得被本轮擅改。
-    need('terminal', "fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))",
-      'D8-03 终端关闭确认保持点不回退');
+    // D8-03 / R10-1：关闭确认改 WebUI primary 黑/白 + 反色前景 + hover（不再白字压红底）。
+    need('terminal', ".fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))",
+      'D8-03 终端关闭确认 primary 黑/白 + 反色前景 + hover');
+    absent('terminal', 'Color.White', 'TerminalChrome 关闭确认不得回退白字压红底');
+    absent('terminal', 'workspace_status_error', 'TerminalChrome 不得残留 workspace_status_error');
     need('terminal', '.focusBox(desktopFocusBox()).focusOnTouch(false)', 'Guide 焦点环保留');
   }
 
@@ -279,8 +281,13 @@ function judge(t) {
     need('mic', ".backgroundColor(segment < this.level ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_hairline_l1'))",
       '麦克风电平 success/hairline_l1');
     absent('mic', 'sys.color.brand', '麦克风不得残留 sys.color.brand');
-    if (count(t.mic, "$r('app.color.workspace_status_error')") !== 1) {
-      problems.push('\u2717 mic: D8-03 设备不可用保持点应恰有 1 处 workspace_status_error');
+    if (count(t.mic, "$r('app.color.workspace_status_error')") !== 0) {
+      problems.push('\u2717 mic: R10-1 旧调用点迁移后不得残留 workspace_status_error');
+    }
+    need('mic', "Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))",
+      '设备不可用提示取 state-error-primary');
+    if (count(t.mic, "$r('app.color.desktop_state_error_primary')") !== 2) {
+      problems.push('\u2717 mic: 错误色应恰有 2 处 desktop_state_error_primary（预览错误 + 设备不可用）');
     }
     need('prep', ".color($r('app.color.desktop_state_business_primary')).key('desktopVoiceDownloadProgress-'", '下载进度 business-primary');
     absent('prep', 'sys.color.brand', 'VoicePreparation 不得残留 sys.color.brand');
@@ -306,6 +313,8 @@ function judge(t) {
     need('files', ".fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))", '文件失败说明 label-tertiary');
     need('files', "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')",
       '分隔预览提示 warn-label');
+    need('files', ".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
+      '分隔/工作簿问题块 warning 底');
     need('files', ".id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))", '预览错误 secondary');
     absent('files', 'sys.color.warning', 'DesktopFilesPane 不得残留 sys.color.warning');
 
@@ -385,6 +394,9 @@ if (process.argv.includes('--self-test')) {
     ['jobs', (t) => t.replace("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }", "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /任务警告点/],
     ['subagents', (t) => t.replace("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", "Circle().width(7).height(7).fill($r('sys.color.warning')).accessibilityLevel('no')"), /团队失败点/],
     ['fileSearch', (t) => t.replace(".mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })", ''), /文件搜索复选框勾选/],
+    ['terminal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))", "fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))"), /D8-03 终端关闭确认|不得回退白字压红底|不得残留 workspace_status_error/],
+    ['mic', (t) => t.replace("Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))", "Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))"), /设备不可用提示|不得残留 workspace_status_error/],
+    ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /分隔\/工作簿问题块 warning 底/],
     ['files', (t) => t.replace("Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')", "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')"), /分隔预览提示/],
     ['schedule', (t) => t.replace(".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))", ".fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))"), /日程页签选中/],
   ];

@@ -2042,7 +2042,9 @@ export struct DesktopFilesPane {
             }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
-    }.width('100%').padding(16)
+    }
+    // R8-8 D8-11：对应 Excel `.notice`（ExcelBody.module.css:78-79）警示块底 state-warn-tertiary。
+    .width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   @Builder

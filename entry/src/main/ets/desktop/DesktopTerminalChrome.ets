@@ -321,6 +321,7 @@ export struct DesktopTerminalGuide {
 @Component
 export struct DesktopTerminalCloseConfirmation {
   @Prop terminalName: string = '';
+  @State private confirmHovered: boolean = false;
   onCancel: () => void = () => {};
   onConfirm: () => void = () => {};
 
@@ -352,11 +353,17 @@ export struct DesktopTerminalCloseConfirmation {
           .backgroundColor(Color.Transparent).border({ width: 0.5, radius: 8, color: $r('app.color.workspace_border') })
           .onClick(this.onCancel).onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_terminal_chrome_close'), {
-          type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
+          type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL
         }).key('desktopTerminalCloseConfirm').height(36).padding({ left: 14, right: 14 })
-          .fontSize(Fs.SECONDARY).borderRadius(Radius.S).fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))
+          // WebUI 真源：primitives/Button.module.css:36-39 主按钮（button-primary-fill + label-primary-foreground）、
+          // :41-44 .primary:hover（button-primary-hover = bluish-750 #43454A / bluish-100 #EBEEF2），无红色实底 danger 变体。
+          .fontSize(Fs.SECONDARY).borderRadius(Radius.S)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')
+            : $r('app.color.desktop_action_fill'))
+          .onHover((isHover: boolean): void => { this.confirmHovered = isHover; })
           .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onConfirm)
-          .onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.Auto)
+          .onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })
     }.key('desktopTerminalCloseConfirmation').width('100%').padding({ left: 24, right: 24, bottom: 24 })
       .alignItems(HorizontalAlign.Start).accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)

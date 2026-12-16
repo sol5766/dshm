@@ -239,7 +239,7 @@ export struct DesktopVoiceSettingsMicrophone {
       }.width('100%')
       if (this.unavailable()) {
         Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')
-          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
       } else if (this.problem !== '') {
         Row({ space: 8 }) {
           Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)

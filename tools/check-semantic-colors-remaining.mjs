@@ -200,30 +200,30 @@ function judge(texts) {
   requireRegex(term,
     /Text\(\$r\('app\.string\.desktop_terminal_chrome_failed', this\.problem\)\)\.key\('desktopTerminalGuideFailure'\)\s*\.fontSize\(Fs\.CAPTION\)\.fontColor\(\$r\('sys\.color\.font_primary'\)\)\.layoutWeight\(1\)/,
     '\u2717 终端引导失败文案未取 label-primary（terminal.module.css:14 .error）');
-  require(term.includes(`fontColor(Color.White).backgroundColor($r('app.color.${OLD}'))`),
-    `\u2717 终端关闭确认实底危险按钮应保持待 lead 决策（WebUI 无实底红按钮锚点）`);
-  require(count(term, OLD) === 1 && !term.includes(NEW),
-    `\u2717 DesktopTerminalChrome 只应保留关闭确认一处 ${OLD} 且不应混入 ${NEW}`);
+  require(term.includes(`.fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))`),
+    '\u2717 终端关闭确认应取 WebUI primary（desktop_action_fill + label-primary-foreground + hover）');
+  require(count(term, OLD) === 0 && count(term, NEW) === 0,
+    `\u2717 DesktopTerminalChrome 不得残留 ${OLD}（R10-1 旧调用点已按 WebUI primary 收口）`);
 
-  // ---- 麦克风：预览错误迁移，选中设备不可用提示保持 ----
+  // ---- 麦克风：预览错误与选中设备不可用提示均迁移 state-error-primary ----
   const mic = texts.voiceMicrophone;
   require(mic.includes(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}')).layoutWeight(1)`),
     `\u2717 麦克风预览错误未取 ${NEW}（VoiceInput.module.css:52 .deviceError）`);
-  requireRegex(mic,
-    /Text\(\$r\('app\.string\.desktop_voice_device_lost'\)\)\.key\('desktopVoiceMicrophoneUnavailable'\)\s*\.fontSize\(Fs\.CAPTION\)\.fontColor\(\$r\('app\.color\.workspace_status_error'\)\)/,
-    '\u2717 选中设备不可用提示应保持待 lead 决策（WebUI 在禁用选项内展示，无红色文案锚点）');
-  require(count(mic, NEW) === 1 && count(mic, OLD) === 1,
-    `\u2717 DesktopVoiceSettingsMicrophone 应恰有一处 ${NEW} 与一处保留的 ${OLD}`);
+  require(mic.includes(`Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`),
+    `\u2717 选中设备不可用提示应取 ${NEW}（R10-1 旧 ${OLD} 调用点迁移）`);
+  require(count(mic, NEW) === 2 && count(mic, OLD) === 0,
+    `\u2717 DesktopVoiceSettingsMicrophone 应恰有两处 ${NEW} 且不残留 ${OLD}`);
 
-  // ---- 仍待 lead 决策的保持点 ----
+  // ---- R10-1：主题设置写入错误 / 时间线停靠移除失败迁移 state-error-primary ----
   const theme = texts.themeSettings;
-  require(theme.includes(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}')).padding({ top: 8, bottom: 16 })`),
-    `\u2717 主题设置写入错误行应保持 ${OLD} 待 lead 决策（WebUI 主题设置无错误行样式锚点）`);
-  require(count(theme, OLD) === 1 && count(theme, NEW) === 0, `\u2717 DesktopThemeSettings 保持点被改动`);
+  require(theme.includes(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}')).padding({ top: 8, bottom: 16 })`),
+    `\u2717 主题设置写入错误行应取 ${NEW}（R10-1 旧 ${OLD} 调用点迁移）`);
+  require(count(theme, OLD) === 0 && count(theme, NEW) === 1, `\u2717 DesktopThemeSettings 应恰有一处 ${NEW} 且不残留 ${OLD}`);
 
   const dock = texts.timelineDock;
-  require(dock.includes(`Text($r('app.string.desktop_timeline_dock_remove_failed')).fontSize(Fs.CAPTION).key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${OLD}')).padding({ left: 12 })`),
-    `\u2717 时间线停靠移除失败行应保持 ${OLD} 待 lead 决策（TaskDock 仅改按钮 label，无错误红文案）`);
+  require(dock.includes(`Text($r('app.string.desktop_timeline_dock_remove_failed')).fontSize(Fs.CAPTION).key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${NEW}')).padding({ left: 12 })`),
+    `\u2717 时间线停靠移除失败行应取 ${NEW}（R10-1 旧 ${OLD} 调用点迁移）`);
+  require(count(dock, OLD) === 0, `\u2717 DesktopTimelineDock 不得残留 ${OLD}`);
 
   const page = texts.workspacePage;
   requireRegex(page,
@@ -293,11 +293,11 @@ if (process.argv.includes('--self-test')) {
     ['voiceSettings', (t) => t.replace("Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(Fs.COMPACT)\n            .fontColor($r('sys.color.font_primary'))", `Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(Fs.COMPACT)\n            .fontColor($r('app.color.${OLD}'))`), /语音识别保存失败/],
     ['voiceSettings', (t) => t.replace("Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)\n            .fontColor($r('sys.color.font_primary'))", `Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)\n            .fontColor($r('app.color.${OLD}'))`), /语音识别服务读取失败/],
     ['terminalChrome', (t) => t.replace(".fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)", `.fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}')).layoutWeight(1)`), /终端引导失败文案/],
-    ['terminalChrome', (t) => t.replace(`backgroundColor($r('app.color.${OLD}'))`, `backgroundColor($r('app.color.${NEW}'))`), /关闭确认实底危险按钮/],
+    ['terminalChrome', (t) => t.replace(": $r('app.color.desktop_action_fill'))", `: $r('app.color.${OLD}'))`), /终端关闭确认/],
     ['voiceMicrophone', (t) => t.replace(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}')).layoutWeight(1)`, `Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}')).layoutWeight(1)`), /麦克风预览错误未取/],
-    ['voiceMicrophone', (t) => t.replace(".fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))", `.fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`), /选中设备不可用提示应保持/],
-    ['themeSettings', (t) => t.replace(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}'))`, `Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`), /主题设置写入错误行应保持/],
-    ['timelineDock', (t) => t.replace(".key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.workspace_status_error'))", `.key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${NEW}'))`), /时间线停靠移除失败行应保持/],
+    ['voiceMicrophone', (t) => t.replace(`Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`, `Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}'))`), /选中设备不可用提示|DesktopVoiceSettingsMicrophone/],
+    ['themeSettings', (t) => t.replace(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`, `Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}'))`), /主题设置写入错误行应取/],
+    ['timelineDock', (t) => t.replace(".key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.desktop_state_error_primary'))", `.key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${OLD}'))`), /时间线停靠移除失败行应取/],
     ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${NEW}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`), /完成态回退 sys\.color\.brand/],
     ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${SUCCESS}') : $r('app.color.${NEW}')).key('desktopSessionUnread-' + session.id)`), /分支错位/],
     ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${OLD}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`), /残留 workspace_status_error/],

@@ -3,7 +3,7 @@ import { desktopCreatorAvailability } from './DesktopAgentPresetPicker';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { actionButtonMaterial } from 'platform';
-import { Fs, HarmonyColor, Radius } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS } from './DesktopPluginManagerSlot';
 
 enum DesktopPluginCreatorState {
@@ -24,6 +24,7 @@ export struct DesktopPluginAddMenu {
   onInstall: () => void = (): void => {};
   onCreate: () => void = (): void => {};
   @State private open: boolean = false;
+  @State private hovered: boolean = false;
   @State private creator: DesktopPluginCreatorState = DesktopPluginCreatorState.CHECKING;
   private revision: number = 0;
   private focusTimer: number = -1;
@@ -148,15 +149,21 @@ export struct DesktopPluginAddMenu {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 6 }) {
         Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
+          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
           .draggable(false).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20).fontColor(HarmonyColor.ON_BRAND_TEXT)
+        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
+          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
           .draggable(false).accessibilityLevel('no').margin({ left: 2 })
       }
     }.key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 10 })
       .borderRadius(Radius.M)
-      // 半透明品牌底兜底 + 沉浸材质（材质只在 Navigation 标题栏这类系统表面出层）。
-      .backgroundColor($r('app.color.desktop_action_fill'))
+      // WebUI primary（Button.module.css:36-39）：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
+      // 底色兜底 + 沉浸材质（材质只在 Navigation 标题栏这类系统表面出层）。
+      .backgroundColor(this.hovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')
+        : $r('app.color.desktop_action_fill'))
+      .onHover((isHover: boolean): void => { this.hovered = isHover; })
       .systemMaterial(this.addMaterial)
       .enabled(this.canAdd)
       .accessibilityText($r('app.string.desktop_plugin_install_add')).accessibilitySelected(this.open)

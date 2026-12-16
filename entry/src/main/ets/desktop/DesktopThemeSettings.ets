@@ -1073,7 +1073,7 @@ export struct DesktopThemeSettings {
       }
       if (this.problem) {
         // E2 D-M1：错误行补上下内距，避免贴住卡片边（AppearanceRow.module.css:4-8 .group 的 16/0 同档）。
-        Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).padding({ top: 8, bottom: 16 })
+        Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).padding({ top: 8, bottom: 16 })
       }
     // E2 D-H1：块只留左右 12 的卡片内缩，上下内距由各行自带（DesktopChannelRow.module.css:7-12 .row）。
     }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 12, right: 12, top: 0, bottom: 0 }).borderRadius(Radius.M)

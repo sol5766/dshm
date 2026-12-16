@@ -126,7 +126,7 @@ function judge(src) {
       'Dock 移除钮焦点环');
     exact('B', t, /focusBox\(desktopFocusBox\(\)\)/g, 2, 'Dock 焦点环');
     need('B', t, ".key('desktopTimelineDockRemoveError')", 'Dock 失败文本不回退');
-    need('B', t, '.fontColor($r(\'app.color.workspace_status_error\')).padding({ left: 12 })', 'Dock 失败文本颜色锚点不回退');
+    need('B', t, '.fontColor($r(\'app.color.desktop_state_error_primary\')).padding({ left: 12 })', 'Dock 失败文本颜色锚点不回退');
   }
 
   // ── C. DesktopTimelinePriorityControl ──

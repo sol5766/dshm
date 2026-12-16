@@ -112,7 +112,7 @@ export struct DesktopTimelineDock {
         .systemMaterial(this.dockMaterial).clip(this.dockMaterial !== undefined)
       if (this.failed) {
         Text($r('app.string.desktop_timeline_dock_remove_failed')).fontSize(Fs.CAPTION).key('desktopTimelineDockRemoveError')
-          .fontColor($r('app.color.workspace_status_error')).padding({ left: 12 })
+          .fontColor($r('app.color.desktop_state_error_primary')).padding({ left: 12 })
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).key('desktopTimelineDock').alignItems(HorizontalAlign.Start)
   }

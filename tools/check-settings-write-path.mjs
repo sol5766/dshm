@@ -8,11 +8,12 @@ import { settingsControllerSource, controllerFile } from './lib/settings-control
 
 const { values } = parseArgs({ options: { stage: { type: 'string' }, 'self-test': { type: 'boolean' } } });
 assert(values.stage, 'Use --stage with the packed core working tree');
-const patched = readFileSync(join(values.stage, settingsFile), 'utf8');
+const toLf = value => value.replace(/\r\n/g, '\n');
+const patched = toLf(readFileSync(join(values.stage, settingsFile), 'utf8'));
 const upstream = settingsStartupSource(patched, false);
 assert.equal(settingsStartupSource(upstream), patched);
 assert.equal(settingsStartupSource(patched), patched);
-const controllerPatched = readFileSync(join(values.stage, controllerFile), 'utf8');
+const controllerPatched = toLf(readFileSync(join(values.stage, controllerFile), 'utf8'));
 const controllerUpstream = settingsControllerSource(controllerPatched, false);
 assert.equal(settingsControllerSource(controllerUpstream), controllerPatched);
 assert.equal(settingsControllerSource(controllerPatched), controllerPatched);
@@ -169,10 +170,10 @@ console.log('PASS settings write path: zero full describes per write, single-ent
 
 if (values['self-test']) {
   const mutations = [
-    [patched.replace('return { form, autoGenerate, revision };', 'return { form, autoGenerate, revision: revision + 1 };'), controllerPatched],
-    [patched.replace('if (previous?.raw !== raw || previous.autoGenerate !== autoGenerate) this.ownerContext.emit("settings/document-updated", entry.options.id, revision);\n\t\treturn { form, autoGenerate, revision };', 'return { form, autoGenerate, revision };'), controllerPatched],
+    [patched.replace('return { ns: entry.options.id, revision };', 'return { ns: entry.options.id, revision: revision + 1 };'), controllerPatched],
+    [patched.replace('if (previous?.raw !== raw || previous.autoGenerate !== autoGenerate) this.ownerContext.emit("settings/document-updated", entry.options.id, revision);\n\t\treturn { ns: entry.options.id, revision };', 'return { ns: entry.options.id, revision };'), controllerPatched],
     [patched.replace('\t\t\tconst descriptor = this[dshmTouchEntry](entry);', '\t\t\tconst descriptor = this.describe().find((row) => row.ns === ns);'), controllerPatched],
-    [patched.replace('\t\tthis[dshmTouchEntry](entry);\n\t}\n\t[dshmTouchEntry](entry) {', '\t\tthis.describe();\n\t}\n\t[dshmTouchEntry](entry) {'), controllerPatched],
+    [patched.replace('\t\tthis[dshmTouchEntry](entry);\n\t}\n\tschema(entry) {', '\t\tthis.describe();\n\t}\n\tschema(entry) {'), controllerPatched],
     [patched, controllerPatched.replace(': settings.describeNamespace(namespace, { redactSecrets: true });', ': settings.describe({ redactSecrets: true }).find((candidate) => candidate.ns === namespace);')],
     [patched, controllerPatched.replace('\t\t\t\t? settings.describe({ redactSecrets: true }).find((candidate) => candidate.ns === namespace)\n\t\t\t\t: settings.describeNamespace(namespace, { redactSecrets: true });', '\t\t\t\t: settings.describeNamespace(namespace, { redactSecrets: true });')],
     [patched, controllerPatched.replace('settings.describeNamespace === void 0', 'false === void 0')],
