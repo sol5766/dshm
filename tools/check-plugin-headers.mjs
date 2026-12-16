@@ -76,8 +76,7 @@ const CHECKS = [
         'constraintSize({ minHeight: 24 })',
         '.justifyContent(FlexAlign.SpaceBetween)',
         'Image($r(\'app.media.dsh_browser_chevron_left_outline\')).width(14).height(14)',
-        'Text(this.installer.busy() ? $r(\'app.string.desktop_plugin_install_cancel_and_edit\') :',
-        '$r(\'app.string.desktop_plugin_install_edit\')).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)',
+        'Text(this.wizardBackLabel()).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)',
         'fontColor($r(\'sys.color.font_primary\'))',
         '.height(24).padding(0).borderRadius(Radius.XS)',
         'Image($r(\'app.media.dsh_dock_close\')).width(14).height(14)',
@@ -93,11 +92,14 @@ const CHECKS = [
     verify: (s) => {
       const head = block(s.install, 'private WizardHead(');
       const helper = block(s.install, 'private wizardBackEnabled(');
-      return hasAll(s.install, [
-        'this.installer.canCancel() || this.installer.phase === \'failed\' ||',
-        'this.installer.phase === \'unknown\' || this.installer.phase === \'cancelled\''
-      ]) && hasAll(helper, ['return this.installer.canCancel()']) && hasAll(head, [
-        'if (this.installer.phase !== \'done\') {',
+      const visible = block(s.install, 'private wizardBackVisible(');
+      return hasAll(helper, ['return this.installer.canCancel()']) &&
+        !s.install.includes("|| this.installer.phase === 'cancelled'") &&
+        hasAll(visible, [
+          "return this.installer.phase !== 'done' &&",
+          '!(this.installer.confirmed() && !this.installer.busy());'
+        ]) && hasAll(head, [
+        'if (this.wizardBackVisible()) {',
         '.enabled(this.wizardBackEnabled())',
         'if (this.wizardBackEnabled()) {',
         'if (this.installer.busy()) { this.installer.cancel(); } else { this.installer.edit(); }'
@@ -177,7 +179,8 @@ const CHECKS = [
         '.enabled(this.installer.canCancel())',
         'key(\'desktopPluginInstallChangeRegistry\')',
         'key(\'desktopPluginInstallRetry\')',
-        "Button($r('app.string.desktop_plugin_install_retry_action'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })"
+        "Button($r('app.string.desktop_plugin_install_retry_action'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
+        "this.primaryFill('retry', true)"
       ]) && !buttons.includes('desktopPluginInstallHide') && !buttons.includes('desktopPluginInstallAnother') &&
         button32 >= 4 && hasAll(wide, [
         'this.installer.offersEnable()',

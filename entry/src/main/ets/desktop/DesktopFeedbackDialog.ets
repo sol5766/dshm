@@ -1,5 +1,4 @@
 import { FEEDBACK_CATEGORIES, FeedbackCategory, Fs, Radius } from 'appstate';
-import { DESKTOP_ON_ACCENT } from './DesktopSurfaceTokens';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { desktopFocusBox } from './DesktopFocus';
 
@@ -59,11 +58,11 @@ export struct DesktopFeedbackDialog {
           Button(option.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).height(28)
             .key('desktopFeedbackCategory-' + option.id)
             .padding({ left: 12, right: 12 }).margin({ right: 8, bottom: 8 })
-            .border({ width: 0.5, radius: Radius.S, color: this.category === option.id ? $r('sys.color.brand') :
+            .border({ width: 0.5, radius: Radius.S, color: this.category === option.id ? $r('app.color.desktop_action_fill') :
               $r('app.color.desktop_hairline_l4') })
-            .backgroundColor(this.category === option.id ? $r('sys.color.brand') :
+            .backgroundColor(this.category === option.id ? $r('app.color.desktop_action_fill') :
               (this.chipHovered === option.id && !this.sending ? $r('app.color.desktop_surface_hover') : Color.Transparent))
-            .fontColor(this.category === option.id ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
+            .fontColor(this.category === option.id ? $r('app.color.desktop_surface_label_primary_foreground') : $r('sys.color.font_primary'))
             .fontSize(Fs.COMPACT).enabled(!this.sending).opacity(this.sending ? 0.4 : 1)
             .accessibilitySelected(this.category === option.id)
             .focusBox(desktopFocusBox()).focusOnTouch(false)

@@ -36,8 +36,8 @@ const ALLOWED_RETAINED = new Set([
   // 既有门禁钉住的保留点 / 未授权新增令牌的次色。
   // R9：DesktopJobsControl warning 点与 DesktopSubagentsControl 团队失败点已改取
   // desktop_state_warn_primary（StateDot/ActivityStatusIcon 真源），不再属于保留白名单。
-  join(ETS_ROOT, 'desktop/DesktopSkillToolRow.ets'),
-  join(ETS_ROOT, 'desktop/DesktopJobOutputText.ets'),
+  // R11：DesktopSkillToolRow stopped 已取 desktop_state_warn_label（SkillRow.module.css:31-33），
+  // DesktopJobOutputText warn-secondary 已取 desktop_state_warn_secondary，两者不再保留 sys.color.warning。
 ]);
 
 function read(rel) {
@@ -122,7 +122,11 @@ function judge(texts) {
     problems.push('\u2717 DesktopJobsControl warning 圆点未取 desktop_state_warn_primary');
   }
   const skill = texts[join(ETS_ROOT, 'desktop/DesktopSkillToolRow.ets')] ?? '';
-  if (count(skill, W) !== 1) problems.push('\u2717 DesktopSkillToolRow stopped 保留点应恰有 1 处 sys.color.warning');
+  // R11-4（D10-13）：stopped 摘要取 state-warn-label（SkillRow.module.css:31-33），不再保留 sys.color.warning。
+  if (count(skill, W) !== 0) problems.push('\u2717 DesktopSkillToolRow 已迁移，不得残留 sys.color.warning');
+  if (!skill.includes("if (this.view.state === 'stopped') { return $r('app.color.desktop_state_warn_label'); }")) {
+    problems.push('\u2717 DesktopSkillToolRow stopped 摘要未取 desktop_state_warn_label');
+  }
   const sub = texts[join(ETS_ROOT, 'desktop/DesktopSubagentsControl.ets')] ?? '';
   if (count(sub, W) !== 0) problems.push('\u2717 DesktopSubagentsControl 已迁移，不得残留 sys.color.warning');
   if (!sub.includes("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary'))")) {
@@ -133,12 +137,13 @@ function judge(texts) {
   }
 
   const job = texts[join(ETS_ROOT, 'desktop/DesktopJobOutputText.ets')] ?? '';
-  if (count(job, W) !== 1) problems.push('\u2717 DesktopJobOutputText 次色保留点应恰有 1 处 sys.color.warning');
+  // R11-3（D10-14）：warn-secondary 已授权新增 desktop_state_warn_secondary（amber-400 #F7AD31），JobOutputText 不再残留 sys.color.warning。
+  if (count(job, W) !== 0) problems.push('\u2717 DesktopJobOutputText 已迁移，不得残留 sys.color.warning');
   if (count(job, "$r('app.color.desktop_state_warn_primary')") !== 1) {
     problems.push('\u2717 DesktopJobOutputText state-warn-primary 应恰映射 1 次 desktop_state_warn_primary');
   }
-  if (!job.includes("case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');")) {
-    problems.push('\u2717 DesktopJobOutputText state-warn-secondary 应暂保持 sys.color.warning');
+  if (!job.includes("case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');")) {
+    problems.push('\u2717 DesktopJobOutputText state-warn-secondary 应映射 desktop_state_warn_secondary');
   }
 
   const anchors = [
@@ -154,7 +159,7 @@ function judge(texts) {
     ['desktop/DesktopSessionArchive.ets', "$r('app.color.desktop_state_warn_label')", 1],
     ['desktop/DesktopProcessPane.ets', "if (row.questionExit?.interrupted) { return $r('app.color.desktop_state_warn_label'); }", 1],
     ['desktop/DesktopShortcutDialog.ets', ".fontColor(this.failed ? $r('app.color.desktop_state_warn_label') : $r('sys.color.font_secondary'))", 1],
-    ['desktop/DesktopInteractionPane.ets', "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))", 1],
+    ['desktop/DesktopInteractionPane.ets', "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.font_tertiary') :\n            $r('app.color.desktop_state_warn_primary'))", 1],
     ['desktop/DesktopInteractionPane.ets', "$r('app.color.desktop_state_error_primary')", 7],
     ['desktop/DesktopWorkbookPreview.ets', ".fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')", 1],
     // R7（第 6 轮）：WebUI ExcelBody.module.css:72-88 `.notice` color: state-warn-label，`.notice > svg` 继承 currentColor（:99 formulaWarning 同 warn-label）；
@@ -175,8 +180,8 @@ function judge(texts) {
     ['desktop/DesktopTrajectoryPane.ets', "$r('app.color.desktop_state_error_primary')", 2],
     ['desktop/DesktopTrajectoryInspector.ets', "$r('app.color.desktop_state_error_primary')", 1],
     ['desktop/DesktopRetryPolicy.ets', "$r('app.color.desktop_state_error_primary')", 2],
-    ['desktop/DesktopCordisControl.ets', "$r('app.color.desktop_state_warn_primary')", 1],
-    ['desktop/DesktopCordisControl.ets', "$r('app.color.desktop_state_error_primary')", 2],
+    ['desktop/DesktopCordisControl.ets', "$r('app.color.desktop_state_warn_label')", 2],
+    ['desktop/DesktopCordisControl.ets', "$r('app.color.desktop_state_error_primary')", 3],
   ];
   for (const [rel, needle, expected] of anchors) {
     const text = texts[join(ETS_ROOT, rel)] ?? '';
@@ -225,13 +230,13 @@ if (process.argv.includes('--self-test')) {
     [K('view/SettingsModels.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_label')", W), /未迁移文件残留 sys\.color\.warning/],
     [K('desktop/DesktopWorkspaceSearch.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_primary')", "$r('app.color.desktop_state_warn_label')"), /DesktopWorkspaceSearch\.ets 钉点次数/],
     [K('desktop/DesktopRemoteConnection.ets'), (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })", '.border({ width: 0.5, color: $r(\'sys.color.font_tertiary\') })'), /DesktopRemoteConnection\.ets 钉点次数/],
-    [K('desktop/DesktopInteractionPane.ets'), (t) => t.replace(": $r('app.color.desktop_state_warn_primary'))", ": $r('sys.color.warning'))"), /残留 sys\.color\.warning|DesktopInteractionPane\.ets 钉点次数/],
+    [K('desktop/DesktopInteractionPane.ets'), (t) => t.replace("? $r('sys.color.font_tertiary') :\n            $r('app.color.desktop_state_warn_primary'))", "? $r('sys.color.font_tertiary') :\n            $r('sys.color.warning'))"), /残留 sys\.color\.warning|DesktopInteractionPane\.ets 钉点次数/],
     [K('desktop/DesktopWorkbookPreview.ets'), (t) => t.replace(".fillColor($r('app.color.desktop_state_warn_label'))", ".fillColor($r('app.color.desktop_state_warn_primary'))"), /DesktopWorkbookPreview\.ets 钉点次数/],
     [K('desktop/DesktopJobsControl.ets'), (t) => t.replace("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }", "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /残留 sys\.color\.warning|warning 圆点/],
     [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary'))", "Circle().width(7).height(7).fill($r('sys.color.warning'))"), /残留 sys\.color\.warning|团队失败圆点/],
     [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace("if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }", `if (this.task.blocked) { return ${W}; }`), /blocked 圆点|DesktopSubagentsControl 团队失败点保留点/],
     [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_primary')", W), /DesktopJobOutputText state-warn-primary 应恰映射/],
-    [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_primary');"), /DesktopJobOutputText 次色保留点|桌面/],
+    [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');"), /DesktopJobOutputText 已迁移|DesktopJobOutputText state-warn-secondary/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

@@ -161,13 +161,16 @@ function checkPluginFieldCards(texts, problems) {
     /\.border\(\{ width: \{ top: topDivider \? 0\.5 : 0 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
     '字段分隔线 0.5px `desktop_hairline_l2`（`.field + .field`）', problems);
 
-  // B4. 输入框：34 高 / md 圆角 / 12 内边距 / l4 描边 / layer3 底（字段输入 + 遗留 API Key 两处）。
+  // B4. 输入框：34 高 / md 圆角 / 12 内边距 / l4 描边 / layer3 底（字段输入 + 遗留 API Key 两处直连；
+  // 选择器与子智能体默认模型选择器在 hover 时改 surface_hover，其余 layer3）。
   expectCount(text, rel, /\.width\('100%'\)\.height\(34\)\.fontSize\(Fs\.COMPACT\)\.borderRadius\(Radius\.M\)/g, 2,
     '输入框 34 高 / md 圆角（`.input`）', problems);
   expectCount(text, rel, /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/g, 3,
     '输入/选择器 l4 发丝描边', problems);
-  expectCount(text, rel, /\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer3'\)\)/g, 3,
-    '输入/选择器 layer3 底色', problems);
+  expectCount(text, rel, /\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer3'\)\)/g, 2,
+    '输入框 layer3 底色', problems);
+  expectCount(text, rel, /\$r\('app\.color\.desktop_surface_hover'\) : \$r\('app\.color\.desktop_surface_layer3'\)\)/g, 2,
+    '选择器 layer3 底色（hover 时 surface_hover）', problems);
 
   // B5. 标签：13 号（Fs.COMPACT）/ 500。
   expectMatch(text, rel, /Text\(label\)\.fontSize\(Fs\.COMPACT\)\.fontWeight\(FontWeight\.Medium\)/,

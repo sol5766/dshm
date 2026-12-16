@@ -405,7 +405,7 @@ export struct DesktopDockChatPane {
           }
         })
       } else if (this.shown) {
-        LoadingProgress().width(24).height(24).color($r('sys.color.brand'))
+        LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
       }
     }.key('desktopDockChat-' + (this.target?.id ?? '')).width('100%').height('100%')
   }

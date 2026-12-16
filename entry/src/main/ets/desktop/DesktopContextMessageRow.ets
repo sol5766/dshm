@@ -5,6 +5,7 @@ import {
   desktopContextBodyData, desktopContextJsonText, desktopContextNoticeSummary
 } from './DesktopContextMessageContent';
 import { Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 struct DesktopContextBoundedText {
@@ -48,7 +49,7 @@ export struct DesktopContextUnknownBlock {
             .fontColor($r('sys.color.font_tertiary')).maxLines(1)
         }
       }.key(this.nodeKey).height(this.codeSize + 9).padding(0).borderRadius(5)
-        .focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
+        .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
         .onClick((): void => { this.toggle(); }).hoverEffect(HoverEffect.Auto)
       if (this.open) {
         DesktopContextBoundedText({ text: this.text, textSize: this.codeSize, family: this.codeFamily })
@@ -318,7 +319,7 @@ export struct DesktopContextMessageRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
         }.key('desktopContextDisclosure-' + this.row.id).width('100%').height(this.bodySize + 10).padding(0)
-          .borderRadius(Radius.S).focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
+          .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityGroup(true).accessibilitySelected(this.open)
           .accessibilityDescription(this.open ? $r('app.string.desktop_question_collapse') :
             $r('app.string.desktop_question_expand'))
           .backgroundColor(this.hovered || this.pressed ? $r('app.color.workspace_selection') : Color.Transparent)

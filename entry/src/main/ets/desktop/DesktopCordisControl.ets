@@ -151,11 +151,16 @@ export struct DesktopCordisControl {
   }
 
   private statusDot(row: DesktopCordisRow): ResourceColor {
-    if (this.pending.has(row.id)) { return $r('sys.color.brand'); }
-    if (row.approval) { return $r('app.color.desktop_state_warn_primary'); }
-    if (row.status === 'failed' && row.target === this.selected(row)?.id) { return $r('sys.color.alert'); }
+    // WebUI `CordisRunRow.module.css:66-81`：pending/business、approval/client-pending=warn-label、
+    // running=success-primary、failed=error-primary、idle=tertiary。
+    if (this.pending.has(row.id)) { return $r('app.color.desktop_state_business_primary'); }
+    if (row.approval) { return $r('app.color.desktop_state_warn_label'); }
+    if (row.status === 'failed' && row.target === this.selected(row)?.id) {
+      return $r('app.color.desktop_state_error_primary');
+    }
     if (row.running) {
-      return this.packageOf(row, row.running)?.hasClient === true ? $r('sys.color.brand') : $r('sys.color.confirm');
+      return this.packageOf(row, row.running)?.hasClient === true ?
+        $r('app.color.desktop_state_warn_label') : $r('app.color.desktop_state_success_primary');
     }
     return $r('sys.color.font_tertiary');
   }

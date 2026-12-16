@@ -16,7 +16,6 @@ import {
   CredentialItem,
   emptyCoreView,
   Fs,
-  HarmonyColor,
   HostRecord,
   ModelOption,
   ModelSelection,
@@ -203,7 +202,8 @@ export struct SettingsPane {
    *
    * WebUI 页签 chip 的 hover 同属 `--dsw-alias-interactive-bg-hover` 薄纱；ArkUI 系统高亮是
    * 灰、两档都对不上，所以与左栏导航格一样走这个状态 + `desktop_surface_hover`。
-   * 选中态的实底是 `sys.color.brand`，激活后不再叠 wash。
+   * 选中态的实底是 `desktop_settings_nav_selected`（WebUI sidebar-nav-item-active 中性底）+ `font_primary` 字，
+   * 未选中透明底、hover 走 `desktop_surface_hover`。
    */
   @State private hoveredChipId: string = '';
   /**
@@ -995,14 +995,15 @@ export struct SettingsPane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Text(label)
         .fontSize(Fs.SECONDARY)
-        .fontColor(this.section === key ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))
+        .fontColor(this.section === key ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
     }
       .key('desktopSettingsTab-' + key)
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .borderRadius(Radius.L)
-      // 选中态是品牌实底（不叠 wash）；其余走 WebUI `interactive-bg-hover` 的半透明档。
-      .backgroundColor(this.section === key ? $r('sys.color.brand') :
-        (this.hoveredChipId === key ? $r('app.color.desktop_surface_hover') : $r('sys.color.background_secondary')))
+      // 选中态走 WebUI `.navCell.active`（sidebar-nav-item-active 中性底 + label-primary 字，见 D10-05），
+      // 未选中透明底、hover 走 `interactive-bg-hover` 的半透明档。
+      .backgroundColor(this.section === key ? $r('app.color.desktop_settings_nav_selected') :
+        (this.hoveredChipId === key ? $r('app.color.desktop_surface_hover') : Color.Transparent))
       .hoverEffect(HoverEffect.None)
       .focusBox(desktopFocusBox())
       .focusOnTouch(false)
@@ -1188,23 +1189,24 @@ export struct SettingsPane {
             .fontColor($r('sys.color.font_secondary'))
             .width('100%')
         }
-        Row({ space: 8 }) {
+        // WebUI SegmentedControl.module.css:11-69：轨道 interactive-bg-hover（`desktop_surface_hover`）、
+        // 选中块 bg-layer-1（`desktop_surface_layer1`）+ label-primary 字、未选 label-secondary 字。
+        Row({ space: 2 }) {
           Button($r('app.string.desktop_plugin_fields_native'), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginViewNative').height(32).fontSize(12).focusOnTouch(false)
             .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .enabled(this.nativePluginFieldsAvailable())
-            .backgroundColor(this.useNativePluginFields() ? $r('sys.color.brand') : Color.Transparent)
-            .border({ width: this.useNativePluginFields() ? 0 : 0.5, color: $r('app.color.workspace_border') })
-            .fontColor(this.useNativePluginFields() ? Color.White : $r('sys.color.font_primary'))
+            .backgroundColor(this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+            .fontColor(this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
             .onClick((): void => { this.pluginInterfaceNative = true; })
           Button($r('app.string.desktop_plugin_fields_web'), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginViewWeb').height(32).fontSize(12).focusOnTouch(false)
             .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-            .backgroundColor(!this.useNativePluginFields() ? $r('sys.color.brand') : Color.Transparent)
-            .border({ width: !this.useNativePluginFields() ? 0 : 0.5, color: $r('app.color.workspace_border') })
-            .fontColor(!this.useNativePluginFields() ? Color.White : $r('sys.color.font_primary'))
+            .backgroundColor(!this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+            .fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
             .onClick((): void => { this.pluginInterfaceNative = false; })
-        }
+        }.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))
+          .alignItems(VerticalAlign.Center)
         .width('100%')
         if (!this.nativePluginFieldsAvailable()) {
           Text($r('app.string.desktop_plugin_fields_empty'))

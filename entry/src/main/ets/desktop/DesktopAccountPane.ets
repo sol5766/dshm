@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { getNumber, getRecord, getString } from 'connection';
@@ -7,7 +8,7 @@ import { desktopAccountLocale, desktopAccountMetadata } from './DesktopAccountCl
 import { desktopAccountAuthorizeLink, desktopAccountCallbackAllowed } from './DesktopAccountAuthorization';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopLoadingOutline } from './DesktopLoadingOutline';
-import { Fs, HarmonyColor, Radius } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 
 const FALLBACK_DELAY_MS: number = 600;
@@ -36,23 +37,23 @@ export struct DesktopAccountPane {
   onAddKey: () => void = (): void => {};
   onState: (state: Object) => void = (_state: Object): void => {};
 
-  @State private status: string = '';
-  @State private phase: string = '';
+  @State @Watch('feedbackChanged') private status: string = '';
+  @State @Watch('feedbackChanged') private phase: string = '';
   @State private attemptId: string = '';
   @State private authorize: string = '';
   @State private expiresAt: number = 0;
   @State private errorCode: string = '';
   @State private busy: boolean = false;
-  @State private failure: string = '';
+  @State @Watch('feedbackChanged') private failure: string = '';
   @State private localSignInFailed: boolean = false;
   @State private fallbackFailed: boolean = false;
   @State private browserFailure: boolean = false;
   @State private copyResult: string = '';
   @State private authorizationAvailable: boolean = false;
   @State private signOutImpact: DesktopAccountSignOutImpact | '' = '';
-  @State private signOutFailed: boolean = false;
-  @State private stateReadFailed: boolean = false;
-  @State private retryingState: boolean = false;
+  @State @Watch('feedbackChanged') private signOutFailed: boolean = false;
+  @State @Watch('feedbackChanged') private stateReadFailed: boolean = false;
+  @State @Watch('feedbackChanged') private retryingState: boolean = false;
 
   private signOutImpactChecking: boolean = false;
   private escapeHeld: boolean = false;
@@ -75,6 +76,58 @@ export struct DesktopAccountPane {
   private copyRequest: number = 0;
   private browserRequest: number = 0;
   private stopWatch?: () => void;
+  private lastFeedback: string = '';
+
+  /** 登录/退出失败、等待态单次动态播报（SDK 无 live region，用官方 announce 事件）。 */
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private announceFeedback(key: string, message: ResourceStr): void {
+    if (key === this.lastFeedback) { return; }
+    this.lastFeedback = key;
+    this.announce(message);
+  }
+
+  private feedbackChanged(): void {
+    if (this.failure) { this.announceFeedback('failure:' + this.failure, this.failure); return; }
+    if (this.signOutFailed) {
+      this.announceFeedback('signout', $r('app.string.desktop_account_sign_out_failed'));
+      return;
+    }
+    if (this.stateUnconfirmed()) {
+      this.announceFeedback(this.retryingState ? 'state-retry' : 'state-failed',
+        this.retryingState ? $r('app.string.desktop_account_settings_loading') :
+          $r('app.string.desktop_account_sign_out_failed'));
+      return;
+    }
+    if (this.phase === 'failed') {
+      this.announceFeedback('phase-failed', $r('app.string.desktop_account_login_failed'));
+      return;
+    }
+    if (this.phase === 'expired') {
+      this.announceFeedback('phase-expired', $r('app.string.desktop_account_login_expired'));
+      return;
+    }
+    if (this.waitingForSignIn()) {
+      this.announceFeedback('waiting', $r('app.string.desktop_account_login_waiting'));
+      return;
+    }
+    if (this.status.length === 0 && !this.signOutMode) {
+      this.announceFeedback('loading', $r('app.string.desktop_account_settings_loading'));
+      return;
+    }
+    this.lastFeedback = '';
+  }
 
   aboutToAppear(): void {
     this.active = true;
@@ -95,6 +148,7 @@ export struct DesktopAccountPane {
     clearTimeout(this.authorizationTimer);
     this.invalidateAuthorizationFeedback();
     this.authorizationAvailable = false;
+    this.lastFeedback = '';
   }
 
   private dismissRequested(): void { if (this.active) { this.dismiss(); } }
@@ -487,9 +541,10 @@ export struct DesktopAccountPane {
         (): void => { this.dismiss(); })
       if (this.stateUnconfirmed()) {
         // 同 SignInDialog.module.css:10-12：主按钮 r12。
-        Button($r('app.string.desktop_account_sign_out_retry'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+        Button($r('app.string.desktop_account_sign_out_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopAccountRetryState').constraintSize({ minWidth: 72, maxWidth: '100%' }).height(36).borderRadius(Radius.M)
-          .fontSize(Fs.SECONDARY).fontColor(HarmonyColor.ON_BRAND_TEXT)
+          .fontSize(Fs.SECONDARY).backgroundColor($r('app.color.desktop_action_fill'))
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           .enabled(!this.busy && !this.retryingState).focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.retryState(); })
       }
@@ -532,8 +587,8 @@ export struct DesktopAccountPane {
         .width('100%').height('100%').borderRadius(Radius.M).backgroundColor(Color.Transparent)
         .enabled(false).focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_account_continue_in_browser')).hoverEffect(HoverEffect.Auto)
-      DesktopLoadingOutline()
-    }.width(72).height(36).borderRadius(Radius.M).backgroundColor($r('sys.color.brand'))
+      DesktopLoadingOutline({ tint: $r('app.color.desktop_surface_label_primary_foreground') })
+    }.width(72).height(36).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_action_fill'))
   }
 
   @Builder
@@ -555,8 +610,10 @@ export struct DesktopAccountPane {
         // 同 SignInDialog.module.css:10-12：主按钮 r12。
         Button(this.failedSignIn() || this.phase === 'expired' ?
           $r('app.string.desktop_account_retry') : $r('app.string.desktop_account_sign_in'),
-          { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopAccountSignIn')
-          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor(HarmonyColor.ON_BRAND_TEXT)
+          { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopAccountSignIn')
+          .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY)
+          .backgroundColor($r('app.color.desktop_action_fill'))
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           .enabled(!this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
             (!this.activeAttempt() || this.failedSignIn()))
           .focusOnTouch(false).focusBox(desktopFocusBox())

@@ -638,11 +638,13 @@ function checkComposerSubmitHover(texts, problems) {
   }
 
   // 禁用优先 + tabBar 材质态 + 指针门 + hover 档 + 品牌回退，五段必须同一条底色表达式。
-  const paint = /this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.composer_selector_fill'\)\s*:\s*\(\s*inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('sys\.color\.brand'\)\s*\)\s*\)/;
+  // R11-4（D10-03）：回退取 `desktop_state_business_primary`（WebUI InputBar.module.css:392-405
+  // `.primary { background: var(--dsw-alias-button-info-fill) }` = state-business-primary #4176E6/#7AAAFF）。
+  const paint = /this\.primaryShowsDisabledStyle\(\)\s*\?\s*\$r\('app\.color\.composer_selector_fill'\)\s*:\s*\(\s*inTabBar\s*&&\s*this\.composerSendMaterial !== undefined\s*\?\s*Color\.Transparent\s*:\s*\(\s*this\.hoverPointer\s*&&\s*this\.hoveredControl === 'composerSubmit'\s*\?\s*\$r\('app\.color\.desktop_composer_submit_hover'\)\s*:\s*\$r\('app\.color\.desktop_state_business_primary'\)\s*\)\s*\)/;
   if (!paint.test(block)) {
     problems.push(`✗ ${rel}：提交钮底色契约不全（应为「禁用→composer_selector_fill；`
       + 'tabBar 材质态→Color.Transparent；指针 hover→desktop_composer_submit_hover；'
-      + '否则 sys.color.brand」）');
+      + '否则 desktop_state_business_primary」）');
   }
 
   // 材质保护：与基线一致——只在 tabBar 且未禁用时挂品牌材质，hover 不改材质。
@@ -656,8 +658,8 @@ function checkComposerSubmitHover(texts, problems) {
       + '（沉浸分支必须保持基线，不随 hover 换 tint）');
   }
 
-  if (!text.includes("private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));")) {
-    problems.push(`✗ ${rel}：提交钮常驻材质 tint 未取 \`sys.color.brand\`（品牌实底被别的色洗掉）`);
+  if (!text.includes("private readonly composerSendMaterial = composerButtonMaterial($r('app.color.desktop_state_business_primary'));")) {
+    problems.push(`✗ ${rel}：提交钮常驻材质 tint 未取 \`desktop_state_business_primary\`（品牌实底被别的色洗掉）`);
   }
   if (text.includes('private readonly composerSendMaterialHover')) {
     problems.push(`✗ ${rel}：残留 \`composerSendMaterialHover\` 字段（沉浸分支应回基线，不新增 tint）`);
@@ -1467,7 +1469,7 @@ function selfTest(sourceRoot) {
       name: '㉒d 提交钮品牌回退被 wash 覆盖（品牌蓝被洗淡）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        "$r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand')",
+        "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')",
         "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_surface_hover')"),
     },
     {
@@ -1487,10 +1489,10 @@ function selfTest(sourceRoot) {
         + "                    this.composerAddMaterialHover : this.composerSendMaterial) : undefined)"),
     },
     {
-      name: '㉒g 提交钮常驻材质 tint 被换掉（不再是 sys.color.brand）',
+      name: '㉒g 提交钮常驻材质 tint 被换掉（不再是 desktop_state_business_primary）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        "composerButtonMaterial($r('sys.color.brand'))",
+        "composerButtonMaterial($r('app.color.desktop_state_business_primary'))",
         "composerButtonMaterial($r('app.color.desktop_surface_hover'))"),
     },
     {

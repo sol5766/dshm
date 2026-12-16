@@ -11,14 +11,15 @@ function outputColor(color?: string): ResourceColor {
     case 'var(--dsw-alias-label-tertiary)': return $r('sys.color.font_tertiary');
     case 'var(--dsw-alias-state-error-primary)': return $r('app.color.desktop_state_error_primary');
     case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');
-    case 'var(--dsw-alias-state-success-primary)':
-    case 'var(--dsw-alias-state-success-secondary)': return $r('app.color.desktop_diff_add_count');
+    case 'var(--dsw-alias-state-success-primary)': return $r('app.color.desktop_state_success_primary');
+    case 'var(--dsw-alias-state-success-secondary)': return $r('app.color.desktop_state_success_secondary');
     case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');
-    case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');
-    case 'var(--dsw-alias-state-business-primary)': return $r('sys.color.brand');
-    case 'var(--dsw-static-blue-400)': return '#6C85FF';
-    case 'var(--dsw-static-blue-500)': return '#4D6BFE';
-    case 'var(--dsw-static-blue-600)': return '#3156E9';
+    case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');
+    case 'var(--dsw-alias-state-business-primary)': return $r('app.color.desktop_state_business_primary');
+    // design-platform.css:6,14,17 static-blue-400/500/600 = rgb(96,165,250)/rgb(59,130,246)/rgb(37,99,235)。
+    case 'var(--dsw-static-blue-400)': return '#60A5FA';
+    case 'var(--dsw-static-blue-500)': return '#3B82F6';
+    case 'var(--dsw-static-blue-600)': return '#2563EB';
   }
   if (color?.startsWith('rgb(')) {
     const channels = color.slice(4, -1).split(',').map((channel: string): number => Number(channel.trim()));

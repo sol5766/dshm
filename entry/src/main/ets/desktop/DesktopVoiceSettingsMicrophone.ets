@@ -8,6 +8,7 @@ import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
 import { readDesktopVoiceMicrophone, saveDesktopVoiceMicrophone } from './DesktopVoiceSettingsPreferences';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const MICROPHONE_PERMISSION: Permissions = 'ohos.permission.MICROPHONE';
 const SEGMENTS: number[] = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -234,6 +235,7 @@ export struct DesktopVoiceSettingsMicrophone {
           }
         }.height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 }).systemMaterial(controlMaterial())
           .key('desktopVoiceMicrophone').enabled(!this.saving && this.context !== undefined)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityDescription($r('app.string.desktop_voice_input_device'))
           .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
       }.width('100%')
@@ -244,7 +246,8 @@ export struct DesktopVoiceSettingsMicrophone {
         Row({ space: 8 }) {
           Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
           Button($r('app.string.desktop_voice_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopVoicePreviewRetry').onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopVoicePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

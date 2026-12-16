@@ -22,6 +22,7 @@ export struct DesktopTimelineProgressBar {
   @State private selected: string = '';
   @State private expanded: boolean = false;
   @State private dismissed: boolean = false;
+  @State private stripeWidth: number = 0;
   private timer: number = -1;
   private leaveTimer: number = -1;
   private pointerPart: string = '';
@@ -183,15 +184,30 @@ export struct DesktopTimelineProgressBar {
       .hitTestBehavior(HitTestMode.None)
   }
 
+  // WebUI timeline.css:99 `repeating-linear-gradient(135deg, stripe 0 3px, bg-base 3px 6px)`：固定 3px 亮/3px 暗、
+  // 6px 节距，与条宽无关。ArkUI repeating linearGradient 的 stop 只接受 [0,1] 比例，所以按 barriers 段实测宽度换算
+  // CSS 渐变线长 L = (W + H) * sin45°，令 3px → 3/L、6px → 6/L（repeating 以上一组 stop 的终点为周期）。
+  private stripeStops(): Array<[ResourceColor, number]> {
+    const stripe: ResourceColor = $r('app.color.desktop_timeline_blocked_stripe');
+    const canvas: ResourceColor = $r('app.color.workspace_canvas');
+    const length = Math.max(1, (this.stripeWidth + this.thickness) * Math.SQRT1_2);
+    const half = Math.min(0.5, 3 / length);
+    const full = Math.min(1, 6 / length);
+    return [[stripe, 0], [stripe, half], [canvas, half], [canvas, full]];
+  }
+
   @Builder
   private Segment(id: string, fraction: number, color: Resource) {
     if (fraction > 0) {
       Row().key('desktopTimelineProgressSegment-' + id).width((fraction * 100) + '%').height('100%')
         .backgroundColor(color).accessibilityLevel('no')
-        .linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: [
-          [$r('app.color.desktop_timeline_blocked_stripe'), 0], [$r('app.color.desktop_timeline_blocked_stripe'), 0.04],
-          [$r('app.color.workspace_canvas'), 0.04], [$r('app.color.workspace_canvas'), 0.08]
-        ] } : undefined)
+        .linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: this.stripeStops() } : undefined)
+        .onAreaChange((_old: Area, area: Area): void => {
+          if (id === 'blocked') {
+            const width = Number(area.width);
+            if (Number.isFinite(width) && width > 0 && width !== this.stripeWidth) { this.stripeWidth = width; }
+          }
+        })
         .onHover((hovered: boolean): void => { this.hoverPart(id, hovered); })
         .onClick((): void => { this.tapPart(id); }).hoverEffect(HoverEffect.None)
     }

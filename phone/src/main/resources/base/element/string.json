@@ -1047,6 +1047,34 @@
     {
       "name": "phone_bg_transfer_action_off",
       "value": "关闭"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "工作区-"
+    },
+    {
+      "name": "desktop_webapp_cloud_disabled",
+      "value": "云同步功能开发中，后续开放"
+    },
+    {
+      "name": "desktop_webapp_sync_failed",
+      "value": "同步失败：%s"
+    },
+    {
+      "name": "desktop_webapp_sync_unknown_error",
+      "value": "未知错误"
+    },
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "原生目录选择器不可用（桥 __DSHM_BRIDGES__.startPick 未注册）"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "目录选择超时（未收到系统选择器结果）"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "目录选择器未能启动（状态：%s）"
     }
   ]
 }

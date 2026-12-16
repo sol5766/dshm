@@ -1047,6 +1047,34 @@
     {
       "name": "perm_privacy_window_reason",
       "value": "Block screenshots and screen recording of sessions so session content cannot be captured"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "Workspace-"
+    },
+    {
+      "name": "desktop_webapp_cloud_disabled",
+      "value": "Cloud sync is in development and will be available later"
+    },
+    {
+      "name": "desktop_webapp_sync_failed",
+      "value": "Sync failed: %s"
+    },
+    {
+      "name": "desktop_webapp_sync_unknown_error",
+      "value": "Unknown error"
+    },
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "Native folder picker is unavailable (bridge __DSHM_BRIDGES__.startPick is not registered)"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "Folder selection timed out (no result from the system picker)"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "Folder picker could not start (state: %s)"
     }
   ]
 }

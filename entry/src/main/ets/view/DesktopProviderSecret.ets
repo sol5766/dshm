@@ -1,5 +1,6 @@
 import { Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** WebUI `.keyToggle:focus-visible`（ModelsSection.module.css:1157-1160）：2px focus-ring 内描边。 */
 const SECRET_FOCUS_RING_WIDTH: number = 2;
@@ -79,6 +80,7 @@ export struct DesktopProviderSecret {
           .border({ width: this.toggleFocused ? SECRET_FOCUS_RING_WIDTH : 0,
             color: $r('app.color.desktop_surface_focus_ring') })
           .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText(this.revealed ? $r('app.string.desktop_deepseek_setup_key_hide') :
             $r('app.string.desktop_deepseek_setup_key_reveal')).accessibilitySelected(this.revealed)
           .onFocus((): void => { this.toggleFocused = true; })

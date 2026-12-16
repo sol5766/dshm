@@ -132,7 +132,7 @@ function judge(t) {
     need('overview', "if (status === 'blocked') { return $r('app.color.desktop_surface_warn_tint'); }", '状态 Tag warn 底');
     need('overview', "if (status === 'retired') { return $r('sys.color.font_tertiary'); }", '状态 Tag retired 字色');
     need('overview', "return $r('app.color.composer_selector_fill');", '状态 Tag neutral 底 bg-module-platform');
-    needRe('overview', /Row\(\{ space: 14 \}\) \{[\s\S]{0,700}?\.lineHeight\(DESKTOP_TL_OVERVIEW_PERCENT_LINE\)\.letterSpacing\(-0\.84\)/,
+    needRe('overview', /Row\(\{ space: 14 \}\) \{[\s\S]{0,900}?\.lineHeight\(DESKTOP_TL_OVERVIEW_PERCENT_LINE\)\.letterSpacing\(-0\.84\)/,
       '百分比行 gap 14 + 28/34/-0.03em');
     need('overview', "Span(desktopTimelinePercent(this.tree?.progress ?? 0, this.decimals)).fontSize(28)", '百分比 28');
     need('overview', "Span('%').fontSize(16)", '% 16');
@@ -141,7 +141,8 @@ function judge(t) {
     need('overview', ".padding({ left: 16, right: 16, top: 14, bottom: 14 })", '卡内距 14/16');
     need('overview', '.borderRadius(Radius.M)', '卡圆角 12');
     need('overview', ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })", '卡描边 border-l1');
-    need('overview', "}.width('100%').margin({ bottom: 16 })", '标题行下边距 16');
+    need('overview', "}.width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 16 })", '标题行顶对齐 + 下边距 16');
+    need('overview', "Span('\\u200A').fontSize(16).accessibilityLevel('no') // 1px 间距（timeline.css:91）", '百分比 % 前 1px 间距（R11-3）');
   }
 
   // ── D. R8-4 #3 / R8-8 D8-07 Timeline 进度条 ──────────────────────────────────
@@ -318,8 +319,11 @@ function judge(t) {
     need('files', ".id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))", '预览错误 secondary');
     absent('files', 'sys.color.warning', 'DesktopFilesPane 不得残留 sys.color.warning');
 
-    need('schedule', ".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))",
-      '日程页签选中 business/未选 secondary');
+    need('schedule', ".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))",
+      '日程页签选中 business/未选 label-tertiary（R11-3 修正 R9-9 回归）');
+    // R11-3（D10-15）：日程筛选页签 active 底为 interactive-bg-hover（desktop_surface_hover），非系统 comp_background_tertiary。
+    need('schedule', ".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '日程筛选页签选中底 hover 令牌');
+    absent('schedule', 'sys.color.comp_background_tertiary', '日程筛选页签不得残留系统 tertiary 底');
     need('schedule', "Divider().strokeWidth(2).width('100%').color(selected ? $r('app.color.desktop_state_business_primary') : Color.Transparent)",
       '日程页签底线 business-primary');
     absent('schedule', 'sys.color.brand', 'SchedulePane 不得残留 sys.color.brand');
@@ -334,8 +338,17 @@ function judge(t) {
     // 概览卡 3% 状态底、报告行 6%/30% 混合、blocked 22% 条纹由新令牌承载。
     need('overview', "if (status === 'retired') { return Color.Transparent; }", 'retired 状态 Tag 无底保持');
     need('overview', ".backgroundColor(this.statusBackground())", '概览卡 3% 状态底');
-    need('progress', ".linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: [\n          [$r('app.color.desktop_timeline_blocked_stripe'), 0], [$r('app.color.desktop_timeline_blocked_stripe'), 0.04],\n          [$r('app.color.workspace_canvas'), 0.04], [$r('app.color.workspace_canvas'), 0.08]\n        ] } : undefined)",
-      'blocked 22% 条纹令牌');
+    // R10-2 #15 / D10-17：blocked 段固定 3px/3px（6px 节距）条纹；比例 stop 由实测宽度换算（stripeStops），
+    // 不再写死 0.04/0.08（会随条宽伸缩）。
+    need('progress', ".linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: this.stripeStops() } : undefined)",
+      'blocked 条纹走 stripeStops（固定节距）');
+    need('progress', "const stripe: ResourceColor = $r('app.color.desktop_timeline_blocked_stripe');", 'blocked 条纹第一色（22% 混色令牌）');
+    need('progress', "const canvas: ResourceColor = $r('app.color.workspace_canvas');", 'blocked 条纹第二色 bg-base');
+    need('progress', "const length = Math.max(1, (this.stripeWidth + this.thickness) * Math.SQRT1_2);", '条纹节距按渐变线长换算');
+    need('progress', "const half = Math.min(0.5, 3 / length);\n    const full = Math.min(1, 6 / length);", '固定 3px/6px 节距');
+    need('progress', "return [[stripe, 0], [stripe, half], [canvas, half], [canvas, full]];", 'stripeStops 返回值');
+    need('progress', ".onAreaChange((_old: Area, area: Area): void => {\n          if (id === 'blocked') {", 'blocked 段实测宽度');
+    absent('progress', "0.04], [$r('app.color.workspace_canvas'), 0.04], [$r('app.color.workspace_canvas'), 0.08]", '不得回退比例 stop 0.04/0.08');
     // R8-2 B 项 Ruler 层级/焦点环不回退
     if (count(t.ruler, 'focusBox(desktopFocusBox())') !== 6) {
       problems.push('\u2717 ruler: R8-2 B 项焦点环应保持 6 处');
@@ -398,7 +411,8 @@ if (process.argv.includes('--self-test')) {
     ['mic', (t) => t.replace("Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))", "Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))"), /设备不可用提示|不得残留 workspace_status_error/],
     ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /分隔\/工作簿问题块 warning 底/],
     ['files', (t) => t.replace("Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')", "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')"), /分隔预览提示/],
-    ['schedule', (t) => t.replace(".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))", ".fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))"), /日程页签选中/],
+    ['schedule', (t) => t.replace(".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))", ".fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_secondary'))"), /日程页签选中/],
+    ['schedule', (t) => t.replace(".backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)", ".backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)"), /日程筛选页签选中底/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

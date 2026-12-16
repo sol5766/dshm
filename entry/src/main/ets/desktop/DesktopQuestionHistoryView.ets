@@ -5,6 +5,7 @@ import type { DesktopQuestionOption } from './DesktopInteractions';
 import type { DesktopTypography } from './DesktopTheme';
 import { desktopQuestionHistoryAnswerValues, desktopQuestionHistoryClipboardText } from './DesktopQuestionHistory';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import type { DesktopQuestionHistoryAnswer, DesktopQuestionHistoryOption, DesktopQuestionHistoryQuestion,
   DesktopQuestionHistoryRow } from './DesktopQuestionHistory';
@@ -97,7 +98,7 @@ export struct DesktopQuestionHistoryView {
       Image(icon).width(size).height(size).supportSvg2(true).draggable(false)
         .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
     }.key(id).width(28).height(28).padding(0).borderRadius(7).backgroundColor(Color.Transparent)
-      .focusOnTouch(false).accessibilityText(label).accessibilityDescription(description).enabled(enabled).onClick(action).hoverEffect(HoverEffect.Auto)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label).accessibilityDescription(description).enabled(enabled).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder

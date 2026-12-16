@@ -59,6 +59,8 @@ export interface DesktopSubagentRoute {
 export interface DesktopSubagentAuthorization {
   enabled: boolean;
   routes: DesktopSubagentRoute[];
+  /** WebUI `SubagentModelSelectionCardState.defaultModel`：父智能体未指定时的默认路由；缺省表示继承。 */
+  defaultRoute?: DesktopSubagentRoute;
   revision: number;
 }
 
@@ -73,6 +75,8 @@ export interface DesktopSubagentModel {
 export interface DesktopSubagentModelGroup {
   key: string;
   title: string;
+  /** WebUI `candidate.available === false` 分组的标题按语言取资源，不由模型层写死中文。 */
+  unavailable: boolean;
   models: DesktopSubagentModel[];
 }
 
@@ -163,12 +167,25 @@ export function desktopSubagentAuthorization(document?: DesktopPluginDocument): 
       routes.push(route);
     }
   }
-  return { enabled: getBoolean(document?.value, 'enabled') === true, routes: routes, revision: document?.revision ?? -1 };
+  const storedDefault = getRecord(document?.value, 'defaultModel');
+  const defaultProvider = getString(storedDefault, 'provider') ?? '';
+  const defaultModel = getString(storedDefault, 'model') ?? '';
+  const defaultRoute: DesktopSubagentRoute | undefined = defaultProvider && defaultModel ?
+    { provider: defaultProvider, model: defaultModel } : undefined;
+  return { enabled: getBoolean(document?.value, 'enabled') === true, routes: routes,
+    defaultRoute: defaultRoute, revision: document?.revision ?? -1 };
+}
+
+export function desktopSubagentSameRoute(left: DesktopSubagentRoute | undefined,
+  right: DesktopSubagentRoute | undefined): boolean {
+  if (left === undefined || right === undefined) { return left === undefined && right === undefined; }
+  return left.provider === right.provider && left.model === right.model;
 }
 
 export function sameDesktopSubagentAuthorization(left: DesktopSubagentAuthorization,
   right: DesktopSubagentAuthorization): boolean {
   if (left.enabled !== right.enabled || left.routes.length !== right.routes.length) { return false; }
+  if (!desktopSubagentSameRoute(left.defaultRoute, right.defaultRoute)) { return false; }
   const keys = new Set(right.routes.map(desktopSubagentRouteKey));
   return left.routes.every((route: DesktopSubagentRoute): boolean => keys.has(desktopSubagentRouteKey(route)));
 }
@@ -184,7 +201,7 @@ export function desktopSubagentModelGroups(catalog: ModelOption[], stored: Deskt
     shown.add(key);
     let group = groups.get(route.provider);
     if (group === undefined) {
-      group = { key: 'provider:' + route.provider, title: option.providerName, models: [] };
+      group = { key: 'provider:' + route.provider, title: option.providerName, unavailable: false, models: [] };
       groups.set(route.provider, group);
     }
     group.models.push({ route: route, name: option.modelName, providerName: option.providerName, key: key, available: true });
@@ -198,7 +215,7 @@ export function desktopSubagentModelGroups(catalog: ModelOption[], stored: Deskt
   }
   const result = Array.from(groups.values());
   if (unavailable.length > 0) {
-    result.push({ key: 'unavailable', title: '已保存但当前不可用', models: unavailable });
+    result.push({ key: 'unavailable', title: '已保存但当前不可用', unavailable: true, models: unavailable });
   }
   for (const group of result) {
     // ArkUI retains a keyed group's builder until its id changes. Selection is observed separately.

@@ -786,7 +786,7 @@ export struct DesktopDelimitedPreview {
         this.VirtualColumns(row, this.pinnedColumns, true)
       }.width(this.rowHeaderWidth() + this.columnOffset(this.pinnedColumns.length)).height(this.bandHeight(row))
         .justifyContent(FlexAlign.Start).offset({ x: this.scrollX }).zIndex(1)
-        .border({ width: { right: this.pinnedColumns.length > 0 ? 0.5 : 0 }, color: '#b5b5b5' })
+        .border({ width: { right: this.pinnedColumns.length > 0 ? 0.5 : 0 }, color: $r('app.color.workspace_border') })
     }.width(this.measuredWidth()).height(this.bandHeight(row))
   }
 
@@ -845,7 +845,7 @@ export struct DesktopDelimitedPreview {
                 this.GridBand(row)
               }, (row: number): string => String(row))
             }.width(this.measuredWidth()).height(this.pinnedHeight).clip(true)
-              .border({ width: { bottom: 0.5 }, color: '#b5b5b5' })
+              .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
           }
           List({ scroller: this.vertical }) {
             LazyForEach(this.data, (row: number): void => {

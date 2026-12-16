@@ -295,7 +295,10 @@ export struct DesktopInteractionPane {
       // state-warn-tertiary 底 + state-warn-primary 字（14/20），前置 10px StateDot 槽内 6px 圆点。
       Row({ space: 8 }) {
         Stack({ alignContent: Alignment.Center }) {
-          Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))
+          // WebUI PlanReviewPanel.module.css:29-39 `.strip` 恒为 state-warn-tertiary 底 + state-warn-primary
+          // 字/点，无独立 locked 色；锁定态圆点用随包语义 font_tertiary 弱化（不用 OpenHarmony 内部色）。
+          Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.font_tertiary') :
+            $r('app.color.desktop_state_warn_primary'))
         }.width(10).height(10).accessibilityLevel('no')
         Text($r('app.string.desktop_plan_review_heading')).fontSize(Fs.SECONDARY)
           .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_state_warn_primary'))
@@ -809,6 +812,9 @@ export struct DesktopInteractionPane {
         .layoutWeight(1).constraintSize({ minHeight: question.options.length > 0 ? 24 : 48, maxHeight: 144 })
         .padding(0).backgroundColor(Color.Transparent).fontSize(Fs.SECONDARY).lineHeight(24)
         .key('desktopQuestionCustom').id(this.customFocusId()).enabled(!this.questionLocked())
+        // QuestionComposer.tsx:176-185,636：textarea 属于问题标题 aria-labelledby 组。
+        .accessibilityText($r('app.string.desktop_question_input'))
+        .accessibilityDescription(this.request?.questions[this.questionIndex]?.prompt ?? question.prompt)
         .enterKeyType(this.isLast() ? EnterKeyType.Send : EnterKeyType.Next)
         .onAppear((): void => { this.focusCustom(question); })
         .onFocus((): void => {

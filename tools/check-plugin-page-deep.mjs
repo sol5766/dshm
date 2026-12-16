@@ -264,7 +264,8 @@ const CHECKS = [
       'pageInfoOpen',
       'desktop_plugin_refresh_count',
       'desktop_plugin_install_task',
-      'dsh_reference_menu_plus_inverse'
+      'dsh_reference_menu_plus',
+      'desktop_surface_label_primary_foreground'
     ]),
     from: 'desktopPluginPageInfo',
     to: 'desktopPluginOldPageInfo'

@@ -4,6 +4,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { controlMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const DETAILS_BUTTON_ID: string = 'desktopRecommendationsInfo';
 const DETAILS_POPUP_ID: string = 'desktopRecommendationsDetailsPopup';
@@ -216,6 +217,7 @@ export struct DesktopRecommendationPreference {
         .draggable(false).accessibilityLevel('no')
     }.key(DETAILS_BUTTON_ID).id(DETAILS_BUTTON_ID).width(20).height(20).padding(0).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_recommendations_details_label')).accessibilitySelected(this.detailsOpen)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onHover((hovered: boolean): void => { this.hoverDetails(hovered); })
       .onFocus((): void => { this.buttonFocused = true; })
       .onBlur((): void => {

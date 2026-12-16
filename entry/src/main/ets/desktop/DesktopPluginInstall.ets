@@ -247,6 +247,11 @@ export class DesktopPluginInstall {
       this.phase === 'cancelling' || this.phase === 'unconfirmed';
   }
 
+  /** WebUI `InstallState.confirmed !== undefined`（从市场/目录已确认条目打开并直接安装）：无表单可退回。 */
+  confirmed(): boolean {
+    return this.catalogSelection;
+  }
+
   canCancel(): boolean {
     return this.active && this.requested.length > 0 && this.cancellingRequest !== this.requested &&
       (this.phase === 'starting' || this.phase === 'running' || this.phase === 'unconfirmed');
@@ -421,7 +426,8 @@ export class DesktopPluginInstall {
   }
 
   canChangeFailedRegistry(): boolean {
-    return this.active && this.phase === 'failed' && this.registryFailure && this.pendingBuilds.length === 0;
+    return this.active && this.phase === 'failed' && this.registryFailure && this.pendingBuilds.length === 0 &&
+      !this.catalogSelection;
   }
 
   changeFailedRegistry(): boolean {

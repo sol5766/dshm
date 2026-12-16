@@ -3,6 +3,7 @@ import { DESKTOP_CUA_BUNDLE, DesktopCuaPermissionModel, emptyDesktopCuaPermissio
 import type { DesktopCuaGrant, DesktopCuaPermissionView, DesktopCuaPrivilege, DesktopCuaResult } from './DesktopCuaPermissionModel';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopFocusBox } from './DesktopFocus';
+import { accessibility } from '@kit.AccessibilityKit';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -13,12 +14,66 @@ export struct DesktopCuaPermissionSettings {
   @Prop @Watch('scopeChanged') managing: boolean = false;
   @Prop localePreference: string = 'system';
   @StorageProp('dshDesktopVoiceForeground') @Watch('foregroundChanged') private foreground: boolean = true;
-  @State private view: DesktopCuaPermissionView = emptyDesktopCuaPermissionView();
-  @State private defaultError: ResourceStr = '';
-  @State private persistentError: ResourceStr = '';
+  @State @Watch('announceFeedback') private view: DesktopCuaPermissionView = emptyDesktopCuaPermissionView();
+  @State @Watch('announceFeedback') private defaultError: ResourceStr = '';
+  @State @Watch('announceFeedback') private persistentError: ResourceStr = '';
   private active: boolean = false;
   private model?: DesktopCuaPermissionModel;
   private owner?: DesktopHostActions;
+  private lastFeedback: string = '';
+
+  /** PermissionPanel.tsx:89,111,257-258,318 `role="alert"`：失败/错误单次动态播报（SDK 无 live region）。 */
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private announceKey(key: string, message: ResourceStr): void {
+    if (key === this.lastFeedback) { return; }
+    this.lastFeedback = key;
+    this.announce(message);
+  }
+
+  private announceFeedback(): void {
+    if (this.defaultError !== '') {
+      this.announceKey(this.feedbackKey(this.defaultError), this.defaultError);
+      return;
+    }
+    if (this.persistentError !== '') {
+      this.announceKey(this.feedbackKey(this.persistentError), this.persistentError);
+      return;
+    }
+    const view = this.view;
+    if (view.providerError) {
+      this.announceKey('provider:' + view.providerError, $r('app.string.desktop_cua_perm_provider_lookup_failed', view.providerError));
+      return;
+    }
+    if (view.systemError) {
+      this.announceKey('system:' + view.systemError, $r('app.string.desktop_cua_perm_query_failed', view.systemError));
+      return;
+    }
+    if (view.applicationsError) {
+      this.announceKey('apps:' + view.applicationsError, $r('app.string.desktop_cua_perm_applications_failed', view.applicationsError));
+      return;
+    }
+    if (view.iconsError) {
+      this.announceKey('icons:' + view.iconsError, $r('app.string.desktop_cua_perm_icons_failed', view.iconsError));
+      return;
+    }
+    this.lastFeedback = '';
+  }
+
+  private feedbackKey(value: ResourceStr): string {
+    return typeof value === 'string' ? 's:' + value : 'r:' + String(value.id);
+  }
 
   aboutToAppear(): void {
     this.active = true;
@@ -37,6 +92,7 @@ export struct DesktopCuaPermissionSettings {
     this.view = emptyDesktopCuaPermissionView();
     this.defaultError = '';
     this.persistentError = '';
+    this.lastFeedback = '';
   }
 
   private scopeChanged(): void {
@@ -79,6 +135,23 @@ export struct DesktopCuaPermissionSettings {
 
   private configurationWritable(defaultPreset: boolean): boolean {
     return (defaultPreset ? this.view.preset?.writable : this.view.runtime?.writable) === true;
+  }
+
+  private statusDescription(defaultPreset: boolean): Resource {
+    if (this.configured(defaultPreset)) {
+      return defaultPreset ? $r('app.string.desktop_cua_perm_default_set') :
+        $r('app.string.desktop_cua_perm_persistent_set');
+    }
+    if (!this.configurationAvailable(defaultPreset)) {
+      return defaultPreset ? $r('app.string.desktop_cua_perm_default_unavailable') :
+        $r('app.string.desktop_cua_perm_persistent_unavailable');
+    }
+    if (!this.configurationWritable(defaultPreset)) {
+      return defaultPreset ? $r('app.string.desktop_cua_perm_default_read_only') :
+        $r('app.string.desktop_cua_perm_persistent_read_only');
+    }
+    return defaultPreset ? $r('app.string.desktop_cua_perm_default_confirm') :
+      $r('app.string.desktop_cua_perm_persistent_confirm');
   }
 
   private async configure(defaultPreset: boolean): Promise<void> {
@@ -165,17 +238,21 @@ export struct DesktopCuaPermissionSettings {
           this.BodyText(defaultPreset ? $r('app.string.desktop_cua_perm_default_body') :
             $r('app.string.desktop_cua_perm_persistent_body'))
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        Button({
-          buttonStyle: this.configured(defaultPreset) ? ButtonStyleMode.NORMAL : ButtonStyleMode.EMPHASIZED
-        }) {
+        // WebUI 主按钮 button-primary-fill / label-primary-foreground（亮 #0F1115/#FFF，暗 #F9FAFB/#0F1115）；
+        // 已设置态为 outline（透明底 + 0.5 描边），不再用系统 EMPHASIZED 蓝。
+        Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
           Text(defaultPreset
             ? (this.configured(true) ? $r('app.string.desktop_cua_perm_default_set') :
               $r('app.string.desktop_cua_perm_default_confirm'))
             : (this.configured(false) ? $r('app.string.desktop_cua_perm_persistent_set') :
               $r('app.string.desktop_cua_perm_persistent_confirm')))
-            .fontSize(Fs.COMPACT).fontColor(this.configured(defaultPreset) ? $r('sys.color.font_secondary') : Color.White)
+            .fontSize(Fs.COMPACT).fontColor(this.configured(defaultPreset) ? $r('sys.color.font_secondary') :
+              $r('app.color.desktop_surface_label_primary_foreground'))
         }.key(defaultPreset ? 'desktopCuaDefaultPtc' : 'desktopCuaPersistentPtc')
           .height(32).constraintSize({ minWidth: 168 })
+          .backgroundColor(this.configured(defaultPreset) ? Color.Transparent : $r('app.color.desktop_action_fill'))
+          .border({ width: this.configured(defaultPreset) ? 0.5 : 0, color: $r('app.color.workspace_border') })
+          .accessibilityDescription(this.statusDescription(defaultPreset))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
             this.configurationAvailable(defaultPreset) && this.configurationWritable(defaultPreset))
@@ -222,18 +299,23 @@ export struct DesktopCuaPermissionSettings {
           $r('app.string.desktop_cua_perm_screen_recording')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
         this.MacDescription(permission)
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Button({ buttonStyle: this.grant(permission) === false ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL }) {
-        Row({ space: 6 }) {
-          Text(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
-            (this.grant(permission) === true ? $r('app.string.desktop_cua_perm_granted') :
-              $r('app.string.desktop_cua_perm_unknown')))
-            .fontSize(Fs.COMPACT).fontColor(this.grant(permission) === false ? Color.White : $r('sys.color.font_primary'))
-          if (this.grant(permission) !== false) {
-            Image($r('app.media.dsh_account_menu_settings')).width(14).height(14)
-              .accessibilityLevel('no')
+      // WebUI PermissionPanel.tsx:210-212 请求钮 `variant="primary"`：button-primary-fill / label-primary-foreground；
+        // 已授权/未知态为 outline（透明底 + 0.5 描边），不再用系统 EMPHASIZED 蓝。
+        Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+          Row({ space: 6 }) {
+            Text(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
+              (this.grant(permission) === true ? $r('app.string.desktop_cua_perm_granted') :
+                $r('app.string.desktop_cua_perm_unknown')))
+              .fontSize(Fs.COMPACT).fontColor(this.grant(permission) === false ?
+                $r('app.color.desktop_surface_label_primary_foreground') : $r('sys.color.font_primary'))
+            if (this.grant(permission) !== false) {
+              Image($r('app.media.dsh_account_menu_settings')).width(14).height(14)
+                .accessibilityLevel('no')
+            }
           }
-        }
-      }.key('desktopCuaPermission-' + permission).height(32).constraintSize({ minWidth: 168 })
+        }.key('desktopCuaPermission-' + permission).height(32).constraintSize({ minWidth: 168 })
+          .backgroundColor(this.grant(permission) === false ? $r('app.color.desktop_action_fill') : Color.Transparent)
+          .border({ width: this.grant(permission) === false ? 0 : 0.5, color: $r('app.color.workspace_border') })
         .accessibilityDescription(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
           $r('app.string.desktop_cua_perm_settings'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)

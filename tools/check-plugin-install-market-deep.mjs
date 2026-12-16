@@ -272,8 +272,9 @@ const CHECKS = [
       const buttons = block(s.install, 'private Buttons(');
       return buttons.length > 0 && hasAll(buttons, [
         "key('desktopPluginInstallCloseFooter')",
-        "Button(this.installer.refused() ? $r('app.string.desktop_plugin_install_retry_action') :\n        $r('app.string.desktop_plugin_install_run'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })",
-        "key('desktopPluginInstallConfirm').height(36).borderRadius(Radius.S).defaultFocus(true)",
+        "Button(this.installer.refused() ? $r('app.string.desktop_plugin_install_retry_action') :\n        $r('app.string.desktop_plugin_install_run'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
+        "key('desktopPluginInstallConfirm').height(36).borderRadius(Radius.M).defaultFocus(true)",
+        "backgroundColor(this.primaryFill('confirm'",
         '.enabled(!this.installer.catalogChecking)',
         '.onClick((): void => { this.installer.start(); })'
       ]) && !buttons.includes('desktop_plugin_install_back') && !buttons.includes('desktop_plugin_install_cancel_and_edit');
@@ -329,17 +330,22 @@ const CHECKS = [
       return buttons.length > 0 && !buttons.includes('desktopPluginInstallHide') &&
         !buttons.includes('desktopPluginInstallAnother') && hasAll(buttons, [
         "this.installer.phase === 'cancelling' ? $r('app.string.desktop_plugin_install_phase_cancelling') :\n          $r('app.string.desktop_plugin_install_cancel_run')",
-        "Button($r('app.string.desktop_plugin_install_retry_action'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })",
+        "Button($r('app.string.desktop_plugin_install_retry_action'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
+        "this.primaryFill('retry', true)",
         "key('desktopPluginInstallChangeRegistry')",
         "Button($r('app.string.desktop_plugin_registry_change'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })"
       ]) && hasAll(wide, [
-        "Button($r('app.string.desktop_plugin_install_enable_now'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })",
-        "key('desktopPluginInstallDoneClose')"
+        "Button($r('app.string.desktop_plugin_install_enable_now'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
+        "key('desktopPluginInstallDoneClose')",
+        "this.primaryFill('enable', !this.installer.enabling)"
       ]) && !wide.includes('desktop_plugin_install_another') && hasAll(head, [
-        "desktop_plugin_install_cancel_and_edit",
-        "desktop_plugin_install_back",
+        "this.wizardBackVisible()",
+        "this.wizardBackLabel()",
+        "this.wizardBackAria()",
         "this.installer.canCancel() ? $r('app.string.desktop_plugin_install_close_cancels') :\n          $r('app.string.desktop_plugin_install_close')"
-      ]);
+      ]) && s.install.includes("desktop_plugin_install_cancel_short") &&
+        s.install.includes("desktop_plugin_install_cancel_and_edit") &&
+        s.install.includes("desktop_plugin_install_back");
     },
     file: 'install', from: "key('desktopPluginInstallChangeRegistry')", to: "key('desktopPluginInstallHide')"
   },

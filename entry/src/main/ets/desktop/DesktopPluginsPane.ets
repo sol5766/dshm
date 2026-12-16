@@ -77,7 +77,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
-import { Fs, HarmonyColor, Radius } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
@@ -135,6 +135,8 @@ interface DesktopPluginRow {
   metadataError?: string;
   errorCode: string;
   errorDiagnostic: string;
+  /** WebUI `unsupported-platform` 错误的 `platforms` 列表（Node 平台 id），用于逐平台本地化句。 */
+  errorPlatforms: string[];
   errorCompatibility?: DesktopPluginCompatibilityProblem;
   beta: boolean;
   artwork: string;
@@ -236,6 +238,10 @@ function pluginRows(result: RpcResult, bundle: boolean, locale: string = ''): De
       const installVersion = getString(target, 'version') ?? '';
       const error = getRecord(value, 'error');
       const errorCode = getString(error, 'code') ?? '';
+      const errorPlatforms: string[] = [];
+      for (const item of getArray(error, 'platforms') ?? []) {
+        if (typeof item === 'string' && item.length > 0) { errorPlatforms.push(item); }
+      }
       const unsupportedPlatform = bundle && errorCode === 'unsupported-platform';
       const canEnableBundle = !unsupportedPlatform && (availability === 'missing' ?
         !!installSpec && !!installVersion : error === undefined);
@@ -255,6 +261,7 @@ function pluginRows(result: RpcResult, bundle: boolean, locale: string = ''): De
         metadataError: bundle ? getString(meta, 'error') : undefined,
         errorCode: errorCode,
         errorDiagnostic: getString(error, 'diagnostic') ?? '',
+        errorPlatforms: errorPlatforms,
         errorCompatibility: bundle ? desktopPluginCompatibilityError(error, false) : undefined,
         beta: bundle && desktopPluginExperimental(id),
         artwork: desktopPluginIcon(getString(meta, 'icon') ?? ''),
@@ -280,7 +287,7 @@ function pluginRows(result: RpcResult, bundle: boolean, locale: string = ''): De
 function emptyRuntimePluginRow(): DesktopPluginRow {
   return { id: '', title: '', description: '', enabled: false, toggle: false, readOnly: true,
     readOnlyReason: '', removable: false, installed: false, official: false, hasError: false,
-    errorCode: '', errorDiagnostic: '', beta: false, artwork: '', availability: '',
+    errorCode: '', errorDiagnostic: '', errorPlatforms: [], beta: false, artwork: '', availability: '',
     unsupportedPlatform: false, version: '', source: '', update: '', installSpec: '',
     installVersion: '', catalogUpdate: false, phase: '', diagnostic: '', components: [] };
 }
@@ -500,7 +507,10 @@ export struct DesktopPluginsPane {
   @State private catalogError: ResourceStr = '';
   /** WebUI `manager-store.ts:432,1418,1541` highlight：安装成功 / 立即启用后的 2.4s 卡片高亮包名。 */
   @State private highlightName: string = '';
+  /** WebUI `@keyframes dsh-plugin-highlight`：0–55% 满环，55–100% 淡出。 */
+  @State private highlightFade: boolean = false;
   private highlightTimer: number = -1;
+  private highlightFadeTimer: number = -1;
   /** WebUI `PluginManagerPage.tsx:1926-1930`：已有缓存列表后刷新失败，错误行改用 refreshError。 */
   @State private catalogRefreshFailed: boolean = false;
   @State private catalogLoaded: boolean = false;
@@ -510,6 +520,9 @@ export struct DesktopPluginsPane {
   @State private catalogBusy: boolean = false;
   @State private paneWidth: number = 500;
   @State private busy: boolean = false;
+  /** WebUI `EnableSwitch`：正在应用某一插件开关更改的包名（进行中圆点 + status 播报）。 */
+  @State private applyingBundle: string = '';
+  @State private primaryHover: string = '';
   @State private versionOwner: string = '';
   @State private versionChecking: boolean = false;
   @State private versions: DesktopPluginVersionEntry[] = [];
@@ -635,6 +648,9 @@ export struct DesktopPluginsPane {
     this.routeTimer = -1;
     clearTimeout(this.highlightTimer);
     this.highlightTimer = -1;
+    clearTimeout(this.highlightFadeTimer);
+    this.highlightFadeTimer = -1;
+    this.highlightFade = false;
     this.highlightName = '';
     this.resetMarketSourceHint();
     this.cancelMarketSourcePicker();
@@ -1012,10 +1028,25 @@ export struct DesktopPluginsPane {
   private showBundleHighlight(name: string): void {
     if (!this.active || name.length === 0) { return; }
     if (this.highlightTimer >= 0) { clearTimeout(this.highlightTimer); }
+    if (this.highlightFadeTimer >= 0) { clearTimeout(this.highlightFadeTimer); }
+    this.highlightFade = false;
     this.highlightName = name;
+    // 2400ms 总时长中前 1320ms（55%）保持满环，之后 1080ms 淡出到透明。
+    this.highlightFadeTimer = setTimeout((): void => {
+      this.highlightFadeTimer = -1;
+      if (!this.active || this.highlightName !== name) { return; }
+      try {
+        this.getUIContext().animateTo({ duration: 1080, curve: Curve.EaseOut }, (): void => {
+          this.highlightFade = true;
+        });
+      } catch (_) {
+        this.highlightFade = true;
+      }
+    }, 1320);
     this.highlightTimer = setTimeout((): void => {
       this.highlightTimer = -1;
       this.highlightName = '';
+      this.highlightFade = false;
     }, BUNDLE_HIGHLIGHT_MS);
   }
 
@@ -1034,6 +1065,15 @@ export struct DesktopPluginsPane {
       const current = this.pageScroller.currentOffset().yOffset;
       this.pageScroller.scrollTo({ xOffset: 0, yOffset: Math.max(0, current + delta), animation: true });
     } catch (_) {}
+  }
+
+  private refreshDescription(): Resource {
+    if (this.versionScanState.scanning) {
+      return $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
+        String(this.versionScanState.total));
+    }
+    return this.catalogBusy ? $r('app.string.desktop_plugin_loading_plugins') :
+      $r('app.string.desktop_plugin_updates_refresh');
   }
 
   private async refreshInstalledPlugins(): Promise<void> {
@@ -2662,6 +2702,15 @@ export struct DesktopPluginsPane {
     }));
   }
 
+  private primaryFill(key: string, active: boolean = true): Resource {
+    return active && this.primaryHover === key ?
+      $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary');
+  }
+
+  private setPrimaryHover(key: string, isHover: boolean): void {
+    if (isHover) { this.primaryHover = key; } else if (this.primaryHover === key) { this.primaryHover = ''; }
+  }
+
   private async toggleBundle(name: string, enabled: boolean): Promise<void> {
     const host = this.host;
     const row = this.bundles.find((item: DesktopPluginRow): boolean => item.id === name);
@@ -2688,8 +2737,11 @@ export struct DesktopPluginsPane {
     // （此前只在 mutate 的整轮刷新之后才变，肉眼就是「点了要等一会」。）
     row.enabled = enabled;
     this.bundles = this.bundles.slice();
+    this.applyingBundle = row.id;
     await this.mutate('pluginManager/setBundleEnabled', { 'name': row.id, 'enabled': enabled }, enabled ? row.id : '',
       enabled ? 'enable' : 'disable');
+    // mutate 的门禁可能在 busy 时提前返回：不论结果都清掉应用态。
+    if (this.applyingBundle === row.id) { this.applyingBundle = ''; }
     if (!this.active || generation !== this.bundleToggleFocusGeneration || focusedToggle.length === 0) { return; }
     // Do not restore here unconditionally: mutate awaits refresh(), which returns false immediately
     // when a concurrent plugin-manager event holds catalogBusy. Hold the intent and flush it once the
@@ -2901,7 +2953,6 @@ export struct DesktopPluginsPane {
   }
 
   private cardReasonText(row: DesktopPluginRow): ResourceStr {
-    if (row.errorCode === 'unsupported-platform') { return $r('app.string.desktop_plugin_bundle_error_platform'); }
     return $r('app.string.desktop_plugin_bundle_error_reason', this.bundleErrorReason(row));
   }
 
@@ -2918,12 +2969,46 @@ export struct DesktopPluginsPane {
     }
   }
 
+  /** WebUI `presentation.ts:54-123` `managementText`：Host 拒绝码逐码本地化；仅 `operation-error` 用 Host 原始 diagnostic。 */
   private bundleErrorReason(row: DesktopPluginRow): string {
     if (row.errorCode === 'unsupported-platform') {
-      return this.marketText($r('app.string.desktop_plugin_bundle_error_platform'));
+      if (row.errorPlatforms.length === 0) {
+        return this.marketText($r('app.string.desktop_plugin_reason_unsupported_platform'));
+      }
+      const labels = row.errorPlatforms.map((name: string): string => {
+        if (name === 'darwin') { return 'macOS'; }
+        if (name === 'win32') { return 'Windows'; }
+        if (name === 'linux') { return 'Linux'; }
+        if (name === 'wsl') { return 'WSL'; }
+        return name;
+      });
+      const joined = labels.length === 1 ? labels[0] :
+        labels.slice(0, labels.length - 1).join(this.marketText($r('app.string.desktop_plugin_reason_platform_list_separator'))) +
+        this.marketText($r('app.string.desktop_plugin_reason_platform_list_last_separator')) + labels[labels.length - 1];
+      return this.marketText($r('app.string.desktop_plugin_reason_unsupported_platform_list', joined));
     }
-    if (row.errorCode === 'not-bundle') { return this.marketText($r('app.string.desktop_plugin_bundle_error_not_bundle')); }
-    return row.errorDiagnostic || this.marketText($r('app.string.desktop_plugin_bundle_error_host'));
+    if (row.errorCode === 'incompatible-version') {
+      return this.marketText($r('app.string.desktop_plugin_reason_incompatible_unnamed')) +
+        this.marketText($r('app.string.desktop_plugin_reason_incompatible_installed'));
+    }
+    if (row.errorCode === 'operation-error' || row.errorCode === '') {
+      return row.errorDiagnostic || this.marketText($r('app.string.desktop_plugin_reason_operation_error'));
+    }
+    switch (row.errorCode) {
+      case 'management-required': return this.marketText($r('app.string.desktop_plugin_reason_management_required'));
+      case 'unaddressable': return this.marketText($r('app.string.desktop_plugin_reason_unaddressable'));
+      case 'unknown-plugin': return this.marketText($r('app.string.desktop_plugin_reason_unknown_plugin'));
+      case 'invalid-spec': return this.marketText($r('app.string.desktop_plugin_reason_invalid_spec'));
+      case 'already-installed': return this.marketText($r('app.string.desktop_plugin_reason_already_installed'));
+      case 'ambiguous-install': return this.marketText($r('app.string.desktop_plugin_reason_ambiguous_install'));
+      case 'not-bundle': return this.marketText($r('app.string.desktop_plugin_reason_not_bundle'));
+      case 'not-removable': return this.marketText($r('app.string.desktop_plugin_reason_not_removable'));
+      case 'stop-profile': return this.marketText($r('app.string.desktop_plugin_reason_stop_profile'));
+      case 'bundle-in-use': return this.marketText($r('app.string.desktop_plugin_reason_bundle_in_use'));
+      case 'stale-approval': return this.marketText($r('app.string.desktop_plugin_reason_stale_approval'));
+      case 'unexpected-package': return this.marketText($r('app.string.desktop_plugin_reason_unexpected_package'));
+      default: return row.errorDiagnostic || this.marketText($r('app.string.desktop_plugin_reason_operation_error'));
+    }
   }
 
   @Builder
@@ -2947,7 +3032,8 @@ export struct DesktopPluginsPane {
   }
 
   private bundleSwitchEnabled(row: DesktopPluginRow): boolean {
-    return row.toggle && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running';
+    return row.toggle && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' &&
+      this.applyingBundle !== row.id;
   }
 
   private bundleReadOnlyLabel(reason: string): Resource {
@@ -2957,6 +3043,11 @@ export struct DesktopPluginsPane {
   }
 
   private bundleSwitchDescription(row: DesktopPluginRow): string {
+    if (this.applyingBundle === row.id) {
+      const raw = this.getUIContext().getHostContext()?.resourceManager
+        .getStringSync($r('app.string.desktop_plugin_applying_change')) ?? '';
+      return raw.replace('%s', row.title).replace('%1$s', row.title);
+    }
     return row.readOnly ? this.getUIContext().getHostContext()?.resourceManager
       .getStringSync(this.bundleReadOnlyLabel(row.readOnlyReason)) ?? '' : '';
   }
@@ -2981,31 +3072,38 @@ export struct DesktopPluginsPane {
   private BundleEnableToggle(row: DesktopPluginRow, detail: boolean) {
     // WebUI dsh-client-ui-primitives/src/Switch.module.css:5-17 `.switch{width:36;height:20;padding:2}`、
     // :33-41 `.thumb{16×16}`；原生 36×22 的轨道高改 20（缩略块由系统实现，需真机复核视觉）。
-    Toggle({ type: ToggleType.Switch, isOn: row.enabled }).systemMaterial(controlMaterial()).width(36).height(20)
-      .key(this.bundleToggleId(row.id, detail))
-      .id(this.bundleToggleId(row.id, detail))
-      .accessibilityText($r('app.string.desktop_plugin_list_toggle', row.title))
-      .accessibilityDescription(this.bundleSwitchDescription(row))
-      .enabled(this.bundleSwitchEnabled(row))
-      .onFocus((): void => { this.bundleToggleFocusId = this.bundleToggleId(row.id, detail); })
-      .onBlur((): void => {
-        if (this.bundleToggleFocusId === this.bundleToggleId(row.id, detail)) { this.bundleToggleFocusId = ''; }
-      })
-      .onChange((enabled: boolean): void => { this.toggleBundle(row.id, enabled); })
-      .onKeyEvent((event: KeyEvent): boolean => {
-        const key = event.keyCode;
-        const plain = event.type === KeyType.Down && event.metaKey !== 1 &&
-          event.getModifierKeyState?.(['Ctrl']) !== true && event.getModifierKeyState?.(['Alt']) !== true;
-        if (plain && (key === KeyCode.KEYCODE_SPACE || key === KeyCode.KEYCODE_ENTER ||
-          key === KeyCode.KEYCODE_NUMPAD_ENTER)) {
-          const id = this.bundleToggleId(row.id, detail);
-          // Record focus intent now; a blur may land before onChange once the refresh rebuilds the row.
-          this.bundleToggleFocusId = id;
-          this.bundleToggleKeyFocusId = id;
-        }
-        // The native Toggle owns the Space/Enter submit; do not consume or submit here.
-        return false;
-      })
+    Row({ space: 6 }) {
+      // WebUI `EnableSwitch`：busy 时开关旁显示 6px 进行中圆点并禁点。
+      if (this.applyingBundle === row.id) {
+        Text('').key('desktopPluginApplyingDot-' + row.id).width(6).height(6).borderRadius(3)
+          .backgroundColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')
+      }
+      Toggle({ type: ToggleType.Switch, isOn: row.enabled }).systemMaterial(controlMaterial()).width(36).height(20)
+        .key(this.bundleToggleId(row.id, detail))
+        .id(this.bundleToggleId(row.id, detail))
+        .accessibilityText($r('app.string.desktop_plugin_list_toggle', row.title))
+        .accessibilityDescription(this.bundleSwitchDescription(row))
+        .enabled(this.bundleSwitchEnabled(row))
+        .onFocus((): void => { this.bundleToggleFocusId = this.bundleToggleId(row.id, detail); })
+        .onBlur((): void => {
+          if (this.bundleToggleFocusId === this.bundleToggleId(row.id, detail)) { this.bundleToggleFocusId = ''; }
+        })
+        .onChange((enabled: boolean): void => { this.toggleBundle(row.id, enabled); })
+        .onKeyEvent((event: KeyEvent): boolean => {
+          const key = event.keyCode;
+          const plain = event.type === KeyType.Down && event.metaKey !== 1 &&
+            event.getModifierKeyState?.(['Ctrl']) !== true && event.getModifierKeyState?.(['Alt']) !== true;
+          if (plain && (key === KeyCode.KEYCODE_SPACE || key === KeyCode.KEYCODE_ENTER ||
+            key === KeyCode.KEYCODE_NUMPAD_ENTER)) {
+            const id = this.bundleToggleId(row.id, detail);
+            // Record focus intent now; a blur may land before onChange once the refresh rebuilds the row.
+            this.bundleToggleFocusId = id;
+            this.bundleToggleKeyFocusId = id;
+          }
+          // The native Toggle owns the Space/Enter submit; do not consume or submit here.
+          return false;
+        })
+    }.alignItems(VerticalAlign.Center)
   }
 
   /**
@@ -3020,10 +3118,21 @@ export struct DesktopPluginsPane {
       ':' + row.readOnlyReason + (row.beta ? ':beta' : '') + (row.unsupportedPlatform ? ':unsupported' : '') +
       (row.hasError ? ':error' : '') + (row.catalogUpdate ? ':catalog' : '') +
       ':' + row.availability + ':' + row.update + ':' + row.phase + ':' + row.version + ':' + row.installVersion +
-      ':' + row.installSpec + ':' + row.source + ':' + row.errorCode + ':' + row.errorDiagnostic + ':' + row.diagnostic +
+      ':' + row.installSpec + ':' + row.source + ':' + row.errorCode + ':' + row.errorDiagnostic + ':' + row.errorPlatforms.join(',') + ':' + row.diagnostic +
       ':' + (row.metadataError ?? '') + (row.errorCompatibility === undefined ? '' : ':compat') +
       ':' + row.title + ':' + row.description + ':' + row.artwork +
       ':' + (row.sourceFacts?.source ?? '') + ':' + (row.sourceFacts?.version ?? '')
+  }
+
+  /** 不占布局的高亮环（overlay 层）；淡出由 highlightFade 驱动。 */
+  @Builder
+  private HighlightRing(id: string) {
+    if (this.highlightName === id) {
+      Column().width('100%').height('100%').borderRadius(Radius.XL)
+        .border({ width: 2, color: $r('app.color.desktop_state_business_border') })
+        .opacity(this.highlightFade ? 0 : 1).hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+    }
   }
 
   @Builder
@@ -3094,9 +3203,9 @@ export struct DesktopPluginsPane {
       }
     }.key('desktopPluginCard-' + row.id).width('100%').alignItems(HorizontalAlign.Start)
       .borderRadius(Radius.XL)
-      // WebUI `PluginManagerPage.module.css:407-420` `.card[data-plugin-highlight]`：2px 业务色 40% 高亮环。
-      .border({ width: 2, color: this.highlightName === row.id ?
-        $r('app.color.desktop_state_business_border') : Color.Transparent })
+      // WebUI `PluginManagerPage.module.css:407-427` `.card[data-plugin-highlight]`：box-shadow 外扩 2px 环，
+      // 不占布局；用 overlay 描边代替 border，避免未高亮时也内缩 4px；2400ms 内后 1080ms 淡出。
+      .overlay(this.HighlightRing(row.id), { align: Alignment.Center })
       // 整行（左侧图标 / 标题 / 右侧开关）共用一块悬停底色：开关不再像浮在外面。
       .backgroundColor(this.rowHoverFill(this.hoveredBundleCard, row.id))
       .onHover((hovered: boolean): void => { this.bundleCardHover(row.id, hovered); })
@@ -3341,10 +3450,15 @@ export struct DesktopPluginsPane {
       }
       this.PluginManageMenu(row)
       if (this.hasCatalogUpdate(row)) {
-        Button($r('app.string.desktop_plugin_maintenance_update_action'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+        Button($r('app.string.desktop_plugin_maintenance_update_action'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginCatalogUpdate-' + row.id).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .backgroundColor(this.primaryFill('catalogUpdate-' + row.id))
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           .enabled(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-          .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.Auto)
+          .opacity(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
+          .onHover((isHover: boolean): void => { this.setPrimaryHover('catalogUpdate-' + row.id, isHover); })
+          .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None)
       }
       if (this.versionOwner === row.id && this.versionInstalled === row.version && this.recommendedVersion) {
         this.RecommendedVersionAction(row, this.recommendedVersion)
@@ -3528,17 +3642,22 @@ export struct DesktopPluginsPane {
 
   @Builder
   private RecommendedVersionAction(row: DesktopPluginRow, version: string) {
-    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED }) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
       Row({ space: 5 }) {
-        Image($r('app.media.dsh_browser_refresh_outline_inverse')).width(13).height(13).supportSvg2(true)
+        Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
+          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
           .draggable(false).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_maintenance_update_to', version)).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
+        Text($r('app.string.desktop_plugin_maintenance_update_to', version)).fontSize(Fs.COMPACT)
+          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
       }
     }.key('desktopPluginRecommendedUpdate-' + row.id).height(32).borderRadius(Radius.S)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_plugin_maintenance_update_to', version))
+      .backgroundColor(this.primaryFill('recommended-' + row.id))
       .enabled(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-      .onClick((): void => { this.offerRegistryUpdate(row, version, true); }).hoverEffect(HoverEffect.Auto)
+      .opacity(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
+      .onHover((isHover: boolean): void => { this.setPrimaryHover('recommended-' + row.id, isHover); })
+      .onClick((): void => { this.offerRegistryUpdate(row, version, true); }).hoverEffect(HoverEffect.None)
   }
 
   /** WebUI `versions.tsx` `publishedDate`: local-calendar `YYYY-MM-DD` from the Host ISO timestamp. */
@@ -5166,11 +5285,14 @@ export struct DesktopPluginsPane {
           .width(34).height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 14)
           .padding(0).enabled(!this.busy && !this.marketLoading)
           .onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto)
-        if (this.marketLoading) {
-          LoadingProgress().width(14).height(14)
+        // WebUI `DiscoverSection.tsx`：`busy = listing.status === 'loading' && value !== null`：
+        // 首次加载/无缓存保持静态 refresh 图标（按钮禁用），已有结果重载时才转进行中圆点。
+        if (this.marketLoading && this.market.length > 0) {
+          LoadingProgress().width(13).height(13)
             .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
         } else {
           Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
+            .fillColor($r('sys.color.font_primary'))
             .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no').draggable(false)
         }
       }
@@ -5238,21 +5360,28 @@ export struct DesktopPluginsPane {
         }.width('100%')
       }
       Row() {
-        Button({ buttonStyle: ButtonStyleMode.EMPHASIZED }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Row({ space: 5 }) {
-            Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
+            Image($r('app.media.dsh_reference_menu_plus')).width(13).height(13).supportSvg2(true)
+              .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
               .draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_plugin_discover_source_add')).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
+            Text($r('app.string.desktop_plugin_discover_source_add')).fontSize(Fs.COMPACT)
+              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           }
         }.key('desktopPluginMarketSourceAdd').height(32).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .backgroundColor(this.primaryFill('sourceAdd', !this.busy && this.sourceInput.trim().length > 0))
           .accessibilityText($r('app.string.desktop_plugin_discover_source_add'))
           .enabled(!this.busy && this.sourceInput.trim().length > 0)
-          .onClick((): void => { this.addSource(); }).hoverEffect(HoverEffect.Auto)
+          .opacity(!this.busy && this.sourceInput.trim().length > 0 ? 1 : 0.4)
+          .onHover((isHover: boolean): void => {
+            this.setPrimaryHover('sourceAdd', isHover && !this.busy && this.sourceInput.trim().length > 0);
+          })
+          .onClick((): void => { this.addSource(); }).hoverEffect(HoverEffect.None)
       }.width('100%').justifyContent(FlexAlign.End)
       if (!desktopPluginTextEmpty(this.sourceFailure)) {
         Text(this.sourceFailure).key('desktopPluginMarketSourceError').fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%').accessibilityLevel('yes')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -5446,11 +5575,16 @@ export struct DesktopPluginsPane {
           Text($r('app.string.desktop_plugin_discover_empty_description')).key('desktopPluginDiscoverEmptyDescription')
             .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .muted 13/20
             .fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
-          Button($r('app.string.desktop_plugin_discover_add_source'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
+          Button($r('app.string.desktop_plugin_discover_add_source'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginDiscoverAddSource').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .fontSize(Fs.CAPTION).margin({ top: 8 }).enabled(!this.busy)
+            .backgroundColor(this.primaryFill('emptyAddSource', !this.busy))
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .opacity(this.busy ? 0.4 : 1)
+            .onHover((isHover: boolean): void => { this.setPrimaryHover('emptyAddSource', isHover && !this.busy); })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.openMarketSources(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.openMarketSources(); }).hoverEffect(HoverEffect.None)
         }.key('desktopPluginDiscoverEmptyState').width('100%').alignItems(HorizontalAlign.Center)
           .padding({ top: 64, bottom: 64 })
       }
@@ -5648,9 +5782,15 @@ export struct DesktopPluginsPane {
       // WebUI `PluginManagerPage.tsx:1847-1854`：outline sm + 13 图标，检查中显示 `{current}/{total}`。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 5 }) {
-          // WebUI `PluginManagerPage.tsx:1847-1854`：刷新图标恒为 refresh，仅文字变 `{current}/{total}`。
-          Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
-            .draggable(false).accessibilityLevel('no')
+          // WebUI `PluginManagerPage.tsx:1842-1849`：目录读取/版本检查期间（refreshing）切 13px 进行中圆点；
+          // 空闲时为 13px refresh 图标。文字只在 registry 检查阶段（有 total）显示 `{current}/{total}`。
+          if (this.catalogBusy || this.versionScanState.scanning) {
+            LoadingProgress().width(13).height(13).color($r('sys.color.font_secondary'))
+              .draggable(false).accessibilityLevel('no')
+          } else {
+            Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
+              .fillColor($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
+          }
           Text(this.versionScanState.scanning && this.versionScanState.total > 0 ?
             $r('app.string.desktop_plugin_refresh_count', String(this.versionScanState.completed),
               String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))
@@ -5661,23 +5801,39 @@ export struct DesktopPluginsPane {
         .accessibilityText(this.versionScanState.scanning ?
         $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
           String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))
+        .accessibilityDescription(this.refreshDescription())
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy && !this.catalogBusy && !this.catalogUnavailable && !this.versionScanState.scanning)
         .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.Auto)
+      if (this.catalogBusy || this.versionScanState.scanning) {
+        // WebUI `PluginManagerPage.tsx:571-584,1841` role=status 进度播报：刷新期间可被读屏实时读到。
+        Text(this.versionScanState.scanning ?
+          $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
+            String(this.versionScanState.total)) : $r('app.string.desktop_plugin_loading_plugins'))
+          .key('desktopPluginRefreshProgress').fontSize(1).width(1).height(1).opacity(0.01)
+          .accessibilityLevel('yes')
+      }
       // WebUI 的 PluginManagerPage.module.css：添加插件属于页头 .headerActions，与标题同一行。
       if (this.canManageCatalog() && this.installer.phase !== 'idle') {
-        // WebUI `:1857-1862` primary sm + plus 图标。
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED }) {
+        // WebUI `:1857-1862` primary sm + plus 图标；显式 label-primary / _foreground + hover + 禁用 0.4。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           Row({ space: 5 }) {
-            Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
+            Image($r('app.media.dsh_reference_menu_plus')).width(13).height(13).supportSvg2(true)
+              .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
               .draggable(false).accessibilityLevel('no')
             Text($r('app.string.desktop_plugin_install_task')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
-              .fontColor(HarmonyColor.ON_BRAND_TEXT)
+              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           }
         }.height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)
+          .backgroundColor(this.primaryFill('installTask', !this.catalogBusy || this.catalogLoaded))
           .accessibilityText($r('app.string.desktop_plugin_install_task'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .enabled(!this.catalogBusy || this.catalogLoaded).onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.Auto)
+          .enabled(!this.catalogBusy || this.catalogLoaded)
+          .opacity(!this.catalogBusy || this.catalogLoaded ? 1 : 0.4)
+          .onHover((isHover: boolean): void => {
+            this.setPrimaryHover('installTask', isHover && (!this.catalogBusy || this.catalogLoaded));
+          })
+          .onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.None)
       } else if (this.canManageCatalog() && this.tab === 'bundles') {
         DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
           contributionsEnabled: this.hasThirdPartyBundles(),

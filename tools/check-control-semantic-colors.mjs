@@ -85,8 +85,8 @@ function judge(texts) {
   const skillSummary = sliceOf(skill, 'private summaryColor(', '\n  }');
   require(skillSummary.includes("if (this.view.state === 'failed') { return $r('app.color.desktop_state_error_primary'); }"),
     '\u2717 技能行失败摘要未取 desktop_state_error_primary（SkillRow.module.css:27-29）');
-  require(skillSummary.includes("if (this.view.state === 'stopped') { return $r('sys.color.warning'); }"),
-    '\u2717 技能行已停止摘要应保留 sys.color.warning（SkillRow.module.css:31-33 为 state-warn-label）');
+  require(skillSummary.includes("if (this.view.state === 'stopped') { return $r('app.color.desktop_state_warn_label'); }"),
+    '\u2717 技能行已停止摘要未取 desktop_state_warn_label（R11-4 D10-13：SkillRow.module.css:31-33 为 state-warn-label）');
   requireRegex(skill,
     /if \(this\.view\.state !== 'preparing'\) \{\s*(?:\/\/[^\n]*\n\s*)*Circle\(\)\.width\(2\)\.height\(2\)\.fill\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/,
     '\u2717 技能行 2\u00d72 分隔点未取 desktop_surface_label_caption（SkillRow.module.css:8-15）');
@@ -233,8 +233,8 @@ if (process.argv.includes('--self-test')) {
       "if (this.view.state === 'failed') { return $r('app.color.desktop_state_error_primary'); }",
       "if (this.view.state === 'failed') { return $r('app.color.workspace_status_error'); }"), /技能行失败摘要/],
     ['skill', (t) => t.replace(
-      "if (this.view.state === 'stopped') { return $r('sys.color.warning'); }",
-      "if (this.view.state === 'stopped') { return $r('sys.color.error'); }"), /已停止摘要应保留 sys\.color\.warning/],
+      "if (this.view.state === 'stopped') { return $r('app.color.desktop_state_warn_label'); }",
+      "if (this.view.state === 'stopped') { return $r('sys.color.warning'); }"), /已停止摘要未取 desktop_state_warn_label/],
     ['skill', (t) => t.replace(
       "Circle().width(2).height(2).fill($r('app.color.desktop_surface_label_caption'))",
       "Circle().width(2).height(2).fill($r('sys.color.font_tertiary'))"), /技能行 2×2 分隔点/],
@@ -245,7 +245,7 @@ if (process.argv.includes('--self-test')) {
       "this.view.state === 'failed' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary')",
       "this.view.state === 'failed' ? $r('app.color.workspace_status_error') : $r('sys.color.font_secondary')"), /技能指令失败文本/],
     ['skill', (t) => t.replace(
-      "if (this.view.state === 'stopped') { return $r('sys.color.warning'); }",
+      "if (this.view.state === 'stopped') { return $r('app.color.desktop_state_warn_label'); }",
       "if (this.view.state === 'stopped') { return $r('app.color.workspace_status_error'); }"), /残留 workspace_status_error/],
     ['skill', (t) => t.replace(
       ".fontWeight(500)\n        .fontColor($r('app.color.desktop_surface_label_caption'))",

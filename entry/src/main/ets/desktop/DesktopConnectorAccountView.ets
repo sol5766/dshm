@@ -1,8 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { DesktopConnectorAccounts } from './DesktopConnectorAccounts';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 import type { DesktopConnectorAccount, DesktopConnectorAction, DesktopConnectorNote,
   DesktopConnectorPrompt } from './DesktopConnectorAccounts';
 
@@ -57,10 +59,27 @@ export struct DesktopConnectorBadge {
 
 @Component
 export struct DesktopConnectorAccountView {
-  @Prop account?: DesktopConnectorAccount = undefined;
+  @Prop @Watch('accountChanged') account?: DesktopConnectorAccount = undefined;
   @Prop actionsEnabled: boolean = false;
   onAction: (account: DesktopConnectorAccount, action: DesktopConnectorAction) => void =
     (_account: DesktopConnectorAccount, _action: DesktopConnectorAction): void => {};
+  private announcedFailure: string = '';
+
+  /** components.tsx:187 `<p className={css.failure} role="alert">`：失败文本出现/变化单次动态播报。 */
+  private accountChanged(): void {
+    const failure: string = this.account?.failure ?? '';
+    if (!failure) { this.announcedFailure = ''; return; }
+    if (failure === this.announcedFailure) { return; }
+    this.announcedFailure = failure;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = failure;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
 
   @Builder
   private Action(action: DesktopConnectorAction) {
@@ -72,6 +91,8 @@ export struct DesktopConnectorAccountView {
       .borderWidth(action.variant === 'primary' || action.variant === 'ghost' ? 0 : 0.5)
       .borderColor($r('app.color.workspace_border'))
       .enabled(this.actionsEnabled)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .accessibilityDescription(this.account?.failure ?? '')
       .onClick((): void => {
         const account = this.account;
         if (account !== undefined) { this.onAction(account, action); }
@@ -143,7 +164,8 @@ export struct DesktopConnectorDialog {
           Image($r('app.media.dsh_dock_close')).width(16).height(16).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
         }.key('desktopConnectorDialogClose').width(32).height(32).padding(0)
-        .accessibilityText($r('app.string.a11y_close_connector_account')).onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
+        .accessibilityText($r('app.string.a11y_close_connector_account')).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.prompt.body) {
         Text(this.prompt.body).width('100%').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
@@ -151,8 +173,10 @@ export struct DesktopConnectorDialog {
       Row({ space: 8 }) {
         Blank()
         Button(this.activation ? $r('app.string.desktop_connector_later') : $r('app.string.desktop_connector_cancel'),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopConnectorDialogDismiss').onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
+          { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopConnectorDialogDismiss')
+          .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
         Button(this.prompt.label).key('desktopConnectorDialogConfirm').defaultFocus(true)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.accounts.linked && !this.accounts.pending.includes(this.accountKey)).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopConnectorDialog').width('100%').padding(20).alignItems(HorizontalAlign.Start)

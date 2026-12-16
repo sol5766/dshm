@@ -6,6 +6,7 @@ import { DEFAULT_DESKTOP_TYPOGRAPHY, desktopContentFontDelta, desktopSecondaryFo
 import type { DesktopTypography } from './DesktopTheme';
 import { desktopUserMessageClockParts } from './DesktopUserMessageActionsModel';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopTurnTriggerRow {
@@ -139,7 +140,7 @@ export struct DesktopTurnTriggerRow {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) { this.Header() }
             .key('desktopTurnTriggerDisclosure-' + this.row.id).width('100%').borderRadius(Radius.XL)
             .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-            .accessibilityText(this.title()).accessibilitySelected(this.expanded).focusOnTouch(false)
+            .accessibilityText(this.title()).accessibilitySelected(this.expanded).focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.None)
           if (this.expanded) {
             Column({ space: 8 }) {

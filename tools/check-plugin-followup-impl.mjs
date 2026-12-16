@@ -63,7 +63,8 @@ export function verifyAll(s) {
     'pendingBuilds: string[] = [];', 'approvedBuilds: string[] = [];', 'restartReason: string = \'\';',
     "this.restartReason = getString(resultValue, 'restartReason') ?? '';",
     "getArray(resultValue, 'pendingBuilds')", "getArray(resultValue, 'approvedBuilds')",
-    "this.resultStep === 'installing'"
+    // R11-1（G-01）：WebUI manager-store/versions 结果步为 'install'（旧断言误写 'installing'，已按真源修正）。
+    "this.resultStep === 'install'"
   ]);
   need('PF-02-approve-roundtrip', maintenance, [
     'async approveBuilds(): Promise<boolean> {',

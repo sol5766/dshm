@@ -8,7 +8,7 @@
     { "name": "desktop_plugin_settings_invalid_base_url", "value": "请填写有效的 HTTP 或 HTTPS 地址。" },
     { "name": "desktop_plugin_settings_invalid_max_depth", "value": "请输入不小于 0 的整数。" },
     { "name": "desktop_plugin_settings_credential_save_failed", "value": "无法保存 API Key，请重试。" },
-    { "name": "desktop_plugin_settings_unavailable", "value": "该插件配置已不可用，请刷新。" },
+    { "name": "desktop_plugin_settings_unavailable", "value": "该插件当前未加载，暂时无法配置。" },
     { "name": "desktop_plugin_settings_saved_refresh", "value": "设置已在其他客户端修改，已读取最新值。请核对后再保存。" },
     { "name": "desktop_plugin_settings_provider_not_loaded", "value": "%s（未加载）" },
     { "name": "desktop_plugin_settings_separator", "value": "、" },
@@ -47,7 +47,7 @@
     { "name": "desktop_plugin_settings_refresh", "value": "刷新配置" },
     { "name": "desktop_plugin_settings_read_only", "value": "本部署的设置为只读。" },
     { "name": "desktop_plugin_settings_agent_loop", "value": "Agent 循环" },
-    { "name": "desktop_plugin_settings_parallel_tool_calls", "value": "并行工具调用上限" },
+    { "name": "desktop_plugin_settings_parallel_tool_calls", "value": "并行工具调用数" },
     { "name": "desktop_plugin_settings_parallel_tool_calls_hint", "value": "同一步内最多同时运行多少个可并行的调用。" },
     { "name": "desktop_plugin_settings_no_documents", "value": "宿主未提供这些插件的配置。" }
   ]

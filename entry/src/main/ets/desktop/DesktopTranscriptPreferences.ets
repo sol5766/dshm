@@ -2,6 +2,7 @@ import { SettingChoice, SettingItem, Fs, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import {
   DESKTOP_COLLAPSE_TIMING_KEY, DESKTOP_FOLDED_REPLIES_KEY, DESKTOP_TRANSCRIPT_VIEW_KEY,
   desktopTranscriptPreferenceValue, showDesktopFoldedReplies
@@ -329,6 +330,8 @@ struct DesktopTranscriptPreferenceRow {
           .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
           .accessibilityText(this.control.title).accessibilityDescription(this.valueLabel())
+          .accessibilitySelected(this.pickerOpen)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.writable()).focusable(true).tabIndex(0)
           .onClick((): void => { this.togglePicker(false); })
           .onKeyPreIme((event: KeyEvent): boolean => this.buttonKey(event))

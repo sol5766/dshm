@@ -12,7 +12,7 @@ import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
-  DESKTOP_MENU_BLUR, DESKTOP_ON_ACCENT, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
+  DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 
 /**
  * 原生设置里的「原始插件接口」宿主（DesktopNativePluginSurface）。
@@ -7229,9 +7229,10 @@ export struct DesktopNativePluginSurface {
               .height(32).fontSize(Fs.CAPTION).fontWeight(this.selected === row.id ? FontWeight.Medium : FontWeight.Normal)
               .constraintSize({ minWidth: 64, maxWidth: 220 })
               .padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-              .backgroundColor(this.selected === row.id ? $r('sys.color.brand') : Color.Transparent)
+              // WebUI `SettingsRoot.module.css:173-200`：选中项中性灰底 + label-primary 字，不用系统 brand 蓝。
+              .backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
               .border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })
-              .fontColor(this.selected === row.id ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
+              .fontColor($r('sys.color.font_primary'))
               .accessibilitySelected(this.selected === row.id)
               .accessibilityText(safeDesktopNativePluginLabel(row.label, row.id))
               .onClick((): void => { this.choose(row.id); })
@@ -7805,7 +7806,8 @@ export struct DesktopNativePluginSurface {
       }
       Row({ space: 6 }) {
         if (item.checked) {
-          Text('✓').width(14).fontSize(Fs.COMPACT).fontColor($r('sys.color.brand'))
+          // WebUI `Menu.module.css:335-338` `.check`：check 符用 label-primary，不用品牌蓝。
+          Text('✓').width(14).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no')
         } else if (this.menuIcon(item.iconKey) !== undefined) {
           Image(this.menuIcon(item.iconKey)).width(14).height(14)

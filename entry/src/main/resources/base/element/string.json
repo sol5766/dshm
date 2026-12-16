@@ -9959,6 +9959,18 @@
     {
       "name": "desktop_a11y_workspace_row_collapsed",
       "value": "已折叠"
+    },
+    {
+      "name": "desktop_a11y_model_id_position",
+      "value": "模型 ID %1$s"
+    },
+    {
+      "name": "desktop_a11y_model_name_position",
+      "value": "模型名称 %1$s"
+    },
+    {
+      "name": "desktop_plan_open_named",
+      "value": "打开计划 %1$s"
     }
   ]
 }

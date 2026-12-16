@@ -60,7 +60,7 @@ struct WorkflowStatusIndicator {
     // 前导槽 16×16（WorkflowRunPanel.module.css:6-7 `--workflow-leading`、:29-42 `.runLeading`/`.phaseLeading`）。
     Row() {
       if (this.status === DesktopWorkflowStatus.RUNNING) {
-        LoadingProgress().width(16).height(16).color($r('sys.color.brand'))
+        LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary'))
       } else {
         Circle().width(6).height(6).fill(dotColor(this.status))
       }

@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -2203,6 +2203,18 @@ export default class EntryAbility extends UIAbility {
     const tick: number = AppStorage.get<number>('dshBackTick') ?? 0;
     AppStorage.setOrCreate<number>('dshBackTick', tick + 1);
     return true;
+  }
+
+  /**
+   * 系统配置变化（深浅色 / 语言等）—— 第 11 轮 N3，与 entry 壳对齐。
+   * 前台实时切系统深浅：① 立即重放窗口外观（状态栏图标色 / 底键配色 / 窗口底色；
+   * onForeground 只在回前台时收敛，切深浅那一刻不会触发）；② 递增 dshConfigTick
+   * 通知页面刷新启动页 splashDark 与启动/错误页的窗口外观（页面此时可能还没收到 web 主题上报）。
+   */
+  onConfigurationUpdate(_newConfig: Configuration): void {
+    this.reassertWindowChrome('configuration');
+    const tick: number = AppStorage.get<number>('dshConfigTick') ?? 0;
+    AppStorage.setOrCreate<number>('dshConfigTick', tick + 1);
   }
 
   onForeground(): void {

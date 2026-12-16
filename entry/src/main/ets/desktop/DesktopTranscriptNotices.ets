@@ -1,6 +1,7 @@
 import { desktopTranscriptRetrySeconds } from './DesktopTranscriptNoticesModel';
 import type { DesktopTranscriptFailure, DesktopTranscriptNotice } from './DesktopTranscriptNoticesModel';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopTranscriptNoticeRow {
@@ -88,7 +89,9 @@ export struct DesktopTranscriptNoticeRow {
   }
 
   private statusColor(): ResourceColor {
-    return this.notice?.kind === 'turn-max-tokens' ? $r('app.color.desktop_state_warn_primary') : $r('sys.color.alert');
+    // MessageItem.module.css:277-279 `.turnErrorTitle` 取 --dsw-alias-state-error-primary。
+    return this.notice?.kind === 'turn-max-tokens' ? $r('app.color.desktop_state_warn_primary') :
+      $r('app.color.desktop_state_error_primary');
   }
 
   private statusCode(): string {
@@ -128,7 +131,7 @@ export struct DesktopTranscriptNoticeRow {
         }
       }.key(`desktopTranscriptRetry-${this.notice?.id ?? ''}`)
         .constraintSize({ maxWidth: '100%', minHeight: this.fontSize + 10 })
-        .padding({ left: 0, right: 3 }).borderRadius(Radius.S).focusOnTouch(false)
+        .padding({ left: 0, right: 3 }).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.retrySummary()).accessibilitySelected(this.detailsOpen)
         .onClick((): void => { this.detailsOpen = !this.detailsOpen; }).hoverEffect(HoverEffect.Auto)
       if (this.detailsOpen) {

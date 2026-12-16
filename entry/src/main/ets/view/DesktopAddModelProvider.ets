@@ -39,6 +39,7 @@ export struct DesktopAddModelProvider {
   onCancel: () => void = (): void => {};
   @State private catalogVisited: boolean = false;
   @State private customVisited: boolean = false;
+  @State private hoveredMode: string = '';
 
   aboutToAppear(): void { this.syncVisits(); }
 
@@ -99,12 +100,21 @@ export struct DesktopAddModelProvider {
       Text(this.modeLabel(mode))
         .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI SegmentedControl .tab 13/20
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.activeMode() === mode ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+        .fontColor(this.activeMode() === mode || (this.hoveredMode === key && this.modeEnabled(mode)) ?
+          $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
     }
     .key(key).id(key).height(28).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
       .backgroundColor(this.activeMode() === mode ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
       .shadow(this.activeMode() === mode ? { radius: 16, color: $r('app.color.desktop_surface_shadow_panel'), offsetX: 0, offsetY: 4 } :
         { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+      // WebUI SegmentedControl.module.css:33 指示块 `transition: transform 160ms ease`；此处选中块由各钮自身承接，
+      // 以 160ms 缓动过渡底色/阴影，行为等价。
+      .animation({ duration: 160, curve: Curve.Ease })
+      .opacity(this.modeEnabled(mode) ? 1 : 0.4)
+      .onHover((hovered: boolean): void => {
+        if (hovered) { this.hoveredMode = key; }
+        else if (this.hoveredMode === key) { this.hoveredMode = ''; }
+      }).hoverEffect(HoverEffect.None)
       .accessibilitySelected(this.activeMode() === mode)
       .accessibilityDescription((mode === DesktopAddModelProviderMode.CATALOG ?
         this.catalogEnabled : this.customEnabled) ? '' :

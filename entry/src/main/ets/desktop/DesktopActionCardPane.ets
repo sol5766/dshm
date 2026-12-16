@@ -8,6 +8,7 @@ import type { DesktopActionCard } from './DesktopActionCards';
 import { desktopFoldPreview } from './DesktopActionCardFold';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import { accessibility } from '@kit.AccessibilityKit';
 
 const PLACES: string[] = ['sidebar-right', 'page', 'sidebar-left', 'custom'];
 const PAGE_RETRY: string[] = ['cancelled', 'failed', 'interrupted', 'unconfirmed'];
@@ -37,7 +38,7 @@ export struct DesktopActionCardPane {
   onPlugin: (name: string, title: string, description: string) => void = (): void => {};
   onWeb: () => void = (): void => {};
   @State private busy: string = '';
-  @State private problem: ResourceStr = '';
+  @State @Watch('problemChanged') private problem: ResourceStr = '';
   @State private selected: string = '';
   @State private custom: string | undefined = undefined;
   @State private infoOpen: boolean = false;
@@ -217,6 +218,50 @@ export struct DesktopActionCardPane {
 
   private phaseChanged(): void {
     if (this.lookedUpPhase !== this.card.phase && this.visible && this.isPlugin()) { this.describe(); }
+    this.announcePhase();
+  }
+
+  private lastProblemKey: string = '';
+  private lastPhaseKey: string = '';
+
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private resourceKey(value: ResourceStr): string {
+    if (typeof value === 'string') { return 's:' + value; }
+    const params = value.params === undefined ? '' : JSON.stringify(value.params);
+    return 'r:' + String(value.id) + '|' + params;
+  }
+
+  /** Card.tsx:128/164 `role="alert"`：problem 出现/变化时单次播报。 */
+  private problemChanged(): void {
+    if (this.problem === '') { this.lastProblemKey = ''; return; }
+    const key = this.resourceKey(this.problem);
+    if (key === this.lastProblemKey) { return; }
+    this.lastProblemKey = key;
+    this.announce(this.problem);
+  }
+
+  /** Card.tsx:167 `role="status"`：phase 文案变化时单次播报。 */
+  private announcePhase(): void {
+    const phase = this.card.phase;
+    const text: ResourceStr = phase === undefined || phase === '' ? '' : (this.isPlugin() ?
+      this.pluginStateText() : this.pagePhaseText(phase));
+    if (text === '') { this.lastPhaseKey = ''; return; }
+    const key = phase + '|' + this.resourceKey(text);
+    if (key === this.lastPhaseKey) { return; }
+    this.lastPhaseKey = key;
+    this.announce(text);
   }
 
   private async describe(): Promise<void> {
@@ -504,6 +549,7 @@ export struct DesktopActionCardPane {
                 .fontColor($r('sys.color.font_secondary'))
               TextArea({ text: this.customLocation(), placeholder: $r('app.string.desktop_action_where_placeholder') })
                 .key('desktopActionCardCustomLocation').width('100%').height(72).maxLength(1000).enabled(!this.busy)
+                .accessibilityText($r('app.string.desktop_action_where'))
                 .fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE).fontColor($r('sys.color.font_primary'))
                 .placeholderColor($r('sys.color.font_secondary'))
                 .padding({ left: 10, right: 10, top: 8, bottom: 8 })

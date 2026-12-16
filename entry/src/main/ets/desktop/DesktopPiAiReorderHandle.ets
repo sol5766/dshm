@@ -1,6 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopPiAiReorderHandle {
@@ -66,7 +67,7 @@ export struct DesktopPiAiReorderHandle {
       .id(this.handleId).width(28).height(28).padding(0).borderRadius(Radius.XS).enabled(this.enabledForEdit)
       .backgroundImage($r('app.media.dsh_model_drag_handle'), ImageRepeat.NoRepeat)
       .backgroundImageSize({ width: 14, height: 14 }).backgroundImagePosition(Alignment.Center)
-      .focusable(true).focusOnTouch(true)
+      .focusable(true).focusBox(desktopFocusBox()).focusOnTouch(false)
       .onAreaChange((_previous: Area, area: Area): void => { this.handleArea = area; })
       .accessibilityText($r('app.string.desktop_model_option_reorder', this.rowPosition.toString()))
       .accessibilityDescription($r('app.string.desktop_model_option_reorder_help'))

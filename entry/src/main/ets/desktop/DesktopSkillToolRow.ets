@@ -3,6 +3,7 @@ import { desktopPreparingSkillTool } from './DesktopSkillToolModel';
 import type { DesktopSkillToolView } from './DesktopSkillToolModel';
 import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopSkillToolRow {
@@ -53,8 +54,8 @@ export struct DesktopSkillToolRow {
   private summaryColor(): ResourceColor {
     // SkillRow.module.css:27-29 `.errorSummary` 取 --dsw-alias-state-error-primary。
     if (this.view.state === 'failed') { return $r('app.color.desktop_state_error_primary'); }
-    // SkillRow.module.css:31-33 `.stoppedSummary` 取 --dsw-alias-state-warn-label；无等价独立令牌，沿用系统 warning。
-    if (this.view.state === 'stopped') { return $r('sys.color.warning'); }
+    // SkillRow.module.css:31-33 `.stoppedSummary` 取 --dsw-alias-state-warn-label（#DD8629）。
+    if (this.view.state === 'stopped') { return $r('app.color.desktop_state_warn_label'); }
     if (this.hovered) { return $r('sys.color.font_secondary'); }
     return $r('sys.color.font_tertiary');
   }
@@ -113,7 +114,7 @@ export struct DesktopSkillToolRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
         }.key('desktopSkillToolRow-' + this.callId).width('100%').height(this.bodySize + 10).padding(0)
-          .borderRadius(Radius.XS).focusOnTouch(false).accessibilitySelected(this.open)
+          .borderRadius(Radius.XS).focusBox(desktopFocusBox()).focusOnTouch(false).accessibilitySelected(this.open)
           .onHover((active: boolean): void => { this.hovered = active; }).onClick(this.onToggle).hoverEffect(HoverEffect.None)
       } else {
         this.Header()
@@ -130,7 +131,7 @@ export struct DesktopSkillToolRow {
             }
           }.key('desktopSkillInspect-' + this.callId).height(20).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
             .margin({ top: 4, bottom: 2, left: 4 })
-            .border({ width: 0.5, color: $r('app.color.workspace_border') }).focusOnTouch(false).onClick(this.onInspect).hoverEffect(HoverEffect.Auto)
+            .border({ width: 0.5, color: $r('app.color.workspace_border') }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onInspect).hoverEffect(HoverEffect.Auto)
         }
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

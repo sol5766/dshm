@@ -383,7 +383,7 @@ export struct DesktopImageFilePreview {
       this.Scrollport()
       if (this.active) {
         if (this.loading || (this.supported && this.source.length > 0 && !this.failed && !this.isLoaded())) {
-          LoadingProgress().key('desktopImageFilePreviewLoading').width(24).height(24).color($r('sys.color.brand'))
+          LoadingProgress().key('desktopImageFilePreviewLoading').width(24).height(24).color($r('sys.color.font_tertiary'))
             .accessibilityText($r('app.string.desktop_image_file_preview_loading'))
         } else if (this.failed) {
           this.Message($r('app.string.desktop_image_file_preview_failed'), 'desktopImageFilePreviewFailed')

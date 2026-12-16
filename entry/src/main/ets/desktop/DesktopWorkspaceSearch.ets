@@ -64,7 +64,7 @@ struct DesktopWorkspaceSearchResult {
   private markerColor(): Resource {
     if (this.marker() === 'pending') { return $r('app.color.desktop_state_warn_primary'); }
     if (this.marker() === 'failed') { return $r('app.color.desktop_state_error_primary'); }
-    return $r('sys.color.brand');
+    return $r('sys.color.font_tertiary');
   }
 
   build() {
@@ -74,7 +74,7 @@ struct DesktopWorkspaceSearchResult {
           Row({ space: 6 }) {
             Row() {
               if (this.marker() === 'running') {
-                LoadingProgress().width(11).height(11).color($r('sys.color.brand'))
+                LoadingProgress().width(11).height(11).color($r('sys.color.font_tertiary'))
                   .key('desktopWorkspaceSearchState-running-' + this.row.id).accessibilityLevel('no')
               } else if (this.marker()) {
                 Circle().width(7).height(7).fill(this.markerColor())

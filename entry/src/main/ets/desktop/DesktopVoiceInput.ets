@@ -234,7 +234,7 @@ export struct DesktopVoiceInput {
     Row({ space: 2 }) {
       ForEach(this.levels, (level: number, index: number): void => {
         Column().width(2).height(2 + Math.round(level * 14))
-          .borderRadius(1).backgroundColor($r('sys.color.brand'))
+          .borderRadius(1).backgroundColor($r('sys.color.font_secondary'))
       }, (level: number, index: number): string => index + ':' + level)
     }.height(22).alignItems(VerticalAlign.Center).accessibilityLevel('no')
   }

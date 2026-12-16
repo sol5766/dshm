@@ -1,9 +1,10 @@
 import { curves } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { desktopAccountLocale } from './DesktopAccountClient';
 import { motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_ON_ACCENT } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 export type DesktopAccountOnboardingStep = 'welcome' | 'credit' | 'purpose' | 'process';
 export type DesktopAccountOnboardingPurpose = '' | 'office' | 'development' | 'both';
@@ -60,7 +61,7 @@ export struct DesktopAccountOnboarding {
   @Prop purpose: DesktopAccountOnboardingPurpose = '';
   @Prop process: DesktopAccountOnboardingProcess = '';
   @Prop localePreference: string = 'system';
-  @Prop error: boolean = false;
+  @Prop @Watch('errorChanged') error: boolean = false;
   onContinue: () => void = (): void => {};
   onBack: () => void = (): void => {};
   onSkip: () => void = (): void => {};
@@ -73,6 +74,19 @@ export struct DesktopAccountOnboarding {
   @State private viewportWidth: number = 1000;
   @State private viewportHeight: number = 640;
   @State private hoveredCard: string = '';
+
+  /** DesktopOnboarding.tsx:141 `role="alert"`：保存失败出现时单次动态播报（SDK 无 live region）。 */
+  private errorChanged(): void {
+    if (!this.error) { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = $r('app.string.desktop_account_onboarding_save_failed');
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
 
   private wide(): boolean { return this.viewportWidth >= 760; }
 
@@ -136,12 +150,15 @@ export struct DesktopAccountOnboarding {
 
   @Builder
   private Action(label: Resource, key: string, primary: boolean, enabled: boolean, onAction: () => void) {
-    Button(label, { type: ButtonType.Normal, buttonStyle: primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
+    // WebUI 主按钮 Button.module.css:36-43 + design-platform.css `button-primary-fill` / `label-primary-foreground`：
+    // 亮 #0F1115/#FFFFFF、暗 #F9FAFB/#0F1115；不再用系统品牌蓝 EMPHASIZED。
+    Button(label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
       .key(key).width('100%').height(44).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-      .backgroundColor(primary ? $r('sys.color.brand') : $r('app.color.workspace_panel'))
+      .backgroundColor(primary ? $r('app.color.desktop_action_fill') : $r('app.color.workspace_panel'))
       .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
       .borderRadius(Radius.M)
-      .fontColor(primary ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
+      .fontColor(primary ? $r('app.color.desktop_surface_label_primary_foreground') : $r('sys.color.font_primary'))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .enabled(enabled && !this.finishing).onClick(onAction).hoverEffect(HoverEffect.Auto)
   }
 
@@ -244,7 +261,7 @@ export struct DesktopAccountOnboarding {
         .padding(this.wide() ? { left: 32.5, right: 32.5, top: 48.5, bottom: 64.5 } : 16)
         .alignItems(HorizontalAlign.Start)
     }.key(card.key).id(card.key).width(width).constraintSize({ minHeight: this.wide() ? 222 : 116 })
-    .padding(0).borderRadius(this.wide() ? 32 : 18).focusOnTouch(false)
+    .padding(0).borderRadius(this.wide() ? 32 : 18).focusBox(desktopFocusBox()).focusOnTouch(false)
     .backgroundColor(this.hoveredCard === card.key ? $r('app.color.workspace_selection') : $r('app.color.workspace_panel'))
     .border({ width: this.chosen(card.id, radio) ? 2 : 0.5,
       color: this.chosen(card.id, radio) ? card.accent : $r('app.color.workspace_border') })
@@ -307,11 +324,13 @@ export struct DesktopAccountOnboarding {
             .fontColor($r('sys.color.font_secondary'))
         }
       }.key('desktopAccountOnboardingBack').height(40).borderRadius(Radius.S).enabled(!this.finishing)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_account_onboarding_back')).onClick(this.onBack).hoverEffect(HoverEffect.Auto)
       Blank()
       Button($r('app.string.desktop_account_onboarding_skip'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountOnboardingSkip').height(40).borderRadius(Radius.S).fontSize(Fs.TITLE_S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .fontColor($r('sys.color.font_secondary')).enabled(!this.finishing).onClick(this.onSkip).hoverEffect(HoverEffect.Auto)
     }.width('100%').height(52).constraintSize({ maxWidth: 1210 }).padding({ left: 16, right: 16 })
   }
@@ -328,7 +347,9 @@ export struct DesktopAccountOnboarding {
                 Text($r('app.string.desktop_account_onboarding_save_failed')).fontSize(Fs.COMPACT)
                   .fontColor($r('sys.color.font_primary'))
                 Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                  .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing).onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
+                  .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing)
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
               }
             }
           }.width('100%').constraintSize({ minHeight: Math.max(0, this.viewportHeight - (this.step === 'welcome' ? 0 : 52)) })

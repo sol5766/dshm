@@ -22,17 +22,33 @@ export struct DesktopPluginMaintenanceDialog {
   onApproveBuilds: () => void = (): void => {};
   onClose: () => void = (): void => {};
   @State private showOutput: boolean = false;
+  @State private hoverFooter: string = '';
 
-  /** WebUI versions.tsx:318-351: the Host announces each step as it starts; an answer implies earlier ones. */
+  private primaryFill(key: string): Resource {
+    return this.hoverFooter === key ?
+      $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary');
+  }
+
+  private setHover(key: string, isHover: boolean): void {
+    if (isHover) { this.hoverFooter = key; } else if (this.hoverFooter === key) { this.hoverFooter = ''; }
+  }
+
+  /**
+   * WebUI `versions.tsx:331-338` `settledSteps`：结果里 `step==='remove'` 补 removing、`step==='install'` 补 installing、
+   * `restore !== undefined` 补 restoring，并与 Host 已宣布（累积）的步骤合并；运行中只展示已宣布步骤。
+   */
   private steps(): string[] {
-    const implied = new Set<string>(['checking']);
-    const current = this.model.step;
-    if (current === 'removing' || current === 'installing' || current === 'restoring') { implied.add('removing'); }
-    if (current === 'installing' || current === 'restoring') { implied.add('installing'); }
-    if (current === 'restoring' || this.model.restoreReported || this.model.resultStep === 'install' && this.model.restore !== '') {
-      implied.add('restoring');
-    }
     const order: string[] = ['checking', 'removing', 'installing', 'restoring'];
+    if (this.model.phase !== 'done') {
+      const running = new Set<string>(this.model.announcedSteps);
+      if (this.model.step !== '') { running.add(this.model.step); }
+      return order.filter((step: string): boolean => running.has(step));
+    }
+    const implied = new Set<string>(['checking']);
+    for (const announced of this.model.announcedSteps) { implied.add(announced); }
+    if (this.model.resultStep === 'remove') { implied.add('removing'); }
+    if (this.model.resultStep === 'install') { implied.add('installing'); }
+    if (this.model.restoreReported) { implied.add('restoring'); }
     return order.filter((step: string): boolean => implied.has(step));
   }
 
@@ -261,8 +277,9 @@ export struct DesktopPluginMaintenanceDialog {
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopPluginMaintenanceApproveBuilds').width('100%').height(40).borderRadius(Radius.M)
         .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-        .backgroundColor($r('app.color.desktop_surface_label_primary'))
-        .onClick((): void => { this.onApproveBuilds(); }).hoverEffect(HoverEffect.Auto)
+        .backgroundColor(this.primaryFill('approve'))
+        .onHover((isHover: boolean): void => { this.setHover('approve', isHover); })
+        .onClick((): void => { this.onApproveBuilds(); }).hoverEffect(HoverEffect.None)
     }.key('desktopPluginMaintenanceBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })
@@ -390,11 +407,19 @@ export struct DesktopPluginMaintenanceDialog {
             .accessibilityLevel('yes')
         }
         if (this.model.output) {
-          Button($r('app.string.desktop_plugin_maintenance_update_output'),
-            { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginMaintenanceOutputToggle')
-            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+          // WebUI `versions.tsx:461-468`：`aria-expanded` + 12px chevron（展开旋转 180°）。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 4 }) {
+              Text($r('app.string.desktop_plugin_maintenance_update_output')).fontSize(Fs.COMPACT)
+                .fontColor($r('sys.color.font_secondary'))
+              Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+                .fillColor($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+                .rotate({ angle: this.showOutput ? 180 : 0 })
+            }
+          }.key('desktopPluginMaintenanceOutputToggle').height(24).padding(0).borderRadius(Radius.XS)
             .accessibilitySelected(this.showOutput)
+            .accessibilityDescription(this.showOutput ?
+              $r('app.string.desktop_plugin_details_expanded') : $r('app.string.desktop_plugin_details_collapsed'))
             .onClick((): void => { this.showOutput = !this.showOutput; }).hoverEffect(HoverEffect.Auto)
           if (this.showOutput) {
             Scroll() {
@@ -419,31 +444,35 @@ export struct DesktopPluginMaintenanceDialog {
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginMaintenanceUpdating').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-            .enabled(false).hoverEffect(HoverEffect.Auto)
+            .enabled(false).opacity(0.4).hoverEffect(HoverEffect.None)
         } else if (this.model.phase === 'confirm' || this.model.pendingBuilds.length > 0) {
-          // WebUI `versions.tsx:422-430` outline：透明底 + 0.5 hairline-l3 + label-primary + h36/r12。
+          // WebUI `versions.tsx:422-430` outline：透明底 + 0.5 hairline-l3 + label-primary + h36/r12；hover interactive-bg-hover。
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
             $r('app.string.desktop_plugin_maintenance_update_finish'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginMaintenanceClose').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-            .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
-            .fontColor($r('sys.color.font_primary')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+            .backgroundColor(this.hoverFooter === 'outline' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .fontColor($r('sys.color.font_primary')).onClick(this.onClose)
+            .onHover((isHover: boolean): void => { this.setHover('outline', isHover); }).hoverEffect(HoverEffect.None)
           if (this.model.phase === 'confirm') {
             // WebUI primary：button-primary-fill 底（= label-primary 色阶）+ label-primary-foreground 字，h36/r12。
             Button($r('app.string.desktop_plugin_maintenance_update_action'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopPluginMaintenanceConfirm').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-              .backgroundColor($r('app.color.desktop_surface_label_primary'))
+              .backgroundColor(this.primaryFill('confirm'))
               .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-              .onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
+              .onHover((isHover: boolean): void => { this.setHover('confirm', isHover); })
+              .onClick(this.onConfirm).hoverEffect(HoverEffect.None)
           }
         } else {
           Button($r('app.string.desktop_plugin_maintenance_update_finish'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginMaintenanceClose').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-            .backgroundColor($r('app.color.desktop_surface_label_primary'))
+            .backgroundColor(this.primaryFill('finish'))
             .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-            .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+            .onHover((isHover: boolean): void => { this.setHover('finish', isHover); })
+            .onClick(this.onClose).hoverEffect(HoverEffect.None)
         }
       }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopPluginMaintenanceDialog').width('100%')

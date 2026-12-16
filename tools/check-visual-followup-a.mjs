@@ -126,8 +126,8 @@ export function judge(texts) {
     'DesktopInteractionPane：卡片仍保留额外 0.5 border（WebUI 为 border:0，描边由 elevation-panel 阴影承担）');
   need('B2', pane.includes('.shadow(ShadowStyle.OUTER_DEFAULT_MD).clip(true)'),
     'DesktopInteractionPane：卡片缺 elevation-panel 阴影/裁切');
-  need('B3', count(pane, "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))") === 1,
-    'DesktopInteractionPane：PlanReview 警示带 StateDot（10 槽内 6px 圆点 / warn-primary）锚点缺失');
+  need('B3', count(pane, "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.font_tertiary') :\n            $r('app.color.desktop_state_warn_primary'))") === 1,
+    'DesktopInteractionPane：PlanReview 警示带 StateDot（10 槽内 6px 圆点 / warn-primary；锁定态 font_tertiary）锚点缺失');
   need('B4', pane.includes('.padding({ left: 16, right: 16, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center)\n        .backgroundColor($r(\'app.color.desktop_surface_warn_tertiary\'))'),
     'DesktopInteractionPane：PlanReview 警示带缺 12/16 内距 + state-warn-tertiary 实底');
   need('B5', pane.includes('.fontSize(Fs.SECONDARY)\n          .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r(\'app.color.desktop_state_warn_primary\'))'),

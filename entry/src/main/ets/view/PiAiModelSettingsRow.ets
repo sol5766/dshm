@@ -7,6 +7,7 @@ import { cloneDesktopPiAiModel, desktopPiAiCapacityText, desktopPiAiEditedCapaci
   desktopPiAiInputModes, formatDesktopPiAiCapacity } from '../desktop/DesktopPiAiModelFields';
 import type { DesktopPiAiCapacityField } from '../desktop/DesktopPiAiModelFields';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 @Component
 export struct PiAiModelSettingsRow {
@@ -113,6 +114,13 @@ export struct PiAiModelSettingsRow {
       TextInput({ text: desktopPiAiCapacityText(this.model, field), placeholder: this.capacityPlaceholder(field) })
         .key(this.fieldKey('Capacity-' + field, 'ModelCapacity-' + field))
         .accessibilityText(this.fieldLabel(field)).fontSize(Fs.SECONDARY).height(32).width('100%')
+        // WebUI ModelRow.tsx:78-82：错误经 aria-invalid + aria-describedby 关联到对应输入。
+        .accessibilityDescription(!this.deepSeekMode && this.invalidCapacity(field) ?
+          (field === 'contextWindow' ?
+            this.getUIContext().getHostContext()?.resourceManager
+              .getStringSync($r('app.string.desktop_model_option_context_invalid').id) ?? '' :
+            this.getUIContext().getHostContext()?.resourceManager
+              .getStringSync($r('app.string.desktop_model_option_output_invalid').id) ?? '') : '')
         // WebUI `.input`（ModelsSection.module.css:1065-1103）：32 高、radius-md(12)、0.5 l4 发丝、
         // bg-layer-1、padding 0 10、placeholder tertiary；`[aria-invalid='true']`（:1092-1094）描边
         // state-error-primary（聚焦时仍保留）；`:focus`（:1086-1089）描边 state-business-primary；
@@ -166,6 +174,8 @@ export struct PiAiModelSettingsRow {
           onDragUpdate: this.onOrderUpdate, onPanFinished: this.onOrderEnd, onDragCancel: this.onOrderCancel })
         TextInput({ text: this.model.id, placeholder: $r('app.string.desktop_model_option_id') })
           .key(this.fieldKey('Id', 'ProviderModel')).fontSize(Fs.SECONDARY).height(32).layoutWeight(1)
+          // WebUI ModelRow.tsx:96：`${modelId} ${position}`。
+          .accessibilityText($r('app.string.desktop_a11y_model_id_position', (this.rowIndex + 1).toString()))
           .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer1'))
           .fontColor($r('sys.color.font_primary'))
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.focusedField === this.fieldKey('Id', 'ProviderModel') ?
@@ -182,12 +192,14 @@ export struct PiAiModelSettingsRow {
           Image(this.expanded ? $r('app.media.dsh_queue_chevron_down_outline') :
             $r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
         }.key(this.fieldKey('Options', 'ModelOptions')).width(28).height(28).padding(0).borderRadius(Radius.S)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_model_option_title', (this.rowIndex + 1).toString()))
           .accessibilitySelected(this.expanded).onClick((): void => { this.expanded = !this.expanded; })
         if (this.removable) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_trash')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           }.key(this.fieldKey('Remove', 'ModelRemove')).width(28).height(28).padding(0).borderRadius(Radius.S)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_model_option_remove', (this.rowIndex + 1).toString()))
             .opacity(this.editingEnabled ? 1 : 0.4)
             .enabled(this.editingEnabled).onClick(this.onRemove)
@@ -195,6 +207,8 @@ export struct PiAiModelSettingsRow {
       }.width('100%').alignItems(VerticalAlign.Center)
       TextInput({ text: this.model.name, placeholder: $r('app.string.desktop_model_option_name') })
         .key(this.fieldKey('Name', 'ModelName')).fontSize(Fs.SECONDARY).height(32).width('100%')
+        // WebUI ModelRow.tsx:96：`${modelName} ${position}`。
+        .accessibilityText($r('app.string.desktop_a11y_model_name_position', (this.rowIndex + 1).toString()))
         .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer1'))
         .fontColor($r('sys.color.font_primary'))
         .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.focusedField === this.fieldKey('Name', 'ModelName') ?

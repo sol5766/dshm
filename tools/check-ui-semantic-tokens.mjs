@@ -140,6 +140,25 @@ const EXPECTED = [
     'timeline.css:267 report-link border 30% state-warn-primary(#F59E0B) + 70% border-l1 = #54E0910A/#57F6AA28'],
   ['desktop_timeline_report_level4_border', '#54D81111', '#57F46E6E',
     'timeline.css:267 report-link border 30% state-error-primary(#EC1313/#F25A5A) + 70% border-l1 = #54D81111/#57F46E6E'],
+  // R11-3：timeline.css:349 `.timeline-report-link:hover` = color-mix(等级色 12%, bg-base)。
+  ['desktop_timeline_report_level0_hover', '#EAF2FE', '#1C2432',
+    'timeline.css:349 report-link hover 12% chart-messages(#4D93F8) + 88% bg-base(#FFFFFF/#151517) = #EAF2FE/#1C2432'],
+  ['desktop_timeline_report_level1_hover', '#E4F8EC', '#172A20',
+    'timeline.css:349 report-link hover 12% state-success-primary(#22C55E) + 88% bg-base = #E4F8EC/#172A20'],
+  ['desktop_timeline_report_level2_hover', '#EFE7FD', '#272332',
+    'timeline.css:349 report-link hover 12% state-done-primary(#7C3AED/#A78BFA) + 88% bg-base = #EFE7FD/#272332'],
+  ['desktop_timeline_report_level3_hover', '#FEF3E2', '#302516',
+    'timeline.css:349 report-link hover 12% state-warn-primary(#F59E0B) + 88% bg-base = #FEF3E2/#302516'],
+  ['desktop_timeline_report_level4_hover', '#FDE3E3', '#301D1D',
+    'timeline.css:349 report-link hover 12% state-error-primary(#EC1313/#F25A5A) + 88% bg-base = #FDE3E3/#301D1D'],
+  // R11-3：timeline.css:150 连接线 --timeline-line = color-mix(label-secondary 50%, border-l1)。
+  ['desktop_timeline_line', '#855D6267', '#87D2D5D8',
+    'timeline.css:150 timeline-line 50% label-secondary(#61666B/#CFD3D6) + 50% border-l1(rgba(0,0,0,.04)/rgba(255,255,255,.06)) = #855D6267/#87D2D5D8'],
+  // R11-3（D10-14）：ansi.ts:50 success 255,85,85→#4ED17E（bright green）、warn 255,215,0→#F7AD31（亮暗一致）。
+  ['desktop_state_success_secondary', '#4ED17E', '#4ED17E',
+    'ansi.ts:50 ANSI bright-green = rgb(78,209,126) = #4ED17E（JobOutputText 输出次色）'],
+  ['desktop_state_warn_secondary', '#F7AD31', '#F7AD31',
+    'ansi.ts:50 ANSI amber/yellow 次级警示 = #F7AD31（JobOutputText 输出次色）'],
   // timeline.css:127-133 .timeline-priority-badge background color-mix(currentColor 8%, transparent)。
   ['desktop_timeline_priority_error_background', '#14EC1313', '#14F25A5A',
     'timeline.css:131 priority P0 8% state-error-primary(#EC1313/#F25A5A) = #14EC1313/#14F25A5A'],
@@ -232,12 +251,27 @@ function judge(texts) {
       problems.push(`✗ DesktopJobOutputText 引用 desktop_state_error_secondary 次数 ${occurrences} !== 1`);
     }
     const warnPrimary = "case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');";
-    const warnSecondary = "case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');";
+    // R11-3（D10-14）：warn-secondary 已授权新增 desktop_state_warn_secondary（#F7AD31，亮暗一致），
+    // 与 success-secondary / business-primary 同族；不再沿用 sys.color.warning。
+    const warnSecondary = "case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');";
     if (!job.includes(warnPrimary)) {
       problems.push('✗ DesktopJobOutputText 的 state-warn-primary 未映射到 app.color.desktop_state_warn_primary');
     }
     if (!job.includes(warnSecondary)) {
-      problems.push('✗ DesktopJobOutputText 的 state-warn-secondary 应暂保持 sys.color.warning（warn-secondary 令牌未授权新增）');
+      problems.push('✗ DesktopJobOutputText 的 state-warn-secondary 未映射到 app.color.desktop_state_warn_secondary');
+    }
+    // R11-3（D10-14）：business → desktop_state_business_primary（不再回退系统品牌蓝），static-blue 用设计平台原值。
+    if (!job.includes("case 'var(--dsw-alias-state-business-primary)': return $r('app.color.desktop_state_business_primary');")) {
+      problems.push('✗ DesktopJobOutputText 的 state-business-primary 未映射到 app.color.desktop_state_business_primary');
+    }
+    for (const [token, value] of [['success-primary', 'desktop_state_success_primary'],
+      ['success-secondary', 'desktop_state_success_secondary'], ['warn-secondary', 'desktop_state_warn_secondary']]) {
+      if (!job.includes(`case 'var(--dsw-alias-state-${token})': return $r('app.color.${value}');`)) {
+        problems.push(`✗ DesktopJobOutputText 的 state-${token} 未映射到 app.color.${value}`);
+      }
+    }
+    for (const stale of ["'#6C85FF'", "'#4D6BFE'", "'#3156E9'"]) {
+      if (job.includes(stale)) { problems.push(`✗ DesktopJobOutputText 仍用旧静态蓝 ${stale}（design-platform.css static-blue = #60A5FA/#3B82F6/#2563EB）`); }
     }
   }
   return problems;
@@ -346,7 +380,10 @@ if (process.argv.includes('--self-test')) {
     ['baseSurface', (t) => addColor(t, 'desktop_state_warn_label', '#DD8629'), /base desktop_state_warn_label 同时在/],
     // DesktopJobOutputText：warn 主色回退旧色、次色误改新令牌
     ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');", "case 'var(--dsw-alias-state-warn-primary)': return $r('sys.color.warning');"), /state-warn-primary 未映射/],
-    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_primary');"), /state-warn-secondary 应暂保持/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');"), /state-warn-secondary 未映射/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-business-primary)': return $r('app.color.desktop_state_business_primary');", "case 'var(--dsw-alias-state-business-primary)': return $r('sys.color.brand');"), /state-business-primary 未映射/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-static-blue-400)': return '#60A5FA';", "case 'var(--dsw-static-blue-400)': return '#6C85FF';"), /旧静态蓝/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-success-secondary)': return $r('app.color.desktop_state_success_secondary');", "case 'var(--dsw-alias-state-success-secondary)': return $r('app.color.desktop_diff_add_count');"), /state-success-secondary 未映射/],
     // 运行态 label-deep-diving（desktop_chat_running_label）：旧蓝错值、缺项、跨文件重复
     ['baseColor', (t) => setColor(t, 'desktop_chat_running_label', '#3367E3'), /base desktop_chat_running_label/],
     ['darkColor', (t) => setColor(t, 'desktop_chat_running_label', '#7397F7'), /dark desktop_chat_running_label/],

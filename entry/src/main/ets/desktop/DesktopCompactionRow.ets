@@ -3,6 +3,8 @@ import { desktopSecondaryFontSize } from './DesktopTheme';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
+import { accessibility } from '@kit.AccessibilityKit';
 
 const PREVIEW_TOOLTIP_DELAY_MS: number = 200;
 
@@ -23,11 +25,30 @@ export struct DesktopCompactionRow {
   @State private focused: boolean = false;
   @State private pressing: boolean = false;
   @State private tooltipVisible: boolean = false;
-  @State private failure: ResourceStr | undefined = undefined;
+  @State @Watch('failureChanged') private failure: ResourceStr | undefined = undefined;
 
   private previewIdentity: string = '';
   private previewGeneration: number = 0;
   private tooltipTimer: number = -1;
+  private announcedFailure: string = '';
+
+  /** CompactionItem.tsx:103 `<p role="alert">`：失败摘要首次出现单次动态播报（SDK 无 live region）。 */
+  private failureChanged(): void {
+    const value = this.failure;
+    if (value === undefined) { this.announcedFailure = ''; return; }
+    const key: string = typeof value === 'string' ? 's:' + value : 'r:' + String(value.id);
+    if (key === this.announcedFailure) { return; }
+    this.announcedFailure = key;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
 
   aboutToAppear(): void {
     this.syncPreviewIdentity();
@@ -184,7 +205,8 @@ export struct DesktopCompactionRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
         }.key((this.canOpen() ? 'desktopCompactionOpen-' : 'desktopCompactionDetails-') + this.row.id)
-          .width('100%').height(this.bodySize + 10).padding(0).borderRadius(Radius.S).focusOnTouch(false)
+          .width('100%').height(this.bodySize + 10).padding(0).borderRadius(Radius.S)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.opening).accessibilityGroup(true)
           .accessibilityDescription(this.actionDescription())
           .accessibilitySelected(this.expanded)

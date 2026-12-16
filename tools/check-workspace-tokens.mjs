@@ -59,8 +59,9 @@ const DIALOG_WIDTHS = [
 /** 本任务不迁的既有 sys.color.brand 语义（系统控件 / 主按钮）。 */
 const BRAND_KEEP = [
   ["{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }", '网页切换确认主按钮字色'],
-  ["LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)", '会话行运行 LoadingProgress'],
 ];
+/** R11-3（D10-09）：会话行运行 spinner 取 StateDot ongoing = label-tertiary。 */
+const RUNNING_SPINNER = "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)";
 
 const COLOR_EXPECTED = [
   ['desktop_state_business_primary', '#4176E6', '#7AAAFF',
@@ -266,6 +267,9 @@ export function judge(sources) {
       problems.push(`✗ 既有非 business 语义被改动：${label}（应保留 sys.color.brand）`);
     }
   }
+  if (!workspace.includes(RUNNING_SPINNER)) {
+    problems.push('✗ 会话行运行 LoadingProgress 未取 sys.color.font_tertiary（StateDot ongoing = label-tertiary）');
+  }
 
   return problems;
 }
@@ -325,9 +329,9 @@ export function selfTest(sources) {
     ['主按钮字色误迁 business', () => mutate(sources, 'workspace',
       "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }",
       "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('app.color.desktop_state_business_primary') }")],
-    ['运行 LoadingProgress 误迁 business', () => mutate(sources, 'workspace',
-      "LoadingProgress().width(13).height(13).color($r('sys.color.brand'))",
-      "LoadingProgress().width(13).height(13).color($r('app.color.desktop_state_business_primary'))")],
+    ['运行 LoadingProgress 回退 sys.color.brand', () => mutate(sources, 'workspace',
+      "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary'))",
+      "LoadingProgress().width(13).height(13).color($r('sys.color.brand'))")],
     ['未读失败点回退 workspace_status_error', () => mutate(sources, 'workspace',
       "$r('app.color.desktop_state_error_primary') : $r('app.color.desktop_state_success_primary')).key('desktopSessionUnread-' + session.id)",
       "$r('app.color.workspace_status_error') : $r('app.color.desktop_state_success_primary')).key('desktopSessionUnread-' + session.id)")],

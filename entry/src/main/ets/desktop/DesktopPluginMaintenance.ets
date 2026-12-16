@@ -27,6 +27,8 @@ export class DesktopPluginMaintenance {
   toVersion: string = '';
   catalog?: DesktopPluginCatalogUpdate;
   step: string = '';
+  /** WebUI `UpdateState.steps`：Host 已宣布的步骤（按序累积，不因后续步骤覆盖而丢掉前面的步骤）。 */
+  announcedSteps: string[] = [];
   application: string = '';
   problem: string = '';
   problemFallback?: Resource;
@@ -94,6 +96,7 @@ export class DesktopPluginMaintenance {
     this.toVersion = '';
     this.catalog = undefined;
     this.step = '';
+    this.announcedSteps = [];
     this.application = '';
     this.problem = '';
     this.problemFallback = undefined;
@@ -116,6 +119,7 @@ export class DesktopPluginMaintenance {
   async confirm(onStart?: () => void): Promise<boolean> {
     if (!this.active || this.phase !== 'confirm') { return false; }
     this.phase = 'running';
+    this.announcedSteps = [];
     onStart?.();
     let result: RpcResult;
     if (this.action === 'update') {
@@ -155,7 +159,9 @@ export class DesktopPluginMaintenance {
     this.restoreReported = restore !== undefined;
     // WebUI `manager-store.ts` `pendingUpdateBuilds`: only the target install step names pending scripts, and
     // only while neither the install nor a reinstallation was left undone.
-    const installStep = this.action === 'update' && result.ok && this.resultStep === 'installing';
+    // WebUI `manager-store.ts:392-396` `pendingUpdateBuilds` / `versions.tsx:410-412`：结果 step 的真实值是
+    // `'check' | 'remove' | 'install'`（`'installing'` 只出现在进度事件里）。
+    const installStep = this.action === 'update' && result.ok && this.resultStep === 'install';
     const changeFailed = this.application === 'failed' || this.application === 'cancelled';
     const restoreFailed = restore !== undefined &&
       (this.restore === 'failed' || this.restore === 'cancelled');
@@ -185,6 +191,7 @@ export class DesktopPluginMaintenance {
     this.pendingBuilds = [];
     this.approvedBuilds = [];
     this.step = '';
+    this.announcedSteps = [];
     this.application = '';
     this.problem = '';
     this.problemFallback = undefined;
@@ -207,7 +214,11 @@ export class DesktopPluginMaintenance {
     const value = getArray(frame, 'args')?.[0];
     if (getString(value, 'requestId') !== this.requestId) { return; }
     if (event === EVENT_PLUGIN_UPDATE_STATE) {
-      this.step = getString(value, 'step') ?? this.step;
+      const announced = getString(value, 'step') ?? this.step;
+      this.step = announced;
+      if (announced !== '' && !this.announcedSteps.includes(announced)) {
+        this.announcedSteps = this.announcedSteps.concat([announced]);
+      }
     } else {
       this.appendOutput(getString(value, 'text') ?? '');
     }

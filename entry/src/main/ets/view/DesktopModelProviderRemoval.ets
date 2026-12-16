@@ -245,6 +245,8 @@ export struct DesktopModelProviderRemoval {
           .accessibilityText($r('app.string.desktop_model_provider_removal_close'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
+          // WebUI Button.module.css:18-20 `.button:disabled{opacity:.4}`。
+          .opacity(this.busy ? 0.4 : 1)
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
           .hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
@@ -272,6 +274,7 @@ export struct DesktopModelProviderRemoval {
           .backgroundColor(this.cancelHovered && !this.busy ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
           .fontColor($r('sys.color.font_primary'))
+          .opacity(this.busy ? 0.4 : 1)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
@@ -285,6 +288,7 @@ export struct DesktopModelProviderRemoval {
           .backgroundColor(this.confirmHovered && !this.busy && host !== undefined ?
             $r('app.color.desktop_surface_hover_danger') : Color.Transparent)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_state_error_primary') })
+          .opacity(!this.busy && host !== undefined ? 1 : 0.4)
           .onHover((hovered: boolean): void => { this.confirmHovered = hovered; })
           .enabled(!this.busy && host !== undefined).onClick((): void => { this.confirm(target, host); })
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 24 })

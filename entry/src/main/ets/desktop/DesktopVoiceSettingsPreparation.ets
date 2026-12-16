@@ -4,6 +4,7 @@ import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMen
 import type { DesktopVoicePreparationFailure, DesktopVoicePreparationStep, DesktopVoiceProvider } from './DesktopVoiceSettingsModel';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 function stepLabel(kind: string, name: string): ResourceStr {
   switch (kind) {
@@ -191,6 +192,7 @@ export struct DesktopVoiceSettingsPreparation {
         }
       }.height(34).constraintSize({ maxWidth: 250 }).borderRadius(Radius.S).systemMaterial(controlMaterial())
         .key('desktopVoicePreparationSource-' + (this.provider?.id ?? ''))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityDescription($r('app.string.desktop_voice_download_source'))
         .enabled(this.connected && !this.working && (this.provider?.downloadSources.length ?? 0) > 1)
         .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
@@ -280,6 +282,7 @@ export struct DesktopVoiceSettingsPreparation {
               $r('app.string.desktop_voice_preparation_steps_expand'))
             .accessibilitySelected(this.showSteps)
             .key('desktopVoicePreparationSteps-' + (this.provider?.id ?? ''))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.showSteps = !this.showSteps; }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
@@ -291,11 +294,13 @@ export struct DesktopVoiceSettingsPreparation {
         Button(this.phase() === 'unprepared' ? $r('app.string.desktop_voice_prepare') :
           $r('app.string.desktop_voice_prepare_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopVoicePrepare-' + (this.provider?.id ?? '')).height(34).enabled(this.connected && !this.working)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.run(false); }).hoverEffect(HoverEffect.Auto)
       } else if (this.canCancel()) {
         Button($r('app.string.desktop_voice_prepare_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopVoiceCancelPreparation-' + (this.provider?.id ?? '')).height(34)
           .enabled(this.connected && !this.working && this.phase() !== 'cancelling')
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.problem !== '') {

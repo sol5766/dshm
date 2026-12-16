@@ -2117,7 +2117,7 @@ export struct DesktopSchedulePane {
           Button(this.statusLabel(item), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopScheduleFilter-' + item).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .fontSize(Fs.SECONDARY).fontColor(this.filter === item ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
-            .backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)
+            .backgroundColor(this.filter === item ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilitySelected(this.filter === item).focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.takePendingLocation();
@@ -2194,7 +2194,7 @@ export struct DesktopSchedulePane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column() {
         Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(500)
-          .fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
+          .fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))
           .padding({ bottom: 13 })
         Divider().strokeWidth(2).width('100%').color(selected ? $r('app.color.desktop_state_business_primary') : Color.Transparent)
       }.height(44).justifyContent(FlexAlign.End)

@@ -5,6 +5,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import type { DesktopAccountNotice, DesktopAccountNoticeAction } from './DesktopAccountNotices';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopAccountNoticeCard {
@@ -80,6 +81,7 @@ export struct DesktopAccountNoticeCard {
               Button(action.label, { buttonStyle: action.primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
                 // WebUI AccountNotifications.module.css:12 `.action{font:inherit}`（卡片 14/22）。
                 .key('desktopAccountNoticeAction-' + index).fontSize(Fs.SECONDARY).constraintSize({ minHeight: 28, maxWidth: '100%' })
+                .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => {
                   if (action.target === 'dismiss') { this.onDismiss(this.notice.id); }
                   else { this.onAccount(this.notice.id); }
@@ -99,6 +101,7 @@ export struct DesktopAccountNoticeCard {
       }.key('desktopAccountNoticeClose').width(18).height(18).padding(4).borderRadius(DESKTOP_RADIUS_XS)
         .backgroundColor(Color.Transparent).position({ top: 6, right: 6 })
         .accessibilityText($r('app.string.desktop_account_notice_close'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onDismiss(this.notice.id); })
     }.width('100%')
   }

@@ -44,6 +44,7 @@ import { PluginDiff, PluginRestoreReport } from '../sync/PluginRestore';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { accessibility } from '@kit.AccessibilityKit';
 
 /**
  * 一组设置块的标题 + 卡片容器（与系统设置页同一构造）。
@@ -370,6 +371,8 @@ export struct CloudSyncSettings {
   /** 最近一次操作的提示（成功/失败都显示，不静默）。 */
   @State private notice: string = '';
   @State private noticeIsError: boolean = false;
+  /** 提示序号：每次 setNotice 递增并触发播报（同一文案重复出现也要再播）。 */
+  @State @Watch('onNoticeChanged') private noticeSeq: number = 0;
   @State private restoreNote: string = '';
   private refreshTimer: number = -1;
   /**
@@ -459,6 +462,31 @@ export struct CloudSyncSettings {
   private setNotice(text: string, isError: boolean): void {
     this.notice = text;
     this.noticeIsError = isError;
+    /* 递增序号触发 @Watch 播报（先写 notice/noticeIsError，watcher 读到的已是新值）。 */
+    this.noticeSeq += 1;
+  }
+
+  /** AR-14：提示变化时播报；错误用打断语气（alert），普通提示用不打断语气。 */
+  private onNoticeChanged(): void {
+    if (this.notice.length === 0) {
+      return;
+    }
+    this.announceNotice(this.notice, this.noticeIsError);
+  }
+
+  private announceNotice(message: string, isError: boolean): void {
+    try {
+      const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+      if (bundle === undefined) {
+        return;
+      }
+      const event: accessibility.EventInfo = new accessibility.EventInfo(
+        isError ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt', bundle, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (e) {
+      // 播报失败不影响面板功能
+    }
   }
 
   private refresh(): void {
@@ -708,6 +736,8 @@ export struct CloudSyncSettings {
         .width('100%')
         .height('100%')
         .backgroundColor('#4D000000') // token-exempt: 与官方设置面板遮罩同款
+        /* AR-14：纯视觉遮罩不进无障碍焦点树（关闭有顶栏返回按钮，不靠它做唯一入口） */
+        .accessibilityLevel('no')
         .onClick((): void => {
           this.goBack();
         })
@@ -838,6 +868,8 @@ export struct CloudSyncSettings {
                     : '关闭后仅在本机保存，不会上传'
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
+                    /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
+                    .accessibilityText('开启云同步')
                     .onChange((on: boolean): void => {
                       this.toggleSync(on);
                     })
@@ -930,6 +962,7 @@ export struct CloudSyncSettings {
                   showDivider: false
                 }) {
                   Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
+                    .accessibilityText('同步已装插件')
                     .onChange((on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {
@@ -989,6 +1022,8 @@ export struct CloudSyncSettings {
                     Row({ space: Sp.M }) {
                       Checkbox()
                         .select(this.pluginPicked.has(p.name))
+                        /* AR-14：候选插件复选框以插件名为可读名 */
+                        .accessibilityText(p.name)
                         .onChange((checked: boolean): void => {
                           if (checked) {
                             this.pluginPicked.add(p.name);

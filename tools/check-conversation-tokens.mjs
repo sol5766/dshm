@@ -138,12 +138,14 @@ function judge(texts) {
     problems.push('✗ 会话分节拖入插入线仍用 sys.color.brand（系统蓝 ≠ business #4176E6/#7AAAFF）');
   }
 
-  // ---- 品牌主按钮不回退：提交钮材质 tint 与非材质回退保持 sys.color.brand ----
-  if (!pane.includes("private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));")) {
-    problems.push('✗ 提交钮常驻材质 tint 被改动（品牌主按钮保持 sys.color.brand）');
+  // ---- 品牌主按钮不回退：提交钮材质 tint 与非材质回退保持 desktop_state_business_primary ----
+  // R11-4（D10-03）：WebUI InputBar.module.css:392-405 `.primary` 取 --dsw-alias-button-info-fill
+  // （design-platform.css:215,370 = state-business-primary #4176E6/#7AAAFF）。
+  if (!pane.includes("private readonly composerSendMaterial = composerButtonMaterial($r('app.color.desktop_state_business_primary'));")) {
+    problems.push('✗ 提交钮常驻材质 tint 被改动（品牌主按钮保持 desktop_state_business_primary）');
   }
-  if (!pane.includes("$r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand')")) {
-    problems.push('✗ 提交钮非材质回退被改动（品牌主按钮保持 sys.color.brand）');
+  if (!pane.includes("$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')")) {
+    problems.push('✗ 提交钮非材质回退被改动（品牌主按钮保持 desktop_state_business_primary）');
   }
   return problems;
 }
@@ -212,12 +214,12 @@ if (process.argv.includes('--self-test')) {
       "Row().height(2).position({ left: 6, right: 6, top: 0 }).borderRadius(1)\n          .backgroundColor($r('sys.color.brand'))"),
       /插入线（before）/],
     ['pane', (t) => t.replace(
-      "private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));",
-      "private readonly composerSendMaterial = composerButtonMaterial($r('app.color.desktop_state_business_primary'));"),
+      "private readonly composerSendMaterial = composerButtonMaterial($r('app.color.desktop_state_business_primary'));",
+      "private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));"),
       /提交钮常驻材质 tint/],
     ['pane', (t) => t.replace(
-      "$r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand')",
-      "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')"),
+      "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')",
+      "$r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand')"),
       /提交钮非材质回退/],
   ];
   let missed = 0;

@@ -1023,7 +1023,7 @@ export struct DesktopConversationPane {
    * 换成了沉浸材质（`systemMaterial`），单靠 `backgroundColor` 盖不上去——只能换材质 tint。
    */
   private readonly composerAddMaterialHover = composerButtonMaterial($r('app.color.desktop_surface_hover_solid'));
-  private readonly composerSendMaterial = composerButtonMaterial($r('sys.color.brand'));
+  private readonly composerSendMaterial = composerButtonMaterial($r('app.color.desktop_state_business_primary'));
   @State private outlineItems: DesktopTurnOutlineItem[] = [];
   @State private outlineActiveTurn: number = -1;
   @State private outlineBusyTurn: number = -1;
@@ -2302,7 +2302,7 @@ export struct DesktopConversationPane {
   private SessionPanelSectionGrip(id: DesktopSessionPanelSectionId) {
     Button('', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key('desktopSessionPanelSectionGrip-' + id).id('desktopSessionPanelSectionGrip-' + id)
-      .width(24).height(24).padding(0).borderRadius(Radius.XS).focusOnTouch(true)
+      .width(24).height(24).padding(0).borderRadius(Radius.XS).focusBox(desktopFocusBox()).focusOnTouch(false)
       .backgroundImage($r('app.media.dsh_model_drag_handle'), ImageRepeat.NoRepeat)
       .backgroundImageSize({ width: 14, height: 14 }).backgroundImagePosition(Alignment.Center)
       .accessibilityText(this.sessionPanelGripDescription(id))
@@ -2466,6 +2466,7 @@ export struct DesktopConversationPane {
             .key('desktopOpenOriginalSessionPanel')
             .fontSize(Fs.CAPTION)
             .height(30)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.openOriginalSessionPanel(); })
         }
         ForEach(this.sessionPanelOrder, (section: DesktopSessionPanelSectionId): void => {
@@ -4851,6 +4852,7 @@ export struct DesktopConversationPane {
           }
         }.width('100%')
       }.key('desktopTeamCommand-' + row.id).width('100%').height(32).padding({ left: 0, right: 0 })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilitySelected(this.expandedTeamCommands.includes(row.id)).onClick((): void => {
           if (!row.text || (row.outcome !== 'error' && !row.text.includes('\n'))) { return; }
           this.expandedTeamCommands = this.expandedTeamCommands.includes(row.id) ?
@@ -5072,6 +5074,9 @@ export struct DesktopConversationPane {
     .width('100%').height(60).constraintSize({ maxWidth: this.transcriptContentWidth() })
     .padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(Radius.L)
     .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+    // PlanCard.tsx:48-49：`aria-label={t('preview.openNamed', { title: plan.title })}`。
+    .accessibilityText($r('app.string.desktop_plan_open_named', plan.title))
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
     .backgroundColor(this.planCardHover === plan.callId ?
       $r('app.color.desktop_card_fill_hover') : $r('app.color.desktop_card_fill'))
     .onHover((active: boolean): void => {
@@ -5846,6 +5851,7 @@ export struct DesktopConversationPane {
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
             .borderRadius(Radius.XS)
             .alignSelf(ItemAlign.Start)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               const tail = item.replyTail;
               const session = this.snapshot?.sessionId ?? '';
@@ -5880,6 +5886,7 @@ export struct DesktopConversationPane {
                   .backgroundColor(Color.Transparent)
                   .border({ width: 0.5, color: $r('app.color.workspace_border') })
                   .borderRadius(Radius.XS)
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onClick((): void => {
                     const tail = item.replyTail;
                     const session = this.snapshot?.sessionId ?? '';
@@ -6042,7 +6049,7 @@ export struct DesktopConversationPane {
   @Builder
   private HostStartupSendRow() {
     Row({ space: 8 }) {
-      LoadingProgress().width(16).height(16).color($r('sys.color.brand')).accessibilityLevel('no')
+      LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
       Text(this.hostStartupSendNotice).fontSize(this.typography.textSize)
         .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -6995,7 +7002,7 @@ export struct DesktopConversationPane {
                 Button({ type: ButtonType.Circle }) {
                   Image($r('app.media.dsh_composer_stop')).width(16).height(16).draggable(false).accessibilityLevel('no')
                 }.key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
-                  .backgroundColor($r('sys.color.brand'))
+                  .backgroundColor($r('app.color.desktop_state_business_primary'))
                   .enabled(!this.stopping).accessibilityText($r('app.string.desktop_chat_stop'))
                   .onClick((): void => { this.stopFromComposer(); })
               }
@@ -7021,7 +7028,7 @@ export struct DesktopConversationPane {
                 .backgroundColor(this.primaryShowsDisabledStyle() ? $r('app.color.composer_selector_fill') :
                   (inTabBar && this.composerSendMaterial !== undefined ? Color.Transparent :
                     (this.hoverPointer && this.hoveredControl === 'composerSubmit' ?
-                      $r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand'))))
+                      $r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary'))))
                 .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)
                 .focusOnTouch(false).focusBox(desktopFocusBox())
@@ -7315,6 +7322,7 @@ export struct DesktopConversationPane {
             .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
+              .fillColor($r('app.color.desktop_surface_label_secondary'))
           }.key('desktopToggleRightDock').width(28).height(28).padding(0).focusOnTouch(false)
             .focusBox(desktopFocusBox())
             .accessibilityText(this.rightDockOpen ? this.conversationCopy.collapseRightDock :

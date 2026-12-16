@@ -429,12 +429,12 @@ export struct DesktopMarkdownImage {
               .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).maxLines(2)
             if (this.dragReady && this.preparedDrag?.ready()) {
               Text($r('app.string.desktop_markdown_image_drag_ready')).key(this.nodeKey + '-drag-ready')
-                .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).maxLines(2)
+                .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_business_primary')).maxLines(2)
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           if (!this.href) {
             Text($r('app.string.desktop_markdown_image_download_original')).fontSize(Fs.COMPACT)
-              .fontColor($r('sys.color.brand'))
+              .fontColor($r('app.color.desktop_state_business_primary'))
           }
         }.width('100%')
       }.key(this.nodeKey + '-oversized').layoutWeight(1).padding(8).borderRadius(Radius.S).focusOnTouch(false)
@@ -504,7 +504,7 @@ export struct DesktopMarkdownImage {
         this.Figure(this.generation)
         if (this.phase === 'oversized' && this.dragReady && this.preparedDrag?.ready()) {
           Text($r('app.string.desktop_markdown_image_drag_ready')).key(this.nodeKey + '-drag-ready')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).maxLines(2)
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_business_primary')).maxLines(2)
         }
       } else {
         Text($r('app.string.desktop_markdown_image_loading'))

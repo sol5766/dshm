@@ -96,7 +96,7 @@ export struct DesktopTimelineOverview {
           .fontWeight(FontWeight.Medium).fontColor(this.statusInk())
           .padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
           .backgroundColor(this.statusFill())
-      }.width('100%').margin({ bottom: 16 })
+      }.width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 16 })
       Row({ space: 14 }) {
         Row() {
           DesktopTimelineProgressBar({ progress: this.tree?.progress ?? 0, status: this.tree?.status ?? 'pending',
@@ -106,6 +106,7 @@ export struct DesktopTimelineOverview {
         Text() {
           Span(desktopTimelinePercent(this.tree?.progress ?? 0, this.decimals)).fontSize(28) // token-exempt: WebUI strong 28
             .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          Span('\u200A').fontSize(16).accessibilityLevel('no') // 1px 间距（timeline.css:91）
           Span('%').fontSize(16) // token-exempt: WebUI strong>span 16
             .fontColor($r('sys.color.font_secondary'))
         }.lineHeight(DESKTOP_TL_OVERVIEW_PERCENT_LINE).letterSpacing(-0.84) // token-exempt: WebUI 28*1.2 / -0.03em

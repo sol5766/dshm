@@ -87,7 +87,8 @@ export struct DesktopCordisCardView {
     if (this.reading === 'failed') {
       return $r('app.color.desktop_state_error_primary');
     }
-    return this.reading === 'active' ? $r('sys.color.brand') : $r('sys.color.font_tertiary');
+    return this.reading === 'active' ? $r('app.color.desktop_state_success_primary') :
+      $r('sys.color.font_tertiary');
   }
 
   private summary(): string {
@@ -122,13 +123,14 @@ export struct DesktopCordisCardView {
   private Title() {
     Image(desktopCordisCardIcon(this.card?.action ?? '')).width(14).height(14)
       .supportSvg2(true).accessibilityLevel('no')
+    // WebUI `CordisRunRow.module.css:18-25`：卡片标题与分隔点为 state-business-primary。
     Text(desktopCordisCardTitle(this.card?.action ?? '', this.card?.mode ?? '')).fontSize(Fs.SECONDARY)
-      .fontWeight(FontWeight.Medium).fontColor($r('sys.color.brand')).maxLines(1)
+      .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_business_primary')).maxLines(1)
   }
 
   @Builder
   private Summary(isDefine: boolean) {
-    Circle().width(2).height(2).fill($r('sys.color.brand'))
+    Circle().width(2).height(2).fill($r('app.color.desktop_state_business_primary'))
     Text(this.summary()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor(this.card?.error ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
       .constraintSize({ maxWidth: isDefine && !this.card?.error ? '42%' : '100%' }).layoutWeight(1)

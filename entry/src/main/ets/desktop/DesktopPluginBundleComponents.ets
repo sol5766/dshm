@@ -69,6 +69,7 @@ struct DesktopPluginBundleComponentRow {
   @Prop busy: boolean = false;
   /** WebUI `.row:last-child{border-bottom:none}`：最后一行不画发丝底边。 */
   @Prop last: boolean = false;
+  @State private titleHovered: boolean = false;
   onSettings: (rowId: string) => void = (_rowId: string): void => {};
   onToggle: (entryId: string, enabled: boolean) => Promise<boolean | undefined> =
     (_entryId: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
@@ -100,9 +101,31 @@ struct DesktopPluginBundleComponentRow {
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .alignContent(Alignment.Center)
         Column({ space: 2 }) {
-          Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          // WebUI `PluginManagerPage.tsx:348-375` + `.rowOpen/.rowId/.rowOpenIcon`：有配置页时标题本身是入口
+          // （标题 + 14px 右 chevron，gap 2；hover 标题下划线、chevron 由 tertiary 变 primary），不再有独立「配置」按钮。
+          if (this.row.settings) {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Row({ space: 2 }) {
+                Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                  .decoration({ type: this.titleHovered ? TextDecorationType.Underline : TextDecorationType.None })
+                Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
+                  .fillColor(this.titleHovered ? $r('sys.color.font_primary') :
+                    $r('app.color.desktop_surface_label_tertiary'))
+                  .draggable(false).accessibilityLevel('no')
+              }.alignItems(VerticalAlign.Center)
+            }.key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
+              .id(desktopWorktreeComponentSettingsId(this.row.component.rowId))
+              .height(20).padding(0).borderRadius(Radius.XS).enabled(!this.busy)
+              .accessibilityText(this.row.component.title)
+              .onHover((hovered: boolean): void => { this.titleHovered = hovered && !this.busy; })
+              .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.None)
+          } else {
+            Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          }
           if (this.row.component.description !== '') {
             Text(this.row.component.description).key('desktopPluginComponentDescription-' + this.row.component.rowId)
               .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
@@ -128,12 +151,6 @@ struct DesktopPluginBundleComponentRow {
             .fontColor(this.row.enabled && this.row.phase === 'failed' ?
               $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
         }.alignItems(VerticalAlign.Center).flexShrink(0)
-        if (this.row.settings) {
-          Button($r('app.string.desktop_plugin_component_configure'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
-            .id(desktopWorktreeComponentSettingsId(this.row.component.rowId)).enabled(!this.busy)
-            .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.Auto)
-        }
         if (this.row.toggle) {
           DesktopPluginEntrySwitch({
             entryId: this.row.component.entryId,

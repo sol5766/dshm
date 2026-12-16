@@ -5,6 +5,7 @@ import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopAccountOnboardingState, DesktopOnboardingView, DesktopOnboardingProcess,
   DesktopOnboardingPurpose } from './DesktopAccountOnboardingState';
 
@@ -14,7 +15,7 @@ type OnboardingConfirmation = 'credit' | 'credit-skip' | 'skip';
 
 @Component
 export struct DesktopAccountOnboardingLayer {
-  @Prop view: DesktopOnboardingView = emptyDesktopOnboardingView();
+  @Prop @Watch('announceView') view: DesktopOnboardingView = emptyDesktopOnboardingView();
   @Prop contentWidth: number = 0;
   @Prop retainPreview: boolean = false;
   @Prop localePreference: string = 'system';
@@ -27,8 +28,35 @@ export struct DesktopAccountOnboardingLayer {
   @State private closeHovered: boolean = false;
   @State private secondaryHovered: boolean = false;
   @State private primaryHovered: boolean = false;
+  private lastViewAnnouncement: string = '';
 
-  aboutToAppear(): void { this.active = true; }
+  /**
+   * DesktopOnboarding.tsx:127/141：加载 `role="status"`、保存失败 `role="alert"`；
+   * SDK 无 live region，状态变化时单次动态播报。
+   */
+  private announce(message: Resource): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private announceView(): void {
+    const loading = this.view.loading;
+    const error = this.view.error;
+    const key: string = loading ? (error ? 'error' : 'loading') : 'idle';
+    if (key === this.lastViewAnnouncement) { return; }
+    if (key === 'idle') { this.lastViewAnnouncement = ''; return; }
+    this.lastViewAnnouncement = key;
+    this.announce(error ? $r('app.string.desktop_account_onboarding_save_failed') :
+      $r('app.string.desktop_account_onboarding_loading'));
+  }
+
+  aboutToAppear(): void { this.active = true; this.announceView(); }
 
   aboutToDisappear(): void {
     this.active = false;

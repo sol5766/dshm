@@ -7,6 +7,7 @@ import { desktopPiAiModelDrop, desktopPiAiModelInsertionIndex } from '../desktop
 import type { DesktopPiAiModelBand, DesktopPiAiModelInsertion } from '../desktop/DesktopPiAiModelOrder';
 import { PiAiModelSettingsRow } from './PiAiModelSettingsRow';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 @Component
 export struct DesktopDeepSeekModelsEditor {
@@ -246,6 +247,7 @@ export struct DesktopDeepSeekModelsEditor {
                 .draggable(false).accessibilityLevel('no')
             }
           }.key('desktopDeepSeekModelsToggle').accessibilitySelected(this.listOpen)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .padding({ left: 4, right: 2, top: 2, bottom: 2 }).margin({ left: -4 })
             .borderRadius(Radius.S)
             .backgroundColor(this.headHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -264,6 +266,7 @@ export struct DesktopDeepSeekModelsEditor {
                 .decoration({ type: TextDecorationType.Underline })
             }.key('desktopDeepSeekModelsRestore').height(22).padding({ left: 2, right: 2 })
               .borderRadius(Radius.XS).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .enabled(!this.disabled).onClick((): void => { this.restore(); })
           }
         }.width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
@@ -289,6 +292,7 @@ export struct DesktopDeepSeekModelsEditor {
           }.key('desktopDeepSeekModelAdd').height(32).padding({ left: 10, right: 10 }).margin({ top: 4 })
             .borderRadius(Radius.M).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
             .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.disabled).onClick((): void => { this.add(); })
         }.width('100%').alignItems(HorizontalAlign.Start)
           .visibility(this.listOpen ? Visibility.Visible : Visibility.None)

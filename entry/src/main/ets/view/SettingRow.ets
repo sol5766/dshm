@@ -23,6 +23,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
 import { DesktopChatLinkCopy, desktopChatLinkCopy, desktopChatLinkValueLabel } from '../desktop/DesktopChatLinkCopy';
 import { controlMaterial } from 'platform';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 const LINK_OPENING_KEY: string = 'ui-chat.linkOpening';
 const LINK_BUTTON_ID: string = 'desktopLinkOpening';
@@ -489,6 +490,7 @@ export struct SettingRow {
       }.key('desktopBusySendBehavior').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .systemMaterial(controlMaterial())
         .constraintSize({ maxWidth: '48%' })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_busy_send_title'))
         .accessibilityDescription(this.busySendLabel(this.busySendValue()))
         .enabled(this.item.hostWritable && !this.item.readOnly && this.busySendChoices().length > 0)
@@ -508,8 +510,10 @@ export struct SettingRow {
       .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
       .fontSize(Fs.SECONDARY)
       .enabled(this.linkWritable()).focusable(true).tabIndex(0)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.labelOf(this.item))
       .accessibilityDescription(this.linkValueLabel())
+      .accessibilitySelected(this.linkPickerOpen)
       .onClick((): void => { this.toggleLinkPicker(false); })
       .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
       .bindPopup(this.linkPickerOpen, this.linkPopupOptions())
@@ -528,8 +532,10 @@ export struct SettingRow {
         .backgroundColor($r('app.color.composer_selector_fill'))
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
         .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.labelOf(this.item))
         .accessibilityDescription(this.linkValueLabel())
+        .accessibilitySelected(this.linkPickerOpen)
         .enabled(this.linkWritable()).focusable(true).tabIndex(0)
         .onClick((): void => { this.toggleLinkPicker(false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
@@ -550,6 +556,7 @@ export struct SettingRow {
         .backgroundColor($r('app.color.composer_selector_fill'))
         .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
         .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.labelOf(this.item))
         .accessibilityDescription(this.valueLabelOf(this.item))
         .enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)
@@ -658,13 +665,17 @@ export struct SettingRow {
       if (!this.preferenceRow && this.item.userSet && this.item.hostWritable && !this.item.readOnly) {
         // WebUI 的复位按钮是纯文字链、用次要文字色（settings-form/fields.module.css:94 的 .reset：
         // font-size 12px / color label-secondary / 无底色无边框）；此前常驻品牌色，
-        // 让「复位」看起来像主操作，抢了下面真正的主控件。
-        Text($r('app.string.action_reset'))
-          .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-          .onClick(() => {
-            this.onResetSetting(this.item.key);
-          })
+        // 让「复位」看起来像主操作，抢了下面真正的主控件。改为 Button 以获得键盘可达与焦点环。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text($r('app.string.action_reset'))
+            .fontSize(Fs.CAPTION)
+            .fontColor($r('sys.color.font_secondary'))
+        }
+        .padding(0)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick(() => {
+          this.onResetSetting(this.item.key);
+        })
       }
 
       if (this.item.kind === SettingKind.TOGGLE) {
@@ -688,19 +699,24 @@ export struct SettingRow {
               .fontSize(Fs.SECONDARY)
               .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
               .systemMaterial(controlMaterial())
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .accessibilityText(this.labelOf(this.item))
+              .accessibilityDescription(this.valueLabelOf(this.item))
               .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
           }
         } else {
           // WebUI 的设置表单把值画成 34 高、0.5 描边的输入盒（fields.module.css:115-125 .input：
           // height 34 / padding 0 12 / border 0.5 l4 / radius md / 13 号），选择项右侧还有 12 的箭头。
-          Row({ space: 4 }) {
-            Text(this.valueLabelOf(this.item)).fontSize(Fs.COMPACT).lineHeight(20)
-              .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-            if (!this.item.readOnly) {
-              Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-                .accessibilityLevel('no')
-            }
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 4 }) {
+              Text(this.valueLabelOf(this.item)).fontSize(Fs.COMPACT).lineHeight(20)
+                .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              if (!this.item.readOnly) {
+                Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+                  .accessibilityLevel('no')
+              }
+            }.width('100%')
           }
           .constraintSize({ minWidth: 96, maxWidth: 240, minHeight: 34 })
           .padding({ left: 12, right: 12 })
@@ -710,44 +726,54 @@ export struct SettingRow {
           .systemMaterial(controlMaterial())
           // WebUI 的 CHOICE 是贴着值框展开的 select；原生此前走居中 Sheet，离控件很远且层级突兀。
           .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
+          // 键盘可达：Button 默认带按钮角色与 Enter/Space 触发；补可读名与焦点环（PreferenceRow.tsx:31-38）。
+          .accessibilityText(this.valueLabelOf(this.item))
+          .accessibilityDescription(this.labelOf(this.item))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
         }
       } else if (this.item.kind === SettingKind.STRUCT) {
         // 结构化值（数组 / 嵌套对象 / 复杂 union）：整值编辑。
         // 与 TEXT 一样**必须可点**——不可点的控件等于没有这个功能。
-        Text(this.structValueText(this.item))
-          .fontSize(Fs.COMPACT).lineHeight(20)
-          .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 216, minHeight: 34 })
-          .padding({ left: 12, right: 12 })
-          .borderRadius(Radius.M)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .systemMaterial(controlMaterial())
-          .onClick(() => {
-            if (!this.item.readOnly) {
-              this.onEditStruct(this.item);
-            }
-          })
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text(this.structValueText(this.item))
+            .fontSize(Fs.COMPACT).lineHeight(20)
+            .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .constraintSize({ maxWidth: 216, minHeight: 34 })
+        .padding({ left: 12, right: 12 })
+        .borderRadius(Radius.M)
+        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .systemMaterial(controlMaterial())
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick(() => {
+          if (!this.item.readOnly) {
+            this.onEditStruct(this.item);
+          }
+        })
       } else {
         // TEXT（字符串 / 数字）：**必须可点**才有编辑入口。
         // 曾经这里只是一个带 `.maxLines(1)` 的静态 `Text`——数据与 kind 都对，
         // 但没有任何点击处理，于是「文本/数字项可编辑」这件事**只存在于代码里**，
         // 界面上看不出可以点（UI 导出里该节点没有 clickable 标记）。
-        // 一个不可点的控件等于没有这个功能。
-        Text(this.item.textValue.length > 0 ? this.item.textValue : this.resText($r('app.string.settings_not_set')))
-          .fontSize(Fs.COMPACT).lineHeight(20)
-          .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 216, minHeight: 34 })
-          .padding({ left: 12, right: 12 })
-          .borderRadius(Radius.M)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
-          .systemMaterial(controlMaterial())
-          .onClick(() => {
-            if (!this.item.readOnly) {
-              this.onEditText(this.item);
-            }
-          })
+        // 一个不可点的控件等于没有这个功能。改为 Button 以获得键盘可达与焦点环。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text(this.item.textValue.length > 0 ? this.item.textValue : this.resText($r('app.string.settings_not_set')))
+            .fontSize(Fs.COMPACT).lineHeight(20)
+            .fontColor(this.item.readOnly ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .constraintSize({ maxWidth: 216, minHeight: 34 })
+        .padding({ left: 12, right: 12 })
+        .borderRadius(Radius.M)
+        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .systemMaterial(controlMaterial())
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick(() => {
+          if (!this.item.readOnly) {
+            this.onEditText(this.item);
+          }
+        })
       }
     }
     .width('100%')

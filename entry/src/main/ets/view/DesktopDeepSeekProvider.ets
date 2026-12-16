@@ -4,6 +4,7 @@ import { getBoolean } from 'connection';
 import { accessibility } from '@kit.AccessibilityKit';
 import { desktopHostProblem } from '../desktop/DesktopHostActions';
 import { desktopMenuOptions } from '../desktop/DesktopMenuOptions';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { DesktopRetryPolicy } from '../desktop/DesktopRetryPolicy';
 import { readDesktopRetryDocument } from '../desktop/DesktopRetryPolicyModel';
 import type { DesktopRetryChange, DesktopRetryDocument } from '../desktop/DesktopRetryPolicyModel';
@@ -262,6 +263,17 @@ export struct DesktopDeepSeekProvider {
     return this.original?.inheritedEndpoint || $r('app.string.desktop_deepseek_endpoint_placeholder');
   }
 
+  /** ProviderEditor.tsx:635-642：端点输入 aria-label={baseUrl} + aria-describedby 指向提示/验证错误。 */
+  private endpointDescription(): Resource {
+    const original = this.original;
+    if (original === undefined) { return $r('app.string.desktop_deepseek_endpoint_hint'); }
+    const endpoint = this.endpoint === original.userEndpoint ? this.endpoint : this.endpoint.trim();
+    if (endpoint && endpoint !== original.userEndpoint && !checkBaseURL(endpoint).ok) {
+      return $r('app.string.desktop_deepseek_endpoint_invalid');
+    }
+    return $r('app.string.desktop_deepseek_endpoint_hint');
+  }
+
   private async save(): Promise<void> {
     const original = this.original;
     if (!this.canEdit() || original === undefined) { return; }
@@ -353,8 +365,9 @@ export struct DesktopDeepSeekProvider {
           .borderRadius(Radius.PILL)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.helpHovered || this.helpFocused ?
             $r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l3') })
-          .backgroundColor(Color.Transparent)
+          .backgroundColor(Color.Transparent).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_deepseek_auth_help'))
+          .accessibilitySelected(this.authHelp)
           .onHover((hovered: boolean): void => { this.helpHovered = hovered; })
           .onFocus((): void => { this.helpFocused = true; })
           .onBlur((): void => { this.helpFocused = false; })
@@ -382,6 +395,7 @@ export struct DesktopDeepSeekProvider {
           Button(this.keyClearPending ? $r('app.string.desktop_deepseek_key_keep') :
             $r('app.string.desktop_deepseek_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderKeyClear').enabled(this.canEdit())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.keyClearPending = !this.keyClearPending; })
         }
         Text(this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') : this.keyClearPending ?
@@ -430,6 +444,7 @@ export struct DesktopDeepSeekProvider {
           }.key('desktopDeepSeekProviderAdvanced').accessibilitySelected(this.advanced)
             .padding({ left: 4, right: 2, top: 2, bottom: 2 }).margin({ left: -4 })
             .borderRadius(Radius.S)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor(this.advancedHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.advancedHovered = hovered; })
@@ -446,6 +461,8 @@ export struct DesktopDeepSeekProvider {
               .key('desktopDeepSeekProviderEndpoint').enabled(this.canEdit()).onChange((value: string): void => {
                 this.endpoint = value;
               })
+              .accessibilityText($r('app.string.desktop_deepseek_endpoint'))
+              .accessibilityDescription(this.endpointDescription())
               .height(32).fontSize(Fs.SECONDARY).borderRadius(Radius.M)
               .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.endpointFocused ?
                 $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
@@ -476,10 +493,13 @@ export struct DesktopDeepSeekProvider {
       Row({ space: Sp.S }) {
         Blank()
         Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopDeepSeekProviderCancel').enabled(!this.busy).onClick((): void => { this.finishEditor(false); })
+          .key('desktopDeepSeekProviderCancel').enabled(!this.busy)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.finishEditor(false); })
         Button($r('app.string.desktop_deepseek_save'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopDeepSeekProviderSave').enabled(this.canEdit() && this.keyProblem() === '' &&
             !this.retryChange.problem && (!this.modelsOverridden || desktopDeepSeekCatalogProblem(this.models) === ''))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.save(); })
       }.width('100%')
     }.key('desktopDeepSeekProviderEditor').width('100%').alignItems(HorizontalAlign.Start)
@@ -513,6 +533,7 @@ export struct DesktopDeepSeekProvider {
           .backgroundColor(this.editHovered ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.editHovered = hovered; })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.openEditor(); })
       }
     }.width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
@@ -543,8 +564,10 @@ export struct DesktopDeepSeekProvider {
           .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopDeepSeekProviderCancel').onClick((): void => { this.finishEditor(false); })
+            .key('desktopDeepSeekProviderCancel').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.finishEditor(false); })
           Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.openEditor(); })
         }.width('100%')
       }

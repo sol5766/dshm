@@ -9,6 +9,8 @@ import { COT_TRANSLATION_LIMITS_ENDPOINT, DESKTOP_COT_TRANSLATION_NS, desktopCot
   readDesktopCotTranslationLimits } from './DesktopCotTranslationSettingsModel';
 import type { DesktopCotTranslationProvider, DesktopCotTranslationSnapshot } from './DesktopCotTranslationSettingsModel';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
+import { accessibility } from '@kit.AccessibilityKit';
 
 type TranslationField = 'provider' | 'targetLanguage';
 
@@ -21,10 +23,44 @@ export struct DesktopCotTranslationSettings {
   @State private writable: boolean = false;
   @State private reading: boolean = false;
   @State private saving: boolean = false;
-  @State private saveFailed: boolean = false;
+  @State @Watch('feedbackChanged') private saveFailed: boolean = false;
   private active: boolean = false;
   private visit: number = 0;
   private stopProviders?: () => void;
+  private lastFeedback: string = '';
+
+  /** 错误/不可用单次动态播报（SDK 无 live region，用官方 announce 事件，与 TimelineSettings 同范式）。 */
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private announceFeedback(key: string, message: ResourceStr): void {
+    if (message === '') { this.lastFeedback = ''; return; }
+    if (key === this.lastFeedback) { return; }
+    this.lastFeedback = key;
+    this.announce(message);
+  }
+
+  private feedbackChanged(): void {
+    if (this.saveFailed) {
+      this.announceFeedback('save', $r('app.string.desktop_cot_translation_save_failed'));
+      return;
+    }
+    if (this.document !== undefined && !desktopCotTranslationLanguage(this.text('targetLanguage'))) {
+      this.announceFeedback('lang', $r('app.string.desktop_cot_translation_invalid_language'));
+      return;
+    }
+    this.lastFeedback = '';
+  }
 
   aboutToAppear(): void {
     this.active = true;
@@ -41,6 +77,7 @@ export struct DesktopCotTranslationSettings {
     this.stopProviders = undefined;
     this.reading = false;
     this.saving = false;
+    this.lastFeedback = '';
   }
 
   private async load(keepDraft: boolean): Promise<void> {
@@ -58,6 +95,9 @@ export struct DesktopCotTranslationSettings {
     this.writable = described.ok && getBoolean(described.value, 'writable') === true;
     this.limits = results[1].ok ? readDesktopCotTranslationLimits(results[1].value) : undefined;
     if (!keepDraft) { this.discard(); }
+    if (this.document === undefined || this.limits === undefined) {
+      this.announceFeedback('unavailable', $r('app.string.desktop_cot_translation_unavailable'));
+    }
   }
 
   private canEdit(): boolean {
@@ -98,6 +138,7 @@ export struct DesktopCotTranslationSettings {
     if (value !== this.accepted(field)) { next.push({ namespace: DESKTOP_COT_TRANSLATION_NS, field: field, value: value }); }
     this.edits = next;
     this.saveFailed = false;
+    this.feedbackChanged();
   }
 
   private reset(field: TranslationField): void {
@@ -108,6 +149,7 @@ export struct DesktopCotTranslationSettings {
     }
     this.edits = next;
     this.saveFailed = false;
+    this.feedbackChanged();
   }
 
   private discard(): void {
@@ -167,12 +209,16 @@ export struct DesktopCotTranslationSettings {
     }
   }
 
-  private providerCaption(): ResourceStr {
+  private providerCaption(): string {
     const provider = this.text('provider');
     const label = this.providerLabel(provider);
-    if (this.limits === undefined || this.available(provider)) { return label; }
-    const text = typeof label === 'string' ? label : this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? provider;
-    return $r('app.string.desktop_cot_translation_unavailable_provider', text);
+    const resolved = typeof label === 'string' ? label :
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? provider;
+    if (this.limits === undefined || this.available(provider)) { return resolved; }
+    // PITFALLS：带位置化占位符的模板不用 getStringSync(res, args)（API 26 会崩），取原文后自行替换。
+    const template = this.getUIContext().getHostContext()?.resourceManager
+      .getStringSync($r('app.string.desktop_cot_translation_unavailable_provider')) ?? '';
+    return template.replace('%1$s', resolved);
   }
 
   private providerItems(): DesktopSettingsChoiceItem[] {
@@ -194,7 +240,9 @@ export struct DesktopCotTranslationSettings {
       if (this.overridden(field)) {
         Text($r('app.string.desktop_cot_translation_overridden')).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_cot_translation_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopCotTranslationReset-' + field).enabled(this.canEdit()).onClick((): void => { this.reset(field); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopCotTranslationReset-' + field).enabled(this.canEdit())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.reset(field); }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').constraintSize({ minHeight: 32 })
   }
@@ -219,7 +267,8 @@ export struct DesktopCotTranslationSettings {
       } else if (this.document === undefined || this.limits === undefined) {
         this.Note($r('app.string.desktop_cot_translation_unavailable'), 'desktopCotTranslationUnavailable')
         Button($r('app.string.desktop_plugin_authority_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopCotTranslationRetry').onClick((): void => { this.load(true); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopCotTranslationRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.load(true); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.document !== undefined) {
         if (!this.writable) { this.Note($r('app.string.desktop_cot_translation_read_only'), 'desktopCotTranslationReadOnly') }
@@ -233,7 +282,9 @@ export struct DesktopCotTranslationSettings {
         }.key('desktopCotTranslationProvider').width('100%').height(32).borderRadius(Radius.S)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .systemMaterial(controlMaterial())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_cot_translation_provider'))
+          .accessibilityDescription(this.providerCaption())
           .enabled(this.canEdit() && (this.limits?.availableProviders.length ?? 0) > 0)
           .bindMenu(desktopSettingsChoiceMenu(this.providerItems()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         if (this.limits !== undefined && !this.available(this.text('provider'))) {
@@ -243,6 +294,8 @@ export struct DesktopCotTranslationSettings {
         TextInput({ text: this.text('targetLanguage') }).key('desktopCotTranslationLanguage').width('100%').height(32)
           .fontSize(Fs.COMPACT).borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.workspace_border') })
           .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_cot_translation_language'))
+          .accessibilityDescription(desktopCotTranslationLanguage(this.text('targetLanguage')) ? '' :
+            this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.desktop_cot_translation_invalid_language').id) ?? '')
           .onChange((value: string): void => { this.edit('targetLanguage', value); })
         this.Note($r('app.string.desktop_cot_translation_language_hint'), 'desktopCotTranslationLanguageHint')
         if (!desktopCotTranslationLanguage(this.text('targetLanguage'))) {
@@ -253,10 +306,13 @@ export struct DesktopCotTranslationSettings {
           Blank().layoutWeight(1)
           if (this.edits.length > 0) {
             Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopCotTranslationDiscard').enabled(!this.saving).onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.Auto)
+              .key('desktopCotTranslationDiscard').enabled(!this.saving)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.Auto)
           }
           Button(this.saving ? $r('app.string.desktop_cot_translation_saving') : $r('app.string.desktop_cot_translation_save'),
             { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopCotTranslationSave').enabled(this.canSave())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }

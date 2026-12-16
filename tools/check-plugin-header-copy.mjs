@@ -138,14 +138,22 @@ const CHECKS = [
     message: 'DesktopPluginInstallDialog：向导返回钮文案 pending→取消安装并返回编辑、否则→编辑；无障碍名 pending 同上、否则→返回编辑',
     verify: (s) => {
       const head = block(s.install, 'private WizardHead(');
+      const label = block(s.install, 'private wizardBackLabel(');
+      const aria = block(s.install, 'private wizardBackAria(');
       return head.length > 0 && hasAll(head, [
-        'Text(this.installer.busy() ? $r(\'app.string.desktop_plugin_install_cancel_and_edit\') :',
-        '$r(\'app.string.desktop_plugin_install_edit\')).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)',
-        '.accessibilityText(this.installer.busy() ? $r(\'app.string.desktop_plugin_install_cancel_and_edit\') :',
-        '$r(\'app.string.desktop_plugin_install_back\'))'
+        'Text(this.wizardBackLabel()).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)',
+        '.accessibilityText(this.wizardBackAria())'
+      ]) && hasAll(label, [
+        "if (this.installer.confirmed()) { return $r('app.string.desktop_plugin_install_cancel_short'); }",
+        "return this.installer.busy() ? $r('app.string.desktop_plugin_install_cancel_and_edit') :",
+        "$r('app.string.desktop_plugin_install_edit');"
+      ]) && hasAll(aria, [
+        "if (this.installer.confirmed()) { return $r('app.string.desktop_plugin_install_cancel_short'); }",
+        "return this.installer.busy() ? $r('app.string.desktop_plugin_install_cancel_and_edit') :",
+        "$r('app.string.desktop_plugin_install_back');"
       ]);
     },
-    file: 'install', from: "$r('app.string.desktop_plugin_install_edit')", to: "$r('app.string.desktop_plugin_install_back')"
+    file: 'install', from: "Text(this.wizardBackLabel())", to: "Text(this.wizardBackAria())"
   },
   {
     id: 'copy-usage-install-finish',

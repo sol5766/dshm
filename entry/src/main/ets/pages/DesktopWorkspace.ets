@@ -11599,7 +11599,7 @@ struct DesktopWorkspace {
         if (this.sidebarPending.has(session.id)) {
           Circle().width(7).height(7).fill($r('sys.color.warning')).key('desktopSessionPending-' + session.id)
         } else if (this.sidebarLiveSession(session).running || this.runningSidebarChildren.has(session.id)) {
-          LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)
+          LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)
         } else if (this.unreadSession(session.id) !== undefined) {
           Circle().width(7).height(7).fill(this.unreadSession(session.id)?.failed === true ?
             $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_state_success_primary')).key('desktopSessionUnread-' + session.id)

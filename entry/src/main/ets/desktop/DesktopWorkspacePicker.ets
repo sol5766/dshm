@@ -366,6 +366,7 @@ export struct DesktopWorkspacePicker {
       if (this.showSearch()) {
         TextInput({ text: this.query, placeholder: this.labels().search })
           .key('desktopWorkspacePickerSearch').id('desktopWorkspacePickerSearch').height(32).width('100%').fontSize(Fs.COMPACT)
+          .accessibilityText(this.labels().search)
           .onChange((query: string): void => { this.changeQuery(query); })
           .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
           .onSubmit((): void => { this.submit(); })

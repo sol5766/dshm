@@ -11,10 +11,11 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { AGENT_LOOP_SETTINGS, BASH_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID, DESKTOP_SETTINGS_BACK_ID,
   desktopPluginBillingLocked, desktopPluginBillingOverrides, desktopPluginField,
   desktopPluginPathOps,
-  desktopPluginInteger, desktopSubagentAuthorization, desktopSubagentModelGroups, desktopSubagentRouteKey, desktopWebBaseUrlValue,
+  desktopPluginInteger, desktopSubagentAuthorization, desktopSubagentModelGroups, desktopSubagentRouteKey, desktopSubagentSameRoute, desktopWebBaseUrlValue,
   desktopWebProviderAutomatic, desktopWebProviderDescription, desktopWebProviderKind, desktopWebProviderLabel,
   desktopWebProviderMissing, desktopWebProviders, desktopWebSearchCopy,
-  PWSH_SETTINGS, readDesktopPluginConfiguration, readDesktopPluginDocument, sameDesktopSubagentAuthorization,
+  PWSH_SETTINGS, SHELL_PLUGIN_SETTINGS, WEB_PLUGIN_SETTINGS,
+  readDesktopPluginConfiguration, readDesktopPluginDocument, sameDesktopSubagentAuthorization,
   SUBAGENT_MODEL_SETTINGS, SUBAGENT_SETTINGS, WEB_API_SETTINGS,
   WEB_FETCH_API, WEB_LEGACY_SETTINGS, WEB_SEARCH_API, WEB_SEARCH_LEGACY, WEB_SETTINGS, WORKTREE_SETTINGS,
   DESKTOP_WORKTREE_RETAIN_INPUT_ID } from './DesktopPluginSettingsModel';
@@ -74,6 +75,8 @@ export struct DesktopPluginSettings {
   @State private resolvedLocale: string = 'en';
   @State private providerFailure: boolean = false;
   @State private providerPickerOpen: boolean = false;
+  @State private providerHoverField: string = '';
+  @State private defaultModelHover: boolean = false;
   @State private searchGuideHovered: boolean = false;
   @State private subagentDraft?: DesktopSubagentAuthorization = undefined;
   @State private catalog: ModelOption[] = [];
@@ -98,9 +101,10 @@ export struct DesktopPluginSettings {
   aboutToAppear(): void {
     this.active = true;
     this.resolvedLocale = desktopLanguageResolved(this.localePreference);
+    // WebUI `subagent-model-selection-card-controller.ts:223-226` `catalogWanted`：默认模型下拉始终展示，
+    // 表单就绪后无条件加载候选（不再受子智能体模型开关是否开启约束）。
     this.stopCatalogWatch = this.host?.watchModelCatalog((): void => {
-      if (this.subagentAuthorization().enabled) { this.loadCatalog(); }
-      else if (this.catalogStatus !== 'loading') { this.catalogStatus = 'idle'; }
+      this.loadCatalog();
     });
     this.load();
   }
@@ -140,12 +144,6 @@ export struct DesktopPluginSettings {
     this.focusProviderButton(field, keyboard, 0);
   }
 
-  private effectiveValue(namespace: string, field: string): Resource {
-    const current = desktopPluginField(this.document(namespace), field);
-    const value = current ? current : this.localized($r('app.string.desktop_plugin_settings_default_value'));
-    return $r('app.string.desktop_plugin_settings_effective_value', value);
-  }
-
   private document(namespace: string): DesktopPluginDocument | undefined {
     return this.configuration.documents.find((row: DesktopPluginDocument): boolean => row.id === namespace);
   }
@@ -175,6 +173,10 @@ export struct DesktopPluginSettings {
       String(value) !== desktopPluginField(document, field);
     if (changed) { next.push({ namespace: namespace, field: field, value: value }); }
     this.edits = next;
+    // WebUI `web-search-card-controller.ts` setField/resetField：任何编辑都清除上一次保存失败的锁定。
+    if (namespace === WEB_SETTINGS || namespace === WEB_API_SETTINGS || namespace === WEB_LEGACY_SETTINGS) {
+      this.webFailure = false;
+    }
   }
 
   private choose(namespace: string, field: string, value: string, fallback: string = ''): void {
@@ -219,7 +221,7 @@ export struct DesktopPluginSettings {
         if (!this.active) { return; }
       }
       this.loadCredential();
-      if (this.subagentAuthorization().enabled) { this.loadCatalog(); }
+      if (this.document(SUBAGENT_MODEL_SETTINGS) !== undefined) { this.loadCatalog(); }
     }
     if (this.active) { this.reading = false; }
   }
@@ -282,14 +284,35 @@ export struct DesktopPluginSettings {
     return desktopSubagentModelGroups(this.catalog, stored.routes, this.subagentDraft?.routes ?? []);
   }
 
+  private currentSubagentDefault(): DesktopSubagentRoute | undefined {
+    return desktopSubagentAuthorization(this.document(SUBAGENT_MODEL_SETTINGS)).defaultRoute;
+  }
+
+  private desiredSubagentDefault(): DesktopSubagentRoute | undefined {
+    const draft = this.subagentDraft;
+    return draft === undefined ? this.currentSubagentDefault() : draft.defaultRoute;
+  }
+
+  /** WebUI `defaultCandidates()`：默认模型下拉的候选 = 目录分组 + 保留的当前/草稿默认路由（不可用分组）。 */
+  private defaultCandidateGroups(): DesktopSubagentModelGroup[] {
+    const stored = this.currentSubagentDefault();
+    const desired = this.desiredSubagentDefault();
+    const retained: DesktopSubagentRoute[] = [];
+    if (stored !== undefined) { retained.push(stored); }
+    const draft: DesktopSubagentRoute[] = [];
+    if (desired !== undefined && !desktopSubagentSameRoute(desired, stored)) { draft.push(desired); }
+    return desktopSubagentModelGroups(this.catalog, retained, draft);
+  }
+
   private subagentSelected(key: string): boolean {
     return this.subagentAuthorization().routes.some((route: DesktopSubagentRoute): boolean =>
       desktopSubagentRouteKey(route) === key);
   }
 
-  private stageSubagent(enabled: boolean, routes: DesktopSubagentRoute[]): void {
+  private stageSubagent(enabled: boolean, routes: DesktopSubagentRoute[],
+    defaultRoute?: DesktopSubagentRoute): void {
     const current = this.subagentAuthorization();
-    this.subagentDraft = { enabled: enabled, routes: routes, revision: current.revision };
+    this.subagentDraft = { enabled: enabled, routes: routes, defaultRoute: defaultRoute, revision: current.revision };
     if (!this.subagentChanged()) { this.subagentDraft = undefined; }
     this.feedbackScope = SUBAGENT_SETTINGS;
     this.problem = '';
@@ -301,7 +324,70 @@ export struct DesktopPluginSettings {
     const routes = this.subagentAuthorization().routes;
     const next = selected ? routes.concat([candidate.route]) : routes.filter((route: DesktopSubagentRoute): boolean =>
       desktopSubagentRouteKey(route) !== candidate.key);
-    this.stageSubagent(true, next);
+    this.stageSubagent(true, next, this.subagentAuthorization().defaultRoute);
+  }
+
+  /** WebUI `selectDefault(key)`：`undefined` 表示继承父 Agent；其余必须命中当前默认候选。 */
+  private selectSubagentDefault(key: string | undefined): void {
+    if (!this.canEdit() || this.saving || this.subagentConflicted()) { return; }
+    let route: DesktopSubagentRoute | undefined = undefined;
+    if (key !== undefined) {
+      for (const group of this.defaultCandidateGroups()) {
+        const hit = group.models.find((candidate: DesktopSubagentModel): boolean => candidate.key === key);
+        if (hit !== undefined) { route = { provider: hit.route.provider, model: hit.route.model }; break; }
+      }
+      if (route === undefined) { return; }
+    }
+    if (desktopSubagentSameRoute(route, this.desiredSubagentDefault())) { return; }
+    const current = this.subagentAuthorization();
+    this.stageSubagent(current.enabled, current.routes, route);
+  }
+
+  private defaultModelLabel(): ResourceStr {
+    const desired = this.desiredSubagentDefault();
+    if (desired === undefined) {
+      return $r('app.string.desktop_plugin_settings_subagent_default_inherit');
+    }
+    const key = desktopSubagentRouteKey(desired);
+    for (const group of this.defaultCandidateGroups()) {
+      const hit = group.models.find((candidate: DesktopSubagentModel): boolean => candidate.key === key);
+      if (hit !== undefined) {
+        return hit.available ? hit.name + ' · ' + hit.providerName : hit.route.provider + '/' + hit.route.model;
+      }
+    }
+    return desired.provider + '/' + desired.model;
+  }
+
+  private defaultModelChoices(): MenuElement[] {
+    const items: MenuElement[] = [{
+      value: $r('app.string.desktop_plugin_settings_subagent_default_inherit'),
+      action: (): void => { this.selectSubagentDefault(undefined); }
+    }];
+    const desiredKey = this.desiredSubagentDefault() === undefined ? '' :
+      desktopSubagentRouteKey(this.desiredSubagentDefault() as DesktopSubagentRoute);
+    for (const group of this.defaultCandidateGroups()) {
+      if (!group.unavailable) {
+        // 分组标题行：仅作文本分隔（空 action）。
+        items.push({ value: group.title, action: (): void => {} });
+        for (const candidate of group.models) {
+          const key = candidate.key;
+          items.push({
+            value: candidate.name + ' · ' + group.title,
+            action: (): void => { this.selectSubagentDefault(key); }
+          });
+        }
+      } else {
+        items.push({ value: $r('app.string.desktop_plugin_settings_subagent_unavailable_group'), action: (): void => {} });
+        for (const candidate of group.models) {
+          const key = candidate.key;
+          items.push({
+            value: candidate.route.provider + '/' + candidate.route.model,
+            action: (): void => { this.selectSubagentDefault(key); }
+          });
+        }
+      }
+    }
+    return items;
   }
 
   private discardSubagent(): void {
@@ -316,11 +402,6 @@ export struct DesktopPluginSettings {
     this.catalogStatus = 'loading';
     const result = await this.host?.call(MODEL_CATALOG_ENDPOINT);
     if (!this.active) { return; }
-    if (!this.subagentAuthorization().enabled) {
-      this.catalogStatus = 'idle';
-      this.catalogQueued = false;
-      return;
-    }
     if (result?.ok === true) {
       this.catalog = projectModelCatalog(result.value);
       this.catalogPartial = (getArray(result.value, 'failures')?.length ?? 0) > 0;
@@ -328,7 +409,7 @@ export struct DesktopPluginSettings {
     this.catalogStatus = result?.ok === true ? 'ready' : 'error';
     if (this.catalogQueued) {
       this.catalogQueued = false;
-      if (this.subagentAuthorization().enabled) { this.loadCatalog(); }
+      this.loadCatalog();
     }
   }
 
@@ -374,7 +455,9 @@ export struct DesktopPluginSettings {
     const shell = (namespace === BASH_SETTINGS || namespace === PWSH_SETTINGS) &&
       (field === 'timeoutMs' || field === 'maxOutputBytes');
     const agentLoop = namespace === AGENT_LOOP_SETTINGS && field === 'maxParallelToolCalls';
-    if (!shell && !agentLoop) { return false; }
+    // WebUI `subagent-limits-card-controller.ts`：maxDepth / maxActiveSubagents 同属整数字段，非法时内联报错并挡保存。
+    const subagent = namespace === SUBAGENT_SETTINGS && (field === 'maxDepth' || field === 'maxActiveSubagents');
+    if (!shell && !agentLoop && !subagent) { return false; }
     const edit = this.foundEdit(namespace, field);
     return edit !== undefined && this.normalized(edit) === undefined;
   }
@@ -383,7 +466,22 @@ export struct DesktopPluginSettings {
     return namespaces.some((namespace: string): boolean =>
       this.invalidIntegerField(namespace, 'timeoutMs') ||
       this.invalidIntegerField(namespace, 'maxOutputBytes') ||
-      this.invalidIntegerField(namespace, 'maxParallelToolCalls'));
+      this.invalidIntegerField(namespace, 'maxParallelToolCalls') ||
+      this.invalidIntegerField(namespace, 'maxDepth') ||
+      this.invalidIntegerField(namespace, 'maxActiveSubagents'));
+  }
+
+  /** WebUI 各表单字段自己的非法文案：子智能体深度/并发与 shell/agent-loop 的通用整数字段分开。 */
+  private invalidFieldMessage(namespace: string, field: string): Resource {
+    if (namespace === SUBAGENT_SETTINGS && field === 'maxDepth') {
+      return $r('app.string.desktop_plugin_settings_invalid_max_depth');
+    }
+    if (namespace === SUBAGENT_SETTINGS && field === 'maxActiveSubagents') {
+      return $r('app.string.desktop_plugin_settings_invalid_max_active');
+    }
+    if (field === 'count') { return $r('app.string.desktop_web_invalid_count'); }
+    if (field === 'maxUses') { return $r('app.string.desktop_web_invalid_max_uses'); }
+    return $r('app.string.desktop_plugin_settings_invalid_number');
   }
 
   private canChooseWebProvider(): boolean {
@@ -410,8 +508,16 @@ export struct DesktopPluginSettings {
     const subagent = namespaces.includes(SUBAGENT_MODEL_SETTINGS) && this.subagentChanged() ? this.subagentDraft : undefined;
     if (subagent !== undefined) {
       if (this.subagentConflicted() || (subagent.enabled && subagent.routes.length === 0)) { return; }
+      const defaultUnchanged = desktopSubagentSameRoute(this.currentSubagentDefault(), subagent.defaultRoute);
       pending.push({ namespace: SUBAGENT_MODEL_SETTINGS, field: 'enabled', value: subagent.enabled },
         { namespace: SUBAGENT_MODEL_SETTINGS, field: 'allowedModels', value: subagent.routes });
+      // WebUI `subagent-model-selection-card-controller.ts:336-348`：默认路由未变时不发 defaultModel op；
+      // 选“与父 Agent 相同”时发 unset。
+      if (!defaultUnchanged) {
+        const route = subagent.defaultRoute;
+        pending.push({ namespace: SUBAGENT_MODEL_SETTINGS, field: 'defaultModel',
+          value: route === undefined ? undefined : route as Object });
+      }
     }
     for (const edit of this.edits.filter((item: DesktopPluginEdit): boolean => namespaces.includes(item.namespace))) {
       if (edit.field.endsWith('Billing') && desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), edit.field.slice(0, -7))) {
@@ -420,9 +526,7 @@ export struct DesktopPluginSettings {
       }
       const value = this.normalized(edit);
       if (value === undefined) {
-        this.problem = edit.field === 'count' ? this.localized($r('app.string.desktop_web_invalid_count')) :
-          edit.field === 'maxDepth' ? this.localized($r('app.string.desktop_plugin_settings_invalid_max_depth')) :
-            this.localized($r('app.string.desktop_web_invalid_max_uses'));
+        this.problem = this.localized(this.invalidFieldMessage(edit.namespace, edit.field));
         return;
       }
       pending.push(value);
@@ -858,6 +962,12 @@ export struct DesktopPluginSettings {
         } }).hoverEffect(HoverEffect.Auto)
   }
 
+  /** WebUI `fields.tsx`：字段非法时只显示内联错误文案，替换提示与生效值；aria-describedby 也指向该错误。 */
+  private fieldInvalidText(namespace: string, field: string): string {
+    if (!this.invalidWebLimit(namespace, field) && !this.invalidIntegerField(namespace, field)) { return ''; }
+    return this.localized(this.invalidFieldMessage(namespace, field));
+  }
+
   @Builder
   private Field(namespace: string, field: string, label: ResourceStr, number: boolean = true,
     topDivider: boolean = false, hint?: Resource, hintValue?: string, ariaLabel?: string) {
@@ -886,7 +996,7 @@ export struct DesktopPluginSettings {
         }
       }.width('100%')
       TextInput({ text: this.field(namespace, field),
-        placeholder: $r('app.string.desktop_plugin_settings_default_placeholder') })
+        placeholder: '' })
         .key('pluginSetting-' + field)
         .id(this.isAgentLoopParallelField(namespace, field) ? DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID : 'pluginSetting-' + field)
         .nextFocus(this.agentLoopParallelFieldFocus(namespace, field))
@@ -896,7 +1006,8 @@ export struct DesktopPluginSettings {
         .backgroundColor($r('app.color.desktop_surface_layer3'))
         .enabled(this.canEdit())
         .accessibilityText(ariaLabel)
-        .accessibilityDescription(hintValue)
+        .accessibilityDescription(this.fieldInvalidText(namespace, field) !== '' ?
+          this.fieldInvalidText(namespace, field) : hintValue)
         .type(number ? InputType.Number : InputType.Normal)
         .onChange((text: string): void => {
           if (text !== this.field(namespace, field)) { this.stage(namespace, field, text); }
@@ -908,24 +1019,21 @@ export struct DesktopPluginSettings {
           if (this.isAgentLoopParallelField(namespace, field)) { this.agentLoopParallelInputFocused = false; }
         })
         .onKeyPreIme((event: KeyEvent): boolean => this.agentLoopParallelBackKey(event, namespace, field))
-      if (this.invalidWebLimit(namespace, field)) {
-        Text(field === 'count' ? $r('app.string.desktop_web_invalid_count') : $r('app.string.desktop_web_invalid_max_uses'))
-          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
-      } else if (this.invalidIntegerField(namespace, field)) {
-        Text($r('app.string.desktop_shell_settings_invalid_integer'))
-          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
-      }
-      if (this.foundEdit(namespace, field) !== undefined) {
-        Text(this.effectiveValue(namespace, field)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-      }
-      if (hint !== undefined) {
-        // WebUI `fields.module.css:148-153` `.hint`：12/1.5（18）、`label-tertiary` 墨色。
-        Text(hint).key('pluginSettingFieldHint-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
-          .fontColor($r('sys.color.font_tertiary'))
-      }
-      if (hintValue !== undefined && hintValue !== '') {
-        Text(hintValue).key('pluginSettingFieldHintText-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%') // token-exempt: .hint 12/18
-          .fontColor($r('sys.color.font_tertiary'))
+      if (this.fieldInvalidText(namespace, field) !== '') {
+        // WebUI `fields.module.css` `.error`：非法时替换 hint，且不再显示生效值行。
+        Text(this.fieldInvalidText(namespace, field))
+          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: fields.module.css .error 12/18
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+      } else {
+        if (hint !== undefined) {
+          // WebUI `fields.module.css:148-153` `.hint`：12/1.5（18）、`label-tertiary` 墨色。
+          Text(hint).key('pluginSettingFieldHint-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        if (hintValue !== undefined && hintValue !== '') {
+          Text(hintValue).key('pluginSettingFieldHintText-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%') // token-exempt: .hint 12/18
+            .fontColor($r('sys.color.font_tertiary'))
+        }
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: 12, bottom: 12 })
@@ -979,19 +1087,27 @@ export struct DesktopPluginSettings {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
           Text(this.providerName(capability, field)).fontSize(Fs.COMPACT).layoutWeight(1)
-            .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(this.canChooseWebProvider() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
+            .fillColor($r('sys.color.font_tertiary'))
             .draggable(false).accessibilityLevel('no')
         }.width('100%')
-      // WebSearchCard.module.css:35-52 `.selector`：`bg-layer-3` 底色 + 0.5px `border-l4` 描边。
+      // WebSearchCard.module.css:35-65 `.selector`：`bg-layer-3` 底色 + 0.5px `border-l4` 描边；
+      // hover 用 `interactive-bg-hover`，禁用文字 `label-tertiary`，chevron 恒为 `label-tertiary`。
       }.width('100%').height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
         .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-        .backgroundColor($r('app.color.desktop_surface_layer3'))
+        .backgroundColor(this.providerHoverField === field && this.canChooseWebProvider() ?
+          $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
         .accessibilityText(this.localized(title)).accessibilityDescription(this.localized(this.providerName(capability, field)))
         .key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())
+        .onHover((hovered: boolean): void => {
+          if (hovered && this.canChooseWebProvider()) { this.providerHoverField = field; }
+          else if (this.providerHoverField === field) { this.providerHoverField = ''; }
+        })
         .onClick((): void => { this.toggleProviderPicker(capability, field, false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))
-        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.Auto)
+        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None)
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
           .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
@@ -1118,7 +1234,10 @@ export struct DesktopPluginSettings {
               .enabled(!this.saving && this.keyWritable)
               .accessibilityText(this.localized($r('app.string.desktop_web_credential')) + '. ' + this.keyStatus)
               .accessibilityDescription(this.legacyKeyHint())
-              .onChange((value: string): void => { this.keyDraft = value; })
+              .onChange((value: string): void => {
+                this.keyDraft = value;
+                this.webFailure = false;
+              })
             Text(this.legacyKeyHint()).key('pluginSettingLegacyKeyHint')
               .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
           }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 12 })
@@ -1166,9 +1285,59 @@ export struct DesktopPluginSettings {
   }
 
   @Builder
+  private CatalogFeedback() {
+    // WebUI `SubagentModelSelectionFields.tsx:99-118` `catalogFeedback`：加载/失败重试/部分失败。
+    if (this.catalogStatus === 'loading') {
+      Text($r('app.string.desktop_plugin_settings_catalog_loading')).key('pluginSettingCatalogLoading')
+        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+    }
+    if (this.catalogStatus === 'error') {
+      Row({ space: 8 }) {
+        Text($r('app.string.desktop_plugin_settings_catalog_failed')).key('pluginSettingCatalogFailed')
+          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).flexGrow(1)
+        Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .key('pluginSettingCatalogRetry').enabled(!this.saving)
+          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto)
+      }
+    }
+    if (this.catalogPartial) {
+      Text($r('app.string.desktop_plugin_settings_catalog_partial')).key('pluginSettingCatalogPartial')
+        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+    }
+  }
+
+  @Builder
   private SubagentModels() {
     Column({ space: 10 }) {
       Text($r('app.string.desktop_plugin_settings_model_selection')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(600)
+      // WebUI `SubagentModelSelectionFields.tsx:126-147`：默认模型下拉始终展示（不随开关显隐）。
+      Row({ space: 12 }) {
+        Column({ space: 4 }) {
+          Text($r('app.string.desktop_plugin_settings_subagent_default_model')).fontSize(Fs.COMPACT)
+            .fontWeight(FontWeight.Medium)
+          Text($r('app.string.desktop_plugin_settings_subagent_default_model_hint')).fontSize(Fs.CAPTION)
+            .lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Row({ space: 6 }) {
+            Text(this.defaultModelLabel()).fontSize(Fs.COMPACT).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              .fontColor(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+            Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true) // token-exempt: chevron 12px
+              .fillColor($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
+          }
+        }.key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 10, right: 10 }) // token-exempt: WebUI .select 34px
+          .constraintSize({ maxWidth: 260 }).borderRadius(Radius.M) // token-exempt: WebUI default select width
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .backgroundColor(this.defaultModelHover && this.canEdit() ?
+            $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
+          .enabled(this.canEdit())
+          .accessibilityDescription(this.localized(this.defaultModelLabel()))
+          .bindMenu(this.defaultModelChoices(), desktopMenuOptions(Placement.BottomRight))
+          .onHover((hovered: boolean): void => { this.defaultModelHover = hovered && this.canEdit(); })
+          .hoverEffect(HoverEffect.None)
+      }.width('100%').alignItems(VerticalAlign.Center)
+      if (!this.subagentAuthorization().enabled) { this.CatalogFeedback() }
       Row({ space: 12 }) {
         Text($r('app.string.desktop_plugin_settings_allow_subagent_model')).fontSize(Fs.SECONDARY).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.subagentAuthorization().enabled }).systemMaterial(controlMaterial())
@@ -1176,22 +1345,16 @@ export struct DesktopPluginSettings {
           .accessibilityText($r('app.string.desktop_plugin_settings_allow_subagent_model'))
           .enabled(this.canEdit()).onChange((enabled: boolean): void => {
             const current = this.subagentAuthorization();
-            if (this.canEdit() && current.enabled !== enabled) { this.stageSubagent(enabled, current.routes); }
+            if (this.canEdit() && current.enabled !== enabled) {
+              this.stageSubagent(enabled, current.routes, current.defaultRoute);
+            }
           })
       }.width('100%')
+      Text(this.subagentAuthorization().enabled ? $r('app.string.desktop_plugin_settings_subagent_model_hint') :
+        $r('app.string.desktop_plugin_settings_subagent_model_off'))
+        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       if (this.subagentAuthorization().enabled) {
-        Text($r('app.string.desktop_plugin_settings_subagent_model_hint'))
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-        if (this.catalogStatus === 'loading') { Text($r('app.string.desktop_plugin_settings_catalog_loading')).fontSize(Fs.COMPACT) }
-        if (this.catalogStatus === 'error') {
-          Row({ space: 8 }) {
-            Text($r('app.string.desktop_plugin_settings_catalog_failed')).fontSize(Fs.COMPACT)
-            Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .enabled(!this.saving)
-              .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto)
-          }
-        }
-        if (this.catalogPartial) { Text($r('app.string.desktop_plugin_settings_catalog_partial')).fontSize(Fs.COMPACT) }
+        this.CatalogFeedback()
         if (this.subagentGroups().length > 0) {
           Text($r('app.string.desktop_plugin_settings_available_models')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         } else if (this.catalogStatus === 'ready') {
@@ -1199,7 +1362,9 @@ export struct DesktopPluginSettings {
         }
         ForEach(this.subagentGroups(), (group: DesktopSubagentModelGroup) => {
           Column({ space: 8 }) {
-            Text(group.title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+            // WebUI `subagentModelSelectionUnavailableGroup`：不可用分组标题按语言取资源，不写死中文。
+            Text(group.unavailable ? $r('app.string.desktop_plugin_settings_subagent_unavailable_group') : group.title)
+              .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
             ForEach(group.models, (candidate: DesktopSubagentModel) => {
               // Whole row is clickable, but the click layer and the Checkbox are stacked siblings
               // rather than ancestor and child: ArkUI's default hit test stops at the first node
@@ -1233,9 +1398,6 @@ export struct DesktopPluginSettings {
           Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.COMPACT)
             .fontColor($r('app.color.desktop_state_warn_label'))
         }
-      } else {
-        Text($r('app.string.desktop_plugin_settings_subagent_model_default_hint'))
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
       }
       if (this.subagentConflicted()) {
         Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.COMPACT)
@@ -1291,6 +1453,7 @@ export struct DesktopPluginSettings {
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'))
           .key('pluginSettingsSave-subagent')
           .enabled(this.canEdit() && this.hasDraft(SUBAGENT_SCOPE) && !this.subagentConflicted() &&
+            !this.invalidIntegerFields(SUBAGENT_SCOPE) &&
             (!this.subagentAuthorization().enabled || this.subagentAuthorization().routes.length > 0))
           .onClick((): void => { this.save(SUBAGENT_SCOPE); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ top: Sp.L })
@@ -1393,6 +1556,22 @@ export struct DesktopPluginSettings {
       .onVisibleAreaChange([0], (visible: boolean): void => { this.worktreeCardVisible = visible; })
   }
 
+  /** WebUI 各官方设置卡在文档缺失（插件未加载）时的占位：同一句 `unavailable`。 */
+  @Builder
+  private UnavailableCard(title: Resource) {
+    Column({ space: 8 }) {
+      if (!this.scope) {
+        Text(title).fontSize(DESKTOP_TYPE_TABLE).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+          .fontWeight(FontWeight.Medium).width('100%')
+      }
+      Text($r('app.string.desktop_plugin_settings_unavailable'))
+        .key('pluginSettingUnavailable-' + this.localized(title))
+        .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%') // token-exempt: unavailable copy 13/20
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
+  }
+
   build() {
     Column({ space: 12 }) {
       Row({ space: 8 }) {
@@ -1413,6 +1592,9 @@ export struct DesktopPluginSettings {
       }
       if (this.document(WORKTREE_SETTINGS) !== undefined) { this.WorktreeCard() }
       if (this.document(WEB_SETTINGS) !== undefined) { this.WebCard() }
+      else if (this.scope === '' || this.scope === WEB_PLUGIN_SETTINGS) {
+        this.UnavailableCard($r('app.string.desktop_plugin_settings_web_title'))
+      }
       if (this.document(AGENT_LOOP_SETTINGS) !== undefined) {
         // 同 WebCard/ShellCard：根列 12→0，单字段的 12 上下呼吸由 Field() 自带
         // （A2-L4 / fields.module.css:3；padding 见本文件:869）。
@@ -1429,11 +1611,18 @@ export struct DesktopPluginSettings {
         }.width('100%').padding(16).borderRadius(DESKTOP_RADIUS_XL)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
           .backgroundColor($r('app.color.desktop_surface_layer2'))
+      } else if (this.scope === '' || this.scope === AGENT_LOOP_SETTINGS) {
+        this.UnavailableCard($r('app.string.desktop_plugin_settings_agent_loop'))
       }
       if (this.document(PWSH_SETTINGS) !== undefined) { this.ShellCard(PWSH_SETTINGS) }
       else if (this.document(BASH_SETTINGS) !== undefined) { this.ShellCard(BASH_SETTINGS) }
+      else if (this.scope === '' || this.scope === SHELL_PLUGIN_SETTINGS) {
+        this.UnavailableCard($r('app.string.desktop_plugin_basic_shell'))
+      }
       if (this.document(SUBAGENT_SETTINGS) !== undefined || this.document(SUBAGENT_MODEL_SETTINGS) !== undefined) {
         this.SubagentCard()
+      } else if (this.scope === '' || this.scope === SUBAGENT_SETTINGS) {
+        this.UnavailableCard($r('app.string.desktop_plugin_settings_subagent_title'))
       }
       if (!this.reading && !this.problem && this.configuration.documents.length === 0) {
         Text($r('app.string.desktop_plugin_settings_no_documents')).fontSize(Fs.COMPACT).width('100%')

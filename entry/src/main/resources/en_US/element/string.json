@@ -9955,6 +9955,18 @@
     {
       "name": "desktop_a11y_workspace_row_collapsed",
       "value": "Collapsed"
+    },
+    {
+      "name": "desktop_a11y_model_id_position",
+      "value": "Model ID %1$s"
+    },
+    {
+      "name": "desktop_a11y_model_name_position",
+      "value": "Model name %1$s"
+    },
+    {
+      "name": "desktop_plan_open_named",
+      "value": "Open plan %1$s"
     }
   ]
 }

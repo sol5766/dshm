@@ -19,7 +19,6 @@
     { "name": "desktop_dock_guide_border", "value": "#29FFFFFF" },
     {"value":"#7D9ADE","name":"desktop_chat_running_label"},
     {"value":"#8ABCFE","name":"desktop_chat_running_shimmer"},
-    {"value":"#1A7397F7","name":"desktop_terminal_agent_fill"},
     {
       "name": "start_window_background",
       "value": "#151517"
@@ -65,24 +64,8 @@
       "value": "#F25A5A"
     },
     {
-      "name": "desktop_error_background",
-      "value": "#1AFF9794"
-    },
-    {
       "name": "workspace_border",
       "value": "#33FFFFFF"
-    },
-    {
-      "name": "desktop_approval_warning_background",
-      "value": "#372919"
-    },
-    {
-      "name": "desktop_approval_warning_ink",
-      "value": "#F2BF72"
-    },
-    {
-      "name": "desktop_approval_warning_border",
-      "value": "#684D2B"
     },
     {
       "name": "desktop_reference_text",
@@ -321,6 +304,38 @@
     {
       "name": "desktop_timeline_priority_secondary_background",
       "value": "#14CFD3D6"
+    },
+    {
+      "name": "desktop_timeline_report_level0_hover",
+      "value": "#1C2432"
+    },
+    {
+      "name": "desktop_timeline_report_level1_hover",
+      "value": "#172A20"
+    },
+    {
+      "name": "desktop_timeline_report_level2_hover",
+      "value": "#272332"
+    },
+    {
+      "name": "desktop_timeline_report_level3_hover",
+      "value": "#302516"
+    },
+    {
+      "name": "desktop_timeline_report_level4_hover",
+      "value": "#301D1D"
+    },
+    {
+      "name": "desktop_timeline_line",
+      "value": "#87D2D5D8"
+    },
+    {
+      "name": "desktop_state_success_secondary",
+      "value": "#4ED17E"
+    },
+    {
+      "name": "desktop_state_warn_secondary",
+      "value": "#F7AD31"
     }
   ]
 }

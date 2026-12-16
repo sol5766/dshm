@@ -60,7 +60,7 @@ export struct DesktopSessionLogDialog {
     Column({ space: 14 }) {
       Row({ space: 10 }) {
         if (this.stage === DesktopLogStage.PREPARING) {
-          LoadingProgress().width(22).height(22).color($r('sys.color.brand'))
+          LoadingProgress().width(22).height(22).color($r('sys.color.font_tertiary'))
         }
         Text(this.title()).key('desktopLogDialogTitle').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)

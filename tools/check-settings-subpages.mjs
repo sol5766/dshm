@@ -258,7 +258,7 @@ function judge(root) {
         /desktop_deepseek_advanced'\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)[\s\S]{0,260}?fontColor\(\$r\('sys\.color\.font_primary'\)\)/,
         '高级设置折叠标题 label-primary（`.foldToggle`）', problems);
       expectMatch(t, rel,
-        /\.borderRadius\(Radius\.S\)\s*\n\s+\.backgroundColor\(this\.advancedHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
+        /\.borderRadius\(Radius\.S\)\s*\n\s+\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s+\.backgroundColor\(this\.advancedHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
         '高级设置折叠按钮 radius-sm + hover interactive-bg-hover（`.foldToggle`）', problems);
       expectMatch(t, rel,
         /\.padding\(\{ top: 12 \}\)\s*\n\s+\.borderWidth\(\{ top: DESKTOP_HAIRLINE_BORDER \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,

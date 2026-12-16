@@ -2,6 +2,7 @@ import type { AnimatorOptions, AnimatorResult, Theme } from '@kit.ArkUI';
 import { settings } from '@kit.BasicServicesKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const SUMMARY_FADE_WIDTH: number = 48;
 const SEPARATOR_WIDTH: number = 2;
@@ -246,6 +247,7 @@ export struct DesktopReasoningHeader {
       }.width('100%')
     }.height(this.bodySize + 10).width('100%').padding({ left: 0, right: 2 }).borderRadius(Radius.XS).key(this.rowKey)
       .accessibilitySelected(this.expanded).accessibilityDescription(this.runningDescription())
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
         this.visible = visible && ratio > 0;
         this.syncAnimation();

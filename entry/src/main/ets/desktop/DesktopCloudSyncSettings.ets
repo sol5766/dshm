@@ -10,6 +10,7 @@ import { DesktopCloudSyncActivity, DesktopCloudSyncOverview, DesktopCloudSyncPor
 import { DesktopCloudSyncRestore } from './DesktopCloudSyncRestore';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import { accessibility } from '@kit.AccessibilityKit';
 
 const SIGN_IN_FOCUS_ID: string = 'desktopCloudSignIn';
 
@@ -58,8 +59,9 @@ export struct DesktopCloudSyncSettings {
   @State private busy: boolean = false;
   @State private loginBusy: boolean = false;
   @State private running: boolean = false;
-  @State private notice: ResourceStr = '';
+  @State @Watch('noticeChanged') private notice: ResourceStr = '';
   @State private noticeError: boolean = false;
+  private lastNoticeKey: string = '';
   private port?: DesktopCloudSyncPort;
   private alive: boolean = false;
   private visible: boolean = false;
@@ -137,10 +139,37 @@ export struct DesktopCloudSyncSettings {
     if (finished) { this.load(); }
   }
 
+  private noticeKey(value: ResourceStr): string {
+    if (typeof value === 'string') { return 's:' + value; }
+    const params = value.params === undefined ? '' : JSON.stringify(value.params);
+    return 'r:' + String(value.id) + '|' + params;
+  }
+
+  /** notice（含 noticeError 操作失败）变化时单次动态播报（SDK 无 live region）。 */
+  private noticeChanged(): void {
+    if (this.notice === '') { this.lastNoticeKey = ''; return; }
+    const key = this.noticeKey(this.notice);
+    if (key === this.lastNoticeKey) { return; }
+    this.lastNoticeKey = key;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof this.notice === 'string') { event.textAnnouncedForAccessibility = this.notice; }
+      else { event.textResourceAnnouncedForAccessibility = this.notice; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   private showNotice(value: ResourceStr, error: boolean = false): void {
     if (!this.alive) { return; }
+    const key = this.noticeKey(value) + (error ? '!error' : '');
+    const repeated = key === this.lastNoticeKey;
     this.notice = value;
     this.noticeError = error;
+    // 同文案连续出现（如重复失败）也要重新播报：清去重标记后重播。
+    if (repeated) { this.lastNoticeKey = ''; this.noticeChanged(); }
   }
 
   private allows(action: string, port: DesktopCloudSyncPort): boolean {
@@ -383,7 +412,10 @@ export struct DesktopCloudSyncSettings {
       $r('app.string.desktop_cloud_disable_hint'), this.view?.enabled ? $r('app.string.desktop_cloud_enabled') :
       $r('app.string.desktop_cloud_disabled'), this.view?.enabled ? $r('app.color.desktop_state_success_primary') : $r('sys.color.font_secondary'))
     Toggle({ type: ToggleType.Switch, isOn: this.view?.enabled === true }).systemMaterial(controlMaterial()).key('desktopCloudToggle')
-      .accessibilityText($r('app.string.desktop_cloud_enable')).enabled(!this.busy && !this.running)
+      .accessibilityText($r('app.string.desktop_cloud_enable'))
+      .accessibilityDescription(this.view?.enabled ? $r('app.string.desktop_cloud_enable_hint') :
+        $r('app.string.desktop_cloud_disable_hint'))
+      .enabled(!this.busy && !this.running)
       .focusOnTouch(false).focusBox(desktopFocusBox())
       .onChange((on: boolean): void => { this.setEnabled(on); })
     this.Fact($r('app.string.desktop_cloud_service'), this.view?.cloudText ?? '', this.view?.cloudBadge ?? '',
@@ -429,6 +461,9 @@ export struct DesktopCloudSyncSettings {
           Text(this.notice).key('desktopCloudNotice').fontSize(Fs.COMPACT).width('100%').padding(8).borderRadius(Radius.S)
             .fontColor(this.noticeError ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
             .backgroundColor($r('app.color.workspace_panel'))
+            .accessibilityDescription(this.noticeError ?
+              this.getUIContext().getHostContext()?.resourceManager
+                .getStringSync($r('app.string.desktop_cloud_action_failed').id) ?? '' : '')
         }
         this.Account()
         Divider().color($r('app.color.workspace_border')).margin({ top: 8, bottom: 8 })

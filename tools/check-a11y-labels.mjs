@@ -311,7 +311,7 @@ function judge(root) {
       expectMatch(t, rel, /import \{ accessibility \} from '@kit\.AccessibilityKit';/,
         '动态播报所需的 AccessibilityKit 导入', problems);
       expectMatch(t, rel,
-        /}\.key\(key\)\.height\(34\)\.borderRadius\(Radius\.S\)\.constraintSize\(\{ maxWidth: 250 \}\)\s*\n\s*\.accessibilityDescription\(label\)/,
+        /}\.key\(key\)\.height\(34\)\.borderRadius\(Radius\.S\)\.constraintSize\(\{ maxWidth: 250 \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(label\)/,
         'Selector 字段名（accessibilityDescription）', problems);
       if (!watched(t, 'connectionProblemChanged', /connectionProblem/)) {
         problems.push(`✗ ${rel}：connectionProblem 未挂 @Watch('connectionProblemChanged')`);
@@ -329,7 +329,7 @@ function judge(root) {
       expectMatch(p, prel, /import \{ accessibility \} from '@kit\.AccessibilityKit';/,
         '动态播报所需的 AccessibilityKit 导入', problems);
       expectMatch(p, prel,
-        /\.key\('desktopVoicePreparationSource-' \+ \(this\.provider\?\.id \?\? ''\)\)\s*\n\s*\.accessibilityDescription\(\$r\('app\.string\.desktop_voice_download_source'\)\)/,
+        /\.key\('desktopVoicePreparationSource-' \+ \(this\.provider\?\.id \?\? ''\)\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(\$r\('app\.string\.desktop_voice_download_source'\)\)/,
         'SourcePicker 字段名', problems);
       expectMatch(p, prel,
         /\.accessibilityText\(\$r\('app\.string\.desktop_voice_preparation_steps'\)\)[\s\S]{0,320}?\.accessibilityDescription\(this\.showSteps \? \$r\('app\.string\.desktop_voice_preparation_steps_collapse'\) :\s*\n?\s*\$r\('app\.string\.desktop_voice_preparation_steps_expand'\)\)[\s\S]{0,160}?\.accessibilitySelected\(this\.showSteps\)/,
@@ -347,7 +347,7 @@ function judge(root) {
       expectMatch(m, mrel, /import \{ accessibility \} from '@kit\.AccessibilityKit';/,
         '动态播报所需的 AccessibilityKit 导入', problems);
       expectMatch(m, mrel,
-        /\.key\('desktopVoiceMicrophone'\)\.enabled\(!this\.saving && this\.context !== undefined\)\s*\n\s*\.accessibilityDescription\(\$r\('app\.string\.desktop_voice_input_device'\)\)/,
+        /\.key\('desktopVoiceMicrophone'\)\.enabled\(!this\.saving && this\.context !== undefined\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.accessibilityDescription\(\$r\('app\.string\.desktop_voice_input_device'\)\)/,
         '麦克风 Selector 字段名', problems);
       if (!watched(m, 'problemChanged', /problem/)) {
         problems.push(`✗ ${mrel}：problem 未挂 @Watch('problemChanged')`);
@@ -454,8 +454,8 @@ function selfTest(sourceRoot) {
     {
       name: 'SettingsPane 紧凑页签退回裸 Text',
       fileKey: 'pane',
-      mutate: (s) => s.replace("Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n      Text(label)\n        .fontSize(Fs.SECONDARY)\n        .fontColor(this.section === key ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))\n    }",
-        "Text(label)\n      .fontSize(Fs.SECONDARY)\n      .fontColor(this.section === key ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))"),
+      mutate: (s) => s.replace("Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n      Text(label)\n        .fontSize(Fs.SECONDARY)\n        .fontColor(this.section === key ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))\n    }",
+        "Text(label)\n      .fontSize(Fs.SECONDARY)\n      .fontColor(this.section === key ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))"),
     },
     {
       name: 'SettingsPane 页签丢选中态',

@@ -7,6 +7,7 @@ import { desktopVoiceProviderPatch, desktopVoiceSelectedProvider, readDesktopVoi
 import type { DesktopVoiceCatalog, DesktopVoiceProvider } from './DesktopVoiceSettingsModel';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 export { DESKTOP_VOICE_BUNDLE } from './DesktopVoiceSettingsModel';
 
@@ -201,6 +202,7 @@ export struct DesktopVoiceSettings {
             .supportSvg2(true).accessibilityLevel('no')
         }
       }.key(key).height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityDescription(label)
         .systemMaterial(controlMaterial())
         .enabled(this.connected && !this.saving && choices.length > 0)
@@ -243,7 +245,8 @@ export struct DesktopVoiceSettings {
           Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)
             .fontColor($r('sys.color.font_primary'))
           Button($r('app.string.desktop_voice_catalog_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopVoiceCatalogRetry').onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopVoiceCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
     }.width('100%').padding(14).borderRadius(Radius.M).alignItems(HorizontalAlign.Start)

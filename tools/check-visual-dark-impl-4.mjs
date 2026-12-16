@@ -168,9 +168,11 @@ function judge(t) {
     need('progress', "if (this.status === 'done') { return $r('app.color.workspace_timeline_done'); }", '非分段 done 保持');
     need('progress', "if (this.status === 'active') { return $r('app.color.desktop_state_business_primary'); }", '非分段 active 保持');
     need('progress', "if (this.status === 'blocked') { return $r('app.color.desktop_state_warn_primary'); }", '非分段 blocked 保持');
-    need('progress', ".linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: [\n          [$r('app.color.desktop_timeline_blocked_stripe'), 0], [$r('app.color.desktop_timeline_blocked_stripe'), 0.04],\n          [$r('app.color.workspace_canvas'), 0.04], [$r('app.color.workspace_canvas'), 0.08]\n        ] } : undefined)",
-      'blocked 条纹 22% 混色第一色 + bg-base 第二色');
-    absent('progress', "id === 'blocked' ? { angle: 135, repeating: true, colors: [\n          [$r('app.color.workspace_panel')", 'blocked 条纹不得回退 workspace_panel');
+    need('progress', ".linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: this.stripeStops() } : undefined)",
+      'blocked 条纹 22% 混色第一色 + bg-base 第二色（stripeStops 固定 3px/6px）');
+    need('progress', "const stripe: ResourceColor = $r('app.color.desktop_timeline_blocked_stripe');\n    const canvas: ResourceColor = $r('app.color.workspace_canvas');",
+      'stripeStops 两色令牌');
+    absent('progress', "const stripe: ResourceColor = $r('app.color.workspace_panel')", 'blocked 条纹不得回退 workspace_panel');
     need('progress', ".backgroundColor($r('app.color.desktop_surface_layer1'))", '轨道 bg-layer-1 保持');
     need('progress', ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })", '轨道描边保持');
     need('progress', "this.Segment('pending', this.parts.pending.fraction, $r('app.color.workspace_canvas'))", 'pending bg-base 保持');
@@ -243,7 +245,7 @@ if (process.argv.includes('--self-test')) {
     ['pane', (t) => t.replace("if (status === 'done') { return $r('app.color.desktop_timeline_done_status'); }", "if (status === 'done') { return $r('app.color.desktop_state_success_primary'); }"), /done 点/],
     ['overview', (t) => t.replace(".backgroundColor(this.statusBackground())", ''), /概览卡根 3% 状态底/],
     ['overview', (t) => t.replace("if (status === 'retired') { return Color.Transparent; }", "if (status === 'retired') { return $r('app.color.desktop_timeline_overview_neutral_background'); }"), /retired Tag 无底/],
-    ['progress', (t) => t.replace("[$r('app.color.desktop_timeline_blocked_stripe'), 0]", "[$r('app.color.workspace_panel'), 0]"), /blocked 条纹/],
+    ['progress', (t) => t.replace("const stripe: ResourceColor = $r('app.color.desktop_timeline_blocked_stripe');", "const stripe: ResourceColor = $r('app.color.workspace_panel');"), /blocked 条纹/],
     ['schedule', (t) => t.replace("actionButtonMaterial($r('app.color.desktop_surface_label_primary'))", "actionButtonMaterial($r('app.color.desktop_action_fill'))"), /沉浸材质/],
     ['schedule', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))", ".fontColor(HarmonyColor.ON_BRAND_TEXT)"), /反色前景|品牌白字/],
     ['schedule', (t) => t.replace(".onHover((hovered: boolean): void => { this.createHovered = hovered; })", ''), /hover 与材质/],

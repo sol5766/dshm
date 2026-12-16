@@ -6,6 +6,7 @@ import {
 import type { DesktopDocumentViewState } from './DesktopDocumentZoomModel';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import { accessibility } from '@kit.AccessibilityKit';
 
 type DesktopPdfPhase = 'loading' | 'ready' | 'password' | 'failed';
 
@@ -59,7 +60,7 @@ struct DesktopPdfReader {
   @State private previewScale: number = 1;
   @State private fitWidth: boolean = true;
   @State private password: string = '';
-  @State private wrongPassword: boolean = false;
+  @State @Watch('passwordChanged') private wrongPassword: boolean = false;
 
   private readonly controller: pdfViewManager.PdfController = new pdfViewManager.PdfController();
   private mounted: boolean = false;
@@ -101,6 +102,20 @@ struct DesktopPdfReader {
   }
 
   private ready(): boolean { return this.mounted && this.phase === 'ready'; }
+
+  /** 密码错误/需密码提示变化时单次动态播报（PDF 阅读器状态层无 live region）。 */
+  private passwordChanged(): void {
+    if (this.phase !== 'password') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = this.wrongPassword ?
+        $r('app.string.desktop_pdf_password_incorrect') : $r('app.string.desktop_pdf_password_required');
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
 
   private release(): void {
     if (this.loading || !this.allocated) { return; }
@@ -239,6 +254,9 @@ struct DesktopPdfReader {
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         TextInput({ text: this.password, placeholder: $r('app.string.desktop_pdf_password_placeholder') })
           .key('desktopPdfPassword').type(InputType.Password).width('100%').constraintSize({ maxWidth: 340 })
+          .accessibilityText($r('app.string.desktop_pdf_password_placeholder'))
+          .accessibilityDescription(this.wrongPassword ? $r('app.string.desktop_pdf_password_incorrect') :
+            $r('app.string.desktop_pdf_password_required'))
           .onChange((value: string): void => { this.password = value; })
           .onSubmit((): void => { if (this.password) { this.load(this.password); } })
         Button($r('app.string.desktop_pdf_unlock'), { buttonStyle: ButtonStyleMode.TEXTUAL })
