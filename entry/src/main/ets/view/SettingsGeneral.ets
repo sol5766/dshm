@@ -447,6 +447,21 @@ export struct SettingsGeneral {
   }
 
   /**
+   * `ui-chat` 组里被工作步骤卡「接手」的单行（链接打开方式 / 性能与用量）。
+   *
+   * 整组被 `usesTranscriptRows` 排除出通用主循环后，这两个键如果不单独取出来就完全没有
+   * 渲染路径。只有主循环真的排除了整组时才返回，避免与通用循环重复渲染。
+   * 取自同一份 `otherGroups()` 策展视图，和主循环的行集保持一致。
+   */
+  private chatPreferenceItems(key: string): SettingItem[] {
+    if (!this.desktopShortcuts) { return []; }
+    const group: SettingGroup | undefined = this.otherGroups().find((candidate: SettingGroup): boolean =>
+      this.usesTranscriptRows(candidate));
+    if (group === undefined) { return []; }
+    return group.items.filter((item: SettingItem): boolean => item.key === key);
+  }
+
+  /**
    * 分组 `ForEach` 的键。
    *
    * 组标题就是宿主命名空间（唯一），足够标识一组；此前对普通组用 `JSON.stringify(group)`
@@ -494,9 +509,10 @@ export struct SettingsGeneral {
            */
           this.transcriptBlock()
           if (this.codingTools.available) { this.codingToolsRow() }
-          if (this.desktopShortcuts) {
-            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })
-          }
+          // 性能与用量属 WebUI 的显示分组（order 30），排在 Show coding view（order 15）之后。
+          this.chatPreferenceRow('ui-chat.performanceUsage')
+          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。
+          this.interactionBlock()
           /* 用量统计（docs/178）：桌面卡片同源数据，应用内也能看四档 token 用量；放在通用页末尾。 */
           SettingsUsage()
           // 非桌面设置在原位置显示宿主报告的只读权限。
@@ -555,9 +571,9 @@ export struct SettingsGeneral {
             Column({ space: 10 }) {
               Text(this.groupTitle(group.title))
                 .fontSize(Fs.COMPACT)
-                .lineHeight(22) // token-exempt: 分组标题行高 22（WebUI GeneralSection.module.css:33 `.groupTitle{line-height:22px}`）
+                .lineHeight(22) // token-exempt: 分组标题行高 22（WebUI GeneralSection.module.css:34 `.groupTitle{line-height:22px}`）
                 .fontWeight(FontWeight.Medium)
-                .fontColor($r('sys.color.font_tertiary'))
+                .fontColor($r('sys.color.font_primary'))
                 .width('100%')
               /*
                * 卡片壳（随包 WebUI `.card`：GeneralSection.module.css:26-31）：
@@ -569,10 +585,15 @@ export struct SettingsGeneral {
                */
               Column() {
                 ForEach(group.items, (item: SettingItem, index: number) => {
-                  SettingRow({
+                    SettingRow({
                       item: item,
                       divider: index < group.items.length - 1,
                       desktopBusySend: this.desktopShortcuts,
+                      /*
+                       * 这两个键在 WebUI 里走 PreferenceRow（标题 14/22、说明 12/18、行内 16/16、
+                       * 36 高选择器），不是 settings-form 的 fields 行；其余键保持原行级样式。
+                       */
+                      preferenceRow: item.key === 'ui-chat.linkOpening' || item.key === 'ui-chat.performanceUsage',
                       /*
                        * 应用内语言实时值：只给链接打开方式这一行，与外观段同源，
                        * 切语言后立即换文案；其余行仍走既有中文措辞（默认 zh）。
@@ -680,8 +701,83 @@ export struct SettingsGeneral {
   private transcriptBlock() {
     ForEach(this.otherGroups().filter((group: SettingGroup): boolean => this.usesTranscriptRows(group)),
       (group: SettingGroup) => {
+        // 组标题 + 卡片，节奏同通用分组：`Column({space:10})`（GeneralSection.module.css:33 `.group{gap:10px}`）。
+        Column({ space: 10 }) {
+          // WebUI `locales.ts`: `general.group.display` =「会话偏好 / Chat experience」。
+          Text($r('app.string.desktop_settings_chat_group_title'))
+            .fontSize(Fs.COMPACT)
+            .lineHeight(22) // token-exempt: 分组标题行高 22（WebUI GeneralSection.module.css:34 `.groupTitle{line-height:22px}`）
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+            .width('100%')
+          Column() {
+            DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+          .borderWidth(DESKTOP_HAIRLINE_BORDER)
+          .borderColor($r('app.color.desktop_hairline_l4'))
+          .borderRadius(Radius.XL)
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
+          .margin({ top: 14, bottom: 14 })
+        }
+        .width('100%')
+      }, (group: SettingGroup): string => this.generalGroupKey(group))
+  }
+
+  /**
+   * 交互与快捷键（WebUI `settings.general.group.interaction`，组 order 30）。
+   *
+   * WebUI 把「链接打开方式」（`dsh-client-ui-chat/src/client/apply.ts:175-189`，order 10）
+   * 与「快捷键」行（`dsh-client-ui-shortcuts/src/client/index.ts:42-45`，order 20）注册进
+   * 同一个交互分组；`GeneralSection.tsx:28-38` 给每组渲染「标题 + `.card`」，标题取
+   * `general.group.interaction`（`locales.ts:61` 中文「交互与快捷键」、`:144` 英文
+   * 「Interaction and shortcuts」）。原生此前只有两行散放、没有组标题，也没有卡片壳。
+   *
+   * 【卡片壳】`.card{padding:0 16px;border:0.5px settings-card-stroke;border-radius:radius-xl;
+   * background:settings-card-fill}`（`GeneralSection.module.css:26-31`）；组内 gap 10（`:19-24`）；
+   * 组距 28（`:1-9`）。链接打开方式后面还有快捷键行，所以它的行底分隔打开（`:49-52` 非末行
+   * border-l2）；两行在同一个卡里，不重复套壳。
+   */
+  @Builder
+  private interactionBlock() {
+    if (this.chatPreferenceItems('ui-chat.linkOpening').length > 0 || this.desktopShortcuts) {
+      Column({ space: 10 }) {
+        Text($r('app.string.desktop_settings_interaction_group_title'))
+          .fontSize(Fs.COMPACT)
+          .lineHeight(22) // token-exempt: 分组标题行高 22（WebUI GeneralSection.module.css:34 `.groupTitle{line-height:22px}`）
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+          .width('100%')
         Column() {
-          DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })
+          ForEach(this.chatPreferenceItems('ui-chat.linkOpening'), (item: SettingItem) => {
+            SettingRow({
+              item: item,
+              divider: this.desktopShortcuts,
+              desktopBusySend: this.desktopShortcuts,
+              preferenceRow: true,
+              locale: this.settingsLocale(),
+              sourceOwner: this.linkSourceOwner(),
+              onToggleSetting: (changedKey: string, value: boolean): void => {
+                this.onToggleSetting(changedKey, value);
+              },
+              onPickChoice: (changedKey: string, current: string, selection?: string): void => {
+                this.onPickChoice(changedKey, current, selection);
+              },
+              onEditText: (changedItem: SettingItem): void => {
+                this.onEditText(changedItem);
+              },
+              onEditStruct: (changedItem: SettingItem): void => {
+                this.onEditStruct(changedItem);
+              },
+              onResetSetting: (changedKey: string): void => {
+                this.onResetSetting(changedKey);
+              }
+            })
+          }, (item: SettingItem): string => item.key)
+          if (this.desktopShortcuts) {
+            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })
+          }
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
@@ -689,8 +785,57 @@ export struct SettingsGeneral {
         .borderColor($r('app.color.desktop_hairline_l4'))
         .borderRadius(Radius.XL)
         .backgroundColor($r('app.color.desktop_surface_layer2'))
-        .margin({ top: 14, bottom: 14 })
-      }, (group: SettingGroup): string => this.generalGroupKey(group))
+      }
+      .width('100%')
+      .margin({ top: 14, bottom: 14 })
+    }
+  }
+
+  /**
+   * `ui-chat` 组里不归工作步骤卡管、也不属于交互分组的单行（性能与用量）。
+   *
+   * WebUI 把它注册到 `settings.general.group.display.item`（order 30，显示分组），
+   * 渲染成 `PreferenceRow`。原生按同一阅读顺序给出单行卡；行级样式由 `SettingRow`
+   * 的 `preferenceRow` 变体落成 PreferenceRow 度量。
+   */
+  @Builder
+  private chatPreferenceRow(key: string) {
+    if (this.chatPreferenceItems(key).length > 0) {
+      Column() {
+        ForEach(this.chatPreferenceItems(key), (item: SettingItem) => {
+          SettingRow({
+            item: item,
+            divider: false,
+            desktopBusySend: this.desktopShortcuts,
+            preferenceRow: true,
+            locale: key === 'ui-chat.linkOpening' ? this.settingsLocale() : 'zh',
+            sourceOwner: key === 'ui-chat.linkOpening' ? this.linkSourceOwner() : '',
+            onToggleSetting: (changedKey: string, value: boolean) => {
+              this.onToggleSetting(changedKey, value);
+            },
+            onPickChoice: (changedKey: string, current: string, selection?: string) => {
+              this.onPickChoice(changedKey, current, selection);
+            },
+            onEditText: (changedItem: SettingItem) => {
+              this.onEditText(changedItem);
+            },
+            onEditStruct: (changedItem: SettingItem) => {
+              this.onEditStruct(changedItem);
+            },
+            onResetSetting: (changedKey: string) => {
+              this.onResetSetting(changedKey);
+            }
+          })
+        }, (item: SettingItem): string => item.key)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .borderWidth(DESKTOP_HAIRLINE_BORDER)
+      .borderColor($r('app.color.desktop_hairline_l4'))
+      .borderRadius(Radius.XL)
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
+      .margin({ top: 14, bottom: 14 })
+    }
   }
 
   @Builder

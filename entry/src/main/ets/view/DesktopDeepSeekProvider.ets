@@ -13,6 +13,7 @@ import type { DesktopDeepSeekCredential, DesktopDeepSeekProviderDocument } from 
 import { DesktopDeepSeekModelsEditor } from './DesktopDeepSeekModelsEditor';
 import { DesktopProviderSecret } from './DesktopProviderSecret';
 import { desktopModelProviderBadge, DesktopModelProviderRowHead } from './DesktopModelProviderRowHead';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import type { DesktopModelProviderReadinessRow } from '../desktop/DesktopModelProviderReadiness';
 
 const RETRY_PATH: string[] = ['retryPolicy'];
@@ -279,43 +280,57 @@ export struct DesktopDeepSeekProvider {
 
   @Builder
   private Credential() {
-    Row({ space: 6 }) {
-      Text($r('app.string.desktop_deepseek_key_label')).fontSize(Fs.COMPACT)
-      Button('?', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(24).height(24).padding(0)
-        .accessibilityText($r('app.string.desktop_deepseek_auth_help'))
-        .onClick((): void => { this.authHelp = !this.authHelp; })
-        .bindPopup(this.authHelp, { builder: this.CredentialHelp(), placement: Placement.Right, enableArrow: false,
-          systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-          onStateChange: (event): void => { if (!event.isVisible) { this.authHelp = false; } } })
-    }.width('100%')
-    DesktopProviderSecret({ draft: this.keyDraft, placeholder: this.keyPlaceholder(), fieldKey: 'desktopDeepSeekProviderKey',
-      accessibleLabel: $r('app.string.desktop_deepseek_key_label'), editable: this.canEdit() && !this.keyClearApplied &&
-        (this.desktopPage || this.credential?.writable !== false),
-      onEdit: (value: string): void => {
-        if (value === this.keyDraft) { return; }
-        this.keyDraft = value;
-        this.keyClearPending = false;
-      } })
-    if (this.keyProblem() !== '') {
-      Text(this.keyProblem()).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
-    }
-    if (this.credential?.source === 'file' && this.credential?.configured === true && this.credential?.writable === true) {
-      if (this.keyDraft.length === 0 && !this.keyClearApplied) {
-        Button(this.keyClearPending ? $r('app.string.desktop_deepseek_key_keep') :
-          $r('app.string.desktop_deepseek_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopDeepSeekProviderKeyClear').enabled(this.canEdit())
-          .onClick((): void => { this.keyClearPending = !this.keyClearPending; })
+    // WebUI ProviderEditor `.field`（ModelsSection.module.css:300-305）：gap 6；
+    // `.fieldLabel`（:563-571）：12/18、500、label-secondary；`.helpButton`（:600-612）：16×16、
+    // 0.5 l3 发丝、11/15 tertiary。
+    Column({ space: 6 }) {
+      Row({ space: 10 }) {
+        Text($r('app.string.desktop_deepseek_key_label')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .fieldLabel 12/18（W:ModelsSection.module.css:563）
+          .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+        Button('?', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(16).height(16).padding(0)
+          .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
+          .borderRadius(Radius.PILL)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .backgroundColor(Color.Transparent)
+          .accessibilityText($r('app.string.desktop_deepseek_auth_help'))
+          .onClick((): void => { this.authHelp = !this.authHelp; })
+          .bindPopup(this.authHelp, { builder: this.CredentialHelp(), placement: Placement.Right, enableArrow: false,
+            systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+            onStateChange: (event): void => { if (!event.isVisible) { this.authHelp = false; } } })
+      }.width('100%').alignItems(VerticalAlign.Center)
+      DesktopProviderSecret({ draft: this.keyDraft, placeholder: this.keyPlaceholder(), fieldKey: 'desktopDeepSeekProviderKey',
+        fieldHeight: 32,
+        accessibleLabel: $r('app.string.desktop_deepseek_key_label'), editable: this.canEdit() && !this.keyClearApplied &&
+          (this.desktopPage || this.credential?.writable !== false),
+        onEdit: (value: string): void => {
+          if (value === this.keyDraft) { return; }
+          this.keyDraft = value;
+          this.keyClearPending = false;
+        } })
+      if (this.keyProblem() !== '') {
+        Text(this.keyProblem()).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
-      Text(this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') : this.keyClearPending ?
-        $r('app.string.desktop_deepseek_key_queued') : this.keyDraft.length > 0 ?
-        $r('app.string.desktop_deepseek_key_replace') : $r('app.string.desktop_deepseek_key_saved'))
-        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')
-    }
+      if (this.credential?.source === 'file' && this.credential?.configured === true && this.credential?.writable === true) {
+        if (this.keyDraft.length === 0 && !this.keyClearApplied) {
+          Button(this.keyClearPending ? $r('app.string.desktop_deepseek_key_keep') :
+            $r('app.string.desktop_deepseek_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key('desktopDeepSeekProviderKeyClear').enabled(this.canEdit())
+            .onClick((): void => { this.keyClearPending = !this.keyClearPending; })
+        }
+        Text(this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') : this.keyClearPending ?
+          $r('app.string.desktop_deepseek_key_queued') : this.keyDraft.length > 0 ?
+          $r('app.string.desktop_deepseek_key_replace') : $r('app.string.desktop_deepseek_key_saved'))
+          .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 提示文字 12/18（W:ModelsSection.module.css:22-41）
+          .fontColor($r('sys.color.font_secondary')).width('100%')
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   private Editor() {
-    Column({ space: Sp.S }) {
+    // WebUI `.editor`（ModelsSection.module.css:253-258）：gap 14。
+    Column({ space: 14 }) {
       if (this.automaticSetup) {
         Flex({ alignItems: ItemAlign.Baseline }) {
           Text($r('app.string.desktop_deepseek_provider')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
@@ -324,17 +339,40 @@ export struct DesktopDeepSeekProvider {
         }.key('desktopDeepSeekSetupTitle').width('100%')
       }
       this.Credential()
-      Button($r('app.string.desktop_deepseek_advanced'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopDeepSeekProviderAdvanced').accessibilitySelected(this.advanced)
+      // WebUI `.customizedSummary`（ModelsSection.module.css:600-610）：12/18/500 secondary、
+      // 2px 4px 内距、gap 6、radius-sm。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: 6 }) {
+          Image(this.advanced ? $r('app.media.dsh_queue_chevron_down_outline') :
+            $r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
+            .draggable(false).accessibilityLevel('no')
+          Text($r('app.string.desktop_deepseek_advanced')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 折叠摘要 12/18（W:ModelsSection.module.css:600）
+            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+        }
+      }.key('desktopDeepSeekProviderAdvanced').accessibilitySelected(this.advanced)
+        .height(22).padding({ left: 4, right: 4, top: 2, bottom: 2 }).margin({ left: -4 })
+        .borderRadius(Radius.S).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
         .onClick((): void => { this.advanced = !this.advanced; })
-      Column({ space: Sp.S }) {
-        Text($r('app.string.desktop_deepseek_endpoint')).fontSize(Fs.COMPACT).width('100%')
-        TextInput({ text: this.endpoint, placeholder: this.endpointPlaceholder() })
-          .key('desktopDeepSeekProviderEndpoint').enabled(this.canEdit()).onChange((value: string): void => {
-            this.endpoint = value;
-          })
-        Text($r('app.string.desktop_deepseek_endpoint_hint')).fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('sys.color.font_secondary'))
+      Column({ space: 12 }) {
+        // WebUI `.field`（ModelsSection.module.css:300-305）：gap 6；`.input`（:614-637）：32 高、
+        // 0 10 内距、0.5 l4 发丝、radius-md(12)、14/22、bg-layer-1。
+        Column({ space: 6 }) {
+          Text($r('app.string.desktop_deepseek_endpoint')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .fieldLabel 12/18（W:ModelsSection.module.css:563）
+            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary')).width('100%')
+          TextInput({ text: this.endpoint, placeholder: this.endpointPlaceholder() })
+            .key('desktopDeepSeekProviderEndpoint').enabled(this.canEdit()).onChange((value: string): void => {
+              this.endpoint = value;
+            })
+            .height(32).fontSize(Fs.SECONDARY).borderRadius(Radius.M)
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+            .backgroundColor($r('app.color.desktop_surface_layer1'))
+            .padding({ left: 10, right: 10 })
+            .placeholderColor($r('sys.color.font_tertiary'))
+            .opacity(this.canEdit() ? 1 : 0.6)
+          // WebUI `.advancedHint`（ModelsSection.module.css:647-652）：12/18 tertiary。
+          Text($r('app.string.desktop_deepseek_endpoint_hint')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .advancedHint 12/18（W:ModelsSection.module.css:647）
+            .width('100%').fontColor($r('sys.color.font_tertiary'))
+        }.width('100%').alignItems(HorizontalAlign.Start)
         if (this.retryDocument !== undefined) {
           DesktopRetryPolicy({ namespace: DEEPSEEK_SETTINGS_NS, path: RETRY_PATH, suppliedDocument: this.retryDocument,
             draftOnly: true, parentBusy: !this.canEdit(), onOperations: (change: DesktopRetryChange): void => {
@@ -348,12 +386,12 @@ export struct DesktopDeepSeekProvider {
           onReset: (): void => { this.restoreModels(); } })
       }.width('100%').alignItems(HorizontalAlign.Start).visibility(this.advanced ? Visibility.Visible : Visibility.None)
       if (this.notice !== '') {
-        Text(this.notice).key('desktopDeepSeekProviderError').fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+        Text(this.notice).key('desktopDeepSeekProviderError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+          .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (!this.advanced && this.modelsOverridden && desktopDeepSeekCatalogProblem(this.models) !== '') {
-        Text(desktopDeepSeekCatalogProblem(this.models)).fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+        Text(desktopDeepSeekCatalogProblem(this.models)).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+          .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
       }
       Row({ space: Sp.S }) {
         Blank()
@@ -387,7 +425,10 @@ export struct DesktopDeepSeekProvider {
   }
 
   build() {
-    Column({ space: this.automaticSetup ? 14 : Sp.S }) {
+    // WebUI：`.setupCard`（ModelsSection.module.css:506-516）gap 14 / radius-xl(20) / bg-module-platform /
+    // padding 14/16、无描边；`.rowCard`（:53-61）gap 16 / padding 12/14 / settings-card-fill(layer2) /
+    // border-l4；`.rowCardOpen`（:63-70）bg-module-platform / padding 14/16 / 发丝清透明。
+    Column({ space: this.automaticSetup ? 14 : Sp.L }) {
       if (!this.automaticSetup) {
         if (this.desktopPage && this.nativeRow !== undefined) {
           DesktopModelProviderRowHead({ rowKey: this.nativeRow.provider, label: this.nativeRow.displayName,
@@ -396,15 +437,16 @@ export struct DesktopDeepSeekProvider {
         } else { this.ProviderRow() }
       }
       if (this.adapterError) {
-        Text(this.adapterError).key('desktopDeepSeekProviderAdapterError').fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+        Text(this.adapterError).key('desktopDeepSeekProviderAdapterError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+          .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (this.loading) {
         LoadingProgress().width(22).height(22)
       } else if (this.original !== undefined) {
         this.Editor()
       } else if (this.isOpen) {
-        Text(this.notice).fontSize(Fs.CAPTION).width('100%').fontColor($r('app.color.workspace_status_error'))
+        Text(this.notice).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+          .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopDeepSeekProviderCancel').onClick((): void => { this.finishEditor(false); })
@@ -414,8 +456,12 @@ export struct DesktopDeepSeekProvider {
       }
     }.key(this.automaticSetup ? 'desktopDeepSeekSetupCard' : 'desktopDeepSeekProviderCard')
       .width('100%').alignItems(HorizontalAlign.Start)
-      .padding({ top: this.automaticSetup ? 14 : Sp.M, bottom: this.automaticSetup ? 14 : Sp.M,
-        left: this.automaticSetup ? 16 : Sp.M, right: this.automaticSetup ? 16 : Sp.M })
-      .borderRadius(this.automaticSetup ? 16 : Radius.M).backgroundColor($r('sys.color.background_secondary'))
+      .padding({ top: this.automaticSetup || this.isOpen ? 14 : 12, bottom: this.automaticSetup || this.isOpen ? 14 : 12,
+        left: this.automaticSetup || this.isOpen ? 16 : 14, right: this.automaticSetup || this.isOpen ? 16 : 14 })
+      .borderRadius(Radius.XL)
+      .backgroundColor(this.automaticSetup || this.isOpen ? $r('app.color.composer_selector_fill') :
+        $r('app.color.desktop_surface_layer2'))
+      .border({ width: this.automaticSetup ? 0 : DESKTOP_HAIRLINE_BORDER,
+        color: this.isOpen ? Color.Transparent : $r('app.color.desktop_hairline_l4') })
   }
 }

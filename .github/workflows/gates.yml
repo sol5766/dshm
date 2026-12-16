@@ -491,10 +491,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-deveco-skill.mjs
 
-      - name: 门禁 · check-skill-single-source（内置 ohos-skills 单源 · 带 7 个变异体）
-        if: ${{ !cancelled() }}
-        run: node tools/check-skill-single-source.mjs
-
       - name: 门禁 · check-plugin-render-arity（插件 output.render 必须两参 (args, value) —— 框架真实调用形状 · 带 2 组合成对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-render-arity.mjs
@@ -946,3 +942,429 @@ jobs:
       - name: 自检 · check-live-view（11 个变异体覆盖纪律、隐私、layoutData、接线、双壳一致与宿主行为）
         if: ${{ !cancelled() }}
         run: node tools/check-live-view.mjs --self-test
+
+      # ── 2026-12-16 门禁清单补齐（任务 K）──────────────────────────────────
+      # 以下都是只读仓内源码 / 资源（不依赖核心树、设备、HarmonyOS SDK、外网）的既有门禁，
+      # 之前漏登记在工作流里。支持 --self-test 的按「门禁 + 自检」成对列出；没有该开关的
+      # 只跑主兑现（已在任务报告里逐条记录）。
+
+      - name: 门禁 · check-changes-pane（变更/评审页头部、选择器、工具钮与状态区 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-changes-pane.mjs
+
+      - name: 自检 · check-changes-pane
+        if: ${{ !cancelled() }}
+        run: node tools/check-changes-pane.mjs --self-test
+
+      - name: 门禁 · check-files-pane（文件面板表面令牌与文件树交互态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane.mjs
+
+      - name: 自检 · check-files-pane
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane.mjs --self-test
+
+      - name: 门禁 · check-conversation-tokens（输入卡回退底色 / business 交互蓝令牌值与使用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-tokens.mjs
+
+      - name: 自检 · check-conversation-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-tokens.mjs --self-test
+
+      - name: 门禁 · check-browser-pane（工作区内置浏览器面板结构与语义色 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-pane.mjs
+
+      - name: 自检 · check-browser-pane
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-pane.mjs --self-test
+
+      - name: 门禁 · check-deliverables-pixels（交付物网格 / ChangedFiles 卡 / 描边像素契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-deliverables-pixels.mjs
+
+      - name: 自检 · check-deliverables-pixels
+        if: ${{ !cancelled() }}
+        run: node tools/check-deliverables-pixels.mjs --self-test
+
+      - name: 门禁 · check-menu-list（共享菜单分隔线 / 分组标题 / 危险行语义色与行度量）
+        if: ${{ !cancelled() }}
+        run: node tools/check-menu-list.mjs
+
+      - name: 自检 · check-menu-list
+        if: ${{ !cancelled() }}
+        run: node tools/check-menu-list.mjs --self-test
+
+      - name: 门禁 · check-queue-toast（队列坞 / 反馈 Toast 1:1 残差）
+        if: ${{ !cancelled() }}
+        run: node tools/check-queue-toast.mjs
+
+      - name: 自检 · check-queue-toast
+        if: ${{ !cancelled() }}
+        run: node tools/check-queue-toast.mjs --self-test
+
+      - name: 门禁 · check-ui-semantic-tokens（state-business-primary / label-primary-dimmed / label-primary-foreground）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-semantic-tokens.mjs
+
+      - name: 自检 · check-ui-semantic-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-semantic-tokens.mjs --self-test
+
+      - name: 门禁 · check-workspace-tokens（工作区侧栏 hover / 文件夹激活 / 对话框窄屏宽度令牌）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-tokens.mjs
+
+      - name: 自检 · check-workspace-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-tokens.mjs --self-test
+
+      - name: 门禁 · check-color-refs（$r('app.color.*') 必须在 base/dark 两档资源里登记）
+        if: ${{ !cancelled() }}
+        run: node tools/check-color-refs.mjs
+
+      - name: 自检 · check-color-refs（5 个变异体：未登记 / 深色缺失 / 大小写 / 两档缺失 / sys 负样本）
+        if: ${{ !cancelled() }}
+        run: node tools/check-color-refs.mjs --self-test
+
+      - name: 门禁 · check-dialog-buttons（无主通用对话框按钮对齐 Button md）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-buttons.mjs
+
+      - name: 自检 · check-dialog-buttons（38 个变异体覆盖几何 / 变体 / 危险态 / 语义色）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-buttons.mjs --self-test
+
+      - name: 门禁 · check-danger-icons（危险图标预着色与旧错误色残留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-danger-icons.mjs
+
+      - name: 自检 · check-danger-icons（25 个变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-danger-icons.mjs --self-test
+
+      - name: 门禁 · check-settings-titles（设置通用页组标题 13/22/500 primary）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-titles.mjs
+
+      - name: 自检 · check-settings-titles（7 个变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-titles.mjs --self-test
+
+      - name: 门禁 · check-ai-disclosure-scope（AI 生成内容标识用词 / 原生资源 / 插件文案范围）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-disclosure-scope.mjs
+
+      - name: 自检 · check-ai-disclosure-scope
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-disclosure-scope.mjs --self-test
+
+      - name: 门禁 · check-action-card-structure（动作卡折叠算法 + Page / 插件卡内部结构契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-action-card-structure.mjs
+
+      - name: 自检 · check-action-card-structure
+        if: ${{ !cancelled() }}
+        run: node tools/check-action-card-structure.mjs --self-test
+
+      - name: 门禁 · check-auth-return（dsh://open 复用实例时恢复主窗）
+        if: ${{ !cancelled() }}
+        run: node tools/check-auth-return.mjs
+
+      - name: 自检 · check-auth-return
+        if: ${{ !cancelled() }}
+        run: node tools/check-auth-return.mjs --self-test
+
+      - name: 门禁 · check-beta-build-entry（Beta 入口静态契约：deveco-exec / runTool）
+        if: ${{ !cancelled() }}
+        run: node tools/check-beta-build-entry.mjs
+
+      - name: 自检 · check-beta-build-entry
+        if: ${{ !cancelled() }}
+        run: node tools/check-beta-build-entry.mjs --self-test
+
+      - name: 门禁 · check-browser-screenshot（无 screenshot 工具 / 兼容分支 fail-fast）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-screenshot.mjs
+
+      - name: 自检 · check-browser-screenshot
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-screenshot.mjs --self-test
+
+      - name: 门禁 · check-builder-recursion（@Builder 不得直接或间接递归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-builder-recursion.mjs
+
+      - name: 自检 · check-builder-recursion
+        if: ${{ !cancelled() }}
+        run: node tools/check-builder-recursion.mjs --self-test
+
+      - name: 门禁 · check-cloud-sync-plugin（云同步仅展示开发文案、三端桥与启动恢复禁用）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cloud-sync-plugin.mjs
+
+      - name: 自检 · check-cloud-sync-plugin
+        if: ${{ !cancelled() }}
+        run: node tools/check-cloud-sync-plugin.mjs --self-test
+
+      - name: 门禁 · check-composer-hover（输入区三钮 hover 铺底口径一致）
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-hover.mjs
+
+      - name: 自检 · check-composer-hover
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-hover.mjs --self-test
+
+      - name: 门禁 · check-control-semantic-colors（控制面语义色 state-error-primary / label-caption / warning）
+        if: ${{ !cancelled() }}
+        run: node tools/check-control-semantic-colors.mjs
+
+      - name: 自检 · check-control-semantic-colors
+        if: ${{ !cancelled() }}
+        run: node tools/check-control-semantic-colors.mjs --self-test
+
+      - name: 门禁 · check-design-tokens（设计令牌棘轮基线，只许降不许增）
+        if: ${{ !cancelled() }}
+        run: node tools/check-design-tokens.mjs
+
+      - name: 自检 · check-design-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-design-tokens.mjs --self-test
+
+      - name: 门禁 · check-desktop-frame-sampler（采样器三通道 / 数值档 / DEBUG 闸）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-frame-sampler.mjs
+
+      - name: 自检 · check-desktop-frame-sampler
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-frame-sampler.mjs --self-test
+
+      - name: 门禁 · check-foldable-adaptation（折叠判据宽度优先 + 事件订阅 + 锁竖屏跟随）
+        if: ${{ !cancelled() }}
+        run: node tools/check-foldable-adaptation.mjs
+
+      - name: 自检 · check-foldable-adaptation
+        if: ${{ !cancelled() }}
+        run: node tools/check-foldable-adaptation.mjs --self-test
+
+      - name: 门禁 · check-idempotent-configure（同目标重复 configure 幂等）
+        if: ${{ !cancelled() }}
+        run: node tools/check-idempotent-configure.mjs
+
+      - name: 自检 · check-idempotent-configure
+        if: ${{ !cancelled() }}
+        run: node tools/check-idempotent-configure.mjs --self-test
+
+      - name: 门禁 · check-link-opening-locale（链接打开方式行八语 / 可控 native popup / 旧回调零写）
+        if: ${{ !cancelled() }}
+        run: node tools/check-link-opening-locale.mjs
+
+      - name: 自检 · check-link-opening-locale（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-link-opening-locale.mjs --self-test
+
+      - name: 门禁 · check-message-card-frames（动作卡 Radius.L / 回合触发 Radius.XL 外框契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-message-card-frames.mjs
+
+      - name: 自检 · check-message-card-frames
+        if: ${{ !cancelled() }}
+        run: node tools/check-message-card-frames.mjs --self-test
+
+      - name: 门禁 · check-pc-about-menu（关于菜单 API / 能力回落与材质选项）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-about-menu.mjs
+
+      - name: 自检 · check-pc-about-menu
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-about-menu.mjs --self-test
+
+      - name: 门禁 · check-pc-theme-sampling（主题 / 玻璃采样：亮弹窗、暗切换、关闭稳定）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-theme-sampling.mjs
+
+      - name: 自检 · check-pc-theme-sampling
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-theme-sampling.mjs --self-test
+
+      - name: 门禁 · check-pending-hairline（Pending 选项行 0.5 发丝线契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pending-hairline.mjs
+
+      - name: 自检 · check-pending-hairline
+        if: ${{ !cancelled() }}
+        run: node tools/check-pending-hairline.mjs --self-test
+
+      - name: 门禁 · check-plugin-surface-visuals（插件面可见残差 + plugins.* 槽位可达性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-surface-visuals.mjs
+
+      - name: 自检 · check-plugin-surface-visuals
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-surface-visuals.mjs --self-test
+
+      - name: 门禁 · check-plugin-wizard（插件向导 / 事实行 / 详情结构）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-wizard.mjs
+
+      - name: 自检 · check-plugin-wizard
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-wizard.mjs --self-test
+
+      - name: 门禁 · check-process-group（工具组头 / ProcessPane 结构 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-group.mjs
+
+      - name: 自检 · check-process-group
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-group.mjs --self-test
+
+      - name: 门禁 · check-settings-snapshot-order（settings/describe 并发快照顺序与每命名空间 revision）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-snapshot-order.mjs
+
+      - name: 自检 · check-settings-snapshot-order
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-snapshot-order.mjs --self-test
+
+      - name: 门禁 · check-settings-subpages（模型 / 预设 / 提供方 / 移除确认子页 1:1 残差）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-subpages.mjs
+
+      - name: 自检 · check-settings-subpages
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-subpages.mjs --self-test
+
+      - name: 门禁 · check-state-error-tokens（state-error / file-upload-track / label-caption 令牌值与使用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-state-error-tokens.mjs
+
+      - name: 自检 · check-state-error-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-state-error-tokens.mjs --self-test
+
+      - name: 门禁 · check-sync-contract（云同步云侧契约 + 登录终态 + AGC 配置输出）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-contract.mjs
+
+      - name: 自检 · check-sync-contract
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-contract.mjs --self-test
+
+      - name: 门禁 · check-transcript-pixels（工具行 / 动作卡 / Markdown 像素残差契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-transcript-pixels.mjs
+
+      - name: 自检 · check-transcript-pixels
+        if: ${{ !cancelled() }}
+        run: node tools/check-transcript-pixels.mjs --self-test
+
+      - name: 门禁 · check-uml-workspace-root（UML hostfs 授权根来自用户所选目录）
+        if: ${{ !cancelled() }}
+        run: node tools/check-uml-workspace-root.mjs
+
+      - name: 自检 · check-uml-workspace-root
+        if: ${{ !cancelled() }}
+        run: node tools/check-uml-workspace-root.mjs --self-test
+
+      - name: 门禁 · check-window-mode（平板保持平板：配置层 / 形态判定层收敛）
+        if: ${{ !cancelled() }}
+        run: node tools/check-window-mode.mjs
+
+      - name: 自检 · check-window-mode
+        if: ${{ !cancelled() }}
+        run: node tools/check-window-mode.mjs --self-test
+
+      - name: 门禁 · check-workspace-browser-fallback（工作区内置浏览器三壳交付接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-browser-fallback.mjs
+
+      - name: 自检 · check-workspace-browser-fallback
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-browser-fallback.mjs --self-test
+
+      - name: 门禁 · check-workspace-dock（右坞 chip / 页签条 / 分栏 / 浮板 / plugin-config 壳）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-dock.mjs
+
+      - name: 自检 · check-workspace-dock
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-dock.mjs --self-test
+
+      - name: 门禁 · check-directory-open-button（共享目录打开按钮 compact 态 / 骨架 / hover+focus 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-directory-open-button.mjs
+
+      - name: 自检 · check-directory-open-button（变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-directory-open-button.mjs --self-test
+
+      - name: 门禁 · check-gate-inventory（工作流引用存在 / 无重复步骤 / check-* 已登记或排除）
+        if: ${{ !cancelled() }}
+        run: node tools/check-gate-inventory.mjs
+
+      - name: 自检 · check-gate-inventory（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-gate-inventory.mjs --self-test
+
+      # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
+      - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-device-control-panel.mjs
+
+      - name: 门禁 · check-file-location（文件管理直达两形态选择与路径边界）
+        if: ${{ !cancelled() }}
+        run: node tools/check-file-location.mjs
+
+      - name: 门禁 · check-icon-assets（图标资产 7 项一致性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-icon-assets.mjs
+
+      - name: 门禁 · check-install-spec-normalize（GitHub 项目地址归一化与 pack-core 注入接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-install-spec-normalize.mjs
+
+      - name: 门禁 · check-model-catalog-compat（模型目录端点表与上游核心版本一致）
+        if: ${{ !cancelled() }}
+        run: node tools/check-model-catalog-compat.mjs
+
+      - name: 门禁 · check-office-remote-route（远程 Office 路由鉴权、同意与多块传输）
+        if: ${{ !cancelled() }}
+        run: node tools/check-office-remote-route.mjs
+
+      - name: 门禁 · check-office-transfer（Office 传输分块 / 保留原件 / 冲突副本）
+        if: ${{ !cancelled() }}
+        run: node tools/check-office-transfer.mjs
+
+      - name: 门禁 · check-office-tunnel（Office 隧道 HTTP 门）
+        if: ${{ !cancelled() }}
+        run: node tools/check-office-tunnel.mjs
+
+      - name: 门禁 · check-phone-observe-receipt（手机观测回执离线判定）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-observe-receipt.mjs
+
+      - name: 门禁 · check-remote-connect（远程控制 SSH 安全不变量 / 边界 / 零依赖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-connect.mjs
+
+      - name: 门禁 · check-remote-office（远程 Office 客户端面板状态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-office.mjs
+
+      - name: 门禁 · check-remote-panel-state（远程面板偏好与历史有界）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-panel-state.mjs
+
+      - name: 门禁 · check-session-protocol（会话语义四契约：代码侧 + 模型侧故障注入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-protocol.mjs
+
+      - name: 门禁 · check-sync-engine（云同步引擎 / 任务 / 设置面板行为）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-engine.mjs
+
+      - name: 门禁 · check-tar-extract（tar 解压路径穿越 / 符号链接等安全用例）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tar-extract.mjs

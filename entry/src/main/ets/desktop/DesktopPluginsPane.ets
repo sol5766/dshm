@@ -4092,7 +4092,7 @@ export struct DesktopPluginsPane {
   @Builder
   private MarketDetail() {
     DesktopPluginMarketDetail({ host: this.host, source: this.marketDetailSource, entry: this.marketDetail,
-      localePreference: this.localePreference,
+      localePreference: this.localePreference, codeFamily: this.codeFamily,
       installed: this.marketBundle(getString(this.marketDetail, 'name') ?? '')?.installed ?? false,
       installedVersion: this.marketBundle(getString(this.marketDetail, 'name') ?? '')?.version ?? '',
       canOpenInstalled: this.marketBundle(getString(this.marketDetail, 'name') ?? '') !== undefined,

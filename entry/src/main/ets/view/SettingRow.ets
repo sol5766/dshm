@@ -76,6 +76,13 @@ export struct SettingRow {
    */
   divider: boolean = true;
   /**
+   * 按 WebUI `PreferenceRow` 度量呈现（`dsh-client-ui-chat/src/client/settings/PreferenceRow.module.css`）：
+   * 行内 gap 8 / 上下 16、标题 14/22/400 primary、说明 12/18/400 tertiary、
+   * 选择器 36 高 / 左右 14 / radius-md(12) / bg-module-platform。
+   * 只给 `ui-chat.linkOpening` 与 `ui-chat.performanceUsage` 用；其余行保持 fields 行度量。
+   */
+  @Prop preferenceRow: boolean = false;
+  /**
    * 应用内语言（`SettingsGeneral` 用 `locale.preference` 实时解析的结果）。
    * 只有 `ui-chat.linkOpening` 消费它；通用页之外的调用点保持 `zh`，不改变既有中文措辞。
    */
@@ -508,6 +515,52 @@ export struct SettingRow {
       .bindPopup(this.linkPickerOpen, this.linkPopupOptions())
   }
 
+  /**
+   * 链接打开方式的 PreferenceRow 选择器（WebUI `.selector`）：36 高 / 0 14 内距 / radius-md /
+   * bg-module-platform，右侧固定 12 箭头；交互仍是可主动关闭的 native popup。
+   */
+  @Builder
+  private LinkOpeningSelector() {
+    Stack({ alignContent: Alignment.End }) {
+      Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.NORMAL })
+        .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
+        .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
+        .backgroundColor($r('app.color.composer_selector_fill'))
+        .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+        .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+        .accessibilityText(this.labelOf(this.item))
+        .accessibilityDescription(this.linkValueLabel())
+        .enabled(this.linkWritable()).focusable(true).tabIndex(0)
+        .onClick((): void => { this.toggleLinkPicker(false); })
+        .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
+        .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).hoverEffect(HoverEffect.Auto)
+      Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+        .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+    }.constraintSize({ maxWidth: '48%' })
+  }
+
+  /** 性能与用量的 PreferenceRow 选择器：与 `.selector` 同度量。 */
+  @Builder
+  private PerformanceUsageSelector() {
+    Stack({ alignContent: Alignment.End }) {
+      Button(this.valueLabelOf(this.item), { buttonStyle: ButtonStyleMode.NORMAL })
+        .key('desktopPerformanceUsage').id('desktopPerformanceUsage')
+        .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
+        .backgroundColor($r('app.color.composer_selector_fill'))
+        .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+        .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+        .accessibilityText(this.labelOf(this.item))
+        .accessibilityDescription(this.valueLabelOf(this.item))
+        .enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)
+        .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
+        .hoverEffect(HoverEffect.Auto)
+      Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+        .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+    }.constraintSize({ maxWidth: '48%' })
+  }
+
   build() {
     if (this.desktopBusySend && this.item.key === 'ui-conversation.busyEnter' && this.item.kind === SettingKind.CHOICE) {
       this.BusySendSetting()
@@ -518,8 +571,8 @@ export struct SettingRow {
 
   @Builder
   private GeneralSetting() {
-    Row({ space: Sp.M }) {
-      Column({ space: 6 }) {
+    Row({ space: this.preferenceRow ? 8 : Sp.M }) {
+      Column({ space: this.preferenceRow ? 4 : 6 }) {
         // A2-S3（D:/Temp/dshm-alignment/a2-settings.md:38-42）：WebUI 的 `.head{display:flex;gap:8px}`
         // （dsh-client-ui-primitives/src/settings-form/fields.module.css:20-28 的 .head/.badges）
         // 是 label 组与徽标之间 8px；原生此前用 Sp.XS=4（platform/src/main/ets/ui/Tokens.ets:10），
@@ -528,9 +581,9 @@ export struct SettingRow {
           // WebUI 的表单字段标签是 13/1.5、字重 500（settings-form/fields.module.css 的 .label）；
           // 原生此前是 14/22 的常规体，与下面的说明文字只差 2px，主次分不出来。
           Text(this.labelOf(this.item))
-            .fontSize(Fs.COMPACT)
-            .lineHeight(19.5)
-            .fontWeight(FontWeight.Medium)
+            .fontSize(this.preferenceRow ? Fs.SECONDARY : Fs.COMPACT)
+            .lineHeight(this.preferenceRow ? 22 : 19.5) // token-exempt: PreferenceRow `.title` 14/22 与 fields `.label` 13/1.5 两档
+            .fontWeight(this.preferenceRow ? FontWeight.Normal : FontWeight.Medium)
           /*
            * 两个徽标都是 WebUI 的通用 Tag（dsh-client-ui-primitives/src/Tag.module.css:4）：
            * `radius 999px / padding 1px 8px / 11px / line-height 17px / weight 500`，
@@ -572,7 +625,7 @@ export struct SettingRow {
         // 说明文字取 WebUI 的 `.help { 12px / 1.6 }`（settings-form/fields.module.css:73-78）；
         // 不写行高时多行说明会按西文默认比例挤在一起。
         Text(this.hintOf(this.item))
-          .fontSize(Fs.CAPTION).lineHeight(19)
+          .fontSize(Fs.CAPTION).lineHeight(this.preferenceRow ? 18 : 19)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
 
@@ -621,15 +674,19 @@ export struct SettingRow {
           })
       } else if (this.item.kind === SettingKind.CHOICE) {
         if (this.item.key === LINK_OPENING_KEY && !this.item.readOnly && this.item.choices.length > 0) {
-          this.LinkOpeningButton()
+          if (this.preferenceRow) { this.LinkOpeningSelector() } else { this.LinkOpeningButton() }
         } else if (this.item.key === 'ui-chat.performanceUsage' &&
           !this.item.readOnly && this.item.choices.length > 0) {
-          Button(this.valueLabelOf(this.item), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPerformanceUsage')
-            .fontSize(Fs.SECONDARY)
-            .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
-            .systemMaterial(controlMaterial())
-            .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
+          if (this.preferenceRow) {
+            this.PerformanceUsageSelector()
+          } else {
+            Button(this.valueLabelOf(this.item), { buttonStyle: ButtonStyleMode.NORMAL })
+              .key('desktopPerformanceUsage')
+              .fontSize(Fs.SECONDARY)
+              .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+              .systemMaterial(controlMaterial())
+              .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))
+          }
         } else {
           // WebUI 的设置表单把值画成 34 高、0.5 描边的输入盒（fields.module.css:115-125 .input：
           // height 34 / padding 0 12 / border 0.5 l4 / radius md / 13 号），选择项右侧还有 12 的箭头。
@@ -691,7 +748,7 @@ export struct SettingRow {
       }
     }
     .width('100%')
-    .padding({ top: 12, bottom: 12 })
+    .padding({ top: this.preferenceRow ? 16 : 12, bottom: this.preferenceRow ? 16 : 12 })
     .border({ width: { bottom: this.divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
     .accessibilityText(this.accessibilityLabel())
   }

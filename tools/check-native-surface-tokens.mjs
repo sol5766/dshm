@@ -129,6 +129,10 @@ const TOKENS = [
     webui: 'WebUI elevation prominent 投影色（`box-shadow` 浮层阴影）' },
   { name: 'desktop_surface_label_primary', base: '#0F1115', dark: '#F9FAFB',
     webui: 'WebUI `--dsw-alias-label-primary`' },
+  { name: 'desktop_surface_label_primary_dimmed', base: '#151517', dark: '#EBEEF2',
+    webui: 'WebUI `--dsw-alias-label-primary-dimmed`（design-platform.css:259/414）' },
+  { name: 'desktop_surface_label_primary_foreground', base: '#FFFFFF', dark: '#0F1115',
+    webui: 'WebUI `--dsw-alias-label-primary-foreground`（design-platform.css:260/415）' },
   { name: 'desktop_surface_label_secondary', base: '#61666B', dark: '#CFD3D6',
     webui: 'WebUI `--dsw-alias-label-secondary`' },
   { name: 'desktop_surface_label_tertiary', base: '#81858C', dark: '#ADB2B8',
@@ -1399,9 +1403,16 @@ function selfTest(sourceRoot) {
     {
       name: '⑲ 坞页签 hover 回系统高亮（wash 撤掉）',
       fileKey: 'workspace',
-      mutate: (text) => text.replace(
-        /\.backgroundColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \? Color\.Transparent :\s*\n?\s*this\.chromeHoverFill\('dockTab-' \+ index \+ '-' \+ tab\.id\)\)/g,
-        '.hoverEffect(HoverEffect.Highlight)'),
+      mutate: (text) => {
+        // 现行页签 chip 的 hover wash 绑定：非激活且非 quiet 时铺 `chromeHoverFill('dockTab-…')`。
+        // 撤掉该绑定（回透明底 + 系统高亮）必须被判红。
+        const wash = /\.backgroundColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\n?\s*Color\.Transparent :\s*\n?\s*this\.chromeHoverFill\('dockTab-' \+ index \+ '-' \+ tab\.id\)\)/g;
+        if (!wash.test(text)) return text;
+        wash.lastIndex = 0;
+        return text.replace(wash, '.backgroundColor(Color.Transparent)')
+          .replace(/\.hoverEffect\(HoverEffect\.None\)(\s*\n\s*\}\)\s*\n\s*if \(this\.dockTabMayClose\(index, tab\)\))/,
+            '.hoverEffect(HoverEffect.Highlight)$1');
+      },
     },
     {
       name: '⑳ 侧栏折叠钮 hover 回系统高亮',

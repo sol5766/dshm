@@ -3489,6 +3489,14 @@
       "value": "Host 不接受对此项写入"
     },
     {
+      "name": "desktop_settings_chat_group_title",
+      "value": "会话偏好"
+    },
+    {
+      "name": "desktop_settings_interaction_group_title",
+      "value": "交互与快捷键"
+    },
+    {
       "name": "desktop_transcript_process_completed",
       "value": "已完成"
     },

@@ -105,8 +105,9 @@ export function desktopDockResize(layout: DesktopDockLayout, width: number, frac
     floats: layout.floats, focusedFloat: '', width: width, fraction: fraction };
 }
 
+/** dockkit `MIN_PANE_FRACTION`（engine/constraints.ts:13）：分栏任意一半的最小份额 0.12。 */
 export function desktopDockSplitFraction(fraction: number): number {
-  return Number.isFinite(fraction) ? Math.min(0.8, Math.max(0.2, fraction)) : 0.5;
+  return Number.isFinite(fraction) ? Math.min(0.88, Math.max(0.12, fraction)) : 0.5;
 }
 
 export function desktopDockTab(layout: DesktopDockLayout, index: number = layout.focus): DesktopDockTab | undefined {
@@ -555,8 +556,10 @@ export function desktopDockSeatFloat(layout: DesktopDockLayout, id: string, pane
 export function desktopDockFloatRect(rect: DesktopDockRect, width: number, height: number): DesktopDockRect {
   const maxWidth = Math.max(1, width - 12);
   const maxHeight = Math.max(1, height - 50);
-  const panelWidth = Math.min(maxWidth, Math.max(Math.min(240, maxWidth), rect.width));
-  const panelHeight = Math.min(maxHeight, Math.max(Math.min(180, maxHeight), rect.height));
+  // dockkit `FLOAT_MIN_SIZE`（engine/constraints.ts:19）= 220 × 140；默认尺寸 380 × 300
+  // （:16）只用于新浮板，这里只守住最小尺寸，再用视口夹住。
+  const panelWidth = Math.min(maxWidth, Math.max(Math.min(220, maxWidth), rect.width));
+  const panelHeight = Math.min(maxHeight, Math.max(Math.min(140, maxHeight), rect.height));
   return { x: Math.max(6, Math.min(width - panelWidth - 6, rect.x)),
     y: Math.max(44, Math.min(height - panelHeight - 6, rect.y)), width: panelWidth, height: panelHeight };
 }

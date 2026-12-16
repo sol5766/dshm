@@ -15,6 +15,8 @@
     { "name": "desktop_surface_label_primary", "value": "#F9FAFB" },
     { "name": "desktop_surface_label_secondary", "value": "#CFD3D6" },
     { "name": "desktop_surface_label_tertiary", "value": "#ADB2B8" },
+    { "name": "desktop_surface_label_primary_dimmed", "value": "#EBEEF2" },
+    { "name": "desktop_surface_label_primary_foreground", "value": "#0F1115" },
     { "name": "desktop_question_recommend_ink", "value": "#F9FAFB" },
     { "name": "desktop_question_recommend_stroke", "value": "#14FFFFFF" },
     { "name": "desktop_surface_focus_ring", "value": "#FF7AAAFF" },

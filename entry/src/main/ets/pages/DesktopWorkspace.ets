@@ -315,7 +315,18 @@ const DOCK_MIN_WIDTH: number = 300;
 const DOCK_MAX_WIDTH_RATIO: number = 0.7;
 const DOCK_SPLIT_MIN_WIDTH: number = 540;
 const DOCK_TAB_TITLE_HEIGHT: number = 28;
-const DOCK_TAB_TITLE_MAX_WIDTH: number = 126;
+/**
+ * WebUI dockkit `.tab` 的 `max-width: 170px` 是内容盒，左右 padding 各 10（`.tab { padding: 0 10px }`），
+ * 这里约束的是整颗 chip 的外宽，所以取 170 + 20 = 190。
+ */
+const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;
+/** dockkit `.stripTabs` 的 `--dsh-dockkit-strip-fade: 24px`：两侧渐隐带宽。 */
+const DOCK_TAB_STRIP_FADE: number = 24;
+/**
+ * dockkit `.tabTitle` 的 `mask-image: linear-gradient(to right, black calc(100% - 16px), transparent)`：
+ * 标题盒末端 16px 渐隐。ArkUI 没有渐变遮罩，用与 chip 底色一致的 16px 渐变覆盖层等价实现。
+ */
+const DOCK_TAB_TITLE_FADE: number = 16;
 /** WebUI chip 的水平内边距左右各 10（ConversationRoot.module.css:254-261）。 */
 const DOCK_TAB_CHIP_PADDING: number = 20;
 /** 改前 chip 是 7/2（合计 9），用于折算加宽后的宽度扣减。 */
@@ -5260,7 +5271,7 @@ struct DesktopWorkspace {
     const material = dialogMaterial();
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.RenameDialog(version); },
-        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(380, this.workbenchWidth - 32)),
+        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(380, this.workbenchWidth - 48)),
         cornerRadius: 28, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action): void => {
@@ -5542,7 +5553,7 @@ struct DesktopWorkspace {
     const material = dialogMaterial();
     try {
       const dialog = await prompt.openCustomDialog({ builder: (): void => { this.WorkspaceRemovalContent(title, version); },
-        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(380, this.workbenchWidth - 32)),
+        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(380, this.workbenchWidth - 48)),
         isModal: true, autoCancel: true, cornerRadius: 28, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action): void => {
@@ -5709,7 +5720,7 @@ struct DesktopWorkspace {
       const id = await prompt.openCustomDialog({
         builder: (): void => { this.ArchiveConfirmationContent(request); },
         alignment: DialogAlignment.Center,
-        width: Math.max(220, Math.min(380, this.workbenchWidth - 32)),
+        width: Math.max(220, Math.min(380, this.workbenchWidth - 48)),
         cornerRadius: 28,
         autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
@@ -6012,7 +6023,7 @@ struct DesktopWorkspace {
     });
   }
 
-  /** WebUI `.projectRow:hover / .selected / [aria-expanded]` 共用的整行 8% 填充。 */
+  /** WebUI `.projectRow:hover / .menuOpen` 共用的整行 interactive-bg-hover wash（原生含键盘焦点/按下）。 */
   private workspaceRowFilled(id: string): boolean {
     const pressed: boolean = this.pressedWorkspaceRow.length > 0 && this.pressedWorkspaceRow === id;
     return this.hoveredWorkspaceRow === id || pressed || this.focusedWorkspaceRow === id ||
@@ -8486,7 +8497,7 @@ struct DesktopWorkspace {
     try {
       const id = await prompt.openCustomDialog({
         builder: (): void => { this.ImagePreviewContent(sessionId, row, height); },
-        width: Math.max(220, Math.min(760, this.workbenchWidth - 32)),
+        width: Math.max(220, Math.min(760, this.workbenchWidth - 48)),
         alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
@@ -8626,7 +8637,7 @@ struct DesktopWorkspace {
     const material = dialogMaterial();
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.FeedbackContent(target, scope, version, feedback); },
-        alignment: DialogAlignment.Center, width: Math.max(230, Math.min(488, this.workbenchWidth - 32)),
+        alignment: DialogAlignment.Center, width: Math.max(230, Math.min(488, this.workbenchWidth - 48)),
         autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
@@ -8824,7 +8835,7 @@ struct DesktopWorkspace {
     const material = dialogMaterial();
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.LogDialogContent(); },
-        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(448, this.workbenchWidth - 32)),
+        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(448, this.workbenchWidth - 48)),
         autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
@@ -9102,6 +9113,18 @@ struct DesktopWorkspace {
   private dockTabMayClose(index: number, tab: DesktopDockTab): boolean {
     return tab.kind !== DesktopDockKind.GUIDE || index < 0 || this.rightDock.panes.length > 1 ||
       (this.rightDock.panes[index]?.tabs.length ?? 0) > 1;
+  }
+
+  /**
+   * dockkit `TabPanel.tsx:285-288` 的 `quiet`：`!closable && pane.tabs.length === 1`，
+   * 原生对应“单窗格唯一且不可关闭的 GUIDE 页签”。`dockkit.module.css:535-547` `.tab.tabQuiet`
+   * 规定它不铺激活底 / 悬停底，字色恒为 label-primary，标题仍保留基础 16px 渐隐。
+   */
+  private dockTabQuiet(index: number, tabId: string): boolean {
+    const pane = this.rightDock.panes[index];
+    if (pane === undefined || pane.tabs.length !== 1) { return false; }
+    const tab = pane.tabs[0];
+    return tab.id === tabId && !this.dockTabMayClose(index, tab);
   }
 
   private closeDockTab(index: number, id: string): void {
@@ -9717,7 +9740,7 @@ struct DesktopWorkspace {
       const dialog = await prompt.openCustomDialog({
         builder: (): void => { this.WorkspaceFolderErrorContent(scope, message); },
         alignment: DialogAlignment.Center,
-        width: Math.max(220, Math.min(440, this.workbenchWidth - 32)),
+        width: Math.max(220, Math.min(440, this.workbenchWidth - 48)),
         isModal: true, autoCancel: true, cornerRadius: 22, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
@@ -10149,7 +10172,7 @@ struct DesktopWorkspace {
       const id = await prompt.openCustomDialog({
         builder: (): void => { this.AccountDialog(owner, callbackOrigin, signOutMode, signOutImpact); },
         alignment: DialogAlignment.Center,
-        width: Math.max(220, Math.min(440, this.workbenchWidth - 32)),
+        width: Math.max(220, Math.min(440, this.workbenchWidth - 48)),
         autoCancel: true,
         systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
@@ -11214,11 +11237,11 @@ struct DesktopWorkspace {
             .rotate({ angle: this.workspaceExpanded(group.id) ? 90 : 0 })
             .animation({ duration: 150, curve: curves.cubicBezierCurve(0.4, 0, 0.2, 1) })
         } else if (this.workspaceContainsCurrent(group.id)) {
-          // `.folderActive`（Rows.module.css:151-153）：当前会话所在工作区的文件夹图标走品牌色，
-          // 其余保持描线灰。描线图标不能用 fillColor（会涂成实心剪影），这里用整图 colorFilter。
+          // `.folderActive`（Rows.module.css:151-153）：当前会话所在工作区的文件夹图标走
+          // `--dsw-alias-state-business-primary`（desktop_state_business_primary），其余保持描线灰。
           Image(this.workspaceExpanded(group.id) ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_sidebar_workspace'))
             .width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .colorFilter($r('sys.color.brand'))
+            .colorFilter($r('app.color.desktop_state_business_primary'))
         } else {
           Image(this.workspaceExpanded(group.id) ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_sidebar_workspace'))
             .width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
@@ -11295,11 +11318,11 @@ struct DesktopWorkspace {
           .onBlur((): void => { this.workspaceRowFocus(group.id, false); })
       }
     }
-    // WebUI `.projectRow:hover` 整行铺 interactive-bg-hover，且 border-inline 3px 内缩。
-    // 底色放在父行而不是各按钮上，避免悬停时行被拆成三段、填充只剩标题区（D07/D08）。
+    // WebUI `.projectRow:hover / .menuOpen` 整行铺 interactive-bg-hover（desktop_surface_hover），且 border-inline 3px 内缩。
+    // 底色放在父行而不是各按钮上，避免悬停时行被拆成三段。键盘焦点/按下沿用同一 wash，选中实底只留给会话行。
     .width('calc(100% - 6vp)').margin({ left: 3, right: 3 })
     .padding({ left: Math.min(7, depth) * 12 }).borderRadius(12)
-    .backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.workspace_selection') : Color.Transparent)
+    .backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { this.workspaceRowHover(group.id, hovered); })
     // 按下铺满整行：左（展开 / 折叠）与右（更多 / 新建）同一块底色。
@@ -13580,7 +13603,11 @@ struct DesktopWorkspace {
     if (tab.kind === DesktopDockKind.BROWSER && tab.title === '浏览器') { return $r('app.string.desktop_browser_title'); }
     // 时间线 tab 的 title 是模型层常量，展示层与可读名都要跟着界面语言走。
     if (tab.kind === DesktopDockKind.TIMELINE) { return $r('app.string.desktop_timeline_title'); }
-    if (tab.kind === DesktopDockKind.PLUGIN) { return $r('app.string.desktop_native_plugin_dock_title'); }
+    if (tab.kind === DesktopDockKind.PLUGIN) {
+      // 与 WebUI 的 page 标题一致：已打开页签带着 `TabRecord.title` 时优先显示它，
+      // 只有标题为空才回退到定义标题（`plugins.bundle.config` 这类按地址解析的标题不回吐合成地址）。
+      return tab.title.length > 0 ? tab.title : $r('app.string.desktop_native_plugin_dock_title');
+    }
     return tab.title;
   }
 
@@ -13600,6 +13627,47 @@ struct DesktopWorkspace {
     return available >= DOCK_TAB_TITLE_HEIGHT ? Math.min(DOCK_TAB_TITLE_MAX_WIDTH, available) : DOCK_TAB_TITLE_MAX_WIDTH;
   }
 
+  /**
+   * 标题渐隐层末端的不透明底色：WebUI 的 mask 只裁掉标题像素、保留 chip 底色，原生用同色渐变压回去，
+   * 所以必须取 chip 当前实际落地的底。活动 chip 是 `desktop_dock_tab_active`（= `--dsw-alias-markdown-tag`），
+   * 拖拽着陆提示时条底是 `workspace_selection`，其余 chip 透明、露出坞的 `start_window_background`。
+   * quiet 页签（单窗格唯一 GUIDE，dockkit.module.css:535-547）无激活底，按坞底 / 拖拽提示取色。
+   */
+  private dockTabFadeFill(index: number, tabId: string): ResourceColor {
+    if (this.dockTabQuiet(index, tabId)) {
+      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :
+        $r('app.color.start_window_background');
+    }
+    if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.desktop_dock_tab_active'); }
+    if (this.dockDropCue === 'pane-' + index) { return $r('app.color.workspace_selection'); }
+    return $r('app.color.start_window_background');
+  }
+
+  /**
+   * dockkit `.tabTitle` 的末端渐隐：基础 16px（`mask-image: linear-gradient(to right, black calc(100% - 16px), transparent)`）。
+   * WebUI 在激活/悬停时把渐隐改为从 30px 处开始、14px 处全透明，是因为 `.tabClose` 压在标题末端 14px 之上；
+   * 原生关闭钮是标题外的独立命中靶，不覆盖标题，因此统一沿用基础 16px 渐隐。
+   * 悬停时 chip 另叠 `desktop_surface_hover` 的半透明 wash，第二层渐变同步补上，末端与 chip 实底一致。
+   * 覆盖层只负责绘制，不拦截命中也不进入无障碍树。
+   */
+  @Builder
+  private DockTabTitleFade(index: number, tabId: string) {
+    Stack() {
+      Row().width('100%').height('100%')
+        .linearGradient({ direction: GradientDirection.Right, colors: [
+          [Color.Transparent, 0], [this.dockTabFadeFill(index, tabId), 1]
+        ] })
+      if (!this.dockTabQuiet(index, tabId) &&
+        this.rightDock.panes[index]?.active !== tabId &&
+        this.hoveredChromeButton === 'dockTab-' + index + '-' + tabId) {
+        Row().width('100%').height('100%')
+          .linearGradient({ direction: GradientDirection.Right, colors: [
+            [Color.Transparent, 0], [$r('app.color.desktop_surface_hover'), 1]
+          ] })
+      }
+    }.width(DOCK_TAB_TITLE_FADE).height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+  }
+
   @Builder
   private DockTab(index: number, tab: DesktopDockTab) {
     Row({ space: DOCK_TAB_ACTION_GAP }) {
@@ -13616,12 +13684,13 @@ struct DesktopWorkspace {
               this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title)
               Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN ?
                 this.dockStoredTab(index, tab.id) ?? tab : tab))
-                // 页签字取正文下一档 secondary（dockkit.module.css:367 `--dsh-content-font-size-secondary`，13px 基线）。
-                // 字色取 `--dsw-alias-label-secondary`（dockkit.module.css:366 `.tab`），
-                // 与激活态的实底 chip 一起构成 WebUI 的“次级墨色 + 活动底”对比；此前用了 primary 更黑。
+                // 页签字号取正文下一档 secondary（dockkit.module.css:413 `--dsh-content-font-size-secondary`，13px 基线）。
+                // 字色静止取 `--dsw-alias-label-secondary`（:412 `.tab`），活动态取
+                // `--dsw-alias-label-primary`（:527-530 `.tabActive`）；quiet 页签恒取 label-primary（:535-537 `.tab.tabQuiet`）。
                 .fontSize(desktopSecondaryFontSize(this.typography.textSize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontColor($r('app.color.desktop_surface_label_secondary'))
-            }
+                .fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?
+                  $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
+            }.overlay(this.DockTabTitleFade(index, tab.id), { align: Alignment.End })
           }
         // WebUI ConversationRoot.module.css:254-261：参考注释明示 chip 的水平内边距是 10px。
         }.key('desktopDockTab-' + index + '-' + tab.id).height(DOCK_TAB_TITLE_HEIGHT).padding({ left: 10, right: 10 })
@@ -13629,11 +13698,12 @@ struct DesktopWorkspace {
           .accessibilitySelected(this.rightDock.panes[index]?.active === tab.id)
           .onClick((): void => { this.selectDockTab(index, tab.id); })
           .onMouse((event: MouseEvent): void => { this.dockTabMouse(event, index, tab.id); })
-          .backgroundColor(this.rightDock.panes[index]?.active === tab.id ? Color.Transparent :
-            this.chromeHoverFill('dockTab-' + index + '-' + tab.id))
+          .backgroundColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?
+            Color.Transparent : this.chromeHoverFill('dockTab-' + index + '-' + tab.id))
           .onHover((hovered: boolean): void => {
             // 非活动 chip 的 hover 铺 WebUI `interactive-bg-hover` 的半透明 wash；活动 chip 由外层
-            // Row 画 `desktop_dock_tab_active`（dockkit `.tabActive` 覆盖 hover，激活态不叠 wash）。
+            // Row 画 `desktop_dock_tab_active`（dockkit `.tabActive` 覆盖 hover，激活态不叠 wash）；
+            // quiet 页签无激活底也无悬停底（`dockkit.module.css:541-547` `.tab.tabQuiet:hover`）。
             this.chromeHover('dockTab-' + index + '-' + tab.id, hovered);
             if (!hovered && this.dockMiddlePress?.pane === index && this.dockMiddlePress?.tab === tab.id) {
               this.dockMiddlePress = undefined;
@@ -13665,9 +13735,10 @@ struct DesktopWorkspace {
             .opacity(this.hoveredChromeButton === 'dockClose-' + index + '-' + tab.id ||
               this.rightDock.panes[index]?.active === tab.id ? 1 : 0)
             .accessibilityLevel('no')
-        }.key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(24).padding(0)
-          // WebUI dockkit `.tabClose`：14px close-fill、label-tertiary，常态透明，hover/active 才显。
-          .borderRadius(6).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))
+        }.key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(DOCK_TAB_CLOSE_WIDTH).padding(0)
+          // WebUI dockkit `.tabClose`：20×20 命中靶、14px close-fill、radius-sm(8)、label-tertiary，
+          // 常态透明，hover/active 才显。
+          .borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.chromeHover('dockClose-' + index + '-' + tab.id, hovered); })
           .accessibilityText($r('app.string.desktop_dock_close_tab_label',
@@ -13684,9 +13755,11 @@ struct DesktopWorkspace {
           .onHover((hovered: boolean): void => { this.chromeHover('dockMore-' + index + '-' + tab.id, hovered); })
           .bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))
       }
-    }.height(30).borderRadius(8)
+    }.height(28).borderRadius(8)
       .border({ width: { left: DOCK_TAB_START_BORDER }, color: this.dockDropCue === tab.id ? $r('sys.color.ohos_id_color_activated') : Color.Transparent })
-      .backgroundColor(this.rightDock.panes[index]?.active === tab.id ? $r('app.color.desktop_dock_tab_active') : Color.Transparent)
+      // `.tab.tabQuiet`（dockkit.module.css:535-547，0,2,0 优先级高于 `.tabActive`）不铺激活底。
+      .backgroundColor(this.rightDock.panes[index]?.active === tab.id && !this.dockTabQuiet(index, tab.id) ?
+        $r('app.color.desktop_dock_tab_active') : Color.Transparent)
       .onAreaChange((_, area: Area): void => { this.observeDockTabArea(index, tab.id, area); })
   }
 
@@ -13787,7 +13860,7 @@ struct DesktopWorkspace {
             }, (tab: DesktopDockTab): string => this.sessionId + ':' + tab.id + ':' + tab.title)
           }
         }.key('desktopDockTabStrip-' + index).scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
-        .fadingEdge(true)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(DOCK_TAB_STRIP_FADE) })
           .align(Alignment.Start)
           .onAreaChange((previous: Area, area: Area): void => { this.observeDockTabViewport(index, previous, area); })
           .enableScrollInteraction(!this.dockDragTitle).layoutWeight(1)
@@ -13835,9 +13908,8 @@ struct DesktopWorkspace {
             .onHover((hovered: boolean): void => { this.chromeHover('dockCollapse', hovered); })
             .onClick((): void => this.toggleRightDock())
         }
-      }.width('100%').height(38).padding({ left: 10, right: 6 })
+      }.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })
         .backgroundColor(this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') : Color.Transparent)
-        .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
       Stack() {
         if (!this.rightDock.panes[index]?.tabs.length) {
           this.DockGuide(index)

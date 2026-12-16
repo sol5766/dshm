@@ -5,6 +5,7 @@ import { desktopDeepSeekCatalogProblem } from '../desktop/DesktopDeepSeekCatalog
 import { desktopPiAiModelDrop, desktopPiAiModelInsertionIndex } from '../desktop/DesktopPiAiModelOrder';
 import type { DesktopPiAiModelBand, DesktopPiAiModelInsertion } from '../desktop/DesktopPiAiModelOrder';
 import { PiAiModelSettingsRow } from './PiAiModelSettingsRow';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 
 @Component
 export struct DesktopDeepSeekModelsEditor {
@@ -202,38 +203,56 @@ export struct DesktopDeepSeekModelsEditor {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Column({ space: Sp.XS }) {
+      // WebUI FoldSection `.fold`（ModelsSection.module.css:537-541）：gap 12、padding-top 12、
+      // border-top 0.5 border-l2。
+      Column({ space: Sp.M }) {
         Row({ space: Sp.S }) {
-          Column({ space: 2 }) {
-            Text($r('app.string.desktop_deepseek_catalog_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-            Text(this.overridden ? $r('app.string.desktop_model_catalog_customized') :
-              $r('app.string.desktop_model_catalog_inherited')).key('desktopDeepSeekModelsLayer')
-              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          Text($r('app.string.desktop_deepseek_catalog_title')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI `.foldTitle` 13/20（W:ModelsSection.module.css:554）
+            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          Text(this.overridden ? $r('app.string.desktop_model_catalog_customized') :
+            $r('app.string.desktop_model_catalog_inherited')).key('desktopDeepSeekModelsLayer')
+            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.foldMeta` 12/18（W:ModelsSection.module.css:581）
+            .fontColor($r('sys.color.font_tertiary'))
+          Blank()
           if (this.overridden) {
-            Button($r('app.string.desktop_model_catalog_restore'),
-              { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopDeepSeekModelsRestore').fontSize(Fs.CAPTION).height(32).borderRadius(Radius.S)
+            // WebUI `.textAction`（ModelsSection.module.css:356-367）：12/18 secondary 下划线、padding 0 2。
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Text($r('app.string.desktop_model_catalog_restore')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.textAction` 12/18（W:ModelsSection.module.css:356）
+                .fontColor($r('sys.color.font_secondary'))
+                .decoration({ type: TextDecorationType.Underline })
+            }.key('desktopDeepSeekModelsRestore').height(22).padding({ left: 2, right: 2 })
+              .borderRadius(Radius.XS).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
               .enabled(!this.disabled).onClick((): void => { this.restore(); })
           }
-        }.width('100%')
+        }.width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
         if (this.rows.length === 0) {
+          // WebUI `.modelEmpty`（ModelsSection.module.css:652-660）：padding 12、1px dashed border-l3、
+          // radius-lg(16)、12/18 tertiary。
           Text($r('app.string.desktop_model_catalog_empty')).key('desktopDeepSeekModelsEmpty').width('100%')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.modelEmpty` 12/18（W:ModelsSection.module.css:652）
+            .fontColor($r('sys.color.font_tertiary')).padding(12).borderRadius(Radius.L)
+            .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
         }
         ForEach(this.keys, (key: number): void => { this.ModelRow(key); }, (key: number): string => key.toString())
+        // WebUI `.addModelButton`（ModelsSection.module.css:341-354、:417）：32 高、padding 0 10、
+        // 0.5 border-l3、radius-md(12)、透明底、12/18 label-primary、gap 6、margin-top 4。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
             Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            Text($r('app.string.desktop_deepseek_catalog_add')).fontSize(Fs.CAPTION)
+            Text($r('app.string.desktop_deepseek_catalog_add')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.addModelButton` 12/18（W:ModelsSection.module.css:347）
+              .fontColor($r('sys.color.font_primary'))
           }
-        }.key('desktopDeepSeekModelAdd').height(34).borderRadius(Radius.S).enabled(!this.disabled)
-          .onClick((): void => { this.add(); })
+        }.key('desktopDeepSeekModelAdd').height(32).padding({ left: 10, right: 10 }).margin({ top: 4 })
+          .borderRadius(Radius.M).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .enabled(!this.disabled).onClick((): void => { this.add(); })
         if (this.overridden && desktopDeepSeekCatalogProblem(this.rows) !== '') {
           Text(desktopDeepSeekCatalogProblem(this.rows)).key('desktopDeepSeekModelsError').width('100%')
-            .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
+            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+            .fontColor($r('app.color.desktop_state_error_primary'))
         }
-      }.width('100%').alignItems(HorizontalAlign.Start)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12 })
+        .borderWidth({ top: DESKTOP_HAIRLINE_BORDER }).borderColor($r('app.color.desktop_hairline_l2'))
       if (this.preview !== undefined) {
         Image(this.preview).width(this.previewWidth).height(this.previewHeight).objectFit(ImageFit.Fill)
           .position({ x: this.previewLeft, y: this.previewTop }).zIndex(2).draggable(false)

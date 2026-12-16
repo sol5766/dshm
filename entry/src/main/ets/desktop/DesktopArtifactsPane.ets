@@ -20,6 +20,8 @@ import { desktopWorkspaceRelativePath } from './DesktopFileSearchResults';
 import { Fs, Radius } from 'appstate';
 
 const COLLAPSED_FILES: number = 4;
+/** WebUI ChangedFiles.module.css:33,43 行/展开钮行高 18px（仓库无对应行高令牌，集中命名）。 */
+const CHANGE_ROW_LINE: number = 18;
 const DELIVERY_PATH_CONTROL = new RegExp('[\\x00-\\x1f\\x7f]');
 const DELIVERY_PATH_SCHEME = new RegExp('^[A-Za-z][A-Za-z0-9+.-]*:');
 const DELIVERY_PATH_DRIVE = new RegExp('^[A-Za-z]:[/\\\\]');
@@ -171,6 +173,15 @@ export struct DesktopArtifactsPane {
   @State private expandedChanges: boolean = false;
   /** 改动文件行的悬停预览（WebUI ChangedFiles.tsx:79-80 的 HoverCard variant="preview"）。 */
   @State private hoverChange: string = '';
+  /** WebUI ChangedFiles.module.css:4,9 / Deliverables.module.css:11 的 hover 态与预览提示切换。 */
+  @State private hoverChangeHeader: boolean = false;
+  @State private hoverChangeRow: string = '';
+  @State private hoverChangesToggle: boolean = false;
+  @State private hoverDeliveryId: string = '';
+  /** 容器查询（Deliverables.module.css:7-8,32：>620px 两列、单文件或 ≤620px 单列）。 */
+  @State private deliveredTwoColumn: boolean = false;
+  @State private deliveredRows: DesktopDeliveredFile[][] = [];
+  private paneWidth: number = 0;
   @State private deliveryContext?: DesktopDeliveryContext = undefined;
   private deliveryAction?: DesktopFileContextAction;
   private deliveryContextGeneration: number = 0;
@@ -298,6 +309,7 @@ export struct DesktopArtifactsPane {
 
   private async reload(): Promise<void> {
     this.deliveryLabels = deliveredDirectoryLabels(this.artifacts?.files ?? [], this.directory);
+    this.syncDeliveredLayout();
     const revision = ++this.revision;
     this.summary = undefined;
     const artifacts = this.artifacts;
@@ -308,6 +320,35 @@ export struct DesktopArtifactsPane {
     if (revision === this.revision) {
       this.summary = summary ?? (artifacts.applied.length > 0 ? desktopAppliedSummary(artifacts) : undefined);
     }
+  }
+
+  /** 可见交付文件按列模式分组：两列时每行 2 张，单列时每行 1 张（缓存，避免 build 重复切片）。 */
+  private syncDeliveredLayout(): void {
+    const all = this.artifacts?.files ?? [];
+    this.deliveredTwoColumn = this.paneWidth > 620 && all.length > 1;
+    const visible = this.expandedFiles ? all : all.slice(0, COLLAPSED_FILES);
+    if (!this.deliveredTwoColumn) {
+      this.deliveredRows = visible.map((file: DesktopDeliveredFile): DesktopDeliveredFile[] => [file]);
+      return;
+    }
+    const rows: DesktopDeliveredFile[][] = [];
+    for (let index = 0; index < visible.length; index += 2) {
+      rows.push(visible.slice(index, index + 2));
+    }
+    this.deliveredRows = rows;
+  }
+
+  private updatePaneWidth(width: number): void {
+    if (width <= 0 || width === this.paneWidth) { return; }
+    const before = this.deliveredTwoColumn;
+    this.paneWidth = width;
+    const after = width > 620 && (this.artifacts?.files.length ?? 0) > 1;
+    if (after !== before) { this.syncDeliveredLayout(); }
+  }
+
+  private toggleDeliveredExpanded(): void {
+    this.expandedFiles = !this.expandedFiles;
+    this.syncDeliveredLayout();
   }
 
   private hoverExcerpt(file: DesktopChangedFile): string {
@@ -355,16 +396,17 @@ export struct DesktopArtifactsPane {
 
   @Builder
   private Changes(summary: DesktopChangeSummary) {
-    Column({ space: 2 }) {
-      // WebUI ChangedFiles.module.css:4 `.header{height:60px;padding:8px 10px;gap:10}`、:13 40×40 底板、
-      // :15 `.title{13/20/500}`、:16 计数 10/16 tertiary、:47 chevron 14 → 头部定高 60、8·10 内边距、图标上底板。
+    Column() {
+      // WebUI ChangedFiles.module.css:2 `.card`（0.5px border-l2、radius-lg 16、bg-layer-1、overflow hidden）、
+      // :4 `.header{height:60px;padding:8px 10px;gap:10;background:card-fill}`、:9 hover `card-fill-hover`、
+      // :13 40×40 底板 `border-l1`、:15 `.title{13/20/500}`、:16 计数 10/16 tertiary、:47 chevron 14 → 头部定高 60、8·10 内边距、图标上底板。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 10 }) {
           Stack({ alignContent: Alignment.Center }) {
             Image(desktopFileTypeIcon(summary.files[0]?.path ?? '')).width(20).height(20).supportSvg2(true)
               .accessibilityLevel('no')
           }.width(40).height(40).borderRadius(10)
-            .border({ width: 0.5, color: $r('app.color.workspace_border') })
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
             .backgroundColor($r('app.color.desktop_card_tile_fill'))
           Text(summary.applied ? $r('app.string.desktop_artifacts_change_summary', summary.total) :
             summary.total === 1 ? $r('app.string.desktop_artifacts_edited_one', summary.files[0].display) :
@@ -378,37 +420,62 @@ export struct DesktopArtifactsPane {
             .accessibilityLevel('no')
         }.width('100%')
       }
-      .width('100%').height(60).padding({ left: 10, right: 10, top: 8, bottom: 8 }).borderRadius(Radius.S)
+      .width('100%').height(60).padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .backgroundColor(this.hoverChangeHeader ? $r('app.color.desktop_card_fill_hover') : $r('app.color.desktop_card_fill'))
+      .hoverEffect(HoverEffect.None)
+      .onHover((isHover: boolean): void => { this.hoverChangeHeader = isHover; })
       .accessibilityDescription($r('app.string.desktop_artifacts_open_review')).onClick((): void => { this.openReview(0); })
       if (summary.total > 1) {
-        ForEach(this.expandedChanges ? summary.files : summary.files.slice(0, COLLAPSED_FILES),
-          (file: DesktopChangedFile, index: number): void => {
-            // WebUI ChangedFiles.module.css:33 `.row{min-height:24px;padding:7px 18px 7px 14px;font:11/18}`
-            // :41 `.path{12px}`、:42 计数 11 → 行高 30→32（7+18+7）、左 14 右 18、路径 12/18、计数 11，去掉 r8。
-            Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Row({ space: 8 }) {
-                Text(file.display).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')).maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-                if (file.binary || file.oversized) {
-                  Text(file.binary ? $r('app.string.desktop_artifacts_binary') : $r('app.string.desktop_artifacts_oversized'))
-                    .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
-                } else if (!summary.applied) {
-                  this.ChangeCounts(file.added, file.deleted, 11)
+        Column() {
+          ForEach(this.expandedChanges ? summary.files : summary.files.slice(0, COLLAPSED_FILES),
+            (file: DesktopChangedFile, index: number): void => {
+              // WebUI ChangedFiles.module.css:33 `.row{min-height:24px;padding:7px 18px 7px 14px;font:11/18;color:label-tertiary}`、
+              // :34,37 hover/focus `interactive-bg-hover`、:41 `.path{12px}`、:42 计数 11 → 行高 30→32（7+18+7）、左 14 右 18、路径 12/18 tertiary、计数 11。
+              Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                Row({ space: 8 }) {
+                  Text(file.display).fontSize(Fs.CAPTION).lineHeight(CHANGE_ROW_LINE).fontColor($r('sys.color.font_tertiary')).maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                  if (file.binary || file.oversized) {
+                    Text(file.binary ? $r('app.string.desktop_artifacts_binary') : $r('app.string.desktop_artifacts_oversized'))
+                      .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
+                  } else if (!summary.applied) {
+                    this.ChangeCounts(file.added, file.deleted, 11)
+                  }
+                }.width('100%')
+              }
+              .width('100%').height(32).padding({ top: 7, bottom: 7, left: 14, right: 18 })
+              .backgroundColor(this.hoverChangeRow === file.path ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+              .hoverEffect(HoverEffect.None)
+              .onHover((isHover: boolean): void => {
+                if (isHover) {
+                  this.hoverChangeRow = file.path;
+                } else if (this.hoverChangeRow === file.path) {
+                  this.hoverChangeRow = '';
                 }
-              }.width('100%')
-            }
-            .width('100%').height(32).padding({ top: 7, bottom: 7, left: 14, right: 18 })
-            .accessibilityDescription($r('app.string.desktop_artifacts_view_change', file.display))
-            .onClick((): void => { this.openReview(index); })
-          }, (file: DesktopChangedFile): string => file.path)
+              })
+              .accessibilityDescription($r('app.string.desktop_artifacts_view_change', file.display))
+              .onClick((): void => { this.openReview(index); })
+            }, (file: DesktopChangedFile): string => file.path)
+        }.width('100%').border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
         if (summary.files.length > COLLAPSED_FILES) {
-          Button(this.expandedChanges ? $r('app.string.desktop_artifacts_collapse') :
-            $r('app.string.desktop_artifacts_all_files', summary.files.length), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .onClick((): void => { this.expandedChanges = !this.expandedChanges; }).hoverEffect(HoverEffect.Auto)
+          // WebUI ChangedFiles.module.css:43-46 展开钮 padding 10 18 10 14、12/18 tertiary、hover `interactive-bg-hover`。
+          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Text(this.expandedChanges ? $r('app.string.desktop_artifacts_collapse') :
+              $r('app.string.desktop_artifacts_all_files', summary.files.length))
+              .fontSize(Fs.CAPTION).lineHeight(CHANGE_ROW_LINE).fontColor($r('sys.color.font_tertiary'))
+              .width('100%').textAlign(TextAlign.Start)
+          }
+          .width('100%').padding({ left: 14, right: 18, top: 10, bottom: 10 })
+          .backgroundColor(this.hoverChangesToggle ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean): void => { this.hoverChangesToggle = isHover; })
+          .onClick((): void => { this.expandedChanges = !this.expandedChanges; })
         }
       }
     }
-    .width('100%').padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
+    .width('100%').borderRadius(Radius.L).clip(true)
+    .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+    .backgroundColor($r('app.color.desktop_surface_layer1'))
   }
 
   private deliveryCaptionOrType(file: DesktopDeliveredFile): ResourceStr {
@@ -442,17 +509,18 @@ export struct DesktopArtifactsPane {
   @Builder
   private Delivered(file: DesktopDeliveredFile) {
     // WebUI Deliverables.module.css:9 `.file{height:60px;padding:8px 10px;gap:10;border:0.5px solid border-l1;
-    // border-radius:lg(16);background:card-fill}`、:15 `.fileIcon{40×40;r10;border:0.5px;
-    // background:card-tile-fill}` → 卡定高 60、8·10 内边距、r16 + 0.5 描边、底色换 card_fill，图标加 40×40 底板。
+    // border-radius:lg(16);background:card-fill}`、:11 hover `card-fill-hover`、:15 `.fileIcon{40×40;r10;
+    // border:0.5px border-l1;background:card-tile-fill}`、:21-25 hover 时说明切换为预览提示。
+    // 卡定高 60、8·10 内边距、r16 + 0.5 描边、底色 card_fill，图标加 40×40 底板。
     // 高度用 minHeight 60 而非定高：本仓无目录时说明允许 2 行（:443），定高 60 会裁掉第二行。
+    Row({ space: 10 }) {
+      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 10 }) {
-          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Row({ space: 10 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                Image(desktopFileTypeIcon(file.path)).width(20).height(20).supportSvg2(true)
-                  .accessibilityLevel('no')
-              }.width(40).height(40).borderRadius(10)
-            .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          Stack({ alignContent: Alignment.Center }) {
+            Image(desktopFileTypeIcon(file.path)).width(20).height(20).supportSvg2(true)
+              .accessibilityLevel('no')
+          }.width(40).height(40).borderRadius(10)
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
             .backgroundColor($r('app.color.desktop_card_tile_fill'))
           Column({ space: 3 }) {
             // WebUI Deliverables.module.css:18 `.fileName{13px/20px;500}`、:19 `.description{10px/16px;tertiary}`
@@ -461,17 +529,24 @@ export struct DesktopArtifactsPane {
               .fontSize(Fs.COMPACT).fontWeight(500).lineHeight(20)
             if (this.deliveryDirectory(file)) {
               Column() {
-                Text(this.deliveryDirectoryCaption(file)).key('desktopDeliveredFileDirectory-' + file.id)
-                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .ellipsisMode(file.description ? EllipsisMode.END : EllipsisMode.CENTER)
-                  .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
-                if (file.description) {
-                  Text(file.description).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                if (this.hoverDeliveryId === file.id) {
+                  Text($r('app.string.desktop_artifacts_menu_preview'))
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                     .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+                } else {
+                  Text(this.deliveryDirectoryCaption(file)).key('desktopDeliveredFileDirectory-' + file.id)
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .ellipsisMode(file.description ? EllipsisMode.END : EllipsisMode.CENTER)
+                    .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+                  if (file.description) {
+                    Text(file.description).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
+                  }
                 }
               }.width('100%').alignItems(HorizontalAlign.Start)
             } else {
-              Text(this.deliveryCaptionOrType(file))
+              Text(this.hoverDeliveryId === file.id ? $r('app.string.desktop_artifacts_menu_preview') :
+                this.deliveryCaptionOrType(file))
                 .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
                 .fontSize(Fs.CAPTION_XS).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
             }
@@ -479,6 +554,7 @@ export struct DesktopArtifactsPane {
         }.width('100%')
       }
       .key('desktopDeliveredFile-' + file.id).layoutWeight(1).borderRadius(Radius.S).padding(0)
+      .hoverEffect(HoverEffect.None)
       .accessibilityDescription($r('app.string.desktop_artifacts_preview_path', file.path))
       .onMouse((event: MouseEvent): void => { this.deliveryMenuMouse(event, file); })
       .onKeyEvent((event: KeyEvent): boolean => this.deliveryMenuKey(event, file))
@@ -490,7 +566,7 @@ export struct DesktopArtifactsPane {
           }
         }))
       .bindContextMenu(this.deliveryContext?.file.id === file.id, this.DeliveryMenu(), this.deliveryMenuOptions(file))
-      .onClick((): void => { this.dismissDeliveryContext(); this.onFile(file.path, file.name); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.dismissDeliveryContext(); this.onFile(file.path, file.name); })
       DesktopArtifactFileOpenButton({
         host: this.host, sessionId: this.sessionId, sequence: file.sequence, index: file.index,
         changed: false, locale: this.locale, shown: this.mounted, scope: 'presented-' + file.id
@@ -503,25 +579,49 @@ export struct DesktopArtifactsPane {
         .accessibilityDescription(this.deliveryMenuDescription(file))
         .bindMenu(this.fileOptions(file), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
     }
-    .width('100%').constraintSize({ minHeight: 60 }).padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .layoutWeight(1).constraintSize({ minHeight: 60 }).padding({ left: 10, right: 10, top: 8, bottom: 8 })
       .borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .backgroundColor($r('app.color.desktop_card_fill'))
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+      .backgroundColor(this.hoverDeliveryId === file.id ? $r('app.color.desktop_card_fill_hover') :
+        $r('app.color.desktop_card_fill'))
+      .hoverEffect(HoverEffect.None)
+      .onHover((isHover: boolean): void => {
+        if (isHover) {
+          this.hoverDeliveryId = file.id;
+        } else if (this.hoverDeliveryId === file.id) {
+          this.hoverDeliveryId = '';
+        }
+      })
   }
 
   build() {
-    Column({ space: 6 }) {
+    // WebUI Deliverables.module.css:2,7-8,32：根 gap 16、margin-top 4；>620px 两列 gap 10，
+    // 单文件或容器 ≤620px 降为单列（data-single / 容器查询）。
+    Column({ space: 16 }) {
       if (this.summary !== undefined && this.summary.files.length > 0) {
         this.Changes(this.summary)
       }
-      ForEach(this.expandedFiles ? this.artifacts?.files ?? [] : this.artifacts?.files.slice(0, COLLAPSED_FILES) ?? [],
-        (file: DesktopDeliveredFile): void => { this.Delivered(file) }, (file: DesktopDeliveredFile): string => file.id)
+      Column({ space: 10 }) {
+        ForEach(this.deliveredRows, (row: DesktopDeliveredFile[]): void => {
+          Row({ space: 10 }) {
+            ForEach(row, (file: DesktopDeliveredFile): void => {
+              this.Delivered(file)
+            }, (file: DesktopDeliveredFile): string => file.id)
+            if (this.deliveredTwoColumn && row.length < 2) {
+              Blank().layoutWeight(1)
+            }
+          }.width('100%').alignItems(VerticalAlign.Top)
+        }, (row: DesktopDeliveredFile[]): string =>
+          row.map((file: DesktopDeliveredFile): string => file.id).join('|'))
+      }.width('100%')
       if ((this.artifacts?.files.length ?? 0) > COLLAPSED_FILES) {
         Button(this.expandedFiles ? $r('app.string.desktop_artifacts_collapse') :
           $r('app.string.desktop_artifacts_all_files', this.artifacts?.files.length ?? 0),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.expandedFiles = !this.expandedFiles; }).hoverEffect(HoverEffect.Auto)
+          { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto)
       }
     }
     .width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)
+    .margin({ top: 4 })
+    .onAreaChange((_old: Area, area: Area): void => { this.updatePaneWidth(Number(area.width)); })
   }
 }

@@ -14,7 +14,8 @@ import { dialogMaterial } from 'platform';
 import { RpcCancellation } from 'connection';
 import { DesktopChangesReviewCopy, desktopChangesReviewCopy, desktopChangesReviewCount } from './DesktopChangesReviewLocales';
 import { desktopMenuOptions } from './DesktopMenuOptions';
-import { Fs } from 'appstate';
+import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { Fs, Radius } from 'appstate';
 
 const REVIEW_TOOL_TIPS: TipsOptions = { appearingTime: 500, systemMaterial: dialogMaterial() };
 /** WebUI 的改动视图渲染上限（FileDiff.tsx 的 MAX_RENDERED_LINES）。 */
@@ -75,6 +76,10 @@ export struct DesktopChangesPane {
   @State private tokenEpoch: number = 0;
   @State private lineWidth: number = 300;
   @State private restored: DesktopChangeTarget | undefined = undefined;
+  /** 头部交互态：键为控件标识（selector / split / wrap / openFile / close），仅驱动对应元素的底色与墨色。 */
+  @State private hoveredTool: string = '';
+  @State private focusedTool: string = '';
+  @State private fileMenuOpen: boolean = false;
   private loadedKey: string = '';
   private loadedDiffHost?: DesktopHostActions;
   private loadedDiffGeneration?: RpcCancellation;
@@ -381,6 +386,28 @@ export struct DesktopChangesPane {
     }
   }
 
+  private toolHovered(tool: string): boolean {
+    return this.hoveredTool === tool || this.focusedTool === tool;
+  }
+
+  private setToolHover(tool: string, hovered: boolean): void {
+    if (hovered) { this.hoveredTool = tool; }
+    else if (this.hoveredTool === tool) { this.hoveredTool = ''; }
+  }
+
+  private setToolFocus(tool: string, focused: boolean): void {
+    if (focused) { this.focusedTool = tool; }
+    else if (this.focusedTool === tool) { this.focusedTool = ''; }
+  }
+
+  /** 文件选择器展开时保持 hover 底色（ReviewTab.module.css:6 的 aria-expanded 态）。 */
+  private fileMenuOptions(): MenuOptions {
+    const options: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
+    options.onAppear = (): void => { this.fileMenuOpen = true; };
+    options.onDisappear = (): void => { this.fileMenuOpen = false; };
+    return options;
+  }
+
   private lineBackground(kind?: string): ResourceColor {
     return kind === '+' ? $r('app.color.desktop_diff_added') :
       kind === '-' ? $r('app.color.desktop_diff_deleted') : Color.Transparent;
@@ -452,22 +479,28 @@ export struct DesktopChangesPane {
 
   build() {
     Column() {
-      Row({ space: 4 }) {
+      Row({ space: 6 }) {
         if (this.selectedFile() === undefined) {
-          Text(this.reviewTitle()).layoutWeight(1).fontSize(Fs.COMPACT).maxLines(1)
+          Text(this.reviewTitle()).layoutWeight(1).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         } else {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
-              Text(this.selectedFile()?.display ?? '')
-                .fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-              Image($r('app.media.dsh_queue_chevron_down_outline')).width(10).height(10).supportSvg2(true)
+              Text(this.selectedFile()?.display ?? '').fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
                 .accessibilityLevel('no')
             }.width('100%')
           }
-          .layoutWeight(1).borderRadius(7).padding({ left: 8, right: 5 }).id('desktopChangesFileSelector')
+          .layoutWeight(1).height(28).borderRadius(Radius.S).padding({ left: 8, right: 6 }).id('desktopChangesFileSelector')
+          .backgroundColor(this.fileMenuOpen || this.toolHovered('selector') ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusOnTouch(false)
+          .onHover((hovered: boolean): void => { this.setToolHover('selector', hovered); })
+          .onFocus((): void => { this.setToolFocus('selector', true); })
+          .onBlur((): void => { this.setToolFocus('selector', false); })
           .accessibilityDescription(this.reviewCopy().selectFile)
-          .bindMenu(this.fileOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          .bindMenu(this.fileOptions(), this.fileMenuOptions()).hoverEffect(HoverEffect.None)
         }
         if (this.selectedFile() !== undefined && this.resolvedTarget()?.summary.applied !== true) {
           Row({ space: 6 }) {
@@ -482,57 +515,92 @@ export struct DesktopChangesPane {
             }
           }
         }
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_right_split_pane')).width(15).height(15).supportSvg2(true)
-            .rotate({ angle: this.split ? 0 : 90 })
-            .draggable(false).accessibilityLevel('no')
-        }
-        .key('desktopDiffSplit').width(28).height(28).padding(0).borderRadius(7).enabled(this.diff?.allowSplit === true)
-        .accessibilityText(this.reviewCopy().splitName).accessibilitySelected(this.split)
-        .accessibilityDescription(this.split ? this.reviewCopy().unifiedHint : this.reviewCopy().splitHint)
-        .bindTips(this.split ? this.reviewCopy().unifiedHint : this.reviewCopy().splitHint, REVIEW_TOOL_TIPS)
-        .onClick((): void => { this.split = !this.split; this.updateRows(); this.publishView(); }).hoverEffect(HoverEffect.Auto)
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image(this.wrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
-            .width(15).height(15).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }
-        .key('desktopDiffWrap').width(28).height(28).padding(0).borderRadius(7)
-        .accessibilityText(this.reviewCopy().wrapName).accessibilitySelected(this.wrap)
-        .accessibilityDescription(this.wrap ? this.reviewCopy().nowrapHint : this.reviewCopy().wrapHint)
-        .bindTips(this.wrap ? this.reviewCopy().nowrapHint : this.reviewCopy().wrapHint, REVIEW_TOOL_TIPS)
-        .onClick((): void => { this.wrap = !this.wrap; this.publishView(); }).hoverEffect(HoverEffect.Auto)
-        if (this.selectedFile() !== undefined) {
+        Row({ space: 2 }) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.dsh_cordis_inspect_outline')).width(15).height(15).supportSvg2(true)
+            Image($r('app.media.dsh_right_split_pane')).width(15).height(15).supportSvg2(true)
+              .fillColor(this.toolHovered('split') && this.diff?.allowSplit === true ?
+                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              .rotate({ angle: this.split ? 0 : 90 })
               .draggable(false).accessibilityLevel('no')
           }
-          .id('desktopReviewOpenFile').width(28).height(28).padding(0).borderRadius(7)
-          .accessibilityText(this.reviewCopy().openFileName.replace('{name}', this.selectedFile()?.display ?? ''))
-          .accessibilityDescription(this.reviewCopy().openFileHint)
-          .bindTips(this.reviewCopy().openFileHint, REVIEW_TOOL_TIPS).onClick((): void => { this.openFile(); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopDiffSplit').width(28).height(28).padding(6).borderRadius(Radius.S).enabled(this.diff?.allowSplit === true)
+          .backgroundColor(this.toolHovered('split') && this.diff?.allowSplit === true ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusOnTouch(false)
+          .onHover((hovered: boolean): void => {
+            if (this.diff?.allowSplit === true) { this.setToolHover('split', hovered); }
+          })
+          .onFocus((): void => { this.setToolFocus('split', true); })
+          .onBlur((): void => { this.setToolFocus('split', false); })
+          .accessibilityText(this.reviewCopy().splitName).accessibilitySelected(this.split)
+          .accessibilityDescription(this.split ? this.reviewCopy().unifiedHint : this.reviewCopy().splitHint)
+          .bindTips(this.split ? this.reviewCopy().unifiedHint : this.reviewCopy().splitHint, REVIEW_TOOL_TIPS)
+          .onClick((): void => { this.split = !this.split; this.updateRows(); this.publishView(); }).hoverEffect(HoverEffect.None)
+          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image(this.wrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
+              .width(15).height(15).supportSvg2(true)
+              .fillColor(this.toolHovered('wrap') ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              .draggable(false).accessibilityLevel('no')
+          }
+          .key('desktopDiffWrap').width(28).height(28).padding(6).borderRadius(Radius.S)
+          .backgroundColor(this.toolHovered('wrap') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusOnTouch(false)
+          .onHover((hovered: boolean): void => { this.setToolHover('wrap', hovered); })
+          .onFocus((): void => { this.setToolFocus('wrap', true); })
+          .onBlur((): void => { this.setToolFocus('wrap', false); })
+          .accessibilityText(this.reviewCopy().wrapName).accessibilitySelected(this.wrap)
+          .accessibilityDescription(this.wrap ? this.reviewCopy().nowrapHint : this.reviewCopy().wrapHint)
+          .bindTips(this.wrap ? this.reviewCopy().nowrapHint : this.reviewCopy().wrapHint, REVIEW_TOOL_TIPS)
+          .onClick((): void => { this.wrap = !this.wrap; this.publishView(); }).hoverEffect(HoverEffect.None)
+          if (this.selectedFile() !== undefined) {
+            Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Image($r('app.media.dsh_cordis_inspect_outline')).width(15).height(15).supportSvg2(true)
+                .fillColor(this.toolHovered('openFile') ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .draggable(false).accessibilityLevel('no')
+            }
+            .id('desktopReviewOpenFile').width(28).height(28).padding(6).borderRadius(Radius.S)
+            .backgroundColor(this.toolHovered('openFile') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .focusOnTouch(false)
+            .onHover((hovered: boolean): void => { this.setToolHover('openFile', hovered); })
+            .onFocus((): void => { this.setToolFocus('openFile', true); })
+            .onBlur((): void => { this.setToolFocus('openFile', false); })
+            .accessibilityText(this.reviewCopy().openFileName.replace('{name}', this.selectedFile()?.display ?? ''))
+            .accessibilityDescription(this.reviewCopy().openFileHint)
+            .bindTips(this.reviewCopy().openFileHint, REVIEW_TOOL_TIPS)
+            .onClick((): void => { this.openFile(); }).hoverEffect(HoverEffect.None)
+          }
+          this.FileOpenButton(this.fileOpenTarget())
+          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
+              .fillColor(this.toolHovered('close') ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+              .draggable(false).accessibilityLevel('no')
+          }.width(28).height(28).padding(6).borderRadius(Radius.S)
+            .backgroundColor(this.toolHovered('close') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .focusOnTouch(false)
+            .onHover((hovered: boolean): void => { this.setToolHover('close', hovered); })
+            .onFocus((): void => { this.setToolFocus('close', true); })
+            .onBlur((): void => { this.setToolFocus('close', false); })
+            .key('desktopCloseChanges').accessibilityText(this.reviewCopy().close).onClick(this.onClose).hoverEffect(HoverEffect.None)
         }
-        this.FileOpenButton(this.fileOpenTarget())
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
-        }.width(29).padding(0)
-          .key('desktopCloseChanges').accessibilityText(this.reviewCopy().close).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }
-      .width('100%').height(42).padding({ left: 6, right: 4 })
-      .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
+      .width('100%').height(38).padding({ left: 8, right: 6 })
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
       if (this.loading) {
-        Row({ space: 7 }) {
+        Row({ space: 12 }) {
           LoadingProgress().width(24).height(24).accessibilityLevel('no')
           Text(this.diffCopy().loading).id('desktopReviewDiffLoading').fontSize(Fs.COMPACT)
-        }.padding(10)
+            .fontColor($r('sys.color.font_secondary'))
+        }.padding(16)
       } else if (this.missing || this.error) {
-        Row({ space: 7 }) {
+        Row({ space: 12 }) {
           Text(this.missing ? this.diffCopy().missing : this.diffCopy().error).fontSize(Fs.COMPACT)
+            .fontColor($r('sys.color.font_secondary'))
             .id(this.missing ? 'desktopReviewDiffMissing' : 'desktopReviewDiffError')
           if (this.error) {
             Button(this.diffCopy().retry, { buttonStyle: ButtonStyleMode.TEXTUAL })
               .id('desktopReviewDiffRetry').onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
           }
-        }.padding(10)
+        }.padding(16)
       } else {
         if (this.diff?.notice !== undefined) {
           Text(this.diffNotice(this.diff?.notice)).id('desktopReviewDiffNotice')
@@ -565,6 +633,6 @@ export struct DesktopChangesPane {
       }
     }
     .height('100%').width('100%').backgroundColor($r('app.color.workspace_canvas'))
-    .border({ width: { left: 0.5 }, color: $r('app.color.workspace_border') })
+    .border({ width: { left: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
   }
 }

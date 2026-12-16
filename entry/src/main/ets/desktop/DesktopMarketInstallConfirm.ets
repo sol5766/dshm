@@ -1,6 +1,7 @@
 import { DesktopPluginArtwork } from './DesktopPluginArtwork';
+import { DesktopMarketFactRow } from './DesktopMarketFactRow';
 import type { DesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
-import { Fs, Radius } from 'appstate';
+import { Fs, Lh, Radius } from 'appstate';
 
 @Component
 export struct DesktopMarketInstallConfirm {
@@ -11,13 +12,10 @@ export struct DesktopMarketInstallConfirm {
   onConfirm: () => void = (): void => {};
 
   @Builder
-  private Fact(label: Resource, value: string, key: string) {
+  private Fact(label: Resource, value: string, key: string, mono: boolean = false, link: boolean = false) {
     if (value) {
-      Row({ space: 8 }) {
-        Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width(74)
-        Text(value).key(key).fontSize(Fs.COMPACT).fontFamily(this.codeFamily).layoutWeight(1).wordBreak(WordBreak.BREAK_ALL)
-          .copyOption(CopyOptions.LocalDevice)
-      }.width('100%').alignItems(VerticalAlign.Top)
+      DesktopMarketFactRow({ factLabel: label, factValue: value, factKey: key, mono: mono, link: link,
+        codeFamily: this.codeFamily })
     }
   }
 
@@ -38,49 +36,61 @@ export struct DesktopMarketInstallConfirm {
   }
 
   build() {
-    Column({ space: 14 }) {
-      Row({ space: 10 }) {
+    // WebUI 确认弹层是标准 `Modal`：`Modal.module.css:33-151`（卡片底距 24、header 22/24/12、
+    // body margin-top 8 + 左右 24、footer 底距 24、标题 16/24/500、关闭 28×28）。内部
+    // `DiscoverSection.module.css:366-374` `.dialogBody{gap:12}`、:421-425 `.confirmHead{gap:14}`。
+    Column() {
+      Row({ space: 8 }) {
         Text($r('app.string.desktop_market_confirm_title', this.choice.title)).key('desktopMarketInstallConfirmTitle')
-          .fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
+          .fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
-        }.key('desktopMarketInstallConfirmClose').width(28).height(28).padding(0)
+        }.key('desktopMarketInstallConfirmClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.a11y_close_market_install')).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
-      Row({ space: 10 }) {
+      }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
+      Column({ space: 12 }) {
+        Row({ space: 14 }) {
+          Column() {
+            DesktopPluginArtwork({ icon: this.choice.artwork, packageName: this.choice.name })
+          }.width(48).height(48).borderRadius(Radius.L)
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).justifyContent(FlexAlign.Center)
+          Column({ space: 2 }) {
+            Text(this.choice.title).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .strong 14/20/500
+              .fontWeight(FontWeight.Medium)
+            Text(this.choice.version).key('desktopMarketInstallConfirmVersion').fontSize(Fs.CAPTION)
+              .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('sys.color.font_tertiary'))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%')
         Column() {
-          DesktopPluginArtwork({ icon: this.choice.artwork, packageName: this.choice.name })
-        }.width(36).height(36).borderRadius(Radius.S).justifyContent(FlexAlign.Center)
-        Column({ space: 4 }) {
-          Text(this.choice.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-          Text(this.choice.version).key('desktopMarketInstallConfirmVersion').fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      }.width('100%')
-      Column({ space: 6 }) {
-        this.Fact($r('app.string.desktop_market_confirm_author'), this.choice.author, 'desktopMarketInstallConfirmAuthor')
-        if (this.choice.sourceType === 'npm') {
-          this.Fact($r('app.string.desktop_market_confirm_package'), this.choice.name + '@' + this.choice.version,
-            'desktopMarketInstallConfirmPackage')
-          this.Fact($r('app.string.desktop_market_confirm_registry'), this.choice.sourceRegistry, 'desktopMarketInstallConfirmRegistry')
-        } else {
-          this.Fact($r('app.string.desktop_market_confirm_repository'), this.choice.repository, 'desktopMarketInstallConfirmRepository')
-          this.Fact($r('app.string.desktop_market_confirm_commit'), this.choice.commit, 'desktopMarketInstallConfirmCommit')
-          this.Fact($r('app.string.desktop_market_confirm_directory'), this.choice.directory, 'desktopMarketInstallConfirmDirectory')
+          this.Fact($r('app.string.desktop_market_confirm_author'), this.choice.author, 'desktopMarketInstallConfirmAuthor')
+          if (this.choice.sourceType === 'npm') {
+            this.Fact($r('app.string.desktop_market_confirm_package'), this.choice.name + '@' + this.choice.version,
+              'desktopMarketInstallConfirmPackage', true)
+            this.Fact($r('app.string.desktop_market_confirm_registry'), this.choice.sourceRegistry,
+              'desktopMarketInstallConfirmRegistry', true)
+          } else {
+            this.Fact($r('app.string.desktop_market_confirm_repository'), this.choice.repository,
+              'desktopMarketInstallConfirmRepository', false, true)
+            this.Fact($r('app.string.desktop_market_confirm_commit'), this.choice.commit,
+              'desktopMarketInstallConfirmCommit', true)
+            this.Fact($r('app.string.desktop_market_confirm_directory'), this.choice.directory,
+              'desktopMarketInstallConfirmDirectory', true)
+          }
+        }.width('100%')
+        if (this.choice.exempted) {
+          this.Note($r('app.string.desktop_market_confirm_exempted'), 'desktopMarketInstallConfirmExempted')
         }
-      }.width('100%').alignItems(HorizontalAlign.Start)
-      if (this.choice.exempted) {
-        this.Note($r('app.string.desktop_market_confirm_exempted'), 'desktopMarketInstallConfirmExempted')
-      }
-      this.Note($r('app.string.desktop_market_confirm_trust'), 'desktopMarketInstallConfirmTrust')
+        this.Note($r('app.string.desktop_market_confirm_trust'), 'desktopMarketInstallConfirmTrust')
+      }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 8 }).alignItems(HorizontalAlign.Start)
       Row({ space: 8 }) {
         Blank().layoutWeight(1)
         Button($r('app.string.desktop_market_confirm_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopMarketInstallConfirmCancel').onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopMarketInstallConfirmApply').defaultFocus(true).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
-    }.key('desktopMarketInstallConfirm').width('100%').padding(24).alignItems(HorizontalAlign.Start)
+      }.width('100%').padding({ left: 24, right: 24, bottom: 24 }).margin({ top: 20 })
+    }.key('desktopMarketInstallConfirm').width('100%').alignItems(HorizontalAlign.Start)
   }
 }

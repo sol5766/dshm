@@ -18,9 +18,9 @@ function judge(texts) {
   const action = texts.action;
   const markdown = texts.markdown;
 
-  // ---- 工具行 / 展开卡（ToolRow.module.css:205-272, 26-33；TurnProcessNodeView.module.css:5-47）----
-  if (!/Circle\(\)\.width\(2\)\.height\(2\)\.fill\(\$r\('app\.color\.desktop_code_caption_ink'\)\)/.test(process)) {
-    problems.push('✗ 工具行分隔点未取 label-caption（desktop_code_caption_ink，ToolRow.module.css:26-33）');
+  // ---- 工具行 / 展开卡（ToolRow.module.css:205-272, 26-33；组头 ChatGroupSeat.module.css:5-127）----
+  if (!/Circle\(\)\.width\(2\)\.height\(2\)\.fill\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(process)) {
+    problems.push('✗ 工具行分隔点未取 label-caption（desktop_surface_label_caption，ToolRow.module.css:26-33）');
   }
   if (!/\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l1'\) \}\)/.test(process)) {
     problems.push('✗ ioCard 描边未取 0.5px border-l1（ToolRow.module.css:210）');
@@ -28,15 +28,15 @@ function judge(texts) {
   if (!/Divider\(\)\.strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)/.test(process)) {
     problems.push('✗ ioDivider 未取 border-l2（ToolRow.module.css:256-259）');
   }
-  if (!/\.border\(\{ width: \{ bottom: 0\.5 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/.test(process)) {
-    problems.push('✗ 组头底线未取 border-l2（TurnProcessNodeView.module.css:10）');
+  if (/\.border\(\{ width: \{ bottom:/.test(process)) {
+    problems.push('✗ 组头仍画底线（ChatGroupSeat.module.css:5-21 `.title` border:0，底线属于旧 TurnProcessNodeView 结构）');
   }
   const groupInk = process.slice(process.indexOf('private groupInk('), process.indexOf('\n  }', process.indexOf('private groupInk(')));
   if (!groupInk.includes('groupHovered') || !groupInk.includes('font_secondary') || !groupInk.includes('font_tertiary')) {
-    problems.push('✗ 组头未按 label-tertiary → hover secondary（TurnProcessNodeView.module.css:12,24-27）');
+    problems.push('✗ 组头未按 label-tertiary → hover secondary（ChatGroupSeat.module.css:13,23-27）');
   }
-  if (!/dsh_queue_chevron_down_outline'\)\)\.width\(14\)\.height\(14\)[\s\S]*?\.rotate\(\{ angle: this\.expanded \? 180 : 0 \}\)/.test(process)) {
-    problems.push('✗ 组头箭头未用下箭头 + 展开 180°（TurnProcessNodeView.module.css:30-41）');
+  if (!/this\.expanded \? \$r\('app\.media\.dsh_queue_chevron_up_outline'\) :\s*\$r\('app\.media\.dsh_queue_chevron_down_outline'\)/.test(process)) {
+    problems.push('✗ 组头箭头未在 leading 槽内按展开切上/下箭头（ChatGroupSeat.tsx:125-127）');
   }
   const review = process.slice(process.indexOf('private FileReview('), process.indexOf('private Details('));
   if (/\.border\(/.test(review)) problems.push('✗ Diff 卡多出描边（CodeCard.module.css:1-8 `.card` 无 border）');
@@ -98,11 +98,11 @@ console.log('PASS 工具行/动作卡/Markdown 像素残差契约');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
-    ['process', /Circle\(\)\.width\(2\)\.height\(2\)\.fill\(\$r\('app\.color\.desktop_code_caption_ink'\)\)/, "Circle().width(2).height(2).fill($r('sys.color.font_tertiary'))", /分隔点/],
+    ['process', /Circle\(\)\.width\(2\)\.height\(2\)\.fill\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/, "Circle().width(2).height(2).fill($r('sys.color.font_tertiary'))", /分隔点/],
     ['process', /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l1'\) \}\)/, ".border({ width: 0.5, color: $r('app.color.workspace_border') })", /ioCard/],
     ['process', /Divider\(\)\.strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)/, "Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))", /ioDivider/],
-    ['process', /\.border\(\{ width: \{ bottom: 0\.5 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/, ".border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })", /组头底线/],
-    ['process', /\.rotate\(\{ angle: this\.expanded \? 180 : 0 \}\)/, '.rotate({ angle: this.expanded ? 90 : 0 })', /组头箭头/],
+    ['process', /\.borderRadius\(Radius\.S\)\.accessibilitySelected\(this\.expanded\)/, ".border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') }).borderRadius(Radius.S).accessibilitySelected(this.expanded)", /组头仍画底线/],
+    ['process', /dsh_queue_chevron_up_outline/, 'dsh_queue_chevron_down_outline', /leading 槽内/],
     ['process', /\.padding\(\{ top: 6, bottom: 20 \}\)/, '.padding(8)', /Diff 卡内距/],
     ['action', /Fs\.TITLE_S\)\.lineHeight\(ACTION_TITLE_LINE\)/, 'Fs.SECONDARY).lineHeight(22)', /动作卡标题/],
     ['action', /Fs\.COMPACT\)\.lineHeight\(ACTION_TEXT_LINE\)/, 'Fs.SECONDARY)', /动作卡正文/],

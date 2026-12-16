@@ -1,8 +1,8 @@
 import { i18n } from '@kit.LocalizationKit';
 import { getArray, getBoolean, getRecord, getString } from 'connection';
-import { openExternalUrl } from 'platform';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
+import { DesktopMarketFactRow } from './DesktopMarketFactRow';
 import { Fs, Lh, Radius } from 'appstate';
 
 export const DESKTOP_MARKET_DETAIL_BACK_ID: string = 'desktopPluginMarketDetailBack';
@@ -132,6 +132,7 @@ export struct DesktopPluginMarketDetail {
   @Prop @Watch('documentChanged') source: string = '';
   @Prop @Watch('documentChanged') entry?: Object = undefined;
   @Prop @Watch('documentChanged') localePreference: string = 'system';
+  @Prop codeFamily: string = 'monospace';
   @Prop busy: boolean = false;
   @Prop installed: boolean = false;
   @Prop installedVersion: string = '';
@@ -283,15 +284,19 @@ export struct DesktopPluginMarketDetail {
           Span(' · ')
           Span(notes[2])
         }
-      }.fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')
+      }.fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).width('100%')
+        .fontColor($r('sys.color.font_tertiary'))
     }
   }
 
   @Builder
   private Version(row: DesktopMarketDetailVersion) {
+    // WebUI `DiscoverSection.module.css:385-392` `.versionRow{display:flex;align-items:center;gap:8px;
+    // padding:8px 0;border-bottom:0.5px border-l2}`，不是圆角面板卡。
     Row({ space: 8 }) {
-      Column({ space: 4 }) {
-        Text(row.version).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+      Column({ space: 2 }) {
+        Text(row.version).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI .strong 14/20/500
+          .fontWeight(FontWeight.Medium)
         this.VersionNotes(this.versionNotes(row))
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
       if (this.updateAllowed(row)) {
@@ -304,53 +309,58 @@ export struct DesktopPluginMarketDetail {
           .key('desktopPluginMarketDetailInstall-' + row.version)
           .enabled(!this.busy).onClick((): void => this.onInstall(row.version)).hoverEffect(HoverEffect.Auto)
       }
-    }.key('desktopPluginMarketDetailVersion-' + row.version).width('100%').padding(10).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.workspace_panel'))
-  }
-
-  @Builder
-  private Fact(label: Resource, value: string, link: boolean = false) {
-    if (value) {
-      Row({ space: 8 }) {
-        Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).constraintSize({ maxWidth: '35%' })
-        if (link && /^https?:\/\//i.test(value)) {
-          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Text(value).width('100%').fontSize(Fs.CAPTION).wordBreak(WordBreak.BREAK_ALL)
-              .fontColor($r('sys.color.font_emphasize'))
-          }.layoutWeight(1).padding(0).accessibilityText(value)
-            .onClick((): void => { openExternalUrl(value); }).hoverEffect(HoverEffect.Auto)
-        } else {
-          Text(value).fontSize(Fs.CAPTION).layoutWeight(1).copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
-        }
-      }.width('100%').alignItems(VerticalAlign.Top)
-    }
+    }.key('desktopPluginMarketDetailVersion-' + row.version).width('100%')
+      .padding({ top: 8, bottom: 8 }).alignItems(VerticalAlign.Center)
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
   }
 
   @Builder
   private SourceFacts(version: DesktopMarketDetailVersion | undefined) {
     if (version?.source !== undefined && getString(version.source, 'type') === 'npm') {
-      this.Fact($r('app.string.desktop_plugin_market_detail_package'), this.name() + '@' + version.version)
-      this.Fact($r('app.string.desktop_plugin_market_detail_registry'), getString(version.source, 'registry') ?? '')
+      DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_package'),
+        factValue: this.name() + '@' + version.version, factKey: 'desktopMarketDetailFactPackage', mono: true,
+        codeFamily: this.codeFamily })
+      if (getString(version.source, 'registry')) {
+        DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_registry'),
+          factValue: getString(version.source, 'registry') ?? '', factKey: 'desktopMarketDetailFactRegistry', mono: true,
+          codeFamily: this.codeFamily })
+      }
     } else if (version?.source !== undefined) {
-      this.Fact($r('app.string.desktop_plugin_market_detail_repository'), getString(version.source, 'url') ?? '', true)
-      this.Fact($r('app.string.desktop_plugin_market_detail_commit'), getString(version.source, 'commit') ?? '')
-      this.Fact($r('app.string.desktop_plugin_market_detail_directory'), getString(version.source, 'path') ?? '')
+      if (getString(version.source, 'url')) {
+        DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_repository'),
+          factValue: getString(version.source, 'url') ?? '', factKey: 'desktopMarketDetailFactRepository', link: true })
+      }
+      if (getString(version.source, 'commit')) {
+        DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_commit'),
+          factValue: getString(version.source, 'commit') ?? '', factKey: 'desktopMarketDetailFactCommit', mono: true,
+          codeFamily: this.codeFamily })
+      }
+      if (getString(version.source, 'path')) {
+        DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_directory'),
+          factValue: getString(version.source, 'path') ?? '', factKey: 'desktopMarketDetailFactDirectory', mono: true,
+          codeFamily: this.codeFamily })
+      }
     }
   }
 
   build() {
-    Column({ space: 12 }) {
+    // WebUI `DiscoverSection.module.css:242-246` `.detail{gap:16}`、:298-318 `.detailSection{gap:12;
+    // margin-top:16}` 与 `.sectionTitle{14/20/500}`、:290-296 `.detailDescription{14/22;label-secondary}`。
+    Column({ space: 16 }) {
       Button($r('app.string.desktop_plugin_market_detail_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key(DESKTOP_MARKET_DETAIL_BACK_ID)
         .id(DESKTOP_MARKET_DETAIL_BACK_ID)
+        .fontSize(12.5) // token-exempt: WebUI .crumb 12.5
+        .fontColor($r('sys.color.font_tertiary'))
         .onClick(this.onBack)
         .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event)).hoverEffect(HoverEffect.Auto)
-      Row({ space: 8 }) {
-        Column({ space: 4 }) {
+      Row({ space: 14 }) {
+        Column({ space: 2 }) {
           Text(this.title()).key('desktopPluginMarketDetailTitle').fontSize(Fs.TITLE_L).lineHeight(28)
             .fontWeight(FontWeight.Medium)
           if (this.title() !== this.name()) {
-            Text(this.name()).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+            Text(this.name()).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .meta 12/18
+              .fontColor($r('sys.color.font_tertiary'))
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         if (desktopMarketInstalled(this.entry) || desktopMarketPrimaryUpdate(this.entry) !== undefined) {
@@ -363,14 +373,18 @@ export struct DesktopPluginMarketDetail {
             } })
         }
       }.width('100%')
-      if (this.localized('description')) { Text(this.localized('description')).fontSize(Fs.SECONDARY) }
+      if (this.localized('description')) {
+        Text(this.localized('description')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: .detailDescription 14/22
+          .fontColor($r('sys.color.font_secondary'))
+      }
       if (this.hasPresentedNotice()) {
         this.Notice(this.presentedNotice() ?? $r('app.string.desktop_plugin_market_detail_incompatible'))
       }
       if (this.loading) {
         LoadingProgress().key('desktopPluginMarketDetailLoading').width(22).height(22)
       } else if (this.problem !== '') {
-        Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+        Text(this.problem).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .error 13/20
+          .fontColor($r('app.color.desktop_state_error_primary'))
           .key('desktopPluginMarketDetailError')
         Button($r('app.string.desktop_plugin_discover_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginMarketDetailRetry')
@@ -379,19 +393,39 @@ export struct DesktopPluginMarketDetail {
         MarkdownRenderer({ text: this.markdown }).key('desktopPluginMarketDetailMarkdown')
       }
       if (marketVersions(this.entry).length > 0) {
-        Text($r('app.string.desktop_plugin_market_detail_versions')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
-        ForEach(marketVersions(this.entry), (row: DesktopMarketDetailVersion): void => {
-          this.Version(row)
-        }, (row: DesktopMarketDetailVersion): string =>
-          `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}`)
+        Column({ space: 12 }) {
+          Text($r('app.string.desktop_plugin_market_detail_versions')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .sectionTitle 14/20
+            .fontWeight(FontWeight.Medium)
+          ForEach(marketVersions(this.entry), (row: DesktopMarketDetailVersion): void => {
+            this.Version(row)
+          }, (row: DesktopMarketDetailVersion): string =>
+            `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}`)
+        }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })
       }
-      Text($r('app.string.desktop_plugin_source_title')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium)
-      this.Fact($r('app.string.desktop_plugin_market_detail_author'), getString(this.entry, 'author') ?? '')
-      this.Fact($r('app.string.desktop_plugin_market_detail_homepage'), getString(this.entry, 'homepage') ?? '', true)
-      this.Fact($r('app.string.desktop_plugin_market_detail_source_code'),
-        getString(getRecord(this.entry, 'repository'), 'url') ?? '', true)
-      this.SourceFacts(marketPresentedVersion(this.entry, marketVersions(this.entry)))
-      this.Fact($r('app.string.desktop_plugin_market_detail_plugin_index'), this.source)
+      Column({ space: 12 }) {
+        Text($r('app.string.desktop_plugin_source_title')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .sectionTitle 14/20
+          .fontWeight(FontWeight.Medium)
+        Column() {
+          if (getString(this.entry, 'author')) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_author'),
+              factValue: getString(this.entry, 'author') ?? '', factKey: 'desktopMarketDetailFactAuthor' })
+          }
+          if (getString(this.entry, 'homepage')) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_homepage'),
+              factValue: getString(this.entry, 'homepage') ?? '', factKey: 'desktopMarketDetailFactHomepage', link: true })
+          }
+          if (getString(getRecord(this.entry, 'repository'), 'url')) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_source_code'),
+              factValue: getString(getRecord(this.entry, 'repository'), 'url') ?? '',
+              factKey: 'desktopMarketDetailFactSourceCode', link: true })
+          }
+          this.SourceFacts(marketPresentedVersion(this.entry, marketVersions(this.entry)))
+          if (this.source) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_plugin_index'),
+              factValue: this.source, factKey: 'desktopMarketDetailFactPluginIndex' })
+          }
+        }.width('100%')
+      }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })
     }.key('desktopPluginMarketDetail').width('100%').alignItems(HorizontalAlign.Start)
   }
 }

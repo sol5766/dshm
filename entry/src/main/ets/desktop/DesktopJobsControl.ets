@@ -471,8 +471,10 @@ export struct DesktopJobsControl {
   private dot(job: DesktopJob): ResourceColor {
     const state = jobDotState(job.status);
     if (state === JobDot.ONGOING) { return $r('sys.color.brand'); }
-    if (state === JobDot.ERROR) { return $r('app.color.workspace_status_error'); }
-    if (state === JobDot.WARNING || (job.exitCode ?? 0) !== 0) { return $r('sys.color.warning'); }
+    // JobActivityViews.tsx:19-30：failed 与非零 exitCode 的 completed 均为 failed，
+    // ActivityStatusIcon.module.css:15-17 取 --dsw-alias-state-error-primary。
+    if (state === JobDot.ERROR || (job.exitCode ?? 0) !== 0) { return $r('app.color.desktop_state_error_primary'); }
+    if (state === JobDot.WARNING) { return $r('sys.color.warning'); }
     return $r('app.color.desktop_diff_add_count');
   }
 
@@ -551,8 +553,9 @@ export struct DesktopJobsControl {
   build() {
     if (this.panelVisible && this.live().length + this.settled().length > 0) {
       Column() {
+        // 任务表流断开提示属错误态文本，取 state-error-primary（同 JobActivityViews.module.css:31-33）。
         if (this.rosterError) {
-          Text(this.rosterError).fontSize(Fs.MICRO).fontColor($r('app.color.workspace_status_error'))
+          Text(this.rosterError).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_state_error_primary'))
             .width('100%').padding({ left: 6, right: 6 })
         }
         ForEach(this.visible(true), (job: DesktopJob): void => { this.JobRow(job) },
@@ -755,12 +758,13 @@ struct DesktopJobPanelRow {
   private StopButton() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 4 }) {
+        // ActivitySection.module.css:128-139,157-165：停止图标 hover/armed/failed 取 state-error-primary。
         Image($r('app.media.dsh_cordis_stop_fill')).width(12).height(12).supportSvg2(true).draggable(false)
           .fillColor(this.stopState === 'armed' || this.stopState === 'failed' || this.stopHover ?
-            $r('app.color.workspace_status_error') : $r('sys.color.font_tertiary')).accessibilityLevel('no')
+            $r('app.color.desktop_state_error_primary') : $r('sys.color.font_tertiary')).accessibilityLevel('no')
         if (this.stopState === 'armed') {
           Text($r('app.string.desktop_jobs_kill_confirm_action')).fontSize(Fs.MICRO).lineHeight(18)
-            .fontColor($r('app.color.workspace_status_error'))
+            .fontColor($r('app.color.desktop_state_error_primary'))
         }
       }
     }.key('desktopJobsStop-' + this.job.id).height(this.stopState === 'armed' ? 20 : 24)
@@ -785,9 +789,10 @@ struct DesktopJobPanelRow {
         Text($r('app.string.desktop_jobs_output_gap')).fontSize(Fs.MICRO).lineHeight(16).width('100%')
           .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8 })
       }
+      // JobActivityViews.module.css:31-33 / tsx:219-221：输出流错误提示取 state-error-primary。
       if (this.outputError) {
         Text($r('app.string.desktop_jobs_output_error', this.outputError)).fontSize(Fs.MICRO).lineHeight(16).width('100%')
-          .fontColor($r('app.color.workspace_status_error')).padding({ left: 8, right: 8 })
+          .fontColor($r('app.color.desktop_state_error_primary')).padding({ left: 8, right: 8 })
       }
       Column() {
         Row({ space: 4 }) {

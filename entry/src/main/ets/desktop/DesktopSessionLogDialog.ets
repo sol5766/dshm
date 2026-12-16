@@ -1,4 +1,5 @@
 import { DesktopLogStage } from './DesktopLogExport';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -41,8 +42,11 @@ export struct DesktopSessionLogDialog {
           .fontColor($r('sys.color.font_secondary')).width('100%')
       }.width('100%').alignItems(HorizontalAlign.Start)
       Row() {
-        Button($r('app.string.desktop_log_close')).key('desktopLogDialogClose')
-          .onClick((): void => { this.onClose(this.sessionId); }).hoverEffect(HoverEffect.Auto)
+        // WebUI dsh-session-log-export Dialog.tsx:43：单个关闭钮是 primary。
+        DesktopDialogButton({
+          label: $r('app.string.desktop_log_close'), variant: DesktopDialogButtonVariant.PRIMARY,
+          buttonKey: 'desktopLogDialogClose', activate: (): void => { this.onClose(this.sessionId); }
+        })
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

@@ -1,3 +1,4 @@
+import { window } from '@kit.ArkUI';
 import { Fs, Radius } from 'appstate';
 export interface DesktopSessionFeedbackNotice {
   seat: string;
@@ -10,6 +11,9 @@ export interface DesktopSessionFeedbackNotice {
 export const DESKTOP_FEEDBACK_HOLD_MS: number = 3000;
 export const DESKTOP_FEEDBACK_FAILURE_HOLD_MS: number = 6000;
 export const DESKTOP_FEEDBACK_FADE_MS: number = 1000;
+/** Toast.module.css:23 `max-width: min(640px, calc(100vw - 48px))`。 */
+export const DESKTOP_FEEDBACK_TOAST_MAX_WIDTH: number = 640;
+export const DESKTOP_FEEDBACK_TOAST_VIEWPORT_INSET: number = 48;
 
 @Component
 export struct DesktopSessionFeedbackToast {
@@ -17,6 +21,24 @@ export struct DesktopSessionFeedbackToast {
   message: ResourceStr = '';
   @Prop @Watch('fade') fading: boolean = false;
   @State private noticeOpacity: number = 1;
+  @State private toastMaxWidth: number = DESKTOP_FEEDBACK_TOAST_MAX_WIDTH;
+
+  aboutToAppear(): void {
+    this.updateToastMaxWidth();
+  }
+
+  private updateToastMaxWidth(): void {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (!name) { return; }
+      const viewportWidth = ui.px2vp(window.findWindow(name).getWindowProperties().windowRect.width);
+      if (viewportWidth > 0) {
+        this.toastMaxWidth = Math.max(1, Math.min(DESKTOP_FEEDBACK_TOAST_MAX_WIDTH,
+          viewportWidth - DESKTOP_FEEDBACK_TOAST_VIEWPORT_INSET));
+      }
+    } catch (_) {}
+  }
 
   private fade(): void {
     if (this.fading) {
@@ -38,11 +60,13 @@ export struct DesktopSessionFeedbackToast {
       Image(this.problem ? $r('app.media.dsh_quota_warning_outline') : $r('app.media.dsh_remote_feedback_check'))
         .width(18).height(18).supportSvg2(true).draggable(false).accessibilityLevel('no')
       Text(this.message).fontSize(Fs.SECONDARY).lineHeight(22).flexShrink(1)
-        .fontColor($r('sys.color.font_primary'))
+        // Toast.module.css:29-32：深底白字（两主题均为 toast-bg + toast-label），14/22。
+        .fontColor($r('app.color.desktop_toast_label'))
     }.key(this.problem ? 'desktopSessionFeedbackWarning' : 'desktopSessionFeedbackRecorded')
-      .padding({ left: 16, right: 16, top: 11, bottom: 11 })
-      .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
-      .constraintSize({ maxWidth: 490 }).hitTestBehavior(HitTestMode.None).accessibilityGroup(true)
+      // Toast.module.css:23-25：padding 12px 16px、radius-lg 16、max-width min(640px, 100vw - 48px)。
+      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+      .borderRadius(Radius.L).backgroundColor($r('app.color.desktop_toast_fill')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
+      .constraintSize({ maxWidth: this.toastMaxWidth }).hitTestBehavior(HitTestMode.None).accessibilityGroup(true)
       .accessibilityText(this.messageText()).opacity(this.noticeOpacity)
   }
 }

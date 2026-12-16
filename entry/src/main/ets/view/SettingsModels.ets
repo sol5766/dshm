@@ -344,8 +344,9 @@ export struct SettingsModels {
   private ProviderFeedback() {
     if (this.providerReadFailed) {
       Row({ space: Sp.S }) {
-        Text($r('app.string.desktop_model_providers_unavailable')).layoutWeight(1).fontSize(Fs.CAPTION)
-          .fontColor($r('app.color.workspace_status_error'))
+        Text($r('app.string.desktop_model_providers_unavailable')).layoutWeight(1)
+          .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:32-35）
+          .fontColor($r('app.color.desktop_state_error_primary'))
         Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .onClick((): void => { this.scheduleProviderRead(); })
       }.width('100%')
@@ -429,12 +430,80 @@ export struct SettingsModels {
   }
 
   @Builder
+  private NativeProviderRowCardContent(provider: string) {
+    DesktopModelProviderRowHead({ rowKey: provider,
+      label: provider === DEEPSEEK_ACCOUNT_ROUTE ? $r('app.string.desktop_deepseek_account') :
+        this.nativeRow(provider)?.displayName ?? provider,
+      credential: desktopModelProviderBadge(provider === DEEPSEEK_ACCOUNT_ROUTE,
+        this.nativeRow(provider)?.credentialRef ?? '', this.nativeRow(provider)?.credential?.configured),
+      declared: this.nativeRow(provider)?.declared === true,
+      editable: provider !== DEEPSEEK_ACCOUNT_ROUTE, removable: this.nativeRow(provider)?.removable === true,
+      editing: this.editingProvider === provider, writable: this.providerReadiness?.writable === true,
+      onEdit: (): void => { this.toggleNativeEditor(provider); },
+      onRemove: (): void => { this.removeNativeProvider(provider); } })
+    /*
+     * 提供方卡片里的第三方扩展：原版 `settings.models.provider-card` 是 keyed 槽，
+     * 键是适配器命名空间；原生按同一行渲染，插件内容只占自己的高度，空时高度 0。
+     */
+    if (this.launchUrl.length > 0 && desktopDomainSlotHas(this.domainRegistrations,
+      'settings.models.provider-card', this.nativeRow(provider)?.namespace ?? provider)) {
+      DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
+        domainSlot: 'settings.models.provider-card',
+        domainKey: this.nativeRow(provider)?.namespace ?? provider,
+        domainLabel: this.nativeRow(provider)?.displayName ?? provider })
+    }
+    if (this.nativeRow(provider)?.error) {
+      Text(this.nativeRow(provider)?.error ?? '').key('desktopModelProviderError-' + provider).width('100%').fontSize(Fs.CAPTION)
+        .lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:32-35）
+        .fontColor($r('app.color.desktop_state_error_primary'))
+    }
+    if (this.providerModels(provider).length > 0) {
+      Row({ space: Sp.S }) {
+        Text($r('app.string.desktop_model_provider_models_count', this.providerModels(provider).length))
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.font_tertiary'))
+          .layoutWeight(1)
+        Text(this.expandedProvider === provider ?
+          $r('app.string.desktop_model_provider_models_hide') :
+          $r('app.string.desktop_model_provider_models_show'))
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.brand'))
+      }
+      .key('desktopModelProviderCatalogToggle-' + provider)
+      .width('100%')
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .accessibilityText(this.expandedProvider === provider ?
+        $r('app.string.desktop_model_provider_models_hide') :
+        $r('app.string.desktop_model_provider_models_show'))
+      .onClick((): void => {
+        this.expandedProvider = this.expandedProvider === provider ? '' : provider;
+      })
+      this.ProviderModels(provider)
+    }
+    if (this.editingProvider === provider) {
+      Column() {
+        if (this.editingProfile !== undefined) {
+          DesktopPiAiAddProfile({ document: this.editingDocument, existing: this.editingProfile,
+            existingWritable: this.providerReadiness?.writable === true, host: this.settingsHost,
+            inlineViewport: this.modelViewport, inlineScroller: this.modelScroller,
+            onBusy: (busy: boolean): void => { this.setProviderBusy(provider, busy); },
+            onCancel: (): void => { this.closeInlineEdit(); },
+            onSaved: (): void => { this.finishNativeEditor(provider, this.nativeRow(provider)?.displayName ?? '', true); } })
+        } else {
+          Text($r('app.string.desktop_model_provider_advanced_file', this.nativeRow(provider)?.namespace ?? '')).width('100%')
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+          Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .onClick((): void => { this.closeInlineEdit(); })
+        }
+      }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
+    }
+  }
+
+  @Builder
   private NativeProviderRow(provider: string) {
-    // WebUI 的 provider 卡片内外都用一个 16 的节距（ModelsSection.module.css `.rowCard gap:16`），
-    // 原生这里是 10：head 与「模型数 / 展开」那一行挤在一起，卡片显矮。
-    Column({ space: Sp.L }) {
-      if (provider === DEEPSEEK_API_ROUTE && this.nativeRow(provider)?.namespace === DEEPSEEK_SETTINGS_NS &&
-        this.nativeRow(provider)?.path.length === 0) {
+    if (provider === DEEPSEEK_API_ROUTE && this.nativeRow(provider)?.namespace === DEEPSEEK_SETTINGS_NS &&
+      this.nativeRow(provider)?.path.length === 0) {
+      Column({ space: Sp.L }) {
         DesktopDeepSeekProvider({ credentials: this.credentials, desktopPage: true, nativeRow: this.nativeRow(provider),
           nativeEditing: this.editingProvider === provider, setupRequested: this.showsDeepSeekSetup(),
           setupDescription: this.providerReadiness?.describe, setupCredential: this.nativeRow(provider)?.credential,
@@ -442,80 +511,26 @@ export struct SettingsModels {
           onToggleEdit: (): void => { this.toggleNativeEditor(provider); },
           onBusy: (busy: boolean): void => { this.setProviderBusy(provider, busy); },
           onFinished: (changed: boolean, wasSetup: boolean): void => { this.deepSeekFinished(changed, wasSetup); } })
-      } else {
-        Column({ space: Sp.L }) {
-          DesktopModelProviderRowHead({ rowKey: provider,
-            label: provider === DEEPSEEK_ACCOUNT_ROUTE ? $r('app.string.desktop_deepseek_account') :
-              this.nativeRow(provider)?.displayName ?? provider,
-            credential: desktopModelProviderBadge(provider === DEEPSEEK_ACCOUNT_ROUTE,
-              this.nativeRow(provider)?.credentialRef ?? '', this.nativeRow(provider)?.credential?.configured),
-            declared: this.nativeRow(provider)?.declared === true,
-            editable: provider !== DEEPSEEK_ACCOUNT_ROUTE, removable: this.nativeRow(provider)?.removable === true,
-            editing: this.editingProvider === provider, writable: this.providerReadiness?.writable === true,
-            onEdit: (): void => { this.toggleNativeEditor(provider); },
-            onRemove: (): void => { this.removeNativeProvider(provider); } })
-          /*
-           * 提供方卡片里的第三方扩展：原版 `settings.models.provider-card` 是 keyed 槽，
-           * 键是适配器命名空间；原生按同一行渲染，插件内容只占自己的高度，空时高度 0。
-           */
-          if (this.launchUrl.length > 0 && desktopDomainSlotHas(this.domainRegistrations,
-            'settings.models.provider-card', this.nativeRow(provider)?.namespace ?? provider)) {
-            DesktopSettingsDomainSlot({ launchUrl: this.launchUrl, registered: true,
-              domainSlot: 'settings.models.provider-card',
-              domainKey: this.nativeRow(provider)?.namespace ?? provider,
-              domainLabel: this.nativeRow(provider)?.displayName ?? provider })
-          }
-          if (this.nativeRow(provider)?.error) {
-            Text(this.nativeRow(provider)?.error ?? '').key('desktopModelProviderError-' + provider).width('100%').fontSize(Fs.CAPTION)
-              .fontColor($r('app.color.workspace_status_error'))
-          }
-          if (this.providerModels(provider).length > 0) {
-            Row({ space: Sp.S }) {
-              Text($r('app.string.desktop_model_provider_models_count', this.providerModels(provider).length))
-                .fontSize(Fs.CAPTION)
-                .fontColor($r('sys.color.font_tertiary'))
-                .layoutWeight(1)
-              Text(this.expandedProvider === provider ?
-                $r('app.string.desktop_model_provider_models_hide') :
-                $r('app.string.desktop_model_provider_models_show'))
-                .fontSize(Fs.CAPTION)
-                .fontColor($r('sys.color.brand'))
-            }
-            .key('desktopModelProviderCatalogToggle-' + provider)
-            .width('100%')
-            .accessibilityRole(AccessibilityRoleType.BUTTON)
-            .accessibilityText(this.expandedProvider === provider ?
-              $r('app.string.desktop_model_provider_models_hide') :
-              $r('app.string.desktop_model_provider_models_show'))
-            .onClick((): void => {
-              this.expandedProvider = this.expandedProvider === provider ? '' : provider;
-            })
-            this.ProviderModels(provider)
-          }
-          if (this.editingProvider === provider) {
-            Column() {
-              if (this.editingProfile !== undefined) {
-                DesktopPiAiAddProfile({ document: this.editingDocument, existing: this.editingProfile,
-                  existingWritable: this.providerReadiness?.writable === true, host: this.settingsHost,
-                  inlineViewport: this.modelViewport, inlineScroller: this.modelScroller,
-                  onBusy: (busy: boolean): void => { this.setProviderBusy(provider, busy); },
-                  onCancel: (): void => { this.closeInlineEdit(); },
-                  onSaved: (): void => { this.finishNativeEditor(provider, this.nativeRow(provider)?.displayName ?? '', true); } })
-              } else {
-                Text($r('app.string.desktop_model_provider_advanced_file', this.nativeRow(provider)?.namespace ?? '')).width('100%')
-                  .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-                Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                  .onClick((): void => { this.closeInlineEdit(); })
-              }
-            }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
-          }
-        }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.XL)
-          // 提供方卡片 = WebUI `.rowCard`：fill=settings-card-fill(bg-layer-2)、
-          // 0.5 settings-card-stroke(border-l4)（W:ModelsSection.module.css:53-58）。
-          .backgroundColor($r('app.color.desktop_surface_layer2'))
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-      }
-    }.key('desktopModelProviderRow-' + provider).width('100%')
+      }.key('desktopModelProviderRow-' + provider).width('100%')
+    } else if (this.editingProvider === provider) {
+      // WebUI `.rowCardOpen`（ModelsSection.module.css:63-70）：展开编辑的提供方卡切成
+      // bg-module-platform、透明发丝、padding 14/16（发丝保留不移动内容）；节距同 `.rowCard` 16。
+      Column({ space: Sp.L }) {
+        this.NativeProviderRowCardContent(provider)
+      }.key('desktopModelProviderRow-' + provider).width('100%')
+        .padding({ left: 16, right: 16, top: 14, bottom: 14 }).borderRadius(Radius.XL)
+        .backgroundColor($r('app.color.composer_selector_fill'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: Color.Transparent })
+    } else {
+      Column({ space: Sp.L }) {
+        this.NativeProviderRowCardContent(provider)
+      }.key('desktopModelProviderRow-' + provider).width('100%')
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.XL)
+        // 提供方卡片 = WebUI `.rowCard`：fill=settings-card-fill(bg-layer-2)、
+        // 0.5 settings-card-stroke(border-l4)（W:ModelsSection.module.css:53-61）。
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+    }
   }
 
   @Builder
@@ -1181,7 +1196,7 @@ export struct SettingsModels {
     for (let i = 0; i < this.credentials.length; i++) {
       const c: CredentialItem = this.credentials[i];
       if (c.ref === ref) {
-        return c.configured ? $r('sys.color.confirm') : $r('sys.color.alert');
+        return c.configured ? $r('sys.color.confirm') : $r('app.color.desktop_state_error_primary');
       }
     }
     return $r('sys.color.font_tertiary');

@@ -1,0 +1,357 @@
+#!/usr/bin/env node
+/**
+ * 门禁：右坞 / 工作台 1:1 残差（任务 B / 任务 J 第二轮）。
+ *
+ * 真源（dsh-core-0.3.0-rc.2+dshm.40）：
+ *   · dsh-client-ui-dockkit/src/client/components/dockkit.module.css
+ *       :239-250 `.tabStrip`（38 = 10 上内外 + 28 带；左 10 / 右 6；不画底部发丝线）
+ *       :290-315 `.stripTabs`（--dsh-dockkit-strip-fade: 24px）
+ *       :403-420 `.tab`（max-width 170 内容盒 + 左右 10 padding；secondary 13px；radius-sm 8）
+ *       :428-437 `.tabTitle`（mask-image：末端 16px 渐隐）；:443-452 激活/悬停加宽到 30/14（关闭钮压在标题末端 14px 上）
+ *       :456-476 `.tabClose`（20 × 20 命中靶、radius-sm 8）
+ *       :527-530 `.tabActive`（color label-primary + background markdown-tag）
+ *       :535-547 `.tab.tabQuiet`（单窗格唯一不可关闭页签：无激活底、无悬停底、字色 label-primary；
+ *                0,2,0 优先级压过 `.tabActive`）
+ *       :841-849 `.floatTitle`（浮板标题：无 tabActive/tabQuiet，走 `.tabTitle` 基础 16px 渐隐；但浮板走
+ *                玻璃材质 `TabStrip`/`FloatHeader`，原生用不透明底层渐隐会破坏系统材质 ⇒ 保留现状）
+ *   · dsh-client-ui-dockkit/src/client/components/TabPanel.tsx
+ *       :285-288 `quiet = !closable && pane.tabs.length === 1`
+ *   · dsh-client-ui-sidebar-right/src/client/stores.ts
+ *       :68-72 `canCloseTab`：唯一 GUIDE 且为单窗格唯一停靠页签时不可关闭
+ *   · dsh-client-ui-theme/src/styles/design-platform.css
+ *       :57-75 静态中性蓝阶；:275 / :430 `--dsw-alias-markdown-tag` = neutral-bluish-75 / 850
+ *       = rgb(241,243,245) / rgb(44,44,46)
+ *   · dsh-client-ui-dockkit/src/client/engine/constraints.ts
+ *       :10 MAX_DOCK_PANES = 4（嵌套 split 树）；:13 MIN_PANE_FRACTION = 0.12；:19 FLOAT_MIN_SIZE = 220 × 140
+ *      原生为水平两分栏（单 fraction、version 1 偏好、只渲染 panes[0..1]），保持 2 并锁定三处一致性。
+ *   · dshm-native-plugin-surface/lib/client.js:8447-8465 覆盖层只露出 `[data-plugin-config]`，
+ *     原版详情头部（PluginManagerPage.tsx DetailTop 的 chevron + 包名）被隐藏 ⇒ 原生补最小壳。
+ *
+ * 用法：node tools/check-workspace-dock.mjs [--self-test]
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+export const FILES = {
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  dock: 'entry/src/main/ets/desktop/DesktopRightDock.ets',
+  preference: 'entry/src/main/ets/desktop/DesktopRightDockPreference.ets',
+  baseline: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
+  darkTokens: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+  surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
+};
+
+function sliceUntil(text, anchor, stopAnchors) {
+  const at = text.indexOf(anchor);
+  if (at < 0) { return ''; }
+  let end = text.length;
+  for (const stop of stopAnchors) {
+    const next = text.indexOf(stop, at + anchor.length);
+    if (next >= 0 && next < end) { end = next; }
+  }
+  return text.slice(at, end);
+}
+
+export function judge(sources) {
+  const problems = [];
+  const { workspace, dock, preference, baseline, darkTokens, surface } = sources;
+
+  // 1. chip 最大宽 = WebUI 170 内容盒 + 20 padding。
+  if (!/const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;/.test(workspace)) {
+    problems.push('chip 最大宽不是 190（dockkit `.tab` max-width 170 + padding 20）');
+  }
+  // 2. 渐隐带宽 = 24。
+  if (!/const DOCK_TAB_STRIP_FADE: number = 24;/.test(workspace) ||
+    !/\.fadingEdge\(true, \{ fadingEdgeLength: LengthMetrics\.vp\(DOCK_TAB_STRIP_FADE\) \}\)/.test(workspace)) {
+    problems.push('页签条渐隐带宽没有取 24（dockkit --dsh-dockkit-strip-fade）');
+  }
+
+  const tab = sliceUntil(workspace, 'private DockTab(index: number, tab: DesktopDockTab) {',
+    ['\n  @Builder']);
+  if (tab.length === 0) {
+    problems.push('找不到 DockTab（坞页签）');
+  } else {
+    if (!/\.fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)/.test(tab)) {
+      problems.push('chip 字号未取 secondary 档（desktopSecondaryFontSize）');
+    }
+    if (!/\.key\('desktopDockClose-'.*?\)\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)/.test(tab)) {
+      problems.push('关闭按钮命中靶不是 20 × 20');
+    }
+    if (!/\.borderRadius\(8\)\.backgroundColor\(this\.chromeHoverFill\('dockClose-/.test(tab)) {
+      problems.push('关闭按钮圆角不是 radius-sm(8)');
+    }
+    if (!/\.height\(28\)\.borderRadius\(8\)/.test(tab)) {
+      problems.push('chip 外框高度不是 28（dockkit `.tab` 28px 带）');
+    }
+  }
+
+  // 3. 页签条：左 10 / 右 6 / 上 10，且不画底部发丝线。
+  if (!/\.width\('100%'\)\.height\(38\)\.padding\(\{ left: 10, right: 6, top: 10 \}\)/.test(workspace)) {
+    problems.push('页签条内距不是 10/6/10（dockkit `.tabStrip` padding: 10px 6px 0 10px）');
+  }
+  const strip = sliceUntil(workspace, "}.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })",
+    ['\n      Stack() {']);
+  if (strip.length > 0 && /\.border\(/.test(strip)) {
+    problems.push('页签条仍画边框（dockkit 明示 strip 不画线，由 body 自己画）');
+  }
+
+  // 4. PLUGIN 页签标题优先 TabRecord.title。
+  const title = sliceUntil(workspace, 'private dockTabTitle(tab: DesktopDockTab): ResourceStr {',
+    ['\n  private dockTabTitleMaxWidth']);
+  if (title.length === 0) {
+    problems.push('找不到 dockTabTitle');
+  } else if (!/if \(tab\.kind === DesktopDockKind\.PLUGIN\) \{[\s\S]*?return tab\.title\.length > 0 \? tab\.title : \$r\('app\.string\.desktop_native_plugin_dock_title'\);/.test(title)) {
+    problems.push('PLUGIN 页签标题没有先取已打开页签标题、再回退定义标题');
+  }
+
+  // 5. 分栏份额下限 0.12（dockkit MIN_PANE_FRACTION）。
+  if (!/Math\.min\(0\.88, Math\.max\(0\.12, fraction\)\)/.test(dock)) {
+    problems.push('分栏份额夹取不是 0.12–0.88（dockkit MIN_PANE_FRACTION = 0.12）');
+  }
+  // 6. 浮板最小尺寸 220 × 140（dockkit FLOAT_MIN_SIZE）。
+  if (!/Math\.min\(220, maxWidth\)/.test(dock) || !/Math\.min\(140, maxHeight\)/.test(dock)) {
+    problems.push('浮板最小尺寸不是 220 × 140（dockkit FLOAT_MIN_SIZE）');
+  }
+
+  // 7. plugin-config 覆盖层最小壳：标出包名（原版头部被隐）。
+  if (!/this\.pluginConfigMode\(\) && this\.pluginConfigBundle\.trim\(\)\.length > 0/.test(surface) ||
+    !/Text\(this\.pluginConfigBundle\.trim\(\)\)\.key\('desktopPluginStockConfigBundle'\)/.test(surface)) {
+    problems.push('plugin-config 覆盖层缺少包名壳（原版详情面包屑被隐）');
+  }
+
+  // 8. 激活 chip 底色 = WebUI `--dsw-alias-markdown-tag`（neutral-bluish-75 / 850）。
+  const tokenValue = (text, name) => {
+    try {
+      const parsed = JSON.parse(text);
+      const row = (parsed.color ?? []).find((entry) => entry.name === name);
+      return row?.value?.toUpperCase() ?? '';
+    } catch {
+      return '';
+    }
+  };
+  if (tokenValue(baseline, 'desktop_dock_tab_active') !== '#F1F3F5') {
+    problems.push('desktop_dock_tab_active 亮档不是 #F1F3F5（WebUI markdown-tag = neutral-bluish-75 rgb(241,243,245)）');
+  }
+  if (tokenValue(darkTokens, 'desktop_dock_tab_active') !== '#2C2C2E') {
+    problems.push('desktop_dock_tab_active 暗档不是 #2C2C2E（WebUI markdown-tag = neutral-bluish-850 rgb(44,44,46)）');
+  }
+
+  // 9. 标题 16px 末端渐隐（dockkit `.tabTitle` mask-image）与激活字色（`.tabActive` label-primary）。
+  if (!/const DOCK_TAB_TITLE_FADE: number = 16;/.test(workspace)) {
+    problems.push('标题渐隐宽不是 16（dockkit `.tabTitle` mask-image calc(100% - 16px)）');
+  }
+  if (!/\.overlay\(this\.DockTabTitleFade\(index, tab\.id\), \{ align: Alignment\.End \}\)/.test(tab)) {
+    problems.push('chip 标题行没有挂末端渐隐覆盖层');
+  }
+  const fade = sliceUntil(workspace, 'private DockTabTitleFade(index: number, tabId: string) {', ['\n  @Builder']);
+  if (fade.length === 0) {
+    problems.push('找不到 DockTabTitleFade');
+  } else {
+    if (!/linearGradient\(\{ direction: GradientDirection\.Right, colors: \[\s*\[Color\.Transparent, 0\], \[this\.dockTabFadeFill\(index, tabId\), 1\]/.test(fade)) {
+      problems.push('标题渐隐覆盖层不是左透明 → 右 chip 底色的 16px 渐变');
+    }
+    if (!/this\.hoveredChromeButton === 'dockTab-' \+ index \+ '-' \+ tabId/.test(fade) ||
+      !/\[Color\.Transparent, 0\], \[\$r\('app\.color\.desktop_surface_hover'\), 1\]/.test(fade)) {
+      problems.push('悬停 chip 的标题渐隐层没有补上桌面 hover wash');
+    }
+    if (!/\.width\(DOCK_TAB_TITLE_FADE\)\.height\('100%'\)\.hitTestBehavior\(HitTestMode\.None\)\.accessibilityLevel\('no'\)/.test(fade)) {
+      problems.push('标题渐隐覆盖层宽度不是 16 或会拦截命中/进入无障碍树');
+    }
+  }
+  const fadeFill = sliceUntil(workspace, 'private dockTabFadeFill(index: number, tabId: string): ResourceColor {',
+    ['\n  /**']);
+  if (!/if \(this\.rightDock\.panes\[index\]\?\.active === tabId\) \{ return \$r\('app\.color\.desktop_dock_tab_active'\); \}/.test(fadeFill) ||
+    !/if \(this\.dockDropCue === 'pane-' \+ index\) \{ return \$r\('app\.color\.workspace_selection'\); \}/.test(fadeFill) ||
+    !/return \$r\('app\.color\.start_window_background'\);/.test(fadeFill)) {
+    problems.push('标题渐隐层底色没有跟随 chip 实际底色（markdown-tag / 拖拽提示 / 坞底）');
+  }
+  if (!/\.fontColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(tab)) {
+    problems.push('chip 字色没有随激活态/quiet 切到 label-primary（dockkit `.tabActive`/`.tab.tabQuiet`）');
+  }
+
+  // 11. quiet 页签（TabPanel.tsx:285-288 `!closable && pane.tabs.length === 1`，原生即单窗格唯一 GUIDE）：
+  //     dockkit.module.css:535-547 `.tab.tabQuiet` 无激活底、无悬停底、字色恒 label-primary。
+  if (!/private dockTabMayClose\(index: number, tab: DesktopDockTab\): boolean \{\s*return tab\.kind !== DesktopDockKind\.GUIDE \|\| index < 0 \|\| this\.rightDock\.panes\.length > 1 \|\|\s*\(this\.rightDock\.panes\[index\]\?\.tabs\.length \?\? 0\) > 1;/.test(workspace)) {
+    problems.push('dockTabMayClose 判定被改动（quiet 依赖 WebUI canCloseTab：唯一 GUIDE 且单窗格唯一页签不可关闭）');
+  }
+  const quiet = sliceUntil(workspace, 'private dockTabQuiet(index: number, tabId: string): boolean {',
+    ['\n  private ', '\n  @Builder']);
+  if (quiet.length === 0 || !/if \(pane === undefined \|\| pane\.tabs\.length !== 1\) \{ return false; \}/.test(quiet) ||
+    !/return tab\.id === tabId && !this\.dockTabMayClose\(index, tab\);/.test(quiet)) {
+    problems.push('dockTabQuiet 未按 TabPanel.tsx:286-288 以“单页签 + 不可关闭”判定 quiet');
+  }
+  if (!/\.backgroundColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id && !this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_dock_tab_active'\) : Color\.Transparent\)/.test(tab)) {
+    problems.push('quiet 页签仍铺激活底（dockkit.module.css:535-547 `.tab.tabQuiet { background: transparent }`）');
+  }
+  if (!/\.backgroundColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*Color\.Transparent : this\.chromeHoverFill\('dockTab-'/.test(tab)) {
+    problems.push('quiet 页签未抑制悬停 wash（dockkit.module.css:541-547 `.tab.tabQuiet:hover { background: transparent }`）');
+  }
+  if (fadeFill.indexOf('if (this.dockTabQuiet(index, tabId)) {') < 0 ||
+    !/if \(this\.dockTabQuiet\(index, tabId\)\) \{\s*return this\.dockDropCue === 'pane-' \+ index \?\s*\$r\('app\.color\.workspace_selection'\) :\s*\$r\('app\.color\.start_window_background'\);\s*\}/.test(fadeFill)) {
+    problems.push('quiet 页签标题渐隐底色没有落在坞底/拖拽提示（无激活底）');
+  }
+  if (fadeFill.indexOf('if (this.dockTabQuiet(index, tabId)) {') >= 0 &&
+    fadeFill.indexOf('if (this.dockTabQuiet(index, tabId)) {') >
+    fadeFill.indexOf("if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.desktop_dock_tab_active'); }")) {
+    problems.push('quiet 页签渐隐底色分支必须排在激活底分支之前');
+  }
+  if (!/if \(!this\.dockTabQuiet\(index, tabId\) &&\s*this\.rightDock\.panes\[index\]\?\.active !== tabId &&\s*this\.hoveredChromeButton === 'dockTab-' \+ index \+ '-' \+ tabId\)/.test(fade)) {
+    problems.push('quiet 页签标题渐隐层仍叠悬停 wash（dockkit.module.css:541-547 quiet hover 无底色）');
+  }
+
+  // 12. 浮板标题：WebUI `.floatTitle`（FloatLayer.tsx:326 + dockkit.module.css:841-849）仍走 `.tabTitle` 基础 16px 渐隐，
+  //     但原生浮板头部承载 `controlMaterial()` 玻璃材质，`DockTabTitleFade` 的不透明底色覆盖层会压住玻璃 ⇒ 保留现状。
+  const floatPane = sliceUntil(workspace, 'private FloatingDockPane(panel: DesktopDockFloat) {', ['\n  @Builder']);
+  if (floatPane.length === 0) {
+    problems.push('找不到 FloatingDockPane（浮板外壳）');
+  } else {
+    if (!/\.systemMaterial\(controlMaterial\(\)\)/.test(floatPane)) {
+      problems.push('浮板头部不再使用 controlMaterial() 玻璃材质（沉浸光感不得删除）');
+    }
+    if (/DockTabTitleFade/.test(floatPane)) {
+      problems.push('浮板标题叠加了不透明 DockTabTitleFade 覆盖层（会压住 controlMaterial 玻璃材质）');
+    }
+  }
+
+  // 10. 分栏上限保持 2：偏好恢复 / 模型拆分 / 宿主渲染三处一致（MAX_DOCK_PANES=4 需嵌套 split 树，原生为单 fraction 两分栏）。
+  if (!/if \(rows\.length > 2\) \{ return layout; \}/.test(preference) ||
+    !/fraction: panes\.length === 2 \? layout\.fraction : 0\.5/.test(preference)) {
+    problems.push('右坞偏好恢复/保存不再统一按两分栏处理（4 分栏需完整 split 树与迁移，不能半套）');
+  }
+  if (!/if \(layout\.panes\.length > 1\) \{ return layout; \}/.test(dock) ||
+    !/if \(layout\.panes\.length !== 2 \|\| target < 0 \|\| target > 1\) \{ return layout; \}/.test(dock)) {
+    problems.push('分栏模型护栏被改动（desktopDockSplit / desktopDockMerge 仅支持两栏）');
+  }
+  if (!/if \(this\.rightDock\.panes\.length === 2\) \{\s*this\.DockResizeHandle\(true\)\s*this\.DockPane\(1\)/.test(workspace)) {
+    problems.push('右坞宿主不再只渲染两条水平分栏');
+  }
+
+  return problems;
+}
+
+export function loadSources(root = ROOT) {
+  return {
+    workspace: readFileSync(join(root, FILES.workspace), 'utf8'),
+    dock: readFileSync(join(root, FILES.dock), 'utf8'),
+    preference: readFileSync(join(root, FILES.preference), 'utf8'),
+    baseline: readFileSync(join(root, FILES.baseline), 'utf8'),
+    darkTokens: readFileSync(join(root, FILES.darkTokens), 'utf8'),
+    surface: readFileSync(join(root, FILES.surface), 'utf8'),
+  };
+}
+
+function mutate(sources, file, from, to) {
+  assert.ok(sources[file].includes(from), `变异锚点不存在：${file} :: ${from}`);
+  return { ...sources, [file]: sources[file].replace(from, to) };
+}
+
+function selfTest(sources) {
+  const arms = [
+    ['chip 最大宽回 126', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;', 'const DOCK_TAB_TITLE_MAX_WIDTH: number = 126;')],
+    ['渐隐带宽回 32', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_STRIP_FADE: number = 24;', 'const DOCK_TAB_STRIP_FADE: number = 32;')],
+    ['关闭靶回 20 × 24', () => mutate(sources, 'workspace',
+      'width(DOCK_TAB_CLOSE_WIDTH).height(DOCK_TAB_CLOSE_WIDTH)',
+      'width(DOCK_TAB_CLOSE_WIDTH).height(24)')],
+    ['关闭钮圆角回 6', () => mutate(sources, 'workspace',
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-",
+      ".borderRadius(6).backgroundColor(this.chromeHoverFill('dockClose-")],
+    ['chip 高度回 30', () => mutate(sources, 'workspace',
+      ".height(28).borderRadius(8)\n      .border({ width: { left: DOCK_TAB_START_BORDER }",
+      ".height(30).borderRadius(8)\n      .border({ width: { left: DOCK_TAB_START_BORDER }")],
+    ['页签条内距丢上 10', () => mutate(sources, 'workspace',
+      ".width('100%').height(38).padding({ left: 10, right: 6, top: 10 })",
+      ".width('100%').height(38).padding({ left: 10, right: 6 })")],
+    ['页签条回画底部发丝线', () => mutate(sources, 'workspace',
+      "}.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })\n        .backgroundColor(",
+      "}.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })\n        .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })\n        .backgroundColor(")],
+    ['PLUGIN 标题丢 TabRecord.title', () => mutate(sources, 'workspace',
+      'return tab.title.length > 0 ? tab.title : $r(\'app.string.desktop_native_plugin_dock_title\');',
+      'return $r(\'app.string.desktop_native_plugin_dock_title\');')],
+    ['分栏份额回 0.2', () => mutate(sources, 'dock',
+      'Math.min(0.88, Math.max(0.12, fraction))', 'Math.min(0.8, Math.max(0.2, fraction))')],
+    ['浮板最小宽回 240', () => mutate(sources, 'dock',
+      'Math.min(220, maxWidth)', 'Math.min(240, maxWidth)')],
+    ['浮板最小高回 180', () => mutate(sources, 'dock',
+      'Math.min(140, maxHeight)', 'Math.min(180, maxHeight)')],
+    ['覆盖层丢包名壳', () => mutate(sources, 'surface',
+      "Text(this.pluginConfigBundle.trim()).key('desktopPluginStockConfigBundle')",
+      "Text(this.pluginConfigBundle.trim()).key('desktopPluginStockConfigBundleX')")],
+    ['亮档激活底偏离 markdown-tag', () => mutate(sources, 'baseline',
+      '{ "name": "desktop_dock_tab_active", "value": "#F1F3F5" }',
+      '{ "name": "desktop_dock_tab_active", "value": "#ECEEF0" }')],
+    ['暗档激活底偏离 markdown-tag', () => mutate(sources, 'darkTokens',
+      '{ "name": "desktop_dock_tab_active", "value": "#2C2C2E" }',
+      '{ "name": "desktop_dock_tab_active", "value": "#2D2D2E" }')],
+    ['标题渐隐宽回 12', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_TITLE_FADE: number = 16;', 'const DOCK_TAB_TITLE_FADE: number = 12;')],
+    ['标题渐隐方向反转', () => mutate(sources, 'workspace',
+      '[Color.Transparent, 0], [this.dockTabFadeFill(index, tabId), 1]',
+      '[this.dockTabFadeFill(index, tabId), 0], [Color.Transparent, 1]')],
+    ['标题渐隐层拦截命中', () => mutate(sources, 'workspace',
+      ".width(DOCK_TAB_TITLE_FADE).height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no')",
+      ".width(DOCK_TAB_TITLE_FADE).height('100%')")],
+    ['标题渐隐层活动态底色回退', () => mutate(sources, 'workspace',
+      "if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.desktop_dock_tab_active'); }",
+      "if (this.rightDock.panes[index]?.active === tabId) { return $r('app.color.start_window_background'); }")],
+    ['激活 chip 字色回退 secondary', () => mutate(sources, 'workspace',
+      "$r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
+      "$r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_secondary'))")],
+    ['偏好恢复放行超过两栏', () => mutate(sources, 'preference',
+      'if (rows.length > 2) { return layout; }', 'if (rows.length > 4) { return layout; }')],
+    ['分栏模型放行超过两栏', () => mutate(sources, 'dock',
+      'if (layout.panes.length > 1) { return layout; }', 'if (layout.panes.length > 3) { return layout; }')],
+    ['右坞宿主渲染第三栏但无模型支持', () => mutate(sources, 'workspace',
+      'if (this.rightDock.panes.length === 2) {\n          this.DockResizeHandle(true)\n          this.DockPane(1)',
+      'if (this.rightDock.panes.length === 3) {\n          this.DockResizeHandle(true)\n          this.DockPane(1)')],
+    ['quiet 判定放开多页签窗格', () => mutate(sources, 'workspace',
+      'if (pane === undefined || pane.tabs.length !== 1) { return false; }',
+      'if (pane === undefined || pane.tabs.length < 1) { return false; }')],
+    ['quiet 判定丢不可关闭条件', () => mutate(sources, 'workspace',
+      'return tab.id === tabId && !this.dockTabMayClose(index, tab);',
+      'return tab.id === tabId;')],
+    ['quiet 页签回铺激活底', () => mutate(sources, 'workspace',
+      '.backgroundColor(this.rightDock.panes[index]?.active === tab.id && !this.dockTabQuiet(index, tab.id) ?',
+      '.backgroundColor(this.rightDock.panes[index]?.active === tab.id ?')],
+    ['quiet 页签回铺悬停 wash', () => mutate(sources, 'workspace',
+      '.backgroundColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?',
+      '.backgroundColor(this.rightDock.panes[index]?.active === tab.id ?')],
+    ['quiet 页签字色回退 secondary', () => mutate(sources, 'workspace',
+      '.fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?',
+      '.fontColor(this.rightDock.panes[index]?.active === tab.id ?')],
+    ['quiet 渐隐底色回激活底', () => mutate(sources, 'workspace',
+      "if (this.dockTabQuiet(index, tabId)) {\n      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :\n        $r('app.color.start_window_background');\n    }",
+      "if (this.dockTabQuiet(index, tabId)) {\n      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :\n        $r('app.color.desktop_dock_tab_active');\n    }")],
+    ['quiet 渐隐层叠悬停 wash', () => mutate(sources, 'workspace',
+      'if (!this.dockTabQuiet(index, tabId) &&\n        this.rightDock.panes[index]?.active !== tabId &&',
+      'if (this.rightDock.panes[index]?.active !== tabId &&')],
+    ['浮板头部丢玻璃材质', () => mutate(sources, 'workspace',
+      '.systemMaterial(controlMaterial())\n          .border({ width: { bottom: 0.5 }',
+      '.systemMaterial(undefined)\n          .border({ width: { bottom: 0.5 }')],
+    ['浮板标题叠不透明渐隐覆盖层', () => mutate(sources, 'workspace',
+      ".backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)",
+      ".overlay(this.DockTabTitleFade(-1, panel.tab.id), { align: Alignment.End })\n          .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)")],
+  ];
+  let bad = 0;
+  for (const [name, run] of arms) {
+    const problems = judge(run());
+    console.log(`  ${problems.length ? '通过' : '失败'}：${name}（${problems.length} 项命中）`);
+    if (!problems.length) { bad++; }
+  }
+  return bad;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const sources = loadSources();
+  const problems = judge(sources);
+  console.log('== 右坞 / 工作台 1:1 残差 ==');
+  for (const problem of problems) { console.error('失败：' + problem); }
+  const bad = process.argv.includes('--self-test') ? selfTest(sources) : 0;
+  if (problems.length || bad) { process.exit(1); }
+  console.log('通过：chip 尺寸/标题/激活底与字色/末端渐隐、页签条内距与渐隐、分栏份额与两栏一致性、浮板最小尺寸、plugin-config 包名壳均已对齐。');
+}

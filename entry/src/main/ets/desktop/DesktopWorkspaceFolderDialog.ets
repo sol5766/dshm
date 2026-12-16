@@ -1,3 +1,4 @@
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { Fs, Radius } from 'appstate';
 @Component
 export struct DesktopWorkspaceFolderDialog {
@@ -17,12 +18,17 @@ export struct DesktopWorkspaceFolderDialog {
           .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Text(this.message).key('desktopWorkspaceFolderErrorMessage').fontSize(Fs.SECONDARY).lineHeight(22)
-        .fontColor($r('app.color.workspace_status_error')).width('100%')
+        .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_workspace_picker_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopWorkspaceFolderErrorCancel').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_workspace_picker_retry')).key('desktopWorkspaceFolderErrorRetry')
-          .enabled(this.retryEnabled).onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
+        // WebUI WorkspacePicker.tsx:251-254：取消 outline、重试 primary。
+        DesktopDialogButton({
+          label: $r('app.string.desktop_workspace_picker_cancel'), variant: DesktopDialogButtonVariant.OUTLINE,
+          buttonKey: 'desktopWorkspaceFolderErrorCancel', activate: this.onClose
+        })
+        DesktopDialogButton({
+          label: $r('app.string.desktop_workspace_picker_retry'), variant: DesktopDialogButtonVariant.PRIMARY,
+          isDisabled: !this.retryEnabled, buttonKey: 'desktopWorkspaceFolderErrorRetry', activate: this.onRetry
+        })
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

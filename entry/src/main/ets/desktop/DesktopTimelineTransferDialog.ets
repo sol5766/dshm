@@ -3,6 +3,7 @@ import { desktopTimelinePercent } from './DesktopTimelinePreferences';
 import { previewDesktopTimelineCheckpoint } from './DesktopTimelineCheckpoint';
 import type { DesktopTimelineCheckpointPreview } from './DesktopTimelineCheckpoint';
 import { pickDesktopTimelineCheckpoint } from './DesktopTimelineTransferIO';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { controlMaterial } from 'platform';
 import { Fs } from 'appstate';
 
@@ -115,8 +116,11 @@ export struct DesktopTimelineTransferDialog {
       Text($r('app.string.desktop_timeline_import_tree')).fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600).width('100%')
       Text($r('app.string.desktop_timeline_transfer_hint')).fontSize(Fs.COMPACT)
         .fontColor($r('sys.color.font_secondary')).width('100%')
-      Button($r('app.string.desktop_timeline_transfer_choose'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopTimelineTransferChoose').enabled(!this.busy).onClick((): void => { this.choose(); }).hoverEffect(HoverEffect.Auto)
+      DesktopDialogButton({
+        label: $r('app.string.desktop_timeline_transfer_choose'), variant: DesktopDialogButtonVariant.OUTLINE,
+        isDisabled: this.busy, buttonKey: 'desktopTimelineTransferChoose',
+        activate: (): void => { this.choose(); }
+      })
       if (this.preview !== undefined) {
         Column({ space: 5 }) {
           Text(this.preview?.title ?? '').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
@@ -151,16 +155,22 @@ export struct DesktopTimelineTransferDialog {
       }
       if (this.error) {
         Text(this.error).key('desktopTimelineTransferError').fontSize(Fs.COMPACT).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       }
       Row({ space: 8 }) {
         Blank()
         if (this.busy) { LoadingProgress().width(18).height(18) }
-        Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineTransferCancel').enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_timeline_import_tree')).key('desktopTimelineTransferConfirm')
-          .enabled(!this.busy && this.preview !== undefined && !this.running)
-          .onClick((): void => { this.commitImport(); }).hoverEffect(HoverEffect.Auto)
+        // WebUI TreeTransfer.tsx:157-167：取消是 ghost，导入确认是 primary。
+        DesktopDialogButton({
+          label: $r('app.string.desktop_timeline_discussion_cancel'), variant: DesktopDialogButtonVariant.GHOST,
+          isDisabled: this.busy, buttonKey: 'desktopTimelineTransferCancel', activate: this.onClose
+        })
+        DesktopDialogButton({
+          label: $r('app.string.desktop_timeline_import_tree'), variant: DesktopDialogButtonVariant.PRIMARY,
+          isDisabled: this.busy || this.preview === undefined || this.running,
+          buttonKey: 'desktopTimelineTransferConfirm',
+          activate: (): void => { this.commitImport(); }
+        })
       }.width('100%')
     }.key('desktopTimelineTransfer').width('100%')
       .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)

@@ -4,9 +4,9 @@
  * The reference draws every right-click menu with `dsh-client-ui-primitives/src/Menu.module.css`:
  *  - row: min-height 34, padding 6/8, gap 6, radius 12, font 13/20, label-primary (:205-220);
  *  - leading icon 14 (:284-298);
- *  - danger: label and icon in state-error-primary (:348-360);
- *  - group hairline: 0.5 high, margin 3 8 (:377-381);
- *  - heading: 11/16, tertiary, padding 5/8/2 (MenuGroup.module.css:15-29).
+ *  - danger: label and icon in state-error-primary (:352-364);
+ *  - group hairline: 0.5 high, margin 3 8, border-l2 (:381-385);
+ *  - heading: 11/16/500, tertiary, padding 4/7/2 (MenuGroup.module.css:19-29).
  *
  * `MenuItem`'s own content is not styleable (its text keeps the system size), so each row is a
  * `MenuItem(CustomBuilder)` with the row drawn here. The separator is drawn at the top of the
@@ -18,7 +18,7 @@ import { Fs, Radius } from 'appstate';
 export interface DesktopMenuEntry extends MenuElement {
   /** Destructive row: the label and its icon use the error token. */
   danger?: boolean;
-  /** Baked error-token variant of `icon`; without it a danger row keeps the neutral artwork. */
+  /** Baked error-token variant of `icon`; danger rows tint either artwork to state-error-primary. */
   dangerIcon?: ResourceStr;
   /** Draw the group hairline above this row, like the reference's `separatorBefore`. */
   separatorBefore?: boolean;
@@ -26,7 +26,7 @@ export interface DesktopMenuEntry extends MenuElement {
 
 @Builder
 export function DesktopMenuSeparator() {
-  Divider().width('100%').strokeWidth(0.5).color($r('app.color.workspace_border'))
+  Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
     .margin({ left: 8, right: 8, top: 3, bottom: 3 })
 }
 
@@ -35,7 +35,7 @@ export function DesktopMenuSeparator() {
 export function DesktopMenuHeading(text: ResourceStr) {
   Text(text).width('100%').fontSize(Fs.MICRO).lineHeight(16).fontWeight(500)
     .fontColor($r('sys.color.font_tertiary'))
-    .padding({ left: 8, right: 8, top: 5, bottom: 2 })
+    .padding({ left: 7, right: 7, top: 4, bottom: 2 })
 }
 
 /**
@@ -69,14 +69,22 @@ export struct DesktopMenuRow {
       Row({ space: 6 }) {
         if (this.icon !== undefined) {
           // 描线图标不能用 fillColor：它会覆盖 SVG 根 fill，把线条图标整块涂成实心剪影
-          // （2026-12-07 `82bd3a2` / `7e5ab89` 已按同一口径清理过其它调用点）。颜色走烘焙资源。
-          Image(this.danger && this.dangerIcon !== undefined ? this.dangerIcon : this.icon)
-            .width(14).height(14).supportSvg2(true).draggable(false)
-            .accessibilityLevel('no')
+          // （2026-12-07 `82bd3a2` / `7e5ab89` 已按同一口径清理过其它调用点）。
+          // 危险行 `.danger .itemIcon` 取 state-error-primary；预着色 media 也统一用整图
+          // colorFilter 着色到语义令牌（同侧栏工作区图标先例），避免烘焙旧错误色。
+          if (this.danger) {
+            Image(this.dangerIcon !== undefined ? this.dangerIcon : this.icon)
+              .width(14).height(14).supportSvg2(true).draggable(false)
+              .colorFilter($r('app.color.desktop_state_error_primary'))
+              .accessibilityLevel('no')
+          } else {
+            Image(this.icon).width(14).height(14).supportSvg2(true).draggable(false)
+              .accessibilityLevel('no')
+          }
         }
         Text(this.label).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
-          .fontColor(this.danger ? $r('app.color.workspace_status_error') : $r('sys.color.font_primary'))
+          .fontColor(this.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
         if (this.endIcon !== undefined) {
           Image(this.endIcon).width(14).height(14).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')

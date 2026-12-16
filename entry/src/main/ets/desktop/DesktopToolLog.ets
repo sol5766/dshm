@@ -74,6 +74,8 @@ export interface DesktopProcessGroup {
   turn: number;
   version: string;
   steps: DesktopToolStep[];
+  /** 只读派生：该组所属回合是否已收到 turn/end（对应 WebUI group.data.closed）。 */
+  closed?: boolean;
 }
 
 export function desktopToolTranscriptItem(sessionId: string, group: DesktopProcessGroup,
@@ -81,7 +83,8 @@ export function desktopToolTranscriptItem(sessionId: string, group: DesktopProce
   if (steps.length === 0) { return undefined; }
   const first = steps[0];
   return { id: `process:${sessionId}:${first.id}`, sequence: first.sequence, process: {
-    id: first.id, sequence: first.sequence, turn: group.turn, version: group.version, steps: steps
+    id: first.id, sequence: first.sequence, turn: group.turn, version: group.version, steps: steps,
+    closed: group.closed === true
   } };
 }
 
@@ -93,6 +96,7 @@ export function mergeDesktopToolTranscriptItems(previous: DesktopTranscriptItem 
   if (tail === undefined || process === undefined || tail.turn !== process.turn) { return false; }
   tail.version += ':' + process.version;
   for (const step of process.steps) { tail.steps.push(step); }
+  if (process.closed === true) { tail.closed = true; }
   return true;
 }
 
@@ -106,13 +110,11 @@ function timestamp(row: ToolEntry): number { return row.start >= 0 ? row.start :
 export class DesktopToolLog {
   private readonly entries: Map<string, ToolEntry> = new Map();
   private readonly closed: Set<number> = new Set();
-  private readonly pendingGroupTurns: Set<number> = new Set();
   private cachedGroups?: DesktopProcessGroup[];
 
   clear(): void {
     this.entries.clear();
     this.closed.clear();
-    this.pendingGroupTurns.clear();
     this.cachedGroups = undefined;
   }
 
@@ -135,7 +137,8 @@ export class DesktopToolLog {
     if (type === 'turn/end' && turn > 0) {
       if (!this.closed.has(turn)) {
         this.closed.add(turn);
-        if (this.pendingGroupTurns.has(turn)) { this.cachedGroups = undefined; }
+        // 组头图标/详情读 `closed`，缓存组必须重算一次（复用的完成叶子在下面刷新字段）。
+        this.cachedGroups = undefined;
       }
       return false;
     }
@@ -286,7 +289,6 @@ export class DesktopToolLog {
 
   groups(): DesktopProcessGroup[] {
     if (this.cachedGroups !== undefined) { return this.cachedGroups; }
-    this.pendingGroupTurns.clear();
     const rows = Array.from(this.entries.values()).sort((a: ToolEntry, b: ToolEntry): number => timestamp(a) - timestamp(b));
     const children: Map<string, ToolEntry[]> = new Map();
     for (const entry of rows) {
@@ -305,6 +307,7 @@ export class DesktopToolLog {
         !children.has(root.id)) {
         // Completed ordinary leaf: no pending or cordis contribution, so the group is order-safe.
         seen.add(root.id);
+        cached.closed = this.closed.has(root.turn);
         groups.push(cached);
         continue;
       }
@@ -313,10 +316,9 @@ export class DesktopToolLog {
       this.attach(root, 0, root.turn, root.step, children, seen, steps, stamps);
       if (steps.length > 0) {
         const group: DesktopProcessGroup = { id: root.id, sequence: timestamp(root), turn: root.turn,
-          version: stamps.join('|'), steps: steps };
+          version: stamps.join('|'), steps: steps, closed: this.closed.has(root.turn) };
         groups.push(group);
         for (const step of steps) {
-          if (step.resultSequence < 0 && !step.interrupted) { this.pendingGroupTurns.add(root.turn); }
           if (step.cordis === undefined) { continue; }
           const key = desktopCordisRunKey(step.cordis);
           if (key) {

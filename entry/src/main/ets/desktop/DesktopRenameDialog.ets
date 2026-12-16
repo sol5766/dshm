@@ -3,6 +3,7 @@ import { desktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -106,17 +107,22 @@ export struct DesktopRenameDialog {
       if (this.duplicate()) {
         Text(desktopWorkspaceActionName(this.labels().duplicate, this.draft.trim()))
           .key('desktopWorkspaceRenameDuplicate').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
-          .fontColor($r('app.color.workspace_status_error')).margin({ top: 8 })
+          .fontColor($r('app.color.desktop_state_error_primary')).margin({ top: 8 })
       }
       if (this.problem) {
         Text(this.problem).key('desktopWorkspaceRenameProblem').fontSize(Fs.CAPTION).lineHeight(18).width('100%')
-          .fontColor($r('app.color.workspace_status_error')).margin({ top: 8 })
+          .fontColor($r('app.color.desktop_state_error_primary')).margin({ top: 8 })
       }
       Row({ space: 8 }) {
-        Button(this.labels().cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopWorkspaceRenameCancel').enabled(!this.pending).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
-        Button(this.menuLabels().rename).key('desktopWorkspaceRenameConfirm')
-          .enabled(this.ready()).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
+        DesktopDialogButton({
+          label: this.labels().cancel, variant: DesktopDialogButtonVariant.OUTLINE,
+          isDisabled: this.pending, buttonKey: 'desktopWorkspaceRenameCancel', activate: this.onCancel
+        })
+        DesktopDialogButton({
+          label: this.menuLabels().rename, variant: DesktopDialogButtonVariant.PRIMARY,
+          isDisabled: !this.ready(), buttonKey: 'desktopWorkspaceRenameConfirm',
+          activate: (): void => { this.submit(); }
+        })
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

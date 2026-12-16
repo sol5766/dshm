@@ -193,6 +193,48 @@ function hasReasoning(item: DesktopTranscriptItem): boolean {
     block.text.trim().length > 0) ?? ((item.message?.reasoning.length ?? 0) > 0 || item.message?.kind === TrajectoryKind.REASONING));
 }
 
+const transcriptReasoningItems = new WeakMap<DesktopTranscriptItem, boolean>();
+const transcriptResponseItems = new WeakMap<DesktopTranscriptItem, boolean>();
+
+/** reasoning 块存在性（refreshTranscript 逐行分类一次；按已结算 item 实例缓存，强制重投影不重扫）。 */
+export function desktopTranscriptItemHasReasoningBlocks(item: DesktopTranscriptItem | undefined): boolean {
+  if (item === undefined) { return false; }
+  const cached = transcriptReasoningItems.get(item);
+  if (cached !== undefined) { return cached; }
+  const blocks = item.assistantBlocks;
+  if (blocks === undefined) { return false; }
+  let result = false;
+  for (let index = 0; index < blocks.length; index++) {
+    if (blocks[index].kind === 'reasoning') { result = true; break; }
+  }
+  transcriptReasoningItems.set(item, result);
+  return result;
+}
+
+/**
+ * 是否属于 assistant response 段（WebUI ChatView.module.css:111-118 / assistant-content.ts:9-15；
+ * 原生把 turn-tail 也计为响应）。按 item 实例缓存，行构建上下 margin 只分类一次。
+ */
+export function desktopTranscriptItemIsResponse(item: DesktopTranscriptItem | undefined): boolean {
+  if (item === undefined) { return false; }
+  const cached = transcriptResponseItems.get(item);
+  if (cached !== undefined) { return cached; }
+  let result = item.replyTail !== undefined;
+  if (!result) {
+    const blocks = item.assistantBlocks;
+    if (blocks !== undefined) {
+      for (let index = 0; index < blocks.length; index++) {
+        const block = blocks[index];
+        if (block.kind !== 'reasoning' && (block.kind !== 'text' || block.text.trim().length > 0)) { result = true; break; }
+      }
+    } else {
+      result = item.message?.speaker === Speaker.ASSISTANT && (item.message?.body.trim().length ?? 0) > 0;
+    }
+  }
+  transcriptResponseItems.set(item, result);
+  return result;
+}
+
 function keepVisible(item: DesktopTranscriptItem): boolean {
   return (item.attachments?.length ?? 0) > 0 || item.plan !== undefined || item.artifacts !== undefined ||
     item.cordis !== undefined || item.command !== undefined || item.workflow !== undefined || item.replyTail !== undefined ||

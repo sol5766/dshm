@@ -160,12 +160,14 @@ export struct DesktopCompactionRow {
       }.width(this.bodySize + 2).justifyContent(FlexAlign.Center).margin({ right: 6 })
       Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
         .fontColor(this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
-      Circle({ width: 2, height: 2 }).fill($r('sys.color.font_tertiary')).margin({ left: 8, right: 8 })
+      // MessageItem.module.css:170-177 `.compactionSep` 取 --dsw-alias-label-caption。
+      Circle({ width: 2, height: 2 }).fill($r('app.color.desktop_surface_label_caption')).margin({ left: 8, right: 8 })
         .accessibilityLevel('no')
       Text(this.summary()).key('desktopCompactionSummary-' + this.row.id)
         .fontSize(desktopSecondaryFontSize(this.bodySize))
         .fontFamily(this.fontFamily).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
-        .fontColor(this.failed() ? $r('app.color.workspace_status_error')
+        // 失败摘要取 state-error-primary（CommandStatusRow.module.css:33-36；MessageItem.module.css:277-281）。
+        .fontColor(this.failed() ? $r('app.color.desktop_state_error_primary')
           : this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
     }.width('100%').height(this.bodySize + 10).alignItems(VerticalAlign.Center)
   }
@@ -214,8 +216,9 @@ export struct DesktopCompactionRow {
       }
       if (this.expanded && this.details() !== undefined) {
         Scroll() {
+          // CommandStatusRow.module.css:33-36 `.body[data-error]` 取 state-error-primary。
           Text(this.details()).key('desktopCompactionOutput-' + this.row.id).fontSize(this.bodySize - 2)
-            .fontFamily(this.codeFamily).fontColor(this.failed() ? $r('app.color.workspace_status_error') :
+            .fontFamily(this.codeFamily).fontColor(this.failed() ? $r('app.color.desktop_state_error_primary') :
               $r('sys.color.font_primary')).width('100%')
             .copyOption(CopyOptions.LocalDevice)
         }.constraintSize({ maxHeight: 260 }).width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
@@ -224,8 +227,9 @@ export struct DesktopCompactionRow {
           .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('sys.color.comp_divider'))
       }
       if (this.failure !== undefined) {
+        // CompactionItem.tsx:103 `<p role="alert">` 无错误配色（继承正文 label-primary），不借 state-error-primary。
         Text(this.failure).key('desktopCompactionFailure-' + this.row.id).fontSize(this.bodySize - 1)
-          .fontFamily(this.fontFamily).fontColor($r('app.color.workspace_status_error'))
+          .fontFamily(this.fontFamily).fontColor($r('sys.color.font_primary'))
           .width('100%').accessibilityLevel('yes')
       }
     }.key('desktopCompactionMarker-' + this.row.id).width('100%').padding({ top: 2, bottom: 2 })

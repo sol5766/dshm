@@ -87,7 +87,7 @@ function readAll() {
   const sources = {};
   for (const [key, relative] of Object.entries(FILES)) {
     const path = join(ROOT, relative);
-    sources[key] = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    sources[key] = existsSync(path) ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n') : '';
   }
   return sources;
 }
@@ -139,6 +139,39 @@ function methodBody(source, signature) {
 
 function methodByName(source, name) {
   return methodBody(source, `private ${name}(`);
+}
+
+/** 从 `(` 起圆括号配平（跳过字符串与注释），返回结束下标。 */
+function parenEnd(source, openAt) {
+  let depth = 0;
+  let quote = '';
+  let lineComment = false;
+  let blockComment = false;
+  let escaped = false;
+  for (let i = openAt; i < source.length; i += 1) {
+    const char = source[i];
+    const next = source[i + 1];
+    if (lineComment) {
+      if (char === '\n') lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (char === '*' && next === '/') { blockComment = false; i += 1; }
+      continue;
+    }
+    if (quote !== '') {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === quote) quote = '';
+      continue;
+    }
+    if (char === '/' && next === '/') { lineComment = true; i += 1; continue; }
+    if (char === '/' && next === '*') { blockComment = true; i += 1; continue; }
+    if (char === '\'' || char === '"' || char === '`') { quote = char; continue; }
+    if (char === '(') depth += 1;
+    else if (char === ')' && --depth === 0) return i + 1;
+  }
+  return -1;
 }
 
 /** 把字典模块按 TS strip 后真跑起来，拿到解析函数与表本身。 */
@@ -750,20 +783,53 @@ export function collectProblems(sources = readAll(), web = undefined) {
     if (!general.includes('@Prop sourceOwner: string = "";') && !general.includes("@Prop sourceOwner: string = '';")) {
       problems.push('SettingsGeneral 没有接收 Host/账号来源令牌');
     }
-    const rowAt = general.indexOf('SettingRow({');
-    const rowBlock = rowAt < 0 ? '' : general.slice(rowAt, rowAt + 900);
-    if (!rowBlock.includes("locale: item.key === 'ui-chat.linkOpening' ? this.settingsLocale() : 'zh',")) {
-      problems.push('SettingsGeneral 没有只把实时语言传给链接打开方式行');
+    // 链接行由 SettingsGeneral 里遍历 chatPreferenceItems('ui-chat.linkOpening') 的
+    // ForEach 单独渲染（不再走通用分组循环），所以语言 / 来源令牌 / 稳定 key 都要在这个
+    // 独立渲染点里核对；不绑定具体 @Builder 名称，避免渲染块拆分时报错漂移。
+    const chatPreferenceBody = methodBody(general, 'private chatPreferenceItems(key: string)');
+    if (!chatPreferenceBody.includes('item.key === key')) {
+      problems.push('chatPreferenceItems 没有按稳定 item.key 过滤链接行');
     }
-    if (!rowBlock.includes("sourceOwner: item.key === 'ui-chat.linkOpening' ? this.linkSourceOwner() : '',")) {
-      problems.push('SettingsGeneral 没有只把来源令牌传给链接打开方式行');
+    if (!chatPreferenceBody.includes('usesTranscriptRows(')) {
+      problems.push('chatPreferenceItems 没有复用 usesTranscriptRows 的群组归属判据');
+    }
+    const linkForEachAt = general.indexOf("ForEach(this.chatPreferenceItems('ui-chat.linkOpening')");
+    let rowBlock = '';
+    if (linkForEachAt >= 0) {
+      const openAt = general.indexOf('(', linkForEachAt);
+      const end = openAt < 0 ? -1 : parenEnd(general, openAt);
+      if (end > openAt) rowBlock = general.slice(openAt + 1, end);
+    }
+    if (rowBlock.length === 0) {
+      problems.push('SettingsGeneral 没有单独渲染链接打开方式行（ForEach chatPreferenceItems(ui-chat.linkOpening)）');
+    } else {
+      if (!rowBlock.includes('SettingRow({')) {
+        problems.push('链接打开方式行的独立渲染点没有使用 SettingRow');
+      }
+      if (!rowBlock.includes('preferenceRow: true,')) {
+        problems.push('链接打开方式行没有走 PreferenceRow 变体');
+      }
+      if (!rowBlock.includes('locale: this.settingsLocale(),') &&
+        !rowBlock.includes("locale: key === 'ui-chat.linkOpening' ? this.settingsLocale() : 'zh',")) {
+        problems.push('SettingsGeneral 没有只把实时语言传给链接打开方式行');
+      }
+      if (!rowBlock.includes('sourceOwner: this.linkSourceOwner(),') &&
+        !rowBlock.includes("sourceOwner: key === 'ui-chat.linkOpening' ? this.linkSourceOwner() : '',")) {
+        problems.push('SettingsGeneral 没有只把来源令牌传给链接打开方式行');
+      }
+      if (!rowBlock.includes('}, (item: SettingItem): string => item.key)')) {
+        problems.push('链接行 ForEach key 不是稳定的 item.key');
+      }
+      if (rowBlock.includes('JSON.stringify(item)')) {
+        problems.push('链接行 key 仍会被 JSON.stringify(item) 变化销毁');
+      }
     }
     const linkOwnerBody = methodBody(general, 'private linkSourceOwner(): string');
     if (!linkOwnerBody.includes('this.writable') || !linkOwnerBody.includes('this.sourceOwner')) {
       problems.push('链接来源令牌没有同时带 Host 来源与通用页可写权限');
     }
-    if (!general.includes("this.usesTranscriptRows(group) && item.key !== 'ui-chat.linkOpening' ? JSON.stringify(item) : item.key")) {
-      problems.push('链接行 key 仍会被 JSON.stringify(item) 变化销毁');
+    if (general.includes('JSON.stringify(item)')) {
+      problems.push('SettingsGeneral 的 ForEach key 仍用 JSON.stringify(item)，会销毁行/丢焦点');
     }
     const localeBody = methodBody(general, 'private settingsLocale(): string');
     if (!localeBody.includes('desktopLanguageResolved(') || !localeBody.includes('items[0].textValue')) {
@@ -820,8 +886,20 @@ export function collectProblems(sources = readAll(), web = undefined) {
     if (countInEntry('this.LinkOpeningButton()') !== 1) {
       problems.push('链接打开方式出现了重复按钮渲染点');
     }
-    if (countInEntry('bindMenu(this.inlineChoices()') !== 1) {
-      problems.push('仍有链接行或其他行共用旧 bindMenu 渲染点');
+    if (countInEntry('this.LinkOpeningSelector()') !== 1) {
+      problems.push('链接打开方式出现了重复 PreferenceRow 选择器渲染点');
+    }
+    for (const builder of ['LinkOpeningButton', 'LinkOpeningSelector']) {
+      const body = methodByName(row, builder);
+      if (!body.includes('.bindPopup(this.linkPickerOpen, this.linkPopupOptions())')) {
+        problems.push(`${builder} 的链接选择器不是可控 native popup（bindPopup）`);
+      }
+      if (body.includes('bindMenu(')) {
+        problems.push(`${builder} 的链接行仍在用旧 bindMenu`);
+      }
+    }
+    if ((row.match(/\.bindMenu\(desktopSettingsChoiceMenu\(this\.inlineChoices\(\)\)/g) ?? []).length < 1) {
+      problems.push('通用 CHOICE 行的 bindMenu 渲染点被删掉（链接行不共用它，但通用行必须仍在）');
     }
     return problems;
   }
@@ -869,7 +947,7 @@ export function collectProblems(sources = readAll(), web = undefined) {
       {
         name: 'SettingsGeneral 不再传来源令牌',
         mutate: (value) => ({ ...value, general: value.general.replace(
-          "sourceOwner: item.key === 'ui-chat.linkOpening' ? this.linkSourceOwner() : '',\n", '') }),
+          'sourceOwner: this.linkSourceOwner(),\n', '') }),
       },
       {
         name: '链接来源令牌丢掉通用页可写权限',
@@ -954,8 +1032,25 @@ export function collectProblems(sources = readAll(), web = undefined) {
       {
         name: '链接行 key 又被 JSON.stringify',
         mutate: (value) => ({ ...value, general: value.general.replace(
-          "this.usesTranscriptRows(group) && item.key !== 'ui-chat.linkOpening' ? JSON.stringify(item) : item.key",
-          'this.usesTranscriptRows(group) ? JSON.stringify(item) : item.key') }),
+          /(ForEach\(this\.chatPreferenceItems\('ui-chat\.linkOpening'\)[\s\S]*?\}, \(item: SettingItem\): string => )item\.key\)/,
+          '$1JSON.stringify(item))') }),
+      },
+      {
+        name: '链接行不再走独立 ForEach 渲染点',
+        mutate: (value) => ({ ...value, general: value.general.replace(
+          "ForEach(this.chatPreferenceItems('ui-chat.linkOpening')",
+          "ForEach(this.chatPreferenceItems('ui-chat.performanceUsage')") }),
+      },
+      {
+        name: '链接行不再传实时语言',
+        mutate: (value) => ({ ...value, general: value.general.replace(
+          'locale: this.settingsLocale(),\n', 'locale: \'zh\',\n') }),
+      },
+      {
+        name: 'PreferenceRow 链接选择器还在用旧 bindMenu',
+        mutate: (value) => ({ ...value, row: value.row.replace(
+          '.bindPopup(this.linkPickerOpen, this.linkPopupOptions()).hoverEffect(HoverEffect.Auto)',
+          '.bindMenu(this.inlineChoices(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)') }),
       },
       {
         name: '来源令牌不再包含账号 revision',

@@ -232,9 +232,10 @@ export struct DesktopBrowserPane {
           nodeKey: 'desktopBrowserReload', iconSize: 16, usable: !!this.source || (this.restore && !!this.savedAddress),
           activate: (): void => { this.refresh(); } })
         Row() {
-          // WebUI Browser.module.css:54-70 `.address{font:var(--dsw-font-xxs-12)}` → 字号 12（原 13）。
+          // WebUI Browser.module.css:60-70 `.address{font:var(--dsw-font-xxs-12);padding:0 34px 0 9px}` → 字号 12；
+          // 右侧 34 = Go 钮 28 + 内距 6（原右 3 仅 31）。
           TextInput({ text: this.draft, placeholder: $r('app.string.desktop_browser_address') }).key('desktopBrowserAddress')
-            .layoutWeight(1).height(28).fontSize(Fs.CAPTION).padding({ left: 9, right: 3 })
+            .layoutWeight(1).height(28).fontSize(Fs.CAPTION).padding({ left: 9, right: 6 })
             .backgroundColor(Color.Transparent).enterKeyType(EnterKeyType.Go)
             .onFocus((): void => { this.addressFocused = true; })
             .onBlur((): void => { this.addressFocused = false; })
@@ -247,13 +248,13 @@ export struct DesktopBrowserPane {
             shown: this.addressFocused || this.draft.trim().length > 0,
             activate: (): void => { this.navigate(this.draft); } })
         }.layoutWeight(1).borderRadius(Radius.S)
-          // WebUI 同处 `background:var(--dsw-alias-bg-layer-1)` + `border:0.5px solid var(--dsw-alias-border-l2)`
-          // → 底色改用 workspace_canvas（白），补 0.5 描边（原为常驻 workspace_selection 灰底、无描边）。
-          .backgroundColor($r('app.color.workspace_canvas'))
+          // WebUI Browser.module.css:60-70 `background:var(--dsw-alias-bg-layer-1)` + `border:0.5px solid var(--dsw-alias-border-l2)`
+          // → 底色 desktop_surface_layer1（bg-layer-1：亮 #FFFFFF / 暗 #232324），描边 desktop_hairline_l2（l2：亮 10% / 暗 12%）。
+          .backgroundColor($r('app.color.desktop_surface_layer1'))
           // WebUI Browser.module.css:115-118 `.address:focus{outline:1px solid state-business-primary;outline-offset:-1}`
-          // → 聚焦时整圈描边换品牌色并加粗到 1（offset -1 即描边压在内缘），失焦回 0.5 发丝线。
+          // → 聚焦时整圈描边换 desktop_state_business_primary（deepseek-500/400）并加粗到 1（offset -1 即描边压在内缘），失焦回 0.5 l2 发丝线。
           .border({ width: this.addressFocused ? 1 : 0.5,
-            color: this.addressFocused ? $r('sys.color.brand') : $r('app.color.workspace_border') })
+            color: this.addressFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2') })
         DesktopBrowserTool({ icon: $r('app.media.dsh_browser_right_up_outline'), label: $r('app.string.desktop_browser_external'),
           nodeKey: 'desktopBrowserExternal', iconSize: 14, usable: !!(this.current || this.savedAddress), activate: (): void => {
             openExternalUrl(this.current || this.savedAddress).then((ok: boolean): void => {
@@ -262,15 +263,16 @@ export struct DesktopBrowserPane {
           } })
       }.width('100%').padding({ top: 5, bottom: 5, left: 6, right: 6 })
         // WebUI Browser.module.css:11-19 `.toolbar{border-bottom:0.5px solid var(--dsw-alias-border-l3)}`
-        // → 工具栏补 0.5 底部分隔线（高度 28+5+5=38 已一致）。
-        .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
+        // → 工具栏 0.5 底边取 desktop_chrome_divider（border-l3：亮 #1F000000 / 暗 #29FFFFFF；高度 28+5+5=38 已一致）。
+        .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
       if (this.hasProblem()) {
         // WebUI Browser.module.css:218-224 `.failure{padding:6px 12px;color:var(--dsw-alias-state-error-primary);
         // font:11px/14px;background:color-mix(in srgb,error 8%,transparent)}`
-        // → 12 号 secondary 改 11 号 error 色、7 内边距改 6·12，并补错误底色（复用 desktop_error_background 的 10% 透红，不新增色值）。
+        // → 11 号、文字 desktop_state_error_primary（亮 #EC1313 / 暗 #F25A5A）、内边距 6·12；
+        // 底仍复用 desktop_error_background（原 10% 透红，WebUI 为 8%，本轮未授权改色值）。
         Text(this.problem).key('desktopBrowserProblem').fontSize(Fs.MICRO).width('100%')
           .padding({ top: 6, bottom: 6, left: 12, right: 12 })
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
           .backgroundColor($r('app.color.desktop_error_background'))
       }
       if (this.source) {

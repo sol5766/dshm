@@ -205,12 +205,13 @@ export struct DesktopPermissionDefault {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
         Text($r('app.string.desktop_default_permission_title')).fontSize(Fs.SECONDARY).width('100%')
-        // `.desc{font-size:12px;line-height:18px}`——说明行取 12/18。
+        // `.desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}`——说明行取 12/18 label-tertiary；
+        // PermissionRow.tsx:85-92 的错误文案也复用 `.desc`（role=alert），不改成错误红。
         Text(this.problem || (this.currentModeUnavailable() ?
           $r('app.string.desktop_sandbox_workspace_unavailable_desc') :
           $r('app.string.desktop_default_permission_description'))).fontSize(Fs.CAPTION).lineHeight(18)
           .key('desktopDefaultPermissionDescription').width('100%')
-          .fontColor(this.problem ? $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
+          .fontColor($r('sys.color.font_tertiary'))
       }.layoutWeight(1)
       // `.selector{height:36px;padding:0 14px;border-radius:var(--dsw-radius-md)}`：高 36、左右 14。
       Button({ type: ButtonType.Normal,

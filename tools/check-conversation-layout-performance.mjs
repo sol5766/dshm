@@ -5,6 +5,10 @@ import { runInNewContext } from 'node:vm';
 
 const pane = new URL('../entry/src/main/ets/desktop/DesktopConversationPane.ets', import.meta.url);
 const source = readFileSync(pane, 'utf8').replaceAll('\r', '');
+const presentationSource = readFileSync(
+  new URL('../entry/src/main/ets/desktop/DesktopTranscriptPresentation.ets', import.meta.url), 'utf8').replaceAll('\r', '');
+const listSource = readFileSync(
+  new URL('../entry/src/main/ets/desktop/DesktopTranscriptListSource.ets', import.meta.url), 'utf8').replaceAll('\r', '');
 
 // US2 · R3：MarkdownRenderer 的 span 级 ForEach 键不得再逐 span `JSON.stringify`（热路径分配）。
 // 静态断言源码：三处 site 必须走 `markdownSpanKey(span, item)`，且键箭头/字面不得回退对象序列化。
@@ -250,6 +254,61 @@ function sliceMethod(text, prefix) {
   return text.slice(start, end + 4);
 }
 
+// 会话行分类缓存的语义对照与缓存命中探针（response / reasoning / 空白会话）。
+function checkTranscriptItemClassifiers(text) {
+  const start = text.indexOf('const transcriptReasoningItems =');
+  const end = text.indexOf('function keepVisible(');
+  assert.ok(start >= 0 && end > start, 'Missing transcript item classifier cache helpers');
+  const code = text.slice(start, end).replace(/^export /gm, '');
+  const probe = runInNewContext(stripTypeScriptTypes(code +
+    '\n({ desktopTranscriptItemHasReasoningBlocks, desktopTranscriptItemIsResponse })'),
+    { Speaker: { USER: 'user', ASSISTANT: 'assistant' } });
+  assert.ok(/new WeakMap<DesktopTranscriptItem, boolean>\(\)/.test(text),
+    'transcript 分类缓存需按 item 实例 WeakMap 缓存');
+
+  const cases = [
+    [undefined, false, false, 'undefined'],
+    [{ replyTail: { id: 'tail', turn: 1 } }, true, false, 'reply tail'],
+    [{ assistantBlocks: [{ kind: 'reasoning', text: 'r' }, { kind: 'text', text: 'answer' }] }, true, true, 'reasoning+text'],
+    [{ assistantBlocks: [{ kind: 'reasoning', text: '' }] }, false, true, 'reasoning-only'],
+    [{ assistantBlocks: [{ kind: 'reasoning', text: 'r' }, { kind: 'text', text: '  \n' }] }, false, true, 'blank text'],
+    [{ assistantBlocks: [{ kind: 'images', text: '' }] }, true, false, 'images'],
+    [{ assistantBlocks: [{ kind: 'other', text: '' }] }, true, false, 'other'],
+    [{ assistantBlocks: [] }, false, false, 'empty blocks'],
+    [{ message: { speaker: 'assistant', body: 'fallback' } }, true, false, 'assistant body'],
+    [{ message: { speaker: 'assistant', body: '   ' } }, false, false, 'blank body'],
+    [{ message: { speaker: 'user', body: 'hello' } }, false, false, 'user body']
+  ];
+  for (const [item, response, reasoning, label] of cases) {
+    assert.equal(probe.desktopTranscriptItemIsResponse(item), response, 'response 分类漂移：' + label);
+    assert.equal(probe.desktopTranscriptItemHasReasoningBlocks(item), reasoning, 'reasoning 分类漂移：' + label);
+  }
+
+  let reasoningReads = 0;
+  const reasoningItem = { id: 'reasoning-cache' };
+  Object.defineProperty(reasoningItem, 'assistantBlocks', {
+    get() {
+      reasoningReads++;
+      return [{ kind: 'reasoning', text: 'r' }, { kind: 'text', text: 'answer' }];
+    }
+  });
+  assert.equal(probe.desktopTranscriptItemHasReasoningBlocks(reasoningItem), true);
+  assert.equal(probe.desktopTranscriptItemHasReasoningBlocks(reasoningItem), true);
+  assert.equal(reasoningReads, 1, 'reasoning 分类对同一 item 只读取一次 assistantBlocks 并缓存');
+
+  let responseReads = 0;
+  const responseItem = { id: 'response-cache' };
+  Object.defineProperty(responseItem, 'assistantBlocks', {
+    get() {
+      responseReads++;
+      return [{ kind: 'reasoning', text: 'r' }, { kind: 'text', text: 'answer' }];
+    }
+  });
+  assert.equal(probe.desktopTranscriptItemIsResponse(responseItem), true);
+  assert.equal(probe.desktopTranscriptItemIsResponse(responseItem), true);
+  assert.equal(responseReads, 1, 'response 分类对同一 item 只读取一次 assistantBlocks 并缓存');
+}
+
 function loadProbe(methodSource, globals = {}) {
   return runInNewContext(stripTypeScriptTypes('class Probe {\n' + methodSource + '\n}\nProbe'), globals);
 }
@@ -300,6 +359,76 @@ function checkHotPathCaches(paneText, workText) {
   const nextRows = [{ id: 'a', blank: false, title: 'new' }];
   sp.sessionSummaries = nextRows;
   assert.equal(sp.sessionSummaryById('a'), nextRows[0], '数组引用变化必须重建索引');
+
+  // 行响应分类：上下 margin 共用 cell.response 延迟缓存，不再每次 some+trim。
+  const responseMethod = sliceMethod(paneText, 'private isTranscriptResponseRow(');
+  assert.ok(!/\.some\(/.test(responseMethod) && !/\.trim\(/.test(responseMethod),
+    'isTranscriptResponseRow 仍在逐行 some/trim');
+  assert.ok(responseMethod.includes('const cached = cell.response;') &&
+    responseMethod.includes('desktopTranscriptItemIsResponse(cell.row.item)') &&
+    responseMethod.includes('cell.response = response;'),
+    'isTranscriptResponseRow 未走 cell.response 缓存');
+  assert.ok(/response\?: boolean;/.test(listSource), 'DesktopTranscriptListItem 缺少 response 延迟缓存字段');
+  let classifyCalls = 0;
+  const ResponseProbe = loadProbe(responseMethod, {
+    desktopTranscriptItemIsResponse: item => { classifyCalls++; return item?.response === true; }
+  });
+  const resp = new ResponseProbe();
+  const responseCell = { key: 'row-true', row: { item: { response: true } } };
+  assert.equal(resp.isTranscriptResponseRow(responseCell), true, '首行响应分类');
+  assert.equal(resp.isTranscriptResponseRow(responseCell), true, '命中 cell.response 缓存');
+  assert.equal(classifyCalls, 1, '上下 margin 应只分类一次');
+  const blankResponseCell = { key: 'row-false', row: { item: { response: false } } };
+  assert.equal(resp.isTranscriptResponseRow(blankResponseCell), false);
+  assert.equal(resp.isTranscriptResponseRow(blankResponseCell), false);
+  assert.equal(blankResponseCell.response, false, '否定结果也需写入 cell.response');
+  assert.equal(classifyCalls, 2, '落空的 margin 分类也应命中缓存');
+
+  // refreshTranscript：reasoning 分类走缓存 helper，披露索引并入同一次 rows 遍历。
+  const refreshMethod = sliceMethod(paneText, 'private refreshTranscript(');
+  assert.ok(refreshMethod.includes('item.assistantBlocks !== undefined && desktopTranscriptItemHasReasoningBlocks(item)'),
+    'refreshTranscript 未走 reasoning 缓存分类');
+  assert.ok(!/assistantBlocks\?\.some\(/.test(refreshMethod), 'refreshTranscript 仍在逐行 assistantBlocks.some');
+  assert.equal((refreshMethod.match(/disclosures\.set\(process\.turn, process\)/g) ?? []).length, 1,
+    'refreshTranscript 披露索引必须在一次 rows 遍历内构建');
+  assert.ok(!/for \(const row of rows\)/.test(refreshMethod), 'refreshTranscript 仍在二次遍历 rows 建披露索引');
+
+  // 时间线草稿可否删除：空白会话判断走随 sessionSummaries 重建的 blank Set。
+  const removeMethod = sliceMethod(paneText, 'private canRemoveTimelineDraft(');
+  assert.ok(removeMethod.includes('this.sessionSummaryBlank(snapshot.sessionId)'),
+    'canRemoveTimelineDraft 未走空白索引');
+  assert.ok(!/sessionSummaries\.some\(/.test(removeMethod), 'canRemoveTimelineDraft 仍在逐行 some');
+  const blankMethod = sliceMethod(paneText, 'private sessionSummaryBlank(');
+  assert.ok(blankMethod.includes('this.presetBlankIds.has(id)'), 'sessionSummaryBlank 未走 blank Set');
+  assert.ok(/if \(row\.blank\) \{ blankIds\.add\(row\.id\); \}/.test(paneText),
+    'sessionSummaryById 未同步构建空白 id 集合');
+  const BlankProbe = loadProbe(summaryMethod + '\n' + blankMethod);
+  const bp = new BlankProbe();
+  bp.presetSummaryLookup = new Map();
+  bp.presetBlankIds = new Set();
+  bp.presetSummarySource = undefined;
+  const blankRows = [
+    { id: 'a', blank: false, title: 'first' },
+    { id: 'a', blank: true, title: 'dup' },
+    { id: 'b', blank: false, title: 'b' }
+  ];
+  let blankReads = 0;
+  const proxiedBlank = new Proxy(blankRows, {
+    get(target, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) { blankReads++; }
+      return target[key];
+    }
+  });
+  bp.sessionSummaries = proxiedBlank;
+  assert.equal(bp.sessionSummaryBlank('a'), true, '重复 id 任一空白行仍视为空白');
+  assert.equal(bp.sessionSummaryBlank('b'), false);
+  assert.equal(bp.sessionSummaryBlank('missing'), false);
+  assert.ok(blankReads > 0, '首次构建空白索引应读取 sessionSummaries');
+  blankReads = 0;
+  assert.equal(bp.sessionSummaryBlank('a'), true);
+  assert.equal(blankReads, 0, '空白索引命中不得再扫描 sessionSummaries');
+  bp.sessionSummaries = [{ id: 'a', blank: false, title: 'new' }];
+  assert.equal(bp.sessionSummaryBlank('a'), false, '数组引用变化必须重建空白索引');
 
   const revealMethod = sliceMethod(workText, 'private sessionRowReveal(');
   let revealCalls = 0;
@@ -359,6 +488,7 @@ function checkHotPathCaches(paneText, workText) {
     'sidebarLiveWorkspace 未走索引');
 }
 checkHotPathCaches(source, workspaceSource);
+checkTranscriptItemClassifiers(presentationSource);
 if (process.argv.includes('--self-test')) {
   const mutations = [
     ['hit.seq === rect.seq', 'true', /wrong hit identity/],
@@ -404,7 +534,31 @@ if (process.argv.includes('--self-test')) {
     [workspaceSource,
       'return this.visibleWorkspace(section.group.id) ?? section.group;',
       'return this.visibleGroups.find((group: DesktopWorkspaceGroup): boolean => group.id === section.group.id) ?? section.group;',
-      /未走索引/]
+      /未走索引/],
+    [source,
+      'if (cached !== undefined) { return cached; }',
+      'if (false) { return cached; }',
+      /上下 margin 应只分类一次|cell\.response/],
+    [source,
+      'if (item.assistantBlocks !== undefined && desktopTranscriptItemHasReasoningBlocks(item)) {',
+      'if (item.assistantBlocks?.some((block: DesktopSettledAssistantBlock): boolean => block.kind === \'reasoning\')) {',
+      /缓存分类|逐行 assistantBlocks\.some/],
+    [source,
+      'if (process !== undefined && !disclosures.has(process.turn)) { disclosures.set(process.turn, process); }',
+      'if (process !== undefined) { }',
+      /披露索引/],
+    [source,
+      'this.sessionSummaryBlank(snapshot.sessionId);',
+      'this.sessionSummaries.some((row: SessionListItem): boolean => row.id === snapshot.sessionId && row.blank);',
+      /空白索引|逐行 some/],
+    [source,
+      'return this.presetBlankIds.has(id);',
+      'return false;',
+      /blank Set|重复 id 任一空白行/],
+    [source,
+      'if (row.blank) { blankIds.add(row.id); }',
+      'if (row.blank) { }',
+      /空白/]
   ];
   for (const [base, before, after, expected] of hotMutations) {
     assert.ok(base.includes(before), 'missing hot-path mutation target ' + before);
@@ -413,5 +567,24 @@ if (process.argv.includes('--self-test')) {
       base === workspaceSource ? workspaceSource.replace(before, after) : workspaceSource), expected);
   }
   console.log('Rejected ' + hotMutations.length + ' hot-path regressions');
+  const presentationMutations = [
+    ['const cached = transcriptReasoningItems.get(item);\n  if (cached !== undefined) { return cached; }',
+      'const cached = transcriptReasoningItems.get(item);\n  if (false) { return cached; }',
+      /reasoning 分类对同一 item/],
+    ['const cached = transcriptResponseItems.get(item);\n  if (cached !== undefined) { return cached; }',
+      'const cached = transcriptResponseItems.get(item);\n  if (false) { return cached; }',
+      /response 分类对同一 item/],
+    ['if (block.kind !== \'reasoning\' && (block.kind !== \'text\' || block.text.trim().length > 0)) { result = true; break; }',
+      'if (block.kind === \'reasoning\' && (block.kind !== \'text\' || block.text.trim().length > 0)) { result = true; break; }',
+      /response 分类漂移/],
+    ['if (blocks[index].kind === \'reasoning\') { result = true; break; }',
+      'if (blocks[index].kind === \'text\') { result = true; break; }',
+      /reasoning 分类漂移/]
+  ];
+  for (const [before, after, expected] of presentationMutations) {
+    assert.ok(presentationSource.includes(before), 'missing presentation mutation target ' + before);
+    assert.throws(() => checkTranscriptItemClassifiers(presentationSource.replace(before, after)), expected);
+  }
+  console.log('Rejected ' + presentationMutations.length + ' transcript classifier regressions');
 }
 console.log('Conversation layout checks passed');

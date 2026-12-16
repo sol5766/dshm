@@ -73,7 +73,8 @@ import { DesktopUserMessageActions, desktopUserSlotBubbleNodeId,
 import { desktopMessageReveal } from './DesktopMessageReveal';
 import type { DesktopMessageReveal } from './DesktopMessageReveal';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
-import { desktopTranscriptRows } from './DesktopTranscriptPresentation';
+import { desktopTranscriptItemHasReasoningBlocks, desktopTranscriptItemIsResponse, desktopTranscriptRows }
+  from './DesktopTranscriptPresentation';
 import { DesktopTranscriptListSource } from './DesktopTranscriptListSource';
 import type { DesktopTranscriptListItem } from './DesktopTranscriptListSource';
 import type { DesktopTranscriptDisclosure, DesktopTranscriptPolicy, DesktopTranscriptRow, DesktopTranscriptTurn }
@@ -978,6 +979,7 @@ export struct DesktopConversationPane {
   /** sessionSummaries 数组引用对应的 id 索引；避免头部/宽度热路径反复线性 find。 */
   private presetSummarySource?: SessionListItem[];
   private presetSummaryLookup: Map<string, SessionListItem> = new Map<string, SessionListItem>();
+  private presetBlankIds: Set<string> = new Set<string>();
   private readonly sessionPanelSectionBounds: Map<DesktopSessionPanelSectionId, DesktopSessionPanelSectionBounds> = new Map();
   private readonly sessionPanelScroller: Scroller = new Scroller();
   private sessionPanelViewport?: Area;
@@ -1157,7 +1159,7 @@ export struct DesktopConversationPane {
     const snapshot = this.snapshot;
     return snapshot?.historyLoaded === true && !snapshot.running && !snapshot.runningHolding &&
       !this.busy && snapshot.submissionEchoes.length === 0 && snapshot.queue.length === 0 &&
-      this.sessionSummaries.some((row: SessionListItem): boolean => row.id === snapshot.sessionId && row.blank);
+      this.sessionSummaryBlank(snapshot.sessionId);
   }
 
   private subagentCanSend(): boolean {
@@ -1177,13 +1179,22 @@ export struct DesktopConversationPane {
     const summaries = this.sessionSummaries;
     if (this.presetSummarySource !== summaries) {
       const lookup = new Map<string, SessionListItem>();
+      const blankIds = new Set<string>();
       for (const row of summaries) {
         if (!lookup.has(row.id)) { lookup.set(row.id, row); }
+        if (row.blank) { blankIds.add(row.id); }
       }
       this.presetSummaryLookup = lookup;
+      this.presetBlankIds = blankIds;
       this.presetSummarySource = summaries;
     }
     return this.presetSummaryLookup.get(id);
+  }
+
+  /** sessionSummaries 中该 id 是否存在空白行（与逐行 some(row.id === id && row.blank) 同义）。 */
+  private sessionSummaryBlank(id: string): boolean {
+    if (this.presetSummarySource !== this.sessionSummaries) { this.sessionSummaryById(id); }
+    return this.presetBlankIds.has(id);
   }
 
   private agentPresetSummary(): SessionListItem | undefined {
@@ -1986,12 +1997,14 @@ export struct DesktopConversationPane {
         .padding({ top: this.sessionPanelDivider(id) ? 8 : 4, bottom: 6 })
         .border({ width: { top: this.sessionPanelDivider(id) ? 0.5 : 0 }, color: $r('app.color.workspace_border') })
         .opacity(this.sessionPanelDragSection === id ? 0.5 : 1)
+      // 分节拖入插入线：WebUI `.section[data-drop-target]::after` 取 `state-business-primary`
+      // （SessionPanel.module.css:173-190，2px 高、左右各 6、圆角 1）。
       if (this.sessionPanelDrop?.section === id && this.sessionPanelDrop?.after) {
         Row().height(2).position({ left: 6, right: 6, bottom: 0 }).borderRadius(1)
-          .backgroundColor($r('sys.color.brand')).hitTestBehavior(HitTestMode.None)
+          .backgroundColor($r('app.color.desktop_state_business_primary')).hitTestBehavior(HitTestMode.None)
       } else if (this.sessionPanelDrop?.section === id) {
         Row().height(2).position({ left: 6, right: 6, top: 0 }).borderRadius(1)
-          .backgroundColor($r('sys.color.brand')).hitTestBehavior(HitTestMode.None)
+          .backgroundColor($r('app.color.desktop_state_business_primary')).hitTestBehavior(HitTestMode.None)
       }
     }.key('desktopSessionPanelSection-' + id).width('100%')
       .margin({ top: this.sessionPanelDivider(id) ? 2 : 0 })
@@ -2203,15 +2216,11 @@ export struct DesktopConversationPane {
    * 该节点的自身间距取 12、其后继同样 12。原生按"承载助手正文/附件（含挂着操作尾巴的行）"来判定。
    */
   private isTranscriptResponseRow(cell: DesktopTranscriptListItem): boolean {
-    const item: DesktopTranscriptItem | undefined = cell.row.item;
-    if (item === undefined) { return false; }
-    if (item.replyTail !== undefined) { return true; }
-    const blocks: DesktopSettledAssistantBlock[] | undefined = item.assistantBlocks;
-    if (blocks !== undefined) {
-      return blocks.some((block: DesktopSettledAssistantBlock): boolean =>
-        block.kind !== 'reasoning' && (block.kind !== 'text' || block.text.trim().length > 0));
-    }
-    return item.message?.speaker === Speaker.ASSISTANT && (item.message?.body.trim().length ?? 0) > 0;
+    const cached = cell.response;
+    if (cached !== undefined) { return cached; }
+    const response = desktopTranscriptItemIsResponse(cell.row.item);
+    cell.response = response;
+    return response;
   }
 
   /**
@@ -2321,23 +2330,27 @@ export struct DesktopConversationPane {
     const reasoningFlags = new Map<string, number>();
     let reasoningFlagsChanged = false;
     const cells: DesktopTranscriptListItem[] = [];
+    const disclosures = new Map<number, DesktopTranscriptDisclosure>();
     // LazyForEach 保留同键的旧行。预览和正式消息可能共用事件 ID，交接时只替换一次预览行。
     const previewPrefix: string = snapshot?.coldPaint === true ? 'seed:' : '';
     rows.forEach((row: DesktopTranscriptRow, index: number): void => {
       cells.push({ key: previewPrefix + this.transcriptRowKey(row), row: row });
+      const process = row.process;
+      if (process !== undefined && !disclosures.has(process.turn)) { disclosures.set(process.turn, process); }
       if (row.item !== undefined) {
-        visible.push(row.item);
+        const item = row.item;
+        visible.push(item);
         rowIndices.push(index);
-        const openReasoning = this.expandedReasoning.get(row.item.id);
-        if (row.showReasoning && openReasoning !== undefined) { retainedReasoning.set(row.item.id, openReasoning); }
-        if (row.item.assistantBlocks?.some((block: DesktopSettledAssistantBlock): boolean => block.kind === 'reasoning')) {
+        const openReasoning = this.expandedReasoning.get(item.id);
+        if (row.showReasoning && openReasoning !== undefined) { retainedReasoning.set(item.id, openReasoning); }
+        if (item.assistantBlocks !== undefined && desktopTranscriptItemHasReasoningBlocks(item)) {
           const flags = (row.showReasoning ? 1 : 0) | (row.previewReasoning ? 2 : 0);
-          reasoningFlags.set(row.item.id, flags);
-          reasoningFlagsChanged = reasoningFlagsChanged || this.assistantReasoningFlags.get(row.item.id) !== flags;
+          reasoningFlags.set(item.id, flags);
+          reasoningFlagsChanged = reasoningFlagsChanged || this.assistantReasoningFlags.get(item.id) !== flags;
         }
-        if (row.item.notice !== undefined || row.item.compaction !== undefined || row.item.contextMessage !== undefined ||
-          row.item.questionReply !== undefined) {
-          statuses.set(row.item.id, row.item);
+        if (item.notice !== undefined || item.compaction !== undefined || item.contextMessage !== undefined ||
+          item.questionReply !== undefined) {
+          statuses.set(item.id, item);
         }
       }
       itemIndices.push(Math.max(0, visible.length - 1));
@@ -2347,11 +2360,6 @@ export struct DesktopConversationPane {
     this.visibleItemIndices = itemIndices;
     this.transcriptStatusRows = statuses;
     this.transcriptRows = rows;
-    const disclosures = new Map<number, DesktopTranscriptDisclosure>();
-    for (const row of rows) {
-      const process = row.process;
-      if (process !== undefined && !disclosures.has(process.turn)) { disclosures.set(process.turn, process); }
-    }
     this.transcriptDisclosures = disclosures;
     if (retainedReasoning.size !== this.expandedReasoning.size) { this.expandedReasoning = retainedReasoning; }
     if (reasoningFlagsChanged || reasoningFlags.size !== this.assistantReasoningFlags.size) {
@@ -4801,10 +4809,12 @@ export struct DesktopConversationPane {
     // 占位行仍是 25，2px 激活条（.tab::after，:277-286）留在 25 高盒内。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // `.tab` 行高 16px（ConversationRoot.module.css:257），与 13 号字配成紧凑页签。
+      // 激活字色与下划线取 `state-business-primary`（ConversationRoot.module.css:276-285 `.tabActive`）。
       Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(FontWeight.Medium)
-        .fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
+        .fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))
     }.key(key).height(25).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
-      .border({ width: { bottom: 2 }, color: this.showTrajectory === trajectory ? $r('sys.color.brand') : Color.Transparent })
+      .border({ width: { bottom: 2 },
+        color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent })
       .accessibilityText(label).accessibilitySelected(this.showTrajectory === trajectory).focusOnTouch(false)
       .onClick((): void => { this.selectView(trajectory); })
   }
@@ -6425,9 +6435,14 @@ export struct DesktopConversationPane {
     })
     // WebUI `.card` 本身 `border: 0`，描边走 elevation-soft 的 0.5px l2 发丝（InputBar.module.css:68-69；
     // gradient-shadow-text.css:33,38-39）；悬浮拖入时改品牌色。ArkUI 只能叠一层投影，第二层柔光记平台限制。
+    // 拖入描边暂留 `sys.color.brand`：WebUI 输入卡拖入是全屏 DropOverlay 蒙层、不画卡边（ComposerAttachments.tsx:168-174），
+    // 投放目标描边取 DropZone 的 brand-primary-new（design-platform.css:205,360），暗档不等于
+    // `desktop_state_business_primary`（design-platform.css:435），且 check-native-surface-tokens 钉住当前写法。
     .border({ width: DESKTOP_HAIRLINE_BORDER, radius: 28,
       color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2') })
-    .backgroundColor(inTabBar ? Color.Transparent : $r('app.color.workspace_panel'))
+    // 非 tabBar 材质回退取 WebUI `.card` 的 `--dsw-specific-input-major`（InputBar.module.css:71；
+    // design-platform.css:317,471），与既有 `desktop_surface_layer2` 亮/暗两档等值。
+    .backgroundColor(inTabBar ? Color.Transparent : $r('app.color.desktop_surface_layer2'))
     .shadow({ radius: 14, offsetY: 4, color: $r('app.color.desktop_composer_shadow'), fill: false })
     .systemMaterial(inTabBar ? this.composerSystemMaterial : undefined)
     .overlay(this.ComposerSkinLace(), { align: Alignment.Top })

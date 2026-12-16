@@ -153,7 +153,8 @@ export struct DesktopQueueDock {
     TextArea({ text: this.draft }).key(this.draftKey(id)).id(this.draftKey(id)).layoutWeight(1)
       .fontSize(Fs.COMPACT).constraintSize({ minHeight: 30, maxHeight: 100 }).padding(5)
       .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.S)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      // InlineEditor.module.css:10 `border: 0.5px solid var(--dsw-alias-border-l4)`。
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
       .accessibilityText($r('app.string.desktop_queue_edit')).enabled(!this.working).enterKeyType(EnterKeyType.NEW_LINE)
       .onChange((text: string, preview?: PreviewText): void => {
         this.composing = (preview?.value.length ?? 0) > 0;
@@ -173,10 +174,11 @@ export struct DesktopQueueDock {
     Row({ space: 4 }) {
       this.Icon(desktopFileTypeIcon(file.name), 16)
       Text(file.name).fontSize(Fs.COMPACT).maxLines(1).flexShrink(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.desktop_surface_label_primary_dimmed'))
       Text(desktopQueueFileSize(file.bytes)).fontSize(Fs.CAPTION_XS).maxLines(1).fontColor($r('sys.color.font_tertiary'))
     }.height(24).constraintSize({ minWidth: 74, maxWidth: 180 }).padding({ left: 6, right: 6 })
-      .borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.workspace_border') })
+      // QueueDock.module.css:150-163 `.file`：0.5px border-l1 + radius-sm。
+      .borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
       .backgroundColor($r('app.color.workspace_canvas')).clip(true)
       .accessibilityDescription($r('app.string.desktop_queue_file', file.name))
   }
@@ -197,7 +199,9 @@ export struct DesktopQueueDock {
           passivePreview: true, bodySize: 13, codeFamily: this.codeFamily, nodeKey: 'desktopQueuePreview-' + row.id })
       }.layoutWeight(1)
     } else {
-      Text(row.preview).fontSize(Fs.COMPACT).maxLines(1).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
+      // QueueDock.module.css:197-203 `.preview`：color label-primary-dimmed。
+      Text(row.preview).fontSize(Fs.COMPACT).maxLines(1).layoutWeight(1)
+        .fontColor($r('app.color.desktop_surface_label_primary_dimmed'))
         .key('desktopQueuePreview-' + row.id).textOverflow({ overflow: TextOverflow.Ellipsis })
     }
   }
@@ -241,7 +245,8 @@ export struct DesktopQueueDock {
     }.width('100%').constraintSize({ minHeight: 36 }).padding({ left: 12, right: 5, top: 4, bottom: 4 })
       // `.row` 圆角 radius-md 12（QueueDock.module.css:130）。
       .borderRadius(Radius.M)
-      .borderWidth({ top: this.rows[0]?.id === row.id ? 0 : 0.5 }).borderColor($r('app.color.workspace_border'))
+      // QueueDock.module.css:133-135 `.row + .row`：inset 0 1px 0 border-l1。
+      .borderWidth({ top: this.rows[0]?.id === row.id ? 0 : 1 }).borderColor($r('app.color.desktop_hairline_l1'))
   }
 
   build() {
@@ -279,9 +284,11 @@ export struct DesktopQueueDock {
       }
     }.key('desktopQueueDock').width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
       .padding({ top: 2, bottom: 2 }).margin({ bottom: this.attached ? -9 : 0 }).clip(true)
-      .borderRadius({ topLeft: 12, topRight: 12, bottomLeft: this.attached ? 0 : 12, bottomRight: this.attached ? 0 : 12 })
+      // QueueDock.module.css:28-34,50-56 `.panel`：radius-lg 顶部 16 + 0.5px border-l1（底边由输入卡关闭）。
+      .borderRadius({ topLeft: Radius.L, topRight: Radius.L,
+        bottomLeft: this.attached ? 0 : Radius.L, bottomRight: this.attached ? 0 : Radius.L })
       .borderWidth({ top: 0.5, right: 0.5, bottom: this.attached ? 0 : 0.5, left: 0.5 })
-      .borderColor($r('app.color.workspace_border'))
+      .borderColor($r('app.color.desktop_hairline_l1'))
       .backgroundColor(this.dockMaterial === undefined ? $r('app.color.workspace_panel') : Color.Transparent)
       .systemMaterial(this.dockMaterial)
   }

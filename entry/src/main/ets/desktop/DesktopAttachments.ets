@@ -207,7 +207,7 @@ export struct DesktopAttachmentThumbnail {
   }
 
   private frameStroke(): Resource {
-    if (this.thumbnailFailed) { return $r('app.color.workspace_status_error'); }
+    if (this.thumbnailFailed) { return $r('app.color.desktop_state_error_primary'); }
     if (this.draftStroke !== undefined) { return this.draftStroke; }
     return this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2');
   }
@@ -368,7 +368,7 @@ export struct DesktopAttachmentThumbnail {
   @Builder
   private FailureGlyph() {
     Image($r('app.media.dsh_action_card_warning')).key(this.nodeKey + '-failed').width(20).height(20)
-      .supportSvg2(true).fillColor($r('app.color.workspace_status_error'))
+      .supportSvg2(true).fillColor($r('app.color.desktop_state_error_primary'))
       .draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
 
@@ -386,7 +386,9 @@ export struct DesktopAttachmentThumbnail {
           // 亮 neutral-bluish-1000 #0F1115、暗 neutral-bluish-50 #F9FAFB），与 label-primary 同值。
           .backgroundColor($r('app.color.desktop_surface_label_primary'))
       }.width('100%').height(2).borderRadius(ATTACHMENT_PROGRESS_RADIUS)
-        .backgroundColor($r('app.color.desktop_hairline_l2')).clip(true)
+        // ComposerAttachments.module.css:62 取 --dsw-specific-file-upload-track：rgba(0,0,0,0.08)，
+        // 亮暗两档同值（design-platform.css:314,468），不是随主题反转的 hairline。
+        .backgroundColor($r('app.color.desktop_file_upload_track')).clip(true)
     }.key(this.nodeKey + '-progress').width('100%').height('100%')
       .padding({ left: 8, right: 8, bottom: 6 }).hitTestBehavior(HitTestMode.None)
   }

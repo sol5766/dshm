@@ -148,6 +148,22 @@
     { "name": "desktop_process_diff_add_ink", "value": "#22C55E" },
     { "name": "desktop_process_diff_del_ink", "value": "#EC1313" },
     { "name": "desktop_process_diff_add_fill", "value": "#1422C55E" },
-    { "name": "desktop_process_diff_del_fill", "value": "#14EC1313" }
+    { "name": "desktop_process_diff_del_fill", "value": "#14EC1313" },
+    {
+      "name": "desktop_state_error_primary",
+      "value": "#EC1313"
+    },
+    {
+      "name": "desktop_state_business_primary",
+      "value": "#4176E6"
+    },
+    {
+      "name": "desktop_file_upload_track",
+      "value": "#14000000"
+    },
+    {
+      "name": "desktop_surface_label_caption",
+      "value": "#ADB2B8"
+    }
   ]
 }

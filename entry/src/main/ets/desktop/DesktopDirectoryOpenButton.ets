@@ -5,7 +5,7 @@ import { desktopOpenInAppTitle, desktopOpenInAppDefaultLabel, desktopOpenInAppMo
   desktopFileOpenLabel, desktopFileRevealLabel, desktopFileAppsError } from './DesktopOpenInApp';
 import type { DesktopDirectoryOpenTarget, DesktopOpenInAppOption } from './DesktopOpenInApp';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const DIRECTORY_OPEN_TOOLTIP_DELAY_MS: number = 500;
 
@@ -29,8 +29,10 @@ export struct DesktopDirectoryOpenButton {
   private tooltipTimer: number = -1;
   private restoreOnDismiss: boolean = false;
   private keyboardActive: boolean = false;
-  private mainHovered: boolean = false;
-  private mainFocused: boolean = false;
+  @State private mainHovered: boolean = false;
+  @State private mainFocused: boolean = false;
+  @State private moreHovered: boolean = false;
+  @State private moreFocused: boolean = false;
 
   aboutToAppear(): void {
     this.disposed = false;
@@ -475,11 +477,12 @@ export struct DesktopDirectoryOpenButton {
             if (this.isFile() && this.target?.loading === true && this.preferred() === undefined) {
               Row()
                 .width(this.prominent ? 18 : 13).height(this.prominent ? 18 : 13)
-                .borderRadius(2).backgroundColor($r('app.color.workspace_border'))
+                .borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.desktop_surface_hover'))
                 .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
             } else {
               Image(this.primaryIcon())
                 .width(this.prominent ? 18 : 13).height(this.prominent ? 18 : 13)
+                .fillColor($r('sys.color.font_primary'))
                 .supportSvg2(true).draggable(false).accessibilityLevel('no')
               if (this.isFile() && this.prominent) {
                 Text(this.primaryLabel()).fontSize(Fs.SECONDARY).margin({ left: 6 })
@@ -491,7 +494,9 @@ export struct DesktopDirectoryOpenButton {
         .key(this.mainId()).id(this.mainId())
         .width(this.prominent ? 'auto' : 24).height(this.prominent ? 36 : 24)
         .padding(this.prominent ? { left: 9, right: 9 } : 0)
-        .borderRadius(DESKTOP_RADIUS_XS).backgroundColor(Color.Transparent)
+        .borderRadius(this.prominent ? DESKTOP_RADIUS_XS : Radius.S)
+        .backgroundColor((this.mainHovered || this.mainFocused) && !this.isDisabled() ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
         .focusOnTouch(false).enabled(!this.isDisabled())
         .accessibilityText(this.primaryAccessibilityText())
         .onHover((hovered: boolean): void => { this.mainHovered = hovered; this.syncTooltip(); })
@@ -523,12 +528,20 @@ export struct DesktopDirectoryOpenButton {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_queue_chevron_down_outline'))
               .width(this.prominent ? 14 : 13).height(this.prominent ? 14 : 13)
+              .fillColor($r('sys.color.font_secondary'))
               .supportSvg2(true).draggable(false).accessibilityLevel('no')
           }
           .key(this.moreId()).id(this.moreId())
-          .width(24).height(this.prominent ? 36 : 24).padding(0).borderRadius(DESKTOP_RADIUS_XS).backgroundColor(Color.Transparent)
-          .border({ width: { left: 0.5 }, color: $r('app.color.workspace_border') })
+          .width(24).height(this.prominent ? 36 : 24).padding(0)
+          .borderRadius(this.prominent ? DESKTOP_RADIUS_XS : Radius.S)
+          .backgroundColor((this.moreHovered || this.moreFocused) && !this.isDisabled() ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: { left: DESKTOP_HAIRLINE_BORDER },
+            color: this.prominent ? $r('app.color.workspace_border') : $r('app.color.desktop_hairline_l4') })
           .focusOnTouch(false).enabled(!this.isDisabled())
+          .onHover((hovered: boolean): void => { this.moreHovered = hovered; })
+          .onFocus((): void => { this.moreFocused = true; })
+          .onBlur((): void => { this.moreFocused = false; })
           .accessibilityText(this.moreLabel())
           .onClick((): void => {
             const key = this.targetKey();
@@ -541,12 +554,15 @@ export struct DesktopDirectoryOpenButton {
             if (this.isFile()) { this.refreshAssociations(key, this.generation); }
             this.menuOpen = true;
           })
-          .bindPopup(this.popupOpen(), this.choicePopup(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
+          .bindPopup(this.popupOpen(), this.choicePopup(Placement.BottomRight)).hoverEffect(HoverEffect.None)
         }
       }
     }
-    .height(this.prominent ? 36 : 24).borderRadius(5)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+    .height(this.prominent ? 36 : 24)
+      .borderRadius(this.prominent ? 5 : Radius.S)
+      .clip(true)
+      .border({ width: DESKTOP_HAIRLINE_BORDER,
+        color: this.prominent ? $r('app.color.workspace_border') : $r('app.color.desktop_hairline_l4') })
       .backgroundColor(Color.Transparent)
       .visibility(this.showPrimary() ? Visibility.Visible : Visibility.None)
   }

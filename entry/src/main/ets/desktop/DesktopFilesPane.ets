@@ -3,6 +3,7 @@ import { common } from '@kit.AbilityKit';
 import { taskpool } from '@kit.ArkTS';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { KeyCode } from '@kit.InputKit';
+import { resourceManager } from '@kit.LocalizationKit';
 import { FilePreview, PreviewKind, previewKindOf, projectWorkspaceText, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, parseJson, RpcCancellation } from 'connection';
 import { dialogMaterial, isSystemPreviewableName, mimeTypeForName, openFileLocation, openSystemPreview, uriFromPath } from 'platform';
@@ -180,8 +181,10 @@ export struct DesktopFilesPane {
    * 文件页（FILES 页签）默认收起、由头部搜索按钮展开；预览页签里并排的导航器（!page）常显。
    */
   @State private searchBarOpen: boolean = false;
-  // 搜索字段聚焦态（WebUI FilesBody.module.css:333-334 `.searchField:focus-within` 换 brand 描边）。
+  // 搜索字段聚焦态（WebUI FilesBody.module.css:312-314 `.searchField:focus-within` 换 state-business-primary 描边）。
   @State private searchFieldFocused: boolean = false;
+  /** 文件树行悬停态（WebUI FileTree.module.css:57-65 `.row:hover` interactive-bg-hover）。 */
+  @State private hoveredFileRow: string = '';
   @State private draftSearchRules: DesktopFileSearchRule[] = [];
   @State private emptyHintOpen: boolean = false;
   @State private selected?: DesktopFileNavigatorRow = undefined;
@@ -383,6 +386,7 @@ export struct DesktopFilesPane {
     const previous = this.navigatorView;
     if (previous.open !== view.open) { this.navigatorOpenRevision++; }
     if (!view.open) { this.navigatorFocusedRow = ''; }
+    if (previous.query !== view.query) { this.hoveredFileRow = ''; }
     this.navigatorView = view;
     if (previous.query !== view.query || previous.found !== view.found) { this.emptyHintOpen = false; }
     const holding = this.navigatorBinding !== undefined && (view.open || !this.previewOnly);
@@ -1171,10 +1175,11 @@ export struct DesktopFilesPane {
           }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(Radius.M)
-      // WebUI FilesBody.module.css:326-334 `.searchField{background:var(--dsw-alias-bg-layer-1);
-      // border:0.5px solid var(--dsw-alias-border-l4)}`，聚焦 `:333-334` 换 state-business-primary（brand）。
-      .backgroundColor($r('app.color.workspace_canvas'))
-      .border({ width: 0.5, color: this.searchFieldFocused ? $r('sys.color.brand') : $r('app.color.workspace_border') })
+      // WebUI FilesBody.module.css:300-314 `.searchField{background:bg-layer-1;border:0.5px solid border-l4}`，
+      // 聚焦 `:focus-within` 换 state-business-primary 描边。
+      .backgroundColor($r('app.color.desktop_surface_layer1'))
+      .border({ width: 0.5, color: this.searchFieldFocused ? $r('app.color.desktop_state_business_primary') :
+        $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
@@ -1750,6 +1755,17 @@ export struct DesktopFilesPane {
     }.layoutWeight(1).height(FILE_HEADER_HEIGHT)
   }
 
+  /** WebUI FileTree.module.css:90-94 `.hidden{color:label-secondary}`；隐藏项判定同 search-rules.ts `isHiddenEntry`。 */
+  private fileRowInk(row: DesktopFileNavigatorRow): ResourceColor {
+    return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');
+  }
+
+  /** WebUI FileTree.module.css:57-70：当前行 interactive-bg-active 且悬停保持；其余行悬停 interactive-bg-hover。 */
+  private fileRowBackground(row: DesktopFileNavigatorRow): ResourceColor {
+    if (this.navigatorCurrent === row.path) { return $r('app.color.desktop_surface_active'); }
+    return this.hoveredFileRow === row.path ? $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
   @Builder
   private FileLineDecoration(row: DesktopFileNavigatorRow) {
     Row({ space: 6 }) {
@@ -1765,17 +1781,17 @@ export struct DesktopFilesPane {
           Text() {
             ForEach(row.spans, (span: DesktopFileNameSpan): void => {
               if (span.highlight) {
-                // WebUI FileTree.module.css:116-119 `.match{color:var(--dsw-alias-state-business-primary);background:transparent}`
-                // → 命中片段只换品牌色，去掉灰底色块（对齐 `<mark>` 的 match 样式）。
-                Span(span.text).fontColor($r('sys.color.brand'))
+                // WebUI FileTree.module.css:117-119 `.match{color:var(--dsw-alias-state-business-primary);background:transparent}`
+                // → 命中片段只换交互蓝，去掉灰底色块（对齐 `<mark>` 的 match 样式）。
+                Span(span.text).fontColor($r('app.color.desktop_state_business_primary'))
               } else {
                 Span(span.text)
               }
             }, (_span: DesktopFileNameSpan, index: number): string => String(index))
-          }.fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
+          }.fontSize(Fs.COMPACT).fontColor(this.fileRowInk(row))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         } else {
-          Text(row.name).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
+          Text(row.name).fontSize(Fs.COMPACT).fontColor(this.fileRowInk(row))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
@@ -1798,8 +1814,7 @@ export struct DesktopFilesPane {
         .key((row.spans === undefined ? 'desktopWorkspaceFile-' : 'desktopFileSearchResult-') + row.path)
         .id(this.navigatorRowFocusId(row.path))
         .width('100%').height(FILE_ROW_HEIGHT).padding(0).fontColor(Color.Transparent)
-        .borderRadius(Radius.M).backgroundColor(this.navigatorCurrent === row.path ?
-          $r('app.color.workspace_selection') : Color.Transparent)
+        .borderRadius(Radius.M).backgroundColor(this.fileRowBackground(row))
         .accessibilityText(row.name).accessibilitySelected(this.navigatorCurrent === row.path).focusable(true).tabIndex(0).focusOnTouch(false)
         .onFocus((): void => { this.navigatorFocusedRow = row.path; })
         .onBlur((): void => { if (this.navigatorFocusedRow === row.path) { this.navigatorFocusedRow = ''; } })
@@ -1819,9 +1834,14 @@ export struct DesktopFilesPane {
           this.cancelFileMenu();
           if (row.directory || this.onOpenFile === undefined) { this.select(row); }
           else { this.onOpenFile(row.path, row.name); }
-        })
+        }).hoverEffect(HoverEffect.None)
       this.FileLineDecoration(row)
       }.width('100%').height(FILE_ROW_HEIGHT)
+        .onHover((hovered: boolean): void => {
+          if (hovered) { this.hoveredFileRow = row.path; }
+          else if (this.hoveredFileRow === row.path) { this.hoveredFileRow = ''; }
+        })
+        .hoverEffect(HoverEffect.None)
     }
   }
 
@@ -2074,6 +2094,18 @@ export struct DesktopFilesPane {
         }))
   }
 
+  private isDarkTheme(): boolean {
+    try {
+      return this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode ===
+        resourceManager.ColorMode.DARK;
+    } catch (_) { return false; }
+  }
+
+  /** WebUI FilesBody.module.css:100-112：卡片发丝描边亮 l2 / 暗 l3（light-dark(border-l2, border-l3)）。 */
+  private navigatorCardStroke(): ResourceColor {
+    return this.isDarkTheme() ? $r('app.color.desktop_hairline_l3') : $r('app.color.desktop_hairline_l2');
+  }
+
   @Builder
   private PreviewWithNavigator() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -2092,14 +2124,15 @@ export struct DesktopFilesPane {
           Column() { this.FileNavigatorContents() }
             .key('desktopFilePreviewNavigator').height('100%')
             .width(this.navigatorMode() === DesktopFileNavigatorMode.FILL ? '100%' : this.navigatorPanelWidth())
-            // WebUI FilesBody.module.css:121-141 `.push{border:0;border-radius:var(--dsw-radius-lg)=16;box-shadow:prominent}`
+            // WebUI FilesBody.module.css:100-112 `.push,.overlay{border:0;border-radius:var(--dsw-radius-lg)=16;
+            // --dsw-elevation-stroke-color:light-dark(border-l2,border-l3);box-shadow:prominent}`
             // → 半径 12→16，描边 1→0.5（WebUI 用 0 描边 + elevation 的 inset 0.5px hairline，原生保留 0.5 发丝线等效）。
-            // 底色按 D8 换 `--dsw-alias-card-fill`（design-platform.css:49 #FAFAFA / :135 neutral-850 #212123）。
+            // 底色 `--dsw-alias-bg-layer-1`（desktop_surface_layer1）；FILL 模式仍用 bg-base（workspace_canvas）。
             .backgroundColor(this.navigatorMode() === DesktopFileNavigatorMode.FILL ?
-              $r('app.color.workspace_canvas') : $r('app.color.desktop_card_fill'))
+              $r('app.color.workspace_canvas') : $r('app.color.desktop_surface_layer1'))
             .borderRadius(this.navigatorMode() === DesktopFileNavigatorMode.FILL ? 0 : 16)
             .border({ width: this.navigatorMode() === DesktopFileNavigatorMode.FILL ? 0 : 0.5,
-              color: $r('app.color.workspace_border') })
+              color: this.navigatorCardStroke() })
             .shadow(this.navigatorMode() === DesktopFileNavigatorMode.FILL ?
               { radius: 0 } : { radius: 15, color: $r('app.color.desktop_surface_shadow_prominent'), offsetY: 4 })
         }.height('100%')
@@ -2220,7 +2253,8 @@ export struct DesktopFilesPane {
           .accessibilityText($r('app.string.desktop_files_close_panel')).onClick(this.onHide).hoverEffect(HoverEffect.Auto)
       }
       .height(38).padding({ left: 16, right: 6 }).width('100%')
-      .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
+      // WebUI FilesBody.module.css:157 header 底边 0.5px border-l3。
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
       .onKeyEvent((event: KeyEvent): boolean => this.fileMenuKey(event, this.headerFileTarget()))
       if (this.selected !== undefined) {
         if (this.previewOnly) { this.PreviewWithNavigator() }
@@ -2230,6 +2264,7 @@ export struct DesktopFilesPane {
       }
     }
     .height('100%').width('100%').backgroundColor($r('app.color.workspace_canvas'))
-    .border({ width: { left: 0.5 }, color: $r('app.color.workspace_border') })
+    // WebUI FilesBody.module.css:45 navigator 左侧 0.5px border-l3。
+    .border({ width: { left: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
   }
 }

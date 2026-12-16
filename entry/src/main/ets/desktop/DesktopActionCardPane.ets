@@ -4,6 +4,7 @@ import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { PAGE_CARD, PLUGIN_CARD } from './DesktopActionCards';
 import type { DesktopActionCard } from './DesktopActionCards';
+import { desktopFoldPreview } from './DesktopActionCardFold';
 import { Fs, Radius } from 'appstate';
 
 const PLACES: string[] = ['sidebar-right', 'page', 'sidebar-left', 'custom'];
@@ -11,7 +12,10 @@ const PAGE_RETRY: string[] = ['cancelled', 'failed', 'interrupted', 'unconfirmed
 const PLUGIN_RETRY: string[] = ['failed', 'unconfirmed'];
 const PREFS: string = 'dshm_desktop_action_cards';
 const INFO_DISMISSED: string = 'creationInfoDismissed';
-// WebUI 卡片字号/行高换算（action-cards Card.module.css:3-6、plugin-recommendations Card.module.css:1）：
+// WebUI 卡片字号/行高换算：
+// action-cards Card.module.css:3-7（标题 16/1.5=24、正文 13/1.7=22、状态 12/1.6=19）；
+// creation-recommendations Card.module.css:1,11,13,16,20（header/contentLabel/status/description 12/1.5-1.6=18-19、info 13/1.7=22）；
+// plugin-recommendations Card.module.css:1,8,11,13（header/scope 12/1.5=18、description 13/1.7=22、status 12/1.6=19）。
 const ACTION_TITLE_LINE: number = 24;
 const ACTION_TEXT_LINE: number = 22;
 const ACTION_HEADER_LINE: number = 18;
@@ -36,9 +40,17 @@ export struct DesktopActionCardPane {
   @State private pluginTitle: string = '';
   @State private pluginDescription: string = '';
   @State private pluginEnabled: boolean = false;
+  @State private detailsHovered: boolean = false;
   private active: boolean = false;
   private visible: boolean = false;
   private lookedUpPhase?: string;
+  // 折叠预览缓存：以源文本为键，文本未变时 build 只做 O(1) 比较，不重复扫描字素。
+  private briefSource: string = '';
+  private briefHasPreview: boolean = false;
+  private briefPreview: string = '';
+  private contentSource: string = '';
+  private contentHasPreview: boolean = false;
+  private contentPreview: string = '';
 
   aboutToAppear(): void {
     this.active = true;
@@ -269,21 +281,75 @@ export struct DesktopActionCardPane {
 
   private expanded(prefilled: boolean): boolean { return prefilled ? this.contentExpanded : this.briefExpanded; }
 
-  private foldable(text: string): boolean { return text.length > 100 || text.split('\n').length > 2; }
+  /** Card.module.css 各组 `.controls` / `.placement` / `.status` 的 `border-top: 0.5px solid border-l1`。 */
+  private topRule(): BorderOptions {
+    return { width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') };
+  }
+
+  /** 源文本变化时才重算预览；文本未变直接返回缓存，避免每帧扫描字素。 */
+  private ensureFold(text: string, prefilled: boolean): void {
+    if (prefilled) {
+      if (this.contentSource === text) { return; }
+      this.contentSource = text;
+      const preview: string | undefined = desktopFoldPreview(text);
+      this.contentHasPreview = preview !== undefined;
+      this.contentPreview = preview ?? '';
+      return;
+    }
+    if (this.briefSource === text) { return; }
+    this.briefSource = text;
+    const preview: string | undefined = desktopFoldPreview(text);
+    this.briefHasPreview = preview !== undefined;
+    this.briefPreview = preview ?? '';
+  }
+
+  /** 折叠态显示 WebUI 同款预览串；未超预算直接显示原文。 */
+  private collapsedText(text: string, prefilled: boolean): string {
+    this.ensureFold(text, prefilled);
+    if (prefilled) { return this.contentHasPreview ? this.contentPreview : text; }
+    return this.briefHasPreview ? this.briefPreview : text;
+  }
+
+  private foldable(text: string, prefilled: boolean): boolean {
+    this.ensureFold(text, prefilled);
+    return prefilled ? this.contentHasPreview : this.briefHasPreview;
+  }
 
   @Builder
   private Folded(text: string, prefilled: boolean = false) {
-    // Card.module.css:4 `.text`：13px / 1.7（22）/ label-secondary。
-    Text(text).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE).fontColor($r('sys.color.font_secondary'))
-      .maxLines(this.expanded(prefilled) || !this.foldable(text) ? 10000 : 2)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
-    if (this.foldable(text)) {
+    // Card.module.css:4 `.text`：13px / 1.7（22）/ label-secondary，margin-top 8；
+    // :5 `.toggle`：12px，margin-top 8。折叠由预览串承担，不再用 maxLines 截断。
+    // if 条件直接读展开态，切换时重建 Text 分支：展开态原样输出完整原文，折叠态显示预览串。
+    if (this.expanded(prefilled)) {
+      Text(text).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE).fontColor($r('sys.color.font_secondary'))
+        .margin({ top: 8 })
+    } else {
+      Text(this.collapsedText(text, prefilled)).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE)
+        .fontColor($r('sys.color.font_secondary')).margin({ top: 8 })
+    }
+    if (this.foldable(text, prefilled)) {
       Button(this.foldLabel(prefilled), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(28).fontSize(Fs.CAPTION).onClick((): void => {
+        .height(28).fontSize(Fs.CAPTION).margin({ top: 8 }).onClick((): void => {
           if (prefilled) { this.contentExpanded = !this.contentExpanded; }
           else { this.briefExpanded = !this.briefExpanded; }
         }).hoverEffect(HoverEffect.Auto)
     }
+  }
+
+  /** creation-recommendations Card.module.css:16 / action-cards Card.module.css:6 `.status`。 */
+  @Builder
+  private StatusLine(text: ResourceStr) {
+    Text(text).width('100%').fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+      .fontColor($r('sys.color.font_secondary')).margin({ top: 12 })
+  }
+
+  /** plugin-recommendations Card.module.css:13 `.status`：上 16 + padding-top 12 + 上分隔 border-l1。 */
+  @Builder
+  private PluginStatus(text: ResourceStr) {
+    Text(text).width('100%').fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+      .fontColor($r('sys.color.font_secondary'))
+      .margin({ top: 16 }).padding({ top: 12 })
+      .border(this.topRule())
   }
 
   @Builder
@@ -294,7 +360,7 @@ export struct DesktopActionCardPane {
           .key('desktopActionCardPlace-' + place).selectIcon(true).selected(this.location() === place)
           .onChange((): void => { this.selected = place; })
       }, (place: string): string => place)
-    }
+    }.width(264)
   }
 
   @Builder
@@ -306,109 +372,161 @@ export struct DesktopActionCardPane {
 
   @Builder
   private Page() {
-    Row({ space: 6 }) {
-      Text($r('app.string.desktop_action_page_title')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-      Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-      }.key('desktopActionCardCreationInfo').width(28).height(28).padding(0)
-        .accessibilityText($r('app.string.desktop_action_info_label')).accessibilitySelected(this.infoOpen)
-        .onClick((): void => { if (this.infoOpen) { this.dismissInfo(); } else { this.infoOpen = true; } }).hoverEffect(HoverEffect.Auto)
-      Blank()
-      Text(this.pagePhaseText(this.card.phase ?? '')).key('desktopActionCardPhase').fontSize(Fs.CAPTION)
-    }.width('100%')
+    // header：creation-recommendations Card.module.css:1-3（padding 12 20 0、12/1.5、secondary、两端对齐；heading gap 4）。
+    Row() {
+      Row({ space: 4 }) {
+        Text($r('app.string.desktop_action_page_title')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE)
+          .fontColor($r('sys.color.font_secondary'))
+        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+        }.key('desktopActionCardCreationInfo').width(28).height(28).padding(0)
+          .accessibilityText($r('app.string.desktop_action_info_label')).accessibilitySelected(this.infoOpen)
+          .onClick((): void => { if (this.infoOpen) { this.dismissInfo(); } else { this.infoOpen = true; } }).hoverEffect(HoverEffect.Auto)
+      }.alignItems(VerticalAlign.Center)
+      if (this.card.phase) {
+        // :8 `.phase`：继承 header 12/1.5，颜色 label-primary。
+        Text(this.pagePhaseText(this.card.phase ?? '')).key('desktopActionCardPhase').fontSize(Fs.CAPTION)
+          .lineHeight(ACTION_HEADER_LINE).fontColor($r('sys.color.font_primary'))
+      }
+    }.width('100%').justifyContent(FlexAlign.SpaceBetween).alignItems(VerticalAlign.Center)
+      .padding({ top: 12, left: 20, right: 20, bottom: 0 })
+    // info：:4-7 `.info`（margin 12 20 0、padding 12、radius-md=12、bg-module-platform=composer_selector_fill、13/1.7、段落间距 4）。
     if (this.infoOpen) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_action_info_body')).width('100%').fontSize(Fs.COMPACT).lineHeight(20)
+        Text($r('app.string.desktop_action_info_body')).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE)
           .fontColor($r('sys.color.font_primary'))
         if (getString(this.card.data, 'bundleName')) {
-          Text($r('app.string.desktop_action_info_undo')).width('100%').fontSize(Fs.COMPACT).lineHeight(20)
+          Text($r('app.string.desktop_action_info_undo')).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE)
             .fontColor($r('sys.color.font_primary'))
         }
-      }.width('100%').padding(8).borderRadius(Radius.S).backgroundColor($r('app.color.workspace_selection'))
-      .alignItems(HorizontalAlign.Start)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+        .margin({ top: 12, left: 20, right: 20 }).padding(12)
+        .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
     }
-    this.Summary()
-    if (getString(this.card.details, 'initialContent') !== undefined) {
-      Text($r('app.string.desktop_action_prefill')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-      this.Folded(getString(this.card.details, 'initialContent') ?? '', true)
-    }
-    if (this.card.phase !== 'failed' && this.applyTextShown(getString(this.card.data, 'application') ?? '')) {
-      Text(this.applyText(getString(this.card.data, 'application') ?? '')).fontSize(Fs.COMPACT)
-    }
-    if (this.pageOffered()) {
-      Row({ space: 8 }) {
-        Text($r('app.string.desktop_action_add_to')).fontSize(Fs.COMPACT)
-        Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
-          Row({ space: 6 }) {
-            Text(this.placeText(this.location())).fontSize(Fs.COMPACT)
-            Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+    // body：Card.module.css:9 `.body`（padding 12 20 20）。
+    Column() {
+      this.Summary()
+      if (getString(this.card.details, 'initialContent') !== undefined) {
+        Column() {
+          // :10-11 `.content` 上 12；`.contentLabel` 12/1.6 secondary。
+          Text($r('app.string.desktop_action_prefill')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+            .fontColor($r('sys.color.font_secondary'))
+          this.Folded(getString(this.card.details, 'initialContent') ?? '', true)
+        }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 12 })
+      }
+      if (this.card.phase !== 'failed' && this.applyTextShown(getString(this.card.data, 'application') ?? '')) {
+        this.StatusLine(this.applyText(getString(this.card.data, 'application') ?? ''))
+      }
+      if (this.problem) { this.StatusLine(this.problem) }
+      if (this.pageOffered()) {
+        // :17-21 `.controls`：上 16 + padding-top 16 + border-l1；`.locationRow` gap 8；`.locationLabel` 12/1.6 secondary。
+        Column({ space: 12 }) {
+          Row({ space: 8 }) {
+            Text($r('app.string.desktop_action_add_to')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+              .fontColor($r('sys.color.font_secondary'))
+            Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
+              Row({ space: 8 }) {
+                Text(this.placeText(this.location())).fontSize(Fs.COMPACT)
+                Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+              }
+            }.key('desktopActionCardLocation').height(32).enabled(!this.busy)
+              .accessibilityText(this.addToText())
+              .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          }.alignItems(VerticalAlign.Center)
+          if (this.location() === 'custom') {
+            // :25-28 `.customLocation` gap 6；textarea 8/10 内距、0.5 border-l4、radius-md=12、bg-layer-1、13/1.7、placeholder secondary。
+            Column({ space: 6 }) {
+              Text($r('app.string.desktop_action_where')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+                .fontColor($r('sys.color.font_secondary'))
+              TextArea({ text: this.customLocation(), placeholder: $r('app.string.desktop_action_where_placeholder') })
+                .key('desktopActionCardCustomLocation').width('100%').height(72).maxLength(1000).enabled(!this.busy)
+                .fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE).fontColor($r('sys.color.font_primary'))
+                .placeholderColor($r('sys.color.font_secondary'))
+                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') }).borderRadius(Radius.M)
+                .backgroundColor($r('app.color.desktop_surface_layer1'))
+                .onChange((value: string): void => { this.custom = value; })
+            }.width('100%').alignItems(HorizontalAlign.Start)
           }
-        }.key('desktopActionCardLocation').height(32).enabled(!this.busy)
-          .accessibilityText(this.addToText())
-          .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+          // :14-15 `.footer` / `.actions`：右对齐、gap 8（`.controls .footer` 上边距为 0）。
+          Row({ space: 8 }) {
+            this.Action('dismiss')
+            this.Action('create', true)
+          }.width('100%').justifyContent(FlexAlign.End)
+        }.width('100%').alignItems(HorizontalAlign.Start)
+          .margin({ top: 16 }).padding({ top: 16 })
+          .border(this.topRule())
+      } else {
+        // :12-13 `.placement`：上 16 + padding-top 12 + border-l1；`.description` 12/1.6 secondary、两端对齐 gap 12。
+        Row({ space: 12 }) {
+          Row({ space: 4 }) {
+            Text($r('app.string.desktop_action_added_to')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+              .fontColor($r('sys.color.font_secondary'))
+            Text(this.addedTargetText()).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+              .fontColor($r('sys.color.font_secondary'))
+          }.layoutWeight(1)
+          if (this.card.phase === 'creating') { this.Action('cancel') }
+          if (this.card.phase === 'installed' || this.card.phase === 'kept') { this.Action('undo') }
+          if (this.card.phase === 'removed') { this.Action('restore', true) }
+        }.width('100%').alignItems(VerticalAlign.Center)
+          .margin({ top: 16 }).padding({ top: 12 })
+          .border(this.topRule())
+        if (this.card.phase === 'installed' || this.card.phase === 'kept') {
+          Button($r('app.string.desktop_action_view_in_web'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT)
+            .margin({ top: 8 }).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
+        }
       }
-      if (this.location() === 'custom') {
-        Text($r('app.string.desktop_action_where')).fontSize(Fs.COMPACT)
-        TextArea({ text: this.customLocation(), placeholder: $r('app.string.desktop_action_where_placeholder') })
-          .key('desktopActionCardCustomLocation').maxLength(1000).height(70).enabled(!this.busy)
-          .onChange((value: string): void => { this.custom = value; })
-      }
-      Row({ space: 8 }) {
-        this.Action('dismiss')
-        this.Action('create', true)
-      }.width('100%').justifyContent(FlexAlign.End)
-    } else {
-      Row({ space: 8 }) {
-        Row({ space: 4 }) {
-          Text($r('app.string.desktop_action_added_to')).fontSize(Fs.COMPACT)
-          Text(this.addedTargetText()).fontSize(Fs.COMPACT)
-        }.layoutWeight(1)
-        if (this.card.phase === 'creating') { this.Action('cancel') }
-        if (this.card.phase === 'installed' || this.card.phase === 'kept') { this.Action('undo') }
-        if (this.card.phase === 'removed') { this.Action('restore', true) }
-      }.width('100%')
-      if (this.card.phase === 'installed' || this.card.phase === 'kept') {
-        Button($r('app.string.desktop_action_view_in_web'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
-      }
-    }
+    }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   private Plugin() {
-    // 顶栏通栏：plugin-recommendations Card.module.css:1-2 `.header`（padding 10 20、bg-module-platform、font 12/1.5、secondary）。
-    // 圆角由外层 `.card` overflow:hidden 裁切（action-cards Card.module.css:1），header 自身不再重复圆角。
-    Row({ space: 8 }) {
+    // header：plugin-recommendations Card.module.css:1-2（padding 10 20、bg-module-platform、12/1.5、secondary、两端对齐）。
+    Row() {
       Text($r('app.string.desktop_action_recommended')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE)
         .fontColor($r('sys.color.font_secondary'))
       Text($r('app.string.desktop_action_official')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE)
         .fontColor($r('sys.color.font_secondary'))
-    }.width('100%').padding({ left: 20, right: 20, top: 10, bottom: 10 })
+    }.width('100%').justifyContent(FlexAlign.SpaceBetween)
+      .padding({ left: 20, right: 20, top: 10, bottom: 10 })
       .backgroundColor($r('app.color.composer_selector_fill'))
-    // 主体：Card.module.css:3 `.body`（padding 20）、:7 `.title`（16/1.5/500）、:8 `.description`（13/1.7 + 上 8）。
-    Column({ space: 8 }) {
+    // body：Card.module.css:3 `.body`（padding 20）。
+    Column() {
+      // :4-8 `.details`：width calc(100%+16) / margin -8 / padding 8 / radius-sm 8；hover interactive-bg-hover。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Column({ space: 8 }) {
-          Text(this.pluginTitle || this.card.title).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).width('100%')
+          Text(this.pluginTitle || this.card.title).fontSize(Fs.TITLE_S).lineHeight(ACTION_TITLE_LINE).fontWeight(FontWeight.Medium).width('100%')
           if (this.pluginDescription) {
-            Text(this.pluginDescription).fontSize(Fs.COMPACT).lineHeight(22).width('100%')
+            Text(this.pluginDescription).fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE).width('100%')
               .fontColor($r('sys.color.font_secondary'))
           }
-          if (!this.lookup || this.lookup === 'loading') { LoadingProgress().width(18).height(18) }
+          if (!this.lookup || this.lookup === 'loading') {
+            // :9 `.placeholder`：50% 宽、高 0.8em、radius-xs(4)、bg-skeleton（以既有 hairline_l1 近似）。
+            Row().width('50%').height(10).borderRadius(Radius.XS).backgroundColor($r('app.color.desktop_hairline_l1'))
+          }
         }.width('100%').alignItems(HorizontalAlign.Start)
-      }.key('desktopActionCardPluginDetails').width('100%').padding(8).margin({ left: -8, right: -8 }).borderRadius(Radius.S)
+      }.key('desktopActionCardPluginDetails').width('calc(100% + 16vp)').padding(8)
+        .margin({ left: -8, right: -8 }).borderRadius(Radius.S)
+        .backgroundColor(this.detailsHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .accessibilityText($r('app.string.desktop_action_view_details', this.pluginTitle || this.card.title))
         .onClick((): void => { this.onPlugin(getString(this.card.details, 'name') ?? '',
-          this.pluginTitle || this.card.title, this.pluginDescription); }).hoverEffect(HoverEffect.Auto)
+          this.pluginTitle || this.card.title, this.pluginDescription); })
+        .onHover((active: boolean): void => { this.detailsHovered = active; }).hoverEffect(HoverEffect.None)
       if (this.card.phase || this.pluginEnabled) {
-        Text(this.pluginStateText()).key('desktopActionCardPhase').fontSize(Fs.COMPACT)
+        this.PluginStatus(this.pluginStateText())
       }
       if (this.card.phase === 'failed' && getString(this.card.data, 'errorCode')) {
-        Text(this.pluginErrorText()).fontSize(Fs.COMPACT)
+        this.PluginStatus(this.pluginErrorText())
       }
+      if (this.pluginOffered() && this.lookup && this.lookup !== 'loading' && this.lookup !== 'available') {
+        this.PluginStatus(this.lookupNote)
+      }
+      if (this.problem) { this.PluginStatus(this.problem) }
       if (this.pluginOffered()) {
-        if (this.lookup && this.lookup !== 'loading' && this.lookup !== 'available') { Text(this.lookup).fontSize(Fs.COMPACT) }
+        // footer：Card.module.css:10-12（上 16 + padding-top 16 + 上分隔 border-l1；scope 12/1.5；actions gap 8）。
         Row({ space: 8 }) {
-          Text($r('app.string.desktop_action_scope')).fontSize(Fs.CAPTION).layoutWeight(1).fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_action_scope')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE).layoutWeight(1)
+            .fontColor($r('sys.color.font_secondary'))
           if (this.lookup && this.lookup !== 'loading' && this.lookup !== 'available') {
             Button($r('app.string.desktop_action_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopActionCardRetryLookup')
               .enabled(!this.busy).onClick((): void => { this.describe(); }).hoverEffect(HoverEffect.Auto)
@@ -417,13 +535,11 @@ export struct DesktopActionCardPane {
           if (!this.lookup || this.lookup === 'loading' || this.lookup === 'available') {
             this.Action('enable', true)
           }
-        }.width('100%')
-        // footer：plugin-recommendations Card.module.css:10（上 16 + padding-top 16 + 0.5 上分隔 border-l1）。
-        // Column gap 8 折算成 margin 8。
-        .margin({ top: 8 }).padding({ top: 16 })
-        .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
+        }.width('100%').alignItems(VerticalAlign.Center)
+          .margin({ top: 16 }).padding({ top: 16 })
+          .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
       }
-    }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding(20).alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -434,33 +550,26 @@ export struct DesktopActionCardPane {
   }
 
   build() {
-    // 卡片本体不再统一 12 内距：插件卡走通栏顶栏 + body 20（Card.module.css:1-3），其余卡保留原 12 内距。
+    // 卡片本体不再统一 12 内距：插件卡走通栏顶栏 + body 20（Card.module.css:1-3），页面卡 header/info/body 三段各自内距。
     Column() {
       if (this.isPage()) {
-        Column({ space: 8 }) {
-          this.Page()
-        }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
+        this.Page()
       } else if (this.isPlugin()) {
         this.Plugin()
       } else {
-        Column({ space: 8 }) {
+        Column() {
           this.Summary()
           if (this.card.phase === 'dismissed') {
-            // Card.module.css:6 `.status`：12 / 1.6（19）/ label-secondary。
-            Text($r('app.string.desktop_action_phase_dismissed')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
-              .fontColor($r('sys.color.font_secondary'))
+            // Card.module.css:6 `.status`：12 / 1.6（19）/ label-secondary，上 12。
+            this.StatusLine($r('app.string.desktop_action_phase_dismissed'))
           }
+          if (this.problem) { this.StatusLine(this.problem) }
           if (!this.card.phase) {
-            // Card.module.css:7 `.footer`：右对齐、gap 12、上 12（Column space 8 + 4）。
+            // Card.module.css:7 `.footer`：右对齐、gap 12、上 12。
             Row({ space: 12 }) { this.Action('dismiss') }.width('100%').justifyContent(FlexAlign.End)
-              .margin({ top: 4 })
+              .margin({ top: 12 })
           }
         }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
-      }
-      if (this.problem) {
-        // action-cards Card.module.css:6 `.status`：12 / 1.6 / label-secondary。
-        Text(this.problem).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE).fontColor($r('sys.color.font_secondary')).width('100%')
-          .padding({ left: 20, right: 20, top: 0, bottom: 12 })
       }
     }.key('desktopActionCard-' + this.card.id).width('100%').alignItems(HorizontalAlign.Start)
       // 外框对齐 action-cards `Card.module.css:1` `.card`：0.5px 发丝 l2 描边 + radius-lg(16) + bg-layer-1

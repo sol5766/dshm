@@ -22,6 +22,7 @@ import type {
 } from './DesktopPluginComponentSearch';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 
 @Component
 struct DesktopShortcutReference {
@@ -548,10 +549,16 @@ struct DesktopShortcutReference {
     Text(this.text('reset-description')).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
     Row({ space: 8 }) {
       Blank().layoutWeight(1)
-      Button(this.text('cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopShortcutCancelReset').defaultFocus(true).enabled(!this.busy).onClick((): void => { this.dismiss(); }).hoverEffect(HoverEffect.Auto)
-      Button(this.text('reset')).key('desktopShortcutConfirmReset').enabled(!this.busy && this.readable)
-        .onClick((): void => { this.persist([], true); }).hoverEffect(HoverEffect.Auto)
+      // WebUI Reference.tsx:222-227：取消是默认 ghost（data-modal-autofocus），重置是 primary。
+      DesktopDialogButton({
+        label: this.text('cancel'), variant: DesktopDialogButtonVariant.GHOST, isDisabled: this.busy,
+        buttonKey: 'desktopShortcutCancelReset', takeDefaultFocus: true, activate: (): void => { this.dismiss(); }
+      })
+      DesktopDialogButton({
+        label: this.text('reset'), variant: DesktopDialogButtonVariant.PRIMARY,
+        isDisabled: this.busy || !this.readable, buttonKey: 'desktopShortcutConfirmReset',
+        activate: (): void => { this.persist([], true); }
+      })
     }.width('100%').padding({ top: 16 })
   }
 

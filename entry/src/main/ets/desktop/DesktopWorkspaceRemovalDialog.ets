@@ -2,6 +2,7 @@ import { desktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -43,16 +44,18 @@ export struct DesktopWorkspaceRemovalDialog {
         }.width('100%')
       } else if (this.problem) {
         Text(this.problem).key('desktopWorkspaceRemovalProblem')
-          .fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error')).width('100%')
+          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
       Row({ space: 8 }) {
-        Button(this.labels().cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopWorkspaceRemovalCancel').enabled(!this.pending).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
-        // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红。
-        Button(this.menuLabels().deleteWorkspace, { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopWorkspaceRemovalConfirm').enabled(!this.pending).onClick(this.onConfirm)
-          .backgroundColor(Color.Transparent).fontColor($r('app.color.workspace_status_error'))
-          .border({ width: 0.5, color: $r('app.color.workspace_status_error'), radius: 12 })
+        DesktopDialogButton({
+          label: this.labels().cancel, variant: DesktopDialogButtonVariant.OUTLINE,
+          isDisabled: this.pending, buttonKey: 'desktopWorkspaceRemovalCancel', activate: this.onCancel
+        })
+        // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红（WorkspaceDialogs.tsx:126-133）。
+        DesktopDialogButton({
+          label: this.menuLabels().deleteWorkspace, variant: DesktopDialogButtonVariant.OUTLINE, dangerText: true,
+          isDisabled: this.pending, buttonKey: 'desktopWorkspaceRemovalConfirm', activate: this.onConfirm
+        })
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

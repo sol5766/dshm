@@ -51,7 +51,9 @@ export struct DesktopSkillToolRow {
   }
 
   private summaryColor(): ResourceColor {
-    if (this.view.state === 'failed') { return $r('app.color.workspace_status_error'); }
+    // SkillRow.module.css:27-29 `.errorSummary` 取 --dsw-alias-state-error-primary。
+    if (this.view.state === 'failed') { return $r('app.color.desktop_state_error_primary'); }
+    // SkillRow.module.css:31-33 `.stoppedSummary` 取 --dsw-alias-state-warn-label；无等价独立令牌，沿用系统 warning。
     if (this.view.state === 'stopped') { return $r('sys.color.warning'); }
     if (this.hovered) { return $r('sys.color.font_secondary'); }
     return $r('sys.color.font_tertiary');
@@ -72,7 +74,8 @@ export struct DesktopSkillToolRow {
         .fontFamily(this.bodyFamily)
         .fontColor(this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).opacity(this.intensity)
       if (this.view.state !== 'preparing') {
-        Circle().width(2).height(2).fill($r('sys.color.font_tertiary')).margin({ left: 2, right: 2 })
+        // SkillRow.module.css:8-15 `.separator` 取 --dsw-alias-label-caption。
+        Circle().width(2).height(2).fill($r('app.color.desktop_surface_label_caption')).margin({ left: 2, right: 2 })
           .accessibilityLevel('no')
         Text(this.view.state === 'stopped' ? $r('app.string.desktop_skill_tool_stopped') : this.view.summary)
           .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(this.bodySize + 10).fontFamily(this.bodyFamily)
@@ -86,16 +89,17 @@ export struct DesktopSkillToolRow {
   @Builder
   private Instructions() {
     Column() {
-      // SkillRow.module.css:123-134：banner 面 + 0.5 底线 + 11/16/500 caption 色。
+      // SkillRow.module.css:123-134：banner 面 + 0.5 底线 + 11/16/500 label-caption 色。
       Text($r('app.string.desktop_skill_tool_instructions')).width('100%').fontSize(Fs.MICRO).lineHeight(16)
         .fontWeight(500)
-        .fontColor($r('app.color.desktop_code_caption_ink')).padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .fontColor($r('app.color.desktop_surface_label_caption')).padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .backgroundColor($r('app.color.desktop_code_block_banner_fill'))
         .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
       Scroll() {
         Text(this.view.output).key('desktopSkillInstructions-' + this.callId)
           .width('100%').fontSize(this.codeSize).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
-          .fontColor(this.view.state === 'failed' ? $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
+          // SkillRow.module.css:75-77 `.instructions[data-error]` 取 --dsw-alias-state-error-primary。
+          .fontColor(this.view.state === 'failed' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
           .padding({ left: 12, right: 12, top: 10, bottom: 12 })
       }.width('100%').constraintSize({ maxHeight: 260 }).scrollBar(BarState.Auto)
       .fadingEdge(true)

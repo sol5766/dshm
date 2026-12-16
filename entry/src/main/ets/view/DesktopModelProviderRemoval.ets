@@ -5,6 +5,7 @@ import { CREDENTIALS_DESCRIBE_ENDPOINT, CREDENTIALS_UNSET_ENDPOINT, SETTINGS_CON
   SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
 import { dialogMaterial } from 'platform';
 import { DesktopHostActions, desktopHostProblem } from '../desktop/DesktopHostActions';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 
 export interface DesktopModelProviderRemovalTarget {
   provider: string;
@@ -99,6 +100,7 @@ export struct DesktopModelProviderRemoval {
   onClose: (changed: boolean) => void = (_changed: boolean): void => {};
   @State private busy: boolean = false;
   @State private problem: ResourceStr = '';
+  @State private confirmHovered: boolean = false;
   private active: boolean = false;
   private finished: boolean = false;
   private dialogId: number = -1;
@@ -180,10 +182,11 @@ export struct DesktopModelProviderRemoval {
     Column({ space: 16 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_model_provider_removal_title', target.label))
-          .fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 弹窗标题 16/24
+          .fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopModelProviderRemovalClose').width(28).height(28).padding(0)
+        }.key('desktopModelProviderRemovalClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_model_provider_removal_close'))
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
       }.width('100%')
@@ -191,23 +194,30 @@ export struct DesktopModelProviderRemoval {
         $r('app.string.desktop_model_provider_removal_description', target.label))
         .fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
       if (this.problem !== '' || host === undefined) {
+        // WebUI `.error`（ModelsSection.module.css:1186）：12/18、state-error-primary。
         Text(host === undefined ? $r('app.string.desktop_model_provider_removal_unavailable') : this.problem)
-          .key('desktopModelProviderRemovalError').fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+          .key('desktopModelProviderRemovalError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+          .fontColor($r('app.color.desktop_state_error_primary'))
           .width('100%')
         if (this.transaction.removedCredential()) {
-          Text($r('app.string.desktop_model_provider_removal_partial')).fontSize(Fs.COMPACT)
+          Text($r('app.string.desktop_model_provider_removal_partial')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 提示文字 12/18（W:ModelsSection.module.css:22-41）
             .fontColor($r('sys.color.font_secondary')).width('100%')
         }
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_model_provider_removal_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelProviderRemovalCancel').defaultFocus(true).height(36).borderRadius(Radius.S)
+          .key('desktopModelProviderRemovalCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
+        // WebUI `.deleteConfirm`（ModelsSection.module.css:147-162）：outline 变体，描边/文字
+        // state-error-primary，悬停底 interactive-bg-hover-danger（desktop_surface_hover_danger）。
         Button(this.busy ? $r('app.string.desktop_model_provider_removal_deleting', target.label) :
           $r('app.string.desktop_model_provider_removal_confirm', target.label), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelProviderRemovalConfirm').height(36).borderRadius(Radius.S)
-          .fontColor($r('app.color.workspace_status_error')).backgroundColor(Color.Transparent)
-          .border({ width: 1, color: $r('app.color.workspace_status_error') })
+          .key('desktopModelProviderRemovalConfirm').height(36).borderRadius(Radius.M)
+          .fontColor($r('app.color.desktop_state_error_primary'))
+          .backgroundColor(this.confirmHovered && !this.busy && host !== undefined ?
+            $r('app.color.desktop_surface_hover_danger') : Color.Transparent)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_state_error_primary') })
+          .onHover((hovered: boolean): void => { this.confirmHovered = hovered; })
           .enabled(!this.busy && host !== undefined).onClick((): void => { this.confirm(target, host); })
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopModelProviderRemovalDialog').width('100%').padding(24)

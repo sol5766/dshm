@@ -1,3 +1,4 @@
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { Fs } from 'appstate';
 @Component
 export struct DesktopTimelineRemoveDialog {
@@ -47,19 +48,27 @@ export struct DesktopTimelineRemoveDialog {
           .fontColor($r('sys.color.font_secondary'))
       }
       if (this.error) {
-        Text(this.error).fontSize(Fs.COMPACT).width('100%').fontColor($r('app.color.workspace_status_error'))
+        Text(this.error).fontSize(Fs.COMPACT).width('100%').fontColor($r('app.color.desktop_state_error_primary'))
           .key('desktopTimelineRemoveError')
       }
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_timeline_export_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineRemoveExport').enabled(!this.busy).onClick((): void => { this.perform(false); }).hoverEffect(HoverEffect.Auto)
+        // WebUI TreeTransfer.tsx:149-167：导出/取消是 ghost，删除是 outline + timeline-delete 红字。
+        DesktopDialogButton({
+          label: $r('app.string.desktop_timeline_export_tree'), variant: DesktopDialogButtonVariant.GHOST,
+          isDisabled: this.busy, buttonKey: 'desktopTimelineRemoveExport',
+          activate: (): void => { this.perform(false); }
+        })
         Blank()
         if (this.busy) { LoadingProgress().width(18).height(18) }
-        Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTimelineRemoveCancel').enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_timeline_remove_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .fontColor($r('app.color.workspace_status_error')).key('desktopTimelineRemoveConfirm')
-          .enabled(!this.busy && !this.disabled).onClick((): void => { this.perform(true); }).hoverEffect(HoverEffect.Auto)
+        DesktopDialogButton({
+          label: $r('app.string.desktop_timeline_discussion_cancel'), variant: DesktopDialogButtonVariant.GHOST,
+          isDisabled: this.busy, buttonKey: 'desktopTimelineRemoveCancel', activate: this.onClose
+        })
+        DesktopDialogButton({
+          label: $r('app.string.desktop_timeline_remove_tree'), variant: DesktopDialogButtonVariant.OUTLINE,
+          dangerText: true, isDisabled: this.busy || this.disabled, buttonKey: 'desktopTimelineRemoveConfirm',
+          activate: (): void => { this.perform(true); }
+        })
       }.width('100%')
     }.key('desktopTimelineRemoveDialog').width('100%')
       .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)

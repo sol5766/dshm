@@ -258,8 +258,10 @@ export struct DesktopTimelineSettings {
           { key: 'desktopTimelineUnit-' + index + '-hours', label: $r('app.string.desktop_timeline_hours'),
             selected: row.hour, action: (): void => { this.changeUnit(row.id, true); } }
         ]), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+      // timeline.css:74,319 `.timeline-delete` 取 --dsw-alias-state-error-primary。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
+        Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true)
+          .fillColor($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
       }.width(32).padding(0).enabled(this.canEdit() && this.periods.length > 1)
         .key('desktopTimelineRemovePeriod-' + index)
         .accessibilityText($r('app.string.desktop_timeline_remove_level', index + 1))
@@ -308,13 +310,15 @@ export struct DesktopTimelineSettings {
         }
       }.width('100%')
       if (this.reading) { LoadingProgress().width(22).height(22) }
+      // timeline.css:68-70 `.timeline-error` 取 --dsw-alias-state-error-primary；:67 `.timeline-muted` 为 label-secondary。
       if (this.conflict) {
         Text($r('app.string.desktop_timeline_conflict')).fontSize(Fs.COMPACT).key('desktopTimelineConflict')
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       } else if (this.error) {
-        Text(this.error).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+        Text(this.error).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
       } else if (this.saved) {
         Text($r('app.string.desktop_timeline_saved')).fontSize(Fs.COMPACT).key('desktopTimelineSaved')
+          .fontColor($r('sys.color.font_secondary'))
       }
       if (this.document === undefined && !this.reading) {
         Text($r('app.string.desktop_timeline_unavailable')).fontSize(Fs.COMPACT)
@@ -363,7 +367,8 @@ export struct DesktopTimelineSettings {
           .key('desktopTimelineAddPeriod').enabled(this.canEdit() && this.canAddPeriod())
           .onClick((): void => { this.addPeriod(); }).hoverEffect(HoverEffect.Auto)
         if (!this.valid() && this.dirty()) {
-          Text($r('app.string.desktop_timeline_invalid')).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+          Text($r('app.string.desktop_timeline_invalid')).fontSize(Fs.COMPACT)
+            .fontColor($r('app.color.desktop_state_error_primary'))
         }
         if (!this.writable) { Text($r('app.string.desktop_timeline_readonly')).fontSize(Fs.COMPACT) }
         this.Prompts()

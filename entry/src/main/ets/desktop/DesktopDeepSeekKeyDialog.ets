@@ -4,6 +4,7 @@ import type { DesktopDeepSeekKeyTarget } from './DesktopDeepSeekKeySetup';
 import { deepSeekApiKeyProblem } from './DesktopDeepSeekProviderModel';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -159,7 +160,7 @@ export struct DesktopDeepSeekKeyDialog {
       }.width('100%')
       if (this.validation() !== '' || this.failure !== '') {
         Text(this.validation() !== '' ? this.validation() : this.failure).key('desktopDeepSeekKeyFeedback')
-          .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
+          .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -173,16 +174,17 @@ export struct DesktopDeepSeekKeyDialog {
           .fontColor($r('sys.color.font_secondary'))
         Column() { this.Field() }.width('100%').margin({ top: this.compact ? 20 : 24 })
         Row({ space: 8 }) {
-          Button($r('app.string.desktop_deepseek_setup_later'),
-            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopDeepSeekKeyLater').height(36).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 })
-            .fontColor($r('sys.color.font_primary')).border({ width: 0.5, color: $r('sys.color.comp_divider') })
-            .borderRadius(Radius.S).enabled(!this.busy)
-            .onClick((): void => { if (!this.busy) { this.onLater(); } }).hoverEffect(HoverEffect.Auto)
-          Button(this.busy ? $r('app.string.desktop_deepseek_setup_saving') : $r('app.string.desktop_deepseek_setup_save'),
-            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
-            .key('desktopDeepSeekKeySave').height(36).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 }).borderRadius(Radius.S)
-            .enabled(this.canSave()).onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
+          // WebUI EditorFooter.tsx:60-75 + ModelsSection.module.css:157-199：secondaryButton / primaryButton 同 md 尺寸。
+          DesktopDialogButton({
+            label: $r('app.string.desktop_deepseek_setup_later'), variant: DesktopDialogButtonVariant.SECONDARY,
+            isDisabled: this.busy, buttonKey: 'desktopDeepSeekKeyLater',
+            activate: (): void => { if (!this.busy) { this.onLater(); } }
+          })
+          DesktopDialogButton({
+            label: this.busy ? $r('app.string.desktop_deepseek_setup_saving') : $r('app.string.desktop_deepseek_setup_save'),
+            variant: DesktopDialogButtonVariant.PRIMARY, isDisabled: !this.canSave(),
+            buttonKey: 'desktopDeepSeekKeySave', activate: (): void => { this.save(); }
+          })
         }.width('100%').justifyContent(FlexAlign.End).margin({ top: 24 })
       }.width('100%').alignItems(HorizontalAlign.Start).padding(this.compact ? 24 : 28)
     }.key('desktopDeepSeekKeyDialog').width('100%').align(Alignment.TopStart)

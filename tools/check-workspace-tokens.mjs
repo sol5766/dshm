@@ -1,0 +1,307 @@
+#!/usr/bin/env node
+/**
+ * 门禁：工作区侧栏 hover / 文件夹激活图标 / 对话框窄屏宽度（2026-12-16 任务 V 第二轮）。
+ *
+ * 真源（dsh-core-0.3.0-rc.2+dshm.40）：
+ *   · dsh-client-ui-workspace/src/client/rows/Rows.module.css
+ *       :18-22 `.projectRow:hover` → `--dsw-alias-interactive-bg-hover`
+ *       :354-359 `.projectRow.menuOpen` 同一 hover wash
+ *       :151-153 `.folderActive` → `--dsw-alias-state-business-primary`
+ *   · dsh-client-ui-theme/src/styles/design-platform.css
+ *       :245 / :400 `--dsw-alias-interactive-bg-hover` = rgba(38,49,72,0.06) / rgba(255,255,255,0.08)
+ *       :280 / :435 `--dsw-alias-state-business-primary` = deepseek-500 rgb(65,118,230)
+ *       / deepseek-400 rgb(122,170,255)
+ *   · dsh-client-ui-primitives/src/client/Modal.module.css
+ *       :14 `.viewport { padding: max(24px, overlay-top) 24px }`（视口左右各 24，共 48）
+ *       :40 `.dialog { width: min(380px, 100%) }`
+ *
+ * 本任务只改 WebUI 明确为 business 的文件夹激活图标；既有 `sys.color.brand` 的系统控件 /
+ * 主按钮语义（对话框确认字色、会话运行 LoadingProgress、会话未读点）不在本任务范围，钉住不回退。
+ *
+ * 用法：node tools/check-workspace-tokens.mjs [--self-test]
+ */
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+export const FILES = {
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  baseColor: 'entry/src/main/resources/base/element/color.json',
+  darkColor: 'entry/src/main/resources/dark/element/color.json',
+  baseSurface: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
+  darkSurface: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+};
+
+/** 需要对齐 WebUI Modal.module.css:14 左右各 24 的 8 处 openCustomDialog（含既有正确 2 处做护栏）。 */
+const DIALOG_WIDTHS = [
+  ['this.RenameDialog(version);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '重命名对话框'],
+  ['this.WorkspaceRemovalContent(title, version);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '删除工作区对话框'],
+  ['this.ArchiveConfirmationContent(request);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '归档确认对话框'],
+  ['this.ImagePreviewContent(sessionId, row, height);', 'Math.max(220, Math.min(760, this.workbenchWidth - 48))', '图片预览对话框'],
+  ['this.FeedbackContent(target, scope, version, feedback);', 'Math.max(230, Math.min(488, this.workbenchWidth - 48))', '反馈对话框'],
+  ['this.LogDialogContent();', 'Math.max(220, Math.min(448, this.workbenchWidth - 48))', '日志对话框'],
+  ['this.WorkspaceFolderErrorContent(scope, message);', 'Math.max(220, Math.min(440, this.workbenchWidth - 48))', '工作区文件夹错误对话框'],
+  ['this.AccountDialog(owner, callbackOrigin, signOutMode, signOutImpact);', 'Math.max(220, Math.min(440, this.workbenchWidth - 48))', '账号对话框'],
+  ['this.AccountKeyDialog(owner, target);', 'Math.max(220, Math.min(600, this.workbenchWidth - 48))', 'DeepSeek Key 对话框（既有 -48）'],
+  ['this.QuotaDialog(owner, token);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '配额对话框（既有 -48）'],
+];
+
+/** 本任务不迁 business 的既有 sys.color.brand 语义（系统控件 / 主按钮）。 */
+const BRAND_KEEP = [
+  ["{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }", '网页切换确认主按钮字色'],
+  ["LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)", '会话行运行 LoadingProgress'],
+  ["$r('app.color.workspace_status_error') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)", '会话行未读点'],
+];
+
+const COLOR_EXPECTED = [
+  ['desktop_state_business_primary', '#4176E6', '#7AAAFF',
+    'design-platform.css:280,435 state-business-primary（亮 deepseek-500 / 暗 deepseek-400）'],
+  ['desktop_surface_hover', '#0F263148', '#14FFFFFF',
+    'design-platform.css:245,400 interactive-bg-hover（亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)）'],
+];
+
+function sliceFrom(text, startMarker, endMarker) {
+  const at = text.indexOf(startMarker);
+  if (at < 0) { return ''; }
+  const end = text.indexOf(endMarker, at + startMarker.length);
+  return end < 0 ? text.slice(at) : text.slice(at, end);
+}
+
+function colorMap(text, problems, label) {
+  const map = new Map();
+  if (!text) {
+    problems.push(`✗ 缺少颜色资源文件：${label}`);
+    return map;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    problems.push(`✗ ${label} 不是合法 JSON：${err.message}`);
+    return map;
+  }
+  for (const row of parsed?.color ?? []) {
+    if (row && typeof row.name === 'string' && typeof row.value === 'string') {
+      if (map.has(row.name)) {
+        problems.push(`✗ ${label} 中 ${row.name} 重复定义`);
+      }
+      map.set(row.name, row.value.toUpperCase());
+    }
+  }
+  return map;
+}
+
+export function judge(sources) {
+  const problems = [];
+  const { workspace } = sources;
+  if (!workspace) {
+    problems.push('✗ 缺少 DesktopWorkspace.ets');
+    return problems;
+  }
+
+  // ---- 令牌值与 base/dark 对称 ----
+  const baseColor = colorMap(sources.baseColor, problems, FILES.baseColor);
+  const darkColor = colorMap(sources.darkColor, problems, FILES.darkColor);
+  const baseSurface = colorMap(sources.baseSurface, problems, FILES.baseSurface);
+  const darkSurface = colorMap(sources.darkSurface, problems, FILES.darkSurface);
+  const tiers = [
+    ['base', new Map([...baseColor, ...baseSurface]), [baseColor, baseSurface]],
+    ['dark', new Map([...darkColor, ...darkSurface]), [darkColor, darkSurface]],
+  ];
+  for (const [tier, merged, files] of tiers) {
+    for (const [name, baseValue, darkValue, source] of COLOR_EXPECTED) {
+      const want = tier === 'base' ? baseValue : darkValue;
+      const definitions = files.filter((file) => file.has(name)).length;
+      if (definitions > 1) {
+        problems.push(`✗ ${tier} ${name} 在多份资源文件中重复定义（须唯一）`);
+      }
+      const actual = merged.get(name);
+      if (actual !== want) {
+        problems.push(`✗ ${tier} ${name} 期望 ${want}，实际 ${actual ?? '缺失'}（${source}）`);
+      }
+    }
+  }
+
+  // ---- 工作区行 hover：interactive-bg-hover（desktop_surface_hover），不再用选中实底 ----
+  const workspaceRow = sliceFrom(workspace, 'private WorkspaceRow(group: DesktopWorkspaceGroup, depth: number) {',
+    '\n  private canDragSession(');
+  if (!workspaceRow) {
+    problems.push('✗ 找不到 WorkspaceRow 构建器');
+  } else {
+    if (!workspaceRow.includes('.backgroundColor(this.workspaceRowFilled(group.id) ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)')) {
+      problems.push('✗ 工作区行 hover 底色不是 desktop_surface_hover（WebUI Rows.module.css:18-22,354-359 interactive-bg-hover）');
+    }
+    if (workspaceRow.includes('workspaceRowFilled(group.id) ? $r(\'app.color.workspace_selection\')')) {
+      problems.push('✗ 工作区行仍用不透明 workspace_selection 作悬停/行填充');
+    }
+
+    // ---- 文件夹激活图标：state-business-primary（Rows.module.css:151-153 .folderActive） ----
+    if (!/this\.workspaceContainsCurrent\(group\.id\)\)\s*\{[\s\S]*?\.colorFilter\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(workspaceRow)) {
+      problems.push('✗ 当前工作区文件夹图标未取 desktop_state_business_primary（Rows.module.css:151-153）');
+    }
+    if (workspaceRow.includes("sys.color.brand")) {
+      problems.push('✗ WorkspaceRow 内仍有 sys.color.brand（工作区文件夹激活色应为 business 令牌）');
+    }
+    if (!/else\s*\{[\s\S]*?\.colorFilter\(\$r\('app\.color\.desktop_workspace_glyph'\)\)/.test(workspaceRow)) {
+      problems.push('✗ 非激活工作区文件夹图标未保留 desktop_workspace_glyph');
+    }
+  }
+
+  // ---- 键盘焦点/按下/菜单态仍共用同一 wash 臂（不丢焦点区分） ----
+  const filled = sliceFrom(workspace, 'private workspaceRowFilled(id: string): boolean {', '\n  }');
+  if (!filled) {
+    problems.push('✗ 找不到 workspaceRowFilled');
+  } else {
+    for (const [token, label] of [
+      ['this.hoveredWorkspaceRow === id', '悬停'],
+      ['this.pressedWorkspaceRow.length > 0 && this.pressedWorkspaceRow === id', '按下'],
+      ['this.focusedWorkspaceRow === id', '键盘焦点'],
+      ['this.menuWorkspaceRow === id', '菜单打开'],
+      ['this.sidebarRowContextMatches(true, id)', '上下文菜单'],
+    ]) {
+      if (!filled.includes(token)) {
+        problems.push(`✗ workspaceRowFilled 丢失工作区行${label}臂`);
+      }
+    }
+  }
+
+  // ---- 会话行有意取舍不回退：选中实底 workspace_selection，hover 半透明 wash ----
+  const sessionFill = '.backgroundColor(this.sessionId === session.id || this.seedRowSelected(session.id) ?\n' +
+    '      $r(\'app.color.workspace_selection\') : this.sessionRowHighlighted(session.id) ?\n' +
+    '      $r(\'app.color.desktop_surface_hover\') : Color.Transparent)';
+  if (!workspace.includes(sessionFill)) {
+    problems.push('✗ 会话行选中实底 / hover wash 两态被改动（SessionRow 有意取舍不得回退）');
+  }
+
+  // ---- 10 处 openCustomDialog 宽度：视口左右各 24（Modal.module.css:14） ----
+  for (const [builder, expectedWidth, label] of DIALOG_WIDTHS) {
+    const at = workspace.indexOf(builder);
+    if (at < 0) {
+      problems.push(`✗ 找不到对话框 builder：${label}`);
+      continue;
+    }
+    const window = workspace.slice(at, at + 600);
+    const match = window.match(/\bwidth:\s*(Math\.max\([^\n]*?\)\))/);
+    if (!match) {
+      problems.push(`✗ ${label} 找不到宽度表达式`);
+    } else if (match[1].trim() !== expectedWidth) {
+      problems.push(`✗ ${label} 宽度应为 ${expectedWidth}，实际 ${match[1].trim()}`);
+    }
+  }
+  const dialogOpenCount = (workspace.match(/openCustomDialog\(\{/g) ?? []).length;
+  if (dialogOpenCount !== DIALOG_WIDTHS.length) {
+    problems.push(`✗ openCustomDialog 数量为 ${dialogOpenCount}，与锁定清单 ${DIALOG_WIDTHS.length} 不一致（新增对话框需同步本门禁）`);
+  }
+  const customDialogSites = workspace.split('openCustomDialog({').slice(1);
+  for (const site of customDialogSites) {
+    const match = site.slice(0, 600).match(/\bwidth:\s*(Math\.max\([^\n]*?\)\))/);
+    if (match && match[1].includes('workbenchWidth - 32')) {
+      problems.push(`✗ 仍有对话框宽度使用 workbenchWidth - 32：${match[1]}`);
+    }
+  }
+
+  // ---- 非 openCustomDialog 的既有计算保持原样（不在本任务范围） ----
+  if (!workspace.includes("panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 32))")) {
+    problems.push('✗ DesktopShortcutDialog 面板宽度计算被本任务之外地改动（应保持 workbenchWidth - 32）');
+  }
+
+  // ---- 既有 sys.color.brand 语义（系统控件/主按钮）只保留原三处，不误迁 business ----
+  const brandCount = (workspace.match(/sys\.color\.brand/g) ?? []).length;
+  if (brandCount !== BRAND_KEEP.length) {
+    problems.push(`✗ DesktopWorkspace.ets 中 sys.color.brand 出现 ${brandCount} 次，期望仅保留 ${BRAND_KEEP.length} 处系统控件/主按钮语义`);
+  }
+  for (const [snippet, label] of BRAND_KEEP) {
+    if (!workspace.includes(snippet)) {
+      problems.push(`✗ 既有非 business 语义被改动：${label}（应保留 sys.color.brand）`);
+    }
+  }
+
+  return problems;
+}
+
+export function loadSources(root = ROOT) {
+  const out = {};
+  for (const [key, rel] of Object.entries(FILES)) {
+    const abs = join(root, rel);
+    out[key] = existsSync(abs) ? readFileSync(abs, 'utf8') : '';
+  }
+  return out;
+}
+
+function mutate(sources, file, from, to) {
+  assert.ok(sources[file].includes(from), `变异锚点不存在：${file} :: ${from}`);
+  return { ...sources, [file]: sources[file].replace(from, to) };
+}
+
+function setToken(text, name, value) {
+  const parsed = JSON.parse(text);
+  parsed.color = parsed.color.map((row) => (row.name === name ? { ...row, value } : row));
+  return JSON.stringify(parsed, null, 2);
+}
+
+export function selfTest(sources) {
+  const arms = [
+    ['工作区行 hover 回不透明选中底', () => mutate(sources, 'workspace',
+      ".backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
+      ".backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.workspace_selection') : Color.Transparent)")],
+    ['文件夹激活图标回 sys.color.brand', () => mutate(sources, 'workspace',
+      ".colorFilter($r('app.color.desktop_state_business_primary'))",
+      ".colorFilter($r('sys.color.brand'))")],
+    ['非激活文件夹误改 business', () => mutate(sources, 'workspace',
+      ".colorFilter($r('app.color.desktop_workspace_glyph'))",
+      ".colorFilter($r('app.color.desktop_state_business_primary'))")],
+    ['图片预览宽度回 -32', () => mutate(sources, 'workspace',
+      'Math.max(220, Math.min(760, this.workbenchWidth - 48))',
+      'Math.max(220, Math.min(760, this.workbenchWidth - 32))')],
+    ['重命名对话框最大宽被改', () => mutate(sources, 'workspace',
+      "builder: (): void => { this.RenameDialog(version); },\n        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(380, this.workbenchWidth - 48))",
+      "builder: (): void => { this.RenameDialog(version); },\n        alignment: DialogAlignment.Center, width: Math.max(220, Math.min(400, this.workbenchWidth - 48))")],
+    ['反馈对话框最小宽被改', () => mutate(sources, 'workspace',
+      'Math.max(230, Math.min(488, this.workbenchWidth - 48))',
+      'Math.max(220, Math.min(488, this.workbenchWidth - 48))')],
+    ['既有 -48 对话框回退 -32', () => mutate(sources, 'workspace',
+      'Math.max(220, Math.min(600, this.workbenchWidth - 48))',
+      'Math.max(220, Math.min(600, this.workbenchWidth - 32))')],
+    ['非对话框面板宽度被顺手改成 -48', () => mutate(sources, 'workspace',
+      'panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 32))',
+      'panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 48))')],
+    ['会话行选中实底被改回 hover wash', () => mutate(sources, 'workspace',
+      "$r('app.color.workspace_selection') : this.sessionRowHighlighted(session.id) ?",
+      "$r('app.color.desktop_surface_hover') : this.sessionRowHighlighted(session.id) ?")],
+    ['工作区行丢失键盘焦点臂', () => mutate(sources, 'workspace',
+      'return this.hoveredWorkspaceRow === id || pressed || this.focusedWorkspaceRow === id ||',
+      'return this.hoveredWorkspaceRow === id || pressed ||')],
+    ['主按钮字色误迁 business', () => mutate(sources, 'workspace',
+      "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }",
+      "{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('app.color.desktop_state_business_primary') }")],
+    ['运行 LoadingProgress 误迁 business', () => mutate(sources, 'workspace',
+      "LoadingProgress().width(13).height(13).color($r('sys.color.brand'))",
+      "LoadingProgress().width(13).height(13).color($r('app.color.desktop_state_business_primary'))")],
+    ['business 亮档令牌偏离 design-platform', () => ({ ...sources,
+      baseColor: setToken(sources.baseColor, 'desktop_state_business_primary', '#0A59F7') })],
+    ['business 暗档令牌偏离 design-platform', () => ({ ...sources,
+      darkColor: setToken(sources.darkColor, 'desktop_state_business_primary', '#4176E6') })],
+    ['hover 亮档令牌偏离 interactive-bg-hover', () => ({ ...sources,
+      baseSurface: setToken(sources.baseSurface, 'desktop_surface_hover', '#14ECEEF0') })],
+  ];
+  let bad = 0;
+  for (const [name, run] of arms) {
+    const problems = judge(run());
+    console.log(`  ${problems.length ? '通过' : '失败'}：${name}（${problems.length} 项命中）`);
+    if (!problems.length) { bad++; }
+  }
+  return bad;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const sources = loadSources();
+  const problems = judge(sources);
+  console.log('== 工作区侧栏 hover / 文件夹图标 / 对话框窄屏宽度 ==');
+  for (const problem of problems) { console.error(problem); }
+  const bad = process.argv.includes('--self-test') ? selfTest(sources) : 0;
+  if (problems.length || bad) { process.exit(1); }
+  console.log('通过：工作区行 hover wash、文件夹激活 business 令牌、10 处对话框宽度（含 8 处 -48 修复）与既有非 business 语义均已对齐。');
+}

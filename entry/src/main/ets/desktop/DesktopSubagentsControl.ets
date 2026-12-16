@@ -317,14 +317,17 @@ export struct DesktopSubagentsControl {
       Text($r('app.string.desktop_subagent_panel_loading')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         .padding({ left: 6, right: 6, top: 4, bottom: 4 })
     } else if (this.branch(id)?.state === 'error') {
+      // SubagentCatalog.module.css:375-394：`.error` 取 state-error-primary，`.refresh{color:inherit}` 同色。
       Row({ space: 8 }) {
         Text(this.branch(id)?.error || $r('app.string.desktop_subagent_panel_load_error')).layoutWeight(1).fontSize(Fs.CAPTION)
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
+              .fillColor($r('app.color.desktop_state_error_primary'))
               .draggable(false).accessibilityLevel('no')
             Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)
+              .fontColor($r('app.color.desktop_state_error_primary'))
           }
         }.key('desktopSubagentRetry-' + id).height(24).padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
           .onClick((): void => { if (this.owns(node)) { this.loadBranch(id); } }).hoverEffect(HoverEffect.Auto)
@@ -571,11 +574,13 @@ export struct DesktopSharedTasksSection {
   build() {
     if (this.panelVisible && desktopTeamBoardVisible(this.team)) {
       Column() {
+        // TeamBoard.tsx:58-66 把失败存成 status='attention' 活动项：ActivityStatusIcon.module.css:7-9
+        // 取 state-warn-primary（系统 warning），ActivitySection.module.css:28 行文本为 label-primary。
         if (this.team?.failure) {
           Row({ space: 8 }) {
-            Circle().width(7).height(7).fill($r('app.color.workspace_status_error')).accessibilityLevel('no')
+            Circle().width(7).height(7).fill($r('sys.color.warning')).accessibilityLevel('no')
             Text($r('app.string.desktop_team_panel_failure', this.team?.failure ?? ''))
-              .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+              .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')).layoutWeight(1)
           }.key('desktopTeamFailure').width('100%').padding({ left: 6, right: 6, top: 5, bottom: 5 })
         }
         ForEach(this.tasks().length > FOLD_LIMIT + 1 && !this.unfolded ?

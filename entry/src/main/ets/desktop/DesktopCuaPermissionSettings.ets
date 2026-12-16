@@ -144,7 +144,8 @@ export struct DesktopCuaPermissionSettings {
   @Builder
   private Problem(label: ResourceStr) {
     Row({ space: 12 }) {
-      Text(label).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+      // PermissionPanel.module.css:67 `.panels .error` / :30-35 `.dangerIcon` 取 state-error-primary。
+      Text(label).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
       Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
         Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
@@ -184,11 +185,11 @@ export struct DesktopCuaPermissionSettings {
             $r('app.string.desktop_cua_perm_default_unavailable'))
           : (this.configurationAvailable(false) ? $r('app.string.desktop_cua_perm_persistent_read_only') :
             $r('app.string.desktop_cua_perm_persistent_unavailable')))
-          .fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (defaultPreset ? this.defaultError !== '' : this.persistentError !== '') {
         Text(defaultPreset ? this.defaultError : this.persistentError).fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -256,7 +257,7 @@ export struct DesktopCuaPermissionSettings {
         this.Configuration(false)
         if (this.view.system === undefined && this.view.providerError) {
           Text($r('app.string.desktop_cua_perm_provider_lookup_failed', this.view.providerError)).fontSize(Fs.COMPACT)
-            .fontColor($r('app.color.workspace_status_error'))
+            .fontColor($r('app.color.desktop_state_error_primary'))
         }
         if (this.view.systemError) {
           this.Problem($r('app.string.desktop_cua_perm_query_failed', this.view.systemError))

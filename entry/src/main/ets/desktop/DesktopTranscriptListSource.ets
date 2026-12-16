@@ -3,6 +3,8 @@ import type { DesktopTranscriptRow } from './DesktopTranscriptPresentation';
 export interface DesktopTranscriptListItem {
   key: string;
   row: DesktopTranscriptRow;
+  /** 行响应分类的延迟缓存：首次求上下 margin 时算一次，后续复用（分类随行投影重算）。 */
+  response?: boolean;
 }
 
 /** The List retains visible nodes when history is prepended or the live tail grows. */

@@ -7213,6 +7213,14 @@ export struct DesktopNativePluginSurface {
             .onClick((): void => { this.onClose(); })
         }
       }.width('100%').alignItems(VerticalAlign.Center)
+      if (this.pluginConfigMode() && this.pluginConfigBundle.trim().length > 0) {
+        // WebUI 的配置页由详情页自己的面包屑标出"在配置哪个包"（PluginManagerPage.tsx
+        // DetailTop：chevron + 包名）。覆盖层只露出 `[data-plugin-config]` 区块、不画原版头部，
+        // 所以这里补一条最小壳：包名（行名由原版表单自己的标题承担）。
+        Text(this.pluginConfigBundle.trim()).key('desktopPluginStockConfigBundle')
+          .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+      }
       if (this.sections.length > 0 && !this.generalExtensionsMode()) {
         Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
           ForEach(this.sections, (row: DesktopNativePluginSection): void => {

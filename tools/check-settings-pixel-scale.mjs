@@ -223,6 +223,11 @@ function checkGeneralCardShell(texts, problems) {
   expectCount(text, rel, /\.margin\(\{ top: 14, bottom: 14 \}\)/g, 4,
     '卡片组间距 28（`.section{gap:28px}` = 上下各 14）', problems);
 
+  // C2b. 工作步骤卡（单卡）仍保留 `.card` 的 l4 描边与 28 组距；多张卡时计数断言不能替它兜底。
+  expectMatch(text, rel,
+    /DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,500}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)[\s\S]{0,200}?\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)[\s\S]{0,400}?\.margin\(\{ top: 14, bottom: 14 \}\)/,
+    '工作步骤卡保持 `.card` l4 描边 + 组距 28', problems);
+
   // C3. 性能：分组键不得在 build 期序列化整组（此前普通组 `JSON.stringify(group)`）。
   expectAbsent(text, rel, /return JSON\.stringify\(/,
     '分组键 JSON.stringify(group)（每次 build 序列化整组）', problems);
@@ -278,10 +283,11 @@ function checkModelsCards(texts, problems) {
  * WebUI `dsh-client-ui-agent-preset/src/client/AgentPresetSection.module.css`：
  *   :59-63 `.card{border:0.5px settings-card-stroke;background:settings-card-fill;radius-xl}`；
  *   :65-69 hover `interactive-bg-hover`；:71-77 `.cardActive{bg-module-platform;border-selected}`；
- *   :91-95 `.cardBroken{error}`。
+ *   :80-88 `.cardBroken{border-color:state-error-primary}`。
  * 原生映射（既有令牌）：settings-card-fill→`desktop_surface_layer2`、
  *   interactive-bg-hover→`desktop_surface_hover`、bg-module-platform→`composer_selector_fill`、
- *   border-selected→`#ADB2B8`（无同名资源，token-exempt）、stroke→`desktop_hairline_l4`。
+ *   border-selected→`#ADB2B8`（无同名资源，token-exempt）、state-error-primary→
+ *   `desktop_state_error_primary`（亮 #EC1313 / 暗 #F25A5A）、stroke→`desktop_hairline_l4`。
  */
 function checkPresetCards(texts, problems) {
   const text = texts.settingsPresets;
@@ -295,8 +301,8 @@ function checkPresetCards(texts, problems) {
   expectMatch(text, rel, /app\.color\.composer_selector_fill/,
     '当前预设卡底 `composer_selector_fill`（bg-module-platform）', problems);
   expectMatch(text, rel,
-    /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: p\.broken !== undefined \? \$r\('app\.color\.workspace_status_error'\) :\n {6}p\.isDefault \? '#ADB2B8' : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
-    '预设卡 0.5 描边（l4 / border-selected / error 三态）', problems);
+    /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: p\.broken !== undefined \? \$r\('app\.color\.desktop_state_error_primary'\) :\n {6}p\.isDefault \? '#ADB2B8' : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+    '预设卡 0.5 描边（l4 / border-selected / desktop_state_error_primary 三态）', problems);
 }
 
 /**
@@ -438,15 +444,15 @@ function selfTest(sourceRoot) {
       name: '⑬ 工作步骤卡组间距归零（WebUI `.section{gap:28px}` ⇒ 上下各 14）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(
-        /\.borderRadius\(Radius\.XL\)\n {8}\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)\n {8}\.margin\(\{ top: 14, bottom: 14 \}\)/,
-        ".borderRadius(Radius.XL)\n        .backgroundColor($r('app.color.desktop_surface_layer2'))\n        .margin({ top: 0, bottom: 0 })"),
+        /\.borderRadius\(Radius\.XL\)\n(\s+)\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)\n(\s+)\.margin\(\{ top: 14, bottom: 14 \}\)/,
+        (_match, ind1, ind2) => `.borderRadius(Radius.XL)\n${ind1}.backgroundColor($r('app.color.desktop_surface_layer2'))\n${ind2}.margin({ top: 0, bottom: 0 })`),
     },
     {
       name: '⑭ 工作步骤卡描边回 comp_divider（WebUI `.card` 是 border-l4）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(
-        /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n {8}\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)/,
-        ".borderWidth(DESKTOP_HAIRLINE_BORDER)\n        .borderColor($r('sys.color.comp_divider'))"),
+        /(DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,400}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n\s+\.borderColor\(\$r\(')app\.color\.desktop_hairline_l4('\)\))/,
+        '$1sys.color.comp_divider$2'),
     },
     {
       name: '⑮ 分组建模键回 JSON.stringify(group)（每次 build 序列化整组）',
@@ -536,6 +542,13 @@ function selfTest(sourceRoot) {
       name: '㉚ 当前预设卡描边回品牌色（WebUI `.cardActive` 是 border-selected #ADB2B8）',
       fileKey: 'settingsPresets',
       mutate: (text) => text.replace(/'#ADB2B8'/, "$r('sys.color.brand')"),
+    },
+    {
+      name: '㉛ 预设卡损坏描边回 workspace_status_error（WebUI `.cardBroken` 是 state-error-primary）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replace(
+        /p\.broken !== undefined \? \$r\('app\.color\.desktop_state_error_primary'\)/,
+        "p.broken !== undefined ? $r('app.color.workspace_status_error')"),
     },
   ];
 

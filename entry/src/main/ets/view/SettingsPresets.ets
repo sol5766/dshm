@@ -36,7 +36,6 @@ import { dialogMaterial } from 'platform';
 import {
   AgentPresetRow,
   Fs,
-  HarmonyColor,
   Radius,
   SessionHub,
   SettingGroup,
@@ -107,6 +106,7 @@ export struct SettingsPresets {
   /** 当前悬停的预设卡 id：WebUI `.card:hover:not(.cardActive)` 只给非当前预设铺 hover 底。 */
   @State private hoveredPresetId: string = '';
   @State private savingDefault: boolean = false;
+  @State private creatorHovered: boolean = false;
   @State private defaultProblem: ResourceStr = '';
   private viewerActive: boolean = false;
   private viewerRequest: number = 0;
@@ -127,6 +127,7 @@ export struct SettingsPresets {
     this.viewerActive = false;
     this.viewerRequest++;
     this.hoveredPresetId = '';
+    this.creatorHovered = false;
     this.closePresetViewer();
   }
 
@@ -318,71 +319,81 @@ export struct SettingsPresets {
 
   @Builder
   private GuideAction(row: AgentPresetRow, usage: boolean) {
+    // WebUI `.helpButton`（AgentPresetSection.module.css:285-291）：12/18 tertiary、
+    // padding 5px 6px、min-height 28。
     Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(Fs.COMPACT)
-      .padding({ left: 8, right: 8 }).height(28).borderRadius(Radius.S).fontColor($r('sys.color.font_secondary'))
+      .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(Fs.CAPTION)
+      .padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(28).borderRadius(Radius.S)
+      .fontColor($r('sys.color.font_tertiary'))
       .onClick((): void => { this.viewPresetGuide(row, usage); })
   }
 
   @Builder
   private DesktopPresetGroup(builtIn: boolean) {
     if (this.desktopPresetRows(builtIn).length > 0 || (!builtIn && this.hasCreator())) {
-      GridRow({
-        columns: { xs: 1, sm: 2 },
-        breakpoints: {
-          value: [DESKTOP_PRESET_GRID_TWO_COL_VP.toString() + 'vp'],
-          reference: BreakpointsReference.ComponentSize
-        },
-        gutter: { x: 12, y: 12 }
-      }) {
-        GridCol({ span: { xs: 1, sm: 2 } }) {
-          Text(builtIn ? $r('app.string.desktop_preset_group_built_in') : $r('app.string.desktop_preset_group_custom'))
-            .fontSize(Fs.CAPTION).lineHeight(16) // token-exempt: WebUI 分组标签 12/16（W:AgentPresetSection.module.css:32-34），行高随字号成对写出
-            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_tertiary'))
-            .width('100%')
+      // WebUI `.group`（AgentPresetSection.module.css:25-29）是 gap 10；内部卡片网格 `.cards`
+      //（:43-51）自身 gap 12。GridRow 只包卡片，组标题与新建入口按 10 的节距排在组外。
+      Column({ space: 10 }) {
+        Text(builtIn ? $r('app.string.desktop_preset_group_built_in') : $r('app.string.desktop_preset_group_custom'))
+          .fontSize(Fs.CAPTION).lineHeight(16) // token-exempt: WebUI 分组标签 12/16（W:AgentPresetSection.module.css:36-41），行高随字号成对写出
+          .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_tertiary'))
+          .width('100%')
+        GridRow({
+          columns: { xs: 1, sm: 2 },
+          breakpoints: {
+            value: [DESKTOP_PRESET_GRID_TWO_COL_VP.toString() + 'vp'],
+            reference: BreakpointsReference.ComponentSize
+          },
+          gutter: { x: 12, y: 12 }
+        }) {
+          ForEach(this.desktopPresetRows(builtIn), (row: AgentPresetRow): void => {
+            GridCol({ span: 1 }) {
+              this.presetCard(row)
+            }.id('desktopPresetCell-' + row.id)
+          }, (row: AgentPresetRow): string => row.id + '|' + row.isDefault + '|' + (row.broken ?? ''))
         }
-        ForEach(this.desktopPresetRows(builtIn), (row: AgentPresetRow): void => {
-          GridCol({ span: 1 }) {
-            this.presetCard(row)
-          }.id('desktopPresetCell-' + row.id)
-        }, (row: AgentPresetRow): string => row.id + '|' + row.isDefault + '|' + (row.broken ?? ''))
+        .width('100%')
+        .id('desktopPresetGrid-' + (builtIn ? 'builtIn' : 'custom'))
         if (!builtIn && this.hasCreator()) {
-          GridCol({ span: { xs: 1, sm: 2 } }) {
-            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Row({ space: 6 }) {
-                Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
-                  .draggable(false).accessibilityLevel('no')
-                Text($r('app.string.desktop_preset_create')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 新建卡 14/22，行高与字号成对
-                  .fontColor($r('sys.color.font_primary')).flexShrink(1)
-              }
-            }.key('desktopPresetCreateInCreator').width('100%').height(44).borderRadius(Radius.L)
-              .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.workspace_border') })
-              .enabled(!this.savingDefault && !this.correctingDefault)
-              .onClick((): void => { this.startCreator?.(); })
-          }
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 6 }) {
+              Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
+                .draggable(false).accessibilityLevel('no')
+              Text($r('app.string.desktop_preset_create')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 新建卡 14/22，行高与字号成对
+                .fontColor($r('sys.color.font_primary')).flexShrink(1)
+            }
+          }.key('desktopPresetCreateInCreator').width('100%').height(44).borderRadius(Radius.L)
+            // WebUI `.creatorButton`（AgentPresetSection.module.css:390-417）：1px dashed border-l3。
+            .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
+            .backgroundColor(this.creatorHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.creatorHovered = hovered; })
+            .enabled(!this.savingDefault && !this.correctingDefault)
+            .onClick((): void => { this.startCreator?.(); })
         }
       }
       .width('100%')
-      // D-11：两组之间再加 8（W:AgentPresetSection.module.css:32-34 .group + .group margin-top:8）；根 space 12 不动。
+      // D-11：两组之间再加 8（W:AgentPresetSection.module.css:32-34 `.group + .group` margin-top:8）；
+      // 根节距 24 不动（见 build 的 `.section` gap）。
       .margin({ top: builtIn ? 0 : 8 })
-      .id('desktopPresetGrid-' + (builtIn ? 'builtIn' : 'custom'))
     }
   }
 
   build() {
-    Column({ space: Sp.M }) {
+    // WebUI `.section` gap 24（AgentPresetSection.module.css:1-7）。
+    Column({ space: Sp.XL }) {
       if (this.viewerProblem.length > 0) {
         Text(this.viewerProblem).key('desktopPresetViewerError').fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (this.defaultProblem !== '') {
         Text(this.defaultProblem).key('desktopPresetDefaultError').fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (this.desktopViewer && this.presetProblem !== '') {
         Text(this.presetProblem).key('desktopPresetReconciliationError').fontSize(Fs.CAPTION).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (this.note.length > 0) {
         Text(this.note)
@@ -401,7 +412,7 @@ export struct SettingsPresets {
           Text($r('app.string.desktop_preset_section_title')).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 分区标题 16/24（W:AgentPresetSection.module.css:9 的 .title）
             .fontWeight(FontWeight.Medium)
           Text($r('app.string.desktop_preset_section_intro')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 分区引言 14/22，行高与字号成对
-            .fontColor($r('sys.color.font_secondary'))
+            .fontColor($r('sys.color.font_tertiary'))
         }.width('100%').alignItems(HorizontalAlign.Start)
         this.DesktopPresetGroup(true)
         this.DesktopPresetGroup(false)
@@ -441,12 +452,14 @@ export struct SettingsPresets {
   /** 一张预设卡：名字 / 默认标记 / 随附或自定义 / 说明 / id / 三个动作 */
   @Builder
   presetCard(p: AgentPresetRow) {
-    Column({ space: 2 }) {
+    Column() {
       if (this.desktopViewer) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.PresetCardDetails(p)
         }.key('desktopPresetMakeDefault-' + p.id).width('100%').height(LayoutPolicy.wrapContent)
-          .padding({ left: 2, right: 2, top: 6, bottom: 6 }).borderRadius(Radius.M)
+          // WebUI `.cardMain`（AgentPresetSection.module.css:178-192）自带 14/16/12 内距，
+          // 卡片本身不再加第二层 padding。
+          .padding(0).borderRadius(Radius.XL)
           .backgroundColor(Color.Transparent)
           // WebUI `.cardMain` 是 appearance:none 的裸按钮，hover 只由卡片背景表达；
           // 不关掉 ArkUI Button 内建高亮，会和下面 8% 白的 hover 底叠成两层。
@@ -462,9 +475,9 @@ export struct SettingsPresets {
         this.PresetCardDetails(p)
       }
       // D-10：卡脚做成独立操作条（0.5 上边线 + padding 6/10 + 动作文字三级色；
-      // WebUI `AgentPresetSection.module.css:268-301` 的 .cardFoot）。
+      // WebUI `AgentPresetSection.module.css:268-301` 的 .cardFoot：gap 2、border-top border-l2）。
       Column() {
-      Row({ space: Sp.M }) {
+      Row({ space: 2 }) {
         if (!this.desktopViewer) {
           Text($r('app.string.desktop_settings_presets_copy'))
             .fontSize(Fs.CAPTION)
@@ -489,7 +502,7 @@ export struct SettingsPresets {
           Text(this.confirmingId === p.id ? $r('app.string.desktop_settings_presets_confirm_delete') :
             $r('app.string.desktop_settings_presets_delete'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.alert'))
+            .fontColor($r('app.color.desktop_state_error_primary'))
             .onClick(() => {
               if (this.confirmingId === p.id) {
                 this.confirmingId = '';
@@ -509,8 +522,10 @@ export struct SettingsPresets {
         }
         if (this.desktopViewer) {
           if (this.desktopBuiltIn(p)) {
-            this.GuideAction(p, false)
-            this.GuideAction(p, true)
+            Row({ space: 4 }) {
+              this.GuideAction(p, false)
+              this.GuideAction(p, true)
+            }
           }
           Blank()
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -525,27 +540,28 @@ export struct SettingsPresets {
       .width('100%')
       }
       .width('100%')
-      .border({ width: { top: 0.5 }, color: $r('app.color.workspace_border') })
+      .borderWidth({ top: DESKTOP_HAIRLINE_BORDER }).borderColor($r('app.color.desktop_hairline_l2'))
       .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       if (this.viewedId === p.id) {
-        Text(this.viewedContent)
-          .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-          .width('100%')
-          .padding(Sp.S)
-          .borderRadius(Radius.S)
-          .backgroundColor($r('app.color.desktop_settings_badge_fill'))
+        Column() {
+          Text(this.viewedContent)
+            .fontSize(Fs.CAPTION)
+            .fontColor($r('sys.color.font_secondary'))
+            .width('100%')
+            .padding(Sp.S)
+            .borderRadius(Radius.S)
+            .backgroundColor($r('app.color.desktop_settings_badge_fill'))
+        }.width('100%').padding({ left: 10, right: 10, bottom: 10 })
       }
     }
     .width('100%')
-    // WebUI 的卡片正文是 padding 14px 16px 12px（AgentPresetSection.module.css:178 的 .cardMain）、
-    // 外框恒为 radius-xl(20)（同文件 :53 的 .card）；此前是 12 全边 + 随 viewer 在 20/12 之间变。
-    .padding({ left: 16, right: 16, top: 14, bottom: 12 })
+    // 外框恒为 radius-xl(20)（AgentPresetSection.module.css:53-60 的 `.card`）；正文/卡脚各自持有内距。
     .borderRadius(Radius.XL)
     // WebUI `.card` 恒有 0.5 settings-card-stroke（border-l4）；`.cardActive` 换成 border-selected
-    // （neutral-bluish-400 = #ADB2B8，明暗同值），`.cardBroken` 换成错误色
-    // （W:AgentPresetSection.module.css:53-77、:91-95）。
-    .border({ width: DESKTOP_HAIRLINE_BORDER, color: p.broken !== undefined ? $r('app.color.workspace_status_error') :
+    // （neutral-bluish-400 = #ADB2B8，明暗同值），`.cardBroken` 换成 state-error-primary
+    // （W:AgentPresetSection.module.css:53-88）。新错误令牌 `desktop_state_error_primary` 与
+    // WebUI `--dsw-alias-state-error-primary` 同值（亮 #EC1313 / 暗 #F25A5A）。
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: p.broken !== undefined ? $r('app.color.desktop_state_error_primary') :
       p.isDefault ? '#ADB2B8' : $r('app.color.desktop_hairline_l4') }) // token-exempt: border-selected 无同名资源令牌（#ADB2B8，与 AppearanceOption 同档）
     .backgroundColor(this.presetCardFill(p))
     .hoverEffect(HoverEffect.None)
@@ -554,44 +570,53 @@ export struct SettingsPresets {
 
   @Builder
   private PresetCardDetails(p: AgentPresetRow) {
-    Column({ space: 2 }) {
-      Row({ space: Sp.S }) {
-        // WebUI 的卡片名是 15 / 600 / 1.4（AgentPresetSection.module.css:222 的 .cardName），
-        // 换算行高 15×1.4 = 21；此前 16/Medium（500），与分区标题、正文都拉不开差距。
-        Text(this.desktopViewer ? desktopAgentPresetName(p.id, p.name || undefined) : p.name || p.id)
-          .fontSize(Fs.SUBHEAD).lineHeight(21) // token-exempt: WebUI 卡片名 15×1.4=21（W:AgentPresetSection.module.css:222 的 .cardName）
-          .fontWeight(600).layoutWeight(1)
+    // WebUI `.cardMain`（AgentPresetSection.module.css:178-192）：padding 14/16/12、gap 12；
+    // `.cardHead`（:203-212）gap 12，左侧 `.cardIdentity`（:214-220）gap 6，右侧 `.cardId`
+    //（:256-266）11/21 等宽、最宽 35%。
+    Column({ space: 12 }) {
+      Row({ space: 12 }) {
+        Row({ space: 6 }) {
+          // WebUI 的卡片名是 15 / 600 / 1.4（AgentPresetSection.module.css:222 的 .cardName），
+          // 换算行高 15×1.4 = 21；此前 16/Medium（500），与分区标题、正文都拉不开差距。
+          Text(this.desktopViewer ? desktopAgentPresetName(p.id, p.name || undefined) : p.name || p.id)
+            .fontSize(Fs.SUBHEAD).lineHeight(21) // token-exempt: WebUI 卡片名 15×1.4=21（W:AgentPresetSection.module.css:222 的 .cardName）
+            .fontWeight(600).layoutWeight(1)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.desktopViewer && p.broken !== undefined) {
+            // A2-R6（D:/Temp/dshm-alignment/a2-settings.md:179-183）：WebUI 的 `.brokenBadge`
+            // 是通用 Tag 药丸（dsh-client-ui-agent-preset/src/client/AgentPresetSection.module.css:90-100：
+            // radius 999 / padding 1px 8px / 11px / line-height 17 / weight 500，底 state-error-primary、
+            // 字 bg-layer-3），并沿用 dsh-client-ui-primitives/src/Tag.module.css:4 的药丸度量。
+            // 原生此前只有 12 号红字、没有底与内边距，和下面的灰药丸并列时形状对不上；
+            // 这里直接复用 SettingRow.ets:537-557 那套 Tag 药丸的数值（11/17/500、1/8、999），
+            // 并把底色/字色换成 WebUI 真源：底 desktop_state_error_primary、字 desktop_surface_layer3（bg-layer-3）。
+            Text($r('app.string.desktop_preset_default_broken'))
+              .fontSize(Fs.MICRO)
+              .lineHeight(17) // token-exempt: Tag 药丸行高 17（W:Tag.module.css:4 的通用药丸度量，与 11 号成对）
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.desktop_surface_layer3'))
+              .padding({ left: 8, right: 8, top: 1, bottom: 1 })
+              .borderRadius(Radius.PILL)
+              .backgroundColor($r('app.color.desktop_state_error_primary'))
+          }
+          if (p.isDefault) {
+            Text(this.desktopViewer ? $r('app.string.desktop_preset_default_in_use') :
+              $r('app.string.desktop_settings_presets_default_badge'))
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
+          }
+          if (!this.desktopViewer || !p.isDefault) {
+            Text(this.desktopViewer ? (this.desktopBuiltIn(p) ? $r('app.string.desktop_preset_group_built_in') :
+              $r('app.string.desktop_preset_group_custom')) : (presetIsBundled(p) ?
+              $r('app.string.desktop_settings_presets_bundled_badge') :
+              $r('app.string.desktop_settings_presets_custom_badge')))
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+          }
+        }.layoutWeight(1).alignItems(VerticalAlign.Center)
+        Text(p.id).fontSize(Fs.MICRO).lineHeight(21) // token-exempt: WebUI 预设 id 11/21 等宽（W:AgentPresetSection.module.css:256 的 .cardId）
+          .fontFamily('monospace')
+          .fontColor($r('sys.color.font_tertiary')).constraintSize({ maxWidth: '35%' })
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.desktopViewer && p.broken !== undefined) {
-          // A2-R6（D:/Temp/dshm-alignment/a2-settings.md:179-183）：WebUI 的 `.brokenBadge`
-          // 是通用 Tag 药丸（dsh-client-ui-agent-preset/src/client/AgentPresetSection.module.css:90-100：
-          // radius 999 / padding 1px 8px / 11px / line-height 17 / weight 500，底 state-error-primary、
-          // 字 bg-layer-3），并沿用 dsh-client-ui-primitives/src/Tag.module.css:4 的药丸度量。
-          // 原生此前只有 12 号红字、没有底与内边距，和下面的灰药丸并列时形状对不上；
-          // 这里直接复用 SettingRow.ets:537-557 那套 Tag 药丸的数值（11/17/500、1/8、999），
-          // 只把底色/字色换成错误态，不再新造第三种徽标样式。
-          Text($r('app.string.desktop_preset_default_broken'))
-            .fontSize(Fs.MICRO)
-            .lineHeight(17) // token-exempt: Tag 药丸行高 17（W:Tag.module.css:4 的通用药丸度量，与 11 号成对）
-            .fontWeight(FontWeight.Medium)
-            .fontColor(HarmonyColor.ON_BRAND_TEXT)
-            .padding({ left: 8, right: 8, top: 1, bottom: 1 })
-            .borderRadius(Radius.PILL)
-            .backgroundColor($r('app.color.workspace_status_error'))
-        }
-        if (p.isDefault) {
-          Text(this.desktopViewer ? $r('app.string.desktop_preset_default_in_use') :
-            $r('app.string.desktop_settings_presets_default_badge'))
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
-        }
-        if (!this.desktopViewer || !p.isDefault) {
-          Text(this.desktopViewer ? (this.desktopBuiltIn(p) ? $r('app.string.desktop_preset_group_built_in') :
-            $r('app.string.desktop_preset_group_custom')) : (presetIsBundled(p) ?
-            $r('app.string.desktop_settings_presets_bundled_badge') :
-            $r('app.string.desktop_settings_presets_custom_badge')))
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
-        }
-      }.width('100%')
+      }.width('100%').alignItems(VerticalAlign.Top)
       if (p.description.length > 0) {
         /*
          * WebUI 的卡片描述是 13 / 1.55（AgentPresetSection.module.css:237 的 .cardDesc，
@@ -601,19 +626,13 @@ export struct SettingsPresets {
           .fontColor($r('sys.color.font_secondary')).width('100%')
           .maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-      /*
-       * 预设 id：WebUI 是 11 / 21 / 等宽 / 最宽 35%（AgentPresetSection.module.css:256 的 .cardId），
-       * 文字用三级色；此前 12 号、比例字体，与上面 13 号正文几乎同宽，看不出它是标识符。
-       */
-      Text(p.id).fontSize(Fs.MICRO).lineHeight(21) // token-exempt: WebUI 预设 id 11/21 等宽（W:AgentPresetSection.module.css:256 的 .cardId）
-        .fontFamily('monospace')
-        .fontColor($r('sys.color.font_tertiary')).constraintSize({ maxWidth: '35%' })
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.desktopViewer && p.broken) {
+        // WebUI `.cardBrokenReason`（AgentPresetSection.module.css:156-175）在指针设备上视觉隐藏，
+        // 触屏回退为正文墨色；原生保留可见诊断，沿用错误语义色。
         Text(p.broken).key('desktopPresetBrokenReason-' + p.id)
-          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
+          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 16, right: 16, top: 14, bottom: 12 })
   }
 
   /** 一个 `agent-*` 分区（组标题 + 组内设置项） */

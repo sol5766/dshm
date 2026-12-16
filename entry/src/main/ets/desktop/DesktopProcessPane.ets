@@ -19,6 +19,29 @@ export interface DesktopProcessQuestionPanel {
   queued?: DesktopQuestionHistoryRow;
 }
 
+interface DesktopProcessHeaderView {
+  activity: string;
+  label: string;
+}
+
+/** WebUI process-activity.ts:9-23 `activity(name)`：工具名 → 组头类别（用于 leading 图标）。 */
+function desktopProcessActivity(name: string): string {
+  if (name === 'read') { return 'read'; }
+  if (name === 'read_image') { return 'readImage'; }
+  if (name === 'grep' || name === 'glob' || name.endsWith('_inspect')) { return 'search'; }
+  if (name === 'write') { return 'write'; }
+  if (name === 'edit' || name === 'apply_patch') { return 'edit'; }
+  if (name === 'bash' || name === 'pwsh' || name === 'exec_command' || name === 'write_stdin' ||
+    name.startsWith('terminal_')) { return 'commands'; }
+  if (name === 'run_code' || name === 'cua_run_code') { return 'code'; }
+  if (name === 'web_search') { return 'webSearch'; }
+  if (name === 'web_fetch') { return 'webFetch'; }
+  if (name === 'subagent' || name.startsWith('subagent_')) { return 'subagents'; }
+  if (name === 'todo_write' || name === 'create_goal' || name === 'update_goal' || name === 'get_goal') { return 'plan'; }
+  if (name === 'ask_user_question' || name === 'request_user_input') { return 'questions'; }
+  return 'tools';
+}
+
 @Component
 export struct DesktopProcessPane {
   @Prop contentMaxWidth: number = 712;
@@ -54,7 +77,7 @@ export struct DesktopProcessPane {
   @State private hoveredRow: string = '';
   @State private groupHovered: boolean = false;
 
-  /** TurnProcessNodeView.module.css:12,24-27：组头默认 label-tertiary，hover 才升 secondary。 */
+  /** ChatGroupSeat.module.css:13,23-27：组头默认 label-tertiary，hover 才升 secondary。 */
   private groupInk(): ResourceColor {
     return this.groupHovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
   }
@@ -68,7 +91,7 @@ export struct DesktopProcessPane {
   private summaryInk(row: DesktopToolStep): ResourceColor {
     if (row.questionExit?.interrupted) { return $r('sys.color.warning'); }
     if (row.item.toolState === ToolState.FAILED || row.item.toolState === ToolState.REJECTED) {
-      return $r('app.color.workspace_status_error');
+      return $r('app.color.desktop_state_error_primary');
     }
     return this.rowInk(row);
   }
@@ -124,28 +147,86 @@ export struct DesktopProcessPane {
     return '';
   }
 
-  /** 整组都是写/编辑类工具 ⇒ 组头按原版 WebUI 显示「修改了文件」而不是「执行了 N 个工具」。 */
-  private editedGroup(): boolean {
+  /**
+   * ChatGroupSeat.tsx:114-119 + processActivity()：一次遍历得到 leading 类别与标题。
+   * 关闭组取计数首位类别（并列保留首次出现），进行中组取最新运行工具类别，否则 thinking。
+   */
+  private processHeader(): DesktopProcessHeaderView {
     const steps: DesktopToolStep[] = this.group?.steps ?? [];
-    if (steps.length === 0) { return false; }
+    const counts: Map<string, number> = new Map<string, number>();
+    const order: string[] = [];
+    let edited: boolean = steps.length > 0;
+    let running: DesktopToolStep | undefined = undefined;
     for (let i = 0; i < steps.length; i++) {
-      const kind: ToolKind = this.kind(steps[i]);
-      if (kind !== ToolKind.EDIT && kind !== ToolKind.WRITE) { return false; }
+      const step: DesktopToolStep = steps[i];
+      const activity: string = desktopProcessActivity(step.item.toolName);
+      const prior: number | undefined = counts.get(activity);
+      if (prior === undefined) {
+        order.push(activity);
+        counts.set(activity, 1);
+      } else {
+        counts.set(activity, prior + 1);
+      }
+      const kind: ToolKind = this.kind(step);
+      if (kind !== ToolKind.EDIT && kind !== ToolKind.WRITE) { edited = false; }
+      if (!step.interrupted && step.item.toolState === ToolState.RUNNING &&
+        (running === undefined || step.sequence >= running.sequence)) { running = step; }
     }
-    return true;
+    let top: string = 'thinking';
+    let topCount: number = 0;
+    for (let i = 0; i < order.length; i++) {
+      const count: number = counts.get(order[i]) ?? 0;
+      if (count > topCount) {
+        topCount = count;
+        top = order[i];
+      }
+    }
+    const closed: boolean = this.group?.closed === true;
+    const runningActivity: string = running === undefined ? '' : desktopProcessActivity(running.item.toolName);
+    const activity: string = closed ? top : (running !== undefined ? runningActivity : 'thinking');
+    let label: string = '';
+    if (!closed && running !== undefined) {
+      label = '工具执行中';
+      // ChatGroupSeat.tsx:117-118：detailed 且未关闭时，运行摘要与标题同一行（separator = " · "）。
+      const detail: string = this.liveProcessDetail ? toolSummaryOf(this.kind(running), running.item.toolArgs) : '';
+      if (detail.length > 0) { label = label + ' · ' + detail; }
+    } else if (edited) {
+      label = this.resourceText($r('app.string.desktop_process_group_edited'));
+    } else {
+      label = `执行了 ${steps.length} 个工具`;
+    }
+    return { activity: activity, label: label };
   }
 
-  private runningStep(): DesktopToolStep | undefined {
-    return this.group?.steps.find((step: DesktopToolStep): boolean =>
-      !step.interrupted && step.item.toolState === ToolState.RUNNING);
-  }
-
-  private runningSummary(): string {
-    const step = this.runningStep();
-    return step === undefined ? '' : toolSummaryOf(this.kind(step), step.item.toolArgs);
+  private resourceText(resource: Resource): string {
+    const manager = this.getUIContext().getHostContext()?.resourceManager;
+    return manager === undefined ? '' : manager.getStringSync(resource.id);
   }
 
   private kind(row: DesktopToolStep): ToolKind { return toolKindOf(row.item.toolName); }
+
+  /** ChatGroupSeat.tsx:40-56 PROCESS_ICONS：类别 → leading 图标（复用既有随包媒体资产）。 */
+  private processIcon(activity: string): Resource {
+    if (activity === 'thinking') { return $r('app.media.dsh_chat_think_outline'); }
+    if (activity === 'read' || activity === 'readImage' || activity === 'webFetch') {
+      return $r('app.media.dsh_preset_browse');
+    }
+    if (activity === 'search') { return $r('app.media.dsh_workspace_search_outline'); }
+    if (activity === 'edit' || activity === 'write') { return $r('app.media.dsh_dock_edit'); }
+    if (activity === 'commands') { return $r('app.media.dsh_compaction_api_outline'); }
+    if (activity === 'code') { return $r('app.media.dsh_cordis_code_outline'); }
+    if (activity === 'webSearch') { return $r('app.media.dsh_browser_globe_outline'); }
+    if (activity === 'subagents') { return $r('app.media.dsh_team_users_outline'); }
+    if (activity === 'plan') { return $r('app.media.dsh_plan_mode_icon'); }
+    if (activity === 'questions') { return $r('app.media.dsh_question_outline'); }
+    if (activity === 'context') { return $r('app.media.dsh_context_injection_outline'); }
+    return $r('app.media.dsh_skill_outline');
+  }
+
+  /** ChatGroupSeat.module.css:42-50：thinking 图形 16+delta，其余 14+delta。 */
+  private processIconSize(activity: string): number {
+    return (activity === 'thinking' ? 16 : 14) + desktopContentFontDelta(this.bodySize);
+  }
 
   private icon(kind: ToolKind): Resource {
     if (kind === ToolKind.TERMINAL) { return $r('app.media.dsh_file_type_code'); }
@@ -330,7 +411,8 @@ export struct DesktopProcessPane {
         if (row.item.toolArgs) {
           Row({ space: 14 }) {
             Text($r('app.string.desktop_process_arguments')).fontSize(Fs.CAPTION)
-              .fontColor($r('app.color.desktop_code_caption_ink'))
+              // ToolRow.module.css:247-252 `.ioLabel` 取 --dsw-alias-label-caption。
+              .fontColor($r('app.color.desktop_surface_label_caption'))
             Scroll() {
               Text(row.item.toolArgs).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16)
                 .fontColor($r('sys.color.font_secondary')).width('100%').copyOption(CopyOptions.LocalDevice)
@@ -344,11 +426,11 @@ export struct DesktopProcessPane {
         if (row.item.toolOutput || row.error) {
           Row({ space: 14 }) {
             Text($r('app.string.desktop_process_result')).fontSize(Fs.CAPTION)
-              .fontColor($r('app.color.desktop_code_caption_ink'))
+              .fontColor($r('app.color.desktop_surface_label_caption'))
             Scroll() {
               Text(row.item.toolOutput || row.error).fontFamily(this.codeFamily).fontSize(this.codeSize).lineHeight(16)
                 .fontColor(row.item.toolState === ToolState.FAILED || row.item.toolState === ToolState.REJECTED ?
-                  $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
+                  $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
                 .width('100%').copyOption(CopyOptions.LocalDevice)
             }.layoutWeight(1).constraintSize({ maxHeight: 126 }).scrollBar(BarState.Auto).align(Alignment.TopStart)
             .fadingEdge(true)
@@ -614,7 +696,7 @@ export struct DesktopProcessPane {
               .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(24 + desktopContentFontDelta(this.bodySize))
               .fontColor(this.rowInk(row)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8；色取 label-caption。
-            Circle().width(2).height(2).fill($r('app.color.desktop_code_caption_ink'))
+            Circle().width(2).height(2).fill($r('app.color.desktop_surface_label_caption'))
               .margin({ left: 2, right: 2 }).accessibilityLevel('no')
             Text(this.stepSummaryOrBlank(row)).fontSize(desktopSecondaryFontSize(this.bodySize))
               .lineHeight(24 + desktopContentFontDelta(this.bodySize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -651,36 +733,52 @@ export struct DesktopProcessPane {
     }.width('100%')
   }
 
+  @Builder
+  private GroupHeader(view: DesktopProcessHeaderView) {
+    // ChatGroupSeat.module.css:5-21,31-50,109-114：gap 6、leading 16+delta 方槽、
+    // 活动图标与 chevron 同位（hover/展开时切箭头，不再旋转 180°）、标签 body 字号 24+delta 省略。
+    Row({ space: 6 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.groupHovered || this.expanded) {
+          Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
+            $r('app.media.dsh_queue_chevron_down_outline'))
+            .width(14 + desktopContentFontDelta(this.bodySize))
+            .height(14 + desktopContentFontDelta(this.bodySize))
+            .supportSvg2(true).fillColor(this.groupInk()).draggable(false).accessibilityLevel('no')
+        } else {
+          Image(this.processIcon(view.activity)).width(this.processIconSize(view.activity))
+            .height(this.processIconSize(view.activity)).supportSvg2(true).fillColor(this.groupInk())
+            .draggable(false).accessibilityLevel('no')
+        }
+      }.width(16 + desktopContentFontDelta(this.bodySize)).height(16 + desktopContentFontDelta(this.bodySize))
+      .accessibilityLevel('no')
+      Text(view.label).fontSize(this.bodySize).lineHeight(24 + desktopContentFontDelta(this.bodySize))
+        .fontColor(this.groupInk()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+    }.width('100%').alignItems(VerticalAlign.Center)
+  }
+
   build() {
-    Column({ space: 2 }) {
+    Column() {
       if (this.grouped) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Row({ space: 4 }) {
-            if (this.runningStep() !== undefined) { LoadingProgress().width(15).height(15) }
-            Text(this.runningStep() !== undefined ? '工具执行中' : (this.editedGroup() ?
-              $r('app.string.desktop_process_group_edited') : `执行了 ${this.group?.steps.length ?? 0} 个工具`))
-              .fontSize(this.bodySize).lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontColor(this.groupInk())
-            // TurnProcessNodeView.module.css:30-41：14px 下箭头，展开旋转 180° 指上。
-            Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
-              .accessibilityLevel('no')
-              .rotate({ angle: this.expanded ? 180 : 0 })
-            if (this.liveProcessDetail && this.runningSummary()) {
-              Text(this.runningSummary()).key('desktopLiveProcessDetail').layoutWeight(1).maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
-            } else { Blank() }
-          }.width('100%')
-        }.key('desktopProcessGroup-' + (this.group?.id ?? '')).padding({ left: 0, right: 0, bottom: 8 })
-          .width('100%').height(33 + desktopContentFontDelta(this.bodySize)).borderRadius(Radius.S)
-          // TurnProcessNodeView.module.css:10 — border-bottom 0.5px border-l2。
-          .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') }).onClick(this.onToggle)
+          this.GroupHeader(this.processHeader())
+        }.key('desktopProcessGroup-' + (this.group?.id ?? ''))
+          // ChatGroupSeat.module.css:10-11,98-100：`.title` 无底线；仅展开时补 8px 底部内距。
+          .padding({ left: 0, right: 0, top: 0, bottom: this.expanded ? 8 : 0 })
+          .width('100%').height(24 + desktopContentFontDelta(this.bodySize) + (this.expanded ? 8 : 0))
+          .borderRadius(Radius.S).accessibilitySelected(this.expanded)
+          .onClick(this.onToggle)
           .onHover((active: boolean): void => { if (this.groupHovered !== active) { this.groupHovered = active; } })
           .hoverEffect(HoverEffect.None)
       }
       if (this.expanded || !this.grouped) {
-        ForEach(this.group?.steps ?? [], (row: DesktopToolStep): void => { this.Step(row) },
-          (row: DesktopToolStep): string => row.id + (row.timelineRevision === 0 ? '' : ':' + row.timelineRevision) +
-            (row.diffRevision === undefined ? '' : ':diff:' + row.diffRevision) +
-            (row.skillRevision === undefined ? '' : ':skill:' + row.skillRevision))
+        // ChatGroupSeat.module.css:150-151：组内成员相邻间距 4px；组头到首行由展开态 8px 底内距承担。
+        Column({ space: 4 }) {
+          ForEach(this.group?.steps ?? [], (row: DesktopToolStep): void => { this.Step(row) },
+            (row: DesktopToolStep): string => row.id + (row.timelineRevision === 0 ? '' : ':' + row.timelineRevision) +
+              (row.diffRevision === undefined ? '' : ':diff:' + row.diffRevision) +
+              (row.skillRevision === undefined ? '' : ':skill:' + row.skillRevision))
+        }.width('100%').alignItems(HorizontalAlign.Start)
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)
   }
