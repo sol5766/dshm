@@ -918,6 +918,8 @@ export struct DesktopConversationPane {
   private outlineFirstVisible: number = 0;
   private outlineJumpGeneration: number = 0;
   @State private transcriptRows: DesktopTranscriptRow[] = [];
+  /** transcriptRows 的逐轮首个 process 索引：行构建时不再线性 find（refreshTranscript 同步重建）。 */
+  private transcriptDisclosures: Map<number, DesktopTranscriptDisclosure> = new Map<number, DesktopTranscriptDisclosure>();
   @State private transcriptStatusRows: Map<string, DesktopTranscriptItem> = new Map();
   @State private messageReveal: DesktopMessageReveal = { latestInputId: '', latestReplyId: '' };
   @State private hoverPointer: boolean = false;
@@ -973,6 +975,9 @@ export struct DesktopConversationPane {
   @State private sessionPanelDrop: DesktopSessionPanelDrop | undefined = undefined;
   private lastPanelSubagents?: DesktopSubagentEntry[];
   private lastPanelSummaries?: SessionListItem[];
+  /** sessionSummaries 数组引用对应的 id 索引；避免头部/宽度热路径反复线性 find。 */
+  private presetSummarySource?: SessionListItem[];
+  private presetSummaryLookup: Map<string, SessionListItem> = new Map<string, SessionListItem>();
   private readonly sessionPanelSectionBounds: Map<DesktopSessionPanelSectionId, DesktopSessionPanelSectionBounds> = new Map();
   private readonly sessionPanelScroller: Scroller = new Scroller();
   private sessionPanelViewport?: Area;
@@ -1162,14 +1167,27 @@ export struct DesktopConversationPane {
 
   private subagentParentTitle(): string {
     const id = this.snapshot?.subagent?.parentId;
-    return this.sessionSummaries.find((row: SessionListItem): boolean => row.id === id)?.title ||
+    return this.sessionSummaryById(id)?.title ||
       this.conversationCopy.parentSession;
   }
 
+  /** sessionSummaries 按 id 的首次命中索引，随数组引用变化重建；供头部/宽度等热路径 O(1) 读取。 */
+  private sessionSummaryById(id: string | undefined): SessionListItem | undefined {
+    if (id === undefined) { return undefined; }
+    const summaries = this.sessionSummaries;
+    if (this.presetSummarySource !== summaries) {
+      const lookup = new Map<string, SessionListItem>();
+      for (const row of summaries) {
+        if (!lookup.has(row.id)) { lookup.set(row.id, row); }
+      }
+      this.presetSummaryLookup = lookup;
+      this.presetSummarySource = summaries;
+    }
+    return this.presetSummaryLookup.get(id);
+  }
+
   private agentPresetSummary(): SessionListItem | undefined {
-    const id = this.snapshot?.sessionId;
-    return id === undefined ? undefined :
-      this.sessionSummaries.find((row: SessionListItem): boolean => row.id === id);
+    return this.sessionSummaryById(this.snapshot?.sessionId);
   }
 
   private agentPresetId(): string {
@@ -2329,6 +2347,12 @@ export struct DesktopConversationPane {
     this.visibleItemIndices = itemIndices;
     this.transcriptStatusRows = statuses;
     this.transcriptRows = rows;
+    const disclosures = new Map<number, DesktopTranscriptDisclosure>();
+    for (const row of rows) {
+      const process = row.process;
+      if (process !== undefined && !disclosures.has(process.turn)) { disclosures.set(process.turn, process); }
+    }
+    this.transcriptDisclosures = disclosures;
     if (retainedReasoning.size !== this.expandedReasoning.size) { this.expandedReasoning = retainedReasoning; }
     if (reasoningFlagsChanged || reasoningFlags.size !== this.assistantReasoningFlags.size) {
       this.assistantReasoningFlags = reasoningFlags;
@@ -2379,7 +2403,7 @@ export struct DesktopConversationPane {
   }
 
   private transcriptDisclosure(turn: number): DesktopTranscriptDisclosure | undefined {
-    return this.transcriptRows.find((row: DesktopTranscriptRow): boolean => row.process?.turn === turn)?.process;
+    return this.transcriptDisclosures.get(turn);
   }
 
   private toggleTranscriptDisclosure(turn: number): void {
@@ -4535,8 +4559,7 @@ export struct DesktopConversationPane {
   private teamAvailable(): boolean {
     const snapshot = this.snapshot;
     return snapshot?.team !== undefined && snapshot.subagent === undefined &&
-      getString(this.sessionSummaries.find((row: SessionListItem): boolean => row.id === snapshot.sessionId)?.raw,
-        'origin') !== 'subagent';
+      getString(this.sessionSummaryById(snapshot.sessionId)?.raw, 'origin') !== 'subagent';
   }
 
   private async applyTeamMode(owner: string, enabled: boolean): Promise<void> {

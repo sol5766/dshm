@@ -70,6 +70,12 @@ const REPLIES_CONTROL: DesktopTranscriptControl = {
 struct DesktopTranscriptPreferenceRow {
   @Prop @Watch('itemChanged') item: SettingItem;
   @Prop control: DesktopTranscriptControl = VIEW_CONTROL;
+  /**
+   * 是否画行底 0.5 分隔线。WebUI 的 PreferenceRow 行自带 `border-bottom`，但
+   * `GeneralSection.module.css:54-57` 去掉**最后一个兄弟**的底边——卡片里末行不能多一条线。
+   * 行自己不知道后面还有没有可见行，所以由 `DesktopTranscriptPreferences` 传。
+   */
+  @Prop divider: boolean = true;
   onPickChoice: (key: string, current: string, selection: string) => void = () => {
   };
   @State private pickerOpen: boolean = false;
@@ -299,18 +305,27 @@ struct DesktopTranscriptPreferenceRow {
   }
 
   build() {
-    Row({ space: 12 }) {
+    /*
+     * WebUI `PreferenceRow.module.css:3-9 .row`：`gap:8px; padding:16px 0;
+     * border-bottom:0.5px border-l2`；标题 `:28-33` 14/22/400 primary、
+     * 说明 `:35-40` 12/18/400 tertiary。选择器 `:42-56 .selector` 36 高 / `0 14px` /
+     * radius-md(12) / bg-module-platform（原生同值令牌 `composer_selector_fill`）。
+     */
+    Row({ space: 8 }) {
       Column({ space: 4 }) {
-        Text(this.control.title).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).width('100%')
-        Text(this.control.hint).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).width('100%')
+        Text(this.control.title).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 行标题 14/22（W:PreferenceRow.module.css:28-33 .title）
+          .fontColor($r('sys.color.font_primary')).width('100%')
+        Text(this.control.hint).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 行说明 12/18（W:PreferenceRow.module.css:35-40 .desc）
+          .fontColor($r('sys.color.font_tertiary')).width('100%')
         if (!this.item.hostWritable) {
-          Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION)
+          Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: 同上说明行 12/18
             .fontColor($r('sys.color.font_tertiary')).width('100%')
         }
       }.layoutWeight(1)
       Stack({ alignContent: Alignment.End }) {
         Button(this.valueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .key(this.control.controlKey).id(this.control.controlKey).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.S)
+          .key(this.control.controlKey).id(this.control.controlKey).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
+          .backgroundColor($r('app.color.composer_selector_fill'))
           .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
           .accessibilityText(this.control.title).accessibilityDescription(this.valueLabel())
@@ -323,7 +338,7 @@ struct DesktopTranscriptPreferenceRow {
           .accessibilityLevel('no')
       }.constraintSize({ maxWidth: '48%' })
     }.width('100%').padding({ top: 16, bottom: 16 })
-      .borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))
+      .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))
   }
 }
 
@@ -337,10 +352,24 @@ export struct DesktopTranscriptPreferences {
     return this.items.filter((item: SettingItem): boolean => item.key === control.settingKey);
   }
 
+  /** 这一行当前是否可见。折叠后回复只在非 verbose 下出现（与 WebUI `TranscriptViewRow.tsx:88` 一致）。 */
+  private visible(control: DesktopTranscriptControl): boolean {
+    if (control === REPLIES_CONTROL && !showDesktopFoldedReplies(this.items)) { return false; }
+    return this.itemsFor(control).length > 0;
+  }
+
+  /** 该行后面是否还有可见行：末行不画行底分隔（`GeneralSection.module.css:54-57`）。 */
+  private hasLaterControl(control: DesktopTranscriptControl): boolean {
+    if (control === VIEW_CONTROL) { return this.visible(TIMING_CONTROL) || this.visible(REPLIES_CONTROL); }
+    if (control === TIMING_CONTROL) { return this.visible(REPLIES_CONTROL); }
+    return false;
+  }
+
   @Builder
   private Preference(control: DesktopTranscriptControl) {
-    if (this.itemsFor(control).length > 0) {
-      DesktopTranscriptPreferenceRow({ item: this.itemsFor(control)[0], control: control, onPickChoice: this.onPickChoice })
+    if (this.visible(control)) {
+      DesktopTranscriptPreferenceRow({ item: this.itemsFor(control)[0], control: control,
+        divider: this.hasLaterControl(control), onPickChoice: this.onPickChoice })
     }
   }
 
@@ -348,9 +377,7 @@ export struct DesktopTranscriptPreferences {
     Column() {
       this.Preference(VIEW_CONTROL)
       this.Preference(TIMING_CONTROL)
-      if (showDesktopFoldedReplies(this.items)) {
-        this.Preference(REPLIES_CONTROL)
-      }
+      this.Preference(REPLIES_CONTROL)
     }.width('100%')
   }
 }

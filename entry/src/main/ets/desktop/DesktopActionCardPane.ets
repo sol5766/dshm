@@ -11,6 +11,11 @@ const PAGE_RETRY: string[] = ['cancelled', 'failed', 'interrupted', 'unconfirmed
 const PLUGIN_RETRY: string[] = ['failed', 'unconfirmed'];
 const PREFS: string = 'dshm_desktop_action_cards';
 const INFO_DISMISSED: string = 'creationInfoDismissed';
+// WebUI 卡片字号/行高换算（action-cards Card.module.css:3-6、plugin-recommendations Card.module.css:1）：
+const ACTION_TITLE_LINE: number = 24;
+const ACTION_TEXT_LINE: number = 22;
+const ACTION_HEADER_LINE: number = 18;
+const ACTION_STATUS_LINE: number = 19;
 
 @Component
 export struct DesktopActionCardPane {
@@ -268,7 +273,8 @@ export struct DesktopActionCardPane {
 
   @Builder
   private Folded(text: string, prefilled: boolean = false) {
-    Text(text).width('100%').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
+    // Card.module.css:4 `.text`：13px / 1.7（22）/ label-secondary。
+    Text(text).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE).fontColor($r('sys.color.font_secondary'))
       .maxLines(this.expanded(prefilled) || !this.foldable(text) ? 10000 : 2)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
     if (this.foldable(text)) {
@@ -293,7 +299,8 @@ export struct DesktopActionCardPane {
 
   @Builder
   private Summary() {
-    Text(this.card.title).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).width('100%')
+    // Card.module.css:3 `.title`：16px / 500 / 行高 1.5（24）。
+    Text(this.card.title).fontSize(Fs.TITLE_S).lineHeight(ACTION_TITLE_LINE).fontWeight(FontWeight.Medium).width('100%')
     this.Folded(this.card.brief)
   }
 
@@ -368,12 +375,15 @@ export struct DesktopActionCardPane {
 
   @Builder
   private Plugin() {
-    // 顶栏通栏：Card.module.css:1 `.header`（padding 10 20、bg-module-platform、font 12、secondary）。
+    // 顶栏通栏：plugin-recommendations Card.module.css:1-2 `.header`（padding 10 20、bg-module-platform、font 12/1.5、secondary）。
+    // 圆角由外层 `.card` overflow:hidden 裁切（action-cards Card.module.css:1），header 自身不再重复圆角。
     Row({ space: 8 }) {
-      Text($r('app.string.desktop_action_recommended')).fontSize(Fs.CAPTION)
-      Text($r('app.string.desktop_action_official')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_action_recommended')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE)
+        .fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_action_official')).fontSize(Fs.CAPTION).lineHeight(ACTION_HEADER_LINE)
+        .fontColor($r('sys.color.font_secondary'))
     }.width('100%').padding({ left: 20, right: 20, top: 10, bottom: 10 })
-      .borderRadius({ topLeft: 12, topRight: 12 }).backgroundColor($r('app.color.composer_selector_fill'))
+      .backgroundColor($r('app.color.composer_selector_fill'))
     // 主体：Card.module.css:3 `.body`（padding 20）、:7 `.title`（16/1.5/500）、:8 `.description`（13/1.7 + 上 8）。
     Column({ space: 8 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -385,7 +395,7 @@ export struct DesktopActionCardPane {
           }
           if (!this.lookup || this.lookup === 'loading') { LoadingProgress().width(18).height(18) }
         }.width('100%').alignItems(HorizontalAlign.Start)
-      }.key('desktopActionCardPluginDetails').width('100%').padding(4).borderRadius(Radius.S)
+      }.key('desktopActionCardPluginDetails').width('100%').padding(8).margin({ left: -8, right: -8 }).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_action_view_details', this.pluginTitle || this.card.title))
         .onClick((): void => { this.onPlugin(getString(this.card.details, 'name') ?? '',
           this.pluginTitle || this.card.title, this.pluginDescription); }).hoverEffect(HoverEffect.Auto)
@@ -408,9 +418,10 @@ export struct DesktopActionCardPane {
             this.Action('enable', true)
           }
         }.width('100%')
-        // footer：Card.module.css:10（上 16 + padding-top 16 + 0.5 上分隔），Column gap 8 折算成 margin 8。
+        // footer：plugin-recommendations Card.module.css:10（上 16 + padding-top 16 + 0.5 上分隔 border-l1）。
+        // Column gap 8 折算成 margin 8。
         .margin({ top: 8 }).padding({ top: 16 })
-        .border({ width: { top: 0.5 }, color: $r('app.color.workspace_border') })
+        .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
       }
     }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
   }
@@ -434,17 +445,27 @@ export struct DesktopActionCardPane {
       } else {
         Column({ space: 8 }) {
           this.Summary()
-          if (this.card.phase === 'dismissed') { Text($r('app.string.desktop_action_phase_dismissed')).fontSize(Fs.COMPACT) }
-          if (!this.card.phase) { this.Action('dismiss') }
+          if (this.card.phase === 'dismissed') {
+            // Card.module.css:6 `.status`：12 / 1.6（19）/ label-secondary。
+            Text($r('app.string.desktop_action_phase_dismissed')).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE)
+              .fontColor($r('sys.color.font_secondary'))
+          }
+          if (!this.card.phase) {
+            // Card.module.css:7 `.footer`：右对齐、gap 12、上 12（Column space 8 + 4）。
+            Row({ space: 12 }) { this.Action('dismiss') }.width('100%').justifyContent(FlexAlign.End)
+              .margin({ top: 4 })
+          }
         }.width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)
       }
       if (this.problem) {
-        Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error')).width('100%')
-          .padding({ left: this.isPlugin() ? 20 : 12, right: this.isPlugin() ? 20 : 12, top: 8, bottom: 12 })
+        // action-cards Card.module.css:6 `.status`：12 / 1.6 / label-secondary。
+        Text(this.problem).fontSize(Fs.CAPTION).lineHeight(ACTION_STATUS_LINE).fontColor($r('sys.color.font_secondary')).width('100%')
+          .padding({ left: 20, right: 20, top: 0, bottom: 12 })
       }
     }.key('desktopActionCard-' + this.card.id).width('100%').alignItems(HorizontalAlign.Start)
-      // 外框对齐 WebUI `Card.module.css:1` `.card`：0.5px 发丝 l2 描边 + radius-lg(16) + bg-layer-1 底色。
-      .borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+      // 外框对齐 action-cards `Card.module.css:1` `.card`：0.5px 发丝 l2 描边 + radius-lg(16) + bg-layer-1
+      // + overflow:hidden（裁切插件卡顶栏的通栏底色）。
+      .borderRadius(Radius.L).clip(true).border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
       .backgroundColor($r('app.color.desktop_surface_layer1'))
       .onVisibleAreaChange([0.01], (visible: boolean): void => {
         this.visible = visible;

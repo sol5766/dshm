@@ -677,6 +677,22 @@ struct DesktopWorkspace {
   private readonly flatSessions: DesktopFlatSessionsSource = new DesktopFlatSessionsSource();
   private sidebarSessionLookupSource?: SessionListItem[];
   private sidebarSessionLookup = new Map<string, SessionListItem>();
+  /** visibleGroups 数组引用对应的 id 索引；侧栏行构建时不再线性 find。 */
+  private visibleWorkspaceSource?: DesktopWorkspaceGroup[];
+  private visibleWorkspaceLookup = new Map<string, DesktopWorkspaceGroup>();
+  /** SessionRow 单次构建内 sessionRowReveal 被调用 7 次：同输入复用上一次结果，避免重复分配/查表。 */
+  private revealCacheValue?: DesktopSidebarRowReveal;
+  private revealCacheId: string = '';
+  private revealCacheArchived: boolean = false;
+  private revealCacheBlank: boolean = false;
+  private revealCacheHoverPointer: boolean = false;
+  private revealCacheHovered: string = '';
+  private revealCacheFocused: string = '';
+  private revealCacheKeyboard: boolean = false;
+  private revealCacheMenu: string = '';
+  private revealCachePinned?: string[];
+  private revealCachePending?: Map<string, DesktopSidebarPending>;
+  private revealCacheAccess: number = -1;
   @State private sidebarPanelMenuOpen: boolean = false;
   @State private scheduleLauncherHover: boolean = false;
   @State private scheduleLauncherFocus: boolean = false;
@@ -5895,19 +5911,43 @@ struct DesktopWorkspace {
    * readable in one place.
    */
   private sessionRowReveal(session: SessionListItem, archived: boolean): DesktopSidebarRowReveal {
-    return desktopSidebarRowReveal({
+    const pinned = this.pinned;
+    const pending = this.sidebarPending;
+    const cached: DesktopSidebarRowReveal | undefined = this.revealCacheValue;
+    if (cached !== undefined && this.revealCacheId === session.id && this.revealCacheArchived === archived &&
+        this.revealCacheBlank === session.blank && this.revealCacheHoverPointer === this.hoverPointer &&
+        this.revealCacheHovered === this.hoveredSessionRow && this.revealCacheFocused === this.focusedSessionRow &&
+        this.revealCacheKeyboard === this.keyboardModality && this.revealCacheMenu === this.menuSessionRow &&
+        this.revealCachePinned === pinned && this.revealCachePending === pending &&
+        this.revealCacheAccess === this.archivedAccessRevision) {
+      return cached;
+    }
+    const reveal = desktopSidebarRowReveal({
       hoverCapable: this.hoverPointer,
       hovered: this.hoveredSessionRow === session.id,
       keyboardFocused: this.keyboardModality && this.focusedSessionRow === session.id,
       menuOpen: this.menuSessionRow === session.id,
-      pinned: this.pinned.includes(session.id),
+      pinned: pinned.includes(session.id),
       archived: archived,
       blank: session.blank,
-      trailingStatus: !archived && this.sidebarPending.has(session.id),
+      trailingStatus: !archived && pending.has(session.id),
       pinActionAllowed: this.sessionRowActionAllowed(session.id, this.sessionRowPinEndpoint(session.id)),
       archiveActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_ARCHIVE_SESSION_ENDPOINT),
       restoreActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)
     });
+    this.revealCacheValue = reveal;
+    this.revealCacheId = session.id;
+    this.revealCacheArchived = archived;
+    this.revealCacheBlank = session.blank;
+    this.revealCacheHoverPointer = this.hoverPointer;
+    this.revealCacheHovered = this.hoveredSessionRow;
+    this.revealCacheFocused = this.focusedSessionRow;
+    this.revealCacheKeyboard = this.keyboardModality;
+    this.revealCacheMenu = this.menuSessionRow;
+    this.revealCachePinned = pinned;
+    this.revealCachePending = pending;
+    this.revealCacheAccess = this.archivedAccessRevision;
+    return reveal;
   }
 
   /**
@@ -10568,15 +10608,27 @@ struct DesktopWorkspace {
   }
 
   private sidebarSectionKey(section: DesktopSidebarSection): string {
-    return JSON.stringify([section.group.id, section.depth, section.header]);
+    return section.group.id.length + ':' + section.group.id + ':' + section.depth + ':' + (section.header ? 'h' : 's');
+  }
+
+  private visibleWorkspace(id: string): DesktopWorkspaceGroup | undefined {
+    const groups = this.visibleGroups;
+    if (this.visibleWorkspaceSource !== groups) {
+      const lookup = new Map<string, DesktopWorkspaceGroup>();
+      for (const group of groups) {
+        if (!lookup.has(group.id)) { lookup.set(group.id, group); }
+      }
+      this.visibleWorkspaceLookup = lookup;
+      this.visibleWorkspaceSource = groups;
+    }
+    return this.visibleWorkspaceLookup.get(id);
   }
 
   // A retained ListItem reads from the current owner, including after the seed
   // list hands off to the live list. The stable key never freezes either object.
   private sidebarSectionGroup(section: DesktopSidebarSection): DesktopWorkspaceGroup {
     if (this.ready) {
-      return this.visibleGroups.find((group: DesktopWorkspaceGroup): boolean => group.id === section.group.id) ??
-        section.group;
+      return this.visibleWorkspace(section.group.id) ?? section.group;
     }
     const seed = this.workbenchSeedModel();
     return seed === undefined ? section.group :
@@ -10602,8 +10654,7 @@ struct DesktopWorkspace {
   }
 
   private sidebarLiveWorkspace(original: DesktopWorkspaceGroup): DesktopWorkspaceGroup {
-    return this.ready ? this.visibleGroups.find((group: DesktopWorkspaceGroup): boolean => group.id === original.id) ??
-      original : original;
+    return this.ready ? (this.visibleWorkspace(original.id) ?? original) : original;
   }
 
   private markSidebarVisible(ready: boolean): void {

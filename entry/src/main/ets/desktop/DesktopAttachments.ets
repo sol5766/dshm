@@ -1,5 +1,6 @@
 import { util } from '@kit.ArkTS';
 import { image } from '@kit.ImageKit';
+import { resourceManager } from '@kit.LocalizationKit';
 import { Fs, Radius } from 'appstate';
 import { motionDuration } from 'platform';
 import type { PendingAttachment } from 'appstate';
@@ -162,8 +163,10 @@ export struct DesktopAttachmentThumbnail {
   host?: DesktopHostActions;
   onOpen: (attachment: DesktopMediaAttachment) => void = (_attachment: DesktopMediaAttachment): void => {};
   retainsDragOwner?: (sessionId: string) => boolean;
+  @StorageProp('dshAppearanceMode') @Watch('refreshAppearance') private appearance: string = 'system';
   @State private picture: image.PixelMap | undefined = undefined;
   @State private thumbnailFailed: boolean = false;
+  @State private dark: boolean = false;
   @State private imageMenu: DesktopAttachmentMenuState = new DesktopAttachmentMenuState();
   private active: boolean = false;
   private visible: boolean = false;
@@ -175,6 +178,7 @@ export struct DesktopAttachmentThumbnail {
 
   aboutToAppear(): void {
     this.active = true;
+    this.refreshAppearance();
     this.thumbnailOwnerChanged();
   }
 
@@ -182,6 +186,30 @@ export struct DesktopAttachmentThumbnail {
     this.active = false;
     this.visible = false;
     this.resetThumbnail();
+  }
+
+  onWillApplyTheme(_theme: Theme): void {
+    if (this.active) {
+      Promise.resolve().then((): void => { if (this.active) { this.refreshAppearance(); } });
+    }
+  }
+
+  /** 消息/草稿图片帧描边取 border-l2-darkmode-thin（亮 l2、暗 l1），需要知道当前明暗。 */
+  private refreshAppearance(): void {
+    if (this.appearance === 'dark' || this.appearance === 'light') {
+      this.dark = this.appearance === 'dark';
+      return;
+    }
+    try {
+      this.dark = this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode ===
+        resourceManager.ColorMode.DARK;
+    } catch (_) {}
+  }
+
+  private frameStroke(): Resource {
+    if (this.thumbnailFailed) { return $r('app.color.workspace_status_error'); }
+    if (this.draftStroke !== undefined) { return this.draftStroke; }
+    return this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2');
   }
 
   private resetThumbnail(): void {
@@ -354,7 +382,9 @@ export struct DesktopAttachmentThumbnail {
       Blank()
       Stack({ alignContent: Alignment.Start }) {
         Row().width('35%').height('100%').borderRadius(ATTACHMENT_PROGRESS_RADIUS)
-          .backgroundColor($r('app.color.desktop_action_fill'))
+          // ComposerAttachments.module.css:71 取 --dsw-alias-brand-primary（design-platform.css:206/361 →
+          // 亮 neutral-bluish-1000 #0F1115、暗 neutral-bluish-50 #F9FAFB），与 label-primary 同值。
+          .backgroundColor($r('app.color.desktop_surface_label_primary'))
       }.width('100%').height(2).borderRadius(ATTACHMENT_PROGRESS_RADIUS)
         .backgroundColor($r('app.color.desktop_hairline_l2')).clip(true)
     }.key(this.nodeKey + '-progress').width('100%').height('100%')
@@ -383,12 +413,12 @@ export struct DesktopAttachmentThumbnail {
       }.key(this.nodeKey).width(this.extent(true)).height(this.extent(false)).padding(0)
         // 外框与内图同心：消息内图片帧 20（MessageImage.module.css:27,82），非消息场景仍是 8。
         .borderRadius(this.messageGallery === 'none' ? 8 : 20)
-        // ComposerAttachments.module.css:34 — .thumbnailFailed switches the stroke to state-error-primary.
+        // ComposerAttachments.module.css:33-36 — .thumbnailFailed 把描边换成 state-error-primary；
+        // 其余状态取 border-l2-darkmode-thin：亮 l2、暗 l1（design-platform.css:210-211 / :366-367）。
         .border({ width: this.thumbnailFailed || this.messageGallery !== 'none' ? DESKTOP_HAIRLINE_BORDER : 0,
-          color: this.thumbnailFailed ? $r('app.color.workspace_status_error') :
-            (this.draftStroke ?? $r('app.color.workspace_border')) })
-        .backgroundColor(this.draftStroke === undefined ? $r('app.color.workspace_panel') :
-          $r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)
+          color: this.frameStroke() })
+        // ComposerAttachments.module.css:22 与 MessageImage.module.css:28 的帧底都是 interactive-bg-hover。
+        .backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)
         .accessibilityText(this.thumbnailAccessibilityLabel())
         .onVisibleAreaChange([0.01], (visible: boolean): void => { this.thumbnailVisibility(visible); })
         .onMouse((event: MouseEvent): void => { this.imageMenu.mouse(event, this.imageOwner(), this.extent(false)); })

@@ -408,10 +408,11 @@ export struct SettingsModels {
           }
           .key('desktopModelProviderCatalog-' + provider + '-' + m.modelId)
           .width('100%')
-          // E2 D-H8：目录行 0.5 描边 + r16 + padding 6，去掉底色（ModelsSection.module.css:521-530 .modelEntry；l4 用单档 workspace_border 近似）。
-          .padding(6)
+          // E2 D-H8：目录行 0.5 l4 描边 + r16 + `padding:6px 6px 6px 12px`，无底色
+          // （W:ModelsSection.module.css:678-687 `.modelEntry`）。
+          .padding({ left: 12, right: 6, top: 6, bottom: 6 })
           .borderRadius(Radius.L)
-          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
+          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4'))
           .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText($r('app.string.desktop_model_provider_models_row',
             m.modelName.length > 0 ? m.modelName : m.modelId,
@@ -509,8 +510,10 @@ export struct SettingsModels {
             }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
           }
         }.width('100%').padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.XL)
-          .backgroundColor($r('app.color.desktop_settings_panel'))
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          // 提供方卡片 = WebUI `.rowCard`：fill=settings-card-fill(bg-layer-2)、
+          // 0.5 settings-card-stroke(border-l4)（W:ModelsSection.module.css:53-58）。
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
       }
     }.key('desktopModelProviderRow-' + provider).width('100%')
   }

@@ -46,6 +46,9 @@ const FILES = {
   settingsPane: 'entry/src/main/ets/view/SettingsPane.ets',
   pluginSettings: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
   settingsGeneral: 'entry/src/main/ets/view/SettingsGeneral.ets',
+  settingsTranscript: 'entry/src/main/ets/desktop/DesktopTranscriptPreferences.ets',
+  settingsModels: 'entry/src/main/ets/view/SettingsModels.ets',
+  settingsPresets: 'entry/src/main/ets/view/SettingsPresets.ets',
 };
 
 /** 读取受检文件；缺文件记一条问题并给空串，后续判定不会抛栈。 */
@@ -204,19 +207,27 @@ function checkGeneralCardShell(texts, problems) {
   if (text.length === 0) return;
 
   // C1. 卡片壳：左右内距 16 / 0.5 描边 / l4 描边色 / Radius.XL(20) / layer2 底。
-  //   三处卡：分组 ForEach 卡 + 推荐单行卡 + 上传单行卡。
-  expectCount(text, rel, /\.padding\(\{ left: 16, right: 16 \}\)/g, 3,
-    '卡片左右内距 16（`.card{padding:0 16px}`：分组/推荐/上传各一）', problems);
-  expectCount(text, rel, /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)/g, 3,
+  //   四处卡：分组 ForEach 卡 + 推荐单行卡 + 上传单行卡 + 工作步骤（transcript）卡。
+  expectCount(text, rel, /\.padding\(\{ left: 16, right: 16 \}\)/g, 4,
+    '卡片左右内距 16（`.card{padding:0 16px}`：分组/推荐/上传/工作步骤各一）', problems);
+  expectCount(text, rel, /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)/g, 4,
     '卡片 0.5px 描边宽（`.card` border 0.5px = DESKTOP_HAIRLINE_BORDER）', problems);
-  expectCount(text, rel, /app\.color\.desktop_hairline_l4/g, 3,
+  expectCount(text, rel, /app\.color\.desktop_hairline_l4/g, 4,
     '卡片描边 `desktop_hairline_l4`（settings-card-stroke=border-l4）', problems);
-  expectCount(text, rel, /\.borderRadius\(Radius\.XL\)/g, 3,
+  expectCount(text, rel, /\.borderRadius\(Radius\.XL\)/g, 4,
     '卡片圆角 `Radius.XL`(20)（`.card` radius-xl）', problems);
-  expectCount(text, rel, /app\.color\.desktop_surface_layer2/g, 3,
+  expectCount(text, rel, /app\.color\.desktop_surface_layer2/g, 4,
     '卡片底色 `desktop_surface_layer2`（settings-card-fill=bg-layer-2）', problems);
 
-  // C2. 性能：分组行单次计算——循环读 `group.items`、末行判定读 `group.items.length`；
+  // C2. 组间距：WebUI `.section{gap:28px}` ⇒ 每张卡上下各 14（分组/推荐/上传/工作步骤）。
+  expectCount(text, rel, /\.margin\(\{ top: 14, bottom: 14 \}\)/g, 4,
+    '卡片组间距 28（`.section{gap:28px}` = 上下各 14）', problems);
+
+  // C3. 性能：分组键不得在 build 期序列化整组（此前普通组 `JSON.stringify(group)`）。
+  expectAbsent(text, rel, /return JSON\.stringify\(/,
+    '分组键 JSON.stringify(group)（每次 build 序列化整组）', problems);
+
+  // C4. 性能：分组行单次计算——循环读 `group.items`、末行判定读 `group.items.length`；
   //   不得逐行重算 `currentGroupItems(group)`（R3）。
   expectMatch(text, rel, /ForEach\(group\.items, \(item: SettingItem, index: number\)/,
     '分组 ForEach 直接遍历 group.items（单次计算，R3）', problems);
@@ -226,6 +237,106 @@ function checkGeneralCardShell(texts, problems) {
     '逐行重算 currentGroupItems(group).length（R3 应复用 group.items）', problems);
   expectMatch(text, rel, /!this\.usesTranscriptRows\(group\)/,
     '分组 ForEach 预过滤 transcript 组（single-otherGroups）', problems);
+
+  // C5. 工作步骤组（transcript）走同一份策展视图：直接读 `group.items`，不再按组重算。
+  expectMatch(text, rel,
+    /this\.otherGroups\(\)\.filter\(\(group: SettingGroup\): boolean => this\.usesTranscriptRows\(group\)\)/,
+    'transcript 组遍历 otherGroups() 过滤结果（与主循环同一份策展视图）', problems);
+  expectMatch(text, rel, /DesktopTranscriptPreferences\(\{ items: group\.items/,
+    'transcript 卡直接读 group.items（不再 currentGroupItems 重算）', problems);
+}
+
+/**
+ * E. 模型页提供方卡片 / 模型目录行。
+ *
+ * WebUI `dsh-client-ui-settings-models/src/client/ModelsSection.module.css`：
+ *   :53-58 `.rowCard{padding:12px 14px;border:0.5px settings-card-stroke;border-radius:radius-xl;
+ *     background:settings-card-fill}`；
+ *   :678-687 `.modelEntry{border:0.5px border-l4;border-radius:radius-lg(16);padding:6px 6px 6px 12px}`。
+ * 原生映射（既有令牌）：settings-card-fill→`desktop_surface_layer2`、
+ *   settings-card-stroke/border-l4→`desktop_hairline_l4`（此前用 `workspace_border`/`desktop_settings_panel`，浅色差一档）。
+ */
+function checkModelsCards(texts, problems) {
+  const text = texts.settingsModels;
+  const rel = FILES.settingsModels;
+  if (text.length === 0) return;
+
+  expectMatch(text, rel,
+    /\.padding\(\{ left: 14, right: 14, top: 12, bottom: 12 \}\)\.borderRadius\(Radius\.XL\)[\s\S]{0,400}app\.color\.desktop_surface_layer2/,
+    '提供方卡片 12/14 内距 + radius-xl + settings-card-fill=layer2（`.rowCard`）', problems);
+  expectMatch(text, rel, /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+    '提供方卡片 0.5 宽 l4 描边（`.rowCard` settings-card-stroke）', problems);
+  expectMatch(text, rel, /\.padding\(\{ left: 12, right: 6, top: 6, bottom: 6 \}\)/,
+    '模型目录行 `6px 6px 6px 12px`（`.modelEntry`）', problems);
+  expectCount(text, rel, /app\.color\.desktop_hairline_l4/g, 2,
+    '模型目录行/提供方卡片 l4 描边（`.modelEntry` 与 `.rowCard` 各一）', problems);
+}
+
+/**
+ * F. 预设页卡片底色 / 描边。
+ *
+ * WebUI `dsh-client-ui-agent-preset/src/client/AgentPresetSection.module.css`：
+ *   :59-63 `.card{border:0.5px settings-card-stroke;background:settings-card-fill;radius-xl}`；
+ *   :65-69 hover `interactive-bg-hover`；:71-77 `.cardActive{bg-module-platform;border-selected}`；
+ *   :91-95 `.cardBroken{error}`。
+ * 原生映射（既有令牌）：settings-card-fill→`desktop_surface_layer2`、
+ *   interactive-bg-hover→`desktop_surface_hover`、bg-module-platform→`composer_selector_fill`、
+ *   border-selected→`#ADB2B8`（无同名资源，token-exempt）、stroke→`desktop_hairline_l4`。
+ */
+function checkPresetCards(texts, problems) {
+  const text = texts.settingsPresets;
+  const rel = FILES.settingsPresets;
+  if (text.length === 0) return;
+
+  expectMatch(text, rel, /app\.color\.desktop_surface_layer2/,
+    '预设卡静止底 `desktop_surface_layer2`（settings-card-fill=bg-layer-2）', problems);
+  expectMatch(text, rel, /app\.color\.desktop_surface_hover/,
+    '预设卡悬停底 `desktop_surface_hover`（interactive-bg-hover）', problems);
+  expectMatch(text, rel, /app\.color\.composer_selector_fill/,
+    '当前预设卡底 `composer_selector_fill`（bg-module-platform）', problems);
+  expectMatch(text, rel,
+    /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: p\.broken !== undefined \? \$r\('app\.color\.workspace_status_error'\) :\n {6}p\.isDefault \? '#ADB2B8' : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+    '预设卡 0.5 描边（l4 / border-selected / error 三态）', problems);
+}
+
+/**
+ * D. 工作步骤三行（`DesktopTranscriptPreferences`）行度量。
+ *
+ * WebUI `dsh-client-ui-chat/src/client/settings/PreferenceRow.module.css`：
+ *   :3-9 `.row{gap:8px;padding:16px 0;border-bottom:0.5px border-l2}`；
+ *   :28-33 `.title` 14/22/400 primary；:35-40 `.desc` 12/18/400 tertiary；
+ *   :42-50 `.selector{height:36px;padding:0 14px;border-radius:radius-md(12);background:bg-module-platform}`。
+ * `dsh-client-ui-settings-general/src/client/GeneralSection.module.css:54-57`：
+ *   末行 `border-bottom:none`（卡片里最后一行不画分隔）。
+ * 原生映射：radius-md→Radius.M(12)、bg-module-platform→`composer_selector_fill`（#F5F6F7/#353638
+ *   = WebUI neutral-bluish-60/800，见 `design-platform.css:68/72`）、border-l2→`desktop_hairline_l2`。
+ */
+function checkTranscriptRows(texts, problems) {
+  const text = texts.settingsTranscript;
+  const rel = FILES.settingsTranscript;
+  if (text.length === 0) return;
+
+  // D1. 行：gap 8 / 16 上下内距 / 0.5 l2 分隔，且最后一行由 divider 关掉。
+  expectMatch(text, rel, /Row\(\{ space: 8 \}\)/, '行内 gap 8（`.row{gap:8px}`）', problems);
+  expectMatch(text, rel, /\.padding\(\{ top: 16, bottom: 16 \}\)/, '行上下内距 16（`.row{padding:16px 0}`）', problems);
+  expectMatch(text, rel, /\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)/,
+    '行底分隔受 divider 控制（末行无分隔，`GeneralSection.module.css:54-57`）', problems);
+  expectMatch(text, rel, /app\.color\.desktop_hairline_l2/,
+    '行分隔色 `desktop_hairline_l2`（border-l2）', problems);
+  expectMatch(text, rel, /divider: this\.hasLaterControl\(control\)/,
+    '末行判定 `hasLaterControl(control)`（后面还有可见行才画线）', problems);
+
+  // D2. 文字：标题 14/22、说明 12/18、tertiary。
+  expectMatch(text, rel, /fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
+    '标题 14/22（`.title`）', problems);
+  expectMatch(text, rel, /fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/,
+    '说明 12/18（`.desc`）', problems);
+
+  // D3. 选择器：36 高 / 左右 14 / radius-md(12) / bg-module-platform。
+  expectMatch(text, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
+    '选择器 36 高 / 14 内距 / radius-md=12（`.selector`）', problems);
+  expectMatch(text, rel, /app\.color\.composer_selector_fill/,
+    '选择器底色 `composer_selector_fill`（bg-module-platform 同值令牌）', problems);
 }
 
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
@@ -234,6 +345,9 @@ function judge(root) {
   checkNavRail(texts, problems);
   checkPluginFieldCards(texts, problems);
   checkGeneralCardShell(texts, problems);
+  checkTranscriptRows(texts, problems);
+  checkModelsCards(texts, problems);
+  checkPresetCards(texts, problems);
   return problems;
 }
 
@@ -319,6 +433,109 @@ function selfTest(sourceRoot) {
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(/divider: index < group\.items\.length - 1/,
         'divider: index < this.currentGroupItems(group).length - 1'),
+    },
+    {
+      name: '⑬ 工作步骤卡组间距归零（WebUI `.section{gap:28px}` ⇒ 上下各 14）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(
+        /\.borderRadius\(Radius\.XL\)\n {8}\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)\n {8}\.margin\(\{ top: 14, bottom: 14 \}\)/,
+        ".borderRadius(Radius.XL)\n        .backgroundColor($r('app.color.desktop_surface_layer2'))\n        .margin({ top: 0, bottom: 0 })"),
+    },
+    {
+      name: '⑭ 工作步骤卡描边回 comp_divider（WebUI `.card` 是 border-l4）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(
+        /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n {8}\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)/,
+        ".borderWidth(DESKTOP_HAIRLINE_BORDER)\n        .borderColor($r('sys.color.comp_divider'))"),
+    },
+    {
+      name: '⑮ 分组建模键回 JSON.stringify(group)（每次 build 序列化整组）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(
+        /private generalGroupKey\(group: SettingGroup\): string \{\n {4}return group\.title;/,
+        'private generalGroupKey(group: SettingGroup): string {\n    return JSON.stringify(group);'),
+    },
+    {
+      name: '⑯ 工作步骤卡回 currentGroupItems(group)（应直接读 group.items）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(
+        /DesktopTranscriptPreferences\(\{ items: group\.items,/,
+        'DesktopTranscriptPreferences({ items: this.currentGroupItems(group),'),
+    },
+    {
+      name: '⑰ 工作步骤末行不消除分隔（WebUI `.card` 末行无 border-bottom）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/divider: this\.hasLaterControl\(control\)/, 'divider: true'),
+    },
+    {
+      name: '⑱ 工作步骤行分隔色回 comp_divider（WebUI 是 border-l2）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/app\.color\.desktop_hairline_l2/g, 'sys.color.comp_divider'),
+    },
+    {
+      name: '⑲ 工作步骤选择器圆角回 Radius.S(8)（WebUI `.selector` 是 radius-md=12）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/\.borderRadius\(Radius\.M\)/, '.borderRadius(Radius.S)'),
+    },
+    {
+      name: '⑳ 工作步骤选择器底色回透明（WebUI `.selector` 是 bg-module-platform）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/,
+        '.backgroundColor(Color.Transparent)'),
+    },
+    {
+      name: '㉑ 工作步骤标题回默认行高（WebUI `.title` 是 14/22）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, '.fontSize(Fs.SECONDARY)'),
+    },
+    {
+      name: '㉒ 工作步骤说明回默认行高（WebUI `.desc` 是 12/18）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replaceAll(/\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/g, '.fontSize(Fs.CAPTION)'),
+    },
+    {
+      name: '㉓ 工作步骤行内 gap 回 12（WebUI `.row{gap:8px}`）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/Row\(\{ space: 8 \}\)/, 'Row({ space: 12 })'),
+    },
+    {
+      name: '㉔ 工作步骤行底固定画线（WebUI 末行无分隔）',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace(/\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)/,
+        '.borderWidth({ bottom: 0.5 })'),
+    },
+    {
+      name: '㉕ 提供方卡片底色回 settings_panel（WebUI `.rowCard` 是 settings-card-fill=layer2）',
+      fileKey: 'settingsModels',
+      mutate: (text) => text.replace(/app\.color\.desktop_surface_layer2/g, 'app.color.desktop_settings_panel'),
+    },
+    {
+      name: '㉖ 提供方卡片描边回 0.5 裸值 + workspace_border（WebUI 是 settings-card-stroke=border-l4）',
+      fileKey: 'settingsModels',
+      mutate: (text) => text.replace(
+        /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+        ".border({ width: 0.5, color: $r('app.color.workspace_border') })"),
+    },
+    {
+      name: '㉗ 模型目录行左内距回 6（WebUI `.modelEntry` 是 6/6/6/12）',
+      fileKey: 'settingsModels',
+      mutate: (text) => text.replace(/\.padding\(\{ left: 12, right: 6, top: 6, bottom: 6 \}\)/,
+        '.padding(6)'),
+    },
+    {
+      name: '㉘ 预设卡静止底回另一种灰（WebUI 是 settings-card-fill=layer2）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replace(/app\.color\.desktop_surface_layer2/g, 'sys.color.background_secondary'),
+    },
+    {
+      name: '㉙ 预设卡悬停底回不透明选中灰（WebUI 是 interactive-bg-hover）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replace(/app\.color\.desktop_surface_hover/g, 'app.color.workspace_selection'),
+    },
+    {
+      name: '㉚ 当前预设卡描边回品牌色（WebUI `.cardActive` 是 border-selected #ADB2B8）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replace(/'#ADB2B8'/, "$r('sys.color.brand')"),
     },
   ];
 

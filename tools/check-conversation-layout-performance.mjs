@@ -239,6 +239,126 @@ async function check(code) {
 }
 
 await check(methods);
+const workspaceSource = readFileSync(new URL('../entry/src/main/ets/pages/DesktopWorkspace.ets', import.meta.url), 'utf8')
+  .replaceAll('\r', '');
+
+function sliceMethod(text, prefix) {
+  const start = text.indexOf(prefix);
+  assert.ok(start >= 0, 'Missing method ' + prefix);
+  const end = text.indexOf('\n  }', start);
+  assert.ok(end > start, 'Unterminated method ' + prefix);
+  return text.slice(start, end + 4);
+}
+
+function loadProbe(methodSource, globals = {}) {
+  return runInNewContext(stripTypeScriptTypes('class Probe {\n' + methodSource + '\n}\nProbe'), globals);
+}
+
+// 会话/工作台热路径缓存：行构建与头部/宽度计算不得再线性扫描数组或重复分配 reveal。
+function checkHotPathCaches(paneText, workText) {
+  const disclosureMethod = sliceMethod(paneText, 'private transcriptDisclosure(');
+  assert.ok(!/\.find\(/.test(disclosureMethod), 'transcriptDisclosure 仍在逐行 find');
+  assert.ok(/private transcriptDisclosures: Map<number, DesktopTranscriptDisclosure> =/.test(paneText),
+    'missing transcriptDisclosures field');
+  assert.ok(/const disclosures = new Map<number, DesktopTranscriptDisclosure>\(\);/.test(paneText) &&
+    /this\.transcriptDisclosures = disclosures;/.test(paneText),
+    'refreshTranscript 未重建 transcriptDisclosures');
+  const DisclosureProbe = loadProbe(disclosureMethod);
+  const dp = new DisclosureProbe();
+  const d7 = { turn: 7, steps: [] };
+  dp.transcriptDisclosures = new Map([[7, d7]]);
+  dp.transcriptRows = [];
+  assert.equal(dp.transcriptDisclosure(7), d7, 'transcriptDisclosure 应直接命中索引');
+  assert.equal(dp.transcriptDisclosure(9), undefined, '缺少轮次返回 undefined');
+
+  const summaryMethod = sliceMethod(paneText, 'private sessionSummaryById(');
+  assert.ok(!/\.find\(/.test(summaryMethod), 'sessionSummaryById 仍在逐行 find');
+  const SummaryProbe = loadProbe(summaryMethod);
+  const rows = [
+    { id: 'a', blank: true, title: 'first' },
+    { id: 'b', blank: false, title: 'b' },
+    { id: 'a', blank: false, title: 'dup' }
+  ];
+  let reads = 0;
+  const proxied = new Proxy(rows, {
+    get(target, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) { reads++; }
+      return target[key];
+    }
+  });
+  const sp = new SummaryProbe();
+  sp.presetSummaryLookup = new Map();
+  sp.presetSummarySource = undefined;
+  sp.sessionSummaries = proxied;
+  assert.equal(sp.sessionSummaryById('a'), rows[0], '重复 id 仍取首个匹配行');
+  assert.equal(sp.sessionSummaryById('missing'), undefined);
+  assert.equal(sp.sessionSummaryById(undefined), undefined);
+  assert.ok(reads > 0, '首次构建索引应读取 sessionSummaries');
+  reads = 0;
+  assert.equal(sp.sessionSummaryById('a'), rows[0]);
+  assert.equal(reads, 0, '缓存命中不得再扫描 sessionSummaries');
+  const nextRows = [{ id: 'a', blank: false, title: 'new' }];
+  sp.sessionSummaries = nextRows;
+  assert.equal(sp.sessionSummaryById('a'), nextRows[0], '数组引用变化必须重建索引');
+
+  const revealMethod = sliceMethod(workText, 'private sessionRowReveal(');
+  let revealCalls = 0;
+  const revealFn = (input) => { revealCalls++; return { ...input }; };
+  const RevealProbe = loadProbe(revealMethod, {
+    desktopSidebarRowReveal: revealFn,
+    WORKSPACE_ARCHIVE_SESSION_ENDPOINT: 'archive',
+    WORKSPACE_UNARCHIVE_SESSION_ENDPOINT: 'unarchive'
+  });
+  const rp = new RevealProbe();
+  Object.assign(rp, {
+    hoverPointer: true, hoveredSessionRow: 's1', keyboardModality: false, focusedSessionRow: '',
+    menuSessionRow: '', pinned: ['p1'], sidebarPending: new Map(), archivedAccessRevision: 1,
+    sessionRowActionAllowed: () => false, sessionRowPinEndpoint: () => 'pin'
+  });
+  const s1 = { id: 's1', blank: false };
+  const first = rp.sessionRowReveal(s1, false);
+  for (let i = 0; i < 6; i++) {
+    assert.equal(rp.sessionRowReveal(s1, false), first, '同轮构建复用 reveal 结果');
+  }
+  assert.equal(revealCalls, 1, 'SessionRow 7 次调用应只计算 1 次');
+  rp.hoveredSessionRow = 'other';
+  assert.notEqual(rp.sessionRowReveal(s1, false), first, 'hover 变化必须重算');
+  assert.equal(revealCalls, 2);
+  rp.sessionRowReveal(s1, false);
+  assert.equal(revealCalls, 2, '重算后再次命中');
+  rp.archivedAccessRevision = 2;
+  rp.sessionRowReveal(s1, false);
+  assert.equal(revealCalls, 3, '授权版本变化必须重算');
+  rp.pinned = ['p1'];
+  rp.sessionRowReveal(s1, false);
+  assert.equal(revealCalls, 4, 'pinned 引用变化必须重算');
+  rp.sidebarPending = new Map([['s1', 'approval']]);
+  rp.sessionRowReveal(s1, false);
+  assert.equal(revealCalls, 5, 'pending 引用变化必须重算');
+  rp.sessionRowReveal(s1, true);
+  assert.equal(revealCalls, 6, 'archived 变化必须重算');
+  rp.sessionRowReveal({ id: 's1', blank: true }, false);
+  assert.equal(revealCalls, 7, 'blank 变化必须重算');
+
+  const keyMethod = sliceMethod(workText, 'private sidebarSectionKey(');
+  assert.ok(!/JSON\.stringify/.test(keyMethod), 'sidebarSectionKey 仍在逐分区 JSON.stringify');
+  const KeyProbe = loadProbe(keyMethod);
+  const kp = new KeyProbe();
+  const keys = [
+    kp.sidebarSectionKey({ group: { id: 'w1' }, depth: 0, header: true }),
+    kp.sidebarSectionKey({ group: { id: 'w1' }, depth: 0, header: false }),
+    kp.sidebarSectionKey({ group: { id: 'w1' }, depth: 1, header: true }),
+    kp.sidebarSectionKey({ group: { id: 'w10' }, depth: 0, header: true })
+  ];
+  assert.equal(new Set(keys).size, 4, 'sidebarSectionKey 必须保持分区唯一');
+  assert.ok(/private visibleWorkspace\(id: string\): DesktopWorkspaceGroup \| undefined \{/.test(workText),
+    'missing visibleWorkspace lookup');
+  assert.ok(/return this\.visibleWorkspace\(section\.group\.id\) \?\? section\.group;/.test(workText),
+    'sidebarSectionGroup 未走索引');
+  assert.ok(/return this\.ready \? \(this\.visibleWorkspace\(original\.id\) \?\? original\) : original;/.test(workText),
+    'sidebarLiveWorkspace 未走索引');
+}
+checkHotPathCaches(source, workspaceSource);
 if (process.argv.includes('--self-test')) {
   const mutations = [
     ['hit.seq === rect.seq', 'true', /wrong hit identity/],
@@ -264,5 +384,34 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSpanKeys(markdown.replaceAll('markdownSpanKey(span, item)',
     "item + ':' + JSON.stringify(span)")), /至少 3 处|序列化/);
   console.log('Rejected ' + mutations.length + ' layout regressions');
+  const hotMutations = [
+    [source,
+      'return this.transcriptDisclosures.get(turn);',
+      'return this.transcriptRows.find((row: DesktopTranscriptRow): boolean => row.process?.turn === turn)?.process;',
+      /逐行 find|直接命中索引/],
+    [source,
+      'return this.presetSummaryLookup.get(id);',
+      'return this.sessionSummaries.find((row: SessionListItem): boolean => row.id === id);',
+      /逐行 find/],
+    [workspaceSource,
+      'if (cached !== undefined && this.revealCacheId === session.id',
+      'if (false && cached !== undefined && this.revealCacheId === session.id',
+      /复用 reveal 结果|只计算 1 次/],
+    [workspaceSource,
+      "return section.group.id.length + ':' + section.group.id + ':' + section.depth + ':' + (section.header ? 'h' : 's');",
+      'return JSON.stringify([section.group.id, section.depth, section.header]);',
+      /JSON\.stringify/],
+    [workspaceSource,
+      'return this.visibleWorkspace(section.group.id) ?? section.group;',
+      'return this.visibleGroups.find((group: DesktopWorkspaceGroup): boolean => group.id === section.group.id) ?? section.group;',
+      /未走索引/]
+  ];
+  for (const [base, before, after, expected] of hotMutations) {
+    assert.ok(base.includes(before), 'missing hot-path mutation target ' + before);
+    assert.throws(() => checkHotPathCaches(
+      base === source ? source.replace(before, after) : source,
+      base === workspaceSource ? workspaceSource.replace(before, after) : workspaceSource), expected);
+  }
+  console.log('Rejected ' + hotMutations.length + ' hot-path regressions');
 }
 console.log('Conversation layout checks passed');

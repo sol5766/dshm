@@ -391,6 +391,21 @@ export struct DesktopPluginsPane {
   @State @Watch('reportRoute') private settingsDetail: string = '';
   @State private bundles: DesktopPluginRow[] = [];
   @State private plugins: DesktopPluginRow[] = [];
+  /**
+   * `bundles` 的按 id 索引（每次清单落地时重建）。
+   *
+   * 【为什么要一张表】卡片右侧开关需要的是「当前清单里这一行」，此前在 build 里用
+   * `this.bundles.filter(...)` 现找：每张卡片每帧分配一个数组、再线性扫一遍全部包，
+   * N 张卡片就是 O(N²)。清单刷新时已整体重建在 `acceptCatalog` 里，这里只做一次 O(N) 投影。
+   */
+  private bundleById: Map<string, DesktopPluginRow> = new Map<string, DesktopPluginRow>();
+  /**
+   * 运行条目的失败 id 集合（与 `plugins` 同一次投影）。
+   *
+   * 卡片状态此前对每个组件再扫一遍全部运行条目（`this.plugins.some(...)`），组件多时是
+   * 「卡片 × 组件 × 条目」的三层现算；现在清单落地时一次收敛成 Set。
+   */
+  private failedEntryIds: Set<string> = new Set<string>();
   @State private runtimeFilter: string = '';
   @State private bundleCards: DesktopPluginCards = { mine: [], extensions: [], more: [] };
   /** 插件卡片（含右侧开关）整行悬停时的高亮归属：卡片与开关共用一块底色，不再各画各的。 */
@@ -433,6 +448,15 @@ export struct DesktopPluginsPane {
   @State private nextOffset: number = -1;
   @State private fetchedAt: number = 0;
   @State private market: Object[] = [];
+  /**
+   * 市场卡键里的「安装选项指纹」按条目名缓存，清单被替换时整体清空。
+   *
+   * 【为什么缓存】`marketCardKey` 每次渲染（以及 hover 铺底色）都会重建这个指纹，而指纹要
+   * 展开该条目的全部版本、逐版做一次安装选择归一化再 JSON 序列化；一屏几十张卡就是每帧几十次
+   * 全量展开。条目是整批替换的（`searchMarket` 赋值），缓存的生命周期与「同一份清单」一致，
+   * 行为等价；缓存键带上当前索引源与可管理态，避免跨源 / 跨权限复用旧值。
+   */
+  private marketFingerprints: Map<string, string> = new Map<string, string>();
   @State private marketDetail?: Object = undefined;
   @State private marketDetailSource: string = '';
   @State private marketDetailFocusGeneration: number = 0;
@@ -562,6 +586,7 @@ export struct DesktopPluginsPane {
     this.hoveredRuntimeRow = '';
     this.hoveredSettingsCard = '';
     this.hoveredMarketCard = '';
+    this.hoveredBundleCard = '';
     this.retireBundleCardReturn();
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
@@ -1147,6 +1172,8 @@ export struct DesktopPluginsPane {
     this.optionalNamespaces = [];
     this.bundles = [];
     this.plugins = [];
+    this.bundleById = new Map<string, DesktopPluginRow>();
+    this.failedEntryIds = new Set<string>();
     this.bundleCards = { mine: [], extensions: [], more: [] };
     this.versionScan?.replaceTargets([]);
     if (this.detailName) { this.closeBundle(false); }
@@ -1162,6 +1189,12 @@ export struct DesktopPluginsPane {
     const locale = this.localePreference === 'system' ? i18n.System.getSystemLanguage() : this.localePreference;
     this.bundles = pluginRows(bundles, true, locale);
     this.plugins = pluginRows(plugins, false, locale);
+    this.bundleById = new Map<string, DesktopPluginRow>();
+    for (const row of this.bundles) { this.bundleById.set(row.id, row); }
+    this.failedEntryIds = new Set<string>();
+    for (const entry of this.plugins) {
+      if (entry.phase === 'failed' && entry.id.length > 0) { this.failedEntryIds.add(entry.id); }
+    }
     this.syncBundleDocument();
     this.bundleCards = this.projectBundleCards(this.bundles, this.plugins);
     this.versionScan?.replaceTargets(this.bundleCards.mine.filter((row: DesktopPluginRow): boolean => this.canCheckVersions(row))
@@ -1295,7 +1328,7 @@ export struct DesktopPluginsPane {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.MarketSourcesDialog(version); },
         alignment: DialogAlignment.Center, width: Math.max(240, Math.min(480, this.paneWidth - 32)),
-        isModal: true, autoCancel: true, cornerRadius: 22, systemMaterial: material,
+        isModal: true, autoCancel: true, cornerRadius: 28, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action): void => {
           this.dismissMarketSources(version);
@@ -1405,6 +1438,7 @@ export struct DesktopPluginsPane {
     this.marketMetadata = undefined;
     this.marketDeclarations = readDesktopMarketDeclarations();
     this.market = [];
+    this.marketFingerprints.clear();
     this.marketMatched = false;
     this.marketLoading = false;
     this.marketListError = '';
@@ -1519,6 +1553,8 @@ export struct DesktopPluginsPane {
       const openOptions = openMenu.length > 0 ? this.marketVersionKey(this.market, openMenu) : '';
       this.marketMatched = true;
       this.market = append ? [...this.market, ...entries] : entries;
+      // 清单整体替换：指纹缓存只在这份清单内有效，先清掉再比对（否则新清单会读到旧指纹）。
+      this.marketFingerprints.clear();
       if (openMenu.length > 0 && openOptions !== this.marketVersionKey(this.market, openMenu)) {
         this.marketVersionMenuChanged(openMenu);
       }
@@ -1773,8 +1809,10 @@ export struct DesktopPluginsPane {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.MarketInstallConfirmation(choice, decide); },
-        alignment: DialogAlignment.Center, width: Math.max(240, Math.min(496, this.paneWidth - 28)),
-        isModal: true, autoCancel: true, cornerRadius: 22, systemMaterial: material,
+        // WebUI 市场确认弹层是 `DiscoverSection.module.css:366-368` `.dialog{width:min(480px,
+        // calc(100vw - 32px))}`；弹层圆角取 `Modal.module.css:31-41` 的 `radius-panel(28)`。
+        alignment: DialogAlignment.Center, width: Math.max(240, Math.min(480, this.paneWidth - 32)),
+        isModal: true, autoCancel: true, cornerRadius: 28, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action): void => { closing = true; action.dismiss(); },
         onDidDisappear: (): void => {
@@ -1836,8 +1874,10 @@ export struct DesktopPluginsPane {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.InstallDialog(); },
-        alignment: DialogAlignment.Center, width: Math.max(240, Math.min(496, this.paneWidth - 28)),
-        isModal: true, autoCancel: true, cornerRadius: 22, systemMaterial: material,
+        // WebUI 安装向导是 `PluginManagerPage.module.css:790-792` `.installDialog{width:min(560px,
+        // 100%)}`（Modal 自身左右各 24 的遮罩内距），圆角取 `radius-panel(28)`。
+        alignment: DialogAlignment.Center, width: Math.max(240, Math.min(560, this.paneWidth - 48)),
+        isModal: true, autoCancel: true, cornerRadius: 28, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action): void => {
           if (this.active && !this.installClosing) {
@@ -2059,7 +2099,7 @@ export struct DesktopPluginsPane {
       const id = await prompt.openCustomDialog({
         builder: (): void => { this.ConnectorDialog(account.key, data, activation, action); },
         alignment: DialogAlignment.Center, width: Math.max(240, Math.min(442, this.paneWidth - 28)),
-        isModal: true, autoCancel: true, cornerRadius: 22, systemMaterial: material,
+        isModal: true, autoCancel: true, cornerRadius: 28, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (dismiss): void => {
           if (!this.connectorClosing) { this.forgetConnectorActivation(); }
@@ -2261,8 +2301,11 @@ export struct DesktopPluginsPane {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.MaintenanceDialog(); },
-        alignment: DialogAlignment.Center, width: Math.max(240, Math.min(496, this.paneWidth - 28)),
-        isModal: true, autoCancel: removal, cornerRadius: 22, systemMaterial: material,
+        // WebUI 更新弹层是 `PluginManagerPage.module.css:2214-2216` `.updateDialog{width:min(460px,
+        // 100%)}`，卸载确认走默认 `Modal{width:min(380px,100%)}`（`Modal.module.css:36-41`）。
+        alignment: DialogAlignment.Center,
+        width: Math.max(240, Math.min(removal ? 380 : 460, this.paneWidth - (removal ? 24 : 48))),
+        isModal: true, autoCancel: removal, cornerRadius: 28, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onWillDismiss: (action): void => {
           if (removal) { this.removalTarget = undefined; }
@@ -2534,9 +2577,31 @@ export struct DesktopPluginsPane {
   // Everything the menu lists and the confirmation shows. A refresh that moves a version to another
   // registry, spec or commit changes this even though the card status stays "not-installed".
   private marketVersionFingerprint(entry: Object): string {
+    const name = getString(entry, 'name') ?? '';
+    if (name.length === 0) { return this.computeMarketVersionFingerprint(entry); }
+    const cacheKey = this.source + '\u0000' + (this.canManageCatalog() ? '1' : '0') + '\u0000' + name;
+    const cached = this.marketFingerprints.get(cacheKey);
+    if (cached !== undefined) { return cached; }
+    const fingerprint = this.computeMarketVersionFingerprint(entry);
+    this.marketFingerprints.set(cacheKey, fingerprint);
+    return fingerprint;
+  }
+
+  private computeMarketVersionFingerprint(entry: Object): string {
     return JSON.stringify(this.marketInstallChoices(entry).map((choice: DesktopMarketInstallChoice): string =>
       JSON.stringify([choice.version, choice.spec, choice.registry, choice.sourceType, choice.sourceRegistry,
         choice.repository, choice.commit, choice.directory, choice.exempted])));
+  }
+
+  /**
+   * 卡片上是否要出「版本」按钮：等价于 `marketInstallChoices(entry).length > 0`。
+   *
+   * 直接判缓存里的指纹是 `'[]'`，省掉每张卡每帧一次全量版本归一化 + 数组分配
+   * （指纹本就是同一份选择的 JSON，两者一一对应）。
+   */
+  private marketEntryOffersInstall(entry: Object): boolean {
+    if (!this.active || this.tab !== 'market' || !this.canManageCatalog()) { return false; }
+    return this.marketVersionFingerprint(entry) !== '[]';
   }
 
   // The same fingerprint for a list snapshot; an entry that left the results has no options at all.
@@ -2595,7 +2660,7 @@ export struct DesktopPluginsPane {
 
   private bundleRuntimeProblem(row: DesktopPluginRow): boolean {
     return row.hasError || (row.enabled && row.components.some((part: DesktopPluginComponent): boolean =>
-      !!part.entryId && this.plugins.some((entry: DesktopPluginRow): boolean => entry.id === part.entryId && entry.phase === 'failed')));
+      part.entryId !== '' && this.failedEntryIds.has(part.entryId)));
   }
 
   @Builder
@@ -2651,10 +2716,17 @@ export struct DesktopPluginsPane {
       .getStringSync(this.bundleReadOnlyLabel(row.readOnlyReason)) ?? '' : '';
   }
 
+  /** 当前清单里的这一行（0 或 1 个），供开关按 id 取最新状态。 */
+  private latestBundleRows(id: string): DesktopPluginRow[] {
+    const current = this.bundleById.get(id);
+    return current === undefined ? [] : [current];
+  }
+
   @Builder
   private BundleEnableSwitch(row: DesktopPluginRow, detail: boolean) {
     // Use the latest catalog in both the list and the already mounted detail header.
-    ForEach(this.bundles.filter((current: DesktopPluginRow): boolean => current.id === row.id),
+    // 按 id 直接取（`bundleById` 每次清单落地重建），不再在 build 里 filter 全表。
+    ForEach(this.latestBundleRows(row.id),
       (current: DesktopPluginRow): void => {
         this.BundleEnableToggle(current, detail)
       }, (current: DesktopPluginRow): string => current.id + (current.enabled ? ':on' : ':off'))
@@ -2764,11 +2836,9 @@ export struct DesktopPluginsPane {
     }.key('desktopPluginCard-' + row.id).width('100%').alignItems(HorizontalAlign.Start)
       .borderRadius(Radius.XL)
       // 整行（左侧图标 / 标题 / 右侧开关）共用一块悬停底色：开关不再像浮在外面。
-      .backgroundColor(this.hoveredBundleCard === row.id ? $r('app.color.workspace_selection') : Color.Transparent)
-      .onHover((hovered: boolean): void => {
-        if (hovered && row.id) { this.hoveredBundleCard = row.id; return; }
-        if (this.hoveredBundleCard === row.id) { this.hoveredBundleCard = ''; }
-      }).hoverEffect(HoverEffect.None)
+      .backgroundColor(this.rowHoverFill(this.hoveredBundleCard, row.id))
+      .onHover((hovered: boolean): void => { this.bundleCardHover(row.id, hovered); })
+      .hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -2905,6 +2975,19 @@ export struct DesktopPluginsPane {
     if (!this.hoverPointer) { return; }
     if (!hovered && this.hoveredMarketCard !== id) { return; }
     this.hoveredMarketCard = hovered ? id : '';
+  }
+
+  /**
+   * 插件包卡片的行级 hover：与运行时行 / 内置设置卡 / 市场卡同一套口径。
+   *
+   * WebUI 的卡片 hover 只在 `@media (hover: hover)` 下铺 `--dsw-alias-interactive-bg-hover`
+   * （`PluginManagerPage.module.css:446-456`），原生对应令牌是 `desktop_surface_hover`；
+   * 此前这里用常驻实底的 `workspace_selection`，且不判指针，触摸端会留下粘住的整块底色。
+   */
+  private bundleCardHover(id: string, hovered: boolean): void {
+    if (!this.hoverPointer) { return; }
+    if (!hovered && this.hoveredBundleCard !== id) { return; }
+    this.hoveredBundleCard = hovered ? id : '';
   }
 
   /** `--dsw-alias-interactive-bg-hover`：亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)。 */
@@ -3133,9 +3216,17 @@ export struct DesktopPluginsPane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 12 }) {
         Stack() {
-          Image(this.recommendedVersion ? $r('app.media.dsh_session_download') : $r('app.media.dsh_action_card_warning'))
-            .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }.width(32).height(32).borderRadius(Radius.L).backgroundColor($r('app.color.workspace_selection'))
+          if (this.recommendedVersion) {
+            Image($r('app.media.dsh_session_download')).width(14).height(14).supportSvg2(true)
+              .fillColor($r('sys.color.brand')).draggable(false).accessibilityLevel('no')
+          } else {
+            Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
+              .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no')
+          }
+          // WebUI `versions.tsx:64-65` + `PluginManagerPage.module.css:2011-2039`：`versionGlyph` 是
+          // 32×32 圆形（`border-radius:50%`），底色 / 图标随 tone 走语义色。原生此前是 16 圆角方底、
+          // 无图标色。
+        }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor($r('app.color.workspace_selection'))
         Text(this.recommendedVersion ? $r('app.string.desktop_plugin_versions_available', this.recommendedVersion) :
           $r('app.string.desktop_plugin_versions_none_installable'))
           .fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium).layoutWeight(1)
@@ -4552,6 +4643,19 @@ export struct DesktopPluginsPane {
     }.width('100%').padding({ bottom: 8 })
   }
 
+  /** 索引源管理的信任提示：WebUI `DiscoverSection.module.css:84-101` `.notice` 同档卡片。 */
+  @Builder
+  private MarketSourceTrustNotice() {
+    Row({ space: 8 }) {
+      Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
+        .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+      Text($r('app.string.desktop_plugin_discover_sources_trust')).fontSize(Fs.CAPTION).lineHeight(18)
+        .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+    }.key('desktopPluginMarketSourceTrust').width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .borderRadius(Radius.M).alignItems(VerticalAlign.Top)
+      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+  }
+
   @Builder
   private MarketSourcesDialog(version: number) {
     Column({ space: 12 }) {
@@ -4576,13 +4680,7 @@ export struct DesktopPluginsPane {
             }.key('desktopPluginMarketSourceList').width('100%')
               .accessibilityText($r('app.string.desktop_plugin_discover_sources_label'))
           }
-          Row({ space: 8 }) {
-            Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_plugin_discover_sources_trust')).fontSize(Fs.CAPTION).lineHeight(18)
-              .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-          }.key('desktopPluginMarketSourceTrust').width('100%').padding(10).borderRadius(Radius.S)
-            .alignItems(VerticalAlign.Top).backgroundColor($r('app.color.workspace_canvas'))
+          this.MarketSourceTrustNotice()
         }.width('100%').padding({ right: 14 })
       }.width('100%').constraintSize({ maxHeight: 460 }).scrollBar(BarState.Auto)
       .fadingEdge(true)
@@ -4712,7 +4810,7 @@ export struct DesktopPluginsPane {
             .layoutWeight(1).alignItems(HorizontalAlign.Start)
             if (desktopMarketInstalled(entry) || desktopMarketPrimaryUpdate(entry) !== undefined) {
               this.MarketInstalledCardAction(entry, getString(entry, 'name') ?? '', this.source)
-            } else if (this.marketVersionChoices(getString(entry, 'name') ?? '').length > 0) {
+            } else if (this.marketEntryOffersInstall(entry)) {
               this.MarketVersionButton(getString(entry, 'name') ?? '', this.source, this.host)
             }
           }
@@ -4755,9 +4853,12 @@ export struct DesktopPluginsPane {
     }
   }
 
-  // WebUI 的 .pageContent 左右内边距是 clamp(24px, 4vw, 48px)；宽窗取上限，窄窗（详情分栏）取 20。
+  // WebUI 的 `.page` 左右内边距是 clamp(24px, 4vw, 48px)，<768 断点为 20；原生按面板宽度换算同一档。
   private pageInset(): number {
-    return this.paneWidth >= 640 ? 48 : 20;
+    // WebUI `PluginManagerPage.module.css:11-35`：`--plugin-page-inset: clamp(24px, 4vw, 48px)`，
+    // `@media (max-width:767px)` 时 20px。此前原生 ≥640 就固定 48，768–1199 区间比 WebUI 宽。
+    if (this.paneWidth < 768) { return 20; }
+    return Math.round(Math.min(48, Math.max(24, this.paneWidth * 0.04)));
   }
 
   @Builder

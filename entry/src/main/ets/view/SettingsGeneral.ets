@@ -446,14 +446,15 @@ export struct SettingsGeneral {
     return this.desktopShortcuts && group.title === 'ui-chat' && hasDesktopTranscriptPreferences(group.items);
   }
 
+  /**
+   * 分组 `ForEach` 的键。
+   *
+   * 组标题就是宿主命名空间（唯一），足够标识一组；此前对普通组用 `JSON.stringify(group)`
+   * 会在**每次 build** 把整组（含每行的选项、说明片段）序列化一遍——这是每帧热路径上的
+   * 纯开销。稳定键也让值写入只更新行的 `@Prop`，不重建整组、不打断焦点。
+   */
   private generalGroupKey(group: SettingGroup): string {
-    // A value write must not destroy the focused transcript selector.
-    return this.usesTranscriptRows(group) ? group.title : JSON.stringify(group);
-  }
-
-  private currentGroupItems(group: SettingGroup): SettingItem[] {
-    if (!this.usesTranscriptRows(group)) { return group.items; }
-    return this.otherGroups().find((live: SettingGroup): boolean => live.title === group.title)?.items ?? [];
+    return group.title;
   }
 
   // 【ArkUI 约束】组件的 build() 只能有一个根节点 ⇒ 多段内容包进 Column
@@ -563,9 +564,8 @@ export struct SettingsGeneral {
                * `padding:0 16px` / `0.5px` settings-card-stroke(=border-l4) / radius-xl(20) /
                * settings-card-fill(=bg-layer-2)。行分隔由 SettingRow 的 divider 决定，末行无分隔。
                *
-               * 性能（R3）：本 ForEach 已用 `!usesTranscriptRows(group)` 预过滤 ⇒ 循环内的
-               * `usesTranscriptRows(group)` 恒 false、`currentGroupItems(group)` 恒等于 `group.items`；
-               * 直接读 `group.items` 消除每 group 的重复 `otherGroups()` 调用与每行重算。
+               * 性能（R3）：本 ForEach 已用 `!usesTranscriptRows(group)` 预过滤 ⇒ 组内行就是
+               * `otherGroups()` 策展后的 `group.items`；直接读它，避免每行再重算一遍。
                */
               Column() {
                 ForEach(group.items, (item: SettingItem, index: number) => {
@@ -663,16 +663,33 @@ export struct SettingsGeneral {
    *
    * 与随包 WebUI 一致，这组行放在外观 / 字号之后、显示代码工作视图之前；宿主没投影出
    * `ui-chat` 组时 ForEach 为空，不占位置。
+   *
+   * 【卡片壳】WebUI 这组行属于 `display` 分组：`GeneralSection.tsx:28-38` 给每组渲染
+   * 「标题 + `.card`」，`GeneralSection.module.css:26-31` 的 `.card{padding:0 16px;
+   * border:0.5px settings-card-stroke;border-radius:radius-xl;background:settings-card-fill}`，
+   * 组间距 `:1-9 .section{gap:28px}`（相邻卡 28 = 上下各 14）。此前这里只有裸 `Column`，
+   * 组行直接铺在页面上，是上一轮明确留下的后续刀。
+   * 组标题（`general.group.display` =「会话偏好」，`locales.ts:60`）需要新增字符串资源键，
+   * 本轮不新增资源，标题缺口留给 lead（见报告）。
+   *
+   * 【性能】直接遍历 `otherGroups()` 的过滤结果——它与主循环用的是同一份策展视图，
+   * 每行 `items: group.items` 即最终行集；不再按组回调 `currentGroupItems()`
+   * （那会在每次求值时重新 map/filter 全部组）。
    */
   @Builder
   private transcriptBlock() {
-    ForEach(this.groups.filter((group: SettingGroup): boolean => this.usesTranscriptRows(group)),
+    ForEach(this.otherGroups().filter((group: SettingGroup): boolean => this.usesTranscriptRows(group)),
       (group: SettingGroup) => {
-        // 随包 WebUI 在这组行上方没有分组标题，原生也不显示（此前会露出原始命名空间名）。
-        Column({ space: Sp.XS }) {
-          DesktopTranscriptPreferences({ items: this.currentGroupItems(group), onPickChoice: this.onPickChoice })
+        Column() {
+          DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })
         }
         .width('100%')
+        .padding({ left: 16, right: 16 })
+        .borderWidth(DESKTOP_HAIRLINE_BORDER)
+        .borderColor($r('app.color.desktop_hairline_l4'))
+        .borderRadius(Radius.XL)
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
+        .margin({ top: 14, bottom: 14 })
       }, (group: SettingGroup): string => this.generalGroupKey(group))
   }
 

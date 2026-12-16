@@ -3,7 +3,7 @@ import { getArray, getBoolean, getRecord, getString } from 'connection';
 import { openExternalUrl } from 'platform';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
-import { Fs, Radius } from 'appstate';
+import { Fs, Lh, Radius } from 'appstate';
 
 export const DESKTOP_MARKET_DETAIL_BACK_ID: string = 'desktopPluginMarketDetailBack';
 
@@ -242,6 +242,34 @@ export struct DesktopPluginMarketDetail {
     return notes;
   }
 
+  /** 当前展示版本不兼容时的提示文案（WebUI `.notice`，见 `Notice`）。 */
+  private presentedNotice(): Resource | undefined {
+    const version = marketPresentedVersion(this.entry, marketVersions(this.entry));
+    if (version === undefined || version.compatible) { return undefined; }
+    if (version.exempted) { return $r('app.string.desktop_plugin_market_detail_exempted'); }
+    return version.requiredRuntime && version.runtime ?
+      $r('app.string.desktop_plugin_market_detail_compatibility', version.requiredRuntime, version.runtime) :
+      $r('app.string.desktop_plugin_market_detail_incompatible');
+  }
+
+  private hasPresentedNotice(): boolean {
+    return this.presentedNotice() !== undefined;
+  }
+
+  /** 详情页兼容性提示条：WebUI `DiscoverSection.module.css:84-101` `.notice`（warn 底色卡片 + 图标）。 */
+  @Builder
+  private Notice(label: Resource) {
+    Row({ space: 8 }) {
+      Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
+        .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+      Text(label).key('desktopPluginMarketDetailCompatibility').fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
+        .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+    }.key('desktopPluginMarketDetailNotice').width('100%').alignItems(VerticalAlign.Top)
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+  }
+
   @Builder
   private VersionNotes(notes: Resource[]) {
     if (notes.length > 0) {
@@ -336,6 +364,9 @@ export struct DesktopPluginMarketDetail {
         }
       }.width('100%')
       if (this.localized('description')) { Text(this.localized('description')).fontSize(Fs.SECONDARY) }
+      if (this.hasPresentedNotice()) {
+        this.Notice(this.presentedNotice() ?? $r('app.string.desktop_plugin_market_detail_incompatible'))
+      }
       if (this.loading) {
         LoadingProgress().key('desktopPluginMarketDetailLoading').width(22).height(22)
       } else if (this.problem !== '') {

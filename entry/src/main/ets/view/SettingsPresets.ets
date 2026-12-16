@@ -53,6 +53,7 @@ import { DesktopPresetGuide, desktopPresetGuideCopy } from '../desktop/DesktopPr
 import type { DesktopPresetGuideCopy } from '../desktop/DesktopPresetGuide';
 import { writeDesktopPresetDefault } from '../desktop/DesktopPresetDefaults';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 
 interface DesktopPresetViewport {
   width: number;
@@ -130,14 +131,15 @@ export struct SettingsPresets {
   }
 
   /**
-   * WebUI `AgentPresetSection.module.css:63-67` 的 `.card:hover:not(.cardActive)`：
-   * 静止 bg = settings-card-fill（`sys.color.background_secondary`），悬停 bg =
-   * interactive-bg-hover（`app.color.workspace_selection`，与侧栏同一枚 8% 白 token）；
-   * 当前预设卡 `.cardActive`（:71-74）本来就是 platform 底，悬停不再改色。
+   * 预设卡底色，对齐 WebUI `AgentPresetSection.module.css:59-77`：
+   *   静止 `.card` = settings-card-fill（bg-layer-2 → `desktop_surface_layer2`）；
+   *   悬停 `.card:hover:not(.cardActive)` = interactive-bg-hover（`desktop_surface_hover`）；
+   *   当前预设 `.cardActive` = bg-module-platform（`composer_selector_fill`，与步进器同值令牌），
+   *   且 active 不再被悬停改色。此前 active/悬停都用了另一种不透明灰，和 WebUI 差一档。
    */
   private presetCardFill(p: AgentPresetRow): ResourceColor {
-    if (this.desktopViewer && p.isDefault) { return $r('app.color.workspace_selection'); }
-    return this.hoveredPresetId === p.id ? $r('app.color.workspace_selection') : $r('sys.color.background_secondary');
+    if (this.desktopViewer && p.isDefault) { return $r('app.color.composer_selector_fill'); }
+    return this.hoveredPresetId === p.id ? $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer2');
   }
 
   private presetHover(id: string, hovered: boolean): void {
@@ -540,8 +542,11 @@ export struct SettingsPresets {
     // 外框恒为 radius-xl(20)（同文件 :53 的 .card）；此前是 12 全边 + 随 viewer 在 20/12 之间变。
     .padding({ left: 16, right: 16, top: 14, bottom: 12 })
     .borderRadius(Radius.XL)
-    .border(this.desktopViewer ? { width: 0.5, color: p.broken !== undefined ? $r('app.color.workspace_status_error') :
-      p.isDefault ? $r('sys.color.brand') : $r('app.color.workspace_border') } : { width: 0 })
+    // WebUI `.card` 恒有 0.5 settings-card-stroke（border-l4）；`.cardActive` 换成 border-selected
+    // （neutral-bluish-400 = #ADB2B8，明暗同值），`.cardBroken` 换成错误色
+    // （W:AgentPresetSection.module.css:53-77、:91-95）。
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: p.broken !== undefined ? $r('app.color.workspace_status_error') :
+      p.isDefault ? '#ADB2B8' : $r('app.color.desktop_hairline_l4') }) // token-exempt: border-selected 无同名资源令牌（#ADB2B8，与 AppearanceOption 同档）
     .backgroundColor(this.presetCardFill(p))
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { this.presetHover(p.id, hovered); })

@@ -129,9 +129,11 @@ const CODE_BASE_SIZE: number = 11;
 /** MarkdownText.module.css:177–188、416–424。radius-xs 在 WebUI 为 4，平台 Radius.XS 为 6。 */
 const INLINE_CODE_SCALE: number = 0.875;
 const INLINE_CODE_COMPACT_RADIUS: number = 4;
-/** 代码块正文：CodeBlock.module.css:80 pre padding 16px；左右 22 对齐 CodeCard.module.css:81-85 的 6px 22px 20px（上下按报告 §3-1 收为 16）。 */
+/** 代码块正文：聊天围栏带 toolbarLabels → CodeBlock 走 CodeCard `.card` 分支（CodeBlock.tsx:184,246），
+ *  CodeCard.module.css:107-109 覆盖 body 内距为 6px 22px 20px；左右 22 对齐。 */
 const CODE_BODY_PAD_X: number = 22;
-const CODE_BODY_PAD_Y: number = 16;
+const CODE_BODY_PAD_TOP: number = 6;
+const CODE_BODY_PAD_BOTTOM: number = 20;
 /** 表格字号 13 / 行高 22（MarkdownText.module.css:121-133 --dsw-font-markdown-table / -table-head）。 */
 const TABLE_FONT_SIZE: number = 13;
 const TABLE_LINE_HEIGHT: number = 22;
@@ -922,9 +924,18 @@ export struct MarkdownRenderer {
     if (current.kind === MdBlockKind.HEADING) {
       return this.compact ? Sp.S : (current.level <= 3 ? HEADING_GAP_LARGE : Sp.L);
     }
-    // 分隔线上下各 32（MarkdownText.module.css:153-159）；compact 8（:389-391）。
+    // 分隔线上下各 32（MarkdownText.module.css:153-159 hr margin 32px 0）；compact 8（:389-391）。
+    // 前一块是分隔线时，下一块按 margin 折叠同样留 32/8。
+    if (previous.kind === MdBlockKind.RULE) {
+      return this.compact ? Sp.S : RULE_GAP;
+    }
     if (current.kind === MdBlockKind.RULE) {
       return this.compact ? Sp.S : RULE_GAP;
+    }
+    // MarkdownText.module.css:53-62：h4–h6 紧接列表时上下收成 8px（margin 折叠）。
+    if (!this.compact && previous.kind === MdBlockKind.HEADING && previous.level >= 4 &&
+      current.kind === MdBlockKind.LIST_ITEM) {
+      return Sp.S;
     }
     // compact 段落/列表/引用/代码块/表格外边距 4px（MarkdownText.module.css:368-370,423,441）。
     if (this.compact) { return COMPACT_BLOCK_GAP; }
@@ -1085,7 +1096,8 @@ export struct MarkdownRenderer {
     } else if (b.kind === MdBlockKind.FOOTNOTES && b.children !== undefined) {
       this.footnoteSection(b.children, index)
     } else if (b.kind === MdBlockKind.RULE) {
-      Divider().color(SemanticColor.DIVIDER).width('100%')
+      // MarkdownText.module.css:153-159：hr 0.5px、border-l2。
+      Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2')).width('100%')
     } else {
       this.inlineOrMedia(b, FontWeight.Normal, index)
     }
@@ -3146,10 +3158,10 @@ export struct MarkdownRenderer {
     }.fontSize(this.typography?.codeSize ?? Fs.SECONDARY)
       .fontFamily(this.typography?.codeFamily ?? this.codeFamily)
       .fontColor(this.bodyColor()).width(wrapped ? '100%' : undefined)
-      // wrap 态断词，超长 token 不再横溢（CodeBlock.module.css:83-84 pre-wrap + break-all）；展开态仍横向滚动。
-      .wordBreak(wrapped ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
-      // 正文内距：上/下 16（CodeBlock.module.css:80 pre padding:16px）、左右 22（CodeCard.module.css:81-85 body 6px 22px 20px）。
-      .padding({ top: CODE_BODY_PAD_Y, bottom: CODE_BODY_PAD_Y, left: CODE_BODY_PAD_X, right: CODE_BODY_PAD_X })
+      // wrap 态按 CodeCard 卡片分支：CodeBlock.module.css:85 pre-wrap + CodeCard.module.css:108-109 normal / overflow-wrap:anywhere。
+      .wordBreak(wrapped ? WordBreak.BREAK_WORD : WordBreak.NORMAL)
+      // 正文内距：CodeCard.module.css:107-109 `padding: 6px 22px 20px`。
+      .padding({ top: CODE_BODY_PAD_TOP, bottom: CODE_BODY_PAD_BOTTOM, left: CODE_BODY_PAD_X, right: CODE_BODY_PAD_X })
       .textAlign(TextAlign.Start).copyOption(CopyOptions.LocalDevice)
       .editMenuOptions(this.quoteMenu(block, this.quoteOwner, index))
   }

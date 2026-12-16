@@ -52,6 +52,12 @@ export struct DesktopProcessPane {
   onFile: (path: string, name: string) => void = (_path: string, _name: string): void => {};
   onOpenQuestion: (id: string) => boolean = (_id: string): boolean => false;
   @State private hoveredRow: string = '';
+  @State private groupHovered: boolean = false;
+
+  /** TurnProcessNodeView.module.css:12,24-27：组头默认 label-tertiary，hover 才升 secondary。 */
+  private groupInk(): ResourceColor {
+    return this.groupHovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
+  }
 
   /** WebUI DisclosureRow：行默认 label-tertiary，hover 才升到 secondary，100ms 过渡。 */
   private rowInk(row: DesktopToolStep): ResourceColor {
@@ -284,7 +290,7 @@ export struct DesktopProcessPane {
         if (file.removed > 0) {
           Text('-' + file.removed.toString()).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_diff_delete_count'))
         }
-      }.width('100%')
+      }.width('100%').padding({ left: 22, right: 22 })
       ForEach(file.lines, (line: DiffLine, index: number): void => {
         this.PreviewLine(line, lineKey + index.toString())
       }, (_line: DiffLine, index: number): string => index.toString())
@@ -295,8 +301,11 @@ export struct DesktopProcessPane {
   private FileReview(row: DesktopToolStep) {
     ForEach(this.filePreviews(row), (preview: DesktopProcessDiffPreview): void => {
       Column({ space: 4 }) {
+        // DiffBlock.tsx:200 用 CodeCard `.card`（CodeCard.module.css:1-8：无描边、radius-lg、markdown-code-block 面）
+        // + DiffBlock.module.css:5-18 `.body` padding 6/0/20、`.line` padding 0 22。
         Text(this.diffTitle(preview.stage)).key('desktopProcessDiffStatus-' + row.id).fontSize(Fs.CAPTION)
           .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+          .padding({ left: 22, right: 22 })
         ForEach(preview.files, (file: DesktopProcessDiffFile, index: number): void => {
           this.DiffFile(file, 'desktopProcessDiffFile-' + row.id + '-' + index.toString(),
             'desktopProcessDiffLine-' + row.id + '-' + index.toString() + '-')
@@ -306,8 +315,7 @@ export struct DesktopProcessPane {
             .fontColor($r('sys.color.font_secondary'))
         }
       }.key((preview.stage === 'planned-files' ? 'desktopProcessPatchFiles-' : 'desktopProcessDiff-') + row.id)
-      .alignItems(HorizontalAlign.Start).width('100%').padding(8).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      .alignItems(HorizontalAlign.Start).width('100%').padding({ top: 6, bottom: 20 }).borderRadius(Radius.L)
       .backgroundColor($r('app.color.markdown_code_block_fill'))
     }, (preview: DesktopProcessDiffPreview): string => row.id + ':' + preview.stage + ':' + (row.diffRevision ?? 0))
   }
@@ -331,7 +339,7 @@ export struct DesktopProcessPane {
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 16, right: 16, top: 12, bottom: 12 })
         }
         if (row.item.toolArgs && (row.item.toolOutput || row.error)) {
-          Divider().strokeWidth(0.5).color($r('app.color.workspace_border')).width('100%')
+          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2')).width('100%')
         }
         if (row.item.toolOutput || row.error) {
           Row({ space: 14 }) {
@@ -347,7 +355,8 @@ export struct DesktopProcessPane {
           }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 16, right: 16, top: 12, bottom: 12 })
         }
       }.alignItems(HorizontalAlign.Start).width('100%').borderRadius(Radius.L).clip(true)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      // ToolRow.module.css:210 — ioCard 描边取 0.5px border-l1。
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
       .backgroundColor($r('app.color.markdown_code_block_fill')).margin({ top: 4, bottom: 4, left: 4 })
       if (!this.localOnly && this.filePath(row)) {
         Button($r('app.string.desktop_process_open_file'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -604,8 +613,8 @@ export struct DesktopProcessPane {
             Text(this.structuredQuestion(row) ? $r('app.string.desktop_question_tool_title') : this.titleText(row))
               .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(24 + desktopContentFontDelta(this.bodySize))
               .fontColor(this.rowInk(row)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8。
-            Circle().width(2).height(2).fill($r('sys.color.font_tertiary'))
+            // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8；色取 label-caption。
+            Circle().width(2).height(2).fill($r('app.color.desktop_code_caption_ink'))
               .margin({ left: 2, right: 2 }).accessibilityLevel('no')
             Text(this.stepSummaryOrBlank(row)).fontSize(desktopSecondaryFontSize(this.bodySize))
               .lineHeight(24 + desktopContentFontDelta(this.bodySize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -650,10 +659,11 @@ export struct DesktopProcessPane {
             if (this.runningStep() !== undefined) { LoadingProgress().width(15).height(15) }
             Text(this.runningStep() !== undefined ? '工具执行中' : (this.editedGroup() ?
               $r('app.string.desktop_process_group_edited') : `执行了 ${this.group?.steps.length ?? 0} 个工具`))
-              .fontSize(this.bodySize).lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontColor($r('sys.color.font_tertiary'))
-            Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
+              .fontSize(this.bodySize).lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontColor(this.groupInk())
+            // TurnProcessNodeView.module.css:30-41：14px 下箭头，展开旋转 180° 指上。
+            Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
-              .rotate({ angle: this.expanded ? 90 : 0 })
+              .rotate({ angle: this.expanded ? 180 : 0 })
             if (this.liveProcessDetail && this.runningSummary()) {
               Text(this.runningSummary()).key('desktopLiveProcessDetail').layoutWeight(1).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
@@ -661,7 +671,10 @@ export struct DesktopProcessPane {
           }.width('100%')
         }.key('desktopProcessGroup-' + (this.group?.id ?? '')).padding({ left: 0, right: 0, bottom: 8 })
           .width('100%').height(33 + desktopContentFontDelta(this.bodySize)).borderRadius(Radius.S)
-          .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') }).onClick(this.onToggle).hoverEffect(HoverEffect.Auto)
+          // TurnProcessNodeView.module.css:10 — border-bottom 0.5px border-l2。
+          .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') }).onClick(this.onToggle)
+          .onHover((active: boolean): void => { if (this.groupHovered !== active) { this.groupHovered = active; } })
+          .hoverEffect(HoverEffect.None)
       }
       if (this.expanded || !this.grouped) {
         ForEach(this.group?.steps ?? [], (row: DesktopToolStep): void => { this.Step(row) },

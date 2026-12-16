@@ -1,6 +1,6 @@
 import { getArray, getRecord, getString } from 'connection';
 import type { RpcResult } from 'connection';
-import { Fs } from 'appstate';
+import { Fs, Radius } from 'appstate';
 
 export interface DesktopPluginCompatibilityIssue {
   name: string;
@@ -46,29 +46,40 @@ export struct DesktopPluginCompatibilityNotice {
   @Prop problem?: DesktopPluginCompatibilityProblem = undefined;
 
   build() {
-    Column({ space: 5 }) {
-      if ((this.problem?.issues.length ?? 0) === 0) {
-        Text($r('app.string.desktop_plugin_compatibility_unnamed')).width('100%').fontSize(Fs.COMPACT).lineHeight(18)
-          .fontColor($r('app.color.workspace_status_error'))
-      }
-      ForEach(this.problem?.issues ?? [], (issue: DesktopPluginCompatibilityIssue, index: number): void => {
-        Column({ space: 2 }) {
-          Text($r('app.string.desktop_plugin_compatibility_issue', issue.name + '@' + issue.version, issue.runtimeVersion))
-            .key('desktopPluginCompatibilityIssue-' + index).width('100%').fontSize(Fs.COMPACT).lineHeight(18)
-            .fontColor($r('app.color.workspace_status_error')).copyOption(CopyOptions.InApp)
-          if (issue.requirements.length > 0) {
-            Text($r('app.string.desktop_plugin_compatibility_requirements', issue.requirements.join(', ')))
-              .key('desktopPluginCompatibilityRequirements-' + index).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
+    // WebUI 的兼容性提示是「warning 底色卡片 + 图标」（`dsh-client-ui-plugin-market/src/client/
+    // DiscoverSection.module.css:84-101` `.notice{padding:10px 12px;border-radius:md(12);
+    // background:state-warn-tertiary;font-size:12;line-height:18;color:label-secondary}`、
+    // `> svg{color:state-warn-primary}`）。此前原生只有一列无容器文本，语义层级与 WebUI 不一致。
+    // 底色复用既有 `desktop_approval_warning_background`（= state-warn-tertiary），不新增令牌。
+    Row({ space: 8 }) {
+      Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
+        .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+      Column({ space: 4 }) {
+        if ((this.problem?.issues.length ?? 0) === 0) {
+          Text($r('app.string.desktop_plugin_compatibility_unnamed')).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
+            .fontColor($r('sys.color.font_secondary'))
+        }
+        ForEach(this.problem?.issues ?? [], (issue: DesktopPluginCompatibilityIssue, index: number): void => {
+          Column({ space: 2 }) {
+            Text($r('app.string.desktop_plugin_compatibility_issue', issue.name + '@' + issue.version, issue.runtimeVersion))
+              .key('desktopPluginCompatibilityIssue-' + index).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
               .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
-          }
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      }, (issue: DesktopPluginCompatibilityIssue, index: number): string =>
-        issue.name + ':' + issue.version + ':' + issue.runtimeVersion + ':' + index)
-      Text($r('app.string.desktop_plugin_compatibility_risk')).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
-        .fontColor($r('sys.color.font_secondary'))
-      Text(this.problem?.installing === true ? $r('app.string.desktop_plugin_compatibility_install') :
-        $r('app.string.desktop_plugin_compatibility_installed')).key('desktopPluginCompatibilityNextStep')
-        .width('100%').fontSize(Fs.COMPACT).lineHeight(18).fontColor($r('sys.color.font_primary'))
-    }.key('desktopPluginCompatibilityNotice').width('100%').alignItems(HorizontalAlign.Start)
+            if (issue.requirements.length > 0) {
+              Text($r('app.string.desktop_plugin_compatibility_requirements', issue.requirements.join(', ')))
+                .key('desktopPluginCompatibilityRequirements-' + index).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
+                .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start)
+        }, (issue: DesktopPluginCompatibilityIssue, index: number): string =>
+          issue.name + ':' + issue.version + ':' + issue.runtimeVersion + ':' + index)
+        Text($r('app.string.desktop_plugin_compatibility_risk')).width('100%').fontSize(Fs.CAPTION).lineHeight(18)
+          .fontColor($r('sys.color.font_secondary'))
+        Text(this.problem?.installing === true ? $r('app.string.desktop_plugin_compatibility_install') :
+          $r('app.string.desktop_plugin_compatibility_installed')).key('desktopPluginCompatibilityNextStep')
+          .width('100%').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary'))
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    }.key('desktopPluginCompatibilityNotice').width('100%').alignItems(VerticalAlign.Top)
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
 }

@@ -49,7 +49,13 @@ function contractThumbnail(input) {
   assert.match(glyph, /\.accessibilityLevel\('no'\)/);
   assert.ok(input.includes('.opacity(this.thumbnailFailed ? 0.4 : 1)'), 'the failed picture dims to 0.4');
   assert.ok(input.includes(
-    "color: this.thumbnailFailed ? $r('app.color.workspace_status_error') :"), 'the failed thumbnail stroke is the error colour');
+    "if (this.thumbnailFailed) { return $r('app.color.workspace_status_error'); }"), 'the failed thumbnail stroke is the error colour');
+  // MessageImage.module.css:26-28 / ComposerAttachments.module.css:20-22：帧底 interactive-bg-hover，
+  // 描边 border-l2-darkmode-thin（亮 l2、暗 l1）；消息图未带 draftStroke 时按当前明暗回退。
+  assert.ok(input.includes("return this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2');"),
+    'message image frame falls back to border-l2-darkmode-thin (light l2 / dark l1)');
+  assert.ok(input.includes(".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)"),
+    'image frame background is interactive-bg-hover in both composer and messages');
   assert.ok(input.includes('if (this.thumbnailFailed) {'), 'the failure glyph is stacked over the picture');
   assert.match(input, /if \(this\.thumbnailFailed\) \{\s*this\.FailureGlyph\(\)/, 'the glyph only mounts when the load failed');
 }
@@ -61,7 +67,8 @@ function contractPending(input, source) {
   assert.match(track, /\.padding\(\{ left: 8, right: 8, bottom: 6 \}\)/, 'the track is inset 8/8/6');
   assert.match(track, /Row\(\)\.width\('35%'\)\.height\('100%'\)\.borderRadius\(ATTACHMENT_PROGRESS_RADIUS\)/,
     'the bar spans 35% of the track and inherits its radius');
-  assert.match(track, /\.backgroundColor\(\$r\('app\.color\.desktop_action_fill'\)\)/, 'the bar uses the brand fill');
+  assert.match(track, /\.backgroundColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
+    'the bar uses --dsw-alias-brand-primary (label-primary value 0F1115/F9FAFB in design-platform.css:206,361)');
   assert.ok(source.includes('const ATTACHMENT_PROGRESS_RADIUS: number = 1;'), 'the track radius is the WebUI 1vp');
   assert.match(input, /else if \(this\.pendingUpload\(\)\) \{\s*this\.PendingTrack\(\)/, 'the track only mounts while loading');
   assert.ok(input.includes(
@@ -161,8 +168,12 @@ if (process.argv.includes('--self-test')) {
     ["'conversation.input.attachments', area", "'wrong', area"]
   ]) assert.throws(() => contract(composer.replace(before, after), card.replace(before, after)), assert.AssertionError);
   for (const [before, after] of [
-    ["color: this.thumbnailFailed ? $r('app.color.workspace_status_error') :",
-      "color: this.thumbnailFailed ? $r('app.color.workspace_border') :"],
+    ["if (this.thumbnailFailed) { return $r('app.color.workspace_status_error'); }",
+      "if (this.thumbnailFailed) { return $r('app.color.workspace_border'); }"],
+    ["return this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2');",
+      "return $r('app.color.workspace_border');"],
+    [".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)",
+      ".backgroundColor($r('app.color.workspace_panel')).clip(true).focusOnTouch(false)"],
     ['.opacity(this.thumbnailFailed ? 0.4 : 1)', '.opacity(1)'],
     ['app.media.dsh_action_card_warning', 'app.media.dsh_dock_close_fill'],
     [".fillColor($r('app.color.workspace_status_error'))", '.fillColor($r(\'app.color.workspace_border\'))'],
@@ -174,14 +185,14 @@ if (process.argv.includes('--self-test')) {
     ['.height(2).borderRadius(ATTACHMENT_PROGRESS_RADIUS)', '.height(3).borderRadius(ATTACHMENT_PROGRESS_RADIUS)'],
     ['{ left: 8, right: 8, bottom: 6 }', '{ left: 8, right: 8, bottom: 4 }'],
     ["Row().width('35%')", "Row().width('45%')"],
-    ["$r('app.color.desktop_action_fill')", "$r('app.color.workspace_border')"],
+    ["$r('app.color.desktop_surface_label_primary')", "$r('app.color.desktop_action_fill')"],
     ['            this.PendingTrack()', '            this.Picture()'],
     ['!this.attachment?.draftImageSource && !this.thumbnailFailed', '!this.thumbnailFailed'],
     ['ATTACHMENT_PROGRESS_RADIUS: number = 1;', 'ATTACHMENT_PROGRESS_RADIUS: number = 2;']
   ]) assert.throws(() => contractPending(thumbnail.replaceAll(before, after), cards.replaceAll(before, after)),
     assert.AssertionError);
   console.log('PASS seven attachment layout and interaction mutations');
-  console.log('PASS six attachment failure-state mutations');
+  console.log('PASS eight attachment failure-state mutations');
   console.log('PASS seven attachment pending-state mutations');
 }
 console.log('PASS receipt-backed native attachment rail and metadata');

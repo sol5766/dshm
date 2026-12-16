@@ -79,7 +79,7 @@ function judge(texts) {
   if (turn.length === 0) {
     problems.push(`✗ 缺少受检文件：${FILES.turnTrigger}`);
   } else {
-    if (!/\.borderRadius\(Radius\.XL\)/.test(turn)) {
+    if (!/\.borderRadius\(Radius\.XL\)(?=\r?\n\s*\/\/ 对齐)/.test(turn)) {
       problems.push(`✗ ${FILES.turnTrigger}：回合触发卡圆角未取 \`Radius.XL\`(20)`
         + '（WebUI `.root` border-radius: --dsw-radius-xl）');
     }
@@ -87,9 +87,25 @@ function judge(texts) {
       problems.push(`✗ ${FILES.turnTrigger}：回合触发卡描边未取 0.5 宽 \`desktop_hairline_l1\``
         + '（WebUI `.root` border: 0.5px solid --dsw-alias-border-l1）');
     }
-    if (!/\.backgroundColor\(\$r\('app\.color\.markdown_code_block_fill'\)\)/.test(turn)) {
-      problems.push(`✗ ${FILES.turnTrigger}：回合触发卡底色未取 \`markdown_code_block_fill\``
+    if (!/\.backgroundColor\(this\.surface\(\)\)/.test(turn)) {
+      problems.push(`✗ ${FILES.turnTrigger}：回合触发卡底色未走 \`surface()\``
         + '（WebUI `.root` background: --dsw-alias-turn-trigger-bg || --dsw-alias-markdown-code-block）');
+    }
+    // design-platform.css:309-310 / 460-461：亮 markdown-code-block→hover wash；暗 interactive-bg-hover→active。
+    const surface = turn.slice(turn.indexOf('private surface('), turn.indexOf('\n  }', turn.indexOf('private surface(')));
+    for (const [re, label] of [
+      [/this\.dark \? \$r\('app\.color\.desktop_surface_hover'\) : \$r\('app\.color\.markdown_code_block_fill'\)/, '亮底 markdown-code-block / 暗底 interactive-bg-hover'],
+      [/this\.dark \? \$r\('app\.color\.desktop_surface_active'\) : \$r\('app\.color\.desktop_surface_hover'\)/, 'hover 亮 wash / 暗 active'],
+    ]) {
+      if (!re.test(surface)) problems.push(`✗ ${FILES.turnTrigger}：回合触发卡底色缺 ${label}`);
+    }
+    if (!/\.onHover\(\(active: boolean\): void => \{ this\.hovered = active; \}\)/.test(turn)) {
+      problems.push(`✗ ${FILES.turnTrigger}：回合触发卡未绑定 root hover 底色切换`);
+    }
+    const ink = turn.slice(turn.indexOf('private headerInk('), turn.indexOf('\n  }', turn.indexOf('private headerInk(')));
+    if (!/this\.hovered \? \$r\('app\.color\.desktop_surface_label_secondary'\)/.test(ink) ||
+      !/app\.color\.desktop_surface_label_tertiary/.test(ink)) {
+      problems.push(`✗ ${FILES.turnTrigger}：回合触发卡 header 未按 label-tertiary → hover label-secondary 切换`);
     }
     if (/\.backgroundColor\(\$r\('app\.color\.workspace_panel'\)\)/.test(turn)) {
       problems.push(`✗ ${FILES.turnTrigger}：回合触发卡底色仍是 \`workspace_panel\``);
@@ -131,9 +147,12 @@ if (process.argv.includes('--self-test')) {
     ['actionCard', /desktop_hairline_l2/, 'desktop_hairline_l3', /动作卡描边/],
     ['actionCard', /app\.color\.desktop_surface_layer1/, 'app.color.workspace_panel', /动作卡底色未取|仍是/],
     ['actionCard', /top:\s*12,\s*left:\s*20,\s*right:\s*20,\s*bottom:\s*20/g, 'top: 8, left: 12, right: 12, bottom: 12', /body 内距/],
-    ['turnTrigger', /\.borderRadius\(Radius\.XL\)/, '.borderRadius(Radius.M)', /回合触发卡圆角/],
+    ['turnTrigger', /\.borderRadius\(Radius\.XL\)(?=\r?\n\s*\/\/ 对齐)/, '.borderRadius(Radius.M)', /回合触发卡圆角/],
     ['turnTrigger', /desktop_hairline_l1/, 'desktop_hairline_l4', /回合触发卡描边/],
-    ['turnTrigger', /app\.color\.markdown_code_block_fill/, 'app.color.workspace_panel', /回合触发卡底色/],
+    ['turnTrigger', /\.backgroundColor\(this\.surface\(\)\)/, '.backgroundColor($r(\'app.color.markdown_code_block_fill\'))', /回合触发卡底色/],
+    ['turnTrigger', /this\.dark \? \$r\('app\.color\.desktop_surface_hover'\) : \$r\('app\.color\.markdown_code_block_fill'\)/, '$r(\'app.color.markdown_code_block_fill\')', /回合触发卡底色缺/],
+    ['turnTrigger', /app\.color\.desktop_surface_label_secondary/, 'app.color.workspace_border', /header 未按/],
+    ['turnTrigger', /\.onHover\(\(active: boolean\): void => \{ this\.hovered = active; \}\)/, '', /root hover/],
   ];
   let missed = 0;
   for (const [key, find, repl, expect] of mutations) {
@@ -167,7 +186,7 @@ if (process.argv.includes('--self-test')) {
   if (missed > 0) {
     process.exit(3);
   }
-  console.log('自检通过：7 个变异体全部判红。');
+  console.log('自检通过：10 个变异体全部判红。');
   process.exit(0);
 }
 

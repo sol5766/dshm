@@ -23,11 +23,18 @@ export struct DesktopMarketInstallConfirm {
 
   @Builder
   private Note(label: Resource, key: string) {
-    Row({ space: 6 }) {
+    // WebUI 确认弹层里的两条提示各是一张 warning 卡片：`DiscoverSection.module.css:84-101`
+    // `.notice{padding:10px 12px;border-radius:md(12);background:state-warn-tertiary;
+    // font-size:12;line-height:18;color:label-secondary}` + `> svg{color:state-warn-primary}`。
+    // 此前原生只是无底色的一行 13/20 文本。
+    Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-        .draggable(false).accessibilityLevel('no')
-      Text(label).key(key).fontSize(Fs.COMPACT).lineHeight(20).layoutWeight(1)
+        .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+      Text(label).key(key).fontSize(Fs.CAPTION).lineHeight(18).layoutWeight(1)
+        .fontColor($r('sys.color.font_secondary'))
     }.width('100%').alignItems(VerticalAlign.Top)
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
 
   build() {
