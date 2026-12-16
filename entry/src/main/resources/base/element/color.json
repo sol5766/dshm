@@ -179,12 +179,24 @@
       "value": "#14EC1313"
     },
     {
+      "name": "desktop_state_error_background_strong",
+      "value": "#1AEC1313"
+    },
+    {
       "name": "desktop_state_business_primary",
       "value": "#4176E6"
     },
     {
+      "name": "desktop_state_business_background",
+      "value": "#1A4176E6"
+    },
+    {
       "name": "desktop_state_success_primary",
       "value": "#22C55E"
+    },
+    {
+      "name": "desktop_state_success_background",
+      "value": "#1A22C55E"
     },
     {
       "name": "desktop_state_warn_primary",

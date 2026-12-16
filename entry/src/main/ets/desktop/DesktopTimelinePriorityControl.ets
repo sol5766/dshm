@@ -1,4 +1,5 @@
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import { TIMELINE_PRIORITIES } from './DesktopTimelineActions';
 import { Fs } from 'appstate';
 
@@ -8,6 +9,7 @@ export struct DesktopTimelinePriorityControl {
   @Prop own: string = '';
   @Prop inherited: string = '';
   @Prop allowed: boolean = false;
+  @State private menuOpen: boolean = false;
   onSelect: (priority: string | null) => void = (): void => {};
 
   private currentLabel(): string {
@@ -32,6 +34,9 @@ export struct DesktopTimelinePriorityControl {
   private menuOptions(): MenuOptions {
     const options = desktopMenuOptions(Placement.TopLeft);
     options.showInSubWindow = false;
+    // TaskActions.tsx:193-196 aria-haspopup / aria-expanded：菜单开合同步展开态。
+    options.onAppear = (): void => { this.menuOpen = true; };
+    options.onDisappear = (): void => { this.menuOpen = false; };
     return options;
   }
 
@@ -64,6 +69,10 @@ export struct DesktopTimelinePriorityControl {
       }.key('desktopTimelineTaskPriority').height(30).enabled(this.allowed)
         .accessibilityText($r('app.string.desktop_timeline_priority_value', this.currentLabel()))
         .accessibilityDescription($r('app.string.desktop_timeline_priority_hint'))
+        .accessibilitySelected(this.menuOpen)
+        .accessibilityStateDescription(this.menuOpen ?
+          $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .bindMenu(this.PriorityMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto)
     }.bindTips($r('app.string.desktop_timeline_priority_hint'), { appearingTime: 480, enableArrow: false,
       systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })

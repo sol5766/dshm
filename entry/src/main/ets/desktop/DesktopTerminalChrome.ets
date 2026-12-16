@@ -5,6 +5,7 @@ import { DesktopTerminalShellPreference, desktopTerminalLaunchShell, readDesktop
 import type { DesktopShell } from './DesktopTerminalShells';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopTerminalTitle {
@@ -35,9 +36,9 @@ export struct DesktopTerminalTitle {
         Text(this.agentControlled ? $r('app.string.desktop_terminal_chrome_agent') :
           $r('app.string.desktop_terminal_chrome_sandbox')).key(this.keyPrefix + 'TitleBadge')
           .fontSize(Fs.CAPTION).lineHeight(18)
-          .fontColor(this.agentControlled ? $r('app.color.desktop_chat_running_label') : $r('sys.color.font_secondary'))
+          .fontColor(this.agentControlled ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
           .height(24).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
-          .backgroundColor(this.agentControlled ? $r('app.color.desktop_terminal_agent_fill') : $r('app.color.workspace_selection'))
+          .backgroundColor(this.agentControlled ? $r('app.color.desktop_state_business_background') : $r('app.color.composer_selector_fill'))
           .accessibilityDescription(this.badgeHint())
       }
       if (this.editVersion >= 0) {
@@ -224,7 +225,7 @@ export struct DesktopTerminalShellPicker {
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
     }.key(this.controlKey).width(this.buttonWidth).height(this.buttonHeight).padding(0).borderRadius(DESKTOP_RADIUS_XS)
-      .focusOnTouch(false).enabled(this.pickerEnabled && this.host !== undefined && this.sessionId.length > 0)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(this.pickerEnabled && this.host !== undefined && this.sessionId.length > 0)
       .accessibilityText($r('app.string.desktop_terminal_chrome_shell')).accessibilitySelected(this.open)
       .hitTestBehavior(HitTestMode.Block)
       .onClick((): void => {
@@ -260,7 +261,7 @@ export struct DesktopTerminalGuide {
       Stack({ alignContent: Alignment.Center }) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.createKey).width('100%').height(56).padding(0).borderRadius(Radius.XL)
-          .focusOnTouch(false)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.canCreate && !this.loading && !this.busy && this.problem.length === 0)
           .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
           .accessibilityDescription($r('app.string.desktop_terminal_chrome_description'))
@@ -306,7 +307,7 @@ export struct DesktopTerminalGuide {
             .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)
           Button($r('app.string.desktop_terminal_chrome_retry'), { type: ButtonType.Normal })
             .key('desktopTerminalGuideRetry').height(28).padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.font_primary')).focusOnTouch(false)
+            .fontColor($r('sys.color.font_primary')).focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor(Color.Transparent).border({ width: 0.5, radius: 6, color: $r('app.color.workspace_border') })
             .onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
         }.width('100%').padding({ left: 6, right: 6 })
@@ -337,7 +338,7 @@ export struct DesktopTerminalCloseConfirmation {
           Image($r('app.media.dsh_dock_close')).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }.key('desktopTerminalCloseDismiss').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .focusOnTouch(false).accessibilityText($r('app.string.desktop_terminal_chrome_dismiss'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText($r('app.string.desktop_terminal_chrome_dismiss'))
           .onClick(this.onCancel).onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ top: 22 })
       Text(this.terminalName).key('desktopTerminalCloseDescription').margin({ top: 20 }).width('100%')
@@ -345,14 +346,14 @@ export struct DesktopTerminalCloseConfirmation {
       Row({ space: 8 }) {
         Button($r('app.string.desktop_terminal_chrome_cancel'), { type: ButtonType.Normal })
           .key('desktopTerminalCloseCancel').height(36).padding({ left: 14, right: 14 })
-          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).focusOnTouch(false).defaultFocus(true)
+          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).focusBox(desktopFocusBox()).focusOnTouch(false).defaultFocus(true)
           .backgroundColor(Color.Transparent).border({ width: 0.5, radius: 8, color: $r('app.color.workspace_border') })
           .onClick(this.onCancel).onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_terminal_chrome_close'), {
           type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
         }).key('desktopTerminalCloseConfirm').height(36).padding({ left: 14, right: 14 })
           .fontSize(Fs.SECONDARY).borderRadius(Radius.S).fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))
-          .focusOnTouch(false).onClick(this.onConfirm)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onConfirm)
           .onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })
     }.key('desktopTerminalCloseConfirmation').width('100%').padding({ left: 24, right: 24, bottom: 24 })

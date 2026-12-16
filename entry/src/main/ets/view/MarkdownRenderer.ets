@@ -49,7 +49,7 @@ import { Fs, Lh, MarkdownStreamParser, MdBlock, MdBlockKind, MdSpan, Radius, Sem
 import type { MdTable, MdTableAlignment, MdTableCell } from 'appstate';
 import { LengthMetrics, Theme } from '@kit.ArkUI';
 import lazy { SelectionContainer, SelectionContainerController, SelectionContainerEditMenuOptions,
-  SelectionContainerOptions, SelectionContainerAttribute } from '@kit.ArkUI';
+  SelectionContainerOptions, SelectionContainerAttribute } from '@kit.ArkUI'; // dead-exempt: ArkUI 链式属性类型，编译器生成代码引用（check arkts 报 Cannot find name）
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { KeyCode } from '@kit.InputKit';
@@ -79,7 +79,6 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopInlineCodeHttpUrl, DesktopReplyFileVocabulary } from '../desktop/DesktopReplyFileMentions';
 import { desktopFileContextCopyPath, desktopFileContextPathItems, desktopFileContextTransferItems,
   DesktopFileContextAction, DesktopFileContextItem } from '../desktop/DesktopFileContextModel';
-import { desktopFileName } from '../desktop/DesktopArtifacts';
 import { desktopMarkdownFileGlyph, desktopMarkdownFileMenuTitle, desktopMarkdownFileMenuIcon,
   desktopMarkdownReferenceAction } from '../desktop/DesktopMarkdownFileMenu';
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from '../desktop/DesktopMenuOptions';

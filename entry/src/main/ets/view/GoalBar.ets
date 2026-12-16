@@ -16,7 +16,7 @@
  * | 形状未识别/失败 | `未读取`（三级色）——**这是最要紧的一条**：把"读不到"说成"没有"会让用户以为目标丢了 |
  */
 
-import { Fs, SessionHub, Sp, Radius } from 'appstate';
+import { Fs, SessionHub, Radius } from 'appstate';
 
 @Component
 export struct GoalBar {

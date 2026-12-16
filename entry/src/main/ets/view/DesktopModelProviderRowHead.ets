@@ -39,16 +39,16 @@ export struct DesktopModelProviderRowHead {
   private CredentialBadge() {
     if (this.credential === DesktopModelProviderBadge.SIGNED_IN) {
       Row({ space: 6 }) {
-        Circle().width(8).height(8).fill($r('sys.color.confirm')).accessibilityLevel('no')
+        Circle().width(8).height(8).fill($r('app.color.desktop_state_success_primary')).accessibilityLevel('no')
         Text($r('app.string.desktop_model_provider_row_signed_in'))
-          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.confirm'))
+          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_state_success_primary'))
       }.key('desktopModelProviderCredential-' + this.rowKey).flexShrink(0)
     } else if (this.credential !== DesktopModelProviderBadge.NONE) {
       Circle().key('desktopModelProviderCredential-' + this.rowKey).width(8).height(8).flexShrink(0)
         // WebUI `.credentialDotMissing`（ModelsSection.module.css:122-124）用 state-error-primary；
         // `.credentialDotConfigured`（:118-120）用 state-success-primary（系统 confirm）。
         .fill(this.credential === DesktopModelProviderBadge.MISSING ?
-          $r('app.color.desktop_state_error_primary') : $r('sys.color.confirm'))
+          $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_state_success_primary'))
         .accessibilityRole(AccessibilityRoleType.IMAGE)
         .accessibilityText(this.credential === DesktopModelProviderBadge.MISSING ?
           $r('app.string.desktop_model_provider_row_credential_missing') :
@@ -99,6 +99,6 @@ export struct DesktopModelProviderRowHead {
           }
         }.flexShrink(0)
       }
-    }.key('desktopModelProviderHead-' + this.rowKey).width('100%').alignItems(VerticalAlign.Center)
+    }.key('desktopModelProviderHead-' + this.rowKey).width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
   }
 }

@@ -24,8 +24,6 @@
 import { ActionNotice, AgentPresetRow, CoreViewState, CredentialItem, FileNode, FilePreview, Fs, HostRecord, HubPhase, LayoutMode, ModelOption, ModelSelection, NavTab, PendingItem, PluginItem, SessionHub, SessionListItem, SettingGroup, SkillRow, Sp, StackPage, WorkspaceItem, aboutInfo, projectGeneralGroups } from 'appstate';
 import type { PanelDescriptor, PiAiProviderView, SettingChoice, SettingItem } from 'appstate';
 import { PiAiSheetMode } from './PiAiProviderSheet';
-import { LocalPrefs } from 'platform';
-import { HubBanner } from './HubBanner';
 import { SettingsPane } from './SettingsPane';
 import type { DesktopAccountSettingsIdentity } from '../desktop/DesktopAccountSettingsModel';
 import type { DesktopAccountDetailsAccess } from '../desktop/DesktopAccountDetails';

@@ -1,6 +1,7 @@
 import { checkBaseURL, Radius, SessionHub, SettingsWriteOutcome, Sp, Fs } from 'appstate';
 import type { CredentialItem, PiAiModelRow } from 'appstate';
 import { getBoolean } from 'connection';
+import { accessibility } from '@kit.AccessibilityKit';
 import { desktopHostProblem } from '../desktop/DesktopHostActions';
 import { desktopMenuOptions } from '../desktop/DesktopMenuOptions';
 import { DesktopRetryPolicy } from '../desktop/DesktopRetryPolicy';
@@ -37,13 +38,13 @@ export struct DesktopDeepSeekProvider {
   @State private loading: boolean = false;
   @State private busy: boolean = false;
   @State private conflict: boolean = false;
-  @State private notice: ResourceStr = '';
+  @State @Watch('noticeChanged') private notice: ResourceStr = '';
   @State private advanced: boolean = false;
   @State private original: DesktopDeepSeekProviderDocument | undefined = undefined;
   @State private credential: DesktopDeepSeekCredential | undefined = undefined;
-  @State private keyDraft: string = '';
-  @State private keyClearPending: boolean = false;
-  @State private keyClearApplied: boolean = false;
+  @State @Watch('keyDraftChanged') private keyDraft: string = '';
+  @State @Watch('keyStatusChanged') private keyClearPending: boolean = false;
+  @State @Watch('keyStatusChanged') private keyClearApplied: boolean = false;
   @State private endpoint: string = '';
   @State private models: PiAiModelRow[] = [];
   @State private modelsOverridden: boolean = false;
@@ -58,10 +59,65 @@ export struct DesktopDeepSeekProvider {
   @State private editHovered: boolean = false;
   private generation: number = 0;
   private setupDismissed: boolean = false;
+  /** 最近一次已播报的密钥错误码 / 状态文案键，避免同一状态重复播报。 */
+  private lastKeyProblem: string = '';
+  private lastNotice: string = '';
+  private lastKeyStatus: string = '';
 
   aboutToAppear(): void { this.setupChanged(); this.nativeEditChanged(); }
 
   aboutToDisappear(): void { this.closeEditor(); }
+
+  /** 动态播报（SDK 无 live region，用官方 announce 事件，不打断当前播报）。 */
+  private announce(value: ResourceStr): void {
+    if (value === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private noticeKey(value: ResourceStr): string {
+    return typeof value === 'string' ? 's:' + value : 'r:' + String(value.id);
+  }
+
+  private keyDraftChanged(): void {
+    const problem = deepSeekApiKeyProblem(this.keyDraft);
+    if (problem === '') { this.lastKeyProblem = ''; return; }
+    if (problem === this.lastKeyProblem) { return; }
+    this.lastKeyProblem = problem;
+    this.announce(this.keyProblem());
+  }
+
+  private noticeChanged(): void {
+    if (this.notice === '') { this.lastNotice = ''; return; }
+    const key = this.noticeKey(this.notice);
+    if (key === this.lastNotice) { return; }
+    this.lastNotice = key;
+    this.announce(this.notice);
+  }
+
+  /** 凭据移除/替换状态文案（WebUI 提示文字 12/18）变化时单次播报。 */
+  private keyStatusChanged(): void {
+    if (!(this.credential?.source === 'file' && this.credential?.configured === true &&
+        this.credential?.writable === true)) {
+      this.lastKeyStatus = '';
+      return;
+    }
+    const status: ResourceStr = this.keyClearApplied ? $r('app.string.desktop_deepseek_key_removed') :
+      this.keyClearPending ? $r('app.string.desktop_deepseek_key_queued') :
+        this.keyDraft.length > 0 ? $r('app.string.desktop_deepseek_key_replace') :
+          $r('app.string.desktop_deepseek_key_saved');
+    const key = this.noticeKey(status);
+    if (key === this.lastKeyStatus) { return; }
+    this.lastKeyStatus = key;
+    this.announce(status);
+  }
 
   private setupChanged(): void {
     if (!this.desktopPage || !this.setupRequested) {
@@ -308,6 +364,7 @@ export struct DesktopDeepSeekProvider {
             onStateChange: (event): void => { if (!event.isVisible) { this.authHelp = false; } } })
       }.width('100%').alignItems(VerticalAlign.Center)
       DesktopProviderSecret({ draft: this.keyDraft, placeholder: this.keyPlaceholder(), fieldKey: 'desktopDeepSeekProviderKey',
+        errorText: this.keyProblem(),
         invalid: this.keyProblem() !== '',
         accessibleLabel: $r('app.string.desktop_deepseek_key_label'), editable: this.canEdit() && !this.keyClearApplied &&
           (this.desktopPage || this.credential?.writable !== false),
@@ -317,7 +374,7 @@ export struct DesktopDeepSeekProvider {
           this.keyClearPending = false;
         } })
       if (this.keyProblem() !== '') {
-        Text(this.keyProblem()).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+        Text(this.keyProblem()).key('desktopDeepSeekProviderKeyError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
           .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
       if (this.credential?.source === 'file' && this.credential?.configured === true && this.credential?.writable === true) {

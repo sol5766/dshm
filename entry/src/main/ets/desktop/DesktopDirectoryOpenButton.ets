@@ -6,6 +6,7 @@ import { desktopOpenInAppTitle, desktopOpenInAppDefaultLabel, desktopOpenInAppMo
 import type { DesktopDirectoryOpenTarget, DesktopOpenInAppOption } from './DesktopOpenInApp';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 const DIRECTORY_OPEN_TOOLTIP_DELAY_MS: number = 500;
 
@@ -251,10 +252,6 @@ export struct DesktopDirectoryOpenButton {
     }
   }
 
-  private requestChoiceFocus(appId: string): boolean {
-    return this.requestChoiceFocusById(this.choiceId(appId));
-  }
-
   private releaseKeyboard(active: boolean): void {
     if (!this.keyboardActive) { return; }
     this.keyboardActive = false;
@@ -497,7 +494,7 @@ export struct DesktopDirectoryOpenButton {
         .borderRadius(this.prominent ? DESKTOP_RADIUS_XS : Radius.S)
         .backgroundColor((this.mainHovered || this.mainFocused) && !this.isDisabled() ?
           $r('app.color.desktop_surface_hover') : Color.Transparent)
-        .focusOnTouch(false).enabled(!this.isDisabled())
+        .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.isDisabled())
         .accessibilityText(this.primaryAccessibilityText())
         .onHover((hovered: boolean): void => { this.mainHovered = hovered; this.syncTooltip(); })
         .onFocus((): void => { this.mainFocused = true; this.syncTooltip(); })
@@ -538,7 +535,7 @@ export struct DesktopDirectoryOpenButton {
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: { left: DESKTOP_HAIRLINE_BORDER },
             color: this.prominent ? $r('app.color.workspace_border') : $r('app.color.desktop_hairline_l4') })
-          .focusOnTouch(false).enabled(!this.isDisabled())
+          .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.isDisabled())
           .onHover((hovered: boolean): void => { this.moreHovered = hovered; })
           .onFocus((): void => { this.moreFocused = true; })
           .onBlur((): void => { this.moreFocused = false; })

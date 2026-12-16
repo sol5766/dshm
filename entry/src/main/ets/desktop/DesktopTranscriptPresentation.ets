@@ -183,14 +183,26 @@ function userInput(item: DesktopTranscriptItem): boolean {
   return item.message?.speaker === Speaker.USER || item.questionReply !== undefined;
 }
 
+// 已结算 item 的正文 / reasoning 存在性只依赖 message 与 assistantBlocks（合并只改 process），按实例缓存重投影不重扫。
+const transcriptReplyItems = new WeakMap<DesktopTranscriptItem, boolean>();
+const transcriptReplyReasoningItems = new WeakMap<DesktopTranscriptItem, boolean>();
+
 function reply(item: DesktopTranscriptItem): boolean {
-  return assistant(item) && (item.assistantBlocks?.some(block => block.kind === 'images' || block.kind === 'other' ||
+  const cached = transcriptReplyItems.get(item);
+  if (cached !== undefined) { return cached; }
+  const result = assistant(item) && (item.assistantBlocks?.some(block => block.kind === 'images' || block.kind === 'other' ||
     (block.kind === 'text' && block.text.trim().length > 0)) ?? ((item.message?.body.trim().length ?? 0) > 0));
+  transcriptReplyItems.set(item, result);
+  return result;
 }
 
 function hasReasoning(item: DesktopTranscriptItem): boolean {
-  return assistant(item) && (item.assistantBlocks?.some(block => block.kind === 'reasoning' &&
+  const cached = transcriptReplyReasoningItems.get(item);
+  if (cached !== undefined) { return cached; }
+  const result = assistant(item) && (item.assistantBlocks?.some(block => block.kind === 'reasoning' &&
     block.text.trim().length > 0) ?? ((item.message?.reasoning.length ?? 0) > 0 || item.message?.kind === TrajectoryKind.REASONING));
+  transcriptReplyReasoningItems.set(item, result);
+  return result;
 }
 
 const transcriptReasoningItems = new WeakMap<DesktopTranscriptItem, boolean>();
@@ -271,8 +283,17 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
   DesktopTranscriptRow[] {
   const summaries = new Map<number, TurnPresentation>();
   const itemSummaries: Array<TurnPresentation | undefined> = [];
-  const started = turns.filter((row: DesktopTranscriptTurn): boolean => row.startSequence >= 0)
-    .sort((a: DesktopTranscriptTurn, b: DesktopTranscriptTurn): number => a.startSequence - b.startSequence);
+  // 时间线 turns 已按轮次升序且都带起点时直接复用入参，避免每轮投影都 filter + sort 分配新数组。
+  let startedSorted = true;
+  for (let index = 0; index < turns.length; index++) {
+    if (turns[index].startSequence < 0 || (index > 0 && turns[index].startSequence < turns[index - 1].startSequence)) {
+      startedSorted = false;
+      break;
+    }
+  }
+  const started = startedSorted ? turns :
+    turns.filter((row: DesktopTranscriptTurn): boolean => row.startSequence >= 0)
+      .sort((a: DesktopTranscriptTurn, b: DesktopTranscriptTurn): number => a.startSequence - b.startSequence);
   let current = -1;
   let lastInputSequence = -1;
   let lastInputTurn: number | undefined = undefined;

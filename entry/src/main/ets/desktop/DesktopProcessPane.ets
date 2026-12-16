@@ -17,6 +17,7 @@ import { DesktopSkillToolRow } from './DesktopSkillToolRow';
 import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import type { DesktopExitedQuestion, DesktopQuestionExit } from './DesktopQuestionExit';
 import type { DesktopQuestionHistoryAnswer, DesktopQuestionHistoryQuestion, DesktopQuestionHistoryRow } from './DesktopQuestionHistory';
+import { desktopFocusBox } from './DesktopFocus';
 
 export interface DesktopProcessQuestionPanel {
   label: Resource;
@@ -723,6 +724,7 @@ export struct DesktopProcessPane {
           Button(file.moveTo === undefined ? file.path : file.path + ' → ' + file.moveTo,
             { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key(key + '-Open').height(26).layoutWeight(1).fontSize(Fs.CAPTION).padding(0)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               const path = file.moveTo ?? file.path;
               this.onFile(path, desktopFileName(path));
@@ -805,6 +807,7 @@ export struct DesktopProcessPane {
       .backgroundColor($r('app.color.markdown_code_block_fill')).margin({ top: 4, bottom: 4, left: 4 })
       if (!this.localOnly && this.filePath(row)) {
         Button($r('app.string.desktop_process_open_file'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.open(row); }).hoverEffect(HoverEffect.Auto)
       }
     }.alignItems(HorizontalAlign.Start).width('100%')
@@ -864,11 +867,13 @@ export struct DesktopProcessPane {
             .rotate({ angle: this.inspected === callId ? 90 : 0 }).accessibilityLevel('no')
         }.width('100%')
       }.key('desktopProcessStep-' + callId).padding({ left: 6, right: 6 }).layoutWeight(1).height(34).borderRadius(Radius.S)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => { this.inspect(callId); }).hoverEffect(HoverEffect.Auto)
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopTimelineReceiptTree-' + callId).width(32).height(32).padding(0).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_a11y_open_external'))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
@@ -905,6 +910,7 @@ export struct DesktopProcessPane {
           }.width('100%')
         }.key('desktopTimelineReceiptTask-' + callId + '-' + task.id).width('100%').height(task.note ? 40 : 29)
         .padding({ left: 8, right: 8 }).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onTimelineReceipt(receipt.tree, task.id); }).hoverEffect(HoverEffect.Auto)
       }, (task: DesktopTimelineReceiptTask): string => task.id)
       if (receipt.total > receipt.tasks.length) {
@@ -913,7 +919,7 @@ export struct DesktopProcessPane {
             Text($r('app.string.desktop_timeline_receipt_more', receipt.total - receipt.tasks.length)).fontSize(Fs.CAPTION)
             Image($r('app.media.dsh_browser_right_up_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           }
-        }.height(28).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto)
+        }.height(28).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.onTimelineReceipt(receipt.tree, ''); }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').padding(4).borderRadius(Radius.S).alignItems(HorizontalAlign.Start)
     .backgroundColor($r('app.color.workspace_panel'))
@@ -984,6 +990,7 @@ export struct DesktopProcessPane {
         Text(this.questionActionLabel(id)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
     }.key('desktopProcessQuestionPanel-' + id).height(30).padding({ left: 6, right: 6 }).borderRadius(Radius.S)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.questionActionLabel(id)).onClick((): void => { this.inspect(id); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -1063,6 +1070,7 @@ export struct DesktopProcessPane {
           })
         }.key('desktopProcessStep-' + row.id).padding(0).layoutWeight(1).height(24 + desktopContentFontDelta(this.bodySize))
         .borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.titleText(row) + (this.structuredQuestion(row) ? '' : ' ' + this.statusText(row)))
         .accessibilityDescription(this.inspected === row.id ?
           $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand'))
@@ -1140,6 +1148,7 @@ export struct DesktopProcessPane {
           .borderRadius(Radius.S).accessibilitySelected(this.expanded)
           // focusOnTouch(false) 只让键盘导航触发 onFocus，对应 WebUI `.title:focus-visible` 切箭头。
           .focusOnTouch(false)
+          .focusBox(desktopFocusBox())
           .onClick(this.onToggle)
           .onHover((active: boolean): void => { if (this.groupHovered !== active) { this.groupHovered = active; } })
           .onFocus((): void => { if (!this.groupFocused) { this.groupFocused = true; } })

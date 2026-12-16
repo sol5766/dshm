@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { window } from '@kit.ArkUI';
 import { dialogMaterial } from 'platform';
 import { DesktopShortcut, desktopShortcutEqual, desktopShortcutFromEvent, desktopShortcutIsChord, desktopShortcutIssue,
@@ -24,6 +25,7 @@ import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 struct DesktopShortcutReference {
@@ -55,6 +57,8 @@ struct DesktopShortcutReference {
   private indexEntries?: DesktopShortcutReferenceEntry[] = undefined;
   private searchRevision: number = 0;
   private focusTimer: number = -1;
+  private announcedFeedback: string = '';
+  private announcedEmpty: boolean = false;
   private recording: DesktopShortcutRecording = new DesktopShortcutRecording();
   /** 独立轨迹：只用来识别"对话自己的组合键"以自我关闭，与录制器互不干扰。 */
   private chords: DesktopShortcutChordTracker = new DesktopShortcutChordTracker();
@@ -106,6 +110,7 @@ struct DesktopShortcutReference {
     this.indexEntries = undefined;
     this.searchRevision++;
     this.searchPending = false;
+    this.announcedEmpty = false;
     if (!this.query.trim()) {
       this.visible = this.entries;
       return;
@@ -113,9 +118,48 @@ struct DesktopShortcutReference {
     this.resolveQuery();
   }
 
+  /** WebUI `role="status"`：状态/错误反馈用 polite 动态事件播报，同一签名只播一次。 */
+  private announce(message: string): void {
+    if (message.length === 0) { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private clearFeedback(): void {
+    this.feedback = '';
+    this.announcedFeedback = '';
+  }
+
   private report(message: ResourceStr, error: boolean): void {
     this.feedback = message;
     this.failed = error;
+    const text: string = typeof message === 'string' ? message : '';
+    const signature: string = (error ? '1' : '0') + ':' + text;
+    if (text.length === 0 || signature === this.announcedFeedback) { return; }
+    this.announcedFeedback = signature;
+    setTimeout((): void => {
+      if (!this.active) { return; }
+      const current: string = typeof this.feedback === 'string' ? this.feedback : '';
+      if ((this.failed ? '1' : '0') + ':' + current !== signature) { return; }
+      this.announce(current);
+    }, 0);
+  }
+
+  private syncEmptyAnnouncement(): void {
+    if (this.visible.length === 0 && !this.searchPending && this.query.trim().length > 0) {
+      if (!this.announcedEmpty) {
+        this.announcedEmpty = true;
+        this.announce(this.text('empty'));
+      }
+      return;
+    }
+    this.announcedEmpty = false;
   }
 
   private grouped(group: string): DesktopShortcutReferenceEntry[] {
@@ -126,6 +170,7 @@ struct DesktopShortcutReference {
     if (value === this.query) { return; }
     this.stopRecording();
     this.query = value;
+    this.announcedEmpty = false;
     if (!value.trim()) {
       this.searchRevision++;
       this.searchPending = false;
@@ -161,6 +206,7 @@ struct DesktopShortcutReference {
       if (!this.active || revision !== this.searchRevision) { return; }
       this.searchPending = false;
       this.visible = [];
+      this.syncEmptyAnnouncement();
     });
   }
 
@@ -169,9 +215,11 @@ struct DesktopShortcutReference {
     this.searchPending = false;
     if (!query.trim()) {
       this.visible = entries;
+      this.announcedEmpty = false;
       return;
     }
     this.visible = index(query).map((position: number): DesktopShortcutReferenceEntry => entries[position]);
+    this.syncEmptyAnnouncement();
   }
 
   private focusSearch(): void {
@@ -188,6 +236,7 @@ struct DesktopShortcutReference {
     this.query = '';
     this.searchRevision++;
     this.searchPending = false;
+    this.announcedEmpty = false;
     this.visible = this.entries;
     this.focusSearch();
   }
@@ -197,7 +246,7 @@ struct DesktopShortcutReference {
     // 录音开始时清掉 ref 轨迹，避免残留的按住键把首次录制误判成自我关闭。
     this.chords.reset();
     this.editing = id;
-    this.feedback = '';
+    this.clearFeedback();
     this.attachOwnerWindow();
   }
 
@@ -254,7 +303,7 @@ struct DesktopShortcutReference {
     }
     if (event.type === KeyType.Down && desktopShortcutPlainEscape(event)) {
       this.stopRecording();
-      this.feedback = '';
+      this.clearFeedback();
       return true;
     }
     if (this.needsReview || !this.readable) { return true; }
@@ -300,7 +349,7 @@ struct DesktopShortcutReference {
     this.pending = value;
     this.preview = desktopShortcutLabels(value);
     this.previewPair = desktopShortcutIsChord(value);
-    this.feedback = '';
+    this.clearFeedback();
   }
 
   private saveRow(id: string, key?: DesktopShortcutKey): void {
@@ -333,7 +382,7 @@ struct DesktopShortcutReference {
   private reviewLatest(): void {
     if (this.needsReview && this.readable && !this.busy) {
       this.needsReview = false;
-      this.feedback = '';
+      this.clearFeedback();
     }
   }
 
@@ -345,7 +394,7 @@ struct DesktopShortcutReference {
   private openResetConfirmation(): void {
     if (!this.active || this.busy || !this.readable || this.count === 0) { return; }
     this.stopRecording();
-    this.feedback = '';
+    this.clearFeedback();
     this.resetReview = this.prefs;
   }
 
@@ -460,11 +509,13 @@ struct DesktopShortcutReference {
             Button(this.text('reset'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.modified)
-              .key('desktopShortcutRestore').onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto)
+              .key('desktopShortcutRestore').focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => { this.saveRow(row.id); }).hoverEffect(HoverEffect.Auto)
             Button(this.text('clear'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.binding.code !== 0)
-              .key('desktopShortcutRemove').onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto)
+              .key('desktopShortcutRemove').focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.Auto)
             // E2 D-M7：录制器是 96 / 26 高 / r10 / 0.5 描边盒、12 号 secondary、模块底
             // （Reference.module.css:216 .recorder：min-width 96 / height 26 / padding 3 14 / border 0.5 l4 / radius 10 / bg module-platform）。
             Button(this.preview.length > 0 ? this.previewText() : this.text('record'),
@@ -473,8 +524,8 @@ struct DesktopShortcutReference {
               .constraintSize({ minWidth: 96 }).height(26).padding({ left: 14, right: 14 })
               .borderRadius(10).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
               .backgroundColor($r('app.color.composer_selector_fill'))
-              .border({ width: 0.5, color: $r('app.color.workspace_border') })
-              .defaultFocus(true).onAppear((): void => {
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+              .defaultFocus(true).focusBox(desktopFocusBox()).focusOnTouch(false).onAppear((): void => {
                 setTimeout((): void => {
                   if (this.active && this.editing === row.id) {
                     this.getUIContext().getFocusController().requestFocus('desktopShortcutRecorder');
@@ -496,9 +547,10 @@ struct DesktopShortcutReference {
           }
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_shortcut_edit')).width(12).height(12)
-              .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
+              .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
           }.key(`desktopShortcutEdit-${row.id}`).width(30).height(30).padding(0).borderRadius(Radius.S)
             .accessibilityText(this.text('edit-label', label)).enabled(!this.busy && this.readable)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => this.startRecording(row.id)).hoverEffect(HoverEffect.Auto)
         }
       // E2 D-H2：行 42 高（min-height）、8 内距、r12（Reference.module.css:179-188 .row）。
@@ -511,11 +563,13 @@ struct DesktopShortcutReference {
         if (this.needsReview) {
           Button(this.text('review'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutReviewLatest').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
             .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.Auto)
         } else if (this.retryBinding !== undefined) {
           Button(this.text('retry-save'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutRetrySave').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
             .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.Auto)
         }
@@ -574,7 +628,8 @@ struct DesktopShortcutReference {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_close')).width(14).height(14).accessibilityLevel('no')
           }.key('desktopShortcutClose').width(28).height(28).padding(0).borderRadius(DESKTOP_RADIUS_PANEL)
-            .accessibilityText(this.text('close')).enabled(!this.busy).onClick((): void => this.dismiss())
+            .accessibilityText(this.text('close')).focusBox(desktopFocusBox()).focusOnTouch(false)
+            .enabled(!this.busy).onClick((): void => this.dismiss())
         // E2 D-M5：头部上 22、左 24（Reference.module.css:67-72 .header）。
         }.width('100%').padding({ left: 24, right: 14, top: 22, bottom: 0 })
         // E2 D-L5：搜索行外层 14/20/10 内距（Reference.module.css:99-105 .searchRow）。
@@ -584,20 +639,22 @@ struct DesktopShortcutReference {
               .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
             TextInput({ text: this.query, placeholder: this.text('search') }).key('desktopShortcutSearch')
               .defaultFocus(true).layoutWeight(1).height(36).fontSize(Fs.COMPACT).padding(0).backgroundColor(Color.Transparent)
+              .accessibilityText(this.text('search'))
               .onChange((value: string): void => { this.changeQuery(value); })
               .onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))
             if (this.query.length > 0) {
               Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Image($r('app.media.dsh_dock_close')).width(10).height(10).accessibilityLevel('no')
               }.key('desktopShortcutClearSearch').width(24).height(24).padding(0).borderRadius(Radius.M)
-                .accessibilityText(this.text('clear-search')).onClick((): void => { this.clearSearch(); }).hoverEffect(HoverEffect.Auto)
+                .accessibilityText(this.text('clear-search')).focusBox(desktopFocusBox()).focusOnTouch(false)
+                .onClick((): void => { this.clearSearch(); }).hoverEffect(HoverEffect.Auto)
             }
           // E2 D-L5：搜索框 8/14 内距、r12、`markdown-code-block` 底（Reference.module.css:106-117 .searchField：
           // height 36 / padding 8px 14px / border 0.5 l2 / radius 12 / background markdown-code-block）。
           // 原生的单档 workspace_border ≈ border-l2，底色用同名 markdown_code_block_fill。
           }.width('100%').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor($r('app.color.markdown_code_block_fill'))
-            .border({ width: 0.5, color: $r('app.color.workspace_border') })
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
         }.width('100%').padding({ left: 20, right: 20, top: 14, bottom: 10 })
         Scroll() {
           Column() {
@@ -625,6 +682,7 @@ struct DesktopShortcutReference {
         Row() {
           // E2 D-M4：底栏字 12/18（Reference.module.css:141-152 .footer）。
           Button(this.text('reset-all'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopShortcutResetAll')
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).enabled(this.count > 0 && !this.busy && this.readable)
             .onClick((): void => { this.openResetConfirmation(); })
           Blank().layoutWeight(1)
@@ -634,7 +692,7 @@ struct DesktopShortcutReference {
           }
         // E2 D-M4：底栏 52 高、0 24 内距、0.5 上描边（Reference.module.css:141-152 .footer）。
         }.width('100%').constraintSize({ minHeight: 52 }).padding({ left: 24, right: 24 })
-          .borderWidth({ top: 0.5 }).borderColor($r('app.color.workspace_border'))
+          .borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))
       }
       if (this.feedback) {
         Text(this.feedback).key('desktopShortcutFeedback').fontSize(Fs.CAPTION)
@@ -684,14 +742,28 @@ export struct DesktopShortcutDialog {
     else { this.close(); }
   }
 
+  // WebUI `Reference.module.css:54-63`：高度固定 600、max-height calc(100dvh - 108px)。
+  private dialogHeight(): number {
+    try {
+      const name = this.ownerName || this.getUIContext().getWindowName();
+      const rect = name ? window.findWindow(name).getWindowProperties().windowRect : undefined;
+      if (rect !== undefined && rect.height > 0) {
+        const available = Math.floor(this.getUIContext().px2vp(rect.height) - 108);
+        if (available > 0) { return Math.min(600, available); }
+      }
+    } catch (_) {}
+    return 600;
+  }
+
   private async open(): Promise<void> {
     const version = ++this.generation;
     const prompt = this.getUIContext().getPromptAction();
     const material = dialogMaterial();
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Content(); }, alignment: DialogAlignment.Center,
-        // E2 D-M5：高度固定 600、r24（Reference.module.css:54-63 .dialog）。
-        width: this.panelWidth, height: 600, autoCancel: true, systemMaterial: material, cornerRadius: 24,
+        // 高度上限 600，受窗口可用高度约束（Reference.module.css:54-63 .dialog），r24。
+        width: this.panelWidth, height: this.dialogHeight(), autoCancel: true, systemMaterial: material,
+        cornerRadius: DESKTOP_RADIUS_PANEL,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (this.generation === version) { this.current = -1; this.onClose(); }
@@ -741,6 +813,7 @@ export struct DesktopShortcutSettingsRow {
         .key('desktopSettingsEditShortcuts').height(36).constraintSize({ minWidth: 90, maxWidth: 280 }).padding({ left: 14, right: 14 })
         .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
         .accessibilityText(desktopShortcutText(this.locale, 'view'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick(this.onOpen)
     // E2 D-M2：行 min-height 60、16/0 内距 + 0.5 分隔（Reference.module.css:7-12 .setting 的 border-bottom 是 border-l2）。
     }.width('100%').constraintSize({ minHeight: 60 }).padding({ top: 16, bottom: 16 })

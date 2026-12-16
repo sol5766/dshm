@@ -1714,7 +1714,7 @@
     },
     {
       "name": "desktop_plugin_basic_web_summary",
-      "value": "Choose web search and fetch providers and configure DeepSeek."
+      "value": "Choose the providers for web search and fetch."
     },
     {
       "name": "desktop_plugin_basic_loop",
@@ -2855,6 +2855,14 @@
     {
       "name": "desktop_voice_preparation_steps",
       "value": "Preparation steps"
+    },
+    {
+      "name": "desktop_voice_preparation_steps_expand",
+      "value": "Show preparation steps"
+    },
+    {
+      "name": "desktop_voice_preparation_steps_collapse",
+      "value": "Hide preparation steps"
     },
     {
       "name": "desktop_voice_setup_estimate",
@@ -4661,6 +4669,10 @@
       "value": "Checking activity…"
     },
     {
+      "name": "desktop_archive_activity_list",
+      "value": "Active items"
+    },
+    {
       "name": "desktop_archive_busy",
       "value": "Stopping and archiving…"
     },
@@ -4971,6 +4983,10 @@
     {
       "name": "desktop_browser_title",
       "value": "Browser"
+    },
+    {
+      "name": "desktop_browser_loading",
+      "value": "Loading page"
     },
     {
       "name": "desktop_browser_address",
@@ -9895,6 +9911,18 @@
     {
       "name": "desktop_plugin_refresh_count",
       "value": "%1$s/%2$s"
+    },
+    {
+      "name": "desktop_trace_event_details",
+      "value": "Event details"
+    },
+    {
+      "name": "desktop_a11y_workspace_row_expanded",
+      "value": "Expanded"
+    },
+    {
+      "name": "desktop_a11y_workspace_row_collapsed",
+      "value": "Collapsed"
     }
   ]
 }

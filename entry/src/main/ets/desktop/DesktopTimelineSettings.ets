@@ -1,4 +1,5 @@
 import { getArray, getBoolean, getField, getString } from 'connection';
+import { accessibility } from '@kit.AccessibilityKit';
 import { controlMaterial } from 'platform';
 import { SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT, SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
@@ -19,17 +20,48 @@ export struct DesktopTimelineSettings {
   @State private writable: boolean = false;
   @State private reading: boolean = false;
   @State private saving: boolean = false;
-  @State private conflict: boolean = false;
-  @State private saved: boolean = false;
-  @State private error: string = '';
+  @State @Watch('feedbackChanged') private conflict: boolean = false;
+  @State @Watch('feedbackChanged') private saved: boolean = false;
+  @State @Watch('feedbackChanged') private error: string = '';
   @State private edits: DesktopPluginEdit[] = [];
   @State private periods: DesktopTimelinePeriod[] = [];
   @State private level: number = -1;
   private active: boolean = false;
   private nextId: number = 0;
+  private lastFeedback: string = '';
 
   aboutToAppear(): void { this.active = true; this.load(); }
-  aboutToDisappear(): void { this.active = false; }
+  aboutToDisappear(): void { this.active = false; this.lastFeedback = ''; }
+
+  /** 错误/冲突/保存态单次动态播报（SDK 无 live region，用官方 announce 事件）。 */
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private feedbackKey(message: ResourceStr): string {
+    return typeof message === 'string' ? 's:' + message : 'r:' + String(message.id);
+  }
+
+  private feedbackChanged(): void {
+    let message: ResourceStr = '';
+    if (this.conflict) { message = $r('app.string.desktop_timeline_conflict'); }
+    else if (this.error !== '') { message = this.error; }
+    else if (this.saved) { message = $r('app.string.desktop_timeline_saved'); }
+    if (message === '') { this.lastFeedback = ''; return; }
+    const key = this.feedbackKey(message);
+    if (key === this.lastFeedback) { return; }
+    this.lastFeedback = key;
+    this.announce(message);
+  }
 
   private async load(): Promise<void> {
     if (this.reading || !this.active) { return; }
@@ -274,21 +306,31 @@ export struct DesktopTimelineSettings {
     Row({ space: 8 }) {
       Text(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') : $r('app.string.desktop_timeline_level_prompt'))
         .fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
-      Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
+      Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key('desktopTimelineResetSummaryPrompt').enabled(this.canEdit())
+        .accessibilityText($r('app.string.desktop_timeline_reset_prompt'))
+        .accessibilityDescription(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') :
+          $r('app.string.desktop_timeline_level_prompt'))
         .onClick((): void => { this.setSelectedPrompt(this.level < 0 ? TIMELINE_DEFAULT_SUMMARY : ''); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
     TextArea({ text: this.selectedPrompt(), placeholder: $r('app.string.desktop_timeline_level_prompt_placeholder') })
       .height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT).enabled(this.canEdit()).key('desktopTimelineSummaryPrompt')
+      .accessibilityText(this.level < 0 ? $r('app.string.desktop_timeline_global_prompt') :
+        $r('app.string.desktop_timeline_level_prompt'))
       .onChange((text: string): void => { if (text !== this.selectedPrompt()) { this.setSelectedPrompt(text); } })
     Text($r('app.string.desktop_timeline_count', this.selectedPrompt().length, TIMELINE_PROMPT_LIMIT))
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
     Row({ space: 8 }) {
       Text($r('app.string.desktop_timeline_task_prompt')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium).layoutWeight(1)
       Button($r('app.string.desktop_timeline_reset_prompt'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.canEdit())
+        .key('desktopTimelineResetTaskPrompt')
+        .accessibilityText($r('app.string.desktop_timeline_reset_prompt'))
+        .accessibilityDescription($r('app.string.desktop_timeline_task_prompt'))
         .onClick((): void => { this.stage('taskPrompt', TIMELINE_DEFAULT_TASK); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
     TextArea({ text: String(this.value('taskPrompt')) }).height(112).width('100%').maxLength(TIMELINE_PROMPT_LIMIT)
       .enabled(this.canEdit()).key('desktopTimelineTaskPrompt')
+      .accessibilityText($r('app.string.desktop_timeline_task_prompt'))
       .onChange((text: string): void => { if (text !== this.value('taskPrompt')) { this.stage('taskPrompt', text); } })
     Text($r('app.string.desktop_timeline_count', String(this.value('taskPrompt')).length, TIMELINE_PROMPT_LIMIT))
       .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%').textAlign(TextAlign.End)
@@ -331,6 +373,7 @@ export struct DesktopTimelineSettings {
           Text($r('app.string.desktop_timeline_language')).fontSize(Fs.SECONDARY).layoutWeight(1)
           Button(this.languageLabel(String(this.value('language'))), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopTimelineLanguage').enabled(this.canEdit())
+            .accessibilityDescription($r('app.string.desktop_timeline_language'))
             .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .systemMaterial(controlMaterial())
             .bindMenu(desktopSettingsChoiceMenu(this.languageOptions()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
@@ -339,6 +382,7 @@ export struct DesktopTimelineSettings {
           Text($r('app.string.desktop_timeline_decimals')).fontSize(Fs.SECONDARY).layoutWeight(1)
           Button(String(this.value('progressDecimals')), { buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopTimelineDecimals').enabled(this.canEdit())
+            .accessibilityDescription($r('app.string.desktop_timeline_decimals'))
             .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
             .systemMaterial(controlMaterial())
             .bindMenu(desktopSettingsChoiceMenu(this.decimalOptions()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
@@ -351,6 +395,7 @@ export struct DesktopTimelineSettings {
           Text($r('app.string.desktop_timeline_reminder')).fontSize(Fs.SECONDARY).layoutWeight(1)
           TextInput({ text: String(this.value('reminderIterations')) }).type(InputType.Number)
             .width(112).height(36).key('desktopTimelineReminder').enabled(this.canEdit())
+            .accessibilityText($r('app.string.desktop_timeline_reminder'))
             .onChange((text: string): void => {
               if (text !== String(this.value('reminderIterations'))) { this.stage('reminderIterations', text); }
             })

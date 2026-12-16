@@ -26,10 +26,10 @@
  */
 
 import {
-  Fs, HarmonyColor, JobDot, Radius, SemanticColor, Sp, Sz,
-  jobCountLabel, jobDotState, jobDurationText, jobDurationTitle, jobElapsedMs,
+  Fs, HarmonyColor, Radius, Sp, Sz,
+  jobCountLabel, jobDurationText, jobDurationTitle, jobElapsedMs,
   jobListA11y, jobListVisible, jobRowStatusText, matchCounterText, orderedJobs,
-  relativeTime, relativeTimeText, sessionContextLine
+  relativeTimeText, sessionContextLine
 } from 'appstate';
 import type { SessionJob, SessionStatsInput, TrajectoryItem } from 'appstate';
 import { activateOnKey } from './KeyboardActivation';
@@ -109,21 +109,6 @@ export struct ConversationHeader {
       ? this.plainText(relativeTimeText(this.sessionUpdatedAt, Date.now()))
       : '';
     return sessionContextLine(this.workspaceName, this.modelLabel, updated);
-  }
-
-  /** 状态点 → 语义色（模型给语义 `JobDot`，颜色是视图的事） */
-  private jobDotColor(status: string): Resource {
-    const dot: JobDot = jobDotState(status);
-    if (dot === JobDot.ONGOING) {
-      return SemanticColor.BRAND;
-    }
-    if (dot === JobDot.WARNING) {
-      return SemanticColor.WARNING;
-    }
-    if (dot === JobDot.DONE) {
-      return SemanticColor.CONFIRM;
-    }
-    return SemanticColor.ALERT;
   }
 
   build() {

@@ -11553,9 +11553,11 @@ if (process.argv.includes('--self-test')) {
     ".borderRadius(Radius.M)\n    .backgroundColor($r('app.color.workspace_panel'))");
   assert.ok(runtimeRowOpaque !== pluginsPane, 'expected runtime row fill mutation anchor was not found');
   assert.throws(() => checkSlotSurfaceTier(nativeSurface, runtimeRowOpaque));
-  const versionPanelOpaque = pluginsPane.replace(
-    ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })\n          // WebUI `.versionPanel`",
-    ".border({ width: 0.5, color: $r('app.color.workspace_border') })\n          // WebUI `.versionPanel`");
+  // 第 7 轮插件面板有 5 处同样的 hairline l4 描边；只换一处仍满足「≥2 处」计数，
+  // 变异体改为整体换回 workspace_border，才继续证明门禁抓得住版本面板描边回退。
+  const versionPanelOpaque = pluginsPane.replaceAll(
+    ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })",
+    ".border({ width: 0.5, color: $r('app.color.workspace_border') })");
   assert.ok(versionPanelOpaque !== pluginsPane, 'expected version panel stroke mutation anchor was not found');
   assert.throws(() => checkSlotSurfaceTier(nativeSurface, versionPanelOpaque));
   // 派生块自己叠回裁剪（DISC-01）：base 面的断言仍绿，只有 checkActionCard 的派生断言能判红。

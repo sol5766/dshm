@@ -34,10 +34,17 @@ export class DesktopPluginMaintenance {
   restoreReported: boolean = false;
   output: string = '';
   connectionLost: boolean = false;
+  /** Pending `allowBuilds` keys from a failed target installation (`PluginUpdateResult.result.pendingBuilds`). */
+  pendingBuilds: string[] = [];
+  /** Scripts the Host ran because this update allowed them (`result.approvedBuilds`). */
+  approvedBuilds: string[] = [];
+  /** Why a restart is required (`result.restartReason`), empty when the Host named none. */
+  restartReason: string = '';
   private active: boolean = true;
   private requestId: string = '';
   private registry?: string | null;
   private spec: string = '';
+  private approved: string[] = [];
 
   private readonly host: DesktopHostActions;
 
@@ -91,6 +98,10 @@ export class DesktopPluginMaintenance {
     this.restoreReported = false;
     this.output = '';
     this.connectionLost = false;
+    this.pendingBuilds = [];
+    this.approvedBuilds = [];
+    this.restartReason = '';
+    this.approved = [];
     this.phase = 'confirm';
     return true;
   }
@@ -106,6 +117,7 @@ export class DesktopPluginMaintenance {
       if (this.catalog !== undefined) { options['catalog'] = this.catalog; }
       else if (this.spec) { options['spec'] = this.spec; }
       else if (this.registry !== undefined) { options['registry'] = this.registry; }
+      if (this.approved.length > 0) { options['approvedBuilds'] = this.approved.slice(); }
       this.step = 'checking';
       result = await this.host.call('pluginManager/updateBundle', {
         'name': this.name, 'version': this.toVersion, 'options': options
@@ -123,6 +135,7 @@ export class DesktopPluginMaintenance {
     const outcome: RpcResult = { ok: result.ok, value: resultValue, error: result.error };
     this.connectionLost = !result.ok;
     this.application = getString(resultValue, 'application') ?? '';
+    this.restartReason = getString(resultValue, 'restartReason') ?? '';
     this.compatibility = desktopPluginCompatibility(outcome, this.action === 'update');
     const problem = desktopPluginHostProblem(outcome);
     const diagnostic = getString(error, 'diagnostic') || '';
@@ -131,10 +144,45 @@ export class DesktopPluginMaintenance {
     this.resultStep = result.ok && this.action === 'update' ? getString(result.value, 'step') ?? '' : '';
     this.restore = getString(restore, 'application') ?? '';
     this.restoreReported = restore !== undefined;
+    // WebUI `manager-store.ts` `pendingUpdateBuilds`: only the target install step names pending scripts, and
+    // only while neither the install nor a reinstallation was left undone.
+    const installStep = this.action === 'update' && result.ok && this.resultStep === 'installing';
+    const changeFailed = this.application === 'failed' || this.application === 'cancelled';
+    const restoreFailed = restore !== undefined &&
+      (this.restore === 'failed' || this.restore === 'cancelled');
+    this.pendingBuilds = installStep && changeFailed && !restoreFailed ?
+      (getArray(resultValue, 'pendingBuilds') ?? []).map((item: Object): string => typeof item === 'string' ? item : '')
+        .filter((item: string): boolean => item !== '') : [];
+    this.approvedBuilds = installStep && !changeFailed ?
+      (getArray(resultValue, 'approvedBuilds') ?? []).map((item: Object): string => typeof item === 'string' ? item : '')
+        .filter((item: string): boolean => item !== '') : [];
+    this.approved = [];
     const finalOutput = getString(packageResult, 'output') ?? '';
     if (finalOutput && !this.output) { this.appendOutput(finalOutput); }
     this.phase = 'done';
     return true;
+  }
+
+  /** WebUI `BuildApproval` `onApproveBuilds`: allow the pending install scripts and run the update again. */
+  async approveBuilds(): Promise<boolean> {
+    if (!this.active || this.action !== 'update' || this.phase !== 'done' || this.pendingBuilds.length === 0) {
+      return false;
+    }
+    this.approved = this.pendingBuilds.slice();
+    this.pendingBuilds = [];
+    this.approvedBuilds = [];
+    this.step = '';
+    this.application = '';
+    this.problem = '';
+    this.problemFallback = undefined;
+    this.compatibility = undefined;
+    this.resultStep = '';
+    this.restore = '';
+    this.restoreReported = false;
+    this.restartReason = '';
+    this.connectionLost = false;
+    this.phase = 'confirm';
+    return this.confirm();
   }
 
   observe(frame: Object): void {

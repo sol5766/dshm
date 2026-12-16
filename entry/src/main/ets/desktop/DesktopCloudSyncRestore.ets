@@ -1,4 +1,5 @@
 import { CLOUD_ACTION_RESTORE, decideCloudAction, progressRatio } from 'platform';
+import { accessibility } from '@kit.AccessibilityKit';
 import {
   DesktopCloudPlugin, DesktopCloudPluginList, DesktopCloudSyncPort
 } from './DesktopCloudSyncPort';
@@ -20,6 +21,8 @@ export struct DesktopCloudSyncRestore {
   private alive: boolean = false;
   private timer: number = -1;
   private checkedGeneration: number = -1;
+  /** 最近一次已播报的提示键（Resource/文本），避免同一恢复结果重复播报。 */
+  private lastNoticeKey: string = '';
 
   aboutToAppear(): void {
     this.alive = true;
@@ -28,6 +31,25 @@ export struct DesktopCloudSyncRestore {
   aboutToDisappear(): void {
     this.alive = false;
     this.stopProgress();
+    this.lastNoticeKey = '';
+  }
+
+  private noticeKey(value: ResourceStr): string {
+    return typeof value === 'string' ? 's:' + value : 'r:' + String(value.id);
+  }
+
+  /** 恢复结果单次动态播报（SDK 无 live region，用官方 announce 事件，不打断当前播报）。 */
+  private announceNotice(value: ResourceStr): void {
+    if (value === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private stopProgress(): void {
@@ -42,6 +64,11 @@ export struct DesktopCloudSyncRestore {
   private setNotice(text: ResourceStr, error: boolean = false): void {
     this.notice = text;
     this.noticeError = error;
+    if (text === '') { this.lastNoticeKey = ''; return; }
+    const key = (error ? 'e:' : 'i:') + this.noticeKey(text);
+    if (key === this.lastNoticeKey) { return; }
+    this.lastNoticeKey = key;
+    this.announceNotice(text);
   }
 
   private mayRun(port: DesktopCloudSyncPort): boolean {

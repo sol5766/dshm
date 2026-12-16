@@ -6,6 +6,7 @@ import { KeyCode, pointer } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { dialogMaterial, openExternalUrl, motionDuration } from 'platform';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopTerminalCloseConfirmation, DesktopTerminalGuide } from './DesktopTerminalChrome';
@@ -446,7 +447,7 @@ export struct DesktopTerminalPane {
       }.justifyContent(FlexAlign.Center)
     }.key('desktopTerminalReplace').height(compact ? 28 : 36).padding({ left: 8, right: 8 })
       .accessibilityText($r('app.string.desktop_terminal_chrome_new'))
-      .enabled(this.state?.canCreate === true)
+      .enabled(this.state?.canCreate === true).focusOnTouch(false).focusBox(desktopFocusBox())
       .onClick((): void => { this.client?.replace(); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -479,6 +480,7 @@ export struct DesktopTerminalPane {
             buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTerminalTakeInput').height(28).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .border({ width: 0.5, color: $r('app.color.workspace_border') })
+            .focusOnTouch(false).focusBox(desktopFocusBox())
             .onClick((): void => { this.client?.reconnect(); })
         }
         if (this.offersTerminalRetry(this.state)) {
@@ -487,6 +489,7 @@ export struct DesktopTerminalPane {
             buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTerminalRecoveryRetry').height(28).fontSize(Fs.CAPTION).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.state.busy)
+            .focusOnTouch(false).focusBox(desktopFocusBox())
             .onClick((): void => { this.retryTerminal(); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').padding({ left: 12, right: 12, top: 5, bottom: 5 })
@@ -918,10 +921,12 @@ export struct DesktopTerminalPane {
       Row({ space: 8 }) {
         Button($r('app.string.desktop_terminal_link_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_terminal_link_cancel'))
           .onClick((): void => { this.dismissTerminalLink(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_terminal_link_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopTerminalLinkOpen').height(36).borderRadius(Radius.S)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.confirmTerminalLink(request); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopTerminalLinkConfirmDialog').width('100%').padding(24).alignItems(HorizontalAlign.Start)

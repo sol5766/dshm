@@ -438,11 +438,6 @@ export struct DesktopChatUsageDock {
       data.cacheReadTokens, data.cacheWriteTokens === 0 ? undefined : data.cacheWriteTokens);
   }
 
-  private isPlainActivity(): boolean {
-    const activity = this.stats.activity;
-    return this.compact || !(activity.llmMs > 0 || activity.toolMs > 0 || activity.ttftSteps > 0 || this.speed());
-  }
-
   private showsActivity(): boolean {
     return this.compact ? this.speed() !== '' : this.stats.activity.steps > 0;
   }

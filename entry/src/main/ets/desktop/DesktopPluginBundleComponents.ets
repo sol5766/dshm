@@ -17,6 +17,8 @@ export interface DesktopPluginComponent {
   artwork: string;
   searchTitles?: string[];
   searchDescriptions?: string[];
+  /** Host metadata diagnostic (`meta.error`), shown without changing management permissions. */
+  metaError?: string;
 }
 
 export interface DesktopPluginComponentView {
@@ -49,7 +51,8 @@ export function desktopPluginComponents(value: Object, locale: string = ''): Des
       title: desktopLocalizedText(meta, 'title', locale) || rowId,
       description: desktopLocalizedText(meta, 'description', locale),
       artwork: desktopPluginIcon(getString(meta, 'icon') ?? ''),
-      searchTitles: componentTextVariants(meta, 'title'), searchDescriptions: componentTextVariants(meta, 'description') });
+      searchTitles: componentTextVariants(meta, 'title'), searchDescriptions: componentTextVariants(meta, 'description'),
+      metaError: getString(meta, 'error') ?? '' });
   }
   return rows;
 }
@@ -68,19 +71,57 @@ struct DesktopPluginBundleComponentRow {
   onToggle: (entryId: string, enabled: boolean) => Promise<boolean | undefined> =
     (_entryId: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
 
+  /** Fills one `%s` / `%1$s` placeholder from a raw string resource (see `countLabel`). */
+  private fillTemplate(res: Resource, value: string): string {
+    const resources = this.getUIContext().getHostContext()?.resourceManager;
+    let raw: string = '';
+    try {
+      if (resources !== undefined) { raw = resources.getStringSync(res); }
+    } catch (error) {
+      return value;
+    }
+    if (raw.includes('%1$s')) { return raw.replace('%1$s', value); }
+    if (raw.includes('%s')) { return raw.replace('%s', value); }
+    return raw + value;
+  }
+
   build() {
     Row({ space: 12 }) {
       DesktopPluginArtwork({ icon: this.row.component.artwork, packageName: this.row.component.module, component: true,
         artworkSize: 30 })
       Column({ space: 4 }) {
         Text(this.row.component.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-        Text(this.row.component.description || this.row.component.module).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-        Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
-          .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(Fs.CAPTION)
-          .fontColor(this.row.enabled && this.row.phase === 'failed' ?
-            $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
-        if (this.row.enabled && this.row.phase === 'failed' && this.row.diagnostic) {
-          Text(this.row.diagnostic).key('desktopPluginComponentDiagnostic-' + this.row.component.rowId)
+        if (this.row.component.description !== '') {
+          Text(this.row.component.description).key('desktopPluginComponentDescription-' + this.row.component.rowId)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+        }
+        if (this.row.component.title !== this.row.component.rowId && this.row.component.rowId !== '') {
+          Text(this.row.component.rowId).key('desktopPluginComponentRowId-' + this.row.component.rowId)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).fontFamily('monospace')
+        }
+        if (this.row.component.module !== '' && this.row.component.title !== this.row.component.module) {
+          Text(this.row.component.module).key('desktopPluginComponentModule-' + this.row.component.rowId)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).fontFamily('monospace')
+        }
+        Row({ space: 6 }) {
+          // WebUI `StateDot`: failure is the error color, everything else the neutral idle dot.
+          Text('').width(6).height(6).borderRadius(Radius.PILL).accessibilityLevel('no')
+            .backgroundColor(this.row.enabled && this.row.phase === 'failed' ?
+              $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_surface_label_tertiary'))
+          Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
+            .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(Fs.CAPTION)
+            .fontColor(this.row.enabled && this.row.phase === 'failed' ?
+              $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
+        }.alignItems(VerticalAlign.Center)
+        if ((this.row.component.metaError ?? '') !== '') {
+          Text(this.fillTemplate($r('app.string.desktop_plugin_component_metadata_error'), this.row.component.metaError ?? ''))
+            .key('desktopPluginComponentMetaError-' + this.row.component.rowId).width('100%')
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
+            .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
+        }
+        if (this.row.diagnostic !== '') {
+          Text(this.fillTemplate($r('app.string.desktop_plugin_component_runtime_error'), this.row.diagnostic))
+            .key('desktopPluginComponentDiagnostic-' + this.row.component.rowId)
             .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
             .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
         }

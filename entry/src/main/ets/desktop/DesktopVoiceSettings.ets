@@ -1,4 +1,5 @@
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
+import { accessibility } from '@kit.AccessibilityKit';
 import { controlMaterial } from 'platform';
 import { DesktopVoiceSettingsMicrophone } from './DesktopVoiceSettingsMicrophone';
 import { DesktopVoiceSettingsPreparation } from './DesktopVoiceSettingsPreparation';
@@ -32,9 +33,11 @@ export struct DesktopVoiceSettings {
   @State private catalog?: DesktopVoiceCatalog = undefined;
   @State private connected: boolean = false;
   @State private saving: boolean = false;
-  @State private connectionProblem: ResourceStr = '';
-  @State private configurationProblem: ResourceStr = '';
+  @State @Watch('connectionProblemChanged') private connectionProblem: ResourceStr = '';
+  @State @Watch('configurationProblemChanged') private configurationProblem: ResourceStr = '';
   private mounted: boolean = false;
+  private lastConnectionProblem: string = '';
+  private lastConfigurationProblem: string = '';
   private streamGeneration: number = 0;
   private catalogRevision: number = 0;
   private requestGeneration: number = 0;
@@ -54,6 +57,42 @@ export struct DesktopVoiceSettings {
     this.stopFollow = undefined;
     clearTimeout(this.retryTimer);
     this.retryTimer = -1;
+    this.lastConnectionProblem = '';
+    this.lastConfigurationProblem = '';
+  }
+
+  private problemKey(value: ResourceStr): string {
+    return typeof value === 'string' ? 's:' + value : 'r:' + String(value.id);
+  }
+
+  /** 错误出现/清除时单次动态播报（SDK 无 live region，用官方 announce 事件）。 */
+  private announceProblem(value: ResourceStr): void {
+    if (value === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private connectionProblemChanged(): void {
+    if (this.connectionProblem === '') { this.lastConnectionProblem = ''; return; }
+    const key = this.problemKey(this.connectionProblem);
+    if (key === this.lastConnectionProblem) { return; }
+    this.lastConnectionProblem = key;
+    this.announceProblem(this.connectionProblem);
+  }
+
+  private configurationProblemChanged(): void {
+    if (this.configurationProblem === '') { this.lastConfigurationProblem = ''; return; }
+    const key = this.problemKey(this.configurationProblem);
+    if (key === this.lastConfigurationProblem) { return; }
+    this.lastConfigurationProblem = key;
+    this.announceProblem(this.configurationProblem);
   }
 
   private connect(): void {
@@ -162,6 +201,7 @@ export struct DesktopVoiceSettings {
             .supportSvg2(true).accessibilityLevel('no')
         }
       }.key(key).height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 })
+        .accessibilityDescription(label)
         .systemMaterial(controlMaterial())
         .enabled(this.connected && !this.saving && choices.length > 0)
         .bindMenu(desktopSettingsChoiceMenu(choices), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)

@@ -1,7 +1,9 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { composerMaterial } from 'platform';
 import type { DesktopTimelineTree } from './DesktopTimelineModel';
 import { desktopTimelinePercent } from './DesktopTimelinePreferences';
 import { DesktopTimelineProgressBar } from './DesktopTimelineProgressBar';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -17,11 +19,28 @@ export struct DesktopTimelineDock {
   onToggle: (owner: string, tree: string) => void = (): void => {};
   onRemove: (owner: string, tree: string) => Promise<boolean> = (): Promise<boolean> => Promise.resolve(false);
   @State private removing: boolean = false;
-  @State private failed: boolean = false;
+  @State @Watch('failedChanged') private failed: boolean = false;
   private pendingTree: string = '';
   private generation: number = 0;
+  private mounted: boolean = false;
 
-  aboutToDisappear(): void { this.generation++; }
+  aboutToAppear(): void { this.mounted = true; }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.generation++;
+  }
+
+  /** TaskDock.tsx:126 移除失败提示：失败态变为真时礼貌播报一次，重复失败由尝试重置后再次触发。 */
+  private failedChanged(): void {
+    if (!this.mounted || !this.failed) { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = $r('app.string.desktop_timeline_dock_remove_failed');
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
 
   private targetChanged(): void {
     if (this.pendingTree === this.tree?.id) { return; }
@@ -66,7 +85,7 @@ export struct DesktopTimelineDock {
       Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_browser_right_up_outline')).width(16).height(16).supportSvg2(true)
           .rotate({ angle: this.showing ? 180 : 0 }).draggable(false).accessibilityLevel('no')
-      }.key('desktopTimelineDockToggle').width(28).height(28).padding(0).focusOnTouch(false)
+      }.key('desktopTimelineDockToggle').width(28).height(28).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.showing ? $r('app.string.desktop_timeline_dock_close') : $r('app.string.desktop_timeline_dock_open'))
         .onClick((): void => { this.toggle(); }).hoverEffect(HoverEffect.Auto)
     }.height(36).layoutWeight(1).padding({ left: 12, right: this.removable ? 1 : 5 })
@@ -84,6 +103,7 @@ export struct DesktopTimelineDock {
                 .draggable(false).accessibilityLevel('no')
             }
           }.key('desktopTimelineDockRemove').width(28).height(28).padding(0).margin({ right: 5 })
+            .focusBox(desktopFocusBox())
             .enabled(!this.removing).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_timeline_dock_remove')).onClick((): void => { this.removeDraft(); }).hoverEffect(HoverEffect.Auto)
         }

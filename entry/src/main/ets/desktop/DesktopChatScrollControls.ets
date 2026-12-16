@@ -1,5 +1,6 @@
 import { composerButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 export enum DesktopChatHistoryStatus {
   HIDDEN = 'hidden',
@@ -76,7 +77,7 @@ export struct DesktopChatHistoryEdge {
         // 原生没有该 token，取数值最接近的一档：composer_selector_fill 暗色 #353638 与它完全一致，
         // 亮色 #F5F6F7 对 #F1F3F5 只差 2。原先的 workspace_panel 在暗色下几乎和列底色同色。
         .backgroundColor($r('app.color.composer_selector_fill'))
-        .focusOnTouch(false)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .enabled(desktopChatCanLoadHistory(this.status))
         .opacity(desktopChatCanLoadHistory(this.status) ? 1 : 0.6)
         .accessibilityText(historyLabel(this.status))
@@ -105,7 +106,7 @@ export struct DesktopChatReturnToTail {
     .systemMaterial(this.returnMaterial)
     .border({ width: 1, radius: 999, color: $r('app.color.workspace_border') })
     .shadow(this.returnMaterial === undefined ? { radius: 8, color: '#20000000', offsetY: 2 } : undefined)
-    .focusOnTouch(false)
+    .focusOnTouch(false).focusBox(desktopFocusBox())
     .key('desktopChatReturnToTail')
     .accessibilityText($r('app.string.desktop_chat_return_to_tail'))
     .onClick(this.onReturn).hoverEffect(HoverEffect.Auto)

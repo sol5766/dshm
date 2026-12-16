@@ -36,7 +36,6 @@
  * 4. **只支持 zh-CN**（`listLanguages()` 实测只返回 `["zh-CN"]`）。
  */
 
-import { speechRecognizer } from '@kit.CoreSpeechKit';
 // 方案 B：环形缓冲用 AudioCapturer 与 WebView 并行采集（见文件末尾 ring 区）
 import { audio } from '@kit.AudioKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -48,7 +47,6 @@ import { SystemSpeechRecognizer } from './SystemSpeechRecognizer';
 import type { SystemSpeechEvents } from './SystemSpeechRecognizer';
 import {
   HMS_SAMPLE_RATE,
-  HMS_CHUNK_BYTES,
   WAV_HEADER_BYTES,
   HMS_CHUNK_BYTES as CHUNK_BYTES
 } from 'appstate';

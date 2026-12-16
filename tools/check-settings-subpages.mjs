@@ -366,14 +366,14 @@ function judge(root) {
       expectAbsent(t, rel, /sys\.color\.alert|workspace_status_error/,
         '行头旧错误/告警色（WebUI `.credentialDotMissing` / `.dangerButton` 用 state-error-primary）', problems);
       expectMatch(t, rel,
-        /\.fill\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.color\.desktop_state_error_primary'\) : \$r\('sys\.color\.confirm'\)\)/,
-        '缺失凭证圆点 state-error-primary / 已配置 confirm（`.credentialDotMissing` / `.credentialDotConfigured`）', problems);
+        /\.fill\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.color\.desktop_state_error_primary'\) : \$r\('app\.color\.desktop_state_success_primary'\)\)/,
+        '缺失凭证圆点 state-error-primary / 已配置 success-primary（`.credentialDotMissing` / `.credentialDotConfigured`）', problems);
       expectMatch(t, rel,
         /\.fontSize\(Fs\.CAPTION\)\s*\n\s+\/\/ WebUI `\.rowActions \.dangerButton`[\s\S]{0,200}?\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/,
         '移除按钮 state-error-primary 墨色（`.rowActions .dangerButton`）', problems);
       expectMatch(t, rel,
-        /Text\(\$r\('app\.string\.desktop_model_provider_row_signed_in'\)\)\s*\n\s+\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)\.fontColor\(\$r\('sys\.color\.confirm'\)\)/,
-        '登录态文案 13/20 confirm 保留（`.accountStatus`）', problems);
+        /Text\(\$r\('app\.string\.desktop_model_provider_row_signed_in'\)\)\s*\n\s+\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)\.fontColor\(\$r\('app\.color\.desktop_state_success_primary'\)\)/,
+        '登录态文案 13/20 success-primary 保留（`.accountStatus`）', problems);
       expectMatch(t, rel,
         /export function desktopModelProviderBadge\(accountSignedIn: boolean, credentialRef: string,\s*\n\s+credentialConfigured: boolean \| undefined\): DesktopModelProviderBadge \{\s*\n\s+if \(accountSignedIn\) \{ return DesktopModelProviderBadge\.SIGNED_IN; \}\s*\n\s+if \(credentialConfigured === true\) \{ return DesktopModelProviderBadge\.CONFIGURED; \}\s*\n\s+if \(credentialRef && credentialConfigured === false\) \{ return DesktopModelProviderBadge\.MISSING; \}/,
         '徽标派生语义保留（SIGNED_IN / CONFIGURED / MISSING / NONE）', problems);
@@ -639,7 +639,7 @@ function selfTest(sourceRoot) {
     { name: 'PiAiProviderSheet 既有密钥写回绑定丢失', fileKey: 'providerSheet',
       mutate: (s) => s.replace('if (this.canTypeExistingKey() && value !== this.keyDraft) { this.onKeyChange(value); }', 'if (this.canTypeExistingKey() && value !== this.keyDraft) { }') },
     { name: '行头缺失凭证点回旧告警色', fileKey: 'providerRowHead',
-      mutate: (s) => s.replace("$r('app.color.desktop_state_error_primary') : $r('sys.color.confirm')", "$r('sys.color.alert') : $r('sys.color.confirm')") },
+      mutate: (s) => s.replace("$r('app.color.desktop_state_error_primary') : $r('app.color.desktop_state_success_primary')", "$r('sys.color.alert') : $r('app.color.desktop_state_success_primary')") },
     { name: '行头移除按钮回旧告警色', fileKey: 'providerRowHead',
       mutate: (s) => s.replace(".fontSize(Fs.CAPTION)\n              // WebUI `.rowActions .dangerButton`（ModelsSection.module.css:204-219, 228-235）：\n              // 12 号字、state-error-primary 墨色。\n              .fontColor($r('app.color.desktop_state_error_primary'))", ".fontSize(Fs.CAPTION).fontColor($r('sys.color.alert'))") },
     { name: '行头凭证无障碍文案丢失', fileKey: 'providerRowHead',

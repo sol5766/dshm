@@ -35,6 +35,14 @@
     {
       "name": "desktop_plugin_component_count_failed",
       "value": "%1$s failed"
+    },
+    {
+      "name": "desktop_plugin_component_metadata_error",
+      "value": "Package metadata error: %s"
+    },
+    {
+      "name": "desktop_plugin_component_runtime_error",
+      "value": "Reason: %s"
     }
   ]
 }

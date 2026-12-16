@@ -1,7 +1,9 @@
 import type { RpcResult } from 'connection';
+import { accessibility } from '@kit.AccessibilityKit';
 import { SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT, SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import { controlMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { desktopNewRetryPolicy, desktopRetryChange, desktopRetryDraft, desktopRetryMode, readDesktopRetryDocument,
@@ -52,24 +54,31 @@ export struct DesktopRetryPolicy {
   onOperations?: (value: DesktopRetryChange) => void;
   onFallback?: () => void;
   @State private document?: DesktopRetryDocument = undefined;
-  @State private draft: DesktopRetryDraft = desktopRetryDraft();
+  @State @Watch('draftChanged') private draft: DesktopRetryDraft = desktopRetryDraft();
   @State private loading: boolean = false;
   @State private saving: boolean = false;
   @State private conflict: boolean = false;
   @State private unsupported: boolean = false;
-  @State private failure: string = '';
+  @State @Watch('failureChanged') private failure: string = '';
   @State private customCode: string = '';
   @State private backoffOpen: boolean = false;
+  private active: boolean = false;
   private revision: number = 0;
+  private announcedProblem: string = '';
+  private announcedFailure: string = '';
 
   aboutToAppear(): void {
+    this.active = true;
     if (this.suppliedDocument !== undefined) { this.applyDocument(this.suppliedDocument); }
     else { this.load(); }
   }
 
   private suppliedDocumentChanged(): void { this.applyDocument(this.suppliedDocument); }
 
-  aboutToDisappear(): void { this.revision++; }
+  aboutToDisappear(): void {
+    this.active = false;
+    this.revision++;
+  }
 
   private async load(): Promise<void> {
     const host = this.host;
@@ -206,6 +215,65 @@ export struct DesktopRetryPolicy {
       this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
   }
 
+  private localized(resource: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? '';
+  }
+
+  private announce(message: string): void {
+    if (message.length === 0) { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textAnnouncedForAccessibility = message;
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  /** 与 warning() 同文案的纯字符串版本，供输入描述与播报使用（避免带参 Resource 无法拼接）。 */
+  private warningText(): string {
+    const change = this.currentChange();
+    const field = desktopRetryMode(this.document, this.draft.mode)?.fields
+      .find((row: DesktopRetryField): boolean => row.key === change.problemField);
+    switch (change.problem) {
+      case 'number': return this.localized($r('app.string.desktop_model_retry_number'));
+      case 'integer': return this.localized($r('app.string.desktop_model_retry_integer'));
+      case 'positive': return this.localized($r('app.string.desktop_model_retry_positive'));
+      case 'range': return this.localized($r('app.string.desktop_model_retry_range'))
+        .replace('%s', String(field?.minimum ?? '')).replace('%s', String(field?.maximum ?? ''));
+      case 'delay': return this.localized($r('app.string.desktop_model_retry_delay_order'));
+      case 'codes': return this.localized($r('app.string.desktop_model_retry_valid_codes'));
+      case '': return '';
+      default: return this.localized($r('app.string.desktop_model_retry_unavailable'));
+    }
+  }
+
+  /** RetryPolicyEditor.tsx:317-318,350-351 aria-invalid/aria-describedby：字段错误挂到对应输入。 */
+  private fieldDescription(key: string): string {
+    const change = this.currentChange();
+    return change.problem !== '' && change.problemField === key ? this.warningText() : '';
+  }
+
+  /** RetryPolicyEditor.tsx:455 错误文本：草稿校验失败变化时播报一次，按问题键去重。 */
+  private draftChanged(): void {
+    if (!this.active) { this.announcedProblem = ''; return; }
+    const change = this.currentChange();
+    if (change.problem === '') { this.announcedProblem = ''; return; }
+    const text = this.warningText();
+    const key = change.problem + ':' + change.problemField + ':' + text;
+    if (key === this.announcedProblem) { return; }
+    this.announcedProblem = key;
+    this.announce(text);
+  }
+
+  /** 读取/保存失败提示：失败文本变化时播报一次，重复同文案不打扰。 */
+  private failureChanged(): void {
+    if (!this.active) { this.announcedFailure = ''; return; }
+    if (this.failure === '') { this.announcedFailure = ''; return; }
+    if (this.failure === this.announcedFailure) { return; }
+    this.announcedFailure = this.failure;
+    this.announce(this.failure);
+  }
+
   private policyFields(backoff: boolean): DesktopRetryField[] {
     return desktopRetryMode(this.document, this.draft.mode)?.fields.filter(
       (field: DesktopRetryField): boolean => (field.path.length > 1) === backoff) ?? [];
@@ -235,6 +303,7 @@ export struct DesktopRetryPolicy {
         placeholder: field.fallback === undefined ? '' : String(field.fallback) })
         .key('desktopRetryPolicyField-' + field.key).fontSize(Fs.SECONDARY).width('100%').height(36)
         .enabled(this.canEdit()).accessibilityText(this.accessibilityLabel(fieldLabel(field.key)))
+        .accessibilityDescription(this.fieldDescription(field.key))
         .onChange((value: string): void => { this.changeText(field.key, value); })
     }.width('100%')
   }
@@ -257,9 +326,12 @@ export struct DesktopRetryPolicy {
       Row({ space: 8 }) {
         TextInput({ text: this.customCode, placeholder: $r('app.string.desktop_model_retry_custom_code') })
           .key('desktopRetryPolicyCodeInput').height(36).layoutWeight(1).enabled(this.canEdit())
+          .accessibilityText($r('app.string.desktop_model_retry_custom_code'))
+          .accessibilityDescription(this.fieldDescription('codes'))
           .onChange((value: string): void => { this.customCode = value; }).onSubmit((): void => { this.addCode(); })
         Button($r('app.string.desktop_model_retry_add_code'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopRetryPolicyCodeAdd').enabled(this.canEdit() && this.customCode.trim().length > 0)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.addCode(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.width('100%')
@@ -279,7 +351,8 @@ export struct DesktopRetryPolicy {
             $r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
           Text($r('app.string.desktop_model_retry_backoff')).fontSize(Fs.COMPACT)
         }
-      }.key('desktopRetryPolicyBackoff').onClick((): void => { this.backoffOpen = !this.backoffOpen; }).hoverEffect(HoverEffect.Auto)
+      }.key('desktopRetryPolicyBackoff').focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.backoffOpen = !this.backoffOpen; }).hoverEffect(HoverEffect.Auto)
       if (this.backoffOpen) {
         Column({ space: 6 }) {
           ForEach(this.policyFields(true),
@@ -301,6 +374,7 @@ export struct DesktopRetryPolicy {
           }.width('100%')
         }.key('desktopRetryPolicyMode').enabled(this.canEdit()).height(36).width('100%')
           .borderRadius(Radius.S).padding({ left: 12, right: 12 }).systemMaterial(controlMaterial())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(desktopSettingsChoiceMenu(this.modeItems()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         if (this.draft.mode === 'always') {
           Text($r('app.string.desktop_model_retry_always_hint')).fontSize(Fs.CAPTION)
@@ -310,10 +384,12 @@ export struct DesktopRetryPolicy {
         if (this.currentChange().problem) {
           Text(this.warning()).key('desktopRetryPolicyValidation').fontSize(Fs.CAPTION)
             .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+            .accessibilityDescription(this.warningText())
         }
         if (this.document?.writable === true && !this.draftOnly) {
           Button($r('app.string.desktop_model_retry_save'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopRetryPolicySave')
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(this.canEdit() && !this.currentChange().problem && this.currentChange().operations.length > 0)
             .onClick((): void => { this.save(); }).hoverEffect(HoverEffect.Auto)
         }
@@ -321,6 +397,7 @@ export struct DesktopRetryPolicy {
         Text($r('app.string.desktop_model_retry_unavailable')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         if (this.onFallback !== undefined) {
           Button($r('app.string.desktop_model_retry_open_value'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onFallback?.(); }).hoverEffect(HoverEffect.Auto)
         }
       }
@@ -328,9 +405,11 @@ export struct DesktopRetryPolicy {
       if (this.failure) {
         Text(this.failure).key('desktopRetryPolicyError').fontSize(Fs.CAPTION)
           .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+          .accessibilityDescription(this.failure)
         if (!this.loading && (this.conflict || this.document === undefined)) {
           Button($r('app.string.desktop_model_retry_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopRetryPolicyReload').onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopRetryPolicyReload').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto)
         }
       }
     }.key('desktopRetryPolicy').width('100%').alignItems(HorizontalAlign.Start)

@@ -212,7 +212,7 @@ function judge(root) {
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(rule\.path\)[\s\S]{0,620}?\.constraintSize\(\{ minHeight: 28 \}\)[\s\S]{0,360}?this\.onChange\(setDesktopFileSearchRuleEnabled\(this\.rules, rule\.path, !rule\.enabled\)\);[\s\S]{0,80}?\}\)/,
         '规则路径切换 Button(TEXTUAL) ≥28 高并保留写回', problems);
       expectMatch(t, rel,
-        /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(\$r\('app\.string\.desktop_file_search_settings_gitignore'\)\)[\s\S]{0,520}?\.constraintSize\(\{ minHeight: 28 \}\)[\s\S]{0,220}?this\.onRespectGitignore\(!this\.respectGitignore\)/,
+        /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(\$r\('app\.string\.desktop_file_search_settings_gitignore'\)\)[\s\S]{0,520}?\.constraintSize\(\{ minHeight: 28 \}\)[\s\S]{0,420}?\.accessibilityText\(\$r\('app\.string\.desktop_file_search_settings_gitignore'\)\)(?:\.focusBox\(desktopFocusBox\(\)\))?(?:\.focusOnTouch\(false\))?\s*\.onClick\(\(\): void => \{ this\.onRespectGitignore\(!this\.respectGitignore\); \}\)/,
         '.gitignore 标签切换 Button(TEXTUAL) ≥28 高并保留写回', problems);
       expectCount(t, rel, /Checkbox\(\{ name: checkKey \}\)/g, 1, 'Checkbox 键盘流程保留', problems);
       expectMatch(t, rel, /\.accessibilityText\(label\)\.focusOnTouch\(false\)/, 'Checkbox 无障碍名称与 focusOnTouch 保留', problems);

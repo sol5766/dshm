@@ -95,14 +95,14 @@ function checkVisuals(sources) {
     'DesktopMarketInstallConfirm：确认弹层提示必须是 warn 卡片（10/12 内距、md 圆角、12/18）');
 
   const detailNotice = block(sources.detail, 'private Notice(');
-  expect(detailNotice.length > 0 && /desktop_approval_warning_background/.test(detailNotice),
-    'DesktopPluginMarketDetail：详情页缺 `.notice` 兼容性提示条');
+  expect(detailNotice.length > 0 && /desktop_surface_warn_tertiary/.test(detailNotice),
+    'DesktopPluginMarketDetail：详情页缺 `.notice` 兼容性提示条（warn-tertiary）');
   expect(/this\.hasPresentedNotice\(\)/.test(sources.detail) && /this\.Notice\(this\.presentedNotice\(\)/.test(sources.detail),
     'DesktopPluginMarketDetail：详情页提示条没有被渲染（缺 hasPresentedNotice / Notice 调用）');
 
   const trust = block(sources.pane, 'private MarketSourceTrustNotice(');
   expect(trust.length > 0, 'DesktopPluginsPane：找不到索引源信任提示条');
-  expect(/desktop_approval_warning_background/.test(trust) && /\.borderRadius\(Radius\.M\)/.test(trust) &&
+  expect(/desktop_surface_warn_tertiary/.test(trust) && /\.borderRadius\(Radius\.M\)/.test(trust) &&
     /padding\(\{ left: 12, right: 12, top: 10, bottom: 10 \}\)/.test(trust),
     'DesktopPluginsPane：索引源信任提示条必须与 `.notice` 同档（warn 底、md 圆角、10/12 内距）');
   expect(!/workspace_canvas/.test(trust),
@@ -141,7 +141,8 @@ function checkVisuals(sources) {
   const glyph = block(sources.pane, 'private VersionSummary(');
   expect(/\.borderRadius\(Radius\.PILL\)/.test(glyph),
     'DesktopPluginsPane：版本摘要图标必须是圆形（.versionGlyph{border-radius:50%}）');
-  expect(/fillColor\(\$r\('sys\.color\.warning'\)\)/.test(glyph) && /fillColor\(\$r\('sys\.color\.brand'\)\)/.test(glyph),
+  expect(/fillColor\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(glyph) &&
+    /fillColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(glyph),
     'DesktopPluginsPane：版本摘要图标必须按 tone 取语义色');
 }
 
@@ -260,7 +261,7 @@ if (process.argv.includes('--self-test')) {
   run('详情页提示条不渲染', (file) => file === FILES.detail ?
     mutate('detail', 'if (this.hasPresentedNotice()) {', 'if (false) {') : read(file));
   run('索引源提示条底色回退', (file) => file === FILES.pane ?
-    mutate('pane', '$r(\'app.color.desktop_approval_warning_background\'))', '$r(\'app.color.workspace_canvas\'))') : read(file));
+    mutate('pane', '$r(\'app.color.desktop_surface_warn_tertiary\'))', '$r(\'app.color.workspace_canvas\'))') : read(file));
   run('安装弹层宽度回退到 496', (file) => file === FILES.pane ?
     mutate('pane', 'Math.min(560, this.paneWidth - 48)', 'Math.min(496, this.paneWidth - 28)') : read(file));
   run('弹层圆角回退到 22', (file) => file === FILES.pane ?

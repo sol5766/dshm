@@ -1,4 +1,5 @@
 import { controlMaterial } from 'platform';
+import { accessibility } from '@kit.AccessibilityKit';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
 import type { DesktopVoicePreparationFailure, DesktopVoicePreparationStep, DesktopVoiceProvider } from './DesktopVoiceSettingsModel';
 import type { DesktopHostActions } from './DesktopHostActions';
@@ -54,10 +55,11 @@ export struct DesktopVoiceSettingsPreparation {
   @State private showSteps: boolean = false;
   @State private source: string = '';
   @State private working: boolean = false;
-  @State private problem: ResourceStr = '';
+  @State @Watch('problemChanged') private problem: ResourceStr = '';
   @State private clock: number = 0;
   private clockTimer: number = -1;
   private mounted: boolean = false;
+  private lastProblem: string = '';
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -68,6 +70,24 @@ export struct DesktopVoiceSettingsPreparation {
     this.mounted = false;
     clearInterval(this.clockTimer);
     this.clockTimer = -1;
+    this.lastProblem = '';
+  }
+
+  /** 准备失败错误单次动态播报（SDK 无 live region，用官方 announce 事件）。 */
+  private problemChanged(): void {
+    if (this.problem === '') { this.lastProblem = ''; return; }
+    const key = typeof this.problem === 'string' ? 's:' + this.problem : 'r:' + String(this.problem.id);
+    if (key === this.lastProblem) { return; }
+    this.lastProblem = key;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof this.problem === 'string') { event.textAnnouncedForAccessibility = this.problem; }
+      else { event.textResourceAnnouncedForAccessibility = this.problem; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private phase(): string { return this.provider?.preparation.phase ?? ''; }
@@ -171,6 +191,7 @@ export struct DesktopVoiceSettingsPreparation {
         }
       }.height(34).constraintSize({ maxWidth: 250 }).borderRadius(Radius.S).systemMaterial(controlMaterial())
         .key('desktopVoicePreparationSource-' + (this.provider?.id ?? ''))
+        .accessibilityDescription($r('app.string.desktop_voice_download_source'))
         .enabled(this.connected && !this.working && (this.provider?.downloadSources.length ?? 0) > 1)
         .bindMenu(desktopSettingsChoiceMenu(this.sourceChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
     }.width('100%')
@@ -255,6 +276,9 @@ export struct DesktopVoiceSettingsPreparation {
               $r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
           }.width(34).height(30).borderRadius(Radius.S).accessibilityText($r('app.string.desktop_voice_preparation_steps'))
+            .accessibilityDescription(this.showSteps ? $r('app.string.desktop_voice_preparation_steps_collapse') :
+              $r('app.string.desktop_voice_preparation_steps_expand'))
+            .accessibilitySelected(this.showSteps)
             .key('desktopVoicePreparationSteps-' + (this.provider?.id ?? ''))
             .onClick((): void => { this.showSteps = !this.showSteps; }).hoverEffect(HoverEffect.Auto)
         }

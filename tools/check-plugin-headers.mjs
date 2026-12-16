@@ -279,10 +279,11 @@ const CHECKS = [
         'DesktopPluginArtwork({ icon: desktopPluginIcon(getString(this.entry, \'icon\') ?? \'\'),',
         'packageName: this.name() })',
         '.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)',
-        '.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })'
+        '.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })',
+        '.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)\n          .border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })'
       ]) && d.includes("import { DesktopPluginArtwork, desktopPluginIcon } from './DesktopPluginArtwork';");
     },
-    file: 'detail', from: '.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })', to: '.border({ width: 1, color: $r(\'app.color.workspace_border\') })'
+    file: 'detail', from: '.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)\n          .border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })', to: '.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)\n          .border({ width: 1, color: $r(\'app.color.workspace_border\') })'
   },
   {
     id: 'detail-head-title-tag',
@@ -299,7 +300,7 @@ const CHECKS = [
         '.fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17',
         '.fontWeight(FontWeight.Medium)',
         '.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)',
-        '.backgroundColor($r(\'app.color.workspace_panel\')).fontColor($r(\'sys.color.font_secondary\'))',
+        '.backgroundColor($r(\'app.color.composer_selector_fill\')).fontColor($r(\'sys.color.font_secondary\'))',
         "import { LengthMetrics } from '@kit.ArkUI';"
       ]);
     },

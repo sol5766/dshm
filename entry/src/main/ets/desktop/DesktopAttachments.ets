@@ -1,4 +1,5 @@
 import { util } from '@kit.ArkTS';
+import { accessibility } from '@kit.AccessibilityKit';
 import { image } from '@kit.ImageKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { Fs, Radius } from 'appstate';
@@ -15,6 +16,7 @@ import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKT
   DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY, DESKTOP_TYPE_SMALL, DESKTOP_TYPE_TABLE_LINE }
   from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 // ComposerAttachments.module.css:61 — .progressTrack / .progressBar share `border-radius: 1px`; the radius scale has
 // no 1vp token, so the WebUI value is named here instead of repeating the literal in both builders.
@@ -615,9 +617,11 @@ export struct DesktopAttachmentViewer {
   private startX: number = 0;
   private startY: number = 0;
   private active: boolean = false;
+  private announcedState: string = '';
 
   aboutToAppear(): void {
     this.active = true;
+    if (!this.attachment?.draftImageSource) { this.announceState($r('app.string.desktop_image_loading')); }
     this.load();
   }
 
@@ -631,8 +635,30 @@ export struct DesktopAttachmentViewer {
     const row = this.attachment;
     if (row?.draftImageSource) { this.loading = false; return; }
     const picture = row === undefined ? undefined : await readImage(this.host, this.sessionId, row, 2048);
-    if (this.active) { this.picture = picture; this.loading = false; }
-    else { picture?.release().catch((): void => {}); }
+    if (this.active) {
+      this.picture = picture;
+      this.loading = false;
+      this.announceState(picture === undefined ? $r('app.string.desktop_image_failed') : undefined);
+    } else { picture?.release().catch((): void => {}); }
+  }
+
+  /** ImageLightbox.tsx:59-61：弹层有 DIALOG 语义；加载/失败状态各播报一次（去重）。 */
+  private announceState(resource?: Resource): void {
+    const key = resource === undefined ? '' : 'res:' + resource.id;
+    if (key === this.announcedState) { return; }
+    this.announcedState = key;
+    if (resource === undefined) { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = resource;
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  /** ImageLightbox.tsx:46：Escape 关闭弹层；图片右键菜单的 MENU/F10 由图片节点先消费。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
   }
 
   private adjustZoom(zoom: number): void {
@@ -679,6 +705,7 @@ export struct DesktopAttachmentViewer {
             .accessibilityLevel('no')
         }.key('desktopImageViewerClose').width(34).height(34).padding(0)
         .accessibilityText($r('app.string.a11y_close_image_viewer')).focusOnTouch(false).focusBox(desktopFocusBox())
+        .defaultFocus(true)
         .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Stack() {
@@ -712,5 +739,9 @@ export struct DesktopAttachmentViewer {
         }
       }.width('100%').height(this.viewportHeight).clip(true).borderRadius(Radius.M)
     }.width('100%').padding(16)
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_image_view_original'))
+      .accessibilityDescription(this.attachment?.name ?? '')
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

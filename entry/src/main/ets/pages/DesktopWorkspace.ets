@@ -124,7 +124,6 @@ import type { DesktopScheduleCatalogSnapshot } from '../desktop/DesktopScheduleC
 import { DesktopDirectTranscriptExpansion, desktopDirectTranscript, desktopDirectTranscriptDetailsMatch }
   from '../desktop/DesktopDirectTranscript';
 import type { DesktopDirectTranscript } from '../desktop/DesktopDirectTranscript';
-import lazy { DesktopDirectTranscriptView } from '../desktop/DesktopDirectTranscriptView';
 import { DesktopTimelinePane } from '../desktop/DesktopTimelinePane';
 import { emptyDesktopTimelineBrowse } from '../desktop/DesktopTimelineModel';
 import type { DesktopTimelineBrowseState, DesktopTimelineLocation } from '../desktop/DesktopTimelineModel';
@@ -140,7 +139,7 @@ import type { DesktopComposerDraft } from '../desktop/DesktopDraftReferences';
 import { DesktopShortcutDialog } from '../desktop/DesktopShortcutDialog';
 import { DesktopShortcut, desktopShortcutEqual, desktopShortcutFromEvent, desktopShortcutIsChord, desktopShortcutIsDockCommand,
   desktopShortcutLabels, desktopShortcutModifiers, desktopShortcutOverlaps, desktopShortcutRows, desktopShortcutValue,
-  EMPTY_DESKTOP_SHORTCUT, readDesktopShortcuts } from '../desktop/DesktopShortcuts';
+  readDesktopShortcuts } from '../desktop/DesktopShortcuts';
 import type { DesktopShortcutKey, DesktopShortcutRow } from '../desktop/DesktopShortcuts';
 import { DesktopShortcutChordTracker } from '../desktop/DesktopShortcutChordTracker';
 import { desktopFontSizeStep } from '../desktop/DesktopFontShortcutKey';
@@ -2785,16 +2784,6 @@ struct DesktopWorkspace {
     } catch (_) {}
   }
 
-  private measureDirectWorkspaceRead(area: Area): void {
-    if (this.directWorkspacePainted || !this.canShowDirectWorkspaceRead() ||
-      Number(area.width) <= 0 || Number(area.height) <= 0) { return; }
-    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
-      if (!this.canShowDirectWorkspaceRead() || this.directWorkspacePainted) { return; }
-      this.directWorkspacePainted = true;
-      this.directWorkspaceEvidence('workspace-frame');
-    }));
-  }
-
   private directWorkspaceBodyOwnerCurrent(lease: DesktopDirectWorkspaceLease, owner: DesktopWorkspaceData,
     observed: DesktopDirectWorkspaceData): boolean {
     return this.data === owner && this.directWorkspaceScopeCurrent(lease) && lease.origin === observed.origin &&
@@ -2844,27 +2833,6 @@ struct DesktopWorkspace {
       (handoff ? this.canShowDirectWorkspaceBodyHandoff() : this.canShowDirectWorkspaceRead());
   }
 
-  private directPreviewPlacing(snapshot: DesktopWorkspaceResumeSnapshot, direct: boolean, handoff: boolean): boolean {
-    return direct && snapshot.messages.length > 0 &&
-      (!this.localResumeRequestedSession || this.localResumeRequestedSession === snapshot.sessionId) &&
-      !(handoff ? this.directHandoffVisible : this.directConversationVisible);
-  }
-
-  private observeDirectPreviewSize(position: DesktopDirectConversationPosition, area: Area, handoff: boolean,
-    viewport: boolean): void {
-    const height = Number(area.height);
-    if (!Number.isFinite(height) || height <= 0 || !this.directPreviewPositionCurrent(position, handoff)) { return; }
-    if (viewport) { position.viewportHeight = height; }
-    else { position.contentHeight = height; }
-    if (position.started) {
-      this.acknowledgeDirectPreviewScroll(position, handoff);
-      return;
-    }
-    if (position.viewportHeight <= 0 || position.contentHeight <= 0) { return; }
-    position.started = true;
-    this.confirmDirectPreviewPosition(position, handoff, 2, true);
-  }
-
   private postDirectPreviewFrame(position: DesktopDirectConversationPosition, handoff: boolean, callback: FrameCallback): void {
     // Request the next frame from the task queue, outside the active frame callback.
     setTimeout((): void => {
@@ -2882,15 +2850,6 @@ struct DesktopWorkspace {
 
   private directPreviewRevealed(handoff: boolean): boolean {
     return handoff ? this.directHandoffVisible : this.directConversationVisible;
-  }
-
-  private acknowledgeDirectPreviewScroll(position: DesktopDirectConversationPosition, handoff: boolean): void {
-    if (!position.started || this.directPreviewRevealed(handoff) ||
-      !this.directPreviewPositionCurrent(position, handoff)) { return; }
-    const offset = position.scroller.offset()?.yOffset;
-    if (offset !== undefined && this.directPreviewPositionReached(position, offset)) {
-      this.revealDirectPreview(position, handoff, true);
-    }
   }
 
   private confirmDirectPreviewPosition(position: DesktopDirectConversationPosition, handoff: boolean,
@@ -3162,15 +3121,6 @@ struct DesktopWorkspace {
       return desktopWorkbenchSeedTitle(seed, target) || $r('app.string.desktop_experiment_unnamed');
     }
     return this.selectedTitle;
-  }
-
-  private workbenchWorkspaceTitle(): ResourceStr {
-    const target = this.workbenchSessionId();
-    const seed = this.workbenchSeedModel();
-    if (seed !== undefined && this.workbenchSeedOwns(target)) {
-      return desktopWorkbenchSeedGroupTitle(seed, target);
-    }
-    return this.selectedWorkspaceTitle;
   }
 
   /** Seed rows carry no host actions; menus and quick actions wait for the host. */
@@ -4700,24 +4650,6 @@ struct DesktopWorkspace {
     if (selection && (!this.localResumeSavedSession || this.localResumeSavedSession === selection)) { return; }
     if (!selection) { this.cancelLocalResumeIntent(); }
     this.discardStoredLocalResume();
-  }
-
-  private localResumeMeasured(area: Area, conversation: boolean): void {
-    if ((conversation ? this.localResumePreviewConversationLogged : this.localResumePreviewWorkspaceLogged) ||
-      !this.canShowLocalWorkspaceResume() || Number(area.width) <= 0 ||
-      Number(area.height) <= 0) { return; }
-    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
-      if (!this.pageActive || !this.canShowLocalWorkspaceResume()) { return; }
-      if (conversation) {
-        if (this.localResumePreviewConversationLogged) { return; }
-        this.localResumePreviewConversationLogged = true;
-      } else {
-        if (this.localResumePreviewWorkspaceLogged) { return; }
-        this.localResumePreviewWorkspaceLogged = true;
-      }
-      hilog.warn(0xD5D2, 'DSHM_LOCAL_RESUME', '%{public}s elapsedMs=%{public}d',
-        conversation ? 'preview-conversation-frame' : 'preview-workspace-frame', Date.now() - this.localResumeStart);
-    }));
   }
 
   private localResumeLiveFrame(conversation: boolean): void {
@@ -7365,7 +7297,7 @@ struct DesktopWorkspace {
   /** 收展动效结束：解除冻结宽度（数值与冻结时一致，不会跳）。 */
   private finishSidebarAnimation(): void {
     this.sidebarAnimating = false;
-    this.sidebarContentWidth = 0;
+    if (this.sidebarContentWidth !== 0) { this.sidebarContentWidth = 0; }
   }
 
   private collapseSidebarAnimated(): void {
@@ -7374,7 +7306,8 @@ struct DesktopWorkspace {
     this.sidebarAnimTarget = true;
     // 冻结在展开宽度：整列内容按展开态排版，轨道收窄只裁切不重排，
     // 「新会话」等单行文案不会随轨道变窄被挤成竖排。
-    this.sidebarContentWidth = Math.max(this.sidebarWidth, this.sidebarTrackWidth);
+    const collapseWidth = Math.max(this.sidebarWidth, this.sidebarTrackWidth);
+    if (this.sidebarContentWidth !== collapseWidth) { this.sidebarContentWidth = collapseWidth; }
     // WebUI AppFrame 的 grid 轨道从 t=0 起过渡 300ms；内容同时在冻结宽度上淡出 150ms。
     // 之前先淡出再缩宽，动画被拆成两段停顿；现在宽度 / 手柄与淡出并行，落布局点只剩轨道入场。
     this.sidebarAnimate(SIDEBAR_FADE_OUT_MS, (): void => { this.sidebarFading = true; }, (): void => {});
@@ -7387,7 +7320,7 @@ struct DesktopWorkspace {
       // 150ms 落布局点：内容此刻不可见，切到轨道子节点、按 56vp 重新排版，并预置到右缘 49vp。
       this.sidebarRailLift = SIDEBAR_RAIL_ENTER_LIFT;
       this.sidebarCollapsed = true;
-      this.sidebarContentWidth = SIDEBAR_COLLAPSED_WIDTH;
+      if (this.sidebarContentWidth !== SIDEBAR_COLLAPSED_WIDTH) { this.sidebarContentWidth = SIDEBAR_COLLAPSED_WIDTH; }
       // 让出一帧，等收起态以 49vp 位移真正画出来，再在剩余 150ms 内归位到 0 并淡入。
       this.sidebarRailTimer = setTimeout((): void => {
         this.sidebarRailTimer = -1;
@@ -7407,7 +7340,7 @@ struct DesktopWorkspace {
     this.sidebarFading = true;
     this.sidebarCollapsed = false;
     this.sidebarRailLift = 0;
-    this.sidebarContentWidth = this.sidebarWidth;
+    if (this.sidebarContentWidth !== this.sidebarWidth) { this.sidebarContentWidth = this.sidebarWidth; }
     this.sidebarAnimate(SIDEBAR_TRACK_TRANSITION_MS, (): void => {
       this.sidebarTrackWidth = this.sidebarWidth;
       this.sidebarHandleWidth = SIDEBAR_HANDLE_WIDTH;
@@ -7431,16 +7364,18 @@ struct DesktopWorkspace {
     this.sidebarAnimating = false;
     this.sidebarFading = false;
     this.sidebarRailLift = 0;
-    this.sidebarContentWidth = 0;
+    if (this.sidebarContentWidth !== 0) { this.sidebarContentWidth = 0; }
   }
 
   /** 直接切换收起态（窗口缩放 / 搜索 / 归档等非按钮路径）：轨道与手柄同步落位，不走动画。 */
   private setSidebarCollapsedNow(collapsed: boolean): void {
     this.cancelSidebarAnimation();
     if (collapsed) { this.suspendRowProjection(); }
-    this.sidebarCollapsed = collapsed;
-    this.sidebarTrackWidth = collapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
-    this.sidebarHandleWidth = collapsed ? 0 : SIDEBAR_HANDLE_WIDTH;
+    if (this.sidebarCollapsed !== collapsed) { this.sidebarCollapsed = collapsed; }
+    const trackWidth = collapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
+    if (this.sidebarTrackWidth !== trackWidth) { this.sidebarTrackWidth = trackWidth; }
+    const handleWidth = collapsed ? 0 : SIDEBAR_HANDLE_WIDTH;
+    if (this.sidebarHandleWidth !== handleWidth) { this.sidebarHandleWidth = handleWidth; }
   }
 
   /** 反向重复触发时，先把在途动效直接收敛到它的目标态，再从稳定态反向播放。 */
@@ -8044,16 +7979,6 @@ struct DesktopWorkspace {
   private readDraft(session: string): DesktopComposerDraft {
     return session && this.composerDraftHost ?
       this.draftStore().read(this.composerDraftHost, session) : EMPTY_DESKTOP_DRAFT;
-  }
-
-  private mainDraftWriter(data: DesktopWorkspaceData | undefined): (session: string, value: DesktopComposerDraft) => void {
-    const host = this.composerDraftHost;
-    const epoch = this.draftFenceEpoch;
-    return (session: string, value: DesktopComposerDraft): void => {
-      const accepted: boolean = this.pageActive && data !== undefined && this.data === data &&
-        this.composerDraftHost === host && epoch === this.draftFenceEpoch && this.sessionId === session;
-      if (accepted) { this.storeDraft(session, value); }
-    };
   }
 
   private storeDraft(session: string, value: DesktopComposerDraft): void {
@@ -9129,15 +9054,16 @@ struct DesktopWorkspace {
   }
 
   private finishSidebarResize(commit: boolean): void {
-    this.sidebarResizing = false;
+    if (this.sidebarResizing) { this.sidebarResizing = false; }
     const width = this.sidebarUserWidth > 0 ? this.clampSidebarWidth(this.sidebarUserWidth) : this.sidebarDragStart;
-    this.sidebarWidth = commit ? width : this.sidebarDragStart;
-    this.sidebarTrackWidth = this.sidebarWidth;
+    const next = commit ? width : this.sidebarDragStart;
+    if (this.sidebarWidth !== next) { this.sidebarWidth = next; }
+    if (this.sidebarTrackWidth !== next) { this.sidebarTrackWidth = next; }
     if (commit) {
       const context = this.getUIContext().getHostContext();
       if (context !== undefined) { saveDesktopSidebarWidth(context, width); }
-    } else {
-      this.sidebarUserWidth = this.sidebarWidth;
+    } else if (this.sidebarUserWidth !== next) {
+      this.sidebarUserWidth = next;
     }
   }
 
@@ -9166,8 +9092,8 @@ struct DesktopWorkspace {
     const fraction = this.dockDragFraction;
     const session = this.dockResizeSession;
     this.dockResizeSession = '';
-    this.dockDragWidth = 0;
-    this.dockDragFraction = 0;
+    if (this.dockDragWidth !== 0) { this.dockDragWidth = 0; }
+    if (this.dockDragFraction !== 0) { this.dockDragFraction = 0; }
     if (commit && session && session === this.sessionId && (width || fraction)) {
       this.setDock(desktopDockResize(this.rightDock, width || this.rightDock.width, fraction || this.rightDock.fraction));
     }
@@ -10890,19 +10816,8 @@ struct DesktopWorkspace {
     .width(28).height(28).borderRadius(8).backgroundColor(this.chromeHoverFill('iconButton'))
     // WebUI 的 hover 只有 8% 白；ArkUI Button 默认再叠一层 20% 白，必须关掉内建 hover 效果。
     .hoverEffect(HoverEffect.None)
-    .focusOnTouch(false).accessibilityText(this.accessibilityLabel(label)).onClick(action)
+    .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.accessibilityLabel(label)).onClick(action)
     .onHover((hovered: boolean): void => { this.chromeHover('iconButton', hovered); })
-  }
-
-  @Builder
-  private ShortcutLabel(icon: Resource, label: ResourceStr) {
-    Row({ space: 8 }) {
-      Image(icon).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-      if (!this.sidebarCollapsed) {
-        Text(label).fontSize(14).fontFamily(this.typography.textFamily).fontColor($r('sys.color.font_primary'))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-    }
   }
 
   @Builder
@@ -10922,7 +10837,7 @@ struct DesktopWorkspace {
     .align(accent || this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
     .backgroundColor(accent ? $r('app.color.workspace_action') : this.chromeHoverFill('sidebarShortcut'))
     .hoverEffect(HoverEffect.None)
-    .focusOnTouch(false).accessibilityText(this.accessibilityLabel(label)).enabled(!this.switching).onClick(action)
+    .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.accessibilityLabel(label)).enabled(!this.switching).onClick(action)
     .onHover((hovered: boolean): void => { this.chromeHover('sidebarShortcut', hovered); })
   }
 
@@ -10972,6 +10887,7 @@ struct DesktopWorkspace {
       .hoverEffect(HoverEffect.None)
       .onHover((hovered: boolean): void => { this.chromeHover('newSession', hovered); })
       .accessibilityText($r('app.string.action_new_session')).enabled(this.canStartNewSession()).focusOnTouch(false)
+      .focusBox(desktopFocusBox())
       .accessibilityStateDescription(this.newSessionEntryState())
       .onClick((): void => { this.newSession(); })
   }
@@ -10999,7 +10915,7 @@ struct DesktopWorkspace {
         .backgroundColor(this.panel === 'schedule' ? $r('app.color.workspace_selection') : this.chromeHoverFill('navSchedule'))
         .hoverEffect(HoverEffect.None)
         .accessibilityText($r('app.string.desktop_experiment_schedule')).accessibilitySelected(this.panel === 'schedule')
-        .focusOnTouch(false).onFocus((): void => { this.scheduleLauncherFocus = true; })
+        .focusOnTouch(false).focusBox(desktopFocusBox()).onFocus((): void => { this.scheduleLauncherFocus = true; })
         .onBlur((): void => { this.scheduleLauncherFocus = false; })
         .onHover((hovered: boolean): void => { this.chromeHover('navSchedule', hovered); })
         .onClick((): void => { this.panel = 'schedule'; })
@@ -11011,7 +10927,7 @@ struct DesktopWorkspace {
             this.schedulePinFocus ? 1 : 0)
           .accessibilityText($r('app.string.desktop_sidebar_schedule_unpin',
             this.accessibilityLabel($r('app.string.desktop_experiment_schedule'))))
-          .focusOnTouch(false).onFocus((): void => { this.schedulePinFocus = true; })
+          .focusOnTouch(false).focusBox(desktopFocusBox()).onFocus((): void => { this.schedulePinFocus = true; })
           .onBlur((): void => { this.schedulePinFocus = false; })
           .onClick((): void => { this.unpinScheduleLauncher(); }).hoverEffect(HoverEffect.Auto)
       }
@@ -11044,11 +10960,13 @@ struct DesktopWorkspace {
         }
       }.key('desktopSidebarMoreSchedule').height(32).layoutWeight(1)
         .padding({ left: 8, right: 8 }).align(Alignment.Start)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_experiment_schedule'))
         .onClick((): void => { this.sidebarPanelMenuOpen = false; this.panel = 'schedule'; }).hoverEffect(HoverEffect.Auto)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_pin_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopSidebarMoreSchedulePin').width(28).height(28).padding(0).borderRadius(8)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_sidebar_schedule_pin',
           this.accessibilityLabel($r('app.string.desktop_experiment_schedule'))))
         .onClick((): void => { this.sidebarPanelMenuOpen = false; this.scheduleLauncherPinned = true; }).hoverEffect(HoverEffect.Auto)
@@ -11083,7 +11001,7 @@ struct DesktopWorkspace {
       .width(this.sidebarCollapsed ? '100%' : 'calc(100% - 6vp)')
       .margin({ left: this.sidebarCollapsed ? 0 : 3, right: this.sidebarCollapsed ? 0 : 3 })
       .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
-      .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start).focusOnTouch(false)
+      .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start).focusOnTouch(false).focusBox(desktopFocusBox())
       .backgroundColor(this.sidebarPanelMenuOpen ? $r('app.color.workspace_selection') : this.chromeHoverFill('navMore'))
       .hoverEffect(HoverEffect.None)
       .accessibilityText($r('app.string.desktop_experiment_more')).accessibilitySelected(this.sidebarPanelMenuOpen)
@@ -11115,7 +11033,7 @@ struct DesktopWorkspace {
     .padding({ left: this.sidebarCollapsed ? 0 : 9, right: this.sidebarCollapsed ? 0 : 9 })
     .hoverEffect(HoverEffect.None)
     .align(this.sidebarCollapsed ? Alignment.Center : Alignment.Start)
-    .focusOnTouch(false)
+    .focusOnTouch(false).focusBox(desktopFocusBox())
     .onHover((hovered: boolean): void => { this.chromeHover('navAccount', hovered); })
     .key('desktopSidebarFooterMenu')
     .accessibilityText($r('app.string.desktop_experiment_footer_menu'))
@@ -11163,7 +11081,7 @@ struct DesktopWorkspace {
       // radius-sm=8px → 高度 28、圆角 8（原 28×24 / r4）。
       // WebUI AppFrame.module.css:27-32 整窗外壳（含顶条）是 sidebar-fill 底色（:40-47 顶条同色）。
       .width(28).height(28).borderRadius(8).backgroundColor(this.chromeHoverFill('titleMenu'))
-      .hoverEffect(HoverEffect.None).focusOnTouch(false)
+      .hoverEffect(HoverEffect.None).focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilityText($r('app.string.desktop_experiment_title'))
       .onHover((hovered: boolean): void => { this.chromeHover('titleMenu', hovered); })
       .bindMenu(this.sidebarActions(true), desktopMenuOptions(Placement.BottomLeft))
@@ -11243,8 +11161,10 @@ struct DesktopWorkspace {
   }
 
   private positionSidebarDrag(x: number, y: number): void {
-    this.dockDragX = Math.max(0, Math.min(this.workbenchWidth - 160, x + 12));
-    this.dockDragY = Math.max(0, Math.min(this.workbenchHeight - 28, y + 9));
+    const nextX = Math.max(0, Math.min(this.workbenchWidth - 160, x + 12));
+    const nextY = Math.max(0, Math.min(this.workbenchHeight - 28, y + 9));
+    if (this.dockDragX !== nextX) { this.dockDragX = nextX; }
+    if (this.dockDragY !== nextY) { this.dockDragY = nextY; }
   }
 
   private updateWorkspaceDrag(event: GestureEvent): void {
@@ -11341,7 +11261,10 @@ struct DesktopWorkspace {
       .align(Alignment.Start)
       .key(this.sidebarRowBodyId(true, group.id)).id(this.sidebarRowBodyId(true, group.id))
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false).focusOnTouch(false)
+      .focusBox(desktopFocusBox())
       .accessibilityText(this.accessibilityLabel(this.sidebarLiveWorkspace(group).title))
+      .accessibilityStateDescription(this.workspaceExpanded(group.id) ?
+        $r('app.string.desktop_a11y_workspace_row_expanded') : $r('app.string.desktop_a11y_workspace_row_collapsed'))
       .onHover((hovered: boolean): void => { if (hovered && group.id) { this.requestSessionRowAccess(); } })
       .onFocus((): void => { this.workspaceRowFocus(group.id, true); })
       .onBlur((): void => { this.workspaceRowFocus(group.id, false); })
@@ -11385,7 +11308,7 @@ struct DesktopWorkspace {
             this.chromeHover('desktopWorkspaceNewSession-' + group.id, hovered);
           })
           .visibility(this.workspaceRowActionsVisible(group) ? Visibility.Visible : Visibility.None)
-          .focusOnTouch(false).enabled(this.canStartNewSession())
+          .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(this.canStartNewSession())
           .accessibilityStateDescription(this.newSessionEntryState())
           .accessibilityText(desktopWorkspaceActionName(this.menuLabels().createInWorkspace,
             this.accessibilityLabel(this.sidebarLiveWorkspace(group).title)))
@@ -11440,7 +11363,8 @@ struct DesktopWorkspace {
     const x = pointer.globalX - Number(this.workbenchBounds?.globalPosition.x ?? 0);
     const y = pointer.globalY - Number(this.workbenchBounds?.globalPosition.y ?? 0);
     this.positionSidebarDrag(x, y);
-    this.sessionDropPane = this.sessionRightDrop(drag, pointer.globalX, pointer.globalY, x, y);
+    const nextPane = this.sessionRightDrop(drag, pointer.globalX, pointer.globalY, x, y);
+    if (this.sessionDropPane !== nextPane) { this.sessionDropPane = nextPane; }
     const insert = this.sidebarSessionDrop(drag, pointer.globalX, pointer.globalY);
     if (insert?.id !== this.sessionInsertion?.id || insert?.after !== this.sessionInsertion?.after) {
       this.sessionInsertion = insert;
@@ -11645,7 +11569,7 @@ struct DesktopWorkspace {
     // 行尾紧凑图标靶：Rows.module.css:438-458 `.iconButton`（24×24、r-xs=4、icon14、hover 只改色）。
     }.key(key + session.id).width(24).height(24).padding(0).borderRadius(4)
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false)
-      .focusOnTouch(false).enabled(!this.workspaceBusy)
+      .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.workspaceBusy)
       .accessibilityText(label)
       // 行底色只由行容器的 onHover 钉住；本钮只管自己的图标变色（chrome 槽），不写行槽。
       .onHover((hovered: boolean): void => {
@@ -11691,6 +11615,7 @@ struct DesktopWorkspace {
       .layoutWeight(1).height(32).padding({ left: 9, right: 8 }).borderRadius(12)
       .key(this.sidebarRowBodyId(false, session.id)).id(this.sidebarRowBodyId(false, session.id))
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false).focusOnTouch(false)
+      .focusBox(desktopFocusBox())
       .accessibilityText(this.accessibilityLabel(this.sessionLabel(this.sidebarLiveSession(session))))
       .accessibilityDescription(this.sidebarSessionDescription(session, archived))
       .accessibilitySelected(this.sessionId === session.id || this.seedRowSelected(session.id))
@@ -11748,7 +11673,7 @@ struct DesktopWorkspace {
         }.key('desktopRestoreSession-' + session.id).width(24).height(24).padding(0).borderRadius(4)
           .margin({ left: -4, right: -4, top: -4, bottom: -4 })
           .hoverEffect(HoverEffect.None).stateEffect(false)
-          .enabled(!this.workspaceBusy).focusOnTouch(false).accessibilityText(this.menuLabels().restoreAction)
+          .enabled(!this.workspaceBusy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.menuLabels().restoreAction)
           .onHover((hovered: boolean): void => {
             this.chromeHover('desktopRestoreSession-' + session.id, hovered);
           })
@@ -11769,7 +11694,7 @@ struct DesktopWorkspace {
         // 菜单靶：Rows.module.css:438-458（24×24、r4、icon14、hover 只改色不铺底）。
         .width(24).height(24).padding(0).borderRadius(4)
         .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false)
-        .focusOnTouch(false).enabled(!this.workspaceBusy)
+        .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.workspaceBusy)
         .visibility(this.sessionRowReveal(session, archived).showMenu ? Visibility.Visible : Visibility.None)
         .accessibilityText(desktopWorkspaceActionName(this.menuLabels().sessionActions,
           this.accessibilityLabel(this.sessionLabel(this.sidebarLiveSession(session)))))
@@ -11842,7 +11767,7 @@ struct DesktopWorkspace {
     .key(this.sidebarRowMenuId(true, group.id)).id(this.sidebarRowMenuId(true, group.id))
     .width(28).height(28).borderRadius(8).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
     .stateEffect(false)
-    .focusOnTouch(false).accessibilityText(label).enabled(!this.workspaceBusy)
+    .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(label).enabled(!this.workspaceBusy)
     .visibility(this.workspaceRowActionsVisible(group) || this.focusedWorkspaceMenu === group.id ?
       Visibility.Visible : Visibility.None)
     // `.iconButton:hover` 只改图标颜色，不铺底；行底色由行容器钉住，本钮不写行槽。
@@ -11920,7 +11845,7 @@ struct DesktopWorkspace {
         .height(this.sidebarCollapsed ? 18 : 14).supportSvg2(true).accessibilityLevel('no')
     }.key('desktopWorkspaceSearchToggle').id('desktopWorkspaceSearchToggle')
       .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
-      .padding(0).borderRadius(this.sidebarCollapsed ? 12 : 8).focusOnTouch(false).enabled(this.ready)
+      .padding(0).borderRadius(this.sidebarCollapsed ? 12 : 8).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(this.ready)
       // WebUI WorkspaceBrowser.module.css:53-54 `:hover{interactive-bg-hover}`（8% 白）。
       .backgroundColor(this.chromeHoverFill(this.sidebarCollapsed ? 'railSearch' : 'workspaceSearch'))
       .hoverEffect(HoverEffect.None)
@@ -11954,6 +11879,7 @@ struct DesktopWorkspace {
           .supportSvg2(true).accessibilityLevel('no')
       // WebUI WorkspaceBrowser.module.css:266-279 `.clearButton{24×24}`。
       }.key('desktopWorkspaceSearchClear').width(24).height(24).padding(0).borderRadius(8).focusOnTouch(false)
+        .focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_workspace_search_clear')).onClick((): void => { this.closeSearch(); }).hoverEffect(HoverEffect.Auto)
     }
     // WebUI WorkspaceBrowser.module.css:200-209 `.searchExpanded{background:transparent}` + :66-79
@@ -11977,7 +11903,7 @@ struct DesktopWorkspace {
             .supportSvg2(true).accessibilityLevel('no')
         }.key('desktopWorkspaceArchiveFilter').width(28).height(28).padding(0).borderRadius(8)
           .backgroundColor(this.chromeHoverFill('workspaceFilter')).hoverEffect(HoverEffect.None)
-          .focusOnTouch(false).accessibilityText($r('app.string.desktop_dock_view_options')).enabled(this.ready)
+          .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText($r('app.string.desktop_dock_view_options')).enabled(this.ready)
           .onHover((hovered: boolean): void => { this.chromeHover('workspaceFilter', hovered); })
           .bindMenu(this.SidebarViewMenu, desktopMenuOptions(Placement.BottomRight))
         this.WorkspaceSearchButton()
@@ -12020,6 +11946,7 @@ struct DesktopWorkspace {
               if (!this.query && this.archiveFilter === DesktopArchiveFilter.ONLY) {
                 Text(this.menuLabels().archivedSessionsEmpty).fontSize(14).fontColor($r('sys.color.font_secondary'))
                 Button(this.menuLabels().viewOtherSessions, { buttonStyle: ButtonStyleMode.TEXTUAL })
+                  .focusOnTouch(false).focusBox(desktopFocusBox())
                   .onClick((): void => { this.setArchiveFilter(DesktopArchiveFilter.HIDE); }).hoverEffect(HoverEffect.Auto)
               } else {
                 Text(this.query.length > 0 ? $r('app.string.desktop_experiment_search_empty') :
@@ -12074,7 +12001,7 @@ struct DesktopWorkspace {
               $r('app.string.desktop_sidebar_show_less'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopSidebarOverflow-' + section.group.id).width('100%').height(30)
               .padding({ left: 24 + Math.min(7, section.depth) * 12, right: 8 }).align(Alignment.Start)
-              .fontSize(12).fontColor($r('sys.color.font_secondary')).focusOnTouch(false)
+              .fontSize(12).fontColor($r('sys.color.font_secondary')).focusOnTouch(false).focusBox(desktopFocusBox())
               .onClick((): void => { this.toggleSidebarOverflow(this.sidebarSectionGroup(section)); })
               .onAreaChange((_, area: Area): void => { this.sidebarOverflowBounds.set(section.group.id, area); })
               .onDisAppear((): void => { this.sidebarOverflowBounds.delete(section.group.id); }).hoverEffect(HoverEffect.Auto)
@@ -12252,7 +12179,7 @@ struct DesktopWorkspace {
       .backgroundColor(this.panel === 'plugins' ? $r('app.color.workspace_selection') : this.chromeHoverFill('navPlugins'))
       .hoverEffect(HoverEffect.None)
       .accessibilityText($r('app.string.desktop_experiment_plugins')).accessibilitySelected(this.panel === 'plugins')
-      .enabled(!this.switching).focusOnTouch(false).onClick((): void => { this.openPlugins(); })
+      .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.openPlugins(); })
       .onHover((hovered: boolean): void => { this.chromeHover('navPlugins', hovered); })
   }
 
@@ -12351,7 +12278,7 @@ struct DesktopWorkspace {
           .borderRadius(this.sidebarCollapsed ? 12 : 8)
           // WebUI 侧栏折叠钮的 hover 是 `interactive-bg-hover` 的薄纱（SidebarRoot.module.css:367-371），
           // 不是系统灰高亮；收起/展开两档同一套 wash。
-          .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false)
+          .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
           .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
           .accessibilityText(this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
             $r('app.string.desktop_experiment_collapse_sidebar'))
@@ -12415,7 +12342,7 @@ struct DesktopWorkspace {
           .hoverEffect(HoverEffect.None)
           .accessibilityText($r('app.string.desktop_experiment_plugin_panels'))
           .accessibilitySelected(this.panel === 'plugin-panels')
-          .enabled(!this.switching).focusOnTouch(false).onClick((): void => { this.panel = 'plugin-panels'; })
+          .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.panel = 'plugin-panels'; })
           .onHover((hovered: boolean): void => { this.chromeHover('navPluginPanels', hovered); })
         if (this.scheduleLauncherPinned) { this.SidebarScheduleLauncher() }
         if (this.sidebarSlotHit('sidebar.settings')) {
@@ -12590,7 +12517,6 @@ struct DesktopWorkspace {
           onArtifactAction: (path: string, name: string, reveal: boolean): void => { this.openArtifactAction(path, name, reveal); },
           onChanges: (target: DesktopChangeTarget): void => { this.showChanges(target); },
           title: this.workbenchTitle(),
-          workspaceTitle: this.workbenchWorkspaceTitle(),
           sessionDirectory: this.workbenchSessionDirectory(),
           workspaceDirectory: this.data?.workspacePath(this.workspaceId) ?? '',
           localSessionHost: parseTarget(this.hostUrl)?.address.isLoopback === true,
@@ -13141,17 +13067,22 @@ struct DesktopWorkspace {
   private updateFloatResize(dx: number, dy: number): void {
     const origin = this.floatOrigin;
     if (origin === undefined) { return; }
-    this.floatPreview = this.constrainFloat({ x: origin.x, y: origin.y,
+    const next = this.constrainFloat({ x: origin.x, y: origin.y,
       width: Math.min(origin.width + dx, this.workbenchWidth - origin.x - 6),
       height: Math.min(origin.height + dy, this.workbenchHeight - origin.y - 6) });
+    const prior = this.floatPreview;
+    if (prior === undefined || prior.x !== next.x || prior.y !== next.y ||
+      prior.width !== next.width || prior.height !== next.height) {
+      this.floatPreview = next;
+    }
   }
 
   private finishFloatResize(commit: boolean): void {
     const preview = this.floatPreview;
     const id = this.floatGestureTab;
-    this.floatGestureTab = '';
+    if (this.floatGestureTab.length > 0) { this.floatGestureTab = ''; }
     this.floatOrigin = undefined;
-    this.floatPreview = undefined;
+    if (this.floatPreview !== undefined) { this.floatPreview = undefined; }
     if (commit && preview !== undefined) {
       this.setDock(desktopDockFloatPosition(this.rightDock, id, preview));
     }
@@ -13222,13 +13153,20 @@ struct DesktopWorkspace {
     if (finger === undefined) { return; }
     const x = finger.globalX;
     const y = finger.globalY;
-    this.dockDragX = Math.max(0, Math.min(this.workbenchWidth - 160, x + 12));
-    this.dockDragY = Math.max(0, Math.min(this.workbenchHeight - 28, y + 9));
+    const nextX = Math.max(0, Math.min(this.workbenchWidth - 160, x + 12));
+    const nextY = Math.max(0, Math.min(this.workbenchHeight - 28, y + 9));
+    if (this.dockDragX !== nextX) { this.dockDragX = nextX; }
+    if (this.dockDragY !== nextY) { this.dockDragY = nextY; }
     const source = this.dockDrag;
     const origin = this.floatOrigin;
     if (source?.pane === -1 && origin !== undefined) {
-      this.floatPreview = this.constrainFloat({ x: origin.x + event.offsetX, y: origin.y + event.offsetY,
+      const preview = this.constrainFloat({ x: origin.x + event.offsetX, y: origin.y + event.offsetY,
         width: origin.width, height: origin.height });
+      const prior = this.floatPreview;
+      if (prior === undefined || prior.x !== preview.x || prior.y !== preview.y ||
+        prior.width !== preview.width || prior.height !== preview.height) {
+        this.floatPreview = preview;
+      }
     }
     const covered = this.rightDock.floats.some((panel: DesktopDockFloat): boolean => {
       if (panel.tab.id === source?.tab) { return false; }
@@ -13248,8 +13186,14 @@ struct DesktopWorkspace {
       return;
     }
     const side = hit === undefined ? this.dockDropSide(x, y) : '';
-    this.dockDrop = { pane: pane, before: hit?.id ?? '', side: side };
-    this.dockDropCue = hit?.id ?? (side ? 'split-' + side : 'pane-' + pane);
+    const nextDrop: DesktopDockDrop = { pane: pane, before: hit?.id ?? '', side: side };
+    const priorDrop = this.dockDrop;
+    if (priorDrop === undefined || priorDrop.pane !== nextDrop.pane || priorDrop.before !== nextDrop.before ||
+      priorDrop.side !== nextDrop.side) {
+      this.dockDrop = nextDrop;
+    }
+    const nextCue = hit?.id ?? (side ? 'split-' + side : 'pane-' + pane);
+    if (this.dockDropCue !== nextCue) { this.dockDropCue = nextCue; }
   }
 
   @Builder
@@ -15207,9 +15151,12 @@ struct DesktopWorkspace {
       this.workbenchHeight = Number(area.height);
       this.resizeSettingsSurface();
       this.openFirstTimelineTree();
-      this.sidebarWidth = this.sidebarUserWidth > 0 ? this.clampSidebarWidth(this.sidebarUserWidth) :
-        Math.max(160, Math.min(280, Number(area.width) * 0.48));
-      this.sidebarTrackWidth = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
+      const areaWidth = Number(area.width);
+      const nextSidebar = this.sidebarUserWidth > 0 ? this.clampSidebarWidth(this.sidebarUserWidth) :
+        Math.max(160, Math.min(280, areaWidth * 0.48));
+      if (this.sidebarWidth !== nextSidebar) { this.sidebarWidth = nextSidebar; }
+      const nextTrack = this.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : this.sidebarWidth;
+      if (this.sidebarTrackWidth !== nextTrack) { this.sidebarTrackWidth = nextTrack; }
       const narrow: boolean = Number(area.width) > 0 && Number(area.width) < SIDEBAR_AUTO_COLLAPSE_WIDTH;
       if (narrow !== this.sidebarAutoCollapsed) {
         this.sidebarAutoCollapsed = narrow;

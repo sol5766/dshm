@@ -1,5 +1,6 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
 import { common } from '@kit.AbilityKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { taskpool } from '@kit.ArkTS';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { KeyCode } from '@kit.InputKit';
@@ -254,6 +255,7 @@ export struct DesktopFilesPane {
   @State private fileMenu?: WorkspaceFileMenu = undefined;
   private fileMenuSerial: number = 0;
   private fileMenuRequestKey: string = '';
+  private announcedSearch: string = '';
   private pendingFileAction?: PendingWorkspaceFileAction;
   /** 已选中的原版动作 id；空串表示没有选中，菜单收尾时据此决定 close 回调是否带 id。 */
   private pendingOriginalFileAction: string = '';
@@ -420,6 +422,7 @@ export struct DesktopFilesPane {
     if (previous.query !== view.query) { this.hoveredFileRow = ''; }
     if (!sameDesktopFileNavigatorView(previous, view)) { this.navigatorView = view; }
     if (previous.query !== view.query || previous.found !== view.found) { this.emptyHintOpen = false; }
+    this.announceSearch(view);
     const holding = this.navigatorBinding !== undefined && (view.open || !this.previewOnly);
     if (holding !== this.navigatorHolding) {
       this.navigatorHolding = holding;
@@ -438,6 +441,38 @@ export struct DesktopFilesPane {
       }
     }
     this.revealPreviewFile();
+  }
+
+  /**
+   * FileNavigator.tsx:518 状态容器 `aria-live="polite"`、:161 失败 `role="alert"`：
+   * 搜索完成后失败/结果数/无匹配只播报一次；同一查询结果不重播，清空查询或重新搜索时复位。
+   */
+  private announceSearch(view: DesktopFileNavigatorView): void {
+    let key = '';
+    let message: Resource | undefined = undefined;
+    if (view.query.trim().length > 0 && !view.searching) {
+      if (view.searchNotice) {
+        key = 'notice:' + view.query + ':' + view.searchNotice;
+        message = $r('app.string.desktop_file_results_failed', view.searchNotice);
+      } else if (view.found !== undefined) {
+        if (view.found.count === 0) {
+          key = 'empty:' + view.query;
+          message = $r('app.string.desktop_file_results_empty');
+        } else {
+          key = 'count:' + view.query + ':' + String(view.found.count);
+          message = $r('app.string.desktop_file_results_count', String(view.found.count));
+        }
+      }
+    }
+    if (key === this.announcedSearch) { return; }
+    this.announcedSearch = key;
+    if (message === undefined) { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = message;
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
   }
 
   private restoreNavigatorScroll(search: boolean): void {
@@ -1182,6 +1217,7 @@ export struct DesktopFilesPane {
       TextInput({ text: this.navigatorView.query, placeholder: $r('app.string.desktop_file_results_placeholder') })
         .key('desktopFileSearchInput').id(this.fileFocusId('desktopFileSearchInput'))
         .height(30).layoutWeight(1).backgroundColor(Color.Transparent)
+        .accessibilityText($r('app.string.desktop_file_results_placeholder'))
         .padding({ left: 1, right: 1 }).onChange((value: string, preview?: PreviewText): void => {
           this.searchComposing = (preview?.value.length ?? 0) > 0;
           this.queueSearch(value);

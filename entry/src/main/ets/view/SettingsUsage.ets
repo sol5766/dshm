@@ -7,8 +7,10 @@
  * 应用内再走一条 RPC 只会多一条需要维护的通道。刷新按钮只重读文件，不发网络请求。
  */
 import { common } from '@kit.AbilityKit';
+import { KeyCode } from '@kit.InputKit';
 import { Fs, Radius, Sp } from 'appstate';
 import { CardState, emptyCardState, readCardState } from '../form/CardState';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** token 数压缩显示：1200 → 1.2K，2000000 → 2M（整数千/兆去掉末尾 .0）。 */
 function fmtTokens(n: number): string {
@@ -65,9 +67,23 @@ export struct SettingsUsage {
           .fontColor($r('sys.color.font_primary'))
         Blank()
         Text($r('app.string.desktop_usage_refresh'))
+          .key('desktopUsageRefresh')
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
           .onClick((): void => this.load())
+          .focusable(true)
+          .focusBox(desktopFocusBox())
+          .focusOnTouch(false)
+          .accessibilityRole(AccessibilityRoleType.BUTTON)
+          .accessibilityText($r('app.string.desktop_usage_refresh'))
+          .onKeyEvent((event: KeyEvent): boolean => {
+            if (event.type === KeyType.Down &&
+              (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+              this.load();
+              return true;
+            }
+            return false;
+          })
       }
       .width('100%')
 

@@ -419,7 +419,7 @@ export function judge(texts) {
         'takeDefaultFocus: true',
         'const material = dialogMaterial();',
         'systemMaterial: material',
-        'cornerRadius: 24',
+        'cornerRadius: DESKTOP_RADIUS_PANEL',
         'autoCancel: true',
       ]) {
         if (!t.includes(needle)) problems.push(`✗ shortcut：原输入/默认焦点/材料/弹层选项回退（${needle}）`);

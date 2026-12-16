@@ -398,7 +398,7 @@ export struct SettingsModels {
                 if (m.provider === this.selection.provider && m.modelId === this.selection.modelId) {
                   Text($r('app.string.desktop_model_provider_models_current'))
                     .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor($r('app.color.desktop_state_business_primary'))
                 }
                 if (m.efforts.length > 0) {
                   Text($r('app.string.desktop_model_provider_models_efforts', m.efforts.length))
@@ -499,7 +499,7 @@ export struct SettingsModels {
           $r('app.string.desktop_model_provider_models_hide') :
           $r('app.string.desktop_model_provider_models_show'))
           .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.brand'))
+          .fontColor($r('app.color.desktop_state_business_primary'))
       }
       .key('desktopModelProviderCatalogToggle-' + provider)
       .width('100%')
@@ -679,7 +679,7 @@ export struct SettingsModels {
                   .layoutWeight(1)
                   Text(credentialActionLabel(c))
                     .fontSize(Fs.CAPTION)
-                    .fontColor(c.writable ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
+                    .fontColor(c.writable ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))
                     .accessibilityRole(AccessibilityRoleType.BUTTON)
                     .accessibilityText(credentialActionLabel(c))
                     .focusable(c.writable && !c.interactive)
@@ -729,7 +729,7 @@ export struct SettingsModels {
                 .layoutWeight(1)
                 Text($r('app.string.desktop_settings_models_key_configure'))
                   .fontSize(Fs.CAPTION)
-                  .fontColor($r('sys.color.brand'))
+                  .fontColor($r('app.color.desktop_state_business_primary'))
                   .accessibilityRole(AccessibilityRoleType.BUTTON)
                   .accessibilityText($r('app.string.desktop_settings_models_key_configure'))
                   .focusable(true)
@@ -846,7 +846,7 @@ export struct SettingsModels {
           .layoutWeight(1)
           Text($r('app.string.desktop_settings_models_piai_edit'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary'))
             .accessibilityRole(AccessibilityRoleType.BUTTON)
             .accessibilityText($r('app.string.desktop_settings_models_piai_edit'))
             .focusable(true)
@@ -882,7 +882,7 @@ export struct SettingsModels {
         Row({ space: Sp.S }) {
           Text($r('app.string.desktop_settings_models_piai_configure_key'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary'))
             .accessibilityRole(AccessibilityRoleType.BUTTON)
             .accessibilityText($r('app.string.desktop_settings_models_piai_configure_key'))
             .focusable(true)
@@ -925,7 +925,7 @@ export struct SettingsModels {
 
     if (!this.nativeProviderAdd) {
       Button($r('app.string.desktop_settings_models_piai_add')).width('100%').backgroundColor($r('app.color.desktop_settings_panel'))
-        .fontColor($r('sys.color.brand')).onClick((): void => { this.onAddProvider(); })
+        .fontColor($r('app.color.desktop_state_business_primary')).onClick((): void => { this.onAddProvider(); })
     }
   }
 
@@ -994,7 +994,7 @@ export struct SettingsModels {
             .fontSize(Fs.CAPTION)
             .fontColor(this.providerSettingGroup(id) === undefined
               ? $r('sys.color.font_tertiary')
-              : $r('sys.color.brand'))
+              : $r('app.color.desktop_state_business_primary'))
             .accessibilityRole(AccessibilityRoleType.BUTTON)
             .accessibilityText(this.providerSettingGroup(id) === undefined ?
               $r('app.string.desktop_settings_models_candidates_no_section') :
@@ -1078,7 +1078,7 @@ export struct SettingsModels {
           .layoutWeight(1)
           Text($r('app.string.desktop_settings_models_provider_configure_key'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary'))
             .accessibilityRole(AccessibilityRoleType.BUTTON)
             .accessibilityText($r('app.string.desktop_settings_models_provider_configure_key'))
             .focusable(true)
@@ -1106,7 +1106,7 @@ export struct SettingsModels {
           Text(this.expandedProvider === g.provider ? $r('app.string.desktop_settings_models_provider_collapse') :
             $r('app.string.desktop_settings_models_provider_expand'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary'))
         }
         .key('desktopModelProviderSettings-' + g.provider)
         .width('100%')
@@ -1191,7 +1191,7 @@ export struct SettingsModels {
                 if (m.provider === this.selection.provider && m.modelId === this.selection.modelId) {
                   Text($r('app.string.desktop_settings_models_model_current'))
                     .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.brand'))
+                    .fontColor($r('app.color.desktop_state_business_primary'))
                 }
                 if (m.efforts.length > 0) {
                   Text($r('app.string.desktop_settings_models_model_effort_levels', m.efforts.length))
@@ -1354,7 +1354,7 @@ export struct SettingsModels {
     for (let i = 0; i < this.credentials.length; i++) {
       const c: CredentialItem = this.credentials[i];
       if (c.ref === ref) {
-        return c.configured ? $r('sys.color.confirm') : $r('app.color.desktop_state_error_primary');
+        return c.configured ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_error_primary');
       }
     }
     return $r('sys.color.font_tertiary');

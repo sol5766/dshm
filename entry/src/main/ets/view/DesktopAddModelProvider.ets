@@ -1,5 +1,6 @@
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 export interface DesktopAddModelProviderOption {
@@ -103,6 +104,7 @@ export struct DesktopAddModelProvider {
       .accessibilityDescription((mode === DesktopAddModelProviderMode.CATALOG ?
         this.catalogEnabled : this.customEnabled) ? '' :
         (this.getUIContext().getHostContext()?.resourceManager.getStringSync(unavailable) ?? ''))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .enabled(this.modeEnabled(mode)).onClick((): void => { this.changeMode(mode); })
   }
 
@@ -156,6 +158,7 @@ export struct DesktopAddModelProvider {
         .borderRadius(10).padding({ left: 10, right: 10 })
         .systemMaterial(controlMaterial())
         .accessibilityGroup(true).accessibilityDescription($r('app.string.desktop_model_add_provider'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.catalogBusy && this.options.length > 0)
         .bindMenu(desktopSettingsChoiceMenu(this.catalogMenu()), desktopMenuOptions(Placement.BottomLeft))
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -183,7 +186,8 @@ export struct DesktopAddModelProvider {
           Button($r('app.string.desktop_model_add_cancel'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopModelProviderAddCancel').id('desktopModelProviderAddCancel')
-            .height(36).borderRadius(10).enabled(!this.busy())
+            .height(36).borderRadius(10).focusBox(desktopFocusBox()).focusOnTouch(false)
+            .enabled(!this.busy())
             .onClick((): void => { if (!this.busy()) { this.onCancel(); } })
         }.width('100%')
       }
@@ -206,6 +210,7 @@ export struct DesktopAddModelProvider {
           }
         }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(Radius.L)
           .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.workspace_border') })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.openEnabled()).onClick((): void => { this.open(); })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)

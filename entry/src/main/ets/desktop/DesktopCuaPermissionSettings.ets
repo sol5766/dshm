@@ -2,6 +2,7 @@ import { desktopAccountLocale } from './DesktopAccountClient';
 import { DESKTOP_CUA_BUNDLE, DesktopCuaPermissionModel, emptyDesktopCuaPermissionView } from './DesktopCuaPermissionModel';
 import type { DesktopCuaGrant, DesktopCuaPermissionView, DesktopCuaPrivilege, DesktopCuaResult } from './DesktopCuaPermissionModel';
 import type { DesktopHostActions } from './DesktopHostActions';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -149,6 +150,7 @@ export struct DesktopCuaPermissionSettings {
       Button({ buttonStyle: ButtonStyleMode.NORMAL }) {
         Text($r('app.string.desktop_cua_perm_retry')).fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy()).onClick((): void => { this.model?.refresh(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }
@@ -174,6 +176,7 @@ export struct DesktopCuaPermissionSettings {
             .fontSize(Fs.COMPACT).fontColor(this.configured(defaultPreset) ? $r('sys.color.font_secondary') : Color.White)
         }.key(defaultPreset ? 'desktopCuaDefaultPtc' : 'desktopCuaPersistentPtc')
           .height(32).constraintSize({ minWidth: 168 })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy() && !this.configured(defaultPreset) &&
             this.configurationAvailable(defaultPreset) && this.configurationWritable(defaultPreset))
           .onClick((): void => { this.configure(defaultPreset); }).hoverEffect(HoverEffect.Auto)
@@ -233,6 +236,7 @@ export struct DesktopCuaPermissionSettings {
       }.key('desktopCuaPermission-' + permission).height(32).constraintSize({ minWidth: 168 })
         .accessibilityDescription(this.grant(permission) === false ? $r('app.string.desktop_cua_perm_request') :
           $r('app.string.desktop_cua_perm_settings'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy()).onClick((): void => { this.changePermission(permission); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').constraintSize({ minHeight: 60 }).key('desktopCuaSystem-' + permission)
   }
@@ -304,6 +308,7 @@ export struct DesktopCuaPermissionSettings {
           .fontSize(Fs.COMPACT)
       }.height(28).backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .key((allowed ? 'desktopCuaRevoke-' : 'desktopCuaRetryApproval-') + row.id)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy() && (!allowed || this.view.applications?.persistentAvailable === true))
         .onClick((): void => { this.changeApplication(row.id, allowed); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').constraintSize({ minHeight: 38 }).key((allowed ? 'desktopCuaAllowed-' : 'desktopCuaBlocked-') + row.id)

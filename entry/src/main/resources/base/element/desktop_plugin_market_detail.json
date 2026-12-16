@@ -1,20 +1,80 @@
 {
   "string": [
-    { "name": "desktop_plugin_market_detail_back", "value": "返回插件市场" },
-    { "name": "desktop_plugin_market_detail_host_unavailable", "value": "工作区尚未连接" },
-    { "name": "desktop_plugin_market_detail_versions", "value": "版本" },
-    { "name": "desktop_plugin_market_detail_default_version", "value": "默认版本" },
-    { "name": "desktop_plugin_market_detail_exempted", "value": "已获兼容性豁免" },
-    { "name": "desktop_plugin_market_detail_incompatible", "value": "与当前运行环境不兼容" },
-    { "name": "desktop_plugin_market_detail_compatibility", "value": "要求 DSH %1$s，当前 %2$s" },
-    { "name": "desktop_plugin_market_detail_package", "value": "包名" },
-    { "name": "desktop_plugin_market_detail_registry", "value": "安装仓库" },
-    { "name": "desktop_plugin_market_detail_repository", "value": "仓库" },
-    { "name": "desktop_plugin_market_detail_commit", "value": "提交" },
-    { "name": "desktop_plugin_market_detail_directory", "value": "目录" },
-    { "name": "desktop_plugin_market_detail_author", "value": "作者" },
-    { "name": "desktop_plugin_market_detail_homepage", "value": "主页" },
-    { "name": "desktop_plugin_market_detail_source_code", "value": "源码" },
-    { "name": "desktop_plugin_market_detail_plugin_index", "value": "市场索引" }
+    {
+      "name": "desktop_plugin_market_detail_back",
+      "value": "发现"
+    },
+    {
+      "name": "desktop_plugin_market_detail_host_unavailable",
+      "value": "工作区尚未连接"
+    },
+    {
+      "name": "desktop_plugin_market_detail_versions",
+      "value": "版本"
+    },
+    {
+      "name": "desktop_plugin_market_detail_default_version",
+      "value": "默认版本"
+    },
+    {
+      "name": "desktop_plugin_market_detail_exempted",
+      "value": "此版本与当前 DSH 不兼容，但你已为它设置了兼容性豁免"
+    },
+    {
+      "name": "desktop_plugin_market_detail_incompatible",
+      "value": "此版本与当前运行环境不兼容"
+    },
+    {
+      "name": "desktop_plugin_market_detail_compatibility",
+      "value": "要求 DSH %1$s，当前 %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_detail_package",
+      "value": "软件包"
+    },
+    {
+      "name": "desktop_plugin_market_detail_registry",
+      "value": "注册表"
+    },
+    {
+      "name": "desktop_plugin_market_detail_repository",
+      "value": "仓库"
+    },
+    {
+      "name": "desktop_plugin_market_detail_commit",
+      "value": "提交"
+    },
+    {
+      "name": "desktop_plugin_market_detail_directory",
+      "value": "目录"
+    },
+    {
+      "name": "desktop_plugin_market_detail_author",
+      "value": "作者"
+    },
+    {
+      "name": "desktop_plugin_market_detail_homepage",
+      "value": "主页"
+    },
+    {
+      "name": "desktop_plugin_market_detail_source_code",
+      "value": "源码"
+    },
+    {
+      "name": "desktop_plugin_market_detail_plugin_index",
+      "value": "市场索引"
+    },
+    {
+      "name": "desktop_plugin_market_detail_denied",
+      "value": "无法访问详细介绍所在的仓库，请检查 Git 凭据"
+    },
+    {
+      "name": "desktop_plugin_market_detail_git_unavailable",
+      "value": "详细介绍所在的仓库需要用 Git 读取，但无法运行 Git。请安装 Git 后重试"
+    },
+    {
+      "name": "desktop_plugin_market_detail_incompatible_detail",
+      "value": "此版本与当前的 DSH %1$s 不兼容，它要求 DSH %2$s"
+    }
   ]
 }

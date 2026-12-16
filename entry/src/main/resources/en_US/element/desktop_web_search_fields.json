@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "desktop_web_credential",
+      "value": "API key"
+    },
+    {
+      "name": "desktop_web_legacy_key_hint",
+      "value": "Uses the signed-in account on account-model requests; otherwise uses this API key (%1$s), shared with Models by default."
+    },
+    {
+      "name": "desktop_web_api_key_set",
+      "value": "A key is configured."
+    },
+    {
+      "name": "desktop_web_api_key_unset",
+      "value": "No key is configured."
+    },
+    {
+      "name": "desktop_web_base_url",
+      "value": "Base URL"
+    },
+    {
+      "name": "desktop_web_base_url_hint",
+      "value": "Include the API prefix. Leave blank to use the official address. The provider appends %1$s."
+    },
+    {
+      "name": "desktop_web_max_uses_hint",
+      "value": "Maximum server-side searches per Messages request: a positive integer, default 5."
+    },
+    {
+      "name": "desktop_web_count",
+      "value": "Results per search"
+    },
+    {
+      "name": "desktop_web_count_hint",
+      "value": "Results returned per search: 1 to 50, default 10."
+    },
+    {
+      "name": "desktop_web_plugin_provider_hint",
+      "value": "Configure this provider in its own plugin settings."
+    }
+  ]
+}

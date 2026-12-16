@@ -14,6 +14,7 @@ import type { DesktopPlanDocument } from './DesktopPlan';
 import type { DesktopTypography } from './DesktopTheme';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 let nextQuestionFocusInstance: number = 0;
 const QUESTION_PROMPT_DETAIL: number = -1;
@@ -300,7 +301,7 @@ export struct DesktopInteractionPane {
           .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_state_warn_primary'))
         Blank()
         Button($r('app.string.desktop_plan_review_preview'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPlanReviewPreview').onClick((): void => {
+          .key('desktopPlanReviewPreview').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
             const review = this.request?.planReview;
             if (review !== undefined) { this.onPlanPreview(review.document); }
           }).hoverEffect(HoverEffect.Auto)
@@ -346,8 +347,10 @@ export struct DesktopInteractionPane {
         Row({ space: 8 }) {
           Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.Auto)
           Button($r('app.string.desktop_plan_review_approve')).key('desktopPlanReviewApprove').enabled(!this.questionLocked())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityDescription(this.request?.planReview?.approveDescription ?? '')
             .onHover((hovered: boolean): void => { this.planApprovalHovered = hovered; })
             .onClick((): void => { this.decidePlanReview(true); })
@@ -637,6 +640,7 @@ export struct DesktopInteractionPane {
       Image(icon).width(size).height(size).supportSvg2(true).draggable(false).accessibilityLevel('no')
         .fillColor($r('sys.color.font_secondary'))
     }.width(24).height(24).borderRadius(Radius.S).padding(0).key(id)
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
     .accessibilityText(label).accessibilityDescription(description)
     .enabled(enabled && (!lockWithQuestion || !this.questionLocked()))
     .onClick((): void => {
@@ -669,7 +673,8 @@ export struct DesktopInteractionPane {
           $r('app.string.desktop_question_countdown', this.waitSeconds())).key('desktopQuestionCountdown').fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_question_hold'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionHold')
-          .height(28).enabled(!this.questionLocked()).onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.Auto)
+          .height(28).enabled(!this.questionLocked()).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.onQuestionHold(this.request?.id ?? ''); }).hoverEffect(HoverEffect.Auto)
       }
       this.IconButton(this.collapsed ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline'), 18, this.collapsed ? $r('app.string.desktop_question_expand_card') :
@@ -752,6 +757,7 @@ export struct DesktopInteractionPane {
       .accessibilityText(option.caption).accessibilityDescription(option.detail.trim() ? option.detail : '')
       .accessibilityRole(question.multi ? AccessibilityRoleType.CHECKBOX : AccessibilityRoleType.RADIO)
       .accessibilityChecked(this.selected(option.label)).enabled(!this.questionLocked())
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onBlur((): void => { this.resetOptionKey(); })
       .onKeyEvent((event: KeyEvent): boolean =>
         this.optionKey(question, option, index, event.keyCode, event.type, event.deviceId))
@@ -924,10 +930,12 @@ export struct DesktopInteractionPane {
         'desktopQuestionNext', !this.isLast(), true, (): void => { this.save(this.questionIndex + 1); })
       Blank()
       Button($r('app.string.desktop_question_skip'), { buttonStyle: ButtonStyleMode.NORMAL }).key('desktopQuestionSkip')
-        .enabled(!this.questionLocked()).onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.Auto)
+        .enabled(!this.questionLocked()).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.skip(question); }).hoverEffect(HoverEffect.Auto)
       Button(this.isLast() ? $r('app.string.desktop_question_submit') : $r('app.string.desktop_question_next'))
         .key('desktopQuestionContinue').enabled(!this.questionLocked() && this.answered(this.drafts[this.questionIndex]) &&
           (!this.isLast() || this.questionCanSubmit()))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.nextQuestion(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
   }

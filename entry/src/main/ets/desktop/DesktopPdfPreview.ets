@@ -5,6 +5,7 @@ import {
 } from './DesktopDocumentZoomModel';
 import type { DesktopDocumentViewState } from './DesktopDocumentZoomModel';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 type DesktopPdfPhase = 'loading' | 'ready' | 'password' | 'failed';
 
@@ -36,7 +37,8 @@ export struct DesktopPdfPreview {
           Text($r('app.string.desktop_pdf_unavailable')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (this.onOpenSystem !== undefined) {
             Button($r('app.string.desktop_pdf_open_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopPdfOpenSystem').onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto)
+              .key('desktopPdfOpenSystem').focusOnTouch(false).focusBox(desktopFocusBox())
+              .onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto)
           }
         }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(18)
       }
@@ -208,7 +210,7 @@ struct DesktopPdfReader {
           Image($r('app.media.dsh_browser_chevron_left_outline')).width(16).height(16)
             .supportSvg2(true).accessibilityLevel('no')
         }.key('desktopPdfPreviousPage').size({ width: 29, height: 30 }).borderRadius(7)
-          .enabled(this.page > 1).focusOnTouch(false).accessibilityText($r('app.string.desktop_pdf_previous_page'))
+          .enabled(this.page > 1).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText($r('app.string.desktop_pdf_previous_page'))
           .onClick((): void => this.jump(this.page - 1)).hoverEffect(HoverEffect.Auto)
         Text($r('app.string.desktop_pdf_page_count', this.page, this.pages)).key('desktopPdfPageCount')
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).maxLines(1)
@@ -216,7 +218,7 @@ struct DesktopPdfReader {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16)
             .supportSvg2(true).accessibilityLevel('no')
         }.key('desktopPdfNextPage').size({ width: 29, height: 30 }).borderRadius(7)
-          .enabled(this.page < this.pages).focusOnTouch(false).accessibilityText($r('app.string.desktop_pdf_next_page'))
+          .enabled(this.page < this.pages).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText($r('app.string.desktop_pdf_next_page'))
           .onClick((): void => this.jump(this.page + 1)).hoverEffect(HoverEffect.Auto)
       }.backgroundColor($r('app.color.workspace_panel')).borderRadius(Radius.PILL).padding({ left: 3, right: 3 })
       DesktopDocumentZoomControls({ zoomScale: this.previewScale, fitWidth: this.fitWidth, keyPrefix: 'desktopPdfZoom',
@@ -240,16 +242,19 @@ struct DesktopPdfReader {
           .onChange((value: string): void => { this.password = value; })
           .onSubmit((): void => { if (this.password) { this.load(this.password); } })
         Button($r('app.string.desktop_pdf_unlock'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .enabled(this.password.length > 0).key('desktopPdfUnlock').onClick((): void => { this.load(this.password); }).hoverEffect(HoverEffect.Auto)
+          .enabled(this.password.length > 0).focusOnTouch(false).focusBox(desktopFocusBox())
+          .key('desktopPdfUnlock').onClick((): void => { this.load(this.password); }).hoverEffect(HoverEffect.Auto)
       } else {
         Text($r('app.string.desktop_pdf_load_failed')).key('desktopPdfLoadFailed')
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_pdf_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPdfRetry').onClick((): void => { this.load(''); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopPdfRetry').focusOnTouch(false).focusBox(desktopFocusBox())
+          .onClick((): void => { this.load(''); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.phase !== 'loading' && this.onOpenSystem !== undefined) {
         Button($r('app.string.desktop_pdf_open_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPdfOpenSystem').onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto)
+          .key('desktopPdfOpenSystem').focusOnTouch(false).focusBox(desktopFocusBox())
+          .onClick((): void => this.onOpenSystem?.()).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').height('100%').justifyContent(FlexAlign.Center).padding(18)
       .backgroundColor($r('app.color.workspace_panel'))

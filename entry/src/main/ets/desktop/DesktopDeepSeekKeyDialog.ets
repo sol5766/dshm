@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { CREDENTIALS_SET_ENDPOINT } from 'dshcompat';
 import { readDesktopDeepSeekKeyTarget } from './DesktopDeepSeekKeySetup';
 import type { DesktopDeepSeekKeyTarget } from './DesktopDeepSeekKeySetup';
@@ -5,6 +6,8 @@ import { deepSeekApiKeyProblem } from './DesktopDeepSeekProviderModel';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -27,6 +30,7 @@ export struct DesktopDeepSeekKeyDialog {
   private refreshVersion: number = 0;
   private refreshTimer: number = -1;
   private stopProviderWatch?: () => void;
+  private announcedFeedback: string = '';
 
   aboutToAppear(): void {
     this.active = true;
@@ -56,6 +60,33 @@ export struct DesktopDeepSeekKeyDialog {
 
   private canSave(): boolean {
     return this.target !== undefined && !this.busy && this.draft.trim().length > 0 && this.validation() === '';
+  }
+
+  /** WebUI ModelsSection.tsx:495 错误 `role="alert"`：字段校验/保存失败出现时播报一次，清空时复位。 */
+  private feedback(): ResourceStr {
+    const validation = this.validation();
+    return validation !== '' ? validation : this.failure;
+  }
+
+  private syncFeedbackAnnouncement(): void {
+    const message = this.feedback();
+    if (message === '') { this.announcedFeedback = ''; return; }
+    const key = typeof message === 'string' ? message : 'res:' + message.id;
+    if (key === this.announcedFeedback) { return; }
+    this.announcedFeedback = key;
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+    else { event.textResourceAnnouncedForAccessibility = message; }
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  /** Modal.tsx:32-33,60-68 + useModalLayer.ts:73-80：无修饰 Escape 关闭且不保存；保存中忽略。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    if (this.busy) { return false; }
+    return desktopDialogEscapeClose(event, (): void => { this.helpOpen = false; this.onLater(); });
   }
 
   private scheduleTargetRefresh(host: DesktopHostActions): void {
@@ -92,12 +123,16 @@ export struct DesktopDeepSeekKeyDialog {
       if (!reply.ok) {
         const message = reply.error?.message ?? '';
         this.failure = message && !message.includes(value) ? message : $r('app.string.desktop_deepseek_save_failed');
+        this.syncFeedbackAnnouncement();
         return;
       }
       this.draft = '';
       host.modelCatalogChanged();
     } catch (_) {
-      if (this.active) { this.failure = $r('app.string.desktop_deepseek_save_failed'); }
+      if (this.active) {
+        this.failure = $r('app.string.desktop_deepseek_save_failed');
+        this.syncFeedbackAnnouncement();
+      }
     } finally {
       if (this.active) { this.busy = false; }
     }
@@ -119,6 +154,7 @@ export struct DesktopDeepSeekKeyDialog {
           .width(16).height(16).padding(0).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
           .border({ width: 0.5, color: $r('sys.color.comp_divider') })
           .accessibilityText($r('app.string.desktop_deepseek_setup_auth_help'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.helpOpen = true; })
           .onHover((inside: boolean): void => { this.helpOpen = inside; })
           .onFocus((): void => { this.helpOpen = true; }).onBlur((): void => { this.helpOpen = false; })
@@ -146,11 +182,13 @@ export struct DesktopDeepSeekKeyDialog {
           .onBlur((): void => { this.inputFocused = false; })
           .padding({ left: 10, right: this.draft.length > 0 && !this.busy ? 40 : 10 })
           .accessibilityText($r('app.string.desktop_deepseek_key_label'))
+          .onKeyPreIme((event: KeyEvent): boolean => this.dialogEscape(event))
           .onChange((value: string): void => {
             if (value === this.draft) { return; }
             this.draft = value;
             this.revealed = false;
             this.failure = '';
+            this.syncFeedbackAnnouncement();
           })
         if (this.draft.length > 0 && !this.busy) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -163,6 +201,7 @@ export struct DesktopDeepSeekKeyDialog {
             .backgroundColor(this.revealHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilityText(this.revealed ? $r('app.string.desktop_deepseek_setup_key_hide') :
               $r('app.string.desktop_deepseek_setup_key_reveal')).accessibilitySelected(this.revealed)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onHover((hovered: boolean): void => { this.revealHovered = hovered; })
             .onClick((): void => { this.revealed = !this.revealed; }).hoverEffect(HoverEffect.None)
         }
@@ -200,5 +239,7 @@ export struct DesktopDeepSeekKeyDialog {
     .fadingEdge(true)
       .scrollBar(BarState.Auto).constraintSize({ maxHeight: this.availableHeight })
       .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_deepseek_setup_title'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

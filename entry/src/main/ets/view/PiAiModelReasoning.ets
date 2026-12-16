@@ -6,6 +6,7 @@ import { desktopPiAiAddReasoningLevel, desktopPiAiChangeReasoningLevel, desktopP
   from '../desktop/DesktopPiAiReasoning';
 import { controlMaterial } from 'platform';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 @Component
 export struct PiAiModelReasoning {
@@ -107,6 +108,7 @@ export struct PiAiModelReasoning {
         }.width('100%')
       }.key(this.keyFor('level', index)).layoutWeight(1).height(32).borderRadius(Radius.M)
         .systemMaterial(controlMaterial())
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_model_reasoning_level_at', (index + 1).toString()))
         .enabled(this.editingEnabled).bindMenu(desktopSettingsChoiceMenu(this.levelMenu(index)), desktopMenuOptions(Placement.BottomLeft))
       // WebUI `.input`（ModelsSection.module.css:1065-1078）+ `.modelReasoningValueInput`（:1035-1038）：
@@ -131,6 +133,7 @@ export struct PiAiModelReasoning {
         Image($r('app.media.dsh_dock_trash')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key(this.keyFor('remove', index)).width(28).height(28).padding(0).borderRadius(Radius.S)
         .accessibilityText($r('app.string.desktop_model_reasoning_remove', this.levelAt(index)))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.editingEnabled).onClick((): void => { this.removeLevel(index); })
     }.width('100%')
   }
@@ -151,6 +154,7 @@ export struct PiAiModelReasoning {
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.helpHovered || this.helpFocused ?
             $r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l3') })
           .backgroundColor(Color.Transparent)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_model_reasoning_help'))
           .onHover((hovered: boolean): void => { this.helpHovered = hovered; })
           .onFocus((): void => { this.helpFocused = true; })
@@ -192,6 +196,7 @@ export struct PiAiModelReasoning {
               .fontColor($r('sys.color.font_primary'))
           }
         }.key('desktopPiAiReasoningAdd-' + this.rowIndex).height(32).padding({ left: 10, right: 10 }).margin({ top: 4 })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .borderRadius(Radius.M).hoverEffect(HoverEffect.None)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
           .backgroundColor(this.addHovered && this.canAddLevel() ? $r('app.color.desktop_surface_hover') : Color.Transparent)

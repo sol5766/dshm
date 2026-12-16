@@ -236,7 +236,7 @@ const CHECKS = [
         'desktop_plugin_install_guide_safety',
         'desktop_plugin_install_upgrade_notice',
         'Image($r(\'app.media.dsh_action_card_warning\')).width(14).height(14)',
-        "backgroundColor($r('app.color.desktop_approval_warning_background'))",
+        "backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
         "key('desktopPluginInstallInspect').width('100%').height(40).borderRadius(Radius.M)",
         "this.installer.phase === 'checking' ? $r('app.string.desktop_plugin_install_checking') :\n            $r('app.string.desktop_plugin_install_run')",
         '.enabled(this.installer.phase === \'idle\' && this.installer.spec.trim().length > 0)',
@@ -378,7 +378,7 @@ const CHECKS = [
         "Text(this.linkCode).key(this.factKey + 'Code')",
         "fontSize(Fs.CAPTION).lineHeight(20) // token-exempt: WebUI .facts code 12/20",
         'borderRadius(DESKTOP_RADIUS_XS)',
-        "backgroundColor($r('app.color.workspace_panel'))"
+        "backgroundColor($r('app.color.composer_selector_fill'))"
       ]);
     },
     file: 'detail', from: "linkCode: getString(getRecord(this.entry, 'repository'), 'directory') ?? ''", to: "linkCode: ''"

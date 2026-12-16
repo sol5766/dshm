@@ -6,6 +6,7 @@ import type { DesktopRemoteConnectionView, DesktopRemotePairing } from './Deskto
 import type { DesktopRemoteFeedbackAccess } from './DesktopRemoteFeedback';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from './DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from './DesktopSettingsDomainSlot';
 
@@ -100,7 +101,8 @@ export struct DesktopRemoteConnection {
       .fontSize(Fs.CAPTION).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
       .backgroundColor(Color.Transparent)
       .border({ width: 0.5, color: $r('app.color.workspace_border') })
-      .fontColor($r('sys.color.font_primary')).enabled(enabled).onClick(action)
+      .fontColor($r('sys.color.font_primary')).focusBox(desktopFocusBox()).focusOnTouch(false)
+      .enabled(enabled).onClick(action)
   }
 
   @Builder
@@ -192,6 +194,7 @@ export struct DesktopRemoteConnection {
           this.view.phase === 'expired' || this.view.phase === 'replaced' ?
           $r('app.string.desktop_remote_connection_regenerate') : $r('app.string.desktop_remote_connection_generate'),
           { buttonStyle: ButtonStyleMode.EMPHASIZED }).key('desktopRemoteConnectionGenerate').enabled(!this.waiting())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.model?.create(); }).hoverEffect(HoverEffect.Auto)
         if (this.view.hasTicket || this.view.phase === 'creating') {
           this.OutlineButton($r('app.string.desktop_remote_connection_cancel'), 'desktopRemoteConnectionCancel',
@@ -248,9 +251,11 @@ export struct DesktopRemoteConnection {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           Button($r('app.string.desktop_remote_connection_pairing_approve'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopRemoteConnectionPairAllow-' + row.id).enabled(!this.view.pairingBusy)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.model?.decide(row.id, 'allow'); }).hoverEffect(HoverEffect.Auto)
           Button($r('app.string.desktop_remote_connection_pairing_deny'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopRemoteConnectionPairDeny-' + row.id).enabled(!this.view.pairingBusy)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.model?.decide(row.id, 'deny'); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').padding(12).borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })

@@ -1,26 +1,92 @@
 {
   "string": [
-    { "name": "desktop_plugin_list_tab", "value": "Installed" },
-    { "name": "desktop_plugin_list_built_in", "value": "Built-in plugin settings" },
-    { "name": "desktop_plugin_list_experimental", "value": "Experimental plugins" },
-    { "name": "desktop_plugin_list_installed", "value": "Installed plugins" },
-    { "name": "desktop_plugin_list_empty", "value": "No plugins are installed yet." },
-    { "name": "desktop_plugin_list_more", "value": "More" },
-    { "name": "desktop_plugin_list_back", "value": "Back to plugin list" },
-    { "name": "desktop_plugin_list_back_more", "value": "Back to experimental plugins" },
-    { "name": "desktop_plugin_list_toggle", "value": "Enable %1$s" },
-    { "name": "desktop_plugin_list_management_required", "value": "Plugin management needs it; it cannot be switched off or uninstalled." },
-    { "name": "desktop_plugin_list_unaddressable", "value": "The profile patch cannot address this one uniquely." },
-    { "name": "desktop_plugin_list_read_only", "value": "The host manages whether this plugin is enabled." },
-    { "name": "desktop_plugin_list_experimental_tag", "value": "Experimental" },
-    { "name": "desktop_plugin_list_not_running", "value": "Not running" },
-    { "name": "desktop_plugin_list_problem", "value": "Problem" },
-    { "name": "desktop_plugin_list_missing_files", "value": "Files missing" },
-    { "name": "desktop_plugin_list_not_installed", "value": "Not installed" },
-    { "name": "desktop_plugin_list_running", "value": "Running plugins" },
-    { "name": "desktop_plugin_list_market", "value": "Plugin market" },
-    { "name": "desktop_plugin_list_no_plugins", "value": "No plugins yet" },
-    { "name": "desktop_plugin_list_enable_action", "value": "Enable" },
-    { "name": "desktop_plugin_list_disable_action", "value": "Disable" }
+    {
+      "name": "desktop_plugin_list_tab",
+      "value": "Installed"
+    },
+    {
+      "name": "desktop_plugin_list_built_in",
+      "value": "Built-in plugin settings"
+    },
+    {
+      "name": "desktop_plugin_list_experimental",
+      "value": "Experimental plugins"
+    },
+    {
+      "name": "desktop_plugin_list_installed",
+      "value": "Installed plugins"
+    },
+    {
+      "name": "desktop_plugin_list_empty",
+      "value": "No plugins are installed yet."
+    },
+    {
+      "name": "desktop_plugin_list_more",
+      "value": "More"
+    },
+    {
+      "name": "desktop_plugin_list_back",
+      "value": "Back to plugin list"
+    },
+    {
+      "name": "desktop_plugin_list_back_more",
+      "value": "Back to experimental plugins"
+    },
+    {
+      "name": "desktop_plugin_list_toggle",
+      "value": "Enable %1$s"
+    },
+    {
+      "name": "desktop_plugin_list_management_required",
+      "value": "Plugin management needs it; it cannot be switched off or uninstalled."
+    },
+    {
+      "name": "desktop_plugin_list_unaddressable",
+      "value": "The profile patch cannot address this one uniquely."
+    },
+    {
+      "name": "desktop_plugin_list_read_only",
+      "value": "The host manages whether this plugin is enabled."
+    },
+    {
+      "name": "desktop_plugin_list_experimental_tag",
+      "value": "Experimental"
+    },
+    {
+      "name": "desktop_plugin_list_not_running",
+      "value": "Not running"
+    },
+    {
+      "name": "desktop_plugin_list_problem",
+      "value": "Problem"
+    },
+    {
+      "name": "desktop_plugin_list_missing_files",
+      "value": "Files missing"
+    },
+    {
+      "name": "desktop_plugin_list_not_installed",
+      "value": "Not installed"
+    },
+    {
+      "name": "desktop_plugin_list_running",
+      "value": "Running plugins"
+    },
+    {
+      "name": "desktop_plugin_list_market",
+      "value": "Plugin market"
+    },
+    {
+      "name": "desktop_plugin_list_no_plugins",
+      "value": "No plugins yet"
+    },
+    {
+      "name": "desktop_plugin_list_enable_action",
+      "value": "Enable"
+    },
+    {
+      "name": "desktop_plugin_list_disable_action",
+      "value": "Disable"
+    }
   ]
 }

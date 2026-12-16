@@ -32,15 +32,12 @@
 
 import {
   ActionNotice, FeedbackRow, Fs, HarmonyColor, HarmonyType, Radius, SessionHub, Sp,
-  Speaker, TrajectoryItem, TrajectoryKind, Turn, defaultExpanded, formatDuration, hasProcessGroup,
+  Speaker, TrajectoryItem, TrajectoryKind, Turn, defaultExpanded, hasProcessGroup,
   parseMarkdown, plainTextOf, processSummary
 } from 'appstate';
-import type { InputModality } from 'appstate';
-import { Border } from 'appstate';
 import { presentTool, toolStateLabel } from 'appstate';
 import { NativeCard, NativeChip } from './NativePrimitives';
 import type { NativeAction } from './NativePrimitives';
-import { MarkdownRenderer } from './MarkdownRenderer';
 import { MessageRow } from './MessageRow';
 import { ReasoningRow } from './ReasoningRow';
 import { DeliverableCard } from './DeliverableCard';

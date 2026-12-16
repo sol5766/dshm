@@ -9,6 +9,7 @@ import { desktopTeamBoardVisible } from './DesktopTeam';
 import type { DesktopTeam, DesktopTeamTask } from './DesktopTeam';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 const FOLD_LIMIT: number = 5;
 const HOVER_DELAY_MS: number = 500;
@@ -119,6 +120,7 @@ struct DesktopSessionPanelListFold {
         Blank().layoutWeight(1)
       }.width('100%')
     }.key(this.rowKey).height(28).width('100%').borderRadius(Radius.S).padding({ left: 6, right: 6 })
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.accessibleLabel).accessibilitySelected(this.unfolded).onClick(this.onToggle).hoverEffect(HoverEffect.Auto)
   }
 }
@@ -330,6 +332,7 @@ export struct DesktopSubagentsControl {
               .fontColor($r('app.color.desktop_state_error_primary'))
           }
         }.key('desktopSubagentRetry-' + id).height(24).padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { if (this.owns(node)) { this.loadBranch(id); } }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 6, right: 6, top: 4, bottom: 4 })
     }
@@ -512,12 +515,14 @@ struct DesktopPanelSubagentRow {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Identity()
         }.key('desktopSubagentOpen-' + this.row.entry.id).layoutWeight(1).height(28).padding(0).borderRadius(Radius.S)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText(this.accessibleRow()).onClick(this.onOpen)
           .onKeyPreIme((event: KeyEvent): boolean => this.onBranchKey(event)).hoverEffect(HoverEffect.Auto)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopSubagentAside-' + this.row.entry.id).width(16).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_subagent_panel_open_sidebar_aria', this.row.title)).onClick(this.onAside)
           .onHover((value: boolean): void => { this.asideHovering = value; this.updateHover(); })
           .bindPopup(this.showAsideTip, { builder: this.AsideTip(), placement: Placement.BottomRight, targetSpace: 4,
@@ -675,6 +680,7 @@ struct DesktopPanelTeamTaskRow {
         }.width('100%').alignItems(this.expanded ? VerticalAlign.Top : VerticalAlign.Center)
       }.key('desktopTeamTask-' + this.task.id).width('100%').constraintSize({ minHeight: 28 })
         .padding({ left: 6, right: 6, top: 4, bottom: 4 }).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.task.subject).accessibilityDescription(this.status()).accessibilitySelected(this.expanded)
         .onClick(this.onToggle).onHover((value: boolean): void => { this.hover(value); })
         .bindPopup(this.showDetails, { builder: this.Details(), placement: Placement.Left, targetSpace: 8,

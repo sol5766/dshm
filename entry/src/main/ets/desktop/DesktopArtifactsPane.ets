@@ -172,8 +172,6 @@ export struct DesktopArtifactsPane {
   @State private deliveryLabels: Map<string, string> = new Map<string, string>();
   @State private expandedFiles: boolean = false;
   @State private expandedChanges: boolean = false;
-  /** 改动文件行的悬停预览（WebUI ChangedFiles.tsx:79-80 的 HoverCard variant="preview"）。 */
-  @State private hoverChange: string = '';
   /** WebUI ChangedFiles.module.css:4,9 / Deliverables.module.css:11 的 hover 态与预览提示切换。 */
   @State private hoverChangeHeader: boolean = false;
   @State private hoverChangeRow: string = '';
@@ -350,25 +348,6 @@ export struct DesktopArtifactsPane {
   private toggleDeliveredExpanded(): void {
     this.expandedFiles = !this.expandedFiles;
     this.syncDeliveredLayout();
-  }
-
-  private hoverExcerpt(file: DesktopChangedFile): string {
-    const edits = file.edits;
-    const edit = edits !== undefined && edits.length > 0 ? edits[0] : undefined;
-    const body = edit === undefined ? '' : (edit.after !== undefined ? edit.after : (edit.before ?? ''));
-    if (body.length === 0) { return file.display; }
-    return body.split('\n').slice(0, 8).join('\n');
-  }
-
-  @Builder
-  private ChangeHoverCard(file: DesktopChangedFile) {
-    Column({ space: 4 }) {
-      Text(file.display).fontSize(Fs.CAPTION).fontWeight(500).maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-      Text(this.hoverExcerpt(file)).fontSize(Fs.MICRO).lineHeight(16).width('100%')
-        .fontColor($r('sys.color.font_secondary')).maxLines(8)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }.alignItems(HorizontalAlign.Start).width(300).padding(10)
   }
 
   private openReview(index: number): void {

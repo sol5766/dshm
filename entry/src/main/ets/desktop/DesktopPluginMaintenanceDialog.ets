@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { DesktopPluginMaintenance } from './DesktopPluginMaintenance';
 import { DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
@@ -18,6 +19,7 @@ export struct DesktopPluginMaintenanceDialog {
   /** Where the update installs from (WebUI versions.tsx:48-51 sourceName). */
   @Prop sourceName: string = '';
   onConfirm: () => void = (): void => {};
+  onApproveBuilds: () => void = (): void => {};
   onClose: () => void = (): void => {};
   @State private showOutput: boolean = false;
 
@@ -84,7 +86,7 @@ export struct DesktopPluginMaintenanceDialog {
     if (!failed) {
       if (this.model.application === 'restart-required') {
         return { tone: 'warn', title: $r('app.string.desktop_plugin_maintenance_update_restart', this.model.toVersion),
-          detail: $r('app.string.desktop_plugin_maintenance_restart') };
+          detail: this.restartDetail() };
       }
       return { tone: 'success', title: $r('app.string.desktop_plugin_maintenance_update_done', this.model.toVersion),
         detail: $r('app.string.desktop_plugin_maintenance_update_done_detail') };
@@ -102,9 +104,45 @@ export struct DesktopPluginMaintenanceDialog {
         this.model.title) };
   }
 
+  /** WebUI `restartText('restartNotice', reason, t)`: the Host's reason follows the restart sentence. */
+  private restartReasonText(): Resource | undefined {
+    switch (this.model.restartReason) {
+      case 'no-hmr': return $r('app.string.desktop_plugin_maintenance_restart_reason_no_hmr');
+      case 'package-moved': return $r('app.string.desktop_plugin_maintenance_restart_reason_package_moved');
+      case 'host-module': return $r('app.string.desktop_plugin_maintenance_restart_reason_host_module');
+      case 'unmanaged-plugin': return $r('app.string.desktop_plugin_maintenance_restart_reason_unmanaged_plugin');
+      case 'module-comparison': return $r('app.string.desktop_plugin_maintenance_restart_reason_module_comparison');
+      default: return undefined;
+    }
+  }
+
+  private localizedResource(res: Resource): string {
+    try {
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res) ?? '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  private restartDetail(): ResourceStr {
+    let reason = '';
+    const local = this.restartReasonText();
+    if (local !== undefined) { reason = this.localizedResource(local); }
+    let notice = this.localizedResource($r('app.string.desktop_plugin_maintenance_restart_notice'));
+    if (notice === '') { return reason !== '' ? reason : $r('app.string.desktop_plugin_maintenance_restart'); }
+    if (notice.includes('%1$s') || notice.includes('%s')) {
+      notice = notice.replace('%1$s', reason).replace('%s', reason);
+    } else if (reason !== '') {
+      notice = notice + ' ' + reason;
+    }
+    return notice.trimEnd();
+  }
+
   private toneBackground(tone: MaintenanceTone): Resource {
-    if (tone === 'error') { return $r('app.color.desktop_state_error_background'); }
-    if (tone === 'warn') { return $r('app.color.desktop_approval_warning_background'); }
+    if (tone === 'error') { return $r('app.color.desktop_state_error_background_strong'); }
+    if (tone === 'warn') { return $r('app.color.desktop_surface_warn_tint'); }
+    if (tone === 'info') { return $r('app.color.desktop_state_business_background'); }
+    if (tone === 'success') { return $r('app.color.desktop_state_success_background'); }
     return $r('app.color.workspace_selection');
   }
 
@@ -173,6 +211,38 @@ export struct DesktopPluginMaintenanceDialog {
     });
   }
 
+  /** WebUI `BuildApproval`: pending install scripts, their consequence, and the allow-and-retry action. */
+  @Builder
+  private UpdateBuildApproval() {
+    Column({ space: 8 }) {
+      Text($r('app.string.desktop_plugin_install_build_approval_title'))
+        .width('100%').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+      Text($r('app.string.desktop_plugin_install_build_approval_description'))
+        .width('100%').fontSize(12.5).lineHeight(18).fontColor($r('sys.color.font_secondary')) // token-exempt: WebUI BuildApproval description 12.5/18
+      Scroll() {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          ForEach(this.model.pendingBuilds, (name: string, index: number): void => {
+            Text(name).key('desktopPluginMaintenancePendingBuild-' + index).fontFamily(this.codeFamily)
+              .fontSize(Fs.CAPTION).padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(Radius.S)
+              .backgroundColor($r('app.color.workspace_panel')).constraintSize({ maxWidth: '100%' })
+          }, (name: string, index: number): string => index + ':' + name)
+        }.width('100%')
+      }.width('100%').constraintSize({ maxHeight: 144 }).align(Alignment.TopStart).scrollBar(BarState.Auto)
+      .fadingEdge(true)
+      Text($r('app.string.desktop_plugin_install_build_approval_consequence'))
+        .key('desktopPluginMaintenanceBuildApprovalWarning').width('100%').fontSize(12.5).lineHeight(18) // token-exempt: BuildApproval consequence 12.5/18
+        .fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_plugin_install_build_approval_caution'))
+        .width('100%').fontSize(12.5).lineHeight(18).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary')) // token-exempt: BuildApproval caution 12.5/18
+      Button($r('app.string.desktop_plugin_install_build_approval_retry'))
+        .key('desktopPluginMaintenanceApproveBuilds').width('100%').height(36)
+        .onClick((): void => { this.onApproveBuilds(); }).hoverEffect(HoverEffect.Auto)
+    }.key('desktopPluginMaintenanceBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.L)
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
+  }
+
   @Builder
   private UpdateOutcomes() {
     Row({ space: 12 }) {
@@ -194,7 +264,7 @@ export struct DesktopPluginMaintenanceDialog {
 
   @Builder
   private UpdateSteps() {
-    Column() {
+    Column({ space: 12 }) {
       ForEach(this.steps(), (step: string, index: number): void => {
         Row({ space: 10 }) {
           Stack() {
@@ -209,17 +279,17 @@ export struct DesktopPluginMaintenanceDialog {
             }
           }.width(20).height(20).borderRadius(Radius.PILL)
             .backgroundColor(this.stepState(step, index === this.steps().length - 1) === 'done' ?
-              $r('app.color.workspace_selection') : this.stepState(step, index === this.steps().length - 1) === 'failed' ?
-                $r('app.color.desktop_state_error_background') : Color.Transparent)
+              $r('app.color.desktop_state_success_background') : this.stepState(step, index === this.steps().length - 1) === 'failed' ?
+                $r('app.color.desktop_state_error_background_strong') : Color.Transparent)
             .border({ width: this.stepState(step, index === this.steps().length - 1) === 'unknown' ? 0.5 : 0,
-              color: $r('app.color.workspace_border') })
+              color: $r('app.color.desktop_hairline_l3') })
           Text(this.stepLabel(step)).key('desktopPluginMaintenanceStep-' + step)
             .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateStep 13/20
             .fontColor($r('sys.color.font_primary')).layoutWeight(1)
         }.width('100%').alignItems(VerticalAlign.Center)
       }, (step: string): string => step)
     }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.workspace_panel'))
+      .backgroundColor($r('app.color.composer_selector_fill'))
   }
 
   @Builder
@@ -247,12 +317,13 @@ export struct DesktopPluginMaintenanceDialog {
         Row({ space: 16 }) {
           Text(this.model.fromVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
             .fontColor($r('sys.color.font_tertiary'))
-          Text('→').fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions 图标行高
-            .fontColor($r('sys.color.font_tertiary'))
+          Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true).draggable(false)
+            .fillColor($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
           Text(this.model.toVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
             .fontColor($r('sys.color.font_primary'))
-        }.width('100%').justifyContent(FlexAlign.Center).padding({ left: 16, right: 16, top: 20, bottom: 20 })
-          .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
+        }.width('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
+          .padding({ left: 16, right: 16, top: 20, bottom: 20 })
+          .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
         if (this.model.catalog !== undefined) {
           Column({ space: 4 }) {
             Text($r('app.string.desktop_plugin_catalog_source')).fontSize(Fs.COMPACT)
@@ -278,6 +349,14 @@ export struct DesktopPluginMaintenanceDialog {
         } else if (this.model.phase === 'done') {
           this.UpdateOutcomes()
         }
+        if (this.model.phase === 'done' && this.model.pendingBuilds.length > 0) {
+          this.UpdateBuildApproval()
+        }
+        if (this.model.phase === 'done' && this.model.approvedBuilds.length > 0) {
+          Text($r('app.string.desktop_plugin_install_build_approval_receipt', this.model.approvedBuilds.join(', ')))
+            .key('desktopPluginMaintenanceApprovedReceipt').width('100%').fontSize(Fs.COMPACT)
+            .fontColor($r('sys.color.font_secondary'))
+        }
         if (this.model.output) {
           Button($r('app.string.desktop_plugin_maintenance_update_output'),
             { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -292,7 +371,7 @@ export struct DesktopPluginMaintenanceDialog {
                 .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
                 .padding({ left: 12, right: 12, top: 10, bottom: 10 })
             }.width('100%').constraintSize({ maxHeight: 200 }).align(Alignment.TopStart)
-            .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
+            .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
             .fadingEdge(true)
           }
         }
@@ -309,7 +388,8 @@ export struct DesktopPluginMaintenanceDialog {
             .key('desktopPluginMaintenanceUpdating').enabled(false).hoverEffect(HoverEffect.Auto)
         } else {
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
-            $r('app.string.desktop_plugin_maintenance_update_finish'), this.model.phase === 'confirm' ?
+            $r('app.string.desktop_plugin_maintenance_update_finish'), this.model.phase === 'confirm' ||
+            this.model.pendingBuilds.length > 0 ?
             { buttonStyle: ButtonStyleMode.NORMAL } : { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopPluginMaintenanceClose').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
           if (this.model.phase === 'confirm') {

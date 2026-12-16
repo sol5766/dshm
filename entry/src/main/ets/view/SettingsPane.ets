@@ -30,7 +30,6 @@ import {
   settingsSectionLabelRes
 } from 'appstate';
 import type { CoreVersionRow, CoreViewState, PanelDescriptor, PiAiProviderView } from 'appstate';
-import { SettingRow } from './SettingRow';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { SettingsInventory } from './SettingsInventory';
 import { SettingsGeneral } from './SettingsGeneral';
@@ -992,15 +991,23 @@ export struct SettingsPane {
 
   @Builder
   tabChip(key: string, label: ResourceStr) {
-    Text(label)
-      .fontSize(Fs.SECONDARY)
-      .fontColor(this.section === key ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))
+    // 紧凑页签：改用原生 Button 提供按钮角色与 Enter/Space 键盘激活，视觉度量沿用原 Text 壳。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Text(label)
+        .fontSize(Fs.SECONDARY)
+        .fontColor(this.section === key ? HarmonyColor.ON_BRAND_TEXT : $r('sys.color.font_secondary'))
+    }
+      .key('desktopSettingsTab-' + key)
       .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
       .borderRadius(Radius.L)
       // 选中态是品牌实底（不叠 wash）；其余走 WebUI `interactive-bg-hover` 的半透明档。
       .backgroundColor(this.section === key ? $r('sys.color.brand') :
         (this.hoveredChipId === key ? $r('app.color.desktop_surface_hover') : $r('sys.color.background_secondary')))
       .hoverEffect(HoverEffect.None)
+      .focusBox(desktopFocusBox())
+      .focusOnTouch(false)
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .accessibilitySelected(this.section === key)
       .onHover((hovered: boolean): void => {
         if (hovered) { this.hoveredChipId = key; }
         else if (this.hoveredChipId === key) { this.hoveredChipId = ''; }

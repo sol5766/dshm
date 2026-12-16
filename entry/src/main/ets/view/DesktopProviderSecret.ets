@@ -16,6 +16,8 @@ export struct DesktopProviderSecret {
   @Prop fieldFontSize: number = 14;
   /** WebUI `.input[aria-invalid='true']`（ModelsSection.module.css:1092-1094）。 */
   @Prop invalid: boolean = false;
+  /** 与 invalid 关联的错误说明（输入校验失败时由读屏随字段播报）。 */
+  @Prop errorText: ResourceStr = '';
   onEdit: (value: string) => void = (_value: string): void => {};
   onKey: (event: KeyEvent) => boolean = (_event: KeyEvent): boolean => false;
   @State private revealed: boolean = false;
@@ -34,6 +36,12 @@ export struct DesktopProviderSecret {
 
   private toggleReveal(): void {
     if (this.canReveal()) { this.revealed = !this.revealed; }
+  }
+
+  private errorAssociation(): string {
+    if (!this.invalid) { return ''; }
+    if (typeof this.errorText === 'string') { return this.errorText; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.errorText.id) ?? '';
   }
 
   build() {
@@ -55,6 +63,7 @@ export struct DesktopProviderSecret {
         .placeholderColor($r('sys.color.font_tertiary'))
         .opacity(this.editable ? 1 : 0.6)
         .accessibilityText(this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.accessibleLabel.id) ?? '')
+        .accessibilityDescription(this.errorAssociation())
         .enabled(this.editable)
         .onFocus((): void => { this.focused = true; })
         .onBlur((): void => { this.focused = false; })

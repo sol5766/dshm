@@ -39,7 +39,6 @@ import type { DesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
 
 import { display, router, window } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
 
 import {
   checkVersion,
@@ -79,9 +78,6 @@ import {
   HubPhase,
   BackAction,
   decideBack,
-  HarmonyColor,
-  HarmonyRadius,
-  HarmonySpacing,
   LayoutMode,
   showsConversation,
   deliverablesOf,
@@ -203,10 +199,9 @@ import {
  */
 import type { AttachOutcome, PluginInventoryTotals, CredentialWriteResult, HubSnapshot, HubSubscriber, InputModality, LayoutDecision, LayoutInput, ModalityEvidence, NavState, NavigationState, OverlayState, PiAiFieldCheck, PiAiModelRow, PiAiProviderView, PluginRow, SessionJob, SessionStatsInput, SettingChoice, SettingInputResult, SettingItem, SettingsKeyParts, SettingsWriteResult, TabSelection } from 'appstate';
 import { emitter } from '@kit.BasicServicesKit';
-import { getString, parseJson } from 'connection';
+import { parseJson } from 'connection';
 import { EVENT_HOST_CONNECTED, EVENT_KEY_HOST_TOKEN, EVENT_KEY_HOST_URL } from 'platform';
 import { EVENT_PICKER_SUBSTITUTED, EVENT_KEY_PICKER_REASON, EVENT_KEY_PICKER_PATH } from 'platform';
-import { ConnectPane } from '../view/ConnectPane';
 import { FolderPicker, FolderPickerController } from '../view/FolderPicker';
 import { ChoiceSheet } from '../view/ChoiceSheet';
 import { CredentialSheet } from '../view/CredentialSheet';
@@ -234,11 +229,9 @@ import { applyDesktopAppLanguage, writeDesktopAppLanguage } from '../desktop/Des
 import type { WorkspaceBrowserFacade } from '../view/WorkspaceBrowser';
 import type { FileTreeFacade } from '../view/FileTreePane';
 import { RightbarShell } from '../view/shell/RightbarShell';
-import { DetailPane } from '../view/DetailPane';
-import { WorkspacePane } from '../view/WorkspacePane';
 import { hitOfKeyEvent } from '../view/ShortcutKeys';
 import type { ShortcutHit } from '../view/ShortcutKeys';
-import { harmonySheetOptions, NativeButton } from '../view/NativePrimitives';
+import { harmonySheetOptions } from '../view/NativePrimitives';
 // 端侧核心运行层（D6）：核心版本仓库与激活事务。运行时载体尚未接线，
 // 因此这里现在只用它的"仓库/状态"部分，不声称任何"已启动"。
 import { hilog } from '@kit.PerformanceAnalysisKit';

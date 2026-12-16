@@ -36,7 +36,7 @@ import { buildDesktopCordisPanelScript, buildDesktopPluginDetailScript, buildDes
   buildDesktopConversationDraftScript,
   buildDesktopTranscriptScrollScript, buildDesktopSettingsViewScript, buildDesktopTerminalShellScript,
   buildDesktopWebContextScript,
-  buildDesktopWorkspaceDiagScript, buildDesktopWorkspaceRowScript, buildDesktopWorkspaceSessionCheckScript,
+  buildDesktopWorkspaceDiagScript, buildDesktopWorkspaceRowScript,
   buildDesktopWorkspaceSessionScript, readDesktopWebContext, readDesktopWebDestination } from '../desktop/DesktopWorkspaceHandoff';
 import type { DesktopWebContext, DesktopWebDestination } from '../desktop/DesktopWorkspaceHandoff';
 import pickerProbe from 'libdshmpicker.so';
@@ -55,7 +55,7 @@ import { common, ConfigurationConstant, bundleManager } from '@kit.AbilityKit';
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, router, window, uiMaterial, ComponentContent, FrameCallback } from '@kit.ArkUI';
+import { curves, window, uiMaterial, ComponentContent, FrameCallback } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
@@ -74,9 +74,7 @@ import { buildWebPickerPanel, WebPickerPanelParams, WebPickerPanelState } from '
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
-import { HMS_SAMPLE_RATE, HMS_CHUNK_BYTES, makeTonePcm16, slicePcmChunks, resamplePcm16, pcmDurationMs, mergeTranscript, isNearSilence } from 'appstate';
-// HMS 系统语音识别（路线 A）。@kit.CoreSpeechKit 同时导出 speechRecognizer 与 textToSpeech
-import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
+import { HMS_SAMPLE_RATE } from 'appstate';
 import { VOICE_WAV_HEADER_BYTES, voiceWavHeader } from '../speech/VoiceWave';
 // 音频采集（路线 A 端到端自检：以 16000 Hz 直接采麦克风喂给 HMS）
 import { audio } from '@kit.AudioKit';
@@ -116,7 +114,7 @@ import { CloudSyncSettings } from 'platform';
  */
 import {
   SyncEngine, SyncEngineState,
-  SyncRoot, encodeCloudState, decideCloudAction, encodeCloudActionReply, CloudActionDecision,
+  SyncRoot, decideCloudAction, encodeCloudActionReply, CloudActionDecision,
   silentSignIn, SilentSignInKind, fetchAccountDisplayName,
   CLOUD_ACTION_LOGIN, CLOUD_ACTION_SIGNOUT, CLOUD_ACTION_UPLOAD, CLOUD_ACTION_PULL, CLOUD_ACTION_ENABLE,
   CLOUD_ACTION_DISABLE, CLOUD_ACTION_RESTORE
@@ -5507,7 +5505,7 @@ struct WebApp {
     return JSON.stringify({ ok: false, code: 'disabled', message: '云同步功能开发中，后续开放' });
   }
 
-  /** 保留资源化的云同步分派，开发中占位桥不调用此方法。 */
+  /** 保留资源化的云同步分派，开发中占位桥不调用此方法。dead-exempt: 云同步占位桥保留的分派链入口（confirmCloudLogin/runSilentLogin/applyCloudEnabled/runCloudTask/cloudToast 仅此调用）。 */
   private dispatchCloudSyncAction(action: string): string {
     try {
       this.attachSyncRoot();
@@ -5716,6 +5714,7 @@ struct WebApp {
    * 每次被读状态时就发起一次刷新（并发去重由本类的 `cloudStatsInFlight` 兜住），
    * **上一次算完的结果**在本次一并返回 —— 面板每秒轮询，最多一秒后就显示出来。
    */
+  // dead-exempt: 云同步占位桥保留的统计刷新（配套 cloudStatsInFlight/cloudStatsAt/CLOUD_STATS_MIN_GAP_MS）。
   private refreshCloudStats(): void {
     if (this.cloudStatsInFlight) {
       return;

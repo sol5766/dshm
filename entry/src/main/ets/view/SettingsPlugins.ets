@@ -46,7 +46,9 @@ import { PluginNative } from 'appstate';
 import type { PluginRow } from 'appstate';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { controlMaterial } from 'platform';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 
@@ -70,7 +72,7 @@ export struct SettingsPlugins {
   /** idle=未提交；busy=等 Host 结果；done=成功；fail=失败 */
   @State installPhase: string = 'idle';
   /** 安装结果文案（各阶段的用户可见反馈） */
-  @State installMsg: string = '';
+  @State @Watch('installMessageChanged') installMsg: string = '';
   /** 轮询定时器句柄；-1 = 未启动 */
   private installTimerId: number = -1;
   /** 本次请求的基名（ui-<ts>），.done/.fail 与之配对 */
@@ -84,15 +86,47 @@ export struct SettingsPlugins {
   /** idle=未提交；busy=等 Host 结果；done=成功；fail=失败 */
   @State compatPhase: string = 'idle';
   /** 豁免结果文案 */
-  @State compatMsg: string = '';
+  @State @Watch('compatMessageChanged') compatMsg: string = '';
   /** 轮询定时器句柄；-1 = 未启动 */
   private compatTimerId: number = -1;
   /** 本次请求的基名（uic-<ts>），与 .compat-req 同基名 */
   private compatReqBase: string = '';
+  /** 最近一次动态播报的文案，避免同一状态重复播报。 */
+  private lastInstallAnnounced: string = '';
+  private lastCompatAnnounced: string = '';
 
   aboutToDisappear(): void {
     this.stopInstallPolling();
     this.stopCompatPolling();
+    this.lastInstallAnnounced = '';
+    this.lastCompatAnnounced = '';
+  }
+
+  /** 安装/豁免结果单次动态播报（SDK 无 live region，用官方 announce 事件）。 */
+  private announceMessage(message: string): void {
+    if (message.length === 0) { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private installMessageChanged(): void {
+    if (this.installMsg.length === 0) { this.lastInstallAnnounced = ''; return; }
+    if (this.installMsg === this.lastInstallAnnounced) { return; }
+    this.lastInstallAnnounced = this.installMsg;
+    this.announceMessage(this.installMsg);
+  }
+
+  private compatMessageChanged(): void {
+    if (this.compatMsg.length === 0) { this.lastCompatAnnounced = ''; return; }
+    if (this.compatMsg === this.lastCompatAnnounced) { return; }
+    this.lastCompatAnnounced = this.compatMsg;
+    this.announceMessage(this.compatMsg);
   }
 
   build() {
@@ -184,17 +218,24 @@ export struct SettingsPlugins {
           .width('100%')
         Row({ space: Sp.S }) {
           TextInput({ text: this.installSpecInput, placeholder: $r('app.string.desktop_settings_plugins_install_placeholder') })
+            .key('desktopSettingsInstallSpec')
             .layoutWeight(1)
+            .accessibilityText($r('app.string.desktop_settings_plugins_install_title'))
+            .accessibilityDescription($r('app.string.desktop_settings_plugins_install_hint'))
             .onChange((v: string) => {
               this.installSpecInput = v;
             })
           Button(this.installButtonLabel())
+            .key('desktopSettingsInstallSubmit')
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
             .enabled(this.installPhase !== 'busy')
             .onClick(() => this.startInstall())
         }
         .width('100%')
         if (this.installMsg.length > 0) {
           Text(this.installMsg)
+            .key('desktopSettingsInstallMessage')
             .fontSize(Fs.CAPTION)
             .fontColor(this.installPhase === 'done' ? $r('sys.color.confirm')
               : this.installPhase === 'fail' ? $r('app.color.desktop_state_error_primary')
@@ -218,14 +259,23 @@ export struct SettingsPlugins {
           .width('100%')
         Row({ space: Sp.S }) {
           TextInput({ text: this.compatPkgInput, placeholder: $r('app.string.desktop_settings_compat_placeholder') })
+            .key('desktopSettingsCompatInput')
             .layoutWeight(1)
+            .accessibilityText($r('app.string.desktop_settings_compat_title'))
+            .accessibilityDescription($r('app.string.desktop_settings_compat_hint'))
             .onChange((v: string) => {
               this.compatPkgInput = v;
             })
           Button($r('app.string.desktop_settings_compat_grant'))
+            .key('desktopSettingsCompatGrant')
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
             .enabled(this.compatPhase !== 'busy' && this.compatAcceptRisk)
             .onClick(() => this.startCompat(true))
           Button($r('app.string.desktop_settings_compat_revoke'))
+            .key('desktopSettingsCompatRevoke')
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
             .enabled(this.compatPhase !== 'busy')
             .onClick(() => this.startCompat(false))
         }
@@ -235,6 +285,8 @@ export struct SettingsPlugins {
         // 默认 false 且「授予」按钮在未勾选时禁用——避免点了才被上游拒绝。
         Row({ space: Sp.S }) {
           Toggle({ type: ToggleType.Switch, isOn: this.compatAcceptRisk }).systemMaterial(controlMaterial())
+            .key('desktopSettingsCompatRisk')
+            .accessibilityText($r('app.string.desktop_settings_compat_risk_confirm'))
             .onChange((isOn: boolean) => {
               this.compatAcceptRisk = isOn;
             })
@@ -246,6 +298,7 @@ export struct SettingsPlugins {
         .width('100%')
         if (this.compatMsg.length > 0) {
           Text(this.compatMsg)
+            .key('desktopSettingsCompatMessage')
             .fontSize(Fs.CAPTION)
             .fontColor(this.compatPhase === 'done' ? $r('sys.color.confirm')
               : this.compatPhase === 'fail' ? $r('app.color.desktop_state_error_primary')

@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { openExternalUrl } from 'platform';
 import {
   DesktopAccountSettingsBalances, DesktopAccountSettingsIdentity, DesktopAccountSettingsProfile, DesktopAccountSettingsWallet,
@@ -9,6 +10,7 @@ import type { DesktopAccountDetailsAccess, DesktopAccountDetailsSnapshot } from 
 import { Fs, Radius } from 'appstate';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from './DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from './DesktopSettingsDomainSlot';
+import { desktopFocusBox } from './DesktopFocus';
 
 interface DesktopAccountTopUpReturn {
   opened: boolean;
@@ -41,6 +43,7 @@ export struct DesktopAccountSettings {
   private lastIdentity?: DesktopAccountSettingsIdentity;
   private linkRequest: number = 0;
   private topUpReturn?: DesktopAccountTopUpReturn;
+  private announcedStatus: string = '';
 
   aboutToAppear(): void {
     this.active = true;
@@ -51,6 +54,7 @@ export struct DesktopAccountSettings {
     if (this.stopDetails === undefined) {
       this.profileLoaded = true;
       this.balanceLoaded = true;
+      this.syncStatusAnnouncement();
     }
   }
 
@@ -75,6 +79,58 @@ export struct DesktopAccountSettings {
     this.linkRequest++;
     this.topUpReturn = undefined;
     this.linkFailed = false;
+    if (!identity.signedIn) { this.announcedStatus = ''; }
+  }
+
+  private localized(resource: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? '';
+  }
+
+  private announce(message: ResourceStr): void {
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+    else { event.textResourceAnnouncedForAccessibility = message; }
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  private walletSummary(bonus: boolean): string {
+    return this.walletRows(bonus).map((wallet: DesktopAccountSettingsWallet): string => wallet.text).join(' + ');
+  }
+
+  /**
+   * WebUI AccountSection.tsx:162,172-173 `role="status"`：身份/余额从加载变为已加载时各播报一次；
+   * 以内容为键去重，避免重复 build 或同一快照重播。
+   */
+  private syncStatusAnnouncement(): void {
+    if (!this.active || !this.identity.signedIn) { return; }
+    const keys: string[] = [];
+    const parts: string[] = [];
+    if (this.profileLoaded) {
+      const contact = this.profile?.contact ?? '';
+      keys.push('profile:' + (contact.length > 0 ? contact : '-unavailable'));
+      parts.push(contact.length > 0 ? contact : this.localized($r('app.string.desktop_account_settings_profile_unavailable')));
+    }
+    if (this.balanceLoaded) {
+      const normal = this.walletSummary(false);
+      const unavailable = this.localized($r('app.string.desktop_account_settings_balance_unavailable'));
+      keys.push('balance:' + normal);
+      parts.push(this.localized($r('app.string.desktop_account_settings_balance')) + ' ' +
+        (normal.length > 0 ? normal : unavailable));
+      if (this.showBonusWallet()) {
+        const bonus = this.walletSummary(true);
+        keys.push('bonus:' + bonus);
+        parts.push(this.localized($r('app.string.desktop_account_settings_bonus')) + ' ' +
+          (bonus.length > 0 ? bonus : unavailable));
+      }
+    }
+    if (parts.length === 0) { return; }
+    const key = keys.join('|');
+    if (key === this.announcedStatus) { return; }
+    this.announcedStatus = key;
+    this.announce(parts.join(' · '));
   }
 
   private foregroundChanged(): void {
@@ -104,6 +160,7 @@ export struct DesktopAccountSettings {
     }
     this.balances = snapshot.balances;
     this.balanceLoaded = snapshot.balanceLoaded;
+    this.syncStatusAnnouncement();
   }
 
   private async followLink(target: string, topUp: boolean): Promise<void> {
@@ -118,6 +175,7 @@ export struct DesktopAccountSettings {
     if (!opened) {
       this.topUpReturn = undefined;
       this.linkFailed = true;
+      this.announce($r('app.string.desktop_account_settings_open_failed'));
     } else if (pending !== undefined) {
       pending.opened = true;
       this.refreshTopUpAfterReturn();
@@ -179,6 +237,7 @@ export struct DesktopAccountSettings {
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.key('desktopAccountSettingsInfo').enabled(this.infoUrl.length > 0).height(32).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.followLink(this.infoUrl, false); }).hoverEffect(HoverEffect.Auto)
     }.key('desktopAccountSettingsIdentity').width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
       // WebUI dsh-client-ui-settings-account/src/client/AccountSection.module.css:11-17
@@ -212,6 +271,7 @@ export struct DesktopAccountSettings {
       } else if (this.balanceLoaded) {
         Button($r('app.string.desktop_account_settings_balance_unavailable'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(key + 'Unavailable').fontSize(Fs.COMPACT).height(32).borderRadius(Radius.S).enabled(this.usageUrl.length > 0)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.followLink(this.usageUrl, false); }).hoverEffect(HoverEffect.Auto)
       } else {
         Text($r('app.string.desktop_account_settings_loading')).key(key + 'Loading')
@@ -249,10 +309,12 @@ export struct DesktopAccountSettings {
             .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border') })
             .fontColor($r('sys.color.font_primary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(this.usageUrl.length > 0).onClick((): void => { this.followLink(this.usageUrl, false); })
           Button($r('app.string.desktop_account_settings_top_up'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopAccountSettingsTopUp').height(36).fontSize(Fs.SECONDARY).fontWeight(500)
             .constraintSize({ minWidth: 58 }).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(this.topUpUrl.length > 0).onClick((): void => { this.followLink(this.topUpUrl, true); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').constraintSize({ minHeight: 40 })
@@ -292,6 +354,7 @@ export struct DesktopAccountSettings {
         if (this.linkFailed) {
           Text($r('app.string.desktop_account_settings_open_failed')).key('desktopAccountSettingsLinkError')
             .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
+            .accessibilityDescription($r('app.string.desktop_account_settings_open_failed'))
         }
       } else {
         /*

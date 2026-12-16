@@ -34,7 +34,7 @@
 
 import {
   Fs, HarmonyColor, MenuGesture, Radius, Sp, Speaker,
-  TrajectoryItem, contextMenuGestures, formatClock, formatDuration, formatStamp, hoverEnabled
+  TrajectoryItem, contextMenuGestures, formatDuration, formatStamp, hoverEnabled
 } from 'appstate';
 /** 类型单独 import type（本仓约定：值与类型分开写） */
 import type { InputModality } from 'appstate';

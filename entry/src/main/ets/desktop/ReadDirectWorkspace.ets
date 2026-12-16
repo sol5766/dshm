@@ -1,4 +1,3 @@
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { getArray, getBoolean, getNumber, getRecord, getString, isRecord, isStringArray, parseJson,
   toStringArray } from 'connection';

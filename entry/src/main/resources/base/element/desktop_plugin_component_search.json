@@ -35,6 +35,14 @@
     {
       "name": "desktop_plugin_component_count_failed",
       "value": "%1$s 异常"
+    },
+    {
+      "name": "desktop_plugin_component_metadata_error",
+      "value": "包元信息错误：%s"
+    },
+    {
+      "name": "desktop_plugin_component_runtime_error",
+      "value": "原因：%s"
     }
   ]
 }

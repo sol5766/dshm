@@ -1,5 +1,7 @@
 import { MdImage, Fs, Radius } from 'appstate';
 import { PromptAction } from '@kit.ArkUI';
+import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import type { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { dialogMaterial, openExternalUrl } from 'platform';
@@ -167,15 +169,23 @@ export struct DesktopMarkdownImagePreviewContent {
 
   aboutToDisappear(): void { this.imageMenu.clear(); }
 
+  /** ImageLightbox.tsx:46-47：Escape 关闭灯箱；右键菜单按键先由图片节点消费。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    if (this.imageMenu.keyboard(event, this.transfer)) { return true; }
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
+  }
+
   build() {
     Column({ space: 12 }) {
       Row() {
         Text($r('app.string.desktop_markdown_image_dialog')).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button($r('app.string.desktop_markdown_image_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.nodeKey + '-close').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%')
       Image(this.source).width('100%').layoutWeight(1).objectFit(ImageFit.Contain).draggable(false)
         .key(this.nodeKey + '-preview-image').accessibilityText(this.alt).focusable(true).focusOnTouch(false)
+        .focusBox(desktopFocusBox())
         .onMouse((event: MouseEvent): void => {
           this.imageMenu.mouse(event, this.transfer, Number(event.target.area.height));
         })
@@ -185,6 +195,9 @@ export struct DesktopMarkdownImagePreviewContent {
         .bindContextMenu(this.imageMenu.anchor !== undefined, DesktopAttachmentContextMenu(this.imageMenu),
           this.imageMenu.options(this.getUIContext()))
     }.key(this.nodeKey + '-preview').width('100%').height('100%').padding(16)
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_markdown_image_dialog'))
+      .focusable(true).defaultFocus(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }
 
@@ -425,6 +438,7 @@ export struct DesktopMarkdownImage {
           }
         }.width('100%')
       }.key(this.nodeKey + '-oversized').layoutWeight(1).padding(8).borderRadius(Radius.S).focusOnTouch(false)
+        .focusBox(desktopFocusBox())
         .enabled(!!this.href || !this.downloading)
         .accessibilityText(this.oversizedActionLabel())
         .accessibilityDescription($r('app.string.desktop_markdown_image_too_large'))
@@ -441,6 +455,7 @@ export struct DesktopMarkdownImage {
       if (this.href) {
         Button($r('app.string.desktop_markdown_image_download_original'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key(this.nodeKey + '-download-original').enabled(!this.downloading)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.downloadOriginal(); }).hoverEffect(HoverEffect.Auto)
       }
     }.width('100%').constraintSize({ maxWidth: 420 }).padding(3).borderRadius(Radius.S)
@@ -465,6 +480,7 @@ export struct DesktopMarkdownImage {
         .onError((): void => { this.nativeLoadFinished(version, false); })
     }.key(this.phase === 'oversized' ? this.nodeKey + '-oversized' : this.nodeKey)
       .padding(0).borderRadius(Radius.S).focusOnTouch(false)
+      .focusBox(desktopFocusBox())
       .enabled(this.phase === 'ready' || this.phase === 'oversized' || !!this.href)
       .accessibilityText(this.imageActionLabel())
       .accessibilityDescription(this.remoteDragDescription())

@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_maintenance_restart_notice",
+      "value": "Restart DSH to apply the change. %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_no_hmr",
+      "value": "This profile applies changes only at startup."
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_package_moved",
+      "value": "An installed package now resolves to another directory, or the change replaces a package the DSH installation provides. Uninstall a package before installing it from another location."
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_host_module",
+      "value": "The change reaches modules DSH itself loaded."
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_unmanaged_plugin",
+      "value": "The change reaches a plugin running outside the plugin list."
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_module_comparison",
+      "value": "DSH could not compare the loaded plugins with their files."
+    }
+  ]
+}

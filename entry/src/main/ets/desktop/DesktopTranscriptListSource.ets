@@ -18,6 +18,10 @@ export class DesktopTranscriptListSource implements IDataSource {
   unregisterDataChangeListener(listener: DataChangeListener): void { this.listeners.delete(listener); }
 
   replace(items: DesktopTranscriptListItem[], reset: boolean): void {
+    if (items === this.items) {
+      if (reset) { this.notify([{ type: DataOperationType.RELOAD }]); }
+      return;
+    }
     const previous = this.items;
     this.items = items;
     if (previous.length === 0 && items.length === 0) { return; }

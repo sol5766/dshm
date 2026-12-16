@@ -1,6 +1,6 @@
 import { LengthMetrics, window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
-import { controlMaterial, copyText } from 'platform';
+import { copyText } from 'platform';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DESKTOP_PLUGIN_PROBLEM_CANCEL_UNCONFIRMED, DESKTOP_PLUGIN_PROBLEM_RESULT_UNCONFIRMED,
   DESKTOP_PLUGIN_PROBLEM_RESULT_UNRETAINED, DESKTOP_PLUGIN_PROBLEM_UNRECOGNIZED, DesktopPluginInstall } from './DesktopPluginInstall';
@@ -419,7 +419,7 @@ export struct DesktopPluginInstallDialog {
           { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallGuideFill').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .enabled(this.installer.phase === 'idle')
           .accessibilityText($r('app.string.desktop_plugin_install_guide_fill_aria', this.exampleText()))
           .onClick((): void => { this.fillExample(); }).hoverEffect(HoverEffect.Auto)
@@ -476,7 +476,7 @@ export struct DesktopPluginInstallDialog {
       Button($r('app.string.desktop_plugin_install_github_cancel'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopPluginInstallGithubCancel').height(36).borderRadius(Radius.S)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       Button(this.installer.asksGithubMirror() ? $r('app.string.desktop_plugin_install_github_another_way') :
         $r('app.string.desktop_plugin_install_github_mirror'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
@@ -511,7 +511,7 @@ export struct DesktopPluginInstallDialog {
           .copyOption(CopyOptions.InApp)
       }
     }.width('100%').alignItems(HorizontalAlign.Center).padding(16).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('app.color.workspace_border') })
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
   }
 
   private restartReason(): Resource | undefined {
@@ -612,7 +612,7 @@ export struct DesktopPluginInstallDialog {
     }.key('desktopPluginInstallBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('sys.color.warning') })
-      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   private installRunStatus(exitCode: number | null | undefined): Resource {
@@ -760,7 +760,7 @@ export struct DesktopPluginInstallDialog {
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.key('desktopPluginInstallSafety').width('100%').alignItems(VerticalAlign.Top)
         .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
-        .backgroundColor($r('app.color.desktop_approval_warning_background'))
+        .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED }) {
         Row({ space: 6 }) {
           if (this.installer.phase === 'checking') {
@@ -785,7 +785,7 @@ export struct DesktopPluginInstallDialog {
       Button($r('app.string.desktop_plugin_install_close'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopPluginInstallCloseFooter').height(36).borderRadius(Radius.S)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       Button($r('app.string.desktop_plugin_install_run'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
@@ -803,21 +803,21 @@ export struct DesktopPluginInstallDialog {
       if (this.installer.phase === 'unconfirmed' || (this.installer.phase === 'applying' && this.installer.hasProblem())) {
         Button($r('app.string.desktop_plugin_install_recover'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallRecover').height(32).borderRadius(Radius.M)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.installer.phase !== 'applying') {
         Button(this.installer.phase === 'cancelling' ? $r('app.string.desktop_plugin_install_phase_cancelling') :
           $r('app.string.desktop_plugin_install_cancel_run'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallCancel').height(32).borderRadius(Radius.M).enabled(this.installer.canCancel())
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.Auto)
       }
     } else if (this.installer.phase === 'failed' && !this.installer.canApproveBuilds()) {
       if (this.installer.canChangeFailedRegistry()) {
         Button($r('app.string.desktop_plugin_registry_change'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallChangeRegistry').height(32).borderRadius(Radius.M)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .onClick((): void => {
             this.openRegistryAfterEdit = true;
             if (!this.installer.changeFailedRegistry()) { this.openRegistryAfterEdit = false; }

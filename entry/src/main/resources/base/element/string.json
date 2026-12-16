@@ -813,6 +813,10 @@
       "value": "浏览器"
     },
     {
+      "name": "desktop_browser_loading",
+      "value": "正在加载页面"
+    },
+    {
       "name": "desktop_browser_address",
       "value": "输入 HTTP(S) 地址"
     },
@@ -1846,7 +1850,7 @@
     },
     {
       "name": "desktop_plugin_basic_web_summary",
-      "value": "选择网页搜索与获取的提供方，配置 DeepSeek 提供方。"
+      "value": "选择网页搜索与网页获取使用的提供方。"
     },
     {
       "name": "desktop_plugin_basic_loop",
@@ -2987,6 +2991,14 @@
     {
       "name": "desktop_voice_preparation_steps",
       "value": "准备步骤"
+    },
+    {
+      "name": "desktop_voice_preparation_steps_expand",
+      "value": "展开准备步骤"
+    },
+    {
+      "name": "desktop_voice_preparation_steps_collapse",
+      "value": "收起准备步骤"
     },
     {
       "name": "desktop_voice_setup_estimate",
@@ -4791,6 +4803,10 @@
     {
       "name": "desktop_archive_pending",
       "value": "正在检查活动…"
+    },
+    {
+      "name": "desktop_archive_activity_list",
+      "value": "进行中的活动"
     },
     {
       "name": "desktop_archive_busy",
@@ -9899,6 +9915,18 @@
     {
       "name": "desktop_plugin_refresh_count",
       "value": "%1$s/%2$s"
+    },
+    {
+      "name": "desktop_trace_event_details",
+      "value": "事件详情"
+    },
+    {
+      "name": "desktop_a11y_workspace_row_expanded",
+      "value": "已展开"
+    },
+    {
+      "name": "desktop_a11y_workspace_row_collapsed",
+      "value": "已折叠"
     }
   ]
 }

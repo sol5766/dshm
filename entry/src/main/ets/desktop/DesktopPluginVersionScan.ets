@@ -1,4 +1,4 @@
-import { getArray, getBoolean, getField, getNumber, getString } from 'connection';
+import { getArray, getBoolean, getField, getNumber, getRecord, getString } from 'connection';
 import type { RpcResult } from 'connection';
 
 export interface DesktopPluginVersionTarget {
@@ -8,11 +8,33 @@ export interface DesktopPluginVersionTarget {
   source?: string;
 }
 
+/** One peer requirement the Host rejected the running DSH against (`PluginVersion.incompatible.requirements`). */
+export interface DesktopPluginVersionRequirement {
+  name: string;
+  range: string;
+}
+
+/** Host `PluginVersion.incompatible`（`dsh-plugin-manager/src/types.ts:130-141`）。 */
+export interface DesktopPluginVersionIncompatible {
+  name: string;
+  version: string;
+  runtimeVersion: string;
+  requirements: DesktopPluginVersionRequirement[];
+}
+
 export interface DesktopPluginVersionEntry {
   version: string;
   prerelease: boolean;
   deprecated?: string;
   installable: boolean;
+  /** Host ISO 8601 timestamp, kept raw; the pane formats it like WebUI `publishedDate`. */
+  publishedAt?: string;
+  /** Dist-tags resolving to this version (Host `versions[].tags`). */
+  tags: string[];
+  /** Whether the version declares a DSH bundle (Host `versions[].bundle`). */
+  bundle: boolean;
+  /** Present when the Host rejected the version for the running DSH. */
+  incompatible?: DesktopPluginVersionIncompatible;
 }
 
 export interface DesktopPluginRegistryAttempt {
@@ -72,6 +94,31 @@ function registryAttempts(value: Object | undefined): DesktopPluginRegistryAttem
   return attempts;
 }
 
+function versionTags(data: Object): string[] {
+  const tags: string[] = [];
+  for (const raw of getArray(data, 'tags') ?? []) {
+    if (typeof raw !== 'string' || raw.length === 0 || tags.includes(raw)) { continue; }
+    tags.push(raw);
+  }
+  return tags;
+}
+
+function versionIncompatible(data: Object): DesktopPluginVersionIncompatible | undefined {
+  const field = getRecord(data, 'incompatible');
+  if (field === undefined) { return undefined; }
+  const requirements: DesktopPluginVersionRequirement[] = [];
+  const peers = getRecord(field, 'requirements');
+  if (peers !== undefined) {
+    // Record<string, string> keeps insertion order: render it in Host order, never re-sort.
+    for (const name of Object.keys(peers)) {
+      const range = getString(peers, name);
+      if (range !== undefined) { requirements.push({ name: name, range: range }); }
+    }
+  }
+  return { name: getString(field, 'name') ?? '', version: getString(field, 'version') ?? '',
+    runtimeVersion: getString(field, 'runtimeVersion') ?? '', requirements: requirements };
+}
+
 /** The Host returns only newer releases in descending semver order. */
 export function desktopPluginVersionResult(target: DesktopPluginVersionTarget,
   reply: RpcResult): DesktopPluginVersionResult | undefined {
@@ -98,7 +145,9 @@ export function desktopPluginVersionResult(target: DesktopPluginVersionTarget,
     seen.add(version);
     const entry: DesktopPluginVersionEntry = { version: version, prerelease: getBoolean(data, 'prerelease') === true,
       deprecated: getString(data, 'deprecated'),
-      installable: getBoolean(data, 'bundle') === true && getField(data, 'incompatible') === undefined };
+      installable: getBoolean(data, 'bundle') === true && getField(data, 'incompatible') === undefined,
+      publishedAt: getString(data, 'publishedAt'), tags: versionTags(data),
+      bundle: getBoolean(data, 'bundle') === true, incompatible: versionIncompatible(data) };
     entries.push(entry);
     if (!recommended && entry.installable && entry.deprecated === undefined && !entry.prerelease) {
       recommended = version;
@@ -108,7 +157,7 @@ export function desktopPluginVersionResult(target: DesktopPluginVersionTarget,
   const omitted = getNumber(value, 'omitted') ?? 0;
   return { name: target.name, status: 'listed', installed: target.version, registry: registry, versions: entries,
     omitted: Number.isSafeInteger(omitted) && omitted > 0 ? omitted : 0,
-    recommendedVersion: recommended, reason: '' };
+    recommendedVersion: recommended, reason: '', attempts: registryAttempts(value) };
 }
 
 /** A pane owns one registry queue. Individual checks share its in-flight jobs without restarting the batch. */

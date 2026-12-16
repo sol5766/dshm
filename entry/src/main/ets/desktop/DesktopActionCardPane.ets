@@ -7,6 +7,7 @@ import { PAGE_CARD, PLUGIN_CARD } from './DesktopActionCards';
 import type { DesktopActionCard } from './DesktopActionCards';
 import { desktopFoldPreview } from './DesktopActionCardFold';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const PLACES: string[] = ['sidebar-right', 'page', 'sidebar-left', 'custom'];
 const PAGE_RETRY: string[] = ['cancelled', 'failed', 'interrupted', 'unconfirmed'];
@@ -337,7 +338,7 @@ export struct DesktopActionCardPane {
     }
     if (this.foldable(text, prefilled)) {
       Button(this.foldLabel(prefilled), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(28).fontSize(Fs.CAPTION).margin({ top: 8 }).onClick((): void => {
+        .height(28).fontSize(Fs.CAPTION).margin({ top: 8 }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
           if (prefilled) { this.contentExpanded = !this.contentExpanded; }
           else { this.briefExpanded = !this.briefExpanded; }
         }).hoverEffect(HoverEffect.Auto)
@@ -442,6 +443,7 @@ export struct DesktopActionCardPane {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopActionCardCreationInfo').width(28).height(28).padding(0)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_action_info_label')).accessibilitySelected(this.infoOpen)
           .onClick((): void => { if (this.infoOpen) { this.dismissInfo(); } else { this.infoOpen = true; } }).hoverEffect(HoverEffect.Auto)
       }.alignItems(VerticalAlign.Center)
@@ -491,6 +493,7 @@ export struct DesktopActionCardPane {
                 Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
               }
             }.key('desktopActionCardLocation').height(32).enabled(!this.busy)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.addToText())
               .bindMenu(this.LocationMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           }.alignItems(VerticalAlign.Center)
@@ -534,6 +537,7 @@ export struct DesktopActionCardPane {
           .border(this.topRule())
         if (this.card.phase === 'installed' || this.card.phase === 'kept') {
           Button($r('app.string.desktop_action_view_in_web'), { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.COMPACT)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .margin({ top: 8 }).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
         }
       }
@@ -577,7 +581,7 @@ export struct DesktopActionCardPane {
         .onHover((active: boolean): void => { this.detailsHovered = active; })
         .onFocus((): void => { this.detailsFocused = true; })
         .onBlur((): void => { this.detailsFocused = false; })
-        .focusOnTouch(false).hoverEffect(HoverEffect.None)
+        .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None)
       if (this.card.phase || this.pluginEnabled) {
         this.PluginStatus(this.pluginStateText())
       }
@@ -595,6 +599,7 @@ export struct DesktopActionCardPane {
             .fontColor($r('sys.color.font_secondary'))
           if (this.lookup && this.lookup !== 'loading' && this.lookup !== 'available') {
             Button($r('app.string.desktop_action_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopActionCardRetryLookup')
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .enabled(!this.busy).onClick((): void => { this.describe(); }).hoverEffect(HoverEffect.Auto)
           }
           this.Action('dismiss')
@@ -612,6 +617,7 @@ export struct DesktopActionCardPane {
   private Action(verb: string, primary: boolean = false) {
     Button(this.actionTitle(verb), { buttonStyle: primary ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })
       .key('desktopActionCard-' + verb).constraintSize({ minHeight: 30 }).fontSize(Fs.COMPACT)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .enabled(!!this.host && this.canAct(verb)).onClick((): void => { this.act(verb); }).hoverEffect(HoverEffect.Auto)
   }
 

@@ -41,7 +41,7 @@ export struct DesktopMarketFactRow {
             Text(this.linkCode).key(this.factKey + 'Code').fontSize(Fs.CAPTION).lineHeight(20) // token-exempt: WebUI .facts code 12/20
               .fontFamily(this.codeFamily).fontColor($r('sys.color.font_primary'))
               .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(DESKTOP_RADIUS_XS)
-              .backgroundColor($r('app.color.workspace_panel'))
+              .backgroundColor($r('app.color.composer_selector_fill'))
               .constraintSize({ maxWidth: '100%' }).wordBreak(WordBreak.BREAK_ALL)
               .copyOption(CopyOptions.LocalDevice)
           }
@@ -51,7 +51,7 @@ export struct DesktopMarketFactRow {
           Text(this.factValue).key(this.factKey).fontSize(Fs.CAPTION).lineHeight(20) // token-exempt: WebUI .facts code 12/20
             .fontFamily(this.codeFamily).fontColor($r('sys.color.font_primary'))
             .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(Radius.XS)
-            .backgroundColor($r('app.color.workspace_panel'))
+            .backgroundColor($r('app.color.composer_selector_fill'))
             .constraintSize({ maxWidth: '100%' }).wordBreak(WordBreak.BREAK_ALL)
             .copyOption(CopyOptions.LocalDevice)
         }.layoutWeight(1).justifyContent(FlexAlign.End)

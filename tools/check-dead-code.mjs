@@ -189,12 +189,20 @@ function importedNames(stripped) {
     for (; cursor < match.index; cursor++) if (stripped[cursor] === '\n') line++;
     // 排除本导入里出现的同名原名、别名，保留同一行分号之后的真实引用。
     const locals = [];
+    const openBrace = match[0].indexOf('{') + 1;
+    let offset = 0;
     for (const raw of match[1].split(',')) {
+      const at = match[1].indexOf(raw, offset);
+      offset = at + raw.length;
       const spec = raw.trim().match(/^(?:type\s+)?([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/);
-      if (spec) locals.push(spec[2] ?? spec[1]);
+      if (!spec) continue;
+      const lead = raw.search(/\S/);
+      const nameOffset = openBrace + at + Math.max(0, lead);
+      const nameLine = line + (match[0].slice(0, nameOffset).match(/\n/g) ?? []).length;
+      locals.push({ name: spec[2] ?? spec[1], line, nameLine });
     }
     const counts = identifierCounts(match[0]);
-    for (const name of locals) out.push({ name, line, occurrences: counts.get(name) });
+    for (const local of locals) out.push({ name: local.name, line: local.line, nameLine: local.nameLine, occurrences: counts.get(local.name) });
   }
   return out;
 }
@@ -296,6 +304,10 @@ export function scanText(text) {
   // ① 零使用 import
   for (const imp of importedNames(stripped)) {
     if (uses.get(imp.name) === imp.occurrences) {
+      // 行内豁免：名字所在行尾部写 `dead-exempt: 理由` 即不判（多行导入逐名生效）。
+      // 需要它的场景：ArkUI 组件的 Attribute 类型只出现在编译器生成代码里，源码无显式引用。
+      const lineText = lines[(imp.nameLine ?? imp.line) - 1] ?? '';
+      if (lineText.includes('dead-exempt:')) continue;
       violations.push({ line: imp.line, name: imp.name, kind: '零使用 import' });
     }
   }
@@ -471,6 +483,19 @@ function selfTest() {
         '}'
       ],
       expect: ['1:Fake', '1:Str', '1:Escaped', '1:Unused', '4:orphan', '5:dead']
+    },
+    {
+      what: '声明行写 `dead-exempt:` 的零使用 import 不判，未豁免的仍命中（含多行 lazy 导入）',
+      lines: [
+        "import { Dead, Kept } from 'x'; // dead-exempt: 编译器生成代码引用",
+        'import lazy {',
+        '  FrameworkAttribute, // dead-exempt: ArkUI Attribute 类型',
+        '  StillDead',
+        "} from '@kit.ArkUI';",
+        "import { PlainDead } from 'y';",
+        'Kept();'
+      ],
+      expect: ['2:StillDead', '6:PlainDead']
     },
     {
       what: '仅真实 Watch 装饰器可保留成员，$ 不能截断标识符',

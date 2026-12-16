@@ -43,7 +43,8 @@ import { DesktopPluginItemProbeRequest, DesktopPluginManagerSlot, DESKTOP_PLUGIN
   DESKTOP_PLUGIN_MANAGER_SLOT_ITEM, DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
   DESKTOP_PLUGIN_MANAGER_SLOT_TAB } from './DesktopPluginManagerSlot';
 import { DesktopPluginVersionScan, emptyDesktopPluginVersionScanSnapshot } from './DesktopPluginVersionScan';
-import type { DesktopPluginRegistryAttempt, DesktopPluginVersionEntry, DesktopPluginVersionResult, DesktopPluginVersionScanSnapshot,
+import type { DesktopPluginRegistryAttempt, DesktopPluginVersionEntry, DesktopPluginVersionIncompatible,
+  DesktopPluginVersionRequirement, DesktopPluginVersionResult, DesktopPluginVersionScanSnapshot,
   DesktopPluginVersionTarget } from './DesktopPluginVersionScan';
 import { DESKTOP_MARKET_DETAIL_BACK_ID, desktopMarketInstalled, DesktopMarketInstalledAction,
   desktopMarketPresentedVersion, desktopMarketPrimaryUpdate,
@@ -446,6 +447,8 @@ export struct DesktopPluginsPane {
   private addedSource: string = '';
   @State private editSources: boolean = false;
   @State private marketError: ResourceStr = '';
+  /** True once the first `pluginMarket/listIndexes` read has settled (success or failure). */
+  @State private marketSourcesLoaded: boolean = false;
   @State private marketQuery: DesktopMarketQuery = emptyDesktopMarketQuery();
   private marketSearchComposing: boolean = false;
   private marketSearchFocused: boolean = false;
@@ -512,6 +515,7 @@ export struct DesktopPluginsPane {
   @State private pageInfoOpen: boolean = false;
   @State private versionInstalled: string = '';
   @State private versionOmitted: number = 0;
+  @State private versionFallbackHintOpen: boolean = false;
   @State private versionScanState: DesktopPluginVersionScanSnapshot = emptyDesktopPluginVersionScanSnapshot();
   private versionScan?: DesktopPluginVersionScan;
   private versionRead: number = 0;
@@ -1250,6 +1254,7 @@ export struct DesktopPluginsPane {
     const result = await host.call('pluginMarket/listIndexes');
     if (!this.active || this.host !== host || version !== this.marketSourcesRead) { return; }
     this.marketError = this.problemText(this.hostProblem(result));
+    this.marketSourcesLoaded = true;
     if (result.ok) {
       const sources: DesktopMarketSource[] = [];
       for (const item of desktopHostItems(result)) {
@@ -2194,6 +2199,7 @@ export struct DesktopPluginsPane {
     this.versionCheckedAt = 0;
     this.versionRegistry = undefined;
     this.versionOmitted = 0;
+    this.versionFallbackHintOpen = false;
   }
 
   private canCheckVersions(row: DesktopPluginRow): boolean {
@@ -2326,7 +2332,8 @@ export struct DesktopPluginsPane {
     DesktopPluginMaintenanceDialog({ model: this.maintenance, codeFamily: this.codeFamily,
       sourceName: this.maintenanceSourceName(),
       onClose: (): void => { this.closeMaintenance(); },
-      onConfirm: (): void => { this.confirmMaintenance(); } })
+      onConfirm: (): void => { this.confirmMaintenance(); },
+      onApproveBuilds: (): void => { this.approveMaintenanceBuilds(); } })
   }
 
   private updateSourceSpecLabel(spec: string): string {
@@ -2441,6 +2448,21 @@ export struct DesktopPluginsPane {
       const row = this.bundles.find((item: DesktopPluginRow): boolean => item.id === name);
       if (row !== undefined) { await this.listVersions(row); }
     }
+    if (this.tab === 'market') { this.searchMarket(false); }
+  }
+
+  /** WebUI `UpdateDialog.onApproveBuilds`: allow the failed target's install scripts and rerun the update. */
+  private async approveMaintenanceBuilds(): Promise<void> {
+    if (!this.canManageCatalog() || this.maintenance.phase !== 'done' ||
+      this.maintenance.pendingBuilds.length === 0) { return; }
+    const name = this.maintenance.name;
+    if (!await this.maintenance.approveBuilds() || !this.active) { return; }
+    if (this.versionOwner === name &&
+      (this.maintenance.application === 'applied' || this.maintenance.application === 'restart-required')) {
+      this.resetVersions();
+    }
+    await this.refresh();
+    if (!this.active) { return; }
     if (this.tab === 'market') { this.searchMarket(false); }
   }
 
@@ -2748,12 +2770,16 @@ export struct DesktopPluginsPane {
   }
 
   @Builder
-  private CardTag(label: Resource, color: Resource) {
-    // WebUI `Tag` 默认 neutral（`Tag.module.css:4-52`）：药丸 + 18 高 + 左右 7 + 11/17/500。
-    // 此前是 10 号纯文本，与列表里的状态签不是同一形状。
+  private CardTag(label: Resource, color: Resource, info: boolean) {
+    // WebUI `Tag`（`Tag.module.css:5-43`）：药丸 + 18 高 + 左右 7 + 11/17/500；
+    // info 档底为 state-business-primary 10% tint，neutral 档为 bg-module-platform。
+    // 缺失/未安装调用点按 WebUI 默认 Tag tone=outline：透明底 + l4 描边 + tertiary。
     Text(label).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
-      .fontWeight(FontWeight.Medium).fontColor(color).height(18).padding({ left: 7, right: 7 })
-      .borderRadius(Radius.PILL).backgroundColor($r('app.color.workspace_selection'))
+      .fontWeight(FontWeight.Medium).fontColor(info ? color : $r('sys.color.font_tertiary'))
+      .height(18).padding({ left: 7, right: 7 })
+      .borderRadius(Radius.PILL)
+      .backgroundColor(info ? $r('app.color.desktop_state_business_background') : Color.Transparent)
+      .border({ width: info ? 0 : 0.5, color: info ? Color.Transparent : $r('app.color.desktop_hairline_l4') })
       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
   }
 
@@ -2770,7 +2796,7 @@ export struct DesktopPluginsPane {
         $r('app.string.desktop_plugin_list_not_running') : $r('app.string.desktop_plugin_list_problem'))
         .key((detail ? 'desktopPluginDetailStatus-' : 'desktopPluginCardStatus-') + row.id)
         .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontWeight(FontWeight.Medium)
-        .fontColor($r('app.color.desktop_state_error_primary')).backgroundColor($r('app.color.desktop_state_error_background'))
+        .fontColor($r('app.color.desktop_state_error_primary')).backgroundColor($r('app.color.desktop_state_error_background_strong'))
         .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
     }
   }
@@ -2893,7 +2919,7 @@ export struct DesktopPluginsPane {
               DesktopPluginArtwork({ icon: row.artwork, packageName: row.id })
             }.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)
               .key('desktopPluginBundleArtwork-' + row.id)
-              .border({ width: 0.5, color: $r('app.color.workspace_border') })
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             Column({ space: 4 }) {
               // WebUI PluginManagerPage.module.css:435-441 `.titleRow{gap:8px}`；原 6 → 8。
               Row({ space: 8 }) {
@@ -2901,18 +2927,20 @@ export struct DesktopPluginsPane {
                   .fontColor($r('sys.color.font_primary'))
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
                 if (row.beta) {
-                  this.CardTag($r('app.string.desktop_plugin_list_experimental_tag'), $r('sys.color.brand'))
+                  // WebUI 列表实验标签 = `Tag tone="info"`（`PluginManagerPage.tsx` → `Tag.module.css`）。
+                  this.CardTag($r('app.string.desktop_plugin_list_experimental_tag'),
+                    $r('app.color.desktop_state_business_primary'), true)
                 }
                 this.BundleStatus(row, false)
                 if (row.availability === 'missing') {
                   this.CardTag(row.installed ? $r('app.string.desktop_plugin_list_missing_files') :
-                    $r('app.string.desktop_plugin_list_not_installed'), $r('sys.color.font_secondary'))
+                    $r('app.string.desktop_plugin_list_not_installed'), $r('sys.color.font_secondary'), false)
                 }
                 if (this.hasAvailableUpdate(row)) {
                   Text($r('app.string.desktop_plugin_updates_badge')).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
-                    .fontWeight(FontWeight.Medium).fontColor($r('sys.color.brand')).height(18)
+                    .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_business_primary')).height(18)
                     .padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
-                    .backgroundColor($r('app.color.workspace_selection'))
+                    .backgroundColor($r('app.color.desktop_state_business_background'))
                     .key('desktopPluginAvailableUpdate-' + row.id)
                 }
               }.width('100%')
@@ -3022,7 +3050,7 @@ export struct DesktopPluginsPane {
           this.BundleCards('mine')
         }.key('desktopPluginGroupInstalled').width('100%').alignItems(HorizontalAlign.Start)
       }
-      if (this.canManageCatalog() && !this.catalogBusy && desktopPluginTextEmpty(this.catalogError) &&
+      if (this.canManageCatalog() && !this.catalogBusy && !this.catalogUnavailable && desktopPluginTextEmpty(this.catalogError) &&
         this.basicScopes.length === 0 && this.bundleCards.more.length === 0 &&
         this.bundleCards.mine.length === 0) {
         Text($r('app.string.desktop_plugin_list_empty')).fontColor($r('sys.color.font_secondary'))
@@ -3234,7 +3262,8 @@ export struct DesktopPluginsPane {
       .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
       .fontColor(warn ? $r('app.color.desktop_state_warn_label') :
         (outlined ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary')))
-      .backgroundColor(warn ? $r('app.color.desktop_approval_warning_background') : $r('app.color.workspace_canvas'))
+      .backgroundColor(warn ? $r('app.color.desktop_surface_warn_tint') :
+        (outlined ? Color.Transparent : $r('app.color.composer_selector_fill')))
       .border({ width: outlined ? 0.5 : 0, color: $r('app.color.desktop_hairline_l4') })
   }
 
@@ -3269,31 +3298,32 @@ export struct DesktopPluginsPane {
         .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
     }
     if (this.canCheckVersions(row)) { this.VersionSectionHead(row) }
-    if (this.versionChecking && this.versionProbe?.name === row.id) {
-      Row({ space: 8 }) {
-        LoadingProgress().width(16).height(16).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_versions_checking')).key('desktopPluginVersionsChecking')
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-      }.width('100%')
-    }
-    if (this.versionOwner === row.id) {
-      if (!this.versionListed) {
+    if (this.canCheckVersions(row) && (this.versionSummaryChecking() || this.versionOwner === row.id)) {
+      if (this.versionOwner === row.id && !this.versionListed) {
         this.VersionFailure(row)
-      } else if (this.versions.length > 0) {
-        // WebUI dsh-client-ui-plugin-manager/src/client/PluginManagerPage.module.css:1878-1885
-        // `.versionPanel{border:0.5px settings-card-stroke;border-radius:xl(20);background:settings-card-fill;
-        // overflow:hidden}`：原生 r12 → 20，卡片填充按 `base.css:32-33` 的映射取
-        // `desktop_surface_layer2`（bg-layer-2）+ `desktop_hairline_l4`（border-l4）。
+      } else {
+        // WebUI `versions.tsx:270-320`：checking / 最新 / 可更新 / 不可安装全部包在同一个
+        // `.versionPanel`（0.5 border-l4、radius-xl 20、bg-layer-2、clip）。
         Column() {
-          this.VersionSummary()
-          if (this.versionExpanded) { this.VersionRows(row) }
+          if (this.versionOwner === row.id && this.versionListed && this.versions.length > 0) {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) { this.VersionSummary() }
+              .key('desktopPluginVersionSummaryToggle').width('100%').padding(0).borderRadius(0)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .backgroundColor(this.versionExpanded ? $r('app.color.composer_selector_fill') : Color.Transparent)
+              .accessibilitySelected(this.versionExpanded)
+              .onClick((): void => { if (this.versions.length > 0) { this.toggleVersionList(); } })
+              .hoverEffect(HoverEffect.Auto)
+          } else {
+            this.VersionSummary()
+          }
+          if (this.versionOwner === row.id && this.versionListed && this.versions.length > 0 && this.versionExpanded) {
+            this.VersionRows(row)
+          }
         }.width('100%').borderRadius(Radius.XL).border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
           // WebUI `.versionPanel` 的 `settings-card-fill` / `settings-card-stroke`
           // （`base.css:32-33`）就是 `bg-layer-2` / `border-l4`，不是 `workspace_panel`（亮 #F4F5F6）
           // 配 `workspace_border`。续七十四的亮色实测也正是「亮档卡面 #FFFFFF + 1 设备像素描边」。
           .backgroundColor($r('app.color.desktop_surface_layer2')).clip(true)
-      } else {
-        this.VersionRows(row)
       }
     }
   }
@@ -3326,7 +3356,7 @@ export struct DesktopPluginsPane {
         Stack() {
           Image($r('app.media.dsh_dock_close_danger')).width(14).height(14).supportSvg2(true).draggable(false)
             .fillColor($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
-        }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor($r('app.color.desktop_state_error_background'))
+        }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor($r('app.color.desktop_state_error_background_strong'))
         Column({ space: 2 }) {
           Text(this.versionFailureProblem === 'network' ? $r('app.string.desktop_plugin_versions_failed_network') :
             $r('app.string.desktop_plugin_versions_failed_other')).key('desktopPluginVersionFailureTitle')
@@ -3351,7 +3381,7 @@ export struct DesktopPluginsPane {
         Button($r('app.string.desktop_plugin_authority_retry'),
           { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginVersionFailureRetry').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .enabled(!this.busy && !this.versionChecking && this.maintenance.phase !== 'running')
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.listVersions(row, true); }).hoverEffect(HoverEffect.Auto)
@@ -3368,7 +3398,7 @@ export struct DesktopPluginsPane {
                 Text(this.versionAttemptProblem(attempt.problem)).key('desktopPluginVersionAttemptProblem-' + index)
                   .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).height(18).padding({ left: 7, right: 7 })
                   .borderRadius(Radius.PILL).fontColor($r('app.color.desktop_state_error_primary'))
-                  .backgroundColor($r('app.color.desktop_state_error_background'))
+                  .backgroundColor($r('app.color.desktop_state_error_background_strong'))
               }
             }.width('100%')
             if (attempt.reason !== undefined) {
@@ -3398,135 +3428,238 @@ export struct DesktopPluginsPane {
       .onClick((): void => { this.offerRegistryUpdate(row, version, true); }).hoverEffect(HoverEffect.Auto)
   }
 
+  /** WebUI `versions.tsx` `publishedDate`: local-calendar `YYYY-MM-DD` from the Host ISO timestamp. */
+  private publishedDate(value: string | undefined): string {
+    if (value === undefined || value.length === 0) { return ''; }
+    const day = new Date(value);
+    if (Number.isNaN(day.getTime())) { return ''; }
+    const pad = (number: number): string => number < 10 ? '0' + String(number) : String(number);
+    return String(day.getFullYear()) + '-' + pad(day.getMonth() + 1) + '-' + pad(day.getDate());
+  }
+
+  private versionByNumber(version: string): DesktopPluginVersionEntry | undefined {
+    return this.versions.find((entry: DesktopPluginVersionEntry): boolean => entry.version === version);
+  }
+
+  private versionPeers(incompatible: DesktopPluginVersionIncompatible): string {
+    return incompatible.requirements.map((item: DesktopPluginVersionRequirement): string =>
+      item.range.length > 0 ? item.name + ' ' + item.range : item.name).join(', ');
+  }
+
+  /** WebUI `versions.tsx` `needsDsh`: peers map rendered as `name range`, joined by comma. */
+  private versionIncompatibleNote(version: DesktopPluginVersionEntry): ResourceStr {
+    const incompatible = version.incompatible;
+    if (incompatible === undefined) { return ''; }
+    const peers = this.versionPeers(incompatible);
+    if (peers === '') { return $r('app.string.desktop_plugin_maintenance_incompatible'); }
+    return incompatible.runtimeVersion !== '' ?
+      $r('app.string.desktop_plugin_market_detail_compatibility', peers, incompatible.runtimeVersion) :
+      peers;
+  }
+
+  /** WebUI `versions.tsx` `note`: incompatible → not-bundle → deprecated, in that order. */
+  private versionNote(version: DesktopPluginVersionEntry): ResourceStr {
+    if (version.incompatible !== undefined) { return this.versionIncompatibleNote(version); }
+    if (!version.bundle) { return $r('app.string.desktop_plugin_bundle_error_not_bundle'); }
+    if (version.deprecated !== undefined) {
+      return version.deprecated.length > 0 ? version.deprecated : $r('app.string.desktop_plugin_maintenance_deprecated');
+    }
+    return '';
+  }
+
+  private versionNoteWarn(version: DesktopPluginVersionEntry): boolean {
+    return version.installable && version.deprecated !== undefined;
+  }
+
+  private versionSummaryBlocked(): DesktopPluginVersionEntry | undefined {
+    return this.versions.find((entry: DesktopPluginVersionEntry): boolean =>
+      !entry.prerelease && entry.incompatible !== undefined);
+  }
+
+  private versionFallbackHint(): ResourceStr {
+    const first = this.versionAttempts.length > 1 ? this.versionAttempts[0] : undefined;
+    return first === undefined ? '' :
+      $r('app.string.desktop_plugin_versions_fallback_hint', this.versionRegistryName(first.registry));
+  }
+
+  @Builder
+  private VersionFallbackHint() {
+    Text(this.versionFallbackHint()).key('desktopPluginVersionFallbackHint')
+      .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')) // token-exempt: WebUI parity lineHeight
+      .constraintSize({ maxWidth: 260 }).padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.workspace_panel'))
+  }
+
+  private versionSummaryChecking(): boolean {
+    return this.versionChecking || this.versionOwner !== this.detailName;
+  }
+
   @Builder
   private VersionSummary() {
-    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: 12 }) {
+    Row({ space: 12 }) {
+      if (this.versionSummaryChecking()) {
+        // WebUI `versions.tsx:271-274` checking 态：32 圆内 ongoing dot +「正在检查版本」，无副文案。
+        Stack() {
+          LoadingProgress().width(14).height(14).color($r('sys.color.font_secondary')).accessibilityLevel('no')
+        }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor($r('app.color.composer_selector_fill'))
+          .key('desktopPluginVersionsChecking')
+      } else {
         Stack() {
           if (this.recommendedVersion) {
             Image($r('app.media.dsh_session_download')).width(14).height(14).supportSvg2(true)
-              .fillColor($r('sys.color.brand')).draggable(false).accessibilityLevel('no')
+              .fillColor($r('app.color.desktop_state_business_primary')).draggable(false).accessibilityLevel('no')
           } else if (this.versions.length === 0) {
             Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
               .fillColor($r('app.color.desktop_state_success_primary')).draggable(false).accessibilityLevel('no')
           } else {
             Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-              .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no')
+              .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no')
           }
           // WebUI `versions.tsx:64-65` + `PluginManagerPage.module.css:2011-2039`：`versionGlyph` 是
-          // 32×32 圆形（`border-radius:50%`），底色 / 图标随 tone 走语义色。原生此前是 16 圆角方底、
-          // 无图标色。
-        }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor(this.versions.length > 0 &&
-          !this.recommendedVersion ? $r('app.color.desktop_approval_warning_background') : $r('app.color.workspace_selection'))
-        Column({ space: 2 }) {
-          Text(this.recommendedVersion ? $r('app.string.desktop_plugin_versions_available', this.recommendedVersion) :
-            (this.versions.length === 0 ? $r('app.string.desktop_plugin_versions_latest') :
-              $r('app.string.desktop_plugin_versions_none_installable')))
-            .fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium).width('100%') // token-exempt: WebUI parity lineHeight
-            .fontColor($r('sys.color.font_primary'))
-          if (!desktopPluginTextEmpty(this.versionSummarySub())) {
-            Text(this.versionSummarySub()).key('desktopPluginVersionSummarySub')
-              .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: WebUI parity lineHeight
-          }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (this.versions.length > 0) {
+          // 32×32 圆形（`border-radius:50%`），底色 / 图标随 tone 走语义色：info / success 10% tint、
+          // warn 12% tint。
+        }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor(this.recommendedVersion ?
+          $r('app.color.desktop_state_business_background') : this.versions.length === 0 ?
+            $r('app.color.desktop_state_success_background') : $r('app.color.desktop_surface_warn_tint'))
+      }
+      Column({ space: 2 }) {
+        Text(this.versionSummaryTitle())
+          .fontSize(Fs.SECONDARY).lineHeight(20).fontWeight(FontWeight.Medium).width('100%') // token-exempt: WebUI parity lineHeight
+          .fontColor($r('sys.color.font_primary'))
+        if (!desktopPluginTextEmpty(this.versionSummarySub())) {
+          Text(this.versionSummarySub()).key('desktopPluginVersionSummarySub')
+            .fontSize(12.5).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: WebUI .versionSummarySub 12.5/18
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (!this.versionSummaryChecking() && this.versions.length > 0) {
+        Row({ space: 8 }) {
           Text(this.versionExpanded ? $r('app.string.desktop_plugin_versions_collapse') :
             $r('app.string.desktop_plugin_versions_newer_count', String(this.versions.length)))
-            .key('desktopPluginVersionSummaryLabel').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+            .key('desktopPluginVersionSummaryLabel').fontSize(12.5).lineHeight(18) // token-exempt: WebUI .versionSummaryEnd 12.5/18
+            .fontColor($r('sys.color.font_secondary'))
           Image(this.versionExpanded ? $r('app.media.dsh_queue_chevron_up_outline') : $r('app.media.dsh_queue_chevron_down_outline'))
             .width(13).height(13).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }
-      }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
-    }.key('desktopPluginVersionSummaryToggle').width('100%').padding(0).borderRadius(0)
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .backgroundColor(this.versionExpanded ? $r('app.color.desktop_surface_layer3') : Color.Transparent)
-      .accessibilitySelected(this.versionExpanded)
-      .onClick((): void => { if (this.versions.length > 0) { this.toggleVersionList(); } }).hoverEffect(HoverEffect.Auto)
+        }.alignItems(VerticalAlign.Center)
+      }
+    }.width('100%').constraintSize({ minHeight: 64 }).padding({ left: 16, right: 16, top: 12, bottom: 12 })
+  }
+
+  private versionSummaryTitle(): ResourceStr {
+    if (this.versionSummaryChecking()) { return $r('app.string.desktop_plugin_versions_checking'); }
+    if (this.recommendedVersion) {
+      return $r('app.string.desktop_plugin_versions_available', this.recommendedVersion);
+    }
+    if (this.versions.length === 0) { return $r('app.string.desktop_plugin_versions_latest'); }
+    if (this.versionSummaryBlocked() !== undefined) {
+      return $r('app.string.desktop_plugin_maintenance_incompatible');
+    }
+    return $r('app.string.desktop_plugin_versions_none_installable');
   }
 
   private versionSummarySub(): ResourceStr {
-    if (this.recommendedVersion) { return ''; }
+    if (this.versionSummaryChecking()) { return ''; }
+    if (this.recommendedVersion) {
+      const date = this.publishedDate(this.versionByNumber(this.recommendedVersion)?.publishedAt);
+      return date === '' ? '' : this.marketText($r('app.string.desktop_plugin_market_fact_published')) + ' ' + date;
+    }
     if (this.versions.length === 0) {
       return this.versionCheckedAt > 0 ?
         $r('app.string.desktop_plugin_versions_checked_at', this.checkedTimeLabel()) : '';
     }
+    const blocked = this.versionSummaryBlocked();
+    if (blocked !== undefined) { return this.versionIncompatibleNote(blocked); }
     return $r('app.string.desktop_plugin_versions_none_installable_detail');
   }
 
   @Builder
   private VersionRows(row: DesktopPluginRow) {
     Column() {
-      if (!desktopPluginTextEmpty(this.versionStatus) && this.versions.length === 0) {
-        Text(this.versionStatus).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-      }
       ForEach(this.visibleVersions(), (version: DesktopPluginVersionEntry, index: number): void => {
-        // WebUI PluginManagerPage.module.css:2003-2011 `.versionRow{padding:12px 0;gap:16px;min-height:28px;
-        // border-bottom:0.5px border-l2}`，:2013-2015 `.versionRow:last-child{border-bottom:0}`。
+        // WebUI `PluginManagerPage.module.css:2087-2154` `.versionRow` grid：main / date / action(56)，
+        // gap 16、padding 12 0、min-height 28、border-bottom 0.5 border-l2。
         Row({ space: 16 }) {
-          Column({ space: 4 }) {
+          Column({ space: 2 }) {
             Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-              space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
-              Text(version.version).key('desktopPluginListedVersion-' + version.version).fontSize(Fs.SECONDARY)
-                .lineHeight(20).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')) // token-exempt: WebUI parity lineHeight
+              space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+              Text(version.version).key('desktopPluginListedVersion-' + version.version).fontSize(Fs.COMPACT)
+                .lineHeight(20).fontWeight(FontWeight.Medium).fontFamily(this.codeFamily) // token-exempt: WebUI .versionNumber 13/20 等宽
+                .fontColor(version.installable ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+              ForEach(version.tags, (tag: string): void => {
+                // WebUI `versions.tsx` 把 dist-tag 渲染为 `Tag tone="outline"`（`Tag.module.css:18-21`）。
+                Text(tag).key('desktopPluginVersionTag-' + version.version + '-' + tag)
+                  .fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+                  .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_tertiary'))
+                  .padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
+                  .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+              }, (tag: string): string => tag)
               if (version.prerelease) {
                 this.VersionPill($r('app.string.desktop_plugin_versions_prerelease_tag'), true, false)
               }
               if (version.deprecated !== undefined) {
-                this.VersionPill(version.deprecated || $r('app.string.desktop_plugin_versions_deprecated_tag'), false, true)
+                // WebUI：弃用药丸固定为「已弃用」warning Tag，弃用说明单独落在 versionNote。
+                this.VersionPill($r('app.string.desktop_plugin_versions_deprecated_tag'), false, true)
               }
-              if (!version.installable) {
+              if (version.incompatible !== undefined) {
                 this.VersionPill($r('app.string.desktop_plugin_maintenance_incompatible'), false, true)
               }
             }.width('100%')
-            if (!version.installable) {
-              Text($r('app.string.desktop_plugin_maintenance_incompatible')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
-                .fontColor($r('sys.color.font_secondary'))
-            } else if (version.deprecated !== undefined) {
-              Text(version.deprecated || $r('app.string.desktop_plugin_maintenance_deprecated')).fontSize(Fs.CAPTION)
-                .lineHeight(18).fontColor($r('app.color.desktop_state_warn_label')) // token-exempt: WebUI parity lineHeight
+            if (!desktopPluginTextEmpty(this.versionNote(version))) {
+              Text(this.versionNote(version)).key('desktopPluginVersionNote-' + version.version)
+                .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .versionNote 12/18
+                .fontColor(this.versionNoteWarn(version) ? $r('app.color.desktop_state_warn_label') :
+                  $r('sys.color.font_secondary'))
             }
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          if (version.installable && version.version !== this.versionInstalled) {
-            // WebUI versions.tsx:366-372：outline sm「更新」（更新到 version），ghost sm 仅留给
-            // `update.compatibility.exempted`（原生无豁免态）。此前推荐版本是 primary，其余是
-            // 无边框文本 + 动态文案「更新到 X / 更新」。
-            if (version.prerelease || version.deprecated !== undefined) {
-              Button($r('app.string.desktop_plugin_versions_update'),
-                { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-                .key('desktopPluginUpdateVersion-' + version.version)
-                .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-                .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-                .accessibilityText($r('app.string.desktop_plugin_versions_update_label', version.version))
-                .focusBox(desktopFocusBox()).focusOnTouch(false)
-                .enabled(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-                .onClick((): void => { this.offerRegistryUpdate(row, version.version); }).hoverEffect(HoverEffect.Auto)
-            } else {
-              Button($r('app.string.desktop_plugin_versions_update'),
-                { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-                .key('desktopPluginUpdateVersion-' + version.version)
-                .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-                .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
-                .border({ width: 0.5, color: $r('app.color.workspace_border') })
-                .accessibilityText($r('app.string.desktop_plugin_versions_update_label', version.version))
-                .focusBox(desktopFocusBox()).focusOnTouch(false)
-                .enabled(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-                .onClick((): void => { this.offerRegistryUpdate(row, version.version); }).hoverEffect(HoverEffect.Auto)
-            }
+          if (this.publishedDate(version.publishedAt) !== '') {
+            // WebUI `PluginManagerPage.module.css:2141-2147` `.versionDate{12.5/18;label-tertiary}`。
+            Text(this.publishedDate(version.publishedAt)).key('desktopPluginListedVersionDate-' + version.version)
+              .fontSize(12.5).lineHeight(18).fontColor($r('sys.color.font_tertiary')) // token-exempt: WebUI .versionDate 12.5/18
+              .flexShrink(0)
           }
-        }.width('100%').padding({ top: 12, bottom: 12 })
+          Row() {
+            if (version.installable && version.version !== this.versionInstalled) {
+              // WebUI versions.tsx:366-372：outline sm「更新」（更新到 version），ghost sm 仅留给
+              // `update.compatibility.exempted`（原生无豁免态）。此前推荐版本是 primary，其余是
+              // 无边框文本 + 动态文案「更新到 X / 更新」。
+              if (version.prerelease || version.deprecated !== undefined) {
+                Button($r('app.string.desktop_plugin_versions_update'),
+                  { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+                  .key('desktopPluginUpdateVersion-' + version.version)
+                  .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+                  .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+                  .accessibilityText($r('app.string.desktop_plugin_versions_update_label', version.version))
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .enabled(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
+                  .onClick((): void => { this.offerRegistryUpdate(row, version.version); }).hoverEffect(HoverEffect.Auto)
+              } else {
+                Button($r('app.string.desktop_plugin_versions_update'),
+                  { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+                  .key('desktopPluginUpdateVersion-' + version.version)
+                  .height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+                  .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
+                  .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+                  .accessibilityText($r('app.string.desktop_plugin_versions_update_label', version.version))
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .enabled(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
+                  .onClick((): void => { this.offerRegistryUpdate(row, version.version); }).hoverEffect(HoverEffect.Auto)
+              }
+            }
+          }.width(56).flexShrink(0).justifyContent(FlexAlign.End)
+        }.width('100%').constraintSize({ minHeight: 28 }).padding({ top: 12, bottom: 12 })
           .border({ width: { bottom: index < this.visibleVersions().length - 1 ? 0.5 : 0 },
-            color: $r('app.color.workspace_border') })
+            color: $r('app.color.desktop_hairline_l2') })
       }, (version: DesktopPluginVersionEntry): string => version.version)
       if (this.versionListed) {
         // 已安装版本行与上面的版本行同属 `.versionRow` 族（PluginManagerPage.module.css:2003-2011：
         // padding 12px 0 / gap 16）；它排在列表末位，不再补分隔线。
         Row({ space: 16 }) {
-          Text(this.versionInstalled).key('desktopPluginInstalledVersion').fontSize(Fs.SECONDARY)
+          Text(this.versionInstalled).key('desktopPluginInstalledVersion').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .versionNumber 13/20
+            .fontWeight(FontWeight.Medium).fontFamily(this.codeFamily)
           // 状态标签按 WebUI 的 .statusTag 定形（PluginManagerPage.module.css:339：
           // height 18 / padding 0 7 / font-size 10），圆角取通用 Tag 的药丸 999；
           // 此前 12 号 + 上下 3 + 圆角 6，是方角小签，和下面的版本行不在一个尺度上。
           Text($r('app.string.desktop_plugin_versions_installed_tag')).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE)
-            .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))
+            .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.composer_selector_fill'))
             .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
         }.width('100%').padding({ top: 12, bottom: 12 })
       }
@@ -3536,7 +3669,8 @@ export struct DesktopPluginsPane {
       }
       if (this.versionListed) {
         // WebUI versions.tsx:377-390 `.versionMeta`：安装源 + 检查时间 + 备选源标签，右侧留给预发布开关。
-        Row({ space: 16 }) {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(24), cross: LengthMetrics.vp(8) } }) {
           Row({ space: 4 }) {
             Text($r('app.string.desktop_plugin_versions_registry')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
               .fontColor($r('sys.color.font_tertiary'))
@@ -3545,7 +3679,14 @@ export struct DesktopPluginsPane {
               .copyOption(CopyOptions.LocalDevice)
           }
           if (this.versionAttempts.length > 1) {
-            this.VersionPill($r('app.string.desktop_plugin_versions_fallback_tag'), true, true)
+            // WebUI `<Tag title={fallbackHint}>`：首个 registry 失败改走备选源；悬停用轻量 popup 近似 tooltip。
+            Row() {
+              this.VersionPill($r('app.string.desktop_plugin_versions_fallback_tag'), true, true)
+            }.onHover((hovered: boolean): void => { this.versionFallbackHintOpen = hovered; })
+              .bindPopup(this.versionFallbackHintOpen, {
+                builder: (): void => { this.VersionFallbackHint(); }, placement: Placement.Bottom,
+                enableArrow: true, autoCancel: false, focusable: false, mask: false
+              })
           }
           if (this.versionCheckedAt > 0) {
             Row({ space: 4 }) {
@@ -3564,11 +3705,15 @@ export struct DesktopPluginsPane {
                 .onChange((shown: boolean): void => { this.showPrereleases = shown; })
               Text($r('app.string.desktop_plugin_versions_show_prereleases')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
                 .onClick((): void => { this.showPrereleases = !this.showPrereleases; })
-            }.alignItems(VerticalAlign.Center)
+            }.flexGrow(1).justifyContent(FlexAlign.End).alignItems(VerticalAlign.Center)
+          } else {
+            Blank().flexGrow(1)
           }
-        }.width('100%').alignItems(VerticalAlign.Center)
+        }.width('100%').padding({ top: 12, bottom: 12 })
+          .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').padding({ left: 16, right: 16 }).alignItems(HorizontalAlign.Start)
+      .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
   }
 
   private settingsBasicCardId(scope: string): string {
@@ -4195,7 +4340,7 @@ export struct DesktopPluginsPane {
           // WebUI 的卡片图标是 48×48 + radius-lg(16)（PluginManagerPage.module.css 的 .cardIcon）；
           // 详情头此前是 12，与列表卡片头（已 16）不是同一个圆角。
           .width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)
-          .border({ width: 0.5, color: $r('app.color.workspace_border') }).key('desktopPluginDetailArtwork-' + this.detailName)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).key('desktopPluginDetailArtwork-' + this.detailName)
         if (row !== undefined) { this.BundleDetailActions(row) }
       }.key('desktopPluginDetailHead').width('100%')
       // 详情头的第三方动作：stock 动作行里混有更新 / 卸载 / 开关，这里只放行该槽出口。
@@ -4210,20 +4355,31 @@ export struct DesktopPluginsPane {
             // 同 .statusTag：18 高 / 左右 7 / 10 号 / 圆角 999（此前 11 号 + 上下 2 + 圆角 5）。
             Text($r('app.string.desktop_plugin_detail_version', row.version)).key('desktopPluginDetailVersion')
               .fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).borderRadius(Radius.PILL)
-              .backgroundColor($r('app.color.workspace_panel')).height(18).padding({ left: 7, right: 7 })
+              .backgroundColor($r('app.color.composer_selector_fill')).height(18).padding({ left: 7, right: 7 })
           }
           if (row.beta) {
+            // WebUI `PluginManagerPage.tsx:881`：详情标题行 `Tag tone="info"`（11/17/500、18 高、左右 7、10% tint）。
             Text($r('app.string.desktop_plugin_list_experimental_tag')).key('desktopPluginDetailBeta')
-              .fontSize(Fs.MICRO).fontColor($r('sys.color.brand'))
+              .fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .fontColor($r('app.color.desktop_state_business_primary'))
+              .backgroundColor($r('app.color.desktop_state_business_background'))
+              .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
           }
           this.BundleStatus(row, true)
           if (row.availability === 'missing') {
             Text(row.installed ? $r('app.string.desktop_plugin_list_missing_files') : $r('app.string.desktop_plugin_list_not_installed'))
-              .key('desktopPluginDetailMissing').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+              .key('desktopPluginDetailMissing').fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .fontColor($r('sys.color.font_tertiary')).backgroundColor(Color.Transparent)
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+              .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
           }
           if (this.hasAvailableUpdate(row)) {
+            // WebUI `PluginManagerPage.tsx:884`：`Tag tone="info"`。
             Text($r('app.string.desktop_plugin_updates_badge')).key('desktopPluginDetailAvailableUpdate')
-              .fontSize(Fs.MICRO).fontColor($r('sys.color.brand'))
+              .fontSize(Fs.MICRO).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: WebUI Tag 11/17
+              .fontColor($r('app.color.desktop_state_business_primary'))
+              .backgroundColor($r('app.color.desktop_state_business_background'))
+              .height(18).padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
           }
         }
         if (row?.enabled === true && this.connectorAccounts.byBundle(this.detailName)?.badge) {
@@ -4416,7 +4572,6 @@ export struct DesktopPluginsPane {
       listingTitle: this.marketDetailListingTitle(),
       categoryTitle: this.marketDetailCategoryTitle(),
       labelTitles: this.marketDetailLabelTitles(),
-      installed: this.marketBundle(getString(this.marketDetail, 'name') ?? '')?.installed ?? false,
       installedVersion: this.marketBundle(getString(this.marketDetail, 'name') ?? '')?.version ?? '',
       canOpenInstalled: this.marketBundle(getString(this.marketDetail, 'name') ?? '') !== undefined,
       canUpdateInstalled: this.canUpdateMarketBundle(this.marketBundle(getString(this.marketDetail, 'name') ?? '')),
@@ -4719,7 +4874,7 @@ export struct DesktopPluginsPane {
         .nextFocus(this.marketToolbarFocus(MARKET_SOURCE_BUTTON_ID))
         .constraintSize({ maxWidth: MARKET_SOURCE_TRIGGER_WIDTH, minHeight: 36 })
         .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-        .accessibilityText($r('app.string.desktop_plugin_discover_source'))
+        .accessibilityText($r('app.string.desktop_plugin_discover_market_menu', this.selectedMarketSourceName() ?? ''))
         .accessibilityDescription(this.selectedMarketSourceName() ?? '')
         .enabled(!this.busy && this.sources.length > 0)
         .onFocus((): void => { this.marketSourceFocused = true; this.syncMarketSourceHint(); })
@@ -4806,6 +4961,7 @@ export struct DesktopPluginsPane {
         .accessibilityLevel('no').draggable(false)
       TextInput({ text: this.marketQuery.text, placeholder: $r('app.string.desktop_plugin_discover_search') })
         .key(MARKET_SEARCH_ID).id(MARKET_SEARCH_ID).nextFocus(this.marketToolbarFocus(MARKET_SEARCH_ID))
+        .accessibilityText($r('app.string.desktop_plugin_discover_search'))
         .fontSize(Fs.COMPACT).layoutWeight(1).height(36).backgroundColor(Color.Transparent)
         .enabled(this.source.length > 0)
         .onChange((value: string, preview?: PreviewText): void => {
@@ -4986,7 +5142,7 @@ export struct DesktopPluginsPane {
           .accessibilityText($r('app.string.desktop_plugin_discover_source_remove', row.url))
           .enabled(!this.busy && desktopPluginTextEmpty(this.marketError)).onClick((): void => { this.removeSource(row.url); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
-      Divider().strokeWidth(0.5).color($r('app.color.workspace_border'))
+      Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l3'))
     }.width('100%').padding({ bottom: 8 })
   }
 
@@ -4995,12 +5151,12 @@ export struct DesktopPluginsPane {
   private MarketSourceTrustNotice() {
     Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-        .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+        .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
       Text($r('app.string.desktop_plugin_discover_sources_trust')).fontSize(Fs.CAPTION).lineHeight(18)
         .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
     }.key('desktopPluginMarketSourceTrust').width('100%').padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(Radius.M).alignItems(VerticalAlign.Top)
-      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   @Builder
@@ -5047,6 +5203,27 @@ export struct DesktopPluginsPane {
    * 页面给出的是 stock `DiscoverSection` 自己渲染的列表 / 搜索 / 安装控件；不可隔离
    * （管理器未启用、页签未注册、面板缺失）时退回下面的原生市场页（同一份数据口径）。
    */
+  /** WebUI `ListSkeleton`（`DiscoverSection.tsx:425-441`）：4 张占位卡，48 图标 + 12 高标题/描述条。 */
+  @Builder
+  private DiscoverSkeleton(label: Resource, key: string) {
+    Column({ space: 2 }) {
+      ForEach([0, 1, 2, 3], (index: number): void => {
+        Row({ space: 14 }) {
+          Text('').width(48).height(48).borderRadius(Radius.L).accessibilityLevel('no')
+            // 近似令牌见详情骨架注释（`--dsw-alias-bg-skeleton`）。
+            .backgroundColor($r('app.color.desktop_hairline_l1'))
+          Column({ space: 4 }) {
+            Text('').width('60%').constraintSize({ maxWidth: 144 }).height(12).borderRadius(Radius.XS)
+              .backgroundColor($r('app.color.desktop_hairline_l1'))
+            Text('').width('85%').constraintSize({ maxWidth: 280 }).height(12).borderRadius(Radius.XS)
+              .backgroundColor($r('app.color.desktop_hairline_l1'))
+          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ top: 8, bottom: 8, right: 8 })
+      }, (index: number): string => key + '-' + index)
+    }.key(key).width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityLevel('yes').accessibilityText(label)
+  }
+
   @Builder
   private StockDiscover() {
     Column() {
@@ -5083,7 +5260,7 @@ export struct DesktopPluginsPane {
             ForEach(this.marketDeclarations.categories, (row: DesktopMarketDeclaration): void => {
               this.MarketCategory(row.id, row.title)
             }, (row: DesktopMarketDeclaration): string => row.id)
-          }
+          }.accessibilityGroup(true).accessibilityText($r('app.string.desktop_plugin_discover_categories_label'))
         }.key('desktopPluginDiscoverCategories').width('100%').scrollable(ScrollDirection.Horizontal)
         .fadingEdge(true)
           .scrollBar(BarState.Off).align(Alignment.Start)
@@ -5100,10 +5277,46 @@ export struct DesktopPluginsPane {
           }
           .width('100%')
         } else {
-          Text(this.marketError).fontColor($r('sys.color.warning'))
+          // WebUI `DiscoverSection.tsx:765-771`：索引源读取失败与市场禁用是两种状态，失败给 error 圆点 + outline 重试。
+          Row({ space: 8 }) {
+            Row({ space: 6 }) {
+              Text('').width(6).height(6).borderRadius(3).accessibilityLevel('no')
+                .backgroundColor($r('app.color.desktop_state_error_primary'))
+              Text($r('app.string.desktop_plugin_discover_sources_failed')).key('desktopPluginDiscoverSourcesFailed')
+                .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .error 13/20
+                .fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+            }.layoutWeight(1).alignItems(VerticalAlign.Center)
+            Button($r('app.string.desktop_plugin_discover_retry'),
+              { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+              .key('desktopPluginDiscoverSourcesRetry').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+              .fontSize(Fs.CAPTION).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              .enabled(!this.busy)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => { if (this.host !== undefined) { this.loadMarketSources(this.host); } })
+              .hoverEffect(HoverEffect.Auto)
+          }.width('100%').alignItems(VerticalAlign.Center)
         }
+      } else if (!this.marketSourcesLoaded) {
+        this.DiscoverSkeleton($r('app.string.desktop_plugin_discover_loading'), 'desktopPluginDiscoverSourcesSkeleton')
       } else if (this.sources.length === 0) {
-        Text($r('app.string.desktop_plugin_discover_no_index')).fontColor($r('sys.color.font_secondary'))
+        // WebUI `DiscoverSection.tsx:786-794`：还没有索引源时的空态（图标 + 标题 + 说明 + 主按钮添加）。
+        Column({ space: 8 }) {
+          Column() {
+            DesktopPluginArtwork({ icon: '', packageName: '' })
+          }.width(48).height(48).accessibilityLevel('no')
+          Text($r('app.string.desktop_plugin_discover_empty_title')).key('desktopPluginDiscoverEmptyTitle')
+            .fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI .emptyTitle 14/20
+            .fontWeight(FontWeight.Medium).margin({ top: 8 })
+          Text($r('app.string.desktop_plugin_discover_empty_description')).key('desktopPluginDiscoverEmptyDescription')
+            .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .muted 13/20
+            .fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.Center)
+          Button($r('app.string.desktop_plugin_discover_add_source'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
+            .key('desktopPluginDiscoverAddSource').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+            .fontSize(Fs.CAPTION).margin({ top: 8 }).enabled(!this.busy)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.openMarketSources(); }).hoverEffect(HoverEffect.Auto)
+        }.key('desktopPluginDiscoverEmptyState').width('100%').alignItems(HorizontalAlign.Center)
+          .padding({ top: 64, bottom: 64 })
       }
       if (!desktopPluginTextEmpty(this.marketListError)) {
         // WebUI `DiscoverSection.module.css:220-240` `.error`：error 色正文 + outline sm 重试。
@@ -5115,7 +5328,7 @@ export struct DesktopPluginsPane {
           Button($r('app.string.desktop_plugin_discover_retry'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('desktopPluginDiscoverRetry').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-            .fontSize(Fs.CAPTION).border({ width: 0.5, color: $r('app.color.workspace_border') })
+            .fontSize(Fs.CAPTION).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             .enabled(!this.marketLoading)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.searchMarket(this.marketRetryAppend, this.marketRetryRefresh, this.marketRetryCount); }).hoverEffect(HoverEffect.Auto)
@@ -5124,6 +5337,10 @@ export struct DesktopPluginsPane {
         Text(desktopMarketUnfiltered(this.marketQuery) ? $r('app.string.desktop_plugin_discover_empty') :
           $r('app.string.desktop_plugin_discover_no_matches')).key('desktopPluginDiscoverEmpty')
           .fontColor($r('sys.color.font_secondary'))
+      } else if (this.marketSourcesLoaded && this.sources.length > 0 && desktopPluginTextEmpty(this.marketListError) &&
+        this.marketLoading && this.market.length === 0) {
+        // WebUI `NoResults`（`DiscoverSection.tsx:485-500`）：首次读取尚未返回时显示索引骨架。
+        this.DiscoverSkeleton($r('app.string.desktop_plugin_discover_loading'), 'desktopPluginDiscoverSkeleton')
       }
       // 同 DiscoverSection.module.css:103-110 `.cards{gap:2}`：条目是 2 间距的列表，不是区段。
       Column({ space: 2 }) {
@@ -5137,7 +5354,7 @@ export struct DesktopPluginsPane {
               DesktopPluginArtwork({ icon: desktopPluginIcon(getString(entry, 'icon') ?? ''),
                 packageName: getString(entry, 'name') ?? '' })
             }.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)
-              .border({ width: 0.5, color: $r('app.color.workspace_border') })
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             // WebUI DiscoverSection.module.css:144-150 `.main{gap:2}`；原 4 → 2。
             Column({ space: 2 }) {
               Flex({ wrap: FlexWrap.Wrap }) {
@@ -5146,6 +5363,8 @@ export struct DesktopPluginsPane {
                   .key(this.marketEntryId(getString(entry, 'name') ?? ''))
                   .id(this.marketEntryId(getString(entry, 'name') ?? ''))
                   .fontSize(Fs.SECONDARY).padding(0).margin({ right: 6 })
+                  .accessibilityText($r('app.string.desktop_plugin_discover_open_entry',
+                    desktopLocalizedText(entry, 'title', this.marketLocale()) || getString(entry, 'name') || ''))
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onClick((): void => { this.openMarketDetail(entry); })
                   .onKeyEvent((event: KeyEvent): boolean =>
@@ -5155,7 +5374,8 @@ export struct DesktopPluginsPane {
                   // + 通用 Tag 的药丸圆角 999；此前 11 号 + 上下 3 + 圆角 6。
                   Text(row.title).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).height(18)
                     .padding({ left: 7, right: 7 }).margin({ right: 4 }).borderRadius(Radius.PILL)
-                    .backgroundColor($r('app.color.workspace_selection'))
+                    .fontColor($r('sys.color.font_tertiary')).backgroundColor(Color.Transparent)
+                    .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
                 }, (row: DesktopMarketDeclaration): string => row.id)
               }
               // WebUI DiscoverSection.module.css:194-202 `.description{13/18;label-tertiary;
@@ -5187,10 +5407,17 @@ export struct DesktopPluginsPane {
         }, (entry: Object): string => this.marketCardKey(entry))
       }.width('100%').alignItems(HorizontalAlign.Start)
       if (this.nextOffset >= 0 && this.marketMatched) {
-        Button($r('app.string.desktop_plugin_discover_more'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginDiscoverMore').enabled(!this.busy && !this.marketLoading)
-          .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.searchMarket(true); }).hoverEffect(HoverEffect.Auto)
+        // WebUI `DiscoverSection.module.css` `.more`：outline sm、min-width 120、在区段内居中。
+        Row() {
+          Button($r('app.string.desktop_plugin_discover_more'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+            .key('desktopPluginDiscoverMore').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+            .fontSize(Fs.CAPTION).constraintSize({ minWidth: 120 })
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .enabled(!this.busy && !this.marketLoading)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.searchMarket(true); }).hoverEffect(HoverEffect.Auto)
+        }.width('100%').justifyContent(FlexAlign.Center)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -5198,14 +5425,33 @@ export struct DesktopPluginsPane {
   @Builder
   private CatalogState() {
     if (this.catalogBusy && !this.catalogLoaded) {
-      Row({ space: 8 }) {
-        LoadingProgress().width(16).height(16).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_authority_loading')).fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
-      }.width('100%').padding(8).key('desktopPluginCatalogLoading')
+      // WebUI `PluginManagerPage.tsx:501-527,1907` ListSkeleton：分组标题条 + 4 张占位卡。
+      Column({ space: 8 }) {
+        Text('').width(144).height(12).borderRadius(Radius.XS).backgroundColor($r('app.color.desktop_hairline_l1'))
+          .margin({ top: 4, bottom: 4 }).accessibilityLevel('no')
+        ForEach([0, 1, 2, 3], (index: number): void => {
+          Row({ space: 12 }) {
+            Text('').width(32).height(32).borderRadius(Radius.M).accessibilityLevel('no')
+              .backgroundColor($r('app.color.desktop_hairline_l1'))
+            Column({ space: 4 }) {
+              Text('').width('40%').constraintSize({ maxWidth: 144 }).height(12).borderRadius(Radius.XS)
+                .backgroundColor($r('app.color.desktop_hairline_l1'))
+              Text('').width('80%').constraintSize({ maxWidth: 280 }).height(12).borderRadius(Radius.XS)
+                .backgroundColor($r('app.color.desktop_hairline_l1'))
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          }.width('100%').padding({ top: 10, bottom: 10, left: 10, right: 10 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.workspace_panel'))
+        }, (index: number): string => 'installedSkeleton-' + index)
+      }.key('desktopPluginCatalogLoading').width('100%').alignItems(HorizontalAlign.Start)
+        .accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_authority_loading'))
     } else if (this.catalogUnavailable) {
-      Text($r('app.string.desktop_plugin_authority_unavailable')).fontSize(Fs.COMPACT)
-        .fontColor($r('sys.color.font_secondary')).width('100%').padding(8).key('desktopPluginCatalogUnavailable')
+      Row({ space: 6 }) {
+        Text('').width(6).height(6).borderRadius(3).accessibilityLevel('no')
+          .backgroundColor($r('app.color.desktop_surface_label_tertiary'))
+        Text($r('app.string.desktop_plugin_authority_unavailable')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .status 13/20
+          .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+      }.width('100%').padding(8).alignItems(VerticalAlign.Center).key('desktopPluginCatalogUnavailable')
+        .accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_authority_unavailable'))
     } else if (!desktopPluginTextEmpty(this.catalogError) && !this.catalogBusy) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_plugin_authority_error')).fontSize(Fs.COMPACT)
@@ -5213,7 +5459,7 @@ export struct DesktopPluginsPane {
         Button($r('app.string.desktop_plugin_authority_retry'),
           { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginCatalogRetry').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-          .fontSize(Fs.CAPTION).border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .fontSize(Fs.CAPTION).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .enabled(!this.busy)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.Auto)
@@ -5264,7 +5510,7 @@ export struct DesktopPluginsPane {
             .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
         }
       }.key('desktopPluginRefresh').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .accessibilityText(this.versionScanState.scanning ?
         $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
           String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))

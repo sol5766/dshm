@@ -14,6 +14,7 @@ import { desktopWorkbookClipboardValue, desktopWorkbookGridToHtml } from './Desk
 import { Fs, Radius } from 'appstate';
 import { DesktopTypography, DEFAULT_DESKTOP_TYPOGRAPHY, desktopSecondaryFontSize } from './DesktopTheme';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 const ROW_HEIGHT: number = 24;
 const COLUMN_WIDTH: number = 100;
@@ -683,7 +684,7 @@ export struct DesktopDelimitedPreview {
         this.CellText(row, part, style)
       }
     }.width(this.columnOffset(part.end) - this.columnOffset(part.column)).height(this.rowHeight(row))
-      .align(this.cellAlign(style)).clip(true).borderRadius(0).focusOnTouch(false)
+      .align(this.cellAlign(style)).clip(true).borderRadius(0).focusBox(desktopFocusBox()).focusOnTouch(false)
       .padding({ left: 5, right: 5 })
       .border({
         width: { top: this.sheetBorderWidth(style?.top, style?.top !== undefined && this.partEdge(row, part, true)),
@@ -819,7 +820,7 @@ export struct DesktopDelimitedPreview {
         if (this.formulas && this.sheet !== undefined) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_quota_warning_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          }.width(20).height(20).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false).key('desktopWorkbookFormulaWarning')
+          }.width(20).height(20).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusBox(desktopFocusBox()).focusOnTouch(false).key('desktopWorkbookFormulaWarning')
             .accessibilityText($r('app.string.desktop_table_formula_warning'))
             .onClick((): void => { this.formulaNoticeVisible = !this.formulaNoticeVisible; })
             .bindPopup(this.formulaNoticeVisible, { builder: this.FormulaNotice(), placement: Placement.Bottom,

@@ -1,5 +1,6 @@
 import { abilityAccessCtrl, common, PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { audio } from '@kit.AudioKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { DesktopVoiceCapture, DesktopVoiceMicrophoneUnavailable, describeDesktopVoiceMicrophone,
   resolveDesktopVoiceMicrophone } from '../speech/DesktopVoiceCapture';
 import type { DesktopVoiceMicrophone } from '../speech/DesktopVoiceCapture';
@@ -17,13 +18,15 @@ export struct DesktopVoiceSettingsMicrophone {
   @StorageProp('dshDesktopVoiceForeground') @Watch('foregroundChanged') private foreground: boolean = true;
   @State private devices: DesktopVoiceMicrophone[] = [];
   @State private selected?: DesktopVoiceMicrophone = undefined;
-  @State private matchedId: number = -1;
+  @State @Watch('matchedChanged') private matchedId: number = -1;
   @State private defaultName: string = '';
   @State private live: boolean = false;
   @State private level: number = 0;
-  @State private problem: ResourceStr = '';
+  @State @Watch('problemChanged') private problem: ResourceStr = '';
   @State private saving: boolean = false;
   private context?: common.UIAbilityContext;
+  private lastProblem: string = '';
+  private unavailableAnnounced: boolean = false;
   private routing?: audio.AudioSessionManager;
   private visible: boolean = true;
   private mounted: boolean = false;
@@ -52,7 +55,38 @@ export struct DesktopVoiceSettingsMicrophone {
   aboutToDisappear(): void {
     this.mounted = false;
     this.releasePreview();
+    this.lastProblem = '';
+    this.unavailableAnnounced = false;
     try { this.routing?.off('availableDeviceChange', this.deviceChanged); } catch (_) {}
+  }
+
+  /** 麦克风预览/保存错误单次动态播报（SDK 无 live region，用官方 announce 事件）。 */
+  private announce(value: ResourceStr): void {
+    if (value === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private problemChanged(): void {
+    if (this.problem === '') { this.lastProblem = ''; return; }
+    const key = typeof this.problem === 'string' ? 's:' + this.problem : 'r:' + String(this.problem.id);
+    if (key === this.lastProblem) { return; }
+    this.lastProblem = key;
+    this.announce(this.problem);
+  }
+
+  private matchedChanged(): void {
+    if (!this.unavailable()) { this.unavailableAnnounced = false; return; }
+    if (this.unavailableAnnounced) { return; }
+    this.unavailableAnnounced = true;
+    this.announce($r('app.string.desktop_voice_device_lost'));
   }
 
   private readDevices(): void {
@@ -200,6 +234,7 @@ export struct DesktopVoiceSettingsMicrophone {
           }
         }.height(34).borderRadius(Radius.S).constraintSize({ maxWidth: 250 }).systemMaterial(controlMaterial())
           .key('desktopVoiceMicrophone').enabled(!this.saving && this.context !== undefined)
+          .accessibilityDescription($r('app.string.desktop_voice_input_device'))
           .bindMenu(desktopSettingsChoiceMenu(this.microphoneChoices()), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.unavailable()) {

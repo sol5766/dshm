@@ -1,6 +1,8 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import { getArray, getString, parseJson } from 'connection';
 import { Fs, Radius } from 'appstate';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 
 export enum DesktopArchiveFilter {
   HIDE = 'default',
@@ -50,6 +52,12 @@ export struct DesktopArchiveDialog {
   onClose: () => void = (): void => {};
   private announcedBusy: boolean = false;
   private announcedProblem: string = '';
+
+  /** WebUI ArchiveSession.tsx:94 Modal.tsx:60-68 + useModalLayer.ts:73-80：Escape 只走取消，忙碌中忽略。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    if (this.busy) { return false; }
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
+  }
 
   /**
    * WebUI `ArchiveSession.tsx:119-120`（dsh-client-ui-workspace 的 session-actions）把进行中那行标成
@@ -109,6 +117,7 @@ export struct DesktopArchiveDialog {
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_archive')).enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%')
       Text($r('app.string.desktop_archive_body', this.title))
         .fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
@@ -122,7 +131,8 @@ export struct DesktopArchiveDialog {
                 .fontColor($r('sys.color.font_primary')).width('100%')
             }, (row: DesktopArchiveActivity, index: number): string => row.kind + ':' + index)
           }.width('100%').padding({ left: 18 }).margin({ bottom: 8 })
-        }.width('100%').constraintSize({ maxHeight: 160 }).accessibilityDescription($r('app.string.desktop_archive_pending'))
+        }.width('100%').constraintSize({ maxHeight: 160 }).accessibilityText($r('app.string.desktop_archive_activity_list'))
+        .accessibilityDescription($r('app.string.desktop_archive_pending'))
         .fadingEdge(true)
       }
       if (this.busy || this.problem) {
@@ -132,12 +142,17 @@ export struct DesktopArchiveDialog {
       Row({ space: 8 }) {
         Button($r('app.string.desktop_common_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveCancel')
           .enabled(!this.busy).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
         // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红。
         Button($r('app.string.desktop_archive_confirm'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopArchiveConfirm').enabled(!this.busy).onClick(this.onConfirm)
           .backgroundColor(Color.Transparent).fontColor($r('app.color.desktop_state_error_primary'))
           .border({ width: 0.5, color: $r('app.color.desktop_state_error_primary'), radius: 12 })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_archive_title'))
+      .focusable(true).defaultFocus(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

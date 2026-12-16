@@ -1,8 +1,8 @@
 import { KeyCode } from '@kit.InputKit';
-import { resourceManager } from '@kit.LocalizationKit';
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 const DIRECTORY_ROW_HEIGHT: number = 28;
 const DIRECTORY_FONT_SIZE: number = 13;
@@ -23,7 +23,7 @@ export struct DesktopSessionEnvironmentPanel {
   @Prop directoryParent: string = '';
   @Prop canReveal: boolean = false;
   @Prop floatingPanel: boolean = false;
-  @Prop appearance: string = 'system';
+  @Prop appearance: string = 'system'; // dead-exempt: 公开 @Prop，由 DesktopConversationPane 传入；当前无深浅分支
   @Prop hasPointer: boolean = false;
   onCopy: (path: string) => void = (): void => {};
   onReveal: (path: string) => void = (): void => {};
@@ -42,11 +42,6 @@ export struct DesktopSessionEnvironmentPanel {
   private menuPath: string = '';
 
   aboutToDisappear(): void { this.directoryChanged(); }
-
-  private dark(): boolean {
-    return this.appearance === 'dark' || (this.appearance === 'system' &&
-      this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode === resourceManager.ColorMode.DARK);
-  }
 
   private shownPath(): string { return this.directoryLabel || this.directoryPath; }
 
@@ -199,6 +194,7 @@ export struct DesktopSessionEnvironmentPanel {
             .fillColor($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
         }.key('desktopSessionWorkingDirectoryMenu').id('desktopSessionWorkingDirectoryMenu')
           .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusable(true)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .opacity(!this.hasPointer || this.hovered || this.labelFocused || this.menuFocused ||
             this.menuAnchor !== DirectoryMenuAnchor.CLOSED ? 1 : 0)
           .accessibilityText($r('app.string.desktop_session_working_directory_actions'))

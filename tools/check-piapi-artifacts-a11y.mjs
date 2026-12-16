@@ -106,7 +106,7 @@ function judge(texts) {
     problems.push('✗ 行头残留旧告警色');
   }
   const rowHeadKeep = [
-    [/\.fill\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.color\.desktop_state_error_primary'\) : \$r\('sys\.color\.confirm'\)\)/, '凭证圆点错误/确认色'],
+    [/\.fill\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.color\.desktop_state_error_primary'\) : \$r\('app\.color\.desktop_state_success_primary'\)\)/, '凭证圆点错误/确认色'],
     [/\.fontSize\(Fs\.CAPTION\)\s*\n\s+\/\/ WebUI `\.rowActions \.dangerButton`[\s\S]{0,200}?\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/, '移除按钮错误色'],
     [/\.accessibilityRole\(AccessibilityRoleType\.IMAGE\)\s*\n\s+\.accessibilityText\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.string\.desktop_model_provider_row_credential_missing'\) :\s*\n\s+\$r\('app\.string\.desktop_model_provider_row_credential_configured'\)\)/, '凭证圆点无障碍'],
     [/\.accessibilitySelected\(this\.editing\)\.onClick\(this\.onEdit\)/, '编辑按钮选中态'],

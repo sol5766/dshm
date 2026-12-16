@@ -1,8 +1,11 @@
 import { DiffLineKind, formatClock, formatDuration, Fs, Radius } from 'appstate';
 import type { DiffLine } from 'appstate';
+import { accessibility } from '@kit.AccessibilityKit';
+import { KeyCode } from '@kit.InputKit';
 import { getBoolean, getField, getNumber } from 'connection';
 import { copyText } from 'platform';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
+import { desktopFocusBox } from './DesktopFocus';
 import { DesktopHostActions } from './DesktopHostActions';
 import type { DesktopTraceRequest } from './DesktopTraceRequests';
 import type { DesktopTraceRow } from './DesktopTrajectoryLog';
@@ -24,13 +27,14 @@ export struct DesktopTrajectoryInspector {
   onClose: () => void = (): void => {};
   onRecord: (id: string) => void = (_id: string): void => {};
   @State private active: string = 'overview';
-  @State private copyFeedback: ResourceStr = '';
+  @State private copyFeedback: Resource | undefined = undefined;
   @State private startedAsUnix: boolean = false;
   @State private liveOutput: string | undefined = undefined;
   @State private diff: DesktopPromptDiffSection[] = [];
   private diffRevision: number = 0;
   private selectedId: string = '';
   private selectedSession: string = '';
+  private announcedProblem: string = '';
   private watchingSeq: number = -1;
   private generation: number = 0;
   private copyTimer: number = -1;
@@ -81,11 +85,70 @@ export struct DesktopTrajectoryInspector {
       this.active = this.tabs()[0];
     }
     this.syncTab();
+    this.announceProblem();
   }
 
   private choose(tab: string): void {
     this.active = tab;
     this.syncTab();
+    if (this.isTabEmpty(tab)) {
+      this.announce(tab === 'usage' ? $r('app.string.desktop_trace_usage_unreported') :
+        $r('app.string.desktop_trace_unavailable'));
+    }
+  }
+
+  /** 空态补齐：页签内容为空时按 WebUI 空态文案播报（仅显式切换页签触发）。 */
+  private isTabEmpty(tab: string): boolean {
+    switch (tab) {
+      case 'overview':
+        return false;
+      case 'options':
+        return this.raw(this.row?.request?.options).length === 0 && this.row?.request?.defaults === undefined;
+      case 'usage':
+        return this.usage(false).length === 0 && (this.row?.request === undefined || this.usage(true).length === 0);
+      case 'timing': {
+        if ((this.row?.started ?? 0) > 0 || (this.row?.duration ?? 0) > 0) { return false; }
+        const request = this.row?.request;
+        return request === undefined || (request.firstToken <= 0 && request.status !== 'running');
+      }
+      case 'input':
+        return (this.row?.argumentsText ?? '').length === 0;
+      case 'output':
+        return this.resultText().length === 0;
+      case 'schema':
+        return this.raw(this.row?.schema).length === 0;
+      case 'diff':
+        return this.diff.length === 0;
+      case 'system':
+        return (this.row?.prompt?.current.system ?? this.row?.content ?? '').length === 0;
+      case 'tools':
+        return this.raw(this.row?.prompt?.current.tools).length === 0;
+      case 'preview':
+        return (this.row?.reasoning ?? '').length === 0 && (this.row?.content ?? '').length === 0;
+      case 'source':
+        return this.raw(getField(this.row?.detail, 'source') ??
+          getField(getField(this.row?.detail, 'message'), 'source')).length === 0;
+      default:
+        return this.raw(this.row?.detail).length === 0;
+    }
+  }
+
+  private announce(message: Resource): void {
+    if (!this.mounted) { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = message;
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  private announceProblem(): void {
+    const problem = this.row?.request?.problem ?? '';
+    if (problem === this.announcedProblem) { return; }
+    this.announcedProblem = problem;
+    if (problem.length === 0) { return; }
+    this.announce($r('app.string.message_error_a11y', problem));
   }
 
   private syncTab(): void {
@@ -209,26 +272,34 @@ export struct DesktopTrajectoryInspector {
 
   private markCopied(ok: boolean): void {
     if (!this.mounted) { return; }
-    this.copyFeedback = ok ? $r('app.string.desktop_trace_copied') : $r('app.string.desktop_trace_copy_failed');
+    const message: Resource = ok ? $r('app.string.desktop_trace_copied') : $r('app.string.desktop_trace_copy_failed');
+    this.copyFeedback = message;
+    this.announce(message);
     clearTimeout(this.copyTimer);
-    // WebUI TrajectoryTable.tsx:1903-1925 的复制回执 1.5 秒后复位。
+    // WebUI TrajectoryTable.tsx:2071-2095 的复制回执 1.5 秒后复位。
     this.copyTimer = setTimeout((): void => {
       this.copyTimer = -1;
-      if (this.mounted) { this.copyFeedback = ''; }
+      if (this.mounted) { this.copyFeedback = undefined; }
     }, 1500);
+  }
+
+  private copyAccessibility(): Resource {
+    return this.copyFeedback ?? $r('app.string.desktop_trace_copy');
   }
 
   @Builder
   private CopyButton(copy: () => Promise<boolean>) {
     Row({ space: 6 }) {
       Blank()
-      if (this.copyFeedback !== '') {
+      if (this.copyFeedback !== undefined) {
         Text(this.copyFeedback).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
+          .accessibilityLevel('no')
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_copy')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.width(30).height(28).padding(0)
-        .accessibilityText($r('app.string.desktop_trace_copy'))
+        .focusOnTouch(false).focusBox(desktopFocusBox())
+        .accessibilityText(this.copyAccessibility())
         .onClick((): void => {
           void copy().then((ok: boolean): void => { this.markCopied(ok); },
             (): void => { this.markCopied(false); });
@@ -273,11 +344,13 @@ export struct DesktopTrajectoryInspector {
       }
       if (request.problem) {
         Text(request.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
+          .accessibilityText($r('app.string.message_error_a11y', request.problem))
       }
       if (request.result) {
         Button(request.purpose === 'compaction' ? $r('app.string.desktop_trace_compaction') :
           $r('app.string.desktop_trace_assistant'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceRequestAssistant').height(32).fontSize(Fs.CAPTION)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.onRecord(request.result ?? ''); }).hoverEffect(HoverEffect.Auto)
       }
     } else if (this.row?.title) {
@@ -358,7 +431,15 @@ export struct DesktopTrajectoryInspector {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_trace_started')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
         Text(this.startedText()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)
-          .accessibilityText($r('app.string.desktop_trace_unix_time'))
+          .focusable(true).focusOnTouch(false).focusBox(desktopFocusBox())
+          .accessibilityText(this.startedAsUnix ? $r('app.string.desktop_trace_unix_time') :
+            $r('app.string.desktop_trace_started'))
+          .onKeyEvent((event: KeyEvent): boolean => {
+            if (event.type !== KeyType.Down ||
+              (event.keyCode !== KeyCode.KEYCODE_ENTER && event.keyCode !== KeyCode.KEYCODE_SPACE)) { return false; }
+            this.startedAsUnix = !this.startedAsUnix;
+            return true;
+          })
           .onClick((): void => { this.startedAsUnix = !this.startedAsUnix; })
       }.width('100%')
     }
@@ -426,6 +507,7 @@ export struct DesktopTrajectoryInspector {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopTraceInspectorClose').width(32).height(32).padding(0)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_trace_close_details')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%').height(38)
       Scroll() {
@@ -433,11 +515,14 @@ export struct DesktopTrajectoryInspector {
           ForEach(this.tabs(), (tab: string): void => {
             Button(this.tabLabel(tab), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTraceInspectorTab-' + tab).height(28).fontSize(Fs.CAPTION)
+              .focusOnTouch(false).focusBox(desktopFocusBox())
               .accessibilitySelected(this.active === tab)
               .backgroundColor(this.active === tab ? $r('app.color.workspace_selection') : Color.Transparent)
               .onClick((): void => { this.choose(tab); }).hoverEffect(HoverEffect.Auto)
           }, (tab: string): string => tab)
         }
+        .accessibilityRole(AccessibilityRoleType.TAB_BAR)
+        .accessibilityText($r('app.string.desktop_trace_event_details'))
       }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).align(Alignment.Start)
       .fadingEdge(true)
       Scroll() {
@@ -447,6 +532,7 @@ export struct DesktopTrajectoryInspector {
       }.layoutWeight(1).width('100%').scrollBar(BarState.Auto).align(Alignment.TopStart)
       .fadingEdge(true)
     }.key('desktopTraceInspector').width('100%').height('100%').padding({ left: 10, right: 10 })
+      .accessibilityText($r('app.string.desktop_trace_event_details'))
       .border({ width: { left: 0.5 }, color: $r('app.color.workspace_border') })
   }
 }

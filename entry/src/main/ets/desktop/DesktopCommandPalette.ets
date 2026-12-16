@@ -1,7 +1,9 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
+import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopReferenceCrumb } from './DesktopReferences';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 export interface DesktopPaletteRow {
   id: string;
@@ -22,8 +24,8 @@ export struct DesktopCommandPalette {
   @Prop crumbs: DesktopReferenceCrumb[] = [];
   @Prop filter: string = '';
   @Prop loading: boolean = false;
-  @Prop error: string = '';
-  @Prop skillError: boolean = false;
+  @Prop @Watch('syncErrorAnnouncement') error: string = '';
+  @Prop @Watch('syncErrorAnnouncement') skillError: boolean = false;
   @Prop riskPreset: string = '';
   @Prop agreed: boolean = false;
   /**
@@ -41,6 +43,23 @@ export struct DesktopCommandPalette {
   onBack: () => void = (): void => {};
   onAgree: (value: boolean) => void = (_value: boolean): void => {};
   onKey: (event: KeyEvent) => boolean = (_event: KeyEvent): boolean => false;
+  private announcedError: string = '';
+
+  /** PopupSelectView.tsx:179 错误 `role="alert"`：面板内加载失败出现时播报一次。 */
+  private syncErrorAnnouncement(): void {
+    const message: ResourceStr = this.error ? this.error : this.skillError ? $r('app.string.desktop_skills_failed') : '';
+    if (message === '') { this.announcedError = ''; return; }
+    const key = typeof message === 'string' ? 'text:' + message : 'res:' + message.id;
+    if (key === this.announcedError) { return; }
+    this.announcedError = key;
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+    else { event.textResourceAnnouncedForAccessibility = message; }
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
 
   /** ResourceStr 不能拼接，也不能直接判真；拼 key / 传 $r 参数前先收窄成 string。 */
   private textValue(value: ResourceStr): string {
@@ -90,12 +109,14 @@ export struct DesktopCommandPalette {
           }.width('100%')
         }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
           .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M).focusOnTouch(false)
+          .focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
           .onClick((): void => { this.onPick(row.id); })
         if (row.drill === true) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
               .accessibilityLevel('no')
           }.key('desktopReferenceDrill-' + index).width(28).height(28).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false)
+            .focusBox(desktopFocusBox())
             .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title))).onClick((): void => { this.onDrill(row.id); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').borderRadius(Radius.M)
@@ -117,15 +138,19 @@ export struct DesktopCommandPalette {
             .fontColor($r('sys.color.font_secondary')).width('100%')
           Row({ space: 4 }) {
             Checkbox().key('desktopPermissionRiskAck').select(this.agreed).onChange(this.onAgree)
+              .accessibilityText($r('app.string.desktop_permission_risk_ack'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
             Text($r('app.string.desktop_permission_risk_ack')).fontSize(Fs.COMPACT)
           }.width('100%')
           Row({ space: 6 }) {
             Blank()
             Button($r('app.string.desktop_permission_risk_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopPermissionRiskCancel').onClick(this.onBack).hoverEffect(HoverEffect.Auto)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
             Button(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_enable') :
               $r('app.string.desktop_permission_full_enable')).key('desktopPermissionRiskConfirm').enabled(this.agreed)
               .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.Auto)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
       } else {
@@ -139,7 +164,7 @@ export struct DesktopCommandPalette {
                 }
                 Button(crumb.label, { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
                   .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S)
-                  .focusOnTouch(false).enabled(index < this.crumbs.length - 1)
+                  .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(index < this.crumbs.length - 1)
                   .onClick((): void => { this.onCrumb(crumb.text); }).hoverEffect(HoverEffect.Auto)
               }, (crumb: DesktopReferenceCrumb): string => crumb.text)
             }
@@ -155,6 +180,8 @@ export struct DesktopCommandPalette {
             .width('100%').height(27).fontSize(Fs.CAPTION).key('desktopSlashSearch')
             .backgroundColor(Color.Transparent).borderWidth(0)
             .padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
+            .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
+              $r('app.string.desktop_palette_search_permission'))
             .onChange(this.onFilter).onKeyPreIme(this.onKey)
         }
         if (this.loading) {
@@ -171,12 +198,14 @@ export struct DesktopCommandPalette {
             Button($r('app.string.desktop_common_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
               .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.desktop_state_error_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto)
           }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor($r('app.color.desktop_error_background'))
         } else if (!this.loading && this.rows.length === 0) {
           if (this.viewMode === 'model' && !this.filter.trim()) {
             Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto)
           } else {
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') : $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(18)
@@ -239,6 +268,8 @@ export struct DesktopCommandPalette {
                     }.width('100%')
                   }.key('desktopSlashOption-' + row.id).width('100%').height(34)
                   .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .accessibilitySelected(this.highlight === index)
                   .backgroundColor(this.highlight === index ? $r('app.color.workspace_selection') : Color.Transparent)
                   .onClick((): void => { this.onPick(row.id); })
                 }.width('100%')

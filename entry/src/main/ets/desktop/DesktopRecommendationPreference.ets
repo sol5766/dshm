@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { controlMaterial } from 'platform';
@@ -18,7 +19,7 @@ interface RecommendationDetails {
 export struct DesktopRecommendationPreference {
   @Prop checked: boolean = false;
   @Prop controlAvailable: boolean = false;
-  @Prop saveError: boolean = false;
+  @Prop @Watch('saveErrorChanged') saveError: boolean = false;
   @Prop toggleEpoch: number = 0;
   onChoose: (next: boolean) => void = (_next: boolean): void => {};
   @State private detailsOpen: boolean = false;
@@ -28,16 +29,39 @@ export struct DesktopRecommendationPreference {
   private details?: RecommendationDetails;
   @State private detailsPopupFocusable: boolean = false;
   private buttonFocused: boolean = false;
+  private saveErrorAnnounced: boolean = false;
 
   aboutToDisappear(): void {
     this.detailsLifetime++;
     clearTimeout(this.detailsTimer);
     this.detailsTimer = -1;
+    this.saveErrorAnnounced = false;
     const details = this.details;
     this.details = undefined;
     this.detailsPinned = false;
     this.detailsOpen = false;
     if (details !== undefined) { this.releaseKeyboard(details, false); }
+  }
+
+  /** 保存失败出现时单次动态播报；恢复后复位，避免成功时重复播报（SDK 无 live region）。 */
+  private saveErrorChanged(): void {
+    if (!this.saveError) { this.saveErrorAnnounced = false; return; }
+    if (this.saveErrorAnnounced) { return; }
+    this.saveErrorAnnounced = true;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = $r('app.string.desktop_recommendations_failed');
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private toggleErrorDescription(): string {
+    if (!this.saveError) { return ''; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(
+      $r('app.string.desktop_recommendations_failed').id) ?? '';
   }
 
   private hoverDetails(hovered: boolean): void {
@@ -221,6 +245,7 @@ export struct DesktopRecommendationPreference {
         ForEach([this.toggleEpoch], (_epoch: number): void => {
           Toggle({ type: ToggleType.Switch, isOn: this.checked }).systemMaterial(controlMaterial()).width(36).height(22)
             .key('desktopRecommendationsToggle').accessibilityText($r('app.string.desktop_recommendations_title'))
+            .accessibilityDescription(this.toggleErrorDescription())
             .enabled(this.controlAvailable).onChange((enabled: boolean): void => { this.onChoose(enabled); })
         }, (epoch: number): string => epoch.toString())
       }.width('100%').padding({ top: 16, bottom: 16 })

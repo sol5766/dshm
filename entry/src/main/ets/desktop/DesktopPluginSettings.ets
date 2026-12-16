@@ -12,7 +12,8 @@ import { AGENT_LOOP_SETTINGS, BASH_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_I
   desktopPluginBillingLocked, desktopPluginBillingOverrides, desktopPluginField,
   desktopPluginPathOps,
   desktopPluginInteger, desktopSubagentAuthorization, desktopSubagentModelGroups, desktopSubagentRouteKey, desktopWebBaseUrlValue,
-  desktopWebProviderAutomatic, desktopWebProviderLabel, desktopWebProviderMissing, desktopWebProviders, desktopWebSearchCopy,
+  desktopWebProviderAutomatic, desktopWebProviderDescription, desktopWebProviderKind, desktopWebProviderLabel,
+  desktopWebProviderMissing, desktopWebProviders, desktopWebSearchCopy,
   PWSH_SETTINGS, readDesktopPluginConfiguration, readDesktopPluginDocument, sameDesktopSubagentAuthorization,
   SUBAGENT_MODEL_SETTINGS, SUBAGENT_SETTINGS, WEB_API_SETTINGS,
   WEB_FETCH_API, WEB_LEGACY_SETTINGS, WEB_SEARCH_API, WEB_SEARCH_LEGACY, WEB_SETTINGS, WORKTREE_SETTINGS,
@@ -245,8 +246,8 @@ export struct DesktopPluginSettings {
     }
     const view = getRecord(result.value, ref);
     this.keyStatus = getBoolean(view, 'configured') === true ?
-      this.localized($r('app.string.desktop_plugin_settings_credential_configured')) :
-      this.localized($r('app.string.desktop_plugin_settings_credential_missing'));
+      this.localized($r('app.string.desktop_web_api_key_set')) :
+      this.localized($r('app.string.desktop_web_api_key_unset'));
     this.keyWritable = getBoolean(view, 'writable') !== false;
   }
 
@@ -736,6 +737,40 @@ export struct DesktopPluginSettings {
     return this.providerAllowsAutomatic(SEARCH) && this.field(WEB_SETTINGS, SEARCH) === '';
   }
 
+  /** Fills one `%s` / `%1$s` placeholder from a raw string resource without parameterised getStringSync. */
+  private fillResource(res: Resource, value: string): string {
+    let raw = '';
+    try {
+      raw = this.getUIContext().getHostContext()?.resourceManager.getStringSync(res) ?? '';
+    } catch (error) {
+      return value;
+    }
+    if (raw.includes('%1$s')) { return raw.replace('%1$s', value); }
+    if (raw.includes('%s')) { return raw.replace('%s', value); }
+    return raw + value;
+  }
+
+  /** WebUI `describe(section)`: selected provider's own registered description for the active language. */
+  private providerDescription(capability: string, field: string): string {
+    const selected = this.field(WEB_SETTINGS, field);
+    if (!selected) { return ''; }
+    return desktopWebProviderDescription(selected, this.providers, this.resolvedLocale);
+  }
+
+  private providerKind(capability: string, field: string): string {
+    return desktopWebProviderKind(capability, this.field(WEB_SETTINGS, field), this.providers);
+  }
+
+  private showsPluginProviderHint(capability: string, field: string): boolean {
+    return this.providerKind(capability, field) === 'plugin';
+  }
+
+  /** WebUI `legacyKeyHint`: `{ref}` is the legacy credential reference or its default. */
+  private legacyKeyHint(): string {
+    const ref = this.legacyRef() || 'DEEPSEEK_API_KEY';
+    return this.fillResource($r('app.string.desktop_web_legacy_key_hint'), ref);
+  }
+
   private showsWebSearchGuide(): boolean {
     return this.automaticWebSearch() || (this.field(WEB_SETTINGS, SEARCH) === WEB_SEARCH_API &&
       (this.providers === undefined || desktopWebProviders(this.providers, 'search')
@@ -813,7 +848,7 @@ export struct DesktopPluginSettings {
 
   @Builder
   private Field(namespace: string, field: string, label: ResourceStr, number: boolean = true,
-    topDivider: boolean = false, hint?: Resource) {
+    topDivider: boolean = false, hint?: Resource, hintValue?: string, ariaLabel?: string) {
     // WebUI 的表单字段是「label 13/500 → gap 6 → 控件 34 高、13 号、圆角 12」，
     // 说明 12/1.6（dsh-client-ui-primitives/src/settings-form/fields.module.css 的 .field/.label/.help/.input）。
     // 字段自身还有上下各 12 的呼吸（同文件 :3 的 .field: padding 12px 0），
@@ -846,6 +881,8 @@ export struct DesktopPluginSettings {
         .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
         .backgroundColor($r('app.color.desktop_surface_layer3'))
         .enabled(this.canEdit())
+        .accessibilityText(ariaLabel)
+        .accessibilityDescription(hintValue)
         .type(number ? InputType.Number : InputType.Normal)
         .onChange((text: string): void => {
           if (text !== this.field(namespace, field)) { this.stage(namespace, field, text); }
@@ -870,6 +907,10 @@ export struct DesktopPluginSettings {
       if (hint !== undefined) {
         // WebUI `fields.module.css:148-153` `.hint`：12/1.5（18）、`label-tertiary` 墨色。
         Text(hint).key('pluginSettingFieldHint-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
+          .fontColor($r('sys.color.font_tertiary'))
+      }
+      if (hintValue !== undefined && hintValue !== '') {
+        Text(hintValue).key('pluginSettingFieldHintText-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%') // token-exempt: .hint 12/18
           .fontColor($r('sys.color.font_tertiary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -939,6 +980,10 @@ export struct DesktopPluginSettings {
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
           .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
+      } else if (this.providerDescription(capability, field) !== '') {
+        // WebUI `describe(section)`：选中提供方自带的说明（空译文不显示）。
+        Text(this.providerDescription(capability, field)).key('pluginSettingWebProviderDescription-' + field)
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
       }
       if (capability === 'search' && this.showsWebSearchGuide()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -947,6 +992,11 @@ export struct DesktopPluginSettings {
         }.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)
           .accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })
           .onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.None)
+      }
+      if (this.showsPluginProviderHint(capability, field)) {
+        // WebUI `WebSearchCard.tsx:93-96,122`：插件自带的提供方提示到它自己的设置里配置。
+        Text($r('app.string.desktop_web_plugin_provider_hint')).key('pluginSettingWebPluginProviderHint-' + field)
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
       }
       if (this.providerFailure) {
         Row({ space: 8 }) {
@@ -968,7 +1018,7 @@ export struct DesktopPluginSettings {
   }
 
   @Builder
-  private Billing(capability: string) {
+  private Billing(capability: string, topDivider: boolean = false) {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_web_billing')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
@@ -1004,6 +1054,7 @@ export struct DesktopPluginSettings {
       // 与 Provider 同理：Billing 与 Field 同级，补回 `.field` 的上下 12 呼吸
       // （dsh-client-ui-primitives/src/settings-form/fields.module.css:3）。
       .padding({ top: 12, bottom: 12 })
+      .border({ width: { top: topDivider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
   }
 
   @Builder
@@ -1019,31 +1070,55 @@ export struct DesktopPluginSettings {
           .lineHeight(DESKTOP_TYPE_TABLE_LINE).fontWeight(FontWeight.Medium).width('100%')
       }
       this.Provider('search', SEARCH, $r('app.string.desktop_plugin_settings_web_search_provider'))
-      if (this.field(WEB_SETTINGS, SEARCH) === WEB_SEARCH_API && this.document(WEB_API_SETTINGS) !== undefined) {
-        this.Billing('search')
-        this.Field(WEB_API_SETTINGS, 'count', $r('app.string.desktop_plugin_settings_search_result_count'))
-      } else if (this.legacyRef()) {
-        // 这一块不是 Field()，根列归零后要自己补 WebUI 的字段节奏：
-        // 字段上 12 呼吸、label→控件 6（dsh-client-ui-primitives/src/settings-form/fields.module.css:3
-        // 的 `.field{padding:12px 0; gap:6px}`）。只补外边距，不包新容器。
-        Row({ space: 8 }) {
-          Text('API Key').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-          Text(this.keyStatus).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-        }.width('100%').margin({ top: 12 })
-        TextInput({ text: this.keyDraft, placeholder: $r('app.string.desktop_plugin_settings_api_key_placeholder') })
-          .key('pluginSetting-legacyApiKey')
-          .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-          .backgroundColor($r('app.color.desktop_surface_layer3'))
-          .margin({ top: 6 })
-          .type(InputType.Password).showPasswordIcon(false).enabled(this.canEdit() && this.keyWritable)
-          .onChange((value: string): void => { this.keyDraft = value; })
-        this.Field(WEB_LEGACY_SETTINGS, 'baseURL', 'Base URL', false)
-        this.Field(WEB_LEGACY_SETTINGS, 'maxUses', $r('app.string.desktop_plugin_settings_max_uses'), true, true)
+      if (this.providerKind('search', SEARCH) === 'deepseek' && this.document(WEB_API_SETTINGS) !== undefined) {
+        // WebUI `WebSearchCard.tsx:97-106` `.panel`：count 在上、billing 在下，灰底面板（bg-module-platform）。
+        Column({ space: 0 }) {
+          this.Field(WEB_API_SETTINGS, 'count', $r('app.string.desktop_web_count'), true, false, undefined,
+            this.fillResource($r('app.string.desktop_web_count_hint'), '').trim(),
+            this.localized($r('app.string.desktop_web_count')))
+          this.Billing('search', true)
+        }.key('pluginSettingWebSearchPanel').width('100%').alignItems(HorizontalAlign.Start)
+          .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
+          .padding({ left: 16, right: 16 })
+      } else if (this.providerKind('search', SEARCH) === 'legacy' && this.legacyRef()) {
+        Column({ space: 0 }) {
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              Text($r('app.string.desktop_web_credential')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+              Text(this.keyStatus).key('pluginSettingLegacyKeyStatus').fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_secondary'))
+            }.width('100%')
+            TextInput({ text: this.keyDraft, placeholder: $r('app.string.desktop_plugin_settings_api_key_placeholder') })
+              .key('pluginSetting-legacyApiKey')
+              .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
+              .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+              .backgroundColor($r('app.color.desktop_surface_layer3'))
+              .type(InputType.Password).showPasswordIcon(false)
+              // WebUI `WebSearchCard.tsx:114-123`：凭据域独立于只读设置文档，只受密钥自身可写性与保存中约束。
+              .enabled(!this.saving && this.keyWritable)
+              .accessibilityText(this.localized($r('app.string.desktop_web_credential')) + '. ' + this.keyStatus)
+              .accessibilityDescription(this.legacyKeyHint())
+              .onChange((value: string): void => { this.keyDraft = value; })
+            Text(this.legacyKeyHint()).key('pluginSettingLegacyKeyHint')
+              .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
+          }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 12 })
+          this.Field(WEB_LEGACY_SETTINGS, 'baseURL', $r('app.string.desktop_web_base_url'), false, true, undefined,
+            this.fillResource($r('app.string.desktop_web_base_url_hint'), '/messages').trim(),
+            this.localized($r('app.string.desktop_web_base_url')))
+          this.Field(WEB_LEGACY_SETTINGS, 'maxUses', $r('app.string.desktop_plugin_settings_max_uses'), true, true, undefined,
+            this.localized($r('app.string.desktop_web_max_uses_hint')),
+            this.localized($r('app.string.desktop_plugin_settings_max_uses')))
+        }.key('pluginSettingWebLegacyPanel').width('100%').alignItems(HorizontalAlign.Start)
+          .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
+          .padding({ left: 16, right: 16 })
       }
       this.Provider('fetch', FETCH, $r('app.string.desktop_plugin_settings_web_fetch_provider'))
       if (this.field(WEB_SETTINGS, FETCH) === WEB_FETCH_API && this.document(WEB_API_SETTINGS) !== undefined) {
-        this.Billing('fetch')
+        Column({ space: 0 }) {
+          this.Billing('fetch', false)
+        }.key('pluginSettingWebFetchPanel').width('100%').alignItems(HorizontalAlign.Start)
+          .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
+          .padding({ left: 16, right: 16 })
       }
       this.Save(WEB_SCOPE, 'pluginSettingsSave-web', this.webFailure)
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)

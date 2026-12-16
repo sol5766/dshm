@@ -1,5 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { LengthMetrics } from '@kit.ArkUI';
+import { desktopFocusBox } from './DesktopFocus';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { getArray, getRecord, getString } from 'connection';
 import { DesktopHostActions } from './DesktopHostActions';
@@ -66,6 +68,7 @@ export struct DesktopTimelineRuler {
   @State private axisZooming: boolean = false;
   private axisTimer: number = -1;
   private viewportWindowY?: number;
+  private announcedEmpty: boolean = false;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -112,6 +115,7 @@ export struct DesktopTimelineRuler {
       this.restoreMeasuredViewport();
       if (this.measuredHeight && this.pendingViewport === undefined) { this.seek(this.scrollTop, false); }
       this.restoreHorizontal();
+      this.syncEmptyAnnouncement(this.empty);
     } else { this.clearZoomInput(); }
   }
 
@@ -202,9 +206,29 @@ export struct DesktopTimelineRuler {
     this.ticks = desktopTimelineRulerTicks(scale, this.scrollTop, this.viewport);
     if (this.weekCheckedAt !== this.anchor) {
       this.weekCheckedAt = this.anchor;
-      this.empty = !this.reports.some((row: DesktopTimelineReport): boolean => desktopTimelineReportInWeek(row, this.anchor));
+      const nextEmpty = !this.reports.some((row: DesktopTimelineReport): boolean => desktopTimelineReportInWeek(row, this.anchor));
+      this.empty = nextEmpty;
+      this.syncEmptyAnnouncement(nextEmpty);
     }
     this.rendered = true;
+  }
+
+  /** Schedule.tsx:439 空报告 `role="status"`：空态出现时礼貌播报一次，同一空态窗口不重播。 */
+  private syncEmptyAnnouncement(next: boolean): void {
+    if (!this.mounted || !this.active) { return; }
+    if (!next) { this.announcedEmpty = false; return; }
+    if (this.announcedEmpty) { return; }
+    this.announcedEmpty = true;
+    this.announce($r('app.string.desktop_timeline_empty_window'));
+  }
+
+  private announce(message: Resource): void {
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = message;
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
   }
 
   private seek(offset: number, publish: boolean = true): void {
@@ -455,6 +479,32 @@ export struct DesktopTimelineRuler {
     else { this.onOpen(block.report.id); }
   }
 
+  private localized(resource: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? '';
+  }
+
+  /** WebUI Schedule.tsx:290-301：超出已配置层级的列展示 `aria-description`（savedPeriod）。 */
+  private savedPeriodDescription(level: number): string {
+    if (level < this.configured.length) { return ''; }
+    return this.localized($r('app.string.desktop_timeline_saved_period'))
+      .split('%1$s').join(this.periodText(this.span(level)));
+  }
+
+  /** WebUI Schedule.tsx:379：报告块名称以「打开/展开报告」动作开头（中文直接相连，英文补空格）。 */
+  private reportActionLabel(show: boolean): string {
+    const action = this.localized(show ? $r('app.string.desktop_about_expand') :
+      $r('app.string.desktop_webapp_open_action'));
+    const report = this.localized($r('app.string.desktop_timeline_report_label'));
+    if (action.length === 0) { return report; }
+    if (report.length === 0) { return action; }
+    return /[A-Za-z0-9]$/.test(action) ? action + ' ' + report : action + report;
+  }
+
+  private blockAccessibilityText(block: DesktopTimelineRulerBlock): string {
+    return this.reportActionLabel(this.needsFocus(block)) + ': ' + (block.report.progress[0] ?? '') + ' · ' +
+      this.clockText(block.report.end);
+  }
+
   @Builder
   private Level(level: number) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -469,7 +519,10 @@ export struct DesktopTimelineRuler {
       .borderColor({ left: $r('sys.color.comp_divider'), bottom: this.focusLevel === level ?
         LEVEL_COLORS[level] : $r('sys.color.comp_divider') })
       .accessibilitySelected(this.focusLevel === level)
-      .accessibilityText($r('app.string.desktop_timeline_level', level + 1)).onClick((): void => { this.levelClick(level); }).hoverEffect(HoverEffect.Auto)
+      .accessibilityText($r('app.string.desktop_timeline_level', level + 1))
+      .accessibilityDescription(this.savedPeriodDescription(level))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .onClick((): void => { this.levelClick(level); }).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -493,7 +546,8 @@ export struct DesktopTimelineRuler {
       .backgroundColor($r('app.color.workspace_panel')).borderWidth({ left: 3 })
       .borderColor(block.report.source === 'no-activity' ? $r('sys.color.comp_divider') : LEVEL_COLORS[block.report.level])
       .key('desktopTimelineReport-' + block.report.id)
-      .accessibilityText((block.report.progress[0] ?? '') + ' · ' + this.clockText(block.report.end))
+      .accessibilityText(this.blockAccessibilityText(block))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => { this.activate(block); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -532,6 +586,7 @@ export struct DesktopTimelineRuler {
         }.key('desktopTimelineRulerZoomOut')
           .width(30).height(30).padding(0).enabled(this.zoom > 0)
           .accessibilityText($r('app.string.desktop_timeline_zoom_out'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.adjustZoom(-1, this.viewport / 2); }).hoverEffect(HoverEffect.Auto)
         Text($r('app.string.desktop_timeline_zoom_value', Math.round(this.timeScale().density)))
           .key('desktopTimelineRulerZoomValue').fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
@@ -541,11 +596,13 @@ export struct DesktopTimelineRuler {
         }.key('desktopTimelineRulerZoomIn')
           .width(30).height(30).padding(0).enabled(this.zoom < TIMELINE_RULER_MAX_ZOOM)
           .accessibilityText($r('app.string.desktop_timeline_zoom_in'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.adjustZoom(1, this.viewport / 2); }).hoverEffect(HoverEffect.Auto)
         Blank()
         if (this.pinned || this.scrollTop > 0) {
           Button(this.unread ? $r('app.string.desktop_timeline_now_new') : $r('app.string.desktop_timeline_now'),
             { buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION).height(30).key('desktopTimelineRulerReturnNow')
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.now(); }).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
@@ -555,6 +612,7 @@ export struct DesktopTimelineRuler {
             Text($r('app.string.desktop_timeline_time_axis')).width(RULER_WIDTH).textAlign(TextAlign.Center).fontSize(Fs.MICRO)
             ForEach(this.levels, (level: number): void => { this.Level(level) }, (level: number): string => String(level))
           }.height(36).width(this.rulerWidth()).borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))
+            .accessibilityGroup(false).accessibilityText($r('app.string.desktop_timeline_reports'))
           Stack() {
             Scroll(this.vertical) { this.Canvas() }
               .key('desktopTimelineRulerViewport').width('100%').height('100%')
@@ -592,7 +650,8 @@ export struct DesktopTimelineRuler {
           .fontColor($r('sys.color.font_secondary'))
         if (this.reports.some((row: DesktopTimelineReport): boolean => row.end <= this.liveAnchor())) {
           Button($r('app.string.desktop_timeline_jump_last'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineRulerJumpLast').onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopTimelineRulerJumpLast').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.lastReport(); }).hoverEffect(HoverEffect.Auto)
         }
       }
     }.width('100%').height('100%').key('desktopTimelineRuler')

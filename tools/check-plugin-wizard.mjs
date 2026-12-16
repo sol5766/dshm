@@ -102,7 +102,7 @@ const CHECKS = [
       const f = s.fact;
       return hasAll(f, ['else if (this.mono)', '.fontFamily(this.codeFamily)',
         'padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(Radius.XS)',
-        '.backgroundColor($r(\'app.color.workspace_panel\'))']);
+        '.backgroundColor($r(\'app.color.composer_selector_fill\'))']);
     },
     file: 'fact', from: '.borderRadius(Radius.XS)', to: '.borderRadius(Radius.S)'
   },
@@ -302,7 +302,7 @@ const CHECKS = [
     verify: (s) => {
       const m = s.maintenance;
       return hasAll(m, ['.padding({ left: 16, right: 16, top: 20, bottom: 20 })',
-        '.borderRadius(Radius.M).backgroundColor($r(\'app.color.workspace_panel\'))',
+        '.borderRadius(Radius.M).backgroundColor($r(\'app.color.composer_selector_fill\'))',
         'Text(this.model.fromVersion).fontSize(Fs.TITLE_S).lineHeight(24)',
         'Text(this.model.toVersion).fontSize(Fs.TITLE_S).lineHeight(24)']);
     },

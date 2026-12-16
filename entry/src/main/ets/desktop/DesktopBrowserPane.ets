@@ -1,4 +1,5 @@
 import { webview } from '@kit.ArkWeb';
+import { accessibility } from '@kit.AccessibilityKit';
 import { openExternalUrl } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_BROWSER_PROBLEM_CREDENTIALS, DESKTOP_BROWSER_PROBLEM_EMPTY,
@@ -60,8 +61,8 @@ export struct DesktopBrowserPane {
   @State private current: string = '';
   @State private draft: string = '';
   @State private savedAddress: string = '';
-  @State private loading: boolean = false;
-  @State private problem: ResourceStr = '';
+  @State @Watch('addressStateChanged') private loading: boolean = false;
+  @State @Watch('addressStateChanged') private problem: ResourceStr = '';
   @State private canBack: boolean = false;
   @State private canForward: boolean = false;
   @State private addressFocused: boolean = false;
@@ -72,6 +73,41 @@ export struct DesktopBrowserPane {
   private nativeIndex: number = -1;
   private startedHref: string = '';
   private mounted: boolean = false;
+  private announcedProblem: string = '';
+  private announcedLoading: boolean = false;
+
+  /**
+   * BrowserBody.tsx:113-117：失败 `role="alert"`、加载中 `role="status"`。原生只在状态变化时播报一次，
+   * 重复的同一错误不重播；清空后复位，下一次失败可以再播。
+   */
+  private addressStateChanged(): void {
+    if (!this.mounted) { return; }
+    if (!this.hasProblem()) { this.announcedProblem = ''; }
+    else {
+      const message = this.problem;
+      const key = typeof message === 'string' ? 'text:' + message : 'res:' + message.id;
+      if (key !== this.announcedProblem) {
+        this.announcedProblem = key;
+        this.announce(message);
+      }
+    }
+    if (this.loading && !this.announcedLoading) {
+      this.announcedLoading = true;
+      this.announce($r('app.string.desktop_browser_loading'));
+    } else if (!this.loading) {
+      this.announcedLoading = false;
+    }
+  }
+
+  private announce(message: ResourceStr): void {
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+    else { event.textResourceAnnouncedForAccessibility = message; }
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -257,6 +293,8 @@ export struct DesktopBrowserPane {
             .onKeyPreIme((event: KeyEvent): boolean => this.onPageShortcut(event))
             .onChange((text: string): void => { this.draft = text; })
             .onSubmit((): void => { this.navigate(this.draft); })
+            // BrowserBody.tsx:93-94：地址 input 有 aria-label；错误态由 addressStateChanged 播报。
+            .accessibilityText($r('app.string.desktop_browser_address'))
           // Go 只在地址栏聚焦（或已有输入）时可见，同 Browser.module.css:72-83。
           DesktopBrowserTool({ icon: $r('app.media.dsh_browser_link_outline'), label: $r('app.string.desktop_browser_go'),
             nodeKey: 'desktopBrowserGo', iconSize: 16, usable: !!this.draft.trim(),
@@ -291,7 +329,10 @@ export struct DesktopBrowserPane {
           .backgroundColor($r('app.color.desktop_state_error_background'))
       }
       if (this.source) {
-        if (this.loading) { Progress({ value: 25, total: 100, type: ProgressType.Linear }).width('100%') }
+        if (this.loading) {
+          Progress({ value: 25, total: 100, type: ProgressType.Linear }).width('100%')
+            .accessibilityText($r('app.string.desktop_browser_loading'))
+        }
         Web({ src: this.source, controller: this.controller, incognitoMode: true }).key('desktopBrowserPage')
           .width('100%').layoutWeight(1)
           .javaScriptAccess(true).domStorageAccess(true).fileAccess(false).geolocationAccess(false)

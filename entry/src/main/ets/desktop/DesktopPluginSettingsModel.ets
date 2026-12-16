@@ -303,6 +303,44 @@ export function desktopWebProviderAutomatic(locale: string): string {
 }
 
 /**
+ * WebUI `describe(section)`（`WebSearchCard.tsx:76-79`）：the selected provider's registered description
+ * (`WebProviderInfo.description`, a LocalizedText), resolved for the active language; empty shows nothing.
+ */
+export function desktopWebProviderDescription(id: string, providers: Object | undefined, locale: string): string {
+  if (id === '') { return ''; }
+  for (const capability of ['search', 'fetch']) {
+    for (const row of getArray(providers, capability) ?? []) {
+      if (getString(row, 'id') !== id) { continue; }
+      const map = getRecord(row, 'description');
+      const language = locale.split('-')[0];
+      return getString(row, 'description') || (locale ? getString(map, locale) || getString(map, language) || '' : '') ||
+        getString(map, 'zh-CN') || getString(map, 'zh') || getString(map, 'en-US') || getString(map, 'en') || '';
+    }
+  }
+  return '';
+}
+
+/**
+ * WebUI `searchKind()` / `fetchKind()`（`web-search-card-controller.ts:381-394`）：
+ * official ids map to their dedicated sections, any other registered provider is a plugin-owned provider.
+ */
+export function desktopWebProviderKind(capability: string, selected: string, providers: Object | undefined): string {
+  if (selected === '') { return 'none'; }
+  const registered = desktopWebProviders(providers, capability);
+  const known = registered.some((provider: DesktopWebProvider): boolean => provider.id === selected);
+  // Before the provider list arrives the WebUI treats the selected id as registered.
+  if (!known && providers !== undefined) { return 'none'; }
+  if (capability === 'search') {
+    if (selected === WEB_SEARCH_API) { return 'deepseek'; }
+    if (selected === WEB_SEARCH_LEGACY) { return 'legacy'; }
+    return providers === undefined ? 'none' : 'plugin';
+  }
+  if (selected === 'http') { return 'local'; }
+  if (selected === WEB_FETCH_API) { return 'deepseek'; }
+  return providers === undefined ? 'none' : 'plugin';
+}
+
+/**
  * Legacy Messages `baseURL` value. Mirrors the WebUI's `settingsTextField` parse
  * (`trim()`; blank clears) and the Host schema `baseURL: z.string().volatile()`:
  * any trimmed non-empty string is kept verbatim, with no URL-shaped pre-filter.

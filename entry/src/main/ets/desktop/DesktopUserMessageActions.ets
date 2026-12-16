@@ -4,6 +4,7 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopUserMessageClipboardText } from './DesktopUserMessageActionsModel';
 import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
 import { DesktopNativePluginSurface, DESKTOP_NATIVE_PLUGIN_MODE_USER_ACTIONS, DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES,
@@ -259,7 +260,7 @@ export struct DesktopUserMessageActions {
           .backgroundColor(this.extensionHovered ? $r('app.color.workspace_selection') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
           .borderRadius(Radius.XS)
-          .focusOnTouch(false)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_native_plugin_user_before_title'))
           .onHover((hovered: boolean): void => { this.extensionHovered = hovered; })
           .onFocus((): void => { this.extensionFocused = true; })
@@ -277,7 +278,7 @@ export struct DesktopUserMessageActions {
       }.key('desktopUserCopy-' + this.messageId)
         .width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)
         .backgroundColor(this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-        .enabled(this.text.length > 0).focusOnTouch(false).accessibilityText(this.actionLabel())
+        .enabled(this.text.length > 0).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())
         .onHover((hovered: boolean): void => {
           this.actionHovered = hovered;
           this.syncTooltip();

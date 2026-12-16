@@ -1,5 +1,7 @@
 import { window } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
+import { desktopFocusBox } from './DesktopFocus';
 import { LLM_DISCOVER_MODELS_ENDPOINT } from 'dshcompat';
 import { dialogMaterial } from 'platform';
 import type { PiAiModelRow } from 'appstate';
@@ -26,7 +28,7 @@ export struct DesktopPiAiModelDiscovery {
   onFetchingChange: (fetching: boolean) => void = (_fetching: boolean): void => {};
   onCatalog: (provider: string, models: PiAiModelRow[]) => void = (_provider: string, _models: PiAiModelRow[]): void => {};
   @State private probing: boolean = false;
-  @State private probeError: ResourceStr = '';
+  @State @Watch('probeErrorChanged') private probeError: ResourceStr = '';
   @State private candidates: PiAiModelRow[] = [];
   @State private visibleCandidates: PiAiModelRow[] = [];
   @State private selected: string[] = [];
@@ -35,6 +37,8 @@ export struct DesktopPiAiModelDiscovery {
   @State private searchFailed: boolean = false;
   @State private closeHovered: boolean = false;
   private active: boolean = false;
+  private announcedProbe: string = '';
+  private announcedSearch: string = '';
   private requestVersion: number = 0;
   private catalogVersion: number = 0;
   private searchVersion: number = 0;
@@ -104,6 +108,59 @@ export struct DesktopPiAiModelDiscovery {
       this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
   }
 
+  private localized(resource: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? '';
+  }
+
+  private announce(message: ResourceStr): void {
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+    else { event.textResourceAnnouncedForAccessibility = message; }
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  private probeErrorText(): string {
+    const value = this.probeError;
+    if (typeof value === 'string') { return value; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value) ?? '';
+  }
+
+  /** ModelsSection 探测错误（role=alert）：错误文本变化时播报一次，以文本为键去重。 */
+  private probeErrorChanged(): void {
+    if (!this.active) { this.announcedProbe = ''; return; }
+    if (this.probeError === '') { this.announcedProbe = ''; return; }
+    const key = this.probeErrorText();
+    if (key.length === 0 || key === this.announcedProbe) { return; }
+    this.announcedProbe = key;
+    this.announce(this.probeError);
+  }
+
+  private searchStatusText(): string {
+    if (this.searchPending) { return this.localized($r('app.string.desktop_model_discover_search_pending')); }
+    if (this.searchFailed) { return this.localized($r('app.string.desktop_model_discover_search_failed')); }
+    return this.localized($r('app.string.desktop_model_discover_no_matches'));
+  }
+
+  /** ModelsSection 候选空态 role=status：筛选结果状态落定后播报；同一状态/查询不重复。 */
+  private announceSearchState(): void {
+    if (!this.active || this.candidates.length === 0) { this.announcedSearch = ''; return; }
+    if (this.visibleCandidates.length > 0) { this.announcedSearch = ''; return; }
+    const kind = this.searchPending ? 'pending' : (this.searchFailed ? 'failed' : 'no-matches');
+    const key = kind + ':' + (kind === 'no-matches' ? this.query : '');
+    if (key === this.announcedSearch) { return; }
+    this.announcedSearch = key;
+    if (this.searchPending) { this.announce($r('app.string.desktop_model_discover_search_pending')); }
+    else if (this.searchFailed) { this.announce($r('app.string.desktop_model_discover_search_failed')); }
+    else { this.announce($r('app.string.desktop_model_discover_no_matches')); }
+  }
+
+  private probeStateDescription(): string {
+    return this.probing ? this.localized($r('app.string.desktop_model_discover_loading')) : '';
+  }
+
   private async fetchModels(): Promise<void> {
     const host = this.host;
     if (!this.active || host === undefined || this.unavailable || this.probing || this.candidates.length > 0 ||
@@ -133,6 +190,7 @@ export struct DesktopPiAiModelDiscovery {
       this.visibleCandidates = candidates;
       this.selected = desktopInitialDiscoveredModelIds(this.models, candidates);
       this.query = '';
+      this.announceSearchState();
       await this.openPicker();
     } catch (_) {
       if (this.active && requestVersion === this.requestVersion) {
@@ -186,6 +244,7 @@ export struct DesktopPiAiModelDiscovery {
     this.searchIndex = undefined;
     this.searchPending = false;
     this.searchFailed = false;
+    this.announceSearchState();
     if (id >= 0) { this.getUIContext().getPromptAction().closeCustomDialog(id); }
   }
 
@@ -204,6 +263,7 @@ export struct DesktopPiAiModelDiscovery {
       this.searchPending = true;
       this.prepareSearch(version);
     }
+    this.announceSearchState();
   }
 
   private async prepareSearch(version: number): Promise<void> {
@@ -220,6 +280,7 @@ export struct DesktopPiAiModelDiscovery {
       if (version === this.searchVersion) {
         this.searchPending = false;
         this.searchFailed = true;
+        this.announceSearchState();
       }
     }
   }
@@ -228,6 +289,7 @@ export struct DesktopPiAiModelDiscovery {
     const rows = this.candidates;
     this.visibleCandidates = index(this.query).map((position: number): PiAiModelRow => rows[position]);
     this.searchPending = false;
+    this.announceSearchState();
   }
 
   private allVisibleSelected(): boolean {
@@ -272,6 +334,7 @@ export struct DesktopPiAiModelDiscovery {
         }.key('desktopModelDiscoveryClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .accessibilityText($r('app.string.desktop_settings_close'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.closePicker(); })
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
           .hoverEffect(HoverEffect.None)
@@ -288,6 +351,7 @@ export struct DesktopPiAiModelDiscovery {
           Button(this.allVisibleSelected() ? $r('app.string.desktop_model_discover_deselect_all') :
             $r('app.string.desktop_model_discover_select_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopModelDiscoverySelectVisible').height(34).fontSize(Fs.COMPACT)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').margin({ bottom: 6 })
       }.width('100%').padding({ left: 24, right: 24, top: 8 })
@@ -297,6 +361,7 @@ export struct DesktopPiAiModelDiscovery {
           .key('desktopModelDiscoverySearchStatus').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI `.candidateEmpty` 13/20
           .width('100%').padding({ left: 24, right: 24 }).margin({ top: 24, bottom: 24 })
           .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
+          .accessibilityDescription(this.searchStatusText())
       } else {
         List({ space: 2 }) {
           ForEach(this.visibleCandidates, (model: PiAiModelRow): void => {
@@ -323,12 +388,17 @@ export struct DesktopPiAiModelDiscovery {
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_model_discover_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopModelDiscoveryCancel').height(36).borderRadius(Radius.M).onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopModelDiscoveryCancel').height(36).borderRadius(Radius.M)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_model_discover_apply'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopModelDiscoveryApply').enabled(!this.searchPending && !this.wouldClear()).height(36).borderRadius(Radius.M)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.applySelection(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 24 })
     }.key('desktopModelDiscoveryDialog').width('100%')
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_model_discover_title'))
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
         event.stopPropagation();
@@ -350,12 +420,15 @@ export struct DesktopPiAiModelDiscovery {
           { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopModelDiscoveryFetch').fontSize(Fs.COMPACT).height(32)
           .accessibilityDescription(this.blockedDescription())
+          .accessibilityStateDescription(this.probeStateDescription())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.host !== undefined && !this.unavailable && !this.probing && this.blockedLabel() === '')
           .onClick((): void => { this.fetchModels(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
       if (this.probeError !== '') {
         Text(this.probeError).key('desktopModelDiscoveryError').fontSize(Fs.COMPACT).width('100%')
           .fontColor($r('app.color.desktop_state_error_primary'))
+          .accessibilityDescription(this.probeErrorText())
       }
     }.width('100%')
   }

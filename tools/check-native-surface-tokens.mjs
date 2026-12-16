@@ -1436,8 +1436,8 @@ function selfTest(sourceRoot) {
       name: '㉑ 设置页紧凑页签 chip 回系统高亮',
       fileKey: 'settingsPane',
       mutate: (text) => text.replace(
-        /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.hoveredChipId = key; \}/g,
-        '.hoverEffect(HoverEffect.Highlight)'),
+        /(\.hoverEffect\()HoverEffect\.None(\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\s*\n\s*\.focusOnTouch\(false\)\s*\n\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\s*\n\s*\.accessibilitySelected\(this\.section === key\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.hoveredChipId = key; \})/g,
+        '$1HoverEffect.Highlight$2'),
     },
     {
       name: '㉒a 提交钮系统高亮回流（Highlight 与品牌底叠两层）',

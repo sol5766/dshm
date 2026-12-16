@@ -1,12 +1,12 @@
 import { resourceManager } from '@kit.LocalizationKit';
-import { JobDot, jobDotState, jobDurationText, jobElapsedMs, jobIsLive, jobStatusLabel, orderedJobs, SessionJob, Fs, Radius } from 'appstate';
+import { JobDot, jobDotState, jobElapsedMs, jobIsLive, orderedJobs, SessionJob, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import { JOB_FOLLOW_ENDPOINT, JOB_KILL_ENDPOINT, JOB_LIST_ENDPOINT } from 'dshcompat';
 import { copyText, dialogMaterial } from 'platform';
 import { DesktopHostActions } from './DesktopHostActions';
 import { formatDesktopJobOutput } from './DesktopJobOutputText';
-import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 interface DesktopJob extends SessionJob {
   outputTotal: number;
@@ -524,6 +524,7 @@ export struct DesktopJobsControl {
       }.width('100%')
     }.key(active ? 'desktopJobsFoldLive' : 'desktopJobsFoldSettled').width('100%').height(28).borderRadius(Radius.S)
       .padding({ left: 6, right: 6 }).accessibilityText(this.foldName(count, expanded, active))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilitySelected(expanded).onClick((): void => { this.toggleJobGroup(active); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -542,10 +543,12 @@ export struct DesktopJobsControl {
             .draggable(false).accessibilityLevel('no')
         }
       }.key('desktopJobsSettledToggle').height(24).padding(0).borderRadius(Radius.XS)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilitySelected(this.settledExpanded()).onClick((): void => { this.toggleSettled(); }).hoverEffect(HoverEffect.Auto)
       Blank().layoutWeight(1)
       Button($r('app.string.desktop_jobs_settled_clear'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopJobsSettledClear').height(24).padding(0).borderRadius(Radius.XS)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary')).onClick((): void => { this.clearSettled(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').height(24).padding({ left: 6, right: 6 })
   }
@@ -772,6 +775,7 @@ struct DesktopJobPanelRow {
       .padding({ left: this.stopState === 'armed' ? 6 : 0, right: this.stopState === 'armed' ? 6 : 0 })
       .backgroundColor(this.stopState === 'armed' ? JOB_STOP_ARMED_FILL : Color.Transparent)
       .enabled(this.stopState !== 'pending')
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.stopState === 'armed' || this.stopState === 'failed' ? this.stopTitle() :
         $r('app.string.desktop_jobs_kill_stop_aria', this.job.label))
       .onClick((): void => { if (this.killable && this.stopState !== 'pending') { this.onStop(); } })
@@ -802,6 +806,7 @@ struct DesktopJobPanelRow {
             Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
               .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
           }.key('desktopJobsOutputCopy-' + this.job.id).width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText(this.copied ? $r('app.string.desktop_jobs_copied') : $r('app.string.desktop_jobs_copy'))
             .onClick((): void => { this.copyCommand(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%').padding({ left: 12, right: 6, top: 4, bottom: 4 }).alignItems(VerticalAlign.Top)
@@ -832,7 +837,8 @@ struct DesktopJobPanelRow {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             this.Body()
           }.key('desktopJobsRow-' + this.job.id).height(28).padding(0).borderRadius(Radius.S).layoutWeight(1)
-            .stateEffect(false).accessibilitySelected(this.expanded).accessibilityDescription(this.summary())
+            .stateEffect(false).focusBox(desktopFocusBox()).focusOnTouch(false)
+            .accessibilitySelected(this.expanded).accessibilityDescription(this.summary())
             .accessibilityText(this.expanded ? $r('app.string.desktop_jobs_row_collapse', this.job.label) :
               $r('app.string.desktop_jobs_row_expand', this.job.label))
             .onClick(this.onToggle).hoverEffect(HoverEffect.Auto)

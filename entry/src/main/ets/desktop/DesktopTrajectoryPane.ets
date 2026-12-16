@@ -1,7 +1,9 @@
 import { formatDuration, Fs, Radius } from 'appstate';
+import { accessibility } from '@kit.AccessibilityKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopTrajectoryInspector } from './DesktopTrajectoryInspector';
+import { desktopFocusBox } from './DesktopFocus';
 import type { DesktopTraceRow } from './DesktopTrajectoryLog';
 
 interface TraceLabelRow {
@@ -100,6 +102,7 @@ export struct DesktopTrajectoryPane {
   @State private dragPoint: number = -1;
   @State private hoverAt: number = -1;
   @State private trackWidth: number = 0;
+  private announcedTrace: string = '';
   private dragOriginX: number = -1;
   private dragMoved: boolean = false;
   private readonly ledger: TraceListSource = new TraceListSource();
@@ -153,6 +156,35 @@ export struct DesktopTrajectoryPane {
     this.matchesView = query ?
       this.rows.filter((row: DesktopTraceRow): boolean => this.matches(row, query)) : this.rows;
     this.updateLedger();
+    this.announceTraceState();
+  }
+
+  /** TrajectoryView.tsx:126-135 空态/无匹配是 `role="status"`：状态变化时播报一次，重复状态不重播。 */
+  private announceTraceState(): void {
+    let key = '';
+    let message: Resource | undefined = undefined;
+    if (this.rows.length === 0 && !this.loading) {
+      key = 'empty';
+      message = $r('app.string.desktop_trace_empty');
+    } else if (this.query.trim().length > 0 && this.matchesView.length === 0) {
+      key = 'none:' + this.query;
+      message = $r('app.string.desktop_trace_no_matches');
+    }
+    if (key === this.announcedTrace) { return; }
+    this.announcedTrace = key;
+    if (message === undefined) { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = message;
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  private turnsCollapsed(): boolean {
+    if (this.rows.length === 0) { return false; }
+    const all = new Set(this.rows.map((row: DesktopTraceRow): number => row.turn));
+    return all.size > 0 && this.closedTurns.size === all.size;
   }
 
   private updateLedger(): void {
@@ -457,10 +489,6 @@ export struct DesktopTrajectoryPane {
     return row.duration > 0 ? formatDuration(row.duration) : '';
   }
 
-  private raw(value?: Object): string {
-    return value === undefined ? '' : (JSON.stringify(value, undefined, 2) ?? '');
-  }
-
   @Builder
   private LaneLabels() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -559,20 +587,26 @@ export struct DesktopTrajectoryPane {
           }
         }
           .key('desktopTraceDuration').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.actualDuration)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_trace_duration'))
           .backgroundColor(this.actualDuration ? $r('app.color.workspace_selection') : Color.Transparent)
           .onClick((): void => { this.actualDuration = !this.actualDuration; }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_trace_turns'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceToggleTurns').height(30).fontSize(Fs.CAPTION).onClick((): void => { this.toggleTurns(); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopTraceToggleTurns').height(30).fontSize(Fs.CAPTION)
+          .accessibilitySelected(this.turnsCollapsed()).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.toggleTurns(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_trace_calls'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceToggleCalls').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.callsCollapsed)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.toggleCalls('tool'); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_trace_subcalls'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTraceToggleSubcalls').height(30).fontSize(Fs.CAPTION).accessibilitySelected(this.subcallsCollapsed)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.toggleCalls('subtool'); }).hoverEffect(HoverEffect.Auto)
         if (this.rangeStart >= 0 && this.rangeEnd >= 0) {
           Button($r('app.string.desktop_trace_range_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTraceClearRange').height(30).fontSize(Fs.CAPTION)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor($r('app.color.workspace_selection'))
             .onClick((): void => { this.clearRange(); }).hoverEffect(HoverEffect.Auto)
         }
@@ -599,6 +633,7 @@ export struct DesktopTrajectoryPane {
           Text(this.stamp(row)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
         }.width('100%').padding({ left: 7 + Math.min(row.depth, 8) * 11, right: 7 })
       }.key('desktopTraceRow-' + row.id).width('100%').height(33).padding(0).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilitySelected(this.selected === row.id)
         .backgroundColor(this.selected === row.id || this.focused === row.id ?
           $r('app.color.workspace_selection') : Color.Transparent)
@@ -613,12 +648,14 @@ export struct DesktopTrajectoryPane {
         this.Toolbar()
         TextInput({ text: this.query, placeholder: $r('app.string.desktop_trace_search') })
           .key('desktopTraceSearch').height(30).fontSize(Fs.CAPTION).constraintSize({ minWidth: 100, maxWidth: 186 })
+          .accessibilityText($r('app.string.desktop_trace_search'))
           .onChange((value: string): void => { this.query = value; this.applySearch(); })
       }.width('100%')
       this.Overview()
       if (this.hasEarlier) {
         Button($r('app.string.desktop_chat_earlier'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTraceEarlier').height(30).fontSize(Fs.CAPTION).onClick(this.onEarlier).hoverEffect(HoverEffect.Auto)
+          .key('desktopTraceEarlier').height(30).fontSize(Fs.CAPTION).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick(this.onEarlier).hoverEffect(HoverEffect.Auto)
       }
       if (this.rows.length === 0 && !this.loading) {
         Text($r('app.string.desktop_trace_empty')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
@@ -637,6 +674,7 @@ export struct DesktopTrajectoryPane {
                   $r('app.string.desktop_trace_between'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopTraceTurn-' + item.turn).height(34).width('100%').align(Alignment.Start)
                   .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).accessibilitySelected(!this.closedTurns.has(item.turn))
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onClick((): void => { this.toggleTurn(item.turn); }).hoverEffect(HoverEffect.Auto)
               }
             }

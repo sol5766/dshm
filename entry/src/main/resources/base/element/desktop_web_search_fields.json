@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "desktop_web_credential",
+      "value": "API Key"
+    },
+    {
+      "name": "desktop_web_legacy_key_hint",
+      "value": "账号模型发起的请求使用已登录账号；其他请求使用此 API Key（%1$s），默认与「模型」页共用"
+    },
+    {
+      "name": "desktop_web_api_key_set",
+      "value": "已配置密钥。"
+    },
+    {
+      "name": "desktop_web_api_key_unset",
+      "value": "未配置密钥。"
+    },
+    {
+      "name": "desktop_web_base_url",
+      "value": "Base URL"
+    },
+    {
+      "name": "desktop_web_base_url_hint",
+      "value": "填写含 API 前缀的地址；留空时使用官方地址；程序追加 %1$s"
+    },
+    {
+      "name": "desktop_web_max_uses_hint",
+      "value": "每次 Messages 请求允许的服务端搜索次数上限，须为正整数，默认 5"
+    },
+    {
+      "name": "desktop_web_count",
+      "value": "每次搜索结果数"
+    },
+    {
+      "name": "desktop_web_count_hint",
+      "value": "每次搜索返回的结果条数，1–50，默认 10。"
+    },
+    {
+      "name": "desktop_web_plugin_provider_hint",
+      "value": "请在该插件自己的设置中配置"
+    }
+  ]
+}

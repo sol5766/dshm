@@ -1,9 +1,11 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import {
   DesktopFileSearchRule, addDesktopFileSearchRule, defaultDesktopFileSearchRules,
   isDefaultDesktopFileSearchRules, removeDesktopFileSearchRule, setDesktopFileSearchRuleEnabled
 } from './DesktopFileSearchModel';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 const SEARCH_RULE_INPUT_KEY: string = 'desktopFileSearchRuleInput';
@@ -59,7 +61,7 @@ struct DesktopFileSearchSettingsTool {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(this.icon).width(15).height(15).supportSvg2(true).draggable(false).accessibilityLevel('no')
     }.key(this.toolKey).width(28).height(28).padding(0).borderRadius(Radius.S)
-      .focusOnTouch(false).accessibilityText(this.label)
+      .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.label)
       .onFocus((): void => { this.focused = true; this.onPanelFocus(); this.syncTip(); })
       .onBlur((): void => { this.focused = false; this.onPanelBlur(); this.syncTip(); })
       .onHover((hovered: boolean): void => { this.hovered = hovered; this.syncTip(); })
@@ -85,10 +87,11 @@ export struct DesktopFileSearchSettings {
   isTriggerFocused: () => boolean = () => false;
 
   @State private draft: string = '';
-  @State private invalid: string = '';
+  @State @Watch('invalidChanged') private invalid: string = '';
   @State private inputFocused: boolean = false;
   private focusTimer: number = -1;
   private blurTimer: number = -1;
+  private announcedInvalid: string = '';
 
   aboutToAppear(): void {
     this.focusTimer = setTimeout((): void => {
@@ -133,6 +136,20 @@ export struct DesktopFileSearchSettings {
     this.focusWithin();
     this.onClose(true);
     return true;
+  }
+
+  /** SearchSettings.tsx:131 错误 `role="alert"`：新增规则失败时播报一次；清空后复位。 */
+  private invalidChanged(): void {
+    const key = this.invalid.length > 0 ? 'res:' + this.errorLabel().id : '';
+    if (key === this.announcedInvalid) { return; }
+    this.announcedInvalid = key;
+    if (key === '') { return; }
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    event.textResourceAnnouncedForAccessibility = this.errorLabel();
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
   }
 
   private submit(): void {
@@ -191,7 +208,7 @@ export struct DesktopFileSearchSettings {
           .accessibilityLevel('no')
       }.layoutWeight(1).height(LayoutPolicy.wrapContent).constraintSize({ minHeight: 28 })
         .padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
-        .accessibilityText(rule.path)
+        .accessibilityText(rule.path).focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => {
           this.onChange(setDesktopFileSearchRuleEnabled(this.rules, rule.path, !rule.enabled));
         })
@@ -233,7 +250,7 @@ export struct DesktopFileSearchSettings {
             .textAlign(TextAlign.Start).padding({ top: 6, bottom: 6, right: 6 }).accessibilityLevel('no')
         }.layoutWeight(1).height(LayoutPolicy.wrapContent).constraintSize({ minHeight: 28 })
           .padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
-          .accessibilityText($r('app.string.desktop_file_search_settings_gitignore'))
+          .accessibilityText($r('app.string.desktop_file_search_settings_gitignore')).focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.onRespectGitignore(!this.respectGitignore); })
       }.constraintSize({ minHeight: 32 }).width('100%').padding({ left: 2 })
       Row({ space: 6 }) {
@@ -270,5 +287,7 @@ export struct DesktopFileSearchSettings {
         .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)
     }.key('desktopFileSearchSettings').width('100%').padding({ top: 6, bottom: 6, left: 10, right: 4 })
       .alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_file_search_settings_title'))
   }
 }

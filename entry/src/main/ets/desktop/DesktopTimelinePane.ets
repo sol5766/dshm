@@ -921,16 +921,31 @@ export struct DesktopTimelinePane {
 
   @Builder
   private Tab(label: Resource, id: string, key: string, count?: number) {
-    Button({ buttonStyle: this.tab === id ? ButtonStyleMode.NORMAL : ButtonStyleMode.TEXTUAL }) {
-      Row({ space: 4 }) {
-        Text(label)
-        if (count !== undefined) {
-          Text(String(count)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
-            .accessibilityLevel('no')
+    // WebUI `timeline.css:70-108`：文字页签（500 字重、selected business-primary）+ 2px 选中底线
+    // 压在容器 0.5 border-l1 上；计数为 11/11 + 3/5 内距、r5 的 layer1 小药丸。
+    Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        Row({ space: 6 }) {
+          Text(label).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .tab 13/20
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.tab === id ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
+          if (count !== undefined) {
+            Text(String(count)).fontSize(Fs.MICRO).lineHeight(11) // token-exempt: WebUI .tabCount 11/11
+              .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+              .padding({ left: 5, right: 5, top: 3, bottom: 3 }).borderRadius(5) // token-exempt: WebUI .tabCount 3/5 内距 / r5
+              .backgroundColor($r('app.color.desktop_surface_layer1'))
+              .accessibilityLevel('no')
+          }
+        }.alignItems(VerticalAlign.Center).padding({ top: 10, bottom: 12 }) // token-exempt: WebUI .tab 10/12 内距
+        if (this.tab === id) {
+          Row().width('100%').height(2).borderRadius(2) // token-exempt: WebUI 页签选中底线 2px
+            .backgroundColor($r('app.color.desktop_state_business_primary')).offset({ y: 1 }) // token-exempt: 压住 0.5 底线 1px
         }
       }
     }
       .key(key).id(key).height(32).layoutWeight(1).focusable(true).tabIndex(this.tab === id ? 0 : -1)
+      .height(44).layoutWeight(0) // token-exempt: WebUI 页签 42 + 2px 底线高度
+      .padding(0).borderRadius(0).backgroundColor(Color.Transparent) // token-exempt: WebUI 文字页签无底色无圆角
       .focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilitySelected(this.tab === id)
       .onKeyEvent((event: KeyEvent): boolean => this.tabKey(event, id))
@@ -1576,17 +1591,22 @@ export struct DesktopTimelinePane {
         Text($r('app.string.desktop_timeline_panel_guide')).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }.key('desktopTimelinePanelHeader').width('100%').alignItems(HorizontalAlign.Start)
-      Row({ space: 6 }) {
-        this.Tab($r('app.string.desktop_timeline_task_tree'), 'tasks', 'desktopTimelineTasksTab')
-        this.Tab($r('app.string.desktop_timeline_report_label'), 'reports', 'desktopTimelineReportsTab',
-          this.reportCount())
+      Row() {
+        Row({ space: 20 }) {
+          this.Tab($r('app.string.desktop_timeline_task_tree'), 'tasks', 'desktopTimelineTasksTab')
+          this.Tab($r('app.string.desktop_timeline_report_label'), 'reports', 'desktopTimelineReportsTab',
+            this.reportCount())
+        }
+        Blank()
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(28).height(30).padding(0).key('desktopTimelineOpenWeb')
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_timeline_web_actions')).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
+      }.width('100%').alignItems(VerticalAlign.Bottom)
+        .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
+        .margin({ bottom: 20 })
       if (this.target() !== undefined) {
         Row() {
           Button($r('app.string.desktop_timeline_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })

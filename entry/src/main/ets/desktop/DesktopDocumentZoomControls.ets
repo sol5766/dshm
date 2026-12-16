@@ -4,6 +4,7 @@ import {
   steppedDesktopDocumentZoom
 } from './DesktopDocumentZoomModel';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 function zoomPercent(scale: number): string {
   return String(Math.round(scale * 100)) + '%';
@@ -83,7 +84,7 @@ export struct DesktopDocumentZoomControls {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
     }.key(this.keyPrefix + suffix).width(28).height(28).padding(0).borderRadius(Radius.S)
-      .enabled(enabled).focusOnTouch(false).accessibilityText(label)
+      .enabled(enabled).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(label)
       .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
       .onClick((): void => {
         this.onZoom(steppedDesktopDocumentZoom(this.zoomScale, direction, this.minimumScale, this.maximumScale));
@@ -101,7 +102,7 @@ export struct DesktopDocumentZoomControls {
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.key(this.keyPrefix + 'Menu').height(28).constraintSize({ minWidth: 58 })
-        .padding({ left: 6, right: 6 }).borderRadius(Radius.S).focusOnTouch(false)
+        .padding({ left: 6, right: 6 }).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_document_zoom_menu'))
         .accessibilityDescription(zoomPercent(this.zoomScale))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
@@ -110,8 +111,8 @@ export struct DesktopDocumentZoomControls {
         this.zoomScale < this.maximumScale)
     }.key(this.keyPrefix + 'Controls').padding({ left: 6, right: 6, top: 4, bottom: 4 })
       .accessibilityDescription($r('app.string.desktop_document_zoom_controls'))
-      .border({ width: 0.5, color: $r('app.color.workspace_border'), radius: 12 })
-      .backgroundColor($r('app.color.workspace_canvas')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3'), radius: 16 })
+      .backgroundColor($r('app.color.desktop_surface_layer1')).shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .opacity(this.visible || this.active() ? 1 : 0)
       .hitTestBehavior(this.visible || this.active() ? HitTestMode.Default : HitTestMode.None)
       .onHover((hovered: boolean): void => {

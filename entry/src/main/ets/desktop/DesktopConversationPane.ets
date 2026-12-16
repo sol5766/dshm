@@ -167,7 +167,7 @@ import type { DesktopSessionPanelLayout } from './DesktopSessionPanelLayout';
 import { desktopSessionDirectory } from './DesktopSessionDirectory';
 import type { DesktopSessionDirectory } from './DesktopSessionDirectory';
 import { DesktopSessionEnvironmentPanel } from './DesktopSessionEnvironmentPanel';
-import { DesktopScheduleCatalog, desktopScheduleNextTime, desktopScheduleSessionTaskIds } from './DesktopScheduleCatalog';
+import { DesktopScheduleCatalog, desktopScheduleSessionTaskIds } from './DesktopScheduleCatalog';
 import type { DesktopScheduleCatalogSnapshot } from './DesktopScheduleCatalog';
 
 // WebUI 的 .scroll 左右内边距 = composer 侧边留白 16px + 16px = 32px（ChatView.module.css:32）。
@@ -211,6 +211,67 @@ const DESKTOP_ORIGINAL_DOCK_ENTRY: string = 'desktop-original-composer-dock';
 /** 原版输入卡底部停靠槽（conversation.composer.dock）在原生输入卡里让出的最大高度（vp）。 */
 const COMPOSER_DOCK_MAX_HEIGHT: number = 240;
 const COMPOSER_DOCK_SEAT_ID: string = 'conversation.composer.dock';
+
+interface DesktopMessageBodyScan {
+  body: string;
+  at: boolean;
+  secret: boolean;
+  quote: boolean;
+  skill: boolean;
+}
+
+const desktopMessageBodyScans: WeakMap<Object, DesktopMessageBodyScan> = new WeakMap<Object, DesktopMessageBodyScan>();
+
+/** 用户消息正文扫描按事件载荷实例缓存：@ / 密钥 / 引用 / 技能只在正文变化时重扫。 */
+function desktopMessageBodyScan(item: Object, body: string): DesktopMessageBodyScan {
+  const cached = desktopMessageBodyScans.get(item);
+  if (cached !== undefined && cached.body === body) { return cached; }
+  const next: DesktopMessageBodyScan = {
+    body: body, at: body.includes('@'), secret: desktopSecretRanges(body).length > 0,
+    quote: desktopMessageQuotes(body).length > 0, skill: desktopMayHaveSkillReference(body)
+  };
+  desktopMessageBodyScans.set(item, next);
+  return next;
+}
+
+interface DesktopAssistantBlockSplit {
+  reasoning: DesktopSettledAssistantBlock[];
+  response: DesktopSettledAssistantBlock[];
+}
+
+const desktopAssistantBlockSplits: WeakMap<Object, DesktopAssistantBlockSplit> =
+  new WeakMap<Object, DesktopAssistantBlockSplit>();
+
+/** 已结算 assistant 块拆分按数组实例缓存：同一结算项重绘不重复 filter。 */
+function desktopAssistantBlockSplit(blocks: DesktopSettledAssistantBlock[]): DesktopAssistantBlockSplit {
+  const cached = desktopAssistantBlockSplits.get(blocks);
+  if (cached !== undefined) { return cached; }
+  const split: DesktopAssistantBlockSplit = {
+    reasoning: blocks.filter((block: DesktopSettledAssistantBlock): boolean => block.kind === 'reasoning'),
+    response: blocks.filter((block: DesktopSettledAssistantBlock): boolean => block.kind !== 'reasoning')
+  };
+  desktopAssistantBlockSplits.set(blocks, split);
+  return split;
+}
+
+interface DesktopTranscriptProjectionCache {
+  transcript?: DesktopTranscriptItem[];
+  turns?: DesktopTranscriptTurn[];
+  displayMode: string;
+  collapseTiming: string;
+  foldedReplies: string;
+  stepGrouping: string;
+  liveProcessDetail: boolean;
+  settledReasoningPreview: boolean;
+  foldCompletedTurns: boolean;
+  pending: boolean;
+  previewPrefix: string;
+  developerTools: boolean;
+  historyRowVisible: boolean;
+  sessionId: string;
+  transcriptListSession: string;
+  expandedReasoning: Map<string, number[]>;
+}
 
 interface DesktopQuestionReviewSelection {
   callId: string;
@@ -330,7 +391,6 @@ export struct DesktopConversationPane {
   @Prop title: ResourceStr = '';
   @Prop sessionTitleActions: MenuElement[] = [];
   @Prop sessionOpenInApp?: DesktopOpenInAppMenu;
-  @Prop workspaceTitle: ResourceStr = '';
   @Prop @Watch('composerWorkspaceChanged') sessionDirectory: string = '';
   @Prop @Watch('composerWorkspaceChanged') workspaceDirectory: string = '';
   @Prop localSessionHost: boolean = false;
@@ -551,8 +611,23 @@ export struct DesktopConversationPane {
    * 否则点下去只会得到 `user-slot-unregistered` 的空浮层。只保留四个真实槽名，其余槽一律丢弃。
    */
   @State private userNodeSlotNames: string[] = [];
+  /** `userNodeSlotNames` 的 O(1) 查表镜像：逐槽入口每行调用 4 次，避免重复线性扫描。 */
+  private userSlotNameSet?: Set<string>;
   private userNodeSlotsKnown: boolean = false;
   private userNodeSlotsSession: string = '';
+  /** 结构指纹：仅流式 live/partial 变化的 tick 走 early-out（不重跑面板/宽度/大纲/分页/行数）。 */
+  private structureValid: boolean = false;
+  private structureTranscript?: DesktopTranscriptItem[];
+  private structureTurns?: DesktopTranscriptTurn[];
+  private structurePolicy?: DesktopTranscriptPolicy;
+  private structureEchoes?: DesktopSubmissionEcho[];
+  private structureInbox?: DesktopSubmissionEcho[];
+  private structureOutline?: DesktopTurnOutlineEntry[];
+  private structureSubagents?: DesktopSubagentEntry[];
+  private structureSummaries?: SessionListItem[];
+  private structureFlags: string = '';
+  /** 上次投影的等价输入缓存：数组按引用重建但元素逐项相同（强制刷新）时跳过重投影。 */
+  private transcriptProjection?: DesktopTranscriptProjectionCache;
   private nodeSeatRects: Map<string, DesktopNodeLaneRect> = new Map<string, DesktopNodeLaneRect>();
   private nodePublishPending: boolean = false;
   private beforeMotionTimer: number = -1;
@@ -786,6 +861,7 @@ export struct DesktopConversationPane {
   private resetUserNodeSlots(): void {
     this.userNodeSlotsKnown = false;
     this.userNodeSlotsSession = '';
+    this.userSlotNameSet = undefined;
     if (this.userNodeSlotNames.length > 0) { this.userNodeSlotNames = []; }
   }
 
@@ -808,7 +884,10 @@ export struct DesktopConversationPane {
     this.userNodeSlotsKnown = true;
     // 族级读数只做"整族撤掉"的兜底：族未注册时逐槽表必须一起清空，绝不留上一轮的槽名。
     const registered: boolean = kinds.some((kind: string): boolean => kind === 'user-node');
-    if (!registered && this.userNodeSlotNames.length > 0) { this.userNodeSlotNames = []; }
+    if (!registered && this.userNodeSlotNames.length > 0) {
+      this.userNodeSlotNames = [];
+      this.userSlotNameSet = undefined;
+    }
   }
 
   /**
@@ -828,6 +907,7 @@ export struct DesktopConversationPane {
     }
     if (this.sameUserNodeSlotNames(next)) { return; }
     this.userNodeSlotNames = next;
+    this.userSlotNameSet = new Set<string>(next);
   }
 
   /** 用户消息槽白名单。其他节点族不能让用户操作行多出菜单。 */
@@ -869,6 +949,8 @@ export struct DesktopConversationPane {
   private userSlotRegistered(mode: string): boolean {
     const slot: string = this.userSlotSourceName(mode);
     if (slot.length === 0 || !this.userNodeSlotsExact()) { return false; }
+    const names = this.userSlotNameSet;
+    if (names !== undefined) { return names.has(slot); }
     return this.userNodeSlotNames.some((name: string): boolean => name === slot);
   }
 
@@ -1290,6 +1372,45 @@ export struct DesktopConversationPane {
     }
   }
 
+  /**
+   * 结构指纹：只有当转录 / 轮次 / 策略 / 回显 / 侧栏 / 大纲 / 标量状态引用全部未变，
+   * 且宽度几何键已建立时返回 true。未建立或不一致时记下当前基线并返回 false（走完整刷新）。
+   * 仅 partial / liveAttempt / preparingTool 变化的流式 tick 返回 true，仍会更新 live 字段与尾部跟随。
+   */
+  private structureUnchanged(snapshot: DesktopConversationSnapshot | undefined): boolean {
+    if (this.widthLayoutKey.length === 0 && !this.embedded) { return false; }
+    const transcript = snapshot?.transcript;
+    const turns = snapshot?.transcriptTurns;
+    const policy = snapshot?.transcriptPolicy;
+    const echoes = snapshot?.submissionEchoes;
+    const inbox = snapshot?.inboxSteering;
+    const outline = snapshot?.turnOutline;
+    const subagents = snapshot?.subagents;
+    const summaries = this.sessionSummaries;
+    const flags = snapshot === undefined ? '' :
+      `${snapshot.sessionId}|${snapshot.loading ? 1 : 0}|${snapshot.historyPaging ? 1 : 0}|${snapshot.historyError}` +
+      `|${snapshot.hasEarlier ? 1 : 0}|${snapshot.coldPaint === true ? 1 : 0}|${snapshot.historyLoaded ? 1 : 0}` +
+      `|${snapshot.running ? 1 : 0}|${snapshot.runningPaused ? 1 : 0}|${snapshot.runningHolding ? 1 : 0}` +
+      `|${snapshot.waitingForInput ? 1 : 0}|${snapshot.error}`;
+    if (this.structureValid && this.structureTranscript === transcript && this.structureTurns === turns &&
+        this.structurePolicy === policy && this.structureEchoes === echoes && this.structureInbox === inbox &&
+        this.structureOutline === outline && this.structureSubagents === subagents &&
+        this.structureSummaries === summaries && this.structureFlags === flags) {
+      return true;
+    }
+    this.structureValid = true;
+    this.structureTranscript = transcript;
+    this.structureTurns = turns;
+    this.structurePolicy = policy;
+    this.structureEchoes = echoes;
+    this.structureInbox = inbox;
+    this.structureOutline = outline;
+    this.structureSubagents = subagents;
+    this.structureSummaries = summaries;
+    this.structureFlags = flags;
+    return false;
+  }
+
   private onSnapshotChanged(): void {
     // 父级换宿/重建后目录实例可能变化（非 @Prop 的普通成员）：跟着重订。
     if (this.scheduleCatalog !== this.scheduleCatalogOwner) { this.bindScheduleCatalog(); }
@@ -1365,6 +1486,7 @@ export struct DesktopConversationPane {
       this.outlineTranscript = undefined;
       this.outlineProjection = undefined;
       this.transcriptOverrides.clear();
+      this.structureValid = false;
       clearTimeout(this.historyCommitTimer);
       clearTimeout(this.historyProbeTimer);
       this.historyCommitTimer = -1;
@@ -1406,18 +1528,29 @@ export struct DesktopConversationPane {
       (echoes?.some((echo: DesktopSubmissionEcho): boolean =>
         !this.submissionEchoes?.some((previous: DesktopSubmissionEcho): boolean => previous.requestId === echo.requestId)) ?? false);
     this.submissionEchoes = echoes;
+    const transcriptBefore = this.visibleTranscript;
     this.reconcileStartupHistory(newSubmission);
     this.refreshTranscript(!sameSession);
+    const transcriptChanged = transcriptBefore !== this.visibleTranscript;
     // Running/preparing state changes even when the settled transcript does not.
     this.refreshMessageReveal();
     const commit = this.snapshot?.liveAssistantCommit;
     if (sameSession && attemptChanged && commit?.attemptId === previousAttempt && previousExpansion.length > 0) {
       this.retainLiveReasoning(commit.sequence, previousExpansion);
     }
-    this.updateConversationWidth();
-    this.refreshTurnOutline();
-    this.updateHistoryPaging();
-    const count = this.transcriptRowCount();
+    // 结构引用全部未变（仅 partial / liveAttempt / preparingTool 在动）时跳过面板 / 宽度 / 大纲 / 分页 / 行数投影。
+    const structureSame = sameSession && !transcriptChanged && this.structureUnchanged(this.snapshot);
+    if (structureSame) {
+      // 宽度键命中时 updateConversationWidth 只剩 dockable 浮层收回这一处副作用，行保持旧。
+      if (!this.embedded && this.sessionPanelLayout.dockable && this.sessionPanelOverlay) {
+        this.closeSessionPanelOverlay(false);
+      }
+    } else {
+      this.updateConversationWidth();
+      this.refreshTurnOutline();
+      this.updateHistoryPaging();
+    }
+    const count = structureSame ? this.messageCount : this.transcriptRowCount();
     if (newSubmission && !this.showTrajectory) { this.returnToTail(); }
     // snapshot.error 等错误不挂在独立 @Prop 上，随快照刷新统一检查一次动态播报（内部按文本去重）。
     this.composerNoticeChanged();
@@ -2397,6 +2530,46 @@ export struct DesktopConversationPane {
     this.transcriptTurns = snapshot?.transcriptTurns;
     this.transcriptPolicy = snapshot?.transcriptPolicy;
     this.pendingTranscriptInput = pending;
+    // LazyForEach 保留同键的旧行。预览和正式消息可能共用事件 ID，交接时只替换一次预览行。
+    const previewPrefix: string = snapshot?.coldPaint === true ? 'seed:' : '';
+    // 强制重投影（或数组按引用重建）时若逐项输入等价，直接复用上次投影结果，不重扫 / 不重拼键。
+    let reusableProjection = false;
+    const cachedProjection = this.transcriptProjection;
+    if (!force && cachedProjection !== undefined && snapshot !== undefined) {
+      const itemsNow = snapshot.transcript;
+      const turnsNow = snapshot.transcriptTurns;
+      const policyNow = snapshot.transcriptPolicy;
+      const previousItems = cachedProjection.transcript;
+      const previousTurns = cachedProjection.turns;
+      reusableProjection = previousItems !== undefined && previousTurns !== undefined && policyNow !== undefined &&
+        this.sessionId === cachedProjection.sessionId && previewPrefix === cachedProjection.previewPrefix &&
+        this.developerTools === cachedProjection.developerTools && pending === cachedProjection.pending &&
+        (this.historyRowOffset() > 0) === cachedProjection.historyRowVisible &&
+        this.transcriptListSession === cachedProjection.sessionId &&
+        this.expandedReasoning === cachedProjection.expandedReasoning &&
+        policyNow.displayMode === cachedProjection.displayMode &&
+        policyNow.collapseTiming === cachedProjection.collapseTiming &&
+        policyNow.foldedReplies === cachedProjection.foldedReplies &&
+        policyNow.stepGrouping === cachedProjection.stepGrouping &&
+        policyNow.liveProcessDetail === cachedProjection.liveProcessDetail &&
+        policyNow.settledReasoningPreview === cachedProjection.settledReasoningPreview &&
+        policyNow.foldCompletedTurns === cachedProjection.foldCompletedTurns &&
+        previousItems.length === itemsNow.length && previousTurns.length === turnsNow.length;
+      if (reusableProjection && previousItems !== undefined && previousTurns !== undefined) {
+        for (let index = 0; index < itemsNow.length; index++) {
+          if (previousItems[index] !== itemsNow[index]) { reusableProjection = false; break; }
+        }
+        if (reusableProjection) {
+          for (let index = 0; index < turnsNow.length; index++) {
+            if (previousTurns[index] !== turnsNow[index]) { reusableProjection = false; break; }
+          }
+        }
+      }
+    }
+    if (reusableProjection) {
+      this.refreshMessageReveal();
+      return;
+    }
     const projected = snapshot === undefined ? [] : desktopTranscriptRows(snapshot.transcript, snapshot.transcriptTurns,
       snapshot.transcriptPolicy, this.transcriptOverrides, pending);
     /*
@@ -2417,8 +2590,6 @@ export struct DesktopConversationPane {
     let reasoningFlagsChanged = false;
     const cells: DesktopTranscriptListItem[] = [];
     const disclosures = new Map<number, DesktopTranscriptDisclosure>();
-    // LazyForEach 保留同键的旧行。预览和正式消息可能共用事件 ID，交接时只替换一次预览行。
-    const previewPrefix: string = snapshot?.coldPaint === true ? 'seed:' : '';
     rows.forEach((row: DesktopTranscriptRow, index: number): void => {
       cells.push({ key: previewPrefix + this.transcriptRowKey(row), row: row });
       const process = row.process;
@@ -2456,6 +2627,18 @@ export struct DesktopConversationPane {
     this.transcriptList.replace(cells, resetList);
     this.transcriptEmpty = cells.length === 0;
     this.historyRowVisible = this.historyRowOffset() > 0;
+    const storedPolicy = snapshot?.transcriptPolicy;
+    this.transcriptProjection = {
+      transcript: snapshot?.transcript, turns: snapshot?.transcriptTurns,
+      displayMode: storedPolicy?.displayMode ?? '', collapseTiming: storedPolicy?.collapseTiming ?? '',
+      foldedReplies: storedPolicy?.foldedReplies ?? '', stepGrouping: storedPolicy?.stepGrouping ?? '',
+      liveProcessDetail: storedPolicy?.liveProcessDetail === true,
+      settledReasoningPreview: storedPolicy?.settledReasoningPreview === true,
+      foldCompletedTurns: storedPolicy?.foldCompletedTurns === true,
+      pending: pending, previewPrefix: previewPrefix, developerTools: this.developerTools,
+      historyRowVisible: this.historyRowVisible, sessionId: this.sessionId,
+      transcriptListSession: this.transcriptListSession, expandedReasoning: this.expandedReasoning
+    };
     this.refreshMessageReveal();
   }
 
@@ -5869,6 +6052,26 @@ export struct DesktopConversationPane {
       .id(anchorId.length > 0 ? desktopUserSlotImagesNodeId(anchorId) : '')
   }
 
+  /** Message 行内引用渲染门禁：与旧内联条件等价；正文扫描按事件载荷实例缓存。 */
+  private messageNeedsReferenceBody(item: TrajectoryItem, referenceLabels: string[]): boolean {
+    if (referenceLabels.length > 0) { return true; }
+    const scan = desktopMessageBodyScan(item, item.body);
+    if (scan.at || scan.secret || scan.quote) { return true; }
+    return scan.skill && this.snapshot?.subagent === undefined;
+  }
+
+  private messageHasAtReference(item: TrajectoryItem, referenceLabels: string[]): boolean {
+    return referenceLabels.length > 0 || desktopMessageBodyScan(item, item.body).at;
+  }
+
+  private messageReasoningBlocks(blocks: DesktopSettledAssistantBlock[]): DesktopSettledAssistantBlock[] {
+    return desktopAssistantBlockSplit(blocks).reasoning;
+  }
+
+  private messageResponseBlocks(blocks: DesktopSettledAssistantBlock[]): DesktopSettledAssistantBlock[] {
+    return desktopAssistantBlockSplit(blocks).response;
+  }
+
   @Builder
   private Message(item: TrajectoryItem, attachments: DesktopMediaAttachment[], referenceLabels: string[],
     showReasoning: boolean, previewReasoning: boolean, userCopyText: string, interrupted: boolean,
@@ -5894,9 +6097,7 @@ export struct DesktopConversationPane {
             this.UserAttachments(item, attachments, this.hasMultipleUserImages(attachments),
               this.userSlotLayoutId(originalUser, pendingInbox))
           }
-          if (item.body.includes('@') || referenceLabels.length > 0 || desktopSecretRanges(item.body).length > 0 ||
-            desktopMessageQuotes(item.body).length > 0 ||
-            (this.snapshot?.subagent === undefined && desktopMayHaveSkillReference(item.body))) {
+          if (this.messageNeedsReferenceBody(item, referenceLabels)) {
             DesktopReferenceMessage({ text: item.body, referenceLabels: referenceLabels,
               skills: this.snapshot?.skills, skillLookupEnabled: !pendingInbox && this.snapshot?.subagent === undefined,
               onSkillsNeeded: (): void => { this.requestSkillCatalog(); },
@@ -5905,7 +6106,7 @@ export struct DesktopConversationPane {
               // 引用气泡与纯文本气泡同宽：min(0.702W, 82%)（MessageItem.module.css:20 的 userStack）。
               bubbleMaxWidth: this.userBubbleMaxWidth(),
               sessionId: this.sessionId, host: pendingInbox ? undefined : this.host,
-              nodeKey: (item.body.includes('@') || referenceLabels.length > 0 ?
+              nodeKey: (this.messageHasAtReference(item, referenceLabels) ?
                 'desktopInlineReferences-' : 'desktopUserMessage-') + item.id,
               quoteOwner: this.snapshot?.sessionId ?? '',
               canQuote: (owner: string): boolean => !pendingInbox && this.canInsertTranscriptQuote(owner),
@@ -5952,12 +6153,12 @@ export struct DesktopConversationPane {
       } else {
         if (assistantBlocks !== undefined) {
           if (((this.assistantReasoningFlags.get(item.id) ?? 0) & 1) !== 0) {
-            ForEach(assistantBlocks.filter((block: DesktopSettledAssistantBlock): boolean => block.kind === 'reasoning'),
+            ForEach(this.messageReasoningBlocks(assistantBlocks),
               (block: DesktopSettledAssistantBlock): void => {
                 this.SettledReasoning(item, block.text, block.index, false)
               }, (block: DesktopSettledAssistantBlock): string => String(block.index))
           }
-          ForEach(assistantBlocks.filter((block: DesktopSettledAssistantBlock): boolean => block.kind !== 'reasoning'),
+          ForEach(this.messageResponseBlocks(assistantBlocks),
             (block: DesktopSettledAssistantBlock): void => {
               this.SettledResponseBlock(item, block, assistantBlocks, fileMentions)
             }, (block: DesktopSettledAssistantBlock): string => String(block.index))

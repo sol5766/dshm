@@ -1,4 +1,5 @@
 import { image } from '@kit.ImageKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { emptyModelRow, Fs, Sp, Radius } from 'appstate';
 import type { PiAiModelRow } from 'appstate';
 import { desktopDeepSeekCatalogProblem } from '../desktop/DesktopDeepSeekCatalog';
@@ -10,14 +11,14 @@ import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 @Component
 export struct DesktopDeepSeekModelsEditor {
   @Prop @Watch('syncModels') models: PiAiModelRow[] = [];
-  @Prop overridden: boolean = false;
+  @Prop @Watch('catalogChanged') overridden: boolean = false;
   @Prop disabled: boolean = false;
   @Prop @Watch('resetRows') draftVersion: number = 0;
   @Prop defaultContextWindow: number = 0;
   @Prop defaultMaxTokens: number = 0;
   onChange: (models: PiAiModelRow[]) => void = (): void => {};
   onReset: () => void = (): void => {};
-  @State private rows: PiAiModelRow[] = [];
+  @State @Watch('catalogChanged') private rows: PiAiModelRow[] = [];
   @State private keys: number[] = [];
   @State private dragged: number = -1;
   @State private insertion?: DesktopPiAiModelInsertion = undefined;
@@ -37,12 +38,37 @@ export struct DesktopDeepSeekModelsEditor {
   private windowOffsetY: number = 0;
   private dragVersion: number = 0;
   private focusTimer: number = -1;
+  private lastCatalogProblem: string = '';
 
   aboutToAppear(): void { this.syncModels(); }
 
   aboutToDisappear(): void {
     clearTimeout(this.focusTimer);
     this.cancelDrag();
+    this.lastCatalogProblem = '';
+  }
+
+  /** 目录校验错误单次动态播报（SDK 无 live region，用官方 announce 事件，不打断当前播报）。 */
+  private announce(value: ResourceStr): void {
+    if (value === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof value === 'string') { event.textAnnouncedForAccessibility = value; }
+      else { event.textResourceAnnouncedForAccessibility = value; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private catalogChanged(): void {
+    const problem: ResourceStr = this.overridden ? desktopDeepSeekCatalogProblem(this.rows) : '';
+    if (problem === '') { this.lastCatalogProblem = ''; return; }
+    const key = typeof problem === 'string' ? 's:' + problem : 'r:' + String(problem.id);
+    if (key === this.lastCatalogProblem) { return; }
+    this.lastCatalogProblem = key;
+    this.announce(problem);
   }
 
   private syncModels(): void {

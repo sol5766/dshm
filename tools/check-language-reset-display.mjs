@@ -486,7 +486,7 @@ function readAll() {
   const sources = {};
   for (const [key, relative] of Object.entries(FILES)) {
     const path = join(ROOT, relative);
-    sources[key] = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    sources[key] = existsSync(path) ? readFileSync(path, 'utf8').replace(/\r\n/g, '\n') : '';
   }
   return sources;
 }

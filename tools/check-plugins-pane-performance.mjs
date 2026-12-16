@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PANE = join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginsPane.ets');
-const FOCUS_COUNT = 39;
+const FOCUS_COUNT = 41;
 
 /** 取一个方法 / builder 体：从锚点之后第一个 `{` 开始按大括号配平。 */
 function block(text, anchor) {
