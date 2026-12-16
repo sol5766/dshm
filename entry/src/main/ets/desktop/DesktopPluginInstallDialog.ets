@@ -588,7 +588,7 @@ export struct DesktopPluginInstallDialog {
         .key('desktopPluginInstallEnable').width('100%').height(40).borderRadius(Radius.M)
         .enabled(!this.installer.enabling).onClick(this.onEnable).hoverEffect(HoverEffect.Auto)
     } else {
-      Button($r('app.string.desktop_plugin_install_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
+      Button($r('app.string.desktop_plugin_install_finish'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
         .key('desktopPluginInstallDoneClose').width('100%').height(40).borderRadius(Radius.M)
         .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
     }
@@ -604,12 +604,14 @@ export struct DesktopPluginInstallDialog {
           Row({ space: 4 }) {
             Image($r('app.media.dsh_browser_chevron_left_outline')).width(14).height(14).supportSvg2(true)
               .fillColor($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_plugin_install_back')).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)
+            Text(this.installer.busy() ? $r('app.string.desktop_plugin_install_cancel_and_edit') :
+              $r('app.string.desktop_plugin_install_edit')).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)
               .fontColor($r('sys.color.font_primary'))
           }
         }.key('desktopPluginInstallBack').height(24).padding(0).borderRadius(Radius.XS)
           .enabled(this.wizardBackEnabled())
-          .accessibilityText($r('app.string.desktop_plugin_install_back'))
+          .accessibilityText(this.installer.busy() ? $r('app.string.desktop_plugin_install_cancel_and_edit') :
+            $r('app.string.desktop_plugin_install_back'))
           .onClick((): void => {
             if (this.wizardBackEnabled()) {
               if (this.installer.busy()) { this.installer.cancel(); } else { this.installer.edit(); }

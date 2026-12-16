@@ -1,6 +1,7 @@
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import type { DesktopHostActions } from './DesktopHostActions';
 import type { DesktopMarkdownYamlField } from './DesktopMarkdownYamlFields';
+import { DesktopTypography, DEFAULT_DESKTOP_TYPOGRAPHY } from './DesktopTheme';
 import { Radius } from 'appstate';
 
 interface DesktopMarkdownFrontmatter {
@@ -24,6 +25,8 @@ export struct DesktopDocumentMarkdown {
   @Prop directory: string = '';
   @Prop keyboardLinkScope: string = '';
   @Prop codeFamily: string = 'monospace';
+  /** 正文三档字号/字体：透传给 MarkdownRenderer（WebUI `--dsh-content-font-size` 与 markdown 字体变量）。 */
+  @Prop typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;
   host?: DesktopHostActions;
 
   @State private frontmatter?: DesktopMarkdownFrontmatter = undefined;
@@ -105,7 +108,7 @@ export struct DesktopDocumentMarkdown {
       }
       MarkdownRenderer({ text: this.frontmatter?.body ?? this.text, assetHost: this.host,
         assetSessionId: this.sessionId, assetDirectory: this.directory, previewLinkFocusScope: this.keyboardLinkScope,
-        codeFamily: this.codeFamily })
+        codeFamily: this.codeFamily, typography: this.typography })
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 }

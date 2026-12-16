@@ -14,6 +14,7 @@ import { dialogMaterial } from 'platform';
 import { RpcCancellation } from 'connection';
 import { DesktopChangesReviewCopy, desktopChangesReviewCopy, desktopChangesReviewCount } from './DesktopChangesReviewLocales';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 
@@ -495,6 +496,7 @@ export struct DesktopChangesPane {
           .layoutWeight(1).height(28).borderRadius(Radius.S).padding({ left: 8, right: 6 }).id('desktopChangesFileSelector')
           .backgroundColor(this.fileMenuOpen || this.toolHovered('selector') ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusBox(desktopFocusBox())
           .focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.setToolHover('selector', hovered); })
           .onFocus((): void => { this.setToolFocus('selector', true); })
@@ -526,6 +528,7 @@ export struct DesktopChangesPane {
           .key('desktopDiffSplit').width(28).height(28).padding(6).borderRadius(Radius.S).enabled(this.diff?.allowSplit === true)
           .backgroundColor(this.toolHovered('split') && this.diff?.allowSplit === true ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusBox(desktopFocusBox())
           .focusOnTouch(false)
           .onHover((hovered: boolean): void => {
             if (this.diff?.allowSplit === true) { this.setToolHover('split', hovered); }
@@ -544,6 +547,7 @@ export struct DesktopChangesPane {
           }
           .key('desktopDiffWrap').width(28).height(28).padding(6).borderRadius(Radius.S)
           .backgroundColor(this.toolHovered('wrap') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusBox(desktopFocusBox())
           .focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.setToolHover('wrap', hovered); })
           .onFocus((): void => { this.setToolFocus('wrap', true); })
@@ -560,6 +564,7 @@ export struct DesktopChangesPane {
             }
             .id('desktopReviewOpenFile').width(28).height(28).padding(6).borderRadius(Radius.S)
             .backgroundColor(this.toolHovered('openFile') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .focusBox(desktopFocusBox())
             .focusOnTouch(false)
             .onHover((hovered: boolean): void => { this.setToolHover('openFile', hovered); })
             .onFocus((): void => { this.setToolFocus('openFile', true); })
@@ -576,6 +581,7 @@ export struct DesktopChangesPane {
               .draggable(false).accessibilityLevel('no')
           }.width(28).height(28).padding(6).borderRadius(Radius.S)
             .backgroundColor(this.toolHovered('close') ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .focusBox(desktopFocusBox())
             .focusOnTouch(false)
             .onHover((hovered: boolean): void => { this.setToolHover('close', hovered); })
             .onFocus((): void => { this.setToolFocus('close', true); })

@@ -244,7 +244,7 @@ if (process.argv.includes('--self-test')) {
     ['menu', (t) => t.replace(
       'padding({ left: 8, right: 8, top: 6, bottom: 6 })',
       'padding({ left: 8, right: 8, top: 5, bottom: 6 })'), /padding 不是 6 8/],
-    ['menu', (t) => t.replace('.borderRadius(Radius.M)', '.borderRadius(Radius.S)'), /圆角/],
+    ['menu', (t) => t.replace(/\.borderRadius\(Radius\.M\)/g, '.borderRadius(Radius.S)'), /圆角/],
     ['menu', (t) => t.replace('.fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)', '.fontSize(Fs.MICRO).lineHeight(20).fontWeight(400)'), /行文字/],
     ['menu', (t) => t.replace(
       "$r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')",

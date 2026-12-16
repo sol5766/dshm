@@ -81,6 +81,8 @@ export struct DesktopLanguagePreference {
   private sourceEpoch: number = 0;
   @State private pickerOpen: boolean = false;
   @State private itemsFocusable: boolean = false;
+  /** WebUI `.selector:hover`（LanguageRow.module.css:53-57）：interactive-bg-hover 铺底。 */
+  @State private hovered: boolean = false;
   private picker?: DesktopLanguagePicker;
   private pickerId: number = 0;
   /** 上一次见到的偏好原值（非状态：只用于判"真的变了"，对象重建不会触发重建探针）。 */
@@ -372,7 +374,7 @@ export struct DesktopLanguagePreference {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Row({ space: 12 }) {
+      Row({ space: 8 }) {
         Column({ space: 4 }) {
           Text(this.title()).key('desktopLanguagePreferenceTitle').fontSize(Fs.SECONDARY)
             .fontColor($r('sys.color.font_primary')).width('100%')
@@ -382,22 +384,38 @@ export struct DesktopLanguagePreference {
           }
         }.layoutWeight(1)
         if (this.item.userSet && this.writable()) {
-          Text($r('app.string.action_reset')).fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
+          // WebUI 重置动作是 `<button>`：可 Tab 聚焦、Enter/Space 激活；12/18、brand 色、28 高命中区。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Text($r('app.string.action_reset')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
+              .fontColor($r('sys.color.brand'))
+          }
+            .height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S)
+            .hoverEffect(HoverEffect.None)
+            .accessibilityText($r('app.string.action_reset'))
             .onClick((): void => {
               this.onResetSetting(this.item.key);
             })
         }
         Stack({ alignContent: Alignment.End }) {
-          Button(this.valueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-            .key(LANGUAGE_BUTTON_ID).id(LANGUAGE_BUTTON_ID).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.S)
-            .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
-            .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+            Text(this.valueLabel()).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI `.selector` 14/22，行高与字号成对
+              .fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary'))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+            .key(LANGUAGE_BUTTON_ID).id(LANGUAGE_BUTTON_ID).height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M)
+            // WebUI `.selector`（LanguageRow.module.css:37-57）：radius-md(12)、bg-module-platform、
+            // 14/22 label-primary；hover 切 interactive-bg-hover。
+            .backgroundColor(this.hovered && this.writable() ?
+              $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill'))
             .accessibilityText(this.title()).accessibilityDescription(this.valueLabel())
             .enabled(this.writable()).focusable(true).tabIndex(0)
             .onClick((): void => { this.togglePicker(false); })
             .onKeyPreIme((event: KeyEvent): boolean => this.buttonKey(event))
-            .bindPopup(this.pickerOpen, this.popupOptions()).hoverEffect(HoverEffect.Auto)
+            .bindPopup(this.pickerOpen, this.popupOptions())
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.hovered = hovered; })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+            .fillColor($r('app.color.desktop_surface_label_caption'))
             .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
             .accessibilityLevel('no')
         }.constraintSize({ maxWidth: '48%' })

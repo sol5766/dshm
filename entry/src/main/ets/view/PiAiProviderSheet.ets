@@ -229,11 +229,16 @@ export struct PiAiProviderSheet {
       }
 
       if (this.fieldError.length > 0) {
-        Text(this.fieldError).fontSize(Fs.CAPTION).fontColor($r('sys.color.alert')).width('100%')
+        // WebUI `.error`（ModelsSection.module.css:1181-1186）= state-error-primary；
+        // 字段校验结论（IndexContent `piAiFieldError`）与 ProviderEditor.tsx:566 同语义。
+        Text(this.fieldError).fontSize(Fs.CAPTION)
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
       if (this.notice !== '') {
+        // `notice` 由调用方传入失败/校验文案（DesktopPiAiAddProfile `keyFailure || validation()`），
+        // 对应 WebUI ProviderEditor.tsx:566,720 `.error`（state-error-primary），不是 `.notice` 只读告警。
         Text(this.notice).key('desktopCatalogProviderNotice').fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.alert')).width('100%')
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
       if (this.noteOwned && this.note.length > 0) {
         Text(this.note).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')

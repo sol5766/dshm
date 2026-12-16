@@ -22,7 +22,7 @@
 //   dsh-timeline/src/client/timeline.css:40,68-69,127
 //   dsh-experimental-client-ui-voice-input/src/client/VoiceInput.module.css:16,52 & PreparationCard.tsx:41,43,141,197,202
 //   dsh-client-ui-settings-account/src/client/DesktopOnboarding.module.css:7,250（.status 继承 label-primary）
-//   dsh-client-ui-workspace/src/client/rows/StateDot.module.css:25-26（会话失败点）
+//   dsh-client-ui-primitives/src/client/StateDot.module.css:17-19,25-27（会话未读完成点取 state-success-primary #22C55E，失败点取 state-error-primary）
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,9 +59,10 @@ const FILES = {
   workspacePage: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
 };
 const ETS_KEYS = Object.keys(FILES).filter((k) => k !== 'base' && k !== 'dark');
-const TOKENS = ['desktop_state_error_primary', 'desktop_state_error_secondary', 'desktop_surface_label_caption'];
+const TOKENS = ['desktop_state_error_primary', 'desktop_state_error_secondary', 'desktop_state_success_primary', 'desktop_surface_label_caption'];
 const OLD = 'workspace_status_error';
 const NEW = 'desktop_state_error_primary';
+const SUCCESS = 'desktop_state_success_primary';
 const SECONDARY = 'desktop_state_error_secondary';
 const CAPTION = 'desktop_code_caption_ink';
 
@@ -220,10 +221,15 @@ function judge(texts) {
     `\u2717 时间线停靠移除失败行应保持 ${OLD} 待 lead 决策（TaskDock 仅改按钮 label，无错误红文案）`);
 
   const page = texts.workspacePage;
-  require(page.includes(`$r('app.color.${NEW}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`),
-    `\u2717 会话未读失败点未取 ${NEW} 且保留完成态 sys.color.brand（StateDot.module.css:25-27）`);
-  require(!page.includes(`$r('app.color.${OLD}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`),
-    `\u2717 会话未读失败点残留 ${OLD}（应取 ${NEW}）`);
+  requireRegex(page,
+    /\$r\('app\.color\.desktop_state_error_primary'\)\s*:\s*\$r\('app\.color\.desktop_state_success_primary'\)\)\.key\('desktopSessionUnread-' \+ session\.id\)/,
+    `\u2717 会话未读点应为失败 ${NEW} / 完成 ${SUCCESS}（StateDot.module.css:17-19,25-27）`);
+  require(!page.includes(`$r('sys.color.brand')).key('desktopSessionUnread-'`),
+    `\u2717 会话未读完成态回退 sys.color.brand（应取 ${SUCCESS}，StateDot.module.css:17-19）`);
+  require(!page.includes(`$r('app.color.${OLD}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-'`),
+    `\u2717 会话未读失败态残留 ${OLD}（应取 ${NEW}）`);
+  require(!page.includes(`$r('app.color.${SUCCESS}') : $r('app.color.${NEW}')).key('desktopSessionUnread-'`),
+    `\u2717 会话未读失败态/完成态分支错位（失败应取 ${NEW}、完成应取 ${SUCCESS}）`);
 
   // ---- 全量禁回 desktop_code_caption_ink ----
   for (const key of ETS_KEYS) {
@@ -287,8 +293,9 @@ if (process.argv.includes('--self-test')) {
     ['voiceMicrophone', (t) => t.replace(".fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))", `.fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`), /选中设备不可用提示应保持/],
     ['themeSettings', (t) => t.replace(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}'))`, `Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`), /主题设置写入错误行应保持/],
     ['timelineDock', (t) => t.replace(".key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.workspace_status_error'))", `.key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${NEW}'))`), /时间线停靠移除失败行应保持/],
-    ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${OLD}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`), /会话未读失败点/],
-    ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${NEW}') : $r('app.color.${NEW}')).key('desktopSessionUnread-' + session.id)`), /会话未读失败点/],
+    ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${NEW}') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)`), /完成态回退 sys\.color\.brand/],
+    ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${SUCCESS}') : $r('app.color.${NEW}')).key('desktopSessionUnread-' + session.id)`), /分支错位/],
+    ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${OLD}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`), /残留 workspace_status_error/],
     ['replyActions', (t) => t.replace("Text(this.ratingNotice())", `// ${CAPTION}\n        Text(this.ratingNotice())`), /残留 desktop_code_caption_ink/],
   );
   let missed = 0;

@@ -36,6 +36,8 @@ const EXPECTED = [
     'Browser.module.css:218-224 .failure 底色 = color-mix(state-error-primary 8%, transparent)（亮 red-600 #EC1313 8% / 暗 red-400 #F25A5A 8%）'],
   ['desktop_state_error_secondary', '#F25A5A', '#F25A5A',
     'design-platform.css:292,447 state-error-secondary = static-red-400（:79,:165 rgb(242,90,90) = #F25A5A，亮暗同值；ansi.ts:50）'],
+  ['desktop_state_success_primary', '#22C55E', '#22C55E',
+    'design-platform.css:294,449 state-success-primary = static-green-500（:36,:122 rgb(34,197,94) = #22C55E，亮暗同值；StateDot.module.css:17-19 done 态）'],
 ];
 
 function read(rel) {
@@ -152,7 +154,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS state-business-primary / label-primary-dimmed / label-primary-foreground / state-error-background / state-error-secondary 令牌值与 base/dark 对称，DesktopJobOutputText 映射已更新');
+console.log('PASS state-business-primary / label-primary-dimmed / label-primary-foreground / state-error-background / state-error-secondary / state-success-primary 令牌值与 base/dark 对称，DesktopJobOutputText 映射已更新');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
@@ -183,6 +185,12 @@ if (process.argv.includes('--self-test')) {
     ['baseColor', (t) => dropColor(t, 'desktop_state_error_secondary'), /base desktop_state_error_secondary.*缺失/],
     ['darkColor', (t) => dropColor(t, 'desktop_state_error_secondary'), /dark desktop_state_error_secondary.*缺失/],
     ['baseSurface', (t) => addColor(t, 'desktop_state_error_secondary', '#F25A5A'), /base desktop_state_error_secondary 同时在/],
+    // success-primary：错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_state_success_primary', '#22C55F'), /base desktop_state_success_primary/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_success_primary', '#22C55F'), /dark desktop_state_success_primary/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_success_primary'), /base desktop_state_success_primary.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_success_primary'), /dark desktop_state_success_primary.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_success_primary', '#22C55E'), /base desktop_state_success_primary 同时在/],
     // DesktopJobOutputText：次色回退旧色、映射到主色、主色缺失、残留过时注释、缺少文件
     ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');", "case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.workspace_status_error');"), /未映射到 app\.color\.desktop_state_error_secondary|仍引用旧令牌/],
     ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');", "case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_primary');"), /未映射到 app\.color\.desktop_state_error_secondary/],

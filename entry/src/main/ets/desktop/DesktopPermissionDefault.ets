@@ -1,4 +1,5 @@
 import { dialogMaterial } from 'platform';
+import { window } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
@@ -134,6 +135,21 @@ export struct DesktopPermissionDefault {
     this.onSelect(DESKTOP_FULL_ACCESS_PRESET, true);
   }
 
+  /** WebUI RiskConfirmation.module.css:2 `width:min(440px,100%)` + Modal.module.css:14 遮罩左右各 24 → 视口 - 48。 */
+  private dialogWidth(fixed: number): number {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const rect = window.findWindow(name).getWindowProperties().windowRect;
+        if (rect.width > 0 && Number.isFinite(rect.width)) {
+          return Math.max(250, Math.min(fixed, ui.px2vp(rect.width) - 48));
+        }
+      }
+    } catch (_) {}
+    return fixed;
+  }
+
   private async openConfirmation(): Promise<void> {
     const version = ++this.dialogVersion;
     const prompt = this.getUIContext().getPromptAction();
@@ -142,7 +158,7 @@ export struct DesktopPermissionDefault {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Confirmation(); },
-        alignment: DialogAlignment.Center, width: 440, cornerRadius: 16, autoCancel: true, systemMaterial: material,
+        alignment: DialogAlignment.Center, width: this.dialogWidth(440), cornerRadius: 16, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.desktop_settings_surface') : undefined,
         onDidDisappear: (): void => {
           if (version === this.dialogVersion) {

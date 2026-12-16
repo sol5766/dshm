@@ -11545,7 +11545,7 @@ struct DesktopWorkspace {
           LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)
         } else if (this.unreadSession(session.id) !== undefined) {
           Circle().width(7).height(7).fill(this.unreadSession(session.id)?.failed === true ?
-            $r('app.color.desktop_state_error_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)
+            $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_state_success_primary')).key('desktopSessionUnread-' + session.id)
         } else if (this.scheduleSessionTaskCount(session.id) > 0) {
           // 行首 14 宽格里的 14×20 时钟（WebUI `SessionScheduleMark` 同位置）；条数只经行描述到达辅助技术。
           Image($r('app.media.dsh_clock_outline')).width(14).height(20).supportSvg2(true)
@@ -13404,7 +13404,7 @@ struct DesktopWorkspace {
           shown: this.dockTabShown(index, tab.id),
           directoryOpenTarget: this.workspaceFilesOpenTarget(index, tab, this.workspaceOpenInAppChoice),
           fileOpenOrigin: this.browserOrigin(), fileOpenLocale: this.sessionMenuLanguage,
-          codeFamily: this.typography.codeFamily,
+          codeFamily: this.typography.codeFamily, typography: this.typography,
           interactiveHtml: this.codingTools.enabled,
           preferenceBook: this.fileSearchPreferences(),
           readDocumentView: tab.kind === DesktopDockKind.PREVIEW ? this.documentViewReader(tab.id) : undefined,
@@ -14490,7 +14490,7 @@ struct DesktopWorkspace {
             }, (row: DesktopShortcutRow): string => row.id + row.occupiedBy + JSON.stringify(row.binding))
           }.width(0).height(0).visibility(Visibility.Hidden).accessibilityLevel('no')
         }
-        DesktopShortcutDialog({ show: this.shortcutsOpen, panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 32)),
+        DesktopShortcutDialog({ show: this.shortcutsOpen, panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 48)),
           locale: this.sessionMenuLanguage,
           onClose: (): void => { this.shortcutsOpen = false; this.resetShortcutChord(); }, onChanged: (): void => this.reloadShortcutBindings() })
         if (this.archiveNotice !== undefined) {

@@ -182,9 +182,15 @@ export struct DesktopFileSearchSettings {
       this.CheckBox('desktopFileSearchRuleToggle-' + rule.path, rule.enabled,
         $r('app.string.desktop_file_search_settings_toggle', rule.path),
         (enabled: boolean): void => { this.onChange(setDesktopFileSearchRuleEnabled(this.rules, rule.path, enabled)); })
-      Text(rule.path).fontSize(Fs.COMPACT).layoutWeight(1).padding({ top: 6, bottom: 6 }).wordBreak(WordBreak.BREAK_ALL)
-        .fontColor(rule.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
-        .accessibilityLevel('no')
+      // 标签本身可点切换，但必须是可聚焦按钮（Tab 可达、Enter/Space 激活），不再用裸 Text 挂 onClick。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Text(rule.path).fontSize(Fs.COMPACT).width('100%').textAlign(TextAlign.Start)
+          .padding({ top: 6, bottom: 6 }).wordBreak(WordBreak.BREAK_ALL)
+          .fontColor(rule.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+          .accessibilityLevel('no')
+      }.layoutWeight(1).height(LayoutPolicy.wrapContent).constraintSize({ minHeight: 28 })
+        .padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
+        .accessibilityText(rule.path)
         .onClick((): void => {
           this.onChange(setDesktopFileSearchRuleEnabled(this.rules, rule.path, !rule.enabled));
         })
@@ -221,8 +227,12 @@ export struct DesktopFileSearchSettings {
       Row({ space: 6 }) {
         this.CheckBox('desktopFileSearchGitignore', this.respectGitignore,
           $r('app.string.desktop_file_search_settings_gitignore'), this.onRespectGitignore)
-        Text($r('app.string.desktop_file_search_settings_gitignore')).fontSize(Fs.COMPACT).layoutWeight(1)
-          .padding({ top: 6, bottom: 6, right: 6 }).accessibilityLevel('no')
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Text($r('app.string.desktop_file_search_settings_gitignore')).fontSize(Fs.COMPACT).width('100%')
+            .textAlign(TextAlign.Start).padding({ top: 6, bottom: 6, right: 6 }).accessibilityLevel('no')
+        }.layoutWeight(1).height(LayoutPolicy.wrapContent).constraintSize({ minHeight: 28 })
+          .padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
+          .accessibilityText($r('app.string.desktop_file_search_settings_gitignore'))
           .onClick((): void => { this.onRespectGitignore(!this.respectGitignore); })
       }.constraintSize({ minHeight: 32 }).width('100%').padding({ left: 2 })
       Row({ space: 6 }) {

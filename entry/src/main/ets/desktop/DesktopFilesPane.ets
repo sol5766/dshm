@@ -8,6 +8,7 @@ import { FilePreview, PreviewKind, previewKindOf, projectWorkspaceText, Fs, Radi
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, parseJson, RpcCancellation } from 'connection';
 import { dialogMaterial, isSystemPreviewableName, mimeTypeForName, openFileLocation, openSystemPreview, uriFromPath } from 'platform';
 import { DesktopDocumentMarkdown } from './DesktopDocumentMarkdown';
+import { DesktopTypography, DEFAULT_DESKTOP_TYPOGRAPHY, desktopSecondaryFontSize } from './DesktopTheme';
 import { DesktopFileCodePreview } from './DesktopFileCodePreview';
 import { desktopFilePreviewCodeLanguage } from './DesktopFileCodePreviewModel';
 import { DesktopFilePreviewFailure, desktopFilePreviewFailureRecourse, desktopFilePreviewFailureText,
@@ -157,6 +158,7 @@ export struct DesktopFilesPane {
   @Prop @Watch('fileOpenOriginChanged') fileOpenOrigin: string = '';
   @Prop fileOpenLocale: string = 'en';
   @Prop codeFamily: string = 'monospace';
+  @Prop typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;
   bindPreviewRefresh?: (refresh: () => boolean) => (() => void);
   onHide: () => void = (): void => {};
   onOpenFile?: (path: string, name: string) => void;
@@ -183,6 +185,8 @@ export struct DesktopFilesPane {
   @State private searchBarOpen: boolean = false;
   // 搜索字段聚焦态（WebUI FilesBody.module.css:312-314 `.searchField:focus-within` 换 state-business-primary 描边）。
   @State private searchFieldFocused: boolean = false;
+  /** 搜索栏工具钮悬停态（WebUI FilesBody.module.css:271-282 `.tool:hover` / `[aria-pressed]` / `[aria-expanded]`）。 */
+  @State private hoveredSearchTool: string = '';
   /** 文件树行悬停态（WebUI FileTree.module.css:57-65 `.row:hover` interactive-bg-hover）。 */
   @State private hoveredFileRow: string = '';
   @State private draftSearchRules: DesktopFileSearchRule[] = [];
@@ -1133,16 +1137,21 @@ export struct DesktopFilesPane {
     Row({ space: 3 }) {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          .fillColor(this.searchSettingsOpen || this.hoveredSearchTool === 'settings' ?
+            $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
       }.key('desktopFileSearchSettingsToggle').id(this.fileFocusId('desktopFileSearchSettingsToggle'))
         .width(24).height(24).padding(0).borderRadius(Radius.S)
+        .backgroundColor(this.searchSettingsOpen || this.hoveredSearchTool === 'settings' ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
         .accessibilityText($r('app.string.desktop_file_search_settings_trigger')).accessibilitySelected(this.searchSettingsOpen)
         .onFocus((): void => { this.searchTriggerFocused = true; })
         .onBlur((): void => { this.searchTriggerFocused = false; })
+        .onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'settings' : ''; })
         .focusOnTouch(false).onClick((): void => { this.toggleSearchSettings(); })
         .bindPopup(this.searchSettingsOpen, { builder: this.SearchSettingsPopup(), placement: Placement.BottomLeft,
           enableArrow: false, focusable: true, autoCancel: true, mask: false,
           systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
-          onStateChange: (event): void => { if (!event.isVisible) { this.closeSearchSettings(false); } } }).hoverEffect(HoverEffect.Auto)
+          onStateChange: (event): void => { if (!event.isVisible) { this.closeSearchSettings(false); } } }).hoverEffect(HoverEffect.None)
       TextInput({ text: this.navigatorView.query, placeholder: $r('app.string.desktop_file_results_placeholder') })
         .key('desktopFileSearchInput').id(this.fileFocusId('desktopFileSearchInput'))
         .height(30).layoutWeight(1).backgroundColor(Color.Transparent)
@@ -1163,18 +1172,28 @@ export struct DesktopFilesPane {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.navigatorView.preferences.showHidden ? $r('app.media.dsh_secret_eye') : $r('app.media.dsh_secret_eye_off'))
           .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          .fillColor(this.navigatorView.preferences.showHidden || this.hoveredSearchTool === 'hidden' ?
+            $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
       }.key('desktopFileSearchHidden').width(24).height(24).padding(0).borderRadius(Radius.S)
+        .backgroundColor(this.navigatorView.preferences.showHidden || this.hoveredSearchTool === 'hidden' ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
         .accessibilityText($r('app.string.desktop_file_results_hidden')).accessibilitySelected(this.navigatorView.preferences.showHidden)
-        .focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); }).hoverEffect(HoverEffect.Auto)
+        .onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'hidden' : ''; })
+        .focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); })
+        .hoverEffect(HoverEffect.None)
       if (this.navigatorView.query) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_workspace_search_clear')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+            .fillColor(this.hoveredSearchTool === 'clear' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.key('desktopFileSearchClear').width(24).height(24).padding(0).borderRadius(Radius.S)
+          .backgroundColor(this.hoveredSearchTool === 'clear' ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
           .accessibilityText($r('app.string.desktop_file_results_clear')).focusOnTouch(false)
+          .onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'clear' : ''; })
           .onClick((): void => {
             this.queueSearch('');
             this.getUIContext().getFocusController().requestFocus(this.fileFocusId('desktopFileSearchInput'));
-          }).hoverEffect(HoverEffect.Auto)
+          }).hoverEffect(HoverEffect.None)
       }
     }.width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(Radius.M)
       // WebUI FilesBody.module.css:300-314 `.searchField{background:bg-layer-1;border:0.5px solid border-l4}`，
@@ -1983,7 +2002,7 @@ export struct DesktopFilesPane {
         Column() {
           ForEach([this.previewAssetVersion], (_version: number): void => {
             DesktopDelimitedPreview({ table: this.delimitedTable, format: desktopDelimitedFormat(this.selected?.name ?? ''),
-              focusScope: this.focusScope })
+              focusScope: this.focusScope, typography: this.typography })
           }, (version: number): string => String(version))
         }.width('100%').layoutWeight(1)
       } else {
@@ -2045,13 +2064,16 @@ export struct DesktopFilesPane {
             if (this.preview.kind === PreviewKind.MARKDOWN && !this.rawMarkdown) {
               DesktopDocumentMarkdown({ text: this.preview.text, firstPage: this.previewOffset === 1, host: this.host,
                 sessionId: this.sessionId, directory: this.markdownPreviewDirectory(),
-                keyboardLinkScope: this.markdownPreviewLinkScope(), codeFamily: this.codeFamily })
+                keyboardLinkScope: this.markdownPreviewLinkScope(), codeFamily: this.codeFamily,
+                typography: this.typography })
             } else if (this.previewWrap) {
-              Text(this.preview.text).fontSize(Fs.COMPACT).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
+              Text(this.preview.text).fontSize(desktopSecondaryFontSize(this.typography.textSize))
+                .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
                 .key('desktopFilePreviewWrapped').width('100%')
             } else {
               Scroll() {
-                Text(this.preview.text).fontSize(Fs.COMPACT).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
+                Text(this.preview.text).fontSize(desktopSecondaryFontSize(this.typography.textSize))
+                  .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
               }.key('desktopFilePreviewUnwrapped').width('100%').scrollable(ScrollDirection.Horizontal)
                 .align(Alignment.TopStart).scrollBar(BarState.Auto)
             }

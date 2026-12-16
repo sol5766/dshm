@@ -31,6 +31,7 @@ import {
 } from 'appstate';
 import type { CoreVersionRow, CoreViewState, PanelDescriptor, PiAiProviderView } from 'appstate';
 import { SettingRow } from './SettingRow';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { SettingsInventory } from './SettingsInventory';
 import { SettingsGeneral } from './SettingsGeneral';
 import { desktopPresetVisible, emptyDesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
@@ -954,6 +955,9 @@ export struct SettingsPane {
       // 底色走精确 wash（`desktop_surface_hover` = 亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)），
       // 并关掉 ArkUI 自带的 20% 系统灰高亮——两档取值都对不上 WebUI。
       .hoverEffect(HoverEffect.None)
+      // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环；指针点击不触发焦点。
+      .focusBox(desktopFocusBox())
+      .focusOnTouch(false)
       .onHover((hovered: boolean): void => {
         if (hovered) { this.hoveredNavId = id; }
         else if (this.hoveredNavId === id) { this.hoveredNavId = ''; }

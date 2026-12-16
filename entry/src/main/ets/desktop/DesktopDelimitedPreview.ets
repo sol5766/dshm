@@ -12,6 +12,7 @@ import type { DesktopSpreadsheetCopyGrid, DesktopSpreadsheetRange, DesktopSpread
   from './DesktopSpreadsheetSelection';
 import { desktopWorkbookClipboardValue, desktopWorkbookGridToHtml } from './DesktopWorkbookClipboard';
 import { Fs, Radius } from 'appstate';
+import { DesktopTypography, DEFAULT_DESKTOP_TYPOGRAPHY, desktopSecondaryFontSize } from './DesktopTheme';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const ROW_HEIGHT: number = 24;
@@ -67,6 +68,8 @@ export struct DesktopDelimitedPreview {
   onSelection: (selection: DesktopSheetSelection) => void = (): void => {};
   @Prop format: string = 'CSV';
   @Prop focusScope: string = '';
+  /** 正文字号三档：CSV 表格正文取 WebUI `--dsh-content-font-size-secondary`（表格内部缩放/字体比例保持）。 */
+  @Prop typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;
   @Prop @Watch('measureZoom') zoom: number = 100;
   @Prop formulas: boolean = false;
   @State private selectedRow: number = 0;
@@ -671,7 +674,8 @@ export struct DesktopDelimitedPreview {
   private DataCell(row: number, part: DesktopGridPart, style?: DesktopWorkbookCell) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       if (this.sheet === undefined) {
-        Text(this.cell(row, part.column)).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.cell(row, part.column)).fontSize(desktopSecondaryFontSize(this.typography.textSize))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('sys.color.font_primary')).width('100%')
           .key('desktopDelimitedCell-' + (row + 1) + '-' + desktopTableColumn(part.column))
           .accessibilitySelected(this.selected(row, part.column))

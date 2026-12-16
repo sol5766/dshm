@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { window } from '@kit.ArkUI';
 import { Fs, Radius } from 'appstate';
 export interface DesktopSessionFeedbackNotice {
@@ -25,6 +26,24 @@ export struct DesktopSessionFeedbackToast {
 
   aboutToAppear(): void {
     this.updateToastMaxWidth();
+    this.announceFeedback();
+  }
+
+  /**
+   * Toast.tsx:75-83 `role="alert"` 等价语义：SDK（API 23）无 accessibilityLiveRegion 属性，
+   * 用官方动态播报事件 announceForAccessibility（打断当前播报 = assertive）。
+   */
+  private announceFeedback(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    const text = this.messageText();
+    if (!text) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibility',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private updateToastMaxWidth(): void {

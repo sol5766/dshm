@@ -1,4 +1,5 @@
 import { dialogMaterial } from 'platform';
+import { window } from '@kit.ArkUI';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { getArray, getField, getNumber, getRecord, getString, randomUuid } from 'connection';
@@ -1199,6 +1200,21 @@ export struct DesktopTimelinePane {
       onClose: (): void => { if (this.transferVersion === version) { this.closeTransfer(); } } })
   }
 
+  /** WebUI Modal.module.css:14,40：卡片 `width:min(fixed,100%)`，遮罩左右各 24 → 视口 - 48。 */
+  private dialogWidth(fixed: number): number {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const rect = window.findWindow(name).getWindowProperties().windowRect;
+        if (rect.width > 0 && Number.isFinite(rect.width)) {
+          return Math.max(250, Math.min(fixed, ui.px2vp(rect.width) - 48));
+        }
+      }
+    } catch (_) {}
+    return fixed;
+  }
+
   private async openTransfer(remove?: DesktopTimelineTree): Promise<void> {
     if (!this.canImport() || this.transferOpening || this.transferDialog >= 0) { return; }
     const owner = this.sessionId;
@@ -1213,7 +1229,7 @@ export struct DesktopTimelinePane {
     this.removeStale = removal !== undefined && !this.sameRemovalTarget(removal);
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.TransferContent(owner, version, removal); },
-        width: 420, alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
+        width: this.dialogWidth(420), alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         cornerRadius: 22, onWillDismiss: (action): void => { if (!this.transferBusy) { action.dismiss(); } },
         onDidDisappear: (): void => {

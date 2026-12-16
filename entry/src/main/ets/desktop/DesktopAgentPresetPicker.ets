@@ -4,12 +4,17 @@ import { desktopHostProblem } from './DesktopHostActions';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopPresetVisible } from './DesktopCodingTools';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 
 interface DesktopAgentPresetChoice {
   id: string;
   name?: string;
   description?: string;
+}
+
+interface DesktopPresetCaptionArgs {
+  disabled: boolean;
 }
 
 class DesktopAgentPresetRosterRead {
@@ -86,6 +91,7 @@ export struct DesktopAgentPresetPicker {
   @State private accepted: string = '';
   @State private open: boolean = false;
   @State private busy: boolean = false;
+  @State private hovered: boolean = false;
   private active: boolean = false;
   private version: number = 0;
 
@@ -132,6 +138,17 @@ export struct DesktopAgentPresetPicker {
       desktopPresetVisible(choice.id, choice.name, this.developerTools));
   }
 
+  private pickerDisabled(): boolean {
+    return this.busy || this.available().length === 0;
+  }
+
+  // WebUI AgentPresetSeat.module.css:18-50：`.seat` 文字 label-primary，`:disabled` 取
+  // label-quaternary；随包主题 CSS 未定义 quaternary 变量（var 落回继承），原生取既有弱化档
+  // desktop_surface_label_tertiary。
+  private captionColor(disabled: boolean): ResourceColor {
+    return disabled ? $r('app.color.desktop_surface_label_tertiary') : $r('app.color.desktop_surface_label_primary');
+  }
+
   private menuOptions(): MenuOptions {
     const options = desktopMenuOptions(Placement.BottomLeft);
     options.onDisappear = (): void => { this.closeMenu(); };
@@ -145,6 +162,7 @@ export struct DesktopAgentPresetPicker {
     if (!owner || !this.active || !this.editable || this.busy || host === undefined || this.currentId() === choice.id ||
         !desktopPresetVisible(choice.id, choice.name, this.developerTools)) { return; }
     this.busy = true;
+    this.hovered = false;
     const version = ++this.version;
     const reply = await host.call('agentPresets/select', { 'agentId': owner, 'agentPreset': choice.id });
     if (version !== this.version || !this.active || host !== this.host || this.sessionId !== owner) { return; }
@@ -170,11 +188,12 @@ export struct DesktopAgentPresetPicker {
   }
 
   @Builder
-  private Caption() {
+  private Caption($$: DesktopPresetCaptionArgs) {
     Image($r('app.media.dsh_agent_preset_outline')).width(14).height(14).supportSvg2(true)
       .draggable(false).accessibilityLevel('no')
-    Text(this.currentName()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .fontColor($r('sys.color.font_secondary')).flexShrink(1)
+    Text(this.currentName()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .fontColor(this.captionColor($$.disabled)).flexShrink(1)
   }
 
   build() {
@@ -182,24 +201,32 @@ export struct DesktopAgentPresetPicker {
       if (this.editable) {
         if (this.choices.length > 0 && this.currentId()) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            // WebUI 的 AgentPresetSeat：min-height 28、padding 0 8、radius-sm 8、gap 4、chevron 14
-            // （AgentPresetSeat.module.css:18-35）；原生此前 30 / 6 / 7 / 6 / 11，五处同时偏小。
+            // WebUI 的 AgentPresetSeat（AgentPresetSeat.module.css:13-50,119-122）：
+            // 锚点 min-width 54；seat 13/20、500、label-primary、gap 4、min-height 28、
+            // padding 0 8、radius-sm 8、max-width min(100%,240px)；展开/悬停底 interactive-bg-hover；
+            // 禁用色 label-quaternary；chevron label-caption。
             Row({ space: 4 }) {
-              this.Caption()
+              this.Caption({ disabled: this.pickerDisabled() })
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
-                .accessibilityLevel('no')
-            }
-          }.key('desktopAgentPresetPicker').height(28).padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
+                .fillColor($r('app.color.desktop_surface_label_caption'))
+                .draggable(false).accessibilityLevel('no')
+            }.constraintSize({ minWidth: 0 })
+          }.key('desktopAgentPresetPicker').height(28).constraintSize({ minWidth: 54, maxWidth: 240 })
+          .padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
+          .backgroundColor(this.open || (this.hovered && !this.pickerDisabled()) ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.hovered = hovered && !this.pickerDisabled(); })
           .accessibilityGroup(true).accessibilitySelected(this.open)
           .accessibilityText($r('app.string.desktop_a11y_agent_preset_picker'))
-          .enabled(!this.busy && this.available().length > 0).onClick((): void => {
+          .enabled(!this.pickerDisabled()).onClick((): void => {
             this.open = !this.open;
             if (this.open) { this.load(); }
           })
-          .bindMenu(this.open, this.PresetMenu, this.menuOptions()).hoverEffect(HoverEffect.Auto)
+          .bindMenu(this.open, this.PresetMenu, this.menuOptions())
         }
       } else {
-        Row({ space: 6 }) { this.Caption() }
+        Row({ space: 6 }) { this.Caption({ disabled: false }) }
           .key('desktopAgentPresetLabel').accessibilityGroup(true)
       }
     }

@@ -469,6 +469,10 @@ export struct DesktopArtifactsPane {
           .backgroundColor(this.hoverChangesToggle ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean): void => { this.hoverChangesToggle = isHover; })
+          // WebUI ChangedFiles.tsx:98-104 `aria-expanded`：展开态语义独立播报，不重复可见文案+计数。
+          .accessibilitySelected(this.expandedChanges)
+          .accessibilityStateDescription(this.expandedChanges ?
+            $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
           .onClick((): void => { this.expandedChanges = !this.expandedChanges; })
         }
       }
@@ -617,7 +621,12 @@ export struct DesktopArtifactsPane {
       if ((this.artifacts?.files.length ?? 0) > COLLAPSED_FILES) {
         Button(this.expandedFiles ? $r('app.string.desktop_artifacts_collapse') :
           $r('app.string.desktop_artifacts_all_files', this.artifacts?.files.length ?? 0),
-          { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto)
+          { buttonStyle: ButtonStyleMode.TEXTUAL })
+          // WebUI Deliverables `aria-expanded`：展开态语义独立播报，不重复可见文案+计数。
+          .accessibilitySelected(this.expandedFiles)
+          .accessibilityStateDescription(this.expandedFiles ?
+            $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
+          .onClick((): void => { this.toggleDeliveredExpanded(); }).hoverEffect(HoverEffect.Auto)
       }
     }
     .width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)

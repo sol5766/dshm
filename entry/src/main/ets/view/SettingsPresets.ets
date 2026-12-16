@@ -479,17 +479,25 @@ export struct SettingsPresets {
       Column() {
       Row({ space: 2 }) {
         if (!this.desktopViewer) {
-          Text($r('app.string.desktop_settings_presets_copy'))
-            .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.font_tertiary'))
-            .onClick(() => {
+          // WebUI 动作是 `<button>`（AgentPresetSection.tsx:154-183）：可 Tab 聚焦、Enter/Space 激活。
+          // 12/18、tertiary、最小 28 高命中区；保留 `.cardFoot` gap 2 与原有文案。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Text($r('app.string.desktop_settings_presets_copy')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
+              .fontColor($r('sys.color.font_tertiary'))
+          }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
+            .accessibilityText($r('app.string.desktop_settings_presets_copy'))
+            .onClick((): void => {
               this.onCopy(p.id, p.name);
             })
-          Text(this.viewedId === p.id ? $r('app.string.desktop_settings_presets_collapse') :
-            $r('app.string.desktop_settings_presets_view'))
-            .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.font_tertiary'))
-            .onClick(() => {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Text(this.viewedId === p.id ? $r('app.string.desktop_settings_presets_collapse') :
+              $r('app.string.desktop_settings_presets_view'))
+              .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
+              .fontColor($r('sys.color.font_tertiary'))
+          }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
+            .accessibilityText(this.viewedId === p.id ? $r('app.string.desktop_settings_presets_collapse') :
+              $r('app.string.desktop_settings_presets_view'))
+            .onClick((): void => {
               if (this.viewedId === p.id) {
                 this.viewedId = '';
                 this.viewedContent = '';
@@ -499,11 +507,16 @@ export struct SettingsPresets {
             })
         }
         if (!this.desktopViewer && !presetIsBundled(p)) {
-          Text(this.confirmingId === p.id ? $r('app.string.desktop_settings_presets_confirm_delete') :
-            $r('app.string.desktop_settings_presets_delete'))
-            .fontSize(Fs.CAPTION)
-            .fontColor($r('app.color.desktop_state_error_primary'))
-            .onClick(() => {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Text(this.confirmingId === p.id ? $r('app.string.desktop_settings_presets_confirm_delete') :
+              $r('app.string.desktop_settings_presets_delete'))
+              .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
+              .fontColor($r('app.color.desktop_state_error_primary'))
+          }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
+            .accessibilityText(this.confirmingId === p.id ?
+              $r('app.string.desktop_settings_presets_confirm_delete') :
+              $r('app.string.desktop_settings_presets_delete'))
+            .onClick((): void => {
               if (this.confirmingId === p.id) {
                 this.confirmingId = '';
                 this.onDelete(p.id);
@@ -512,10 +525,12 @@ export struct SettingsPresets {
               }
             })
           if (this.confirmingId === p.id) {
-            Text($r('app.string.desktop_settings_presets_cancel'))
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_tertiary'))
-              .onClick(() => {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Text($r('app.string.desktop_settings_presets_cancel')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 动作文字 12/18，行高与字号成对
+                .fontColor($r('sys.color.font_tertiary'))
+            }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
+              .accessibilityText($r('app.string.desktop_settings_presets_cancel'))
+              .onClick((): void => {
                 this.confirmingId = '';
               })
           }

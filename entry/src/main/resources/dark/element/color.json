@@ -166,6 +166,10 @@
       "value": "#7AAAFF"
     },
     {
+      "name": "desktop_state_success_primary",
+      "value": "#22C55E"
+    },
+    {
       "name": "desktop_file_upload_track",
       "value": "#14000000"
     },

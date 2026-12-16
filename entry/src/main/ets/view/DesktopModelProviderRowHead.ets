@@ -66,7 +66,9 @@ export struct DesktopModelProviderRowHead {
           Text($r('app.string.desktop_model_provider_row_custom')).key('desktopModelProviderCustom-' + this.rowKey)
             .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('sys.color.font_secondary')).flexShrink(0)
             .padding({ top: 1, bottom: 1, left: 6, right: 6 }).borderRadius(DESKTOP_RADIUS_XS)
-            .border({ width: 0.5, color: $r('app.color.workspace_border') })
+            // WebUI `.rowTag`（ModelsSection.module.css:98-106）0.5px border-l3 → desktop_hairline_l3
+            //（亮 #1F000000 / 暗 #29FFFFFF，与 desktop_chrome_divider 同值）。
+            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         }
         this.CredentialBadge()
       }.layoutWeight(1).alignItems(VerticalAlign.Center)
@@ -79,7 +81,8 @@ export struct DesktopModelProviderRowHead {
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopModelProviderEdit-' + this.rowKey).height(28).borderRadius(Radius.S)
               .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
-              .border({ width: 0.5, color: $r('app.color.workspace_border') })
+              // WebUI `.secondaryButton`（ModelsSection.module.css:185-190）：0.5px border-l3。
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
               .accessibilityText($r('app.string.desktop_model_provider_row_edit_named', this.providerName()))
               .accessibilitySelected(this.editing).onClick(this.onEdit)
           }

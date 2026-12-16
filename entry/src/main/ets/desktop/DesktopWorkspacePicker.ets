@@ -14,6 +14,13 @@ import { Fs, Radius } from 'appstate';
 
 const VISIBLE_WORKSPACE_ROWS = 6;
 const ROW_HEIGHT = 36;
+/** HeroShell.module.css:152-177 `.workspace`：gap 4px、max-width min(100%, 360px)。 */
+const WORKSPACE_PICKER_GAP = 4;
+const WORKSPACE_PICKER_MAX_WIDTH = 360;
+/** `.workspace { min-height: 28px }`。 */
+const WORKSPACE_PICKER_MIN_HEIGHT = 28;
+/** `.workspace { font-size: 13px; line-height: 20px; font-weight: 500 }`。 */
+const WORKSPACE_PICKER_LINE_HEIGHT = 20;
 
 /**
  * Landing workspace chip and its pick menu. The flow mirrors the WebUI
@@ -35,6 +42,8 @@ export struct DesktopWorkspacePicker {
   onAdd: () => void = (): void => {};
 
   @State private opened: boolean = false;
+  @State private hovered: boolean = false;
+  @State private hoveredRow: string = '';
   @State private query: string = '';
   @State private visibleRows: DesktopWorkspacePickerEntry[] = [];
   @State private highlighted: number = -1;
@@ -170,7 +179,17 @@ export struct DesktopWorkspacePicker {
     this.searchIndex = undefined;
     this.indexEntries = undefined;
     this.searchRevision++;
+    this.hoveredRow = '';
     if (restoreFocus) { this.focus('desktopWorkspaceLandingPicker'); }
+  }
+
+  /** 弹层行与添加行的鼠标悬停 wash（Menu.module.css:226-230）。 */
+  private hoverRow(key: string, hovered: boolean): void {
+    if (hovered) {
+      this.hoveredRow = key;
+    } else if (this.hoveredRow === key) {
+      this.hoveredRow = '';
+    }
   }
 
   private focus(key: string): void {
@@ -331,9 +350,13 @@ export struct DesktopWorkspacePicker {
     }.key('desktopWorkspacePickerRow-' + entry.row.id).id('desktopWorkspacePickerRow-' + entry.row.id)
       .width('100%').height(ROW_HEIGHT).borderRadius(Radius.S)
       .padding({ left: 8, right: 8 }).focusOnTouch(false).enabled(!this.snapshot.disabled)
-      .backgroundColor(this.keyboard && this.highlighted === index ? $r('app.color.workspace_selection') : Color.Transparent)
+      .backgroundColor(this.keyboard && this.highlighted === index ? $r('app.color.workspace_selection') :
+        (this.hoveredRow === 'row-' + entry.row.id && !this.snapshot.disabled ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent))
       .accessibilityDescription(entry.row.path).accessibilitySelected(entry.row.id === this.snapshot.selectedId)
-      .onClick((): void => { this.choose(entry.row.id); }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { this.choose(entry.row.id); })
+      .onHover((hovered: boolean): void => { this.hoverRow('row-' + entry.row.id, hovered); })
+      .hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -373,9 +396,12 @@ export struct DesktopWorkspacePicker {
         }.key('desktopWorkspacePickerAdd').id('desktopWorkspacePickerAdd')
           .height(ROW_HEIGHT).width('100%').padding({ left: 8, right: 8 }).focusOnTouch(false)
           .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length ?
-            $r('app.color.workspace_selection') : Color.Transparent)
+            $r('app.color.workspace_selection') : (this.hoveredRow === 'add' && !this.snapshot.disabled ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent))
           .enabled(!this.snapshot.disabled).onClick((): void => { this.add(); })
-          .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event)).hoverEffect(HoverEffect.Auto)
+          .onKeyPreIme((event: KeyEvent): boolean => this.activateAddFromKey(event))
+          .onHover((hovered: boolean): void => { this.hoverRow('add', hovered); })
+          .hoverEffect(HoverEffect.None)
       }
     }.key('desktopWorkspacePickerPopup').width(312).padding(6).alignItems(HorizontalAlign.Start)
       .onAppear((): void => {
@@ -390,19 +416,24 @@ export struct DesktopWorkspacePicker {
 
   build() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: 7 }) {
+      Row({ space: WORKSPACE_PICKER_GAP }) {
         Image(this.snapshot.selectedId ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_reference_folder'))
           .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        Text(this.caption()).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
+        Text(this.caption()).fontSize(Fs.COMPACT).lineHeight(WORKSPACE_PICKER_LINE_HEIGHT)
+          .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+          .fillColor($r('app.color.desktop_surface_label_caption'))
           .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')
       }
-    }.key('desktopWorkspaceLandingPicker').id('desktopWorkspaceLandingPicker').constraintSize({ maxWidth: '80%' })
-      .height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
-      .backgroundColor(this.opened ? $r('app.color.workspace_selection') : Color.Transparent)
+    }.key('desktopWorkspaceLandingPicker').id('desktopWorkspaceLandingPicker')
+      .constraintSize({ minHeight: WORKSPACE_PICKER_MIN_HEIGHT, maxWidth: WORKSPACE_PICKER_MAX_WIDTH })
+      .padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
+      .backgroundColor(this.opened || (this.hovered && this.canOpen()) ?
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
       .enabled(this.canOpen()).accessibilitySelected(this.opened)
       .onClick((event: ClickEvent): void => { this.requestOpen(event.source !== SourceType.TouchScreen); })
+      .onHover((hovered: boolean): void => { this.hovered = hovered && this.canOpen(); })
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down) { return false; }
         if (this.opened && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
@@ -418,6 +449,6 @@ export struct DesktopWorkspacePicker {
       })
       .bindPopup(this.opened, { builder: this.Popup(), placement: Placement.BottomLeft,
         focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } }).hoverEffect(HoverEffect.Auto)
+        onStateChange: (event): void => { if (!event.isVisible) { this.close(false); } } }).hoverEffect(HoverEffect.None)
   }
 }

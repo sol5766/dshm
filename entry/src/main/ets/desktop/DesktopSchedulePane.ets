@@ -1,4 +1,5 @@
 import { actionButtonMaterial, dialogMaterial } from 'platform';
+import { window } from '@kit.ArkUI';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import type { RpcResult } from 'connection';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
@@ -1349,6 +1350,21 @@ export struct DesktopSchedulePane {
     }.key('desktopScheduleClearConfirm').width('100%').padding(20).alignItems(HorizontalAlign.Start)
   }
 
+  /** WebUI Modal.module.css:14,40：卡片 `width:min(fixed,100%)`，遮罩左右各 24 → 视口 - 48。 */
+  private dialogWidth(fixed: number): number {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const rect = window.findWindow(name).getWindowProperties().windowRect;
+        if (rect.width > 0 && Number.isFinite(rect.width)) {
+          return Math.max(250, Math.min(fixed, ui.px2vp(rect.width) - 48));
+        }
+      }
+    } catch (_) {}
+    return fixed;
+  }
+
   private async confirmDelete(row?: Object): Promise<void> {
     if (!this.active || this.busy || this.catalogLoading || this.confirmOpening || this.confirmId >= 0) { return; }
     const prompt = this.getUIContext().getPromptAction();
@@ -1357,7 +1373,7 @@ export struct DesktopSchedulePane {
     this.confirmOpening = true;
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.DeleteDialog(row); },
-        width: 420, alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
+        width: this.dialogWidth(420), alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined, cornerRadius: 20,
         onDidDisappear: (): void => { if (version === this.confirmVersion) { this.confirmId = -1; } }
       });

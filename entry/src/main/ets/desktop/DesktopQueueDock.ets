@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { queueEditAction, queueRemoveAction, queueSteerAction, Fs, Radius } from 'appstate';
 import type { QueueActionBody } from 'appstate';
 import { composerMaterial } from 'platform';
@@ -37,6 +38,7 @@ export struct DesktopQueueDock {
   @State private editing: string = '';
   @State private draft: string = '';
   @State private working: boolean = false;
+  @State private hoveredAction: string = '';
   private generation: number = 0;
   private composing: boolean = false;
 
@@ -47,6 +49,7 @@ export struct DesktopQueueDock {
     this.expanded = false;
     this.cancelEdit();
     this.working = false;
+    this.hoveredAction = '';
   }
 
   private rowsChanged(): void {
@@ -145,7 +148,20 @@ export struct DesktopQueueDock {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.Icon(icon)
     }.key(key).width(28).height(28).padding(0).focusOnTouch(false)
-      .accessibilityText(label).enabled(enabled && !this.working).onClick(action).hoverEffect(HoverEffect.Auto)
+      .accessibilityText(label).enabled(enabled && !this.working).onClick(action)
+      // QueueDock.module.css:234-238 `.action:hover:not(:disabled)` 取 interactive-bg-hover（desktop_surface_hover）。
+      .backgroundColor(this.hoveredAction === key && enabled && !this.working ?
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
+      // QueueDock.module.css:245-248 `.action:disabled` opacity .45。
+      .opacity(enabled && !this.working ? 1 : 0.45)
+      .onHover((hovered: boolean): void => {
+        if (hovered) {
+          if (enabled && !this.working) { this.hoveredAction = key; }
+        } else if (this.hoveredAction === key) {
+          this.hoveredAction = '';
+        }
+      })
+      .hoverEffect(HoverEffect.None)
   }
 
   @Builder
@@ -183,10 +199,26 @@ export struct DesktopQueueDock {
       .accessibilityDescription($r('app.string.desktop_queue_file', file.name))
   }
 
+  /**
+   * QueueDock.tsx:206,377 `<span role="status">` 等价语义：SDK（API 23）无 accessibilityLiveRegion 属性，
+   * 用官方动态播报事件 announceForAccessibilityNotInterrupt（不打断当前播报 = polite）。
+   */
+  private announceSending(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = $r('app.string.desktop_queue_sending');
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   @Builder
   private Sending() {
     Text($r('app.string.desktop_queue_sending')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
       .key('desktopQueueSending').maxLines(1)
+      .onAppear((): void => { this.announceSending(); })
   }
 
   @Builder

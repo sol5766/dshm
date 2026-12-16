@@ -7,6 +7,7 @@ export struct DesktopSessionLogDialog {
   @Prop sessionId: string = '';
   @Prop stage: DesktopLogStage = DesktopLogStage.PREPARING;
   @Prop problem: string = '';
+  @State private closeHovered: boolean = false;
   onClose: (sessionId: string) => void = (_sessionId: string): void => {};
 
   private title(): Resource {
@@ -30,10 +31,13 @@ export struct DesktopSessionLogDialog {
         }
         Text(this.title()).key('desktopLogDialogTitle').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+            .fillColor(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_session_log'))
-          .onClick((): void => { this.onClose(this.sessionId); }).hoverEffect(HoverEffect.Auto)
+          .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onClick((): void => { this.onClose(this.sessionId); })
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%')
       Column({ space: 4 }) {
         Text($r('app.string.desktop_log_session', this.sessionId)).key('desktopLogDialogSession')
@@ -49,5 +53,6 @@ export struct DesktopSessionLogDialog {
         })
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText(this.title())
   }
 }

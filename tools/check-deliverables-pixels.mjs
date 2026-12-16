@@ -106,6 +106,32 @@ function judge(text) {
   if (!/const CHANGE_ROW_LINE: number = 18;/.test(text)) {
     problems.push('✗ 变更行高 18 未集中命名（design-tokens 棘轮）');
   }
+  // ---- 变更展开钮无障碍：aria-expanded 等价展开态（ChangedFiles.tsx:98-104）----
+  const changeToggle = sliceBetween(changes, "this.hoverChangesToggle ? $r('app.color.desktop_surface_hover') : Color.Transparent)", 'this.expandedChanges = !this.expandedChanges;');
+  if (!/\.accessibilitySelected\(this\.expandedChanges\)/.test(changeToggle)) {
+    problems.push('✗ 变更展开钮缺已展开选中态语义（accessibilitySelected，ChangedFiles.tsx:98-100 aria-expanded）');
+  }
+  if (!/\.accessibilityStateDescription\(this\.expandedChanges \?[\s\S]{0,160}?\$r\('app\.string\.desktop_queue_expanded'\) :\s*\$r\('app\.string\.desktop_queue_collapsed'\)\)/.test(changeToggle)) {
+    problems.push('✗ 变更展开钮缺展开/收起状态描述（aria-expanded 等价语义）');
+  }
+  if (/\.accessibilityText\(/.test(changeToggle)) {
+    problems.push('✗ 变更展开钮用 accessibilityText 重复可见文案+计数（应保留可见 Text 作为名称）');
+  }
+  if (!/\.onClick\(\(\): void => \{ this\.expandedChanges = !this\.expandedChanges; \}\)/.test(changes)) {
+    problems.push('✗ 变更展开钮切换命令回退');
+  }
+
+  // ---- 交付文件展开钮无障碍（Deliverables aria-expanded）----
+  const deliveredToggle = sliceBetween(build, 'desktop_artifacts_all_files', 'this.toggleDeliveredExpanded();');
+  if (!/\.accessibilitySelected\(this\.expandedFiles\)/.test(deliveredToggle)) {
+    problems.push('✗ 交付文件展开钮缺已展开选中态语义（accessibilitySelected）');
+  }
+  if (!/\.accessibilityStateDescription\(this\.expandedFiles \?[\s\S]{0,160}?\$r\('app\.string\.desktop_queue_expanded'\) :\s*\$r\('app\.string\.desktop_queue_collapsed'\)\)/.test(deliveredToggle)) {
+    problems.push('✗ 交付文件展开钮缺展开/收起状态描述');
+  }
+  if (/\.accessibilityText\(/.test(deliveredToggle)) {
+    problems.push('✗ 交付文件展开钮用 accessibilityText 重复可见文案+计数');
+  }
 
   // ---- 交付卡 hover 底色 + 说明→预览提示切换（Deliverables.module.css:11,21-25）----
   if (!/\.backgroundColor\(this\.hoverDeliveryId === file\.id \? \$r\('app\.color\.desktop_card_fill_hover'\) :\s*\$r\('app\.color\.desktop_card_fill'\)\)/.test(delivered)) {
@@ -180,6 +206,12 @@ if (process.argv.includes('--self-test')) {
     ['行墨色', /Text\(file\.display\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(CHANGE_ROW_LINE\)\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/, "Text(file.display).fontSize(Fs.CAPTION).lineHeight(CHANGE_ROW_LINE).fontColor($r('sys.color.font_primary'))", /label-tertiary/],
     ['行 hover', /this\.hoverChangeRow === file\.path \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent/, 'Color.Transparent', /变更行 hover/],
     ['展开钮', /\.padding\(\{ left: 14, right: 18, top: 10, bottom: 10 \}\)/, '.padding(0)', /展开钮未取 padding/],
+    ['变更展开钮选中态', /\.accessibilitySelected\(this\.expandedChanges\)/, '', /变更展开钮缺已展开选中态语义/],
+    ['变更展开钮状态描述', /\.accessibilityStateDescription\(this\.expandedChanges \?/, '.accessibilityStateDescription(false ?', /变更展开钮缺展开\/收起状态描述/],
+    ['变更展开钮重复朗读', /\.accessibilitySelected\(this\.expandedChanges\)/, ".accessibilityText($r('app.string.desktop_artifacts_all_files', summary.files.length)).accessibilitySelected(this.expandedChanges)", /重复可见文案\+计数/],
+    ['变更展开钮命令', /\.onClick\(\(\): void => \{ this\.expandedChanges = !this\.expandedChanges; \}\)/, '.onClick(() => {})', /切换命令回退/],
+    ['交付展开钮选中态', /\.accessibilitySelected\(this\.expandedFiles\)/, '', /交付文件展开钮缺已展开选中态语义/],
+    ['交付展开钮状态描述', /\.accessibilityStateDescription\(this\.expandedFiles \?/, '.accessibilityStateDescription(false ?', /交付文件展开钮缺展开\/收起状态描述/],
     ['交付卡 hover 底色', /this\.hoverDeliveryId === file\.id \? \$r\('app\.color\.desktop_card_fill_hover'\) :\s*\$r\('app\.color\.desktop_card_fill'\)/, "$r('app.color.desktop_card_fill')", /交付卡 hover 未取/],
     ['预览提示切换', /Text\(this\.hoverDeliveryId === file\.id \? \$r\('app\.string\.desktop_artifacts_menu_preview'\) :\s*this\.deliveryCaptionOrType\(file\)\)/, 'Text(this.deliveryCaptionOrType(file))', /说明未切换为预览提示/],
     ['描述区提示切换', /if \(this\.hoverDeliveryId === file\.id\) \{\s*Text\(\$r\('app\.string\.desktop_artifacts_menu_preview'\)\)/, 'if (false) {\n                  Text($r(\'app.string.desktop_artifacts_menu_preview\'))', /说明未切换为预览提示/],

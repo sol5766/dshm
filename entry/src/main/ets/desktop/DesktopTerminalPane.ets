@@ -501,6 +501,21 @@ export struct DesktopTerminalPane {
       } })
   }
 
+  /** WebUI Modal.module.css:14,40：卡片 `width:min(fixed,100%)`，遮罩左右各 24 → 视口 - 48。 */
+  private dialogWidth(fixed: number): number {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const rect = window.findWindow(name).getWindowProperties().windowRect;
+        if (rect.width > 0 && Number.isFinite(rect.width)) {
+          return Math.max(250, Math.min(fixed, ui.px2vp(rect.width) - 48));
+        }
+      }
+    } catch (_) {}
+    return fixed;
+  }
+
   private async confirmClose(): Promise<void> {
     const row = this.selected();
     const client = this.client;
@@ -511,7 +526,7 @@ export struct DesktopTerminalPane {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.CloseTerminalDialog(row, client); },
-        alignment: DialogAlignment.Center, width: 380, cornerRadius: 28, isModal: true, autoCancel: true,
+        alignment: DialogAlignment.Center, width: this.dialogWidth(380), cornerRadius: 28, isModal: true, autoCancel: true,
         systemMaterial: material, backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (version === this.closeDialogVersion) {
@@ -908,7 +923,7 @@ export struct DesktopTerminalPane {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.TerminalLinkDialog(request); },
-        width: 440, alignment: DialogAlignment.Center, cornerRadius: 28, isModal: true, autoCancel: true,
+        width: this.dialogWidth(440), alignment: DialogAlignment.Center, cornerRadius: 28, isModal: true, autoCancel: true,
         systemMaterial: material, backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (this.linkDialog === request) { this.linkDialog = undefined; this.linkDialogId = -1; }

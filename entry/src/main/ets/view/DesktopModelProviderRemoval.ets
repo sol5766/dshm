@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { window } from '@kit.ArkUI';
 import { deriveKeyRef, Fs, Radius } from 'appstate';
 import { getArray, getBoolean, getField, getNumber, getString } from 'connection';
 import { CREDENTIALS_DESCRIBE_ENDPOINT, CREDENTIALS_UNSET_ENDPOINT, SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT,
@@ -121,13 +122,28 @@ export struct DesktopModelProviderRemoval {
     this.closeDialog();
   }
 
+  /** WebUI ModelsSection.module.css:1214 `width:min(480px,100%)` + Modal.module.css:14 遮罩左右各 24 → 视口 - 48。 */
+  private dialogWidth(fixed: number): number {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const rect = window.findWindow(name).getWindowProperties().windowRect;
+        if (rect.width > 0 && Number.isFinite(rect.width)) {
+          return Math.max(250, Math.min(fixed, ui.px2vp(rect.width) - 48));
+        }
+      }
+    } catch (_) {}
+    return fixed;
+  }
+
   private async openDialog(target: DesktopModelProviderRemovalTarget): Promise<void> {
     const prompt = this.getUIContext().getPromptAction();
     const host = this.host;
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Confirmation(target, host); },
-        alignment: DialogAlignment.Center, width: 480, cornerRadius: 20, autoCancel: true, systemMaterial: material,
+        alignment: DialogAlignment.Center, width: this.dialogWidth(480), cornerRadius: 20, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.desktop_settings_surface') : undefined,
         onWillDismiss: (action): void => { if (!this.busy) { action.dismiss(); } },
         onDidDisappear: (): void => {

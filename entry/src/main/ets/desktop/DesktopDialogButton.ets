@@ -1,4 +1,5 @@
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 /**
  * 无主通用对话框的共享操作按钮。
@@ -83,6 +84,9 @@ export struct DesktopDialogButton {
     .enabled(!this.isDisabled)
     .opacity(this.isDisabled ? 0.4 : 1)
     .defaultFocus(this.takeDefaultFocus)
+    // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环；焦点环只在键盘导航出现。
+    .focusBox(desktopFocusBox())
+    .focusOnTouch(false)
     .onHover((isHover: boolean): void => {
       this.hovered = isHover;
       if (!isHover) { this.pressed = false; }

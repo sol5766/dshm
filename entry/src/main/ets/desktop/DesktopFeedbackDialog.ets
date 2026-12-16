@@ -9,6 +9,7 @@ export struct DesktopFeedbackDialog {
   @State private category: string = '';
   @State private note: string = '';
   @State private sending: boolean = false;
+  @State private closeHovered: boolean = false;
 
   private async submit(): Promise<void> {
     if (this.sending) { return; }
@@ -31,10 +32,13 @@ export struct DesktopFeedbackDialog {
         Text($r('app.string.desktop_feedback_title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .layoutWeight(1)
           .fontColor($r('sys.color.font_primary')).key('desktopFeedbackDialogTitle')
-        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+            .fillColor(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).key('desktopFeedbackClose')
-          .accessibilityText($r('app.string.a11y_close_feedback')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .accessibilityText($r('app.string.a11y_close_feedback')).onClick(this.onClose)
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%')
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(FEEDBACK_CATEGORIES, (option: FeedbackCategory) => {
@@ -60,5 +64,6 @@ export struct DesktopFeedbackDialog {
         .fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).borderRadius(Radius.L)
         .key('desktopFeedbackSubmit').enabled(!this.sending).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText($r('app.string.desktop_feedback_title'))
   }
 }

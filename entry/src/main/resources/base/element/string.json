@@ -1913,6 +1913,14 @@
       "value": "更新插件"
     },
     {
+      "name": "desktop_plugin_maintenance_update_title",
+      "value": "更新 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_updating",
+      "value": "正在更新"
+    },
+    {
       "name": "desktop_plugin_maintenance_remove",
       "value": "卸载插件"
     },
@@ -2045,6 +2053,14 @@
       "value": "返回编辑"
     },
     {
+      "name": "desktop_plugin_install_edit",
+      "value": "编辑"
+    },
+    {
+      "name": "desktop_plugin_install_cancel_and_edit",
+      "value": "取消安装并返回编辑"
+    },
+    {
       "name": "desktop_plugin_install_starting",
       "value": "正在提交安装"
     },
@@ -2115,6 +2131,10 @@
     {
       "name": "desktop_plugin_install_close",
       "value": "关闭"
+    },
+    {
+      "name": "desktop_plugin_install_finish",
+      "value": "完成"
     },
     {
       "name": "desktop_plugin_install_open_failed",

@@ -14,6 +14,7 @@
  */
 import { LengthMetrics } from '@kit.ArkUI';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 export interface DesktopMenuEntry extends MenuElement {
   /** Destructive row: the label and its icon use the error token. */
@@ -107,6 +108,10 @@ export struct DesktopMenuRow {
         .id(this.rowId)
         .padding(0)
         .enabled(this.rowEnabled)
+        .borderRadius(Radius.M)
+        // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环，只在键盘导航/键盘打开时显示。
+        .focusBox(desktopFocusBox())
+        .focusOnTouch(false)
         .onHover((hovered: boolean): void => {
           if (this.hovered !== hovered) { this.hovered = hovered; }
           this.onHoverRow(hovered);
@@ -115,12 +120,14 @@ export struct DesktopMenuRow {
         .onAreaChange((_old: Area, area: Area): void => { this.onAreaRow(area); })
         .onChange((_selected: boolean): void => { this.onChoose(); }).hoverEffect(HoverEffect.None)
     } else {
-      // 指针打开的菜单不画系统焦点框，避免一弹出就有一个蓝框；键盘导航时走上面的分支。
+      // 指针打开的菜单不画焦点框，避免一弹出就有一个蓝框；键盘导航时走上面的分支。
       MenuItem(this.Content)
         .id(this.rowId)
         .padding(0)
         .enabled(this.rowEnabled)
+        .borderRadius(Radius.M)
         .focusBox({ strokeWidth: LengthMetrics.vp(0) })
+        .focusOnTouch(false)
         .onHover((hovered: boolean): void => {
           if (this.hovered !== hovered) { this.hovered = hovered; }
           this.onHoverRow(hovered);

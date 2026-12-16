@@ -1,4 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { controlMaterial } from 'platform';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import type { DesktopAccountNotice, DesktopAccountNoticeAction } from './DesktopAccountNotices';
@@ -14,12 +15,34 @@ export struct DesktopAccountNoticeCard {
   onAccount: (id: string) => void = (_id: string): void => {};
   onDismiss: (id: string) => void = (_id: string): void => {};
   private visible: boolean = false;
+  private announcedId: string = '';
 
-  aboutToDisappear(): void { this.visible = false; }
+  aboutToDisappear(): void { this.visible = false; this.announcedId = ''; }
+
+  /**
+   * AccountNotifications.tsx:167-170 `<div role="status">` 等价语义：SDK（API 23）无 accessibilityLiveRegion 属性，
+   * 用官方动态播报事件 announceForAccessibilityNotInterrupt（不打断当前播报 = polite）。
+   */
+  private announceNotice(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    const text = this.notice.body ? this.notice.title + ' ' + this.notice.body : this.notice.title;
+    if (!text) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
 
   private onVisibility(shown: boolean): void {
     this.visible = shown;
     if (shown) {
+      if (this.announcedId !== this.notice.id) {
+        this.announcedId = this.notice.id;
+        this.announceNotice();
+      }
       this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
         if (this.visible) { this.onDisplayed(this.notice.id); }
       }));

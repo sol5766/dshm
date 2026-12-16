@@ -70,6 +70,8 @@ export struct DesktopPluginMaintenanceDialog {
           .key('desktopPluginRemoveConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, bottom: 24 }).margin({ top: 20 })
     }.key('desktopPluginRemoveDialog').width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_plugin_remove_title', this.model.title))
   }
 
   build() {
@@ -94,7 +96,7 @@ export struct DesktopPluginMaintenanceDialog {
     // padding 10/12、radius md、等宽 11.5/16 label-secondary）。
     Column() {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_plugin_maintenance_update'))
+        Text($r('app.string.desktop_plugin_maintenance_update_title', this.model.title))
           .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
           .fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -166,9 +168,14 @@ export struct DesktopPluginMaintenanceDialog {
           }
         }
       }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 8 }).alignItems(HorizontalAlign.Start)
-      if (this.model.phase !== 'running') {
-        Row({ space: 8 }) {
-          Blank()
+      Row({ space: 8 }) {
+        Blank()
+        if (this.model.phase === 'running') {
+          // WebUI `versions.tsx:427-428`：运行中 footer 保留禁用的 outline「正在更新」。
+          Button($r('app.string.desktop_plugin_maintenance_updating'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+            .key('desktopPluginMaintenanceUpdating').enabled(false).hoverEffect(HoverEffect.Auto)
+        } else {
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
             $r('app.string.desktop_plugin_maintenance_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopPluginMaintenanceClose').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
@@ -176,9 +183,11 @@ export struct DesktopPluginMaintenanceDialog {
             Button($r('app.string.desktop_plugin_maintenance_update_action'))
               .key('desktopPluginMaintenanceConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
           }
-        }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 20 })
-      }
+        }
+      }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopPluginMaintenanceDialog').width('100%')
       .padding({ bottom: 24 }).alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText($r('app.string.desktop_plugin_maintenance_update_title', this.model.title))
   }
 }

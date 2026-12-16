@@ -17,16 +17,27 @@ struct DesktopBrowserTool {
   // WebUI Browser.module.css:72-83 `.addressGo{visibility:hidden}` + `.addressBox:focus-within .addressGo{visibility:visible}`：
   // 用 Visibility.Hidden 而不是 None，保留 28vp 占位，地址文字不会被撑宽。
   @Prop shown: boolean = true;
+  @State private hovered: boolean = false;
   activate: () => void = (): void => {};
+
+  // WebUI Browser.module.css:22-47：`.tool` color label-secondary；
+  // `@media(hover:hover) .tool:hover:not(:disabled)` → color label-primary + background interactive-bg-hover；
+  // `.tool:disabled` → color label-quaternary（原生无 quaternary 令牌，取最接近的 font_tertiary）。
+  private iconColor(): ResourceColor {
+    if (!this.usable) { return $r('sys.color.font_tertiary'); }
+    return this.hovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary');
+  }
 
   build() {
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(this.icon).width(this.iconSize).height(this.iconSize).supportSvg2(true)
-
+        .fillColor(this.iconColor())
         .accessibilityLevel('no')
     }.key(this.nodeKey).width(28).height(28).padding(0).borderRadius(Radius.S)
+      .backgroundColor(this.hovered && this.usable ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .hoverEffect(HoverEffect.None)
       .visibility(this.shown ? Visibility.Visible : Visibility.Hidden)
+      .onHover((hovered: boolean): void => { this.hovered = hovered && this.usable; })
       .accessibilityText(this.label).enabled(this.usable).onClick(this.activate)
   }
 }
