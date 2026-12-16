@@ -63,11 +63,11 @@ export struct DesktopRemoteConnection {
   private Caution(label: Resource) {
     // WebUI dsh-client-remote-connection/src/client/RemoteConnectionSection.module.css:190-198
     // `.caution{padding:12px;border:0.5px 40% warn;border-radius:lg(16);background:state-warn-tertiary}`
-    // + :58-67 `.warning{13/20}`；底色对应原生 desktop_approval_warning_background，描边取 warning。
+    // + :58-67 `.warning{13/20}`；底色对应原生 desktop_surface_warn_tertiary，描边取 warning。
     Text(label).fontSize(Fs.COMPACT).lineHeight(20).width('100%').fontColor($r('sys.color.font_secondary'))
       .padding(12).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
-      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   @Builder
@@ -88,7 +88,7 @@ export struct DesktopRemoteConnection {
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
-      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
   @Builder

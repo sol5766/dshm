@@ -1,8 +1,10 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { copyText } from 'platform';
 import lazy { createDesktopMarkdownCodeHighlighter } from './DesktopMarkdownCodeClient';
 import type { DesktopMarkdownCodeHighlighter, DesktopMarkdownCodeToken } from './DesktopMarkdownCodeEngine';
 import { desktopFileCodeSource } from './DesktopFileCodePreviewModel';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 const CODE_SIZE: number = 13;
@@ -76,6 +78,7 @@ export struct DesktopFileCodePreview {
   @State private markHighlight: boolean = false;
 
   @State private copied: boolean = false;
+  @State private copyFailed: boolean = false;
   @State private viewWidth: number = 0;
   @State private codeWidth: number = 0;
   @State private numberWidth: number = 22;
@@ -157,6 +160,7 @@ export struct DesktopFileCodePreview {
     this.highlighter?.reset();
     clearTimeout(this.copyTimer);
     this.copied = false;
+    this.copyFailed = false;
     if (!this.shown) { return; }
     const code = desktopFileCodeSource(this.source);
     const lines = code.split('\n');
@@ -201,9 +205,35 @@ export struct DesktopFileCodePreview {
   private async copyCode(): Promise<void> {
     const code = desktopFileCodeSource(this.source);
     const generation = this.generation;
-    if (!code || this.copied || !(await copyText(code)) || !this.mounted || generation !== this.generation) { return; }
+    if (!code || this.copied) { return; }
+    const copied = await copyText(code);
+    if (!this.mounted || generation !== this.generation) { return; }
+    if (!copied) {
+      // source-preview.tsx:92 `copyFailed` role="status"：失败短暂显示 1s 并播报。
+      this.copyFailed = true;
+      this.announceCopyFailure();
+      this.copyTimer = setTimeout((): void => { this.copyFailed = false; }, 1000);
+      return;
+    }
     this.copied = true;
     this.copyTimer = setTimeout((): void => { this.copied = false; }, 1000);
+  }
+
+  private announceCopyFailure(): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textResourceAnnouncedForAccessibility = $r('app.string.desktop_account_copy_failed');
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  /** source-preview.tsx:80 aria-label={t(copyStatus)}：复制 / 已复制 / 失败三态。 */
+  private copyLabel(): Resource {
+    if (this.copyFailed) { return $r('app.string.desktop_account_copy_failed'); }
+    return this.copied ? $r('app.string.desktop_markdown_code_copied') : $r('app.string.desktop_markdown_code_copy');
   }
 
   @Builder
@@ -215,8 +245,9 @@ export struct DesktopFileCodePreview {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
           .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
-        .accessibilityText(this.copied ? $r('app.string.desktop_markdown_code_copied') : $r('app.string.desktop_markdown_code_copy'))
+      }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText(this.copyLabel())
         .onClick((): void => { this.copyCode(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding({ left: 16, right: 12, top: 2, bottom: 2 })
   }

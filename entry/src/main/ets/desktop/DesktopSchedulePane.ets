@@ -1,4 +1,5 @@
 import { actionButtonMaterial, dialogMaterial } from 'platform';
+import { accessibility } from '@kit.AccessibilityKit';
 import { window } from '@kit.ArkUI';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import type { RpcResult } from 'connection';
@@ -361,6 +362,8 @@ export struct DesktopSchedulePane {
   private pendingLocation?: DesktopScheduleLocation;
   @State private deleteCloseHovered: boolean = false;
   @State private clearConfirmHovered: boolean = false;
+  /** 最近一次已播报的列表状态（目录错误 / 搜索失败 / 空态），避免同一文案重复播报。 */
+  private announcedList: string = '';
 
   private createMaterial?: SystemUiMaterial = undefined;
 
@@ -382,6 +385,7 @@ export struct DesktopSchedulePane {
       if (!snapshot.loading && !snapshot.error && this.detailId() && !this.taskById(this.detailId()) &&
           !this.hasDraftChanges()) { this.closeDetail(); }
       if (!snapshot.loading && !snapshot.error && snapshot.ready) { this.restoreRequestedLocation(); }
+      this.syncListAnnouncement();
     });
     this.loadDeliveryLimits();
   }
@@ -410,7 +414,7 @@ export struct DesktopSchedulePane {
       const seconds = getNumber(result.value, 'newSessionIntervalSeconds');
       this.limitSeconds = seconds === undefined || seconds < 0 ? -2 : seconds;
     }).catch((): void => {
-      if (generation === this.limitGeneration) { this.limitSeconds = -2; }
+      if (this.active && generation === this.limitGeneration) { this.limitSeconds = -2; }
     });
   }
 
@@ -514,23 +518,63 @@ export struct DesktopSchedulePane {
     this.searchFailed = false;
     if (!query.trim() || ordered.length === 0) {
       this.rows = ordered;
+      this.syncListAnnouncement();
     } else if (this.searchIndex !== undefined) {
       this.rows = this.searchIndex(query).map((position: number): Object => ordered[position]);
+      this.syncListAnnouncement();
     } else {
       this.rows = [];
       this.searchPending = true;
+      this.syncListAnnouncement();
       loadDesktopPluginComponentSearch().then((create: DesktopPluginComponentSearchFactory): void => {
         if (!this.active || revision !== this.searchRevision) { return; }
         const index = create(ordered.map(desktopScheduleSearchKeys));
         this.searchIndex = index;
         this.rows = index(query).map((position: number): Object => ordered[position]);
         this.searchPending = false;
+        this.syncListAnnouncement();
       }).catch((): void => {
         if (!this.active || revision !== this.searchRevision) { return; }
         this.searchPending = false;
         this.searchFailed = true;
+        this.syncListAnnouncement();
       });
     }
+  }
+
+  /**
+   * TaskManagerPage.tsx:328,366：搜索失败 `role="alert"`（立即播报），空列表 `role="status"`（不打断），
+   * 目录错误同样立即播报。只在状态文案变化时播报一次（清空后复位）。
+   */
+  private syncListAnnouncement(): void {
+    let message: ResourceStr = '';
+    let key = '';
+    let urgent = false;
+    if (this.catalogError.length > 0) {
+      message = this.catalogError;
+      key = 'c:' + this.catalogError;
+      urgent = true;
+    } else if (this.searchFailed) {
+      message = $r('app.string.desktop_schedule_search_failed');
+      key = 'f';
+      urgent = true;
+    } else if (this.catalogReady && !this.searchPending && this.rows.length === 0) {
+      message = this.emptyTitle();
+      key = 'e:' + this.filter + ':' + this.search.trim();
+    }
+    if (key === this.announcedList) { return; }
+    this.announcedList = key;
+    if (key === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(
+        urgent ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private changeSearch(text: string): void {
@@ -1596,6 +1640,7 @@ export struct DesktopSchedulePane {
         Text($r('app.string.desktop_schedule_field_title')).fontSize(Fs.SECONDARY)
         TextInput({ text: this.title, placeholder: $r('app.string.desktop_schedule_field_title') })
           .key('desktopScheduleTitle').maxLength(120).enabled(!this.busy)
+          .accessibilityText($r('app.string.desktop_schedule_field_title'))
           .onChange((value: string): void => { this.title = value; })
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 8 }) {
@@ -1605,6 +1650,7 @@ export struct DesktopSchedulePane {
           .key('desktopSchedulePrompt').width('100%').constraintSize({ minHeight: 112, maxHeight: 160 })
           .padding(12).borderRadius(Radius.L).border({ width: 0.5, color: $r('app.color.workspace_border') })
           .backgroundColor($r('app.color.workspace_canvas')).fontSize(Fs.SECONDARY).lineHeight(24).enabled(!this.busy)
+          .accessibilityText($r('app.string.desktop_schedule_field_prompt'))
           .onChange((value: string): void => { this.prompt = value; })
       }.width('100%').alignItems(HorizontalAlign.Start)
       Column({ space: 8 }) {
@@ -1630,6 +1676,7 @@ export struct DesktopSchedulePane {
                   .key('desktopScheduleRuleInterval').width(56).height(32).padding(0).borderRadius(Radius.S)
                   .type(InputType.Number).maxLength(6).textAlign(TextAlign.Center).fontSize(Fs.SECONDARY)
                   .enabled(!this.busy)
+                  .accessibilityText(this.presetTitle())
                   .onChange((value: string): void => { this.typeInterval(value); })
                 Column({ space: 2 }) {
                   this.StepArrow('RuleInterval', true, this.presetTitle())
@@ -1668,6 +1715,7 @@ export struct DesktopSchedulePane {
                   .key('desktopScheduleRuleMonthDay').width(56).height(32).padding(0).borderRadius(Radius.S)
                   .type(InputType.Number).maxLength(2).textAlign(TextAlign.Center).fontSize(Fs.SECONDARY)
                   .enabled(!this.busy)
+                  .accessibilityText(this.presetTitle())
                   .onChange((value: string): void => { this.typeMonthDay(value); })
                 Column({ space: 2 }) {
                   this.StepArrow('RuleMonthDay', true, this.presetTitle())
@@ -1686,6 +1734,7 @@ export struct DesktopSchedulePane {
               TextInput({ text: this.rule, placeholder: $r('app.string.desktop_schedule_rule_at_placeholder') })
                 .key('desktopScheduleRuleDate').width('58%').height(36).padding({ left: 8, right: 8 })
                 .borderRadius(Radius.S).fontSize(Fs.COMPACT).enabled(!this.busy)
+                .accessibilityText($r('app.string.desktop_schedule_rule_at'))
                 .onChange((value: string): void => { this.rule = value; })
             }.width('100%').constraintSize({ minHeight: 48 })
           }
@@ -1707,6 +1756,7 @@ export struct DesktopSchedulePane {
             TextArea({ text: this.rule, placeholder: $r('app.string.desktop_schedule_rrule_placeholder') })
               .key('desktopScheduleRuleCustom').width('100%').height(86).fontSize(Fs.COMPACT)
               .enabled(!this.busy)
+              .accessibilityText($r('app.string.desktop_schedule_rule_rrule'))
               .onChange((value: string): void => { this.rule = value; })
           }
           if (this.rulePreset() !== 'minutely' && this.rulePreset() !== 'hourly' && this.rulePreset() !== 'custom') {
@@ -1738,6 +1788,7 @@ export struct DesktopSchedulePane {
                   TextInput({ text: this.zoneQuery, placeholder: $r('app.string.desktop_schedule_zone_search') })
                     .key('desktopScheduleZoneSearch').width('100%').height(32).borderRadius(Radius.S).fontSize(Fs.COMPACT)
                     .enabled(!this.busy)
+                    .accessibilityText($r('app.string.desktop_schedule_zone_search'))
                     .onChange((value: string): void => { this.zoneQuery = value; })
                   Text($r('app.string.desktop_schedule_zone_hint')).fontSize(Fs.CAPTION)
                     .fontColor($r('sys.color.font_tertiary'))
@@ -1813,6 +1864,7 @@ export struct DesktopSchedulePane {
           } else {
             TextInput({ text: this.preset, placeholder: $r('app.string.desktop_schedule_field_preset') })
               .key('desktopSchedulePresetInput').enabled(!this.busy)
+              .accessibilityText($r('app.string.desktop_schedule_field_preset'))
               .onChange((value: string): void => { this.preset = value; })
           }
         }
@@ -2070,6 +2122,7 @@ export struct DesktopSchedulePane {
               this.takePendingLocation();
               this.filter = item;
               this.refilter();
+              this.syncListAnnouncement();
             }).hoverEffect(HoverEffect.Auto)
         }, (item: string): string => item)
       // E2 D-M9：筛选行下留 14（TaskManagerPage.module.css:148-154 .filters margin-bottom:14）。
@@ -2079,6 +2132,7 @@ export struct DesktopSchedulePane {
         Search({ value: this.search, placeholder: $r('app.string.desktop_schedule_search') })
           .key('desktopScheduleSearch').layoutWeight(1).height(36).borderRadius(Radius.M)
           .border({ width: 0.5, color: $r('app.color.workspace_border') })
+          .accessibilityText($r('app.string.desktop_schedule_search'))
           .onChange((text: string): void => { this.changeSearch(text); })
         if (this.filter !== 'active' && this.endedCount() > 0) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {

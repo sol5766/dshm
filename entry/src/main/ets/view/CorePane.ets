@@ -14,6 +14,8 @@
  * 因此"某个阶段该显示什么"可以在没有设备的情况下被单测覆盖。
  */
 
+import { accessibility } from '@kit.AccessibilityKit';
+import { KeyCode } from '@kit.InputKit';
 import {
   CoreActionSpec,
   CoreFact,
@@ -28,6 +30,7 @@ import {
   Sz
 } from 'appstate';
 import { controlMaterial } from 'platform';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -61,7 +64,69 @@ export struct CorePane {
   onResetPluginRows: () => void = () => {
   };
   /** 插件区的结果提示（空的就不显示） */
-  @Prop pluginNotice: string = '';
+  @Prop @Watch('pluginNoticeChanged') pluginNotice: string = '';
+  /** 最近一次已播报的提示，避免同一文案重复播报。 */
+  private announcedNotice: string = '';
+
+  private pluginNoticeChanged(): void {
+    if (this.pluginNotice === '') {
+      this.announcedNotice = '';
+      return;
+    }
+    if (this.pluginNotice === this.announcedNotice) {
+      return;
+    }
+    this.announcedNotice = this.pluginNotice;
+    this.announce(this.pluginNotice);
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') {
+      return;
+    }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') {
+        event.textAnnouncedForAccessibility = message;
+      } else {
+        event.textResourceAnnouncedForAccessibility = message;
+      }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private textOf(res: ResourceStr): string {
+    if (typeof res === 'string') {
+      return res;
+    }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  /** 禁用原因的无障碍描述（不可用时读给读屏，避免"禁用了却不说为什么"）。 */
+  private reasonText(a: CoreActionSpec): string {
+    if (a.enabled || !this.hasText(a.reason)) {
+      return '';
+    }
+    const reason = a.reason;
+    if (typeof reason === 'string') {
+      return reason;
+    }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(reason.id) ?? '';
+  }
+
+  /** 进入 / 空格激活（伪按钮 Text 的可键盘等价）。 */
+  private activateKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) {
+      return false;
+    }
+    const code = event.keyCode;
+    return code === KeyCode.KEYCODE_SPACE || code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER;
+  }
 
   build() {
     Scroll() {
@@ -140,7 +205,18 @@ export struct CorePane {
         .borderRadius(Radius.S)
         .backgroundColor($r('sys.color.background_secondary'))
         .margin({ right: Sp.S, bottom: Sp.XS })
-        .onClick(() => {
+        .accessibilityRole(AccessibilityRoleType.BUTTON)
+        .accessibilityText(this.textOf(a.label))
+        .accessibilityDescription(this.reasonText(a))
+        .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onKeyEvent((event: KeyEvent): boolean => {
+          if (!this.activateKey(event)) { return false; }
+          event.stopPropagation();
+          if (a.enabled) { this.onAction(a.id); }
+          return true;
+        })
+        .onClick((event: ClickEvent): void => {
+          if (event.source === SourceType.KEY) { return; }
           if (a.enabled) {
             this.onAction(a.id);
           }
@@ -233,7 +309,18 @@ export struct CorePane {
                   ? $r('app.string.core_switch') : $r('app.string.core_switch_unavailable'))
                   .fontSize(Fs.CAPTION)
                   .fontColor(CORE_SWITCH_AVAILABLE ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
-                  .onClick(() => {
+                  .accessibilityRole(AccessibilityRoleType.BUTTON)
+                  .accessibilityText(CORE_SWITCH_AVAILABLE
+                    ? $r('app.string.core_switch') : $r('app.string.core_switch_unavailable'))
+                  .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .onKeyEvent((event: KeyEvent): boolean => {
+                    if (!this.activateKey(event)) { return false; }
+                    event.stopPropagation();
+                    if (CORE_SWITCH_AVAILABLE) { this.onSelectVersion(row.version); }
+                    return true;
+                  })
+                  .onClick((event: ClickEvent): void => {
+                    if (event.source === SourceType.KEY) { return; }
                     if (CORE_SWITCH_AVAILABLE) {
                       this.onSelectVersion(row.version);
                     }
@@ -282,6 +369,8 @@ export struct CorePane {
           .height(28)
           .backgroundColor($r('sys.color.background_secondary'))
           .fontColor($r('sys.color.font_secondary'))
+          .accessibilityText($r('app.string.core_reset_plugins'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick(() => {
             this.onResetPluginRows();
           })
@@ -318,6 +407,8 @@ export struct CorePane {
               // 硬给一个开关会变成"点了没反应"的假入口）
               if (p.id.length > 0) {
                 Toggle({ type: ToggleType.Switch, isOn: !p.disabled }).systemMaterial(controlMaterial())
+                  .accessibilityText($r('app.string.core_plugin_toggle_name', p.id.length > 0 ? p.id : p.name))
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onChange((isOn: boolean) => {
                     this.onTogglePlugin(p.id, !isOn);
                   })

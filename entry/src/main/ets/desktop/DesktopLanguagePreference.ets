@@ -2,6 +2,7 @@ import { Fs, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
 import type { SettingItem } from 'appstate';
 import { StartupFrameCallback } from '../common/DesktopStartup';
+import { desktopFocusBox } from './DesktopFocus';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import {
   DESKTOP_LANGUAGE_OPTIONS,
@@ -363,6 +364,7 @@ export struct DesktopLanguagePreference {
               endIcon: this.locale() === option.id ? $r('app.media.dsh_dock_check') : undefined })
               .key(this.optionId(option.id)).id(this.optionId(option.id))
               .focusable(this.itemsFocusable)
+              .accessibilitySelected(this.locale() === option.id)
               .onKeyPreIme((event: KeyEvent): boolean => this.pickerKey(event, picker, option.id))
               .onChange((): void => { this.chooseOption(picker, option.id); })
           }, (option: DesktopLanguageOption): string =>
@@ -393,6 +395,7 @@ export struct DesktopLanguagePreference {
             .height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S)
             .hoverEffect(HoverEffect.None)
             .accessibilityText($r('app.string.action_reset'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.onResetSetting(this.item.key);
             })
@@ -409,7 +412,10 @@ export struct DesktopLanguagePreference {
             .backgroundColor(this.hovered && this.writable() ?
               $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill'))
             .accessibilityText(this.title()).accessibilityDescription(this.valueLabel())
+            .accessibilityStateDescription(this.pickerOpen ?
+              $r('app.string.desktop_a11y_workspace_row_expanded') : $r('app.string.desktop_a11y_workspace_row_collapsed'))
             .enabled(this.writable()).focusable(true).tabIndex(0)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.togglePicker(false); })
             .onKeyPreIme((event: KeyEvent): boolean => this.buttonKey(event))
             .bindPopup(this.pickerOpen, this.popupOptions())

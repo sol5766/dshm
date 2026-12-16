@@ -1,20 +1,24 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { desktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
 export struct DesktopWorkspaceRemovalDialog {
   @Prop title: string = '';
   @Prop locale: string = 'en';
-  @Prop pending: boolean = false;
-  @Prop problem: ResourceStr = '';
+  @Prop @Watch('syncAnnouncement') pending: boolean = false;
+  @Prop @Watch('syncAnnouncement') problem: ResourceStr = '';
   @State private closeHovered: boolean = false;
   onCancel: () => void = (): void => {};
   onConfirm: () => void = (): void => {};
+  private announcedPending: string = '';
+  private announcedProblem: string = '';
 
   private labels(): DesktopWorkspaceDialogLabels {
     return desktopWorkspaceDialogLabels(this.locale);
@@ -22,6 +26,39 @@ export struct DesktopWorkspaceRemovalDialog {
 
   private menuLabels(): DesktopWorkspaceMenuLabels {
     return desktopWorkspaceMenuLabels(this.locale);
+  }
+
+  private problemText(): string {
+    const problem = this.problem;
+    if (problem === '') { return ''; }
+    if (typeof problem === 'string') { return problem; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(problem.id) ?? '';
+  }
+
+  /** WorkspaceDialogs.tsx:137-138：删除等待 `role="status"`（polite）、失败 `role="alert"`（立即播报）。 */
+  private syncAnnouncement(): void {
+    const pending = this.pending ? this.labels().removePending : '';
+    if (pending !== this.announcedPending) {
+      this.announcedPending = pending;
+      if (pending !== '') { this.announce(pending, false); }
+    }
+    const problem = this.problemText();
+    if (problem !== this.announcedProblem) {
+      this.announcedProblem = problem;
+      if (problem !== '') { this.announce(problem, true); }
+    }
+  }
+
+  private announce(message: string, urgent: boolean): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(
+        urgent ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   // WebUI WorkspaceDialogs.tsx:57-61 `closeDelete`：删除进行中忽略关闭。
@@ -42,6 +79,7 @@ export struct DesktopWorkspaceRemovalDialog {
             .fillColor(this.closeHovered && !this.pending ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
           .backgroundColor(this.closeHovered && !this.pending ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText(this.labels().close).onClick(this.onCancel)
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%')

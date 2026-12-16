@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import {
   desktopAppliedDiff, desktopChangedPath, desktopFileName, DesktopChangedFile, DesktopChangeLocation,
   DesktopChangeTarget, DesktopDiff,
@@ -87,6 +88,43 @@ export struct DesktopChangesPane {
   private loadedApplied?: DesktopChangeTarget;
   private readonly rows: DiffRows = new DiffRows();
   private revision: number = 0;
+  /** 最近一次已播报的 diff 状态文案，避免同一状态重复播报（FileDiff.tsx:147 role="status"）。 */
+  private announcedDiff: string = '';
+
+  private diffAnnounce(message: string, urgent: boolean): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(
+        urgent ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  /** FileDiff.tsx:147-150：加载 / 缺失 / 失败进入时播报一次（失败立即播报，其余不打断）。 */
+  private syncDiffAnnouncement(): void {
+    const copy = this.diffCopy();
+    let message = '';
+    let urgent = false;
+    if (this.loading) {
+      message = copy.loading;
+    } else if (this.missing) {
+      message = copy.missing;
+    } else if (this.error) {
+      message = copy.error;
+      urgent = true;
+    }
+    if (message === '') {
+      this.announcedDiff = '';
+      return;
+    }
+    if (message === this.announcedDiff) { return; }
+    this.announcedDiff = message;
+    this.diffAnnounce(message, urgent);
+  }
 
   aboutToAppear(): void { this.onTarget(); }
   aboutToDisappear(): void {
@@ -158,6 +196,7 @@ export struct DesktopChangesPane {
     const sessionId = this.sessionId;
     this.loading = true;
     this.error = false;
+    this.syncDiffAnnouncement();
     const summary = await this.host?.changeSummary(sessionId, location.sequence);
     const current = this.changeLocation;
     if (revision !== this.revision || this.target !== undefined || sessionId !== this.sessionId ||
@@ -165,6 +204,7 @@ export struct DesktopChangesPane {
     if (summary === undefined || summary.files.length === 0) {
       this.error = true;
       this.loading = false;
+      this.syncDiffAnnouncement();
       return;
     }
     const target: DesktopChangeTarget = { sessionId: sessionId, sequence: current.sequence, summary: summary,
@@ -251,27 +291,31 @@ export struct DesktopChangesPane {
     }
     this.selected = index;
     this.diff = undefined;
-    this.loading = true;
     this.missing = false;
     this.error = false;
     if (target.summary.applied === true) {
-      this.diff = desktopAppliedDiff(file);
       this.loading = false;
+      this.diff = desktopAppliedDiff(file);
       this.updateRows();
+      this.syncDiffAnnouncement();
       return;
     }
+    this.loading = true;
+    this.syncDiffAnnouncement();
     const generation = host.changeDiffGeneration();
     const result = await host.changeDiff(target.sessionId, target.sequence, index);
     if (revision !== this.revision) { return; }
     this.loading = false;
     if (this.host !== host || host.changeDiffGeneration() !== generation) {
       this.error = true;
+      this.syncDiffAnnouncement();
       return;
     }
     this.missing = result.missing;
     this.diff = result.diff;
     this.error = !this.missing && this.diff === undefined;
     this.updateRows();
+    this.syncDiffAnnouncement();
   }
 
   private updateRows(): void {
@@ -636,7 +680,8 @@ export struct DesktopChangesPane {
             .id(this.missing ? 'desktopReviewDiffMissing' : 'desktopReviewDiffError')
           if (this.error) {
             Button(this.diffCopy().retry, { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopReviewDiffRetry').onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
+              .id('desktopReviewDiffRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
           }
         }.padding(16)
       } else {

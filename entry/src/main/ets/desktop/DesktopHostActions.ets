@@ -590,6 +590,12 @@ export class DesktopHostActions {
     return this.connection.readPluginDetailFile(bundle, document, relative, sources, cancellation);
   }
 
+  /** Read one bounded relative image from a market DETAIL document (`plugin-market/detail-file`). */
+  readMarketDetailFile(document: string, relative: string,
+    cancellation?: RpcCancellation): Promise<PluginDetailFile | undefined> {
+    return this.connection.readMarketDetailFile(document, relative, cancellation);
+  }
+
   accountContactDocument(): Promise<RpcResult> {
     return this.connection.readApiDocument('dshm.account.contact', {});
   }

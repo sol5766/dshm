@@ -1,10 +1,12 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { desktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabels';
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -14,20 +16,66 @@ export struct DesktopRenameDialog {
   titleKey: string = '';
   initialTitle: string = '';
   storedTitle?: string;
-  @Prop takenTitles: string[] = [];
+  @Prop @Watch('syncAnnouncement') takenTitles: string[] = [];
   @Prop pending: boolean = false;
-  @Prop problem: ResourceStr = '';
+  @Prop @Watch('syncAnnouncement') problem: ResourceStr = '';
   onCancel: () => void = (): void => {};
   onChangeTitle: () => void = (): void => {};
   onConfirm: (title: string) => void = (_title: string): void => {};
-  @State private draft: string = '';
+  @State @Watch('syncAnnouncement') private draft: string = '';
   @State private composing: boolean = false;
   @State private closeHovered: boolean = false;
   private controller: TextInputController = new TextInputController();
   private compositionEnter: number = 0;
+  /** 最近一次已播报的冲突 / 失败文案，避免同一文案重复播报。 */
+  private announcedConflict: string = '';
+  private announcedProblem: string = '';
 
   aboutToAppear(): void {
     this.draft = this.initialTitle;
+  }
+
+  private conflictText(): string {
+    if (!this.duplicate()) { return ''; }
+    return desktopWorkspaceActionName(this.labels().duplicate, this.draft.trim());
+  }
+
+  private problemText(): string {
+    const problem = this.problem;
+    if (problem === '') { return ''; }
+    if (typeof problem === 'string') { return problem; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(problem.id) ?? '';
+  }
+
+  /** WorkspaceDialogs.tsx:110-112 / RenameSession.tsx:92 `role="alert"`：冲突与失败出现时立即播报一次。 */
+  private syncAnnouncement(): void {
+    const conflict = this.conflictText();
+    if (conflict !== this.announcedConflict) {
+      this.announcedConflict = conflict;
+      if (conflict !== '') { this.announce(conflict); }
+    }
+    const problem = this.problemText();
+    if (problem !== this.announcedProblem) {
+      this.announcedProblem = problem;
+      if (problem !== '') { this.announce(problem); }
+    }
+  }
+
+  private announce(message: string): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibility',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  /** 输入框关联的当前错误（aria-describedby）：冲突优先，其次保存失败；无错误返回空串。 */
+  private inputDescription(): string {
+    const conflict = this.conflictText();
+    return conflict !== '' ? conflict : this.problemText();
   }
 
   private labels(): DesktopWorkspaceDialogLabels {
@@ -92,6 +140,7 @@ export struct DesktopRenameDialog {
             .fillColor(this.closeHovered && !this.pending ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
           .backgroundColor(this.closeHovered && !this.pending ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText(this.labels().close).onClick(this.onCancel)
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%')
@@ -102,7 +151,7 @@ export struct DesktopRenameDialog {
         .height(44).fontSize(Fs.SECONDARY)
         .padding({ left: 14, right: 14, top: 7, bottom: 7 })
         .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.workspace_border'), radius: 16 })
-        .accessibilityText(this.nameField()).enterKeyType(EnterKeyType.Done)
+        .accessibilityText(this.nameField()).accessibilityDescription(this.inputDescription()).enterKeyType(EnterKeyType.Done)
         .onFocus((): void => {
           this.controller.setTextSelection(0, this.draft.length, { menuPolicy: MenuPolicy.HIDE });
         })

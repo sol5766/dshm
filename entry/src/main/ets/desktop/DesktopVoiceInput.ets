@@ -1,7 +1,10 @@
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
+import { accessibility } from '@kit.AccessibilityKit';
+import { KeyCode } from '@kit.InputKit';
 import { util } from '@kit.ArkTS';
 import { getString } from 'connection';
 import { HMS_SAMPLE_RATE, Fs } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 import { DesktopVoiceCapture, DesktopVoiceMicrophoneUnavailable } from '../speech/DesktopVoiceCapture';
 import { VOICE_WAV_HEADER_BYTES } from '../speech/VoiceWave';
 import { desktopVoiceIsReady, desktopVoiceNeedsInstallation, desktopVoiceSelectedProvider,
@@ -32,7 +35,7 @@ export struct DesktopVoiceInput {
   onSettings: () => void = (): void => {};
   onActivityChanged: (sessionId: string, expanded: boolean) => void = (): void => {};
   @State @Watch('phaseChanged') private phase: string = 'idle';
-  @State private status: ResourceStr = '';
+  @State @Watch('statusChanged') private status: ResourceStr = '';
   @State private pending: string = '';
   @State private levels: number[] = [];
   @State private roundHover: boolean = false;
@@ -42,10 +45,72 @@ export struct DesktopVoiceInput {
   private insertion?: DesktopVoiceInsertion;
   private timeout: number = -1;
   private generation: number = 0;
+  /** 最近一次已播报的状态文案键，避免同一状态重复播报（role="status" 等价，VoiceInput.tsx:226）。 */
+  private announcedStatus: string = '';
+  /** 本轮语音是否由键盘启动；为真时在录制中把焦点交给停止钮，结束时归还开始钮，保证 Escape 可达。 */
+  private keyboardDriven: boolean = false;
 
   aboutToDisappear(): void { this.cancel(); }
 
-  private phaseChanged(): void { this.onActivityChanged(this.sessionId, this.phase !== 'idle'); }
+  private phaseChanged(): void {
+    this.onActivityChanged(this.sessionId, this.phase !== 'idle');
+    if (this.phase === 'idle') {
+      this.announcedStatus = '';
+      if (this.keyboardDriven) {
+        this.keyboardDriven = false;
+        this.focusLater('desktopVoice' + 'Start', 'idle');
+      }
+      return;
+    }
+    if (this.phase === 'recording' && this.keyboardDriven) { this.focusLater('desktopVoiceFinish', 'recording'); }
+  }
+
+  private focusLater(key: string, expected: string): void {
+    setTimeout((): void => {
+      if (this.phase !== expected) { return; }
+      try { this.getUIContext().getFocusController().requestFocus(key); } catch (_) {}
+    }, 0);
+  }
+
+  /** VoiceInput.tsx:226 `<span role="status">`：状态变化时动态播报（不打断当前播报）。 */
+  private statusChanged(): void {
+    const message = this.status;
+    if (this.phase === 'idle' || message === '') { this.announcedStatus = ''; return; }
+    const key = typeof message === 'string' ? 's:' + message : 'r:' + String(message.id);
+    if (key === this.announcedStatus) { return; }
+    this.announcedStatus = key;
+    this.announce(message);
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  /** VoiceInput.tsx:111-113 全局 Escape 取消：焦点在语音控件上时按 Escape 结束本轮录音，不写入草稿。 */
+  private voiceKey(event: KeyEvent): boolean {
+    const code = event.keyCode;
+    if (code === KeyCode.KEYCODE_ESCAPE) {
+      if (event.type === KeyType.Up) { return true; }
+      if (event.type !== KeyType.Down || this.phase === 'idle') { return false; }
+      event.stopPropagation();
+      this.cancel();
+      return true;
+    }
+    if (event.type === KeyType.Down &&
+      (code === KeyCode.KEYCODE_SPACE || code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER)) {
+      this.keyboardDriven = true;
+    }
+    return false;
+  }
 
   private foregroundChanged(): void {
     if (!this.foreground && this.phase === 'recording') { this.cancel(); }
@@ -68,8 +133,8 @@ export struct DesktopVoiceInput {
 
   private fail(status: ResourceStr): void {
     this.cancel();
-    this.status = status;
     this.phase = 'feedback';
+    this.status = status;
   }
 
   private setup(install: boolean = false): void {
@@ -182,8 +247,9 @@ export struct DesktopVoiceInput {
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
     // `.roundButton` 32×32 圆形、`--dsw-specific-selector` 铺底（VoiceInput.module.css:4）；
     // `:hover:not(:disabled)` 换 `interactive-bg-hover-solid`（:6）。各 Action 按相位互斥，共用一枚 hover 态。
-    }.width(32).height(32).padding(0).focusOnTouch(false).key(key).accessibilityText(label).onClick(click)
-      .onHover((hovered: boolean): void => { this.roundHover = hovered; })
+    }.width(32).height(32).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false).key(key).accessibilityText(label)
+      .onKeyEvent((event: KeyEvent): boolean => this.voiceKey(event))
+      .onClick(click).onHover((hovered: boolean): void => { this.roundHover = hovered; })
       .backgroundColor(this.roundHover ? $r('app.color.desktop_surface_hover_solid')
         : $r('app.color.composer_selector_fill')).hoverEffect(HoverEffect.None)
   }
@@ -196,8 +262,9 @@ export struct DesktopVoiceInput {
           Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)
             .fillColor($r('app.color.desktop_surface_label_primary'))
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
-        }.width(28).height(28).padding(0).focusOnTouch(false).enabled(!this.locked && this.host !== undefined)
+        }.width(28).height(28).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.locked && this.host !== undefined)
           .key('desktopVoiceStart').accessibilityText($r('app.string.desktop_voice_start'))
+          .onKeyEvent((event: KeyEvent): boolean => this.voiceKey(event))
           .onClick((): void => { this.start(); })
       } else {
         this.Action($r('app.media.dsh_dock_close'), 'desktopVoiceCancel',
@@ -212,9 +279,12 @@ export struct DesktopVoiceInput {
             $r('app.string.desktop_voice_finish'), (): void => { this.finish(); }, 14)
         } else if (this.phase === 'feedback' && this.pending.length > 0) {
           Button($r('app.string.desktop_voice_insert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(Fs.CAPTION).focusOnTouch(false)
+            .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(Fs.CAPTION)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .fontColor($r('app.color.desktop_surface_label_primary'))
-            .key('desktopVoiceInsert').enabled(!this.locked).onClick((): void => {
+            .key('desktopVoiceInsert').enabled(!this.locked)
+            .onKeyEvent((event: KeyEvent): boolean => this.voiceKey(event))
+            .onClick((): void => {
               if (this.onInsert(this.pending)) { this.cancel(); }
             }).hoverEffect(HoverEffect.Auto)
         } else if (this.phase === 'feedback') {

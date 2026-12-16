@@ -265,12 +265,12 @@ const CHECKS = [
   },
   {
     id: 'install-confirm-footer',
-    message: '安装确认底栏：outline 关闭 + primary 安装（key desktopPluginInstallConfirm，enabled !catalogChecking），无「返回编辑/确认安装」旧动作',
+    message: '安装确认底栏：outline 关闭 + primary 安装（key desktopPluginInstallConfirm，enabled !catalogChecking；refused 用重试文案），无「返回编辑/确认安装」旧动作',
     verify: (s) => {
       const buttons = block(s.install, 'private Buttons(');
       return buttons.length > 0 && hasAll(buttons, [
         "key('desktopPluginInstallCloseFooter')",
-        "Button($r('app.string.desktop_plugin_install_run'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })",
+        "Button(this.installer.refused() ? $r('app.string.desktop_plugin_install_retry_action') :\n        $r('app.string.desktop_plugin_install_run'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })",
         "key('desktopPluginInstallConfirm').height(36).borderRadius(Radius.S).defaultFocus(true)",
         '.enabled(!this.installer.catalogChecking)',
         '.onClick((): void => { this.installer.start(); })'

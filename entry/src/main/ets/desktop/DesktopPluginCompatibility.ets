@@ -50,7 +50,7 @@ export struct DesktopPluginCompatibilityNotice {
     // DiscoverSection.module.css:84-101` `.notice{padding:10px 12px;border-radius:md(12);
     // background:state-warn-tertiary;font-size:12;line-height:18;color:label-secondary}`、
     // `> svg{color:state-warn-primary}`）。此前原生只有一列无容器文本，语义层级与 WebUI 不一致。
-    // 底色复用既有 `desktop_approval_warning_background`（= state-warn-tertiary），不新增令牌。
+    // 底色用既有 `desktop_surface_warn_tertiary`（= WebUI state-warn-tertiary；D7-01 收口），不新增令牌。
     Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
         .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
@@ -80,6 +80,6 @@ export struct DesktopPluginCompatibilityNotice {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.key('desktopPluginCompatibilityNotice').width('100%').alignItems(VerticalAlign.Top)
       .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.desktop_approval_warning_background'))
+      .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 }

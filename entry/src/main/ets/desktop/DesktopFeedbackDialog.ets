@@ -1,6 +1,7 @@
 import { FEEDBACK_CATEGORIES, FeedbackCategory, Fs, Radius } from 'appstate';
 import { DESKTOP_ON_ACCENT } from './DesktopSurfaceTokens';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopFeedbackDialog {
@@ -49,6 +50,7 @@ export struct DesktopFeedbackDialog {
             .fillColor(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).key('desktopFeedbackClose')
           .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.a11y_close_feedback')).onClick(this.onClose)
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
@@ -64,6 +66,7 @@ export struct DesktopFeedbackDialog {
             .fontColor(this.category === option.id ? DESKTOP_ON_ACCENT : $r('sys.color.font_primary'))
             .fontSize(Fs.COMPACT).enabled(!this.sending).opacity(this.sending ? 0.4 : 1)
             .accessibilitySelected(this.category === option.id)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onHover((hovered: boolean): void => {
               if (hovered) { this.chipHovered = option.id; }
               else if (this.chipHovered === option.id) { this.chipHovered = ''; }
@@ -93,7 +96,8 @@ export struct DesktopFeedbackDialog {
       Column() {
         Button(this.submitLabel(), { type: ButtonType.Normal }).width('100%').height(44)
           .fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).borderRadius(Radius.L)
-          .key('desktopFeedbackSubmit').enabled(!this.sending).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopFeedbackSubmit').focusBox(desktopFocusBox()).focusOnTouch(false)
+          .enabled(!this.sending).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 24, right: 24, top: 24, bottom: 24 })
     }.width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText($r('app.string.desktop_feedback_title'))

@@ -69,10 +69,6 @@
       "value": "#1AFF9794"
     },
     {
-      "name": "desktop_connector_connected",
-      "value": "#7FCE9C"
-    },
-    {
       "name": "workspace_border",
       "value": "#33FFFFFF"
     },
@@ -197,6 +193,14 @@
     {
       "name": "desktop_state_success_background",
       "value": "#1A22C55E"
+    },
+    {
+      "name": "desktop_state_done_primary",
+      "value": "#A78BFA"
+    },
+    {
+      "name": "desktop_chart_messages",
+      "value": "#4D93F8"
     },
     {
       "name": "desktop_state_warn_primary",

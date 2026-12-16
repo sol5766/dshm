@@ -197,6 +197,11 @@ export class DesktopPluginInstall {
     return this.problem !== '' || this.problemFallback !== undefined;
   }
 
+  /** WebUI confirmed-refused screen (`PluginManagerPage.tsx:1233`): confirmed spec whose check left a problem. */
+  refused(): boolean {
+    return this.active && this.phase === 'review' && this.hasProblem();
+  }
+
   private setHostProblem(result: RpcResult, otherwise: string = ''): void {
     const problem = desktopPluginHostProblem(result);
     if (problem.text !== '') {

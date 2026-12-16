@@ -30,6 +30,8 @@ export class DesktopTranscriptListSource implements IDataSource {
     let first = 0;
     let oldEnd = previous.length;
     let newEnd = items.length;
+    // 复用同一 cell 实例的稳定前缀直接跳过键比较（引用相同 ⇒ 键与行内容都相同）。
+    while (first < oldEnd && first < newEnd && previous[first] === items[first]) { first++; }
     while (first < oldEnd && first < newEnd && previous[first].key === items[first].key) { first++; }
     while (oldEnd > first && newEnd > first && previous[oldEnd - 1].key === items[newEnd - 1].key) {
       oldEnd--;

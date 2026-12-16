@@ -25,7 +25,8 @@ import { desktopCommandFace } from './DesktopCommandLocale';
 import { desktopWorkspaceWriteUnavailable } from './DesktopSandboxCapacity';
 import type { DesktopConversationLabels } from './DesktopConversationLabels';
 import type { DesktopOpenInAppMenu, DesktopOpenInAppOption } from './DesktopOpenInApp';
-import type { DesktopConversationSnapshot, DesktopLiveAssistantBlock, DesktopPermissionOption,
+import type { DesktopConversationLiveSnapshot, DesktopConversationSnapshot, DesktopLiveAssistantAttempt,
+  DesktopLiveAssistantBlock, DesktopLiveAssistantCommit, DesktopPermissionOption,
   DesktopSettledAssistantBlock, DesktopSettledAssistantImage, DesktopTranscriptItem } from './DesktopConversation';
 import { DesktopInteractionPane } from './DesktopInteractionPane';
 import type { DesktopInteraction, DesktopQuestionAnswer } from './DesktopInteractions';
@@ -174,6 +175,10 @@ import type { DesktopScheduleCatalogSnapshot } from './DesktopScheduleCatalog';
 const TRANSCRIPT_SIDE_INSET: number = 32;
 // WebUI 的 .scroll 上下内边距是 16px（ChatView.module.css:32）；reasoning 吸附点共用此值，随之上移 4。
 const TRANSCRIPT_VERTICAL_INSET: number = 16;
+// 尾部跟随：16ms 流式 tick 合并调度（沿用旧 30ms 延迟等一帧布局），实际滚到底之间至少间隔 80ms；
+// 合并窗口内到达的新内容仍由同一计时器收尾，不丢最后一段。
+const TAIL_FOLLOW_DELAY_MS: number = 30;
+const TAIL_FOLLOW_MIN_INTERVAL_MS: number = 80;
 const COMPOSER_SIDE_INSET: number = 16;
 const COMPOSER_FRAME_EXTRA: number = 32;
 const COMPOSER_DOCK_INSET: number = 8;
@@ -271,6 +276,19 @@ interface DesktopTranscriptProjectionCache {
   sessionId: string;
   transcriptListSession: string;
   expandedReasoning: Map<string, number[]>;
+}
+
+interface DesktopTranscriptCellCache {
+  sessionId: string;
+  prefix: string;
+  row: DesktopTranscriptRow;
+  cell: DesktopTranscriptListItem;
+}
+
+/** 窄 live 通道先于结构快照回调到达时暂存的 reasoning 保留请求，待 refreshTranscript 后兑现。 */
+interface DesktopPendingLiveRetention {
+  sequence: number;
+  indices: number[];
 }
 
 interface DesktopQuestionReviewSelection {
@@ -375,6 +393,12 @@ export struct DesktopConversationPane {
   cordis?: DesktopCordisRuntime;
   replyMedia?: DesktopReplyMedia;
   @Prop @Watch('onSnapshotChanged') snapshot: DesktopConversationSnapshot | undefined = undefined;
+  /**
+   * 流式窄通道：partial / liveAttempt / liveAssistantCommit / preparingTool 从结构快照拆出，
+   * 父级每帧只重置这一组窄字段；结构快照未变时不再重置整份 @Prop snapshot。
+   * 未接入窄通道的宿主（嵌入会话/右坞直传 snapshot）保持 undefined，读取时回退 snapshot 自带字段。
+   */
+  @Prop @Watch('onLiveSnapshotChanged') live: DesktopConversationLiveSnapshot | undefined = undefined;
   @Prop @Watch('refreshSessionPanelSubagents') sessionSummaries: SessionListItem[] = [];
   @Prop @Watch('composerDockModeChanged') embedded: boolean = false;
   @Prop settledLinkFocusOwner: string = '';
@@ -1105,7 +1129,14 @@ export struct DesktopConversationPane {
   @State private expandedLiveReasoning: number[] = [];
   private liveBlockSource?: DesktopLiveAssistantBlock[];
   private liveAttemptId: string = '';
+  private pendingLiveRetention?: DesktopPendingLiveRetention = undefined;
+  private transcriptCellCache: WeakMap<DesktopTranscriptRow, DesktopTranscriptCellCache> =
+    new WeakMap<DesktopTranscriptRow, DesktopTranscriptCellCache>();
   private scrollTimer: number = -1;
+  /** 上次真正滚到底的时间戳（尾部跟随节流基准）。 */
+  private tailFollowAt: number = 0;
+  /** 计时器挂起期间是否又有新内容到达（尾部跟随合并标记）。 */
+  private tailFollowPending: boolean = false;
   @State private attachmentOver: boolean = false;
   @State private compactHeader: boolean = true;
   /** 会话头部「插件工具」浮层是否打开：只有打开时才构建桌面插件宿主，关掉即销毁。 */
@@ -1370,6 +1401,8 @@ export struct DesktopConversationPane {
       clearTimeout(this.scrollTimer);
       this.scrollTimer = -1;
     }
+    this.tailFollowPending = false;
+    this.tailFollowAt = 0;
   }
 
   /**
@@ -1450,12 +1483,19 @@ export struct DesktopConversationPane {
     if (sameSession) { this.stopSequence.retain(id, this.stopShortcutTurn()); }
     else { this.stopSequence.reset(); }
     this.refreshSessionPanelSubagents();
-    const partial = this.snapshot?.partial ?? '';
-    const live = this.snapshot?.liveAttempt;
+    const partial = this.currentPartial();
+    const live = this.currentLiveAttempt();
     const liveChanged = this.liveBlockSource !== live?.blocks;
-    const preparing = this.snapshot?.preparingTool ?? '';
+    const preparing = this.currentPreparingTool();
     this.updateWorkflowViews();
     if (id !== this.sessionId) {
+      this.pendingLiveRetention = undefined;
+      if (this.scrollTimer !== -1) {
+        clearTimeout(this.scrollTimer);
+        this.scrollTimer = -1;
+      }
+      this.tailFollowAt = 0;
+      this.tailFollowPending = false;
       this.startupHistory = undefined;
       this.startupToolbarHeight = 0;
       this.closeSessionTitleContext();
@@ -1531,10 +1571,15 @@ export struct DesktopConversationPane {
     const transcriptBefore = this.visibleTranscript;
     this.reconcileStartupHistory(newSubmission);
     this.refreshTranscript(!sameSession);
+    if (this.pendingLiveRetention !== undefined) {
+      const retained = this.pendingLiveRetention;
+      this.pendingLiveRetention = undefined;
+      this.retainLiveReasoning(retained.sequence, retained.indices);
+    }
     const transcriptChanged = transcriptBefore !== this.visibleTranscript;
     // Running/preparing state changes even when the settled transcript does not.
     this.refreshMessageReveal();
-    const commit = this.snapshot?.liveAssistantCommit;
+    const commit = this.currentLiveAssistantCommit();
     if (sameSession && attemptChanged && commit?.attemptId === previousAttempt && previousExpansion.length > 0) {
       this.retainLiveReasoning(commit.sequence, previousExpansion);
     }
@@ -1564,6 +1609,73 @@ export struct DesktopConversationPane {
     this.scheduleTailFollow();
   }
 
+  /** 可信窄 live 通道：仅当 live 与结构快照指向同一会话时生效，否则回退快照自带字段。 */
+  private liveSnapshotCurrent(): DesktopConversationLiveSnapshot | undefined {
+    const live = this.live;
+    const snapshot = this.snapshot;
+    if (live !== undefined && snapshot !== undefined && snapshot.sessionId.length > 0 &&
+      live.sessionId === snapshot.sessionId) {
+      return live;
+    }
+    return undefined;
+  }
+
+  private currentPartial(): string {
+    const live = this.liveSnapshotCurrent();
+    return live !== undefined ? live.partial : (this.snapshot?.partial ?? '');
+  }
+
+  private currentLiveAttempt(): DesktopLiveAssistantAttempt | undefined {
+    const live = this.liveSnapshotCurrent();
+    return live !== undefined ? live.liveAttempt : this.snapshot?.liveAttempt;
+  }
+
+  private currentPreparingTool(): string {
+    const live = this.liveSnapshotCurrent();
+    return live !== undefined ? live.preparingTool : (this.snapshot?.preparingTool ?? '');
+  }
+
+  private currentLiveAssistantCommit(): DesktopLiveAssistantCommit | undefined {
+    const live = this.liveSnapshotCurrent();
+    return live !== undefined ? live.liveAssistantCommit : this.snapshot?.liveAssistantCommit;
+  }
+
+  /**
+   * 流式窄通道刷新：结构快照未变时由父级 `@State chatLive` 单独驱动这里。
+   * 等价于 onSnapshotChanged 在 partial / liveAttempt / preparingTool 变化时的行为：
+   * 同步 live 块与镜像字段、attempt 切换（含结算 reasoning 保留的暂存）、消息揭示与尾部跟随；
+   * 不重复执行结构调整、权限目录、插件浮层等结构性工作，也不重复播报 composerNotice。
+   */
+  private onLiveSnapshotChanged(): void {
+    const snapshot = this.snapshot;
+    const liveState = this.liveSnapshotCurrent();
+    if (snapshot === undefined || liveState === undefined || liveState.sessionId !== this.sessionId) { return; }
+    const live = liveState.liveAttempt;
+    const liveChanged = this.liveBlockSource !== live?.blocks;
+    const partial = liveState.partial;
+    const preparing = liveState.preparingTool;
+    const previousAttempt = this.liveAttemptId;
+    const previousExpansion = this.expandedLiveReasoning;
+    const attemptId = live?.attemptId ?? '';
+    if (previousAttempt !== attemptId) {
+      this.expandedLiveReasoning = [];
+      this.liveAttemptId = attemptId;
+      const commit = liveState.liveAssistantCommit;
+      if (commit?.attemptId === previousAttempt && previousExpansion.length > 0) {
+        this.pendingLiveRetention = { sequence: commit.sequence, indices: previousExpansion };
+      }
+    }
+    if (liveChanged) {
+      this.liveBlockSource = live?.blocks;
+      this.liveBlocks = live?.blocks ?? [];
+    }
+    this.refreshMessageReveal();
+    if (!liveChanged && partial === this.partial && preparing === this.preparing) { return; }
+    this.partial = partial;
+    this.preparing = preparing;
+    this.scheduleTailFollow();
+  }
+
   /**
    * The first visible history remains the same projection while the Host loads
    * the same settled tail. The live snapshot still drives commands, composer
@@ -1579,8 +1691,15 @@ export struct DesktopConversationPane {
     }
     const painted = this.startupHistory;
     if (painted === undefined) { return; }
-    if (snapshot === undefined || snapshot.sessionId !== painted.sessionId || newSubmission ||
-      snapshot.running || snapshot.runningHolding || snapshot.partial || (snapshot.liveAttempt?.blocks.length ?? 0) > 0) {
+    if (snapshot === undefined || snapshot.sessionId !== painted.sessionId || newSubmission) {
+      this.startupHistory = undefined;
+      return;
+    }
+    const liveState = this.live;
+    const liveLive = liveState !== undefined && liveState.sessionId === snapshot.sessionId ? liveState : undefined;
+    if (snapshot.running || snapshot.runningHolding ||
+      (liveLive !== undefined ? liveLive.partial : snapshot.partial) ||
+      ((liveLive !== undefined ? liveLive.liveAttempt : snapshot.liveAttempt)?.blocks.length ?? 0) > 0) {
       this.startupHistory = undefined;
       return;
     }
@@ -1623,16 +1742,45 @@ export struct DesktopConversationPane {
     this.refreshTurnOutline();
   }
 
+  /**
+   * 尾部跟随：把 16ms 流式 tick 合并为一次调度，并把实际 scrollEdge 限流到 TAIL_FOLLOW_MIN_INTERVAL_MS。
+   * 挂起期间到达的新内容只置 pending（同一计时器到点仍会滚到底，不丢最后一段）；暂停/换会话/导航会清计时器
+   * 或在回调内按 owner 拒绝，恢复跟随入口（returnToTail）立即滚到底。
+   */
   private scheduleTailFollow(): void {
     if (!this.following || (this.startupHistory !== undefined && this.snapshot?.coldPaint !== true) ||
-      this.outlineBusyTurn >= 0 || this.scrollTimer !== -1) { return; }
+      this.outlineBusyTurn >= 0) {
+      this.tailFollowPending = false;
+      return;
+    }
+    if (this.scrollTimer !== -1) {
+      this.tailFollowPending = true;
+      return;
+    }
+    const now = Date.now();
+    const remaining = this.tailFollowAt > 0 ? TAIL_FOLLOW_MIN_INTERVAL_MS - (now - this.tailFollowAt) : 0;
+    const delay = remaining > TAIL_FOLLOW_DELAY_MS ? remaining : TAIL_FOLLOW_DELAY_MS;
     const owner = this.sessionId;
-    this.scrollTimer = setTimeout((): void => {
-      this.scrollTimer = -1;
-      if (this.following && this.outlineBusyTurn < 0 && this.sessionId === owner && this.snapshot?.sessionId === owner) {
-        this.scroller.scrollEdge(Edge.Bottom);
-      }
-    }, 30);
+    this.tailFollowPending = true;
+    this.scrollTimer = setTimeout((): void => { this.flushTailFollow(owner); }, delay);
+  }
+
+  private flushTailFollow(owner: string): void {
+    this.scrollTimer = -1;
+    if (!this.following || this.outlineBusyTurn >= 0 || this.sessionId !== owner || this.snapshot?.sessionId !== owner) {
+      this.tailFollowPending = false;
+      return;
+    }
+    const now = Date.now();
+    const wait = TAIL_FOLLOW_MIN_INTERVAL_MS - (now - this.tailFollowAt);
+    if (wait > 0) {
+      this.scrollTimer = setTimeout((): void => { this.flushTailFollow(owner); },
+        wait > TAIL_FOLLOW_MIN_INTERVAL_MS ? TAIL_FOLLOW_MIN_INTERVAL_MS : wait);
+      return;
+    }
+    this.tailFollowPending = false;
+    this.tailFollowAt = now;
+    this.scroller.scrollEdge(Edge.Bottom);
   }
 
   /** Keep the waiting line in view only while the reader still owns the tail. */
@@ -1727,6 +1875,7 @@ export struct DesktopConversationPane {
       if (this.scrollTimer < 0) { return; }
       clearTimeout(this.scrollTimer);
       this.scrollTimer = -1;
+      this.tailFollowPending = false;
       this.following = false;
     }
   }
@@ -1734,7 +1883,8 @@ export struct DesktopConversationPane {
   private hasConversationWidthAxis(): boolean {
     const snapshot = this.snapshot;
     if (this.embedded || snapshot === undefined || !snapshot.sessionId || this.transcriptWidth <= 0) { return false; }
-    return snapshot.running || snapshot.runningHolding || snapshot.transcript.length > 0 || snapshot.partial.length > 0 ||
+    return snapshot.running || snapshot.runningHolding || snapshot.transcript.length > 0 ||
+      this.currentPartial().length > 0 ||
       snapshot.submissionEchoes.length > 0 || (snapshot.historyLoaded && this.agentPresetSummary()?.blank === false);
   }
 
@@ -2398,6 +2548,7 @@ export struct DesktopConversationPane {
     if (this.showTrajectory || this.snapshot?.hasEarlier !== true || this.outlineBusyTurn >= 0) { return; }
     this.following = false;
     if (this.scrollTimer >= 0) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
+    this.tailFollowPending = false;
     this.onEarlier();
   }
 
@@ -2422,9 +2573,14 @@ export struct DesktopConversationPane {
     this.outlineEndOffset = 0;
     this.following = true;
     clearTimeout(this.scrollTimer);
+    this.tailFollowAt = 0;
+    this.tailFollowPending = false;
     this.scrollTimer = setTimeout((): void => {
       this.scrollTimer = -1;
-      if (this.following && !this.showTrajectory) { this.scroller.scrollEdge(Edge.Bottom); }
+      if (this.following && !this.showTrajectory) {
+        this.tailFollowAt = Date.now();
+        this.scroller.scrollEdge(Edge.Bottom);
+      }
     }, 0);
   }
 
@@ -2591,7 +2747,17 @@ export struct DesktopConversationPane {
     const cells: DesktopTranscriptListItem[] = [];
     const disclosures = new Map<number, DesktopTranscriptDisclosure>();
     rows.forEach((row: DesktopTranscriptRow, index: number): void => {
-      cells.push({ key: previewPrefix + this.transcriptRowKey(row), row: row });
+      // 逐行键/cell 缓存：结构不变的稳定前缀行由投影复用同一 row 对象，同会话同前缀直接复用 cell，
+      // 不重复拼接键字符串，也让 LazyForEach 的 key/row 引用在全量重投影后保持稳定。
+      const cachedCell = this.transcriptCellCache?.get(row);
+      if (cachedCell !== undefined && cachedCell.sessionId === this.sessionId &&
+        cachedCell.prefix === previewPrefix && cachedCell.row === row) {
+        cells.push(cachedCell.cell);
+      } else {
+        const cell: DesktopTranscriptListItem = { key: previewPrefix + this.transcriptRowKey(row), row: row };
+        this.transcriptCellCache?.set(row, { sessionId: this.sessionId, prefix: previewPrefix, row: row, cell: cell });
+        cells.push(cell);
+      }
       const process = row.process;
       if (process !== undefined && !disclosures.has(process.turn)) { disclosures.set(process.turn, process); }
       if (row.item !== undefined) {
@@ -2650,8 +2816,8 @@ export struct DesktopConversationPane {
   private liveTailActive(): boolean {
     const snapshot = this.snapshot;
     if (snapshot === undefined) { return false; }
-    if (snapshot.partial.length > 0 || (snapshot.liveAttempt?.blocks?.length ?? 0) > 0) { return true; }
-    return snapshot.running || snapshot.runningHolding || snapshot.preparingTool.length > 0;
+    if (this.currentPartial().length > 0 || (this.currentLiveAttempt()?.blocks?.length ?? 0) > 0) { return true; }
+    return snapshot.running || snapshot.runningHolding || this.currentPreparingTool().length > 0;
   }
 
   /**
@@ -2768,6 +2934,7 @@ export struct DesktopConversationPane {
       clearTimeout(this.scrollTimer);
       this.scrollTimer = -1;
     }
+    this.tailFollowPending = false;
     this.outlineBusyTurn = item.turn;
     try {
       const loaded = item.anchorIndex >= 0 || await snapshot.loadTurnHistory(item.seq, requested);
@@ -4370,7 +4537,9 @@ export struct DesktopConversationPane {
   }
 
   private runningDivider(): boolean {
-    if (this.liveBlocks.length > 0 || this.snapshot?.partial || this.snapshot?.preparingTool) { return true; }
+    if (this.liveBlocks.length > 0 || this.currentPartial().length > 0 || this.currentPreparingTool().length > 0) {
+      return true;
+    }
     if (this.pendingTranscriptInput) { return false; }
     const last = this.transcriptRows[this.transcriptRows.length - 1];
     return last !== undefined && last.item?.message?.speaker !== Speaker.USER &&
@@ -5236,7 +5405,7 @@ export struct DesktopConversationPane {
     if (this.snapshot === undefined) { return false; }
     if (this.snapshot.loading) { return false; }
     if (this.snapshot.running || this.snapshot.runningHolding) { return false; }
-    if ((this.snapshot.preparingTool ?? '') !== '') { return false; }
+    if (this.currentPreparingTool().length > 0) { return false; }
     if (this.liveBlocks.length > 0 || this.partial.length > 0 || this.hostStartupSendNotice !== '') { return false; }
     if (this.historyRowOffset() > 0) { return false; }
     return this.transcriptEmpty;
@@ -7304,23 +7473,23 @@ export struct DesktopConversationPane {
               })
             }
           }
-          if (this.snapshot?.preparingTool) {
+          if (this.currentPreparingTool().length > 0) {
             ListItem() {
               Row({ space: 7 }) {
-                if (this.snapshot?.preparingTool === 'skill') {
+                if (this.currentPreparingTool() === 'skill') {
                   DesktopSkillToolRow({ view: desktopPreparingSkillTool(), callId: 'preparing',
                     bodySize: this.typography.textSize, bodyFamily: this.typography.textFamily })
-                } else if (desktopCordisAction(this.snapshot?.preparingTool ?? '')) {
-                  Image(desktopCordisCardIcon(desktopCordisAction(this.snapshot?.preparingTool ?? '')))
+                } else if (desktopCordisAction(this.currentPreparingTool())) {
+                  Image(desktopCordisCardIcon(desktopCordisAction(this.currentPreparingTool())))
                     .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-                  Text(desktopCordisCardTitle(desktopCordisAction(this.snapshot?.preparingTool ?? ''))).fontSize(Fs.SECONDARY)
+                  Text(desktopCordisCardTitle(desktopCordisAction(this.currentPreparingTool()))).fontSize(Fs.SECONDARY)
                     .fontColor($r('sys.color.brand'))
-                  LoadingProgress().key('desktopCordisPreparing-' + this.snapshot?.preparingTool).width(14).height(14)
+                  LoadingProgress().key('desktopCordisPreparing-' + this.currentPreparingTool()).width(14).height(14)
                     .accessibilityText($r('app.string.desktop_cordis_card_preparing'))
                 } else {
                   LoadingProgress().width(16).height(16)
                   Text(desktopConversationTemplate(this.conversationCopy.preparing,
-                    this.snapshot?.preparingTool ?? '')).fontSize(Fs.COMPACT)
+                    this.currentPreparingTool())).fontSize(Fs.COMPACT)
                 }
               }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() }).padding({ left: 7 })
             }

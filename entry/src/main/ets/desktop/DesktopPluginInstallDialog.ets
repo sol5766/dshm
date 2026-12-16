@@ -560,6 +560,12 @@ export struct DesktopPluginInstallDialog {
         Text(this.installer.tried).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
           .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
       }
+      if (this.installer.phase === 'unknown') {
+        // WebUI `PluginManagerPage.tsx:1515` `.wizardSub`：安装结果未知时的副说明。
+        Text($r('app.string.desktop_plugin_install_unknown_description')).key('desktopPluginInstallUnknownDescription')
+          .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+          .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
+      }
       if (this.installer.phase === 'done') {
         if (this.installer.receipt?.noDependency) {
           Text($r('app.string.desktop_plugin_install_receipt_no_dependency')).key('desktopPluginInstallNoDependency')
@@ -787,7 +793,8 @@ export struct DesktopPluginInstallDialog {
         .key('desktopPluginInstallCloseFooter').height(36).borderRadius(Radius.S)
         .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-      Button($r('app.string.desktop_plugin_install_run'),
+      Button(this.installer.refused() ? $r('app.string.desktop_plugin_install_retry_action') :
+        $r('app.string.desktop_plugin_install_run'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
         .key('desktopPluginInstallConfirm').height(36).borderRadius(Radius.S).defaultFocus(true)
         .enabled(!this.installer.catalogChecking)
@@ -907,7 +914,8 @@ export struct DesktopPluginInstallDialog {
           .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
           .fontWeight(FontWeight.Medium)
       } else if (this.installer.phase === 'review') {
-        Text($r('app.string.desktop_plugin_install_confirm_title')).key('desktopPluginInstallTitle')
+        Text(this.installer.refused() ? $r('app.string.desktop_plugin_install_refused_title') :
+          $r('app.string.desktop_plugin_install_confirm_title')).key('desktopPluginInstallTitle')
           .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
           .fontWeight(FontWeight.Medium)
       } else {

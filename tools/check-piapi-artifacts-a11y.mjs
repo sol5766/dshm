@@ -75,8 +75,8 @@ function judge(texts) {
   }
   // 不回退：密钥写回/清除/无障碍/提交条件
   const sheetKeep = [
-    [/@Prop notice: ResourceStr = '';/, 'notice 入参'],
-    [/@Prop fieldError: string = '';/, 'fieldError 入参'],
+    [/@Prop(?: @Watch\('noticeChanged'\))? notice: ResourceStr = '';/, 'notice 入参'],
+    [/@Prop(?: @Watch\('fieldErrorChanged'\))? fieldError: string = '';/, 'fieldError 入参'],
     [/if \(this\.canTypeExistingKey\(\) && value !== this\.keyDraft\) \{ this\.onKeyChange\(value\); \}/, '既有密钥草稿写回'],
     [/onKey: \(event: KeyEvent\): boolean => \{[\s\S]{0,400}?this\.clearExistingKey\(\)\)/, '既有密钥删除清除按键透传'],
     [/accessibleLabel: \$r\('app\.string\.desktop_model_provider_editor_key'\), editable: this\.canTypeExistingKey\(\),/, '既有密钥无障碍标签与可编辑态'],

@@ -1048,7 +1048,7 @@ function main() {
       {
         name: '更新/移除状态不渲染 maintenance.problemFallback',
         mutate: (value) => { value.texts.pane = value.texts.pane.replace(
-          'this.status = this.maintenance.problemFallback ?? ', "this.status = ''; "); },
+          "this.status = this.failedStatus('uninstall', this.maintenance.problemFallback ?? '')", "this.status = '';"); },
       },
       {
         name: 'resourceManager/getStringSync 重返插件文案',

@@ -73,8 +73,8 @@ function checkNoticeCard(source, label, anchor) {
     label + '：提示条缺少 warning 图标（.notice > svg）');
   expect(/fillColor\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(body),
     label + '：提示条图标没有取 warn 语义色（.notice > svg{color:state-warn-primary} · desktop_state_warn_primary）');
-  expect(/backgroundColor\(\$r\('app\.color\.desktop_approval_warning_background'\)\)/.test(body),
-    label + '：提示条缺少 warn-tertiary 底色（desktop_approval_warning_background）');
+  expect(/backgroundColor\(\$r\('app\.color\.desktop_surface_warn_tertiary'\)\)/.test(body),
+    label + '：提示条缺少 warn-tertiary 底色（desktop_surface_warn_tertiary）');
   expect(/\.borderRadius\(Radius\.M\)/.test(body),
     label + '：提示条圆角必须是 radius-md(12)（Radius.M）');
   expect(/padding\(\{ left: 12, right: 12, top: 10, bottom: 10 \}\)/.test(body),
@@ -88,7 +88,7 @@ function checkVisuals(sources) {
 
   const note = block(sources.confirm, 'private Note(');
   expect(note.length > 0, 'DesktopMarketInstallConfirm：找不到 Note builder');
-  expect(/backgroundColor\(\$r\('app\.color\.desktop_approval_warning_background'\)\)/.test(note) &&
+  expect(/backgroundColor\(\$r\('app\.color\.desktop_surface_warn_tertiary'\)\)/.test(note) &&
     /\.borderRadius\(Radius\.M\)/.test(note) &&
     /fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/.test(note) &&
     /padding\(\{ left: 12, right: 12, top: 10, bottom: 10 \}\)/.test(note),
@@ -253,7 +253,7 @@ if (process.argv.includes('--self-test')) {
   };
 
   run('提示条去掉 warn 底色', (file) => file === FILES.compat ?
-    mutate('compat', "$r('app.color.desktop_approval_warning_background')", "$r('app.color.workspace_panel')") : read(file));
+    mutate('compat', "backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", "backgroundColor($r('app.color.workspace_panel'))") : read(file));
   run('提示条改成裸文本外距', (file) => file === FILES.confirm ?
     mutate('confirm', 'padding({ left: 12, right: 12, top: 10, bottom: 10 })', 'padding(8)') : read(file));
   run('提示条图标色回退 sys.color.warning', (file) => file === FILES.compat ?

@@ -277,6 +277,39 @@ function statusOf(reason: string): DesktopTranscriptStatus {
   return reason === 'error' ? 'failed' : 'completed';
 }
 
+/* 行级增量缓存：稳定前缀的 item / turn / disclosure 在重投影时复用同一 row 对象，稳定 LazyForEach 键与 cell。 */
+interface TranscriptProcessOpenMemo {
+  process: Object;
+  open: boolean;
+}
+
+interface TranscriptItemRowMemo {
+  boundary?: DesktopTranscriptTurn;
+  disclosure?: DesktopTranscriptDisclosure;
+  turn?: number;
+  showReasoning: boolean;
+  previewReasoning: boolean;
+  groupProcess: boolean;
+  liveProcessDetail: boolean;
+  row: DesktopTranscriptRow;
+}
+
+const transcriptProcessOpenItems = new WeakMap<DesktopTranscriptItem, TranscriptProcessOpenMemo>();
+const transcriptDisclosureCache = new WeakMap<DesktopTranscriptTurn, DesktopTranscriptDisclosure>();
+const transcriptDisclosureRows = new WeakMap<DesktopTranscriptDisclosure, DesktopTranscriptRow>();
+const transcriptItemRowCache = new WeakMap<DesktopTranscriptItem, TranscriptItemRowMemo>();
+
+/** process.steps 是否需要保持展开：按 item + process 实例缓存，未变化的进程行不重复扫步骤。 */
+function processNeedsOpen(item: DesktopTranscriptItem): boolean {
+  const process = item.process;
+  if (process === undefined) { return false; }
+  const cached = transcriptProcessOpenItems.get(item);
+  if (cached !== undefined && cached.process === process) { return cached.open; }
+  const open = process.steps.some((step: DesktopToolStep): boolean => needsOpen(step));
+  transcriptProcessOpenItems.set(item, { process: process, open: open });
+  return open;
+}
+
 /** Display rows preserve source order and never modify the durable transcript or the user's override map. */
 export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: DesktopTranscriptTurn[],
   policy: DesktopTranscriptPolicy, overrides: Map<number, boolean>, pendingTranscriptInput: boolean = false):
@@ -340,7 +373,7 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
       summary.lastReply = item;
     }
     if (!summary.protected && (item.message?.kind === TrajectoryKind.ERROR ||
-        item.process?.steps.some((step: DesktopToolStep): boolean => needsOpen(step)) === true)) {
+        processNeedsOpen(item) === true)) {
       summary.protected = true;
     }
   }
@@ -372,10 +405,21 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
       !summary.protected && !hasInterleavedInput;
     const elapsedMs = row.startTime >= 0 && row.endTime >= row.startTime && status === 'completed' ?
       Math.max(1000, row.endTime - row.startTime) : 0;
-    summary.disclosure = {
+    const disclosureOpen = !canToggle || (overrides.get(turn) ?? waitForInput);
+    const nextDisclosure: DesktopTranscriptDisclosure = {
       turn: turn, anchorSequence: summary.firstAnchor.sequence, status: status, elapsedMs: elapsedMs,
-      open: !canToggle || (overrides.get(turn) ?? waitForInput), canToggle: canToggle
+      open: disclosureOpen, canToggle: canToggle
     };
+    const cachedDisclosure = transcriptDisclosureCache.get(row);
+    if (cachedDisclosure !== undefined && cachedDisclosure.turn === nextDisclosure.turn &&
+      cachedDisclosure.anchorSequence === nextDisclosure.anchorSequence &&
+      cachedDisclosure.status === nextDisclosure.status && cachedDisclosure.elapsedMs === nextDisclosure.elapsedMs &&
+      cachedDisclosure.open === nextDisclosure.open && cachedDisclosure.canToggle === nextDisclosure.canToggle) {
+      summary.disclosure = cachedDisclosure;
+    } else {
+      transcriptDisclosureCache.set(row, nextDisclosure);
+      summary.disclosure = nextDisclosure;
+    }
   });
 
   const rows: DesktopTranscriptRow[] = [];
@@ -385,16 +429,39 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
     const turn = summary?.boundary.turn;
     const disclosure = summary?.disclosure;
     if (disclosure !== undefined && summary?.firstAnchor === item) {
-      rows.push({ key: `process-disclosure:${disclosure.turn}`, process: disclosure, turn: turn,
-        showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false });
+      let disclosureRow = transcriptDisclosureRows.get(disclosure);
+      if (disclosureRow === undefined) {
+        disclosureRow = { key: `process-disclosure:${disclosure.turn}`, process: disclosure, turn: turn,
+          showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false };
+        transcriptDisclosureRows.set(disclosure, disclosureRow);
+      }
+      rows.push(disclosureRow);
     }
     const folded = disclosure?.open === false;
     if (folded && summary !== undefined && hidesItem(item, summary, policy)) { continue; }
     const closed = (summary?.boundary.endSequence ?? -1) >= 0;
-    rows.push({ key: item.id, item: item, turn: turn, showReasoning: !folded,
-      previewReasoning: !closed || policy.settledReasoningPreview,
-      groupProcess: summary?.grouped ?? policy.stepGrouping === 'collapsed',
-      liveProcessDetail: !closed && policy.liveProcessDetail });
+    const boundary = summary?.boundary;
+    const showReasoning = !folded;
+    const previewReasoning = !closed || policy.settledReasoningPreview;
+    const groupProcess = summary?.grouped ?? policy.stepGrouping === 'collapsed';
+    const liveProcessDetail = !closed && policy.liveProcessDetail;
+    const cachedRow = transcriptItemRowCache.get(item);
+    if (cachedRow !== undefined && cachedRow.boundary === boundary && cachedRow.disclosure === disclosure &&
+      cachedRow.turn === turn && cachedRow.showReasoning === showReasoning &&
+      cachedRow.previewReasoning === previewReasoning && cachedRow.groupProcess === groupProcess &&
+      cachedRow.liveProcessDetail === liveProcessDetail) {
+      rows.push(cachedRow.row);
+    } else {
+      const row: DesktopTranscriptRow = {
+        key: item.id, item: item, turn: turn, showReasoning: showReasoning,
+        previewReasoning: previewReasoning, groupProcess: groupProcess, liveProcessDetail: liveProcessDetail
+      };
+      transcriptItemRowCache.set(item, {
+        boundary: boundary, disclosure: disclosure, turn: turn, showReasoning: showReasoning,
+        previewReasoning: previewReasoning, groupProcess: groupProcess, liveProcessDetail: liveProcessDetail, row: row
+      });
+      rows.push(row);
+    }
   }
   return rows;
 }

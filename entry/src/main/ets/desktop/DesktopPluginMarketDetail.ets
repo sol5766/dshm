@@ -1,9 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
 import { getArray, getBoolean, getNumber, getRecord, getString, parseJson } from 'connection';
-import type { RpcResult } from 'connection';
+import type { PluginDetailFile, RpcCancellation, RpcResult } from 'connection';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
+import type { DesktopPluginDetailImageLoader } from './DesktopHostActions';
 import { DesktopMarketFactRow } from './DesktopMarketFactRow';
 import { DesktopPluginArtwork, desktopPluginIcon } from './DesktopPluginArtwork';
 import { Fs, Lh, Radius } from 'appstate';
@@ -238,6 +239,14 @@ export struct DesktopPluginMarketDetail {
   private active: boolean = false;
   private epoch: number = 0;
   private documentKey: string = '';
+  /** Stable loader identity for MarkdownRenderer; resolves the live market document id at call time. */
+  private readonly detailImageLoader: DesktopPluginDetailImageLoader = (destination: string,
+    cancellation?: RpcCancellation): Promise<PluginDetailFile | undefined> => {
+    const host = this.host;
+    const document = this.documentId;
+    if (!this.active || host === undefined || !document) { return Promise.resolve(undefined); }
+    return host.readMarketDetailFile(document, destination, cancellation);
+  };
 
   aboutToAppear(): void { this.active = true; this.documentChanged(); }
 
@@ -574,7 +583,8 @@ export struct DesktopPluginMarketDetail {
         }.width('100%').key('desktopPluginMarketDetailProblem').alignItems(VerticalAlign.Center)
       } else if (this.markdown) {
         Column() {
-          MarkdownRenderer({ text: this.markdown, detailDocumentId: this.documentId }).key('desktopPluginMarketDetailMarkdown')
+          MarkdownRenderer({ text: this.markdown, detailDocumentId: this.documentId,
+            detailImageLoader: this.detailImageLoader }).key('desktopPluginMarketDetailMarkdown')
         }.width('100%').accessibilityText($r('app.string.desktop_plugin_document_title'))
       }
       if (marketVersions(this.entry).length > 0) {

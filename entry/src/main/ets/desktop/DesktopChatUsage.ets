@@ -5,6 +5,7 @@ import {
 } from './DesktopChatUsageModel';
 import { desktopChatCachePercent, desktopChatCompactTokens, desktopChatExactTokens, desktopChatTokensPerSecond } from './DesktopChatUsageFormat';
 import { DESKTOP_PANEL_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 
 const READING_FONT_SIZE: number = 12;
 const READING_TIP_DELAY_MS: number = 200;
@@ -359,6 +360,7 @@ struct DesktopChatUsagePill {
         if (this.simpleReading) {
           if (this.readingClipped) {
             Row() { this.Content() }.height(this.triggerHeight).flexShrink(1).focusable(true)
+              .accessibilityRole(AccessibilityRoleType.BUTTON).focusBox(desktopFocusBox()).focusOnTouch(false)
               .onFocus((): void => { this.focusChanged(true); })
               .onBlur((): void => { this.focusChanged(false); })
               .onClick((): void => { this.togglePlainTip(); })
@@ -369,7 +371,7 @@ struct DesktopChatUsagePill {
         } else {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             this.Content()
-          }.height(this.triggerHeight).padding(0).borderRadius(Radius.S).flexShrink(1).focusOnTouch(false)
+          }.height(this.triggerHeight).padding(0).borderRadius(Radius.S).flexShrink(1).focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityGroup(true).accessibilityText(this.title)
             .backgroundColor(this.popupVisible || this.hovering ? $r('app.color.workspace_selection') : Color.Transparent)
             .onFocus((): void => { this.focusChanged(true); })

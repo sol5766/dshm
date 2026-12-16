@@ -20,7 +20,6 @@ import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 
 const RULER_WIDTH: number = 52;
 const MIN_COLUMN: number = 48;
-const LEVEL_COLORS: string[] = ['#4084DB', '#43A977', '#7B70D3', '#C98730', '#D46876'];
 
 @Component
 export struct DesktopTimelineRuler {
@@ -339,6 +338,18 @@ export struct DesktopTimelineRuler {
       TIMELINE_RULER_MINUTE;
   }
 
+  /** WebUI timeline.css:44,46-50：层级色取语义令牌（0 chart-messages、1 success、2 done、3 warn、4 error）。 */
+  private levelColor(level: number): Resource {
+    switch (level) {
+      case 0: return $r('app.color.desktop_chart_messages');
+      case 1: return $r('app.color.desktop_state_success_primary');
+      case 2: return $r('app.color.desktop_state_done_primary');
+      case 3: return $r('app.color.desktop_state_warn_primary');
+      case 4: return $r('app.color.desktop_state_error_primary');
+      default: return $r('app.color.desktop_chart_messages');
+    }
+  }
+
   private fit(level: number, target?: DesktopTimelineReport, pin: boolean = true): void {
     const near = this.timeScale().time(this.scrollTop + this.viewport * 0.35);
     const window = desktopTimelineRulerFit(this.reports, level, this.span(level), this.anchor, this.viewport, near,
@@ -509,15 +520,15 @@ export struct DesktopTimelineRuler {
   private Level(level: number) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 4 }) {
-        Circle({ width: 6, height: 6 }).fill(level < this.configured.length ? LEVEL_COLORS[level] : Color.Transparent)
-          .stroke(LEVEL_COLORS[level]).strokeWidth(1).accessibilityLevel('no')
+        Circle({ width: 6, height: 6 }).fill(level < this.configured.length ? this.levelColor(level) : Color.Transparent)
+          .stroke(this.levelColor(level)).strokeWidth(1).accessibilityLevel('no')
         Text(this.periodText(this.span(level))).fontSize(Fs.MICRO).maxLines(1)
       }.justifyContent(FlexAlign.Center).width('100%')
     }.key('desktopTimelineRulerLevel-' + level).width(this.columnWidth(level)).height(36).padding(0)
       .backgroundColor(this.focusLevel === level ? $r('app.color.workspace_panel') : Color.Transparent)
       .borderWidth({ left: 0.5, bottom: this.focusLevel === level ? 2 : 0.5 })
       .borderColor({ left: $r('sys.color.comp_divider'), bottom: this.focusLevel === level ?
-        LEVEL_COLORS[level] : $r('sys.color.comp_divider') })
+        this.levelColor(level) : $r('sys.color.comp_divider') })
       .accessibilitySelected(this.focusLevel === level)
       .accessibilityText($r('app.string.desktop_timeline_level', level + 1))
       .accessibilityDescription(this.savedPeriodDescription(level))
@@ -544,7 +555,7 @@ export struct DesktopTimelineRuler {
     }.width(this.columnWidth(block.report.level) - 6).height(block.height).padding(0).borderRadius(DESKTOP_RADIUS_XS).clip(true)
       .position({ x: this.leading(block.report.level) + 3, y: block.top })
       .backgroundColor($r('app.color.workspace_panel')).borderWidth({ left: 3 })
-      .borderColor(block.report.source === 'no-activity' ? $r('sys.color.comp_divider') : LEVEL_COLORS[block.report.level])
+      .borderColor(block.report.source === 'no-activity' ? $r('sys.color.comp_divider') : this.levelColor(block.report.level))
       .key('desktopTimelineReport-' + block.report.id)
       .accessibilityText(this.blockAccessibilityText(block))
       .focusBox(desktopFocusBox()).focusOnTouch(false)

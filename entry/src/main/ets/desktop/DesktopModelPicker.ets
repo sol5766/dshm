@@ -1,5 +1,6 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
 import { curves } from '@kit.ArkUI';
+import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import type { ModelOption, ModelSelection } from 'appstate';
 import { desktopLocalizedText } from './DesktopHostActions';
@@ -16,8 +17,8 @@ export struct DesktopModelPicker {
   @Prop @Watch('sessionChanged') sessionId: string = '';
   @Prop @Watch('catalogChanged') catalog: DesktopModelCatalog | undefined = undefined;
   @Prop selection: ModelSelection | undefined = undefined;
-  @Prop loading: boolean = false;
-  @Prop problem: ResourceStr = '';
+  @Prop @Watch('syncAnnouncement') loading: boolean = false;
+  @Prop @Watch('syncAnnouncement') problem: ResourceStr = '';
   @Prop busy: boolean = false;
   @Prop availableTriggerWidth: number = -1;
   @Prop placement: Placement = Placement.TopLeft;
@@ -26,7 +27,7 @@ export struct DesktopModelPicker {
   @Prop teamReady: boolean = false;
   @Prop teamUsed: boolean = false;
   @Prop teamSaving: boolean = false;
-  @Prop teamProblem: ResourceStr = '';
+  @Prop @Watch('syncAnnouncement') teamProblem: ResourceStr = '';
   onLoad: (refresh: boolean) => void = (): void => {};
   onSettings: () => void = (): void => {};
   onTeamMode: (enabled: boolean) => void = (): void => {};
@@ -43,10 +44,58 @@ export struct DesktopModelPicker {
   private keyboard: boolean = false;
   private focusTimer: number = -1;
   private readonly scroller: ListScroller = new ListScroller();
+  /** 最近一次已播报的列表状态（空态 / 目录问题 / 团队失败），避免同一文案重复播报。 */
+  private announcedState: string = '';
 
   aboutToDisappear(): void {
     this.chooseVersion++;
     clearTimeout(this.focusTimer);
+  }
+
+  private captionText(res: ResourceStr): string {
+    if (res === '') { return ''; }
+    if (typeof res === 'string') { return res; }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  /**
+   * ModelSelect.tsx:682 空列表 role="status"（不打断）；目录问题 / 团队保存失败 role="alert"（立即播报）。
+   * 只在模型列表 / 团队面板可见时播报，避免关闭状态下的旧文案重复朗读。
+   */
+  private syncAnnouncement(): void {
+    let message: ResourceStr = '';
+    let key = '';
+    let urgent = false;
+    if (this.opened && this.pane === 'models' && !this.loading) {
+      if (this.problem !== '') {
+        message = this.problem;
+        key = 'p:' + this.captionText(this.problem);
+        urgent = true;
+      } else if (this.groups.length === 0) {
+        message = this.query ? $r('app.string.desktop_chat_model_search_empty') : $r('app.string.desktop_chat_model_empty');
+        key = 'e:' + this.query;
+      }
+    } else if (this.opened && this.pane === 'team' && this.teamProblem !== '') {
+      message = this.teamProblem;
+      key = 't:' + this.captionText(this.teamProblem);
+      urgent = true;
+    }
+    if (key === '') {
+      this.announcedState = '';
+      return;
+    }
+    if (key === this.announcedState) { return; }
+    this.announcedState = key;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(
+        urgent ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private pickerKey(part: string): string { return 'desktopModelPicker-' + part + '-' + this.sessionId; }
@@ -130,6 +179,7 @@ export struct DesktopModelPicker {
     this.rows = this.groups.flatMap((group: DesktopModelGroup): ModelOption[] => group.models);
     const selected = this.rows.findIndex((row: ModelOption): boolean => desktopModelMatches(row, this.selection));
     this.highlighted = this.rows.length === 0 ? -1 : (!this.query && selected >= 0 ? selected : 0);
+    this.syncAnnouncement();
   }
 
   private show(keyboard: boolean): void {
@@ -138,12 +188,14 @@ export struct DesktopModelPicker {
     this.pane = this.selectedModel() === undefined ? 'models' : 'root';
     if (this.pane === 'models') { this.updateResults(''); }
     this.opened = true;
+    this.syncAnnouncement();
     this.onLoad(false);
   }
 
   private close(restoreFocus: boolean = false): void {
     clearTimeout(this.focusTimer);
     this.opened = false;
+    this.syncAnnouncement();
     if (restoreFocus) { this.focusAfterRender('trigger'); }
   }
 
@@ -156,6 +208,7 @@ export struct DesktopModelPicker {
   private drill(pane: string): void {
     this.pane = pane;
     if (pane === 'models') { this.updateResults(''); }
+    this.syncAnnouncement();
     if (this.keyboard) { this.focusCurrentPane(); }
   }
 
@@ -345,6 +398,7 @@ export struct DesktopModelPicker {
       Row({ space: 4 }) {
         TextInput({ text: this.query, placeholder: $r('app.string.desktop_chat_model_search') })
           .key(this.pickerKey('search')).height(32).layoutWeight(1).fontSize(Fs.COMPACT).enabled(!this.saving)
+          .accessibilityText($r('app.string.desktop_chat_model_search'))
           .onChange((query: string): void => { this.updateResults(query); })
           .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
         if (this.query) {

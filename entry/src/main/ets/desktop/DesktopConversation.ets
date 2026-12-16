@@ -321,6 +321,90 @@ export interface DesktopConversationSnapshot {
   subagents: DesktopSubagentEntry[];
 }
 
+/**
+ * 流式高频字段：每帧（16ms）随 chunk 变化的只有这几项。与结构字段分离后经窄通道下发给会话面板，
+ * 页面 `@State chat` 仅在结构变化时重写，避免整页依赖每帧重算。
+ */
+export interface DesktopConversationLiveSnapshot {
+  sessionId: string;
+  partial: string;
+  liveAttempt?: DesktopLiveAssistantAttempt;
+  liveAssistantCommit?: DesktopLiveAssistantCommit;
+  preparingTool: string;
+}
+
+export function desktopConversationLiveSnapshot(snapshot: DesktopConversationSnapshot): DesktopConversationLiveSnapshot {
+  return {
+    sessionId: snapshot.sessionId, partial: snapshot.partial, liveAttempt: snapshot.liveAttempt,
+    liveAssistantCommit: snapshot.liveAssistantCommit, preparingTool: snapshot.preparingTool
+  };
+}
+
+/** 窄 live 通道同值判定：任一字段（引用或标量）变化才需要通知面板。 */
+export function sameDesktopConversationLiveSnapshot(left: DesktopConversationLiveSnapshot | undefined,
+  right: DesktopConversationLiveSnapshot | undefined): boolean {
+  if (left === right) { return true; }
+  if (left === undefined || right === undefined) { return false; }
+  return left.sessionId === right.sessionId && left.partial === right.partial &&
+    left.liveAttempt === right.liveAttempt && left.liveAssistantCommit === right.liveAssistantCommit &&
+    left.preparingTool === right.preparingTool;
+}
+
+/**
+ * 结构快照是否变化：除 partial / liveAttempt / liveAssistantCommit / preparingTool 外的任一字段变化
+ * （引用或标量比较）即视为结构变化。空数组身份在同一投影内可互换（publish 每次会新建空数组字面量）。
+ */
+export function desktopConversationStructureChanged(previous: DesktopConversationSnapshot | undefined,
+  next: DesktopConversationSnapshot): boolean {
+  if (previous === undefined) { return true; }
+  if (previous.coldPaint !== next.coldPaint || previous.sessionId !== next.sessionId ||
+    previous.workingDirectory !== next.workingDirectory || previous.todos !== next.todos ||
+    previous.contextPressure !== next.contextPressure || previous.contextBreakdown !== next.contextBreakdown ||
+    previous.hostHome !== next.hostHome || previous.transcript !== next.transcript ||
+    previous.turnOutline !== next.turnOutline || previous.chatUsage !== next.chatUsage ||
+    previous.compactUsage !== next.compactUsage || previous.stopSequenceMs !== next.stopSequenceMs ||
+    previous.transcriptPolicy !== next.transcriptPolicy || previous.transcriptTurns !== next.transcriptTurns ||
+    previous.submissionEchoes !== next.submissionEchoes || previous.inboxSteering !== next.inboxSteering ||
+    previous.promptSending !== next.promptSending || previous.loadTurnHistory !== next.loadTurnHistory ||
+    previous.readTrajectory !== next.readTrajectory || previous.readApprovalCommand !== next.readApprovalCommand ||
+    previous.readQuestionHistory !== next.readQuestionHistory ||
+    previous.trajectoryRevision !== next.trajectoryRevision ||
+    previous.trajectoryHasEarlier !== next.trajectoryHasEarlier ||
+    previous.wasPartialHistory !== next.wasPartialHistory || previous.historyPaging !== next.historyPaging ||
+    previous.historyError !== next.historyError || previous.historyRepair !== next.historyRepair ||
+    previous.retryHistoryRepair !== next.retryHistoryRepair || previous.loading !== next.loading ||
+    previous.hasEarlier !== next.hasEarlier || previous.running !== next.running ||
+    previous.runningPaused !== next.runningPaused || previous.runningHolding !== next.runningHolding ||
+    previous.runningStartedAt !== next.runningStartedAt ||
+    previous.continuationSequence !== next.continuationSequence ||
+    previous.historyLoaded !== next.historyLoaded || previous.timeline !== next.timeline ||
+    previous.timelineTree !== next.timelineTree || previous.timelineLinkLost !== next.timelineLinkLost ||
+    previous.timelineCommandOpen !== next.timelineCommandOpen || previous.receivedTurn !== next.receivedTurn ||
+    previous.waitingForInput !== next.waitingForInput ||
+    (previous.models !== next.models && (previous.models.length !== 0 || next.models.length !== 0)) ||
+    previous.modelsLoading !== next.modelsLoading || previous.modelCatalog !== next.modelCatalog ||
+    previous.modelError !== next.modelError ||
+    (previous.permissions !== next.permissions &&
+      (previous.permissions.length !== 0 || next.permissions.length !== 0)) ||
+    previous.permission !== next.permission ||
+    previous.permissionCatalogVersion !== next.permissionCatalogVersion ||
+    previous.permissionCatalogLoading !== next.permissionCatalogLoading ||
+    previous.permissionCatalogError !== next.permissionCatalogError ||
+    previous.loadPermissionCatalog !== next.loadPermissionCatalog || previous.planMode !== next.planMode ||
+    previous.goal !== next.goal || previous.selection !== next.selection || previous.error !== next.error ||
+    previous.commands !== next.commands || previous.commandLoading !== next.commandLoading ||
+    previous.commandError !== next.commandError || previous.skills !== next.skills ||
+    previous.skillsLoading !== next.skillsLoading || previous.skillError !== next.skillError ||
+    previous.feedbackRows !== next.feedbackRows || previous.feedbackLoadFailed !== next.feedbackLoadFailed ||
+    previous.actionCards !== next.actionCards || previous.team !== next.team ||
+    previous.teamModelReady !== next.teamModelReady || previous.teamModelUsed !== next.teamModelUsed ||
+    previous.queue !== next.queue || previous.busyEnterSteers !== next.busyEnterSteers ||
+    previous.subagent !== next.subagent || previous.subagents !== next.subagents) {
+    return true;
+  }
+  return false;
+}
+
 interface DraftRequest {
   signature: string;
   id: string;

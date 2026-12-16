@@ -209,7 +209,10 @@ import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from '../deskt
 import { desktopSidebarRowReveal, desktopWorkspaceRowActionsVisible } from '../desktop/DesktopSidebarRowReveal';
 import type { DesktopSidebarRowReveal } from '../desktop/DesktopSidebarRowReveal';
 import type { DesktopArchiveNotice, DesktopArchiveRequest } from '../desktop/DesktopSessionArchive';
-import type { DesktopConversation, DesktopConversationSnapshot, DesktopTranscriptItem } from '../desktop/DesktopConversation';
+import { desktopConversationLiveSnapshot, desktopConversationStructureChanged,
+  sameDesktopConversationLiveSnapshot } from '../desktop/DesktopConversation';
+import type { DesktopConversation, DesktopConversationLiveSnapshot, DesktopConversationSnapshot,
+  DesktopTranscriptItem } from '../desktop/DesktopConversation';
 import { DesktopAccountSessionNotice, DesktopWorkspaceData } from '../desktop/DesktopWorkspaceData';
 import { DesktopWorkspacePicker } from '../desktop/DesktopWorkspacePicker';
 import type {
@@ -1099,6 +1102,11 @@ struct DesktopWorkspace {
   private renameStoredTitle?: string;
   private sessionRenameOwner?: DesktopWorkspaceData;
   @State private chat: DesktopConversationSnapshot | undefined = undefined;
+  /**
+   * 流式窄通道：只携带每帧变化的 partial / liveAttempt / liveAssistantCommit / preparingTool。
+   * 仅在字段真变化时写入，只驱动会话面板的窄 @Prop，不重写结构快照 `chat`。
+   */
+  @State private chatLive: DesktopConversationLiveSnapshot | undefined = undefined;
   @State private timelineLocation?: DesktopTimelineLocation = undefined;
   @State private timelineLocationTab: string = '';
   private pendingTimelineLocation?: DesktopTimelineLocation;
@@ -2105,6 +2113,7 @@ struct DesktopWorkspace {
     this.ready = false;
     this.error = '';
     this.chat = undefined;
+    this.chatLive = undefined;
     this.timelineBrowses.clear();
     this.timelineViewports.clear();
     this.timelineSharedViews.clear();
@@ -2197,7 +2206,17 @@ struct DesktopWorkspace {
       this.localResumeLiveFrame(false);
       this.syncDraftSend();
     }, (snapshot: DesktopConversationSnapshot): void => {
-      const previous = this.chat?.sessionId === snapshot.sessionId ? this.chat?.timelineCommandOpen ?? 0 : 0;
+      const previousChat = this.chat;
+      const sameSession = previousChat?.sessionId === snapshot.sessionId;
+      const live = desktopConversationLiveSnapshot(snapshot);
+      if (!sameDesktopConversationLiveSnapshot(this.chatLive, live)) { this.chatLive = live; }
+      // 结构字段（transcript / turns / policy / queue / subagents 等）全未变：仅流式字段在动。
+      // 窄 live 通道已更新；不重写页面 @State chat，也不重跑结构性副作用，避免每帧整页依赖重算。
+      if (sameSession && !desktopConversationStructureChanged(previousChat, snapshot)) {
+        this.syncDraftSend();
+        return;
+      }
+      const previous = sameSession ? previousChat?.timelineCommandOpen ?? 0 : 0;
       this.chat = snapshot;
       this.verifyDirectWorkspaceBody(snapshot);
       const seed = this.seedRetained;
@@ -3108,9 +3127,14 @@ struct DesktopWorkspace {
     const seed = this.workbenchSeedModel();
     if (seed === undefined || !sessionId || !desktopWorkbenchSeedHasSession(seed, sessionId)) { return false; }
     const chat = this.chat;
+    const live = this.chatLive?.sessionId === sessionId ? this.chatLive : undefined;
+    // 结构快照不再每帧刷新，流式字段优先读窄 live 通道；会话未切到目标时沿用快照自身字段。
+    const streaming = live !== undefined ?
+      (live.partial.length > 0 || (live.liveAttempt?.blocks.length ?? 0) > 0) :
+      (chat !== undefined && chat.sessionId === sessionId &&
+        (chat.partial.length > 0 || (chat.liveAttempt?.blocks.length ?? 0) > 0));
     return !(this.ready && chat !== undefined && chat.sessionId === sessionId &&
-      ((chat.historyLoaded && !chat.loading) || chat.partial.length > 0 ||
-        (chat.liveAttempt?.blocks.length ?? 0) > 0 ||
+      ((chat.historyLoaded && !chat.loading) || streaming ||
         chat.error.length > 0 || chat.historyError.length > 0 || chat.subagent !== undefined));
   }
 
@@ -12425,6 +12449,7 @@ struct DesktopWorkspace {
             scheduleCatalog: this.data?.scheduleCatalog,
             onScheduleTask: (taskId: string): void => { this.openScheduleTask(taskId); },
             snapshot: this.workbenchSnapshot(),
+            live: this.chatLive,
             sessionTitleActions: this.workbenchSessionTitleActions(),
             sessionOpenInApp: this.workbenchSessionOpenInApp(),
             heroOptionsAvailable: this.workbenchHeroOptionsAvailable(),

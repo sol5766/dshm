@@ -815,7 +815,8 @@ export struct DesktopDelimitedPreview {
             .fontColor($r('sys.color.font_secondary'))
         } else {
           Image($r('app.media.dsh_spreadsheet_fx')).width(18).height(18).supportSvg2(true)
-            .margin({ left: 12, right: 12 }).accessibilityLevel('no')
+            .margin({ left: 12, right: 12 }).fillColor($r('app.color.desktop_surface_label_tertiary'))
+            .accessibilityLevel('no')
         }
         if (this.formulas && this.sheet !== undefined) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {

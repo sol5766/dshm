@@ -81,6 +81,12 @@ const EXPECTED = [
     'ReviewTab.module.css `.count.added` = state-success-primary = static-green-500 rgb(34,197,94) = #22C55E（亮暗同值）'],
   ['desktop_diff_delete_count', '#EC1313', '#F25A5A',
     'ReviewTab.module.css `.count.deleted` = state-error-primary（亮 red-600 rgb(236,19,19) = #EC1313 / 暗 red-400 rgb(242,90,90) = #F25A5A）'],
+  // 第 8 轮任务 2（时间轴层级色，非插件/非 Workspace/ConversationPane）：
+  // timeline.css:44,46-50 层级色 --timeline-level：0 chart-messages、1 success、2 done、3 warn、4 error。
+  ['desktop_state_done_primary', '#7C3AED', '#A78BFA',
+    'design-platform.css:290,445 state-done-primary（亮 static-violet-600 rgb(124,58,237) = #7C3AED / 暗 static-violet-400 rgb(167,139,250) = #A78BFA；timeline.css:48 层级 2）'],
+  ['desktop_chart_messages', '#4D93F8', '#4D93F8',
+    'design-platform.css:226,381 chart-messages = static-blue-450（:13,:99 rgb(77,147,248) = #4D93F8，亮暗同值；timeline.css:44,46 层级 0 与缺省）'],
 ];
 
 function read(rel) {
@@ -313,6 +319,17 @@ if (process.argv.includes('--self-test')) {
     ['darkColor', (t) => setColor(t, 'desktop_diff_delete_count', '#FF9794'), /dark desktop_diff_delete_count /],
     ['baseColor', (t) => dropColor(t, 'desktop_diff_added_marker'), /base desktop_diff_added_marker.*缺失/],
     ['darkColor', (t) => dropColor(t, 'desktop_diff_deleted_gutter'), /dark desktop_diff_deleted_gutter.*缺失/],
+    // 第 8 轮任务 2：时间轴层级色令牌（done / chart-messages）错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_state_done_primary', '#7B70D3'), /base desktop_state_done_primary/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_done_primary', '#7B70D3'), /dark desktop_state_done_primary/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_done_primary'), /base desktop_state_done_primary.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_done_primary'), /dark desktop_state_done_primary.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_done_primary', '#7C3AED'), /base desktop_state_done_primary 同时在/],
+    ['baseColor', (t) => setColor(t, 'desktop_chart_messages', '#4084DB'), /base desktop_chart_messages/],
+    ['darkColor', (t) => setColor(t, 'desktop_chart_messages', '#4084DB'), /dark desktop_chart_messages/],
+    ['baseColor', (t) => dropColor(t, 'desktop_chart_messages'), /base desktop_chart_messages.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_chart_messages'), /dark desktop_chart_messages.*缺失/],
+    ['darkSurface', (t) => addColor(t, 'desktop_chart_messages', '#4D93F8'), /dark desktop_chart_messages 同时在/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

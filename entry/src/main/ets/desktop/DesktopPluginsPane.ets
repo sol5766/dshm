@@ -1672,7 +1672,19 @@ export struct DesktopPluginsPane {
       ids.some((id: Object): boolean => id === row.id));
   }
 
-  private async mutate(endpoint: string, payload: Record<string, Object>, activate: string = ''): Promise<void> {
+  /** WebUI `locales.ts:278-282`：失败状态行按动作加前缀（`启用失败：{reason}` 等）。 */
+  private failedStatus(action: string, reason: ResourceStr): ResourceStr {
+    const text = typeof reason === 'string' ? reason : this.marketText(reason);
+    if (action === 'enable') { return $r('app.string.desktop_plugin_failed_enable', text); }
+    if (action === 'disable') { return $r('app.string.desktop_plugin_failed_disable', text); }
+    if (action === 'uninstall') { return $r('app.string.desktop_plugin_failed_uninstall', text); }
+    if (action === 'rowEnable') { return $r('app.string.desktop_plugin_failed_row_enable', text); }
+    if (action === 'rowDisable') { return $r('app.string.desktop_plugin_failed_row_disable', text); }
+    return text;
+  }
+
+  private async mutate(endpoint: string, payload: Record<string, Object>, activate: string = '',
+    action: string = ''): Promise<void> {
     if (this.host === undefined || this.busy || !this.canManageCatalog()) {
       return;
     }
@@ -1696,14 +1708,19 @@ export struct DesktopPluginsPane {
     if (!this.active) { return; }
     this.operationCompatibility = desktopPluginCompatibility(outcome, false);
     if (diagnostic !== '') {
-      this.status = $r('app.string.desktop_plugin_maintenance_failed');
-      this.statusDetail = diagnostic;
+      if (action === '') {
+        this.status = $r('app.string.desktop_plugin_maintenance_failed');
+        this.statusDetail = diagnostic;
+      } else {
+        this.status = this.failedStatus(action, diagnostic);
+        this.statusDetail = '';
+      }
     } else {
       this.statusDetail = '';
       this.status = desktopPluginTextEmpty(problemText)
         ? (application === 'restart-required' ?
           $r('app.string.desktop_plugin_maintenance_restart') : $r('app.string.desktop_plugin_maintenance_done'))
-        : problemText;
+        : this.failedStatus(action, problemText);
     }
     if (activate && desktopPluginTextEmpty(problemText) && application !== 'restart-required') {
       this.activationBundle = activate;
@@ -2493,13 +2510,13 @@ export struct DesktopPluginsPane {
         this.status = $r('app.string.desktop_plugin_maintenance_restart');
         this.statusDetail = '';
       } else if (this.maintenance.problem !== '') {
-        this.status = this.maintenance.problem;
+        this.status = this.failedStatus('uninstall', this.maintenance.problem);
         this.statusDetail = '';
       } else if (this.maintenance.problemFallback !== undefined) {
-        this.status = this.maintenance.problemFallback ?? '';
+        this.status = this.failedStatus('uninstall', this.maintenance.problemFallback ?? '');
         this.statusDetail = '';
       } else {
-        this.status = failure;
+        this.status = this.failedStatus('uninstall', failure);
         this.statusDetail = '';
       }
       await this.refresh();
@@ -2585,7 +2602,8 @@ export struct DesktopPluginsPane {
     // （此前只在 mutate 的整轮刷新之后才变，肉眼就是「点了要等一会」。）
     row.enabled = enabled;
     this.bundles = this.bundles.slice();
-    await this.mutate('pluginManager/setBundleEnabled', { 'name': row.id, 'enabled': enabled }, enabled ? row.id : '');
+    await this.mutate('pluginManager/setBundleEnabled', { 'name': row.id, 'enabled': enabled }, enabled ? row.id : '',
+      enabled ? 'enable' : 'disable');
     if (!this.active || generation !== this.bundleToggleFocusGeneration || focusedToggle.length === 0) { return; }
     // Do not restore here unconditionally: mutate awaits refresh(), which returns false immediately
     // when a concurrent plugin-manager event holds catalogBusy. Hold the intent and flush it once the
@@ -2607,7 +2625,8 @@ export struct DesktopPluginsPane {
       return this.runtimeHostEnabled(id);
     }
     const host = this.host;
-    await this.mutate('pluginManager/setPluginEnabled', { 'id': id, 'enabled': enabled });
+    await this.mutate('pluginManager/setPluginEnabled', { 'id': id, 'enabled': enabled }, '',
+      enabled ? 'rowEnable' : 'rowDisable');
     // mutate() awaited this host's mutate and refresh; echo the value the same host now reports.
     if (!this.active || this.host !== host || this.tab !== 'entries') { return undefined; }
     return this.runtimeHostEnabled(id);
@@ -3293,10 +3312,6 @@ export struct DesktopPluginsPane {
 
   @Builder
   private BundleVersionSection(row: DesktopPluginRow) {
-    if (row.readOnly) {
-      Text(this.bundleReadOnlyLabel(row.readOnlyReason)).key('desktopPluginDetailReadOnly-' + row.id)
-        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
-    }
     if (this.canCheckVersions(row)) { this.VersionSectionHead(row) }
     if (this.canCheckVersions(row) && (this.versionSummaryChecking() || this.versionOwner === row.id)) {
       if (this.versionOwner === row.id && !this.versionListed) {
@@ -4222,7 +4237,8 @@ export struct DesktopPluginsPane {
       item.component.entryId === entryId);
     if (!row?.toggle || row.enabled === enabled || this.busy || this.catalogBusy || this.installer.busy() ||
       this.maintenance.phase === 'running') { return row?.enabled; }
-    await this.mutate('pluginManager/setPluginEnabled', { 'id': entryId, 'enabled': enabled });
+    await this.mutate('pluginManager/setPluginEnabled', { 'id': entryId, 'enabled': enabled }, '',
+      enabled ? 'rowEnable' : 'rowDisable');
     if (!this.active || this.host !== host || this.detailName !== bundleId || !this.canManageCatalog()) { return undefined; }
     return this.plugins.find((item: DesktopPluginRow): boolean => item.id === entryId)?.enabled;
   }
@@ -4395,6 +4411,13 @@ export struct DesktopPluginsPane {
       if (this.bundleDescription(row)) {
         Text(this.bundleDescription(row)).key('desktopPluginBundleDescription').fontSize(Fs.SECONDARY).lineHeight(22)
           .fontColor($r('sys.color.font_secondary')).margin({ top: 8 })
+      }
+      if (row !== undefined && row.readOnly) {
+        // WebUI `PluginManagerPage.tsx:892`：readOnlyReason 以 `role="status"` 常驻描述下方。
+        Text(this.bundleReadOnlyLabel(row.readOnlyReason)).key('desktopPluginDetailReadOnly-' + row.id)
+          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary'))
+          .width('100%').margin({ top: 8 })
+          .accessibilityText(this.bundleReadOnlyLabel(row.readOnlyReason))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

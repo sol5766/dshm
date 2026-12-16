@@ -1853,6 +1853,26 @@
       "value": "Operation failed"
     },
     {
+      "name": "desktop_plugin_failed_enable",
+      "value": "Could not enable: %1$s"
+    },
+    {
+      "name": "desktop_plugin_failed_disable",
+      "value": "Could not disable: %1$s"
+    },
+    {
+      "name": "desktop_plugin_failed_uninstall",
+      "value": "Could not uninstall: %1$s"
+    },
+    {
+      "name": "desktop_plugin_failed_row_enable",
+      "value": "Could not enable the component: %1$s"
+    },
+    {
+      "name": "desktop_plugin_failed_row_disable",
+      "value": "Could not disable the component: %1$s"
+    },
+    {
       "name": "desktop_plugin_maintenance_restart",
       "value": "Saved. Restart the host to apply."
     },
@@ -6849,6 +6869,10 @@
       "value": "Disabled"
     },
     {
+      "name": "core_plugin_toggle_name",
+      "value": "Plugin %1$s enable switch"
+    },
+    {
       "name": "core_plugins",
       "value": "Plugins"
     },
@@ -9587,6 +9611,14 @@
     {
       "name": "desktop_plugin_install_confirm_title",
       "value": "Install plugin"
+    },
+    {
+      "name": "desktop_plugin_install_refused_title",
+      "value": "This plugin cannot be installed"
+    },
+    {
+      "name": "desktop_plugin_install_unknown_description",
+      "value": "The Host has no active installation with this request id. Check the plugin list before trying again."
     },
     {
       "name": "desktop_plugin_install_problem_invalid",

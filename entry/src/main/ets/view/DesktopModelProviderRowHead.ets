@@ -1,5 +1,6 @@
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 export enum DesktopModelProviderBadge {
   NONE,
   MISSING,
@@ -80,6 +81,7 @@ export struct DesktopModelProviderRowHead {
             Button($r('app.string.desktop_model_provider_row_edit'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopModelProviderEdit-' + this.rowKey).height(28).borderRadius(Radius.S)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
               // WebUI `.secondaryButton`（ModelsSection.module.css:185-190）：0.5px border-l3。
               .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
@@ -90,6 +92,7 @@ export struct DesktopModelProviderRowHead {
             Button($r('app.string.desktop_model_provider_row_remove'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopModelProviderRemove-' + this.rowKey).height(28).borderRadius(Radius.S)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
               // WebUI `.rowActions .dangerButton`（ModelsSection.module.css:204-219, 228-235）：
               // 12 号字、state-error-primary 墨色。

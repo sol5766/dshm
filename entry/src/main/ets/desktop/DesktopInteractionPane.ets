@@ -751,7 +751,7 @@ export struct DesktopInteractionPane {
       }
       .width('100%').padding({ left: 8, right: 12, top: 8, bottom: 8 }).borderRadius(Radius.M)
       .key('desktopQuestionOption-' + index)
-      .backgroundColor(!question.multi && this.selected(option.label) ? $r('app.color.desktop_hover_fill') : Color.Transparent)
+      .backgroundColor(!question.multi && this.selected(option.label) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .border({ width: 0.5, color: !question.multi && this.selected(option.label) ?
         $r('app.color.desktop_hairline_l2') : Color.Transparent })
       .accessibilityText(option.caption).accessibilityDescription(option.detail.trim() ? option.detail : '')
@@ -829,7 +829,7 @@ export struct DesktopInteractionPane {
     }.key(question.options.length > 0 ? 'desktopQuestionCustomInline' : 'desktopQuestionCustomBlock')
       .width('100%').alignItems(VerticalAlign.Top).padding({ left: 8, right: 12, top: 8, bottom: 8 })
       .borderRadius(Radius.M).backgroundColor(question.options.length === 0 ? $r('app.color.workspace_canvas') :
-        this.customHighlighted(question) ? $r('app.color.desktop_hover_fill') : Color.Transparent)
+        this.customHighlighted(question) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .border({ width: 0.5, color: this.customBorder(question) })
   }
 

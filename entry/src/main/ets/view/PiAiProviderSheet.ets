@@ -28,6 +28,7 @@
  */
 
 import { checkPiAiModelReasoning, emptyModelRow, Fs, invalidPiAiCapacity, piAiReasoningProtocol, Radius, Sp } from 'appstate';
+import { accessibility } from '@kit.AccessibilityKit';
 import { image } from '@kit.ImageKit';
 import { KeyCode } from '@kit.InputKit';
 import { HarmonySpacing } from 'appstate';
@@ -73,7 +74,7 @@ export struct PiAiProviderSheet {
   @Prop submitBlocked: boolean = false;
   @Prop hideKey: boolean = false;
   @Prop keyPlaceholder: ResourceStr = '';
-  @Prop notice: ResourceStr = '';
+  @Prop @Watch('noticeChanged') notice: ResourceStr = '';
   @Prop retryPath: string[] = [];
   @Prop retryDocument?: DesktopRetryDocument = undefined;
   onRetryOperations: (value: DesktopRetryChange) => void = (): void => {};
@@ -97,7 +98,7 @@ export struct PiAiProviderSheet {
   /** 该引用当前是否已配置（已配置时留空 = 保留原来那把） */
   @Prop keyConfigured: boolean = false;
   /** 端点/协议等字段的即时校验文案（宿主算好传进来） */
-  @Prop fieldError: string = '';
+  @Prop @Watch('fieldErrorChanged') fieldError: string = '';
   /** 结果 / 进度文案（空串 = 不显示） */
   @Prop note: string = '';
   /** 这一层的回执是否属于自己（归属标记由宿主统一管，见 E353） */
@@ -154,10 +155,43 @@ export struct PiAiProviderSheet {
   private formArea?: Area;
   private readonly formScroller = new Scroller();
   private readonly modelBands = new Map<number, DesktopPiAiModelBand>();
+  /** 最近一次已播报的字段错误 / 结果提示（各自去重，避免同一文案重复播报）。 */
+  private announcedFieldError: string = '';
+  private announcedNotice: string = '';
 
   aboutToDisappear(): void {
     this.cancelModelDrag();
     clearTimeout(this.focusTimer);
+  }
+
+  private fieldErrorChanged(): void { this.announceError(this.fieldError, true); }
+
+  private noticeChanged(): void {
+    if (typeof this.notice === 'string') {
+      this.announceError(this.notice, false);
+      return;
+    }
+    const text = this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.notice.id) ?? '';
+    this.announceError(text, false);
+  }
+
+  /** ProviderEditor.tsx:566 / ModelsSection.tsx:495 `role="alert"`：错误文案出现/变化时立即播报一次。 */
+  private announceError(message: string, field: boolean): void {
+    if (message === '') {
+      if (field) { this.announcedFieldError = ''; } else { this.announcedNotice = ''; }
+      return;
+    }
+    const last = field ? this.announcedFieldError : this.announcedNotice;
+    if (message === last) { return; }
+    if (field) { this.announcedFieldError = message; } else { this.announcedNotice = message; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibility',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   build() {
@@ -208,6 +242,9 @@ export struct PiAiProviderSheet {
         if (!this.hideKey) { this.keyField() }
         Button($r('app.string.desktop_catalog_provider_advanced'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopCatalogProviderAdvanced').accessibilitySelected(this.advanced)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .accessibilityStateDescription(this.advanced ?
+            $r('app.string.desktop_a11y_workspace_row_expanded') : $r('app.string.desktop_a11y_workspace_row_collapsed'))
           .onClick((): void => { this.advanced = !this.advanced; })
         Column({ space: 14 }) {
           this.baseURLField()
@@ -252,16 +289,19 @@ export struct PiAiProviderSheet {
           Button($r('app.string.desktop_common_cancel'))
             .key('desktopPiAiProviderCancel').layoutWeight(1).enabled(!this.inline || (!this.busy && !this.discovering))
             .backgroundColor($r('sys.color.background_secondary')).fontColor($r('sys.color.font_primary'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onClose(); })
           Button(this.isCreate()
             ? $r('app.string.settings_provider_add') : $r('app.string.settings_provider_save'))
             .key('desktopPiAiProviderSubmit').layoutWeight(1).enabled(this.canSubmit())
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onSubmit(); })
         }.width('100%')
       }
       if (!this.inline && this.mode === PiAiSheetMode.EDIT) {
         Button($r('app.string.settings_provider_delete')).width('100%').enabled(!this.busy && !this.discovering)
           .backgroundColor($r('sys.color.background_secondary')).fontColor($r('app.color.desktop_state_error_primary'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.onDelete(); })
       }
     }.width('100%').padding(this.fieldsPadding()).borderRadius(Radius.L)
@@ -323,11 +363,13 @@ export struct PiAiProviderSheet {
         $r('app.string.desktop_model_provider_editor_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopPiAiProviderCancel').height(36).borderRadius(Radius.S).fontSize(Fs.SECONDARY).padding({ left: 14, right: 14 })
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(!this.busy).onClick((): void => { if (!this.busy) { this.onClose(); } })
       Button(this.busy ? $r('app.string.desktop_model_provider_editor_applying') :
         $r('app.string.desktop_model_provider_editor_apply'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
         .key('desktopPiAiProviderSubmit').height(36).borderRadius(Radius.S).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
         .padding({ left: 16, right: 16 })
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.canSubmit()).onClick((): void => { if (this.canSubmit()) { this.onSubmit(); } })
     }.width('100%')
   }
@@ -519,6 +561,12 @@ export struct PiAiProviderSheet {
 
   private isInlineEdit(): boolean { return this.inline && this.mode === PiAiSheetMode.EDIT; }
 
+  /** 端点字段关联的当前错误（ProviderEditor.tsx:557,635 aria-describedby）：字段错误优先，其次表单提示。 */
+  private baseURLDescription(): string {
+    if (this.fieldError !== '') { return this.fieldError; }
+    return typeof this.notice === 'string' ? this.notice : '';
+  }
+
   private existingTitle(): string { return this.existingDisplayName || this.draft.displayName || this.draft.route; }
 
   private fieldsPadding(): Padding {
@@ -576,6 +624,8 @@ export struct PiAiProviderSheet {
           .fontSize(Fs.SECONDARY)
           .height(34)
           .width('100%')
+          .accessibilityText('Provider ID')
+          .accessibilityDescription($r('app.string.settings_provider_id_hint'))
           .enabled(!this.locked && !this.busy && !this.profileCommitted)
           .onChange((v: string) => {
             this.onRouteChange(v);
@@ -597,6 +647,7 @@ export struct PiAiProviderSheet {
           .fontSize(Fs.SECONDARY)
           .height(34)
           .width('100%')
+          .accessibilityText($r('app.string.settings_provider_display_name_optional'))
           .enabled(!this.locked && !this.busy && !this.profileCommitted)
           .onChange((v: string) => {
             this.onDisplayNameChange(v);
@@ -632,6 +683,10 @@ export struct PiAiProviderSheet {
         .fontSize(Fs.SECONDARY)
         .height(34)
         .width('100%')
+        .accessibilityText(this.isInlineEdit()
+          ? $r('app.string.desktop_model_provider_editor_endpoint')
+          : $r('app.string.settings_provider_endpoint'))
+        .accessibilityDescription(this.baseURLDescription())
         .enabled(!this.locked && !this.busy && !this.profileCommitted)
         .onChange((v: string) => {
           if (this.canChangeModelFields() && (!this.isInlineEdit() || v !== this.draft.baseURL)) { this.onBaseURLChange(v); }
@@ -740,6 +795,7 @@ export struct PiAiProviderSheet {
       if ((this.catalogStandard || this.isInlineEdit()) && this.modelsOverridden) {
         Button($r('app.string.desktop_model_catalog_restore'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiRestoreModels').fontSize(Fs.CAPTION).height(32)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.catalogWritable && this.canChangeModelFields() && !this.discovering)
           .onClick((): void => {
             if (this.catalogWritable && this.canChangeModelFields() && !this.discovering) { this.onRestoreModels(); }
@@ -792,6 +848,7 @@ export struct PiAiProviderSheet {
       Button($r('app.string.settings_provider_add_model'))
         .key('desktopPiAiProviderModelAdd').width('100%').enabled(this.canChangeModelFields() && !this.discovering)
         .backgroundColor($r('sys.color.background_secondary')).fontColor($r('sys.color.font_primary'))
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onAddModel(); })
     }
   }
@@ -837,6 +894,7 @@ export struct PiAiProviderSheet {
       if (this.savedKeyCanClear()) {
         Button($r('app.string.desktop_model_provider_editor_key_clear'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderKeyClear').height(28).fontSize(Fs.CAPTION).enabled(this.canTypeExistingKey())
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.clearExistingKey(); })
       }
       if (this.existingKeyClearPending || this.existingKeyClearApplied) {

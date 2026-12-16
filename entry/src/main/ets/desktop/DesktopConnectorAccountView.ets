@@ -9,11 +9,32 @@ import type { DesktopConnectorAccount, DesktopConnectorAction, DesktopConnectorN
 function stateColor(phase: string): Resource {
   switch (phase) {
     case 'checking':
-    case 'connecting': return $r('sys.color.brand');
-    case 'connected': return $r('app.color.desktop_connector_connected');
+    case 'connecting': return $r('app.color.desktop_state_business_primary');
+    case 'connected': return $r('app.color.desktop_state_success_primary');
     case 'unavailable': return $r('app.color.desktop_state_warn_primary');
     default: return $r('sys.color.font_tertiary');
   }
+}
+
+/** WebUI components.tsx:24-26 BADGE_TONE + Tag.module.css:16-52：outline / info / success / warning 四档。 */
+function toneFill(phase: string): ResourceColor {
+  switch (phase) {
+    case 'connecting': return $r('app.color.desktop_state_business_background');
+    case 'connected': return $r('app.color.desktop_state_success_background');
+    case 'unavailable': return $r('app.color.desktop_surface_warn_tint');
+    default: return Color.Transparent;
+  }
+}
+
+function toneOutline(phase: string): boolean {
+  return phase !== 'connecting' && phase !== 'connected' && phase !== 'unavailable';
+}
+
+function toneInk(phase: string): Resource {
+  if (phase === 'connecting' || phase === 'connected' || phase === 'unavailable') {
+    return stateColor(phase);
+  }
+  return $r('sys.color.font_tertiary');
 }
 
 @Component
@@ -22,10 +43,15 @@ export struct DesktopConnectorBadge {
   @Prop phase: string = '';
 
   build() {
-    // WebUI ConnectorAccountBadgeEntry 用 Tag（Tag.module.css:7 药丸 999px），不是 radius-xs。
-    Text(this.text).key('desktopConnectorBadge').fontSize(Fs.CAPTION).maxLines(1)
-      .fontColor(stateColor(this.phase)).padding({ top: 3, bottom: 3, left: 7, right: 7 })
-      .borderRadius(Radius.PILL).borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
+    // WebUI ConnectorAccountBadgeEntry 用 Tag（Tag.module.css:4-14：999px 药丸 / 1px 8px / 11/17/500）；
+    // tone 按 BADGE_TONE（components.tsx:24-26）：checking/disconnected=outline，connecting=info，
+    // connected=success，unavailable=warning。
+    Text(this.text).key('desktopConnectorBadge').fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+      .fontWeight(FontWeight.Medium).maxLines(1).fontColor(toneInk(this.phase))
+      .padding({ top: 1, bottom: 1, left: 8, right: 8 })
+      .backgroundColor(toneFill(this.phase)).borderRadius(Radius.PILL)
+      .borderWidth(DESKTOP_HAIRLINE_BORDER)
+      .borderColor(toneOutline(this.phase) ? $r('app.color.desktop_hairline_l4') : Color.Transparent)
   }
 }
 

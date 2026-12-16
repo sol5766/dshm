@@ -84,6 +84,8 @@ const ARTIFACT_OPEN_LIMIT: number = 32768;
 
 /** Authenticated GET route for one relative file inside the exact bundle document just read. */
 const DETAIL_FILE_PATH: string = '/api/plugin-manager/detail-file';
+/** Authenticated GET route for one relative image beside a market DETAIL document (`document` + `path`). */
+const MARKET_DETAIL_FILE_PATH: string = '/api/plugin-market/detail-file';
 const DETAIL_BUNDLE_LIMIT: number = 256;
 const DETAIL_DOCUMENT_LIMIT: number = 1024;
 const DETAIL_RELATIVE_LIMIT: number = 2048;
@@ -1025,23 +1027,15 @@ export class Connection {
   }
 
   /**
-   * Read one relative image from the exact bundle document returned by readBundleDetail.
-   * GET only; cookies come from the captured authority and are never replayed after a
-   * redirect, a rebind or an address change. No credentials or auth tokens enter the URL.
+   * Shared guarded GET for both plugin detail image routes: same cookie/authority checks, no
+   * credentials after redirect/rebind, bounded timeout/size and image-only MIME.
    */
-  async readPluginDetailFile(bundle: string, document: string, relative: string,
-    sources: string[], cancellation?: RpcCancellation): Promise<PluginDetailFile | undefined> {
-    if (cancellation?.cancelled) { return undefined; }
-    if (!detailTokenValid(bundle, DETAIL_BUNDLE_LIMIT) || !detailTokenValid(document, DETAIL_DOCUMENT_LIMIT) ||
-      !detailRelativeValid(relative) || sources.length > DETAIL_SOURCES_MAX ||
-      !sources.every((source: string): boolean => detailTokenValid(source, DETAIL_SOURCE_LIMIT))) { return undefined; }
+  private async readDetailImageFile(path: string, query: string,
+    cancellation?: RpcCancellation): Promise<PluginDetailFile | undefined> {
     const address: HostAddress | undefined = this.address;
     const auth: AuthSession | undefined = this.auth;
     if (address === undefined || auth === undefined || !auth.hasCookie()) { return undefined; }
-    const query: string = 'bundle=' + encodeURIComponent(bundle) + '&document=' + encodeURIComponent(document) +
-      '&path=' + encodeURIComponent(relative) + '&sources=' +
-      sources.map((source: string): string => encodeURIComponent(source)).join(',');
-    const url: string = address.baseUrl + DETAIL_FILE_PATH + '?' + query;
+    const url: string = address.baseUrl + path + '?' + query;
     if (/:\/\/[^/]*@/.test(url)) { return undefined; }
     const outcome: HttpOutcome = await this.http.send(url, address.authority, false, undefined,
       DETAIL_FILE_TIMEOUT_MS, false, DETAIL_FILE_LIMIT, false, true, cancellation, 0, true);
@@ -1055,6 +1049,35 @@ export class Connection {
       .split(';')[0].trim().toLowerCase();
     if (!DETAIL_IMAGE_MIMES.includes(contentType)) { return undefined; }
     return { bytes: bytes, contentType: contentType };
+  }
+
+  /**
+   * Read one relative image from the exact bundle document returned by readBundleDetail.
+   * GET only; cookies come from the captured authority and are never replayed after a
+   * redirect, a rebind or an address change. No credentials or auth tokens enter the URL.
+   */
+  async readPluginDetailFile(bundle: string, document: string, relative: string,
+    sources: string[], cancellation?: RpcCancellation): Promise<PluginDetailFile | undefined> {
+    if (cancellation?.cancelled) { return undefined; }
+    if (!detailTokenValid(bundle, DETAIL_BUNDLE_LIMIT) || !detailTokenValid(document, DETAIL_DOCUMENT_LIMIT) ||
+      !detailRelativeValid(relative) || sources.length > DETAIL_SOURCES_MAX ||
+      !sources.every((source: string): boolean => detailTokenValid(source, DETAIL_SOURCE_LIMIT))) { return undefined; }
+    const query: string = 'bundle=' + encodeURIComponent(bundle) + '&document=' + encodeURIComponent(document) +
+      '&path=' + encodeURIComponent(relative) + '&sources=' +
+      sources.map((source: string): string => encodeURIComponent(source)).join(',');
+    return this.readDetailImageFile(DETAIL_FILE_PATH, query, cancellation);
+  }
+
+  /**
+   * Read one relative image beside a market DETAIL document (`plugin-market/detail-file`).
+   * Same validation/limits as readPluginDetailFile; the Host route takes `document` + `path` only.
+   */
+  async readMarketDetailFile(document: string, relative: string,
+    cancellation?: RpcCancellation): Promise<PluginDetailFile | undefined> {
+    if (cancellation?.cancelled) { return undefined; }
+    if (!detailTokenValid(document, DETAIL_DOCUMENT_LIMIT) || !detailRelativeValid(relative)) { return undefined; }
+    const query: string = 'document=' + encodeURIComponent(document) + '&path=' + encodeURIComponent(relative);
+    return this.readDetailImageFile(MARKET_DETAIL_FILE_PATH, query, cancellation);
   }
 
   downloadSessionArchive(sessionId: string, onData: (chunk: ArrayBuffer) => void): Promise<string> {

@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { LengthMetrics, curves, window } from '@kit.ArkUI';
+import { desktopFocusBox } from './DesktopFocus';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopApprovalKeyFenced, desktopApprovalKeyWindow, fenceDesktopApprovalKey,
   observeDesktopApprovalKeyRelease } from './DesktopApprovalKeyFence';
@@ -347,7 +348,7 @@ export struct DesktopApprovalCard {
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_warn_primary'))
       }.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
         .backgroundColor(this.riskTagFill()).alignItems(VerticalAlign.Center)
-    }.key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusOnTouch(false)
+    }.key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_cua_approval_risks'))
       .onHover((hovered: boolean): void => {
         this.riskHovered = hovered;
@@ -438,7 +439,7 @@ export struct DesktopApprovalCard {
         .backgroundColor(this.rejectHoverActive() ? $r('app.color.desktop_approval_reject_hover_background') : Color.Transparent)
         // WebUI 的 Button 统一 --dsw-radius-md = 12（Button.module.css .button），描边分支同圆角。
         .border({ width: 0.5, radius: 12, color: this.rejectHoverActive() ? Color.Transparent : $r('app.color.workspace_border') })
-        .enabled(this.canAnswer()).focusOnTouch(false)
+        .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
         .hoverEffect(HoverEffect.None)
         .onHover((hovered: boolean): void => {
           this.hoverTransition((): void => { this.rejectHovered = hovered; });
@@ -453,7 +454,7 @@ export struct DesktopApprovalCard {
         .fontColor(this.allowPrimary() ? $r('app.color.desktop_approval_primary_ink') : $r('app.color.desktop_approval_primary_fill'))
         .backgroundColor(this.approveFill(this.allowPrimary(), this.allowHovered))
         .border({ width: this.allowPrimary() ? 0 : 0.5, radius: 12, color: $r('app.color.desktop_approval_outline_border') })
-        .enabled(this.canAnswer()).focusOnTouch(false)
+        .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
         .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => {
           this.hoverTransition((): void => { this.allowHovered = hovered; });
         })
@@ -466,7 +467,7 @@ export struct DesktopApprovalCard {
         }).key('desktopCuaApprovalAlways').height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY).borderRadius(Radius.M)
           .constraintSize({ maxWidth: '100%' })
           .fontColor($r('app.color.desktop_approval_primary_ink')).backgroundColor(this.approveFill(true, this.alwaysHovered))
-          .enabled(this.canAnswer()).focusOnTouch(false)
+          .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
           .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => {
             this.hoverTransition((): void => { this.alwaysHovered = hovered; });
           })

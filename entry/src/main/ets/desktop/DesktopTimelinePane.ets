@@ -1,4 +1,5 @@
 import { dialogMaterial } from 'platform';
+import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { window } from '@kit.ArkUI';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
@@ -111,9 +112,11 @@ export struct DesktopTimelinePane {
   private transferBusy: boolean = false;
   private transferVersion: number = 0;
   @State private actionStatus: string = '';
-  @State private discussionDraft: DesktopTimelineDiscussionDraft = EMPTY_TIMELINE_DISCUSSION;
+  @State @Watch('discussionNoticeChanged') private discussionDraft: DesktopTimelineDiscussionDraft = EMPTY_TIMELINE_DISCUSSION;
   private draftKey: string = '';
   private discussionFocus: number = -1;
+  /** 最近一次已播报的讨论保存提示，避免同一文案重复播报。 */
+  private announcedDiscussionNotice: string = '';
   private detailFocus: number = -1;
   private stopDraftWatch?: () => void;
   private stopViewWatch?: () => void;
@@ -618,6 +621,29 @@ export struct DesktopTimelinePane {
     if (this.discussionDraft !== draft) { this.discussionDraft = draft; }
   }
 
+  /**
+   * Annotations.tsx:214-221：保存结果在草稿提示里，成功/未确认是 role="status"，保存失败是 role="alert"。
+   * 提示文案变化时播报一次（以文案去重，清空后复位）。
+   */
+  private discussionNoticeChanged(): void {
+    const notice = this.discussionDraft.notice;
+    if (notice === this.announcedDiscussionNotice) { return; }
+    this.announcedDiscussionNotice = notice;
+    if (notice === '') { return; }
+    const saved = this.resourceText($r('app.string.desktop_timeline_discussion_saved'));
+    const unknown = this.resourceText($r('app.string.desktop_timeline_discussion_notify_unknown'));
+    const urgent = notice !== saved && notice !== unknown;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(
+        urgent ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = notice;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   private focusDiscussion(scope: DesktopTimelineDiscussionTarget): void {
     const key = desktopTimelineDiscussionKey(scope);
     this.stopDiscussionFocus();
@@ -863,6 +889,7 @@ export struct DesktopTimelinePane {
           TextArea({ text: this.discussionDraft.text, placeholder: $r('app.string.desktop_timeline_discussion_placeholder') })
             .key('desktopTimelineDiscussionText').id(this.discussionFocusId()).height(94).width('100%').fontSize(Fs.COMPACT)
             .maxLength(TIMELINE_DISCUSSION_LIMIT).enabled(this.canWrite() && !this.discussionDraft.busy)
+            .accessibilityText($r('app.string.desktop_timeline_discussion_add'))
             .onChange((value: string): void => { this.editDiscussion(scope, value); })
           Row({ space: 6 }) {
             Text($r('app.string.desktop_timeline_count', this.discussionDraft.text.length, TIMELINE_DISCUSSION_LIMIT))
