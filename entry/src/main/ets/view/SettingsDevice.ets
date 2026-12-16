@@ -55,7 +55,7 @@ export struct SettingsDevice {
                 Row()
                   .width(Sp.S)
                   .height(Sp.S)
-                  .backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('sys.color.warning'))
+                  .backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_primary'))
                   .borderRadius(Radius.S)
                 Text(h.name)
                   .fontSize(Fs.BODY)
@@ -65,7 +65,7 @@ export struct SettingsDevice {
                 Text(h.authorized ? $r('app.string.desktop_settings_device_authorized') :
                   $r('app.string.desktop_settings_device_unauthorized'))
                   .fontSize(Fs.CAPTION)
-                  .fontColor(h.authorized ? $r('sys.color.confirm') : $r('sys.color.warning'))
+                  .fontColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))
               }
               .width('100%')
 

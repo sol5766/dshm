@@ -170,12 +170,32 @@
       "value": "#22C55E"
     },
     {
+      "name": "desktop_state_warn_primary",
+      "value": "#F59E0B"
+    },
+    {
+      "name": "desktop_state_warn_label",
+      "value": "#DD8629"
+    },
+    {
       "name": "desktop_file_upload_track",
       "value": "#14000000"
     },
     {
       "name": "desktop_surface_label_caption",
       "value": "#ADB2B8"
+    },
+    {
+      "name": "appearance_selected_fill",
+      "value": "#EBEEF2"
+    },
+    {
+      "name": "appearance_selected_border",
+      "value": "#61666B"
+    },
+    {
+      "name": "appearance_stepper_chip",
+      "value": "#BFFFFFFF"
     }
   ]
 }

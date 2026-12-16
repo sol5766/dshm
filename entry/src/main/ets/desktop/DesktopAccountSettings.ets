@@ -291,7 +291,7 @@ export struct DesktopAccountSettings {
         this.WalletDetails()
         if (this.linkFailed) {
           Text($r('app.string.desktop_account_settings_open_failed')).key('desktopAccountSettingsLinkError')
-            .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
         }
       } else {
         /*

@@ -577,9 +577,9 @@ export struct DesktopAccountPane {
           this.SignOutActions()
         }
       } else { this.Login() }
-      if (this.failure) { Text(this.failure).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')) }
+      if (this.failure) { Text(this.failure).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')) }
       if (this.browserFailure && this.authorizationAvailable) {
-        Text($r('app.string.desktop_account_browser_unavailable')).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
+        Text($r('app.string.desktop_account_browser_unavailable')).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label'))
       }
     }.padding(24).width('100%').alignItems(HorizontalAlign.Start)
       .focusable(true).defaultFocus(true).onKeyEvent((event: KeyEvent): boolean => this.handleDialogKey(event))

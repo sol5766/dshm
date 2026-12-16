@@ -1,4 +1,5 @@
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 @Component
 export struct DesktopWorkspaceFolderDialog {
@@ -7,6 +8,11 @@ export struct DesktopWorkspaceFolderDialog {
   @State private closeHovered: boolean = false;
   onClose: () => void = (): void => {};
   onRetry: () => void = (): void => {};
+
+  // WebUI WorkspacePicker.tsx:244-255：Modal 的 onClose 与取消钮同义。
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
+  }
 
   build() {
     Column({ space: 13 }) {
@@ -37,5 +43,6 @@ export struct DesktopWorkspaceFolderDialog {
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG)
       .accessibilityText($r('app.string.desktop_workspace_picker_folder_error'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

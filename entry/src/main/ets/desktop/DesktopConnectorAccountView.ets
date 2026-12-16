@@ -10,7 +10,7 @@ function stateColor(phase: string): Resource {
     case 'checking':
     case 'connecting': return $r('sys.color.brand');
     case 'connected': return $r('app.color.desktop_connector_connected');
-    case 'unavailable': return $r('sys.color.warning');
+    case 'unavailable': return $r('app.color.desktop_state_warn_primary');
     default: return $r('sys.color.font_tertiary');
   }
 }

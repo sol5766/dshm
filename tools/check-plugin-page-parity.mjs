@@ -22,6 +22,12 @@
  *      · 原生集合必须与 bundled core 的 `@deepseek-ai/dsh-official-bundles/src/plugin-manager.ts`
  *        双向逐名相等，且 `pluginRows` 的 beta 只由该集合（且仅 bundle 行）决定。
  *
+ *   D3 插件页名单与隐藏 / 排序对齐
+ *      · `HIDDEN_BUNDLES` 必须与上游双向逐名相等（多了会藏插件，少了会漏出内部包）；
+ *      · `EXTENSION_BUNDLES` / `MORE_BUNDLES` 必须与上游逐名且逐项同序（决定主列表置顶与 More 末位顺序）；
+ *      · 上游 `DESKTOP_ONLY_BUNDLES` 只在非桌面渲染器隐藏，原生即桌面渲染器，因此不得被原生隐藏；
+ *      · `desktopPluginList` 仍需按 `EXTENSION_BUNDLES` 优先于 `MORE_BUNDLES` 去重（上游 optionalBundleRank 语义）。
+ *
  * 资源语言齐全按目录动态判定：`base` + 所有语言限定目录（如 en_US）都必须有键且非空，
  * 非 base 的值不得含 CJK（防「补了键但没翻」）。
  *
@@ -212,6 +218,34 @@ function coreExperimental(source) {
 
 function nativeExperimental(source) {
   const match = source.match(/const EXPERIMENTAL_BUNDLES\s*=\s*new Set<string>\(\[([\s\S]*?)\]\);/);
+  if (match === null) return undefined;
+  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+}
+
+function coreSetNames(source, name) {
+  const pattern = new RegExp(`export const ${name}[^=]*=\\s*new Set(?:<string>)?\\(\\[([\\s\\S]*?)\\]\\)`);
+  const match = source.match(pattern);
+  if (match === null) return undefined;
+  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+}
+
+function coreArrayNames(source, name) {
+  const pattern = new RegExp(`export const ${name}[^=]*=\\s*\\[([\\s\\S]*?)\\]`);
+  const match = source.match(pattern);
+  if (match === null) return undefined;
+  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+}
+
+function nativeSetNames(source, name) {
+  const pattern = new RegExp(`const ${name}\\s*=\\s*new Set<string>\\(\\[([\\s\\S]*?)\\]\\);`);
+  const match = source.match(pattern);
+  if (match === null) return undefined;
+  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+}
+
+function nativeArrayNames(source, name) {
+  const pattern = new RegExp(`const ${name}(?::\\s*string\\[\\])?\\s*=\\s*\\[([\\s\\S]*?)\\];`);
+  const match = source.match(pattern);
   if (match === null) return undefined;
   return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
 }
@@ -472,6 +506,80 @@ export function collectProblems(input) {
   if (!normalize(texts.listModel).includes(
     'export function desktopPluginExperimental(id: string): boolean { return EXPERIMENTAL_BUNDLES.has(id); }')) {
     problems.push('desktopPluginExperimental 没有用集合判定包名');
+  }
+
+  // ── D3：隐藏 / 扩展 / 更多名单与上游逐名、逐序一致 ─────────────────────
+  const hiddenCore = coreSetNames(input.core, 'HIDDEN_BUNDLES');
+  const hiddenNative = nativeSetNames(texts.listModel, 'HIDDEN_BUNDLES');
+  if (hiddenCore === undefined || hiddenCore.length === 0) {
+    problems.push('无法从 bundled core 的 plugin-manager.ts 解析 HIDDEN_BUNDLES');
+  }
+  if (hiddenNative === undefined || hiddenNative.length === 0) {
+    problems.push('DesktopPluginListModel.ets 没有 HIDDEN_BUNDLES 集合');
+  }
+  if (hiddenCore !== undefined && hiddenNative !== undefined) {
+    const core = new Set(hiddenCore);
+    const native = new Set(hiddenNative);
+    if (hiddenCore.length !== core.size) problems.push('上游 HIDDEN_BUNDLES 自身有重复名字');
+    if (hiddenNative.length !== native.size) problems.push('原生 HIDDEN_BUNDLES 有重复名字');
+    for (const name of core) if (!native.has(name)) problems.push(`原生隐藏集合缺上游名字 ${name}`);
+    for (const name of native) if (!core.has(name)) problems.push(`原生隐藏集合多出上游没有的名字 ${name}`);
+    if (core.size !== native.size) {
+      problems.push(`隐藏集合数量不一致：上游 ${core.size} / 原生 ${native.size}`);
+    }
+  }
+
+  const orderedLists = [
+    { symbol: 'EXTENSION_BUNDLES', label: '扩展名单' },
+    { symbol: 'MORE_BUNDLES', label: '更多名单' },
+  ];
+  for (const { symbol, label } of orderedLists) {
+    const coreNames = coreArrayNames(input.core, symbol);
+    const nativeNames = nativeArrayNames(texts.listModel, symbol);
+    if (coreNames === undefined || coreNames.length === 0) {
+      problems.push(`无法从 bundled core 的 plugin-manager.ts 解析 ${symbol}`);
+      continue;
+    }
+    if (nativeNames === undefined || nativeNames.length === 0) {
+      problems.push(`DesktopPluginListModel.ets 没有 ${symbol} 名单`);
+      continue;
+    }
+    const core = new Set(coreNames);
+    const native = new Set(nativeNames);
+    if (coreNames.length !== core.size) problems.push(`上游 ${symbol} 自身有重复名字`);
+    if (nativeNames.length !== native.size) problems.push(`原生 ${symbol} 有重复名字`);
+    for (const name of core) if (!native.has(name)) problems.push(`原生${label}（${symbol}）缺上游名字 ${name}`);
+    for (const name of native) if (!core.has(name)) problems.push(`原生${label}（${symbol}）多出上游没有的名字 ${name}`);
+    if (core.size !== native.size) {
+      problems.push(`${label}数量不一致：上游 ${core.size} / 原生 ${native.size}`);
+    }
+    if (coreNames.join('|') !== nativeNames.join('|')) {
+      problems.push(`${label}（${symbol}）顺序与上游不一致：上游 [${coreNames.join(', ')}] / 原生 [${nativeNames.join(', ')}]`);
+    }
+  }
+
+  const desktopOnlyCore = coreSetNames(input.core, 'DESKTOP_ONLY_BUNDLES');
+  if (desktopOnlyCore === undefined || desktopOnlyCore.length === 0) {
+    problems.push('无法从 bundled core 的 plugin-manager.ts 解析 DESKTOP_ONLY_BUNDLES');
+  } else if (hiddenNative !== undefined) {
+    const nativeHidden = new Set(hiddenNative);
+    for (const name of desktopOnlyCore) {
+      if (nativeHidden.has(name)) {
+        problems.push(`原生隐藏集合不应包含上游 DESKTOP_ONLY_BUNDLES 的 ${name}（原生始终是桌面渲染器）`);
+      }
+    }
+  }
+
+  const listBody = normalize(methodBody(texts.listModel, 'export function desktopPluginList('));
+  if (listBody.length === 0) {
+    problems.push('DesktopPluginListModel.ets 找不到 desktopPluginList，无法核对分组候选顺序');
+  } else {
+    if (!listBody.includes('const first = EXTENSION_BUNDLES.filter(')) {
+      problems.push('desktopPluginList 的置顶候选未按 EXTENSION_BUNDLES 生成');
+    }
+    if (!/const last = MORE_BUNDLES\.filter\([^;]*!EXTENSION_BUNDLES\.includes\(id\)/.test(listBody)) {
+      problems.push('desktopPluginList 的 MORE_BUNDLES 末位候选没有按上游优先级排除已在 EXTENSION_BUNDLES 的包');
+    }
   }
 
   // ── D2：beta 只由集合决定，且只作用于 bundle 行 ──────────────────────────
@@ -795,13 +903,76 @@ function main() {
       {
         name: '原生集合多一个上游没有的名字',
         mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
-          "  '@deepseek-ai/dsh-deepseek-chat-import'\n]);",
-          "  '@deepseek-ai/dsh-deepseek-chat-import',\n  '@deepseek-ai/dsh-not-official-experimental'\n]);"); },
+          "  '@deepseek-ai/dsh-office-frame-forwarding-bundle'\n]);",
+          "  '@deepseek-ai/dsh-office-frame-forwarding-bundle',\n  '@deepseek-ai/dsh-not-official-experimental'\n]);"); },
       },
       {
         name: '原生集合名字拼错',
         mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
           "'@deepseek-ai/dsh-experimental-liveshare'", "'@deepseek-ai/dsh-experimental-live-share'"); },
+      },
+      {
+        name: '原生隐藏集合漏上游名字',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "  '@deepseek-ai/dsh-desktop-host',\n", ''); },
+      },
+      {
+        name: '原生隐藏集合多出上游没有的名字',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "  '@deepseek-ai/dsh-client-ui-exec-host'\n]);",
+          "  '@deepseek-ai/dsh-client-ui-exec-host',\n  '@deepseek-ai/dsh-not-official-hidden'\n]);"); },
+      },
+      {
+        name: '原生隐藏集合漏 client-ui-exec-host',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          ",\n  '@deepseek-ai/dsh-client-ui-exec-host'\n]);", "\n]);"); },
+      },
+      {
+        name: '原生扩展名单漏 read-aloud',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "const EXTENSION_BUNDLES: string[] = [\n  '@deepseek-ai/dsh-experimental-voice-input-bundle',\n  '@deepseek-ai/dsh-read-aloud-bundle',\n",
+          "const EXTENSION_BUNDLES: string[] = [\n  '@deepseek-ai/dsh-experimental-voice-input-bundle',\n"); },
+      },
+      {
+        name: '原生扩展名单顺序与上游不一致',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "'@deepseek-ai/dsh-read-aloud-bundle',\n  '@deepseek-ai/dsh-experimental-plugin-market-bundle'",
+          "'@deepseek-ai/dsh-experimental-plugin-market-bundle',\n  '@deepseek-ai/dsh-read-aloud-bundle'"); },
+      },
+      {
+        name: '原生更多名单仍含退役 cua-bundle',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "const MORE_BUNDLES: string[] = [\n  '@deepseek-ai/dsh-experimental-inspector-profile',\n",
+          "const MORE_BUNDLES: string[] = [\n  '@deepseek-ai/dsh-cua-bundle',\n  '@deepseek-ai/dsh-experimental-inspector-profile',\n"); },
+      },
+      {
+        name: '原生更多名单漏 session-auto-resume',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "  '@deepseek-ai/dsh-office-frame-forwarding-bundle',\n  '@deepseek-ai/dsh-session-auto-resume',\n",
+          "  '@deepseek-ai/dsh-office-frame-forwarding-bundle',\n"); },
+      },
+      {
+        name: '原生更多名单顺序与上游不一致',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "  '@deepseek-ai/dsh-office-frame-forwarding-bundle',\n  '@deepseek-ai/dsh-session-auto-resume',\n",
+          "  '@deepseek-ai/dsh-session-auto-resume',\n  '@deepseek-ai/dsh-office-frame-forwarding-bundle',\n"); },
+      },
+      {
+        name: '原生更多名单多出上游没有的名字',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "  '@deepseek-ai/dsh-subagent-claude-code'\n];",
+          "  '@deepseek-ai/dsh-subagent-claude-code',\n  '@deepseek-ai/dsh-not-official-more'\n];"); },
+      },
+      {
+        name: '原生把 DESKTOP_ONLY 包藏进隐藏集合',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          "  '@deepseek-ai/dsh-client-ui-exec-host'\n]);",
+          "  '@deepseek-ai/dsh-client-ui-exec-host',\n  '@deepseek-ai/dsh-office-frame-forwarding-bundle'\n]);"); },
+      },
+      {
+        name: 'EXTENSION 与 MORE 交集不再按上游优先去重',
+        mutate: (value) => { value.texts.listModel = value.texts.listModel.replace(
+          'official.has(id) && !EXTENSION_BUNDLES.includes(id)', 'official.has(id)'); },
       },
       {
         name: 'beta 退回宿主 meta.beta',
@@ -1000,9 +1171,14 @@ function main() {
   console.log('# 原生插件页 / WebUI 插件页一致性门禁');
   if (problems.length === 0) {
     const upstream = coreExperimental(baseline.core)?.length ?? 0;
+    const hiddenCount = coreSetNames(baseline.core, 'HIDDEN_BUNDLES')?.length ?? 0;
+    const extensionCount = coreArrayNames(baseline.core, 'EXTENSION_BUNDLES')?.length ?? 0;
+    const moreCount = coreArrayNames(baseline.core, 'MORE_BUNDLES')?.length ?? 0;
     const otherCalls = Object.values(baseline.others)
       .reduce((total, source) => total + callSites(source, 'desktopHostProblem').length, 0);
     console.log(`✅ 实验性集合与上游 ${upstream} 个名字双向一致且只由集合判 beta；`
+      + `隐藏 ${hiddenCount} / 扩展 ${extensionCount} / 更多 ${moreCount} 名单与上游逐名同序，`
+      + 'DESKTOP_ONLY 包未被原生隐藏；'
       + '启停 / 版本 / 安装状态全走资源；宿主静默失败经插件解析器本地化，资源不可用时仍有非空失败兜底，'
       + `宿主原文优先；${otherCalls} 处非插件调用保持单参原行为；base + en_US 资源齐全且已翻译。`);
     process.exit(0);

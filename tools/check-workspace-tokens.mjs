@@ -234,6 +234,20 @@ export function judge(sources) {
     }
   }
 
+  // ---- 额度弹窗圆角：Modal.module.css:41 radius-panel 28（DESKTOP_RADIUS_PANEL），不再用 16 ----
+  const quotaAt = workspace.indexOf('this.QuotaDialog(owner, token);');
+  if (quotaAt < 0) {
+    problems.push('✗ 找不到配额对话框 builder');
+  } else {
+    const quotaWindow = workspace.slice(quotaAt, quotaAt + 700);
+    if (!/cornerRadius:\s*DESKTOP_RADIUS_PANEL/.test(quotaWindow)) {
+      problems.push('✗ 配额对话框圆角应为 DESKTOP_RADIUS_PANEL（Modal.module.css:41 radius-panel 28）');
+    }
+    if (/cornerRadius:\s*(16|20)\b/.test(quotaWindow)) {
+      problems.push('✗ 配额对话框仍使用旧圆角 16/20');
+    }
+  }
+
   // ---- DesktopShortcutDialog 面板宽度：视口左右各 24（Modal.module.css:14 / Reference.module.css:56） ----
   if (!workspace.includes("panelWidth: Math.max(250, Math.min(480, this.workbenchWidth - 48))")) {
     problems.push('✗ DesktopShortcutDialog 面板宽度应为 Math.max(250, Math.min(480, this.workbenchWidth - 48))（Reference.module.css:56 width: min(480px, 100%)，外层左右各 24）');
@@ -340,6 +354,8 @@ export function selfTest(sources) {
       darkColor: setToken(sources.darkColor, 'desktop_state_business_primary', '#4176E6') })],
     ['hover 亮档令牌偏离 interactive-bg-hover', () => ({ ...sources,
       baseSurface: setToken(sources.baseSurface, 'desktop_surface_hover', '#14ECEEF0') })],
+    ['额度弹窗圆角回退 16', () => mutate(sources, 'workspace',
+      'cornerRadius: DESKTOP_RADIUS_PANEL,', 'cornerRadius: 16,')],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

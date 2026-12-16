@@ -8,6 +8,12 @@ export struct DesktopPresetViewer {
   @Prop maxCodeHeight: number = 560;
   @Prop codeFamily: string = 'monospace';
   onClose: () => void = (): void => {};
+  /** 关闭钮受控 hover 底：WebUI Modal `.close:hover` = interactive-bg-hover（desktop_surface_hover）。 */
+  @State private closeHovered: boolean = false;
+
+  aboutToDisappear(): void {
+    this.closeHovered = false;
+  }
 
   build() {
     Column({ space: 16 }) {
@@ -16,11 +22,16 @@ export struct DesktopPresetViewer {
           .key('desktopPresetViewerTitle').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary')).layoutWeight(1)
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        // WebUI Modal `.close`（Modal.module.css:102-121）：28×28、radius-sm(8)、
+        // 透明底、color label-secondary、`:hover` 底 interactive-bg-hover。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true)
+          Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
+            .fillColor($r('sys.color.font_secondary'))
             .draggable(false).accessibilityLevel('no')
         }.key('desktopPresetViewerHeaderClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.a11y_close_preset_viewer')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .accessibilityText($r('app.string.a11y_close_preset_viewer')).onClick(this.onClose)
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
       }.width('100%')
       Scroll() {
         Text(this.yaml).key('desktopPresetViewerYaml').fontFamily(this.codeFamily).fontSize(12.5).lineHeight(18.75)

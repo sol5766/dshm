@@ -463,7 +463,7 @@ export struct DesktopApprovalCard {
       if (this.application !== undefined && this.applicationError) {
         Text(this.applicationError).key('desktopCuaApprovalError').width('100%')
           .padding({ left: 16, right: 16, top: 8 })
-          .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
       }
       this.Actions()
     }.key(this.application === undefined ? 'desktopApprovalCard' : 'desktopCuaApprovalCard')

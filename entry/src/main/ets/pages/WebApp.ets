@@ -9797,7 +9797,7 @@ struct WebApp {
         if (this.workspaceBrowserNote.length > 0) {
           Text(this.workspaceBrowserNote)
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
             .width('100%')
         }
 

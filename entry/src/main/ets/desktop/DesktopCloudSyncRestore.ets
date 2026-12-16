@@ -169,7 +169,7 @@ export struct DesktopCloudSyncRestore {
           }
           if (this.notice !== '') {
             Text(this.notice).key('desktopCloudRestoreNotice').fontSize(Fs.COMPACT).width('100%')
-              .fontColor(this.noticeError ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+              .fontColor(this.noticeError ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
           }
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.width('100%').layoutWeight(1).align(Alignment.TopStart)

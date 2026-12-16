@@ -1,5 +1,6 @@
 import { FEEDBACK_CATEGORIES, FeedbackCategory, Fs, Radius } from 'appstate';
 import { DESKTOP_ON_ACCENT } from './DesktopSurfaceTokens';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 @Component
 export struct DesktopFeedbackDialog {
@@ -10,6 +11,13 @@ export struct DesktopFeedbackDialog {
   @State private note: string = '';
   @State private sending: boolean = false;
   @State private closeHovered: boolean = false;
+  private composing: boolean = false;
+
+  // WebUI FeedbackDialog.tsx:87-91 + useModalLayer.ts:73-80：Escape 与关闭钮同义，组合输入时先交给输入法。
+  private dialogEscape(event: KeyEvent): boolean {
+    if (this.composing) { return false; }
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
+  }
 
   private async submit(): Promise<void> {
     if (this.sending) { return; }
@@ -59,11 +67,17 @@ export struct DesktopFeedbackDialog {
         .padding({ left: 14, right: 14, top: 12, bottom: 12 })
         .border({ width: 0.5, radius: 16, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_panel')).enabled(!this.sending)
-        .onChange((value: string): void => { this.note = value; })
+        .onChange((value: string, preview?: PreviewText): void => {
+          this.composing = (preview?.value.length ?? 0) > 0;
+          this.note = value;
+        })
+        .onBlur((): void => { this.composing = false; })
+        .onKeyPreIme((event: KeyEvent): boolean => this.dialogEscape(event))
       Button(this.submitLabel(), { type: ButtonType.Normal }).width('100%').height(44)
         .fontWeight(FontWeight.Medium).fontSize(Fs.SECONDARY).borderRadius(Radius.L)
         .key('desktopFeedbackSubmit').enabled(!this.sending).onClick((): void => { this.submit(); }).hoverEffect(HoverEffect.Auto)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText($r('app.string.desktop_feedback_title'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

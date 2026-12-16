@@ -127,7 +127,7 @@ export struct DesktopArchiveDialog {
       }
       if (this.busy || this.problem) {
         Text(this.busy ? $r('app.string.desktop_archive_busy') : this.problem).fontSize(Fs.COMPACT).width('100%')
-          .fontColor(this.busy ? $r('sys.color.font_secondary') : $r('sys.color.warning'))
+          .fontColor(this.busy ? $r('sys.color.font_secondary') : $r('app.color.desktop_state_warn_label'))
       }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_common_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveCancel')

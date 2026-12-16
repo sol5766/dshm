@@ -640,7 +640,7 @@ struct DesktopShortcutReference {
       }
       if (this.feedback) {
         Text(this.feedback).key('desktopShortcutFeedback').fontSize(Fs.CAPTION)
-          .fontColor(this.failed ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+          .fontColor(this.failed ? $r('app.color.desktop_state_warn_label') : $r('sys.color.font_secondary'))
           .padding({ left: 24, right: 24, top: 8 })
       }
     }.key('desktopShortcutReference').height(this.resetReview !== undefined ? 154 : '100%').width('100%')
@@ -725,18 +725,21 @@ export struct DesktopShortcutSettingsRow {
   onOpen: () => void = () => {};
 
   build() {
-    Row({ space: 12 }) {
+    // W:Reference.module.css:1-6 `.setting{gap:8px}`；:13-20 `.settingText{padding-right:48px}`。
+    Row({ space: 8 }) {
       Column({ space: 4 }) {
         // E2 D-M2：标题 14/22、说明 12/18 tertiary（Reference.module.css:21-31 .settingTitle/.settingDescription）。
         Text(desktopShortcutText(this.locale, 'settings')).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary'))
         Text(desktopShortcutText(this.locale, 'description')).fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor($r('sys.color.font_tertiary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      // E2 D-M2：按钮回到 36 / min90 / 0 14 / r12 的模块底（Reference.module.css:32-49 .button）。
-      Button(desktopShortcutText(this.locale, 'view'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-        .key('desktopSettingsEditShortcuts').height(36).constraintSize({ minWidth: 90 }).padding({ left: 14, right: 14 })
+      }.layoutWeight(1).padding({ right: 48 }).alignItems(HorizontalAlign.Start)
+      // E2 D-M2：按钮回到 36 / min90 / max280 / 0 14 / r12 的模块底（Reference.module.css:32-50 .button，14/22）。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+        Text(desktopShortcutText(this.locale, 'view')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: `.button` 14/22（W:Reference.module.css:32-50）
+          .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+        .key('desktopSettingsEditShortcuts').height(36).constraintSize({ minWidth: 90, maxWidth: 280 }).padding({ left: 14, right: 14 })
         .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
-        .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
         .accessibilityText(desktopShortcutText(this.locale, 'view'))
         .onClick(this.onOpen)
     // E2 D-M2：行 min-height 60、16/0 内距 + 0.5 分隔（Reference.module.css:7-12 .setting 的 border-bottom 是 border-l2）。

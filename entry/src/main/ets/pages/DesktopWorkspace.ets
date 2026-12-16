@@ -156,6 +156,7 @@ import { desktopDockCloseFloat, desktopDockCloseTab, desktopDockFloat, desktopDo
   desktopDockTerminalTab, desktopDockProjectTerminals,
   DesktopDockKind, emptyDesktopDock } from '../desktop/DesktopRightDock';
 import type { DesktopDockChatTarget, DesktopDockFloat, DesktopDockLayout, DesktopDockPane, DesktopDockRect, DesktopDockTab } from '../desktop/DesktopRightDock';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { readDesktopDock, readDesktopDockTerminals, saveDesktopDock } from '../desktop/DesktopRightDockPreference';
 import { DesktopOriginalFilePreview } from '../desktop/DesktopOriginalFilePreview';
 import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL,
@@ -10538,7 +10539,7 @@ struct DesktopWorkspace {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({
         builder: (): void => { this.QuotaDialog(owner, token); }, alignment: DialogAlignment.Center,
-        width: Math.max(220, Math.min(380, this.workbenchWidth - 48)), cornerRadius: 16,
+        width: Math.max(220, Math.min(380, this.workbenchWidth - 48)), cornerRadius: DESKTOP_RADIUS_PANEL,
         autoCancel: true, isModal: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
@@ -13695,6 +13696,7 @@ struct DesktopWorkspace {
         // WebUI ConversationRoot.module.css:254-261：参考注释明示 chip 的水平内边距是 10px。
         }.key('desktopDockTab-' + index + '-' + tab.id).height(DOCK_TAB_TITLE_HEIGHT).padding({ left: 10, right: 10 })
           .constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilitySelected(this.rightDock.panes[index]?.active === tab.id)
           .onClick((): void => { this.selectDockTab(index, tab.id); })
           .onMouse((event: MouseEvent): void => { this.dockTabMouse(event, index, tab.id); })
@@ -13739,6 +13741,7 @@ struct DesktopWorkspace {
           // WebUI dockkit `.tabClose`：20×20 命中靶、14px close-fill、radius-sm(8)、label-tertiary，
           // 常态透明，hover/active 才显。
           .borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.chromeHover('dockClose-' + index + '-' + tab.id, hovered); })
           .accessibilityText($r('app.string.desktop_dock_close_tab_label',
@@ -13750,7 +13753,8 @@ struct DesktopWorkspace {
         }.width(DOCK_TAB_MORE_WIDTH).height(24).padding(0)
           .key('desktopDockTabMenu-' + index + '-' + tab.id).accessibilityText($r('app.string.desktop_dock_tab_actions',
             this.accessibilityLabel(this.dockTabTitle(tab))))
-          .borderRadius(6).backgroundColor(this.chromeHoverFill('dockMore-' + index + '-' + tab.id))
+          .borderRadius(6).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .backgroundColor(this.chromeHoverFill('dockMore-' + index + '-' + tab.id))
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.chromeHover('dockMore-' + index + '-' + tab.id, hovered); })
           .bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))
@@ -13870,6 +13874,7 @@ struct DesktopWorkspace {
           }.key('desktopDockAdd-' + index)
             // WebUI dockkit `IconPlusOutlineRegular size={14}`：产品描边加号，28px 方靶 + hover 填充。
             .height(28).width(28).padding(0).borderRadius(8).accessibilityText($r('app.string.desktop_dock_guide_add_tab'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor(this.chromeHoverFill('dockAdd-' + index)).hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.chromeHover('dockAdd-' + index, hovered); })
             .onClick((): void => { this.setDock(this.dockWithGuide(this.rightDock, index)); })
@@ -13880,6 +13885,7 @@ struct DesktopWorkspace {
               .draggable(false).accessibilityLevel('no')
           }.key((this.rightDock.panes.length === 2 ? 'desktopDockMerge-' : 'desktopDockSplit-') + index)
             .height(28).width(28).padding(0).borderRadius(8)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。
             .backgroundColor(this.chromeHoverFill('dockSplit-' + index)).hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.chromeHover('dockSplit-' + index, hovered); })
@@ -13895,6 +13901,7 @@ struct DesktopWorkspace {
             Image(this.dockFullscreen() ? $r('app.media.dsh_right_restore') : $r('app.media.dsh_right_fullscreen'))
               .width(16).height(16).fillColor($r('sys.color.font_primary')).accessibilityLevel('no')
           }.key('desktopDockFullscreen').width(28).height(28).padding(0).borderRadius(8)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。
             .backgroundColor(this.chromeHoverFill('dockFullscreen')).hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.chromeHover('dockFullscreen', hovered); })
@@ -13904,6 +13911,7 @@ struct DesktopWorkspace {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
               .fillColor($r('sys.color.font_primary')).accessibilityLevel('no')
           }.key('desktopDockCollapse').width(28).height(28).padding(0).borderRadius(8).accessibilityText($r('app.string.desktop_dock_collapse'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor(this.chromeHoverFill('dockCollapse')).hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.chromeHover('dockCollapse', hovered); })
             .onClick((): void => this.toggleRightDock())
@@ -13993,6 +14001,7 @@ struct DesktopWorkspace {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
               .fillColor($r('sys.color.font_primary')).accessibilityLevel('no')
           }.width(31).height(30).padding(0).key('desktopDockFloatSeat-' + panel.tab.id)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_dock_return')).onClick((): void => {
               this.setDock(desktopDockSeatFloat(this.rightDock, panel.tab.id));
             }).hoverEffect(HoverEffect.Auto)
@@ -14000,6 +14009,7 @@ struct DesktopWorkspace {
             Image($r('app.media.dsh_dock_close')).width(13).height(13)
               .accessibilityLevel('no')
           }.width(29).height(30).padding(0).key('desktopDockFloatClose-' + panel.tab.id)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_dock_close_float',
               this.accessibilityLabel(this.dockTabTitle(panel.tab)))).onClick((): void => { this.closeDockTab(-1, panel.tab.id); }).hoverEffect(HoverEffect.Auto)
         }.height(36).width('100%').padding({ right: 4 })

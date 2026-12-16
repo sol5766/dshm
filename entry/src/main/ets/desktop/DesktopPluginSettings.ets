@@ -1131,7 +1131,7 @@ export struct DesktopPluginSettings {
         }, (group: DesktopSubagentModelGroup): string => group.key)
         if (this.subagentAuthorization().routes.length === 0) {
           Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.COMPACT)
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
         }
       } else {
         Text($r('app.string.desktop_plugin_settings_subagent_model_default_hint'))
@@ -1139,7 +1139,7 @@ export struct DesktopPluginSettings {
       }
       if (this.subagentConflicted()) {
         Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.warning'))
+          .fontColor($r('app.color.desktop_state_warn_label'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

@@ -88,7 +88,7 @@ export struct DesktopTranscriptNoticeRow {
   }
 
   private statusColor(): ResourceColor {
-    return this.notice?.kind === 'turn-max-tokens' ? $r('sys.color.warning') : $r('sys.color.alert');
+    return this.notice?.kind === 'turn-max-tokens' ? $r('app.color.desktop_state_warn_primary') : $r('sys.color.alert');
   }
 
   private statusCode(): string {

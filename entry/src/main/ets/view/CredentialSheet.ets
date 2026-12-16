@@ -105,7 +105,7 @@ export struct CredentialSheet {
             .width('100%')
             .enabled(!this.busy)
             .backgroundColor($r('sys.color.background_secondary'))
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_error_primary'))
             .onClick(() => {
               this.onClear();
             })

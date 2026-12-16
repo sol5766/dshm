@@ -4,6 +4,7 @@ import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabel
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -61,7 +62,16 @@ export struct DesktopRenameDialog {
     if (this.ready()) { this.onConfirm(this.draft.trim()); }
   }
 
+  // 输入框聚焦时 Escape 可能被输入法吞掉，因此 onKeyPreIme 与根节点共用同一关闭入口。
+  private dialogEscape(event: KeyEvent): boolean {
+    if (this.composing) { return false; }
+    return desktopDialogEscapeClose(event, (): void => {
+      if (!this.pending) { this.onCancel(); }
+    });
+  }
+
   private beforeInputMethod(event: KeyEvent): boolean {
+    if (this.dialogEscape(event)) { return true; }
     const key = event.keyCode;
     if (key !== KeyCode.KEYCODE_ENTER && key !== KeyCode.KEYCODE_NUMPAD_ENTER) { return false; }
     if (event.type === KeyType.Up && key === this.compositionEnter) { this.compositionEnter = 0; }
@@ -130,5 +140,6 @@ export struct DesktopRenameDialog {
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText(this.dialogTitle())
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

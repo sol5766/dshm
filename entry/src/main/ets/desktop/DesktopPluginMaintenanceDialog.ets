@@ -1,5 +1,6 @@
 import { DesktopPluginMaintenance } from './DesktopPluginMaintenance';
 import { DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -72,6 +73,7 @@ export struct DesktopPluginMaintenanceDialog {
     }.key('desktopPluginRemoveDialog').width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
       .accessibilityText($r('app.string.desktop_plugin_remove_title', this.model.title))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 
   build() {
@@ -84,6 +86,13 @@ export struct DesktopPluginMaintenanceDialog {
 
   private closeAllowed(): boolean {
     return this.model.phase !== 'running';
+  }
+
+  // WebUI versions.tsx:413-417：更新运行中忽略关闭；卸载确认与取消/关闭钮同义。
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (this.closeAllowed()) { this.onClose(); }
+    });
   }
 
   @Builder
@@ -189,5 +198,6 @@ export struct DesktopPluginMaintenanceDialog {
       .padding({ bottom: 24 }).alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG)
       .accessibilityText($r('app.string.desktop_plugin_maintenance_update_title', this.model.title))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

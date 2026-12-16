@@ -13,7 +13,7 @@ function outputColor(color?: string): ResourceColor {
     case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');
     case 'var(--dsw-alias-state-success-primary)':
     case 'var(--dsw-alias-state-success-secondary)': return $r('app.color.desktop_diff_add_count');
-    case 'var(--dsw-alias-state-warn-primary)':
+    case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');
     case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');
     case 'var(--dsw-alias-state-business-primary)': return $r('sys.color.brand');
     case 'var(--dsw-static-blue-400)': return '#6C85FF';

@@ -475,13 +475,13 @@ export struct SettingRow {
     Row({ space: 8 }) {
       Column({ space: 4 }) {
         Text($r('app.string.desktop_busy_send_title')).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_primary')).width('100%')
-        Text($r('app.string.desktop_busy_send_description')).fontSize(Fs.CAPTION)
+        Text($r('app.string.desktop_busy_send_description')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: PreferenceRow `.desc` 12/18（W:PreferenceRow.module.css:35-40）
           .fontColor($r('sys.color.font_tertiary')).width('100%')
-      }.layoutWeight(1)
+      }.layoutWeight(1).padding({ right: 48 }) // W:PreferenceRow.module.css:11-18 `.rowText{padding-right:48px}`
       // 值框统一挂沉浸光感材质（NORMAL 样式才吃材质；材质缺失时就是 NORMAL 的常规浅底）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         Row({ space: 12 }) {
-          Text(this.busySendLabel(this.busySendValue())).fontSize(Fs.SECONDARY)
+          Text(this.busySendLabel(this.busySendValue())).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: `.selector` 14/22（W:PreferenceRow.module.css:42-56）
             .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
@@ -493,7 +493,7 @@ export struct SettingRow {
         .accessibilityDescription(this.busySendLabel(this.busySendValue()))
         .enabled(this.item.hostWritable && !this.item.readOnly && this.busySendChoices().length > 0)
         .bindMenu(this.BusySendMenu, desktopMenuOptions(Placement.BottomLeft))
-    }.key('desktopBusySendPreference').width('100%').padding({ top: 12, bottom: 12 })
+    }.key('desktopBusySendPreference').width('100%').padding({ top: 16, bottom: 16 }) // W:PreferenceRow.module.css:3-9 `.row{padding:16px 0}`
       .borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))
   }
 
@@ -594,7 +594,9 @@ export struct SettingRow {
            */
           // 【来源标记是必需信息，不是装饰】本客户端的通知 / 离线缓存等偏好
           // 在上游根本没有对应命名空间；不标出来，用户会以为改它也会影响 Host。
-          if (this.item.origin === SettingOrigin.LOCAL) {
+          // fields 专属装饰：WebUI PreferenceRow 只输出标题/说明 + 选择器，没有徽标/重置/重启提示/只读原因
+          // （W:PreferenceRow.tsx:41-58），preferenceRow 行一律不渲染这些 fields 装饰。
+          if (!this.preferenceRow && this.item.origin === SettingOrigin.LOCAL) {
             Text($r('app.string.settings_machine_local'))
               .fontSize(Fs.MICRO)
               .lineHeight(17)
@@ -607,7 +609,7 @@ export struct SettingRow {
           // 实测 value 是「默认 → 基线 → 用户层」三层合并的结果，
           // 只看 value 无法区分「继承默认」与「用户设成了同一个值」。
           // E114 对齐官方：官方在这一行标明"用户覆盖过哪些值"，并允许**重置为部署默认**。
-          if (this.item.userSet) {
+          if (!this.preferenceRow && this.item.userSet) {
             Text($r('app.string.badge_overridden'))
               .fontSize(Fs.MICRO)
               .lineHeight(17)
@@ -631,10 +633,10 @@ export struct SettingRow {
 
         // `applies: 'restart'` 的命名空间改完需要重启 Host 才生效。
         // 不提示就是骗用户「已经生效了」。
-        if (!this.item.appliesLive) {
+        if (!this.preferenceRow && !this.item.appliesLive) {
           Text($r('app.string.settings_restart_host_hint'))
             .fontSize(Fs.CAPTION).lineHeight(18)
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
             .width('100%')
         }
 
@@ -642,7 +644,7 @@ export struct SettingRow {
         //   - Host 不接受写 → 是权限/来源问题，用户无从改变；
         //   - 本客户端还没做该形态的编辑器 → 是我们的功能缺口，不是 Host 的限制。
         // 把后者写成前者会误导用户去 Host 上找权限开关。
-        if (this.item.readOnly) {
+        if (!this.preferenceRow && this.item.readOnly) {
           Text(this.readOnlyReasonText())
             .fontSize(Fs.CAPTION).lineHeight(18)
             .fontColor($r('sys.color.font_tertiary'))
@@ -650,9 +652,10 @@ export struct SettingRow {
         }
       }
       .layoutWeight(1)
+      .padding({ right: this.preferenceRow ? 48 : 0 }) // W:PreferenceRow.module.css:11-18 `.rowText{padding-right:48px}`
 
-      // 重置为部署默认（只对"已覆盖"的项出现，见 `onResetSetting` 的说明）
-      if (this.item.userSet && this.item.hostWritable && !this.item.readOnly) {
+      // 重置为部署默认（只对"已覆盖"的项出现，见 `onResetSetting` 的说明；fields 专属，PreferenceRow 无重置入口）
+      if (!this.preferenceRow && this.item.userSet && this.item.hostWritable && !this.item.readOnly) {
         // WebUI 的复位按钮是纯文字链、用次要文字色（settings-form/fields.module.css:94 的 .reset：
         // font-size 12px / color label-secondary / 无底色无边框）；此前常驻品牌色，
         // 让「复位」看起来像主操作，抢了下面真正的主控件。

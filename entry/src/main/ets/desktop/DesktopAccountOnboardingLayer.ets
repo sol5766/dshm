@@ -2,6 +2,7 @@ import { dialogMaterial } from 'platform';
 import { DesktopAccountOnboarding } from './DesktopAccountOnboarding';
 import { emptyDesktopOnboardingView } from './DesktopAccountOnboardingState';
 import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import type { DesktopAccountOnboardingState, DesktopOnboardingView, DesktopOnboardingProcess,
   DesktopOnboardingPurpose } from './DesktopAccountOnboardingState';
 
@@ -21,6 +22,9 @@ export struct DesktopAccountOnboardingLayer {
   private confirmationId: number = -1;
   private confirmationEpoch: number = 0;
   private opening: boolean = false;
+  @State private closeHovered: boolean = false;
+  @State private secondaryHovered: boolean = false;
+  @State private primaryHovered: boolean = false;
 
   aboutToAppear(): void { this.active = true; }
 
@@ -51,7 +55,7 @@ export struct DesktopAccountOnboardingLayer {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Confirmation(kind); },
         width: Math.max(220, Math.min(420, this.contentWidth - 32)), alignment: DialogAlignment.Center,
-        autoCancel: true, cornerRadius: 16, systemMaterial: material,
+        autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (epoch === this.confirmationEpoch) { this.confirmationId = -1; }
@@ -66,38 +70,61 @@ export struct DesktopAccountOnboardingLayer {
 
   @Builder
   private Confirmation(kind: OnboardingConfirmation) {
-    Column({ space: 12 }) {
+    Column() {
+      // WebUI `DesktopOnboarding.module.css` `.confirmation` 22/24/0、`.confirmationHeading` 12、`.confirmationClose`
+      // 28×28 圆形 label-secondary + hover interactive-bg-hover、`.confirmationActions` 右对齐 gap 8 margin-top 20。
       Row({ space: 8 }) {
         Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_title') :
-          $r('app.string.desktop_account_onboarding_no_credit_title')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)
-          .layoutWeight(1)
+          $r('app.string.desktop_account_onboarding_no_credit_title')).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 标题 16/24（DesktopOnboarding.module.css）
+          .fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
-        }.key('desktopAccountOnboardingConfirmClose').width(28).height(28).padding(0).borderRadius(Radius.XS)
-        .accessibilityText($r('app.string.desktop_account_onboarding_confirm_close'))
-        .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
+        }.key('desktopAccountOnboardingConfirmClose').width(28).height(28).padding(0).borderRadius(Radius.PILL)
+          .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .accessibilityText($r('app.string.desktop_account_onboarding_confirm_close'))
+          .onClick((): void => { this.closeConfirmation(); })
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
+          .hoverEffect(HoverEffect.None)
+      }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_description') :
-        $r('app.string.desktop_account_onboarding_no_credit_description')).fontSize(Fs.SECONDARY)
-        .fontColor($r('sys.color.font_secondary')).width('100%')
+        $r('app.string.desktop_account_onboarding_no_credit_description')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 正文 14/22（DesktopOnboarding.module.css）
+        .fontColor($r('app.color.desktop_surface_label_primary')).width('100%')
+        .padding({ left: 24, right: 24 })
       Row({ space: 8 }) {
-        Button(kind === 'skip' ? $r('app.string.desktop_account_onboarding_keep_setting') :
-          $r('app.string.desktop_account_onboarding_understood'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopAccountOnboardingConfirmSecondary').layoutWeight(1).onClick((): void => {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_keep_setting') :
+            $r('app.string.desktop_account_onboarding_understood')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI Button 14/22（Button.module.css）
+            .fontWeight(FontWeight.Regular).fontColor($r('app.color.desktop_surface_label_primary'))
+        }.key('desktopAccountOnboardingConfirmSecondary').height(36)
+          .padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+          .backgroundColor(this.secondaryHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .onHover((hovered: boolean): void => { this.secondaryHovered = hovered; })
+          .onClick((): void => {
             this.closeConfirmation();
             if (kind === 'credit') { this.controller?.next(); }
             else if (kind === 'credit-skip') { this.controller?.skip(); }
-          }).hoverEffect(HoverEffect.Auto)
-        Button(kind === 'skip' ? $r('app.string.desktop_account_onboarding_confirm_enter') :
-          $r('app.string.desktop_account_onboarding_go_top_up')).key('desktopAccountOnboardingConfirmPrimary')
-          .layoutWeight(1).enabled(kind === 'skip' || this.view.topUpUrl.length > 0).onClick((): void => {
+          }).hoverEffect(HoverEffect.None)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_confirm_enter') :
+            $r('app.string.desktop_account_onboarding_go_top_up')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI Button 14/22（Button.module.css）
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        }.key('desktopAccountOnboardingConfirmPrimary')
+          .height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+          .backgroundColor(this.primaryHovered && (kind === 'skip' || this.view.topUpUrl.length > 0) ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary'))
+          .enabled(kind === 'skip' || this.view.topUpUrl.length > 0)
+          .opacity(kind === 'skip' || this.view.topUpUrl.length > 0 ? 1 : 0.4)
+          .onHover((hovered: boolean): void => { this.primaryHovered = hovered; })
+          .onClick((): void => {
             this.closeConfirmation();
             if (kind === 'skip') { this.controller?.skip(); }
             else { this.onTopUp(this.view.topUpUrl); }
-          }).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
-    }.key('desktopAccountOnboardingConfirm').width('100%').padding(18).alignItems(HorizontalAlign.Start)
+          }).hoverEffect(HoverEffect.None)
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
+        .margin({ top: 20, bottom: 24 })
+    }.key('desktopAccountOnboardingConfirm').width('100%').alignItems(HorizontalAlign.Start)
   }
 
   @Builder

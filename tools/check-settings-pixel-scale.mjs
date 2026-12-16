@@ -304,6 +304,13 @@ function checkPresetCards(texts, problems) {
   expectMatch(text, rel,
     /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: p\.broken !== undefined \? \$r\('app\.color\.desktop_state_error_primary'\) :\n {6}p\.isDefault \? '#ADB2B8' : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
     '预设卡 0.5 描边（l4 / border-selected / desktop_state_error_primary 三态）', problems);
+  // 第 5 轮任务 18：WebUI Tag 药丸（Tag.module.css:4-29）—— 默认 solid、内置/自定义 outline。
+  expectMatch(text, rel,
+    /desktop_settings_presets_default_badge'\)\)[\s\S]{0,320}?\.fontSize\(Fs\.MICRO\)[\s\S]{0,80}?\.lineHeight\(17\)[\s\S]{0,120}?\.fontWeight\(FontWeight\.Medium\)[\s\S]{0,120}?\.fontColor\(\$r\('app\.color\.desktop_surface_layer3'\)\)[\s\S]{0,120}?\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)[\s\S]{0,120}?\.borderRadius\(Radius\.PILL\)[\s\S]{0,120}?\.backgroundColor\(\$r\('sys\.color\.font_primary'\)\)/,
+    '默认预设 Tag solid 药丸（11/17/500、1/8、r999、label-primary 底、bg-layer-3 字）', problems);
+  expectMatch(text, rel,
+    /desktop_preset_group_built_in'\)[\s\S]{0,600}?\.fontSize\(Fs\.MICRO\)[\s\S]{0,80}?\.lineHeight\(17\)[\s\S]{0,120}?\.fontWeight\(FontWeight\.Medium\)[\s\S]{0,120}?\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)[\s\S]{0,120}?\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)[\s\S]{0,120}?\.borderRadius\(Radius\.PILL\)[\s\S]{0,120}?\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+    '内置/自定义预设 Tag outline 药丸（0.5 border-l4 + label-tertiary）', problems);
 }
 
 /**
@@ -554,6 +561,22 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /p\.broken !== undefined \? \$r\('app\.color\.desktop_state_error_primary'\)/,
         "p.broken !== undefined ? $r('app.color.workspace_status_error')"),
+    },
+    {
+      name: '㉜ 预设默认 Tag 药丸底回字色（WebUI solid 是 label-primary 底）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replace(/(\.borderRadius\(Radius\.PILL\)\s*\n\s*\.backgroundColor\(\$r\('sys\.color\.)font_primary('\)\))/, '$1font_tertiary$2'),
+    },
+    {
+      name: '㉝ 预设 outline Tag 描边回 1px（WebUI 是 0.5 hairline）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replace(/\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+        ".border({ width: 1, color: $r('app.color.desktop_hairline_l4') })"),
+    },
+    {
+      name: '㉞ 预设 Tag 行高回 16（WebUI Tag 是 11/17）',
+      fileKey: 'settingsPresets',
+      mutate: (text) => text.replaceAll(/(\.fontSize\(Fs\.MICRO\)\s*\n\s*\.lineHeight\()17(\))/g, '$116$2'),
     },
   ];
 

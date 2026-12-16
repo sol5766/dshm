@@ -228,6 +228,27 @@ export function judge(files) {
     problems.push('✗ 面板仍引用 sys.color.brand（应为 desktop_state_business_primary）');
   }
 
+  // 八、焦点环（第 5 轮第二批）：搜索工具/树行/预览工具/关闭钮共享 2px 内缩环。
+  if (!/import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(pane)) {
+    problems.push('✗ FilesPane 未导入共享 desktopFocusBox');
+  }
+  if (!/\.key\('desktopFileSearchSettingsToggle'\)[\s\S]{0,1300}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(pane)) {
+    problems.push('✗ 搜索设置按钮未接 focusBox/focusOnTouch(false)');
+  }
+  if (!/\.key\('desktopFileSearchHidden'\)[\s\S]{0,900}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(pane)) {
+    problems.push('✗ 隐藏文件按钮未接 focusBox/focusOnTouch(false)');
+  }
+  if (!/\.focusable\(row\.openable\)\.tabIndex\(row\.openable \? 0 : -1\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(pane)) {
+    problems.push('✗ 文件树行未按 row.openable 控制焦点或缺少焦点环');
+  }
+  if (!/\.key\('desktopFilePreviewWrap'\)[\s\S]{0,500}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(pane)) {
+    problems.push('✗ 预览换行按钮未接 focusBox/focusOnTouch(false)');
+  }
+  const closeFocusAt = pane.indexOf('desktop_files_close_panel');
+  if (closeFocusAt < 0 || !pane.slice(Math.max(0, closeFocusAt - 350), closeFocusAt + 80).includes('.focusBox(desktopFocusBox())')) {
+    problems.push('✗ 关闭面板按钮未接 focusBox');
+  }
+
   return problems;
 }
 
@@ -289,6 +310,18 @@ const MUTANTS = [
   ['度量回退：搜索框圆角 Radius.M→Radius.L',
     (t) => t.replace(".width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(Radius.M)",
       ".width('100%').height(30).padding({ left: 2, right: 2 }).borderRadius(Radius.L)")],
+  ['焦点环：搜索设置按钮丢 focusBox',
+    (t) => t.replace(".onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'settings' : ''; })\n        .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'settings' : ''; })\n        .focusOnTouch(false)")],
+  ['焦点环：文件树行丢 focusBox',
+    (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox()).focusOnTouch(false)',
+      '.focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusOnTouch(false)')],
+  ['焦点环：树行放开不可打开行',
+    (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1)',
+      '.focusable(true).tabIndex(0)')],
+  ['焦点环：关闭面板按钮丢 focusBox',
+    (t) => t.replace("}.width(32).padding(0)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))",
+      "}.width(32).padding(0)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))")],
 ];
 
 export function selfTest(files) {

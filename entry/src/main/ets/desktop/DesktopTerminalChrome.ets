@@ -259,7 +259,7 @@ export struct DesktopTerminalGuide {
     Column({ space: 8 }) {
       Stack({ alignContent: Alignment.Center }) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key(this.createKey).width('100%').height(this.compact ? 56 : 66).padding(0).borderRadius(Radius.XL)
+          .key(this.createKey).width('100%').height(56).padding(0).borderRadius(Radius.XL)
           .focusOnTouch(false)
           .enabled(this.canCreate && !this.loading && !this.busy && this.problem.length === 0)
           .accessibilityText($r('app.string.desktop_terminal_chrome_new'))

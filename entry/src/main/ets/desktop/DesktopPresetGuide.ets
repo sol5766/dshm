@@ -1,6 +1,19 @@
 import { KeyCode } from '@kit.InputKit';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { Fs, Radius } from 'appstate';
+import { DesktopTypography } from './DesktopTheme';
+import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
+
+/**
+ * 引导正文排版（W:PresetGuideDialog.module.css:57-69 `.guidePanel{font-size:16px}`、
+ * :87-92 `p{font-size:16px;line-height:1.625}` ⇒ 16×1.625 = 26）。
+ * MarkdownRenderer 只有收到 `typography` 时才走 `size + 10` 的正文行高（16 → 26），
+ * 未传时是 `size × 1.5`（16 → 24）；这里固定 16 正文档，不改共享组件。
+ */
+const PRESET_GUIDE_TYPOGRAPHY: DesktopTypography = {
+  textSize: Fs.BODY, codeSize: 11, terminalSize: 13,
+  textFamily: '', codeFamily: 'monospace', terminalFamily: 'monospace'
+};
 
 export interface DesktopPresetGuideCopy {
   id: string;
@@ -51,6 +64,15 @@ export struct DesktopPresetGuide {
   @State private showingUsage: boolean = false;
   @State private explanation: string = '';
   @State private examples: DesktopPresetGuideExample[] = [];
+  /** 分段页签 hover 的 tab id（WebUI `.tab:hover` 未选中也转 label-primary）。 */
+  @State private hoveredTab: string = '';
+  /** 关闭钮受控 hover 底（`.guideClose` / ghost hover = interactive-bg-hover）。 */
+  @State private closeHovered: boolean = false;
+
+  aboutToDisappear(): void {
+    this.hoveredTab = '';
+    this.closeHovered = false;
+  }
 
   aboutToAppear(): void {
     this.showingUsage = this.initialUsage;
@@ -65,14 +87,31 @@ export struct DesktopPresetGuide {
     return usage ? 'desktopPresetGuideUsage' : 'desktopPresetGuideExplanation';
   }
 
+  private tabId(usage: boolean): string {
+    return usage ? 'usage' : 'explanation';
+  }
+
   @Builder
   private GuideTab(usage: boolean) {
-    Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
-      { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key(this.tabKey(usage)).id(this.tabKey(usage)).defaultFocus(this.initialUsage === usage)
-      .height(32).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).borderRadius(Radius.S)
-      .backgroundColor(this.showingUsage === usage ? $r('app.color.workspace_selection') : Color.Transparent)
+    // WebUI SegmentedTabs `.tab`（SegmentedTabs.module.css:22-49）：34 高、0 12 内距、
+    // 14/20、radius-md(12)、未选中 label-secondary、选中 label-primary 500；
+    // 背景全透明，选中滑块由下面独立一层 indicator 画。自绘交互关掉系统 HoverEffect。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Text(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'))
+        .fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: SegmentedTabs `.tab` 14/20（W:SegmentedTabs.module.css:22-33）
+        .fontWeight(this.showingUsage === usage ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.showingUsage === usage || this.hoveredTab === this.tabId(usage) ?
+          $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+    }
+      .key(this.tabKey(usage)).id(this.tabKey(usage)).defaultFocus(this.initialUsage === usage).layoutWeight(1)
+      .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+      .backgroundColor(Color.Transparent)
       .accessibilitySelected(this.showingUsage === usage)
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => {
+        const id = this.tabId(usage);
+        if (hovered) { this.hoveredTab = id; } else if (this.hoveredTab === id) { this.hoveredTab = ''; }
+      })
       .onClick((): void => { this.showingUsage = usage; })
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || (event.keyCode !== KeyCode.KEYCODE_DPAD_LEFT &&
@@ -81,21 +120,27 @@ export struct DesktopPresetGuide {
         this.showingUsage = !usage;
         this.getUIContext().getFocusController().requestFocus(this.tabKey(!usage));
         return true;
-      }).hoverEffect(HoverEffect.Auto)
+      })
   }
 
   @Builder
   private Example(example: DesktopPresetGuideExample) {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
-        Text(example.title).fontSize(Fs.TITLE_S).fontWeight(FontWeight.Medium).flexShrink(1)
+        // WebUI 引导面板 h3 16/24/600（PresetGuideDialog.module.css:76-81,115-117）。
+        Text(example.title).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: 引导 h3 16/24（W:PresetGuideDialog.module.css:76-81）
+          .fontWeight(600).flexShrink(1)
+        // 用例标签：WebUI `<Tag tone="neutral">`（PresetGuideDialog.tsx:72-75；Tag.module.css:4-29）
+        // = 药丸 1/8、11/17/500、r999、bg-module-platform、label-secondary，12 icon + gap 4。
         Row({ space: 4 }) {
           Image($r('app.media.dsh_preset_guide_example')).width(12).height(12).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_preset_guide_example')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-        }.height(22).padding({ left: 8, right: 8 }).borderRadius(Radius.XS).backgroundColor($r('app.color.workspace_selection'))
+          Text($r('app.string.desktop_preset_guide_example')).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: Tag 药丸 11/17（W:Tag.module.css:4-14）
+            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+        }.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
+          .backgroundColor($r('app.color.composer_selector_fill'))
       }.width('100%')
-      MarkdownRenderer({ text: example.markdown })
+      MarkdownRenderer({ text: example.markdown, typography: PRESET_GUIDE_TYPOGRAPHY })
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -105,24 +150,46 @@ export struct DesktopPresetGuide {
         Row({ space: 16 }) {
           Text(this.presetName).key('desktopPresetGuideTitle').fontSize(Fs.TITLE_L).lineHeight(28)
             .fontWeight(600).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+          // WebUI `.guideClose`（PresetGuideDialog.module.css:43-50）：32×32、radius-md(12)、
+          // color label-tertiary；`dsh_dock_close` 图标 18，hover 底 interactive-bg-hover。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            Image($r('app.media.dsh_settings_close')).width(18).height(18).supportSvg2(true)
+            Image($r('app.media.dsh_dock_close')).width(18).height(18).supportSvg2(true)
+              .fillColor($r('sys.color.font_tertiary'))
               .draggable(false).accessibilityLevel('no')
           }.key('desktopPresetGuideClose').width(32).height(32).padding(0).borderRadius(Radius.M)
-            .accessibilityText($r('app.string.a11y_close_preset_guide')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+            .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .accessibilityText($r('app.string.a11y_close_preset_guide')).onClick(this.onClose)
+            .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
         }.width('100%')
         if (this.copy !== undefined) {
           Text(this.copy.intro).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
         }
       }.width('100%').padding({ top: 24, left: 28, right: 24, bottom: 20 })
-      Row({ space: 4 }) {
-        this.GuideTab(false)
-        this.GuideTab(true)
+      // WebUI SegmentedTabs `.tabs`（SegmentedTabs.module.css:1-20）：容器底 bg-module-platform、
+      // radius-lg(16)、padding 4；选中滑块 0.5 border-l3 + radius-md(12) + bg-layer-3，
+      // 两列等分（`.tab` flex:1）。独立 indicator 层不接指针。
+      Column() {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Row() {
+            Row().layoutWeight(1).height(34).borderRadius(Radius.M)
+              .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+              .backgroundColor($r('app.color.desktop_surface_layer3'))
+              .visibility(this.showingUsage ? Visibility.Hidden : Visibility.Visible)
+            Row().layoutWeight(1).height(34).borderRadius(Radius.M)
+              .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+              .backgroundColor($r('app.color.desktop_surface_layer3'))
+              .visibility(this.showingUsage ? Visibility.Visible : Visibility.Hidden)
+          }.width('100%').padding(4).hitTestBehavior(HitTestMode.None)
+          Row() {
+            this.GuideTab(false)
+            this.GuideTab(true)
+          }.width('100%').padding(4)
+        }.width('100%').borderRadius(Radius.L).backgroundColor($r('app.color.composer_selector_fill'))
       }.key('desktopPresetGuideTabs').width('100%').padding({ left: 28, right: 28, bottom: 22 })
         .accessibilityDescription($r('app.string.desktop_preset_guide_sections'))
       Stack({ alignContent: Alignment.TopStart }) {
         Scroll() {
-          MarkdownRenderer({ text: this.explanation }).padding({ left: 28, right: 24, bottom: 24 })
+          MarkdownRenderer({ text: this.explanation, typography: PRESET_GUIDE_TYPOGRAPHY }).padding({ left: 28, right: 24, bottom: 24 })
         }.key('desktopPresetGuideExplanationPage').width('100%').height('100%').scrollBar(BarState.Auto)
         .fadingEdge(true)
           .visibility(this.showingUsage ? Visibility.Hidden : Visibility.Visible)

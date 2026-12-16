@@ -64,8 +64,11 @@ function judge(text) {
   if (!/\.width\('100%'\)\.borderRadius\(Radius\.L\)\.clip\(true\)/.test(changes)) {
     problems.push('✗ 变更卡未取 r16 + overflow hidden 裁切（ChangedFiles.module.css:2）');
   }
-  if (!/\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/.test(changes)) {
-    problems.push('✗ 变更卡未取 0.5px border-l2 描边（ChangedFiles.module.css:2）');
+  if (!/private changesCardStroke\(summary: DesktopChangeSummary\): ResourceColor \{\s*return summary\.total === 1 \? \$r\('app\.color\.desktop_hairline_l1'\) : \$r\('app\.color\.desktop_hairline_l2'\);/.test(text)) {
+    problems.push('✗ 单文件变更卡外框未取 border-l1 / 多文件仍 border-l2（ChangedFiles.module.css:2-3）');
+  }
+  if (!/\.border\(\{ width: 0\.5, color: this\.changesCardStroke\(summary\) \}\)/.test(changes)) {
+    problems.push('✗ 变更卡外框未按单/多文件选择 border-l1/l2（ChangedFiles.module.css:2-3）');
   }
   if (!/\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer1'\)\)/.test(changes)) {
     problems.push('✗ 变更卡底色不是 bg-layer-1（ChangedFiles.module.css:2）');
@@ -199,7 +202,9 @@ if (process.argv.includes('--self-test')) {
     ['列切换重算', /if \(after !== before\) \{ this\.syncDeliveredLayout\(\); \}/, 'this.syncDeliveredLayout();', /按列模式切换才重算/],
     ['build 切片回退', /Column\(\{ space: 10 \}\) \{\s*ForEach\(this\.deliveredRows/, "Column({ space: 10 }) {\n        ForEach(this.artifacts?.files.slice(0, COLLAPSED_FILES) ?? [], (file: DesktopDeliveredFile): void => { this.Delivered(file) }, (file: DesktopDeliveredFile): string => file.id)\n        ForEach(this.deliveredRows", /build 仍在每次重算/],
     ['卡壳圆角裁切', /\.width\('100%'\)\.borderRadius\(Radius\.L\)\.clip\(true\)/, ".width('100%').padding(4).borderRadius(Radius.M)", /变更卡未取 r16/],
-    ['卡壳描边', /\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)\s*\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer1'\)\)/, ".border({ width: 0.5, color: $r('app.color.workspace_border') })\n    .backgroundColor($r('app.color.desktop_surface_layer1'))", /变更卡未取 0\.5px border-l2/],
+    ['卡壳描边', /\.border\(\{ width: 0\.5, color: this\.changesCardStroke\(summary\) \}\)/, ".border({ width: 0.5, color: $r('app.color.workspace_border') })", /变更卡外框未按单\/多文件/],
+    ['单文件外框 l1 回退 l2', /summary\.total === 1 \? \$r\('app\.color\.desktop_hairline_l1'\)/, "summary.total === 1 ? $r('app.color.desktop_hairline_l2')", /单文件变更卡外框未取 border-l1/],
+    ['多文件外框 l2 误改 l1', /: \$r\('app\.color\.desktop_hairline_l2'\);/, ": $r('app.color.desktop_hairline_l1');", /多文件仍 border-l2/],
     ['卡壳底色', /\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer1'\)\)\s*\}/, ".backgroundColor($r('app.color.workspace_panel'))\n  }", /变更卡底色/],
     ['头部 hover', /this\.hoverChangeHeader \? \$r\('app\.color\.desktop_card_fill_hover'\) : \$r\('app\.color\.desktop_card_fill'\)/, "$r('app.color.desktop_card_fill')", /变更头未取 card-fill/],
     ['列表顶线', /\.width\('100%'\)\.border\(\{ width: \{ top: 0\.5 \}, color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/, ".width('100%')", /顶部分隔线/],

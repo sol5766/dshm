@@ -6,6 +6,7 @@ import { DESKTOP_BROWSER_PROBLEM_CREDENTIALS, DESKTOP_BROWSER_PROBLEM_EMPTY,
   DesktopBrowserAddress, desktopBrowserAddress, workspaceBrowserRequest } from './DesktopBrowserAddress';
 import { DesktopBrowserHistory, desktopBrowserHistory, selectDesktopBrowserHistory, settleDesktopBrowserHistory,
   visitDesktopBrowserHistory } from './DesktopBrowserHistory';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 struct DesktopBrowserTool {
@@ -36,6 +37,9 @@ struct DesktopBrowserTool {
     }.key(this.nodeKey).width(28).height(28).padding(0).borderRadius(Radius.S)
       .backgroundColor(this.hovered && this.usable ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .hoverEffect(HoverEffect.None)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      // Visibility.Hidden 仍可能被 ArkUI 纳入 Tab 焦点序列；Go 只在 shown && usable 时可聚焦。
+      .focusable(this.shown && this.usable)
       .visibility(this.shown ? Visibility.Visible : Visibility.Hidden)
       .onHover((hovered: boolean): void => { this.hovered = hovered && this.usable; })
       .accessibilityText(this.label).enabled(this.usable).onClick(this.activate)
@@ -313,7 +317,7 @@ export struct DesktopBrowserPane {
             Text($r('app.string.desktop_browser_previous')).fontWeight(FontWeight.Medium)
             Text(this.savedAddress).fontSize(Fs.CAPTION).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
             Button($r('app.string.desktop_browser_restore'), { buttonStyle: ButtonStyleMode.NORMAL })
-              .key('desktopBrowserRestore').onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.Auto)
+              .key('desktopBrowserRestore').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.Auto)
           } else {
             Text($r('app.string.desktop_browser_start')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           }

@@ -631,7 +631,7 @@ struct DesktopPanelTeamTaskRow {
   }
 
   private dot(): ResourceColor {
-    if (this.task.blocked) { return $r('sys.color.warning'); }
+    if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }
     if (this.task.status === 'in_progress') { return $r('sys.color.brand'); }
     if (this.task.status === 'completed') { return $r('sys.color.font_primary'); }
     return $r('sys.color.font_tertiary');

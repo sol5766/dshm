@@ -1,5 +1,6 @@
 import { DesktopLogStage } from './DesktopLogExport';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -21,6 +22,11 @@ export struct DesktopSessionLogDialog {
     if (this.stage === DesktopLogStage.FAILED) { return this.problem; }
     if (this.stage === DesktopLogStage.CHOOSING) { return $r('app.string.desktop_log_choosing_description'); }
     return $r('app.string.desktop_log_preparing_description');
+  }
+
+  // WebUI dsh-session-log-export Dialog.tsx:35-44：关闭与标题栏关闭钮同义，均按发起会话 dismiss。
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(this.sessionId); });
   }
 
   build() {
@@ -54,5 +60,6 @@ export struct DesktopSessionLogDialog {
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText(this.title())
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

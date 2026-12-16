@@ -124,6 +124,14 @@ function inspect(files) {
   ok(/openExternalUrl\(this\.current \|\| this\.savedAddress\)/.test(pane), '外开逻辑保留');
   ok(/incognitoMode: true/.test(pane) && /\.onPermissionRequest\(/.test(pane),
     '浏览器内核行为保留（incognitoMode + 权限拒绝）');
+  ok(pane.includes("import { desktopFocusBox } from './DesktopFocus';"),
+    'BrowserPane 导入共享 desktopFocusBox');
+  ok(/\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\/\/ Visibility\.Hidden[\s\S]{0,80}?\.focusable\(this\.shown && this\.usable\)/.test(pane),
+    '工具钮接 focusBox/focusOnTouch(false)，且仅 shown && usable 可聚焦（Hidden Go 不进 Tab 序列）');
+  ok(/\.visibility\(this\.shown \? Visibility\.Visible : Visibility\.Hidden\)/.test(pane),
+    '工具钮 Visibility.Hidden 业务显隐保留');
+  ok(/Button\(\$r\('app\.string\.desktop_browser_restore'\)[\s\S]{0,260}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(pane),
+    '恢复按钮接 focusBox/focusOnTouch(false)');
 
   // ── ⑦ 资源真值（亮/暗） ──
   const expected = [
@@ -221,6 +229,15 @@ function runSelfTest() {
       const file = 'entry/src/main/resources/dark/element/desktop_surface_tokens.json';
       f.resources[file] = f.resources[file].replace(
         /("name":\s*"desktop_surface_layer1",\s*"value":\s*")#232324(")/, '$1#151517$2');
+    }],
+    ['工具钮丢 focusBox', (f) => {
+      f.pane = f.pane.replace(".focusBox(desktopFocusBox()).focusOnTouch(false)\n      // Visibility.Hidden", "// Visibility.Hidden");
+    }],
+    ['Go 丢 focusable 排除', (f) => {
+      f.pane = f.pane.replace("      .focusable(this.shown && this.usable)\n", "");
+    }],
+    ['工具钮丢 Hidden 显隐', (f) => {
+      f.pane = f.pane.replace(".visibility(this.shown ? Visibility.Visible : Visibility.Hidden)", ".visibility(Visibility.Visible)");
     }],
   ];
   let allRed = true;

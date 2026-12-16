@@ -102,12 +102,22 @@ export function desktopDockPresentation(layout: DesktopDockLayout, focus: number
 
 export function desktopDockResize(layout: DesktopDockLayout, width: number, fraction: number): DesktopDockLayout {
   return { panes: layout.panes, focus: layout.focus, expanded: layout.expanded, fullscreen: layout.fullscreen,
-    floats: layout.floats, focusedFloat: '', width: width, fraction: fraction };
+    floats: layout.floats, focusedFloat: '', width: width, fraction: desktopDockSplitFraction(fraction) };
 }
 
-/** dockkit `MIN_PANE_FRACTION`（engine/constraints.ts:13）：分栏任意一半的最小份额 0.12。 */
+/**
+ * 右坞嵌入层显式传 `minPaneFraction={0.2}`（dsh-client-ui-sidebar-right SidebarRight.tsx:366-368），
+ * resize 也按 0.2 夹取（stores.ts:518 `planResizeSplit(splitId, sizes, 0.2)`）。dockkit engine 的
+ * 通用 `MIN_PANE_FRACTION = 0.12`（engine/constraints.ts:13）不是右坞实际取值。
+ * 两栏总份额恒为 1，镜像上限 = 1 - 下限 = 0.8。
+ */
+export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0.2;
+export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 1 - DESKTOP_DOCK_MIN_PANE_FRACTION;
+
 export function desktopDockSplitFraction(fraction: number): number {
-  return Number.isFinite(fraction) ? Math.min(0.88, Math.max(0.12, fraction)) : 0.5;
+  return Number.isFinite(fraction)
+    ? Math.min(DESKTOP_DOCK_MAX_PANE_FRACTION, Math.max(DESKTOP_DOCK_MIN_PANE_FRACTION, fraction))
+    : 0.5;
 }
 
 export function desktopDockTab(layout: DesktopDockLayout, index: number = layout.focus): DesktopDockTab | undefined {

@@ -943,11 +943,11 @@ export struct DesktopConversationPane {
   private revealedTurn?: DesktopTranscriptTurn;
   private revealedLive: boolean = false;
   private readonly onHoverPointer: (hover: boolean) => void = (hover: boolean): void => {
-    this.hoverPointer = hover;
+    if (this.hoverPointer !== hover) { this.hoverPointer = hover; }
     if (!hover) {
-      this.hoveredRow = '';
+      if (this.hoveredRow !== '') { this.hoveredRow = ''; }
       // 指针离开窗口时把受控铺底一并清掉，避免触屏接管后仍留一块 hover 底。
-      this.hoveredControl = '';
+      if (this.hoveredControl !== '') { this.hoveredControl = ''; }
     }
   };
   private transcriptSource?: DesktopTranscriptItem[];
@@ -4371,7 +4371,7 @@ export struct DesktopConversationPane {
             (row.text ? this.conversationCopy.failedPrefix + row.text.trim().split('\n')[0] :
               this.conversationCopy.failed) : row.text || this.conversationCopy.completed)
             .fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(row.outcome === 'error' ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+            .fontColor(row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
           if (row.text && (row.outcome === 'error' || row.text.includes('\n'))) {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
               .rotate({ angle: this.expandedTeamCommands.includes(row.id) ? 180 : 0 }).accessibilityLevel('no')
@@ -4390,7 +4390,7 @@ export struct DesktopConversationPane {
           Text(row.text).fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 5)
             .fontFamily(this.typography.codeFamily)
             .wordBreak(WordBreak.BREAK_WORD).width('100%').copyOption(CopyOptions.LocalDevice)
-            .fontColor(row.outcome === 'error' ? $r('sys.color.warning') : $r('sys.color.font_primary'))
+            .fontColor(row.outcome === 'error' ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
         }.width('100%').constraintSize({ maxHeight: 260 }).align(Alignment.TopStart)
         .fadingEdge(true)
         .scrollable(ScrollDirection.Vertical).scrollBar(BarState.Auto)
@@ -4616,7 +4616,7 @@ export struct DesktopConversationPane {
       Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(22)
       Text(this.conversationCopy.disableTeamCost).fontSize(Fs.SECONDARY).lineHeight(22)
         .fontColor($r('sys.color.font_secondary'))
-      if (this.teamProblem) { Text(this.teamProblem).key('desktopTeamDisableError').fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.warning')) }
+      if (this.teamProblem) { Text(this.teamProblem).key('desktopTeamDisableError').fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_state_error_primary')) }
       Row({ space: 8 }) {
         Button(this.conversationCopy.cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTeamDisableCancel').defaultFocus(true)
@@ -5030,10 +5030,17 @@ export struct DesktopConversationPane {
     const flags = item.assistantBlocks === undefined && item.message?.reasoning ?
       `:${row.showReasoning}:${row.previewReasoning}` :
       item.process !== undefined ? `:${row.groupProcess}:${row.liveProcessDetail}` : '';
+    let referenceKey = '';
+    if (item.referenceLabels !== undefined) {
+      referenceKey = ':ref';
+      for (let i = 0; i < item.referenceLabels.length; i++) {
+        const label: string = item.referenceLabels[i];
+        referenceKey += ':' + label.length + ':' + label;
+      }
+    }
     return this.sessionId + ':' + row.key + flags + (item.process?.version ?? '') + (item.command?.completed ?? '') +
       (item.cordis === undefined ? '' : `:${item.cordis.resultSequence}:${item.cordis.state}:${item.cordis.superseded}`) +
-      (item.referenceLabels === undefined ? '' : JSON.stringify(item.referenceLabels)) +
-      (item.fileMentions === undefined ? '' : ':' + item.fileMentions.key);
+      referenceKey + (item.fileMentions === undefined ? '' : ':' + item.fileMentions.key);
   }
 
   private toggleTranscriptDetails(key: string): void {
@@ -5285,7 +5292,7 @@ export struct DesktopConversationPane {
         .onHover((active: boolean): void => { this.hoverRow(item.id, active); })
         .onTouch((event: TouchEvent): void => { this.revealRowOnTouch(item.id, event); })
         .parallelGesture(TapGesture().allowedTypes([SourceTool.Finger, SourceTool.Pen])
-          .onAction((): void => { this.touchedActionRow = item.id; }))
+          .onAction((): void => { if (this.touchedActionRow !== item.id) { this.touchedActionRow = item.id; } }))
     } else if (item.inheritedHistory === true) {
       // WebUI 的 MessageItem.module.css：.inheritedHistoryRow 是 gap 12、padding 2 0 20 的
       // 分隔行；.inheritedHistoryLabel 为 secondary/`24+delta` tertiary，图标 `14+delta`。底部 20 让分隔行不贴住下一条消息。
@@ -5790,7 +5797,9 @@ export struct DesktopConversationPane {
       this.revealRowOnTouch(item.id, event);
     })
     .parallelGesture(TapGesture().allowedTypes([SourceTool.Finger, SourceTool.Pen])
-      .onAction((): void => { if (item.speaker === Speaker.USER) { this.touchedActionRow = item.id; } }))
+      .onAction((): void => {
+        if (item.speaker === Speaker.USER && this.touchedActionRow !== item.id) { this.touchedActionRow = item.id; }
+      }))
   }
 
   /**
@@ -5799,13 +5808,16 @@ export struct DesktopConversationPane {
    * pointer reveals the tapped row so its actions stay reachable.
    */
   private hoverRow(id: string, active: boolean): void {
-    if (active) { this.hoveredRow = id; }
-    else if (this.hoveredRow === id) { this.hoveredRow = ''; }
+    if (active) {
+      if (this.hoveredRow !== id) { this.hoveredRow = id; }
+    } else if (this.hoveredRow === id) {
+      this.hoveredRow = '';
+    }
   }
 
   private revealRowOnTouch(id: string, event: TouchEvent): void {
     if (event.type === TouchType.Down && (event.source === SourceType.TouchScreen || event.sourceTool === SourceTool.Pen)) {
-      this.touchedActionRow = id;
+      if (this.touchedActionRow !== id) { this.touchedActionRow = id; }
     }
   }
 
@@ -5814,8 +5826,10 @@ export struct DesktopConversationPane {
       return;
     }
     if (event.source === SourceType.Mouse || event.sourceTool === SourceTool.MOUSE || event.sourceTool === SourceTool.TOUCHPAD) {
-      this.hoverPointer = true;
-      this.touchedActionRow = '';
+      // 每次指针移动都走这里：已是目标状态就不写 @State，避免根节点整棵树重算。
+      if (this.hoverPointer && this.touchedActionRow === '') { return; }
+      if (!this.hoverPointer) { this.hoverPointer = true; }
+      if (this.touchedActionRow !== '') { this.touchedActionRow = ''; }
     }
   }
 
@@ -6020,7 +6034,7 @@ export struct DesktopConversationPane {
    */
   private controlHover(id: string, hovered: boolean): void {
     if (hovered) {
-      this.hoveredControl = id;
+      if (this.hoveredControl !== id) { this.hoveredControl = id; }
     } else if (this.hoveredControl === id) {
       this.hoveredControl = '';
     }
@@ -7148,7 +7162,7 @@ export struct DesktopConversationPane {
           // `interactive-bg-hover` 铺底、12/18。多态合并行的分支与状态色保留，只把外观收成一颗 pill。
           Column({ space: 2 }) {
             Text(this.sendNoticeValue())
-              .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.warning')).width('100%')
+              .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).width('100%')
               .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
               .key('desktopComposerSendNotice')
             if (this.sendProblem.length > 0) {

@@ -33,6 +33,7 @@ export struct DesktopPiAiModelDiscovery {
   @State private query: string = '';
   @State private searchPending: boolean = false;
   @State private searchFailed: boolean = false;
+  @State private closeHovered: boolean = false;
   private active: boolean = false;
   private requestVersion: number = 0;
   private catalogVersion: number = 0;
@@ -263,9 +264,14 @@ export struct DesktopPiAiModelDiscovery {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_model_discover_title')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).draggable(false)
+            .accessibilityLevel('no')
         }.key('desktopModelDiscoveryClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closePicker(); }).hoverEffect(HoverEffect.Auto)
+          .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .accessibilityText($r('app.string.desktop_settings_close'))
+          .onClick((): void => { this.closePicker(); })
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
+          .hoverEffect(HoverEffect.None)
       }.width('100%')
       Text($r('app.string.desktop_model_discover_description')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
         .fontColor($r('sys.color.font_secondary'))

@@ -424,6 +424,7 @@ export struct IndexContent {
   @StorageProp('dshHostLaunchUrl') @Watch('connectDesktopSettings') private desktopHostUrl: string = '';
   @State private desktopSettingsEntry: boolean = false;
   @State private desktopSettingsVisible: boolean = false;
+  @State private settingsCloseHovered: boolean = false;
   private diagnosticsFocusEpoch: number = 0;
   @State private desktopShortcutOpen: boolean = false;
   @State private desktopShortcutReferenceKey: DesktopShortcutKey = EMPTY_DESKTOP_SHORTCUT;
@@ -2874,11 +2875,14 @@ export struct IndexContent {
                 .onClick((): void => { this.onOpenWebSettingsSection?.(this.nav.settingsSection); })
             }
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true)
+              Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
                 .draggable(false).accessibilityLevel('no')
             }.width(28).height(28).margin({ top: 20 }).padding(0).borderRadius(Radius.S)
+            .backgroundColor(this.settingsCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .focusOnTouch(false).key('desktopSettingsClose')
             .accessibilityText($r('app.string.desktop_settings_close'))
+            .onHover((hovered: boolean): void => { this.settingsCloseHovered = hovered; })
+            .hoverEffect(HoverEffect.None)
             .onClick((): void => this.closeDesktopSettings())
             if (this.desktopSettingsVisible && !this.desktopShortcutOpen) {
               Row() {

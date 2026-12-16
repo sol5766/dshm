@@ -272,7 +272,7 @@ export struct DesktopTrajectoryInspector {
         this.Code(this.raw(request.retry), 'desktopTraceRetryInfo')
       }
       if (request.problem) {
-        Text(request.problem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+        Text(request.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
       }
       if (request.result) {
         Button(request.purpose === 'compaction' ? $r('app.string.desktop_trace_compaction') :

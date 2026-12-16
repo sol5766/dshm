@@ -65,7 +65,7 @@ export struct DesktopRemoteConnection {
     // + :58-67 `.warning{13/20}`；底色对应原生 desktop_approval_warning_background，描边取 warning。
     Text(label).fontSize(Fs.COMPACT).lineHeight(20).width('100%').fontColor($r('sys.color.font_secondary'))
       .padding(12).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('sys.color.warning') })
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
       .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
 
@@ -86,7 +86,7 @@ export struct DesktopRemoteConnection {
           .fontColor($r('sys.color.font_secondary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('sys.color.warning') })
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
       .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
 

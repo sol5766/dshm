@@ -10,6 +10,10 @@
 //     由 design-platform.css:291/:446 state-error-primary 推导（亮 red-600 8% / 暗 red-400 8%）。
 //   - state-error-secondary：design-platform.css:292/:447 指向 static-red-400（:79/:165 rgb(242,90,90) = #F25A5A，亮暗同值）。
 //     消费点：dsh-client-ui-primitives/src/client/ansi.ts:50（ANSI 255,85,85）/ DesktopJobOutputText.ets outputColor。
+//   - state-warn-primary：design-platform.css:298/:453 指向 static-amber-500（:7/:93 rgb(245,158,11) = #F59E0B，亮暗同值）。
+//     消费点：StateDot.module.css:21-23 warning 态 / CordisRunRow、Tag、DiscoverSection 等图标、圆点、边框强调。
+//   - state-warn-label：design-platform.css:297/:452 指向 static-amber-600（:8/:94 rgb(221,134,41) = #DD8629，亮暗同值）。
+//     消费点：CordisRunRow 状态文本、ScheduleCatalogAction.metadataOverdue、PluginManagerPage 文案警告等文本警告。
 // 消费参考：Button.module.css:36-39 `.primary` color: var(--dsw-alias-label-primary-foreground)。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -38,6 +42,16 @@ const EXPECTED = [
     'design-platform.css:292,447 state-error-secondary = static-red-400（:79,:165 rgb(242,90,90) = #F25A5A，亮暗同值；ansi.ts:50）'],
   ['desktop_state_success_primary', '#22C55E', '#22C55E',
     'design-platform.css:294,449 state-success-primary = static-green-500（:36,:122 rgb(34,197,94) = #22C55E，亮暗同值；StateDot.module.css:17-19 done 态）'],
+  ['desktop_state_warn_primary', '#F59E0B', '#F59E0B',
+    'design-platform.css:298,453 state-warn-primary = static-amber-500（:7,:93 rgb(245,158,11) = #F59E0B，亮暗同值；StateDot.module.css:21-23 warning 态）'],
+  ['desktop_state_warn_label', '#DD8629', '#DD8629',
+    'design-platform.css:297,452 state-warn-label = static-amber-600（:8,:94 rgb(221,134,41) = #DD8629，亮暗同值；CordisRunRow.module.css:73 等文本警告）'],
+  ['appearance_selected_fill', '#EBEEF2', '#43454A',
+    'design-platform.css:191,346 appearance-selected-fill → button-ghost-active-fill（亮 neutral-bluish-100 rgb(235,238,242) = #EBEEF2 / 暗 neutral-bluish-750 rgb(67,69,74) = #43454A；AppearanceRow.module.css:57-60 主题卡选中底）'],
+  ['appearance_selected_border', '#61666B', '#979DA6',
+    'design-platform.css:192,347 appearance-selected-border（亮 neutral-bluish-700 rgb(97,102,107) = #61666B / 暗 neutral-bluish-500 rgb(151,157,166) = #979DA6；AppearanceRow.module.css:57-60 主题卡选中 0.5px 描边）'],
+  ['appearance_stepper_chip', '#BFFFFFFF', '#BF232324',
+    'FontSizeRow.module.css:125 箭头 chip 底 bg-layer-1 75%：亮 #FFFFFF 75%（alpha BF）/ 暗 design-platform.css:237 neutral-bluish-875 rgb(35,35,36) #232324 75%（alpha BF）'],
 ];
 
 function read(rel) {
@@ -120,6 +134,14 @@ function judge(texts) {
     if (occurrences !== 1) {
       problems.push(`✗ DesktopJobOutputText 引用 desktop_state_error_secondary 次数 ${occurrences} !== 1`);
     }
+    const warnPrimary = "case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');";
+    const warnSecondary = "case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');";
+    if (!job.includes(warnPrimary)) {
+      problems.push('✗ DesktopJobOutputText 的 state-warn-primary 未映射到 app.color.desktop_state_warn_primary');
+    }
+    if (!job.includes(warnSecondary)) {
+      problems.push('✗ DesktopJobOutputText 的 state-warn-secondary 应暂保持 sys.color.warning（warn-secondary 令牌未授权新增）');
+    }
   }
   return problems;
 }
@@ -154,7 +176,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS state-business-primary / label-primary-dimmed / label-primary-foreground / state-error-background / state-error-secondary / state-success-primary 令牌值与 base/dark 对称，DesktopJobOutputText 映射已更新');
+console.log('PASS state-business-primary / label-primary-dimmed / label-primary-foreground / state-error-background / state-error-secondary / state-success-primary / state-warn-primary / state-warn-label 令牌值与 base/dark 对称，DesktopJobOutputText 映射已更新');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
@@ -198,6 +220,36 @@ if (process.argv.includes('--self-test')) {
     ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-secondary)':", `// ${JOB_STALE_COMMENT}\n    case 'var(--dsw-alias-state-error-secondary)':`), /过时注释/],
     ['jobOutputText', (t) => `${t}\n// duplicate $r('app.color.desktop_state_error_secondary')`, /引用 desktop_state_error_secondary 次数/],
     ['jobOutputText', () => '', /缺少文件/],
+    // warn-primary / warn-label：错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_state_warn_primary', '#F59E0C'), /base desktop_state_warn_primary/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_warn_primary', '#F59E0C'), /dark desktop_state_warn_primary/],
+    ['baseColor', (t) => setColor(t, 'desktop_state_warn_label', '#DD862A'), /base desktop_state_warn_label/],
+    // 主题外观 / 字号步进器令牌：错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'appearance_selected_fill', '#EBEEF3'), /base appearance_selected_fill/],
+    ['darkColor', (t) => setColor(t, 'appearance_selected_fill', '#43454B'), /dark appearance_selected_fill/],
+    ['baseColor', (t) => dropColor(t, 'appearance_selected_fill'), /base appearance_selected_fill.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'appearance_selected_fill'), /dark appearance_selected_fill.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'appearance_selected_fill', '#EBEEF2'), /base appearance_selected_fill 同时在/],
+    ['baseColor', (t) => setColor(t, 'appearance_selected_border', '#61666C'), /base appearance_selected_border/],
+    ['darkColor', (t) => setColor(t, 'appearance_selected_border', '#979DA7'), /dark appearance_selected_border/],
+    ['baseColor', (t) => dropColor(t, 'appearance_selected_border'), /base appearance_selected_border.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'appearance_selected_border'), /dark appearance_selected_border.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'appearance_selected_border', '#61666B'), /base appearance_selected_border 同时在/],
+    ['baseColor', (t) => setColor(t, 'appearance_stepper_chip', '#FFFFFFBF'), /base appearance_stepper_chip/],
+    ['darkColor', (t) => setColor(t, 'appearance_stepper_chip', '#BF232325'), /dark appearance_stepper_chip/],
+    ['baseColor', (t) => dropColor(t, 'appearance_stepper_chip'), /base appearance_stepper_chip.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'appearance_stepper_chip'), /dark appearance_stepper_chip.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'appearance_stepper_chip', '#BFFFFFFF'), /base appearance_stepper_chip 同时在/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_warn_label', '#DD862A'), /dark desktop_state_warn_label/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_warn_primary'), /base desktop_state_warn_primary.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_warn_primary'), /dark desktop_state_warn_primary.*缺失/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_warn_label'), /base desktop_state_warn_label.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_warn_label'), /dark desktop_state_warn_label.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_warn_primary', '#F59E0B'), /base desktop_state_warn_primary 同时在/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_warn_label', '#DD8629'), /base desktop_state_warn_label 同时在/],
+    // DesktopJobOutputText：warn 主色回退旧色、次色误改新令牌
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');", "case 'var(--dsw-alias-state-warn-primary)': return $r('sys.color.warning');"), /state-warn-primary 未映射/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_primary');"), /state-warn-secondary 应暂保持/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

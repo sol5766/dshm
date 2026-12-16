@@ -6,7 +6,7 @@ import { CREDENTIALS_DESCRIBE_ENDPOINT, CREDENTIALS_UNSET_ENDPOINT, SETTINGS_CON
   SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
 import { dialogMaterial } from 'platform';
 import { DesktopHostActions, desktopHostProblem } from '../desktop/DesktopHostActions';
-import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_PANEL } from '../desktop/DesktopSurfaceTokens';
 
 export interface DesktopModelProviderRemovalTarget {
   provider: string;
@@ -102,6 +102,7 @@ export struct DesktopModelProviderRemoval {
   @State private busy: boolean = false;
   @State private problem: ResourceStr = '';
   @State private confirmHovered: boolean = false;
+  @State private closeHovered: boolean = false;
   private active: boolean = false;
   private finished: boolean = false;
   private dialogId: number = -1;
@@ -143,7 +144,7 @@ export struct DesktopModelProviderRemoval {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Confirmation(target, host); },
-        alignment: DialogAlignment.Center, width: this.dialogWidth(480), cornerRadius: 20, autoCancel: true, systemMaterial: material,
+        alignment: DialogAlignment.Center, width: this.dialogWidth(480), cornerRadius: DESKTOP_RADIUS_PANEL, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.desktop_settings_surface') : undefined,
         onWillDismiss: (action): void => { if (!this.busy) { action.dismiss(); } },
         onDidDisappear: (): void => {
@@ -200,11 +201,15 @@ export struct DesktopModelProviderRemoval {
         Text($r('app.string.desktop_model_provider_removal_title', target.label))
           .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 弹窗标题 16/24
           .fontWeight(FontWeight.Medium).layoutWeight(1)
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).draggable(false)
+            .accessibilityLevel('no')
         }.key('desktopModelProviderRemovalClose').width(28).height(28).padding(0).borderRadius(Radius.S)
+          .backgroundColor(this.closeHovered && !this.busy ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .accessibilityText($r('app.string.desktop_model_provider_removal_close'))
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
+          .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
+          .hoverEffect(HoverEffect.None)
       }.width('100%')
       Text(target.managedRef ? $r('app.string.desktop_model_provider_removal_description_with_key', target.label) :
         $r('app.string.desktop_model_provider_removal_description', target.label))

@@ -197,7 +197,7 @@ export struct SettingsPlugins {
           Text(this.installMsg)
             .fontSize(Fs.CAPTION)
             .fontColor(this.installPhase === 'done' ? $r('sys.color.confirm')
-              : this.installPhase === 'fail' ? $r('sys.color.warning')
+              : this.installPhase === 'fail' ? $r('app.color.desktop_state_error_primary')
                 : $r('sys.color.font_tertiary'))
             .width('100%')
         }
@@ -248,7 +248,7 @@ export struct SettingsPlugins {
           Text(this.compatMsg)
             .fontSize(Fs.CAPTION)
             .fontColor(this.compatPhase === 'done' ? $r('sys.color.confirm')
-              : this.compatPhase === 'fail' ? $r('sys.color.warning')
+              : this.compatPhase === 'fail' ? $r('app.color.desktop_state_error_primary')
                 : $r('sys.color.font_tertiary'))
             .width('100%')
         }

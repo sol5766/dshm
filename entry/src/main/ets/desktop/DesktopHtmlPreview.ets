@@ -209,7 +209,7 @@ export struct DesktopHtmlPreview {
         })
       if (this.problem) {
         Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(14)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(14)
       } else if (!this.loaded) {
         LoadingProgress().width(25).height(25)
       }

@@ -350,7 +350,7 @@ export struct DesktopCloudSyncSettings {
     if (this.view?.signedIn === true) {
       this.Fact(this.view?.displayName ?? '',
         $r('app.string.desktop_cloud_account_label', this.view?.accountLabel ?? ''),
-        this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('sys.color.confirm') : $r('sys.color.warning'))
+        this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))
       Button($r('app.string.desktop_cloud_signout'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto)
     } else {
@@ -366,7 +366,7 @@ export struct DesktopCloudSyncSettings {
     Column({ space: 6 }) {
       this.Fact(taskTitle(this.progress.task), this.progress.note, stageTitle(this.progress.stage))
       Progress({ value: progressRatio(this.progress) * 100, total: 100, type: ProgressType.Linear })
-        .width('100%').color(this.progress.failed > 0 ? $r('sys.color.warning') : $r('sys.color.confirm'))
+        .width('100%').color(this.progress.failed > 0 ? $r('app.color.desktop_state_warn_primary') : $r('sys.color.confirm'))
       Text($r('app.string.desktop_cloud_progress_counts', this.progress.succeeded, this.progress.failed,
         this.progress.skipped, this.progress.succeeded + this.progress.failed + this.progress.skipped,
         this.progress.total)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
@@ -383,7 +383,7 @@ export struct DesktopCloudSyncSettings {
       .accessibilityText($r('app.string.desktop_cloud_enable')).enabled(!this.busy && !this.running)
       .onChange((on: boolean): void => { this.setEnabled(on); })
     this.Fact($r('app.string.desktop_cloud_service'), this.view?.cloudText ?? '', this.view?.cloudBadge ?? '',
-      this.view?.cloudOk ? $r('sys.color.confirm') : $r('sys.color.warning'))
+      this.view?.cloudOk ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_upload'))
         .key('desktopCloudUpload').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
@@ -420,7 +420,7 @@ export struct DesktopCloudSyncSettings {
       } else {
         if (this.notice !== '') {
           Text(this.notice).key('desktopCloudNotice').fontSize(Fs.COMPACT).width('100%').padding(8).borderRadius(Radius.S)
-            .fontColor(this.noticeError ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+            .fontColor(this.noticeError ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
             .backgroundColor($r('app.color.workspace_panel'))
         }
         this.Account()

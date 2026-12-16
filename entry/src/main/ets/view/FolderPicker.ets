@@ -255,7 +255,7 @@ export struct FolderPicker {
           if (this.note.length > 0) {
             Text(this.note)
               .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.warning'))
+              .fontColor($r('app.color.desktop_state_warn_label'))
               .width('100%')
           }
 

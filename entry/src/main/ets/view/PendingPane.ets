@@ -356,7 +356,7 @@ export struct PendingPane {
       return $r('sys.color.alert');
     }
     if (risk === RiskLevel.ELEVATED) {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_warn_label');
     }
     return $r('sys.color.font_tertiary');
   }

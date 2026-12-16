@@ -28,7 +28,9 @@ const required = [
   [3, /this\.f\.openPiAiSheet\(PiAiSheetMode\.EDIT, route\)/],
   [4, /this\.onAddProvider\(\)/],
   [4, /this\.onEditProvider\(route\)/],
-  [5, /Button\('添加自定义模型 API'\)/],
+  // 入口已本地化为资源（base/element/string.json: desktop_settings_models_piai_add = "添加自定义模型 API"）；
+  // 锚定「资源化 Button + onAddProvider() 调用」两段，保留“添加 Provider 入口存在”的原意。
+  [5, /Button\(\$r\('app\.string\.desktop_settings_models_piai_add'\)\)/],
   [5, /this\.onAddProvider\(\)/],
   [5, /ForEach\(this\.piAiProviders,/],
   [5, /this\.onEditProvider\(p\.route\)/]

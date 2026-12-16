@@ -44,9 +44,9 @@ function statusLabel(status: DesktopWorkflowStatus): Resource {
 function dotColor(status: DesktopWorkflowStatus): Resource {
   switch (status) {
     case DesktopWorkflowStatus.COMPLETED: return $r('sys.color.font_tertiary');
-    case DesktopWorkflowStatus.FAILED: return $r('sys.color.warning');
+    case DesktopWorkflowStatus.FAILED: return $r('app.color.desktop_state_error_primary');
     case DesktopWorkflowStatus.CANCELLED:
-    case DesktopWorkflowStatus.INTERRUPTED: return $r('sys.color.alert');
+    case DesktopWorkflowStatus.INTERRUPTED: return $r('app.color.desktop_state_warn_primary');
     default: return $r('sys.color.font_tertiary');
   }
 }

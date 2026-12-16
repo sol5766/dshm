@@ -43,6 +43,7 @@ import type { DesktopHtmlFile } from './DesktopHtmlFile';
 import type { DesktopDocumentViewState } from './DesktopDocumentZoomModel';
 import type { DesktopNativePluginMenuItem } from './DesktopNativePluginSurface';
 import { DesktopDirectoryOpenButton } from './DesktopDirectoryOpenButton';
+import { desktopFocusBox } from './DesktopFocus';
 import { desktopFileContextDefaultLabel, desktopFileRevealError, desktopOpenInAppError, desktopOpenInAppTitle } from './DesktopOpenInApp';
 import { desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopDirectoryOpenTarget, DesktopOpenInAppOption } from './DesktopOpenInApp';
@@ -74,6 +75,12 @@ interface WorkspaceFileMenu {
   authorized: string;
   copyPath: string;
   offset: Position;
+}
+
+/** 每行 ForEach 键的缓存（键随行对象 + 当前查询串固化，行对象由导航器不可变创建）。 */
+interface FilesPaneRowKeyEntry {
+  query: string;
+  key: string;
 }
 
 interface DocumentOpenState {
@@ -108,6 +115,7 @@ const FILE_PATH_CONTROL = new RegExp('[\\x00-\\x1f\\x7f]');
 const FILE_PATH_SCHEME = new RegExp('^[A-Za-z][A-Za-z0-9+.-]*:');
 const FILE_PATH_DRIVE = new RegExp('^[A-Za-z]:[/\\\\]');
 const FILE_NAME_URL_SUFFIX = new RegExp('[?#].*$');
+const FILE_TRAILING_SLASH = new RegExp('/+$');
 
 function previewPathLeafStart(path: string): number {
   return Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
@@ -138,6 +146,18 @@ function nextNavigatorFocus(rows: DesktopFileNavigatorRow[], path: string | unde
   // 目录状态提示行与不可打开（other）行不可聚焦、不可选中（WebUI FileTree.tsx:264-272 的非按钮行）。
   while (next >= 0 && next < rows.length && (rows[next].note !== undefined || !rows[next].openable)) { next += down ? 1 : -1; }
   return next >= -1 && next < rows.length ? next : undefined;
+}
+
+/**
+ * 导航器快照是否与当前渲染内容逐字段一致（行/搜索命中/偏好/结果均按引用比较）。
+ * 相同则跳过 @State 赋值，避免无变化的整列表 ForEach 重新 diff。
+ */
+function sameDesktopFileNavigatorView(previous: DesktopFileNavigatorView, view: DesktopFileNavigatorView): boolean {
+  return previous.open === view.open && previous.width === view.width &&
+    previous.rows === view.rows && previous.matches === view.matches && previous.query === view.query &&
+    previous.preferences === view.preferences && previous.found === view.found && previous.searching === view.searching &&
+    previous.rootLoading === view.rootLoading && previous.rootTruncated === view.rootTruncated &&
+    previous.notice === view.notice && previous.searchNotice === view.searchNotice;
 }
 
 @Component
@@ -242,6 +262,13 @@ export struct DesktopFilesPane {
   private fileMenuRead?: RpcCancellation;
   private fileAssociationUnsubscribe?: () => void;
   private readonly navigatorScroller: Scroller = new Scroller();
+  /** 每行菜单目标按行对象缓存：同一条目在 hover/选中/菜单更新时不重复分配对象。 */
+  private readonly fileTargetCache: WeakMap<DesktopFileNavigatorRow, WorkspaceFileMenuTarget> = new WeakMap();
+  /** 每行 ForEach 键按行对象 + 查询串缓存：打开/宽度/搜索态更新时不再整列表重拼字符串。 */
+  private readonly rowKeyCache: WeakMap<DesktopFileNavigatorRow, FilesPaneRowKeyEntry> = new WeakMap();
+  private headerTargetKey: string = '';
+  private headerTargetValue?: WorkspaceFileMenuTarget = undefined;
+  private idleFileContextOptions?: ContextMenuOptions = undefined;
   private navigatorDragWidth: number = 0;
   private revealNavigatorPath: string = '';
   private active: boolean = false;
@@ -391,7 +418,7 @@ export struct DesktopFilesPane {
     if (previous.open !== view.open) { this.navigatorOpenRevision++; }
     if (!view.open) { this.navigatorFocusedRow = ''; }
     if (previous.query !== view.query) { this.hoveredFileRow = ''; }
-    this.navigatorView = view;
+    if (!sameDesktopFileNavigatorView(previous, view)) { this.navigatorView = view; }
     if (previous.query !== view.query || previous.found !== view.found) { this.emptyHintOpen = false; }
     const holding = this.navigatorBinding !== undefined && (view.open || !this.previewOnly);
     if (holding !== this.navigatorHolding) {
@@ -1147,7 +1174,7 @@ export struct DesktopFilesPane {
         .onFocus((): void => { this.searchTriggerFocused = true; })
         .onBlur((): void => { this.searchTriggerFocused = false; })
         .onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'settings' : ''; })
-        .focusOnTouch(false).onClick((): void => { this.toggleSearchSettings(); })
+        .focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.toggleSearchSettings(); })
         .bindPopup(this.searchSettingsOpen, { builder: this.SearchSettingsPopup(), placement: Placement.BottomLeft,
           enableArrow: false, focusable: true, autoCancel: true, mask: false,
           systemMaterial: desktopMenuOptions(Placement.BottomLeft).systemMaterial,
@@ -1179,7 +1206,7 @@ export struct DesktopFilesPane {
           $r('app.color.desktop_surface_hover') : Color.Transparent)
         .accessibilityText($r('app.string.desktop_file_results_hidden')).accessibilitySelected(this.navigatorView.preferences.showHidden)
         .onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'hidden' : ''; })
-        .focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); })
+        .focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.updateSearchPreferences({ showHidden: !this.navigatorView.preferences.showHidden }); })
         .hoverEffect(HoverEffect.None)
       if (this.navigatorView.query) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -1188,7 +1215,7 @@ export struct DesktopFilesPane {
         }.key('desktopFileSearchClear').width(24).height(24).padding(0).borderRadius(Radius.S)
           .backgroundColor(this.hoveredSearchTool === 'clear' ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .accessibilityText($r('app.string.desktop_file_results_clear')).focusOnTouch(false)
+          .accessibilityText($r('app.string.desktop_file_results_clear')).focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'clear' : ''; })
           .onClick((): void => {
             this.queueSearch('');
@@ -1216,7 +1243,8 @@ export struct DesktopFilesPane {
         Text($r('app.string.desktop_file_results_failed', this.navigatorView.searchNotice)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
         Button($r('app.string.desktop_file_results_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopFileSearchRetry').height(28).onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopFileSearchRetry').height(28).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.queueSearch(this.navigatorView.query, true); }).hoverEffect(HoverEffect.Auto)
       }.alignItems(HorizontalAlign.Start).width('100%').padding(8)
     } else if (this.navigatorView.found !== undefined) {
       // WebUI FilesBody.module.css:375-385 `.searchStatus{min-height:18;padding:2px 18px 0;color:tertiary}`
@@ -1232,7 +1260,7 @@ export struct DesktopFilesPane {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_file_search_info')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
             }.key('desktopFileSearchEmptyHint').width(26).height(26).padding(0).borderRadius(Radius.S)
-              .accessibilityText($r('app.string.desktop_file_results_hint_label')).focusOnTouch(false)
+              .accessibilityText($r('app.string.desktop_file_results_hint_label')).focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => { this.emptyHintOpen = !this.emptyHintOpen; })
               .bindPopup(this.emptyHintOpen, { builder: this.EmptyHintPopup(), placement: Placement.Bottom,
                 enableArrow: false, systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
@@ -1244,16 +1272,26 @@ export struct DesktopFilesPane {
   }
 
   private fileTarget(row: DesktopFileNavigatorRow): WorkspaceFileMenuTarget {
-    return { key: (row.spans === undefined ? 'tree:' : 'result:') + row.path,
+    const cached = this.fileTargetCache.get(row);
+    if (cached !== undefined) { return cached; }
+    const target: WorkspaceFileMenuTarget = { key: (row.spans === undefined ? 'tree:' : 'result:') + row.path,
       path: row.path, name: row.name, directory: row.directory };
+    this.fileTargetCache.set(row, target);
+    return target;
   }
 
   private headerFileTarget(): WorkspaceFileMenuTarget {
     const file = this.selected;
-    const root = this.fileRoot().replace(new RegExp('/+$'), '');
-    return file === undefined ?
-      { key: 'root', path: '.', name: root.slice(root.lastIndexOf('/') + 1) || this.fileRoot(), directory: true } :
+    const rawRoot = this.fileRoot();
+    const cacheKey = (file === undefined ? 'root\0' : 'file\0' + file.path + '\0' + file.name + '\0') + rawRoot;
+    if (this.headerTargetKey === cacheKey && this.headerTargetValue !== undefined) { return this.headerTargetValue; }
+    const root = rawRoot.replace(FILE_TRAILING_SLASH, '');
+    const target: WorkspaceFileMenuTarget = file === undefined ?
+      { key: 'root', path: '.', name: root.slice(root.lastIndexOf('/') + 1) || rawRoot, directory: true } :
       { key: 'preview', path: file.path, name: file.name, directory: false };
+    this.headerTargetKey = cacheKey;
+    this.headerTargetValue = target;
+    return target;
   }
 
   private previewHeadingPath(): string {
@@ -1464,11 +1502,16 @@ export struct DesktopFilesPane {
   }
 
   private fileContextOptions(key: string): ContextMenuOptions {
-    const options: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
     const visible = this.fileMenu;
     if (visible?.target.key !== key) {
-      return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS, systemMaterial: options.systemMaterial };
+      if (this.idleFileContextOptions === undefined) {
+        const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
+        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
+          systemMaterial: idle.systemMaterial };
+      }
+      return this.idleFileContextOptions;
     }
+    const options: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
     const serial = visible.serial;
     return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
       systemMaterial: options.systemMaterial, offset: visible.offset,
@@ -1742,7 +1785,7 @@ export struct DesktopFilesPane {
     Stack({ alignContent: Alignment.Start }) {
       Button(this.fileHeadingAccessibilityText(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .width('100%').height(FILE_HEADER_HEIGHT).padding(0).borderRadius(Radius.S).fontColor(Color.Transparent)
-        .focusable(true).tabIndex(0).focusOnTouch(false)
+        .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
         .key('desktopFileContextHeading-' + this.headerFileTarget().key)
         .accessibilityText(this.fileHeadingAccessibilityText())
         .onHover((hovered: boolean): void => { this.hoverPreviewPath(hovered); })
@@ -1845,7 +1888,7 @@ export struct DesktopFilesPane {
         .width('100%').height(FILE_ROW_HEIGHT).padding(0).fontColor(Color.Transparent)
         .borderRadius(Radius.M).backgroundColor(this.fileRowBackground(row))
         .accessibilityText(row.name).accessibilitySelected(row.openable && this.navigatorCurrent === row.path)
-        .focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusOnTouch(false)
+        .focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox()).focusOnTouch(false)
         .onFocus((): void => { this.navigatorFocusedRow = row.path; })
         .onBlur((): void => { if (this.navigatorFocusedRow === row.path) { this.navigatorFocusedRow = ''; } })
         .onMouse((event: MouseEvent): void => {
@@ -1903,9 +1946,15 @@ export struct DesktopFilesPane {
   }
 
   private rowKey(row: DesktopFileNavigatorRow): string {
-    const view = row.spans === undefined ? '' : this.navigatorView.query.trim() + ':';
+    const query = this.navigatorView.query;
+    const cached = this.rowKeyCache.get(row);
+    if (cached !== undefined && cached.query === query) { return cached.key; }
+    const view = row.spans === undefined ? '' : query.trim() + ':';
     const note = row.note === undefined ? '' : `:note:${row.note}:${row.noteText ?? ''}`;
-    return `${view}${row.path}:${row.depth}:${row.directory}:${row.openable}:${row.expanded}:${row.loading}${note}`;
+    const key = `${view}${row.path}:${row.depth}:${row.directory}:${row.openable}:${row.expanded}:${row.loading}${note}`;
+    const entry: FilesPaneRowKeyEntry = { query: query, key: key };
+    this.rowKeyCache.set(row, entry);
+    return key;
   }
 
   /** Button takes string or Resource, not the ResourceStr union a ternary produces. */
@@ -1917,6 +1966,7 @@ export struct DesktopFilesPane {
   private PreviewPager() {
     Row({ space: 6 }) {
       Button($r('app.string.desktop_files_prev'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(this.previewOffset > 1)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => {
           const row = this.selected;
           if (row !== undefined) {
@@ -1927,7 +1977,7 @@ export struct DesktopFilesPane {
         this.previewOffset + this.previewLines - 1) : $r('app.string.desktop_files_rows_empty'))
         .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
       Button($r('app.string.desktop_files_next'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .enabled(this.preview?.truncated === true && this.previewLines > 0).onClick((): void => {
+        .enabled(this.preview?.truncated === true && this.previewLines > 0).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
           const row = this.selected;
           if (row !== undefined) {
             this.loadPreview(row, this.previewOffset + this.previewLines);
@@ -1944,14 +1994,14 @@ export struct DesktopFilesPane {
         .key('desktopDelimitedProblem')
       Row({ space: 8 }) {
         Button($r('app.string.desktop_table_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopDelimitedRetry').onClick((): void => {
+          .key('desktopDelimitedRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
             if (this.selected !== undefined) { this.loadPreview(this.selected); }
           }).hoverEffect(HoverEffect.Auto)
         if (systemFallback && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
         } else if (systemFallback) {
           Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopWorkbookOpenSystem').onClick((): void => {
+            .key('desktopWorkbookOpenSystem').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
               if (this.selected !== undefined) { this.openSystem(this.selected); }
             }).hoverEffect(HoverEffect.Auto)
         }
@@ -1975,7 +2025,7 @@ export struct DesktopFilesPane {
             .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
           if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
             Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopFilePreviewRetry').onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto)
+              .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto)
           }
         }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (this.previewUnreachable) {
@@ -2041,6 +2091,7 @@ export struct DesktopFilesPane {
         DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
       } else {
         Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL }).margin(8)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => {
             const row = this.selected;
             if (row !== undefined) { this.openSystem(row); }
@@ -2188,6 +2239,7 @@ export struct DesktopFilesPane {
       Row({ space: 4 }) {
         if (this.selected !== undefined && !this.previewOnly) {
           Button('‹', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(32).padding(0)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.a11y_back_to_files')).onClick((): void => { this.closePreview(); }).hoverEffect(HoverEffect.Auto)
         }
         this.FileContextHeading()
@@ -2200,6 +2252,7 @@ export struct DesktopFilesPane {
             Button(this.sourceHtml ? $r('app.string.desktop_html_preview_source') :
               $r('app.string.desktop_html_preview_rendered'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopHtmlPreviewSource')
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .bindMenu([
                 {
                   value: $r('app.string.desktop_html_preview_rendered'),
@@ -2219,6 +2272,7 @@ export struct DesktopFilesPane {
              */
             Button(this.previewToggleLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopFilePreviewViewer')
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .bindMenu([
                 {
                   value: $r('app.string.desktop_files_preview'),
@@ -2232,7 +2286,7 @@ export struct DesktopFilesPane {
           }
           if ((this.workbook?.unsupported.length ?? 0) > 0) {
             Button($r('app.string.desktop_file_preview_system'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopWorkbookOpenSystem').onClick((): void => {
+              .key('desktopWorkbookOpenSystem').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
                 if (this.selected !== undefined) { this.openSystem(this.selected); }
               }).hoverEffect(HoverEffect.Auto)
           }
@@ -2241,6 +2295,7 @@ export struct DesktopFilesPane {
               Image(this.previewWrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
                 .width(15).height(15).supportSvg2(true).accessibilityLevel('no')
             }.key('desktopFilePreviewWrap').width(28).height(28).padding(0).borderRadius(Radius.S)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText($r('app.string.desktop_file_preview_wrap')).accessibilitySelected(this.previewWrap)
               .bindTips(this.previewWrap ? $r('app.string.desktop_markdown_code_unwrap') :
                 $r('app.string.desktop_markdown_code_wrap'), FILE_PREVIEW_TOOL_TIPS)
@@ -2249,6 +2304,7 @@ export struct DesktopFilesPane {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
           }.key('desktopFilePreviewReload').width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.previewLoading)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_file_preview_reload'))
             .bindTips($r('app.string.desktop_file_preview_reload'), FILE_PREVIEW_TOOL_TIPS).onClick((): void => {
               this.reloadPreview();
@@ -2259,6 +2315,7 @@ export struct DesktopFilesPane {
                 .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
             }.key('desktopFilePreviewNavigatorToggle').id(this.fileFocusId('desktopFilePreviewNavigatorToggle'))
               .width(28).height(28).padding(0).borderRadius(Radius.S).accessibilitySelected(this.navigatorView.open)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
                 $r('app.string.desktop_file_navigator_show'))
               .bindTips(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
@@ -2272,12 +2329,13 @@ export struct DesktopFilesPane {
               Image($r('app.media.dsh_workspace_search_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
             }.key('desktopFileSearchToggle').id(this.fileFocusId('desktopFileSearchToggle'))
               .width(28).height(28).padding(0).borderRadius(Radius.S)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText($r('app.string.desktop_file_results_placeholder'))
               .accessibilitySelected(this.searchBarOpen)
               .bindTips($r('app.string.desktop_file_results_placeholder'), FILE_PREVIEW_TOOL_TIPS)
               .onClick((): void => { this.toggleSearchBar(); }).hoverEffect(HoverEffect.Auto)
           }
-          Button($r('app.string.desktop_common_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
+          Button($r('app.string.desktop_common_refresh'), { buttonStyle: ButtonStyleMode.TEXTUAL }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
         }
         if (this.selected !== undefined && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-header' })
@@ -2289,6 +2347,7 @@ export struct DesktopFilesPane {
           Image($r('app.media.dsh_dock_close_fill')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(32).padding(0)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_files_close_panel')).onClick(this.onHide).hoverEffect(HoverEffect.Auto)
       }
       .height(38).padding({ left: 16, right: 6 }).width('100%')

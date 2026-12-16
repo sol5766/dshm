@@ -86,6 +86,20 @@ struct DesktopFontFamilyRow {
   private syncedOnce: boolean = false;
   /** 首次挂载同步期间不要清父组件草稿（防止 @Watch 早于 aboutToAppear 时误清）。 */
   private suppressDraftClear: boolean = true;
+  /**
+   * 字体族行当前可用宽度（vp）：宽屏（≥768，对应 WebUI `@media (max-width:767px)`）
+   * 文字列 + 240px 输入框并排；窄屏纵向堆叠、输入框占满。
+   */
+  @State private rowWidth: number = 0;
+
+  private wide(): boolean {
+    return this.rowWidth >= 768;
+  }
+
+  /** 宽屏：文字列占剩余宽度（总宽 - 240 输入框 - 8 间距）；窄屏：占满整行。 */
+  private textWidth(): number | string {
+    return this.wide() ? Math.max(0, this.rowWidth - 240 - 8) : '100%';
+  }
 
   aboutToAppear(): void {
     if (this.hasDraftSeed && this.seedGeneration === this.generation) {
@@ -317,15 +331,19 @@ struct DesktopFontFamilyRow {
   }
 
   build() {
-    Column({ space: 5 }) {
-      Text(this.label).fontSize(Fs.SECONDARY)
-      // E2 D-M8：说明 12/18 tertiary（FontFamilyRow.module.css:1 复用 FontSizeRow.module.css:46-51 .desc 的行文字档）。
-      Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+    Flex({ direction: this.wide() ? FlexDirection.Row : FlexDirection.Column,
+      alignItems: this.wide() ? ItemAlign.Center : ItemAlign.Start, justifyContent: FlexAlign.Start }) {
+      Column({ space: 4 }) {
+        Text(this.label).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI FontFamilyRow 标题 14/22
+        // E2 D-M8：说明 12/18 tertiary（FontFamilyRow.module.css:1 复用 FontSizeRow.module.css:46-51 .desc 的行文字档）。
+        Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+      }.width(this.textWidth()).alignItems(HorizontalAlign.Start).padding({ right: this.wide() ? 48 : 0 })
       TextInput({ text: $$this.draft, placeholder: this.placeholder })
         // E2 D-M14：输入框 32 高 / 0 8 内距 / r12 / 0.5 描边 / layer-1 底（Input.module.css:1-10 .wrap）。
         // 底色取报告 §0 的 layer-1 对应位 workspace_canvas（深色比 layer-1 深一档，原生无更近的 token）；
         // 单档 workspace_border ≈ border-l4 的下限，属报告「不建议改」的全局 token 缺口。
-        .key('desktopThemeField-' + this.field).width('100%').height(32).padding({ left: 8, right: 8 })
+        .key('desktopThemeField-' + this.field).width(this.wide() ? 240 : '100%').height(32).padding({ left: 8, right: 8 })
+        .margin(this.wide() ? { left: 8 } : { top: 8 })
         .borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_canvas')).maxLength(200)
         .fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)
@@ -333,8 +351,13 @@ struct DesktopFontFamilyRow {
         .onFocus((): void => { this.onFontInputFocus(); })
         .onBlur((): void => { this.onFontInputBlur(); })
         .onSubmit((_enter: EnterKeyType, event: SubmitEvent): void => { this.submit(event); })
-    // E2 D-M1：字体行自带 16/0 上下内距，与外观 / 字号行同节距（FontSizeRow.module.css:5-9 .row）。
-    }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 16 })
+    // E2 D-M1：字体行自带 16/0 上下内距 + 组内行底线 0.5 border-l2（FontSizeRow.module.css:5-11 .row；FontSettingsGroup.module.css:1-4）。
+    }.width('100%').padding({ top: 16, bottom: 16 })
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+      .onAreaChange((_previous: Area, area: Area): void => {
+        const width: number = Number(area.width);
+        if (width > 0 && width !== this.rowWidth) { this.rowWidth = width; }
+      })
   }
 }
 
@@ -368,6 +391,17 @@ export struct DesktopThemeSettings {
   private disposed: boolean = false;
   /** 本次挂载是否已经取过“页面关闭时失败”的恢复提示；取过就不再重复弹。 */
   private recoveriesRead: boolean = false;
+  /** 外观卡 hover 值（WebUI `.themeCube:hover:not(.selected)` → interactive-bg-hover）。 */
+  @State private appearanceHover: string = '';
+  /** 是否检测到可 hover 指针（鼠标/触控板）：无 hover 指针时步进箭头常显（WebUI `@media (hover:none)`）。 */
+  @State private hoverPointer: boolean = false;
+  /** 字号步进器 hover / focus-within 字段：二者之一为真时箭头显现。 */
+  @State private stepperHovered: string = '';
+  @State private stepperFocused: string = '';
+  /** 单个箭头 chip 的 hover 值（hover 时底从 layer1 75% 升为实色 layer-1）。 */
+  @State private hoveredStep: string = '';
+  /** 展开箭头 hover 底。 */
+  @State private expanderHovered: boolean = false;
 
   aboutToAppear(): void {
     this.hostGeneration = SessionHub.shared().settingWriteGeneration();
@@ -792,71 +826,140 @@ export struct DesktopThemeSettings {
     }
   }
 
+  /** 步进箭头是否可用（未到上下限且字段可写）。 */
+  private stepEnabled(spec: DesktopFontSizeSpec, delta: number): boolean {
+    return this.canWrite(spec.field) && (delta > 0 ? this.currentSize(spec) < spec.maximum :
+      this.currentSize(spec) > spec.minimum);
+  }
+
+  /** 单个步进箭头的稳定 key（hover 态按它区分）。 */
+  private stepKey(spec: DesktopFontSizeSpec, delta: number): string {
+    return spec.field + (delta > 0 ? '-increase' : '-decrease');
+  }
+
+  /**
+   * 箭头列不透明度：WebUI `.arrows{opacity:0}`，`.stepper:hover / :focus-within` 或
+   * `@media (hover:none)` 时为 1（FontSizeRow.module.css:90-111）。
+   * 无 hover 指针（触屏）常显；有 hover 指针时靠 hover/focus-within 显现，且不占行内布局。
+   */
+  private arrowsOpacity(spec: DesktopFontSizeSpec): number {
+    if (!this.hoverPointer) { return 1; }
+    return this.stepperHovered === spec.field || this.stepperFocused === spec.field ? 1 : 0;
+  }
+
   @Builder
   private AppearanceOption(value: string, icon: Resource) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column({ space: 4 }) {
         Image(icon).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
+        Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI AppearanceRow 14/22
+          .fontColor($r('sys.color.font_primary')).maxLines(1)
       }
     }
     .key('desktopThemeAppearance-' + value).layoutWeight(1)
-    .padding({ top: 20, bottom: 20, left: 32, right: 32 }).borderRadius(Radius.XL)
-    // E2 D-M1：未选中 0.5 l4；选中 bg-module-platform + border-selected
-    // （AppearanceRow.module.css:38、:55-58）。border-selected = neutral-bluish-400 = #ADB2B8，明暗两档同值。
-    .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor(this.appearanceValue() === value ? '#ADB2B8' : $r('app.color.workspace_border'))
-    .backgroundColor(this.appearanceValue() === value ? $r('app.color.composer_selector_fill') : Color.Transparent)
+    // WebUI `.themeCube`（AppearanceRow.module.css:32-49）：padding 20px 12px、radius-xl、14/22 primary；
+    // 默认底 bg-module-platform（composer_selector_fill）+ 0.5px 透明描边；hover 未选中态切 interactive-bg-hover。
+    .padding({ top: 20, bottom: 20, left: 12, right: 12 }).borderRadius(Radius.XL)
+    // `.selected`（AppearanceRow.module.css:57-60）：底 appearance-selected-fill、描边 appearance-selected-border
+    // （design-platform.css:191-192 / 346-347：亮 #EBEEF2/#61666B，暗 #43454A/#979DA6）。
+    .borderWidth(DESKTOP_HAIRLINE_BORDER)
+    .borderColor(this.appearanceValue() === value ? $r('app.color.appearance_selected_border') : Color.Transparent)
+    .backgroundColor(this.appearanceValue() === value ? $r('app.color.appearance_selected_fill') :
+      (this.appearanceHover === value && this.canWrite('preference') ?
+        $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill')))
     .accessibilityText(this.appearanceLabel(value)).accessibilitySelected(this.appearanceValue() === value)
     .enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)
-    .onClick((): void => { this.write('preference', value); }).hoverEffect(HoverEffect.Auto)
+    .onClick((): void => { this.write('preference', value); })
+    .hoverEffect(HoverEffect.None)
+    .onHover((hovered: boolean): void => {
+      if (hovered) { this.hoverPointer = true; }
+      this.appearanceHover = hovered ? value : (this.appearanceHover === value ? '' : this.appearanceHover);
+    })
   }
 
   @Builder
   private FontStep(spec: DesktopFontSizeSpec, delta: number) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(delta > 0 ? $r('app.media.dsh_queue_chevron_up_outline') :
-        $r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).draggable(false)
+        $r('app.media.dsh_queue_chevron_down_outline')).width(9).height(9).supportSvg2(true).draggable(false)
         .accessibilityLevel('no')
-    }.key('desktopThemeStep-' + spec.field + (delta > 0 ? '-increase' : '-decrease'))
-    // E2 D-H7：箭头 17×12、r4（FontSizeRow.module.css:116-126 .arrow）。
-    .width(17).height(12).padding(0).borderRadius(DESKTOP_RADIUS_XS).accessibilityText(this.sizeStepLabel(spec, delta))
-    .enabled(this.canWrite(spec.field) && (delta > 0 ? this.currentSize(spec) < spec.maximum :
-      this.currentSize(spec) > spec.minimum))
-    .onClick((): void => { this.step(spec, delta); }).hoverEffect(HoverEffect.Auto)
+        .fillColor(this.stepEnabled(spec, delta) ? $r('sys.color.font_primary') :
+          $r('app.color.desktop_surface_label_caption'))
+    }.key('desktopThemeStep-' + this.stepKey(spec, delta))
+    // FontSizeRow.module.css:116-139：箭头 chip 17×12、r4，底 = bg-layer-1 75%（appearance_stepper_chip），
+    // hover 升为实色 layer-1；禁用字色 label-caption。
+    .width(17).height(12).padding(0).borderRadius(DESKTOP_RADIUS_XS)
+    .backgroundColor(this.hoveredStep === this.stepKey(spec, delta) && this.stepEnabled(spec, delta) ?
+      $r('app.color.desktop_surface_layer1') : $r('app.color.appearance_stepper_chip'))
+    .accessibilityText(this.sizeStepLabel(spec, delta))
+    .enabled(this.stepEnabled(spec, delta))
+    .onClick((): void => { this.step(spec, delta); })
+    .hoverEffect(HoverEffect.None)
+    .onHover((hovered: boolean): void => {
+      if (hovered) { this.hoverPointer = true; }
+      const key: string = this.stepKey(spec, delta);
+      this.hoveredStep = hovered ? key : (this.hoveredStep === key ? '' : this.hoveredStep);
+    })
+    .onFocus((): void => { this.stepperFocused = spec.field; })
+    .onBlur((): void => {
+      if (this.stepperFocused === spec.field) { this.stepperFocused = ''; }
+    })
   }
 
   @Builder
   private SizeRow(spec: DesktopFontSizeSpec) {
     Row({ space: 8 }) {
-      Column({ space: 3 }) {
-        Text(this.sizeTitle(spec)).fontSize(Fs.SECONDARY)
+      // FontSizeRow.module.css:13-20 `.rowText{gap:4px;padding-right:48px}`。
+      Column({ space: 4 }) {
+        Text(this.sizeTitle(spec)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI FontSizeRow 标题 14/22
         // E2 D-M8：说明 12/18 tertiary（FontSizeRow.module.css:46-51 .desc）。
         Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Row({ space: 4 }) {
-        Text(String(this.currentSize(spec))).key('desktopThemeSize-' + spec.field).fontSize(Fs.SECONDARY).textAlign(TextAlign.Center)
-          .width(26)
-        // E2 D-H7：箭头列 gap 2（FontSizeRow.module.css:83-89 .arrows）。
-        Column({ space: 2 }) {
-          this.FontStep(spec, 1)
-          this.FontStep(spec, -1)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: 48 })
+      // `.control{gap:8px}`：步进器、单位、展开按钮间距 8（FontSizeRow.module.css:54-58）。
+      Row({ space: 8 }) {
+        // `.stepper`（FontSizeRow.module.css:60-69）：min-width 72、height 36、r12、bg-module-platform。
+        // 箭头列绝对定位在右侧 8px（`.arrows` right:8），不占行内布局。
+        Stack({ alignContent: Alignment.End }) {
+          Row() {
+            Text(String(this.currentSize(spec))).key('desktopThemeSize-' + spec.field)
+              .fontSize(Fs.SECONDARY).lineHeight(22).textAlign(TextAlign.Center) // token-exempt: WebUI 步进数值 14/22
+              .constraintSize({ minWidth: 18 })
+          }.width(72).justifyContent(FlexAlign.Center)
+          // E2 D-H7：箭头列 gap 2（FontSizeRow.module.css:90-95 .arrows）。
+          Column({ space: 2 }) {
+            this.FontStep(spec, 1)
+            this.FontStep(spec, -1)
+          }.margin({ right: 8 }).opacity(this.arrowsOpacity(spec))
+        }.width(72).height(36).constraintSize({ minWidth: 72 }).borderRadius(Radius.M)
+          // bg-module-platform（FontSizeRow.module.css:68）取等价令牌 composer_selector_fill。
+          .backgroundColor($r('app.color.composer_selector_fill'))
+          .onHover((hovered: boolean): void => {
+            if (hovered) { this.hoverPointer = true; }
+            this.stepperHovered = hovered ? spec.field :
+              (this.stepperHovered === spec.field ? '' : this.stepperHovered);
+          })
+        // `.unit`（FontSizeRow.module.css:80-84）：14/22 label-secondary。
+        Text(this.copy().sizeUnit).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 单位 14/22
+          .fontColor($r('sys.color.font_secondary'))
+        if (spec.field === DESKTOP_TEXT_SIZE.field) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
+              $r('app.media.dsh_queue_chevron_down_outline')).width(16).height(16).supportSvg2(true).draggable(false)
+              .accessibilityLevel('no').fillColor($r('sys.color.font_tertiary'))
+          // E2 D-H7：展开箭头 24×24、r4、label-tertiary、hover interactive-bg-hover（FontSizeRow.module.css:142-160）。
+          }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
+            .backgroundColor(this.expanderHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .accessibilityText(this.copy().moreFonts).accessibilitySelected(this.expanded)
+            .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.hoverPointer = true; }
+              this.expanderHovered = hovered;
+            })
         }
-      }.height(36).constraintSize({ minWidth: 72 }).justifyContent(FlexAlign.Center).borderRadius(Radius.M)
-        // E2 D-H7：步进器 36 / min72 / r12 + bg-module-platform（FontSizeRow.module.css:60-68 .stepper）；原生无该 token，取最接近的 composer_selector_fill。
-        .backgroundColor($r('app.color.composer_selector_fill'))
-      Text(this.copy().sizeUnit).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-      if (spec.field === DESKTOP_TEXT_SIZE.field) {
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
-            $r('app.media.dsh_queue_chevron_down_outline')).width(16).height(16).supportSvg2(true).draggable(false)
-            .accessibilityLevel('no')
-        // E2 D-H7：展开箭头 24×24、r4（FontSizeRow.module.css:142-151 .expander）。
-        }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
-        .accessibilityText(this.copy().moreFonts).accessibilitySelected(this.expanded)
-        .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
       }
-    // E2 D-M1：字号行自带 16/0 上下内距，与外观行成 32 节距（FontSizeRow.module.css:5-9 .row）。
+    // E2 D-M1：字号行 16/0 内距 + 行底 0.5 border-l2（FontSizeRow.module.css:5-11 .row）。
     }.width('100%').padding({ top: 16, bottom: 16 })
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
   }
 
   build() {
@@ -870,8 +973,9 @@ export struct DesktopThemeSettings {
             this.AppearanceOption('dark', $r('app.media.dsh_theme_dark_outline'))
             this.AppearanceOption('system', $r('app.media.dsh_theme_followsystem_outline'))
           }.width('100%').key('desktopThemeAppearance')
-        // E2 D-M1：外观组 16/0 上下内距（AppearanceRow.module.css:4-8 .group）。
+        // E2 D-M1：外观组 16/0 上下内距 + 组底 0.5 border-l2（AppearanceRow.module.css:3-11 .group）。
         }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 16, bottom: 16 })
+          .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
       }
       if (this.item(DESKTOP_TEXT_SIZE.field) !== undefined) {
         this.SizeRow(DESKTOP_TEXT_SIZE)

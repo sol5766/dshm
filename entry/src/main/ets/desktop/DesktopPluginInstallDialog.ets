@@ -1,12 +1,12 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
-import { KeyCode } from '@kit.InputKit';
 import { controlMaterial, copyText } from 'platform';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DESKTOP_PLUGIN_PROBLEM_CANCEL_UNCONFIRMED, DESKTOP_PLUGIN_PROBLEM_RESULT_UNCONFIRMED,
   DESKTOP_PLUGIN_PROBLEM_RESULT_UNRETAINED, DESKTOP_PLUGIN_PROBLEM_UNRECOGNIZED, DesktopPluginInstall } from './DesktopPluginInstall';
 import type { DesktopPluginInstallRun } from './DesktopPluginInstall';
 import { DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
+import { desktopDialogEscapeClose, desktopDialogPlainEscape } from './DesktopDialogKeyboard';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { Fs, Lh, Radius } from 'appstate';
 
@@ -69,22 +69,18 @@ export struct DesktopPluginInstallDialog {
     });
   }
 
-  private installPlainKey(event: KeyEvent): boolean {
-    return event.type === KeyType.Down && event.metaKey !== 1 && event.getModifierKeyState?.(['Ctrl']) !== true &&
-      event.getModifierKeyState?.(['Alt']) !== true && event.getModifierKeyState?.(['Shift']) !== true;
-  }
-
   private installInputEscape(event: KeyEvent): boolean {
-    if (event.keyCode !== KeyCode.KEYCODE_ESCAPE || this.installer.phase !== 'idle' || this.registryMenuOpen) {
-      return false;
-    }
-    if (!this.installPlainKey(event)) { return false; }
+    if (this.registryMenuOpen || !desktopDialogPlainEscape(event)) { return false; }
     // The IME can clear preview text before this same key reaches the dialog.
     if (this.inputComposing) { this.compositionEscapeTime = event.timestamp; }
     if (this.compositionEscapeTime === event.timestamp) { return false; }
-    event.stopPropagation();
-    this.onClose();
-    return true;
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
+  }
+
+  // WebUI PluginManagerPage.tsx:1476,1610：安装弹层在任意阶段 Escape 都走 onClose，菜单打开时先让菜单处理。
+  private dialogEscape(event: KeyEvent): boolean {
+    if (this.registryMenuOpen || this.compositionEscapeTime === event.timestamp) { return false; }
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
   }
 
   private phaseTitle(): Resource {
@@ -726,5 +722,6 @@ export struct DesktopPluginInstallDialog {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
     }.key('desktopPluginInstallDialog').width('100%').alignItems(HorizontalAlign.Start)
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

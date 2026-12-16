@@ -116,7 +116,7 @@ export struct FilePreviewPane {
             Text(this.resText2($r('app.string.preview_truncated'),
               formatBytes(this.preview!.text.length), formatBytes(this.preview!.size)))
               .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.warning'))
+              .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
           }
           Text(this.preview!.text)

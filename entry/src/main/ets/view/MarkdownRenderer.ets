@@ -184,6 +184,32 @@ interface MarkdownBlockStamp {
   assets: string;
   version: number;
 }
+
+/**
+ * 块树的纯派生事实（引用选区资格 / 复制去 mention 时的图片判定）。
+ *
+ * 按不可变块对象缓存（WeakMap）：流式解析冻结的前缀块对象在后续 chunk 直接命中，
+ * 只有尾部重解析的新对象才需要重新计算，避免每 chunk 两次递归全块扫描。
+ */
+interface MarkdownBlockFacts {
+  table: boolean;
+  openCode: boolean;
+  images: boolean;
+}
+
+/** `blockKey` 的派生键缓存；仅当位置/模式/预览代际/块版本未变时复用字符串。 */
+interface MarkdownBlockKeyMemo {
+  path: string;
+  index: number;
+  containerPath: string;
+  streaming: boolean;
+  scopeActive: boolean;
+  previewGeneration: number;
+  version: number;
+  lang: string;
+  closed: boolean;
+  key: string;
+}
 const TAG: string = 'dshm/markdown';
 const DETAIL_PREVIEW_EDGE: number = 2048;
 const TABLE_COLUMN_MIN: number = 100;
@@ -609,6 +635,17 @@ export struct MarkdownRenderer {
   private readonly blockStamps: Map<string, MarkdownBlockStamp> = new Map();
   /** 内嵌媒体（图片/脚注/行内公式）依赖的资源会话 + 目录；随 @Prop 变化，参与 key 指纹。 */
   private assetStamp: string = '';
+  /** 当前是否存在活动选区（onTextSelectionChange 上报）；仅活动时才调 clearTextSelection。 */
+  private quoteSelectionActive: boolean = false;
+  /** 按块对象索引的块树事实缓存（WeakMap：随块对象回收，不跨会话共享）。 */
+  private readonly blockFactsCache: WeakMap<MdBlock, MarkdownBlockFacts> = new WeakMap();
+  /** 顶层 `this.blocks` 汇总事实；同一数组引用（文本/模式未变）时直接复用。 */
+  private blockFactsBlocks?: MdBlock[] = undefined;
+  private blockFactsTop?: MarkdownBlockFacts = undefined;
+  /** 纯文本块分类缓存（只依赖块内容与 previewLinkFocusScope 是否为空）。 */
+  private readonly plainTextBlockCache: WeakMap<MdBlock, boolean> = new WeakMap();
+  /** `blockKey` 派生键缓存（按块对象；键输入变化即重算）。 */
+  private readonly blockKeyMemo: WeakMap<MdBlock, MarkdownBlockKeyMemo> = new WeakMap();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -646,7 +683,8 @@ export struct MarkdownRenderer {
       !this.text.startsWith(this.highlightedMarkdown)) {
       this.resetCodeHighlights();
     }
-    this.blocks = this.readMarkdownBlocks();
+    const blocks = this.readMarkdownBlocks();
+    if (blocks !== this.blocks) { this.blocks = blocks; }
     this.syncBlockStamps();
     this.pruneInlineImages();
     this.releaseFormulas();
@@ -692,12 +730,17 @@ export struct MarkdownRenderer {
 
   private refreshQuoteSelection(): void {
     if (!this.mounted) { return; }
-    this.selectionController?.clearTextSelection();
-    this.mentionSelections.clear();
-    this.selectedMentionRows = [];
+    // 没有活动选区时 clearTextSelection 是空操作：只在选区真的存在时清一次，
+    // 清完即回到 false，后续 chunk 不再重复调平台接口。
+    if (this.quoteSelectionActive) {
+      this.quoteSelectionActive = false;
+      this.selectionController?.clearTextSelection();
+    }
+    if (this.mentionSelections.size > 0) { this.mentionSelections.clear(); }
+    if (this.selectedMentionRows.length > 0) { this.selectedMentionRows = []; }
+    const facts = this.scanBlockFacts();
     const eligible = deviceInfo.sdkApiVersion >= 26 && this.quoteOwner.length > 0 &&
-      (this.blocks.length > 1 || this.hasBlock(this.blocks, (block: MdBlock): boolean => block.kind === MdBlockKind.TABLE)) &&
-      !this.hasBlock(this.blocks, (block: MdBlock): boolean => block.kind === MdBlockKind.CODE && !block.closed);
+      (this.blocks.length > 1 || facts.table) && !facts.openCode;
     if (eligible && this.selectionController === undefined) {
       try {
         this.selectionController = new SelectionContainerController();
@@ -705,12 +748,67 @@ export struct MarkdownRenderer {
         // The Text selection menu also works on devices without SelectionContainer.
       }
     }
-    this.crossBlockSelection = eligible && this.selectionController !== undefined;
+    const crossBlock = eligible && this.selectionController !== undefined;
+    if (this.crossBlockSelection !== crossBlock) { this.crossBlockSelection = crossBlock; }
   }
 
-  private hasBlock(blocks: MdBlock[], matches: (block: MdBlock) => boolean): boolean {
-    return blocks.some((block: MdBlock): boolean =>
-      matches(block) || (block.children !== undefined && this.hasBlock(block.children, matches)));
+  /** 顶层块集合汇总事实：同一 `this.blocks` 引用直接复用（文本/模式变化才会换数组）。 */
+  private scanBlockFacts(): MarkdownBlockFacts {
+    const cachedTop = this.blockFactsTop;
+    if (cachedTop !== undefined && this.blockFactsBlocks === this.blocks) { return cachedTop; }
+    let table = false;
+    let openCode = false;
+    let images = false;
+    for (const block of this.blocks) {
+      const facts = this.blockFacts(block);
+      if (facts.table) { table = true; }
+      if (facts.openCode) { openCode = true; }
+      if (facts.images) { images = true; }
+      if (table && openCode && images) { break; }
+    }
+    const top: MarkdownBlockFacts = { table: table, openCode: openCode, images: images };
+    this.blockFactsBlocks = this.blocks;
+    this.blockFactsTop = top;
+    return top;
+  }
+
+  /** 单块（含其 children 子树）的递归事实；按块对象 WeakMap 缓存，冻结前缀块 O(1) 命中。 */
+  private blockFacts(block: MdBlock): MarkdownBlockFacts {
+    const cached = this.blockFactsCache.get(block);
+    if (cached !== undefined) { return cached; }
+    const facts: MarkdownBlockFacts = {
+      table: block.kind === MdBlockKind.TABLE,
+      openCode: block.kind === MdBlockKind.CODE && !block.closed,
+      images: this.blockHasImages(block)
+    };
+    const children = block.children;
+    if (children !== undefined) {
+      for (const child of children) {
+        const childFacts = this.blockFacts(child);
+        if (childFacts.table) { facts.table = true; }
+        if (childFacts.openCode) { facts.openCode = true; }
+        if (childFacts.images) { facts.images = true; }
+        if (facts.table && facts.openCode && facts.images) { break; }
+      }
+    }
+    this.blockFactsCache.set(block, facts);
+    return facts;
+  }
+
+  /** 本块自身（正文 span + 表格单元格）是否含 Markdown 图片（不含 children）。 */
+  private blockHasImages(block: MdBlock): boolean {
+    if (this.hasMarkdownImages(block.spans)) { return true; }
+    const table = block.table;
+    if (table === undefined) { return false; }
+    for (const cell of table.header) {
+      if (this.hasMarkdownImages(cell.spans)) { return true; }
+    }
+    for (const row of table.rows) {
+      for (const cell of row) {
+        if (this.hasMarkdownImages(cell.spans)) { return true; }
+      }
+    }
+    return false;
   }
 
   private selectionOptions(): SelectionContainerOptions | undefined {
@@ -822,7 +920,10 @@ export struct MarkdownRenderer {
         }
         .key(this.quoteSourceKey + '-selection').width('100%').copyOption(CopyOptions.LocalDevice)
         .editMenuOptions(this.crossBlockQuoteMenu(this.quoteOwner))
-        .onTextSelectionChange((parts: string[]): void => { this.selectedMentionRows = parts; })
+        .onTextSelectionChange((parts: string[]): void => {
+          this.selectedMentionRows = parts;
+          this.quoteSelectionActive = parts.length > 0;
+        })
         .onWillCopy((selected: string): boolean => { return this.copyWithoutMentionGlyphs(selected); })
       } else {
         this.Blocks()
@@ -872,14 +973,24 @@ export struct MarkdownRenderer {
    * 与预览态链接覆盖层，所以继续走本组件的 `blockView`（键里带内容版本号）。
    */
   private plainTextBlock(block: MdBlock): boolean {
-    if (block.kind !== MdBlockKind.HEADING && block.kind !== MdBlockKind.PARAGRAPH) { return false; }
-    if (block.math !== undefined || block.table !== undefined || block.children !== undefined) { return false; }
     if (this.previewLinkFocusScope.length > 0) { return false; }
-    for (const span of block.spans) {
-      if (span.image !== undefined || span.math !== undefined || span.footnote !== undefined ||
-        span.footnoteReturn === true || span.code) { return false; }
+    const cached = this.plainTextBlockCache.get(block);
+    if (cached !== undefined) { return cached; }
+    let plain = block.kind === MdBlockKind.HEADING || block.kind === MdBlockKind.PARAGRAPH;
+    if (plain && (block.math !== undefined || block.table !== undefined || block.children !== undefined)) {
+      plain = false;
     }
-    return true;
+    if (plain) {
+      for (const span of block.spans) {
+        if (span.image !== undefined || span.math !== undefined || span.footnote !== undefined ||
+          span.footnoteReturn === true || span.code) {
+          plain = false;
+          break;
+        }
+      }
+    }
+    this.plainTextBlockCache.set(block, plain);
+    return plain;
   }
 
   /**
@@ -969,14 +1080,26 @@ export struct MarkdownRenderer {
    * 换 generation 时整块重挂是有意为之（与改动前一致）。
    */
   private blockKey(block: MdBlock, index: number, containerPath: string): string {
-    const path = this.blockPath(containerPath, index);
-    const mode = this.streaming ? '' : 'f:';
-    const generation = this.previewLinkFocusScope ? this.previewLinkGeneration + ':' : '';
-    const prefix = mode + generation + path + ':' + block.kind + ':' + this.blockStampVersion(path);
-    if (block.kind === MdBlockKind.CODE) {
-      return prefix + ':' + block.lang + (block.closed ? ':closed' : ':open');
+    const scopeActive = this.previewLinkFocusScope.length > 0;
+    const generation = scopeActive ? this.previewLinkGeneration : 0;
+    const cached = this.blockKeyMemo.get(block);
+    if (cached !== undefined && cached.index === index && cached.containerPath === containerPath &&
+      cached.streaming === this.streaming && cached.scopeActive === scopeActive &&
+      cached.previewGeneration === generation && cached.lang === block.lang && cached.closed === block.closed &&
+      cached.version === this.blockStampVersion(cached.path)) {
+      return cached.key;
     }
-    return prefix;
+    const path = this.blockPath(containerPath, index);
+    const version = this.blockStampVersion(path);
+    const mode = this.streaming ? '' : 'f:';
+    const generationPrefix = scopeActive ? generation + ':' : '';
+    const prefix = mode + generationPrefix + path + ':' + block.kind + ':' + version;
+    const key = block.kind === MdBlockKind.CODE ?
+      prefix + ':' + block.lang + (block.closed ? ':closed' : ':open') : prefix;
+    this.blockKeyMemo.set(block, { path: path, index: index, containerPath: containerPath,
+      streaming: this.streaming, scopeActive: scopeActive, previewGeneration: generation, version: version,
+      lang: block.lang, closed: block.closed, key: key });
+    return key;
   }
 
   private blockStampVersion(path: string): number {
@@ -1215,7 +1338,9 @@ export struct MarkdownRenderer {
   private releaseFormulas(): void {
     this.formulaLoads.clear();
     this.formulaForeground = undefined;
-    this.formulas?.forEach((formula: MarkdownRenderedFormula): void => {
+    const formulas = this.formulas;
+    if (formulas === undefined) { return; }
+    formulas.forEach((formula: MarkdownRenderedFormula): void => {
       formula.picture.release().catch((): void => {});
     });
     this.formulas = undefined;
@@ -1367,9 +1492,11 @@ export struct MarkdownRenderer {
 
   private clearInlineImageGeometry(): void {
     this.inlineGeometryGeneration++;
-    this.inlineGeometryTimers.forEach((timer: number): void => { clearTimeout(timer); });
-    this.inlineGeometryTimers.clear();
-    this.inlineDragAreas = undefined;
+    if (this.inlineGeometryTimers.size > 0) {
+      this.inlineGeometryTimers.forEach((timer: number): void => { clearTimeout(timer); });
+      this.inlineGeometryTimers.clear();
+    }
+    if (this.inlineDragAreas !== undefined) { this.inlineDragAreas = undefined; }
   }
 
   private collectImageDestinations(blocks: MdBlock[], destinations: Set<string>): void {
@@ -2056,11 +2183,7 @@ export struct MarkdownRenderer {
   }
 
   private copyWithoutMentionGlyphs(selected: string): boolean {
-    if (this.mentionSelections.size === 0 || this.hasBlock(this.blocks, (block: MdBlock): boolean =>
-      this.hasMarkdownImages(block.spans) || (block.table !== undefined &&
-        (block.table.header.some((cell: MdTableCell): boolean => this.hasMarkdownImages(cell.spans)) ||
-          block.table.rows.some((row: MdTableCell[]): boolean =>
-            row.some((cell: MdTableCell): boolean => this.hasMarkdownImages(cell.spans))))))) { return true; }
+    if (this.mentionSelections.size === 0 || this.scanBlockFacts().images) { return true; }
     const corrected = this.selectedWithoutMentionGlyphs(selected);
     if (corrected === selected) { return true; }
     if (corrected) { copyText(corrected); }
@@ -2435,7 +2558,7 @@ export struct MarkdownRenderer {
 
   private cancelMentionMenu(): void {
     this.mentionMenuSerial++;
-    this.mentionMenu = undefined;
+    if (this.mentionMenu !== undefined) { this.mentionMenu = undefined; }
     this.pendingMentionAction = undefined;
   }
 
@@ -2445,7 +2568,10 @@ export struct MarkdownRenderer {
     if (!this.mounted || host === undefined || !owner) { return; }
     this.cancelMentionMenu();
     const serial = this.mentionMenuSerial;
-    if (this.crossBlockSelection) { this.selectionController?.clearTextSelection(); }
+    if (this.crossBlockSelection) {
+      this.quoteSelectionActive = false;
+      this.selectionController?.clearTextSelection();
+    }
     else { this.quoteTextOptions.get(key)?.controller.closeSelectionMenu(); }
     const result = await host.call(WORKSPACE_FILES_STAT_ENDPOINT,
       { 'workspaceFileScopeId': owner, 'path': path }).catch((): undefined => undefined);
@@ -3324,6 +3450,7 @@ export struct MarkdownRenderer {
         const excerpt = this.selectedWithoutMentionGlyphs(selected).trim();
         if (this.crossBlockSelection && this.mayQuote(owner) && excerpt.length > 0 &&
           this.onQuote?.(owner, excerpt) === true) {
+          this.quoteSelectionActive = false;
           this.selectionController?.clearTextSelection();
         }
         return true;

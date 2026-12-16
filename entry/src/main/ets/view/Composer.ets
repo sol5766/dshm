@@ -205,7 +205,7 @@ export struct Composer {
         ? $r('app.string.composer_offline_queued', this.queuedCount)
         : $r('app.string.composer_offline'))
         .fontSize(Fs.CAPTION)
-        .fontColor($r('sys.color.warning'))
+        .fontColor($r('app.color.desktop_state_warn_label'))
         .layoutWeight(1)
     }
     .width('100%')

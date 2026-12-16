@@ -907,7 +907,7 @@ export struct ConversationPane {
 
             Text($r('app.string.message_pending_decide', this.pending.length))
               .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.warning'))
+              .fontColor($r('app.color.desktop_state_warn_label'))
               .layoutWeight(1)
           }
           .width('100%')

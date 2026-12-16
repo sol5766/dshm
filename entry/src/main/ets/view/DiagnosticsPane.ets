@@ -227,7 +227,7 @@ export struct DiagnosticsPane {
       if (this.report.versionAdvice.length > 0) {
         Text(this.report.versionAdvice)
           .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.warning'))
+          .fontColor($r('app.color.desktop_state_warn_label'))
           .width('100%')
       }
 
@@ -284,7 +284,7 @@ export struct DiagnosticsPane {
       return $r('sys.color.confirm');
     }
     if (this.report.versionVerdict === 'unverified') {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_warn_label');
     }
     if (this.report.versionVerdict === 'incompatible') {
       return $r('sys.color.alert');

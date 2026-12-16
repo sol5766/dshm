@@ -260,7 +260,7 @@ export struct PiAiProviderSheet {
       }
       if (!this.inline && this.mode === PiAiSheetMode.EDIT) {
         Button($r('app.string.settings_provider_delete')).width('100%').enabled(!this.busy && !this.discovering)
-          .backgroundColor($r('sys.color.background_secondary')).fontColor($r('sys.color.warning'))
+          .backgroundColor($r('sys.color.background_secondary')).fontColor($r('app.color.desktop_state_error_primary'))
           .onClick((): void => { this.onDelete(); })
       }
     }.width('100%').padding(this.fieldsPadding()).borderRadius(Radius.L)
@@ -657,7 +657,7 @@ export struct PiAiProviderSheet {
         // 读不到候选时**如实说明并禁用**，而不是给一个点了没用的下拉
         Text($r('app.string.settings_provider_no_protocol'))
           .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.warning'))
+          .fontColor($r('app.color.desktop_state_warn_label'))
           .width('100%')
       } else if (this.isInlineEdit()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {

@@ -1456,6 +1456,114 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-workspace-picker.mjs --self-test
 
+      # 2026-12-16（第 5 轮收尾）：第 5 轮新增的 12 条纯源码门禁，主跑 + 自检均为 rc=0，
+      # 登记进工作流；另将已修复自检锚点的 check-theme-locale-copy 一并登记并移出排除清单。
+      # 注：check-markdown-stream-performance / check-theme-locale-copy 需要 Node ≥ 22.13
+      # （stripTypeScriptTypes），本工作流 setup-node 为 24。
+      - name: 门禁 · check-dialog-escape（自定义对话框物理键盘 Escape 关闭 · 各弹层接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape.mjs
+
+      - name: 自检 · check-dialog-escape（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape.mjs --self-test
+
+      - name: 门禁 · check-dialog-visuals-2（对话框 / 引导 / 关闭钮 / 额度提示条 / 终端 / 交付物视觉 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-visuals-2.mjs
+
+      - name: 自检 · check-dialog-visuals-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-visuals-2.mjs --self-test
+
+      - name: 门禁 · check-files-pane-performance（文件面板大目录与预览切换性能不退化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane-performance.mjs
+
+      - name: 自检 · check-files-pane-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane-performance.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-2（键盘焦点环第二批接入 · 5 个目标文件）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-2.mjs
+
+      - name: 自检 · check-focus-ring-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-2.mjs --self-test
+
+      - name: 门禁 · check-markdown-stream-performance（流式 Markdown：无选区清理 / 块级缓存 / 派生键缓存）
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-stream-performance.mjs
+
+      - name: 自检 · check-markdown-stream-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-stream-performance.mjs --self-test
+
+      - name: 门禁 · check-plugins-pane-performance（PluginsPane 列表缩放与 hover 性能约束）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-performance.mjs
+
+      - name: 自检 · check-plugins-pane-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-performance.mjs --self-test
+
+      - name: 门禁 · check-preset-visuals-2（预设卡 Tag / 预设引导 SegmentedTabs 与排版 / 关闭钮与 hover）
+        if: ${{ !cancelled() }}
+        run: node tools/check-preset-visuals-2.mjs
+
+      - name: 自检 · check-preset-visuals-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-preset-visuals-2.mjs --self-test
+
+      - name: 门禁 · check-process-conversation-performance（ProcessPane / ConversationPane hover 隔离与行计算缓存）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-conversation-performance.mjs
+
+      - name: 自检 · check-process-conversation-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-conversation-performance.mjs --self-test
+
+      - name: 门禁 · check-settings-row-metrics（设置通用行度量与 PreferenceRow 装饰收口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-row-metrics.mjs
+
+      - name: 自检 · check-settings-row-metrics（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-row-metrics.mjs --self-test
+
+      - name: 门禁 · check-theme-permission-visuals（主题 / 字号 / 权限设置视觉 1:1 与令牌）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-permission-visuals.mjs
+
+      - name: 自检 · check-theme-permission-visuals（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-permission-visuals.mjs --self-test
+
+      - name: 门禁 · check-toast-visuals（Toast 图标色 / 入场动画 / 视口宽度约束 / 额度提示按钮）
+        if: ${{ !cancelled() }}
+        run: node tools/check-toast-visuals.mjs
+
+      - name: 自检 · check-toast-visuals（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-toast-visuals.mjs --self-test
+
+      - name: 门禁 · check-warn-tokens（state-warn-primary / state-warn-label 令牌值与使用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-warn-tokens.mjs
+
+      - name: 自检 · check-warn-tokens（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-warn-tokens.mjs --self-test
+
+      - name: 门禁 · check-theme-locale-copy（外观 / 字体段跟随应用内语言 · 八语字典与 builder 文案通路）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-locale-copy.mjs
+
+      - name: 自检 · check-theme-locale-copy（14 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-locale-copy.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

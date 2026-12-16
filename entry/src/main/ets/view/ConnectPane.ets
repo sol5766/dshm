@@ -275,7 +275,7 @@ export struct ConnectPane {
           Row()
             .width(Sp.S)
             .height(Sp.S)
-            .backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('sys.color.warning'))
+            .backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_primary'))
             .borderRadius(Radius.S)
           Column({ space: 2 }) {
             Text(h.name)

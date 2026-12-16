@@ -60,7 +60,7 @@ struct DesktopWorkspaceSearchResult {
   }
 
   private markerColor(): Resource {
-    if (this.marker() === 'pending') { return $r('sys.color.warning'); }
+    if (this.marker() === 'pending') { return $r('app.color.desktop_state_warn_primary'); }
     if (this.marker() === 'failed') { return $r('app.color.desktop_state_error_primary'); }
     return $r('sys.color.brand');
   }

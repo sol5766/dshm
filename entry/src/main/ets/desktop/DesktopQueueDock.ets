@@ -12,6 +12,7 @@ import { desktopFileTypeIcon } from './DesktopFileType';
 import { DesktopReferenceMessage } from './DesktopReferenceMessage';
 import { DesktopSkill, desktopMayHaveSkillReference } from './DesktopSkills';
 import { DESKTOP_TYPE_BODY_LINE } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 interface DesktopQueueDockRow {
   row: DesktopQueuedPrompt;
@@ -147,7 +148,7 @@ export struct DesktopQueueDock {
   private Action(icon: Resource, label: Resource, key: string, enabled: boolean, action: () => void) {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.Icon(icon)
-    }.key(key).width(28).height(28).padding(0).focusOnTouch(false)
+    }.key(key).width(28).height(28).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(label).enabled(enabled && !this.working).onClick(action)
       // QueueDock.module.css:234-238 `.action:hover:not(:disabled)` 取 interactive-bg-hover（desktop_surface_hover）。
       .backgroundColor(this.hoveredAction === key && enabled && !this.working ?
@@ -298,7 +299,7 @@ export struct DesktopQueueDock {
           }.width('100%')
         }.key('desktopQueueToggle').width('100%').height(36).padding({ left: 12, right: 12 })
           // `.header` 圆角 radius-md 12（QueueDock.module.css:72）。
-          .borderRadius(Radius.M).focusOnTouch(false).enabled(!this.interactionActive())
+          .borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.interactionActive())
           .accessibilityText($r('app.string.desktop_queue_count', this.rows.length))
           .accessibilityStateDescription(this.listVisible() ? $r('app.string.desktop_queue_expanded') :
             $r('app.string.desktop_queue_collapsed'))

@@ -415,7 +415,7 @@ export struct DesktopModelPicker {
     }.width('100%').padding(6)
     Text($r('app.string.desktop_model_team_hint'))
       .fontSize(Fs.COMPACT).padding(6).fontColor($r('sys.color.font_secondary'))
-    if (this.teamProblem) { Text(this.teamProblem).fontSize(Fs.CAPTION).padding(6).fontColor($r('sys.color.warning')) }
+    if (this.teamProblem) { Text(this.teamProblem).fontSize(Fs.CAPTION).padding(6).fontColor($r('app.color.desktop_state_error_primary')) }
   }
 
   @Builder

@@ -155,6 +155,8 @@ export struct SettingsModels {
 
   /** 展开的提供方（空 = 都收起） */
   @State expandedProvider: string = '';
+  /** 当前悬停的模型目录行（`provider/modelId`），只驱动 WebUI `.modelEntry:hover` 淡底 */
+  @State private hoveredCatalogRow: string = '';
   /** 候选模型过滤词 */
   @State candidateQuery: string = '';
   @State private expandedPiAiRetry: string = '';
@@ -409,11 +411,22 @@ export struct SettingsModels {
           }
           .key('desktopModelProviderCatalog-' + provider + '-' + m.modelId)
           .width('100%')
-          // E2 D-H8：目录行 0.5 l4 描边 + r16 + `padding:6px 6px 6px 12px`，无底色
-          // （W:ModelsSection.module.css:678-687 `.modelEntry`）。
+          // E2 D-H8：目录行 0.5 l4 描边 + r16 + `padding:6px 6px 6px 12px`（W:ModelsSection.module.css:678-687 `.modelEntry`）。
+          // 底色层级：当前模型行 = 选中实底 `workspace_selection`（压过悬停）；其余悬停 = `desktop_surface_hover`
+          // wash（W:ModelsSection.module.css:788-792 `.modelEntry:has(.modelSummary:hover)` = interactive-bg-hover）；静止透明。
           .padding({ left: 12, right: 6, top: 6, bottom: 6 })
           .borderRadius(Radius.L)
           .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l4'))
+          .backgroundColor(m.provider === this.selection.provider && m.modelId === this.selection.modelId ?
+            $r('app.color.workspace_selection') :
+            this.hoveredCatalogRow === provider + '/' + m.modelId ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => {
+            const rowKey: string = provider + '/' + m.modelId;
+            if (hovered) { this.hoveredCatalogRow = rowKey; }
+            else if (this.hoveredCatalogRow === rowKey) { this.hoveredCatalogRow = ''; }
+          })
           .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText($r('app.string.desktop_model_provider_models_row',
             m.modelName.length > 0 ? m.modelName : m.modelId,
@@ -793,7 +806,7 @@ export struct SettingsModels {
           }
         }
           .fontSize(Fs.CAPTION)
-          .fontColor(p.baseURL.length > 0 ? $r('sys.color.font_secondary') : $r('sys.color.warning'))
+          .fontColor(p.baseURL.length > 0 ? $r('sys.color.font_secondary') : $r('app.color.desktop_state_warn_label'))
           .width('100%')
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })

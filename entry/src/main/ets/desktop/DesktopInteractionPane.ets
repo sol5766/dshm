@@ -289,7 +289,7 @@ export struct DesktopInteractionPane {
   private PlanReview() {
     Column({ space: 10 }) {
       Row({ space: 7 }) {
-        Circle().width(7).height(7).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('sys.color.warning'))
+        Circle().width(7).height(7).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))
         Text($r('app.string.desktop_plan_review_heading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         Blank()
         Button($r('app.string.desktop_plan_review_preview'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -327,7 +327,7 @@ export struct DesktopInteractionPane {
       Row({ space: 8 }) {
         if (this.request?.questionError) {
           Text(this.request?.questionError ?? '').key('desktopPlanReviewError').layoutWeight(1)
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         } else { Blank() }
         Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
@@ -860,16 +860,16 @@ export struct DesktopInteractionPane {
       Column({ space: QUESTION_CARD_GAP }) {
         if (this.validation === 'unanswered') {
           Text($r('app.string.desktop_question_unanswered')).key('desktopQuestionUnanswered')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         } else if (this.validation === 'incomplete') {
           Text($r('app.string.desktop_question_incomplete')).key('desktopQuestionIncomplete')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         } else if (this.validation === 'unavailable') {
           Text($r('app.string.desktop_question_unavailable')).key('desktopQuestionUnavailable')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         } else if (this.request?.questionError) {
           Text(this.request?.questionError ?? '').key('desktopQuestionError')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         }
         this.QuestionReceipt()
         this.QuestionFooter(question)
@@ -886,7 +886,7 @@ export struct DesktopInteractionPane {
   private QuestionReceipt() {
     if (this.request?.questionReceipt === 'resubmit') {
       Text($r('app.string.desktop_question_receipt_resubmit')).key('desktopQuestionResubmit')
-        .width('100%').fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+        .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
     } else if (this.request?.questionReceipt !== undefined) {
       Text(this.request?.questionReceipt === 'sending' ? $r('app.string.desktop_question_receipt_sending') :
         this.request?.questionReceipt === 'sent' ? $r('app.string.desktop_question_receipt_sent') :
@@ -947,7 +947,7 @@ export struct DesktopInteractionPane {
         }
         if (this.request.approvalError) {
           Text(this.request.approvalError ?? '').key('desktopApprovalError')
-            .width('100%').padding({ left: 12, right: 12, top: 6 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            .width('100%').padding({ left: 12, right: 12, top: 6 }).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         }
       } else if (this.request?.applicationApproval !== undefined) {
         this.ApplicationApproval(this.request.applicationApproval)

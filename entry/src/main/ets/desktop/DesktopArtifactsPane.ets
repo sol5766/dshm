@@ -394,10 +394,16 @@ export struct DesktopArtifactsPane {
     Text(`−${deleted}`).fontSize(size).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_delete_count'))
   }
 
+  /** ChangedFiles.module.css:3 `.card[data-single='true']`：单文件卡外框 border-l1，多文件保持 border-l2。 */
+  private changesCardStroke(summary: DesktopChangeSummary): ResourceColor {
+    return summary.total === 1 ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2');
+  }
+
   @Builder
   private Changes(summary: DesktopChangeSummary) {
     Column() {
       // WebUI ChangedFiles.module.css:2 `.card`（0.5px border-l2、radius-lg 16、bg-layer-1、overflow hidden）、
+      // :3 单文件 `data-single` 外框 border-l1、
       // :4 `.header{height:60px;padding:8px 10px;gap:10;background:card-fill}`、:9 hover `card-fill-hover`、
       // :13 40×40 底板 `border-l1`、:15 `.title{13/20/500}`、:16 计数 10/16 tertiary、:47 chevron 14 → 头部定高 60、8·10 内边距、图标上底板。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -478,7 +484,7 @@ export struct DesktopArtifactsPane {
       }
     }
     .width('100%').borderRadius(Radius.L).clip(true)
-    .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+    .border({ width: 0.5, color: this.changesCardStroke(summary) })
     .backgroundColor($r('app.color.desktop_surface_layer1'))
   }
 

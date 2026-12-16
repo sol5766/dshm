@@ -377,12 +377,13 @@ export struct DesktopLanguagePreference {
       Row({ space: 8 }) {
         Column({ space: 4 }) {
           Text(this.title()).key('desktopLanguagePreferenceTitle').fontSize(Fs.SECONDARY)
+            .lineHeight(22) // token-exempt: LanguageRow.module.css:29-34 `.title` 14/22
             .fontColor($r('sys.color.font_primary')).width('100%')
           if (!this.writable()) {
             Text($r('app.string.desktop_transcript_readonly')).fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary')).width('100%')
           }
-        }.layoutWeight(1)
+        }.layoutWeight(1).padding({ right: 48 }) // W:LanguageRow.module.css:12-19 `.rowText{padding-right:48px}`
         if (this.item.userSet && this.writable()) {
           // WebUI 重置动作是 `<button>`：可 Tab 聚焦、Enter/Space 激活；12/18、brand 色、28 高命中区。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {

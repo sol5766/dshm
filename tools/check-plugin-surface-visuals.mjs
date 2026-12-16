@@ -71,8 +71,8 @@ function checkNoticeCard(source, label, anchor) {
   expect(body.length > 0, label + '：找不到 ' + anchor);
   expect(/Image\(\$r\('app\.media\.dsh_action_card_warning'\)\)/.test(body),
     label + '：提示条缺少 warning 图标（.notice > svg）');
-  expect(/fillColor\(\$r\('sys\.color\.warning'\)\)/.test(body),
-    label + '：提示条图标没有取 warn 语义色（.notice > svg{color:state-warn-primary}）');
+  expect(/fillColor\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(body),
+    label + '：提示条图标没有取 warn 语义色（.notice > svg{color:state-warn-primary} · desktop_state_warn_primary）');
   expect(/backgroundColor\(\$r\('app\.color\.desktop_approval_warning_background'\)\)/.test(body),
     label + '：提示条缺少 warn-tertiary 底色（desktop_approval_warning_background）');
   expect(/\.borderRadius\(Radius\.M\)/.test(body),
@@ -255,6 +255,8 @@ if (process.argv.includes('--self-test')) {
     mutate('compat', "$r('app.color.desktop_approval_warning_background')", "$r('app.color.workspace_panel')") : read(file));
   run('提示条改成裸文本外距', (file) => file === FILES.confirm ?
     mutate('confirm', 'padding({ left: 12, right: 12, top: 10, bottom: 10 })', 'padding(8)') : read(file));
+  run('提示条图标色回退 sys.color.warning', (file) => file === FILES.compat ?
+    mutate('compat', "$r('app.color.desktop_state_warn_primary')", "$r('sys.color.warning')") : read(file));
   run('详情页提示条不渲染', (file) => file === FILES.detail ?
     mutate('detail', 'if (this.hasPresentedNotice()) {', 'if (false) {') : read(file));
   run('索引源提示条底色回退', (file) => file === FILES.pane ?

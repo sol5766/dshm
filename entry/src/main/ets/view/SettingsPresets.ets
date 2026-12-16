@@ -107,6 +107,12 @@ export struct SettingsPresets {
   @State private hoveredPresetId: string = '';
   @State private savingDefault: boolean = false;
   @State private creatorHovered: boolean = false;
+  /** 卡脚帮助钮 hover / focus 的按钮 key：WebUI `.helpButton:hover` 墨色 tertiary→primary，
+   *  ghost 按钮 hover 底 interactive-bg-hover（`desktop_surface_hover`）。 */
+  @State private helpHoverKey: string = '';
+  @State private helpFocusKey: string = '';
+  /** 卡脚查看（浏览）图标钮 hover 的预设 id：WebUI `.iconButton:hover` 底 interactive-bg-hover + 墨色 primary。 */
+  @State private browseHoverId: string = '';
   @State private defaultProblem: ResourceStr = '';
   private viewerActive: boolean = false;
   private viewerRequest: number = 0;
@@ -128,6 +134,9 @@ export struct SettingsPresets {
     this.viewerRequest++;
     this.hoveredPresetId = '';
     this.creatorHovered = false;
+    this.helpHoverKey = '';
+    this.helpFocusKey = '';
+    this.browseHoverId = '';
     this.closePresetViewer();
   }
 
@@ -319,13 +328,29 @@ export struct SettingsPresets {
 
   @Builder
   private GuideAction(row: AgentPresetRow, usage: boolean) {
-    // WebUI `.helpButton`（AgentPresetSection.module.css:285-291）：12/18 tertiary、
-    // padding 5px 6px、min-height 28。
+    // WebUI `.helpButton`（AgentPresetSection.module.css:285-301）：12/18 tertiary、
+    // padding 5px 6px、min-height 28；`:hover` / `:focus-visible` 墨色转 label-primary，
+    // 且它是 ghost 按钮（Button.module.css `.ghost:hover`）叠加 interactive-bg-hover 底。
+    // 自绘 wash 必须显式关掉系统 HoverEffect（见 docs/PITFALLS.md 20261214 hover 条）。
     Button(usage ? $r('app.string.desktop_preset_guide_usage') : $r('app.string.desktop_preset_guide_explanation'),
       { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(this.guideActionId(row.id, usage)).id(this.guideActionId(row.id, usage)).fontSize(Fs.CAPTION)
       .padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(28).borderRadius(Radius.S)
-      .fontColor($r('sys.color.font_tertiary'))
+      .fontColor(this.helpHoverKey === this.guideActionId(row.id, usage) ||
+        this.helpFocusKey === this.guideActionId(row.id, usage) ?
+        $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+      .backgroundColor(this.helpHoverKey === this.guideActionId(row.id, usage) ?
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => {
+        const key = this.guideActionId(row.id, usage);
+        if (hovered) { this.helpHoverKey = key; } else if (this.helpHoverKey === key) { this.helpHoverKey = ''; }
+      })
+      .onFocus((): void => { this.helpFocusKey = this.guideActionId(row.id, usage); })
+      .onBlur((): void => {
+        const key = this.guideActionId(row.id, usage);
+        if (this.helpFocusKey === key) { this.helpFocusKey = ''; }
+      })
       .onClick((): void => { this.viewPresetGuide(row, usage); })
   }
 
@@ -543,11 +568,20 @@ export struct SettingsPresets {
             }
           }
           Blank()
+          // WebUI `.iconButton`（AgentPresetSection.module.css:303-323）：transparent、radius-sm、
+          // padding 6、墨色 label-tertiary；`:hover` 底 interactive-bg-hover（`.iconButton:hover`
+          // 写 bg-layer-1，按任务口径用同档 hover 底 `desktop_surface_hover`）+ 墨色 label-primary。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_preset_browse')).width(16).height(16).supportSvg2(true)
+              .fillColor(this.browseHoverId === p.id ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
               .draggable(false).accessibilityLevel('no')
           }.key('desktopPresetView-' + p.id).id('desktopPresetView-' + p.id)
             .width(28).height(28).borderRadius(Radius.S).padding(6)
+            .backgroundColor(this.browseHoverId === p.id ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.browseHoverId = p.id; } else if (this.browseHoverId === p.id) { this.browseHoverId = ''; }
+            })
             .accessibilityText($r('app.string.desktop_preset_view_action', this.presetLabel(p)))
             .onClick((): void => { this.viewPresetComposition(p); })
         }
@@ -615,16 +649,32 @@ export struct SettingsPresets {
               .backgroundColor($r('app.color.desktop_state_error_primary'))
           }
           if (p.isDefault) {
+            // WebUI `Tag tone="solid"`（AgentPresetSection.tsx:164-166；Tag.module.css:4-14,21-24）：
+            // 药丸 999、padding 1px 8px、11/17/500；底 label-primary、字 bg-layer-3。
+            // 保留 isDefault 语义与既有资源键（desktopViewer 用 inUse，旧列表沿用 default_badge）。
             Text(this.desktopViewer ? $r('app.string.desktop_preset_default_in_use') :
               $r('app.string.desktop_settings_presets_default_badge'))
-              .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
+              .fontSize(Fs.MICRO)
+              .lineHeight(17) // token-exempt: Tag 药丸 11/17（W:Tag.module.css:4-14）
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('app.color.desktop_surface_layer3'))
+              .padding({ left: 8, right: 8, top: 1, bottom: 1 })
+              .borderRadius(Radius.PILL)
+              .backgroundColor($r('sys.color.font_primary'))
           }
           if (!this.desktopViewer || !p.isDefault) {
+            // WebUI `Tag tone="outline"`（Tag.module.css:4-19）：同药丸度量 + 0.5 border-l4 + label-tertiary。
             Text(this.desktopViewer ? (this.desktopBuiltIn(p) ? $r('app.string.desktop_preset_group_built_in') :
               $r('app.string.desktop_preset_group_custom')) : (presetIsBundled(p) ?
               $r('app.string.desktop_settings_presets_bundled_badge') :
               $r('app.string.desktop_settings_presets_custom_badge')))
-              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+              .fontSize(Fs.MICRO)
+              .lineHeight(17) // token-exempt: Tag 药丸 11/17（W:Tag.module.css:4-19）
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_tertiary'))
+              .padding({ left: 8, right: 8, top: 1, bottom: 1 })
+              .borderRadius(Radius.PILL)
+              .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
           }
         }.layoutWeight(1).alignItems(VerticalAlign.Center)
         Text(p.id).fontSize(Fs.MICRO).lineHeight(21) // token-exempt: WebUI 预设 id 11/21 等宽（W:AgentPresetSection.module.css:256 的 .cardId）

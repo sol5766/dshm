@@ -6566,6 +6566,7 @@ struct WebApp {
         message: enable ? '下次切到后台时，运行中的会话可申请系统数据传输任务。系统可能显示通知。'
           : '下次切到后台时将不再申请系统数据传输任务，回复可能暂停或中断。',
         autoCancel: true,
+        systemMaterial: dialogMaterial(),
         cancel: (): void => { this.transferDialogOpen = false; },
         primaryButton: {
           value: '取消',

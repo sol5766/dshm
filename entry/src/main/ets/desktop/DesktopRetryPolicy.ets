@@ -309,7 +309,7 @@ export struct DesktopRetryPolicy {
         this.PolicyFields()
         if (this.currentChange().problem) {
           Text(this.warning()).key('desktopRetryPolicyValidation').fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.warning')).width('100%')
+            .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
         }
         if (this.document?.writable === true && !this.draftOnly) {
           Button($r('app.string.desktop_model_retry_save'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
@@ -327,7 +327,7 @@ export struct DesktopRetryPolicy {
       if (this.loading || this.saving) { LoadingProgress().width(20).height(20) }
       if (this.failure) {
         Text(this.failure).key('desktopRetryPolicyError').fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.warning')).width('100%')
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
         if (!this.loading && (this.conflict || this.document === undefined)) {
           Button($r('app.string.desktop_model_retry_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopRetryPolicyReload').onClick((): void => { this.load(); }).hoverEffect(HoverEffect.Auto)

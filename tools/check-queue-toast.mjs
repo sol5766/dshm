@@ -248,6 +248,17 @@ export function judge(sources) {
     problems.push(`${dimToken} 不得重复登记在 color.json（只放在 desktop_surface_tokens.json）`);
   }
 
+  /* ── 焦点环（第 5 轮第二批）：Action 与 header toggle 接共享 2px 内缩环 ── */
+  if (!queue.includes("import { desktopFocusBox } from './DesktopFocus';")) {
+    problems.push('QueueDock 未导入共享 desktopFocusBox');
+  }
+  if (!/\.key\(key\)\.width\(28\)\.height\(28\)\.padding\(0\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(queue)) {
+    problems.push('QueueDock Action 未接 focusBox/focusOnTouch(false)');
+  }
+  if (!/\.borderRadius\(Radius\.M\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\.enabled\(!this\.interactionActive\(\)\)/.test(queue)) {
+    problems.push('QueueDock header toggle 未接 focusBox/focusOnTouch(false)');
+  }
+
   return problems;
 }
 
@@ -323,7 +334,8 @@ function selfTest(sources) {
       'ui.px2vp(window.findWindow(name).getWindowProperties().windowRect.width)',
       '640')],
     ['Toast 淡出曲线回 Linear', () => mutate(sources, 'toast',
-      'curve: Curve.Ease', 'curve: Curve.Linear')],
+      'duration: DESKTOP_FEEDBACK_FADE_MS, curve: Curve.Ease }',
+      'duration: DESKTOP_FEEDBACK_FADE_MS, curve: Curve.Linear }')],
     ['toast_fill 亮档漂移', () => mutate(sources, 'baseColors',
       '"value": "#353638"', '"value": "#3A3B3D"')],
     ['toast_label 暗档漂移', () => mutate(sources, 'darkColors',
@@ -341,6 +353,12 @@ function selfTest(sources) {
     ['dimmed 暗档漂移', () => mutate(sources, 'darkSurface',
       '{ "name": "desktop_surface_label_primary_dimmed", "value": "#EBEEF2" }',
       '{ "name": "desktop_surface_label_primary_dimmed", "value": "#EBEEF3" }')],
+    ['Action 丢 focusBox', () => mutate(sources, 'queue',
+      '.key(key).width(28).height(28).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)',
+      '.key(key).width(28).height(28).padding(0).focusOnTouch(false)')],
+    ['header toggle 丢 focusBox', () => mutate(sources, 'queue',
+      '.borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.interactionActive())',
+      '.borderRadius(Radius.M).focusOnTouch(false).enabled(!this.interactionActive())')],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

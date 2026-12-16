@@ -6,6 +6,7 @@ import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMen
 import { allowsDesktopPermissionDefault, DESKTOP_FULL_ACCESS_PRESET } from './DesktopGeneralHostPreferences';
 import { desktopWorkspaceWriteUnavailable } from './DesktopSandboxCapacity';
 import type { DesktopPermissionDefaultOption, DesktopPermissionDefaultView } from './DesktopGeneralHostPreferences';
+import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 
 function optionLabel(option: DesktopPermissionDefaultOption): ResourceStr {
@@ -35,6 +36,8 @@ export struct DesktopPermissionDefault {
   @State private confirming: boolean = false;
   @State private acknowledged: boolean = false;
   @State private menuOpen: boolean = false;
+  /** 弹窗关闭钮 hover 底（Modal.module.css:117-121 interactive-bg-hover）。 */
+  @State private closeHovered: boolean = false;
   private active: boolean = false;
   private dialogId: number = -1;
   private dialogVersion: number = 0;
@@ -158,7 +161,7 @@ export struct DesktopPermissionDefault {
     try {
       const material = dialogMaterial();
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Confirmation(); },
-        alignment: DialogAlignment.Center, width: this.dialogWidth(440), cornerRadius: 16, autoCancel: true, systemMaterial: material,
+        alignment: DialogAlignment.Center, width: this.dialogWidth(440), cornerRadius: DESKTOP_RADIUS_PANEL, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.desktop_settings_surface') : undefined,
         onDidDisappear: (): void => {
           if (version === this.dialogVersion) {
@@ -178,36 +181,56 @@ export struct DesktopPermissionDefault {
 
   @Builder
   private Confirmation() {
-    Column({ space: 16 }) {
-      Row({ space: 8 }) {
-        Text($r('app.string.desktop_default_permission_confirm_title')).fontSize(Fs.TITLE_S).lineHeight(24)
-          .fontWeight(FontWeight.Medium)
-          .layoutWeight(1)
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_settings_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopDefaultPermissionRiskClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
-      Text($r('app.string.desktop_default_permission_confirm_description')).fontSize(Fs.SECONDARY).lineHeight(22)
-        .width('100%').fontColor($r('sys.color.font_secondary'))
-      Row({ space: 8 }) {
-        Checkbox({ name: 'desktop-default-permission', group: 'desktop-default-permission-risk' })
-          .key('desktopDefaultPermissionRiskAck').select(this.acknowledged)
-          .accessibilityText($r('app.string.desktop_default_permission_confirm_ack'))
-          .onChange((checked: boolean): void => { this.acknowledged = checked; })
-        Text($r('app.string.desktop_default_permission_confirm_ack')).fontSize(Fs.SECONDARY).layoutWeight(1)
-          .onClick((): void => { this.acknowledged = !this.acknowledged; })
-      }.width('100%')
+    // 共享 Modal 配方（Modal.module.css:33-48 `.dialog`：padding 0 0 24、radius-panel 28、gap 20；
+    // :70-100 header padding 22/24/12、标题 16/24/500 + 18 warning 图标 margin-top 3 + gap 8；
+    // :102-121 关闭钮 28×28 r8 label-secondary + hover interactive-bg-hover；
+    // :124-150 description 14/22 label-secondary 左右 24、header+body 间距 8；
+    // RiskConfirmation.module.css:28-54 勾选行 gap 6 / margin-top 16 / checkbox 14×14 / 14-20 secondary，
+    // 按钮 min-width 72 / 136）。
+    Column({ space: 0 }) {
+      Column({ space: 0 }) {
+        Row({ space: 8 }) {
+          Row({ space: 8 }) {
+            Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)
+              .margin({ top: 3 }).supportSvg2(true).draggable(false)
+              .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
+            Text($r('app.string.desktop_default_permission_confirm_title')).fontSize(Fs.TITLE_S).lineHeight(24)
+              .fontWeight(FontWeight.Medium).layoutWeight(1)
+          }.layoutWeight(1).alignItems(VerticalAlign.Top)
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+          }.key('desktopDefaultPermissionRiskClose').width(28).height(28).padding(0).borderRadius(Radius.S)
+            .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closeConfirmation(); })
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
+        }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
+        Text($r('app.string.desktop_default_permission_confirm_description')).fontSize(Fs.SECONDARY).lineHeight(22)
+          .width('100%').fontColor($r('sys.color.font_secondary'))
+          .padding({ left: 24, right: 24 }).margin({ top: 8 })
+        Row({ space: 6 }) {
+          Checkbox({ name: 'desktop-default-permission', group: 'desktop-default-permission-risk' })
+            .key('desktopDefaultPermissionRiskAck').select(this.acknowledged)
+            .width(14).height(14).padding(0).margin({ top: 3 })
+            .accessibilityText($r('app.string.desktop_default_permission_confirm_ack'))
+            .onChange((checked: boolean): void => { this.acknowledged = checked; })
+          Text($r('app.string.desktop_default_permission_confirm_ack')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI RiskConfirmation 14/20
+            .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
+            .onClick((): void => { this.acknowledged = !this.acknowledged; })
+        }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 24, right: 24 }).margin({ top: 16 })
+      }
       Row({ space: 8 }) {
         Button($r('app.string.desktop_default_permission_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
+          .constraintSize({ minWidth: 72 })
           .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_default_permission_confirm_enable'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopDefaultPermissionRiskConfirm').height(36).borderRadius(Radius.M)
+          .constraintSize({ minWidth: 136 })
           .enabled(this.acknowledged && this.writable && !this.saving)
           .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.Auto)
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.key('desktopDefaultPermissionRisk').width('100%').padding(24)
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 }).margin({ top: 20 })
+    }.key('desktopDefaultPermissionRisk').width('100%').padding({ bottom: 24 })
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
         event.stopPropagation();
@@ -217,10 +240,11 @@ export struct DesktopPermissionDefault {
   }
 
   build() {
-    // WebUI PermissionRow.module.css `.row{gap:8px}`：文字列与选择器间距 8px（非 12）。
+    // WebUI PermissionRow.module.css:3-18 `.row{padding:16px 0;border-bottom:0.5px solid border-l2}` + `.rowText{padding-right:48px}`；
+    // `.rowText` 与选择器间距 8px。
     Row({ space: 8 }) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_default_permission_title')).fontSize(Fs.SECONDARY).width('100%')
+        Text($r('app.string.desktop_default_permission_title')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%') // token-exempt: WebUI PermissionRow 标题 14/22
         // `.desc{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}`——说明行取 12/18 label-tertiary；
         // PermissionRow.tsx:85-92 的错误文案也复用 `.desc`（role=alert），不改成错误红。
         Text(this.problem || (this.currentModeUnavailable() ?
@@ -228,11 +252,11 @@ export struct DesktopPermissionDefault {
           $r('app.string.desktop_default_permission_description'))).fontSize(Fs.CAPTION).lineHeight(18)
           .key('desktopDefaultPermissionDescription').width('100%')
           .fontColor($r('sys.color.font_tertiary'))
-      }.layoutWeight(1)
-      // `.selector{height:36px;padding:0 14px;border-radius:var(--dsw-radius-md)}`：高 36、左右 14。
+      }.layoutWeight(1).padding({ right: 48 })
+      // `.selector{height:36px;padding:0 14px;border-radius:var(--dsw-radius-md);gap:12px}`：高 36、左右 14、内间距 12。
       Button({ type: ButtonType.Normal,
         buttonStyle: controlMaterial() === undefined ? ButtonStyleMode.TEXTUAL : ButtonStyleMode.NORMAL }) {
-        Row({ space: 8 }) {
+        Row({ space: 12 }) {
           Text(this.selectedLabel()).fontSize(Fs.SECONDARY)
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).accessibilityLevel('no')
         }
@@ -240,6 +264,7 @@ export struct DesktopPermissionDefault {
         .systemMaterial(controlMaterial()).enabled(this.canChooseDefault())
         .onClick((): void => { if (this.canChooseDefault()) { this.menuOpen = !this.menuOpen; } })
         .bindMenu(this.menuOpen, desktopSettingsChoiceMenu(this.choices()), this.menuOptions())
-    }.width('100%').constraintSize({ minHeight: 44 })
+    }.width('100%').padding({ top: 16, bottom: 16 })
+      .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
   }
 }

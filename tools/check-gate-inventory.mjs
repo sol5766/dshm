@@ -91,7 +91,6 @@ export const EXCLUDED = {
   'tools/check-sidebar-tab-id-guard.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-standard-run-code.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-store-readiness.mjs': '主跑 rc=1（当前树未通过）',
-  'tools/check-theme-locale-copy.mjs': '主跑 0、自检 rc=1（变异锚点失败）',
   'tools/check-theme-write-queue.mjs': '主跑 rc=1、自检 rc=1',
   'tools/check-toolchain-sign.mjs': '检查 gitignore 的 hostruntime resfile/toolchain 归档',
   'tools/check-two-project-parity.mjs': '需要项目参数（无 arg 时 rc=2）',

@@ -152,7 +152,7 @@ export struct DesktopCordisControl {
 
   private statusDot(row: DesktopCordisRow): ResourceColor {
     if (this.pending.has(row.id)) { return $r('sys.color.brand'); }
-    if (row.approval) { return $r('sys.color.warning'); }
+    if (row.approval) { return $r('app.color.desktop_state_warn_primary'); }
     if (row.status === 'failed' && row.target === this.selected(row)?.id) { return $r('sys.color.alert'); }
     if (row.running) {
       return this.packageOf(row, row.running)?.hasClient === true ? $r('sys.color.brand') : $r('sys.color.confirm');
@@ -316,7 +316,7 @@ export struct DesktopCordisControl {
         }
       }
       if (this.errors.get(row.id) || row.problem) {
-        Text(this.errors.get(row.id) || row.problem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+        Text(this.errors.get(row.id) || row.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
           .key('desktopCordisError-' + row.id)
       }
       if (row.running && row.running !== this.selected(row)?.id) {
@@ -336,7 +336,7 @@ export struct DesktopCordisControl {
       Scroll() {
         Column({ space: 6 }) {
           if (this.problem) {
-            Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+            Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
           }
           if (this.group(true).length > 0) {
             Text($r('app.string.desktop_cordis_group_current')).fontSize(Fs.CAPTION)

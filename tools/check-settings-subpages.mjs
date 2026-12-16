@@ -158,8 +158,35 @@ function judge(root) {
       expectMatch(t, rel, /style: BorderStyle\.Dashed, color: \$r\('app\.color\.desktop_hairline_l3'\)/,
         '新建卡 1px dashed border-l3（`.creatorButton`）', problems);
       expectMatch(t, rel,
-        /\.fontSize\(Fs\.CAPTION\)[\s\S]{0,80}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(28\)[\s\S]{0,120}?\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/,
-        '卡脚帮助钮 12/18 tertiary、6/5 内距、高 28（`.helpButton`）', problems);
+        /\.fontSize\(Fs\.CAPTION\)[\s\S]{0,80}?\.padding\(\{ left: 6, right: 6, top: 5, bottom: 5 \}\)\.height\(28\)\.borderRadius\(Radius\.S\)/,
+        '卡脚帮助钮 12/18 tertiary、6/5 内距、高 28、radius-sm（`.helpButton`）', problems);
+      expectMatch(t, rel,
+        /\.fontColor\(this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \|\|[\s\S]{0,160}?\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
+        '卡脚帮助钮 hover/focus 墨色 tertiary→primary（`.helpButton:hover` / `:focus-visible`）', problems);
+      expectMatch(t, rel,
+        /\.backgroundColor\(this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \?[\s\S]{0,120}?\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
+        '卡脚帮助钮 hover 底 interactive-bg-hover（ghost `.ghost:hover`）', problems);
+      expectMatch(t, rel,
+        /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*const key = this\.guideActionId\(row\.id, usage\);[\s\S]{0,420}?\.onFocus\(\(\): void => \{ this\.helpFocusKey = this\.guideActionId\(row\.id, usage\); \}\)[\s\S]{0,220}?\.onClick\(\(\): void => \{ this\.viewPresetGuide\(row, usage\); \}\)/,
+        '卡脚帮助钮显式 HoverEffect.None 且保留帮助点击', problems);
+      // 第 5 轮任务 18：默认 / 内置 / 自定义标签从裸 Text 换成 WebUI Tag 药丸。
+      expectMatch(t, rel,
+        /Text\(this\.desktopViewer \? \$r\('app\.string\.desktop_preset_default_in_use'\) :[\s\S]{0,80}?desktop_settings_presets_default_badge'\)\)[\s\S]{0,320}?\.fontSize\(Fs\.MICRO\)[\s\S]{0,80}?\.lineHeight\(17\)[\s\S]{0,120}?\.fontWeight\(FontWeight\.Medium\)[\s\S]{0,120}?\.fontColor\(\$r\('app\.color\.desktop_surface_layer3'\)\)[\s\S]{0,120}?\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)[\s\S]{0,120}?\.borderRadius\(Radius\.PILL\)[\s\S]{0,120}?\.backgroundColor\(\$r\('sys\.color\.font_primary'\)\)/,
+        '默认标签 Tag solid 药丸（底 label-primary、字 bg-layer-3、11/17/500、1/8、r999）', problems);
+      expectMatch(t, rel,
+        /desktop_preset_group_built_in'\)[\s\S]{0,600}?\.fontSize\(Fs\.MICRO\)[\s\S]{0,80}?\.lineHeight\(17\)[\s\S]{0,120}?\.fontWeight\(FontWeight\.Medium\)[\s\S]{0,120}?\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)[\s\S]{0,120}?\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)[\s\S]{0,120}?\.borderRadius\(Radius\.PILL\)[\s\S]{0,120}?\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+        '内置/自定义标签 Tag outline 药丸（0.5 border-l4 + label-tertiary）', problems);
+      expectAbsent(t, rel, /desktop_settings_presets_default_badge'\)\)\s*\n\s*\.fontSize\(Fs\.CAPTION\)/,
+        '旧裸 Text 默认标签（sys.color.brand）', problems);
+      expectMatch(t, rel, /if \(p\.isDefault\) \{/, 'isDefault 语义保留', problems);
+      expectMatch(t, rel, /if \(!this\.desktopViewer \|\| !p\.isDefault\) \{/, '旧列表双标签分支条件保留', problems);
+      expectMatch(t, rel,
+        /this\.browseHoverId === p\.id \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent/,
+        '查看（浏览）钮 hover 底 interactive-bg-hover（`.iconButton:hover`）', problems);
+      expectMatch(t, rel,
+        /\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
+        '查看（浏览）钮 hover 墨色 tertiary→primary（`.iconButton:hover`）', problems);
+      expectAbsent(t, rel, /HoverEffect\.Auto/, '预设页残留系统 HoverEffect.Auto 叠层', problems);
     }
   }
 
@@ -531,6 +558,22 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace("style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3')", "style: BorderStyle.Dashed, color: $r('app.color.workspace_border')") },
     { name: '预设帮助钮内距回 8', fileKey: 'settingsPresets',
       mutate: (s) => s.replace('.padding({ left: 6, right: 6, top: 5, bottom: 5 }).height(28)', '.padding({ left: 8, right: 8 }).height(28)') },
+    { name: '预设默认 Tag 药丸圆角回 8', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/(\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)\s*\n\s*\.borderRadius\(Radius\.)PILL(\)\s*\n\s*\.backgroundColor\(\$r\('sys\.color\.font_primary'\)\))/, '$1S$2') },
+    { name: '预设默认 Tag 字色回 label-primary', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/\.fontColor\(\$r\('app\.color\.desktop_surface_layer3'\)\)\s*\n(\s+\.padding\(\{ left: 8, right: 8, top: 1, bottom: 1 \}\)\s*\n\s+\.borderRadius\(Radius\.PILL\)\s*\n\s+\.backgroundColor\(\$r\('sys\.color\.font_primary'\)\))/, ".fontColor($r('sys.color.font_primary'))\n$1") },
+    { name: '预设 outline Tag 描边回 workspace_border', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/, ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.workspace_border') })") },
+    { name: '预设 outline Tag 字号回 12', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/(desktop_settings_presets_custom_badge'\)\)\)\s*\n\s+\.fontSize\(Fs\.)MICRO(\))/, '$1CAPTION$2') },
+    { name: '预设帮助钮 hover 底丢失', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/this\.helpHoverKey === this\.guideActionId\(row\.id, usage\) \?\s*\n\s+\$r\('app\.color\.desktop_surface_hover'\)/, "false ?\n        $r('app.color.desktop_surface_hover')") },
+    { name: '预设帮助钮残留 HoverEffect.Auto', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/(\.hoverEffect\(HoverEffect\.)None(\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*const key = this\.guideActionId)/, '$1Auto$2') },
+    { name: '预设查看钮 hover 底丢失', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/this\.browseHoverId === p\.id \? \$r\('app\.color\.desktop_surface_hover'\)/, "false ? $r('app.color.desktop_surface_hover')") },
+    { name: '预设查看钮 hover 墨色丢失', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace(/\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/, ".fillColor($r('sys.color.font_tertiary'))") },
     { name: '提供方卡静止内距回 12 全边', fileKey: 'settingsModels',
       mutate: (s) => s.replace('.padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.XL)', '.padding({ left: 12, right: 12, top: 12, bottom: 12 }).borderRadius(Radius.XL)') },
     { name: '提供方卡编辑态底回 layer2', fileKey: 'settingsModels',

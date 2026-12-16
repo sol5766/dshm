@@ -268,7 +268,7 @@ export struct DesktopPluginMarketDetail {
   private Notice(label: Resource) {
     Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-        .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+        .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
       Text(label).key('desktopPluginMarketDetailCompatibility').fontSize(Fs.CAPTION)
         .lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('sys.color.font_secondary')).layoutWeight(1)

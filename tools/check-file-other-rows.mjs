@@ -201,7 +201,7 @@ export function judge(files) {
     /\.accessibilityText\(row\.name\)\.accessibilitySelected\(row\.openable && this\.navigatorCurrent === row\.path\)/,
     'other 行不标记为当前无障碍选中');
   expect(problems, 'Pane.fileLine', fileLine,
-    /\.focusable\(row\.openable\)\.tabIndex\(row\.openable \? 0 : -1\)\.focusOnTouch\(false\)/,
+    /\.focusable\(row\.openable\)\.tabIndex\(row\.openable \? 0 : -1\)(?:\.focusBox\(desktopFocusBox\(\)\))?\.focusOnTouch\(false\)/,
     'other 行不可聚焦（focusable/tabIndex 随 openable）');
   expect(problems, 'Pane.fileLine', fileLine,
     /\.onClick\(\(\): void => \{\s*\n\s*this\.cancelFileMenu\(\);\s*\n\s*if \(!row\.openable\) \{ return; \}\s*\n\s*if \(row\.directory \|\| this\.onOpenFile === undefined\) \{ this\.select\(row\); \}/,
@@ -318,6 +318,12 @@ const MUTANTS = [
   ['不可打开行仍可聚焦', PANE,
     (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1)',
       '.focusable(true).tabIndex(0)')],
+  ['不可打开行删除 focusable 守卫', PANE,
+    (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1)',
+      '.tabIndex(row.openable ? 0 : -1)')],
+  ['不可打开行删除 tabIndex 守卫', PANE,
+    (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox())',
+      '.focusable(row.openable).focusBox(desktopFocusBox())')],
   ['不可打开行仍响应右键', PANE,
     (t) => t.replace('          if (row.openable) {\n            this.fileMenuMouse',
       '          if (row.openable || true) {\n            this.fileMenuMouse')],

@@ -28,6 +28,15 @@ interface DesktopProcessHeaderView {
   label: string;
 }
 
+interface DesktopProcessStepPresentation {
+  panels: Map<string, DesktopProcessQuestionPanel> | undefined;
+  question: boolean;
+  kind: ToolKind;
+  title: string;
+  summary: ResourceStr;
+  status: string;
+}
+
 const DESKTOP_PROCESS_BODY_MAX_HEIGHT: number = 400;
 const DESKTOP_PROCESS_LIVE_DETAIL_MAX_CHARS: number = 160;
 /** process-activity.ts:28-31 `LIVE_TOOL_DETAIL_KEYS` 顺序。 */
@@ -215,7 +224,10 @@ export struct DesktopProcessPane {
     (_callId: string, _x: number, _y: number, _width: number, _height: number): void => {};
   onFile: (path: string, name: string) => void = (_path: string, _name: string): void => {};
   onOpenQuestion: (id: string) => boolean = (_id: string): boolean => false;
-  @State private hoveredRow: string = '';
+  private stepPresentations: WeakMap<DesktopToolStep, DesktopProcessStepPresentation> =
+    new WeakMap<DesktopToolStep, DesktopProcessStepPresentation>();
+  private projectedKeySource: string[] | undefined = undefined;
+  private projectedKeySet: Set<string> = new Set<string>();
   @State private groupHovered: boolean = false;
   @State private groupFocused: boolean = false;
   @State private shimmerStep: number = -1;
@@ -238,6 +250,8 @@ export struct DesktopProcessPane {
   }
 
   onWillApplyTheme(_theme: Theme): void {
+    // 主题 / 资源配置刷新（含语言切换触发的页面资源重解析）后丢弃行派生文案缓存，下次按新语言重建。
+    this.stepPresentations = new WeakMap<DesktopToolStep, DesktopProcessStepPresentation>();
     if (this.shimmerMounted) {
       Promise.resolve().then((): void => { if (this.shimmerMounted) { this.refreshShimmerAppearance(); } });
     }
@@ -330,24 +344,18 @@ export struct DesktopProcessPane {
     return this.groupHovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
   }
 
-  /** WebUI DisclosureRow：行默认 label-tertiary，hover 才升到 secondary，100ms 过渡。 */
-  private rowInk(row: DesktopToolStep): ResourceColor {
-    return this.hoveredRow === row.id ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
+  /** 非 hover 基准墨色；行 hover 升档由 DesktopProcessStepRow 的局部状态承担，父层不再共享 hover 状态。 */
+  private rowInk(_row: DesktopToolStep): ResourceColor {
+    return $r('sys.color.font_tertiary');
   }
 
   /** 失败/中止的行由色泽表达状态，摘要不再追加可见状态词（ToolRow.module.css:166-173）。 */
   private summaryInk(row: DesktopToolStep): ResourceColor {
-    if (row.questionExit?.interrupted) { return $r('sys.color.warning'); }
+    if (row.questionExit?.interrupted) { return $r('app.color.desktop_state_warn_label'); }
     if (row.item.toolState === ToolState.FAILED || row.item.toolState === ToolState.REJECTED) {
       return $r('app.color.desktop_state_error_primary');
     }
     return this.rowInk(row);
-  }
-
-  /** 直接切状态：animateTo 逐帧重建整行会让 14px SVG 反复解码，指针在行间移动时闪。 */
-  private setRowHover(id: string, active: boolean): void {
-    const next = active ? id : '';
-    if (this.hoveredRow !== next) { this.hoveredRow = next; }
   }
 
   /** 状态词只留给读屏（ToolRow.tsx:461 的 visuallyHidden）。 */
@@ -361,28 +369,73 @@ export struct DesktopProcessPane {
     return $r('app.string.model_tool_state_success');
   }
 
-  private statusText(row: DesktopToolStep): string {
+  private resolveStatusText(row: DesktopToolStep): string {
     const manager = this.getUIContext().getHostContext()?.resourceManager;
     return manager === undefined ? '' : manager.getStringSync(this.stateResource(row).id);
   }
 
+  private statusText(row: DesktopToolStep): string {
+    return this.stepPresentation(row).status;
+  }
+
   private titleText(row: DesktopToolStep): string {
-    if (!this.structuredQuestion(row)) {
-      /*
-       * 原版 WebUI 的编辑行是「编辑 <文件名>」（对照读数：`编辑 qa-patch-webui.txt`）。
-       * `apply_patch` 的参数里没有文件路径，路径只能从补丁头解析，所以这里与摘要
-       * 共用同一份解析（`patchTargetPath`）；解析不到就退回工具名。
-       */
-      const kind = this.kind(row);
-      const target = kind === ToolKind.EDIT || kind === ToolKind.WRITE ? patchTargetPath(row.item.toolArgs) : '';
+    return this.stepPresentation(row).title;
+  }
+
+  /**
+   * 行级派生文案（标题 / 摘要 / 状态 / 类别 / 是否结构化提问）按行对象缓存：
+   * 同一轮构建里 titleText / structuredQuestion / stepSummaryOrBlank 会被读取多次，
+   * 且 toolSummaryOf / patchTargetPath 都是纯函数；只有 questionPanels 换引用或行对象换新时才重算。
+   */
+  private stepPresentation(row: DesktopToolStep): DesktopProcessStepPresentation {
+    const cached = this.stepPresentations.get(row);
+    if (cached !== undefined && cached.panels === this.questionPanels) { return cached; }
+    const panels = this.questionPanels;
+    const queued = panels?.get(row.id)?.queued;
+    const question = row.questionExit !== undefined || queued !== undefined;
+    const kind = toolKindOf(row.item.toolName);
+    let target = '';
+    let targetReady = false;
+    let title = row.item.toolName;
+    if (question) {
+      title = this.resourceText($r('app.string.desktop_question_tool_title'));
+    } else if (kind === ToolKind.EDIT || kind === ToolKind.WRITE) {
+      target = patchTargetPath(row.item.toolArgs);
+      targetReady = true;
       if (target.length > 0) {
         const label: string = this.kindLabel(ToolKind.EDIT);
-        return label.length > 0 ? label + ' ' + desktopFileName(target) : desktopFileName(target);
+        title = label.length > 0 ? label + ' ' + desktopFileName(target) : desktopFileName(target);
       }
-      return row.item.toolName;
     }
-    const manager = this.getUIContext().getHostContext()?.resourceManager;
-    return manager === undefined ? '' : manager.getStringSync($r('app.string.desktop_question_tool_title').id);
+    let summary: ResourceStr;
+    if (queued !== undefined) {
+      const answered = queued.answers.filter((answer: DesktopQuestionHistoryAnswer): boolean =>
+        answer.selected.length > 0 || (answer.custom ?? '') !== '').length;
+      summary = $r('app.string.desktop_question_tool_answered_count', answered, queued.answers.length);
+    } else if (row.questionExit === undefined) {
+      summary = toolSummaryOf(kind, row.item.toolArgs);
+    } else {
+      summary = row.questionExit.interrupted ? $r('app.string.desktop_question_tool_interrupted') :
+        $r('app.string.desktop_question_tool_cancelled');
+    }
+    if (typeof summary === 'string' && summary.length > 0) {
+      if (!targetReady) {
+        target = patchTargetPath(row.item.toolArgs);
+        targetReady = true;
+      }
+      if (target.length > 0 && summary === desktopFileName(target)) { summary = ''; }
+    }
+    const status = question ? '' : this.resolveStatusText(row);
+    const entry: DesktopProcessStepPresentation = {
+      panels: panels,
+      question: question,
+      kind: kind,
+      title: title,
+      summary: summary,
+      status: status
+    };
+    this.stepPresentations.set(row, entry);
+    return entry;
   }
 
   /** 类别名（与 ToolCard 的徽标同一个资源键，语言随系统）。 */
@@ -508,7 +561,7 @@ export struct DesktopProcessPane {
     return manager === undefined ? '' : manager.getStringSync(resource.id, first);
   }
 
-  private kind(row: DesktopToolStep): ToolKind { return toolKindOf(row.item.toolName); }
+  private kind(row: DesktopToolStep): ToolKind { return this.stepPresentation(row).kind; }
 
   /** ChatGroupSeat.tsx:40-56 PROCESS_ICONS：类别 → leading 图标（复用既有随包媒体资产）。 */
   private processIcon(activity: string): Resource {
@@ -541,31 +594,16 @@ export struct DesktopProcessPane {
     return $r('app.media.dsh_file_type_markdown');
   }
 
-  private stepSummary(row: DesktopToolStep): ResourceStr {
-    const queued = this.questionPanels?.get(row.id)?.queued;
-    if (queued !== undefined) {
-      const answered = queued.answers.filter((answer: DesktopQuestionHistoryAnswer): boolean =>
-        answer.selected.length > 0 || (answer.custom ?? '') !== '').length;
-      return $r('app.string.desktop_question_tool_answered_count', answered, queued.answers.length);
-    }
-    if (row.questionExit === undefined) { return toolSummaryOf(this.kind(row), row.item.toolArgs); }
-    return row.questionExit.interrupted ? $r('app.string.desktop_question_tool_interrupted') :
-      $r('app.string.desktop_question_tool_cancelled');
-  }
-
   /**
    * 行内摘要：文件编辑行的标题已经是「编辑 <文件名>」，摘要再写一遍文件名只是重复。
    * 原版 WebUI 的编辑行就是**单段**「编辑 qa-patch-webui.txt」，所以这里在重复时留空。
    */
   private stepSummaryOrBlank(row: DesktopToolStep): ResourceStr {
-    const summary: ResourceStr = this.stepSummary(row);
-    if (typeof summary !== 'string' || summary.length === 0) { return summary; }
-    const target = patchTargetPath(row.item.toolArgs);
-    return target.length > 0 && summary === desktopFileName(target) ? '' : summary;
+    return this.stepPresentation(row).summary;
   }
 
   private structuredQuestion(row: DesktopToolStep): boolean {
-    return row.questionExit !== undefined || this.questionPanels?.get(row.id)?.queued !== undefined;
+    return this.stepPresentation(row).question;
   }
 
   private questionActionLabel(id: string): Resource {
@@ -862,8 +900,15 @@ export struct DesktopProcessPane {
   }
 
   private stepProjected(row: DesktopToolStep): boolean {
-    return row.id.length > 0 && this.projectedNodeKeys.length > 0 &&
-      this.projectedNodeKeys.includes('9:tool-call' + row.id);
+    if (row.id.length === 0 || this.projectedNodeKeys.length === 0) { return false; }
+    // 同一份 projectedNodeKeys 只建一次 Set；逐行 4 次查询由 O(K) 降为 O(1)。
+    if (this.projectedKeySource !== this.projectedNodeKeys) {
+      const keys: Set<string> = new Set<string>();
+      for (let i = 0; i < this.projectedNodeKeys.length; i++) { keys.add(this.projectedNodeKeys[i]); }
+      this.projectedKeySet = keys;
+      this.projectedKeySource = this.projectedNodeKeys;
+    }
+    return this.projectedKeySet.has('9:tool-call' + row.id);
   }
 
   private stepMinHeight(row: DesktopToolStep): number {
@@ -985,37 +1030,22 @@ export struct DesktopProcessPane {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           // DisclosureRow：24+delta 行高、16+delta 图标槽内 14+delta 图形、6 槽后距、
           // 标题/摘要吃 secondary 档（min(body−1, max(13, body−2))）。
-          Row({ space: 6 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              if (!this.structuredQuestion(row)) {
-                Image(this.icon(this.kind(row))).width(14 + desktopContentFontDelta(this.bodySize))
-                  .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
-              } else {
-                Image($r('app.media.dsh_question_outline')).width(14 + desktopContentFontDelta(this.bodySize))
-                  .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
-                  .draggable(false).accessibilityLevel('no')
-              }
-            }.width(16 + desktopContentFontDelta(this.bodySize))
-            .height(16 + desktopContentFontDelta(this.bodySize)).accessibilityLevel('no')
-            Text(this.structuredQuestion(row) ? $r('app.string.desktop_question_tool_title') : this.titleText(row))
-              .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(24 + desktopContentFontDelta(this.bodySize))
-              .fontColor(this.rowInk(row)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8；色取 label-caption。
-            Circle().width(2).height(2).fill($r('app.color.desktop_surface_label_caption'))
-              .margin({ left: 2, right: 2 }).accessibilityLevel('no')
-            Text(this.stepSummaryOrBlank(row)).fontSize(desktopSecondaryFontSize(this.bodySize))
-              .lineHeight(24 + desktopContentFontDelta(this.bodySize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1).fontColor(this.summaryInk(row))
-            Image($r('app.media.dsh_browser_chevron_right_outline')).width(9).height(9).supportSvg2(true)
-              .rotate({ angle: this.inspected === row.id ? 90 : 0 })
-              .accessibilityLevel('no')
-          }.width('100%')
+          // hover 着色在 DesktopProcessStepRow 内部（仅本行 @State），父层不再共享 hoveredRow。
+          DesktopProcessStepRow({
+            title: this.titleText(row),
+            questionTitle: this.structuredQuestion(row),
+            summary: this.stepSummaryOrBlank(row),
+            summaryInterrupted: row.questionExit?.interrupted === true,
+            summaryError: row.item.toolState === ToolState.FAILED || row.item.toolState === ToolState.REJECTED,
+            icon: this.structuredQuestion(row) ? $r('app.media.dsh_question_outline') : this.icon(this.kind(row)),
+            bodySize: this.bodySize,
+            inspected: this.inspected === row.id
+          })
         }.key('desktopProcessStep-' + row.id).padding(0).layoutWeight(1).height(24 + desktopContentFontDelta(this.bodySize))
         .borderRadius(Radius.S)
         .accessibilityText(this.titleText(row) + (this.structuredQuestion(row) ? '' : ' ' + this.statusText(row)))
         .accessibilityDescription(this.inspected === row.id ?
           $r('app.string.desktop_question_collapse') : $r('app.string.desktop_question_expand'))
-        .onHover((active: boolean): void => { this.setRowHover(row.id, active); })
         .onClick((): void => {
           if (this.stepProjected(row)) { return; }
           if (row.questionExit !== undefined || this.questionPanels?.has(row.id)) { this.onInspect(row.id); }
@@ -1113,5 +1143,56 @@ export struct DesktopProcessPane {
       this.shimmerVisible = visible && ratio > 0;
       this.syncGroupShimmer();
     })
+  }
+}
+
+/** 工具行视觉承载：hover 墨色只由本行局部状态驱动，避免组内任一行 hover 重算整组行。 */
+@Component
+struct DesktopProcessStepRow {
+  @Prop title: string = '';
+  @Prop questionTitle: boolean = false;
+  @Prop summary: ResourceStr = '';
+  @Prop summaryInterrupted: boolean = false;
+  @Prop summaryError: boolean = false;
+  @Prop icon: Resource = $r('app.media.dsh_file_type_markdown');
+  @Prop bodySize: number = 14;
+  @Prop inspected: boolean = false;
+  @State private hovered: boolean = false;
+
+  /** WebUI DisclosureRow：行默认 label-tertiary，hover 才升到 secondary（只管本行）。 */
+  private rowInk(): ResourceColor {
+    return this.hovered ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary');
+  }
+
+  /** 失败/中止的行由色泽表达状态，摘要不再追加可见状态词（ToolRow.module.css:166-173）。 */
+  private summaryInk(): ResourceColor {
+    if (this.summaryInterrupted) { return $r('app.color.desktop_state_warn_label'); }
+    if (this.summaryError) { return $r('app.color.desktop_state_error_primary'); }
+    return this.rowInk();
+  }
+
+  build() {
+    Row({ space: 6 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Image(this.icon).width(14 + desktopContentFontDelta(this.bodySize))
+          .height(14 + desktopContentFontDelta(this.bodySize)).supportSvg2(true)
+          .draggable(false).accessibilityLevel('no')
+      }.width(16 + desktopContentFontDelta(this.bodySize))
+      .height(16 + desktopContentFontDelta(this.bodySize)).accessibilityLevel('no')
+      Text(this.questionTitle ? $r('app.string.desktop_question_tool_title') : this.title)
+        .fontSize(desktopSecondaryFontSize(this.bodySize)).lineHeight(24 + desktopContentFontDelta(this.bodySize))
+        .fontColor(this.rowInk()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      // ToolRow.module.css:26-33 的 2×2 分隔点：与 Row space 6 叠加成两侧 8；色取 label-caption。
+      Circle().width(2).height(2).fill($r('app.color.desktop_surface_label_caption'))
+        .margin({ left: 2, right: 2 }).accessibilityLevel('no')
+      Text(this.summary).fontSize(desktopSecondaryFontSize(this.bodySize))
+        .lineHeight(24 + desktopContentFontDelta(this.bodySize)).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).fontColor(this.summaryInk())
+      Image($r('app.media.dsh_browser_chevron_right_outline')).width(9).height(9).supportSvg2(true)
+        .rotate({ angle: this.inspected ? 90 : 0 })
+        .accessibilityLevel('no')
+    }.width('100%')
+    .onHover((active: boolean): void => { if (this.hovered !== active) { this.hovered = active; } })
+    .hoverEffect(HoverEffect.None)
   }
 }

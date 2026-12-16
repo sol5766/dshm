@@ -322,7 +322,8 @@ export struct SettingsGeneral {
 
   @Builder
   private UploadPreference() {
-    Row({ space: 12 }) {
+    // W:UploadRow.module.css:1-8 `.row{gap:24px;padding:16px 0}`（标题 14/20、说明 12/18 secondary）。
+    Row({ space: 24 }) {
       Column({ space: 4 }) {
         Text($r('app.string.desktop_session_log_upload_title')).fontSize(Fs.SECONDARY).lineHeight(20).width('100%')
         Text($r('app.string.desktop_session_log_upload_description')).fontSize(Fs.CAPTION).lineHeight(18).width('100%')
@@ -886,7 +887,7 @@ export struct SettingsGeneral {
           .fontColor($r('sys.color.font_secondary')).width('100%')
         if (this.codingTools.error.length > 0) {
           Text($r('app.string.desktop_coding_tools_save_failed')).key('desktopCodingToolsError')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.warning')).width('100%')
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Toggle({ type: ToggleType.Switch, isOn: this.codingTools.enabled }).systemMaterial(controlMaterial())

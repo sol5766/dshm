@@ -18,11 +18,14 @@
  *   · 数量/当前/推理档数/展开收起全部走资源键，块内没有中文字符串字面量；
  *   · 目录只在所属提供方展开时渲染，避免每个提供方卡片都铺一遍模型；
  *   · base 与 en_US 资源键齐全、占位符一致、英文不含中文；
- *   · 视觉仍在：padding、圆角、背景、maxLines(3)、ellipsis。
+ *   · 视觉仍在：padding、圆角、背景、maxLines(3)、ellipsis；选中行 `workspace_selection` 实底压过
+ *     悬停 `desktop_surface_hover` wash（WebUI `.modelEntry:hover` = interactive-bg-hover），
+ *     自绘 wash 关闭系统高亮且悬停经 onHover 回写。
  *
  * --self-test 注入退化：Button 化、第二次 onClick、显式 tabIndex、显式 onKeyEvent、
  * 删 accessibilityRole、删 focusOnTouch、数量写死中文、删 accessibilitySelected、
- * 去掉展开判定；每一针都必须让门禁失败。
+ * 去掉展开判定、删选中底色、选中底色回退透明、悬停 wash 换实底、悬停层级盖过选中、
+ * 系统 hover 高亮回 Auto；每一针都必须让门禁失败。
  *
  * 退出码：0 通过；1 断言失败；2 源/资源缺失或无法解析。
  * 用法：node tools/check-model-provider-models-row.mjs [--self-test]
@@ -110,6 +113,14 @@ function assertBlock(block, label, source) {
     full.includes("$r('app.string.desktop_model_provider_models_hide')"));
   check(label + ': 有选中态视觉（背景 + padding + 圆角）',
     row.includes('.padding(') && row.includes('.borderRadius(') && row.includes('.backgroundColor('));
+  // 底色层级对齐 WebUI：`.modelEntry` 静止透明、`:has(.modelSummary:hover)` = interactive-bg-hover
+  // （ModelsSection.module.css:788-792 → desktop_surface_hover），当前模型行取选中实底并压过悬停。
+  const rowFlat = row.replace(/\s+/g, ' ');
+  check(label + ': 选中行实底压过悬停、悬停 wash 走既有语义令牌',
+    /\.backgroundColor\(m\.provider === this\.selection\.provider && m\.modelId === this\.selection\.modelId \? \$r\('app\.color\.workspace_selection'\) : this\.hoveredCatalogRow === provider \+ '\/' \+ m\.modelId \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/
+      .test(rowFlat));
+  check(label + ': 自绘 wash 关闭系统 hover 高亮', row.includes('.hoverEffect(HoverEffect.None)'));
+  check(label + ': 悬停态经 onHover 回写', row.includes('.onHover((hovered: boolean): void => {'));
   check(label + ': 描述最多 3 行并省略',
     row.includes('.maxLines(3)') && row.includes('textOverflow({ overflow: TextOverflow.Ellipsis })'));
   const chinese = code.match(/[\u4e00-\u9fff]+/g) ?? [];
@@ -158,7 +169,25 @@ function selfTest(source) {
       "$r('app.string.desktop_model_provider_models_count', this.providerModels(provider).length)",
       "'2 个模型'")],
     ['删 accessibilitySelected', source.replace('.accessibilitySelected(', '// removed(')],
-    ['去掉展开判定', source.replace('if (this.expandedProvider === provider) {', 'if (true) {')]
+    ['去掉展开判定', source.replace('if (this.expandedProvider === provider) {', 'if (true) {')],
+    ['选中底色被删', source.replace(
+      ".backgroundColor(m.provider === this.selection.provider && m.modelId === this.selection.modelId ?\n" +
+      "            $r('app.color.workspace_selection') :\n" +
+      "            this.hoveredCatalogRow === provider + '/' + m.modelId ?\n" +
+      "              $r('app.color.desktop_surface_hover') : Color.Transparent)\n          ", '')],
+    ['选中底色回退透明', source.replace("$r('app.color.workspace_selection')", 'Color.Transparent')],
+    ['悬停 wash 换实底', source.replace(
+      "$r('app.color.desktop_surface_hover')", "$r('app.color.workspace_selection')")],
+    ['悬停层级盖过选中', source.replace(
+      ".backgroundColor(m.provider === this.selection.provider && m.modelId === this.selection.modelId ?\n" +
+      "            $r('app.color.workspace_selection') :\n" +
+      "            this.hoveredCatalogRow === provider + '/' + m.modelId ?\n" +
+      "              $r('app.color.desktop_surface_hover') : Color.Transparent)",
+      ".backgroundColor(this.hoveredCatalogRow === provider + '/' + m.modelId ?\n" +
+      "            $r('app.color.desktop_surface_hover') :\n" +
+      "            m.provider === this.selection.provider && m.modelId === this.selection.modelId ?\n" +
+      "              $r('app.color.workspace_selection') : Color.Transparent)")],
+    ['系统 hover 高亮回 Auto', source.replace('.hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.Auto)')]
   ];
   for (const [label, mutant] of mutants) {
     if (mutant === source) {

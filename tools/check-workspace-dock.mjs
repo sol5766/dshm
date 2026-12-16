@@ -22,8 +22,12 @@
  *       :57-75 静态中性蓝阶；:275 / :430 `--dsw-alias-markdown-tag` = neutral-bluish-75 / 850
  *       = rgb(241,243,245) / rgb(44,44,46)
  *   · dsh-client-ui-dockkit/src/client/engine/constraints.ts
- *       :10 MAX_DOCK_PANES = 4（嵌套 split 树）；:13 MIN_PANE_FRACTION = 0.12；:19 FLOAT_MIN_SIZE = 220 × 140
+ *       :10 MAX_DOCK_PANES = 4（嵌套 split 树）；:13 MIN_PANE_FRACTION = 0.12 是 engine 通用默认；
+ *       :19 FLOAT_MIN_SIZE = 220 × 140
  *      原生为水平两分栏（单 fraction、version 1 偏好、只渲染 panes[0..1]），保持 2 并锁定三处一致性。
+ *   · dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.tsx:366-368
+ *      右坞嵌入层 `minPaneFraction={0.2}` 且栏数 < 2；stores.ts:518 resize `planResizeSplit(splitId, sizes, 0.2)`
+ *      ⇒ 右坞分栏份额 0.2–0.8（总份额 1），不是 engine 的 0.12。
  *   · dshm-native-plugin-surface/lib/client.js:8447-8465 覆盖层只露出 `[data-plugin-config]`，
  *     原版详情头部（PluginManagerPage.tsx DetailTop 的 chevron + 包名）被隐藏 ⇒ 原生补最小壳。
  *
@@ -87,6 +91,15 @@ export function judge(sources) {
     if (!/\.height\(28\)\.borderRadius\(8\)/.test(tab)) {
       problems.push('chip 外框高度不是 28（dockkit `.tab` 28px 带）');
     }
+    if (!workspace.includes("import { desktopFocusBox } from '../desktop/DesktopFocus';")) {
+      problems.push('DesktopWorkspace 未导入共享 desktopFocusBox');
+    }
+    if (!/\.constraintSize\(\{ maxWidth: this\.dockTabTitleMaxWidth\(index, tab\) \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(tab)) {
+      problems.push('Dock 页签 chip 未接 focusBox/focusOnTouch(false)');
+    }
+    if (!/\.borderRadius\(8\)\.backgroundColor\(this\.chromeHoverFill\('dockClose-[\s\S]{0,140}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(tab)) {
+      problems.push('Dock 关闭按钮未接 focusBox/focusOnTouch(false)');
+    }
   }
 
   // 3. 页签条：左 10 / 右 6 / 上 10，且不画底部发丝线。
@@ -108,9 +121,29 @@ export function judge(sources) {
     problems.push('PLUGIN 页签标题没有先取已打开页签标题、再回退定义标题');
   }
 
-  // 5. 分栏份额下限 0.12（dockkit MIN_PANE_FRACTION）。
-  if (!/Math\.min\(0\.88, Math\.max\(0\.12, fraction\)\)/.test(dock)) {
-    problems.push('分栏份额夹取不是 0.12–0.88（dockkit MIN_PANE_FRACTION = 0.12）');
+  // 5. 分栏份额 0.2–0.8（SidebarRight.tsx:368 minPaneFraction={0.2}；stores.ts:518 resize 夹 0.2）：
+  //    divide/split/resize/decode 统一走 desktopDockSplitFraction。
+  if (!/export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0\.2;/.test(dock) ||
+    !/export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 1 - DESKTOP_DOCK_MIN_PANE_FRACTION;/.test(dock)) {
+    problems.push('分栏份额常量不是下限 0.2 / 镜像上限 1 - 下限（SidebarRight.tsx:368 minPaneFraction={0.2}）');
+  }
+  const splitFraction = sliceUntil(dock, 'export function desktopDockSplitFraction(fraction: number): number {', ['\n}']);
+  if (splitFraction.length === 0 ||
+    !/Number\.isFinite\(fraction\)/.test(splitFraction) ||
+    !/Math\.min\(DESKTOP_DOCK_MAX_PANE_FRACTION, Math\.max\(DESKTOP_DOCK_MIN_PANE_FRACTION, fraction\)\)/.test(splitFraction) ||
+    !/: 0\.5;/.test(splitFraction)) {
+    problems.push('desktopDockSplitFraction 未用共享常量夹取 0.2–0.8 或兜底 0.5 被改');
+  }
+  if (/Math\.(?:min|max)\(0\.(?:88|12)/.test(dock)) {
+    problems.push('DesktopRightDock 仍残留 0.12–0.88 硬编码夹取（右坞嵌入层为 0.2）');
+  }
+  const dockResize = sliceUntil(dock,
+    'export function desktopDockResize(layout: DesktopDockLayout, width: number, fraction: number): DesktopDockLayout {', ['\n}']);
+  if (dockResize.length === 0 || !/fraction: desktopDockSplitFraction\(fraction\) \};/.test(dockResize)) {
+    problems.push('desktopDockResize 未经过 desktopDockSplitFraction 夹取（resize 口径须与拖拽一致）');
+  }
+  if (!/layout\.fraction = rows\.length === 2 \? desktopDockSplitFraction\(getNumber\(state, 'fraction'\) \?\? 0\.5\) : 0\.5;/.test(preference)) {
+    problems.push('右坞偏好解码未经过 desktopDockSplitFraction 夹取（decode 口径须与拖拽一致）');
   }
   // 6. 浮板最小尺寸 220 × 140（dockkit FLOAT_MIN_SIZE）。
   if (!/Math\.min\(220, maxWidth\)/.test(dock) || !/Math\.min\(140, maxHeight\)/.test(dock)) {
@@ -273,8 +306,20 @@ function selfTest(sources) {
     ['PLUGIN 标题丢 TabRecord.title', () => mutate(sources, 'workspace',
       'return tab.title.length > 0 ? tab.title : $r(\'app.string.desktop_native_plugin_dock_title\');',
       'return $r(\'app.string.desktop_native_plugin_dock_title\');')],
-    ['分栏份额回 0.2', () => mutate(sources, 'dock',
-      'Math.min(0.88, Math.max(0.12, fraction))', 'Math.min(0.8, Math.max(0.2, fraction))')],
+    ['分栏份额下限回 0.12', () => mutate(sources, 'dock',
+      'export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0.2;',
+      'export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0.12;')],
+    ['分栏份额夹取回 0.12–0.88', () => mutate(sources, 'dock',
+      'Math.min(DESKTOP_DOCK_MAX_PANE_FRACTION, Math.max(DESKTOP_DOCK_MIN_PANE_FRACTION, fraction))',
+      'Math.min(0.88, Math.max(0.12, fraction))')],
+    ['分栏份额上限非镜像', () => mutate(sources, 'dock',
+      'export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 1 - DESKTOP_DOCK_MIN_PANE_FRACTION;',
+      'export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 0.88;')],
+    ['resize 绕过共享夹取', () => mutate(sources, 'dock',
+      'fraction: desktopDockSplitFraction(fraction) };', 'fraction: fraction };')],
+    ['偏好解码绕过共享夹取', () => mutate(sources, 'preference',
+      "layout.fraction = rows.length === 2 ? desktopDockSplitFraction(getNumber(state, 'fraction') ?? 0.5) : 0.5;",
+      "layout.fraction = rows.length === 2 ? getNumber(state, 'fraction') ?? 0.5 : 0.5;")],
     ['浮板最小宽回 240', () => mutate(sources, 'dock',
       'Math.min(220, maxWidth)', 'Math.min(240, maxWidth)')],
     ['浮板最小高回 180', () => mutate(sources, 'dock',
@@ -336,6 +381,12 @@ function selfTest(sources) {
     ['浮板标题叠不透明渐隐覆盖层', () => mutate(sources, 'workspace',
       ".backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)",
       ".overlay(this.DockTabTitleFade(-1, panel.tab.id), { align: Alignment.End })\n          .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)")],
+    ['Dock chip 丢 focusBox', () => mutate(sources, 'workspace',
+      '.constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)',
+      '.constraintSize({ maxWidth: this.dockTabTitleMaxWidth(index, tab) })')],
+    ['Dock 关闭按钮丢 focusBox', () => mutate(sources, 'workspace',
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))")],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

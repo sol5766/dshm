@@ -148,7 +148,7 @@ export struct DesktopGoalBar {
         }.width('100%').height(28)
       }
       if (this.notice || this.goal.blocker) {
-        Text(this.notice || this.goal.blocker).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning')).width('100%')
+        Text(this.notice || this.goal.blocker).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }

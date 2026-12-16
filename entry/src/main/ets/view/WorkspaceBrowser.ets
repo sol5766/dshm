@@ -132,7 +132,7 @@ export struct WorkspaceBrowser {
         Column({ space: Sp.XS }) {
           Text($r('app.string.workspace_pending_decide', this.f.pending.length))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
             .width('100%')
           PendingPane({
             items: this.f.pending,

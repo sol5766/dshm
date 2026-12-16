@@ -360,7 +360,7 @@ export struct CorePane {
       return $r('sys.color.brand');
     }
     if (this.view.phase === CorePhase.FAILED) {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_error_primary');
     }
     return $r('sys.color.font_secondary');
   }
@@ -370,7 +370,7 @@ export struct CorePane {
       return $r('sys.color.brand');
     }
     if (verdict === 'warn') {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_warn_label');
     }
     return $r('sys.color.font_tertiary');
   }

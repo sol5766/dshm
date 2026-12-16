@@ -3,6 +3,7 @@ import type { DesktopWorkspaceDialogLabels } from './DesktopWorkspaceDialogLabel
 import { desktopWorkspaceActionName, desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -21,6 +22,13 @@ export struct DesktopWorkspaceRemovalDialog {
 
   private menuLabels(): DesktopWorkspaceMenuLabels {
     return desktopWorkspaceMenuLabels(this.locale);
+  }
+
+  // WebUI WorkspaceDialogs.tsx:57-61 `closeDelete`：删除进行中忽略关闭。
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (!this.pending) { this.onCancel(); }
+    });
   }
 
   build() {
@@ -63,5 +71,6 @@ export struct DesktopWorkspaceRemovalDialog {
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.DIALOG).accessibilityText(this.menuLabels().deleteWorkspace)
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

@@ -620,10 +620,11 @@ if (process.argv.includes('--self-test')) {
     {
       name: '字体行构造点被塞进 builder 体内',
       mutate: (value) => ({ ...value,
-        settings: value.settings.replace("      Text(this.copy().sizeUnit).fontSize(12).fontColor($r('sys.color.font_secondary'))",
-          "      DesktopFontFamilyRow({ current: '', locked: false, field: 'codeFontFamily',\n" +
-          "        label: this.copy().codeFamilyTitle, hint: this.copy().codeFamilyDescription,\n" +
-          "        placeholder: this.copy().familyPlaceholder, onCommit: (value: string): void => {} })") }),
+        settings: value.settings.replace("        Text(this.copy().sizeUnit).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 单位 14/22",
+          "        DesktopFontFamilyRow({ current: '', locked: false, field: 'codeFontFamily',\n" +
+          "          label: this.copy().codeFamilyTitle, hint: this.copy().codeFamilyDescription,\n" +
+          "          placeholder: this.copy().familyPlaceholder, onCommit: (value: string): void => {} })\n" +
+          "        Text(this.copy().sizeUnit).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 单位 14/22") }),
     },
     {
       name: '字典字段没接上（正文说明换成代码说明）',

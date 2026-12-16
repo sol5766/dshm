@@ -164,7 +164,7 @@ export function judge(sources) {
     if (!/Button\(\{ type: ButtonType\.Circle, buttonStyle: ButtonStyleMode\.TEXTUAL \}\)/.test(action)) {
       problems.push('QueueDock.Action 不再是圆形文本按钮（QueueDock.module.css:219-232）');
     }
-    if (!/\.key\(key\)\.width\(28\)\.height\(28\)\.padding\(0\)\.focusOnTouch\(false\)/.test(action)) {
+    if (!/\.key\(key\)\.width\(28\)\.height\(28\)\.padding\(0\)\.(?:focusBox\([^()]*\(\)\)\.)?focusOnTouch\(false\)/.test(action)) {
       problems.push('QueueDock.Action 的 28×28 / padding 0 / focusOnTouch(false) 度量回退');
     }
     if (!/\.accessibilityText\(label\)\.enabled\(enabled && !this\.working\)/.test(action)) {

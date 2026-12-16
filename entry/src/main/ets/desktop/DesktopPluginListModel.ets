@@ -24,26 +24,31 @@ interface DesktopPluginListOrder {
 const HARNESS_PREFIX = new RegExp('^dsh-(?:host-|client-)?');
 
 // Plugin Manager catalog policy from @deepseek-ai/dsh-official-bundles.
+// Upstream DESKTOP_ONLY_BUNDLES (currently @deepseek-ai/dsh-office-frame-forwarding-bundle) is hidden only
+// outside the Desktop renderer; native is always the desktop renderer, so those bundles stay eligible here.
 const HIDDEN_BUNDLES = new Set<string>([
   '@deepseek-ai/dsh-base',
   '@deepseek-ai/dsh-web-app',
+  '@deepseek-ai/dsh-desktop-host',
   '@deepseek-ai/dsh-headless',
   '@deepseek-ai/dsh-sdk-app',
+  '@deepseek-ai/dsh-sdk-preset',
   '@deepseek-ai/dsh-acp-app',
   '@deepseek-ai/dsh-sdk-minimal',
+  '@deepseek-ai/dsh-cua-mcp',
   '@deepseek-ai/dsh-experimental-tool-worktree',
-  '@deepseek-ai/dsh-cua-mcp'
+  '@deepseek-ai/dsh-client-ui-exec-host'
 ]);
 
 const EXTENSION_BUNDLES: string[] = [
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-read-aloud-bundle',
   '@deepseek-ai/dsh-experimental-plugin-market-bundle',
   '@deepseek-ai/dsh-experimental-auto-review'
 ];
 
 const MORE_BUNDLES: string[] = [
   '@deepseek-ai/dsh-experimental-inspector-profile',
-  '@deepseek-ai/dsh-cua-bundle',
   '@deepseek-ai/dsh-timeline',
   '@deepseek-ai/dsh-experimental-terminal-bundle',
   '@deepseek-ai/dsh-experimental-cot-translation-bundle',
@@ -51,7 +56,8 @@ const MORE_BUNDLES: string[] = [
   '@deepseek-ai/dsh-experimental-session-titles-bundle',
   '@deepseek-ai/dsh-experimental-badge-skill-bundle',
   '@deepseek-ai/dsh-experimental-ralph-bundle',
-  '@deepseek-ai/dsh-deepseek-chat-import',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-session-auto-resume',
   '@deepseek-ai/dsh-subagent-codex',
   '@deepseek-ai/dsh-subagent-claude-code'
 ];
@@ -60,11 +66,10 @@ const MORE_BUNDLES: string[] = [
 // bundle metadata (readPluginMeta returns only title/description/icon), and the Web UI derives the
 // badge from this exact name set in plugin-manager.ts, so the native list mirrors it here.
 const EXPERIMENTAL_BUNDLES = new Set<string>([
-  '@deepseek-ai/dsh-cua-bundle',
-  '@deepseek-ai/dsh-cua-mcp',
   '@deepseek-ai/dsh-timeline',
   '@deepseek-ai/dsh-experimental-terminal-bundle',
   '@deepseek-ai/dsh-experimental-voice-input-bundle',
+  '@deepseek-ai/dsh-read-aloud-bundle',
   '@deepseek-ai/dsh-experimental-auto-review',
   '@deepseek-ai/dsh-experimental-inspector-profile',
   '@deepseek-ai/dsh-experimental-forge-bundle',
@@ -76,7 +81,10 @@ const EXPERIMENTAL_BUNDLES = new Set<string>([
   '@deepseek-ai/dsh-experimental-ralph-bundle',
   '@deepseek-ai/dsh-experimental-plugin-market-bundle',
   '@deepseek-ai/dsh-experimental-liveshare',
-  '@deepseek-ai/dsh-deepseek-chat-import'
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle'
 ]);
 
 /** True when the plugin manager marks this package with the Experimental badge. */
@@ -117,7 +125,9 @@ export function desktopPluginList(rows: DesktopPluginListInput[]): DesktopPlugin
     if (!heldBack && !EXTENSION_BUNDLES.includes(id)) { unranked.push(id); }
   }
   const first = EXTENSION_BUNDLES.filter((id: string): boolean => official.has(id));
-  const last = MORE_BUNDLES.filter((id: string): boolean => official.has(id));
+  // Upstream optionalBundleRank gives EXTENSION precedence, so an id in both lists appears only in `first`.
+  const last = MORE_BUNDLES.filter((id: string): boolean =>
+    official.has(id) && !EXTENSION_BUNDLES.includes(id));
   const more = first.concat(unranked, last);
   const extensions = more.filter((id: string): boolean => pinned.has(id));
   return { listed: listed, mine: mine, extensions: extensions, more: more };

@@ -81,8 +81,11 @@ export struct DesktopCordisCardView {
   }
 
   private color(): ResourceColor {
-    if (this.reading === 'client' || this.reading === 'approval' || this.reading === 'failed') {
-      return $r('sys.color.warning');
+    if (this.reading === 'client' || this.reading === 'approval') {
+      return $r('app.color.desktop_state_warn_label');
+    }
+    if (this.reading === 'failed') {
+      return $r('app.color.desktop_state_error_primary');
     }
     return this.reading === 'active' ? $r('sys.color.brand') : $r('sys.color.font_tertiary');
   }
@@ -127,7 +130,7 @@ export struct DesktopCordisCardView {
   private Summary(isDefine: boolean) {
     Circle().width(2).height(2).fill($r('sys.color.brand'))
     Text(this.summary()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .fontColor(this.card?.error ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+      .fontColor(this.card?.error ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
       .constraintSize({ maxWidth: isDefine && !this.card?.error ? '42%' : '100%' }).layoutWeight(1)
     if (isDefine && !this.card?.error && this.card?.purpose) {
       Text(this.card?.purpose ?? '').fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -180,7 +183,7 @@ export struct DesktopCordisCardView {
   private Output() {
     if (this.card?.output) {
       Text(this.card?.output ?? '').key('desktopCordisCardOutput-' + this.card?.id).fontSize(this.codeSize)
-        .fontFamily(this.codeFamily).fontColor(this.card?.error ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+        .fontFamily(this.codeFamily).fontColor(this.card?.error ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
         .width('100%').copyOption(CopyOptions.LocalDevice)
     }
   }
@@ -235,7 +238,7 @@ export struct DesktopCordisCardView {
           $r('app.string.desktop_cordis_card_newer')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       } else {
         if (this.runProblem && this.runProblem !== this.card?.error) {
-          Text(this.runProblem).fontSize(Fs.CAPTION).fontColor($r('sys.color.warning'))
+          Text(this.runProblem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
         }
         this.Output()
       }

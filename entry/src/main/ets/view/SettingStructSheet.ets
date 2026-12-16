@@ -118,7 +118,7 @@ export struct SettingStructSheet {
             .width('100%')
             .enabled(!this.busy)
             .backgroundColor($r('sys.color.background_secondary'))
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
             .onClick(() => {
               this.onUnset();
             })

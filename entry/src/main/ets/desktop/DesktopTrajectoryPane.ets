@@ -237,7 +237,7 @@ export struct DesktopTrajectoryPane {
   }
 
   private spanColor(span: TraceSpan): ResourceColor {
-    return span.failed ? $r('sys.color.warning') : this.color(span.row);
+    return span.failed ? $r('app.color.desktop_state_error_primary') : this.color(span.row);
   }
 
   private spanViews(domain: TraceDomain): TraceSpanView[] {
@@ -441,7 +441,7 @@ export struct DesktopTrajectoryPane {
   }
 
   private color(row: DesktopTraceRow): ResourceColor {
-    if (row.failed) { return $r('sys.color.warning'); }
+    if (row.failed) { return $r('app.color.desktop_state_error_primary'); }
     switch (row.kind) {
       case 'user': return '#6A9BE4';
       case 'assistant': return '#4777E8';

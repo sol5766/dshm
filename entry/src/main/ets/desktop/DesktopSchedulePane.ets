@@ -14,6 +14,9 @@ import type { DesktopScheduleLocation } from './DesktopWorkspaceHandoff';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
 import { Fs, HarmonyColor, Radius } from 'appstate';
+import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 
 interface ScheduleRuleChoice {
   id: string;
@@ -353,6 +356,8 @@ export struct DesktopSchedulePane {
   private originalPreset: string = '';
   private active: boolean = false;
   private pendingLocation?: DesktopScheduleLocation;
+  @State private deleteCloseHovered: boolean = false;
+  @State private clearConfirmHovered: boolean = false;
 
   private createMaterial?: SystemUiMaterial = undefined;
 
@@ -1324,30 +1329,64 @@ export struct DesktopSchedulePane {
 
   @Builder
   private DeleteDialog(row?: Object) {
-    Column({ space: 12 }) {
-      Text(row === undefined ? $r('app.string.desktop_schedule_clear') : $r('app.string.desktop_schedule_delete'))
-        .width('100%').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)
+    // WebUI Modal.module.css:30-39 共享头部（22/24/12、28 关闭钮、16/24/500 标题）+ Modal footer（gap 8 右对齐）。
+    // 删除确认（TaskDetail.tsx:463-469）两个 ghost；清理确认（TaskManagerPage.tsx:392-415）取消 outline + 确认
+    // outline 错误描边（`.deleteButton` CSS:1364-1369，hover interactive-bg-hover-danger）。
+    Column() {
+      Row({ space: 8 }) {
+        Text(row === undefined ? $r('app.string.desktop_schedule_clear') : $r('app.string.desktop_schedule_delete'))
+          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).draggable(false)
+            .accessibilityLevel('no')
+        }.key('desktopScheduleDeleteClose').width(28).height(28).padding(0).borderRadius(Radius.S)
+          .backgroundColor(this.deleteCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .accessibilityText($r('app.string.desktop_common_close'))
+          .onClick((): void => { this.closeConfirm(); })
+          .onHover((hovered: boolean): void => { this.deleteCloseHovered = hovered; })
+          .hoverEffect(HoverEffect.None)
+      }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Text(row === undefined ? $r('app.string.desktop_schedule_clear_message', this.endedCount()) :
-        (getString(row, 'title') ?? '')).width('100%').fontSize(Fs.SECONDARY)
+        (getString(row, 'title') ?? '')).width('100%').fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI Modal description 14/22（Modal.module.css）
+        .fontColor($r('app.color.desktop_surface_label_primary')).padding({ left: 24, right: 24 })
       // WebUI 的删除确认在标题/说明之外再放一段指令节选，3 行截断（TaskDetail.tsx:439、CSS:1363-1385）。
       if (row !== undefined) {
         Text(getString(row, 'prompt') ?? '').width('100%').fontSize(Fs.COMPACT).lineHeight(22).maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.desktop_surface_label_secondary'))
+          .padding({ left: 24, right: 24 }).margin({ top: 8 })
       }
-      Row({ space: 10 }) {
-        Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopScheduleDeleteCancel').onClick((): void => { this.closeConfirm(); }).hoverEffect(HoverEffect.Auto)
-        // WebUI Modal 的破坏性动作是 outline 描边红字，不是实底红（CSS:1360-1366）。
-        Button(row === undefined ? $r('app.string.desktop_schedule_clear_action') : $r('app.string.desktop_schedule_delete_action'),
-          { buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopScheduleDeleteConfirm').backgroundColor(Color.Transparent)
-          .fontColor($r('app.color.desktop_state_error_primary'))
-          .border({ width: 0.5, color: $r('app.color.desktop_state_error_primary'), radius: 12 }).onClick((): void => {
-            this.closeConfirm();
-            this.deleteConfirmed(row);
-          })
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.key('desktopScheduleClearConfirm').width('100%').padding(20).alignItems(HorizontalAlign.Start)
+      Row({ space: 8 }) {
+        if (row === undefined) {
+          DesktopDialogButton({ label: $r('app.string.desktop_schedule_cancel'),
+            variant: DesktopDialogButtonVariant.OUTLINE, buttonKey: 'desktopScheduleDeleteCancel',
+            activate: (): void => { this.closeConfirm(); } })
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+            Text($r('app.string.desktop_schedule_clear_action')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI Button 14/22（Button.module.css）
+              .fontWeight(FontWeight.Regular).fontColor($r('app.color.desktop_state_error_primary'))
+          }.key('desktopScheduleDeleteConfirm').height(36)
+            .padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+            .backgroundColor(this.clearConfirmHovered ? $r('app.color.desktop_surface_hover_danger') : Color.Transparent)
+            .border({ width: 0.5, color: $r('app.color.desktop_state_error_primary') })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onHover((hovered: boolean): void => { this.clearConfirmHovered = hovered; })
+            .onClick((): void => {
+              this.closeConfirm();
+              this.deleteConfirmed(row);
+            }).hoverEffect(HoverEffect.None)
+        } else {
+          DesktopDialogButton({ label: $r('app.string.desktop_schedule_cancel'),
+            variant: DesktopDialogButtonVariant.GHOST, buttonKey: 'desktopScheduleDeleteCancel',
+            activate: (): void => { this.closeConfirm(); } })
+          DesktopDialogButton({ label: $r('app.string.desktop_schedule_delete_action'),
+            variant: DesktopDialogButtonVariant.GHOST, buttonKey: 'desktopScheduleDeleteConfirm',
+            activate: (): void => {
+              this.closeConfirm();
+              this.deleteConfirmed(row);
+            } })
+        }
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
+        .margin({ top: 20, bottom: 24 })
+    }.key('desktopScheduleClearConfirm').width('100%').alignItems(HorizontalAlign.Start)
   }
 
   /** WebUI Modal.module.css:14,40：卡片 `width:min(fixed,100%)`，遮罩左右各 24 → 视口 - 48。 */
@@ -1374,7 +1413,7 @@ export struct DesktopSchedulePane {
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.DeleteDialog(row); },
         width: this.dialogWidth(420), alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
-        backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined, cornerRadius: 20,
+        backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined, cornerRadius: DESKTOP_RADIUS_PANEL,
         onDidDisappear: (): void => { if (version === this.confirmVersion) { this.confirmId = -1; } }
       });
       if (this.active && version === this.confirmVersion) { this.confirmId = id; }
@@ -1764,7 +1803,7 @@ export struct DesktopSchedulePane {
           } else if (this.limitSeconds < 0) {
             Row({ space: 6 }) {
               Text($r('app.string.desktop_schedule_limit_error'))
-                .id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('sys.color.warning')).layoutWeight(1)
+                .id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1)
               Button($r('app.string.desktop_schedule_limit_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .id('desktopScheduleLimitRetry').height(24).fontSize(Fs.CAPTION)
                 .onClick((): void => { this.loadDeliveryLimits(); }).hoverEffect(HoverEffect.Auto)
