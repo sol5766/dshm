@@ -183,7 +183,7 @@ export struct DesktopVoiceSettings {
         }
         if (this.configurationProblem !== '') {
           Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(Fs.COMPACT)
-            .fontColor($r('app.color.workspace_status_error'))
+            .fontColor($r('sys.color.font_primary'))
         }
         ForEach(this.catalog.providers, (provider: DesktopVoiceProvider): void => {
           DesktopVoiceSettingsPreparation({ host: this.host, provider: this.providerById(provider.id), connected: this.connected,
@@ -201,7 +201,7 @@ export struct DesktopVoiceSettings {
       if (this.connectionProblem !== '') {
         Row({ space: 8 }) {
           Text(this.connectionProblem).key('desktopVoiceCatalogError').fontSize(Fs.COMPACT).layoutWeight(1)
-            .fontColor($r('app.color.workspace_status_error'))
+            .fontColor($r('sys.color.font_primary'))
           Button($r('app.string.desktop_voice_catalog_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoiceCatalogRetry').onClick((): void => { this.connect(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')

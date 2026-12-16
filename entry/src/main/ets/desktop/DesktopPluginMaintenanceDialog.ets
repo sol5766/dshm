@@ -80,75 +80,92 @@ export struct DesktopPluginMaintenanceDialog {
     }
   }
 
+  private closeAllowed(): boolean {
+    return this.model.phase !== 'running';
+  }
+
   @Builder
   private UpdateDialog() {
-    // WebUI `versions.tsx:415-484` 标准 `Modal` + `PluginManagerPage.module.css:2214-2297`：
-    // 标题 16/24/500、body gap 16、`.updateVersions` 卡（padding 20/16、radius md、bg-module-platform、
-    // 版本号 16/24、旧版本 label-tertiary）、`.updateSteps` 卡（padding 12/16、gap 10、13/20）、
-    // `.updateOutput`（max-height 200、padding 10/12、radius md、等宽 11.5/16 label-secondary）。
-    Column({ space: 16 }) {
-      Text($r('app.string.desktop_plugin_maintenance_update'))
-        .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
-        .fontWeight(FontWeight.Medium).width('100%')
-      Text(this.model.title).width('100%').fontSize(Fs.SECONDARY).lineHeight(22)
-      Row({ space: 16 }) {
-        Text(this.model.fromVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
-          .fontColor($r('sys.color.font_tertiary'))
-        Text('→').fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions 图标行高
-          .fontColor($r('sys.color.font_tertiary'))
-        Text(this.model.toVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
-          .fontColor($r('sys.color.font_primary'))
-      }.width('100%').justifyContent(FlexAlign.Center).padding({ left: 16, right: 16, top: 20, bottom: 20 })
-        .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
-      if (this.model.catalog !== undefined) {
-        Column({ space: 4 }) {
-          Text($r('app.string.desktop_plugin_catalog_source')).fontSize(Fs.COMPACT)
-          Text(this.model.catalog.fromSource).key('desktopPluginMaintenanceSourceFrom')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
-          Text(this.model.catalog.targetSpec).key('desktopPluginMaintenanceSourceTo')
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).copyOption(CopyOptions.LocalDevice)
-        }.key('desktopPluginMaintenanceSourceChange').width('100%').alignItems(HorizontalAlign.Start)
-      }
-      if (this.model.phase === 'confirm') {
-        Text($r('app.string.desktop_plugin_maintenance_update_note'))
-          .width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateText 13/20
-          .fontColor($r('sys.color.font_secondary'))
-      } else if (this.model.phase === 'running') {
-        Row({ space: 10 }) {
-          LoadingProgress().width(20).height(20).accessibilityLevel('no')
-          Text(this.stepLabel()).key('desktopPluginMaintenanceStep').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateStep 13/20
-            .fontColor($r('sys.color.font_primary')).layoutWeight(1)
-        }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
-          .backgroundColor($r('app.color.workspace_panel'))
-      } else if (this.model.phase === 'done') {
-        Text(this.resultLabel()).width('100%').key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY)
-        if (this.model.compatibility !== undefined) {
-          DesktopPluginCompatibilityNotice({ problem: this.model.compatibility })
-        } else if (this.model.problem) {
-          Text(this.model.problem).width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .error 13/20
-            .fontColor($r('app.color.desktop_state_error_primary'))
-        }
-        if (this.model.restore) {
-          Text(this.restoreLabel())
-            .key('desktopPluginMaintenanceRestore').width('100%').fontSize(Fs.COMPACT)
-        }
-      }
-      if (this.model.output) {
-        Button(this.showOutput ? $r('app.string.desktop_plugin_maintenance_hide_output') :
-          $r('app.string.desktop_plugin_maintenance_show_output'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-          .onClick((): void => { this.showOutput = !this.showOutput; }).hoverEffect(HoverEffect.Auto)
-        if (this.showOutput) {
-          Scroll() {
-            Text(this.model.output).width('100%').fontFamily(this.codeFamily)
-              .fontSize(11.5).lineHeight(16) // token-exempt: .updateOutput 11.5/16 等宽
-              .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
-              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-          }.width('100%').constraintSize({ maxHeight: 200 }).align(Alignment.TopStart)
+    // WebUI `versions.tsx:415-484` 标准 `Modal`（`Modal.module.css:33-151`：header 22/24/12、title 16/24/500、
+    // close 28×28 radius-sm、body margin-top 8 + 左右 24、footer 间隔 20 + 卡片底距 24）
+    // + `PluginManagerPage.module.css:2214-2297` `.updateBody{gap:16}`、`.updateVersions` 卡
+    // （padding 20/16、radius md、bg-module-platform、版本号 16/24、旧版本 label-tertiary）、
+    // `.updateSteps` 卡（padding 12/16、gap 10、13/20）、`.updateOutput`（max-height 200、
+    // padding 10/12、radius md、等宽 11.5/16 label-secondary）。
+    Column() {
+      Row({ space: 8 }) {
+        Text($r('app.string.desktop_plugin_maintenance_update'))
+          .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
+          .fontWeight(FontWeight.Medium).layoutWeight(1)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
+            .draggable(false).accessibilityLevel('no')
+        }.key('desktopPluginMaintenanceHeaderClose').width(28).height(28).padding(0).borderRadius(Radius.S)
+          .accessibilityText($r('app.string.a11y_close_plugin_maintenance'))
+          // WebUI `closeDialog` 在运行中忽略关闭（`versions.tsx:413`），按钮保持原样但不可点。
+          .onClick((): void => { if (this.closeAllowed()) { this.onClose(); } }).hoverEffect(HoverEffect.Auto)
+      }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
+      Column({ space: 16 }) {
+        Text(this.model.title).width('100%').fontSize(Fs.SECONDARY).lineHeight(22)
+        Row({ space: 16 }) {
+          Text(this.model.fromVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
+            .fontColor($r('sys.color.font_tertiary'))
+          Text('→').fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions 图标行高
+            .fontColor($r('sys.color.font_tertiary'))
+          Text(this.model.toVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
+            .fontColor($r('sys.color.font_primary'))
+        }.width('100%').justifyContent(FlexAlign.Center).padding({ left: 16, right: 16, top: 20, bottom: 20 })
           .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
-          .fadingEdge(true)
+        if (this.model.catalog !== undefined) {
+          Column({ space: 4 }) {
+            Text($r('app.string.desktop_plugin_catalog_source')).fontSize(Fs.COMPACT)
+            Text(this.model.catalog.fromSource).key('desktopPluginMaintenanceSourceFrom')
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
+            Text(this.model.catalog.targetSpec).key('desktopPluginMaintenanceSourceTo')
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).copyOption(CopyOptions.LocalDevice)
+          }.key('desktopPluginMaintenanceSourceChange').width('100%').alignItems(HorizontalAlign.Start)
         }
-      }
+        if (this.model.phase === 'confirm') {
+          Text($r('app.string.desktop_plugin_maintenance_update_note'))
+            .width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateText 13/20
+            .fontColor($r('sys.color.font_secondary'))
+        } else if (this.model.phase === 'running') {
+          Row({ space: 10 }) {
+            LoadingProgress().width(20).height(20).accessibilityLevel('no')
+            Text(this.stepLabel()).key('desktopPluginMaintenanceStep').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateStep 13/20
+              .fontColor($r('sys.color.font_primary')).layoutWeight(1)
+          }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.workspace_panel'))
+        } else if (this.model.phase === 'done') {
+          Text(this.resultLabel()).width('100%').key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY)
+          if (this.model.compatibility !== undefined) {
+            DesktopPluginCompatibilityNotice({ problem: this.model.compatibility })
+          } else if (this.model.problem) {
+            Text(this.model.problem).width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .error 13/20
+              .fontColor($r('app.color.desktop_state_error_primary'))
+          }
+          if (this.model.restore) {
+            Text(this.restoreLabel())
+              .key('desktopPluginMaintenanceRestore').width('100%').fontSize(Fs.COMPACT)
+          }
+        }
+        if (this.model.output) {
+          Button(this.showOutput ? $r('app.string.desktop_plugin_maintenance_hide_output') :
+            $r('app.string.desktop_plugin_maintenance_show_output'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+            .onClick((): void => { this.showOutput = !this.showOutput; }).hoverEffect(HoverEffect.Auto)
+          if (this.showOutput) {
+            Scroll() {
+              Text(this.model.output).width('100%').fontFamily(this.codeFamily)
+                .fontSize(11.5).lineHeight(16) // token-exempt: .updateOutput 11.5/16 等宽
+                .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
+                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+            }.width('100%').constraintSize({ maxHeight: 200 }).align(Alignment.TopStart)
+            .borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))
+            .fadingEdge(true)
+          }
+        }
+      }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 8 }).alignItems(HorizontalAlign.Start)
       if (this.model.phase !== 'running') {
         Row({ space: 8 }) {
           Blank()
@@ -159,9 +176,9 @@ export struct DesktopPluginMaintenanceDialog {
             Button($r('app.string.desktop_plugin_maintenance_update_action'))
               .key('desktopPluginMaintenanceConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
           }
-        }.width('100%')
+        }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 20 })
       }
     }.key('desktopPluginMaintenanceDialog').width('100%')
-      .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)
+      .padding({ bottom: 24 }).alignItems(HorizontalAlign.Start)
   }
 }

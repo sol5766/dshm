@@ -246,7 +246,7 @@ export struct DesktopFileSearchSettings {
         .borderColor(this.inputFocused ? $r('sys.color.brand') : $r('sys.color.comp_divider'))
       if (this.invalid.length > 0) {
         Text(this.errorLabel()).key('desktopFileSearchInvalid').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
-          .fontColor($r('app.color.workspace_status_error')).margin({ bottom: 4 })
+          .fontColor($r('app.color.desktop_state_error_primary')).margin({ bottom: 4 })
       }
       Scroll() {
         Column() {

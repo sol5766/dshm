@@ -8,7 +8,8 @@
  *     :60-70  .address { height:28px; padding:0 34px 0 9px; background:bg-layer-1;
  *                        border:.5px solid border-l2; border-radius:radius-sm(8) }
  *     :115-118 .address:focus { outline:1px solid state-business-primary; outline-offset:-1 }
- *     :218-224 .failure { padding:6px 12px; color:state-error-primary; font:11/14 }
+ *     :218-224 .failure { padding:6px 12px; color:state-error-primary; font:11/14;
+ *                        background:color-mix(in srgb,state-error-primary 8%,transparent) }
  *   dsh-client-ui-theme/src/styles/design-platform.css
  *     :182/:337 bg-layer-1 = #FFFFFF / #232324；
  *     :200/:355 border-l2 = rgba(0,0,0,.1) / rgba(255,255,255,.12)；
@@ -22,7 +23,8 @@
  *   ③ 地址栏描边 失焦 desktop_hairline_l2（= border-l2）、聚焦 desktop_state_business_primary，
  *      不再用 sys.color.brand / workspace_border；
  *   ④ 地址栏内距左 9 / 右 6（右 6 + Go 钮 28 = WebUI padding-right 34）；
- *   ⑤ 错误条文字 desktop_state_error_primary，不再用 workspace_status_error；
+ *   ⑤ 错误条文字 desktop_state_error_primary（不再用 workspace_status_error），
+ *      底色 desktop_state_error_background（= state-error-primary 8%，不再复用旧 desktop_error_background）；
  *   ⑥ 已对齐度量不回退：工具栏 padding 5/6、工具钮 28×28、地址高 28、圆角 Radius.S(=8)；
  *   ⑦ 交互与无障碍保留：导航/刷新/外开、地址输入与提交、Go 显现条件、加载 Progress、错误条 key；
  *   ⑧ 资源真值两档（亮/暗）与 WebUI 计算值一致。
@@ -96,6 +98,10 @@ function inspect(files) {
   ok(/Text\(this\.problem\)\.key\('desktopBrowserProblem'\)[\s\S]{0,220}?\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/.test(pane),
     '错误条文字使用 desktop_state_error_primary');
   ok(!pane.includes('workspace_status_error'), '错误条不再使用 workspace_status_error');
+  ok(/\.backgroundColor\(\$r\('app\.color\.desktop_state_error_background'\)\)/.test(pane),
+    '错误条底色使用 desktop_state_error_background（state-error-primary 8%）');
+  ok(!/app\.color\.desktop_error_background/.test(pane),
+    '错误条底色不再复用旧 desktop_error_background（旧错误色 10%）');
   ok(/\.fontSize\(Fs\.MICRO\)/.test(pane), '错误条字号 11（Fs.MICRO）');
 
   // ── ⑥ 交互与无障碍保留 ──
@@ -126,6 +132,7 @@ function inspect(files) {
     { name: 'desktop_hairline_l2', light: '#1A000000', dark: '#1FFFFFFF', label: 'border-l2（亮 10% 黑 / 暗 12% 白）' },
     { name: 'desktop_state_business_primary', light: '#4176E6', dark: '#7AAAFF', label: 'state-business-primary（deepseek-500/400）' },
     { name: 'desktop_state_error_primary', light: '#EC1313', dark: '#F25A5A', label: 'state-error-primary（red-600/400）' },
+    { name: 'desktop_state_error_background', light: '#14EC1313', dark: '#14F25A5A', label: '.failure 底色 = state-error-primary 8%（red-600/400 × 8%）' },
   ];
   for (const { name, light, dark, label } of expected) {
     // 分别取亮/暗文件值核对（RESOURCE_FILES 顺序：0-2 亮档，2-4 暗档）。
@@ -174,6 +181,19 @@ function runSelfTest() {
     }],
     ['错误文字回 workspace_status_error', (f) => {
       f.pane = f.pane.replace("$r('app.color.desktop_state_error_primary')", "$r('app.color.workspace_status_error')");
+    }],
+    ['错误底色回旧 desktop_error_background', (f) => {
+      f.pane = f.pane.replace("$r('app.color.desktop_state_error_background')", "$r('app.color.desktop_error_background')");
+    }],
+    ['error-background 亮档资源值漂移', (f) => {
+      const file = 'entry/src/main/resources/base/element/color.json';
+      f.resources[file] = f.resources[file].replace(
+        /("name":\s*"desktop_state_error_background",\s*"value":\s*")#14EC1313(")/, '$1#1AEC1313$2');
+    }],
+    ['error-background 暗档资源值漂移', (f) => {
+      const file = 'entry/src/main/resources/dark/element/color.json';
+      f.resources[file] = f.resources[file].replace(
+        /("name":\s*"desktop_state_error_background",\s*"value":\s*")#14F25A5A(")/, '$1#1AF25A5A$2');
     }],
     ['地址右内距回 3', (f) => {
       f.pane = f.pane.replace('padding({ left: 9, right: 6 })', 'padding({ left: 9, right: 3 })');

@@ -45,7 +45,10 @@ export struct DesktopModelProviderRowHead {
       }.key('desktopModelProviderCredential-' + this.rowKey).flexShrink(0)
     } else if (this.credential !== DesktopModelProviderBadge.NONE) {
       Circle().key('desktopModelProviderCredential-' + this.rowKey).width(8).height(8).flexShrink(0)
-        .fill(this.credential === DesktopModelProviderBadge.MISSING ? $r('sys.color.alert') : $r('sys.color.confirm'))
+        // WebUI `.credentialDotMissing`（ModelsSection.module.css:122-124）用 state-error-primary；
+        // `.credentialDotConfigured`（:118-120）用 state-success-primary（系统 confirm）。
+        .fill(this.credential === DesktopModelProviderBadge.MISSING ?
+          $r('app.color.desktop_state_error_primary') : $r('sys.color.confirm'))
         .accessibilityRole(AccessibilityRoleType.IMAGE)
         .accessibilityText(this.credential === DesktopModelProviderBadge.MISSING ?
           $r('app.string.desktop_model_provider_row_credential_missing') :
@@ -84,7 +87,10 @@ export struct DesktopModelProviderRowHead {
             Button($r('app.string.desktop_model_provider_row_remove'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopModelProviderRemove-' + this.rowKey).height(28).borderRadius(Radius.S)
-              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION).fontColor($r('sys.color.alert'))
+              .padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
+              // WebUI `.rowActions .dangerButton`（ModelsSection.module.css:204-219, 228-235）：
+              // 12 号字、state-error-primary 墨色。
+              .fontColor($r('app.color.desktop_state_error_primary'))
               .accessibilityText($r('app.string.desktop_model_provider_row_remove_named', this.providerName()))
               .enabled(this.writable).onClick((): void => { if (this.writable) { this.onRemove(); } })
           }

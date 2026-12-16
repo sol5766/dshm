@@ -1507,7 +1507,7 @@ export struct DesktopTimelinePane {
         Text($r('app.string.desktop_timeline_reports_disabled')).key('desktopTimelineReportsDisabled')
           .width('100%').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
       }
-      if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')) }
+      if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')) }
       if (this.transferStatus) {
         Text(this.transferStatus).key('desktopTimelineTransferStatus').width('100%')
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))

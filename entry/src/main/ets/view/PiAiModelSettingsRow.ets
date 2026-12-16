@@ -31,6 +31,7 @@ export struct PiAiModelSettingsRow {
   onOrderCancel: () => void = (): void => {};
   @State private model: PiAiModelRow = emptyModelRow();
   @State private expanded: boolean = false;
+  @State private focusedField: string = '';
 
   aboutToAppear(): void { this.model = this.initialModel; }
 
@@ -112,15 +113,21 @@ export struct PiAiModelSettingsRow {
       TextInput({ text: desktopPiAiCapacityText(this.model, field), placeholder: this.capacityPlaceholder(field) })
         .key(this.fieldKey('Capacity-' + field, 'ModelCapacity-' + field))
         .accessibilityText(this.fieldLabel(field)).fontSize(Fs.SECONDARY).height(32).width('100%')
-        // WebUI `.input`（ModelsSection.module.css:614-637）：32 高、radius-md(12)、0.5 l4 发丝、
-        // bg-layer-1、padding 0 10；`[aria-invalid='true']`（:643-645）描边 state-error-primary。
+        // WebUI `.input`（ModelsSection.module.css:1065-1103）：32 高、radius-md(12)、0.5 l4 发丝、
+        // bg-layer-1、padding 0 10、placeholder tertiary；`[aria-invalid='true']`（:1092-1094）描边
+        // state-error-primary（聚焦时仍保留）；`:focus`（:1086-1089）描边 state-business-primary；
+        // `:disabled`（:1100-1103）opacity 0.6。
         .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer1'))
+        .fontColor($r('sys.color.font_primary'))
         .border({ width: DESKTOP_HAIRLINE_BORDER, color: !this.deepSeekMode && this.invalidCapacity(field) ?
-          $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
+          $r('app.color.desktop_state_error_primary') :
+          this.focusedField === this.fieldKey('Capacity-' + field, 'ModelCapacity-' + field) ?
+            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
         .padding({ left: 10, right: 10 }).placeholderColor($r('sys.color.font_tertiary'))
         .opacity(this.editingEnabled ? 1 : 0.6)
         .enabled(this.editingEnabled).onChange((text: string): void => { this.updateCapacity(field, text); })
-        .onBlur((): void => { this.settleCapacity(field); })
+        .onFocus((): void => { this.focusedField = this.fieldKey('Capacity-' + field, 'ModelCapacity-' + field); })
+        .onBlur((): void => { this.focusedField = ''; this.settleCapacity(field); })
       if (!this.deepSeekMode && this.invalidCapacity(field)) {
         Text(field === 'contextWindow' ? $r('app.string.desktop_model_option_context_invalid') :
           $r('app.string.desktop_model_option_output_invalid'))
@@ -160,11 +167,15 @@ export struct PiAiModelSettingsRow {
         TextInput({ text: this.model.id, placeholder: $r('app.string.desktop_model_option_id') })
           .key(this.fieldKey('Id', 'ProviderModel')).fontSize(Fs.SECONDARY).height(32).layoutWeight(1)
           .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer1'))
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .fontColor($r('sys.color.font_primary'))
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.focusedField === this.fieldKey('Id', 'ProviderModel') ?
+            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
           .padding({ left: 10, right: 10 }).placeholderColor($r('sys.color.font_tertiary'))
           .opacity(this.editingEnabled ? 1 : 0.6)
           .enabled(this.editingEnabled).onChange((value: string): void => { this.updateIdentity('id', value); })
+          .onFocus((): void => { this.focusedField = this.fieldKey('Id', 'ProviderModel'); })
           .onBlur((): void => {
+            this.focusedField = '';
             if (this.deepSeekMode) { this.updateIdentity('id', this.model.id.trim()); }
           })
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -178,16 +189,21 @@ export struct PiAiModelSettingsRow {
             Image($r('app.media.dsh_dock_trash')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
           }.key(this.fieldKey('Remove', 'ModelRemove')).width(28).height(28).padding(0).borderRadius(Radius.S)
             .accessibilityText($r('app.string.desktop_model_option_remove', (this.rowIndex + 1).toString()))
+            .opacity(this.editingEnabled ? 1 : 0.4)
             .enabled(this.editingEnabled).onClick(this.onRemove)
         }
       }.width('100%').alignItems(VerticalAlign.Center)
       TextInput({ text: this.model.name, placeholder: $r('app.string.desktop_model_option_name') })
         .key(this.fieldKey('Name', 'ModelName')).fontSize(Fs.SECONDARY).height(32).width('100%')
         .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer1'))
-        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .fontColor($r('sys.color.font_primary'))
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.focusedField === this.fieldKey('Name', 'ModelName') ?
+          $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
         .padding({ left: 10, right: 10 }).placeholderColor($r('sys.color.font_tertiary'))
         .opacity(this.editingEnabled ? 1 : 0.6)
         .enabled(this.editingEnabled).onChange((value: string): void => { this.updateIdentity('name', value); })
+        .onFocus((): void => { this.focusedField = this.fieldKey('Name', 'ModelName'); })
+        .onBlur((): void => { this.focusedField = ''; })
       if (this.expanded) {
         // WebUI `.modelAdvanced`（ModelsSection.module.css:948-956）：row-gap 16、padding 16 0 6。
         Column({ space: 16 }) {

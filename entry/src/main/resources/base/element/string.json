@@ -9291,6 +9291,198 @@
     {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
+    },
+    {
+      "name": "desktop_process_thinking",
+      "value": "正在分析请求"
+    },
+    {
+      "name": "desktop_process_thinking_next",
+      "value": "%1$s，正在思考下一步"
+    },
+    {
+      "name": "desktop_process_live_read",
+      "value": "正在读取文件"
+    },
+    {
+      "name": "desktop_process_live_read_image",
+      "value": "正在读取图片"
+    },
+    {
+      "name": "desktop_process_live_write",
+      "value": "正在写入文件"
+    },
+    {
+      "name": "desktop_process_live_search",
+      "value": "正在搜索代码"
+    },
+    {
+      "name": "desktop_process_live_edit",
+      "value": "正在编辑文件"
+    },
+    {
+      "name": "desktop_process_live_commands",
+      "value": "正在运行命令"
+    },
+    {
+      "name": "desktop_process_live_code",
+      "value": "正在运行代码"
+    },
+    {
+      "name": "desktop_process_live_web_search",
+      "value": "正在搜索网页"
+    },
+    {
+      "name": "desktop_process_live_web_fetch",
+      "value": "正在访问网页"
+    },
+    {
+      "name": "desktop_process_live_subagents",
+      "value": "正在协调子智能体"
+    },
+    {
+      "name": "desktop_process_live_plan",
+      "value": "正在更新计划"
+    },
+    {
+      "name": "desktop_process_live_questions",
+      "value": "等待你的操作"
+    },
+    {
+      "name": "desktop_process_live_tools",
+      "value": "正在调用工具"
+    },
+    {
+      "name": "desktop_process_prepare_read",
+      "value": "准备读取文件"
+    },
+    {
+      "name": "desktop_process_prepare_read_image",
+      "value": "准备读取图片"
+    },
+    {
+      "name": "desktop_process_prepare_write",
+      "value": "准备写入文件"
+    },
+    {
+      "name": "desktop_process_prepare_search",
+      "value": "准备搜索代码"
+    },
+    {
+      "name": "desktop_process_prepare_edit",
+      "value": "准备编辑文件"
+    },
+    {
+      "name": "desktop_process_prepare_commands",
+      "value": "准备运行命令"
+    },
+    {
+      "name": "desktop_process_prepare_code",
+      "value": "准备运行代码"
+    },
+    {
+      "name": "desktop_process_prepare_web_search",
+      "value": "准备搜索网页"
+    },
+    {
+      "name": "desktop_process_prepare_web_fetch",
+      "value": "准备访问网页"
+    },
+    {
+      "name": "desktop_process_prepare_subagents",
+      "value": "准备协调子智能体"
+    },
+    {
+      "name": "desktop_process_prepare_plan",
+      "value": "准备更新计划"
+    },
+    {
+      "name": "desktop_process_prepare_questions",
+      "value": "准备提问"
+    },
+    {
+      "name": "desktop_process_prepare_tools",
+      "value": "准备调用工具"
+    },
+    {
+      "name": "desktop_process_done_thinking",
+      "value": "已完成分析"
+    },
+    {
+      "name": "desktop_process_done_read",
+      "value": "已读取文件"
+    },
+    {
+      "name": "desktop_process_done_read_image",
+      "value": "已读取图片"
+    },
+    {
+      "name": "desktop_process_done_write",
+      "value": "已写入文件"
+    },
+    {
+      "name": "desktop_process_done_search",
+      "value": "已搜索代码"
+    },
+    {
+      "name": "desktop_process_done_edit",
+      "value": "修改了文件"
+    },
+    {
+      "name": "desktop_process_done_commands",
+      "value": "执行了命令"
+    },
+    {
+      "name": "desktop_process_done_code",
+      "value": "运行了代码"
+    },
+    {
+      "name": "desktop_process_done_web_search",
+      "value": "已搜索网页"
+    },
+    {
+      "name": "desktop_process_done_web_fetch",
+      "value": "已访问网页"
+    },
+    {
+      "name": "desktop_process_done_subagents",
+      "value": "已协调子智能体"
+    },
+    {
+      "name": "desktop_process_done_plan",
+      "value": "更新了计划"
+    },
+    {
+      "name": "desktop_process_done_questions",
+      "value": "向用户提出了问题"
+    },
+    {
+      "name": "desktop_process_done_tools",
+      "value": "已调用工具"
+    },
+    {
+      "name": "desktop_process_done_context",
+      "value": "已注入上下文"
+    },
+    {
+      "name": "desktop_process_join_two",
+      "value": "%1$s并%2$s"
+    },
+    {
+      "name": "desktop_process_comma",
+      "value": "，"
+    },
+    {
+      "name": "desktop_process_shared_prefix",
+      "value": "已"
+    },
+    {
+      "name": "desktop_process_more",
+      "value": "%1$s等"
+    },
+    {
+      "name": "desktop_process_separator",
+      "value": " · "
     }
   ]
 }

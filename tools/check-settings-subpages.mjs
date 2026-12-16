@@ -3,17 +3,23 @@
  * 门禁：设置子页（模型 / 预设 / DeepSeek 提供方 / 移除确认）残差 1:1 契约。
  *
  * 【为什么需要】`check-settings-pixel-scale.mjs` 只钉设置通用页 / 插件字段卡 / 提供方卡片的
- *   主刻度；本门禁钉本轮（2026-12-16 第 2 轮，任务 G）在这些子页里补上的残差，防止回退：
+ *   主刻度；本门禁钉在设置子页（模型 / 预设 / 提供方 / 移除确认 / 共享密钥输入）里补上的残差，
+ *   防止回退（2026-12-16 第 2 轮 G + 第 3 轮任务 6）：
  *   - 语义错误色统一到 `desktop_state_error_primary`（WebUI `--dsw-alias-state-error-primary`），
  *     不再散落旧 `workspace_status_error` / `sys.color.alert`；
  *   - 提供方卡的编辑态 `.rowCardOpen`、DeepSeek `.setupCard` / `.rowCard` 的填充 / 圆角 / 描边 / 内距；
- *   - 模型条目 `.modelEntry` 的 6/6/6/12 内距、`.input` 32 高 / md 圆角 / l4 / layer1；
- *   - 折叠区 `.fold` / `.modelEmpty` / `.addModelButton`、预设卡 `.cardMain` 单层内距与头行结构、
- *     `.cardFoot` / `.group` / `.creatorButton`、移除弹窗 `.deleteConfirm` 危险描边与 hover。
+ *   - 共享密钥输入 `DesktopProviderSecret` 的 `.input` 外壳（32 高 / md 圆角 / l4 / layer1 / 焦点
+ *     business / 错误 error / disabled 0.6）、`.keyToggle` 32×30 内嵌与 focus-ring，以及调用方契约；
+ *   - DeepSeek 提供方按 WebUI 顺序「凭据 → 模型折叠区 → 高级设置折叠区」，高级区用 `.foldToggle`
+ *     （13/20/500 primary、chevron 在后、radius-sm、hover）而非 `.customizedSummary`；
+ *   - 模型条目 `.modelEntry` 的 6/6/6/12 内距、`.input` 32 高 / md 圆角 / l4 / layer1 / 焦点 business；
+ *   - 折叠区 `.fold` / `.foldHead` / `.foldToggle` / `.modelEmpty` / `.addModelButton`、预设卡
+ *     `.cardMain` 单层内距与头行结构、`.cardFoot` / `.group` / `.creatorButton`、移除弹窗
+ *     `.deleteConfirm` 危险描边与 hover。
  *
  * WebUI 真源：
  *   dsh-client-ui-settings-models/src/client/ModelsSection.module.css
- *   dsh-client-ui-settings-models/src/client/DeepSeekModelsEditor.tsx / FoldSection.tsx / ModelRow.tsx
+ *   dsh-client-ui-settings-models/src/client/ProviderEditor.tsx / DeepSeekModelsEditor.tsx / FoldSection.tsx / ModelRow.tsx
  *   dsh-client-ui-agent-preset/src/client/AgentPresetSection.module.css
  *   dsh-client-ui-primitives/src/client/Checkbox.module.css
  *
@@ -45,6 +51,9 @@ const FILES = {
   settingsPresets: 'entry/src/main/ets/view/SettingsPresets.ets',
   deepSeekProvider: 'entry/src/main/ets/view/DesktopDeepSeekProvider.ets',
   deepSeekEditor: 'entry/src/main/ets/view/DesktopDeepSeekModelsEditor.ets',
+  providerSecret: 'entry/src/main/ets/view/DesktopProviderSecret.ets',
+  providerRowHead: 'entry/src/main/ets/view/DesktopModelProviderRowHead.ets',
+  providerSheet: 'entry/src/main/ets/view/PiAiProviderSheet.ets',
   providerRemoval: 'entry/src/main/ets/view/DesktopModelProviderRemoval.ets',
   modelRow: 'entry/src/main/ets/view/PiAiModelSettingsRow.ets',
   modelReasoning: 'entry/src/main/ets/view/PiAiModelReasoning.ets',
@@ -97,13 +106,18 @@ function judge(root) {
   const stateErrorMin = {
     settingsModels: 3,
     settingsPresets: 7,
-    deepSeekProvider: 5,
+    deepSeekProvider: 4,
     deepSeekEditor: 1,
+    providerSecret: 1,
+    providerRowHead: 2,
     providerRemoval: 3,
     modelRow: 2,
     modelReasoning: 1,
   };
   for (const [key, rel] of Object.entries(FILES)) {
+    // PiAiProviderSheet 不在旧错误色清理范围（其 fieldError/notice 颜色不在本任务清单），
+    // 仅参与下方 S 段的 fieldHeight 清理与调用绑定断言。
+    if (key === 'providerSheet') continue;
     const text = texts[key];
     if (text.length === 0) continue;
     expectAbsent(text, rel, /workspace_status_error|sys\.color\.alert/,
@@ -169,9 +183,10 @@ function judge(root) {
   }
 
   /* ── D. DeepSeek 提供方（DesktopDeepSeekProvider.ets）────────────────────
-   * WebUI ModelsSection.module.css :506-516 `.setupCard`、:53-70 `.rowCard`/`.rowCardOpen`、
-   *   :253-258 `.editor`、:300-305 `.field`、:563-571 `.fieldLabel`、:600-612 `.helpButton`、
-   *   :614-637 `.input`、:1186 `.error`。
+   * WebUI ProviderEditor.tsx:568-597（顺序：凭据 → 模型折叠 → 高级设置折叠）、
+   *   ModelsSection.module.css:53-70 `.rowCard`/`.rowCardOpen`、:262-271 `.editor`、:310-314 `.field`、
+   *   :316-324 `.fieldLabel`、:326-340 `.helpButton`、:537-579 `.fold`/`.foldHead`/`.foldToggle`、
+   *   :1065-1103 `.input`、:1181-1186 `.error`。
    */
   {
     const t = texts.deepSeekProvider;
@@ -188,7 +203,7 @@ function judge(root) {
         'card 内距 14/16（打开）与 12/14（静止）', problems);
       expectMatch(t, rel, /Column\(\{ space: 14 \}\)/, '编辑器 gap 14（`.editor`）', problems);
       expectMatch(t, rel,
-        /\.width\(16\)\.height\(16\)\.padding\(0\)[\s\S]{0,160}?\.fontSize\(Fs\.MICRO\)/,
+        /\.width\(16\)\.height\(16\)\.padding\(0\)[\s\S]{0,200}?\.fontSize\(Fs\.MICRO\)/,
         '帮助钮 16×16 / 11 号（`.helpButton`）', problems);
       expectCount(texts.deepSeekProvider, rel, /Column\(\{ space: 6 \}\)/g, 2,
         '凭据/端点字段组 gap 6（`.field`）', problems);
@@ -198,25 +213,184 @@ function judge(root) {
       expectMatch(t, rel,
         /\.height\(32\)\.fontSize\(Fs\.SECONDARY\)\.borderRadius\(Radius\.M\)/,
         '输入框 32 高 / 14 号 / md 圆角（`.input`）', problems);
+      const modelsAt = t.indexOf('DesktopDeepSeekModelsEditor({');
+      const advancedAt = t.indexOf("desktopDeepSeekProviderAdvanced'");
+      if (modelsAt < 0 || advancedAt < 0 || modelsAt > advancedAt) {
+        problems.push(`✗ ${rel}：缺 模型折叠区在高级设置折叠区之前（ProviderEditor.tsx:568-597）`);
+      }
       expectMatch(t, rel,
-        /\.height\(22\)\.padding\(\{ left: 4, right: 4, top: 2, bottom: 2 \}\)\.margin\(\{ left: -4 \}\)/,
-        '折叠摘要 12/18/500、2/4 内距、radius-sm（`.customizedSummary`）', problems);
+        /Text\(\$r\('app\.string\.desktop_deepseek_advanced'\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)[\s\S]{0,900}?\.padding\(\{ left: 4, right: 2, top: 2, bottom: 2 \}\)\.margin\(\{ left: -4 \}\)/,
+        '高级设置折叠按钮 13/20/500 primary、2/4 内距、margin-left -4（`.foldToggle`）', problems);
+      expectMatch(t, rel,
+        /desktop_deepseek_advanced'\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)[\s\S]{0,260}?fontColor\(\$r\('sys\.color\.font_primary'\)\)/,
+        '高级设置折叠标题 label-primary（`.foldToggle`）', problems);
+      expectMatch(t, rel,
+        /\.borderRadius\(Radius\.S\)\s*\n\s+\.backgroundColor\(this\.advancedHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
+        '高级设置折叠按钮 radius-sm + hover interactive-bg-hover（`.foldToggle`）', problems);
+      expectMatch(t, rel,
+        /\.padding\(\{ top: 12 \}\)\s*\n\s+\.borderWidth\(\{ top: DESKTOP_HAIRLINE_BORDER \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
+        '高级设置 `.fold` 上 padding 12 + 0.5 border-l2', problems);
+      expectMatch(t, rel,
+        /this\.endpointFocused \?\s*\n\s+\$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\)/,
+        '端点输入框聚焦描边 state-business-primary（`.input:focus`）', problems);
+      expectMatch(t, rel,
+        /DesktopProviderSecret\(\{[\s\S]{0,260}?invalid: this\.keyProblem\(\) !== ''[\s\S]{0,260}?onEdit:/,
+        '共享密钥输入传入 invalid 并保留 onEdit 写回', problems);
+    }
+  }
+
+  /* ── S. 共享密钥输入外壳（DesktopProviderSecret.ets）─────────────────────
+   * WebUI ApiKeyInput（ApiKeyInput.tsx:44-119）+ ModelsSection.module.css:
+   *   :1065-1103 `.input`（32 高 / 0 10 内距 / 0.5 l4 / radius-md / layer1 / 14-22 / label-primary /
+   *   placeholder tertiary / focus business / invalid error / disabled 0.6）；
+   *   :1105-1165 `.keyInput` / `.keyInputFilled`（右 40）/ `.keyToggle`（inset 1px、32 宽、radius-md、
+   *   focus-visible 2px focus-ring 内描边）。
+   * 调用方：DesktopDeepSeekProvider（密文回写 + invalid）与 PiAiProviderSheet（只读核对，未改）。
+   */
+  {
+    const t = texts.providerSecret;
+    const rel = FILES.providerSecret;
+    if (t.length > 0) {
+      expectAbsent(t, rel, /fieldHeight/, '已清理的 fieldHeight 兼容 prop（壳高固定 32）', problems);
+      expectMatch(t, rel, /@Prop fieldFontSize: number = 14;/, '密钥字号默认 14（`.input`）', problems);
+      expectMatch(t, rel,
+        /\.key\(this\.fieldKey\)\.width\('100%'\)\.height\(32\)\.fontSize\(this\.fieldFontSize\)/,
+        '密钥输入固定 32 高 / 14 号（`.input`）', problems);
+      expectAbsent(t, rel, /\.height\(this\.fieldHeight\)/, '用 fieldHeight 改变壳高（WebUI 固定 32）', problems);
+      expectMatch(t, rel,
+        /\.borderRadius\(Radius\.M\)\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer1'\)\)/,
+        '输入端 md(12) 圆角 + bg-layer-1 底（`.input`）', problems);
+      expectMatch(t, rel,
+        /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: this\.invalid \?\s*\n\s+\$r\('app\.color\.desktop_state_error_primary'\) : this\.focused \?\s*\n\s+\$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+        '输入框 0.5 发丝：invalid error / focus business / 默认 l4（`.input`）', problems);
+      expectMatch(t, rel, /\.padding\(\{ left: 10, right: this\.canReveal\(\) \? 40 : 10 \}\)/,
+        '输入框内距 0 10，有眼睛钮时右 40（`.input` / `.keyInputFilled`）', problems);
+      expectMatch(t, rel,
+        /\.fontColor\(\$r\('sys\.color\.font_primary'\)\)[\s\S]{0,900}?\.placeholderColor\(\$r\('sys\.color\.font_tertiary'\)\)[\s\S]{0,140}?\.opacity\(this\.editable \? 1 : 0\.6\)/,
+        '字色 label-primary / 占位 tertiary / disabled opacity 0.6（`.input`）', problems);
+      expectMatch(t, rel,
+        /\.onFocus\(\(\): void => \{ this\.focused = true; \}\)\s*\n\s+\.onBlur\(\(\): void => \{ this\.focused = false; \}\)/,
+        '输入框焦点态追踪（`.input:focus`）', problems);
+      expectMatch(t, rel, /\.type\(InputType\.Password\)\.showPasswordIcon\(false\)\.showPassword\(this\.canReveal\(\) && this\.revealed\)/,
+        '密码态与明文切换保留', problems);
+      expectMatch(t, rel, /\.enableAutoFill\(false\)\.copyOption\(this\.draft\.length > 0 \? CopyOptions\.LocalDevice : CopyOptions\.None\)/,
+        '禁自动填充 / 复制策略保留', problems);
+      expectMatch(t, rel, /\.onChange\(\(value: string\): void => \{ this\.edit\(value\); \}\)/,
+        '双向回写经 edit（保留 revealed 复位）', problems);
+      expectMatch(t, rel, /\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.onKey\(event\)\)/,
+        '按键透传 onKey 保留', problems);
+      expectMatch(t, rel, /\.accessibilityText\(this\.getUIContext\(\)\.getHostContext\(\)\?\.resourceManager\.getStringSync\(this\.accessibleLabel\.id\) \?\? ''\)/,
+        '无障碍标签保留', problems);
+      expectMatch(t, rel,
+        /\.width\(32\)\.height\(30\)\.padding\(0\)\.margin\(\{ right: 1 \}\)\.borderRadius\(Radius\.M\)/,
+        '眼睛钮 32×30、inset 右 1、radius-md(12)（`.keyToggle`）', problems);
+      expectMatch(t, rel,
+        /const SECRET_FOCUS_RING_WIDTH: number = 2;[\s\S]{0,6000}?\.border\(\{ width: this\.toggleFocused \? SECRET_FOCUS_RING_WIDTH : 0,\s*\n\s+color: \$r\('app\.color\.desktop_surface_focus_ring'\) \}\)/,
+        '眼睛钮 focus-visible 2px focus-ring 内描边（`.keyToggle`）', problems);
+      expectMatch(t, rel,
+        /\.accessibilityText\(this\.revealed \? \$r\('app\.string\.desktop_deepseek_setup_key_hide'\) :\s*\n\s+\$r\('app\.string\.desktop_deepseek_setup_key_reveal'\)\)\.accessibilitySelected\(this\.revealed\)/,
+        '眼睛钮无障碍文案与展开状态保留', problems);
+      expectMatch(t, rel, /\.onClick\(\(\): void => \{ this\.toggleReveal\(\); \}\)/, '眼睛钮切换调用保留', problems);
+      expectMatch(t, rel, /\}\.width\('100%'\)\.height\(32\)/, '共享控件外壳固定 32 高', problems);
+      const callerRel = 'entry/src/main/ets/view/PiAiProviderSheet.ets';
+      const callerAbs = join(root, callerRel);
+      if (existsSync(callerAbs)) {
+        const caller = readFileSync(callerAbs, 'utf8');
+        expectCount(caller, callerRel, /DesktopProviderSecret\(\{/g, 2,
+          'PiAiProviderSheet 两个密钥输入调用点保留', problems);
+        expectAbsent(caller, callerRel, /fieldHeight/,
+          'PiAiProviderSheet 对已移除 fieldHeight 的过时传参', problems);
+        expectMatch(caller, callerRel,
+          /DesktopProviderSecret\(\{ draft: this\.keyDraft,[\s\S]{0,700}?fieldKey: 'desktopPiAiProviderKey',[\s\S]{0,700}?onEdit:/,
+          'PiAiProviderSheet 调用保留 draft/fieldKey/onEdit 绑定', problems);
+        expectCount(caller, callerRel, /fieldKey: 'desktopPiAiProviderKey',\s+fieldFontSize: Fs\.SECONDARY,/g, 2,
+          'PiAiProviderSheet 两处调用保留 14 号密钥输入', problems);
+        expectMatch(caller, callerRel,
+          /if \(this\.canTypeExistingKey\(\) && value !== this\.keyDraft\) \{ this\.onKeyChange\(value\); \}/,
+          'PiAiProviderSheet 既有密钥草稿写回保留', problems);
+        expectMatch(caller, callerRel,
+          /onKey: \(event: KeyEvent\): boolean => \{[\s\S]{0,400}?this\.clearExistingKey\(\)\)/,
+          'PiAiProviderSheet 既有密钥删除清除按键透传保留', problems);
+        expectMatch(caller, callerRel,
+          /accessibleLabel: \$r\('app\.string\.desktop_model_provider_editor_key'\), editable: this\.canTypeExistingKey\(\),/,
+          'PiAiProviderSheet 既有密钥无障碍标签与可编辑态保留', problems);
+        expectMatch(caller, callerRel,
+          /editable: !this\.locked && !this\.busy, onEdit: \(value: string\): void => \{ this\.onKeyChange\(value\); \}/,
+          'PiAiProviderSheet 新密钥写回与可编辑态保留', problems);
+      }
+    }
+  }
+
+  /* ── H. 提供方行头（DesktopModelProviderRowHead.ets）─────────────────────
+   * WebUI ModelsSection.tsx:524-569 / ModelsSection.module.css:108-135 `.credentialDot*`、
+   *   `.credentialMissing`（state-error-primary / state-success-primary）、:204-219 `.dangerButton`、
+   *   :228-235 `.rowActions .dangerButton`（12 号字、state-error-primary）、:94-106 `.rowTag`。
+   */
+  {
+    const t = texts.providerRowHead;
+    const rel = FILES.providerRowHead;
+    if (t.length > 0) {
+      expectAbsent(t, rel, /sys\.color\.alert|workspace_status_error/,
+        '行头旧错误/告警色（WebUI `.credentialDotMissing` / `.dangerButton` 用 state-error-primary）', problems);
+      expectMatch(t, rel,
+        /\.fill\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.color\.desktop_state_error_primary'\) : \$r\('sys\.color\.confirm'\)\)/,
+        '缺失凭证圆点 state-error-primary / 已配置 confirm（`.credentialDotMissing` / `.credentialDotConfigured`）', problems);
+      expectMatch(t, rel,
+        /\.fontSize\(Fs\.CAPTION\)\s*\n\s+\/\/ WebUI `\.rowActions \.dangerButton`[\s\S]{0,200}?\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/,
+        '移除按钮 state-error-primary 墨色（`.rowActions .dangerButton`）', problems);
+      expectMatch(t, rel,
+        /Text\(\$r\('app\.string\.desktop_model_provider_row_signed_in'\)\)\s*\n\s+\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)\.fontColor\(\$r\('sys\.color\.confirm'\)\)/,
+        '登录态文案 13/20 confirm 保留（`.accountStatus`）', problems);
+      expectMatch(t, rel,
+        /export function desktopModelProviderBadge\(accountSignedIn: boolean, credentialRef: string,\s*\n\s+credentialConfigured: boolean \| undefined\): DesktopModelProviderBadge \{\s*\n\s+if \(accountSignedIn\) \{ return DesktopModelProviderBadge\.SIGNED_IN; \}\s*\n\s+if \(credentialConfigured === true\) \{ return DesktopModelProviderBadge\.CONFIGURED; \}\s*\n\s+if \(credentialRef && credentialConfigured === false\) \{ return DesktopModelProviderBadge\.MISSING; \}/,
+        '徽标派生语义保留（SIGNED_IN / CONFIGURED / MISSING / NONE）', problems);
+      expectMatch(t, rel,
+        /\.accessibilityRole\(AccessibilityRoleType\.IMAGE\)\s*\n\s+\.accessibilityText\(this\.credential === DesktopModelProviderBadge\.MISSING \?\s*\n\s+\$r\('app\.string\.desktop_model_provider_row_credential_missing'\) :\s*\n\s+\$r\('app\.string\.desktop_model_provider_row_credential_configured'\)\)/,
+        '凭证圆点无障碍角色与文案保留', problems);
+      expectMatch(t, rel,
+        /\.accessibilitySelected\(this\.editing\)\.onClick\(this\.onEdit\)/,
+        '编辑按钮选中态与回调保留', problems);
+      expectMatch(t, rel,
+        /\.accessibilityText\(\$r\('app\.string\.desktop_model_provider_row_remove_named', this\.providerName\(\)\)\)\s*\n\s+\.enabled\(this\.writable\)\.onClick\(\(\): void => \{ if \(this\.writable\) \{ this\.onRemove\(\); \} \}\)/,
+        '移除按钮无障碍文案与 writable 门控保留', problems);
     }
   }
 
   /* ── E. DeepSeek 模型目录编辑（DesktopDeepSeekModelsEditor.ets）───────────
-   * WebUI ModelsSection.module.css :537-594 FoldSection、:652-660 `.modelEmpty`、:1040-1063 `.addModelButton`。
+   * WebUI FoldSection（FoldSection.tsx:20-44；ModelsSection.module.css:537-602 `.fold`/`.foldHead`/
+   *   `.foldToggle`/`.foldMeta`/`.textAction`/`.foldBody`）、DeepSeekModelsEditor.tsx:285-331
+   *   （models 折叠可收展，`overridden` 才显示 folded meta + reset）、:652-660 `.modelEmpty`、
+   *   :1040-1063 `.addModelButton`。
    */
   {
     const t = texts.deepSeekEditor;
     const rel = FILES.deepSeekEditor;
     if (t.length > 0) {
-      expectMatch(t, rel, /Column\(\{ space: Sp\.M \}\)/, '折叠区 gap 12（`.fold` / `.foldBody`）', problems);
+      expectCount(texts.deepSeekEditor, rel, /Column\(\{ space: Sp\.M \}\)/g, 2,
+        '折叠区与 foldBody gap 12（`.fold` / `.foldBody`）', problems);
       expectMatch(t, rel,
         /\.padding\(\{ top: 12 \}\)[\s\S]{0,140}?\.borderWidth\(\{ top: DESKTOP_HAIRLINE_BORDER \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
         '折叠区上 padding 12 + 0.5 border-l2（`.fold`）', problems);
       expectMatch(t, rel, /\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)/,
         '折叠标题 13/20（`.foldToggle` / `.foldTitle`）', problems);
+      expectMatch(t, rel,
+        /desktop_deepseek_catalog_title'\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)[\s\S]{0,400}?Image\(this\.listOpen \? \$r\('app\.media\.dsh_queue_chevron_down_outline'\) :/,
+        '折叠标题后紧跟展开/收起 chevron（`.foldToggle`）', problems);
+      expectMatch(t, rel,
+        /\.padding\(\{ left: 4, right: 2, top: 2, bottom: 2 \}\)\.margin\(\{ left: -4 \}\)\s*\n\s+\.borderRadius\(Radius\.S\)/,
+        '折叠标题按钮 2/4 内距、margin-left -4、radius-sm（`.foldToggle`）', problems);
+      expectMatch(t, rel,
+        /this\.headHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent/,
+        '折叠标题 hover interactive-bg-hover（`.foldToggle:hover`）', problems);
+      expectMatch(t, rel, /@State private listOpen: boolean = true;/, '模型折叠默认展开（useModelRows listOpen=true）', problems);
+      expectMatch(t, rel, /\.visibility\(this\.listOpen \? Visibility\.Visible : Visibility\.None\)/,
+        '模型列表随折叠显隐（`.foldBody[hidden]`）', problems);
+      expectMatch(t, rel, /\.onClick\(\(\): void => \{ this\.listOpen = !this\.listOpen; \}\)/,
+        '模型折叠头点击切换展开（FoldSection onToggle）', problems);
+      expectMatch(t, rel, /if \(this\.overridden\) \{\s*\n\s+Text\(\$r\('app\.string\.desktop_model_catalog_customized'\)\)/,
+        '仅 overridden 时显示 Customized meta（DeepSeekModelsEditor.tsx:289-298）', problems);
+      expectAbsent(t, rel, /desktop_model_catalog_inherited/,
+        '未覆盖时的 inherited meta（WebUI status undefined）', problems);
       expectMatch(t, rel, /style: BorderStyle\.Dashed, color: \$r\('app\.color\.desktop_hairline_l3'\)/,
         '空列表 1px dashed border-l3（`.modelEmpty`）', problems);
       expectMatch(t, rel, /\.height\(32\)\.padding\(\{ left: 10, right: 10 \}\)\.margin\(\{ top: 4 \}\)/,
@@ -251,6 +425,16 @@ function judge(root) {
       expectMatch(t, rel,
         /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: !this\.deepSeekMode && this\.invalidCapacity\(field\) \?/,
         '容量非法输入框 state-error-primary 描边（`[aria-invalid]`）', problems);
+      expectCount(t, rel, /app\.color\.desktop_state_business_primary/g, 3,
+        '三处输入框聚焦描边 state-business-primary（`.input:focus`）', problems);
+      expectMatch(t, rel, /@State private focusedField: string = '';/, '输入框焦点态字段', problems);
+      expectMatch(t, rel, /\.onFocus\(\(\): void => \{ this\.focusedField = this\.fieldKey\('Id', 'ProviderModel'\); \}\)/,
+        'id 输入框焦点追踪', problems);
+      expectMatch(t, rel, /\.onFocus\(\(\): void => \{ this\.focusedField = this\.fieldKey\('Name', 'ModelName'\); \}\)/,
+        'name 输入框焦点追踪', problems);
+      expectMatch(t, rel,
+        /this\.focusedField === this\.fieldKey\('Capacity-' \+ field, 'ModelCapacity-' \+ field\) \?\s*\n\s+\$r\('app\.color\.desktop_state_business_primary'\)/,
+        '容量输入框聚焦态（invalid 优先）', problems);
     }
   }
 
@@ -274,6 +458,15 @@ function judge(root) {
         'wire 输入框 32 高 + 13 号等宽（`.modelReasoningValueInput`）', problems);
       expectMatch(t, rel, /\.height\(32\)\.padding\(\{ left: 10, right: 10 \}\)\.margin\(\{ top: 4 \}\)/,
         '新增档位按钮 32 高 / 0 10 内距 / margin-top 4（`.addModelButton`）', problems);
+      expectMatch(t, rel,
+        /\.border\(\{ width: DESKTOP_HAIRLINE_BORDER, color: this\.focusedWireKey === this\.keyFor\('wire', index\) \?\s*\n\s+\$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+        'wire 输入框聚焦描边 state-business-primary（`.input:focus`）', problems);
+      expectMatch(t, rel,
+        /\.onFocus\(\(\): void => \{ this\.focusedWireKey = this\.keyFor\('wire', index\); \}\)/,
+        'wire 输入框焦点追踪', problems);
+      expectMatch(t, rel,
+        /this\.helpHovered \|\| this\.helpFocused \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)/,
+        '帮助钮 hover/focus 墨色 label-primary（`.helpButton:hover` / `:focus-visible`）', problems);
     }
   }
 
@@ -362,10 +555,54 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace("desktop_deepseek_key_label')).fontSize(Fs.CAPTION)", "desktop_deepseek_key_label')).fontSize(Fs.COMPACT)") },
     { name: 'DeepSeek 输入框回 44 高', fileKey: 'deepSeekProvider',
       mutate: (s) => s.replace('.height(32).fontSize(Fs.SECONDARY).borderRadius(Radius.M)', '.height(44).fontSize(Fs.SECONDARY).borderRadius(Radius.M)') },
-    { name: 'DeepSeek 折叠摘要回默认按钮尺寸', fileKey: 'deepSeekProvider',
-      mutate: (s) => s.replace('.height(22).padding({ left: 4, right: 4, top: 2, bottom: 2 }).margin({ left: -4 })', '.height(32)') },
+    { name: 'DeepSeek 高级区折叠按钮回旧摘要尺寸', fileKey: 'deepSeekProvider',
+      mutate: (s) => s.replace('.padding({ left: 4, right: 2, top: 2, bottom: 2 }).margin({ left: -4 })', '.padding({ left: 4, right: 4, top: 2, bottom: 2 }).margin({ left: -4 })') },
+    { name: 'DeepSeek 高级区折叠顺序/按钮 key 丢失', fileKey: 'deepSeekProvider',
+      mutate: (s) => s.replace("'desktopDeepSeekProviderAdvanced'", "'legacyAdvanced'") },
+    { name: 'DeepSeek 高级区折叠 hover 丢失', fileKey: 'deepSeekProvider',
+      mutate: (s) => s.replace('this.advancedHovered ?', 'false ?') },
+    { name: 'DeepSeek 端点输入框焦点描边丢失', fileKey: 'deepSeekProvider',
+      mutate: (s) => s.replace('this.endpointFocused ?', 'false ?') },
     { name: 'DeepSeek 错误色回旧令牌', fileKey: 'deepSeekProvider',
       mutate: (s) => s.replaceAll('desktop_state_error_primary', 'workspace_status_error') },
+    { name: '共享密钥输入高度回 fieldHeight', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('.height(32).fontSize(this.fieldFontSize)', '.height(this.fieldHeight).fontSize(this.fieldFontSize)') },
+    { name: '共享密钥输入圆角回 8', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('.borderRadius(Radius.M).backgroundColor($r(\'app.color.desktop_surface_layer1\'))', '.borderRadius(Radius.S).backgroundColor($r(\'app.color.desktop_surface_layer1\'))') },
+    { name: '共享密钥输入 focus 描边丢失', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('this.focused ?', 'false ?') },
+    { name: '共享密钥输入 error 描边丢失', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('this.invalid ?', 'false ?') },
+    { name: '共享密钥输入 onKey 透传丢失', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('.onKeyPreIme((event: KeyEvent): boolean => this.onKey(event))', '.onKeyPreIme((): boolean => false)') },
+    { name: '共享密钥眼睛钮圆角回 7', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('.margin({ right: 1 }).borderRadius(Radius.M)', '.margin({ right: 1 }).borderRadius(7)') },
+    { name: '共享密钥眼睛钮 focus-ring 丢失', fileKey: 'providerSecret',
+      mutate: (s) => s.replace("color: $r('app.color.desktop_surface_focus_ring')", 'color: Color.Transparent') },
+    { name: '共享密钥恢复 fieldHeight prop', fileKey: 'providerSecret',
+      mutate: (s) => s.replace('@Prop fieldFontSize: number = 14;', '@Prop fieldHeight: number = 32;\n  @Prop fieldFontSize: number = 14;') },
+    { name: 'PiAiProviderSheet 既有密钥调用残留 fieldHeight', fileKey: 'providerSheet',
+      mutate: (s) => s.replace("fieldKey: 'desktopPiAiProviderKey', fieldFontSize: Fs.SECONDARY,", "fieldKey: 'desktopPiAiProviderKey', fieldHeight: 34, fieldFontSize: Fs.SECONDARY,") },
+    { name: 'PiAiProviderSheet 新密钥调用残留 fieldHeight', fileKey: 'providerSheet',
+      mutate: (s) => s.replace(/fieldKey: 'desktopPiAiProviderKey',\s+fieldFontSize: Fs\.SECONDARY,/, "fieldKey: 'desktopPiAiProviderKey',\n        fieldHeight: 34, fieldFontSize: Fs.SECONDARY,") },
+    { name: 'PiAiProviderSheet 密钥写回绑定丢失', fileKey: 'providerSheet',
+      mutate: (s) => s.replace('this.onKeyChange(value)', 'undefined') },
+    { name: 'PiAiProviderSheet 既有密钥写回绑定丢失', fileKey: 'providerSheet',
+      mutate: (s) => s.replace('if (this.canTypeExistingKey() && value !== this.keyDraft) { this.onKeyChange(value); }', 'if (this.canTypeExistingKey() && value !== this.keyDraft) { }') },
+    { name: '行头缺失凭证点回旧告警色', fileKey: 'providerRowHead',
+      mutate: (s) => s.replace("$r('app.color.desktop_state_error_primary') : $r('sys.color.confirm')", "$r('sys.color.alert') : $r('sys.color.confirm')") },
+    { name: '行头移除按钮回旧告警色', fileKey: 'providerRowHead',
+      mutate: (s) => s.replace(".fontSize(Fs.CAPTION)\n              // WebUI `.rowActions .dangerButton`（ModelsSection.module.css:204-219, 228-235）：\n              // 12 号字、state-error-primary 墨色。\n              .fontColor($r('app.color.desktop_state_error_primary'))", ".fontSize(Fs.CAPTION).fontColor($r('sys.color.alert'))") },
+    { name: '行头凭证无障碍文案丢失', fileKey: 'providerRowHead',
+      mutate: (s) => s.replace("$r('app.string.desktop_model_provider_row_credential_missing') :", "$r('app.string.desktop_model_provider_row_credential_configured') :") },
+    { name: '行头移除按钮 writable 门控丢失', fileKey: 'providerRowHead',
+      mutate: (s) => s.replace('.enabled(this.writable).onClick((): void => { if (this.writable) { this.onRemove(); } })', '.enabled(this.writable).onClick((): void => { this.onRemove(); })') },
+    { name: '模型目录折叠不可收起', fileKey: 'deepSeekEditor',
+      mutate: (s) => s.replace('.visibility(this.listOpen ? Visibility.Visible : Visibility.None)', '.visibility(Visibility.Visible)') },
+    { name: '模型目录折叠头点击丢失', fileKey: 'deepSeekEditor',
+      mutate: (s) => s.replace('.onClick((): void => { this.listOpen = !this.listOpen; })', '.onClick((): void => {})') },
+    { name: '模型目录未覆盖也显示 meta', fileKey: 'deepSeekEditor',
+      mutate: (s) => s.replace("desktop_model_catalog_customized'", "desktop_model_catalog_inherited'") },
     { name: '模型目录折叠 gap 回 4', fileKey: 'deepSeekEditor',
       mutate: (s) => s.replace('Column({ space: Sp.M })', 'Column({ space: Sp.XS })') },
     { name: '模型目录折叠上边线回 workspace_border', fileKey: 'deepSeekEditor',
@@ -394,6 +631,12 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace('Row({ space: 8 })', 'Row({ space: 4 })') },
     { name: '容量非法描边丢失', fileKey: 'modelRow',
       mutate: (s) => s.replace('!this.deepSeekMode && this.invalidCapacity(field) ?\n          $r(\'app.color.desktop_state_error_primary\') :', 'false ?\n          $r(\'app.color.desktop_state_error_primary\') :') },
+    { name: '模型输入聚焦描边回 l4', fileKey: 'modelRow',
+      mutate: (s) => s.replaceAll('app.color.desktop_state_business_primary', 'app.color.desktop_hairline_l4') },
+    { name: '推理 wire 聚焦描边回 l4', fileKey: 'modelReasoning',
+      mutate: (s) => s.replaceAll('app.color.desktop_state_business_primary', 'app.color.desktop_hairline_l4') },
+    { name: '推理帮助钮 hover/focus 墨色丢失', fileKey: 'modelReasoning',
+      mutate: (s) => s.replace('this.helpHovered || this.helpFocused', 'false') },
     { name: '推理标题回 13 号', fileKey: 'modelReasoning',
       mutate: (s) => s.replace("desktop_model_reasoning_title')).fontSize(Fs.CAPTION)", "desktop_model_reasoning_title')).fontSize(Fs.COMPACT)") },
     { name: '推理帮助钮回 22', fileKey: 'modelReasoning',

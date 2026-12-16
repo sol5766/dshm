@@ -207,7 +207,7 @@ export struct DesktopVoiceSettingsMicrophone {
           .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
       } else if (this.problem !== '') {
         Row({ space: 8 }) {
-          Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+          Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
           Button($r('app.string.desktop_voice_preview_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopVoicePreviewRetry').onClick((): void => { this.preview(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')

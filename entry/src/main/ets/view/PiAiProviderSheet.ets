@@ -789,7 +789,7 @@ export struct PiAiProviderSheet {
         .fontWeight(FontWeight.Medium).width('100%')
         .fontColor($r('sys.color.font_secondary'))
       DesktopProviderSecret({ draft: this.keyDraft, placeholder: this.existingKeyPlaceholder(),
-        fieldKey: 'desktopPiAiProviderKey', fieldHeight: 34, fieldFontSize: Fs.SECONDARY,
+        fieldKey: 'desktopPiAiProviderKey', fieldFontSize: Fs.SECONDARY,
         accessibleLabel: $r('app.string.desktop_model_provider_editor_key'), editable: this.canTypeExistingKey(),
         onEdit: (value: string): void => {
           if (this.canTypeExistingKey() && value !== this.keyDraft) { this.onKeyChange(value); }
@@ -832,7 +832,7 @@ export struct PiAiProviderSheet {
         .fontColor($r('sys.color.font_secondary'))
         .width('100%')
       DesktopProviderSecret({ draft: this.keyDraft, fieldKey: 'desktopPiAiProviderKey',
-        fieldHeight: 34, fieldFontSize: Fs.SECONDARY,
+        fieldFontSize: Fs.SECONDARY,
         accessibleLabel: $r('app.string.desktop_model_provider_editor_key'),
         placeholder: this.keyPlaceholder !== '' ? this.keyPlaceholder
           : (this.keyConfigured ? $r('app.string.settings_provider_key_configured_placeholder')

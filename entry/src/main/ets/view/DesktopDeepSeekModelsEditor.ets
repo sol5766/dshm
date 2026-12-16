@@ -22,6 +22,8 @@ export struct DesktopDeepSeekModelsEditor {
   @State private dragged: number = -1;
   @State private insertion?: DesktopPiAiModelInsertion = undefined;
   @State private preview?: image.PixelMap = undefined;
+  @State private listOpen: boolean = true;
+  @State private headHovered: boolean = false;
   @State private previewLeft: number = 0;
   @State private previewTop: number = 0;
   private nextKey: number = 1;
@@ -203,19 +205,33 @@ export struct DesktopDeepSeekModelsEditor {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // WebUI FoldSection `.fold`（ModelsSection.module.css:537-541）：gap 12、padding-top 12、
-      // border-top 0.5 border-l2。
+      // WebUI FoldSection `.fold`（ModelsSection.module.css:537-543）：gap 12、padding-top 12、
+      // border-top 0.5 border-l2；`.foldHead`（:545-551）：min-height 28、align center、gap 4 8；
+      // `.foldToggle`（:554-579）：13/20/500 label-primary、chevron 在标题后、gap 2、padding 2 2 2 4、
+      // margin-left -4、radius-sm、hover interactive-bg-hover；`.foldMeta`（:581-585）：12/18 tertiary。
       Column({ space: Sp.M }) {
         Row({ space: Sp.S }) {
-          Text($r('app.string.desktop_deepseek_catalog_title')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI `.foldTitle` 13/20（W:ModelsSection.module.css:554）
-            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
-          Text(this.overridden ? $r('app.string.desktop_model_catalog_customized') :
-            $r('app.string.desktop_model_catalog_inherited')).key('desktopDeepSeekModelsLayer')
-            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.foldMeta` 12/18（W:ModelsSection.module.css:581）
-            .fontColor($r('sys.color.font_tertiary'))
-          Blank()
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 2 }) {
+              Text($r('app.string.desktop_deepseek_catalog_title')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI `.foldTitle` 13/20（W:ModelsSection.module.css:554-561）
+                .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+              Image(this.listOpen ? $r('app.media.dsh_queue_chevron_down_outline') :
+                $r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16).supportSvg2(true)
+                .draggable(false).accessibilityLevel('no')
+            }
+          }.key('desktopDeepSeekModelsToggle').accessibilitySelected(this.listOpen)
+            .padding({ left: 4, right: 2, top: 2, bottom: 2 }).margin({ left: -4 })
+            .borderRadius(Radius.S)
+            .backgroundColor(this.headHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.headHovered = hovered; })
+            .onClick((): void => { this.listOpen = !this.listOpen; })
           if (this.overridden) {
-            // WebUI `.textAction`（ModelsSection.module.css:356-367）：12/18 secondary 下划线、padding 0 2。
+            Text($r('app.string.desktop_model_catalog_customized'))
+              .key('desktopDeepSeekModelsLayer')
+              .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.foldMeta` 12/18（W:ModelsSection.module.css:581-585）
+              .fontColor($r('sys.color.font_tertiary'))
+            // WebUI `.textAction`（ModelsSection.module.css:356-368）：12/18 secondary 下划线、padding 0 2。
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Text($r('app.string.desktop_model_catalog_restore')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.textAction` 12/18（W:ModelsSection.module.css:356）
                 .fontColor($r('sys.color.font_secondary'))
@@ -225,30 +241,34 @@ export struct DesktopDeepSeekModelsEditor {
               .enabled(!this.disabled).onClick((): void => { this.restore(); })
           }
         }.width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
-        if (this.rows.length === 0) {
-          // WebUI `.modelEmpty`（ModelsSection.module.css:652-660）：padding 12、1px dashed border-l3、
-          // radius-lg(16)、12/18 tertiary。
-          Text($r('app.string.desktop_model_catalog_empty')).key('desktopDeepSeekModelsEmpty').width('100%')
-            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.modelEmpty` 12/18（W:ModelsSection.module.css:652）
-            .fontColor($r('sys.color.font_tertiary')).padding(12).borderRadius(Radius.L)
-            .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
-        }
-        ForEach(this.keys, (key: number): void => { this.ModelRow(key); }, (key: number): string => key.toString())
-        // WebUI `.addModelButton`（ModelsSection.module.css:341-354、:417）：32 高、padding 0 10、
-        // 0.5 border-l3、radius-md(12)、透明底、12/18 label-primary、gap 6、margin-top 4。
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Row({ space: 6 }) {
-            Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            Text($r('app.string.desktop_deepseek_catalog_add')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.addModelButton` 12/18（W:ModelsSection.module.css:347）
-              .fontColor($r('sys.color.font_primary'))
+        // WebUI `.foldBody`（ModelsSection.module.css:594-602）：gap 12，折叠时 display none。
+        Column({ space: Sp.M }) {
+          if (this.rows.length === 0) {
+            // WebUI `.modelEmpty`（ModelsSection.module.css:652-660）：padding 12、1px dashed border-l3、
+            // radius-lg(16)、12/18 tertiary。
+            Text($r('app.string.desktop_model_catalog_empty')).key('desktopDeepSeekModelsEmpty').width('100%')
+              .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.modelEmpty` 12/18（W:ModelsSection.module.css:652）
+              .fontColor($r('sys.color.font_tertiary')).padding(12).borderRadius(Radius.L)
+              .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
           }
-        }.key('desktopDeepSeekModelAdd').height(32).padding({ left: 10, right: 10 }).margin({ top: 4 })
-          .borderRadius(Radius.M).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
-          .enabled(!this.disabled).onClick((): void => { this.add(); })
+          ForEach(this.keys, (key: number): void => { this.ModelRow(key); }, (key: number): string => key.toString())
+          // WebUI `.addModelButton`（ModelsSection.module.css:1040-1063）：32 高、padding 0 10、
+          // 0.5 border-l3、radius-md(12)、透明底、12/18 label-primary、gap 6、margin-top 4。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 6 }) {
+              Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
+              Text($r('app.string.desktop_deepseek_catalog_add')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.addModelButton` 12/18（W:ModelsSection.module.css:1040-1057）
+                .fontColor($r('sys.color.font_primary'))
+            }
+          }.key('desktopDeepSeekModelAdd').height(32).padding({ left: 10, right: 10 }).margin({ top: 4 })
+            .borderRadius(Radius.M).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+            .enabled(!this.disabled).onClick((): void => { this.add(); })
+        }.width('100%').alignItems(HorizontalAlign.Start)
+          .visibility(this.listOpen ? Visibility.Visible : Visibility.None)
         if (this.overridden && desktopDeepSeekCatalogProblem(this.rows) !== '') {
           Text(desktopDeepSeekCatalogProblem(this.rows)).key('desktopDeepSeekModelsError').width('100%')
-            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+            .fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1181-1186）
             .fontColor($r('app.color.desktop_state_error_primary'))
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12 })

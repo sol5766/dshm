@@ -167,10 +167,10 @@ export struct DesktopCommandPalette {
           Row({ space: 6 }) {
             Text(this.error || $r('app.string.desktop_skills_failed'))
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogError' : 'desktopSlashLoadError')
-              .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+              .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
             Button($r('app.string.desktop_common_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
-              .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.workspace_status_error'))
+              .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.desktop_state_error_primary'))
               .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto)
           }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
           .backgroundColor($r('app.color.desktop_error_background'))

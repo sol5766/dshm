@@ -1,8 +1,12 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
+import type { AnimatorOptions, AnimatorResult, Theme } from '@kit.ArkUI';
+import { settings } from '@kit.BasicServicesKit';
+import { resourceManager } from '@kit.LocalizationKit';
 import { DiffLineKind, patchTargetPath, toolKindOf, ToolKind, ToolState, toolSummaryOf, Fs, Radius } from 'appstate';
 import type { DiffLine } from 'appstate';
-import { getString, parseJson } from 'connection';
+import { getField, getString, parseJson } from 'connection';
 import { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
+import { desktopGraphemes } from './DesktopActionCardFold';
 import { desktopFileName } from './DesktopArtifacts';
 import { desktopTimelineStatus } from './DesktopTimelineModel';
 import { desktopTimelinePercent } from './DesktopTimelinePreferences';
@@ -22,6 +26,143 @@ export interface DesktopProcessQuestionPanel {
 interface DesktopProcessHeaderView {
   activity: string;
   label: string;
+}
+
+const DESKTOP_PROCESS_BODY_MAX_HEIGHT: number = 400;
+const DESKTOP_PROCESS_LIVE_DETAIL_MAX_CHARS: number = 160;
+/** process-activity.ts:28-31 `LIVE_TOOL_DETAIL_KEYS` 顺序。 */
+const DESKTOP_PROCESS_LIVE_DETAIL_KEYS: string[] = [
+  'title', 'description', 'objective', 'task', 'task_name', 'name', 'question', 'questions', 'prompt', 'message',
+  'command', 'cmd', 'queries', 'query', 'pattern', 'url', 'uri', 'file_path', 'path', 'target', 'action', 'status'
+];
+const PROCESS_SHIMMER_STEPS: number = 48;
+const PROCESS_SHIMMER_TRAVEL_STEPS: number = 32;
+const PROCESS_SHIMMER_DURATION: number = 1500;
+const PROCESS_SHIMMER_DELAY: number = 300;
+// Shipped WebUI design-platform label-tertiary / label-secondary (same as DesktopReasoningHeader).
+const PROCESS_LIGHT_INK: number = 0xFF81858C;
+const PROCESS_LIGHT_HOVER_INK: number = 0xFF61666B;
+const PROCESS_DARK_INK: number = 0xFFADB2B8;
+const PROCESS_DARK_HOVER_INK: number = 0xFFCFD3D6;
+
+function desktopProcessUnit(value: number): number { return Math.min(1, Math.max(0, value)); }
+
+function desktopProcessShimmerIntensity(point: number, start: number, width: number): number {
+  const position = (point - start) / width;
+  return desktopProcessUnit(Math.min(position / 0.4, (1 - position) / 0.4));
+}
+
+/** label-shimmer = neutral 30%（亮）/ 45%（暗）透明叠加；与 DesktopReasoningHeader 同式，不新增颜色令牌。 */
+function desktopProcessMixedInk(base: number, dark: boolean, shimmer: number, fade: number): number {
+  const opacity = (dark ? 0.45 : 0.30) * shimmer;
+  const sourceAlpha = (base >>> 24) / 255 * (1 - opacity);
+  const alpha = sourceAlpha + opacity;
+  if (alpha <= 0 || fade <= 0) { return 0; }
+  const reflection = dark ? opacity * 255 : 0;
+  const r = Math.round(((base >>> 16 & 255) * sourceAlpha + reflection) / alpha);
+  const g = Math.round(((base >>> 8 & 255) * sourceAlpha + reflection) / alpha);
+  const b = Math.round(((base & 255) * sourceAlpha + reflection) / alpha);
+  return ((Math.round(alpha * fade * 255) << 24) | (r << 16) | (g << 8) | b) >>> 0;
+}
+
+/** WebUI process-activity.ts:38-52 `normalizeLiveToolText`：空白归一 + 160 字素上限。 */
+function desktopProcessLiveText(value: string): string {
+  const normalized: string = value.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= DESKTOP_PROCESS_LIVE_DETAIL_MAX_CHARS) { return normalized; }
+  const clusters: string[] = desktopGraphemes(normalized);
+  if (clusters.length <= DESKTOP_PROCESS_LIVE_DETAIL_MAX_CHARS) { return normalized; }
+  return clusters.slice(0, DESKTOP_PROCESS_LIVE_DETAIL_MAX_CHARS - 1).join('').trimEnd() + '…';
+}
+
+/** WebUI process-activity.ts:54-61 `normalizeLiveToolDetail`：字符串或全字符串数组（`, ` 连接）。 */
+function desktopProcessNormalizeDetail(value: Object | undefined): string {
+  if (typeof value === 'string') { return desktopProcessLiveText(value as string); }
+  if (Array.isArray(value)) {
+    const list: Object[] = value as Object[];
+    const parts: string[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const item: Object = list[i];
+      if (typeof item !== 'string') { return ''; }
+      parts.push(item as string);
+    }
+    return desktopProcessLiveText(parts.join(', '));
+  }
+  return '';
+}
+
+/** WebUI process-activity.ts:86-94 `questionDetail`：首个带 question 文本的对象。 */
+function desktopProcessQuestionDetail(value: Object | undefined): string {
+  if (!Array.isArray(value)) { return ''; }
+  const list: Object[] = value as Object[];
+  for (let i = 0; i < list.length; i++) {
+    const item: Object = list[i];
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) { continue; }
+    const detail: string = desktopProcessLiveText(getString(item, 'question') ?? '');
+    if (detail.length > 0) { return detail; }
+  }
+  return '';
+}
+
+/**
+ * WebUI process-activity.ts:119-128 `liveToolDetail`：按固定键序取首个非空文本。
+ * 原生只拿到已派发的 tool/call 参数（无流式 textPrefix / args.closed 中间态），按 closed 处理，
+ * 无键命中时回退工具名。
+ */
+function desktopProcessLiveDetail(toolName: string, rawArgs: string): string {
+  const args: Object | undefined = parseJson(rawArgs);
+  if (args !== undefined) {
+    for (let i = 0; i < DESKTOP_PROCESS_LIVE_DETAIL_KEYS.length; i++) {
+      const key: string = DESKTOP_PROCESS_LIVE_DETAIL_KEYS[i];
+      const value: Object | undefined = getField(args, key);
+      if (value === undefined) { continue; }
+      const detail: string = key === 'questions' ? desktopProcessQuestionDetail(value) :
+        desktopProcessNormalizeDetail(value);
+      if (detail.length > 0) { return detail; }
+    }
+  }
+  return desktopProcessLiveText(toolName);
+}
+
+/** processActivity.js:29-35：按出现次数降序，并列保留首次出现顺序（严格 > 扫描）。 */
+function desktopProcessRank(order: string[], counts: Map<string, number>): string[] {
+  const ranked: string[] = [];
+  const remaining: string[] = order.slice();
+  while (remaining.length > 0) {
+    let best: number = 0;
+    for (let i = 1; i < remaining.length; i++) {
+      if ((counts.get(remaining[i]) ?? 0) > (counts.get(remaining[best]) ?? 0)) { best = i; }
+    }
+    ranked.push(remaining[best]);
+    remaining.splice(best, 1);
+  }
+  return ranked;
+}
+
+function desktopProcessLowerFirst(label: string): string {
+  return label.length > 0 ? label.charAt(0).toLowerCase() + label.slice(1) : label;
+}
+
+function desktopProcessFill(template: string, first: string, second: string): string {
+  return template.split('%1$s').join(first).split('%2$s').join(second);
+}
+
+/** WebUI step-process.ts:28-45 `processTitle` 的拼接部分（labels 已是 top 3 的本地化 done 文案）。 */
+function desktopProcessComposeTitle(labels: string[], hasMore: boolean, sharedPrefix: string,
+  joinTwo: string, comma: string, more: string): string {
+  if (labels.length === 0) { return ''; }
+  const first: string = labels[0];
+  if (labels.length === 1) { return first; }
+  if (labels.length === 2) {
+    const second: string = labels[1];
+    const shared: boolean = sharedPrefix.length > 0 && first.startsWith(sharedPrefix) && second.startsWith(sharedPrefix);
+    const tail: string = desktopProcessLowerFirst(shared ? second.slice(sharedPrefix.length) : second);
+    return desktopProcessFill(joinTwo, first, tail);
+  }
+  let title: string = first;
+  for (let i = 1; i < labels.length; i++) {
+    title = title + comma + desktopProcessLowerFirst(labels[i]);
+  }
+  return hasMore ? desktopProcessFill(more, title, '') : title;
 }
 
 /** WebUI process-activity.ts:9-23 `activity(name)`：工具名 → 组头类别（用于 leading 图标）。 */
@@ -45,7 +186,7 @@ function desktopProcessActivity(name: string): string {
 @Component
 export struct DesktopProcessPane {
   @Prop contentMaxWidth: number = 712;
-  @Prop group: DesktopProcessGroup | undefined = undefined;
+  @Prop @Watch('syncGroupShimmer') group: DesktopProcessGroup | undefined = undefined;
   @Prop expanded: boolean = false;
   @Prop grouped: boolean = true;
   @Prop liveProcessDetail: boolean = false;
@@ -76,6 +217,113 @@ export struct DesktopProcessPane {
   onOpenQuestion: (id: string) => boolean = (_id: string): boolean => false;
   @State private hoveredRow: string = '';
   @State private groupHovered: boolean = false;
+  @State private groupFocused: boolean = false;
+  @State private shimmerStep: number = -1;
+  @State private groupLabelWidth: number = 0;
+  @State private shimmerDark: boolean = false;
+  @StorageProp('dshAppearanceMode') @Watch('refreshShimmerAppearance') private appearance: string = 'system';
+  private shimmerMounted: boolean = false;
+  private shimmerVisible: boolean = false;
+  private shimmerAnimator?: AnimatorResult;
+
+  aboutToAppear(): void {
+    this.shimmerMounted = true;
+    this.refreshShimmerAppearance();
+  }
+
+  aboutToDisappear(): void {
+    this.shimmerMounted = false;
+    this.shimmerVisible = false;
+    this.stopGroupShimmer();
+  }
+
+  onWillApplyTheme(_theme: Theme): void {
+    if (this.shimmerMounted) {
+      Promise.resolve().then((): void => { if (this.shimmerMounted) { this.refreshShimmerAppearance(); } });
+    }
+  }
+
+  private refreshShimmerAppearance(): void {
+    if (this.appearance === 'dark' || this.appearance === 'light') {
+      this.shimmerDark = this.appearance === 'dark';
+      return;
+    }
+    try {
+      this.shimmerDark = this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode ===
+        resourceManager.ColorMode.DARK;
+    } catch (_) {}
+  }
+
+  /** WebUI TextShimmer active = !closed；关闭态立即停表，避免后台/折叠组持续动画。 */
+  private groupShimmerActive(): boolean {
+    return this.group !== undefined && this.group.closed !== true;
+  }
+
+  private shimmerMotionAllowed(): boolean {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return false; }
+    try {
+      const value = settings.getValueSync(context, settings.display.ANIMATOR_DURATION_SCALE, '1',
+        settings.domainName.DEVICE_SHARED);
+      return value.length === 0 || Number(value) !== 0;
+    } catch (_) { return true; }
+  }
+
+  private stopGroupShimmer(): void {
+    const animator = this.shimmerAnimator;
+    this.shimmerAnimator = undefined;
+    if (animator !== undefined) {
+      animator.onFrame = (_: number): void => {};
+      animator.cancel();
+    }
+    if (this.shimmerStep !== -1) { this.shimmerStep = -1; }
+  }
+
+  private syncGroupShimmer(): void {
+    if (!this.shimmerMounted || !this.shimmerVisible || !this.groupShimmerActive()) {
+      this.stopGroupShimmer();
+      return;
+    }
+    if (this.shimmerAnimator !== undefined || !this.shimmerMotionAllowed()) { return; }
+    const options: AnimatorOptions = { duration: PROCESS_SHIMMER_DURATION, easing: 'linear', delay: PROCESS_SHIMMER_DELAY,
+      fill: 'none', direction: 'normal', iterations: -1, begin: 0, end: 1 };
+    const animator = this.getUIContext().createAnimator(options);
+    this.shimmerAnimator = animator;
+    animator.onFrame = (progress: number): void => {
+      if (this.shimmerAnimator !== animator) { return; }
+      const rawStep = Math.floor(desktopProcessUnit(progress) * PROCESS_SHIMMER_STEPS);
+      const step = rawStep < PROCESS_SHIMMER_TRAVEL_STEPS ? rawStep : -1;
+      if (this.shimmerStep !== step) { this.shimmerStep = step; }
+    };
+    animator.play();
+  }
+
+  private processInkNumber(): number {
+    if (this.shimmerDark) { return this.groupHovered ? PROCESS_DARK_HOVER_INK : PROCESS_DARK_INK; }
+    return this.groupHovered ? PROCESS_LIGHT_HOVER_INK : PROCESS_LIGHT_INK;
+  }
+
+  private groupShimmer(): ShaderStyle {
+    const width = this.groupLabelWidth;
+    const moving = this.groupShimmerActive() && this.shimmerStep >= 0;
+    if (!moving || width <= 0) { return new ColorShaderStyle(this.processInkNumber()); }
+    const band = width * (2 * this.shimmerStep / PROCESS_SHIMMER_TRAVEL_STEPS - 1);
+    const positions: number[] = [0, 1];
+    for (const edge of [0, 0.4, 0.6, 1]) {
+      const stop = (band + width * edge) / width;
+      if (stop > 0 && stop < 1) { positions.push(stop); }
+    }
+    positions.sort((a: number, b: number): number => a - b);
+    const colors: Array<[ResourceColor, number]> = [];
+    const ink = this.processInkNumber();
+    for (const position of positions) {
+      const color = desktopProcessMixedInk(ink, this.shimmerDark,
+        desktopProcessShimmerIntensity(width * position, band, width), 1);
+      colors.push(['#' + color.toString(16).padStart(8, '0'), position]);
+    }
+    const options: LinearGradientOptions = { angle: 105, colors: colors };
+    return new LinearGradientStyle(options);
+  }
 
   /** ChatGroupSeat.module.css:13,23-27：组头默认 label-tertiary，hover 才升 secondary。 */
   private groupInk(): ResourceColor {
@@ -148,14 +396,15 @@ export struct DesktopProcessPane {
   }
 
   /**
-   * ChatGroupSeat.tsx:114-119 + processActivity()：一次遍历得到 leading 类别与标题。
-   * 关闭组取计数首位类别（并列保留首次出现），进行中组取最新运行工具类别，否则 thinking。
+   * ChatGroupSeat.tsx:106-119 + processActivity()：一次遍历得到排名类别、最新运行工具与标题。
+   * 关闭组取 processTitle（top 3 排名类别，并列保留首次出现）；进行中组取最新运行工具类别
+   * （liveProcessDetail 时以 separator 拼入 160 字素归一后的 liveToolDetail）；无运行工具时取
+   * thinkingTitle（无类别或仅 context → thinking，否则 thinkingNext + processTitle）。
    */
   private processHeader(): DesktopProcessHeaderView {
     const steps: DesktopToolStep[] = this.group?.steps ?? [];
     const counts: Map<string, number> = new Map<string, number>();
     const order: string[] = [];
-    let edited: boolean = steps.length > 0;
     let running: DesktopToolStep | undefined = undefined;
     for (let i = 0; i < steps.length; i++) {
       const step: DesktopToolStep = steps[i];
@@ -167,40 +416,96 @@ export struct DesktopProcessPane {
       } else {
         counts.set(activity, prior + 1);
       }
-      const kind: ToolKind = this.kind(step);
-      if (kind !== ToolKind.EDIT && kind !== ToolKind.WRITE) { edited = false; }
       if (!step.interrupted && step.item.toolState === ToolState.RUNNING &&
         (running === undefined || step.sequence >= running.sequence)) { running = step; }
     }
-    let top: string = 'thinking';
-    let topCount: number = 0;
-    for (let i = 0; i < order.length; i++) {
-      const count: number = counts.get(order[i]) ?? 0;
-      if (count > topCount) {
-        topCount = count;
-        top = order[i];
-      }
-    }
+    const ranked: string[] = desktopProcessRank(order, counts);
     const closed: boolean = this.group?.closed === true;
-    const runningActivity: string = running === undefined ? '' : desktopProcessActivity(running.item.toolName);
-    const activity: string = closed ? top : (running !== undefined ? runningActivity : 'thinking');
+    let activity: string = 'thinking';
     let label: string = '';
-    if (!closed && running !== undefined) {
-      label = '工具执行中';
-      // ChatGroupSeat.tsx:117-118：detailed 且未关闭时，运行摘要与标题同一行（separator = " · "）。
-      const detail: string = this.liveProcessDetail ? toolSummaryOf(this.kind(running), running.item.toolArgs) : '';
-      if (detail.length > 0) { label = label + ' · ' + detail; }
-    } else if (edited) {
-      label = this.resourceText($r('app.string.desktop_process_group_edited'));
+    if (closed) {
+      activity = ranked.length > 0 ? ranked[0] : 'thinking';
+      label = this.processTitle(ranked);
+    } else if (running !== undefined) {
+      activity = desktopProcessActivity(running.item.toolName);
+      label = this.resourceText(this.activityResource(activity));
+      // ChatGroupSeat.tsx:117-118：detailed 且未关闭时，运行摘要与标题同一行（separator）。
+      const detail: string = this.liveProcessDetail ?
+        desktopProcessLiveDetail(running.item.toolName, running.item.toolArgs) : '';
+      if (detail.length > 0) { label = label + this.resourceText($r('app.string.desktop_process_separator')) + detail; }
     } else {
-      label = `执行了 ${steps.length} 个工具`;
+      activity = 'thinking';
+      label = this.thinkingTitle(ranked);
     }
     return { activity: activity, label: label };
+  }
+
+  /** WebUI step-process.ts:28-45 `processTitle`：top 3 排名类别的 done 文案（无类别 → done.thinking）。 */
+  private processTitle(ranked: string[]): string {
+    if (ranked.length === 0) { return this.resourceText($r('app.string.desktop_process_done_thinking')); }
+    const labels: string[] = [];
+    const top: number = ranked.length < 3 ? ranked.length : 3;
+    for (let i = 0; i < top; i++) {
+      labels.push(this.resourceText(this.doneResource(ranked[i])));
+    }
+    return desktopProcessComposeTitle(labels, ranked.length > 3,
+      this.resourceText($r('app.string.desktop_process_shared_prefix')),
+      this.resourceText($r('app.string.desktop_process_join_two')),
+      this.resourceText($r('app.string.desktop_process_comma')),
+      this.resourceText($r('app.string.desktop_process_more')));
+  }
+
+  /** WebUI step-process.ts:53-60 `thinkingTitle`：无类别/仅 context → thinking，否则 thinkingNext(title)。 */
+  private thinkingTitle(ranked: string[]): string {
+    if (ranked.length === 0 || ranked[0] === 'context') {
+      return this.resourceText($r('app.string.desktop_process_thinking'));
+    }
+    return this.formatResource($r('app.string.desktop_process_thinking_next'), this.processTitle(ranked));
+  }
+
+  private doneResource(kind: string): Resource {
+    if (kind === 'read') { return $r('app.string.desktop_process_done_read'); }
+    if (kind === 'readImage') { return $r('app.string.desktop_process_done_read_image'); }
+    if (kind === 'write') { return $r('app.string.desktop_process_done_write'); }
+    if (kind === 'search') { return $r('app.string.desktop_process_done_search'); }
+    if (kind === 'edit') { return $r('app.string.desktop_process_done_edit'); }
+    if (kind === 'commands') { return $r('app.string.desktop_process_done_commands'); }
+    if (kind === 'code') { return $r('app.string.desktop_process_done_code'); }
+    if (kind === 'webSearch') { return $r('app.string.desktop_process_done_web_search'); }
+    if (kind === 'webFetch') { return $r('app.string.desktop_process_done_web_fetch'); }
+    if (kind === 'subagents') { return $r('app.string.desktop_process_done_subagents'); }
+    if (kind === 'plan') { return $r('app.string.desktop_process_done_plan'); }
+    if (kind === 'questions') { return $r('app.string.desktop_process_done_questions'); }
+    if (kind === 'tools') { return $r('app.string.desktop_process_done_tools'); }
+    if (kind === 'context') { return $r('app.string.desktop_process_done_context'); }
+    return $r('app.string.desktop_process_done_thinking');
+  }
+
+  private activityResource(activity: string): Resource {
+    if (activity === 'read') { return $r('app.string.desktop_process_live_read'); }
+    if (activity === 'readImage') { return $r('app.string.desktop_process_live_read_image'); }
+    if (activity === 'write') { return $r('app.string.desktop_process_live_write'); }
+    if (activity === 'search') { return $r('app.string.desktop_process_live_search'); }
+    if (activity === 'edit') { return $r('app.string.desktop_process_live_edit'); }
+    if (activity === 'commands') { return $r('app.string.desktop_process_live_commands'); }
+    if (activity === 'code') { return $r('app.string.desktop_process_live_code'); }
+    if (activity === 'webSearch') { return $r('app.string.desktop_process_live_web_search'); }
+    if (activity === 'webFetch') { return $r('app.string.desktop_process_live_web_fetch'); }
+    if (activity === 'subagents') { return $r('app.string.desktop_process_live_subagents'); }
+    if (activity === 'plan') { return $r('app.string.desktop_process_live_plan'); }
+    if (activity === 'questions') { return $r('app.string.desktop_process_live_questions'); }
+    if (activity === 'tools') { return $r('app.string.desktop_process_live_tools'); }
+    return $r('app.string.desktop_process_thinking');
   }
 
   private resourceText(resource: Resource): string {
     const manager = this.getUIContext().getHostContext()?.resourceManager;
     return manager === undefined ? '' : manager.getStringSync(resource.id);
+  }
+
+  private formatResource(resource: Resource, first: string): string {
+    const manager = this.getUIContext().getHostContext()?.resourceManager;
+    return manager === undefined ? '' : manager.getStringSync(resource.id, first);
   }
 
   private kind(row: DesktopToolStep): ToolKind { return toolKindOf(row.item.toolName); }
@@ -735,26 +1040,42 @@ export struct DesktopProcessPane {
 
   @Builder
   private GroupHeader(view: DesktopProcessHeaderView) {
-    // ChatGroupSeat.module.css:5-21,31-50,109-114：gap 6、leading 16+delta 方槽、
-    // 活动图标与 chevron 同位（hover/展开时切箭头，不再旋转 180°）、标签 body 字号 24+delta 省略。
+    // ChatGroupSeat.module.css:5-21,31-50,52-96,109-114：gap 6、leading 16+delta 方槽、
+    // 活动图标与 chevron 共位叠放只切 opacity（hover / focus-visible / 展开切箭头，不再旋转 180°），
+    // 标签 body 字号 24+delta 省略；未关闭组文字走 TextShimmer 流动高光。
     Row({ space: 6 }) {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.groupHovered || this.expanded) {
-          Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
-            $r('app.media.dsh_queue_chevron_down_outline'))
-            .width(14 + desktopContentFontDelta(this.bodySize))
-            .height(14 + desktopContentFontDelta(this.bodySize))
-            .supportSvg2(true).fillColor(this.groupInk()).draggable(false).accessibilityLevel('no')
-        } else {
-          Image(this.processIcon(view.activity)).width(this.processIconSize(view.activity))
-            .height(this.processIconSize(view.activity)).supportSvg2(true).fillColor(this.groupInk())
-            .draggable(false).accessibilityLevel('no')
-        }
+        Image(this.processIcon(view.activity)).width(this.processIconSize(view.activity))
+          .height(this.processIconSize(view.activity)).supportSvg2(true).fillColor(this.groupInk())
+          .draggable(false).accessibilityLevel('no')
+          .opacity(this.groupHovered || this.expanded || this.groupFocused ? 0 : 1)
+        Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
+          $r('app.media.dsh_queue_chevron_down_outline'))
+          .width(14 + desktopContentFontDelta(this.bodySize))
+          .height(14 + desktopContentFontDelta(this.bodySize))
+          .supportSvg2(true).fillColor(this.groupInk()).draggable(false).accessibilityLevel('no')
+          .opacity(this.groupHovered || this.expanded || this.groupFocused ? 1 : 0)
       }.width(16 + desktopContentFontDelta(this.bodySize)).height(16 + desktopContentFontDelta(this.bodySize))
       .accessibilityLevel('no')
       Text(view.label).fontSize(this.bodySize).lineHeight(24 + desktopContentFontDelta(this.bodySize))
-        .fontColor(this.groupInk()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        .fontColor(this.groupInk()).shaderStyle(this.groupShimmer())
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+        .onAreaChange((_previous: Area, current: Area): void => {
+          const width = Number(current.width);
+          if (Math.abs(this.groupLabelWidth - width) > 0.1) { this.groupLabelWidth = width; }
+        })
     }.width('100%').alignItems(VerticalAlign.Center)
+  }
+
+  /** ChatGroupSeat.module.css:150-151：组内成员相邻间距 4px。 */
+  @Builder
+  private GroupSteps() {
+    Column({ space: 4 }) {
+      ForEach(this.group?.steps ?? [], (row: DesktopToolStep): void => { this.Step(row) },
+        (row: DesktopToolStep): string => row.id + (row.timelineRevision === 0 ? '' : ':' + row.timelineRevision) +
+          (row.diffRevision === undefined ? '' : ':diff:' + row.diffRevision) +
+          (row.skillRevision === undefined ? '' : ':skill:' + row.skillRevision))
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   build() {
@@ -767,19 +1088,30 @@ export struct DesktopProcessPane {
           .padding({ left: 0, right: 0, top: 0, bottom: this.expanded ? 8 : 0 })
           .width('100%').height(24 + desktopContentFontDelta(this.bodySize) + (this.expanded ? 8 : 0))
           .borderRadius(Radius.S).accessibilitySelected(this.expanded)
+          // focusOnTouch(false) 只让键盘导航触发 onFocus，对应 WebUI `.title:focus-visible` 切箭头。
+          .focusOnTouch(false)
           .onClick(this.onToggle)
           .onHover((active: boolean): void => { if (this.groupHovered !== active) { this.groupHovered = active; } })
+          .onFocus((): void => { if (!this.groupFocused) { this.groupFocused = true; } })
+          .onBlur((): void => { if (this.groupFocused) { this.groupFocused = false; } })
           .hoverEffect(HoverEffect.None)
       }
       if (this.expanded || !this.grouped) {
-        // ChatGroupSeat.module.css:150-151：组内成员相邻间距 4px；组头到首行由展开态 8px 底内距承担。
-        Column({ space: 4 }) {
-          ForEach(this.group?.steps ?? [], (row: DesktopToolStep): void => { this.Step(row) },
-            (row: DesktopToolStep): string => row.id + (row.timelineRevision === 0 ? '' : ':' + row.timelineRevision) +
-              (row.diffRevision === undefined ? '' : ':diff:' + row.diffRevision) +
-              (row.skillRevision === undefined ? '' : ':skill:' + row.skillRevision))
-        }.width('100%').alignItems(HorizontalAlign.Start)
+        // ChatGroupSeat.module.css:102-107：分组态组体 max-height 400 + 纵向滚动，展开态(flat)不限高。
+        if (this.grouped) {
+          Scroll() {
+            this.GroupSteps()
+          }.key('desktopProcessGroupBody-' + (this.group?.id ?? ''))
+            .width('100%').constraintSize({ maxHeight: DESKTOP_PROCESS_BODY_MAX_HEIGHT })
+            .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None).align(Alignment.TopStart).fadingEdge(true)
+        } else {
+          this.GroupSteps()
+        }
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth }).alignItems(HorizontalAlign.Start)
+    .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
+      this.shimmerVisible = visible && ratio > 0;
+      this.syncGroupShimmer();
+    })
   }
 }

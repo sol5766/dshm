@@ -716,6 +716,12 @@ export struct DesktopShortcutDialog {
 @Component
 export struct DesktopShortcutSettingsRow {
   @Prop locale: string = 'en';
+  /**
+   * 是否画行底 0.5 分隔线。WebUI 该行 `.setting{border-bottom:0.5px solid border-l2}`
+   * （`Reference.module.css:7-12`）；卡片内非末行保留分隔（`GeneralSection.module.css:47-49`），
+   * 末行去掉底边（`:54-57`）。默认 true 保持非交互卡/独立调用点的既有行底线。
+   */
+  @Prop divider: boolean = true;
   onOpen: () => void = () => {};
 
   build() {
@@ -733,8 +739,8 @@ export struct DesktopShortcutSettingsRow {
         .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
         .accessibilityText(desktopShortcutText(this.locale, 'view'))
         .onClick(this.onOpen)
-    // E2 D-M2：行 min-height 60、16/0 内距 + 0.5 底线（Reference.module.css:7-12 .setting）。
+    // E2 D-M2：行 min-height 60、16/0 内距 + 0.5 分隔（Reference.module.css:7-12 .setting 的 border-bottom 是 border-l2）。
     }.width('100%').constraintSize({ minHeight: 60 }).padding({ top: 16, bottom: 16 })
-      .borderWidth({ bottom: 0.5 }).borderColor($r('app.color.workspace_border'))
+      .border({ width: { bottom: this.divider ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l2') })
   }
 }

@@ -858,10 +858,10 @@ export struct DesktopPluginSettings {
         .onKeyPreIme((event: KeyEvent): boolean => this.agentLoopParallelBackKey(event, namespace, field))
       if (this.invalidWebLimit(namespace, field)) {
         Text(field === 'count' ? $r('app.string.desktop_web_invalid_count') : $r('app.string.desktop_web_invalid_max_uses'))
-          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
+          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       } else if (this.invalidIntegerField(namespace, field)) {
         Text($r('app.string.desktop_shell_settings_invalid_integer'))
-          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).width('100%')
+          .key('pluginSettingInvalid-' + field).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
       if (this.foundEdit(namespace, field) !== undefined) {
         Text(this.effectiveValue(namespace, field)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
@@ -884,7 +884,7 @@ export struct DesktopPluginSettings {
     Row({ space: 8 }) {
       if (failure) {
         Text(desktopWebSearchCopy('saveFailed', this.resolvedLocale)).key('pluginSettingWebSaveFailed')
-          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
       } else {
         Blank()
       }

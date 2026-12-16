@@ -267,13 +267,13 @@ export struct DesktopBrowserPane {
         .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
       if (this.hasProblem()) {
         // WebUI Browser.module.css:218-224 `.failure{padding:6px 12px;color:var(--dsw-alias-state-error-primary);
-        // font:11px/14px;background:color-mix(in srgb,error 8%,transparent)}`
+        // font:11px/14px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent)}`
         // → 11 号、文字 desktop_state_error_primary（亮 #EC1313 / 暗 #F25A5A）、内边距 6·12；
-        // 底仍复用 desktop_error_background（原 10% 透红，WebUI 为 8%，本轮未授权改色值）。
+        // 底 desktop_state_error_background（同一错误色 8%：亮 #14EC1313 / 暗 #14F25A5A）。
         Text(this.problem).key('desktopBrowserProblem').fontSize(Fs.MICRO).width('100%')
           .padding({ top: 6, bottom: 6, left: 12, right: 12 })
           .fontColor($r('app.color.desktop_state_error_primary'))
-          .backgroundColor($r('app.color.desktop_error_background'))
+          .backgroundColor($r('app.color.desktop_state_error_background'))
       }
       if (this.source) {
         if (this.loading) { Progress({ value: 25, total: 100, type: ProgressType.Linear }).width('100%') }

@@ -51,6 +51,11 @@ export struct DesktopDeepSeekProvider {
   @State private retryDocument: DesktopRetryDocument | undefined = undefined;
   @State private retryChange: DesktopRetryChange = { operations: [], problem: '', problemField: '' };
   @State private authHelp: boolean = false;
+  @State private helpHovered: boolean = false;
+  @State private helpFocused: boolean = false;
+  @State private endpointFocused: boolean = false;
+  @State private advancedHovered: boolean = false;
+  @State private editHovered: boolean = false;
   private generation: number = 0;
   private setupDismissed: boolean = false;
 
@@ -206,7 +211,6 @@ export struct DesktopDeepSeekProvider {
     if (!this.canEdit() || original === undefined) { return; }
     this.notice = '';
     if (this.modelsOverridden && desktopDeepSeekCatalogProblem(this.models) !== '') {
-      this.advanced = true;
       return;
     }
     const endpoint = this.endpoint === original.userEndpoint ? this.endpoint : this.endpoint.trim();
@@ -288,18 +292,23 @@ export struct DesktopDeepSeekProvider {
         Text($r('app.string.desktop_deepseek_key_label')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .fieldLabel 12/18（W:ModelsSection.module.css:563）
           .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
         Button('?', { buttonStyle: ButtonStyleMode.TEXTUAL }).width(16).height(16).padding(0)
-          .fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
+          .fontSize(Fs.MICRO).fontColor(this.helpHovered || this.helpFocused ?
+            $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
           .borderRadius(Radius.PILL)
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.helpHovered || this.helpFocused ?
+            $r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l3') })
           .backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.desktop_deepseek_auth_help'))
+          .onHover((hovered: boolean): void => { this.helpHovered = hovered; })
+          .onFocus((): void => { this.helpFocused = true; })
+          .onBlur((): void => { this.helpFocused = false; })
           .onClick((): void => { this.authHelp = !this.authHelp; })
           .bindPopup(this.authHelp, { builder: this.CredentialHelp(), placement: Placement.Right, enableArrow: false,
             systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
             onStateChange: (event): void => { if (!event.isVisible) { this.authHelp = false; } } })
       }.width('100%').alignItems(VerticalAlign.Center)
       DesktopProviderSecret({ draft: this.keyDraft, placeholder: this.keyPlaceholder(), fieldKey: 'desktopDeepSeekProviderKey',
-        fieldHeight: 32,
+        invalid: this.keyProblem() !== '',
         accessibleLabel: $r('app.string.desktop_deepseek_key_label'), editable: this.canEdit() && !this.keyClearApplied &&
           (this.desktopPage || this.credential?.writable !== false),
         onEdit: (value: string): void => {
@@ -339,58 +348,72 @@ export struct DesktopDeepSeekProvider {
         }.key('desktopDeepSeekSetupTitle').width('100%')
       }
       this.Credential()
-      // WebUI `.customizedSummary`（ModelsSection.module.css:600-610）：12/18/500 secondary、
-      // 2px 4px 内距、gap 6、radius-sm。
-      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 6 }) {
-          Image(this.advanced ? $r('app.media.dsh_queue_chevron_down_outline') :
-            $r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
-            .draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_deepseek_advanced')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 折叠摘要 12/18（W:ModelsSection.module.css:600）
-            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
-        }
-      }.key('desktopDeepSeekProviderAdvanced').accessibilitySelected(this.advanced)
-        .height(22).padding({ left: 4, right: 4, top: 2, bottom: 2 }).margin({ left: -4 })
-        .borderRadius(Radius.S).backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None)
-        .onClick((): void => { this.advanced = !this.advanced; })
-      Column({ space: 12 }) {
-        // WebUI `.field`（ModelsSection.module.css:300-305）：gap 6；`.input`（:614-637）：32 高、
-        // 0 10 内距、0.5 l4 发丝、radius-md(12)、14/22、bg-layer-1。
-        Column({ space: 6 }) {
-          Text($r('app.string.desktop_deepseek_endpoint')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .fieldLabel 12/18（W:ModelsSection.module.css:563）
-            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary')).width('100%')
-          TextInput({ text: this.endpoint, placeholder: this.endpointPlaceholder() })
-            .key('desktopDeepSeekProviderEndpoint').enabled(this.canEdit()).onChange((value: string): void => {
-              this.endpoint = value;
-            })
-            .height(32).fontSize(Fs.SECONDARY).borderRadius(Radius.M)
-            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-            .backgroundColor($r('app.color.desktop_surface_layer1'))
-            .padding({ left: 10, right: 10 })
-            .placeholderColor($r('sys.color.font_tertiary'))
-            .opacity(this.canEdit() ? 1 : 0.6)
-          // WebUI `.advancedHint`（ModelsSection.module.css:647-652）：12/18 tertiary。
-          Text($r('app.string.desktop_deepseek_endpoint_hint')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .advancedHint 12/18（W:ModelsSection.module.css:647）
-            .width('100%').fontColor($r('sys.color.font_tertiary'))
-        }.width('100%').alignItems(HorizontalAlign.Start)
-        if (this.retryDocument !== undefined) {
-          DesktopRetryPolicy({ namespace: DEEPSEEK_SETTINGS_NS, path: RETRY_PATH, suppliedDocument: this.retryDocument,
-            draftOnly: true, parentBusy: !this.canEdit(), onOperations: (change: DesktopRetryChange): void => {
-              this.retryChange = change;
-            } })
-        }
-        DesktopDeepSeekModelsEditor({ models: this.models, overridden: this.modelsOverridden, disabled: !this.canEdit(),
-          draftVersion: this.draftVersion, defaultContextWindow: this.original?.contextCapacity ?? 0,
-          defaultMaxTokens: this.original?.outputCapacity ?? 0,
-          onChange: (models: PiAiModelRow[]): void => { this.changeModels(models); },
-          onReset: (): void => { this.restoreModels(); } })
-      }.width('100%').alignItems(HorizontalAlign.Start).visibility(this.advanced ? Visibility.Visible : Visibility.None)
+      // WebUI ProviderEditor（ProviderEditor.tsx:568-597）顺序：凭据字段 → 模型折叠区 →
+      // 高级设置折叠区。DeepSeekModelsEditor 自身是 FoldSection `.fold`（ModelsSection.module.css:537-543）。
+      DesktopDeepSeekModelsEditor({ models: this.models, overridden: this.modelsOverridden, disabled: !this.canEdit(),
+        draftVersion: this.draftVersion, defaultContextWindow: this.original?.contextCapacity ?? 0,
+        defaultMaxTokens: this.original?.outputCapacity ?? 0,
+        onChange: (models: PiAiModelRow[]): void => { this.changeModels(models); },
+        onReset: (): void => { this.restoreModels(); } })
+      // WebUI FoldSection「高级设置」（ProviderEditor.tsx:597 / FoldSection.tsx:20-44）：
+      // `.fold`（ModelsSection.module.css:537-543）：gap 12、padding-top 12、border-top 0.5 l2；
+      // `.foldHead`（:545-551）：min-height 28、align center、gap 4 8；`.foldToggle`（:554-579）：
+      // 13/20/500 label-primary、chevron 在标题后、gap 2、padding 2 2 2 4、margin-left -4、
+      // radius-sm、hover interactive-bg-hover。
+      Column({ space: Sp.M }) {
+        Row({ space: Sp.S }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 2 }) {
+              Text($r('app.string.desktop_deepseek_advanced')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI `.foldToggle` 13/20（W:ModelsSection.module.css:554-561）
+                .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+              Image(this.advanced ? $r('app.media.dsh_queue_chevron_down_outline') :
+                $r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16).supportSvg2(true)
+                .draggable(false).accessibilityLevel('no')
+            }
+          }.key('desktopDeepSeekProviderAdvanced').accessibilitySelected(this.advanced)
+            .padding({ left: 4, right: 2, top: 2, bottom: 2 }).margin({ left: -4 })
+            .borderRadius(Radius.S)
+            .backgroundColor(this.advancedHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.advancedHovered = hovered; })
+            .onClick((): void => { this.advanced = !this.advanced; })
+        }.width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
+        Column({ space: Sp.M }) {
+          // WebUI `.field`（ModelsSection.module.css:310-314）：gap 6；`.input`（:1065-1103）：32 高、
+          // 0 10 内距、0.5 l4 发丝、radius-md(12)、14/22 label-primary、bg-layer-1、placeholder tertiary、
+          // `:focus`（:1086-1089）描边 state-business-primary；`:disabled`（:1100-1103）opacity 0.6。
+          Column({ space: 6 }) {
+            Text($r('app.string.desktop_deepseek_endpoint')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .fieldLabel 12/18（W:ModelsSection.module.css:316-324）
+              .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary')).width('100%')
+            TextInput({ text: this.endpoint, placeholder: this.endpointPlaceholder() })
+              .key('desktopDeepSeekProviderEndpoint').enabled(this.canEdit()).onChange((value: string): void => {
+                this.endpoint = value;
+              })
+              .height(32).fontSize(Fs.SECONDARY).borderRadius(Radius.M)
+              .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.endpointFocused ?
+                $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
+              .backgroundColor($r('app.color.desktop_surface_layer1'))
+              .fontColor($r('sys.color.font_primary'))
+              .padding({ left: 10, right: 10 })
+              .placeholderColor($r('sys.color.font_tertiary'))
+              .opacity(this.canEdit() ? 1 : 0.6)
+              .onFocus((): void => { this.endpointFocused = true; })
+              .onBlur((): void => { this.endpointFocused = false; })
+            // WebUI `.advancedHint`（ModelsSection.module.css:376-381）：12/18 tertiary。
+            Text($r('app.string.desktop_deepseek_endpoint_hint')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .advancedHint 12/18（W:ModelsSection.module.css:376-381）
+              .width('100%').fontColor($r('sys.color.font_tertiary'))
+          }.width('100%').alignItems(HorizontalAlign.Start)
+          if (this.retryDocument !== undefined) {
+            DesktopRetryPolicy({ namespace: DEEPSEEK_SETTINGS_NS, path: RETRY_PATH, suppliedDocument: this.retryDocument,
+              draftOnly: true, parentBusy: !this.canEdit(), onOperations: (change: DesktopRetryChange): void => {
+                this.retryChange = change;
+              } })
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).visibility(this.advanced ? Visibility.Visible : Visibility.None)
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12 })
+        .borderWidth({ top: DESKTOP_HAIRLINE_BORDER }).borderColor($r('app.color.desktop_hairline_l2'))
       if (this.notice !== '') {
-        Text(this.notice).key('desktopDeepSeekProviderError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
-          .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
-      }
-      if (!this.advanced && this.modelsOverridden && desktopDeepSeekCatalogProblem(this.models) !== '') {
-        Text(desktopDeepSeekCatalogProblem(this.models)).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+        Text(this.notice).key('desktopDeepSeekProviderError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1181-1186）
           .width('100%').fontColor($r('app.color.desktop_state_error_primary'))
       }
       Row({ space: Sp.S }) {
@@ -407,21 +430,35 @@ export struct DesktopDeepSeekProvider {
 
   @Builder
   private ProviderRow() {
-    Row({ space: Sp.S }) {
-      Column({ space: 4 }) {
-        Text($r('app.string.desktop_deepseek_provider')).fontSize(Fs.TITLE_S)
-        Text($r('app.string.desktop_deepseek_route')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+    // WebUI `.rowHead`（ModelsSection.module.css:72-77）：gap 10、min-height 28；
+    // `.rowName`（:87-92）：14/22/500 label-primary；`.editorRoute`（:304-308）：12/18 tertiary，
+    // 仅编辑态展示；`.rowActions .secondaryButton`（:228-235）：28 高、0 10 内距、radius-sm(8)、
+    // 12/18、0.5 l3 描边、hover interactive-bg-hover-solid。
+    Row({ space: 10 }) {
+      Column({ space: 2 }) {
+        Text($r('app.string.desktop_deepseek_provider')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI `.rowName` 14/22（W:ModelsSection.module.css:87-92）
+          .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+        if (this.isOpen) {
+          Text($r('app.string.desktop_deepseek_route')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.editorRoute` 12/18（W:ModelsSection.module.css:304-308）
+            .fontColor($r('sys.color.font_tertiary'))
+        }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (!this.isOpen) {
         if (this.credentials.some((entry: CredentialItem): boolean => entry.namespace === DEEPSEEK_SETTINGS_NS &&
             entry.configured)) {
-          Text($r('app.string.desktop_deepseek_key_configured')).fontSize(Fs.CAPTION)
+          Text($r('app.string.desktop_deepseek_key_configured')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 行状态说明 12/18（W:ModelsSection.module.css:127-135）
             .fontColor($r('sys.color.font_secondary'))
         }
         Button($r('app.string.desktop_deepseek_edit'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopDeepSeekProviderEdit').onClick((): void => { this.openEditor(); })
+          .key('desktopDeepSeekProviderEdit').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+          .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .backgroundColor(this.editHovered ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.editHovered = hovered; })
+          .onClick((): void => { this.openEditor(); })
       }
-    }.width('100%')
+    }.width('100%').constraintSize({ minHeight: 28 }).alignItems(VerticalAlign.Center)
   }
 
   build() {

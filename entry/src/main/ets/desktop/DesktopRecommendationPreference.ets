@@ -214,7 +214,7 @@ export struct DesktopRecommendationPreference {
           }.width('100%')
           if (this.saveError) {
             Text($r('app.string.desktop_recommendations_failed')).key('desktopRecommendationsSaveError')
-              .fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+              .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         ForEach([this.toggleEpoch], (_epoch: number): void => {

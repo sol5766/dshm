@@ -5,6 +5,11 @@
 //   - state-business-primary：:280（亮 deepseek-500）/ :435（暗 deepseek-400）
 //   - label-primary-dimmed：:259（亮 neutral-bluish-950）/ :414（暗 neutral-bluish-100）
 //   - label-primary-foreground：:260（亮 neutral-bluish-00）/ :415（暗 neutral-bluish-1000）
+//   - state-error-background（错误提示底色）：Browser.module.css:218-224
+//     `.failure background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent)`，
+//     由 design-platform.css:291/:446 state-error-primary 推导（亮 red-600 8% / 暗 red-400 8%）。
+//   - state-error-secondary：design-platform.css:292/:447 指向 static-red-400（:79/:165 rgb(242,90,90) = #F25A5A，亮暗同值）。
+//     消费点：dsh-client-ui-primitives/src/client/ansi.ts:50（ANSI 255,85,85）/ DesktopJobOutputText.ets outputColor。
 // 消费参考：Button.module.css:36-39 `.primary` color: var(--dsw-alias-label-primary-foreground)。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -16,7 +21,10 @@ const RESOURCE_FILES = {
   darkColor: 'entry/src/main/resources/dark/element/color.json',
   baseSurface: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
   darkSurface: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+  jobOutputText: 'entry/src/main/ets/desktop/DesktopJobOutputText.ets',
 };
+const JOB_OLD = 'workspace_status_error';
+const JOB_STALE_COMMENT = '仓库暂无对应令牌';
 const EXPECTED = [
   ['desktop_state_business_primary', '#4176E6', '#7AAAFF',
     'design-platform.css:280,435 state-business-primary（亮 deepseek-500 rgb(65,118,230) / 暗 deepseek-400 rgb(122,170,255)）'],
@@ -24,6 +32,10 @@ const EXPECTED = [
     'design-platform.css:259,414 label-primary-dimmed（亮 neutral-bluish-950 rgb(21,21,23) / 暗 neutral-bluish-100 rgb(235,238,242)）'],
   ['desktop_surface_label_primary_foreground', '#FFFFFF', '#0F1115',
     'design-platform.css:260,415 label-primary-foreground（亮 neutral-bluish-00 rgb(255,255,255) / 暗 neutral-bluish-1000 rgb(15,17,21)）'],
+  ['desktop_state_error_background', '#14EC1313', '#14F25A5A',
+    'Browser.module.css:218-224 .failure 底色 = color-mix(state-error-primary 8%, transparent)（亮 red-600 #EC1313 8% / 暗 red-400 #F25A5A 8%）'],
+  ['desktop_state_error_secondary', '#F25A5A', '#F25A5A',
+    'design-platform.css:292,447 state-error-secondary = static-red-400（:79,:165 rgb(242,90,90) = #F25A5A，亮暗同值；ansi.ts:50）'],
 ];
 
 function read(rel) {
@@ -82,6 +94,31 @@ function judge(texts) {
       }
     }
   }
+
+  // DesktopJobOutputText：state-error-primary / state-error-secondary 映射到新令牌，且不得回退旧色或保留过时注释。
+  const job = texts.jobOutputText;
+  if (!job) {
+    problems.push(`✗ 缺少文件：${RESOURCE_FILES.jobOutputText}`);
+  } else {
+    const primary = "case 'var(--dsw-alias-state-error-primary)': return $r('app.color.desktop_state_error_primary');";
+    const secondary = "case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');";
+    if (!job.includes(primary)) {
+      problems.push("✗ DesktopJobOutputText 的 state-error-primary 未映射到 app.color.desktop_state_error_primary");
+    }
+    if (!job.includes(secondary)) {
+      problems.push("✗ DesktopJobOutputText 的 state-error-secondary 未映射到 app.color.desktop_state_error_secondary");
+    }
+    if (job.includes(JOB_OLD)) {
+      problems.push(`✗ DesktopJobOutputText 仍引用旧令牌 ${JOB_OLD}`);
+    }
+    if (job.includes(JOB_STALE_COMMENT)) {
+      problems.push('✗ DesktopJobOutputText 残留“仓库暂无对应令牌”的过时注释');
+    }
+    const occurrences = (job.match(/app\.color\.desktop_state_error_secondary/g) ?? []).length;
+    if (occurrences !== 1) {
+      problems.push(`✗ DesktopJobOutputText 引用 desktop_state_error_secondary 次数 ${occurrences} !== 1`);
+    }
+  }
   return problems;
 }
 
@@ -115,7 +152,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS state-business-primary / label-primary-dimmed / label-primary-foreground 令牌值与 base/dark 对称');
+console.log('PASS state-business-primary / label-primary-dimmed / label-primary-foreground / state-error-background / state-error-secondary 令牌值与 base/dark 对称，DesktopJobOutputText 映射已更新');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
@@ -134,6 +171,25 @@ if (process.argv.includes('--self-test')) {
     // 重复定义：同文件与跨文件
     ['baseSurface', (t) => addColor(t, 'desktop_surface_label_primary_dimmed', '#151517'), /重复定义/],
     ['darkSurface', (t) => addColor(t, 'desktop_state_business_primary', '#7AAAFF'), /dark desktop_state_business_primary 同时在/],
+    // error-background：错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_state_error_background', '#1AEC1313'), /base desktop_state_error_background/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_error_background', '#1AF25A5A'), /dark desktop_state_error_background/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_error_background'), /base desktop_state_error_background.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_error_background'), /dark desktop_state_error_background.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_error_background', '#14EC1313'), /base desktop_state_error_background 同时在/],
+    // error-secondary：错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_state_error_secondary', '#F25A5B'), /base desktop_state_error_secondary/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_error_secondary', '#F25A5B'), /dark desktop_state_error_secondary/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_error_secondary'), /base desktop_state_error_secondary.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_error_secondary'), /dark desktop_state_error_secondary.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_error_secondary', '#F25A5A'), /base desktop_state_error_secondary 同时在/],
+    // DesktopJobOutputText：次色回退旧色、映射到主色、主色缺失、残留过时注释、缺少文件
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');", "case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.workspace_status_error');"), /未映射到 app\.color\.desktop_state_error_secondary|仍引用旧令牌/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');", "case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_primary');"), /未映射到 app\.color\.desktop_state_error_secondary/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-primary)': return $r('app.color.desktop_state_error_primary');", "case 'var(--dsw-alias-state-error-primary)': return $r('sys.color.font_primary');"), /state-error-primary 未映射/],
+    ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-error-secondary)':", `// ${JOB_STALE_COMMENT}\n    case 'var(--dsw-alias-state-error-secondary)':`), /过时注释/],
+    ['jobOutputText', (t) => `${t}\n// duplicate $r('app.color.desktop_state_error_secondary')`, /引用 desktop_state_error_secondary 次数/],
+    ['jobOutputText', () => '', /缺少文件/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

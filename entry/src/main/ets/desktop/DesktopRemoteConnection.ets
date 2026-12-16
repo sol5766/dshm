@@ -107,7 +107,7 @@ export struct DesktopRemoteConnection {
   private StatusProblem() {
     // WebUI RemoteConnectionSection.module.css:226-230 `.error{padding:10px 12px;border-radius:md(12);
     // background:color-mix(in srgb, state-error-primary 10%, transparent)}`，字号行高取 :58-67 的 13/20。
-    Text(this.statusProblem()).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.workspace_status_error'))
+    Text(this.statusProblem()).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary'))
       .key('desktopRemoteConnectionStatusError').width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
       .backgroundColor($r('app.color.desktop_error_background'))
@@ -222,7 +222,7 @@ export struct DesktopRemoteConnection {
       if (this.view.pairing.length > 0) { this.Caution($r('app.string.desktop_remote_connection_pairing_permission')) }
       if (this.view.pairingError) {
         Text($r('app.string.desktop_remote_connection_pairing_read_failed')).fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
         this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry'), 'desktopRemoteConnectionPairRetry',
           true, (): void => { this.model?.readPairing(); })
       } else if (this.view.pairingLoading && !this.view.pairingVisible) {

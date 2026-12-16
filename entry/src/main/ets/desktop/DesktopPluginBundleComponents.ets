@@ -78,10 +78,10 @@ struct DesktopPluginBundleComponentRow {
         Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
           .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(Fs.CAPTION)
           .fontColor(this.row.enabled && this.row.phase === 'failed' ?
-            $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
+            $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
         if (this.row.enabled && this.row.phase === 'failed' && this.row.diagnostic) {
           Text(this.row.diagnostic).key('desktopPluginComponentDiagnostic-' + this.row.component.rowId)
-            .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
+            .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
             .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)

@@ -1,8 +1,10 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
 import { getArray, getBoolean, getRecord, getString } from 'connection';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
 import { DesktopMarketFactRow } from './DesktopMarketFactRow';
+import { DesktopPluginArtwork, desktopPluginIcon } from './DesktopPluginArtwork';
 import { Fs, Lh, Radius } from 'appstate';
 
 export const DESKTOP_MARKET_DETAIL_BACK_ID: string = 'desktopPluginMarketDetailBack';
@@ -177,6 +179,10 @@ export struct DesktopPluginMarketDetail {
 
   private title(): string { return this.localized('title') || this.name(); }
 
+  private presentedVersionLabel(): string {
+    return marketPresentedVersion(this.entry, marketVersions(this.entry))?.version ?? '';
+  }
+
   private isInstalled(): boolean {
     return this.installed || desktopMarketInstalled(this.entry);
   }
@@ -347,17 +353,42 @@ export struct DesktopPluginMarketDetail {
     // WebUI `DiscoverSection.module.css:242-246` `.detail{gap:16}`、:298-318 `.detailSection{gap:12;
     // margin-top:16}` 与 `.sectionTitle{14/20/500}`、:290-296 `.detailDescription{14/22;label-secondary}`。
     Column({ space: 16 }) {
-      Button($r('app.string.desktop_plugin_market_detail_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key(DESKTOP_MARKET_DETAIL_BACK_ID)
+      // WebUI `DiscoverSection.module.css:248-275` `.crumb`（12.5 tertiary、gap 6、箭头图标旋转 90°）。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: 6 }) {
+          Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
+            .rotate({ angle: 90 }).fillColor($r('sys.color.font_tertiary'))
+            .supportSvg2(true).draggable(false).accessibilityLevel('no')
+          Text($r('app.string.desktop_plugin_market_detail_back')).fontSize(12.5) // token-exempt: WebUI .crumb 12.5
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+      }.key(DESKTOP_MARKET_DETAIL_BACK_ID)
         .id(DESKTOP_MARKET_DETAIL_BACK_ID)
-        .fontSize(12.5) // token-exempt: WebUI .crumb 12.5
-        .fontColor($r('sys.color.font_tertiary'))
+        .height(24).padding(0).borderRadius(Radius.XS)
         .onClick(this.onBack)
         .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event)).hoverEffect(HoverEffect.Auto)
+      // WebUI `DiscoverSection.tsx:258-268` `.detailHead`：48×48 图标框（border 0.5 border-l3、radius-lg）
+      // + 标题行（20/28/500 标题 + Tag neutral 版本号，gap 8 可换行）+ meta 12/18。
       Row({ space: 14 }) {
+        Column() {
+          DesktopPluginArtwork({ icon: desktopPluginIcon(getString(this.entry, 'icon') ?? ''),
+            packageName: this.name() })
+        }.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
         Column({ space: 2 }) {
-          Text(this.title()).key('desktopPluginMarketDetailTitle').fontSize(Fs.TITLE_L).lineHeight(28)
-            .fontWeight(FontWeight.Medium)
+          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+            space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            Text(this.title()).key('desktopPluginMarketDetailTitle').fontSize(Fs.TITLE_L).lineHeight(28)
+              .fontWeight(FontWeight.Medium)
+            if (this.presentedVersionLabel()) {
+              // WebUI `Tag.module.css:5-43` neutral 药丸：11/17/500、内距 1/8、radius 999、bg-module-platform。
+              Text(this.presentedVersionLabel()).key('desktopPluginMarketDetailVersionTag')
+                .fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+                .fontWeight(FontWeight.Medium)
+                .padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
+                .backgroundColor($r('app.color.workspace_panel')).fontColor($r('sys.color.font_secondary'))
+            }
+          }.width('100%')
           if (this.title() !== this.name()) {
             Text(this.name()).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .meta 12/18
               .fontColor($r('sys.color.font_tertiary'))

@@ -38,8 +38,14 @@ export struct DesktopPluginInstallDialog {
   }
 
   private headerPadding(): Padding {
-    return this.wizardPhase() ? { left: 0, right: 0, top: 0, bottom: 0 } :
-      { left: 24, right: 24, top: 22, bottom: 12 };
+    return { left: 24, right: 24, top: 22, bottom: 12 };
+  }
+
+  // WebUI `PluginManagerPage.tsx:1449-1450,1481-1486`：headless 向导的返回/编辑钮只在
+  // `stoppable = cancellable || failed || unknown` 时可点，done 态换成空占位。
+  private wizardBackEnabled(): boolean {
+    return this.installer.canCancel() || this.installer.phase === 'failed' ||
+      this.installer.phase === 'unknown' || this.installer.phase === 'cancelled';
   }
 
   aboutToAppear(): void {
@@ -283,36 +289,51 @@ export struct DesktopPluginInstallDialog {
   }
 
   @Builder
-  private Status() {
-    // WebUI `.wizardHero` 是 gap 10 的一列（`PluginManagerPage.module.css:1245-1284`）。
+  private WizardHero() {
+    // WebUI `PluginManagerPage.tsx:1498-1516` + `PluginManagerPage.module.css:1245-1284` `.wizardHero`
+    // （居中列、gap 10、padding 8 0 4；44×44 状态图标槽内 28px；标题 18/26/600；副文 13/20 secondary）。
     Column({ space: 10 }) {
-      Row({ space: 8 }) {
-        if (this.installer.busy() && this.installer.phase !== 'unconfirmed') { LoadingProgress().width(16).height(16) }
-        Text(this.phaseTitle()).key('desktopPluginInstallPhase').fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-      }
+      Column() {
+        if (this.installer.busy()) {
+          LoadingProgress().width(28).height(28).color($r('sys.color.font_secondary')).accessibilityLevel('no')
+        } else if (this.installer.phase === 'done') {
+          Image($r('app.media.dsh_dock_check')).width(28).height(28).supportSvg2(true)
+            .fillColor($r('sys.color.confirm')).draggable(false).accessibilityLevel('no')
+        } else {
+          Image($r('app.media.dsh_action_card_warning')).width(28).height(28).supportSvg2(true)
+            .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no')
+        }
+      }.width(44).height(44).justifyContent(FlexAlign.Center)
+      Text(this.phaseTitle()).key('desktopPluginInstallPhase').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)
+        .textAlign(TextAlign.Center)
       if (this.installer.bundled) {
         Text($r('app.string.desktop_plugin_install_bundled_description')).key('desktopPluginInstallBundled')
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
+          .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+          .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
       }
       if (this.installer.tried) {
-        Text(this.installer.tried).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
+        Text(this.installer.tried).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+          .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
       }
       if (this.installer.phase === 'done') {
         if (this.installer.receipt?.noDependency) {
           Text($r('app.string.desktop_plugin_install_receipt_no_dependency')).key('desktopPluginInstallNoDependency')
-            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
+            .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+            .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
         }
         if (this.installer.restartRequired) {
           Text(this.installer.receipt === undefined ? $r('app.string.desktop_plugin_install_restart') : this.restartReceipt())
-            .key('desktopPluginInstallRestartReceipt').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
+            .key('desktopPluginInstallRestartReceipt').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+            .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
         }
         if (this.installer.receipt?.versionNotice !== undefined) {
           Text($r('app.string.desktop_plugin_install_receipt_other_version', this.installer.receipt.versionNotice.installed,
             this.installer.receipt.versionNotice.inspected, this.installer.receipt.versionNotice.exact))
-            .key('desktopPluginInstallOtherVersion').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).width('100%')
+            .key('desktopPluginInstallOtherVersion').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+            .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
         }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(HorizontalAlign.Center).padding({ top: 8, bottom: 4 })
   }
 
   @Builder
@@ -408,40 +429,52 @@ export struct DesktopPluginInstallDialog {
   }
 
   @Builder
-  private Output() {
-    if (this.installer.phase !== 'review' && !this.installer.bundled) {
-      Button(this.installer.logDetailsOpen ? $r('app.string.desktop_plugin_install_run_hide') :
-        $r('app.string.desktop_plugin_install_run_show'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopPluginInstallLogs').onClick((): void => {
-          this.installer.logDetailsOpen = !this.installer.logDetailsOpen;
-        }).hoverEffect(HoverEffect.Auto)
-      if (this.installer.logDetailsOpen) {
-        Scroll() {
-          Column({ space: 6 }) {
-            if (this.installer.logRuns.length > 0) {
-              Text($r('app.string.desktop_plugin_install_run_directory', this.installer.logRuns[0].cwd))
-                .key('desktopPluginInstallRunLocation').fontSize(Fs.CAPTION).width('100%')
-                .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
-              ForEach(this.installer.logRuns, (run: DesktopPluginInstallRun, index: number): void => {
-                this.InstallRun(run, index + 1, run.output.trimEnd().split('\n'))
-              }, (run: DesktopPluginInstallRun): string => run.jobId + ':' + String(run.revision))
-            } else if (this.installer.output) {
-              Text(this.installer.output).fontSize(Fs.CAPTION).fontFamily(this.codeFamily).key('desktopPluginInstallOutput')
-                .copyOption(CopyOptions.InApp).width('100%')
-            } else if (!this.installer.busy()) {
-              Text($r('app.string.desktop_plugin_install_run_missing')).fontSize(Fs.CAPTION)
-                .fontColor($r('sys.color.font_secondary')).width('100%')
-            }
-            if (this.installer.logPath) {
-              Text($r('app.string.desktop_plugin_install_run_full_log', this.installer.logPath))
-                .key('desktopPluginInstallFullLog').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-                .copyOption(CopyOptions.InApp).width('100%')
-            }
-          }.width('100%').alignItems(HorizontalAlign.Start).padding(8)
-        }.width('100%').constraintSize({ maxHeight: 230 }).align(Alignment.TopStart).borderRadius(Radius.S)
-        .fadingEdge(true)
-        .backgroundColor($r('app.color.workspace_canvas'))
+  private DetailsToggle() {
+    // WebUI `PluginManagerPage.module.css:1335-1361` `.detailsToggle`（13 secondary、gap 4、箭头展开转 180°）与
+    // `PluginManagerPage.tsx:1545-1550`（bundled 时不显示）：按钮本身只放开关，正文在下方 `DetailsBody`。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Row({ space: 4 }) {
+        Text(this.installer.logDetailsOpen ? $r('app.string.desktop_plugin_install_run_hide') :
+          $r('app.string.desktop_plugin_install_run_show'))
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+        Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+          .fillColor($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+          .rotate({ angle: this.installer.logDetailsOpen ? 180 : 0 })
       }
+    }.key('desktopPluginInstallLogs').height(24).padding(0).borderRadius(Radius.XS)
+      .onClick((): void => {
+        this.installer.logDetailsOpen = !this.installer.logDetailsOpen;
+      }).hoverEffect(HoverEffect.Auto)
+  }
+
+  @Builder
+  private DetailsBody() {
+    if (this.installer.logDetailsOpen) {
+      Scroll() {
+        Column({ space: 6 }) {
+          if (this.installer.logRuns.length > 0) {
+            Text($r('app.string.desktop_plugin_install_run_directory', this.installer.logRuns[0].cwd))
+              .key('desktopPluginInstallRunLocation').fontSize(Fs.CAPTION).width('100%')
+              .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
+            ForEach(this.installer.logRuns, (run: DesktopPluginInstallRun, index: number): void => {
+              this.InstallRun(run, index + 1, run.output.trimEnd().split('\n'))
+            }, (run: DesktopPluginInstallRun): string => run.jobId + ':' + String(run.revision))
+          } else if (this.installer.output) {
+            Text(this.installer.output).fontSize(Fs.CAPTION).fontFamily(this.codeFamily).key('desktopPluginInstallOutput')
+              .copyOption(CopyOptions.InApp).width('100%')
+          } else if (!this.installer.busy()) {
+            Text($r('app.string.desktop_plugin_install_run_missing')).fontSize(Fs.CAPTION)
+              .fontColor($r('sys.color.font_secondary')).width('100%')
+          }
+          if (this.installer.logPath) {
+            Text($r('app.string.desktop_plugin_install_run_full_log', this.installer.logPath))
+              .key('desktopPluginInstallFullLog').fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+              .copyOption(CopyOptions.InApp).width('100%')
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start).padding(8)
+      }.width('100%').constraintSize({ maxHeight: 230 }).align(Alignment.TopStart).borderRadius(Radius.S)
+      .fadingEdge(true)
+      .backgroundColor($r('app.color.workspace_canvas'))
     }
   }
 
@@ -468,6 +501,7 @@ export struct DesktopPluginInstallDialog {
 
   @Builder
   private Buttons() {
+    // 标准 Modal 形态（idle/checking/review 与 GitHub 恢复）的底部按钮。
     Row({ space: 8 }) {
       Blank()
       if (this.installer.phase === 'idle' || this.installer.phase === 'checking') {
@@ -475,48 +509,124 @@ export struct DesktopPluginInstallDialog {
         Button($r('app.string.desktop_plugin_install_check')).key('desktopPluginInstallInspect')
           .enabled(this.installer.phase === 'idle' && this.installer.spec.trim().length > 0)
           .onClick((): void => { this.installer.inspect(); }).hoverEffect(HoverEffect.Auto)
-      } else if (this.installer.phase === 'review') {
+      } else {
         Button($r('app.string.desktop_plugin_install_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallBack').onClick((): void => { this.installer.edit(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_plugin_install_confirm')).key('desktopPluginInstallConfirm')
           .enabled(!this.installer.catalogChecking)
           .onClick((): void => { this.installer.start(); }).hoverEffect(HoverEffect.Auto)
-      } else if (this.installer.busy()) {
-        if (this.installer.phase === 'unconfirmed' || (this.installer.phase === 'applying' && this.installer.hasProblem())) {
-          Button($r('app.string.desktop_plugin_install_recover'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginInstallRecover').onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.Auto)
-        }
-        if (this.installer.phase !== 'applying') {
-          Button($r('app.string.desktop_plugin_install_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginInstallCancel').enabled(this.installer.canCancel())
-            .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.Auto)
-        }
-        Button($r('app.string.desktop_plugin_install_hide')).key('desktopPluginInstallHide').onClick(this.onHide).hoverEffect(HoverEffect.Auto)
-      } else {
-        if (this.installer.phase === 'done' || this.installer.phase === 'unknown') {
-          Button($r('app.string.desktop_plugin_install_another'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginInstallAnother').enabled(!this.installer.enabling)
-            .onClick((): void => { this.installer.reset(); }).hoverEffect(HoverEffect.Auto)
-        } else if (!this.installer.canApproveBuilds()) {
-          if (this.installer.canChangeFailedRegistry()) {
-            Button($r('app.string.desktop_plugin_registry_change'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopPluginInstallChangeRegistry').onClick((): void => {
-                this.openRegistryAfterEdit = true;
-                if (!this.installer.changeFailedRegistry()) { this.openRegistryAfterEdit = false; }
-              }).hoverEffect(HoverEffect.Auto)
-          }
-          Button($r('app.string.desktop_plugin_install_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopPluginInstallRetry').onClick((): void => { this.installer.retry(); }).hoverEffect(HoverEffect.Auto)
-        }
-        if (this.installer.offersEnable()) {
-          Button(this.installer.bundled ? $r('app.string.desktop_plugin_install_bundled_enable') :
-            $r('app.string.desktop_plugin_install_enable')).key('desktopPluginInstallEnable')
-            .enabled(!this.installer.enabling).onClick(this.onEnable).hoverEffect(HoverEffect.Auto)
-        } else {
-          Button($r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
-        }
       }
     }.width('100%')
+  }
+
+  @Builder
+  private WizardButtons() {
+    // WebUI `.wizardFoot`（`PluginManagerPage.tsx:1544-1569`、`PluginManagerPage.module.css:1323-1333`）
+    // 右侧动作：pending 取消、failed 更换安装源/重试；`.footAction` 高 32、radius-md。
+    if (this.installer.busy()) {
+      if (this.installer.phase === 'unconfirmed' || (this.installer.phase === 'applying' && this.installer.hasProblem())) {
+        Button($r('app.string.desktop_plugin_install_recover'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+          .key('desktopPluginInstallRecover').height(32).borderRadius(Radius.M)
+          .onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.Auto)
+      }
+      if (this.installer.phase !== 'applying') {
+        Button($r('app.string.desktop_plugin_install_cancel'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+          .key('desktopPluginInstallCancel').height(32).borderRadius(Radius.M).enabled(this.installer.canCancel())
+          .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.Auto)
+      }
+      Button($r('app.string.desktop_plugin_install_hide'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key('desktopPluginInstallHide').height(32).borderRadius(Radius.M)
+        .onClick(this.onHide).hoverEffect(HoverEffect.Auto)
+    } else if (this.installer.phase === 'done' || this.installer.phase === 'unknown') {
+      Button($r('app.string.desktop_plugin_install_another'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key('desktopPluginInstallAnother').height(32).borderRadius(Radius.M).enabled(!this.installer.enabling)
+        .onClick((): void => { this.installer.reset(); }).hoverEffect(HoverEffect.Auto)
+      if (this.installer.phase === 'unknown') {
+        Button($r('app.string.desktop_plugin_install_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+          .height(32).borderRadius(Radius.M).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+      }
+    } else {
+      if (!this.installer.canApproveBuilds()) {
+        if (this.installer.canChangeFailedRegistry()) {
+          Button($r('app.string.desktop_plugin_registry_change'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key('desktopPluginInstallChangeRegistry').height(32).borderRadius(Radius.M).onClick((): void => {
+              this.openRegistryAfterEdit = true;
+              if (!this.installer.changeFailedRegistry()) { this.openRegistryAfterEdit = false; }
+            }).hoverEffect(HoverEffect.Auto)
+        }
+        Button($r('app.string.desktop_plugin_install_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+          .key('desktopPluginInstallRetry').height(32).borderRadius(Radius.M)
+          .onClick((): void => { this.installer.retry(); }).hoverEffect(HoverEffect.Auto)
+      }
+      Button($r('app.string.desktop_plugin_install_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .height(32).borderRadius(Radius.M).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+    }
+  }
+
+  @Builder
+  private WizardFoot() {
+    // WebUI `.wizardFoot{justify-content:space-between;gap:12}`：左详情开关（bundled 不显示），右动作组。
+    Row({ space: 12 }) {
+      if (!this.installer.bundled) {
+        this.DetailsToggle()
+      } else {
+        Blank()
+      }
+      Row({ space: 8 }) {
+        this.WizardButtons()
+      }
+    }.width('100%').alignItems(VerticalAlign.Center).justifyContent(FlexAlign.SpaceBetween)
+  }
+
+  @Builder
+  private DoneWide() {
+    // WebUI `PluginManagerPage.tsx:1604-1608` + `.wide{width:100%;height:40;justify-content:center;border-radius:md}`：
+    // done 态的整宽主按钮（可启用则「启用/立即启用」，否则「关闭」）。
+    if (this.installer.offersEnable()) {
+      Button(this.installer.bundled ? $r('app.string.desktop_plugin_install_bundled_enable') :
+        $r('app.string.desktop_plugin_install_enable'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
+        .key('desktopPluginInstallEnable').width('100%').height(40).borderRadius(Radius.M)
+        .enabled(!this.installer.enabling).onClick(this.onEnable).hoverEffect(HoverEffect.Auto)
+    } else {
+      Button($r('app.string.desktop_plugin_install_close'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
+        .key('desktopPluginInstallDoneClose').width('100%').height(40).borderRadius(Radius.M)
+        .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+    }
+  }
+
+  @Builder
+  private WizardHead() {
+    // WebUI `PluginManagerPage.tsx:1478-1496` + `PluginManagerPage.module.css:1203-1243` `.wizardHead{min-height:24}`：
+    // 左侧返回/编辑（done 态为空占位，`wizardBack` 15/600 + 4 间距箭头），右侧关闭 24×24（`.wizardClose`）。
+    Row() {
+      if (this.installer.phase !== 'done') {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Row({ space: 4 }) {
+            Image($r('app.media.dsh_browser_chevron_left_outline')).width(14).height(14).supportSvg2(true)
+              .fillColor($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
+            Text($r('app.string.desktop_plugin_install_back')).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)
+              .fontColor($r('sys.color.font_primary'))
+          }
+        }.key('desktopPluginInstallBack').height(24).padding(0).borderRadius(Radius.XS)
+          .enabled(this.wizardBackEnabled())
+          .accessibilityText($r('app.string.desktop_plugin_install_back'))
+          .onClick((): void => {
+            if (this.wizardBackEnabled()) {
+              if (this.installer.busy()) { this.installer.cancel(); } else { this.installer.edit(); }
+            }
+          }).hoverEffect(HoverEffect.Auto)
+      } else {
+        Blank()
+      }
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
+          .draggable(false).accessibilityLevel('no')
+      }.width(24).height(24).padding(0).borderRadius(Radius.S)
+        .key('desktopPluginInstallClose')
+        .accessibilityText(this.installer.canCancel() ? $r('app.string.desktop_plugin_install_cancel') :
+          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+    }.width('100%').constraintSize({ minHeight: 24 }).justifyContent(FlexAlign.SpaceBetween)
+      .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -527,9 +637,6 @@ export struct DesktopPluginInstallDialog {
           $r('app.string.desktop_plugin_install_github_failed_title')).key('desktopPluginInstallGithubTitle')
           .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
           .fontWeight(FontWeight.Medium)
-      } else if (this.wizardPhase()) {
-        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.TITLE_M).lineHeight(26)
-          .fontWeight(600)
       } else {
         Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: Modal .title 16/24/500
           .fontWeight(FontWeight.Medium)
@@ -538,11 +645,28 @@ export struct DesktopPluginInstallDialog {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
           .draggable(false).accessibilityLevel('no')
-      }.width(this.wizardPhase() ? 24 : 28).height(this.wizardPhase() ? 24 : 28).padding(0).borderRadius(Radius.S)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S)
         .key('desktopPluginInstallClose')
         .accessibilityText(this.installer.canCancel() ? $r('app.string.desktop_plugin_install_cancel') :
           $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding(this.headerPadding())
+  }
+
+  @Builder
+  private ErrorLines() {
+    if (this.installer.bundleNotice) {
+      Text(this.bundleMessage()).key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
+        .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+    } else if (this.installer.compatibility !== undefined) {
+      DesktopPluginCompatibilityNotice({ problem: this.installer.compatibility })
+    } else if (this.installer.catalogTargetChanged) {
+      Text($r('app.string.desktop_plugin_install_catalog_stale')).key('desktopPluginInstallCatalogStale')
+        .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+    } else if (this.installer.hasProblem()) {
+      Text(this.problemText())
+        .key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
+        .fontColor($r('app.color.desktop_state_error_primary')).width('100%').copyOption(CopyOptions.InApp)
+    }
   }
 
   @Builder
@@ -553,29 +677,16 @@ export struct DesktopPluginInstallDialog {
       if (this.installer.phase === 'idle' || this.installer.phase === 'checking') {
         this.Input()
       } else {
+        if (this.wizardPhase()) { this.WizardHero() }
         this.Identity()
-        if (this.installer.phase !== 'review') { this.Status() }
         if (this.installer.canApproveBuilds()) { this.BuildApproval() }
         if (this.installer.phase === 'done' && this.installer.approvedBuilds.length > 0) {
           Text($r('app.string.desktop_plugin_install_build_approval_receipt', this.installer.approvedBuilds.join(', ')))
             .key('desktopPluginInstallBuildApprovalReceipt').width('100%').fontSize(Fs.COMPACT)
             .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
         }
-        this.Output()
       }
-      if (this.installer.bundleNotice) {
-        Text(this.bundleMessage()).key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
-      } else if (this.installer.compatibility !== undefined) {
-        DesktopPluginCompatibilityNotice({ problem: this.installer.compatibility })
-      } else if (this.installer.catalogTargetChanged) {
-        Text($r('app.string.desktop_plugin_install_catalog_stale')).key('desktopPluginInstallCatalogStale')
-          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
-      } else if (this.installer.hasProblem()) {
-        Text(this.problemText())
-          .key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.desktop_state_error_primary')).width('100%').copyOption(CopyOptions.InApp)
-      }
+      this.ErrorLines()
     }
   }
 
@@ -595,12 +706,12 @@ export struct DesktopPluginInstallDialog {
     Column() {
       if (this.wizardPhase()) {
         Column({ space: 16 }) {
-          this.Header()
+          this.WizardHead()
           this.Body()
-          Column() {
-            this.FooterActions()
-          }.width('100%').padding({ bottom: 24 })
-        }.width('100%').padding({ left: 20, right: 20, top: 16, bottom: 0 }).alignItems(HorizontalAlign.Start)
+          this.WizardFoot()
+          if (!this.installer.bundled) { this.DetailsBody() }
+          if (this.installer.phase === 'done') { this.DoneWide() }
+        }.width('100%').padding({ left: 20, right: 20, top: 16, bottom: 24 }).alignItems(HorizontalAlign.Start)
       } else {
         Column() {
           this.Header()

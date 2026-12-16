@@ -139,18 +139,19 @@ function judge(texts) {
       }
     }
   }
-  // 11. 关闭组取计数首位类别、进行中组取最新运行类别，否则 thinking（ChatGroupSeat.tsx:114-119）。
+  // 11. 关闭组取排名首位类别、进行中组取最新运行类别，否则 thinking（ChatGroupSeat.tsx:114-119）。
   if (!process.includes('const closed: boolean = this.group?.closed === true;') ||
-    !process.includes("const activity: string = closed ? top : (running !== undefined ? runningActivity : 'thinking');")) {
+    !process.includes('const ranked: string[] = desktopProcessRank(order, counts);') ||
+    !process.includes("activity = ranked.length > 0 ? ranked[0] : 'thinking';")) {
     problems.push('✗ 组头类别未按 closed → counts[0] / 未关闭 → running ?? thinking（ChatGroupSeat.tsx:114-119）');
   }
-  if (!process.includes('if (count > topCount) {')) {
+  if (!process.includes('if ((counts.get(remaining[i]) ?? 0) > (counts.get(remaining[best]) ?? 0)) { best = i; }')) {
     problems.push('✗ 计数并列未保留首次出现顺序（processActivity.js:29-35）');
   }
-  // 12. 运行摘要与标题同一行、以 " · " 分隔、仅未关闭且 liveProcessDetail（ChatGroupSeat.tsx:117-118）。
-  if (!process.includes("if (detail.length > 0) { label = label + ' · ' + detail; }") ||
-    !process.includes('const detail: string = this.liveProcessDetail ? toolSummaryOf(this.kind(running), running.item.toolArgs) : \'\';') ||
-    !process.includes('if (!closed && running !== undefined) {')) {
+  // 12. 运行摘要与标题同一行、以 separator 拼接、仅未关闭且 liveProcessDetail（ChatGroupSeat.tsx:117-118）。
+  if (!process.includes("if (detail.length > 0) { label = label + this.resourceText($r('app.string.desktop_process_separator')) + detail; }") ||
+    !process.includes('const detail: string = this.liveProcessDetail ?') ||
+    !process.includes("desktopProcessLiveDetail(running.item.toolName, running.item.toolArgs) : '';")) {
     problems.push('✗ 组头运行详情未以 " · " 拼在同一标题且受 liveProcessDetail/未关闭约束（ChatGroupSeat.tsx:117-118）');
   }
   // 13. 组头文字样式与 label 一致：bodySize / 24+delta / groupInk；无旧 caption 详情、无 LoadingProgress。
@@ -164,7 +165,7 @@ function judge(texts) {
     problems.push('✗ 组头标签/leading 图标未共用 groupInk（hover tertiary→secondary，ChatGroupSeat.module.css:23-27）');
   }
   // 15. 成员行相邻间距 4px，组头与首行之间不再额外叠加 Column space（ChatGroupSeat.module.css:150-151）。
-  if (!build.includes('Column({ space: 4 }) {') || !build.includes('Column() {')) {
+  if (!process.includes('Column({ space: 4 }) {') || !build.includes('Column() {')) {
     problems.push('✗ 组内成员相邻间距未取 4px（ChatGroupSeat.module.css:150-151）');
   }
   if (!/build\(\) \{\s*Column\(\) \{/.test(process)) {
@@ -276,16 +277,20 @@ const MUTANTS = [
   ['closed 派生逻辑', (t) => ({
     ...t,
     process: replaceOnce(t.process,
-      "const activity: string = closed ? top : (running !== undefined ? runningActivity : 'thinking');",
-      "const activity: string = running !== undefined ? runningActivity : top;")
+      "activity = ranked.length > 0 ? ranked[0] : 'thinking';",
+      "activity = running !== undefined ? desktopProcessActivity(running.item.toolName) : 'thinking';")
   }), /组头类别/],
   ['并列顺序', (t) => ({
     ...t,
-    process: replaceOnce(t.process, 'if (count > topCount) {', 'if (count >= topCount) {')
+    process: replaceOnce(t.process,
+      'if ((counts.get(remaining[i]) ?? 0) > (counts.get(remaining[best]) ?? 0)) { best = i; }',
+      'if ((counts.get(remaining[i]) ?? 0) >= (counts.get(remaining[best]) ?? 0)) { best = i; }')
   }), /并列|首次出现/],
   ['详情分隔符', (t) => ({
     ...t,
-    process: replaceOnce(t.process, "label = label + ' · ' + detail;", 'label = label + detail;')
+    process: replaceOnce(t.process,
+      "label = label + this.resourceText($r('app.string.desktop_process_separator')) + detail;",
+      'label = label + detail;')
   }), /运行详情/],
   ['标题样式/摘要字号', (t) => ({
     ...t,

@@ -1340,8 +1340,8 @@ export struct DesktopSchedulePane {
         Button(row === undefined ? $r('app.string.desktop_schedule_clear_action') : $r('app.string.desktop_schedule_delete_action'),
           { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopScheduleDeleteConfirm').backgroundColor(Color.Transparent)
-          .fontColor($r('app.color.workspace_status_error'))
-          .border({ width: 0.5, color: $r('app.color.workspace_status_error'), radius: 12 }).onClick((): void => {
+          .fontColor($r('app.color.desktop_state_error_primary'))
+          .border({ width: 0.5, color: $r('app.color.desktop_state_error_primary'), radius: 12 }).onClick((): void => {
             this.closeConfirm();
             this.deleteConfirmed(row);
           })

@@ -303,7 +303,7 @@ export struct DesktopTerminalGuide {
       } else if (this.problem.length > 0) {
         Row({ space: 8 }) {
           Text($r('app.string.desktop_terminal_chrome_failed', this.problem)).key('desktopTerminalGuideFailure')
-            .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error')).layoutWeight(1)
+            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')).layoutWeight(1)
           Button($r('app.string.desktop_terminal_chrome_retry'), { type: ButtonType.Normal })
             .key('desktopTerminalGuideRetry').height(28).padding({ left: 10, right: 10 }).fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_primary')).focusOnTouch(false)

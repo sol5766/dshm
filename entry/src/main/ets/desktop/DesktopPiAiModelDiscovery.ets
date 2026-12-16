@@ -341,7 +341,7 @@ export struct DesktopPiAiModelDiscovery {
       }.width('100%').justifyContent(FlexAlign.End)
       if (this.probeError !== '') {
         Text(this.probeError).key('desktopModelDiscoveryError').fontSize(Fs.COMPACT).width('100%')
-          .fontColor($r('app.color.workspace_status_error'))
+          .fontColor($r('app.color.desktop_state_error_primary'))
       }
     }.width('100%')
   }

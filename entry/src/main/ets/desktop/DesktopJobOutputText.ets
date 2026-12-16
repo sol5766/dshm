@@ -9,8 +9,8 @@ export interface DesktopJobOutputText {
 function outputColor(color?: string): ResourceColor {
   switch (color) {
     case 'var(--dsw-alias-label-tertiary)': return $r('sys.color.font_tertiary');
-    case 'var(--dsw-alias-state-error-primary)':
-    case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.workspace_status_error');
+    case 'var(--dsw-alias-state-error-primary)': return $r('app.color.desktop_state_error_primary');
+    case 'var(--dsw-alias-state-error-secondary)': return $r('app.color.desktop_state_error_secondary');
     case 'var(--dsw-alias-state-success-primary)':
     case 'var(--dsw-alias-state-success-secondary)': return $r('app.color.desktop_diff_add_count');
     case 'var(--dsw-alias-state-warn-primary)':

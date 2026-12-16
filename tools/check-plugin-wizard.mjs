@@ -222,23 +222,24 @@ const CHECKS = [
   // ── 安装向导（.wizard 分段 + 标准 Modal 分段）──────────────────────────────────────────
   {
     id: 'wizard-phase-frame',
-    message: 'DesktopPluginInstallDialog：安装阶段走 `.wizard`（gap 16、padding 16 20 0），其余走 Modal，根节点不再统一 padding(18)',
+    message: 'DesktopPluginInstallDialog：安装阶段走 `.wizard`（gap 16、padding 16 20 + 卡片底距 24），其余走 Modal，根节点不再统一 padding(18)',
     verify: (s) => {
       const i = s.install;
       return hasAll(i, ['private wizardPhase(): boolean', 'Column({ space: 16 })',
-        '.padding({ left: 20, right: 20, top: 16, bottom: 0 })']) && !/\.padding\(18\)/.test(i);
+        '.padding({ left: 20, right: 20, top: 16, bottom: 24 })']) && !/\.padding\(18\)/.test(i);
     },
-    file: 'install', from: '.padding({ left: 20, right: 20, top: 16, bottom: 0 })', to: '.padding(18)'
+    file: 'install', from: '.padding({ left: 20, right: 20, top: 16, bottom: 24 })', to: '.padding(18)'
   },
   {
     id: 'wizard-footer-bottom',
-    message: 'DesktopPluginInstallDialog：`.wizard` 的 footer 分区承担卡片底距 24（padding bottom 24），不能被内距挤到贴边',
+    message: 'DesktopPluginInstallDialog：`.wizard` 分区承担卡片底距 24（padding bottom 24），且向导底部走 WizardFoot 而不是模态 FooterActions',
     verify: (s) => {
       const i = s.install;
-      return i.includes('this.FooterActions()') && countOf(i, '.padding({ bottom: 24 })') === 1 &&
+      return i.includes('this.WizardFoot()') && i.includes('this.DetailsToggle()') &&
+        countOf(i, '.padding({ left: 20, right: 20, top: 16, bottom: 24 })') === 1 &&
         i.includes('Column({ space: 16 })');
     },
-    file: 'install', from: '.padding({ bottom: 24 })', to: '.padding({ bottom: 0 })'
+    file: 'install', from: 'top: 16, bottom: 24', to: 'top: 16, bottom: 0'
   },
   {
     id: 'wizard-modal-frame',
@@ -253,14 +254,20 @@ const CHECKS = [
   },
   {
     id: 'wizard-header-chrome',
-    message: 'DesktopPluginInstallDialog：Modal 标题 16/24/500 + 关闭 28×28，向导标题 18/26/600 + 关闭 24×24（Modal / .wizardClose）',
+    message: 'DesktopPluginInstallDialog：Modal 标题 16/24/500 + 关闭 28×28；向导头部 WizardHead 返回 15/600 + 关闭 24×24；向导 Hero 标题 18/26/600（Modal / .wizardHead / .wizardHero）',
     verify: (s) => {
       const i = s.install;
-      return hasAll(i, ['fontSize(Fs.TITLE_S).lineHeight(24)',
-        '.width(this.wizardPhase() ? 24 : 28).height(this.wizardPhase() ? 24 : 28).padding(0).borderRadius(Radius.S)',
-        'Text($r(\'app.string.desktop_plugin_install_add\')).fontSize(Fs.TITLE_M).lineHeight(26)']);
+      const head = block(i, 'private WizardHead(');
+      const hero = block(i, 'private WizardHero(');
+      return hasAll(i, ['Text($r(\'app.string.desktop_plugin_install_add\')).fontSize(Fs.TITLE_S).lineHeight(24)',
+        '.width(28).height(28).padding(0).borderRadius(Radius.S)']) &&
+        hasAll(head, ['.width(24).height(24).padding(0).borderRadius(Radius.S)',
+          'constraintSize({ minHeight: 24 })', 'fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)',
+          '.height(24).padding(0).borderRadius(Radius.XS)']) &&
+        hasAll(hero, ['key(\'desktopPluginInstallPhase\').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)',
+          '.width(44).height(44).justifyContent(FlexAlign.Center)']);
     },
-    file: 'install', from: 'this.wizardPhase() ? 24 : 28', to: '34', all: true
+    file: 'install', from: '.width(24).height(24).padding(0).borderRadius(Radius.S)', to: '.width(34).height(34).padding(0).borderRadius(Radius.S)'
   },
   {
     id: 'install-error-token',
@@ -276,13 +283,16 @@ const CHECKS = [
   // ── 更新 / 卸载弹层 ─────────────────────────────────────────────────────────────────────
   {
     id: 'update-dialog-frame',
-    message: 'DesktopPluginMaintenanceDialog：更新弹层 body gap 16、Modal 标题 16/24/500、padding 22/24/24（.updateBody / Modal）',
+    message: 'DesktopPluginMaintenanceDialog：更新弹层是标准 Modal 分段（header 22/24/12 + 关闭 28×28、body gap 16 + margin-top 8 + 左右 24、卡片底距 24）',
     verify: (s) => {
       const m = s.maintenance;
       const update = block(m, 'private UpdateDialog(');
       return update.length > 0 && hasAll(update, ['Column({ space: 16 })',
         'fontSize(Fs.TITLE_S).lineHeight(24)',
-        '.padding({ left: 24, right: 24, top: 22, bottom: 24 })']);
+        '.padding({ left: 24, right: 24, top: 22, bottom: 12 })',
+        '.padding({ left: 24, right: 24 }).margin({ top: 8 })',
+        '.padding({ bottom: 24 })',
+        'key(\'desktopPluginMaintenanceHeaderClose\').width(28).height(28).padding(0).borderRadius(Radius.S)']);
     },
     file: 'maintenance', from: 'Column({ space: 16 })', to: 'Column({ space: 14 })'
   },

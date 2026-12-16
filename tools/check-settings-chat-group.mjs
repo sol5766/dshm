@@ -68,6 +68,7 @@ const FILES = {
   settingsGeneral: 'entry/src/main/ets/view/SettingsGeneral.ets',
   transcript: 'entry/src/main/ets/desktop/DesktopTranscriptPreferences.ets',
   transcriptModel: 'entry/src/main/ets/desktop/DesktopTranscriptPreferencesModel.ets',
+  shortcutDialog: 'entry/src/main/ets/desktop/DesktopShortcutDialog.ets',
   stringsZh: 'entry/src/main/resources/base/element/string.json',
   stringsEn: 'entry/src/main/resources/en_US/element/string.json',
 };
@@ -122,6 +123,18 @@ function sliceBetween(text, startMarker, endMarker) {
   if (start < 0) return '';
   const end = text.indexOf(endMarker, start + startMarker.length);
   return end < 0 ? text.slice(start) : text.slice(start, end);
+}
+
+/** 只在一个方法/组件切片内做替换；锚点未命中返回原文（自检会判为无效变异）。 */
+function mutateWithin(text, startMarker, endMarker, replace) {
+  const start = text.indexOf(startMarker);
+  if (start < 0) return text;
+  const end = endMarker === null ? text.length : text.indexOf(endMarker, start + startMarker.length);
+  if (end < 0) return text;
+  const block = text.slice(start, end);
+  const mutated = replace(block);
+  if (mutated === block) return text;
+  return text.slice(0, start) + mutated + text.slice(end);
 }
 
 /** A. 五个键都要有渲染路径。 */
@@ -184,9 +197,9 @@ function checkGroupTitleAndCard(texts, problems) {
     /\$r\('app\.string\.desktop_settings_chat_group_title'\)/,
     '工作步骤卡组标题引用 desktop_settings_chat_group_title', problems);
 
-  const block = sliceBetween(general, 'private transcriptBlock()', 'private interactionBlock()');
+  const block = sliceBetween(general, 'private displayBlock()', 'private interactionBlock()');
   if (block.length === 0) {
-    problems.push(`✗ ${relGeneral}：缺 transcriptBlock 区域`);
+    problems.push(`✗ ${relGeneral}：缺 displayBlock 区域（显示分组渲染块）`);
     return;
   }
   // C. 三个工作步骤行仍在同一张 `.card` 里。
@@ -281,11 +294,157 @@ function checkInteractionGroup(texts, problems) {
     /divider: this\.desktopShortcuts,\s*\n\s*desktopBusySend: this\.desktopShortcuts,\s*\n\s*preferenceRow: true,\s*\n\s*locale: this\.settingsLocale\(\),\s*\n\s*sourceOwner: this\.linkSourceOwner\(\),/,
     '链接行 divisor/PreferenceRow/实时语言/来源令牌（链接后有快捷键行时保留分隔）', problems);
   expectMatch(block, relGeneral,
-    /DesktopShortcutSettingsRow\(\{ locale: this\.settingsLocale\(\), onOpen: this\.onOpenShortcuts \}\)/,
-    '快捷键行保留实时语言与打开回调', problems);
+    /DesktopShortcutSettingsRow\(\{ locale: this\.settingsLocale\(\), divider: false, onOpen: this\.onOpenShortcuts \}\)/,
+    '快捷键行保留实时语言、打开回调，并传 divider: false（卡内末行不画底边）', problems);
 }
 
-/** D. 阅读顺序；E. 主循环排除与不重复渲染。 */
+/** G. 显示分组：一张卡 + 一个标题，三块按注册 order 同卡；末行无底边、行分隔 border-l2。 */
+function checkDisplayGroupStructure(texts, problems) {
+  const relGeneral = FILES.settingsGeneral;
+  const general = texts.settingsGeneral;
+  if (general.length === 0) return;
+  const block = sliceBetween(general, 'private displayBlock()', 'private interactionBlock()');
+  if (block.length === 0) {
+    problems.push(`✗ ${relGeneral}：缺 displayBlock 区域（显示分组）`);
+    return;
+  }
+  // 一个分组一个标题：全局只渲染一次，且不渲染空组。
+  expectExact(general, relGeneral, /Text\(\$r\('app\.string\.desktop_settings_chat_group_title'\)\)/g, 1,
+    '显示分组标题 desktop_settings_chat_group_title 只渲染一次（WebUI 一组一个 .groupTitle）', problems);
+  expectMatch(block, relGeneral, /if \(this\.displayGroupVisible\(\)\)/,
+    '显示分组空组守卫 displayGroupVisible()（空组不渲染标题/空卡）', problems);
+  expectMatch(general, relGeneral, /private displayGroupVisible\(\): boolean/,
+    'displayGroupVisible() 判据（工作步骤 / Show coding view / performanceUsage 任一可见）', problems);
+  // 组标题档：13/22/500 primary（同页 .groupTitle，W:GeneralSection.module.css:34-40）。
+  expectMatch(block, relGeneral,
+    /Text\(\$r\('app\.string\.desktop_settings_chat_group_title'\)\)\s*\n\s*\.fontSize\(Fs\.COMPACT\)\s*\n\s*\.lineHeight\(22\)[\s\S]{0,400}?\.fontWeight\(FontWeight\.Medium\)\s*\n\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/,
+    '显示分组标题为 13/22/500 primary 档', problems);
+  expectMatch(block, relGeneral, /Column\(\{ space: 10 \}\)/,
+    '显示分组组内 gap 10（`.group{gap:10px}`）', problems);
+  // 单层 `.card` 壳（不拆多卡、不重复套壳）。
+  expectExact(block, relGeneral, /\.padding\(\{ left: 16, right: 16 \}\)/g, 1,
+    '显示分组卡片 0 16 内距（`.card`）', problems);
+  expectExact(block, relGeneral, /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)/g, 1,
+    '显示分组卡片 0.5 描边宽（`.card`）', problems);
+  expectExact(block, relGeneral, /\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)/g, 1,
+    '显示分组卡片 l4 描边色（`.card`）', problems);
+  expectExact(block, relGeneral, /\.borderRadius\(Radius\.XL\)/g, 1,
+    '显示分组卡片 radius-xl 且只套一层壳', problems);
+  expectExact(block, relGeneral, /\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)/g, 1,
+    '显示分组卡片 layer2 底（`.card`）', problems);
+  expectExact(block, relGeneral, /\.margin\(\{ top: 14, bottom: 14 \}\)/g, 1,
+    '显示分组组距 28（上下各 14）', problems);
+
+  // WebUI display 注册顺序：transcript-view(12) → developer-tools(15) → performance-usage(30)，同一张卡。
+  const transcriptAt = block.indexOf('DesktopTranscriptPreferences({ items: group.items');
+  const codingAt = block.indexOf('if (this.codingTools.available) { this.codingToolsRow() }');
+  const perfAt = block.indexOf("this.chatPreferenceRow('ui-chat.performanceUsage')");
+  const cardShellAt = block.indexOf('.padding({ left: 16, right: 16 })');
+  if (transcriptAt < 0) problems.push(`✗ ${relGeneral}：显示分组缺 DesktopTranscriptPreferences（工作步骤三行应与 Show coding view / performanceUsage 同卡）`);
+  if (codingAt < 0) problems.push(`✗ ${relGeneral}：Show coding view 不在显示分组卡片内（WebUI display order 15 同组）`);
+  if (perfAt < 0) problems.push(`✗ ${relGeneral}：performanceUsage 不在显示分组卡片内（WebUI display order 30 同组）`);
+  if (transcriptAt >= 0 && codingAt >= 0 && codingAt < transcriptAt) {
+    problems.push(`✗ ${relGeneral}：显示分组内 Show coding view 应在工作步骤三行之后`);
+  }
+  if (codingAt >= 0 && perfAt >= 0 && perfAt < codingAt) {
+    problems.push(`✗ ${relGeneral}：显示分组内 performanceUsage 应在 Show coding view 之后（order 30 > 15）`);
+  }
+  if (cardShellAt >= 0) {
+    for (const [name, at] of [['工作步骤三行', transcriptAt], ['Show coding view', codingAt], ['performanceUsage', perfAt]]) {
+      if (at > cardShellAt) problems.push(`✗ ${relGeneral}：${name} 落在显示分组卡片壳闭合之后（被拆成多张卡）`);
+    }
+  }
+  // 工作步骤注册项尾部补线：卡片里仍有后续行时保留 0.5 border-l2（GeneralSection.module.css:47-49）。
+  expectMatch(block, relGeneral,
+    /\.border\(\{ width: \{ bottom: this\.displayRowAfterTranscript\(\) \? 0\.5 : 0 \},\s*\n\s*color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
+    '显示分组工作步骤块尾部分隔 0.5 desktop_hairline_l2（有后续行时）', problems);
+  expectMatch(general, relGeneral,
+    /private displayRowAfterTranscript\(\): boolean \{\s*\n\s*return this\.codingTools\.available \|\| this\.chatPreferenceItems\('ui-chat\.performanceUsage'\)\.length > 0;\s*\n\s*\}/,
+    'displayRowAfterTranscript() 判据（codingTools 可见或 performanceUsage 存在）', problems);
+
+  // Show coding view 行：卡内行度量（DeveloperToolsRow.module.css:1-20），不再带独立面板底/圆角。
+  const codingRow = sliceBetween(general, 'private codingToolsRow()', 'diagnosticsEntry()');
+  if (codingRow.length === 0) {
+    problems.push(`✗ ${relGeneral}：缺 codingToolsRow() 区域`);
+  } else {
+    expectMatch(codingRow, relGeneral, /Row\(\{ space: Sp\.XL \}\)/,
+      'Show coding view 行间距 24（DeveloperToolsRow.module.css:5 gap:24px）', problems);
+    expectMatch(codingRow, relGeneral, /\.padding\(\{ top: 16, bottom: 16 \}\)/,
+      'Show coding view 行内距 16/16（DeveloperToolsRow.module.css:7 padding:16px 0）', problems);
+    expectMatch(codingRow, relGeneral,
+      /\.border\(\{ width: \{ bottom: this\.displayRowAfterCodingTools\(\) \? 0\.5 : 0 \},\s*\n\s*color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
+      'Show coding view 行底分隔 0.5 desktop_hairline_l2（仅当 performanceUsage 紧随其后）', problems);
+    expectMatch(general, relGeneral,
+      /private displayRowAfterCodingTools\(\): boolean \{\s*\n\s*return this\.chatPreferenceItems\('ui-chat\.performanceUsage'\)\.length > 0;\s*\n\s*\}/,
+      'displayRowAfterCodingTools() 判据（performanceUsage 存在）', problems);
+    expectMatch(codingRow, relGeneral, /fontSize\(Fs\.SECONDARY\)\.lineHeight\(20\)/,
+      'Show coding view 标题 14/20（DeveloperToolsRow.module.css:11）', problems);
+    expectMatch(codingRow, relGeneral, /fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/,
+      'Show coding view 说明 12/18（DeveloperToolsRow.module.css:17）', problems);
+    expectAbsent(codingRow, relGeneral, /desktop_settings_panel/,
+      '独立面板底 desktop_settings_panel（Show coding view 应并入显示分组卡）', problems);
+    expectAbsent(codingRow, relGeneral, /borderRadius/,
+      '独立圆角（Show coding view 应并入显示分组卡）', problems);
+    expectMatch(codingRow, relGeneral, /\.key\('desktopCodingToolsRow'\)/, 'Show coding view 行键', problems);
+    expectMatch(codingRow, relGeneral, /\.key\('desktopCodingToolsSwitch'\)/, 'Show coding view 开关键', problems);
+    expectMatch(codingRow, relGeneral, /\.accessibilityText\(\$r\('app\.string\.desktop_coding_tools_title'\)\)/,
+      'Show coding view 开关无障碍标题', problems);
+    expectMatch(codingRow, relGeneral, /\.accessibilityDescription\(\$r\('app\.string\.desktop_coding_tools_description'\)\)/,
+      'Show coding view 开关无障碍说明', problems);
+  }
+
+  // performanceUsage 行：同卡末行、不自套壳、无底边（GeneralSection.module.css:54-57）。
+  const perfRow = sliceBetween(general, 'private chatPreferenceRow(', 'private codingToolsRow()');
+  if (perfRow.length === 0) {
+    problems.push(`✗ ${relGeneral}：缺 chatPreferenceRow() 区域`);
+  } else {
+    expectMatch(perfRow, relGeneral, /ForEach\(this\.chatPreferenceItems\(key\)/,
+      'performanceUsage 行遍历 chatPreferenceItems(key)', problems);
+    expectMatch(perfRow, relGeneral, /preferenceRow: true,/,
+      'performanceUsage 行走 PreferenceRow 变体', problems);
+    expectMatch(perfRow, relGeneral, /divider: false,/,
+      'performanceUsage 行（卡内末行）不画底边（divider: false）', problems);
+    expectMatch(perfRow, relGeneral, /desktopBusySend: this\.desktopShortcuts,/,
+      'performanceUsage 行弹层忙碌态透传', problems);
+    expectMatch(perfRow, relGeneral, /locale: key === 'ui-chat\.linkOpening' \? this\.settingsLocale\(\) : 'zh',/,
+      'performanceUsage 行不接管实时语言（仍固定 zh）', problems);
+    expectAbsent(perfRow, relGeneral, /\.padding\(\{ left: 16, right: 16 \}\)/,
+      'performanceUsage 行自套卡片内距（应并入显示分组卡）', problems);
+    expectAbsent(perfRow, relGeneral, /\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)/,
+      'performanceUsage 行自套卡片描边（应并入显示分组卡）', problems);
+    expectAbsent(perfRow, relGeneral, /\.margin\(\{ top: 14, bottom: 14 \}\)/,
+      'performanceUsage 行自套组距（应并入显示分组卡）', problems);
+    expectAbsent(perfRow, relGeneral, /app\.color\.desktop_surface_layer2/,
+      'performanceUsage 行自套卡片底色（应并入显示分组卡）', problems);
+  }
+}
+
+/** H. DesktopShortcutSettingsRow：默认行底分隔 + border-l2 + 可用 divider 关掉末行底边。 */
+function checkShortcutRow(texts, problems) {
+  const rel = FILES.shortcutDialog;
+  const dialog = texts.shortcutDialog;
+  if (!dialog) return;
+  const startAt = dialog.indexOf('export struct DesktopShortcutSettingsRow');
+  if (startAt < 0) {
+    problems.push(`✗ ${rel}：缺 DesktopShortcutSettingsRow 组件`);
+    return;
+  }
+  const row = dialog.slice(startAt);
+  expectMatch(row, rel, /@Prop divider: boolean = true;/,
+    '@Prop divider: boolean = true（默认保留行底线，非交互卡/独立调用点行为不变）', problems);
+  expectMatch(row, rel,
+    /\.border\(\{ width: \{ bottom: this\.divider \? 0\.5 : 0 \},\s*\n?\s*color: \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
+    '行底分隔按 divider 开关，颜色 desktop_hairline_l2（Reference.module.css:11 border-l2）', problems);
+  expectAbsent(row, rel, /workspace_border/,
+    'workspace_border 作行分隔色（应为 desktop_hairline_l2）', problems);
+  expectAbsent(row, rel, /\.borderWidth\(\{ bottom: 0\.5 \}\)/,
+    '无条件 0.5 底线（末行应由 divider: false 去掉）', problems);
+  expectMatch(row, rel, /@Prop locale: string/, 'locale prop', problems);
+  expectMatch(row, rel, /\.onClick\(this\.onOpen\)/, '打开快捷键弹窗回调', problems);
+  expectMatch(row, rel, /\.accessibilityText\(desktopShortcutText\(this\.locale, 'view'\)\)/, '按钮无障碍文本', problems);
+}
+
+/** D. 阅读顺序；E. 主循环排除与不重复渲染；显示/交互分组由各自渲染块承载。 */
 function checkOrderAndDedupe(texts, problems) {
   const relGeneral = FILES.settingsGeneral;
   const general = texts.settingsGeneral;
@@ -293,30 +452,25 @@ function checkOrderAndDedupe(texts, problems) {
   const build = sliceBetween(general, 'build() {', '\n  @Builder');
   const scope = build.length === 0 ? general : build;
 
-  const transcriptAt = scope.indexOf('this.transcriptBlock()');
-  const perfAt = scope.indexOf("this.chatPreferenceRow('ui-chat.performanceUsage')");
+  const displayAt = scope.indexOf('this.displayBlock()');
   const interactionAt = scope.indexOf('this.interactionBlock()');
-  const shortcutAt = scope.indexOf('DesktopShortcutSettingsRow({');
-  const codingAt = scope.indexOf('this.codingToolsRow()');
-
-  if (transcriptAt < 0) problems.push(`✗ ${relGeneral}：build 内缺 transcriptBlock 渲染`);
-  if (perfAt < 0) problems.push(`✗ ${relGeneral}：build 内缺 performanceUsage 渲染`);
-  if (interactionAt < 0) problems.push(`✗ ${relGeneral}：build 内缺 interactionBlock 渲染`);
-  if (codingAt < 0) problems.push(`✗ ${relGeneral}：build 内缺 coding tools 行`);
-  if (shortcutAt >= 0) {
-    problems.push(`✗ ${relGeneral}：build 内不应直接渲染 DesktopShortcutSettingsRow（应归入 interactionBlock 卡片）`);
-  }
-  if (perfAt >= 0 && codingAt >= 0 && perfAt < codingAt) {
-    problems.push(`✗ ${relGeneral}：performanceUsage 必须在 coding tools 行之后（WebUI display 分组 order 30 > 15）`);
-  }
-  if (interactionAt >= 0 && perfAt >= 0 && interactionAt < perfAt) {
+  if (displayAt < 0) problems.push(`✗ ${relGeneral}：build 内缺 displayBlock 渲染（显示分组）`);
+  if (interactionAt < 0) problems.push(`✗ ${relGeneral}：build 内缺 interactionBlock 渲染（交互分组）`);
+  if (displayAt >= 0 && interactionAt >= 0 && interactionAt < displayAt) {
     problems.push(`✗ ${relGeneral}：交互分组必须在显示分组之后（WebUI group order：display 20 < interaction 30）`);
   }
-  if (transcriptAt >= 0 && interactionAt >= 0 && interactionAt < transcriptAt) {
-    problems.push(`✗ ${relGeneral}：交互分组必须在工作步骤（显示分组）之后`);
-  }
+  expectAbsent(scope, relGeneral, /this\.transcriptBlock\(\)/,
+    'build 内旧 transcriptBlock() 调用（已并入 displayBlock）', problems);
+  expectAbsent(scope, relGeneral, /this\.codingToolsRow\(\)/,
+    'build 内单独调用 codingToolsRow()（Show coding view 应并入显示分组卡）', problems);
+  expectAbsent(scope, relGeneral, /this\.chatPreferenceRow\(/,
+    'build 内单独调用 chatPreferenceRow()（performanceUsage 应并入显示分组卡）', problems);
+  expectAbsent(scope, relGeneral, /DesktopShortcutSettingsRow\(/,
+    'build 内直接渲染 DesktopShortcutSettingsRow（应归入 interactionBlock 卡片）', problems);
   expectAbsent(scope, relGeneral, /this\.chatPreferenceRow\('ui-chat\.linkOpening'\)/,
     'build 内再次调用 chatPreferenceRow(ui-chat.linkOpening)（重复渲染）', problems);
+  expectAbsent(general, relGeneral, /private transcriptBlock\(/,
+    '旧 transcriptBlock() 定义（显示分组统一走 displayBlock()）', problems);
 
   expectMatch(general, relGeneral, /!this\.usesTranscriptRows\(group\)/,
     '主循环用 !usesTranscriptRows(group) 排除整组（不显示原始 ui-chat 标题）', problems);
@@ -331,6 +485,8 @@ function judge(root) {
   checkFiveKeys(texts, problems);
   checkGroupTitleAndCard(texts, problems);
   checkInteractionGroup(texts, problems);
+  checkDisplayGroupStructure(texts, problems);
+  checkShortcutRow(texts, problems);
   checkOrderAndDedupe(texts, problems);
   return problems;
 }
@@ -362,24 +518,24 @@ function selfTest(sourceRoot) {
     {
       name: '② 去掉 performanceUsage 渲染入口',
       fileKey: 'settingsGeneral',
-      mutate: (text) => text.replace("          this.chatPreferenceRow('ui-chat.performanceUsage')\n", ''),
+      mutate: (text) => text.replace("            this.chatPreferenceRow('ui-chat.performanceUsage')\n", ''),
     },
     {
       name: '③ 交互块内 linkOpening 挪到快捷键行之后（WebUI 交互组 order 10 < 20）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text
         .replace("          ForEach(this.chatPreferenceItems('ui-chat.linkOpening')",
-          "          if (this.desktopShortcuts) {\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })\n          }\n          ForEach(this.chatPreferenceItems('ui-chat.linkOpening')")
-        .replace("          }, (item: SettingItem): string => item.key)\n          if (this.desktopShortcuts) {\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })\n          }",
+          "          if (this.desktopShortcuts) {\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: false, onOpen: this.onOpenShortcuts })\n          }\n          ForEach(this.chatPreferenceItems('ui-chat.linkOpening')")
+        .replace("          }, (item: SettingItem): string => item.key)\n          if (this.desktopShortcuts) {\n            /*\n             * 快捷键行是交互卡片末行：WebUI `GeneralSection.module.css:54-57` 去掉卡内最后\n             * 一行的底边，故 `divider: false`（非交互卡调用点保持组件默认 true）。\n             */\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: false, onOpen: this.onOpenShortcuts })\n          }",
           "          }, (item: SettingItem): string => item.key)"),
     },
     {
       name: '④ performanceUsage 挪到 coding tools 之前（WebUI 在 Show coding view 之后）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text
-        .replace("          this.chatPreferenceRow('ui-chat.performanceUsage')\n", '')
-        .replace('          if (this.codingTools.available) { this.codingToolsRow() }',
-          "          this.chatPreferenceRow('ui-chat.performanceUsage')\n          if (this.codingTools.available) { this.codingToolsRow() }"),
+        .replace("            this.chatPreferenceRow('ui-chat.performanceUsage')\n", '')
+        .replace('            if (this.codingTools.available) { this.codingToolsRow() }',
+          "            this.chatPreferenceRow('ui-chat.performanceUsage')\n            if (this.codingTools.available) { this.codingToolsRow() }"),
     },
     {
       name: '⑤ 缺中文显示分组标题资源',
@@ -414,8 +570,9 @@ function selfTest(sourceRoot) {
     {
       name: '⑩ 工作步骤卡丢掉 layer2 底（`.card` 壳退化）',
       fileKey: 'settingsGeneral',
-      mutate: (text) => text.replace("          .backgroundColor($r('app.color.desktop_surface_layer2'))\n          .margin({ top: 14, bottom: 14 })",
-        '          .margin({ top: 14, bottom: 14 })'),
+      mutate: (text) => text.replace(
+        "          .backgroundColor($r('app.color.desktop_surface_layer2'))\n        }\n        .width('100%')\n        .margin({ top: 14, bottom: 14 })",
+        "        }\n        .width('100%')\n        .margin({ top: 14, bottom: 14 })"),
     },
     {
       name: '⑪ 主循环不再排除 ui-chat 组（会显示原始命名空间标题并重复渲染）',
@@ -474,9 +631,9 @@ function selfTest(sourceRoot) {
       name: '⑳ 快捷键行移出交互卡（回到 build 裸行）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text
-        .replace("          if (this.desktopShortcuts) {\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })\n          }\n", '')
+        .replace("          if (this.desktopShortcuts) {\n            /*\n             * 快捷键行是交互卡片末行：WebUI `GeneralSection.module.css:54-57` 去掉卡内最后\n             * 一行的底边，故 `divider: false`（非交互卡调用点保持组件默认 true）。\n             */\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: false, onOpen: this.onOpenShortcuts })\n          }\n", '')
         .replace('          this.interactionBlock()\n',
-          "          this.interactionBlock()\n          if (this.desktopShortcuts) {\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })\n          }\n"),
+          "          this.interactionBlock()\n          if (this.desktopShortcuts) {\n            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: false, onOpen: this.onOpenShortcuts })\n          }\n"),
     },
     {
       name: '㉑ 交互组标题字号降级（13→14）',
@@ -496,7 +653,7 @@ function selfTest(sourceRoot) {
       name: '㉓ 交互卡丢 layer2 底（`.card` 壳退化）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(
-        /(DesktopShortcutSettingsRow\(\{ locale: this\.settingsLocale\(\), onOpen: this\.onOpenShortcuts \}\)\n          \}\n        \}\n        \.width\('100%'\)\n        \.padding\(\{ left: 16, right: 16 \}\)\n        \.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n        \.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)\n        \.borderRadius\(Radius\.XL\)\n)        \.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)\n/,
+        /(DesktopShortcutSettingsRow\(\{ locale: this\.settingsLocale\(\), divider: false, onOpen: this\.onOpenShortcuts \}\)\n          \}\n        \}\n        \.width\('100%'\)\n        \.padding\(\{ left: 16, right: 16 \}\)\n        \.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n        \.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)\n        \.borderRadius\(Radius\.XL\)\n)        \.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)\n/,
         '$1'),
     },
     {
@@ -545,8 +702,166 @@ function selfTest(sourceRoot) {
       name: '㉚ 交互分组挪到显示分组之前（WebUI display 20 < interaction 30）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(
-        "          this.chatPreferenceRow('ui-chat.performanceUsage')\n          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。\n          this.interactionBlock()",
-        "          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。\n          this.interactionBlock()\n          this.chatPreferenceRow('ui-chat.performanceUsage')"),
+        "          this.displayBlock()\n          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。\n          this.interactionBlock()",
+        "          // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。\n          this.interactionBlock()\n          this.displayBlock()"),
+    },
+    {
+      name: '㉛ 交互卡快捷键末行仍传 divider: true（多一条底线）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace(
+        'DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: false, onOpen: this.onOpenShortcuts })',
+        'DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: true, onOpen: this.onOpenShortcuts })'),
+    },
+    {
+      name: '㉜ 快捷键组件默认 divider 改 false（独立调用点丢底线）',
+      fileKey: 'shortcutDialog',
+      mutate: (text) => text.replace('@Prop divider: boolean = true;', '@Prop divider: boolean = false;'),
+    },
+    {
+      name: '㉝ 快捷键行分隔色回退 workspace_border',
+      fileKey: 'shortcutDialog',
+      mutate: (text) => mutateWithin(text, 'export struct DesktopShortcutSettingsRow', null,
+        (b) => b.replace("color: $r('app.color.desktop_hairline_l2')", "color: $r('app.color.workspace_border')")),
+    },
+    {
+      name: '㉞ 快捷键行末行仍固定画 0.5 底线',
+      fileKey: 'shortcutDialog',
+      mutate: (text) => mutateWithin(text, 'export struct DesktopShortcutSettingsRow', null,
+        (b) => b.replace('width: { bottom: this.divider ? 0.5 : 0 }', 'width: { bottom: 0.5 }')),
+    },
+    {
+      name: '㉟ 显示分组标题重复渲染（应只出现一次）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace("          Text($r('app.string.desktop_settings_chat_group_title'))\n",
+          "          Text($r('app.string.desktop_settings_chat_group_title'))\n          Text($r('app.string.desktop_settings_chat_group_title'))\n")),
+    },
+    {
+      name: '㊱ performanceUsage 移出显示卡（回到 build 独立调用）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => {
+        let out = mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+          (b) => b.replace("            this.chatPreferenceRow('ui-chat.performanceUsage')\n", ''));
+        out = out.replace('          this.displayBlock()\n',
+          "          this.displayBlock()\n          this.chatPreferenceRow('ui-chat.performanceUsage')\n");
+        return out;
+      },
+    },
+    {
+      name: '㊲ Show coding view 移出显示卡（回到 build 裸行）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => {
+        let out = mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+          (b) => b.replace('            if (this.codingTools.available) { this.codingToolsRow() }\n', ''));
+        out = out.replace('          this.displayBlock()\n',
+          '          this.displayBlock()\n          if (this.codingTools.available) { this.codingToolsRow() }\n');
+        return out;
+      },
+    },
+    {
+      name: '㊳ Show coding view 行底分隔恒关（有性能行时缺 border-l2）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private codingToolsRow()', 'diagnosticsEntry()',
+        (b) => b.replace('this.displayRowAfterCodingTools() ? 0.5 : 0', '0')),
+    },
+    {
+      name: '㊴ 工作步骤块尾部补线恒关（有后续行时缺 border-l2）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace('this.displayRowAfterTranscript() ? 0.5 : 0', '0')),
+    },
+    {
+      name: '㊵ 工作步骤块尾部分隔色不是 border-l2',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace("color: $r('app.color.desktop_hairline_l2')", "color: $r('app.color.desktop_hairline_l4')")),
+    },
+    {
+      name: '㊶ performanceUsage 末行 divider 回 true（卡末行多底线）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private chatPreferenceRow(', 'private codingToolsRow()',
+        (b) => b.replace('divider: false,', 'divider: true,')),
+    },
+    {
+      name: '㊷ performanceUsage 行不再走 PreferenceRow 变体',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private chatPreferenceRow(', 'private codingToolsRow()',
+        (b) => b.replace('preferenceRow: true,', 'preferenceRow: false,')),
+    },
+    {
+      name: '㊸ Show coding view 回独立面板底/圆角',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private codingToolsRow()', 'diagnosticsEntry()',
+        (b) => b.replace('.padding({ top: 16, bottom: 16 })',
+          ".padding(Sp.M).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_settings_panel'))")),
+    },
+    {
+      name: '㊹ 显示分组卡片壳重复套壳（多一层 padding/描边）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace("          .backgroundColor($r('app.color.desktop_surface_layer2'))\n",
+          "          .backgroundColor($r('app.color.desktop_surface_layer2'))\n          .padding({ left: 16, right: 16 })\n          .borderWidth(DESKTOP_HAIRLINE_BORDER)\n")),
+    },
+    {
+      name: '㊺ 显示分组丢组距 28',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace('.margin({ top: 14, bottom: 14 })', '.margin({ top: 0, bottom: 0 })')),
+    },
+    {
+      name: '㊻ 显示分组组内 gap 回 0（标题贴卡）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace("        Column({ space: 10 }) {\n          Text($r('app.string.desktop_settings_chat_group_title'))",
+          "        Column({ space: 0 }) {\n          Text($r('app.string.desktop_settings_chat_group_title'))")),
+    },
+    {
+      name: '㊼ 显示分组标题墨色回 tertiary（应为 primary）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace(".fontColor($r('sys.color.font_primary'))", ".fontColor($r('sys.color.font_tertiary'))")),
+    },
+    {
+      name: '㊽ 显示分组卡片描边色回退 border-l2（应为 l4）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace(".borderColor($r('app.color.desktop_hairline_l4'))", ".borderColor($r('app.color.desktop_hairline_l2'))")),
+    },
+    {
+      name: '㊾ 显示分组卡片圆角回退 Radius.M',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace('.borderRadius(Radius.XL)', '.borderRadius(Radius.M)')),
+    },
+    {
+      name: '㊿ 显示分组空组守卫被绕过（空组也渲染标题/空卡）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => text.replace('if (this.displayGroupVisible()) {', 'if (true) {'),
+    },
+    {
+      name: '（51） Show coding view 标题字号回退 Fs.BODY',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private codingToolsRow()', 'diagnosticsEntry()',
+        (b) => b.replace('fontSize(Fs.SECONDARY).lineHeight(20)', 'fontSize(Fs.BODY)')),
+    },
+    {
+      name: '（52） performanceUsage 丢失 desktopBusySend 透传',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private chatPreferenceRow(', 'private codingToolsRow()',
+        (b) => b.replace('            desktopBusySend: this.desktopShortcuts,\n', '')),
+    },
+    {
+      name: '（53） performanceUsage 接管实时语言（locale 策略被改）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private chatPreferenceRow(', 'private codingToolsRow()',
+        (b) => b.replace("locale: key === 'ui-chat.linkOpening' ? this.settingsLocale() : 'zh',", 'locale: this.settingsLocale(),')),
+    },
+    {
+      name: '（54） 显示分组工作步骤三行不再以 group.items 传入',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
+        (b) => b.replace('DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })',
+          'DesktopTranscriptPreferences({ items: [], onPickChoice: this.onPickChoice })')),
     },
   ];
 

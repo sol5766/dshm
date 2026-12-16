@@ -36,6 +36,8 @@ export interface FileNode {
   children: FileNode[];
   /** 该文件是否为本次会话的交付物 */
   deliverable: boolean;
+  /** 是否可打开/展开；false 表示 `other`（既非普通文件也非目录，WebUI FileTree.tsx:261-273 的不可打开行）。缺省按可打开处理。 */
+  openable?: boolean;
 }
 
 /** 文件预览类型（决定用哪种渲染） */

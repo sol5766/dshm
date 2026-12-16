@@ -341,8 +341,8 @@ export struct DesktopReplyActions {
         $r('app.media.dsh_feedback_dislike_fill'), $r('app.string.desktop_reply_rating_bad'), 'desktopReplyDislike')
       if (this.ratingFailure !== DesktopRatingFailure.NONE || this.feedbackLoadFailed) {
         Text(this.ratingNotice()).key('desktopReplyRatingNotice-' + this.messageId)
-          // 对齐 WebUI 字号阶：12 号错误说明行高 17。
-          .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('app.color.workspace_status_error')).maxLines(2)
+          // 对齐 WebUI：12 号说明行高 17，墨色 label-tertiary（MessageFeedbackActions.module.css:43-48）。
+          .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_tertiary')).maxLines(2)
       }
       if (this.forkAllowed) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {

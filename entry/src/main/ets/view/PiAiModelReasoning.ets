@@ -18,6 +18,9 @@ export struct PiAiModelReasoning {
   @State private typingText: string = '';
   @State private helpVisible: boolean = false;
   @State private addHovered: boolean = false;
+  @State private helpHovered: boolean = false;
+  @State private helpFocused: boolean = false;
+  @State private focusedWireKey: string = '';
 
   private entries(): PiAiReasoningEntry[] { return readPiAiReasoningEntries(this.model) ?? []; }
 
@@ -113,12 +116,17 @@ export struct PiAiModelReasoning {
         .key(this.keyFor('wire', index)).fontSize(Fs.COMPACT).height(32).layoutWeight(1)
         .fontFamily('monospace').borderRadius(Radius.M)
         .backgroundColor($r('app.color.desktop_surface_layer1'))
-        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.focusedWireKey === this.keyFor('wire', index) ?
+          $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
         .padding({ left: 10, right: 10 }).placeholderColor($r('sys.color.font_tertiary'))
         .opacity(this.canEditWire(index) ? 1 : 0.6)
         .accessibilityText($r('app.string.desktop_model_reasoning_wire_for', this.levelAt(index)))
         .enabled(this.canEditWire(index)).onChange((value: string): void => { this.editWire(index, value); })
-        .onBlur((): void => { this.leaveWire(index); })
+        .onFocus((): void => { this.focusedWireKey = this.keyFor('wire', index); })
+        .onBlur((): void => {
+          if (this.focusedWireKey === this.keyFor('wire', index)) { this.focusedWireKey = ''; }
+          this.leaveWire(index);
+        })
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_trash')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
       }.key(this.keyFor('remove', index)).width(28).height(28).padding(0).borderRadius(Radius.S)
@@ -138,10 +146,15 @@ export struct PiAiModelReasoning {
         // 透明底、11/15 label-tertiary。
         Button('?', { type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).padding(0)
           .key('desktopPiAiReasoningHelpButton-' + this.rowIndex).width(16).height(16)
-          .fontColor($r('sys.color.font_tertiary')).borderRadius(Radius.PILL)
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .fontColor(this.helpHovered || this.helpFocused ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+          .borderRadius(Radius.PILL)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.helpHovered || this.helpFocused ?
+            $r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l3') })
           .backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.desktop_model_reasoning_help'))
+          .onHover((hovered: boolean): void => { this.helpHovered = hovered; })
+          .onFocus((): void => { this.helpFocused = true; })
+          .onBlur((): void => { this.helpFocused = false; })
           .onClick((): void => { this.helpVisible = !this.helpVisible; })
           .bindPopup(this.helpVisible, { builder: this.Help(), placement: Placement.Right, enableArrow: false,
             systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,

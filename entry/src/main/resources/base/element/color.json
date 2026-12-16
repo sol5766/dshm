@@ -154,6 +154,14 @@
       "value": "#EC1313"
     },
     {
+      "name": "desktop_state_error_secondary",
+      "value": "#F25A5A"
+    },
+    {
+      "name": "desktop_state_error_background",
+      "value": "#14EC1313"
+    },
+    {
       "name": "desktop_state_business_primary",
       "value": "#4176E6"
     },

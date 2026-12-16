@@ -1308,6 +1308,65 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-gate-inventory.mjs --self-test
 
+      # 2026-12-16（第 3 轮）：两条设置页门禁的主跑 + 自检已恢复全绿（前一轮因并发改动在
+      # check-gate-inventory 中暂列排除），均为纯源码静态断言，移入工作流并移除排除项。
+      - name: 门禁 · check-settings-pixel-scale（设置导航格 / 分区卡 / 字段卡几何与色阶对齐 WebUI CSS · 31 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-pixel-scale.mjs
+
+      - name: 自检 · check-settings-pixel-scale（31 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-pixel-scale.mjs --self-test
+
+      - name: 门禁 · check-settings-chat-group（ui-chat 五键渲染路径 / 显示与交互分组标题 / 同卡归组 · 30 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-chat-group.mjs
+
+      - name: 自检 · check-settings-chat-group（30 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-chat-group.mjs --self-test
+
+      # 2026-12-16（第 3 轮收尾）：此前漏登记的五条纯源码门禁，主跑 + 自检均为 rc=0，登记进工作流。
+      - name: 门禁 · check-file-other-rows（文件树 other 行模型与墨色 · 33 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-file-other-rows.mjs
+
+      - name: 自检 · check-file-other-rows（33 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-file-other-rows.mjs --self-test
+
+      - name: 门禁 · check-filetree-openable（旧 FileTreePane openable 消费 · 17 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-filetree-openable.mjs
+
+      - name: 自检 · check-filetree-openable（17 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-filetree-openable.mjs --self-test
+
+      - name: 门禁 · check-plugin-headers（插件头部结构 14 条断言）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-headers.mjs
+
+      - name: 自检 · check-plugin-headers（14 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-headers.mjs --self-test
+
+      - name: 门禁 · check-process-strings（进程面板字符串资源 parity · 39 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-strings.mjs
+
+      - name: 自检 · check-process-strings（39 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-strings.mjs --self-test
+
+      - name: 门禁 · check-semantic-colors-remaining（剩余错误/说明语义色迁移点、改引点与保持点 · 64 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-semantic-colors-remaining.mjs
+
+      - name: 自检 · check-semantic-colors-remaining（64 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-semantic-colors-remaining.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

@@ -134,8 +134,8 @@ function nextNavigatorFocus(rows: DesktopFileNavigatorRow[], path: string | unde
   const current = path === undefined ? -1 : rows.findIndex((row: DesktopFileNavigatorRow): boolean => row.path === path);
   if (path !== undefined && current === -1) { return undefined; }
   let next = current + (down ? 1 : -1);
-  // 目录状态提示行不可聚焦、不可选中。
-  while (next >= 0 && next < rows.length && rows[next].note !== undefined) { next += down ? 1 : -1; }
+  // 目录状态提示行与不可打开（other）行不可聚焦、不可选中（WebUI FileTree.tsx:264-272 的非按钮行）。
+  while (next >= 0 && next < rows.length && (rows[next].note !== undefined || !rows[next].openable)) { next += down ? 1 : -1; }
   return next >= -1 && next < rows.length ? next : undefined;
 }
 
@@ -297,8 +297,8 @@ export struct DesktopFilesPane {
       }
       this.pendingPreviewLine = line;
       const navigation = this.filledPreviewNavigation(file.path);
-      this.openPreview({ path: file.path, name: file.name, directory: false, depth: 0, expanded: false, loading: false },
-        navigation);
+      this.openPreview({ path: file.path, name: file.name, directory: false, openable: true, depth: 0, expanded: false,
+        loading: false }, navigation);
       if (this.navigatorView.open) { this.locatePreviewInNavigator(); }
     }
   }
@@ -493,6 +493,7 @@ export struct DesktopFilesPane {
   }
 
   private select(row: DesktopFileNavigatorRow): void {
+    if (!row.openable) { return; }
     if (!row.directory) {
       this.openPreview(row);
       return;
@@ -697,6 +698,7 @@ export struct DesktopFilesPane {
   }
 
   private openPreview(row: DesktopFileNavigatorRow, navigation?: FilledPreviewNavigation): void {
+    if (!row.openable) { return; }
     this.closePreview();
     this.rawMarkdown = false;
     this.previewWrap = true;
@@ -1009,7 +1011,7 @@ export struct DesktopFilesPane {
     const host = this.host;
     const generation = this.fileOpenGeneration;
     const session = this.sessionId;
-    if (host === undefined || !session || !this.active || !this.shown || row.directory) { return; }
+    if (host === undefined || !session || !this.active || !this.shown || row.directory || !row.openable) { return; }
     if (!(await host.canOpenWorkspacePath()) || !this.fileOpenCurrent(host, row.path, generation)) { return; }
     const cancellation = new RpcCancellation();
     this.fileOpenRead = cancellation;
@@ -1755,13 +1757,21 @@ export struct DesktopFilesPane {
     }.layoutWeight(1).height(FILE_HEADER_HEIGHT)
   }
 
-  /** WebUI FileTree.module.css:90-94 `.hidden{color:label-secondary}`；隐藏项判定同 search-rules.ts `isHiddenEntry`。 */
+  /**
+   * WebUI FileTree.module.css:90-101：`.other{color:label-tertiary}` 在 `.hidden` 之后声明，
+   * 不可打开行（`other`）取 tertiary 并覆盖隐藏墨色；隐藏项判定同 search-rules.ts `isHiddenEntry`。
+   */
   private fileRowInk(row: DesktopFileNavigatorRow): ResourceColor {
+    if (!row.openable) { return $r('sys.color.font_tertiary'); }
     return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');
   }
 
-  /** WebUI FileTree.module.css:57-70：当前行 interactive-bg-active 且悬停保持；其余行悬停 interactive-bg-hover。 */
+  /**
+   * WebUI FileTree.module.css:57-70：当前行 interactive-bg-active 且悬停保持；其余行悬停 interactive-bg-hover。
+   * `:103-107` `.inactive:hover{background:transparent}`：不可打开行不参与当前行/悬停底色。
+   */
   private fileRowBackground(row: DesktopFileNavigatorRow): ResourceColor {
+    if (!row.openable) { return Color.Transparent; }
     if (this.navigatorCurrent === row.path) { return $r('app.color.desktop_surface_active'); }
     return this.hoveredFileRow === row.path ? $r('app.color.desktop_surface_hover') : Color.Transparent;
   }
@@ -1815,23 +1825,30 @@ export struct DesktopFilesPane {
         .id(this.navigatorRowFocusId(row.path))
         .width('100%').height(FILE_ROW_HEIGHT).padding(0).fontColor(Color.Transparent)
         .borderRadius(Radius.M).backgroundColor(this.fileRowBackground(row))
-        .accessibilityText(row.name).accessibilitySelected(this.navigatorCurrent === row.path).focusable(true).tabIndex(0).focusOnTouch(false)
+        .accessibilityText(row.name).accessibilitySelected(row.openable && this.navigatorCurrent === row.path)
+        .focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusOnTouch(false)
         .onFocus((): void => { this.navigatorFocusedRow = row.path; })
         .onBlur((): void => { if (this.navigatorFocusedRow === row.path) { this.navigatorFocusedRow = ''; } })
         .onMouse((event: MouseEvent): void => {
-          this.fileMenuMouse(event, this.fileTarget(row), FILE_ROW_HEIGHT, this.navigatorRowFocusId(row.path));
+          if (row.openable) {
+            this.fileMenuMouse(event, this.fileTarget(row), FILE_ROW_HEIGHT, this.navigatorRowFocusId(row.path));
+          }
         })
         .onKeyPreIme((event: KeyEvent): boolean =>
-          this.cancelPendingFileRowMenu(event, row) || this.moveNavigatorFocus(event, row.path))
-        .onKeyEvent((event: KeyEvent): boolean => this.fileMenuKey(event, this.fileTarget(row)))
+          (row.openable && this.cancelPendingFileRowMenu(event, row)) || this.moveNavigatorFocus(event, row.path))
+        .onKeyEvent((event: KeyEvent): boolean =>
+          row.openable && this.fileMenuKey(event, this.fileTarget(row)))
         .priorityGesture(LongPressGesture({ duration: 420 }).allowedTypes([SourceTool.Finger, SourceTool.Pen])
           .onAction((event: GestureEvent): void => {
-            this.fileMenuTouch(event, this.fileTarget(row), FILE_ROW_HEIGHT, this.navigatorRowFocusId(row.path));
+            if (row.openable) {
+              this.fileMenuTouch(event, this.fileTarget(row), FILE_ROW_HEIGHT, this.navigatorRowFocusId(row.path));
+            }
           }))
-        .bindContextMenu(this.fileMenu?.target.key === this.fileTarget(row).key,
+        .bindContextMenu(this.fileMenu?.target.key === this.fileTarget(row).key && row.openable,
           this.FileContextMenu(), this.fileContextOptions(this.fileTarget(row).key))
         .onClick((): void => {
           this.cancelFileMenu();
+          if (!row.openable) { return; }
           if (row.directory || this.onOpenFile === undefined) { this.select(row); }
           else { this.onOpenFile(row.path, row.name); }
         }).hoverEffect(HoverEffect.None)
@@ -1869,7 +1886,7 @@ export struct DesktopFilesPane {
   private rowKey(row: DesktopFileNavigatorRow): string {
     const view = row.spans === undefined ? '' : this.navigatorView.query.trim() + ':';
     const note = row.note === undefined ? '' : `:note:${row.note}:${row.noteText ?? ''}`;
-    return `${view}${row.path}:${row.depth}:${row.directory}:${row.expanded}:${row.loading}${note}`;
+    return `${view}${row.path}:${row.depth}:${row.directory}:${row.openable}:${row.expanded}:${row.loading}${note}`;
   }
 
   /** Button takes string or Resource, not the ResourceStr union a ternary produces. */

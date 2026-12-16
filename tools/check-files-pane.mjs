@@ -7,7 +7,8 @@
  * - FilesBody.module.css:300-314  .searchField 底色 bg-layer-1、0.5px border-l4、聚焦 state-business-primary
  * - FilesBody.module.css:100-112  .push/.overlay 底色 bg-layer-1、圆角 16、描边 light-dark(l2, l3)
  * - FileTree.module.css:57-70     .row:hover interactive-bg-hover、.current/.current:hover interactive-bg-active
- * - FileTree.module.css:90-94     .hidden label-secondary；FileTree.module.css:117-119 .match state-business-primary
+ * - FileTree.module.css:90-94     .hidden label-secondary；:96-101 .other label-tertiary（不可打开行优先）
+ * - FileTree.module.css:117-119   .match state-business-primary
  * 以及已对齐度量不得回退（header 38/padding 16·6、搜索条 42 / 搜索框 30、行高 30、缩进 22、卡片圆角 16 等）。
  *
  * 用法：
@@ -200,7 +201,9 @@ export function judge(files) {
   expect(problems, 'FileLine', regions.fileLine,
     /\.onHover\(\(hovered: boolean\): void => \{\s*\n?\s*if \(hovered\) \{ this\.hoveredFileRow = row\.path; \}/,
     '行容器应据 onHover 记录悬停行');
-  expect(problems, 'FileLine', regions.fileLine,
+  // 只认行按钮本身（行容器 Stack 也有 hoverEffect(None)，不能替按钮顶包）。
+  const rowButton = regions.fileLine.split('this.FileLineDecoration(row)')[0];
+  expect(problems, 'FileLine', rowButton,
     /\.hoverEffect\(HoverEffect\.None\)/,
     '自绘 wash 的行按钮应显式 hoverEffect(HoverEffect.None)');
   expect(problems, 'fileLine', regions.fileLine,
@@ -210,10 +213,10 @@ export function judge(files) {
     problems.push('✗ 面板仍用不透明 workspace_selection（当前行应为 interactive-bg-active 半透明 wash）');
   }
 
-  // 七、hidden 行墨色与搜索命中 business 令牌
+  // 七、hidden / other 行墨色与搜索命中 business 令牌
   expect(problems, 'helper', regions.helpers,
-    /private fileRowInk\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n?\s*return row\.name\.startsWith\('\.'\) \? \$r\('sys\.color\.font_secondary'\) : \$r\('sys\.color\.font_primary'\);/,
-    'hidden 行（点开头）应为 font_secondary，其余 font_primary（FileTree.module.css:90-94）');
+    /private fileRowInk\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n?\s*if \(!row\.openable\) \{ return \$r\('sys\.color\.font_tertiary'\); \}\s*\n?\s*return row\.name\.startsWith\('\.'\) \? \$r\('sys\.color\.font_secondary'\) : \$r\('sys\.color\.font_primary'\);/,
+    'other 不可打开行应为 font_tertiary（FileTree.module.css:96-101），hidden 行 font_secondary，其余 font_primary（:90-94）');
   const inkCalls = (regions.decoration.match(/\.fontColor\(this\.fileRowInk\(row\)\)/g) || []).length;
   if (inkCalls < 2) {
     problems.push(`✗ FileLineDecoration 的搜索/普通两分支都应设置 fileRowInk(row)（当前 ${inkCalls} 处）`);
@@ -275,6 +278,9 @@ const MUTANTS = [
   ['hidden 行墨色丢失（恒主文字色）',
     (t) => t.replace("return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');",
       "return $r('sys.color.font_primary');")],
+  ['other 行墨色丢失（不可打开行回退主文字色）',
+    (t) => t.replace("if (!row.openable) { return $r('sys.color.font_tertiary'); }",
+      "if (!row.openable) { return $r('sys.color.font_primary'); }")],
   ['搜索命中旧值 sys.color.brand',
     (t) => t.replace("Span(span.text).fontColor($r('app.color.desktop_state_business_primary'))",
       "Span(span.text).fontColor($r('sys.color.brand'))")],

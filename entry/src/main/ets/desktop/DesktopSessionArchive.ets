@@ -135,8 +135,8 @@ export struct DesktopArchiveDialog {
         // WebUI Modal 的 footer 危险动作是 outline 描边红字，不是实底红。
         Button($r('app.string.desktop_archive_confirm'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopArchiveConfirm').enabled(!this.busy).onClick(this.onConfirm)
-          .backgroundColor(Color.Transparent).fontColor($r('app.color.workspace_status_error'))
-          .border({ width: 0.5, color: $r('app.color.workspace_status_error'), radius: 12 })
+          .backgroundColor(Color.Transparent).fontColor($r('app.color.desktop_state_error_primary'))
+          .border({ width: 0.5, color: $r('app.color.desktop_state_error_primary'), radius: 12 })
       }.width('100%').justifyContent(FlexAlign.End)
     }.padding({ left: 24, right: 24, top: 22, bottom: 24 }).width('100%').alignItems(HorizontalAlign.Start)
   }

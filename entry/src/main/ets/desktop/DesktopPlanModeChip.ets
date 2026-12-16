@@ -98,7 +98,7 @@ export struct DesktopPlanModeChip {
       if (this.problem) {
         Text($r('app.string.desktop_plan_mode_failure')).key('desktopComposerPlanExitError')
           // WebUI 的 .error 是 12/18（PlanModeControl.module.css），原生此前只设了字号。
-          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.workspace_status_error'))
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary'))
           .accessibilityDescription(this.problem)
           .onHover((hovered: boolean): void => { this.errorHovered = hovered; })
           .bindPopup(this.active && this.errorHovered, { builder: this.ErrorTip(), placement: Placement.Top,

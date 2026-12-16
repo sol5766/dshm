@@ -9,6 +9,8 @@ export interface DesktopFileSearchNode {
   path: string;
   name: string;
   directory: boolean;
+  /** 是否可打开/展开；`type` 为 `other` 或未知取值的叶子为 false（WebUI FileTree.tsx:261-273）。 */
+  openable: boolean;
   spans: DesktopFileNameSpan[];
   children: DesktopFileSearchNode[];
 }
@@ -59,15 +61,18 @@ export function desktopFileSearchResults(value: Object | undefined, query: strin
     for (let depth = 0; depth < segments.length; depth++) {
       const name = segments[depth];
       prefix = depth === 0 ? name : prefix + '/' + name;
-      const directory = depth < segments.length - 1 || getString(row, 'type') === 'directory';
+      const type: string = getString(row, 'type') ?? '';
+      const directory = depth < segments.length - 1 || type === 'directory';
+      const openable = directory || type === 'file';
       let node = nodes.get(prefix);
       if (node === undefined) {
-        node = { path: prefix, name: name, directory: directory, spans: splitName(name, pattern), children: [] };
+        node = { path: prefix, name: name, directory: directory, openable: openable, spans: splitName(name, pattern), children: [] };
         nodes.set(prefix, node);
         branch.push(node);
         branches.push(node.children);
       } else if (directory) {
         node.directory = true;
+        node.openable = true;
       }
       branch = node.children;
     }

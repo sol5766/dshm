@@ -11545,7 +11545,7 @@ struct DesktopWorkspace {
           LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)
         } else if (this.unreadSession(session.id) !== undefined) {
           Circle().width(7).height(7).fill(this.unreadSession(session.id)?.failed === true ?
-            $r('app.color.workspace_status_error') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)
+            $r('app.color.desktop_state_error_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)
         } else if (this.scheduleSessionTaskCount(session.id) > 0) {
           // 行首 14 宽格里的 14×20 时钟（WebUI `SessionScheduleMark` 同位置）；条数只经行描述到达辅助技术。
           Image($r('app.media.dsh_clock_outline')).width(14).height(20).supportSvg2(true)

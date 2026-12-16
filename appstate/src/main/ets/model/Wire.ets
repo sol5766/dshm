@@ -1785,9 +1785,14 @@ export interface WorkspaceListingWire {
   truncated: boolean;
 }
 
-/** 把 `entry.type` 收窄成枚举；未知取值 ⇒ `other`（**不能默认成 file**）。 */
+/** 把 `entry.type` 收窄成枚举；未知取值不是目录（`other` 由 `openable=false` 区分，不猜成文件）。 */
 function entryKindOf(type: string): NodeKind {
   return type === 'directory' ? NodeKind.DIRECTORY : NodeKind.FILE;
+}
+
+/** `entry.type` 是否可打开/展开：仅 `file` / `directory` 可交互；`other` 与未知取值都不可打开。 */
+function entryOpenableOf(type: string): boolean {
+  return type === 'file' || type === 'directory';
 }
 
 /**
@@ -1824,10 +1829,12 @@ export function projectWorkspaceListing(value: Object | undefined, parentPath: s
       continue;
     }
     const childPath: string = parentPath.length === 0 ? name : `${parentPath}/${name}`;
+    const type: string = readString(entry, 'type');
     nodes.push({
       name: name,
       path: childPath,
-      kind: entryKindOf(readString(entry, 'type')),
+      kind: entryKindOf(type),
+      openable: entryOpenableOf(type),
       size: readNumber(entry, 'size'),
       // 上游不提供 mtime（D2b §2.1 明列），因此**只能**是 0（未知），
       // 不能拿列表拉取时刻冒充文件修改时刻。

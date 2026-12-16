@@ -78,11 +78,11 @@ export struct DesktopConnectorAccountView {
         }, (note: DesktopConnectorNote): string => JSON.stringify(note))
         if (this.account.failure) {
           Text(this.account.failure).key('desktopConnectorFailure').fontSize(Fs.COMPACT)
-            .fontColor($r('app.color.workspace_status_error'))
+            .fontColor($r('app.color.desktop_state_error_primary'))
         }
         if (this.account.diagnostics.length > 0) {
           Text($r('app.string.desktop_connector_diagnostic', this.account.diagnostics.join(' · ')))
-            .fontSize(Fs.COMPACT).copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.workspace_status_error'))
+            .fontSize(Fs.COMPACT).copyOption(CopyOptions.LocalDevice).fontColor($r('app.color.desktop_state_error_primary'))
         }
         if (this.account.hint) {
           Text(this.account.hint).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))

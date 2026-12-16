@@ -226,7 +226,7 @@ export struct DesktopVoiceSettingsPreparation {
   @Builder
   private Failure(download?: DesktopVoicePreparationFailure) {
     if (download !== undefined) {
-      Text(downloadFailure(download)).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+      Text(downloadFailure(download)).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
       if (download.source) {
         Text($r('app.string.desktop_voice_source_detail', download.source)).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
@@ -236,7 +236,7 @@ export struct DesktopVoiceSettingsPreparation {
           .fontColor($r('sys.color.font_secondary'))
       }
     } else if (this.provider?.preparation.message) {
-      Text(this.provider?.preparation.message ?? '').fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+      Text(this.provider?.preparation.message ?? '').fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
     }
   }
 
@@ -275,7 +275,7 @@ export struct DesktopVoiceSettingsPreparation {
           .onClick((): void => { this.run(true); }).hoverEffect(HoverEffect.Auto)
       }
       if (this.problem !== '') {
-        Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+        Text(this.problem).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(12).borderRadius(Radius.M)
       .border({ width: 1, color: $r('app.color.workspace_border') })

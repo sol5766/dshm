@@ -12,6 +12,8 @@ export interface DesktopFileNavigatorRow {
   path: string;
   name: string;
   directory: boolean;
+  /** 是否可打开/展开；false 为 `other` 不可打开行（WebUI FileTree.tsx:261-273，不再触发打开/预览）。 */
+  openable: boolean;
   depth: number;
   expanded: boolean;
   loading: boolean;
@@ -375,7 +377,8 @@ export class DesktopFileNavigator {
     }
     for (const file of drawn) {
       const directory = this.directories.get(file.path);
-      rows.push({ path: file.path, name: file.name, directory: file.kind === NodeKind.DIRECTORY, depth: depth,
+      rows.push({ path: file.path, name: file.name, directory: file.kind === NodeKind.DIRECTORY,
+        openable: file.kind === NodeKind.DIRECTORY || file.openable !== false, depth: depth,
         expanded: directory !== undefined, loading: directory?.loading ?? false });
       if (directory !== undefined) { this.append(file.path, depth + 1, rows); }
     }
@@ -384,7 +387,7 @@ export class DesktopFileNavigator {
 
   private noteRow(_path: string, depth: number, note: string, noteText: string, rows: DesktopFileNavigatorRow[]): void {
     // 提示行不带 path：选择、定位、键盘遍历都只认真实条目。
-    rows.push({ path: '', name: '', directory: false, depth: depth, expanded: false, loading: false,
+    rows.push({ path: '', name: '', directory: false, openable: false, depth: depth, expanded: false, loading: false,
       note: note, noteText: noteText });
   }
 
@@ -435,7 +438,7 @@ export class DesktopFileNavigator {
     for (const node of nodes) {
       if (!this.state.preferences.showHidden && node.name.startsWith('.')) { continue; }
       const expanded = node.directory && !this.collapsedResults.has(node.path);
-      rows.push({ path: node.path, name: node.name, directory: node.directory, depth: depth,
+      rows.push({ path: node.path, name: node.name, directory: node.directory, openable: node.openable, depth: depth,
         expanded: expanded, loading: false, spans: node.spans });
       if (expanded) { this.appendMatches(node.children, depth + 1, rows); }
     }

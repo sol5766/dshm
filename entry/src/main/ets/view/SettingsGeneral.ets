@@ -447,7 +447,7 @@ export struct SettingsGeneral {
   }
 
   /**
-   * `ui-chat` 组里被工作步骤卡「接手」的单行（链接打开方式 / 性能与用量）。
+   * `ui-chat` 组里被显示分组卡 / 交互分组卡「接手」的单行（链接打开方式 / 性能与用量）。
    *
    * 整组被 `usesTranscriptRows` 排除出通用主循环后，这两个键如果不单独取出来就完全没有
    * 渲染路径。只有主循环真的排除了整组时才返回，避免与通用循环重复渲染。
@@ -504,13 +504,11 @@ export struct SettingsGeneral {
             DesktopThemeSettings({ items: this.themeItems(), locale: this.settingsLocale() })
           }
           /*
-           * 工作步骤三行（展示 / 收起时机 / 收起后回复）紧跟外观字号，与随包 WebUI 的
-           * 通用页阅读顺序一致；此前它落在快捷键之后，真机对比时看起来像「通用页没有」。
+           * 显示分组（WebUI `settings.general.group.display`，group order 20）：一张卡、一个
+           * 「会话偏好」标题，按注册顺序内含工作步骤三行（order 12）、Show coding view（order 15）
+           * 与性能与用量（order 30）。
            */
-          this.transcriptBlock()
-          if (this.codingTools.available) { this.codingToolsRow() }
-          // 性能与用量属 WebUI 的显示分组（order 30），排在 Show coding view（order 15）之后。
-          this.chatPreferenceRow('ui-chat.performanceUsage')
+          this.displayBlock()
           // 交互与快捷键属 WebUI 的交互分组（order 30）：链接打开方式（order 10）与快捷键行（order 20）同卡。
           this.interactionBlock()
           /* 用量统计（docs/178）：桌面卡片同源数据，应用内也能看四档 token 用量；放在通用页末尾。 */
@@ -680,30 +678,46 @@ export struct SettingsGeneral {
   }
 
   /**
-   * 通用页的「工作步骤」三行。
+   * 显示分组是否至少有一项可见（工作步骤三行 / Show coding view / 性能与用量）。
+   * WebUI 的空分组（`GeneralSection.module.css:42-47`）不渲染标题与卡片。
+   */
+  private displayGroupVisible(): boolean {
+    if (this.otherGroups().some((group: SettingGroup): boolean => this.usesTranscriptRows(group))) { return true; }
+    if (this.codingTools.available) { return true; }
+    return this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+  }
+
+  /** 显示分组里工作步骤三行之后是否还有行（有则工作步骤末行保留 border-l2 分隔）。 */
+  private displayRowAfterTranscript(): boolean {
+    return this.codingTools.available || this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+  }
+
+  /** 显示分组里 Show coding view 之后是否还有行（有则它保留 border-l2 分隔）。 */
+  private displayRowAfterCodingTools(): boolean {
+    return this.chatPreferenceItems('ui-chat.performanceUsage').length > 0;
+  }
+
+  /**
+   * 通用页的「显示」分组（WebUI `settings.general.group.display`，`settings-general/src/client/index.ts:155-158`）。
    *
-   * 与随包 WebUI 一致，这组行放在外观 / 字号之后、显示代码工作视图之前；宿主没投影出
-   * `ui-chat` 组时 ForEach 为空，不占位置。
+   * WebUI `GeneralSection.tsx:28-38` 给每个分组渲染**唯一**的 `<h3 class=groupTitle>` 与一个
+   * `.card`（`GeneralSection.module.css:26-31`：`padding:0 16px` / `0.5px settings-card-stroke`
+   * / `radius-xl` / `settings-card-fill`），该分组注册的条目按 order 顺序同卡：
+   *   · `transcript-view`（order 12，`dsh-client-ui-chat/src/client/apply.ts:213-228`）三行；
+   *   · `developer-tools`（order 15，`dsh-client-ui-settings-general/src/client/index.ts:89-103`）Show coding view；
+   *   · `performance-usage`（order 30，`dsh-client-ui-chat/src/client/apply.ts:202-211`）。
+   * 因此原生此前「工作步骤卡 + 裸 Show coding view 面板行 + 无标题性能卡」三块合为同一张卡：
+   * 标题只出现一次（`general.group.display` =「会话偏好 / Chat experience」，`locales.ts:60/143`），
+   * 行间分隔 0.5 `border-l2`（`GeneralSection.module.css:47-49`），卡片末行无底边（`:54-57`）。
    *
-   * 【卡片壳】WebUI 这组行属于 `display` 分组：`GeneralSection.tsx:28-38` 给每组渲染
-   * 「标题 + `.card`」，`GeneralSection.module.css:26-31` 的 `.card{padding:0 16px;
-   * border:0.5px settings-card-stroke;border-radius:radius-xl;background:settings-card-fill}`，
-   * 组间距 `:1-9 .section{gap:28px}`（相邻卡 28 = 上下各 14）。此前这里只有裸 `Column`，
-   * 组行直接铺在页面上，是上一轮明确留下的后续刀。
-   * 组标题（`general.group.display` =「会话偏好」，`locales.ts:60`）需要新增字符串资源键，
-   * 本轮不新增资源，标题缺口留给 lead（见报告）。
-   *
-   * 【性能】直接遍历 `otherGroups()` 的过滤结果——它与主循环用的是同一份策展视图，
-   * 每行 `items: group.items` 即最终行集；不再按组回调 `currentGroupItems()`
-   * （那会在每次求值时重新 map/filter 全部组）。
+   * 【性能】直接遍历 `otherGroups()` 的过滤结果——与主循环同一份策展视图，每行 `group.items`
+   * 即最终行集；不再按组回调 `currentGroupItems()`。
    */
   @Builder
-  private transcriptBlock() {
-    ForEach(this.otherGroups().filter((group: SettingGroup): boolean => this.usesTranscriptRows(group)),
-      (group: SettingGroup) => {
-        // 组标题 + 卡片，节奏同通用分组：`Column({space:10})`（GeneralSection.module.css:33 `.group{gap:10px}`）。
+  private displayBlock() {
+    if (this.displayGroupVisible()) {
+      Column() {
         Column({ space: 10 }) {
-          // WebUI `locales.ts`: `general.group.display` =「会话偏好 / Chat experience」。
           Text($r('app.string.desktop_settings_chat_group_title'))
             .fontSize(Fs.COMPACT)
             .lineHeight(22) // token-exempt: 分组标题行高 22（WebUI GeneralSection.module.css:34 `.groupTitle{line-height:22px}`）
@@ -711,7 +725,23 @@ export struct SettingsGeneral {
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
           Column() {
-            DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })
+            ForEach(this.otherGroups().filter((group: SettingGroup): boolean => this.usesTranscriptRows(group)),
+              (group: SettingGroup) => {
+                /*
+                 * 工作步骤三行是显示分组里的一个注册项（`transcript-view`）。注册项内部只有末行
+                 * 不带底线（`DesktopTranscriptPreferences` 已按 `hasLaterControl` 处理）；当卡片里
+                 * 还有后续注册项时，由外层补回这一条 0.5 `border-l2`（`GeneralSection.module.css:47-49`）。
+                 */
+                Column() {
+                  DesktopTranscriptPreferences({ items: group.items, onPickChoice: this.onPickChoice })
+                }
+                .width('100%')
+                .border({ width: { bottom: this.displayRowAfterTranscript() ? 0.5 : 0 },
+                  color: $r('app.color.desktop_hairline_l2') })
+              }, (group: SettingGroup): string => this.generalGroupKey(group))
+            if (this.codingTools.available) { this.codingToolsRow() }
+            // 性能与用量（display order 30）排在 Show coding view（order 15）之后，是卡片末行。
+            this.chatPreferenceRow('ui-chat.performanceUsage')
           }
           .width('100%')
           .padding({ left: 16, right: 16 })
@@ -719,10 +749,12 @@ export struct SettingsGeneral {
           .borderColor($r('app.color.desktop_hairline_l4'))
           .borderRadius(Radius.XL)
           .backgroundColor($r('app.color.desktop_surface_layer2'))
-          .margin({ top: 14, bottom: 14 })
         }
         .width('100%')
-      }, (group: SettingGroup): string => this.generalGroupKey(group))
+        .margin({ top: 14, bottom: 14 })
+      }
+      .width('100%')
+    }
   }
 
   /**
@@ -776,7 +808,11 @@ export struct SettingsGeneral {
             })
           }, (item: SettingItem): string => item.key)
           if (this.desktopShortcuts) {
-            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), onOpen: this.onOpenShortcuts })
+            /*
+             * 快捷键行是交互卡片末行：WebUI `GeneralSection.module.css:54-57` 去掉卡内最后
+             * 一行的底边，故 `divider: false`（非交互卡调用点保持组件默认 true）。
+             */
+            DesktopShortcutSettingsRow({ locale: this.settingsLocale(), divider: false, onOpen: this.onOpenShortcuts })
           }
         }
         .width('100%')
@@ -792,11 +828,13 @@ export struct SettingsGeneral {
   }
 
   /**
-   * `ui-chat` 组里不归工作步骤卡管、也不属于交互分组的单行（性能与用量）。
+   * `ui-chat` 组里不属于工作步骤三行、也不属于交互分组的行（性能与用量）。
    *
-   * WebUI 把它注册到 `settings.general.group.display.item`（order 30，显示分组），
-   * 渲染成 `PreferenceRow`。原生按同一阅读顺序给出单行卡；行级样式由 `SettingRow`
-   * 的 `preferenceRow` 变体落成 PreferenceRow 度量。
+   * 由 `displayBlock()` 的显示分组卡片调用：WebUI 把它注册到
+   * `settings.general.group.display`（order 30，`dsh-client-ui-chat/src/client/apply.ts:202-211`），
+   * 与工作步骤三行、Show coding view 同属同一张 `.card`，自身不再套卡壳/标题。它是卡片末行，
+   * 不画底边（`GeneralSection.module.css:54-57`）；行级样式由 `SettingRow` 的
+   * `preferenceRow` 变体落成 PreferenceRow 度量。
    */
   @Builder
   private chatPreferenceRow(key: string) {
@@ -829,21 +867,22 @@ export struct SettingsGeneral {
         }, (item: SettingItem): string => item.key)
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-      .borderWidth(DESKTOP_HAIRLINE_BORDER)
-      .borderColor($r('app.color.desktop_hairline_l4'))
-      .borderRadius(Radius.XL)
-      .backgroundColor($r('app.color.desktop_surface_layer2'))
-      .margin({ top: 14, bottom: 14 })
     }
   }
 
+  /**
+   * 显示分组内的 Show coding view 行（WebUI `settings.general.group.display.item` id
+   * `developer-tools`，order 15；`DeveloperToolsRow.module.css:1-20 .row`：
+   * gap 24 / padding 16 0 / 非末行 0.5 `border-l2`；标题 14/20、说明 12/18 secondary）。
+   * 与工作步骤三行、性能与用量同卡：不再带独立面板底与圆角。
+   */
   @Builder
   private codingToolsRow() {
-    Row({ space: Sp.M }) {
+    Row({ space: Sp.XL }) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_coding_tools_title')).fontSize(Fs.BODY).width('100%')
-        Text($r('app.string.desktop_coding_tools_description')).fontSize(Fs.CAPTION)
+        Text($r('app.string.desktop_coding_tools_title')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI DeveloperToolsRow.module.css:11 `.title{line-height:20px}`
+          .width('100%')
+        Text($r('app.string.desktop_coding_tools_description')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI DeveloperToolsRow.module.css:17 `.description{line-height:18px}`
           .fontColor($r('sys.color.font_secondary')).width('100%')
         if (this.codingTools.error.length > 0) {
           Text($r('app.string.desktop_coding_tools_save_failed')).key('desktopCodingToolsError')
@@ -859,8 +898,9 @@ export struct SettingsGeneral {
             this.onCodingToolsChange(enabled);
           }
         })
-    }.key('desktopCodingToolsRow').width('100%').padding(Sp.M).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.desktop_settings_panel'))
+    }.key('desktopCodingToolsRow').width('100%').padding({ top: 16, bottom: 16 })
+      .border({ width: { bottom: this.displayRowAfterCodingTools() ? 0.5 : 0 },
+        color: $r('app.color.desktop_hairline_l2') })
   }
 
   @Builder

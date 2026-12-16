@@ -40,6 +40,8 @@ const DEFAULT_ROOT = resolve(SCRIPT_DIR, '..');
 const FILES = {
   actionCard: 'entry/src/main/ets/desktop/DesktopActionCardPane.ets',
   fold: 'entry/src/main/ets/desktop/DesktopActionCardFold.ets',
+  stringsBase: 'entry/src/main/resources/base/element/string.json',
+  stringsEn: 'entry/src/main/resources/en_US/element/string.json',
 };
 
 /** 去掉受控 TS 文件里的类型标注，供 Node 20 执行（Node 22+ 直接用 stripTypeScriptTypes）。 */
@@ -183,8 +185,62 @@ function judge(texts) {
   if (!/\.margin\(\{ top: 12, left: 20, right: 20 \}\)\.padding\(12\)\s*\.borderRadius\(Radius\.M\)\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/.test(flat)) {
     problems.push('✗ Page info 提示块未取 margin 12/20、padding 12、radius-md(12)、bg-module-platform（Card.module.css:4）');
   }
-  if (!/Column\(\{ space: 4 \}\) \{\s*Text\(\$r\('app\.string\.desktop_action_info_body'\)\)\.width\('100%'\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(ACTION_TEXT_LINE\)\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/.test(flat)) {
-    problems.push('✗ Page info 正文未取 13/22、段距 4（Card.module.css:4-6）');
+  if (!/Column\(\{ space: 4 \}\) \{\s*this\.InfoBody\(\)/.test(flat)) {
+    problems.push('✗ Page info 正文段距不是 4 或未通过 InfoBody 渲染三段（Card.module.css:4-6 `.info p + p` margin-top 4）');
+  }
+  if (/Text\(\$r\('app\.string\.desktop_action_info_body'\)\)/.test(raw)) {
+    problems.push('✗ Page info 仍把 desktop_action_info_body 整段塞进单个 Text（应拆三段、第 2 段加粗）');
+  }
+  if (!/interface DesktopActionInfoLine \{\s*text: ResourceStr;\s*strong: boolean;\s*\}/.test(flat)) {
+    problems.push('✗ 缺 Page info 段落模型 DesktopActionInfoLine（text + strong）');
+  }
+  const infoLines = flat.slice(flat.indexOf('private infoLines()'), flat.indexOf('private InfoBody()'));
+  for (const [token, label] of [
+    ["const resource = $r('app.string.desktop_action_info_body');", '读取现有 desktop_action_info_body（不新增/拆资源）'],
+    ['const copy = manager?.getStringSync(resource.id);', '按当前语言解析资源原文'],
+    ['const lines: string[] = copy.split(/\\r?\\n/);', '按换行拆段（三段正文）'],
+    ['if (lines.length === 3) {', '必须恰好三段'],
+    ['text: text, strong: index === 1', '第 2 段（index 1）加粗'],
+    ['return [{ text: resource, strong: false }];', '解析失败回退完整原文（不丢字）'],
+  ]) {
+    if (!infoLines.includes(token)) {
+      problems.push(`✗ Page info 段落解析缺 ${label}：应为 ${token}`);
+    }
+  }
+  const infoBody = flat.slice(flat.indexOf('private InfoBody()'), flat.indexOf('private LocationMenu()'));
+  if (!/ForEach\(this\.infoLines\(\), \(line: DesktopActionInfoLine, index: number\): void => \{/.test(infoBody)) {
+    problems.push('✗ Page info 未用 InfoBody 遍历 infoLines 渲染三段');
+  }
+  if (!/Text\(line\.text\)\.key\('desktopActionCardInfo-' \+ index\)\.width\('100%'\)\.fontSize\(Fs\.COMPACT\)\s*\.lineHeight\(ACTION_TEXT_LINE\)\s*\.fontWeight\(line\.strong \? FontWeight\.Medium : FontWeight\.Normal\)\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/.test(infoBody)) {
+    problems.push('✗ Page info 段落未取 13/22 primary 且第 2 段 FontWeight.Medium（Card.module.css:4-7 `.info strong` 500）');
+  }
+  if (!/manager\?\.getStringSync\(resource\.id\)/.test(infoLines)) {
+    problems.push('✗ Page info 未使用 resourceManager.getStringSync 保留完整原文字符串');
+  }
+  for (const [key, rel] of [['stringsBase', FILES.stringsBase], ['stringsEn', FILES.stringsEn]]) {
+    const source = texts[key] ?? '';
+    if (source.trim().length === 0) {
+      problems.push(`✗ 缺少受检资源：${rel}`);
+      continue;
+    }
+    let value;
+    try {
+      const parsed = JSON.parse(source);
+      const rows = Array.isArray(parsed.string) ? parsed.string : [];
+      const row = rows.find((item) => item && item.name === 'desktop_action_info_body');
+      value = row && typeof row.value === 'string' ? row.value : undefined;
+    } catch (error) {
+      problems.push(`✗ 资源不是合法 JSON：${rel}（${error && error.message ? error.message : error}）`);
+      continue;
+    }
+    if (typeof value !== 'string') {
+      problems.push(`✗ 资源 ${rel} 缺 desktop_action_info_body`);
+      continue;
+    }
+    const lines = value.split(/\r?\n/);
+    if (lines.length !== 3 || lines.some((line) => line.trim().length === 0)) {
+      problems.push(`✗ 资源 ${rel} 的 desktop_action_info_body 应为三段非空文本（实得 ${lines.length} 段）`);
+    }
   }
   if (!/desktop_action_info_undo'\)\)\.width\('100%'\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(ACTION_TEXT_LINE\)\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/.test(flat)) {
     problems.push('✗ Page info 的 sourceRetained 段未取 13/22（Card.module.css:4）');
@@ -257,21 +313,33 @@ function judge(texts) {
     problems.push('✗ 插件卡 body 内距未取 padding 20（plugin-recommendations Card.module.css:3）；原生效的 top 12 应移除');
   }
   const detailsStart = pluginSlice.indexOf('desktopActionCardPluginDetails');
-  const detailsEnd = pluginSlice.indexOf('.onHover(', detailsStart);
+  const detailsEnd = pluginSlice.indexOf('.hoverEffect(', detailsStart);
   const details = detailsStart >= 0 && detailsEnd > detailsStart ? pluginSlice.slice(detailsStart, detailsEnd) : '';
   for (const [token, label] of [
     [".width('calc(100% + 16vp)')", 'width calc(100% + 16px)'],
     ['.padding(8)', 'padding 8'],
     ['.margin({ left: -8, right: -8 })', 'margin -8'],
     ['.borderRadius(Radius.S)', 'radius-sm(8)'],
-    ['this.detailsHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent', 'hover interactive-bg-hover'],
+    ["this.detailsHovered || this.detailsFocused ? $r('app.color.desktop_surface_hover') : Color.Transparent", 'hover/focus interactive-bg-hover'],
+    ['.overlay(this.DetailsFocusRing())', 'focus-visible 2px inset ring overlay'],
+    ['.onHover((active: boolean): void => { this.detailsHovered = active; })', 'hover 状态'],
+    ['.onFocus((): void => { this.detailsFocused = true; })', 'focus 状态'],
+    ['.onBlur((): void => { this.detailsFocused = false; })', 'blur 状态'],
+    ['.focusOnTouch(false)', '仅键盘 focus-visible（点击不亮 ring）'],
   ]) {
     if (!details.includes(token)) {
       problems.push(`✗ 插件卡 details 按钮缺 ${label}（plugin-recommendations Card.module.css:4-5）：应为 ${token}`);
     }
   }
-  if (!/\.onHover\(\(active: boolean\): void => \{ this\.detailsHovered = active; \}\)\.hoverEffect\(HoverEffect\.None\)/.test(pluginSlice)) {
-    problems.push('✗ 插件卡 details 按钮 hover wash 未关系统高亮（HoverEffect.None）');
+  if (!/@State private detailsFocused: boolean = false;/.test(raw)) {
+    problems.push('✗ 插件卡缺 detailsFocused 焦点状态（`:focus-visible` 2px ring 需布尔状态）');
+  }
+  if (!/\.focusOnTouch\(false\)\.hoverEffect\(HoverEffect\.None\)/.test(pluginSlice)) {
+    problems.push('✗ 插件卡 details 按钮缺 focusOnTouch(false) + 系统高亮关闭（HoverEffect.None）');
+  }
+  const focusRing = flat.slice(flat.indexOf('private DetailsFocusRing()'), flat.indexOf('private Summary()'));
+  if (!/if \(this\.detailsFocused\) \{\s*Row\(\)\.width\('100%'\)\.height\('100%'\)\.borderRadius\(Radius\.S\)\s*\.border\(\{ width: 2, color: \$r\('app\.color\.desktop_state_business_primary'\) \}\)\s*\.hitTestBehavior\(HitTestMode\.None\)\.accessibilityLevel\('no'\)/.test(focusRing)) {
+    problems.push('✗ 插件卡 details focus-visible 未画 2px inset desktop_state_business_primary ring（Card.module.css:6）');
   }
   if (!/Row\(\)\.width\('50%'\)\.height\(10\)\.borderRadius\(Radius\.XS\)\.backgroundColor\(\$r\('app\.color\.desktop_hairline_l1'\)\)/.test(pluginSlice)) {
     problems.push('✗ 插件卡加载态未用 50% 宽骨架条 / radius-xs（Card.module.css:9 `.placeholder`）');
@@ -289,6 +357,26 @@ function judge(texts) {
   }
   if (!/Text\(\$r\('app\.string\.desktop_action_scope'\)\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(ACTION_HEADER_LINE\)/.test(pluginSlice)) {
     problems.push('✗ 插件卡 footer scope 未取 12/18 secondary（Card.module.css:11）');
+  }
+
+  // ---- LocationMenu 视口约束（creation-recommendations Card.module.css:23）----
+  if (!/import \{ window \} from '@kit\.ArkUI';/.test(raw)) {
+    problems.push("✗ 缺 `import { window } from '@kit.ArkUI';`（LocationMenu maxWidth 需读窗口视口）");
+  }
+  const menuSlice = flat.slice(flat.indexOf('private LocationMenu()'), flat.indexOf('private DetailsFocusRing()'));
+  if (!/\.width\(264\)\.constraintSize\(\{ maxWidth: this\.locationMenuMaxWidth\(\) \}\)/.test(menuSlice)) {
+    problems.push('✗ LocationMenu 未保留 width 264 并加 maxWidth 视口约束（Card.module.css:22 `.locationMenu`）');
+  }
+  const maxWidthSlice = flat.slice(flat.indexOf('private locationMenuMaxWidth()'), flat.indexOf('private infoLines()'));
+  for (const [token, label] of [
+    ['const name = ui.getWindowName();', '读取当前窗口名'],
+    ['window.findWindow(name).getWindowProperties().windowRect', '读取窗口视口矩形'],
+    ['if (rect.width > 0) { return Math.max(1, ui.px2vp(rect.width) - 24); }', 'max-width = 视口宽(vp) - 24'],
+    ['return 264;', '视口不可读时回退 264 不影响 width'],
+  ]) {
+    if (!maxWidthSlice.includes(token)) {
+      problems.push(`✗ LocationMenu maxWidth 约束缺 ${label}：应为 ${token}`);
+    }
   }
 
   // ---- 不回退（上一轮已对齐值，action-cards Card.module.css:1-3）----
@@ -356,7 +444,14 @@ if (process.argv.includes('--self-test')) {
     ['actionCard', /\.margin\(\{ top: 12, left: 20, right: 20 \}\)\.padding\(12\)/, '.margin({ top: 12, left: 20, right: 20 }).padding(8)', /Page info 提示块/],
     ['actionCard', /borderRadius\(Radius\.M\)\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/, "borderRadius(Radius.S).backgroundColor($r('app.color.composer_selector_fill'))", /Page info 提示块/],
     ['actionCard', /borderRadius\(Radius\.M\)\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/, "borderRadius(Radius.M).backgroundColor($r('app.color.workspace_selection'))", /Page info 提示块|workspace_selection/],
-    ['actionCard', /Column\(\{ space: 4 \}\) \{\s*Text\(\$r\('app\.string\.desktop_action_info_body'\)\)/, "Column({ space: 8 }) {\n        Text($r('app.string.desktop_action_info_body'))", /Page info 正文/],
+    ['actionCard', /Column\(\{ space: 4 \}\) \{\s*this\.InfoBody\(\)/, "Column({ space: 8 }) {\n        this.InfoBody()", /Page info/],
+    ['actionCard', /this\.InfoBody\(\)/, "Text($r('app.string.desktop_action_info_body'))", /desktop_action_info_body/],
+    ['actionCard', /copy\.split\(\/\\r\?\\n\/\)/, "copy.split('|')", /copy\.split/],
+    ['actionCard', /text: text, strong: index === 1/, 'text: text, strong: index === 0', /index === 1/],
+    ['actionCard', /line\.strong \? FontWeight\.Medium : FontWeight\.Normal/, 'FontWeight.Normal', /FontWeight\.Medium/],
+    ['actionCard', /\.lineHeight\(ACTION_TEXT_LINE\)\s*\.fontWeight\(line\.strong/, '.lineHeight(20).fontWeight(line.strong', /13\/22/],
+    ['actionCard', /return \[\{ text: resource, strong: false \}\];/, 'return [];', /strong: false/],
+    ['stringsBase', /desktop_action_info_body",\s*"value": "[^"]*\\n[^"]*\\n[^"]*"/, 'desktop_action_info_body",\n      "value": "only one line"', /desktop_action_info_body/],
     ['actionCard', /\.margin\(\{ top: 16 \}\)\.padding\(\{ top: 16 \}\)/, '.margin({ top: 16 }).padding({ top: 12 })', /Page controls/],
     ['actionCard', /\.width\('100%'\)\.alignItems\(VerticalAlign\.Center\)\s*\.margin\(\{ top: 16 \}\)\.padding\(\{ top: 12 \}\)/, ".width('100%').alignItems(VerticalAlign.Center)\n          .margin({ top: 16 }).padding({ top: 8 })", /Page placement/],
     ['actionCard', /Text\(\$r\('app\.string\.desktop_action_add_to'\)\)\.fontSize\(Fs\.CAPTION\)/, "Text($r('app.string.desktop_action_add_to')).fontSize(Fs.COMPACT)", /locationLabel/],
@@ -369,7 +464,19 @@ if (process.argv.includes('--self-test')) {
     ['actionCard', /private topRule\(\): BorderOptions \{\s*return \{ width: \{ top: 0\.5 \}, color: \$r\('app\.color\.desktop_hairline_l1'\) \};\s*\}/, "private topRule(): BorderOptions {\n    return { width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2') };\n  }", /topRule/],
     ['actionCard', /\.width\('100%'\)\.padding\(20\)\.alignItems\(HorizontalAlign\.Start\)/, ".width('100%').padding({ top: 12, left: 20, right: 20, bottom: 20 }).alignItems(HorizontalAlign.Start)", /插件卡 body/],
     ['actionCard', /\.width\('calc\(100% \+ 16vp\)'\)/, ".width('100%')", /插件卡 details 按钮缺 width calc/],
-    ['actionCard', /this\.detailsHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent/, 'Color.Transparent', /插件卡 details 按钮缺 hover/],
+    ['actionCard', /this\.detailsHovered \|\| this\.detailsFocused \?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent/, 'Color.Transparent', /hover\/focus/],
+    ['actionCard', /this\.detailsHovered \|\| this\.detailsFocused \?/, 'this.detailsHovered ?', /hover\/focus/],
+    ['actionCard', /\.overlay\(this\.DetailsFocusRing\(\)\)/, '', /DetailsFocusRing/],
+    ['actionCard', /width: 2, color: \$r\('app\.color\.desktop_state_business_primary'\)/, "width: 1, color: $r('app.color.desktop_hairline_l2')", /2px inset/],
+    ['actionCard', /\.onFocus\(\(\): void => \{ this\.detailsFocused = true; \}\)/, '.onFocus((): void => { this.detailsFocused = false; })', /focus 状态/],
+    ['actionCard', /\.onBlur\(\(\): void => \{ this\.detailsFocused = false; \}\)/, '.onBlur((): void => { this.detailsFocused = true; })', /blur 状态/],
+    ['actionCard', /\.focusOnTouch\(false\)\.hoverEffect\(HoverEffect\.None\)/, '.hoverEffect(HoverEffect.None)', /focusOnTouch/],
+    ['actionCard', /\.hitTestBehavior\(HitTestMode\.None\)\.accessibilityLevel\('no'\)/, ".accessibilityLevel('no')", /2px inset/],
+    ['actionCard', /\.width\(264\)\.constraintSize\(\{ maxWidth: this\.locationMenuMaxWidth\(\) \}\)/, '.width(264)', /LocationMenu/],
+    ['actionCard', /\.width\(264\)\.constraintSize/, '.width(280).constraintSize', /LocationMenu/],
+    ['actionCard', /ui\.px2vp\(rect\.width\) - 24/, 'ui.px2vp(rect.width) - 12', /max-width = /],
+    ['actionCard', /return 264;/, 'return 200;', /return 264/],
+    ['actionCard', /import \{ window \} from '@kit\.ArkUI';\r?\n/, '', /window/],
     ['actionCard', /fontSize\(Fs\.CAPTION\)\.lineHeight\(ACTION_STATUS_LINE\)\s*\.fontColor\(\$r\('sys\.color\.font_secondary'\)\)\s*\.margin\(\{ top: 16 \}\)\.padding\(\{ top: 12 \}\)/, "fontSize(Fs.COMPACT).lineHeight(ACTION_STATUS_LINE)\n      .fontColor($r('sys.color.font_secondary'))\n      .margin({ top: 16 }).padding({ top: 12 })", /插件卡状态/],
     ['actionCard', /this\.PluginStatus\(this\.lookupNote\)/, 'Text(this.lookup)', /lookupNote/],
     ['actionCard', /desktop_action_scope'\)\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(ACTION_HEADER_LINE\)/, "desktop_action_scope')).fontSize(Fs.CAPTION)", /footer scope/],

@@ -311,13 +311,13 @@ struct DesktopRuntimePluginRow {
         Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
           .key('desktopPluginRuntimeState-' + this.row.id).fontSize(Fs.CAPTION)
           .fontColor(this.row.enabled && this.row.phase === 'failed' ?
-            $r('app.color.workspace_status_error') : $r('sys.color.font_secondary'))
+            $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
         if (this.row.version) {
           Text(this.row.version).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
         }
         if (this.row.enabled && this.row.phase === 'failed' && this.row.diagnostic) {
           Text(this.row.diagnostic).key('desktopPluginRuntimeDiagnostic-' + this.row.id)
-            .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))
+            .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
             .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
         }
         if (this.row.unsupportedPlatform) {
@@ -2669,7 +2669,7 @@ export struct DesktopPluginsPane {
       Text(row.hasError && row.enabled && row.components.every((part: DesktopPluginComponent): boolean => !part.entryId) ?
         $r('app.string.desktop_plugin_list_not_running') : $r('app.string.desktop_plugin_list_problem'))
         .key((detail ? 'desktopPluginDetailStatus-' : 'desktopPluginCardStatus-') + row.id)
-        .fontSize(Fs.MICRO).fontColor($r('app.color.workspace_status_error')).lineHeight(16)
+        .fontSize(Fs.MICRO).fontColor($r('app.color.desktop_state_error_primary')).lineHeight(16)
     }
   }
 
@@ -2686,17 +2686,17 @@ export struct DesktopPluginsPane {
     if (row.metadataError !== undefined) {
       Text($r('app.string.desktop_plugin_bundle_error_metadata', row.metadataError))
         .key('desktopPluginBundleMetadataError').width('100%').fontSize(Fs.COMPACT)
-        .fontColor($r('app.color.workspace_status_error')).copyOption(CopyOptions.LocalDevice)
+        .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.LocalDevice)
     }
     if (row.hasError) {
       if (row.errorCompatibility !== undefined) {
         Text($r('app.string.desktop_plugin_bundle_reason_label')).key('desktopPluginBundleHostError')
-          .width('100%').fontSize(Fs.COMPACT).fontColor($r('app.color.workspace_status_error'))
+          .width('100%').fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary'))
         DesktopPluginCompatibilityNotice({ problem: row.errorCompatibility })
       } else {
         Text($r('app.string.desktop_plugin_bundle_error_reason', this.bundleErrorReason(row)))
           .key('desktopPluginBundleHostError').width('100%').fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.workspace_status_error')).copyOption(CopyOptions.LocalDevice)
+          .fontColor($r('app.color.desktop_state_error_primary')).copyOption(CopyOptions.LocalDevice)
       }
     }
   }
@@ -3073,7 +3073,7 @@ export struct DesktopPluginsPane {
             Image($r('app.media.dsh_dock_trash_danger')).width(13).height(13).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
             Text($r('app.string.desktop_plugin_maintenance_remove_action')).fontSize(Fs.COMPACT)
-              .fontColor($r('app.color.workspace_status_error'))
+              .fontColor($r('app.color.desktop_state_error_primary'))
           }
         }.key('desktopPluginRemove-' + row.id).height(32).borderRadius(Radius.S)
           .accessibilityText($r('app.string.desktop_plugin_remove_label', row.title))
@@ -3182,7 +3182,7 @@ export struct DesktopPluginsPane {
                 .key('desktopPluginVersionAttemptRole-' + index).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
               if (attempt.problem) {
                 Text(this.versionAttemptProblem(attempt.problem)).key('desktopPluginVersionAttemptProblem-' + index)
-                  .fontSize(Fs.MICRO).fontColor($r('app.color.workspace_status_error'))
+                  .fontSize(Fs.MICRO).fontColor($r('app.color.desktop_state_error_primary'))
               }
             }.width('100%')
             if (attempt.reason !== undefined) {
@@ -4614,7 +4614,7 @@ export struct DesktopPluginsPane {
       }.width('100%').justifyContent(FlexAlign.End)
       if (!desktopPluginTextEmpty(this.sourceFailure)) {
         Text(this.sourceFailure).key('desktopPluginMarketSourceError').fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.workspace_status_error')).width('100%')
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -4629,7 +4629,7 @@ export struct DesktopPluginsPane {
             .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
           if (row.error) {
             Text(row.error).key('desktopPluginMarketSourceReadError-' + row.url).fontSize(Fs.CAPTION).width('100%')
-              .fontColor($r('app.color.workspace_status_error'))
+              .fontColor($r('app.color.desktop_state_error_primary'))
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {

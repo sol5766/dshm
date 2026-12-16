@@ -325,7 +325,7 @@ export struct DesktopAccountOnboarding {
             if (this.error) {
               Row({ space: 8 }) {
                 Text($r('app.string.desktop_account_onboarding_save_failed')).fontSize(Fs.COMPACT)
-                  .fontColor($r('app.color.workspace_status_error'))
+                  .fontColor($r('sys.color.font_primary'))
                 Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key('desktopAccountOnboardingRetry').height(32).enabled(!this.finishing).onClick(this.onRetry).hoverEffect(HoverEffect.Auto)
               }

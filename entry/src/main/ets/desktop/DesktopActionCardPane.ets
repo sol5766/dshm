@@ -1,3 +1,4 @@
+import { window } from '@kit.ArkUI';
 import { preferences } from '@kit.ArkData';
 import { getBoolean, getString } from 'connection';
 import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
@@ -21,6 +22,12 @@ const ACTION_TEXT_LINE: number = 22;
 const ACTION_HEADER_LINE: number = 18;
 const ACTION_STATUS_LINE: number = 19;
 
+/** Page info 段落：WebUI `<p>` 为块级段落，第二段 `<strong>` 取 500 字重。 */
+interface DesktopActionInfoLine {
+  text: ResourceStr;
+  strong: boolean;
+}
+
 @Component
 export struct DesktopActionCardPane {
   host?: DesktopHostActions;
@@ -41,6 +48,7 @@ export struct DesktopActionCardPane {
   @State private pluginDescription: string = '';
   @State private pluginEnabled: boolean = false;
   @State private detailsHovered: boolean = false;
+  @State private detailsFocused: boolean = false;
   private active: boolean = false;
   private visible: boolean = false;
   private lookedUpPhase?: string;
@@ -352,6 +360,50 @@ export struct DesktopActionCardPane {
       .border(this.topRule())
   }
 
+  /** creation-recommendations Card.module.css:22 `.locationMenu{width:264px;max-width:calc(100vw - 24px)}`。 */
+  private locationMenuMaxWidth(): number {
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const rect = window.findWindow(name).getWindowProperties().windowRect;
+        if (rect.width > 0) { return Math.max(1, ui.px2vp(rect.width) - 24); }
+      }
+    } catch (_) {}
+    return 264;
+  }
+
+  /**
+   * creation-recommendations Card.tsx:198-202 / Card.module.css:4-7：现有资源正文按换行拆成三段，
+   * 第二段 `<strong>` 500 字重；资源不可读或行数不符时回退完整原文，避免丢字。
+   */
+  private infoLines(): DesktopActionInfoLine[] {
+    const resource = $r('app.string.desktop_action_info_body');
+    try {
+      const manager = this.getUIContext().getHostContext()?.resourceManager;
+      const copy = manager?.getStringSync(resource.id);
+      if (copy) {
+        const lines: string[] = copy.split(/\r?\n/);
+        if (lines.length === 3) {
+          return lines.map((text: string, index: number): DesktopActionInfoLine => ({
+            text: text, strong: index === 1
+          }));
+        }
+      }
+    } catch (_) {}
+    return [{ text: resource, strong: false }];
+  }
+
+  @Builder
+  private InfoBody() {
+    ForEach(this.infoLines(), (line: DesktopActionInfoLine, index: number): void => {
+      Text(line.text).key('desktopActionCardInfo-' + index).width('100%').fontSize(Fs.COMPACT)
+        .lineHeight(ACTION_TEXT_LINE)
+        .fontWeight(line.strong ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor($r('sys.color.font_primary'))
+    }, (_line: DesktopActionInfoLine, index: number): string => 'desktopActionCardInfo-' + index)
+  }
+
   @Builder
   private LocationMenu() {
     Menu() {
@@ -360,7 +412,17 @@ export struct DesktopActionCardPane {
           .key('desktopActionCardPlace-' + place).selectIcon(true).selected(this.location() === place)
           .onChange((): void => { this.selected = place; })
       }, (place: string): string => place)
-    }.width(264)
+    }.width(264).constraintSize({ maxWidth: this.locationMenuMaxWidth() })
+  }
+
+  /** plugin-recommendations Card.module.css:6 `.details:focus-visible`：2px inset state-business-primary ring。 */
+  @Builder
+  private DetailsFocusRing() {
+    if (this.detailsFocused) {
+      Row().width('100%').height('100%').borderRadius(Radius.S)
+        .border({ width: 2, color: $r('app.color.desktop_state_business_primary') })
+        .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+    }
   }
 
   @Builder
@@ -393,8 +455,7 @@ export struct DesktopActionCardPane {
     // info：:4-7 `.info`（margin 12 20 0、padding 12、radius-md=12、bg-module-platform=composer_selector_fill、13/1.7、段落间距 4）。
     if (this.infoOpen) {
       Column({ space: 4 }) {
-        Text($r('app.string.desktop_action_info_body')).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE)
-          .fontColor($r('sys.color.font_primary'))
+        this.InfoBody()
         if (getString(this.card.data, 'bundleName')) {
           Text($r('app.string.desktop_action_info_undo')).width('100%').fontSize(Fs.COMPACT).lineHeight(ACTION_TEXT_LINE)
             .fontColor($r('sys.color.font_primary'))
@@ -507,11 +568,16 @@ export struct DesktopActionCardPane {
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.key('desktopActionCardPluginDetails').width('calc(100% + 16vp)').padding(8)
         .margin({ left: -8, right: -8 }).borderRadius(Radius.S)
-        .backgroundColor(this.detailsHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .backgroundColor(this.detailsHovered || this.detailsFocused ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .overlay(this.DetailsFocusRing())
         .accessibilityText($r('app.string.desktop_action_view_details', this.pluginTitle || this.card.title))
         .onClick((): void => { this.onPlugin(getString(this.card.details, 'name') ?? '',
           this.pluginTitle || this.card.title, this.pluginDescription); })
-        .onHover((active: boolean): void => { this.detailsHovered = active; }).hoverEffect(HoverEffect.None)
+        .onHover((active: boolean): void => { this.detailsHovered = active; })
+        .onFocus((): void => { this.detailsFocused = true; })
+        .onBlur((): void => { this.detailsFocused = false; })
+        .focusOnTouch(false).hoverEffect(HoverEffect.None)
       if (this.card.phase || this.pluginEnabled) {
         this.PluginStatus(this.pluginStateText())
       }

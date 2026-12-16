@@ -11,12 +11,17 @@
  *       :245 / :400 `--dsw-alias-interactive-bg-hover` = rgba(38,49,72,0.06) / rgba(255,255,255,0.08)
  *       :280 / :435 `--dsw-alias-state-business-primary` = deepseek-500 rgb(65,118,230)
  *       / deepseek-400 rgb(122,170,255)
+ *   · dsh-client-ui-primitives/src/client/StateDot.module.css
+ *       :17-19 `.dot[data-state='done']` → `--dsw-alias-state-success-primary`
+ *       :25-27 `.dot[data-state='error']` → `--dsw-alias-state-error-primary`
+ *       （Rows.tsx:346-348：未读失败 = error，未读完成 = done）
  *   · dsh-client-ui-primitives/src/client/Modal.module.css
  *       :14 `.viewport { padding: max(24px, overlay-top) 24px }`（视口左右各 24，共 48）
  *       :40 `.dialog { width: min(380px, 100%) }`
  *
- * 本任务只改 WebUI 明确为 business 的文件夹激活图标；既有 `sys.color.brand` 的系统控件 /
- * 主按钮语义（对话框确认字色、会话运行 LoadingProgress、会话未读点）不在本任务范围，钉住不回退。
+ * 本任务只改 WebUI 明确为 business 的文件夹激活图标与会话未读失败点（state-error-primary）；
+ * 既有 `sys.color.brand` 的系统控件 / 主按钮语义（对话框确认字色、会话运行 LoadingProgress、
+ * 会话未读完成点）不在本任务范围，钉住不回退。
  *
  * 用法：node tools/check-workspace-tokens.mjs [--self-test]
  */
@@ -49,16 +54,18 @@ const DIALOG_WIDTHS = [
   ['this.QuotaDialog(owner, token);', 'Math.max(220, Math.min(380, this.workbenchWidth - 48))', '配额对话框（既有 -48）'],
 ];
 
-/** 本任务不迁 business 的既有 sys.color.brand 语义（系统控件 / 主按钮）。 */
+/** 本任务不迁的既有 sys.color.brand 语义（系统控件 / 主按钮 / 未读完成点）。 */
 const BRAND_KEEP = [
   ["{ text: $r('app.string.desktop_web_switch_draft_proceed'), color: $r('sys.color.brand') }", '网页切换确认主按钮字色'],
   ["LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)", '会话行运行 LoadingProgress'],
-  ["$r('app.color.workspace_status_error') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)", '会话行未读点'],
+  ["$r('app.color.desktop_state_error_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)", '会话行未读点（完成态品牌色；失败态已按 StateDot.module.css:25-27 迁 error-primary）'],
 ];
 
 const COLOR_EXPECTED = [
   ['desktop_state_business_primary', '#4176E6', '#7AAAFF',
     'design-platform.css:280,435 state-business-primary（亮 deepseek-500 / 暗 deepseek-400）'],
+  ['desktop_state_error_primary', '#EC1313', '#F25A5A',
+    'design-platform.css:291,446 state-error-primary（亮 red-600 / 暗 red-400）'],
   ['desktop_surface_hover', '#0F263148', '#14FFFFFF',
     'design-platform.css:245,400 interactive-bg-hover（亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)）'],
 ];
@@ -176,6 +183,24 @@ export function judge(sources) {
     problems.push('✗ 会话行选中实底 / hover wash 两态被改动（SessionRow 有意取舍不得回退）');
   }
 
+  // ---- 会话未读/失败点：WebUI StateDot.module.css:25-27 error 态取 state-error-primary ----
+  const sessionDot = sliceFrom(workspace,
+    'private SidebarSessionDot(session: SessionListItem, archived: boolean) {',
+    '\n  @Builder\n  private SessionRowQuickAction');
+  if (!sessionDot) {
+    problems.push('✗ 找不到 SidebarSessionDot 构建器');
+  } else {
+    if (!/failed === true \?\s*\$r\('app\.color\.desktop_state_error_primary'\)\s*:\s*\$r\('sys\.color\.brand'\)\)\.key\('desktopSessionUnread-' \+ session\.id\)/.test(sessionDot)) {
+      problems.push('✗ 会话行未读失败点未取 desktop_state_error_primary 且保留未读完成态 sys.color.brand（StateDot.module.css:25-27 / Rows.tsx:346-348）');
+    }
+    if (sessionDot.includes('workspace_status_error')) {
+      problems.push('✗ 会话行未读点回退到旧 workspace_status_error');
+    }
+    if (sessionDot.includes('desktop_state_business_primary')) {
+      problems.push('✗ 会话行未读点误取 business 令牌（失败态为 error-primary，非 business）');
+    }
+  }
+
   // ---- 10 处 openCustomDialog 宽度：视口左右各 24（Modal.module.css:14） ----
   for (const [builder, expectedWidth, label] of DIALOG_WIDTHS) {
     const at = workspace.indexOf(builder);
@@ -280,6 +305,19 @@ export function selfTest(sources) {
     ['运行 LoadingProgress 误迁 business', () => mutate(sources, 'workspace',
       "LoadingProgress().width(13).height(13).color($r('sys.color.brand'))",
       "LoadingProgress().width(13).height(13).color($r('app.color.desktop_state_business_primary'))")],
+    ['未读失败点回退 workspace_status_error', () => mutate(sources, 'workspace',
+      "$r('app.color.desktop_state_error_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)",
+      "$r('app.color.workspace_status_error') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)")],
+    ['未读失败点误迁 business', () => mutate(sources, 'workspace',
+      "$r('app.color.desktop_state_error_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)",
+      "$r('app.color.desktop_state_business_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)")],
+    ['未读完成态品牌分支被误改 error', () => mutate(sources, 'workspace',
+      "$r('app.color.desktop_state_error_primary') : $r('sys.color.brand')).key('desktopSessionUnread-' + session.id)",
+      "$r('app.color.desktop_state_error_primary') : $r('app.color.desktop_state_error_primary')).key('desktopSessionUnread-' + session.id)")],
+    ['error 亮档令牌偏离 design-platform', () => ({ ...sources,
+      baseColor: setToken(sources.baseColor, 'desktop_state_error_primary', '#B33232') })],
+    ['error 暗档令牌偏离 design-platform', () => ({ ...sources,
+      darkColor: setToken(sources.darkColor, 'desktop_state_error_primary', '#FF9794') })],
     ['business 亮档令牌偏离 design-platform', () => ({ ...sources,
       baseColor: setToken(sources.baseColor, 'desktop_state_business_primary', '#0A59F7') })],
     ['business 暗档令牌偏离 design-platform', () => ({ ...sources,

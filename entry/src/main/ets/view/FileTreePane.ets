@@ -96,9 +96,7 @@ export struct FileTreePane {
 
       Text(node.name)
         .fontSize(Fs.SECONDARY)
-        .fontColor(this.f.selectedPath === node.path
-          ? $r('sys.color.brand')
-          : $r('sys.color.font_primary'))
+        .fontColor(this.rowInk(node))
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -120,15 +118,36 @@ export struct FileTreePane {
     .height(Sz.TOUCH_MIN - 6)
     .padding({ left: Sp.S, right: Sp.S })
     .borderRadius(Radius.S)
-    .backgroundColor(this.f.selectedPath === node.path
-      ? $r('sys.color.background_secondary')
-      : Color.Transparent)
+    .backgroundColor(this.rowBackground(node))
+    .focusable(this.isRowOpenable(node))
+    .tabIndex(this.isRowOpenable(node) ? 0 : -1)
     .onClick(() => {
+      if (!this.isRowOpenable(node)) { return; }
       if (node.kind === NodeKind.DIRECTORY) {
         this.f.onToggleDirectory(node.path);
       } else {
         this.f.onOpenFile(node);
       }
     })
+  }
+
+  /**
+   * WebUI FileTree.tsx:244,261-273：目录始终可展开；普通文件仅在可打开时（`openable` 缺省按可打开兼容）响应；
+   * `other`（`openable === false`）是不可打开行，与主文件树 `DesktopFilesPane` 的 `openable` 口径一致。
+   */
+  private isRowOpenable(node: FileNode): boolean {
+    return node.kind === NodeKind.DIRECTORY || node.openable !== false;
+  }
+
+  /** WebUI FileTree.module.css:96-101 `.other{color:label-tertiary}`：不可打开行取 tertiary；普通行保持原有选中 brand / 其余 font_primary。 */
+  private rowInk(node: FileNode): ResourceColor {
+    if (!this.isRowOpenable(node)) { return $r('sys.color.font_tertiary'); }
+    return this.f.selectedPath === node.path ? $r('sys.color.brand') : $r('sys.color.font_primary');
+  }
+
+  /** WebUI FileTree.module.css:103-107 `.inactive:hover{background:transparent}`：不可打开行不参与当前行/悬停底色。 */
+  private rowBackground(node: FileNode): ResourceColor {
+    if (!this.isRowOpenable(node)) { return Color.Transparent; }
+    return this.f.selectedPath === node.path ? $r('sys.color.background_secondary') : Color.Transparent;
   }
 }

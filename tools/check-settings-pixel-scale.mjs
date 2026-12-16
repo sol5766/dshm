@@ -223,10 +223,11 @@ function checkGeneralCardShell(texts, problems) {
   expectCount(text, rel, /\.margin\(\{ top: 14, bottom: 14 \}\)/g, 4,
     '卡片组间距 28（`.section{gap:28px}` = 上下各 14）', problems);
 
-  // C2b. 工作步骤卡（单卡）仍保留 `.card` 的 l4 描边与 28 组距；多张卡时计数断言不能替它兜底。
+  // C2b. 显示分组卡（单卡：工作步骤三行 + Show coding view + performanceUsage）仍保留
+  //   `.card` 的 l4 描边与 28 组距；多张卡时计数断言不能替它兜底。
   expectMatch(text, rel,
-    /DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,500}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)[\s\S]{0,200}?\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)[\s\S]{0,400}?\.margin\(\{ top: 14, bottom: 14 \}\)/,
-    '工作步骤卡保持 `.card` l4 描边 + 组距 28', problems);
+    /DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,900}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)[\s\S]{0,200}?\.borderColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)[\s\S]{0,400}?\.margin\(\{ top: 14, bottom: 14 \}\)/,
+    '显示分组卡保持 `.card` l4 描边 + 组距 28', problems);
 
   // C3. 性能：分组键不得在 build 期序列化整组（此前普通组 `JSON.stringify(group)`）。
   expectAbsent(text, rel, /return JSON\.stringify\(/,
@@ -441,17 +442,21 @@ function selfTest(sourceRoot) {
         'divider: index < this.currentGroupItems(group).length - 1'),
     },
     {
-      name: '⑬ 工作步骤卡组间距归零（WebUI `.section{gap:28px}` ⇒ 上下各 14）',
+      name: '⑬ 显示分组卡组间距归零（WebUI `.section{gap:28px}` ⇒ 上下各 14）',
       fileKey: 'settingsGeneral',
-      mutate: (text) => text.replace(
-        /\.borderRadius\(Radius\.XL\)\n(\s+)\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer2'\)\)\n(\s+)\.margin\(\{ top: 14, bottom: 14 \}\)/,
-        (_match, ind1, ind2) => `.borderRadius(Radius.XL)\n${ind1}.backgroundColor($r('app.color.desktop_surface_layer2'))\n${ind2}.margin({ top: 0, bottom: 0 })`),
+      mutate: (text) => {
+        const at = text.indexOf('private displayBlock()');
+        const end = text.indexOf('private interactionBlock()', at + 1);
+        if (at < 0 || end < 0) return text;
+        const block = text.slice(at, end).replace('.margin({ top: 14, bottom: 14 })', '.margin({ top: 0, bottom: 0 })');
+        return text.slice(0, at) + block + text.slice(end);
+      },
     },
     {
-      name: '⑭ 工作步骤卡描边回 comp_divider（WebUI `.card` 是 border-l4）',
+      name: '⑭ 显示分组卡描边回 comp_divider（WebUI `.card` 是 border-l4）',
       fileKey: 'settingsGeneral',
       mutate: (text) => text.replace(
-        /(DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,400}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n\s+\.borderColor\(\$r\(')app\.color\.desktop_hairline_l4('\)\))/,
+        /(DesktopTranscriptPreferences\(\{ items: group\.items,[\s\S]{0,900}?\.borderWidth\(DESKTOP_HAIRLINE_BORDER\)\n\s+\.borderColor\(\$r\(')app\.color\.desktop_hairline_l4('\)\))/,
         '$1sys.color.comp_divider$2'),
     },
     {

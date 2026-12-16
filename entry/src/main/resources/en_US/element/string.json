@@ -9281,6 +9281,198 @@
     {
       "name": "desktop_forge_review_title",
       "value": "Review"
+    },
+    {
+      "name": "desktop_process_thinking",
+      "value": "Analyzing the request"
+    },
+    {
+      "name": "desktop_process_thinking_next",
+      "value": "%1$s, thinking about the next step"
+    },
+    {
+      "name": "desktop_process_live_read",
+      "value": "Reading files"
+    },
+    {
+      "name": "desktop_process_live_read_image",
+      "value": "Reading images"
+    },
+    {
+      "name": "desktop_process_live_write",
+      "value": "Writing files"
+    },
+    {
+      "name": "desktop_process_live_search",
+      "value": "Searching code"
+    },
+    {
+      "name": "desktop_process_live_edit",
+      "value": "Editing files"
+    },
+    {
+      "name": "desktop_process_live_commands",
+      "value": "Running commands"
+    },
+    {
+      "name": "desktop_process_live_code",
+      "value": "Running code"
+    },
+    {
+      "name": "desktop_process_live_web_search",
+      "value": "Searching the web"
+    },
+    {
+      "name": "desktop_process_live_web_fetch",
+      "value": "Visiting web pages"
+    },
+    {
+      "name": "desktop_process_live_subagents",
+      "value": "Coordinating subagents"
+    },
+    {
+      "name": "desktop_process_live_plan",
+      "value": "Updating the plan"
+    },
+    {
+      "name": "desktop_process_live_questions",
+      "value": "Waiting for your action"
+    },
+    {
+      "name": "desktop_process_live_tools",
+      "value": "Calling tools"
+    },
+    {
+      "name": "desktop_process_prepare_read",
+      "value": "Preparing to read files"
+    },
+    {
+      "name": "desktop_process_prepare_read_image",
+      "value": "Preparing to read images"
+    },
+    {
+      "name": "desktop_process_prepare_write",
+      "value": "Preparing to write files"
+    },
+    {
+      "name": "desktop_process_prepare_search",
+      "value": "Preparing to search code"
+    },
+    {
+      "name": "desktop_process_prepare_edit",
+      "value": "Preparing to edit files"
+    },
+    {
+      "name": "desktop_process_prepare_commands",
+      "value": "Preparing to run commands"
+    },
+    {
+      "name": "desktop_process_prepare_code",
+      "value": "Preparing to run code"
+    },
+    {
+      "name": "desktop_process_prepare_web_search",
+      "value": "Preparing to search the web"
+    },
+    {
+      "name": "desktop_process_prepare_web_fetch",
+      "value": "Preparing to visit web pages"
+    },
+    {
+      "name": "desktop_process_prepare_subagents",
+      "value": "Preparing to coordinate subagents"
+    },
+    {
+      "name": "desktop_process_prepare_plan",
+      "value": "Preparing to update the plan"
+    },
+    {
+      "name": "desktop_process_prepare_questions",
+      "value": "Preparing questions"
+    },
+    {
+      "name": "desktop_process_prepare_tools",
+      "value": "Preparing tool calls"
+    },
+    {
+      "name": "desktop_process_done_thinking",
+      "value": "Analysis completed"
+    },
+    {
+      "name": "desktop_process_done_read",
+      "value": "Read files"
+    },
+    {
+      "name": "desktop_process_done_read_image",
+      "value": "Read images"
+    },
+    {
+      "name": "desktop_process_done_write",
+      "value": "Wrote files"
+    },
+    {
+      "name": "desktop_process_done_search",
+      "value": "Searched code"
+    },
+    {
+      "name": "desktop_process_done_edit",
+      "value": "Edited files"
+    },
+    {
+      "name": "desktop_process_done_commands",
+      "value": "Ran commands"
+    },
+    {
+      "name": "desktop_process_done_code",
+      "value": "Ran code"
+    },
+    {
+      "name": "desktop_process_done_web_search",
+      "value": "Searched the web"
+    },
+    {
+      "name": "desktop_process_done_web_fetch",
+      "value": "Visited web pages"
+    },
+    {
+      "name": "desktop_process_done_subagents",
+      "value": "Coordinated subagents"
+    },
+    {
+      "name": "desktop_process_done_plan",
+      "value": "Updated the plan"
+    },
+    {
+      "name": "desktop_process_done_questions",
+      "value": "Asked questions"
+    },
+    {
+      "name": "desktop_process_done_tools",
+      "value": "Called tools"
+    },
+    {
+      "name": "desktop_process_done_context",
+      "value": "Injected context"
+    },
+    {
+      "name": "desktop_process_join_two",
+      "value": "%1$s and %2$s"
+    },
+    {
+      "name": "desktop_process_comma",
+      "value": ", "
+    },
+    {
+      "name": "desktop_process_shared_prefix",
+      "value": ""
+    },
+    {
+      "name": "desktop_process_more",
+      "value": "%1$s, etc."
+    },
+    {
+      "name": "desktop_process_separator",
+      "value": " · "
     }
   ]
 }

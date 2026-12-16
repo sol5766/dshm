@@ -1,4 +1,4 @@
-﻿import { webview } from '@kit.ArkWeb';
+import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { KeyCode } from '@kit.InputKit';
 import { url, util } from '@kit.ArkTS';
@@ -7818,7 +7818,7 @@ export struct DesktopNativePluginSurface {
             Text(this.menuRowLabel(item.id, item.label))
               .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
-              .fontColor(item.danger ? $r('app.color.workspace_status_error') : $r('sys.color.font_primary'))
+              .fontColor(item.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
             Text(item.detail)
               .width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('sys.color.font_tertiary'))
@@ -7827,7 +7827,7 @@ export struct DesktopNativePluginSurface {
           Text(this.menuRowLabel(item.id, item.label))
             .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
-            .fontColor(item.danger ? $r('app.color.workspace_status_error') : $r('sys.color.font_primary'))
+            .fontColor(item.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
         }
         if (this.menuShortcutLabel(item.id).length > 0) {
           // 只展示原版已有的键帽提示，不新增任何快捷键绑定；小字号、次要色、单行省略。
