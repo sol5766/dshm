@@ -129,6 +129,19 @@ export class DesktopPluginInstall {
   source: string = '';
   problem: string = '';
   problemFallback?: Resource;
+  // WebUI `manager-store.ts:269-287` InstallState.failure：安装/启用失败的分类字段，供对话框一句式副文
+  // （`PluginManagerPage.tsx:1069-1086` failureText）选择文案；`failureHasError` 表示 Host 返回了带 code 的拒绝。
+  failureKind: string = '';
+  failureFailedAt: string = '';
+  failureStage: string = '';
+  failureEnabled: boolean = false;
+  failureHasError: boolean = false;
+  failureErrorCode: string = '';
+  failureReason: string = '';
+  failureHost: string = '';
+  failureRegistries: string[] = [];
+  /** WebUI `manager-store.ts:1416-1418`：目录选中安装成功后的待高亮包名，由面板取走并滚动居中。 */
+  private highlightBundle: string = '';
   compatibility?: DesktopPluginCompatibilityProblem;
   output: string = '';
   logRuns: DesktopPluginInstallRun[] = [];
@@ -283,6 +296,12 @@ export class DesktopPluginInstall {
     return pending;
   }
 
+  takeHighlight(): string {
+    const pending = this.highlightBundle;
+    this.highlightBundle = '';
+    return pending;
+  }
+
   openRegistryChoices(saved: string, write: (value: string) => void): void {
     this.writeRegistryChoice = write;
     if (this.registryMemory === undefined && saved) {
@@ -371,6 +390,7 @@ export class DesktopPluginInstall {
       this.clearBuildApproval();
       this.githubFailure = '';
       this.registryFailure = false;
+      this.resetFailure();
     }
     if (this.bundledOffer !== undefined) { this.revokeBundledOffer(); }
   }
@@ -388,6 +408,7 @@ export class DesktopPluginInstall {
       this.phase = 'idle';
       this.problem = '';
       this.problemFallback = undefined;
+      this.resetFailure();
       this.compatibility = undefined;
     }
   }
@@ -438,8 +459,10 @@ export class DesktopPluginInstall {
     if (this.registryMemory !== undefined) { this.applyRegistryChoice(this.registryMemory); }
     this.catalogSelection = false;
     this.catalogActivation = '';
+    this.highlightBundle = '';
     this.problem = '';
     this.problemFallback = undefined;
+    this.resetFailure();
     this.compatibility = undefined;
     this.output = '';
     this.tried = '';
@@ -454,6 +477,18 @@ export class DesktopPluginInstall {
     this.githubFailure = '';
     this.mirrorRecovery = false;
     this.mirrorGuide = false;
+  }
+
+  private resetFailure(): void {
+    this.failureKind = '';
+    this.failureFailedAt = '';
+    this.failureStage = '';
+    this.failureEnabled = false;
+    this.failureHasError = false;
+    this.failureErrorCode = '';
+    this.failureReason = '';
+    this.failureHost = '';
+    this.failureRegistries = [];
   }
 
   setRegistry(value: string): void {
@@ -927,6 +962,8 @@ export class DesktopPluginInstall {
   private settle(result: RpcResult): void {
     const subject = this.requestSubject;
     this.clearBuildApproval();
+    this.resetFailure();
+    this.highlightBundle = '';
     this.requested = '';
     this.cancelWhenAccepted = false;
     const value = result.value;
@@ -965,16 +1002,37 @@ export class DesktopPluginInstall {
       this.restartRequired = application === 'restart-required';
       this.enabled = subject?.catalogSelection ?? this.catalogSelection;
       if (this.enabled && !this.restartRequired) { this.catalogActivation = this.installedName; }
+      // WebUI `manager-store.ts:1416-1418`：仅由目录选中发起的安装成功才高亮目标卡片。
+      this.highlightBundle = subject !== undefined && subject.catalogSelection && this.installedName !== '' ?
+        this.installedName : '';
     } else {
-      const errorCode = getString(getRecord(value, 'error'), 'code');
+      const errorRecord = getRecord(value, 'error');
+      // WebUI `manager-store.ts:269-287,547-559` failureOf：保留 Host 分类字段供向导副文选择一句式文案。
+      this.failureKind = getString(output, 'kind') ?? '';
+      this.failureFailedAt = getString(value, 'failedAt') ?? '';
+      this.failureStage = getString(value, 'stage') ?? '';
+      this.failureEnabled = getBoolean(value, 'enabled') === true;
+      this.failureHasError = getField(value, 'error') !== undefined;
+      this.failureErrorCode = getString(errorRecord, 'code') ?? '';
+      this.failureReason = getString(errorRecord, 'diagnostic') ?? '';
+      this.failureHost = subject === undefined ? '' : subject.host;
+      this.failureRegistries = [];
+      const askedRegistries = getArray(value, 'registries');
+      if (askedRegistries !== undefined) {
+        for (const entry of askedRegistries) {
+          if (entry === null) { this.failureRegistries.push(''); }
+          else if (typeof entry === 'string' && entry.length > 0) { this.failureRegistries.push(entry); }
+        }
+      }
+      const errorCode = this.failureErrorCode;
       if (result.ok && application === 'failed' && errorCode !== 'stale-approval' && this.compatibility === undefined &&
         subject !== undefined) {
         this.pendingBuilds = buildNames(value, 'pendingBuilds');
         if (this.pendingBuilds.length > 0) { this.requestSubject = subject; }
-        this.registryFailure = !subject.catalogSelection && !subject.preselected && getString(value, 'failedAt') === 'registry';
+        this.registryFailure = !subject.catalogSelection && !subject.preselected && this.failureFailedAt === 'registry';
         const host = subject.host.toLowerCase().split(':')[0];
-        const kind = getString(output, 'kind');
-        if (!subject.catalogSelection && getString(value, 'failedAt') === 'spec-host' &&
+        const kind = this.failureKind;
+        if (!subject.catalogSelection && this.failureFailedAt === 'spec-host' &&
           (host === 'github.com' || host.endsWith('.github.com')) && (kind === 'network' || kind === 'timeout')) {
           this.githubFailure = kind;
         }

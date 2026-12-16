@@ -1,7 +1,7 @@
 import { Speaker, ToolState, TrajectoryKind } from 'appstate';
 import { getArray, getNumber, getRecord, getString } from 'connection';
-import type { DesktopTranscriptItem } from './DesktopConversation';
-import type { DesktopToolStep } from './DesktopToolLog';
+import type { DesktopSettledAssistantBlock, DesktopTranscriptItem } from './DesktopConversation';
+import type { DesktopProcessGroup, DesktopToolStep } from './DesktopToolLog';
 import {
   readDesktopTranscriptCollapseTiming, readDesktopTranscriptFoldedReplies, readDesktopTranscriptMode
 } from './DesktopTranscriptPreferencesModel';
@@ -284,7 +284,7 @@ interface TranscriptProcessOpenMemo {
 }
 
 interface TranscriptItemRowMemo {
-  boundary?: DesktopTranscriptTurn;
+  closed: boolean;
   disclosure?: DesktopTranscriptDisclosure;
   turn?: number;
   showReasoning: boolean;
@@ -310,13 +310,57 @@ function processNeedsOpen(item: DesktopTranscriptItem): boolean {
   return open;
 }
 
-/** Display rows preserve source order and never modify the durable transcript or the user's override map. */
-export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: DesktopTranscriptTurn[],
-  policy: DesktopTranscriptPolicy, overrides: Map<number, boolean>, pendingTranscriptInput: boolean = false):
-  DesktopTranscriptRow[] {
-  const summaries = new Map<number, TurnPresentation>();
-  const itemSummaries: Array<TurnPresentation | undefined> = [];
-  // 时间线 turns 已按轮次升序且都带起点时直接复用入参，避免每轮投影都 filter + sort 分配新数组。
+/**
+ * 增量投影检查点：上一轮输入（items / turns / policy / overrides / pending），以及逐项归属、
+ * 行偏移、逐轮首末项和全局输入状态。增量路径只在“轮次顺序 + 归属单调”前提成立时复用前缀，
+ * 任何不确定情况回退整份投影，输出与 `desktopTranscriptRows` 逐项一致。
+ */
+export interface DesktopTranscriptRowsState {
+  items: DesktopTranscriptItem[];
+  turns: DesktopTranscriptTurn[];
+  started: DesktopTranscriptTurn[];
+  displayMode: string;
+  collapseTiming: string;
+  foldedReplies: string;
+  stepGrouping: DesktopTranscriptStepGrouping;
+  liveProcessDetail: boolean;
+  settledReasoningPreview: boolean;
+  foldCompletedTurns: boolean;
+  pending: boolean;
+  overridesKey: string;
+  rows: DesktopTranscriptRow[];
+  owners: number[];
+  itemRowEnd: number[];
+  turnFirstItem: number[];
+  turnLastItem: number[];
+  userInputIndices: number[];
+  lastInputSequence: number;
+  lastInputTurn?: number;
+  latestClosedTurn: number;
+  monotonic: boolean;
+}
+
+function transcriptOverridesKey(overrides: Map<number, boolean>): string {
+  if (overrides.size === 0) { return ''; }
+  const keys: number[] = [];
+  overrides.forEach((_value: boolean, key: number): void => { keys.push(key); });
+  keys.sort((left: number, right: number): number => left - right);
+  let result = '';
+  for (let index = 0; index < keys.length; index++) {
+    result += keys[index] + ':' + (overrides.get(keys[index]) === true ? '1' : '0') + ';';
+  }
+  return result;
+}
+
+function sameTranscriptRowsPolicy(state: DesktopTranscriptRowsState, policy: DesktopTranscriptPolicy): boolean {
+  return state.displayMode === policy.displayMode && state.collapseTiming === policy.collapseTiming &&
+    state.foldedReplies === policy.foldedReplies && state.stepGrouping === policy.stepGrouping &&
+    state.liveProcessDetail === policy.liveProcessDetail &&
+    state.settledReasoningPreview === policy.settledReasoningPreview &&
+    state.foldCompletedTurns === policy.foldCompletedTurns;
+}
+
+function desktopTranscriptStartedTurns(turns: DesktopTranscriptTurn[]): DesktopTranscriptTurn[] {
   let startedSorted = true;
   for (let index = 0; index < turns.length; index++) {
     if (turns[index].startSequence < 0 || (index > 0 && turns[index].startSequence < turns[index - 1].startSequence)) {
@@ -327,10 +371,121 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
   const started = startedSorted ? turns :
     turns.filter((row: DesktopTranscriptTurn): boolean => row.startSequence >= 0)
       .sort((a: DesktopTranscriptTurn, b: DesktopTranscriptTurn): number => a.startSequence - b.startSequence);
+  return started;
+}
+
+/** started 已按 startSequence 升序；返回最后一个 startSequence <= sequence 的下标（-1 表示无）。 */
+function transcriptStartedIndex(started: DesktopTranscriptTurn[], sequence: number): number {
+  let low = 0;
+  let high = started.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (started[middle].startSequence <= sequence) { low = middle + 1; } else { high = middle; }
+  }
+  return low - 1;
+}
+
+/** 与全量逐项扫描等价（要求 items 的 sequence 非递减）：显式 turn 优先，否则按轮次区间归属。 */
+function desktopTranscriptItemResolvedTurn(item: DesktopTranscriptItem, started: DesktopTranscriptTurn[]):
+  number | undefined {
+  const explicit = itemTurn(item);
+  if (explicit !== undefined) { return explicit; }
+  const index = transcriptStartedIndex(started, item.sequence);
+  const range = index < 0 ? undefined : started[index];
+  if (range === undefined) { return undefined; }
+  if (range.endSequence >= 0 && item.sequence > range.endSequence) { return undefined; }
+  return range.turn;
+}
+
+/**
+ * 投影输入等价判定（只覆盖 desktopTranscriptRows 读取的字段）：
+ * 新建但内容等价的 wrapper（回复尾行 / 进程行 / 通知等）仍可复用前缀的轮次聚合与决策；
+ * 行对象始终引用新的 item wrapper，避免把旧内容渲染到界面。
+ */
+function sameTranscriptMessageProjection(a: DesktopTranscriptItem, b: DesktopTranscriptItem): boolean {
+  const left = a.message;
+  const right = b.message;
+  if (left === right) { return true; }
+  if (left === undefined || right === undefined) { return false; }
+  return left.speaker === right.speaker && left.kind === right.kind && left.body === right.body &&
+    left.reasoning === right.reasoning;
+}
+
+function sameTranscriptBlocksProjection(left: DesktopSettledAssistantBlock[] | undefined,
+  right: DesktopSettledAssistantBlock[] | undefined): boolean {
+  if (left === right) { return true; }
+  if (left === undefined || right === undefined) { return false; }
+  if (left.length !== right.length) { return false; }
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index];
+    const b = right[index];
+    if (a === b) { continue; }
+    if (a.kind !== b.kind) { return false; }
+    if ((a.text.trim().length > 0) !== (b.text.trim().length > 0)) { return false; }
+  }
+  return true;
+}
+
+function sameTranscriptProcessProjection(left: DesktopProcessGroup | undefined,
+  right: DesktopProcessGroup | undefined): boolean {
+  if (left === right) { return true; }
+  if (left === undefined || right === undefined) { return false; }
+  if (left.turn !== right.turn || left.version !== right.version ||
+    (left.closed === true) !== (right.closed === true)) { return false; }
+  if (left.steps.length !== right.steps.length) { return false; }
+  for (let index = 0; index < left.steps.length; index++) {
+    const a = left.steps[index];
+    const b = right.steps[index];
+    if (a === b) { continue; }
+    if (a.interrupted !== b.interrupted) { return false; }
+    if ((a.error.length > 0) !== (b.error.length > 0)) { return false; }
+    if (a.item.toolState !== b.item.toolState || a.item.toolName !== b.item.toolName) { return false; }
+  }
+  return true;
+}
+
+function sameTranscriptItem(a: DesktopTranscriptItem, b: DesktopTranscriptItem): boolean {
+  if (a === b) { return true; }
+  if (a.id !== b.id || a.sequence !== b.sequence || a.turn !== b.turn) { return false; }
+  if (!sameTranscriptMessageProjection(a, b)) { return false; }
+  if (!sameTranscriptBlocksProjection(a.assistantBlocks, b.assistantBlocks)) { return false; }
+  if (((a.attachments?.length ?? 0) > 0) !== ((b.attachments?.length ?? 0) > 0)) { return false; }
+  if ((a.plan !== undefined) !== (b.plan !== undefined)) { return false; }
+  if ((a.artifacts !== undefined) !== (b.artifacts !== undefined)) { return false; }
+  if (a.artifacts?.turn !== b.artifacts?.turn) { return false; }
+  if ((a.cordis !== undefined) !== (b.cordis !== undefined)) { return false; }
+  if ((a.command !== undefined) !== (b.command !== undefined)) { return false; }
+  if ((a.workflow !== undefined) !== (b.workflow !== undefined)) { return false; }
+  if ((a.replyTail !== undefined) !== (b.replyTail !== undefined)) { return false; }
+  if (a.replyTail?.turn !== b.replyTail?.turn) { return false; }
+  if (a.notice?.kind !== b.notice?.kind) { return false; }
+  if (a.contextMessage?.kind !== b.contextMessage?.kind) { return false; }
+  if ((a.questionReply !== undefined) !== (b.questionReply !== undefined)) { return false; }
+  if (!sameTranscriptProcessProjection(a.process, b.process)) { return false; }
+  return true;
+}
+
+/** 全量投影（增量无法证明前缀安全时的回退路径，同时是差分门禁的真源）。 */
+function desktopTranscriptRowsFullState(items: DesktopTranscriptItem[], turns: DesktopTranscriptTurn[],
+  policy: DesktopTranscriptPolicy, overrides: Map<number, boolean>, pendingTranscriptInput: boolean,
+  overridesKey: string): DesktopTranscriptRowsState {
+  const summaries = new Map<number, TurnPresentation>();
+  const itemSummaries: Array<TurnPresentation | undefined> = [];
+  const started = desktopTranscriptStartedTurns(turns);
   let current = -1;
   let lastInputSequence = -1;
   let lastInputTurn: number | undefined = undefined;
   let latestClosedTurn = -1;
+  const turnIndexByNumber = new Map<number, number>();
+  const turnFirstItem: number[] = [];
+  const turnLastItem: number[] = [];
+  let monotonic = true;
+  for (let index = 0; index < turns.length; index++) {
+    if (index > 0 && turns[index].turn <= turns[index - 1].turn) { monotonic = false; }
+    if (!turnIndexByNumber.has(turns[index].turn)) { turnIndexByNumber.set(turns[index].turn, index); }
+    turnFirstItem.push(-1);
+    turnLastItem.push(-1);
+  }
   for (const row of turns) {
     if (row.endSequence >= 0) { latestClosedTurn = Math.max(latestClosedTurn, row.turn); }
     const summary: TurnPresentation = {
@@ -346,17 +501,37 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
     }
     summaries.set(row.turn, summary);
   }
-
+  const owners: number[] = [];
+  const userInputIndices: number[] = [];
+  let lastSequence = -Infinity;
+  let lastOwnerIndex = -1;
   for (let index = 0; index < items.length; index++) {
     const item: DesktopTranscriptItem = items[index];
+    if (item.sequence < lastSequence) { monotonic = false; }
+    lastSequence = item.sequence;
     while (current + 1 < started.length && started[current + 1].startSequence <= item.sequence) { current++; }
     const range = current < 0 ? undefined : started[current];
     const inRange = range !== undefined && (range.endSequence < 0 || item.sequence <= range.endSequence);
     const turn = itemTurn(item) ?? (inRange ? range?.turn : undefined);
     const summary = turn === undefined ? undefined : summaries.get(turn);
-    if (userInput(item) && item.sequence > lastInputSequence) {
-      lastInputSequence = item.sequence;
-      lastInputTurn = turn;
+    if (turn !== undefined && summary !== undefined) {
+      const turnIndex = turnIndexByNumber.get(turn);
+      if (turnIndex !== undefined) {
+        if (turnFirstItem[turnIndex] < 0) { turnFirstItem[turnIndex] = index; }
+        turnLastItem[turnIndex] = index;
+        if (turnIndex < lastOwnerIndex) { monotonic = false; }
+        lastOwnerIndex = turnIndex;
+      }
+      owners.push(turn);
+    } else {
+      owners.push(-1);
+    }
+    if (userInput(item)) {
+      userInputIndices.push(index);
+      if (item.sequence > lastInputSequence) {
+        lastInputSequence = item.sequence;
+        lastInputTurn = turn;
+      }
     }
     itemSummaries.push(summary);
     if (summary === undefined) { continue; }
@@ -423,6 +598,7 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
   });
 
   const rows: DesktopTranscriptRow[] = [];
+  const itemRowEnd: number[] = [];
   for (let index = 0; index < items.length; index++) {
     const item: DesktopTranscriptItem = items[index];
     const summary = itemSummaries[index];
@@ -438,15 +614,17 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
       rows.push(disclosureRow);
     }
     const folded = disclosure?.open === false;
-    if (folded && summary !== undefined && hidesItem(item, summary, policy)) { continue; }
+    if (folded && summary !== undefined && hidesItem(item, summary, policy)) {
+      itemRowEnd.push(rows.length);
+      continue;
+    }
     const closed = (summary?.boundary.endSequence ?? -1) >= 0;
-    const boundary = summary?.boundary;
     const showReasoning = !folded;
     const previewReasoning = !closed || policy.settledReasoningPreview;
     const groupProcess = summary?.grouped ?? policy.stepGrouping === 'collapsed';
     const liveProcessDetail = !closed && policy.liveProcessDetail;
     const cachedRow = transcriptItemRowCache.get(item);
-    if (cachedRow !== undefined && cachedRow.boundary === boundary && cachedRow.disclosure === disclosure &&
+    if (cachedRow !== undefined && cachedRow.closed === closed && cachedRow.disclosure === disclosure &&
       cachedRow.turn === turn && cachedRow.showReasoning === showReasoning &&
       cachedRow.previewReasoning === previewReasoning && cachedRow.groupProcess === groupProcess &&
       cachedRow.liveProcessDetail === liveProcessDetail) {
@@ -457,11 +635,383 @@ export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: Des
         previewReasoning: previewReasoning, groupProcess: groupProcess, liveProcessDetail: liveProcessDetail
       };
       transcriptItemRowCache.set(item, {
-        boundary: boundary, disclosure: disclosure, turn: turn, showReasoning: showReasoning,
-        previewReasoning: previewReasoning, groupProcess: groupProcess, liveProcessDetail: liveProcessDetail, row: row
+        closed: closed, disclosure: disclosure, turn: turn, showReasoning: showReasoning,
+        previewReasoning: previewReasoning, groupProcess: groupProcess,
+        liveProcessDetail: liveProcessDetail, row: row
       });
       rows.push(row);
     }
+    itemRowEnd.push(rows.length);
   }
-  return rows;
+  return {
+    items: items, turns: turns, started: started,
+    displayMode: policy.displayMode, collapseTiming: policy.collapseTiming, foldedReplies: policy.foldedReplies,
+    stepGrouping: policy.stepGrouping, liveProcessDetail: policy.liveProcessDetail,
+    settledReasoningPreview: policy.settledReasoningPreview, foldCompletedTurns: policy.foldCompletedTurns,
+    pending: pendingTranscriptInput, overridesKey: overridesKey, rows: rows,
+    owners: owners, itemRowEnd: itemRowEnd, turnFirstItem: turnFirstItem, turnLastItem: turnLastItem,
+    userInputIndices: userInputIndices, lastInputSequence: lastInputSequence, lastInputTurn: lastInputTurn,
+    latestClosedTurn: latestClosedTurn, monotonic: monotonic
+  };
+}
+
+/**
+ * 按 turn / 项前缀增量重投影：稳定前缀（引用相同或投影输入等价的 item）所属轮次不重算聚合/折叠/披露，
+ * 行对象按引用或同 flags 镜像复用；只有受影响的尾部轮次与项重新分析。任何前提不满足即回退全量，
+ * 结果与 `desktopTranscriptRows` 等价（差分门禁校验）。
+ */
+export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRowsState | undefined,
+  items: DesktopTranscriptItem[], turns: DesktopTranscriptTurn[], policy: DesktopTranscriptPolicy,
+  overrides: Map<number, boolean>, pendingTranscriptInput: boolean = false): DesktopTranscriptRowsState {
+  const overridesKey = transcriptOverridesKey(overrides);
+  const fallback = (): DesktopTranscriptRowsState =>
+    desktopTranscriptRowsFullState(items, turns, policy, overrides, pendingTranscriptInput, overridesKey);
+  if (previous === undefined || previous.pending !== pendingTranscriptInput ||
+      previous.overridesKey !== overridesKey || !sameTranscriptRowsPolicy(previous, policy)) {
+    return fallback();
+  }
+  const minItems = Math.min(previous.items.length, items.length);
+  let refEnd = 0;
+  while (refEnd < minItems && previous.items[refEnd] === items[refEnd]) { refEnd++; }
+  let eqEnd = refEnd;
+  while (eqEnd < minItems && sameTranscriptItem(previous.items[eqEnd], items[eqEnd])) { eqEnd++; }
+  let turnSame = 0;
+  const minTurns = Math.min(previous.turns.length, turns.length);
+  while (turnSame < minTurns && previous.turns[turnSame] === turns[turnSame]) { turnSame++; }
+  // 输入完全未变（含数组按引用重建但逐项相同）：直接沿用上一轮状态与同一 rows 数组。
+  if (items.length === previous.items.length && turns.length === previous.turns.length &&
+      refEnd === items.length && turnSame === turns.length) {
+    return previous;
+  }
+  const started = desktopTranscriptStartedTurns(turns);
+  let startedSame = 0;
+  while (startedSame < previous.started.length && startedSame < started.length &&
+    previous.started[startedSame] === started[startedSame]) { startedSame++; }
+  if (!previous.monotonic) { return fallback(); }
+
+  const turnIndexByNumber = new Map<number, number>();
+  for (let index = 0; index < turns.length; index++) {
+    if (index > 0 && turns[index].turn <= turns[index - 1].turn) { return fallback(); }
+    turnIndexByNumber.set(turns[index].turn, index);
+  }
+  const previousTurnIndex = new Map<number, number>();
+  for (let index = 0; index < previous.turns.length; index++) {
+    if (!previousTurnIndex.has(previous.turns[index].turn)) {
+      previousTurnIndex.set(previous.turns[index].turn, index);
+    }
+  }
+
+  let firstAffectedTurnIndex = turnSame;
+  let lastSequence = eqEnd > 0 ? items[eqEnd - 1].sequence : -Infinity;
+  const suffixTurns: number[] = [];
+  for (let index = eqEnd; index < items.length; index++) {
+    const item = items[index];
+    if (item.sequence < lastSequence) { return fallback(); }
+    lastSequence = item.sequence;
+    const resolved = desktopTranscriptItemResolvedTurn(item, started);
+    const turnIndex = resolved === undefined ? undefined : turnIndexByNumber.get(resolved);
+    if (turnIndex !== undefined && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
+    suffixTurns.push(resolved === undefined ? -1 : resolved);
+  }
+  for (let index = eqEnd; index < previous.items.length; index++) {
+    const owner = previous.owners[index];
+    if (owner !== undefined && owner !== -1) {
+      const turnIndex = turnIndexByNumber.get(owner);
+      if (turnIndex !== undefined && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
+    }
+  }
+
+  let latestClosedTurn = -1;
+  let lastInputSequence = -1;
+  let lastInputTurn: number | undefined = undefined;
+  for (const row of turns) {
+    if (row.endSequence >= 0) { latestClosedTurn = Math.max(latestClosedTurn, row.turn); }
+    for (const sequence of row.inputSequences) {
+      if (sequence > lastInputSequence) {
+        lastInputSequence = sequence;
+        lastInputTurn = row.turn;
+      }
+    }
+  }
+  const userInputIndices: number[] = [];
+  for (const index of previous.userInputIndices) {
+    if (index < eqEnd) { userInputIndices.push(index); }
+  }
+  for (let index = eqEnd; index < items.length; index++) {
+    if (userInput(items[index])) { userInputIndices.push(index); }
+  }
+  for (const index of userInputIndices) {
+    const item = items[index];
+    if (item.sequence > lastInputSequence) {
+      lastInputSequence = item.sequence;
+      lastInputTurn = desktopTranscriptItemResolvedTurn(item, started);
+    }
+  }
+  const markTurn = (turn: number | undefined): void => {
+    if (turn === undefined) { return; }
+    const turnIndex = turnIndexByNumber.get(turn);
+    if (turnIndex !== undefined && turnIndex < firstAffectedTurnIndex) { firstAffectedTurnIndex = turnIndex; }
+  };
+  const inputStateChanged = previous.lastInputTurn !== lastInputTurn ||
+    previous.lastInputSequence !== lastInputSequence || previous.latestClosedTurn !== latestClosedTurn;
+  if (inputStateChanged) {
+    if (previous.lastInputTurn !== lastInputTurn) {
+      markTurn(previous.lastInputTurn);
+      markTurn(lastInputTurn);
+    }
+    if (previous.lastInputTurn === undefined || lastInputTurn === undefined) {
+      if (previous.latestClosedTurn >= 0) { markTurn(previous.latestClosedTurn); }
+      if (latestClosedTurn >= 0) { markTurn(latestClosedTurn); }
+    }
+  }
+
+  let firstAffectedItem = eqEnd;
+  for (let index = firstAffectedTurnIndex; index < turns.length; index++) {
+    const oldIndex = previousTurnIndex.get(turns[index].turn);
+    if (oldIndex === undefined) { continue; }
+    const oldFirst = previous.turnFirstItem[oldIndex];
+    if (oldFirst >= 0 && oldFirst < firstAffectedItem) { firstAffectedItem = oldFirst; }
+  }
+  // started 变化（轮次 startSequence 前移/插入/移除）一旦落到被复用前缀项的序列范围内，前缀归属不再可靠 → 回退全量。
+  if (startedSame < previous.started.length || startedSame < started.length) {
+    let minChangedStart = Infinity;
+    for (let index = startedSame; index < previous.started.length; index++) {
+      minChangedStart = Math.min(minChangedStart, previous.started[index].startSequence);
+    }
+    for (let index = startedSame; index < started.length; index++) {
+      minChangedStart = Math.min(minChangedStart, started[index].startSequence);
+    }
+    if (firstAffectedItem > 0 && minChangedStart <= items[firstAffectedItem - 1].sequence) { return fallback(); }
+  }
+
+  const summaries = new Map<number, TurnPresentation>();
+  const turnFirstItem: number[] = [];
+  const turnLastItem: number[] = [];
+  for (let index = 0; index < turns.length; index++) {
+    if (index < firstAffectedTurnIndex) {
+      const oldIndex = previousTurnIndex.get(turns[index].turn);
+      turnFirstItem.push(oldIndex === undefined ? -1 : previous.turnFirstItem[oldIndex]);
+      turnLastItem.push(oldIndex === undefined ? -1 : previous.turnLastItem[oldIndex]);
+    } else {
+      turnFirstItem.push(-1);
+      turnLastItem.push(-1);
+      const row = turns[index];
+      const summary: TurnPresentation = {
+        boundary: row, lastInputSequence: -1, firstProcessSequence: Infinity,
+        protected: false, hasHiddenContent: false, grouped: false
+      };
+      for (const sequence of row.inputSequences) {
+        summary.lastInputSequence = Math.max(summary.lastInputSequence, sequence);
+      }
+      summaries.set(row.turn, summary);
+    }
+  }
+
+  const rows: DesktopTranscriptRow[] = [];
+  const owners: number[] = [];
+  const itemRowEnd: number[] = [];
+  for (let index = 0; index < firstAffectedItem; index++) {
+    owners.push(previous.owners[index]);
+    const begin = index === 0 ? 0 : previous.itemRowEnd[index - 1];
+    const end = previous.itemRowEnd[index];
+    if (index < refEnd) {
+      for (let rowIndex = begin; rowIndex < end; rowIndex++) { rows.push(previous.rows[rowIndex]); }
+    } else {
+      const item = items[index];
+      for (let rowIndex = begin; rowIndex < end; rowIndex++) {
+        const oldRow = previous.rows[rowIndex];
+        if (oldRow.item === undefined) {
+          rows.push(oldRow);
+        } else {
+          rows.push({ key: item.id, item: item, turn: oldRow.turn, showReasoning: oldRow.showReasoning,
+            previewReasoning: oldRow.previewReasoning, groupProcess: oldRow.groupProcess,
+            liveProcessDetail: oldRow.liveProcessDetail });
+        }
+      }
+    }
+    itemRowEnd.push(rows.length);
+  }
+
+  const suffixSummaries: Array<TurnPresentation | undefined> = [];
+  for (let index = firstAffectedItem; index < items.length; index++) {
+    const item = items[index];
+    let owner = -1;
+    let summary: TurnPresentation | undefined = undefined;
+    if (index < eqEnd) {
+      const previousOwner = previous.owners[index];
+      if (previousOwner !== -1) {
+        summary = summaries.get(previousOwner);
+        if (summary === undefined) { return fallback(); }
+        owner = previousOwner;
+      }
+    } else {
+      const resolved = suffixTurns[index - eqEnd];
+      if (resolved !== -1) {
+        const turnIndex = turnIndexByNumber.get(resolved);
+        if (turnIndex !== undefined) {
+          summary = summaries.get(resolved);
+          if (summary === undefined) { return fallback(); }
+          owner = resolved;
+        }
+      }
+    }
+    if (summary !== undefined) {
+      if (userInput(item)) {
+        summary.lastInputSequence = Math.max(summary.lastInputSequence, item.sequence);
+      }
+      if (assistant(item) || item.process !== undefined || item.notice?.kind === 'retry' ||
+          item.message?.kind === TrajectoryKind.ERROR) {
+        summary.firstAnchor = summary.firstAnchor ?? item;
+        summary.firstProcessSequence = Math.min(summary.firstProcessSequence, item.sequence);
+      }
+      const step = summary.boundary;
+      if ((step.latestStep < 0 || item.sequence === step.answerSequence) && reply(item)) {
+        summary.lastReply = item;
+      }
+      if (!summary.protected && (item.message?.kind === TrajectoryKind.ERROR ||
+          processNeedsOpen(item) === true)) {
+        summary.protected = true;
+      }
+      const turnIndex = turnIndexByNumber.get(owner);
+      if (turnIndex !== undefined) {
+        if (turnFirstItem[turnIndex] < 0) { turnFirstItem[turnIndex] = index; }
+        turnLastItem[turnIndex] = index;
+      }
+    }
+    suffixSummaries.push(summary);
+    owners.push(owner);
+  }
+
+  if (policy.foldCompletedTurns) {
+    for (let offset = 0; offset < suffixSummaries.length; offset++) {
+      const summary = suffixSummaries[offset];
+      if (summary === undefined || summary.hasHiddenContent || summary.protected ||
+          summary.boundary.endSequence < 0) { continue; }
+      const item = items[firstAffectedItem + offset];
+      if (hasReasoning(item) || hidesItem(item, summary, policy)) {
+        summary.hasHiddenContent = true;
+      }
+    }
+  }
+
+  const deferCollapse = policy.collapseTiming === 'next-input' && !pendingTranscriptInput;
+  for (let index = firstAffectedTurnIndex; index < turns.length; index++) {
+    const row = turns[index];
+    const summary = summaries.get(row.turn);
+    if (summary === undefined) { continue; }
+    const closed = row.endSequence >= 0;
+    const waitForInput = closed && deferCollapse && (lastInputTurn === row.turn ||
+      (lastInputTurn === undefined && row.turn === latestClosedTurn && lastInputSequence < row.endSequence));
+    summary.grouped = policy.stepGrouping === 'collapsed' ||
+      (policy.stepGrouping === 'history' && closed && !waitForInput);
+    if (!closed || summary.firstAnchor === undefined) { continue; }
+    const status = statusOf(row.endReason);
+    const hasInterleavedInput = summary.lastInputSequence > summary.firstProcessSequence &&
+      summary.lastInputSequence < row.endSequence;
+    const canToggle = policy.foldCompletedTurns && status === 'completed' && summary.hasHiddenContent &&
+      !summary.protected && !hasInterleavedInput;
+    const elapsedMs = row.startTime >= 0 && row.endTime >= row.startTime && status === 'completed' ?
+      Math.max(1000, row.endTime - row.startTime) : 0;
+    const disclosureOpen = !canToggle || (overrides.get(row.turn) ?? waitForInput);
+    const nextDisclosure: DesktopTranscriptDisclosure = {
+      turn: row.turn, anchorSequence: summary.firstAnchor.sequence, status: status, elapsedMs: elapsedMs,
+      open: disclosureOpen, canToggle: canToggle
+    };
+    const cachedDisclosure = transcriptDisclosureCache.get(row);
+    if (cachedDisclosure !== undefined && cachedDisclosure.turn === nextDisclosure.turn &&
+      cachedDisclosure.anchorSequence === nextDisclosure.anchorSequence &&
+      cachedDisclosure.status === nextDisclosure.status && cachedDisclosure.elapsedMs === nextDisclosure.elapsedMs &&
+      cachedDisclosure.open === nextDisclosure.open && cachedDisclosure.canToggle === nextDisclosure.canToggle) {
+      summary.disclosure = cachedDisclosure;
+    } else {
+      transcriptDisclosureCache.set(row, nextDisclosure);
+      summary.disclosure = nextDisclosure;
+    }
+  }
+
+  for (let offset = 0; offset < suffixSummaries.length; offset++) {
+    const index = firstAffectedItem + offset;
+    const item = items[index];
+    const summary = suffixSummaries[offset];
+    const turn = summary?.boundary.turn;
+    const disclosure = summary?.disclosure;
+    if (disclosure !== undefined && summary?.firstAnchor === item) {
+      let disclosureRow = transcriptDisclosureRows.get(disclosure);
+      if (disclosureRow === undefined) {
+        disclosureRow = { key: `process-disclosure:${disclosure.turn}`, process: disclosure, turn: turn,
+          showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false };
+        transcriptDisclosureRows.set(disclosure, disclosureRow);
+      }
+      rows.push(disclosureRow);
+    }
+    const folded = disclosure?.open === false;
+    if (folded && summary !== undefined && hidesItem(item, summary, policy)) {
+      itemRowEnd.push(rows.length);
+      continue;
+    }
+    const closed = (summary?.boundary.endSequence ?? -1) >= 0;
+    const showReasoning = !folded;
+    const previewReasoning = !closed || policy.settledReasoningPreview;
+    const groupProcess = summary?.grouped ?? policy.stepGrouping === 'collapsed';
+    const liveProcessDetail = !closed && policy.liveProcessDetail;
+    const cachedRow = transcriptItemRowCache.get(item);
+    if (cachedRow !== undefined && cachedRow.closed === closed && cachedRow.disclosure === disclosure &&
+      cachedRow.turn === turn && cachedRow.showReasoning === showReasoning &&
+      cachedRow.previewReasoning === previewReasoning && cachedRow.groupProcess === groupProcess &&
+      cachedRow.liveProcessDetail === liveProcessDetail) {
+      rows.push(cachedRow.row);
+    } else {
+      const row: DesktopTranscriptRow = {
+        key: item.id, item: item, turn: turn, showReasoning: showReasoning,
+        previewReasoning: previewReasoning, groupProcess: groupProcess, liveProcessDetail: liveProcessDetail
+      };
+      transcriptItemRowCache.set(item, {
+        closed: closed, disclosure: disclosure, turn: turn, showReasoning: showReasoning,
+        previewReasoning: previewReasoning, groupProcess: groupProcess,
+        liveProcessDetail: liveProcessDetail, row: row
+      });
+      rows.push(row);
+    }
+    itemRowEnd.push(rows.length);
+  }
+
+  let monotonic = true;
+  for (let index = 1; index < turns.length; index++) {
+    if (turns[index].turn <= turns[index - 1].turn) { monotonic = false; break; }
+  }
+  if (monotonic) {
+    let lastOwnerTurnIndex = -1;
+    for (let index = firstAffectedItem - 1; index >= 0; index--) {
+      const owner = previous.owners[index];
+      if (owner === -1) { continue; }
+      const turnIndex = turnIndexByNumber.get(owner);
+      lastOwnerTurnIndex = turnIndex === undefined ? -1 : turnIndex;
+      break;
+    }
+    for (let index = firstAffectedItem; index < items.length; index++) {
+      const owner = owners[index];
+      if (owner === -1) { continue; }
+      const turnIndex = turnIndexByNumber.get(owner);
+      if (turnIndex === undefined || turnIndex < lastOwnerTurnIndex) { monotonic = false; break; }
+      lastOwnerTurnIndex = turnIndex;
+    }
+  }
+  return {
+    items: items, turns: turns, started: started,
+    displayMode: policy.displayMode, collapseTiming: policy.collapseTiming, foldedReplies: policy.foldedReplies,
+    stepGrouping: policy.stepGrouping, liveProcessDetail: policy.liveProcessDetail,
+    settledReasoningPreview: policy.settledReasoningPreview, foldCompletedTurns: policy.foldCompletedTurns,
+    pending: pendingTranscriptInput, overridesKey: overridesKey, rows: rows,
+    owners: owners, itemRowEnd: itemRowEnd, turnFirstItem: turnFirstItem, turnLastItem: turnLastItem,
+    userInputIndices: userInputIndices, lastInputSequence: lastInputSequence, lastInputTurn: lastInputTurn,
+    latestClosedTurn: latestClosedTurn, monotonic: monotonic
+  };
+}
+
+/** Display rows preserve source order and never modify the durable transcript or the user's override map. */
+export function desktopTranscriptRows(items: DesktopTranscriptItem[], turns: DesktopTranscriptTurn[],
+  policy: DesktopTranscriptPolicy, overrides: Map<number, boolean>, pendingTranscriptInput: boolean = false):
+  DesktopTranscriptRow[] {
+  return desktopTranscriptRowsFullState(items, turns, policy, overrides, pendingTranscriptInput,
+    transcriptOverridesKey(overrides)).rows;
 }

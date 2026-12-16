@@ -147,7 +147,7 @@ function selfTest(source) {
     {
       name: 'onHoverPointer 不再清 hoveredControl',
       mutated: source.replace(
-        "      this.hoveredControl = '';\n    }\n  };",
+        "      if (this.hoveredControl !== '') { this.hoveredControl = ''; }\n    }\n  };",
         '    }\n  };'),
       expect: 'atLeastOne'
     }

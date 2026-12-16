@@ -14,7 +14,7 @@ import { DesktopScheduleRecommendations } from './DesktopScheduleRecommendations
 import type { DesktopScheduleLocation } from './DesktopWorkspaceHandoff';
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
-import { Fs, HarmonyColor, Radius } from 'appstate';
+import { Fs, Radius } from 'appstate';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
@@ -362,6 +362,7 @@ export struct DesktopSchedulePane {
   private pendingLocation?: DesktopScheduleLocation;
   @State private deleteCloseHovered: boolean = false;
   @State private clearConfirmHovered: boolean = false;
+  @State private createHovered: boolean = false;
   /** 最近一次已播报的列表状态（目录错误 / 搜索失败 / 空态），避免同一文案重复播报。 */
   private announcedList: string = '';
 
@@ -369,7 +370,7 @@ export struct DesktopSchedulePane {
 
   aboutToAppear(): void {
     this.active = true;
-    this.createMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
+    this.createMaterial = actionButtonMaterial($r('app.color.desktop_surface_label_primary'));
     this.pendingLocation = this.requestedLocation;
     if (this.pendingLocation !== undefined) {
       this.filter = this.pendingLocation.filter ?? this.filter;
@@ -2193,9 +2194,9 @@ export struct DesktopSchedulePane {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column() {
         Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(500)
-          .fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
+          .fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
           .padding({ bottom: 13 })
-        Divider().strokeWidth(2).width('100%').color(selected ? $r('sys.color.brand') : Color.Transparent)
+        Divider().strokeWidth(2).width('100%').color(selected ? $r('app.color.desktop_state_business_primary') : Color.Transparent)
       }.height(44).justifyContent(FlexAlign.End)
     }.key(tabKey).height(44).padding(0).borderRadius(0).accessibilitySelected(selected)
       .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(onChoose)
@@ -2248,15 +2249,20 @@ export struct DesktopSchedulePane {
       Row() {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
-            .accessibilityLevel('no')
-          Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT).fontColor(HarmonyColor.ON_BRAND_TEXT)
+            .fillColor($r('app.color.desktop_surface_label_primary_foreground')).accessibilityLevel('no')
+          Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT)
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         }
         Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
+          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
           .accessibilityLevel('no').margin({ left: 8 })
       }
     }.key('desktopScheduleNew').height(32).padding({ left: 12, right: 10 }).borderRadius(Radius.M)
       // 底色兜底 + 材质（材质在 Navigation 标题栏这类系统表面才出层，见 build() 头注）。
-      .backgroundColor($r('app.color.desktop_action_fill'))
+      // WebUI primary：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
+      .backgroundColor(this.createHovered ? $r('app.color.desktop_approval_primary_hover')
+        : $r('app.color.desktop_surface_label_primary'))
+      .onHover((hovered: boolean): void => { this.createHovered = hovered; })
       .systemMaterial(this.createMaterial)
       .enabled(!this.busy && !this.draftBusy)
       .focusBox(desktopFocusBox()).focusOnTouch(false)

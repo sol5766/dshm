@@ -1805,6 +1805,56 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-visual-dark-impl-2.mjs --self-test
 
+      # 2026-12-17（第 9 轮收尾）：第 9 轮新增的 6 条纯源码门禁，主跑 + 自检均随源码提交；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-phone-shell-parity（第 9 轮手机原生壳返回键 / 主题 / 选择器与本地化资源一致性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity.mjs
+
+      - name: 自检 · check-phone-shell-parity（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-5（第 9 轮插件 follow-up 5）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-5.mjs
+
+      - name: 自检 · check-plugin-followup-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-5.mjs --self-test
+
+      - name: 门禁 · check-streaming-performance-5（第 9 轮流式 / 会话增量重投行为等价）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-5.mjs
+
+      - name: 自检 · check-streaming-performance-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-5.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-3（第 9 轮视觉 / 深色 follow-up 落地 3）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-3.mjs
+
+      - name: 自检 · check-visual-dark-impl-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-3.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-4（第 9 轮视觉 / 深色 follow-up 落地 4）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-4.mjs
+
+      - name: 自检 · check-visual-dark-impl-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-4.mjs --self-test
+
+      - name: 门禁 · check-workspace-a11y-2（第 9 轮 Workspace 剩余无障碍 / 菜单图标 / 深色资源）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-a11y-2.mjs
+
+      - name: 自检 · check-workspace-a11y-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-a11y-2.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

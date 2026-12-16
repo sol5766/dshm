@@ -106,8 +106,8 @@ function judge(texts) {
   const jobsDot = sliceOf(jobs, 'private dot(', '\n  }');
   require(jobsDot.includes("if (state === JobDot.ERROR || (job.exitCode ?? 0) !== 0) { return $r('app.color.desktop_state_error_primary'); }"),
     '\u2717 任务圆点 failed / 非零 exitCode 未取 desktop_state_error_primary（JobActivityViews.tsx:19-30）');
-  require(jobsDot.includes("if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"),
-    '\u2717 任务圆点 warning 分支应保留 sys.color.warning');
+  require(jobsDot.includes("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }"),
+    '\u2717 任务圆点 warning 分支应取 desktop_state_warn_primary（StateDot.module.css:21-23）');
   require(jobs.includes("Text(this.rosterError).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_state_error_primary'))"),
     '\u2717 任务表流错误未取 desktop_state_error_primary');
   requireRegex(jobs,
@@ -135,8 +135,8 @@ function judge(texts) {
     /Text\(\$r\('app\.string\.desktop_subagent_panel_retry'\)\)\.fontSize\(Fs\.CAPTION\)\s*\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/,
     '\u2717 子代理重试文案未随 .refresh{color:inherit} 取 desktop_state_error_primary（SubagentCatalog.module.css:383-394）');
   const teamFailure = sliceOf(subagents, "if (this.team?.failure) {", "}.key('desktopTeamFailure')");
-  require(teamFailure.includes("Circle().width(7).height(7).fill($r('sys.color.warning'))"),
-    '\u2717 团队失败圆点应为 warning（TeamBoard.tsx:58-66 attention \u2192 ActivityStatusIcon state-warn-primary）');
+  require(teamFailure.includes("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary'))"),
+    '\u2717 团队失败圆点应为 desktop_state_warn_primary（TeamBoard.tsx:58-66 attention \u2192 ActivityStatusIcon state-warn-primary）');
   require(teamFailure.includes(".fontColor($r('sys.color.font_primary'))"),
     '\u2717 团队失败行文本应为 label-primary（ActivitySection.module.css:28）');
   require(!teamFailure.includes('desktop_state_error_primary'),
@@ -254,8 +254,8 @@ if (process.argv.includes('--self-test')) {
       "if (state === JobDot.ERROR || (job.exitCode ?? 0) !== 0) { return $r('app.color.desktop_state_error_primary'); }",
       "if (state === JobDot.ERROR) { return $r('app.color.workspace_status_error'); }\n    if ((job.exitCode ?? 0) !== 0) { return $r('sys.color.warning'); }"), /任务圆点 failed/],
     ['jobs', (t) => t.replace(
-      "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }",
-      "if (state === JobDot.WARNING) { return $r('app.color.desktop_state_error_primary'); }"), /warning 分支应保留/],
+      "if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }",
+      "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /warning 分支应取 desktop_state_warn_primary/],
     ['jobs', (t) => t.replace(
       "Text(this.rosterError).fontSize(Fs.MICRO).fontColor($r('app.color.desktop_state_error_primary'))",
       "Text(this.rosterError).fontSize(Fs.MICRO).fontColor($r('app.color.workspace_status_error'))"), /任务表流错误/],
@@ -281,8 +281,8 @@ if (process.argv.includes('--self-test')) {
       "Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)\n              .fontColor($r('app.color.desktop_state_error_primary'))",
       "Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)"), /子代理重试文案/],
     ['subagents', (t) => t.replace(
-      "Circle().width(7).height(7).fill($r('sys.color.warning'))",
-      "Circle().width(7).height(7).fill($r('app.color.workspace_status_error'))"), /团队失败圆点/],
+      "Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary'))",
+      "Circle().width(7).height(7).fill($r('sys.color.warning'))"), /团队失败圆点/],
     ['subagents', (t) => t.replace(
       ".fontColor($r('sys.color.font_primary')).layoutWeight(1)",
       ".fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)"), /团队失败行文本/],

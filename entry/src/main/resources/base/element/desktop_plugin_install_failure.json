@@ -1,0 +1,27 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_failure_network", "value": "网络连接失败" },
+    { "name": "desktop_plugin_install_failure_network_all", "value": "所有安装源都无法连接（已尝试：%1$s）。请检查网络或代理设置，或更换安装源后重试。" },
+    { "name": "desktop_plugin_install_failure_network_host", "value": "无法连接 %1$s。GitHub 地址和 .tgz 直链不经过安装源，需要本机能直接访问它或配置代理；如果这个插件也发布到了 npm，请改填包名。" },
+    { "name": "desktop_plugin_install_failure_not_found", "value": "未找到相关插件" },
+    { "name": "desktop_plugin_install_failure_no_matching_version", "value": "没有匹配的版本" },
+    { "name": "desktop_plugin_install_failure_disk_full", "value": "磁盘空间不足，安装已停止" },
+    { "name": "desktop_plugin_install_failure_permission", "value": "没有写入权限，无法安装" },
+    { "name": "desktop_plugin_install_failure_build_blocked", "value": "有依赖的安装脚本需要你允许后才能继续" },
+    { "name": "desktop_plugin_install_failure_build_blocked_manual", "value": "有依赖的安装脚本被 pnpm 拦下，请在 profile 的 pnpm-workspace.yaml 的 allowBuilds 中放行后重试" },
+    { "name": "desktop_plugin_install_failure_integrity", "value": "下载的安装包校验失败" },
+    { "name": "desktop_plugin_install_failure_timeout", "value": "安装超时" },
+    { "name": "desktop_plugin_install_failure_pnpm_missing", "value": "没有找到 pnpm，无法安装" },
+    { "name": "desktop_plugin_install_failure_generic", "value": "安装命令失败，原因见安装详情" },
+    { "name": "desktop_plugin_install_failure_enabling", "value": "安装已完成，失败发生在启用插件时" },
+    { "name": "desktop_plugin_install_failure_platform", "value": "此插件不支持当前操作系统" },
+    { "name": "desktop_plugin_install_failure_not_bundle", "value": "这个包没有声明组合包，不能作为插件管理" },
+    { "name": "desktop_plugin_install_failure_already_installed", "value": "这个包已经安装；要安装其他版本，请先卸载它" },
+    { "name": "desktop_plugin_install_failure_invalid_spec", "value": "请输入有效的包名或地址" },
+    { "name": "desktop_plugin_install_failure_unknown_plugin", "value": "找不到该插件" },
+    { "name": "desktop_plugin_install_failure_ambiguous_install", "value": "无法从依赖变更中确定安装了哪一个包" },
+    { "name": "desktop_plugin_install_failure_unexpected_package", "value": "插件来源安装了与所请求不同的包或版本，已撤销这次安装。请向插件发布者或插件索引维护者报告此问题。" },
+    { "name": "desktop_plugin_install_failure_operation_error", "value": "Host 报告了一个错误" },
+    { "name": "desktop_plugin_install_failure_registry_separator", "value": "、" }
+  ]
+}

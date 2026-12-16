@@ -13,6 +13,10 @@
       "value": "版本"
     },
     {
+      "name": "desktop_plugin_market_detail_versions_label",
+      "value": "%1$s 的版本"
+    },
+    {
       "name": "desktop_plugin_market_detail_default_version",
       "value": "默认版本"
     },

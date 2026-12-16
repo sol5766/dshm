@@ -33,6 +33,8 @@ export const TOUCH_FEEDBACK_SHIM_JS: string = `(function () {
         ' background-image: linear-gradient(var(--dshm-touch-ink), var(--dshm-touch-ink)) !important; }' +
       'html { --dshm-touch-ink: rgba(40, 44, 53, .12); }' +
       '@media (prefers-color-scheme: dark) { html { --dshm-touch-ink: rgba(225, 230, 242, .16); } }' +
+      'html[data-dshm-theme="light"] { --dshm-touch-ink: rgba(40, 44, 53, .12); }' +
+      'html[data-dshm-theme="dark"] { --dshm-touch-ink: rgba(225, 230, 242, .16); }' +
       '[data-theme="light"] { --dshm-touch-ink: rgba(40, 44, 53, .12); }' +
       '[data-theme="dark"] { --dshm-touch-ink: rgba(225, 230, 242, .16); }';
     (document.head || root).appendChild(style);

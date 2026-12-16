@@ -75,10 +75,10 @@ const MIGRATED = {
   planChip: 1,
   pluginBundle: 4,
   pluginSettings: 4,
-  pluginsPane: 19,
+  pluginsPane: 22,
   schedulePane: 2,
   sessionArchive: 2,
-  timelinePane: 1,
+  timelinePane: 3, // 原错误行 1 + R9 层级色 error 档 1 + R9 P0 优先级 1
   timelinePriority: 1,
   voicePreparation: 3,
   workspaceSearch: 1,
@@ -192,6 +192,10 @@ function judge(texts) {
     '\u2717 语音识别服务读取失败未取 label-primary（PreparationCard.tsx:202 无样式 p）');
   require(!voice.includes(OLD), `\u2717 DesktopVoiceSettings 残留 ${OLD}`);
 
+  // R9：TimelinePane 新增 levelColor(error) 与 P0 优先级两处合法 NEW，原错误行必须仍在。
+  require(texts.timelinePane.includes("if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')) }"),
+    `\u2717 DesktopTimelinePane 原错误行未取 ${NEW}`);
+
   const term = texts.terminalChrome;
   requireRegex(term,
     /Text\(\$r\('app\.string\.desktop_terminal_chrome_failed', this\.problem\)\)\.key\('desktopTerminalGuideFailure'\)\s*\.fontSize\(Fs\.CAPTION\)\.fontColor\(\$r\('sys\.color\.font_primary'\)\)\.layoutWeight\(1\)/,
@@ -298,6 +302,7 @@ if (process.argv.includes('--self-test')) {
     ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${SUCCESS}') : $r('app.color.${NEW}')).key('desktopSessionUnread-' + session.id)`), /分支错位/],
     ['workspacePage', (t) => t.replace(`$r('app.color.${NEW}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`, `$r('app.color.${OLD}') : $r('app.color.${SUCCESS}')).key('desktopSessionUnread-' + session.id)`), /残留 workspace_status_error/],
     ['replyActions', (t) => t.replace("Text(this.ratingNotice())", `// ${CAPTION}\n        Text(this.ratingNotice())`), /残留 desktop_code_caption_ink/],
+    ['timelinePane', (t) => t.replace("if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')) }", "if (this.view.error) { Text(this.view.error).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) }"), /DesktopTimelinePane 原错误行未取/],
   );
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

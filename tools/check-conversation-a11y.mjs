@@ -309,6 +309,77 @@ export function judge(src) {
     text.includes('this.sessionTitleContextOwner !== \'\''),
     '任务 2/15 性能守卫或标题菜单状态回退');
 
+  // ---------- H. TeamDisableDialog PF-17：warning 图标 / 结构间距 / 28 关闭钮 / 36 高 outline+primary ----------
+  need('PF17', text.includes('const TEAM_DIALOG_TITLE_LINE: number = 24;') &&
+    text.includes('const TEAM_DIALOG_BODY_LINE: number = 22;'),
+    'TeamDisableDialog 行高常量回退（WebUI Modal .title 16/24、正文与按钮 14/22）');
+  need('PF17', teamDialog.includes("Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)") &&
+    teamDialog.includes(".margin({ top: 3 }).supportSvg2(true).draggable(false)\n              .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')"),
+    'TeamDisableDialog warning 标题缺 18px 琥珀图标（state-warn-primary、顶距 3、装饰性）');
+  need('PF17', teamDialog.includes('Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_S).lineHeight(TEAM_DIALOG_TITLE_LINE)'),
+    'TeamDisableDialog 标题回退（应为 16/24/500）');
+  need('PF17', teamDialog.includes('Column({ space: 20 }) {') && teamDialog.includes('Column({ space: 12 }) {') &&
+    teamDialog.includes('.padding({ left: 24, right: 24, top: 22 })') &&
+    teamDialog.includes('.padding({ left: 24, right: 24 })') &&
+    teamDialog.includes('.key(\'desktopTeamDisableDialog\').width(\'100%\').padding({ bottom: 24 })'),
+    'TeamDisableDialog 结构间距偏离 Modal（content↔footer 20 / header 22·24·12 / footer 左右 24 / 卡片底 24）');
+  need('PF17', teamDialog.includes('.width(28).height(28).padding(0).borderRadius(Radius.S)'),
+    'TeamDisableDialog 关闭钮回退（应为 28×28、radius-sm）');
+  need('PF17', teamDialog.includes('.backgroundColor(this.teamCloseHover && !this.teamSaving ?\n              $r(\'app.color.desktop_surface_hover\') : Color.Transparent)'),
+    'TeamDisableDialog 关闭钮缺 hover interactive-bg-hover');
+  need('PF17', (teamDialog.match(/Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\)/g) || []).length === 2,
+    'TeamDisableDialog 取消/确认应均为 ButtonType.Normal + ButtonStyleMode.NORMAL（对齐 WebUI outline/primary）');
+  need('PF17', (teamDialog.match(/\.height\(36\)\.padding\(\{ left: 14, right: 14, top: 0, bottom: 0 \}\)\.borderRadius\(Radius\.M\)/g) || []).length === 2,
+    'TeamDisableDialog 两按钮应显式高 36、r12、左右内距 14（Button.module.css .md/.button）');
+  need('PF17', teamDialog.includes('.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })'),
+    'TeamDisableDialog 取消钮缺 outline 0.5px border-l3 内描边');
+  need('PF17', teamDialog.includes('.backgroundColor(this.teamConfirmHover && !this.teamSaving ?\n            $r(\'app.color.desktop_approval_primary_hover\') : $r(\'app.color.desktop_surface_label_primary\'))'),
+    'TeamDisableDialog 确认钮缺 primary 填充/primary-hover（button-primary-fill/hover）');
+  need('PF17', teamDialog.includes('.fontColor($r(\'app.color.desktop_surface_label_primary_foreground\'))'),
+    'TeamDisableDialog 确认钮缺 label-primary-foreground 墨色');
+  need('PF17', (teamDialog.match(/\.hoverEffect\(HoverEffect\.None\)/g) || []).length >= 3 &&
+    teamDialog.includes('this.teamCancelHover') && teamDialog.includes('this.teamConfirmHover'),
+    'TeamDisableDialog 关闭/取消/确认缺受控 hover 态（禁用默认 HoverEffect.Auto）');
+  need('PF17', (teamDialog.match(/\.fontColor\(\$r\('sys\.color\.font_secondary'\)\)/g) || []).length >= 2,
+    'TeamDisableDialog 两段正文应同为 14/22 label-secondary（TeamDisableConfirmation.module.css .copy）');
+  const teamClose = methodBody(text, 'private closeTeamDialog(');
+  const teamOpen = methodBody(text, 'private async confirmTeamDisable(');
+  need('PF17', teamClose.includes('this.teamCloseHover = false;') && teamClose.includes('this.teamCancelHover = false;') &&
+    teamClose.includes('this.teamConfirmHover = false;'),
+    'TeamDisableDialog 关闭时未复位按钮 hover 态');
+  need('PF17', teamOpen.includes('this.teamCloseHover = false;') && teamOpen.includes('this.teamCancelHover = false;') &&
+    teamOpen.includes('this.teamConfirmHover = false;'),
+    'TeamDisableDialog 消失回调未复位按钮 hover 态');
+  need('PF17', teamDialog.includes('.enabled(!this.teamSaving).opacity(this.teamSaving ? 0.4 : 1)') &&
+    teamDialog.includes('.opacity(this.teamSaving ? 0.4 : 1)'),
+    'TeamDisableDialog 忙碌禁用未按 Button.module.css :disabled opacity 0.4 呈现');
+
+  // ---------- I. 会话头窄宽度响应（R7-5 #15）：断点 460，仅 headerActions gap 10→8，其余内距不压 ----------
+  need('HEAD', text.includes('Row({ space: this.compactHeader ? 8 : 10 })') &&
+    !text.includes('this.compactHeader ? 4 : 10'),
+    '会话头窄宽标题簇 gap 回退（应仅 ≤460 时 10→8，禁止压到 4）');
+  need('HEAD', /top: 10, bottom: this\.blankHeaderChrome\(\) \? 0 : 10,[\s\S]{0,220}left: 20, right: 28/.test(text) &&
+    !text.includes('left: this.compactHeader ? 8 : 20'),
+    '会话头内距回退（WebUI .header 固定 left 20 / right 28，禁止窄宽压到 8）');
+  need('HEAD', text.includes('        .margin({ left: 10 })\n      }\n      // 空白会话走 .headerBlank') &&
+    !text.includes('this.compactHeader ? 16 : 10'),
+    '会话头工具组 margin-left 回退（WebUI headerUtilities margin-left 20 = gap 10 + 10，禁止窄宽改成 16）');
+  need('HEAD', text.includes(".key('desktopConversationTabs').height(25).width('100%').padding({ left: 28 })") &&
+    !text.includes('this.compactHeader ? 8 : 28'),
+    '会话头页签行内距回退（WebUI .header 20 + .tabs 8 = 28，窄宽不变）');
+  need('HEAD', text.includes('this.compactHeader = this.paneWidth <= 460;') && !text.includes('this.paneWidth < 500'),
+    '会话头窄宽断点回退（WebUI @container max-width:460px）');
+  need('HEAD', text.includes('.constraintSize({ maxWidth: this.compactHeader ? 85 : 180 })'),
+    '会话头预设胶囊窄宽 maxWidth 回退（仅允许胶囊按 460 收窄）');
+  need('HEAD', text.includes('ConversationRoot.module.css:178'),
+    '会话头窄宽真源注释缺失（ConversationRoot.module.css:178 @container）');
+
+  // ---------- J. 性能/窄状态不回退（R8-3 / R9-4 仅校验存在性，不改其逻辑） ----------
+  need('PERF', text.includes("@Prop @Watch('onLiveSnapshotChanged') live: DesktopConversationLiveSnapshot | undefined = undefined;") &&
+    text.includes('TAIL_FOLLOW_MIN_INTERVAL_MS') && text.includes('desktopTranscriptRowsIncremental(this.transcriptRowsState') &&
+    text.includes('this.transcriptRowsState = undefined;'),
+    'R8-3 窄状态快照 / tail-follow 或 R9-4 transcript 增量检查点被回退');
+
   return problems;
 }
 
@@ -414,6 +485,120 @@ function main() {
       name: '旧行为回退：hover 接线丢失',
       mutate: s => s.replace("this.controlHover('composerAdd'", "this.controlHoverX('composerAdd'"),
       expect: /受控 hover 接线回退/
+    },
+    {
+      name: 'PF-17 缺 warning 图标',
+      mutate: s => s.replace("$r('app.media.dsh_permission_warning_outline')", "$r('app.media.dsh_dock_close')"),
+      expect: /warning 标题缺 18px 琥珀图标/
+    },
+    {
+      name: 'PF-17 图标尺寸回退',
+      mutate: s => s.replace("Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)",
+        "Image($r('app.media.dsh_permission_warning_outline')).width(16).height(16)"),
+      expect: /warning 标题缺 18px 琥珀图标/
+    },
+    {
+      name: 'PF-17 标题字号回退',
+      mutate: s => s.replace('Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_S).lineHeight(TEAM_DIALOG_TITLE_LINE)',
+        'Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_L).lineHeight(TEAM_DIALOG_TITLE_LINE)'),
+      expect: /标题回退/
+    },
+    {
+      name: 'PF-17 关闭钮回退 30',
+      mutate: s => s.replace('.width(28).height(28).padding(0).borderRadius(Radius.S)', '.width(30).height(30).padding(0)'),
+      expect: /关闭钮回退/
+    },
+    {
+      name: 'PF-17 取消钮回退 TEXTUAL',
+      mutate: s => s.replace('        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {\n          Text(this.conversationCopy.cancel)',
+        '        Button(this.conversationCopy.cancel, { buttonStyle: ButtonStyleMode.TEXTUAL }) {\n          Text(this.conversationCopy.cancel)'),
+      expect: /取消\/确认应均为 ButtonType\.Normal/
+    },
+    {
+      name: 'PF-17 按钮高度回退',
+      mutate: s => s.replace('.height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)',
+        '.height(40).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)'),
+      expect: /两按钮应显式高 36/
+    },
+    {
+      name: 'PF-17 取消钮缺 outline 描边',
+      mutate: s => s.replace("$r('app.color.desktop_surface_hover') : Color.Transparent)\n          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })",
+        "$r('app.color.desktop_surface_hover') : Color.Transparent)"),
+      expect: /取消钮缺 outline/
+    },
+    {
+      name: 'PF-17 确认钮缺 primary 填充',
+      mutate: s => s.replace(".backgroundColor(this.teamConfirmHover && !this.teamSaving ?\n            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary'))",
+        ".backgroundColor(this.teamConfirmHover ? $r('app.color.desktop_surface_hover') : Color.Transparent)"),
+      expect: /确认钮缺 primary 填充/
+    },
+    {
+      name: 'PF-17 确认钮墨色回退',
+      mutate: s => s.replace("Text(this.conversationCopy.confirmClose).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)\n            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))",
+        "Text(this.conversationCopy.confirmClose).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)"),
+      expect: /确认钮缺 label-primary-foreground/
+    },
+    {
+      name: 'PF-17 受控 hover 态缺失',
+      mutate: s => s.replace('.hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamCloseHover = active; })',
+        '.hoverEffect(HoverEffect.Auto).onHover((active: boolean): void => { this.teamCloseHover = active; })'),
+      expect: /缺受控 hover 态/
+    },
+    {
+      name: 'PF-17 正文次色回退',
+      mutate: s => s.replace("Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)\n          .fontColor($r('sys.color.font_secondary'))",
+        'Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)'),
+      expect: /两段正文应同为 14\/22 label-secondary/
+    },
+    {
+      name: 'PF-17 关闭未复位 hover',
+      mutate: s => s.replace('    this.teamProblem = \'\';\n    this.teamCloseHover = false;\n    this.teamCancelHover = false;\n    this.teamConfirmHover = false;\n    if (dialog >= 0)',
+        '    this.teamProblem = \'\';\n    if (dialog >= 0)'),
+      expect: /关闭时未复位按钮 hover 态/
+    },
+    {
+      name: 'R7-5 #15 标题簇 gap 回退 4',
+      mutate: s => s.replace('Row({ space: this.compactHeader ? 8 : 10 })', 'Row({ space: this.compactHeader ? 4 : 10 })'),
+      expect: /标题簇 gap 回退/
+    },
+    {
+      name: 'R7-5 #15 头部内距被压到 8',
+      mutate: s => s.replace('left: 20, right: 28',
+        'left: this.compactHeader ? 8 : 20, right: this.compactHeader ? 8 : 28'),
+      expect: /会话头内距回退/
+    },
+    {
+      name: 'R7-5 #15 工具组 margin 回退 16',
+      mutate: s => s.replace('        .margin({ left: 10 })\n      }\n      // 空白会话走 .headerBlank',
+        '        .margin({ left: this.compactHeader ? 16 : 10 })\n      }\n      // 空白会话走 .headerBlank'),
+      expect: /margin-left 回退/
+    },
+    {
+      name: 'R7-5 #15 页签行内距回退',
+      mutate: s => s.replace(".key('desktopConversationTabs').height(25).width('100%').padding({ left: 28 })",
+        ".key('desktopConversationTabs').height(25).width('100%').padding({ left: this.compactHeader ? 8 : 28 })"),
+      expect: /页签行内距回退/
+    },
+    {
+      name: 'R7-5 #15 断点回退 500',
+      mutate: s => s.replace('this.compactHeader = this.paneWidth <= 460;', 'this.compactHeader = this.paneWidth < 500;'),
+      expect: /窄宽断点回退/
+    },
+    {
+      name: 'R7-5 #15 预设胶囊 maxWidth 回退',
+      mutate: s => s.replace('.constraintSize({ maxWidth: this.compactHeader ? 85 : 180 })', '.constraintSize({ maxWidth: 180 })'),
+      expect: /预设胶囊窄宽 maxWidth 回退/
+    },
+    {
+      name: 'R9-4 transcript 增量检查点回退',
+      mutate: s => s.replace('desktopTranscriptRowsIncremental(this.transcriptRowsState',
+        'desktopTranscriptRowsLegacy(this.transcriptRowsState'),
+      expect: /transcript 增量检查点被回退/
+    },
+    {
+      name: '材质调用回退',
+      mutate: s => s.replace('const material = dialogMaterial();', 'const material = undefined;'),
+      expect: /dialogMaterial\(\) 材质调用被删\/改/
     }
   ];
 

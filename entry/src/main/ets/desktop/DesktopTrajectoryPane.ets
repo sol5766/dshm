@@ -544,7 +544,7 @@ export struct DesktopTrajectoryPane {
         // 悬停指示线（拖动时不画，和 WebUI 一致）。
         if (this.hoverAt >= 0 && this.dragAnchor < 0) {
           Row().width(0.5).height(50).position({ x: this.hoverAt * this.trackWidth, y: 0 })
-            .backgroundColor($r('sys.color.brand')).opacity(0.4).hitTestBehavior(HitTestMode.None)
+            .backgroundColor($r('app.color.desktop_state_business_primary')).opacity(0.4).hitTestBehavior(HitTestMode.None)
         }
       }
     }.width('100%').height(50)

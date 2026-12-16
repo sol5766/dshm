@@ -111,8 +111,8 @@ const CHECKS = [
     message: 'DesktopMarketFactRow：链接值必须可点击打开外链并用 link 语义色（.link）',
     verify: (s) => {
       const f = s.fact;
-      return hasAll(f, ['openExternalUrl(this.factValue)', 'fontColor($r(\'sys.color.font_emphasize\'))',
-        '.accessibilityText(this.factValue)']);
+      return hasAll(f, ['openExternalUrl(this.factValue)', 'fontColor($r(\'app.color.desktop_state_business_primary\'))',
+        'TextDecorationType.Underline', '.accessibilityText(this.factValue)']);
     },
     file: 'fact', from: 'openExternalUrl(this.factValue)', to: 'void this.factValue'
   },

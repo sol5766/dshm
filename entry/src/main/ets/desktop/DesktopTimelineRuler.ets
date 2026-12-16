@@ -579,7 +579,7 @@ export struct DesktopTimelineRuler {
           .position({ x: 0, y: Math.max(0, tick.position - 7) }).hitTestBehavior(HitTestMode.None)
       }, (tick: DesktopTimelineRulerTick): string => String(tick.time) + ':' + tick.position + ':' + tick.major)
       Text(this.clockText(this.anchor)).width(RULER_WIDTH - 5).textAlign(TextAlign.End).fontSize(9)
-        .fontColor($r('sys.color.brand')).position({ x: 0, y: 2 }).hitTestBehavior(HitTestMode.None)
+        .fontColor($r('app.color.desktop_state_business_primary')).position({ x: 0, y: 2 }).hitTestBehavior(HitTestMode.None)
       ForEach(this.blocks, (block: DesktopTimelineRulerBlock): void => { this.Block(block) },
         (block: DesktopTimelineRulerBlock): string => block.report.id + ':' + block.top + ':' + block.height + ':' +
           this.columnWidth(block.report.level) + ':' + (block.report.progress[0] ?? ''))

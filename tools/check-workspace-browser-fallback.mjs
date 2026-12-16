@@ -31,11 +31,21 @@ function invariant(ok, message) {
   if (!ok) throw new Error(message)
 }
 
+const phoneStrings = JSON.parse(readFileSync(resolve(ROOT, 'phone/src/main/resources/base/element/string.json'), 'utf8')).string
+const phoneStringsEn = JSON.parse(readFileSync(resolve(ROOT, 'phone/src/main/resources/en_US/element/string.json'), 'utf8')).string
+
 function checkShell(path, source) {
-  const label = path === SHELLS[0] ? rootLabel : "'应用下载目录'"
+  /* entry 与 phone 走资源本地化；tablet 壳暂保留字面量（不在本轮独占范围）。 */
+  const label = path === SHELLS[2] ? "'应用下载目录'" : rootLabel
   if (path === SHELLS[0]) {
     invariant(entryStrings.some(row => row.name === 'desktop_webapp_root_downloads' && row.value === '应用下载目录'),
       '应用下载根基础语言资源缺失或错误')
+  }
+  if (path === SHELLS[1]) {
+    invariant(phoneStrings.some(row => row.name === 'desktop_webapp_root_downloads' && row.value === '应用下载目录'),
+      'phone 应用下载根基础语言资源缺失或错误')
+    invariant(phoneStringsEn.some(row => row.name === 'desktop_webapp_root_downloads' && row.value === 'App download folder'),
+      'phone 应用下载根英文资源缺失或错误')
   }
   const required = [
     ['浏览器结果类型', 'interface WorkspaceBrowserPickResult'],

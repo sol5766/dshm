@@ -216,7 +216,7 @@ export struct DesktopVoiceSettingsPreparation {
       if ((this.provider?.preparation.totalBytes ?? 0) > 0) {
         Progress({ value: Math.min(this.provider?.preparation.completedBytes ?? 0, this.provider?.preparation.totalBytes ?? 0),
           total: this.provider?.preparation.totalBytes ?? 1, type: ProgressType.Linear })
-          .width('100%').color($r('sys.color.brand')).key('desktopVoiceDownloadProgress-' + (this.provider?.id ?? ''))
+          .width('100%').color($r('app.color.desktop_state_business_primary')).key('desktopVoiceDownloadProgress-' + (this.provider?.id ?? ''))
         Text($r('app.string.desktop_voice_download_bytes',
           ((this.provider?.preparation.completedBytes ?? 0) / 1000000).toFixed(1),
           ((this.provider?.preparation.totalBytes ?? 0) / 1000000).toFixed(1)))

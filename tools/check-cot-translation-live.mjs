@@ -53,7 +53,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync,
+  rmdirSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -294,23 +295,38 @@ function buildStage(stage, runnerSource) {
   for (const name of PEER_ALIAS) {
     const target = join(CORE, 'node_modules', '@deepseek-ai', name);
     if (!existsSync(target)) continue;
-    try {
-      symlinkSync(target, join(nm, name), 'dir');
-    } catch {
-      cpSync(target, join(nm, name), { recursive: true });
-    }
+    linkOrCopy(target, join(nm, name));
   }
   const topNM = join(CORE, 'node_modules');
   for (const name of ['zod']) {
     const target = join(topNM, name);
-    if (existsSync(target)) {
-      try {
-        symlinkSync(target, join(stage, 'node_modules', name), 'dir');
-      } catch { /* 已有就跳过 */ }
-    }
+    if (existsSync(target)) linkOrCopy(target, join(stage, 'node_modules', name));
   }
   writeFileSync(join(stage, 'package.json'), JSON.stringify({ type: 'module' }), 'utf8');
   writeFileSync(join(stage, 'runner.mjs'), runnerSource, 'utf8');
+}
+
+/**
+ * 优先建符号链接（Windows 用 junction，免管理员权限）；不可用时复制。
+ * Windows 上 symlinkSync 在无权限时可能先留下链接再抛 EPERM，先清理残留再复制，
+ * 否则 cpSync 会把同源的已存在链接判成 src/dest 相同（ERR_FS_CP_EINVAL）。
+ */
+function linkOrCopy(target, dest) {
+  try {
+    symlinkSync(target, dest, process.platform === 'win32' ? 'junction' : 'dir');
+    return;
+  } catch { /* 无权限或平台不支持：清理残留后复制 */ }
+  try {
+    if (lstatSync(dest).isSymbolicLink()) unlinkSync(dest);
+    else if (lstatSync(dest).isDirectory()) rmSync(dest, { recursive: true, force: true });
+    else unlinkSync(dest);
+  } catch { /* 还没建出链接 */ }
+  try {
+    cpSync(target, dest, { recursive: true });
+  } catch (e) {
+    try { rmdirSync(dest, { recursive: true }); } catch { /* 无残留 */ }
+    cpSync(target, dest, { recursive: true });
+  }
 }
 
 function main() {

@@ -907,6 +907,146 @@
     {
       "name": "settings_recommendation_hint",
       "value": "Shows recommendation cards below answers based on your personalized DSH needs"
+    },
+    {
+      "name": "desktop_webapp_root_downloads",
+      "value": "App download folder"
+    },
+    {
+      "name": "desktop_webapp_root_downloads_unavailable",
+      "value": "App download folder unavailable: %s"
+    },
+    {
+      "name": "desktop_webapp_root_sandbox",
+      "value": "App sandbox"
+    },
+    {
+      "name": "desktop_webapp_list_dir_failed",
+      "value": "Couldn't read the folder: %s"
+    },
+    {
+      "name": "desktop_webapp_at_root",
+      "value": "Already at the top of the accessible range."
+    },
+    {
+      "name": "desktop_webapp_create_dir_failed",
+      "value": "Couldn't create the folder: %s"
+    },
+    {
+      "name": "desktop_webapp_pick_workspace",
+      "value": "Choose workspace"
+    },
+    {
+      "name": "desktop_webapp_api_no_folder_picker",
+      "value": "This system API %s has no arbitrary folder picker. Below is the range of folders this app can actually read and write; open or create a subfolder, then use it."
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "desktop_common_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "desktop_webapp_share_title",
+      "value": "DSHM answer"
+    },
+    {
+      "name": "desktop_webapp_open_browser_title",
+      "value": "Open in an external browser?"
+    },
+    {
+      "name": "desktop_webapp_open_action",
+      "value": "Open"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_title",
+      "value": "Couldn't open the external browser"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_message",
+      "value": "The system didn't accept this link. Make sure a browser is installed.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_title",
+      "value": "Preview wasn't accepted"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_message",
+      "value": "The system couldn't open a preview window for this file.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_error_main_resource",
+      "value": "Failed to load the main resource: %s"
+    },
+    {
+      "name": "desktop_webapp_error_token_rejected",
+      "value": "The Host rejected this token (401). The core may have restarted; try again."
+    },
+    {
+      "name": "desktop_webapp_error_http_status",
+      "value": "The Host returned HTTP %d"
+    },
+    {
+      "name": "desktop_cloud_login",
+      "value": "Sign in with HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_confirm",
+      "value": "Sign in with your HUAWEI ID to sync conversations, attachments, and the plugin list. If needed, the system opens its sign-in or authorization page and returns you to this app. The app also asks to show your nickname, masked phone number, or masked email address. You can cancel."
+    },
+    {
+      "name": "desktop_cloud_login_submit",
+      "value": "Sign in"
+    },
+    {
+      "name": "desktop_cloud_login_done",
+      "value": "Signed in with HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_failed",
+      "value": "HUAWEI ID sign-in failed"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "Got it"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "The page renderer exited unexpectedly (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "Couldn't open the local core page"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "Enable background continuation?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "Disable background continuation?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "When you next switch to the background, running sessions can request a system data transfer task. The system may show a notification."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "When you next switch to the background, no system data transfer task will be requested; replies may pause or stop."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "Turn on"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Turn off"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "Block screenshots and screen recording of sessions so session content cannot be captured"
     }
   ]
 }

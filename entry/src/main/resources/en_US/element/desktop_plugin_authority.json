@@ -2,6 +2,7 @@
   "string": [
     { "name": "desktop_plugin_authority_loading", "value": "Reading plugins…" },
     { "name": "desktop_plugin_authority_error", "value": "Could not read all plugins, possibly due to a network problem" },
+    { "name": "desktop_plugin_refresh_error", "value": "Refresh failed. Please try again." },
     { "name": "desktop_plugin_authority_unavailable", "value": "This deployment runs without a manageable profile, so plugins cannot be installed or switched here." },
     { "name": "desktop_plugin_authority_retry", "value": "Retry" }
   ]

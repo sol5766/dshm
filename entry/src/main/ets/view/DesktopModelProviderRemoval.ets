@@ -104,6 +104,7 @@ export struct DesktopModelProviderRemoval {
   @State private busy: boolean = false;
   @State @Watch('problemChanged') private problem: ResourceStr = '';
   @State private confirmHovered: boolean = false;
+  @State private cancelHovered: boolean = false;
   @State private closeHovered: boolean = false;
   private active: boolean = false;
   private finished: boolean = false;
@@ -265,9 +266,14 @@ export struct DesktopModelProviderRemoval {
         }
       }.width('100%').padding({ left: 24, right: 24, top: 8 })
       Row({ space: 8 }) {
-        Button($r('app.string.desktop_model_provider_removal_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
+        Button($r('app.string.desktop_model_provider_removal_cancel'),
+          { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopModelProviderRemovalCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
+          .backgroundColor(this.cancelHovered && !this.busy ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .fontColor($r('sys.color.font_primary'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
         // WebUI `.deleteConfirm`（ModelsSection.module.css:147-162）：outline 变体，描边/文字
         // state-error-primary，悬停底 interactive-bg-hover-danger（desktop_surface_hover_danger）。

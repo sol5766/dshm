@@ -112,7 +112,7 @@ export struct DesktopRemoteConnection {
     Text(this.statusProblem()).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary'))
       .key('desktopRemoteConnectionStatusError').width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 }).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.desktop_error_background'))
+      .backgroundColor($r('app.color.desktop_state_error_background_strong'))
     if (this.view.statusError === 'load' || this.view.statusError === 'status') {
       this.OutlineButton($r('app.string.desktop_remote_connection_retry'), 'desktopRemoteConnectionRetry', true,
         (): void => { this.model?.reload(); })

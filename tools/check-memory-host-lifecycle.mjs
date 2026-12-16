@@ -16,6 +16,8 @@ function host(text, initial, failures = {}) {
   const end = text.indexOf('\n/**', start);
   assert.ok(start >= 0 && end > start);
   const files = new Map(initial === undefined ? [] : [[usagePath, Buffer.from(initial)]]);
+  /* 宿主在 HarmonyOS 上产出 POSIX 路径；Windows 上 path.join 会带反斜杠，mock fs 键统一归一化。 */
+  const norm = p => String(p).replace(/\\/g, '/');
   const timeouts = [];
   const intervals = [];
   const logs = [];
@@ -34,14 +36,15 @@ function host(text, initial, failures = {}) {
     setInterval: (fn, ms) => { intervals.push({ fn, ms }); return { unref() {} }; },
     fs: {
       constants: { W_OK: 2 }, accessSync() {},
-      existsSync: p => files.has(p),
+      existsSync: p => files.has(norm(p)),
       lstatSync() { throw new Error('ENOENT'); },
       readFileSync: (p, encoding) => {
-        assert.notEqual(p, usagePath, 'ledger must not be read as one allocation');
-        if (!files.has(p)) throw new Error('ENOENT');
-        return encoding ? files.get(p).toString(encoding) : files.get(p);
+        const key = norm(p);
+        assert.notEqual(key, usagePath, 'ledger must not be read as one allocation');
+        if (!files.has(key)) throw new Error('ENOENT');
+        return encoding ? files.get(key).toString(encoding) : files.get(key);
       },
-      openSync: p => { assert.equal(p, usagePath); return p; },
+      openSync: p => { assert.equal(norm(p), usagePath); return norm(p); },
       fstatSync: fd => ({ size: files.get(fd).length }),
       readSync: (fd, buffer, offset, length, position) => {
         reads.push(length);
@@ -51,14 +54,20 @@ function host(text, initial, failures = {}) {
       },
       closeSync() { closed++; },
       writeFileSync: (p, body) => {
-        if (failures.write && p === usagePath + '.tmp') throw new Error('write failure');
-        files.set(p, Buffer.from(body));
+        const key = norm(p);
+        if (failures.write && key === usagePath + '.tmp') throw new Error('write failure');
+        files.set(key, Buffer.from(body));
       },
-      appendFileSync: (p, body) => files.set(p, Buffer.concat([files.get(p) || Buffer.alloc(0), Buffer.from(body)])),
+      appendFileSync: (p, body) => {
+        const key = norm(p);
+        files.set(key, Buffer.concat([files.get(key) || Buffer.alloc(0), Buffer.from(body)]));
+      },
       renameSync: (from, to) => {
-        if (failures.rename && to === usagePath) throw new Error('rename failure');
-        files.set(to, files.get(from));
-        files.delete(from);
+        const fromKey = norm(from);
+        const toKey = norm(to);
+        if (failures.rename && toKey === usagePath) throw new Error('rename failure');
+        files.set(toKey, files.get(fromKey));
+        files.delete(fromKey);
       },
     },
   };

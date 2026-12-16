@@ -9598,7 +9598,7 @@
     },
     {
       "name": "desktop_plugin_install_guide_safety",
-      "value": "请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DeepSeek Harness，或读取和泄露你的数据。"
+      "value": "请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DSHM，或读取和泄露你的数据。"
     },
     {
       "name": "desktop_plugin_install_upgrade_notice",

@@ -89,6 +89,10 @@
       "value": "无法读取此索引"
     },
     {
+      "name": "desktop_plugin_discover_invalid",
+      "value": "此索引的格式无效"
+    },
+    {
       "name": "desktop_plugin_discover_manage_sources",
       "value": "管理索引源…"
     },

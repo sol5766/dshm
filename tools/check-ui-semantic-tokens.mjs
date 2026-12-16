@@ -87,6 +87,68 @@ const EXPECTED = [
     'design-platform.css:290,445 state-done-primary（亮 static-violet-600 rgb(124,58,237) = #7C3AED / 暗 static-violet-400 rgb(167,139,250) = #A78BFA；timeline.css:48 层级 2）'],
   ['desktop_chart_messages', '#4D93F8', '#4D93F8',
     'design-platform.css:226,381 chart-messages = static-blue-450（:13,:99 rgb(77,147,248) = #4D93F8，亮暗同值；timeline.css:44,46 层级 0 与缺省）'],
+  // 第 9 轮任务 1（插件 follow-up 视觉/深色）：
+  // PluginManagerPage.module.css:1418-1426 .approval 边框 color-mix(state-warn-primary 40%, transparent) = #66F59E0B（亮暗同值）。
+  ['desktop_state_warn_border', '#66F59E0B', '#66F59E0B',
+    'PluginManagerPage.module.css:1423 .approval border 0.5px color-mix(state-warn-primary #F59E0B 40%, transparent) = #66F59E0B（亮暗同值）'],
+  // PluginManagerPage.module.css:407-420 .card[data-plugin-highlight] 2px ring color-mix(business-primary 40%, transparent)。
+  ['desktop_state_business_border', '#664176E6', '#667AAAFF',
+    'PluginManagerPage.module.css:414,425 高亮环 color-mix(state-business-primary 40%, transparent)（亮 #4176E6 40% = #664176E6 / 暗 #7AAAFF 40% = #667AAAFF）'],
+  // DetailDocument.module.css:23-63 / DiscoverSection.module.css 骨架 = --dsw-alias-bg-skeleton：亮 rgba(0,0,0,.04) / 暗 rgba(255,255,255,.08)。
+  ['desktop_skeleton_fill', '#0A0A0A0A', '#14FFFFFF',
+    'design-platform.css bg-skeleton：亮 rgba(0,0,0,.04) = #0A0A0A0A / 暗 rgba(255,255,255,.08) = #14FFFFFF；DetailDocument/Discover 骨架条'],
+  // 第 9 轮任务 9（时间轴混色/主按钮/旧错误色令牌收口）：
+  // design-platform.css:291,446 state-error-primary（亮 red-600 #EC1313 / 暗 red-400 #F25A5A），
+  // 旧 workspace_status_error 令牌值偏离真源，改为语义错误色以对齐全部既有调用点。
+  ['workspace_status_error', '#EC1313', '#F25A5A',
+    'design-platform.css:291,446 state-error-primary（亮 red-600 rgb(236,19,19) = #EC1313 / 暗 red-400 rgb(242,90,90) = #F25A5A）；timeline.css:69 / VoiceInput.module.css:16 错误色'],
+  // timeline.css:27 color-mix(state-success-primary 70%, label-primary)：
+  // 亮 70% #22C55E + 30% #0F1115 = #1C8F48 / 暗 70% #22C55E + 30% #F9FAFB = #62D58D。
+  ['desktop_timeline_done_status', '#1C8F48', '#62D58D',
+    'timeline.css:27 [data-status=done] color-mix(state-success-primary #22C55E 70%, label-primary #0F1115/#F9FAFB) = #1C8F48/#62D58D'],
+  // timeline.css:99 blocked 条纹 color-mix(label-secondary 22%, bg-base)：
+  // 亮 22% #61666B + 78% #FFFFFF = #DCDDDE / 暗 22% #CFD3D6 + 78% #151517 = #3E3F41。
+  ['desktop_timeline_blocked_stripe', '#DCDDDE', '#3E3F41',
+    'timeline.css:99 repeating-linear-gradient blocked color-mix(label-secondary #61666B/#CFD3D6 22%, bg-base #FFFFFF/#151517) = #DCDDDE/#3E3F41'],
+  // timeline.css:88 .timeline-overview background color-mix(var(--timeline-status) 3%, bg-base)。
+  ['desktop_timeline_overview_active_background', '#F9FBFE', '#18191E',
+    'timeline.css:88 overview 3% state-business-primary(#4176E6/#7AAAFF) + 97% bg-base(#FFFFFF/#151517) = #F9FBFE/#18191E'],
+  ['desktop_timeline_overview_done_background', '#F8FDFA', '#151A19',
+    'timeline.css:88 overview 3% state-success-primary(#22C55E) + 97% bg-base(#FFFFFF/#151517) = #F8FDFA/#151A19'],
+  ['desktop_timeline_overview_blocked_background', '#FFFCF8', '#1C1917',
+    'timeline.css:88 overview 3% state-warn-primary(#F59E0B) + 97% bg-base(#FFFFFF/#151517) = #FFFCF8/#1C1917'],
+  ['desktop_timeline_overview_neutral_background', '#FAFAFB', '#1B1B1D',
+    'timeline.css:88 overview 3% label-secondary(#61666B/#CFD3D6) + 97% bg-base(#FFFFFF/#151517) = #FAFAFB/#1B1B1D'],
+  // timeline.css:266-269 .timeline-report-link：6% 等级底 / 30% 等级描边（与 border-l1 混色）。
+  ['desktop_timeline_report_level0_background', '#F4F9FF', '#181D25',
+    'timeline.css:266 report-link 6% chart-messages(#4D93F8) + 94% bg-base = #F4F9FF/#181D25'],
+  ['desktop_timeline_report_level1_background', '#F2FCF5', '#16201B',
+    'timeline.css:266 report-link 6% state-success-primary(#22C55E) + 94% bg-base = #F2FCF5/#16201B'],
+  ['desktop_timeline_report_level2_background', '#F7F3FE', '#1E1C25',
+    'timeline.css:266 report-link 6% state-done-primary(#7C3AED/#A78BFA) + 94% bg-base = #F7F3FE/#1E1C25'],
+  ['desktop_timeline_report_level3_background', '#FEF9F0', '#221D16',
+    'timeline.css:266 report-link 6% state-warn-primary(#F59E0B) + 94% bg-base = #FEF9F0/#221D16'],
+  ['desktop_timeline_report_level4_background', '#FEF1F1', '#22191B',
+    'timeline.css:266 report-link 6% state-error-primary(#EC1313/#F25A5A) + 94% bg-base = #FEF1F1/#22191B'],
+  ['desktop_timeline_report_level0_border', '#544787E3', '#5762A0F9',
+    'timeline.css:267 report-link border 30% chart-messages(#4D93F8) + 70% border-l1(rgba(0,0,0,.04)/rgba(255,255,255,.06)) = #544787E3/#5762A0F9'],
+  ['desktop_timeline_report_level1_border', '#541FB456', '#573DCC71',
+    'timeline.css:267 report-link border 30% state-success-primary(#22C55E) + 70% border-l1 = #541FB456/#573DCC71'],
+  ['desktop_timeline_report_level2_border', '#547235D9', '#57B299FB',
+    'timeline.css:267 report-link border 30% state-done-primary(#7C3AED/#A78BFA) + 70% border-l1 = #547235D9/#57B299FB'],
+  ['desktop_timeline_report_level3_border', '#54E0910A', '#57F6AA28',
+    'timeline.css:267 report-link border 30% state-warn-primary(#F59E0B) + 70% border-l1 = #54E0910A/#57F6AA28'],
+  ['desktop_timeline_report_level4_border', '#54D81111', '#57F46E6E',
+    'timeline.css:267 report-link border 30% state-error-primary(#EC1313/#F25A5A) + 70% border-l1 = #54D81111/#57F46E6E'],
+  // timeline.css:127-133 .timeline-priority-badge background color-mix(currentColor 8%, transparent)。
+  ['desktop_timeline_priority_error_background', '#14EC1313', '#14F25A5A',
+    'timeline.css:131 priority P0 8% state-error-primary(#EC1313/#F25A5A) = #14EC1313/#14F25A5A'],
+  ['desktop_timeline_priority_warn_background', '#14F59E0B', '#14F59E0B',
+    'timeline.css:131 priority P1 8% state-warn-primary(#F59E0B) = #14F59E0B（亮暗同值）'],
+  ['desktop_timeline_priority_business_background', '#144176E6', '#147AAAFF',
+    'timeline.css:131 priority P2 8% state-business-primary(#4176E6/#7AAAFF) = #144176E6/#147AAAFF'],
+  ['desktop_timeline_priority_secondary_background', '#1461666B', '#14CFD3D6',
+    'timeline.css:131 priority P3 8% label-secondary(#61666B/#CFD3D6) = #1461666B/#14CFD3D6'],
 ];
 
 function read(rel) {
@@ -330,6 +392,32 @@ if (process.argv.includes('--self-test')) {
     ['baseColor', (t) => dropColor(t, 'desktop_chart_messages'), /base desktop_chart_messages.*缺失/],
     ['darkColor', (t) => dropColor(t, 'desktop_chart_messages'), /dark desktop_chart_messages.*缺失/],
     ['darkSurface', (t) => addColor(t, 'desktop_chart_messages', '#4D93F8'), /dark desktop_chart_messages 同时在/],
+    // 第 9 轮任务 1：插件 follow-up 令牌（warn 40% 边框 / 高亮环 / 骨架底）错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_state_warn_border', '#66F59E0C'), /base desktop_state_warn_border/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_warn_border', '#66F59E0C'), /dark desktop_state_warn_border/],
+    ['baseColor', (t) => dropColor(t, 'desktop_state_warn_border'), /base desktop_state_warn_border.*缺失/],
+    ['baseColor', (t) => setColor(t, 'desktop_state_business_border', '#664176E7'), /base desktop_state_business_border/],
+    ['darkColor', (t) => setColor(t, 'desktop_state_business_border', '#667AAAFC'), /dark desktop_state_business_border/],
+    ['darkColor', (t) => dropColor(t, 'desktop_state_business_border'), /dark desktop_state_business_border.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_state_business_border', '#664176E6'), /base desktop_state_business_border 同时在/],
+    ['baseColor', (t) => setColor(t, 'desktop_skeleton_fill', '#0B0A0A0A'), /base desktop_skeleton_fill/],
+    ['darkColor', (t) => setColor(t, 'desktop_skeleton_fill', '#0FFFFFFF'), /dark desktop_skeleton_fill/],
+    ['darkColor', (t) => dropColor(t, 'desktop_skeleton_fill'), /dark desktop_skeleton_fill.*缺失/],
+    // 第 9 轮任务 9：旧错误色语义值 + 时间轴 3%/6%/30%/8%/22%/70% 混色令牌
+    ['baseColor', (t) => setColor(t, 'workspace_status_error', '#B33232'), /base workspace_status_error/],
+    ['darkColor', (t) => setColor(t, 'workspace_status_error', '#FF9794'), /dark workspace_status_error/],
+    ['baseColor', (t) => setColor(t, 'desktop_timeline_done_status', '#1C8F49'), /base desktop_timeline_done_status/],
+    ['darkColor', (t) => setColor(t, 'desktop_timeline_done_status', '#63D58D'), /dark desktop_timeline_done_status/],
+    ['baseColor', (t) => setColor(t, 'desktop_timeline_blocked_stripe', '#ECEEF0'), /base desktop_timeline_blocked_stripe/],
+    ['darkColor', (t) => dropColor(t, 'desktop_timeline_blocked_stripe'), /dark desktop_timeline_blocked_stripe.*缺失/],
+    ['baseColor', (t) => setColor(t, 'desktop_timeline_overview_active_background', '#FFFFFF'), /base desktop_timeline_overview_active_background/],
+    ['darkColor', (t) => setColor(t, 'desktop_timeline_overview_neutral_background', '#151517'), /dark desktop_timeline_overview_neutral_background/],
+    ['baseColor', (t) => dropColor(t, 'desktop_timeline_overview_done_background'), /base desktop_timeline_overview_done_background.*缺失/],
+    ['baseColor', (t) => setColor(t, 'desktop_timeline_report_level2_background', '#FFFFFF'), /base desktop_timeline_report_level2_background/],
+    ['darkColor', (t) => setColor(t, 'desktop_timeline_report_level4_border', '#54D81111'), /dark desktop_timeline_report_level4_border/],
+    ['baseSurface', (t) => addColor(t, 'desktop_timeline_report_level0_border', '#544787E3'), /base desktop_timeline_report_level0_border 同时在/],
+    ['baseColor', (t) => setColor(t, 'desktop_timeline_priority_business_background', '#1A4176E6'), /base desktop_timeline_priority_business_background/],
+    ['darkColor', (t) => dropColor(t, 'desktop_timeline_priority_secondary_background'), /dark desktop_timeline_priority_secondary_background.*缺失/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

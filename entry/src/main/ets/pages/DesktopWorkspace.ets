@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { common } from '@kit.AbilityKit';
 import { ComponentContent, FrameCallback, LengthMetrics, curves, window } from '@kit.ArkUI';
 import { emitter, pasteboard } from '@kit.BasicServicesKit';
@@ -1061,11 +1062,12 @@ struct DesktopWorkspace {
   private workspaceRemovalDialog: number = -1;
   private workspaceRemovalVersion: number = 0;
   private workspaceRemovalCommitted: boolean = false;
-  @State private archiveNotice: DesktopArchiveNotice | undefined = undefined;
+  @State @Watch('onArchiveNoticeChanged') private archiveNotice: DesktopArchiveNotice | undefined = undefined;
   @State private archiveProblem: string = '';
   private archiveDialog: number = -1;
   private archiveDialogVersion: number = 0;
   private archiveNoticeTimer: number = -1;
+  private announcedArchiveNotice: string = '';
   @State private pinned: string[] = [];
   @State private unreadSessions: Map<string, DesktopUnreadSession> = new Map<string, DesktopUnreadSession>();
   @State private runningSidebarChildren: Map<string, number> = new Map<string, number>();
@@ -6990,6 +6992,37 @@ struct DesktopWorkspace {
     this.pauseArchiveNotice(false);
   }
 
+  private archiveNoticeText(notice: DesktopArchiveNotice): string {
+    return (notice.stopped ? this.menuLabels().archiveNoticeStopped : this.menuLabels().archiveNoticeArchived) +
+      (this.sessionRowActionAllowed(notice.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT) ?
+      this.menuLabels().archiveNoticeCanRestore : '');
+  }
+
+  /** 归档提示出现时单次播报（status）；同一文案不重播，消失后复位。 */
+  private onArchiveNoticeChanged(): void {
+    const notice = this.archiveNotice;
+    if (notice === undefined) {
+      this.announcedArchiveNotice = '';
+      return;
+    }
+    const message = this.archiveNoticeText(notice);
+    if (message === this.announcedArchiveNotice) { return; }
+    this.announcedArchiveNotice = message;
+    this.announceWorkspaceStatus(message, false);
+  }
+
+  private announceWorkspaceStatus(message: string, urgent: boolean): void {
+    if (message.length === 0) { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(urgent ? 'announceForAccessibility' :
+        'announceForAccessibilityNotInterrupt', context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = message;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   private pauseArchiveNotice(paused: boolean): void {
     if (this.archiveNoticeTimer !== -1) {
       clearTimeout(this.archiveNoticeTimer);
@@ -7008,13 +7041,12 @@ struct DesktopWorkspace {
   @Builder
   private ArchiveNoticeContent(notice: DesktopArchiveNotice) {
     Row({ space: 5 }) {
-      Text((notice.stopped ? this.menuLabels().archiveNoticeStopped : this.menuLabels().archiveNoticeArchived) +
-        (this.sessionRowActionAllowed(notice.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT) ?
-        this.menuLabels().archiveNoticeCanRestore : ''))
+      Text(this.archiveNoticeText(notice))
         .key('desktopArchiveNoticeText').fontSize(13).fontColor($r('sys.color.font_primary'))
       if (this.sessionRowActionAllowed(notice.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)) {
         Button(this.menuLabels().archiveUndo, { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveUndo')
           .height(30).padding({ left: 5, right: 5 }).enabled(!this.workspaceBusy)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onFocus((): void => this.pauseArchiveNotice(true)).onBlur((): void => this.pauseArchiveNotice(false))
           .onClick((): void => { this.restoreSession(notice.id); }).hoverEffect(HoverEffect.Auto)
       }
@@ -7024,6 +7056,7 @@ struct DesktopWorkspace {
         }
         Button(this.menuLabels().archiveNoticeFilter, { buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopArchiveNoticeFilter')
           .height(30).padding({ left: 5, right: 5 })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onFocus((): void => this.pauseArchiveNotice(true)).onBlur((): void => this.pauseArchiveNotice(false))
           .onClick((): void => {
             this.setArchiveFilter(DesktopArchiveFilter.ALL, notice.id);
@@ -11830,7 +11863,7 @@ struct DesktopWorkspace {
   private SidebarViewMenu() {
     Menu() {
       MenuItemGroup({ header: $r('app.string.desktop_sidebar_group_by') }) {
-        MenuItem({ content: $r('app.string.desktop_sidebar_group_workspace'), startIcon: $r('app.media.dsh_sidebar_workspace') })
+        MenuItem({ content: $r('app.string.desktop_sidebar_group_workspace'), startIcon: $r('app.media.dsh_sidebar_workspace_menu') })
           .key('desktopSidebarGroupWorkspace').selectIcon(true).selected(this.sidebarGrouping === DesktopSessionGrouping.WORKSPACE)
           .onChange((): void => { this.setSidebarGrouping(DesktopSessionGrouping.WORKSPACE); })
         MenuItem({ content: $r('app.string.desktop_sidebar_group_tree'), startIcon: $r('app.media.dsh_sidebar_tree') })
@@ -11849,13 +11882,13 @@ struct DesktopWorkspace {
           .onChange((): void => { this.setSidebarOrdering(DesktopSessionOrdering.UPDATED); })
       }
       MenuItemGroup({ header: $r('app.string.desktop_sidebar_filter_by') }) {
-        MenuItem({ content: $r('app.string.desktop_sidebar_filter_hidden'), startIcon: $r('app.media.dsh_session_archive_off_outline') })
+        MenuItem({ content: $r('app.string.desktop_sidebar_filter_hidden'), startIcon: $r('app.media.dsh_session_archive_off_outline_menu') })
           .key('desktopSidebarArchiveHide').selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.HIDE)
           .onChange((): void => { this.setArchiveFilter(DesktopArchiveFilter.HIDE); })
-        MenuItem({ content: $r('app.string.desktop_sidebar_filter_all'), startIcon: $r('app.media.dsh_queue_queue_outline') })
+        MenuItem({ content: $r('app.string.desktop_sidebar_filter_all'), startIcon: $r('app.media.dsh_queue_queue_outline_menu') })
           .key('desktopSidebarArchiveAll').selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.ALL)
           .onChange((): void => { this.setArchiveFilter(DesktopArchiveFilter.ALL); })
-        MenuItem({ content: $r('app.string.desktop_sidebar_filter_only'), startIcon: $r('app.media.dsh_session_archive_check_outline') })
+        MenuItem({ content: $r('app.string.desktop_sidebar_filter_only'), startIcon: $r('app.media.dsh_session_archive_check_outline_menu') })
           .key('desktopSidebarArchiveOnly').selectIcon(true).selected(this.archiveFilter === DesktopArchiveFilter.ONLY)
           .onChange((): void => { this.setArchiveFilter(DesktopArchiveFilter.ONLY); })
       }
@@ -11888,6 +11921,7 @@ struct DesktopWorkspace {
         // WebUI WorkspaceBrowser.module.css:241-260 `.searchInput{font-size:13;line-height:18}`。
         .key('desktopWorkspaceSearch').id('desktopWorkspaceSearch').height(28).layoutWeight(1).fontSize(13).maxLength(500)
         .padding(0).backgroundColor(Color.Transparent)
+        .accessibilityText($r('app.string.desktop_workspace_search_placeholder'))
         .onChange((value: string): void => { this.query = desktopWorkspaceSearchQuery(value); })
         .onBlur((): void => { if (this.searchOpen && !this.query.trim()) { this.closeSearch(); } })
         .onKeyEvent((event: KeyEvent): boolean => {
@@ -13842,7 +13876,7 @@ struct DesktopWorkspace {
     }.key(key).width('100%').constraintSize({ minHeight: 56, maxWidth: 380 })
       .padding({ left: 20, right: 20, top: 14, bottom: 14 })
       .border({ width: 0.5, radius: 20, color: $r('app.color.desktop_dock_guide_border') })
-      .backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false)
+      .backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilityText(title).accessibilityDescription(description).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
@@ -13887,7 +13921,7 @@ struct DesktopWorkspace {
         }.key('desktopDockGuideMore-' + index).width('100%').constraintSize({ minHeight: 56, maxWidth: 380 })
           .padding({ left: 20, right: 20, top: 14, bottom: 14 })
           .border({ width: 0.5, radius: 20, color: $r('app.color.desktop_dock_guide_border') })
-          .backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false)
+          .backgroundColor($r('app.color.desktop_dock_guide_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_plugin_entry_more_tools'))
           .bindMenu(this.dockGuideMoreItems(index, guideId),
             desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
@@ -14132,7 +14166,7 @@ struct DesktopWorkspace {
           .constraintSize({ minHeight: $$.title.length > 0 ? 116 : 84 })
           .padding({ left: 16, right: 16, top: 8, bottom: 8 })
           .border({ width: 1, radius: 28, style: BorderStyle.Dashed, color: $r('app.color.desktop_workspace_landing_border') })
-          .backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false)
+          .backgroundColor($r('app.color.desktop_workspace_landing_fill')).focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_workspace_landing_prompt'))
           .enabled((this.ready || this.workspacePickerLoading()) && !this.creating && !this.workspaceBusy)
           .onClick((event: ClickEvent): void => {

@@ -470,11 +470,11 @@ export struct DesktopJobsControl {
 
   private dot(job: DesktopJob): ResourceColor {
     const state = jobDotState(job.status);
-    if (state === JobDot.ONGOING) { return $r('sys.color.brand'); }
+    if (state === JobDot.ONGOING) { return $r('sys.color.font_tertiary'); }
     // JobActivityViews.tsx:19-30：failed 与非零 exitCode 的 completed 均为 failed，
     // ActivityStatusIcon.module.css:15-17 取 --dsw-alias-state-error-primary。
     if (state === JobDot.ERROR || (job.exitCode ?? 0) !== 0) { return $r('app.color.desktop_state_error_primary'); }
-    if (state === JobDot.WARNING) { return $r('sys.color.warning'); }
+    if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }
     return $r('app.color.desktop_diff_add_count');
   }
 

@@ -77,12 +77,12 @@ import { DesktopUserMessageActions, desktopUserSlotBubbleNodeId,
 import { desktopMessageReveal } from './DesktopMessageReveal';
 import type { DesktopMessageReveal } from './DesktopMessageReveal';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
-import { desktopTranscriptItemHasReasoningBlocks, desktopTranscriptItemIsResponse, desktopTranscriptRows }
-  from './DesktopTranscriptPresentation';
+import { desktopTranscriptItemHasReasoningBlocks, desktopTranscriptItemIsResponse,
+  desktopTranscriptRowsIncremental } from './DesktopTranscriptPresentation';
 import { DesktopTranscriptListSource } from './DesktopTranscriptListSource';
 import type { DesktopTranscriptListItem } from './DesktopTranscriptListSource';
-import type { DesktopTranscriptDisclosure, DesktopTranscriptPolicy, DesktopTranscriptRow, DesktopTranscriptTurn }
-  from './DesktopTranscriptPresentation';
+import type { DesktopTranscriptDisclosure, DesktopTranscriptPolicy, DesktopTranscriptRow,
+  DesktopTranscriptRowsState, DesktopTranscriptTurn } from './DesktopTranscriptPresentation';
 import type { DesktopSubmissionEcho } from './DesktopSubmissionEcho';
 import { DesktopTrajectoryPane } from './DesktopTrajectoryPane';
 import { DesktopChatHistoryEdge, DesktopChatReturnToTail, desktopChatHistoryState } from './DesktopChatScrollControls';
@@ -203,6 +203,10 @@ const COMPOSER_SKIN_LACE_VISIBLE: number = 12;
 // WebUI 的 --dsh-chat-content-width 默认 748px；正文列宽与它取齐。
 const EMBEDDED_CONTENT_MAX: number = 748;
 const EMBEDDED_DOCK_MAX: number = 688;
+// WebUI Modal.module.css:70-96、TeamDisableConfirmation.module.css:15-20、Button.module.css:11-25：
+// 警告态弹层标题 16/24/500，正文与页脚按钮 14/22（按钮高 36、r12）。
+const TEAM_DIALOG_TITLE_LINE: number = 24;
+const TEAM_DIALOG_BODY_LINE: number = 22;
 let nextComposerFocusId: number = 0;
 const SESSION_PANEL_END: number = 8;
 const SESSION_PANEL_TOP: number = 12;
@@ -652,6 +656,7 @@ export struct DesktopConversationPane {
   private structureFlags: string = '';
   /** 上次投影的等价输入缓存：数组按引用重建但元素逐项相同（强制刷新）时跳过重投影。 */
   private transcriptProjection?: DesktopTranscriptProjectionCache;
+  private transcriptRowsState?: DesktopTranscriptRowsState;
   private nodeSeatRects: Map<string, DesktopNodeLaneRect> = new Map<string, DesktopNodeLaneRect>();
   private nodePublishPending: boolean = false;
   private beforeMotionTimer: number = -1;
@@ -1273,6 +1278,10 @@ export struct DesktopConversationPane {
   private announcedComposerNotice: string = '';
   @State private teamSaving: boolean = false;
   @State private teamProblem: ResourceStr = '';
+  /** WebUI Modal/Button hover 态（关闭钮/取消 outline/确认 primary 各自 interactive-bg-hover 与 primary-hover）。 */
+  @State private teamCloseHover: boolean = false;
+  @State private teamCancelHover: boolean = false;
+  @State private teamConfirmHover: boolean = false;
   private teamDialog: number = -1;
   private teamDialogOwner: string = '';
   private teamDialogVersion: number = 0;
@@ -1526,6 +1535,7 @@ export struct DesktopConversationPane {
       this.outlineTranscript = undefined;
       this.outlineProjection = undefined;
       this.transcriptOverrides.clear();
+      this.transcriptRowsState = undefined;
       this.structureValid = false;
       clearTimeout(this.historyCommitTimer);
       clearTimeout(this.historyProbeTimer);
@@ -2726,8 +2736,11 @@ export struct DesktopConversationPane {
       this.refreshMessageReveal();
       return;
     }
-    const projected = snapshot === undefined ? [] : desktopTranscriptRows(snapshot.transcript, snapshot.transcriptTurns,
-      snapshot.transcriptPolicy, this.transcriptOverrides, pending);
+    const projectedState = snapshot === undefined ? undefined :
+      desktopTranscriptRowsIncremental(this.transcriptRowsState, snapshot.transcript, snapshot.transcriptTurns,
+        snapshot.transcriptPolicy, this.transcriptOverrides, pending);
+    this.transcriptRowsState = projectedState;
+    const projected = projectedState === undefined ? [] : projectedState.rows;
     /*
      * 【2026-12-13】非开发者工具档不再过滤"只有改动、没有交付文件"的 artifacts 行。
      * 原版 WebUI 在同机 A/B 里（开发者工具**关**）照样显示
@@ -5127,29 +5140,66 @@ export struct DesktopConversationPane {
 
   @Builder
   private TeamDisableDialog(owner: string) {
-    Column({ space: 12 }) {
-      Row({ space: 10 }) {
-        Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_L).fontWeight(FontWeight.Medium).layoutWeight(1)
-        Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-        }.width(30).height(30).padding(0).accessibilityText(this.conversationCopy.close).enabled(!this.teamSaving)
+    // WebUI `TeamDisableConfirmation.tsx:59-74`（Modal tone="warning" + footer outline/primary）：
+    // Modal.module.css:70-151 —— 卡片底部 24、content↔footer gap 20、header 22/24/12、
+    // warning 标题 18 图标（state-warn-primary，顶距 3）与 16/24/500 标题 gap 8、关闭钮 28×28 r8、
+    // 标题到正文 12（warning 覆盖 `.header + .body { margin-top: 0 }`）、正文 14/22 secondary、
+    // footer 按钮高 36 r12（Button.module.css:11-25,36-66：outline 透明底 + 0.5 l3 描边、primary 主色填充）。
+    Column({ space: 20 }) {
+      Column({ space: 12 }) {
+        Row({ space: 8 }) {
+          Row({ space: 8 }) {
+            Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)
+              .margin({ top: 3 }).supportSvg2(true).draggable(false)
+              .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
+            Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_S).lineHeight(TEAM_DIALOG_TITLE_LINE)
+              .fontWeight(FontWeight.Medium).layoutWeight(1)
+          }.layoutWeight(1).alignItems(VerticalAlign.Top)
+          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
+              .draggable(false).accessibilityLevel('no')
+          }.width(28).height(28).padding(0).borderRadius(Radius.S)
+            .backgroundColor(this.teamCloseHover && !this.teamSaving ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .accessibilityText(this.conversationCopy.close).enabled(!this.teamSaving)
+            .hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamCloseHover = active; })
+            .focusOnTouch(false).focusBox(desktopFocusBox())
+            .onClick((): void => { this.dismissTeamDialog(); })
+        }.width('100%').alignItems(VerticalAlign.Center)
+        Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)
+          .fontColor($r('sys.color.font_secondary'))
+        Text(this.conversationCopy.disableTeamCost).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)
+          .fontColor($r('sys.color.font_secondary'))
+        if (this.teamProblem) { Text(this.teamProblem).key('desktopTeamDisableError').fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_state_error_primary')) }
+      }.width('100%').padding({ left: 24, right: 24, top: 22 }).alignItems(HorizontalAlign.Start)
+      Row({ space: 8 }) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text(this.conversationCopy.cancel).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)
+            .fontColor($r('sys.color.font_primary'))
+        }
+          .key('desktopTeamDisableCancel').defaultFocus(true)
+          .height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+          .backgroundColor(this.teamCancelHover && !this.teamSaving ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .enabled(!this.teamSaving).opacity(this.teamSaving ? 0.4 : 1)
+          .hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamCancelHover = active; })
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.dismissTeamDialog(); })
-      }.width('100%')
-      Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(22)
-      Text(this.conversationCopy.disableTeamCost).fontSize(Fs.SECONDARY).lineHeight(22)
-        .fontColor($r('sys.color.font_secondary'))
-      if (this.teamProblem) { Text(this.teamProblem).key('desktopTeamDisableError').fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_state_error_primary')) }
-      Row({ space: 8 }) {
-        Button(this.conversationCopy.cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopTeamDisableCancel').defaultFocus(true)
-          .enabled(!this.teamSaving).focusOnTouch(false).focusBox(desktopFocusBox())
-          .onClick((): void => { this.dismissTeamDialog(); })
-        Button(this.conversationCopy.confirmClose).key('desktopTeamDisableConfirm').enabled(!this.teamSaving)
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+          Text(this.conversationCopy.confirmClose).fontSize(Fs.SECONDARY).lineHeight(TEAM_DIALOG_BODY_LINE)
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        }
+          .key('desktopTeamDisableConfirm').enabled(!this.teamSaving)
+          .height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
+          .backgroundColor(this.teamConfirmHover && !this.teamSaving ?
+            $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary'))
+          .opacity(this.teamSaving ? 0.4 : 1)
+          .hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamConfirmHover = active; })
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { if (!this.teamSaving) { this.applyTeamMode(owner, false); } })
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.key('desktopTeamDisableDialog').width('100%').padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
+    }.key('desktopTeamDisableDialog').width('100%').padding({ bottom: 24 }).alignItems(HorizontalAlign.Start)
       .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
       .accessibilityText(this.conversationCopy.confirmDisableTeam)
       // 物理键盘 Escape 不会自动关闭 openCustomDialog（PITFALLS 20261216），根节点显式接共享判据。
@@ -5175,6 +5225,9 @@ export struct DesktopConversationPane {
             this.teamDialog = -1;
             this.teamDialogOwner = '';
             this.teamProblem = '';
+            this.teamCloseHover = false;
+            this.teamCancelHover = false;
+            this.teamConfirmHover = false;
             this.teamDialogVersion++;
           }
         }
@@ -5195,6 +5248,9 @@ export struct DesktopConversationPane {
     this.teamDialogOwner = '';
     this.teamDialogVersion++;
     this.teamProblem = '';
+    this.teamCloseHover = false;
+    this.teamCancelHover = false;
+    this.teamConfirmHover = false;
     if (dialog >= 0) { this.getUIContext().getPromptAction().closeCustomDialog(dialog); }
   }
 
@@ -5556,7 +5612,7 @@ export struct DesktopConversationPane {
     }
     // 页签行不是头部条带的独立一段，而是 .header 的 padding-left 20 之内的 .tabs padding-left 8
     // （ConversationRoot.module.css:29、:237）：文字落在 20 + 8 + 10 = 38，原生此前只补了 20。
-    .key('desktopConversationTabs').height(25).width('100%').padding({ left: this.compactHeader ? 8 : 28 })
+    .key('desktopConversationTabs').height(25).width('100%').padding({ left: 28 })
       // 唯一的那条 hairline：只在页签行渲染时由它画（.header 的 border-bottom，:30）。
       .border({ width: { bottom: this.showsViewTabs() ? 0.5 : 0 }, color: $r('app.color.desktop_chrome_divider') })
       // 页签行同属头部整域：让位时一并隐藏（占位保留），分隔线也不会多出一层；隐藏时禁用后代避免 Tab 落入。
@@ -7119,8 +7175,10 @@ export struct DesktopConversationPane {
   @Builder
   private ConversationContents() {
     Column() {
-      // WebUI 的标题行簇（ConversationRoot.module.css 的 .titleCluster）gap 是 10px，原生原先 8。
-      Row({ space: this.compactHeader ? 4 : 10 }) {
+      // WebUI 的标题行簇（ConversationRoot.module.css 的 .titleCluster）gap 固定 10px（原生原先窄宽压到 4）；
+      // 唯一的窄宽规则是 `@container (max-width: 460px) { .headerActions { gap: 8px } }`（:178-182），
+      // 原生用同一个 Row 间距承载标题↔预设动作组，因此只在 ≤460 时 10→8，其余内距/间距不随窄宽改写。
+      Row({ space: this.compactHeader ? 8 : 10 }) {
         if (this.snapshot?.subagent !== undefined) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
@@ -7263,14 +7321,16 @@ export struct DesktopConversationPane {
               this.conversationCopy.expandRightDock)
             .accessibilitySelected(this.rightDockOpen).onClick(this.onRightDock)
         }
-        // 外层 Row 的 gap 已占 10（紧凑 4），这里补齐到 WebUI 的 20，组内则统一 8。
-        .margin({ left: this.compactHeader ? 16 : 10 })
+        // 外层 Row 的 gap 固定 10（≤460 时 8，对应 .headerActions gap），这里补齐到 WebUI
+        // .headerUtilities 的 margin-left 20（ConversationRoot.module.css:184-190），组内统一 8。
+        .margin({ left: 10 })
       }
       // 空白会话走 .headerBlank：10 内边距 + 30 标题行 = 40，且不补下内边距、不画分隔线（同文件:38-45）。
       .width('100%').height(this.blankHeaderChrome() ? 40 : 50)
       .padding({
         top: 10, bottom: this.blankHeaderChrome() ? 0 : 10,
-        left: this.compactHeader ? 8 : 20, right: this.compactHeader ? 8 : 28
+        // WebUI .header 内距固定 `10px 28px 0 20px`（ConversationRoot.module.css:29），窄宽不压内距。
+        left: 20, right: 28
       })
       // WebUI 的 .header 带一条 0.5px 的 border-bottom（--dsw-alias-border-l3，ConversationRoot.module.css:30），
       // 但 `.header:where(:not(:has(.tabs)))` 之外的带子不画线（同文件:33-36），空白态 .headerBlank 直接
@@ -7281,7 +7341,8 @@ export struct DesktopConversationPane {
       })
       .onAreaChange((_, area: Area): void => {
         this.paneWidth = Number(area.width);
-        this.compactHeader = this.paneWidth < 500;
+        // WebUI 会话头唯一的窄宽断点是标题行容器 `@container (max-width: 460px)`（ConversationRoot.module.css:178）。
+        this.compactHeader = this.paneWidth <= 460;
       })
       // 整域替换（第五轮）：头部整域出现真实第三方注册、且这一层确实挂着时，原生标题行让位。
       // 用 Hidden 而不是 None —— 头部占位保留，量到的 conversationBodyTop 才不会塌，

@@ -10,8 +10,8 @@
 //   - StateDot.module.css:21-23 warning 态取 state-warn-primary；CordisRunRow.module.css:73 等文本警告取 state-warn-label。
 // 保留点说明：
 //   - 独占文件（其它第 5 轮任务）：DesktopFilesPane / DesktopPluginInstallDialog / DesktopPluginsPane / DesktopWorkspace。
-//   - 既有门禁 check-control-semantic-colors.mjs 钉住的符号：DesktopJobsControl warning 点、DesktopSkillToolRow stopped、
-//     DesktopSubagentsControl 团队失败点（该门禁不在本任务可改文件集，需 lead 后续同步）。
+//   - 既有门禁 check-control-semantic-colors.mjs 钉住的符号：DesktopSkillToolRow stopped（保留）；
+//     DesktopJobsControl warning 点与 DesktopSubagentsControl 团队失败点已在第 9 轮改取 desktop_state_warn_primary。
 //   - DesktopJobOutputText 的 state-warn-secondary（amber-400 #F7AD31）因只授权新增两枚令牌而暂留 sys.color.warning。
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -34,9 +34,9 @@ const ALLOWED_RETAINED = new Set([
   join(ETS_ROOT, 'desktop/DesktopPluginsPane.ets'),
   join(ETS_ROOT, 'pages/DesktopWorkspace.ets'),
   // 既有门禁钉住的保留点 / 未授权新增令牌的次色。
-  join(ETS_ROOT, 'desktop/DesktopJobsControl.ets'),
+  // R9：DesktopJobsControl warning 点与 DesktopSubagentsControl 团队失败点已改取
+  // desktop_state_warn_primary（StateDot/ActivityStatusIcon 真源），不再属于保留白名单。
   join(ETS_ROOT, 'desktop/DesktopSkillToolRow.ets'),
-  join(ETS_ROOT, 'desktop/DesktopSubagentsControl.ets'),
   join(ETS_ROOT, 'desktop/DesktopJobOutputText.ets'),
 ]);
 
@@ -117,11 +117,17 @@ function judge(texts) {
 
   // 保留点精确钉住，防止误删既有门禁依赖或次色语义。
   const jobs = texts[join(ETS_ROOT, 'desktop/DesktopJobsControl.ets')] ?? '';
-  if (count(jobs, W) !== 1) problems.push('\u2717 DesktopJobsControl 保留警告点应恰有 1 处 sys.color.warning');
+  if (count(jobs, W) !== 0) problems.push('\u2717 DesktopJobsControl 已迁移，不得残留 sys.color.warning');
+  if (!jobs.includes("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }")) {
+    problems.push('\u2717 DesktopJobsControl warning 圆点未取 desktop_state_warn_primary');
+  }
   const skill = texts[join(ETS_ROOT, 'desktop/DesktopSkillToolRow.ets')] ?? '';
   if (count(skill, W) !== 1) problems.push('\u2717 DesktopSkillToolRow stopped 保留点应恰有 1 处 sys.color.warning');
   const sub = texts[join(ETS_ROOT, 'desktop/DesktopSubagentsControl.ets')] ?? '';
-  if (count(sub, W) !== 1) problems.push('\u2717 DesktopSubagentsControl 团队失败点保留点应恰有 1 处 sys.color.warning');
+  if (count(sub, W) !== 0) problems.push('\u2717 DesktopSubagentsControl 已迁移，不得残留 sys.color.warning');
+  if (!sub.includes("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary'))")) {
+    problems.push('\u2717 DesktopSubagentsControl 团队失败圆点未取 desktop_state_warn_primary');
+  }
   if (!sub.includes("if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }")) {
     problems.push('\u2717 DesktopSubagentsControl blocked 圆点未取 desktop_state_warn_primary');
   }
@@ -221,8 +227,8 @@ if (process.argv.includes('--self-test')) {
     [K('desktop/DesktopRemoteConnection.ets'), (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })", '.border({ width: 0.5, color: $r(\'sys.color.font_tertiary\') })'), /DesktopRemoteConnection\.ets 钉点次数/],
     [K('desktop/DesktopInteractionPane.ets'), (t) => t.replace(": $r('app.color.desktop_state_warn_primary'))", ": $r('sys.color.warning'))"), /残留 sys\.color\.warning|DesktopInteractionPane\.ets 钉点次数/],
     [K('desktop/DesktopWorkbookPreview.ets'), (t) => t.replace(".fillColor($r('app.color.desktop_state_warn_label'))", ".fillColor($r('app.color.desktop_state_warn_primary'))"), /DesktopWorkbookPreview\.ets 钉点次数/],
-    [K('desktop/DesktopJobsControl.ets'), (t) => t.replace(W, "$r('app.color.desktop_state_warn_primary')"), /DesktopJobsControl 保留警告点/],
-    [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace(W, "$r('app.color.desktop_state_warn_primary')"), /DesktopSubagentsControl 团队失败点保留点/],
+    [K('desktop/DesktopJobsControl.ets'), (t) => t.replace("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }", "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /残留 sys\.color\.warning|warning 圆点/],
+    [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary'))", "Circle().width(7).height(7).fill($r('sys.color.warning'))"), /残留 sys\.color\.warning|团队失败圆点/],
     [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace("if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }", `if (this.task.blocked) { return ${W}; }`), /blocked 圆点|DesktopSubagentsControl 团队失败点保留点/],
     [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_primary')", W), /DesktopJobOutputText state-warn-primary 应恰映射/],
     [K('desktop/DesktopJobOutputText.ets'), (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_primary');"), /DesktopJobOutputText 次色保留点|桌面/],

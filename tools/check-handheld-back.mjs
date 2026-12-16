@@ -242,13 +242,17 @@ function nativeBehavior(src, code, ability) {
   const calls = [];
   const advance = f.advance;
   const names = ['onBackPress', 'onBackTickRequest', 'requestWebRootBack', 'consumeWebBack', 'finishWebBack', 'readWebVerdict'];
+  if (src.includes('consumeNativeOverlayBack')) names.push('consumeNativeOverlayBack');
   const Host = runInNewContext('(class { ' + names.map(name => method(src, name)).join('\n') + ' })', {
     setTimeout: f.context.setTimeout, clearTimeout: f.context.clearTimeout, Date: { now: () => f.model.at },
     hilog: { info() {}, warn() {} }, DOMAIN: 0, TAG: ''
   });
   const host = new Host();
+  const closedOverlays = [];
   Object.assign(host, { handheld: true, backInFlight: false, backSettled: false, backRequestId: 0,
     backFallbackTimer: -1, lastBackHandledAt: -10000,
+    workspaceBrowserOpen: false, cloudSyncOpen: false, cloudSyncAutoLogin: false,
+    closeWorkspaceBrowser: (result) => { closedOverlays.push(result); host.workspaceBrowserOpen = false; },
     dirPickerBridge: { writeDiagMarkerPublic() {} }, minimizeToBackground: () => { f.model.exits++; },
     controller: { runJavaScript: (script, callback) => { calls.push({ callback, result: JSON.stringify(runInNewContext(script, f.context)) }); },
       accessBackward: () => false, backward() {} } });
@@ -289,6 +293,28 @@ function nativeBehavior(src, code, ability) {
   f.model.panel = false; host.requestWebRootBack(); reply(); advance(0);
   assert.equal(f.model.exits, 2);
   f.model.editor = false; page(); reply(); advance(0); assert.equal(f.model.exits, 2);
+  if (names.includes('consumeNativeOverlayBack')) {
+    const beforeNative = calls.length;
+    host.workspaceBrowserOpen = true;
+    assert.equal(host.onBackPress(), true);
+    assert.equal(host.workspaceBrowserOpen, false, 'Back must close the native workspace browser');
+    assert.equal(closedOverlays.length, 1);
+    assert.equal(closedOverlays[0].path, null, 'closing the native overlay must cancel the pick');
+    assert.equal(closedOverlays[0].error, '');
+    assert.equal(calls.length, beforeNative, 'native workspace overlay must close before web layers');
+    assert.equal(f.model.exits, 2);
+    host.cloudSyncOpen = true; host.cloudSyncAutoLogin = true;
+    host.requestWebRootBack();
+    assert.equal(host.cloudSyncOpen, false, 'Back must close the native cloud-sync panel');
+    assert.equal(host.cloudSyncAutoLogin, false);
+    assert.equal(calls.length, beforeNative, 'native cloud-sync panel must close before web layers');
+    host.cloudSyncOpen = true; host.cloudSyncAutoLogin = true;
+    host.onBackTickRequest();
+    assert.equal(host.cloudSyncOpen, false, 'tick-driven Back must close the native cloud-sync panel');
+    assert.equal(host.cloudSyncAutoLogin, false);
+    assert.equal(calls.length, beforeNative);
+    assert.equal(f.model.exits, 2);
+  }
   host.handheld = false;
   const count = calls.length;
   const trayCalls = [];

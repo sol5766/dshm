@@ -335,7 +335,20 @@ export struct DesktopPluginMarketDetail {
       return;
     }
     this.loading = true;
-    const options: Record<string, Object> = refresh ? { 'refresh': true } : {};
+    // WebUI `market-store.ts:279-289`：仅 npm 来源版本等待最快安装源探测，npmmirror 最快时让它排在最前。
+    const presented = marketPresentedVersion(this.entry, marketVersions(this.entry));
+    const npmFileSources: string[] = [];
+    if (presented !== undefined && getString(presented.source, 'type') === 'npm') {
+      const fastest = await this.host.call('pluginRegistryProbe/fastest', {}).catch((): undefined => undefined);
+      if (!this.active || epoch !== this.epoch) { return; }
+      if (fastest !== undefined && fastest.ok && typeof fastest.value === 'string' &&
+        fastest.value === 'https://registry.npmmirror.com/') {
+        npmFileSources.push('npmmirror');
+      }
+    }
+    const options: Record<string, Object> = {};
+    if (refresh) { options['refresh'] = true; }
+    if (npmFileSources.length > 0) { options['npmFileSources'] = npmFileSources; }
     const result = await this.host.call('pluginMarket/readEntryDetail', {
       'url': source, 'name': name, 'version': version, 'language': language, 'options': options
     });
@@ -561,7 +574,7 @@ export struct DesktopPluginMarketDetail {
           ForEach([90, 90, 50], (width: number, index: number): void => {
             Text('').width(width + '%').height(12).borderRadius(Radius.XS)
               // 近似令牌：亮档 #0A0A0A0A 与 WebUI rgba(0,0,0,0.04) 一致，暗档 6% 对 8%；color.json 不在本任务授权范围。
-              .backgroundColor($r('app.color.desktop_hairline_l1'))
+              .backgroundColor($r('app.color.desktop_skeleton_fill'))
           }, (width: number, index: number): string => 'detailSkeleton' + index)
         }.key('desktopPluginMarketDetailSkeleton').width('100%').alignItems(HorizontalAlign.Start)
           .accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_document_loading'))
@@ -596,6 +609,8 @@ export struct DesktopPluginMarketDetail {
           }, (row: DesktopMarketDetailVersion): string =>
             `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}:${row.publishTimestamp}`)
         }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })
+          .accessibilityGroup(true)
+          .accessibilityText($r('app.string.desktop_plugin_market_detail_versions_label', this.title()))
       }
       Column({ space: 12 }) {
         Text($r('app.string.desktop_plugin_source_title')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: .sectionTitle 14/20

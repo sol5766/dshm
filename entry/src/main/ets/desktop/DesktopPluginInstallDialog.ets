@@ -543,16 +543,32 @@ export struct DesktopPluginInstallDialog {
           LoadingProgress().width(28).height(28).color($r('sys.color.font_secondary')).accessibilityLevel('no')
         } else if (this.installer.phase === 'done') {
           Image($r('app.media.dsh_dock_check')).width(28).height(28).supportSvg2(true)
-            .fillColor($r('sys.color.confirm')).draggable(false).accessibilityLevel('no')
+            .fillColor($r('app.color.desktop_state_success_primary')).draggable(false).accessibilityLevel('no')
         } else {
           Image($r('app.media.dsh_action_card_warning')).width(28).height(28).supportSvg2(true)
-            .fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no')
+            .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no')
         }
       }.width(44).height(44).justifyContent(FlexAlign.Center)
       Text(this.phaseTitle()).key('desktopPluginInstallPhase').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)
         .textAlign(TextAlign.Center)
+        .accessibilityLevel(this.installer.phase === 'failed' ? 'yes' : 'auto')
       if (this.installer.bundled) {
         Text($r('app.string.desktop_plugin_install_bundled_description')).key('desktopPluginInstallBundled')
+          .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+          .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
+      }
+      // WebUI `PluginManagerPage.tsx:1508`：失败态 `.wizardSub` 一句式失败分类（与 WebUI role="alert" 对应，
+      // 标题 accessibilityLevel('yes') + 该句可复制）。`incompatible-version` 由 ErrorLines 的兼容提示卡承担。
+      if (this.installer.phase === 'failed' && this.failureSentence() !== undefined) {
+        Text(this.failureSentence()).key('desktopPluginInstallFailure')
+          .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
+          .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
+          .copyOption(CopyOptions.InApp)
+      }
+      // WebUI `PluginManagerPage.tsx:1509-1512`：安装完成、启用阶段失败时再补一句明确归属。
+      if (this.installer.phase === 'failed' && this.installer.failureStage === 'enable' &&
+        this.installer.failureEnabled && (this.installer.failureHasError || this.installer.failureReason !== '')) {
+        Text($r('app.string.desktop_plugin_install_failure_enabling')).key('desktopPluginInstallFailedEnabling')
           .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20
           .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center).width('100%')
       }
@@ -591,7 +607,7 @@ export struct DesktopPluginInstallDialog {
   private BuildApproval() {
     Column({ space: 8 }) {
       Text($r('app.string.desktop_plugin_install_build_approval_title'))
-        .width('100%').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+        .width('100%').fontSize(Fs.COMPACT).fontWeight(600) // token-exempt: WebUI BuildApproval .approvalTitle 13/600
       Text($r('app.string.desktop_plugin_install_build_approval_description'))
         .width('100%').fontSize(12.5).lineHeight(18).fontColor($r('sys.color.font_secondary'))
       Scroll() {
@@ -599,7 +615,7 @@ export struct DesktopPluginInstallDialog {
           ForEach(this.installer.pendingBuilds, (name: string, index: number): void => {
             Text(name).key('desktopPluginInstallPendingBuild-' + index).fontFamily(this.codeFamily).fontSize(Fs.CAPTION)
               .padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(Radius.S)
-              .backgroundColor($r('app.color.workspace_panel')).constraintSize({ maxWidth: '100%' })
+              .backgroundColor($r('app.color.desktop_surface_layer3')).constraintSize({ maxWidth: '100%' })
           }, (name: string, index: number): string => index + ':' + name)
         }.width('100%')
       }.width('100%').constraintSize({ maxHeight: 144 }).align(Alignment.TopStart).scrollBar(BarState.Auto)
@@ -610,14 +626,16 @@ export struct DesktopPluginInstallDialog {
       Text($r('app.string.desktop_plugin_install_build_approval_caution'))
         .width('100%').fontSize(12.5).lineHeight(18).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
       Button($r('app.string.desktop_plugin_install_build_approval_retry'),
-        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })
-        .key('desktopPluginInstallApproveBuilds').width('100%').height(36).borderRadius(Radius.S)
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .key('desktopPluginInstallApproveBuilds').width('100%').height(40).borderRadius(Radius.M)
+        .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        .backgroundColor($r('app.color.desktop_surface_label_primary'))
         .enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking).onClick((): void => {
           this.installer.approveBuildsAndRetry();
         }).hoverEffect(HoverEffect.Auto)
     }.key('desktopPluginInstallBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('sys.color.warning') })
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })
       .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
@@ -748,6 +766,92 @@ export struct DesktopPluginInstallDialog {
     }
     if (problem !== '') { return problem; }
     return this.installer.problemFallback ?? '';
+  }
+
+  private localizedResourceText(res: Resource): string {
+    try {
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res) ?? '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  private failureRegistryName(registry: string): string {
+    if (registry === '') { return this.localizedResourceText($r('app.string.desktop_plugin_registry_default')); }
+    const host = this.installer.registryHost(registry);
+    if (host === 'registry.npmjs.org') { return this.localizedResourceText($r('app.string.desktop_plugin_registry_official')); }
+    if (host === 'registry.npmmirror.com') { return this.localizedResourceText($r('app.string.desktop_plugin_registry_mirror')); }
+    return host;
+  }
+
+  private failureRegistryList(): string {
+    const names: string[] = [];
+    for (const entry of this.installer.failureRegistries) { names.push(this.failureRegistryName(entry)); }
+    const separator = this.localizedResourceText($r('app.string.desktop_plugin_install_failure_registry_separator'));
+    return names.join(separator === '' ? ', ' : separator);
+  }
+
+  /**
+   * WebUI `PluginManagerPage.tsx:1069-1086` failureText 的一句式失败分类副文，顺序逐条对齐：
+   * incompatible-version（由 ErrorLines 兼容提示卡承担，这里返回 undefined 不重复）→ build-blocked 且无待批脚本
+   * → spec-host 指明主机 → 多安装源全网络失败 → pnpm kind 映射 → Host 拒绝码 → 诊断 → 启用阶段失败 → 通用。
+   */
+  private failureSentence(): ResourceStr | undefined {
+    const installer = this.installer;
+    if (installer.failureHasError && installer.failureErrorCode === 'incompatible-version') { return undefined; }
+    if (installer.failureKind === 'build-blocked' && installer.pendingBuilds.length === 0) {
+      return $r('app.string.desktop_plugin_install_failure_build_blocked_manual');
+    }
+    if (installer.failureFailedAt === 'spec-host' && installer.failureHost !== '') {
+      return $r('app.string.desktop_plugin_install_failure_network_host', installer.failureHost);
+    }
+    if (installer.failureFailedAt === 'registry' &&
+      (installer.failureKind === 'network' || installer.failureKind === 'timeout') &&
+      installer.failureRegistries.length > 1) {
+      return $r('app.string.desktop_plugin_install_failure_network_all', this.failureRegistryList());
+    }
+    if (installer.failureKind !== '') {
+      switch (installer.failureKind) {
+        case 'pnpm-missing': return $r('app.string.desktop_plugin_install_failure_pnpm_missing');
+        case 'timeout': return $r('app.string.desktop_plugin_install_failure_timeout');
+        case 'not-found': return $r('app.string.desktop_plugin_install_failure_not_found');
+        case 'no-matching-version': return $r('app.string.desktop_plugin_install_failure_no_matching_version');
+        case 'network': return $r('app.string.desktop_plugin_install_failure_network');
+        case 'disk-full': return $r('app.string.desktop_plugin_install_failure_disk_full');
+        case 'permission': return $r('app.string.desktop_plugin_install_failure_permission');
+        case 'build-blocked': return $r('app.string.desktop_plugin_install_failure_build_blocked');
+        case 'integrity': return $r('app.string.desktop_plugin_install_failure_integrity');
+        default: return $r('app.string.desktop_plugin_install_failure_generic');
+      }
+    }
+    if (installer.failureHasError) {
+      switch (installer.failureErrorCode) {
+        case 'unsupported-platform': return $r('app.string.desktop_plugin_install_failure_platform');
+        case 'not-bundle': return $r('app.string.desktop_plugin_install_failure_not_bundle');
+        case 'already-installed': return $r('app.string.desktop_plugin_install_failure_already_installed');
+        case 'invalid-spec': return $r('app.string.desktop_plugin_install_failure_invalid_spec');
+        case 'unknown-plugin': return $r('app.string.desktop_plugin_install_failure_unknown_plugin');
+        case 'ambiguous-install': return $r('app.string.desktop_plugin_install_failure_ambiguous_install');
+        case 'unexpected-package': return $r('app.string.desktop_plugin_install_failure_unexpected_package');
+        case 'stale-approval': return $r('app.string.desktop_plugin_install_build_approval_stale');
+        case 'operation-error':
+          return installer.failureReason !== '' ? installer.failureReason :
+            $r('app.string.desktop_plugin_install_failure_operation_error');
+        default: return this.problemText();
+      }
+    }
+    if (installer.failureReason !== '') { return installer.failureReason; }
+    if (installer.failureStage === 'enable' && installer.failureEnabled) {
+      return $r('app.string.desktop_plugin_install_failure_enabling');
+    }
+    if (installer.problem !== '' && installer.failureStage !== 'enable') { return this.problemText(); }
+    return $r('app.string.desktop_plugin_install_failure_generic');
+  }
+
+  /** G-01：原始 Host/pnpm 诊断只在 `operation-error` 且有 `diagnostic` 时进入 ErrorLines（WebUI 同口径）。 */
+  private failureRawDiagnostic(): string {
+    return this.installer.phase === 'failed' && this.installer.failureHasError &&
+      this.installer.failureErrorCode === 'operation-error' ? this.installer.failureReason : '';
   }
 
   @Builder
@@ -943,8 +1047,12 @@ export struct DesktopPluginInstallDialog {
     } else if (this.installer.catalogTargetChanged) {
       Text($r('app.string.desktop_plugin_install_catalog_stale')).key('desktopPluginInstallCatalogStale')
         .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
-    } else if (this.installer.hasProblem()) {
+    } else if (this.installer.hasProblem() && this.installer.phase !== 'failed') {
       Text(this.problemText())
+        .key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
+        .fontColor($r('app.color.desktop_state_error_primary')).width('100%').copyOption(CopyOptions.InApp)
+    } else if (this.failureRawDiagnostic() !== '') {
+      Text(this.failureRawDiagnostic())
         .key('desktopPluginInstallProblem').fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_error_primary')).width('100%').copyOption(CopyOptions.InApp)
     }

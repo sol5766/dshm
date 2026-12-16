@@ -95,11 +95,16 @@ export struct DesktopAddModelProvider {
 
   @Builder
   private ModeButton(mode: DesktopAddModelProviderMode, key: string, unavailable: Resource) {
-    Button(this.modeLabel(mode), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key(key).id(key).height(28).padding({ left: 9, right: 9 }).borderRadius(7)
-      .fontSize(Fs.COMPACT).fontWeight(this.activeMode() === mode ? FontWeight.Medium : FontWeight.Normal)
-      .fontColor(this.activeMode() === mode ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-      .backgroundColor(this.activeMode() === mode ? $r('sys.color.background_primary') : Color.Transparent)
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Text(this.modeLabel(mode))
+        .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI SegmentedControl .tab 13/20
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.activeMode() === mode ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+    }
+    .key(key).id(key).height(28).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
+      .backgroundColor(this.activeMode() === mode ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
+      .shadow(this.activeMode() === mode ? { radius: 16, color: $r('app.color.desktop_surface_shadow_panel'), offsetX: 0, offsetY: 4 } :
+        { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
       .accessibilitySelected(this.activeMode() === mode)
       .accessibilityDescription((mode === DesktopAddModelProviderMode.CATALOG ?
         this.catalogEnabled : this.customEnabled) ? '' :
@@ -117,7 +122,7 @@ export struct DesktopAddModelProvider {
             $r('app.string.desktop_model_add_catalog_exhausted'))
           this.ModeButton(DesktopAddModelProviderMode.CUSTOM, 'desktopModelProviderAddModeCustom',
             $r('app.string.desktop_model_add_custom_unavailable'))
-        }.padding(3).borderRadius(10).backgroundColor($r('app.color.workspace_selection'))
+        }.padding(4).borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_hover'))
           .accessibilityDescription($r('app.string.desktop_model_add_mode'))
       } else {
         Text(this.modeLabel(this.activeMode())).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
@@ -192,8 +197,8 @@ export struct DesktopAddModelProvider {
         }.width('100%')
       }
     }.key('desktopModelProviderAddCard').width('100%').alignItems(HorizontalAlign.Start)
-      .padding({ top: 14, bottom: 14, left: 16, right: 16 }).borderRadius(Radius.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .padding({ top: 14, bottom: 14, left: 16, right: 16 }).borderRadius(Radius.XL)
+      .backgroundColor($r('app.color.composer_selector_fill'))
   }
 
   build() {
@@ -208,8 +213,8 @@ export struct DesktopAddModelProvider {
             Text($r('app.string.desktop_model_add_entry')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontColor($r('sys.color.font_primary'))
           }
-        }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(Radius.L)
-          .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.workspace_border') })
+        }.key('desktopModelAddProvider').id('desktopModelAddProvider').width('100%').height(44).borderRadius(Radius.XL)
+          .border({ width: 1, style: BorderStyle.Dashed, color: $r('app.color.desktop_hairline_l3') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(this.openEnabled()).onClick((): void => { this.open(); })
       }

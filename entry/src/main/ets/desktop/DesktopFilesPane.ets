@@ -1966,7 +1966,7 @@ export struct DesktopFilesPane {
     Text(this.noteLabel(row))
       .key('desktopFileNote-' + this.rowKey(row))
       .fontSize(Fs.CAPTION)
-      .fontColor(row.note === 'failed' ? $r('sys.color.warning') : $r('sys.color.font_secondary'))
+      .fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
       .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       .width('100%').height(FILE_ROW_HEIGHT)
       .padding({ left: 10 + Math.min(row.depth, 8) * 22 + 22, right: 10 })
@@ -2026,7 +2026,7 @@ export struct DesktopFilesPane {
   @Builder
   private SpreadsheetProblem(systemFallback: boolean) {
     Column({ space: 6 }) {
-      Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')
+      Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')
         .key('desktopDelimitedProblem')
       Row({ space: 8 }) {
         Button($r('app.string.desktop_table_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -2058,7 +2058,7 @@ export struct DesktopFilesPane {
       if (this.previewTextFailure !== undefined) {
         Column({ space: 8 }) {
           Text(desktopFilePreviewFailureText(this.previewTextFailure, this.fileOpenLocale))
-            .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.warning'))
+            .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
           if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
             Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto)
@@ -2066,9 +2066,9 @@ export struct DesktopFilesPane {
         }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
       } else if (this.previewUnreachable) {
         Text($r('app.string.desktop_files_preview_unreachable'))
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(12)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
       } else {
-        Text(this.previewError).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(12)
+        Text(this.previewError).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
       }
       if (this.previewUnpreviewable && this.fileOpen !== undefined) {
         DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
@@ -2097,7 +2097,7 @@ export struct DesktopFilesPane {
     } else if (desktopIsHtmlFile(this.selected?.name ?? '') && !this.sourceHtml) {
       if (this.htmlFile === undefined) {
         Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')
-          .fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).padding(16)
+          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(16)
       } else if (this.shown) {
         Column() {
           ForEach([`${this.sessionId}:${this.fileRoot()}:${this.previewAssetVersion}:${this.interactiveHtml}`],

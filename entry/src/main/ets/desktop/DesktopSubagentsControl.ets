@@ -422,7 +422,7 @@ struct DesktopPanelSubagentRow {
   }
 
   private dot(): ResourceColor {
-    return this.row.status === 'running' ? $r('sys.color.brand') :
+    return this.row.status === 'running' ? $r('sys.color.font_tertiary') :
       this.row.status === 'completed' ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary');
   }
 
@@ -583,7 +583,7 @@ export struct DesktopSharedTasksSection {
         // 取 state-warn-primary（系统 warning），ActivitySection.module.css:28 行文本为 label-primary。
         if (this.team?.failure) {
           Row({ space: 8 }) {
-            Circle().width(7).height(7).fill($r('sys.color.warning')).accessibilityLevel('no')
+            Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
             Text($r('app.string.desktop_team_panel_failure', this.team?.failure ?? ''))
               .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')).layoutWeight(1)
           }.key('desktopTeamFailure').width('100%').padding({ left: 6, right: 6, top: 5, bottom: 5 })
@@ -637,7 +637,7 @@ struct DesktopPanelTeamTaskRow {
 
   private dot(): ResourceColor {
     if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }
-    if (this.task.status === 'in_progress') { return $r('sys.color.brand'); }
+    if (this.task.status === 'in_progress') { return $r('sys.color.font_tertiary'); }
     if (this.task.status === 'completed') { return $r('sys.color.font_primary'); }
     return $r('sys.color.font_tertiary');
   }

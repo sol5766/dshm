@@ -178,7 +178,8 @@ const CHECKS = [
         "if (this.model.phase === 'running') {",
         "Button($r('app.string.desktop_plugin_maintenance_updating'),",
         '{ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })',
-        ".key('desktopPluginMaintenanceUpdating').enabled(false)"
+        ".key('desktopPluginMaintenanceUpdating').height(36)",
+        '.enabled(false)'
       ]);
     },
     file: 'maintenance', from: "$r('app.string.desktop_plugin_maintenance_updating')",

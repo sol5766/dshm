@@ -225,7 +225,7 @@ export struct DesktopVoiceSettingsMicrophone {
               Row({ space: 2 }) {
                 ForEach(SEGMENTS, (segment: number): void => {
                   Blank().width(2).height(10).borderRadius(1)
-                    .backgroundColor(segment < this.level ? $r('sys.color.brand') : $r('app.color.workspace_border'))
+                    .backgroundColor(segment < this.level ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_hairline_l1'))
                 }, (segment: number): string => segment.toString())
               }.key('desktopVoiceMicLevel').accessibilityText($r('app.string.desktop_voice_input_level'))
             }

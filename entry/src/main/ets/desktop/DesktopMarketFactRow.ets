@@ -21,6 +21,7 @@ export struct DesktopMarketFactRow {
   /** 链接值后的等宽代码后缀（WebUI `entry.repository.directory` 的 `<code>`，见 DiscoverSection.tsx:308-309）。 */
   @Prop linkCode: string = '';
   @Prop codeFamily: string = 'monospace';
+  @State private linkHovered: boolean = false;
 
   build() {
     Row({ space: 16 }) {
@@ -30,13 +31,18 @@ export struct DesktopMarketFactRow {
         // WebUI `.facts dd`：链接 + 可选 `<code>directory</code>` 同一 dd 内右对齐，可换行。
         Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
           space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(2) } }) {
+          // WebUI `DiscoverSection.module.css:456-466` `.link{color:var(--dsw-alias-link);text-decoration:none}
+          // .link:hover{text-decoration:underline}`：link = state-business-primary（#4176E6/#7AAAFF），hover 仅下划线不铺底。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Text(this.factValue).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .facts dd 13/20
               .wordBreak(WordBreak.BREAK_ALL).textAlign(TextAlign.End)
-              .fontColor($r('sys.color.font_emphasize'))
+              .fontColor($r('app.color.desktop_state_business_primary'))
+              .decoration({ type: this.linkHovered ? TextDecorationType.Underline : TextDecorationType.None })
               .constraintSize({ maxWidth: '100%' })
-          }.key(this.factKey).padding(0).accessibilityText(this.factValue)
-            .onClick((): void => { openExternalUrl(this.factValue); }).hoverEffect(HoverEffect.Auto)
+          }.key(this.factKey).padding(0).backgroundColor(Color.Transparent).accessibilityText(this.factValue)
+            .onClick((): void => { openExternalUrl(this.factValue); })
+            .onHover((hovered: boolean): void => { this.linkHovered = hovered; })
+            .hoverEffect(HoverEffect.None)
           if (this.linkCode) {
             Text(this.linkCode).key(this.factKey + 'Code').fontSize(Fs.CAPTION).lineHeight(20) // token-exempt: WebUI .facts code 12/20
               .fontFamily(this.codeFamily).fontColor($r('sys.color.font_primary'))

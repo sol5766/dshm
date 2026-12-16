@@ -27,7 +27,7 @@ export struct DesktopTimelinePriorityControl {
   private tone(): Resource {
     if (this.current === 'P0') { return $r('app.color.desktop_state_error_primary'); }
     if (this.current === 'P1') { return $r('app.color.desktop_state_warn_primary'); }
-    if (this.current === 'P2') { return $r('sys.color.brand'); }
+    if (this.current === 'P2') { return $r('app.color.desktop_state_business_primary'); }
     return $r('sys.color.font_secondary');
   }
 

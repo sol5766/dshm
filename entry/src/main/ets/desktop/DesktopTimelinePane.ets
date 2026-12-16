@@ -56,6 +56,11 @@ interface TimelineControlAttempt {
 const TIMELINE_DETAIL_BACK_ID: string = 'desktopTimelineDetailBack';
 const TIMELINE_TABPANEL_ID: string = 'desktopTimelineTabpanel';
 
+const DESKTOP_TL_TAB_COUNT_FONT = 9.75; // token-exempt: WebUI .timeline-tab-count .75em
+const DESKTOP_TL_TAB_COUNT_LINE = 10; // token-exempt: WebUI .timeline-tab-count line-height 1
+const DESKTOP_TL_REPORT_TIME_FONT = 10.4; // token-exempt: WebUI .timeline-report-link time .8em
+const DESKTOP_TL_REPORT_TIME_LINE = 16; // token-exempt: WebUI .8em * 1.5 ≈ 15.6
+
 @Component
 export struct DesktopTimelinePane {
   host?: DesktopHostActions;
@@ -949,7 +954,7 @@ export struct DesktopTimelinePane {
   @Builder
   private Tab(label: Resource, id: string, key: string, count?: number) {
     // WebUI `timeline.css:70-108`：文字页签（500 字重、selected business-primary）+ 2px 选中底线
-    // 压在容器 0.5 border-l1 上；计数为 11/11 + 3/5 内距、r5 的 layer1 小药丸。
+    // 压在容器 0.5 border-l1 上；计数为 9.75/10 + 3/5 内距、r5 的 layer1 小药丸。
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Stack({ alignContent: Alignment.Bottom }) {
         Row({ space: 6 }) {
@@ -957,7 +962,7 @@ export struct DesktopTimelinePane {
             .fontWeight(FontWeight.Medium)
             .fontColor(this.tab === id ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
           if (count !== undefined) {
-            Text(String(count)).fontSize(Fs.MICRO).lineHeight(11) // token-exempt: WebUI .tabCount 11/11
+            Text(String(count)).fontSize(DESKTOP_TL_TAB_COUNT_FONT).lineHeight(DESKTOP_TL_TAB_COUNT_LINE) // token-exempt: WebUI .tabCount 9.75/10
               .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
               .padding({ left: 5, right: 5, top: 3, bottom: 3 }).borderRadius(5) // token-exempt: WebUI .tabCount 3/5 内距 / r5
               .backgroundColor($r('app.color.desktop_surface_layer1'))
@@ -990,7 +995,7 @@ export struct DesktopTimelinePane {
           .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_a11y_timeline_fold', task.title)).onClick((): void => { this.fold(task.id); }).hoverEffect(HoverEffect.Auto)
       } else {
-        Circle({ width: 6, height: 6 }).fill(task.status === 'done' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+        Circle({ width: 6, height: 6 }).fill(this.taskDotColor(task.status))
           .margin({ left: 9, right: 9 }).accessibilityLevel('no')
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -998,7 +1003,12 @@ export struct DesktopTimelinePane {
           Text(task.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).width('100%')
           Row({ space: 6 }) {
             Text(desktopTimelineStatus(task.status)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
-            if (task.priority) { Text(task.priority).fontSize(Fs.MICRO).fontColor($r('sys.color.brand')) }
+            if (task.priority) {
+              Text(task.priority).fontSize(Fs.MICRO).fontColor(this.taskPriorityColor(task.priority))
+                .fontWeight(FontWeight.Medium).lineHeight(14.3) // token-exempt: WebUI .timeline-priority-badge line-height 1.3 (11*1.3)
+                .padding({ left: 5, right: 5, top: 1, bottom: 1 }).borderRadius(4) // token-exempt: WebUI .timeline-priority-badge 1px 5px / 4px
+                .backgroundColor(this.taskPriorityBackground(task.priority))
+            }
             if (task.note) {
               Text(task.note).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1458,18 +1468,82 @@ export struct DesktopTimelinePane {
     }
   }
 
+  private levelColor(level: number): Resource {
+    switch (level) {
+      case 0: return $r('app.color.desktop_chart_messages');
+      case 1: return $r('app.color.desktop_state_success_primary');
+      case 2: return $r('app.color.desktop_state_done_primary');
+      case 3: return $r('app.color.desktop_state_warn_primary');
+      case 4: return $r('app.color.desktop_state_error_primary');
+      default: return $r('app.color.desktop_chart_messages');
+    }
+  }
+
+  // 报告行 6% 等级底 / 30% 等级描边（timeline.css:266-269 color-mix 精算为静态令牌）。
+  private levelBackground(level: number): Resource {
+    switch (level) {
+      case 1: return $r('app.color.desktop_timeline_report_level1_background');
+      case 2: return $r('app.color.desktop_timeline_report_level2_background');
+      case 3: return $r('app.color.desktop_timeline_report_level3_background');
+      case 4: return $r('app.color.desktop_timeline_report_level4_background');
+      default: return $r('app.color.desktop_timeline_report_level0_background');
+    }
+  }
+
+  private levelBorder(level: number): Resource {
+    switch (level) {
+      case 1: return $r('app.color.desktop_timeline_report_level1_border');
+      case 2: return $r('app.color.desktop_timeline_report_level2_border');
+      case 3: return $r('app.color.desktop_timeline_report_level3_border');
+      case 4: return $r('app.color.desktop_timeline_report_level4_border');
+      default: return $r('app.color.desktop_timeline_report_level0_border');
+    }
+  }
+
+  // 圆点按 StateDot 语义；done 取 color-mix(state-success-primary 70%, label-primary)。
+  private taskDotColor(status: string): Resource {
+    if (status === 'active') { return $r('app.color.desktop_state_business_primary'); }
+    if (status === 'blocked') { return $r('app.color.desktop_state_warn_primary'); }
+    if (status === 'done') { return $r('app.color.desktop_timeline_done_status'); }
+    return $r('app.color.desktop_surface_label_secondary');
+  }
+
+  private taskPriorityColor(priority: string): Resource {
+    const head = priority.slice(0, 2);
+    if (head === 'P0') { return $r('app.color.desktop_state_error_primary'); }
+    if (head === 'P1') { return $r('app.color.desktop_state_warn_primary'); }
+    if (head === 'P2') { return $r('app.color.desktop_state_business_primary'); }
+    return $r('app.color.desktop_surface_label_secondary');
+  }
+
+  // WebUI `.timeline-priority-badge` background: color-mix(currentColor 8%, transparent)。
+  private taskPriorityBackground(priority: string): Resource {
+    const head = priority.slice(0, 2);
+    if (head === 'P0') { return $r('app.color.desktop_timeline_priority_error_background'); }
+    if (head === 'P1') { return $r('app.color.desktop_timeline_priority_warn_background'); }
+    if (head === 'P2') { return $r('app.color.desktop_timeline_priority_business_background'); }
+    return $r('app.color.desktop_timeline_priority_secondary_background');
+  }
+
   @Builder
   private ReportRow(report: DesktopTimelineReport, key: string) {
+    // WebUI timeline.css:266-269 `.timeline-report-link`：左 3px 等级色竖条、6% 等级底、30% 等级 0.5 描边、6px 圆点、时间 .8em、尾部 chevron。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Column({ space: 4 }) {
-        Row({ space: 8 }) {
-          Text($r('app.string.desktop_timeline_level', report.level + 1)).fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
-          Text(this.time(report.end)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
-        }.width('100%')
-        Text(report.progress[0] || $r('app.string.desktop_timeline_report_label')).width('100%')
-          .fontSize(Fs.SECONDARY).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(9)
-    }.width('100%').padding(0).borderRadius(Radius.S).key(key).id(key).backgroundColor($r('app.color.workspace_panel'))
+      Row({ space: 8 }) {
+        Circle({ width: 6, height: 6 }).fill(this.levelColor(report.level)).accessibilityLevel('no')
+        Text(this.time(report.end)).fontSize(DESKTOP_TL_REPORT_TIME_FONT)
+          .lineHeight(DESKTOP_TL_REPORT_TIME_LINE).fontColor($r('sys.color.font_secondary'))
+        Text(report.progress[0] || $r('app.string.desktop_timeline_report_label')).layoutWeight(1)
+          .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
+          .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
+      }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    }.width('100%').constraintSize({ minHeight: 38 }).padding(0).borderRadius(Radius.M).key(key).id(key)
+      .backgroundColor(this.levelBackground(report.level))
+      .borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })
+      .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),
+        right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })
       .focusOnTouch(false).focusBox(desktopFocusBox())
       .onClick((): void => { this.pushDetail('', report.id); }).hoverEffect(HoverEffect.Auto)
   }
@@ -1614,10 +1688,10 @@ export struct DesktopTimelinePane {
   build() {
     Column({ space: 8 }) {
       Column({ space: 2 }) {
-        Text($r('app.string.desktop_timeline_title')).fontSize(Fs.SUBHEAD).fontWeight(FontWeight.Medium)
-        Text($r('app.string.desktop_timeline_panel_guide')).fontSize(Fs.CAPTION)
+        Text($r('app.string.desktop_timeline_title')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Bold)
+        Text($r('app.string.desktop_timeline_panel_guide')).fontSize(Fs.MICRO)
           .fontColor($r('sys.color.font_secondary'))
-      }.key('desktopTimelinePanelHeader').width('100%').alignItems(HorizontalAlign.Start)
+      }.key('desktopTimelinePanelHeader').width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 8 })
       Row() {
         Row({ space: 20 }) {
           this.Tab($r('app.string.desktop_timeline_task_tree'), 'tasks', 'desktopTimelineTasksTab')
@@ -1702,6 +1776,7 @@ export struct DesktopTimelinePane {
         ForEach([this.actionKey()], (_key: string): void => { this.EditFooter(this.writeScope()) },
           (key: string): string => key)
       }
-    }.key('desktopTimelinePane').width('100%').height('100%').padding(10).alignItems(HorizontalAlign.Start)
+    }.key('desktopTimelinePane').width('100%').height('100%')
+      .padding({ left: 16, right: 16, top: 16, bottom: 16 }).alignItems(HorizontalAlign.Start)
   }
 }

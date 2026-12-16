@@ -3,6 +3,10 @@
     {
       "name": "start_window_background",
       "value": "#151517"
+    },
+    {
+      "name": "desktop_state_warn_label",
+      "value": "#DD8629"
     }
   ]
 }

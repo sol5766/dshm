@@ -186,7 +186,8 @@ export struct DesktopFileSearchSettings {
   @Builder
   private CheckBox(checkKey: string, value: boolean, label: Resource, change: (value: boolean) => void) {
     Checkbox({ name: checkKey }).key(checkKey).width(14).height(14).padding(0)
-      .shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('sys.color.brand')).select(value)
+      .shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('app.color.desktop_approval_primary_fill')).select(value)
+      .mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })
       .accessibilityText(label).focusOnTouch(false)
       .onFocus((): void => { this.focusWithin(); })
       .onBlur((): void => { this.checkFocusExit(); })
@@ -271,7 +272,7 @@ export struct DesktopFileSearchSettings {
             this.submit();
           })
       }.width('100%').padding({ left: 2, right: 6 }).borderWidth({ top: 0.5 })
-        .borderColor(this.inputFocused ? $r('sys.color.brand') : $r('sys.color.comp_divider'))
+        .borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('sys.color.comp_divider'))
       if (this.invalid.length > 0) {
         Text(this.errorLabel()).key('desktopFileSearchInvalid').width('100%').fontSize(Fs.CAPTION).lineHeight(18)
           .fontColor($r('app.color.desktop_state_error_primary')).margin({ bottom: 4 })

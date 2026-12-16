@@ -8,6 +8,8 @@ import { desktopPluginCompatibility } from './DesktopPluginCompatibility';
 import type { DesktopPluginCompatibilityProblem } from './DesktopPluginCompatibility';
 
 const OUTPUT_ESCAPE = new RegExp('\\x1b\\[[0-?]*[ -/]*[@-~]|[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', 'g');
+/** WebUI `manager-store.ts` 安装输出只保留最后 10000 字符（LOG_TAIL）。 */
+const OUTPUT_LIMIT: number = 10000;
 
 export interface DesktopPluginCatalogUpdate {
   fromVersion: string;
@@ -28,6 +30,9 @@ export class DesktopPluginMaintenance {
   application: string = '';
   problem: string = '';
   problemFallback?: Resource;
+  /** WebUI `versions.tsx:383-387`：目标变更是否带拒绝 code，及 code 本身（仅非 operation-error 才追加到回滚句）。 */
+  problemHasError: boolean = false;
+  problemCode: string = '';
   compatibility?: DesktopPluginCompatibilityProblem;
   resultStep: string = '';
   restore: string = '';
@@ -92,6 +97,8 @@ export class DesktopPluginMaintenance {
     this.application = '';
     this.problem = '';
     this.problemFallback = undefined;
+    this.problemHasError = false;
+    this.problemCode = '';
     this.compatibility = undefined;
     this.resultStep = '';
     this.restore = '';
@@ -141,6 +148,8 @@ export class DesktopPluginMaintenance {
     const diagnostic = getString(error, 'diagnostic') || '';
     this.problem = diagnostic !== '' ? diagnostic : problem.text;
     this.problemFallback = this.problem !== '' ? undefined : problem.fallback;
+    this.problemHasError = error !== undefined;
+    this.problemCode = getString(error, 'code') ?? '';
     this.resultStep = result.ok && this.action === 'update' ? getString(result.value, 'step') ?? '' : '';
     this.restore = getString(restore, 'application') ?? '';
     this.restoreReported = restore !== undefined;
@@ -157,8 +166,12 @@ export class DesktopPluginMaintenance {
       (getArray(resultValue, 'approvedBuilds') ?? []).map((item: Object): string => typeof item === 'string' ? item : '')
         .filter((item: string): boolean => item !== '') : [];
     this.approved = [];
-    const finalOutput = getString(packageResult, 'output') ?? '';
-    if (finalOutput && !this.output) { this.appendOutput(finalOutput); }
+    // WebUI `versions.tsx:406-409`：结果区输出只取失败变更的 `packageResult.output`（目标优先，其次回滚）。
+    const targetOutput = changeFailed ? (getString(packageResult, 'output') ?? '') : '';
+    const restoreOutput = restoreFailed ? (getString(getRecord(restore, 'packageResult'), 'output') ?? '') : '';
+    const failedOutput = targetOutput !== '' ? targetOutput : restoreOutput;
+    if (failedOutput !== '') { this.appendOutput(failedOutput); }
+    else if (result.ok && !this.connectionLost && !changeFailed && !restoreFailed) { this.output = ''; }
     this.phase = 'done';
     return true;
   }
@@ -175,6 +188,8 @@ export class DesktopPluginMaintenance {
     this.application = '';
     this.problem = '';
     this.problemFallback = undefined;
+    this.problemHasError = false;
+    this.problemCode = '';
     this.compatibility = undefined;
     this.resultStep = '';
     this.restore = '';
@@ -199,6 +214,11 @@ export class DesktopPluginMaintenance {
   }
 
   private appendOutput(text: string): void {
-    this.output = (this.output + text.replace(OUTPUT_ESCAPE, '')).slice(-24000);
+    const clean = text.replace(OUTPUT_ESCAPE, '');
+    if (clean === '') { return; }
+    const combined = this.output + clean;
+    // WebUI `manager-store.ts:338-346`：尾窗去重 + 只保留最后 10000 字符。
+    if (combined.slice(-OUTPUT_LIMIT) === this.output) { return; }
+    this.output = combined.slice(-OUTPUT_LIMIT);
   }
 }

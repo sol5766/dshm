@@ -67,6 +67,8 @@ struct DesktopPluginBundleComponentRow {
   // The parent passes the live row looked up by id, so a keyed re-render never keeps the initial snapshot.
   @Prop row: DesktopPluginComponentView = emptyComponentView();
   @Prop busy: boolean = false;
+  /** WebUI `.row:last-child{border-bottom:none}`：最后一行不画发丝底边。 */
+  @Prop last: boolean = false;
   onSettings: (rowId: string) => void = (_rowId: string): void => {};
   onToggle: (entryId: string, enabled: boolean) => Promise<boolean | undefined> =
     (_entryId: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
@@ -86,65 +88,82 @@ struct DesktopPluginBundleComponentRow {
   }
 
   build() {
-    Row({ space: 12 }) {
-      DesktopPluginArtwork({ icon: this.row.component.artwork, packageName: this.row.component.module, component: true,
-        artworkSize: 30 })
-      Column({ space: 4 }) {
-        Text(this.row.component.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
-        if (this.row.component.description !== '') {
-          Text(this.row.component.description).key('desktopPluginComponentDescription-' + this.row.component.rowId)
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-        }
-        if (this.row.component.title !== this.row.component.rowId && this.row.component.rowId !== '') {
-          Text(this.row.component.rowId).key('desktopPluginComponentRowId-' + this.row.component.rowId)
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).fontFamily('monospace')
-        }
-        if (this.row.component.module !== '' && this.row.component.title !== this.row.component.module) {
-          Text(this.row.component.module).key('desktopPluginComponentModule-' + this.row.component.rowId)
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).fontFamily('monospace')
-        }
+    // WebUI `PluginManagerPage.tsx:342-376` + `PluginManagerPage.module.css:1691-1795`：
+    // `.row{padding:12px 2px;border-bottom:0.5px border-l2}` 无底色；行内 gap 16；图标 40 描边盒；
+    // 主列 gap 2（13.5/20/500 标题、11.5/16 tertiary 等宽 id/module）；状态在右侧 12.5/18；reason 在行下 4/0/0/56。
+    Column() {
+      Row({ space: 16 }) {
+        Stack() {
+          DesktopPluginArtwork({ icon: this.row.component.artwork, packageName: this.row.component.module, component: true,
+            artworkSize: 30 })
+        }.width(40).height(40).borderRadius(Radius.M)
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .alignContent(Alignment.Center)
+        Column({ space: 2 }) {
+          Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          if (this.row.component.description !== '') {
+            Text(this.row.component.description).key('desktopPluginComponentDescription-' + this.row.component.rowId)
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+          }
+          if (this.row.component.title !== this.row.component.rowId && this.row.component.rowId !== '') {
+            Text(this.row.component.rowId).key('desktopPluginComponentRowId-' + this.row.component.rowId)
+              .fontSize(11.5).lineHeight(16).fontColor($r('app.color.desktop_surface_label_tertiary')) // token-exempt: WebUI .rowModule 11.5/16 等宽
+              .fontFamily('monospace')
+          }
+          if (this.row.component.module !== '' && this.row.component.title !== this.row.component.module) {
+            Text(this.row.component.module).key('desktopPluginComponentModule-' + this.row.component.rowId)
+              .fontSize(11.5).lineHeight(16).fontColor($r('app.color.desktop_surface_label_tertiary')) // token-exempt: WebUI .rowModule 11.5/16 等宽
+              .fontFamily('monospace')
+          }
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        // WebUI `.rowState{display:inline-flex;gap:6px;font-size:12.5px;line-height:18px}` + StateDot。
         Row({ space: 6 }) {
-          // WebUI `StateDot`: failure is the error color, everything else the neutral idle dot.
           Text('').width(6).height(6).borderRadius(Radius.PILL).accessibilityLevel('no')
             .backgroundColor(this.row.enabled && this.row.phase === 'failed' ?
               $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_surface_label_tertiary'))
           Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
-            .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(Fs.CAPTION)
+            .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(12.5).lineHeight(18) // token-exempt: WebUI .rowState 12.5/18
             .fontColor(this.row.enabled && this.row.phase === 'failed' ?
               $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
-        }.alignItems(VerticalAlign.Center)
-        if ((this.row.component.metaError ?? '') !== '') {
-          Text(this.fillTemplate($r('app.string.desktop_plugin_component_metadata_error'), this.row.component.metaError ?? ''))
-            .key('desktopPluginComponentMetaError-' + this.row.component.rowId).width('100%')
-            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
-            .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
+        }.alignItems(VerticalAlign.Center).flexShrink(0)
+        if (this.row.settings) {
+          Button($r('app.string.desktop_plugin_component_configure'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
+            .id(desktopWorktreeComponentSettingsId(this.row.component.rowId)).enabled(!this.busy)
+            .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.Auto)
         }
-        if (this.row.diagnostic !== '') {
-          Text(this.fillTemplate($r('app.string.desktop_plugin_component_runtime_error'), this.row.diagnostic))
-            .key('desktopPluginComponentDiagnostic-' + this.row.component.rowId)
-            .width('100%').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
-            .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
+        if (this.row.toggle) {
+          DesktopPluginEntrySwitch({
+            entryId: this.row.component.entryId,
+            title: this.row.component.title,
+            controlId: 'desktopPluginEntryToggle-' + this.row.component.entryId,
+            hostEnabled: this.row.enabled,
+            togglable: this.row.toggle,
+            busy: this.busy,
+            onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> => this.onToggle(id, enabled)
+          })
         }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      if (this.row.settings) {
-        Button($r('app.string.desktop_plugin_component_configure'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key(desktopWorktreeComponentSettingsId(this.row.component.rowId))
-          .id(desktopWorktreeComponentSettingsId(this.row.component.rowId)).enabled(!this.busy)
-          .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.Auto)
+      }.width('100%').alignItems(VerticalAlign.Center)
+      if ((this.row.component.metaError ?? '') !== '') {
+        // WebUI `.reason{margin:4px 0 0 56px;font-size:12px;line-height:18px;color:state-error-primary}`。
+        Text(this.fillTemplate($r('app.string.desktop_plugin_component_metadata_error'), this.row.component.metaError ?? ''))
+          .key('desktopPluginComponentMetaError-' + this.row.component.rowId).width('100%')
+          .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary')) // token-exempt: WebUI .reason 12/18
+          .margin({ left: 56, top: 4 })
+          .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
       }
-      if (this.row.toggle) {
-        DesktopPluginEntrySwitch({
-          entryId: this.row.component.entryId,
-          title: this.row.component.title,
-          controlId: 'desktopPluginEntryToggle-' + this.row.component.entryId,
-          hostEnabled: this.row.enabled,
-          togglable: this.row.toggle,
-          busy: this.busy,
-          onToggle: (id: string, enabled: boolean): Promise<boolean | undefined> => this.onToggle(id, enabled)
-        })
+      if (this.row.diagnostic !== '') {
+        Text(this.fillTemplate($r('app.string.desktop_plugin_component_runtime_error'), this.row.diagnostic))
+          .key('desktopPluginComponentDiagnostic-' + this.row.component.rowId)
+          .width('100%').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_state_error_primary')) // token-exempt: WebUI .reason 12/18
+          .margin({ left: 56, top: 4 })
+          .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL)
       }
-    }.key('desktopPluginComponent-' + this.row.component.rowId).width('100%').padding(10).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.workspace_panel'))
+    }.key('desktopPluginComponent-' + this.row.component.rowId).width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: 2, right: 2, top: 12, bottom: 12 })
+      .border({ width: { bottom: this.last ? 0 : 0.5 }, color: $r('app.color.desktop_hairline_l2') })
   }
 }
 
@@ -236,9 +255,9 @@ export struct DesktopPluginBundleComponents {
   }
 
   @Builder
-  private ComponentRowItem(rowId: string) {
+  private ComponentRowItem(rowId: string, last: boolean) {
     DesktopPluginBundleComponentRow({
-      row: this.componentRow(rowId), busy: this.busy,
+      row: this.componentRow(rowId), busy: this.busy, last: last,
       onSettings: (id: string): void => { this.onSettings(id); },
       onToggle: (entryId: string, enabled: boolean): Promise<boolean | undefined> => this.onToggle(entryId, enabled)
     })
@@ -295,8 +314,8 @@ export struct DesktopPluginBundleComponents {
           .accessibilityText($r('app.string.desktop_plugin_component_search_filter'))
           .onChange((value: string): void => { this.queryChanged(value); })
       }
-      ForEach(this.shownRows, (row: DesktopPluginComponentView): void => {
-        this.ComponentRowItem(row.component.rowId)
+      ForEach(this.shownRows, (row: DesktopPluginComponentView, index: number): void => {
+        this.ComponentRowItem(row.component.rowId, index === this.shownRows.length - 1)
       }, (row: DesktopPluginComponentView): string => row.component.rowId)
       if (this.rows.length === 0) {
         Text($r('app.string.desktop_plugin_component_search_empty')).fontSize(Fs.COMPACT)

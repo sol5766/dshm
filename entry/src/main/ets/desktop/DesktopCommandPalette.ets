@@ -201,7 +201,7 @@ export struct DesktopCommandPalette {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto)
           }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
-          .backgroundColor($r('app.color.desktop_error_background'))
+          .backgroundColor($r('app.color.desktop_surface_hover_danger'))
         } else if (!this.loading && this.rows.length === 0) {
           if (this.viewMode === 'model' && !this.filter.trim()) {
             Button($r('app.string.desktop_chat_model_settings'), { buttonStyle: ButtonStyleMode.TEXTUAL })

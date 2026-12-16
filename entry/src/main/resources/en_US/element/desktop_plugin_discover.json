@@ -89,6 +89,10 @@
       "value": "Could not read this index."
     },
     {
+      "name": "desktop_plugin_discover_invalid",
+      "value": "This index is not in a valid format."
+    },
+    {
       "name": "desktop_plugin_discover_manage_sources",
       "value": "Manage index sources…"
     },

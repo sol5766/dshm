@@ -2,6 +2,7 @@
   "string": [
     { "name": "desktop_plugin_authority_loading", "value": "正在读取插件…" },
     { "name": "desktop_plugin_authority_error", "value": "可能由于网络问题，无法读取全部插件" },
+    { "name": "desktop_plugin_refresh_error", "value": "刷新失败，请重试" },
     { "name": "desktop_plugin_authority_unavailable", "value": "本部署没有可管理的 profile，无法安装或启停插件。" },
     { "name": "desktop_plugin_authority_retry", "value": "重试" }
   ]

@@ -28,7 +28,8 @@ const BackgroundTransfer = create();
 BackgroundTransfer.init();
 assert.equal(BackgroundTransfer.enabled(), true);
 let dialog;
-const page = vm.runInNewContext(ts('new class {\n' + method(web, 'private backgroundTransfer') + '\n}'), { BackgroundTransfer });
+const page = vm.runInNewContext(ts('new class {\n' + method(web, 'private backgroundTransfer') + '\n}'),
+  { BackgroundTransfer, dialogMaterial: () => ({}), $r: name => name });
 page.getUIContext = () => ({ showAlertDialog(d) { dialog = d; } });
 /*
  * transferRow 现在用面板的鸿蒙控件（HRow + HSwitch）拼装：这里给它们最小替身，

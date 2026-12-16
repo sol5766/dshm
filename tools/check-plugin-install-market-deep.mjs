@@ -70,8 +70,10 @@ const NEW_KEYS = [
 const EXPECTED_COPY = {
   desktop_plugin_install_description: ['输入插件的包名、GitHub 仓库地址或本地目录路径。',
     "Enter the plugin's package name, GitHub repository address, or local directory path."],
-  desktop_plugin_install_guide_safety: ['请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DeepSeek Harness，或读取和泄露你的数据。',
-    'Install only plugins you trust: they run with your permissions and can damage DeepSeek Harness or leak your data.'],
+  // 2026-12-17（第 9 轮 R9-7）：用户可见资源按 check-brand-surface 把 DeepSeek Harness 统一替换为
+  // 本应用品牌名 DSHM；WebUI 真源 locales.ts:92/405 原文为 DeepSeek Harness，品牌替换后此处同步。
+  desktop_plugin_install_guide_safety: ['请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DSHM，或读取和泄露你的数据。',
+    'Install only plugins you trust: they run with your permissions and can damage DSHM or leak your data.'],
   desktop_plugin_install_upgrade_notice: ['按需安装的官方插件会在版本与 DSH 不同时提供“更新”。其他插件请先卸载再安装新版。',
     'On-demand official plugins offer Update when their version differs from DSH. To update other plugins, uninstall and reinstall them.'],
   desktop_plugin_install_run: ['安装', null],

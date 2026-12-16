@@ -9594,7 +9594,7 @@
     },
     {
       "name": "desktop_plugin_install_guide_safety",
-      "value": "Install only plugins you trust: they run with your permissions and can damage DeepSeek Harness or leak your data."
+      "value": "Install only plugins you trust: they run with your permissions and can damage DSHM or leak your data."
     },
     {
       "name": "desktop_plugin_install_upgrade_notice",

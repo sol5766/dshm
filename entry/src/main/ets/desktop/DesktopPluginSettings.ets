@@ -180,7 +180,16 @@ export struct DesktopPluginSettings {
   private choose(namespace: string, field: string, value: string, fallback: string = ''): void {
     const base = getString(this.document(namespace)?.base, field) ?? fallback;
     this.stage(namespace, field, value && value !== base ? value : undefined);
-    if (field === SEARCH) { this.loadCredential(); }
+    if (field === SEARCH) {
+      // WebUI `web-search-card-controller.ts:411-420` `dropStaleKeyDraft`：切离 legacy 提供方立即清空 API Key 草稿。
+      if (this.providerKind('search', SEARCH) !== 'legacy') { this.keyDraft = ''; }
+      this.loadCredential();
+    }
+  }
+
+  /** WebUI `web-search-card-controller.ts:411-420`：只有当前搜索提供方是 legacy 时 API Key 草稿才有效。 */
+  private keyDraftActive(): boolean {
+    return this.providerKind('search', SEARCH) === 'legacy';
   }
 
   private async readConfiguration(): Promise<boolean> {
@@ -377,11 +386,14 @@ export struct DesktopPluginSettings {
       this.invalidIntegerField(namespace, 'maxParallelToolCalls'));
   }
 
-  private canChooseWebProvider(): boolean { return this.canEdit() && !this.invalidWebLimits(); }
+  private canChooseWebProvider(): boolean {
+    // WebUI `web-search-card-controller.ts:449` selectionBlocked = invalid || failed：保存失败后提供方菜单锁定。
+    return this.canEdit() && !this.invalidWebLimits() && !this.webFailure;
+  }
 
   private hasDraft(namespaces: string[]): boolean {
     return this.edits.some((edit: DesktopPluginEdit): boolean => namespaces.includes(edit.namespace)) ||
-      (namespaces.includes(WEB_SETTINGS) && !!this.keyDraft.trim()) ||
+      (namespaces.includes(WEB_SETTINGS) && this.keyDraftActive() && !!this.keyDraft.trim()) ||
       (namespaces.includes(SUBAGENT_MODEL_SETTINGS) && this.subagentChanged());
   }
 
@@ -415,7 +427,7 @@ export struct DesktopPluginSettings {
       }
       pending.push(value);
     }
-    const key = namespaces.includes(WEB_SETTINGS) ? this.keyDraft.trim() : '';
+    const key = namespaces.includes(WEB_SETTINGS) && this.keyDraftActive() ? this.keyDraft.trim() : '';
     const keyRef = this.keyRef;
     if (key && (!this.keyWritable || !keyRef || keyRef !== this.legacyRef())) { return; }
     this.saving = true;
@@ -861,8 +873,10 @@ export struct DesktopPluginSettings {
         if (hint !== undefined && this.overridden(namespace, field)) {
           // WebUI 字段覆写标签用 Tag tone="neutral"（Tag.module.css:7 药丸 999px；settings-form/fields.tsx:82）。
           Text($r('app.string.desktop_shell_settings_overridden')).key('pluginSettingOverridden-' + field)
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))
-            .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(Radius.PILL)
+            // WebUI `Tag.module.css:4-14,26-29`：11/17/500、padding 1/8、neutral 底 = bg-module-platform。
+            .fontSize(11).lineHeight(17).fontWeight(FontWeight.Medium) // token-exempt: Tag 11/17/500
+            .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.composer_selector_fill'))
+            .padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
         }
         Blank()
         if (this.overridden(namespace, field)) {
@@ -958,9 +972,10 @@ export struct DesktopPluginSettings {
   }
 
   @Builder
-  private Provider(capability: string, field: string, title: ResourceStr) {
+  private Provider(capability: string, field: string, title: ResourceStr, sectionGap: boolean = false) {
     Column({ space: 6 }) {
-      Text(title).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).width('100%')
+      // WebUI `WebSearchCard.module.css:11-26` `.sectionTitle{font-size:14px;font-weight:500;line-height:20px}`。
+      Text(title).fontSize(14).lineHeight(20).fontWeight(FontWeight.Medium).width('100%') // token-exempt: WebUI .sectionTitle 14/20/500
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
           Text(this.providerName(capability, field)).fontSize(Fs.COMPACT).layoutWeight(1)
@@ -987,7 +1002,9 @@ export struct DesktopPluginSettings {
       }
       if (capability === 'search' && this.showsWebSearchGuide()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22).fontColor($r('sys.color.brand'))
+          Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22)
+            // WebUI `WebSearchCard.module.css:141-148` `.link{color:var(--dsw-alias-link)}` = #4176E6/#7AAAFF。
+            .fontColor($r('app.color.desktop_state_business_primary'))
             .decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })
         }.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)
           .accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })
@@ -1014,7 +1031,8 @@ export struct DesktopPluginSettings {
       // 卡片根列归零后（见 WebCard 顶部注释），WebUI 里每块都自带 12px 上下呼吸
       // （dsh-client-ui-primitives/src/settings-form/fields.module.css:3 的 `.field{padding:12px 0}`）；
       // Provider 块与 Field 同级，补回同样的上下 12，避免与相邻块贴在一起。
-      .padding({ top: 12, bottom: 12 })
+      // WebUI `WebSearchCard.module.css:11-26` `.section + .section{margin-top:32px}`：换节再补 20（加本块上 12 = 32）。
+      .padding({ top: 12, bottom: 12 }).margin({ top: sectionGap ? 20 : 0 })
   }
 
   @Builder
@@ -1024,10 +1042,12 @@ export struct DesktopPluginSettings {
         Text($r('app.string.desktop_web_billing')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability)) {
           Text($r('app.string.desktop_web_billing_override', this.billingOverrideFields(capability)))
-            // WebUI 用 Tag tone="neutral"（WebSearchCard.tsx:240-243；Tag.module.css:7 药丸 999px）。
-            .key('pluginSettingBillingOverride-' + capability).fontSize(Fs.CAPTION).layoutWeight(1)
-            .fontColor($r('sys.color.font_secondary')).padding({ left: 7, right: 7, top: 3, bottom: 3 })
-            .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.PILL)
+            // WebUI 用 Tag tone="neutral"（WebSearchCard.tsx:240-243；Tag.module.css:4-14,26-29）：
+            // 11/17/500、padding 1/8、底 = bg-module-platform。
+            .key('pluginSettingBillingOverride-' + capability).fontSize(11).lineHeight(17) // token-exempt: Tag 11/17/500
+            .fontWeight(FontWeight.Medium).layoutWeight(1)
+            .fontColor($r('sys.color.font_secondary')).padding({ left: 8, right: 8, top: 1, bottom: 1 })
+            .backgroundColor($r('app.color.composer_selector_fill')).borderRadius(Radius.PILL)
         }
       }.width('100%')
       Row({ space: 8 }) {
@@ -1112,7 +1132,7 @@ export struct DesktopPluginSettings {
           .borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))
           .padding({ left: 16, right: 16 })
       }
-      this.Provider('fetch', FETCH, $r('app.string.desktop_plugin_settings_web_fetch_provider'))
+      this.Provider('fetch', FETCH, $r('app.string.desktop_plugin_settings_web_fetch_provider'), true)
       if (this.field(WEB_SETTINGS, FETCH) === WEB_FETCH_API && this.document(WEB_API_SETTINGS) !== undefined) {
         Column({ space: 0 }) {
           this.Billing('fetch', false)

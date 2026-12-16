@@ -208,7 +208,7 @@ function checkRefreshMemo(pane) {
     key: 'r' + index, item: item, showReasoning: false, previewReasoning: false, groupProcess: false, liveProcessDetail: false
   }));
   const Probe = compileClass([method], {
-    desktopTranscriptRows: (items) => { rowCalls++; return rowsFor(items); },
+    desktopTranscriptRowsIncremental: (previous, items) => { rowCalls++; return { rows: rowsFor(items) }; },
     desktopTranscriptItemHasReasoningBlocks: () => false
   });
   const p = new Probe();

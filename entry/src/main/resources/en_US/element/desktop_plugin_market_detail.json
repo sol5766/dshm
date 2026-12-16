@@ -13,6 +13,10 @@
       "value": "Versions"
     },
     {
+      "name": "desktop_plugin_market_detail_versions_label",
+      "value": "Versions of %1$s"
+    },
+    {
       "name": "desktop_plugin_market_detail_default_version",
       "value": "Default version"
     },

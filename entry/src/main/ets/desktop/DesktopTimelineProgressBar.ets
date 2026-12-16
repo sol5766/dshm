@@ -126,8 +126,9 @@ export struct DesktopTimelineProgressBar {
 
   private fill(): Resource {
     if (this.status === 'done') { return $r('app.color.workspace_timeline_done'); }
-    if (this.status === 'blocked') { return $r('app.color.workspace_selection'); }
-    return $r('sys.color.brand');
+    if (this.status === 'active') { return $r('app.color.desktop_state_business_primary'); }
+    if (this.status === 'blocked') { return $r('app.color.desktop_state_warn_primary'); }
+    return $r('sys.color.font_secondary');
   }
 
   private partLabel(id: string): Resource {
@@ -188,8 +189,8 @@ export struct DesktopTimelineProgressBar {
       Row().key('desktopTimelineProgressSegment-' + id).width((fraction * 100) + '%').height('100%')
         .backgroundColor(color).accessibilityLevel('no')
         .linearGradient(id === 'blocked' ? { angle: 135, repeating: true, colors: [
-          [$r('app.color.workspace_panel'), 0], [$r('app.color.workspace_panel'), 0.04],
-          [$r('app.color.workspace_selection'), 0.04], [$r('app.color.workspace_selection'), 0.08]
+          [$r('app.color.desktop_timeline_blocked_stripe'), 0], [$r('app.color.desktop_timeline_blocked_stripe'), 0.04],
+          [$r('app.color.workspace_canvas'), 0.04], [$r('app.color.workspace_canvas'), 0.08]
         ] } : undefined)
         .onHover((hovered: boolean): void => { this.hoverPart(id, hovered); })
         .onClick((): void => { this.tapPart(id); }).hoverEffect(HoverEffect.None)
@@ -201,16 +202,17 @@ export struct DesktopTimelineProgressBar {
       Row() {
         if (this.parts !== undefined) {
           this.Segment('done', this.parts.done.fraction, $r('app.color.workspace_timeline_done'))
-          this.Segment('active', this.parts.active.fraction, $r('sys.color.brand'))
-          this.Segment('pending', this.parts.pending.fraction, $r('app.color.workspace_panel'))
-          this.Segment('blocked', this.parts.blocked.fraction, $r('app.color.workspace_selection'))
+          this.Segment('active', this.parts.active.fraction, $r('app.color.desktop_state_business_primary'))
+          this.Segment('pending', this.parts.pending.fraction, $r('app.color.workspace_canvas'))
+          this.Segment('blocked', this.parts.blocked.fraction, $r('app.color.workspace_canvas'))
         } else {
           this.Segment('total', this.progress, this.fill())
         }
       }.width('100%').height('100%')
       if (this.flowShare() > 0) { DesktopTimelineProgressFlow({ share: this.flowShare() }) }
     }.key(this.progressKey).width('100%').height(this.thickness).borderRadius(this.thickness / 2).clip(true)
-      .backgroundColor($r('app.color.workspace_selection'))
+      .backgroundColor($r('app.color.desktop_surface_layer1'))
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
       .accessibilityRole(AccessibilityRoleType.PROGRESS).accessibilityText(this.accessibleName())
       .accessibilityDescription(this.description()).focusable(this.parts !== undefined)
       .onFocus((): void => { if (!this.selected) { this.select(this.visibleParts()[0] ?? ''); } })

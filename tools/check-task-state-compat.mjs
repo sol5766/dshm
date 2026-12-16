@@ -24,6 +24,8 @@ export function judge(text) {
   if (!block) return ['找不到 writeTaskState 实现'];
   for (const code of [null, 'EACCES', 'EPERM', 'EROFS']) {
     const writes = new Map();
+    /* 宿主在 HarmonyOS 上产出 POSIX 路径；Windows 上 path.join 会带反斜杠，键统一归一化后再断言。 */
+    const norm = target => String(target).replace(/\\/g, '/');
     let attempts = 0;
     let probes = 0;
     const logs = [];
@@ -34,16 +36,17 @@ export function judge(text) {
         constants: { W_OK: 2 },
         accessSync: target => {
           probes++;
-          assert.equal(target, '/files');
+          assert.equal(norm(target), '/files');
         },
         lstatSync: () => ({ isSymbolicLink: () => false }),
         writeFileSync: (target, body) => {
           assert.ok(path.isAbsolute(target));
-          if (target === '/files/task-state.json') {
+          const key = norm(target);
+          if (key === '/files/task-state.json') {
             attempts++;
             if (code) throw Object.assign(new Error(code), { code });
           }
-          writes.set(target, JSON.parse(body));
+          writes.set(key, JSON.parse(body));
         },
       },
     };

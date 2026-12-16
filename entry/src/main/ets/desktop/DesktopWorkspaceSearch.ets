@@ -1,5 +1,7 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import type { SessionListItem } from 'appstate';
 import type { DesktopHostActions } from './DesktopHostActions';
+import { desktopFocusBox } from './DesktopFocus';
 import { DesktopArchiveFilter } from './DesktopSessionArchive';
 import { DesktopSidebarPending } from './DesktopSidebarStatus';
 import type { DesktopUnreadSession } from './DesktopSessionReading';
@@ -104,7 +106,8 @@ struct DesktopWorkspaceSearchResult {
       // 结果行：Rows.module.css:32-48（min-h48、radius-lg=16、padding 4 calc(12-3)=9）。
       .layoutWeight(1).height(48).padding({ left: 9, right: 4 }).borderRadius(Radius.L)
       .backgroundColor(this.selected ? $r('app.color.workspace_selection') : Color.Transparent)
-      .focusOnTouch(false).accessibilitySelected(this.selected).accessibilityDescription(this.stateDescription())
+      .focusOnTouch(false).focusBox(desktopFocusBox())
+      .accessibilitySelected(this.selected).accessibilityDescription(this.stateDescription())
       .onClick((): void => { this.onOpen(this.row.id); }).hoverEffect(HoverEffect.Auto)
       if (this.row.archived && this.mayRestore) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -114,7 +117,7 @@ struct DesktopWorkspaceSearchResult {
         .key('desktopWorkspaceSearchRestore-' + this.row.id)
         // 取消归档靶：Rows.module.css:438-448（24×24、r-xs=4、icon14）。
         .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
-        .focusOnTouch(false).enabled(this.restoreEnabled)
+        .focusOnTouch(false).enabled(this.restoreEnabled).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_workspace_search_restore'))
         .onClick((): void => { this.onRestore(this.row.id); }).hoverEffect(HoverEffect.Auto)
       }
@@ -150,6 +153,7 @@ export struct DesktopWorkspaceSearchResults {
   private currentQuery: string = '';
   private metadataTimer: number = -1;
   private active: boolean = false;
+  private announcedState: string = '';
 
   aboutToAppear(): void {
     this.active = true;
@@ -163,6 +167,7 @@ export struct DesktopWorkspaceSearchResults {
     clearTimeout(this.metadataTimer);
     this.metadataTimer = -1;
     this.currentQuery = '';
+    this.announcedState = '';
   }
 
   private prepareIndex(): void {
@@ -186,6 +191,46 @@ export struct DesktopWorkspaceSearchResults {
     const result = this.index?.results(this.currentQuery, this.remotePage);
     this.matches = result?.items ?? [];
     this.hasMore = result?.hasMore ?? false;
+    this.syncAnnouncement();
+  }
+
+  /**
+   * WorkspaceBrowser.tsx:886-919：结果树 / 等待 status / 无匹配 / 截断提示。
+   * 等待与空态/上限用不打断播报（status），搜索失败立即播报（alert）；同状态不重播，换查询或清空复位。
+   */
+  private syncAnnouncement(): void {
+    let key = '';
+    let message: ResourceStr = '';
+    let urgent = false;
+    if (this.active && this.currentQuery.length > 0) {
+      if (this.failed) {
+        key = 'failed:' + this.currentQuery;
+        message = $r('app.string.desktop_workspace_search_unavailable');
+        urgent = true;
+      } else if (this.pending) {
+        key = 'pending:' + this.currentQuery;
+        message = $r('app.string.desktop_workspace_search_pending');
+      } else if (this.matches.length === 0) {
+        key = 'empty:' + this.currentQuery;
+        message = $r('app.string.desktop_workspace_search_empty');
+      } else if (this.hasMore) {
+        key = 'more:' + this.currentQuery + ':' + String(this.matches.length);
+        message = $r('app.string.desktop_workspace_search_has_more', String(DESKTOP_WORKSPACE_SEARCH_LIMIT));
+      }
+    }
+    if (key === this.announcedState) { return; }
+    this.announcedState = key;
+    if (key === '') { return; }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(
+        urgent ? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+      else { event.textResourceAnnouncedForAccessibility = message; }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private queryChanged(): void {

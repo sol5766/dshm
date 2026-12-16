@@ -911,6 +911,142 @@
     {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
+    },
+    {
+      "name": "desktop_webapp_root_downloads",
+      "value": "应用下载目录"
+    },
+    {
+      "name": "desktop_webapp_root_downloads_unavailable",
+      "value": "应用下载目录不可用：%s"
+    },
+    {
+      "name": "desktop_webapp_root_sandbox",
+      "value": "应用沙箱"
+    },
+    {
+      "name": "desktop_webapp_list_dir_failed",
+      "value": "读取目录失败：%s"
+    },
+    {
+      "name": "desktop_webapp_at_root",
+      "value": "已经在当前可访问范围的根目录。"
+    },
+    {
+      "name": "desktop_webapp_create_dir_failed",
+      "value": "新建目录失败：%s"
+    },
+    {
+      "name": "desktop_webapp_pick_workspace",
+      "value": "选择工作区"
+    },
+    {
+      "name": "desktop_webapp_api_no_folder_picker",
+      "value": "当前系统 API %s 不提供任意文件夹选择能力。下面是本应用实际可读写的目录范围，可进入子目录或新建目录后选定。"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "重试"
+    },
+    {
+      "name": "desktop_common_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "desktop_webapp_share_title",
+      "value": "DSHM 回答"
+    },
+    {
+      "name": "desktop_webapp_open_browser_title",
+      "value": "打开外部浏览器？"
+    },
+    {
+      "name": "desktop_webapp_open_action",
+      "value": "打开"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_title",
+      "value": "无法打开外部浏览器"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_message",
+      "value": "系统未受理该链接，请确认已安装浏览器。\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_title",
+      "value": "系统预览未受理"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_message",
+      "value": "系统未能打开这个文件的预览窗。\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_error_main_resource",
+      "value": "主资源加载失败：%s"
+    },
+    {
+      "name": "desktop_webapp_error_token_rejected",
+      "value": "Host 拒绝了本次令牌（401）：核心可能已重启，请重试。"
+    },
+    {
+      "name": "desktop_webapp_error_http_status",
+      "value": "Host 返回 HTTP %d"
+    },
+    {
+      "name": "desktop_cloud_login",
+      "value": "登录华为账号"
+    },
+    {
+      "name": "desktop_cloud_login_confirm",
+      "value": "登录后可把会话、附件与插件清单同步到华为账号。继续后将使用华为账号登录以确定同步归属；若尚未登录，系统会打开华为账号登录或授权页面，完成后返回本应用。应用还会请求资料授权以显示昵称或脱敏手机号或邮箱，你可以取消。"
+    },
+    {
+      "name": "desktop_cloud_login_submit",
+      "value": "登录"
+    },
+    {
+      "name": "desktop_cloud_login_done",
+      "value": "已登录华为账号"
+    },
+    {
+      "name": "desktop_cloud_login_failed",
+      "value": "华为账号登录失败"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "知道了"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "页面渲染进程异常退出（%s）"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "未能打开本地核心页面"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "开启后台继续任务？"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "关闭后台继续任务？"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "下次切到后台时，运行中的会话可申请系统数据传输任务。系统可能显示通知。"
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "下次切到后台时将不再申请系统数据传输任务，回复可能暂停或中断。"
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "开启"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "关闭"
     }
   ]
 }

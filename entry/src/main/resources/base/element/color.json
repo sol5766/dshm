@@ -62,7 +62,7 @@
     },
     {
       "name": "workspace_status_error",
-      "value": "#B33232"
+      "value": "#EC1313"
     },
     {
       "name": "desktop_error_background",
@@ -229,6 +229,98 @@
     {
       "name": "appearance_stepper_chip",
       "value": "#BFFFFFFF"
+    },
+    {
+      "name": "desktop_state_warn_border",
+      "value": "#66F59E0B"
+    },
+    {
+      "name": "desktop_state_business_border",
+      "value": "#664176E6"
+    },
+    {
+      "name": "desktop_skeleton_fill",
+      "value": "#0A0A0A0A"
+    },
+    {
+      "name": "desktop_timeline_done_status",
+      "value": "#1C8F48"
+    },
+    {
+      "name": "desktop_timeline_blocked_stripe",
+      "value": "#DCDDDE"
+    },
+    {
+      "name": "desktop_timeline_overview_active_background",
+      "value": "#F9FBFE"
+    },
+    {
+      "name": "desktop_timeline_overview_done_background",
+      "value": "#F8FDFA"
+    },
+    {
+      "name": "desktop_timeline_overview_blocked_background",
+      "value": "#FFFCF8"
+    },
+    {
+      "name": "desktop_timeline_overview_neutral_background",
+      "value": "#FAFAFB"
+    },
+    {
+      "name": "desktop_timeline_report_level0_background",
+      "value": "#F4F9FF"
+    },
+    {
+      "name": "desktop_timeline_report_level1_background",
+      "value": "#F2FCF5"
+    },
+    {
+      "name": "desktop_timeline_report_level2_background",
+      "value": "#F7F3FE"
+    },
+    {
+      "name": "desktop_timeline_report_level3_background",
+      "value": "#FEF9F0"
+    },
+    {
+      "name": "desktop_timeline_report_level4_background",
+      "value": "#FEF1F1"
+    },
+    {
+      "name": "desktop_timeline_report_level0_border",
+      "value": "#544787E3"
+    },
+    {
+      "name": "desktop_timeline_report_level1_border",
+      "value": "#541FB456"
+    },
+    {
+      "name": "desktop_timeline_report_level2_border",
+      "value": "#547235D9"
+    },
+    {
+      "name": "desktop_timeline_report_level3_border",
+      "value": "#54E0910A"
+    },
+    {
+      "name": "desktop_timeline_report_level4_border",
+      "value": "#54D81111"
+    },
+    {
+      "name": "desktop_timeline_priority_error_background",
+      "value": "#14EC1313"
+    },
+    {
+      "name": "desktop_timeline_priority_warn_background",
+      "value": "#14F59E0B"
+    },
+    {
+      "name": "desktop_timeline_priority_business_background",
+      "value": "#144176E6"
+    },
+    {
+      "name": "desktop_timeline_priority_secondary_background",
+      "value": "#1461666B"
     }
   ]
 }

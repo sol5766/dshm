@@ -97,7 +97,7 @@ export struct DesktopPluginMaintenanceDialog {
     }
     if (this.model.restore === 'applied' || this.model.restore === 'restart-required') {
       return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_restored', this.model.fromVersion),
-        detail: $r('app.string.desktop_plugin_maintenance_update_restored_detail', this.model.fromVersion, this.model.toVersion) };
+        detail: this.restoredDetail() };
     }
     return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_broken'),
       detail: $r('app.string.desktop_plugin_maintenance_update_broken_detail', this.model.fromVersion, this.model.toVersion,
@@ -122,6 +122,29 @@ export struct DesktopPluginMaintenanceDialog {
     } catch (error) {
       return '';
     }
+  }
+
+  private resourceString(value: ResourceStr): string {
+    if (typeof value === 'string') { return value; }
+    return this.localizedResource(value);
+  }
+
+  /**
+   * WebUI `versions.tsx:381-388`：回滚成功句后只在目标失败带类型化拒绝（非 operation-error）时追加原因；
+   * 中文句号收尾不额外分隔，英文句点后补一个空格（`sentenceSeparator` 等价）。
+   */
+  private restoredDetail(): ResourceStr {
+    const base = this.localizedResource($r('app.string.desktop_plugin_maintenance_update_restored_detail',
+      this.model.fromVersion, this.model.toVersion));
+    if (base === '' || !this.model.problemHasError || this.model.problemCode === '' ||
+      this.model.problemCode === 'operation-error') {
+      return $r('app.string.desktop_plugin_maintenance_update_restored_detail', this.model.fromVersion, this.model.toVersion);
+    }
+    const reason = this.resourceString(this.failureReason());
+    if (reason === '') {
+      return $r('app.string.desktop_plugin_maintenance_update_restored_detail', this.model.fromVersion, this.model.toVersion);
+    }
+    return base + (base.endsWith('.') ? ' ' : '') + reason;
   }
 
   private restartDetail(): ResourceStr {
@@ -216,7 +239,7 @@ export struct DesktopPluginMaintenanceDialog {
   private UpdateBuildApproval() {
     Column({ space: 8 }) {
       Text($r('app.string.desktop_plugin_install_build_approval_title'))
-        .width('100%').fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+        .width('100%').fontSize(Fs.COMPACT).fontWeight(600) // token-exempt: WebUI BuildApproval .approvalTitle 13/600
       Text($r('app.string.desktop_plugin_install_build_approval_description'))
         .width('100%').fontSize(12.5).lineHeight(18).fontColor($r('sys.color.font_secondary')) // token-exempt: WebUI BuildApproval description 12.5/18
       Scroll() {
@@ -224,7 +247,7 @@ export struct DesktopPluginMaintenanceDialog {
           ForEach(this.model.pendingBuilds, (name: string, index: number): void => {
             Text(name).key('desktopPluginMaintenancePendingBuild-' + index).fontFamily(this.codeFamily)
               .fontSize(Fs.CAPTION).padding({ left: 8, right: 8, top: 2, bottom: 2 }).borderRadius(Radius.S)
-              .backgroundColor($r('app.color.workspace_panel')).constraintSize({ maxWidth: '100%' })
+              .backgroundColor($r('app.color.desktop_surface_layer3')).constraintSize({ maxWidth: '100%' })
           }, (name: string, index: number): string => index + ':' + name)
         }.width('100%')
       }.width('100%').constraintSize({ maxHeight: 144 }).align(Alignment.TopStart).scrollBar(BarState.Auto)
@@ -234,12 +257,15 @@ export struct DesktopPluginMaintenanceDialog {
         .fontColor($r('sys.color.font_secondary'))
       Text($r('app.string.desktop_plugin_install_build_approval_caution'))
         .width('100%').fontSize(12.5).lineHeight(18).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary')) // token-exempt: BuildApproval caution 12.5/18
-      Button($r('app.string.desktop_plugin_install_build_approval_retry'))
-        .key('desktopPluginMaintenanceApproveBuilds').width('100%').height(36)
+      Button($r('app.string.desktop_plugin_install_build_approval_retry'),
+        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+        .key('desktopPluginMaintenanceApproveBuilds').width('100%').height(40).borderRadius(Radius.M)
+        .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        .backgroundColor($r('app.color.desktop_surface_label_primary'))
         .onClick((): void => { this.onApproveBuilds(); }).hoverEffect(HoverEffect.Auto)
     }.key('desktopPluginMaintenanceBuildApproval').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.L)
-      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })
+      .border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })
       .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
@@ -253,10 +279,12 @@ export struct DesktopPluginMaintenanceDialog {
       Column({ space: 2 }) {
         Text(this.outcome().title).key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI parity lineHeight
           .fontWeight(FontWeight.Medium).width('100%')
-        Text(this.outcome().detail).key('desktopPluginMaintenanceResultDetail').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
-          .fontColor($r('sys.color.font_secondary')).width('100%')
+        Text(this.outcome().detail).key('desktopPluginMaintenanceResultDetail')
+          .fontSize(12.5).lineHeight(18) // token-exempt: WebUI .versionSummarySub 12.5/18
+          .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.width('100%').alignItems(VerticalAlign.Top).key('desktopPluginMaintenanceOutcome')
+      .accessibilityGroup(true).accessibilityLevel('yes')
     if (this.model.compatibility !== undefined) {
       DesktopPluginCompatibilityNotice({ problem: this.model.compatibility })
     }
@@ -269,7 +297,7 @@ export struct DesktopPluginMaintenanceDialog {
         Row({ space: 10 }) {
           Stack() {
             if (this.stepState(step, index === this.steps().length - 1) === 'running') {
-              LoadingProgress().width(12).height(12).accessibilityLevel('no')
+              LoadingProgress().width(12).height(12).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
             } else if (this.stepState(step, index === this.steps().length - 1) === 'done') {
               Image($r('app.media.dsh_dock_check')).width(12).height(12).supportSvg2(true).draggable(false)
                 .fillColor($r('app.color.desktop_state_success_primary')).accessibilityLevel('no')
@@ -330,7 +358,7 @@ export struct DesktopPluginMaintenanceDialog {
             Text(this.model.catalog.fromSource).key('desktopPluginMaintenanceSourceFrom')
               .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
             Text(this.model.catalog.targetSpec).key('desktopPluginMaintenanceSourceTo')
-              .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).copyOption(CopyOptions.LocalDevice)
+              .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
           }.key('desktopPluginMaintenanceSourceChange').width('100%').alignItems(HorizontalAlign.Start)
         } else if (this.model.phase === 'confirm' && this.sourceName) {
           Row({ space: 8 }) {
@@ -353,9 +381,13 @@ export struct DesktopPluginMaintenanceDialog {
           this.UpdateBuildApproval()
         }
         if (this.model.phase === 'done' && this.model.approvedBuilds.length > 0) {
+          // WebUI `PluginManagerPage.module.css:1402-1411` `.result`：success 10% 盒、padding 8/12、radius 12、13/20。
           Text($r('app.string.desktop_plugin_install_build_approval_receipt', this.model.approvedBuilds.join(', ')))
-            .key('desktopPluginMaintenanceApprovedReceipt').width('100%').fontSize(Fs.COMPACT)
-            .fontColor($r('sys.color.font_secondary'))
+            .key('desktopPluginMaintenanceApprovedReceipt').width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .result 13/20
+            .fontColor($r('sys.color.font_primary'))
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.desktop_state_success_background'))
+            .accessibilityLevel('yes')
         }
         if (this.model.output) {
           Button($r('app.string.desktop_plugin_maintenance_update_output'),
@@ -382,20 +414,36 @@ export struct DesktopPluginMaintenanceDialog {
       Row({ space: 8 }) {
         Blank()
         if (this.model.phase === 'running') {
-          // WebUI `versions.tsx:427-428`：运行中 footer 保留禁用的 outline「正在更新」。
+          // WebUI `versions.tsx:427-428`：运行中 footer 保留禁用的 outline「正在更新」（h36 / r12 / 0.5 l3 描边）。
           Button($r('app.string.desktop_plugin_maintenance_updating'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginMaintenanceUpdating').enabled(false).hoverEffect(HoverEffect.Auto)
-        } else {
+            .key('desktopPluginMaintenanceUpdating').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .enabled(false).hoverEffect(HoverEffect.Auto)
+        } else if (this.model.phase === 'confirm' || this.model.pendingBuilds.length > 0) {
+          // WebUI `versions.tsx:422-430` outline：透明底 + 0.5 hairline-l3 + label-primary + h36/r12。
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
-            $r('app.string.desktop_plugin_maintenance_update_finish'), this.model.phase === 'confirm' ||
-            this.model.pendingBuilds.length > 0 ?
-            { buttonStyle: ButtonStyleMode.NORMAL } : { buttonStyle: ButtonStyleMode.EMPHASIZED })
-            .key('desktopPluginMaintenanceClose').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+            $r('app.string.desktop_plugin_maintenance_update_finish'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+            .key('desktopPluginMaintenanceClose').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .backgroundColor(Color.Transparent).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+            .fontColor($r('sys.color.font_primary')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
           if (this.model.phase === 'confirm') {
-            Button($r('app.string.desktop_plugin_maintenance_update_action'))
-              .key('desktopPluginMaintenanceConfirm').onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
+            // WebUI primary：button-primary-fill 底（= label-primary 色阶）+ label-primary-foreground 字，h36/r12。
+            Button($r('app.string.desktop_plugin_maintenance_update_action'),
+              { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+              .key('desktopPluginMaintenanceConfirm').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+              .backgroundColor($r('app.color.desktop_surface_label_primary'))
+              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+              .onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
           }
+        } else {
+          Button($r('app.string.desktop_plugin_maintenance_update_finish'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+            .key('desktopPluginMaintenanceClose').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .backgroundColor($r('app.color.desktop_surface_label_primary'))
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopPluginMaintenanceDialog').width('100%')

@@ -589,7 +589,7 @@ function checkCellCache(pane) {
   ];
   let currentRows = rowObjs;
   const Probe = compileClass([method], {
-    desktopTranscriptRows: () => { rowCalls++; return currentRows; },
+    desktopTranscriptRowsIncremental: () => { rowCalls++; return { rows: currentRows }; },
     desktopTranscriptItemHasReasoningBlocks: () => false
   });
   let replaceCalls = 0;
@@ -765,8 +765,8 @@ function selfTest(texts) {
       'if (this.scrollTimer !== -1) {\n      this.tailFollowPending = true;\n      return;\n    }',
       'if (false) {\n      this.tailFollowPending = true;\n      return;\n    }')],
     ['行缓存禁用复用', (t) => mutate(t, 'presentation',
-      'if (cachedRow !== undefined && cachedRow.boundary === boundary',
-      'if (false && cachedRow !== undefined && cachedRow.boundary === boundary')],
+      'if (cachedRow !== undefined && cachedRow.closed === closed',
+      'if (false && cachedRow !== undefined && cachedRow.closed === closed')],
     ['披露缓存忽略 override 切换', (t) => mutate(t, 'presentation',
       'cachedDisclosure.open === nextDisclosure.open && cachedDisclosure.canToggle === nextDisclosure.canToggle',
       'true')],

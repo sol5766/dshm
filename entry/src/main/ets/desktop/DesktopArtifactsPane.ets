@@ -180,6 +180,7 @@ export struct DesktopArtifactsPane {
   /** 容器查询（Deliverables.module.css:7-8,32：>620px 两列、单文件或 ≤620px 单列）。 */
   @State private deliveredTwoColumn: boolean = false;
   @State private deliveredRows: DesktopDeliveredFile[][] = [];
+  private deliveredRowKeys: string[] = [];
   private paneWidth: number = 0;
   @State private deliveryContext?: DesktopDeliveryContext = undefined;
   private deliveryAction?: DesktopFileContextAction;
@@ -326,15 +327,17 @@ export struct DesktopArtifactsPane {
     const all = this.artifacts?.files ?? [];
     this.deliveredTwoColumn = this.paneWidth > 620 && all.length > 1;
     const visible = this.expandedFiles ? all : all.slice(0, COLLAPSED_FILES);
+    let rows: DesktopDeliveredFile[][] = [];
     if (!this.deliveredTwoColumn) {
-      this.deliveredRows = visible.map((file: DesktopDeliveredFile): DesktopDeliveredFile[] => [file]);
-      return;
-    }
-    const rows: DesktopDeliveredFile[][] = [];
-    for (let index = 0; index < visible.length; index += 2) {
-      rows.push(visible.slice(index, index + 2));
+      rows = visible.map((file: DesktopDeliveredFile): DesktopDeliveredFile[] => [file]);
+    } else {
+      for (let index = 0; index < visible.length; index += 2) {
+        rows.push(visible.slice(index, index + 2));
+      }
     }
     this.deliveredRows = rows;
+    this.deliveredRowKeys = rows.map((row: DesktopDeliveredFile[]): string =>
+      row.map((file: DesktopDeliveredFile): string => file.id).join('|'));
   }
 
   private updatePaneWidth(width: number): void {
@@ -606,8 +609,8 @@ export struct DesktopArtifactsPane {
               Blank().layoutWeight(1)
             }
           }.width('100%').alignItems(VerticalAlign.Top)
-        }, (row: DesktopDeliveredFile[]): string =>
-          row.map((file: DesktopDeliveredFile): string => file.id).join('|'))
+        }, (row: DesktopDeliveredFile[], index: number): string =>
+          this.deliveredRowKeys[index] ?? '')
       }.width('100%')
       if ((this.artifacts?.files.length ?? 0) > COLLAPSED_FILES) {
         Button(this.expandedFiles ? $r('app.string.desktop_artifacts_collapse') :
