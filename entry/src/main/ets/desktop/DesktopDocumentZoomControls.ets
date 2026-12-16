@@ -79,9 +79,10 @@ export struct DesktopDocumentZoomControls {
 
   @Builder
   private Tool(direction: number, icon: Resource, label: Resource, suffix: string, enabled: boolean) {
+    // WebUI 缩放按钮为 Button size="sm"（ZoomControls.tsx:75-91；Button.module.css:28-33 radius-sm = 8）。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-    }.key(this.keyPrefix + suffix).width(28).height(28).padding(0).borderRadius(Radius.XS)
+    }.key(this.keyPrefix + suffix).width(28).height(28).padding(0).borderRadius(Radius.S)
       .enabled(enabled).focusOnTouch(false).accessibilityText(label)
       .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
       .onClick((): void => {
@@ -100,7 +101,7 @@ export struct DesktopDocumentZoomControls {
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }
       }.key(this.keyPrefix + 'Menu').height(28).constraintSize({ minWidth: 58 })
-        .padding({ left: 6, right: 6 }).borderRadius(Radius.XS).focusOnTouch(false)
+        .padding({ left: 6, right: 6 }).borderRadius(Radius.S).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_document_zoom_menu'))
         .accessibilityDescription(zoomPercent(this.zoomScale))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })

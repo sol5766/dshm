@@ -8,6 +8,7 @@ import type { DesktopFontSizeSpec } from './DesktopTheme';
 import { desktopThemeCopy, desktopThemeHostChangeCopy } from './DesktopThemeCopy';
 import type { DesktopThemeCopy } from './DesktopThemeCopy';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 struct DesktopFontFamilyRow {
@@ -869,6 +870,8 @@ export struct DesktopThemeSettings {
         $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill')))
     .accessibilityText(this.appearanceLabel(value)).accessibilitySelected(this.appearanceValue() === value)
     .enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)
+    // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环；禁用态不进入 Tab。
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
     .onClick((): void => { this.write('preference', value); })
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => {
@@ -893,6 +896,8 @@ export struct DesktopThemeSettings {
       $r('app.color.desktop_surface_layer1') : $r('app.color.appearance_stepper_chip'))
     .accessibilityText(this.sizeStepLabel(spec, delta))
     .enabled(this.stepEnabled(spec, delta))
+    // WebUI `focus.css:2-13`：步进箭头焦点环；`FontSizeRow.module.css:105` focus-within 显示箭头列。
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
     .onClick((): void => { this.step(spec, delta); })
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => {
@@ -950,6 +955,7 @@ export struct DesktopThemeSettings {
           }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
             .backgroundColor(this.expanderHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilityText(this.copy().moreFonts).accessibilitySelected(this.expanded)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => {
               if (hovered) { this.hoverPointer = true; }

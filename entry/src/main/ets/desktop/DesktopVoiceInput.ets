@@ -175,9 +175,10 @@ export struct DesktopVoiceInput {
   }
 
   @Builder
-  private Action(icon: Resource, key: string, label: Resource, click: () => void, size: number = 16) {
+  private Action(icon: Resource, key: string, label: Resource, click: () => void, size: number = 14) {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Image(icon).width(size).height(size).fillColor($r('sys.color.font_secondary'))
+      // WebUI `.roundButton` 为默认 ghost Button（VoiceInput.tsx:223,230,237），图标继承 Button.module.css:13 的 label-primary。
+      Image(icon).width(size).height(size).fillColor($r('app.color.desktop_surface_label_primary'))
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
     // `.roundButton` 32×32 圆形、`--dsw-specific-selector` 铺底（VoiceInput.module.css:4）；
     // `:hover:not(:disabled)` 换 `interactive-bg-hover-solid`（:6）。各 Action 按相位互斥，共用一枚 hover 态。
@@ -193,6 +194,7 @@ export struct DesktopVoiceInput {
         // `.trigger` 宽 28（VoiceInput.module.css:1），幽灵透明底；图标尺寸 CSS 未规定，保留 18。
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)
+            .fillColor($r('app.color.desktop_surface_label_primary'))
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
         }.width(28).height(28).padding(0).focusOnTouch(false).enabled(!this.locked && this.host !== undefined)
           .key('desktopVoiceStart').accessibilityText($r('app.string.desktop_voice_start'))
@@ -211,6 +213,7 @@ export struct DesktopVoiceInput {
         } else if (this.phase === 'feedback' && this.pending.length > 0) {
           Button($r('app.string.desktop_voice_insert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .height(30).padding({ left: 4, right: 4 }).borderRadius(7).fontSize(Fs.CAPTION).focusOnTouch(false)
+            .fontColor($r('app.color.desktop_surface_label_primary'))
             .key('desktopVoiceInsert').enabled(!this.locked).onClick((): void => {
               if (this.onInsert(this.pending)) { this.cancel(); }
             }).hoverEffect(HoverEffect.Auto)

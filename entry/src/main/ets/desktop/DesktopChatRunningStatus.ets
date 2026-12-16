@@ -133,6 +133,9 @@ export struct DesktopChatRunningStatus {
         }
         Row({ space: 6 }) {
           this.Whale()
+          // WebUI RunningStatus.tsx:44 TextShimmer + ChatView.module.css:263-264：基色 label-deep-diving，
+          // 扫光采样 label-deep-diving-shimmer（令牌 desktop_chat_running_shimmer，亮 #243D80 / 暗 #8ABCFE）。
+          // 扫光遮罩动画需逐帧重绘；未在真机验证性能前保持基色纯色，不引入高频定时器或遮罩层。
           Text(this.label()).key('desktopChatRunningLabel').fontSize(this.bodySize - 2).lineHeight(this.bodySize + 8)
             .fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)
         }.height(this.bodySize + 14).margin({ top: 4 }).accessibilityGroup(true)

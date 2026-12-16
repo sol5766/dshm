@@ -1,6 +1,6 @@
 {
   "color": [
-    { "name": "desktop_plan_mode_fill", "value": "#1A3367E3" },
-    { "name": "desktop_plan_mode_hover", "value": "#263367E3" }
+    { "name": "desktop_plan_mode_fill", "value": "#E4EDFD" },
+    { "name": "desktop_plan_mode_hover", "value": "#DAE6FC" }
   ]
 }

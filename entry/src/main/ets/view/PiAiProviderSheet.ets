@@ -34,6 +34,7 @@ import { HarmonySpacing } from 'appstate';
 import { protocolLabel } from 'appstate';
 import type { PiAiModelRow, PiAiProviderView, PiAiReasoningProtocol } from 'appstate';
 import { DesktopRetryPolicy } from '../desktop/DesktopRetryPolicy';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
 import { DesktopPiAiModelDiscovery } from '../desktop/DesktopPiAiModelDiscovery';
@@ -286,7 +287,8 @@ export struct PiAiProviderSheet {
           Text($r('app.string.desktop_model_provider_editor_advanced')).fontSize(Fs.COMPACT)
         }
       }.key('desktopPiAiProviderAdvanced').height(28).padding({ left: 4, right: 6 })
-        .accessibilitySelected(this.advanced).onClick((): void => {
+        .accessibilitySelected(this.advanced).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => {
           if (this.advanced) { this.cancelModelDrag(); }
           this.advanced = !this.advanced;
         })
@@ -454,7 +456,7 @@ export struct PiAiProviderSheet {
   private InsertionLine() {
     Row({ space: 0 }) {
       Image($r('app.media.dsh_model_drop_wedge')).width(6).height(8).supportSvg2(true).draggable(false)
-      Column().height(2).layoutWeight(1).backgroundColor('#4084DB')
+      Column().height(2).layoutWeight(1).backgroundColor($r('app.color.desktop_state_business_primary'))
     }.width('100%').height(8).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
   }
 
@@ -526,6 +528,13 @@ export struct PiAiProviderSheet {
   }
 
   private canChangeModelFields(): boolean { return !this.locked && !this.busy && !this.profileCommitted; }
+
+  /** 协议行键盘激活：只在可编辑时响应 Enter / 小键盘 Enter / Space 的按下事件。 */
+  private protocolActivationKey(event: KeyEvent): boolean {
+    if (!this.canChangeModelFields() || event.type !== KeyType.Down) { return false; }
+    return event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      event.keyCode === KeyCode.KEYCODE_SPACE;
+  }
 
   private canSubmit(): boolean {
     return !this.locked && !this.submitBlocked && !this.busy && !this.discovering && this.retryValid &&
@@ -664,11 +673,13 @@ export struct PiAiProviderSheet {
           this.ProtocolLabel()
         }.key('desktopPiAiProviderProtocol').width('100%').height(36).borderRadius(Radius.S)
           .padding({ left: 10, right: 10 })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .systemMaterial(controlMaterial())
           .enabled(this.canChangeModelFields()).bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
       } else if (this.inline) {
         Button(protocolLabel(this.draft.api), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPiAiProviderProtocol').width('100%').enabled(!this.locked && !this.busy && !this.profileCommitted)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))
       } else {
         ForEach(this.protocols, (api: string) => {
@@ -684,12 +695,27 @@ export struct PiAiProviderSheet {
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
           }
+          .key('desktopPiAiProviderProtocol-' + api)
           .width('100%')
           .padding(Sp.S)
           .borderRadius(Radius.S)
           .backgroundColor($r('sys.color.background_primary'))
-          .onClick(() => {
+          .accessibilityRole(AccessibilityRoleType.RADIO)
+          .accessibilityText(protocolLabel(api) + ' ' + api)
+          .accessibilitySelected(this.draft.api === api)
+          .focusable(this.canChangeModelFields())
+          .tabIndex(this.canChangeModelFields() ? 0 : -1)
+          .focusBox(desktopFocusBox())
+          .focusOnTouch(false)
+          .onKeyEvent((event: KeyEvent): boolean => {
+            if (!this.protocolActivationKey(event)) { return false; }
             this.onApiChange(api);
+            return true;
+          })
+          .onClick((event: ClickEvent) => {
+            if (event.source !== SourceType.KEY && this.canChangeModelFields()) {
+              this.onApiChange(api);
+            }
           })
         }, (api: string) => api)
       }
@@ -759,6 +785,7 @@ export struct PiAiProviderSheet {
           Text($r('app.string.desktop_model_provider_editor_add_model')).fontSize(Fs.CAPTION)
         }
       }.key('desktopPiAiProviderModelAdd').height(34).borderRadius(Radius.S)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.canChangeModelFields() && !this.discovering)
         .onClick((): void => { if (this.canChangeModelFields() && !this.discovering) { this.onAddModel(); } })
     } else {

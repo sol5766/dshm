@@ -148,10 +148,12 @@ function judge(texts) {
     ['desktop/DesktopSessionArchive.ets', "$r('app.color.desktop_state_warn_label')", 1],
     ['desktop/DesktopProcessPane.ets', "if (row.questionExit?.interrupted) { return $r('app.color.desktop_state_warn_label'); }", 1],
     ['desktop/DesktopShortcutDialog.ets', ".fontColor(this.failed ? $r('app.color.desktop_state_warn_label') : $r('sys.color.font_secondary'))", 1],
-    ['desktop/DesktopInteractionPane.ets', "Circle().width(7).height(7).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))", 1],
+    ['desktop/DesktopInteractionPane.ets', "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))", 1],
     ['desktop/DesktopInteractionPane.ets', "$r('app.color.desktop_state_error_primary')", 7],
     ['desktop/DesktopWorkbookPreview.ets', ".fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')", 1],
-    ['desktop/DesktopWorkbookPreview.ets', ".fillColor($r('app.color.desktop_state_warn_primary'))", 1],
+    // R7（第 6 轮）：WebUI ExcelBody.module.css:72-88 `.notice` color: state-warn-label，`.notice > svg` 继承 currentColor（:99 formulaWarning 同 warn-label）；
+    // 图标与文本均为 warn-label，不得再取 warn-primary。
+    ['desktop/DesktopWorkbookPreview.ets', ".fillColor($r('app.color.desktop_state_warn_label'))", 1],
     ['desktop/DesktopWorkflowPane.ets', "case DesktopWorkflowStatus.FAILED: return $r('app.color.desktop_state_error_primary');", 1],
     ['desktop/DesktopWorkflowPane.ets', "case DesktopWorkflowStatus.INTERRUPTED: return $r('app.color.desktop_state_warn_primary');", 1],
     ['desktop/DesktopCordisCardView.ets', "if (this.reading === 'client' || this.reading === 'approval') {\n      return $r('app.color.desktop_state_warn_label');\n    }\n    if (this.reading === 'failed') {\n      return $r('app.color.desktop_state_error_primary');\n    }", 1],
@@ -218,6 +220,7 @@ if (process.argv.includes('--self-test')) {
     [K('desktop/DesktopWorkspaceSearch.ets'), (t) => t.replace("$r('app.color.desktop_state_warn_primary')", "$r('app.color.desktop_state_warn_label')"), /DesktopWorkspaceSearch\.ets 钉点次数/],
     [K('desktop/DesktopRemoteConnection.ets'), (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })", '.border({ width: 0.5, color: $r(\'sys.color.font_tertiary\') })'), /DesktopRemoteConnection\.ets 钉点次数/],
     [K('desktop/DesktopInteractionPane.ets'), (t) => t.replace(": $r('app.color.desktop_state_warn_primary'))", ": $r('sys.color.warning'))"), /残留 sys\.color\.warning|DesktopInteractionPane\.ets 钉点次数/],
+    [K('desktop/DesktopWorkbookPreview.ets'), (t) => t.replace(".fillColor($r('app.color.desktop_state_warn_label'))", ".fillColor($r('app.color.desktop_state_warn_primary'))"), /DesktopWorkbookPreview\.ets 钉点次数/],
     [K('desktop/DesktopJobsControl.ets'), (t) => t.replace(W, "$r('app.color.desktop_state_warn_primary')"), /DesktopJobsControl 保留警告点/],
     [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace(W, "$r('app.color.desktop_state_warn_primary')"), /DesktopSubagentsControl 团队失败点保留点/],
     [K('desktop/DesktopSubagentsControl.ets'), (t) => t.replace("if (this.task.blocked) { return $r('app.color.desktop_state_warn_primary'); }", `if (this.task.blocked) { return ${W}; }`), /blocked 圆点|DesktopSubagentsControl 团队失败点保留点/],

@@ -2,6 +2,8 @@
 import { KeyCode } from '@kit.InputKit';
 import { composerMaterial } from 'platform';
 import { DesktopGoal, DesktopGoalAction, DesktopGoalRef } from './DesktopGoal';
+import { DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 @Component
@@ -18,6 +20,7 @@ export struct DesktopGoalBar {
   @State private composing: boolean = false;
   @State private draft: string = '';
   @State private notice: string = '';
+  @State private hoveredButton: string = '';
   private editingRef?: DesktopGoalRef;
   private seenId: string = '';
   private inFlight: boolean = false;
@@ -100,22 +103,36 @@ export struct DesktopGoalBar {
     }
   }
 
+  /** GoalBar.module.css:56-62 `.goalGlyph`：label-tertiary；按钮内 hover 升到 label-secondary（:121-126）。 */
   @Builder
   private Glyph(resource: Resource) {
     Image(resource).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+      .fillColor($r('app.color.desktop_surface_label_tertiary'))
   }
 
   @Builder
   private IconButton(resource: Resource, label: Resource, id: string, active: boolean, action: () => void) {
-    Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) { this.Glyph(resource) }
-      .key(id).width(28).height(28).padding(0).focusOnTouch(false).enabled(active && !this.busy)
-      .accessibilityText(label).onClick(action).hoverEffect(HoverEffect.Auto)
+    Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Image(resource).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        .fillColor(this.hoveredButton === id && active && !this.busy ?
+          $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))
+    }
+      .key(id).width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(active && !this.busy)
+      // GoalBar.module.css:107-127 `.iconBtn`：hover 底 interactive-bg-hover、字色 label-secondary，disabled opacity 0.4。
+      .opacity(active && !this.busy ? 1 : 0.4)
+      .backgroundColor(this.hoveredButton === id && active && !this.busy ?
+        $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .accessibilityText(label).onClick(action)
+      .onHover((hovered: boolean): void => {
+        if (hovered && active && !this.busy) { this.hoveredButton = id; }
+        else if (this.hoveredButton === id) { this.hoveredButton = ''; }
+      }).hoverEffect(HoverEffect.None)
   }
 
   build() {
     Column({ space: 3 }) {
       if (this.editing) {
-        Row({ space: 8 }) {
+        Row({ space: 10 }) {
           TextArea({ text: this.draft, placeholder: $r('app.string.desktop_goal_content') }).key('desktopGoalDraft')
             .accessibilityText($r('app.string.desktop_goal_content')).layoutWeight(1).fontSize(Fs.COMPACT).lineHeight(20)
             .constraintSize({ minHeight: 36, maxHeight: 116 }).padding({ left: 4, right: 4, top: 8, bottom: 4 })
@@ -123,32 +140,42 @@ export struct DesktopGoalBar {
             .enterKeyType(EnterKeyType.NEW_LINE)
             .onChange((value: string, preview?: PreviewText): void => { this.goalDraftChanged(value, preview); })
             .onKeyPreIme((event: KeyEvent): boolean => this.editKey(event))
-          this.IconButton($r('app.media.dsh_dock_check'), $r('app.string.desktop_goal_save'), 'desktopGoalSave',
-            !this.composing && this.draft.trim().length > 0,
-            (): void => { this.run(DesktopGoalAction.EDIT); })
-          this.IconButton($r('app.media.dsh_dock_close'), $r('app.string.desktop_goal_cancel_edit'), 'desktopGoalCancel', true,
-            (): void => { this.cancel(); })
+          Row({ space: 8 }) {
+            this.IconButton($r('app.media.dsh_dock_check'), $r('app.string.desktop_goal_save'), 'desktopGoalSave',
+              !this.composing && this.draft.trim().length > 0,
+              (): void => { this.run(DesktopGoalAction.EDIT); })
+            this.IconButton($r('app.media.dsh_dock_close'), $r('app.string.desktop_goal_cancel_edit'), 'desktopGoalCancel', true,
+              (): void => { this.cancel(); })
+          }.alignItems(VerticalAlign.Center)
         }.width('100%').alignItems(VerticalAlign.Bottom)
       } else {
-        // WebUI 的 GoalBar .bar 是 gap:10px（GoalBar.module.css），原生此前沿用 4 的倍数栅格取了 8。
+        // GoalBar.module.css:56-73,100-105：bar gap 10；label 13/24/500 primary，objective 13/20 label-primary-dimmed，
+        // 右侧 .actions 的图标钮之间 gap 8。
         Row({ space: 10 }) {
-          this.Glyph($r('app.media.dsh_dock_goal'))
-          Text(this.phaseLabel()).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
-          Text(this.goal.objective).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).key('desktopGoalObjective')
-          this.IconButton($r('app.media.dsh_dock_edit'), $r('app.string.desktop_goal_edit'), 'desktopGoalEdit', true,
-            (): void => { this.edit(); })
-          this.IconButton($r('app.media.dsh_dock_trash'), $r('app.string.desktop_goal_clear'), 'desktopGoalClear', true,
-            (): void => { this.run(DesktopGoalAction.CLEAR); })
-          this.IconButton(this.canResume() ? $r('app.media.dsh_dock_play') : $r('app.media.dsh_dock_pause'),
-            this.continuationLabel(), 'desktopGoalContinuation',
-            this.canResume() || this.goal.activation === 'armed',
-            (): void => { this.run(this.canResume() ? DesktopGoalAction.RESUME : DesktopGoalAction.PAUSE); })
+          Row({ space: 10 }) {
+            this.Glyph($r('app.media.dsh_dock_goal'))
+            Text(this.phaseLabel()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BODY_LINE).fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.font_primary'))
+            Text(this.goal.objective).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+              .fontColor($r('app.color.desktop_surface_label_primary_dimmed')).layoutWeight(1)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).key('desktopGoalObjective')
+          }.layoutWeight(1).alignItems(VerticalAlign.Center)
+          Row({ space: 8 }) {
+            this.IconButton($r('app.media.dsh_dock_edit'), $r('app.string.desktop_goal_edit'), 'desktopGoalEdit', true,
+              (): void => { this.edit(); })
+            this.IconButton($r('app.media.dsh_dock_trash'), $r('app.string.desktop_goal_clear'), 'desktopGoalClear', true,
+              (): void => { this.run(DesktopGoalAction.CLEAR); })
+            this.IconButton(this.canResume() ? $r('app.media.dsh_dock_play') : $r('app.media.dsh_dock_pause'),
+              this.continuationLabel(), 'desktopGoalContinuation',
+              this.canResume() || this.goal.activation === 'armed',
+              (): void => { this.run(this.canResume() ? DesktopGoalAction.RESUME : DesktopGoalAction.PAUSE); })
+          }.alignItems(VerticalAlign.Center)
         // WebUI 的 .bar 是 border-box 高 36、上下内距各 4，内容区即 28（= 两个 28×28 的图标按钮）。
-        }.width('100%').height(28)
+        }.width('100%').height(28).alignItems(VerticalAlign.Center)
       }
       if (this.notice || this.goal.blocker) {
-        Text(this.notice || this.goal.blocker).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary')).width('100%')
+        Text(this.notice || this.goal.blocker).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+          .fontColor($r('app.color.desktop_state_error_primary')).width('100%')
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
     }

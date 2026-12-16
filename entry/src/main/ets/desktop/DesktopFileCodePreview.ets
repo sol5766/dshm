@@ -209,12 +209,13 @@ export struct DesktopFileCodePreview {
   @Builder
   private Toolbar() {
     Row() {
+      // WebUI CodeCard `.action` 为 radius-sm = 8（CodeCard.module.css:56-64），不是 radius-xs。
       Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
           .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(Radius.XS).focusOnTouch(false)
+      }.key('desktopFileCodeCopy').width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
         .accessibilityText(this.copied ? $r('app.string.desktop_markdown_code_copied') : $r('app.string.desktop_markdown_code_copy'))
         .onClick((): void => { this.copyCode(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding({ left: 16, right: 12, top: 2, bottom: 2 })

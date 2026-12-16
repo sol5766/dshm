@@ -103,7 +103,7 @@ struct WorkflowMemberRow {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL, type: ButtonType.Normal }) {
           this.Label()
         }.key('desktopWorkflowMemberOpen-' + this.member.sequence).height(24).width('100%')
-          .padding({ left: 4, right: 4 }).borderRadius(Radius.XS).focusOnTouch(false)
+          .padding({ left: 4, right: 4 }).borderRadius(Radius.S).focusOnTouch(false)
           .onFocus((): void => { this.focused = true; this.onFocused(); })
           .onBlur((): void => { this.focused = false; this.onBlurred(); })
           .onClick((): void => {
@@ -245,7 +245,7 @@ export struct DesktopWorkflowPane {
             .fontColor($r('sys.color.font_secondary')).maxLines(1)
           Text(this.phaseSummary(phase)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }.width('100%')
-      }.key('desktopWorkflowPhase-' + phase.key).height(32).padding({ left: 4, right: 8 }).width('100%').borderRadius(Radius.XS)
+      }.key('desktopWorkflowPhase-' + phase.key).height(32).padding({ left: 4, right: 8 }).width('100%').borderRadius(Radius.M)
         .focusOnTouch(false).accessibilitySelected(this.openPhases.includes(phase.key))
         .onFocus((): void => { this.focusChanged(true); }).onBlur((): void => { this.focusChanged(false); })
         .onClick((): void => { this.togglePhase(phase.key); }).hoverEffect(HoverEffect.Auto)

@@ -42,6 +42,9 @@ export struct DesktopQueueDock {
   @State private hoveredAction: string = '';
   private generation: number = 0;
   private composing: boolean = false;
+  private renderedSource?: DesktopQueuedPrompt[] = undefined;
+  private renderedEditing: string = '';
+  private renderedCache: DesktopQueueDockRow[] = [];
 
   aboutToDisappear(): void { this.generation++; }
 
@@ -80,12 +83,22 @@ export struct DesktopQueueDock {
   }
 
   private renderedRows(): DesktopQueueDockRow[] {
-    return this.rows.map((row: DesktopQueuedPrompt, index: number): DesktopQueueDockRow => {
+    if (this.renderedSource === this.rows && this.renderedEditing === this.editing) {
+      return this.renderedCache;
+    }
+    const editing: string = this.editing;
+    const rows: DesktopQueueDockRow[] = this.rows.map((row: DesktopQueuedPrompt): DesktopQueueDockRow => {
       // Keep the native editor alive for its entire edit, including when earlier queue rows are removed.
-      const key = row.id === this.editing ? JSON.stringify([row.id, 'edit']) :
-        JSON.stringify([row.id, 'preview', row.preview, row.sending === true, index]);
+      // 键不再序列化整行，也不含 index：删掉前面的行时后续行键保持稳定，不连带重建；
+      // id 用长度前缀定界，保证不同行（含 id 互为前缀）键唯一。
+      const key = row.id === editing ? 'e:' + row.id.length + ':' + row.id :
+        'p:' + row.id.length + ':' + row.id + (row.sending === true ? ':s:' : ':n:') + row.preview;
       return { row: row, key: key };
     });
+    this.renderedSource = this.rows;
+    this.renderedEditing = editing;
+    this.renderedCache = rows;
+    return rows;
   }
 
   private edit(id: string): void {

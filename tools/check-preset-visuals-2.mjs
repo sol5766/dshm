@@ -146,6 +146,10 @@ function judge(root) {
       expectMatch(t, rel, /import \{ dialogMaterial \} from 'platform';/, 'dialogMaterial 导入保留（沉浸光感）', problems);
       expectMatch(t, rel, /const material = dialogMaterial\(\);/, 'dialogMaterial() 调用保留（沉浸光感）', problems);
       expectMatch(t, rel, /systemMaterial: material,/, 'systemMaterial 透传保留（沉浸光感）', problems);
+      expectMatch(t, rel, /import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/, '应导入共享 desktopFocusBox（DesktopFocus）', problems);
+      if ((t.match(/\.focusBox\(desktopFocusBox\(\)\)/g) ?? []).length < 8 || (t.match(/\.focusOnTouch\(false\)/g) ?? []).length < 8) {
+        problems.push(`✗ ${rel}：预设卡/卡脚按钮键盘焦点环不足（focusBox/focusOnTouch 需各 ≥8；focus.css:2-13）`);
+      }
     }
   }
 
@@ -201,6 +205,10 @@ function judge(root) {
       // 既有行为不回归。
       expectMatch(t, rel, /event\.keyCode !== KeyCode\.KEYCODE_ESCAPE/, '引导 Escape 关闭保留', problems);
       expectMatch(t, rel, /this\.onClose\(\);/, '引导关闭回调保留', problems);
+      expectMatch(t, rel, /\.accessibilitySelected\(this\.showingUsage === usage\)\s*\n\s*\.hoverEffect\(HoverEffect\.None\)\s*\n(?:\s*\/\/[^\n]*\n)?\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/,
+        '页签键盘焦点环保留（SegmentedTabs.module.css:61-62 + focus.css:2-13）', problems);
+      expectMatch(t, rel, /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/,
+        '引导关闭钮键盘焦点环保留（focus.css:2-13）', problems);
     }
   }
 
@@ -218,6 +226,9 @@ function judge(root) {
       expectAbsent(t, rel, /dsh_settings_close/, '旧关闭图标 dsh_settings_close（primary 墨色）', problems);
       expectMatch(t, rel, /event\.keyCode !== KeyCode\.KEYCODE_ESCAPE/, '查看器 Escape 关闭保留', problems);
       expectMatch(t, rel, /this\.yaml/, '查看器 YAML 正文保留', problems);
+      expectMatch(t, rel, /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/,
+        '查看器关闭钮键盘焦点环保留（Modal.module.css:102-121 + focus.css:2-13）', problems);
+      expectMatch(t, rel, /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/, '查看器应导入共享 desktopFocusBox（DesktopFocus）', problems);
     }
   }
 
@@ -270,7 +281,7 @@ function selfTest(sourceRoot) {
     { name: 'SegmentedTabs 页签行高回 24', fileKey: 'guide',
       mutate: (s) => s.replace('.fontSize(Fs.SECONDARY).lineHeight(20)', '.fontSize(Fs.SECONDARY).lineHeight(24)') },
     { name: 'SegmentedTabs 页签残留 HoverEffect.Auto', fileKey: 'guide',
-      mutate: (s) => s.replace(/(\.hoverEffect\(HoverEffect\.)None(\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*const id = this\.tabId\(usage\);)/, '$1Auto$2') },
+      mutate: (s) => s.replace(/(\.hoverEffect\(HoverEffect\.)None(\)\s*\n(?:\s*\/\/[^\n]*\n)?\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*const id = this\.tabId\(usage\);)/, '$1Auto$2') },
     { name: '用例标签回旧样式（圆角 6 + workspace_selection）', fileKey: 'guide',
       mutate: (s) => s.replace('.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)\n          .backgroundColor($r(\'app.color.composer_selector_fill\'))', ".padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.XS)\n          .backgroundColor($r('app.color.workspace_selection'))") },
     { name: '用例标签字号回 12', fileKey: 'guide',
@@ -291,6 +302,14 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace("this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent", 'Color.Transparent') },
     { name: '查看器关闭钮残留 HoverEffect.Auto', fileKey: 'viewer',
       mutate: (s) => s.replace(/(\.onHover\(\(hovered: boolean\): void => \{ this\.closeHovered = hovered; \}\)\.hoverEffect\(HoverEffect\.)None(\))/, '$1Auto$2') },
+    { name: '预设卡脚按钮去掉 focusBox', fileKey: 'presets',
+      mutate: (s) => s.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)') },
+    { name: '引导页签去掉 focusBox', fileKey: 'guide',
+      mutate: (s) => s.replace('      .focusBox(desktopFocusBox()).focusOnTouch(false)\n      .onHover(', '      .onHover(') },
+    { name: '引导关闭钮去掉 focusBox', fileKey: 'guide',
+      mutate: (s) => s.replace('            .focusBox(desktopFocusBox()).focusOnTouch(false)\n        }.width(\'100%\')', '        }.width(\'100%\')') },
+    { name: '查看器关闭钮去掉 focusBox', fileKey: 'viewer',
+      mutate: (s) => s.replace('          .focusBox(desktopFocusBox()).focusOnTouch(false)\n      }.width(\'100%\')', '      }.width(\'100%\')') },
   ];
 
   let passed = 0;

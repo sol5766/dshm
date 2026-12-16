@@ -14,6 +14,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY, DESKTOP_TYPE_SMALL, DESKTOP_TYPE_TABLE_LINE }
   from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 // ComposerAttachments.module.css:61 — .progressTrack / .progressBar share `border-radius: 1px`; the radius scale has
 // no 1vp token, so the WebUI value is named here instead of repeating the literal in both builders.
@@ -421,6 +422,7 @@ export struct DesktopAttachmentThumbnail {
           color: this.frameStroke() })
         // ComposerAttachments.module.css:22 与 MessageImage.module.css:28 的帧底都是 interactive-bg-hover。
         .backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)
+        .focusBox(desktopFocusBox())
         .accessibilityText(this.thumbnailAccessibilityLabel())
         .onVisibleAreaChange([0.01], (visible: boolean): void => { this.thumbnailVisibility(visible); })
         .onMouse((event: MouseEvent): void => { this.imageMenu.mouse(event, this.imageOwner(), this.extent(false)); })
@@ -497,7 +499,7 @@ export struct DesktopDraftAttachmentCard {
         .backgroundColor($r('app.color.desktop_attachment_remove_fill')).hoverEffect(HoverEffect.None)
         .opacity(this.hoverPointer && !this.hovered && !this.focused ? 0 : 1)
         .animation({ duration: motionDuration(200, this.getUIContext().getHostContext()), curve: Curve.EaseInOut })
-        .enabled(!this.busy).focusOnTouch(false).accessibilityText(this.removeLabel)
+        .enabled(!this.busy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.removeLabel)
         .onFocus((): void => { this.focused = true; })
         .onBlur((): void => { this.focused = false; })
         .onClick((): void => { if (!this.busy) { this.onRemove(this.receiptId); } })
@@ -567,7 +569,7 @@ export struct DesktopDraftAttachmentRail {
         color: $r('app.color.desktop_surface_shadow_panel') })
       .accessibilityText(direction < 0 ? $r('app.string.desktop_pdf_previous_page') :
         $r('app.string.desktop_pdf_next_page'))
-      .focusOnTouch(false).hoverEffect(HoverEffect.None)
+      .focusOnTouch(false).focusBox(desktopFocusBox()).hoverEffect(HoverEffect.None)
       .onHover((active: boolean): void => { this.hoverDirection = active ? direction : 0; })
       .onClick((): void => { this.scroll.scrollBy(direction * draftRailPage(this.viewport), 0); })
   }
@@ -659,21 +661,25 @@ export struct DesktopAttachmentViewer {
             .accessibilityLevel('no')
         }.width(34).height(34).padding(0)
           .key('desktopImageZoomOut').accessibilityText($r('app.string.desktop_image_zoom_out')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom > 1)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.adjustZoom(this.zoom / 1.5); }).hoverEffect(HoverEffect.Auto)
         Button(`${Math.round(this.zoom * 100)}%`, { buttonStyle: ButtonStyleMode.TEXTUAL }).height(34)
           .key('desktopImageZoomReset').accessibilityText($r('app.string.desktop_image_zoom_reset'))
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.adjustZoom(1); }).hoverEffect(HoverEffect.Auto)
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(34).height(34).padding(0)
           .key('desktopImageZoomIn').accessibilityText($r('app.string.desktop_image_zoom_in')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom < 4)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.adjustZoom(this.zoom * 1.5); }).hoverEffect(HoverEffect.Auto)
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
             .accessibilityLevel('no')
         }.key('desktopImageViewerClose').width(34).height(34).padding(0)
-        .accessibilityText($r('app.string.a11y_close_image_viewer')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+        .accessibilityText($r('app.string.a11y_close_image_viewer')).focusOnTouch(false).focusBox(desktopFocusBox())
+        .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       Stack() {
         if (this.attachment?.draftImageSource || this.picture !== undefined) {

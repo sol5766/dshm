@@ -3,6 +3,8 @@ import { DesktopAccountOnboarding } from './DesktopAccountOnboarding';
 import { emptyDesktopOnboardingView } from './DesktopAccountOnboardingState';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import type { DesktopAccountOnboardingState, DesktopOnboardingView, DesktopOnboardingProcess,
   DesktopOnboardingPurpose } from './DesktopAccountOnboardingState';
 
@@ -85,6 +87,8 @@ export struct DesktopAccountOnboardingLayer {
           .accessibilityText($r('app.string.desktop_account_onboarding_confirm_close'))
           .onClick((): void => { this.closeConfirmation(); })
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
+          // WebUI `DesktopOnboarding.module.css:207,245,319` 纽扣/关闭钮 focus-visible + `focus.css:2-13` 2px 环。
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Text(kind === 'skip' ? $r('app.string.desktop_account_onboarding_skip_description') :
@@ -101,6 +105,7 @@ export struct DesktopAccountOnboardingLayer {
           .backgroundColor(this.secondaryHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .onHover((hovered: boolean): void => { this.secondaryHovered = hovered; })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => {
             this.closeConfirmation();
             if (kind === 'credit') { this.controller?.next(); }
@@ -117,6 +122,7 @@ export struct DesktopAccountOnboardingLayer {
           .enabled(kind === 'skip' || this.view.topUpUrl.length > 0)
           .opacity(kind === 'skip' || this.view.topUpUrl.length > 0 ? 1 : 0.4)
           .onHover((hovered: boolean): void => { this.primaryHovered = hovered; })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => {
             this.closeConfirmation();
             if (kind === 'skip') { this.controller?.skip(); }
@@ -125,6 +131,12 @@ export struct DesktopAccountOnboardingLayer {
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
         .margin({ top: 20, bottom: 24 })
     }.key('desktopAccountOnboardingConfirm').width('100%').alignItems(HorizontalAlign.Start)
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
+  }
+
+  /** WebUI OnboardingConfirmation.tsx:23-34 `Modal onClose={onClose}`：Escape 仅关闭确认层，不继续/跳过引导。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.closeConfirmation(); });
   }
 
   @Builder
@@ -136,7 +148,8 @@ export struct DesktopAccountOnboardingLayer {
           if (this.view.error) {
             Text($r('app.string.desktop_account_onboarding_save_failed')).fontColor($r('sys.color.font_secondary'))
             Button($r('app.string.desktop_account_onboarding_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto)
+              .key('desktopAccountOnboardingRetry').enabled(!this.view.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick((): void => { this.controller?.retry(); }).hoverEffect(HoverEffect.Auto)
           } else {
             LoadingProgress().width(24).height(24)
             Text($r('app.string.desktop_account_onboarding_loading')).fontColor($r('sys.color.font_secondary'))

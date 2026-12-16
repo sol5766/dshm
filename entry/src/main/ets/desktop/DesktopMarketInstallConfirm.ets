@@ -1,6 +1,7 @@
 import { DesktopPluginArtwork } from './DesktopPluginArtwork';
 import { DesktopMarketFactRow } from './DesktopMarketFactRow';
 import type { DesktopMarketInstallChoice } from './DesktopMarketInstallChoice';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Lh, Radius } from 'appstate';
 
 @Component
@@ -10,6 +11,11 @@ export struct DesktopMarketInstallConfirm {
   @Prop codeFamily: string = 'monospace';
   onCancel: () => void = (): void => {};
   onConfirm: () => void = (): void => {};
+
+  /** WebUI DiscoverSection.tsx:436 `Modal onClose={onCancel}`：无修饰 Escape 等同取消，不触发安装确认。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onCancel(); });
+  }
 
   @Builder
   private Fact(label: Resource, value: string, key: string, mono: boolean = false, link: boolean = false) {
@@ -92,5 +98,8 @@ export struct DesktopMarketInstallConfirm {
           .key('desktopMarketInstallConfirmApply').defaultFocus(true).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 24, right: 24, bottom: 24 }).margin({ top: 20 })
     }.key('desktopMarketInstallConfirm').width('100%').alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_market_confirm_title', this.choice.title))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

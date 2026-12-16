@@ -55,6 +55,15 @@ export struct DesktopReasoningHeader {
   private visible: boolean = false;
   private mounted: boolean = false;
   private animator?: AnimatorResult;
+  /** 闪亮逐帧刷新：输入不变时复用上一次 shader（相邻帧常落在同一个 step 上）。 */
+  private titleShaderKey: string = '';
+  private titleShaderStyle?: ShaderStyle;
+  private previewShaderKey: string = '';
+  private previewShaderStyle?: ShaderStyle;
+  /** 无障碍描述只在 running 变化时读取一次字符串资源，不再逐帧 getStringSync。 */
+  private descriptionRunning: boolean = false;
+  private descriptionValid: boolean = false;
+  private descriptionText: string = '';
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -74,6 +83,7 @@ export struct DesktopReasoningHeader {
   }
 
   private refreshAppearance(): void {
+    this.descriptionValid = false;
     if (this.appearance === 'dark' || this.appearance === 'light') {
       this.dark = this.appearance === 'dark';
       return;
@@ -144,6 +154,26 @@ export struct DesktopReasoningHeader {
   }
 
   private shader(preview: boolean): ShaderStyle {
+    const key = (preview ? 'p' : 't') + '|' + (this.dark ? '1' : '0') + '|' + (this.hovered ? '1' : '0') + '|' +
+      (this.running ? '1' : '0') + '|' + this.step + '|' + this.titleWidth + '|' + this.previewWidth + '|' +
+      (this.showPreview() ? '1' : '0');
+    if (preview) {
+      if (this.previewShaderStyle !== undefined && this.previewShaderKey === key) { return this.previewShaderStyle; }
+    } else if (this.titleShaderStyle !== undefined && this.titleShaderKey === key) {
+      return this.titleShaderStyle;
+    }
+    const style = this.buildShader(preview);
+    if (preview) {
+      this.previewShaderStyle = style;
+      this.previewShaderKey = key;
+    } else {
+      this.titleShaderStyle = style;
+      this.titleShaderKey = key;
+    }
+    return style;
+  }
+
+  private buildShader(preview: boolean): ShaderStyle {
     const width = preview ? this.previewWidth : this.titleWidth;
     const moving = this.running && this.step >= 0;
     const fade = preview && this.running;
@@ -176,8 +206,13 @@ export struct DesktopReasoningHeader {
   private secondarySize(): number { return this.bodySize - (this.bodySize <= 14 ? 1 : 2); }
 
   private runningDescription(): string {
-    return this.running ? this.getUIContext().getHostContext()?.resourceManager
+    if (this.descriptionValid && this.descriptionRunning === this.running) { return this.descriptionText; }
+    const value = this.running ? this.getUIContext().getHostContext()?.resourceManager
       .getStringSync($r('app.string.desktop_chat_running').id) ?? '' : '';
+    this.descriptionRunning = this.running;
+    this.descriptionText = value;
+    this.descriptionValid = true;
+    return value;
   }
 
   build() {

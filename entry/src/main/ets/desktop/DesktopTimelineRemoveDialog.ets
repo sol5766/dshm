@@ -1,4 +1,5 @@
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs } from 'appstate';
 @Component
 export struct DesktopTimelineRemoveDialog {
@@ -18,6 +19,13 @@ export struct DesktopTimelineRemoveDialog {
   aboutToDisappear(): void {
     this.active = false;
     this.onBusy(false);
+  }
+
+  /** WebUI TreeTransfer.tsx:138-142 `Modal onClose={closeWhenIdle}`：无修饰 Escape 仅在空闲时关闭，不触发删除/导出。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (!this.busy) { this.onClose(); }
+    });
   }
 
   private async perform(remove: boolean): Promise<void> {
@@ -72,5 +80,8 @@ export struct DesktopTimelineRemoveDialog {
       }.width('100%')
     }.key('desktopTimelineRemoveDialog').width('100%')
       .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_timeline_remove_tree'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

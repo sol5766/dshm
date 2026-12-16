@@ -55,9 +55,10 @@ struct DesktopFileSearchSettingsTool {
   }
 
   build() {
+    // WebUI 预览工具钮 `.tool` 为 radius-sm = 8（TextPreview.module.css:334-348），不是 radius-xs。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(this.icon).width(15).height(15).supportSvg2(true).draggable(false).accessibilityLevel('no')
-    }.key(this.toolKey).width(28).height(28).padding(0).borderRadius(Radius.XS)
+    }.key(this.toolKey).width(28).height(28).padding(0).borderRadius(Radius.S)
       .focusOnTouch(false).accessibilityText(this.label)
       .onFocus((): void => { this.focused = true; this.onPanelFocus(); this.syncTip(); })
       .onBlur((): void => { this.focused = false; this.onPanelBlur(); this.syncTip(); })

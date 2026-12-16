@@ -129,6 +129,14 @@ export function judge(texts) {
       ]) {
         if (!dialog.includes(token)) problems.push(`✗ 引导确认弹窗丢失既有键/回调：${token}`);
       }
+      if (!dialog.includes('.focusBox(desktopFocusBox())') ||
+        (dialog.match(/\.focusBox\(desktopFocusBox\(\)\)/g) ?? []).length < 3 ||
+        (t.match(/\.focusOnTouch\(false\)/g) ?? []).length < 4) {
+        problems.push('✗ 引导确认弹窗可聚焦控件缺少共享键盘焦点环（focusBox/focusOnTouch；focus.css:2-13）');
+      }
+      if (!/import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(t)) {
+        problems.push('✗ 引导确认弹窗未导入共享 desktopFocusBox（DesktopFocus）');
+      }
     }
   }
 
@@ -208,6 +216,12 @@ export function judge(texts) {
         'desktop_schedule_clear_action', 'this.endedCount()', 'maxLines(3)',
       ]) {
         if (!dialog.includes(token)) problems.push(`✗ 日程确认弹窗丢失既有语义：${token}`);
+      }
+      if (!/\.key\('desktopScheduleDeleteClose'\)[\s\S]{0,700}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(dialog)) {
+        problems.push('✗ 日程确认弹窗关闭钮缺少共享键盘焦点环（focusBox/focusOnTouch；focus.css:2-13）');
+      }
+      if ((t.match(/\.focusBox\(desktopFocusBox\(\)\)/g) ?? []).length < 25) {
+        problems.push('✗ 日程面板可聚焦控件键盘焦点环覆盖不足（focusBox 需 ≥25）');
       }
     }
   }
@@ -361,6 +375,9 @@ if (process.argv.includes('--self-test')) {
     ['引导弹窗按钮回 layoutWeight', 'onboarding', ".key('desktopAccountOnboardingConfirmSecondary').height(36)", ".key('desktopAccountOnboardingConfirmSecondary').layoutWeight(1).height(36)", /自然宽度|未右对齐/],
     ['引导弹窗主按钮字重回 400', 'onboarding', '.fontWeight(FontWeight.Medium).fontColor($r(\'app.color.desktop_surface_label_primary_foreground\'))', '.fontWeight(FontWeight.Regular).fontColor($r(\'app.color.desktop_surface_label_primary_foreground\'))', /主按钮未取 500/],
     ['引导弹窗关闭 hover 回退', 'onboarding', 'this.closeHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent', 'Color.Transparent', /受控 hover 底/],
+    ['引导弹窗关闭钮丢 focusBox', 'onboarding', /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '.focusOnTouch(false)', /引导确认弹窗可聚焦控件缺少共享键盘焦点环|未导入|丢失/],
+    ['引导层丢 desktopFocusBox 导入', 'onboarding', "import { desktopFocusBox } from './DesktopFocus';", '', /未导入共享 desktopFocusBox/],
+    ['日程弹窗关闭钮丢 focusBox', 'schedule', /(\.key\('desktopScheduleDeleteClose'\)[\s\S]{0,700}?)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '$1.focusOnTouch(false)', /日程确认弹窗关闭钮缺少共享键盘焦点环/],
     ['日程弹窗圆角回 20', 'schedule', 'cornerRadius: DESKTOP_RADIUS_PANEL,', 'cornerRadius: 20,', /日程确认弹窗圆角/],
     ['日程弹窗 header 回 12', 'schedule', 'padding({ left: 24, right: 24, top: 22, bottom: 12 })', 'padding(20)', /头部 padding 不是 22\/24\/12/],
     ['日程弹窗标题回 600', 'schedule', '.fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)', '.fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)', /标题不是 16\/24\/500/],

@@ -186,10 +186,11 @@ export struct DesktopRecommendationPreference {
 
   @Builder
   private InfoButton() {
+    // WebUI 信息钮为 Button size="sm"（Card.tsx:190-193；Button.module.css:28-33 radius-sm = 8）。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_file_search_info')).width(11).height(11).supportSvg2(true)
         .draggable(false).accessibilityLevel('no')
-    }.key(DETAILS_BUTTON_ID).id(DETAILS_BUTTON_ID).width(20).height(20).padding(0).borderRadius(Radius.XS)
+    }.key(DETAILS_BUTTON_ID).id(DETAILS_BUTTON_ID).width(20).height(20).padding(0).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_recommendations_details_label')).accessibilitySelected(this.detailsOpen)
       .onHover((hovered: boolean): void => { this.hoverDetails(hovered); })
       .onFocus((): void => { this.buttonFocused = true; })

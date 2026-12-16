@@ -74,7 +74,7 @@ if (process.argv.includes('--self-test')) {
   }
   for (const [index, pattern] of required) {
     const mutated = [...sources];
-    mutated[index] = mutated[index].replace(pattern, 'REMOVED');
+    mutated[index] = mutated[index].replace(new RegExp(pattern.source, 'g'), 'REMOVED');
     assert.notEqual(mutated[index], sources[index], `ineffective mutation: ${pattern}`);
     assert.ok(check(mutated).length > 0, `missed generic API removal: ${pattern}`);
     controls++;

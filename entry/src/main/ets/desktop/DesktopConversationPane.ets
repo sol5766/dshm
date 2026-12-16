@@ -1,5 +1,6 @@
 import { Speaker, TrajectoryItem, Fs, Radius } from 'appstate';
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import { CommonModifier, curves, LengthMetrics } from '@kit.ArkUI';
 import { unifiedDataChannel } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
@@ -10,6 +11,8 @@ import { getRecord, getString } from 'connection';
 import { FILE_UPLOAD_ENDPOINT, SESSION_CANCEL_ENDPOINT, SESSION_PROMPT_ENDPOINT } from 'dshcompat';
 import { composerButtonMaterial, composerMaterial, copyText, dialogMaterial, openFileLocation, motionDuration }
   from 'platform';
+import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { DESKTOP_ATTACHMENT_DROP_TYPES, desktopClipboardHasAttachments, desktopClipboardHasText,
   desktopDroppedFiles } from './DesktopAttachmentIntake';
 import type { DesktopDroppedFiles } from './DesktopAttachmentIntake';
@@ -361,7 +364,7 @@ export struct DesktopConversationPane {
   onTimelineDockToggle: (session: string, tree: string) => void = (): void => {};
   onTimelineDockRemove: (session: string, tree: string) => Promise<boolean> = (): Promise<boolean> => Promise.resolve(false);
   onTimeline: () => void = (): void => {};
-  @Prop commandError: string = '';
+  @Prop @Watch('composerNoticeChanged') commandError: string = '';
   @Prop menuOptions: MenuOptions | undefined = undefined;
   @Prop copyingTranscript: boolean = false;
   @Prop exportingLog: boolean = false;
@@ -382,11 +385,11 @@ export struct DesktopConversationPane {
    */
   @Prop @Watch('hostStartupSendNoticeChanged') hostStartupSendNotice: string = '';
   /** Waiting / unconfirmed copy from the page; empty while nothing is pending. */
-  @Prop sendNotice: string = '';
+  @Prop @Watch('composerNoticeChanged') sendNotice: string = '';
   /** 有资源文案的草稿提示（restored / busy / attachments …），由面板用 `$r` 解析。 */
-  @Prop sendNoticeKey: string = '';
+  @Prop @Watch('composerNoticeChanged') sendNoticeKey: string = '';
   /** 宿主给出的具体拒绝原因（例如没选模型），跟在「发送结果未确认」下面一行显示。 */
-  @Prop sendProblem: string = '';
+  @Prop @Watch('composerNoticeChanged') sendProblem: string = '';
   @Prop sendCancelVisible: boolean = false;
   onSendCancel: () => void = (): void => {}
   composerActionAllowed: (session: string, endpoint: string) => boolean = (): boolean => false;
@@ -976,6 +979,17 @@ export struct DesktopConversationPane {
   @State private sessionPanelDrop: DesktopSessionPanelDrop | undefined = undefined;
   private lastPanelSubagents?: DesktopSubagentEntry[];
   private lastPanelSummaries?: SessionListItem[];
+  /** updateConversationWidth 的输入指纹（transcriptWidth + 偏置偏好）：同值 tick 直接跳过几何重建。 */
+  private widthLayoutKey: string = '';
+  /** questionToolPanels 的按内容缓存：同 group/交互/会话且面板内容未变时返回同一个 Map，保住 ProcessPane 的步骤缓存。 */
+  private questionPanelsOwner?: DesktopProcessGroup;
+  private questionPanelsInteractions?: DesktopInteraction[];
+  private questionPanelsSession: string = '';
+  private questionPanelsRead?: (callId: string) => DesktopQuestionHistoryRow | undefined;
+  private questionPanelsSignature: string = '';
+  private questionPanelsValue?: Map<string, DesktopProcessQuestionPanel>;
+  /** transcriptRowKey 的引用标签段按 settled item 实例缓存（合并历史保留同一 item 对象）。 */
+  private readonly transcriptReferenceKeyCache = new WeakMap<DesktopTranscriptItem, string>();
   /** sessionSummaries 数组引用对应的 id 索引；避免头部/宽度热路径反复线性 find。 */
   private presetSummarySource?: SessionListItem[];
   private presetSummaryLookup: Map<string, SessionListItem> = new Map<string, SessionListItem>();
@@ -1140,8 +1154,10 @@ export struct DesktopConversationPane {
   private footerPermissionOwner: string = '';
   private footerPermissionVersion: number = -1;
   @State private agreed: boolean = false;
-  @State private paletteNotice: string = '';
-  @State private paletteNoticeKey: string = '';
+  @State @Watch('composerNoticeChanged') private paletteNotice: string = '';
+  @State @Watch('composerNoticeChanged') private paletteNoticeKey: string = '';
+  /** 最近一次已播报的输入区提示签名（文本 + 级别）：同值不重播，消失/换会话后允许再次播报。 */
+  private announcedComposerNotice: string = '';
   @State private teamSaving: boolean = false;
   @State private teamProblem: ResourceStr = '';
   private teamDialog: number = -1;
@@ -1287,6 +1303,7 @@ export struct DesktopConversationPane {
     }
     if (!sameSession || !this.userNodeProbeAvailable()) { this.resetNodeLaneSlots(); }
     if (!sameSession) {
+      this.announcedComposerNotice = '';
       this.inputOverlayNativeRevision++;
       this.inputOverlayCaptureJson = '';
       this.inputOverlaySelectionStart = -1;
@@ -1402,6 +1419,8 @@ export struct DesktopConversationPane {
     this.updateHistoryPaging();
     const count = this.transcriptRowCount();
     if (newSubmission && !this.showTrajectory) { this.returnToTail(); }
+    // snapshot.error 等错误不挂在独立 @Prop 上，随快照刷新统一检查一次动态播报（内部按文本去重）。
+    this.composerNoticeChanged();
     if (sameSession && !liveChanged && count === this.messageCount && partial === this.partial &&
       preparing === this.preparing) {
       return;
@@ -1502,6 +1521,66 @@ export struct DesktopConversationPane {
     return this.sendNotice || this.paletteNotice || this.commandError || this.snapshot?.error || '';
   }
 
+  /** 输入区提示/错误的纯文本形式（资源文案解析为当前语言，附带 sendProblem）。 */
+  private composerNoticeText(): string {
+    const value = this.sendNoticeValue();
+    let text = '';
+    if (typeof value === 'string') {
+      text = value;
+    } else {
+      try {
+        text = this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id) ?? '';
+      } catch (_) {
+        text = '';
+      }
+    }
+    const problem = this.sendProblem;
+    if (problem.length === 0) { return text; }
+    return text.length > 0 ? text + ' ' + problem : problem;
+  }
+
+  private composerNoticeVisible(): boolean {
+    return this.sendNotice.length > 0 || this.sendNoticeKey.length > 0 ||
+      this.paletteNotice.length > 0 || this.paletteNoticeKey.length > 0 ||
+      this.commandError.length > 0 || (this.snapshot?.error ?? '').length > 0;
+  }
+
+  /** 命令错误 / 会话错误 / 发送拒绝原因属于 error 级（WebUI showToast role="alert"）；其余是 info notice。 */
+  private composerNoticeUrgent(): boolean {
+    return this.commandError.trim().length > 0 || (this.snapshot?.error ?? '').trim().length > 0 ||
+      this.sendProblem.trim().length > 0;
+  }
+
+  /**
+   * WebUI `InputBar.tsx:451-453` info notice 是 `role="status"`（polite），error 走 toast 的 `role="alert"`
+   * （assertive）。SDK API 26 无 accessibilityLiveRegion 属性，沿用仓内方案用 announceForAccessibility* 动态事件。
+   * 以「最终文本 + 级别」做去重签名：内容不变不重播，消失或换会话后再次出现才允许重播，避免每次 build 刷屏。
+   */
+  private composerNoticeChanged(): void {
+    if (!this.composerNoticeVisible()) {
+      this.announcedComposerNotice = '';
+      return;
+    }
+    const text = this.composerNoticeText();
+    if (text.length === 0) { return; }
+    const urgent = this.composerNoticeUrgent();
+    const signature = (urgent ? '1' : '0') + ':' + text;
+    if (signature === this.announcedComposerNotice) { return; }
+    this.announcedComposerNotice = signature;
+    this.announceComposerNoticeText(text, urgent);
+  }
+
+  private announceComposerNoticeText(text: string, urgent: boolean): void {
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo(urgent ? 'announceForAccessibility' :
+        'announceForAccessibilityNotInterrupt', context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   private hostStartupSendNoticeChanged(): void {
     if (this.hostStartupSendNotice !== '') { this.scheduleTailFollow(); }
   }
@@ -1542,6 +1621,13 @@ export struct DesktopConversationPane {
   private updateConversationWidth(): void {
     if (this.embedded) { return; }
     const preference = this.widthDrag?.width ?? this.savedContentWidth;
+    // 宽度几何/侧栏布局只由 (transcriptWidth, preference) 决定；同一个快照 tick 链上输入不变时不再重建对象。
+    const key = this.transcriptWidth + '|' + (preference === undefined ? 'n' : String(preference));
+    if (key === this.widthLayoutKey) {
+      if (this.sessionPanelLayout.dockable && this.sessionPanelOverlay) { this.closeSessionPanelOverlay(false); }
+      return;
+    }
+    this.widthLayoutKey = key;
     const layout = desktopSessionPanelLayout(this.transcriptWidth, desktopConversationIdealWidth(this.transcriptWidth, preference));
     const previous = this.sessionPanelLayout;
     if (layout.dockable !== previous.dockable || layout.endInset !== previous.endInset ||
@@ -2172,7 +2258,7 @@ export struct DesktopConversationPane {
         this.historyProcessing = false;
       }, 32);
     }
-    this.historyPaging = next;
+    if (this.historyPaging !== next) { this.historyPaging = next; }
   }
 
   private loadOlderMessages(): void {
@@ -2660,6 +2746,14 @@ export struct DesktopConversationPane {
       (current === undefined ? this.conversationCopy.accessMode :
         this.permissionLabel(current, undefined) || this.conversationCopy.accessMode);
     return desktopWorkspaceWriteUnavailable(current ?? '') ? label + this.permissionUnavailableSuffix() : label;
+  }
+
+  /** 权限药丸的无障碍补充说明：当前档的平台说明（WebUI 触发器 title=optionDescription）。 */
+  private permissionPillDescription(): string {
+    const snapshot = this.snapshot;
+    const current = snapshot?.permission;
+    if (snapshot === undefined || current === undefined) { return ''; }
+    return snapshot.permissions.find((row: DesktopPermissionOption): boolean => row.value === current)?.detail ?? '';
   }
 
   private permissionMenuOptions(): MenuOptions {
@@ -3203,17 +3297,25 @@ export struct DesktopConversationPane {
       this.resetInputRightPlaceholder();
     }
     if (snapshotSession.length === 0 || snapshotSession !== this.sessionId || this.pluginLaunchUrl.length === 0) {
-      this.inputOverlaySurfaceMounted = false;
-      this.composerSeatSurfaceMounted = false;
-      this.composerSeatProbe = false;
-      this.heroFrameProbe = false;
-      this.composerSeatReadyIds = [];
-      this.composerSeatBox.clear();
-      this.composerSeatRects = '';
-      this.composerDockReportSession = '';
-      this.composerDockReportHeight = 0;
-      this.clearComposerDockState();
-      this.resetInputRightPlaceholder();
+      // 空会话/无宿主时输入浮层一律不挂：状态已全部复位就直接返回，不再每个快照 tick 重写 @State [] / ''。
+      if (this.inputOverlaySurfaceMounted || this.composerSeatSurfaceMounted || this.composerSeatProbe ||
+        this.heroFrameProbe || this.composerSeatReadyIds.length > 0 || this.composerSeatBox.size > 0 ||
+        this.composerSeatRects !== '' || this.composerDockReportSession !== '' || this.composerDockReportHeight !== 0 ||
+        this.composerDockSession !== '' || this.composerDockHeight !== 0 || this.inputRightCaptureJson.length > 0 ||
+        this.inputRightWidth !== 0 || this.inputRightAnchor.length > 0 || this.inputLeftWidth !== 0 ||
+        this.inputLeftAnchor.length > 0) {
+        if (this.inputOverlaySurfaceMounted) { this.inputOverlaySurfaceMounted = false; }
+        if (this.composerSeatSurfaceMounted) { this.composerSeatSurfaceMounted = false; }
+        if (this.composerSeatProbe) { this.composerSeatProbe = false; }
+        if (this.heroFrameProbe) { this.heroFrameProbe = false; }
+        if (this.composerSeatReadyIds.length > 0) { this.composerSeatReadyIds = []; }
+        if (this.composerSeatBox.size > 0) { this.composerSeatBox.clear(); }
+        if (this.composerSeatRects !== '') { this.composerSeatRects = ''; }
+        this.composerDockReportSession = '';
+        this.composerDockReportHeight = 0;
+        this.clearComposerDockState();
+        this.resetInputRightPlaceholder();
+      }
       return;
     }
     if (!this.inputOverlaySurfaceMounted && this.composerControlsVisible() && this.composerReady &&
@@ -4073,8 +4175,14 @@ export struct DesktopConversationPane {
 
   private transcriptRowCount(): number {
     const snapshot = this.snapshot;
-    return this.transcriptRows.length + (snapshot?.submissionEchoes.length ?? 0) +
-      (snapshot?.inboxSteering?.filter((echo: DesktopSubmissionEcho): boolean => echo.inbox === true).length ?? 0) +
+    const inbox = snapshot?.inboxSteering;
+    let steering = 0;
+    if (inbox !== undefined) {
+      for (let index = 0; index < inbox.length; index++) {
+        if (inbox[index].inbox === true) { steering++; }
+      }
+    }
+    return this.transcriptRows.length + (snapshot?.submissionEchoes.length ?? 0) + steering +
       (snapshot?.running || snapshot?.runningHolding ? 1 : 0);
   }
 
@@ -4483,20 +4591,64 @@ export struct DesktopConversationPane {
       !!callId && row.callId === callId && row.sessionId === this.snapshot?.sessionId && row.kind === 'question');
   }
 
+  private questionQueuedSignature(row: DesktopQuestionHistoryRow): string {
+    let signature = row.callId + '\u0001' + row.text;
+    for (const question of row.questions) {
+      signature += '\u0002' + question.id + '\u0003' + question.question + '\u0003' + (question.detail ?? '') +
+        '\u0003' + (question.header ?? '') + '\u0003' + (question.multiSelect ? '1' : '0');
+      if (question.options !== undefined) {
+        for (const option of question.options) {
+          signature += '\u0004' + option.label + '\u0005' + (option.description ?? '');
+        }
+      }
+    }
+    for (const answer of row.answers) {
+      signature += '\u0006' + answer.id + '\u0007' + answer.selected.join('\u0008') + '\u0007' + (answer.custom ?? '');
+    }
+    return signature;
+  }
+
   private questionToolPanels(group: DesktopProcessGroup): Map<string, DesktopProcessQuestionPanel> | undefined {
-    let panels: Map<string, DesktopProcessQuestionPanel> | undefined;
+    const read = this.snapshot?.readQuestionHistory;
+    const session = this.snapshot?.sessionId ?? '';
+    const sameOwner = this.questionPanelsOwner === group && this.questionPanelsInteractions === this.interactions &&
+      this.questionPanelsSession === session && this.questionPanelsRead === read;
+    const ids: string[] = [];
+    const queuedRows: Array<DesktopQuestionHistoryRow | undefined> = [];
+    const liveRows: Array<DesktopInteraction | undefined> = [];
+    let signature = '';
     for (const step of group.steps) {
       if (step.item.toolName !== 'ask_user_question' || step.questionExit !== undefined) { continue; }
-      const history = this.snapshot?.readQuestionHistory?.(step.id);
+      const history = read?.(step.id);
       const live = this.liveToolQuestion(step.id);
       if (live === undefined && history === undefined) { continue; }
-      if (panels === undefined) { panels = new Map<string, DesktopProcessQuestionPanel>(); }
       const queued = history?.kind === 'queued' ? history : undefined;
-      panels.set(step.id, {
-        label: queued !== undefined || live === undefined ? $r('app.string.desktop_question_tool_review') :
+      ids.push(step.id);
+      queuedRows.push(queued);
+      liveRows.push(live);
+      // 内容签名包含面板渲染用到的全部字段；detail() 每次新建行对象但内容不变时仍命中同一份 Map。
+      signature += '\u0000' + step.id + '\u0001' + (live === undefined ? '0' : 'L') + '\u0001' +
+        (history === undefined ? '' : history.kind) + '\u0001' + (queued === undefined ? '' : this.questionQueuedSignature(queued));
+    }
+    if (sameOwner && signature === this.questionPanelsSignature) { return this.questionPanelsValue; }
+    this.questionPanelsOwner = group;
+    this.questionPanelsInteractions = this.interactions;
+    this.questionPanelsSession = session;
+    this.questionPanelsRead = read;
+    this.questionPanelsSignature = signature;
+    if (ids.length === 0) {
+      this.questionPanelsValue = undefined;
+      return undefined;
+    }
+    const panels: Map<string, DesktopProcessQuestionPanel> = new Map<string, DesktopProcessQuestionPanel>();
+    for (let index = 0; index < ids.length; index++) {
+      const queued = queuedRows[index];
+      panels.set(ids[index], {
+        label: queued !== undefined || liveRows[index] === undefined ? $r('app.string.desktop_question_tool_review') :
           $r('app.string.desktop_question_tool_answer'), queued: queued
       });
     }
+    this.questionPanelsValue = panels;
     return panels;
   }
 
@@ -4603,6 +4755,24 @@ export struct DesktopConversationPane {
     else { this.applyTeamMode(owner, enabled); }
   }
 
+  /** WebUI Modal Escape 关闭（useModalLayer.ts:73-80）：无修饰 Escape 等同取消，忙碌时忽略、绝不触发禁用确认。 */
+  private teamDisableDialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (!this.teamSaving) { this.dismissTeamDialog(); }
+    });
+  }
+
+  /** 用户取消/关闭/ESC：只关弹层并归还焦点，不调用 onTeamMode。 */
+  private dismissTeamDialog(): void {
+    if (this.teamSaving) { return; }
+    this.closeTeamDialog();
+    setTimeout((): void => {
+      if (this.composerCardInteractive() && this.composerReady && this.snapshot?.sessionId === this.sessionId) {
+        this.focusComposer();
+      }
+    }, 0);
+  }
+
   @Builder
   private TeamDisableDialog(owner: string) {
     Column({ space: 12 }) {
@@ -4611,7 +4781,8 @@ export struct DesktopConversationPane {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.width(30).height(30).padding(0).accessibilityText(this.conversationCopy.close).enabled(!this.teamSaving)
-          .onClick((): void => { this.closeTeamDialog(); })
+          .focusOnTouch(false).focusBox(desktopFocusBox())
+          .onClick((): void => { this.dismissTeamDialog(); })
       }.width('100%')
       Text(this.conversationCopy.disableTeamEffect).fontSize(Fs.SECONDARY).lineHeight(22)
       Text(this.conversationCopy.disableTeamCost).fontSize(Fs.SECONDARY).lineHeight(22)
@@ -4620,11 +4791,17 @@ export struct DesktopConversationPane {
       Row({ space: 8 }) {
         Button(this.conversationCopy.cancel, { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopTeamDisableCancel').defaultFocus(true)
-          .enabled(!this.teamSaving).onClick((): void => { this.closeTeamDialog(); })
+          .enabled(!this.teamSaving).focusOnTouch(false).focusBox(desktopFocusBox())
+          .onClick((): void => { this.dismissTeamDialog(); })
         Button(this.conversationCopy.confirmClose).key('desktopTeamDisableConfirm').enabled(!this.teamSaving)
-          .onClick((): void => { this.applyTeamMode(owner, false); })
+          .focusOnTouch(false).focusBox(desktopFocusBox())
+          .onClick((): void => { if (!this.teamSaving) { this.applyTeamMode(owner, false); } })
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopTeamDisableDialog').width('100%').padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText(this.conversationCopy.confirmDisableTeam)
+      // 物理键盘 Escape 不会自动关闭 openCustomDialog（PITFALLS 20261216），根节点显式接共享判据。
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.teamDisableDialogEscape(event))
   }
 
   private async confirmTeamDisable(owner: string): Promise<void> {
@@ -4704,7 +4881,7 @@ export struct DesktopConversationPane {
 
   private openSessionTitleContext(offset: Position): boolean {
     const owner = this.sessionId;
-    if (!owner || this.snapshot?.sessionId !== owner || this.snapshot?.loading !== false ||
+    if (!owner || this.blankHeaderChrome() || this.snapshot?.sessionId !== owner || this.snapshot?.loading !== false ||
       (this.sessionTitleActions.length === 0 && !this.hasSessionOpenInApp())) { return false; }
     if (this.sessionTitleContextOwner === owner) { return true; }
     try { this.getUIContext().getFocusController().requestFocus(this.composerFocusId + '-title'); } catch (_) {}
@@ -4725,8 +4902,13 @@ export struct DesktopConversationPane {
 
   private sessionTitleContextKey(event: KeyEvent): boolean {
     if (event.type !== KeyType.Down || event.metaKey === 1 || event.getModifierKeyState?.(['Alt']) === true ||
-      event.getModifierKeyState?.(['Ctrl']) === true || !(event.keyCode === KeyCode.KEYCODE_MENU ||
-        (event.keyCode === KeyCode.KEYCODE_F10 && event.getModifierKeyState?.(['Shift']) === true))) { return false; }
+      event.getModifierKeyState?.(['Ctrl']) === true) { return false; }
+    const plain = event.getModifierKeyState?.(['Shift']) !== true;
+    const activate = plain && (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      event.keyCode === KeyCode.KEYCODE_SPACE);
+    const menuKey = event.keyCode === KeyCode.KEYCODE_MENU ||
+      (event.keyCode === KeyCode.KEYCODE_F10 && event.getModifierKeyState?.(['Shift']) === true);
+    if (!activate && !menuKey) { return false; }
     return this.openSessionTitleContext({ x: 0, y: 0 });
   }
 
@@ -4816,6 +4998,7 @@ export struct DesktopConversationPane {
       .border({ width: { bottom: 2 },
         color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent })
       .accessibilityText(label).accessibilitySelected(this.showTrajectory === trajectory).focusOnTouch(false)
+      .focusBox(desktopFocusBox())
       .onClick((): void => { this.selectView(trajectory); })
   }
 
@@ -4948,6 +5131,9 @@ export struct DesktopConversationPane {
             .constraintSize({ maxWidth: 180 })
         }.width('100%').justifyContent(FlexAlign.Center)
           .visibility(this.composerSeatReady('conversation.hero.agentPreset') ? Visibility.Hidden : Visibility.Visible)
+          // 原版槽就绪时本块只是 Hidden 占位，禁用后代控件避免隐藏的预设按钮仍进 Tab/读屏。
+          .enabled(!this.composerSeatReady('conversation.hero.agentPreset'))
+          .accessibilityLevel(this.composerSeatReady('conversation.hero.agentPreset') ? 'no-hide-descendants' : 'auto')
           .onAreaChange((_previous: Area, area: Area): void => {
             this.takeComposerSeatRect('conversation.hero.agentPreset', area);
           })
@@ -4962,6 +5148,7 @@ export struct DesktopConversationPane {
             .fontColor($r('sys.color.font_primary'))
         }
           .key('desktopHeroOriginalOptions')
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           // hover 接线紧贴 key 放：check-composer-hover 以 key 取窗口，长注释把接线挤到窗口外会判红。
           .borderRadius(DESKTOP_RADIUS_SM)
           .hoverEffect(HoverEffect.None)
@@ -5009,6 +5196,7 @@ export struct DesktopConversationPane {
 
             .accessibilityLevel('no')
         }.key('desktopConversationViewsMore').width(22).height(22).padding(0).margin({ top: -3 }).focusOnTouch(false)
+          .focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_plugin_entry_more_views')).enabled(this.snapshot?.loading === false)
           .accessibilitySelected(this.trajectoryInMenu() && this.showTrajectory)
           .bindMenu(this.viewMenu(), desktopMenuOptions(Placement.BottomLeft))
@@ -5019,8 +5207,10 @@ export struct DesktopConversationPane {
     .key('desktopConversationTabs').height(25).width('100%').padding({ left: this.compactHeader ? 8 : 28 })
       // 唯一的那条 hairline：只在页签行渲染时由它画（.header 的 border-bottom，:30）。
       .border({ width: { bottom: this.showsViewTabs() ? 0.5 : 0 }, color: $r('app.color.desktop_chrome_divider') })
-      // 页签行同属头部整域：让位时一并隐藏（占位保留），分隔线也不会多出一层。
+      // 页签行同属头部整域：让位时一并隐藏（占位保留），分隔线也不会多出一层；隐藏时禁用后代避免 Tab 落入。
       .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
+      .enabled(!this.regionHeaderReplacesNative())
+      .accessibilityLevel(this.regionHeaderReplacesNative() ? 'no-hide-descendants' : 'auto')
   }
 
   private transcriptRowKey(row: DesktopTranscriptRow): string {
@@ -5032,10 +5222,16 @@ export struct DesktopConversationPane {
       item.process !== undefined ? `:${row.groupProcess}:${row.liveProcessDetail}` : '';
     let referenceKey = '';
     if (item.referenceLabels !== undefined) {
-      referenceKey = ':ref';
-      for (let i = 0; i < item.referenceLabels.length; i++) {
-        const label: string = item.referenceLabels[i];
-        referenceKey += ':' + label.length + ':' + label;
+      const cachedReference = this.transcriptReferenceKeyCache?.get(item);
+      if (cachedReference !== undefined) {
+        referenceKey = cachedReference;
+      } else {
+        referenceKey = ':ref';
+        for (let i = 0; i < item.referenceLabels.length; i++) {
+          const label: string = item.referenceLabels[i];
+          referenceKey += ':' + label.length + ':' + label;
+        }
+        this.transcriptReferenceKeyCache?.set(item, referenceKey);
       }
     }
     return this.sessionId + ':' + row.key + flags + (item.process?.version ?? '') + (item.command?.completed ?? '') +
@@ -5444,7 +5640,7 @@ export struct DesktopConversationPane {
         .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.sendCancelVisible) {
         Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopComposerSendCancel').height(26).fontSize(Fs.CAPTION).focusOnTouch(false)
+          .key('desktopComposerSendCancel').height(26).fontSize(Fs.CAPTION).focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.onSendCancel(); })
       }
     }
@@ -6050,7 +6246,7 @@ export struct DesktopConversationPane {
       }
       // WebUI 的加号用 `.add { background: var(--dsw-specific-selector) }`（InputBar.module.css:333-345）：
       // 亮色 bluish-60 #F5F6F7、暗色 bluish-800 #353638。卡片底色是 workspace_panel，用它会让按钮消失。
-      .width(32).height(32).flexShrink(0).focusOnTouch(false)
+      .width(32).height(32).flexShrink(0).focusOnTouch(false).focusBox(desktopFocusBox())
       // WebUI 加号的 hover 是**实色**档 `interactive-bg-hover-solid`（InputBar.module.css:347-351）：
       // 亮色 #F1F3F5、暗色 #353638 —— 暗色与 selector 底同值，所以 WebUI 在暗色下也没有可见变化。
       // 系统 Highlight 是灰档，两套主题都不等于这个值，改成受控实色铺底（2026-12-14）。
@@ -6085,7 +6281,12 @@ export struct DesktopConversationPane {
           }
           .constraintSize({ minWidth: 0 })
         }
-          .height(28).flexShrink(0).borderRadius(DESKTOP_RADIUS_SM).enabled(!this.busy).focusOnTouch(false)
+          .height(28).flexShrink(0).borderRadius(DESKTOP_RADIUS_SM)
+          // Visibility.Hidden 仍可能进 Tab 序列：插件接管 permission 槽时禁用并移出焦点序列。
+          .enabled(!this.busy && !this.composerSeatReady('conversation.input.permission'))
+          .focusable(!this.composerSeatReady('conversation.input.permission'))
+          .tabIndex(this.composerSeatReady('conversation.input.permission') ? -1 : 0)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           // 权限药丸的 hover 在 WebUI 是半透明 `interactive-bg-hover`
           // （PermissionSelect.module.css:23-27 `.trigger:hover`），触发器本体底色透明。
           .hoverEffect(HoverEffect.None)
@@ -6094,11 +6295,17 @@ export struct DesktopConversationPane {
           .onHover((hovered: boolean): void => { this.controlHover('composerPermission', hovered); })
           .padding(this.composerPermissionPadding()).constraintSize({ maxWidth: this.composerPermissionMaxWidth() })
           .key('desktopComposerPermission')
+          .accessibilityText($r('app.string.composer_permission_chip', this.permissionPillLabel()))
+          .accessibilityDescription(this.permissionPillDescription())
+          .accessibilitySelected(this.permissionMenuOpen)
           .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
             const width = Math.ceil(Number(size.width));
             if (width > 0 && width !== this.composerPermissionWidth) { this.composerPermissionWidth = width; }
           })
-          .onClick((): void => { this.permissionMenuOpen = !this.permissionMenuOpen; })
+          .onClick((): void => {
+            if (this.busy || this.composerSeatReady('conversation.input.permission')) { return; }
+            this.permissionMenuOpen = !this.permissionMenuOpen;
+          })
           .bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())
           .visibility(this.composerSeatReady('conversation.input.permission') ? Visibility.Hidden : Visibility.Visible)
           .onAreaChange((_previous: Area, area: Area): void => {
@@ -6113,6 +6320,9 @@ export struct DesktopConversationPane {
               !this.composerControlsVisible(), onExit: this.onExitPlanMode })
         }.flexShrink(0).visibility(!this.composerPlanActive() ? Visibility.None :
           (this.composerSeatReady('conversation.input.plan') ? Visibility.Hidden : Visibility.Visible))
+          .enabled(this.composerPlanActive() && !this.composerSeatReady('conversation.input.plan'))
+          .accessibilityLevel(this.composerPlanActive() && !this.composerSeatReady('conversation.input.plan') ?
+            'auto' : 'no-hide-descendants')
           .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
             const width = Math.ceil(Number(size.width));
             if (width > 0 && width !== this.composerPlanWidth) { this.composerPlanWidth = width; }
@@ -6206,6 +6416,8 @@ export struct DesktopConversationPane {
         }
         .width('100%').padding({ left: 10, right: 10, top: 2 }).margin({ bottom: 6 })
         .visibility(this.composerSeatReady('conversation.input.attachments') ? Visibility.Hidden : Visibility.Visible)
+        .enabled(!this.composerSeatReady('conversation.input.attachments'))
+        .accessibilityLevel(this.composerSeatReady('conversation.input.attachments') ? 'no-hide-descendants' : 'auto')
         .onAreaChange((_previous: Area, area: Area): void => {
           this.takeComposerSeatRect('conversation.input.attachments', area);
         })
@@ -6286,7 +6498,7 @@ export struct DesktopConversationPane {
             // WebUI 的引用删除钮是 16×16 圆形、透明底，hover 只让叉号淡入、不铺底色
             // （QuotePreview.module.css:83-84、:94-100、:120-128）。此前是 4px 方块 + 实色 hover 底。
             .backgroundColor(Color.Transparent)
-            .focusOnTouch(false).enabled(!this.busy)
+            .focusOnTouch(false).enabled(!this.busy).focusBox(desktopFocusBox())
             .accessibilityText($r('app.string.desktop_transcript_quote_remove'))
             .onHover((hovered: boolean): void => {
               if (hovered) { this.hoveredComposerQuote = marker.offset; }
@@ -6329,6 +6541,8 @@ export struct DesktopConversationPane {
               onTeamMode: (enabled: boolean): void => { this.chooseTeamMode(enabled); } })
           }.flexShrink(0)
           .visibility(this.composerSeatReady('conversation.input.model') ? Visibility.Hidden : Visibility.Visible)
+          .enabled(!this.composerSeatReady('conversation.input.model'))
+          .accessibilityLevel(this.composerSeatReady('conversation.input.model') ? 'no-hide-descendants' : 'auto')
           .onAreaChange((_previous: Area, area: Area): void => {
             this.takeComposerSeatRect('conversation.input.model', area);
           })
@@ -6344,6 +6558,8 @@ export struct DesktopConversationPane {
               } })
           }.flexShrink(0)
           .visibility(this.composerSeatReady('conversation.input.activity') ? Visibility.Hidden : Visibility.Visible)
+          .enabled(!this.composerSeatReady('conversation.input.activity'))
+          .accessibilityLevel(this.composerSeatReady('conversation.input.activity') ? 'no-hide-descendants' : 'auto')
           .onAreaChange((_previous: Area, area: Area): void => {
             this.takeComposerSeatRect('conversation.input.activity', area);
           })
@@ -6352,7 +6568,8 @@ export struct DesktopConversationPane {
               if (this.composerShowsStop()) {
                 Button({ type: ButtonType.Circle }) {
                   Image($r('app.media.dsh_composer_stop')).width(16).height(16).draggable(false).accessibilityLevel('no')
-                }.key('desktopComposerStop').width(32).height(32).focusOnTouch(false).backgroundColor($r('sys.color.brand'))
+                }.key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
+                  .backgroundColor($r('sys.color.brand'))
                   .enabled(!this.stopping).accessibilityText($r('app.string.desktop_chat_stop'))
                   .onClick((): void => { this.stopFromComposer(); })
               }
@@ -6381,7 +6598,7 @@ export struct DesktopConversationPane {
                       $r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand'))))
                 .onHover((hovered: boolean): void => { this.controlHover('composerSubmit', hovered); })
                 .systemMaterial(inTabBar && !this.primaryShowsDisabledStyle() ? this.composerSendMaterial : undefined)
-                .focusOnTouch(false)
+                .focusOnTouch(false).focusBox(desktopFocusBox())
                 .accessibilityText(this.primaryStops() ? $r('app.string.desktop_chat_stop') :
                   this.promptSending() ? $r('app.string.desktop_composer_sending') :
                     this.canContinue() ? $r('app.string.desktop_chat_continue') :
@@ -6521,6 +6738,7 @@ export struct DesktopConversationPane {
         .accessibilityLevel('no')
     }
     .key('desktopSessionScheduleChip').width(28).height(28).padding(0).margin({ left: 4 }).focusOnTouch(false)
+    .focusBox(desktopFocusBox())
     .accessibilityText(this.scheduleChipLabel())
     .onClick((): void => {
       const taskId = this.scheduleTaskIds.length > 0 ? this.scheduleTaskIds[0] : '';
@@ -6542,6 +6760,7 @@ export struct DesktopConversationPane {
               }
             }
           }.key('desktopSubagentParent').height(28).constraintSize({ maxWidth: 140 }).focusOnTouch(false)
+            .focusBox(desktopFocusBox())
             .accessibilityText(desktopConversationTemplate(this.conversationCopy.backToParent,
               this.subagentParentTitle())).onClick((): void => {
               const child = this.snapshot?.subagent;
@@ -6562,7 +6781,9 @@ export struct DesktopConversationPane {
             .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.M)
             .visibility(this.blankHeaderChrome() ? Visibility.Hidden : Visibility.Visible)
             .key('desktopConversationTitleMenu').id(this.composerFocusId + '-title')
-            .focusable(this.sessionTitleActions.length > 0 || this.hasSessionOpenInApp()).tabIndex(0).focusOnTouch(false)
+            // Visibility.Hidden 仍可能被纳入 Tab 序列（见 DesktopBrowserPane Go 钮）：空白会话标题必须不可聚焦。
+            .focusable(!this.blankHeaderChrome() && (this.sessionTitleActions.length > 0 || this.hasSessionOpenInApp()))
+            .tabIndex(this.blankHeaderChrome() ? -1 : 0).focusOnTouch(false)
             .onAreaChange((_previous: Area, area: Area): void => { this.sessionTitleHeight = Number(area.height); })
             .onMouse((event: MouseEvent): void => { this.sessionTitleContextMouse(event); })
             .onKeyPreIme((event: KeyEvent): boolean => this.sessionTitleContextKey(event))
@@ -6581,6 +6802,8 @@ export struct DesktopConversationPane {
             presetId: this.agentPresetId(), editable: this.canSelectAgentPreset(), developerTools: this.developerTools })
             .constraintSize({ maxWidth: this.compactHeader ? 85 : 180 })
             .visibility(this.blankHeaderChrome() ? Visibility.Hidden : Visibility.Visible)
+            .enabled(!this.blankHeaderChrome())
+            .accessibilityLevel(this.blankHeaderChrome() ? 'no-hide-descendants' : 'auto')
         }
         // WebUI 头部右侧是 .headerUtilities：gap 8 的一整组 28 图标钮，与标题簇之间 margin-left 20
         // （ConversationRoot.module.css:184-190）；原生此前工具钮与标题同属一个 gap 10 的 Row，组内也是 10。
@@ -6591,13 +6814,14 @@ export struct DesktopConversationPane {
           // headerUtilities 插槽与 contextMenu.button 实测 54 设备像素 ≈ 28vp）；原生原先一律 34，比 WebUI 大一号。
           if (this.embedded) {
             Button(this.conversationCopy.mainArea, { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .fontSize(Fs.CAPTION).height(28).focusOnTouch(false)
+              .fontSize(Fs.CAPTION).height(28).focusOnTouch(false).focusBox(desktopFocusBox())
               .key('desktopDockChatPromote').accessibilityText(this.conversationCopy.openInMainArea).onClick(this.onOpenMain)
           } else {
             if (this.snapshot?.sessionId) {
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 this.SessionPanelGlyph()
               }.key(SESSION_PANEL_TOGGLE_ID).id(SESSION_PANEL_TOGGLE_ID).width(28).height(28).padding(0).focusOnTouch(false)
+                .focusBox(desktopFocusBox())
                 .backgroundColor(this.sessionPanelShown() ? $r('app.color.workspace_selection') : Color.Transparent)
                 .enabled(this.canShowSessionPanel()).accessibilitySelected(this.sessionPanelShown())
                 .accessibilityDescription(this.sessionPanelRunningDescription())
@@ -6611,17 +6835,20 @@ export struct DesktopConversationPane {
               Image($r('app.media.dsh_file_folder')).width(18).height(18).supportSvg2(true)
             }
               .key('desktopWorkspaceFiles').width(28).height(28).padding(0).focusOnTouch(false)
+              .focusBox(desktopFocusBox())
               .accessibilityText(this.conversationCopy.workspaceFiles).accessibilitySelected(this.filesOpen).onClick(this.onFiles)
             if (this.snapshot?.timeline !== undefined) {
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Image($r('app.media.dsh_timeline_icon')).width(16).height(16)
                   .supportSvg2(true).accessibilityLevel('no')
               }.key('desktopConversationTimeline').width(28).height(28).padding(0).focusOnTouch(false)
+                .focusBox(desktopFocusBox())
                 .accessibilityText($r('app.string.desktop_timeline_title')).accessibilitySelected(this.timelineOpen)
                 .onClick(this.onTimeline)
             }
             Button(this.conversationCopy.terminal, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .constraintSize({ minWidth: 40, maxWidth: 96 }).height(28).padding({ left: 4, right: 4 }).focusOnTouch(false)
+              .focusBox(desktopFocusBox())
               .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
               .accessibilitySelected(this.terminalOpen)
               .onClick(this.onTerminal)
@@ -6631,6 +6858,7 @@ export struct DesktopConversationPane {
                 Image($r('app.media.dsh_cordis_plugin_outline')).width(16).height(16).supportSvg2(true)
                   .accessibilityLevel('no')
               }.key('desktopSessionPluginTools').width(28).height(28).padding(0).focusOnTouch(false)
+                .focusBox(desktopFocusBox())
                 .backgroundColor(this.pluginToolsOpen ? $r('app.color.workspace_selection') : Color.Transparent)
                 .accessibilitySelected(this.pluginToolsOpen)
                 .accessibilityText($r('app.string.desktop_native_plugin_session_title'))
@@ -6643,6 +6871,7 @@ export struct DesktopConversationPane {
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
             }.key('desktopOpenCompatSession').width(28).height(28).padding(0).focusOnTouch(false)
+              .focusBox(desktopFocusBox())
               .accessibilityText($r('app.string.desktop_experiment_open_web')).onClick(this.onWeb)
           }
           if (!this.embedded && !this.blankHeaderChrome() && this.scheduleTaskIds.length > 0) {
@@ -6653,11 +6882,13 @@ export struct DesktopConversationPane {
             Image($r('app.media.dsh_session_ellipsis')).width(15).height(15).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
           }.key('desktopSessionMore').width(28).height(28).padding(0).focusOnTouch(false)
+            .focusBox(desktopFocusBox())
             .accessibilityText($r('app.string.a11y_more_session_actions')).enabled(this.snapshot?.loading === false)
             .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
           }.key('desktopToggleRightDock').width(28).height(28).padding(0).focusOnTouch(false)
+            .focusBox(desktopFocusBox())
             .accessibilityText(this.rightDockOpen ? this.conversationCopy.collapseRightDock :
               this.conversationCopy.expandRightDock)
             .accessibilitySelected(this.rightDockOpen).onClick(this.onRightDock)
@@ -6686,6 +6917,8 @@ export struct DesktopConversationPane {
       // 用 Hidden 而不是 None —— 头部占位保留，量到的 conversationBodyTop 才不会塌，
       // 正文面 / 原生正文的位置不会因为让位而跳动；未命中即立刻回到 Visible。
       .visibility(this.regionHeaderReplacesNative() ? Visibility.Hidden : Visibility.Visible)
+      .enabled(!this.regionHeaderReplacesNative())
+      .accessibilityLevel(this.regionHeaderReplacesNative() ? 'no-hide-descendants' : 'auto')
       // WebUI 只在存在第二个视图时才渲染这行页签（ConversationSession 的 showTabs = tabs.length > 1，
       // 且空白会话的 hideChrome 会把它整行去掉，:119）；原生此前只要打开了插件入口就常驻一行
       // 只有「对话」的页签，与随包 WebUI 的行数不一致。
@@ -7070,6 +7303,8 @@ export struct DesktopConversationPane {
     // 整域替换（第五轮）：正文面就绪且属于当前会话时，原生正文让位（Hidden 保留占位，
     // Stack 高度与底部输入区位置不变）；输入区 / 底部栈不在此列，永远保持原生可见可点。
     .visibility(this.regionBodyReplacesNative() ? Visibility.Hidden : Visibility.Visible)
+    .enabled(!this.regionBodyReplacesNative())
+    .accessibilityLevel(this.regionBodyReplacesNative() ? 'no-hide-descendants' : 'auto')
   }
 
   @Builder
@@ -7099,7 +7334,7 @@ export struct DesktopConversationPane {
             } else {
               Text($r('app.string.desktop_history_repair_failed')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
               Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .key('desktopHistoryRepairRetry').fontSize(Fs.COMPACT)
+                .key('desktopHistoryRepairRetry').fontSize(Fs.COMPACT).focusOnTouch(false).focusBox(desktopFocusBox())
                 .onClick((): void => { this.snapshot?.retryHistoryRepair?.(); })
             }
           }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() })
@@ -7141,7 +7376,8 @@ export struct DesktopConversationPane {
         .width('100%').padding({ left: TRANSCRIPT_SIDE_INSET, right: TRANSCRIPT_SIDE_INSET + this.sessionPanelInset(), bottom: 8 })
         .justifyContent(FlexAlign.Center)
       } else if (this.interactions.some((row: DesktopInteraction): boolean => row.reviewHidden === true)) {
-        Button(this.conversationCopy.continueReview, { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => {
+        Button(this.conversationCopy.continueReview, { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => {
           const review = this.interactions.find((row: DesktopInteraction): boolean => row.reviewHidden === true);
           if (review !== undefined) {
             this.onPlanResume(review.id);
@@ -7150,6 +7386,7 @@ export struct DesktopConversationPane {
       } else if (this.hiddenQuestions().length > 0) {
         ForEach(this.hiddenQuestions(), (row: DesktopInteraction) => {
           Button($r('app.string.desktop_question_resume'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .focusOnTouch(false).focusBox(desktopFocusBox())
             .key('desktopQuestionResume-' + row.callId).onClick((): void => { this.onQuestionResume(row.id); })
         }, (row: DesktopInteraction): string => row.id)
       } else if (this.snapshot?.waitingForInput) {
@@ -7160,6 +7397,8 @@ export struct DesktopConversationPane {
         Row({ space: 8 }) {
           // WebUI `.notice`（InputBar.module.css:42-52）：padding 4px 8px、radius-md 12、
           // `interactive-bg-hover` 铺底、12/18。多态合并行的分支与状态色保留，只把外观收成一颗 pill。
+          // 动态播报走 composerNoticeChanged() 的 accessibility 事件（SDK 无 liveRegion 属性）；
+          // 视觉 pill 合并为一个无障碍节点，读屏聚焦时一次读完 notice + problem，不再拆成两段。
           Column({ space: 2 }) {
             Text(this.sendNoticeValue())
               .fontSize(DESKTOP_TYPE_SMALL).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_secondary')).width('100%')
@@ -7174,9 +7413,11 @@ export struct DesktopConversationPane {
           }.layoutWeight(1).alignItems(HorizontalAlign.Start)
             .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.M)
             .backgroundColor($r('app.color.desktop_surface_hover'))
+            .accessibilityGroup(true)
           if (this.sendCancelVisible && this.sendNotice) {
             Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopComposerSendCancel').height(26).fontSize(Fs.CAPTION).focusOnTouch(false)
+              .focusBox(desktopFocusBox())
               .accessibilityText(this.conversationCopy.cancelSend)
               .onClick((): void => { this.onSendCancel(); })
           }

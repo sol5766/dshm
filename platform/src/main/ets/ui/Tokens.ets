@@ -16,8 +16,8 @@ export class Sp {
 
 /** 圆角 */
 export class Radius {
-  /** 小徽标 / 药丸（P1 补：原先散落着 5/6/9 三种魔数，取出现最多的 6） */
-  static readonly XS: number = 6;
+  /** 小圆角（`--dsw-radius-xs` = 4px，W:`dsh-client-ui-theme/src/styles/base.css:18`）；徽标药丸用 `PILL`。 */
+  static readonly XS: number = 4;
   static readonly S: number = 8;
   static readonly M: number = 12;
   static readonly L: number = 16;
@@ -31,7 +31,7 @@ export class Radius {
   static readonly XL: number = 20;
   /**
    * 全圆药丸（999）＝ WebUI 徽标药丸的写法
-   * （W:`AgentPresetSection.module.css:90-100` 的 `.brokenBadge`、`dsh-client-ui-primitives/src/Tag.module.css:4`）。
+   * （W:`AgentPresetSection.module.css:90-100` 的 `.brokenBadge`、`dsh-client-ui-primitives/src/Tag.module.css:7`）。
    */
   static readonly PILL: number = 999;
 }

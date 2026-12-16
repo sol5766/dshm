@@ -2,6 +2,7 @@ import { CLOUD_ACTION_RESTORE, decideCloudAction, progressRatio } from 'platform
 import {
   DesktopCloudPlugin, DesktopCloudPluginList, DesktopCloudSyncPort
 } from './DesktopCloudSyncPort';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs } from 'appstate';
 
 @Component
@@ -31,6 +32,11 @@ export struct DesktopCloudSyncRestore {
 
   private stopProgress(): void {
     if (this.timer >= 0) { clearInterval(this.timer); this.timer = -1; }
+  }
+
+  /** 与关闭钮同义：无修饰 Escape 仅关闭恢复弹层，不触发检查/安装/勾选写回。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
   }
 
   private setNotice(text: ResourceStr, error: boolean = false): void {
@@ -156,6 +162,7 @@ export struct DesktopCloudSyncRestore {
                 .accessibilityText(plugin.name)
                 .select(this.picked.includes(plugin.name)).enabled(!this.busy)
                 .onChange((selected: boolean): void => { this.pick(plugin.name, selected); })
+                .onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
               Text(plugin.name).fontSize(Fs.SECONDARY).layoutWeight(1)
             }.width('100%').constraintSize({ minHeight: 38 })
           }, (plugin: DesktopCloudPlugin): string => plugin.name)
@@ -176,5 +183,8 @@ export struct DesktopCloudSyncRestore {
       .fadingEdge(true)
     }.key('desktopCloudRestoreDialog').width('100%').height('100%').padding(20)
       .alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_cloud_restore'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

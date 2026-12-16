@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { i18n } from '@kit.LocalizationKit';
-import { getArray, getBoolean, getRecord, getString } from 'connection';
+import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { DesktopHostActions, desktopLocalizedText } from './DesktopHostActions';
 import { DesktopMarketFactRow } from './DesktopMarketFactRow';
@@ -19,6 +19,7 @@ interface DesktopMarketDetailVersion {
   runtime: string;
   requiredRuntime: string;
   update: boolean;
+  publishTimestamp: number;
 }
 
 function marketVersions(entry?: Object): DesktopMarketDetailVersion[] {
@@ -34,13 +35,18 @@ function marketVersions(entry?: Object): DesktopMarketDetailVersion[] {
       source: getRecord(row, 'source'), compatible: getBoolean(compatibility, 'compatible') === true,
       exempted: getBoolean(compatibility, 'exempted') === true, runtime: getString(compatibility, 'runtimeVersion') ?? '',
       requiredRuntime: getString(getRecord(compatibility, 'requirements'), 'engines.dsh') ?? '',
-      update: getBoolean(row, 'update') === true });
+      update: getBoolean(row, 'update') === true, publishTimestamp: getNumber(row, 'publishTimestamp') ?? 0 });
   }
   return versions;
 }
 
 function marketInstallable(version: DesktopMarketDetailVersion): boolean {
   return !!version.spec && (version.compatible || version.exempted);
+}
+
+/** WebUI `prerelease`（DiscoverSection.tsx:64-66）：去掉 build 元数据后含 `-` 即预发布。 */
+function marketPrerelease(version: string): boolean {
+  return version.split('+')[0].includes('-');
 }
 
 export interface DesktopMarketUpdateVersion {
@@ -85,16 +91,28 @@ export function desktopMarketInstalled(entry?: Object): boolean {
   return status === 'installed' || status === 'update-available' || status === 'different-version' || status === 'provided';
 }
 
+/** The version the market card shows and installs by default (WebUI DiscoverSection.tsx:86 presentedVersion). */
+export function desktopMarketPresentedVersion(entry?: Object): string {
+  return marketPresentedVersion(entry, marketVersions(entry))?.version ?? '';
+}
+
 @Component
 export struct DesktopMarketInstalledAction {
   @Prop entry?: Object = undefined;
   @Prop title: string = '';
   @Prop installedKey: string = '';
   @Prop updateKey: string = '';
+  @Prop installKey: string = '';
   @Prop canOpen: boolean = false;
   @Prop canUpdate: boolean = false;
+  /** 详情页头部：未安装时显示 WebUI EntryAction 的「安装」outline 按钮（卡片列表仍走版本选择器）。 */
+  @Prop showInstall: boolean = false;
+  @Prop installEnabled: boolean = true;
   onOpenInstalled: () => void = (): void => {};
   onUpdate: (version: string, spec: string) => void = (_version: string, _spec: string): void => {};
+  onInstall: () => void = (): void => {};
+
+  @State private hintOpen: boolean = false;
 
   private label(): Resource {
     const status = getString(getRecord(this.entry, 'installation'), 'status');
@@ -103,21 +121,69 @@ export struct DesktopMarketInstalledAction {
     return $r('app.string.desktop_plugin_versions_installed_tag');
   }
 
+  private statusKind(): string {
+    return getString(getRecord(this.entry, 'installation'), 'status') ?? 'not-installed';
+  }
+
+  private presentedVersion(): DesktopMarketDetailVersion | undefined {
+    return marketPresentedVersion(this.entry, marketVersions(this.entry));
+  }
+
+  private canInstallPresented(): boolean {
+    const version = this.presentedVersion();
+    return version !== undefined && marketInstallable(version);
+  }
+
+  @Builder
+  private BlockedHint() {
+    Text($r('app.string.desktop_plugin_market_no_compatible', this.presentedVersion()?.runtime ?? ''))
+      .key(this.installKey + 'Hint').fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_primary')) // token-exempt: WebUI parity lineHeight
+      .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.workspace_panel'))
+  }
+
   @Builder
   private PrimaryAction(target: DesktopMarketUpdateVersion | undefined) {
     if (target !== undefined) {
+      // WebUI EntryAction > UpdateAction：outline sm（DiscoverSection.tsx:107-119）。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text($r('app.string.desktop_plugin_maintenance_update_action')).fontSize(Fs.COMPACT)
       }.key(this.updateKey).height(30).borderRadius(Radius.S).enabled(this.canUpdate)
         .border({ width: 0.5, color: $r('app.color.workspace_border') })
         .accessibilityText($r('app.string.desktop_plugin_discover_update_title', this.title, target.version))
         .onClick((): void => { if (this.canUpdate) { this.onUpdate(target.version, target.spec); } }).hoverEffect(HoverEffect.Auto)
-    } else if (desktopMarketInstalled(this.entry)) {
+    } else if (this.statusKind() !== 'not-installed') {
+      // WebUI EntryAction > ghost 状态钮（已安装 / 有新版本 / 随 DSH 提供）。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text(this.label()).fontSize(Fs.COMPACT)
       }.key(this.installedKey).height(30).borderRadius(Radius.S).enabled(this.canOpen)
         .accessibilityText($r('app.string.desktop_plugin_discover_view_installed', this.title))
         .onClick(this.onOpenInstalled).hoverEffect(HoverEffect.Auto)
+    } else if (this.showInstall) {
+      // WebUI EntryAction：未安装时显示「安装」outline；不兼容且无豁免时禁用并在无障碍名给出原因。
+      if (this.canInstallPresented()) {
+        Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .key(this.installKey).height(30).borderRadius(Radius.S).padding({ left: 12, right: 12 })
+          .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(this.installEnabled)
+          .accessibilityText($r('app.string.desktop_plugin_market_entry_install_title', this.title))
+          .onClick((): void => { if (this.installEnabled) { this.onInstall(); } }).hoverEffect(HoverEffect.Auto)
+      } else {
+        // WebUI DiscoverSection.tsx:139-147：不兼容且无豁免时 outline sm 禁用「安装」，
+        // 外裹 Tooltip（noCompatibleVersion，delayMs 300 → 悬浮即出）。
+        Row() {
+          Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key(this.installKey).height(30).borderRadius(Radius.S).padding({ left: 12, right: 12 })
+            .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(false)
+            .accessibilityText($r('app.string.desktop_plugin_market_no_compatible',
+            this.presentedVersion()?.runtime ?? ''))
+            .onHover((hovered: boolean): void => { this.hintOpen = hovered; })
+            .bindPopup(this.hintOpen, {
+              builder: (): void => { this.BlockedHint(); }, placement: Placement.Bottom, enableArrow: true,
+              autoCancel: false, focusable: false, mask: false
+            })
+            .hoverEffect(HoverEffect.None)
+        }
+      }
     }
   }
 
@@ -140,6 +206,12 @@ export struct DesktopPluginMarketDetail {
   @Prop installedVersion: string = '';
   @Prop canOpenInstalled: boolean = false;
   @Prop canUpdateInstalled: boolean = false;
+  /** WebUI `EntryDetail` 的 `listing.title`（事实行「插件索引」），不是索引源的 URL。 */
+  @Prop listingTitle: string = '';
+  /** WebUI `listing.metadata.categories[entry.metadata.category].title`（事实行「分类」）。 */
+  @Prop categoryTitle: string = '';
+  /** WebUI `entry.metadata.labels` 解析后的声明标题（事实行「标签」的 Tag 列表）。 */
+  @Prop labelTitles: string[] = [];
   onBack: () => void = (): void => {};
   onBackKey: (event: KeyEvent) => boolean = (_event: KeyEvent): boolean => false;
   onOpenInstalled: (name: string) => void = (_name: string): void => {};
@@ -166,6 +238,26 @@ export struct DesktopPluginMarketDetail {
     const language = this.localePreference === 'system' || !this.localePreference ?
       i18n.System.getSystemLanguage() : this.localePreference;
     return language.replace(/_/g, '-') || 'en-US';
+  }
+
+  /**
+   * WebUI `DiscoverSection.tsx:95-97` `Intl.DateTimeFormat(language, {dateStyle})`：
+   * 中文 medium/long 均为 `YYYY年M月D日`，英文 medium `Mon D, YYYY` / long `Month D, YYYY`。
+   */
+  private marketDate(timestamp: number, long: boolean): string {
+    if (!(timestamp > 0)) { return ''; }
+    const date = new Date(timestamp * 1000);
+    const year = date.getFullYear();
+    const month = date.getMonth();
+    const day = date.getDate();
+    if (this.language().toLowerCase().startsWith('zh')) {
+      return `${year}年${month + 1}月${day}日`;
+    }
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const fullMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+      'September', 'October', 'November', 'December'];
+    const name = long ? fullMonths[month] : months[month];
+    return `${name} ${day}, ${year}`;
   }
 
   private localized(field: string): string {
@@ -224,29 +316,11 @@ export struct DesktopPluginMarketDetail {
     }
   }
 
-  private updateAllowed(version: DesktopMarketDetailVersion): boolean {
-    return this.isInstalled() && !!this.currentVersion() && version.version !== this.currentVersion() &&
-      version.update && marketInstallable(version);
-  }
-
-  private versionNotes(row: DesktopMarketDetailVersion): Resource[] {
-    const notes: Resource[] = [];
-    if (row.version === getString(this.entry, 'defaultVersion')) {
-      notes.push($r('app.string.desktop_plugin_market_detail_default_version'));
-    }
-    if (row.version === this.currentVersion()) {
-      notes.push($r('app.string.desktop_plugin_versions_installed_tag'));
-    }
-    if (!row.compatible) {
-      if (row.exempted) {
-        notes.push($r('app.string.desktop_plugin_market_detail_exempted'));
-      } else if (row.requiredRuntime && row.runtime) {
-        notes.push($r('app.string.desktop_plugin_market_detail_compatibility', row.requiredRuntime, row.runtime));
-      } else {
-        notes.push($r('app.string.desktop_plugin_market_detail_incompatible'));
-      }
-    }
-    return notes;
+  /** 版本行日期/兼容说明（WebUI VersionRow `.meta`：兼容取发布日期，否则豁免/不兼容句子）。 */
+  private versionMeta(row: DesktopMarketDetailVersion): ResourceStr {
+    if (row.compatible) { return this.marketDate(row.publishTimestamp, false); }
+    if (row.exempted) { return $r('app.string.desktop_plugin_market_version_meta_exempted'); }
+    return $r('app.string.desktop_plugin_market_version_meta_incompatible', row.runtime, row.requiredRuntime);
   }
 
   /** 当前展示版本不兼容时的提示文案（WebUI `.notice`，见 `Notice`）。 */
@@ -277,47 +351,84 @@ export struct DesktopPluginMarketDetail {
       .backgroundColor($r('app.color.desktop_approval_warning_background'))
   }
 
+  /** WebUI `Tag`（`Tag.module.css:4-52`）：11/17/500 药丸，状态色底为同色 10~12% 叠加。 */
   @Builder
-  private VersionNotes(notes: Resource[]) {
-    if (notes.length > 0) {
-      Text() {
-        Span(notes[0])
-        if (notes.length > 1) {
-          Span(' · ')
-          Span(notes[1])
-        }
-        if (notes.length > 2) {
-          Span(' · ')
-          Span(notes[2])
-        }
-      }.fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).width('100%')
-        .fontColor($r('sys.color.font_tertiary'))
-    }
+  private VersionTag(label: Resource, tone: string) {
+    Stack() {
+      Column() {
+      }.width('100%').height('100%').borderRadius(Radius.PILL)
+        .backgroundColor(tone === 'info' ? $r('app.color.desktop_state_business_primary') :
+          tone === 'success' ? $r('app.color.desktop_state_success_primary') :
+          tone === 'warning' ? $r('app.color.desktop_state_warn_primary') : $r('app.color.workspace_panel'))
+        .opacity(tone === 'warning' ? 0.12 : tone === 'neutral' ? 1 : 0.1)
+      Text(label).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+        .fontWeight(FontWeight.Medium).padding({ left: 8, right: 8, top: 1, bottom: 1 })
+        .fontColor(tone === 'info' ? $r('app.color.desktop_state_business_primary') :
+          tone === 'success' ? $r('app.color.desktop_state_success_primary') :
+          tone === 'warning' ? $r('app.color.desktop_state_warn_primary') : $r('sys.color.font_secondary'))
+    }.alignContent(Alignment.Center)
   }
 
   @Builder
   private Version(row: DesktopMarketDetailVersion) {
     // WebUI `DiscoverSection.module.css:385-392` `.versionRow{display:flex;align-items:center;gap:8px;
-    // padding:8px 0;border-bottom:0.5px border-l2}`，不是圆角面板卡。
+    // padding:8px 0;border-bottom:0.5px border-l2}`，`.main{flex-direction:column;gap:2}` 内
+    // `.titleRow{flex-wrap:wrap;gap:8}` 同排版本号 + 状态 Tag，下面是 `.meta`；不是圆角面板卡。
     Row({ space: 8 }) {
       Column({ space: 2 }) {
-        Text(row.version).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI .strong 14/20/500
-          .fontWeight(FontWeight.Medium)
-        this.VersionNotes(this.versionNotes(row))
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
+          Text(row.version).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI .strong 14/20/500
+            .fontWeight(FontWeight.Medium)
+          if (row.version === getString(this.entry, 'defaultVersion')) {
+            this.VersionTag($r('app.string.desktop_plugin_market_version_recommended'), 'info')
+          }
+          if (marketPrerelease(row.version)) {
+            this.VersionTag($r('app.string.desktop_plugin_market_version_prerelease'), 'neutral')
+          }
+          if (row.version === this.currentVersion()) {
+            this.VersionTag($r('app.string.desktop_plugin_market_version_installed'), 'success')
+          }
+          if (!row.compatible) {
+            this.VersionTag(row.exempted ? $r('app.string.desktop_plugin_market_version_exempted_tag') :
+              $r('app.string.desktop_plugin_market_version_incompatible'), 'warning')
+          }
+        }.width('100%')
+        if (row.compatible) {
+          if (this.marketDate(row.publishTimestamp, false) !== '') {
+            Text(this.marketDate(row.publishTimestamp, false)).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .meta 12/18
+              .fontColor($r('sys.color.font_tertiary')).width('100%')
+          }
+        } else {
+          Text(this.versionMeta(row)).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .meta 12/18
+            .fontColor($r('sys.color.font_tertiary')).width('100%')
+        }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      if (this.updateAllowed(row)) {
-        Button($r('app.string.desktop_plugin_maintenance_update_action'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginMarketDetailUpdate-' + row.version)
-          .enabled(!this.busy && this.canUpdateInstalled)
-          .onClick((): void => this.onUpdate(this.name(), row.version, row.spec)).hoverEffect(HoverEffect.Auto)
-      } else if (!this.isInstalled() && marketInstallable(row)) {
-        Button($r('app.string.desktop_market_confirm_install'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPluginMarketDetailInstall-' + row.version)
-          .enabled(!this.busy).onClick((): void => this.onInstall(row.version)).hoverEffect(HoverEffect.Auto)
+      if (marketInstallable(row) && row.update) {
+        this.MarketVersionButton($r('app.string.desktop_plugin_maintenance_update_action'),
+          'desktopPluginMarketDetailUpdate-' + row.version,
+          $r('app.string.desktop_plugin_discover_update_title', this.title(), row.version),
+          (): void => this.onUpdate(this.name(), row.version, row.spec))
+      }
+      if (marketInstallable(row) && getString(getRecord(this.entry, 'installation'), 'status') === 'not-installed') {
+        this.MarketVersionButton($r('app.string.desktop_market_confirm_install'),
+          'desktopPluginMarketDetailInstall-' + row.version,
+          $r('app.string.desktop_plugin_market_entry_install_version_title', this.title(), row.version),
+          (): void => this.onInstall(row.version))
       }
     }.key('desktopPluginMarketDetailVersion-' + row.version).width('100%')
       .padding({ top: 8, bottom: 8 }).alignItems(VerticalAlign.Center)
       .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+  }
+
+  @Builder
+  private MarketVersionButton(label: Resource, key: string, aria: Resource, onTap: () => void) {
+    Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })
+      .key(key).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+      .enabled(!this.busy)
+      .accessibilityText(aria)
+      .onClick(onTap).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder
@@ -368,7 +479,7 @@ export struct DesktopPluginMarketDetail {
         .onClick(this.onBack)
         .onKeyEvent((event: KeyEvent): boolean => this.onBackKey(event)).hoverEffect(HoverEffect.Auto)
       // WebUI `DiscoverSection.tsx:258-268` `.detailHead`：48×48 图标框（border 0.5 border-l3、radius-lg）
-      // + 标题行（20/28/500 标题 + Tag neutral 版本号，gap 8 可换行）+ meta 12/18。
+      // + 标题行（20/28/500 标题 + Tag neutral 版本号，gap 8 可换行）+ meta 12/18 + EntryAction。
       Row({ space: 14 }) {
         Column() {
           DesktopPluginArtwork({ icon: desktopPluginIcon(getString(this.entry, 'icon') ?? ''),
@@ -394,15 +505,15 @@ export struct DesktopPluginMarketDetail {
               .fontColor($r('sys.color.font_tertiary'))
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-        if (desktopMarketInstalled(this.entry) || desktopMarketPrimaryUpdate(this.entry) !== undefined) {
-          DesktopMarketInstalledAction({ entry: this.entry, title: this.title(), installedKey: 'desktopPluginMarketDetailInstalled',
-            updateKey: 'desktopPluginMarketDetailPrimaryUpdate', canOpen: this.canOpenInstalled,
-            canUpdate: !this.busy && this.canUpdateInstalled,
-            onOpenInstalled: (): void => { this.onOpenInstalled(this.name()); },
-            onUpdate: (version: string, spec: string): void => {
-              this.onUpdate(this.name(), version, spec);
-            } })
-        }
+        DesktopMarketInstalledAction({ entry: this.entry, title: this.title(), installedKey: 'desktopPluginMarketDetailInstalled',
+          updateKey: 'desktopPluginMarketDetailPrimaryUpdate', installKey: 'desktopPluginMarketDetailInstall',
+          canOpen: this.canOpenInstalled, canUpdate: !this.busy && this.canUpdateInstalled,
+          showInstall: true, installEnabled: !this.busy,
+          onOpenInstalled: (): void => { this.onOpenInstalled(this.name()); },
+          onInstall: (): void => { this.onInstall(this.presentedVersionLabel()); },
+          onUpdate: (version: string, spec: string): void => {
+            this.onUpdate(this.name(), version, spec);
+          } })
       }.width('100%')
       if (this.localized('description')) {
         Text(this.localized('description')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: .detailDescription 14/22
@@ -430,7 +541,7 @@ export struct DesktopPluginMarketDetail {
           ForEach(marketVersions(this.entry), (row: DesktopMarketDetailVersion): void => {
             this.Version(row)
           }, (row: DesktopMarketDetailVersion): string =>
-            `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}`)
+            `${row.version}:${row.spec}:${row.registry}:${row.compatible}:${row.exempted}:${row.runtime}:${row.requiredRuntime}:${row.update}:${row.publishTimestamp}`)
         }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })
       }
       Column({ space: 12 }) {
@@ -446,14 +557,43 @@ export struct DesktopPluginMarketDetail {
               factValue: getString(this.entry, 'homepage') ?? '', factKey: 'desktopMarketDetailFactHomepage', link: true })
           }
           if (getString(getRecord(this.entry, 'repository'), 'url')) {
-            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_source_code'),
+            // WebUI DiscoverSection.tsx:304-312：源码链接后以 `<code>` 追加 repository.directory。
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_fact_source_code'),
               factValue: getString(getRecord(this.entry, 'repository'), 'url') ?? '',
-              factKey: 'desktopMarketDetailFactSourceCode', link: true })
+              factKey: 'desktopMarketDetailFactSourceCode', link: true,
+              linkCode: getString(getRecord(this.entry, 'repository'), 'directory') ?? '',
+              codeFamily: this.codeFamily })
           }
           this.SourceFacts(marketPresentedVersion(this.entry, marketVersions(this.entry)))
-          if (this.source) {
-            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_detail_plugin_index'),
-              factValue: this.source, factKey: 'desktopMarketDetailFactPluginIndex' })
+          if (this.marketDate(marketPresentedVersion(this.entry, marketVersions(this.entry))?.publishTimestamp ?? 0, true)) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_fact_published'),
+              factValue: this.marketDate(marketPresentedVersion(this.entry, marketVersions(this.entry))?.publishTimestamp ?? 0, true),
+              factKey: 'desktopMarketDetailFactPublished' })
+          }
+          if (this.categoryTitle) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_fact_category'),
+              factValue: this.categoryTitle, factKey: 'desktopMarketDetailFactCategory' })
+          }
+          if (this.labelTitles.length > 0) {
+            Row({ space: 16 }) {
+              Text($r('app.string.desktop_plugin_market_fact_labels')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .facts dt 13/20
+                .fontColor($r('sys.color.font_secondary')).flexShrink(0)
+              Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
+                space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
+                ForEach(this.labelTitles, (label: string): void => {
+                  Text(label).key('desktopMarketDetailFactLabel-' + label).fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17
+                    .fontWeight(FontWeight.Medium).padding({ left: 8, right: 8, top: 1, bottom: 1 })
+                    .borderRadius(Radius.PILL).backgroundColor($r('app.color.workspace_panel'))
+                    .fontColor($r('sys.color.font_secondary'))
+                }, (label: string): string => label)
+              }.layoutWeight(1)
+            }.key('desktopMarketDetailFactLabels').width('100%').constraintSize({ minHeight: 44 })
+              .padding({ left: 2, right: 2, top: 8, bottom: 8 }).alignItems(VerticalAlign.Center)
+              .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
+          }
+          if (this.listingTitle || this.source) {
+            DesktopMarketFactRow({ factLabel: $r('app.string.desktop_plugin_market_fact_market'),
+              factValue: this.listingTitle || this.source, factKey: 'desktopMarketDetailFactPluginIndex' })
           }
         }.width('100%')
       }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 })

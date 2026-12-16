@@ -9503,6 +9503,402 @@
     {
       "name": "desktop_process_separator",
       "value": " · "
+    },
+    {
+      "name": "desktop_plugin_install_description",
+      "value": "输入插件的包名、GitHub 仓库地址或本地目录路径。"
+    },
+    {
+      "name": "desktop_plugin_install_spec_label",
+      "value": "包名或地址"
+    },
+    {
+      "name": "desktop_plugin_install_spec_placeholder",
+      "value": "例如 dsh-plugin-whale-pet"
+    },
+    {
+      "name": "desktop_plugin_install_git_template_hint",
+      "value": "请替换为实际的 Git 仓库地址"
+    },
+    {
+      "name": "desktop_plugin_install_path_template_hint",
+      "value": "请替换为本机插件目录的实际路径"
+    },
+    {
+      "name": "desktop_plugin_install_guide_toggle",
+      "value": "插件安装引导和示例"
+    },
+    {
+      "name": "desktop_plugin_install_guide_hide",
+      "value": "收起引导"
+    },
+    {
+      "name": "desktop_plugin_install_guide_id_title",
+      "value": "填入插件 npm 包名"
+    },
+    {
+      "name": "desktop_plugin_install_guide_id_example",
+      "value": "dsh-plugin-whale-pet"
+    },
+    {
+      "name": "desktop_plugin_install_guide_id_hint",
+      "value": "插件包名即 npm 包名（如 dsh-xxx 或 @作者/插件名），社区插件的 README 安装命令中 dsh plugin add 或 pnpm add 之后的部分。"
+    },
+    {
+      "name": "desktop_plugin_install_guide_example_label",
+      "value": "示例："
+    },
+    {
+      "name": "desktop_plugin_install_guide_fill",
+      "value": "填入示例"
+    },
+    {
+      "name": "desktop_plugin_install_guide_fill_aria",
+      "value": "填入示例 %1$s"
+    },
+    {
+      "name": "desktop_plugin_install_guide_safety",
+      "value": "请确认插件来源可信。插件在本机以你的权限运行，来源不明的插件可能损坏 DeepSeek Harness，或读取和泄露你的数据。"
+    },
+    {
+      "name": "desktop_plugin_install_upgrade_notice",
+      "value": "按需安装的官方插件会在版本与 DSH 不同时提供“更新”。其他插件请先卸载再安装新版。"
+    },
+    {
+      "name": "desktop_plugin_install_run",
+      "value": "安装"
+    },
+    {
+      "name": "desktop_plugin_install_checking",
+      "value": "正在检查…"
+    },
+    {
+      "name": "desktop_plugin_install_confirm_title",
+      "value": "安装插件"
+    },
+    {
+      "name": "desktop_plugin_install_problem_invalid",
+      "value": "无法识别这个包名或地址：%1$s"
+    },
+    {
+      "name": "desktop_plugin_install_problem_installed",
+      "value": "该插件已安装。如需升级，请卸载后重新安装"
+    },
+    {
+      "name": "desktop_plugin_install_problem_shipped",
+      "value": "该插件随 DSH 提供，升级 DSH 即可获得新版本"
+    },
+    {
+      "name": "desktop_plugin_install_problem_not_found",
+      "value": "未找到相关插件"
+    },
+    {
+      "name": "desktop_plugin_install_problem_not_package",
+      "value": "该路径不存在或不是有效的插件包"
+    },
+    {
+      "name": "desktop_plugin_install_problem_not_bundle",
+      "value": "这个包没有声明组合包，无法作为插件安装：%1$s"
+    },
+    {
+      "name": "desktop_plugin_install_problem_network",
+      "value": "无法连接插件源，请检查网络后重试"
+    },
+    {
+      "name": "desktop_plugin_install_problem_unknown",
+      "value": "无法获取插件信息：%1$s"
+    },
+    {
+      "name": "desktop_plugin_install_phase_starting",
+      "value": "正在准备安装…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_running",
+      "value": "插件安装中…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_applying",
+      "value": "正在应用配置，请稍候…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_cancelling",
+      "value": "正在停止安装…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_unconfirmed",
+      "value": "安装状态尚未确认"
+    },
+    {
+      "name": "desktop_plugin_install_phase_unknown",
+      "value": "未能获取安装结果"
+    },
+    {
+      "name": "desktop_plugin_install_phase_done",
+      "value": "已安装"
+    },
+    {
+      "name": "desktop_plugin_install_phase_failed",
+      "value": "插件安装失败"
+    },
+    {
+      "name": "desktop_plugin_install_close_cancels",
+      "value": "取消安装并关闭"
+    },
+    {
+      "name": "desktop_plugin_install_cancel_run",
+      "value": "取消安装"
+    },
+    {
+      "name": "desktop_plugin_install_retry_action",
+      "value": "重试"
+    },
+    {
+      "name": "desktop_plugin_install_enable_now",
+      "value": "立即启用"
+    },
+    {
+      "name": "desktop_plugin_market_fact_published",
+      "value": "发布时间"
+    },
+    {
+      "name": "desktop_plugin_market_fact_market",
+      "value": "插件索引"
+    },
+    {
+      "name": "desktop_plugin_market_fact_source_code",
+      "value": "源代码"
+    },
+    {
+      "name": "desktop_plugin_market_version_recommended",
+      "value": "推荐"
+    },
+    {
+      "name": "desktop_plugin_market_version_prerelease",
+      "value": "预发布"
+    },
+    {
+      "name": "desktop_plugin_market_version_installed",
+      "value": "当前已安装"
+    },
+    {
+      "name": "desktop_plugin_market_version_incompatible",
+      "value": "不兼容"
+    },
+    {
+      "name": "desktop_plugin_market_version_exempted_tag",
+      "value": "已豁免"
+    },
+    {
+      "name": "desktop_plugin_market_version_meta_exempted",
+      "value": "此版本与当前 DSH 不兼容，但你已为它设置了兼容性豁免"
+    },
+    {
+      "name": "desktop_plugin_market_version_meta_incompatible",
+      "value": "此版本与当前的 DSH %1$s 不兼容，它要求 DSH %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_entry_install_title",
+      "value": "安装 %1$s"
+    },
+    {
+      "name": "desktop_plugin_market_entry_install_version_title",
+      "value": "安装 %1$s %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_no_compatible",
+      "value": "没有与当前 DSH %1$s 兼容的版本"
+    },
+    {
+      "name": "desktop_plugin_registry_custom_hint",
+      "value": "填写内网或私有 npm 源地址，以 http:// 或 https:// 开头。若为需要登录的源，请把凭据放在本机的 ~/.npmrc 里。"
+    },
+    {
+      "name": "desktop_plugin_versions_title",
+      "value": "版本"
+    },
+    {
+      "name": "desktop_plugin_versions_recheck",
+      "value": "重新检查"
+    },
+    {
+      "name": "desktop_plugin_versions_latest",
+      "value": "已是最新版本"
+    },
+    {
+      "name": "desktop_plugin_versions_checked_at",
+      "value": "上次检查于 %1$s"
+    },
+    {
+      "name": "desktop_plugin_versions_checked_at_label",
+      "value": "检查于"
+    },
+    {
+      "name": "desktop_plugin_versions_registry",
+      "value": "安装源"
+    },
+    {
+      "name": "desktop_plugin_versions_fallback_tag",
+      "value": "备选源"
+    },
+    {
+      "name": "desktop_plugin_versions_fallback_hint",
+      "value": "%1$s 无法连接，版本列表来自备选源"
+    },
+    {
+      "name": "desktop_plugin_versions_none_installable_detail",
+      "value": "新版本已弃用、为预发布版本或没有声明组合包，展开查看"
+    },
+    {
+      "name": "desktop_plugin_versions_prerelease_tag",
+      "value": "预发布"
+    },
+    {
+      "name": "desktop_plugin_versions_deprecated_tag",
+      "value": "已弃用"
+    },
+    {
+      "name": "desktop_plugin_versions_update_label",
+      "value": "更新到 %1$s"
+    },
+    {
+      "name": "desktop_plugin_versions_update",
+      "value": "更新"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_source",
+      "value": "安装来源"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_description",
+      "value": "将从 %1$s 更新到 %2$s，期间插件可能短暂停止。安装失败时会保留或重新安装 %1$s。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_checking",
+      "value": "检查 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_removing",
+      "value": "停止并移除 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_installing",
+      "value": "从 %1$s 安装 %2$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_restoring",
+      "value": "重新安装 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_done",
+      "value": "已更新到 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_done_detail",
+      "value": "新版本已经开始运行。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_restart",
+      "value": "已安装 %1$s，重启后生效"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_refused",
+      "value": "无法更新到 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_remove_failed",
+      "value": "无法移除 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_restored",
+      "value": "更新失败，已恢复到 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_restored_detail",
+      "value": "%2$s 安装失败，插件已重新安装 %1$s。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_kept",
+      "value": "无法更新到 %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_kept_detail",
+      "value": "%1$s 未被移除，仍在使用。%2$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_broken",
+      "value": "更新失败，插件未安装"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_broken_detail",
+      "value": "%2$s 安装失败，重新安装 %1$s 也未成功。请从“添加插件”重新安装 %3$s。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_lost",
+      "value": "无法确认更新结果"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_lost_detail",
+      "value": "与 DSH 的连接中断：%1$s。刷新插件列表可查看当前版本。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_output",
+      "value": "查看安装输出"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_finish",
+      "value": "完成"
+    },
+    {
+      "name": "desktop_plugin_market_entry_meta",
+      "value": "%1$s · %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_entry_meta_author",
+      "value": "%1$s · %2$s · %3$s"
+    },
+    {
+      "name": "desktop_plugin_market_status_update",
+      "value": "有新版本"
+    },
+    {
+      "name": "desktop_plugin_market_status_provided",
+      "value": "随 DSH 提供"
+    },
+    {
+      "name": "desktop_plugin_market_status_installed",
+      "value": "已安装"
+    },
+    {
+      "name": "desktop_plugin_market_card_install_title",
+      "value": "安装 %1$s"
+    },
+    {
+      "name": "desktop_plugin_market_card_update_title",
+      "value": "将 %1$s 更新到 %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_open_installed",
+      "value": "在已安装中查看 %1$s"
+    },
+    {
+      "name": "desktop_plugin_market_fact_category",
+      "value": "分类"
+    },
+    {
+      "name": "desktop_plugin_market_fact_labels",
+      "value": "标签"
+    },
+    {
+      "name": "desktop_plugin_info_label",
+      "value": "插件说明"
+    },
+    {
+      "name": "desktop_plugin_info_description",
+      "value": "在这里配置官方插件，安装、管理和配置其他插件。"
+    },
+    {
+      "name": "desktop_plugin_refresh_count",
+      "value": "%1$s/%2$s"
     }
   ]
 }

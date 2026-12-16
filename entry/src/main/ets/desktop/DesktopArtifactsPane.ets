@@ -18,6 +18,7 @@ import { desktopMarkdownFileMenuIcon, desktopMarkdownFileMenuTitle,
 import { DesktopReferenceAction } from './DesktopReferenceActions';
 import { desktopWorkspaceRelativePath } from './DesktopFileSearchResults';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const COLLAPSED_FILES: number = 4;
 /** WebUI ChangedFiles.module.css:33,43 行/展开钮行高 18px（仓库无对应行高令牌，集中命名）。 */
@@ -427,6 +428,7 @@ export struct DesktopArtifactsPane {
         }.width('100%')
       }
       .width('100%').height(60).padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .focusOnTouch(false).focusBox(desktopFocusBox())
       .backgroundColor(this.hoverChangeHeader ? $r('app.color.desktop_card_fill_hover') : $r('app.color.desktop_card_fill'))
       .hoverEffect(HoverEffect.None)
       .onHover((isHover: boolean): void => { this.hoverChangeHeader = isHover; })
@@ -450,6 +452,7 @@ export struct DesktopArtifactsPane {
                 }.width('100%')
               }
               .width('100%').height(32).padding({ top: 7, bottom: 7, left: 14, right: 18 })
+              .focusOnTouch(false).focusBox(desktopFocusBox())
               .backgroundColor(this.hoverChangeRow === file.path ? $r('app.color.desktop_surface_hover') : Color.Transparent)
               .hoverEffect(HoverEffect.None)
               .onHover((isHover: boolean): void => {
@@ -472,6 +475,7 @@ export struct DesktopArtifactsPane {
               .width('100%').textAlign(TextAlign.Start)
           }
           .width('100%').padding({ left: 14, right: 18, top: 10, bottom: 10 })
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .backgroundColor(this.hoverChangesToggle ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .hoverEffect(HoverEffect.None)
           .onHover((isHover: boolean): void => { this.hoverChangesToggle = isHover; })
@@ -564,6 +568,7 @@ export struct DesktopArtifactsPane {
         }.width('100%')
       }
       .key('desktopDeliveredFile-' + file.id).layoutWeight(1).borderRadius(Radius.S).padding(0)
+      .focusOnTouch(false).focusBox(desktopFocusBox())
       .hoverEffect(HoverEffect.None)
       .accessibilityDescription($r('app.string.desktop_artifacts_preview_path', file.path))
       .onMouse((event: MouseEvent): void => { this.deliveryMenuMouse(event, file); })
@@ -587,6 +592,7 @@ export struct DesktopArtifactsPane {
       }.width(32).padding(0)
         .accessibilityText($r('app.string.a11y_more_actions'))
         .accessibilityDescription(this.deliveryMenuDescription(file))
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .bindMenu(this.fileOptions(file), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
     }
     .layoutWeight(1).constraintSize({ minHeight: 60 }).padding({ left: 10, right: 10, top: 8, bottom: 8 })
@@ -629,6 +635,7 @@ export struct DesktopArtifactsPane {
           $r('app.string.desktop_artifacts_all_files', this.artifacts?.files.length ?? 0),
           { buttonStyle: ButtonStyleMode.TEXTUAL })
           // WebUI Deliverables `aria-expanded`：展开态语义独立播报，不重复可见文案+计数。
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilitySelected(this.expandedFiles)
           .accessibilityStateDescription(this.expandedFiles ?
             $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))

@@ -1,4 +1,6 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { openExternalUrl } from 'platform';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 
 /**
@@ -16,6 +18,8 @@ export struct DesktopMarketFactRow {
   @Prop factKey: string = '';
   @Prop link: boolean = false;
   @Prop mono: boolean = false;
+  /** 链接值后的等宽代码后缀（WebUI `entry.repository.directory` 的 `<code>`，见 DiscoverSection.tsx:308-309）。 */
+  @Prop linkCode: string = '';
   @Prop codeFamily: string = 'monospace';
 
   build() {
@@ -23,12 +27,25 @@ export struct DesktopMarketFactRow {
       Text(this.factLabel).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .facts dt 13/20
         .fontColor($r('sys.color.font_secondary')).flexShrink(0)
       if (this.link && /^https?:\/\//i.test(this.factValue)) {
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Text(this.factValue).width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .facts dd 13/20
-            .wordBreak(WordBreak.BREAK_ALL).textAlign(TextAlign.End)
-            .fontColor($r('sys.color.font_emphasize'))
-        }.key(this.factKey).layoutWeight(1).padding(0).accessibilityText(this.factValue)
-          .onClick((): void => { openExternalUrl(this.factValue); }).hoverEffect(HoverEffect.Auto)
+        // WebUI `.facts dd`：链接 + 可选 `<code>directory</code>` 同一 dd 内右对齐，可换行。
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(2) } }) {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Text(this.factValue).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .facts dd 13/20
+              .wordBreak(WordBreak.BREAK_ALL).textAlign(TextAlign.End)
+              .fontColor($r('sys.color.font_emphasize'))
+              .constraintSize({ maxWidth: '100%' })
+          }.key(this.factKey).padding(0).accessibilityText(this.factValue)
+            .onClick((): void => { openExternalUrl(this.factValue); }).hoverEffect(HoverEffect.Auto)
+          if (this.linkCode) {
+            Text(this.linkCode).key(this.factKey + 'Code').fontSize(Fs.CAPTION).lineHeight(20) // token-exempt: WebUI .facts code 12/20
+              .fontFamily(this.codeFamily).fontColor($r('sys.color.font_primary'))
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 }).borderRadius(DESKTOP_RADIUS_XS)
+              .backgroundColor($r('app.color.workspace_panel'))
+              .constraintSize({ maxWidth: '100%' }).wordBreak(WordBreak.BREAK_ALL)
+              .copyOption(CopyOptions.LocalDevice)
+          }
+        }.layoutWeight(1)
       } else if (this.mono) {
         Row() {
           Text(this.factValue).key(this.factKey).fontSize(Fs.CAPTION).lineHeight(20) // token-exempt: WebUI .facts code 12/20

@@ -6,6 +6,7 @@ import { desktopPresetVisible } from './DesktopCodingTools';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 interface DesktopAgentPresetChoice {
   id: string;
@@ -182,6 +183,8 @@ export struct DesktopAgentPresetPicker {
       ForEach(this.available(), (choice: DesktopAgentPresetChoice): void => {
         MenuItem({ content: desktopAgentPresetName(choice.id, choice.name), labelInfo: displayDescription(choice) })
           .key('desktopAgentPreset-' + choice.id).selectIcon(true).selected(this.currentId() === choice.id)
+          // WebUI `Menu.module.css:235` 行 `:focus-visible` + `focus.css:2-13` 2px business 内缩环。
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onChange((): void => { this.select(choice); })
       }, (choice: DesktopAgentPresetChoice): string => choice.id)
     }
@@ -212,7 +215,7 @@ export struct DesktopAgentPresetPicker {
                 .draggable(false).accessibilityLevel('no')
             }.constraintSize({ minWidth: 0 })
           }.key('desktopAgentPresetPicker').height(28).constraintSize({ minWidth: 54, maxWidth: 240 })
-          .padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
+          .padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
           .backgroundColor(this.open || (this.hovered && !this.pickerDisabled()) ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .hoverEffect(HoverEffect.None)

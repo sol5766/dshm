@@ -75,7 +75,7 @@ export function judge(sources) {
     need(/\.hoverEffect\(HoverEffect\.None\)/.test(trigger), '触发器未关闭系统 hover（HoverEffect.None）');
     need(/\.enabled\(this\.canOpen\(\)\)/.test(trigger), '触发器禁用语义 .enabled(this.canOpen()) 丢失');
     need(/\.accessibilitySelected\(this\.opened\)/.test(trigger), '触发器 aria-expanded 等价语义 accessibilitySelected(opened) 丢失');
-    need(/\.focusOnTouch\(false\)/.test(trigger), '触发器 focusOnTouch(false) 焦点策略丢失');
+    need(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)/.test(trigger), '触发器共享键盘焦点环 focusBox(desktopFocusBox()) 丢失');
     need(/\.onClick\(\(event: ClickEvent\): void => \{ this\.requestOpen\(event\.source !== SourceType\.TouchScreen\); \}\)/.test(trigger),
       '触发器 onClick → requestOpen 键盘判定丢失');
     need(/\.bindPopup\(this\.opened, \{ builder: this\.Popup\(\), placement: Placement\.BottomLeft,/.test(trigger),
@@ -108,6 +108,8 @@ export function judge(sources) {
       '弹层行无障碍描述/选中语义丢失');
     need(/\.onClick\(\(\): void => \{ this\.choose\(entry\.row\.id\); \}\)/.test(row), '弹层行 onClick → choose 丢失');
     need(/\.enabled\(!this\.snapshot\.disabled\)/.test(row), '弹层行禁用语义丢失');
+    need(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)\.enabled\(!this\.snapshot\.disabled\)/.test(row),
+      '弹层行键盘焦点环 focusBox(desktopFocusBox()) 丢失');
   }
 
   // 4. 添加工作区行：同样保留键盘高亮 + hover wash + 关闭系统 hover。
@@ -123,12 +125,14 @@ export function judge(sources) {
     need(/\.onClick\(\(\): void => \{ this\.add\(\); \}\)/.test(add), '添加行 onClick → add 丢失');
     need(/\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.activateAddFromKey\(event\)\)/.test(add), '添加行键盘激活丢失');
     need(/\.enabled\(!this\.snapshot\.disabled\)/.test(add), '添加行禁用语义丢失');
+    need(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)/.test(add), '添加行键盘焦点环 focusBox(desktopFocusBox()) 丢失');
   }
 
   // 5. 全文件不得残留系统 hover 动效（三处自绘 wash 承载面均须 None）。
   need(!/HoverEffect\.Auto/.test(picker), '文件内仍残留 HoverEffect.Auto（系统高亮会与自绘 wash 叠层）');
 
   // 6. 回调与公开契约未回退。
+  need(/import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(picker), '未导入共享 desktopFocusBox（DesktopFocus）');
   need(/onPick: \(id: string\) => void =/.test(picker) && /onAdd: \(\) => void =/.test(picker),
     'onPick/onAdd 回调定义丢失');
   need(/this\.onPick\(id\);/.test(picker) && /this\.onAdd\(\);/.test(picker), 'onPick/onAdd 调用丢失');
@@ -155,8 +159,8 @@ export function selfTest(sources) {
     ['行高回 22', () => mutate(sources, 'const WORKSPACE_PICKER_LINE_HEIGHT = 20;', 'const WORKSPACE_PICKER_LINE_HEIGHT = 22;')],
     ['触发器 Row gap 回 7', () => mutate(sources, 'Row({ space: WORKSPACE_PICKER_GAP })', 'Row({ space: 7 })')],
     ['触发器回固定 height 30', () => mutate(sources,
-      '.padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)\n      .backgroundColor(this.opened',
-      '.height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)\n      .backgroundColor(this.opened')],
+      '.padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())\n      .backgroundColor(this.opened',
+      '.height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())\n      .backgroundColor(this.opened')],
     ['触发器约束回 maxWidth 80%', () => mutate(sources,
       '.constraintSize({ minHeight: WORKSPACE_PICKER_MIN_HEIGHT, maxWidth: WORKSPACE_PICKER_MAX_WIDTH })',
       ".constraintSize({ maxWidth: '80%' })")],
@@ -171,6 +175,16 @@ export function selfTest(sources) {
     ['触发器背景回 workspace_selection 且无 hover', () => mutate(sources,
       ".backgroundColor(this.opened || (this.hovered && this.canOpen()) ?\n        $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.opened ? $r('app.color.workspace_selection') : Color.Transparent)")],
+    ['触发器丢 focusOnTouch(false)+focusBox 焦点环', () => mutate(sources,
+      '.borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())\n      .backgroundColor(this.opened',
+      '.borderRadius(Radius.S).focusOnTouch(false)\n      .backgroundColor(this.opened')],
+    ['弹层行丢 focusBox', () => mutate(sources,
+      '.focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.snapshot.disabled)',
+      '.focusOnTouch(false).enabled(!this.snapshot.disabled)')],
+    ['添加行丢 focusBox', () => mutate(sources,
+      ".padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox())\n          .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length",
+      ".padding({ left: 8, right: 8 }).focusOnTouch(false)\n          .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length")],
+    ['丢 desktopFocusBox 导入', () => mutate(sources, "import { desktopFocusBox } from './DesktopFocus';\n", '')],
     ['触发器丢 onHover', () => mutate(sources,
       '.onHover((hovered: boolean): void => { this.hovered = hovered && this.canOpen(); })\n', '')],
     ['触发器回系统 hover', () => mutate(sources,

@@ -116,6 +116,16 @@ const TOKENS = [
   { name: 'desktop_surface_hover_danger', base: '#0DEC1313', dark: '#26F25A5A',
     webui: 'WebUI `--dsw-alias-interactive-bg-hover-danger`：base rgba(236,19,19,0.05) / dark rgba(242,90,90,0.15)'
       + '（Menu.module.css `.danger:hover`）' },
+  { name: 'desktop_surface_warn_tertiary', base: '#FEF5E7', dark: '#27241F',
+    webui: 'WebUI `--dsw-alias-state-warn-tertiary`：base amber-100 rgb(254,245,231) / dark amber-900 rgb(39,36,31)'
+      + '（design-platform.css:300/455；PlanReviewPanel.module.css `.strip` 警示带底）' },
+  { name: 'desktop_surface_warn_tint', base: '#1FF59E0B', dark: '#1FF59E0B',
+    webui: 'WebUI warning Tag 12% 底：`color-mix(in srgb, state-warn-primary 12%, transparent)` = rgba(245,158,11,0.12)'
+      + '（Tag.module.css:49-52；ApprovalPanel.module.css:67-74 的警告胶囊静止档）' },
+  { name: 'desktop_surface_warn_tint_hover', base: '#2EF59E0B', dark: '#2EF59E0B',
+    webui: 'WebUI warning Tag hover 18% 底：rgba(245,158,11,0.18)（ApprovalPanel.module.css:67-69）' },
+  { name: 'desktop_surface_warn_tint_active', base: '#38F59E0B', dark: '#38F59E0B',
+    webui: 'WebUI warning Tag active 22% 底：rgba(245,158,11,0.22)（ApprovalPanel.module.css:72-74）' },
   { name: 'desktop_surface_hover_accent', base: '#24263148', dark: '#3DFFFFFF',
     webui: 'WebUI `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）' },
   { name: 'desktop_surface_active', base: '#1A263148', dark: '#24FFFFFF',

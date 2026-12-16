@@ -1,4 +1,5 @@
 import { dialogMaterial } from 'platform';
+import { KeyCode } from '@kit.InputKit';
 import { window } from '@kit.ArkUI';
 import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { StartupFrameCallback } from '../common/DesktopStartup';
@@ -6,6 +7,7 @@ import { getArray, getField, getNumber, getRecord, getString, randomUuid } from 
 import type { RpcResult } from 'connection';
 import { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import { DesktopTimelineRuler } from './DesktopTimelineRuler';
 import { DesktopTimelineSharedView, DesktopTimelineViewport, sameDesktopTimelineNavigation,
   sameDesktopTimelineRulerViewport } from './DesktopTimelineViewport';
@@ -49,6 +51,9 @@ interface TimelineControlAttempt {
   id: string;
   text: string;
 }
+
+const TIMELINE_DETAIL_BACK_ID: string = 'desktopTimelineDetailBack';
+const TIMELINE_TABPANEL_ID: string = 'desktopTimelineTabpanel';
 
 @Component
 export struct DesktopTimelinePane {
@@ -109,6 +114,7 @@ export struct DesktopTimelinePane {
   @State private discussionDraft: DesktopTimelineDiscussionDraft = EMPTY_TIMELINE_DISCUSSION;
   private draftKey: string = '';
   private discussionFocus: number = -1;
+  private detailFocus: number = -1;
   private stopDraftWatch?: () => void;
   private stopViewWatch?: () => void;
   @State private controlNow: number = 0;
@@ -152,6 +158,7 @@ export struct DesktopTimelinePane {
     this.stopViewWatch?.();
     this.stopViewWatch = undefined;
     this.stopDiscussionFocus();
+    this.stopDetailFocus();
     this.closeTransfer();
     this.stop();
   }
@@ -216,6 +223,7 @@ export struct DesktopTimelinePane {
 
   private stop(): void {
     this.generation++;
+    this.stopDetailFocus();
     if (this.controlTimer >= 0) { clearTimeout(this.controlTimer); this.controlTimer = -1; }
   }
 
@@ -449,14 +457,26 @@ export struct DesktopTimelinePane {
     else { this.reportTrail = [...this.reportTrail, target]; }
     this.moveScroll(0);
     this.publishTaskRoot();
+    this.focusDetailAfterRender([TIMELINE_DETAIL_BACK_ID]);
   }
 
   private back(): void {
+    const closed = this.target();
     this.saveScroll(this.recordedScrollOffset());
     if (this.tab === 'tasks') { this.taskTrail = this.taskTrail.slice(0, -1); }
     else { this.reportTrail = this.reportTrail.slice(0, -1); }
     this.moveScroll(this.viewportMemory.offset(this.scrollSceneKey()));
     this.publishTaskRoot();
+    const ids: string[] = [];
+    if (closed !== undefined) {
+      if (this.tab === 'tasks') { ids.push('desktopTimelineTask-' + closed.id); }
+      else {
+        ids.push('desktopTimelineReport-' + closed.id);
+        ids.push('desktopTimelineReportChild-' + closed.id);
+      }
+    }
+    ids.push(this.rulerShown() ? this.tabFocusId(this.tab) : TIMELINE_TABPANEL_ID);
+    this.focusDetailAfterRender(ids);
   }
 
   private controlAnnotations(): Object[] {
@@ -618,6 +638,48 @@ export struct DesktopTimelinePane {
 
   private discussionFocusId(): string { return 'desktopTimelineDiscussionText:' + this.occurrenceId; }
 
+  private tabFocusId(id: string): string {
+    return id === 'tasks' ? 'desktopTimelineTasksTab' : 'desktopTimelineReportsTab';
+  }
+
+  /** WebUI Panel.tsx:139-141：方向键在页签间移动并切换选中，Home/End 落到首/尾页签。 */
+  private tabKey(event: KeyEvent, id: string): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    const key = event.keyCode;
+    const next = key === KeyCode.KEYCODE_DPAD_LEFT || key === KeyCode.KEYCODE_DPAD_RIGHT ?
+      (id === 'tasks' ? 'reports' : 'tasks') :
+      key === KeyCode.KEYCODE_MOVE_HOME ? 'tasks' : key === KeyCode.KEYCODE_MOVE_END ? 'reports' : '';
+    if (!next) { return false; }
+    event.stopPropagation();
+    this.selectTab(next);
+    try { this.getUIContext().getFocusController().requestFocus(this.tabFocusId(next)); } catch (_) {}
+    return true;
+  }
+
+  private stopDetailFocus(): void {
+    if (this.detailFocus >= 0) {
+      clearTimeout(this.detailFocus);
+      this.detailFocus = -1;
+    }
+  }
+
+  /** WebUI Panel.tsx:86-103,153-197：详情进/退后按候选 id 依次归还焦点（首个存在的组件即命中）。 */
+  private focusDetailAfterRender(ids: string[]): void {
+    this.stopDetailFocus();
+    if (!this.mounted || !this.active) { return; }
+    this.detailFocus = setTimeout((): void => {
+      this.detailFocus = -1;
+      if (!this.mounted || !this.active) { return; }
+      const controller = this.getUIContext().getFocusController();
+      for (const id of ids) {
+        try {
+          controller.requestFocus(id);
+          return;
+        } catch (_) {}
+      }
+    }, 30);
+  }
+
   private restoreDiscussion(): void {
     const key = this.actionKey();
     this.applyDiscussionDraft(key, this.draftBook?.read(this.sessionId, key) ?? EMPTY_TIMELINE_DISCUSSION);
@@ -772,6 +834,7 @@ export struct DesktopTimelinePane {
         }
       }.height(30).key(scope.kind === 'task' ? 'desktopTimelineTaskControl' : 'desktopTimelineTreeControl')
         .enabled(this.canWrite() && state.available && !state.waiting)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText(this.playbackLabel(scope, state)).accessibilityDescription(this.playbackHint(state))
         .bindTips(this.playbackHint(state), { appearingTime: 480, enableArrow: false,
           systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial })
@@ -806,10 +869,12 @@ export struct DesktopTimelinePane {
               .fontSize(Fs.CAPTION_XS).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
             Button($r('app.string.desktop_timeline_discussion_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopTimelineDiscussionCancel').height(30).enabled(!this.discussionDraft.busy)
+              .focusOnTouch(false).focusBox(desktopFocusBox())
               .onClick((): void => { this.cancelDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
             Button($r('app.string.desktop_timeline_save'), { buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopTimelineDiscussionSave').height(30)
               .enabled(this.canWrite() && !this.discussionDraft.busy && this.discussionDraft.text.trim().length > 0)
+              .focusOnTouch(false).focusBox(desktopFocusBox())
               .onClick((): void => { this.saveDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
           }.width('100%')
         }
@@ -827,6 +892,7 @@ export struct DesktopTimelinePane {
           }
           Button($r('app.string.desktop_timeline_discussion_add'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscuss').height(30).enabled(this.canWrite() && !this.discussionDraft.busy)
+            .focusOnTouch(false).focusBox(desktopFocusBox())
             .accessibilitySelected(this.isDiscussionOpen(scope)).onClick((): void => { this.toggleDiscussion(scope); }).hoverEffect(HoverEffect.Auto)
           if (this.editBusy || this.discussionDraft.busy) { LoadingProgress().width(16).height(16) }
         }.width('100%')
@@ -864,7 +930,10 @@ export struct DesktopTimelinePane {
         }
       }
     }
-      .key(key).height(32).layoutWeight(1).accessibilitySelected(this.tab === id)
+      .key(key).id(key).height(32).layoutWeight(1).focusable(true).tabIndex(this.tab === id ? 0 : -1)
+      .focusOnTouch(false).focusBox(desktopFocusBox())
+      .accessibilitySelected(this.tab === id)
+      .onKeyEvent((event: KeyEvent): boolean => this.tabKey(event, id))
       .onClick((): void => { this.selectTab(id); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -876,6 +945,7 @@ export struct DesktopTimelinePane {
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
             .rotate({ angle: this.isFolded(task.id) ? 0 : 90 }).accessibilityLevel('no')
         }.width(24).height(30).padding(0).key('desktopTimelineFold-' + task.id)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_a11y_timeline_fold', task.title)).onClick((): void => { this.fold(task.id); }).hoverEffect(HoverEffect.Auto)
       } else {
         Circle({ width: 6, height: 6 }).fill(task.status === 'done' ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
@@ -893,7 +963,8 @@ export struct DesktopTimelinePane {
             }
           }.width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
-      }.layoutWeight(1).padding(3).borderRadius(Radius.XS).key('desktopTimelineTask-' + task.id)
+      }.layoutWeight(1).padding(3).borderRadius(Radius.M).key('desktopTimelineTask-' + task.id)
+        .id('desktopTimelineTask-' + task.id).focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText(task.title).onClick((): void => { this.pushDetail(tree.id, task.id); }).hoverEffect(HoverEffect.Auto)
       Row() {
         DesktopTimelineProgressBar({ progress: task.progress, status: task.status, label: task.title, thickness: 4,
@@ -1025,6 +1096,7 @@ export struct DesktopTimelinePane {
             Text($r('app.string.desktop_timeline_discussion_history', this.controlAnnotations().length)).fontSize(Fs.COMPACT)
           }
         }.key('desktopTimelineDiscussionHistoryToggle').height(34).borderRadius(7)
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.saveBrowse({ tree: this.browse.tree, folded: this.browse.folded,
             discussionOpen: !this.browse.discussionOpen }); }).hoverEffect(HoverEffect.Auto)
         if (this.browse.discussionOpen) {
@@ -1270,6 +1342,7 @@ export struct DesktopTimelinePane {
         .width(18).height(18).supportSvg2(true).accessibilityLevel('no')
     }.width(30).height(30).padding(0).key(previous ? 'desktopTimelineTreePrevious' : 'desktopTimelineTreeNext')
       .enabled(index >= 0 && index < this.view.trees.length)
+      .focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilityText(previous ? $r('app.string.desktop_timeline_previous_tree') :
         $r('app.string.desktop_timeline_next_tree'))
       .onClick((): void => { this.selectAdjacent(index); }).hoverEffect(HoverEffect.Auto)
@@ -1283,10 +1356,12 @@ export struct DesktopTimelinePane {
         Column({ space: 2 }) {
           if (tree !== undefined) {
             Button(tree.title, { buttonStyle: ButtonStyleMode.TEXTUAL }).width('100%').key('desktopTimelineTree')
+              .focusOnTouch(false).focusBox(desktopFocusBox())
               .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           } else {
             Button($r('app.string.desktop_timeline_choose_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .width('100%').key('desktopTimelineTree').bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
+              .width('100%').key('desktopTimelineTree').focusOnTouch(false).focusBox(desktopFocusBox())
+              .bindMenu(this.treeOptions(), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           }
           if (this.view.trees.length > 1 || tree === undefined) {
             Text((this.treeIndex(tree) + 1) + ' / ' + this.view.trees.length)
@@ -1300,6 +1375,7 @@ export struct DesktopTimelinePane {
               .accessibilityLevel('no')
           }.width(30).height(30).padding(0)
             .key('desktopTimelineTreeMenu').accessibilityText($r('app.string.desktop_timeline_tree_options'))
+            .focusOnTouch(false).focusBox(desktopFocusBox())
             .bindMenu(this.treeTransferOptions(tree), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
         }
       }.width('100%')
@@ -1315,6 +1391,7 @@ export struct DesktopTimelinePane {
           .fontColor($r('sys.color.font_secondary'))
         if (this.view.activeTree) {
           Button($r('app.string.desktop_timeline_open_active_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .focusOnTouch(false).focusBox(desktopFocusBox())
             .onClick((): void => { this.selectTree(''); }).hoverEffect(HoverEffect.Auto)
         }
       } else {
@@ -1324,7 +1401,8 @@ export struct DesktopTimelinePane {
           .fontColor($r('sys.color.font_tertiary'))
         if (this.writable) {
           Button($r('app.string.desktop_timeline_import_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineTreeImport').enabled(this.canImport()).onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopTimelineTreeImport').enabled(this.canImport()).focusOnTouch(false).focusBox(desktopFocusBox())
+            .onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto)
         }
       }
     } else {
@@ -1349,7 +1427,8 @@ export struct DesktopTimelinePane {
         Text(report.progress[0] || $r('app.string.desktop_timeline_report_label')).width('100%')
           .fontSize(Fs.SECONDARY).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').alignItems(HorizontalAlign.Start).padding(9)
-    }.width('100%').padding(0).borderRadius(Radius.S).key(key).backgroundColor($r('app.color.workspace_panel'))
+    }.width('100%').padding(0).borderRadius(Radius.S).key(key).id(key).backgroundColor($r('app.color.workspace_panel'))
+      .focusOnTouch(false).focusBox(desktopFocusBox())
       .onClick((): void => { this.pushDetail('', report.id); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -1370,7 +1449,8 @@ export struct DesktopTimelinePane {
           Text($r('app.string.desktop_timeline_task_history')).fontSize(Fs.COMPACT)
           Text(String(task.history.length)).fontSize(Fs.MICRO).fontColor($r('sys.color.font_secondary'))
         }
-      }.key('desktopTimelineTaskHistoryToggle').borderRadius(Radius.XS).height(34)
+      }.key('desktopTimelineTaskHistoryToggle').borderRadius(Radius.M).height(34)
+      .focusOnTouch(false).focusBox(desktopFocusBox())
       .onClick((): void => { this.historyKey = this.historyKey === key ? '' : key; }).hoverEffect(HoverEffect.Auto)
       if (this.historyKey === key) {
         if (task.history.length === 0) {
@@ -1504,19 +1584,22 @@ export struct DesktopTimelinePane {
           Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
             .accessibilityLevel('no')
         }.width(28).height(30).padding(0).key('desktopTimelineOpenWeb')
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_timeline_web_actions')).onClick(this.onWeb).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.target() !== undefined) {
         Row() {
           Button($r('app.string.desktop_timeline_back'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineDetailBack').height(32).onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
+            .onClick((): void => { this.back(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
       if (this.failed || this.linkLost) {
         Row({ space: 6 }) {
           Text($r('app.string.desktop_timeline_link_lost')).fontSize(Fs.CAPTION).layoutWeight(1)
           Button($r('app.string.desktop_experiment_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineRetry').onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopTimelineRetry').focusOnTouch(false).focusBox(desktopFocusBox())
+            .onClick((): void => { this.onRetry(); this.refreshEditedTimeline(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
       if (!this.reportsEnabled) {
@@ -1558,7 +1641,8 @@ export struct DesktopTimelinePane {
               this.scrollMeasured = Number(area.height) > 0;
               this.scheduleScrollRestore();
             })
-        }.key('desktopTimelineDetailViewport').layoutWeight(1).width('100%').align(Alignment.TopStart)
+        }.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)
+        .focusable(true).tabIndex(0)
         .fadingEdge(true)
           .onDidScroll((_offset: number, _state: ScrollState): void => {
             if (this.active && this.scrollMeasured && this.pendingScroll === undefined) {

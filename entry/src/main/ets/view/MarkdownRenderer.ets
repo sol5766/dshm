@@ -126,7 +126,7 @@ const CODE_ACTION_SIZE: number = 24;
 const CODE_ACTION_GAP: number = 4;
 /** 代码字号基线 11（DESKTOP_CODE_SIZE 默认值），用于按字号设置线性缩放头部字。 */
 const CODE_BASE_SIZE: number = 11;
-/** MarkdownText.module.css:177–188、416–424。radius-xs 在 WebUI 为 4，平台 Radius.XS 为 6。 */
+/** MarkdownText.module.css:177–188、416–424：行内代码圆角 radius-xs = 4（与平台 Radius.XS 一致）。 */
 const INLINE_CODE_SCALE: number = 0.875;
 const INLINE_CODE_COMPACT_RADIUS: number = 4;
 /** 代码块正文：聊天围栏带 toolbarLabels → CodeBlock 走 CodeCard `.card` 分支（CodeBlock.tsx:184,246），
@@ -614,6 +614,8 @@ export struct MarkdownRenderer {
   @State private inlineImageMenuRow: string = '';
   @State private inlineDragAreas?: Map<string, MarkdownInlineImageArea[]> = undefined;
   private readonly inlineGeometryTimers: Map<string, number> = new Map();
+  /** 同 key 已有待触发几何刷新时只替换到最新 spans，避免流式每 chunk 取消/重排定时器。 */
+  private readonly inlineGeometrySpans: Map<string, MdSpan[]> = new Map();
   private readonly visibleInlineImageRows: Map<string, MdSpan[]> = new Map();
   private readonly inlineThumbnailJobs: Set<number> = new Set();
   private inlineGeometryGeneration: number = 0;
@@ -633,6 +635,16 @@ export struct MarkdownRenderer {
   private mounted: boolean = false;
   /** 按位置（`blockPath`）记的块渲染指纹；只在内容真的变化时递增版本号（qP1-1）。 */
   private readonly blockStamps: Map<string, MarkdownBlockStamp> = new Map();
+  /** 当前 blocks 来自流式解析时的前缀冻结计数与解析器代际；-1 表示非流式/非冻结（整树重扫）。 */
+  private blockPrefixCount: number = -1;
+  private blockGeneration: number = -1;
+  /** syncBlockStamps 已记账的冻结前缀（同代际 + 同资源会话时可增量跳过）。 */
+  private stampGeneration: number = -1;
+  private stampAssets: string = '';
+  private stampFrozenCount: number = 0;
+  private stampPrefixPathSet: Set<string> = new Set<string>();
+  /** 上一次 onTextChanged 看到的正文：用于区分流式追加与正文替换。 */
+  private lastMarkdownText: string = '';
   /** 内嵌媒体（图片/脚注/行内公式）依赖的资源会话 + 目录；随 @Prop 变化，参与 key 指纹。 */
   private assetStamp: string = '';
   /** 当前是否存在活动选区（onTextSelectionChange 上报）；仅活动时才调 clearTextSelection。 */
@@ -650,6 +662,7 @@ export struct MarkdownRenderer {
   aboutToAppear(): void {
     this.mounted = true;
     this.blocks = this.readMarkdownBlocks();
+    this.lastMarkdownText = this.text;
     this.syncBlockStamps();
     this.refreshQuoteSelection();
   }
@@ -677,7 +690,12 @@ export struct MarkdownRenderer {
   onTextChanged(): void {
     if (this.previewLinkFocusScope) { this.resetPreviewLinkFocus(); }
     this.cancelMentionMenu();
-    this.clearInlineImageGeometry();
+    // 流式追加（同一消息持续增长）：不整份释放公式位图、内嵌图片与几何状态。
+    // 追加不会删掉已有内容，已解码公式与图片继续命中缓存；流式结束、正文替换或非流式编辑时才完整清理。
+    const streamingAppend = this.streaming && this.text.length >= this.lastMarkdownText.length &&
+      this.text.startsWith(this.lastMarkdownText);
+    this.lastMarkdownText = this.text;
+    if (!streamingAppend) { this.clearInlineImageGeometry(); }
     if ((this.codeRequests.size > 0 || this.diffRequests.size > 0 || this.codeHighlights !== undefined ||
       this.diffLayouts !== undefined) &&
       !this.text.startsWith(this.highlightedMarkdown)) {
@@ -686,8 +704,10 @@ export struct MarkdownRenderer {
     const blocks = this.readMarkdownBlocks();
     if (blocks !== this.blocks) { this.blocks = blocks; }
     this.syncBlockStamps();
-    this.pruneInlineImages();
-    this.releaseFormulas();
+    if (!streamingAppend) {
+      this.pruneInlineImages();
+      this.releaseFormulas();
+    }
     this.refreshQuoteSelection();
   }
 
@@ -696,6 +716,8 @@ export struct MarkdownRenderer {
       // Cold history still uses the ordinary Markdown renderer but never loads attached media or opens links.
       const blocks = parseMarkdown(this.text);
       localMarkdownBlocks(blocks);
+      this.blockPrefixCount = -1;
+      this.blockGeneration = -1;
       return blocks;
     }
     if (this.streaming) {
@@ -703,11 +725,16 @@ export struct MarkdownRenderer {
         this.streamOwner = this.assetSessionId;
         this.streamParser = new MarkdownStreamParser();
       }
-      return this.streamParser.update(this.text).blocks;
+      const result = this.streamParser.update(this.text);
+      this.blockPrefixCount = result.frozenCount;
+      this.blockGeneration = result.generation;
+      return result.blocks;
     }
     const stream = this.streamParser;
     this.streamParser = undefined;
     this.streamOwner = '';
+    this.blockPrefixCount = -1;
+    this.blockGeneration = -1;
     return stream === undefined ? parseMarkdown(this.text) : stream.update(this.text, false).blocks;
   }
 
@@ -1118,24 +1145,42 @@ export struct MarkdownRenderer {
    */
   private syncBlockStamps(): void {
     this.assetStamp = this.currentAssetStamp();
+    // 流式解析的冻结前缀块一旦冻结，对象与内容都不再变化：同一解析器代际 + 同一资源会话时，
+    // 已记账的冻结前缀直接复用，只重扫新冻结块与尾部，不再每个 chunk 为全部块建 path 与 Set 项。
+    const frozen = this.blockPrefixCount > 0 ? Math.min(this.blockPrefixCount, this.blocks.length) : 0;
+    const reusePrefix = frozen > 0 && this.stampGeneration === this.blockGeneration &&
+      this.stampAssets === this.assetStamp && this.stampFrozenCount <= frozen;
+    if (!reusePrefix) {
+      if (this.stampPrefixPathSet.size > 0) { this.stampPrefixPathSet = new Set<string>(); }
+      this.stampFrozenCount = 0;
+      this.stampGeneration = this.blockGeneration;
+      this.stampAssets = this.assetStamp;
+    }
+    for (let index = this.stampFrozenCount; index < frozen; index++) {
+      this.stampBlockAt(this.blockPath('', index), this.blocks[index], this.stampPrefixPathSet);
+    }
+    this.stampFrozenCount = frozen;
     const live: Set<string> = new Set<string>();
-    this.syncBlockStampsAt(this.blocks, '', live);
+    for (let index = frozen; index < this.blocks.length; index++) {
+      this.stampBlockAt(this.blockPath('', index), this.blocks[index], live);
+    }
+    const prefixPaths = this.stampPrefixPathSet;
     const stale: string[] = [];
     this.blockStamps.forEach((_stamp: MarkdownBlockStamp, path: string): void => {
-      if (!live.has(path)) { stale.push(path); }
+      if (!prefixPaths.has(path) && !live.has(path)) { stale.push(path); }
     });
     for (const path of stale) { this.blockStamps.delete(path); }
   }
 
-  private syncBlockStampsAt(blocks: MdBlock[], containerPath: string, live: Set<string>): void {
-    for (let index = 0; index < blocks.length; index++) {
-      const block = blocks[index];
-      const path = this.blockPath(containerPath, index);
-      live.add(path);
-      this.stampBlock(path, block);
-      const children = block.children;
-      // 引用/列表项/脚注的子块沿用 `contentBlocks` 的同一套路径，key 与状态键因此对齐。
-      if (children !== undefined) { this.syncBlockStampsAt(children, path, live); }
+  private stampBlockAt(path: string, block: MdBlock, live: Set<string>): void {
+    live.add(path);
+    this.stampBlock(path, block);
+    const children = block.children;
+    // 引用/列表项/脚注的子块沿用 `contentBlocks` 的同一套路径，key 与状态键因此对齐。
+    if (children !== undefined) {
+      for (let index = 0; index < children.length; index++) {
+        this.stampBlockAt(this.blockPath(path, index), children[index], live);
+      }
     }
   }
 
@@ -1496,6 +1541,7 @@ export struct MarkdownRenderer {
       this.inlineGeometryTimers.forEach((timer: number): void => { clearTimeout(timer); });
       this.inlineGeometryTimers.clear();
     }
+    if (this.inlineGeometrySpans.size > 0) { this.inlineGeometrySpans.clear(); }
     if (this.inlineDragAreas !== undefined) { this.inlineDragAreas = undefined; }
   }
 
@@ -1863,13 +1909,21 @@ export struct MarkdownRenderer {
   }
 
   private scheduleInlineImageGeometry(spans: MdSpan[], key: string): void {
-    if (!this.mounted || this.inlineGeometryTimers.has(key) ||
+    if (!this.mounted ||
       !spans.some((span: MdSpan): boolean => span.image !== undefined &&
         (!span.href || this.inlineImageAsset(span)?.oversized === true))) { return; }
+    // 同一行已有待触发的几何刷新：只更新到最新 spans（流式每 chunk 重建行数据时不再反复取消/重排定时器）。
+    if (this.inlineGeometryTimers.has(key)) {
+      this.inlineGeometrySpans.set(key, spans);
+      return;
+    }
+    this.inlineGeometrySpans.set(key, spans);
     // Placeholder bounds are available after the Text layout driven by ImageSpan has settled.
     const timer = setTimeout((): void => {
       this.inlineGeometryTimers.delete(key);
-      if (this.mounted) { this.refreshInlineImageGeometry(spans, key); }
+      const latest = this.inlineGeometrySpans.get(key);
+      this.inlineGeometrySpans.delete(key);
+      if (this.mounted && latest !== undefined) { this.refreshInlineImageGeometry(latest, key); }
     }, 20);
     this.inlineGeometryTimers.set(key, timer);
   }

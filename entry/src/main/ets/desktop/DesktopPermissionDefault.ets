@@ -7,6 +7,8 @@ import { allowsDesktopPermissionDefault, DESKTOP_FULL_ACCESS_PRESET } from './De
 import { desktopWorkspaceWriteUnavailable } from './DesktopSandboxCapacity';
 import type { DesktopPermissionDefaultOption, DesktopPermissionDefaultView } from './DesktopGeneralHostPreferences';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 
 function optionLabel(option: DesktopPermissionDefaultOption): ResourceStr {
@@ -202,6 +204,7 @@ export struct DesktopPermissionDefault {
           }.key('desktopDefaultPermissionRiskClose').width(28).height(28).padding(0).borderRadius(Radius.S)
             .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilityText($r('app.string.desktop_settings_close')).onClick((): void => { this.closeConfirmation(); })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
         }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
@@ -213,7 +216,10 @@ export struct DesktopPermissionDefault {
             .key('desktopDefaultPermissionRiskAck').select(this.acknowledged)
             .width(14).height(14).padding(0).margin({ top: 3 })
             .accessibilityText($r('app.string.desktop_default_permission_confirm_ack'))
+            // WebUI `focus.css:2-13`：勾选框键控焦点环（指针点击不触发）。
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onChange((checked: boolean): void => { this.acknowledged = checked; })
+            .onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
           Text($r('app.string.desktop_default_permission_confirm_ack')).fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI RiskConfirmation 14/20
             .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
             .onClick((): void => { this.acknowledged = !this.acknowledged; })
@@ -223,20 +229,25 @@ export struct DesktopPermissionDefault {
         Button($r('app.string.desktop_default_permission_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
           .constraintSize({ minWidth: 72 })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.closeConfirmation(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_default_permission_confirm_enable'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopDefaultPermissionRiskConfirm').height(36).borderRadius(Radius.M)
           .constraintSize({ minWidth: 136 })
           .enabled(this.acknowledged && this.writable && !this.saving)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 }).margin({ top: 20 })
     }.key('desktopDefaultPermissionRisk').width('100%').padding({ bottom: 24 })
-      .onKeyEvent((event: KeyEvent): boolean => {
-        if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
-        event.stopPropagation();
-        this.closeConfirmation();
-        return true;
-      })
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
+  }
+
+  /** WebUI RiskConfirmation.tsx:44-46 `onClose={onCancel}` -> Modal `onClose`；无修饰 Escape 关闭，不触发确认。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
+    return desktopDialogEscapeClose(event, (): void => {
+      if (this.confirming) { this.closeConfirmation(); }
+    });
   }
 
   build() {
@@ -262,6 +273,7 @@ export struct DesktopPermissionDefault {
         }
       }.key('desktopDefaultPermission').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .systemMaterial(controlMaterial()).enabled(this.canChooseDefault())
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { if (this.canChooseDefault()) { this.menuOpen = !this.menuOpen; } })
         .bindMenu(this.menuOpen, desktopSettingsChoiceMenu(this.choices()), this.menuOptions())
     }.width('100%').padding({ top: 16, bottom: 16 })

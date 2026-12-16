@@ -73,3 +73,44 @@ export function desktopHideActionCardFences(text: string): string {
   }
   return visible.join('\n');
 }
+
+/**
+ * Streaming-friendly wrapper around {@link desktopHideActionCardFences}.
+ *
+ * A growing stream re-sends the whole partial text every tick. While the previous text contained no
+ * `action-card` marker at all, appending a tail that also contains none cannot introduce a hidden fence,
+ * so the prefix is not rescanned (same result as calling the pure function on the whole string).
+ */
+export class DesktopActionCardFenceFilter {
+  private source: string = '';
+  private output: string = '';
+  private marked: boolean = false;
+  private valid: boolean = false;
+
+  filter(text: string): string {
+    if (this.valid && text === this.source) { return this.output; }
+    if (this.valid && !this.marked && text.startsWith(this.source)) {
+      const tail = text.slice(this.source.length);
+      // Include the last few prefix characters so a marker split across the boundary is still found.
+      const overlap = this.source.slice(Math.max(0, this.source.length - 12));
+      if (!/action-card/i.test(overlap + tail)) {
+        this.source = text;
+        this.output = text;
+        return text;
+      }
+    }
+    const output = desktopHideActionCardFences(text);
+    this.source = text;
+    this.output = output;
+    this.marked = /action-card/i.test(text);
+    this.valid = true;
+    return output;
+  }
+
+  reset(): void {
+    this.source = '';
+    this.output = '';
+    this.marked = false;
+    this.valid = false;
+  }
+}

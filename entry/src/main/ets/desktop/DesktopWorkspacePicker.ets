@@ -11,6 +11,7 @@ import type {
   DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory, DesktopPluginComponentSearchKeys
 } from './DesktopPluginComponentSearch';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const VISIBLE_WORKSPACE_ROWS = 6;
 const ROW_HEIGHT = 36;
@@ -349,7 +350,7 @@ export struct DesktopWorkspacePicker {
       }.width('100%')
     }.key('desktopWorkspacePickerRow-' + entry.row.id).id('desktopWorkspacePickerRow-' + entry.row.id)
       .width('100%').height(ROW_HEIGHT).borderRadius(Radius.S)
-      .padding({ left: 8, right: 8 }).focusOnTouch(false).enabled(!this.snapshot.disabled)
+      .padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.snapshot.disabled)
       .backgroundColor(this.keyboard && this.highlighted === index ? $r('app.color.workspace_selection') :
         (this.hoveredRow === 'row-' + entry.row.id && !this.snapshot.disabled ?
           $r('app.color.desktop_surface_hover') : Color.Transparent))
@@ -394,7 +395,7 @@ export struct DesktopWorkspacePicker {
             Text(this.labels().addWorkspace).fontSize(Fs.SECONDARY).layoutWeight(1)
           }.width('100%')
         }.key('desktopWorkspacePickerAdd').id('desktopWorkspacePickerAdd')
-          .height(ROW_HEIGHT).width('100%').padding({ left: 8, right: 8 }).focusOnTouch(false)
+          .height(ROW_HEIGHT).width('100%').padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox())
           .backgroundColor(this.keyboard && this.highlighted === this.visibleRows.length ?
             $r('app.color.workspace_selection') : (this.hoveredRow === 'add' && !this.snapshot.disabled ?
               $r('app.color.desktop_surface_hover') : Color.Transparent))
@@ -428,7 +429,7 @@ export struct DesktopWorkspacePicker {
       }
     }.key('desktopWorkspaceLandingPicker').id('desktopWorkspaceLandingPicker')
       .constraintSize({ minHeight: WORKSPACE_PICKER_MIN_HEIGHT, maxWidth: WORKSPACE_PICKER_MAX_WIDTH })
-      .padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false)
+      .padding({ left: 8, right: 8 }).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
       .backgroundColor(this.opened || (this.hovered && this.canOpen()) ?
         $r('app.color.desktop_surface_hover') : Color.Transparent)
       .enabled(this.canOpen()).accessibilitySelected(this.opened)

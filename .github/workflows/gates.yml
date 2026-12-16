@@ -1564,6 +1564,137 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-theme-locale-copy.mjs --self-test
 
+      # 2026-12-17（第 6 轮收尾）：第 6 轮新增的 16 条纯源码门禁，主跑 + 自检均为 rc=0，
+      # 登记进工作流；注：check-radius-xs / check-streaming-performance-2 等不需要核心树、
+      # 设备或 SDK，与 setup-node 24（Node ≥ 22.13 的 stripTypeScriptTypes）兼容。
+      - name: 门禁 · check-conversation-a11y（会话 / 输入区无障碍收口 · 占位禁用 / 焦点环 / 提示播报 / TeamDisableDialog）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-a11y.mjs
+
+      - name: 自检 · check-conversation-a11y（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-a11y.mjs --self-test
+
+      - name: 门禁 · check-dark-leftovers（深色 / 图标剩余项：拖放指示线 / warn 档 / 幽灵按钮文字档 / shimmer 基色）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-leftovers.mjs
+
+      - name: 自检 · check-dark-leftovers（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-leftovers.mjs --self-test
+
+      - name: 门禁 · check-dark-media-colors（深色媒体与图标染色 · SVG 取色 / 鲸鱼 WebP 指纹 / 令牌调用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-media-colors.mjs
+
+      - name: 自检 · check-dark-media-colors（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-media-colors.mjs --self-test
+
+      - name: 门禁 · check-dialog-escape-2（剩余设置 / 预设 / 日程 / 额度 / 引导弹层物理键盘 Escape 关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-2.mjs
+
+      - name: 自检 · check-dialog-escape-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-2.mjs --self-test
+
+      - name: 门禁 · check-dialog-escape-3（非插件弹层 DIALOG / ALERT_DIALOG 语义与物理键盘 Escape 关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-3.mjs
+
+      - name: 自检 · check-dialog-escape-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-3.mjs --self-test
+
+      - name: 门禁 · check-dialog-escape-4（TerminalLinkDialog DIALOG 语义 / 无障碍名与 Escape 关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-4.mjs
+
+      - name: 自检 · check-dialog-escape-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-4.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-3（键盘焦点环第三批接入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-3.mjs
+
+      - name: 自检 · check-focus-ring-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-3.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-4（键盘焦点环第四批接入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-4.mjs
+
+      - name: 自检 · check-focus-ring-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-4.mjs --self-test
+
+      - name: 门禁 · check-plugin-install-market-deep（插件安装弹层 / 市场详情深度对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-install-market-deep.mjs
+
+      - name: 自检 · check-plugin-install-market-deep（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-install-market-deep.mjs --self-test
+
+      - name: 门禁 · check-plugin-page-deep（插件管理页 / 维护弹层深水区对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-page-deep.mjs
+
+      - name: 自检 · check-plugin-page-deep（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-page-deep.mjs --self-test
+
+      - name: 门禁 · check-provider-a11y（设置→模型页可点击行 / 文本动作与 PiAiProviderSheet 无障碍键盘）
+        if: ${{ !cancelled() }}
+        run: node tools/check-provider-a11y.mjs
+
+      - name: 自检 · check-provider-a11y（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-provider-a11y.mjs --self-test
+
+      - name: 门禁 · check-radius-xs（Radius.XS 与 WebUI radius-xs 4px 一致及审过的显式例外清单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-xs.mjs
+
+      - name: 自检 · check-radius-xs（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-xs.mjs --self-test
+
+      - name: 门禁 · check-remaining-performance（第六轮剩余热路径性能等价优化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remaining-performance.mjs
+
+      - name: 自检 · check-remaining-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remaining-performance.mjs --self-test
+
+      - name: 门禁 · check-streaming-performance-2（第六轮流式 / 会话性能 follow-up）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-2.mjs
+
+      - name: 自检 · check-streaming-performance-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-2.mjs --self-test
+
+      - name: 门禁 · check-visual-followup-a（视觉 follow-up A：交互 / 审批 / 目标栏 / 回复动作 / Plan chip）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-a.mjs
+
+      - name: 自检 · check-visual-followup-a（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-a.mjs --self-test
+
+      - name: 门禁 · check-visual-followup-b（视觉 follow-up B：diff / 反馈 / 浏览器 / 模型设置 / Modal）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-b.mjs
+
+      - name: 自检 · check-visual-followup-b（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-b.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

@@ -187,6 +187,12 @@ function judge(root) {
         /\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
         '查看（浏览）钮 hover 墨色 tertiary→primary（`.iconButton:hover`）', problems);
       expectAbsent(t, rel, /HoverEffect\.Auto/, '预设页残留系统 HoverEffect.Auto 叠层', problems);
+      expectMatch(t, rel, /import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/,
+        '预设页应导入共享 desktopFocusBox（DesktopFocus）', problems);
+      if ((t.match(/\.focusBox\(desktopFocusBox\(\)\)/g) ?? []).length < 8 ||
+        (t.match(/\.focusOnTouch\(false\)/g) ?? []).length < 8) {
+        problems.push(`✗ ${rel}：预设页按钮键盘焦点环不足（focusBox/focusOnTouch 需各 ≥8；focus.css:2-13）`);
+      }
     }
   }
 
@@ -700,6 +706,10 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace("$r('app.color.desktop_surface_hover_danger')", 'Color.Transparent') },
     { name: '移除确认描边回 1px', fileKey: 'providerRemoval',
       mutate: (s) => s.replace("width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_state_error_primary')", "width: 1, color: $r('app.color.desktop_state_error_primary')") },
+    { name: '预设页按钮键盘焦点环丢失', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)') },
+    { name: '预设页丢 desktopFocusBox 导入', fileKey: 'settingsPresets',
+      mutate: (s) => s.replace("import { desktopFocusBox } from '../desktop/DesktopFocus';", '') },
   ];
 
   let passed = 0;

@@ -9,6 +9,7 @@ import { DesktopCloudSyncActivity, DesktopCloudSyncOverview, DesktopCloudSyncPor
   createDesktopCloudSyncPort } from './DesktopCloudSyncPort';
 import { DesktopCloudSyncRestore } from './DesktopCloudSyncRestore';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const SIGN_IN_FOCUS_ID: string = 'desktopCloudSignIn';
 
@@ -352,11 +353,13 @@ export struct DesktopCloudSyncSettings {
         $r('app.string.desktop_cloud_account_label', this.view?.accountLabel ?? ''),
         this.view?.cloudBadge ?? '', this.view?.cloudOk ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))
       Button($r('app.string.desktop_cloud_signout'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-        .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto)
+        .key('desktopCloudSignOut').fontSize(Fs.COMPACT).height(32).focusOnTouch(false).focusBox(desktopFocusBox())
+        .onClick((): void => { this.signOut(); }).hoverEffect(HoverEffect.Auto)
     } else {
       this.Fact($r('app.string.desktop_cloud_signed_out'), $r('app.string.desktop_cloud_signed_out_hint'))
       Button(this.loginBusy ? $r('app.string.desktop_cloud_signing_in') : $r('app.string.desktop_cloud_login'))
         .key('desktopCloudSignIn').id(SIGN_IN_FOCUS_ID).fontSize(Fs.COMPACT).height(34).enabled(!this.loginBusy)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.confirmLogin(); }).hoverEffect(HoverEffect.Auto)
     }
   }
@@ -381,16 +384,19 @@ export struct DesktopCloudSyncSettings {
       $r('app.string.desktop_cloud_disabled'), this.view?.enabled ? $r('sys.color.confirm') : $r('sys.color.font_secondary'))
     Toggle({ type: ToggleType.Switch, isOn: this.view?.enabled === true }).systemMaterial(controlMaterial()).key('desktopCloudToggle')
       .accessibilityText($r('app.string.desktop_cloud_enable')).enabled(!this.busy && !this.running)
+      .focusOnTouch(false).focusBox(desktopFocusBox())
       .onChange((on: boolean): void => { this.setEnabled(on); })
     this.Fact($r('app.string.desktop_cloud_service'), this.view?.cloudText ?? '', this.view?.cloudBadge ?? '',
       this.view?.cloudOk ? $r('sys.color.confirm') : $r('app.color.desktop_state_warn_label'))
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_upload'))
         .key('desktopCloudUpload').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running && this.view?.enabled === true)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.sync(true); }).hoverEffect(HoverEffect.Auto)
       Button(this.running ? $r('app.string.desktop_cloud_working') : $r('app.string.desktop_cloud_pull'),
         { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopCloudPull').fontSize(Fs.COMPACT).height(34).enabled(!this.busy && !this.running)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.sync(false); }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
     Text(this.view?.lastSyncText ? $r('app.string.desktop_cloud_last_sync', this.view?.lastSyncText ?? '') :
@@ -409,7 +415,8 @@ export struct DesktopCloudSyncSettings {
       this.unitText('plugin_manifest', (this.view?.pluginCount ?? 0) > 0 ?
         $r('app.string.desktop_cloud_plugin_count', this.view?.pluginCount ?? 0) : $r('app.string.desktop_cloud_no_plugins')))
     Button($r('app.string.desktop_cloud_restore'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).onClick((): void => { this.openRestore(); }).hoverEffect(HoverEffect.Auto)
+      .key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).focusOnTouch(false).focusBox(desktopFocusBox())
+      .onClick((): void => { this.openRestore(); }).hoverEffect(HoverEffect.Auto)
     this.Scopes()
   }
 

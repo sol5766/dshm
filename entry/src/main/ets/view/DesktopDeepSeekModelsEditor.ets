@@ -193,7 +193,7 @@ export struct DesktopDeepSeekModelsEditor {
       if (this.insertion?.key === key) {
         Row({ space: 0 }) {
           Image($r('app.media.dsh_model_drop_wedge')).width(6).height(8).supportSvg2(true).draggable(false)
-          Column().height(2).layoutWeight(1).backgroundColor('#4084DB')
+          Column().height(2).layoutWeight(1).backgroundColor($r('app.color.desktop_state_business_primary'))
         }.width('100%').height(8).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
           .position({ x: 0, y: this.insertion?.after ? (this.rowBands.get(key)?.height ?? 0) : -8 }).zIndex(1)
       }

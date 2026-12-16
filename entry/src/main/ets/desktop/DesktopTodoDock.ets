@@ -1,6 +1,7 @@
 import { composerMaterial } from 'platform';
 import { DesktopTodoItem, DesktopTodoStatus, desktopTodoCounts } from './DesktopTodoModel';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopTodoDock {
@@ -55,7 +56,7 @@ export struct DesktopTodoDock {
           $r('app.media.dsh_queue_chevron_up_outline')).width(14).height(14).supportSvg2(true)
           .accessibilityLevel('no')
       }.width('100%')
-    }.key('desktopTodoToggle').width('100%').height(24).padding(0).focusOnTouch(false)
+    }.key('desktopTodoToggle').width('100%').height(24).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
       .accessibilitySelected(this.expanded).onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)
   }
 

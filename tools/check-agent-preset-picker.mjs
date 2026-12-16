@@ -186,7 +186,12 @@ export function judge(texts) {
     'select 忙时应清 hover 状态（this.busy = true; this.hovered = false）');
 
   // ── 不回退：focus / 无障碍 / 菜单 / 写回协议 ────────────────
-  req(/\.focusOnTouch\(false\)/.test(chain), '需保留 focusOnTouch(false)');
+  req(/\.focusOnTouch\(false\)\.focusBox\(desktopFocusBox\(\)\)/.test(chain),
+    '需保留 focusOnTouch(false) 并接入共享 focusBox(desktopFocusBox())（focus.css:2-13）');
+  req(/import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(src),
+    '未导入共享 desktopFocusBox（DesktopFocus）');
+  req(/\.selectIcon\(true\)\.selected\(this\.currentId\(\) === choice\.id\)\s*\n\s*(?:\/\/[^\n]*\n\s*)?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(menu),
+    '预设菜单行缺少共享键盘焦点环（Menu.module.css:232-235 + focus.css:2-13）');
   req(/\.accessibilityGroup\(true\)/.test(chain), '需保留 accessibilityGroup(true)');
   req(/\.accessibilitySelected\(this\.open\)/.test(chain), '需保留 accessibilitySelected(this.open)');
   req(/\.accessibilityText\(\$r\('app\.string\.desktop_a11y_agent_preset_picker'\)\)/.test(chain),
@@ -257,7 +262,10 @@ if (process.argv.includes('--self-test')) {
     [PICKER, rep(PICKER, 'return this.busy || this.available().length === 0;', 'return this.busy;'), /禁用态判定应为 pickerDisabled/],
     [PICKER, rep(PICKER, '.enabled(!this.pickerDisabled())', '.enabled(!this.busy && this.available().length > 0)'), /enabled 应绑定/],
     [PICKER, rep(PICKER, 'this.busy = true;\n    this.hovered = false;', 'this.busy = true;'), /清 hover 状态/],
-    [PICKER, rep(PICKER, '.focusOnTouch(false)', ''), /focusOnTouch\(false\)/],
+    [PICKER, rep(PICKER, '.focusOnTouch(false).focusBox(desktopFocusBox())', '.focusBox(desktopFocusBox())'), /focusOnTouch\(false\)/],
+    [PICKER, rep(PICKER, '.focusOnTouch(false).focusBox(desktopFocusBox())', '.focusOnTouch(false)'), /focusBox\(desktopFocusBox\(\)\)/],
+    [PICKER, rep(PICKER, "import { desktopFocusBox } from './DesktopFocus';\n", ''), /未导入共享 desktopFocusBox/],
+    [PICKER, rep(PICKER, '.focusBox(desktopFocusBox()).focusOnTouch(false)\n          .onChange((): void => { this.select(choice); })', '.focusOnTouch(false)\n          .onChange((): void => { this.select(choice); })'), /预设菜单行缺少共享键盘焦点环/],
     [PICKER, rep(PICKER, '.accessibilityGroup(true).accessibilitySelected(this.open)', '.accessibilitySelected(this.open)'), /accessibilityGroup\(true\)/],
     [PICKER, rep(PICKER, '.accessibilitySelected(this.open)', '.accessibilitySelected(false)'), /accessibilitySelected\(this\.open\)/],
     [PICKER, rep(PICKER, 'desktop_a11y_agent_preset_picker', 'desktop_agent_preset_standard'), /desktop_a11y_agent_preset_picker/],

@@ -1,0 +1,445 @@
+#!/usr/bin/env node
+/**
+ * 门禁：会话 / 输入区无障碍收口（2026-12-17 第 6 轮任务 23）。
+ *
+ * 真源（随包 WebUI `dsh-core-0.3.0-rc.2+dshm.40`）：
+ *  - 隐藏占位控件不参与焦点/读屏：Room 槽位（`conversation.input.permission` / `hero.agentPreset` /
+ *    `input.plan` / `input.attachments` / `input.model` / `input.activity`）、空白会话标题、头部整域
+ *    与正文整域被原版替换时，`Visibility.Hidden` 的占位后代必须 `.enabled(false)` / `.focusable(false)` /
+ *    `.tabIndex(-1)` 并在点击回调用同一判据守卫；
+ *  - 主要交互控件（视图页签、更多视图、hero 原版选项、加号、权限药丸、停止/发送、定时任务 chip、
+ *    返回父会话、会话头工具钮、引用删除、历史修复重试等）接共享 `desktopFocusBox()` + `.focusOnTouch(false)`，
+ *    保留 `accessibilityText` / `accessibilitySelected` / `accessibilityDescription`；
+ *  - 输入区 notice / error：WebUI `InputBar.tsx:451-453` info notice 是 `role="status"`（polite），
+ *    error 走 toast `role="alert"`（assertive）。SDK API 26 无 `accessibilityLiveRegion` 属性，沿用仓内
+ *    `announceForAccessibility*` 动态事件：按「最终文本 + 级别」去重，同一内容不重复播报、消失后可重播；
+ *  - TeamDisableDialog：`ALERT_DIALOG` 语义 + 物理 Escape（共享 `desktopDialogEscapeClose`），
+ *    `teamSaving` 忙碌守卫，取消/ESC 只关闭不触发 `onTeamMode`，关闭后焦点回到可用输入区；
+ *  - 旧行为不回退：原触摸点击 / hover 接线 / 长按菜单 / 提示展示与取消按钮 / 材质 / 性能守卫都在。
+ *
+ * 用法：
+ *   node tools/check-conversation-a11y.mjs              # 主跑
+ *   node tools/check-conversation-a11y.mjs --self-test  # 变异体自检（必须全部判红）
+ *
+ * 退出码：0 通过；1 判红；3 自检变异体未判红或锚点未命中。
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const PANE = 'entry/src/main/ets/desktop/DesktopConversationPane.ets';
+
+/** 从锚点向后取一小段链式调用窗口（在下一个 `Button(` 之前截断，避免误认邻钮的 focusBox）。 */
+function chain(text, anchor, limit = 1200) {
+  const at = text.indexOf(anchor);
+  if (at < 0) { return ''; }
+  let end = Math.min(text.length, at + limit);
+  const nextButton = text.indexOf('Button(', at + anchor.length);
+  if (nextButton >= 0 && nextButton < end) { end = nextButton; }
+  return text.slice(at, end);
+}
+
+/** 取锚点所在完整控件链：向前回到本控件的 `Button(` 起点，向后到下一个 `Button(` 之前。 */
+function controlChain(text, anchor, limit = 1600) {
+  const at = text.indexOf(anchor);
+  if (at < 0) { return ''; }
+  const buttonAt = text.lastIndexOf('Button(', at);
+  const start = buttonAt >= 0 && at - buttonAt < 2600 ? buttonAt : Math.max(0, at - 900);
+  let end = Math.min(text.length, at + limit);
+  const nextButton = text.indexOf('Button(', at + anchor.length);
+  if (nextButton >= 0 && nextButton < end) { end = nextButton; }
+  return text.slice(start, end);
+}
+
+/** 取方法体：从 `signature` 起，到下一个 2 空格缩进的 `}` 结束（仓库门禁 sliceMethod 同款约定）。 */
+function methodBody(text, prefix) {
+  const start = text.indexOf(prefix);
+  if (start < 0) { return ''; }
+  const end = text.indexOf('\n  }', start);
+  return end < 0 ? text.slice(start) : text.slice(start, end + 4);
+}
+
+/** 一组必须接 focusBox + focusOnTouch(false) 的控件锚点。 */
+export const FOCUS_CONTROLS = [
+  ['视图页签', '.key(key).height(25)'],
+  ['更多视图', ".key('desktopConversationViewsMore')"],
+  ['hero 原版选项', ".key('desktopHeroOriginalOptions')"],
+  ['输入区加号', ".enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')"],
+  ['权限药丸', ".key('desktopComposerPermission')"],
+  ['停止按钮', ".key('desktopComposerStop')"],
+  ['发送/继续主按钮', ".key('desktopComposerSubmit')"],
+  ['定时任务 chip', ".key('desktopSessionScheduleChip')"],
+  ['返回父会话', ".key('desktopSubagentParent')"],
+  ['Dock 提升到主区', ".key('desktopDockChatPromote')"],
+  ['会话环境面板开关', '.key(SESSION_PANEL_TOGGLE_ID)'],
+  ['文件面板', ".key('desktopWorkspaceFiles')"],
+  ['时间线', ".key('desktopConversationTimeline')"],
+  ['终端', 'Button(this.conversationCopy.terminal'],
+  ['插件工具', ".key('desktopSessionPluginTools')"],
+  ['旧 WebUI 打开', ".key('desktopOpenCompatSession')"],
+  ['会话更多菜单', ".key('desktopSessionMore')"],
+  ['右坞开关', ".key('desktopToggleRightDock')"],
+  ['历史修复重试', ".key('desktopHistoryRepairRetry')"],
+  ['引用删除', ".key('desktopDraftQuoteRemove-'"]
+];
+
+export function judge(src) {
+  const problems = [];
+  const need = (code, ok, msg) => { if (!ok) { problems.push(`[${code}] ${msg}`); } };
+  const text = src.pane || '';
+
+  // ---------- A. 共享能力导入 ----------
+  need('IMP', /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(text),
+    '未从共享 DesktopFocus 导入 desktopFocusBox');
+  need('IMP', /import \{ accessibility \} from '@kit\.AccessibilityKit';/.test(text),
+    '未导入 @kit.AccessibilityKit 的 accessibility');
+  need('IMP', /import \{ desktopDialogEscapeClose \} from '\.\/DesktopDialogKeyboard';/.test(text),
+    '未复用 DesktopDialogKeyboard 的 desktopDialogEscapeClose');
+
+  // ---------- B. 隐藏占位控件不可聚焦 / 不可交互 ----------
+  // 权限药丸：Hidden 时 enabled/focusable 关闭、tabIndex -1、点击回调同一守卫。
+  const permission = controlChain(text, ".key('desktopComposerPermission')", 2000);
+  need('HF', permission.includes(".enabled(!this.busy && !this.composerSeatReady('conversation.input.permission'))"),
+    '隐藏权限药丸仍 enabled（应同时受 busy 与 seatReady 守卫）');
+  need('HF', permission.includes(".focusable(!this.composerSeatReady('conversation.input.permission'))"),
+    '隐藏权限药丸仍可聚焦（缺 focusable(!composerSeatReady)）');
+  need('HF', permission.includes(".tabIndex(this.composerSeatReady('conversation.input.permission') ? -1 : 0)"),
+    '隐藏权限药丸未从 Tab 序列排除（tabIndex 应为 -1）');
+  need('HF', permission.includes("if (this.busy || this.composerSeatReady('conversation.input.permission')) { return; }"),
+    '隐藏权限药丸点击回调缺少 seatReady 守卫');
+
+  // 空白会话标题：Hidden 时不可聚焦、tabIndex -1，打开上下文菜单同判据。
+  const title = chain(text, ".key('desktopConversationTitleMenu')", 1800);
+  need('HF', title.includes('.focusable(!this.blankHeaderChrome() && (this.sessionTitleActions.length > 0 || this.hasSessionOpenInApp()))'),
+    '空白会话标题仍可聚焦（focusable 未排除 blankHeaderChrome）');
+  need('HF', title.includes('.tabIndex(this.blankHeaderChrome() ? -1 : 0)'),
+    '空白会话标题未从 Tab 序列排除（tabIndex 未按 blankHeaderChrome 置 -1）');
+  need('HF', text.includes("if (!owner || this.blankHeaderChrome() || this.snapshot?.sessionId !== owner"),
+    '空白会话标题上下文菜单入口缺少 blankHeaderChrome 守卫');
+
+  // Room 槽位容器（内部是子组件按钮，用 enabled + accessibilityLevel 收掉后代）。
+  for (const [id, cond] of [
+    ['conversation.hero.agentPreset', "!this.composerSeatReady('conversation.hero.agentPreset')"],
+    ['conversation.input.plan', "this.composerPlanActive() && !this.composerSeatReady('conversation.input.plan')"],
+    ['conversation.input.attachments', "!this.composerSeatReady('conversation.input.attachments')"],
+    ['conversation.input.model', "!this.composerSeatReady('conversation.input.model')"],
+    ['conversation.input.activity', "!this.composerSeatReady('conversation.input.activity')"]
+  ]) {
+    need('HF', text.includes(`.enabled(${cond})`),
+      `占位槽 ${id} 未按原版接管条件禁用后代（缺 .enabled(${cond})）`);
+    need('HF', text.includes(`.accessibilityLevel(this.composerSeatReady('${id}') ? 'no-hide-descendants' : 'auto')`) ||
+      text.includes(`.accessibilityLevel(this.composerPlanActive() && !this.composerSeatReady('${id}') ?\n            'auto' : 'no-hide-descendants')`),
+      `占位槽 ${id} 隐藏时未从无障碍树排除（缺 accessibilityLevel no-hide-descendants）`);
+  }
+  need('HF', text.includes('.enabled(!this.blankHeaderChrome())\n            .accessibilityLevel(this.blankHeaderChrome() ? \'no-hide-descendants\' : \'auto\')'),
+    '头部 Agent 预设隐藏占位未禁用/隐藏后代');
+  need('HF', (text.match(/\.enabled\(!this\.regionHeaderReplacesNative\(\)\)/g) || []).length >= 2,
+    '头部整域被原版替换时，头部行与页签行隐藏占位未禁用后代');
+  need('HF', text.includes('.enabled(!this.regionBodyReplacesNative())'),
+    '正文整域被原版替换时，隐藏正文占位未禁用后代');
+
+  // ---------- C. 主要交互控件 focusBox / focusOnTouch(false) / 语义 ----------
+  for (const [label, anchor] of FOCUS_CONTROLS) {
+    const block = controlChain(text, anchor);
+    need('FOCUS', block.length > 0, `${label}：找不到锚点 ${anchor}`);
+    if (block.length === 0) { continue; }
+    need('FOCUS', block.includes('.focusBox(desktopFocusBox())'), `${label} 未接 .focusBox(desktopFocusBox())`);
+    need('FOCUS', block.includes('.focusOnTouch(false)'), `${label} 缺 .focusOnTouch(false)`);
+    need('FOCUS', !block.includes('.focusOnTouch(true)'), `${label} 不应使用 focusOnTouch(true)`);
+  }
+  // 两个发送取消钮（等待行 + notice 行）都要接环。
+  const cancels = text.split(".key('desktopComposerSendCancel')").slice(1);
+  need('FOCUS', cancels.length >= 2, '发送取消钮数量异常（期望 2 处）');
+  for (let i = 0; i < cancels.length; i++) {
+    need('FOCUS', cancels[i].slice(0, 300).includes('.focusBox(desktopFocusBox())'), `第 ${i + 1} 个发送取消钮未接 focusBox`);
+  }
+
+  // 无障碍语义：补权限药丸，其余既有语义不得被删。
+  need('A11Y', permission.includes('.accessibilityText($r(\'app.string.composer_permission_chip\', this.permissionPillLabel()))'),
+    '权限药丸缺 accessibilityText（权限：当前档）');
+  need('A11Y', permission.includes('.accessibilityDescription(this.permissionPillDescription())'),
+    '权限药丸缺 accessibilityDescription（当前档说明）');
+  need('A11Y', permission.includes('.accessibilitySelected(this.permissionMenuOpen)'),
+    '权限药丸缺 accessibilitySelected（菜单展开态）');
+  need('A11Y', methodBody(text, 'private permissionPillDescription(').includes('.detail'),
+    'permissionPillDescription 未取当前档 detail');
+  const viewTab = chain(text, '.key(key).height(25)');
+  need('A11Y', viewTab.includes('.accessibilityText(label).accessibilitySelected(this.showTrajectory === trajectory)'),
+    '视图页签 accessibilityText/Selected 回退');
+  for (const [label, needle] of [
+    ['环境面板开关', '.accessibilitySelected(this.sessionPanelShown())'],
+    ['文件面板', '.accessibilitySelected(this.filesOpen)'],
+    ['时间线', '.accessibilitySelected(this.timelineOpen)'],
+    ['终端', '.accessibilitySelected(this.terminalOpen)'],
+    ['插件工具', '.accessibilitySelected(this.pluginToolsOpen)'],
+    ['右坞', '.accessibilitySelected(this.rightDockOpen)'],
+    ['定时任务 chip', '.accessibilityText(this.scheduleChipLabel())'],
+    ['返回父会话', 'this.conversationCopy.backToParent'],
+    ['会话更多', 'a11y_more_session_actions'],
+    ['停止', "$r('app.string.desktop_chat_stop')"],
+    ['发送', "$r('app.string.desktop_chat_send')"]
+  ]) {
+    need('A11Y', text.includes(needle), `${label} 无障碍名称/选中态回退（缺 ${needle}）`);
+  }
+
+  // ---------- D. 键盘激活 ----------
+  const titleKey = methodBody(text, 'private sessionTitleContextKey(');
+  need('KB', titleKey.includes('KeyCode.KEYCODE_ENTER') && titleKey.includes('KeyCode.KEYCODE_SPACE'),
+    '会话标题键盘激活缺 Enter/Space（Button 语义）');
+  need('KB', titleKey.includes('KeyCode.KEYCODE_MENU') && titleKey.includes('KeyCode.KEYCODE_F10'),
+    '会话标题上下文菜单键（Menu / Shift+F10）回退');
+
+  // ---------- E. TeamDisableDialog：ALERT_DIALOG + Escape + 忙碌守卫 ----------
+  const teamDialog = methodBody(text, 'private TeamDisableDialog(');
+  need('TEAM', teamDialog.includes('.accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)'),
+    'TeamDisableDialog 缺 ALERT_DIALOG 角色');
+  need('TEAM', teamDialog.includes('.accessibilityText(this.conversationCopy.confirmDisableTeam)'),
+    'TeamDisableDialog 缺 accessibilityText 标题');
+  need('TEAM', teamDialog.includes('.focusable(true).onKeyEvent((event: KeyEvent): boolean => this.teamDisableDialogEscape(event))'),
+    'TeamDisableDialog 根节点未接物理 Escape');
+  const teamEscape = methodBody(text, 'private teamDisableDialogEscape(');
+  need('TEAM', teamEscape.includes('desktopDialogEscapeClose(event') && teamEscape.includes('if (!this.teamSaving) { this.dismissTeamDialog(); }'),
+    'teamDisableDialogEscape 未走共享 Escape 判据或缺少 teamSaving 守卫');
+  need('TEAM', !/applyTeamMode|onTeamMode|chooseTeamMode/.test(teamEscape),
+    'teamDisableDialogEscape 不得触发禁用/确认（只能关闭）');
+  const dismiss = methodBody(text, 'private dismissTeamDialog(');
+  need('TEAM', dismiss.includes('if (this.teamSaving) { return; }') && dismiss.includes('this.closeTeamDialog();'),
+    'dismissTeamDialog 缺忙碌守卫或未关闭弹层');
+  need('TEAM', !/applyTeamMode|onTeamMode|chooseTeamMode/.test(dismiss),
+    'dismissTeamDialog 不得触发禁用确认');
+  need('TEAM', dismiss.includes('this.focusComposer()') &&
+    dismiss.includes("this.composerCardInteractive() && this.composerReady && this.snapshot?.sessionId === this.sessionId"),
+    'dismissTeamDialog 关闭后未在仍可用时归还输入区焦点');
+  need('TEAM', teamDialog.includes(".key('desktopTeamDisableCancel').defaultFocus(true)"),
+    'TeamDisableDialog 默认焦点回退（取消钮 defaultFocus）');
+  need('TEAM', teamDialog.includes(".onClick((): void => { this.dismissTeamDialog(); })"),
+    'TeamDisableDialog 取消/关闭钮未走 dismissTeamDialog');
+  need('TEAM', teamDialog.includes('.onClick((): void => { if (!this.teamSaving) { this.applyTeamMode(owner, false); } })'),
+    'TeamDisableDialog 确认钮缺 teamSaving 防重复提交守卫');
+  const applyTeam = methodBody(text, 'private async applyTeamMode(');
+  need('TEAM', /if \(this\.teamSaving/.test(applyTeam), 'applyTeamMode 缺 teamSaving 防重入守卫');
+
+  // ---------- F. 输入区 notice / error 动态播报 ----------
+  for (const field of [
+    "@Prop @Watch('composerNoticeChanged') sendNotice:",
+    "@Prop @Watch('composerNoticeChanged') sendNoticeKey:",
+    "@Prop @Watch('composerNoticeChanged') sendProblem:",
+    "@Prop @Watch('composerNoticeChanged') commandError:",
+    "@State @Watch('composerNoticeChanged') private paletteNotice:",
+    "@State @Watch('composerNoticeChanged') private paletteNoticeKey:"
+  ]) {
+    need('LIVE', text.includes(field), `notice 源缺少 @Watch 接线：${field}`);
+  }
+  const changed = methodBody(text, 'private composerNoticeChanged(');
+  need('LIVE', changed.includes('if (!this.composerNoticeVisible()) {') && changed.includes("this.announcedComposerNotice = '';"),
+    'composerNoticeChanged 未在 notice 消失时清理去重签名');
+  need('LIVE', changed.includes('const signature = (urgent ? \'1\' : \'0\') + \':\' + text;'),
+    'composerNoticeChanged 未按「最终文本 + 级别」构造去重签名');
+  need('LIVE', changed.includes('if (signature === this.announcedComposerNotice) { return; }'),
+    'composerNoticeChanged 缺同值去重（可能重复朗读/刷屏）');
+  need('LIVE', changed.includes('this.announceComposerNoticeText(text, urgent);'),
+    'composerNoticeChanged 未触发动态播报');
+  const announce = methodBody(text, 'private announceComposerNoticeText(');
+  need('LIVE', announce.includes("'announceForAccessibility'") && announce.includes("'announceForAccessibilityNotInterrupt'"),
+    'announceComposerNoticeText 未区分 assertive / polite 事件');
+  need('LIVE', announce.includes('accessibility.sendAccessibilityEvent(event)') && announce.includes('event.textAnnouncedForAccessibility = text'),
+    'announceComposerNoticeText 未发送 accessibility 播报事件');
+  need('LIVE', /private composerNoticeUrgent\(\): boolean \{[\s\S]*this\.commandError[\s\S]*this\.snapshot\?\.error[\s\S]*this\.sendProblem/.test(text),
+    'composerNoticeUrgent 未把 commandError / snapshot.error / sendProblem 视为 error 级');
+  need('LIVE', (text.match(/this\.composerNoticeChanged\(\);/g) || []).length === 1,
+    'composerNoticeChanged() 只允许在 onSnapshotChanged 中调用一次（禁止在 build / 每帧调用）');
+  const snapshotCall = text.indexOf('this.composerNoticeChanged();');
+  const earlyReturn = text.indexOf('if (sameSession && !liveChanged && count === this.messageCount');
+  need('LIVE', snapshotCall > 0 && earlyReturn > snapshotCall,
+    'onSnapshotChanged 中 composerNoticeChanged() 必须在早退之前调用（snapshot.error 变化不重绘也要播报）');
+  need('LIVE', text.includes('this.announcedComposerNotice = \'\';\n      this.inputOverlayNativeRevision++;'),
+    '换会话时未重置 announcedComposerNotice（新会话同文提示可重播）');
+  const noticeKeyAt = text.indexOf(".key('desktopComposerSendNotice')");
+  const noticeNeighborhood = noticeKeyAt < 0 ? '' : text.slice(Math.max(0, noticeKeyAt - 1400), noticeKeyAt + 900);
+  need('LIVE', noticeNeighborhood.includes('.accessibilityGroup(true)'),
+    'notice 视觉 pill 未合并为单个无障碍节点（accessibilityGroup(true)）');
+  need('LIVE', text.includes(".key('desktopComposerSendProblem')"),
+    'sendProblem 展示回退');
+
+  // ---------- G. 旧行为不回退 ----------
+  const addButton = controlChain(text, ".enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')", 1600);
+  need('REG', addButton.includes(".accessibilityText($r('app.string.desktop_composer_commands'))"),
+    '加号钮无障碍名称回退');
+  need('REG', addButton.includes(".accessibilitySelected(this.launcherPopupOpen())"),
+    '加号钮展开态语义回退');
+  const submit = controlChain(text, ".key('desktopComposerSubmit')", 2400);
+  need('REG', submit.includes('this.handleSend()') && submit.includes('this.stopFromComposer()'),
+    '发送/停止/继续点击行为回退');
+  need('REG', submit.includes('.enabled(!this.primaryDisabled())'), '发送钮禁用条件回退');
+  need('REG', permission.includes('this.permissionMenuOpen = !this.permissionMenuOpen;'),
+    '权限药丸触摸展开行为回退');
+  need('REG', permission.includes('.bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())'),
+    '权限药丸菜单绑定回退');
+  need('REG', controlChain(text, ".key('desktopComposerStop')").includes('this.stopFromComposer()'),
+    '停止钮点击行为回退');
+  need('REG', controlChain(text, ".key('desktopSessionScheduleChip')").includes('this.onScheduleTask(taskId)'),
+    '定时任务 chip 点击行为回退');
+  need('REG', controlChain(text, ".key('desktopSubagentParent')").includes('this.onSubagentParent(child)'),
+    '返回父会话点击行为回退');
+  for (const call of ['this.onFiles', 'this.onTimeline', 'this.onTerminal', 'this.togglePluginTools()', 'this.onWeb',
+    'this.onRightDock', 'this.onOpenMain']) {
+    need('REG', text.includes(call), `会话头工具钮点击回调回退（缺 ${call}）`);
+  }
+  // hover 接线（check-composer-hover 的同一组判据）不回退。
+  for (const [id, token] of [
+    ['heroOptions', "desktop_surface_hover"],
+    ['composerPermission', "desktop_surface_hover"],
+    ['composerAdd', "desktop_surface_hover_solid"]
+  ]) {
+    need('REG', text.includes(`controlHover('${id}'`), `受控 hover 接线回退：controlHover('${id}')`);
+    need('REG', text.includes(`hoveredControl === '${id}'`), `受控 hover 底色条件回退：${id}`);
+    need('REG', text.includes(token), `受控 hover 令牌回退：${token}`);
+  }
+  need('REG', text.includes('.hoverEffect(HoverEffect.None)') && text.includes('controlHover(\'composerPermission\''),
+    'hoverEffect(HoverEffect.None) 回退');
+  // 会话标题右键/长按菜单保留。
+  need('REG', text.includes('.onMouse((event: MouseEvent): void => { this.sessionTitleContextMouse(event); })') &&
+    text.includes('.onKeyPreIme((event: KeyEvent): boolean => this.sessionTitleContextKey(event))') &&
+    text.includes('LongPressGesture({ duration: 420 })'),
+    '会话标题右键/键盘/长按菜单回退');
+  // 材质与性能守卫保留。
+  need('REG', text.includes('dialogMaterial()'), 'dialogMaterial() 材质调用被删/改');
+  need('REG', text.includes('private transcriptDisclosure(') && text.includes('private sessionSummaryById(') &&
+    text.includes('this.sessionTitleContextOwner !== \'\''),
+    '任务 2/15 性能守卫或标题菜单状态回退');
+
+  return problems;
+}
+
+function main() {
+  const panePath = join(ROOT, PANE);
+  if (!existsSync(panePath)) {
+    console.error(`缺失源文件：${PANE}`);
+    process.exit(3);
+  }
+  const source = readFileSync(panePath, 'utf8').replaceAll('\r', '');
+  const problems = judge({ pane: source });
+  if (problems.length > 0) {
+    for (const p of problems) { console.error(`❌ ${p}`); }
+    process.exit(1);
+  }
+  console.log(`Conversation a11y checks passed (${FOCUS_CONTROLS.length + 14} controls/invariants).`);
+  if (!process.argv.includes('--self-test')) { return; }
+
+  const mutations = [
+    {
+      name: '隐藏权限药丸仍可聚焦',
+      mutate: s => s.replace(".focusable(!this.composerSeatReady('conversation.input.permission'))", '.focusable(true)'),
+      expect: /隐藏权限药丸仍可聚焦/
+    },
+    {
+      name: '隐藏权限药丸未从 Tab 排除',
+      mutate: s => s.replace(".tabIndex(this.composerSeatReady('conversation.input.permission') ? -1 : 0)", '.tabIndex(0)'),
+      expect: /隐藏权限药丸未从 Tab 序列排除/
+    },
+    {
+      name: '空白会话标题仍可聚焦',
+      mutate: s => s.replace('.focusable(!this.blankHeaderChrome() && (this.sessionTitleActions.length > 0 || this.hasSessionOpenInApp()))', '.focusable(true)'),
+      expect: /空白会话标题仍可聚焦/
+    },
+    {
+      name: '模型隐藏槽位未禁用后代',
+      mutate: s => s.replace(".enabled(!this.composerSeatReady('conversation.input.model'))", '.enabled(true)'),
+      expect: /conversation\.input\.model 未按原版接管条件禁用后代/
+    },
+    {
+      name: '发送按钮缺 focusBox',
+      mutate: s => s.replace("this.composerSendMaterial : undefined)\n                .focusOnTouch(false).focusBox(desktopFocusBox())", 'this.composerSendMaterial : undefined)\n                .focusOnTouch(false)'),
+      expect: /发送\/继续主按钮 未接 \.focusBox/
+    },
+    {
+      name: '权限药丸缺无障碍名称',
+      mutate: s => s.replace(".accessibilityText($r('app.string.composer_permission_chip', this.permissionPillLabel()))", ".accessibilityText('')"),
+      expect: /权限药丸缺 accessibilityText/
+    },
+    {
+      name: '标题缺 Enter/Space 键盘激活',
+      mutate: s => s.replace("event.keyCode === KeyCode.KEYCODE_SPACE", 'event.keyCode === -1'),
+      expect: /会话标题键盘激活缺 Enter\/Space/
+    },
+    {
+      name: 'notice 缺同值去重',
+      mutate: s => s.replace("if (signature === this.announcedComposerNotice) { return; }", ''),
+      expect: /composerNoticeChanged 缺同值去重/
+    },
+    {
+      name: 'notice 缺 watched error 源',
+      mutate: s => s.replace("@Prop @Watch('composerNoticeChanged') commandError:", '@Prop commandError:'),
+      expect: /notice 源缺少 @Watch 接线/
+    },
+    {
+      name: 'notice 在早退之后检查',
+      mutate: s => {
+        const call = '    // snapshot.error 等错误不挂在独立 @Prop 上，随快照刷新统一检查一次动态播报（内部按文本去重）。\n    this.composerNoticeChanged();\n';
+        const moved = s.replace(call, '');
+        const anchor = '    this.scheduleTailFollow();\n  }\n';
+        return moved.replace(anchor, '    this.composerNoticeChanged();\n' + anchor);
+      },
+      expect: /onSnapshotChanged 中 composerNoticeChanged\(\) 必须在早退之前调用/
+    },
+    {
+      name: 'TeamDisableDialog 缺 ALERT_DIALOG',
+      mutate: s => s.replace('.accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)', ''),
+      expect: /TeamDisableDialog 缺 ALERT_DIALOG 角色/
+    },
+    {
+      name: 'TeamDisable Escape 触发禁用',
+      mutate: s => s.replace('if (!this.teamSaving) { this.dismissTeamDialog(); }',
+        'if (!this.teamSaving) { this.applyTeamMode(owner, false); }'),
+      expect: /不得触发禁用|teamDisableDialogEscape 未走共享 Escape/
+    },
+    {
+      name: 'TeamDisable 确认缺防重入',
+      mutate: s => s.replace('.onClick((): void => { if (!this.teamSaving) { this.applyTeamMode(owner, false); } })',
+        '.onClick((): void => { this.applyTeamMode(owner, false); })'),
+      expect: /确认钮缺 teamSaving 防重复提交守卫/
+    },
+    {
+      name: 'TeamDisable 关闭不归还焦点',
+      mutate: s => s.replace('this.focusComposer();\n      }\n    }, 0);', '}\n    }, 0);'),
+      expect: /关闭后未在仍可用时归还输入区焦点/
+    },
+    {
+      name: '旧行为回退：权限药丸不展开',
+      mutate: s => s.replace('this.permissionMenuOpen = !this.permissionMenuOpen;', ''),
+      expect: /权限药丸触摸展开行为回退/
+    },
+    {
+      name: '旧行为回退：hover 接线丢失',
+      mutate: s => s.replace("this.controlHover('composerAdd'", "this.controlHoverX('composerAdd'"),
+      expect: /受控 hover 接线回退/
+    }
+  ];
+
+  let missed = 0;
+  for (const item of mutations) {
+    const mutated = item.mutate(source);
+    if (mutated === source) {
+      console.error(`❌ 自检锚点未命中：${item.name}`);
+      missed++;
+      continue;
+    }
+    const result = judge({ pane: mutated });
+    if (result.length === 0 || !result.some(p => item.expect.test(p))) {
+      console.error(`❌ 自检变异体未判红：${item.name}（得到 ${result.length} 条问题）`);
+      missed++;
+    } else {
+      console.log(`✓ 自检判红：${item.name}`);
+    }
+  }
+  if (missed > 0) {
+    console.error(`自检失败：${missed}/${mutations.length} 个变异体未判红或锚点未命中`);
+    process.exit(3);
+  }
+  console.log(`Self-test passed (${mutations.length} mutations).`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

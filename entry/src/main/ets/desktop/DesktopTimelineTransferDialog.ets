@@ -4,6 +4,7 @@ import { previewDesktopTimelineCheckpoint } from './DesktopTimelineCheckpoint';
 import type { DesktopTimelineCheckpointPreview } from './DesktopTimelineCheckpoint';
 import { pickDesktopTimelineCheckpoint } from './DesktopTimelineTransferIO';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { controlMaterial } from 'platform';
 import { Fs } from 'appstate';
 
@@ -46,6 +47,13 @@ export struct DesktopTimelineTransferDialog {
   private setBusy(busy: boolean): void {
     this.busy = busy;
     this.onBusy(busy);
+  }
+
+  /** WebUI TreeTransfer.tsx:138-142 `Modal onClose={closeWhenIdle}`：无修饰 Escape 仅在空闲时关闭，不触发导入/选文件。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (!this.busy) { this.onClose(); }
+    });
   }
 
   private resetFile(): void {
@@ -138,6 +146,7 @@ export struct DesktopTimelineTransferDialog {
             this.proceed = value;
             if (this.preview !== undefined) { this.requestId = randomUuid(); }
           })
+          .onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
       }.width('100%')
       Row({ space: 8 }) {
         Text($r('app.string.desktop_timeline_transfer_copy')).fontSize(Fs.SECONDARY).layoutWeight(1)
@@ -148,6 +157,7 @@ export struct DesktopTimelineTransferDialog {
             this.copy = value;
             if (this.preview !== undefined) { this.requestId = randomUuid(); }
           })
+          .onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
       }.width('100%')
       if (this.running) {
         Text($r('app.string.desktop_timeline_transfer_wait_idle')).width('100%').fontSize(Fs.CAPTION)
@@ -174,5 +184,8 @@ export struct DesktopTimelineTransferDialog {
       }.width('100%')
     }.key('desktopTimelineTransfer').width('100%')
       .padding({ left: 24, right: 24, top: 22, bottom: 24 }).alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_timeline_import_tree'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

@@ -9,6 +9,8 @@ import { Fs, Radius } from 'appstate';
 
 type DesktopApprovalFocus = 'detail' | 'reject' | 'allow' | 'always';
 let nextRiskFocusInstance: number = 1;
+/** Tag.module.css:4-14 行高 17px（11/17/500 的警告胶囊）。 */
+const APPROVAL_RISK_TAG_LINE: number = 17;
 
 interface ApprovalRiskParagraph {
   text: ResourceStr;
@@ -32,6 +34,8 @@ export struct DesktopApprovalCard {
   onAlways: (id: string) => void = (_id: string): void => {};
   @State private riskVisible: boolean = false;
   @State private riskPinned: boolean = false;
+  @State private riskHovered: boolean = false;
+  @State private riskPressed: boolean = false;
   @State private rejectHovered: boolean = false;
   @State private allowHovered: boolean = false;
   @State private alwaysHovered: boolean = false;
@@ -242,6 +246,7 @@ export struct DesktopApprovalCard {
     if (shouldRestore) { this.riskReturningFocus = true; }
     this.riskPinned = false;
     this.riskNoticeFocused = false;
+    this.riskPressed = false;
     this.riskVisible = false;
     if (shouldRestore) {
       const id = this.requestId;
@@ -324,18 +329,34 @@ export struct DesktopApprovalCard {
       .onKeyEvent((event: KeyEvent): boolean => this.riskKey(event, true)).hoverEffect(HoverEffect.None)
   }
 
+  /** ApprovalPanel.module.css:60-74：警告 Tag 静止 12%、hover 18%、按压 22% 的 warn-primary 底。 */
+  private riskTagFill(): ResourceColor {
+    if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_active'); }
+    if (this.riskHovered) { return $r('app.color.desktop_surface_warn_tint_hover'); }
+    return $r('app.color.desktop_surface_warn_tint');
+  }
+
   @Builder
   private RiskTrigger() {
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      // Tag.module.css:4-14,49-52（warning tone）：999 胶囊、padding 1/8、11/17/500、warn-primary 字与 12% 底。
       Row({ space: 4 }) {
         Image($r('app.media.dsh_quota_warning_outline')).width(12).height(12).supportSvg2(true)
-          .accessibilityLevel('no')
-        Text($r('app.string.desktop_cua_approval_risks')).fontSize(Fs.CAPTION)
-          .fontColor($r('app.color.desktop_approval_warning_ink'))
-      }
+          .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
+        Text($r('app.string.desktop_cua_approval_risks')).fontSize(Fs.MICRO).lineHeight(APPROVAL_RISK_TAG_LINE)
+          .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_warn_primary'))
+      }.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
+        .backgroundColor(this.riskTagFill()).alignItems(VerticalAlign.Center)
     }.key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_cua_approval_risks'))
-      .onHover((hovered: boolean): void => { this.riskHover(hovered); })
+      .onHover((hovered: boolean): void => {
+        this.riskHovered = hovered;
+        if (!hovered) { this.riskPressed = false; }
+        this.riskHover(hovered);
+      })
+      .onTouch((event: TouchEvent): void => {
+        this.riskPressed = event.type === TouchType.Down;
+      })
       .onFocus((): void => { this.riskFocusChanged(false, true); })
       .onBlur((): void => { this.riskFocusChanged(false, false); })
       .onClick((): void => { this.pinRisk(); })
@@ -468,7 +489,8 @@ export struct DesktopApprovalCard {
       this.Actions()
     }.key(this.application === undefined ? 'desktopApprovalCard' : 'desktopCuaApprovalCard')
       .width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
-      .alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.workspace_panel'))
+      // ApprovalPanel.module.css:14 卡片底色 specific-input-major（= desktop_surface_layer2，亮 #FFFFFF / 暗 #2C2C2E）。
+      .alignItems(HorizontalAlign.Start).backgroundColor($r('app.color.desktop_surface_layer2'))
       .border({ width: 1, radius: 20, color: $r('app.color.desktop_approval_status_border') })
       // ApprovalPanel.module.css:8-18 的 box-shadow: lv2；沿用 TodoDock 的 OUTER_DEFAULT_MD，写在 clip 之前。
       .shadow(ShadowStyle.OUTER_DEFAULT_MD).clip(true)

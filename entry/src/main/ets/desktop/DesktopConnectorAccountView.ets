@@ -2,6 +2,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { DesktopConnectorAccounts } from './DesktopConnectorAccounts';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import type { DesktopConnectorAccount, DesktopConnectorAction, DesktopConnectorNote,
   DesktopConnectorPrompt } from './DesktopConnectorAccounts';
 
@@ -21,9 +22,10 @@ export struct DesktopConnectorBadge {
   @Prop phase: string = '';
 
   build() {
+    // WebUI ConnectorAccountBadgeEntry 用 Tag（Tag.module.css:7 药丸 999px），不是 radius-xs。
     Text(this.text).key('desktopConnectorBadge').fontSize(Fs.CAPTION).maxLines(1)
       .fontColor(stateColor(this.phase)).padding({ top: 3, bottom: 3, left: 7, right: 7 })
-      .borderRadius(Radius.XS).borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
+      .borderRadius(Radius.PILL).borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.workspace_border'))
   }
 }
 
@@ -102,6 +104,11 @@ export struct DesktopConnectorDialog {
   onDismiss: () => void = (): void => {};
   onConfirm: () => void = (): void => {};
 
+  /** WebUI connector-account components.tsx:98,266 `Modal onClose={onDismiss}`：无修饰 Escape 仅关闭，不触发确认动作。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onDismiss(); });
+  }
+
   build() {
     Column({ space: 14 }) {
       Row({ space: 8 }) {
@@ -123,5 +130,8 @@ export struct DesktopConnectorDialog {
           .enabled(this.accounts.linked && !this.accounts.pending.includes(this.accountKey)).onClick(this.onConfirm).hoverEffect(HoverEffect.Auto)
       }.width('100%')
     }.key('desktopConnectorDialog').width('100%').padding(20).alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText(this.prompt.title)
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }

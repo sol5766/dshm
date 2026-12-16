@@ -260,9 +260,12 @@ export struct DesktopPiAiModelDiscovery {
 
   @Builder
   private Picker() {
-    Column({ space: 12 }) {
+    // Modal.module.css:33-43,70-84,133-151：header 22/24/12，标题 16/24/500，header→正文 8，footer 上 20，底 24。
+    // ModelsSection.module.css:1257-1308：candidateToolbar gap 8/margin-bottom 6，candidateList gap 2，candidateEmpty margin 24 0、13/20。
+    Column() {
       Row({ space: 8 }) {
-        Text($r('app.string.desktop_model_discover_title')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Text($r('app.string.desktop_model_discover_title')).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 弹窗标题 16/24
+          .fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
@@ -272,24 +275,27 @@ export struct DesktopPiAiModelDiscovery {
           .onClick((): void => { this.closePicker(); })
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
           .hoverEffect(HoverEffect.None)
-      }.width('100%')
-      Text($r('app.string.desktop_model_discover_description')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
-        .fontColor($r('sys.color.font_secondary'))
-      Row({ space: 8 }) {
-        TextInput({ text: this.query, placeholder: $r('app.string.desktop_model_discover_search') })
-          .key('desktopModelDiscoverySearch').defaultFocus(true).height(34).fontSize(Fs.SECONDARY).layoutWeight(1)
-          .accessibilityText($r('app.string.desktop_model_discover_search')).onChange((text: string): void => {
-            this.queryChanged(text);
-          })
-        Button(this.allVisibleSelected() ? $r('app.string.desktop_model_discover_deselect_all') :
-          $r('app.string.desktop_model_discover_select_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopModelDiscoverySelectVisible').height(34).fontSize(Fs.COMPACT)
-          .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); }).hoverEffect(HoverEffect.Auto)
-      }.width('100%')
+      }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
+      Column({ space: 12 }) {
+        Text($r('app.string.desktop_model_discover_description')).fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
+          .fontColor($r('sys.color.font_secondary'))
+        Row({ space: 8 }) {
+          TextInput({ text: this.query, placeholder: $r('app.string.desktop_model_discover_search') })
+            .key('desktopModelDiscoverySearch').defaultFocus(true).height(34).fontSize(Fs.SECONDARY).layoutWeight(1)
+            .accessibilityText($r('app.string.desktop_model_discover_search')).onChange((text: string): void => {
+              this.queryChanged(text);
+            })
+          Button(this.allVisibleSelected() ? $r('app.string.desktop_model_discover_deselect_all') :
+            $r('app.string.desktop_model_discover_select_all'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key('desktopModelDiscoverySelectVisible').height(34).fontSize(Fs.COMPACT)
+            .enabled(this.visibleCandidates.length > 0).onClick((): void => { this.selectVisible(); }).hoverEffect(HoverEffect.Auto)
+        }.width('100%').margin({ bottom: 6 })
+      }.width('100%').padding({ left: 24, right: 24, top: 8 })
       if (this.visibleCandidates.length === 0) {
         Text(this.searchPending ? $r('app.string.desktop_model_discover_search_pending') : this.searchFailed ?
           $r('app.string.desktop_model_discover_search_failed') : $r('app.string.desktop_model_discover_no_matches'))
-          .key('desktopModelDiscoverySearchStatus').fontSize(Fs.COMPACT).width('100%').padding(12)
+          .key('desktopModelDiscoverySearchStatus').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI `.candidateEmpty` 13/20
+          .width('100%').padding({ left: 24, right: 24 }).margin({ top: 24, bottom: 24 })
           .fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.Center)
       } else {
         List({ space: 2 }) {
@@ -303,14 +309,16 @@ export struct DesktopPiAiModelDiscovery {
                 Text(model.id).fontFamily(this.codeFamily).fontSize(Fs.COMPACT).maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                   .onClick((): void => { this.selectModel(model.id, !this.selected.includes(model.id)); })
-              }.width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
+              }.width('100%').height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
             }
           }, (model: PiAiModelRow): string => model.id)
-        }.width('100%').height(Math.min(320, this.visibleCandidates.length * 36)).scrollBar(BarState.Auto)
+        }.width('100%').height(Math.min(320, this.visibleCandidates.length * 32)).scrollBar(BarState.Auto)
+        .padding({ left: 24, right: 24 })
         .fadingEdge(true)
       }
       if (this.wouldClear()) {
         Text($r('app.string.desktop_model_discover_keep_one')).fontSize(Fs.COMPACT).width('100%')
+          .padding({ left: 24, right: 24 })
           .fontColor($r('sys.color.font_secondary'))
       }
       Row({ space: 8 }) {
@@ -319,8 +327,8 @@ export struct DesktopPiAiModelDiscovery {
         Button($r('app.string.desktop_model_discover_apply'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopModelDiscoveryApply').enabled(!this.searchPending && !this.wouldClear()).height(36).borderRadius(Radius.M)
           .onClick((): void => { this.applySelection(); }).hoverEffect(HoverEffect.Auto)
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.key('desktopModelDiscoveryDialog').width('100%').padding(24)
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 24 })
+    }.key('desktopModelDiscoveryDialog').width('100%')
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
         event.stopPropagation();

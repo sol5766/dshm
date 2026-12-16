@@ -5,6 +5,11 @@
  * 2026-12-05 的 Row Native 组件夹具证明「Row + onClick」在 164812 真机中
  * Enter/Space/click 各产生一次 onSelectModel。原先的 Button 自定义内容方案
  * 不进入 Tab；因此本门禁按实际通过的 Row 语义断言，而不是要求 Button。
+ * 2026-12-17 第 6 轮任务 16：审计发现 Row 只有 accessibilityRole(BUTTON) 与
+ * focusOnTouch(true)，没有 focusable/tabIndex/onKeyEvent，键盘 Tab 进不来；
+ * WebUI `ModelRow.tsx:156-175` 以真实按钮承载键盘与辅助技术。现补
+ * focusable(true)+tabIndex(0)+focusBox(desktopFocusBox())+focusOnTouch(false)，
+ * Enter/Space 走 onKeyEvent，onClick 只处理非键盘来源（SourceType.KEY 不重复计数）。
  *
  * 2026-12-06 起模型目录从页面级区块搬进提供方卡片（与随包 WebUI 一致）：
  * 行由 ProviderModels(provider) 在 expandedProvider === provider 时渲染，
@@ -12,9 +17,11 @@
  *
  * 覆盖：
  *   · 行是 Row，不是 Button；
- *   · 不显式设置 focusable、tabIndex、onKeyEvent；
- *   · 行声明 accessibilityRole(BUTTON)、focusOnTouch(true)、accessibilitySelected；
- *   · 行内只有一个 onClick、只有一个 onSelectModel(provider, modelId, effortFor(m))；
+ *   · 显式 focusable(true)、tabIndex(0)、focusBox(desktopFocusBox())、focusOnTouch(false)；
+ *   · onKeyEvent 绑定 activationKey，Enter/小键盘 Enter/Space 才触发（activationKey 只响应 KeyType.Down）；
+ *   · onClick 过滤 SourceType.KEY，避免键盘激活重复计数；
+ *   · 行声明 accessibilityRole(BUTTON)、accessibilitySelected；
+ *   · 行内只有一个 onClick、只有一个 onSelectModel(provider, modelId, effortFor(m)) 回调注入；
  *   · 数量/当前/推理档数/展开收起全部走资源键，块内没有中文字符串字面量；
  *   · 目录只在所属提供方展开时渲染，避免每个提供方卡片都铺一遍模型；
  *   · base 与 en_US 资源键齐全、占位符一致、英文不含中文；
@@ -22,9 +29,10 @@
  *     悬停 `desktop_surface_hover` wash（WebUI `.modelEntry:hover` = interactive-bg-hover），
  *     自绘 wash 关闭系统高亮且悬停经 onHover 回写。
  *
- * --self-test 注入退化：Button 化、第二次 onClick、显式 tabIndex、显式 onKeyEvent、
- * 删 accessibilityRole、删 focusOnTouch、数量写死中文、删 accessibilitySelected、
- * 去掉展开判定、删选中底色、选中底色回退透明、悬停 wash 换实底、悬停层级盖过选中、
+ * --self-test 注入退化：Button 化、第二次 onClick、删 focusable、删 tabIndex、
+ * 删 focusBox、focusOnTouch 回 true、删 onKeyEvent、键盘激活缺 Space、缺 KeyType.Down、
+ * 删 SourceType.KEY 过滤、删 DesktopFocus 导入、删 accessibilityRole、删 accessibilitySelected、
+ * 数量写死中文、去掉展开判定、删选中底色、选中底色回退透明、悬停 wash 换实底、悬停层级盖过选中、
  * 系统 hover 高亮回 Auto；每一针都必须让门禁失败。
  *
  * 退出码：0 通过；1 断言失败；2 源/资源缺失或无法解析。
@@ -93,13 +101,25 @@ function assertBlock(block, label, source) {
   check(label + ': 行内只有一个 onClick', clickCount === 1, 'found ' + clickCount);
   check(label + ': onSelectModel 参数仍是 (provider, modelId, effortFor(model))',
     row.includes('this.onSelectModel(m.provider, m.modelId, this.effortFor(m));'));
-  check(label + ': 没有显式 tabIndex', !row.includes('.tabIndex('));
-  check(label + ': 没有显式 focusable', !row.includes('.focusable('));
-  check(label + ': 没有显式 onKeyEvent', !row.includes('.onKeyEvent('));
+  check(label + ': 显式 focusable(true)', row.includes('.focusable(true)'));
+  check(label + ': 显式 tabIndex(0)', row.includes('.tabIndex(0)'));
+  check(label + ': 使用共享焦点环 desktopFocusBox', row.includes('.focusBox(desktopFocusBox())'));
+  check(label + ': 触摸不抢焦点 focusOnTouch(false)',
+    row.includes('.focusOnTouch(false)') && !row.includes('.focusOnTouch(true)'));
+  check(label + ': 导入共享 desktopFocusBox',
+    full.includes("import { desktopFocusBox } from '../desktop/DesktopFocus';"));
+  check(label + ': onKeyEvent 绑定键盘激活',
+    row.includes('.onKeyEvent((event: KeyEvent): boolean => {') && row.includes('this.activationKey(event)'));
+  check(label + ': onKeyEvent 触发同一 onSelectModel',
+    /\.onKeyEvent\([\s\S]*?this\.onSelectModel\(m\.provider, m\.modelId, this\.effortFor\(m\)\);[\s\S]*?return true;\s*\}\)/.test(row));
+  check(label + ': 键盘激活仅响应 KeyType.Down 与 Enter/小键盘 Enter/Space',
+    full.includes('private activationKey(event: KeyEvent): boolean {') &&
+    /private activationKey\(event: KeyEvent\): boolean \{[\s\S]*?event\.type !== KeyType\.Down[\s\S]*?KeyCode\.KEYCODE_ENTER[\s\S]*?KeyCode\.KEYCODE_NUMPAD_ENTER[\s\S]*?KeyCode\.KEYCODE_SPACE/.test(full));
+  check(label + ': onClick 过滤 SourceType.KEY 避免重复激活',
+    row.includes('if (event.source !== SourceType.KEY) {'));
   check(label + ': 有 accessibilityRole(BUTTON)',
     row.includes('.accessibilityRole(AccessibilityRoleType.BUTTON)'));
   check(label + ': 有 accessibilitySelected', row.includes('.accessibilitySelected('));
-  check(label + ': 有 focusOnTouch(true)', row.includes('.focusOnTouch(true)'));
   check(label + ': accessibilityText 走资源键（2 个参数）',
     row.includes("$r('app.string.desktop_model_provider_models_row',"));
   check(label + ': 有「当前」标记资源',
@@ -153,18 +173,33 @@ function assertResources(base, english) {
   }
 }
 
-const MODEL_ROW_CLICK = '.onClick((): void => {\n            this.onSelectModel(m.provider, m.modelId, this.effortFor(m));';
+const MODEL_ROW_CLICK = '.onClick((event: ClickEvent): void => {\n' +
+  '            if (event.source !== SourceType.KEY) {\n' +
+  '              this.onSelectModel(m.provider, m.modelId, this.effortFor(m));\n' +
+  '            }\n' +
+  '          })';
 
 function selfTest(source) {
   const mutants = [
     ['Button 化', source.replace('Row() {', 'Button() {')],
     ['第二次 onClick', source.replace(MODEL_ROW_CLICK,
-      MODEL_ROW_CLICK.replace('.onClick(', ".onClick((): void => { this.onSelectModel('', '', ''); })\n          .onClick("))],
-    ['显式 tabIndex', source.replace(MODEL_ROW_CLICK, '.tabIndex(0)\n          ' + MODEL_ROW_CLICK)],
-    ['显式 onKeyEvent', source.replace(MODEL_ROW_CLICK,
-      '.onKeyEvent((): boolean => true)\n          ' + MODEL_ROW_CLICK)],
+      MODEL_ROW_CLICK + '\n          .onClick((): void => {})')],
+    ['删 focusable', source.replace('.focusable(true)\n          .tabIndex(0)', '.tabIndex(0)')],
+    ['删 tabIndex', source.replace('.focusable(true)\n          .tabIndex(0)', '.focusable(true)')],
+    ['删 focusBox', source.replace('.focusBox(desktopFocusBox())\n          .focusOnTouch(false)', '.focusOnTouch(false)')],
+    ['focusOnTouch 回 true', source.replace('.focusOnTouch(false)', '.focusOnTouch(true)')],
+    ['删 onKeyEvent', source.replace(
+      '.onKeyEvent((event: KeyEvent): boolean => {\n' +
+      '            if (!this.activationKey(event)) { return false; }\n' +
+      '            this.onSelectModel(m.provider, m.modelId, this.effortFor(m));\n' +
+      '            return true;\n' +
+      '          })\n          ', '')],
+    ['键盘激活缺 Space', source.replace('event.keyCode === KeyCode.KEYCODE_SPACE;', 'false;')],
+    ['键盘激活缺 KeyType.Down', source.replace("if (event.type !== KeyType.Down) { return false; }", '')],
+    ['删 SourceType.KEY 过滤', source.replace('if (event.source !== SourceType.KEY) {', 'if (true) {')],
+    ['删 DesktopFocus 导入', source.replace("import { desktopFocusBox } from '../desktop/DesktopFocus';\n", '')],
     ['删 accessibilityRole', source.replace('.accessibilityRole(AccessibilityRoleType.BUTTON)', '')],
-    ['删 focusOnTouch', source.replace('.focusOnTouch(true)', '')],
+    ['删 accessibilitySelected', source.replace('.accessibilitySelected(', '// removed(')],
     ['数量写死中文', source.replace(
       "$r('app.string.desktop_model_provider_models_count', this.providerModels(provider).length)",
       "'2 个模型'")],

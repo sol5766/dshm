@@ -426,6 +426,18 @@ interface DesktopSidebarRowContext {
   owner: DesktopWorkspaceData | undefined;
 }
 
+/** 会话行 reveal 的基底（与 hover / 焦点 / 菜单这些逐行态无关，可跨行复用）。 */
+interface DesktopWorkspaceRevealBase {
+  hoverCapable: boolean;
+  pinned: boolean;
+  archived: boolean;
+  blank: boolean;
+  trailingStatus: boolean;
+  pinActionAllowed: boolean;
+  archiveActionAllowed: boolean;
+  restoreActionAllowed: boolean;
+}
+
 interface DesktopSidebarRowClose {
   workspace: boolean;
   id: string;
@@ -705,6 +717,21 @@ struct DesktopWorkspace {
   private revealCachePinned?: string[];
   private revealCachePending?: Map<string, DesktopSidebarPending>;
   private revealCacheAccess: number = -1;
+  /* 行级 reveal 基底缓存：hover 变化时各行只重算 hover/焦点/菜单，不再逐行重查 pinned / 授权。 */
+  private revealBaseCache?: Map<string, DesktopWorkspaceRevealBase> =
+    new Map<string, DesktopWorkspaceRevealBase>();
+  private revealBaseValid: boolean = false;
+  private revealBasePinned?: string[] = undefined;
+  private revealBasePending?: Map<string, DesktopSidebarPending> = undefined;
+  private revealBaseAccess: number = -1;
+  private revealBaseHoverPointer: boolean = false;
+  /* 侧栏分区派生缓存：visibleGroups / 分组模式 / 展开集 / 搜索态任一变化才重建。 */
+  private sidebarSectionsValid: boolean = false;
+  private sidebarSectionsSource?: DesktopWorkspaceGroup[] = undefined;
+  private sidebarSectionsGrouping: DesktopSessionGrouping = DesktopSessionGrouping.WORKSPACE;
+  private sidebarSectionsExpanded?: string[] = undefined;
+  private sidebarSectionsSearch: boolean = false;
+  private sidebarSectionsCache: DesktopSidebarSection[] = [];
   @State private sidebarPanelMenuOpen: boolean = false;
   @State private scheduleLauncherHover: boolean = false;
   @State private scheduleLauncherFocus: boolean = false;
@@ -5934,18 +5961,46 @@ struct DesktopWorkspace {
         this.revealCacheAccess === this.archivedAccessRevision) {
       return cached;
     }
+    const baseCache: Map<string, DesktopWorkspaceRevealBase> | undefined = this.revealBaseCache;
+    if (baseCache !== undefined) {
+      if (!this.revealBaseValid || this.revealBasePinned !== pinned || this.revealBasePending !== pending ||
+        this.revealBaseAccess !== this.archivedAccessRevision || this.revealBaseHoverPointer !== this.hoverPointer) {
+        baseCache.clear();
+        this.revealBaseValid = true;
+        this.revealBasePinned = pinned;
+        this.revealBasePending = pending;
+        this.revealBaseAccess = this.archivedAccessRevision;
+        this.revealBaseHoverPointer = this.hoverPointer;
+      }
+    }
+    const baseKey: string = session.id + (archived ? '\u0001a' : '\u0001l');
+    let base: DesktopWorkspaceRevealBase | undefined = baseCache !== undefined ? baseCache.get(baseKey) : undefined;
+    if (base === undefined || base.blank !== session.blank) {
+      base = {
+        hoverCapable: this.hoverPointer,
+        pinned: pinned.includes(session.id),
+        archived: archived,
+        blank: session.blank,
+        trailingStatus: !archived && pending.has(session.id),
+        pinActionAllowed: this.sessionRowActionAllowed(session.id, this.sessionRowPinEndpoint(session.id)),
+        archiveActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_ARCHIVE_SESSION_ENDPOINT),
+        restoreActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)
+      };
+      if (baseCache !== undefined) { baseCache.set(baseKey, base); }
+    }
+    const resolved: DesktopWorkspaceRevealBase = base;
     const reveal = desktopSidebarRowReveal({
-      hoverCapable: this.hoverPointer,
+      hoverCapable: resolved.hoverCapable,
       hovered: this.hoveredSessionRow === session.id,
       keyboardFocused: this.keyboardModality && this.focusedSessionRow === session.id,
       menuOpen: this.menuSessionRow === session.id,
-      pinned: pinned.includes(session.id),
-      archived: archived,
-      blank: session.blank,
-      trailingStatus: !archived && pending.has(session.id),
-      pinActionAllowed: this.sessionRowActionAllowed(session.id, this.sessionRowPinEndpoint(session.id)),
-      archiveActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_ARCHIVE_SESSION_ENDPOINT),
-      restoreActionAllowed: this.sessionRowActionAllowed(session.id, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT)
+      pinned: resolved.pinned,
+      archived: resolved.archived,
+      blank: resolved.blank,
+      trailingStatus: resolved.trailingStatus,
+      pinActionAllowed: resolved.pinActionAllowed,
+      archiveActionAllowed: resolved.archiveActionAllowed,
+      restoreActionAllowed: resolved.restoreActionAllowed
     });
     this.revealCacheValue = reveal;
     this.revealCacheId = session.id;
@@ -6052,7 +6107,7 @@ struct DesktopWorkspace {
   private workspaceRowHover(id: string, hovered: boolean): void {
     if (!id) { return; }
     if (hovered) {
-      this.hoveredWorkspaceRow = id;
+      if (this.hoveredWorkspaceRow !== id) { this.hoveredWorkspaceRow = id; }
       this.requestSessionRowAccess();
       this.requestWorkspaceApplications();
     } else if (this.hoveredWorkspaceRow === id) {
@@ -6115,7 +6170,7 @@ struct DesktopWorkspace {
 
   private sessionRowHover(id: string, hovered: boolean): void {
     if (hovered) {
-      this.hoveredSessionRow = id;
+      if (this.hoveredSessionRow !== id) { this.hoveredSessionRow = id; }
       this.holdRowProjection(id);
       this.requestSessionRowAccess();
     } else if (this.hoveredSessionRow === id) {
@@ -7259,7 +7314,8 @@ struct DesktopWorkspace {
     if (!hovered && this.hoveredChromeButton !== id) { return; }
     // 图标改为 SVG Image 后，hover 动画会让整颗按钮逐帧重建并反复解码 SVG，
     // 在控件间移动时表现为闪。底色仍按 WebUI 8% 白取值，但状态直接切换。
-    this.hoveredChromeButton = hovered ? id : '';
+    const next: string = hovered ? id : '';
+    if (this.hoveredChromeButton !== next) { this.hoveredChromeButton = next; }
   }
 
   /**
@@ -7763,7 +7819,21 @@ struct DesktopWorkspace {
   }
 
   private sidebarSections(): DesktopSidebarSection[] {
-    return desktopSidebarSections(this.visibleGroups, this.sidebarGrouping, this.expandedIds, !!this.query.trim());
+    const searching: boolean = this.query.trim().length > 0;
+    if (this.sidebarSectionsValid && this.sidebarSectionsSource === this.visibleGroups &&
+      this.sidebarSectionsGrouping === this.sidebarGrouping && this.sidebarSectionsExpanded === this.expandedIds &&
+      this.sidebarSectionsSearch === searching) {
+      return this.sidebarSectionsCache;
+    }
+    const sections: DesktopSidebarSection[] =
+      desktopSidebarSections(this.visibleGroups, this.sidebarGrouping, this.expandedIds, searching);
+    this.sidebarSectionsValid = true;
+    this.sidebarSectionsSource = this.visibleGroups;
+    this.sidebarSectionsGrouping = this.sidebarGrouping;
+    this.sidebarSectionsExpanded = this.expandedIds;
+    this.sidebarSectionsSearch = searching;
+    this.sidebarSectionsCache = sections;
+    return sections;
   }
 
   private revealWorkspace(id: string): void {
@@ -9051,10 +9121,11 @@ struct DesktopWorkspace {
 
   private updateSidebarResize(offset: number): void {
     const width = this.clampSidebarWidth(this.sidebarDragStart + offset);
-    this.sidebarUserWidth = width;
-    this.sidebarWidth = width;
+    if (this.sidebarUserWidth === width && this.sidebarWidth === width && this.sidebarTrackWidth === width) { return; }
+    if (this.sidebarUserWidth !== width) { this.sidebarUserWidth = width; }
+    if (this.sidebarWidth !== width) { this.sidebarWidth = width; }
     // 拖动不加动画：轨道宽度直接跟随，避免动画状态残留导致下一次点击从旧宽度起跳。
-    this.sidebarTrackWidth = width;
+    if (this.sidebarTrackWidth !== width) { this.sidebarTrackWidth = width; }
   }
 
   private finishSidebarResize(commit: boolean): void {
@@ -9080,9 +9151,13 @@ struct DesktopWorkspace {
     if (!this.dockResizeSession || this.dockResizeSession !== this.sessionId) { return; }
     if (split) {
       const width = Number(this.dockBounds?.width ?? 0) - DOCK_HANDLE_WIDTH;
-      if (width > 0) { this.dockDragFraction = desktopDockSplitFraction(this.dockResizeStart + offset / width); }
+      if (width > 0) {
+        const next = desktopDockSplitFraction(this.dockResizeStart + offset / width);
+        if (next !== this.dockDragFraction) { this.dockDragFraction = next; }
+      }
     } else {
-      this.dockDragWidth = this.clampDockWidth(this.dockResizeStart - offset);
+      const next = this.clampDockWidth(this.dockResizeStart - offset);
+      if (next !== this.dockDragWidth) { this.dockDragWidth = next; }
     }
   }
 

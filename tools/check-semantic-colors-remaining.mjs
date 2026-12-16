@@ -74,8 +74,8 @@ const MIGRATED = {
   piDiscovery: 1,
   planChip: 1,
   pluginBundle: 2,
-  pluginSettings: 3,
-  pluginsPane: 10,
+  pluginSettings: 4,
+  pluginsPane: 17,
   schedulePane: 2,
   sessionArchive: 2,
   timelinePane: 1,
@@ -170,8 +170,9 @@ function judge(texts) {
   require(!rec.includes(OLD), `\u2717 DesktopRecommendationPreference 残留 ${OLD}`);
 
   const reply = texts.replyActions;
+  // 第 6 轮 R6-13：MessageFeedbackActions.module.css:43-48 `.failure` 对齐为 13/20 + 左内距 4（label-tertiary）。
   requireRegex(reply,
-    /Text\(this\.ratingNotice\(\)\)\.key\('desktopReplyRatingNotice-' \+ this\.messageId\)[\s\S]{0,220}?\.fontSize\(Fs\.CAPTION\)\.lineHeight\(17\)\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/,
+    /Text\(this\.ratingNotice\(\)\)\.key\('desktopReplyRatingNotice-' \+ this\.messageId\)[\s\S]{0,260}?\.fontSize\(Fs\.COMPACT\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)\.padding\(\{ left: 4 \}\)\s*\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/,
     '\u2717 回复评分提示未取 label-tertiary（MessageFeedbackActions.module.css:43-48 .failure）');
   require(!reply.includes(OLD), `\u2717 DesktopReplyActions 残留 ${OLD}`);
 
@@ -282,7 +283,7 @@ if (process.argv.includes('--self-test')) {
     ['nativePluginSurface', (t) => t.replace(`.fontColor($r('app.color.${OLD}'))\n            .padding({ left: 8, right: 8, top: 4, bottom: 4 })`, `.fontColor($r('app.color.${NEW}'))\n            .padding({ left: 8, right: 8, top: 4, bottom: 4 })`), /面板通知保持点/],
     ['accountOnboarding', (t) => t.replace(".fontColor($r('sys.color.font_primary'))\n                Button($r('app.string.desktop_account_onboarding_retry')", `.fontColor($r('app.color.${OLD}'))\n                Button($r('app.string.desktop_account_onboarding_retry')`), /账户引导保存失败/],
     ['recommendationPreference', (t) => t.replace(".fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))\n          }\n        }.layoutWeight(1)", `.fontSize(Fs.COMPACT).fontColor($r('app.color.${OLD}'))\n          }\n        }.layoutWeight(1)`), /个性化推荐保存失败/],
-    ['replyActions', (t) => t.replace(".fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_tertiary'))", `.fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('app.color.${OLD}'))`), /回复评分提示/],
+    ['replyActions', (t) => t.replace(".fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).padding({ left: 4 })\n          .fontColor($r('sys.color.font_tertiary'))", `.fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).padding({ left: 4 })\n          .fontColor($r('app.color.${OLD}'))`), /回复评分提示/],
     ['remoteConnection', (t) => t.replace("lineHeight(20).fontColor($r('sys.color.font_primary'))", `lineHeight(20).fontColor($r('app.color.${OLD}'))`), /远程连接状态错误文案/],
     ['remoteConnection', (t) => t.replace(`.fontColor($r('app.color.${NEW}'))\n        this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry')`, `.fontColor($r('app.color.${OLD}'))\n        this.OutlineButton($r('app.string.desktop_remote_connection_pairing_retry')`), /配对读取失败/],
     ['voiceSettings', (t) => t.replace("Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(Fs.COMPACT)\n            .fontColor($r('sys.color.font_primary'))", `Text(this.configurationProblem).key('desktopVoiceConfigureError').fontSize(Fs.COMPACT)\n            .fontColor($r('app.color.${OLD}'))`), /语音识别保存失败/],

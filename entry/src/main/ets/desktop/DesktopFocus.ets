@@ -21,12 +21,17 @@ import { DESKTOP_FOCUS_RING_WIDTH } from './DesktopSurfaceTokens';
 /** WebUI `outline-offset: -2px`：环向控件内侧收，避免贴边外溢改变布局占位。 */
 export const DESKTOP_FOCUS_RING_INSET: number = -DESKTOP_FOCUS_RING_WIDTH;
 
+/** 焦点环几何与取色常量：全部接入控件共享同一份不可变对象，避免每次属性刷新都重建度量对象。 */
+let cachedFocusBox: FocusBoxStyle | undefined = undefined;
+
 /** 2px `state-business-primary` 内缩焦点环；所有首批接入控件共用这一份几何与取色。 */
 export function desktopFocusBox(): FocusBoxStyle {
-  return {
+  if (cachedFocusBox !== undefined) { return cachedFocusBox; }
+  cachedFocusBox = {
     strokeWidth: LengthMetrics.vp(DESKTOP_FOCUS_RING_WIDTH),
     // FocusBoxStyle.strokeColor 要求 ColorMetrics，不能直接传 Resource（构建期类型错误）。
     strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary')),
     margin: LengthMetrics.vp(DESKTOP_FOCUS_RING_INSET)
   };
+  return cachedFocusBox;
 }

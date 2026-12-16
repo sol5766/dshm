@@ -203,7 +203,7 @@ export function judge(sources) {
     if (!/@State private cancelHovered: boolean = false;/.test(dialog)) {
       problems.push('额度弹窗缺少 cancelHovered 状态（取消钮无法显式切换 hover 底）');
     }
-    if (!/\.borderRadius\(Radius\.M\)\.focusOnTouch\(false\)\.onClick\(this\.onTopUp\)\.hoverEffect\(HoverEffect\.Auto\)/.test(dialog)) {
+    if (!/\.borderRadius\(Radius\.M\)(?:\.focusBox\(desktopFocusBox\(\)\))?\.focusOnTouch\(false\)\.onClick\(this\.onTopUp\)\.hoverEffect\(HoverEffect\.Auto\)/.test(dialog)) {
       problems.push('充值主按钮的 radius-md 12 / EMPHASIZED 焦点 / 回调 / hoverEffect(HoverEffect.Auto) 被回退');
     }
     if (!/Button\(\$r\('app\.string\.desktop_account_quota_top_up'\), \{\s*\n\s*type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.EMPHASIZED/.test(dialog)) {
@@ -334,8 +334,8 @@ function selfTest(sources) {
     ['取消钮丢掉 onHover', () => mutate(sources, 'quota',
       '\n          .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })', '')],
     ['主按钮圆角回 Radius.S', () => mutate(sources, 'quota',
-      '.fontSize(Fs.SECONDARY).borderRadius(Radius.M).focusOnTouch(false).onClick(this.onTopUp)',
-      '.fontSize(Fs.SECONDARY).borderRadius(Radius.S).focusOnTouch(false).onClick(this.onTopUp)')],
+      '.fontSize(Fs.SECONDARY).borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp)',
+      '.fontSize(Fs.SECONDARY).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp)')],
     ['主按钮回 NORMAL 样式', () => mutate(sources, 'quota',
       'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED',
       'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL')],

@@ -17,7 +17,8 @@
     { "name": "desktop_plugin_nav_fill", "value": "#14000000" },
     { "name": "desktop_action_fill", "value": "#E60A59F7" },
     { "name": "desktop_dock_guide_border", "value": "#1F000000" },
-    {"value":"#3367E3","name":"desktop_chat_running_label"},
+    {"value":"#345EBA","name":"desktop_chat_running_label"},
+    {"value":"#243D80","name":"desktop_chat_running_shimmer"},
     {"value":"#1A3367E3","name":"desktop_terminal_agent_fill"},
     {
       "name": "start_window_background",
@@ -93,19 +94,35 @@
     },
     {
       "name": "desktop_diff_added",
-      "value": "#DDF4E3"
+      "value": "#E6F4E7"
     },
     {
       "name": "desktop_diff_deleted",
-      "value": "#FBE5E4"
+      "value": "#FCE6E2"
+    },
+    {
+      "name": "desktop_diff_added_gutter",
+      "value": "#EDF7ED"
+    },
+    {
+      "name": "desktop_diff_deleted_gutter",
+      "value": "#FDECE9"
+    },
+    {
+      "name": "desktop_diff_added_marker",
+      "value": "#01A241"
+    },
+    {
+      "name": "desktop_diff_deleted_marker",
+      "value": "#BA2723"
     },
     {
       "name": "desktop_diff_add_count",
-      "value": "#197237"
+      "value": "#22C55E"
     },
     {
       "name": "desktop_diff_delete_count",
-      "value": "#B33232"
+      "value": "#EC1313"
     },
     {
       "name": "desktop_card_fill",

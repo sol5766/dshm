@@ -19,7 +19,9 @@
 import { CredentialItem, Fs, ModelOption, Radius, SessionHub, SettingGroup, SettingItem, Sp, Sz,
   settingsSectionLabelRes } from 'appstate';
 import type { ModelSelection, PiAiProviderView } from 'appstate';
+import { KeyCode } from '@kit.InputKit';
 import { deriveKeyRef, protocolLabel } from 'appstate';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { SettingRow } from './SettingRow';
 import { DesktopRetryPolicy } from '../desktop/DesktopRetryPolicy';
 import type { DesktopHostActions } from '../desktop/DesktopHostActions';
@@ -342,6 +344,13 @@ export struct SettingsModels {
     this.finishNativeEditor(DEEPSEEK_API_ROUTE, this.deepSeekRow()?.displayName ?? '', changed, wasSetup);
   }
 
+  /** 模型页自定义行的键盘激活：Enter / 小键盘 Enter / Space（按下时）才触发，读屏与键盘同路径。 */
+  private activationKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    return event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      event.keyCode === KeyCode.KEYCODE_SPACE;
+  }
+
   @Builder
   private ProviderFeedback() {
     if (this.providerReadFailed) {
@@ -432,9 +441,19 @@ export struct SettingsModels {
             m.modelName.length > 0 ? m.modelName : m.modelId,
             this.nativeRow(provider)?.displayName ?? provider))
           .accessibilitySelected(m.provider === this.selection.provider && m.modelId === this.selection.modelId)
-          .focusOnTouch(true)
-          .onClick((): void => {
+          .focusable(true)
+          .tabIndex(0)
+          .focusBox(desktopFocusBox())
+          .focusOnTouch(false)
+          .onKeyEvent((event: KeyEvent): boolean => {
+            if (!this.activationKey(event)) { return false; }
             this.onSelectModel(m.provider, m.modelId, this.effortFor(m));
+            return true;
+          })
+          .onClick((event: ClickEvent): void => {
+            if (event.source !== SourceType.KEY) {
+              this.onSelectModel(m.provider, m.modelId, this.effortFor(m));
+            }
           })
         }, (m: ModelOption) => `${m.provider}/${m.modelId}`)
       }
@@ -488,8 +507,20 @@ export struct SettingsModels {
       .accessibilityText(this.expandedProvider === provider ?
         $r('app.string.desktop_model_provider_models_hide') :
         $r('app.string.desktop_model_provider_models_show'))
-      .onClick((): void => {
+      .accessibilitySelected(this.expandedProvider === provider)
+      .focusable(true)
+      .tabIndex(0)
+      .focusBox(desktopFocusBox())
+      .focusOnTouch(false)
+      .onKeyEvent((event: KeyEvent): boolean => {
+        if (!this.activationKey(event)) { return false; }
         this.expandedProvider = this.expandedProvider === provider ? '' : provider;
+        return true;
+      })
+      .onClick((event: ClickEvent): void => {
+        if (event.source !== SourceType.KEY) {
+          this.expandedProvider = this.expandedProvider === provider ? '' : provider;
+        }
       })
       this.ProviderModels(provider)
     }
@@ -649,8 +680,19 @@ export struct SettingsModels {
                   Text(credentialActionLabel(c))
                     .fontSize(Fs.CAPTION)
                     .fontColor(c.writable ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
-                    .onClick(() => {
-                      if (c.writable && !c.interactive) {
+                    .accessibilityRole(AccessibilityRoleType.BUTTON)
+                    .accessibilityText(credentialActionLabel(c))
+                    .focusable(c.writable && !c.interactive)
+                    .tabIndex(c.writable && !c.interactive ? 0 : -1)
+                    .focusBox(desktopFocusBox())
+                    .focusOnTouch(false)
+                    .onKeyEvent((event: KeyEvent): boolean => {
+                      if (!c.writable || c.interactive || !this.activationKey(event)) { return false; }
+                      this.onAuthorizeCredential(c.ref);
+                      return true;
+                    })
+                    .onClick((event: ClickEvent) => {
+                      if (event.source !== SourceType.KEY && c.writable && !c.interactive) {
                         this.onAuthorizeCredential(c.ref);
                       }
                     })
@@ -688,8 +730,21 @@ export struct SettingsModels {
                 Text($r('app.string.desktop_settings_models_key_configure'))
                   .fontSize(Fs.CAPTION)
                   .fontColor($r('sys.color.brand'))
-                  .onClick(() => {
+                  .accessibilityRole(AccessibilityRoleType.BUTTON)
+                  .accessibilityText($r('app.string.desktop_settings_models_key_configure'))
+                  .focusable(true)
+                  .tabIndex(0)
+                  .focusBox(desktopFocusBox())
+                  .focusOnTouch(false)
+                  .onKeyEvent((event: KeyEvent): boolean => {
+                    if (!this.activationKey(event)) { return false; }
                     this.onAuthorizeCredential(ref);
+                    return true;
+                  })
+                  .onClick((event: ClickEvent) => {
+                    if (event.source !== SourceType.KEY) {
+                      this.onAuthorizeCredential(ref);
+                    }
                   })
               }
               .width('100%')
@@ -792,8 +847,21 @@ export struct SettingsModels {
           Text($r('app.string.desktop_settings_models_piai_edit'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
-            .onClick(() => {
+            .accessibilityRole(AccessibilityRoleType.BUTTON)
+            .accessibilityText($r('app.string.desktop_settings_models_piai_edit'))
+            .focusable(true)
+            .tabIndex(0)
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => {
+              if (!this.activationKey(event)) { return false; }
               this.onEditProvider(p.route);
+              return true;
+            })
+            .onClick((event: ClickEvent) => {
+              if (event.source !== SourceType.KEY) {
+                this.onEditProvider(p.route);
+              }
             })
         }
         .width('100%')
@@ -815,8 +883,21 @@ export struct SettingsModels {
           Text($r('app.string.desktop_settings_models_piai_configure_key'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
-            .onClick(() => {
+            .accessibilityRole(AccessibilityRoleType.BUTTON)
+            .accessibilityText($r('app.string.desktop_settings_models_piai_configure_key'))
+            .focusable(true)
+            .tabIndex(0)
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => {
+              if (!this.activationKey(event)) { return false; }
               this.onAuthorizeCredential(this.piAiKeyRef(p));
+              return true;
+            })
+            .onClick((event: ClickEvent) => {
+              if (event.source !== SourceType.KEY) {
+                this.onAuthorizeCredential(this.piAiKeyRef(p));
+              }
             })
         }
         .width('100%')
@@ -914,7 +995,25 @@ export struct SettingsModels {
             .fontColor(this.providerSettingGroup(id) === undefined
               ? $r('sys.color.font_tertiary')
               : $r('sys.color.brand'))
-            .onClick(() => {
+            .accessibilityRole(AccessibilityRoleType.BUTTON)
+            .accessibilityText(this.providerSettingGroup(id) === undefined ?
+              $r('app.string.desktop_settings_models_candidates_no_section') :
+              $r('app.string.desktop_settings_models_candidates_configure'))
+            .focusable(this.providerSettingGroup(id) !== undefined)
+            .tabIndex(this.providerSettingGroup(id) !== undefined ? 0 : -1)
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => {
+              if (!this.activationKey(event)) { return false; }
+              const target: SettingGroup | undefined = this.providerSettingGroup(id);
+              if (target === undefined) { return false; }
+              this.expandedProvider = target.title;
+              return true;
+            })
+            .onClick((event: ClickEvent) => {
+              if (event.source === SourceType.KEY) {
+                return;
+              }
               const g: SettingGroup | undefined = this.providerSettingGroup(id);
               if (g === undefined) {
                 return;
@@ -980,8 +1079,21 @@ export struct SettingsModels {
           Text($r('app.string.desktop_settings_models_provider_configure_key'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
-            .onClick(() => {
+            .accessibilityRole(AccessibilityRoleType.BUTTON)
+            .accessibilityText($r('app.string.desktop_settings_models_provider_configure_key'))
+            .focusable(true)
+            .tabIndex(0)
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => {
+              if (!this.activationKey(event)) { return false; }
               this.onAuthorizeCredential(this.providerKeyRefOf(g.provider));
+              return true;
+            })
+            .onClick((event: ClickEvent) => {
+              if (event.source !== SourceType.KEY) {
+                this.onAuthorizeCredential(this.providerKeyRefOf(g.provider));
+              }
             })
         }
         .width('100%')
@@ -998,8 +1110,25 @@ export struct SettingsModels {
         }
         .key('desktopModelProviderSettings-' + g.provider)
         .width('100%')
-        .onClick(() => {
+        .accessibilityRole(AccessibilityRoleType.BUTTON)
+        .accessibilityText($r('app.string.desktop_settings_models_provider_custom_settings'))
+        .accessibilityDescription(this.expandedProvider === g.provider ?
+          $r('app.string.desktop_settings_models_provider_collapse') :
+          $r('app.string.desktop_settings_models_provider_expand'))
+        .accessibilitySelected(this.expandedProvider === g.provider)
+        .focusable(true)
+        .tabIndex(0)
+        .focusBox(desktopFocusBox())
+        .focusOnTouch(false)
+        .onKeyEvent((event: KeyEvent): boolean => {
+          if (!this.activationKey(event)) { return false; }
           this.expandedProvider = this.expandedProvider === g.provider ? '' : g.provider;
+          return true;
+        })
+        .onClick((event: ClickEvent) => {
+          if (event.source !== SourceType.KEY) {
+            this.expandedProvider = this.expandedProvider === g.provider ? '' : g.provider;
+          }
         })
 
         if (this.expandedProvider === g.provider) {
@@ -1084,8 +1213,24 @@ export struct SettingsModels {
             .padding(Sp.S)
             .borderRadius(Radius.S)
             .backgroundColor($r('app.color.desktop_settings_badge_fill'))
-            .onClick(() => {
+            .accessibilityRole(AccessibilityRoleType.BUTTON)
+            .accessibilityText($r('app.string.desktop_model_provider_models_row',
+              m.modelName.length > 0 ? m.modelName : m.modelId,
+              g.providerName.length > 0 ? g.providerName : g.provider))
+            .accessibilitySelected(m.provider === this.selection.provider && m.modelId === this.selection.modelId)
+            .focusable(true)
+            .tabIndex(0)
+            .focusBox(desktopFocusBox())
+            .focusOnTouch(false)
+            .onKeyEvent((event: KeyEvent): boolean => {
+              if (!this.activationKey(event)) { return false; }
               this.onSelectModel(m.provider, m.modelId, this.effortFor(m));
+              return true;
+            })
+            .onClick((event: ClickEvent) => {
+              if (event.source !== SourceType.KEY) {
+                this.onSelectModel(m.provider, m.modelId, this.effortFor(m));
+              }
             })
           }, (m: ModelOption) => `${m.provider}/${m.modelId}`)
           Text($r('app.string.desktop_settings_models_reasoning_hint'))

@@ -57,7 +57,7 @@ import { DesktopHostActions } from './DesktopHostActions';
 import { desktopTimelineValue, readDesktopTimelineActiveTree } from './DesktopTimelineModel';
 import type { DesktopTimelineSource, DesktopTimelineTree } from './DesktopTimelineModel';
 import { DesktopFeedback } from './DesktopFeedback';
-import { DesktopActionCardState, desktopHideActionCardFences } from './DesktopActionCards';
+import { DesktopActionCardFenceFilter, DesktopActionCardState, desktopHideActionCardFences } from './DesktopActionCards';
 import type { DesktopActionCard } from './DesktopActionCards';
 import { DesktopTeamState } from './DesktopTeam';
 import type { DesktopTeam } from './DesktopTeam';
@@ -111,6 +111,11 @@ export interface DesktopLiveAssistantAttempt {
 export interface DesktopLiveAssistantCommit {
   attemptId: string;
   sequence: number;
+}
+
+interface DesktopLiveAssistantTextCache {
+  block: DesktopAssistantBlockState;
+  text: string;
 }
 
 export type DesktopSettledAssistantBlockKind = DesktopLiveAssistantKind | 'images' | 'other';
@@ -555,6 +560,10 @@ export class DesktopConversation {
   private liveAssistantDirty: boolean = false;
   private liveAssistantView?: DesktopLiveAssistantAttempt;
   private liveAssistantCommit?: DesktopLiveAssistantCommit;
+  /** 流式每 tick 只重算变化的 live block：未变块复用上次文本，增长块走增量 action-card 扫描。 */
+  private readonly liveAssistantTextCache = new Map<number, DesktopLiveAssistantTextCache>();
+  private readonly liveActionCardFilters = new Map<number, DesktopActionCardFenceFilter>();
+  private readonly partialActionCardFilter: DesktopActionCardFenceFilter = new DesktopActionCardFenceFilter();
   private readonly pendingAssistantSettlements = new Map<number, Object>();
   private readonly publishedAssistantSettlements = new Map<number, string>();
   private partial: string = '';
@@ -2273,6 +2282,8 @@ export class DesktopConversation {
     if (advanced) { this.liveAssistantLastBlock = index; }
     let changed = advanced && this.liveAssistantBlocks.size > 0;
     if (kind === undefined) {
+      this.liveAssistantTextCache.delete(index);
+      this.liveActionCardFilters.delete(index);
       changed = this.liveAssistantBlocks.delete(index) || changed;
     } else {
       const previous = this.liveAssistantBlocks.get(index);
@@ -2295,13 +2306,31 @@ export class DesktopConversation {
     for (const index of indices) {
       const block = this.liveAssistantBlocks.get(index);
       if (block === undefined) { continue; }
-      const text = block.kind === 'reasoning' ? desktopAssistantReasoningText(block.text) : desktopHideActionCardFences(block.text);
+      const text = this.liveAssistantBlockText(index, block);
       if (text.trim() !== '') {
         blocks.push({ index: index, kind: block.kind, text: text, running: active && index === this.liveAssistantLastBlock });
       }
     }
     this.liveAssistantView = blocks.length > 0 ? { attemptId: this.liveAssistantOwner, blocks: blocks } : undefined;
     return this.liveAssistantView;
+  }
+
+  private liveAssistantBlockText(index: number, block: DesktopAssistantBlockState): string {
+    const cached = this.liveAssistantTextCache.get(index);
+    if (cached !== undefined && cached.block === block) { return cached.text; }
+    let text: string;
+    if (block.kind === 'reasoning') {
+      text = desktopAssistantReasoningText(block.text);
+    } else {
+      let filter = this.liveActionCardFilters.get(index);
+      if (filter === undefined) {
+        filter = new DesktopActionCardFenceFilter();
+        this.liveActionCardFilters.set(index, filter);
+      }
+      text = filter.filter(block.text);
+    }
+    this.liveAssistantTextCache.set(index, { block: block, text: text });
+    return text;
   }
 
   private finishAssistantAttempt(attempt: DesktopAssistantAttempt, outcome: Object | undefined): void {
@@ -2371,6 +2400,9 @@ export class DesktopConversation {
     this.liveAssistantOwner = '';
     this.liveAssistantLastBlock = -1;
     this.liveAssistantBlocks.clear();
+    this.liveAssistantTextCache.clear();
+    this.liveActionCardFilters.clear();
+    this.partialActionCardFilter.reset();
     this.liveAssistantDirty = false;
     this.liveAssistantView = undefined;
   }
@@ -2469,7 +2501,7 @@ export class DesktopConversation {
       sessionId: this.sessionId, workingDirectory: this.sessionDirectory.value(), hostHome: this.hostHome,
       todos: this.composerProjection.todos, contextPressure: this.composerProjection.pressure,
       contextBreakdown: this.composerProjection.breakdown,
-      transcript: this.transcript, partial: desktopHideActionCardFences(this.partial),
+      transcript: this.transcript, partial: this.partialActionCardFilter.filter(this.partial),
       liveAttempt: this.activeAssistantPresentation(), liveAssistantCommit: this.liveAssistantCommit,
       turnOutline: this.turnOutline, loadTurnHistory: this.loadTurnHistory,
       chatUsage: this.chatUsage.stats(), compactUsage: this.compactUsage, stopSequenceMs: this.stopSequenceMs,

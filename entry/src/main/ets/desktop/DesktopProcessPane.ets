@@ -237,6 +237,12 @@ export struct DesktopProcessPane {
   private shimmerMounted: boolean = false;
   private shimmerVisible: boolean = false;
   private shimmerAnimator?: AnimatorResult;
+  // 同输入（宽度/步进/墨色/暗色）复用渐变对象，避免 hover 等非步进更新重建着色器。
+  private shimmerCacheWidth: number = -1;
+  private shimmerCacheStep: number = -2;
+  private shimmerCacheInk: number = -1;
+  private shimmerCacheDark: boolean = false;
+  private shimmerCacheStyle?: ShaderStyle = undefined;
 
   aboutToAppear(): void {
     this.shimmerMounted = true;
@@ -321,22 +327,36 @@ export struct DesktopProcessPane {
     const width = this.groupLabelWidth;
     const moving = this.groupShimmerActive() && this.shimmerStep >= 0;
     if (!moving || width <= 0) { return new ColorShaderStyle(this.processInkNumber()); }
-    const band = width * (2 * this.shimmerStep / PROCESS_SHIMMER_TRAVEL_STEPS - 1);
-    const positions: number[] = [0, 1];
+    const ink = this.processInkNumber();
+    const dark = this.shimmerDark;
+    const step = this.shimmerStep;
+    const cachedStyle: ShaderStyle | undefined = this.shimmerCacheStyle;
+    if (cachedStyle !== undefined && this.shimmerCacheWidth === width &&
+      this.shimmerCacheStep === step && this.shimmerCacheInk === ink && this.shimmerCacheDark === dark) {
+      return cachedStyle;
+    }
+    const band = width * (2 * step / PROCESS_SHIMMER_TRAVEL_STEPS - 1);
+    // edges 升序且 band/width 为常量 ⇒ stop 严格递增，直接按序拼出排序后的断点（无需 sort）。
+    const positions: number[] = [0];
     for (const edge of [0, 0.4, 0.6, 1]) {
       const stop = (band + width * edge) / width;
       if (stop > 0 && stop < 1) { positions.push(stop); }
     }
-    positions.sort((a: number, b: number): number => a - b);
+    positions.push(1);
     const colors: Array<[ResourceColor, number]> = [];
-    const ink = this.processInkNumber();
     for (const position of positions) {
-      const color = desktopProcessMixedInk(ink, this.shimmerDark,
+      const color = desktopProcessMixedInk(ink, dark,
         desktopProcessShimmerIntensity(width * position, band, width), 1);
       colors.push(['#' + color.toString(16).padStart(8, '0'), position]);
     }
     const options: LinearGradientOptions = { angle: 105, colors: colors };
-    return new LinearGradientStyle(options);
+    const style = new LinearGradientStyle(options);
+    this.shimmerCacheWidth = width;
+    this.shimmerCacheStep = step;
+    this.shimmerCacheInk = ink;
+    this.shimmerCacheDark = dark;
+    this.shimmerCacheStyle = style;
+    return style;
   }
 
   /** ChatGroupSeat.module.css:13,23-27：组头默认 label-tertiary，hover 才升 secondary。 */

@@ -311,17 +311,25 @@ export struct DesktopBrowserPane {
               this.navigationFailed($r('app.string.desktop_browser_page_failed'));
             }
           })
+      } else if (this.restore && this.savedAddress) {
+        // Browser.module.css:151-188 `.restore{gap:10;padding:24;text-align:center}`：
+        // restoreLabel 12/tertiary（margin-top:auto）、restoreTitle 13/500、restoreUrl 12/secondary，末元素 margin-bottom:auto。
+        Column({ space: 10 }) {
+          Blank()
+          Text($r('app.string.desktop_browser_previous')).fontSize(Fs.CAPTION)
+            .fontColor($r('app.color.desktop_surface_label_tertiary')).textAlign(TextAlign.Center)
+          Text(this.savedAddress).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))
+            .textAlign(TextAlign.Center).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Button($r('app.string.desktop_browser_restore'), { buttonStyle: ButtonStyleMode.NORMAL })
+            .key('desktopBrowserRestore').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.Auto)
+          Blank()
+        }.width('100%').layoutWeight(1).alignItems(HorizontalAlign.Center).padding(24)
       } else {
-        Column({ space: 8 }) {
-          if (this.restore && this.savedAddress) {
-            Text($r('app.string.desktop_browser_previous')).fontWeight(FontWeight.Medium)
-            Text(this.savedAddress).fontSize(Fs.CAPTION).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-            Button($r('app.string.desktop_browser_restore'), { buttonStyle: ButtonStyleMode.NORMAL })
-              .key('desktopBrowserRestore').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.navigate(this.savedAddress); }).hoverEffect(HoverEffect.Auto)
-          } else {
-            Text($r('app.string.desktop_browser_start')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-          }
-        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(12)
+        // Browser.module.css:206-216 `.start{padding:24;color:label-tertiary;font:xs-13}`。
+        Column() {
+          Text($r('app.string.desktop_browser_start')).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_label_tertiary'))
+            .textAlign(TextAlign.Center)
+        }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center).padding(24)
       }
     }.width('100%').height('100%')
   }

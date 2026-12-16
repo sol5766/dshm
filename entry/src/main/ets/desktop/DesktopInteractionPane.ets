@@ -13,7 +13,7 @@ import type { DesktopQuestionDraft, DesktopQuestionProgress } from './DesktopQue
 import type { DesktopPlanDocument } from './DesktopPlan';
 import type { DesktopTypography } from './DesktopTheme';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 
 let nextQuestionFocusInstance: number = 0;
 const QUESTION_PROMPT_DETAIL: number = -1;
@@ -22,6 +22,8 @@ const QUESTION_COPY_INSET: number = 28;
 const QUESTION_CARD_PADDING: number = 0;
 const QUESTION_CARD_GAP: number = 10;
 const QUESTION_CARD_BORDER: number = 0.5;
+/** PlanReview 页脚错误提示行高（PlanReviewPanel.module.css:50-54 `.feedback` 11/16）。 */
+const QUESTION_REVIEW_FEEDBACK_LINE: number = 16;
 // 卡片自身零内距，各段自带 inset（QuestionComposer.module.css:12-36）：
 // 头 20·20·0·24、选项 4·12、脚 0·24·0·19 + 上距 12，卡底 10。
 const QUESTION_CARD_BOTTOM: number = 10;
@@ -287,10 +289,15 @@ export struct DesktopInteractionPane {
 
   @Builder
   private PlanReview() {
-    Column({ space: 10 }) {
-      Row({ space: 7 }) {
-        Circle().width(7).height(7).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))
-        Text($r('app.string.desktop_plan_review_heading')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+    Column() {
+      // 对齐 PlanReviewPanel.module.css:29-39 的 .strip：全宽警示带、12/16 内距、gap 8、
+      // state-warn-tertiary 底 + state-warn-primary 字（14/20），前置 10px StateDot 槽内 6px 圆点。
+      Row({ space: 8 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.ohos_id_color_activated') : $r('app.color.desktop_state_warn_primary'))
+        }.width(10).height(10).accessibilityLevel('no')
+        Text($r('app.string.desktop_plan_review_heading')).fontSize(Fs.SECONDARY)
+          .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_state_warn_primary'))
         Blank()
         Button($r('app.string.desktop_plan_review_preview'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPlanReviewPreview').onClick((): void => {
@@ -315,35 +322,45 @@ export struct DesktopInteractionPane {
             .width(this.pluginPlanActionsRegistered ? 320 : 1)
             .height(this.pluginPlanActionsHeight > 0 ? this.pluginPlanActionsHeight : 1)
         }
-      }.width('100%')
-      Text(this.request?.planReview?.document.title ?? '').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
-        .key('desktopPlanReviewTitle')
-        .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-      if (this.request?.planReview?.summary) {
-        Text(this.request?.planReview?.summary ?? '').fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
-          .key('desktopPlanReviewSummary')
-          .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      Row({ space: 8 }) {
+      }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).alignItems(VerticalAlign.Center)
+        .backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
+      // 对齐 PlanReviewPanel.module.css:64-88 的 .summary：14/16/12 内距；
+      // 标题 15/22/500 单行省略，摘要 14/24 两行、上距 8。
+      Column({ space: 8 }) {
+        Text(this.request?.planReview?.document.title ?? '').fontSize(Fs.SUBHEAD).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+          .fontWeight(FontWeight.Medium).key('desktopPlanReviewTitle')
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.request?.planReview?.summary) {
+          Text(this.request?.planReview?.summary ?? '').fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_BODY_LINE)
+            .fontColor($r('sys.color.font_secondary')).key('desktopPlanReviewSummary')
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 16, right: 16, top: 14, bottom: 12 })
+      // 对齐 PlanReviewPanel.module.css:41-48 的 .footer：8/16/12 内距、gap 12、动作组 gap 8。
+      Row({ space: 12 }) {
         if (this.request?.questionError) {
           Text(this.request?.questionError ?? '').key('desktopPlanReviewError').layoutWeight(1)
-            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))
+            .fontSize(Fs.MICRO).lineHeight(QUESTION_REVIEW_FEEDBACK_LINE)
+            .fontColor($r('app.color.desktop_state_error_primary'))
         } else { Blank() }
-        Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
-          .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.Auto)
-        Button($r('app.string.desktop_plan_review_approve')).key('desktopPlanReviewApprove').enabled(!this.questionLocked())
-          .accessibilityDescription(this.request?.planReview?.approveDescription ?? '')
-          .onHover((hovered: boolean): void => { this.planApprovalHovered = hovered; })
-          .onClick((): void => { this.decidePlanReview(true); })
-          .bindPopup(this.planApprovalHovered && !this.questionLocked() && !!this.request?.planReview?.approveDescription,
-            { builder: this.PlanApprovalTooltip(), placement: Placement.Top, targetSpace: 6, enableArrow: false,
-              focusable: false, mask: false, autoCancel: false,
-              systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial }).hoverEffect(HoverEffect.None)
-      }.width('100%')
-      this.QuestionReceipt()
+        Row({ space: 8 }) {
+          Button($r('app.string.desktop_plan_review_discuss'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key('desktopPlanReviewDiscuss').enabled(!this.questionLocked())
+            .onClick((): void => { this.decidePlanReview(false); }).hoverEffect(HoverEffect.Auto)
+          Button($r('app.string.desktop_plan_review_approve')).key('desktopPlanReviewApprove').enabled(!this.questionLocked())
+            .accessibilityDescription(this.request?.planReview?.approveDescription ?? '')
+            .onHover((hovered: boolean): void => { this.planApprovalHovered = hovered; })
+            .onClick((): void => { this.decidePlanReview(true); })
+            .bindPopup(this.planApprovalHovered && !this.questionLocked() && !!this.request?.planReview?.approveDescription,
+              { builder: this.PlanApprovalTooltip(), placement: Placement.Top, targetSpace: 6, enableArrow: false,
+                focusable: false, mask: false, autoCancel: false,
+                systemMaterial: desktopMenuOptions(Placement.Top).systemMaterial }).hoverEffect(HoverEffect.None)
+        }.alignItems(VerticalAlign.Center)
+      }.width('100%').padding({ left: 16, right: 16, top: 8, bottom: 12 }).alignItems(VerticalAlign.Center)
+      if (this.request?.questionReceipt !== undefined) {
+        Column() { this.QuestionReceipt() }.width('100%').padding({ left: 16, right: 16, bottom: 12 })
+      }
     }.width('100%').alignItems(HorizontalAlign.Start).key('desktopPlanReviewCard')
-      .padding({ left: QUESTION_HEADER_LEFT, right: QUESTION_HEADER_RIGHT, top: QUESTION_HEADER_TOP })
       .accessibilityDescription(this.request?.planReview?.question ?? '')
   }
 
@@ -708,7 +725,7 @@ export struct DesktopInteractionPane {
               Text(option.caption).fontSize(Fs.SECONDARY).lineHeight(24).fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_primary'))
               if (option.recommended) {
-                // 「推荐」是 11/18·600 的小胶囊：0·4 内距、r6、浅蓝底、品牌字（QuestionComposer.module.css:368-376）。
+                // 「推荐」是 11/18·600 的小徽标：0 4 内距、r4（--dsw-radius-xs = 4）、浅蓝底、品牌字（QuestionComposer.module.css:366-374）。
                 Text($r('app.string.desktop_question_recommended')).fontSize(Fs.MICRO).lineHeight(18)
                   .fontWeight(600).fontColor($r('app.color.desktop_reference_text'))
                   .padding({ left: 4, right: 4 }).borderRadius(Radius.XS)
@@ -961,11 +978,13 @@ export struct DesktopInteractionPane {
               (question: DesktopQuestion): string => `${this.questionIndex}:${question.id}`)
           }
         }.key(this.request?.planReview === undefined ? 'desktopQuestionCard' : 'desktopPlanReviewFrame')
-          .padding({ left: QUESTION_CARD_PADDING, right: QUESTION_CARD_PADDING, top: QUESTION_CARD_PADDING,
-            bottom: QUESTION_CARD_BOTTOM })
+          // QuestionComposer.module.css:24-26 / PlanReviewPanel.module.css:16-20：卡片零内距、border:0，
+          // 底色 specific-input-major（= desktop_surface_layer2，亮 #FFFFFF / 暗 #2C2C2E），
+          // 描边由 elevation-panel 阴影承担；Question 卡底 10 由自身保留，PlanReview 由 footer 底距承担。
+          .padding({ bottom: this.request?.planReview === undefined ? QUESTION_CARD_BOTTOM : 0 })
           .width('100%').alignItems(HorizontalAlign.Start)
-          .borderRadius(Radius.XL).backgroundColor($r('app.color.workspace_panel'))
-          .border({ width: QUESTION_CARD_BORDER, color: $r('app.color.desktop_hairline_l2') })
+          .borderRadius(Radius.XL).backgroundColor($r('app.color.desktop_surface_layer2'))
+          .shadow(ShadowStyle.OUTER_DEFAULT_MD).clip(true)
       }
     }.width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
   }

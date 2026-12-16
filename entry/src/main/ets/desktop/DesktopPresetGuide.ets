@@ -3,6 +3,8 @@ import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { Fs, Radius } from 'appstate';
 import { DesktopTypography } from './DesktopTheme';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 /**
  * 引导正文排版（W:PresetGuideDialog.module.css:57-69 `.guidePanel{font-size:16px}`、
@@ -108,6 +110,8 @@ export struct DesktopPresetGuide {
       .backgroundColor(Color.Transparent)
       .accessibilitySelected(this.showingUsage === usage)
       .hoverEffect(HoverEffect.None)
+      // WebUI `SegmentedTabs.module.css:61-62`：页签 `:focus-visible` 2px business 内缩环。
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onHover((hovered: boolean): void => {
         const id = this.tabId(usage);
         if (hovered) { this.hoveredTab = id; } else if (this.hoveredTab === id) { this.hoveredTab = ''; }
@@ -160,6 +164,7 @@ export struct DesktopPresetGuide {
             .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilityText($r('app.string.a11y_close_preset_guide')).onClick(this.onClose)
             .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
         }.width('100%')
         if (this.copy !== undefined) {
           Text(this.copy.intro).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('sys.color.font_secondary')).width('100%')
@@ -205,11 +210,12 @@ export struct DesktopPresetGuide {
           .focusable(this.showingUsage).align(Alignment.TopStart).edgeEffect(EdgeEffect.None)
       }.width('100%').layoutWeight(1)
     }.key('desktopPresetGuide').width('100%').height('100%')
-      .onKeyEvent((event: KeyEvent): boolean => {
-        if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
-        event.stopPropagation();
-        this.onClose();
-        return true;
-      })
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
+  }
+
+  /** WebUI PresetGuideDialog.tsx:104-110 `onKeyDownCapture`：仅关闭本题引导层，不改变所选预设。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
+    return desktopDialogEscapeClose(event, (): void => { this.onClose(); });
   }
 }

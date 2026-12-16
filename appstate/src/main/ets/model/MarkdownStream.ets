@@ -155,8 +155,9 @@ export class MarkdownStreamParser {
   }
 
   private cache(tail: MdBlock[]): MarkdownStreamResult {
-    const result: MarkdownStreamResult = { blocks: this.frozen.concat(tail), frozenCount: this.frozen.length,
-      generation: this.generation };
+    // 无冻结前缀时直接复用 tail 数组：首个不稳定块阶段每 chunk 少复制一次整块数组。
+    const result: MarkdownStreamResult = { blocks: this.frozen.length === 0 ? tail : this.frozen.concat(tail),
+      frozenCount: this.frozen.length, generation: this.generation };
     this.cached = result;
     return result;
   }

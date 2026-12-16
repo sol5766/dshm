@@ -414,6 +414,35 @@ export struct DesktopChangesPane {
       kind === '-' ? $r('app.color.desktop_diff_deleted') : Color.Transparent;
   }
 
+  /** 行号 gutter 底色（FileDiff.module.css:24-26 `.add/.del .number`）。 */
+  private gutterBackground(kind?: string): ResourceColor {
+    return kind === '+' ? $r('app.color.desktop_diff_added_gutter') :
+      kind === '-' ? $r('app.color.desktop_diff_deleted_gutter') : Color.Transparent;
+  }
+
+  /** gutter 墨色（FileDiff.module.css:26-27）：增删行取 marker 色，context 保持 label-tertiary。 */
+  private gutterInk(kind?: string): ResourceColor {
+    return kind === '+' ? $r('app.color.desktop_diff_added_marker') :
+      kind === '-' ? $r('app.color.desktop_diff_deleted_marker') : $r('sys.color.font_tertiary');
+  }
+
+  /** 符号列墨色（FileDiff.module.css:28 `.add/.del .sign`）。 */
+  private signInk(kind?: string): ResourceColor {
+    return kind === '+' ? $r('app.color.desktop_diff_added_marker') :
+      kind === '-' ? $r('app.color.desktop_diff_deleted_marker') : $r('sys.color.font_secondary');
+  }
+
+  @Builder
+  private Gutter(text: string, kind: string | undefined, width: number, marked: boolean) {
+    Row() {
+      Text(text).fontFamily(this.codeFamily).fontSize(Fs.MICRO).fontColor(this.gutterInk(kind))
+        .width('100%').textAlign(TextAlign.End).padding({ right: 8 })
+    }
+    .width(width).alignSelf(ItemAlign.Stretch)
+    .backgroundColor(this.gutterBackground(kind))
+    .border({ width: { left: marked && (kind === '+' || kind === '-') ? 3 : 0 }, color: this.gutterInk(kind) })
+  }
+
   @Builder
   private DiffCode(text: string, tokens?: DesktopMarkdownCodeToken[]) {
     if (tokens !== undefined && tokens.length > 0) {
@@ -439,10 +468,10 @@ export struct DesktopChangesPane {
   private Side(cell: DesktopDiffCell | undefined, tokens: DesktopMarkdownCodeToken[] | undefined) {
     Row({ space: 3 }) {
       if (this.diff?.showNumbers) {
-        Text(cell === undefined ? '' : String(cell.number)).fontFamily(this.codeFamily).fontSize(Fs.MICRO).width(33)
-          .textAlign(TextAlign.End).fontColor($r('sys.color.font_tertiary'))
+        this.Gutter(cell === undefined ? '' : String(cell.number), cell?.kind, 33, true)
       }
       Text(cell?.kind ?? '').fontFamily(this.codeFamily).fontSize(Fs.CAPTION).width(12).textAlign(TextAlign.Center)
+        .fontColor(this.signInk(cell?.kind))
       this.DiffCode(cell?.text ?? '', tokens)
     }
     .padding({ left: 4, right: 7, top: 2, bottom: 2 }).alignItems(VerticalAlign.Top).layoutWeight(1)
@@ -452,9 +481,11 @@ export struct DesktopChangesPane {
   @Builder
   private DiffLine(row: DesktopDiffRow) {
     if (row.title) {
+      // FileDiff.module.css:13-14：`.hunk{margin-bottom:8}` + `.hunkHeader{padding:4px 16px;color:label-tertiary}`，无灰底。
       Text(row.title).width('100%').fontFamily(this.codeFamily).fontSize(Fs.MICRO)
-        .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_panel'))
-        .padding({ left: 8, top: 6, bottom: 6 })
+        .fontColor($r('app.color.desktop_surface_label_tertiary'))
+        .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+        .margin({ top: 8 })
     } else if (this.split && this.diff?.allowSplit) {
       Row() {
         this.Side(row.left, this.tokensFor(row.id, 'l'))
@@ -464,12 +495,13 @@ export struct DesktopChangesPane {
     } else {
       Row({ space: 3 }) {
         if (this.diff?.showNumbers) {
-          Text(row.left === undefined ? '' : String(row.left.number)).fontFamily(this.codeFamily).fontSize(Fs.MICRO).width(31)
-            .fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.End)
-          Text(row.right === undefined ? '' : String(row.right.number)).fontFamily(this.codeFamily).fontSize(Fs.MICRO).width(31)
-            .fontColor($r('sys.color.font_tertiary')).textAlign(TextAlign.End)
+          this.Gutter(row.left === undefined ? '' : String(row.left.number),
+            row.left?.kind ?? row.right?.kind, 31, true)
+          this.Gutter(row.right === undefined ? '' : String(row.right.number),
+            row.left?.kind ?? row.right?.kind, 31, false)
         }
         Text(row.left?.kind ?? row.right?.kind ?? '').fontFamily(this.codeFamily).fontSize(Fs.CAPTION).width(12)
+          .fontColor(this.signInk(row.left?.kind ?? row.right?.kind))
         this.DiffCode(row.left?.text ?? row.right?.text ?? '',
           row.left !== undefined ? this.tokensFor(row.id, 'l') : this.tokensFor(row.id, 'r'))
       }
@@ -511,9 +543,9 @@ export struct DesktopChangesPane {
                 .fontColor($r('sys.color.font_tertiary'))
             } else {
               Text(desktopChangesReviewCount(this.selectedFile()?.added ?? 0, true)).id('desktopReviewAddedCount')
-                .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_add_count'))
+                .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_state_success_primary'))
               Text(desktopChangesReviewCount(this.selectedFile()?.deleted ?? 0, false)).id('desktopReviewDeletedCount')
-                .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_diff_delete_count'))
+                .fontSize(Fs.CAPTION).fontFamily(this.codeFamily).fontColor($r('app.color.desktop_state_error_primary'))
             }
           }
         }
@@ -627,6 +659,7 @@ export struct DesktopChangesPane {
             }, (row: DesktopDiffRow): string => `${this.selected}:${this.split}:${row.id}:${this.tokenEpoch}`)
           }
           .width(this.wrap ? this.viewport : Math.max(this.viewport, this.lineWidth)).height('100%')
+            .padding({ bottom: 16 })
         }
         .fadingEdge(true)
         .width('100%').layoutWeight(1).align(Alignment.TopStart).scrollable(ScrollDirection.Horizontal)

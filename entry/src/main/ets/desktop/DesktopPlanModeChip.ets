@@ -4,6 +4,7 @@ import { desktopMenuOptions } from './DesktopMenuOptions';
 import { motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopPlanModeChip {
@@ -78,13 +79,15 @@ export struct DesktopPlanModeChip {
           Image(!this.locked && !this.leaving && (this.hovered || this.focused) ?
             $r('app.media.dsh_plan_mode_close') : $r('app.media.dsh_plan_mode_icon'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          // `.chip` 行高 20px（PlanModeControl.module.css:22），13/20/500。
+            .fillColor($r('app.color.desktop_state_business_primary'))
+          // `.chip` 行高 20px（PlanModeControl.module.css:22），13/20/500；
+          // 前景 state-business-primary，底色 state-business-tertiary 实底（PlanModeControl.module.css:18-34）。
           Text($r('app.string.desktop_plan_mode_label')).fontSize(Fs.COMPACT)
             .lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.brand')).accessibilityLevel('no')
+            .fontColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')
         }
       }.key('desktopComposerPlanExit').height(28).constraintSize({ minWidth: 34 }).borderRadius(Radius.S)
-        .padding({ left: 8, right: 8 }).focusOnTouch(false).enabled(!this.locked && !this.leaving)
+        .padding({ left: 8, right: 8 }).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.locked && !this.leaving)
         .backgroundColor(this.hovered && !this.locked && !this.leaving ?
           $r('app.color.desktop_plan_mode_hover') : $r('app.color.desktop_plan_mode_fill'))
         .opacity(this.locked || this.leaving ? 0.6 : 1)

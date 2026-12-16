@@ -166,7 +166,7 @@ const CHECKS = [
   },
   {
     id: 'wizard-actions',
-    message: 'DesktopPluginInstallDialog：向导动作钮统一高 32 / radius-md（.footAction），保留 cancel/hide/recover/retry/changeRegistry/another 语义；done 态整宽主钮 100%×40 radius-md',
+    message: 'DesktopPluginInstallDialog：向导动作钮统一高 32 / radius-md（.footAction），只保留 cancel/recover/changeRegistry/retry（无后台继续/安装另一个），retry 为 primary 变体；done 态整宽主钮 100%×40 radius-md',
     verify: (s) => {
       const buttons = block(s.install, 'private WizardButtons(');
       const wide = block(s.install, 'private DoneWide(');
@@ -175,11 +175,11 @@ const CHECKS = [
         'key(\'desktopPluginInstallRecover\')',
         'key(\'desktopPluginInstallCancel\')',
         '.enabled(this.installer.canCancel())',
-        'key(\'desktopPluginInstallHide\')',
-        'key(\'desktopPluginInstallAnother\')',
         'key(\'desktopPluginInstallChangeRegistry\')',
-        'key(\'desktopPluginInstallRetry\')'
-      ]) && button32 >= 5 && hasAll(wide, [
+        'key(\'desktopPluginInstallRetry\')',
+        "Button($r('app.string.desktop_plugin_install_retry_action'),\n        { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED })"
+      ]) && !buttons.includes('desktopPluginInstallHide') && !buttons.includes('desktopPluginInstallAnother') &&
+        button32 >= 4 && hasAll(wide, [
         'this.installer.offersEnable()',
         'key(\'desktopPluginInstallEnable\').width(\'100%\').height(40).borderRadius(Radius.M)',
         'enabled(!this.installer.enabling)',

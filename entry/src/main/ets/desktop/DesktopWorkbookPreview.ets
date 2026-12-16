@@ -108,7 +108,7 @@ export struct DesktopWorkbookPreview {
   private FeatureNotice() {
     Row({ space: 8 }) {
       Image($r('app.media.dsh_quota_warning_outline')).width(16).height(16).supportSvg2(true)
-        .fillColor($r('app.color.desktop_state_warn_primary'))
+        .fillColor($r('app.color.desktop_state_warn_label'))
         .margin({ top: 2 }).accessibilityLevel('no')
       Text($r('app.string.desktop_table_unsupported', this.features())).fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')

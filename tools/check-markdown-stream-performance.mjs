@@ -125,7 +125,8 @@ function baseProbe(Probe) {
     plainTextBlockCache: new WeakMap(), blockKeyMemo: new WeakMap(), blockStamps: new Map(),
     previewLinkFocusScope: '', previewLinkGeneration: 0, streaming: true,
     formulaLoads: new Map(), formulaForeground: undefined, formulas: undefined,
-    inlineGeometryGeneration: 0, inlineGeometryTimers: new Map(), inlineDragAreas: undefined,
+    inlineGeometryGeneration: 0, inlineGeometryTimers: new Map(), inlineGeometrySpans: new Map(),
+    inlineDragAreas: undefined,
     mentionMenu: undefined, mentionMenuSerial: 0, pendingMentionAction: undefined
   });
   return p;

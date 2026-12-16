@@ -824,9 +824,10 @@ export struct DesktopPluginSettings {
         Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         if (namespace === SUBAGENT_SETTINGS) { this.LimitHelp(field, label) }
         if (hint !== undefined && this.overridden(namespace, field)) {
+          // WebUI 字段覆写标签用 Tag tone="neutral"（Tag.module.css:7 药丸 999px；settings-form/fields.tsx:82）。
           Text($r('app.string.desktop_shell_settings_overridden')).key('pluginSettingOverridden-' + field)
             .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))
-            .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(Radius.XS)
+            .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(Radius.PILL)
         }
         Blank()
         if (this.overridden(namespace, field)) {
@@ -950,9 +951,12 @@ export struct DesktopPluginSettings {
       if (this.providerFailure) {
         Row({ space: 8 }) {
           Text($r('app.string.desktop_web_provider_read_failed')).key('pluginSettingProviderFailure-' + field)
-            .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).layoutWeight(1)
-          Button($r('app.string.desktop_web_provider_retry'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('pluginSettingProviderRetry-' + field).height(30).fontSize(Fs.COMPACT)
+            .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+          Button($r('app.string.desktop_web_provider_retry'),
+            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
+            .key('pluginSettingProviderRetry-' + field).height(28).padding({ left: 10, right: 10 })
+            .borderRadius(Radius.S).fontSize(Fs.CAPTION)
+            .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(!this.saving)
             .onClick((): void => { this.readProviders(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
@@ -970,9 +974,10 @@ export struct DesktopPluginSettings {
         Text($r('app.string.desktop_web_billing')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability)) {
           Text($r('app.string.desktop_web_billing_override', this.billingOverrideFields(capability)))
+            // WebUI 用 Tag tone="neutral"（WebSearchCard.tsx:240-243；Tag.module.css:7 药丸 999px）。
             .key('pluginSettingBillingOverride-' + capability).fontSize(Fs.CAPTION).layoutWeight(1)
             .fontColor($r('sys.color.font_secondary')).padding({ left: 7, right: 7, top: 3, bottom: 3 })
-            .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.XS)
+            .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.PILL)
         }
       }.width('100%')
       Row({ space: 8 }) {

@@ -196,7 +196,8 @@ export struct DesktopModelProviderRemoval {
 
   @Builder
   private Confirmation(target: DesktopModelProviderRemovalTarget, host?: DesktopHostActions) {
-    Column({ space: 16 }) {
+    // Modal.module.css:33-43,70-76,133-151：header 22/24/12，header→正文 +8，正文→footer 20，整体底 24。
+    Column() {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_model_provider_removal_title', target.label))
           .fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: WebUI 弹窗标题 16/24
@@ -210,21 +211,23 @@ export struct DesktopModelProviderRemoval {
           .enabled(!this.busy).onClick((): void => { this.cancel(); })
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; })
           .hoverEffect(HoverEffect.None)
-      }.width('100%')
-      Text(target.managedRef ? $r('app.string.desktop_model_provider_removal_description_with_key', target.label) :
-        $r('app.string.desktop_model_provider_removal_description', target.label))
-        .fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
-      if (this.problem !== '' || host === undefined) {
-        // WebUI `.error`（ModelsSection.module.css:1186）：12/18、state-error-primary。
-        Text(host === undefined ? $r('app.string.desktop_model_provider_removal_unavailable') : this.problem)
-          .key('desktopModelProviderRemovalError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
-          .fontColor($r('app.color.desktop_state_error_primary'))
-          .width('100%')
-        if (this.transaction.removedCredential()) {
-          Text($r('app.string.desktop_model_provider_removal_partial')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 提示文字 12/18（W:ModelsSection.module.css:22-41）
-            .fontColor($r('sys.color.font_secondary')).width('100%')
+      }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
+      Column({ space: 8 }) {
+        Text(target.managedRef ? $r('app.string.desktop_model_provider_removal_description_with_key', target.label) :
+          $r('app.string.desktop_model_provider_removal_description', target.label))
+          .fontSize(Fs.SECONDARY).lineHeight(22).width('100%')
+        if (this.problem !== '' || host === undefined) {
+          // WebUI `.error`（ModelsSection.module.css:1186）：12/18、state-error-primary。
+          Text(host === undefined ? $r('app.string.desktop_model_provider_removal_unavailable') : this.problem)
+            .key('desktopModelProviderRemovalError').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI `.error` 12/18（W:ModelsSection.module.css:1186）
+            .fontColor($r('app.color.desktop_state_error_primary'))
+            .width('100%')
+          if (this.transaction.removedCredential()) {
+            Text($r('app.string.desktop_model_provider_removal_partial')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI 提示文字 12/18（W:ModelsSection.module.css:22-41）
+              .fontColor($r('sys.color.font_secondary')).width('100%')
+          }
         }
-      }
+      }.width('100%').padding({ left: 24, right: 24, top: 8 })
       Row({ space: 8 }) {
         Button($r('app.string.desktop_model_provider_removal_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopModelProviderRemovalCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
@@ -240,8 +243,8 @@ export struct DesktopModelProviderRemoval {
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_state_error_primary') })
           .onHover((hovered: boolean): void => { this.confirmHovered = hovered; })
           .enabled(!this.busy && host !== undefined).onClick((): void => { this.confirm(target, host); })
-      }.width('100%').justifyContent(FlexAlign.End)
-    }.key('desktopModelProviderRemovalDialog').width('100%').padding(24)
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 24 })
+    }.key('desktopModelProviderRemovalDialog').width('100%')
       .onKeyEvent((event: KeyEvent): boolean => {
         if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
         event.stopPropagation();

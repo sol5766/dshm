@@ -228,14 +228,17 @@ export struct DesktopCordisControl {
   @Builder
   private Action(label: Resource, key: string, disabled: boolean, action: () => void, icon?: Resource,
     compatibility: boolean = false, iconWidth: number = 14) {
+    // WebUI 行内动作钮 .actionButton（CordisPanel.module.css:320-328）为 999px 圆钮。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       if (icon !== undefined) {
-        Image(icon).width(iconWidth).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        // WebUI .actionButton 行内图标统一 currentColor = label-tertiary（CordisPanel.module.css:331）。
+        Image(icon).width(iconWidth).height(14).fillColor($r('app.color.desktop_surface_label_tertiary'))
+          .supportSvg2(true).draggable(false).accessibilityLevel('no')
       } else {
         Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       }
     }
-      .key(key).fontSize(Fs.CAPTION).height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.XS)
+      .key(key).fontSize(Fs.CAPTION).height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
       .focusOnTouch(false).accessibilityText(label)
       .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
         .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
@@ -256,6 +259,7 @@ export struct DesktopCordisControl {
       if (row.packages.length > 1) {
         Row({ space: 6 }) {
           Text($r('app.string.desktop_cordis_version')).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+          // radius-xs-exempt: WebUI 版本下拉 select 为 7px 圆角（CordisPanel.module.css:238-244 `.versionPicker select`）。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 6 }) {
               Text(this.selected(row)?.id ?? '').fontSize(Fs.CAPTION).maxLines(1)
@@ -263,7 +267,7 @@ export struct DesktopCordisControl {
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
             }
           }
-          .key('desktopCordisVersions-' + row.id).height(28).borderRadius(Radius.XS)
+          .key('desktopCordisVersions-' + row.id).height(28).borderRadius(7) // token-exempt: WebUI 版本下拉 select 固定 7px（CordisPanel.module.css:244）
           .enabled(!row.approval && !this.pending.has(row.id))
           .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         }

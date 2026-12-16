@@ -23,6 +23,7 @@ import type {
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 @Component
 struct DesktopShortcutReference {
@@ -380,16 +381,13 @@ struct DesktopShortcutReference {
   }
 
   private referenceKey(event: KeyEvent): boolean {
+    // 无修饰 Escape 与 WebUI Modal 一致：确认态先退确认、录制中先退出录制、否则关闭速查；busy 时不关闭。
+    if (desktopDialogEscapeClose(event, (): void => { this.dismiss(); })) { return true; }
     // 录制中由录制器独占按键，独立轨迹不参与，避免与录制互相串味。
     if (this.editing.length > 0) { return false; }
     // 打开速查的绑定；被占用（与其它命令冲突）的绑定不生效，也不参与关闭。
     const opener = this.rows.find((row: DesktopShortcutRow): boolean => row.id === DesktopShortcut.REFERENCE);
     if (event.type === KeyType.Down) {
-      // 仅无修饰 Esc 关闭对话；带修饰的 Esc 不是取消。
-      if (event.keyCode === KeyCode.KEYCODE_ESCAPE && desktopShortcutPlainEscape(event)) {
-        this.dismiss();
-        return true;
-      }
       // 先让轨迹记下按下。双主键在第二枚主键按下时已经完整：上游 registry 也是在完整组合
       // 到达时关闭当前速查，所以这里同步比对；单主键仍在松开时判定，时机不变。
       const chord: DesktopShortcutKey = this.chords.keyFor(event);
@@ -645,7 +643,9 @@ struct DesktopShortcutReference {
       }
     }.key('desktopShortcutReference').height(this.resetReview !== undefined ? 154 : '100%').width('100%')
       // E2 D-M5：弹层本身不再统一内距，各段自带（Reference.module.css:54-98 .dialog 的 0 padding）。
-      .onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))
+      .accessibilityRole(AccessibilityRoleType.DIALOG)
+      .accessibilityText(this.resetReview !== undefined ? this.text('reset-title') : this.text('title'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))
   }
 }
 

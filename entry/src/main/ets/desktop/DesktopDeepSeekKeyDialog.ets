@@ -20,6 +20,7 @@ export struct DesktopDeepSeekKeyDialog {
   @State private revealed: boolean = false;
   @State private busy: boolean = false;
   @State private inputFocused: boolean = false;
+  @State private revealHovered: boolean = false;
   @State private helpOpen: boolean = false;
   @State private failure: ResourceStr = '';
   private active: boolean = false;
@@ -136,9 +137,12 @@ export struct DesktopDeepSeekKeyDialog {
         TextInput({ text: this.draft, placeholder: $r('app.string.desktop_deepseek_setup_key_placeholder') })
           .key('desktopDeepSeekKeyInput').type(this.revealed ? InputType.Normal : InputType.Password)
           .showPasswordIcon(false).enableAutoFill(false).defaultFocus(true).enabled(!this.busy)
-          .width('100%').height(32).fontSize(Fs.SECONDARY).backgroundColor($r('app.color.workspace_panel'))
-          .border({ width: 0.5, color: this.inputFocused ? $r('sys.color.brand') : $r('sys.color.comp_divider') })
-          .borderRadius(Radius.S).onFocus((): void => { this.inputFocused = true; })
+          .width('100%').height(32).fontSize(Fs.SECONDARY).backgroundColor($r('app.color.desktop_surface_layer1'))
+          .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
+          // ModelsSection.module.css:1065-1089 `.input`：0.5px border-l4 / radius-md(12) / bg-layer-1；:focus 换 state-business-primary。
+          .border({ width: 0.5, color: this.inputFocused ? $r('app.color.desktop_state_business_primary') :
+            $r('app.color.desktop_hairline_l4') })
+          .borderRadius(Radius.M).onFocus((): void => { this.inputFocused = true; })
           .onBlur((): void => { this.inputFocused = false; })
           .padding({ left: 10, right: this.draft.length > 0 && !this.busy ? 40 : 10 })
           .accessibilityText($r('app.string.desktop_deepseek_key_label'))
@@ -152,10 +156,15 @@ export struct DesktopDeepSeekKeyDialog {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.revealed ? $r('app.media.dsh_secret_eye_off') : $r('app.media.dsh_secret_eye'))
               .width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-          }.key('desktopDeepSeekKeyReveal').width(32).height(30).padding(0).borderRadius(Radius.S)
+              .fillColor(this.revealHovered ? $r('app.color.desktop_surface_label_primary') :
+                $r('app.color.desktop_surface_label_secondary'))
+          }.key('desktopDeepSeekKeyReveal').width(32).height(32).padding(0).borderRadius(Radius.M)
+            // ModelsSection.module.css:1136-1155 `.keyToggle`：32 宽 / radius-md(12) / label-secondary，hover 换 label-primary。
+            .backgroundColor(this.revealHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilityText(this.revealed ? $r('app.string.desktop_deepseek_setup_key_hide') :
               $r('app.string.desktop_deepseek_setup_key_reveal')).accessibilitySelected(this.revealed)
-            .onClick((): void => { this.revealed = !this.revealed; }).hoverEffect(HoverEffect.Auto)
+            .onHover((hovered: boolean): void => { this.revealHovered = hovered; })
+            .onClick((): void => { this.revealed = !this.revealed; }).hoverEffect(HoverEffect.None)
         }
       }.width('100%')
       if (this.validation() !== '' || this.failure !== '') {

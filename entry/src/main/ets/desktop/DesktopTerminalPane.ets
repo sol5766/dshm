@@ -5,6 +5,7 @@ import { inputMethod } from '@kit.IMEKit';
 import { KeyCode, pointer } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { dialogMaterial, openExternalUrl, motionDuration } from 'platform';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { DesktopHostActions } from './DesktopHostActions';
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopTerminalCloseConfirmation, DesktopTerminalGuide } from './DesktopTerminalChrome';
@@ -119,17 +120,28 @@ function terminalImeAnchor(column: number, row: number, columns: number, rows: n
 }
 
 /**
- * 一行的绘制签名：任一字形、颜色或装饰变化都让签名改变，从而只重画这一行。
+ * 行级脏检查：与上一帧同一行逐字段比较像素相关字段，等价于旧的行签名字符串，
+ * 但不再逐 cell 拼接/分配字符串。终端模拟器每帧为每行生成全新的 cell 数组与对象，
+ * 因此保留上一帧的数组引用不会被后续帧原地改写。
  * 只比较像素相关字段，不掺入 time / revision 之类每帧都会变的输入。
  */
-function terminalRowSignature(cells: TerminalCellPaint[]): string {
-  let signature: string = '';
-  for (const cell of cells) {
-    signature += `${cell.column},${cell.cells},${cell.text},${cell.foreground},${cell.background},` +
-      `${cell.foregroundRgb},${cell.backgroundRgb},${cell.dim ? 1 : 0},${cell.glyph},${cell.underlineStyle},` +
-      `${cell.overline ? 1 : 0},${cell.strike ? 1 : 0},${cell.foregroundIsRgb ? 1 : 0};`;
+function terminalRowMatches(previous: TerminalCellPaint[] | undefined, cells: TerminalCellPaint[]): boolean {
+  if (previous === undefined || previous.length !== cells.length) { return false; }
+  for (let index = 0; index < cells.length; index++) {
+    const before = previous[index];
+    const after = cells[index];
+    if (before === after) { continue; }
+    if (before === undefined || after === undefined) { return false; }
+    if (before.column !== after.column || before.cells !== after.cells || before.text !== after.text ||
+      before.foreground !== after.foreground || before.background !== after.background ||
+      before.foregroundRgb !== after.foregroundRgb || before.backgroundRgb !== after.backgroundRgb ||
+      before.dim !== after.dim || before.glyph !== after.glyph || before.underlineStyle !== after.underlineStyle ||
+      before.overline !== after.overline || before.strike !== after.strike ||
+      before.foregroundIsRgb !== after.foregroundIsRgb) {
+      return false;
+    }
   }
-  return signature;
+  return true;
 }
 
 @Component
@@ -205,8 +217,8 @@ export struct DesktopTerminalPane {
   private client?: DesktopTerminalClient;
   private frame?: TerminalPaintFrame;
   private active: boolean = false;
-  /** 行级脏检查：上一帧每行的绘制签名与整屏重画的判据（见 draw()）。 */
-  private paintedRows: string[] = [];
+  /** 行级脏检查：上一帧每行的 cell 引用与整屏重画的判据（见 draw()）。 */
+  private paintedCells: TerminalCellPaint[][] = [];
   private paintedState: string = '';
   private measured: boolean = false;
   private canvasWidth: number = 0;
@@ -906,12 +918,23 @@ export struct DesktopTerminalPane {
       Row({ space: 8 }) {
         Button($r('app.string.desktop_terminal_link_cancel'), { buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopTerminalLinkCancel').height(36).borderRadius(Radius.S).defaultFocus(true)
+          .accessibilityText($r('app.string.desktop_terminal_link_cancel'))
           .onClick((): void => { this.dismissTerminalLink(); }).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_terminal_link_open'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopTerminalLinkOpen').height(36).borderRadius(Radius.S)
           .onClick((): void => { this.confirmTerminalLink(request); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopTerminalLinkConfirmDialog').width('100%').padding(24).alignItems(HorizontalAlign.Start)
+      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .accessibilityText($r('app.string.desktop_terminal_link_title'))
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.terminalLinkEscape(event, request))
+  }
+
+  private terminalLinkEscape(event: KeyEvent, request: TerminalLinkPress): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (this.linkDialog !== request) { return; }
+      this.dismissTerminalLink();
+    });
   }
 
   private async requestTerminalLink(request: TerminalLinkPress): Promise<void> {
@@ -1391,7 +1414,7 @@ export struct DesktopTerminalPane {
     if (frame === undefined) {
       this.syncScrollback();
       this.setCursorPaint(undefined);
-      this.paintedRows = [];
+      this.paintedCells = [];
       this.paintedState = '';
       return;
     }
@@ -1421,16 +1444,16 @@ export struct DesktopTerminalPane {
       canvas.fillStyle = paper;
       canvas.fillRect(0, 0, this.canvasWidth, this.canvasHeight);
     }
-    const painted: string[] = [];
+    const painted: TerminalCellPaint[][] = [];
     let rangeIndex = 0;
     for (let row = 0; row < frame.rows.length; row++) {
       const y = INSET + row * lineHeight;
       if (y >= this.canvasHeight) {
         break;
       }
-      const signature: string = terminalRowSignature(frame.rows[row]);
-      painted.push(signature);
-      if (!full && this.paintedRows[row] === signature) {
+      const cells = frame.rows[row];
+      painted.push(cells);
+      if (!full && terminalRowMatches(this.paintedCells[row], cells)) {
         continue;
       }
       if (!full) {
@@ -1492,7 +1515,7 @@ export struct DesktopTerminalPane {
         if (dimmed) { canvas.globalAlpha = 1.0; }
       }
     }
-    this.paintedRows = painted;
+    this.paintedCells = painted;
     this.paintedState = paintState;
     this.updateCursorPaint(frame, ranges, ink, paper, themeInk, highlight, lineHeight);
   }

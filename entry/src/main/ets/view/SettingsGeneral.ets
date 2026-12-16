@@ -135,6 +135,16 @@ export struct SettingsGeneral {
   private stopGeneralHostPreferences?: () => void;
   private permissionReloadTimer: number = -1;
   private toggleReloadTimer: number = -1;
+  // 【性能】策展视图缓存：build() 里主循环 / 显示分组 / 交互分组多次调用 otherGroups()、themeItems()、
+  // languageItems()，此前每次都全量 flatMap / filter。失效键：groups 引用、desktopShortcuts、
+  // codingTools.available（三者任一变化重建；本组件不原地改写 groups）。
+  private curatedSource?: SettingGroup[] = undefined;
+  private curatedShortcuts: boolean = false;
+  private curatedCodingTools: boolean = false;
+  private curatedValid: boolean = false;
+  private curatedOtherGroups: SettingGroup[] = [];
+  private curatedThemeItems: SettingItem[] = [];
+  private curatedLanguageItems: SettingItem[] = [];
 
   aboutToAppear(): void {
     this.active = true;
@@ -365,17 +375,48 @@ export struct SettingsGeneral {
     }
   }
 
+  /** 输入（groups 引用 / desktopShortcuts / codingTools.available）未变时复用策展结果。 */
+  private syncCuratedGroups(): void {
+    if (this.curatedValid && this.curatedSource === this.groups &&
+      this.curatedShortcuts === this.desktopShortcuts &&
+      this.curatedCodingTools === this.codingTools.available) {
+      return;
+    }
+    this.curatedValid = true;
+    this.curatedSource = this.groups;
+    this.curatedShortcuts = this.desktopShortcuts;
+    this.curatedCodingTools = this.codingTools.available;
+    const shortcuts: boolean = this.desktopShortcuts;
+    const codingTools: boolean = this.codingTools.available;
+    this.curatedThemeItems = shortcuts ? this.groups.flatMap((group: SettingGroup): SettingItem[] =>
+      group.items.filter((item: SettingItem): boolean => item.key.startsWith(DESKTOP_THEME_NS + '.'))) : [];
+    this.curatedLanguageItems = shortcuts ? this.groups.flatMap((group: SettingGroup): SettingItem[] =>
+      group.items.filter((item: SettingItem): boolean => isDesktopLanguagePreference(item.key))) : [];
+    const hasTheme: boolean = this.curatedThemeItems.length > 0;
+    const hasLanguage: boolean = hasDesktopLanguagePreference(this.curatedLanguageItems);
+    if (!shortcuts && !hasTheme && !codingTools) {
+      this.curatedOtherGroups = this.groups;
+      return;
+    }
+    this.curatedOtherGroups = this.groups.map((group: SettingGroup): SettingGroup => ({ title: group.title,
+      items: group.items.filter((item: SettingItem): boolean =>
+        (!hasTheme || (!item.key.startsWith(DESKTOP_THEME_NS + '.') && item.key !== 'local.themeMode')) &&
+        (!hasLanguage || item.key !== DESKTOP_LANGUAGE_PREFERENCE_KEY) &&
+        (!codingTools || item.key !== 'ui-settings.enabled') &&
+        (!shortcuts || (item.key !== 'permission.defaultPreset' && item.key !== 'session-log-deepseek.enabled' &&
+          item.key !== RECOMMENDATIONS_KEY)))
+    })).filter((group: SettingGroup): boolean => group.items.length > 0);
+  }
+
   private themeItems(): SettingItem[] {
-    if (!this.desktopShortcuts) { return []; }
-    return this.groups.flatMap((group: SettingGroup): SettingItem[] =>
-      group.items.filter((item: SettingItem): boolean => item.key.startsWith(DESKTOP_THEME_NS + '.')));
+    this.syncCuratedGroups();
+    return this.curatedThemeItems;
   }
 
   /** 通用页首行「语言」的候选（宿主投影出 `locale.preference` 才有） */
   private languageItems(): SettingItem[] {
-    if (!this.desktopShortcuts) { return []; }
-    return this.groups.flatMap((group: SettingGroup): SettingItem[] =>
-      group.items.filter((item: SettingItem): boolean => isDesktopLanguagePreference(item.key)));
+    this.syncCuratedGroups();
+    return this.curatedLanguageItems;
   }
 
   /**
@@ -430,17 +471,8 @@ export struct SettingsGeneral {
   }
 
   private otherGroups(): SettingGroup[] {
-    const hasTheme = this.themeItems().length > 0;
-    const hasLanguage = this.languageAvailable();
-    if (!this.desktopShortcuts && !hasTheme && !this.codingTools.available) { return this.groups; }
-    return this.groups.map((group: SettingGroup): SettingGroup => ({ title: group.title,
-      items: group.items.filter((item: SettingItem): boolean =>
-        (!hasTheme || (!item.key.startsWith(DESKTOP_THEME_NS + '.') && item.key !== 'local.themeMode')) &&
-        (!hasLanguage || item.key !== DESKTOP_LANGUAGE_PREFERENCE_KEY) &&
-        (!this.codingTools.available || item.key !== 'ui-settings.enabled') &&
-        (!this.desktopShortcuts || (item.key !== 'permission.defaultPreset' && item.key !== 'session-log-deepseek.enabled' &&
-          item.key !== RECOMMENDATIONS_KEY)))
-    })).filter((group: SettingGroup): boolean => group.items.length > 0);
+    this.syncCuratedGroups();
+    return this.curatedOtherGroups;
   }
 
   private usesTranscriptRows(group: SettingGroup): boolean {

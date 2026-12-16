@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 @Component
 export struct DesktopPresetViewer {
@@ -32,6 +33,7 @@ export struct DesktopPresetViewer {
           .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .accessibilityText($r('app.string.a11y_close_preset_viewer')).onClick(this.onClose)
           .onHover((hovered: boolean): void => { this.closeHovered = hovered; }).hoverEffect(HoverEffect.None)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%')
       Scroll() {
         Text(this.yaml).key('desktopPresetViewerYaml').fontFamily(this.codeFamily).fontSize(12.5).lineHeight(18.75)
@@ -48,6 +50,7 @@ export struct DesktopPresetViewer {
           .key('desktopPresetViewerClose').height(36).padding({ left: 14, right: 14 }).fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_primary')).borderRadius(Radius.M).defaultFocus(true)
           .border({ width: 0.5, color: $r('app.color.workspace_border') }).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%').justifyContent(FlexAlign.End)
     }.key('desktopPresetViewer').width('100%').padding(24)
       .onKeyEvent((event: KeyEvent): boolean => {

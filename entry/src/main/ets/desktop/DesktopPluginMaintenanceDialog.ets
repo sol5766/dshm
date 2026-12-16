@@ -3,45 +3,123 @@ import { DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { Fs, Radius } from 'appstate';
 
+type MaintenanceTone = 'neutral' | 'info' | 'success' | 'warn' | 'error';
+
+interface MaintenanceOutcome {
+  tone: MaintenanceTone;
+  title: ResourceStr;
+  detail: ResourceStr;
+}
+
 @Component
 export struct DesktopPluginMaintenanceDialog {
   @ObjectLink model: DesktopPluginMaintenance;
   @Prop codeFamily: string = 'monospace';
+  /** Where the update installs from (WebUI versions.tsx:48-51 sourceName). */
+  @Prop sourceName: string = '';
   onConfirm: () => void = (): void => {};
   onClose: () => void = (): void => {};
   @State private showOutput: boolean = false;
 
-  private stepLabel(): Resource {
-    switch (this.model.step) {
-      case 'checking': return $r('app.string.desktop_plugin_maintenance_checking');
-      case 'removing': return $r('app.string.desktop_plugin_maintenance_removing');
-      case 'installing': return $r('app.string.desktop_plugin_maintenance_installing');
-      case 'restoring': return $r('app.string.desktop_plugin_maintenance_restoring');
-      default: return $r('app.string.desktop_plugin_maintenance_waiting');
+  /** WebUI versions.tsx:318-351: the Host announces each step as it starts; an answer implies earlier ones. */
+  private steps(): string[] {
+    const implied = new Set<string>(['checking']);
+    const current = this.model.step;
+    if (current === 'removing' || current === 'installing' || current === 'restoring') { implied.add('removing'); }
+    if (current === 'installing' || current === 'restoring') { implied.add('installing'); }
+    if (current === 'restoring' || this.model.restoreReported || this.model.resultStep === 'install' && this.model.restore !== '') {
+      implied.add('restoring');
     }
+    const order: string[] = ['checking', 'removing', 'installing', 'restoring'];
+    return order.filter((step: string): boolean => implied.has(step));
   }
 
-  private resultLabel(): Resource {
-    if (this.model.connectionLost) { return $r('app.string.desktop_plugin_maintenance_unknown'); }
-    if (this.model.application === 'applied') { return $r('app.string.desktop_plugin_maintenance_done'); }
-    if (this.model.application === 'restart-required') { return $r('app.string.desktop_plugin_maintenance_restart'); }
-    if (this.model.resultStep === 'check') { return $r('app.string.desktop_plugin_compatibility_update_refused'); }
-    if (this.model.resultStep === 'remove') { return $r('app.string.desktop_plugin_compatibility_update_removal_failed'); }
-    if (this.model.resultStep === 'install' && !this.model.restoreReported &&
-      (this.model.application === 'failed' || this.model.application === 'cancelled')) {
-      return $r('app.string.desktop_plugin_compatibility_update_previous_kept', this.model.fromVersion);
+  private stepState(step: string, last: boolean): string {
+    const result = this.model.phase === 'done';
+    if (!result) { return last ? 'running' : 'done'; }
+    if (this.model.connectionLost) { return last ? 'unknown' : 'done'; }
+    if (step === 'checking') { return this.model.resultStep === 'check' ? 'failed' : 'done'; }
+    if (step === 'removing') { return this.model.resultStep === 'remove' ? 'failed' : 'done'; }
+    const failed = this.model.application === 'failed' || this.model.application === 'cancelled';
+    if (step === 'installing') { return failed ? 'failed' : 'done'; }
+    if (this.model.restore !== '' && this.model.restore !== 'applied' && this.model.restore !== 'restart-required') {
+      return 'failed';
     }
+    return 'done';
+  }
+
+  private stepLabel(step: string): ResourceStr {
+    if (step === 'checking') { return $r('app.string.desktop_plugin_maintenance_step_checking', this.model.toVersion); }
+    if (step === 'removing') { return $r('app.string.desktop_plugin_maintenance_step_removing', this.model.fromVersion); }
+    if (step === 'installing') {
+      const catalog = this.model.catalog;
+      const fallback = catalog !== undefined ? (catalog.targetSpec || catalog.fromSource) : '';
+      return $r('app.string.desktop_plugin_maintenance_step_installing',
+        this.sourceName || fallback || this.model.toVersion, this.model.toVersion);
+    }
+    return $r('app.string.desktop_plugin_maintenance_step_restoring', this.model.fromVersion);
+  }
+
+  private failureReason(): ResourceStr {
+    if (this.model.problem) { return this.model.problem; }
+    if (this.model.problemFallback !== undefined) { return this.model.problemFallback; }
     return $r('app.string.desktop_plugin_maintenance_failed');
   }
 
-  private restoreLabel(): Resource {
-    if (this.model.restore === 'applied') {
-      return $r('app.string.desktop_plugin_compatibility_update_previous_restored', this.model.fromVersion);
+  private outcome(): MaintenanceOutcome {
+    const error: MaintenanceTone = 'error';
+    if (this.model.connectionLost) {
+      return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_lost'),
+        detail: $r('app.string.desktop_plugin_maintenance_update_lost_detail', this.model.problem || this.model.title) };
     }
-    if (this.model.restore === 'restart-required') {
-      return $r('app.string.desktop_plugin_compatibility_update_previous_restart', this.model.fromVersion);
+    if (this.model.resultStep === 'check') {
+      return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_refused', this.model.toVersion),
+        detail: this.failureReason() };
     }
-    return $r('app.string.desktop_plugin_maintenance_restore_failed');
+    if (this.model.resultStep === 'remove') {
+      return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_remove_failed', this.model.fromVersion),
+        detail: this.failureReason() };
+    }
+    const failed = this.model.application === 'failed' || this.model.application === 'cancelled';
+    if (!failed) {
+      if (this.model.application === 'restart-required') {
+        return { tone: 'warn', title: $r('app.string.desktop_plugin_maintenance_update_restart', this.model.toVersion),
+          detail: $r('app.string.desktop_plugin_maintenance_restart') };
+      }
+      return { tone: 'success', title: $r('app.string.desktop_plugin_maintenance_update_done', this.model.toVersion),
+        detail: $r('app.string.desktop_plugin_maintenance_update_done_detail') };
+    }
+    if (!this.model.restoreReported) {
+      return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_kept', this.model.toVersion),
+        detail: $r('app.string.desktop_plugin_maintenance_update_kept_detail', this.model.fromVersion, this.failureReason()) };
+    }
+    if (this.model.restore === 'applied' || this.model.restore === 'restart-required') {
+      return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_restored', this.model.fromVersion),
+        detail: $r('app.string.desktop_plugin_maintenance_update_restored_detail', this.model.fromVersion, this.model.toVersion) };
+    }
+    return { tone: error, title: $r('app.string.desktop_plugin_maintenance_update_broken'),
+      detail: $r('app.string.desktop_plugin_maintenance_update_broken_detail', this.model.fromVersion, this.model.toVersion,
+        this.model.title) };
+  }
+
+  private toneBackground(tone: MaintenanceTone): Resource {
+    if (tone === 'error') { return $r('app.color.desktop_state_error_background'); }
+    if (tone === 'warn') { return $r('app.color.desktop_approval_warning_background'); }
+    return $r('app.color.workspace_selection');
+  }
+
+  private toneColor(tone: MaintenanceTone): Resource {
+    if (tone === 'error') { return $r('app.color.desktop_state_error_primary'); }
+    if (tone === 'warn') { return $r('app.color.desktop_state_warn_primary'); }
+    if (tone === 'success') { return $r('app.color.desktop_state_success_primary'); }
+    return $r('sys.color.font_secondary');
+  }
+
+  private toneIcon(tone: MaintenanceTone): Resource {
+    if (tone === 'error') { return $r('app.media.dsh_dock_close_danger'); }
+    if (tone === 'warn') { return $r('app.media.dsh_action_card_warning'); }
+    if (tone === 'success') { return $r('app.media.dsh_dock_check'); }
+    return $r('app.media.dsh_session_download');
   }
 
   @Builder
@@ -96,6 +174,55 @@ export struct DesktopPluginMaintenanceDialog {
   }
 
   @Builder
+  private UpdateOutcomes() {
+    Row({ space: 12 }) {
+      Stack() {
+        Image(this.toneIcon(this.outcome().tone)).width(14).height(14).supportSvg2(true).draggable(false)
+          .fillColor(this.toneColor(this.outcome().tone)).accessibilityLevel('no')
+      }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor(this.toneBackground(this.outcome().tone))
+      Column({ space: 2 }) {
+        Text(this.outcome().title).key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI parity lineHeight
+          .fontWeight(FontWeight.Medium).width('100%')
+        Text(this.outcome().detail).key('desktopPluginMaintenanceResultDetail').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
+          .fontColor($r('sys.color.font_secondary')).width('100%')
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(VerticalAlign.Top).key('desktopPluginMaintenanceOutcome')
+    if (this.model.compatibility !== undefined) {
+      DesktopPluginCompatibilityNotice({ problem: this.model.compatibility })
+    }
+  }
+
+  @Builder
+  private UpdateSteps() {
+    Column() {
+      ForEach(this.steps(), (step: string, index: number): void => {
+        Row({ space: 10 }) {
+          Stack() {
+            if (this.stepState(step, index === this.steps().length - 1) === 'running') {
+              LoadingProgress().width(12).height(12).accessibilityLevel('no')
+            } else if (this.stepState(step, index === this.steps().length - 1) === 'done') {
+              Image($r('app.media.dsh_dock_check')).width(12).height(12).supportSvg2(true).draggable(false)
+                .fillColor($r('app.color.desktop_state_success_primary')).accessibilityLevel('no')
+            } else if (this.stepState(step, index === this.steps().length - 1) === 'failed') {
+              Image($r('app.media.dsh_dock_close_danger')).width(12).height(12).supportSvg2(true).draggable(false)
+                .fillColor($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
+            }
+          }.width(20).height(20).borderRadius(Radius.PILL)
+            .backgroundColor(this.stepState(step, index === this.steps().length - 1) === 'done' ?
+              $r('app.color.workspace_selection') : this.stepState(step, index === this.steps().length - 1) === 'failed' ?
+                $r('app.color.desktop_state_error_background') : Color.Transparent)
+            .border({ width: this.stepState(step, index === this.steps().length - 1) === 'unknown' ? 0.5 : 0,
+              color: $r('app.color.workspace_border') })
+          Text(this.stepLabel(step)).key('desktopPluginMaintenanceStep-' + step)
+            .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateStep 13/20
+            .fontColor($r('sys.color.font_primary')).layoutWeight(1)
+        }.width('100%').alignItems(VerticalAlign.Center)
+      }, (step: string): string => step)
+    }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
+      .backgroundColor($r('app.color.workspace_panel'))
+  }
+
+  @Builder
   private UpdateDialog() {
     // WebUI `versions.tsx:415-484` 标准 `Modal`（`Modal.module.css:33-151`：header 22/24/12、title 16/24/500、
     // close 28×28 radius-sm、body margin-top 8 + 左右 24、footer 间隔 20 + 卡片底距 24）
@@ -117,7 +244,6 @@ export struct DesktopPluginMaintenanceDialog {
           .onClick((): void => { if (this.closeAllowed()) { this.onClose(); } }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Column({ space: 16 }) {
-        Text(this.model.title).width('100%').fontSize(Fs.SECONDARY).lineHeight(22)
         Row({ space: 16 }) {
           Text(this.model.fromVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
             .fontColor($r('sys.color.font_tertiary'))
@@ -135,35 +261,29 @@ export struct DesktopPluginMaintenanceDialog {
             Text(this.model.catalog.targetSpec).key('desktopPluginMaintenanceSourceTo')
               .fontSize(Fs.CAPTION).fontColor($r('sys.color.brand')).copyOption(CopyOptions.LocalDevice)
           }.key('desktopPluginMaintenanceSourceChange').width('100%').alignItems(HorizontalAlign.Start)
+        } else if (this.model.phase === 'confirm' && this.sourceName) {
+          Row({ space: 8 }) {
+            Text($r('app.string.desktop_plugin_maintenance_update_source')).fontSize(Fs.CAPTION)
+              .lineHeight(18).fontColor($r('sys.color.font_tertiary')) // token-exempt: WebUI parity lineHeight
+            Text(this.sourceName).key('desktopPluginMaintenanceUpdateSource').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
+              .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.LocalDevice)
+          }.key('desktopPluginMaintenanceUpdateSourceRow').width('100%').alignItems(VerticalAlign.Center)
         }
         if (this.model.phase === 'confirm') {
-          Text($r('app.string.desktop_plugin_maintenance_update_note'))
+          Text($r('app.string.desktop_plugin_maintenance_update_description', this.model.fromVersion, this.model.toVersion))
             .width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateText 13/20
             .fontColor($r('sys.color.font_secondary'))
         } else if (this.model.phase === 'running') {
-          Row({ space: 10 }) {
-            LoadingProgress().width(20).height(20).accessibilityLevel('no')
-            Text(this.stepLabel()).key('desktopPluginMaintenanceStep').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: .updateStep 13/20
-              .fontColor($r('sys.color.font_primary')).layoutWeight(1)
-          }.width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 }).borderRadius(Radius.M)
-            .backgroundColor($r('app.color.workspace_panel'))
+          this.UpdateSteps()
         } else if (this.model.phase === 'done') {
-          Text(this.resultLabel()).width('100%').key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY)
-          if (this.model.compatibility !== undefined) {
-            DesktopPluginCompatibilityNotice({ problem: this.model.compatibility })
-          } else if (this.model.problem) {
-            Text(this.model.problem).width('100%').fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .error 13/20
-              .fontColor($r('app.color.desktop_state_error_primary'))
-          }
-          if (this.model.restore) {
-            Text(this.restoreLabel())
-              .key('desktopPluginMaintenanceRestore').width('100%').fontSize(Fs.COMPACT)
-          }
+          this.UpdateOutcomes()
         }
         if (this.model.output) {
-          Button(this.showOutput ? $r('app.string.desktop_plugin_maintenance_hide_output') :
-            $r('app.string.desktop_plugin_maintenance_show_output'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          Button($r('app.string.desktop_plugin_maintenance_update_output'),
+            { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .key('desktopPluginMaintenanceOutputToggle')
             .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+            .accessibilitySelected(this.showOutput)
             .onClick((): void => { this.showOutput = !this.showOutput; }).hoverEffect(HoverEffect.Auto)
           if (this.showOutput) {
             Scroll() {
@@ -176,6 +296,9 @@ export struct DesktopPluginMaintenanceDialog {
             .fadingEdge(true)
           }
         }
+        if (this.model.phase === 'done') {
+          this.UpdateSteps()
+        }
       }.width('100%').padding({ left: 24, right: 24 }).margin({ top: 8 }).alignItems(HorizontalAlign.Start)
       Row({ space: 8 }) {
         Blank()
@@ -186,7 +309,8 @@ export struct DesktopPluginMaintenanceDialog {
             .key('desktopPluginMaintenanceUpdating').enabled(false).hoverEffect(HoverEffect.Auto)
         } else {
           Button(this.model.phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel') :
-            $r('app.string.desktop_plugin_maintenance_close'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            $r('app.string.desktop_plugin_maintenance_update_finish'), this.model.phase === 'confirm' ?
+            { buttonStyle: ButtonStyleMode.NORMAL } : { buttonStyle: ButtonStyleMode.EMPHASIZED })
             .key('desktopPluginMaintenanceClose').onClick(this.onClose).hoverEffect(HoverEffect.Auto)
           if (this.model.phase === 'confirm') {
             Button($r('app.string.desktop_plugin_maintenance_update_action'))

@@ -16,6 +16,7 @@ import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchFactory 
 import { Fs, HarmonyColor, Radius } from 'appstate';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 
 interface ScheduleRuleChoice {
@@ -78,6 +79,8 @@ struct ScheduleMenuChoiceRow {
   build() {
     MenuItem(this.Content).id(this.rowId).padding(0).enabled(this.rowEnabled)
       .selectIcon(true).selected(this.rowSelected)
+      // WebUI `Menu.module.css:235` 菜单行 `:focus-visible` + `focus.css:2-13` 2px business 内缩环。
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onChange((_selected: boolean): void => { if (this.rowEnabled) { this.onChoose(); } })
   }
 }
@@ -1310,6 +1313,18 @@ export struct DesktopSchedulePane {
     if (id >= 0) { this.getUIContext().getPromptAction().closeCustomDialog(id); }
   }
 
+  /**
+   * WebUI TaskDetail.tsx:463-469（删除确认 `onClose=dismissConfirm`）与
+   * TaskManagerPage.tsx:253,392-415（清理确认 `closeClearConfirm` 在 `clearing` 时不关闭）。
+   * 原生 `busy` 覆盖清理请求在途；关闭钮/取消仍走 closeConfirm，状态由 confirmId 归零防重复关闭。
+   */
+  private deleteDialogEscape(event: KeyEvent, row?: Object): boolean {
+    return desktopDialogEscapeClose(event, (): void => {
+      if (row === undefined && this.busy) { return; }
+      this.closeConfirm();
+    });
+  }
+
   private async deleteConfirmed(row?: Object): Promise<void> {
     if (row !== undefined) { await this.taskAction('delete', row); return; }
     const result = await this.invoke('schedule/deleteInactive');
@@ -1342,6 +1357,7 @@ export struct DesktopSchedulePane {
         }.key('desktopScheduleDeleteClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .backgroundColor(this.deleteCloseHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .accessibilityText($r('app.string.desktop_common_close'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.closeConfirm(); })
           .onHover((hovered: boolean): void => { this.deleteCloseHovered = hovered; })
           .hoverEffect(HoverEffect.None)
@@ -1387,6 +1403,7 @@ export struct DesktopSchedulePane {
       }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24 })
         .margin({ top: 20, bottom: 24 })
     }.key('desktopScheduleClearConfirm').width('100%').alignItems(HorizontalAlign.Start)
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.deleteDialogEscape(event, row))
   }
 
   /** WebUI Modal.module.css:14,40：卡片 `width:min(fixed,100%)`，遮罩左右各 24 → 视口 - 48。 */
@@ -1484,7 +1501,7 @@ export struct DesktopSchedulePane {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image(getString(row, 'status') === 'active' ? $r('app.media.dsh_dock_pause') : $r('app.media.dsh_dock_play'))
             .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopScheduleDetailToggle').width(28).height(28).padding(0).focusOnTouch(false)
+        }.key('desktopScheduleDetailToggle').width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText(getString(row, 'status') === 'active' ? $r('app.string.desktop_schedule_action_pause') :
             $r('app.string.desktop_schedule_action_resume'))
           .enabled(this.detailToggleEnabled(row)).onClick((): void => {
@@ -1492,7 +1509,7 @@ export struct DesktopSchedulePane {
           }).hoverEffect(HoverEffect.Auto)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-        }.key('desktopScheduleDetailMore').width(28).height(28).padding(0).focusOnTouch(false)
+        }.key('desktopScheduleDetailMore').width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
           .accessibilityText($r('app.string.desktop_schedule_task_options'))
           .bindMenu(this.DetailMore(row), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
       }
@@ -1500,7 +1517,7 @@ export struct DesktopSchedulePane {
       // （TaskDetail.tsx:355-357、CSS:671-677）。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
-      }.key('desktopScheduleCloseDetail').width(28).height(28).padding(0).focusOnTouch(false)
+      }.key('desktopScheduleCloseDetail').width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_schedule_close'))
         .enabled(!this.busy).onClick((): void => { this.closeDetail(); })
     }.margin({ right: -8 })
@@ -1546,6 +1563,8 @@ export struct DesktopSchedulePane {
     .width(17).height(12).padding(0).borderRadius(3)
       .accessibilityText(this.stepName(title, up))
       .enabled(!this.busy && this.stepFieldAllowed(field, up))
+      // WebUI `TaskManagerPage.module.css:859-860,907` 规则控件 `:focus-visible` + `focus.css:2-13` 2px 环。
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => { this.stepField(field, up ? 1 : -1); }).hoverEffect(HoverEffect.Auto)
   }
 
@@ -1596,6 +1615,7 @@ export struct DesktopSchedulePane {
         Button(this.presetTitle(), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopScheduleRulePicker')
           .enabled(!this.busy)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(PRESETS.map((row: SchedulePreset): MenuElement => {
             return { value: row.title, 'action': (): void => { this.choosePreset(row.id); } };
           }), desktopMenuOptions(Placement.BottomLeft))
@@ -1633,6 +1653,7 @@ export struct DesktopSchedulePane {
                   .fontSize(Fs.CAPTION).accessibilityText(WEEKDAYS[day - 1])
                   .accessibilitySelected(this.weekday.includes(day))
                   .enabled(!this.busy)
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
                   .onClick((): void => { this.toggleWeekday(day); }).hoverEffect(HoverEffect.Auto)
               }, (day: number): string => '' + day)
             }.width('100%').justifyContent(FlexAlign.End).padding({ top: 6, bottom: 6 })
@@ -1707,6 +1728,7 @@ export struct DesktopSchedulePane {
                 .border({ width: 0.5, color: $r('app.color.workspace_border') })
                 .accessibilityText(this.zone)
                 .enabled(!this.busy)
+                .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => {
                   this.zoneMenu = !this.zoneMenu;
                   this.zoneQuery = '';
@@ -1730,6 +1752,7 @@ export struct DesktopSchedulePane {
                           .backgroundColor(this.zone === zone ? $r('app.color.workspace_selection') : Color.Transparent)
                           .accessibilitySelected(this.zone === zone)
                           .enabled(!this.busy)
+                          .focusBox(desktopFocusBox()).focusOnTouch(false)
                           .onClick((): void => { this.chooseZone(zone); }).hoverEffect(HoverEffect.Auto)
                       }, (zone: string): string => zone)
                     }.width('100%').alignItems(HorizontalAlign.Start)
@@ -1755,6 +1778,7 @@ export struct DesktopSchedulePane {
           .key('desktopScheduleTargetPicker')
           .accessibilityText(this.targetTitle())
           .enabled(!this.busy)
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(this.TargetPickerMenu, desktopMenuOptions(Placement.BottomLeft))
         if (this.targetKind === 'session') {
           // 会话目标：WebUI 的 session 项就是「沿用当前会话」（:151、:178），本身没有会话清单；
@@ -1765,7 +1789,7 @@ export struct DesktopSchedulePane {
               Text(this.targetSessionLabel()).fontSize(Fs.SECONDARY)
             }
               .key('desktopScheduleSessionPicker')
-              .enabled(!this.busy)
+              .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
               .bindMenu(this.SessionPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           }
         } else {
@@ -1775,7 +1799,7 @@ export struct DesktopSchedulePane {
               Text(this.targetWorkspaceLabel()).fontSize(Fs.SECONDARY)
             }
             .key('desktopScheduleWorkspacePicker')
-            .enabled(!this.busy)
+            .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
             .bindMenu(this.WorkspacePickerMenu, desktopMenuOptions(Placement.BottomLeft))
           // 预设：有名单就给菜单（含「默认」= 不写 agentPreset），没有名单就保留原来的文本输入。
           // 本页目前没有预设表（DesktopWorkspace 不持有 AgentPresetRow），见交付报告。
@@ -1784,7 +1808,7 @@ export struct DesktopSchedulePane {
               Text(this.targetPresetLabel()).fontSize(Fs.SECONDARY)
             }
               .key('desktopSchedulePresetPicker')
-              .enabled(!this.busy)
+              .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
               .bindMenu(this.PresetPickerMenu, desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
           } else {
             TextInput({ text: this.preset, placeholder: $r('app.string.desktop_schedule_field_preset') })
@@ -1806,6 +1830,7 @@ export struct DesktopSchedulePane {
                 .id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1)
               Button($r('app.string.desktop_schedule_limit_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .id('desktopScheduleLimitRetry').height(24).fontSize(Fs.CAPTION)
+                .focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => { this.loadDeliveryLimits(); }).hoverEffect(HoverEffect.Auto)
             }.width('100%')
           } else if (this.limitSeconds > 0) {
@@ -1906,13 +1931,17 @@ export struct DesktopSchedulePane {
     Row({ space: 8 }) {
       // WebUI 的保存只在 dirty 时可点（TaskDetail.tsx:415-419），此前恒可点、非 dirty 时点了没副作用。
       Button($r('app.string.desktop_schedule_save')).key('desktopScheduleSave').height(32).fontSize(Fs.COMPACT)
-        .enabled(!this.busy && !this.conflict && this.hasDraftChanges()).onClick((): void => { this.save(); })
+        .enabled(!this.busy && !this.conflict && this.hasDraftChanges())
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.save(); })
       if (this.conflict) {
         Button($r('app.string.desktop_schedule_rebase'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
-          .key('desktopScheduleRebase').enabled(!this.busy).onClick((): void => { this.rebaseDraft(); }).hoverEffect(HoverEffect.Auto)
+          .key('desktopScheduleRebase').enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
+          .onClick((): void => { this.rebaseDraft(); }).hoverEffect(HoverEffect.Auto)
       }
       Button($r('app.string.desktop_schedule_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL }).height(32).fontSize(Fs.COMPACT)
-        .enabled(!this.busy).onClick((): void => { this.closeDetail(); }).hoverEffect(HoverEffect.Auto)
+        .enabled(!this.busy).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.closeDetail(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').justifyContent(FlexAlign.End).padding({ left: 24, right: 24, top: 20, bottom: 20 })
       .borderWidth({ top: 0.5 }).borderColor($r('app.color.workspace_border'))
   }
@@ -1933,7 +1962,9 @@ export struct DesktopSchedulePane {
             Text(formatTime(getString(record, 'deliveredAt') ?? '')).fontSize(Fs.SECONDARY).lineHeight(22)
               .fontWeight(FontWeight.Medium)
             if (getString(record, 'targetSessionId')) {
-              Button($r('app.string.desktop_schedule_open_session'), { buttonStyle: ButtonStyleMode.TEXTUAL }).onClick((): void => {
+              Button($r('app.string.desktop_schedule_open_session'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+                .focusBox(desktopFocusBox()).focusOnTouch(false)
+                .onClick((): void => {
                 this.onOpenSession(getString(record, 'targetSessionId') ?? '');
               }).hoverEffect(HoverEffect.Auto)
             }
@@ -1949,6 +1980,7 @@ export struct DesktopSchedulePane {
     }, (record: Object): string => getString(record, 'messageId') ?? '')
     if (this.nextBefore.length > 0) {
       Button($r('app.string.desktop_schedule_load_earlier'), { buttonStyle: ButtonStyleMode.TEXTUAL }).enabled(!this.busy)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.history(true); }).hoverEffect(HoverEffect.Auto)
     }
   }
@@ -1988,11 +2020,13 @@ export struct DesktopSchedulePane {
         }.width('100%').alignItems(VerticalAlign.Top)
       }.key('desktopScheduleTask-' + (getString(row, 'id') ?? '')).layoutWeight(1).borderRadius(Radius.L)
         .accessibilitySelected(this.detailId() === getString(row, 'id')).enabled(!this.busy)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.chooseEditor(row); }).hoverEffect(HoverEffect.Auto)
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
       }.key('desktopScheduleTaskMenu-' + (getString(row, 'id') ?? '')).width(32).height(32).padding(0)
         .accessibilityText($r('app.string.desktop_schedule_task_options')).enabled(!this.busy)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
         .bindMenu(this.RowMenu(row), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
     // E2 D-L3：行本身透明（TaskManagerPage.module.css:309-320 .row 无底色），选中才铺一层淡底
     // （:376-378 .selectedRow = interactive-bg-hover 6%/8%，原生无这一档，取最近的一档 workspace_selection）。
@@ -2012,7 +2046,8 @@ export struct DesktopSchedulePane {
       Button($r('app.string.desktop_schedule_creation_empty_action'), {
         type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL
       }).key('desktopScheduleEmptyCreate').height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).margin({ top: 16 })
-        .enabled(!this.busy && !this.draftBusy).onClick((): void => { this.chooseEditor(); }).hoverEffect(HoverEffect.Auto)
+        .enabled(!this.busy && !this.draftBusy).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onClick((): void => { this.chooseEditor(); }).hoverEffect(HoverEffect.Auto)
     }.width('100%').padding({ left: 20, right: 20, top: 48, bottom: 48 })
       .alignItems(HorizontalAlign.Center)
   }
@@ -2030,7 +2065,8 @@ export struct DesktopSchedulePane {
             .key('desktopScheduleFilter-' + item).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
             .fontSize(Fs.SECONDARY).fontColor(this.filter === item ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             .backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)
-            .accessibilitySelected(this.filter === item).onClick((): void => {
+            .accessibilitySelected(this.filter === item).focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => {
               this.takePendingLocation();
               this.filter = item;
               this.refilter();
@@ -2049,6 +2085,7 @@ export struct DesktopSchedulePane {
             Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
           }.key('desktopScheduleCatalogMore').width(35).height(35).padding(0)
             .accessibilityText($r('app.string.desktop_schedule_catalog_options')).enabled(!this.busy)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .bindMenu(this.catalogActions(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto)
         }
       // E2 D-M9：搜索行下留 16（TaskManagerPage.module.css:196-202 .searchTools margin-bottom:16）。
@@ -2058,7 +2095,8 @@ export struct DesktopSchedulePane {
         Row({ space: 7 }) {
           Text(this.catalogError).fontSize(Fs.CAPTION).key('desktopScheduleCatalogError').layoutWeight(1)
           Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopScheduleCatalogRetry').onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
+            .key('desktopScheduleCatalogRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+            .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
       Scroll() {
@@ -2074,7 +2112,8 @@ export struct DesktopSchedulePane {
             Row({ space: 7 }) {
               Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
               Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .key('desktopScheduleSearchRetry').onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto)
+                .key('desktopScheduleSearchRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+                .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto)
             }.width('100%')
           } else if (this.catalogReady && this.rows.length === 0) {
             this.EmptyCatalog()
@@ -2104,7 +2143,8 @@ export struct DesktopSchedulePane {
           .padding({ bottom: 13 })
         Divider().strokeWidth(2).width('100%').color(selected ? $r('sys.color.brand') : Color.Transparent)
       }.height(44).justifyContent(FlexAlign.End)
-    }.key(tabKey).height(44).padding(0).borderRadius(0).accessibilitySelected(selected).onClick(onChoose)
+    }.key(tabKey).height(44).padding(0).borderRadius(0).accessibilitySelected(selected)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(onChoose)
   }
 
   @Builder
@@ -2165,6 +2205,7 @@ export struct DesktopSchedulePane {
       .backgroundColor($r('app.color.desktop_action_fill'))
       .systemMaterial(this.createMaterial)
       .enabled(!this.busy && !this.draftBusy)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onAreaChange((_old: Area, area: Area): void => { this.createButtonWidth = Number(area.width); })
       .accessibilityText($r('app.string.desktop_schedule_creation_new'))
       // 整颗按钮只挂一个菜单：右侧箭头区点开「创建方式」，其余区域直接新建。

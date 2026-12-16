@@ -23,7 +23,8 @@
  *      `marketVersionChoices` / `marketVersionKey` 走按名 Map 索引（不再每卡线性 find）；
  *   D. 四个 hover 处理函数保留指针门与「离开非当前行不清槽」语义，并增加进入同值的
  *      无变化守卫；`onHoverPointer`、`paneWidth`、`runtimeFilter` 写前判等；
- *   E. 既有行为不回退：task 3 的 focusBox/focusOnTouch 接入计数保持（36/36）、
+ *   E. 既有行为不回退：task 3 的 focusBox/focusOnTouch 接入计数保持（第 6 轮
+ *      R6-11/R6-19 新增 3 处后为 39/39），
  *      行 hover 薄纱锚点、DesktopRuntimePluginRow 契约、`Scroll(this.pageScroller)` 结构、
  *      `runtimeMatches` ForEach 与 RuntimeRowItem 活行查找不回退。
  *
@@ -39,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PANE = join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginsPane.ets');
-const FOCUS_COUNT = 36;
+const FOCUS_COUNT = 39;
 
 /** 取一个方法 / builder 体：从锚点之后第一个 `{` 开始按大括号配平。 */
 function block(text, anchor) {

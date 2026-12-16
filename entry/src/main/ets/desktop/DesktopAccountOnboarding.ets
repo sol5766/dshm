@@ -224,12 +224,13 @@ export struct DesktopAccountOnboarding {
           Image(card.icon).width(40).height(40).supportSvg2(true).draggable(false).accessibilityLevel('no')
           Blank()
           if (!radio) {
+            // radius-xs-exempt: WebUI 勾选框固定 6px（DesktopOnboarding.module.css:338 `.indicator`），不是 radius-xs。
             Stack({ alignContent: Alignment.Center }) {
               if (this.chosen(card.id, false)) {
                 Image($r('app.media.dsh_dock_check_inverse')).width(14).height(14).supportSvg2(true)
                   .accessibilityLevel('no')
               }
-            }.width(24).height(24).borderRadius(Radius.XS).accessibilityLevel('no')
+            }.width(24).height(24).borderRadius(6).accessibilityLevel('no') // token-exempt: WebUI `.indicator` 固定 6px 勾选框圆角（DesktopOnboarding.module.css:338）
             .border({ width: 2, color: this.chosen(card.id, false) ? card.accent : $r('app.color.workspace_border') })
             .backgroundColor(this.chosen(card.id, false) ? card.accent : Color.Transparent)
           }

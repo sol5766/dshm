@@ -1,7 +1,13 @@
 {
   "string": [
-    { "name": "perm_float_ball_reason", "value": "Shows DSHM task status as a floating ball above other apps" },
-    { "name": "perm_writable_code_memory_reason", "value": "Accelerates code execution and tool calls in the built-in script engine" },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "Shows DSHM task status as a floating ball above other apps"
+    },
+    {
+      "name": "perm_writable_code_memory_reason",
+      "value": "Accelerates code execution and tool calls in the built-in script engine"
+    },
     {
       "name": "desktop_schedule_active",
       "value": "Enabled"
@@ -9493,6 +9499,402 @@
     {
       "name": "desktop_process_separator",
       "value": " · "
+    },
+    {
+      "name": "desktop_plugin_install_description",
+      "value": "Enter the plugin's package name, GitHub repository address, or local directory path."
+    },
+    {
+      "name": "desktop_plugin_install_spec_label",
+      "value": "Package name or address"
+    },
+    {
+      "name": "desktop_plugin_install_spec_placeholder",
+      "value": "for example dsh-plugin-whale-pet"
+    },
+    {
+      "name": "desktop_plugin_install_git_template_hint",
+      "value": "Replace this with the actual Git repository address."
+    },
+    {
+      "name": "desktop_plugin_install_path_template_hint",
+      "value": "Replace this with the actual path to your local plugin directory."
+    },
+    {
+      "name": "desktop_plugin_install_guide_toggle",
+      "value": "Install guide and examples"
+    },
+    {
+      "name": "desktop_plugin_install_guide_hide",
+      "value": "Hide the guide"
+    },
+    {
+      "name": "desktop_plugin_install_guide_id_title",
+      "value": "Enter the plugin's npm package name"
+    },
+    {
+      "name": "desktop_plugin_install_guide_id_example",
+      "value": "dsh-plugin-whale-pet"
+    },
+    {
+      "name": "desktop_plugin_install_guide_id_hint",
+      "value": "The plugin package name is the npm package name (like dsh-xxx or @author/plugin): the part after dsh plugin add or pnpm add in a community plugin's README install command."
+    },
+    {
+      "name": "desktop_plugin_install_guide_example_label",
+      "value": "Example: "
+    },
+    {
+      "name": "desktop_plugin_install_guide_fill",
+      "value": "Use example"
+    },
+    {
+      "name": "desktop_plugin_install_guide_fill_aria",
+      "value": "Use the example %1$s"
+    },
+    {
+      "name": "desktop_plugin_install_guide_safety",
+      "value": "Install only plugins you trust: they run with your permissions and can damage DeepSeek Harness or leak your data."
+    },
+    {
+      "name": "desktop_plugin_install_upgrade_notice",
+      "value": "On-demand official plugins offer Update when their version differs from DSH. To update other plugins, uninstall and reinstall them."
+    },
+    {
+      "name": "desktop_plugin_install_run",
+      "value": "Install"
+    },
+    {
+      "name": "desktop_plugin_install_checking",
+      "value": "Checking…"
+    },
+    {
+      "name": "desktop_plugin_install_confirm_title",
+      "value": "Install plugin"
+    },
+    {
+      "name": "desktop_plugin_install_problem_invalid",
+      "value": "This is not a package name or address that can be installed: %1$s"
+    },
+    {
+      "name": "desktop_plugin_install_problem_installed",
+      "value": "This plugin is already installed. To upgrade it, uninstall it and install it again"
+    },
+    {
+      "name": "desktop_plugin_install_problem_shipped",
+      "value": "This plugin ships with DSH; upgrading DSH updates it"
+    },
+    {
+      "name": "desktop_plugin_install_problem_not_found",
+      "value": "No such plugin was found"
+    },
+    {
+      "name": "desktop_plugin_install_problem_not_package",
+      "value": "The path does not exist or is not a valid plugin package"
+    },
+    {
+      "name": "desktop_plugin_install_problem_not_bundle",
+      "value": "This package declares no bundle, so it cannot be installed as a plugin: %1$s"
+    },
+    {
+      "name": "desktop_plugin_install_problem_network",
+      "value": "The plugin registry could not be reached; check the network and try again"
+    },
+    {
+      "name": "desktop_plugin_install_problem_unknown",
+      "value": "The plugin could not be looked up: %1$s"
+    },
+    {
+      "name": "desktop_plugin_install_phase_starting",
+      "value": "Preparing installation…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_running",
+      "value": "Installing the plugin…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_applying",
+      "value": "Applying configuration, please wait…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_cancelling",
+      "value": "Stopping installation…"
+    },
+    {
+      "name": "desktop_plugin_install_phase_unconfirmed",
+      "value": "Installation status unconfirmed"
+    },
+    {
+      "name": "desktop_plugin_install_phase_unknown",
+      "value": "Installation result unavailable"
+    },
+    {
+      "name": "desktop_plugin_install_phase_done",
+      "value": "Installed"
+    },
+    {
+      "name": "desktop_plugin_install_phase_failed",
+      "value": "The plugin could not be installed"
+    },
+    {
+      "name": "desktop_plugin_install_close_cancels",
+      "value": "Cancel install and close"
+    },
+    {
+      "name": "desktop_plugin_install_cancel_run",
+      "value": "Cancel install"
+    },
+    {
+      "name": "desktop_plugin_install_retry_action",
+      "value": "Retry"
+    },
+    {
+      "name": "desktop_plugin_install_enable_now",
+      "value": "Enable now"
+    },
+    {
+      "name": "desktop_plugin_market_fact_published",
+      "value": "Published"
+    },
+    {
+      "name": "desktop_plugin_market_fact_market",
+      "value": "Plugin index"
+    },
+    {
+      "name": "desktop_plugin_market_fact_source_code",
+      "value": "Source code"
+    },
+    {
+      "name": "desktop_plugin_market_version_recommended",
+      "value": "Recommended"
+    },
+    {
+      "name": "desktop_plugin_market_version_prerelease",
+      "value": "Prerelease"
+    },
+    {
+      "name": "desktop_plugin_market_version_installed",
+      "value": "Installed"
+    },
+    {
+      "name": "desktop_plugin_market_version_incompatible",
+      "value": "Incompatible"
+    },
+    {
+      "name": "desktop_plugin_market_version_exempted_tag",
+      "value": "Exempted"
+    },
+    {
+      "name": "desktop_plugin_market_version_meta_exempted",
+      "value": "This version is not compatible with the running DSH, but you set a compatibility exemption for it."
+    },
+    {
+      "name": "desktop_plugin_market_version_meta_incompatible",
+      "value": "This version is not compatible with the running DSH %1$s; it requires DSH %2$s."
+    },
+    {
+      "name": "desktop_plugin_market_entry_install_title",
+      "value": "Install %1$s"
+    },
+    {
+      "name": "desktop_plugin_market_entry_install_version_title",
+      "value": "Install %1$s %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_no_compatible",
+      "value": "No version is compatible with DSH %1$s"
+    },
+    {
+      "name": "desktop_plugin_registry_custom_hint",
+      "value": "Enter an internal or private npm registry address starting with http:// or https://. If it requires a login, store the credentials in ~/.npmrc on this machine."
+    },
+    {
+      "name": "desktop_plugin_versions_title",
+      "value": "Versions"
+    },
+    {
+      "name": "desktop_plugin_versions_recheck",
+      "value": "Check again"
+    },
+    {
+      "name": "desktop_plugin_versions_latest",
+      "value": "Up to date"
+    },
+    {
+      "name": "desktop_plugin_versions_checked_at",
+      "value": "Last checked at %1$s"
+    },
+    {
+      "name": "desktop_plugin_versions_checked_at_label",
+      "value": "Checked at"
+    },
+    {
+      "name": "desktop_plugin_versions_registry",
+      "value": "Registry"
+    },
+    {
+      "name": "desktop_plugin_versions_fallback_tag",
+      "value": "Fallback"
+    },
+    {
+      "name": "desktop_plugin_versions_fallback_hint",
+      "value": "%1$s could not be reached; the list comes from a fallback registry"
+    },
+    {
+      "name": "desktop_plugin_versions_none_installable_detail",
+      "value": "The newer versions are deprecated, prereleases, or declare no bundle. Expand to see them"
+    },
+    {
+      "name": "desktop_plugin_versions_prerelease_tag",
+      "value": "Prerelease"
+    },
+    {
+      "name": "desktop_plugin_versions_deprecated_tag",
+      "value": "Deprecated"
+    },
+    {
+      "name": "desktop_plugin_versions_update_label",
+      "value": "Update to %1$s"
+    },
+    {
+      "name": "desktop_plugin_versions_update",
+      "value": "Update"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_source",
+      "value": "Install from"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_description",
+      "value": "The update replaces %1$s with %2$s; the plugin may stop briefly. If the installation fails, %1$s is kept or installed again."
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_checking",
+      "value": "Check %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_removing",
+      "value": "Stop and remove %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_installing",
+      "value": "Install %2$s from %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_step_restoring",
+      "value": "Install %1$s again"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_done",
+      "value": "Updated to %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_done_detail",
+      "value": "The new version is running."
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_restart",
+      "value": "%1$s installed; it takes effect after a restart"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_refused",
+      "value": "Cannot update to %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_remove_failed",
+      "value": "Could not remove %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_restored",
+      "value": "Update failed; restored %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_restored_detail",
+      "value": "%2$s failed to install; %1$s was installed again."
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_kept",
+      "value": "Could not update to %1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_kept_detail",
+      "value": "%1$s was not removed and stays in use. %2$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_broken",
+      "value": "Update failed; the plugin is not installed"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_broken_detail",
+      "value": "%2$s failed to install, and installing %1$s again failed too. Install %3$s again from Add plugin."
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_lost",
+      "value": "The update result is unknown"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_lost_detail",
+      "value": "The connection to DSH was interrupted: %1$s. Refresh the plugin list to see the installed version."
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_output",
+      "value": "Show installation output"
+    },
+    {
+      "name": "desktop_plugin_maintenance_update_finish",
+      "value": "Done"
+    },
+    {
+      "name": "desktop_plugin_market_entry_meta",
+      "value": "%1$s · %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_entry_meta_author",
+      "value": "%1$s · %2$s · %3$s"
+    },
+    {
+      "name": "desktop_plugin_market_status_update",
+      "value": "Update available"
+    },
+    {
+      "name": "desktop_plugin_market_status_provided",
+      "value": "Provided with DSH"
+    },
+    {
+      "name": "desktop_plugin_market_status_installed",
+      "value": "Installed"
+    },
+    {
+      "name": "desktop_plugin_market_card_install_title",
+      "value": "Install %1$s"
+    },
+    {
+      "name": "desktop_plugin_market_card_update_title",
+      "value": "Update %1$s to %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_open_installed",
+      "value": "View %1$s in Installed"
+    },
+    {
+      "name": "desktop_plugin_market_fact_category",
+      "value": "Category"
+    },
+    {
+      "name": "desktop_plugin_market_fact_labels",
+      "value": "Labels"
+    },
+    {
+      "name": "desktop_plugin_info_label",
+      "value": "About plugins"
+    },
+    {
+      "name": "desktop_plugin_info_description",
+      "value": "Configure official plugins, and install, manage, and configure other plugins here."
+    },
+    {
+      "name": "desktop_plugin_refresh_count",
+      "value": "%1$s/%2$s"
     }
   ]
 }

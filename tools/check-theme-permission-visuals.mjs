@@ -128,6 +128,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.onHover\(/, '外观卡缺少 hover 跟踪');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.lineHeight\(22\)/, '外观卡文字应为 14/22');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.hoverEffect\(HoverEffect\.None\)/, '外观卡应显式关闭系统高亮（受控 hover）');
+      expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '外观卡键控焦点环（focus.css:2-13）缺失');
       if (/#ADB2B8/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：残留硬编码 #ADB2B8`); }
       if (/HoverEffect\.Auto/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：回退 HoverEffect.Auto`); }
       if (/left:\s*32|right:\s*32/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：左右内距回退 32`); }
@@ -145,6 +146,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontStep', fontStep, /desktop_surface_label_caption/, '箭头禁用态字色应 label-caption');
       expect(problems, FILES.theme + ' FontStep', fontStep, /\.onFocus\(\(\): void => \{ this\.stepperFocused = spec\.field; \}\)/, '箭头缺少 focus-within 跟踪');
       expect(problems, FILES.theme + ' FontStep', fontStep, /this\.stepEnabled\(spec, delta\)/, '箭头应复用 stepEnabled 禁用臂');
+      expect(problems, FILES.theme + ' FontStep', fontStep, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '字号步进箭头键控焦点环（focus.css:2-13）缺失');
     }
 
     const sizeRow = slice(theme, '  private SizeRow(spec: DesktopFontSizeSpec) {', '\n  build() {');
@@ -178,6 +180,8 @@ function judge(texts) {
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeStep-' \+ this\.stepKey\(spec, delta\)\)/, '步进钮稳定 key 不得丢失');
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeSize-' \+ spec\.field\)/, '字号数值 key 不得丢失');
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)/, '更多字体展开钮 key 不得丢失');
+    expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)[\s\S]{0,800}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '更多字体展开钮键控焦点环缺失');
+    expect(problems, FILES.theme, theme, /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/, '主题设置应导入共享 desktopFocusBox（DesktopFocus）');
 
     // 外观组底线：AppearanceOption 与 SizeRow 各一处，加外观组一处，共 ≥3 处 border-l2 底线。
     const hairlines = (theme.match(/\.border\(\{\s*width:\s*\{\s*bottom:\s*0\.5\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/g) ?? []).length;
@@ -206,6 +210,9 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family, /TextInput\(\{ text: \$\$this\.draft, placeholder: this\.placeholder \}\)/, 'TextInput 双向绑定契约不得变');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /\.key\('desktopThemeField-' \+ this\.field\)/, '字体族输入框 key 不得丢失');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /this\.submit\(event\)/, '字体族提交行为不得丢失');
+      if (/\.focusBox\(/.test(family)) {
+        problems.push(`✗ ${FILES.theme} FontFamilyRow：TextInput 不得强加 focusBox（保持文本输入焦点/光标）`);
+      }
     }
   }
 
@@ -220,6 +227,12 @@ function judge(texts) {
     expect(problems, FILES.permission, permission, /const material = dialogMaterial\(\);/, '必须保留 dialogMaterial() 沉浸光感');
     expect(problems, FILES.permission, permission, /systemMaterial: material/, '必须保留 systemMaterial 传递');
     expect(problems, FILES.permission, permission, /width: this\.dialogWidth\(440\)/, '弹窗宽度上限 440 不得变');
+    expect(problems, FILES.permission, permission, /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/, '权限设置应导入共享 desktopFocusBox（DesktopFocus）');
+    const permBoxes = (permission.match(/\.focusBox\(desktopFocusBox\(\)\)/g) ?? []).length;
+    const permTouch = (permission.match(/\.focusOnTouch\(false\)/g) ?? []).length;
+    if (permBoxes < 5 || permTouch < 5) {
+      problems.push(`✗ ${FILES.permission}：默认权限选择器/确认弹窗可聚焦控件焦点环不足（focusBox ${permBoxes} / focusOnTouch ${permTouch}，需 ≥5）`);
+    }
 
     const row = permission.slice(permission.lastIndexOf('build() {'));
     expect(problems, FILES.permission + ' 默认权限行', row, /\.padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '默认权限行应上下 16 内距');
@@ -233,6 +246,7 @@ function judge(texts) {
     expect(problems, FILES.permission + ' 默认权限行', row, /\.height\(36\)\.padding\(\{ left: 14, right: 14 \}\)\.borderRadius\(Radius\.M\)/, '选择器 36 高 / 14 内距 / r12 不得变');
     expect(problems, FILES.permission + ' 默认权限行', row, /\.systemMaterial\(controlMaterial\(\)\)/, '选择器材质不得丢失');
     expect(problems, FILES.permission + ' 默认权限行', row, /\.bindMenu\(this\.menuOpen, desktopSettingsChoiceMenu\(this\.choices\(\)\), this\.menuOptions\(\)\)/, '选择器菜单行为不得丢失');
+      expect(problems, FILES.permission + ' 默认权限行', row, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '默认权限选择器键控焦点环缺失');
     if (/constraintSize\(\{\s*minHeight:\s*44\s*\}\)/.test(row)) { problems.push(`✗ ${FILES.permission}：默认权限行残留 minHeight 44`); }
 
     const dialog = slice(permission, '  private Confirmation() {', '  build() {');
@@ -350,6 +364,12 @@ if (process.argv.includes('--self-test')) {
     ['permission', (t) => t.replace('padding({ bottom: 24 })', 'padding(24)'), /padding-bottom 应为 24/],
     ['permission', (t) => t.replace('.enabled(this.acknowledged && this.writable && !this.saving)', ''), /确认钮禁用臂/],
     ['permission', (t) => t.replace('this.confirmFullAccess();', 'this.closeConfirmation();'), /确认写回行为/],
+    ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
+    ['theme', (t) => t.replace(/AppearanceOption[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /外观卡键控焦点环/],
+    ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /字号步进箭头键控焦点环/],
+    ['theme', (t) => t.replace("import { desktopFocusBox } from './DesktopFocus';", ''), /主题设置应导入共享 desktopFocusBox/],
+    ['theme', (t) => t.replace('.fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)', '.fontSize(Fs.SECONDARY).focusBox(desktopFocusBox()).enabled(!this.locked).accessibilityText(this.label)'), /TextInput 不得强加 focusBox/],
+    ['permission', (t) => t.replace(".enabled(this.canChooseDefault())\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '.enabled(this.canChooseDefault())'), /默认权限选择器键控焦点环/],
     ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
   ];
   let failed = 0;

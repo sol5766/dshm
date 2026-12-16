@@ -8,6 +8,8 @@ import { DesktopReplyMedia, desktopReplyMediaText } from './DesktopReplyMedia';
 import { DesktopChatUsageTurn } from './DesktopChatUsage';
 import type { DesktopChatTurnUsage } from './DesktopChatUsageModel';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
 
@@ -229,6 +231,24 @@ export struct DesktopReplyActions {
     return $r('app.color.workspace_selection');
   }
 
+  private rateEnabled(): boolean {
+    return !this.choosing && !this.ratingPending;
+  }
+
+  private readEnabled(): boolean {
+    return this.replyMedia !== undefined && (this.mediaTextAvailable || this.reading);
+  }
+
+  private shareEnabled(): boolean {
+    return this.mediaTextAvailable && !this.sharing;
+  }
+
+  /** WebUI `.action` 前景 label-tertiary，悬停升到 label-secondary；已选评分 `[data-active]` 保持 tertiary。 */
+  private iconColor(actionId: string, active: boolean): ResourceColor {
+    if (!active && this.hoveredAction === actionId) { return $r('app.color.desktop_surface_label_secondary'); }
+    return $r('app.color.desktop_surface_label_tertiary');
+  }
+
   /** WebUI 的 .action 前景 label-tertiary，悬停升到 label-secondary（MessageIconActions.module.css:63-68 / 90-93）。 */
   /** 图标改为 SVG Image 后，hover 动画会让整排按钮逐帧重建并反复解码，直接切换状态。 */
   private noteActionHover(id: string, hovered: boolean): void {
@@ -300,16 +320,19 @@ export struct DesktopReplyActions {
   }
 
   @Builder
-  private Icon(resource: Resource, actionId: string) {
+  private Icon(resource: Resource, actionId: string, active: boolean) {
     // WebUI 的 .action 前景是 label-tertiary，悬停升到 label-secondary（MessageIconActions.module.css:63-68 / 90-93）。
     Image(resource).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
+      .fillColor(this.iconColor(actionId, active))
   }
 
   @Builder
   private Rate(rating: DesktopRating, icon: Resource, activeIcon: Resource, label: Resource, keyPrefix: string) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      this.Icon(this.selected(rating) ? activeIcon : icon, keyPrefix)
-    }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.choosing && !this.ratingPending).focusOnTouch(false)
+      this.Icon(this.selected(rating) ? activeIcon : icon, keyPrefix, this.selected(rating))
+    }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())
+      // MessageFeedbackActions.module.css:32-35 `.action:disabled { opacity: 0.4 }`，不依赖系统默认禁用透明度。
+      .opacity(this.rateEnabled() ? 1 : 0.4)
       .key(keyPrefix + (this.selected(rating) ? 'Active-' : '-') + this.messageId)
       .accessibilityText(this.selected(rating) ? $r('app.string.desktop_reply_rating_remove') : label)
       .accessibilitySelected(this.selected(rating))
@@ -317,7 +340,7 @@ export struct DesktopReplyActions {
       .onFocus((): void => { this.noteFocus(true); this.warmRating(); })
       .onBlur((): void => { this.noteFocus(false); })
       .onHover((hovered: boolean): void => {
-        this.noteActionHover(keyPrefix, hovered);
+        this.noteActionHover(keyPrefix, hovered && this.rateEnabled());
         if (hovered) { this.warmRating(); }
       })
       .onClick((): void => { this.chooseRating(rating); }).hoverEffect(HoverEffect.None)
@@ -327,8 +350,8 @@ export struct DesktopReplyActions {
     // WebUI 的 .actions 有 margin-left:-6，让 28 的命中区与正文光学对齐（AssistantMarkdown.module.css:87-90）。
     Row({ space: 8 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        this.Icon(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'), 'copy')
-      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
+        this.Icon(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'), 'copy', false)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .key('desktopReplyCopy-' + this.messageId).accessibilityText(this.copyLabel())
         .backgroundColor(this.actionBackground('copy'))
         .onFocus((): void => { this.noteFocus(true); })
@@ -341,13 +364,14 @@ export struct DesktopReplyActions {
         $r('app.media.dsh_feedback_dislike_fill'), $r('app.string.desktop_reply_rating_bad'), 'desktopReplyDislike')
       if (this.ratingFailure !== DesktopRatingFailure.NONE || this.feedbackLoadFailed) {
         Text(this.ratingNotice()).key('desktopReplyRatingNotice-' + this.messageId)
-          // 对齐 WebUI：12 号说明行高 17，墨色 label-tertiary（MessageFeedbackActions.module.css:43-48）。
-          .fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_tertiary')).maxLines(2)
+          // 对齐 WebUI MessageFeedbackActions.module.css:43-48 `.failure`：13/20、左内距 4、墨色 label-tertiary。
+          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).padding({ left: 4 })
+          .fontColor($r('sys.color.font_tertiary')).maxLines(2)
       }
       if (this.forkAllowed) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          this.Icon($r('app.media.dsh_session_branch_outline'), 'fork')
-        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
+          this.Icon($r('app.media.dsh_session_branch_outline'), 'fork', false)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
           .enabled(!this.forking).key('desktopReplyFork-' + this.messageId)
           .opacity(this.canFork && !this.forking ? 1 : 0.4)
           // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）。
@@ -367,32 +391,34 @@ export struct DesktopReplyActions {
             onStateChange: (event): void => { if (!event.isVisible) { this.hideForkHint(); } } }).hoverEffect(HoverEffect.None)
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read')
-      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
-        .enabled(this.replyMedia !== undefined && (this.mediaTextAvailable || this.reading))
+        this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read', false)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+        .enabled(this.readEnabled())
+        .opacity(this.readEnabled() ? 1 : 0.4)
         .key('desktopReplyReadAloud-' + this.messageId)
         .backgroundColor(this.actionBackground('read'))
         .accessibilityText(this.reading ? $r('app.string.desktop_reply_stop_reading') : $r('app.string.desktop_reply_read_aloud'))
         .onFocus((): void => { this.noteFocus(true); })
         .onBlur((): void => { this.noteFocus(false); })
-        .onHover((hovered: boolean): void => { this.noteActionHover('read', hovered); })
+        .onHover((hovered: boolean): void => { this.noteActionHover('read', hovered && this.readEnabled()); })
         .onClick((): void => { this.toggleReading(); }).hoverEffect(HoverEffect.None)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        this.Icon($r('app.media.dsh_reply_share'), 'share')
-      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
-        .enabled(this.mediaTextAvailable && !this.sharing)
+        this.Icon($r('app.media.dsh_reply_share'), 'share', false)
+      }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+        .enabled(this.shareEnabled())
+        .opacity(this.shareEnabled() ? 1 : 0.4)
         .key('desktopReplyShare-' + this.messageId)
         .backgroundColor(this.actionBackground('share'))
         .accessibilityText($r('app.string.desktop_reply_share'))
         .onFocus((): void => { this.noteFocus(true); })
         .onBlur((): void => { this.noteFocus(false); })
-        .onHover((hovered: boolean): void => { this.noteActionHover('share', hovered); })
+        .onHover((hovered: boolean): void => { this.noteActionHover('share', hovered && this.shareEnabled()); })
         .onClick((): void => { this.shareReply(); }).hoverEffect(HoverEffect.None)
       if (this.assistantActionsAvailable && this.messageId !== '' && this.scopeId !== '' &&
         this.turn >= 0 && this.endSeq >= 0) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          this.Icon($r('app.media.dsh_plugin_pinwheel_outline'), 'originalActions')
-        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false)
+          this.Icon($r('app.media.dsh_plugin_pinwheel_outline'), 'originalActions', false)
+        }.width(28).height(28).padding(0).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
           .key('desktopReplyOriginalActions-' + this.messageId)
           .backgroundColor(this.actionBackground('originalActions'))
           .accessibilityText($r('app.string.desktop_native_plugin_assistant_actions_title'))

@@ -8,6 +8,7 @@ import { desktopAccountAuthorizeLink, desktopAccountCallbackAllowed } from './De
 import { DesktopHostActions } from './DesktopHostActions';
 import { DesktopLoadingOutline } from './DesktopLoadingOutline';
 import { Fs, HarmonyColor, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
 
 const FALLBACK_DELAY_MS: number = 600;
 const POLL_INTERVAL_MS: number = 2000;
@@ -456,7 +457,8 @@ export struct DesktopAccountPane {
     // `.primaryButton,.secondaryButton{min-width:72;height:36;border-radius:var(--dsw-radius-md)=12}`；原 r8 → 12。
     Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL }).key(id)
       .fontSize(Fs.SECONDARY).height(36).borderRadius(Radius.M).padding({ left: 14, right: 14 })
-      .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(enabled()).onClick(action)
+      .border({ width: 0.5, color: $r('app.color.workspace_border') }).enabled(enabled()).focusOnTouch(false).focusBox(desktopFocusBox())
+      .onClick(action)
   }
 
   private stateUnconfirmed(): boolean { return this.stateReadFailed && this.status.length === 0; }
@@ -488,13 +490,13 @@ export struct DesktopAccountPane {
         Button($r('app.string.desktop_account_sign_out_retry'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
           .key('desktopAccountRetryState').constraintSize({ minWidth: 72, maxWidth: '100%' }).height(36).borderRadius(Radius.M)
           .fontSize(Fs.SECONDARY).fontColor(HarmonyColor.ON_BRAND_TEXT)
-          .enabled(!this.busy && !this.retryingState)
+          .enabled(!this.busy && !this.retryingState).focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.retryState(); })
       }
       Button($r('app.string.desktop_account_sign_out')).key('desktopAccountConfirmSignOut')
         .fontSize(Fs.SECONDARY).height(36).borderRadius(Radius.M).constraintSize({ maxWidth: '100%' })
         .enabled(!this.busy && !this.stateUnconfirmed() && this.status === 'credential-stored' &&
-          !!this.signOutImpact).onClick((): void => {
+          !!this.signOutImpact).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => {
           this.changeAccount('account/signOut', { 'client': this.clientMetadata() });
         }).hoverEffect(HoverEffect.Auto)
     }.width('100%')
@@ -509,13 +511,14 @@ export struct DesktopAccountPane {
           this.copyResult === 'failed' ? $r('app.string.desktop_account_copy_failed') : $r('app.string.desktop_account_copy_link'))
           .fontSize(Fs.SECONDARY).lineHeight(22).decoration({ type: TextDecorationType.Underline })
       }.key('desktopAccountCopyLoginLink').height(22).padding(0).borderRadius(2)
-        .enabled(!this.busy && this.authorizationAvailable)
+        .enabled(!this.busy && this.authorizationAvailable).focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.copyAuthorization(); }).hoverEffect(HoverEffect.Auto)
       Text($r('app.string.desktop_account_browser_description')).fontSize(Fs.SECONDARY).lineHeight(22)
     }.width('100%')
     if (this.browserFailure && this.authorizationAvailable) {
       Button($r('app.string.desktop_account_open_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountOpenBrowser').fontSize(Fs.SECONDARY).height(32).enabled(!this.busy)
+        .focusOnTouch(false).focusBox(desktopFocusBox())
         .onClick((): void => { this.openAuthorization(); }).hoverEffect(HoverEffect.Auto)
     }
   }
@@ -527,7 +530,8 @@ export struct DesktopAccountPane {
       Button($r('app.string.desktop_account_continue_in_browser'), { buttonStyle: ButtonStyleMode.TEXTUAL })
         .key('desktopAccountSignIn').fontColor(Color.Transparent)
         .width('100%').height('100%').borderRadius(Radius.M).backgroundColor(Color.Transparent)
-        .enabled(false).accessibilityText($r('app.string.desktop_account_continue_in_browser')).hoverEffect(HoverEffect.Auto)
+        .enabled(false).focusOnTouch(false).focusBox(desktopFocusBox())
+        .accessibilityText($r('app.string.desktop_account_continue_in_browser')).hoverEffect(HoverEffect.Auto)
       DesktopLoadingOutline()
     }.width(72).height(36).borderRadius(Radius.M).backgroundColor($r('sys.color.brand'))
   }
@@ -555,6 +559,7 @@ export struct DesktopAccountPane {
           .constraintSize({ minWidth: 72 }).height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor(HarmonyColor.ON_BRAND_TEXT)
           .enabled(!this.busy && this.status === 'signed-out' && this.phase !== 'committing' &&
             (!this.activeAttempt() || this.failedSignIn()))
+          .focusOnTouch(false).focusBox(desktopFocusBox())
           .onClick((): void => { this.signIn(); })
       }
     }.width('100%')
@@ -568,7 +573,8 @@ export struct DesktopAccountPane {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopAccountDialogClose').width(28).height(28).padding(0)
           .accessibilityText($r('app.string.a11y_close_account_dialog'))
-          .enabled(!this.busy && this.phase !== 'committing').onClick((): void => { this.dismiss(); }).hoverEffect(HoverEffect.Auto)
+          .enabled(!this.busy && this.phase !== 'committing').focusOnTouch(false).focusBox(desktopFocusBox())
+          .onClick((): void => { this.dismiss(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%')
       if (this.signOutMode) {
         if (this.signOutImpact) { this.ConfirmSignOut() }

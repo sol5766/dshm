@@ -14,6 +14,8 @@
 //     消费点：StateDot.module.css:21-23 warning 态 / CordisRunRow、Tag、DiscoverSection 等图标、圆点、边框强调。
 //   - state-warn-label：design-platform.css:297/:452 指向 static-amber-600（:8/:94 rgb(221,134,41) = #DD8629，亮暗同值）。
 //     消费点：CordisRunRow 状态文本、ScheduleCatalogAction.metadataOverdue、PluginManagerPage 文案警告等文本警告。
+//   - label-deep-diving：design-platform.css:254（亮 deepseek-500 70% + blue-950）/ :409（暗 deepseek-450 55% + neutral-bluish-400）。
+//     消费点：ChatView.module.css:258-265 运行态文字与鲸鱼图标；原生令牌 desktop_chat_running_label。
 // 消费参考：Button.module.css:36-39 `.primary` color: var(--dsw-alias-label-primary-foreground)。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -52,6 +54,29 @@ const EXPECTED = [
     'design-platform.css:192,347 appearance-selected-border（亮 neutral-bluish-700 rgb(97,102,107) = #61666B / 暗 neutral-bluish-500 rgb(151,157,166) = #979DA6；AppearanceRow.module.css:57-60 主题卡选中 0.5px 描边）'],
   ['appearance_stepper_chip', '#BFFFFFFF', '#BF232324',
     'FontSizeRow.module.css:125 箭头 chip 底 bg-layer-1 75%：亮 #FFFFFF 75%（alpha BF）/ 暗 design-platform.css:237 neutral-bluish-875 rgb(35,35,36) #232324 75%（alpha BF）'],
+  ['desktop_chat_running_label', '#345EBA', '#7D9ADE',
+    'design-platform.css:254,409 label-deep-diving：亮 color-mix(deepseek-500 rgb(65,118,230) 70%, blue-950 rgb(23,37,84)) = #345EBA / 暗 color-mix(deepseek-450 rgb(86,134,254) 55%, neutral-bluish-400 rgb(173,178,184)) = #7D9ADE；ChatView.module.css:258-265 运行态文字与静态鲸鱼 currentColor'],
+  ['desktop_chat_running_shimmer', '#243D80', '#8ABCFE',
+    'design-platform.css:255,410 label-deep-diving-shimmer：亮 color-mix(deepseek-500 rgb(65,118,230) 30%, blue-950 rgb(23,37,84)) = #243D80 / 暗 color-mix(blue-300 rgb(147,197,253) 65%, deepseek-400 rgb(122,170,255)) = #8ABCFE；ChatView.module.css:263-264 + TextShimmer.module.css:34-77 运行态扫光遮罩色'],
+  // 差异视图（2026-12-17 第 6 轮视觉 follow-up B，任务 14）：
+  // 亮暗取 design-platform.css file-diff-*（rgb(230,244,231) 等）；计数等同 state-success-primary / state-error-primary
+  // （ReviewTab.module.css `.count.added` / `.count.deleted`），旧值 #197237/#B33232/#74CE8C/#FF9794 已偏离真源。
+  ['desktop_diff_added', '#E6F4E7', '#1F3124',
+    'design-platform.css file-diff-added-bg（亮 rgb(230,244,231) = #E6F4E7 / 暗 rgb(31,49,36) = #1F3124；FileDiff.module.css:24 .add）'],
+  ['desktop_diff_deleted', '#FCE6E2', '#3C1F1B',
+    'design-platform.css file-diff-deleted-bg（亮 rgb(252,230,226) = #FCE6E2 / 暗 rgb(60,31,27) = #3C1F1B；FileDiff.module.css:25 .del）'],
+  ['desktop_diff_added_gutter', '#EDF7ED', '#132016',
+    'design-platform.css file-diff-added-gutter（亮 rgb(237,247,237) = #EDF7ED / 暗 rgb(19,32,22) = #132016；FileDiff.module.css:26 .add .number）'],
+  ['desktop_diff_deleted_gutter', '#FDECE9', '#28130E',
+    'design-platform.css file-diff-deleted-gutter（亮 rgb(253,236,233) = #FDECE9 / 暗 rgb(40,19,14) = #28130E；FileDiff.module.css:26 .del .number）'],
+  ['desktop_diff_added_marker', '#01A241', '#41C977',
+    'design-platform.css file-diff-added-marker（亮 rgb(1,162,65) = #01A241 / 暗 rgb(65,201,119) = #41C977；FileDiff.module.css:27-28 3px inset + sign）'],
+  ['desktop_diff_deleted_marker', '#BA2723', '#FA423E',
+    'design-platform.css file-diff-deleted-marker（亮 rgb(186,39,35) = #BA2723 / 暗 rgb(250,66,62) = #FA423E；FileDiff.module.css:27-28 3px inset + sign）'],
+  ['desktop_diff_add_count', '#22C55E', '#22C55E',
+    'ReviewTab.module.css `.count.added` = state-success-primary = static-green-500 rgb(34,197,94) = #22C55E（亮暗同值）'],
+  ['desktop_diff_delete_count', '#EC1313', '#F25A5A',
+    'ReviewTab.module.css `.count.deleted` = state-error-primary（亮 red-600 rgb(236,19,19) = #EC1313 / 暗 red-400 rgb(242,90,90) = #F25A5A）'],
 ];
 
 function read(rel) {
@@ -250,6 +275,29 @@ if (process.argv.includes('--self-test')) {
     // DesktopJobOutputText：warn 主色回退旧色、次色误改新令牌
     ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-primary)': return $r('app.color.desktop_state_warn_primary');", "case 'var(--dsw-alias-state-warn-primary)': return $r('sys.color.warning');"), /state-warn-primary 未映射/],
     ['jobOutputText', (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_primary');"), /state-warn-secondary 应暂保持/],
+    // 运行态 label-deep-diving（desktop_chat_running_label）：旧蓝错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_chat_running_label', '#3367E3'), /base desktop_chat_running_label/],
+    ['darkColor', (t) => setColor(t, 'desktop_chat_running_label', '#7397F7'), /dark desktop_chat_running_label/],
+    ['baseColor', (t) => dropColor(t, 'desktop_chat_running_label'), /base desktop_chat_running_label.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_chat_running_label'), /dark desktop_chat_running_label.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_chat_running_label', '#345EBA'), /base desktop_chat_running_label 同时在/],
+    // 运行态扫光 label-deep-diving-shimmer（desktop_chat_running_shimmer）：错值、缺项、跨文件重复
+    ['baseColor', (t) => setColor(t, 'desktop_chat_running_shimmer', '#243D81'), /base desktop_chat_running_shimmer/],
+    ['darkColor', (t) => setColor(t, 'desktop_chat_running_shimmer', '#8ABCFD'), /dark desktop_chat_running_shimmer/],
+    ['baseColor', (t) => dropColor(t, 'desktop_chat_running_shimmer'), /base desktop_chat_running_shimmer.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_chat_running_shimmer'), /dark desktop_chat_running_shimmer.*缺失/],
+    ['baseSurface', (t) => addColor(t, 'desktop_chat_running_shimmer', '#243D80'), /base desktop_chat_running_shimmer 同时在/],
+    // 差异视图令牌：旧值/缺项/新 gutter+marker 漂移
+    ['baseColor', (t) => setColor(t, 'desktop_diff_added', '#DDF4E3'), /base desktop_diff_added /],
+    ['darkColor', (t) => setColor(t, 'desktop_diff_deleted', '#462B2C'), /dark desktop_diff_deleted /],
+    ['baseColor', (t) => setColor(t, 'desktop_diff_added_gutter', '#EDF7EE'), /base desktop_diff_added_gutter /],
+    ['darkColor', (t) => setColor(t, 'desktop_diff_deleted_gutter', '#28130F'), /dark desktop_diff_deleted_gutter /],
+    ['baseColor', (t) => setColor(t, 'desktop_diff_added_marker', '#01A242'), /base desktop_diff_added_marker /],
+    ['darkColor', (t) => setColor(t, 'desktop_diff_deleted_marker', '#FA423F'), /dark desktop_diff_deleted_marker /],
+    ['baseColor', (t) => setColor(t, 'desktop_diff_add_count', '#197237'), /base desktop_diff_add_count /],
+    ['darkColor', (t) => setColor(t, 'desktop_diff_delete_count', '#FF9794'), /dark desktop_diff_delete_count /],
+    ['baseColor', (t) => dropColor(t, 'desktop_diff_added_marker'), /base desktop_diff_added_marker.*缺失/],
+    ['darkColor', (t) => dropColor(t, 'desktop_diff_deleted_gutter'), /dark desktop_diff_deleted_gutter.*缺失/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

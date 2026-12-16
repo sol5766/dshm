@@ -53,6 +53,7 @@ import type { DesktopPresetGuideCopy } from '../desktop/DesktopPresetGuide';
 import { writeDesktopPresetDefault } from '../desktop/DesktopPresetDefaults';
 import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 interface DesktopPresetViewport {
   width: number;
@@ -352,6 +353,8 @@ export struct SettingsPresets {
         if (this.helpFocusKey === key) { this.helpFocusKey = ''; }
       })
       .onClick((): void => { this.viewPresetGuide(row, usage); })
+      // WebUI `AgentPresetSection.module.css:293` `.helpButton:focus-visible` + `focus.css:2-13` 2px 内缩环。
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
   }
 
   @Builder
@@ -395,6 +398,7 @@ export struct SettingsPresets {
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.creatorHovered = hovered; })
             .enabled(!this.savingDefault && !this.correctingDefault)
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.startCreator?.(); })
         }
       }
@@ -495,6 +499,8 @@ export struct SettingsPresets {
           .accessibilityText(p.broken !== undefined ? $r('app.string.desktop_preset_default_broken_action', this.presetLabel(p)) :
             p.isDefault ? $r('app.string.desktop_preset_default_in_use_action', this.presetLabel(p)) :
             $r('app.string.desktop_preset_default_action', this.presetLabel(p)))
+          // WebUI `AgentPresetSection.module.css:146-147,198-199` `.cardMain:focus-visible` 2px 内缩环。
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.makeDefault(p); })
       } else {
         this.PresetCardDetails(p)
@@ -511,6 +517,7 @@ export struct SettingsPresets {
               .fontColor($r('sys.color.font_tertiary'))
           }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
             .accessibilityText($r('app.string.desktop_settings_presets_copy'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               this.onCopy(p.id, p.name);
             })
@@ -522,6 +529,7 @@ export struct SettingsPresets {
           }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
             .accessibilityText(this.viewedId === p.id ? $r('app.string.desktop_settings_presets_collapse') :
               $r('app.string.desktop_settings_presets_view'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               if (this.viewedId === p.id) {
                 this.viewedId = '';
@@ -541,6 +549,7 @@ export struct SettingsPresets {
             .accessibilityText(this.confirmingId === p.id ?
               $r('app.string.desktop_settings_presets_confirm_delete') :
               $r('app.string.desktop_settings_presets_delete'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => {
               if (this.confirmingId === p.id) {
                 this.confirmingId = '';
@@ -555,6 +564,7 @@ export struct SettingsPresets {
                 .fontColor($r('sys.color.font_tertiary'))
             }.height(28).padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
               .accessibilityText($r('app.string.desktop_settings_presets_cancel'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick((): void => {
                 this.confirmingId = '';
               })
@@ -584,6 +594,8 @@ export struct SettingsPresets {
             })
             .accessibilityText($r('app.string.desktop_preset_view_action', this.presetLabel(p)))
             .onClick((): void => { this.viewPresetComposition(p); })
+            // WebUI `AgentPresetSection.module.css:325-326` `.iconButton:focus-visible` 2px 内缩环。
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
         }
       }
       .width('100%')

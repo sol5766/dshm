@@ -1,6 +1,8 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import { window } from '@kit.ArkUI';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from './DesktopFocus';
+import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 export const DESKTOP_QUOTA_TOAST_HOLD_MS: number = 3000;
 export const DESKTOP_QUOTA_TOAST_FADE_MS: number = 1000;
@@ -68,6 +70,11 @@ export struct DesktopAccountQuotaDialog {
   onTopUp: () => void = (): void => {};
   @State private cancelHovered: boolean = false;
 
+  /** WebUI AccountQuotaNotice.tsx:42-47 `Modal onClose={dismiss}`：无修饰 Escape 等同关闭/取消。 */
+  private dialogEscape(event: KeyEvent): boolean {
+    return desktopDialogEscapeClose(event, (): void => { this.onDismiss(); });
+  }
+
   build() {
     Column() {
       Row({ space: 8 }) {
@@ -78,7 +85,8 @@ export struct DesktopAccountQuotaDialog {
           Image($r('app.media.dsh_dock_close')).width(14).height(14)
             .draggable(false).supportSvg2(true).accessibilityLevel('no')
         }.key('desktopAccountQuotaClose').width(28).height(28).padding(0).borderRadius(Radius.S)
-          .focusOnTouch(false).accessibilityText($r('app.string.a11y_close_quota_notice'))
+          // WebUI `Modal.module.css:102-121` 关闭钮 + `focus.css:2-13` 2px business 内缩环。
+          .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText($r('app.string.a11y_close_quota_notice'))
           .onClick(this.onDismiss).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding({ top: 22, bottom: 12 })
       Text($r('app.string.desktop_account_quota_description')).key('desktopAccountQuotaDescription')
@@ -93,15 +101,16 @@ export struct DesktopAccountQuotaDialog {
           .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
-          .focusOnTouch(false).onClick(this.onDismiss)
+          .focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onDismiss)
         // Button.module.css:1-11 `.button` radius-md 12；:23-25 `.md` 36 高；:36-39 `.primary`。
         Button($r('app.string.desktop_account_quota_top_up'), {
           type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED
         })
           .key('desktopAccountQuotaTopUp').height(36).padding({ left: 14, right: 14 })
-          .fontSize(Fs.SECONDARY).borderRadius(Radius.M).focusOnTouch(false).onClick(this.onTopUp).hoverEffect(HoverEffect.Auto)
+          .fontSize(Fs.SECONDARY).borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).onClick(this.onTopUp).hoverEffect(HoverEffect.Auto)
       }.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })
     }.key('desktopAccountQuotaDialog').width('100%').padding({ left: 24, right: 24, bottom: 24 })
       .alignItems(HorizontalAlign.Start).accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)
+      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))
   }
 }
