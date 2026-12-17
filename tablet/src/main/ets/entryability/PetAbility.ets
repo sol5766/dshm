@@ -263,10 +263,12 @@ export default class PetAbility extends UIAbility {
         hilog.warn(DOMAIN, TAG, 'sub setWindowFocusable(false) failed: %{public}d', err.code);
       }
       /*
-       * 【2026-12-07 启动闪双窗修复】宿主主窗由 startPetAbility 以 STARTUP_HIDE 启动
-       * （起即隐藏，系统不再按默认尺寸先亮一个整窗）。到这里宿主已缩成 24×24、
-       * 子窗已就位：先把宿主摆到宠物中心再显示，最后才亮子窗 —— 三个动作的顺序
-       * 保证任何时刻都不会出现「错位的小框」或「第二个可见整窗」。
+       * 【2026-12-18 自动拉起修复】EntryAbility 改为裸 Want 同进程启动 PetAbility
+       * （StartOptions.startupVisibility 必须带 processMode，否则 NAPI 同步抛错；
+       * processMode 会新开进程/绑托盘，破坏 AppStorage 的宿主 URL/Token 传递）。
+       * 因此宿主主窗在拉起时已可见；到这里宿主已缩成 24×24、子窗已就位：
+       * 仍按「先摆位 → 再显示宿主 → 最后亮子窗」的顺序，避免错位小框/子窗先出现。
+       * 启动瞬间默认尺寸窗口的闪烁另案处理。
        */
       await host.moveWindowTo(petX + Math.round((petSize - 24) / 2), petY + Math.round((petSize - 24) / 2));
       await host.showWindow();
