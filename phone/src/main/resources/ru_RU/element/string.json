@@ -351,6 +351,18 @@
     {
       "name": "phone_speech_err_start_timeout",
       "value": "Системный речевой движок не перешёл в onStart за 3 секунды"
+    },
+    {
+      "name": "form_display_name",
+      "value": "Сеанс DSHM"
+    },
+    {
+      "name": "form_description",
+      "value": "Ход текущего сеанса + баланс учётной записи; расход токенов, если баланс недоступен"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "Новый сеанс"
     }
   ]
 }

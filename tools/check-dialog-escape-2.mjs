@@ -308,8 +308,10 @@ export function judge(texts) {
       if (countOf(t, wire) !== 1) {
         problems.push('✗ schedule：确认弹窗根节点 focusable(true)+onKeyEvent 接线须 1 处且走 deleteDialogEscape');
       }
-      if (countOf(t, '.onKeyEvent(') !== 1) {
-        problems.push(`✗ schedule：onKeyEvent 出现 ${countOf(t, '.onKeyEvent(')} 处，期望 1 处（不得重复接线关闭两次）`);
+      // R19：新建 split 右箭头的 DPAD_DOWN 打开菜单是独立键盘处理，不计入 Escape 关闭接线。
+      const createMenuKey = '.onKeyEvent((event: KeyEvent): boolean => {\n          if (event.type !== KeyType.Down) { return false; }\n          if (!this.createMenuOpen && event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {\n            this.createMenuOpen = true;\n            return true;\n          }\n          return false;\n        })';
+      if (countOf(t, '.onKeyEvent(') !== 2 || countOf(t, createMenuKey) !== 1) {
+        problems.push(`✗ schedule：onKeyEvent 出现 ${countOf(t, '.onKeyEvent(')} 处，期望 2 处（1 处确认弹窗 Escape + 1 处新建菜单 DPAD_DOWN），不得重复接线关闭两次`);
       }
       const dialog = sliceBetween(t, 'private DeleteDialog(row?: Object)', 'private dialogWidth(');
       if (!dialog || !dialog.includes(wire)) {
@@ -401,6 +403,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       [FILES.onboarding, rep(FILES.onboarding, 'event.stopPropagation(); return true;', 'return true;'), /onKeyPreIme 守卫回退/],
       [FILES.schedule, rep(FILES.schedule, `import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';\n`, ''), /未引入共享键盘判据/],
       [FILES.schedule, rep(FILES.schedule, '\n      .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.deleteDialogEscape(event, row))', ''), /根节点 focusable/],
+      [FILES.schedule, rep(FILES.schedule, 'this.deleteDialogEscape(event, row))', 'this.deleteDialogEscape(event, row)).onKeyEvent((event: KeyEvent): boolean => this.deleteDialogEscape(event, row))'), /onKeyEvent 出现|重复接线/],
+      [FILES.schedule, rep(FILES.schedule, 'if (!this.createMenuOpen && event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {', 'if (!this.createMenuOpen && event.keyCode === KeyCode.KEYCODE_UNKNOWN) {'), /onKeyEvent 出现|DPAD_DOWN/],
       [FILES.schedule, rep(FILES.schedule, '      if (row === undefined && this.busy) { return; }\n', ''), /busy 守卫/],
       [FILES.schedule, rep(FILES.schedule, '      this.closeConfirm();\n    });\n  }\n\n  private async deleteConfirmed', '      this.deleteConfirmed(row);\n    });\n  }\n\n  private async deleteConfirmed'), /closeConfirm 关闭回调|不得直接触发删除/],
       [FILES.schedule, rep(FILES.schedule, 'this.confirmId = -1;\n    if (id >= 0) { this.getUIContext().getPromptAction().closeCustomDialog(id); }', 'if (id >= 0) { this.getUIContext().getPromptAction().closeCustomDialog(id); }\n    this.confirmId = -1;'), /先归零 confirmId/],

@@ -112,7 +112,9 @@ const LAYOUT_ANCHORS = {
   // 它的第三方分支由槽位 `spacingAbove: PLUGIN_DETAIL_NODE_GAP` 给同一 12vp（尾闭包后不能链
   // `.margin`），无第三方分支由原生组件自身 `.margin` 给，由下面 itemBody 的两条分支单独钉死。
   paneSpacing: 4,
-  paneGated: 3,
+  // R20-A：除 bundle 详情三处贡献位外，item / bundle 两条 probeOnly 合并探针也必须在
+  // 没有第三方包时收起（共 5 处），避免任何隐藏探测 WebView 常驻。
+  paneGated: 5,
   paneProbeFallback: 2
 };
 

@@ -114,7 +114,7 @@ function judge(t) {
     need('timeline', '@State private subReportsOpen: boolean = false;', '子报告默认折叠（#2）');
     need('timeline', "Text($r('app.string.desktop_visual_followup_r12_timeline_child_reports_count', report.children.length))", 'summary 合并为单一计数文案（#2）');
     absent('timeline', "Text(' · ' + report.children.length)", '不得残留分开的 · 计数 Text（#2）');
-    need('timeline', 'Row({ space: 4 }) {\n                Image($r(\'app.media.dsh_browser_chevron_right_outline\')).width(12).height(12)', 'summary chevron 近似 marker 且去多余间距（#2）');
+    need('timeline', 'Row({ space: 4 }) {\n              Image($r(\'app.media.dsh_browser_chevron_right_outline\')).width(12).height(12)', 'summary chevron 近似 marker 且去多余间距（#2）');
 
     need('timeline', '.fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal).width(\'100%\')', '任务标题 13/400（#3）');
     need('timeline', 'Text(task.note).fontSize(DESKTOP_TL_EM78_FONT)', '任务 note 10.14（#3）');
@@ -145,7 +145,7 @@ function judge(t) {
     need('timeline', 'desktopTimelineDuration(this.report(this.target()?.id ?? \'\')!.end -', '页头右侧总时长（#6）');
     need('timeline', "Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -\n          this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)", '页头时长 11.05（#6）');
     need('timeline', '.fontSize(DESKTOP_TL_META_FONT).fontColor($r(\'sys.color.font_secondary\'))', '元信息 10.4 secondary（#7）');
-    need('timeline', 'Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {\n          Text($r(\'app.string.desktop_timeline_tool_calls\', report.toolCount))', '元信息合并为可换行 Flex（#7 / R15 V15-01 gap 16/6）');
+    need('timeline', 'Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {\n        Text($r(\'app.string.desktop_timeline_tool_calls\', report.toolCount))', '元信息合并为可换行 Flex（#7 / R15 V15-01 gap 16/6）');
     absent('timeline', "Text(' · ').fontSize(DESKTOP_TL_META_FONT)", '元信息不得再以 · 文本分隔（R15 V15-01）');
     need('timeline', '.margin({ top: 12, bottom: 4 })', '小节标题 margin 12/4（#7）');
     need('timeline', 'Column({ space: 6 }) {\n          ForEach(lines', '小节条目间距 6（#7）');

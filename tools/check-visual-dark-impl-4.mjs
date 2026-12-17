@@ -207,8 +207,8 @@ function judge(t) {
       'split 中间 0.5px 30% 分隔线');
     need('schedule', ".systemMaterial(this.createMaterial)\n        .enabled(!this.busy && !this.draftBusy)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '主按钮 enabled 与焦点环保留');
     need('schedule', ".systemMaterial(this.createMoreMaterial)\n        .enabled(!this.busy && !this.draftBusy)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '箭头钮 enabled 与焦点环保留');
-    need('schedule', ".bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = true; })",
-      '箭头钮独立菜单命中区');
+    need('schedule', ".bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = !this.createMenuOpen; })",
+      '箭头钮独立菜单命中区（开合 toggle）');
     need('schedule', ".onClick((): void => { this.openDraft($r('app.string.desktop_schedule_creation_create_prompt')); })",
       '主按钮直接新建');
     absent('schedule', 'createButtonWidth', 'SchedulePane 不得回退到整颗按钮命中区宽度分流');

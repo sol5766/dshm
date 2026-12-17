@@ -73,6 +73,87 @@ const DESKTOP_TL_H2_FONT = 13.65; // token-exempt: WebUI timeline.css:230 h2 1.0
 const DESKTOP_TL_MUTED_FONT = 11.05; // token-exempt: WebUI timeline.css:67,229 .85em * 13
 const DESKTOP_TL_META_FONT = 10.4; // token-exempt: WebUI timeline.css:279 .timeline-report-meta .8em * 13
 
+/**
+ * R20 任务 E（R15 P-12）：时间线长列表懒加载数据源（沿用项目 DesktopTranscriptListSource 的 IDataSource 增量通知模式）。
+ * 只按 key 公共前后缀发 ADD/DELETE/CHANGE，整表换树/换视图时回退 RELOAD；items 顺序与内容由调用方（visibleTasks / report.children）决定。
+ */
+function timelineListOperations(previousKeys: string[], keys: string[]): DataOperation[] {
+  if (previousKeys.length === 0 && keys.length === 0) { return []; }
+  if (previousKeys.length === 0 || keys.length === 0) { return [{ type: DataOperationType.RELOAD }]; }
+  let first = 0;
+  const shared = Math.min(previousKeys.length, keys.length);
+  while (first < shared && previousKeys[first] === keys[first]) { first++; }
+  let oldEnd = previousKeys.length;
+  let newEnd = keys.length;
+  while (oldEnd > first && newEnd > first && previousKeys[oldEnd - 1] === keys[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  const removed = oldEnd - first;
+  const inserted = newEnd - first;
+  if (removed === 0 && inserted === 0) { return []; }
+  if (removed === 0) { return [{ type: DataOperationType.ADD, index: first, count: inserted }]; }
+  if (inserted === 0) { return [{ type: DataOperationType.DELETE, index: first, count: removed }]; }
+  if (removed === inserted) {
+    const operations: DataOperation[] = [];
+    for (let index = first; index < newEnd; index++) {
+      if (previousKeys[index] !== keys[index]) {
+        operations.push({ type: DataOperationType.CHANGE, index: index, key: keys[index] });
+      }
+    }
+    return operations;
+  }
+  return [{ type: DataOperationType.RELOAD }];
+}
+
+/** 主任务树懒加载数据源：List + LazyForEach 只挂载可视窗口 + cachedCount 行，折叠/换树走增量通知。 */
+class TimelineTaskListSource implements IDataSource {
+  private items: DesktopTimelineTask[] = [];
+  private keys: string[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.items.length; }
+  getData(index: number): DesktopTimelineTask { return this.items[index]; }
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) { this.listeners.push(listener); }
+  }
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((other: DataChangeListener): boolean => other !== listener);
+  }
+  reset(items: DesktopTimelineTask[], keys: string[]): void {
+    const previousKeys = this.keys;
+    this.items = items;
+    this.keys = keys;
+    const operations = timelineListOperations(previousKeys, keys);
+    if (operations.length === 0) { return; }
+    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDatasetChange(operations); });
+  }
+}
+
+/** 报告详情子报告列表懒加载数据源：子报告默认折叠，展开后按稳定键只构建可视 + 缓存行。 */
+class TimelineReportListSource implements IDataSource {
+  private items: string[] = [];
+  private keys: string[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.items.length; }
+  getData(index: number): string { return this.items[index]; }
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) { this.listeners.push(listener); }
+  }
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((other: DataChangeListener): boolean => other !== listener);
+  }
+  reset(items: string[], keys: string[]): void {
+    const previousKeys = this.keys;
+    this.items = items;
+    this.keys = keys;
+    const operations = timelineListOperations(previousKeys, keys);
+    if (operations.length === 0) { return; }
+    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDatasetChange(operations); });
+  }
+}
+
 @Component
 export struct DesktopTimelinePane {
   host?: DesktopHostActions;
@@ -158,6 +239,16 @@ export struct DesktopTimelinePane {
   private scrollMeasured: boolean = false;
   private pendingScroll?: number;
   private scheduledScroll: number = -1;
+  // R20 任务 E：主任务树 / 子报告列表的懒加载数据源与派生缓存（稳定 key + List/LazyForEach）。
+  private readonly taskListSource: TimelineTaskListSource = new TimelineTaskListSource();
+  private taskListView: DesktopTimelineView | undefined = undefined;
+  private taskListBrowse: DesktopTimelineBrowseState | undefined = undefined;
+  private taskListTree: DesktopTimelineTree | undefined = undefined;
+  private readonly taskKeyCache: WeakMap<DesktopTimelineTask, string> = new WeakMap<DesktopTimelineTask, string>();
+  private readonly reportListSource: TimelineReportListSource = new TimelineReportListSource();
+  private reportListView: DesktopTimelineView | undefined = undefined;
+  private reportListTarget: string = '';
+  private reportListOpen: boolean = false;
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -174,6 +265,8 @@ export struct DesktopTimelinePane {
     this.restoreViewport();
     this.openingChanged();
     this.activeChanged();
+    this.syncTaskList();
+    this.syncReportList();
   }
 
   aboutToDisappear(): void {
@@ -223,6 +316,8 @@ export struct DesktopTimelinePane {
     this.applyLocation();
     this.scheduleScrollRestore();
     this.publishTaskRoot();
+    this.syncTaskList();
+    this.syncReportList();
   }
 
   private applyLocation(): void {
@@ -244,6 +339,8 @@ export struct DesktopTimelinePane {
     this.moveScroll(0);
     this.scheduleControlTimer();
     this.publishTaskRoot();
+    this.syncTaskList();
+    this.syncReportList();
   }
 
   private stop(): void {
@@ -278,6 +375,8 @@ export struct DesktopTimelinePane {
       this.viewRevision++;
       this.ready = true;
       this.publishTaskRoot();
+      this.syncTaskList();
+      this.syncReportList();
     }
   }
 
@@ -294,6 +393,7 @@ export struct DesktopTimelinePane {
     if (this.browse === this.savedBrowse) { return; }
     const treeChanged = this.browse.tree !== this.savedBrowse.tree;
     this.browse = this.savedBrowse;
+    this.syncTaskList();
     if (treeChanged && this.active && this.ownsViewport()) {
       this.moveScroll(this.viewportMemory.offset(this.scrollSceneKey()));
       this.publishTaskRoot();
@@ -302,6 +402,7 @@ export struct DesktopTimelinePane {
 
   private saveBrowse(state: DesktopTimelineBrowseState): void {
     this.browse = state;
+    this.syncTaskList();
     this.onBrowse(this.sessionId, state);
   }
 
@@ -362,6 +463,51 @@ export struct DesktopTimelinePane {
     return rows;
   }
 
+  /** 主任务行稳定 key（与旧 ForEach key 完全一致：内容变化即换 key 重建，未变则复用）。 */
+  private taskRowKey(tree: DesktopTimelineTree, task: DesktopTimelineTask): string {
+    const cached = this.taskKeyCache.get(task);
+    if (cached !== undefined) { return cached; }
+    const key = tree.id + ':' + task.id + ':' + task.status + ':' + task.progress + ':' +
+      task.title + ':' + task.note + ':' + task.priority + ':' + task.depth + ':' + task.children;
+    this.taskKeyCache.set(task, key);
+    return key;
+  }
+
+  /** 视图 / 浏览态（树、折叠）/ 选中树变化时，把 visibleTasks 增量同步到 List 数据源。 */
+  private syncTaskList(): void {
+    const tree = this.selectedTree();
+    if (this.taskListView === this.view && this.taskListBrowse === this.browse && this.taskListTree === tree) { return; }
+    this.taskListView = this.view;
+    this.taskListBrowse = this.browse;
+    this.taskListTree = tree;
+    const rows = tree === undefined ? [] : this.visibleTasks(tree);
+    const keys = tree === undefined ? [] :
+      rows.map((task: DesktopTimelineTask): string => this.taskRowKey(tree, task));
+    this.taskListSource.reset(rows, keys);
+  }
+
+  /** 子报告行稳定 key：报告 id + 内容指纹，view 刷新时触发增量 CHANGE / RELOAD。 */
+  private reportRowKey(id: string): string {
+    const report = this.report(id);
+    if (report === undefined) { return id; }
+    return id + ':' + report.level + ':' + report.start + ':' + report.end + ':' +
+      (report.progress[0] ?? '') + ':' + report.children.length;
+  }
+
+  /** 报告目标 / 子报告折叠 / 视图变化时同步子报告懒加载数据源。 */
+  private syncReportList(): void {
+    const targetId = this.tab === 'reports' ? this.target()?.id ?? '' : '';
+    const report = targetId ? this.report(targetId) : undefined;
+    const open = report !== undefined && this.subReportsOpen && report.children.length > 0;
+    if (this.reportListView === this.view && this.reportListTarget === targetId && this.reportListOpen === open) { return; }
+    this.reportListView = this.view;
+    this.reportListTarget = targetId;
+    this.reportListOpen = open;
+    const ids = open && report !== undefined ?
+      report.children.filter((id: string): boolean => this.report(id) !== undefined) : [];
+    this.reportListSource.reset(ids, ids.map((id: string): string => this.reportRowKey(id)));
+  }
+
   private report(id: string): DesktopTimelineReport | undefined {
     return this.reportById.get(id);
   }
@@ -398,6 +544,8 @@ export struct DesktopTimelinePane {
     this.taskTrail = navigation.taskTrail;
     this.reportTrail = navigation.reportTrail;
     if (this.tab === 'reports') { this.rulerVisited = true; }
+    this.syncTaskList();
+    this.syncReportList();
     if (this.active && this.ownsViewport()) {
       this.moveScroll(this.viewportMemory.offset(this.scrollSceneKey()));
       this.scheduleControlTimer();
@@ -470,6 +618,7 @@ export struct DesktopTimelinePane {
     if (tab === 'reports') { this.rulerVisited = true; }
     this.tab = tab;
     this.scheduleControlTimer();
+    this.syncReportList();
     this.moveScroll(this.viewportMemory.offset(this.scrollSceneKey()));
     this.publishTaskRoot();
   }
@@ -480,6 +629,7 @@ export struct DesktopTimelinePane {
     const target: DesktopTimelineDetailTarget = { tree: tree, id: id };
     if (this.tab === 'tasks') { this.taskTrail = [...this.taskTrail, target]; }
     else { this.reportTrail = [...this.reportTrail, target]; }
+    this.syncReportList();
     this.moveScroll(0);
     this.publishTaskRoot();
     this.focusDetailAfterRender([TIMELINE_DETAIL_BACK_ID]);
@@ -490,6 +640,7 @@ export struct DesktopTimelinePane {
     this.saveScroll(this.recordedScrollOffset());
     if (this.tab === 'tasks') { this.taskTrail = this.taskTrail.slice(0, -1); }
     else { this.reportTrail = this.reportTrail.slice(0, -1); }
+    this.syncReportList();
     this.moveScroll(this.viewportMemory.offset(this.scrollSceneKey()));
     this.publishTaskRoot();
     const ids: string[] = [];
@@ -1543,38 +1694,39 @@ export struct DesktopTimelinePane {
     }
   }
 
+  // R20 任务 E：任务根列表头（树切换/概览/描述/控制条或空态），作为 List 的首个 ListItem；
+  // 内部 Column space 9 与旧外层 Column space 9 完全一致，任务行改由 LazyForEach 承载。
   @Builder
-  private Tasks(tree?: DesktopTimelineTree) {
-    this.TreeNavigation(tree)
-    if (tree === undefined) {
-      if (this.browse.tree) {
-        Text($r('app.string.desktop_timeline_tree_unavailable')).width('100%').fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
-        if (this.view.activeTree) {
-          Button($r('app.string.desktop_timeline_open_active_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .focusOnTouch(false).focusBox(desktopFocusBox())
-            .onClick((): void => { this.selectTree(''); }).hoverEffect(HoverEffect.Auto)
+  private TaskListHeader(tree?: DesktopTimelineTree) {
+    Column({ space: 9 }) {
+      this.TreeNavigation(tree)
+      if (tree === undefined) {
+        if (this.browse.tree) {
+          Text($r('app.string.desktop_timeline_tree_unavailable')).width('100%').fontSize(Fs.COMPACT)
+            .fontColor($r('sys.color.font_secondary'))
+          if (this.view.activeTree) {
+            Button($r('app.string.desktop_timeline_open_active_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .focusOnTouch(false).focusBox(desktopFocusBox())
+              .onClick((): void => { this.selectTree(''); }).hoverEffect(HoverEffect.Auto)
+          }
+        } else {
+          Text($r('app.string.desktop_timeline_no_tasks')).width('100%').fontSize(Fs.COMPACT)
+            .fontColor($r('sys.color.font_secondary'))
+          Text($r('app.string.desktop_timeline_plan_hint')).width('100%').fontSize(Fs.CAPTION)
+            .fontColor($r('sys.color.font_tertiary'))
+          if (this.writable) {
+            Button($r('app.string.desktop_timeline_import_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .key('desktopTimelineTreeImport').enabled(this.canImport()).focusOnTouch(false).focusBox(desktopFocusBox())
+              .onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto)
+          }
         }
       } else {
-        Text($r('app.string.desktop_timeline_no_tasks')).width('100%').fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
-        Text($r('app.string.desktop_timeline_plan_hint')).width('100%').fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.font_tertiary'))
-        if (this.writable) {
-          Button($r('app.string.desktop_timeline_import_tree'), { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key('desktopTimelineTreeImport').enabled(this.canImport()).focusOnTouch(false).focusBox(desktopFocusBox())
-            .onClick((): void => { this.openTransfer(); }).hoverEffect(HoverEffect.Auto)
-        }
+        DesktopTimelineOverview({ tree: tree, active: this.active, running: this.running,
+          decimals: this.progressDecimals, segmented: this.segmentedProgress })
+        if (tree.description) { Text(tree.description).fontSize(Fs.COMPACT).width('100%') }
+        this.TreeControl({ kind: 'tree', tree: tree.id, id: '' })
       }
-    } else {
-      DesktopTimelineOverview({ tree: tree, active: this.active, running: this.running,
-        decimals: this.progressDecimals, segmented: this.segmentedProgress })
-      if (tree.description) { Text(tree.description).fontSize(Fs.COMPACT).width('100%') }
-      this.TreeControl({ kind: 'tree', tree: tree.id, id: '' })
-      ForEach(this.visibleTasks(tree), (task: DesktopTimelineTask): void => { this.TaskRow(tree, task) },
-        (task: DesktopTimelineTask): string => tree.id + ':' + task.id + ':' + task.status + ':' + task.progress + ':' +
-          task.title + ':' + task.note + ':' + task.priority + ':' + task.depth + ':' + task.children)
-    }
+    }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
   private levelColor(level: number): Resource {
@@ -1826,65 +1978,54 @@ export struct DesktopTimelinePane {
     }.width('100%').alignItems(VerticalAlign.Center).margin({ bottom: 12 })
   }
 
+  // R20 任务 E（R15 P-12）：报告详情正文作为 List 首个 ListItem；元信息/章节/子报告折叠摘要。
+  // 子报告行改由 build() 里报告详情 List 的 LazyForEach(this.reportListSource) 懒加载（默认折叠保持 R12-1 #2）。
   @Builder
-  private ReportDetail(report?: DesktopTimelineReport) {
+  private ReportDetailBody(report: DesktopTimelineReport) {
     // R15 V15-01：卡片外框（padding 16 / r12 / 0.5 hairline / 顶 3px 等级色条）上移到 build() 的 `.timeline-summary` 容器，
     // 与 DetailHeader、页脚同处一卡；本构建器只负责卡片内可滚动正文（WebUI `.timeline-detail-scroll`）。
     Column({ space: 8 }) {
-      if (report !== undefined) {
-        Text(this.time(report.start) + ' – ' + this.time(report.end)).width('100%')
-          .fontColor($r('sys.color.font_secondary')).fontSize(DESKTOP_TL_MUTED_FONT)
-        // WebUI ReportDetails.tsx:67-73 + timeline.css:279：单段可换行元信息（.8em、secondary、gap 6px 16px，无 · 分隔符）。
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {
-          Text($r('app.string.desktop_timeline_tool_calls', report.toolCount))
+      Text(this.time(report.start) + ' – ' + this.time(report.end)).width('100%')
+        .fontColor($r('sys.color.font_secondary')).fontSize(DESKTOP_TL_MUTED_FONT)
+      // WebUI ReportDetails.tsx:67-73 + timeline.css:279：单段可换行元信息（.8em、secondary、gap 6px 16px，无 · 分隔符）。
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {
+        Text($r('app.string.desktop_timeline_tool_calls', report.toolCount))
+          .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+        if (report.savedPeriod !== undefined) {
+          Text($r('app.string.desktop_timeline_saved_period', desktopTimelineDuration(report.savedPeriod)))
             .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
-          if (report.savedPeriod !== undefined) {
-            Text($r('app.string.desktop_timeline_saved_period', desktopTimelineDuration(report.savedPeriod)))
-              .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
-          }
-          if (report.workMs !== undefined && report.workMs !== report.savedPeriod) {
-            Text($r('app.string.desktop_timeline_work_duration', desktopTimelineDuration(report.workMs)))
-              .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
-          }
-        }.width('100%')
-        this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress, '')
-        this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')
-        this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, 'business')
-        if (report.children.length > 0) {
-          // WebUI ReportDetails.tsx:86-112 `<details>`（无 open 属性 → 默认折叠）+ timeline.css:264（容器上 16 内 10 + 0.5 border-l1）、
-          // :243（summary h30、4/6 内距、r12、label-secondary，hover label-primary + interactive-bg-hover）、:265（列表 8px gap）。
-          // summary 文本为纯文本「children · n」；保留 12px chevron 作为浏览器默认 marker 的近似（旋转 90° 表展开）。
-          Column({ space: 0 }) {
-            Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Row({ space: 4 }) {
-                Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
-                  .colorFilter(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-                  .rotate({ angle: this.subReportsOpen ? 90 : 0 }).accessibilityLevel('no')
-                Text($r('app.string.desktop_visual_followup_r12_timeline_child_reports_count', report.children.length))
-                  .fontSize(Fs.SECONDARY).fontColor(this.hoveredSubReports ? $r('sys.color.font_primary') :
-                    $r('sys.color.font_secondary'))
-              }.alignItems(VerticalAlign.Center)
-            }.key('desktopTimelineChildReportsToggle').constraintSize({ minHeight: 30 })
-              .padding({ left: 6, right: 6, top: 4, bottom: 4 }).borderRadius(Radius.M)
-              .backgroundColor(this.hoveredSubReports ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-              .focusOnTouch(false).focusBox(desktopFocusBox())
-              .accessibilitySelected(this.subReportsOpen)
-              .onHover((hovered: boolean): void => { this.hoveredSubReports = hovered; }).hoverEffect(HoverEffect.None)
-              .onClick((): void => { this.subReportsOpen = !this.subReportsOpen; })
-            if (this.subReportsOpen) {
-              Column({ space: 8 }) {
-                ForEach(report.children, (id: string): void => {
-                  if (this.report(id) !== undefined) { this.ReportRow(this.report(id)!, 'desktopTimelineReportChild-' + id) }
-                }, (id: string): string => id)
-              }.width('100%').margin({ top: 8 })
-            }
-          }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 }).padding({ top: 10 })
-            .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
         }
-        this.Discussions('report', '', report.id)
-      } else {
-        Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(Fs.COMPACT)
-          .fontColor($r('sys.color.font_secondary'))
+        if (report.workMs !== undefined && report.workMs !== report.savedPeriod) {
+          Text($r('app.string.desktop_timeline_work_duration', desktopTimelineDuration(report.workMs)))
+            .fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))
+        }
+      }.width('100%')
+      this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress, '')
+      this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')
+      this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, 'business')
+      if (report.children.length > 0) {
+        // WebUI ReportDetails.tsx:86-112 `<details>`（无 open 属性 → 默认折叠）+ timeline.css:264（容器上 16 内 10 + 0.5 border-l1）、
+        // :243（summary h30、4/6 内距、r12、label-secondary，hover label-primary + interactive-bg-hover）、:265（列表 8px gap）。
+        // summary 文本为纯文本「children · n」；保留 12px chevron 作为浏览器默认 marker 的近似（旋转 90° 表展开）。
+        Column({ space: 0 }) {
+          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 4 }) {
+              Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
+                .colorFilter(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .rotate({ angle: this.subReportsOpen ? 90 : 0 }).accessibilityLevel('no')
+              Text($r('app.string.desktop_visual_followup_r12_timeline_child_reports_count', report.children.length))
+                .fontSize(Fs.SECONDARY).fontColor(this.hoveredSubReports ? $r('sys.color.font_primary') :
+                  $r('sys.color.font_secondary'))
+            }.alignItems(VerticalAlign.Center)
+          }.key('desktopTimelineChildReportsToggle').constraintSize({ minHeight: 30 })
+            .padding({ left: 6, right: 6, top: 4, bottom: 4 }).borderRadius(Radius.M)
+            .backgroundColor(this.hoveredSubReports ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .focusOnTouch(false).focusBox(desktopFocusBox())
+            .accessibilitySelected(this.subReportsOpen)
+            .onHover((hovered: boolean): void => { this.hoveredSubReports = hovered; }).hoverEffect(HoverEffect.None)
+            .onClick((): void => { this.subReportsOpen = !this.subReportsOpen; this.syncReportList(); })
+        }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 16 }).padding({ top: 10 })
+            .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -1961,31 +2102,51 @@ export struct DesktopTimelinePane {
       if (this.rulerShown()) { this.SessionDiscussions(true) }
       if (!this.rulerShown()) {
         if (this.tab === 'reports' && this.target() !== undefined) {
-          // R15 V15-01：WebUI ReportDetails.tsx:40-143 `<section class="timeline-summary timeline-detail-layout">`
+          // R20 任务 E：报告详情卡 List；R15 V15-01：WebUI ReportDetails.tsx:40-143 `<section class="timeline-summary timeline-detail-layout">`
           // 单卡包住 DetailHeader + `.timeline-detail-scroll` + `.timeline-detail-actions` 页脚；
           // timeline.css:273-274 卡片 padding 16 / 0.5 border-l1 / r12，`:has(.timeline-detail-header)` 恒有顶边 3px 等级色条
           // （空态 data-level 未设 → --timeline-level 默认 chart-messages = levelColor(0)）。
+          // 报告详情正文改 List + LazyForEach，子报告行只构建可视 + cachedCount 行；
+          // 仍复用 this.scroll 作滚动状态/记忆，padding 2/2/12 与旧内层 Column 一致，List space 8 对应旧 Column space 8。
           Column() {
             this.ReportDetailHeader()
-            Scroll(this.scroll) {
-              Column({ space: 9 }) {
-                ForEach([this.detailSceneKey()], (_revision: string): void => {
-                  this.ReportDetail(this.report(this.target()?.id ?? ''))
-                }, (revision: string): string => revision)
-              }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 2, right: 2, bottom: 12 })
-                .onAreaChange((_old: Area, area: Area): void => {
-                  this.scrollMeasured = Number(area.height) > 0;
-                  this.scheduleScrollRestore();
-                })
+            List({ space: 8, scroller: this.scroll }) {
+              if (this.report(this.target()?.id ?? '') === undefined) {
+                ListItem() {
+                  Text($r('app.string.desktop_timeline_missing_detail')).width('100%').fontSize(Fs.COMPACT)
+                    .fontColor($r('sys.color.font_secondary'))
+                }.width('100%')
+              } else {
+                ListItem() {
+                  this.ReportDetailBody(this.report(this.target()?.id ?? '')!)
+                }.width('100%')
+                if (this.subReportsOpen) {
+                  LazyForEach(this.reportListSource, (id: string): void => {
+                    ListItem() {
+                      if (this.report(id) !== undefined) { this.ReportRow(this.report(id)!, 'desktopTimelineReportChild-' + id) }
+                    }.width('100%')
+                  }, (id: string): string => this.reportRowKey(id))
+                }
+                ListItem() {
+                  this.Discussions('report', '', this.target()?.id ?? '')
+                }.width('100%')
+              }
             }.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)
             .focusable(true).tabIndex(0)
+            .padding({ left: 2, right: 2, bottom: 12 })
             .fadingEdge(true)
-              .onDidScroll((_offset: number, _state: ScrollState): void => {
-                if (this.active && this.scrollMeasured && this.pendingScroll === undefined) {
-                  this.saveScroll(this.recordedScrollOffset());
-                }
-              })
-              .onDisAppear((): void => { this.scrollMeasured = false; })
+            .cachedCount(6)
+            .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
+            .onAreaChange((_old: Area, area: Area): void => {
+              this.scrollMeasured = Number(area.height) > 0;
+              this.scheduleScrollRestore();
+            })
+            .onDidScroll((_offset: number, _state: ScrollState): void => {
+              if (this.active && this.scrollMeasured && this.pendingScroll === undefined) {
+                this.saveScroll(this.recordedScrollOffset());
+              }
+            })
+            .onDisAppear((): void => { this.scrollMeasured = false; })
             if (this.writable && this.actionKey()) {
               ForEach([this.actionKey()], (_key: string): void => { this.EditFooter(this.writeScope()) },
                 (key: string): string => key)
@@ -2001,28 +2162,61 @@ export struct DesktopTimelinePane {
               }
             })
         } else {
-          Scroll(this.scroll) {
-            Column({ space: 9 }) {
-              ForEach([this.detailSceneKey()], (_revision: string): void => {
-                if (this.target() === undefined) {
-                  this.Tasks(this.selectedTree())
+          if (this.target() === undefined) {
+            // R20 任务 E（R15 P-12）：任务树根列表改 List + LazyForEach（稳定 key + cachedCount 6），
+            // 只构建可视窗口 + 缓存行；List space 9 / 头部 Column space 9 复刻旧外层 Column space 9，树缩进/连接线/折叠/悬停/读屏键全部保留。
+            List({ space: 9, scroller: this.scroll }) {
+              ListItem() {
+                this.TaskListHeader(this.selectedTree())
+              }.width('100%')
+              if (this.selectedTree() !== undefined) {
+                LazyForEach(this.taskListSource, (task: DesktopTimelineTask): void => {
+                  ListItem() {
+                    this.TaskRow(this.selectedTree()!, task)
+                  }.width('100%')
+                }, (task: DesktopTimelineTask): string => this.taskRowKey(this.selectedTree()!, task))
+              }
+              if (this.controlAnnotations().length > 0) {
+                ListItem() {
                   this.SessionDiscussions(false)
-                } else { this.TaskDetail(this.task(this.target()), this.target()) }
-              }, (revision: string): string => revision)
-            }.width('100%').alignItems(HorizontalAlign.Start)
-              .onAreaChange((_old: Area, area: Area): void => {
-                this.scrollMeasured = Number(area.height) > 0;
-                this.scheduleScrollRestore();
-              })
-          }.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)
-          .focusable(true).tabIndex(0)
-          .fadingEdge(true)
+                }.width('100%')
+              }
+            }.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)
+            .focusable(true).tabIndex(0)
+            .fadingEdge(true)
+            .cachedCount(6)
+            .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
+            .onAreaChange((_old: Area, area: Area): void => {
+              this.scrollMeasured = Number(area.height) > 0;
+              this.scheduleScrollRestore();
+            })
             .onDidScroll((_offset: number, _state: ScrollState): void => {
               if (this.active && this.scrollMeasured && this.pendingScroll === undefined) {
                 this.saveScroll(this.recordedScrollOffset());
               }
             })
             .onDisAppear((): void => { this.scrollMeasured = false; })
+          } else {
+            Scroll(this.scroll) {
+              Column({ space: 9 }) {
+                ForEach([this.detailSceneKey()], (_revision: string): void => {
+                  this.TaskDetail(this.task(this.target()), this.target())
+                }, (revision: string): string => revision)
+              }.width('100%').alignItems(HorizontalAlign.Start)
+                .onAreaChange((_old: Area, area: Area): void => {
+                  this.scrollMeasured = Number(area.height) > 0;
+                  this.scheduleScrollRestore();
+                })
+            }.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)
+            .focusable(true).tabIndex(0)
+            .fadingEdge(true)
+              .onDidScroll((_offset: number, _state: ScrollState): void => {
+                if (this.active && this.scrollMeasured && this.pendingScroll === undefined) {
+                  this.saveScroll(this.recordedScrollOffset());
+                }
+              })
+              .onDisAppear((): void => { this.scrollMeasured = false; })
+          }
         }
       }
       if (!(this.tab === 'reports' && this.target() !== undefined) && this.writable && this.actionKey()) {

@@ -104,6 +104,7 @@ export struct DesktopPluginAddMenu {
     }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
       .enabled(this.canAdd && (!creatorRow || this.creator === DesktopPluginCreatorState.AVAILABLE))
       .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .onClick((): void => {
         if (creatorRow) { this.create(); }
         else { this.install(); }
@@ -193,6 +194,13 @@ export struct DesktopPluginAddMenu {
         .enabled(this.canAdd)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)
+        // WebUI `PluginManagerPage.tsx:93`：aria-haspopup="menu" + aria-expanded={open}。
+        // 当前 SDK（common.d.ts AccessibilityRoleType 无弹出菜单触发器角色，通用属性表无
+        // accessibilityHasPopup / accessibilityExpanded）无法直接表达 aria-haspopup；
+        // 保留 accessibilitySelected(this.open) 近似 aria-expanded，并用 stateDescription 补展开/收起状态朗读
+        //（同 DesktopTimelinePriorityControl 先例）。不写不存在的伪 API。
+        .accessibilityStateDescription(this.open ?
+          $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
         .onClick((): void => { this.toggle(); })
         .hoverEffect(HoverEffect.None)
         .onKeyEvent((event: KeyEvent): boolean => {
@@ -207,5 +215,9 @@ export struct DesktopPluginAddMenu {
           focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
           onStateChange: (event): void => { if (!event.isVisible && this.open) { this.close(); } } })
     }.alignItems(VerticalAlign.Center)
+      // WebUI `PluginManagerPage.tsx:83`：`.addGroup role="group" aria-label={t('addPlugin')}`。
+      // ArkUI 无 GROUP role；沿用 DesktopFeedbackDialog 先例：accessibilityGroup(false)（不合并左右两段，
+      // 子按钮仍各自可聚焦）+ accessibilityLevel('yes') + accessibilityText，容器自身作为带名分组节点播报。
+      .accessibilityGroup(false).accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_install_add'))
   }
 }

@@ -113,8 +113,14 @@ function load() {
     const norm = String(rel).split('\\').join('/');
     if (norm.endsWith('.ets') && !otherTask.includes(norm)) etsAll += '\n' + readFileSync(etsRoot + '/' + rel, 'utf8');
   }
+  /* 第 20 轮任务 L：profile JSON（form_config/shortcuts_config 等）的 $string: 引用也计入 usedKeys */
+  let profileAll = '';
+  const profileRoot = ROOT + '/phone/src/main/resources/base/profile';
+  for (const rel of readdirSync(profileRoot)) {
+    if (String(rel).endsWith('.json')) profileAll += '\n' + readFileSync(profileRoot + '/' + rel, 'utf8');
+  }
   const usedKeys = new Set();
-  for (const m of (etsAll + '\n' + moduleJson).matchAll(/app\.string\.([A-Za-z0-9_]+)|\$string:([A-Za-z0-9_]+)/g)) {
+  for (const m of (etsAll + '\n' + moduleJson + '\n' + profileAll).matchAll(/app\.string\.([A-Za-z0-9_]+)|\$string:([A-Za-z0-9_]+)/g)) {
     usedKeys.add(m[1] || m[2]);
   }
   const locales = {};
@@ -495,6 +501,12 @@ function selfTest(src) {
     s.locales = { ...s.locales, fr_FR: j };
   });
   mutate('F16', (s) => { s.web = s.web.replace('固定 11 条', '固定 8 条'); });
+  /* 第 20 轮任务 L：profile JSON $string: 引用键纳入 F7 覆盖 */
+  mutate('F7', (s) => {
+    const j = JSON.parse(JSON.stringify(s.locales.es_ES));
+    j.string = j.string.filter((x) => x.name !== 'form_display_name');
+    s.locales = { ...s.locales, es_ES: j };
+  });
 
   let bad = 0;
   for (const arm of arms) {

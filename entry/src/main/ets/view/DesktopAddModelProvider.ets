@@ -1,6 +1,7 @@
 import { controlMaterial } from 'platform';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { Fs, Radius } from 'appstate';
 
 export interface DesktopAddModelProviderOption {
@@ -40,6 +41,7 @@ export struct DesktopAddModelProvider {
   @State private catalogVisited: boolean = false;
   @State private customVisited: boolean = false;
   @State private hoveredMode: string = '';
+  @State private cancelHovered: boolean = false;
 
   aboutToAppear(): void { this.syncVisits(); }
 
@@ -164,13 +166,15 @@ export struct DesktopAddModelProvider {
   @Builder
   private CatalogPicker() {
     Column({ space: 6 }) {
-      Text($r('app.string.desktop_model_add_provider')).fontSize(Fs.CAPTION)
-        .fontColor($r('sys.color.font_secondary'))
-      // 值框统一挂沉浸光感材质（NORMAL 样式才吃材质）。
+      // WebUI ModelsSection.module.css:316-324 `.fieldLabel` = 12/18/500、label-secondary。
+      Text($r('app.string.desktop_model_add_provider')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI ModelsSection .fieldLabel 12/18
+        .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_secondary'))
+      // 值框统一挂沉浸光感材质（NORMAL 样式才吃材质）；几何按 WebUI `.input`
+      // （ModelsSection.module.css:1065-1077）= h32 / radius-md 12 / padding 0 10。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
         this.CatalogLabel()
-      }.key('desktopModelProviderAddCatalogSelect').id('desktopModelProviderAddCatalogSelect').width('100%').height(36)
-        .borderRadius(10).padding({ left: 10, right: 10 })
+      }.key('desktopModelProviderAddCatalogSelect').id('desktopModelProviderAddCatalogSelect').width('100%').height(32)
+        .borderRadius(Radius.M).padding({ left: 10, right: 10 })
         .systemMaterial(controlMaterial())
         .accessibilityGroup(true).accessibilityDescription($r('app.string.desktop_model_add_provider'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -203,10 +207,18 @@ export struct DesktopAddModelProvider {
       if (this.isCatalog() && !this.catalogDraftVisible) {
         Row() {
           Blank().layoutWeight(1)
+          // WebUI `.secondaryButton`（ModelsSection.module.css:157-173,186-191,402）：h36 / padding 0 14 /
+          // 0.5px border-l3 / radius-md 12 / 14-22 / label-primary；hover 实底。
           Button($r('app.string.desktop_model_add_cancel'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopModelProviderAddCancel').id('desktopModelProviderAddCancel')
-            .height(36).borderRadius(10).focusBox(desktopFocusBox()).focusOnTouch(false)
+            .height(36).borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)
+            .padding({ left: 14, right: 14 }).fontColor($r('sys.color.font_primary'))
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+            .backgroundColor(this.cancelHovered && !this.busy() ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy())
             .onClick((): void => { if (!this.busy()) { this.onCancel(); } })
         }.width('100%')

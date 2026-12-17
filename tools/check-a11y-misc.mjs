@@ -318,7 +318,7 @@ function judge(src) {
     exact('M', t, /focusBox\(desktopFocusBox\(\)\)/g, 4, 'AddProvider 焦点环');
     exact('M', t, /focusOnTouch\(false\)/g, 4, 'AddProvider focusOnTouch(false)');
     need('M', t, '.accessibilitySelected(this.activeMode() === mode)', 'AddProvider 模式选中态不回退');
-    need('M', t, ".key('desktopModelProviderAddCatalogSelect').id('desktopModelProviderAddCatalogSelect').width('100%').height(36)", 'AddProvider 目录选择钮锚点不回退');
+    need('M', t, ".key('desktopModelProviderAddCatalogSelect').id('desktopModelProviderAddCatalogSelect').width('100%').height(32)", 'AddProvider 目录选择钮锚点不回退');
     need('M', t, ".key('desktopModelProviderAddCancel').id('desktopModelProviderAddCancel')", 'AddProvider 取消钮锚点不回退');
   }
 
@@ -381,7 +381,7 @@ if (process.argv.includes('--self-test')) {
     ['Environment 更多钮丢焦点环', (s) => ({ ...s, environment: s.environment.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }), /\[J\]/],
     ['Remote 生成钮丢焦点环', (s) => ({ ...s, remote: s.remote.replace(".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", ".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())") }), /\[K\]/],
     ['Cua 应用钮丢焦点环', (s) => ({ ...s, cua: s.cua.replace('.focusBox(desktopFocusBox())', '') }), /\[L\]/],
-    ['AddProvider 取消钮丢焦点环', (s) => ({ ...s, addProvider: s.addProvider.replace('.height(36).borderRadius(10).focusBox(desktopFocusBox()).focusOnTouch(false)', '.height(36).borderRadius(10)') }), /\[M\]/],
+    ['AddProvider 取消钮丢焦点环', (s) => ({ ...s, addProvider: s.addProvider.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)\r\n            .enabled(!this.busy())', '.enabled(!this.busy())') }), /\[M\]/],
     ['Reasoning 帮助钮丢焦点环', (s) => ({ ...s, reasoning: s.reasoning.replace('.focusBox(desktopFocusBox())', '') }), /\[N\]/]
   ];
   let failed = 0;

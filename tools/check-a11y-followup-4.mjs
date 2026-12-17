@@ -12,7 +12,7 @@
  *  G. DesktopPermissionDefault / DesktopAccountOnboardingLayer：确认框 ALERT_DIALOG + 标题，旧 Escape/播报保留；
  *  H. CredentialSheet / SettingTextSheet / SettingStructSheet：输入字段名+错误关联、回执单次播报、按钮焦点环；
  *  I. DesktopCloudSyncRestore：3 钮焦点环，旧 DIALOG/播报/Escape 保留；
- *  J. DesktopCordisCardView：检查/页签/换行/复制/打开面板 6 钮焦点环 + 页签方向键；选中态保留；
+ *  J. DesktopCordisCardView：检查（运行圆钮/定义胶囊）/页签/换行/复制/打开面板 7 钮焦点环 + 页签方向键；选中态保留；
  *  K. DesktopExternalDirectory：DIALOG 角色/标题、关闭钮默认焦点+焦点环，背景阻断保留；
  *  L. DesktopDeepSeekKeyDialog：输入错误描述关联（aria-invalid/describedby 等价物），旧播报/角色保留；
  *  M. DesktopPiAiAddProfile：取消钮焦点环；
@@ -175,7 +175,7 @@ function judge(src, strings) {
       '兼容模式打开动作丢失');
     need('D', /settings_compatibility_default'\)[\s\S]{0,900}?this\.onOpenWebCompatibility\?\.\(true\)/.test(compat),
       '兼容模式设默认动作丢失');
-    const seg = slice(t, "Row({ space: 2 }) {\n          Button($r('app.string.desktop_plugin_fields_native')", "if (!this.nativePluginFieldsAvailable())");
+    const seg = slice(t, "Row({ space: 2 }) {\n          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {\n            // WebUI SegmentedControl.module.css:48-50 `.tab`：13/20/500。\n            Text($r('app.string.desktop_plugin_fields_native'))", "if (!this.nativePluginFieldsAvailable())");
     need('D', count(seg, '.focusBox(desktopFocusBox()).focusOnTouch(false)') === 2, '插件字段分段两钮焦点环不足 2');
     need('D', count(seg, '.accessibilitySelected(') === 2, '插件字段分段缺选中态');
     need('D', /\.accessibilityRole\(AccessibilityRoleType\.TAB_BAR\)/.test(seg), '分段容器缺 tablist 组角色');
@@ -299,7 +299,7 @@ function judge(src, strings) {
     const t = src.cordis;
     need('J', /import \{ KeyCode \} from '@kit\.InputKit';/.test(t), 'CordisCardView 缺 KeyCode 导入');
     need('J', /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(t), 'CordisCardView 缺 desktopFocusBox 导入');
-    need('J', count(t, focus) === 6 && count(t, '.focusOnTouch(false)') === 6, 'CordisCardView 6 钮焦点环不足');
+    need('J', count(t, focus) === 7 && count(t, '.focusOnTouch(false)') === 7, 'CordisCardView 7 钮焦点环不足');
     need('J', /desktopCordisInspect-' \+ this\.card\?\.id\)[\s\S]{0,260}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(t),
       '检查钮缺焦点环');
     need('J', /desktopCordisSourceClient-' \+ this\.card\?\.id\)\.id\('desktopCordisSourceClient-' \+ this\.card\?\.id\)/.test(t) &&

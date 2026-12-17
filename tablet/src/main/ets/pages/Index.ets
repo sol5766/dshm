@@ -3698,7 +3698,7 @@ struct Index {
     }
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      return ctx.resourceManager.getStringSync(value);
+      return ctx.resourceManager.getStringSync(value.id);
     } catch (e) {
       return '';
     }

@@ -351,6 +351,18 @@
     {
       "name": "phone_speech_err_start_timeout",
       "value": "Die System-Sprachmaschine hat nicht innerhalb von 3 Sekunden onStart erreicht"
+    },
+    {
+      "name": "form_display_name",
+      "value": "DSHM-Sitzung"
+    },
+    {
+      "name": "form_description",
+      "value": "Aktueller Sitzungsfortschritt + Kontoguthaben; bei nicht verfügbarem Guthaben wird der Token-Verbrauch angezeigt"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "Neue Sitzung"
     }
   ]
 }

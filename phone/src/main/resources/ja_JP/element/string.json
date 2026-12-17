@@ -351,6 +351,18 @@
     {
       "name": "phone_speech_err_start_timeout",
       "value": "システム音声エンジンが 3 秒以内に onStart へ移行しませんでした"
+    },
+    {
+      "name": "form_display_name",
+      "value": "DSHM セッション"
+    },
+    {
+      "name": "form_description",
+      "value": "現在のセッション進捗 + アカウント残高。残高が利用できない場合はトークン使用量を表示"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "新しいセッション"
     }
   ]
 }

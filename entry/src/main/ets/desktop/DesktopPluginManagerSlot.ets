@@ -1,6 +1,7 @@
 import {
   DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT, DesktopNativePluginSurface
 } from './DesktopNativePluginSurface';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 
 /**
@@ -384,6 +385,7 @@ export struct DesktopPluginManagerSlot {
         Text($r('app.string.desktop_plugin_manager_slot_unavailable')).fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary')).width('100%')
         Button($r('app.string.desktop_plugin_manager_slot_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.retry(); }).hoverEffect(HoverEffect.Auto)
       }.width('100%').padding(8).borderRadius(Radius.S)
       .backgroundColor($r('app.color.workspace_canvas')).alignItems(HorizontalAlign.Start)

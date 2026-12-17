@@ -2104,6 +2104,78 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-resource-lookup-r18.mjs --self-test
 
+      - name: 门禁 · check-settings-typography-r19（第 19 轮设置/插件设置排版 + Workspace 搜索 header）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-typography-r19.mjs
+
+      - name: 自检 · check-settings-typography-r19（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-typography-r19.mjs --self-test
+
+      - name: 门禁 · check-cordis-schedule-r19（第 19 轮 Cordis 文字型动作胶囊 + Schedule 新建 split 右箭头菜单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cordis-schedule-r19.mjs
+
+      - name: 自检 · check-cordis-schedule-r19（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cordis-schedule-r19.mjs --self-test
+
+      - name: 门禁 · check-plugin-probe-r20（插件槽位探针无障碍 / 探测 WebView 卸载去重 / 刷新钮播报）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-probe-r20.mjs
+
+      - name: 自检 · check-plugin-probe-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-probe-r20.mjs --self-test
+
+      - name: 门禁 · check-settings-announce-r20（设置写入播报 + 隐藏预检 WebView 轮询）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-announce-r20.mjs
+
+      - name: 自检 · check-settings-announce-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-announce-r20.mjs --self-test
+
+      - name: 门禁 · check-focus-roles-r20（插件 split / 菜单语义 + 焦点环残留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-roles-r20.mjs
+
+      - name: 自检 · check-focus-roles-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-roles-r20.mjs --self-test
+
+      - name: 门禁 · check-schedule-virtual-r20（Schedule 行列表虚拟化 + 新建 split 分组/弹出菜单语义）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-virtual-r20.mjs
+
+      - name: 自检 · check-schedule-virtual-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-virtual-r20.mjs --self-test
+
+      - name: 门禁 · check-timeline-virtual-r20（Timeline 主列表虚拟化 List + LazyForEach + IDataSource）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-virtual-r20.mjs
+
+      - name: 自检 · check-timeline-virtual-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-virtual-r20.mjs --self-test
+
+      - name: 门禁 · check-visual-r20（第 20 轮 R19 视觉审计 4 文件残差修复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-r20.mjs
+
+      - name: 自检 · check-visual-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-r20.mjs --self-test
+
+      - name: 门禁 · check-phone-profile-strings-r20（手机 6 语言 profile 引用键）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-profile-strings-r20.mjs
+
+      - name: 自检 · check-phone-profile-strings-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-profile-strings-r20.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

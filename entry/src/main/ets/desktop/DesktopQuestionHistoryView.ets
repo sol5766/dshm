@@ -95,9 +95,10 @@ export struct DesktopQuestionHistoryView {
   private IconButton(icon: Resource, size: number, label: Resource, id: string, enabled: boolean,
     action: () => void, description: string = '') {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      // WebUI QuestionReplyView.module.css:41-67 `.actions` color: label-tertiary，`.action` radius-sm 8。
       Image(icon).width(size).height(size).supportSvg2(true).draggable(false)
-        .colorFilter($r('sys.color.font_secondary')).accessibilityLevel('no')
-    }.key(id).width(28).height(28).padding(0).borderRadius(7).backgroundColor(Color.Transparent)
+        .colorFilter($r('sys.color.font_tertiary')).accessibilityLevel('no')
+    }.key(id).width(28).height(28).padding(0).borderRadius(Radius.S).backgroundColor(Color.Transparent)
       .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label).accessibilityDescription(description).enabled(enabled).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 

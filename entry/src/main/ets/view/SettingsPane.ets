@@ -11,6 +11,7 @@
  */
 
 import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
 import {
   AboutInfo,
   AgentPresetRow,
@@ -92,7 +93,7 @@ export struct SettingsPane {
     appVersion: '', supportedUpstream: '', compatCapturedAt: '', endpointStats: ''
   };
   /** 最近一次设置写入的结果回显（由页面注入；空串表示不显示） */
-  @Prop writeNote: string = '';
+  @Prop @Watch('onWriteNoteChanged') writeNote: string = '';
   /**
    * 这条回执**属于哪个分区**（E347：空串 = 判不出来 ⇒ 照常显示）。
    *
@@ -246,6 +247,8 @@ export struct SettingsPane {
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   /** 图标槽已真实就绪（READY 且非空）的分区 id；加载 / 失效 / 空态不在列内，回退原生图标。 */
   @State private domainIconReadyIds: string[] = [];
+  /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
+  private lastAnnouncedWrite: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSection: (sectionId: string) => void = () => {
   };
@@ -351,6 +354,40 @@ export struct SettingsPane {
   /** 图标槽是否已就绪且非空：只有此时才替代原生图标，加载 / 失效 / 空态回退。 */
   private domainIconReady(id: string): boolean {
     return this.domainIconRegistered(id) && this.domainIconReadyIds.indexOf(id) >= 0;
+  }
+
+  /**
+   * 写入回执是否对当前分区可见（与 options()/pluginInterfaceSection() 的渲染条件一致）。
+   */
+  private writeNoteVisible(): boolean {
+    return this.writeNote.length > 0 &&
+      (this.writeDomain.length === 0 || this.writeDomain === this.section);
+  }
+
+  /**
+   * 写入回执（成功 / 冲突 / 被拒）动态插入后单次播报。
+   *
+   * WebUI 对字段写入/失败回执使用 `role="alert"`；ArkUI 普通动态 Text 不会主动播报，
+   * 这里沿用同仓 `announceForAccessibilityNotInterrupt` 范式（不打断当前播报）。
+   * 只在回执变化且当前分区真正显示它时播报；同一条回执重渲染不重复播报。
+   */
+  private onWriteNoteChanged(): void {
+    const text: string = this.writeNote.trim();
+    if (text === '' || !this.writeNoteVisible()) {
+      this.lastAnnouncedWrite = '';
+      return;
+    }
+    const token: string = this.section + '\u0000' + text;
+    if (token === this.lastAnnouncedWrite) { return; }
+    this.lastAnnouncedWrite = token;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = text;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
   }
 
   private onDomainIconVisible(id: string, visible: boolean): void {
@@ -1221,22 +1258,30 @@ export struct SettingsPane {
         // `.control` padding 4 / r12 ✓，`.tab` 高 28 / padding 0 16 / r8 ✓；
         // 选中块 bg-layer-1（`desktop_surface_layer1`）+ label-primary 字、未选 label-secondary 字。
         Row({ space: 2 }) {
-          Button($r('app.string.desktop_plugin_fields_native'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginViewNative').id('desktopPluginViewNative').height(28).fontSize(12)
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+            // WebUI SegmentedControl.module.css:48-50 `.tab`：13/20/500。
+            Text($r('app.string.desktop_plugin_fields_native'))
+              .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium).maxLines(1) // token-exempt: WebUI SegmentedControl .tab 13/20
+              .fontColor(this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          }
+            .key('desktopPluginViewNative').id('desktopPluginViewNative').height(28)
             .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
             .enabled(this.nativePluginFieldsAvailable())
             .accessibilitySelected(this.useNativePluginFields())
             .backgroundColor(this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
-            .fontColor(this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(true, event))
             .onClick((): void => { this.pluginInterfaceNative = true; })
-          Button($r('app.string.desktop_plugin_fields_web'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(28).fontSize(12)
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+            // WebUI SegmentedControl.module.css:48-50 `.tab`：13/20/500。
+            Text($r('app.string.desktop_plugin_fields_web'))
+              .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(FontWeight.Medium).maxLines(1) // token-exempt: WebUI SegmentedControl .tab 13/20
+              .fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          }
+            .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(28)
             .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
             .accessibilitySelected(!this.useNativePluginFields())
             .backgroundColor(!this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
-            .fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(false, event))
             .onClick((): void => { this.pluginInterfaceNative = false; })

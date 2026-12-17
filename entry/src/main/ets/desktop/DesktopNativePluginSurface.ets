@@ -7224,16 +7224,21 @@ export struct DesktopNativePluginSurface {
       if (this.sections.length > 0 && !this.generalExtensionsMode()) {
         Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
           ForEach(this.sections, (row: DesktopNativePluginSection): void => {
-            Button(safeDesktopNativePluginLabel(row.label, row.id), { buttonStyle: ButtonStyleMode.NORMAL })
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Text(safeDesktopNativePluginLabel(row.label, row.id))
+                // WebUI SettingsRoot.module.css:171-190 `.navCell`：label 14/22/400（label-primary，不随选中加粗）。
+                .fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Normal) // token-exempt: WebUI SettingsRoot .navCell 14/22
+                .fontColor($r('sys.color.font_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
               .key('desktopNativePluginSurfaceSection-' + row.id)
               // WebUI SettingsRoot.module.css:173-181 `.navCell`：高 40、r12、padding 9 16 9 12。
-              .height(40).fontSize(Fs.CAPTION).fontWeight(this.selected === row.id ? FontWeight.Medium : FontWeight.Normal)
+              .height(40)
               .constraintSize({ minWidth: 64, maxWidth: 220 })
               .padding({ top: 9, bottom: 9, left: 12, right: 16 }).borderRadius(Radius.M)
               // WebUI `SettingsRoot.module.css:173-200`：选中项中性灰底 + label-primary 字，不用系统 brand 蓝。
               .backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
               .border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })
-              .fontColor($r('sys.color.font_primary'))
               .accessibilitySelected(this.selected === row.id)
               .accessibilityText(safeDesktopNativePluginLabel(row.label, row.id))
               .onClick((): void => { this.choose(row.id); })
@@ -7316,7 +7321,8 @@ export struct DesktopNativePluginSurface {
   private webHitTest(): HitTestMode {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive() ? HitTestMode.Default : HitTestMode.None; }
     // 槽位贡献：只有原版区块真的量到高度才接命中，否则让位给原生兜底 / 兄弟控件。
-    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0 ? HitTestMode.Default : HitTestMode.None; }
+    // R20-A：probeOnly 探针面只负责量高，任何时候都不接命中。
+    if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0 ? HitTestMode.Default : HitTestMode.None; }
     if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0 ? HitTestMode.Default : HitTestMode.None; }
     if (this.shellSlotMode()) { return this.bodyReady ? HitTestMode.Default : HitTestMode.None; }
     // 原位通道：有已核验矩形才接管命中；矩形外的指针继续落到原生正文（滚动 / 原生行不受影响）。
@@ -7357,7 +7363,7 @@ export struct DesktopNativePluginSurface {
   private webAccessible(): boolean {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
     if (this.shellBarPaused) { return false; }
-    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0; }
+    if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0; }
     if (this.shellSlotMode()) { return this.bodyReady; }
     if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }
     if (this.fileViewerMode()) { return this.bodyReady; }
@@ -7396,7 +7402,7 @@ export struct DesktopNativePluginSurface {
   private webFocusable(): boolean {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
     if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0; }
-    if (this.managerSlotMode()) { return this.bodyReady && this.managerSlotHeight > 0; }
+    if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0; }
     if (this.shellSlotMode()) { return this.bodyReady; }
     // 原位通道：只有匹配区域接管命中时才把键盘焦点交给页面，空态不抢焦点。
     if (this.nodeLaneMode()) { return this.bodyReady && this.nodeHitRects.length > 0; }
@@ -8119,6 +8125,8 @@ export struct DesktopNativePluginSurface {
       (this.inlineActionMenuMode() || this.toastOverlayOnly() ? HitTestMode.None :
         (this.nodeLaneMode() ? this.nodeLaneContainerHitMode() :
           (this.overlayMode() && this.surfaceState !== STATE_READY ? HitTestMode.Transparent : HitTestMode.Default))))
+    // R20-A：probeOnly 探针面量到高度后也不得进入无障碍 / 焦点树（1vp 探针只用于测量）。
+    .accessibilityLevel(this.managerSlotProbe ? 'no-hide-descendants' : 'auto')
     .onHover((hovered: boolean): void => {
       if (this.rowProjectionMode()) { this.onRowProjectionHover(hovered); }
     })

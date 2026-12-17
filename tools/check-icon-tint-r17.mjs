@@ -241,7 +241,7 @@ export function judge(sources) {
     ".onClick((): void => { this.openDraft($r('app.string.desktop_schedule_creation_create_prompt')); })",
     'DesktopSchedulePane：主按钮点击直接 openDraft 新建');
   need(SCHEDULE,
-    ".bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = true; })",
+    ".bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = !this.createMenuOpen; })",
     'DesktopSchedulePane：箭头钮独立 bindMenu 菜单命中区');
   need(SCHEDULE, ".accessibilityText($r('app.string.desktop_schedule_creation_create_method'))",
     'DesktopSchedulePane：箭头钮无障碍名称 label（选择创建方式）');
@@ -283,7 +283,7 @@ if (process.argv.includes('--self-test')) {
     ['Schedule 主按钮丢 colorFilter', SCHEDULE, (t) => t.replace("Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))", "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .fillColor($r('app.color.desktop_surface_label_primary_foreground'))"), /fillColor|Schedule|colorFilter/],
     ['Schedule 箭头钮丢沉浸材质', SCHEDULE, (t) => t.replace("this.createMoreMaterial = actionButtonMaterial($r('app.color.desktop_surface_label_primary'));", 'this.createMoreMaterial = undefined;'), /材质/],
     ['Schedule 回退整颗按钮命中区宽度分流', SCHEDULE, (t) => t.replace('@State private createMoreHovered: boolean = false;', '@State private createMoreHovered: boolean = false;\n  private createButtonWidth: number = 0;'), /createButtonWidth|命中区|旧 onAreaChange/],
-    ['Schedule 箭头钮丢独立菜单', SCHEDULE, (t) => t.replace("        .bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = true; })", "        .onClick((): void => { this.createMenuOpen = true; })"), /菜单/],
+    ['Schedule 箭头钮丢独立菜单', SCHEDULE, (t) => t.replace("        .bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = !this.createMenuOpen; })", "        .onClick((): void => { this.createMenuOpen = true; })"), /菜单/],
     ['Schedule 箭头钮丢系统材质挂载', SCHEDULE, (t) => t.replace('        .systemMaterial(this.createMoreMaterial)\n', ''), /箭头钮 hover \+ systemMaterial/],
   ];
   let missed = 0;

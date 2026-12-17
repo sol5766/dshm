@@ -1219,7 +1219,7 @@ export default class EntryAbility extends UIAbility {
       return value;
     }
     try {
-      return this.context.resourceManager.getStringSync(value);
+      return this.context.resourceManager.getStringSync(value.id);
     } catch (e) {
       return '';
     }

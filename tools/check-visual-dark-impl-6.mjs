@@ -191,7 +191,8 @@ function judge(t) {
     need('timeline', 'this.subReportsOpen = !this.subReportsOpen;', '子报告折叠状态切换');
     need('timeline', 'if (this.subReportsOpen) {', '子报告列表受折叠态控制');
     need('timeline', ".margin({ top: 16 }).padding({ top: 10 })\n            .border({ width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l1') })", '子报告容器上分隔');
-    need('timeline', 'Column({ space: 8 }) {\n                ForEach(report.children', '子报告列表 8px gap');
+    need('timeline', 'List({ space: 8, scroller: this.scroll }) {', '报告详情正文 List 8px gap');
+    need('timeline', "LazyForEach(this.reportListSource, (id: string): void => {\n                    ListItem() {\n                      if (this.report(id) !== undefined) { this.ReportRow(this.report(id)!, 'desktopTimelineReportChild-' + id) }\n                    }.width('100%')\n                  }, (id: string): string => this.reportRowKey(id))", '子报告列表 LazyForEach + 稳定 key');
     need('timeline', "@State private subReportsOpen: boolean = false;", '子报告默认折叠（R12-1 #2）');
   }
 
@@ -314,6 +315,7 @@ if (process.argv.includes('--self-test')) {
     ['timeline', (t) => t.replace('this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)', 'this.levelBackground(report.level)'), /报告行 hover 12% 等级底/],
     ['timeline', (t) => t.replace('@State private hoveredDetailBack: boolean = false;', '@State private hoveredDetailBack: boolean = false;\n  @State private reportRowHeight: number = 0;'), /不得残留共享 reportRowHeight/],
     ['timeline', (t) => t.replace("@State private subReportsOpen: boolean = false;", "@State private subReportsOpen: boolean = true;"), /子报告默认折叠/],
+    ['timeline', (t) => t.replace("LazyForEach(this.reportListSource, (id: string): void => {\n                    ListItem() {\n                      if (this.report(id) !== undefined) { this.ReportRow(this.report(id)!, 'desktopTimelineReportChild-' + id) }\n                    }.width('100%')\n                  }, (id: string): string => this.reportRowKey(id))", 'ForEach(report.children'), /子报告列表 LazyForEach/],
     ['progress', (t) => t.replace('const half = Math.min(0.5, 3 / length);', 'const half = 0.04;'), /固定 3px\/6px/],
     ['progress', (t) => t.replace('return [[stripe, 0], [stripe, half], [canvas, half], [canvas, full]];', 'return [[stripe, 0], [stripe, 0.04], [canvas, 0.04], [canvas, 0.08]];'), /stripeStops 返回|不得残留比例 stop/],
     ['progress', (t) => t.replace('colors: this.stripeStops()', 'colors: []'), /blocked 条带走 stripeStops/],

@@ -25,6 +25,7 @@ export struct DesktopCordisControl {
   @State @Watch('problemChanged') private problem: string = '';
   @State private opened: boolean = false;
   @State private hovered: boolean = false;
+  @State private hoveredAction: string = '';
   @State private versions: Map<string, string> = new Map();
   @State private pending: Set<string> = new Set();
   @State @Watch('errorsChanged') private errors: Map<string, ResourceStr> = new Map();
@@ -300,15 +301,25 @@ export struct DesktopCordisControl {
           .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
         .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
     } else {
-      // 文字型动作（批准版本 / 重试 / 回退 / 打开 Web）在 WebUI 中是普通文字钮，保留胶囊与左右内距。
+      // 文字型动作（重试 / 回退，以及原生「在 WebUI 中打开」）：WebUI `.transitionActions button`
+      // （CordisPanel.module.css:290-310）= padding 2 8、0.5px border-l3、999 胶囊、透明底、
+      // label-secondary 11/18、hover interactive-bg-hover、disabled opacity .4。
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
+        Text(label).fontSize(Fs.MICRO).lineHeight(18).fontColor($r('sys.color.font_secondary')) // token-exempt: WebUI .transitionActions button 11/18
       }
-        .key(key).fontSize(Fs.CAPTION).height(28).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
+        .key(key).fontSize(Fs.MICRO).padding({ top: 2, bottom: 2, left: 8, right: 8 }).borderRadius(Radius.PILL)
+        .backgroundColor(this.hoveredAction === key && !disabled ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => {
+          if (hovered && !disabled) { this.hoveredAction = key; }
+          else if (this.hoveredAction === key) { this.hoveredAction = ''; }
+        })
         .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label)
         .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
           .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
-        .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
+        .enabled(!disabled).opacity(disabled ? 0.4 : 1).onClick(action)
     }
   }
 
@@ -332,10 +343,12 @@ export struct DesktopCordisControl {
               Text(this.selected(row)?.id ?? '').fontSize(Fs.CAPTION).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+                .draggable(false).accessibilityLevel('no')
             }
           }
           .key('desktopCordisVersions-' + row.id).height(28).borderRadius(7) // token-exempt: WebUI 版本下拉 select 固定 7px（CordisPanel.module.css:244）
           .enabled(!row.approval && !this.pending.has(row.id))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .bindMenu(this.versionMenu(row), desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto)
         }
       }

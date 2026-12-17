@@ -225,7 +225,7 @@ export function judge(src) {
     ['.enabled(index >= 0 && index < this.view.trees.length)\n      .focusOnTouch(false).focusBox(desktopFocusBox())', '树切换箭头'],
     ["Button(tree.title, { buttonStyle: ButtonStyleMode.TEXTUAL }).width('100%').key('desktopTimelineTree')\n              .focusOnTouch(false).focusBox(desktopFocusBox())", '树标题菜单钮'],
     [".key('desktopTimelineTreeMenu').accessibilityText($r('app.string.desktop_timeline_tree_options'))\n            .focusOnTouch(false).focusBox(desktopFocusBox())", '树更多菜单钮'],
-    ['Button($r(\'app.string.desktop_timeline_open_active_tree\'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n            .focusOnTouch(false).focusBox(desktopFocusBox())', '打开活动树钮'],
+    ['Button($r(\'app.string.desktop_timeline_open_active_tree\'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n              .focusOnTouch(false).focusBox(desktopFocusBox())', '打开活动树钮'],
     [".key('desktopTimelineTreeImport').enabled(this.canImport()).focusOnTouch(false).focusBox(desktopFocusBox())", '导入树钮'],
     [".key('desktopTimelineTaskHistoryToggle').borderRadius(Radius.M).height(34)\n      .focusOnTouch(false).focusBox(desktopFocusBox())", '任务历史开关'],
     ["}.width(28).height(30).padding(0).key('desktopTimelineOpenWeb')\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '打开 Web 动作钮'],
@@ -233,9 +233,9 @@ export function judge(src) {
   ]) {
     need('D', timeline.includes(needle), `DesktopTimelinePane.ets：${label} 缺失/回退`);
   }
-  // R15 V15-01：报告详情卡片分支与通用详情分支各有一个可聚焦 Scroll tabpanel（缩进不同，按语义正则计数）。
+  // R15 V15-01 / R20 任务 E：报告详情卡 List、任务树根 List、任务详情 Scroll 三个 tabpanel 都必须可聚焦（按语义正则计数）。
   const detailPanels = (timeline.match(/\.key\('desktopTimelineDetailViewport'\)\.id\(TIMELINE_TABPANEL_ID\)\.layoutWeight\(1\)\.width\('100%'\)\.align\(Alignment\.TopStart\)\s*\n\s*\.focusable\(true\)\.tabIndex\(0\)/g) ?? []).length;
-  need('D', detailPanels === 2, 'Scroll tabpanel 可聚焦（报告卡 + 通用详情两分支）');
+  need('D', detailPanels === 3, 'List/Scroll tabpanel 可聚焦（报告卡 List + 任务根 List + 任务详情 Scroll）');
 
   return problems;
 }

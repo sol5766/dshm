@@ -25,6 +25,7 @@ export struct DesktopCordisCardView {
   @State private wrap: boolean = true;
   @State private reading: string = '';
   @State private webRequired: boolean = false;
+  @State private inspectHovered: boolean = false;
   @State @Watch('runProblemChanged') private runProblem: string = '';
   private snapshot?: DesktopCordisSnapshot;
   private unwatch?: () => void;
@@ -159,13 +160,41 @@ export struct DesktopCordisCardView {
   }
 
   @Builder
-  private Inspect() {
+  private InspectCircle() {
+    // 运行卡头：WebUI `CordisRunRow.module.css:84-99` `.inspect` = 24×24、999 圆钮、label-tertiary；
+    // 触屏无 hover 时保持常显（同 `@media (hover: none)` opacity:1）。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Image($r('app.media.dsh_cordis_inspect_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-    }.key('desktopCordisInspect-' + this.card?.id).width(28).height(28).padding(0).borderRadius(7)
-      .accessibilityText($r('app.string.desktop_cordis_card_inspect'))
+      Image($r('app.media.dsh_cordis_inspect_outline')).width(14).height(14).supportSvg2(true)
+        .colorFilter($r('sys.color.font_tertiary')).accessibilityLevel('no')
+    }.key('desktopCordisInspect-' + this.card?.id).width(24).height(24).padding(0).borderRadius(Radius.PILL)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .onClick((): void => { if (this.card !== undefined) { this.onInspect(this.card.id); } }).hoverEffect(HoverEffect.Auto)
+      .backgroundColor(this.inspectHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => { this.inspectHovered = hovered; })
+      .accessibilityText($r('app.string.desktop_cordis_card_inspect'))
+      .onClick((): void => { if (this.card !== undefined) { this.onInspect(this.card.id); } })
+  }
+
+  @Builder
+  private InspectPill() {
+    // 定义卡展开体：WebUI `InspectButton.module.css:4-27` = padding 2 8、0.5px border-l3、999 胶囊、
+    // bg-base、11/16、label-secondary，含「查看」文字与图标；hover 实底 + label-primary。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Row({ space: 4 }) {
+        Image($r('app.media.dsh_cordis_inspect_outline')).width(14).height(14).supportSvg2(true)
+          .colorFilter(this.inspectHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          .accessibilityLevel('no')
+        Text($r('app.string.desktop_cordis_card_inspect')).fontSize(Fs.MICRO).lineHeight(16) // token-exempt: WebUI InspectButton 11/16
+          .fontColor(this.inspectHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+      }
+    }.key('desktopCordisInspect-' + this.card?.id).padding({ top: 2, bottom: 2, left: 8, right: 8 })
+      .borderRadius(Radius.PILL).focusBox(desktopFocusBox()).focusOnTouch(false)
+      .backgroundColor(this.inspectHovered ? $r('app.color.desktop_surface_hover_solid') : $r('app.color.workspace_canvas'))
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+      .hoverEffect(HoverEffect.None)
+      .onHover((hovered: boolean): void => { this.inspectHovered = hovered; })
+      .accessibilityText($r('app.string.desktop_cordis_card_inspect'))
+      .onClick((): void => { if (this.card !== undefined) { this.onInspect(this.card.id); } })
   }
 
   @Builder
@@ -186,13 +215,16 @@ export struct DesktopCordisCardView {
   @Builder
   private Summary(isDefine: boolean) {
     Circle().width(2).height(2).fill($r('app.color.desktop_state_business_primary'))
-    Text(this.summary()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    // WebUI `CordisDefineRow.module.css:36-45` `.name` 14/24；运行卡 `CordisRunRow.module.css:49-62` `.summary` 13/24。
+    Text(this.summary()).fontSize(isDefine ? Fs.SECONDARY : Fs.COMPACT).lineHeight(24) // token-exempt: WebUI CordisDefineRow .name / CordisRunRow .summary 行高 24
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontColor(this.card?.error ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))
       .constraintSize({ maxWidth: isDefine && !this.card?.error ? '42%' : '100%' }).layoutWeight(1)
     // WebUI `CordisDefineRow.tsx:106-108`：用途无条件渲染，缺省用 `purpose.missing`「（未填写用途）」。
     if (isDefine && !this.card?.error) {
+      // WebUI `CordisDefineRow.module.css:49-58` `.purpose` 13/24、label-tertiary。
       Text(this.card?.purpose || $r('app.string.desktop_cordis_purpose_missing'))
-        .fontSize(Fs.CAPTION).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontSize(Fs.COMPACT).lineHeight(24).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }) // token-exempt: WebUI CordisDefineRow .purpose 13/24
         .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
     }
   }
@@ -258,7 +290,8 @@ export struct DesktopCordisCardView {
   @Builder
   private Definition() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: 7 }) {
+      // WebUI `DisclosureRow.module.css:30-40` / `CordisDefineRow.module.css:27-34`：分隔点 margin 0 8。
+      Row({ space: 8 }) {
         this.Title()
         this.Summary(true)
         if (this.shownStatus()) { this.Reading() }
@@ -267,10 +300,11 @@ export struct DesktopCordisCardView {
             .rotate({ angle: this.expanded ? 0 : -90 }).accessibilityLevel('no')
         }
       }.width('100%')
-    }.key('desktopCordisDefinitionToggle-' + this.card?.id).width('100%').height(33)
-      .padding({ left: 6, right: 6 }).borderRadius(7).accessibilitySelected(this.expanded)
+    }.key('desktopCordisDefinitionToggle-' + this.card?.id).width('100%').height(24)
+      // WebUI `DisclosureRow.module.css:30-49`：行高 24、无灰底胶囊，hover 不叠底色。
+      .padding({ left: 6, right: 6 }).accessibilitySelected(this.expanded)
       .accessibilityText($r('app.string.desktop_a11y_cordis_definition_toggle'))
-      .onClick((): void => { if (this.expandable()) { this.expanded = !this.expanded; } }).hoverEffect(HoverEffect.Auto)
+      .onClick((): void => { if (this.expandable()) { this.expanded = !this.expanded; } }).hoverEffect(HoverEffect.None)
     if (this.expanded) {
       Column({ space: 6 }) {
         if (this.card?.hostCode || this.card?.clientCode) { this.Source() }
@@ -285,7 +319,7 @@ export struct DesktopCordisCardView {
           } else {
             Blank()
           }
-          if (this.inspectAvailable) { this.Inspect() }
+          if (this.inspectAvailable) { this.InspectPill() }
         }.width('100%')
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ left: 8, right: 8 })
     }
@@ -293,11 +327,11 @@ export struct DesktopCordisCardView {
 
   @Builder
   private ActionCard() {
-    Row({ space: 7 }) {
+    Row({ space: 8 }) {
       this.Title()
       this.Summary(false)
       this.Reading()
-      if (this.inspectAvailable) { this.Inspect() }
+      if (this.inspectAvailable) { this.InspectCircle() }
     }.height(32).width('100%').padding({ left: 6 })
     Column({ space: 4 }) {
       if (this.reading === 'removed' || this.reading === 'superseded') {

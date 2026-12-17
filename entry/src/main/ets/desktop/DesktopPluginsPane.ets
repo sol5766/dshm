@@ -519,7 +519,7 @@ export struct DesktopPluginsPane {
   @State private catalogUnavailable: boolean = false;
   @State private catalogManageable: boolean = false;
   private catalogHost?: DesktopHostActions;
-  @State private catalogBusy: boolean = false;
+  @State @Watch('catalogBusyChanged') private catalogBusy: boolean = false;
   @State private paneWidth: number = 500;
   @State private busy: boolean = false;
   /** WebUI `EnableSwitch`：正在应用某一插件开关更改的包名（进行中圆点 + status 播报）。 */
@@ -542,7 +542,8 @@ export struct DesktopPluginsPane {
   @State private versionInstalled: string = '';
   @State private versionOmitted: number = 0;
   @State private versionFallbackHintOpen: boolean = false;
-  @State private versionScanState: DesktopPluginVersionScanSnapshot = emptyDesktopPluginVersionScanSnapshot();
+  @State @Watch('versionScanStateChanged') private versionScanState: DesktopPluginVersionScanSnapshot =
+    emptyDesktopPluginVersionScanSnapshot();
   private versionScan?: DesktopPluginVersionScan;
   private versionRead: number = 0;
   private versionProbe?: DesktopPluginVersionTarget;
@@ -790,6 +791,10 @@ export struct DesktopPluginsPane {
     }
     this.bundleDetails?.close();
     this.detailName = '';
+    this.bundleContributionScope = '';
+    this.bundleContributionEpoch += 1;
+    this.itemContributionScope = '';
+    this.itemContributionEpoch += 1;
     this.pendingComponent = '';
     this.componentDetail = false;
     this.worktreeVisited = false;
@@ -812,6 +817,10 @@ export struct DesktopPluginsPane {
     this.bundleFromMarket = fromMarket;
     this.tab = 'bundles';
     this.settingsDetail = '';
+    this.itemContributionScope = '';
+    this.itemContributionEpoch += 1;
+    this.bundleContributionScope = '';
+    this.bundleContributionEpoch += 1;
     this.marketDetail = undefined;
     this.resetVersions();
     this.detailName = name;
@@ -1070,13 +1079,17 @@ export struct DesktopPluginsPane {
     } catch (_) {}
   }
 
+  /**
+   * R20-A：刷新钮的读屏描述 / 进度文本。
+   * 扫描中返回进度（与 accessibilityText 的进度同源）；读取插件阶段返回加载描述；
+   * 空闲时不得再返回“刷新”，否则 accessibilityText 与 accessibilityDescription 会重复朗读。
+   */
   private refreshDescription(): Resource {
     if (this.versionScanState.scanning) {
       return $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
         String(this.versionScanState.total));
     }
-    return this.catalogBusy ? $r('app.string.desktop_plugin_loading_plugins') :
-      $r('app.string.desktop_plugin_updates_refresh');
+    return $r('app.string.desktop_plugin_loading_plugins');
   }
 
   private async refreshInstalledPlugins(): Promise<void> {
@@ -1120,6 +1133,32 @@ export struct DesktopPluginsPane {
 
   private itemHasContribution(scope: string): boolean {
     return scope.length > 0 && this.itemContributionScope === scope;
+  }
+
+  /**
+   * R20-A：bundle 详情（actions / badge / section 三处贡献位）的合并探针结论。
+   * 与 item 详情同一口径：先由单条 probeOnly 探针合并判定，确认有贡献后再挂三处真实槽位，
+   * 探针随即卸载；切包 / 关闭详情时整轮作废（epoch 自增让迟到回报失效）。
+   */
+  @State private bundleContributionScope: string = '';
+  @State private bundleContributionEpoch: number = 0;
+
+  private bundleHasContribution(bundle: string): boolean {
+    return bundle.length > 0 && this.bundleContributionScope === bundle;
+  }
+
+  private bundleProbeRequest(): DesktopPluginItemProbeRequest {
+    return { scope: this.detailName, epoch: this.bundleContributionEpoch };
+  }
+
+  private acceptBundleContribution(bundle: string, epoch: number, occupied: boolean): void {
+    if (!this.active || bundle.length === 0 || bundle !== this.detailName ||
+      epoch !== this.bundleContributionEpoch) { return; }
+    if (occupied) {
+      if (this.bundleContributionScope !== bundle) { this.bundleContributionScope = bundle; }
+    } else if (this.bundleContributionScope === bundle) {
+      this.bundleContributionScope = '';
+    }
   }
 
   /** 当前探针请求：scope 与 epoch 成对固定，作为探针 ForEach 的键。 */
@@ -1739,6 +1778,53 @@ export struct DesktopPluginsPane {
       event.textAnnouncedForAccessibility = text;
       accessibility.sendAccessibilityEvent(event).catch((): void => {});
     } catch (_) {}
+  }
+
+  /** 取无参原文并按位置替换 `%1$s` / `%2$s` …（避开带参 getStringSync 在 API 26 的抛错口径）。 */
+  private announceResource(value: Resource, args: string[]): string {
+    let text: string = '';
+    try {
+      text = this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id) ?? '';
+    } catch (_) {
+      return '';
+    }
+    if (/%\d+\$s/.test(text)) {
+      for (let i = 0; i < args.length; i++) {
+        text = text.replace('%' + String(i + 1) + '$s', args[i]);
+      }
+    } else {
+      for (let i = 0; i < args.length; i++) {
+        const at: number = text.indexOf('%s');
+        if (at < 0) { break; }
+        text = text.slice(0, at) + args[i] + text.slice(at + 2);
+      }
+    }
+    return text;
+  }
+
+  /** WebUI `PluginManagerPage.tsx:1841` role=status：扫描进度 / 结果用单次 announce 播报。 */
+  private versionScanStateChanged(): void {
+    const state: DesktopPluginVersionScanSnapshot = this.versionScanState;
+    if (state.scanning) {
+      this.announce('version-scan-progress', this.announceResource(
+        $r('app.string.desktop_plugin_updates_progress'), [String(state.completed), String(state.total)]));
+      return;
+    }
+    if (!state.finished) { return; }
+    if (state.available > 0) {
+      this.announce('version-scan-result', this.announceResource(
+        $r('app.string.desktop_plugin_updates_available'), [String(state.available)]));
+    } else if (state.refused > 0) {
+      this.announce('version-scan-result', this.resourceText($r('app.string.desktop_plugin_updates_failed')));
+    } else {
+      this.announce('version-scan-result', this.resourceText($r('app.string.desktop_plugin_updates_current')));
+    }
+  }
+
+  /** WebUI 刷新期间 `loading_plugins` 进度：请求目录加载时同样单次播报。 */
+  private catalogBusyChanged(): void {
+    if (!this.catalogBusy) { return; }
+    this.announce('catalog-busy', this.resourceText($r('app.string.desktop_plugin_loading_plugins')));
   }
 
   private resourceText(value: ResourceStr): string {
@@ -4283,15 +4369,18 @@ export struct DesktopPluginsPane {
   @Builder
   private BundleContributionActions(bundle: string) {
     Column() {
-      DesktopPluginManagerSlot({
-        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
-        target: 'bundle:' + bundle,
-        launchUrl: this.surfaceUrl,
-        compact: this.paneWidth < 640,
-        slotEnabled: this.hasThirdPartyBundles(),
-        optional: true,
-        spacingAbove: 8
-      })
+      // R20-A：合并探针确认本包确有贡献后才挂真实槽位；确认前不并行起 3 条探测 WebView。
+      if (this.bundleHasContribution(bundle)) {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
+          target: 'bundle:' + bundle,
+          launchUrl: this.surfaceUrl,
+          compact: this.paneWidth < 640,
+          slotEnabled: this.hasThirdPartyBundles(),
+          optional: true,
+          spacingAbove: 8
+        })
+      }
     }.width('100%')
   }
 
@@ -4299,15 +4388,17 @@ export struct DesktopPluginsPane {
   @Builder
   private BundleContributionBadges(bundle: string) {
     Column() {
-      DesktopPluginManagerSlot({
-        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
-        target: 'bundle:' + bundle,
-        launchUrl: this.surfaceUrl,
-        compact: this.paneWidth < 640,
-        slotEnabled: this.hasThirdPartyBundles(),
-        optional: true,
-        spacingAbove: 8
-      })
+      if (this.bundleHasContribution(bundle)) {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
+          target: 'bundle:' + bundle,
+          launchUrl: this.surfaceUrl,
+          compact: this.paneWidth < 640,
+          slotEnabled: this.hasThirdPartyBundles(),
+          optional: true,
+          spacingAbove: 8
+        })
+      }
     }.width('100%')
   }
 
@@ -4315,15 +4406,17 @@ export struct DesktopPluginsPane {
   @Builder
   private BundleContributionSections(bundle: string) {
     Column() {
-      DesktopPluginManagerSlot({
-        slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
-        target: 'bundle:' + bundle,
-        launchUrl: this.surfaceUrl,
-        compact: this.paneWidth < 640,
-        slotEnabled: this.hasThirdPartyBundles(),
-        optional: true,
-        spacingAbove: 12
-      })
+      if (this.bundleHasContribution(bundle)) {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+          target: 'bundle:' + bundle,
+          launchUrl: this.surfaceUrl,
+          compact: this.paneWidth < 640,
+          slotEnabled: this.hasThirdPartyBundles(),
+          optional: true,
+          spacingAbove: 12
+        })
+      }
     }.width('100%')
   }
 
@@ -4475,20 +4568,27 @@ export struct DesktopPluginsPane {
       // 【scope / epoch 随请求固定】ForEach 的键就是发起请求时的元组：回调回报的是这一对，
       // 而不是回调时刻的 `this.settingsDetail`，切页后的迟到报告会被 reject。
       ForEach([this.itemProbeRequest()], (request: DesktopPluginItemProbeRequest): void => {
-        Stack({ alignContent: Alignment.TopStart }) {
-          DesktopPluginManagerSlot({
-            slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
-            target: 'item:' + request.scope,
-            launchUrl: this.surfaceUrl,
-            compact: this.paneWidth < 640,
-            optional: true,
-            probeOnly: true,
-            fallbackOnEmpty: true,
-            onContributionProbe: (occupied: boolean): void => {
-              this.acceptItemContribution(request.scope, request.epoch, occupied);
-            }
-          })
-        }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)
+        // R20-A：确认有贡献后立即卸载 1vp 探针 WebView（不再与真实贡献槽位同时常驻）；
+        // 没有第三方包时连探针都不挂。
+        if (!this.itemHasContribution(request.scope)) {
+          Stack({ alignContent: Alignment.TopStart }) {
+            DesktopPluginManagerSlot({
+              slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+              target: 'item:' + request.scope,
+              launchUrl: this.surfaceUrl,
+              compact: this.paneWidth < 640,
+              slotEnabled: this.hasThirdPartyBundles(),
+              optional: true,
+              probeOnly: true,
+              fallbackOnEmpty: true,
+              onContributionProbe: (occupied: boolean): void => {
+                this.acceptItemContribution(request.scope, request.epoch, occupied);
+              }
+            })
+          }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)
+            // R20-A：1vp 探针只用于测量，不得留在 Tab / 读屏树；外层只包探针，不阻断真实槽位。
+            .accessibilityLevel('no-hide-descendants').focusable(false)
+        }
       }, (request: DesktopPluginItemProbeRequest): string => request.scope + '#' + request.epoch)
     }.key('desktopPluginBasicDetail-' + this.settingsDetail).width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -4867,6 +4967,35 @@ export struct DesktopPluginsPane {
     })
   }
 
+  /**
+   * R20-A：bundle 详情的合并贡献探针（1vp，只用于量高）。
+   *
+   * 旧实现为 actions / badge / section 各挂一条可选槽 WebView 并行探测且确认后不卸载；
+   * 现在共用一条 probeOnly 探针合并判定，确认后卸载探针，三处真实贡献槽位才挂载。
+   */
+  @Builder
+  private BundleContributionProbe() {
+    ForEach([this.bundleProbeRequest()], (request: DesktopPluginItemProbeRequest): void => {
+      if (!this.bundleHasContribution(request.scope)) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          DesktopPluginManagerSlot({
+            slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
+            target: 'bundle:' + request.scope,
+            launchUrl: this.surfaceUrl,
+            compact: this.paneWidth < 640,
+            slotEnabled: this.hasThirdPartyBundles(),
+            probeOnly: true,
+            fallbackOnEmpty: true,
+            onContributionProbe: (occupied: boolean): void => {
+              this.acceptBundleContribution(request.scope, request.epoch, occupied);
+            }
+          })
+        }.width(1).height(1).position({ x: 0, y: 0 }).hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no-hide-descendants').focusable(false)
+      }
+    }, (request: DesktopPluginItemProbeRequest): string => 'bundle#' + request.scope + '#' + request.epoch)
+  }
+
   @Builder
   private BundleOverview() {
     // 贡献分区放在内层间距列之外：0 贡献时不再由父级 `space` 白送一道 12vp。
@@ -4919,6 +5048,8 @@ export struct DesktopPluginsPane {
       }.width('100%').alignItems(HorizontalAlign.Start)
       // 详情正文之后的第三方分区：只有真的注册且量到高度才出现。
       this.BundleContributionSections(this.detailName)
+      // R20-A：1vp 合并探针（不占排版）；确认后卸载探针、挂上面的三处真实贡献槽位。
+      this.BundleContributionProbe()
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
 
@@ -6009,9 +6140,10 @@ export struct DesktopPluginsPane {
         .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
         .fontColor($r('sys.color.font_primary'))
         .accessibilityText(this.versionScanState.scanning ?
-        $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
-          String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))
-        .accessibilityDescription(this.refreshDescription())
+          this.refreshDescription() : $r('app.string.desktop_plugin_updates_refresh'))
+        // R20-A：空闲时不设描述（旧实现文本与描述都是“刷新”，读屏重复）；仅读取插件阶段补进度描述。
+        .accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?
+          this.resourceText(this.refreshDescription()) : '')
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(this.refreshEnabled())
         .opacity(this.refreshEnabled() ? 1 : 0.4)

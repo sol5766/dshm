@@ -95,8 +95,8 @@ function judge(t) {
       'a11y 隐藏标尺禁用并隐藏无障碍子树');
     need('timeline', '.padding(16).borderRadius(Radius.M)', 'V-17 ReportDetail 卡片 padding 16 / r12');
     // R15 V15-01：`.timeline-summary` 单卡包住 DetailHeader + Scroll + EditFooter，顶边恒 3px 等级色条（空态同样 3px）。
-    need('timeline', 'Column() {\n            this.ReportDetailHeader()\n            Scroll(this.scroll) {',
-      'V15-01 ReportDetail 单卡包住 DetailHeader + 可滚正文');
+    need('timeline', 'Column() {\n            this.ReportDetailHeader()\n            List({ space: 8, scroller: this.scroll }) {',
+      'V15-01 ReportDetail 单卡包住 DetailHeader + 可滚正文列表');
     need('timeline', 'width: { top: 3, left: 0.5, right: 0.5, bottom: 0.5 },',
       'V15-01 卡片顶边恒 3px 等级色条');
     need('timeline', 'top: this.levelColor(this.report(this.target()?.id ?? \'\')?.level ?? 0),',
@@ -367,7 +367,7 @@ if (process.argv.includes('--self-test')) {
     ['timeline', (t) => t.replace('.enabled(this.rulerShown())\n          .accessibilityLevel(this.rulerShown() ? \'auto\' : \'no-hide-descendants\')', ''), /隐藏标尺/],
     ['timeline', (t) => t.replace('.padding(16).borderRadius(Radius.M)', '.padding(16)'), /V-17 ReportDetail 卡片/],
     ['timeline', (t) => t.replace('width: { top: 3, left: 0.5, right: 0.5, bottom: 0.5 },', 'width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 },'), /V15-01 卡片顶边恒 3px/],
-    ['timeline', (t) => t.replace('Column() {\n            this.ReportDetailHeader()\n            Scroll(this.scroll) {', 'Column() {\n            Scroll(this.scroll) {'), /V15-01 ReportDetail 单卡包住 DetailHeader/],
+    ['timeline', (t) => t.replace('Column() {\n            this.ReportDetailHeader()\n            List({ space: 8, scroller: this.scroll }) {', 'Column() {\n            List({ space: 8, scroller: this.scroll }) {'), /V15-01 ReportDetail 单卡包住 DetailHeader/],
     ['timeline', (t) => t.replace('.padding({ left: 2, right: 2, bottom: 12 })', ''), /V15-01 可滚正文/],
     ['timeline', (t) => t.replace('Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {', 'Flex({ wrap: FlexWrap.Wrap }) {'), /V15-01 元信息 gap/],
     ['timeline', (t) => t.replace("Text($r('app.string.desktop_workspace_r16_timeline_details'))", "Text('Details')"), /V15-01 空态 Title/],

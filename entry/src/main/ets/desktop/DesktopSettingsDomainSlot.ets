@@ -806,6 +806,7 @@ export struct DesktopSettingsDomainRegistry {
   private alive: boolean = true;
   private revision: number = 0;
   private pollTimer: number = -1;
+  private loadTimer: number = -1;
   private pollDeadline: number = 0;
   // 单个文档只接收最新有效请求。超时后允许下一拍接管，旧回调不能解锁新请求。
   private readSerial: number = 0;
@@ -856,8 +857,12 @@ export struct DesktopSettingsDomainRegistry {
     return this.targetEpoch + '|' + this.hostUrl();
   }
 
+  /**
+   * 预检面只在加载期挂载：注册表 READY 或失败后卸载 ArkWeb，避免设置面板挂载期间
+   * 保留一条不再需要的隐藏 WebView。启动链接变化（onLaunchChanged）会重新进入加载态再挂。
+   */
   private webMounted(): boolean {
-    return this.hostUrl().length > 0 && this.registryState !== STATE_FAILED;
+    return this.hostUrl().length > 0 && this.registryState === STATE_LOADING;
   }
 
   private startScripts(): Array<ScriptItem> {
@@ -874,9 +879,11 @@ export struct DesktopSettingsDomainRegistry {
 
   private loadSurface(): void {
     if (!this.alive || !this.controllerAttached || this.hostUrl().length === 0) { return; }
+    this.clearLoadTimer();
     const revision: number = this.revision;
     const surface: string = this.surfaceKey();
-    setTimeout((): void => {
+    this.loadTimer = setTimeout((): void => {
+      this.loadTimer = -1;
       if (!this.alive || !this.controllerAttached || revision !== this.revision
         || surface !== this.surfaceKey()) { return; }
       try {
@@ -903,14 +910,27 @@ export struct DesktopSettingsDomainRegistry {
     return !this.acceptDocument(href);
   }
 
-  private stopPolling(): void {
-    this.readSerial++;
-    this.readDeadline = 0;
-    this.acceptedRaw = '';
+  private clearLoadTimer(): void {
+    if (this.loadTimer >= 0) {
+      clearTimeout(this.loadTimer);
+      this.loadTimer = -1;
+    }
+  }
+
+  /** 只停 1Hz 轮询定时器，保留本次文档的 acceptedRaw 去重状态。 */
+  private stopPollTimer(): void {
     if (this.pollTimer >= 0) {
       clearInterval(this.pollTimer);
       this.pollTimer = -1;
     }
+  }
+
+  private stopPolling(): void {
+    this.readSerial++;
+    this.readDeadline = 0;
+    this.acceptedRaw = '';
+    this.stopPollTimer();
+    this.clearLoadTimer();
   }
 
   private report(rows: DesktopSettingsDomainRegistration[]): void {
@@ -921,7 +941,8 @@ export struct DesktopSettingsDomainRegistry {
   }
 
   private fail(): void {
-    if (!this.alive) { return; }
+    // READY 后预检面已卸载：迟到的卸载/渲染事件不得清空已确认的注册表。
+    if (!this.alive || this.registryState === STATE_READY) { return; }
     this.stopPolling();
     this.registryState = STATE_FAILED;
     const empty: DesktopSettingsDomainRegistration[] = [];
@@ -967,7 +988,10 @@ export struct DesktopSettingsDomainRegistry {
     if (!this.alive || !this.documentReady || epoch !== this.documentEpoch
       || surface !== this.surfaceKey() || this.registryState === STATE_FAILED) { return; }
     // 只复用前一次成功上报的注册表。变化仍经白名单校验和规范化去重。
-    if (this.registryState === STATE_READY && raw === this.acceptedRaw) { return; }
+    if (this.registryState === STATE_READY && raw === this.acceptedRaw) {
+      this.stopPollTimer();
+      return;
+    }
     const snapshot: DesktopSettingsDomainRegistrySnapshot | undefined = parseDomainRegistrySnapshot(raw);
     if (snapshot === undefined || !snapshot.ready) { return; }
     if (snapshot.error.length > 0) {
@@ -977,6 +1001,9 @@ export struct DesktopSettingsDomainRegistry {
     if (this.registryState !== STATE_READY) { this.registryState = STATE_READY; }
     this.acceptedRaw = raw.length <= 262144 ? raw : '';
     this.report(snapshot.slots);
+    // 注册表已 READY（预检完成）：停止 1Hz 轮询并卸载预检 WebView，避免面板常开时持续唤醒。
+    this.stopPollTimer();
+    this.controllerAttached = false;
   }
 
   /** 注册表预检宿主；同单槽宿主，组件只能写在 @Builder 里。 */
@@ -1011,7 +1038,8 @@ export struct DesktopSettingsDomainRegistry {
         this.documentEpoch++;
       })
       .onPageEnd((event: OnPageEndEvent): void => {
-        if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)) { return; }
+        if (surface !== this.surfaceKey() || !this.alive || !this.acceptDocument(event.url)
+          || this.registryState !== STATE_LOADING) { return; }
         this.documentReady = true;
         this.startPolling();
       })
@@ -1029,6 +1057,9 @@ export struct DesktopSettingsDomainRegistry {
       })
       .onLoadIntercept((event: OnLoadInterceptEvent): boolean => this.intercept(event))
       .onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })
+      // 1vp 隐藏预检面：不参与焦点/Tab 停靠，也不暴露给读屏（命中测试由外层关闭）。
+      .focusable(false)
+      .accessibilityLevel('no-hide-descendants')
   }
 
   build() {
@@ -1041,6 +1072,7 @@ export struct DesktopSettingsDomainRegistry {
     .height(1)
     .opacity(0)
     .hitTestBehavior(HitTestMode.None)
+    .focusable(false)
     .accessibilityLevel('no-hide-descendants')
   }
 }

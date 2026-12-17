@@ -1,5 +1,6 @@
 import { actionButtonMaterial, dialogMaterial } from 'platform';
 import { accessibility } from '@kit.AccessibilityKit';
+import { KeyCode } from '@kit.InputKit';
 import { window } from '@kit.ArkUI';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import type { RpcResult } from 'connection';
@@ -275,6 +276,30 @@ function formatTime(iso: string): string {
     });
 }
 
+/**
+ * R20 P-12 残余（R15 F-10）：定时任务行列表的懒加载数据源。`List + LazyForEach` 只挂载
+ * 可视窗口 + `cachedCount` 行，不再为全部任务一次构建卡片；行对象与行 key 仍由
+ * `refilter()` / `rowKeys` 决定，键盘遍历、焦点与读屏播报继续走行数组与 `syncListAnnouncement()`。
+ */
+class ScheduleRowsSource implements IDataSource {
+  private rows: Object[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number { return this.rows.length; }
+  getData(index: number): Object { return this.rows[index]; }
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) { this.listeners.push(listener); }
+  }
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    this.listeners = this.listeners.filter((other: DataChangeListener): boolean => other !== listener);
+  }
+  reset(rows: Object[]): void {
+    if (this.rows === rows) { return; }
+    this.rows = rows;
+    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+  }
+}
+
 @Component
 export struct DesktopSchedulePane {
   host?: DesktopHostActions;
@@ -310,6 +335,8 @@ export struct DesktopSchedulePane {
   /** R14 P-12：行 key / nextTime 在排序阶段预计算缓存，避免每次重建 ForEach 逐行解析时间。 */
   private rowKeys: Map<Object, string> = new Map<Object, string>();
   private rowNextTimes: Map<Object, string> = new Map<Object, string>();
+  /** R20：LazyForEach 消费的数据源，由 `applyRows()` 与 `rows` 同步更新。 */
+  private rowSource: ScheduleRowsSource = new ScheduleRowsSource();
   private searchIndex?: DesktopPluginComponentSearch;
   private searchRevision: number = 0;
   @State private paneWidth: number = 0;
@@ -509,6 +536,12 @@ export struct DesktopSchedulePane {
     return this.tasks.find((row: Object): boolean => getString(row, 'id') === id);
   }
 
+  /** R20 P-12 残余：rows 与 LazyForEach 数据源同步更新（同一数组引用不触发 onDataReloaded）。 */
+  private applyRows(rows: Object[]): void {
+    this.rows = rows;
+    this.rowSource.reset(rows);
+  }
+
   private refilter(): void {
     const revision = ++this.searchRevision;
     if (this.orderedSource !== this.tasks || this.orderedFilter !== this.filter) {
@@ -530,20 +563,20 @@ export struct DesktopSchedulePane {
     this.searchPending = false;
     this.searchFailed = false;
     if (!query.trim() || ordered.length === 0) {
-      this.rows = ordered;
+      this.applyRows(ordered);
       this.syncListAnnouncement();
     } else if (this.searchIndex !== undefined) {
-      this.rows = this.searchIndex(query).map((position: number): Object => ordered[position]);
+      this.applyRows(this.searchIndex(query).map((position: number): Object => ordered[position]));
       this.syncListAnnouncement();
     } else {
-      this.rows = [];
+      this.applyRows([]);
       this.searchPending = true;
       this.syncListAnnouncement();
       loadDesktopPluginComponentSearch().then((create: DesktopPluginComponentSearchFactory): void => {
         if (!this.active || revision !== this.searchRevision) { return; }
         const index = create(ordered.map(desktopScheduleSearchKeys));
         this.searchIndex = index;
-        this.rows = index(query).map((position: number): Object => ordered[position]);
+        this.applyRows(index(query).map((position: number): Object => ordered[position]));
         this.searchPending = false;
         this.syncListAnnouncement();
       }).catch((): void => {
@@ -2178,34 +2211,46 @@ export struct DesktopSchedulePane {
             .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
-      Scroll() {
-        // E2 D-M10：任务行行距 2（TaskManagerPage.module.css:298-305 .listRows gap:2）。
-        Column({ space: 2 }) {
-          ForEach(this.rows, (row: Object): void => {
+      // R20 P-12 残余（R15 F-10）：rows 改 List + LazyForEach（cachedCount 6），只为可视窗口及缓存行
+      // 构建任务卡片；行距仍是 2（TaskManagerPage.module.css:298-305 .listRows gap:2）。
+      // 空态 / 搜索态 / 推荐位保持为 List 内的 ListItem，纵向顺序与旧 Scroll+Column 一致（行 → 状态/空态 → 推荐）。
+      // R14 P-12 的行 key 预计算（rowKeys）与 syncListAnnouncement() 读屏播报保持不变。
+      List({ space: 2 }) {
+        LazyForEach(this.rowSource, (row: Object): void => {
+          ListItem() {
             this.Task(row)
-          }, (row: Object): string => this.rowKeys.get(row) ?? (getString(row, 'id') ?? ''))
-          if (this.searchPending) {
+          }
+        }, (row: Object): string => this.rowKeys.get(row) ?? (getString(row, 'id') ?? ''))
+        if (this.searchPending) {
+          ListItem() {
             LoadingProgress().width(18).height(18).color($r('sys.color.font_tertiary')).key('desktopScheduleSearchPending')
-          } else if (this.searchFailed) {
+          }
+        } else if (this.searchFailed) {
+          ListItem() {
             Row({ space: 7 }) {
               Text($r('app.string.desktop_schedule_search_failed')).fontSize(Fs.CAPTION).layoutWeight(1)
               Button($r('app.string.desktop_schedule_retry'), { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .key('desktopScheduleSearchRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
                 .onClick((): void => { this.refilter(); }).hoverEffect(HoverEffect.Auto)
             }.width('100%')
-          } else if (this.catalogReady && this.rows.length === 0) {
+          }
+        } else if (this.catalogReady && this.rows.length === 0) {
+          ListItem() {
             this.EmptyCatalog()
           }
-          if (desktopScheduleShowsRecommendations(this.catalogReady, this.rows.length, this.search, this.filter)) {
+        }
+        if (desktopScheduleShowsRecommendations(this.catalogReady, this.rows.length, this.search, this.filter)) {
+          ListItem() {
             DesktopScheduleRecommendations({
               twoColumns: (this.splitPane() ? this.paneWidth * 0.53 : this.paneWidth) > 600,
               disabled: this.busy || this.draftBusy,
               onChoose: (prompt: Resource): void => { this.openDraft(prompt); }
             })
           }
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      }.width('100%').layoutWeight(1).align(Alignment.TopStart).key('desktopScheduleCatalog')
+        }
+      }.width('100%').layoutWeight(1).key('desktopScheduleCatalog')
       .fadingEdge(true)
+      .cachedCount(6)
     // WebUI 的列表吃详情之外的 53%（详情 flex 0 0 47%，CSS:505）。
     }.width(this.splitPane() ? '53%' : '100%').height('100%')
       .alignItems(HorizontalAlign.Start)
@@ -2317,9 +2362,29 @@ export struct DesktopSchedulePane {
         .enabled(!this.busy && !this.draftBusy)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_schedule_creation_create_method'))
+        // WebUI TaskManagerPage.tsx:294-295：aria-haspopup="menu" + aria-expanded={createMenuOpen} +
+        // onClick={toggleCreateMenu}；项目内展开态以 accessibilitySelected 承载（同 AddPluginMenu/权限药丸）。
+        .accessibilitySelected(this.createMenuOpen)
+        // ArkUI 无 aria-haspopup 对应属性（菜单本身由 bindMenu 提供）；展开/收起状态沿用
+        // DesktopTimelinePriorityControl / DesktopLanguagePreference 先例，用 accessibilityStateDescription 明读。
+        .accessibilityStateDescription(this.createMenuOpen ?
+          $r('app.string.desktop_queue_expanded') : $r('app.string.desktop_queue_collapsed'))
         .bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())
-        .onClick((): void => { this.createMenuOpen = true; })
+        .onClick((): void => { this.createMenuOpen = !this.createMenuOpen; })
+        .onKeyEvent((event: KeyEvent): boolean => {
+          if (event.type !== KeyType.Down) { return false; }
+          if (!this.createMenuOpen && event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
+            this.createMenuOpen = true;
+            return true;
+          }
+          return false;
+        })
     }
+    // WebUI TaskManagerPage.tsx:289 `role="group" aria-label={t('host.create')}`：沿用
+    // DesktopFeedbackDialog（a11y-followup-5 [E]）范式——容器自身作为带名节点播报，
+    // accessibilityGroup(false) 不合并左右两个按钮，各自焦点顺序/读屏名保持不变。
+    .accessibilityGroup(false).accessibilityLevel('yes')
+    .accessibilityText($r('app.string.desktop_action_create'))
   }
 
   @Builder

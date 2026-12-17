@@ -1,31 +1,41 @@
-// 第 18 轮任务 1 门禁：resourceManager.getStringSync(...) 不得接收 Resource/ResourceStr 对象。
+// 第 18 轮任务 1 门禁（第 20 轮任务 K 扩面）：resourceManager.getStringSync(...) 不得接收 Resource/ResourceStr 对象。
 // 只读取源码，不修改任何文件；--self-test 用内联样例 + 真实文件变异确认判红。
+// R20-K：扫描范围由 entry 扩到 entry + phone + tablet；原 entry 断言与真实变异保持不放宽，
+// 并新增 phone/tablet 旧写法（hostNoteText / Index.hostText）的真实变异臂。
 //
 // 背景（R18-1 启动闪退）：`getStringSync(resource: Resource)` 重载（API 20 起废弃）会按
 // Resource 对象里编进的 bundleName/moduleName 去找目标 HAP 的资源管理器。QA 身份构建复用
 // 未改动文件的编译缓存时，`$r(...)` 里仍是旧包名 com.dshm.dshclient，而安装包是
 // com.dshm.dshmstartupqa → `GetHapResourceManager moduleContext == nullptr` → 同步抛 9001002，
 // 在 build 阶段（DesktopModelPicker triggerAccessibilityText）直接带走进程。
+// phone/tablet 的 hostNoteText / hostText 带 try/catch 不会崩溃，但同场景会静默返回空串。
 // 数值 id 重载 `getStringSync(resId: number)` 走当前 Context 的 ResourceManager，不受影响。
 //
 // 覆盖：
-//   1) entry/src/main/ets 下所有 `getStringSync(<首参>)`：
+//   1) entry/phone/tablet 的 src/main/ets 下所有 `getStringSync(<首参>)`：
 //      - 允许：数字字面量、`<expr>.id`、明确的数值 id 标识符（id / resId / resourceId / stringId）；
 //      - 判红：`$r(...)` 字面量（含带参）、Resource/ResourceStr 变量、字段、方法返回值、
 //        三元/调用等任何其它表达式（含多行实参）。
 //   2) 注释与字符串字面量里提到的旧写法不算违规。
 //   3) --self-test：判红旧模型选择器 `getStringSync(label)` 实现与各类变量直传/直接 $r 模式，
-//      并确认安全写法与真实仓库当前为 0 违规。
+//      并确认安全写法与真实仓库当前为 0 违规；真实变异覆盖 entry 3 个 + phone/tablet 3 个。
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const ETS_ROOT = join(ROOT, 'entry/src/main/ets');
+const SHELLS = [
+  { name: 'entry', dir: join(ROOT, 'entry/src/main/ets'), prefix: '' },
+  { name: 'phone', dir: join(ROOT, 'phone/src/main/ets'), prefix: 'phone/src/main/ets/' },
+  { name: 'tablet', dir: join(ROOT, 'tablet/src/main/ets'), prefix: 'tablet/src/main/ets/' },
+];
 const MODEL_PICKER = 'desktop/DesktopModelPicker.ets';
 const DIR_OPEN = 'desktop/DesktopDirectoryOpenButton.ets';
 const FILES_PANE = 'desktop/DesktopFilesPane.ets';
+const PHONE_ENTRY = 'phone/src/main/ets/entryability/EntryAbility.ets';
+const TABLET_ENTRY = 'tablet/src/main/ets/entryability/EntryAbility.ets';
+const TABLET_INDEX = 'tablet/src/main/ets/pages/Index.ets';
 
 const IDENT_ALLOW = /^(?:id|resId|resourceId|stringId|stringResId|resID)$/;
 
@@ -177,10 +187,24 @@ function scanText(rel, text) {
 
 function loadAll() {
   const out = {};
-  for (const p of walk(ETS_ROOT, [])) {
-    out[relative(ETS_ROOT, p).split(sep).join('/')] = readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+  for (const shell of SHELLS) {
+    for (const p of walk(shell.dir, [])) {
+      const rel = relative(shell.dir, p).split(sep).join('/');
+      out[shell.prefix + rel] = readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+    }
   }
   return out;
+}
+
+function shellCounts(sources) {
+  const counts = Object.fromEntries(SHELLS.map((s) => [s.name, { files: 0, calls: 0 }]));
+  for (const [rel, text] of Object.entries(sources)) {
+    const shell = SHELLS.find((s) => (s.prefix ? rel.startsWith(s.prefix) : !rel.startsWith('phone/') && !rel.startsWith('tablet/')));
+    const slot = counts[shell.name];
+    slot.files++;
+    slot.calls += (stripNonCode(text).match(/getStringSync\s*\(/g) || []).length;
+  }
+  return counts;
 }
 
 export function judge(sources) {
@@ -207,6 +231,11 @@ function selfTest(sources) {
     {
       name: 'ResourceStr 形参变量直传（value）',
       code: 'if (typeof value === \'string\') { return value; }\nreturn ctx.resourceManager.getStringSync(value);',
+      expect: 1,
+    },
+    {
+      name: '旧手机/平板 hostNoteText/hostText 直传 value（跨壳）',
+      code: 'private hostNoteText(value: ResourceStr): string {\n  if (typeof value === \'string\') { return value; }\n  try {\n    return this.context.resourceManager.getStringSync(value);\n  } catch (e) { return \'\'; }\n}',
       expect: 1,
     },
     {
@@ -301,17 +330,50 @@ function selfTest(sources) {
     const hit = judge({ ...sources, [FILES_PANE]: mutated }).some((p) => p.includes('DesktopFilesPane.ets') && p.includes('$r('));
     if (!hit) failures.push('自检：DesktopFilesPane 直接 $r 字面量未被判红');
   }
+  // 真实文件变异：phone/tablet hostNoteText / Index.hostText 回退旧直传，必须判红。
+  const crossShellMutations = [
+    {
+      key: PHONE_ENTRY,
+      needle: 'return this.context.resourceManager.getStringSync(value.id);',
+      old: 'return this.context.resourceManager.getStringSync(value);',
+      label: 'phone EntryAbility.hostNoteText',
+    },
+    {
+      key: TABLET_ENTRY,
+      needle: 'return this.context.resourceManager.getStringSync(value.id);',
+      old: 'return this.context.resourceManager.getStringSync(value);',
+      label: 'tablet EntryAbility.hostNoteText',
+    },
+    {
+      key: TABLET_INDEX,
+      needle: 'return ctx.resourceManager.getStringSync(value.id);',
+      old: 'return ctx.resourceManager.getStringSync(value);',
+      label: 'tablet Index.hostText',
+    },
+  ];
+  for (const m of crossShellMutations) {
+    const src = sources[m.key] ?? '';
+    if (!src.includes(m.needle)) {
+      failures.push(`自检：${m.key} 缺少 .id 锚点（${m.label}）`);
+      continue;
+    }
+    const mutated = src.replace(m.needle, m.old);
+    const hit = judge({ ...sources, [m.key]: mutated }).some((p) => p.includes(m.key.split('/').pop()) && p.includes('getStringSync(value)'));
+    if (!hit) failures.push(`自检：${m.label} 旧的 Resource 直传未被判红`);
+  }
   if (failures.length > 0) {
     for (const f of failures) console.error('✗ ' + f);
     console.error(`自检失败 ${failures.length} 条。`);
     process.exit(3);
   }
-  console.log(`自检通过：${cases.length} 个内联样例 + 3 个真实文件变异全部按预期判定。`);
+  console.log(`自检通过：${cases.length} 个内联样例 + ${3 + crossShellMutations.length} 个真实文件变异全部按预期判定。`);
 }
 
-if (!existsSync(ETS_ROOT)) {
-  console.error(`找不到入口源码目录：${ETS_ROOT}`);
-  process.exit(2);
+for (const shell of SHELLS) {
+  if (!existsSync(shell.dir)) {
+    console.error(`找不到 ${shell.name} 源码目录：${shell.dir}`);
+    process.exit(2);
+  }
 }
 const sources = loadAll();
 const problems = judge(sources);
@@ -320,6 +382,7 @@ if (problems.length > 0) {
   console.error(`判红 ${problems.length} 条：getStringSync 不得直传 Resource/ResourceStr。`);
   process.exit(1);
 }
-const calls = Object.values(sources).reduce((n, text) => n + (stripNonCode(text).match(/getStringSync\s*\(/g) || []).length, 0);
-console.log(`PASS R18 资源解析：${Object.keys(sources).length} 个 entry .ets，${calls} 处 getStringSync 首参均为数值 id/${'$r(...).id/字面量'}。`);
+const counts = shellCounts(sources);
+const summary = SHELLS.map((s) => `${counts[s.name].files} 个 ${s.name} .ets/${counts[s.name].calls} 处`).join('，');
+console.log(`PASS R18 资源解析（R20-K 跨壳 entry+phone+tablet）：${summary}，getStringSync 首参均为数值 id/${'$r(...).id/字面量'}。`);
 if (process.argv.includes('--self-test')) selfTest(sources);

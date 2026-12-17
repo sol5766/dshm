@@ -81,11 +81,12 @@ export function judge(t) {
     const field = slice(src, 'private WorkspaceSearchField() {', ['private WorkspaceTree() {']);
     need(field !== undefined, '✗ workspace：找不到 WorkspaceSearchField');
     if (field !== undefined) {
-      need(field.includes(".width('100%').height(32).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(12)"),
-        '✗ workspace：展开搜索框应为 h32 / r12 / padding 左 9 右 4（.searchExpanded）');
+      need(field.includes(".width('100%').height(32).padding({ left: 9, right: 4 }).borderRadius(12)"),
+        '✗ workspace：展开搜索框应为 h32 / r12 / padding 左 9 右 4（.searchExpanded，置于 36 高 header 内居中）');
       need(field.includes(".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })"),
         '✗ workspace：展开搜索框缺 0.5px border-l4 描边');
       need(!field.includes('.height(36)'), '✗ workspace：展开搜索框残留折叠头部 h36');
+      need(!field.includes('.margin({ top: 14 })'), '✗ workspace：展开搜索框自带 margin-top 14（应移入父 header）');
       need(field.includes(".key('desktopWorkspaceSearchClear').width(24).height(24).padding(0).borderRadius(8)"),
         '✗ workspace：清除钮 24×24/r8 回退');
       need(field.includes(".key('desktopWorkspaceSearch').id('desktopWorkspaceSearch').height(28)"),
@@ -243,12 +244,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
 
   if (process.argv.includes('--self-test')) {
     const mutations = [
-      ['surface 回 h32', FILES.surface, '.height(40).fontSize(Fs.CAPTION)', '.height(32).fontSize(Fs.CAPTION)', /分区导航钮高度/],
+      ['surface 回 h32', FILES.surface, '.height(40)\n              .constraintSize({ minWidth: 64, maxWidth: 220 })', '.height(32)\n              .constraintSize({ minWidth: 64, maxWidth: 220 })', /分区导航钮高度/],
       ['surface 回 r8', FILES.surface, '.padding({ top: 9, bottom: 9, left: 12, right: 16 }).borderRadius(Radius.M)', '.padding({ left: 12, right: 12 }).borderRadius(Radius.S)', /分区导航钮内距|圆角/],
-      ['workspace 搜索回 h36', FILES.workspace, ".width('100%').height(32).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(12)", ".width('100%').height(36).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(8)", /展开搜索框/],
+      ['workspace 搜索回 h36', FILES.workspace, ".width('100%').height(32).padding({ left: 9, right: 4 }).borderRadius(12)", ".width('100%').height(36).padding({ left: 9, right: 4 }).borderRadius(8)", /展开搜索框/],
+      ['workspace 搜索自带 margin-top', FILES.workspace, ".width('100%').height(32).padding({ left: 9, right: 4 }).borderRadius(12)", ".width('100%').height(32).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(12)", /margin-top 14/],
       ['workspace 搜索丢描边', FILES.workspace, ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })", '', /0\.5px border-l4/],
       ['settings tab 回 h32', FILES.settings, ".id('desktopPluginViewNative').height(28)", ".id('desktopPluginViewNative').height(32)", /desktopPluginViewNative/],
-      ['settings tab 回 pad12', FILES.settings, ".id('desktopPluginViewWeb').height(28).fontSize(12)\n            .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 })", ".id('desktopPluginViewWeb').height(28).fontSize(12)\n            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 })", /desktopPluginViewWeb/],
+      ['settings tab 回 pad12', FILES.settings, ".id('desktopPluginViewWeb').height(28)\n            .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 })", ".id('desktopPluginViewWeb').height(28)\n            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 })", /desktopPluginViewWeb/],
       ['cordis 回 h30', FILES.cordis, ".key(key).width(28).height(28).padding(0).borderRadius(Radius.PILL)", ".key(key).height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)", /Cordis|动作钮/],
       ['cordis 丢 colorFilter', FILES.cordis, ".colorFilter($r('app.color.desktop_surface_label_tertiary'))", '', /colorFilter/],
       ['terminal cancel 回 r8', FILES.terminal, 'radius: Radius.M', 'radius: 8', /取消钮圆角/],

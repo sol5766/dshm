@@ -351,6 +351,18 @@
     {
       "name": "phone_speech_err_start_timeout",
       "value": "Le moteur vocal système n’est pas entré dans onStart en 3 secondes"
+    },
+    {
+      "name": "form_display_name",
+      "value": "Session DSHM"
+    },
+    {
+      "name": "form_description",
+      "value": "Progression de la session en cours + solde du compte ; utilisation des jetons lorsque le solde est indisponible"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "Nouvelle session"
     }
   ]
 }

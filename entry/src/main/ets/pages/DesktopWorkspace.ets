@@ -12032,17 +12032,24 @@ struct DesktopWorkspace {
         .focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_workspace_search_clear')).onClick((): void => { this.closeSearch(); }).hoverEffect(HoverEffect.Auto)
     }
-    // WebUI WorkspaceBrowser.module.css:200-206 `.searchExpanded{height:32; padding:0 4px 0 0;
+    // WebUI WorkspaceBrowser.module.css:200-209 `.searchExpanded{height:32; padding:0 4px 0 0;
     // border:0.5px solid border-l4; border-radius:var(--dsw-radius-md)}` + `:has(.searchExpanded){gap:0}`。
+    // 32 高字段由 WorkspaceTree 的 36 高 `.sectionHeader` 包裹（:66-79 align-items:center）垂直居中。
     // 左侧 9 是 `.searchButton`(28×32) 内 11px 图标居中位；清除钮 24×24 已对齐 `.clearButton`。
-    .width('100%').height(32).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(12)
+    .width('100%').height(32).padding({ left: 9, right: 4 }).borderRadius(12)
       .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
   private WorkspaceTree() {
     if (this.searchOpen) {
-      this.WorkspaceSearchField()
+      // WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader` 恒 36 高（`--workspace-toolbar-height`）、
+      // `align-items:center`，收起的搜索钮与展开的 32 高 `.searchExpanded` 都在同一 36 高 header 内居中
+      // （关闭态 :12072 同为 h36 + margin-top 14）；不再直接渲染 32 高字段，避免列表上移 4vp。
+      Row() {
+        this.WorkspaceSearchField()
+      }
+      .width('100%').height(36).margin({ top: 14 }).alignItems(VerticalAlign.Center)
     } else {
       // WebUI WorkspaceBrowser.module.css:66-79 `.sectionHeader{gap:4px}`、:93-110 标题不另设色，
       // 由 :78 的 label-tertiary 承担；:140-145 `.headerActions{gap:4px}`。
