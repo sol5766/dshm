@@ -276,13 +276,54 @@ function formatTime(iso: string): string {
     });
 }
 
+/** R22-5：与 `rowKeys` 完全同一公式的行 key；差量数据源独立按当前行重算，不依赖旧 map。 */
+function desktopScheduleRowKeyOf(row: Object): string {
+  return (getString(row, 'id') ?? '') + ':' + (getString(row, 'updatedAt') ?? '') + ':' +
+    (getString(row, 'status') ?? '') + ':' + desktopScheduleNextTime(row);
+}
+
+/**
+ * R22-5（R21 性能 #8）：沿用 Timeline `timelineListOperations` 的公共前后缀差量——只发
+ * ADD/DELETE/CHANGE，整表换空/无公共前后缀时回退 RELOAD；避免每次目录刷新/搜索/筛选全量重建可视+缓存行。
+ */
+function scheduleListOperations(previousKeys: string[], keys: string[]): DataOperation[] {
+  if (previousKeys.length === 0 && keys.length === 0) { return []; }
+  if (previousKeys.length === 0 || keys.length === 0) { return [{ type: DataOperationType.RELOAD }]; }
+  let first = 0;
+  const shared = Math.min(previousKeys.length, keys.length);
+  while (first < shared && previousKeys[first] === keys[first]) { first++; }
+  let oldEnd = previousKeys.length;
+  let newEnd = keys.length;
+  while (oldEnd > first && newEnd > first && previousKeys[oldEnd - 1] === keys[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  const removed = oldEnd - first;
+  const inserted = newEnd - first;
+  if (removed === 0 && inserted === 0) { return []; }
+  if (removed === 0) { return [{ type: DataOperationType.ADD, index: first, count: inserted }]; }
+  if (inserted === 0) { return [{ type: DataOperationType.DELETE, index: first, count: removed }]; }
+  if (removed === inserted) {
+    const operations: DataOperation[] = [];
+    for (let index = first; index < newEnd; index++) {
+      if (previousKeys[index] !== keys[index]) {
+        operations.push({ type: DataOperationType.CHANGE, index: index, key: keys[index] });
+      }
+    }
+    return operations;
+  }
+  return [{ type: DataOperationType.RELOAD }];
+}
+
 /**
  * R20 P-12 残余（R15 F-10）：定时任务行列表的懒加载数据源。`List + LazyForEach` 只挂载
  * 可视窗口 + `cachedCount` 行，不再为全部任务一次构建卡片；行对象与行 key 仍由
  * `refilter()` / `rowKeys` 决定，键盘遍历、焦点与读屏播报继续走行数组与 `syncListAnnouncement()`。
+ * R22-5：按行 key 差量通知（LazyForEach 稳定 key 复用行、保持焦点与滚动位置），RELOAD 仅作回退。
  */
 class ScheduleRowsSource implements IDataSource {
   private rows: Object[] = [];
+  private keys: string[] = [];
   private listeners: DataChangeListener[] = [];
 
   totalCount(): number { return this.rows.length; }
@@ -294,9 +335,17 @@ class ScheduleRowsSource implements IDataSource {
     this.listeners = this.listeners.filter((other: DataChangeListener): boolean => other !== listener);
   }
   reset(rows: Object[]): void {
-    if (this.rows === rows) { return; }
+    const keys: string[] = [];
+    for (const row of rows) { keys.push(desktopScheduleRowKeyOf(row)); }
+    const operations = scheduleListOperations(this.keys, keys);
     this.rows = rows;
-    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+    this.keys = keys;
+    if (operations.length === 0) { return; }
+    if (operations.length === 1 && operations[0].type === DataOperationType.RELOAD) {
+      this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+      return;
+    }
+    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDatasetChange(operations); });
   }
 }
 
@@ -2262,6 +2311,8 @@ export struct DesktopSchedulePane {
       }.width('100%').layoutWeight(1).key('desktopScheduleCatalog')
       .fadingEdge(true)
       .cachedCount(6)
+      // R22-5（R21 视觉/无障碍 #3）：与 Timeline 两个新 List 对齐，关闭 List 默认弹簧回弹并自动显隐滚动条。
+      .scrollBar(BarState.Auto).edgeEffect(EdgeEffect.None)
     // WebUI 的列表吃详情之外的 53%（详情 flex 0 0 47%，CSS:505）。
     }.width(this.splitPane() ? '53%' : '100%').height('100%')
       .alignItems(HorizontalAlign.Start)

@@ -303,6 +303,7 @@ export struct DesktopCordisCardView {
     }.key('desktopCordisDefinitionToggle-' + this.card?.id).width('100%').height(24)
       // WebUI `DisclosureRow.module.css:30-49`：行高 24、无灰底胶囊，hover 不叠底色。
       .padding({ left: 6, right: 6 }).accessibilitySelected(this.expanded)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_a11y_cordis_definition_toggle'))
       .onClick((): void => { if (this.expandable()) { this.expanded = !this.expanded; } }).hoverEffect(HoverEffect.None)
     if (this.expanded) {

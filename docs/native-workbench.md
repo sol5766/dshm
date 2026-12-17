@@ -1185,3 +1185,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **收口/构建**：R21-M 登记 6 新门禁（521 步/310 工具脚本/374 check/73 排除）；全量 **518 步、534 次调用、508 通过、10 项既有环境基线**；dead-code/design-tokens/settings-write 0；17 个改动 `.ets` 仅既有 `app.string.app_name`；default `46.592 s`、phone `20.300 s` 成功；`update-device` rc=0，覆盖安装后启动正常；身份已 restore。证据 `dist/acceptance/20261217-r21-device/`。
 - **下轮优先**：修复 R21 审计 P2（R20-B 插件启停刷新、Timeline 报告详情/焦点、pluginEpoch/empty 探针），再处理 8 语/platform 6 语、LOC-24、phone/p1 决策项。 
 - **证据**：`dist/acceptance/20261218-r21-*`、`20261217-r21-lead/`、`20261217-r21-device/`、`agent-tasks-r21/`。
+
+### 2026-12-17 第 22 轮（续一百零七）：R20/R21 审计 P2 回归修复
+
+- **基线**：`codex/arkts-ui` @ `23b5940a`；R22-1..6 实现、R22-11 tablet AI、R22-7..10 审计、R22-12 清理、R22-13 Timeline 构建 hotfix。实现：R22-1 设置预检在刷新/激活/可见性恢复时一次性再探测、隐藏停轮询；R22-2 Timeline ReportDetail 以 viewRevision 重建键刷新、逐帧等待挂载后聚焦；R22-3 插件 slot pluginEpoch、empty 软探针不锁死、进度播报节流；R22-4 QA identity 扩 phone/tablet profile 8 文件、glass 门禁去误报；R22-5 Schedule List edgeEffect/scrollBar、rowKey 差量 reload、CordisCard focusBox；R22-6 entry/phone AI 观察器过滤/缓存；R22-11 tablet AI 观察器补齐；R22-13 Timeline ListItem 单子节点修复。
+- **审计**：R22-7 性能（P-09/P-17 待决策；普通设置域 800ms 轮询/插件 surface 900ms 轮询仍存）；R22-8 视觉/a11y（插件原生菜单兜底行无焦点/hover、phone 回退弹层亮档白卡/白按钮对比度、无模态焦点隔离等 3 P2）；R22-9 插件（BundleActivationSlot 未传 slotEnabled/停用第三方计入 hasThirdPartyBundles；PL-06/09、P1-1、deepseek、TextController 决策）；R22-10 本地化/手机（8 语/platform 6 语/LOC-24/InsightIntent/DATASYNC/notify_done 决策）。
+- **收口/构建**：R22-M 登记 7 新门禁（含 tablet AI），全量 532 步/548 调用/522 通过/10 环境基线；`check-a11y-followup-4` 7→8、`check-visual-dark-impl-7` Timeline 锚点同步。首次 default 构建因 R22-2 `ListItem` 多子节点失败，R22-13 将 `ForEach` 上移到 List 层后 default 构建成功；phone 20.300s 成功；`update-device` rc=0，安装后 App 正常进入插件页；身份 restore（8 文件）。证据 `dist/acceptance/20261217-r22-device/verification.md`。
+- **下轮优先**：R22-8/R22-9 P2（插件菜单焦点、phone 回退弹层、BundleActivationSlot），再处理 8 语/platform 6 语、LOC-24、P-09/P-17/phone 决策与 P3 轮询优化。
+- **证据**：`dist/acceptance/20261218-r22-*`、`20261217-r22-lead/`、`20261217-r22-device/`、`agent-tasks-r22/`。

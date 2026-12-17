@@ -11,9 +11,18 @@ node tools/qa-identity/apply.mjs      # identity + local signing material
 node tools/qa-identity/restore.mjs    # back to the shipping identity
 ```
 
-`apply.mjs` backs the four touched files up under `tools/qa-identity/backup/`
+`apply.mjs` backs the eight touched files up under `tools/qa-identity/backup/`
 with a sha256 manifest; `restore.mjs` refuses to write a backup that changed on
 disk ("backup drift"). Always run restore before committing.
+
+The eight files are the two global identity files (`AppScope/app.json5`,
+`build-profile.json5`) plus the `agent_config.json` / `shortcuts_config.json`
+profile of every shell (`entry`, `phone`, `tablet`). The phone and tablet
+profiles embed `bundleName` in their agent card and shortcut `wants`; since
+R22-4 they are swapped with the rest, so QA builds no longer point those cards
+or shortcuts at the shipping `com.dshm.dshclient`. Only those profile JSON
+files are touched — no application source or module manifest is modified, and
+`restore.mjs` rolls all eight back from the manifest.
 
 ## Where the signing block comes from
 

@@ -791,6 +791,18 @@ export struct DesktopSettingsDomainRegistry {
   @Prop @Watch('onLaunchChanged') launchUrl: string = '';
   /** 是否共享主工作台存储（注册表与登录态同源）。 */
   @Prop shareStorage: boolean = true;
+  /**
+   * 一次性再探测信号（R22-1）：设置面板在插件启停 / 升级（插件清单或分区目录变化）、
+   * 分区切换、重新打开或可见性恢复时递增。READY 后预检面按 R20-B 仍已卸载且无定时器；
+   * 收到变化只重挂一次 1vp 预检页读一遍注册表，读完照旧停轮询并卸载——不回到
+   * idle 常驻 1Hz 轮询。
+   */
+  @Prop @Watch('onRefreshRequested') refreshToken: number = 0;
+  /**
+   * 预检面是否仍处于「活动 / 可见」状态：设置面板隐藏或退到后台时置 false，
+   * 暂停加载中的一次性探测（停定时器 + 卸载）；恢复可见置 true 时再做一次再探测。
+   */
+  @Prop @Watch('onActiveChanged') active: boolean = true;
   /** 注册表变化回执（只在内容真的变化时触发）。 */
   onRegistrations: (rows: DesktopSettingsDomainRegistration[]) => void =
     (_rows: DesktopSettingsDomainRegistration[]): void => {};
@@ -813,6 +825,12 @@ export struct DesktopSettingsDomainRegistry {
   private readDeadline: number = 0;
   private acceptedRaw: string = '';
   private lastJson: string = '';
+  /**
+   * 最近一次成功确认的注册表行（只存引用，不复制）。一次性再探测失败时保留它并回到
+   * READY，避免一次加载失败把已经上屏的设置槽清空；启动首轮失败（未确认过）仍按原语义
+   * 落 FAILED 并上报空表。
+   */
+  private confirmedRows: DesktopSettingsDomainRegistration[] | undefined = undefined;
 
   aboutToAppear(): void {
     this.alive = true;
@@ -823,6 +841,7 @@ export struct DesktopSettingsDomainRegistry {
     this.origin = '';
     this.registryState = STATE_LOADING;
     this.lastJson = '';
+    this.confirmedRows = undefined;
   }
 
   private onLaunchChanged(): void {
@@ -835,6 +854,7 @@ export struct DesktopSettingsDomainRegistry {
     this.controllerAttached = false;
     this.registryState = this.hostUrl().length > 0 ? STATE_LOADING : STATE_FAILED;
     this.lastJson = '';
+    this.confirmedRows = undefined;
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.report(empty);
   }
@@ -845,6 +865,7 @@ export struct DesktopSettingsDomainRegistry {
     this.documentReady = false;
     this.documentEpoch++;
     this.stopPolling();
+    this.confirmedRows = undefined;
     this.registryState = STATE_FAILED;
   }
 
@@ -940,10 +961,61 @@ export struct DesktopSettingsDomainRegistry {
     this.onRegistrations(rows);
   }
 
+  /** 刷新信号（插件启停 / 升级 / 分区切换 / 重新激活）：只触发一次一次性再探测。 */
+  private onRefreshRequested(): void {
+    this.refreshProbe();
+  }
+
+  /** 可见性变化：隐藏时暂停加载中的探测，恢复可见时补一次再探测。 */
+  private onActiveChanged(): void {
+    if (!this.active) {
+      this.suspendProbe();
+      return;
+    }
+    this.refreshProbe();
+  }
+
+  /**
+   * 触发一次一次性再探测：换控制器 / 递增代数 / 回到 LOADING，让 build() 重新挂上 1vp
+   * 预检 WebView 读一次注册表；READY 后由 poll() 照旧 stopPollTimer() +
+   * controllerAttached = false 卸载。加载进行中收到变化直接忽略（已在读最新注册表），
+   * 隐藏 / 非活动期间不创建任何定时器。保留 lastJson 去重：注册表未变时不重复上报。
+   */
+  private refreshProbe(): void {
+    if (!this.alive || this.hostUrl().length === 0) { return; }
+    if (this.registryState === STATE_LOADING) { return; }
+    this.revision++;
+    this.targetEpoch++;
+    this.controller = new webview.WebviewController();
+    this.stopPolling();
+    this.documentReady = false;
+    this.documentEpoch++;
+    this.controllerAttached = false;
+    this.registryState = STATE_LOADING;
+  }
+
+  /** 隐藏 / 非活动：只在加载中撤掉预检面与 1Hz 定时器，已确认的注册表保持不变。 */
+  private suspendProbe(): void {
+    if (this.registryState !== STATE_LOADING) { return; }
+    this.revision++;
+    this.stopPolling();
+    this.documentReady = false;
+    this.documentEpoch++;
+    this.controllerAttached = false;
+    this.registryState = this.confirmedRows !== undefined ? STATE_READY : STATE_FAILED;
+  }
+
   private fail(): void {
     // READY 后预检面已卸载：迟到的卸载/渲染事件不得清空已确认的注册表。
     if (!this.alive || this.registryState === STATE_READY) { return; }
     this.stopPolling();
+    if (this.confirmedRows !== undefined) {
+      // 一次性再探测失败：保留上次已确认的注册表并回到 READY（预检面卸载），
+      // 等下一次刷新信号再试，不能把已上屏的设置槽清空。
+      this.registryState = STATE_READY;
+      this.controllerAttached = false;
+      return;
+    }
     this.registryState = STATE_FAILED;
     const empty: DesktopSettingsDomainRegistration[] = [];
     this.report(empty);
@@ -1000,6 +1072,7 @@ export struct DesktopSettingsDomainRegistry {
     }
     if (this.registryState !== STATE_READY) { this.registryState = STATE_READY; }
     this.acceptedRaw = raw.length <= 262144 ? raw : '';
+    this.confirmedRows = snapshot.slots;
     this.report(snapshot.slots);
     // 注册表已 READY（预检完成）：停止 1Hz 轮询并卸载预检 WebView，避免面板常开时持续唤醒。
     this.stopPollTimer();

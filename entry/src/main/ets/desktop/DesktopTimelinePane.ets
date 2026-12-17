@@ -72,6 +72,9 @@ const DESKTOP_TL_PERCENT_MIN_WIDTH = 45; // token-exempt: WebUI timeline.css:166
 const DESKTOP_TL_H2_FONT = 13.65; // token-exempt: WebUI timeline.css:230 h2 1.05em * 13
 const DESKTOP_TL_MUTED_FONT = 11.05; // token-exempt: WebUI timeline.css:67,229 .85em * 13
 const DESKTOP_TL_META_FONT = 10.4; // token-exempt: WebUI timeline.css:279 .timeline-report-meta .8em * 13
+// R22-2：虚拟化列表返回焦点归还。恢复滚动落定后再等待行挂载，仍未挂载时对目标行 scrollToIndex 并继续逐帧重试。
+const TIMELINE_FOCUS_WAIT_FRAMES = 2; // token-exempt: 焦点归还等待帧数（非视觉）
+const TIMELINE_FOCUS_MAX_FRAMES = 30; // token-exempt: 焦点归还重试上限帧数（非视觉）
 
 /**
  * R20 任务 E（R15 P-12）：时间线长列表懒加载数据源（沿用项目 DesktopTranscriptListSource 的 IDataSource 增量通知模式）。
@@ -215,7 +218,12 @@ export struct DesktopTimelinePane {
   private discussionFocus: number = -1;
   /** 最近一次已播报的讨论保存提示，避免同一文案重复播报。 */
   private announcedDiscussionNotice: string = '';
-  private detailFocus: number = -1;
+  // R22-2：详情进/退焦点归还（逐帧等待滚动恢复/虚拟行挂载后聚焦，失败明确回退且不抢焦点）。
+  private detailFocusToken: number = 0;
+  private detailFocusIds: string[] = [];
+  private detailFocusFallback: string = '';
+  private detailFocusAttempts: number = 0;
+  private detailFocusScrollTried: boolean = false;
   private stopDraftWatch?: () => void;
   private stopViewWatch?: () => void;
   @State private controlNow: number = 0;
@@ -328,6 +336,7 @@ export struct DesktopTimelinePane {
     if (location.tree && !this.view.trees.some((tree: DesktopTimelineTree): boolean => tree.id === location.tree)) { return; }
     const target: DesktopTimelineDetailTarget = { tree: location.tree, id: location.task };
     if (location.task && this.task(target) === undefined) { return; }
+    this.stopDetailFocus();
     this.sharedView.locationRevision = location.revision;
     this.saveScroll(this.recordedScrollOffset());
     this.tab = 'tasks';
@@ -417,6 +426,7 @@ export struct DesktopTimelinePane {
   }
 
   private selectTree(id: string): void {
+    this.stopDetailFocus();
     if (this.browse.tree !== id) {
       this.saveBrowse({ tree: id, folded: this.browse.folded, discussionOpen: this.browse.discussionOpen });
     }
@@ -509,6 +519,8 @@ export struct DesktopTimelinePane {
   }
 
   private report(id: string): DesktopTimelineReport | undefined {
+    // R22-2：reportById 是普通 Map；读取 @State viewRevision 让详情卡等级条/头部等直接查表节点登记视图刷新依赖。
+    if (this.viewRevision < 0) { return undefined; }
     return this.reportById.get(id);
   }
 
@@ -539,6 +551,7 @@ export struct DesktopTimelinePane {
     }
     const navigation = view.navigation;
     if (sameDesktopTimelineNavigation(this.navigation(), navigation)) { return; }
+    this.stopDetailFocus();
     if (this.active && this.ownsViewport()) { this.saveScroll(this.recordedScrollOffset()); }
     this.tab = navigation.tab;
     this.taskTrail = navigation.taskTrail;
@@ -570,6 +583,16 @@ export struct DesktopTimelinePane {
   private detailSceneKey(): string {
     const target = this.target();
     return JSON.stringify([this.viewRevision, this.tab, this.browse.tree, target?.tree ?? '', target?.id ?? '']);
+  }
+
+  /**
+   * R22-2：报告详情头部/正文重建键（修复 R20-E 虚拟化回归）。
+   * ListItem 与 @Builder 按值入参不会因普通 Map 刷新而重建；把 viewRevision 并入重建键，
+   * 视图刷新时只重建报告头部文本、正文与讨论项，子报告列表仍由 reportListSource 增量通知，不整表重建。
+   */
+  private reportDetailKey(): string {
+    const target = this.target();
+    return JSON.stringify([this.viewRevision, target?.id ?? '']);
   }
 
   private recordedScrollOffset(): number {
@@ -614,6 +637,7 @@ export struct DesktopTimelinePane {
 
   private selectTab(tab: string): void {
     if (tab === this.tab) { return; }
+    this.stopDetailFocus();
     this.saveScroll(this.recordedScrollOffset());
     if (tab === 'reports') { this.rulerVisited = true; }
     this.tab = tab;
@@ -856,19 +880,104 @@ export struct DesktopTimelinePane {
   }
 
   private stopDetailFocus(): void {
-    if (this.detailFocus >= 0) {
-      clearTimeout(this.detailFocus);
-      this.detailFocus = -1;
+    this.detailFocusToken++;
+    this.detailFocusIds = [];
+    this.detailFocusFallback = '';
+    this.detailFocusAttempts = 0;
+    this.detailFocusScrollTried = false;
+  }
+
+  /** 取 back() 候选列表末尾的页签/列表容器兜底 id；仅当目标行已不在数据中才显式聚焦它。 */
+  private detailFocusFallbackId(ids: string[]): string {
+    if (ids.length === 0) { return ''; }
+    const last = ids[ids.length - 1];
+    return last === TIMELINE_TABPANEL_ID || last === this.tabFocusId('tasks') ||
+      last === this.tabFocusId('reports') ? last : '';
+  }
+
+  /** 候选中的虚拟化行 id（任务行 / 标尺报告行 / 报告子行）；返回钮与页签不算行目标。 */
+  private detailFocusRowId(ids: string[]): string {
+    for (const id of ids) {
+      if (id.startsWith('desktopTimelineTask-') || id.startsWith('desktopTimelineReport-') ||
+        id.startsWith('desktopTimelineReportChild-')) { return id; }
+    }
+    return '';
+  }
+
+  /** 行目标是否仍在当前列表数据中（区分“尚未挂载”与“已被删除/换树”）。 */
+  private detailRowExists(rowId: string): boolean {
+    if (rowId.startsWith('desktopTimelineTask-')) {
+      const id = rowId.slice('desktopTimelineTask-'.length);
+      const tree = this.selectedTree();
+      return this.tab === 'tasks' && this.target() === undefined && tree !== undefined &&
+        this.visibleTasks(tree).some((task: DesktopTimelineTask): boolean => task.id === id);
+    }
+    if (rowId.startsWith('desktopTimelineReportChild-')) {
+      const id = rowId.slice('desktopTimelineReportChild-'.length);
+      const target = this.target();
+      const report = target === undefined ? undefined : this.report(target.id);
+      return this.tab === 'reports' && target !== undefined && this.subReportsOpen && report !== undefined &&
+        report.children.some((child: string): boolean => child === id && this.report(child) !== undefined);
+    }
+    if (rowId.startsWith('desktopTimelineReport-')) {
+      const id = rowId.slice('desktopTimelineReport-'.length);
+      return this.tab === 'reports' && this.rulerShown() && this.report(id) !== undefined;
+    }
+    return false;
+  }
+
+  /** 行目标在当前 List 中的项下标（第 0 项为列表头/报告正文）；无列表路径（标尺）返回 -1。 */
+  private detailRowIndex(rowId: string): number {
+    if (rowId.startsWith('desktopTimelineTask-')) {
+      const id = rowId.slice('desktopTimelineTask-'.length);
+      const tree = this.selectedTree();
+      if (this.tab !== 'tasks' || this.target() !== undefined || tree === undefined) { return -1; }
+      const index = this.visibleTasks(tree).findIndex((task: DesktopTimelineTask): boolean => task.id === id);
+      return index >= 0 ? index + 1 : -1;
+    }
+    if (rowId.startsWith('desktopTimelineReportChild-')) {
+      const id = rowId.slice('desktopTimelineReportChild-'.length);
+      const target = this.target();
+      const report = target === undefined ? undefined : this.report(target.id);
+      if (this.tab !== 'reports' || !this.subReportsOpen || report === undefined) { return -1; }
+      const children = report.children.filter((child: string): boolean => this.report(child) !== undefined);
+      const index = children.indexOf(id);
+      return index >= 0 ? index + 1 : -1;
+    }
+    return -1;
+  }
+
+  private settleDetailFocus(focusFallback: boolean): void {
+    const fallback = this.detailFocusFallback;
+    this.stopDetailFocus();
+    if (focusFallback && fallback !== '' && this.mounted && this.active) {
+      try { this.getUIContext().getFocusController().requestFocus(fallback); } catch (_) {}
     }
   }
 
-  /** WebUI Panel.tsx:86-103,153-197：详情进/退后按候选 id 依次归还焦点（首个存在的组件即命中）。 */
+  /**
+   * WebUI Panel.tsx:86-103,153-197：详情进/退后按候选 id 依次归还焦点（首个存在的组件即命中）。
+   * R22-2：R20-E 虚拟化后目标行可能尚未挂载；改逐帧等待滚动恢复与行挂载，仍失败则对目标行 scrollToIndex 后继续重试；
+   * 仅当目标行已不在数据中才回退到末尾页签/容器 id，否则停止重试以免抢走用户焦点。
+   */
   private focusDetailAfterRender(ids: string[]): void {
     this.stopDetailFocus();
     if (!this.mounted || !this.active) { return; }
-    this.detailFocus = setTimeout((): void => {
-      this.detailFocus = -1;
-      if (!this.mounted || !this.active) { return; }
+    const fallback = this.detailFocusFallbackId(ids);
+    this.detailFocusFallback = fallback;
+    this.detailFocusIds = fallback === '' ? ids.slice() : ids.slice(0, -1);
+    this.scheduleDetailFocusFrame(this.detailFocusIds.length > 0 ? this.detailFocusIds : ids, this.detailFocusToken);
+  }
+
+  private scheduleDetailFocusFrame(ids: string[], token: number): void {
+    if (!this.mounted || !this.active || token !== this.detailFocusToken) { return; }
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (!this.mounted || !this.active || token !== this.detailFocusToken) { return; }
+      this.detailFocusAttempts++;
+      if (this.pendingScroll !== undefined || !this.scrollMeasured) {
+        this.continueDetailFocus(ids, token, false);
+        return;
+      }
       const controller = this.getUIContext().getFocusController();
       for (const id of ids) {
         try {
@@ -876,7 +985,46 @@ export struct DesktopTimelinePane {
           return;
         } catch (_) {}
       }
-    }, 30);
+      this.continueDetailFocus(ids, token, true);
+    }));
+  }
+
+  private continueDetailFocus(ids: string[], token: number, missed: boolean): void {
+    if (!this.mounted || !this.active || token !== this.detailFocusToken) { return; }
+    if (!missed) {
+      if (this.detailFocusAttempts < TIMELINE_FOCUS_MAX_FRAMES) { this.scheduleDetailFocusFrame(ids, token); }
+      else { this.settleDetailFocus(false); }
+      return;
+    }
+    if (this.detailFocusRowId(ids) !== '') {
+      let existing = '';
+      for (const id of ids) {
+        if (this.detailRowExists(id)) { existing = id; break; }
+      }
+      if (existing === '') {
+        // 目标行已被删除/换树：明确回退到 back() 末尾的页签或列表容器（仅此一次）。
+        this.settleDetailFocus(this.detailFocusFallback !== '');
+        return;
+      }
+      const index = this.detailRowIndex(existing);
+      if (!this.detailFocusScrollTried && index >= 0 && this.detailFocusAttempts >= TIMELINE_FOCUS_WAIT_FRAMES) {
+        // 恢复偏移后行仍未挂载（虚拟列表量高钳位/离屏）：滚动到目标索引让其挂载并给出可见反馈。
+        this.detailFocusScrollTried = true;
+        try { this.scroll.scrollToIndex(index, false, ScrollAlign.CENTER); } catch (_) {}
+      }
+      if (this.detailFocusAttempts < TIMELINE_FOCUS_MAX_FRAMES) {
+        this.scheduleDetailFocusFrame(ids, token);
+      } else {
+        // 行仍在数据中但迟迟不可聚焦：不把焦点强行落到列表容器（不抢用户焦点）。
+        this.settleDetailFocus(false);
+      }
+      return;
+    }
+    if (this.detailFocusAttempts < TIMELINE_FOCUS_MAX_FRAMES) {
+      this.scheduleDetailFocusFrame(ids, token);
+    } else {
+      this.settleDetailFocus(false);
+    }
   }
 
   private restoreDiscussion(): void {
@@ -1964,19 +2112,21 @@ export struct DesktopTimelinePane {
         .accessibilityText($r('app.string.desktop_timeline_back'))
         .onHover((hovered: boolean): void => { this.hoveredDetailBack = hovered; }).hoverEffect(HoverEffect.None)
         .onClick((): void => { this.back(); })
-      if (this.report(this.target()?.id ?? '') !== undefined) {
-        Text($r('app.string.desktop_visual_followup_r12_timeline_rollup_level',
-          this.report(this.target()?.id ?? '')!.level + 1)).layoutWeight(1)
-          .fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -
-          this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)
-          .fontColor($r('sys.color.font_secondary'))
-      } else {
-        Text($r('app.string.desktop_workspace_r16_timeline_details')).layoutWeight(1)
-          .fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
+      ForEach([this.reportDetailKey()], (_key: string): void => {
+        if (this.report(this.target()?.id ?? '') !== undefined) {
+          Text($r('app.string.desktop_visual_followup_r12_timeline_rollup_level',
+            this.report(this.target()?.id ?? '')!.level + 1)).layoutWeight(1)
+            .fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -
+            this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)
+            .fontColor($r('sys.color.font_secondary'))
+        } else {
+          Text($r('app.string.desktop_workspace_r16_timeline_details')).layoutWeight(1)
+            .fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }, (key: string): string => key)
     }.width('100%').alignItems(VerticalAlign.Center).margin({ bottom: 12 })
   }
 
@@ -2119,9 +2269,13 @@ export struct DesktopTimelinePane {
                     .fontColor($r('sys.color.font_secondary'))
                 }.width('100%')
               } else {
-                ListItem() {
-                  this.ReportDetailBody(this.report(this.target()?.id ?? '')!)
-                }.width('100%')
+                // R22-2：@Builder 按值入参不会随普通 Map 刷新；以 viewRevision 重建键恢复正文/进度/子报告计数刷新，子报告 LazyForEach 不重建。
+                // R22 任务 13：ForEach 置于 List 层直接生成 ListItem；ListItem 仅允许一个直接子组件（ForEach 会被展开为多子导致编译失败）。
+                ForEach([this.reportDetailKey()], (_key: string): void => {
+                  ListItem() {
+                    this.ReportDetailBody(this.report(this.target()?.id ?? '')!)
+                  }.width('100%')
+                }, (key: string): string => key)
                 if (this.subReportsOpen) {
                   LazyForEach(this.reportListSource, (id: string): void => {
                     ListItem() {
@@ -2129,9 +2283,11 @@ export struct DesktopTimelinePane {
                     }.width('100%')
                   }, (id: string): string => this.reportRowKey(id))
                 }
-                ListItem() {
-                  this.Discussions('report', '', this.target()?.id ?? '')
-                }.width('100%')
+                ForEach([this.reportDetailKey()], (_key: string): void => {
+                  ListItem() {
+                    this.Discussions('report', '', this.target()?.id ?? '')
+                  }.width('100%')
+                }, (key: string): string => key)
               }
             }.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)
             .focusable(true).tabIndex(0)

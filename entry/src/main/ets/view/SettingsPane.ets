@@ -69,6 +69,9 @@ interface PluginSectionRow {
   label: string;
 }
 
+/** 合并同一帧内多项注册表信号的窗口（毫秒）：只触发一次一次性再探测。 */
+const DOMAIN_REFRESH_DEBOUNCE_MS: number = 120;
+
 
 
 /** 设置面板（E108/E110/E114/E120） */
@@ -83,7 +86,7 @@ export struct SettingsPane {
 
   @Prop groups: SettingGroup[] = [];
   @Prop credentials: CredentialItem[] = [];
-  @Prop plugins: PluginItem[] = [];
+  @Prop @Watch('onPluginsChanged') plugins: PluginItem[] = [];
   @Prop hosts: HostRecord[] = [];
   @Prop models: ModelOption[] = [];
   @Prop selection: ModelSelection = { provider: '', modelId: '', effort: '' };
@@ -159,7 +162,7 @@ export struct SettingsPane {
    * 从别处深链到某一分区、以及"返回"该回到哪一段，都要看它。视图自己存一份，
    * 等于让导航状态与显示内容两处各说一套。
    */
-  @Prop section: string = 'settings.general';
+  @Prop @Watch('onSectionChanged') section: string = 'settings.general';
   @Prop desktopShortcuts: boolean = false;
   /**
    * 语言行实时目录来源（见 SettingsGeneral.localeSourceUrl）。
@@ -242,7 +245,7 @@ export struct SettingsPane {
   onStartPresetCreator?: () => void;
   capturePresetDefaultSync?: () => DesktopPresetDefaultSync | undefined;
   /** 可用分区清单（注册表给；切换器按它画，顺序也由它定） */
-  @Prop sections: PanelDescriptor[] = [];
+  @Prop @Watch('onSectionListChanged') sections: PanelDescriptor[] = [];
   /**
    * 第三方原版设置分区目录（`[{id,label}]` 的 JSON）。
    *
@@ -255,6 +258,25 @@ export struct SettingsPane {
   @State private domainRegistrations: DesktopSettingsDomainRegistration[] = [];
   /** 图标槽已真实就绪（READY 且非空）的分区 id；加载 / 失效 / 空态不在列内，回退原生图标。 */
   @State private domainIconReadyIds: string[] = [];
+  /**
+   * 一次性再探测信号（R22-1）：插件清单 / 分区目录 / 当前分区变化、面板重新激活或
+   * 可见性恢复时递增；预检面据此重挂一次读注册表，读完仍停轮询并卸载（无常驻 1Hz）。
+   */
+  @State private domainRefreshToken: number = 0;
+  /**
+   * 设置面板当前是否可见 / 活动。初始 true（挂载即做首轮预检）；onVisibleAreaChange
+   * 观察到隐藏时置 false（预检面暂停并停定时器），重新可见时由 @Prop 变化触发再探测。
+   */
+  @State private domainPanelVisible: boolean = true;
+  /** 是否已经观测到过可见：避免首帧布局前的瞬时 false 被当成“隐藏 → 恢复”。 */
+  private domainPanelEverVisible: boolean = false;
+  /** 信号合并定时器（-1 = 空闲）。 */
+  private domainRefreshTimer: number = -1;
+  /** 最近一次已处理的插件清单 / 分区清单签名，用于识别宿主注册表变化。 */
+  private domainPluginsSignature: string = '';
+  private domainSectionListSignature: string = '';
+  /** 原生面板是否已经 onAppear 过：再次 onAppear（隐藏后复显）才补再探测。 */
+  private domainPaneAppeared: boolean = false;
   /** 最近一次经读屏播报的写入回执 token（分区 + 文本），避免同一条回执重复播报。 */
   private lastAnnouncedWrite: string = '';
   /** 选一个分区（宿主经注册表校验后写进 `settingsSection`） */
@@ -325,6 +347,8 @@ export struct SettingsPane {
     if (this.desktopPluginSurfaceUrl.length > 0) {
       Stack() {
         DesktopSettingsDomainRegistry({ launchUrl: this.desktopPluginSurfaceUrl,
+          refreshToken: this.domainRefreshToken,
+          active: this.domainPanelVisible,
           onRegistrations: (rows: DesktopSettingsDomainRegistration[]): void => {
             this.applyDomainRegistrations(rows);
           } })
@@ -418,6 +442,78 @@ export struct SettingsPane {
     if (kept.length !== this.domainIconReadyIds.length) { this.domainIconReadyIds = kept; }
   }
 
+  /** 插件清单签名：启停 / 升级 / 激活阶段变化都会改变签名。 */
+  private domainPluginsSignatureOf(): string {
+    const parts: string[] = [];
+    for (let i = 0; i < this.plugins.length; i++) {
+      const row: PluginItem = this.plugins[i];
+      parts.push(row.entryId + '\u0001' + row.moduleName + '\u0001' + (row.enabled ? '1' : '0') +
+        '\u0001' + row.phase);
+    }
+    return parts.join('\u0002');
+  }
+
+  /** 分区清单签名：第三方分区增删（插件启停）会改变签名。 */
+  private domainSectionListSignatureOf(): string {
+    const parts: string[] = [];
+    for (let i = 0; i < this.sections.length; i++) {
+      parts.push(this.sections[i].id);
+    }
+    return parts.join('\u0002');
+  }
+
+  /**
+   * 请求隐藏预检面做一次一次性再探测（不恢复常驻轮询）。
+   * 同一帧内多个信号（插件清单 + 分区清单 + 目录）由短定时器合并成一次；隐藏期间不排队，
+   * 恢复可见由 active prop 变化补探测。组件销毁时必须清掉定时器。
+   */
+  private requestDomainRefresh(): void {
+    if (this.domainRefreshTimer >= 0) { return; }
+    this.domainRefreshTimer = setTimeout((): void => {
+      this.domainRefreshTimer = -1;
+      if (!this.domainPanelVisible && this.domainPanelEverVisible) { return; }
+      this.domainRefreshToken++;
+    }, DOMAIN_REFRESH_DEBOUNCE_MS);
+  }
+
+  private cancelDomainRefresh(): void {
+    if (this.domainRefreshTimer >= 0) {
+      clearTimeout(this.domainRefreshTimer);
+      this.domainRefreshTimer = -1;
+    }
+  }
+
+  /** 宿主插件清单（启停 / 升级 / 阶段）变化：注册表可能随之改变，触发一次再探测。 */
+  private onPluginsChanged(): void {
+    const next: string = this.domainPluginsSignatureOf();
+    if (next === this.domainPluginsSignature) { return; }
+    this.domainPluginsSignature = next;
+    this.requestDomainRefresh();
+  }
+
+  /** 可用分区清单变化（插件注册 / 注销了分区）：注册表可能已变，触发一次再探测。 */
+  private onSectionListChanged(): void {
+    const next: string = this.domainSectionListSignatureOf();
+    if (next === this.domainSectionListSignature) { return; }
+    this.domainSectionListSignature = next;
+    this.requestDomainRefresh();
+  }
+
+  /** 切换设置分区 = 用户驱动的设置域激活：合并窗口内做一次一次性再探测。 */
+  private onSectionChanged(): void {
+    this.requestDomainRefresh();
+  }
+
+  /** 可见性变化：只有曾在可见后再次变为可见才补探测；首次布局前的瞬时 false 忽略。 */
+  private onDomainPanelVisibility(visible: boolean): void {
+    if (visible) {
+      this.domainPanelEverVisible = true;
+      if (!this.domainPanelVisible) { this.domainPanelVisible = true; }
+      return;
+    }
+    if (this.domainPanelEverVisible && this.domainPanelVisible) { this.domainPanelVisible = false; }
+  }
+
   /**
    * 导航行签名：分区 id + 是否注册 + 宿主链接的确定哈希。切换页签不改变签名 ⇒
    * 行与图标槽原地复用；注册表或宿主链接变化才换 key 重建槽生命周期。
@@ -464,7 +560,25 @@ export struct SettingsPane {
       .onAppear((): void => {
         // 见 `bodyReady`：面板先出来，正文下一帧再建。
         if (!this.bodyReady) { this.bodyReady = true; }
+        // 再次 onAppear（隐藏后复显且组件未销毁）补一次一次性再探测；首次挂载已有首轮预检。
+        if (this.domainPaneAppeared) { this.requestDomainRefresh(); }
+        else { this.domainPaneAppeared = true; }
       })
+      .onDisAppear((): void => {
+        this.cancelDomainRefresh();
+      })
+      .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, _ratio: number): void => {
+        this.onDomainPanelVisibility(isVisible);
+      })
+  }
+
+  aboutToAppear(): void {
+    this.domainPluginsSignature = this.domainPluginsSignatureOf();
+    this.domainSectionListSignature = this.domainSectionListSignatureOf();
+  }
+
+  aboutToDisappear(): void {
+    this.cancelDomainRefresh();
   }
 
   @Builder
@@ -805,6 +919,8 @@ export struct SettingsPane {
   }
 
   private onCatalogChanged(): void {
+    // 第三方分区目录变化往往伴随插件启停 / 升级：先请求一次合并后的再探测。
+    this.requestDomainRefresh();
     const id: string = this.pluginSectionIdOf(this.section);
     if (id.length === 0) { return; }
     const rows: PluginSectionRow[] = this.pluginSectionRows();

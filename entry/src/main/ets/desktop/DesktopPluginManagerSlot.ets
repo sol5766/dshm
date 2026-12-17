@@ -249,6 +249,11 @@ export struct DesktopPluginManagerSlot {
    * 调用方用它判断「当前这一页到底有没有贡献」，而不是拿「装没装第三方包」猜。
    */
   @Prop probeOnly: boolean = false;
+  /**
+   * 插件清单 / 贡献代号（宿主在目录签名变化时推进）。
+   * 变化即作废上一轮高度 / 失败结论并透传给内嵌页面重载；探针保留 1vp 继续等待新贡献。
+   */
+  @Prop @Watch('pluginEpochChanged') pluginEpoch: number = 0;
   /** 探针回报：true = 量到真实贡献，false = 明确 0 贡献 / 复位。 */
   onContributionProbe: (occupied: boolean) => void = (occupied: boolean): void => {};
   /** 原生兜底：页面不可隔离 / 超时 / 宿主缺地址时渲染。 */
@@ -272,6 +277,16 @@ export struct DesktopPluginManagerSlot {
 
   /** 槽位 / 目标变化：上一轮的高度必须整轮作废，再按 1vp 探测条重测。 */
   private requestChanged(): void {
+    this.clearTimeout();
+    this.slotHeight = 0;
+    this.error = '';
+    this.epoch += 1;
+    this.reportContribution(false);
+    this.armTimeout();
+  }
+
+  /** 插件清单 / 贡献变化：上一轮高度与失败结论作废，重挂新清单重新量高 / 重探。 */
+  private pluginEpochChanged(): void {
     this.clearTimeout();
     this.slotHeight = 0;
     this.error = '';
@@ -336,6 +351,15 @@ export struct DesktopPluginManagerSlot {
   }
 
   private acceptFailure(reason: string): void {
+    // 探针的空 / 加载中 / 详情尚未挂载是软态：不落错、不收面（否则空值把探针卸载后永久锁死，
+    // 稍后注册或加载完成的贡献再也探不到）；页面轮询会继续重探，超时仍由 armTimeout 兜底。
+    const softProbe: boolean = this.probeOnly &&
+      (reason === 'plugin-manager-slot-empty' || reason === 'plugin-manager-slot-pending' ||
+        reason === 'plugin-manager-slot-detail-missing');
+    if (softProbe) {
+      if (reason === 'plugin-manager-slot-empty') { this.reportContribution(false); }
+      return;
+    }
     if (reason.length > 0) { this.reportContribution(false); }
     if (reason.length === 0 || (reason === 'plugin-manager-slot-empty' && !this.fallbackOnEmpty)) { return; }
     this.clearTimeout();
@@ -408,6 +432,7 @@ export struct DesktopPluginManagerSlot {
       managerSlotTarget: this.target,
       // 探针面按当前详情四个贡献槽合并判定；展示面保持单槽精确切出。
       managerSlotProbe: this.probeOnly,
+      pluginEpoch: this.pluginEpoch,
       compact: this.compact,
       onManagerSlotHeight: (height: number): void => { this.acceptHeight(height); },
       onManagerSlotFailure: (reason: string): void => { this.acceptFailure(reason); },

@@ -2889,9 +2889,10 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   /* 第 14 轮 P-02：mutation 突发节流（最小间隔合并），避免流式输出每次变更都全量重排。 */
   var lastPlaceAt = 0;
   var MIN_GAP_MS = 150;
-  /* 第 16 轮 F-07：同一拍内缓存 getComputedStyle / 几何，避免每个 tail 重复强制布局。 */
+  /* 第 16 轮 F-07 / 第 22 轮 R22-6：同一拍内缓存 getComputedStyle / 几何 / 可见性，避免每个 tail 重复强制布局。 */
   var styleCache = null;
   var rectCache = null;
+  var visibleCache = null;
   function log(msg) {
     try { console.info('[dshm-ai] ' + msg); } catch (e) { /* 无 console：忽略 */ }
   }
@@ -2950,27 +2951,40 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     return true;
   }
   function visible(el) {
-    if (!el.isConnected) { return false; }
-    for (var p = el; p !== null; p = p.parentElement) {
-      if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { return false; }
+    if (visibleCache !== null) {
+      var cached = visibleCache.get(el);
+      if (cached !== undefined) { return cached; }
+    }
+    var ok = true;
+    if (!el.isConnected) {
+      ok = false;
+    } else {
+      for (var p = el; p !== null; p = p.parentElement) {
+        if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { ok = false; break; }
+      }
     }
     /* 第 16 轮 F-07：先用 getClientRects().length 快速否决 display:none 子树，再走样式缓存。 */
-    if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0) { return false; }
-    var r = rectCache !== null ? rectCache.get(el) : undefined;
-    if (r === undefined) {
-      r = el.getBoundingClientRect();
-      if (rectCache !== null) { rectCache.set(el, r); }
-    }
-    if (!(r.width > 0 && r.height > 0)) { return false; }
-    for (var q = el; q !== null; q = q.parentElement) {
-      var cs = styleCache !== null ? styleCache.get(q) : undefined;
-      if (cs === undefined) {
-        cs = getComputedStyle(q);
-        if (styleCache !== null) { styleCache.set(q, cs); }
+    if (ok && typeof el.getClientRects === 'function' && el.getClientRects().length === 0) { ok = false; }
+    if (ok) {
+      var r = rectCache !== null ? rectCache.get(el) : undefined;
+      if (r === undefined) {
+        r = el.getBoundingClientRect();
+        if (rectCache !== null) { rectCache.set(el, r); }
       }
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { return false; }
+      if (!(r.width > 0 && r.height > 0)) { ok = false; }
     }
-    return true;
+    if (ok) {
+      for (var q = el; q !== null; q = q.parentElement) {
+        var cs = styleCache !== null ? styleCache.get(q) : undefined;
+        if (cs === undefined) {
+          cs = getComputedStyle(q);
+          if (styleCache !== null) { styleCache.set(q, cs); }
+        }
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { ok = false; break; }
+      }
+    }
+    if (visibleCache !== null) { visibleCache.set(el, ok); }
+    return ok;
   }
   function mainHost() {
     var list = document.querySelectorAll('[data-conversation-content]');
@@ -3043,9 +3057,11 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     if (observer !== null) { observer.disconnect(); }
     styleCache = new Map();
     rectCache = new Map();
+    visibleCache = new Map();
     try { place(); } catch (e) { nodes.forEach(detach); nodes.clear(); }
     styleCache = null;
     rectCache = null;
+    visibleCache = null;
     if (observer !== null && document.documentElement !== null) {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
@@ -3055,7 +3071,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
   }
-  /* 第 16 轮 F-07：会话正文子树内的 class/style 抖动（流式打字、动画、hover）不触发重排；
+  /* 第 16 轮 F-07 / 第 22 轮 R22-6：会话正文子树内的 class/style 抖动（流式打字、动画、hover）不触发重排；
      弹窗/浮层/壳层的 class/style 与所有 data-* / role / hidden 等属性变动仍照常 schedule。 */
   function ignoreRecord(rec) {
     if (rec === null || rec === undefined || rec.type !== 'attributes') { return false; }

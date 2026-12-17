@@ -2251,6 +2251,8 @@ export struct DesktopNativePluginSurface {
   @State private managerSlotHeight: number = 0;
   /** 槽位形态最近一次页面结论（只在变化时回调宿主）。 */
   private managerSlotLastError: string = '';
+  /** 槽位面加载途中插件清单又变了：文档就绪后按新清单整轮重载一次（防旧注册留屏）。 */
+  private managerSlotReloadPending: boolean = false;
   /**
    * generalInline 的原版通用内容自然高度（vp，严格整数）。0 = 未就绪 / 空态 / 无测量标记：
    * 外层与 ArkWeb 都收成 0，只有探测期给 1vp 让 controller 保持存活。
@@ -2646,6 +2648,10 @@ export struct DesktopNativePluginSurface {
   private pluginEpochChanged(): void {
     hilog.info(0x0D5A, 'DshPluginEpoch', 'watch epoch=%{public}d ready=%{public}s alive=%{public}s',
       this.pluginEpoch, String(this.readyDoc), String(this.alive));
+    // 槽位面还在加载：当前文档可能是旧清单渲染的，登记待重载，就绪后立刻整轮重来一次。
+    if (this.alive && this.managerSlotMode() && !this.readyDoc) {
+      this.managerSlotReloadPending = true;
+    }
     // 首次握手期间插件清单变化，旧文档的回执和后到的 pageEnd 都不能激活旧注册。
     if (this.alive && !this.readyDoc && this.controllerAttached &&
       (this.userSlotMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE) &&
@@ -3331,6 +3337,7 @@ export struct DesktopNativePluginSurface {
     // 避免拿旧高度占位到新的目标上。
     this.managerSlotHeight = 0;
     this.managerSlotLastError = '';
+    this.managerSlotReloadPending = false;
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上；同时把原目标高度归零交回宿主重置 y。
@@ -3924,10 +3931,14 @@ export struct DesktopNativePluginSurface {
         this.onManagerSlotHeight(0);
       }
       this.bodyReady = false;
-      // ready=false 也带着页面的明确结论：只在**不可隔离 / 失败**回退，pending 与 empty
-      // 继续等（empty = stock 没有贡献，不是错误；pending = 还在导航）。
+      // ready=false 也带着页面的明确结论：只在**不可隔离 / 失败**回退，pending / empty 与
+      // 探针的 detail-missing（页面仍在加载 / React 尚未挂出详情）都是软态继续等，
+      // 否则空探针会被宿主卸载后永久锁死，稍后才注册 / 渲染的贡献再也探不到。
       const reason: string = snapshot.error;
-      if (reason.indexOf('plugin-manager-slot-') === 0 &&
+      const softProbe: boolean = this.managerSlotProbe &&
+        (reason === 'plugin-manager-slot-empty' || reason === 'plugin-manager-slot-pending' ||
+          reason === 'plugin-manager-slot-detail-missing');
+      if (reason.indexOf('plugin-manager-slot-') === 0 && !softProbe &&
         reason !== 'plugin-manager-slot-pending' && reason !== this.managerSlotLastError) {
         this.managerSlotLastError = reason;
         this.onManagerSlotFailure(reason);
@@ -3952,6 +3963,7 @@ export struct DesktopNativePluginSurface {
     }
     const reason: string = snapshot.error;
     if (reason.length > 0 && reason !== 'plugin-manager-slot-empty' &&
+      !(this.managerSlotProbe && reason === 'plugin-manager-slot-detail-missing') &&
       reason !== this.managerSlotLastError) {
       this.managerSlotLastError = reason;
       this.onManagerSlotFailure(reason);
@@ -4658,6 +4670,23 @@ export struct DesktopNativePluginSurface {
         }
         if (manager && (value.mode !== 'plugin-manager-slot' || value.slot !== requestSlot ||
             value.target !== requestTarget || value.probe !== requestProbe)) return ${JSON.stringify(empty)};
+        if (manager && value.mode === 'plugin-manager-slot' && value.ready !== true &&
+            (value.error === 'plugin-manager-slot-empty' || value.error === 'plugin-manager-slot-detail-missing')) {
+          // 原版插件管理面板仍在加载（与 client.js itemControlProjection 的 [data-plugin-loading] 同口径）：
+          // 加载期的空 / 缺详情只是临时态，按 pending 继续等待，不改宿主静态件也不误判为空。
+          var loadingPanel = null;
+          try {
+            var managerPanels = document.querySelectorAll('[data-global-panel] [data-slot="main"][data-plugin="@deepseek-ai/dsh-client-ui-plugin-manager"] > [data-plugin-panel]');
+            if (managerPanels.length === 1) {
+              loadingPanel = managerPanels[0].querySelector('[data-plugin-loading]') || managerPanels[0].closest('[inert]');
+            }
+          } catch (managerLoadingError) { loadingPanel = null; }
+          if (loadingPanel) {
+            value.ready = false;
+            value.error = 'plugin-manager-slot-pending';
+            value.contentHeight = 0;
+          }
+        }
         // 注册探针没有 assistant-step 内容时 ready 仍为 false。只按桥模式和精确会话转发注册。
         var nodeMode = ${JSON.stringify(nodeMode)};
         var expectedSession = ${JSON.stringify(expectedSession)};
@@ -5145,6 +5174,12 @@ export struct DesktopNativePluginSurface {
   /** 提前握手和正常 pageEnd 共用初始化。迟到的 pageEnd 只保留存储失效通知。 */
   private activateSurfaceDocument(initial: string = ''): void {
     if (!this.alive || this.readyDoc) { return; }
+    // 槽位面加载途中插件清单变化：不接收旧清单文档，直接按新清单重载（见 pluginEpochChanged）。
+    if (this.managerSlotMode() && this.managerSlotReloadPending) {
+      this.managerSlotReloadPending = false;
+      this.restart();
+      return;
+    }
     this.cancelSurfaceHandshake();
     this.readyDoc = true;
     this.bridgeDeadline = Date.now() + (this.pageHost() ?

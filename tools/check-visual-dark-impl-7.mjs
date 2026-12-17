@@ -143,7 +143,8 @@ function judge(t) {
     need('timeline', 'const DESKTOP_TL_H2_FONT = 13.65;', 'h2 13.65 常量（#6）');
     exact('timeline', '.fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)', 2, 'h2 13.65/500（#6；报告标题 + 空态标题）');
     need('timeline', 'desktopTimelineDuration(this.report(this.target()?.id ?? \'\')!.end -', '页头右侧总时长（#6）');
-    need('timeline', "Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -\n          this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)", '页头时长 11.05（#6）');
+    need('timeline', "Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -\n            this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)", '页头时长 11.05（#6）');
+    // R22-2：页头标题/时长包进 ForEach([reportDetailKey()]) 随 viewRevision 重建，缩进 12 空格；断言语义不变。
     need('timeline', '.fontSize(DESKTOP_TL_META_FONT).fontColor($r(\'sys.color.font_secondary\'))', '元信息 10.4 secondary（#7）');
     need('timeline', 'Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {\n        Text($r(\'app.string.desktop_timeline_tool_calls\', report.toolCount))', '元信息合并为可换行 Flex（#7 / R15 V15-01 gap 16/6）');
     absent('timeline', "Text(' · ').fontSize(DESKTOP_TL_META_FONT)", '元信息不得再以 · 文本分隔（R15 V15-01）');
@@ -430,6 +431,7 @@ function selfTest() {
     ['timeline', (t) => t.replace('@State private hoveredDetailBack: boolean = false;', '@State private reportRowHeight: number = 0;\n  @State private hoveredDetailBack: boolean = false;'), /不得残留共享 reportRowHeight/],
     ['timeline', (t) => t.replace(".onClick((): void => { this.pushDetail('', report.id); })", ".onAreaChange((_o: Area, _a: Area): void => {}).onClick((): void => { this.pushDetail('', report.id); })"), /报告行不得逐行 onAreaChange/],
     ['timeline', (t) => t.replace('(this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', 'this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26'), /横杈 x=12\.5/],
+    ['timeline', (t) => t.replace("this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)", "this.report(this.target()?.id ?? '')!.start)).fontSize(Fs.CAPTION)"), /页头时长 11\.05/],
     ['timeline', (t) => t.split(".fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)").join(".fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)"), /h2 13\.65\/500/],
     ['timeline', (t) => t.split(".fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))").join(".fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))"), /元信息 10\.4 secondary/],
     ['timeline', (t) => t.replace('}.width(\'100%\').padding({ left: 20 })', '}.width(\'100%\')'), /小节列表左缩进 20/],

@@ -1096,7 +1096,14 @@ export struct DesktopPluginsPane {
     const scan = this.versionScan;
     const onBundleList = this.onBundleList();
     this.connectorAccounts.reconnect();
-    if (await this.refresh() && onBundleList && this.active && this.versionScan === scan) {
+    // 只有用户主动刷新才播报一次“正在读取插件…”，自动目录刷新 (watchCatalog) 不反复播。
+    if (!this.catalogBusy && this.host !== undefined) {
+      this.announceRefreshLoading = true;
+      this.announce('catalog-busy', this.resourceText($r('app.string.desktop_plugin_loading_plugins')));
+      this.announceRefreshLoading = false;
+    }
+    const loaded = await this.refresh();
+    if (loaded && onBundleList && this.active && this.versionScan === scan) {
       await scan?.scan();
     }
   }
@@ -1130,6 +1137,20 @@ export struct DesktopPluginsPane {
    * 报告会被当成新 item 的结论（上一版直接读 `this.settingsDetail`，正好踩这个坑）。
    */
   @State private itemContributionEpoch: number = 0;
+
+  /**
+   * 插件清单 / 贡献代号：目录签名变化（启用 / 停用 / 安装 / 升级 / 卸载）时推进。
+   *
+   * 透传给所有 `DesktopPluginManagerSlot` → `DesktopNativePluginSurface.pluginEpoch`：已挂载的
+   * 原版槽位页面随新清单重载，贡献控件 / 引导 / 市场页签不再停留在旧状态；探针结论同时作废重探。
+   */
+  @State private slotPluginEpoch: number = 0;
+  /** 上一次已接受的目录签名（只比较会影响槽位贡献的状态，普通刷新不抖动重载）。 */
+  private slotCatalogSignature: string = '';
+  /** 用户点刷新时置位：loading 播报只在手动刷新时播一次，避免自动目录刷新反复播报。 */
+  private announceRefreshLoading: boolean = false;
+  /** 版本扫描进度播报的节流档位（0 未播 / 1..3 四分位 / -1 复位）。 */
+  private versionScanProgressBucket: number = -1;
 
   private itemHasContribution(scope: string): boolean {
     return scope.length > 0 && this.itemContributionScope === scope;
@@ -1181,6 +1202,37 @@ export struct DesktopPluginsPane {
     } else if (this.itemContributionScope === scope) {
       this.itemContributionScope = '';
     }
+  }
+
+  /** 只把影响槽位贡献的状态计入签名：启用 / 安装 / 版本 / 可用性（不含瞬时 phase，避免启动期抖动重载）。 */
+  private catalogSlotSignature(): string {
+    const parts: string[] = [];
+    for (const row of this.bundles) {
+      parts.push('b:' + row.id + ':' + (row.enabled ? '1' : '0') + ':' + (row.installed ? '1' : '0') +
+        ':' + row.version + ':' + row.availability + ':' + (row.hasError ? '1' : '0'));
+    }
+    for (const row of this.plugins) {
+      parts.push('p:' + row.id + ':' + (row.enabled ? '1' : '0'));
+    }
+    return parts.join('|');
+  }
+
+  /** 插件清单变化：作废当前贡献结论并推进探针 epoch，旧页面迟到回报被 reject，探针重探。 */
+  private invalidateContributionProbes(): void {
+    this.itemContributionScope = '';
+    this.itemContributionEpoch += 1;
+    this.bundleContributionScope = '';
+    this.bundleContributionEpoch += 1;
+  }
+
+  /** 目录被新清单替换且签名变化时推进槽位代号（首次装载只记录基线）。 */
+  private syncSlotPluginEpoch(): void {
+    const next: string = this.catalogSlotSignature();
+    if (this.slotCatalogSignature.length > 0 && next !== this.slotCatalogSignature) {
+      this.slotPluginEpoch += 1;
+      this.invalidateContributionProbes();
+    }
+    this.slotCatalogSignature = next;
   }
 
   private showingMore(): boolean {
@@ -1338,6 +1390,7 @@ export struct DesktopPluginsPane {
     this.optionalNamespaces = [];
     this.bundles = [];
     this.plugins = [];
+    this.slotCatalogSignature = '';
     this.bundleById = new Map<string, DesktopPluginRow>();
     this.failedEntryIds = new Set<string>();
     this.runtimeRowSource = undefined;
@@ -1360,6 +1413,7 @@ export struct DesktopPluginsPane {
     const locale = this.localePreference === 'system' ? i18n.System.getSystemLanguage() : this.localePreference;
     this.bundles = pluginRows(bundles, true, locale);
     this.plugins = pluginRows(plugins, false, locale);
+    this.syncSlotPluginEpoch();
     this.bundleById = new Map<string, DesktopPluginRow>();
     for (const row of this.bundles) { this.bundleById.set(row.id, row); }
     this.failedEntryIds = new Set<string>();
@@ -1802,14 +1856,28 @@ export struct DesktopPluginsPane {
     return text;
   }
 
+  /**
+   * 进度播报节流：8 个插件不再 0/N..N/N 逐条排进读屏队列。
+   * 只在四分位（25% / 50% / 75%）各播一次；首尾与少于 4 个目标时省掉进度（结果单独播报）。
+   */
+  private versionScanProgressDue(completed: number, total: number): boolean {
+    if (total < 4 || completed <= 0 || completed >= total) { return false; }
+    const bucket: number = Math.floor((completed * 4) / total);
+    if (bucket <= 0 || bucket >= 4 || bucket === this.versionScanProgressBucket) { return false; }
+    this.versionScanProgressBucket = bucket;
+    return true;
+  }
+
   /** WebUI `PluginManagerPage.tsx:1841` role=status：扫描进度 / 结果用单次 announce 播报。 */
   private versionScanStateChanged(): void {
     const state: DesktopPluginVersionScanSnapshot = this.versionScanState;
     if (state.scanning) {
+      if (!this.versionScanProgressDue(state.completed, state.total)) { return; }
       this.announce('version-scan-progress', this.announceResource(
         $r('app.string.desktop_plugin_updates_progress'), [String(state.completed), String(state.total)]));
       return;
     }
+    this.versionScanProgressBucket = -1;
     if (!state.finished) { return; }
     if (state.available > 0) {
       this.announce('version-scan-result', this.announceResource(
@@ -1821,9 +1889,10 @@ export struct DesktopPluginsPane {
     }
   }
 
-  /** WebUI 刷新期间 `loading_plugins` 进度：请求目录加载时同样单次播报。 */
+  /** WebUI 刷新期间 `loading_plugins` 进度：仅用户手动刷新时单次播报，结果仍由 versionScanStateChanged 播报。 */
   private catalogBusyChanged(): void {
-    if (!this.catalogBusy) { return; }
+    if (!this.catalogBusy || !this.announceRefreshLoading) { return; }
+    this.announceRefreshLoading = false;
     this.announce('catalog-busy', this.resourceText($r('app.string.desktop_plugin_loading_plugins')));
   }
 
@@ -3493,6 +3562,7 @@ export struct DesktopPluginsPane {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL,
           target: 'cards',
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
           slotEnabled: !this.busy,
           optional: true,
@@ -4356,6 +4426,7 @@ export struct DesktopPluginsPane {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_ACTIVATION,
           target: 'bundle:' + this.slotActivationBundle,
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
           // 纯第三方引导：没有贡献就整块收起，间距也只在实际内容出现后才给。
           optional: true,
@@ -4375,6 +4446,7 @@ export struct DesktopPluginsPane {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
           target: 'bundle:' + bundle,
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
           slotEnabled: this.hasThirdPartyBundles(),
           optional: true,
@@ -4393,6 +4465,7 @@ export struct DesktopPluginsPane {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
           target: 'bundle:' + bundle,
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
           slotEnabled: this.hasThirdPartyBundles(),
           optional: true,
@@ -4411,6 +4484,7 @@ export struct DesktopPluginsPane {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
           target: 'bundle:' + bundle,
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
           slotEnabled: this.hasThirdPartyBundles(),
           optional: true,
@@ -4427,6 +4501,7 @@ export struct DesktopPluginsPane {
       slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_ACTIONS,
       target: 'item:' + scope,
       launchUrl: this.surfaceUrl,
+      pluginEpoch: this.slotPluginEpoch,
       compact: this.paneWidth < 640,
       optional: true,
       spacingAbove: 12
@@ -4440,6 +4515,7 @@ export struct DesktopPluginsPane {
       slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_BADGE,
       target: 'item:' + scope,
       launchUrl: this.surfaceUrl,
+      pluginEpoch: this.slotPluginEpoch,
       compact: this.paneWidth < 640,
       optional: true,
       spacingAbove: 12
@@ -4464,6 +4540,7 @@ export struct DesktopPluginsPane {
       slot: DESKTOP_PLUGIN_MANAGER_SLOT_ITEM,
       target: 'item:' + scope,
       launchUrl: this.surfaceUrl,
+      pluginEpoch: this.slotPluginEpoch,
       compact: this.paneWidth < 640,
       fallbackProvided: true,
       fallbackOnEmpty: true,
@@ -4481,6 +4558,7 @@ export struct DesktopPluginsPane {
       slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
       target: 'item:' + scope,
       launchUrl: this.surfaceUrl,
+      pluginEpoch: this.slotPluginEpoch,
       compact: this.paneWidth < 640,
       optional: true,
       spacingAbove: 12
@@ -4576,6 +4654,7 @@ export struct DesktopPluginsPane {
               slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
               target: 'item:' + request.scope,
               launchUrl: this.surfaceUrl,
+              pluginEpoch: this.slotPluginEpoch,
               compact: this.paneWidth < 640,
               slotEnabled: this.hasThirdPartyBundles(),
               optional: true,
@@ -4775,6 +4854,7 @@ export struct DesktopPluginsPane {
           slot: DESKTOP_PLUGIN_MANAGER_SLOT_ROW_CONFIG,
           target: DESKTOP_FORGE_BUNDLE + '#' + WORKTREE_SETTINGS,
           launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
           compact: this.paneWidth < 640,
           fallbackProvided: true,
           fallbackOnEmpty: true,
@@ -4982,6 +5062,7 @@ export struct DesktopPluginsPane {
             slot: DESKTOP_PLUGIN_MANAGER_SLOT_DETAIL_SECTION,
             target: 'bundle:' + request.scope,
             launchUrl: this.surfaceUrl,
+            pluginEpoch: this.slotPluginEpoch,
             compact: this.paneWidth < 640,
             slotEnabled: this.hasThirdPartyBundles(),
             probeOnly: true,
@@ -5827,6 +5908,7 @@ export struct DesktopPluginsPane {
         slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
         target: 'discover',
         launchUrl: this.surfaceUrl,
+        pluginEpoch: this.slotPluginEpoch,
         compact: this.paneWidth < 640,
         fallbackProvided: true,
         fallbackOnEmpty: true,

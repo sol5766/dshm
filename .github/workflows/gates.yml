@@ -2224,6 +2224,62 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-shared-string-parity-r21.mjs --self-test
 
+      - name: 门禁 · check-settings-precheck-r22（设置预检信号驱动刷新 + 隐藏卸载 + 播报不回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-precheck-r22.mjs
+
+      - name: 自检 · check-settings-precheck-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-precheck-r22.mjs --self-test
+
+      - name: 门禁 · check-timeline-focus-r22（Timeline 报告正文随视图刷新 + 返回焦点逐帧归还）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r22.mjs
+
+      - name: 自检 · check-timeline-focus-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r22.mjs --self-test
+
+      - name: 门禁 · check-plugin-slots-r22（插件槽位 pluginEpoch / 空探针软等待 / 刷新播报节流）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slots-r22.mjs
+
+      - name: 自检 · check-plugin-slots-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slots-r22.mjs --self-test
+
+      - name: 门禁 · check-phone-tools-r22（QA identity 8 profile + 玻璃诊断桥实际暴露面 + 六语/hostruntime 校验）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-r22.mjs
+
+      - name: 自检 · check-phone-tools-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-r22.mjs --self-test
+
+      - name: 门禁 · check-schedule-cordis-r22（Schedule List 选项 / 差量刷新 + Cordis 折叠钮焦点环）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-cordis-r22.mjs
+
+      - name: 自检 · check-schedule-cordis-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-cordis-r22.mjs --self-test
+
+      - name: 门禁 · check-ai-observer-r22（entry/phone AI 声明垫片观察器过滤 / 同拍缓存 / 150ms 合并）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-observer-r22.mjs
+
+      - name: 自检 · check-ai-observer-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-observer-r22.mjs --self-test
+
+      - name: 门禁 · check-tablet-ai-observer-r22（tablet AI 声明垫片观察器过滤 / 同拍缓存 / 150ms 合并同步）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-ai-observer-r22.mjs
+
+      - name: 自检 · check-tablet-ai-observer-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-ai-observer-r22.mjs --self-test
+
       # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
       - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
         if: ${{ !cancelled() }}

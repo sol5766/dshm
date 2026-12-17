@@ -12,7 +12,7 @@
  *  G. DesktopPermissionDefault / DesktopAccountOnboardingLayer：确认框 ALERT_DIALOG + 标题，旧 Escape/播报保留；
  *  H. CredentialSheet / SettingTextSheet / SettingStructSheet：输入字段名+错误关联、回执单次播报、按钮焦点环；
  *  I. DesktopCloudSyncRestore：3 钮焦点环，旧 DIALOG/播报/Escape 保留；
- *  J. DesktopCordisCardView：检查（运行圆钮/定义胶囊）/页签/换行/复制/打开面板 7 钮焦点环 + 页签方向键；选中态保留；
+ *  J. DesktopCordisCardView：检查（运行圆钮/定义胶囊）/页签/换行/复制/打开面板 7 钮焦点环（R22-5 后含定义卡折叠行钮共 8 钮） + 页签方向键；选中态保留；
  *  K. DesktopExternalDirectory：DIALOG 角色/标题、关闭钮默认焦点+焦点环，背景阻断保留；
  *  L. DesktopDeepSeekKeyDialog：输入错误描述关联（aria-invalid/describedby 等价物），旧播报/角色保留；
  *  M. DesktopPiAiAddProfile：取消钮焦点环；
@@ -299,7 +299,7 @@ function judge(src, strings) {
     const t = src.cordis;
     need('J', /import \{ KeyCode \} from '@kit\.InputKit';/.test(t), 'CordisCardView 缺 KeyCode 导入');
     need('J', /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(t), 'CordisCardView 缺 desktopFocusBox 导入');
-    need('J', count(t, focus) === 7 && count(t, '.focusOnTouch(false)') === 7, 'CordisCardView 7 钮焦点环不足');
+    need('J', count(t, focus) === 8 && count(t, '.focusOnTouch(false)') === 8, 'CordisCardView 8 钮焦点环不足');
     need('J', /desktopCordisInspect-' \+ this\.card\?\.id\)[\s\S]{0,260}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(t),
       '检查钮缺焦点环');
     need('J', /desktopCordisSourceClient-' \+ this\.card\?\.id\)\.id\('desktopCordisSourceClient-' \+ this\.card\?\.id\)/.test(t) &&
@@ -438,6 +438,7 @@ function runSelfTest() {
     ['云同步恢复丢 DIALOG 角色', (s) => ({ ...s, cloudRestore: s.cloudRestore.replace('      .accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)\n', '') }), /\[I\]/],
     ['Cordis 页签丢焦点环', (s) => ({ ...s, cordis: s.cordis.replace("        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(true, event))\n", "        .onKeyEvent((event: KeyEvent): boolean => this.sourceTabKey(true, event))\n") }), /\[J\]/],
     ['Cordis 复制钮丢焦点环', (s) => ({ ...s, cordis: s.cordis.replace("        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onClick((): void => { copyText(this.source()); })", "        .onClick((): void => { copyText(this.source()); })") }), /\[J\]/],
+    ['Cordis 定义折叠钮丢焦点环', (s) => ({ ...s, cordis: s.cordis.replace("      .padding({ left: 6, right: 6 }).accessibilitySelected(this.expanded)\n      .focusBox(desktopFocusBox()).focusOnTouch(false)\n", "      .padding({ left: 6, right: 6 }).accessibilitySelected(this.expanded)\n") }), /\[J\]/],
     ['Cordis 页签丢方向键', (s) => ({ ...s, cordis: s.cordis.replace("    if (!home && !end && !next && !previous) { return false; }\n", '') }), /\[J\]/],
     ['Cordis 页签丢 id', (s) => ({ ...s, cordis: s.cordis.replace(".key('desktopCordisSourceHost-' + this.card?.id).id('desktopCordisSourceHost-' + this.card?.id)", ".key('desktopCordisSourceHost-' + this.card?.id)") }), /\[J\]/],
     ['外链目录丢 DIALOG 角色', (s) => ({ ...s, externalDir: s.externalDir.replace('      .accessibilityRole(AccessibilityRoleType.DIALOG)\n', '') }), /\[K\]/],

@@ -10,9 +10,19 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
 const BACKUP = path.join(HERE, 'backup');
 const SIGNING = process.env.QA_SIGNING ?? path.join(HERE, 'qa-signing.json');
+/*
+ * R22-4：除 AppScope / build-profile / entry profile 外，phone 与 tablet 的
+ * agent_config.json / shortcuts_config.json 也内嵌 bundleName（智能体卡片与
+ * 桌面快捷方式目标）。QA 包下若漏改，卡片/快捷方式仍指向未安装的正式包名。
+ * 只扩 profile JSON，不改应用源码/模块清单；restore.mjs 按 manifest 自动回滚。
+ */
 const FILES = ['AppScope/app.json5', 'build-profile.json5',
   'entry/src/main/resources/base/profile/agent_config.json',
-  'entry/src/main/resources/base/profile/shortcuts_config.json'];
+  'entry/src/main/resources/base/profile/shortcuts_config.json',
+  'phone/src/main/resources/base/profile/agent_config.json',
+  'phone/src/main/resources/base/profile/shortcuts_config.json',
+  'tablet/src/main/resources/base/profile/agent_config.json',
+  'tablet/src/main/resources/base/profile/shortcuts_config.json'];
 const FROM = 'com.dshm.dshclient';
 const TO = 'com.dshm.dshmstartupqa';
 const KEYS = ['certpath', 'keyPassword', 'profile', 'storeFile', 'storePassword'];
