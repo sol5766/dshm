@@ -184,7 +184,7 @@ function judge(root) {
         /this\.browseHoverId === p\.id \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent/,
         '查看（浏览）钮 hover 底 interactive-bg-hover（`.iconButton:hover`）', problems);
       expectMatch(t, rel,
-        /\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
+        /\.colorFilter\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
         '查看（浏览）钮 hover 墨色 tertiary→primary（`.iconButton:hover`）', problems);
       expectAbsent(t, rel, /HoverEffect\.Auto/, '预设页残留系统 HoverEffect.Auto 叠层', problems);
       expectMatch(t, rel, /import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/,
@@ -579,7 +579,7 @@ function selfTest(sourceRoot) {
     { name: '预设查看钮 hover 底丢失', fileKey: 'settingsPresets',
       mutate: (s) => s.replace(/this\.browseHoverId === p\.id \? \$r\('app\.color\.desktop_surface_hover'\)/, "false ? $r('app.color.desktop_surface_hover')") },
     { name: '预设查看钮 hover 墨色丢失', fileKey: 'settingsPresets',
-      mutate: (s) => s.replace(/\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/, ".fillColor($r('sys.color.font_tertiary'))") },
+      mutate: (s) => s.replace(/\.colorFilter\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/, ".colorFilter($r('sys.color.font_tertiary'))") },
     { name: '提供方卡静止内距回 12 全边', fileKey: 'settingsModels',
       mutate: (s) => s.replace('.padding({ left: 14, right: 14, top: 12, bottom: 12 }).borderRadius(Radius.XL)', '.padding({ left: 12, right: 12, top: 12, bottom: 12 }).borderRadius(Radius.XL)') },
     { name: '提供方卡编辑态底回 layer2', fileKey: 'settingsModels',

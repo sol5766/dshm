@@ -119,9 +119,9 @@ const CHECKS = [
         '.width(44).height(44).justifyContent(FlexAlign.Center)',
         'LoadingProgress().width(28).height(28).color($r(\'sys.color.font_secondary\'))',
         'Image($r(\'app.media.dsh_dock_check\')).width(28).height(28)',
-        '.fillColor($r(\'app.color.desktop_state_success_primary\'))',
+        '.colorFilter($r(\'app.color.desktop_state_success_primary\'))',
         'Image($r(\'app.media.dsh_action_card_warning\')).width(28).height(28)',
-        '.fillColor($r(\'app.color.desktop_state_warn_primary\'))',
+        '.colorFilter($r(\'app.color.desktop_state_warn_primary\'))',
         'key(\'desktopPluginInstallPhase\').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)',
         '.textAlign(TextAlign.Center)',
         '.fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .wizardSub 13/20',
@@ -264,14 +264,14 @@ const CHECKS = [
         'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {',
         'Row({ space: 6 })',
         'Image($r(\'app.media.dsh_queue_chevron_down_outline\')).width(12).height(12)',
-        '.rotate({ angle: 90 }).fillColor($r(\'sys.color.font_tertiary\'))',
+        '.rotate({ angle: 90 }).colorFilter($r(\'sys.color.font_tertiary\'))',
         'Text($r(\'app.string.desktop_plugin_market_detail_back\')).fontSize(12.5) // token-exempt: WebUI .crumb 12.5',
         '.fontColor($r(\'sys.color.font_tertiary\'))',
         '.height(24).padding(0).borderRadius(Radius.XS)',
         '.key(DESKTOP_MARKET_DETAIL_BACK_ID)'
       ]);
     },
-    file: 'detail', from: '.rotate({ angle: 90 }).fillColor($r(\'sys.color.font_tertiary\'))', to: '.fillColor($r(\'sys.color.font_tertiary\'))'
+    file: 'detail', from: '.rotate({ angle: 90 }).colorFilter($r(\'sys.color.font_tertiary\'))', to: '.colorFilter($r(\'sys.color.font_tertiary\'))'
   },
   {
     id: 'detail-head-icon',

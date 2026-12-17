@@ -161,7 +161,7 @@ function judge(texts) {
     problems.push('✗ 组头标题/详情样式或加载指示未对齐（WebUI 无 spinner，摘要继承标题 bodySize/24+delta/groupInk）');
   }
   // 14. hover 文字色同时作用于标签与 leading 图标（ChatGroupSeat.module.css:13,23-27；图标 currentColor）。
-  if (!header.includes('.fontColor(this.groupInk())') || !header.includes('.fillColor(this.groupInk())')) {
+  if (!header.includes('.fontColor(this.groupInk())') || !header.includes('.colorFilter(this.groupInk())')) {
     problems.push('✗ 组头标签/leading 图标未共用 groupInk（hover tertiary→secondary，ChatGroupSeat.module.css:23-27）');
   }
   // 15. 成员行相邻间距 4px，组头与首行之间不再额外叠加 Column space（ChatGroupSeat.module.css:150-151）。

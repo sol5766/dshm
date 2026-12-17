@@ -189,7 +189,7 @@ function judge(input) {
   if (!cordis) {
     problems.push(`✗ 缺少文件：${CODE_FILES.cordisControl}`);
   } else {
-    const anchor = "Image(icon).width(iconWidth).height(14).fillColor($r('app.color.desktop_surface_label_tertiary'))";
+    const anchor = "Image(icon).width(iconWidth).height(14).colorFilter($r('app.color.desktop_surface_label_tertiary'))";
     if (!cordis.includes(anchor)) {
       problems.push('✗ DesktopCordisControl.ets Action() 图标未统一染 desktop_surface_label_tertiary');
     }
@@ -274,7 +274,7 @@ if (process.argv.includes('--self-test')) {
     ['WebP 暗色缺失', (t) => ({ ...t, webp: { ...t.webp, dark: '' } }), /dark entry\/src\/main\/resources\/dark\/media\/dsh_chat_running_whale\.webp 缺失/],
     // 代码点回退
     ['拖放线写死旧蓝', (t) => ({ ...t, code: { ...t.code, providerSheet: t.code.providerSheet.replace("$r('app.color.desktop_state_business_primary')", "'#4084DB'") } }), /PiAiProviderSheet\.ets/],
-    ['Cordis 图标 fillColor 丢失', (t) => ({ ...t, code: { ...t.code, cordisControl: t.code.cordisControl.replace(".fillColor($r('app.color.desktop_surface_label_tertiary'))", '') } }), /DesktopCordisControl\.ets Action\(\)/],
+    ['Cordis 图标 colorFilter 丢失', (t) => ({ ...t, code: { ...t.code, cordisControl: t.code.cordisControl.replace(".colorFilter($r('app.color.desktop_surface_label_tertiary'))", '') } }), /DesktopCordisControl\.ets Action\(\)/],
     ['缺少 PiAiProviderSheet', (t) => ({ ...t, code: { ...t.code, providerSheet: '' } }), /缺少文件.*PiAiProviderSheet/],
     ['ModelsEditor 写死旧蓝', (t) => ({ ...t, code: { ...t.code, modelsEditor: t.code.modelsEditor.replace("$r('app.color.desktop_state_business_primary')", "'#4084DB'") } }), /DesktopDeepSeekModelsEditor\.ets/],
     ['ModelsEditor 缺文件', (t) => ({ ...t, code: { ...t.code, modelsEditor: '' } }), /缺少文件.*DesktopDeepSeekModelsEditor/],

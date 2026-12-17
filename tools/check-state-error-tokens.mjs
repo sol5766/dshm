@@ -84,7 +84,7 @@ function judge(texts) {
     problems.push('✗ 附件缩略图失败描边未取 state-error-primary（ComposerAttachments.module.css:33-36）');
   }
   const glyph = sliceOf(attachments, 'private FailureGlyph(', '\n  }');
-  if (!glyph.includes(".fillColor($r('app.color.desktop_state_error_primary'))")) {
+  if (!glyph.includes(".colorFilter($r('app.color.desktop_state_error_primary'))")) {
     problems.push('✗ 附件失败字形未取 state-error-primary（ComposerAttachments.module.css:46-52）');
   }
   const track = sliceOf(attachments, 'private PendingTrack(', '\n  }');
@@ -167,8 +167,8 @@ if (process.argv.includes('--self-test')) {
       "if (this.thumbnailFailed) { return $r('app.color.desktop_state_error_primary'); }",
       "if (this.thumbnailFailed) { return $r('app.color.workspace_status_error'); }"), /失败描边/],
     ['attachments', (t) => t.replace(
-      ".fillColor($r('app.color.desktop_state_error_primary'))",
-      ".fillColor($r('app.color.workspace_status_error'))"), /失败字形/],
+      ".colorFilter($r('app.color.desktop_state_error_primary'))",
+      ".colorFilter($r('app.color.workspace_status_error'))"), /失败字形/],
     ['attachments', (t) => t.replace("$r('app.color.desktop_file_upload_track')",
       "$r('app.color.desktop_hairline_l2')"), /上传进度轨底色/],
     ['attachments', (t) => t.replace(

@@ -96,7 +96,7 @@ export struct DesktopCordisControl {
   private errorText(value: ResourceStr): string {
     if (typeof value === 'string') { return value.trim(); }
     try {
-      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value).trim() ?? '';
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id).trim() ?? '';
     } catch (_) {
       return '';
     }
@@ -287,21 +287,29 @@ export struct DesktopCordisControl {
   @Builder
   private Action(label: Resource, key: string, disabled: boolean, action: () => void, icon?: Resource,
     compatibility: boolean = false, iconWidth: number = 14) {
-    // WebUI 行内动作钮 .actionButton（CordisPanel.module.css:320-328）为 999px 圆钮。
-    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      if (icon !== undefined) {
+    // WebUI 行内动作钮 .actionButton（CordisPanel.module.css:320-328）：28×28、padding 0、999px 圆钮。
+    if (icon !== undefined) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         // WebUI .actionButton 行内图标统一 currentColor = label-tertiary（CordisPanel.module.css:331）。
-        Image(icon).width(iconWidth).height(14).fillColor($r('app.color.desktop_surface_label_tertiary'))
+        Image(icon).width(iconWidth).height(14).colorFilter($r('app.color.desktop_surface_label_tertiary'))
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
-      } else {
+      }
+        .key(key).width(28).height(28).padding(0).borderRadius(Radius.PILL)
+        .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label)
+        .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
+          .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
+        .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
+    } else {
+      // 文字型动作（批准版本 / 重试 / 回退 / 打开 Web）在 WebUI 中是普通文字钮，保留胶囊与左右内距。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text(label).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
       }
+        .key(key).fontSize(Fs.CAPTION).height(28).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
+        .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label)
+        .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
+          .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
+        .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
     }
-      .key(key).fontSize(Fs.CAPTION).height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
-      .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label)
-      .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
-        .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
-      .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
   }
 
   @Builder

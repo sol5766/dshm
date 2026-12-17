@@ -76,7 +76,7 @@ export struct DesktopWorkspaceRemovalDialog {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .accessibilityLevel('no')
-            .fillColor(this.closeHovered && !this.pending ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.closeHovered && !this.pending ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
           .backgroundColor(this.closeHovered && !this.pending ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .focusBox(desktopFocusBox()).focusOnTouch(false)

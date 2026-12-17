@@ -129,7 +129,7 @@ function judge(root) {
         '帮助钮 onFocus 追踪与帮助点击保留', problems);
       // 查看（浏览）图标钮 hover（`.iconButton`）。
       expectMatch(t, rel,
-        /\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
+        /\.colorFilter\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/,
         '查看钮 hover 墨色 tertiary→primary（`.iconButton:hover`）', problems);
       expectMatch(t, rel,
         /\.key\('desktopPresetView-' \+ p\.id\)\.id\('desktopPresetView-' \+ p\.id\)\s*\n\s*\.width\(28\)\.height\(28\)\.borderRadius\(Radius\.S\)\.padding\(6\)\s*\n\s*\.backgroundColor\(this\.browseHoverId === p\.id \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)\s*\n\s*\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{/,
@@ -195,8 +195,8 @@ function judge(root) {
         '用例正文 MarkdownRenderer 透传 typography（16/26）', problems);
       // 关闭钮：dsh_dock_close + label-tertiary + 受控 hover 底。
       expectMatch(t, rel,
-        /Image\(\$r\('app\.media\.dsh_dock_close'\)\)\.width\(18\)\.height\(18\)\.supportSvg2\(true\)\s*\n\s*\.fillColor\(\$r\('sys\.color\.font_tertiary'\)\)/,
-        '引导关闭图标 dsh_dock_close 18 + fillColor label-tertiary（`.guideClose`；PresetGuideDialog.module.css:43-50）', problems);
+        /Image\(\$r\('app\.media\.dsh_dock_close'\)\)\.width\(18\)\.height\(18\)\.supportSvg2\(true\)\s*\n\s*\.colorFilter\(\$r\('sys\.color\.font_tertiary'\)\)/,
+        '引导关闭图标 dsh_dock_close 18 + colorFilter label-tertiary（`.guideClose`；PresetGuideDialog.module.css:43-50）', problems);
       expectMatch(t, rel,
         /\.key\('desktopPresetGuideClose'\)\.width\(32\)\.height\(32\)\.padding\(0\)\.borderRadius\(Radius\.M\)\s*\n\s*\.backgroundColor\(this\.closeHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)\s*\n\s*\.accessibilityText\(\$r\('app\.string\.a11y_close_preset_guide'\)\)\.onClick\(this\.onClose\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{ this\.closeHovered = hovered; \}\)\.hoverEffect\(HoverEffect\.None\)/,
         '引导关闭钮 32×32 / radius-md / hover 底 desktop_surface_hover / 点击与无障碍名称保留', problems);
@@ -218,8 +218,8 @@ function judge(root) {
     const rel = FILES.viewer;
     if (t.length > 0) {
       expectMatch(t, rel,
-        /Image\(\$r\('app\.media\.dsh_dock_close'\)\)\.width\(14\)\.height\(14\)\.supportSvg2\(true\)\s*\n\s*\.fillColor\(\$r\('sys\.color\.font_secondary'\)\)/,
-        '查看器关闭图标 dsh_dock_close 14 + fillColor label-secondary（Modal.module.css:102-115）', problems);
+        /Image\(\$r\('app\.media\.dsh_dock_close'\)\)\.width\(14\)\.height\(14\)\.supportSvg2\(true\)\s*\n\s*\.colorFilter\(\$r\('sys\.color\.font_secondary'\)\)/,
+        '查看器关闭图标 dsh_dock_close 14 + colorFilter label-secondary（Modal.module.css:102-115）', problems);
       expectMatch(t, rel,
         /\.key\('desktopPresetViewerHeaderClose'\)\.width\(28\)\.height\(28\)\.padding\(0\)\.borderRadius\(Radius\.S\)\s*\n\s*\.backgroundColor\(this\.closeHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)\s*\n\s*\.accessibilityText\(\$r\('app\.string\.a11y_close_preset_viewer'\)\)\.onClick\(this\.onClose\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{ this\.closeHovered = hovered; \}\)\.hoverEffect\(HoverEffect\.None\)/,
         '查看器关闭钮 28×28 / radius-sm / hover 底 desktop_surface_hover / hoverEffect(None) / 点击与无障碍名称保留（Modal.module.css:102-121）', problems);
@@ -267,7 +267,7 @@ function selfTest(sourceRoot) {
     { name: '查看钮 hover 底丢失', fileKey: 'presets',
       mutate: (s) => s.replace(/this\.browseHoverId === p\.id \? \$r\('app\.color\.desktop_surface_hover'\)/, "false ? $r('app.color.desktop_surface_hover')") },
     { name: '查看钮 hover 墨色丢失', fileKey: 'presets',
-      mutate: (s) => s.replace(/\.fillColor\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/, ".fillColor($r('sys.color.font_tertiary'))") },
+      mutate: (s) => s.replace(/\.colorFilter\(this\.browseHoverId === p\.id \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_tertiary'\)\)/, ".colorFilter($r('sys.color.font_tertiary'))") },
     { name: 'dialogMaterial 调用丢失（沉浸光感回退）', fileKey: 'presets',
       mutate: (s) => s.replace('const material = dialogMaterial();', 'const material = undefined;') },
     { name: 'SegmentedTabs 容器底回 workspace_selection', fileKey: 'guide',
@@ -296,8 +296,8 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace(/(\.onHover\(\(hovered: boolean\): void => \{ this\.closeHovered = hovered; \}\)\.hoverEffect\(HoverEffect\.)None(\))/, '$1Auto$2') },
     { name: '查看器关闭图标回 dsh_settings_close', fileKey: 'viewer',
       mutate: (s) => s.replace("Image($r('app.media.dsh_dock_close')).width(14).height(14)", "Image($r('app.media.dsh_settings_close')).width(14).height(14)") },
-    { name: '查看器关闭钮 fillColor 丢失', fileKey: 'viewer',
-      mutate: (s) => s.replace("            .fillColor($r('sys.color.font_secondary'))\n", '') },
+    { name: '查看器关闭钮 colorFilter 丢失', fileKey: 'viewer',
+      mutate: (s) => s.replace("            .colorFilter($r('sys.color.font_secondary'))\n", '') },
     { name: '查看器关闭钮 hover 底丢失', fileKey: 'viewer',
       mutate: (s) => s.replace("this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent", 'Color.Transparent') },
     { name: '查看器关闭钮残留 HoverEffect.Auto', fileKey: 'viewer',

@@ -47,7 +47,7 @@ export struct DesktopWorkspaceFolderDialog {
           .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            .fillColor(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).accessibilityText($r('app.string.a11y_close_rename'))
           .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .focusBox(desktopFocusBox()).focusOnTouch(false)

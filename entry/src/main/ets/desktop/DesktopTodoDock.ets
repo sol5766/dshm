@@ -19,15 +19,15 @@ export struct DesktopTodoDock {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     const parts: string[] = [];
     if (counts.completed > 0) {
-      parts.push(resources?.getStringSync($r('app.string.desktop_todo_progress_done'), counts.completed) ??
+      parts.push(resources?.getStringSync($r('app.string.desktop_todo_progress_done').id, counts.completed) ??
         String(counts.completed));
     }
     if (counts.active > 0) {
-      parts.push(resources?.getStringSync($r('app.string.desktop_todo_progress_active'), counts.active) ??
+      parts.push(resources?.getStringSync($r('app.string.desktop_todo_progress_active').id, counts.active) ??
         String(counts.active));
     }
     if (counts.pending > 0) {
-      parts.push(resources?.getStringSync($r('app.string.desktop_todo_progress_pending'), counts.pending) ??
+      parts.push(resources?.getStringSync($r('app.string.desktop_todo_progress_pending').id, counts.pending) ??
         String(counts.pending));
     }
     return parts.join('\u2002·\u2002');

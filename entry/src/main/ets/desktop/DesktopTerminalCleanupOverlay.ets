@@ -10,7 +10,7 @@ export struct DesktopTerminalCleanupOverlay {
   onRetry: (sessionId: string, id: string) => void = (_sessionId: string, _id: string): void => {};
 
   private text(resource: Resource): string {
-    try { return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource) ?? ''; }
+    try { return this.getUIContext().getHostContext()?.resourceManager.getStringSync(resource.id) ?? ''; }
     catch (_) { return ''; }
   }
 

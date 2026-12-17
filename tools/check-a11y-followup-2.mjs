@@ -229,7 +229,7 @@ function judge(src, strings) {
   need('M', /this\.announceCopyFailure\(\);/.test(src.code), '复制失败未接播报调用');
   need('M', /private copyLabel\(\): Resource[\s\S]{0,300}?desktop_account_copy_failed/.test(src.code), '复制钮读屏名缺失败态');
   need('M', /\.accessibilityText\(this\.copyLabel\(\)\)/.test(src.code), '复制钮未用三态读屏名');
-  need('M', /\.key\('desktopFileCodeCopy'\)\.width\(28\)\.height\(28\)\.padding\(0\)\.borderRadius\(Radius\.S\)[\s\S]{0,120}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/
+  need('M', /\.key\('desktopFileCodeCopy'\)\.width\(24\)\.height\(24\)\.padding\(0\)\.borderRadius\(Radius\.S\)[\s\S]{0,120}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/
     .test(src.code), '复制钮缺焦点环或尺寸回退');
   need('M', /this\.copyFailed = false; \}, 1000\);/.test(src.code), '复制失败态未 1 秒复位');
 
@@ -372,6 +372,7 @@ if (process.argv.includes('--self-test')) {
     ['diff 加载不播报', (s) => ({ ...s, changes: s.changes.replace('    this.loading = true;\n    this.syncDiffAnnouncement();', '    this.loading = true;') }), /\[K\]/],
     ['ContextMeter 丢焦点环', (s) => ({ ...s, meter: s.meter.replace('.focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(this.accessibilityLabel())', '.focusOnTouch(false).accessibilityText(this.accessibilityLabel())') }), /\[L\]/],
     ['代码复制失败不播报', (s) => ({ ...s, code: s.code.replace(/this\.announceCopyFailure\(\);\n\s*/, '') }), /\[M\]/],
+    ['代码复制钮尺寸回退 28×28', (s) => ({ ...s, code: s.code.replace(".key('desktopFileCodeCopy').width(24).height(24)", ".key('desktopFileCodeCopy').width(28).height(28)") }), /\[M\]/],
     ['计划失败不播报', (s) => ({ ...s, plan: s.plan.replace('      this.failure = result.error ?? RemoteFailure.parse(\'\');\n      this.syncPlanAnnouncement();', '      this.failure = result.error ?? RemoteFailure.parse(\'\');') }), /\[N\]/],
     ['讨论输入框丢标签', (s) => ({ ...s, timeline: s.timeline.replace('            .accessibilityText($r(\'app.string.desktop_timeline_discussion_add\'))\n', '') }), /\[O\]/],
     ['讨论失败不区分 alert', (s) => ({ ...s, timeline: s.timeline.replace('const urgent = notice !== saved && notice !== unknown;', 'const urgent = false;') }), /\[O\]/],

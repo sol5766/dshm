@@ -169,11 +169,11 @@ export function judge(src) {
       if (!/desktop_surface_hover/.test(block)) {
         problems.push(`工具钮 ${spec.name} 缺少 interactive-bg-hover 悬停底色`);
       }
-      if (!/fillColor\([\s\S]*?sys\.color\.font_primary/.test(block)) {
+      if (!/colorFilter\([\s\S]*?sys\.color\.font_primary/.test(block)) {
         problems.push(`工具钮 ${spec.name} hover 墨色未切到 label-primary`);
       }
     }
-    if (!/fillColor\(this\.toolHovered\('wrap'\) \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/.test(tools)) {
+    if (!/colorFilter\(this\.toolHovered\('wrap'\) \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/.test(tools)) {
       problems.push('工具钮默认墨色未取 label-secondary（ReviewTab.module.css:20）');
     }
     // 无障碍、提示与既有行为不许回退（逐个工具核对其自己的属性）。
@@ -345,8 +345,8 @@ function selfTest(sources) {
       "this.toolHovered('split') && this.diff?.allowSplit === true ?\n            $r('app.color.desktop_surface_hover') : Color.Transparent",
       "this.toolHovered('split') && this.diff?.allowSplit === true ?\n            Color.Transparent : Color.Transparent")],
     ['split 丢 hover 墨色', () => mutate(sources, 'pane',
-      "fillColor(this.toolHovered('split') && this.diff?.allowSplit === true ?\n                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))",
-      "fillColor($r('sys.color.font_secondary'))")],
+      "colorFilter(this.toolHovered('split') && this.diff?.allowSplit === true ?\n                $r('sys.color.font_primary') : $r('sys.color.font_secondary'))",
+      "colorFilter($r('sys.color.font_secondary'))")],
     ['wrap 丢 hover 接线', () => mutate(sources, 'pane',
       ".onHover((hovered: boolean): void => { this.setToolHover('wrap', hovered); })",
       ".onHover((hovered: boolean): void => {})")],

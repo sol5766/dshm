@@ -27,7 +27,7 @@ export struct DesktopPresetViewer {
         // 透明底、color label-secondary、`:hover` 底 interactive-bg-hover。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
-            .fillColor($r('sys.color.font_secondary'))
+            .colorFilter($r('sys.color.font_secondary'))
             .draggable(false).accessibilityLevel('no')
         }.key('desktopPresetViewerHeaderClose').width(28).height(28).padding(0).borderRadius(Radius.S)
           .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)

@@ -213,11 +213,11 @@ export struct DesktopCotTranslationSettings {
     const provider = this.text('provider');
     const label = this.providerLabel(provider);
     const resolved = typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? provider;
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? provider;
     if (this.limits === undefined || this.available(provider)) { return resolved; }
     // PITFALLS：带位置化占位符的模板不用 getStringSync(res, args)（API 26 会崩），取原文后自行替换。
     const template = this.getUIContext().getHostContext()?.resourceManager
-      .getStringSync($r('app.string.desktop_cot_translation_unavailable_provider')) ?? '';
+      .getStringSync($r('app.string.desktop_cot_translation_unavailable_provider').id) ?? '';
     return template.replace('%1$s', resolved);
   }
 

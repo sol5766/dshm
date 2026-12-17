@@ -81,8 +81,8 @@ export struct DesktopPresetGuide {
     const copy = this.copy;
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     if (copy === undefined || resources === undefined) { return; }
-    this.explanation = resources.getStringSync(copy.explanation);
-    this.examples = desktopPresetGuideExamples(resources.getStringSync(copy.usage));
+    this.explanation = resources.getStringSync(copy.explanation.id);
+    this.examples = desktopPresetGuideExamples(resources.getStringSync(copy.usage.id));
   }
 
   private tabKey(usage: boolean): string {
@@ -158,7 +158,7 @@ export struct DesktopPresetGuide {
           // color label-tertiary；`dsh_dock_close` 图标 18，hover 底 interactive-bg-hover。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_close')).width(18).height(18).supportSvg2(true)
-              .fillColor($r('sys.color.font_tertiary'))
+              .colorFilter($r('sys.color.font_tertiary'))
               .draggable(false).accessibilityLevel('no')
           }.key('desktopPresetGuideClose').width(32).height(32).padding(0).borderRadius(Radius.M)
             .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)

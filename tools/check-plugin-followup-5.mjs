@@ -506,7 +506,7 @@ function selfTest() {
     ['G-13-market-npm-sources', (s) => { s.marketDetail = s.marketDetail.replace("npmFileSources.push('npmmirror');", ''); }],
     ['G-14-versions-a11y', (s) => { s.marketDetail = s.marketDetail.replace(".accessibilityText($r('app.string.desktop_plugin_market_detail_versions_label', this.title()))", ''); }],
     ['G-14-strings', (s) => { s.marketEn.desktop_plugin_market_detail_versions_label = 'Versions'; }],
-    ['G-15-pane-refresh-icon', (s) => { s.pane = s.pane.replace('// WebUI `PluginManagerPage.tsx:1842-1849`', ''); }],
+    ['G-15-pane-refresh-icon', (s) => { s.pane = s.pane.replaceAll('// WebUI `PluginManagerPage.tsx:1842-1849`', ''); }],
     ['G-15-maintenance-a11y', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".accessibilityGroup(true).accessibilityLevel('yes')", ''); }],
     ['G-15-maintenance-footer', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".key('desktopPluginMaintenanceConfirm').height(36)", ".key('desktopPluginMaintenanceConfirm').height(32)"); }],
     ['VIS-build-approval', (s) => { s.installDialog = s.installDialog.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('sys.color.font_secondary') })"); }],

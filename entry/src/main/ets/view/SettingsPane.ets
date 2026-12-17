@@ -1218,11 +1218,12 @@ export struct SettingsPane {
             .width('100%')
         }
         // WebUI SegmentedControl.module.css:11-69：轨道 interactive-bg-hover（`desktop_surface_hover`）、
+        // `.control` padding 4 / r12 ✓，`.tab` 高 28 / padding 0 16 / r8 ✓；
         // 选中块 bg-layer-1（`desktop_surface_layer1`）+ label-primary 字、未选 label-secondary 字。
         Row({ space: 2 }) {
           Button($r('app.string.desktop_plugin_fields_native'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginViewNative').id('desktopPluginViewNative').height(32).fontSize(12)
-            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
+            .key('desktopPluginViewNative').id('desktopPluginViewNative').height(28).fontSize(12)
+            .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
             .enabled(this.nativePluginFieldsAvailable())
             .accessibilitySelected(this.useNativePluginFields())
             .backgroundColor(this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
@@ -1231,8 +1232,8 @@ export struct SettingsPane {
             .onKeyEvent((event: KeyEvent): boolean => this.pluginViewTabKey(true, event))
             .onClick((): void => { this.pluginInterfaceNative = true; })
           Button($r('app.string.desktop_plugin_fields_web'), { buttonStyle: ButtonStyleMode.NORMAL })
-            .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(32).fontSize(12)
-            .constraintSize({ minWidth: 72 }).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
+            .key('desktopPluginViewWeb').id('desktopPluginViewWeb').height(28).fontSize(12)
+            .constraintSize({ minWidth: 72 }).padding({ left: 16, right: 16 }).borderRadius(Radius.S)
             .accessibilitySelected(!this.useNativePluginFields())
             .backgroundColor(!this.useNativePluginFields() ? $r('app.color.desktop_surface_layer1') : Color.Transparent)
             .fontColor(!this.useNativePluginFields() ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))

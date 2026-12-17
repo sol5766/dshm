@@ -107,14 +107,14 @@ export struct DesktopGoalBar {
   @Builder
   private Glyph(resource: Resource) {
     Image(resource).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      .fillColor($r('app.color.desktop_surface_label_tertiary'))
+      .colorFilter($r('app.color.desktop_surface_label_tertiary'))
   }
 
   @Builder
   private IconButton(resource: Resource, label: Resource, id: string, active: boolean, action: () => void) {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(resource).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        .fillColor(this.hoveredButton === id && active && !this.busy ?
+        .colorFilter(this.hoveredButton === id && active && !this.busy ?
           $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))
     }
       .key(id).width(28).height(28).padding(0).focusOnTouch(false).focusBox(desktopFocusBox()).enabled(active && !this.busy)

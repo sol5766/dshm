@@ -257,7 +257,7 @@ function judge(texts) {
         /Image\(\$r\('app\.media\.dsh_permission_warning_outline'\)\)\.width\(18\)\.height\(18\)/, '缺 18px 警告图标');
       expect(problems, FILES.permission + ' 确认弹窗', dialog, /\.margin\(\{\s*top:\s*3\s*\}\)/, '警告图标应 margin-top 3');
       expect(problems, FILES.permission + ' 确认弹窗', dialog,
-        /\.fillColor\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/, '警告图标应染 state-warn-primary（#F59E0B）');
+        /\.colorFilter\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/, '警告图标应染 state-warn-primary（#F59E0B）');
       expect(problems, FILES.permission + ' 确认弹窗', dialog, /Row\(\{\s*space:\s*8\s*\}\)/, '标题与图标 gap 8 不得丢失');
       expect(problems, FILES.permission + ' 确认弹窗', dialog,
         /\.padding\(\{\s*left:\s*24,\s*right:\s*24,\s*top:\s*22,\s*bottom:\s*12\s*\}\)/, 'header 内距应为 22/24/12');
@@ -352,7 +352,7 @@ if (process.argv.includes('--self-test')) {
     ['permission', (t) => t.replace('const material = dialogMaterial();', 'const material = undefined;'), /保留 dialogMaterial/],
     ['permission', (t) => t.replace(/padding\(\{ left: 24, right: 24, top: 22, bottom: 12 \}\)/g, 'padding(24)'), /header 内距应为 22\/24\/12/],
     ['permission', (t) => t.replace('dsh_permission_warning_outline', 'dsh_settings_close'), /缺 18px 警告图标/],
-    ['permission', (t) => t.replace('.fillColor($r(\'app.color.desktop_state_warn_primary\'))', ''), /染 state-warn-primary/],
+    ['permission', (t) => t.replace('.colorFilter($r(\'app.color.desktop_state_warn_primary\'))', ''), /染 state-warn-primary/],
     ['permission', (t) => t.replace('.constraintSize({ minWidth: 72 })', ''), /取消按钮最小宽应为 72/],
     ['permission', (t) => t.replace('.constraintSize({ minWidth: 136 })', ''), /确认按钮最小宽应为 136/],
     ['permission', (t) => t.replace('Row({ space: 6 })', 'Row({ space: 8 })'), /勾选行 gap 应为 6/],

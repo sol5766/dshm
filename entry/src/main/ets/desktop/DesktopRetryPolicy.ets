@@ -150,7 +150,7 @@ export struct DesktopRetryPolicy {
     if (id) { return modeLabel(id); }
     const mode = modeLabel(this.document?.inheritedMode ?? '');
     const resolved = typeof mode === 'string' ? mode :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(mode) ?? this.document?.inheritedMode ?? '';
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(mode.id) ?? this.document?.inheritedMode ?? '';
     return $r('app.string.desktop_model_retry_inherit', resolved);
   }
 
@@ -214,7 +214,7 @@ export struct DesktopRetryPolicy {
 
   private accessibilityLabel(label: ResourceStr): string {
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
   }
 
   private localized(resource: Resource): string {

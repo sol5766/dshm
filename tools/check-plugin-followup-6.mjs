@@ -318,7 +318,7 @@ export function verifyAll(s) {
     'this.providerHoverField === field && this.canChooseWebProvider() ?',
     "$r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))",
     'this.canChooseWebProvider() ? $r(\'sys.color.font_primary\') : $r(\'sys.color.font_tertiary\')',
-    ".fillColor($r('sys.color.font_tertiary'))\n            .draggable(false).accessibilityLevel('no')"
+    ".colorFilter($r('sys.color.font_tertiary'))\n            .draggable(false).accessibilityLevel('no')"
   ]);
 
   // ---------- D10-05 / D10-07 NativePluginSurface ----------

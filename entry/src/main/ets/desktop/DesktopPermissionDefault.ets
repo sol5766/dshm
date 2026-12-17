@@ -197,7 +197,7 @@ export struct DesktopPermissionDefault {
           Row({ space: 8 }) {
             Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)
               .margin({ top: 3 }).supportSvg2(true).draggable(false)
-              .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
+              .colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
             Text($r('app.string.desktop_default_permission_confirm_title')).fontSize(Fs.TITLE_S).lineHeight(24)
               .fontWeight(FontWeight.Medium).layoutWeight(1)
           }.layoutWeight(1).alignItems(VerticalAlign.Top)

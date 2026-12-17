@@ -430,7 +430,7 @@ export struct DesktopLanguagePreference {
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => { this.hovered = hovered; })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-            .fillColor($r('app.color.desktop_surface_label_caption'))
+            .colorFilter($r('app.color.desktop_surface_label_caption'))
             .margin({ right: 14 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
             .accessibilityLevel('no')
         }.constraintSize({ maxWidth: '48%' })

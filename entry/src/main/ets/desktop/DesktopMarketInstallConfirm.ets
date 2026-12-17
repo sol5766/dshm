@@ -39,7 +39,7 @@ export struct DesktopMarketInstallConfirm {
     // 此前原生只是无底色的一行 13/20 文本。
     Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-        .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+        .colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
       Text(label).key(key).fontSize(Fs.CAPTION).lineHeight(18).layoutWeight(1)
         .fontColor($r('sys.color.font_secondary'))
     }.width('100%').alignItems(VerticalAlign.Top)

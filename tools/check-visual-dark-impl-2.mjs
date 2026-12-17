@@ -196,7 +196,7 @@ function judge(src) {
   {
     const t = src.delimited;
     needRe('D', t,
-      /Image\(\$r\('app\.media\.dsh_spreadsheet_fx'\)\)\.width\(18\)\.height\(18\)\.supportSvg2\(true\)\s*\n\s*\.margin\(\{ left: 12, right: 12 \}\)\.fillColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
+      /Image\(\$r\('app\.media\.dsh_spreadsheet_fx'\)\)\.width\(18\)\.height\(18\)\.supportSvg2\(true\)\s*\n\s*\.margin\(\{ left: 12, right: 12 \}\)\.colorFilter\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
       'DelimitedPreview fx 图标 fillColor');
     need('D', t, '.focusBox({ strokeWidth: LengthMetrics.vp(0) })', 'DelimitedPreview 地址栏键盘锚点');
   }
@@ -283,7 +283,7 @@ function main() {
       ['InteractionPane 主按钮 hover 丢 primary-hover', 'interaction',
         (t) => t.replace('$r(\'app.color.desktop_approval_primary_hover\') : $r(\'app.color.desktop_action_fill\'))\n            .enabled(!this.questionLocked())', '$r(\'app.color.desktop_surface_hover\') : $r(\'app.color.desktop_action_fill\'))\n            .enabled(!this.questionLocked())'), /\[C\].*primary hover/],
       ['DelimitedPreview fx 丢 fillColor', 'delimited',
-        (t) => t.replace(".margin({ left: 12, right: 12 }).fillColor($r('app.color.desktop_surface_label_tertiary'))", '.margin({ left: 12, right: 12 })'), /\[D\].*fx 图标/],
+        (t) => t.replace(".margin({ left: 12, right: 12 }).colorFilter($r('app.color.desktop_surface_label_tertiary'))", '.margin({ left: 12, right: 12 })'), /\[D\].*fx 图标/],
       ['Connector connected 回旧令牌', 'connector',
         (t) => t.replace("case 'connected': return $r('app.color.desktop_state_success_primary');", "case 'connected': return $r('app.color.desktop_connector_connected');"), /\[E\].*/],
       ['Connector 徽标丢 tint 底', 'connector',

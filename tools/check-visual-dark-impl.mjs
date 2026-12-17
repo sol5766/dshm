@@ -188,7 +188,7 @@ function judge(s) {
     countOf(sc, 'desktop_hairline_l2') >= 3 && !sc.includes("$r('app.color.workspace_border')"),
     'DesktopShortcutDialog：recorder l4、搜索/底栏 l2、无旧 workspace_border');
   const editBtn = sc.slice(sc.indexOf('dsh_shortcut_edit'));
-  check(editBtn.includes("fillColor($r('sys.color.font_tertiary'))"), 'DesktopShortcutDialog：编辑图标应为 tertiary');
+  check(editBtn.includes("colorFilter($r('sys.color.font_tertiary'))"), 'DesktopShortcutDialog：编辑图标应为 tertiary');
 
   // ── 5) 时间线页签 ────────────────────────────────────────────────────────────────
   const tab = block(s.timeline, 'private Tab(label: Resource, id: string, key: string, count?: number) {');
@@ -236,10 +236,10 @@ if (process.argv.includes('--self-test')) {
     ['10% error tint 回 8%', 'pane', (t) => t.replace('desktop_state_error_background_strong', 'desktop_state_error_background')],
     ['dark 新会话描边回旧值', 'darkColor', (t) => t.replace('"desktop_sidebar_new_session_border", "value": "#29FFFFFF"', '"desktop_sidebar_new_session_border", "value": "#2AFFF9F0"')],
     ['信任提示底回 approval', 'pane', (t) => t.replace("$r('app.color.desktop_surface_warn_tertiary')", "$r('app.color.desktop_approval_warning_background')")],
-    ['信任提示图标回系统 warning', 'pane', (t) => t.replace("fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })", "fillColor($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })")],
+    ['信任提示图标回系统 warning', 'pane', (t) => t.replace("colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })", "colorFilter($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })")],
     ['VersionPill outline 回底色', 'pane', (t) => t.replace("(outlined ? Color.Transparent : $r('app.color.composer_selector_fill'))", "$r('app.color.workspace_canvas')")],
     ['CardTag 回实底', 'pane', (t) => t.replace("info ? $r('app.color.desktop_state_business_background') : Color.Transparent", "info ? $r('app.color.desktop_state_business_background') : $r('app.color.workspace_selection')")],
-    ['版本摘要图标回系统色', 'pane', (t) => t.replace(".fillColor($r('app.color.desktop_state_business_primary')).draggable(false)", ".fillColor($r('sys.color.brand')).draggable(false)")],
+    ['版本摘要图标回系统色', 'pane', (t) => t.replace(".colorFilter($r('app.color.desktop_state_business_primary')).draggable(false)", ".colorFilter($r('sys.color.brand')).draggable(false)")],
     ['版本摘要丢 checking', 'pane', (t) => t.replace('return this.versionChecking || this.versionOwner !== this.detailName;', 'return false;')],
     ['展开底回 layer3', 'pane', (t) => t.replace("backgroundColor(this.versionExpanded ? $r('app.color.composer_selector_fill') : Color.Transparent)", "backgroundColor(this.versionExpanded ? $r('app.color.desktop_surface_layer3') : Color.Transparent)")],
     ['版本行分隔回 l3', 'pane', (t) => t.replace("border({ width: { bottom: index < this.visibleVersions().length - 1 ? 0.5 : 0 },\n            color: $r('app.color.desktop_hairline_l2') })", "border({ width: { bottom: index < this.visibleVersions().length - 1 ? 0.5 : 0 },\n            color: $r('app.color.desktop_hairline_l3') })")],

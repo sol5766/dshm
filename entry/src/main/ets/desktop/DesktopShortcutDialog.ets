@@ -548,7 +548,7 @@ struct DesktopShortcutReference {
           }
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_shortcut_edit')).width(12).height(12)
-              .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
+              .colorFilter($r('sys.color.font_tertiary')).accessibilityLevel('no')
           }.key(`desktopShortcutEdit-${row.id}`).width(30).height(30).padding(0).borderRadius(Radius.S)
             .accessibilityText(this.text('edit-label', label)).enabled(!this.busy && this.readable)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -637,7 +637,7 @@ struct DesktopShortcutReference {
         Column() {
           Row({ space: 8 }) {
             Image($r('app.media.dsh_shortcut_search')).width(14).height(14)
-              .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
+              .colorFilter($r('sys.color.font_tertiary')).accessibilityLevel('no')
             TextInput({ text: this.query, placeholder: this.text('search') }).key('desktopShortcutSearch')
               .defaultFocus(true).layoutWeight(1).height(36).fontSize(Fs.COMPACT).padding(0).backgroundColor(Color.Transparent)
               .accessibilityText(this.text('search'))
@@ -762,9 +762,9 @@ export struct DesktopShortcutDialog {
     const material = dialogMaterial();
     try {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.Content(); }, alignment: DialogAlignment.Center,
-        // 高度上限 600，受窗口可用高度约束（Reference.module.css:54-63 .dialog），r24。
+        // 高度上限 600，受窗口可用高度约束（Reference.module.css:54-62 .dialog），border-radius 24。
         width: this.panelWidth, height: this.dialogHeight(), autoCancel: true, systemMaterial: material,
-        cornerRadius: DESKTOP_RADIUS_PANEL,
+        cornerRadius: 24,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (this.generation === version) { this.current = -1; this.onClose(); }

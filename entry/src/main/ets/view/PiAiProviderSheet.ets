@@ -752,9 +752,11 @@ export struct PiAiProviderSheet {
           .fontColor($r('app.color.desktop_state_warn_label'))
           .width('100%')
       } else if (this.isInlineEdit()) {
+        // WebUI ProviderEditor.tsx:650-665 `<select className={`${input} ${selectInput}`}>`：
+        // ModelsSection.module.css:1065-1089 `.input{height:32; padding:0 10px; border-radius:var(--dsw-radius-md)}`。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
           this.ProtocolLabel()
-        }.key('desktopPiAiProviderProtocol').width('100%').height(36).borderRadius(Radius.S)
+        }.key('desktopPiAiProviderProtocol').width('100%').height(32).borderRadius(Radius.M)
           .padding({ left: 10, right: 10 })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .systemMaterial(controlMaterial())

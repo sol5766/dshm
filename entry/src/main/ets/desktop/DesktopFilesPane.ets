@@ -1300,7 +1300,7 @@ export struct DesktopFilesPane {
     Row({ space: 3 }) {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          .fillColor(this.searchSettingsOpen || this.hoveredSearchTool === 'settings' ?
+          .colorFilter(this.searchSettingsOpen || this.hoveredSearchTool === 'settings' ?
             $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
       }.key('desktopFileSearchSettingsToggle').id(this.fileFocusId('desktopFileSearchSettingsToggle'))
         .width(24).height(24).padding(0).borderRadius(Radius.S)
@@ -1336,7 +1336,7 @@ export struct DesktopFilesPane {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.navigatorView.preferences.showHidden ? $r('app.media.dsh_secret_eye') : $r('app.media.dsh_secret_eye_off'))
           .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-          .fillColor(this.navigatorView.preferences.showHidden || this.hoveredSearchTool === 'hidden' ?
+          .colorFilter(this.navigatorView.preferences.showHidden || this.hoveredSearchTool === 'hidden' ?
             $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
       }.key('desktopFileSearchHidden').width(24).height(24).padding(0).borderRadius(Radius.S)
         .backgroundColor(this.navigatorView.preferences.showHidden || this.hoveredSearchTool === 'hidden' ?
@@ -1348,7 +1348,7 @@ export struct DesktopFilesPane {
       if (this.navigatorView.query) {
         Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_workspace_search_clear')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            .fillColor(this.hoveredSearchTool === 'clear' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.hoveredSearchTool === 'clear' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.key('desktopFileSearchClear').width(24).height(24).padding(0).borderRadius(Radius.S)
           .backgroundColor(this.hoveredSearchTool === 'clear' ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -1456,7 +1456,7 @@ export struct DesktopFilesPane {
   private fileHeadingAccessibilityText(): string {
     const label = this.previewHeadingLabel() || (this.selected === undefined ? this.headerFileTarget().name : '');
     return label || (this.getUIContext().getHostContext()?.resourceManager
-      .getStringSync($r('app.string.desktop_dock_file_tab')) ?? '');
+      .getStringSync($r('app.string.desktop_dock_file_tab').id) ?? '');
   }
 
   private closePreviewPathHint(): void {

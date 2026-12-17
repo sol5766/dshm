@@ -317,7 +317,7 @@ export struct DesktopReplyActions {
   private Icon(resource: Resource, actionId: string, active: boolean) {
     // WebUI 的 .action 前景是 label-tertiary，悬停升到 label-secondary（MessageIconActions.module.css:63-68 / 90-93）。
     Image(resource).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-      .fillColor(this.iconColor(actionId, active))
+      .colorFilter(this.iconColor(actionId, active))
   }
 
   @Builder

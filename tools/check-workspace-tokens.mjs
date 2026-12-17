@@ -321,8 +321,8 @@ export function selfTest(sources) {
       ".colorFilter($r('app.color.desktop_state_business_primary'))",
       ".colorFilter($r('sys.color.brand'))")],
     ['非激活文件夹误改 business', () => mutate(sources, 'workspace',
-      ".colorFilter($r('app.color.desktop_workspace_glyph'))",
-      ".colorFilter($r('app.color.desktop_state_business_primary'))")],
+      ".width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')\n            .colorFilter($r('app.color.desktop_workspace_glyph'))",
+      ".width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')\n            .colorFilter($r('app.color.desktop_state_business_primary'))")],
     ['图片预览宽度回 -32', () => mutate(sources, 'workspace',
       'Math.max(220, Math.min(760, this.workbenchWidth - 48))',
       'Math.max(220, Math.min(760, this.workbenchWidth - 32))')],
@@ -389,7 +389,8 @@ export function selfTest(sources) {
     ['hover 亮档令牌偏离 interactive-bg-hover', () => ({ ...sources,
       baseSurface: setToken(sources.baseSurface, 'desktop_surface_hover', '#14ECEEF0') })],
     ['额度弹窗圆角回退 16', () => mutate(sources, 'workspace',
-      'cornerRadius: DESKTOP_RADIUS_PANEL,', 'cornerRadius: 16,')],
+      'width: Math.max(220, Math.min(380, this.workbenchWidth - 48)), cornerRadius: DESKTOP_RADIUS_PANEL,',
+      'width: Math.max(220, Math.min(380, this.workbenchWidth - 48)), cornerRadius: 16,')],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

@@ -668,7 +668,7 @@ export struct DesktopInteractionPane {
     action: () => void, description: string = '') {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(size).height(size).supportSvg2(true).draggable(false).accessibilityLevel('no')
-        .fillColor($r('sys.color.font_secondary'))
+        .colorFilter($r('sys.color.font_secondary'))
     }.width(24).height(24).borderRadius(Radius.S).padding(0).key(id)
     .focusBox(desktopFocusBox()).focusOnTouch(false)
     .accessibilityText(label).accessibilityDescription(description)

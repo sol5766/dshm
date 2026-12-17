@@ -1144,3 +1144,26 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **仍未做/待决策**：P1-1 三壳分享协议、deepseek-chat-import、Timeline LazyForEach、Cordis PL-06/09、手机 F6/F15/F7 全语言、LOC-24、LOC-04 253 跨壳键漂移、entry desktop 300+ 中文、8 语言 entry/tablet 原生资源、环境基线 10 项；R14-9 其它 14 处 getPreferences、R14-2 P-12 等。
 - **下一轮优先**：①R14 后新视觉/无障碍/插件/深色/手机/性能/本地化复核；②清理未实现/待决策项（分享、deepseek-import、Timeline 虚拟化、Cordis、手机权限/全语言、桌面本地化）；③最终全量/真机/读屏/亮暗终验与目标判定。
 - **证据**：`dist/acceptance/20261218-r14-*/`、`20261217-r14-lead/`、`20261217-r14-device/`、`agent-tasks-r14/`。
+
+### 2026-12-17 第 16 轮（续一百零二）：R15 审计实现，随后用户报告图标/圆角回归
+
+- **基线**：`codex/arkts-ui` @ `8d6e99d4`。9 个实现任务 + 最终清理，全部豆包并发（峰值 9）；任务书 `dist/acceptance/agent-tasks-r16/`。
+- **实现**：R16-1 聊天/转录/过程（隐藏标题、nodeSeatRects、transcript 过滤与前缀复用、Commands/Subagents/Team/Workflow/DraftSend 本地化、运行点与发丝线）；R16-2 Timeline/Workspace（ReportDetails 卡片包裹 Header、TimelineSettings、Dock/会话隐藏槽位、DirectoryOpenButton、WorkspaceData/ScheduleCatalog 资源、英文禁发哨兵同键比较）；R16-3 插件（类型化错误码、overridden/cancelled、restartReason、设置错误资源化、CordisRuntime、Worktree 草稿、组件缓存、PluginInstallDialog 焦点环/错误重播）；R16-4 设置/Provider/模型（ThemeSettings 中文播报、11 个 live 设置页语义表面/发丝、Diagnostics lineHeight、getPreferences 缓存）；R16-5 交互/账户（CommandPalette hover、Onboarding 描边/内距、Jobs 停止色新 token、清理 8 个死色键）；R16-6 文件/预览/FileNavigator（LazyForEach 焦点、PDF 首进焦点、FileNavigator 防抖/draw 差分、LogExport 等本土化）；R16-7 手机（插件页签返回回归、watcher 资源参数、启动错误、语音回退、首页背景、权限注释、6 语言子集、rawfile 清理）；R16-8 跨壳/platform/入口（entry WebApp 品牌色、platform 表面/分隔、appstate 通知、AgentExt/SystemSpeech/UsageCard、8 语言资源口径、sync 全角括号）；R16-9 偏好（右坞标题缓存、6 文件 getPreferences）。6 个新门禁登记。
+- **收口**：R16 清理登记 6 个新门禁；全量 497 次 node 调用 **487 通过、10 项既有 Windows/环境基线**；`check-dead-code` 0、`check-settings-write-path --stage` 0；默认构建 `1 min 10 s 435 ms` 成功并安装（R16-5 后图标/圆角问题由用户当场反馈）。提交 `081fd4e3`（本地，后续 R17/R18 修复后再统一推送）。
+- **用户反馈**：安装 R16 构建后反馈“很多图标莫名其妙变成实心了，还有很多圆角也不对”。随后 R17 确认两个根因：entry 大量 outline SVG 使用 `.fillColor`（应 `.colorFilter`，会填充轮廓/让加号消失/chevron 变三角）；插件刷新与插件/自动化任务新建仍是旧尺寸/单颗胶囊（WebUI 分别为 `.addButton` h32/r12、`.addGroup/.addPrimary/.addMore` 与 `createGroup/createPrimary/createMore` split）。
+
+### 2026-12-17 第 17 轮（续一百零三）：图标描边、插件/自动化按钮 split 与圆角对齐
+
+- **基线**：`codex/arkts-ui` @ `081fd4e3`；工作树 R17 未提交修复。
+- **图标**：entry 101 处 Image `.fillColor` 全部改 `.colorFilter`（非插件 65 + 插件 35，另 1 处非 Image 方法保留）；覆盖消息操作条、浏览器工具栏、语音/GoalBar/ProcessPane、插件 refresh/加号/chevron 等动态 builder；静态/混合/填充型 SVG 均由同一套颜色 API 保留描边与透明孔（R18 复核 100% 通过）。
+- **圆角/几何**：插件刷新改为 h32、padding 0 12、radius 12、TEXTUAL label-primary/描边图标（不再系统蓝/方角）；插件 AddPluginMenu 改为左主按钮 + 右侧 32×32 箭头、外圆角 12/内角 0、0.5px 30% 前景分隔线，保留材质/焦点/读屏；Schedule 新建同样拆为 `createPrimary/createMore` split；另对齐 9 项审计残差（插件设置 NavCell h40/r12/pad9 16 9 12、Workspace 搜索 h32/r12/描边、SettingsPane tab h28、Cordis 动作钮 28×28/r999、TerminalChrome 确认钮 r12、ShortcutDialog r24、FileCodePreview 复制 24×24、两处模态 r28、PiAi 协议 h32/r12）。云同步恢复弹层 r20 无 WebUI 证据保留。
+- **审计**：R17-3 只读审计 7 项高置信 + 2 项待确认；R17-4 修 8 项、保留 1 项；新门禁 `check-icon-tint-r17`、`check-plugin-controls-r17`、`check-radius-controls-r17`。R17 清理登记 3 个新门禁（486 步/502 调用，**492 通过、10 环境基线**）；默认构建 36.936 s、phone 19.928 s，均成功；`devecocli check arkts` 53 文件仅既有 `app_name` 误报。
+- **启动事故**：R17 构建安装后启动/进入设置时闪退。hilog 定位 `DesktopModelPicker.triggerAccessibilityText` 把 `Resource` 传入 `getStringSync`，R17 增量缓存中旧文件仍编着旧包名 `com.dshm.dshclient`，与 QA 身份 `com.dshm.dshmstartupqa` 不一致，9001002 同步异常未被捕获；R17 图标/圆角改动未触及该文件。R18 修复。
+
+### 2026-12-17 第 18 轮（续一百零四）：启动闪退修复与 R17 视觉复核
+
+- **基线**：R16 + R17 工作树；R18-1 修复 `DesktopModelPicker`（`modelCaption()` 结果用 `Resource.id` 数字重载）并系统审计 entry `getStringSync`：28 个文件、68 处（46 变量/表达式 + 22 直接 `$r`）改为数值 id，新增 `check-resource-lookup-r18`；R18-2 只读复核确认 100 处图标转换、插件 refresh/add、Schedule split 与 8/9 项圆角修复无回归，余下非阻断字重/字号/搜索 header/Cordis 文字钮等留后续。
+- **收口**：R18 清理登记 `check-resource-lookup-r18`（491 步/359 check 脚本/73 排除）；全量 **488 步、504 次 node 调用，478 通过、10 项环境基线**（R17 基线 486/502，新增 2 步全过）；`check-dead-code` 0、`check-settings-write-path --stage` 0；66 个改动 `.ets` ArkTS 检查无新增错误（仅 2 条既有 `app.string.app_name`）。
+- **构建/真机**：身份 apply/restore 各一次；默认构建 `1 min 6 s 667 ms` 成功；`update-device` 覆盖安装成功（rc=1 仅因无新 exec 探测行，home 19→19/3440）；手动 `aa start` 后进程存活，未再闪退。真机确认插件页刷新为描边圆角图标/白字（h32/r12）、添加插件为左右 split 并有分隔线、自动化任务“新建”为 split、设置/模型页可进入（崩溃路径修复）；证据 `dist/acceptance/20261217-r18-device/{00-start,01-plugin-page,02-schedule,06-settings,07-model-settings}.png` 与 `crop-toolbar.png`、`crop-schedule-new.png`。
+- **用户反馈结论**：图标实心由 `.fillColor` 填充 outline SVG 造成（已全部改 `.colorFilter`）；圆角不对由旧 refresh 尺寸/系统样式、插件与 Schedule 单颗胶囊及 8 项局部残差造成（已按 WebUI 真源修复）；启动闪退与 R17 视觉改动无关，已修复。未做：R18-2 推荐的非阻断字号/Cordis 文字钮/搜索 header 残差、云同步 r20、P1-1/deepseek/8 语言/环境基线。
+- **证据**：`dist/acceptance/20261218-r16-*`、`20261218-r17-*`、`20261218-r18-*`、`20261217-r16-lead/`、`20261217-r17-lead/`、`20261217-r18-lead/`、`20261217-r18-device/`、`agent-tasks-r16..r18/`。

@@ -390,7 +390,7 @@ export struct DesktopAttachmentThumbnail {
   @Builder
   private FailureGlyph() {
     Image($r('app.media.dsh_action_card_warning')).key(this.nodeKey + '-failed').width(20).height(20)
-      .supportSvg2(true).fillColor($r('app.color.desktop_state_error_primary'))
+      .supportSvg2(true).colorFilter($r('app.color.desktop_state_error_primary'))
       .draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
 
@@ -514,7 +514,7 @@ export struct DesktopDraftAttachmentCard {
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close_fill')).width(12).height(12).supportSvg2(true)
-          .fillColor($r('app.color.desktop_attachment_remove_ink')).draggable(false).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_attachment_remove_ink')).draggable(false).accessibilityLevel('no')
       }.key('desktopRemoveAttachment-' + this.receiptId).width(18).height(18).padding(0).borderRadius(Radius.PILL)
         .margin({ top: this.picture === undefined ? 6 : 4, right: this.picture === undefined ? 6 : 4 })
         .backgroundColor($r('app.color.desktop_attachment_remove_fill')).hoverEffect(HoverEffect.None)

@@ -1773,7 +1773,7 @@ struct DesktopWorkspace {
   private windowTitleText(value: ResourceStr): string {
     if (typeof value === 'string') { return value; }
     try {
-      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value) ?? '';
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id) ?? '';
     } catch (err) {
       return '';
     }
@@ -9890,7 +9890,9 @@ struct DesktopWorkspace {
         builder: (): void => { this.WorkspaceFolderErrorContent(scope, message); },
         alignment: DialogAlignment.Center,
         width: Math.max(220, Math.min(440, this.workbenchWidth - 48)),
-        isModal: true, autoCancel: true, cornerRadius: 22, systemMaterial: material,
+        // WebUI WorkspacePicker.tsx:244-255 错误态走 primitives Modal → Modal.module.css `.dialog`
+        // border-radius: var(--dsw-radius-panel) = 28（与其它模态统一）。
+        isModal: true, autoCancel: true, cornerRadius: DESKTOP_RADIUS_PANEL, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
         onDidDisappear: (): void => {
           if (this.workspaceFolderErrorScope === scope) {
@@ -10951,7 +10953,7 @@ struct DesktopWorkspace {
 
   private accessibilityLabel(label: ResourceStr): string {
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
   }
 
   @Builder
@@ -11376,7 +11378,7 @@ struct DesktopWorkspace {
         if (this.workspaceRowShowsChevron(group)) {
           // `.arrow{transition:transform 150ms}` + `.arrowOpen{rotate(90deg)}`：展开态朝下。
           Image($r('app.media.dsh_sidebar_workspace_arrow')).width(16).height(16).supportSvg2(true)
-            .fillColor($r('app.color.desktop_workspace_glyph')).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_workspace_glyph')).draggable(false).accessibilityLevel('no')
             .rotate({ angle: this.workspaceExpanded(group.id) ? 90 : 0 })
             .animation({ duration: 150, curve: curves.cubicBezierCurve(0.4, 0, 0.2, 1) })
         } else if (this.workspaceContainsCurrent(group.id)) {
@@ -11665,7 +11667,7 @@ struct DesktopWorkspace {
     const children = this.runningSidebarChildren.get(session.id) ?? 0;
     if (children > 0) {
       const title = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
-        $r('app.string.desktop_sidebar_children_running'), children);
+        $r('app.string.desktop_sidebar_children_running').id, children);
       if (title !== undefined) { parts.push(title); }
     }
     const unread = this.unreadSession(session.id);
@@ -11676,7 +11678,7 @@ struct DesktopWorkspace {
     const tasks = this.scheduleSessionTaskCount(session.id);
     if (tasks > 0) {
       const title = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
-        $r('app.string.desktop_schedule_session_tasks'), tasks);
+        $r('app.string.desktop_schedule_session_tasks').id, tasks);
       if (title !== undefined) { parts.push(title); }
     }
     return parts.join(' · ');
@@ -12030,9 +12032,11 @@ struct DesktopWorkspace {
         .focusBox(desktopFocusBox())
         .accessibilityText($r('app.string.desktop_workspace_search_clear')).onClick((): void => { this.closeSearch(); }).hoverEffect(HoverEffect.Auto)
     }
-    // WebUI WorkspaceBrowser.module.css:200-209 `.searchExpanded{background:transparent}` + :66-79
-    // `.sectionHeader{height:36px}`：整条按 36 高的工具栏排，字段不再自带填充底色。
-    .width('100%').height(36).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(8)
+    // WebUI WorkspaceBrowser.module.css:200-206 `.searchExpanded{height:32; padding:0 4px 0 0;
+    // border:0.5px solid border-l4; border-radius:var(--dsw-radius-md)}` + `:has(.searchExpanded){gap:0}`。
+    // 左侧 9 是 `.searchButton`(28×32) 内 11px 图标居中位；清除钮 24×24 已对齐 `.clearButton`。
+    .width('100%').height(32).margin({ top: 14 }).padding({ left: 9, right: 4 }).borderRadius(12)
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
   }
 
   @Builder
@@ -12419,7 +12423,7 @@ struct DesktopWorkspace {
             // WebUI SidebarRoot.module.css:380-386 收起态 36×36 / radius-md(12)；:412-414 收起态图标 label-primary；
             // 展开态对照 :351-365 28×28 / radius-sm(8) / label-secondary。
             Image($r('app.media.sidebar_toggle')).width(16).height(16)
-              .fillColor(this.sidebarCollapsed ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              .colorFilter(this.sidebarCollapsed ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
               .accessibilityLevel('no')
           }
           .width(this.sidebarCollapsed ? 36 : 28).height(this.sidebarCollapsed ? 36 : 28)
@@ -14077,7 +14081,7 @@ struct DesktopWorkspace {
         if (index === this.rightDock.panes.length - 1) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.dockFullscreen() ? $r('app.media.dsh_right_restore') : $r('app.media.dsh_right_fullscreen'))
-              .width(16).height(16).fillColor($r('sys.color.font_primary')).accessibilityLevel('no')
+              .width(16).height(16).colorFilter($r('sys.color.font_primary')).accessibilityLevel('no')
           }.key('desktopDockFullscreen').width(28).height(28).padding(0).borderRadius(8)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。
@@ -14087,7 +14091,7 @@ struct DesktopWorkspace {
             .onClick((): void => this.toggleDockFullscreen())
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
-              .fillColor($r('sys.color.font_primary')).accessibilityLevel('no')
+              .colorFilter($r('sys.color.font_primary')).accessibilityLevel('no')
           }.key('desktopDockCollapse').width(28).height(28).padding(0).borderRadius(8).accessibilityText($r('app.string.desktop_dock_collapse'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .backgroundColor(this.chromeHoverFill('dockCollapse')).hoverEffect(HoverEffect.None)
@@ -14181,7 +14185,7 @@ struct DesktopWorkspace {
           }
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
-              .fillColor($r('sys.color.font_primary')).accessibilityLevel('no')
+              .colorFilter($r('sys.color.font_primary')).accessibilityLevel('no')
           }.width(31).height(30).padding(0).key('desktopDockFloatSeat-' + panel.tab.id)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_dock_return')).onClick((): void => {

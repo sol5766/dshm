@@ -304,7 +304,7 @@ export struct DesktopTimelineSettings {
       // timeline.css:74,319 `.timeline-delete` 取 --dsw-alias-state-error-primary。
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true)
-          .fillColor($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
       }.width(32).padding(0).enabled(this.canEdit() && this.periods.length > 1)
         .key('desktopTimelineRemovePeriod-' + index)
         .accessibilityText($r('app.string.desktop_timeline_remove_level', index + 1))

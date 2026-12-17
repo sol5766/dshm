@@ -64,7 +64,7 @@ export struct DesktopDirectoryOpenButton {
   }
 
   private resourceText(label: Resource): string {
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
   }
 
   private moreLabel(): string {
@@ -198,6 +198,13 @@ export struct DesktopDirectoryOpenButton {
     const app = this.preferred();
     if (app === undefined || app.icon === undefined) { return $r('app.media.dsh_reference_menu_right_up'); }
     return app.icon;
+  }
+
+  /** 主图标是否为宿主给的彩色位图；默认分支始终是描线 SVG（可整体着前景色）。 */
+  private primaryIconIsRaster(): boolean {
+    if (this.isRevealDefault()) { return false; }
+    const app = this.preferred();
+    return app !== undefined && app.icon !== undefined;
   }
 
   private primaryLabel(): string {
@@ -477,10 +484,18 @@ export struct DesktopDirectoryOpenButton {
                 .borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.desktop_surface_hover'))
                 .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
             } else {
-              Image(this.primaryIcon())
-                .width(this.prominent ? 18 : 13).height(this.prominent ? 18 : 13)
-                .fillColor($r('sys.color.font_primary'))
-                .supportSvg2(true).draggable(false).accessibilityLevel('no')
+              if (this.primaryIconIsRaster()) {
+                // 宿主注入的应用图标是彩色位图字符串，保持原色（描线 SVG 才整图着色）。
+                Image(this.primaryIcon())
+                  .width(this.prominent ? 18 : 13).height(this.prominent ? 18 : 13)
+                  .supportSvg2(true).draggable(false).accessibilityLevel('no')
+              } else {
+                Image(this.primaryIcon())
+                  .width(this.prominent ? 18 : 13).height(this.prominent ? 18 : 13)
+                  // 描线 SVG 用 colorFilter 着色，保留描边与透明孔；fillColor 会把轮廓填实。
+                  .colorFilter($r('sys.color.font_primary'))
+                  .supportSvg2(true).draggable(false).accessibilityLevel('no')
+              }
               if (this.isFile() && this.prominent) {
                 Text(this.primaryLabel()).fontSize(Fs.SECONDARY).margin({ left: 6 })
                   .fontColor($r('sys.color.font_primary'))
@@ -525,7 +540,7 @@ export struct DesktopDirectoryOpenButton {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_queue_chevron_down_outline'))
               .width(this.prominent ? 14 : 13).height(this.prominent ? 14 : 13)
-              .fillColor($r('sys.color.font_secondary'))
+              .colorFilter($r('sys.color.font_secondary'))
               .supportSvg2(true).draggable(false).accessibilityLevel('no')
           }
           .key(this.moreId()).id(this.moreId())

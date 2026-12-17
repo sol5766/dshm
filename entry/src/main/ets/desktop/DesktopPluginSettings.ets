@@ -953,7 +953,7 @@ export struct DesktopPluginSettings {
   private fillResource(res: Resource, value: string): string {
     let raw = '';
     try {
-      raw = this.getUIContext().getHostContext()?.resourceManager.getStringSync(res) ?? '';
+      raw = this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
     } catch (error) {
       return value;
     }
@@ -992,7 +992,7 @@ export struct DesktopPluginSettings {
   private openWebSearchGuide(): void {
     if (!this.active || !this.showsWebSearchGuide()) { return; }
     const destination = this.getUIContext().getHostContext()?.resourceManager
-      .getStringSync($r('app.string.desktop_web_search_guide_url')) ?? '';
+      .getStringSync($r('app.string.desktop_web_search_guide_url').id) ?? '';
     if (destination) { openExternalUrl(destination); }
   }
 
@@ -1022,7 +1022,7 @@ export struct DesktopPluginSettings {
 
   private billingOverrideFields(capability: string): string {
     const separator = this.getUIContext().getHostContext()?.resourceManager
-      .getStringSync($r('app.string.desktop_web_billing_separator')) ??
+      .getStringSync($r('app.string.desktop_web_billing_separator').id) ??
       this.localized($r('app.string.desktop_plugin_settings_separator'));
     return desktopPluginBillingOverrides(this.document(WEB_API_SETTINGS), capability).join(separator);
   }
@@ -1210,7 +1210,7 @@ export struct DesktopPluginSettings {
             .fontColor(this.canChooseWebProvider() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
-            .fillColor($r('sys.color.font_tertiary'))
+            .colorFilter($r('sys.color.font_tertiary'))
             .draggable(false).accessibilityLevel('no')
         }.width('100%')
       // WebSearchCard.module.css:35-65 `.selector`：`bg-layer-3` 底色 + 0.5px `border-l4` 描边；
@@ -1446,7 +1446,7 @@ export struct DesktopPluginSettings {
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               .fontColor(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true) // token-exempt: chevron 12px
-              .fillColor($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
+              .colorFilter($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
           }
         }.key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 10, right: 10 }) // token-exempt: WebUI .select 34px
           .constraintSize({ maxWidth: 260 }).borderRadius(Radius.M) // token-exempt: WebUI default select width

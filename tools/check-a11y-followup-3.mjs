@@ -243,8 +243,8 @@ function judge(src, strings) {
     'WorkspacePicker 搜索框缺读屏名');
 
   // ---- O. ConversationPane（D10-01/03/09 + AR-07）----
-  need('O', /Image\(\$r\('app\.media\.sidebar_toggle'\)\)\.width\(16\)\.height\(16\)\.rotate\(\{ angle: 180 \}\)\s*\n\s*\.fillColor\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(src.conversation),
-    'D10-01 sidebar_toggle 缺 fillColor');
+  need('O', /Image\(\$r\('app\.media\.sidebar_toggle'\)\)\.width\(16\)\.height\(16\)\.rotate\(\{ angle: 180 \}\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(src.conversation),
+    'D10-01 sidebar_toggle 缺 colorFilter');
   need('O', /composerButtonMaterial\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(src.conversation),
     'D10-03 沉浸发送材质未改 business_primary');
   need('O', /\.key\('desktopComposerStop'\)[\s\S]{0,160}?\.backgroundColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(src.conversation),
@@ -330,7 +330,7 @@ function runSelfTest() {
     ['计划审阅锁点用内部色', (s) => ({ ...s, interaction: s.interaction.replace("$r('sys.color.font_tertiary')", "$r('sys.color.ohos_id_color_activated')") }), /\[N\]/],
     ['PDF 密码缺读屏名', (s) => ({ ...s, pdf: s.pdf.replace("          .accessibilityText($r('app.string.desktop_pdf_password_placeholder'))\n", '') }), /\[N\]/],
     ['工作区搜索缺读屏名', (s) => ({ ...s, picker: s.picker.replace("          .accessibilityText(this.labels().search)\n", '') }), /\[N\]/],
-    ['D10-01 侧栏图标丢 fillColor', (s) => ({ ...s, conversation: s.conversation.replace("              .fillColor($r('app.color.desktop_surface_label_secondary'))\n", '') }), /\[O\]/],
+    ['D10-01 侧栏图标丢 fillColor', (s) => ({ ...s, conversation: s.conversation.replace("              .colorFilter($r('app.color.desktop_surface_label_secondary'))\n", '') }), /\[O\]/],
     ['D10-03 停止钮退回 brand', (s) => ({ ...s, conversation: s.conversation.replace(".key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())\n                  .backgroundColor($r('app.color.desktop_state_business_primary'))", ".key('desktopComposerStop').width(32).height(32).focusOnTouch(false).focusBox(desktopFocusBox())\n                  .backgroundColor($r('sys.color.brand'))") }), /\[O\]/],
     ['D10-09 spinner 退回 brand', (s) => ({ ...s, conversation: s.conversation.replace("LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary'))", "LoadingProgress().width(16).height(16).color($r('sys.color.brand'))") }), /\[O\]/],
     ['AR-07 PlanCard 缺读屏名', (s) => ({ ...s, conversation: s.conversation.replace("    .accessibilityText($r('app.string.desktop_plan_open_named', plan.title))\n", '') }), /\[O\]/],

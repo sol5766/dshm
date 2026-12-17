@@ -53,7 +53,7 @@ export struct DesktopPluginCompatibilityNotice {
     // 底色用既有 `desktop_surface_warn_tertiary`（= WebUI state-warn-tertiary；D7-01 收口），不新增令牌。
     Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-        .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+        .colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
       Column({ space: 4 }) {
         if ((this.problem?.issues.length ?? 0) === 0) {
           Text($r('app.string.desktop_plugin_compatibility_unnamed')).width('100%').fontSize(Fs.CAPTION).lineHeight(18)

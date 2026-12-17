@@ -43,10 +43,10 @@ export struct DesktopWorkbookPreview {
 
   private features(): string {
     const manager = this.getUIContext().getHostContext()?.resourceManager;
-    const separator = manager?.getStringSync($r('app.string.desktop_table_feature_separator')) ?? ', ';
+    const separator = manager?.getStringSync($r('app.string.desktop_table_feature_separator').id) ?? ', ';
     return (this.workbook?.unsupported ?? []).map((key: string): string => {
       const name = featureName(key);
-      return typeof name === 'string' ? name : manager?.getStringSync(name) ?? key;
+      return typeof name === 'string' ? name : manager?.getStringSync(name.id) ?? key;
     }).join(separator);
   }
 
@@ -110,7 +110,7 @@ export struct DesktopWorkbookPreview {
   private FeatureNotice() {
     Row({ space: 8 }) {
       Image($r('app.media.dsh_quota_warning_outline')).width(16).height(16).supportSvg2(true)
-        .fillColor($r('app.color.desktop_state_warn_label'))
+        .colorFilter($r('app.color.desktop_state_warn_label'))
         .margin({ top: 2 }).accessibilityLevel('no')
       Text($r('app.string.desktop_table_unsupported', this.features())).fontSize(Fs.COMPACT)
         .fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')

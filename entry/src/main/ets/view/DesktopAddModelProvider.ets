@@ -118,7 +118,7 @@ export struct DesktopAddModelProvider {
       .accessibilitySelected(this.activeMode() === mode)
       .accessibilityDescription((mode === DesktopAddModelProviderMode.CATALOG ?
         this.catalogEnabled : this.customEnabled) ? '' :
-        (this.getUIContext().getHostContext()?.resourceManager.getStringSync(unavailable) ?? ''))
+        (this.getUIContext().getHostContext()?.resourceManager.getStringSync(unavailable.id) ?? ''))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .enabled(this.modeEnabled(mode)).onClick((): void => { this.changeMode(mode); })
   }

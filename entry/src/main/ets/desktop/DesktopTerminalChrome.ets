@@ -35,7 +35,7 @@ export struct DesktopTerminalTitle {
   build() {
     Row({ space: 4 }) {
       Image($r('app.media.dsh_compaction_api_outline')).width(16).height(16)
-        .fillColor($r('sys.color.font_primary')).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        .colorFilter($r('sys.color.font_primary')).supportSvg2(true).draggable(false).accessibilityLevel('no')
       if (this.agentControlled || this.sandboxed()) {
         Text(this.agentControlled ? $r('app.string.desktop_terminal_chrome_agent') :
           $r('app.string.desktop_terminal_chrome_sandbox')).key(this.keyPrefix + 'TitleBadge')
@@ -229,7 +229,7 @@ export struct DesktopTerminalShellPicker {
   build() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)
-        .fillColor($r('sys.color.font_tertiary')).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        .colorFilter($r('sys.color.font_tertiary')).supportSvg2(true).draggable(false).accessibilityLevel('no')
     }.key(this.controlKey).width(this.buttonWidth).height(this.buttonHeight).padding(0).borderRadius(DESKTOP_RADIUS_XS)
       .focusBox(desktopFocusBox()).focusOnTouch(false).enabled(this.pickerEnabled && this.host !== undefined && this.sessionId.length > 0)
       .accessibilityText($r('app.string.desktop_terminal_chrome_shell')).accessibilitySelected(this.open)
@@ -354,14 +354,15 @@ export struct DesktopTerminalCloseConfirmation {
         Button($r('app.string.desktop_terminal_chrome_cancel'), { type: ButtonType.Normal })
           .key('desktopTerminalCloseCancel').height(36).padding({ left: 14, right: 14 })
           .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary')).focusBox(desktopFocusBox()).focusOnTouch(false).defaultFocus(true)
-          .backgroundColor(Color.Transparent).border({ width: 0.5, radius: 8, color: $r('app.color.workspace_border') })
+          .backgroundColor(Color.Transparent).border({ width: 0.5, radius: Radius.M, color: $r('app.color.workspace_border') })
           .onClick(this.onCancel).onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event)).hoverEffect(HoverEffect.Auto)
         Button($r('app.string.desktop_terminal_chrome_close'), {
           type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL
         }).key('desktopTerminalCloseConfirm').height(36).padding({ left: 14, right: 14 })
           // WebUI 真源：primitives/Button.module.css:36-39 主按钮（button-primary-fill + label-primary-foreground）、
           // :41-44 .primary:hover（button-primary-hover = bluish-750 #43454A / bluish-100 #EBEEF2），无红色实底 danger 变体。
-          .fontSize(Fs.SECONDARY).borderRadius(Radius.S)
+          // primitives/Button.module.css:9,23-24：所有按钮统一 radius-md = 12，`.md` 高 36。
+          .fontSize(Fs.SECONDARY).borderRadius(Radius.M)
           .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
           .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')
             : $r('app.color.desktop_action_fill'))

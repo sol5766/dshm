@@ -397,7 +397,7 @@ export struct DesktopPluginMarketDetail {
   private Notice(label: Resource) {
     Row({ space: 8 }) {
       Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-        .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
+        .colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })
       Text(label).key('desktopPluginMarketDetailCompatibility').fontSize(Fs.CAPTION)
         .lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('sys.color.font_secondary')).layoutWeight(1)
@@ -522,7 +522,7 @@ export struct DesktopPluginMarketDetail {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
-            .rotate({ angle: 90 }).fillColor($r('sys.color.font_tertiary'))
+            .rotate({ angle: 90 }).colorFilter($r('sys.color.font_tertiary'))
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
           Text($r('app.string.desktop_plugin_market_detail_back')).fontSize(12.5) // token-exempt: WebUI .crumb 12.5
             .fontColor($r('sys.color.font_tertiary'))

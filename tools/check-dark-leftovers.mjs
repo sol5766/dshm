@@ -136,7 +136,7 @@ function judge(input) {
     if (!notice) {
       problems.push('✗ DesktopWorkbookPreview.ets 缺少 FeatureNotice 区块');
     } else {
-      if (count(notice, ".fillColor($r('app.color.desktop_state_warn_label'))") !== 1) {
+      if (count(notice, ".colorFilter($r('app.color.desktop_state_warn_label'))") !== 1) {
         problems.push("✗ DesktopWorkbookPreview FeatureNotice 图标未取 desktop_state_warn_label（WebUI ExcelBody.module.css:72-88 .notice）");
       }
       if (count(notice, ".fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')") !== 1) {
@@ -157,7 +157,7 @@ function judge(input) {
     if (!action) {
       problems.push('✗ DesktopVoiceInput.ets 缺少 Action 区块');
     } else {
-      if (count(action, ".fillColor($r('app.color.desktop_surface_label_primary'))") !== 1) {
+      if (count(action, ".colorFilter($r('app.color.desktop_surface_label_primary'))") !== 1) {
         problems.push("✗ DesktopVoiceInput Action 图标未取 desktop_surface_label_primary（WebUI Button.module.css:13 ghost 默认）");
       }
       if (action.includes('sys.color.font_secondary')) {
@@ -171,7 +171,7 @@ function judge(input) {
         problems.push('✗ DesktopVoiceInput Action 丢失 focusOnTouch(false) 或 accessibilityText');
       }
     }
-    const trigger = "Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)\n            .fillColor($r('app.color.desktop_surface_label_primary'))";
+    const trigger = "Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))";
     if (!voice.includes(trigger)) {
       problems.push("✗ DesktopVoiceInput 触发图标未取 desktop_surface_label_primary");
     }
@@ -256,12 +256,12 @@ if (process.argv.includes('--self-test')) {
     ['ModelEditor 写死旧蓝 #3367E3', editFile('modelsEditor', (s) => s.replace(".height(2).layoutWeight(1).backgroundColor($r('app.color.desktop_state_business_primary'))", ".height(2).layoutWeight(1).backgroundColor('#3367E3')")), /DesktopDeepSeekModelsEditor\.ets/],
     ['ModelEditor 缺文件', editFile('modelsEditor', () => ''), /缺少文件.*DesktopDeepSeekModelsEditor/],
     // R7 Workbook
-    ['Workbook 图标回退 warn-primary', editFile('workbook', (s) => s.replace(".fillColor($r('app.color.desktop_state_warn_label'))", ".fillColor($r('app.color.desktop_state_warn_primary'))")), /FeatureNotice/],
+    ['Workbook 图标回退 warn-primary', editFile('workbook', (s) => s.replace(".colorFilter($r('app.color.desktop_state_warn_label'))", ".fillColor($r('app.color.desktop_state_warn_primary'))")), /FeatureNotice/],
     ['Workbook 文本回退 warn-primary', editFile('workbook', (s) => s.replace(".fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')", ".fontColor($r('app.color.desktop_state_warn_primary')).layoutWeight(1).key('desktopWorkbookUnsupported')")), /FeatureNotice|desktopWorkbookUnsupported/],
     ['Workbook 缺文件', editFile('workbook', () => ''), /缺少文件.*DesktopWorkbookPreview/],
     // R6 VoiceInput
-    ['Voice Action 回退 font_secondary', editFile('voice', (s) => s.replace(".fillColor($r('app.color.desktop_surface_label_primary'))\n        .supportSvg2(true).draggable(false).accessibilityLevel('no')\n    // `.roundButton`", ".fillColor($r('sys.color.font_secondary'))\n        .supportSvg2(true).draggable(false).accessibilityLevel('no')\n    // `.roundButton`")), /Action|font_secondary/],
-    ['Voice 触发图标回退无 fillColor', editFile('voice', (s) => s.replace("Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)\n            .fillColor($r('app.color.desktop_surface_label_primary'))", "Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)")), /触发图标/],
+    ['Voice Action 回退 font_secondary', editFile('voice', (s) => s.replace(".colorFilter($r('app.color.desktop_surface_label_primary'))\n        .supportSvg2(true).draggable(false).accessibilityLevel('no')\n    // `.roundButton`", ".colorFilter($r('sys.color.font_secondary'))\n        .supportSvg2(true).draggable(false).accessibilityLevel('no')\n    // `.roundButton`")), /Action|font_secondary/],
+    ['Voice 触发图标回退无 colorFilter', editFile('voice', (s) => s.replace("Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))", "Image($r('app.media.dsh_voice_microphone_outline')).width(18).height(18)")), /触发图标/],
     ['Voice 丢失材质底色', editFile('voice', (s) => s.replace("$r('app.color.composer_selector_fill')", "Color.Transparent")), /Action|选择器底色/],
     ['Voice 丢失无障碍文案', editFile('voice', (s) => s.replace("$r('app.string.desktop_voice_retry'), (): void => { this.start(); }, 18)", "(): void => { this.start(); }, 18)")), /重试按钮/],
     ['Voice 缺文件', editFile('voice', () => ''), /缺少文件.*DesktopVoiceInput/],

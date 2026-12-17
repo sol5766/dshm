@@ -1649,7 +1649,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       return value;
     }
     try {
-      return this.context.resourceManager.getStringSync(value);
+      return this.context.resourceManager.getStringSync(value.id);
     } catch (e) {
       return '';
     }
@@ -1987,7 +1987,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   /** 产品名（`AppScope` 的 `app_name`，与任务栏 app label 同源）；取不到返回空串。 */
   private productTitle(): string {
     try {
-      return this.context.resourceManager.getStringSync($r('app.string.app_name'));
+      return this.context.resourceManager.getStringSync($r('app.string.app_name').id);
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, '读产品名失败，本次不设窗口标题：%{public}s', e.message);

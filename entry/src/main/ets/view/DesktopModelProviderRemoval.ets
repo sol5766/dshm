@@ -205,7 +205,7 @@ export struct DesktopModelProviderRemoval {
   private problemText(): string {
     const value = this.problem;
     if (typeof value === 'string') { return value; }
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value) ?? '';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id) ?? '';
   }
 
   private errorText(unavailable: boolean): string {

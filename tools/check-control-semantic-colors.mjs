@@ -129,7 +129,7 @@ function judge(texts) {
     /Text\(this\.branch\(id\)\?\.error \|\| \$r\('app\.string\.desktop_subagent_panel_load_error'\)\)\.layoutWeight\(1\)\.fontSize\(Fs\.CAPTION\)\s*\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/,
     '\u2717 子代理分支错误文本未取 desktop_state_error_primary（SubagentCatalog.module.css:375-381）');
   const retry = sliceOf(subagents, "Image($r('app.media.dsh_browser_refresh_outline'))", "key('desktopSubagentRetry-'");
-  require(retry.includes(".fillColor($r('app.color.desktop_state_error_primary'))"),
+  require(retry.includes(".colorFilter($r('app.color.desktop_state_error_primary'))"),
     '\u2717 子代理重试图标未随 .refresh{color:inherit} 取 desktop_state_error_primary（SubagentCatalog.module.css:383-394）');
   requireRegex(retry,
     /Text\(\$r\('app\.string\.desktop_subagent_panel_retry'\)\)\.fontSize\(Fs\.CAPTION\)\s*\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/,
@@ -183,7 +183,7 @@ function judge(texts) {
   // ---- DesktopTimelineSettings（timeline.css:67-70,74,319）----
   const timeline = texts.timeline;
   const trash = sliceOf(timeline, "Image($r('app.media.dsh_dock_trash'))", "key('desktopTimelineRemovePeriod-'");
-  require(trash.includes(".fillColor($r('app.color.desktop_state_error_primary'))"),
+  require(trash.includes(".colorFilter($r('app.color.desktop_state_error_primary'))"),
     '\u2717 时间线删除周期图标未取 desktop_state_error_primary（timeline.css:74,319）');
   requireRegex(timeline,
     /Text\(\$r\('app\.string\.desktop_timeline_conflict'\)\)\.fontSize\(Fs\.COMPACT\)\.key\('desktopTimelineConflict'\)\s*\.fontColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/,
@@ -275,7 +275,7 @@ if (process.argv.includes('--self-test')) {
       ".fontColor($r('app.color.desktop_state_error_primary'))\n        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {",
       ".fontColor($r('app.color.workspace_status_error'))\n        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {"), /子代理分支错误文本/],
     ['subagents', (t) => t.replace(
-      "Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)\n              .fillColor($r('app.color.desktop_state_error_primary'))",
+      "Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_state_error_primary'))",
       "Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)"), /子代理重试图标/],
     ['subagents', (t) => t.replace(
       "Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)\n              .fontColor($r('app.color.desktop_state_error_primary'))",
@@ -326,7 +326,7 @@ if (process.argv.includes('--self-test')) {
       "Circle({ width: 2, height: 2 }).fill($r('app.color.desktop_surface_label_caption'))",
       "Circle({ width: 2, height: 2 }).fill($r('app.color.workspace_status_error'))"), /DesktopCompactionRow 残留/],
     ['timeline', (t) => t.replace(
-      "Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true)\n          .fillColor($r('app.color.desktop_state_error_primary'))",
+      "Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true)\n          .colorFilter($r('app.color.desktop_state_error_primary'))",
       "Image($r('app.media.dsh_dock_trash')).width(16).height(16).supportSvg2(true)"), /时间线删除周期图标/],
     ['timeline', (t) => t.replace(
       "Text($r('app.string.desktop_timeline_conflict')).fontSize(Fs.COMPACT).key('desktopTimelineConflict')\n          .fontColor($r('app.color.desktop_state_error_primary'))",

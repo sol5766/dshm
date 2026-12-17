@@ -419,7 +419,8 @@ export function judge(texts) {
         'takeDefaultFocus: true',
         'const material = dialogMaterial();',
         'systemMaterial: material',
-        'cornerRadius: DESKTOP_RADIUS_PANEL',
+        // Reference.module.css:54-62 `.dialog{ border-radius: 24px }`（R17：原误取 28 面板圆角）。
+        'cornerRadius: 24',
         'autoCancel: true',
       ]) {
         if (!t.includes(needle)) problems.push(`✗ shortcut：原输入/默认焦点/材料/弹层选项回退（${needle}）`);
@@ -484,6 +485,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       [FILES.shortcut, rep(FILES.shortcut, '    if (this.busy) { return; }\n', ''), /dismiss 缺少 busy 守卫/],
       [FILES.shortcut, rep(FILES.shortcut, '    if (this.resetReview !== undefined) { this.resetReview = undefined; }\n    else if (this.editing) { this.stopRecording(); }', '    if (this.editing) { this.stopRecording(); }'), /resetReview/],
       [FILES.shortcut, rep(FILES.shortcut, 'const material = dialogMaterial();', 'const material = undefined;'), /材料/],
+      [FILES.shortcut, rep(FILES.shortcut, 'cornerRadius: 24,', 'cornerRadius: DESKTOP_RADIUS_PANEL,'), /弹层选项|cornerRadius/],
       [FILES.shortcut, rep(FILES.shortcut, '.onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))', '.onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))'), /onKeyEvent 出现|原输入/],
     ];
     let missed = 0;

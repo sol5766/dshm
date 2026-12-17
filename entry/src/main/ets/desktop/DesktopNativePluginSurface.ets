@@ -7226,9 +7226,10 @@ export struct DesktopNativePluginSurface {
           ForEach(this.sections, (row: DesktopNativePluginSection): void => {
             Button(safeDesktopNativePluginLabel(row.label, row.id), { buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopNativePluginSurfaceSection-' + row.id)
-              .height(32).fontSize(Fs.CAPTION).fontWeight(this.selected === row.id ? FontWeight.Medium : FontWeight.Normal)
+              // WebUI SettingsRoot.module.css:173-181 `.navCell`：高 40、r12、padding 9 16 9 12。
+              .height(40).fontSize(Fs.CAPTION).fontWeight(this.selected === row.id ? FontWeight.Medium : FontWeight.Normal)
               .constraintSize({ minWidth: 64, maxWidth: 220 })
-              .padding({ left: 12, right: 12 }).borderRadius(Radius.S)
+              .padding({ top: 9, bottom: 9, left: 12, right: 16 }).borderRadius(Radius.M)
               // WebUI `SettingsRoot.module.css:173-200`：选中项中性灰底 + label-primary 字，不用系统 brand 蓝。
               .backgroundColor(this.selected === row.id ? $r('app.color.desktop_settings_nav_selected') : Color.Transparent)
               .border({ width: this.selected === row.id ? 0 : 0.5, color: $r('app.color.workspace_border') })

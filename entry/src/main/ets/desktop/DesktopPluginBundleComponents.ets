@@ -97,7 +97,7 @@ struct DesktopPluginBundleComponentRow {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     let raw: string = '';
     try {
-      if (resources !== undefined) { raw = resources.getStringSync(res); }
+      if (resources !== undefined) { raw = resources.getStringSync(res.id); }
     } catch (error) {
       return value;
     }
@@ -158,7 +158,7 @@ struct DesktopPluginBundleComponentRow {
                   .fontColor(this.row.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
                   .decoration({ type: this.titleHovered ? TextDecorationType.Underline : TextDecorationType.None })
                 Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
-                  .fillColor(this.titleHovered ? $r('sys.color.font_primary') :
+                  .colorFilter(this.titleHovered ? $r('sys.color.font_primary') :
                     $r('app.color.desktop_surface_label_tertiary'))
                   .draggable(false).accessibilityLevel('no')
               }.alignItems(VerticalAlign.Center)
@@ -334,7 +334,7 @@ export struct DesktopPluginBundleComponents {
   private countLabel(resources: resourceManager.ResourceManager, res: Resource, value: number): string {
     let raw: string = '';
     try {
-      raw = resources.getStringSync(res);
+      raw = resources.getStringSync(res.id);
     } catch (error) {
       return '';
     }

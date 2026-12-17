@@ -33,7 +33,7 @@ struct DesktopBrowserTool {
   build() {
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(this.icon).width(this.iconSize).height(this.iconSize).supportSvg2(true)
-        .fillColor(this.iconColor())
+        .colorFilter(this.iconColor())
         .accessibilityLevel('no')
     }.key(this.nodeKey).width(28).height(28).padding(0).borderRadius(Radius.S)
       .backgroundColor(this.hovered && this.usable ? $r('app.color.desktop_surface_hover') : Color.Transparent)

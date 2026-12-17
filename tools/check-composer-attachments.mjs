@@ -45,7 +45,7 @@ function contractThumbnail(input) {
   const glyph = input.slice(input.indexOf('private FailureGlyph('), input.indexOf('\n  }', input.indexOf('private FailureGlyph(')));
   assert.match(glyph, /Image\(\$r\('app\.media\.dsh_action_card_warning'\)\)/);
   assert.match(glyph, /\.width\(20\)\.height\(20\)/);
-  assert.match(glyph, /\.fillColor\(\$r\('app\.color\.desktop_state_error_primary'\)\)/);
+  assert.match(glyph, /\.colorFilter\(\$r\('app\.color\.desktop_state_error_primary'\)\)/);
   assert.match(glyph, /\.accessibilityLevel\('no'\)/);
   assert.ok(input.includes('.opacity(this.thumbnailFailed ? 0.4 : 1)'), 'the failed picture dims to 0.4');
   assert.ok(input.includes(
@@ -178,7 +178,7 @@ if (process.argv.includes('--self-test')) {
       ".backgroundColor($r('app.color.workspace_panel')).clip(true).focusOnTouch(false)"],
     ['.opacity(this.thumbnailFailed ? 0.4 : 1)', '.opacity(1)'],
     ['app.media.dsh_action_card_warning', 'app.media.dsh_dock_close_fill'],
-    [".fillColor($r('app.color.desktop_state_error_primary'))", '.fillColor($r(\'app.color.workspace_border\'))'],
+    [".colorFilter($r('app.color.desktop_state_error_primary'))", '.colorFilter($r(\'app.color.workspace_border\'))'],
     ["draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)",
       'draggable(false).hitTestBehavior(HitTestMode.None)'],
     ['            this.FailureGlyph()', '            this.Picture()']

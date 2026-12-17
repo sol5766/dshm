@@ -158,9 +158,11 @@ export struct DesktopModelPicker {
   }
 
   private triggerAccessibilityText(): string {
-    const label = this.modelCaption();
-    return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+    // R18-1：走 captionText（数值 id 重载）。直接把 Resource 变量交给 getStringSync 会命中
+    // `getStringSync(resource: Resource)` 重载，按 Resource 里编进的 bundleName/moduleName 找 HAP
+    // 资源管理器；身份切换后缓存产物里的 bundleName 仍是旧值 → resMgr 为空 → 同步抛 9001002 并
+    // 在 build 阶段带走进程。无选中/加载中/已选中（string）三种状态都由 captionText 统一收口。
+    return this.captionText(this.modelCaption());
   }
 
   private canSearch(): boolean { return (this.catalog?.models.length ?? 0) > 4; }

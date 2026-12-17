@@ -924,7 +924,7 @@ export struct DesktopThemeSettings {
       Image(delta > 0 ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline')).width(9).height(9).supportSvg2(true).draggable(false)
         .accessibilityLevel('no')
-        .fillColor(this.stepEnabled(spec, delta) ? $r('sys.color.font_primary') :
+        .colorFilter(this.stepEnabled(spec, delta) ? $r('sys.color.font_primary') :
           $r('app.color.desktop_surface_label_caption'))
     }.key('desktopThemeStep-' + this.stepKey(spec, delta))
     // FontSizeRow.module.css:116-139：箭头 chip 17×12、r4，底 = bg-layer-1 75%（appearance_stepper_chip），
@@ -988,7 +988,7 @@ export struct DesktopThemeSettings {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
               $r('app.media.dsh_queue_chevron_down_outline')).width(16).height(16).supportSvg2(true).draggable(false)
-              .accessibilityLevel('no').fillColor($r('sys.color.font_tertiary'))
+              .accessibilityLevel('no').colorFilter($r('sys.color.font_tertiary'))
           // E2 D-H7：展开箭头 24×24、r4、label-tertiary、hover interactive-bg-hover（FontSizeRow.module.css:142-160）。
           }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
             .backgroundColor(this.expanderHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)

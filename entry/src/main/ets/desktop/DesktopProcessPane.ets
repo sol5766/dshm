@@ -1104,14 +1104,14 @@ export struct DesktopProcessPane {
     Row({ space: 6 }) {
       Stack({ alignContent: Alignment.Center }) {
         Image(this.processIcon(view.activity)).width(this.processIconSize(view.activity))
-          .height(this.processIconSize(view.activity)).supportSvg2(true).fillColor(this.groupInk())
+          .height(this.processIconSize(view.activity)).supportSvg2(true).colorFilter(this.groupInk())
           .draggable(false).accessibilityLevel('no')
           .opacity(this.groupHovered || this.expanded || this.groupFocused ? 0 : 1)
         Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
           $r('app.media.dsh_queue_chevron_down_outline'))
           .width(14 + desktopContentFontDelta(this.bodySize))
           .height(14 + desktopContentFontDelta(this.bodySize))
-          .supportSvg2(true).fillColor(this.groupInk()).draggable(false).accessibilityLevel('no')
+          .supportSvg2(true).colorFilter(this.groupInk()).draggable(false).accessibilityLevel('no')
           .opacity(this.groupHovered || this.expanded || this.groupFocused ? 1 : 0)
       }.width(16 + desktopContentFontDelta(this.bodySize)).height(16 + desktopContentFontDelta(this.bodySize))
       .accessibilityLevel('no')

@@ -135,8 +135,8 @@ async function verifyBootMessages(entrySource, flow) {
     ...keys, AppStorage, $r: (name) => ({ id: name })
   });
   const resource = { id: 1 };
-  ability.context = { resourceManager: { getStringSync(value) {
-    if (value === resource) return 'localized failure';
+  ability.context = { resourceManager: { getStringSync(id) {
+    if (typeof id === 'number' && id === resource.id) return 'localized failure';
     throw new Error('unavailable');
   } } };
   const fallback = 'Core failed to start: no usable Host returned';

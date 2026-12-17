@@ -425,7 +425,7 @@ export struct DesktopWorkspacePicker {
           .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-          .fillColor($r('app.color.desktop_surface_label_caption'))
+          .colorFilter($r('app.color.desktop_surface_label_caption'))
           .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')
       }
     }.key('desktopWorkspaceLandingPicker').id('desktopWorkspaceLandingPicker')

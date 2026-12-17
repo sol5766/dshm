@@ -241,7 +241,7 @@ export struct DesktopPluginInstallDialog {
   private exampleText(): string {
     const context = this.getUIContext().getHostContext();
     if (context === undefined) { return 'dsh-plugin-whale-pet'; }
-    const value = context.resourceManager.getStringSync($r('app.string.desktop_plugin_install_guide_id_example'));
+    const value = context.resourceManager.getStringSync($r('app.string.desktop_plugin_install_guide_id_example').id);
     return value.length > 0 ? value : 'dsh-plugin-whale-pet';
   }
 
@@ -358,7 +358,7 @@ export struct DesktopPluginInstallDialog {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 4 }) {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-            .fillColor($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
             .rotate({ angle: this.guideOpen ? 180 : 0 })
           Text(this.guideOpen ? $r('app.string.desktop_plugin_install_guide_hide') :
             $r('app.string.desktop_plugin_install_guide_toggle'))
@@ -381,7 +381,7 @@ export struct DesktopPluginInstallDialog {
             .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 180 })
             .key('desktopPluginInstallSelectedRegistry')
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-            .fillColor($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
             .rotate({ angle: this.registryMenuOpen ? 180 : 0 })
         }
       }.key('desktopPluginInstallRegistryOptions').height(28).padding({ left: 10, right: 8 }).borderRadius(Radius.M)
@@ -543,7 +543,7 @@ export struct DesktopPluginInstallDialog {
           .height(28).fontSize(Fs.CAPTION).key('desktopPluginInstallGithubFillExample').enabled(this.installer.phase === 'idle')
           .onClick((): void => {
             const example = this.getUIContext().getHostContext()?.resourceManager
-              .getStringSync($r('app.string.desktop_plugin_install_github_example'));
+              .getStringSync($r('app.string.desktop_plugin_install_github_example').id);
             if (example !== undefined) { this.installer.spec = example; }
           }).hoverEffect(HoverEffect.Auto).focusBox(desktopFocusBox()).focusOnTouch(false)
       }.width('100%')
@@ -624,8 +624,8 @@ export struct DesktopPluginInstallDialog {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     if (resources === undefined) { return $r('app.string.desktop_plugin_install_receipt_restart', ''); }
     const reason = this.restartReason();
-    return resources.getStringSync($r('app.string.desktop_plugin_install_receipt_restart'),
-      reason === undefined ? '' : resources.getStringSync(reason)).trimEnd();
+    return resources.getStringSync($r('app.string.desktop_plugin_install_receipt_restart').id,
+      reason === undefined ? '' : resources.getStringSync(reason.id)).trimEnd();
   }
 
   @Builder
@@ -638,10 +638,10 @@ export struct DesktopPluginInstallDialog {
           LoadingProgress().width(28).height(28).color($r('sys.color.font_secondary')).accessibilityLevel('no')
         } else if (this.installer.phase === 'done') {
           Image($r('app.media.dsh_dock_check')).width(28).height(28).supportSvg2(true)
-            .fillColor($r('app.color.desktop_state_success_primary')).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_state_success_primary')).draggable(false).accessibilityLevel('no')
         } else {
           Image($r('app.media.dsh_action_card_warning')).width(28).height(28).supportSvg2(true)
-            .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no')
         }
       }.width(44).height(44).justifyContent(FlexAlign.Center)
       Text(this.phaseTitle()).key('desktopPluginInstallPhase').fontSize(Fs.TITLE_M).lineHeight(26).fontWeight(600)
@@ -744,7 +744,7 @@ export struct DesktopPluginInstallDialog {
   private installLogRegistry(registry: string | null): string {
     const label = this.registryLabel(registry);
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
   }
 
   private showRun(jobId: string): void {
@@ -805,7 +805,7 @@ export struct DesktopPluginInstallDialog {
           $r('app.string.desktop_plugin_install_run_show'))
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-          .fillColor($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+          .colorFilter($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
           .rotate({ angle: this.installer.logDetailsOpen ? 180 : 0 })
       }
     }.key('desktopPluginInstallLogs').height(24).padding(0).borderRadius(Radius.XS)
@@ -871,7 +871,7 @@ export struct DesktopPluginInstallDialog {
 
   private localizedResourceText(res: Resource): string {
     try {
-      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res) ?? '';
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
     } catch (error) {
       return '';
     }
@@ -961,7 +961,7 @@ export struct DesktopPluginInstallDialog {
     Column({ space: 20 }) {
       Row({ space: 8 }) {
         Image($r('app.media.dsh_action_card_warning')).width(14).height(14).supportSvg2(true)
-          .fillColor($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no')
           .margin({ top: 2 })
         Column({ space: 4 }) {
           Text($r('app.string.desktop_plugin_install_guide_safety')).fontSize(Fs.CAPTION)
@@ -1121,7 +1121,7 @@ export struct DesktopPluginInstallDialog {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
             Image($r('app.media.dsh_browser_chevron_left_outline')).width(14).height(14).supportSvg2(true)
-              .fillColor($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
+              .colorFilter($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
             Text(this.wizardBackLabel()).fontSize(Fs.SUBHEAD).lineHeight(22).fontWeight(600)
               .fontColor($r('sys.color.font_primary'))
           }

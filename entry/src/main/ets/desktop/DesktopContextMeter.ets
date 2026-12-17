@@ -132,7 +132,7 @@ export struct DesktopContextMeter {
 
   private headline(before: boolean): string {
     const rendered = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
-      $r('app.string.desktop_context_meter_aria'), READING_MARK) ?? '';
+      $r('app.string.desktop_context_meter_aria').id, READING_MARK) ?? '';
     const marker = rendered.indexOf(READING_MARK);
     if (marker < 0) { return ''; }
     return (before ? rendered.slice(0, marker) : rendered.slice(marker + READING_MARK.length)).trim();

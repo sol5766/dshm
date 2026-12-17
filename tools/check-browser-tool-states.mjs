@@ -85,7 +85,7 @@ function inspect(files) {
   ok(/private\s+iconColor\(\):\s*ResourceColor\s*\{[\s\S]*?if\s*\(!this\.usable\)\s*\{\s*return\s+\$r\('sys\.color\.font_tertiary'\);\s*\}[\s\S]*?return\s+this\.hovered\s*\?\s*\$r\('sys\.color\.font_primary'\)\s*:\s*\$r\('sys\.color\.font_secondary'\);\s*\}/
     .test(tool),
     '图标色：禁用 font_tertiary / hover font_primary / 静止 font_secondary');
-  ok(/Image\(this\.icon\)[\s\S]{0,240}?\.fillColor\(this\.iconColor\(\)\)/.test(tool),
+  ok(/Image\(this\.icon\)[\s\S]{0,240}?\.colorFilter\(this\.iconColor\(\)\)/.test(tool),
     '工具栏 Image 使用 iconColor() 着色');
 
   // ── ⑤ 禁用语义 ──
@@ -178,7 +178,7 @@ function runSelfTest() {
       f.pane = f.pane.replace('.enabled(this.usable)', '');
     }],
     ['去掉图标 iconColor 接线', (f) => {
-      f.pane = f.pane.replace('.fillColor(this.iconColor())', '');
+      f.pane = f.pane.replace('.colorFilter(this.iconColor())', '');
     }],
     ['去掉 accessibilityText', (f) => {
       f.pane = f.pane.replace('.accessibilityText(this.label)', '');

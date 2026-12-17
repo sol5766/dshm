@@ -33,7 +33,7 @@ export struct DesktopModelProviderRowHead {
   private providerName(): string {
     const label = this.label;
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? this.rowKey;
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? this.rowKey;
   }
 
   @Builder

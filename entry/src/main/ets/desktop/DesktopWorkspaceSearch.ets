@@ -45,18 +45,19 @@ struct DesktopWorkspaceSearchResult {
   private stateDescription(): string {
     const manager = this.getUIContext().getHostContext()?.resourceManager;
     if (manager === undefined) { return ''; }
-    if (this.row.archived) { return manager.getStringSync($r('app.string.desktop_workspace_search_archived_hint')); }
+    if (this.row.archived) { return manager.getStringSync($r('app.string.desktop_workspace_search_archived_hint').id); }
     const labels: string[] = [];
     const pending = this.pendingLabel();
-    if (pending !== undefined) { labels.push(manager.getStringSync(pending)); }
-    else if (this.row.running) { labels.push(manager.getStringSync($r('app.string.desktop_sidebar_session_running'))); }
+    if (pending !== undefined) { labels.push(manager.getStringSync(pending.id)); }
+    else if (this.row.running) { labels.push(manager.getStringSync($r('app.string.desktop_sidebar_session_running').id)); }
     if (this.runningChildren > 0) {
-      labels.push(manager.getStringSync(this.runningChildren === 1 ? $r('app.string.desktop_workspace_search_one_child') :
-        $r('app.string.desktop_sidebar_children_running'), this.runningChildren));
+      labels.push(manager.getStringSync(this.runningChildren === 1 ?
+        $r('app.string.desktop_workspace_search_one_child').id :
+        $r('app.string.desktop_sidebar_children_running').id, this.runningChildren));
     }
     if (this.unread !== undefined) {
-      labels.push(manager.getStringSync(this.unread.failed ? $r('app.string.desktop_sidebar_session_failed') :
-        $r('app.string.desktop_sidebar_session_unread')));
+      labels.push(manager.getStringSync(this.unread.failed ? $r('app.string.desktop_sidebar_session_failed').id :
+        $r('app.string.desktop_sidebar_session_unread').id));
     }
     return labels.join(' · ');
   }

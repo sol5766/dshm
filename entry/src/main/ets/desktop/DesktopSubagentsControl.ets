@@ -339,8 +339,8 @@ export struct DesktopSubagentsControl {
   private foldName(): Resource {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     const copy = this.foldLabel();
-    const label = (this.unfolded ? resources?.getStringSync(copy) :
-      resources?.getStringSync(copy, String(this.rootRows().length - FOLD_LIMIT))) ?? '';
+    const label = (this.unfolded ? resources?.getStringSync(copy.id) :
+      resources?.getStringSync(copy.id, String(this.rootRows().length - FOLD_LIMIT))) ?? '';
     return $r('app.string.desktop_subagent_panel_fold_name', label);
   }
 
@@ -357,7 +357,7 @@ export struct DesktopSubagentsControl {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 4 }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(14).height(14).supportSvg2(true)
-              .fillColor($r('app.color.desktop_state_error_primary'))
+              .colorFilter($r('app.color.desktop_state_error_primary'))
               .draggable(false).accessibilityLevel('no')
             Text($r('app.string.desktop_subagent_panel_retry')).fontSize(Fs.CAPTION)
               .fontColor($r('app.color.desktop_state_error_primary'))
@@ -419,7 +419,7 @@ struct DesktopPanelSubagentRow {
 
   private resolve(label: ResourceStr): string {
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
   }
 
   private entryName(): string {
@@ -500,7 +500,7 @@ struct DesktopPanelSubagentRow {
           if (this.row.settledMs !== undefined) {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true)
-                .fillColor($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
+                .colorFilter($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
               Text(subagentPanelDuration(this.row, this.nowMs, true)).fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
             }
@@ -599,8 +599,8 @@ export struct DesktopSharedTasksSection {
   private foldName(): Resource {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     const copy = this.foldLabel();
-    const label = (this.unfolded ? resources?.getStringSync(copy) :
-      resources?.getStringSync(copy, String(this.tasks().length - FOLD_LIMIT))) ?? '';
+    const label = (this.unfolded ? resources?.getStringSync(copy.id) :
+      resources?.getStringSync(copy.id, String(this.tasks().length - FOLD_LIMIT))) ?? '';
     return $r('app.string.desktop_team_panel_fold_name', label);
   }
 
@@ -659,7 +659,7 @@ struct DesktopPanelTeamTaskRow {
 
   private ownerName(): string {
     return this.task.owner || this.getUIContext().getHostContext()?.resourceManager
-      .getStringSync($r('app.string.desktop_team_panel_unowned')) || '';
+      .getStringSync($r('app.string.desktop_team_panel_unowned').id) || '';
   }
 
   private status(): Resource {

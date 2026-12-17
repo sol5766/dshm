@@ -129,7 +129,7 @@ function judge(texts, problems) {
         if (block.includes('app.color.workspace_panel')) {
           problems.push(`✗ ${rel}：FeatureNotice 仍残留 workspace_panel 底色`);
         }
-        if (count(block, ".fillColor($r('app.color.desktop_state_warn_label'))") !== 1) {
+        if (count(block, ".colorFilter($r('app.color.desktop_state_warn_label'))") !== 1) {
           problems.push(`✗ ${rel}：FeatureNotice 图标应保持 desktop_state_warn_label`);
         }
         need(block, rel, ".fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1).key('desktopWorkbookUnsupported')",
@@ -217,8 +217,8 @@ function selfTest(sourceRoot) {
     {
       name: 'Workbook notice 图标回 warn_primary',
       fileKey: 'workbook',
-      mutate: (s) => s.replace(".fillColor($r('app.color.desktop_state_warn_label'))",
-        ".fillColor($r('app.color.desktop_state_warn_primary'))"),
+      mutate: (s) => s.replace(".colorFilter($r('app.color.desktop_state_warn_label'))",
+        ".colorFilter($r('app.color.desktop_state_warn_primary'))"),
     },
     {
       name: 'Workbook notice 文本回 warn_primary',

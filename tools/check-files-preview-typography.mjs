@@ -173,19 +173,19 @@ export function judge(sources) {
     problems.push('✗ 找不到 DesktopFilesPane.SearchBar');
   } else {
     expect(problems, 'SearchBar settings', searchBar,
-      /\.fillColor\(this\.searchSettingsOpen \|\| this\.hoveredSearchTool === 'settings' \?\s*\n?\s*\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
+      /\.colorFilter\(this\.searchSettingsOpen \|\| this\.hoveredSearchTool === 'settings' \?\s*\n?\s*\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
       '搜索设置钮图标色应随 hover/展开切 font_primary（否则 font_secondary）');
     expect(problems, 'SearchBar settings', searchBar,
       /\.backgroundColor\(this\.searchSettingsOpen \|\| this\.hoveredSearchTool === 'settings' \?\s*\n?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
       '搜索设置钮展开/hover 底应取 desktop_surface_hover（[aria-expanded] interactive-bg-hover）');
     expect(problems, 'SearchBar hidden', searchBar,
-      /\.fillColor\(this\.navigatorView\.preferences\.showHidden \|\| this\.hoveredSearchTool === 'hidden' \?\s*\n?\s*\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
+      /\.colorFilter\(this\.navigatorView\.preferences\.showHidden \|\| this\.hoveredSearchTool === 'hidden' \?\s*\n?\s*\$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
       '隐藏文件钮图标色应随 hover/选中切 font_primary（否则 font_secondary）');
     expect(problems, 'SearchBar hidden', searchBar,
       /\.backgroundColor\(this\.navigatorView\.preferences\.showHidden \|\| this\.hoveredSearchTool === 'hidden' \?\s*\n?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
       '隐藏文件钮选中/hover 底应取 desktop_surface_hover（[aria-pressed] interactive-bg-hover）');
     expect(problems, 'SearchBar clear', searchBar,
-      /\.fillColor\(this\.hoveredSearchTool === 'clear' \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
+      /\.colorFilter\(this\.hoveredSearchTool === 'clear' \? \$r\('sys\.color\.font_primary'\) : \$r\('sys\.color\.font_secondary'\)\)/,
       '清除钮图标色应随 hover 切 font_primary（否则 font_secondary）');
     expect(problems, 'SearchBar clear', searchBar,
       /\.backgroundColor\(this\.hoveredSearchTool === 'clear' \?\s*\n?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,

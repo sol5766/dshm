@@ -314,7 +314,7 @@ export function judge(src) {
     text.includes('const TEAM_DIALOG_BODY_LINE: number = 22;'),
     'TeamDisableDialog 行高常量回退（WebUI Modal .title 16/24、正文与按钮 14/22）');
   need('PF17', teamDialog.includes("Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)") &&
-    teamDialog.includes(".margin({ top: 3 }).supportSvg2(true).draggable(false)\n              .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')"),
+    teamDialog.includes(".margin({ top: 3 }).supportSvg2(true).draggable(false)\n              .colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')"),
     'TeamDisableDialog warning 标题缺 18px 琥珀图标（state-warn-primary、顶距 3、装饰性）');
   need('PF17', teamDialog.includes('Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_S).lineHeight(TEAM_DIALOG_TITLE_LINE)'),
     'TeamDisableDialog 标题回退（应为 16/24/500）');

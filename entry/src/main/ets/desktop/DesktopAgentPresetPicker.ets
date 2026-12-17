@@ -211,7 +211,7 @@ export struct DesktopAgentPresetPicker {
             Row({ space: 4 }) {
               this.Caption({ disabled: this.pickerDisabled() })
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
-                .fillColor($r('app.color.desktop_surface_label_caption'))
+                .colorFilter($r('app.color.desktop_surface_label_caption'))
                 .draggable(false).accessibilityLevel('no')
             }.constraintSize({ minWidth: 0 })
           }.key('desktopAgentPresetPicker').height(28).constraintSize({ minWidth: 54, maxWidth: 240 })

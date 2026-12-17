@@ -191,7 +191,7 @@ export struct DesktopSessionEnvironmentPanel {
       Stack() {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
-            .fillColor($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
         }.key('desktopSessionWorkingDirectoryMenu').id('desktopSessionWorkingDirectoryMenu')
           .width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).focusable(true)
           .focusBox(desktopFocusBox()).focusOnTouch(false)

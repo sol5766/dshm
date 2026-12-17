@@ -3618,9 +3618,9 @@ export struct IndexContent {
       if (problem === '') { continue; }
       const label = desktopPiAiReasoningLabel(problem);
       const resources = this.getUIContext().getHostContext()?.resourceManager;
-      const message = typeof label === 'string' ? label : resources?.getStringSync(label) ?? '';
-      this.piAiFieldError = resources?.getStringSync($r('app.string.desktop_model_reasoning_row_error',
-        (index + 1).toString(), message)) ?? message;
+      const message = typeof label === 'string' ? label : resources?.getStringSync(label.id) ?? '';
+      this.piAiFieldError = resources?.getStringSync($r('app.string.desktop_model_reasoning_row_error').id,
+        (index + 1).toString(), message) ?? message;
       return;
     }
     // ⑤ 密钥草稿（空 = 保留原密钥，不是失败）
@@ -4510,7 +4510,7 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     }
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
-      return ctx.resourceManager.getStringSync(value);
+      return ctx.resourceManager.getStringSync(value.id);
     } catch (e) {
       return '';
     }

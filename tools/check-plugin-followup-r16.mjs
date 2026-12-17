@@ -79,7 +79,7 @@ function verifyAll(s) {
 
   // F-03 restartReason 缺失回退
   need('R16-F03-restart', has(s.pane, 'this.status = this.restartStatusText(restartReason);') &&
-    has(s.pane, "const reasonText = label !== undefined ? resources.getStringSync(label) : '';") &&
+    has(s.pane, "const reasonText = label !== undefined ? resources.getStringSync(label.id) : '';") &&
     !has(s.pane, "$r('app.string.desktop_plugin_maintenance_restart')") &&
     !has(s.pane, "restartReason !== '' ? this.restartStatusText"));
 

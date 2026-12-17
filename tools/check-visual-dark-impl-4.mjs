@@ -178,21 +178,40 @@ function judge(t) {
     need('progress', "this.Segment('pending', this.parts.pending.fraction, $r('app.color.workspace_canvas'))", 'pending bg-base 保持');
   }
 
-  // ── E. SchedulePane：主按钮黑/白填充 + 反色前景 + hover ────────────────────────
+  // ── E. SchedulePane：主按钮黑/白填充 + 反色前景 + hover（R17 起为 WebUI `.createGroup` split 两段） ──
   {
     need('schedule', "this.createMaterial = actionButtonMaterial($r('app.color.desktop_surface_label_primary'));", '主按钮沉浸材质取黑/白填充');
+    need('schedule', "this.createMoreMaterial = actionButtonMaterial($r('app.color.desktop_surface_label_primary'));", '箭头钮沉浸材质取黑/白填充');
     need('schedule', "@State private createHovered: boolean = false;", '主按钮 hover 状态');
-    need('schedule', "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .fillColor($r('app.color.desktop_surface_label_primary_foreground')).accessibilityLevel('no')",
-      '加号图标反色前景');
+    need('schedule', "@State private createMoreHovered: boolean = false;", '箭头钮 hover 状态');
+    need('schedule', "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .colorFilter($r('app.color.desktop_surface_label_primary_foreground')).accessibilityLevel('no')",
+      '加号图标反色前景（colorFilter 保留描边）');
     need('schedule', "Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT)\n            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))",
       '主按钮文字反色前景');
-    need('schedule', "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)\n          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))",
-      '箭头图标反色前景');
-    need('schedule', ".backgroundColor(this.createHovered ? $r('app.color.desktop_approval_primary_hover')\n        : $r('app.color.desktop_surface_label_primary'))",
+    need('schedule', "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))",
+      '箭头图标反色前景（colorFilter 保留描边）');
+    need('schedule', ".backgroundColor(this.createHovered ? $r('app.color.desktop_approval_primary_hover')\n          : $r('app.color.desktop_surface_label_primary'))",
       '主按钮 fill/hover 黑/白');
-    need('schedule', ".onHover((hovered: boolean): void => { this.createHovered = hovered; })\n      .systemMaterial(this.createMaterial)", '主按钮 hover 与材质保留');
-    need('schedule', ".key('desktopScheduleNew').height(32).padding({ left: 12, right: 10 }).borderRadius(Radius.M)", '主按钮几何/key 保持');
-    need('schedule', ".enabled(!this.busy && !this.draftBusy)\n      .focusBox(desktopFocusBox()).focusOnTouch(false)", '主按钮 enabled 与焦点环保留');
+    need('schedule', ".backgroundColor(this.createMoreHovered ? $r('app.color.desktop_approval_primary_hover')\n          : $r('app.color.desktop_surface_label_primary'))",
+      '箭头钮 fill/hover 黑/白');
+    need('schedule', ".onHover((hovered: boolean): void => { this.createHovered = hovered; })\n        .systemMaterial(this.createMaterial)", '主按钮 hover 与材质保留');
+    need('schedule', ".onHover((hovered: boolean): void => { this.createMoreHovered = hovered; })\n        .systemMaterial(this.createMoreMaterial)", '箭头钮 hover 与材质保留');
+    // WebUI `.headerAction.createPrimary`：32 高 / padding 0 12 / 左上左下 radius-md(12)、右内角 0。
+    need('schedule', ".key('desktopScheduleNew').height(32).padding({ left: 12, right: 12 })\n        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })",
+      '主按钮几何/key（split 左段圆角 12/12/0/0）');
+    // WebUI `.createMore`：32×32 / padding 0 / 左内角 0、右侧 radius-md(12)。
+    need('schedule', ".key('desktopScheduleNewMore').width(32).height(32).padding(0)\n        .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: Radius.M, bottomRight: Radius.M })",
+      '箭头钮几何/key（split 右段 32×32、圆角 0/0/12/12）');
+    // WebUI `.createMore` border-left: 0.5px color-mix(label-primary-foreground 30%, transparent)。
+    need('schedule', "Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))\n            .opacity(0.3).accessibilityLevel('no')",
+      'split 中间 0.5px 30% 分隔线');
+    need('schedule', ".systemMaterial(this.createMaterial)\n        .enabled(!this.busy && !this.draftBusy)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '主按钮 enabled 与焦点环保留');
+    need('schedule', ".systemMaterial(this.createMoreMaterial)\n        .enabled(!this.busy && !this.draftBusy)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '箭头钮 enabled 与焦点环保留');
+    need('schedule', ".bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())\n        .onClick((): void => { this.createMenuOpen = true; })",
+      '箭头钮独立菜单命中区');
+    need('schedule', ".onClick((): void => { this.openDraft($r('app.string.desktop_schedule_creation_create_prompt')); })",
+      '主按钮直接新建');
+    absent('schedule', 'createButtonWidth', 'SchedulePane 不得回退到整颗按钮命中区宽度分流');
     absent('schedule', 'desktop_action_fill', 'SchedulePane 不得再消费旧系统蓝 desktop_action_fill');
     absent('schedule', 'HarmonyColor.ON_BRAND_TEXT', 'SchedulePane 主按钮不得残留品牌白字');
     // R9-2 D8-19 页签不回退
@@ -238,7 +257,7 @@ if (process.argv.includes('--self-test')) {
     ['dark', (t) => setColor(t, 'desktop_timeline_report_level2_border', '#547235D9'), /dark desktop_timeline_report_level2_border/],
     ['dark', (t) => dropColor(t, 'desktop_timeline_priority_secondary_background'), /dark desktop_timeline_priority_secondary_background.*缺失/],
     ['base', (t) => setColor(t, 'desktop_action_fill', '#E60A59F7'), /desktop_action_fill 应取 primary/],
-    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n          .fontColor(HarmonyColor.ON_BRAND_TEXT)"), /插件加号按钮/],
+    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n            .fontColor(HarmonyColor.ON_BRAND_TEXT)"), /插件加号按钮/],
     ['pane', (t) => t.replace("if (status === 'done') { return $r('app.color.desktop_timeline_done_status'); }", "if (status === 'done') { return $r('sys.color.brand'); }"), /done 点|不得残留 sys\.color\.brand/],
     ['pane', (t) => t.replace("return $r('app.color.desktop_timeline_priority_business_background');", "return $r('app.color.desktop_state_business_primary');"), /P2 8% 底/],
     ['pane', (t) => t.replace(".backgroundColor(this.taskPriorityBackground(task.priority))", ''), /优先级 8% currentColor 底/],
@@ -252,7 +271,10 @@ if (process.argv.includes('--self-test')) {
     ['schedule', (t) => t.replace("actionButtonMaterial($r('app.color.desktop_surface_label_primary'))", "actionButtonMaterial($r('app.color.desktop_action_fill'))"), /沉浸材质/],
     ['schedule', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))", ".fontColor(HarmonyColor.ON_BRAND_TEXT)"), /反色前景|品牌白字/],
     ['schedule', (t) => t.replace(".onHover((hovered: boolean): void => { this.createHovered = hovered; })", ''), /hover 与材质/],
-    ['schedule', (t) => t.replace(".enabled(!this.busy && !this.draftBusy)\n      .focusBox(desktopFocusBox()).focusOnTouch(false)", '.enabled(!this.busy && !this.draftBusy)'), /主按钮 enabled 与焦点环/],
+    ['schedule', (t) => t.replace(".enabled(!this.busy && !this.draftBusy)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", '.enabled(!this.busy && !this.draftBusy)'), /主按钮 enabled 与焦点环/],
+    ['schedule', (t) => t.replace('.borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })', '.borderRadius(Radius.M)'), /主按钮几何/],
+    ['schedule', (t) => t.replace('.borderRadius({ topLeft: 0, bottomLeft: 0, topRight: Radius.M, bottomRight: Radius.M })', '.borderRadius(Radius.M)'), /箭头钮几何/],
+    ['schedule', (t) => t.replace("Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))\n            .opacity(0.3).accessibilityLevel('no')", "Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground')).accessibilityLevel('no')"), /分隔线/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

@@ -156,7 +156,7 @@ export function judge(texts) {
   need('C3', approval.includes('const APPROVAL_RISK_TAG_LINE: number = 17;')
     && approval.includes('.fontSize(Fs.MICRO).lineHeight(APPROVAL_RISK_TAG_LINE)\n          .fontWeight(FontWeight.Medium).fontColor($r(\'app.color.desktop_state_warn_primary\'))'),
   'DesktopApprovalCard：RiskTrigger 字色应为 11/17/500 + warn-primary');
-  need('C4', approval.includes(".fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')"),
+  need('C4', approval.includes(".colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')"),
     'DesktopApprovalCard：风险图标未接 warn-primary 前景');
   need('C5', approval.includes("if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_active'); }")
     && approval.includes("if (this.riskHovered) { return $r('app.color.desktop_surface_warn_tint_hover'); }")
@@ -177,7 +177,7 @@ export function judge(texts) {
     'DesktopGoalBar：objective 应为 13/20 + label-primary-dimmed');
   need('D3', count(goal, 'Row({ space: 10 })') >= 3 && count(goal, 'Row({ space: 8 })') >= 2,
     'DesktopGoalBar：Row gap 应为 bar 10 / 动作组 8');
-  need('D4', goal.includes('.fillColor(this.hoveredButton === id && active && !this.busy ?\n          $r(\'app.color.desktop_surface_label_secondary\') : $r(\'app.color.desktop_surface_label_tertiary\'))'),
+  need('D4', goal.includes('.colorFilter(this.hoveredButton === id && active && !this.busy ?\n          $r(\'app.color.desktop_surface_label_secondary\') : $r(\'app.color.desktop_surface_label_tertiary\'))'),
     'DesktopGoalBar：图标钮 hover 前景应 label-tertiary → label-secondary');
   need('D4', goal.includes('.backgroundColor(this.hoveredButton === id && active && !this.busy ?\n        $r(\'app.color.desktop_surface_hover\') : Color.Transparent)')
     && goal.includes('.opacity(active && !this.busy ? 1 : 0.4)')
@@ -185,7 +185,7 @@ export function judge(texts) {
   'DesktopGoalBar：图标钮缺 hover 底 / disabled 0.4 / 自绘 hover');
   need('D4', goal.includes("}).hoverEffect(HoverEffect.None)"),
     'DesktopGoalBar：图标钮应改用 HoverEffect.None 自绘 hover');
-  need('D5', goal.includes('.fillColor($r(\'app.color.desktop_surface_label_tertiary\'))'),
+  need('D5', goal.includes('.colorFilter($r(\'app.color.desktop_surface_label_tertiary\'))'),
     'DesktopGoalBar：goalGlyph 前景应为 label-tertiary');
   need('D6', goal.includes('.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)\n          .fontColor($r(\'app.color.desktop_state_error_primary\'))'),
     'DesktopGoalBar：提示行应为 12/20 + error');
@@ -199,7 +199,7 @@ export function judge(texts) {
   need('E1', !reply.includes('.fontSize(Fs.CAPTION).lineHeight(17).fontColor($r(\'sys.color.font_tertiary\')).maxLines(2)'),
     'DesktopReplyActions：失败提示仍是旧 12/17 档');
   need('E2', reply.includes("if (!active && this.hoveredAction === actionId) { return $r('app.color.desktop_surface_label_secondary'); }\n    return $r('app.color.desktop_surface_label_tertiary');")
-    && reply.includes('.fillColor(this.iconColor(actionId, active))'),
+    && reply.includes('.colorFilter(this.iconColor(actionId, active))'),
   'DesktopReplyActions：图标未接 label-tertiary → hover label-secondary');
   need('E3', reply.includes('.opacity(this.rateEnabled() ? 1 : 0.4)')
     && reply.includes('.opacity(this.readEnabled() ? 1 : 0.4)')
@@ -211,7 +211,7 @@ export function judge(texts) {
   need('F1', chip.includes('.fontColor($r(\'app.color.desktop_state_business_primary\')).accessibilityLevel(\'no\')')
     && !chip.includes('sys.color.brand'),
   'DesktopPlanModeChip：前景应为 state-business-primary（不得回退 sys.color.brand）');
-  need('F2', chip.includes(".fillColor($r('app.color.desktop_state_business_primary'))"),
+  need('F2', chip.includes(".colorFilter($r('app.color.desktop_state_business_primary'))"),
     'DesktopPlanModeChip：图标前景应随 state-business-primary');
   need('F3', chip.includes('.lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)'),
     'DesktopPlanModeChip：13/20/500 行高不得回退');
@@ -258,7 +258,7 @@ if (isMain) {
       ['approval', (t) => t.replace('app.color.desktop_surface_layer2', 'app.color.workspace_panel'), /\[C1\]/],
       ['approval', (t) => t.replace('.borderRadius(Radius.PILL)', '.borderRadius(Radius.XS)'), /\[C2\]/],
       ['approval', (t) => t.replace('const APPROVAL_RISK_TAG_LINE: number = 17;', 'const APPROVAL_RISK_TAG_LINE: number = 18;'), /\[C3\]/],
-      ['approval', (t) => t.replace(".fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", ".accessibilityLevel('no')"), /\[C4\]/],
+      ['approval', (t) => t.replace(".colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", ".accessibilityLevel('no')"), /\[C4\]/],
       ['approval', (t) => t.replace("if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_active'); }", "if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_hover'); }"), /\[C5\]/],
       ['approval', (t) => t.replace('this.riskPressed = event.type === TouchType.Down;', 'this.riskPressed = false;'), /\[C6\]/],
       ['goal', (t) => t.replace("import { DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", ''), /\[D1\]/],
@@ -269,7 +269,7 @@ if (isMain) {
       ['reply', (t) => t.replace("if (!active && this.hoveredAction === actionId) { return $r('app.color.desktop_surface_label_secondary'); }", ''), /\[E2\]/],
       ['reply', (t) => t.replace('.opacity(this.rateEnabled() ? 1 : 0.4)', ''), /\[E3\]/],
       ['chip', (t) => t.replace(".fontColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')", ".fontColor($r('sys.color.brand')).accessibilityLevel('no')"), /\[F1\]/],
-      ['chip', (t) => t.replace(".fillColor($r('app.color.desktop_state_business_primary'))", ''), /\[F2\]/],
+      ['chip', (t) => t.replace(".colorFilter($r('app.color.desktop_state_business_primary'))", ''), /\[F2\]/],
     ];
     let missed = 0;
     for (const [key, mutate, expect] of mutations) {

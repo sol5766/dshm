@@ -343,7 +343,7 @@ export struct DesktopApprovalCard {
       // Tag.module.css:4-14,49-52（warning tone）：999 胶囊、padding 1/8、11/17/500、warn-primary 字与 12% 底。
       Row({ space: 4 }) {
         Image($r('app.media.dsh_quota_warning_outline')).width(12).height(12).supportSvg2(true)
-          .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
         Text($r('app.string.desktop_cua_approval_risks')).fontSize(Fs.MICRO).lineHeight(APPROVAL_RISK_TAG_LINE)
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_warn_primary'))
       }.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)

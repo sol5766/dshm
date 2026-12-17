@@ -71,7 +71,7 @@ function checkNoticeCard(source, label, anchor) {
   expect(body.length > 0, label + '：找不到 ' + anchor);
   expect(/Image\(\$r\('app\.media\.dsh_action_card_warning'\)\)/.test(body),
     label + '：提示条缺少 warning 图标（.notice > svg）');
-  expect(/fillColor\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(body),
+  expect(/colorFilter\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(body),
     label + '：提示条图标没有取 warn 语义色（.notice > svg{color:state-warn-primary} · desktop_state_warn_primary）');
   expect(/backgroundColor\(\$r\('app\.color\.desktop_surface_warn_tertiary'\)\)/.test(body),
     label + '：提示条缺少 warn-tertiary 底色（desktop_surface_warn_tertiary）');
@@ -141,8 +141,8 @@ function checkVisuals(sources) {
   const glyph = block(sources.pane, 'private VersionSummary(');
   expect(/\.borderRadius\(Radius\.PILL\)/.test(glyph),
     'DesktopPluginsPane：版本摘要图标必须是圆形（.versionGlyph{border-radius:50%}）');
-  expect(/fillColor\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(glyph) &&
-    /fillColor\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(glyph),
+  expect(/colorFilter\(\$r\('app\.color\.desktop_state_warn_primary'\)\)/.test(glyph) &&
+    /colorFilter\(\$r\('app\.color\.desktop_state_business_primary'\)\)/.test(glyph),
     'DesktopPluginsPane：版本摘要图标必须按 tone 取语义色');
 }
 

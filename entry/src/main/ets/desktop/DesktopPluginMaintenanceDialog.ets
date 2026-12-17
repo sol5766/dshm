@@ -198,7 +198,7 @@ export struct DesktopPluginMaintenanceDialog {
 
   private localizedResource(res: Resource): string {
     try {
-      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res) ?? '';
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
     } catch (error) {
       return '';
     }
@@ -367,7 +367,7 @@ export struct DesktopPluginMaintenanceDialog {
     Row({ space: 12 }) {
       Stack() {
         Image(this.toneIcon(this.outcome().tone)).width(14).height(14).supportSvg2(true).draggable(false)
-          .fillColor(this.toneColor(this.outcome().tone)).accessibilityLevel('no')
+          .colorFilter(this.toneColor(this.outcome().tone)).accessibilityLevel('no')
       }.width(32).height(32).borderRadius(Radius.PILL).backgroundColor(this.toneBackground(this.outcome().tone))
       Column({ space: 2 }) {
         Text(this.outcome().title).key('desktopPluginMaintenanceResult').fontSize(Fs.SECONDARY).lineHeight(20) // token-exempt: WebUI parity lineHeight
@@ -393,10 +393,10 @@ export struct DesktopPluginMaintenanceDialog {
               LoadingProgress().width(12).height(12).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
             } else if (this.stepState(step, index === this.steps().length - 1) === 'done') {
               Image($r('app.media.dsh_dock_check')).width(12).height(12).supportSvg2(true).draggable(false)
-                .fillColor($r('app.color.desktop_state_success_primary')).accessibilityLevel('no')
+                .colorFilter($r('app.color.desktop_state_success_primary')).accessibilityLevel('no')
             } else if (this.stepState(step, index === this.steps().length - 1) === 'failed') {
               Image($r('app.media.dsh_dock_close_danger')).width(12).height(12).supportSvg2(true).draggable(false)
-                .fillColor($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
+                .colorFilter($r('app.color.desktop_state_error_primary')).accessibilityLevel('no')
             }
           }.width(20).height(20).borderRadius(Radius.PILL)
             .backgroundColor(this.stepState(step, index === this.steps().length - 1) === 'done' ?
@@ -439,7 +439,7 @@ export struct DesktopPluginMaintenanceDialog {
           Text(this.model.fromVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
             .fontColor($r('sys.color.font_tertiary'))
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true).draggable(false)
-            .fillColor($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
           Text(this.model.toVersion).fontSize(Fs.TITLE_S).lineHeight(24) // token-exempt: .updateVersions .versionNumber 16/24
             .fontColor($r('sys.color.font_primary'))
         }.width('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
@@ -489,7 +489,7 @@ export struct DesktopPluginMaintenanceDialog {
               Text($r('app.string.desktop_plugin_maintenance_update_output')).fontSize(Fs.COMPACT)
                 .fontColor($r('sys.color.font_secondary'))
               Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-                .fillColor($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+                .colorFilter($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
                 .rotate({ angle: this.showOutput ? 180 : 0 })
             }
           }.key('desktopPluginMaintenanceOutputToggle').height(24).padding(0).borderRadius(Radius.XS)

@@ -66,7 +66,7 @@ export function judge(sources) {
     need(/\.fontWeight\(FontWeight\.Medium\)/.test(trigger), '触发器文字缺少 500 字重（FontWeight.Medium）');
     need(/\.padding\(\{ left: 8, right: 8 \}\)/.test(trigger), '触发器左右内距不是 8（`.workspace { padding: 0 8px }`）');
     need(/\.borderRadius\(Radius\.S\)/.test(trigger), '触发器圆角不是 radius-sm（Radius.S = 8）');
-    need(/dsh_queue_chevron_down_outline[\s\S]*?\.fillColor\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(trigger),
+    need(/dsh_queue_chevron_down_outline[\s\S]*?\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(trigger),
       'chevron 未取 label-caption 色（desktop_surface_label_caption，HeroShell.module.css:197-200）');
     need(/\.backgroundColor\(this\.opened \|\| \(this\.hovered && this\.canOpen\(\)\) \?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(trigger),
       '触发器背景不是 opened||hovered → desktop_surface_hover（WebUI `[aria-expanded]` / `:hover:not(:disabled)` = interactive-bg-hover）');
@@ -171,7 +171,7 @@ export function selfTest(sources) {
       '.fontWeight(FontWeight.Medium).fontColor($r(\'sys.color.font_primary\'))\n          .maxLines(1)',
       '.fontColor($r(\'sys.color.font_primary\'))\n          .maxLines(1)')],
     ['chevron 丢 caption 色', () => mutate(sources,
-      ".fillColor($r('app.color.desktop_surface_label_caption'))\n", '')],
+      ".colorFilter($r('app.color.desktop_surface_label_caption'))\n", '')],
     ['触发器背景回 workspace_selection 且无 hover', () => mutate(sources,
       ".backgroundColor(this.opened || (this.hovered && this.canOpen()) ?\n        $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.opened ? $r('app.color.workspace_selection') : Color.Transparent)")],

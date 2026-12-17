@@ -88,7 +88,7 @@ export struct DesktopJobsControl {
   private announcedRosterError: string = '';
 
   private textOf(key: Resource): string {
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(key) ?? '';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(key.id) ?? '';
   }
 
   private announce(message: ResourceStr): void {
@@ -542,7 +542,7 @@ export struct DesktopJobsControl {
   private foldName(count: number, expanded: boolean, active: boolean): Resource {
     const resources = this.getUIContext().getHostContext()?.resourceManager;
     const label = this.foldText(count, expanded, active);
-    const copy = (expanded ? resources?.getStringSync(label) : resources?.getStringSync(label, String(count - FOLD_ROWS))) ?? '';
+    const copy = (expanded ? resources?.getStringSync(label.id) : resources?.getStringSync(label.id, String(count - FOLD_ROWS))) ?? '';
     return active ? $r('app.string.desktop_jobs_live_fold_name', copy) : $r('app.string.desktop_jobs_settled_fold_name', copy);
   }
 
@@ -672,7 +672,7 @@ struct DesktopJobPanelRow {
     if (text === this.announcedOutputError) { return; }
     this.announcedOutputError = text;
     const resources = this.getUIContext().getHostContext()?.resourceManager;
-    const copy = resources?.getStringSync($r('app.string.desktop_jobs_output_error'), text) ?? text;
+    const copy = resources?.getStringSync($r('app.string.desktop_jobs_output_error').id, text) ?? text;
     this.announce(copy);
   }
   private readonly outputController: TextController = new TextController();
@@ -746,7 +746,7 @@ struct DesktopJobPanelRow {
   }
 
   private summary(): string {
-    const status = this.job.detail || this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.status()) || '';
+    const status = this.job.detail || this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.status().id) || '';
     return [this.job.kind, status].filter((part: string): boolean => part.length > 0).join(' · ');
   }
 
@@ -799,7 +799,7 @@ struct DesktopJobPanelRow {
       }
       Row({ space: 4 }) {
         Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true).draggable(false)
-          .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')
+          .colorFilter($r('sys.color.font_tertiary')).accessibilityLevel('no')
         Text(this.duration()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
       }
     }.alignItems(HorizontalAlign.Start).padding(10).constraintSize({ maxWidth: 240 })
@@ -829,7 +829,7 @@ struct DesktopJobPanelRow {
       Row({ space: 4 }) {
         // ActivitySection.module.css:128-139,157-165：停止图标 hover/armed/failed 取 state-error-primary。
         Image($r('app.media.dsh_cordis_stop_fill')).width(12).height(12).supportSvg2(true).draggable(false)
-          .fillColor(this.stopState === 'armed' || this.stopState === 'failed' || this.stopHover ?
+          .colorFilter(this.stopState === 'armed' || this.stopState === 'failed' || this.stopHover ?
             $r('app.color.desktop_state_error_primary') : $r('sys.color.font_tertiary')).accessibilityLevel('no')
         if (this.stopState === 'armed') {
           Text($r('app.string.desktop_jobs_kill_confirm_action')).fontSize(Fs.MICRO).lineHeight(18)

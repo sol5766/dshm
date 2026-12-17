@@ -143,7 +143,7 @@ export function judge(src) {
     expect(problems, '主图标骨架不是 radius-xs(4) + desktop_surface_hover（OpenTargetButton.module.css:92）',
       primary, /\.borderRadius\(DESKTOP_RADIUS_XS\)\.backgroundColor\(\$r\('app\.color\.desktop_surface_hover'\)\)/);
     expect(problems, '主图标缺少 label-primary 墨色（WebUI .main color: label-primary）',
-      primary, /Image\(this\.primaryIcon\(\)\)[\s\S]*?\.fillColor\(\$r\('sys\.color\.font_primary'\)\)/);
+      primary, /Image\(this\.primaryIcon\(\)\)[\s\S]*?\.colorFilter\(\$r\('sys\.color\.font_primary'\)\)/);
     expect(problems, '主按钮非 compact 宽度档丢失（prominent auto / compact 24）',
       primary, /\.width\(this\.prominent \? 'auto' : 24\)\.height\(this\.prominent \? 36 : 24\)/);
     expect(problems, '主按钮非 compact 内距 9 回退或丢失',
@@ -179,7 +179,7 @@ export function judge(src) {
     problems.push('找不到 chevron 分支');
   } else {
     expect(problems, 'chevron 图标不是 label-secondary 墨色（WebUI .chevron color: label-secondary）',
-      chevron, /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)[\s\S]*?\.fillColor\(\$r\('sys\.color\.font_secondary'\)\)/);
+      chevron, /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)[\s\S]*?\.colorFilter\(\$r\('sys\.color\.font_secondary'\)\)/);
     expect(problems, 'chevron 非 compact 图标档位丢失（prominent 14 / compact 13）',
       chevron, /\.width\(this\.prominent \? 14 : 13\)\.height\(this\.prominent \? 14 : 13\)/);
     expect(problems, 'chevron 尺寸档丢失（width 24 / height 24|36 / padding 0）',
@@ -280,7 +280,7 @@ function selfTest(sources) {
       '.onFocus((): void => { this.mainFocused = true; this.syncTooltip(); })',
       '.onFocus((): void => { this.syncTooltip(); })')],
     ['主按钮主图标丢 label-primary 墨色', () => mutate(sources, 'button',
-      '.fillColor($r(\'sys.color.font_primary\'))\n                .supportSvg2(true)',
+      '.colorFilter($r(\'sys.color.font_primary\'))\n                  .supportSvg2(true)',
       '.supportSvg2(true)')],
     ['主按钮骨架回 radius 2', () => mutate(sources, 'button',
       '.borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r(\'app.color.desktop_surface_hover\'))',
@@ -319,7 +319,7 @@ function selfTest(sources) {
     ['chevron 左分隔线回 workspace_border', () => mutate(sources, 'button', chevronBorder,
       ".border({ width: { left: 0.5 }, color: $r('app.color.workspace_border') })")],
     ['chevron 丢 label-secondary 墨色', () => mutate(sources, 'button',
-      '.fillColor($r(\'sys.color.font_secondary\'))\n              .supportSvg2(true)',
+      '.colorFilter($r(\'sys.color.font_secondary\'))\n              .supportSvg2(true)',
       '.supportSvg2(true)')],
     ['chevron 非 compact 图标档位回退', () => mutate(sources, 'button',
       '.width(this.prominent ? 14 : 13).height(this.prominent ? 14 : 13)',

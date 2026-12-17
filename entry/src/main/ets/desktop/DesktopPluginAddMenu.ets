@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { desktopCreatorAvailability } from './DesktopAgentPresetPicker';
+import { desktopFocusBox } from './DesktopFocus';
 import type { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { actionButtonMaterial } from 'platform';
@@ -25,17 +26,18 @@ export struct DesktopPluginAddMenu {
   onCreate: () => void = (): void => {};
   @State private open: boolean = false;
   @State private hovered: boolean = false;
+  @State private moreHovered: boolean = false;
   @State private creator: DesktopPluginCreatorState = DesktopPluginCreatorState.CHECKING;
   private revision: number = 0;
   private focusTimer: number = -1;
   private keyboard: boolean = false;
-  /** 与自动化任务「新建」同款的沉浸材质（按压挤压形变 + 点光源）。 */
+  /** 与自动化任务「新建」同款的沉浸材质（按压挤压形变 + 点光源）；split 两段各自挂一份、视觉一致。 */
   private addMaterial?: SystemUiMaterial = undefined;
-  /** 整颗按钮宽度：用来把右侧 30vp 箭头命中区从「直接安装」里排掉。 */
-  @State private buttonWidth: number = 0;
+  private moreMaterial?: SystemUiMaterial = undefined;
 
   aboutToAppear(): void {
     this.addMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
+    this.moreMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
   }
 
   aboutToDisappear(): void {
@@ -144,44 +146,66 @@ export struct DesktopPluginAddMenu {
   }
 
   build() {
-    // 一整颗按钮（与自动化任务「新建」同款）：材质只挂一个节点，按压时整颗一起挤压形变；
-    // 右侧 30vp 箭头区点开「添加方式」弹层，其余区域直接安装。
-    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row({ space: 6 }) {
-        Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
-          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
-          .draggable(false).accessibilityLevel('no')
-        Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)
-          .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-        Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
-          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
-          .draggable(false).accessibilityLevel('no').margin({ left: 2 })
-      }
-    }.key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 10 })
-      .borderRadius(Radius.M)
-      // WebUI primary（Button.module.css:36-39）：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
-      // 底色兜底 + 沉浸材质（材质只在 Navigation 标题栏这类系统表面出层）。
-      .backgroundColor(this.hovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')
-        : $r('app.color.desktop_action_fill'))
-      .onHover((isHover: boolean): void => { this.hovered = isHover; })
-      .systemMaterial(this.addMaterial)
-      .enabled(this.canAdd)
-      .accessibilityText($r('app.string.desktop_plugin_install_add')).accessibilitySelected(this.open)
-      .onAreaChange((_old: Area, area: Area): void => { this.buttonWidth = Number(area.width); })
-      .onClick((event: ClickEvent): void => {
-        if (this.buttonWidth > 0 && Number(event.x) > this.buttonWidth - 30) { this.toggle(); return; }
-        this.install();
-      })
-      .onKeyEvent((event: KeyEvent): boolean => {
-        if (event.type !== KeyType.Down) { return false; }
-        if (!this.open && event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
-          this.toggle(true);
-          return true;
+    // WebUI `PluginManagerPage.tsx:93-118` + `PluginManagerPage.module.css:674-702`：`.addGroup` 内是
+    // 左主按钮 `.addPrimary` + 右 32×32 箭头钮 `.addMore`（两段都 `variant="primary"`）。
+    // 左主钮：`.addButton` 覆写 32 高 / padding 0 12 / 13 字 20 行高 / 左上+左下 radius-md(12)、右内角 0；
+    // 右箭头钮：32×32 / padding 0 / 左内角 0、右上+右下 radius-md(12)，左侧 0.5px
+    // `color-mix(label-primary-foreground 30%, transparent)` 分隔线（画在按钮主色底上，token + opacity 合成）。
+    // 点击分区由两段 Button 自然承担：左段直接安装，右段开「添加方式」弹层；两段各自保留沉浸材质。
+    Row({ space: 0 }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: 6 }) {
+          Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
+            .draggable(false).accessibilityLevel('no')
+          Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)
+            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         }
-        return false;
-      })
-      .bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight,
-        focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
-        onStateChange: (event): void => { if (!event.isVisible && this.open) { this.close(); } } })
+      }.key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 12 })
+        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })
+        // WebUI primary（Button.module.css:36-39）：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
+        // 底色兜底 + 沉浸材质（材质只在 Navigation 标题栏这类系统表面出层）。
+        .backgroundColor(this.hovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')
+          : $r('app.color.desktop_action_fill'))
+        .onHover((isHover: boolean): void => { this.hovered = isHover; })
+        .systemMaterial(this.addMaterial)
+        .enabled(this.canAdd)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_plugin_install_add'))
+        .onClick((): void => { this.install(); })
+        .hoverEffect(HoverEffect.None)
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row() {
+          Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .opacity(0.3).accessibilityLevel('no')
+          Stack() {
+            Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
+              .draggable(false).accessibilityLevel('no')
+          }.layoutWeight(1).height(32).alignContent(Alignment.Center)
+        }.width('100%').height(32)
+      }.key('desktopPluginAddMore').id('desktopPluginAddMore').width(32).height(32).padding(0)
+        .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: Radius.M, bottomRight: Radius.M })
+        .backgroundColor(this.moreHovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')
+          : $r('app.color.desktop_action_fill'))
+        .onHover((isHover: boolean): void => { this.moreHovered = isHover; })
+        .systemMaterial(this.moreMaterial)
+        .enabled(this.canAdd)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)
+        .onClick((): void => { this.toggle(); })
+        .hoverEffect(HoverEffect.None)
+        .onKeyEvent((event: KeyEvent): boolean => {
+          if (event.type !== KeyType.Down) { return false; }
+          if (!this.open && event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) {
+            this.toggle(true);
+            return true;
+          }
+          return false;
+        })
+        .bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight,
+          focusable: true, mask: false, enableArrow: false, systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
+          onStateChange: (event): void => { if (!event.isVisible && this.open) { this.close(); } } })
+    }.alignItems(VerticalAlign.Center)
   }
 }

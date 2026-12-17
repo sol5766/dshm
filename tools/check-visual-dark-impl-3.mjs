@@ -167,7 +167,7 @@ function judge(t) {
       '层级色映射与 Ruler 一致');
     need('pane', "Circle({ width: 6, height: 6 }).fill(this.levelColor(report.level)).accessibilityLevel('no')", '报告行 6px 层级圆点');
     need('pane', "fontSize(DESKTOP_TL_REPORT_TIME_FONT)", '报告行时间 .8em');
-    need('pane', "Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)\n          .fillColor($r('sys.color.font_secondary'))",
+    need('pane', "Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)\n          .colorFilter($r('sys.color.font_secondary'))",
       '报告行 14px 尾部 chevron');
     need('pane', ".constraintSize({ minHeight: 38 }).padding(0).borderRadius(Radius.M)", '报告行 minHeight 38 / r12');
     need('pane', ".borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })\n      .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),\n        right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })",
@@ -209,7 +209,7 @@ function judge(t) {
 
   // ── H. R8-4 #11-#13 / D8-20 TerminalChrome ──────────────────────────────────
   {
-    need('terminal', "Image($r('app.media.dsh_compaction_api_outline')).width(16).height(16)\n        .fillColor($r('sys.color.font_primary'))",
+    need('terminal', "Image($r('app.media.dsh_compaction_api_outline')).width(16).height(16)\n        .colorFilter($r('sys.color.font_primary'))",
       '标题图标随主题 label-primary');
     need('terminal', ".fontSize(Fs.MICRO).lineHeight(17) // token-exempt: WebUI Tag 11/17\n          .fontWeight(FontWeight.Medium)",
       '徽标 11/17/500');
@@ -219,7 +219,7 @@ function judge(t) {
     need('terminal', ".backgroundColor($r('app.color.desktop_surface_layer1')).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })",
       '重命名输入框 bg-layer-1 + border-l3');
     absent('terminal', '.flexShrink(1).height(23)', '重命名输入框不得回退 height 23');
-    need('terminal', "Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)\n        .fillColor($r('sys.color.font_tertiary'))",
+    need('terminal', "Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14)\n        .colorFilter($r('sys.color.font_tertiary'))",
       'chevron label-tertiary');
     need('terminal', ".key(this.createKey).width('100%').height('100%').padding(0).borderRadius(Radius.XL)", 'Guide 按钮铺满自适应高度');
     need('terminal', ".padding({ left: 20, right: 20, top: 14, bottom: 14 })", 'Guide 内容 14/20 内距');

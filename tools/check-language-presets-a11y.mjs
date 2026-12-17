@@ -154,7 +154,7 @@ function judge(root) {
       expectMatch(t, rel, /\.hoverEffect\(HoverEffect\.None\)\s*\n\s*\.onHover\(\(hovered: boolean\): void => \{ this\.hovered = hovered; \}\)/,
         '选择器自定义 hover（`HoverEffect.None` + onHover，对齐 `.selector:hover`）', problems);
       expectMatch(t, rel,
-        /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.fillColor\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/,
+        /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/,
         'chevron caption 色（`.chevron` / label-caption）', problems);
       expectMatch(t, rel,
         /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.TEXTUAL \}\) \{\s*\n\s*Text\(\$r\('app\.string\.action_reset'\)\)[\s\S]{0,420}?\.height\(28\)/,
@@ -288,7 +288,7 @@ function selfTest(sourceRoot) {
     {
       name: 'chevron 颜色丢失（WebUI caption）',
       fileKey: 'language',
-      mutate: (s) => s.replace(/\.fillColor\(\$r\('app\.color\.desktop_surface_label_caption'\)\)\r?\n/, ''),
+      mutate: (s) => s.replace(/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)\r?\n/, ''),
     },
     {
       name: '语言重置动作退回裸 Text.onClick',

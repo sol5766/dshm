@@ -313,9 +313,7 @@ export struct DesktopSchedulePane {
   private searchIndex?: DesktopPluginComponentSearch;
   private searchRevision: number = 0;
   @State private paneWidth: number = 0;
-  /** 「新建」整颗按钮的宽度：用来把右侧箭头的 30vp 命中区从「直接新建」里排掉。 */
-  @State private createButtonWidth: number = 0;
-  /** 「创建方式」菜单是否展开（整颗按钮共用一个菜单）。 */
+  /** 「创建方式」菜单是否展开（右箭头按钮的锚点菜单）。 */
   @State private createMenuOpen: boolean = false;
   @State private conflict: boolean = false;
   private stopCatalog?: () => void;
@@ -366,14 +364,17 @@ export struct DesktopSchedulePane {
   @State private deleteCloseHovered: boolean = false;
   @State private clearConfirmHovered: boolean = false;
   @State private createHovered: boolean = false;
+  @State private createMoreHovered: boolean = false;
   /** 最近一次已播报的列表状态（目录错误 / 搜索失败 / 空态），避免同一文案重复播报。 */
   private announcedList: string = '';
 
   private createMaterial?: SystemUiMaterial = undefined;
+  private createMoreMaterial?: SystemUiMaterial = undefined;
 
   aboutToAppear(): void {
     this.active = true;
     this.createMaterial = actionButtonMaterial($r('app.color.desktop_surface_label_primary'));
+    this.createMoreMaterial = actionButtonMaterial($r('app.color.desktop_surface_label_primary'));
     this.pendingLocation = this.requestedLocation;
     if (this.pendingLocation !== undefined) {
       this.filter = this.pendingLocation.filter ?? this.filter;
@@ -2268,41 +2269,57 @@ export struct DesktopSchedulePane {
 
   @Builder
   private CreateButtons() {
-    // 一整颗按钮，不再拆左右两段：沉浸材质的按压挤压形变作用在**整颗控件**上，
-    // 拆成两个 Button 会各形各的、接缝处很割裂。右侧箭头只是「创建方式」的命中区，
-    // 点它开菜单（bindMenu），其余部分直接新建。
-    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Row() {
+    // WebUI TaskManagerPage.tsx:289-300 + TaskManagerPage.module.css:99-116：
+    // `.createGroup` 把「新建」拆成左主按钮 + 右 32×32 箭头钮（同一主色底，中间 0.5px
+    // 30% label-primary-foreground 分隔线，对应 `.createMore` 的 border-left）。
+    // 左主钮：`.headerAction.createPrimary` = 32 高 / padding 0 12 / 13 号字 /
+    // 左上+左下 radius-md(12)、右内角 0；右箭头钮：32×32 / padding 0 / 左内角 0、右侧 radius-md(12)。
+    // 两段都保留原生沉浸材质（actionButtonMaterial 的按压挤压形变挂在各自控件上），
+    // 底色兜底 + 材质；WebUI primary：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
+    Row({ space: 0 }) {
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
-            .fillColor($r('app.color.desktop_surface_label_primary_foreground')).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_surface_label_primary_foreground')).accessibilityLevel('no')
           Text($r('app.string.desktop_schedule_creation_new')).fontSize(Fs.COMPACT)
             .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
         }
-        Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
-          .fillColor($r('app.color.desktop_surface_label_primary_foreground'))
-          .accessibilityLevel('no').margin({ left: 8 })
-      }
-    }.key('desktopScheduleNew').height(32).padding({ left: 12, right: 10 }).borderRadius(Radius.M)
-      // 底色兜底 + 材质（材质在 Navigation 标题栏这类系统表面才出层，见 build() 头注）。
-      // WebUI primary：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
-      .backgroundColor(this.createHovered ? $r('app.color.desktop_approval_primary_hover')
-        : $r('app.color.desktop_surface_label_primary'))
-      .onHover((hovered: boolean): void => { this.createHovered = hovered; })
-      .systemMaterial(this.createMaterial)
-      .enabled(!this.busy && !this.draftBusy)
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
-      .onAreaChange((_old: Area, area: Area): void => { this.createButtonWidth = Number(area.width); })
-      .accessibilityText($r('app.string.desktop_schedule_creation_new'))
-      // 整颗按钮只挂一个菜单：右侧箭头区点开「创建方式」，其余区域直接新建。
-      .bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())
-      .onClick((event: ClickEvent): void => {
-        if (this.createButtonWidth > 0 && Number(event.x) > this.createButtonWidth - 30) {
-          this.createMenuOpen = true;
-          return;
-        }
-        this.openDraft($r('app.string.desktop_schedule_creation_create_prompt'));
-      })
+      }.key('desktopScheduleNew').height(32).padding({ left: 12, right: 12 })
+        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })
+        .backgroundColor(this.createHovered ? $r('app.color.desktop_approval_primary_hover')
+          : $r('app.color.desktop_surface_label_primary'))
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => { this.createHovered = hovered; })
+        .systemMaterial(this.createMaterial)
+        .enabled(!this.busy && !this.draftBusy)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_schedule_creation_new'))
+        .onClick((): void => { this.openDraft($r('app.string.desktop_schedule_creation_create_prompt')); })
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row() {
+          // `.createMore` border-left: 0.5px solid color-mix(in srgb, label-primary-foreground 30%, transparent)。
+          // 分隔线画在右钮自己的主色底上（与 WebUI border 叠在按钮底上一致），用 token + opacity 合成 30% 透明。
+          Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))
+            .opacity(0.3).accessibilityLevel('no')
+          Stack() {
+            Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
+              .accessibilityLevel('no')
+          }.layoutWeight(1).height(32).alignContent(Alignment.Center)
+        }.width('100%').height(32)
+      }.key('desktopScheduleNewMore').width(32).height(32).padding(0)
+        .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: Radius.M, bottomRight: Radius.M })
+        .backgroundColor(this.createMoreHovered ? $r('app.color.desktop_approval_primary_hover')
+          : $r('app.color.desktop_surface_label_primary'))
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => { this.createMoreHovered = hovered; })
+        .systemMaterial(this.createMoreMaterial)
+        .enabled(!this.busy && !this.draftBusy)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .accessibilityText($r('app.string.desktop_schedule_creation_create_method'))
+        .bindMenu(this.createMenuOpen, this.CreationMenu, this.createMenuOptions())
+        .onClick((): void => { this.createMenuOpen = true; })
+    }
   }
 
   @Builder

@@ -204,7 +204,7 @@ export struct DesktopDeepSeekKeyDialog {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.revealed ? $r('app.media.dsh_secret_eye_off') : $r('app.media.dsh_secret_eye'))
               .width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
-              .fillColor(this.revealHovered ? $r('app.color.desktop_surface_label_primary') :
+              .colorFilter(this.revealHovered ? $r('app.color.desktop_surface_label_primary') :
                 $r('app.color.desktop_surface_label_secondary'))
           }.key('desktopDeepSeekKeyReveal').width(32).height(32).padding(0).borderRadius(Radius.M)
             // ModelsSection.module.css:1136-1155 `.keyToggle`：32 宽 / radius-md(12) / label-secondary，hover 换 label-primary。

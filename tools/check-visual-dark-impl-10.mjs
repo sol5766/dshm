@@ -179,7 +179,7 @@ function judge(t) {
     }
     for (const [needle, label] of [
       ["private refreshEnabled(): boolean {", '插件页刷新可用性 helper'],
-      [".key('desktopPluginRefresh').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)\n        .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '插件页头刷新 hover surface_hover'],
+      [".key('desktopPluginRefresh').height(32).padding({ left: 12, right: 12 }).borderRadius(Radius.M)\n        .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '插件页头刷新 hover surface_hover 与 addButton h32/r12/pad 12'],
       [".enabled(this.refreshEnabled())\n        .opacity(this.refreshEnabled() ? 1 : 0.4)", '插件页头刷新禁用 0.4'],
       [".onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", '插件页头刷新受控 hover'],
     ]) {

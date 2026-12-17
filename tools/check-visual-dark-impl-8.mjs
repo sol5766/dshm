@@ -170,7 +170,7 @@ function judge(t) {
         '详情标题 label-primary');
       need('jobs', "Text(this.job.detail || this.status()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))",
         '状态行 label-tertiary');
-      need('jobs', "Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true).draggable(false)\n          .fillColor($r('sys.color.font_tertiary')).accessibilityLevel('no')",
+      need('jobs', "Image($r('app.media.dsh_trace_duration_outline')).width(14).height(14).supportSvg2(true).draggable(false)\n          .colorFilter($r('sys.color.font_tertiary')).accessibilityLevel('no')",
         '时长图标 fillColor label-tertiary');
       need('jobs', "Text(this.duration()).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))",
         '时长 facts label-tertiary');

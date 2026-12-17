@@ -47,7 +47,7 @@ export struct DesktopFeedbackDialog {
           .fontColor($r('sys.color.font_primary')).key('desktopFeedbackDialogTitle')
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            .fillColor(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.closeHovered ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).key('desktopFeedbackClose')
           .backgroundColor(this.closeHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .focusBox(desktopFocusBox()).focusOnTouch(false)

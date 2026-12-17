@@ -8,6 +8,7 @@ import { getArray, getField, getNumber, getRecord, getString, randomUuid } from 
 import type { RpcResult } from 'connection';
 import { DesktopHostActions } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_RADIUS_PANEL } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
 import { DesktopTimelineRuler } from './DesktopTimelineRuler';
 import { DesktopTimelineSharedView, DesktopTimelineViewport, sameDesktopTimelineNavigation,
@@ -1024,7 +1025,7 @@ export struct DesktopTimelinePane {
         if (task.children > 0) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
-              .fillColor($r('sys.color.font_secondary'))
+              .colorFilter($r('sys.color.font_secondary'))
               .rotate({ angle: this.isFolded(task.id) ? 0 : 90 }).accessibilityLevel('no')
           }.width(20).height(28).padding(0).key('desktopTimelineFold-' + task.id)
             .focusOnTouch(false).focusBox(desktopFocusBox())
@@ -1037,7 +1038,7 @@ export struct DesktopTimelinePane {
           Stack({ alignContent: Alignment.Center }) {
             if (task.status === 'done') {
               Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
-                .fillColor(this.taskDotColor(task.status)).accessibilityLevel('no')
+                .colorFilter(this.taskDotColor(task.status)).accessibilityLevel('no')
             } else {
               Row().width(6).height(6).borderRadius(Radius.PILL)
                 .border({ width: 1, color: this.taskDotColor(task.status) })
@@ -1461,7 +1462,9 @@ export struct DesktopTimelinePane {
       const id = await prompt.openCustomDialog({ builder: (): void => { this.TransferContent(owner, version, removal); },
         width: this.dialogWidth(420), alignment: DialogAlignment.Center, autoCancel: true, systemMaterial: material,
         backgroundColor: material === undefined ? $r('app.color.workspace_panel') : undefined,
-        cornerRadius: 22, onWillDismiss: (action): void => { if (!this.transferBusy) { action.dismiss(); } },
+        // WebUI TreeTransfer.tsx（import/remove 共用）渲染在 primitives Modal 内 → Modal.module.css
+        // `.dialog{ border-radius: var(--dsw-radius-panel) }` = 28。
+        cornerRadius: DESKTOP_RADIUS_PANEL, onWillDismiss: (action): void => { if (!this.transferBusy) { action.dismiss(); } },
         onDidDisappear: (): void => {
           if (version === this.transferVersion) {
             this.transferDialog = -1;
@@ -1656,7 +1659,7 @@ export struct DesktopTimelinePane {
         Text(desktopTimelineDuration(report.end - report.start)).fontSize(DESKTOP_TL_REPORT_TIME_FONT)
           .lineHeight(DESKTOP_TL_REPORT_TIME_LINE).fontColor($r('sys.color.font_secondary'))
         Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
-          .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
+          .colorFilter($r('sys.color.font_secondary')).accessibilityLevel('no')
       }.width('100%').padding({ left: 10, right: 10, top: 8, bottom: 8 })
     }.width('100%').constraintSize({ minHeight: 38 }).padding(0).borderRadius(Radius.M).key(key).id(key)
       // R14 R-04/P-07：hover 改为按钮自身换底色（与 WebUI .timeline-report-link:hover 等价），
@@ -1798,7 +1801,7 @@ export struct DesktopTimelinePane {
     Row({ space: 8 }) {
       Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_browser_chevron_left_outline')).width(18).height(18).supportSvg2(true)
-          .fillColor(this.hoveredDetailBack ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          .colorFilter(this.hoveredDetailBack ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
           .accessibilityLevel('no')
       }.key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).width(30).height(30).padding(5)
         .margin({ left: -6 }).borderRadius(Radius.M)
@@ -1855,7 +1858,7 @@ export struct DesktopTimelinePane {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Row({ space: 4 }) {
                 Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
-                  .fillColor(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                  .colorFilter(this.hoveredSubReports ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
                   .rotate({ angle: this.subReportsOpen ? 90 : 0 }).accessibilityLevel('no')
                 Text($r('app.string.desktop_visual_followup_r12_timeline_child_reports_count', report.children.length))
                   .fontSize(Fs.SECONDARY).fontColor(this.hoveredSubReports ? $r('sys.color.font_primary') :

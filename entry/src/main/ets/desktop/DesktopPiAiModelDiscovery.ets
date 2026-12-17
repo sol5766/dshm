@@ -114,7 +114,7 @@ export struct DesktopPiAiModelDiscovery {
   private blockedDescription(): string {
     const label = this.blockedLabel();
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? '';
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
   }
 
   private localized(resource: Resource): string {
@@ -134,7 +134,7 @@ export struct DesktopPiAiModelDiscovery {
   private probeErrorText(): string {
     const value = this.probeError;
     if (typeof value === 'string') { return value; }
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value) ?? '';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value.id) ?? '';
   }
 
   /** ModelsSection 探测错误（role=alert）：错误文本变化时播报一次，以文本为键去重。 */

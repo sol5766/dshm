@@ -165,7 +165,7 @@ export struct SettingsPresets {
   private presetLabel(row: AgentPresetRow): string {
     const label = desktopAgentPresetName(row.id, row.name || undefined);
     return typeof label === 'string' ? label :
-      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label) ?? row.id;
+      this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? row.id;
   }
 
   private viewerFailed(problem: string = ''): void {
@@ -583,7 +583,7 @@ export struct SettingsPresets {
           // 写 bg-layer-1，按任务口径用同档 hover 底 `desktop_surface_hover`）+ 墨色 label-primary。
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_preset_browse')).width(16).height(16).supportSvg2(true)
-              .fillColor(this.browseHoverId === p.id ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+              .colorFilter(this.browseHoverId === p.id ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
               .draggable(false).accessibilityLevel('no')
           }.key('desktopPresetView-' + p.id).id('desktopPresetView-' + p.id)
             .width(28).height(28).borderRadius(Radius.S).padding(6)

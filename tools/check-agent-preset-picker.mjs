@@ -157,7 +157,7 @@ export function judge(texts) {
   const chevAt = chain.indexOf('dsh_queue_chevron_down_outline');
   const chev = chevAt < 0 ? '' : chain.slice(chevAt, chevAt + 260);
   req(/\.width\(14\)\.height\(14\)/.test(chev), 'chevron 尺寸应为 14×14');
-  req(/\.fillColor\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(chev),
+  req(/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(chev),
     'chevron 需使用 label-caption（desktop_surface_label_caption）');
 
   // ── 状态 / 颜色 ──────────────────────────────────────────────
@@ -253,7 +253,7 @@ if (process.argv.includes('--self-test')) {
     [PICKER, rep(PICKER, "$r('app.color.desktop_surface_label_primary')", "$r('sys.color.font_secondary')"), /主文字色应为 label-primary/],
     [PICKER, rep(PICKER, "$r('app.color.desktop_surface_label_tertiary')", "$r('sys.color.font_tertiary')"), /禁用色应为弱化档/],
     [PICKER, rep(PICKER, '.fontColor(this.captionColor($$.disabled))', '.fontColor(this.captionColor(false))'), /按禁用态取色/],
-    [PICKER, rep(PICKER, ".fillColor($r('app.color.desktop_surface_label_caption'))", ".fillColor($r('sys.color.font_tertiary'))"), /chevron 需使用 label-caption/],
+    [PICKER, rep(PICKER, ".colorFilter($r('app.color.desktop_surface_label_caption'))", ".colorFilter($r('sys.color.font_tertiary'))"), /chevron 需使用 label-caption/],
     [PICKER, rep(PICKER, ".dsh_queue_chevron_down_outline')).width(14).height(14)", ".dsh_queue_chevron_down_outline')).width(12).height(12)"), /chevron 尺寸应为 14×14/],
     [PICKER, rep(PICKER, '@State private hovered: boolean = false;\n', ''), /hovered 状态/],
     [PICKER, rep(PICKER, 'this.hovered = hovered && !this.pickerDisabled();', 'this.hovered = hovered;'), /onHover 受控状态/],

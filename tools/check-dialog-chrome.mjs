@@ -231,10 +231,10 @@ export function judge(texts) {
         || !bg.includes('Color.Transparent')) {
         problems.push(`✗ ${name}：关闭钮背景须在 desktop_surface_hover / Color.Transparent 间随 closeHovered 切换`);
       }
-      const icon = argOf(chain, 'fillColor');
+      const icon = argOf(chain, 'colorFilter');
       if (icon === null || !icon.includes('closeHovered') || !icon.includes('sys.color.font_primary')
         || !icon.includes('sys.color.font_secondary')) {
-        problems.push(`✗ ${name}：关闭图标 fillColor 须在 font_primary / font_secondary 间随 closeHovered 切换`);
+        problems.push(`✗ ${name}：关闭图标 colorFilter 须在 font_primary / font_secondary 间随 closeHovered 切换`);
       }
       if (!chain.includes(`.accessibilityText(${spec.closeA11y})`)) {
         problems.push(`✗ ${name}：关闭钮无障碍名称被改动（期望 ${spec.closeA11y}）`);
@@ -301,7 +301,7 @@ if (process.argv.includes('--self-test')) {
     [removal, rep(removal, '.enabled(!this.pending)', '.enabled(true)'), /可用性判断/],
     [removal, rep(removal, 'AccessibilityRoleType.DIALOG', 'AccessibilityRoleType.ALERT_DIALOG'), /ALERT_DIALOG/],
     [removal, rep(removal, '.borderRadius(Radius.S)', '.borderRadius(Radius.M)'), /borderRadius|radius-sm/],
-    [log, rep(log, '$r(\'sys.color.font_primary\') : $r(\'sys.color.font_secondary\')', '$r(\'sys.color.font_primary\') : $r(\'sys.color.font_primary\')'), /fillColor/],
+    [log, rep(log, '$r(\'sys.color.font_primary\') : $r(\'sys.color.font_secondary\')', '$r(\'sys.color.font_primary\') : $r(\'sys.color.font_primary\')'), /colorFilter/],
     [log, rep(log, '.accessibilityText(this.title())', '.accessibilityText(this.description())'), /DIALOG/],
     [log, rep(log, '.onClick((): void => { this.onClose(this.sessionId); })', '.onClick(): void => {}'), /点击回调/],
     [folder, rep(folder, '.width(28).height(28)', '.width(32).height(32)'), /28×28/],

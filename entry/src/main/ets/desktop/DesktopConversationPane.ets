@@ -2258,7 +2258,7 @@ export struct DesktopConversationPane {
 
   private sessionPanelCountLabel(label: Resource, count: number, numeric: boolean = false): string {
     if (count === 0) { return ''; }
-    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label, numeric ? count : String(count)) ?? '';
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id, numeric ? count : String(count)) ?? '';
   }
 
   private sessionPanelProgress(id: DesktopSessionPanelSectionId): string {
@@ -2283,7 +2283,7 @@ export struct DesktopConversationPane {
   }
 
   private sessionPanelGripDescription(id: DesktopSessionPanelSectionId): Resource {
-    const label = this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.sessionPanelSectionLabel(id)) ?? '';
+    const label = this.getUIContext().getHostContext()?.resourceManager.getStringSync(this.sessionPanelSectionLabel(id).id) ?? '';
     return $r('app.string.desktop_session_panel_reorder_section', label);
   }
 
@@ -5250,7 +5250,7 @@ export struct DesktopConversationPane {
           Row({ space: 8 }) {
             Image($r('app.media.dsh_permission_warning_outline')).width(18).height(18)
               .margin({ top: 3 }).supportSvg2(true).draggable(false)
-              .fillColor($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
+              .colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')
             Text(this.conversationCopy.confirmDisableTeam).fontSize(Fs.TITLE_S).lineHeight(TEAM_DIALOG_TITLE_LINE)
               .fontWeight(FontWeight.Medium).layoutWeight(1)
           }.layoutWeight(1).alignItems(VerticalAlign.Top)
@@ -7117,7 +7117,7 @@ export struct DesktopConversationPane {
                     Image(this.primaryStops() ? $r('app.media.dsh_composer_stop') : $r('app.media.dsh_composer_send'))
                       .width(16).height(16).draggable(false).accessibilityLevel('no')
                       // WebUI InputBar.module.css:392-408 `.primary` 图标恒为 label-on-color（白），禁用态由整钮 opacity .4 淡化。
-                      .fillColor($r('sys.color.font_on_primary'))
+                      .colorFilter($r('sys.color.font_on_primary'))
                   }
                 }
                 .key('desktopComposerSubmit').width(32).height(32)
@@ -7257,7 +7257,7 @@ export struct DesktopConversationPane {
     const count = this.scheduleTaskIds.length;
     if (count <= 0) { return ''; }
     const title = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
-      $r('app.string.desktop_schedule_session_tasks'), count);
+      $r('app.string.desktop_schedule_session_tasks').id, count);
     return title ?? '';
   }
 
@@ -7425,7 +7425,7 @@ export struct DesktopConversationPane {
             .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.sidebar_toggle')).width(16).height(16).rotate({ angle: 180 })
-              .fillColor($r('app.color.desktop_surface_label_secondary'))
+              .colorFilter($r('app.color.desktop_surface_label_secondary'))
           }.key('desktopToggleRightDock').width(28).height(28).padding(0).focusOnTouch(false)
             .focusBox(desktopFocusBox())
             .accessibilityText(this.rightDockOpen ? this.conversationCopy.collapseRightDock :

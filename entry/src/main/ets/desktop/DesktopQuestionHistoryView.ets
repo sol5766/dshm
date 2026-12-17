@@ -96,7 +96,7 @@ export struct DesktopQuestionHistoryView {
     action: () => void, description: string = '') {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(icon).width(size).height(size).supportSvg2(true).draggable(false)
-        .fillColor($r('sys.color.font_secondary')).accessibilityLevel('no')
+        .colorFilter($r('sys.color.font_secondary')).accessibilityLevel('no')
     }.key(id).width(28).height(28).padding(0).borderRadius(7).backgroundColor(Color.Transparent)
       .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label).accessibilityDescription(description).enabled(enabled).onClick(action).hoverEffect(HoverEffect.Auto)
   }

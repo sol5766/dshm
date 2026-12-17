@@ -79,7 +79,7 @@ export struct DesktopPlanModeChip {
           Image(!this.locked && !this.leaving && (this.hovered || this.focused) ?
             $r('app.media.dsh_plan_mode_close') : $r('app.media.dsh_plan_mode_icon'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .fillColor($r('app.color.desktop_state_business_primary'))
+            .colorFilter($r('app.color.desktop_state_business_primary'))
           // `.chip` 行高 20px（PlanModeControl.module.css:22），13/20/500；
           // 前景 state-business-primary，底色 state-business-tertiary 实底（PlanModeControl.module.css:18-34）。
           Text($r('app.string.desktop_plan_mode_label')).fontSize(Fs.COMPACT)

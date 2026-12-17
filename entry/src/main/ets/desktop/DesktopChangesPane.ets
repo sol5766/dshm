@@ -596,7 +596,7 @@ export struct DesktopChangesPane {
         Row({ space: 2 }) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_right_split_pane')).width(15).height(15).supportSvg2(true)
-              .fillColor(this.toolHovered('split') && this.diff?.allowSplit === true ?
+              .colorFilter(this.toolHovered('split') && this.diff?.allowSplit === true ?
                 $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
               .rotate({ angle: this.split ? 0 : 90 })
               .draggable(false).accessibilityLevel('no')
@@ -618,7 +618,7 @@ export struct DesktopChangesPane {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.wrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
               .width(15).height(15).supportSvg2(true)
-              .fillColor(this.toolHovered('wrap') ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              .colorFilter(this.toolHovered('wrap') ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
               .draggable(false).accessibilityLevel('no')
           }
           .key('desktopDiffWrap').width(28).height(28).padding(6).borderRadius(Radius.S)
@@ -635,7 +635,7 @@ export struct DesktopChangesPane {
           if (this.selectedFile() !== undefined) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_cordis_inspect_outline')).width(15).height(15).supportSvg2(true)
-                .fillColor(this.toolHovered('openFile') ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .colorFilter(this.toolHovered('openFile') ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
                 .draggable(false).accessibilityLevel('no')
             }
             .id('desktopReviewOpenFile').width(28).height(28).padding(6).borderRadius(Radius.S)
@@ -653,7 +653,7 @@ export struct DesktopChangesPane {
           this.FileOpenButton(this.fileOpenTarget())
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
-              .fillColor(this.toolHovered('close') ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+              .colorFilter(this.toolHovered('close') ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
               .draggable(false).accessibilityLevel('no')
           }.width(28).height(28).padding(6).borderRadius(Radius.S)
             .backgroundColor(this.toolHovered('close') ? $r('app.color.desktop_surface_hover') : Color.Transparent)

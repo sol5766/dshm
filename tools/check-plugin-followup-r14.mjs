@@ -94,10 +94,10 @@ export function verifyAll(s) {
     has(s.pane, 'private restartReasonLabel(reason: string): Resource | undefined {') &&
     has(s.pane, "case 'no-hmr': return $r('app.string.desktop_plugin_maintenance_restart_reason_no_hmr');") &&
     has(s.pane, "case 'module-comparison': return $r('app.string.desktop_plugin_maintenance_restart_reason_module_comparison');") &&
-    has(s.pane, "resources.getStringSync($r('app.string.desktop_plugin_maintenance_restart_notice'))") &&
+    has(s.pane, "resources.getStringSync($r('app.string.desktop_plugin_maintenance_restart_notice').id)") &&
     has(s.pane, 'this.restartStatusText(this.maintenance.restartReason)') &&
     has(s.base.desktop_plugin_maintenance_restart_notice, '%1$s') &&
-    has(s.pane, "const reasonText = label !== undefined ? resources.getStringSync(label) : '';") &&
+    has(s.pane, "const reasonText = label !== undefined ? resources.getStringSync(label.id) : '';") &&
     !has(s.pane, "$r('app.string.desktop_plugin_maintenance_restart')"));
 
   // ---------- R13-PL-04 Cordis 运行中版本注记 ----------

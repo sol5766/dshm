@@ -91,8 +91,8 @@ export const EXCEPTIONS = [
   },
   {
     file: 'entry/src/main/ets/desktop/DesktopFileCodePreview.ets',
-    label: 'CodeCard `.action` 为 radius-sm 8（CodeCard.module.css:56-68）',
-    includes: ['.key(\'desktopFileCodeCopy\').width(28).height(28).padding(0).borderRadius(Radius.S)'],
+    label: 'CodeCard `.action` 为 24×24 容器 + radius-sm 8（CodeCard.module.css:56-64）',
+    includes: ['.key(\'desktopFileCodeCopy\').width(24).height(24).padding(0).borderRadius(Radius.S)'],
     excludes: ['Radius.XS'],
   },
   {
@@ -319,6 +319,12 @@ function selfTest(real) {
   mZoom.files[zoomKey] = mZoom.files[zoomKey]
     .replace('.borderRadius(Radius.S)', '.borderRadius(Radius.XS)');
   expectFail('缩放钮 sm→xs 回退判红', mZoom, /DesktopDocumentZoomControls\.ets/);
+
+  const mCopy = cloneReal(real);
+  const codeKey = 'entry/src/main/ets/desktop/DesktopFileCodePreview.ets';
+  mCopy.files[codeKey] = mCopy.files[codeKey]
+    .replace(".key('desktopFileCodeCopy').width(24).height(24)", ".key('desktopFileCodeCopy').width(28).height(28)");
+  expectFail('文件预览复制钮回 28×28 判红', mCopy, /DesktopFileCodePreview\.ets/);
 
   const mExtra = cloneReal(real);
   const actionCardKey = 'entry/src/main/ets/desktop/DesktopActionCardPane.ets';
