@@ -1170,7 +1170,7 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 
 ### 2026-12-17 第 19 轮（续一百零五）：R18 残差、虚拟化与 9 路并发清收
 
-- **基线**：`codex/arkts-ui` @ `ad726342`（R18 后）。用户要求继续并由豆包 CLI 多并发（峰值 10）；本轮共 12 路：R19-1/2 实现、R19-3/4 只读审计、R20 A–M 收口（见下）。
+- **基线**：`codex/arkts-ui` @ `ad726342`（R18 后）。用户要求继续并由豆包 CLI 多并发（峰值 10）；本轮共 17 路（R19 4 路：2 实现 + 2 只读审计；R20 13 路：A–M，见下）。
 - **R19 实现**：Profile 设置 NavCell `14/22/400`（h40/r12/pad9 16 9 12）、SettingsPane 分段 tab `13/20/500`、Workspace 展开搜索 36 高 header 包裹（消除列表上移 4vp）；插件 refresh/add split 的 aria/键盘在 R19-2 收口，Cordis 文字动作胶囊对齐 WebUI（11/18、secondary、0.5 border-l3、pad 2 8、999）并补 Schedule split 右箭头真实 toggle/accessibilitySelected/DPAD_DOWN。新增 `check-settings-typography-r19`、`check-cordis-schedule-r19`。
 - **审计输入**：R19-3 视觉审计（无阻断，8 项 R18-2 之外残差：Schedule 推荐卡/CordisCard 查看钮/模型添加框/取消钮/Cordis 折叠行/插件重试钮/Timeline 讨论开关/QuestionHistory 图标）与 R19-4 a11y/perf（8 项：探针重复朗读、5 条 ArkWeb 槽位、writeNote 无播报、plugin refresh 无播报、隐藏设置预检 1Hz、AddMenu/Schedule group/aria、Cordis 焦点环、node-lane 待决策）。
 - **R20 实现（豆包并发）**：A 插件探针退出 Tab/读屏并卸载重复 WebView；B `writeNote` 播报与设置预检 READY 停轮询/卸载；C AddMenu/Cordis/PluginManagerSlot 焦点环与 group/aria；D Schedule `List+LazyForEach` 虚拟化 + group 语义；E Timeline 任务树/子报告 `List+LazyForEach` 与稳定 key；J R19 视觉残差 4 个文件（推荐卡/CordisCard/AddModel/QuestionHistory）；K phone/tablet 3 处 `getStringSync` 改 `.id` 并扩展 R18 gate 到三壳；L phone 6 语补 3 个 profile 引用键并扩 parity-4。9 个新门禁由 R20-M 登记。
