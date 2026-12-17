@@ -61,10 +61,11 @@ import { DesktopSettingsDomainSlot, DesktopSettingsDomainRegistry, DesktopDomain
   desktopDomainSectionId, desktopDomainSlotHas, desktopDomainSlotSignature }
   from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
+import { decodeSurfaceDomainRows } from '../desktop/DesktopSurfaceCache';
 import { PLUGIN_SECTION_ID_PREFIX, PLUGIN_SECTIONS_VERSION_PREFIX, desktopPluginSectionId }
   from '../desktop/DesktopPluginSections';
-import { parseSettingsSurfacePoolCommand, settingsSurfacePoolOwnerToken, settingsSurfacePoolParkedForOwner }
-  from '../desktop/DesktopSettingsSurfacePool';
+import { parseSettingsSurfacePoolCommand, settingsSurfacePoolOwnerToken, settingsSurfacePoolParkedForOwner,
+  SETTINGS_SURFACE_POOL_PARKED_KEY } from '../desktop/DesktopSettingsSurfacePool';
 import type { DesktopSettingsSurfacePoolCommand } from '../desktop/DesktopSettingsSurfacePool';
 import { SettingsPluginFields, desktopPluginFieldGroups } from './SettingsPluginFields';
 import type { DesktopPluginFieldGroup } from './SettingsPluginFields';
@@ -360,8 +361,22 @@ export struct SettingsPane {
   private pluginSurfaceVisited: boolean = false;
   /** R27-1：共享设置面已交出可用域注册表（C 覆盖独立预检面 B）。 */
   @State private sharedDomainRegistryLive: boolean = false;
+  /** R29-3 P1：C 挂载实例代次（每次挂载 / 重建 C 递增）与域注册表结论所属实例代次。 */
+  private sharedProbeInstanceSerial: number = 0;
+  private sharedDomainRegistrySerial: number = -1;
   /** R27-1：共享设置面缺域注册表 / 已确认不可用 / 超时未回：放行独立预检面 B 兜底。 */
   @State private sharedDomainRegistryMissing: boolean = false;
+  /**
+   * R29-1（T5）：工作台按清单 rev+release 校验并写入的域注册表镜像（AppStorage 双键）。
+   * covered=true 且解码成功 ⇒ 直接复用原生注册表并覆盖 B（首开 / 冷启不挂 1vp 隐藏预检整页）。
+   * covered=false 或空串 ⇒ 未知，照旧走 R27-1 C 覆盖 / B 兜底。
+   */
+  @StorageProp('dshSurfaceDomainMirror') @Watch('onSurfaceDomainMirror') private surfaceDomainMirror: string = '';
+  @StorageProp('dshSurfaceDomainMirrorCovered') @Watch('onSurfaceDomainMirror')
+  private surfaceDomainMirrorCovered: boolean = false;
+  /** R29-1：镜像是否已应用到原生注册表 + 应用时的内容签名（插件 / 分区 / 目录一变自动失效）。 */
+  private surfaceDomainMirrorApplied: boolean = false;
+  private surfaceDomainMirrorSignature: string = '';
   /** R27-1：共享设置面即时补拍信号（不重载整页；仅在 C 覆盖域预检时递增）。 */
   @State private sharedProbeRefreshToken: number = 0;
   /** R27-1：共享设置面缺域注册表的收口定时器（-1 = 空闲）。 */
@@ -578,6 +593,8 @@ export struct SettingsPane {
    * 组件销毁时必须清掉定时器。
    */
   private requestDomainRefresh(): void {
+    // R29-1：域镜像到达（或面板重建后首次请求）先复用已校验缓存，覆盖 B 不挂隐藏探针。
+    this.applySurfaceDomainMirror();
     // R25-2：分区切换（@Watch('onSectionChanged') → 这里）、可见性恢复、首屏 onAppear 都会走到这里；
     // 放在隐藏早退之前，隐藏期间换到第三方分区也能把常驻面的惰性闩置真（只置真不复位）。
     this.notePluginSectionSelected(this.section);
@@ -733,6 +750,8 @@ export struct SettingsPane {
     // R26-1：用户 / 导航真值真正进入插件分区——停掉空闲预热定时器，清掉预热撤销；已预热
     // 过的面直接转可见并下发 presetSection（不新建第二个 surface、不重复导航）。
     this.pluginSurfaceVisited = true;
+    // R29-3 P1：撤销中 / 尚未挂载时进入插件分区会新建 C 实例，递增实例代次使旧域注册表结论失效。
+    if (this.pluginPrewarmSuspended || !this.pluginSurfaceMounted) { this.sharedProbeInstanceSerial++; }
     this.cancelPluginSurfacePrewarm();
     this.clearPluginPrewarmSuspension();
     if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
@@ -797,6 +816,8 @@ export struct SettingsPane {
       }
       // 隐藏态挂载（Visibility.None + hiddenProbeSurface + 外层命中 / 读屏隔离）：
       // 只提前开始加载，不占布局、不参与命中、不进 Tab / 读屏、不执行可见页滚动。
+      // R29-3 P1：每次（重新）挂载 C 递增实例代次，复挂时据此识别 C 是否仍为原实例。
+      this.sharedProbeInstanceSerial++;
       this.pluginPrewarmSuspended = false;
       if (!this.pluginSurfaceMounted) { this.pluginSurfaceMounted = true; }
       // R27-1：共享设置面挂载即向工作台登记在场；若承担域预检则开始收口计时。
@@ -852,6 +873,13 @@ export struct SettingsPane {
     return settingsSurfacePoolParkedForOwner(this.poolSignal, this.settingsPoolOwner());
   }
 
+  /** R29-3 P1：停放实时判据（含刚发布、@Watch 尚未送达的 AppStorage 停放信号），避免关闭保活窗口内误撤销 C。 */
+  private settingsSurfacePoolParkingNow(): boolean {
+    if (this.poolParkedNow()) { return true; }
+    const signal: string | undefined = AppStorage.get<string>(SETTINGS_SURFACE_POOL_PARKED_KEY);
+    return signal !== undefined && settingsSurfacePoolParkedForOwner(signal, this.settingsPoolOwner());
+  }
+
   /** R28-1：同步停放状态并执行停放 / 恢复的停表与补登记。 */
   private syncSettingsPoolSignal(): void {
     const parked: boolean = this.poolParkedNow();
@@ -897,6 +925,41 @@ export struct SettingsPane {
     this.onSelectSection(command.section);
   }
 
+  /** R29-1：域镜像是否已按当前内容签名应用到原生注册表（权威且未过期）。 */
+  private surfaceDomainMirrorCoversDomainRegistry(): boolean {
+    return this.pluginCompatible && this.surfaceDomainMirrorCovered &&
+      this.surfaceDomainMirrorApplied && this.surfaceDomainMirrorSignature === this.domainRegistrySignature();
+  }
+
+  /** R29-1：镜像 @Watch（covered / 内容变化时重新应用；covered=false 只撤覆盖标记，保留已画注册表）。 */
+  private onSurfaceDomainMirror(): void {
+    this.applySurfaceDomainMirror();
+  }
+
+  /**
+   * R29-1：把工作台校验过的域注册表镜像转成原生注册表并收口闸门（与 C 回传同一口径）。
+   * 幂等：同一签名已应用则跳过；镜像不可解码 / 未覆盖 / 零第三方直接返回（照旧 C/B 兜底）。
+   */
+  private applySurfaceDomainMirror(): void {
+    if (!this.pluginCompatible || !this.surfaceDomainMirrorCovered) { return; }
+    const signature: string = this.domainRegistrySignature();
+    if (this.surfaceDomainMirrorApplied && this.surfaceDomainMirrorSignature === signature) { return; }
+    const rows: DesktopNativeDomainRegistrySlot[] | undefined = decodeSurfaceDomainRows(this.surfaceDomainMirror);
+    if (rows === undefined) { return; }
+    const converted: DesktopSettingsDomainRegistration[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row: DesktopNativeDomainRegistrySlot = rows[i];
+      converted.push({ slot: row.slot, count: row.count, keys: row.keys.slice() });
+    }
+    this.surfaceDomainMirrorApplied = true;
+    this.surfaceDomainMirrorSignature = signature;
+    this.sharedDomainRegistryMissing = false;
+    this.cancelSharedDomainFallback();
+    this.applyDomainRegistrations(converted);
+    this.domainGate.beginProbe(signature);
+    this.onDomainProbeSettled(true, converted);
+  }
+
   /**
    * R27-1：共享设置面（C）能否覆盖独立域预检面（B）。
    * C 已挂载或已在空闲预热队列 / 满足预热条件时都不挂 B（首开只起一份整页）；
@@ -907,6 +970,8 @@ export struct SettingsPane {
     if (!this.desktopShortcuts) { return false; }
     if (this.desktopPluginSurfaceUrl.length === 0) { return false; }
     if (this.sharedDomainRegistryMissing) { return false; }
+    // R29-1：工作台按 rev+release 校验的域镜像覆盖当前签名 ⇒ B 不挂（首开稳态隐藏整页 0）。
+    if (this.surfaceDomainMirrorCoversDomainRegistry()) { return true; }
     if (this.pluginSurfaceMounted && !this.pluginPrewarmSuspended) { return true; }
     if (this.pluginPrewarmTimer >= 0 || this.canPrewarmPluginSurface() ||
       this.canPrewarmSharedSettingsSurface()) { return true; }
@@ -915,6 +980,8 @@ export struct SettingsPane {
 
   /** R27-1：按宿主 / 在场状态去重向工作台登记 / 撤销共享设置面在场；在场期间排域预检收口计时。 */
   private syncSharedSettingsProbePresence(): void {
+    // R29-3 P1：复挂 / 恢复服务前先核对域注册表结论是否仍属当前 C 实例。
+    this.reconcileSharedDomainRegistryInstance();
     const host: string = this.desktopPluginSurfaceUrl;
     const active: boolean = this.sharedSettingsProbeServing() && host.length > 0;
     if (this.sharedProbePresenceActive && (this.sharedProbePresenceHost !== host || !active)) {
@@ -932,6 +999,18 @@ export struct SettingsPane {
       this.sharedProbePresenceHost = host;
     }
     this.scheduleSharedDomainFallback();
+  }
+
+  /**
+   * R29-3 P1：若 C 已非原实例（曾被撤销 / 卸载后新建），清 sharedDomainRegistryLive 并在 C 在场时重新 arm 12s 兜底，
+   * 避免旧实例遗留的域注册表结论继续压制独立预检面 B。
+   */
+  private reconcileSharedDomainRegistryInstance(): void {
+    if (!this.sharedDomainRegistryLive) { return; }
+    if (this.sharedDomainRegistrySerial === this.sharedProbeInstanceSerial) { return; }
+    this.sharedDomainRegistryLive = false;
+    this.sharedDomainRegistrySerial = -1;
+    this.cancelSharedDomainFallback();
   }
 
   /** R27-1：共享设置面在场后开始域预检收口计时（已有可用注册表 / 已判定缺失时不重复排）。 */
@@ -968,9 +1047,13 @@ export struct SettingsPane {
     this.sharedProbePresenceHost = '';
     // R28-1：保活池停放（关闭后暖实例保留）时保留 C 已给出的域注册表结论，复用重开不再等 12s 兜底；
     // 真销毁（信号未停放）照旧复位，重开走 R27-1 首开序列。
+    // R29-3 P1：用实时停放判据（含 @Watch 尚未送达的停放信号）保护关闭保活路径上的同一 C 结论。
     if (!this.poolParkedNow()) {
-      this.sharedDomainRegistryLive = false;
-      this.sharedDomainRegistryMissing = false;
+      if (!this.settingsSurfacePoolParkingNow()) {
+        this.sharedDomainRegistryLive = false;
+        this.sharedDomainRegistrySerial = -1;
+        this.sharedDomainRegistryMissing = false;
+      }
     }
   }
 
@@ -988,6 +1071,7 @@ export struct SettingsPane {
       return;
     }
     this.sharedDomainRegistryLive = true;
+    this.sharedDomainRegistrySerial = this.sharedProbeInstanceSerial;
     this.sharedDomainRegistryMissing = false;
     this.cancelSharedDomainFallback();
     const converted: DesktopSettingsDomainRegistration[] = [];
@@ -1009,6 +1093,9 @@ export struct SettingsPane {
     if (!this.pluginSurfaceMounted) { return; }
     if (this.pluginSurfaceVisited) { return; }
     if (this.pluginSectionActive()) { return; }
+    // R29-3 P1：工作台保活池停放（关闭保活）期间不撤销未访问的预热 C：保留同一 C / ArkWeb 实例，
+    // 45s 内复用重开不再新建整页；真销毁（未停放）照旧撤销。
+    if (this.settingsSurfacePoolParkingNow()) { return; }
     if (!this.pluginPrewarmSuspended) { this.pluginPrewarmSuspended = true; }
     this.syncSharedSettingsProbePresence();
   }
@@ -1038,6 +1125,8 @@ export struct SettingsPane {
       this.cancelSharedDomainFallback();
       this.sharedDomainRegistryLive = false;
       this.sharedDomainRegistryMissing = false;
+      this.surfaceDomainMirrorApplied = false;
+      this.surfaceDomainMirrorSignature = '';
       this.domainGate.reset();
       const empty: DesktopSettingsDomainRegistration[] = [];
       this.domainRegistrations = empty;

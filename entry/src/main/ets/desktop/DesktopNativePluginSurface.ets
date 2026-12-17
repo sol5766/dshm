@@ -1050,6 +1050,22 @@ const DOMAIN_REGISTRY_MAX_KEYS: number = 64;
 const DOMAIN_REGISTRY_MAX_KEY_CHARS: number = 256;
 const DOMAIN_REGISTRY_MAX_COUNT: number = 1024;
 
+/**
+ * R29-1：SURF 权威快照（一次 consume 内采齐的净化快照）。
+ * 既有 onSections / onSidebarSlots / ... 对内部旧值去重，A/P 是新建隐藏实例时初值为空也未必触发；
+ * 刷新轮改用本结构作为"这一拍真实看到了什么"的权威供数。`domainRegistry === null` 表示这次快照
+ * 没有宣告域注册表就绪（或模式不是设置），轮次因此不完整、不写缓存。
+ */
+export interface DesktopSurfaceProbeReport {
+  /** 'settings' | 'shell-slots' */
+  mode: string;
+  sections: DesktopNativePluginSection[];
+  sidebarSlots: string[];
+  sidebarPanelSlots: DesktopNativeSidebarPanelSlot[];
+  forgeReview: boolean;
+  domainRegistry: DesktopNativeDomainRegistrySlot[] | null;
+}
+
 /** composer-seats 单槽读数：ready=false 即该槽回退原生控件（其余槽不受影响）。 */
 export interface DesktopNativeSeatSnapshot {
   id: string;
@@ -2066,6 +2082,8 @@ export interface DesktopSettingsSharedProbeSink {
   onSidebarPanelSlots: (panels: DesktopNativeSidebarPanelSlot[]) => void;
   onForgeReview: (registered: boolean) => void;
   onPresence: (hostUrl: string, active: boolean) => void;
+  /** R29-1：共享设置面（C）的权威快照（刷新轮在设置已开时由在场 C 供数）。 */
+  onProbeSnapshot: (report: DesktopSurfaceProbeReport) => void;
 }
 let desktopSettingsSharedProbeSink: DesktopSettingsSharedProbeSink | undefined = undefined;
 
@@ -2108,6 +2126,13 @@ export function reportDesktopSettingsSharedForgeReview(hostUrl: string, register
 export function reportDesktopSettingsSharedPresence(hostUrl: string, active: boolean): void {
   const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedProbeSink;
   if (sink !== undefined && hostUrl.length > 0) { sink.onPresence(hostUrl, active); }
+}
+
+/** R29-1：共享设置面（C）权威快照转发（同 hostUrl 逐字匹配守卫；未登记 / 宿主不符丢弃）。 */
+export function reportDesktopSettingsSharedProbeSnapshot(hostUrl: string,
+  report: DesktopSurfaceProbeReport): void {
+  const sink: DesktopSettingsSharedProbeSink | undefined = desktopSettingsSharedSink(hostUrl);
+  if (sink !== undefined) { sink.onProbeSnapshot(report); }
 }
 
 @Component
@@ -2198,6 +2223,9 @@ export struct DesktopNativePluginSurface {
   /** R27-1：共享设置面回报域注册表摘要（只读槽 id / 项数 / key）。 */
   onDomainRegistry: (rows: DesktopNativeDomainRegistrySlot[], available: boolean) => void =
     (_rows: DesktopNativeDomainRegistrySlot[], _available: boolean): void => {};
+  /** R29-1：SURF 权威快照（刷新轮供数；不替代既有去重回调，只增一条只读通道）。 */
+  onProbeSnapshot: (report: DesktopSurfaceProbeReport) => void =
+    (_report: DesktopSurfaceProbeReport): void => {};
   /** 右侧坞形态归属的原生会话；由宿主按**当前**会话传入，切会话即重载，不沿用旧值。 */
   @Prop @Watch('sessionChanged') sessionId: string = '';
   /**
@@ -5794,6 +5822,7 @@ export struct DesktopNativePluginSurface {
         this.sections = snapshot.sections;
         this.onShellSlots(this.sections);
       }
+      if (this.onProbeSnapshot !== undefined) { this.reportSurfaceProbeSnapshot(this.shellSurfaceProbeReport(snapshot)); }
       this.consumeInspector(text);
       return;
     }
@@ -5816,6 +5845,10 @@ export struct DesktopNativePluginSurface {
       if (surfaceMode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
         this.reportForgeReview(snapshot.forgeReview);
         if (this.sharedSettingsProbe === true && snapshot.ready) { this.reportDomainRegistry(snapshot); }
+        // R29-1：设置模式就绪快照 → 工作台刷新轮权威供数（先走完既有回调，再发快照）。
+        if (snapshot.ready && this.onProbeSnapshot !== undefined) {
+          this.reportSurfaceProbeSnapshot(this.settingsSurfaceProbeReport(snapshot));
+        }
       }
     }
     // 主区 cordis 定向：目标插件的客户端半包还没注册它的面板 ⇒ 页面报这一条。
@@ -6211,6 +6244,48 @@ export struct DesktopNativePluginSurface {
     }
     if (this.nativeMenuMode() && this.inlineActionMenuMode() && !this.inlineMenuActionConsumed) {
       this.emitInlineMenuRows(snapshot.menuItems);
+    }
+  }
+
+  /**
+   * R29-1：设置模式权威快照（数组浅拷贝；只含净化后的白名单字段，不含窗口 / 凭据 / 用户数据）。
+   * `domainRegistry: null` = 页面这次没有宣告域注册表就绪（轮次不完整、不写缓存）。
+   */
+  private settingsSurfaceProbeReport(snapshot: DesktopNativePluginSnapshot): DesktopSurfaceProbeReport {
+    const rows: DesktopNativeDomainRegistrySlot[] = [];
+    if (snapshot.domainRegistryAvailable) {
+      for (let i = 0; i < snapshot.domainRegistry.length; i++) {
+        const row: DesktopNativeDomainRegistrySlot = snapshot.domainRegistry[i];
+        rows.push({ slot: row.slot, count: row.count, keys: row.keys.slice() });
+      }
+    }
+    return {
+      mode: DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS,
+      sections: snapshot.sections.slice(),
+      sidebarSlots: snapshot.sidebarSlots.slice(),
+      sidebarPanelSlots: snapshot.sidebarPanelSlots.slice(),
+      forgeReview: snapshot.forgeReview,
+      domainRegistry: snapshot.domainRegistryAvailable ? rows : null
+    };
+  }
+
+  /** R29-1：整壳槽聚合探针权威快照（只含九个模式名清单；无域 / 侧栏 / 面板贡献）。 */
+  private shellSurfaceProbeReport(snapshot: DesktopNativePluginSnapshot): DesktopSurfaceProbeReport {
+    return {
+      mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS,
+      sections: snapshot.sections.slice(),
+      sidebarSlots: [],
+      sidebarPanelSlots: [],
+      forgeReview: false,
+      domainRegistry: null
+    };
+  }
+
+  /** R29-1：权威快照只增一条只读通道；在场共享设置面（C）经桥接再转发给工作台。 */
+  private reportSurfaceProbeSnapshot(report: DesktopSurfaceProbeReport): void {
+    this.onProbeSnapshot(report);
+    if (report.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS && this.sharedSettingsProbe === true) {
+      reportDesktopSettingsSharedProbeSnapshot(this.launchUrl, report);
     }
   }
 

@@ -19,7 +19,8 @@ import type { RpcResult } from 'connection';
 import { FILE_UPLOAD_ENDPOINT, SESSION_CANCEL_ENDPOINT, SESSION_FORK_ENDPOINT, SESSION_PAGE_ENDPOINT, SESSION_PROMPT_ENDPOINT,
   SESSION_RENAME_ENDPOINT, SESSION_STATUS_MARK_ENDPOINT,
   WORKSPACE_ARCHIVE_SESSION_ENDPOINT, WORKSPACE_DELETE_ENDPOINT, WORKSPACE_PIN_SESSION_ENDPOINT,
-  WORKSPACE_RENAME_ENDPOINT, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT, WORKSPACE_UNPIN_SESSION_ENDPOINT } from 'dshcompat';
+  WORKSPACE_RENAME_ENDPOINT, WORKSPACE_UNARCHIVE_SESSION_ENDPOINT, WORKSPACE_UNPIN_SESSION_ENDPOINT,
+  SURFACE_MANIFEST_ENDPOINT } from 'dshcompat';
 import type { DesktopInteraction, DesktopQuestionAnswer } from '../desktop/DesktopInteractions';
 import { observeDesktopApprovalKeyRelease } from '../desktop/DesktopApprovalKeyFence';
 import { localDesktopQuestionDrafts } from '../desktop/DesktopQuestionDrafts';
@@ -68,7 +69,8 @@ import { DesktopHostActions, desktopHostItems, desktopHostProblem } from '../des
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativeSidebarPanelSlot } from '../desktop/DesktopNativePluginSurface';
-import type { DesktopSettingsSharedProbeSink } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopSettingsSharedProbeSink, DesktopSurfaceProbeReport,
+  DesktopNativeDomainRegistrySlot } from '../desktop/DesktopNativePluginSurface';
 import { registerDesktopSettingsSharedProbeSink,
   unregisterDesktopSettingsSharedProbeSink } from '../desktop/DesktopNativePluginSurface';
 import { desktopSidebarPanelFactorySlot, desktopSidebarPanelId,
@@ -186,7 +188,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAI
   DESKTOP_NATIVE_PLUGIN_MODE_CONTEXT_MENU_BUTTON,
   DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER,
   DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_TOAST_CONTENT,
-  DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS,
+  DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS, DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS,
   DESKTOP_NATIVE_PLUGIN_MODE_HERO_OPTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS,
   DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG,
@@ -244,6 +246,14 @@ import { DesktopDirectWorkspaceLease, DesktopDirectWorkspaceEpoch,
 import { readDesktopLastPage, saveDesktopLastPage } from '../desktop/DesktopLastPage';
 import { readDesktopPluginSections, saveDesktopPluginSections, encodeDesktopPluginSections }
   from '../desktop/DesktopPluginSections';
+import { parseDesktopSurfaceManifest, SURFACE_MANIFEST_RETRY_DELAY_MS, SURFACE_MANIFEST_TIMEOUT_MS,
+  SURFACE_REFRESH_TIMEOUT_MS, surfaceManifestRevPrefix } from '../desktop/DesktopSurfaceManifest';
+import type { DesktopSurfaceManifest } from '../desktop/DesktopSurfaceManifest';
+import { clearDesktopSurfaceCache, encodeSurfaceDomainRows, filterSurfaceDomainRows,
+  filterSurfaceSections, filterSurfaceShellModes, filterSurfaceSidebarPanels, filterSurfaceSidebarSlots,
+  readDesktopSurfaceCache, saveDesktopSurfaceCache, surfaceCacheRecordMatches, SURFACE_ROUND_SETTLE_MS }
+  from '../desktop/DesktopSurfaceCache';
+import type { DesktopSurfaceCacheRecord } from '../desktop/DesktopSurfaceCache';
 import { DESKTOP_RESUME_GROUP_LIMIT, DESKTOP_RESUME_MESSAGE_CHARS, DESKTOP_RESUME_MESSAGE_LIMIT,
   DESKTOP_RESUME_SESSION_LIMIT, DESKTOP_RESUME_TITLE_CHARS, desktopWorkspaceResumeSession,
   desktopWorkspaceResumeText } from '../desktop/DesktopWorkspaceResumeModel';
@@ -1197,6 +1207,33 @@ struct DesktopWorkspace {
   @State private compatibleClientPlugins: boolean = false;
   /** 清单查询代数：换宿主 / 新查询作废旧读数，避免慢响应把旧结论写回来。 */
   private compatibleClientPluginsGeneration: number = 0;
+  /**
+   * R29-1（M2）：表面清单 rev+release 缓存状态机。
+   * · surfaceCacheValidated=true ⇒ 本宿主已按清单 rev+release 校验过（命中缓存 / 完成一轮刷新 / 零第三方）：
+   *   稳态下隐藏整页探针（A 自举目录面、P 整壳探针与 inspector）一律不挂 → 隐藏整页 0；
+   * · surfaceManifestKnown=false ⇒ 宿主无清单 RPC（旧宿主 / 超时 / 坏载荷）：完整保留 R25-7 / R27-1 旧路径，不写缓存。
+   */
+  @State private surfaceCacheValidated: boolean = false;
+  private surfaceManifestKnown: boolean = false;
+  private surfaceManifestHasThirdParty: boolean = false;
+  /** 清单 clientEntries 含官方实验 inspector → P 保留预检（不因缓存命中摘掉检查器）。 */
+  private surfaceManifestHasInspector: boolean = false;
+  private surfaceManifestRev: string = '';
+  private surfaceReleaseKey: string = '';
+  /** 内存中的本次缓存记录（诊断 / 覆盖重写）。 */
+  private surfaceCacheRecord: DesktopSurfaceCacheRecord | undefined = undefined;
+  /** 刷新轮：roundId>0 表示一轮刷新进行中（未命中后恰好一轮）。 */
+  private surfaceRoundId: number = 0;
+  private surfaceRoundSettings: DesktopSurfaceProbeReport | undefined = undefined;
+  private surfaceRoundShell: DesktopSurfaceProbeReport | undefined = undefined;
+  private surfaceRoundSettleTimer: number = -1;
+  private surfaceRoundDeadlineTimer: number = -1;
+  /** 清单不可用后的一次性延迟重试（每条 refresh 链最多 1 次）。 */
+  private surfaceManifestRetryTimer: number = -1;
+  private surfaceManifestRetryUsed: boolean = false;
+  /** 域注册表镜像（与 AppStorage 双键同值；covered=false = 未知 / 失效）。 */
+  private surfaceDomainMirror: string = '';
+  private surfaceDomainMirrorCovered: boolean = false;
   @StorageProp('dshHostBootError') @Watch('onDirectWorkspaceHostError') private hostError: string = '';
   @LocalStorageLink('dshDesktopWorkspaceActive') private active: boolean = false;
   @LocalStorageLink('dshDesktopWorkspaceId') private workspaceId: string = '';
@@ -2167,6 +2204,9 @@ struct DesktopWorkspace {
     // R27-1：页面销毁前注销共享设置面桥接收器并取消首开兜底定时器。
     this.releaseSettingsSharedProbeSink();
     this.releaseShellInspector(false);
+    // R29-1：页面销毁清掉刷新轮 / 清单重试定时器（不留回调改已销毁页面状态）。
+    this.cancelSurfaceRound();
+    this.cancelSurfaceManifestRetry();
     // R28-1：页面销毁即释放设置保活池暖实例并摘掉内存压力监听（不留僵尸 WebView / 定时器 / 回调）。
     this.releaseSettingsSurfacePool('destroy');
     this.detachSettingsSurfacePoolMemoryGuard();
@@ -2269,6 +2309,9 @@ struct DesktopWorkspace {
 
   onPageHide(): void {
     this.releaseShellInspector(false);
+    // R29-1：页面进入后台停掉刷新轮定时器（回前台 onPageShow → refresh 按清单 rev 决定是否补一轮）。
+    this.cancelSurfaceRound();
+    this.cancelSurfaceManifestRetry();
     // R28-1：页面进入后台即释放设置保活池暖实例（后台不保活；回前台重开走正常首开 / R26-1 预热）。
     this.releaseSettingsSurfacePool('background');
     if (this.sidebarRowContext !== undefined && this.sidebarInlineMenuSerial === this.sidebarRowContext.serial) {
@@ -2514,6 +2557,9 @@ struct DesktopWorkspace {
       onForgeReview: (registered: boolean): void => { this.acceptSettingsSharedProbeForgeReview(registered); },
       onPresence: (hostUrl: string, active: boolean): void => {
         this.acceptSettingsSharedProbePresence(hostUrl, active);
+      },
+      onProbeSnapshot: (report: DesktopSurfaceProbeReport): void => {
+        this.acceptSettingsSharedProbeSnapshot(report);
       }
     };
     this.settingsSharedProbeSink = sink;
@@ -2557,6 +2603,12 @@ struct DesktopWorkspace {
     this.noteSettingsSharedProbeReported();
     this.forgeReviewRegistered = registered;
     if (!registered && this.panel === 'forge-review') { this.panel = 'session'; }
+  }
+
+  /** R29-1：共享设置面（C）的权威快照（刷新轮在设置已开时由在场 C 供数；同时刷新域镜像）。 */
+  private acceptSettingsSharedProbeSnapshot(report: DesktopSurfaceProbeReport): void {
+    this.noteSettingsSharedProbeReported();
+    this.acceptSurfaceProbeSnapshot(report);
   }
 
   /**
@@ -2769,6 +2821,13 @@ struct DesktopWorkspace {
     if (this.sidebarSlotHits.length > 0) { this.sidebarSlotHits = []; }
     if (this.sidebarPanelSlots.length > 0) { this.sidebarPanelSlots = []; }
     this.releaseShellInspector(false);
+    // R29-1：零第三方（启发式或清单权威）清缓存与域镜像、停刷新轮。
+    this.cancelSurfaceRound();
+    this.cancelSurfaceManifestRetry();
+    this.surfaceCacheRecord = undefined;
+    clearDesktopSurfaceCache(this.surfaceCacheContext());
+    this.clearSurfaceDomainMirror();
+    if (!this.surfaceManifestKnown) { this.surfaceCacheValidated = true; }
   }
 
   /** R25-7：换宿主时作废旧读数；新宿主在 onPluginManagerChanged（onReady）时重查。 */
@@ -2779,24 +2838,375 @@ struct DesktopWorkspace {
     this.endSettingsSharedProbeWindow();
     // R28-1：零第三方 / 换宿主复位时旧读数作废，暖实例一并释放（零第三方不保活）。
     this.releaseSettingsSurfacePool('zero-thirdparty');
+    // R29-1：换宿主 / 稳态复位：清单缓存、域镜像、刷新轮与重试一律作废（旧宿主结论绝不粘到新宿主）。
+    this.resetSurfaceCacheState();
   }
 
   /**
-   * R25-7：按需查一次真实 bundle 清单（单次宿主 RPC，不新增任何整页 WebView）。
-   * 清单失败 / 旧宿主保守放行；插件启停走 onPluginManagerChanged → 本方法重查并恢复表面。
+   * R25-7 / R29-1：按需查一次真实清单（单次宿主 RPC，不新增任何整页 WebView）。
+   *
+   * R29-1 起优先读 `dshmSurface/manifest`（rev+release 命中缓存 ⇒ 一次刷新都不做、隐藏整页 0）；
+   * 清单 RPC 失败 / 超时（2s）/ 双层 ok 不全 / 字段缺失 / schema 不符 / 旧宿主无该端点 ⇒ 走内联
+   * `legacy`（原 R25-7 `pluginManager/listBundles` 启发式，失败保守放行 true），并保留 R27-1 探针，
+   * 绝不把失败载荷里的 `hasThirdPartyClient:false` 当真零第三方，也不写缓存。
    */
   private refreshCompatibleClientPlugins(): void {
     const data = this.data;
     const host = this.hostUrl;
     if (data === undefined || host.length === 0) { return; }
     const generation: number = ++this.compatibleClientPluginsGeneration;
-    data.actions.call('pluginManager/listBundles').then((result: RpcResult): void => {
-      if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
-      this.acceptCompatibleClientPlugins(result.ok ? this.compatibleClientPluginsFrom(result) : true);
+    let settled: boolean = false;
+    const legacy = (): void => {
+      data.actions.call('pluginManager/listBundles').then((result: RpcResult): void => {
+        if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
+        this.acceptCompatibleClientPlugins(result.ok ? this.compatibleClientPluginsFrom(result) : true);
+        this.acceptLegacySurfaceFallback();
+      }).catch((): void => {
+        if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
+        this.acceptCompatibleClientPlugins(true);
+        this.acceptLegacySurfaceFallback();
+      });
+    };
+    // 单次清单 RPC 软超时：旧宿主 404 悬挂 / 卡死时不干等，直接落回旧启发式。
+    const timeout = setTimeout((): void => {
+      if (settled || generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) {
+        return;
+      }
+      settled = true;
+      legacy();
+    }, SURFACE_MANIFEST_TIMEOUT_MS);
+    data.actions.call(SURFACE_MANIFEST_ENDPOINT).then((manifestResult: RpcResult): void => {
+      if (settled || generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      const manifest: DesktopSurfaceManifest | undefined = parseDesktopSurfaceManifest(manifestResult);
+      if (manifest === undefined) { legacy(); return; }
+      this.acceptSurfaceManifest(manifest, generation, host);
     }).catch((): void => {
-      if (generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) { return; }
-      this.acceptCompatibleClientPlugins(true);
+      if (settled || generation !== this.compatibleClientPluginsGeneration || this.data !== data || this.hostUrl !== host) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      legacy();
     });
+  }
+
+  // ─────────────── R29-1（M2）：清单命中 / 刷新轮 / 缓存失效状态机 ───────────────
+
+  /** 缓存 / 域镜像归属键：与插件分区目录同一宿主口径（本机直连用 startupLocalOrigin 兜底）。 */
+  private surfaceCacheHostKey(): string {
+    return this.pluginSectionsHostKey();
+  }
+
+  private surfaceCacheContext(): common.Context | undefined {
+    return this.getUIContext().getHostContext();
+  }
+
+  /** 稳态抑制：清单已知且已按 rev+release 校验 / 零第三方 / 本轮已收口 ⇒ 隐藏整页探针不挂。 */
+  private surfaceProbeSuppressed(): boolean {
+    return this.surfaceManifestKnown && this.surfaceCacheValidated;
+  }
+
+  /** A（冷启 / 设置自举目录面）抑制：设置打开时仍按 R27-1 由 C 覆盖 / 兜底窗口决定，不抑制。 */
+  private surfaceBootstrapSuppressed(): boolean {
+    if (this.settingsOpen) { return false; }
+    return this.surfaceProbeSuppressed();
+  }
+
+  /** P（整壳槽探针 / 实验 inspector）抑制：清单 clientEntries 含官方 inspector 时保留预检。 */
+  private surfaceShellProbeSuppressed(): boolean {
+    if (!this.surfaceProbeSuppressed()) { return false; }
+    return !this.surfaceManifestHasInspector;
+  }
+
+  /** 域注册表镜像写入（编码后 ≤8192 的单行串；covered=true 表示权威可信）。 */
+  private mirrorSurfaceDomainRows(rows: DesktopNativeDomainRegistrySlot[]): void {
+    const encoded: string = encodeSurfaceDomainRows(rows);
+    this.surfaceDomainMirror = encoded;
+    this.surfaceDomainMirrorCovered = true;
+    AppStorage.setOrCreate<string>('dshSurfaceDomainMirror', encoded);
+    AppStorage.setOrCreate<boolean>('dshSurfaceDomainMirrorCovered', true);
+  }
+
+  /** 域注册表镜像失效（零第三方 / 换宿主 / rev 变化 / 清缓存）。 */
+  private clearSurfaceDomainMirror(): void {
+    if (this.surfaceDomainMirror.length === 0 && !this.surfaceDomainMirrorCovered) { return; }
+    this.surfaceDomainMirror = '';
+    this.surfaceDomainMirrorCovered = false;
+    AppStorage.setOrCreate<string>('dshSurfaceDomainMirror', '');
+    AppStorage.setOrCreate<boolean>('dshSurfaceDomainMirrorCovered', false);
+  }
+
+  private cancelSurfaceRoundTimers(): void {
+    if (this.surfaceRoundSettleTimer !== -1) {
+      clearTimeout(this.surfaceRoundSettleTimer);
+      this.surfaceRoundSettleTimer = -1;
+    }
+    if (this.surfaceRoundDeadlineTimer !== -1) {
+      clearTimeout(this.surfaceRoundDeadlineTimer);
+      this.surfaceRoundDeadlineTimer = -1;
+    }
+  }
+
+  private cancelSurfaceRound(): void {
+    this.cancelSurfaceRoundTimers();
+    this.surfaceRoundId = 0;
+    this.surfaceRoundSettings = undefined;
+    this.surfaceRoundShell = undefined;
+  }
+
+  private cancelSurfaceManifestRetry(): void {
+    if (this.surfaceManifestRetryTimer !== -1) {
+      clearTimeout(this.surfaceManifestRetryTimer);
+      this.surfaceManifestRetryTimer = -1;
+    }
+  }
+
+  /** 换宿主 / 复位：清单结论、缓存、域镜像、刷新轮与重试全部作废。 */
+  private resetSurfaceCacheState(): void {
+    this.cancelSurfaceRound();
+    this.cancelSurfaceManifestRetry();
+    this.surfaceManifestRetryUsed = false;
+    this.surfaceManifestKnown = false;
+    this.surfaceManifestHasThirdParty = false;
+    this.surfaceManifestHasInspector = false;
+    this.surfaceManifestRev = '';
+    this.surfaceReleaseKey = '';
+    this.surfaceCacheRecord = undefined;
+    this.surfaceCacheValidated = false;
+    clearDesktopSurfaceCache(this.surfaceCacheContext());
+    this.clearSurfaceDomainMirror();
+  }
+
+  /** 插件启停 / 升级 / 安装（非首连 onReady）：rev 未必变，主动作废缓存并允许下一拍重探一轮。 */
+  private invalidateSurfaceCacheForPluginChange(): void {
+    this.cancelSurfaceRound();
+    this.cancelSurfaceManifestRetry();
+    this.surfaceManifestRetryUsed = false;
+    this.surfaceCacheRecord = undefined;
+    this.surfaceCacheValidated = false;
+    clearDesktopSurfaceCache(this.surfaceCacheContext());
+    this.clearSurfaceDomainMirror();
+  }
+
+  /** 诊断日志：只输出状态名、rev 前 8 位与计数（绝不打印载荷 / url / 凭据）。 */
+  private logSurfaceState(state: string): void {
+    hilog.info(0x0D5A, 'DshSurfaceCache', 'state=%{public}s rev=%{public}s manifest=%{public}d validated=%{public}d',
+      state, surfaceManifestRevPrefix(this.surfaceManifestRev), this.surfaceManifestKnown ? 1 : 0,
+      this.surfaceCacheValidated ? 1 : 0);
+  }
+
+  /**
+   * R29-1：清单 RPC 不可用（超时 / 异常 / 双层 ok 不全 / 字段缺失 / schema 不符 / 旧宿主）：
+   * 完全落回 R25-7 旧启发式 + R27-1 探针；清缓存与域镜像、不写缓存；1500ms 后最多重试一次。
+   */
+  private acceptLegacySurfaceFallback(): void {
+    this.surfaceManifestKnown = false;
+    this.surfaceManifestHasThirdParty = false;
+    this.surfaceManifestHasInspector = false;
+    this.surfaceManifestRev = '';
+    this.surfaceReleaseKey = '';
+    this.cancelSurfaceRound();
+    this.surfaceCacheRecord = undefined;
+    clearDesktopSurfaceCache(this.surfaceCacheContext());
+    this.clearSurfaceDomainMirror();
+    this.surfaceCacheValidated = false;
+    if (!this.surfaceManifestRetryUsed) {
+      this.surfaceManifestRetryUsed = true;
+      this.cancelSurfaceManifestRetry();
+      this.surfaceManifestRetryTimer = setTimeout((): void => {
+        this.surfaceManifestRetryTimer = -1;
+        if (this.data === undefined || this.hostUrl.length === 0 || this.surfaceManifestKnown) { return; }
+        this.refreshCompatibleClientPlugins();
+      }, SURFACE_MANIFEST_RETRY_DELAY_MS);
+    }
+    this.logSurfaceState('fallback-legacy');
+  }
+
+  /**
+   * R29-1：清单成功解析（result.ok && payload.ok 已由 parseDesktopSurfaceManifest 验证）。
+   * · 权威零第三方 ⇒ 清缓存 / 清镜像 / 停探针（R25-7 硬门禁）；
+   * · 有第三方 ⇒ 读当前宿主缓存，rev+release 一致且记录齐备（含域行）⇒ 命中：应用状态、不挂 A/P；
+   *   否则作废旧缓存并开一轮刷新（A + P 各一次，收口后写缓存并关闭探针闸门）。
+   */
+  private acceptSurfaceManifest(manifest: DesktopSurfaceManifest, generation: number, host: string): void {
+    if (generation !== this.compatibleClientPluginsGeneration || this.hostUrl !== host) { return; }
+    this.surfaceManifestKnown = true;
+    this.surfaceManifestRetryUsed = false;
+    this.cancelSurfaceManifestRetry();
+    this.surfaceManifestHasThirdParty = manifest.hasThirdPartyClient;
+    this.surfaceManifestHasInspector = manifest.hasInspectorEntry;
+    const changed: boolean = this.surfaceManifestRev !== manifest.rev || this.surfaceReleaseKey !== manifest.releaseKey;
+    if (changed) { this.clearSurfaceDomainMirror(); }
+    this.surfaceManifestRev = manifest.rev;
+    this.surfaceReleaseKey = manifest.releaseKey;
+    if (!manifest.hasThirdPartyClient) {
+      this.acceptCompatibleClientPlugins(false);
+      this.cancelSurfaceRound();
+      this.surfaceCacheRecord = undefined;
+      clearDesktopSurfaceCache(this.surfaceCacheContext());
+      this.clearSurfaceDomainMirror();
+      this.surfaceCacheValidated = true;
+      this.logSurfaceState('manifest-zero');
+      return;
+    }
+    this.acceptCompatibleClientPlugins(true);
+    const hostKey: string = this.surfaceCacheHostKey();
+    const cached: DesktopSurfaceCacheRecord | undefined = readDesktopSurfaceCache(this.surfaceCacheContext(), hostKey);
+    if (cached !== undefined && cached.domainRows !== null &&
+      surfaceCacheRecordMatches(cached, hostKey, manifest.rev, manifest.releaseKey)) {
+      this.surfaceCacheRecord = cached;
+      this.applySurfaceCacheRecord(cached);
+      this.cancelSurfaceRound();
+      this.surfaceCacheValidated = true;
+      this.logSurfaceState('cache-hit');
+      return;
+    }
+    if (cached !== undefined || hostKey.length === 0) { clearDesktopSurfaceCache(this.surfaceCacheContext()); }
+    this.surfaceCacheRecord = undefined;
+    this.startSurfaceRound();
+  }
+
+  /** 开一轮刷新（每次未命中 / 失效只此一轮）：A 与 P 各探一次，12s 硬超时收口。 */
+  private startSurfaceRound(): void {
+    this.cancelSurfaceRound();
+    this.cancelSurfaceManifestRetry();
+    const round: number = ++this.surfaceRoundId;
+    this.surfaceRoundSettings = undefined;
+    this.surfaceRoundShell = undefined;
+    this.surfaceCacheValidated = false;
+    // 开放一次自举目录面 A（仍受 R25-7 零第三方 / R27-1 共享设置面覆盖闸门约束）。
+    this.pluginCatalogBootstrapDone = false;
+    if (this.pluginBootstrapArmedOnce) { this.pluginCatalogBootstrapArmed = true; }
+    this.surfaceRoundDeadlineTimer = setTimeout((): void => {
+      this.surfaceRoundDeadlineTimer = -1;
+      if (round !== this.surfaceRoundId) { return; }
+      this.finalizeSurfaceRound(true);
+    }, SURFACE_REFRESH_TIMEOUT_MS);
+    this.logSurfaceState('round-start');
+  }
+
+  /**
+   * STR7 权威快照接收（A / P 的 onProbeSnapshot 与 C 的 bridge 都汇到这里）。
+   * · 设置模式：域注册表镜像随手刷新；刷新轮内记为 settings 份。
+   * · 整壳槽模式：刷新轮内记为 shell 份。
+   */
+  private acceptSurfaceProbeSnapshot(report: DesktopSurfaceProbeReport): void {
+    if (report.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
+      if (report.domainRegistry !== null) { this.mirrorSurfaceDomainRows(report.domainRegistry); }
+      if (this.surfaceRoundId > 0) {
+        this.surfaceRoundSettings = report;
+        this.noteSurfaceRoundProgress();
+      }
+      return;
+    }
+    if (report.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS && this.surfaceRoundId > 0) {
+      this.surfaceRoundShell = report;
+      this.noteSurfaceRoundProgress();
+    }
+  }
+
+  /** 两份快照齐备（且域注册表就绪）后，静默 settle 窗口再收口，给慢插件补一拍的机会。 */
+  private noteSurfaceRoundProgress(): void {
+    const round: number = this.surfaceRoundId;
+    if (round <= 0 || this.surfaceRoundSettleTimer !== -1) { return; }
+    const settings: DesktopSurfaceProbeReport | undefined = this.surfaceRoundSettings;
+    const shell: DesktopSurfaceProbeReport | undefined = this.surfaceRoundShell;
+    if (settings === undefined || shell === undefined || settings.domainRegistry === null) { return; }
+    this.surfaceRoundSettleTimer = setTimeout((): void => {
+      this.surfaceRoundSettleTimer = -1;
+      if (round !== this.surfaceRoundId) { return; }
+      this.finalizeSurfaceRound(false);
+    }, SURFACE_ROUND_SETTLE_MS);
+  }
+
+  private surfaceShellModesOf(rows: DesktopNativePluginSection[]): string[] {
+    const modes: string[] = [];
+    for (let i = 0; i < rows.length; i++) { modes.push(rows[i].id); }
+    return filterSurfaceShellModes(modes);
+  }
+
+  /**
+   * 刷新轮收口：应用已收到的权威快照；齐备才写缓存（记录含域行），超时 / 不完整无写。
+   * 无论是否写缓存都关闭探针闸门（surfaceCacheValidated=true）⇒ 一次刷新后回到隐藏整页 0。
+   */
+  private finalizeSurfaceRound(timedOut: boolean): void {
+    const round: number = this.surfaceRoundId;
+    if (round === 0) { return; }
+    const settings: DesktopSurfaceProbeReport | undefined = this.surfaceRoundSettings;
+    const shell: DesktopSurfaceProbeReport | undefined = this.surfaceRoundShell;
+    const complete: boolean = !timedOut && settings !== undefined && shell !== undefined &&
+      settings.domainRegistry !== null;
+    this.cancelSurfaceRoundTimers();
+    this.surfaceRoundId = 0;
+    this.surfaceRoundSettings = undefined;
+    this.surfaceRoundShell = undefined;
+    if (settings !== undefined) { this.applySurfaceSettingsReport(settings); }
+    if (shell !== undefined) { this.applySurfaceShellReport(shell); }
+    if (complete && settings !== undefined && shell !== undefined && settings.domainRegistry !== null) {
+      const domainRows: DesktopNativeDomainRegistrySlot[] = filterSurfaceDomainRows(settings.domainRegistry);
+      const record: DesktopSurfaceCacheRecord = {
+        host: this.surfaceCacheHostKey(),
+        rev: this.surfaceManifestRev,
+        release: this.surfaceReleaseKey,
+        savedAt: Date.now(),
+        sections: filterSurfaceSections(settings.sections),
+        sidebarSlots: filterSurfaceSidebarSlots(settings.sidebarSlots),
+        sidebarPanelSlots: filterSurfaceSidebarPanels(settings.sidebarPanelSlots),
+        forgeReview: settings.forgeReview === true,
+        shellSlotModes: this.surfaceShellModesOf(shell.sections),
+        domainRows: domainRows
+      };
+      this.surfaceCacheRecord = record;
+      const persistedDomain: boolean = saveDesktopSurfaceCache(this.surfaceCacheContext(), record);
+      if (persistedDomain) { this.mirrorSurfaceDomainRows(domainRows); }
+      this.surfaceCacheValidated = true;
+      this.logSurfaceState('round-complete');
+      return;
+    }
+    this.surfaceCacheValidated = true;
+    this.logSurfaceState(timedOut ? 'round-timeout' : 'round-partial');
+  }
+
+  /** 把设置模式权威快照写回原生状态（与既有去重回调同口径，幂等）。 */
+  private applySurfaceSettingsReport(report: DesktopSurfaceProbeReport): void {
+    this.acceptBootstrapPluginSections(report.sections);
+    this.acceptSidebarSlots(report.sidebarSlots);
+    this.acceptSidebarPanelSlots(report.sidebarPanelSlots);
+    this.forgeReviewRegistered = report.forgeReview;
+    if (!report.forgeReview && this.panel === 'forge-review') { this.panel = 'session'; }
+    if (report.domainRegistry !== null) { this.mirrorSurfaceDomainRows(report.domainRegistry); }
+  }
+
+  /** 把整壳槽模式权威快照写回原生状态（只放行九个白名单模式）。 */
+  private applySurfaceShellReport(report: DesktopSurfaceProbeReport): void {
+    this.acceptShellSlotModes(report.sections);
+  }
+
+  /** 缓存命中：把 rev+release 校验过的记录直接写回原生状态与域镜像（不挂任何隐藏整页）。 */
+  private applySurfaceCacheRecord(record: DesktopSurfaceCacheRecord): void {
+    this.acceptBootstrapPluginSections(record.sections);
+    this.acceptSidebarSlots(record.sidebarSlots);
+    this.acceptSidebarPanelSlots(record.sidebarPanelSlots);
+    this.forgeReviewRegistered = record.forgeReview;
+    if (!record.forgeReview && this.panel === 'forge-review') { this.panel = 'session'; }
+    const shellRows: DesktopNativePluginSection[] = [];
+    for (let i = 0; i < record.shellSlotModes.length; i++) {
+      const mode: string = record.shellSlotModes[i];
+      shellRows.push({ id: mode, label: mode });
+    }
+    this.acceptShellSlotModes(shellRows);
+    if (record.domainRows !== null) { this.mirrorSurfaceDomainRows(record.domainRows); }
+  }
+
+  /** 设置关闭后：本轮未完成且清单已知有第三方时补开一轮（P 只在设置关闭时挂载）。 */
+  private resumeSurfaceRefreshIfNeeded(): void {
+    if (this.surfaceRoundId > 0 || this.surfaceCacheValidated) { return; }
+    if (!this.surfaceManifestKnown || !this.surfaceManifestHasThirdParty) { return; }
+    this.startSurfaceRound();
   }
 
   private onHostChanged(): void {
@@ -3145,6 +3555,8 @@ struct DesktopWorkspace {
     const data = this.data;
     data.onPluginManagerChanged = (): void => {
       if (this.pageActive && this.data === data) {
+        // 首次回调来自已认证连接的 onReady（保留缓存命中机会）；之后才是真正的插件启停 / 升级 / 安装。
+        const firstReady: boolean = !this.skinHostConnected;
         // 首次回调来自已认证连接的 onReady。只预热不可命中的皮肤层，交互继续等待列表就绪。
         if (this.skinHostConnected && (!this.pageVisible || this.panel !== 'session')) {
           this.invalidateSkinCache();
@@ -3154,6 +3566,8 @@ struct DesktopWorkspace {
         // R28-1：插件启停 / 升级 / 安装：推进插件代次并立即释放设置保活池暖实例（旧目录 / 旧插件会话不跨代复用）。
         this.settingsPoolPluginRevision++;
         this.releaseSettingsSurfacePool('plugin-change');
+        // R29-1：插件启停 / 升级 / 安装：表面清单 rev 未必变化，主动作废缓存并允许下一拍重探一轮。
+        if (!firstReady) { this.invalidateSurfaceCacheForPluginChange(); }
         // 插件启停会改变侧栏槽位的第三方注册；复用常驻自举面重读一次命中清单。
         this.rearmSidebarSlotProbe();
         // R25-7：清单变化（安装 / 启停 / 卸载）重查零第三方硬门禁，装完插件立即恢复原版表面。
@@ -10989,8 +11403,15 @@ struct DesktopWorkspace {
     publishSettingsSurfacePoolParked(encodeSettingsSurfacePoolParkedSignal(this.settingsPoolOwner(), false));
     this.issueSettingsPoolSelection();
     this.acceptSettingsSharedProbePresence(this.hostUrl, true);
-    this.noteSettingsSharedProbeReported();
     return content;
+  }
+
+  /**
+   * R29-3 P2：仅在暖实例真正复挂成功（openBindSheet 完成）后才恢复「C 已回报」标记；
+   * 复挂失败由 catch 重新 beginSettingsSharedProbeWindow()，由新整页 C 实际上报后再标记。
+   */
+  private confirmPooledSettingsSurfacePresented(): void {
+    this.noteSettingsSharedProbeReported();
   }
 
   /** R28-1：复用暖实例重开时下发目标分区（与 settingsSurfaceParams().section 同一口径）。 */
@@ -11065,14 +11486,18 @@ struct DesktopWorkspace {
         try {
           content.update(this.settingsSurfaceParams());
           await ui.openBindSheet(content, this.settingsSheetOptions(content, size));
+          // R29-3 P2：暖实例真正复挂呈现后才恢复「C 已回报」标记。
+          this.confirmPooledSettingsSurfacePresented();
         } catch (_) {
           // 暖实例复挂失败：释放暖池并回退到新建整页（不让一次复用失败变成设置打不开）。
           this.settingsSurfacePool.markFailed();
           this.settingsSurface = undefined;
           disposeOverlayContent(content);
           content = undefined;
-          // 复用预先恢复的在场 / 已回报标记一并撤销，重新走首开窗口等待新整页回报。
-          this.settingsSharedProbeReported = false;
+          // R29-3 P2：复用预先恢复的在场标记一并撤销，并重新打开共享探针首开窗口
+          // （清 present / fallback / reported 并按第三方重新 arm 2s 缺席兜底），
+          // 新建整页的 C 未及时上报时目录自举面 A 仍能接管。
+          this.beginSettingsSharedProbeWindow();
         }
       }
       if (content === undefined) {
@@ -11203,6 +11628,8 @@ struct DesktopWorkspace {
     this.endSettingsSharedProbeWindow();
     this.settingsSharedProbeReported = false;
     if (sharedProbeReported) { this.pluginCatalogBootstrapDone = true; }
+    // R29-1：设置关闭后 P（整壳探针）恢复可挂；若本轮缓存仍未完成且清单已知有第三方，补开一轮刷新。
+    this.resumeSurfaceRefreshIfNeeded();
     this.earlyGeneralPage = undefined;
     if (earlyPage !== undefined) {
       if (closedByUser) { this.forgetEarlyGeneralPage(earlyPage); }
@@ -16188,6 +16615,8 @@ struct DesktopWorkspace {
     // R27-1：设置打开期间共享设置面（C）在场 / 在首开宽限期内时由 C 兼任目录与预检，A 不挂载；
     // C 缺席（宽限期到点）、撤下（掉落接管）、未回报（收口超时）或非设置期冷启时恢复原自举面挂载。
     if (!this.settingsSharedCatalogCovered()) {
+    // R29-1：清单 rev+release 命中（或零第三方 / 本轮已收口）且设置未开 ⇒ 稳态抑制 A，隐藏整页 0。
+    if (!this.surfaceBootstrapSuppressed()) {
     Stack() {
       DesktopNativePluginSurface({
         launchUrl: this.hostUrl, compact: true, shareOriginalWebStorage: true, hiddenProbeSurface: true,
@@ -16202,6 +16631,10 @@ struct DesktopWorkspace {
         onForgeReview: (registered: boolean): void => {
           this.forgeReviewRegistered = registered;
           if (!registered && this.panel === 'forge-review') { this.panel = 'session'; }
+        },
+        // R29-1：权威快照（刷新轮供数；不替代既有去重回调）。
+        onProbeSnapshot: (report: DesktopSurfaceProbeReport): void => {
+          this.acceptSurfaceProbeSnapshot(report);
         }
       })
     }
@@ -16209,6 +16642,7 @@ struct DesktopWorkspace {
     .opacity(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
     // R24：1vp 自举 ArkWeb 永不占 Tab 序（内部 Web 另由 hiddenProbeSurface 落 focusable(false)/tabIndex(-1)）。
     .focusable(false).tabIndex(-1)
+    }
     }
   }
 
@@ -16222,6 +16656,8 @@ struct DesktopWorkspace {
   @Builder
   private ShellSlotRegistryProbe() {
     if (this.ready && this.pageVisible && !this.settingsOpen && this.compatibleClientPlugins) {
+      // R29-1：rev+release 命中（且清单无官方 inspector 条目）⇒ 稳态抑制整壳探针 P，隐藏整页 0。
+      if (!this.surfaceShellProbeSuppressed()) {
       ForEach([this.inspectorProfile()], (profile: string) => {
         DesktopNativePluginSurface({
           launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_SHELL_SLOTS, compact: true,
@@ -16233,6 +16669,10 @@ struct DesktopWorkspace {
           },
           onInspectorSurface: (available: boolean, height: number): void => {
             this.acceptInspectorSurface(profile, available, height);
+          },
+          // R29-1：整壳槽权威快照（刷新轮 shell 份；只读九个模式名）。
+          onProbeSnapshot: (report: DesktopSurfaceProbeReport): void => {
+            if (profile === this.inspectorProfile()) { this.acceptSurfaceProbeSnapshot(report); }
           }
         })
           .width(this.inspectorMeasured && profile === 'inspector' ? '100%' : 1)
@@ -16242,6 +16682,7 @@ struct DesktopWorkspace {
           .hitTestBehavior(this.inspectorMeasured && profile === 'inspector' ? HitTestMode.Transparent : HitTestMode.None)
           .accessibilityLevel(this.inspectorMeasured && profile === 'inspector' ? 'auto' : 'no-hide-descendants')
       }, (profile: string): string => profile)
+      }
     }
   }
 

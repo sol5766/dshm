@@ -652,6 +652,12 @@ export struct DesktopTimelinePane {
         }
       }
     }
+    // R29-3 P2：LazyForEach keyGenerator 以新 proxy 调 taskRowKey；为每个新 proxy 预填最终 keys[index]，
+    // 使未变结构行沿用的旧 key 与数据源 keys 逐项一致（否则 keyGenerator 按当前 progress/status 现算
+    // 会得到与 keys 不同的 key，进度 tick 后发生结构变更时行被误判 replace/重建、焦点丢失）。
+    for (let index = 0; index < rows.length; index++) {
+      this.taskKeyCache.set(rows[index], keys[index]);
+    }
     this.taskListSource.reset(rows, keys);
   }
 

@@ -1244,3 +1244,11 @@ MatePad Edge 的屏幕模式为 120 Hz。使用 [帧率分析工具](../tools/pe
 - **真机**：进入插件设置→关闭→45s 内重开并点 DevEco Code，点击后 1.5s 见华为账号页（R27 无池冷开立即点约 6.98s）；未直接读 attach 计数；首次打开/工作台级预热仍缺。R28-2 未 native 接线，未做真机 RPC/p95。 
 - **仍开放**：M2 原生接线（dshcompat endpoint、rev 缓存、按 rev 跳过整页探针）、工作台级首开预热/首次打开 C 冷启、原生快速路径低命中；任意第三方 React 不能达 ArkUI 原生帧率。 
 - **证据**：`dist/acceptance/20261218-r28-*`、`20261217-r28-lead/`、`20261217-r28-device/`、`agent-tasks-r28/`。
+
+### 2026-12-18 第 29 轮（续一百一十五）：M2 manifest RPC native 接线/rev 缓存 + 复核修复
+
+- **基线**：`codex/arkts-ui` @ `dd79b6f0`。R29-1 M2 native：新 dshcompat `SurfaceManifestEndpoint`（`dshmSurface/manifest`）+ `DesktopSurfaceManifest.ets`（双层 ok、schema/字段白名单、无 url/凭据）+ `DesktopSurfaceCache.ets`（`v1|`、≤8192B、host+rev+release 匹配）；SURF `DesktopSurfaceProbeReport`/`onProbeSnapshot` 共享探针权威快照；Workspace manifest 优先、2s 超时/失败回退旧 listBundles 启发式，rev 命中（记录齐备）不挂 A/P，未命中单轮 12s 刷新/800ms settle 才写盘，插件变更/换 host/零第三方失效清缓存；SettingsPane 域镜像。R29-2 只读复核发现 P1（未访问插件分区预热 C 停放被 suspend 残留 sharedDomainRegistryLive、B 兜底不 arm）+ P2（Timeline reset proxy 未预填 taskKeyCache、池复用失败 catch settingsSharedProbePresent 未复位）。R29-3 已修：停放保留同 C 实例/代次；非原实例清 live+arm 12s；reset 前预填 keys；catch 调 beginSettingsSharedProbeWindow。 
+- **收口/构建**：2 新门禁；清理回放 602 步/618 次调用/607 通过/11 非零（10 环境基线 + gen-oss-notices 未同步）；已执行 `gen-oss-notices` 并 `--check` 通过，未重跑全量；R29 零新增失败；check-gate-inventory 605 步/352 脚本/416 check；dead-code/design-tokens/settings-write 0；改动 `.ets` 仅既有 app_name 基线；core 沿用 R28 `c0cdebf7…`；default `23.804 s`、phone `19.269 s`；update-device rc=0；身份 restore。 
+- **真机**：安装启动正常；DevEco 登录/profile 保留；首次设置插件页加载仍较久，M2 rev 命中稳态隐藏整页 0 未直接量到；R29-3 修复未逐项真机复测。 
+- **仍开放**：M2 真机缓存命中/回退验证、工作台级首开预热、原生快速路径低命中、任意第三方 React 非原生帧率。 
+- **证据**：`dist/acceptance/20261218-r29-*`、`20261217-r29-lead/`、`20261217-r29-device/`、`agent-tasks-r29/`。
