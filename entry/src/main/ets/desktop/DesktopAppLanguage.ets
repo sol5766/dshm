@@ -13,13 +13,14 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { i18n } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 const STORE_NAME: string = 'dshm_desktop_app_language';
 const LOCALE_KEY: string = 'appLocale';
 
 export function readDesktopAppLanguage(context: common.Context): string {
   try {
-    const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE_NAME });
+    const store: preferences.Preferences = desktopPreferences(context, STORE_NAME);
     const value: preferences.ValueType = store.getSync(LOCALE_KEY, '');
     return typeof value === 'string' ? value : '';
   } catch (_) {
@@ -32,7 +33,7 @@ export function writeDesktopAppLanguage(context: common.Context, locale: string)
     return;
   }
   try {
-    const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE_NAME });
+    const store: preferences.Preferences = desktopPreferences(context, STORE_NAME);
     store.putSync(LOCALE_KEY, locale);
     store.flush();
   } catch (_) {

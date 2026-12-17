@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
 import { getString } from 'connection';
 import { DesktopHostActions, desktopHostItems, desktopHostProblem } from './DesktopHostActions';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 export interface DesktopShell {
   path: string;
@@ -33,7 +33,7 @@ export class DesktopTerminalShellPreference {
   read(): string {
     try {
       if (this.context === undefined || !this.origin) { return ''; }
-      const value = preferences.getPreferencesSync(this.context, { name: PREFERENCES }).getSync(this.origin, '');
+      const value = desktopPreferences(this.context, PREFERENCES).getSync(this.origin, '');
       return typeof value === 'string' ? value : '';
     } catch (_) {
       return '';
@@ -43,7 +43,7 @@ export class DesktopTerminalShellPreference {
   remember(path: string): void {
     try {
       if (this.context === undefined || !this.origin || !path) { return; }
-      const store = preferences.getPreferencesSync(this.context, { name: PREFERENCES });
+      const store = desktopPreferences(this.context, PREFERENCES);
       if (store.getSync(this.origin, '') !== path) {
         store.putSync(this.origin, path);
         store.flush().catch((): void => {});

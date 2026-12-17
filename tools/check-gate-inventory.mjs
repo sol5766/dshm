@@ -81,7 +81,7 @@ export const EXCLUDED = {
   'tools/check-python-env.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-python-http.mjs': '主跑 rc=1（当前树未通过）',
   'tools/check-qemu-isa.mjs': '看 gitignore 的 entry/libs 二进制；缺失时仅 SKIP',
-  'tools/check-resfile-core-zip.mjs': '检查 gitignore 的 resfile 核心容器 zip',
+    'tools/check-resfile-core-zip.mjs': '检查 gitignore 的 resfile 核心容器 zip',
   'tools/check-review-core-assets.mjs': '读 dist/core 核心树资源',
   'tools/check-review-production.mjs': '主跑 rc=1、自检 rc=1',
   'tools/check-round20-diagnostics.mjs': '需要 dist/core 核心树',

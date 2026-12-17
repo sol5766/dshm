@@ -297,7 +297,7 @@ export struct PiAiProviderSheet {
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_common_cancel'))
             .key('desktopPiAiProviderCancel').layoutWeight(1).enabled(!this.inline || (!this.busy && !this.discovering))
-            .backgroundColor($r('sys.color.background_secondary')).fontColor($r('sys.color.font_primary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('sys.color.font_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.onClose(); })
           Button(this.isCreate()
@@ -309,12 +309,12 @@ export struct PiAiProviderSheet {
       }
       if (!this.inline && this.mode === PiAiSheetMode.EDIT) {
         Button($r('app.string.settings_provider_delete')).width('100%').enabled(!this.busy && !this.discovering)
-          .backgroundColor($r('sys.color.background_secondary')).fontColor($r('app.color.desktop_state_error_primary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('app.color.desktop_state_error_primary'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.onDelete(); })
       }
     }.width('100%').padding(this.fieldsPadding()).borderRadius(Radius.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -782,7 +782,7 @@ export struct PiAiProviderSheet {
           .width('100%')
           .padding(Sp.S)
           .borderRadius(Radius.S)
-          .backgroundColor($r('sys.color.background_primary'))
+          .backgroundColor($r('app.color.desktop_surface_layer1'))
           .accessibilityRole(AccessibilityRoleType.RADIO)
           .accessibilityText(protocolLabel(api) + ' ' + api)
           .accessibilitySelected(this.draft.api === api)
@@ -883,7 +883,7 @@ export struct PiAiProviderSheet {
     } else {
       Button($r('app.string.settings_provider_add_model'))
         .key('desktopPiAiProviderModelAdd').width('100%').enabled(this.canChangeModelFields() && !this.discovering)
-        .backgroundColor($r('sys.color.background_secondary')).fontColor($r('sys.color.font_primary'))
+        .backgroundColor($r('app.color.desktop_surface_layer2')).fontColor($r('sys.color.font_primary'))
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onAddModel(); })
     }

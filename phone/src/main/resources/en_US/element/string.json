@@ -1131,6 +1131,42 @@
     {
       "name": "phone_window_main",
       "value": "Main window"
+    },
+    {
+      "name": "phone_host_boot_failed",
+      "value": "Core failed to start: %s"
+    },
+    {
+      "name": "phone_host_runtime_unavailable",
+      "value": "Core runtime unavailable: %s"
+    },
+    {
+      "name": "phone_host_no_handle",
+      "value": "the Host did not become available"
+    },
+    {
+      "name": "phone_speech_err_json",
+      "value": "Failed to parse the request JSON: %s"
+    },
+    {
+      "name": "phone_speech_err_no_audio",
+      "value": "The request has no audio field"
+    },
+    {
+      "name": "phone_speech_err_too_short",
+      "value": "Audio too short (%s bytes; not even a full WAV header)"
+    },
+    {
+      "name": "phone_speech_err_no_source",
+      "value": "No audio source available (rawfile missing; TTS synthesis has been removed)"
+    },
+    {
+      "name": "phone_speech_err_busy",
+      "value": "Speech recognition is busy (meeting mode or another dictation is running)"
+    },
+    {
+      "name": "phone_speech_err_start_timeout",
+      "value": "System speech engine did not enter onStart within 3 seconds"
     }
   ]
 }

@@ -607,17 +607,22 @@ export function collectProblems(input) {
   if (mutateBody.length === 0) {
     problems.push('插件页找不到 mutate()，无法核对启停状态文案');
   } else {
-    for (const key of ['desktop_plugin_maintenance_waiting', 'desktop_plugin_maintenance_restart',
-      'desktop_plugin_maintenance_done', 'desktop_plugin_maintenance_failed']) {
+    for (const key of ['desktop_plugin_maintenance_waiting',
+      'desktop_plugin_maintenance_done', 'desktop_plugin_maintenance_failed',
+      'desktop_plugin_host_cancelled_notice', 'desktop_plugin_host_overridden_named',
+      'desktop_plugin_reason_operation_error']) {
       if (!mutateBody.includes(`$r('app.string.${key}')`)) {
         problems.push(`mutate 状态没有直接渲染资源 ${key}（手动 getStringSync 会滞后于 UI 语言）`);
       }
     }
-    for (const key of ['desktop_plugin_maintenance_waiting', 'desktop_plugin_maintenance_restart',
-      'desktop_plugin_maintenance_done']) {
+    for (const key of ['desktop_plugin_maintenance_waiting',
+      'desktop_plugin_maintenance_done', 'desktop_plugin_host_cancelled_notice']) {
       if (mutateBody.includes(`marketText($r('app.string.${key}'))`)) {
         problems.push(`mutate 状态仍用 marketText 手动取串 ${key}`);
       }
+    }
+    if (!mutateBody.includes('this.restartStatusText(restartReason)')) {
+      problems.push('mutate 的 restart-required 状态不再走 restartStatusText(restartReason)');
     }
   }
   const versionBody = normalize(methodBody(texts.pane, 'private showVersionResult('));
@@ -783,7 +788,7 @@ export function collectProblems(input) {
     problems.push('插件页 problemText() 没有返回 Resource 兜底');
   }
   if (!pane.includes('const problemText = this.problemText(problem);') ||
-    !pane.includes('if (activate && desktopPluginTextEmpty(problemText) && application !==')) {
+    !pane.includes('if (activate && result.ok && !cancelled && !overridden && !restarting && !failedApplication) {')) {
     problems.push('插件页 mutate 许可判断仍用字符串/对象真值，Resource 兜底可能被误判成功');
   }
   if (!pane.includes("Text(this.status).key('desktopPluginOperationStatus')") ||
@@ -997,10 +1002,10 @@ function main() {
           "$r('app.string.desktop_plugin_maintenance_done')", "'操作已完成'"); },
       },
       {
-        name: '重启状态退回 marketText',
+        name: '取消状态退回 marketText',
         mutate: (value) => { value.texts.pane = value.texts.pane.replace(
-          "$r('app.string.desktop_plugin_maintenance_restart')",
-          "this.marketText($r('app.string.desktop_plugin_maintenance_restart'))"); },
+          "this.status = $r('app.string.desktop_plugin_host_cancelled_notice');",
+          "this.status = this.marketText($r('app.string.desktop_plugin_host_cancelled_notice'));"); },
       },
       {
         name: '版本空态退回 marketText',

@@ -129,7 +129,7 @@ export struct DesktopChatRunningStatus {
       } else {
         if (this.showDivider) {
           Divider().key('desktopChatRunningDivider').width('100%').strokeWidth(0.5)
-            .color($r('sys.color.comp_divider')).accessibilityLevel('no')
+            .color($r('app.color.desktop_hairline_l2')).accessibilityLevel('no')
         }
         Row({ space: 6 }) {
           this.Whale()

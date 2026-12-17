@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_core_runtime_unavailable",
+      "value": "核心运行时不可用：%1$s"
+    },
+    {
+      "name": "desktop_core_runtime_unavailable_prefix",
+      "value": "核心运行时不可用："
+    },
+    {
+      "name": "desktop_core_boot_failed_prefix",
+      "value": "核心启动失败："
+    },
+    {
+      "name": "desktop_core_boot_failed_no_host",
+      "value": "核心启动失败：未返回可用 Host"
+    },
+    {
+      "name": "desktop_restore_error",
+      "value": "恢复异常：%1$s"
+    }
+  ]
+}

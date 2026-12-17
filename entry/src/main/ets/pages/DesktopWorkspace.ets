@@ -8333,15 +8333,19 @@ struct DesktopWorkspace {
     return this.localized(key).split('%1$s').join(argument);
   }
 
-  /** 聊天拒绝哨兵兼容原始中文与按当前语言渲染后的文案（R14 LOC-15）。 */
+  /** 聊天拒绝哨兵兼容原始中文与按当前语言渲染后的文案（R14 LOC-15）。
+   *  R15 LOC15-01：返回端 DesktopConversation 用 desktop_chat_r14_*，比较端必须同键（英文译文与 workspace 组不同）。 */
   private chatRefused(result: string): boolean {
     return result === '当前会话已切换' || result === '当前会话暂不可操作' ||
+      result === this.localized($r('app.string.desktop_chat_r14_session_switched')) ||
+      result === this.localized($r('app.string.desktop_chat_r14_action_unavailable')) ||
       result === this.localized($r('app.string.desktop_workspace_r14_session_switched')) ||
       result === this.localized($r('app.string.desktop_dock_chat_unavailable'));
   }
 
   private sendUnconfirmed(result: string): boolean {
     return result === '宿主未确认发送' ||
+      result === this.localized($r('app.string.desktop_chat_r14_send_unconfirmed')) ||
       result === this.localized($r('app.string.desktop_workspace_r14_send_unconfirmed'));
   }
 
@@ -12781,6 +12785,10 @@ struct DesktopWorkspace {
           }
         })
         .layoutWeight(1).visibility(this.dockFullscreen() ? Visibility.None : Visibility.Visible)
+        // R15 a11y F2：全屏右坞时隐藏的会话主列退出 Tab/焦点与读屏树（同列 overlay 反馈浮层不受 enabled 影响）。
+        .enabled(!this.dockFullscreen())
+        .hitTestBehavior(this.dockFullscreen() ? HitTestMode.None : HitTestMode.Default)
+        .accessibilityLevel(this.dockFullscreen() ? 'no-hide-descendants' : 'auto')
         .overlay(this.SessionFeedbackOverlay(''), { align: Alignment.Top })
         }
         .width('100%').layoutWeight(1).height('100%')
@@ -14100,6 +14108,10 @@ struct DesktopWorkspace {
               Column() { this.DockBody(index, tab) }
                 .width('100%').height('100%')
                 .visibility(this.rightDock.panes[index]?.active === tab.id ? Visibility.Visible : Visibility.None)
+                // R15 a11y F1：非活动页签常驻仅改 visibility；显式禁用、禁命中并隐藏整棵读屏子树。
+                .enabled(this.rightDock.panes[index]?.active === tab.id)
+                .hitTestBehavior(this.rightDock.panes[index]?.active === tab.id ? HitTestMode.Default : HitTestMode.None)
+                .accessibilityLevel(this.rightDock.panes[index]?.active === tab.id ? 'auto' : 'no-hide-descendants')
             }
           }, (tab: DesktopDockTab): string => this.sessionId + ':' + tab.id)
         }

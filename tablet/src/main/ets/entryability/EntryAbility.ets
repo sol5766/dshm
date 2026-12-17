@@ -1052,7 +1052,7 @@ export default class EntryAbility extends UIAbility {
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG,
         'DSHM-GRANT 目录授权启动恢复异常（降级：用户自选目录可能读不到）：%{public}s', err.message);
-      return `恢复异常：${err.message}`;
+      return this.noticeText($r('app.string.desktop_restore_error'), `Restore error: ${err.message}`, err.message);
     });
     /*
      * 【2026-10-16：宿主启动链**不再在 onCreate 里跑**】
@@ -1344,7 +1344,8 @@ export default class EntryAbility extends UIAbility {
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 探测：available=%{public}s node=%{public}s note=%{public}s',
         p.available ? 'true' : 'false', p.nodeVersion, p.note);
       if (!p.available) {
-        throw new Error(`核心运行时不可用：${p.note}`);
+        throw new Error(this.noticeText($r('app.string.desktop_core_runtime_unavailable'),
+          `Core runtime unavailable: ${p.note}`, p.note));
       }
       return resolveHostModulePaths(this.context)
         .then((paths: HostModulePaths) => {
@@ -1368,14 +1369,21 @@ export default class EntryAbility extends UIAbility {
         this.adoptLocalHost(s.handle.url);
       } else {
         const note: string = this.hostNoteText(s.note);
-        const message: string = note.length > 0 ? note : '核心启动失败：未返回可用 Host';
+        const message: string = note.length > 0 ? note
+          : this.noticeText($r('app.string.desktop_core_boot_failed_no_host'),
+            'Core failed to start: no usable Host returned');
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
         hilog.error(DOMAIN, TAG, 'DSHM-AUTO 失败已发布到页面：%{public}s', message);
       }
     }).catch((e: Object) => {
       AppStorage.setOrCreate<boolean>(KEY_CORE_INSTALLING, false);
       const detail: string = e instanceof Error ? e.message : String(e);
-      const message: string = detail.startsWith('核心') ? detail : `核心启动失败：${detail}`;
+      const unavailablePrefix: string = this.noticeText(
+        $r('app.string.desktop_core_runtime_unavailable_prefix'), 'Core runtime unavailable: ');
+      const failedPrefix: string = this.noticeText(
+        $r('app.string.desktop_core_boot_failed_prefix'), 'Core failed to start: ');
+      const message: string = detail.startsWith(unavailablePrefix) || detail.startsWith(failedPrefix)
+        ? detail : `${failedPrefix}${detail}`;
       AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
       hilog.error(DOMAIN, TAG, 'DSHM-AUTO 异常：%{public}s', message);
     });

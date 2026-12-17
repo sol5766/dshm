@@ -8046,7 +8046,7 @@ export struct DesktopNativePluginSurface {
     Column({ space: 0 }) {
       if (!this.overlayMode() && !this.inlineMode() && !this.managerSlotMode()) {
         this.selectorRow()
-        Divider().color($r('sys.color.comp_divider'))
+        Divider().color($r('app.color.desktop_hairline_l2'))
       }
       Stack({ alignContent: Alignment.TopStart }) {
         // 原生菜单行画在透明 ArkWeb 之下；页面只在上面的 Web 层里露出提示 / 弹窗。

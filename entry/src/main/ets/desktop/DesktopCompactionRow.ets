@@ -246,7 +246,7 @@ export struct DesktopCompactionRow {
         }.constraintSize({ maxHeight: 260 }).width('100%').padding({ left: 16, right: 16, top: 12, bottom: 12 })
         .fadingEdge(true)
           .borderRadius(Radius.S).backgroundColor($r('app.color.workspace_panel'))
-          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('sys.color.comp_divider'))
+          .borderWidth(DESKTOP_HAIRLINE_BORDER).borderColor($r('app.color.desktop_hairline_l2'))
       }
       if (this.failure !== undefined) {
         // CompactionItem.tsx:103 `<p role="alert">` 无错误配色（继承正文 label-primary），不借 state-error-primary。

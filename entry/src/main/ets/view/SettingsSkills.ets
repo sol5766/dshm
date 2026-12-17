@@ -40,7 +40,7 @@ export struct SettingsSkills {
           .width('100%')
           .padding(Sp.M)
           .borderRadius(Radius.M)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       if (this.skills.length === 0) {
         if (this.note.length === 0) {
@@ -82,7 +82,7 @@ export struct SettingsSkills {
           .width('100%')
           .padding(Sp.M)
           .borderRadius(Radius.M)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
         }, (s: SkillRow) => `${s.provider}/${s.name}`)
       }
       Text($r('app.string.desktop_settings_skills_host_read_only'))

@@ -97,12 +97,15 @@ const FILES = {
  *                       dark rgba(48,49,54,0.64)
  *   · hover          → `--dsw-alias-interactive-bg-hover`：base rgba(38,49,72,0.06)，
  *                       dark rgba(255,255,255,0.08)
- *   · hover_accent   → `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）
  *   · active         → `--dsw-alias-interactive-bg-active`（按压档）
  *   · hover_solid    → `--dsw-alias-interactive-bg-solid`（无透明度的实色 hover 底）
  *   · shadow_prominent→ elevation 投影色（WebUI `box-shadow` prominent 档）
  *   · label_*        → `--dsw-alias-label-primary/secondary/tertiary`
  *   · question_recommend_* → 问题推荐卡墨色 / 描边（描边与 hover 同组变量）
+ *
+ * R16 D15-04：零引用计划令牌 desktop_surface_hover_accent / desktop_surface_caret /
+ * desktop_scrollbar_thumb_hover 已从 base/dark `desktop_surface_tokens.json` 与下表同步删除，
+ * 避免“定义存在但无 UI 消费”的审计盲区；若后续需要 caret/滚动条 hover 接线再加回。
  */
 const TOKENS = [
   { name: 'desktop_surface_layer2', base: '#FFFFFF', dark: '#2C2C2E',
@@ -126,8 +129,6 @@ const TOKENS = [
     webui: 'WebUI warning Tag hover 18% 底：rgba(245,158,11,0.18)（ApprovalPanel.module.css:67-69）' },
   { name: 'desktop_surface_warn_tint_active', base: '#38F59E0B', dark: '#38F59E0B',
     webui: 'WebUI warning Tag active 22% 底：rgba(245,158,11,0.22)（ApprovalPanel.module.css:72-74）' },
-  { name: 'desktop_surface_hover_accent', base: '#24263148', dark: '#3DFFFFFF',
-    webui: 'WebUI `--dsw-alias-interactive-bg-hover-accent`（hover 加强档）' },
   { name: 'desktop_surface_active', base: '#1A263148', dark: '#24FFFFFF',
     webui: 'WebUI `--dsw-alias-interactive-bg-active`（按压档）' },
   { name: 'desktop_dock_tab_active', base: '#F1F3F5', dark: '#2C2C2E',
@@ -154,13 +155,8 @@ const TOKENS = [
   { name: 'desktop_surface_focus_ring', base: '#FF4176E6', dark: '#FF7AAAFF',
     webui: 'WebUI `--dsw-focus-ring-color` = `--dsw-alias-state-business-primary`'
       + '（focus.css:11；business-primary design-platform.css:280/435）' },
-  { name: 'desktop_surface_caret', base: '#FF4176E6', dark: '#FF7AAAFF',
-    webui: 'WebUI caret-color = `--dsw-alias-state-business-primary`'
-      + '（InputBar.module.css:201；QuestionComposer.module.css:553）' },
   { name: 'desktop_scrollbar_thumb', base: '#FFE5E5E5', dark: '#FF3C3C3D',
     webui: 'WebUI `--dsw-alias-scrollbar-bg-l1`（design-platform.css:276/431；scrollbar.css:32）' },
-  { name: 'desktop_scrollbar_thumb_hover', base: '#FFD4D4D4', dark: '#FF545557',
-    webui: 'WebUI `--dsw-alias-scrollbar-hover-l1`（design-platform.css:278/433；scrollbar.css:33）' },
   { name: 'desktop_surface_layer1', base: '#FFFFFF', dark: '#232324',
     webui: 'WebUI `--dsw-alias-bg-layer-1`（design-platform.css:182/337；SessionPanel.module.css:83）' },
   { name: 'desktop_surface_shadow_panel', base: '#08000000', dark: '#08000000',
@@ -887,7 +883,7 @@ function checkRound2ConversationGeometry(texts, problems) {
   if (text.length === 0) return;
 
   // G-4：输入卡描边走 elevation-soft 的 0.5px l2 发丝，悬浮拖入才改品牌色。
-  if (!/\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('sys\.color\.brand'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/.test(text)) {
+  if (!/\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/.test(text)) {
     problems.push(`✗ ${rel}：输入卡描边未走 0.5px \`DESKTOP_HAIRLINE_BORDER\` + \`desktop_hairline_l2\``
       + '（WebUI InputBar.module.css:68-69 / gradient-shadow-text.css:33,38-39）');
   }
@@ -1627,7 +1623,7 @@ function selfTest(sourceRoot) {
       name: '㊱ 输入卡描边回 1px workspace_border（WebUI 是 0.5px l2 发丝）',
       fileKey: 'pane',
       mutate: (text) => text.replace(
-        /\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('sys\.color\.brand'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/,
+        /\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/,
         ".border({ width: 1, radius: 28, color: $r('app.color.workspace_border') })"),
     },
     {

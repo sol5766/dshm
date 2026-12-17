@@ -198,7 +198,9 @@ export struct DesktopPresetGuide {
         }.key('desktopPresetGuideExplanationPage').width('100%').height('100%').scrollBar(BarState.Auto)
         .fadingEdge(true)
           .visibility(this.showingUsage ? Visibility.Hidden : Visibility.Visible)
-          .focusable(!this.showingUsage).align(Alignment.TopStart).edgeEffect(EdgeEffect.None)
+          .focusable(!this.showingUsage).enabled(!this.showingUsage)
+          .accessibilityLevel(this.showingUsage ? 'no-hide-descendants' : 'auto')
+          .align(Alignment.TopStart).edgeEffect(EdgeEffect.None)
         Scroll() {
           Column({ space: 28 }) {
             ForEach(this.examples, (example: DesktopPresetGuideExample): void => { this.Example(example); },
@@ -207,7 +209,9 @@ export struct DesktopPresetGuide {
         }.key('desktopPresetGuideUsagePage').width('100%').height('100%').scrollBar(BarState.Auto)
         .fadingEdge(true)
           .visibility(this.showingUsage ? Visibility.Visible : Visibility.Hidden)
-          .focusable(this.showingUsage).align(Alignment.TopStart).edgeEffect(EdgeEffect.None)
+          .focusable(this.showingUsage).enabled(this.showingUsage)
+          .accessibilityLevel(this.showingUsage ? 'auto' : 'no-hide-descendants')
+          .align(Alignment.TopStart).edgeEffect(EdgeEffect.None)
       }.width('100%').layoutWeight(1)
     }.key('desktopPresetGuide').width('100%').height('100%')
       // Modal.tsx:67-69 role="dialog" 带名：读屏打开引导时播报「对话框 + 预设名」；初始焦点落在默认页签（defaultFocus）。

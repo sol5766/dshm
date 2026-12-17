@@ -274,6 +274,9 @@ function judge(src) {
     need('I', t, '=== KeyCode.KEYCODE_ESCAPE', 'Directory Escape 不回退');
     need('I', t, 'this.restoreMoreFocus(key, generation, moreId, 0)', 'Directory 焦点归还保留');
     exact('I', t, /HoverEffect\.Auto/g, 0, 'Directory 不得引入 HoverEffect.Auto');
+    // R15 a11y F3：外层互斥隐藏（Visibility.None）仍可能留在 Tab/读屏树；显式禁用并隐藏整棵子树。
+    need('I', t, ".visibility(this.showPrimary() ? Visibility.Visible : Visibility.None)\n      // R15 a11y F3：外层互斥隐藏（Visibility.None）仍可能留在 Tab/读屏树；显式禁用并隐藏整棵子树。\n      .enabled(this.showPrimary())\n      .hitTestBehavior(this.showPrimary() ? HitTestMode.Default : HitTestMode.None)\n      .accessibilityLevel(this.showPrimary() ? 'auto' : 'no-hide-descendants')",
+      'Directory 隐藏分支禁用/禁命中/隐藏读屏子树');
   }
 
   // ── J. DesktopSessionEnvironmentPanel ──
@@ -374,6 +377,7 @@ if (process.argv.includes('--self-test')) {
     ['Retry 自定义码丢读屏名', (s) => ({ ...s, retry: s.retry.replace(".accessibilityText($r('app.string.desktop_model_retry_custom_code'))", '') }), /\[H\]/],
     ['Retry 按钮丢焦点环', (s) => ({ ...s, retry: s.retry.replace('.key(\'desktopRetryPolicyReload\').focusBox(desktopFocusBox()).focusOnTouch(false)', ".key('desktopRetryPolicyReload')") }), /\[H\]/],
     ['Directory 更多钮丢焦点环', (s) => ({ ...s, directory: s.directory.replace('.focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.isDisabled())\n          .onHover((hovered: boolean): void => { this.moreHovered = hovered; })', '.focusOnTouch(false).enabled(!this.isDisabled())\n          .onHover((hovered: boolean): void => { this.moreHovered = hovered; })') }), /\[I\]/],
+    ['Directory 隐藏分支漏 a11y 隐藏', (s) => ({ ...s, directory: s.directory.replace(".hitTestBehavior(this.showPrimary() ? HitTestMode.Default : HitTestMode.None)\n      .accessibilityLevel(this.showPrimary() ? 'auto' : 'no-hide-descendants')", ".hitTestBehavior(this.showPrimary() ? HitTestMode.Default : HitTestMode.None)") }), /\[I\]/],
     ['Environment 更多钮丢焦点环', (s) => ({ ...s, environment: s.environment.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }), /\[J\]/],
     ['Remote 生成钮丢焦点环', (s) => ({ ...s, remote: s.remote.replace(".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", ".key('desktopRemoteConnectionGenerate').enabled(!this.waiting())") }), /\[K\]/],
     ['Cua 应用钮丢焦点环', (s) => ({ ...s, cua: s.cua.replace('.focusBox(desktopFocusBox())', '') }), /\[L\]/],

@@ -84,19 +84,21 @@ export function verifyAll(s) {
     has(s.maintenanceDialog, 'return this.model.problemDiagnostic || this.localizedResource($r(\'app.string.desktop_plugin_reason_operation_error\'));') &&
     has(s.maintenanceDialog, "if (this.model.problemHasError && (code === '' || code === 'operation-error')) {") &&
     has(s.maintenanceDialog, "return this.model.problemDiagnostic || $r('app.string.desktop_plugin_reason_operation_error');") &&
-    has(s.pane, 'this.maintenance.problemDiagnostic || $r(\'app.string.desktop_plugin_reason_operation_error\')'));
+    has(s.pane, 'private managementReason(code: string, diagnostic: string, platforms: string[]): ResourceStr {') &&
+    has(s.pane, 'this.managementReason(code, this.maintenance.problemDiagnostic, this.maintenance.problemPlatforms)'));
 
   // ---------- R13-PL-03 restartReason 丢失 ----------
   expect('PL03-restart-reason',
     has(s.pane, "const restartReason = getString(value, 'restartReason') ?? '';") &&
-    has(s.pane, "restartReason !== '' ? this.restartStatusText(restartReason) :") &&
+    has(s.pane, 'this.status = this.restartStatusText(restartReason);') &&
     has(s.pane, 'private restartReasonLabel(reason: string): Resource | undefined {') &&
     has(s.pane, "case 'no-hmr': return $r('app.string.desktop_plugin_maintenance_restart_reason_no_hmr');") &&
     has(s.pane, "case 'module-comparison': return $r('app.string.desktop_plugin_maintenance_restart_reason_module_comparison');") &&
     has(s.pane, "resources.getStringSync($r('app.string.desktop_plugin_maintenance_restart_notice'))") &&
     has(s.pane, 'this.restartStatusText(this.maintenance.restartReason)') &&
     has(s.base.desktop_plugin_maintenance_restart_notice, '%1$s') &&
-    has(s.pane, "$r('app.string.desktop_plugin_maintenance_restart')"));
+    has(s.pane, "const reasonText = label !== undefined ? resources.getStringSync(label) : '';") &&
+    !has(s.pane, "$r('app.string.desktop_plugin_maintenance_restart')"));
 
   // ---------- R13-PL-04 Cordis 运行中版本注记 ----------
   expect('PL04-cordis-running-version',
@@ -128,7 +130,7 @@ export function verifyAll(s) {
   // ---------- R13-PL-08 Worktree 文案 / 不可用占位 ----------
   expect('PL08-worktree-copy',
     has(s.settings, "Text($r('app.string.desktop_worktree_retain_title_r14')).fontSize(Fs.SECONDARY).lineHeight(22).layoutWeight(1)") &&
-    has(s.settings, "Text($r('app.string.desktop_worktree_retain_description_r14')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))") &&
+    has(s.settings, "Text($r('app.string.desktop_worktree_retain_description_r14')).fontSize(Fs.COMPACT).lineHeight(18) // token-exempt: WebUI forge settings description 12/18") &&
     has(s.settings, ".accessibilityText($r('app.string.desktop_worktree_retain_title_r14'))") &&
     has(s.settings, "Text(key === 'worktree' ? $r('app.string.desktop_worktree_read_only_r14') :") &&
     has(s.settings, 'private WorktreeUnavailableCard() {') &&
@@ -199,7 +201,7 @@ export function verifyAll(s) {
     has(s.cordisControl, "new accessibility.EventInfo('announceForAccessibilityNotInterrupt',") &&
     has(s.cordisControl, "@State @Watch('rowsChanged') private rows: DesktopCordisRow[] = [];") &&
     has(s.cordisControl, "@State @Watch('problemChanged') private problem: string = '';") &&
-    has(s.cordisControl, "@State @Watch('errorsChanged') private errors: Map<string, string> = new Map();") &&
+    has(s.cordisControl, "@State @Watch('errorsChanged') private errors: Map<string, ResourceStr> = new Map();") &&
     has(s.cordisCard, "@State @Watch('runProblemChanged') private runProblem: string = '';") &&
     has(s.cordisCard, "new accessibility.EventInfo('announceForAccessibilityNotInterrupt',"));
 

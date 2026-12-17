@@ -562,5 +562,9 @@ export struct DesktopDirectoryOpenButton {
         color: this.prominent ? $r('app.color.workspace_border') : $r('app.color.desktop_hairline_l4') })
       .backgroundColor(Color.Transparent)
       .visibility(this.showPrimary() ? Visibility.Visible : Visibility.None)
+      // R15 a11y F3：外层互斥隐藏（Visibility.None）仍可能留在 Tab/读屏树；显式禁用并隐藏整棵子树。
+      .enabled(this.showPrimary())
+      .hitTestBehavior(this.showPrimary() ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.showPrimary() ? 'auto' : 'no-hide-descendants')
   }
 }

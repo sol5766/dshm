@@ -436,26 +436,33 @@ export struct DesktopThemeSettings {
       SessionHub.shared().takeSettingWriteRecoveries(DESKTOP_THEME_NS);
     const messages: string[] = [];
     let firstField: string = '';
+    // 语言与 DesktopThemeCopy 同源（跟随 locale.preference）；未知语言回退英文。
+    const zh: boolean = (this.locale ?? '').toLowerCase().replaceAll('_', '-').startsWith('zh');
+    const unconfirmed: string = zh ? '上次关闭设置时这项改动未确认' :
+      'This change was not confirmed when settings closed';
     for (let i = 0; i < recoveries.length; i++) {
       const recovery: SettingsWriteRecovery = recoveries[i];
       if (recovery.path.length === 0) { continue; }
       const field: string = recovery.path[0];
       const item: SettingItem | undefined = this.item(field);
+      if (firstField.length === 0) { firstField = field; }
       if (item === undefined) {
-        if (firstField.length === 0) { firstField = field; }
-        messages.push(`设置项 ${field}：上次关闭设置时这项改动未确认（${recovery.message}）`);
+        // R15 LOC15-07 / a11y F8：恢复提示跟随应用内主题语言，不再硬编码中文。
+        const rawTitle: string = zh ? `设置项 ${field}` : `Setting ${field}`;
+        messages.push(zh ? `${rawTitle}：${unconfirmed}（${recovery.message}）` :
+          `${rawTitle}: ${unconfirmed} (${recovery.message})`);
         continue;
       }
       if (item.textValue === recovery.value ||
         desktopFontDocumentValue(item.textValue) === recovery.value) {
         continue;
       }
-      if (firstField.length === 0) { firstField = field; }
-      messages.push(`${this.fieldTitle(field)}：上次关闭设置时这项改动未确认（${recovery.message}）`);
+      messages.push(zh ? `${this.fieldTitle(field)}：${unconfirmed}（${recovery.message}）` :
+        `${this.fieldTitle(field)}: ${unconfirmed} (${recovery.message})`);
     }
     if (messages.length === 0) { return; }
     this.problemField = firstField;
-    this.problem = messages.join('；');
+    this.problem = messages.join(zh ? '；' : '; ');
   }
 
   private copy(): DesktopThemeCopy {
@@ -628,7 +635,8 @@ export struct DesktopThemeSettings {
 
   private showProblem(field: string, message: string): void {
     this.problemField = field;
-    this.problem = `${this.fieldTitle(field)}：${message}`;
+    const zh: boolean = (this.locale ?? '').toLowerCase().replaceAll('_', '-').startsWith('zh');
+    this.problem = zh ? `${this.fieldTitle(field)}：${message}` : `${this.fieldTitle(field)}: ${message}`;
   }
 
   /**
@@ -690,13 +698,21 @@ export struct DesktopThemeSettings {
   /** 页面关闭兜底：把未 blur 的字体草稿交给 app 级设置队列。 */
   private flushDrafts(): void {
     const generation: number = SessionHub.shared().settingWriteGeneration();
+    // R15 LOC15-07：关闭期兜底提示跟随应用内主题语言（与界面同一 locale）。
+    const zh: boolean = (this.locale ?? '').toLowerCase().replaceAll('_', '-').startsWith('zh');
+    const unwritable: string = zh ? '关闭设置时这个字段已不可写，草稿没有提交。' :
+      'This field was no longer writable when settings closed, so the draft was not submitted.';
+    const missing: string = zh ? '关闭设置时 Host 快照里没有这个字段，草稿没有提交。' :
+      'The Host snapshot had no such field when settings closed, so the draft was not submitted.';
+    const failed: string = zh ? '写入没有完成：连接层返回了异常。' :
+      'The write did not complete: the connection layer returned an error.';
     this.drafts.forEach((value: string, field: string): void => {
       if (this.draftGeneration.get(field) !== generation) { return; }
       const normalized: string = desktopFontDocumentValue(value);
       if (!this.canWrite(field)) {
         // 字段已不可写并不等于“草稿可以悄悄消失”：把原因留给下一次打开设置。
         SessionHub.shared().noteSettingWriteRecovery(DESKTOP_THEME_NS, [field], normalized,
-          '关闭设置时这个字段已不可写，草稿没有提交。', generation);
+          unwritable, generation);
         return;
       }
       const pendingValue: string | undefined = this.pending.get(field);
@@ -706,7 +722,7 @@ export struct DesktopThemeSettings {
       const item: SettingItem | undefined = this.item(field);
       if (item === undefined) {
         SessionHub.shared().noteSettingWriteRecovery(DESKTOP_THEME_NS, [field], normalized,
-          '关闭设置时 Host 快照里没有这个字段，草稿没有提交。', generation);
+          missing, generation);
         return;
       }
       // 【关键】Host 快照恰好等于草稿，并不总是“空操作”：
@@ -732,7 +748,7 @@ export struct DesktopThemeSettings {
         })
         .catch((): void => {
           SessionHub.shared().noteSettingWriteRecovery(DESKTOP_THEME_NS, [field], normalized,
-            '写入没有完成：连接层返回了异常。', generation);
+            failed, generation);
         });
     });
   }
@@ -808,17 +824,21 @@ export struct DesktopThemeSettings {
       this.reconcilePending();
     } catch (_) {
       const recoveredGeneration: number = SessionHub.shared().settingWriteGeneration();
+      const zh: boolean = (this.locale ?? '').toLowerCase().replaceAll('_', '-').startsWith('zh');
+      const failed: string = zh ? '写入没有完成：连接层返回了异常。' :
+        'The write did not complete: the connection layer returned an error.';
       if (this.disposed) {
         if (field === 'preference') { publishDesktopAppearance(desktopAppearance(item.textValue)); }
         SessionHub.shared().noteSettingWriteRecovery(DESKTOP_THEME_NS, [field], text,
-          '写入没有完成：连接层返回了异常。', generation);
+          failed, generation);
         return;
       }
       // 异常同样可能是旧世代的迟到回包；不清新 pending，也不把过期错误挂到新身份。
       if (generation !== recoveredGeneration) { return; }
       if (field === 'preference') { publishDesktopAppearance(desktopAppearance(item.textValue)); }
       this.clearPending(field, text);
-      this.showProblem(field, '写入没有完成：连接层返回了异常。请重试。');
+      this.showProblem(field, zh ? '写入没有完成：连接层返回了异常。请重试。' :
+        'The write did not complete: the connection layer returned an error. Please try again.');
     }
   }
 

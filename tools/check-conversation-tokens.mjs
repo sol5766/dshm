@@ -7,9 +7,8 @@
 //      design-platform.css:317,471），保留 inTabBar 材质分支；
 //    · 视图页签激活字色与 2px 下划线、会话分节拖入插入线取 desktop_state_business_primary
 //      （ConversationRoot.module.css:276-285；SessionPanel.module.css:173-190）；
-//    · 输入卡拖入描边暂留 sys.color.brand（WebUI 输入卡拖入是全屏 DropOverlay 蒙层不画卡边，
-//      投放目标描边取 DropZone 的 brand-primary-new #4176E6/#5686FE ≠ business 暗档 #7AAAFF，
-//      且 check-native-surface-tokens.mjs:855 钉住当前写法）——此处锁住"未擅自改"；
+//    · 输入卡拖入描边取 desktop_state_business_primary（R15 D15-10/V15-06 收口；WebUI 输入卡拖入是
+//      全屏 DropOverlay 蒙层不画卡边，原生以 business 品牌蓝近似投放目标高亮，不再用 sys.color.brand）；
 //    · 品牌主按钮（提交钮材质 tint / 非材质回退）仍取 sys.color.brand，不得被本次替换波及。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -105,9 +104,12 @@ function judge(texts) {
     }
   }
 
-  // ---- 输入卡拖入描边：按真源核实暂留 sys.color.brand ----
-  if (!/\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('sys\.color\.brand'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/.test(pane)) {
-    problems.push('✗ 输入卡拖入描边偏离已核实基线（WebUI 无卡边拖入态；DropZone 取 brand-primary-new，暗档 #5686FE ≠ business #7AAAFF）');
+  // ---- 输入卡拖入描边：desktop_state_business_primary ----
+  if (!/\.border\(\{\s*width:\s*DESKTOP_HAIRLINE_BORDER,\s*radius:\s*28,\s*color: this\.attachmentOver \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/.test(pane)) {
+    problems.push('✗ 输入卡拖入描边未取 desktop_state_business_primary（R15 D15-10：不再用 sys.color.brand）');
+  }
+  if (pane.includes("this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2')")) {
+    problems.push('✗ 输入卡拖入描边仍用 sys.color.brand（系统蓝 ≠ business #4176E6/#7AAAFF）');
   }
 
   // ---- 视图页签激活字色与 2px 下划线 = state-business-primary ----
@@ -194,9 +196,9 @@ if (process.argv.includes('--self-test')) {
       '.systemMaterial(inTabBar ? this.composerSystemMaterial : undefined)',
       '.systemMaterial(undefined)'), /inTabBar 沉浸材质分支/],
     ['pane', (t) => t.replace(
-      "color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2')",
-      "color: this.attachmentOver ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2')"),
-      /拖入描边偏离已核实基线/],
+      "color: this.attachmentOver ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2')",
+      "color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2')"),
+      /拖入描边仍用 sys\.color\.brand/],
     ['pane', (t) => t.replace(
       ".fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))",
       ".fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))"),

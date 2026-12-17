@@ -210,7 +210,7 @@ function selfTest(base) {
     ['取消 global-panel 排除', mutate(1, '[data-global-panel]', '[data-no-panel]')],
     ['取消 hero 排除', mutate(1, '[class*="composerHero"]', '[class*="nothing"]')],
     ['取消可见性检查', mutate(0, 'if (!visible(el)) { return false; }', 'if (false) { return false; }')],
-    ['不再补挂样式', mutate(1, 'function tick() {\n    ensureStyle();', 'function tick() {')],
+    ['不再补挂样式', mutate(1, "if (document.visibilityState === 'hidden') { return; }\n    ensureStyle();", "if (document.visibilityState === 'hidden') { return; }")],
     ['恢复 transform 合成提示', mutate(1, 'will-change:auto !important', 'will-change:transform !important')],
     ['未接入注入表', mutate(1, '{ script: COMPOSER_PIN_SHIM_JS, scriptRules', '{ script: COMPOSER_PIN_X, scriptRules')],
     ['indicator 也更新顶部', mutate(0, 'opt.type === window.AvoidAreaType.TYPE_SYSTEM && this.topInsetArmed', 'this.topInsetArmed')],

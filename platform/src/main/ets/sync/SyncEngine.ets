@@ -608,7 +608,9 @@ export class SyncEngine {
       const pluginNote: string = await SyncEngine.uploadPluginManifest(ctx, task);
       task.check();
       SyncEngine.lastSync = pluginNote.length > 0
-        ? `${report.summary}（${pluginNote}）` : report.summary;
+        ? tf(undefined, $r('app.string.platform_sync_upload_summary_with_plugin'), [report.summary, pluginNote],
+          `${report.summary} (${pluginNote})`)
+        : report.summary;
       /* 云服务状态按真实结果更新（不是"登录了就可用"） */
       if (report.cloudError.length > 0) {
         SyncEngine.setCloudService(false, report.cloudError, t(undefined, $r('app.string.platform_sync_badge_error'), "Error"));

@@ -95,7 +95,7 @@ export struct DesktopSkillToolRow {
         .fontWeight(500)
         .fontColor($r('app.color.desktop_surface_label_caption')).padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .backgroundColor($r('app.color.desktop_code_block_banner_fill'))
-        .border({ width: { bottom: 0.5 }, color: $r('sys.color.comp_divider') })
+        .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })
       Scroll() {
         Text(this.view.output).key('desktopSkillInstructions-' + this.callId)
           .width('100%').fontSize(this.codeSize).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)

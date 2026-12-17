@@ -11,9 +11,10 @@
  *   · DesktopProcessPane：`groupShimmer()` 非同值短路 + 同输入渐变对象缓存；断点直接按升序拼装（不再 sort）。
  *   · DesktopQueueDock：`renderedRows()` 按 rows 引用 + editing 缓存；键不再 JSON.stringify、不含 index，
  *     删除前面的行时后续行键保持稳定。
- *   · 偏好获取层（R14 P-06）：`DesktopPreferencesCache.ets` 按 store name 缓存 Preferences 实例，
- *     工作区/侧栏/上次页面/右坞/文件搜索/打开方式偏好文件里的同步 `getPreferencesSync` 全部走缓存
- *     （仅保留既有的异步 `getPreferences` 与缓存层内唯一一次同步打开）；右坞恢复默认标题走资源键（LOC-20）。
+ *   · 偏好获取层（R14 P-06 / R16 F-04）：`DesktopPreferencesCache.ets` 按 store name 缓存 Preferences 实例，
+ *     工作区/侧栏/上次页面/右坞/文件搜索/打开方式偏好文件里的同步 `getPreferencesSync` 全部走缓存，
+ *     并在 R16 把应用语言 / 终端壳 / 语音麦克风偏好（以及草稿存储既有实例缓存）纳入；
+ *     右坞恢复默认标题走资源键（LOC-20），R16 F-15 把六项标题资源解析移出逐 session 循环（每次扫描最多一次）。
  *
  * 用法：
  *   node tools/check-remaining-performance.mjs
@@ -39,6 +40,11 @@ const FILES = {
   rightDockPreference: 'entry/src/main/ets/desktop/DesktopRightDockPreference.ets',
   fileSearchPreference: 'entry/src/main/ets/desktop/DesktopFileSearchPreference.ets',
   openInAppPreference: 'entry/src/main/ets/desktop/DesktopOpenInAppPreference.ets',
+  appLanguage: 'entry/src/main/ets/desktop/DesktopAppLanguage.ets',
+  composerDraftStore: 'entry/src/main/ets/desktop/DesktopComposerDraftStore.ets',
+  terminalShells: 'entry/src/main/ets/desktop/DesktopTerminalShells.ets',
+  voicePreferences: 'entry/src/main/ets/desktop/DesktopVoiceSettingsPreferences.ets',
+  shortcuts: 'entry/src/main/ets/desktop/DesktopShortcuts.ets',
   baseDockGuide: 'entry/src/main/resources/base/element/desktop_dock_guide.json',
   enDockGuide: 'entry/src/main/resources/en_US/element/desktop_dock_guide.json',
   basePlanPreview: 'entry/src/main/resources/base/element/desktop_plan_preview.json',
@@ -592,6 +598,10 @@ const PREFERENCE_TARGETS = [
   ['rightDockPreference', 4],
   ['fileSearchPreference', 1],
   ['openInAppPreference', 2],
+  ['appLanguage', 2],
+  ['terminalShells', 2],
+  ['voicePreferences', 2],
+  ['shortcuts', 1],
 ];
 
 /** 在受控 vm 里执行 DesktopPreferencesCache.ets，返回 desktopPreferences 与调用计数。 */
@@ -622,7 +632,115 @@ function hasResource(text, name) {
   return pattern.test(text);
 }
 
-function checkPreferences(texts) {
+/**
+ * R16 F-15 运行时探针：在受控 vm 中执行 DesktopRightDockPreference.ets 的
+ * `readDesktopDockTerminals`，验证六项资源化默认标题在一次扫描里最多解析一次
+ * （3 个带终端会话的 key → 6 次 getStringByNameSync，而非 6×3 = 18 次）。
+ */
+function loadRightDockTerminalsProbe(source) {
+  const stripped = source
+    .replace(/^import[\s\S]*?;\s*$/gm, '')
+    .replace(/^export /gm, '');
+  const code = stripTypeScriptTypes(stripped);
+  let stored = {};
+  const lookups = [];
+  const decodedTitles = [];
+  const helpers = {
+    preferences: {
+      async getPreferences(_context, options) {
+        assert.equal(options.name, 'dshm_desktop_dock', '右坞偏好异步读取的 store name 不得改变');
+        return { async getAll() { return stored; } };
+      },
+      getPreferencesSync() { throw new Error('probe 不应走未缓存同步打开'); },
+    },
+    getArray: (object, key) => Array.isArray(object?.[key]) ? object[key] : undefined,
+    getBoolean: (object, key) => typeof object?.[key] === 'boolean' ? object[key] : false,
+    getNumber: (object, key) => typeof object?.[key] === 'number' ? object[key] : undefined,
+    getRecord: (object, key) => object?.[key] !== null && typeof object?.[key] === 'object' &&
+      !Array.isArray(object[key]) ? object[key] : undefined,
+    getString: (object, key) => typeof object?.[key] === 'string' ? object[key] : undefined,
+    parseJson: (text) => {
+      try {
+        const value = JSON.parse(text);
+        return typeof value === 'object' && value !== null ? value : undefined;
+      } catch (_) { return undefined; }
+    },
+    DesktopDockKind: { FILES: 'files', TERMINAL: 'terminal', PREVIEW: 'preview', PLAN: 'plan', CHANGES: 'changes',
+      CHAT: 'chat', BROWSER: 'browser', COMPACTION: 'compaction', TIMELINE: 'timeline', GUIDE: 'guide', PLUGIN: 'plugin' },
+    desktopDockChatTab: (target, title) => ({ id: 'chat:' + target.id, kind: 'chat', title: title || target.id, chat: target }),
+    desktopDockResourceId: (kind, resource, sourceSessionId) =>
+      kind + ':' + (sourceSessionId ? JSON.stringify([sourceSessionId, resource]) : resource),
+    desktopDockTerminalTab: (terminalId, title) => ({ id: 'terminal:' + terminalId, kind: 'terminal', title,
+      terminalId: terminalId }),
+    desktopDockUniquePage: () => false,
+    desktopDockSplitFraction: (fraction) => Number.isFinite(fraction) ? Math.min(0.8, Math.max(0.2, fraction)) : 0.5,
+    emptyDesktopDock: () => ({ panes: [{ id: 0, tabs: [], active: '' }], focus: 0, floats: [], focusedFloat: '',
+      expanded: false, fullscreen: false, width: 0, fraction: 0.5 }),
+    desktopDockTerminalIds: (layout) => {
+      const ids = [];
+      for (const pane of layout.panes) {
+        for (const tab of pane.tabs) {
+          if (tab.kind === 'terminal' && tab.terminalId) {
+            ids.push(tab.terminalId);
+            decodedTitles.push(tab.title);
+          }
+        }
+      }
+      return ids;
+    },
+    desktopBrowserAddress: () => ({ title: '', href: '' }),
+    desktopBrowserHistory: () => ({ entries: [], index: 0 }),
+    DesktopBrowserHistory: class {},
+    desktopPreferences: () => { throw new Error('probe 不应走同步偏好缓存'); },
+  };
+  const api = runInNewContext(code + '\n({ readDesktopDockTerminals, decodeDesktopDock })', helpers, { timeout: 1000 });
+  return {
+    api,
+    setStored: (next) => { stored = next; },
+    lookups,
+    decodedTitles,
+  };
+}
+
+async function checkDockTerminalTitleLookups(dock) {
+  const probe = loadRightDockTerminalsProbe(dock);
+  const host = 'https://dock.test';
+  const prefix = 'host:' + encodeURIComponent(host) + ':';
+  const savedTerminal = JSON.stringify({ version: 1, expanded: true, fullscreen: false, width: 320, fraction: 0.5,
+    focus: 0, floats: [], focusedFloat: '',
+    panes: [{ tabs: [{ kind: 'terminal', terminalId: 'term-1', title: '' }], active: 'terminal' }] });
+  probe.setStored({ [prefix + 's1']: savedTerminal, [prefix + 's2']: savedTerminal, [prefix + 's3']: savedTerminal,
+    unrelated: 'not-json' });
+  const context = { resourceManager: { getStringByNameSync(name) {
+    probe.lookups.push(name);
+    return 'EN:' + name;
+  } } };
+  const result = await probe.api.readDesktopDockTerminals(context, host, new Set());
+  assert.equal(probe.lookups.length, 6,
+    `readDesktopDockTerminals 对 3 个带终端会话应只解析 6 次默认标题资源，实际 ${probe.lookups.length} 次`);
+  assert.deepEqual([...result.holds.keys()].sort(), ['s1', 's2', 's3'], '终端会话保留结果不得改变');
+  for (const ids of result.holds.values()) {
+    assert.deepEqual(ids, ['term-1'], '终端 id 保留结果不得改变');
+  }
+  assert.deepEqual(probe.decodedTitles, ['EN:desktop_terminal_chrome_title', 'EN:desktop_terminal_chrome_title',
+    'EN:desktop_terminal_chrome_title'], '恢复页签仍须拿资源化默认标题');
+  assert.deepEqual(probe.lookups.slice().sort(), ['desktop_browser_title', 'desktop_dock_guide_files',
+    'desktop_frame_dock_changes_tab', 'desktop_plan_preview_title', 'desktop_terminal_chrome_title',
+    'desktop_timeline_title'].sort(), '默认标题资源键集合不得改变');
+
+  // 无终端会话时不解析标题资源（按需一次取，不在无关 key 上浪费）。
+  probe.lookups.length = 0;
+  probe.decodedTitles.length = 0;
+  const savedFiles = JSON.stringify({ version: 1, expanded: true, fullscreen: false, width: 320, fraction: 0.5,
+    focus: 0, floats: [], focusedFloat: '',
+    panes: [{ tabs: [{ kind: 'files', filesTabId: 'files' }], active: 'files' }] });
+  probe.setStored({ [prefix + 's1']: savedFiles, [prefix + 's2']: savedFiles });
+  const filesOnly = await probe.api.readDesktopDockTerminals(context, host, new Set());
+  assert.equal(filesOnly.holds.size, 0, '不含终端的会话不应进入保留表');
+  assert.equal(probe.lookups.length, 0, '不含终端的扫描不得解析默认标题资源');
+}
+
+async function checkPreferences(texts) {
   const cache = texts.cache;
   assert.ok(cache.includes('Map<string, preferences.Preferences>'), '偏好缓存层缺少按 name 的 Map 缓存');
   assert.ok(cache.includes('DESKTOP_PREFERENCES.get(name)'), '偏好缓存层未按 name 读取缓存');
@@ -694,23 +812,36 @@ function checkPreferences(texts) {
     assert.ok(hasResource(baseText, key), `base 资源缺少 ${key}`);
     assert.ok(hasResource(enText, key), `en_US 资源缺少 ${key}`);
   }
-  assert.equal((dock.match(/decodeDesktopDock\(raw, dockDefaultTitles\(context\)\)/g) ?? []).length, 3,
-    'readDesktopDock / readDesktopDockTerminals / finishDesktopDockTerminalClose 都必须把资源化默认标题交给解码器');
-  assert.ok(dock.includes('desktopDockTerminalIds(decodeDesktopDock(raw, dockDefaultTitles(context)))'),
-    'readDesktopDockTerminals 未把资源化默认标题交给解码器');
+  assert.equal((dock.match(/decodeDesktopDock\(raw, dockDefaultTitles\(context\)\)/g) ?? []).length, 2,
+    'readDesktopDock / finishDesktopDockTerminalClose 都必须把资源化默认标题交给解码器');
+  const terminalsBlock = methodBlock(dock, 'export async function readDesktopDockTerminals(');
+  assert.ok(terminalsBlock.length > 0, '缺少 readDesktopDockTerminals');
+  assert.ok(terminalsBlock.includes('if (titles === undefined) { titles = dockDefaultTitles(context); }'),
+    'readDesktopDockTerminals 未在循环内按需只解析一次资源化默认标题');
+  assert.ok(terminalsBlock.includes('desktopDockTerminalIds(decodeDesktopDock(raw, titles))'),
+    'readDesktopDockTerminals 未把复用的资源化默认标题交给解码器');
+  assert.equal((terminalsBlock.match(/dockDefaultTitles\(context\)/g) ?? []).length, 1,
+    'readDesktopDockTerminals 不得逐 session 重复解析默认标题');
   assert.ok(dock.includes('encodeDesktopDock(decodeDesktopDock(raw, dockDefaultTitles(context)), remaining,'),
     'finishDesktopDockTerminalClose 重编码前未使用资源化默认标题');
+  await checkDockTerminalTitleLookups(dock);
+
+  // F-04 剩余：草稿存储仍保持自有实例缓存（首次打开一次），不走跨模块缓存以免破坏其独立回放门禁。
+  assert.ok(texts.composerDraftStore.includes('if (this.prefs === undefined && this.context !== undefined) {'),
+    'DesktopComposerDraftStore 既有的 this.prefs 惰性缓存守卫不得移除');
+  assert.equal((texts.composerDraftStore.match(/getPreferencesSync\s*\(/g) ?? []).length, 1,
+    'DesktopComposerDraftStore 只应保留首次打开的那一次 getPreferencesSync（自有 this.prefs 缓存）');
 }
 
 /* ── 入口 ────────────────────────────────────────────────────────── */
 
-function judge(texts) {
+async function judge(texts) {
   const problems = [];
   try { checkSettings(texts.settings); } catch (error) { problems.push('SettingsGeneral：' + error.message); }
   try { checkWorkspace(texts.workspace); } catch (error) { problems.push('DesktopWorkspace：' + error.message); }
   try { checkProcess(texts.process); } catch (error) { problems.push('DesktopProcessPane：' + error.message); }
   try { checkQueue(texts.queue); } catch (error) { problems.push('DesktopQueueDock：' + error.message); }
-  try { checkPreferences(texts); } catch (error) { problems.push('DesktopPreferencesCache：' + error.message); }
+  try { await checkPreferences(texts); } catch (error) { problems.push('DesktopPreferencesCache：' + error.message); }
   return problems;
 }
 
@@ -727,8 +858,8 @@ function mutate(texts, file, target, replacement) {
   return { ...texts, [file]: texts[file].replace(target, replacement) };
 }
 
-function selfTest(texts) {
-  const baseline = judge(texts);
+async function selfTest(texts) {
+  const baseline = await judge(texts);
   if (baseline.length > 0) {
     console.error('self-test 基线应为绿，实际：');
     for (const problem of baseline) { console.error('  ' + problem); }
@@ -803,6 +934,26 @@ function selfTest(texts) {
       'decodeDesktopDock(raw, dockDefaultTitles(context))', 'decodeDesktopDock(raw)')],
     ['右坞默认标题资源键缺失', (t) => mutate(t, 'baseDockGuide',
       '"name": "desktop_dock_guide_files"', '"name": "desktop_dock_guide_files_renamed"')],
+    ['右坞终端扫描逐 key 重查默认标题', (t) => mutate(t, 'rightDockPreference',
+      'if (titles === undefined) { titles = dockDefaultTitles(context); }',
+      '{ titles = dockDefaultTitles(context); }')],
+    ['右坞终端解码绕过复用的默认标题', (t) => mutate(t, 'rightDockPreference',
+      'decodeDesktopDock(raw, titles)', 'decodeDesktopDock(raw, dockDefaultTitles(context))')],
+    ['应用语言偏好回退直接 getPreferencesSync', (t) => mutate(t, 'appLanguage',
+      'const store: preferences.Preferences = desktopPreferences(context, STORE_NAME);',
+      'const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE_NAME });')],
+    ['终端壳偏好回退直接 getPreferencesSync', (t) => mutate(t, 'terminalShells',
+      'const value = desktopPreferences(this.context, PREFERENCES).getSync(this.origin, \'\');',
+      'const value = preferences.getPreferencesSync(this.context, { name: PREFERENCES }).getSync(this.origin, \'\');')],
+    ['语音偏好回退直接 getPreferencesSync', (t) => mutate(t, 'voicePreferences',
+      'const value = desktopPreferences(context, PREFERENCES).getSync(MICROPHONE, \'\');',
+      'const value = preferences.getPreferencesSync(context, { name: PREFERENCES }).getSync(MICROPHONE, \'\');')],
+    ['快捷键偏好回退直接 getPreferencesSync', (t) => mutate(t, 'shortcuts',
+      'return desktopPreferences(context, PREFS);',
+      'return preferences.getPreferencesSync(context, { name: PREFS });')],
+    ['草稿存储移除自有 this.prefs 缓存守卫', (t) => mutate(t, 'composerDraftStore',
+      'if (this.prefs === undefined && this.context !== undefined) {',
+      'if (this.context !== undefined) {')],
   ];
   let failures = 0;
   for (const [name, run] of mutants) {
@@ -814,7 +965,7 @@ function selfTest(texts) {
       failures++;
       continue;
     }
-    const problems = judge(mutated);
+    const problems = await judge(mutated);
     if (problems.length === 0) {
       console.error(`self-test 变异体【${name}】未被判红`);
       failures++;
@@ -829,12 +980,12 @@ function selfTest(texts) {
 
 const texts = load();
 if (process.argv.includes('--self-test')) {
-  selfTest(texts);
+  await selfTest(texts);
 } else {
-  const problems = judge(texts);
+  const problems = await judge(texts);
   if (problems.length > 0) {
     for (const problem of problems) { console.error('✗ ' + problem); }
     process.exit(1);
   }
-  console.log('check-remaining-performance OK：四条路径的派生缓存/同值短路/键稳定化与偏好获取层缓存均未回退。');
+  console.log('check-remaining-performance OK：四条路径的派生缓存/同值短路/键稳定化、偏好获取层缓存与右坞默认标题单次解析均未回退。');
 }

@@ -1,17 +1,23 @@
 #!/usr/bin/env node
-// R14 任务 2 门禁：Timeline / Workspace / Schedule 的 R13 修复项。
+// R14 任务 2 门禁：Timeline / Workspace / Schedule 的 R13 修复项 + R15/R16 回归项。
 // 只读源码与资源；--self-test 对每个锚点做变异并确认判红。
 //
 // 覆盖：
 //   V-01  Timeline 任务树根层无缩进/无竖线，横杈 12.5+24.5*(depth-1)
 //   V-04  TimelineSettings 保存钮 .timeline-primary；discard ghost md
+//   V-15-01 ReportDetail 单卡包住 DetailHeader + 可滚正文 + 页脚（顶部恒 3px 等级色条、元信息 gap 16/6）
+//   V-15-03 TimelineSettings 保存行 gap 10 / discard hover / Save h36
 //   V-17  ReportDetail 卡片 + 顶部 3px 等级色条；uncertainties/userActions 强调条
 //   V-19  TimelineSettings add-level 虚线容器
+//   D15-07 TimelineRuler 发丝线走 desktop_hairline_l2
 //   R-04 / P-07  移除共享 reportRowHeight 与每行 onAreaChange
 //   P-10  Workspace resume 正则提升 + 快照/分组缓存 + 未变跳过保存
 //   P-12  Schedule 行 key/nextTime 预计算缓存
-//   a11y  隐藏标尺 enabled(false) + no-hide-descendants
+//   a11y  隐藏标尺 enabled(false) + no-hide-descendants；F1/F2 Workspace 隐藏坞页签/会话主列不可聚焦读屏
 //   LOC-15/22/23  Workspace 文案资源化与 Timeline 两键真源一致
+//   LOC15-01 Workspace 聊天哨兵统一按 chat 资源键比较
+//   LOC15-06 WorkspaceData / ScheduleCatalog 数据层文案资源化
+//   F-04  DesktopShortcuts 走 desktopPreferences 缓存
 //   LOC-18 Shortcuts occupiedBy 语言无关 + 8 语言问题文案
 //   LOC-19 WorkspaceHandoff 插件入口 8 语言识别
 import { existsSync, readFileSync } from 'node:fs';
@@ -21,15 +27,20 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   timeline: 'entry/src/main/ets/desktop/DesktopTimelinePane.ets',
+  ruler: 'entry/src/main/ets/desktop/DesktopTimelineRuler.ets',
   settings: 'entry/src/main/ets/desktop/DesktopTimelineSettings.ets',
   schedule: 'entry/src/main/ets/desktop/DesktopSchedulePane.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  workspaceData: 'entry/src/main/ets/desktop/DesktopWorkspaceData.ets',
+  scheduleCatalog: 'entry/src/main/ets/desktop/DesktopScheduleCatalog.ets',
   shortcuts: 'entry/src/main/ets/desktop/DesktopShortcuts.ets',
   handoff: 'entry/src/main/ets/desktop/DesktopWorkspaceHandoff.ets',
   r12Base: 'entry/src/main/resources/base/element/desktop_visual_followup_r12.json',
   r12En: 'entry/src/main/resources/en_US/element/desktop_visual_followup_r12.json',
   r14Base: 'entry/src/main/resources/base/element/desktop_workspace_r14.json',
   r14En: 'entry/src/main/resources/en_US/element/desktop_workspace_r14.json',
+  r16Base: 'entry/src/main/resources/base/element/desktop_workspace_r16.json',
+  r16En: 'entry/src/main/resources/en_US/element/desktop_workspace_r16.json',
 };
 
 function read(rel) {
@@ -83,8 +94,20 @@ function judge(t) {
     need('timeline', '.enabled(this.rulerShown())\n          .accessibilityLevel(this.rulerShown() ? \'auto\' : \'no-hide-descendants\')',
       'a11y 隐藏标尺禁用并隐藏无障碍子树');
     need('timeline', '.padding(16).borderRadius(Radius.M)', 'V-17 ReportDetail 卡片 padding 16 / r12');
-    need('timeline', 'width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 }',
-      'V-17 有 detail header 时顶部 3px 等级色条');
+    // R15 V15-01：`.timeline-summary` 单卡包住 DetailHeader + Scroll + EditFooter，顶边恒 3px 等级色条（空态同样 3px）。
+    need('timeline', 'Column() {\n            this.ReportDetailHeader()\n            Scroll(this.scroll) {',
+      'V15-01 ReportDetail 单卡包住 DetailHeader + 可滚正文');
+    need('timeline', 'width: { top: 3, left: 0.5, right: 0.5, bottom: 0.5 },',
+      'V15-01 卡片顶边恒 3px 等级色条');
+    need('timeline', 'top: this.levelColor(this.report(this.target()?.id ?? \'\')?.level ?? 0),',
+      'V15-01 空态顶部色条回落 levelColor(0)');
+    need('timeline', '.padding({ left: 2, right: 2, bottom: 12 })', 'V15-01 可滚正文左右 2 / 底 12 内距');
+    need('timeline', 'Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {',
+      'V15-01 元信息 gap 16/6 可换行 Flex');
+    absent('timeline', "Text(' · ').fontSize(DESKTOP_TL_META_FONT)", 'V15-01 元信息不得再用 · 文本分隔');
+    need('timeline', 'padding({ top: 12 }).alignItems(HorizontalAlign.Start)\n        // WebUI .timeline-detail-actions：padding-top 12、0.5px border-l1（R15 V15-01 / D15-07 发丝线走语义令牌）。\n        .borderWidth({ top: 0.5 }).borderColor($r(\'app.color.desktop_hairline_l1\'))',
+      'V15-01 EditFooter 页脚上 12 / 0.5 hairline-l1');
+    need('timeline', "Text($r('app.string.desktop_workspace_r16_timeline_details'))", 'V15-01 空态 Title 走 Details 资源');
     need('timeline', "this.ReportSection($r('app.string.desktop_timeline_report_progress'), report.progress, '')",
       'V-17 progress 无强调条');
     need('timeline', "this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')",
@@ -102,12 +125,19 @@ function judge(t) {
       'V-04 保存可用条件提取');
     need('settings', "type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL\n          }).key('desktopTimelineSave').enabled(this.saveEnabled())",
       'V-04 保存钮 NORMAL 样式');
-    need('settings', '.height(38).padding({ left: 14, right: 14 }).borderRadius(Radius.M)\n            .fontSize(Fs.SECONDARY)\n            .backgroundColor(this.hoveredSave && this.saveEnabled() ? $r(\'app.color.desktop_approval_primary_hover\') :\n              $r(\'app.color.desktop_action_fill\'))',
+    need('settings', '.height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)\n            .fontSize(Fs.SECONDARY)\n            .backgroundColor(this.hoveredSave && this.saveEnabled() ? $r(\'app.color.desktop_approval_primary_hover\') :\n              $r(\'app.color.desktop_action_fill\'))',
       'V-04 保存钮 pad 8 14 / label-primary 底 / r12 / hover');
     need('settings', '.fontColor($r(\'app.color.desktop_surface_label_primary_foreground\'))\n            .opacity(this.saveEnabled() ? 1 : 0.4)',
       'V-04 保存钮 bg-base 字 / disabled .4');
     need('settings', ".height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)\n            .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary'))",
       'V-04 discard ghost md（h36 / pad 0 14 / r12）');
+    // R15 V15-03：保存行 gap 10、discard ghost hover 底、Save h36。
+    need('settings', 'Row({ space: 10 }) {\n        Text($r(\'app.string.desktop_timeline_settings\'))',
+      'V15-03 保存行 gap 10');
+    need('settings', '@State private hoveredDiscard: boolean = false;', 'V15-03 discard 受控 hover 状态');
+    need('settings', '.backgroundColor(this.hoveredDiscard ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)\n            .onHover((hovered: boolean): void => { this.hoveredDiscard = hovered; })\n            .focusBox(desktopFocusBox()).focusOnTouch(false)\n            .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.None)',
+      'V15-03 discard ghost hover 底 + 无系统 hover');
+    need('settings', ".key('desktopTimelineSave').enabled(this.saveEnabled())\n            .height(36)", 'V15-03 Save 高度 36');
     need('settings', '.width(\'100%\').constraintSize({ minHeight: 52 }).padding({ left: 12, right: 12 }).borderRadius(Radius.M)',
       'V-19 add-level 全宽 min-height 52 / r12');
     need('settings', '.border({\n            width: 1.5, style: BorderStyle.Dashed,', 'V-19 add-level 1.5 虚线描边');
@@ -164,6 +194,53 @@ function judge(t) {
     need('workspace', "MenuItem({ content: $r('app.string.desktop_workspace_r14_menu_back') })", 'LOC-22 菜单返回资源化');
     need('workspace', 'private chatRefused(result: string): boolean {', 'LOC-15 聊天拒绝哨兵兼容 helper');
     need('workspace', 'private sendUnconfirmed(result: string): boolean {', 'LOC-15 未确认发送哨兵兼容 helper');
+    // R15 LOC15-01：Workspace 侧必须按 chat 组同一资源键比较（en_US 与 workspace 组译文不同）。
+    need('workspace', "result === this.localized($r('app.string.desktop_chat_r14_session_switched'))",
+      'LOC15-01 chatRefused 比较 desktop_chat_r14_session_switched');
+    need('workspace', "result === this.localized($r('app.string.desktop_chat_r14_action_unavailable'))",
+      'LOC15-01 chatRefused 比较 desktop_chat_r14_action_unavailable');
+    need('workspace', "result === this.localized($r('app.string.desktop_chat_r14_send_unconfirmed'))",
+      'LOC15-01 sendUnconfirmed 比较 desktop_chat_r14_send_unconfirmed');
+  }
+
+  // ── R15 a11y F1/F2：Workspace 隐藏坞页签 / 全屏右坞时隐藏会话主列 ─────────────
+  {
+    need('workspace', '.enabled(this.rightDock.panes[index]?.active === tab.id)\n                .hitTestBehavior(this.rightDock.panes[index]?.active === tab.id ? HitTestMode.Default : HitTestMode.None)\n                .accessibilityLevel(this.rightDock.panes[index]?.active === tab.id ? \'auto\' : \'no-hide-descendants\')',
+      'F1 非活动坞页签禁用/禁命中/隐藏读屏子树');
+    need('workspace', '.enabled(!this.dockFullscreen())\n        .hitTestBehavior(this.dockFullscreen() ? HitTestMode.None : HitTestMode.Default)\n        .accessibilityLevel(this.dockFullscreen() ? \'no-hide-descendants\' : \'auto\')',
+      'F2 全屏右坞时隐藏会话主列禁用/禁命中/隐藏读屏子树');
+  }
+
+  // ── R15 D15-07 TimelineRuler 发丝线 ─────────────────────────────────────────
+  {
+    absent('ruler', "sys.color.comp_divider", 'D15-07 TimelineRuler 不得残留系统 comp_divider 发丝线');
+    const hairlineUses = count(t.ruler, "app.color.desktop_hairline_l2");
+    if (hairlineUses < 6) problems.push(`✗ D15-07 TimelineRuler 发丝线应走 desktop_hairline_l2（至少 6 处，实际 ${hairlineUses}）`);
+  }
+
+  // ── R15 LOC15-06 数据层文案资源化 ───────────────────────────────────────────
+  {
+    for (const stale of ["'会话已切换'", "'无法确认会话是否正在运行'", "'宿主未确认发送'", "'无法连接工作区宿主'",
+      "'请先打开会话完成迁移，再分叉'", "'会话没有可分叉的已完成回合'", "'分叉会话失败'", "'宿主未返回分叉会话'",
+      "'会话已分叉，但重命名失败'", "'宿主未能保存修改'", "'宿主未能保存工作区顺序'", "'无法读取会话列表'",
+      "'当前宿主协议无法读取会话列表'", "'工作区列表连接已中断'"]) {
+      absent('workspaceData', stale, `LOC15-06 WorkspaceData 残留硬编码：${stale}`);
+    }
+    need('workspaceData', 'function desktopWorkspaceDataText(key: Resource): string {', 'LOC15-06 WorkspaceData 资源读取 helper');
+    need('workspaceData', "desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_switched'))",
+      'LOC15-06 WorkspaceData 会话切换哨兵资源化');
+    need('workspaceData', "desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_list_failed'))",
+      'LOC15-06 WorkspaceData 会话列表失败资源化');
+    absent('scheduleCatalog', "'读取自动化任务失败'", 'LOC15-06 ScheduleCatalog 残留硬编码');
+    need('scheduleCatalog', "desktopScheduleCatalogText($r('app.string.desktop_workspace_r16_schedule_read_failed'))",
+      'LOC15-06 ScheduleCatalog 读取失败资源化');
+  }
+
+  // ── R15 F-04 DesktopShortcuts 偏好缓存 ──────────────────────────────────────
+  {
+    need('shortcuts', "import { desktopPreferences } from './DesktopPreferencesCache';", 'F-04 Shortcuts 导入偏好缓存层');
+    need('shortcuts', 'return desktopPreferences(context, PREFS);', 'F-04 Shortcuts 走 desktopPreferences 缓存');
+    absent('shortcuts', 'preferences.getPreferencesSync(', 'F-04 Shortcuts 不得残留直接 getPreferencesSync');
   }
 
   // ── 资源文件 ───────────────────────────────────────────────────────────────
@@ -207,6 +284,27 @@ function judge(t) {
     }
     for (const name of base.keys()) {
       if (!t.workspace.includes(`app.string.${name}`)) problems.push(`✗ 资源未被 DesktopWorkspace 引用：${name}`);
+    }
+    // R16 任务专用资源：base/en_US 键集合一致、en 无中文、占位符一致；所有键在当前任务文件有引用。
+    const r16Base = strings(t.r16Base, problems, FILES.r16Base);
+    const r16En = strings(t.r16En, problems, FILES.r16En);
+    if (r16Base.size === 0) problems.push('✗ desktop_workspace_r16.json base 为空');
+    if (r16En.size === 0) problems.push('✗ desktop_workspace_r16.json en_US 为空');
+    for (const key of r16Base.keys()) {
+      if (!r16En.has(key)) problems.push(`✗ en_US 缺少 r16 键 ${key}`);
+      else if (/[\u4e00-\u9fff]/.test(r16En.get(key))) problems.push(`✗ en_US r16 ${key} 含中文`);
+    }
+    for (const key of r16En.keys()) if (!r16Base.has(key)) problems.push(`✗ base 缺少 r16 键 ${key}`);
+    const r16Needed = ['timeline_details', 'session_switched', 'session_running_unknown', 'send_unconfirmed',
+      'host_unavailable', 'fork_migration_required', 'fork_no_completed_turn', 'fork_failed', 'fork_no_id',
+      'fork_rename_failed', 'host_save_failed', 'host_save_order_failed', 'session_list_failed',
+      'session_list_protocol_unsupported', 'workspace_stream_ended', 'schedule_read_failed'];
+    for (const suffix of r16Needed) {
+      if (!r16Base.has(`desktop_workspace_r16_${suffix}`)) problems.push(`✗ base 缺少 desktop_workspace_r16_${suffix}`);
+    }
+    const r16Sources = t.workspace + '\n' + t.workspaceData + '\n' + t.timeline + '\n' + t.scheduleCatalog;
+    for (const name of r16Base.keys()) {
+      if (!r16Sources.includes(`app.string.${name}`)) problems.push(`✗ r16 资源未被任务文件引用：${name}`);
     }
   }
 
@@ -268,7 +366,25 @@ if (process.argv.includes('--self-test')) {
     ['timeline', (t) => t.replace('@State private hoveredDetailBack: boolean = false;', '@State private hoveredDetailBack: boolean = false;\n  @State private reportRowHeight: number = 0;'), /reportRowHeight/],
     ['timeline', (t) => t.replace('.enabled(this.rulerShown())\n          .accessibilityLevel(this.rulerShown() ? \'auto\' : \'no-hide-descendants\')', ''), /隐藏标尺/],
     ['timeline', (t) => t.replace('.padding(16).borderRadius(Radius.M)', '.padding(16)'), /V-17 ReportDetail 卡片/],
-    ['timeline', (t) => t.replace('width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 },', 'width: { top: 0.5, left: 0.5, right: 0.5, bottom: 0.5 },'), /V-17 有 detail header/],
+    ['timeline', (t) => t.replace('width: { top: 3, left: 0.5, right: 0.5, bottom: 0.5 },', 'width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 },'), /V15-01 卡片顶边恒 3px/],
+    ['timeline', (t) => t.replace('Column() {\n            this.ReportDetailHeader()\n            Scroll(this.scroll) {', 'Column() {\n            Scroll(this.scroll) {'), /V15-01 ReportDetail 单卡包住 DetailHeader/],
+    ['timeline', (t) => t.replace('.padding({ left: 2, right: 2, bottom: 12 })', ''), /V15-01 可滚正文/],
+    ['timeline', (t) => t.replace('Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {', 'Flex({ wrap: FlexWrap.Wrap }) {'), /V15-01 元信息 gap/],
+    ['timeline', (t) => t.replace("Text($r('app.string.desktop_workspace_r16_timeline_details'))", "Text('Details')"), /V15-01 空态 Title/],
+    ['timeline', (t) => t.replace(".borderWidth({ top: 0.5 }).borderColor($r('app.color.desktop_hairline_l1'))", ".borderWidth({ top: 0.5 }).borderColor($r('sys.color.comp_divider'))"), /V15-01 EditFooter/],
+    ['ruler', (t) => t.replaceAll("app.color.desktop_hairline_l2", 'sys.color.comp_divider'), /D15-07/],
+    ['settings', (t) => t.replace('Row({ space: 10 }) {\n        Text($r(\'app.string.desktop_timeline_settings\'))', 'Row({ space: 8 }) {\n        Text($r(\'app.string.desktop_timeline_settings\'))'), /V15-03 保存行 gap 10/],
+    ['settings', (t) => t.replace(".backgroundColor(this.hoveredDiscard ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '.backgroundColor(Color.Transparent)'), /V15-03 discard ghost hover/],
+    ['settings', (t) => t.replace(".key('desktopTimelineSave').enabled(this.saveEnabled())\n            .height(36)", ".key('desktopTimelineSave').enabled(this.saveEnabled())\n            .height(38)"), /V15-03 Save 高度 36/],
+    ['workspace', (t) => t.replace("result === this.localized($r('app.string.desktop_chat_r14_session_switched'))", "result === this.localized($r('app.string.desktop_workspace_r14_session_switched'))"), /LOC15-01 chatRefused/],
+    ['workspace', (t) => t.replace("result === this.localized($r('app.string.desktop_chat_r14_send_unconfirmed'))", "result === this.localized($r('app.string.desktop_workspace_r14_send_unconfirmed'))"), /LOC15-01 sendUnconfirmed/],
+    ['workspace', (t) => t.replace('.enabled(this.rightDock.panes[index]?.active === tab.id)\n                .hitTestBehavior(this.rightDock.panes[index]?.active === tab.id ? HitTestMode.Default : HitTestMode.None)\n                .accessibilityLevel(this.rightDock.panes[index]?.active === tab.id ? \'auto\' : \'no-hide-descendants\')', ''), /F1 非活动坞页签/],
+    ['workspace', (t) => t.replace('.enabled(!this.dockFullscreen())\n        .hitTestBehavior(this.dockFullscreen() ? HitTestMode.None : HitTestMode.Default)\n        .accessibilityLevel(this.dockFullscreen() ? \'no-hide-descendants\' : \'auto\')', ''), /F2 全屏右坞/],
+    ['workspaceData', (t) => t.replace("desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_list_failed'))", "'无法读取会话列表'"), /LOC15-06 WorkspaceData/],
+    ['scheduleCatalog', (t) => t.replace("desktopScheduleCatalogText($r('app.string.desktop_workspace_r16_schedule_read_failed'))", "'读取自动化任务失败'"), /LOC15-06 ScheduleCatalog/],
+    ['shortcuts', (t) => t.replace('return desktopPreferences(context, PREFS);', 'return preferences.getPreferencesSync(context, { name: PREFS });'), /F-04 Shortcuts/],
+    ['r16En', (t) => t.replace('"Details"', '"详情"'), /en_US r16 desktop_workspace_r16_timeline_details|en_US r16 .*含中文/],
+    ['r16Base', (t) => t.replace('desktop_workspace_r16_schedule_read_failed', 'desktop_workspace_r16_schedule_read_failed_x'), /base 缺少 desktop_workspace_r16_schedule_read_failed|r16 资源未被任务文件引用/],
     ['timeline', (t) => t.replace("this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')", "this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, '')"), /V-17 uncertainties/],
     ['timeline', (t) => t.replace("this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, 'business')", "this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, '')"), /V-17 userActions/],
     ['settings', (t) => t.replace(".opacity(this.saveEnabled() ? 1 : 0.4)", ''), /V-04 保存钮 bg-base/],

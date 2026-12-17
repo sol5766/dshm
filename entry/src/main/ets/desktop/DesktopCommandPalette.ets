@@ -168,6 +168,7 @@ export struct DesktopCommandPalette {
               .backgroundColor(this.riskConfirmHovered && this.agreed ?
                 $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
               .enabled(this.agreed).opacity(this.agreed ? 1 : 0.4)
+              .onHover((hovered: boolean): void => { this.riskConfirmHovered = hovered; })
               .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.None)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
           }.width('100%')

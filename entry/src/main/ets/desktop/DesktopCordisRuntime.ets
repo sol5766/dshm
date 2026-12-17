@@ -268,33 +268,36 @@ export class DesktopCordisRuntime {
     }
   }
 
-  run(row: DesktopCordisRow, pkg: DesktopCordisPackage): Promise<string> {
+  run(row: DesktopCordisRow, pkg: DesktopCordisPackage): Promise<ResourceStr> {
     // The host commits host-only runs itself. Client packages must go through the browser runner.
     return this.perform('runHostHalf', { 'agentId': row.session, 'pluginId': row.id, 'packageId': pkg.id,
       'mode': row.current && row.current !== pkg.id ? 'update' : 'run', 'requestId': null,
       'approveFutureVersions': false });
   }
 
-  stop(row: DesktopCordisRow): Promise<string> {
+  stop(row: DesktopCordisRow): Promise<ResourceStr> {
     return this.perform('stopFromPanel', { 'agentId': row.session, 'pluginId': row.id });
   }
 
-  remove(row: DesktopCordisRow): Promise<string> {
+  remove(row: DesktopCordisRow): Promise<ResourceStr> {
     return this.perform('undefineFromPanel', { 'agentId': row.session, 'pluginId': row.id });
   }
 
-  decline(row: DesktopCordisRow): Promise<string> {
+  decline(row: DesktopCordisRow): Promise<ResourceStr> {
     const resolution: Record<string, Object> = { 'ok': false, 'reason': 'rejected' };
     return this.perform('resolveRequestRun', { 'requestId': row.approval, 'resolution': resolution });
   }
 
-  private async perform(method: string, body: Record<string, Object | null>): Promise<string> {
+  private async perform(method: string, body: Record<string, Object | null>): Promise<ResourceStr> {
     const result: RpcResult = await this.host.call(RUNNER + method, body);
     this.refresh();
     if (result.ok &&
       (getBoolean(result.value, 'ok') === true || getBoolean(result.value, 'accepted') === true ||
         (method === 'stopFromPanel' && getString(result.value, 'reason') === 'not-running'))) { return ''; }
-    return result.error?.message || getString(result.value, 'message') ||
-      getString(result.value, 'reason') || '操作未完成，请刷新后重试';
+    // WebUI `CordisPanel.tsx:331-348,493-498`：只透出 Host 的 message；reason-only 是内部码，
+    // 不直接上屏，统一映射为本地化兜底句（中英文跟随当前 UI 语言）。
+    const message = result.error?.message || getString(result.value, 'message') || '';
+    if (message !== '') { return message; }
+    return $r('app.string.desktop_cordis_operation_failed');
   }
 }

@@ -187,9 +187,9 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     const userInput: string = context.getUserInput();
     /* 中文与英文口语都命中（小写化后匹配；保留既有 new-session 连字符写法）。 */
     const lowered: string = userInput.toLowerCase();
-    const hit: boolean = userInput.indexOf('新建会话') >= 0 || userInput.indexOf('新建') >= 0 ||
+    const hit: boolean = userInput.indexOf('新建会话') >= 0 ||
       lowered.indexOf('new-session') >= 0 || lowered.indexOf('new session') >= 0 ||
-      lowered.indexOf('start a new session') >= 0;
+      lowered.indexOf('new chat') >= 0 || lowered.indexOf('start a new session') >= 0;
     this.server?.updateStatus(taskId, this.buildStatus(TaskState.WORKING,
       this.t($r('app.string.platform_agent_processing'), 'DSHM received the command, processing…')));
     if (!hit) {

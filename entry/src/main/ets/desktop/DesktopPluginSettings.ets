@@ -8,7 +8,8 @@ import { getArray, getBoolean, getField, getRecord, getString } from 'connection
 import { CREDENTIALS_DESCRIBE_ENDPOINT, CREDENTIALS_SET_ENDPOINT, MODEL_CATALOG_ENDPOINT, SETTINGS_CONFLICT, SETTINGS_DESCRIBE_ENDPOINT,
   SETTINGS_MUTATE_ENDPOINT } from 'dshcompat';
 import { StartupFrameCallback } from '../common/DesktopStartup';
-import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
+import { DesktopHostActions } from './DesktopHostActions';
+import { desktopPluginHostProblem } from './DesktopPluginHostText';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { AGENT_LOOP_SETTINGS, BASH_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID, DESKTOP_SETTINGS_BACK_ID,
   desktopPluginBillingLocked, desktopPluginBillingOverrides, desktopPluginField,
@@ -73,7 +74,7 @@ export struct DesktopPluginSettings {
   @State private keyWritable: boolean = false;
   @State private reading: boolean = false;
   @State private saving: boolean = false;
-  @State @Watch('problemChanged') private problem: string = '';
+  @State @Watch('problemChanged') private problem: ResourceStr = '';
   @State @Watch('webFailureChanged') private webFailure: boolean = false;
   /** Resolved host language for the web provider names, kept live by `localeChanged`. */
   @State private resolvedLocale: string = 'en';
@@ -130,8 +131,25 @@ export struct DesktopPluginSettings {
     if (!this.tabActive) {
       this.discardAll();
     } else if (this.active) {
+      // F11：非活动期间到达的失败（或 load 被读/存阻塞）在激活时按现有去重键重放一次。
+      this.replayFeedback();
       this.load();
     }
+  }
+
+  private replayFeedback(): void {
+    this.problemChanged();
+    this.webFailureChanged();
+    this.providerFailureChanged();
+  }
+
+  private problemText(): string {
+    if (typeof this.problem === 'string') { return this.problem; }
+    return this.localized(this.problem);
+  }
+
+  private problemEmpty(): boolean {
+    return this.problemText().trim() === '';
   }
 
   private discardAll(): void {
@@ -171,8 +189,8 @@ export struct DesktopPluginSettings {
 
   private problemChanged(): void {
     if (!this.tabActive) { return; }
-    if (this.problem.trim() === '') { this.lastAnnounced = ''; return; }
-    this.announce('plugin-settings-status', this.problem);
+    if (this.problemEmpty()) { this.lastAnnounced = ''; return; }
+    this.announce('plugin-settings-status', this.problemText());
   }
 
   private webFailureChanged(): void {
@@ -260,8 +278,14 @@ export struct DesktopPluginSettings {
     if (!this.active) { return false; }
     if (result?.ok !== true) {
       this.feedbackScope = '';
-      this.problem = result === undefined ?
-        this.localized($r('app.string.desktop_plugin_settings_workspace_disconnected')) : desktopHostProblem(result);
+      if (result === undefined) {
+        this.problem = $r('app.string.desktop_plugin_settings_workspace_disconnected');
+      } else {
+        // F-04：插件链统一解析器——静默分支以 Resource 态渲染，跟随当前 UI 语言。
+        const failure = desktopPluginHostProblem(result);
+        this.problem = failure.text !== '' ? failure.text :
+          (failure.fallback ?? $r('app.string.desktop_plugin_reason_operation_error'));
+      }
       this.configuration = { writable: false, documents: this.configuration.documents };
       return false;
     }
@@ -602,7 +626,7 @@ export struct DesktopPluginSettings {
     const keyRef = this.keyRef;
     if (key && (!this.keyWritable || !keyRef || keyRef !== this.legacyRef())) { return; }
     this.saving = true;
-    let problem = '';
+    let problem: ResourceStr = '';
     let needsRefresh = false;
     let conflict = false;
     let failed = false;
@@ -631,7 +655,8 @@ export struct DesktopPluginSettings {
         failed = true;
         conflict = result.error?.code === SETTINGS_CONFLICT;
         needsRefresh = needsRefresh || conflict;
-        problem = desktopHostProblem(result);
+        // F-04：WebUI `SettingsForm.tsx:61-62` 非 Web 卡统一显示本地化 `saveFailed` 固定句，不透出 Host 原文。
+        problem = $r('app.string.desktop_plugin_settings_save_failed');
         break;
       }
       const saved = readDesktopPluginDocument(result.value);
@@ -656,9 +681,13 @@ export struct DesktopPluginSettings {
         // keeps the existing top-of-page status.
         this.problem = failed ? '' : this.localized($r('app.string.desktop_timeline_saved'));
       } else {
-        this.problem = conflict ?
-          this.localized($r('app.string.desktop_plugin_settings_saved_refresh')) :
-          problem || this.localized($r('app.string.desktop_timeline_saved'));
+        if (conflict) {
+          this.problem = $r('app.string.desktop_plugin_settings_saved_refresh');
+        } else if (typeof problem === 'string') {
+          this.problem = problem !== '' ? problem : this.localized($r('app.string.desktop_timeline_saved'));
+        } else {
+          this.problem = problem;
+        }
       }
     }
     if (web) { this.loadCredential(); }
@@ -1610,7 +1639,8 @@ export struct DesktopPluginSettings {
           .onBlur((): void => { this.worktreeRetainFocused = false; this.worktreeRetainSpaceDown = false; })
           .onKeyPreIme((event: KeyEvent): boolean => this.worktreeRetainSpaceKey(event))
       }.width('100%')
-      Text($r('app.string.desktop_worktree_retain_description_r14')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+      Text($r('app.string.desktop_worktree_retain_description_r14')).fontSize(Fs.COMPACT).lineHeight(18) // token-exempt: WebUI forge settings description 12/18
+        .fontColor($r('sys.color.font_secondary'))
       Row({ space: 8 }) {
         Blank()
         Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'),

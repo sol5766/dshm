@@ -5,6 +5,7 @@ import { desktopWorktreeComponentSettingsId } from './DesktopPluginSettingsModel
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearch, DesktopPluginComponentSearchKeys } from './DesktopPluginComponentSearch';
 import { DesktopPluginEntrySwitch, desktopPluginEntryStatus } from './DesktopPluginEntrySwitch';
+import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
 import resourceManager from '@ohos.resourceManager';
 
@@ -70,14 +71,26 @@ function emptyComponentView(): DesktopPluginComponentView {
 @Component
 struct DesktopPluginBundleComponentRow {
   // The parent passes the live row looked up by id, so a keyed re-render never keeps the initial snapshot.
-  @Prop row: DesktopPluginComponentView = emptyComponentView();
+  @Prop @Watch('rowChanged') row: DesktopPluginComponentView = emptyComponentView();
   @Prop busy: boolean = false;
   /** WebUI `.row:last-child{border-bottom:none}`：最后一行不画发丝底边。 */
   @Prop last: boolean = false;
   @State private titleHovered: boolean = false;
+  /** P-20：状态点与状态文案随行输入缓存，build 不再逐行重算。 */
+  private rowDot: string = 'idle';
+  private rowStatus: Resource = $r('app.string.desktop_plugin_runtime_idle');
   onSettings: (rowId: string) => void = (_rowId: string): void => {};
   onToggle: (entryId: string, enabled: boolean) => Promise<boolean | undefined> =
     (_entryId: string, _enabled: boolean): Promise<boolean | undefined> => Promise.resolve(undefined);
+
+  aboutToAppear(): void {
+    this.rowChanged();
+  }
+
+  private rowChanged(): void {
+    this.rowDot = this.dotState();
+    this.rowStatus = desktopPluginEntryStatus(this.row.enabled, this.row.phase);
+  }
 
   /** Fills one `%s` / `%1$s` placeholder from a raw string resource (see `countLabel`). */
   private fillTemplate(res: Resource, value: string): string {
@@ -111,12 +124,12 @@ struct DesktopPluginBundleComponentRow {
   /** WebUI `StateDot.tsx` + `StateDot.module.css:17-31`：done=success(10px 槽/6px 芯)、error=error、idle=state-idle(neutral)、ongoing=14px 进行中环。 */
   @Builder
   private StateDot() {
-    if (this.dotState() === 'ongoing') {
+    if (this.rowDot === 'ongoing') {
       LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
     } else {
       Stack() {
-        Circle().width(6).height(6).fill(this.dotState() === 'done' ?
-          $r('app.color.desktop_state_success_primary') : this.dotState() === 'error' ?
+        Circle().width(6).height(6).fill(this.rowDot === 'done' ?
+          $r('app.color.desktop_state_success_primary') : this.rowDot === 'error' ?
             $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_todo_idle'))
       }.width(10).height(10).accessibilityLevel('no')
     }
@@ -156,6 +169,7 @@ struct DesktopPluginBundleComponentRow {
               .accessibilityText($r('app.string.desktop_plugin_component_configure_row', this.row.component.title))
               .onHover((hovered: boolean): void => { this.titleHovered = hovered && !this.busy; })
               .onClick((): void => { this.onSettings(this.row.component.rowId); }).hoverEffect(HoverEffect.None)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
           } else {
             Text(this.row.component.title).fontSize(13.5).lineHeight(20) // token-exempt: WebUI .rowId 13.5/20
               .fontWeight(FontWeight.Medium)
@@ -179,7 +193,7 @@ struct DesktopPluginBundleComponentRow {
         // WebUI `.rowState{display:inline-flex;gap:6px;font-size:12.5px;line-height:18px}` + StateDot。
         Row({ space: 6 }) {
           this.StateDot()
-          Text(desktopPluginEntryStatus(this.row.enabled, this.row.phase))
+          Text(this.rowStatus)
             .key('desktopPluginComponentState-' + this.row.component.rowId).fontSize(12.5).lineHeight(18) // token-exempt: WebUI .rowState 12.5/18
             .fontColor(this.row.phase === 'failed' ?
               $r('app.color.desktop_state_error_primary') : $r('sys.color.font_secondary'))

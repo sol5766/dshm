@@ -277,6 +277,7 @@ const METHODS = [
   { name: 'foundEdit', params: 'namespace, field' },
   { name: 'field', params: 'namespace, name' },
   { name: 'chooseProviderOption', params: 'picker, id, keyboard' },
+  { name: 'keyDraftActive', params: '' },
 ]
 
 function loadMethods() {
@@ -446,6 +447,7 @@ function makeFake(methods, options) {
     subagentDraft: undefined,
     loadCredential() {},
     legacyRef() { return '' },
+    providerKind() { return 'legacy' },
     subagentChanged() { return false },
     subagentConflicted() { return false },
     subagentAuthorization() { return { enabled: false, routes: [], revision: 0 } },
@@ -673,8 +675,8 @@ function wiringSuite() {
     saveBuilder.includes('.onClick((): void => { this.save(namespaces); })'))
   check('D2 Web 卡片把 webFailure 传给 Save', card.includes(
     "this.Save(WEB_SCOPE, 'pluginSettingsSave-web', this.webFailure)"))
-  check('D3 三处卡片实例都收到 localePreference',
-    (pane.match(/DesktopPluginSettings\(\{[^}]*localePreference: this\.localePreference/g) ?? []).length === 3)
+  check('D3 四处卡片实例都收到 localePreference（两个 scope 入口 + worktree 行内 + 设置页签）',
+    (pane.match(/DesktopPluginSettings\(\{[^}]*localePreference: this\.localePreference/g) ?? []).length === 4)
   check('D4 卡片只在宿主 locale.preference 上解析，不读系统资源做名称',
     card.includes('const next = desktopLanguageResolved(this.localePreference)') &&
     card.includes('this.resolvedLocale = next') && !card.includes('desktop_web_provider_automatic'))

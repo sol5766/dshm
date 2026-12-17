@@ -1,4 +1,6 @@
 import { DEFAULT_DESKTOP_TRANSCRIPT_POLICY, readDesktopTranscriptPolicy } from './DesktopTranscriptPresentation';
+import { common } from '@kit.AbilityKit';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import type { DesktopQuestionDrafts } from './DesktopQuestionDrafts';
 import type { DesktopTranscriptPolicy } from './DesktopTranscriptPresentation';
 import { projectSessionCreate, projectSessionList, projectSessionPrompt, PromptMode, promptPayload, sessionCreatePayload,
@@ -68,6 +70,22 @@ export interface DesktopWorkspaceCreation {
 }
 
 const UNAVAILABLE_PRESETS: string[] = ['agent-preset/not-found', 'agent-preset/invalid'];
+
+/**
+ * 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务专用文案资源（跟随系统/应用语言），
+ * 与 DesktopConversation.desktopChatText 同口径；R15 LOC15-06 数据层错误/哨兵资源化。
+ */
+function desktopWorkspaceDataText(key: Resource): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return '';
+}
 
 export interface DesktopWorkspaceRow {
   id: string;
@@ -263,11 +281,13 @@ export class DesktopWorkspaceData {
   accountLanguagePreference(): string { return this.accountLocalePreference; }
 
   async sendTimelineNotice(sessionId: string, text: string, child: boolean): Promise<string> {
-    if (!this.active) { return '会话已切换'; }
+    if (!this.active) { return desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_switched')); }
     const state = await this.actions.call('session/state', { 'sessionId': sessionId });
-    if (!this.active) { return '会话已切换'; }
+    if (!this.active) { return desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_switched')); }
     const running = getBoolean(state.value, 'running');
-    if (!state.ok || running === undefined) { return '无法确认会话是否正在运行'; }
+    if (!state.ok || running === undefined) {
+      return desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_running_unknown'));
+    }
     const mode = running ? PromptMode.STEER : PromptMode.QUEUE;
     const requestId = 'req-' + randomUuid();
     const content = [textPart(text)];
@@ -275,12 +295,14 @@ export class DesktopWorkspaceData {
       const result = await this.actions.call('subagents/prompt', {
         'childSessionId': sessionId, 'requestId': requestId, 'delivery': mode, 'content': content
       }, 15000, undefined, true);
-      return result.ok && getString(result.value, 'messageId') ? '' : (desktopHostProblem(result) || '宿主未确认发送');
+      return result.ok && getString(result.value, 'messageId') ? '' :
+        (desktopHostProblem(result) || desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_send_unconfirmed')));
     }
     const args = promptPayload(requestId, sessionId, mode, content, '');
-    if (args === undefined) { return '宿主未确认发送'; }
+    if (args === undefined) { return desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_send_unconfirmed')); }
     const result = await this.connection.call(SESSION_PROMPT_ENDPOINT, args, { sensitiveBody: true });
-    return result.ok && projectSessionPrompt(result.value).accepted ? '' : (desktopHostProblem(result) || '宿主未确认发送');
+    return result.ok && projectSessionPrompt(result.value).accepted ? '' :
+      (desktopHostProblem(result) || desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_send_unconfirmed')));
   }
 
   async completeAccountLogin(state: Object): Promise<void> {
@@ -328,7 +350,7 @@ export class DesktopWorkspaceData {
   async start(url: string, onAuthenticated?: () => void): Promise<void> {
     const host = this.connection.configure(url);
     if (host === undefined || !(await this.connection.authenticate()).ok) {
-      this.workspaceError = '无法连接工作区宿主';
+      this.workspaceError = desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_host_unavailable'));
       this.publish();
       return;
     }
@@ -805,16 +827,23 @@ export class DesktopWorkspaceData {
     if (!result.ok) {
       if (result.error?.code === 'session/workspace-attach-failed') { await this.refreshSessions(); }
       const code = result.error?.code;
-      return { id: '', problem: code === 'session/migration-required' ? '请先打开会话完成迁移，再分叉' :
-        (code === 'session/fork-unavailable' ? '会话没有可分叉的已完成回合' : result.error?.message || '分叉会话失败') };
+      return { id: '', problem: code === 'session/migration-required' ?
+        desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_fork_migration_required')) :
+        (code === 'session/fork-unavailable' ?
+          desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_fork_no_completed_turn')) :
+          result.error?.message || desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_fork_failed'))) };
     }
     const id = getString(result.value, 'sessionId') ?? '';
-    if (!id) { return { id: '', problem: '宿主未返回分叉会话' }; }
+    if (!id) {
+      return { id: '', problem: desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_fork_no_id')) };
+    }
     let problem = '';
     if (source?.title) {
       const taken = new Set<string>(this.sessions.map((session: SessionListItem): string => session.title));
       const renamed = await this.actions.call('session/rename', { 'sessionId': id, 'title': desktopForkTitle(source.title, taken) });
-      if (!renamed.ok) { problem = '会话已分叉，但重命名失败'; }
+      if (!renamed.ok) {
+        problem = desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_fork_rename_failed'));
+      }
     }
     await this.refreshSessions();
     return { id: id, problem: problem };
@@ -824,7 +853,7 @@ export class DesktopWorkspaceData {
     if (endpoint === 'workspace/insertBefore') { return this.reorderWorkspace(payload); }
     const result = await this.actions.call(endpoint, payload);
     if (!result.ok) {
-      return result.error?.message ?? '宿主未能保存修改';
+      return result.error?.message ?? desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_host_save_failed'));
     }
     if (endpoint === 'session/rename') {
       await this.refreshSessions();
@@ -857,7 +886,8 @@ export class DesktopWorkspaceData {
       this.applyWorkspaceOrder(accepted ? confirmed : previous);
       this.publish();
     }
-    return accepted ? '' : (result.error?.message ?? '宿主未能保存工作区顺序');
+    return accepted ? '' :
+      (result.error?.message ?? desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_host_save_order_failed')));
   }
 
   stop(): void {
@@ -901,7 +931,7 @@ export class DesktopWorkspaceData {
         if (this.active) { await this.readSessionList(); }
       } catch (_) {
         if (this.active && this.sessionRefreshWaiters.length === 0) {
-          this.sessionError = '无法读取会话列表';
+          this.sessionError = desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_list_failed'));
           this.publish();
         }
       } finally {
@@ -915,7 +945,7 @@ export class DesktopWorkspaceData {
     const empty: Record<string, Object> = {};
     const args: Object | undefined = sessionListPayload(empty);
     if (args === undefined) {
-      this.sessionError = '当前宿主协议无法读取会话列表';
+      this.sessionError = desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_list_protocol_unsupported'));
       this.publish();
       return;
     }
@@ -928,7 +958,7 @@ export class DesktopWorkspaceData {
       this.sessionsReady = true;
       this.sessionError = '';
     } else {
-      this.sessionError = '无法读取会话列表';
+      this.sessionError = desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_session_list_failed'));
     }
     this.publish();
   }
@@ -1009,7 +1039,7 @@ export class DesktopWorkspaceData {
 
   private workspaceStreamEnded(): void {
     this.stopWorkspace = undefined;
-    this.workspaceError = '工作区列表连接已中断';
+    this.workspaceError = desktopWorkspaceDataText($r('app.string.desktop_workspace_r16_workspace_stream_ended'));
     this.publish();
   }
 

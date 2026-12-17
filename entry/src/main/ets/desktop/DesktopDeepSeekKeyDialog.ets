@@ -160,7 +160,8 @@ export struct DesktopDeepSeekKeyDialog {
       if (this.target?.helpReference) {
         Button('?', { type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }).key('desktopDeepSeekKeyHelp')
           .width(16).height(16).padding(0).fontSize(Fs.MICRO).fontColor($r('sys.color.font_tertiary'))
-          .border({ width: 0.5, color: $r('sys.color.comp_divider') })
+          // R15 dark D15-07：圆形帮助钮描边取 border-l2 发丝线（原系统 comp_divider）。
+          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
           .accessibilityText($r('app.string.desktop_deepseek_setup_auth_help'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick((): void => { this.helpOpen = true; })

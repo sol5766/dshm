@@ -113,7 +113,7 @@ export struct CredentialSheet {
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_common_cancel'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('sys.color.font_primary'))
             .enabled(!this.busy)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -135,7 +135,7 @@ export struct CredentialSheet {
           Button($r('app.string.settings_credential_clear'))
             .width('100%')
             .enabled(!this.busy)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('app.color.desktop_state_error_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
@@ -156,7 +156,7 @@ export struct CredentialSheet {
       .constraintSize({ maxHeight: '80%' })
       .padding(Sp.L)
       .borderRadius(Radius.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     .width('100%')
     .padding(HarmonySpacing.CONTAINER)

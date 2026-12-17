@@ -46,19 +46,22 @@ export function desktopCommandCatalog(value?: Object): DesktopCommand[] | undefi
     const command: DesktopCommand = { name: name, alias: name, label: name,
       description: getString(row, 'description') ?? '', kind: 'host', hint: getString(input, 'hint'),
       attachments: getBoolean(input, 'attachments') === true };
+    // 展示文案不落中文：六个内置命令的 label/description 由 DesktopCommandLocale.desktopCommandFace(locale, kind)
+// 按会话语言在展示层给出（8 语言，随包 WebUI 真源）；file/model 在展示层走 desktop_command_* 资源键。
+    // alias 保留中文作为历史斜杠输入别名（findDesktopCommand 仍按 alias/name 解析，与展示语言解耦）。
     switch (getString(row, 'definitionId')) {
       case '@deepseek-ai/dsh-command-goal':
-        command.alias = '目标'; command.label = '目标'; command.description = '设置或查看长期任务目标'; command.kind = 'goal'; break;
+        command.alias = '目标'; command.label = name; command.description = ''; command.kind = 'goal'; break;
       case '@deepseek-ai/dsh-plan-mode':
-        command.alias = '计划'; command.label = '计划'; command.description = '进入或退出计划模式'; command.kind = 'plan'; break;
+        command.alias = '计划'; command.label = name; command.description = ''; command.kind = 'plan'; break;
       case '@deepseek-ai/dsh-command-feedback':
-        command.alias = '反馈'; command.label = '反馈'; command.description = '发送关于当前会话的反馈'; command.kind = 'feedback'; break;
+        command.alias = '反馈'; command.label = name; command.description = ''; command.kind = 'feedback'; break;
       case '@deepseek-ai/dsh-command-compact':
-        command.alias = '压缩'; command.label = '压缩'; command.description = '压缩以上对话内容'; command.kind = 'compact'; break;
+        command.alias = '压缩'; command.label = name; command.description = ''; command.kind = 'compact'; break;
       case '@deepseek-ai/dsh-permission-presets':
-        command.alias = '权限'; command.label = '权限'; command.description = '切换权限预设'; command.kind = 'permission'; break;
+        command.alias = '权限'; command.label = name; command.description = ''; command.kind = 'permission'; break;
       case '@deepseek-ai/dsh-session-log-export':
-        command.alias = '导出'; command.label = '下载日志'; command.description = '将当前会话内容导出为 ZIP'; command.kind = 'export'; break;
+        command.alias = '导出'; command.label = name; command.description = ''; command.kind = 'export'; break;
       default: break;
     }
     result.push(command);
@@ -116,16 +119,18 @@ export function activeDesktopSlash(text: string, caret: number): DesktopSlashTok
 
 export function commandCandidates(commands: DesktopCommand[], query: string, leading: boolean,
   search?: DesktopPluginComponentSearchFactory): DesktopCommand[] {
+  // 原生候选只保留稳定 name/alias（中文别名用于输入命中）与 kind；展示层 commandTitle/commandDetail
+// 对 file/model 走资源键，不再在此写中文 label/description。
   const native: DesktopCommand[] = [
-    { name: 'file', alias: '文件', label: '文件', description: '添加附件', kind: 'file', attachments: true },
-    { name: 'model', alias: '模型', label: '模型', description: '切换当前会话的模型', kind: 'model', attachments: false }
+    { name: 'file', alias: '文件', label: 'file', description: '', kind: 'file', attachments: true },
+    { name: 'model', alias: '模型', label: 'model', description: '', kind: 'model', attachments: false }
   ];
   const all = [...commands, ...native.filter((choice: DesktopCommand): boolean =>
     !commands.some((command: DesktopCommand): boolean => command.name === choice.name))];
   const eligible = all.filter((item: DesktopCommand): boolean => leading || item.hint === undefined || item.kind === 'feedback');
   if (query && search !== undefined) {
     const keys = eligible.map((item: DesktopCommand): DesktopPluginComponentSearchKeys =>
-      ({ fuzzy: [item.name, item.label], substring: [] }));
+      ({ fuzzy: [item.name, item.alias, item.label], substring: [] }));
     return search(keys)(query).map((index: number): DesktopCommand => eligible[index]);
   }
   const order = ['file', 'goal', 'plan', 'feedback', 'compact', 'permission', 'model', 'export'];

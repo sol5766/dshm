@@ -101,9 +101,38 @@ class FilesPaneNavigatorSource implements IDataSource {
     this.listeners = this.listeners.filter((other: DataChangeListener): boolean => other !== listener);
   }
   reset(rows: DesktopFileNavigatorRow[]): void {
-    if (this.rows === rows) { return; }
+    const previous = this.rows;
+    if (previous === rows) { return; }
+    if (previous.length === 0 || rows.length === 0) {
+      this.rows = rows;
+      this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+      return;
+    }
+    // R15 F-02：导航器复用未变行对象；共同前缀按引用跳过，只对尾段发增量通知，整表不同才回退 reload。
+    let prefix = 0;
+    const shared = Math.min(previous.length, rows.length);
+    while (prefix < shared && previous[prefix] === rows[prefix]) { prefix++; }
+    if (prefix === 0) {
+      this.rows = rows;
+      this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+      return;
+    }
     this.rows = rows;
-    this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataReloaded(); });
+    if (rows.length < previous.length) {
+      for (let index = previous.length - 1; index >= rows.length; index--) {
+        this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataDelete(index); });
+      }
+    }
+    const changedEnd = Math.min(previous.length, rows.length);
+    for (let index = prefix; index < changedEnd; index++) {
+      if (previous[index] === rows[index]) { continue; }
+      this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataChange(index); });
+    }
+    if (rows.length > previous.length) {
+      for (let index = previous.length; index < rows.length; index++) {
+        this.listeners.forEach((listener: DataChangeListener): void => { listener.onDataAdd(index); });
+      }
+    }
   }
 }
 
@@ -448,7 +477,12 @@ export struct DesktopFilesPane {
     if (!view.open) { this.navigatorFocusedRow = ''; }
     if (previous.query !== view.query) { this.hoveredFileRow = ''; }
     if (!sameDesktopFileNavigatorView(previous, view)) { this.navigatorView = view; }
-    this.navigatorSource.reset(view.query.trim() ? view.matches : view.rows);
+    // R15 F-02：快照等价（含搜索态未切换）时不重置懒加载数据源，避免每次 emit 全量 onDataReloaded。
+    const changed = !sameDesktopFileNavigatorView(previous, view);
+    const searchChanged = (previous.query.trim().length > 0) !== (view.query.trim().length > 0);
+    if (changed || searchChanged) {
+      this.navigatorSource.reset(view.query.trim() ? view.matches : view.rows);
+    }
     if (previous.query !== view.query || previous.found !== view.found) { this.emptyHintOpen = false; }
     this.announceSearch(view);
     const holding = this.navigatorBinding !== undefined && (view.open || !this.previewOnly);
@@ -639,6 +673,7 @@ export struct DesktopFilesPane {
       const focus = this.getUIContext().getFocusController();
       // The pre-IME handler consumes the arrow before ArkUI activates keyboard focus.
       if (!focus.isActive()) { focus.activate(true); }
+      // R15 F10：requestFocus 返回 void，组件不在树/不可聚焦时抛 150001-150003；抛错即焦点未落地，如实回传 false。
       focus.requestFocus(id);
       return true;
     } catch (_) { return false; }
@@ -666,11 +701,19 @@ export struct DesktopFilesPane {
     setTimeout((): void => {
       if (!current()) { return; }
       if (target !== undefined) { this.navigatorScroller.scrollToIndex(next, false, ScrollAlign.AUTO); }
-      if (!this.requestNavigatorFocus(id) && target !== undefined) {
+      this.requestNavigatorFocus(id);
+      if (target === undefined) { return; }
+      // R15 F10：LazyForEach 目标行可能在 scrollToIndex 后才挂载；逐帧核对 onFocus 落点（navigatorFocusedRow）并补发焦点。
+      const settle = (remaining: number): void => {
+        if (remaining <= 0) { return; }
         this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
-          if (current()) { this.requestNavigatorFocus(id); }
+          if (!current()) { return; }
+          if (this.navigatorFocusedRow === target) { return; }
+          this.requestNavigatorFocus(id);
+          if (this.navigatorFocusedRow !== target) { settle(remaining - 1); }
         }));
-      }
+      };
+      settle(2);
     }, 0);
     return true;
   }

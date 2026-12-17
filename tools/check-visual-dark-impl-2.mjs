@@ -152,10 +152,10 @@ function judge(src) {
       'Ruler 层级圆点填充');
     need('B', t, '.stroke(this.levelColor(level)).strokeWidth(1)', 'Ruler 层级圆点描边');
     needRe('B', t,
-      /\.borderColor\(\{ left: \$r\('sys\.color\.comp_divider'\), bottom: this\.focusLevel === level \?\s*\n\s*this\.levelColor\(level\) : \$r\('sys\.color\.comp_divider'\) \}\)/,
+      /\.borderColor\(\{ left: \$r\('app\.color\.desktop_hairline_l2'\), bottom: this\.focusLevel === level \?\s*\n\s*this\.levelColor\(level\) : \$r\('app\.color\.desktop_hairline_l2'\) \}\)/,
       'Ruler 选中层级底边色');
     needRe('B', t,
-      /\.borderColor\(block\.report\.source === 'no-activity' \? \$r\('sys\.color\.comp_divider'\) : this\.levelColor\(block\.report\.level\)\)/,
+      /\.borderColor\(block\.report\.source === 'no-activity' \? \$r\('app\.color\.desktop_hairline_l2'\) : this\.levelColor\(block\.report\.level\)\)/,
       'Ruler 报告块左边色');
     // R7-13 层级/保存周期/报告块 a11y 与焦点环保留。
     need('B', t, '.accessibilityDescription(this.savedPeriodDescription(level))', 'Ruler 保存周期说明');

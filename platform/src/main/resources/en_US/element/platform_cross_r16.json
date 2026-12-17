@@ -1,0 +1,48 @@
+{
+  "string": [
+    {
+      "name": "platform_sync_upload_summary_with_plugin",
+      "value": "%1$s (%2$s)"
+    },
+    {
+      "name": "platform_notify_title_approval",
+      "value": "Approval needed"
+    },
+    {
+      "name": "platform_notify_title_question",
+      "value": "A question needs your answer"
+    },
+    {
+      "name": "platform_notify_title_turn_done",
+      "value": "Task completed"
+    },
+    {
+      "name": "platform_notify_title_task_done",
+      "value": "Task done"
+    },
+    {
+      "name": "platform_notify_title_failure",
+      "value": "Run failed"
+    },
+    {
+      "name": "platform_notify_title_disconnected",
+      "value": "Disconnected"
+    },
+    {
+      "name": "platform_notify_untitled_session",
+      "value": "Untitled session"
+    },
+    {
+      "name": "platform_notify_body_summary",
+      "value": "%1$s: %2$s"
+    },
+    {
+      "name": "platform_notify_action_prefix",
+      "value": "Action needed: "
+    },
+    {
+      "name": "platform_notify_redacted",
+      "value": "[credential hidden]"
+    }
+  ]
+}

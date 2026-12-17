@@ -128,9 +128,10 @@ export function judge(src) {
   {
     const t = src.pdf;
     need('B', t.includes(".key('desktopPdfPassword').id('desktopPdfPassword')"), 'PDF 密码框缺 id（无法恢复焦点）');
-    need('B', t.includes('if (password.length > 0) { this.refocusPassword(); }'),
-      '密码错误回到 password 态后未请求焦点（R13 a11y #15）');
-    const refocus = slice(t, 'private refocusPassword(): void {', 'private release(): void {');
+    need('B', /this\.passwordFeedback = this\.passwordAttempt;\s*\n\s*this\.refocusPassword\(\);/.test(t) &&
+      !t.includes('if (password.length > 0) { this.refocusPassword(); }'),
+      '进入 password 态后应无条件请求焦点（首次与重试都要：R13 a11y #15 + R15 F7）');
+    const refocus = slice(t, 'private refocusPassword(', 'private release(): void {');
     need('B', refocus.includes("requestFocus('desktopPdfPassword')") && refocus.includes("this.phase !== 'password'"),
       'refocusPassword 未在密码态对 desktopPdfPassword 请求焦点');
     need('B', /this\.passwordAttempt \+= 1;\n\s*this\.wrongPassword = password\.length > 0;\n\s*this\.phase = 'password';\n\s*this\.passwordFeedback = this\.passwordAttempt;/.test(t),
@@ -214,7 +215,7 @@ const MUTANTS = [
   ['A', 'drawNavigator 不同步数据源', (s) => ({ ...s, filesPane: s.filesPane.replace('    this.navigatorSource.reset(view.query.trim() ? view.matches : view.rows);\n', '') })],
   ['A', '可见预览容器退回 focusable(true)', (s) => ({ ...s, filesPane: s.filesPane.replace('          .focusable(false)\n          .accessibilityLevel(this.previewCoveredByNavigator()', '          .focusable(!this.previewCoveredByNavigator())\n          .accessibilityLevel(this.previewCoveredByNavigator()') })],
   ['A', '预览失败不播报', (s) => ({ ...s, filesPane: s.filesPane.replace('      event.textAnnouncedForAccessibility = message;\n      accessibility.sendAccessibilityEvent(event).catch((): void => {});\n', '') })],
-  ['B', 'PDF 重试不还焦点', (s) => ({ ...s, pdf: s.pdf.replace('        if (password.length > 0) { this.refocusPassword(); }\n', '') })],
+  ['B', 'PDF 密码态不请求焦点', (s) => ({ ...s, pdf: s.pdf.replace('        this.passwordFeedback = this.passwordAttempt;\n        this.refocusPassword();\n', '        this.passwordFeedback = this.passwordAttempt;\n') })],
   ['B', 'PDF 密码框丢 id', (s) => ({ ...s, pdf: s.pdf.replace(".id('desktopPdfPassword')", '') })],
   ['C', 'Delimited 地址框丢字段名', (s) => ({ ...s, delimited: s.delimited.replace("          .accessibilityText($r('app.string.desktop_files_r14_delimited_address'))\n", '') })],
   ['C', 'WebPicker 搜索框丢字段名', (s) => ({ ...s, webPicker: s.webPicker.replace('          .accessibilityText(this.model.page.search)\n', '') })],

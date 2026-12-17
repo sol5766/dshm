@@ -2473,8 +2473,14 @@ const SETTINGS_SHIM_JS: string = `(function () {
         removeClass(html, MOBILE_CLASS);
         return;
       }
-      /* 第 14 轮 P-05：设置面板未打开时早退（CSS 规则全部以 .dshm-set-panel 为前提，无面板无效果）。 */
-      if (document.querySelector(PANEL_SEL) === null) { return; }
+      /* 第 14 轮 P-05：设置面板未打开时早退（CSS 规则全部以 .dshm-set-panel 为前提，无面板无效果）。
+         第 16 轮 F-08：先用根属性廉价判（SIDEBAR_SHIM 维护 data-dshm-panel=open/closed），
+         closed 空闲态不再每拍 document.querySelector；属性缺失（垫片未装）仍走旧查询兜底。 */
+      var panelOpenAttr = html.getAttribute('data-dshm-panel');
+      if (panelOpenAttr === 'closed') { return; }
+      if (panelOpenAttr !== 'open') {
+        if (document.querySelector(PANEL_SEL) === null) { return; }
+      }
       addClass(html, MOBILE_CLASS);
       ensureStyle();
       tagPanel();
@@ -2789,8 +2795,9 @@ const COMPOSER_PIN_SHIM_JS: string = `(function () {
     return false;
   }
   function tick() {
-    ensureStyle();
+    /* 第 16 轮 F-08：切后台早退提到顶部，隐藏态不再每拍碰 DOM。 */
     if (document.visibilityState === 'hidden') { return; }
+    ensureStyle();
     var list = document.querySelectorAll('[data-composer-seat]');
     var pinned = 0;
     for (var i = 0; i < list.length; i++) {
@@ -2882,6 +2889,9 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   /* 第 14 轮 P-02：mutation 突发节流（最小间隔合并），避免流式输出每次变更都全量重排。 */
   var lastPlaceAt = 0;
   var MIN_GAP_MS = 150;
+  /* 第 16 轮 F-07：同一拍内缓存 getComputedStyle / 几何，避免每个 tail 重复强制布局。 */
+  var styleCache = null;
+  var rectCache = null;
   function log(msg) {
     try { console.info('[dshm-ai] ' + msg); } catch (e) { /* 无 console：忽略 */ }
   }
@@ -2943,11 +2953,24 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     if (!el.isConnected) { return false; }
     for (var p = el; p !== null; p = p.parentElement) {
       if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { return false; }
-      var cs = getComputedStyle(p);
+    }
+    /* 第 16 轮 F-07：先用 getClientRects().length 快速否决 display:none 子树，再走样式缓存。 */
+    if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0) { return false; }
+    var r = rectCache !== null ? rectCache.get(el) : undefined;
+    if (r === undefined) {
+      r = el.getBoundingClientRect();
+      if (rectCache !== null) { rectCache.set(el, r); }
+    }
+    if (!(r.width > 0 && r.height > 0)) { return false; }
+    for (var q = el; q !== null; q = q.parentElement) {
+      var cs = styleCache !== null ? styleCache.get(q) : undefined;
+      if (cs === undefined) {
+        cs = getComputedStyle(q);
+        if (styleCache !== null) { styleCache.set(q, cs); }
+      }
       if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { return false; }
     }
-    var r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    return true;
   }
   function mainHost() {
     var list = document.querySelectorAll('[data-conversation-content]');
@@ -3018,7 +3041,11 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     if (stopped || document.visibilityState === 'hidden') { return; }
     lastPlaceAt = Date.now();
     if (observer !== null) { observer.disconnect(); }
+    styleCache = new Map();
+    rectCache = new Map();
     try { place(); } catch (e) { nodes.forEach(detach); nodes.clear(); }
+    styleCache = null;
+    rectCache = null;
     if (observer !== null && document.documentElement !== null) {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
@@ -3028,8 +3055,26 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
   }
-  function schedule() {
+  /* 第 16 轮 F-07：会话正文子树内的 class/style 抖动（流式打字、动画、hover）不触发重排；
+     弹窗/浮层/壳层的 class/style 与所有 data-* / role / hidden 等属性变动仍照常 schedule。 */
+  function ignoreRecord(rec) {
+    if (rec === null || rec === undefined || rec.type !== 'attributes') { return false; }
+    var name = rec.attributeName;
+    if (name !== 'class' && name !== 'style') { return false; }
+    var target = rec.target;
+    if (target === null || target === undefined || typeof target.closest !== 'function') { return false; }
+    return target.closest('[data-conversation-content]') !== null
+      && target.closest('[data-shortcut-modal],[role="dialog"],[aria-modal="true"],[data-global-panel]') === null;
+  }
+  function schedule(records) {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
+    if (records !== null && records !== undefined && typeof records.length === 'number') {
+      var relevant = false;
+      for (var ri = 0; ri < records.length; ri += 1) {
+        if (!ignoreRecord(records[ri])) { relevant = true; break; }
+      }
+      if (!relevant) { return; }
+    }
     var wait = MIN_GAP_MS - (Date.now() - lastPlaceAt);
     if (wait < 0) { wait = 0; }
     pending = setTimeout(function () { pending = 0; tick(); }, wait);
@@ -3451,6 +3496,10 @@ const BACK_SHIM_JS: string = `(function () {
       for (var k = 0; k < PANEL_BACK_LABELS.length; k += 1) {
         if (text === PANEL_BACK_LABELS[k]) { matched = true; }
       }
+      /* 第 16 轮 F1：贡献页签二级页（WebUI PluginManagerPage.tsx:1885-1893 DetailTop）渲染在
+         div.tabPage（构建类名 *_tabPage，页签二级页时不带 role）且不在三个 detail 锚点里；
+         R-05 的 detail 门控会把它误杀。兜底范围：详情态，或按钮位于 tabpanel / tabPage 子树内；
+         面板根列表两者皆无，仍只认精确标签，避免误判。 */
       if (!matched && detail !== null) {
         for (var p = 0; p < PANEL_BACK_PREFIXES.length; p += 1) {
           if (text.indexOf(PANEL_BACK_PREFIXES[p]) === 0) { matched = true; }
@@ -3458,6 +3507,16 @@ const BACK_SHIM_JS: string = `(function () {
         for (var s = 0; s < PANEL_BACK_SUFFIXES.length; s += 1) {
           var suffix = PANEL_BACK_SUFFIXES[s];
           if (text.length > suffix.length && text.lastIndexOf(suffix) === text.length - suffix.length) { matched = true; }
+        }
+      }
+      if (!matched && detail === null && typeof el.closest === 'function'
+        && (el.closest('[role="tabpanel"]') !== null || el.closest('[class*="_tabPage"]') !== null)) {
+        for (var p2 = 0; p2 < PANEL_BACK_PREFIXES.length; p2 += 1) {
+          if (text.indexOf(PANEL_BACK_PREFIXES[p2]) === 0) { matched = true; }
+        }
+        for (var s2 = 0; s2 < PANEL_BACK_SUFFIXES.length; s2 += 1) {
+          var suffix2 = PANEL_BACK_SUFFIXES[s2];
+          if (text.length > suffix2.length && text.lastIndexOf(suffix2) === text.length - suffix2.length) { matched = true; }
         }
       }
       if (matched) { return el; }
@@ -3776,7 +3835,7 @@ class DshThemeBridge {
  * → /storage/Users/currentUser/Foo）→ best-effort 持久化目录授权
  * （FILE_ACCESS_PERSIST；失败不影响本次选择。**注意**：Host 访问用户目录
  * **不**依赖任何受限 ACL —— 那句是错的，见下方 2026-10-03 的更正；
- * 本包权限面已由用户定死为 8 条，见 module.json5 的"权限面铁律"）→ runJavaScript
+ * 本包权限面已由用户定死为 11 条，见 module.json5 的"权限面铁律"）→ runJavaScript
  * 回调垫片把结果送回 H5 Promise。
  *
  * 【诊断纪律】hilog 在本机有丢日志前科（DSHM bug-log 2026-09-14；本项目
@@ -4053,7 +4112,7 @@ class DshDirectoryPickerBridge {
     // 本地签名链 ⇒ 真机上等于没声明。Host 能"读"不是因为它们，而"写/删"正是
     // 因此失败——这就是用户看到的"只能读、写只进沙箱、bash rm 也删不掉"的根因。
     //（这类条目一度被从源码撤掉又加回，2026-10-14 用户已明令**永久删除**：本包权限面
-    //  固定 8 条，源码 / 包体 / 文档都不再出现，见 module.json5 的"权限面铁律"。）
+    //  固定 11 条，源码 / 包体 / 文档都不再出现，见 module.json5 的"权限面铁律"。）
     // 取证与判据见 dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §3.1/§4.1。
     // 【2026-10-03 新增】探写 + 兜底：把"用户可见 + agent 可读写删"从愿望变成判据。
     // 【为什么在 ArkTS 侧做而不是写一个 cordis 插件】Host 的文件/命令能力全是
@@ -6467,6 +6526,10 @@ struct WebApp {
       } catch (e) {
         this.pageBgKey = '';
       }
+      /* 第 16 轮 F7：本窗键就绪晚于首次采样时立即补写，避免多窗启动瞬间回落别的窗口的全局键。 */
+      if (this.pageBgKey.length > 0 && this.pageBg.length > 0) {
+        AppStorage.setOrCreate<string>(this.pageBgKey, this.pageBg);
+      }
       this.applyDecorRect(win.getTitleButtonRect());
       win.on('windowTitleButtonRectChange', (rect: window.TitleButtonRect) => {
         this.applyDecorRect(rect);
@@ -8164,7 +8227,7 @@ struct WebApp {
                 .backgroundColor(index === this.workspaceBrowserRootIndex
                   ? $r('sys.color.background_primary') : $r('sys.color.background_secondary'))
                 .fontColor(index === this.workspaceBrowserRootIndex
-                  ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+                  ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
                 /* AR-15：根切换暴露选中态（读屏可听出当前根，而非只靠颜色） */
                 .accessibilitySelected(index === this.workspaceBrowserRootIndex)
                 .onClick(() => {

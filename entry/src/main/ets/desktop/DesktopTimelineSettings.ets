@@ -28,6 +28,7 @@ export struct DesktopTimelineSettings {
   @State private periods: DesktopTimelinePeriod[] = [];
   @State private level: number = -1;
   @State private hoveredSave: boolean = false;
+  @State private hoveredDiscard: boolean = false;
   @State private hoveredAddPeriod: boolean = false;
   private active: boolean = false;
   private nextId: number = 0;
@@ -351,23 +352,28 @@ export struct DesktopTimelineSettings {
 
   build() {
     Column({ space: 10 }) {
-      Row({ space: 8 }) {
+      // R15 V15-03：timeline.css:288 `.timeline-save-actions{gap:10px}`。
+      Row({ space: 10 }) {
         Text($r('app.string.desktop_timeline_settings')).fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium).layoutWeight(1)
         if (this.document !== undefined && this.dirty()) {
           // R14 V-04：ghost md（Button.module.css .button.md h36 / pad 0 14 / r12 / 14px / label-primary）。
+          // R15 V15-03：.ghost:hover:not(:disabled) → interactive-bg-hover（desktop_surface_hover）受控 hover 覆层。
           Button($r('app.string.desktop_timeline_discard'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopTimelineDiscard').enabled(!this.saving && !this.reading)
             .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .fontSize(Fs.SECONDARY).fontColor($r('app.color.desktop_surface_label_primary'))
+            .backgroundColor(this.hoveredDiscard ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .onHover((hovered: boolean): void => { this.hoveredDiscard = hovered; })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.Auto)
+            .onClick((): void => { this.discard(); }).hoverEffect(HoverEffect.None)
         }
         if (this.document !== undefined) {
           // R14 V-04：.timeline-primary（pad 8 14、label-primary 底、bg-base 字、r12、disabled .4、hover primary-hover）。
+          // R15 V15-03：timeline.css:290 pad 8px 14px + 13px×1.5 行高 ≈ 36。
           Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'), {
             type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL
           }).key('desktopTimelineSave').enabled(this.saveEnabled())
-            .height(38).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+            .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
             .fontSize(Fs.SECONDARY)
             .backgroundColor(this.hoveredSave && this.saveEnabled() ? $r('app.color.desktop_approval_primary_hover') :
               $r('app.color.desktop_action_fill'))

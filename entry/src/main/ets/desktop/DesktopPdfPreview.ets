@@ -129,14 +129,20 @@ struct DesktopPdfReader {
   }
 
   /**
-   * R13 a11y #15：提交密码后 phase 先切 loading 再回 password，TextInput 会被卸载重建；
-   * 新节点挂载后的下一拍把键盘焦点送回密码框，避免键盘用户每次重试都要重新 Tab。
+   * R13 a11y #15 / R15 F7：提交密码后 phase 先切 loading 再回 password，TextInput 会被卸载重建；
+   * 首次进入密码态同样需要初始焦点。新节点未挂载完成时 requestFocus 会抛错，补拍重试。
    */
-  private refocusPassword(): void {
+  private refocusPassword(delay: number = 16, remaining: number = 2): void {
     setTimeout((): void => {
       if (!this.mounted || this.phase !== 'password') { return; }
-      try { this.getUIContext().getFocusController().requestFocus('desktopPdfPassword'); } catch (_) {}
-    }, 16);
+      let focused = false;
+      try {
+        // requestFocus 返回 void：节点未挂载/不可聚焦时抛 150001-150003，正常返回即已请求成功。
+        this.getUIContext().getFocusController().requestFocus('desktopPdfPassword');
+        focused = true;
+      } catch (_) { focused = false; }
+      if (!focused && remaining > 0) { this.refocusPassword(32, remaining - 1); }
+    }, delay);
   }
 
   private release(): void {
@@ -162,7 +168,7 @@ struct DesktopPdfReader {
         this.wrongPassword = password.length > 0;
         this.phase = 'password';
         this.passwordFeedback = this.passwordAttempt;
-        if (password.length > 0) { this.refocusPassword(); }
+        this.refocusPassword();
       } else if (result === pdfService.ParseResult.PARSE_SUCCESS) {
         const count = this.controller.getPageCount();
         if (count <= 0) {
@@ -279,6 +285,8 @@ struct DesktopPdfReader {
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
         TextInput({ text: this.password, placeholder: $r('app.string.desktop_pdf_password_placeholder') })
           .key('desktopPdfPassword').id('desktopPdfPassword').type(InputType.Password).width('100%').constraintSize({ maxWidth: 340 })
+          .defaultFocus(true)
+          .onAppear((): void => { this.refocusPassword(); })
           .accessibilityText($r('app.string.desktop_pdf_password_placeholder'))
           .accessibilityDescription(this.wrongPassword ? $r('app.string.desktop_pdf_password_incorrect') :
             $r('app.string.desktop_pdf_password_required'))

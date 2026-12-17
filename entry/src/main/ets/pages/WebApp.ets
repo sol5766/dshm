@@ -3209,6 +3209,8 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   var ID = 'dshm-ai-disclosure';
   var TEXT = '（内容由AI生成）';
   var TICK_MS = 1000;
+  var MIN_GAP_MS = 150;
+  var lastPlaceAt = 0;
   var nodes = new Map();
   var sheet = null;
   var timer = 0;
@@ -3317,14 +3319,15 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
       var session = host.getAttribute('data-conversation-session');
       for (var i = 0; i < tails.length; i++) {
         var tail = tails[i];
-        var row = tail.closest('[data-chat-node-key]');
-        var flow = tail.closest('[data-chat-flow]');
-        var scroll = tail.closest('[data-conversation-scroll]');
         var turn = tail.getAttribute('data-turn-tail');
-        if (!row || !flow || !scroll || !turn || !row.getAttribute('data-chat-node-key')) { continue; }
-        if (tail.getAttribute('data-actions-reveal') === null || row.getAttribute('data-chat-flow-kind') !== 'turn-tail') { continue; }
-        if (row.getAttribute('data-chat-turn') !== turn || row.closest('[data-chat-flow]') !== flow) { continue; }
-        if (tail.closest('[data-conversation-content]') !== host || scroll.closest('[data-conversation-content]') !== host) { continue; }
+        if (!turn || tail.getAttribute('data-actions-reveal') === null) { continue; }
+        var row = tail.closest('[data-chat-node-key]');
+        if (!row || !row.getAttribute('data-chat-node-key') || row.getAttribute('data-chat-flow-kind') !== 'turn-tail') { continue; }
+        if (row.getAttribute('data-chat-turn') !== turn) { continue; }
+        var flow = tail.closest('[data-chat-flow]');
+        if (!flow || row.closest('[data-chat-flow]') !== flow) { continue; }
+        var scroll = tail.closest('[data-conversation-scroll]');
+        if (!scroll || tail.closest('[data-conversation-content]') !== host || scroll.closest('[data-conversation-content]') !== host) { continue; }
         if (inSidePanel(tail) || !visible(tail)) { continue; }
         var key = JSON.stringify([session, turn]);
         if (wanted.has(key)) { wanted.set(key, null); } else { wanted.set(key, tail); }
@@ -3347,6 +3350,7 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function tick() {
     if (stopped || document.visibilityState === 'hidden') { return; }
+    lastPlaceAt = Date.now();
     if (observer !== null) { observer.disconnect(); }
     try { place(); } catch (e) { nodes.forEach(detach); nodes.clear(); }
     if (observer !== null && document.documentElement !== null) {
@@ -3360,7 +3364,9 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function schedule() {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
-    pending = setTimeout(function () { pending = 0; tick(); }, 0);
+    var wait = MIN_GAP_MS - (Date.now() - lastPlaceAt);
+    if (wait < 0) { wait = 0; }
+    pending = setTimeout(function () { pending = 0; tick(); }, wait);
   }
   function pause() {
     if (observer !== null) { observer.disconnect(); }
@@ -8931,7 +8937,7 @@ struct WebApp {
             message: $r('app.string.desktop_web_draft_message'),
             buttons: [
               { text: $r('app.string.desktop_web_draft_cancel'), color: $r('sys.color.font_primary'), primary: true },
-              { text: $r('app.string.desktop_web_draft_continue'), color: $r('sys.color.brand') }
+              { text: $r('app.string.desktop_web_draft_continue'), color: $r('app.color.desktop_state_business_primary') }
             ]
           });
           if (result.index !== 1 || !stillCurrent()) { return; }
@@ -9739,9 +9745,9 @@ struct WebApp {
             Button(root.label)
               .fontSize(Fs.CAPTION)
               .backgroundColor(index === this.workspaceBrowserRootIndex
-                ? $r('sys.color.background_primary') : $r('sys.color.background_secondary'))
+                ? $r('app.color.desktop_surface_layer1') : $r('app.color.desktop_surface_hover'))
               .fontColor(index === this.workspaceBrowserRootIndex
-                ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+                ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
               .onClick(() => {
                 this.workspaceBrowserSwitchRoot(index);
               })
@@ -9781,7 +9787,7 @@ struct WebApp {
               .width('100%')
               .padding(Sp.S)
               .borderRadius(Radius.S)
-              .backgroundColor($r('sys.color.background_primary'))
+              .backgroundColor($r('app.color.desktop_surface_layer1'))
               .onClick(() => {
                 this.workspaceBrowserEnter(name);
               })
@@ -9803,14 +9809,14 @@ struct WebApp {
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_webapp_up_one_level'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_primary'))
+            .backgroundColor($r('app.color.desktop_surface_hover'))
             .fontColor($r('sys.color.font_primary'))
             .onClick(() => {
               this.workspaceBrowserUp();
             })
           Button($r('app.string.desktop_webapp_new_folder'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_primary'))
+            .backgroundColor($r('app.color.desktop_surface_hover'))
             .fontColor($r('sys.color.font_primary'))
             .onClick(() => {
               this.workspaceBrowserCreate();
@@ -9821,7 +9827,7 @@ struct WebApp {
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_common_cancel'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_hover'))
             .fontColor($r('sys.color.font_primary'))
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: null, error: '' });
@@ -9837,7 +9843,7 @@ struct WebApp {
       .width('100%')
       .padding(Sp.L)
       .borderRadius(Radius.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     .width('100%')
     .height('100%')
@@ -10490,7 +10496,7 @@ struct WebApp {
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .padding(24)
-        .backgroundColor($r('sys.color.background_primary'))
+        .backgroundColor($r('app.color.desktop_surface_layer1'))
         .expandSafeArea(this.bottomSafeAreaTypes(), this.bottomSafeAreaEdges())
       }
       if (this.workspaceBrowserOpen) {

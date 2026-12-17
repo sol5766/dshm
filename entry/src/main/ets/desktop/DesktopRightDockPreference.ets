@@ -347,6 +347,8 @@ export async function readDesktopDockTerminals(context: common.Context | undefin
       const prefs = await preferences.getPreferences(context, { name: PREFS });
       const all = await prefs.getAll();
       const prefix = hostDockPrefix(host);
+      // R16 F-15: resolve the six localized default titles once per scan, not once per stored session.
+      let titles: DesktopDockDefaultTitles | undefined;
       for (const key of Object.keys(all)) {
         const scoped = key.startsWith(prefix);
         if (!scoped && (!legacySessions.has(key) || getString(all, prefix + key) !== undefined)) { continue; }
@@ -358,12 +360,13 @@ export async function readDesktopDockTerminals(context: common.Context | undefin
           const pending = pendingTerminalCloses(state);
           if (pending.length > 0) {
             closes.set(session, pending);
-            const titles = pendingTerminalCloseTitles(state, pending);
-            if (titles.size > 0) { closeTitles.set(session, titles); }
+            const pendingTitles = pendingTerminalCloseTitles(state, pending);
+            if (pendingTitles.size > 0) { closeTitles.set(session, pendingTitles); }
           }
         }
         if (!raw?.includes('"terminalId"')) { continue; }
-        const ids = desktopDockTerminalIds(decodeDesktopDock(raw, dockDefaultTitles(context)));
+        if (titles === undefined) { titles = dockDefaultTitles(context); }
+        const ids = desktopDockTerminalIds(decodeDesktopDock(raw, titles));
         if (ids.length > 0) { retained.set(session, ids); }
       }
     } catch (_) {}

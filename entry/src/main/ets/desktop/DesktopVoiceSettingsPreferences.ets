@@ -1,14 +1,14 @@
 import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
 import { getNumber, getString, parseJson } from 'connection';
 import type { DesktopVoiceMicrophone } from '../speech/DesktopVoiceCapture';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 const PREFERENCES: string = 'dshm_desktop_workspace';
 const MICROPHONE: string = 'voiceMicrophone';
 
 export function readDesktopVoiceMicrophone(context: common.Context): DesktopVoiceMicrophone | undefined {
   try {
-    const value = preferences.getPreferencesSync(context, { name: PREFERENCES }).getSync(MICROPHONE, '');
+    const value = desktopPreferences(context, PREFERENCES).getSync(MICROPHONE, '');
     if (typeof value !== 'string' || !value) { return undefined; }
     const parsed = parseJson(value);
     const id = getNumber(parsed, 'id');
@@ -24,7 +24,7 @@ export function readDesktopVoiceMicrophone(context: common.Context): DesktopVoic
 export async function saveDesktopVoiceMicrophone(context: common.Context,
   microphone?: DesktopVoiceMicrophone): Promise<boolean> {
   try {
-    const store = preferences.getPreferencesSync(context, { name: PREFERENCES });
+    const store = desktopPreferences(context, PREFERENCES);
     store.putSync(MICROPHONE, microphone === undefined ? '' : JSON.stringify(microphone));
     await store.flush();
     return true;

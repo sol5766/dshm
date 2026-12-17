@@ -22,11 +22,17 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SYNC_DIR = 'platform/src/main/ets/sync';
-const BASE = 'platform/src/main/resources/base/element/string.json';
-const EN = 'platform/src/main/resources/en_US/element/string.json';
-const CJK = /[\u4e00-\u9fff]/;
+const BASE_DIR = 'platform/src/main/resources/base/element';
+const EN_DIR = 'platform/src/main/resources/en_US/element';
+/** R16/LOC15-02：中日韩汉字 + 全角标点（全角括号/冒号/逗号单独出现也算硬编码中文文案）。 */
+const CJK = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
 /** 纯数据/JSON 序列化文件：不含用户可见文案，天然不需要引用资源键（但仍受“无非注释中文”约束）。 */
 const NO_TEXT_FILES = new Set(['SyncState.ets']);
+/**
+ * R16/LOC15-11①：同一 HAR 的视图层共享文案文件（不限定 platform_sync_ 前缀，但同样不许
+ * 硬编码中文、不许引用平台资源里不存在的键）。
+ */
+const SHARED_VIEW_FILES = ['platform/src/main/ets/view/CloudSyncSettings.ets'];
 
 /** 把注释替换成空格（保留字符串与换行），用于判断非注释代码里是否还有中文。 */
 function stripComments(src) {
@@ -72,7 +78,7 @@ function placeholderSeq(value) {
 }
 
 /** 对单个文件做静态判据；返回问题列表。 */
-function judgeSource(file, src, baseMap, enMap) {
+function judgeSource(file, src, baseMap, enMap, allowPrefix = 'platform_sync_') {
   const out = [];
   const code = stripComments(src);
   const lines = code.split('\n');
@@ -85,8 +91,8 @@ function judgeSource(file, src, baseMap, enMap) {
   for (const m of code.matchAll(/app\.string\.([A-Za-z0-9_]+)/g)) keys.add(m[1]);
   if (keys.size === 0 && !NO_TEXT_FILES.has(file)) out.push(`[${file}] 没有引用任何 platform 资源键（文案是否被改回硬编码？）`);
   for (const key of [...keys].sort()) {
-    if (!key.startsWith('platform_sync_')) {
-      out.push(`[${file}] 引用了非 platform_sync_ 前缀的资源键：${key}`);
+    if (!key.startsWith(allowPrefix)) {
+      out.push(`[${file}] 引用了非 ${allowPrefix} 前缀的资源键：${key}`);
     }
     const hasBase = baseMap.has(key);
     const hasEn = enMap.has(key);
@@ -107,13 +113,24 @@ function judgeSource(file, src, baseMap, enMap) {
   return out;
 }
 
+function readStringMaps(dir) {
+  const map = new Map();
+  const files = readdirSync(join(ROOT, dir)).filter((f) => f.endsWith('.json') && f !== 'color.json').sort();
+  for (const name of files) {
+    const parsed = JSON.parse(readFileSync(join(ROOT, dir, name), 'utf8'));
+    if (!Array.isArray(parsed.string)) continue;
+    for (const item of parsed.string) {
+      if (map.has(item.name)) {
+        throw new Error(`资源键重复：${dir}/${name} -> ${item.name}`);
+      }
+      map.set(item.name, item.value);
+    }
+  }
+  return map;
+}
+
 function loadResources() {
-  const base = JSON.parse(readFileSync(join(ROOT, BASE), 'utf8')).string;
-  const en = JSON.parse(readFileSync(join(ROOT, EN), 'utf8')).string;
-  return {
-    baseMap: new Map(base.map((item) => [item.name, item.value])),
-    enMap: new Map(en.map((item) => [item.name, item.value]))
-  };
+  return { baseMap: readStringMaps(BASE_DIR), enMap: readStringMaps(EN_DIR) };
 }
 
 function judgeAll() {
@@ -124,10 +141,14 @@ function judgeAll() {
     const src = readFileSync(join(ROOT, SYNC_DIR, file), 'utf8');
     problems.push(...judgeSource(file, src, baseMap, enMap));
   }
-  return { problems, files };
+  for (const rel of SHARED_VIEW_FILES) {
+    const src = readFileSync(join(ROOT, rel), 'utf8');
+    problems.push(...judgeSource(rel, src, baseMap, enMap, 'platform_'));
+  }
+  return { problems, files, viewCount: SHARED_VIEW_FILES.length };
 }
 
-const { problems, files } = judgeAll();
+const { problems, files, viewCount } = judgeAll();
 
 if (!process.argv.includes('--self-test')) {
   if (problems.length > 0) {
@@ -135,7 +156,7 @@ if (!process.argv.includes('--self-test')) {
     for (const p of problems) console.error(`   · ${p}`);
     process.exit(1);
   }
-  console.log(`✅ 通过：${files.length} 个 sync 源文件无中文字面量，引用资源 base/en_US 齐全、占位一致、英文无中文。`);
+  console.log(`✅ 通过：${files.length} 个 sync 源文件 + ${viewCount} 个共享视图无中文字面量，引用资源 base/en_US 齐全、占位一致、英文无中文。`);
   process.exit(0);
 }
 
@@ -149,6 +170,8 @@ const armEn = new Map([['platform_sync_demo', 'Demo %1$s']]);
 const cleanSrc = "export const x: string = t(undefined, $r('app.string.platform_sync_demo'), 'Demo %1$s');\n// 中文注释允许";
 const arms = [
   ['sync 源码重新塞回中文字面量', () => cleanSrc + "\nexport const y: string = '中文';\n", armBase, armEn],
+  ['仅全角括号（无汉字）也必须判红（LOC15-02）', () => cleanSrc + "\nexport const z: string = '汇总（%1$s）';\n", armBase, armEn],
+  ['仅全角冒号（无汉字）也必须判红（LOC15-02）', () => cleanSrc + "\nexport const z: string = '汇总：%1$s';\n", armBase, armEn],
   ['sync 源码只保留硬编码英文、不引用资源', () => "export const y: string = 'Hardcoded';\n", armBase, armEn],
   ['资源只补了 base、漏了 en_US', () => cleanSrc, armBase, new Map()],
   ['en_US 资源混入中文', () => cleanSrc, armBase, new Map([['platform_sync_demo', '演示 %1$s']])],
@@ -156,11 +179,26 @@ const arms = [
   ['引用了非 platform_sync 前缀的键', () => "export const z: string = t(undefined, $r('app.string.desktop_login'), 'Login');\n",
     new Map([...armBase, ['desktop_login', '登录']]), new Map([...armEn, ['desktop_login', 'Login']])]
 ];
+
 for (const [label, makeSrc, bm, em] of arms) {
   const reds = judgeSource('mutant.ets', makeSrc(), bm, em);
-  const red = reds.length > 0;
-  if (!red) ok = false;
-  console.log(`  ${red ? '✅' : '❌'} ${label} ⇒ 判红（${reds.length} 处）`);
+  const got = reds.length > 0;
+  if (!got) ok = false;
+  console.log(`  ${got ? '✅' : '❌'} ${label} ⇒ 判红（${reds.length} 处）`);
+}
+/* 视图层前缀独立自检（LOC15-11①）：共享视图允许 platform_ 前缀，但非 platform_ 键仍须判红。 */
+{
+  const viewBase = new Map([...armBase, ['platform_brand_demo', '品牌']]);
+  const viewEn = new Map([...armEn, ['platform_brand_demo', 'Brand']]);
+  const viewLegit = cleanSrc + "\nexport const v: Resource = $r('app.string.platform_brand_demo');\n";
+  const viewReds = judgeSource('view-legit.ets', viewLegit, viewBase, viewEn, 'platform_');
+  if (viewReds.length !== 0) ok = false;
+  console.log(`  ${viewReds.length === 0 ? '✅' : '❌'} 视图层引用 platform_ 前缀键合法（LOC15-11①） ⇒ 判绿`);
+  const viewBad = "export const z: string = t(undefined, $r('app.string.desktop_login'), 'Login');\n";
+  const badReds = judgeSource('view-bad.ets', viewBad,
+    new Map([...armBase, ['desktop_login', '登录']]), new Map([...armEn, ['desktop_login', 'Login']]), 'platform_');
+  if (badReds.length === 0) ok = false;
+  console.log(`  ${badReds.length > 0 ? '✅' : '❌'} 视图层引用非 platform_ 前缀键 ⇒ 判红（${badReds.length} 处）`);
 }
 console.log(ok ? '\n✅ 自检通过。' : '\n❌ 自检失败（门禁没牙）。');
 process.exit(ok ? 0 : 3);

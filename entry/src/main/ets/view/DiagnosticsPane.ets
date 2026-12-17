@@ -13,6 +13,7 @@ import {
   DiagReport,
   formatClock,
   Fs,
+  Lh,
   Radius,
   Sp,
   Sz
@@ -93,7 +94,7 @@ export struct DiagnosticsPane {
       .height(Sz.TOUCH_MIN + 8)
       .padding({ left: Sp.S, right: Sp.M })
 
-      Divider().color($r('sys.color.comp_divider'))
+      Divider().color($r('app.color.desktop_hairline_l2'))
 
       Scroll() {
         Column({ space: Sp.M }) {
@@ -139,7 +140,7 @@ export struct DiagnosticsPane {
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -179,13 +180,13 @@ export struct DiagnosticsPane {
             .width('100%')
             .padding(Sp.S)
             .borderRadius(Radius.S)
-            .backgroundColor($r('sys.color.background_primary'))
+            .backgroundColor($r('app.color.desktop_surface_layer1'))
           }
         }
         .width('100%')
         .padding(Sp.M)
         .borderRadius(Radius.M)
-        .backgroundColor($r('sys.color.background_secondary'))
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
       }, (entry: DiagEntry) => entry.name)
 
       if (this.entries.length === 0) {
@@ -231,7 +232,7 @@ export struct DiagnosticsPane {
           .width('100%')
       }
 
-      Divider().color($r('sys.color.comp_divider'))
+      Divider().color($r('app.color.desktop_hairline_l2'))
 
       Row({ space: Sp.S }) {
         Text($r('app.string.diagnostics_surface'))
@@ -259,7 +260,7 @@ export struct DiagnosticsPane {
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   private verdictLabel(): string {
@@ -334,14 +335,14 @@ export struct DiagnosticsPane {
         .width('100%')
         .padding(Sp.S)
         .borderRadius(Radius.S)
-        .backgroundColor($r('sys.color.background_primary'))
+        .backgroundColor($r('app.color.desktop_surface_layer1'))
         .constraintSize({ maxHeight: 200 })
       }
     }
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -373,19 +374,22 @@ export struct DiagnosticsPane {
       }
       .width('100%')
 
+      // R15 回归 R15-REG-03：两句长说明会折行，显式行高与其它说明行一致（12/18）。
       Text($r('app.string.diagnostics_export_note'))
         .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
 
       Text($r('app.string.desktop_settings_r14_diagnostics_note'))
         .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
     }
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 }

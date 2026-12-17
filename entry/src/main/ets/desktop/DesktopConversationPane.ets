@@ -4,7 +4,7 @@ import { accessibility } from '@kit.AccessibilityKit';
 import { CommonModifier, curves, LengthMetrics } from '@kit.ArkUI';
 import { unifiedDataChannel } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
-import { preferences } from '@kit.ArkData';
+import { desktopPreferences } from './DesktopPreferencesCache';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { i18n, resourceManager } from '@kit.LocalizationKit';
 import { getRecord, getString } from 'connection';
@@ -667,6 +667,7 @@ export struct DesktopConversationPane {
   private nodeSeatSession: string = '';
   // 无槽位注册时的滚动只累加位移，注册瞬间一次性折算，避免空转 O(n) 遍历。
   private nodeDormantShift: number = 0;
+  private nodeSeatTrimTick: number = 0;
   private nodePaneX: number = 0;
   private nodePaneY: number = 0;
   /** 正文 Stack 的屏幕原点是否已量到：没量到之前不记矩形，避免用 (0,0) 把 seat 放歪。 */
@@ -2591,7 +2592,7 @@ export struct DesktopConversationPane {
       if (!this.sessionPanelShown() && (this.sessionPanelJobCount > 0 || this.sessionPanelSubagentCounts.active > 0)) {
         // 角标 6px 落在 28 按钮的 (5,5)：28 钮里居中一个 24 盒，盒内偏移 = 5 - 2 = 3
         // （SessionPanelToggle.module.css:51-60）。
-        Circle().width(6).height(6).fill($r('sys.color.brand'))
+        Circle().width(6).height(6).fill($r('app.color.desktop_state_business_primary'))
           .stroke($r('app.color.desktop_surface_layer2')).strokeWidth(1.5)
           .key(this.sessionPanelSubagentCounts.active > 0 ? 'desktopSessionSubagentsRunningIndicator' :
             'desktopSessionJobsRunningIndicator').accessibilityLevel('no')
@@ -2732,7 +2733,7 @@ export struct DesktopConversationPane {
     const context = this.getUIContext().getHostContext();
     if (session && context !== undefined) {
       try {
-        return preferences.getPreferencesSync(context, { name: 'dsh_desktop_conversation_view' }).getSync(session, false) === true;
+        return desktopPreferences(context, 'dsh_desktop_conversation_view').getSync(session, false) === true;
       } catch (_) {}
     }
     return this.trajectorySessions.has(session);
@@ -2745,7 +2746,7 @@ export struct DesktopConversationPane {
     const context = this.getUIContext().getHostContext();
     if (context !== undefined) {
       try {
-        const view = preferences.getPreferencesSync(context, { name: 'dsh_desktop_conversation_view' });
+        const view = desktopPreferences(context, 'dsh_desktop_conversation_view');
         if (view.getSync(session, false) !== selected) { view.putSync(session, selected); view.flush().catch((): void => {}); }
       } catch (_) {}
     }
@@ -2823,9 +2824,11 @@ export struct DesktopConversationPane {
      * 「查看 …的改动 / 已编辑 … +1 −0」，所以这行本身就是通用界面，不是开发者专属；
      * 之前这里只放行 `files.length > 0`，纯改动轮会在原生被整行滤掉。
      */
-    const rows = this.developerTools ? projected : projected.filter((row: DesktopTranscriptRow): boolean =>
-      row.item?.artifacts === undefined || row.item.artifacts.files.length > 0 ||
-      row.item.artifacts.changeSequence >= 0);
+    // 投影已标记不存在「无交付文件且无改动序号」的 artifacts 行时直接复用 rows 引用，避免每次整表 filter 拷贝。
+    const rows = this.developerTools || projectedState?.hasFilterableArtifacts !== true ? projected :
+      projected.filter((row: DesktopTranscriptRow): boolean =>
+        row.item?.artifacts === undefined || row.item.artifacts.files.length > 0 ||
+        row.item.artifacts.changeSequence >= 0);
     const visible: DesktopTranscriptItem[] = [];
     const rowIndices: number[] = [];
     const itemIndices: number[] = [];
@@ -5902,7 +5905,7 @@ export struct DesktopConversationPane {
     } else if (item.workflow !== undefined) {
       DesktopWorkflowPane({ runId: item.workflow.id, contentMaxWidth: this.transcriptContentWidth(),
         view: this.workflowViews.get(item.id) ?? item.workflow.view, sessionId: this.snapshot?.sessionId ?? '',
-        summaries: this.sessionSummaries, onOpen: (child: DesktopSubagentEntry): void => {
+        locale: this.sessionLocale, summaries: this.sessionSummaries, onOpen: (child: DesktopSubagentEntry): void => {
           const parent = this.snapshot?.subagent;
           this.onSubagent(child, parent === undefined ? [] : [parent]);
         } })
@@ -6911,7 +6914,9 @@ export struct DesktopConversationPane {
   }
 
   private composerReferenceDescription(): string {
-    const labels = this.draft.references.map((item: DesktopDraftReference): string => item.label).join('、');
+    // 引用标签分隔符随会话语言：中日文用顿号，其余语言用逗号+空格（避免英文语音/无障碍读中文标点）。
+    const separator = this.sessionLocale === 'zh' || this.sessionLocale === 'ja' ? '、' : ', ';
+    const labels = this.draft.references.map((item: DesktopDraftReference): string => item.label).join(separator);
     if (!this.composerCommandSelected) { return labels; }
     const selection = this.getUIContext().getHostContext()?.resourceManager.getStringSync(
       $r('app.string.desktop_composer_command_selected').id) ?? '';
@@ -7197,11 +7202,10 @@ export struct DesktopConversationPane {
     })
     // WebUI `.card` 本身 `border: 0`，描边走 elevation-soft 的 0.5px l2 发丝（InputBar.module.css:68-69；
     // gradient-shadow-text.css:33,38-39）；悬浮拖入时改品牌色。ArkUI 只能叠一层投影，第二层柔光记平台限制。
-    // 拖入描边暂留 `sys.color.brand`：WebUI 输入卡拖入是全屏 DropOverlay 蒙层、不画卡边（ComposerAttachments.tsx:168-174），
-    // 投放目标描边取 DropZone 的 brand-primary-new（design-platform.css:205,360），暗档不等于
-    // `desktop_state_business_primary`（design-platform.css:435），且 check-native-surface-tokens 钉住当前写法。
+    // 拖入描边取 `desktop_state_business_primary`（R15 D15-10/V15-06 收口）：WebUI 输入卡拖入是全屏 DropOverlay 蒙层、
+    // 不画卡边（ComposerAttachments.tsx:168-174），原生以品牌蓝描边近似投放目标高亮，不沿用 Harmony 系统品牌蓝。
     .border({ width: DESKTOP_HAIRLINE_BORDER, radius: 28,
-      color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2') })
+      color: this.attachmentOver ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l2') })
     // 非 tabBar 材质回退取 WebUI `.card` 的 `--dsw-specific-input-major`（InputBar.module.css:71；
     // design-platform.css:317,471），与既有 `desktop_surface_layer2` 亮/暗两档等值。
     .backgroundColor(inTabBar ? Color.Transparent : $r('app.color.desktop_surface_layer2'))
@@ -7317,6 +7321,7 @@ export struct DesktopConversationPane {
             // Visibility.Hidden 仍可能被纳入 Tab 序列（见 DesktopBrowserPane Go 钮）：空白会话标题必须不可聚焦。
             .focusable(!this.blankHeaderChrome() && (this.sessionTitleActions.length > 0 || this.hasSessionOpenInApp()))
             .tabIndex(this.blankHeaderChrome() ? -1 : 0).focusOnTouch(false)
+            .accessibilityLevel(this.blankHeaderChrome() ? 'no-hide-descendants' : 'auto')
             .onAreaChange((_previous: Area, area: Area): void => { this.sessionTitleHeight = Number(area.height); })
             .onMouse((event: MouseEvent): void => { this.sessionTitleContextMouse(event); })
             .onKeyPreIme((event: KeyEvent): boolean => this.sessionTitleContextKey(event))
@@ -8047,7 +8052,8 @@ export struct DesktopConversationPane {
     }
     .width('100%')
     .onAreaChange((_previous: Area, current: Area): void => {
-      this.conversationFooterTop = Math.round(Number(current.globalPosition.y));
+      const top = Math.round(Number(current.globalPosition.y));
+      if (top !== this.conversationFooterTop) { this.conversationFooterTop = top; }
       const height = Math.round(Number(current.height));
       if (height !== this.conversationFooterHeight) {
         this.conversationFooterHeight = height;
@@ -8434,6 +8440,7 @@ export struct DesktopConversationPane {
     if (this.nodeBeforeSizes.size > 0) { this.nodeBeforeSizes.clear(); }
     this.nodeSeatRects.clear();
     this.nodeDormantShift = 0;
+    this.nodeSeatTrimTick = 0;
     this.nodeSeatSession = '';
     if (this.nodeGeometryJson.length > 0) { this.nodeGeometryJson = ''; }
   }
@@ -8542,7 +8549,27 @@ export struct DesktopConversationPane {
     } else {
       this.nodeSeatRects.set(key, { key: key, x: x, y: storedY, width: w, height: h });
     }
-    if (!this.nodeCommandEnabled && !this.nodeToolEnabled) { return; }
+    if (!this.nodeCommandEnabled && !this.nodeToolEnabled) {
+      // 休眠期（三槽全关）惰性裁剪：写入累计到表规模/次数阈值才按已累计位移还原当前 y 并删除明显出屏条目，
+      // 绝不在 onDidScroll 中遍历；窗口与注册时折算一致。
+      if (!this.nodeBeforeEnabled) {
+        this.nodeSeatTrimTick += 1;
+        if (this.nodeSeatRects.size > 128 || this.nodeSeatTrimTick >= 64) {
+          this.nodeSeatTrimTick = 0;
+          const dormant = Number.isFinite(this.nodeDormantShift) ? this.nodeDormantShift : 0;
+          const limit = this.outlineHeight;
+          this.nodeSeatRects.forEach((rect: DesktopNodeLaneRect, id: string): void => {
+            const y: number = rect.y - dormant;
+            const visibleHeight = rect.confirmed ? (rect.ownerHeight ?? rect.height) : rect.height;
+            if (y + visibleHeight <= 0 || (limit > 0 && y >= limit)) {
+              this.nodeSeatRects.delete(id);
+              if (rect.measureOnly !== undefined) { this.nodeBeforeSizes.delete(id); }
+            }
+          });
+        }
+      }
+      return;
+    }
     if (key.startsWith('7:command') ? this.nodeCommandEnabled : this.nodeToolEnabled) {
       this.queueNodeLanePublish();
     }

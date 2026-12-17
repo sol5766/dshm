@@ -92,7 +92,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
   private handleInstruction(data: string): string {
     const lowered: string = data.toLowerCase();
     const hit: boolean = lowered.indexOf('new-session') >= 0 || lowered.indexOf('new session') >= 0 ||
-      lowered.indexOf('start a new session') >= 0 || data.indexOf('新建会话') >= 0;
+      lowered.indexOf('new chat') >= 0 || lowered.indexOf('start a new session') >= 0 ||
+      data.indexOf('新建会话') >= 0;
     if (!hit) {
       return '{"code":1,"msg":"unsupported instruction"}';
     }

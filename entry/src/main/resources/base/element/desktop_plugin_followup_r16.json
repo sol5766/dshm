@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_host_overridden_named", "value": "%1$s 已保存，但被更高优先级的配置覆盖，当前未生效" },
+    { "name": "desktop_plugin_host_cancelled_notice", "value": "已取消安装，插件未启用，下载的文件可能保留" },
+    { "name": "desktop_plugin_settings_save_failed", "value": "本部署没有接受这些值，已保留供你修改。" },
+    { "name": "desktop_cordis_operation_failed", "value": "操作未完成，请刷新后重试" }
+  ]
+}

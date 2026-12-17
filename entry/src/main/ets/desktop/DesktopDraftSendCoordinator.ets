@@ -26,9 +26,11 @@
 
 import type { DesktopComposerDraft, DesktopDraftReference } from './DesktopDraftReferences';
 
-export const DESKTOP_DRAFT_SEND_WAITING: string = '等待连接后发送';
-export const DESKTOP_DRAFT_SEND_UNCONFIRMED: string = '发送结果未确认，草稿已保留';
-export const DESKTOP_DRAFT_SEND_RESTORED: string = '已恢复上次草稿，请确认后发送';
+// 稳定哨兵码（非展示文案）：DesktopWorkspace 用这三个导出常量做相等比较后映射到
+// desktop_draft_notice_* 资源键（$r 随应用内语言切换），数据层不再硬编码中文。
+export const DESKTOP_DRAFT_SEND_WAITING: string = 'draft-send-waiting';
+export const DESKTOP_DRAFT_SEND_UNCONFIRMED: string = 'draft-send-unconfirmed';
+export const DESKTOP_DRAFT_SEND_RESTORED: string = 'draft-send-restored';
 
 /**
  * Composer target identity.

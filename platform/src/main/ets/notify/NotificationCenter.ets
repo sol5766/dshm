@@ -15,7 +15,7 @@
  */
 
 import { notificationManager } from '@kit.NotificationKit';
-import { t } from '../system/Strings';
+import { bindStringsContext, t } from '../system/Strings';
 import { wantAgent, WantAgent, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -66,6 +66,9 @@ export class NotificationCenter {
   /** 绑定 UIAbility 上下文。必须在发布前调用。 */
   attach(context: common.UIAbilityContext): void {
     this.context = context;
+    /* R16（F3）：通知文案策略在 appstate（notificationFor），共享字符串上下文随 attach 绑定，
+       让通知标题/正文按当前语言取值（未绑定时 appstate 回落英文常量）。 */
+    bindStringsContext(context);
     /* 落一条"上下文到位"的事实：后续 diag-notify 里的每条日志都以此为前提。 */
     this.diag('attach ctx ok');
   }

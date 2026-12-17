@@ -9,6 +9,7 @@ import { desktopFoldPreview } from './DesktopActionCardFold';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { accessibility } from '@kit.AccessibilityKit';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 const PLACES: string[] = ['sidebar-right', 'page', 'sidebar-left', 'custom'];
 const PAGE_RETRY: string[] = ['cancelled', 'failed', 'interrupted', 'unconfirmed'];
@@ -74,7 +75,7 @@ export struct DesktopActionCardPane {
 
   private notice(): preferences.Preferences | undefined {
     const context = this.getUIContext().getHostContext();
-    return context === undefined ? undefined : preferences.getPreferencesSync(context, { name: PREFS });
+    return context === undefined ? undefined : desktopPreferences(context, PREFS);
   }
 
   private dismissInfo(): void {

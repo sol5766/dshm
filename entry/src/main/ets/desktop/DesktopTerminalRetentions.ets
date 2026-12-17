@@ -1,5 +1,20 @@
+import { common } from '@kit.AbilityKit';
 import { getString } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import { DesktopHostActions } from './DesktopHostActions';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务文案资源（跟随应用语言）。 */
+function desktopTerminalRetentionText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 type TerminalRetentionListener = (problem: string, code?: string) => void;
 
@@ -64,7 +79,7 @@ export class DesktopTerminalRetentions {
   observe(sessionId: string, id: string, listener: TerminalRetentionListener): () => void {
     const hold = this.holds.get(sessionId)?.get(id);
     if (hold === undefined) {
-      listener('终端标签已关闭');
+      listener(desktopTerminalRetentionText($r('app.string.desktop_files_r16_terminal_tab_closed'), 'Terminal tab closed'));
       return (): void => {};
     }
     hold.listeners.add(listener);
@@ -91,13 +106,15 @@ export class DesktopTerminalRetentions {
         hold.stop = undefined;
         hold.ready = false;
         if (code.startsWith('carrier/')) { return; }
-        this.fail(hold, message || '无法保留终端', code);
+        this.fail(hold, message || desktopTerminalRetentionText(
+          $r('app.string.desktop_files_r16_terminal_retain_failed'), 'Unable to retain the terminal'), code);
       },
       onEnd: (): void => {
         if (generation !== hold.generation) { return; }
         hold.stop = undefined;
         hold.ready = false;
-        this.fail(hold, '终端已关闭或不可用');
+        this.fail(hold, desktopTerminalRetentionText(
+          $r('app.string.desktop_files_r16_terminal_closed'), 'Terminal closed or unavailable'));
       }
     });
   }

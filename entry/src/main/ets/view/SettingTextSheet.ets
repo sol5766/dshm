@@ -156,7 +156,7 @@ export struct SettingTextSheet {
           Row({ space: Sp.S }) {
             Button($r('app.string.desktop_common_cancel'))
               .layoutWeight(1)
-              .backgroundColor($r('sys.color.background_secondary'))
+              .backgroundColor($r('app.color.desktop_surface_layer2'))
               .fontColor($r('sys.color.font_primary'))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
@@ -182,7 +182,7 @@ export struct SettingTextSheet {
         .width('86%')
         .padding(Sp.L)
         .borderRadius(Radius.L)
-        .backgroundColor($r('sys.color.background_secondary'))
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       .width('100%')
       .padding(HarmonySpacing.CONTAINER)

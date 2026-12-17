@@ -102,7 +102,7 @@
        * 任何第 12 条权限都不得加入（集合与 `tools/lib/permission-surface.mjs` 的 phone 期望表逐条一致）：ACL 未获批准时声明受限权限会让整包按
        * `PERMISSION_ACL_RULE` 拒装。
        *
-       * 【9 条够不够用：够，但要知道边界】移动权限包的宿主域是 `u:r:debug_hap:s0`（降级域），
+       * 【11 条够不够用：够，但要知道边界】移动权限包的宿主域是 `u:r:debug_hap:s0`（降级域），
        * 两条实测结论（2026-10-14，设备内嵌 python 桥逐条探针）：
        *   · 应用数据区里的 ELF **不能 `execve`**（`ash`/`bash`/`rg`/`python3` 全 `EPERM`）
        *     ⇒ 需要"起进程"的路线一律改**进程内**等价实现（`docs/115` 的解包、插件的

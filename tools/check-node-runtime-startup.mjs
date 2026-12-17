@@ -109,6 +109,10 @@ async function verifyBootMessages(entrySource, flow) {
   const end = entrySource.indexOf('\n  }', start);
   if (start < 0 || end < 0) return '无法定位 hostNoteText';
   const note = entrySource.slice(start, end + 4);
+  const noticeStart = entrySource.indexOf('  private noticeText(');
+  const noticeEnd = entrySource.indexOf('\n  }', noticeStart);
+  if (noticeStart < 0 || noticeEnd < 0) return '无法定位 noticeText';
+  const notice = entrySource.slice(noticeStart, noticeEnd + 4);
   const keys = Object.fromEntries(Array.from(entrySource.matchAll(
     /^const (KEY_(?:CORE_INSTALLING|HOST_BOOT_ERROR|HOST_LAUNCH_URL|DIRECTORY_HOST_ORIGIN)): string = '([^']+)';/gm),
     match => [match[1], match[2]]));
@@ -125,19 +129,19 @@ async function verifyBootMessages(entrySource, flow) {
     }
   };
   const authorized = directoryGuard(AppStorage);
-  const code = 'class Ability {\n' + note + '\n replay(result) { return result' + flow.handlers + '\n}\n}\nnew Ability()';
+  const code = 'class Ability {\n' + note + '\n' + notice + '\n replay(result) { return result' + flow.handlers + '\n}\n}\nnew Ability()';
   const ability = runInNewContext(stripTypeScriptTypes(code), {
     Error, earlyPublication: undefined, DOMAIN: 0, TAG: 'test', hilog: { warn() {}, error() {} },
-    ...keys, AppStorage
+    ...keys, AppStorage, $r: (name) => ({ id: name })
   });
   const resource = { id: 1 };
   ability.context = { resourceManager: { getStringSync(value) {
     if (value === resource) return 'localized failure';
     throw new Error('unavailable');
   } } };
-  const fallback = '核心启动失败：未返回可用 Host';
+  const fallback = 'Core failed to start: no usable Host returned';
   for (const [value, expected] of [['plain failure', 'plain failure'], [resource, 'localized failure'],
-    ['', fallback], [{ id: 2 }, fallback], [new Error('runtime'), '核心启动失败：runtime']]) {
+    ['', fallback], [{ id: 2 }, fallback], [new Error('runtime'), 'Core failed to start: runtime']]) {
     writes.length = 0;
     storage.clear();
     storage.set(keys.KEY_HOST_LAUNCH_URL, launch);
@@ -227,7 +231,7 @@ if (process.argv.includes('--self-test')) {
     {
       name: 'Host 资源解析失败时发布空消息',
       source: src,
-      entrySource: entry.replace("note.length > 0 ? note : '核心启动失败：未返回可用 Host'", 'note')
+      entrySource: entry.replace(/note\.length > 0 \? note\s*: this\.noticeText\(\$r\('app\.string\.desktop_core_boot_failed_no_host'\),\s*'Core failed to start: no usable Host returned'\)/, 'note')
     },
     {
       name: 'WebApp 不监听 Host 启动错误',

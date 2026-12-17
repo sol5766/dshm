@@ -261,7 +261,8 @@ function judgeSheet(source) {
     block.includes("$r('app.media.dsh_account_loading_outline')"));
   check('协议行: 既有底色/内距/圆角保留',
     block.includes('.padding(Sp.S)') && block.includes('.borderRadius(Radius.S)') &&
-    block.includes('.backgroundColor($r(\'sys.color.background_primary\'))'));
+    // R16 dark D15-06：协议行底色改为 bg-layer-1 令牌（原系统 background_primary）。
+    block.includes('.backgroundColor($r(\'app.color.desktop_surface_layer1\'))'));
   check('协议行: 文本层级与字号保留',
     block.includes('Text(protocolLabel(api))') && block.includes('Text(api)'));
 
@@ -361,7 +362,7 @@ function selfTest(models, sheet) {
       '.systemMaterial(controlMaterial())'],
     ['协议触发钮丢菜单', 'sheet',
       'bindMenu(desktopSettingsChoiceMenu(this.protocolMenu()), desktopMenuOptions(Placement.BottomLeft))', ''],
-    ['协议行丢底色', 'sheet', ".backgroundColor($r('sys.color.background_primary'))\n          .accessibilityRole", '.accessibilityRole']
+    ['协议行丢底色', 'sheet', ".backgroundColor($r('app.color.desktop_surface_layer1'))\n          .accessibilityRole", '.accessibilityRole']
   ];
   for (const [label, file, find, replacement] of mutants) {
     const base = file === 'models' ? models : sheet;

@@ -118,7 +118,7 @@ export struct SettingStructSheet {
         Row({ space: Sp.S }) {
           Button($r('app.string.desktop_settings_struct_restore_current'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('sys.color.font_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
@@ -126,7 +126,7 @@ export struct SettingStructSheet {
             })
           Button($r('app.string.desktop_settings_struct_cancel'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('sys.color.font_primary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
@@ -149,7 +149,7 @@ export struct SettingStructSheet {
           Button($r('app.string.desktop_settings_struct_reset_default'))
             .width('100%')
             .enabled(!this.busy)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
             .fontColor($r('app.color.desktop_state_warn_label'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick(() => {
@@ -167,7 +167,7 @@ export struct SettingStructSheet {
       .width('100%')
       .padding(Sp.L)
       .borderRadius(Radius.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     .width('100%')
     .padding(HarmonySpacing.CONTAINER)

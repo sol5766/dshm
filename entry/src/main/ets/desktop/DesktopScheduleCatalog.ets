@@ -1,4 +1,6 @@
 import { getRecord, getString } from 'connection';
+import { common } from '@kit.AbilityKit';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import { DesktopHostActions, desktopHostItems, desktopHostProblem } from './DesktopHostActions';
 import type { DesktopPluginComponentSearchKeys } from './DesktopPluginComponentSearch';
 
@@ -10,6 +12,19 @@ export interface DesktopScheduleCatalogSnapshot {
 }
 
 type CatalogListener = (snapshot: DesktopScheduleCatalogSnapshot) => void;
+
+/** R15 LOC15-06：模型层经 AppStorage 应用上下文取任务资源文案（跟随语言）；取不到返回空串。 */
+function desktopScheduleCatalogText(key: Resource): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return '';
+}
 
 export class DesktopScheduleCatalog {
   private readonly listeners = new Set<CatalogListener>();
@@ -65,7 +80,8 @@ export class DesktopScheduleCatalog {
       }
     } catch (_) {
       if (generation === this.generation) {
-        this.publish({ tasks: this.snapshot.tasks, ready: false, loading: false, error: '读取自动化任务失败' });
+        this.publish({ tasks: this.snapshot.tasks, ready: false, loading: false,
+          error: desktopScheduleCatalogText($r('app.string.desktop_workspace_r16_schedule_read_failed')) });
       }
       return false;
     } finally {

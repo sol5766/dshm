@@ -1,7 +1,20 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { randomUuid } from 'connection';
-import { saveCachedDownload } from 'platform';
+import { OPEN_LINK_CTX_KEY, saveCachedDownload } from 'platform';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务文案资源（跟随应用语言）。 */
+function desktopLogExportText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 export enum DesktopLogStage {
   PREPARING,
@@ -71,7 +84,8 @@ export class DesktopLogExports {
     try {
       result = await work((save: DesktopLogSave): Promise<string> => this.queueSave(entry, save));
     } catch (_) {
-      result = { saved: false, error: '无法保存会话日志' };
+      result = { saved: false, error: desktopLogExportText(
+        $r('app.string.desktop_files_r16_log_save_failed'), 'Unable to save the session log') };
     }
     if (!this.current(entry)) { return; }
     entry.active = false;
@@ -135,12 +149,16 @@ export async function exportDesktopLog(context: common.Context, sessionId: strin
       fileIo.closeSync(file);
     }
     if (problem) { return { saved: false, error: problem }; }
-    if (bytes < 22 || signature !== 0x504b) { return { saved: false, error: '宿主未返回完整的 ZIP 日志' }; }
+    if (bytes < 22 || signature !== 0x504b) {
+      return { saved: false, error: desktopLogExportText(
+        $r('app.string.desktop_files_r16_log_zip_incomplete'), 'The host did not return a complete ZIP log') };
+    }
     const location = await chooseLocation((current: () => boolean): Promise<string> =>
       saveCachedDownload(context, path, name, current));
     return { saved: location.length > 0, error: '' };
   } catch (_) {
-    return { saved: false, error: '无法保存会话日志' };
+    return { saved: false, error: desktopLogExportText(
+      $r('app.string.desktop_files_r16_log_save_failed'), 'Unable to save the session log') };
   } finally {
     try { fileIo.unlinkSync(path); } catch (_) { }
   }

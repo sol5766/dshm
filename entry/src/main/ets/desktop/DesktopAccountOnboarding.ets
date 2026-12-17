@@ -172,12 +172,12 @@ export struct DesktopAccountOnboarding {
         // hover 覆盖层为纯自绘，关掉系统按压高亮避免叠层。
         .hoverEffect(HoverEffect.None)
     }
-      .key(key).width('100%').height(44).padding(0).borderRadius(Radius.M)
+      .key(key).width('100%').height(44).padding({ left: 24, right: 24 }).borderRadius(Radius.M)
       .backgroundColor(primary ?
         (this.hoveredAction === key && this.actionActive(enabled) ?
           $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill')) :
         $r('app.color.onboarding_secondary_fill'))
-      .border({ width: primary ? 0 : 0.5, color: $r('app.color.workspace_border') })
+      .border({ width: primary ? 0 : 0.5, color: $r('app.color.desktop_hairline_l3') })
       .opacity(this.actionActive(enabled) ? 1 : 0.4)
       .onHover((hovered: boolean): void => {
         if (hovered && this.actionActive(enabled)) { this.hoveredAction = key; }

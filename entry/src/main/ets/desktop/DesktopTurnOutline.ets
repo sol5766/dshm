@@ -164,7 +164,7 @@ export struct DesktopTurnOutline {
       Row() {
         Blank().width(this.markerLength(row)).height(2).borderRadius(2)
           .backgroundColor(this.activeTurn === row.turn ? $r('sys.color.font_primary') :
-            this.previewTurn === row.turn ? $r('sys.color.font_tertiary') : $r('sys.color.comp_divider'))
+            this.previewTurn === row.turn ? $r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l2'))
           .opacity(this.busyTurn === row.turn ? 0.45 : this.markerLength(row) === 8 ? 0.6 : 1)
       }.width('100%').justifyContent(FlexAlign.Start)
     }.key('desktopTurnOutlineMark-' + row.turn).width(RAIL_WIDTH).height(MARK_PITCH)

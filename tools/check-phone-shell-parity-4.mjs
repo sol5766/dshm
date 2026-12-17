@@ -21,7 +21,7 @@
  *   node tools/check-phone-shell-parity-4.mjs --self-test
  * 退出码：0 通过；1 判红；3 自检有变异臂未判红。需要 Node 22+。
  */
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 import * as nodeModule from 'node:module';
@@ -74,6 +74,7 @@ function extractJsFn(src, name) {
       continue;
     }
     if (c === '/' && src[i + 1] === '/') { const nl = src.indexOf('\n', i); i = nl < 0 ? src.length : nl; continue; }
+    if (c === '/' && src[i + 1] === '*') { const end = src.indexOf('*/', i + 2); i = end < 0 ? src.length : end + 1; continue; }
     if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
     if (c === '{') depth++;
     else if (c === '}') { depth--; if (depth === 0) return src.slice(start, i + 1); }
@@ -94,22 +95,40 @@ const LOCALES = ['ja_JP', 'de_DE', 'fr_FR', 'es_ES', 'ru_RU', 'pt_PT'];
 function load() {
   const web = read('phone/src/main/ets/pages/WebApp.ets');
   const entry = read('phone/src/main/ets/entryability/EntryAbility.ets');
+  const entryHost = read('entry/src/main/ets/entryability/EntryAbility.ets');
+  const tabletHost = read('tablet/src/main/ets/entryability/EntryAbility.ets');
+  const speech = read('phone/src/main/ets/speech/HmsSpeechBridge.ets');
   const query = read('phone/src/main/ets/insightintents/QueryTaskStatusImpl.ets');
   const moduleJson = read('phone/src/main/module.json5');
   const base = JSON.parse(read('phone/src/main/resources/base/element/string.json'));
   const en = JSON.parse(read('phone/src/main/resources/en_US/element/string.json'));
+  const baseColors = read('phone/src/main/resources/base/element/color.json');
+  const darkColors = read('phone/src/main/resources/dark/element/color.json');
+  const etsRoot = ROOT + '/phone/src/main/ets';
+  /* 任务 8 独占文件不进本门禁的 locale 覆盖集合（避免并行任务新增引用时互相牵制） */
+  const otherTask = ['form/CardState.ets', 'form/pages/UsageCard.ets', 'form/UsageFormAbility.ets',
+    'system/CardStateWatcher.ets', 'agentextability/AgentExtAbility.ets', 'speech/SystemSpeechRecognizer.ets'];
+  let etsAll = '';
+  for (const rel of readdirSync(etsRoot, { recursive: true })) {
+    const norm = String(rel).split('\\').join('/');
+    if (norm.endsWith('.ets') && !otherTask.includes(norm)) etsAll += '\n' + readFileSync(etsRoot + '/' + rel, 'utf8');
+  }
+  const usedKeys = new Set();
+  for (const m of (etsAll + '\n' + moduleJson).matchAll(/app\.string\.([A-Za-z0-9_]+)|\$string:([A-Za-z0-9_]+)/g)) {
+    usedKeys.add(m[1] || m[2]);
+  }
   const locales = {};
   for (const l of LOCALES) {
     const p = 'phone/src/main/resources/' + l + '/element/string.json';
     locales[l] = existsSync(ROOT + '/' + p) ? JSON.parse(read(p)) : null;
   }
-  return { web, entry, query, moduleJson, base, en, locales };
+  return { web, entry, entryHost, tabletHost, speech, query, moduleJson, base, en, baseColors, darkColors, usedKeys: [...usedKeys], locales };
 }
 
 function evaluate(src) {
   const fails = [];
   const need = (tag, cond, msg) => { if (!cond) fails.push(`[${tag}] ${msg}`); };
-  const { web, entry, query, moduleJson, base, en, locales } = src;
+  const { web, entry, entryHost, tabletHost, speech, query, moduleJson, base, en, locales } = src;
   const sidebar = region(web, 'SIDEBAR_SHIM_JS');
   const ai = region(web, 'AI_DISCLOSURE_SHIM_JS');
   const scan = region(web, 'SCAN_SHIM_JS');
@@ -135,6 +154,9 @@ function evaluate(src) {
   need('F2', web.includes("'に戻る'"), '缺 ja 返回后缀');
   const panelBack = extractJsFn(web, 'panelBackButton');
   need('R05', /if \(!matched && detail !== null\) \{/.test(panelBack), '前缀/后缀兜底未限定 detail 态（R-05）');
+  /* 第 16 轮 F1：贡献页签二级页 tabpanel / tabPage 子树也要允许前缀/后缀兜底 */
+  need('F1TAB', /el\.closest\('\[role="tabpanel"\]'\) !== null \|\| el\.closest\('\[class\*="_tabPage"\]'\) !== null/.test(panelBack),
+    '面板返回兜底未覆盖 tabpanel/tabPage 二级页（F1）');
   need('F2', backVars.includes("'Voltar para '") && backVars.includes("'に戻る'"), 'PANEL_BACK 常量表缺 ja/pt');
 
   /* ---------- F3 铁路图标结构选择器 ---------- */
@@ -157,6 +179,24 @@ function evaluate(src) {
   need('F9', /AppStorage\.get<string>\(this\.pageBgKey\) === this\.pageBg/.test(reappear), 'aboutToDisappear 未清理本窗 pageBg 键');
   const reassert = extractFn(entry, 'reassertWindowChrome');
   need('F9', /AppStorage\.get<string>\('dshPageBg:' \+ this\.windowId\)/.test(reassert) && /if \(sampledBg === undefined\) \{\s*sampledBg = AppStorage\.get<string>\('dshPageBg'\);/.test(reassert), 'EntryAbility 未优先读本窗键并回落旧键');
+  /* 第 16 轮 F7：本窗 pageBg 键就绪晚于首次采样时立即补写 */
+  need('F9', /if \(this\.pageBgKey\.length > 0 && this\.pageBg\.length > 0\) \{\s*AppStorage\.setOrCreate<string>\(this\.pageBgKey, this\.pageBg\);/.test(setupDecor),
+    'setupDecorAvoidance 未在本窗 pageBg 键就绪后补写（F7）');
+  /* 第 16 轮 F2：三端 startCardStateWatcher 实参都带 resourceManager */
+  const watcherCall = /startCardStateWatcher\(this\.context\.filesDir, this\.context\.resourceManager\);/;
+  need('F2W', watcherCall.test(entry) && watcherCall.test(entryHost) && watcherCall.test(tabletHost)
+    && !/startCardStateWatcher\(this\.context\.filesDir\);/.test(entry), '三端 startCardStateWatcher 未传 resourceManager（F2）');
+  /* 第 16 轮 F5：启动失败前缀走资源（base/en + 6 语言），不再硬编码中文 */
+  need('F5', entry.includes("$r('app.string.phone_host_runtime_unavailable')") && entry.includes("$r('app.string.phone_host_boot_failed')")
+    && entry.includes("$r('app.string.phone_host_no_handle')") && !entry.includes('`核心运行时不可用：') && !entry.includes("'核心启动失败：未返回可用 Host'")
+    && !entry.includes("startsWith('核心')"), 'EntryAbility 启动失败前缀未资源化（F5）');
+  /* 第 16 轮 F6：语音桥错误文案走资源，不再写死中文 */
+  need('F6', speech.includes("speechText($r('app.string.phone_speech_err_json')") && speech.includes("$r('app.string.phone_speech_err_no_audio')")
+    && speech.includes("$r('app.string.phone_speech_err_too_short')") && speech.includes("$r('app.string.phone_speech_err_no_source')")
+    && speech.includes('SPEECH_ERROR_BUSY') && speech.includes("$r('app.string.phone_speech_err_busy')")
+    && speech.includes('SPEECH_ERROR_START_TIMEOUT') && speech.includes("$r('app.string.phone_speech_err_start_timeout')")
+    && !/writeResult\(queueDir, id, true, `请求 JSON 解析失败/.test(speech) && !/writeResult\(queueDir, id, true, '请求里没有 audio/.test(speech)
+    && !/writeResult\(queueDir, req\.id, true, `音频过短/.test(speech), 'HmsSpeechBridge 错误文案未资源化（F6）');
 
   /* ---------- F10 BOOTING/ERROR 返回 ---------- */
   const onBack = extractFn(web, 'onBackTickRequest');
@@ -188,6 +228,26 @@ function evaluate(src) {
   need('P05', /document\.visibilityState === 'hidden'/.test(active) && /visibilitychange/.test(active), 'ACTIVE_SESSION 缺可见性门控');
   need('P05', /if \(document\.visibilityState === 'hidden'\) \{ return; \}\s*requestEnsure\(true\);/.test(scan) && /function requestEnsure\(force\) \{\s*if \(document\.visibilityState === 'hidden'\) \{ return; \}/.test(scan), 'SCAN 缺可见性门控');
   need('P05', /if \(document\.querySelector\(PANEL_SEL\) === null\) \{ return; \}/.test(settings), '设置垫片面板未开未早退');
+  /* 第 16 轮 F-08：设置垫片用根属性 data-dshm-panel 廉价早退；composer pin hidden 早退在 ensureStyle 之前 */
+  need('P05', /var panelOpenAttr = html\.getAttribute\('data-dshm-panel'\);\s*if \(panelOpenAttr === 'closed'\) \{ return; \}/.test(settings),
+    '设置垫片空闲态未用根属性早退（F-08）');
+  const composerTick = extractJsFn(composer, 'tick');
+  need('P05', composerTick.indexOf("document.visibilityState === 'hidden'") >= 0
+    && composerTick.indexOf("document.visibilityState === 'hidden'") < composerTick.indexOf('ensureStyle()'),
+    'composer pin hidden 早退应在 ensureStyle 之前（F-08）');
+  /* 第 16 轮 F-07：AI 声明 observer 过滤正文 class/style 抖动 + 同拍样式/几何缓存 + getClientRects 快速否决 */
+  need('P02', /function ignoreRecord\(rec\)/.test(ai) && /target\.closest\('\[data-conversation-content\]'\) !== null/.test(ai),
+    'AI 声明 observer 未过滤正文 class/style 抖动（F-07）');
+  need('P02', /styleCache = new Map\(\)/.test(ai) && /rectCache = new Map\(\)/.test(ai) && /getClientRects\(\)\.length === 0/.test(ai),
+    'AI 声明未做同拍样式/几何缓存与快速否决（F-07）');
+  /* 第 16 轮 D15-02：phone WebApp 根切换选中/品牌蓝走 phone 自有 business_primary token */
+  const baseColorJson = (() => { try { return JSON.parse(src.baseColors || '{"color":[]}').color || []; } catch (e) { return []; } })();
+  const darkColorJson = (() => { try { return JSON.parse(src.darkColors || '{"color":[]}').color || []; } catch (e) { return []; } })();
+  need('D15-02', /\$r\('app\.color\.desktop_state_business_primary'\)/.test(web) && !/sys\.color\.brand/.test(web),
+    'phone WebApp 根切换选中字未用 app.color.desktop_state_business_primary（D15-02）');
+  need('D15-02', baseColorJson.some((c) => c.name === 'desktop_state_business_primary' && c.value === '#4176E6')
+    && darkColorJson.some((c) => c.name === 'desktop_state_business_primary' && c.value === '#7AAAFF'),
+    'phone base/dark color.json 缺 desktop_state_business_primary（D15-02）');
 
   /* ---------- F4/F7 资源与权限面 ---------- */
   const baseNames = base.string.map((x) => x.name);
@@ -208,9 +268,23 @@ function evaluate(src) {
       const m = new Map(j.string.map((x) => [x.name, x.value]));
       need('F7', m.has('phone_task_notify_done') && m.has('share_receiver_desc') && m.get('phone_task_notify_done').length > 0, `${l} 缺关键回退文案`);
       need('F7', m.get('phone_task_notify_done') !== (base.string.find((x) => x.name === 'phone_task_notify_done') || {}).value, `${l} 关键文案仍是中文兜底`);
+      /* 第 16 轮 F4：手机代码/module 实际引用的键全部覆盖（非中文拷贝、占位符一致） */
+      const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
+      const ph = (s) => (String(s).match(/%[sd]/g) || []).join(',');
+      const bm = new Map(base.string.map((x) => [x.name, x.value]));
+      for (const k of (src.usedKeys || [])) {
+        if (!bm.has(k)) continue;
+        const v = m.get(k);
+        need('F7', typeof v === 'string' && v.length > 0, `${l} 缺已引用键 ${k}`);
+        if (typeof v === 'string' && v.length > 0) {
+          need('F7', ph(v) === ph(bm.get(k)), `${l} 占位符与 base 不一致：${k}`);
+          if (l !== 'ja_JP') need('F7', !CJK.test(v), `${l} 已引用键含中文：${k}`);
+        }
+      }
     }
   }
   need('F16', /固定 11 条/.test(moduleJson) && !/固定 9 条/.test(moduleJson), 'module.json5 权限面注释未更新为 11 条');
+  need('F16', /固定 11 条/.test(web) && !/固定 8 条/.test(web), 'WebApp 权限面注释未更新为 11 条');
   for (const k of ['phone_task_notify_default_title', 'phone_task_notify_turn', 'phone_task_notify_running',
     'phone_task_notify_progress_title', 'phone_task_notify_failed', 'phone_task_notify_done',
     'phone_task_notify_done_with_time', 'phone_task_notify_exec_failed', 'phone_task_notify_completed']) {
@@ -230,11 +304,16 @@ function panelBackBehavior(web) {
     + '\n' + (web.match(/var PANEL_BACK_SUFFIXES = \[[^\n]+\];/) || [''])[0];
   const fn = extractJsFn(web, 'panelBackButton');
   assert.ok(fn, 'panelBackButton 切取失败');
-  function run(detailPresent, labels) {
+  function run(detailPresent, labels, ancestor) {
     const nodes = labels.map((aria) => ({
       aria,
       getAttribute: (n) => (n === 'aria-label' ? aria : null),
       textContent: aria,
+      closest: (sel) => {
+        if (ancestor === 'tabpanel' && sel.indexOf('tabpanel') >= 0) return {};
+        if (ancestor === 'tabPage' && sel.indexOf('_tabPage') >= 0) return {};
+        return null;
+      },
     }));
     const detail = { querySelectorAll: () => nodes };
     const scope = { querySelector: () => (detailPresent ? detail : null), querySelectorAll: () => nodes };
@@ -250,6 +329,8 @@ function panelBackBehavior(web) {
   assert.equal(run(true, ['Voltar para complementos']).aria, 'Voltar para complementos', 'pt 前缀兜底未命中');
   assert.equal(run(false, ['Voltar para algo']), null, '根列表不应命中前缀兜底（R-05）');
   assert.equal(run(false, ['Back to plugins']).aria, 'Back to plugins', '根列表精确标签应仍可命中');
+  assert.equal(run(false, ['Back to Contributed'], 'tabpanel').aria, 'Back to Contributed', 'tabpanel 二级页前缀兜底未命中（F1）');
+  assert.equal(run(false, ['連携プラグインに戻る'], 'tabPage').aria, '連携プラグインに戻る', 'tabPage 二级页后缀兜底未命中（F1）');
 }
 
 function findPlusBehavior(web) {
@@ -390,6 +471,30 @@ function selfTest(src) {
   mutate('F7', (s) => { s.locales = { ...s.locales, ja_JP: null }; });
   mutate('F16', (s) => { s.moduleJson = s.moduleJson.replace('固定 11 条', '固定 9 条'); });
   mutate('LOC', (s) => { s.base = { string: s.base.string.filter((x) => x.name !== 'phone_window_main') }; });
+  /* 第 16 轮新增变异臂 */
+  mutate('F1TAB', (s) => { s.web = s.web.replace(' || el.closest(\'[class*="_tabPage"]\') !== null', ''); });
+  mutate('F2W', (s) => { s.entry = s.entry.replace('startCardStateWatcher(this.context.filesDir, this.context.resourceManager);', 'startCardStateWatcher(this.context.filesDir);'); });
+  mutate('F5', (s) => { s.entry = s.entry.replace("$r('app.string.phone_host_runtime_unavailable')", "'核心运行时不可用：%s'"); });
+  mutate('F6', (s) => { s.speech = s.speech.replace("speechText($r('app.string.phone_speech_err_no_audio'), '请求里没有 audio 字段')", "'请求里没有 audio 字段'"); });
+  mutate('P02', (s) => { s.web = s.web.replace("target.closest('[data-conversation-content]') !== null", 'false'); });
+  mutate('P02', (s) => { s.web = s.web.replace(/styleCache = new Map\(\);\n    rectCache = new Map\(\);/, ''); });
+  mutate('P05', (s) => { s.web = s.web.replace("if (panelOpenAttr === 'closed') { return; }", ''); });
+  mutate('P05', (s) => {
+    s.web = s.web.replace(/function tick\(\) \{\n\s*\/\*[^\n]*F-08[^\n]*\*\/\n\s*if \(document\.visibilityState === 'hidden'\) \{ return; \}\n\s*ensureStyle\(\);/,
+      "function tick() {\n    ensureStyle();\n    if (document.visibilityState === 'hidden') { return; }");
+  });
+  mutate('D15-02', (s) => { s.web = s.web.replace("$r('app.color.desktop_state_business_primary')", "$r('sys.color.brand')"); });
+  mutate('F7', (s) => {
+    const j = JSON.parse(JSON.stringify(s.locales.de_DE));
+    j.string = j.string.filter((x) => x.name !== 'perm_microphone_reason');
+    s.locales = { ...s.locales, de_DE: j };
+  });
+  mutate('F7', (s) => {
+    const j = JSON.parse(JSON.stringify(s.locales.fr_FR));
+    j.string = j.string.map((x) => (x.name === 'desktop_webapp_error_http_status' ? { ...x, value: 'Erreur HTTP' } : x));
+    s.locales = { ...s.locales, fr_FR: j };
+  });
+  mutate('F16', (s) => { s.web = s.web.replace('固定 11 条', '固定 8 条'); });
 
   let bad = 0;
   for (const arm of arms) {

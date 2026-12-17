@@ -1,6 +1,21 @@
+import { common } from '@kit.AbilityKit';
 import { getArray, getBoolean, getNumber, getRecord, getString } from 'connection';
 import type { StreamSink } from 'connection';
+import { OPEN_LINK_CTX_KEY } from 'platform';
 import { DesktopHostActions } from './DesktopHostActions';
+
+/** 模型层无 UI 上下文：经 EntryAbility 存入 AppStorage 的应用上下文读取任务文案资源（跟随应用语言）。 */
+function desktopSessionReadingText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 const FOLLOW: string = 'sessionStatus/follow';
 const MARK: string = 'sessionStatus/mark';
@@ -189,7 +204,10 @@ export class DesktopSessionReading {
   }
 
   async mark(sessionId: string, unread?: boolean): Promise<string> {
-    if (!this.ready) { return '阅读状态暂不可用'; }
+    if (!this.ready) {
+      return desktopSessionReadingText(
+        $r('app.string.desktop_files_r16_reading_unavailable'), 'Read status is temporarily unavailable');
+    }
     if (this.writing.has(sessionId)) { return ''; }
     this.writing.add(sessionId);
     const row = this.records.get(sessionId);
@@ -205,7 +223,8 @@ export class DesktopSessionReading {
     const action: Record<string, Object> = { 'type': type };
     if (type !== 'unread') { action['throughTurn'] = throughTurn; }
     const result = await this.host.call(MARK, { 'sessionId': sessionId, 'action': action });
-    return result.ok ? '' : '未能确认阅读状态，请重试';
+    return result.ok ? '' : desktopSessionReadingText(
+      $r('app.string.desktop_files_r16_reading_confirm_failed'), 'Unable to confirm read status. Please try again.');
   }
 
   private publish(): void {

@@ -4,6 +4,7 @@ import { KeyCode } from '@kit.InputKit';
 import { i18n } from '@kit.LocalizationKit';
 import { getArray, getBoolean, getField, getNumber, getString } from 'connection';
 import { desktopFontSizeReserved } from './DesktopFontShortcutKey';
+import { desktopPreferences } from './DesktopPreferencesCache';
 
 export enum DesktopShortcut {
   REFERENCE = 'shortcuts.open', NEW_SESSION = 'session.new', LEFT_SIDEBAR = 'sidebar.left.toggle',
@@ -375,7 +376,8 @@ function parseShortcuts(raw: string): DesktopShortcutOverride[] {
 }
 
 function store(context: common.Context): preferences.Preferences {
-  return preferences.getPreferencesSync(context, { name: PREFS });
+  // R15 F-04：统一走 desktopPreferences 缓存层（按 store name 复用实例，避免每次同步查找/分配）。
+  return desktopPreferences(context, PREFS);
 }
 
 export function readDesktopShortcuts(context: common.Context | undefined): DesktopShortcutSettings {

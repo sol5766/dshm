@@ -235,9 +235,9 @@ function makeItem(field, textValue, extra = {}) {
   };
 }
 
-function makeThemeUi(api, hub, items, pending = new Map()) {
+function makeThemeUi(api, hub, items, pending = new Map(), locale = 'en') {
   const ui = {
-    items, locale: 'en', pending, pendingGeneration: new Map(), hostGeneration: 1,
+    items, locale, pending, pendingGeneration: new Map(), hostGeneration: 1,
     problem: '', problemField: '', drafts: new Map(),
     draftGeneration: new Map(), disposed: false, recoveriesRead: false, focusClears: [],
     item(field) { return this.items.find((entry) => entry.key === `${THEME_NS}.${field}`); },
@@ -754,12 +754,30 @@ async function runAll(sources) {
     ctl.resolvers[0](failed('关闭时连接断开了'));
     await flush();
     assert.equal(hub.recoveries.length, 1, '关闭期失败必须落到 app 级恢复记录');
-    const reopened = makeThemeUi(themeApi, hub, [makeItem('textFontFamily', '"old"')]);
+    // R16 LOC15-07：恢复提示跟随 locale；中文场景保留原断言（zh 字典），另设英文场景断言英文文案。
+    const reopened = makeThemeUi(themeApi, hub, [makeItem('textFontFamily', '"old"')], new Map(), 'zh');
     reopened.aboutToAppear();
     assert.match(reopened.problem, /上次关闭设置时这项改动未确认/, '重新打开必须提示关闭期失败');
     assert.match(reopened.problem, /连接断开/, '提示必须带原始可执行原因');
     assert.equal(hub.recoveries.length, 0, '恢复提示只能消费一次');
     await queue.whenIdle();
+
+    // 英文 locale：同一条关闭期失败必须用英文播报（LOC15-07 / a11y F8）。
+    const ctlEn = controlled();
+    const { queue: queueEn, hub: hubEn } = makeQueue(QueueClass, ctlEn.executor);
+    const themeApiEn = themeApiFor(hubEn);
+    const uiEn = makeThemeUi(themeApiEn, hubEn, [makeItem('textFontFamily', '"old"')], new Map(), 'en');
+    uiEn.noteDraft('textFontFamily', 'new', 1);
+    uiEn.aboutToDisappear();
+    ctlEn.resolvers[0](failed('close socket closed'));
+    await flush();
+    const reopenedEn = makeThemeUi(themeApiEn, hubEn, [makeItem('textFontFamily', '"old"')], new Map(), 'en');
+    reopenedEn.aboutToAppear();
+    assert.match(reopenedEn.problem, /This change was not confirmed when settings closed/,
+      '英文 locale 必须播报英文恢复提示');
+    assert.match(reopenedEn.problem, /close socket closed/, '英文恢复提示仍带原始原因');
+    assert.ok(!/[\u4e00-\u9fff]/.test(reopenedEn.problem), '英文 locale 提示不得混入中文');
+    await queueEn.whenIdle();
 
     const caught = controlled();
     const caughtHub = makeQueue(QueueClass, caught.executor).hub;
@@ -785,7 +803,7 @@ async function runAll(sources) {
     ctl.resolvers[0](failed('写入时连接断开了'));
     await flush();
     assert.equal(hub.recoveries.length, 1, '在飞失败在页面关闭后也要有恢复记录');
-    const reopened = makeThemeUi(themeApi, hub, [makeItem('preference', 'dark')]);
+    const reopened = makeThemeUi(themeApi, hub, [makeItem('preference', 'dark')], new Map(), 'zh');
     reopened.aboutToAppear();
     assert.match(reopened.problem, /上次关闭设置时这项改动未确认/);
     await queue.whenIdle();
@@ -963,7 +981,7 @@ async function runAll(sources) {
   {
     const manual = makeManualHub(1);
     const themeApi = themeApiFor(manual.hub);
-    const ui = makeThemeUi(themeApi, manual.hub, [makeItem('preference', 'system')]);
+    const ui = makeThemeUi(themeApi, manual.hub, [makeItem('preference', 'system')], new Map(), 'zh');
     ui.write('preference', 'dark');
     manual.state.generation = 2;
     ui.items = [makeItem('preference', 'system')];

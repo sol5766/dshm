@@ -1,6 +1,7 @@
 import { DesktopCordisRuntime } from './DesktopCordisRuntime';
 import type { DesktopCordisPackage, DesktopCordisRow, DesktopCordisSnapshot } from './DesktopCordisRuntime';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopFocusBox } from './DesktopFocus';
 import { accessibility } from '@kit.AccessibilityKit';
 import type { DesktopCordisNativeLocation, DesktopCordisNativeRow, DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { Fs, Radius } from 'appstate';
@@ -26,7 +27,7 @@ export struct DesktopCordisControl {
   @State private hovered: boolean = false;
   @State private versions: Map<string, string> = new Map();
   @State private pending: Set<string> = new Set();
-  @State @Watch('errorsChanged') private errors: Map<string, string> = new Map();
+  @State @Watch('errorsChanged') private errors: Map<string, ResourceStr> = new Map();
   private lastAnnounced: string = '';
   private approvals: Set<string> = new Set();
   private stopWatch?: () => void;
@@ -92,10 +93,20 @@ export struct DesktopCordisControl {
     this.announce('cordis-problem', this.problem);
   }
 
+  private errorText(value: ResourceStr): string {
+    if (typeof value === 'string') { return value.trim(); }
+    try {
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(value).trim() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   private errorsChanged(): void {
     const texts: string[] = [];
-    this.errors.forEach((text: string): void => {
-      if (text.trim() !== '') { texts.push(text); }
+    this.errors.forEach((value: ResourceStr): void => {
+      const text = this.errorText(value);
+      if (text !== '') { texts.push(text); }
     });
     if (texts.length === 0) { this.lastAnnounced = ''; return; }
     this.announce('cordis-error', texts[texts.length - 1]);
@@ -222,7 +233,7 @@ export struct DesktopCordisControl {
   private decline(row: DesktopCordisRow): void {
     if (!this.isLiveApproval(row)) { return; }
     const epoch = this.panelEpoch;
-    this.act(row, (runtime: DesktopCordisRuntime): Promise<string> => runtime.decline(row), (): void => {
+    this.act(row, (runtime: DesktopCordisRuntime): Promise<ResourceStr> => runtime.decline(row), (): void => {
       if (this.panelEpoch === epoch) { this.closePanel(); }
     });
   }
@@ -234,7 +245,7 @@ export struct DesktopCordisControl {
     }));
   }
 
-  private async act(row: DesktopCordisRow, action: (runtime: DesktopCordisRuntime) => Promise<string>,
+  private async act(row: DesktopCordisRow, action: (runtime: DesktopCordisRuntime) => Promise<ResourceStr>,
     onSuccess?: () => void): Promise<void> {
     const runtime = this.runtime;
     if (!this.active || runtime === undefined || this.pending.has(row.id)) { return; }
@@ -244,17 +255,18 @@ export struct DesktopCordisControl {
     const errors = new Map(this.errors);
     errors.delete(row.id);
     this.errors = errors;
-    let error = '';
+    let error: ResourceStr = '';
     let succeeded = false;
     try {
       error = await action(runtime);
-      succeeded = !error;
+      succeeded = this.errorText(error) === '';
     } catch (_) {
-      error = this.getUIContext().getHostContext()?.resourceManager
-        .getStringSync($r('app.string.desktop_cordis_failed').id) ?? '';
+      error = $r('app.string.desktop_cordis_failed');
     }
     if (!this.active || this.runtime !== runtime) { return; }
-    if (error && (!row.approval || this.isLiveApproval(row))) { this.errors = new Map(this.errors).set(row.id, error); }
+    if (this.errorText(error) !== '' && (!row.approval || this.isLiveApproval(row))) {
+      this.errors = new Map(this.errors).set(row.id, error);
+    }
     const remaining = new Set(this.pending);
     remaining.delete(row.id);
     this.pending = remaining;
@@ -264,7 +276,7 @@ export struct DesktopCordisControl {
   private run(row: DesktopCordisRow, pkg?: DesktopCordisPackage): void {
     if (pkg === undefined) { return; }
     if (pkg.hasClient) { this.openWeb(row, pkg.id); }
-    else { this.act(row, (runtime: DesktopCordisRuntime): Promise<string> => runtime.run(row, pkg)); }
+    else { this.act(row, (runtime: DesktopCordisRuntime): Promise<ResourceStr> => runtime.run(row, pkg)); }
   }
 
   private openWeb(row: DesktopCordisRow, packageId: string): void {
@@ -286,7 +298,7 @@ export struct DesktopCordisControl {
       }
     }
       .key(key).fontSize(Fs.CAPTION).height(30).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)
-      .focusOnTouch(false).accessibilityText(label)
+      .focusBox(desktopFocusBox()).focusOnTouch(false).accessibilityText(label)
       .accessibilityDescription(compatibility ? this.getUIContext().getHostContext()?.resourceManager
         .getStringSync($r('app.string.desktop_cordis_open_web').id) ?? '' : '')
       .enabled(!disabled).onClick(action).hoverEffect(HoverEffect.Auto)
@@ -343,12 +355,12 @@ export struct DesktopCordisControl {
           if (row.running) {
             this.Action($r('app.string.desktop_cordis_stop'), 'desktopCordisStop-' + row.id,
               this.pending.has(row.id), (): void => {
-                this.act(row, (runtime: DesktopCordisRuntime): Promise<string> => runtime.stop(row));
+                this.act(row, (runtime: DesktopCordisRuntime): Promise<ResourceStr> => runtime.stop(row));
               }, $r('app.media.dsh_cordis_stop_fill'))
           }
           this.Action($r('app.string.desktop_cordis_remove'), 'desktopCordisRemove-' + row.id,
             this.pending.has(row.id), (): void => {
-              this.act(row, (runtime: DesktopCordisRuntime): Promise<string> => runtime.remove(row));
+              this.act(row, (runtime: DesktopCordisRuntime): Promise<ResourceStr> => runtime.remove(row));
             }, $r('app.media.dsh_dock_trash'))
         }
       }.width('100%').justifyContent(FlexAlign.End)

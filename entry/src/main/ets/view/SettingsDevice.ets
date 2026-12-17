@@ -108,7 +108,7 @@ export struct SettingsDevice {
             .width('100%')
             .padding(Sp.M)
             .borderRadius(Radius.M)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
           }, (h: HostRecord) => h.id)
 
           // 版本与兼容面信息（关于）
@@ -125,7 +125,7 @@ export struct SettingsDevice {
           .width('100%')
           .padding(Sp.M)
           .borderRadius(Radius.M)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     .width('100%')
   }

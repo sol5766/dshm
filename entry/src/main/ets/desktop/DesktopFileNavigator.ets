@@ -59,12 +59,16 @@ interface Directory {
   truncated: boolean;
   failure: string;
   stop?: () => void;
+  /** R15 F-01：本目录待触发的变更刷新定时器（-1 表示无）。 */
+  changeTimer: number;
 }
 
 type NavigatorListener = (view: DesktopFileNavigatorView) => void;
 
 const ROOT: string = WORKSPACE_ROOT_REQUEST_PATH;
 export const DESKTOP_FILE_REVEAL_PENDING: number = -2;
+/** R15 F-01：连续文件变更合并成一次目录刷新（尾随触发）。 */
+const NAVIGATOR_CHANGE_DEBOUNCE_MS: number = 60;
 
 export function emptyDesktopFileNavigatorView(): DesktopFileNavigatorView {
   return { open: false, width: DESKTOP_FILE_NAVIGATOR_DEFAULT_WIDTH, rows: [], matches: [],
@@ -82,6 +86,8 @@ export class DesktopFileNavigator {
   private readonly collapsedResults = new Set<string>();
   private readonly state: DesktopFileNavigatorView = emptyDesktopFileNavigatorView();
   private view: DesktopFileNavigatorView = emptyDesktopFileNavigatorView();
+  /** 重建行时按 path 复用旧行对象（未变行保持同一引用，供懒加载数据源做前缀差分）。 */
+  private rowReuse?: Map<string, DesktopFileNavigatorRow> = undefined;
   private workspaceRoot: string = '';
   private holds: number = 0;
   private watching: boolean = false;
@@ -206,6 +212,14 @@ export class DesktopFileNavigator {
 
   private emit(): void {
     const current = this.state;
+    const previous = this.view;
+    // R15 F-01：内容逐字段相同（行数组复用后）不再通知订阅方，避免重复 onDataReloaded/重绘。
+    if (previous.open === current.open && previous.width === current.width && previous.rows === current.rows &&
+      previous.matches === current.matches && previous.query === current.query &&
+      previous.preferences === current.preferences && previous.found === current.found &&
+      previous.searching === current.searching && previous.rootLoading === current.rootLoading &&
+      previous.rootTruncated === current.rootTruncated && previous.notice === current.notice &&
+      previous.searchNotice === current.searchNotice) { return; }
     this.view = { open: current.open, width: current.width, rows: current.rows, matches: current.matches,
       query: current.query, preferences: current.preferences, found: current.found, searching: current.searching,
       rootLoading: current.rootLoading, rootTruncated: current.rootTruncated, notice: current.notice,
@@ -281,6 +295,7 @@ export class DesktopFileNavigator {
   private stopWatches(): void {
     this.watching = false;
     for (const directory of this.directories.values()) {
+      if (directory.changeTimer >= 0) { clearTimeout(directory.changeTimer); directory.changeTimer = -1; }
       directory.stop?.();
       directory.stop = undefined;
       directory.again = false;
@@ -290,16 +305,27 @@ export class DesktopFileNavigator {
   private args(path: string): Record<string, Object> { return { 'workspaceFileScopeId': this.sessionId, 'path': path }; }
 
   private expand(path: string): void {
-    const directory: Directory = { children: [], loading: false, again: false, truncated: false, failure: '' };
+    const directory: Directory = { children: [], loading: false, again: false, truncated: false, failure: '', changeTimer: -1 };
     this.directories.set(path, directory);
     this.watch(path, directory);
     this.list(path, directory);
   }
 
+  /** R15 F-01：同一目录的连续 change 事件按 60ms 尾部合并，只发一次 list。 */
+  private queueChange(path: string, directory: Directory): void {
+    if (directory.changeTimer >= 0) { clearTimeout(directory.changeTimer); }
+    directory.changeTimer = setTimeout((): void => {
+      directory.changeTimer = -1;
+      if (this.watching && !this.disposed && this.directories.get(path) === directory) {
+        this.list(path, directory);
+      }
+    }, NAVIGATOR_CHANGE_DEBOUNCE_MS);
+  }
+
   private watch(path: string, directory: Directory): void {
     directory.stop = this.host?.watch('workspaceFiles/changes', this.args(path), {
       onItem: (value: Object): void => {
-        if (this.watching && getString(value, 'kind') === 'change') { this.list(path, directory); }
+        if (this.watching && getString(value, 'kind') === 'change') { this.queueChange(path, directory); }
       },
       onError: (): void => {}, onEnd: (): void => {}
     });
@@ -308,7 +334,11 @@ export class DesktopFileNavigator {
   private collapse(path: string): void {
     for (const key of this.directories.keys()) {
       if (key === path || key.startsWith(path + '/')) {
-        this.directories.get(key)?.stop?.();
+        const directory = this.directories.get(key);
+        if (directory !== undefined) {
+          if (directory.changeTimer >= 0) { clearTimeout(directory.changeTimer); directory.changeTimer = -1; }
+          directory.stop?.();
+        }
         this.directories.delete(key);
       }
     }
@@ -319,8 +349,11 @@ export class DesktopFileNavigator {
     if (host === undefined || !this.watching || this.directories.get(path) !== directory) { return; }
     if (directory.loading) { directory.again = true; return; }
     directory.loading = true;
-    this.rebuildRows();
-    this.emit();
+    // R15 F-01：已有子项时开始刷新不重画（避免每次变更先闪一帧 loading）；只有空目录需要「正在读取…」提示行。
+    if (directory.children.length === 0) {
+      this.rebuildRows();
+      this.emit();
+    }
     const result = await host.call('workspaceFiles/list', this.args(path));
     if (this.directories.get(path) !== directory) { return; }
     directory.loading = false;
@@ -352,9 +385,22 @@ export class DesktopFileNavigator {
   }
 
   private rebuildRows(): void {
+    const previous = this.state.rows;
+    const reuse = new Map<string, DesktopFileNavigatorRow>();
+    for (const row of previous) {
+      if (row.path && row.note === undefined) { reuse.set(row.path, row); }
+    }
+    this.rowReuse = reuse;
     const rows: DesktopFileNavigatorRow[] = [];
     this.append(ROOT, 0, rows);
-    this.state.rows = rows;
+    this.rowReuse = undefined;
+    let same = rows.length === previous.length;
+    if (same) {
+      for (let index = 0; index < rows.length; index++) {
+        if (rows[index] !== previous[index]) { same = false; break; }
+      }
+    }
+    if (!same) { this.state.rows = rows; }
     this.state.rootLoading = this.directories.get(ROOT)?.loading ?? false;
     this.state.rootTruncated = this.directories.get(ROOT)?.truncated ?? false;
   }
@@ -377,7 +423,13 @@ export class DesktopFileNavigator {
     }
     for (const file of drawn) {
       const directory = this.directories.get(file.path);
-      rows.push({ path: file.path, name: file.name, directory: file.kind === NodeKind.DIRECTORY,
+      const existing = this.rowReuse?.get(file.path);
+      const reusable = existing !== undefined && existing.name === file.name &&
+        existing.directory === (file.kind === NodeKind.DIRECTORY) &&
+        existing.openable === (file.kind === NodeKind.DIRECTORY || file.openable !== false) &&
+        existing.depth === depth && existing.expanded === (directory !== undefined) &&
+        existing.loading === (directory?.loading ?? false) && existing.spans === undefined;
+      rows.push(reusable ? existing! : { path: file.path, name: file.name, directory: file.kind === NodeKind.DIRECTORY,
         openable: file.kind === NodeKind.DIRECTORY || file.openable !== false, depth: depth,
         expanded: directory !== undefined, loading: directory?.loading ?? false });
       if (directory !== undefined) { this.append(file.path, depth + 1, rows); }

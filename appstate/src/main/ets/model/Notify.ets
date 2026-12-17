@@ -17,7 +17,7 @@
  *   与 `looksSensitive()` 让这条纪律**可被检查**（可写断言测试）。
  */
 
-import { NotificationDraft, NotifyPriority, NotifyRoute, NotifySlot } from 'platform';
+import { NotificationDraft, NotifyPriority, NotifyRoute, NotifySlot, t, tf } from 'platform';
 import { getString, isRecord, parseJson } from 'connection';
 import { PendingItem, PendingKind } from './Trajectory';
 
@@ -65,8 +65,10 @@ export enum NotifyTarget {
  */
 export interface NotifyPolicy {
   kind: NotifyKind;
-  /** 标题（规范「标题」列原样） */
-  title: string;
+  /** 标题资源键（R16/F3：按当前语言取值；规范中文值在 platform base 资源里） */
+  title: Resource;
+  /** 资源不可用且未绑定共享上下文时的英文回落（共享层不硬编码中文） */
+  titleFallback: string;
   priority: NotifyPriority;
   slot: NotifySlot;
   target: NotifyTarget;
@@ -84,8 +86,8 @@ export interface NotifyPolicy {
   defaultOff: boolean;
 }
 
-/** 会话标题缺失时的兜底占位（绝不把空标题拼成「：动作摘要」这种残句）。 */
-export const UNTITLED_SESSION: string = '未命名会话';
+/** 会话标题缺失时的兜底占位（绝不把空标题拼成「：动作摘要」这种残句；英文回落，实际展示走资源）。 */
+export const UNTITLED_SESSION: string = 'Untitled session';
 
 /** 动作摘要的默认长度上限（规范只对提问钉了 40 字，其余摘要按「能一眼扫完」取值）。 */
 export const DEFAULT_DETAIL_LIMIT: number = 60;
@@ -93,8 +95,8 @@ export const DEFAULT_DETAIL_LIMIT: number = 60;
 /** 提问正文的动作摘要上限：D3 §6 明确写「问题前 40 字」，属规范硬值。 */
 export const QUESTION_DETAIL_LIMIT: number = 40;
 
-/** 凭据被脱敏后的替换文本（保留占位，让句子仍读得通）。 */
-export const REDACTED: string = '[已隐藏凭据]';
+/** 凭据被脱敏后的替换文本（英文回落；实际替换文案由 platform_notify_redacted 资源提供）。 */
+export const REDACTED: string = '[credential hidden]';
 
 /**
  * D3 §6 通知表：**规范原表的代码形态**。
@@ -106,7 +108,8 @@ export const REDACTED: string = '[已隐藏凭据]';
 export const NOTIFY_POLICIES: NotifyPolicy[] = [
   {
     kind: NotifyKind.APPROVAL,
-    title: '需要批准',
+    title: $r('app.string.platform_notify_title_approval'),
+    titleFallback: 'Approval needed',
     priority: NotifyPriority.HIGH,
     slot: NotifySlot.DECISION,
     target: NotifyTarget.APPROVAL_CARD,
@@ -116,7 +119,8 @@ export const NOTIFY_POLICIES: NotifyPolicy[] = [
   },
   {
     kind: NotifyKind.QUESTION,
-    title: '有问题需要你回答',
+    title: $r('app.string.platform_notify_title_question'),
+    titleFallback: 'A question needs your answer',
     priority: NotifyPriority.HIGH,
     slot: NotifySlot.DECISION,
     target: NotifyTarget.QUESTION_CARD,
@@ -131,7 +135,8 @@ export const NOTIFY_POLICIES: NotifyPolicy[] = [
      * 原词是"回答完成"——那只描述了"模型答完了"，而用户脑子里这件事就是"任务跑完了"。
      * 改为「任务已完成」，与它下方 TASK_DONE 的「任务完成」保持同一语感。
      */
-    title: '任务已完成',
+    title: $r('app.string.platform_notify_title_turn_done'),
+    titleFallback: 'Task completed',
     priority: NotifyPriority.NORMAL,
     slot: NotifySlot.OUTCOME,
     target: NotifyTarget.SESSION_BOTTOM,
@@ -141,7 +146,8 @@ export const NOTIFY_POLICIES: NotifyPolicy[] = [
   },
   {
     kind: NotifyKind.TASK_DONE,
-    title: '任务完成',
+    title: $r('app.string.platform_notify_title_task_done'),
+    titleFallback: 'Task done',
     priority: NotifyPriority.NORMAL,
     slot: NotifySlot.OUTCOME,
     target: NotifyTarget.GOAL_BLOCK,
@@ -151,7 +157,8 @@ export const NOTIFY_POLICIES: NotifyPolicy[] = [
   },
   {
     kind: NotifyKind.FAILURE,
-    title: '运行失败',
+    title: $r('app.string.platform_notify_title_failure'),
+    titleFallback: 'Run failed',
     priority: NotifyPriority.NORMAL,
     slot: NotifySlot.OUTCOME,
     target: NotifyTarget.ERROR_POSITION,
@@ -161,7 +168,8 @@ export const NOTIFY_POLICIES: NotifyPolicy[] = [
   },
   {
     kind: NotifyKind.DISCONNECTED,
-    title: '连接已断开',
+    title: $r('app.string.platform_notify_title_disconnected'),
+    titleFallback: 'Disconnected',
     priority: NotifyPriority.LOW,
     slot: NotifySlot.SYSTEM,
     target: NotifyTarget.DIAGNOSTICS,
@@ -253,10 +261,12 @@ export function looksSensitive(text: string): boolean {
  *   「这条摘要里原本有一个凭据，我们替你藏了」，信息量更大且不泄露。
  */
 export function scrubCredentials(text: string): string {
+  /* 替换占位随语言走（未绑定共享上下文时回落英文常量）。 */
+  const replacement: string = t(undefined, $r('app.string.platform_notify_redacted'), REDACTED);
   let out: string = text;
   for (let i = 0; i < SENSITIVE_PATTERNS.length; i++) {
     SENSITIVE_PATTERNS[i].lastIndex = 0;
-    out = out.replace(SENSITIVE_PATTERNS[i], REDACTED);
+    out = out.replace(SENSITIVE_PATTERNS[i], replacement);
   }
   return out;
 }
@@ -401,14 +411,18 @@ export interface NotifyInput {
  */
 export function notificationFor(input: NotifyInput): NotificationDraft {
   const policy: NotifyPolicy = policyOf(input.kind);
-  const title: string = input.sessionTitle.length > 0 ? input.sessionTitle : UNTITLED_SESSION;
+  const untitled: string = t(undefined, $r('app.string.platform_notify_untitled_session'), UNTITLED_SESSION);
+  const title: string = input.sessionTitle.length > 0 ? input.sessionTitle : untitled;
   const summary: string = policy.includeActionSummary
     ? sanitizeDetail(input.detailText, policy.detailLimit)
     : '';
-  const body: string = summary.length > 0 ? `${title}：${summary}` : title;
+  /* 冒号分隔符也随语言走：中文全角「：」，英文「: 」。 */
+  const body: string = summary.length > 0
+    ? tf(undefined, $r('app.string.platform_notify_body_summary'), [title, summary], `${title}: ${summary}`)
+    : title;
   return {
     key: dedupeKeyOf(input.kind, input.sessionId, input.pendingId),
-    title: policy.title,
+    title: t(undefined, policy.title, policy.titleFallback),
     body: body,
     priority: policy.priority,
     slot: policy.slot,
@@ -443,7 +457,8 @@ export interface InAppNotice {
 export function inAppFallbackText(input: NotifyInput): InAppNotice {
   const draft: NotificationDraft = notificationFor(input);
   const policy: NotifyPolicy = policyOf(input.kind);
-  const prefix: string = policy.slot === NotifySlot.DECISION ? '需要你处理：' : '';
+  const prefix: string = policy.slot === NotifySlot.DECISION
+    ? t(undefined, $r('app.string.platform_notify_action_prefix'), 'Action needed: ') : '';
   const route: NotifyRoute | undefined = draft.route;
   return {
     title: `${prefix}${draft.title}`,
@@ -515,6 +530,11 @@ export function assertNoSensitiveContent(draft: NotificationDraft): boolean {
   // 出现第二个冒号意味着有人在正文里塞了额外内容（例如 `path:line:col` 形式的代码位置）。
   const firstColon: number = draft.body.indexOf('：');
   if (firstColon >= 0 && draft.body.indexOf('：', firstColon + 1) >= 0) {
+    return true;
+  }
+  /* 英文正文分隔符为「: 」，同样只允许恰好一个（防止摘要里夹带 path:line 之类第二段）。 */
+  const firstLatin: number = draft.body.indexOf(': ');
+  if (firstLatin >= 0 && draft.body.indexOf(': ', firstLatin + 2) >= 0) {
     return true;
   }
   return false;

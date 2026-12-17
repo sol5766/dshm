@@ -1796,23 +1796,75 @@ export struct DesktopPluginsPane {
     }
   }
 
-  /** WebUI `presentation.ts:182-195` `restartText('restartNotice', reason, t)`。 */
+  /**
+   * WebUI `presentation.ts:182-185` `restartText('restartNotice', reason, t)`：无 reason / 未知 reason
+   * 也输出 `restartNotice`（占位替换为空后 trimEnd），不回退旧简化句。
+   */
   private restartStatusText(reason: string): ResourceStr {
     const label = this.restartReasonLabel(reason);
     const resources = this.getUIContext().getHostContext()?.resourceManager;
-    if (label === undefined || resources === undefined) { return $r('app.string.desktop_plugin_maintenance_restart'); }
+    if (resources === undefined) { return $r('app.string.desktop_plugin_maintenance_restart_notice', ''); }
     try {
       let notice = resources.getStringSync($r('app.string.desktop_plugin_maintenance_restart_notice'));
-      if (notice === '') { return $r('app.string.desktop_plugin_maintenance_restart'); }
-      const reasonText = resources.getStringSync(label);
+      if (notice === '') { return $r('app.string.desktop_plugin_maintenance_restart_notice', ''); }
+      const reasonText = label !== undefined ? resources.getStringSync(label) : '';
       if (notice.includes('%1$s')) { notice = notice.replace('%1$s', reasonText); }
       else if (notice.includes('%s')) { notice = notice.replace('%s', reasonText); }
       else if (reasonText !== '') { notice = notice + ' ' + reasonText; }
       const trimmed = notice.trimEnd();
-      return trimmed !== '' ? trimmed : $r('app.string.desktop_plugin_maintenance_restart');
+      return trimmed !== '' ? trimmed : $r('app.string.desktop_plugin_maintenance_restart_notice', '');
     } catch (_) {
-      return $r('app.string.desktop_plugin_maintenance_restart');
+      return $r('app.string.desktop_plugin_maintenance_restart_notice', '');
     }
+  }
+
+  /** WebUI `presentation.ts:101-124` `managementText`：类型化拒绝码逐码本地化（启用/停用/行开关/卸载共用）。 */
+  private managementReason(code: string, diagnostic: string, platforms: string[]): ResourceStr {
+    if (code === 'unsupported-platform') {
+      if (platforms.length === 0) { return $r('app.string.desktop_plugin_reason_unsupported_platform'); }
+      const labels = platforms.map((name: string): string => {
+        if (name === 'darwin') { return 'macOS'; }
+        if (name === 'win32') { return 'Windows'; }
+        if (name === 'linux') { return 'Linux'; }
+        if (name === 'wsl') { return 'WSL'; }
+        return name;
+      });
+      const joined = labels.length === 1 ? labels[0] :
+        labels.slice(0, labels.length - 1).join(
+          this.marketText($r('app.string.desktop_plugin_reason_platform_list_separator'))) +
+        this.marketText($r('app.string.desktop_plugin_reason_platform_list_last_separator')) +
+        labels[labels.length - 1];
+      return this.fillMarketTemplate($r('app.string.desktop_plugin_reason_unsupported_platform_list'), joined);
+    }
+    if (code === 'incompatible-version') {
+      return this.joinSentences(this.marketText($r('app.string.desktop_plugin_reason_incompatible_unnamed')),
+        this.marketText($r('app.string.desktop_plugin_reason_incompatible_installed')));
+    }
+    switch (code) {
+      case 'management-required': return $r('app.string.desktop_plugin_reason_management_required');
+      case 'unaddressable': return $r('app.string.desktop_plugin_reason_unaddressable');
+      case 'unknown-plugin': return $r('app.string.desktop_plugin_reason_unknown_plugin');
+      case 'invalid-spec': return $r('app.string.desktop_plugin_reason_invalid_spec');
+      case 'already-installed': return $r('app.string.desktop_plugin_reason_already_installed');
+      case 'ambiguous-install': return $r('app.string.desktop_plugin_reason_ambiguous_install');
+      case 'not-bundle': return $r('app.string.desktop_plugin_reason_not_bundle');
+      case 'not-removable': return $r('app.string.desktop_plugin_reason_not_removable');
+      case 'stop-profile': return $r('app.string.desktop_plugin_reason_stop_profile');
+      case 'bundle-in-use': return $r('app.string.desktop_plugin_reason_bundle_in_use');
+      case 'stale-approval': return $r('app.string.desktop_plugin_reason_stale_approval');
+      case 'unexpected-package': return $r('app.string.desktop_plugin_reason_unexpected_package');
+      default:
+        return diagnostic !== '' ? diagnostic : $r('app.string.desktop_plugin_reason_operation_error');
+    }
+  }
+
+  private errorPlatforms(error: Object | undefined): string[] {
+    const raw = getArray(error, 'platforms') ?? [];
+    const names: string[] = [];
+    for (const item of raw) {
+      if (typeof item === 'string' && item !== '') { names.push(item); }
+    }
+    return names;
   }
 
   /** 来源行写回用的错误文本：Host 的 message/code 优先，静默失败退回本地化兜底。 */
@@ -1918,28 +1970,44 @@ export struct DesktopPluginsPane {
     const problemText = this.problemText(problem);
     const application = getString(value, 'application');
     const restartReason = getString(value, 'restartReason') ?? '';
-    const diagnostic = result.ok && application === 'failed'
-      ? (getString(getRecord(value, 'error'), 'diagnostic') ?? '').trim() : '';
+    const errorRecord = result.ok && application === 'failed' ? getRecord(value, 'error') : undefined;
+    const errorCode = getString(errorRecord, 'code') ?? '';
+    const diagnostic = (getString(errorRecord, 'diagnostic') ?? '').trim();
+    const platforms = this.errorPlatforms(errorRecord);
+    const payloadName = getString(payload, 'name') || getString(payload, 'id') || '';
     await this.refresh();
     if (!this.active) { return; }
     this.operationCompatibility = desktopPluginCompatibility(outcome, false);
-    if (diagnostic !== '') {
+    const cancelled = result.ok && application === 'cancelled';
+    const overridden = result.ok && application === 'overridden';
+    const restarting = result.ok && application === 'restart-required';
+    const failedApplication = result.ok && (application === 'failed' || errorRecord !== undefined);
+    this.statusDetail = '';
+    if (!result.ok) {
+      // 请求级失败：保留 Host message，静默失败退回本地化兜底（WebUI failedNotice 同义）。
+      this.status = this.failedStatus(action, desktopPluginTextEmpty(problemText) ?
+        $r('app.string.desktop_plugin_reason_operation_error') : problemText);
+    } else if (cancelled) {
+      // WebUI `presentation.ts:193-197`：cancelled → `installCancelled` 独立句，不带失败前缀，也不激活。
+      this.status = $r('app.string.desktop_plugin_host_cancelled_notice');
+    } else if (overridden) {
+      // WebUI `presentation.ts:193-197`：overridden → `overriddenNotice{name}`，不带失败前缀也不激活。
+      this.status = this.fillMarketTemplate($r('app.string.desktop_plugin_host_overridden_named'), payloadName);
+    } else if (restarting) {
+      this.status = this.restartStatusText(restartReason);
+    } else if (failedApplication) {
+      // WebUI `presentation.ts:101-124,193-208`：类型化拒绝码逐码本地化，绝不输出裸 code。
+      const reason = this.managementReason(errorCode, diagnostic, platforms);
       if (action === '') {
         this.status = $r('app.string.desktop_plugin_maintenance_failed');
         this.statusDetail = diagnostic;
       } else {
-        this.status = this.failedStatus(action, diagnostic);
-        this.statusDetail = '';
+        this.status = this.failedStatus(action, reason);
       }
     } else {
-      this.statusDetail = '';
-      this.status = desktopPluginTextEmpty(problemText)
-        ? (application === 'restart-required' ?
-          (restartReason !== '' ? this.restartStatusText(restartReason) :
-            $r('app.string.desktop_plugin_maintenance_restart')) : $r('app.string.desktop_plugin_maintenance_done'))
-        : this.failedStatus(action, problemText);
+      this.status = $r('app.string.desktop_plugin_maintenance_done');
     }
-    if (activate && desktopPluginTextEmpty(problemText) && application !== 'restart-required') {
+    if (activate && result.ok && !cancelled && !overridden && !restarting && !failedApplication) {
       this.activationBundle = activate;
       this.updateActivation();
     }
@@ -2727,12 +2795,12 @@ export struct DesktopPluginsPane {
       } else if (this.maintenance.application === 'restart-required') {
         this.status = this.restartStatusText(this.maintenance.restartReason);
         this.statusDetail = '';
-      } else if (this.maintenance.problemHasError &&
-        (this.maintenance.problemCode === '' || this.maintenance.problemCode === 'operation-error')) {
-        // WebUI `presentation.ts:110-124`：operation-error/无码只认 diagnostic，空则本地化兜底，
-        // 绝不透出 Host 的原始 error.message / 裸 code。
+      } else if (this.maintenance.problemHasError) {
+        // WebUI `presentation.ts:101-124`：类型化拒绝码逐码本地化；operation-error/无码只认 diagnostic，
+        // 空则本地化兜底，绝不透出 Host 的裸 code / 原始 error.message。
+        const code = this.maintenance.problemCode === 'operation-error' ? '' : this.maintenance.problemCode;
         this.status = this.failedStatus('uninstall',
-          this.maintenance.problemDiagnostic || $r('app.string.desktop_plugin_reason_operation_error'));
+          this.managementReason(code, this.maintenance.problemDiagnostic, this.maintenance.problemPlatforms));
         this.statusDetail = '';
       } else if (this.maintenance.problem !== '') {
         this.status = this.failedStatus('uninstall', this.maintenance.problem);
@@ -4425,22 +4493,42 @@ export struct DesktopPluginsPane {
     }.key('desktopPluginBasicDetail-' + this.settingsDetail).width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  // P-20：refresh 总是替换 bundles/plugins/optionalNamespaces 引用，行视图按三者引用缓存，
+  // 避免每次 build/点击都重建整个数组并重复 getStringSync（lockedReason）。
+  private componentViewCacheBundle?: DesktopPluginRow;
+  private componentViewCacheBundles?: DesktopPluginRow[];
+  private componentViewCachePlugins?: DesktopPluginRow[];
+  private componentViewCacheOptional?: string[];
+  private componentViewCache: DesktopPluginComponentView[] = [];
+
   private bundleComponentState(bundle: DesktopPluginRow): DesktopPluginComponentView[] {
-    return bundle.components.map((component: DesktopPluginComponent): DesktopPluginComponentView => {
-      const live = component.entryId ? this.plugins.find((row: DesktopPluginRow): boolean => row.id === component.entryId) :
-        undefined;
-      // WebUI `PluginManagerPage.tsx:254-283,598-601`：外层 `pkg.enabled` 时每行都渲染 `RowSwitch`；
-      // `locked = row.readOnlyReason !== undefined || row.entryId === undefined`，原因取条目自身 live 行。
-      return { component: component, showToggle: bundle.enabled && component.entryId !== '' && live !== undefined,
-        toggle: live?.toggle === true,
-        settings: bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE && component.rowId === WORKTREE_SETTINGS &&
-          component.module === '@deepseek-ai/dsh-experimental-worktree' &&
-          this.optionalNamespaces.includes(WORKTREE_SETTINGS),
-        enabled: bundle.enabled && live?.enabled === true,
-        phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '',
-        lockedReason: live !== undefined && live.readOnlyReason !== '' ?
-          this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };
-    });
+    if (this.componentViewCacheBundle === bundle && this.componentViewCacheBundles === this.bundles &&
+      this.componentViewCachePlugins === this.plugins &&
+      this.componentViewCacheOptional === this.optionalNamespaces) {
+      return this.componentViewCache;
+    }
+    const rows: DesktopPluginComponentView[] = bundle.components.map(
+      (component: DesktopPluginComponent): DesktopPluginComponentView => {
+        const live = component.entryId ? this.plugins.find((row: DesktopPluginRow): boolean => row.id === component.entryId) :
+          undefined;
+        // WebUI `PluginManagerPage.tsx:254-283,598-601`：外层 `pkg.enabled` 时每行都渲染 `RowSwitch`；
+        // `locked = row.readOnlyReason !== undefined || row.entryId === undefined`，原因取条目自身 live 行。
+        return { component: component, showToggle: bundle.enabled && component.entryId !== '' && live !== undefined,
+          toggle: live?.toggle === true,
+          settings: bundle.enabled && bundle.id === DESKTOP_FORGE_BUNDLE && component.rowId === WORKTREE_SETTINGS &&
+            component.module === '@deepseek-ai/dsh-experimental-worktree' &&
+            this.optionalNamespaces.includes(WORKTREE_SETTINGS),
+          enabled: bundle.enabled && live?.enabled === true,
+          phase: bundle.enabled ? live?.phase ?? '' : '', diagnostic: bundle.enabled ? live?.diagnostic ?? '' : '',
+          lockedReason: live !== undefined && live.readOnlyReason !== '' ?
+            this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };
+      });
+    this.componentViewCacheBundle = bundle;
+    this.componentViewCacheBundles = this.bundles;
+    this.componentViewCachePlugins = this.plugins;
+    this.componentViewCacheOptional = this.optionalNamespaces;
+    this.componentViewCache = rows;
+    return rows;
   }
 
   private openComponentSettings(rowId: string, explicit: boolean = false): void {
@@ -4592,7 +4680,8 @@ export struct DesktopPluginsPane {
           fallbackOnEmpty: true,
           fallbackWhileProbing: true
         }) {
-          DesktopPluginSettings({ host: this.host, scope: WORKTREE_SETTINGS, localePreference: this.localePreference })
+          DesktopPluginSettings({ host: this.host, scope: WORKTREE_SETTINGS, localePreference: this.localePreference,
+            tabActive: this.componentDetail })
         }
       }.width('100%')
     }.key('desktopPluginComponentDetail').width('100%').alignItems(HorizontalAlign.Start)

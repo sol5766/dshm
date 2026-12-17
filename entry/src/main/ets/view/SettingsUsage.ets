@@ -100,6 +100,6 @@ export struct SettingsUsage {
     .width('100%')
     .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 }

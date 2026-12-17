@@ -15,6 +15,30 @@
     {
       "name": "platform_confirm",
       "value": "#22C55E"
+    },
+    {
+      "name": "platform_surface_1",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "platform_surface_2",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "platform_divider",
+      "value": "#1A000000"
+    },
+    {
+      "name": "platform_confirm_text",
+      "value": "#15803D"
+    },
+    {
+      "name": "platform_warning_text",
+      "value": "#B45309"
+    },
+    {
+      "name": "platform_alert_text",
+      "value": "#EC1313"
     }
   ]
 }

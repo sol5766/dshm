@@ -216,8 +216,7 @@ export function judge(src) {
     [".key('desktopTimelineDetailBack').id(TIMELINE_DETAIL_BACK_ID).height(32).focusOnTouch(false).focusBox(desktopFocusBox())", '返回钮 id + 焦点环'],
     ["}.layoutWeight(1).padding(3).borderRadius(Radius.M).key('desktopTimelineTask-' + task.id)\n        .id('desktopTimelineTask-' + task.id).focusOnTouch(false).focusBox(desktopFocusBox())", '任务行 id + 焦点环'],
     ['.width(\'100%\').constraintSize({ minHeight: 38 }).padding(0).borderRadius(Radius.M).key(key).id(key)\n      // R14 R-04/P-07：hover 改为按钮自身换底色（与 WebUI .timeline-report-link:hover 等价），\n      // 不再用 Stack + onAreaChange 实测高度 + 每行 hover 覆盖层。\n      .backgroundColor(this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level))\n      .borderWidth({ left: 3, top: 0.5, right: 0.5, bottom: 0.5 })\n      .borderColor({ left: this.levelColor(report.level), top: this.levelBorder(report.level),\n        right: this.levelBorder(report.level), bottom: this.levelBorder(report.level) })\n      .focusOnTouch(false).focusBox(desktopFocusBox())', '报告行 id + 焦点环'],
-    ["}.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)\n        .focusable(true).tabIndex(0)", 'Scroll tabpanel 可聚焦'],
-    ['.enabled(this.canWrite() && state.available && !state.waiting)\n        .focusOnTouch(false).focusBox(desktopFocusBox())', 'ControlButton 焦点环'],
+        ['.enabled(this.canWrite() && state.available && !state.waiting)\n        .focusOnTouch(false).focusBox(desktopFocusBox())', 'ControlButton 焦点环'],
     [".key('desktopTimelineDiscussionCancel').height(30).enabled(!this.discussionDraft.busy)\n              .focusOnTouch(false).focusBox(desktopFocusBox())", '讨论取消钮'],
     ['.enabled(this.canWrite() && !this.discussionDraft.busy && this.discussionDraft.text.trim().length > 0)\n              .focusOnTouch(false).focusBox(desktopFocusBox())', '讨论保存钮'],
     [".key('desktopTimelineDiscuss').height(30).enabled(this.canWrite() && !this.discussionDraft.busy)\n            .focusOnTouch(false).focusBox(desktopFocusBox())", '讨论切换钮'],
@@ -234,6 +233,9 @@ export function judge(src) {
   ]) {
     need('D', timeline.includes(needle), `DesktopTimelinePane.ets：${label} 缺失/回退`);
   }
+  // R15 V15-01：报告详情卡片分支与通用详情分支各有一个可聚焦 Scroll tabpanel（缩进不同，按语义正则计数）。
+  const detailPanels = (timeline.match(/\.key\('desktopTimelineDetailViewport'\)\.id\(TIMELINE_TABPANEL_ID\)\.layoutWeight\(1\)\.width\('100%'\)\.align\(Alignment\.TopStart\)\s*\n\s*\.focusable\(true\)\.tabIndex\(0\)/g) ?? []).length;
+  need('D', detailPanels === 2, 'Scroll tabpanel 可聚焦（报告卡 + 通用详情两分支）');
 
   return problems;
 }
@@ -280,7 +282,7 @@ if (isMain) {
       ['timeline', (t) => t.replace('const closed = this.target();\n    this.saveScroll(this.recordedScrollOffset());', 'this.saveScroll(this.recordedScrollOffset());'), /\[D\]/],
       ['timeline', (t) => t.replace("ids.push('desktopTimelineTask-' + closed.id);", ''), /\[D\]/],
       ['timeline', (t) => t.replace('this.stopDiscussionFocus();\n    this.stopDetailFocus();', 'this.stopDiscussionFocus();'), /\[D\]/],
-      ['timeline', (t) => t.replace("}.key('desktopTimelineDetailViewport').id(TIMELINE_TABPANEL_ID).layoutWeight(1).width('100%').align(Alignment.TopStart)\n        .focusable(true).tabIndex(0)", "}.key('desktopTimelineDetailViewport').layoutWeight(1).width('100%').align(Alignment.TopStart)"), /\[D\]/],
+      ['timeline', (t) => t.split('.focusable(true).tabIndex(0)').join(''), /\[D\]/],
       ['reply', (t) => t.replace('.opacity(this.rateEnabled() ? 1 : 0.4)', ''), /\[C4\]/],
       ['todo', (t) => t.replace('.accessibilitySelected(this.expanded)', ''), /\[C3\]/],
       ['account', (t) => t.replace('.focusable(true).defaultFocus(true).onKeyEvent', '.onKeyEvent'), /\[C6\]/]

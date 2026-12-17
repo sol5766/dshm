@@ -151,7 +151,7 @@ const CHECKS = [
         "border({ width: 0.5, color: this.installer.hasProblem() ?\n        $r('app.color.desktop_state_error_primary') :\n        this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })",
         "$r('app.string.desktop_plugin_install_spec_label'))"
       ]) && !input.includes("Text($r('app.string.desktop_plugin_install_spec_label'))") && hasAll(feedback, [
-        "Text(this.inputProblemText()).key('desktopPluginInstallInputError')",
+        "Text(this.inputProblemText()).key(this.errorKey('desktopPluginInstallInputError', this.inputProblemText()))",
         ".fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: WebUI .inputError 12/18",
         "Text(this.templateHint() ?? '').key('desktopPluginInstallTemplateHint')"
       ]) && s.install.includes("desktop_plugin_install_git_template_hint") &&

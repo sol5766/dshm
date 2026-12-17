@@ -526,7 +526,7 @@ export function piAiFieldPath(route: string, field: string): string[] {
  * 注意这是**整体替换**语义：写回的数组就是 Host 上最终的目录。
  */
 export function piAiModelsPath(route: string): string[] {
-  return ['providers', route, 'models'];
+  return ['providers', route, 'models', '0'];
 }
 
 /** 新建/覆盖一个路由的写入路径（`['providers', route]`） */

@@ -148,9 +148,10 @@ export class SemanticColor {
   static readonly TEXT_PRIMARY: Resource = $r('sys.color.font_primary');
   static readonly TEXT_SECONDARY: Resource = $r('sys.color.font_secondary');
   static readonly TEXT_TERTIARY: Resource = $r('sys.color.font_tertiary');
-  static readonly BG: Resource = $r('sys.color.background_primary');
-  static readonly BG_SECONDARY: Resource = $r('sys.color.background_secondary');
-  static readonly DIVIDER: Resource = $r('sys.color.comp_divider');
+  /* R16（R15 D15-03）：表面/分隔改走 platform HAR 亮暗成对资源，对齐 WebUI bg-layer-1/2 与 border-l2。 */
+  static readonly BG: Resource = $r('app.color.platform_surface_1');
+  static readonly BG_SECONDARY: Resource = $r('app.color.platform_surface_2');
+  static readonly DIVIDER: Resource = $r('app.color.platform_divider');
   /* R14（R13D-19）：品牌/状态色改走 platform HAR 自带的亮暗成对资源（base/dark/element/color.json），
      与 WebUI design-platform.css / entry desktop_state_* 同值；不再落回系统 Harmony 蓝。 */
   static readonly BRAND: Resource = $r('app.color.platform_brand');

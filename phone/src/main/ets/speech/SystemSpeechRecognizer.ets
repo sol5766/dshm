@@ -29,6 +29,13 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { i18n } from '@kit.LocalizationKit';
 
+/**
+ * 错误消息的稳定英文回落（R16/F6：共享语音层不再硬编码中文；
+ * HmsSpeechBridge 写 `.fail` 前按平台资源本地化同值文案）。
+ */
+export const SPEECH_ERROR_BUSY: string = 'Speech recognition is busy (meeting mode or another dictation is running)';
+export const SPEECH_ERROR_START_TIMEOUT: string = 'System speech engine did not enter onStart within 3 seconds';
+
 /*
  * 转写文本合并（`SpeechTranscriptState` / `emptySpeechTranscript` /
  * `updateSpeechTranscript`）。
@@ -228,7 +235,7 @@ export class SystemSpeechRecognizer {
    */
   async start(): Promise<void> {
     if (speechEngineBusy) {
-      throw new Error('语音识别正被占用（会议模式或另一次听写进行中）');
+      throw new Error(SPEECH_ERROR_BUSY);
     }
     speechEngineBusy = true;
     try {
@@ -280,22 +287,44 @@ export class SystemSpeechRecognizer {
      * 【为什么 short 不显式传】默认值就是 short；显式写 `recognizerMode: 'short'`
      * 在老版本 SDK 上会走"未知模式"分支（offline 引擎只认默认与 long）。
      */
+    /*
+     * R16（F6）：系统语种若不受引擎支持，createEngine 会直接抛错，整条听写路径就废了。
+     * 失败时按 en-US → zh-CN 顺序尝试已知可用语种（跳过与主语种相同的项），
+     * 每次回落/失败都打 hilog（诊断文件由 HmsSpeechBridge 采集 onState/错误链）。
+     */
     const locale: SpeechLocaleParams = systemSpeechLocale();
-    const params: speechRecognizer.CreateEngineParams = {
-      language: locale.language,
-      online: 1
-    };
-    if (this.mode === 'long') {
-      const extra: Record<string, Object> = {};
-      extra.locate = locale.locate;
-      extra.recognizerMode = 'long';
-      params.extraParams = extra;
-    } else {
-      const extraShort: Record<string, Object> = {};
-      extraShort.locate = locale.locate;
-      params.extraParams = extraShort;
+    let engine: speechRecognizer.SpeechRecognitionEngine | undefined = undefined;
+    let firstError: Error | undefined = undefined;
+    try {
+      engine = await this.createEngineFor(locale.language, locale.locate);
+    } catch (e) {
+      firstError = e as Error;
+      hilog.warn(DOMAIN, TAG, 'createEngine 主语种失败 language=%{public}s locate=%{public}s：%{public}s',
+        locale.language, locale.locate, firstError.message);
+      const fallbacks: SpeechLocaleParams[] = [
+        { language: 'en-US', locate: 'US' },
+        { language: 'zh-CN', locate: 'CN' }
+      ];
+      for (let i = 0; i < fallbacks.length && engine === undefined; i++) {
+        const fb: SpeechLocaleParams = fallbacks[i];
+        if (fb.language === locale.language) {
+          continue;
+        }
+        try {
+          engine = await this.createEngineFor(fb.language, fb.locate);
+          hilog.warn(DOMAIN, TAG, 'createEngine 回落成功 language=%{public}s locate=%{public}s',
+            fb.language, fb.locate);
+        } catch (fallbackError) {
+          const fe: Error = fallbackError as Error;
+          hilog.warn(DOMAIN, TAG, 'createEngine 回落失败 language=%{public}s：%{public}s',
+            fb.language, fe.message);
+        }
+      }
     }
-    this.engine = await speechRecognizer.createEngine(params);
+    if (engine === undefined) {
+      throw firstError !== undefined ? firstError : new Error('speech engine unavailable');
+    }
+    this.engine = engine;
     this.attachListener();
     this.engine.startListening({
       sessionId: this.sessionId,
@@ -311,8 +340,23 @@ export class SystemSpeechRecognizer {
       await sleep(20);
     }
     if (!this.started) {
-      throw new Error('系统语音引擎未在 3 秒内进入 onStart');
+      throw new Error(SPEECH_ERROR_START_TIMEOUT);
     }
+  }
+
+  /** 按指定语种创建引擎（long 模式才传 recognizerMode，见 createAndStart 注释）。 */
+  private async createEngineFor(language: string, locate: string): Promise<speechRecognizer.SpeechRecognitionEngine> {
+    const params: speechRecognizer.CreateEngineParams = {
+      language: language,
+      online: 1
+    };
+    const extra: Record<string, Object> = {};
+    extra.locate = locate;
+    if (this.mode === 'long') {
+      extra.recognizerMode = 'long';
+    }
+    params.extraParams = extra;
+    return await speechRecognizer.createEngine(params);
   }
 
   /** 关掉当前引擎（不释放 lease、不动 state）。 */

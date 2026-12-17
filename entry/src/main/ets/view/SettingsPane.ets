@@ -411,7 +411,7 @@ export struct SettingsPane {
         }.layoutWeight(1).width('100%')
       } else {
         this.tabBar()
-        Divider().color($r('sys.color.comp_divider'))
+        Divider().color($r('app.color.desktop_hairline_l2'))
         if (this.bodyReady) { this.options() }
       }
       this.settingsDomainRegistry()
@@ -813,7 +813,7 @@ export struct SettingsPane {
         .enabled(this.onOpenWebCompatibility !== undefined)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .onClick((): void => { this.onOpenWebCompatibility?.(false); })
-      Divider().color($r('sys.color.comp_divider'))
+      Divider().color($r('app.color.desktop_hairline_l2'))
       Text($r('app.string.settings_compatibility_default_intro'))
         .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_secondary'))
         .width('100%').textAlign(TextAlign.Start)
@@ -1254,7 +1254,7 @@ export struct SettingsPane {
       .alignItems(HorizontalAlign.Start)
       .padding({ left: this.settingsCompact ? 16 : 20, right: this.settingsCompact ? 16 : 20, top: 12, bottom: 12 })
 
-      Divider().color($r('sys.color.comp_divider'))
+      Divider().color($r('app.color.desktop_hairline_l2'))
 
       if (this.useNativePluginFields()) {
         SettingsPluginFields({

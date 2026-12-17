@@ -882,7 +882,7 @@ export default class EntryAbility extends UIAbility {
     this.handleSpeechProbeWant(want);
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
-      startCardStateWatcher(this.context.filesDir);
+      startCardStateWatcher(this.context.filesDir, this.context.resourceManager);
     }
     /*
      * 应用接续（跨端迁移）·目的端标记（2026-12-08）。
@@ -1122,11 +1122,14 @@ export default class EntryAbility extends UIAbility {
     // 目录里，而 `filesDir` / `cacheDir` 在设备上到底映射到哪条路径，靠猜已经错过一次。
     hilog.info(DOMAIN, TAG, 'DSHM-AUTO 目录：files=%{public}s cache=%{public}s temp=%{public}s resource=%{public}s',
       ctx.filesDir, ctx.cacheDir, ctx.tempDir, ctx.resourceDir);
+    /* 第 16 轮 F5：探测失败的文案已在上一环本地化，用标记避免 catch 再拼一层前缀。 */
+    let probeUnavailable: boolean = false;
     runtime.probe().then((p) => {
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 探测：available=%{public}s node=%{public}s note=%{public}s',
         p.available ? 'true' : 'false', p.nodeVersion, p.note);
       if (!p.available) {
-        throw new Error(`核心运行时不可用：${p.note}`);
+        probeUnavailable = true;
+        throw new Error(this.textRes($r('app.string.phone_host_runtime_unavailable'), '核心运行时不可用：%s', [p.note]));
       }
       return resolveHostModulePaths(this.context).then((paths: HostModulePaths) => {
         const verification = this.bundledCoreVerification;
@@ -1147,14 +1150,16 @@ export default class EntryAbility extends UIAbility {
         this.adoptLocalHost(s.handle.url);
       } else {
         const note: string = this.hostNoteText(s.note);
-        const message: string = note.length > 0 ? note : '核心启动失败：未返回可用 Host';
+        const message: string = note.length > 0 ? note : this.textRes($r('app.string.phone_host_boot_failed'),
+          '核心启动失败：%s', [this.textRes($r('app.string.phone_host_no_handle'), '未返回可用 Host')]);
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
         hilog.error(DOMAIN, TAG, 'DSHM-AUTO 失败已发布到页面：%{public}s', message);
       }
     }).catch((e: Object) => {
       AppStorage.setOrCreate<boolean>(KEY_CORE_INSTALLING, false);
       const detail: string = e instanceof Error ? e.message : String(e);
-      const message: string = detail.startsWith('核心') ? detail : `核心启动失败：${detail}`;
+      const message: string = probeUnavailable ? detail
+        : this.textRes($r('app.string.phone_host_boot_failed'), '核心启动失败：%s', [detail]);
       AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
       hilog.error(DOMAIN, TAG, 'DSHM-AUTO 异常：%{public}s', message);
     });

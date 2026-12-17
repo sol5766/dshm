@@ -338,6 +338,8 @@ export interface DesktopTranscriptRowsState {
   lastInputTurn?: number;
   latestClosedTurn: number;
   monotonic: boolean;
+  /** 任一行是「无交付文件且无改动序号」的 artifacts 行（非开发者工具档需过滤）。 */
+  hasFilterableArtifacts: boolean;
 }
 
 function transcriptOverridesKey(overrides: Map<number, boolean>): string {
@@ -599,8 +601,12 @@ function desktopTranscriptRowsFullState(items: DesktopTranscriptItem[], turns: D
 
   const rows: DesktopTranscriptRow[] = [];
   const itemRowEnd: number[] = [];
+  let hasFilterableArtifacts = false;
   for (let index = 0; index < items.length; index++) {
     const item: DesktopTranscriptItem = items[index];
+    if (item.artifacts !== undefined && item.artifacts.files.length === 0 && item.artifacts.changeSequence < 0) {
+      hasFilterableArtifacts = true;
+    }
     const summary = itemSummaries[index];
     const turn = summary?.boundary.turn;
     const disclosure = summary?.disclosure;
@@ -651,7 +657,7 @@ function desktopTranscriptRowsFullState(items: DesktopTranscriptItem[], turns: D
     pending: pendingTranscriptInput, overridesKey: overridesKey, rows: rows,
     owners: owners, itemRowEnd: itemRowEnd, turnFirstItem: turnFirstItem, turnLastItem: turnLastItem,
     userInputIndices: userInputIndices, lastInputSequence: lastInputSequence, lastInputTurn: lastInputTurn,
-    latestClosedTurn: latestClosedTurn, monotonic: monotonic
+    latestClosedTurn: latestClosedTurn, monotonic: monotonic, hasFilterableArtifacts: hasFilterableArtifacts
   };
 }
 
@@ -811,19 +817,36 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
   }
   let lastInputSequence = turnInputSequence;
   let lastInputTurn = turnInputTurn;
-  const userInputIndices: number[] = [];
-  for (const index of previous.userInputIndices) {
-    if (index < eqEnd) { userInputIndices.push(index); }
-  }
-  for (let index = eqEnd; index < items.length; index++) {
-    if (userInput(items[index])) { userInputIndices.push(index); }
-  }
-  for (const index of userInputIndices) {
-    const item = items[index];
-    if (item.sequence > lastInputSequence) {
-      lastInputSequence = item.sequence;
-      lastInputTurn = desktopTranscriptItemResolvedTurn(item, started);
+  // 用户输入下标集合未变时直接复用上一轮数组（同样是严格递增的索引表），避免每次整表重建。
+  let userInputIndices: number[];
+  if (eqEnd >= previous.items.length && eqEnd === items.length) {
+    userInputIndices = previous.userInputIndices;
+  } else {
+    const collected: number[] = [];
+    for (const index of previous.userInputIndices) {
+      if (index < eqEnd) { collected.push(index); }
     }
+    for (let index = eqEnd; index < items.length; index++) {
+      if (userInput(items[index])) { collected.push(index); }
+    }
+    userInputIndices = collected;
+  }
+  const turnsIdentical = turns.length === previous.turns.length && turnSame === turns.length;
+  const inputsUnchanged = userInputIndices.length === previous.userInputIndices.length &&
+    (userInputIndices.length === 0 ||
+      userInputIndices[userInputIndices.length - 1] === previous.userInputIndices[previous.userInputIndices.length - 1]);
+  const startedUnchanged = startedSame === previous.started.length && startedSame === started.length;
+  if (!(turnsIdentical && inputsUnchanged && startedUnchanged)) {
+    for (const index of userInputIndices) {
+      const item = items[index];
+      if (item.sequence > lastInputSequence) {
+        lastInputSequence = item.sequence;
+        lastInputTurn = desktopTranscriptItemResolvedTurn(item, started);
+      }
+    }
+  } else {
+    lastInputSequence = previous.lastInputSequence;
+    lastInputTurn = previous.lastInputTurn;
   }
   const markTurn = (turn: number | undefined): void => {
     if (turn === undefined) { return; }
@@ -863,51 +886,51 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
   }
 
   const summaries = new Map<number, TurnPresentation>();
-  const turnFirstItem: number[] = [];
-  const turnLastItem: number[] = [];
-  for (let index = 0; index < turns.length; index++) {
-    if (index < firstAffectedTurnIndex) {
-      const oldIndex = previousTurnIndex(turns[index].turn);
-      turnFirstItem.push(oldIndex < 0 ? -1 : previous.turnFirstItem[oldIndex]);
-      turnLastItem.push(oldIndex < 0 ? -1 : previous.turnLastItem[oldIndex]);
-    } else {
-      turnFirstItem.push(-1);
-      turnLastItem.push(-1);
-      const row = turns[index];
-      const summary: TurnPresentation = {
-        boundary: row, lastInputSequence: -1, firstProcessSequence: Infinity,
-        protected: false, hasHiddenContent: false, grouped: false
-      };
-      for (const sequence of row.inputSequences) {
-        summary.lastInputSequence = Math.max(summary.lastInputSequence, sequence);
-      }
-      summaries.set(row.turn, summary);
+  // 未受影响的轮次前缀严格对应上一轮同下标（turns 前缀同引用顺序一致），直接切片复用。
+  const turnFirstItem: number[] = previous.turnFirstItem.slice(0, firstAffectedTurnIndex);
+  const turnLastItem: number[] = previous.turnLastItem.slice(0, firstAffectedTurnIndex);
+  for (let index = firstAffectedTurnIndex; index < turns.length; index++) {
+    turnFirstItem.push(-1);
+    turnLastItem.push(-1);
+    const row = turns[index];
+    const summary: TurnPresentation = {
+      boundary: row, lastInputSequence: -1, firstProcessSequence: Infinity,
+      protected: false, hasHiddenContent: false, grouped: false
+    };
+    for (const sequence of row.inputSequences) {
+      summary.lastInputSequence = Math.max(summary.lastInputSequence, sequence);
     }
+    summaries.set(row.turn, summary);
   }
 
-  const rows: DesktopTranscriptRow[] = [];
-  const owners: number[] = [];
-  const itemRowEnd: number[] = [];
-  for (let index = 0; index < firstAffectedItem; index++) {
-    owners.push(previous.owners[index]);
+  // 稳定前缀用原生切片复用（行/归属/行尾下标都是严格前缀），只对等价 wrapper 的项重建引用前缀。
+  const stableItems = Math.min(refEnd, firstAffectedItem);
+  const stableRowEnd = stableItems === 0 ? 0 : previous.itemRowEnd[stableItems - 1];
+  const rows: DesktopTranscriptRow[] = previous.rows.slice(0, stableRowEnd);
+  const owners: number[] = previous.owners.slice(0, firstAffectedItem);
+  const itemRowEnd: number[] = previous.itemRowEnd.slice(0, firstAffectedItem);
+  for (let index = stableItems; index < firstAffectedItem; index++) {
+    const item = items[index];
     const begin = index === 0 ? 0 : previous.itemRowEnd[index - 1];
     const end = previous.itemRowEnd[index];
-    if (index < refEnd) {
-      for (let rowIndex = begin; rowIndex < end; rowIndex++) { rows.push(previous.rows[rowIndex]); }
-    } else {
-      const item = items[index];
-      for (let rowIndex = begin; rowIndex < end; rowIndex++) {
-        const oldRow = previous.rows[rowIndex];
-        if (oldRow.item === undefined) {
-          rows.push(oldRow);
-        } else {
-          rows.push({ key: item.id, item: item, turn: oldRow.turn, showReasoning: oldRow.showReasoning,
-            previewReasoning: oldRow.previewReasoning, groupProcess: oldRow.groupProcess,
-            liveProcessDetail: oldRow.liveProcessDetail });
-        }
+    for (let rowIndex = begin; rowIndex < end; rowIndex++) {
+      const oldRow = previous.rows[rowIndex];
+      if (oldRow.item === undefined) {
+        rows.push(oldRow);
+      } else {
+        rows.push({ key: item.id, item: item, turn: oldRow.turn, showReasoning: oldRow.showReasoning,
+          previewReasoning: oldRow.previewReasoning, groupProcess: oldRow.groupProcess,
+          liveProcessDetail: oldRow.liveProcessDetail });
       }
     }
     itemRowEnd.push(rows.length);
+  }
+  let hasFilterableArtifacts = refEnd > 0 && previous.hasFilterableArtifacts === true;
+  for (let index = refEnd; index < items.length; index++) {
+    const artifacts = items[index].artifacts;
+    if (artifacts !== undefined && artifacts.files.length === 0 && artifacts.changeSequence < 0) {
+      hasFilterableArtifacts = true;
+    }
   }
 
   const suffixSummaries: Array<TurnPresentation | undefined> = [];
@@ -1082,7 +1105,7 @@ export function desktopTranscriptRowsIncremental(previous: DesktopTranscriptRows
     pending: pendingTranscriptInput, overridesKey: overridesKey, rows: rows,
     owners: owners, itemRowEnd: itemRowEnd, turnFirstItem: turnFirstItem, turnLastItem: turnLastItem,
     userInputIndices: userInputIndices, lastInputSequence: lastInputSequence, lastInputTurn: lastInputTurn,
-    latestClosedTurn: latestClosedTurn, monotonic: monotonic
+    latestClosedTurn: latestClosedTurn, monotonic: monotonic, hasFilterableArtifacts: hasFilterableArtifacts
   };
   transcriptTurnsAggregateCache.set(result, {
     count: turns.length, closed: latestClosedTurn, sequence: turnInputSequence, turn: turnInputTurn

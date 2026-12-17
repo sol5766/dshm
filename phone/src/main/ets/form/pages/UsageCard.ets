@@ -155,12 +155,15 @@ struct UsageCard {
           .width('100%')
       }
 
-      Divider().color(HarmonyColor.DIVIDER)
+      /* R16（F11）：与 CardState 注释口径一致——有余额显示余额；余额取不到才显示 token 用量。 */
+      if (!this.useBalance) {
+        Divider().color(HarmonyColor.DIVIDER)
 
-      this.usageBar($r('app.string.platform_card_today'), this.usageNumber(this.usageToday))
-      this.usageBar($r('app.string.platform_card_5h'), this.usageNumber(this.usage5h))
-      this.usageBar($r('app.string.platform_card_7d'), this.usageNumber(this.usage7d))
-      this.usageBar($r('app.string.platform_card_30d'), this.usageNumber(this.usage30d))
+        this.usageBar($r('app.string.platform_card_today'), this.usageNumber(this.usageToday))
+        this.usageBar($r('app.string.platform_card_5h'), this.usageNumber(this.usage5h))
+        this.usageBar($r('app.string.platform_card_7d'), this.usageNumber(this.usage7d))
+        this.usageBar($r('app.string.platform_card_30d'), this.usageNumber(this.usage30d))
+      }
 
       Text(this.updatedText.length > 0 ? this.updatedText : $r('app.string.platform_card_waiting'))
         .fontSize(HarmonyType.CARD_MICRO.size)

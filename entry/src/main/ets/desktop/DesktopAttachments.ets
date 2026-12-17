@@ -1,9 +1,10 @@
 import { util } from '@kit.ArkTS';
+import { common } from '@kit.AbilityKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { image } from '@kit.ImageKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { Fs, Radius } from 'appstate';
-import { motionDuration } from 'platform';
+import { motionDuration, OPEN_LINK_CTX_KEY } from 'platform';
 import type { PendingAttachment } from 'appstate';
 import { getArray, getNumber, getRecord, getString } from 'connection';
 import { DesktopHostActions } from './DesktopHostActions';
@@ -83,10 +84,28 @@ export function desktopImageMime(mime: string): boolean {
   return mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/webp' || mime === 'image/gif';
 }
 
+/** 无 UI 上下文调用点：经 EntryAbility 存入 AppStorage 的应用上下文读取任务文案资源（跟随应用语言）。 */
+function desktopAttachmentText(key: Resource, fallback: string): string {
+  try {
+    const stored = AppStorage.get<common.Context>(OPEN_LINK_CTX_KEY);
+    const context: common.Context | undefined = stored ?? getContext() as common.Context;
+    if (context !== undefined) {
+      const value = context.resourceManager.getStringSync(key.id);
+      if (value.length > 0) { return value; }
+    }
+  } catch (_) {}
+  return fallback;
+}
+
 export function desktopMediaAttachment(reference: Object | undefined, picture: boolean): DesktopMediaAttachment | undefined {
   const id = getString(reference, 'attachmentId') ?? '';
   if (!id) { return undefined; }
-  return { id: id, name: getString(reference, 'name') || (picture ? '图片' : '附件'),
+  const raw = getString(reference, 'name') ?? '';
+  // 只有服务端未给名字时才读本地化兜底名，避免每次投影都同步读资源。
+  const name = raw.length > 0 ? raw : (picture ?
+    desktopAttachmentText($r('app.string.desktop_files_r16_attachment_image'), 'Image') :
+    desktopAttachmentText($r('app.string.desktop_files_r16_attachment_file'), 'Attachment'));
+  return { id: id, name: name,
     bytes: getNumber(reference, 'bytes') ?? 0, image: picture,
     width: getNumber(reference, 'width'), height: getNumber(reference, 'height'), reference: reference };
 }

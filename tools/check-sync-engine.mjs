@@ -42,11 +42,13 @@ const panelCode = eraseTypes(`class NativeSettingsHarness {
   pluginRestoreText = '';
   engineState = {};
   progress = null;
+  trCache = new Map();
+  trfCache = new Map();
   tr(id) { return t(undefined, id, ''); }
   trf(id, args) { return tf(undefined, id, args, ''); }
   setNotice(text, isError) { this.notice = text; this.noticeIsError = isError; this.noticeSeq += 1; }
   confirmSignIn() { this.confirmed = true; }
-  ${['signIn', 'refresh', 'refreshState', 'aboutToAppear', 'aboutToDisappear'].map(panelMethod).join('\n')}
+  ${['signIn', 'refresh', 'refreshState', 'aboutToAppear', 'aboutToDisappear', 'sameEngineState', 'sameProgress'].map(panelMethod).join('\n')}
 }`);
 const deferred = () => {
   let resolve;

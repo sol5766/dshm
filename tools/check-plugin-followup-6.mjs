@@ -369,7 +369,7 @@ function selfTest() {
     ['G-03-limits-validation', (s) => { s.settings = s.settings.replace("field === 'maxActiveSubagents'", "field === 'nope'"); }],
     ['G-04-web-failure-reset', (s) => { s.settings = s.settings.replaceAll('this.webFailure = false;', ''); }],
     ['G-05-field-invalid', (s) => { s.settings = s.settings.replace("placeholder: '' })", "placeholder: $r('app.string.desktop_plugin_settings_default_placeholder') })"); }],
-    ['G-06-error-table', (s) => { s.pane = s.pane.replace("case 'already-installed':", "case 'x':"); }],
+    ['G-06-error-table', (s) => { s.pane = s.pane.split("case 'already-installed':").join("case 'x':"); }],
     ['G-04-save-failure-guard', (s) => { s.settings = s.settings.replace('!this.webFailure;', 'true;'); }],
     ['G-06-no-legacy-platform-string', (s) => { s.pane += "\n// app.string.desktop_plugin_bundle_error_platform"; }],
     ['G-08-install-confirmed', (s) => { s.install = s.install.replace('return this.catalogSelection;', 'return false;'); }],

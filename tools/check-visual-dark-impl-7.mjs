@@ -137,23 +137,23 @@ function judge(t) {
     need('timeline', 'this.hoveredReport === report.id ? this.levelHover(report.level) : this.levelBackground(report.level)', '报告行 hover 换底（R14 R-04/P-07）');
 
     need('timeline', "Image($r('app.media.dsh_browser_chevron_left_outline')).width(18).height(18).supportSvg2(true)", '返回改 18px chevron-left（#6）');
-    need('timeline', "Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n              Image($r('app.media.dsh_browser_chevron_left_outline'))", '返回为图标钮（#6）');
+    need('timeline', "Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Image($r('app.media.dsh_browser_chevron_left_outline'))", '返回为图标钮（#6）');
     need('timeline', "this.report(this.target()?.id ?? '')!.level + 1", '页头标题取报告级别（#6）');
     need('timeline', 'desktop_visual_followup_r12_timeline_rollup_level', '页头标题含「报告 · 第 N 级」模板（#6）');
     need('timeline', 'const DESKTOP_TL_H2_FONT = 13.65;', 'h2 13.65 常量（#6）');
-    need('timeline', '.fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)', 'h2 13.65/500（#6）');
+    exact('timeline', '.fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)', 2, 'h2 13.65/500（#6；报告标题 + 空态标题）');
     need('timeline', 'desktopTimelineDuration(this.report(this.target()?.id ?? \'\')!.end -', '页头右侧总时长（#6）');
-    need('timeline', "Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -\n              this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)", '页头时长 11.05（#6）');
+    need('timeline', "Text(desktopTimelineDuration(this.report(this.target()?.id ?? '')!.end -\n          this.report(this.target()?.id ?? '')!.start)).fontSize(DESKTOP_TL_MUTED_FONT)", '页头时长 11.05（#6）');
     need('timeline', '.fontSize(DESKTOP_TL_META_FONT).fontColor($r(\'sys.color.font_secondary\'))', '元信息 10.4 secondary（#7）');
-    need('timeline', 'Flex({ wrap: FlexWrap.Wrap }) {\n          Text($r(\'app.string.desktop_timeline_tool_calls\', report.toolCount))', '元信息合并为可换行 Flex（#7）');
-    need('timeline', "Text(' · ').fontSize(DESKTOP_TL_META_FONT)", '元信息 · 分隔（#7）');
+    need('timeline', 'Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(6) } }) {\n          Text($r(\'app.string.desktop_timeline_tool_calls\', report.toolCount))', '元信息合并为可换行 Flex（#7 / R15 V15-01 gap 16/6）');
+    absent('timeline', "Text(' · ').fontSize(DESKTOP_TL_META_FONT)", '元信息不得再以 · 文本分隔（R15 V15-01）');
     need('timeline', '.margin({ top: 12, bottom: 4 })', '小节标题 margin 12/4（#7）');
     need('timeline', 'Column({ space: 6 }) {\n          ForEach(lines', '小节条目间距 6（#7）');
     need('timeline', "}.width('100%').padding({ left: 20 })", '小节列表左缩进 20（#7）');
     need('timeline', 'Text(title).fontWeight(FontWeight.Medium).fontSize(Fs.COMPACT).layoutWeight(1)', '小节标题 13/500（#7/R14 V-17）');
     // R14 V-17：ReportDetail 卡片（padding 16 + hairline + r12 + 顶部 3px 等级色条）与小节强调条。
     need('timeline', '.padding(16).borderRadius(Radius.M)', 'ReportDetail 卡片 padding 16 / r12（R14 V-17）');
-    need('timeline', 'width: { top: report !== undefined ? 3 : 0.5, left: 0.5, right: 0.5, bottom: 0.5 },', 'ReportDetail 顶部 3px 等级色条（R14 V-17）');
+    need('timeline', 'width: { top: 3, left: 0.5, right: 0.5, bottom: 0.5 },', 'ReportDetail 顶部恒 3px 等级色条（R14 V-17 / R15 V15-01）');
     need('timeline', "this.ReportSection($r('app.string.desktop_timeline_report_unknowns'), report.uncertainties, 'warn')", 'uncertainties warn 强调条（R14 V-17）');
     need('timeline', "this.ReportSection($r('app.string.desktop_timeline_report_actions'), report.actions, 'business')", 'userActions business 强调条（R14 V-17）');
     need('timeline', '.backgroundColor(accent === \'warn\' ? $r(\'app.color.desktop_state_warn_primary\') :', '强调条用 warn/business 语义令牌（R14 V-17）');
@@ -430,7 +430,7 @@ function selfTest() {
     ['timeline', (t) => t.replace('@State private hoveredDetailBack: boolean = false;', '@State private reportRowHeight: number = 0;\n  @State private hoveredDetailBack: boolean = false;'), /不得残留共享 reportRowHeight/],
     ['timeline', (t) => t.replace(".onClick((): void => { this.pushDetail('', report.id); })", ".onAreaChange((_o: Area, _a: Area): void => {}).onClick((): void => { this.pushDetail('', report.id); })"), /报告行不得逐行 onAreaChange/],
     ['timeline', (t) => t.replace('(this.taskIndentLevel(task.depth) - 1) * DESKTOP_TL_TREE_STEP, y: 26', 'this.taskIndentLevel(task.depth) * DESKTOP_TL_TREE_STEP, y: 26'), /横杈 x=12\.5/],
-    ['timeline', (t) => t.replace(".fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)", ".fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)"), /h2 13\.65\/500/],
+    ['timeline', (t) => t.split(".fontSize(DESKTOP_TL_H2_FONT).fontWeight(FontWeight.Medium)").join(".fontSize(Fs.TITLE_M).fontWeight(FontWeight.Medium)"), /h2 13\.65\/500/],
     ['timeline', (t) => t.split(".fontSize(DESKTOP_TL_META_FONT).fontColor($r('sys.color.font_secondary'))").join(".fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))"), /元信息 10\.4 secondary/],
     ['timeline', (t) => t.replace('}.width(\'100%\').padding({ left: 20 })', '}.width(\'100%\')'), /小节列表左缩进 20/],
     ['schedule', (t) => t.replace("Row().width('100%').height(2).borderRadius(2)", "Divider().strokeWidth(2).width('100%')"), /详情页签不得再用流布局 Divider|选中下划线应为 2px 圆角 Row/],

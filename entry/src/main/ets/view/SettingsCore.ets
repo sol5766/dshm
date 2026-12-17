@@ -90,7 +90,7 @@ export struct SettingsCore {
           .width('100%')
           .padding(Sp.S)
           .borderRadius(Radius.S)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       CorePane({
         view: this.view,

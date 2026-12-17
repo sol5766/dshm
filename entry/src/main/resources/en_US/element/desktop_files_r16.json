@@ -1,0 +1,40 @@
+{
+  "string": [
+    {
+      "name": "desktop_files_r16_log_save_failed",
+      "value": "Unable to save the session log"
+    },
+    {
+      "name": "desktop_files_r16_log_zip_incomplete",
+      "value": "The host did not return a complete ZIP log"
+    },
+    {
+      "name": "desktop_files_r16_terminal_tab_closed",
+      "value": "Terminal tab closed"
+    },
+    {
+      "name": "desktop_files_r16_terminal_retain_failed",
+      "value": "Unable to retain the terminal"
+    },
+    {
+      "name": "desktop_files_r16_terminal_closed",
+      "value": "Terminal closed or unavailable"
+    },
+    {
+      "name": "desktop_files_r16_reading_unavailable",
+      "value": "Read status is temporarily unavailable"
+    },
+    {
+      "name": "desktop_files_r16_reading_confirm_failed",
+      "value": "Unable to confirm read status. Please try again."
+    },
+    {
+      "name": "desktop_files_r16_attachment_image",
+      "value": "Image"
+    },
+    {
+      "name": "desktop_files_r16_attachment_file",
+      "value": "Attachment"
+    }
+  ]
+}

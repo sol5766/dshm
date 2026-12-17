@@ -1131,6 +1131,42 @@
     {
       "name": "phone_window_main",
       "value": "主窗"
+    },
+    {
+      "name": "phone_host_boot_failed",
+      "value": "核心启动失败：%s"
+    },
+    {
+      "name": "phone_host_runtime_unavailable",
+      "value": "核心运行时不可用：%s"
+    },
+    {
+      "name": "phone_host_no_handle",
+      "value": "未返回可用 Host"
+    },
+    {
+      "name": "phone_speech_err_json",
+      "value": "请求 JSON 解析失败：%s"
+    },
+    {
+      "name": "phone_speech_err_no_audio",
+      "value": "请求里没有 audio 字段"
+    },
+    {
+      "name": "phone_speech_err_too_short",
+      "value": "音频过短（%s 字节，连 WAV 头都不够）"
+    },
+    {
+      "name": "phone_speech_err_no_source",
+      "value": "无可用声源（rawfile 缺失；TTS 合成路径已下线）"
+    },
+    {
+      "name": "phone_speech_err_busy",
+      "value": "语音识别正忙（会议模式或另一路听写正在运行）"
+    },
+    {
+      "name": "phone_speech_err_start_timeout",
+      "value": "系统语音引擎 3 秒内未进入 onStart"
     }
   ]
 }

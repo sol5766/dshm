@@ -171,7 +171,7 @@ export struct DesktopContextMessageBody {
   @Builder
   private SourceFields() {
     if (this.body.fields.length > 0) {
-      Divider().color($r('sys.color.comp_divider')).strokeWidth(0.5).margin({ top: 4, bottom: 4 })
+      Divider().color($r('app.color.desktop_hairline_l2')).strokeWidth(0.5).margin({ top: 4, bottom: 4 })
       ForEach(this.body.fields, (field: DesktopContextField): void => {
         Row({ space: 8 }) {
           Text(field.name).fontSize(this.codeSize).fontFamily(this.codeFamily).constraintSize({ minWidth: 96 })

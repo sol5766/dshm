@@ -20,7 +20,9 @@ interface DesktopJobsSectionState {
   settledMore: boolean;
 }
 
-// 停止确认态底色：借用已核对的 error 背景强档 token（10%），替代硬编码 #1FCF2D2D（12%）；差异留报告待新 token。
+// 停止确认态底色：WebUI JobsSection.module.css:214-221 `.stopArmed`
+// `color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent)`
+// → desktop_state_error_background_armed（亮 #1FEC1313 / 暗 #1FF25A5A）。
 const OUTPUT_LIMIT: number = 65536;
 const FOLD_ROWS: number = 5;
 
@@ -838,7 +840,7 @@ struct DesktopJobPanelRow {
       .constraintSize({ minWidth: 24 }).borderRadius(this.stopState === 'armed' ? 8 : 4)
       .padding({ left: this.stopState === 'armed' ? 6 : 0, right: this.stopState === 'armed' ? 6 : 0 })
       .backgroundColor(this.stopState === 'armed' ?
-        $r('app.color.desktop_state_error_background_strong') : Color.Transparent)
+        $r('app.color.desktop_state_error_background_armed') : Color.Transparent)
       .enabled(this.stopState !== 'pending')
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.stopState === 'armed' || this.stopState === 'failed' ? this.stopTitle() :

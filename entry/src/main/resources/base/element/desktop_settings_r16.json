@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_settings_r16_theme_recovery_unconfirmed",
+      "value": "上次关闭设置时这项改动未确认"
+    },
+    {
+      "name": "desktop_settings_r16_theme_recovery_unknown_field",
+      "value": "设置项 %s"
+    },
+    {
+      "name": "desktop_settings_r16_theme_flush_unwritable",
+      "value": "关闭设置时这个字段已不可写，草稿没有提交。"
+    },
+    {
+      "name": "desktop_settings_r16_theme_flush_missing_field",
+      "value": "关闭设置时 Host 快照里没有这个字段，草稿没有提交。"
+    },
+    {
+      "name": "desktop_settings_r16_theme_write_failed",
+      "value": "写入没有完成：连接层返回了异常。"
+    },
+    {
+      "name": "desktop_settings_r16_theme_write_failed_retry",
+      "value": "写入没有完成：连接层返回了异常。请重试。"
+    }
+  ]
+}

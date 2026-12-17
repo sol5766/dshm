@@ -199,7 +199,7 @@ export struct MainShell {
       .width('100%')
       .padding(Sp.M)
       .borderRadius(Radius.M)
-      .backgroundColor($r('sys.color.background_primary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     if (this.f.stackPage === StackPage.DIAGNOSTICS) {
       DiagnosticsPane({

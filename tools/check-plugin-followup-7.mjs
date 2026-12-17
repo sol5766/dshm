@@ -118,8 +118,9 @@ export function verifyAll(s) {
     has(s.bundleComponents, "case 'unloading': return 'ongoing';") &&
     has(s.bundleComponents, 'private StateDot() {') &&
     has(s.bundleComponents, "LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary')).accessibilityLevel('no')") &&
-    has(s.bundleComponents, "$r('app.color.desktop_state_success_primary') : this.dotState() === 'error' ?") &&
+    has(s.bundleComponents, "$r('app.color.desktop_state_success_primary') : this.rowDot === 'error' ?") &&
     has(s.bundleComponents, "$r('app.color.desktop_state_error_primary') : $r('app.color.desktop_todo_idle'))") &&
+    has(s.bundleComponents, 'this.rowDot = this.dotState();') &&
     has(s.bundleComponents, 'this.StateDot()') &&
     has(s.bundleComponents, ".fontColor(this.row.phase === 'failed' ?") &&
     !has(s.bundleComponents, "Text('').width(6).height(6).borderRadius(Radius.PILL).accessibilityLevel('no')"));

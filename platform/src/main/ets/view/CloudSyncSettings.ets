@@ -66,7 +66,7 @@ struct SettingGroup {
         this.content();
       }
       .width('100%')
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.platform_surface_1'))
       .borderRadius(Radius.M)
       .clip(true)
     }
@@ -111,7 +111,7 @@ struct SettingLine {
 
       if (this.showDivider) {
         Divider()
-          .color($r('sys.color.comp_divider'))
+          .color($r('app.color.platform_divider'))
           .margin({ left: Sp.L })
       }
     }
@@ -176,11 +176,11 @@ struct SyncProgressCard {
             ? this.label($r('app.string.platform_sync_prepared'))
             : this.label($r('app.string.platform_sync_success'))} ${this.progress.succeeded}`)
           .fontSize(Fs.CAPTION_XS)
-          .fontColor($r('app.color.platform_confirm'))
+          .fontColor($r('app.color.platform_confirm_text'))
         if (this.progress.failed > 0) {
           Text(`${this.label($r('app.string.platform_sync_failed'))} ${this.progress.failed}`)
             .fontSize(Fs.CAPTION_XS)
-            .fontColor($r('app.color.platform_alert'))
+            .fontColor($r('app.color.platform_alert_text'))
         }
         if (this.progress.skipped > 0) {
           Text(`${this.label($r('app.string.platform_sync_skipped'))} ${this.progress.skipped}`)
@@ -196,7 +196,7 @@ struct SyncProgressCard {
     }
     .width('100%')
     .padding(Sp.L)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.platform_surface_1'))
     .borderRadius(Radius.M)
     .alignItems(HorizontalAlign.Start)
   }
@@ -290,7 +290,7 @@ struct AccountIntro {
         SyncScopeLine({ text: $r('app.string.platform_sync_scope_plugins'), included: true })
 
         Divider()
-          .color($r('sys.color.comp_divider'))
+          .color($r('app.color.platform_divider'))
           .margin({ top: Sp.XS, bottom: Sp.XS })
 
         SyncScopeLine({ text: $r('app.string.platform_sync_scope_runtime'), included: false })
@@ -299,7 +299,7 @@ struct AccountIntro {
       }
       .width('100%')
       .padding(Sp.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.platform_surface_1'))
       .borderRadius(Radius.M)
       .alignItems(HorizontalAlign.Start)
 
@@ -345,7 +345,7 @@ struct SyncScopeLine {
     Row({ space: Sp.S }) {
       Text(this.included ? '✓' : '✕')
         .fontSize(Fs.CAPTION)
-        .fontColor(this.included ? $r('app.color.platform_confirm') : $r('sys.color.font_tertiary'))
+        .fontColor(this.included ? $r('app.color.platform_confirm_text') : $r('sys.color.font_tertiary'))
       Text(this.text)
         .fontSize(Fs.CAPTION)
         .fontColor(this.included
@@ -410,14 +410,53 @@ export struct CloudSyncSettings {
    */
   @State private viewportHeightVp: number = 0;
 
+  /*
+   * R16（F-16）：视图层文案缓存。1s 轮询不再无条件重建；重建时同一资源键最多取一次
+   * `getStringSync`（约 45 次 → 去重后的十余次）。语言切换会重建/重新进入面板，在
+   * aboutToAppear 清空缓存即可（面板内没有语言切换入口）。
+   */
+  private trCache: Map<number, string> = new Map<number, string>();
+  private trfCache: Map<string, string> = new Map<string, string>();
+
   /** 本地化取值：Resource → 当前语言文本（资源缺失返回空串，不抛）。 */
   private tr(id: Resource): string {
-    return localized(getContext(this) as common.Context, id);
+    const cached: string | undefined = this.trCache.get(id.id);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const text: string = localized(getContext(this) as common.Context, id);
+    this.trCache.set(id.id, text);
+    return text;
   }
 
   /** 带位置占位符（%1$s/%1$d/%2$s）的本地化取值。 */
   private trf(id: Resource, args: Array<string>): string {
-    return localizedArgs(getContext(this) as common.Context, id, args);
+    const key: string = `${id.id}|${args.join('\u0001')}`;
+    const cached: string | undefined = this.trfCache.get(key);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const text: string = localizedArgs(getContext(this) as common.Context, id, args);
+    this.trfCache.set(key, text);
+    return text;
+  }
+
+  private sameEngineState(a: SyncEngineState, b: SyncEngineState): boolean {
+    return a.signedIn === b.signedIn && a.maskedUnionId === b.maskedUnionId &&
+      a.accountLabel === b.accountLabel && a.enabled === b.enabled &&
+      a.lastSyncText === b.lastSyncText && a.pluginCount === b.pluginCount &&
+      a.displayName === b.displayName && a.cloudServiceText === b.cloudServiceText &&
+      a.cloudServiceBadge === b.cloudServiceBadge && a.cloudServiceOk === b.cloudServiceOk;
+  }
+
+  private sameProgress(a: TaskProgress | null, b: TaskProgress | null): boolean {
+    if (a === null || b === null) {
+      return a === b;
+    }
+    return a.task === b.task && a.stage === b.stage && a.total === b.total &&
+      a.succeeded === b.succeeded && a.failed === b.failed && a.skipped === b.skipped &&
+      a.currentUnitId === b.currentUnitId && a.note === b.note &&
+      a.preparedBytes === b.preparedBytes && a.finished === b.finished;
   }
 
   /** 用户确认后发起 Account Kit 登录；系统页关闭后 Promise 返回到应用。 */
@@ -517,11 +556,20 @@ export struct CloudSyncSettings {
     this.summary = SyncEngine.scopeSummary();
   }
 
+  /*
+   * R16（F-16）：1s 轮询先做逐字段等值比较，只有真的变化才给 @State 赋新对象，
+   * 避免无变化时每秒触发整页重建（以及重建里的资源查找/格式化）。
+   */
   private refreshState(): void {
-    this.engineState = SyncEngine.state();
-    this.restoreNote = SyncEngine.restoreNote;
+    const nextState: SyncEngineState = SyncEngine.state();
+    if (!this.sameEngineState(this.engineState, nextState)) {
+      this.engineState = nextState;
+    }
+    if (this.restoreNote !== SyncEngine.restoreNote) {
+      this.restoreNote = SyncEngine.restoreNote;
+    }
     const current: TaskProgress = SyncEngine.currentProgress();
-    this.progress = current.task.length === 0 || current.note.length === 0 ? null : {
+    const nextProgress: TaskProgress | null = current.task.length === 0 || current.note.length === 0 ? null : {
       task: current.task,
       stage: current.stage,
       total: current.total,
@@ -533,11 +581,16 @@ export struct CloudSyncSettings {
       preparedBytes: current.preparedBytes,
       finished: current.finished
     };
+    if (!this.sameProgress(this.progress, nextProgress)) {
+      this.progress = nextProgress;
+    }
   }
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
     bindStringsContext(ctx);
+    this.trCache.clear();
+    this.trfCache.clear();
     SyncEngine.attachAccount(ctx);
     if (this.pluginRestoreText.length === 0) {
       this.pluginRestoreText = this.tr($r('app.string.platform_sync_restore_desc'));
@@ -817,7 +870,7 @@ export struct CloudSyncSettings {
               Row({ space: Sp.S }) {
                 Text(this.noticeIsError ? '⚠' : '✓')
                   .fontSize(Fs.SECONDARY)
-                  .fontColor(this.noticeIsError ? $r('app.color.platform_warning') : $r('app.color.platform_confirm'))
+                  .fontColor(this.noticeIsError ? $r('app.color.platform_alert_text') : $r('app.color.platform_confirm_text'))
                 Text(this.notice)
                   .fontSize(Fs.CAPTION)
                   .fontColor($r('sys.color.font_secondary'))
@@ -825,7 +878,7 @@ export struct CloudSyncSettings {
               }
               .width('100%')
               .padding(Sp.M)
-              .backgroundColor($r('sys.color.background_secondary'))
+              .backgroundColor($r('app.color.platform_surface_1'))
               .borderRadius(Radius.S)
             }
 
@@ -876,7 +929,7 @@ export struct CloudSyncSettings {
                   Text(this.engineState.cloudServiceBadge)
                     .fontSize(Fs.CAPTION)
                     .fontColor(this.engineState.cloudServiceOk
-                      ? $r('app.color.platform_confirm') : $r('app.color.platform_warning'))
+                      ? $r('app.color.platform_confirm_text') : $r('app.color.platform_warning_text'))
                 }
                 SettingLine({
                   title: this.tr($r('app.string.platform_sync_scope_title')),
@@ -1118,7 +1171,7 @@ export struct CloudSyncSettings {
       .height(this.panelHeight())
       .borderRadius($r('sys.float.corner_radius_level12'))
       .clip(true)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.platform_surface_2'))
     }
     .width('100%')
     .height('100%')

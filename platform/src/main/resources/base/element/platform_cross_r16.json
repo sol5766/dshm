@@ -1,0 +1,48 @@
+{
+  "string": [
+    {
+      "name": "platform_sync_upload_summary_with_plugin",
+      "value": "%1$s（%2$s）"
+    },
+    {
+      "name": "platform_notify_title_approval",
+      "value": "需要批准"
+    },
+    {
+      "name": "platform_notify_title_question",
+      "value": "有问题需要你回答"
+    },
+    {
+      "name": "platform_notify_title_turn_done",
+      "value": "任务已完成"
+    },
+    {
+      "name": "platform_notify_title_task_done",
+      "value": "任务完成"
+    },
+    {
+      "name": "platform_notify_title_failure",
+      "value": "运行失败"
+    },
+    {
+      "name": "platform_notify_title_disconnected",
+      "value": "连接已断开"
+    },
+    {
+      "name": "platform_notify_untitled_session",
+      "value": "未命名会话"
+    },
+    {
+      "name": "platform_notify_body_summary",
+      "value": "%1$s：%2$s"
+    },
+    {
+      "name": "platform_notify_action_prefix",
+      "value": "需要你处理："
+    },
+    {
+      "name": "platform_notify_redacted",
+      "value": "[已隐藏凭据]"
+    }
+  ]
+}

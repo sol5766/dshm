@@ -99,6 +99,258 @@
     {
       "name": "share_receiver_desc",
       "value": "Получает текст, изображения или файлы, которыми поделились другие приложения"
+    },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "Показывать плавающий индикатор состояния задач DSHM поверх других приложений"
+    },
+    {
+      "name": "module_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "DSHM"
+    },
+    {
+      "name": "agent_ext_desc",
+      "value": "Локальный агентский сервис A2A DSHM на устройстве"
+    },
+    {
+      "name": "perm_internet_reason",
+      "value": "Подключение к указанному хосту DSHM (на этом устройстве или по адресу в локальной сети/через туннель) для обмена сеансами и событиями"
+    },
+    {
+      "name": "perm_keep_background_reason",
+      "value": "Поддерживать постоянное подключение к хосту в фоновом режиме и получать события подтверждения и вопросов, чтобы не пропускать ожидающие действия"
+    },
+    {
+      "name": "perm_file_access_persist_reason",
+      "value": "Сохранять предоставленный доступ к папке рабочей области, чтобы файлы проекта оставались доступными для чтения и записи между сеансами"
+    },
+    {
+      "name": "perm_store_persist_reason",
+      "value": "Хранить данные среды выполнения ядра в постоянном хранилище песочницы приложения, чтобы не распаковывать их заново при каждом запуске"
+    },
+    {
+      "name": "perm_microphone_reason",
+      "value": "Голосовой ввод требует доступа к микрофону: запись начинается только после вашего подтверждения; аудио используется лишь для расшифровки на этом устройстве или в настроенном вами сервисе и не записывается в журнал сеанса"
+    },
+    {
+      "name": "action_paste",
+      "value": "Вставить"
+    },
+    {
+      "name": "UsageFormAbility_label",
+      "value": "Карточка сеанса DSHM"
+    },
+    {
+      "name": "UsageFormAbility_desc",
+      "value": "Показывает ход текущего сеанса, баланс учётной записи или расход токенов"
+    },
+    {
+      "name": "perm_read_pasteboard_reason",
+      "value": "Читать обычный текст из буфера обмена только когда пользователь выбирает «Правка > Вставить», и вставлять его в активное поле; никакого фонового чтения, чтения изображений или загрузки содержимого буфера"
+    },
+    {
+      "name": "perm_vibrate_reason",
+      "value": "Давать лёгкую тактильную отдачу при копировании, вставке и начале или завершении записи совещания; автоматически отключается, если устройство не поддерживает вибрацию"
+    },
+    {
+      "name": "perm_get_network_info_reason",
+      "value": "Читать текущий тип сети и состояние подключения, чтобы локальный хост мог сразу перейти в офлайн-режим, не дожидаясь тайм-аута запросов"
+    },
+    {
+      "name": "perm_running_lock_reason",
+      "value": "Не давать процессору засыпать во время длительных задач (распаковка ядра, запуск хоста, установка плагинов), чтобы его не замедлили или не приостановили на полпути"
+    },
+    {
+      "name": "desktop_webapp_no_subfolders",
+      "value": "(В этом уровне нет вложенных папок)"
+    },
+    {
+      "name": "desktop_webapp_up_one_level",
+      "value": "На уровень выше"
+    },
+    {
+      "name": "desktop_webapp_new_folder",
+      "value": "Новая папка"
+    },
+    {
+      "name": "desktop_webapp_use_this_folder",
+      "value": "Выбрать эту папку"
+    },
+    {
+      "name": "desktop_ai_disclosure",
+      "value": "(Содержимое сгенерировано ИИ)"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "Блокировать снимки и запись экрана сеансов, чтобы содержимое сеанса нельзя было запечатлеть"
+    },
+    {
+      "name": "desktop_webapp_root_downloads",
+      "value": "Папка загрузок приложения"
+    },
+    {
+      "name": "desktop_webapp_root_downloads_unavailable",
+      "value": "Папка загрузок приложения недоступна: %s"
+    },
+    {
+      "name": "desktop_webapp_root_sandbox",
+      "value": "Песочница приложения"
+    },
+    {
+      "name": "desktop_webapp_list_dir_failed",
+      "value": "Не удалось прочитать папку: %s"
+    },
+    {
+      "name": "desktop_webapp_at_root",
+      "value": "Это уже корень доступной области."
+    },
+    {
+      "name": "desktop_webapp_create_dir_failed",
+      "value": "Не удалось создать папку: %s"
+    },
+    {
+      "name": "desktop_webapp_pick_workspace",
+      "value": "Выбрать рабочую область"
+    },
+    {
+      "name": "desktop_webapp_api_no_folder_picker",
+      "value": "Текущий системный API %s не предоставляет произвольный выбор папки. Ниже показаны папки, которые это приложение реально может читать и записывать; откройте или создайте подпапку и выберите её."
+    },
+    {
+      "name": "desktop_common_cancel",
+      "value": "Отмена"
+    },
+    {
+      "name": "desktop_webapp_share_title",
+      "value": "Ответ DSHM"
+    },
+    {
+      "name": "desktop_webapp_open_browser_title",
+      "value": "Открыть во внешнем браузере?"
+    },
+    {
+      "name": "desktop_webapp_open_action",
+      "value": "Открыть"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_title",
+      "value": "Не удалось открыть внешний браузер"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_message",
+      "value": "Система не приняла эту ссылку. Убедитесь, что установлен браузер.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_title",
+      "value": "Предварительный просмотр не принят"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_message",
+      "value": "Системе не удалось открыть окно предварительного просмотра для этого файла.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_error_main_resource",
+      "value": "Не удалось загрузить основной ресурс: %s"
+    },
+    {
+      "name": "desktop_webapp_error_token_rejected",
+      "value": "Хост отклонил этот токен (401). Возможно, ядро было перезапущено; повторите попытку."
+    },
+    {
+      "name": "desktop_webapp_error_http_status",
+      "value": "Хост вернул HTTP %d"
+    },
+    {
+      "name": "desktop_cloud_login",
+      "value": "Войти с HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_confirm",
+      "value": "После входа вы сможете синхронизировать беседы, вложения и список плагинов с HUAWEI ID. При продолжении будет выполнен вход через HUAWEI ID, чтобы определить учётную запись для синхронизации; если вы ещё не вошли, система откроет страницу входа или авторизации HUAWEI ID и после завершения вернёт вас в это приложение. Приложение также запросит доступ к профилю, чтобы показать псевдоним, замаскированный номер телефона или адрес эл. почты; вы можете отменить."
+    },
+    {
+      "name": "desktop_cloud_login_submit",
+      "value": "Войти"
+    },
+    {
+      "name": "desktop_cloud_login_done",
+      "value": "Вход выполнен с HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_failed",
+      "value": "Не удалось войти с HUAWEI ID"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "Рабочая область-"
+    },
+    {
+      "name": "desktop_webapp_cloud_disabled",
+      "value": "Синхронизация с облаком находится в разработке и станет доступна позже"
+    },
+    {
+      "name": "desktop_webapp_sync_failed",
+      "value": "Ошибка синхронизации: %s"
+    },
+    {
+      "name": "desktop_webapp_sync_unknown_error",
+      "value": "Неизвестная ошибка"
+    },
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "Системный выбор папки недоступен (мост __DSHM_BRIDGES__.startPick не зарегистрирован)"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "Истекло время ожидания выбора папки (системный селектор не вернул результат)"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "Не удалось запустить выбор папки (состояние: %s)"
+    },
+    {
+      "name": "phone_host_boot_failed",
+      "value": "Не удалось запустить ядро: %s"
+    },
+    {
+      "name": "phone_host_runtime_unavailable",
+      "value": "Среда выполнения ядра недоступна: %s"
+    },
+    {
+      "name": "phone_host_no_handle",
+      "value": "не возвращён доступный хост"
+    },
+    {
+      "name": "phone_speech_err_json",
+      "value": "Не удалось разобрать JSON запроса: %s"
+    },
+    {
+      "name": "phone_speech_err_no_audio",
+      "value": "В запросе нет поля audio"
+    },
+    {
+      "name": "phone_speech_err_too_short",
+      "value": "Аудио слишком короткое (%s байт; даже заголовок WAV не помещается)"
+    },
+    {
+      "name": "phone_speech_err_no_source",
+      "value": "Нет доступного источника звука (отсутствует rawfile; синтез TTS удалён)"
+    },
+    {
+      "name": "phone_speech_err_busy",
+      "value": "Распознавание речи занято (режим совещания или другая диктовка уже выполняется)"
+    },
+    {
+      "name": "phone_speech_err_start_timeout",
+      "value": "Системный речевой движок не перешёл в onStart за 3 секунды"
     }
   ]
 }

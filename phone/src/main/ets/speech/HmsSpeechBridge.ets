@@ -44,7 +44,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
-import { SystemSpeechRecognizer } from './SystemSpeechRecognizer';
+import { SystemSpeechRecognizer, SPEECH_ERROR_BUSY, SPEECH_ERROR_START_TIMEOUT } from './SystemSpeechRecognizer';
 import type { SystemSpeechEvents } from './SystemSpeechRecognizer';
 import {
   HMS_SAMPLE_RATE,
@@ -216,6 +216,29 @@ let probePending: SpeechProbeRequest | undefined = undefined;
  * 拿不到可靠实例；`startHmsSpeechBridge` 本来就由 EntryAbility 显式传入，直接留一份。
  */
 let bridgeAbilityCtx: common.UIAbilityContext | undefined = undefined;
+
+/**
+ * 第 16 轮 F6：语音桥错误文案走资源（base/en + 6 语言），取不到退回兜底。
+ * 失败原因会写进 `<id>.fail` 并显示给用户，不能固定中文。
+ */
+function speechText(value: Resource, fallback: string, args?: Array<string>): string {
+  let text: string = fallback;
+  try {
+    const ctx: common.UIAbilityContext | undefined = bridgeAbilityCtx;
+    if (ctx !== undefined) {
+      const got: string = ctx.resourceManager.getStringSync(value.id);
+      if (got.length > 0) { text = got; }
+    }
+  } catch (e) {
+    text = fallback;
+  }
+  if (args !== undefined) {
+    for (let i = 0; i < args.length; i++) {
+      text = text.replace(/%[sd]/, args[i]);
+    }
+  }
+  return text;
+}
 
 /** 由 EntryAbility 在收到 `dshProbe` 启动参数时调用；同一时刻只保留最新一条。 */
 export function requestSpeechProbe(mode: string, seconds: number): void {
@@ -409,11 +432,12 @@ function takeNextRequest(queueDir: string): BridgeRequest | undefined {
     const parsed: BridgeRequestPayload = JSON.parse(payload) as BridgeRequestPayload;
     audio = parsed.audio;
   } catch (e) {
-    writeResult(queueDir, id, true, `请求 JSON 解析失败：${(e as Error).message}`);
+    writeResult(queueDir, id, true, speechText($r('app.string.phone_speech_err_json'),
+      '请求 JSON 解析失败：%s', [(e as Error).message]));
     return undefined;
   }
   if (audio === undefined || audio === null || audio.length === 0) {
-    writeResult(queueDir, id, true, '请求里没有 audio 字段');
+    writeResult(queueDir, id, true, speechText($r('app.string.phone_speech_err_no_audio'), '请求里没有 audio 字段'));
     return undefined;
   }
   return { id, wipPath, audioBase64: audio };
@@ -461,7 +485,8 @@ async function handleRequest(queueDir: string, req: BridgeRequest, heartbeatPath
      * 【为什么在这里剥而不是让 HMS 吃 WAV】HMS 的 audioInfo 只接受裸 pcm。
      */
     if (wav.length <= WAV_HEADER) {
-      writeResult(queueDir, req.id, true, `音频过短（${wav.length} 字节，连 WAV 头都不够）`);
+      writeResult(queueDir, req.id, true, speechText($r('app.string.phone_speech_err_too_short'),
+        '音频过短（%s 字节，连 WAV 头都不够）', [String(wav.length)]));
       return;
     }
     const pcm: Uint8Array = wav.subarray(WAV_HEADER);
@@ -537,7 +562,13 @@ async function handleRequest(queueDir: string, req: BridgeRequest, heartbeatPath
   } catch (e) {
     const err = e as BusinessError;
     lastResult = '';
-    const reason: string = err.message ?? String(e);
+    let reason: string = err.message ?? String(e);
+    /* 第 16 轮 F6：共享语音层抛出的稳定英文错误按 phone 资源本地化（与 SystemSpeechRecognizer 常量同值）。 */
+    if (reason === SPEECH_ERROR_BUSY) {
+      reason = speechText($r('app.string.phone_speech_err_busy'), '语音识别正忙（会议模式或另一路听写正在运行）');
+    } else if (reason === SPEECH_ERROR_START_TIMEOUT) {
+      reason = speechText($r('app.string.phone_speech_err_start_timeout'), '系统语音引擎 3 秒内未进入 onStart');
+    }
     writeResult(queueDir, req.id, true, reason);
     hilog.error(DOMAIN, TAG, '识别失败 id=%{public}s 用时=%{public}dms 原因=%{public}s',
       req.id, Date.now() - t0, reason);
@@ -880,7 +911,7 @@ async function runSpeechProbe(filesDir: string, req: SpeechProbeRequest): Promis
     line('no audio：rawfile 没有产出 PCM（TTS 路径已下线）');
     const noAudio: SpeechProbeJson = {
       ok: false, stage: 'no-audio', mode: req.mode, seconds: req.seconds,
-      error: '无可用声源（rawfile 缺失；TTS 合成路径已下线）', log: logPath
+      error: speechText($r('app.string.phone_speech_err_no_source'), '无可用声源（rawfile 缺失；TTS 合成路径已下线）'), log: logPath
     };
     writeProbeJson(jsonPath, JSON.stringify(noAudio));
     return;

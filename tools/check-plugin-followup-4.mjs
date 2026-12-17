@@ -130,8 +130,8 @@ export function verifyAll(s) {
     "if (action === 'rowDisable') { return $r('app.string.desktop_plugin_failed_row_disable', text); }",
     'private async mutate(endpoint: string, payload: Record<string, Object>, activate: string = \'\',',
     "action: string = ''): Promise<void> {",
-    'this.status = this.failedStatus(action, diagnostic);',
-    ': this.failedStatus(action, problemText);'
+    'this.status = this.failedStatus(action, reason);',
+    'desktopPluginTextEmpty(problemText) ?'
   ]);
   need('PF-16-call-sites', pane, [
     "enabled ? 'enable' : 'disable'",

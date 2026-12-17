@@ -119,12 +119,38 @@ struct WorkflowMemberRow {
   }
 }
 
+interface WorkflowStatusSummaryCopy {
+  running: string;
+  failed: string;
+  cancelled: string;
+  interrupted: string;
+  completed: string;
+}
+
+// 8 语言（zh/en/ja/es/fr/de/ru/pt）；未知语言回落 en。
+const WORKFLOW_STATUS_SUMMARY_COPY: Record<string, WorkflowStatusSummaryCopy> = {
+  'zh': { running: '运行中', failed: '失败', cancelled: '已取消', interrupted: '已中断', completed: '已完成' },
+  'en': { running: 'Running', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted', completed: 'Completed' },
+  'ja': { running: '実行中', failed: '失敗', cancelled: 'キャンセル済み', interrupted: '中断済み', completed: '完了' },
+  'es': { running: 'En ejecución', failed: 'Fallido', cancelled: 'Cancelado', interrupted: 'Interrumpido', completed: 'Completado' },
+  'fr': { running: 'En cours', failed: 'Échec', cancelled: 'Annulé', interrupted: 'Interrompu', completed: 'Terminé' },
+  'de': { running: 'Laufend', failed: 'Fehlgeschlagen', cancelled: 'Abgebrochen', interrupted: 'Unterbrochen', completed: 'Abgeschlossen' },
+  'ru': { running: 'Выполняется', failed: 'Ошибка', cancelled: 'Отменено', interrupted: 'Прервано', completed: 'Завершено' },
+  'pt': { running: 'Em execução', failed: 'Falhou', cancelled: 'Cancelado', interrupted: 'Interrompido', completed: 'Concluído' }
+};
+
+function workflowSummaryCopy(locale: string): WorkflowStatusSummaryCopy {
+  const key = locale.slice(0, 2).toLowerCase();
+  return WORKFLOW_STATUS_SUMMARY_COPY[key] ?? WORKFLOW_STATUS_SUMMARY_COPY['en'];
+}
+
 @Component
 export struct DesktopWorkflowPane {
   @Prop contentMaxWidth: number = 712;
   @Prop @Watch('updateDisclosures') view: DesktopWorkflowView;
   runId: string = '';
   @Prop sessionId: string = '';
+  @Prop locale: string = 'en';
   @Prop summaries: SessionListItem[] = [];
   onOpen: (entry: DesktopSubagentEntry) => void = (_entry: DesktopSubagentEntry): void => {};
   @State private expanded: boolean = false;
@@ -217,11 +243,14 @@ export struct DesktopWorkflowPane {
     const cancelled = counts.get(DesktopWorkflowStatus.CANCELLED) ?? 0;
     const interrupted = counts.get(DesktopWorkflowStatus.INTERRUPTED) ?? 0;
     const completed = counts.get(DesktopWorkflowStatus.COMPLETED) ?? 0;
-    if (running > 0) { active.push('运行中 ' + running); }
-    if (failed > 0) { active.push('失败 ' + failed); }
-    if (cancelled > 0) { active.push('已取消 ' + cancelled); }
-    if (interrupted > 0) { active.push('已中断 ' + interrupted); }
-    if (active.length === 0 || (interrupted > 0 && completed > 0)) { active.unshift('已完成 ' + completed); }
+    const copy = workflowSummaryCopy(this.locale);
+    if (running > 0) { active.push(copy.running + ' ' + running); }
+    if (failed > 0) { active.push(copy.failed + ' ' + failed); }
+    if (cancelled > 0) { active.push(copy.cancelled + ' ' + cancelled); }
+    if (interrupted > 0) { active.push(copy.interrupted + ' ' + interrupted); }
+    if (active.length === 0 || (interrupted > 0 && completed > 0)) {
+      active.unshift(copy.completed + ' ' + completed);
+    }
     return active.join(' · ');
   }
 

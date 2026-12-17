@@ -129,7 +129,6 @@
     },
     { "name": "desktop_todo_done", "value": "#22C55E" },
     { "name": "desktop_todo_idle", "value": "#545557" },
-    { "name": "desktop_code_caption_ink", "value": "#81858C" },
     { "name": "desktop_code_block_banner_fill", "value": "#2C2C2E" },
     { "name": "desktop_hover_fill", "value": "#28282A" },
     { "name": "desktop_card_fill_hover", "value": "#292929" },
@@ -160,6 +159,10 @@
     {
       "name": "desktop_state_error_background_strong",
       "value": "#1AF25A5A"
+    },
+    {
+      "name": "desktop_state_error_background_armed",
+      "value": "#1FF25A5A"
     },
     {
       "name": "desktop_state_business_primary",

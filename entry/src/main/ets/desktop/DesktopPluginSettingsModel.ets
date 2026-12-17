@@ -215,7 +215,8 @@ export function desktopSubagentModelGroups(catalog: ModelOption[], stored: Deskt
   }
   const result = Array.from(groups.values());
   if (unavailable.length > 0) {
-    result.push({ key: 'unavailable', title: '已保存但当前不可用', unavailable: true, models: unavailable });
+    // 语言无关的稳定分组键（仅用于 keyed builder 身份，不直接上屏；显示走 resource 键，随 locale 更新）。
+    result.push({ key: 'unavailable', title: '##unavailable', unavailable: true, models: unavailable });
   }
   for (const group of result) {
     // ArkUI retains a keyed group's builder until its id changes. Selection is observed separately.

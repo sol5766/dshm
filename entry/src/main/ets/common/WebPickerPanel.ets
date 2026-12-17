@@ -1,5 +1,6 @@
 import { uiMaterial } from '@kit.ArkUI';
 import { Fs, Radius } from 'appstate';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 export interface WebPickerRow {
   key: string;
@@ -91,6 +92,8 @@ struct WebPickerPanel {
     .accessibilityText(row.detail.length > 0 ? row.label + ', ' + row.detail : row.label)
     .accessibilitySelected(row.selected)
     .enabled(!row.disabled)
+    // R15 a11y F5：与桌面其它选择器一致画共享 2px 焦点环。
+    .focusOnTouch(false).focusBox(desktopFocusBox())
     .onClick((): void => this.select(row.key))
   }
 

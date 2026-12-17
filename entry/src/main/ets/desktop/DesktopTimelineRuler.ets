@@ -527,8 +527,8 @@ export struct DesktopTimelineRuler {
     }.key('desktopTimelineRulerLevel-' + level).width(this.columnWidth(level)).height(36).padding(0)
       .backgroundColor(this.focusLevel === level ? $r('app.color.workspace_panel') : Color.Transparent)
       .borderWidth({ left: 0.5, bottom: this.focusLevel === level ? 2 : 0.5 })
-      .borderColor({ left: $r('sys.color.comp_divider'), bottom: this.focusLevel === level ?
-        this.levelColor(level) : $r('sys.color.comp_divider') })
+      .borderColor({ left: $r('app.color.desktop_hairline_l2'), bottom: this.focusLevel === level ?
+        this.levelColor(level) : $r('app.color.desktop_hairline_l2') })
       .accessibilitySelected(this.focusLevel === level)
       .accessibilityText($r('app.string.desktop_timeline_level', level + 1))
       .accessibilityDescription(this.savedPeriodDescription(level))
@@ -555,7 +555,7 @@ export struct DesktopTimelineRuler {
     }.width(this.columnWidth(block.report.level) - 6).height(block.height).padding(0).borderRadius(DESKTOP_RADIUS_XS).clip(true)
       .position({ x: this.leading(block.report.level) + 3, y: block.top })
       .backgroundColor($r('app.color.workspace_panel')).borderWidth({ left: 3 })
-      .borderColor(block.report.source === 'no-activity' ? $r('sys.color.comp_divider') : this.levelColor(block.report.level))
+      .borderColor(block.report.source === 'no-activity' ? $r('app.color.desktop_hairline_l2') : this.levelColor(block.report.level))
       .key('desktopTimelineReport-' + block.report.id)
       .accessibilityText(this.blockAccessibilityText(block))
       .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -569,10 +569,10 @@ export struct DesktopTimelineRuler {
       ForEach(this.levels, (level: number): void => {
         Column().width(this.columnWidth(level)).height(this.timeScale().height)
           .position({ x: this.leading(level), y: 0 })
-          .borderWidth({ left: 0.5 }).borderColor($r('sys.color.comp_divider')).hitTestBehavior(HitTestMode.None)
+          .borderWidth({ left: 0.5 }).borderColor($r('app.color.desktop_hairline_l2')).hitTestBehavior(HitTestMode.None)
       }, (level: number): string => String(level) + ':' + this.columnWidth(level))
       ForEach(this.ticks, (tick: DesktopTimelineRulerTick): void => {
-        Divider().width(this.rulerWidth()).strokeWidth(tick.major ? 0.8 : 0.4).color($r('sys.color.comp_divider'))
+        Divider().width(this.rulerWidth()).strokeWidth(tick.major ? 0.8 : 0.4).color($r('app.color.desktop_hairline_l2'))
           .position({ x: 0, y: tick.position }).hitTestBehavior(HitTestMode.None)
         Text(this.tickText(tick.time)).width(RULER_WIDTH - 5).textAlign(TextAlign.End).fontSize(9)
           .fontColor(tick.major ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
@@ -622,7 +622,7 @@ export struct DesktopTimelineRuler {
           Row() {
             Text($r('app.string.desktop_timeline_time_axis')).width(RULER_WIDTH).textAlign(TextAlign.Center).fontSize(Fs.MICRO)
             ForEach(this.levels, (level: number): void => { this.Level(level) }, (level: number): string => String(level))
-          }.height(36).width(this.rulerWidth()).borderWidth({ bottom: 0.5 }).borderColor($r('sys.color.comp_divider'))
+          }.height(36).width(this.rulerWidth()).borderWidth({ bottom: 0.5 }).borderColor($r('app.color.desktop_hairline_l2'))
             .accessibilityGroup(false).accessibilityText($r('app.string.desktop_timeline_reports'))
           Stack() {
             Scroll(this.vertical) { this.Canvas() }
